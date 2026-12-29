@@ -877,26 +877,21 @@ impl LegacySaveV62 {
         })
     }
 
-    pub fn battle_report_text(&self) -> Vec<BattleReportText> {
-        self.army_reports
-            .iter()
-            .map(|report| {
-                BattleReportText::from_array(report.sides.each_ref().map(|side| {
-                    BattleReportSideText {
-                        name: side.name.clone(),
-                        overlay: side.overlay.clone(),
-                    }
-                }))
-            })
-            .collect()
-    }
-
     /// Projects persistable save fields into construction parts. Runtime-only RNG and
     /// selection state must be supplied because the retail stream does not contain them.
     pub fn game_state_parts(
         &self,
         context: LegacyGameStateContext,
     ) -> Result<GameStateParts, LoadGameError> {
+        self.project(context).map(|(parts, _)| parts)
+    }
+
+    pub(super) fn project(
+        &self,
+        context: LegacyGameStateContext,
+    ) -> Result<(GameStateParts, Vec<BattleReportText>), LoadGameError> {
+        let difficulty = Difficulty::try_from(self.simulation.difficulty)
+            .map_err(|_| LoadGameError::InvalidDifficulty(self.simulation.difficulty))?;
         let mut object_ids = ObjectIdAllocator::default();
         let ships = ship_states(&self.navy, &mut object_ids);
         let ship_ids = ships.keys().rev().copied().collect::<Vec<_>>();
@@ -1025,7 +1020,11 @@ impl LegacySaveV62 {
         let persistent_unit_id_counter =
             self.simulation.persistent_unit_id_counter + loaded_unit_count;
 
-        Ok(GameStateParts {
+        // Unsupported reports must drop their captions too. Both outputs use the
+        // same record order when a loaded game is displayed or saved again.
+        let (battle_reports, report_text) =
+            self.army_reports.iter().filter_map(battle_report).unzip();
+        let parts = GameStateParts {
             turn: TurnState::new(
                 (self.simulation.game_setup.scenario_map_index_plus_one > 0).then(|| {
                     ScenarioMapId::new(
@@ -1038,7 +1037,7 @@ impl LegacySaveV62 {
                 PhaseCode::from_retail(i32::from(self.simulation.turn_state_code)),
                 self.simulation.turn_flow_status_flags,
                 self.simulation.phase_state_by_decade,
-                Difficulty::try_from(self.simulation.difficulty).expect("retail difficulty"),
+                difficulty,
                 nation_id_from_retail_i16(self.simulation.active_nation),
             ),
             unit_ids: UnitIdAllocator::from_retail(persistent_unit_id_counter),
@@ -1062,9 +1061,10 @@ impl LegacySaveV62 {
             missions,
             news: NewsState::default(),
             pending,
-            battle_reports: battle_reports(&self.army_reports),
+            battle_reports,
             continuation: TurnContinuation::default(),
-        })
+        };
+        Ok((parts, report_text))
     }
 
     pub fn game_state(&self, context: LegacyGameStateContext) -> Result<GameState, LoadGameError> {
@@ -1577,70 +1577,70 @@ fn country_common(country: &LegacyCountryBase) -> NationCommonState {
     common
 }
 
-fn battle_reports(reports: &[LegacyBattleReport]) -> Vec<BattleReport> {
-    reports
-        .iter()
-        .filter_map(|report| {
-            let kind = BattleReportKind::from_retail(report.kind)?;
-            let location = if kind.is_land() {
-                BattleReportLocation::Province(ProvinceId::try_new(report.node_id as u16)?)
-            } else {
-                BattleReportLocation::Zone(OceanZoneId::new(report.node_id as u16))
-            };
-            let [left, right] = &report.sides;
-            Some(BattleReport {
-                participant: BattleReportSideSlot::from_retail(report.participant_index),
-                displayed_side: BattleReportSideSlot::from_retail(report.displayed_participant)
-                    .unwrap_or(BattleReportSideSlot::Left),
-                kind,
-                location,
-                sides: BattleReportSideTable::from_array([left, right].map(|side| {
-                    BattleReportSide {
-                        nation: NationId::try_new(side.nation).unwrap_or(NationId::new(0)),
-                        children: side
-                            .children
-                            .iter()
-                            .map(|child| BattleReportUnit {
-                                kind: match kind {
-                                    BattleReportKind::LandBattle
-                                    | BattleReportKind::PreemptedLandBattle
-                                    | BattleReportKind::UncontestedTakeover => {
-                                        BattleReportUnitKind::Military(
-                                            MilitaryUnitKind::from_index(
-                                                u8::try_from(child.resource_type)
-                                                    .expect("retail military report type"),
-                                            )
+fn battle_report(report: &LegacyBattleReport) -> Option<(BattleReport, BattleReportText)> {
+    let kind = BattleReportKind::from_retail(report.kind)?;
+    let location = if kind.is_land() {
+        BattleReportLocation::Province(ProvinceId::try_new(report.node_id as u16)?)
+    } else {
+        BattleReportLocation::Zone(OceanZoneId::new(report.node_id as u16))
+    };
+    let text =
+        BattleReportText::from_array(report.sides.each_ref().map(|side| BattleReportSideText {
+            name: side.name.clone(),
+            overlay: side.overlay.clone(),
+        }));
+    let battle = BattleReport {
+        participant: BattleReportSideSlot::from_retail(report.participant_index),
+        displayed_side: BattleReportSideSlot::from_retail(report.displayed_participant)
+            .unwrap_or(BattleReportSideSlot::Left),
+        kind,
+        location,
+        sides: BattleReportSideTable::from_array(report.sides.each_ref().map(|side| {
+            BattleReportSide {
+                nation: NationId::try_new(side.nation).unwrap_or(NationId::new(0)),
+                children: side
+                    .children
+                    .iter()
+                    .map(|child| BattleReportUnit {
+                        kind: match kind {
+                            BattleReportKind::LandBattle
+                            | BattleReportKind::PreemptedLandBattle
+                            | BattleReportKind::UncontestedTakeover => {
+                                BattleReportUnitKind::Military(
+                                    MilitaryUnitKind::from_index(
+                                        u8::try_from(child.resource_type)
                                             .expect("retail military report type"),
-                                        )
-                                    }
-                                    BattleReportKind::SeaBattle => BattleReportUnitKind::Ship(
-                                        ShipType::from_index(
-                                            u8::try_from(child.resource_type)
-                                                .expect("retail ship report type"),
-                                        )
+                                    )
+                                    .expect("retail military report type"),
+                                )
+                            }
+                            BattleReportKind::SeaBattle => BattleReportUnitKind::Ship(
+                                ShipType::from_index(
+                                    u8::try_from(child.resource_type)
                                         .expect("retail ship report type"),
-                                    ),
-                                    BattleReportKind::MerchantInterception => {
-                                        BattleReportUnitKind::Resource(
-                                            ResourceKind::from_index(
-                                                u8::try_from(child.resource_type)
-                                                    .expect("retail merchant report type"),
-                                            )
+                                )
+                                .expect("retail ship report type"),
+                            ),
+                            BattleReportKind::MerchantInterception => {
+                                BattleReportUnitKind::Resource(
+                                    ResourceKind::from_index(
+                                        u8::try_from(child.resource_type)
                                             .expect("retail merchant report type"),
-                                        )
-                                    }
-                                },
-                                stock_or_required: child.stock_or_required,
-                                name: child.name.clone(),
-                                strength_bucket: child.strength_bucket,
-                                detail_identity: child.detail_identity,
-                            })
-                            .collect(),
-                        // Loaded saves use captured presentation text for overlays.
-                        task_force_order: None,
-                    }
-                })),
-            })
-        })
-        .collect()
+                                    )
+                                    .expect("retail merchant report type"),
+                                )
+                            }
+                        },
+                        stock_or_required: child.stock_or_required,
+                        name: child.name.clone(),
+                        strength_bucket: child.strength_bucket,
+                        detail_identity: child.detail_identity,
+                    })
+                    .collect(),
+                // Loaded saves use captured presentation text for overlays.
+                task_force_order: None,
+            }
+        })),
+    };
+    Some((battle, text))
 }

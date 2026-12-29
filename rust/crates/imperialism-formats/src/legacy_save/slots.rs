@@ -3,7 +3,9 @@ use super::{
     BattleReportText, CityWindowLayout, HelpIndex, LegacyGameStateContext, LegacySaveV62,
     LoadedGame,
 };
-use imperialism_core::{GameState, PhaseCode, STRATEGIC_TILE_COUNT, TileId, TileOwnerTag};
+use imperialism_core::{
+    Difficulty, GameState, PhaseCode, STRATEGIC_TILE_COUNT, TileId, TileOwnerTag,
+};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
@@ -43,11 +45,12 @@ impl SaveSlot {
 }
 
 /// Browser metadata retail reads from the save header without loading the game.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SaveHeaderInfo {
     pub label: String,
     pub economic_year_offset: i16,
-    pub difficulty: u8,
+    /// A missing or damaged preview must leave the slot selectable.
+    pub difficulty: Option<Difficulty>,
     pub active_nation: u8,
     pub active_nation_name: String,
 }
@@ -84,6 +87,8 @@ pub enum LoadGameError {
         "this save is in phase {phase:?}; retail cannot create a single-player save in that phase"
     )]
     UnsupportedPhase { phase: PhaseCode },
+    #[error("invalid simulation difficulty {0} in save file")]
+    InvalidDifficulty(u8),
     #[error("invalid task force at navy queue index {index}")]
     InvalidTaskForce { index: usize },
     #[error(transparent)]
@@ -115,17 +120,14 @@ pub fn peek_save_header(bytes: &[u8]) -> Option<SaveHeaderInfo> {
     if bytes.len() < HEADER_SUMMARY_OFFSET + 2 + 1 + 1 + ACTIVE_NATION_NAME_LENGTH {
         return Some(SaveHeaderInfo {
             label,
-            economic_year_offset: 0,
-            difficulty: 0,
-            active_nation: 0,
-            active_nation_name: String::new(),
+            ..Default::default()
         });
     }
     let summary = &bytes[HEADER_SUMMARY_OFFSET..];
     Some(SaveHeaderInfo {
         label,
         economic_year_offset: i16::from_le_bytes([summary[0], summary[1]]),
-        difficulty: summary[2],
+        difficulty: Difficulty::try_from(summary[2]).ok(),
         active_nation: summary[3],
         active_nation_name: fixed_text(&summary[4..4 + ACTIVE_NATION_NAME_LENGTH]),
     })
@@ -163,15 +165,7 @@ pub fn list_save_slots(directory: impl AsRef<Path>) -> SaveDirectoryListing {
 fn read_slot_header(directory: &Path, slot: SaveSlot) -> Option<SaveHeaderInfo> {
     let path = retail_save_path(directory, slot);
     let bytes = std::fs::read(path).ok()?;
-    peek_save_header(&bytes).or_else(|| {
-        Some(SaveHeaderInfo {
-            label: String::new(),
-            economic_year_offset: 0,
-            difficulty: 0,
-            active_nation: 0,
-            active_nation_name: String::new(),
-        })
-    })
+    Some(peek_save_header(&bytes).unwrap_or_default())
 }
 
 pub fn write_save_file(
@@ -219,7 +213,8 @@ pub fn load_game_from_bytes(
         return Err(LoadGameError::UnsupportedVersion(version));
     }
     let save = LegacySaveV62::try_parse(bytes).ok_or(LoadGameError::Truncated)?;
-    let mut game = save.game_state(context)?;
+    let (parts, battle_report_text) = save.project(context)?;
+    let mut game = GameState::from_parts(parts);
     match game.turn().phase() {
         PhaseCode::STRATEGIC_MAP | PhaseCode::CAPITAL_SELECTION => {}
         // Manual saves are written while the optional save screen has phase 4;
@@ -234,7 +229,7 @@ pub fn load_game_from_bytes(
         game,
         map_view_origin: save.map_view_origin(),
         city_windows: save.city_window_layout(),
-        battle_report_text: save.battle_report_text(),
+        battle_report_text,
         help_index: save.help,
     })
 }

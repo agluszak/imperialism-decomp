@@ -1,15 +1,14 @@
 use crate::RetailAssetsResource;
-use crate::ui::battle_reports::battle_report_texts_for_save;
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
-use crate::ui::retail::{RetailPictureSwap, RetailTree, RetailUiAssets};
+use crate::ui::retail::{RetailPictureSwap, RetailTextAssets, RetailTree, RetailUiAssets};
 use crate::ui::satellite_preview::SatellitePreview;
 use crate::ui::session::Briefings;
 use crate::ui::window::{bind_modal_keys, dismiss_on_activate, no_modal, spawn_modal_window};
 use crate::ui::{
-    BattleReportPresentation, CityWindows, GameSession, StrategicMapSession, insert_loaded_game,
-    remove_game_session,
+    BattleReportPresentation, CityWindows, GameSession, StrategicMapSession, remove_game_session,
+    restore_game,
 };
 use crate::{AppState, ReturnTo};
 use bevy::app::AppExit;
@@ -165,7 +164,8 @@ struct LoadSavePresentation {
 enum LoadSaveNotice {
     PickSlot,
     ConfirmLoad,
-    Error(String),
+    SaveError(SaveFileError),
+    LoadError(LoadGameError),
 }
 
 #[derive(Component)]
@@ -267,20 +267,13 @@ struct CurrentGame<'w> {
 }
 
 impl CurrentGame<'_> {
-    fn save(
-        &self,
-        directory: &Path,
-        slot: SaveSlot,
-        label: &str,
-        assets: Option<&RetailUiAssets>,
-    ) -> Result<(), SaveFileError> {
+    fn save(&self, directory: &Path, slot: SaveSlot, label: &str) -> Result<(), SaveFileError> {
         let game = &self.session.game;
-        let reports = battle_report_texts_for_save(assets, &self.session, &self.battle_reports.0);
         let bytes = write_game_state(
             game,
             self.map.view.detailed_origin(game),
             &self.city_windows.0,
-            &reports,
+            &self.battle_reports.0,
             &self.briefings.0,
             label,
             slot,
@@ -293,17 +286,21 @@ impl CurrentGame<'_> {
     }
 }
 
-fn autosave_newspaper(current: CurrentGame, directory: Res<SaveDirectory>, assets: RetailUiAssets) {
+fn autosave_newspaper(
+    current: CurrentGame,
+    directory: Res<SaveDirectory>,
+    assets: Res<RetailAssetsResource>,
+) {
     if !current.session.game.turn().newspaper_autosave_due() {
         return;
     }
     let label = assets.ui_string(0x2758, 9);
-    if let Err(error) = current.save(&directory.0, SaveSlot::Autosave, &label, Some(&assets)) {
+    if let Err(error) = current.save(&directory.0, SaveSlot::Autosave, &label) {
         warn!("could not autosave in {}: {error}", directory.0.display());
     }
 }
 
-fn loaded_game_destination(game: &GameState) -> AppState {
+pub(crate) fn loaded_game_destination(game: &GameState) -> AppState {
     match game.turn().phase() {
         PhaseCode::STRATEGIC_MAP => AppState::StrategicMap,
         PhaseCode::CAPITAL_SELECTION => AppState::CitySite,
@@ -401,10 +398,12 @@ fn bind_load_save_actions(
         commands.entity(entity).insert(Button);
         observe_select_slot(commands, entity, slot);
     }
-    commands
-        .entity(controls.okay)
-        .remove::<InteractionDisabled>()
-        .observe(on_okay);
+    let mut okay = commands.entity(controls.okay);
+    okay.remove::<InteractionDisabled>();
+    match mode {
+        LoadSaveMode::Load => okay.observe(on_load),
+        LoadSaveMode::Save => okay.observe(on_save),
+    };
     commands
         .entity(controls.cancel)
         .remove::<InteractionDisabled>()
@@ -453,7 +452,7 @@ fn bind_load_save_text(
     entity: Entity,
     tree: &RetailTree,
     root: &LoadSaveRoot,
-    assets: &RetailUiAssets,
+    assets: &RetailTextAssets,
 ) {
     // SetControlString uses direct resource indexes in both modes.
     let controls = &root.controls;
@@ -511,7 +510,7 @@ fn bind_load_save_text(
 fn sync_slot_colors(
     root: Single<&LoadSaveRoot, Changed<LoadSaveRoot>>,
     mut colors: Query<&mut TextColor>,
-    assets: RetailUiAssets,
+    assets: Res<RetailAssetsResource>,
 ) {
     // Only a numbered load slot gets the selected style. Choosing Auto Save
     // restores the previous row, and an editable save name keeps its ink.
@@ -527,7 +526,7 @@ fn sync_slot_colors(
 fn presentation_from_listing(
     listing: &SaveDirectoryListing,
     empty_label: &str,
-    assets: &RetailUiAssets,
+    assets: &RetailAssetsResource,
 ) -> LoadSavePresentation {
     LoadSavePresentation {
         slots: std::array::from_fn(|index| {
@@ -543,17 +542,20 @@ fn presentation_from_listing(
     }
 }
 
-fn slot_presentation(header: &SaveHeaderInfo, assets: &RetailUiAssets) -> SlotPresentation {
-    let difficulty = assets.get_string(
-        DIFFICULTY_STRING_GROUP,
-        DIFFICULTY_STRING_BASE + u16::from(header.difficulty),
-    );
+fn slot_presentation(header: &SaveHeaderInfo, assets: &RetailAssetsResource) -> SlotPresentation {
+    let year = i32::from(header.economic_year_offset) + 1815;
+    let info = if let Some(level) = header.difficulty {
+        let difficulty = assets.get_string(
+            DIFFICULTY_STRING_GROUP,
+            DIFFICULTY_STRING_BASE + u16::from(level.retail()),
+        );
+        format!("{year}, {difficulty}")
+    } else {
+        year.to_string()
+    };
     SlotPresentation {
         label: header.label.clone(),
-        info: format!(
-            "{}, {difficulty}",
-            i32::from(header.economic_year_offset) + 1815
-        ),
+        info,
     }
 }
 
@@ -690,16 +692,12 @@ fn on_cancel(
     next_state.set(returning.0);
 }
 
-fn on_okay(
+fn on_load(
     _activate: On<Activate>,
     notices: Query<(), With<LoadSaveNotice>>,
     root: Single<&LoadSaveRoot>,
-    editables: Query<&EditableText>,
     save_dir: Res<SaveDirectory>,
     returning: Res<ReturnTo>,
-    current: Option<CurrentGame>,
-    assets: Option<RetailUiAssets>,
-    retail: Option<Res<RetailAssetsResource>>,
     mut next_state: ResMut<NextState<AppState>>,
     mut commands: Commands,
 ) {
@@ -707,36 +705,42 @@ fn on_okay(
         return;
     }
     let Some(slot) = root.selected else {
-        if root.mode == LoadSaveMode::Save {
-            spawn_notice(&mut commands, LoadSaveNotice::PickSlot);
-        }
         return;
     };
-    match root.mode {
-        LoadSaveMode::Load if returning.0 != AppState::MainMenu => {
-            spawn_notice(&mut commands, LoadSaveNotice::ConfirmLoad);
-        }
-        LoadSaveMode::Load => apply_load(
-            &mut commands,
-            &save_dir.0,
-            slot,
-            None,
-            &mut next_state,
-            retail.as_deref(),
-        ),
-        LoadSaveMode::Save => {
-            let current = current.expect("saving requires an active game");
-            let label = root
-                .name_field
-                .and_then(|entity| editables.get(entity).ok())
-                .map(|field| field.value().to_string())
-                .filter(|text| !text.is_empty())
-                .unwrap_or_else(|| root.presentation.empty_label.clone());
-            match current.save(&save_dir.0, slot, &label, assets.as_ref()) {
-                Ok(()) => next_state.set(returning.0),
-                Err(error) => spawn_notice(&mut commands, LoadSaveNotice::Error(error.to_string())),
-            }
-        }
+    if returning.0 != AppState::MainMenu {
+        spawn_notice(&mut commands, LoadSaveNotice::ConfirmLoad);
+        return;
+    }
+    apply_load(&mut commands, &save_dir.0, slot, None, &mut next_state);
+}
+
+fn on_save(
+    _activate: On<Activate>,
+    notices: Query<(), With<LoadSaveNotice>>,
+    root: Single<&LoadSaveRoot>,
+    editables: Query<&EditableText>,
+    save_dir: Res<SaveDirectory>,
+    returning: Res<ReturnTo>,
+    current: CurrentGame,
+    mut next_state: ResMut<NextState<AppState>>,
+    mut commands: Commands,
+) {
+    if !notices.is_empty() {
+        return;
+    }
+    let Some(slot) = root.selected else {
+        spawn_notice(&mut commands, LoadSaveNotice::PickSlot);
+        return;
+    };
+    let label = root
+        .name_field
+        .and_then(|entity| editables.get(entity).ok())
+        .map(|field| field.value().to_string())
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| root.presentation.empty_label.clone());
+    match current.save(&save_dir.0, slot, &label) {
+        Ok(()) => next_state.set(returning.0),
+        Err(error) => spawn_notice(&mut commands, LoadSaveNotice::SaveError(error)),
     }
 }
 
@@ -828,37 +832,26 @@ fn apply_load(
     slot: SaveSlot,
     existing: Option<&GameState>,
     next_state: &mut NextState<AppState>,
-    assets: Option<&RetailAssetsResource>,
 ) {
     let path = retail_save_path(save_dir, slot);
     if !path.is_file() {
         return;
     }
     match load_game_from_path(&path, runtime_context_for_load(existing)) {
-        Ok(mut loaded) => {
-            if let Some(assets) = assets {
-                loaded
-                    .game
-                    .set_game_data(crate::ui::retail_game_data(assets));
-            }
+        Ok(loaded) => {
             let destination = loaded_game_destination(&loaded.game);
-            insert_loaded_game(commands, loaded);
+            commands.queue(move |world: &mut World| restore_game(world, loaded));
             next_state.set(destination);
         }
-        Err(error) => spawn_notice(
-            commands,
-            LoadSaveNotice::Error(
-                assets
-                    .map(|assets| load_error_text(assets, &error))
-                    .unwrap_or_else(|| error.to_string()),
-            ),
-        ),
+        Err(error) => spawn_notice(commands, LoadSaveNotice::LoadError(error)),
     }
 }
 
 fn load_error_text(assets: &RetailAssetsResource, error: &LoadGameError) -> String {
     let retail = match error {
-        LoadGameError::InvalidMagic | LoadGameError::Truncated => Some(assets.ui_string(0x2737, 7)),
+        LoadGameError::InvalidMagic
+        | LoadGameError::Truncated
+        | LoadGameError::InvalidDifficulty(_) => Some(assets.ui_string(0x2737, 7)),
         LoadGameError::UnsupportedVersion(_) => Some(assets.ui_string(0x2737, 8)),
         _ => None,
     };
@@ -884,7 +877,8 @@ fn bind_load_save_notice(
         LoadSaveNotice::ConfirmLoad => {
             assets.ui_string(CONFIRM_LOAD_STRING_GROUP, CONFIRM_LOAD_STRING_INDEX)
         }
-        LoadSaveNotice::Error(body) => body.clone(),
+        LoadSaveNotice::LoadError(error) => load_error_text(&assets, error),
+        LoadSaveNotice::SaveError(error) => error.to_string(),
     };
     linger.set_body(&mut commands, &mut assets, &body);
     commands.entity(linger.okay).remove::<InteractionDisabled>();
@@ -895,25 +889,20 @@ fn bind_load_save_notice(
                 .entity(linger.cancel)
                 .remove::<InteractionDisabled>();
         }
-        LoadSaveNotice::PickSlot | LoadSaveNotice::Error(_) => {
+        LoadSaveNotice::PickSlot | LoadSaveNotice::LoadError(_) | LoadSaveNotice::SaveError(_) => {
             commands.entity(linger.cancel).insert(Visibility::Hidden);
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn on_confirm_load_notice(
     _activate: On<Activate>,
-    roots: Query<&LoadSaveRoot>,
+    root: Single<&LoadSaveRoot>,
     save_dir: Res<SaveDirectory>,
-    session: Option<Res<GameSession>>,
+    session: Res<GameSession>,
     mut next_state: ResMut<NextState<AppState>>,
     mut commands: Commands,
-    assets: Res<RetailAssetsResource>,
 ) {
-    let Ok(root) = roots.single() else {
-        return;
-    };
     let Some(slot) = root.selected else {
         return;
     };
@@ -921,9 +910,8 @@ fn on_confirm_load_notice(
         &mut commands,
         &save_dir.0,
         slot,
-        session.as_deref().map(|session| &session.game),
+        Some(&session.game),
         &mut next_state,
-        Some(&*assets),
     );
 }
 
@@ -946,7 +934,7 @@ fn bind_flag_menu(
     mut commands: Commands,
     root: Single<Entity, Added<FlagMenuRoot>>,
     tree: RetailTree,
-    assets: RetailUiAssets,
+    assets: RetailTextAssets,
 ) {
     let root = *root;
     for (index, (label_tag, control, action)) in FLAG_MENU_ROWS.iter().copied().enumerate() {
@@ -1130,7 +1118,7 @@ mod tests {
         current
             .get(&world)
             .unwrap()
-            .save(directory, slot, label, None)
+            .save(directory, slot, label)
             .unwrap();
     }
 
@@ -1318,6 +1306,53 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn confirming_a_truncated_slot_reports_the_error_and_keeps_the_session() -> anyhow::Result<()> {
+        use crate::ui::test_support::{BEGINNING_OF_GAME, retail_app};
+
+        let mut app = retail_app(AppState::LoadSave)?;
+        let directory = tempfile::tempdir()?;
+        let path = retail_save_path(directory.path(), SaveSlot::Numbered(0));
+        std::fs::write(&path, &BEGINNING_OF_GAME[..BEGINNING_OF_GAME.len() - 1])?;
+        let original = fixture_state();
+        insert_game_session_world(app.world_mut(), original.clone());
+        app.insert_resource(SaveDirectory(directory.path().to_owned()))
+            .insert_resource(LoadSaveRequest(LoadSaveMode::Load))
+            .insert_resource(ReturnTo(AppState::StrategicMap))
+            .add_plugins(LoadSavePlugin);
+        app.update();
+        let slot = tagged(&mut app, fourcc!("slt0"));
+        let okay = tagged(&mut app, fourcc!("okay"));
+        for entity in [slot, okay] {
+            app.world_mut().trigger(Activate { entity });
+            app.update();
+        }
+        let confirm = app
+            .world_mut()
+            .query::<(Entity, &RetailTag)>()
+            .iter(app.world())
+            .find(|(entity, tag)| *entity != okay && tag.0 == fourcc!("okay"))
+            .expect("generated confirmation dialog")
+            .0;
+        app.world_mut().trigger(Activate { entity: confirm });
+        app.update();
+        let notice = app
+            .world_mut()
+            .query::<&LoadSaveNotice>()
+            .single(app.world())?;
+        assert!(matches!(
+            notice,
+            LoadSaveNotice::LoadError(LoadGameError::Truncated)
+        ));
+        assert_eq!(app.world().resource::<GameSession>().game, original);
+        assert_eq!(
+            app.world().resource::<State<AppState>>().get(),
+            &AppState::LoadSave
+        );
+        Ok(())
+    }
+
+    #[test]
     fn selecting_a_save_slot_starts_editing_its_label_and_saves() {
         let mut app = test_app(AppState::StrategicMap);
         let game = fixture_state();
@@ -1371,6 +1406,9 @@ mod tests {
         assert_eq!(loaded.help_index, app.world().resource::<Briefings>().0);
 
         let mut menu = test_app(AppState::MainMenu);
+        let catalog = imperialism_core::GameData::from_news_story_ids(vec![32, 7, 45])
+            .with_capital_name_affixes("Capital of ", "");
+        menu.insert_resource(crate::ui::GameCatalog(catalog.clone()));
         menu.insert_resource(SaveDirectory(directory.path().to_owned()));
         menu.insert_resource(LoadSaveRequest(LoadSaveMode::Load));
         menu.world_mut()
@@ -1384,6 +1422,14 @@ mod tests {
         }
         menu.update();
         assert_eq!(menu.world().resource::<Briefings>().0, loaded.help_index);
+        assert_eq!(
+            menu.world().resource::<GameSession>().game.game_data(),
+            &catalog
+        );
+        assert_eq!(
+            menu.world().resource::<State<AppState>>().get(),
+            &AppState::StrategicMap
+        );
     }
 
     #[test]
@@ -1411,18 +1457,38 @@ mod tests {
     }
 
     #[test]
-    fn successful_load_replaces_the_session_and_enters_the_saved_phase() {
+    fn confirmed_load_replaces_the_session_and_restores_the_catalog() {
         let original = fixture_state();
-        let session = GameSession::new(original.clone());
         let dir = tempfile::tempdir().unwrap();
-        save_fixture(dir.path(), SaveSlot::Numbered(1), &session, "England");
-        let bytes = std::fs::read(retail_save_path(dir.path(), SaveSlot::Numbered(1))).unwrap();
-        let loaded =
-            load_game_from_bytes(&bytes, runtime_context_for_load(Some(&original))).unwrap();
-        assert_eq!(loaded.game, reloaded_fixture_state());
+        save_fixture(
+            dir.path(),
+            SaveSlot::Numbered(1),
+            &GameSession::new(original.clone()),
+            "England",
+        );
+        let catalog = imperialism_core::GameData::from_news_story_ids(vec![8, 3, 5]);
+        let mut app = test_app(AppState::LoadSave);
+        insert_game_session_world(app.world_mut(), original);
+        app.insert_resource(crate::ui::GameCatalog(catalog.clone()))
+            .insert_resource(SaveDirectory(dir.path().to_owned()))
+            .insert_resource(ReturnTo(AppState::StrategicMap))
+            .insert_resource(LoadSaveRequest(LoadSaveMode::Load));
+        app.update();
+        let slot = tagged(&mut app, fourcc!("slt1"));
+        app.world_mut().trigger(Activate { entity: slot });
+        let confirm = app
+            .world_mut()
+            .spawn_empty()
+            .observe(on_confirm_load_notice)
+            .id();
+        app.world_mut().trigger(Activate { entity: confirm });
+        app.update();
+        let mut expected = reloaded_fixture_state();
+        expected.set_game_data(catalog);
+        assert_eq!(app.world().resource::<GameSession>().game, expected);
         assert_eq!(
-            loaded_game_destination(&loaded.game),
-            AppState::StrategicMap
+            app.world().resource::<State<AppState>>().get(),
+            &AppState::StrategicMap
         );
     }
 
@@ -1444,6 +1510,53 @@ mod tests {
             peek_save_header(&bytes).map(|header| header.label),
             Some("Second".to_owned())
         );
+    }
+
+    #[test]
+    fn command_line_load_starts_on_the_saved_screen() {
+        use crate::ui::{GameCatalog, test_support};
+        use imperialism_core::{GameData, TurnState};
+
+        for (phase, expected) in [
+            (PhaseCode::CAPITAL_SELECTION, AppState::CitySite),
+            (PhaseCode::STRATEGIC_MAP, AppState::StrategicMap),
+        ] {
+            let mut parts = test_support::beginning_of_game_parts();
+            let t = parts.turn;
+            parts.turn = TurnState::new(
+                t.scenario_map,
+                t.economic_turn,
+                t.diplomacy_year_term_raw,
+                t.selected_asset_set,
+                phase,
+                t.turn_flow_status_flags,
+                t.phase_state_by_decade,
+                t.difficulty,
+                t.active_nation,
+            );
+            let game = GameState::from_parts(parts);
+            // The slot writer would replace either phase with HOME_PLACEMENT.
+            let bytes = imperialism_formats::LegacySaveV62::from_game_state(
+                &game,
+                test_support::beginning_map_view_origin(),
+                &default(),
+                &[],
+                &default(),
+                "Startup",
+            )
+            .to_bytes();
+            let loaded = load_game_from_bytes(&bytes, test_support::beginning_context()).unwrap();
+            let catalog = GameData::from_news_story_ids(vec![8, 3, 5]);
+            let mut app = App::new();
+            app.add_plugins(bevy::state::app::StatesPlugin)
+                .insert_resource(GameCatalog(catalog.clone()));
+            crate::initialize_app_state(&mut app, Some(loaded));
+            assert_eq!(app.world().resource::<State<AppState>>().get(), &expected);
+            let restored = &app.world().resource::<GameSession>().game;
+            assert_eq!(restored.turn().phase(), phase);
+            assert_eq!(restored.game_data(), &catalog);
+            assert_eq!(restored.rng(), game.rng());
+        }
     }
 
     #[test]
@@ -1512,7 +1625,7 @@ mod tests {
             t.active_nation,
         );
         let mut game = GameState::from_parts(parts);
-        let data = ui::retail_game_data(app.world().resource::<RetailAssetsResource>());
+        let data = app.world().resource::<ui::GameCatalog>().0.clone();
         game.set_game_data(data.clone());
         assert_eq!(game.advance_turn(), TurnStop::Newspaper);
         insert_game_session_world(app.world_mut(), game);

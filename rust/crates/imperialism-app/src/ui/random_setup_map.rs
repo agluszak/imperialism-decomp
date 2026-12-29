@@ -23,7 +23,7 @@ const OFF_MAP_PALETTE: u8 = 0x10;
 #[derive(Component, Default)]
 struct RandomSetupMapPreview {
     preview: SatellitePreview,
-    rendered: bool,
+    nation: Option<MajorNationId>,
 }
 
 #[derive(Component, Default)]
@@ -135,31 +135,20 @@ fn render_map_preview(
     generated_preview: Res<RandomSetupPreview>,
     retail_assets: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
-    mut maps: Query<(Entity, &mut RandomSetupMapPreview, Option<&mut ImageNode>)>,
+    mut maps: Query<(Entity, &mut RandomSetupMapPreview, Option<&ImageNode>)>,
 ) {
-    let state_changed = setup.is_changed() || generated_preview.is_changed();
     for (entity, mut map_preview, image_node) in &mut maps {
-        if !state_changed && map_preview.rendered {
+        if !generated_preview.is_changed() && map_preview.nation == Some(setup.nation) {
             continue;
         }
-        map_preview.rendered = true;
+        map_preview.nation = Some(setup.nation);
 
         let generated = &generated_preview.0;
 
         map_preview.preview = compose_preview(generated.map.tiles(), setup.nation);
         let palette = retail_assets.assets().default_dib_palette();
         let image = map_preview.preview.to_image(palette);
-        if let Some(mut image_node) = image_node {
-            if let Some(mut existing) = images.get_mut(&image_node.image) {
-                *existing = image;
-            } else {
-                image_node.image = images.add(image);
-            }
-        } else {
-            commands
-                .entity(entity)
-                .insert(ImageNode::new(images.add(image)));
-        }
+        super::retail_raster::draw_map_image(&mut commands, &mut images, entity, image_node, image);
     }
 }
 

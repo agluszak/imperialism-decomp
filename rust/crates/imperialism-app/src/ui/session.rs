@@ -1,11 +1,19 @@
 use super::GamePreferences;
 use super::strategic_map::StrategicMapSession;
-use crate::{AppState, RetailAssetsResource, ReturnTo};
+use crate::{AppState, ReturnTo};
 use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::World;
 use bevy::prelude::*;
-use imperialism_core::{GameData, GameState, MajorNationId, PhaseCode, TileId, TurnStop};
+use imperialism_core::{
+    GameData, GameState, MajorNationId, PhaseCode, TileId, TurnStop, capital_selection_view_origin,
+    enter_strategic_map_without_capital_selection, requires_capital_site_selection,
+};
 use imperialism_formats::{BattleReportText, CityWindowLayout, HelpIndex, LoadedGame};
+
+/// Immutable simulation inputs shared by new games and all save entry points.
+/// The save format deliberately omits them.
+#[derive(Resource)]
+pub(crate) struct GameCatalog(pub GameData);
 
 /// Authoritative in-memory game owned by the running Bevy app.
 #[derive(Resource, Debug, PartialEq)]
@@ -46,11 +54,14 @@ impl GameSession {
     }
 }
 
-pub(crate) fn insert_loaded_game(commands: &mut Commands, loaded: LoadedGame) {
-    commands.queue(move |world: &mut World| insert_loaded_game_world(world, loaded));
+pub(crate) fn restore_game(world: &mut World, mut loaded: LoadedGame) {
+    loaded
+        .game
+        .set_game_data(world.resource::<GameCatalog>().0.clone());
+    install_session(world, loaded);
 }
 
-pub(crate) fn insert_loaded_game_world(world: &mut World, loaded: LoadedGame) {
+fn install_session(world: &mut World, loaded: LoadedGame) {
     world.insert_resource(GameSession::new(loaded.game));
     world.insert_resource(StrategicMapSession::from_origin(loaded.map_view_origin));
     world.insert_resource(CityWindows(loaded.city_windows));
@@ -58,13 +69,9 @@ pub(crate) fn insert_loaded_game_world(world: &mut World, loaded: LoadedGame) {
     world.insert_resource(BattleReportPresentation(loaded.battle_report_text));
 }
 
-pub(crate) fn insert_game_session(commands: &mut Commands, game: GameState) {
-    insert_loaded_game(commands, loaded_from_game(game));
-}
-
 #[cfg(test)]
 pub(crate) fn insert_game_session_world(world: &mut World, game: GameState) {
-    insert_loaded_game_world(world, loaded_from_game(game));
+    install_session(world, new_session(game, TileId::new(1)));
 }
 
 pub(crate) fn remove_game_session(commands: &mut Commands) {
@@ -75,21 +82,14 @@ pub(crate) fn remove_game_session(commands: &mut Commands) {
     commands.remove_resource::<BattleReportPresentation>();
 }
 
-fn loaded_from_game(game: GameState) -> LoadedGame {
+fn new_session(game: GameState, map_view_origin: TileId) -> LoadedGame {
     LoadedGame {
         game,
-        map_view_origin: TileId::new(1),
+        map_view_origin,
         city_windows: CityWindowLayout::default(),
         battle_report_text: Vec::new(),
         help_index: HelpIndex::default(),
     }
-}
-
-pub(crate) fn retail_game_data(assets: &RetailAssetsResource) -> GameData {
-    assets
-        .assets()
-        .game_data()
-        .expect("retail simulation data must load")
 }
 
 /// Route a core continuation before scheduling any screen or playing its music.
@@ -102,6 +102,24 @@ pub(super) struct TurnNavigation<'w, 's> {
 }
 
 impl TurnNavigation<'_, '_> {
+    pub(super) fn start_game(&mut self, mut game: GameState, catalog: &GameCatalog) {
+        game.set_game_data(catalog.0.clone());
+        let nation = MajorNationId::from_nation(game.turn().active_nation)
+            .expect("a new game starts with the human major nation");
+        let origin = if game.turn().scenario_map.is_none()
+            && requires_capital_site_selection(game.turn().difficulty)
+        {
+            self.next.set(AppState::CitySite);
+            capital_selection_view_origin(game.map(), nation)
+        } else {
+            let stop = enter_strategic_map_without_capital_selection(&mut game, nation);
+            self.apply(&mut game, stop);
+            TileId::new(1)
+        };
+        self.commands
+            .queue(move |world: &mut World| install_session(world, new_session(game, origin)));
+    }
+
     pub(super) fn apply(&mut self, game: &mut GameState, stop: TurnStop) {
         if stop == TurnStop::SessionEnded {
             remove_game_session(&mut self.commands);

@@ -2,10 +2,9 @@ use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::random_setup_map;
 use crate::ui::retail::{RADIO_CLUSTER_FRAME_PALETTE, RetailTree, RetailUiAssets};
-use crate::ui::session::{TurnNavigation, retail_game_data};
+use crate::ui::session::{GameCatalog, TurnNavigation};
 use crate::ui::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
-use crate::ui::{insert_game_session, insert_loaded_game};
-use crate::{AppState, RandomGameNamesResource, RetailAssetsResource};
+use crate::{AppState, RandomGameNamesResource};
 use bevy::ecs::system::SystemParam;
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
@@ -244,24 +243,7 @@ fn bind_random_setup_controls(
     commands
         .entity(okay)
         .remove::<InteractionDisabled>()
-        .observe(
-            |_: On<Activate>,
-             setup: Res<RandomGameSetup>,
-             preview: Res<RandomSetupPreview>,
-             names: Res<RandomGameNamesResource>,
-             retail: Res<RetailAssetsResource>,
-             mut navigation: TurnNavigation,
-             mut commands: Commands| {
-                accept_random_setup(
-                    &setup,
-                    &preview,
-                    &names.0,
-                    &retail,
-                    &mut commands,
-                    &mut navigation,
-                );
-            },
-        );
+        .observe(accept_random_setup);
 
     commands.entity(tree.find(root, fourcc!("cncl"))).observe(
         |_: On<Activate>, mut next_state: ResMut<NextState<AppState>>| {
@@ -483,42 +465,24 @@ fn on_country_name_edited(
 }
 
 fn accept_random_setup(
-    setup: &RandomGameSetup,
-    preview: &RandomSetupPreview,
-    names: &RandomGameNames,
-    assets: &RetailAssetsResource,
-    commands: &mut Commands,
-    navigation: &mut TurnNavigation,
+    _: On<Activate>,
+    setup: Res<RandomGameSetup>,
+    preview: Res<RandomSetupPreview>,
+    names: Res<RandomGameNamesResource>,
+    catalog: Res<GameCatalog>,
+    mut navigation: TurnNavigation,
 ) {
     // Live play still uses a fixed Accept CRT seed until wall-clock CRT wiring lands.
-    let mut game = create_random_game(
+    let game = create_random_game(
         &preview.0,
         setup.nation,
         setup.difficulty,
         &setup.country_name,
         setup.name_mode == NationNameMode::Historical,
         1,
-        names,
+        &names.0,
     );
-    game.set_game_data(retail_game_data(assets));
-    if requires_capital_site_selection(setup.difficulty) {
-        let map_view_origin = capital_selection_view_origin(game.map(), setup.nation);
-        insert_loaded_game(
-            commands,
-            imperialism_formats::LoadedGame {
-                game,
-                map_view_origin,
-                city_windows: imperialism_formats::CityWindowLayout::default(),
-                battle_report_text: Vec::new(),
-                help_index: Default::default(),
-            },
-        );
-        navigation.next.set(AppState::CitySite);
-    } else {
-        let stop = enter_strategic_map_without_capital_selection(&mut game, setup.nation);
-        navigation.apply(&mut game, stop);
-        insert_game_session(commands, game);
-    }
+    navigation.start_game(game, &catalog);
 }
 
 fn regenerate_random_setup_planet(
@@ -527,15 +491,18 @@ fn regenerate_random_setup_planet(
     preview: &mut RandomSetupPreview,
 ) {
     setup.planet_seed = generate_english_name(&mut setup.name_rng);
-    update_random_setup_preview(
-        preview,
-        generate_random_setup_preview_with_clock_seed(
+    preview.regenerate(setup, clock_seed);
+}
+
+impl RandomSetupPreview {
+    fn regenerate(&mut self, setup: &RandomGameSetup, clock_seed: u32) {
+        self.0 = generate_random_setup_preview_with_clock_seed(
             setup.planet_seed.as_bytes(),
             setup.topology,
             clock_seed,
             RetailCrtRng::from_state(clock_seed),
-        ),
-    );
+        );
+    }
 }
 
 fn open_planet_seed_dialog(commands: &mut Commands) {
@@ -592,23 +559,10 @@ fn commit_planet_seed_dialog(commit: &mut PlanetSeedCommit<'_, '_>) {
     let draft = editable.value().to_string();
     if !draft.is_empty() && draft != commit.setup.planet_seed {
         commit.setup.planet_seed = draft;
-        update_random_setup_preview(
-            &mut commit.preview,
-            generate_random_setup_preview_with_clock_seed(
-                commit.setup.planet_seed.as_bytes(),
-                commit.setup.topology,
-                commit.clock_seed.0,
-                RetailCrtRng::from_state(commit.clock_seed.0),
-            ),
-        );
+        commit
+            .preview
+            .regenerate(&commit.setup, commit.clock_seed.0);
     }
-}
-
-fn update_random_setup_preview(
-    preview: &mut RandomSetupPreview,
-    generated: imperialism_core::RandomSetupPreview,
-) {
-    preview.0 = generated;
 }
 
 #[cfg(test)]
