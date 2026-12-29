@@ -75,6 +75,10 @@ pub enum TurnAdvice {
 impl GameState {
     pub fn visit_management_screen(&mut self, screen: ManagementScreen) {
         self.turn.turn_flow_status_flags |= screen.flag();
+        // TSimMgr only calls SetLastDiploEffort for the optional diplomacy map.
+        if screen == ManagementScreen::Diplomacy && self.turn.phase == PhaseCode::STRATEGIC_MAP {
+            self.diplomacy.last_diplomatic_effort_turn = self.turn.economic_turn as i16;
+        }
     }
 
     /// ShowTerrainMap suppresses all unvisited buttons for an eliminated player.
