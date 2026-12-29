@@ -154,6 +154,7 @@ impl GameState {
 
     /// Turn-machine case `0x19`.
     pub fn do_elimination_phase(&mut self) -> EliminationOutcome {
+        self.turn.phase = PhaseCode::CITY_AND_TRANSPORT;
         let mut outcome = EliminationOutcome::Continue;
         if matches!(
             self.status_of(self.turn.active_nation),
@@ -614,7 +615,9 @@ mod tests {
     fn elimination_continues_when_every_great_power_still_holds_land() {
         let mut state = game_state();
         keep_all_majors_alive(&mut state);
+        state.turn.phase = PhaseCode::ELIMINATION;
         assert_eq!(state.do_elimination_phase(), EliminationOutcome::Continue);
+        assert_eq!(state.turn.phase, PhaseCode::CITY_AND_TRANSPORT);
     }
 
     #[test]

@@ -597,18 +597,15 @@ impl GameState {
                         self.continuation = TurnContinuation::PostCombatReports;
                     }
                 }
-                PhaseCode::ELIMINATION => {
-                    self.turn.phase = PhaseCode::CITY_AND_TRANSPORT;
-                    match self.do_elimination_phase() {
-                        EliminationOutcome::Continue => {}
-                        EliminationOutcome::PlayerEliminated => {
-                            self.continuation = TurnContinuation::PlayerEliminated;
-                        }
-                        EliminationOutcome::Victory => {
-                            self.continuation = TurnContinuation::Victory;
-                        }
+                PhaseCode::ELIMINATION => match self.do_elimination_phase() {
+                    EliminationOutcome::Continue => {}
+                    EliminationOutcome::PlayerEliminated => {
+                        self.continuation = TurnContinuation::PlayerEliminated;
                     }
-                }
+                    EliminationOutcome::Victory => {
+                        self.continuation = TurnContinuation::Victory;
+                    }
+                },
                 PhaseCode::QUARTER_GATE => {
                     if self.quarter_gate() == QuarterGateResult::DecadeCinematic {
                         self.continuation = TurnContinuation::DecadeCinematic;
