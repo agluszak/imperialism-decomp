@@ -271,7 +271,6 @@ pub(super) fn scenario_city(
         CITY_STOCK_PRESET_BY_DIFFICULTY[difficulty],
         production,
         labor,
-        human,
     );
     // Fresh `TCity::ICity` derives this capacity after `TCountry` has assembled its
     // ordered owned-region list. Pending action 9 starts below the upgraded threshold,

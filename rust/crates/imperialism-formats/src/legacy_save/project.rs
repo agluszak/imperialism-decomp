@@ -929,10 +929,7 @@ impl LegacySaveV62 {
             let slot = usize::from(major_id.get());
             let nation_id = major_id.nation();
             let great_power = nation.great_power();
-            let city = great_power
-                .city
-                .as_ref()
-                .expect("retail great power has a city");
+            let common = country_common(&great_power.country);
             let towns = great_power
                 .post_city
                 .towns
@@ -958,11 +955,12 @@ impl LegacySaveV62 {
                     )
                 })
                 .collect();
-            let city = city.city_state();
             let foreign_minister_personality = foreign_minister_personality(
                 nation,
                 self.simulation.game_setup.foreign_minister_policy_ids[slot],
             );
+            let (city, economy) =
+                great_power_state(great_power, common.status(), foreign_minister_personality);
             let auto = match nation {
                 LegacyMajorNationState::Auto(auto) => Some(AutoGreatPowerState {
                     zone_targets: ai_zone_targets(
@@ -980,8 +978,8 @@ impl LegacySaveV62 {
             };
             let major = MajorNation {
                 auto,
-                common: country_common(&great_power.country),
-                economy: great_power_state(great_power, foreign_minister_personality),
+                common,
+                economy,
                 city,
                 towns,
             };
@@ -1387,34 +1385,32 @@ fn minor_trade_state(nation: &LegacyMinorState) -> MinorTradeState {
 
 fn great_power_state(
     nation: &LegacyGreatPowerState,
+    status: CountryStatus,
     foreign_minister_personality: ForeignMinisterPersonality,
-) -> GreatPowerState {
+) -> (CityState, GreatPowerState) {
     let prefix = &nation.prefix;
     let post = &nation.post_city;
-    let foreign_minister = nation
-        .ministers
-        .foreign
-        .as_ref()
-        .expect("retail great power has a foreign minister");
-    let defense_minister = nation
-        .ministers
-        .defense
-        .as_ref()
-        .expect("retail great power has a defense minister");
-    let interior_minister = nation
-        .ministers
-        .interior
-        .as_ref()
-        .expect("retail great power has an interior minister");
-    GreatPowerState {
+    let foreign = nation.ministers.foreign.as_ref();
+    let interior = nation.ministers.interior.as_ref();
+    let defense = nation.ministers.defense.as_ref();
+    // TGreatPower::ReadFrom reads the four presence bits together. Only
+    // BecomeProtectorateOf removes the entire group in a standalone game.
+    let city = match (&nation.city, foreign, interior, defense) {
+        (Some(city), Some(_), Some(_), Some(_)) => city.city_state(),
+        (None, None, None, None) if matches!(status, CountryStatus::ProtectorateOf(_)) => {
+            CityState::inactive()
+        }
+        _ => panic!("unexpected city and minister records for {status:?}"),
+    };
+    let economy = GreatPowerState {
         diplomacy_eligible: prefix.diplomacy_eligible != 0,
         foreign_minister_personality,
-        foreign_minister_skill_index: foreign_minister.skill_index,
-        foreign_trade: foreign_trade_state(foreign_minister),
-        development_grant_by_nation: NationTable::from_array(
-            foreign_minister.development_grant_by_nation,
-        ),
-        defense_minister_skill_index: defense_minister.skill_index,
+        foreign_minister_skill_index: foreign.map_or(0, |minister| minister.skill_index),
+        foreign_trade: foreign.map_or_else(ForeignTradeState::inactive, foreign_trade_state),
+        development_grant_by_nation: foreign
+            .map(|minister| NationTable::from_array(minister.development_grant_by_nation))
+            .unwrap_or_default(),
+        defense_minister_skill_index: defense.map_or(0, |minister| minister.skill_index),
         capacities: NationCapacities::from_array(prefix.capacities),
         grant_total_cost: prefix.grant_total_cost,
         unfilled_trade_offer_count: prefix.unfilled_trade_offer_count,
@@ -1439,8 +1435,8 @@ fn great_power_state(
             prefix.remembered_trade_offers_by_resource,
         ),
         deal_book: deal_book_state(&prefix.diplomacy_tracked_slots),
-        pending_ship: pending_ship(interior_minister),
-        interior_civilian: Box::new(interior_civilian_state(interior_minister)),
+        pending_ship: interior.and_then(pending_ship),
+        interior_civilian: Box::new(interior.map(interior_civilian_state).unwrap_or_default()),
         aid_allocation_by_minor_nation: MinorNationTable::from_array(
             prefix
                 .aid_allocation_by_minor_nation
@@ -1467,7 +1463,8 @@ fn great_power_state(
         army_movement_budget: post.army_movement_budget,
         aid_allocation_total: post.aid_allocation_total,
         military_expenses: post.military_expenses,
-    }
+    };
+    (city, economy)
 }
 
 fn interior_civilian_state(minister: &LegacyInteriorMinisterState) -> InteriorCivilianState {
