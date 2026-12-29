@@ -505,7 +505,7 @@ impl GameState {
             }
 
             for nation in MajorNationId::all() {
-                if !self.nation_slot_eligible_for_event_processing(nation) {
+                if !self.nation_is_eligible_for_optional_phase(nation.nation()) {
                     continue;
                 }
                 if self.nations.major(nation).economy.diplomacy_eligible {
@@ -552,7 +552,7 @@ impl GameState {
     pub(crate) fn consume_interactive_technology_unlock(&mut self) -> Option<Technology> {
         let nation = MajorNationId::from_nation(self.turn.active_nation)?;
         if self.turn.turn_cooldown_defer_counter < 1
-            && self.nation_slot_eligible_for_event_processing(nation)
+            && self.nation_is_eligible_for_optional_phase(nation.nation())
         {
             self.turn.turn_cooldown_defer_counter = 0;
             self.acknowledge_technology_unlock(nation)
@@ -564,21 +564,17 @@ impl GameState {
     pub(crate) fn consume_non_interactive_technology_unlocks(&mut self) {
         let active = MajorNationId::from_nation(self.turn.active_nation);
         for nation in MajorNationId::all() {
+            if !self.nations.major_is_present(nation) {
+                continue;
+            }
             let interactive = active == Some(nation)
                 && self.turn.turn_cooldown_defer_counter < 1
-                && self.nation_slot_eligible_for_event_processing(nation);
+                && self.nation_is_eligible_for_optional_phase(nation.nation());
             if interactive {
                 continue;
             }
             while self.acknowledge_technology_unlock(nation).is_some() {}
         }
-    }
-
-    fn nation_slot_eligible_for_event_processing(&self, nation: MajorNationId) -> bool {
-        !matches!(
-            self.nations.major(nation).common.status(),
-            CountryStatus::ProtectorateOf(_)
-        )
     }
 
     fn apply_ability_unlock(&mut self, tech_id: Technology, nation: MajorNationId) {

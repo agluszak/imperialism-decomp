@@ -206,8 +206,8 @@ impl GameState {
             port_tile: tile,
         }));
 
-        for nation in MajorNationId::all() {
-            if let Some(auto) = self.nations.major_mut(nation).auto.as_mut()
+        for nation in self.nations.majors.values_mut() {
+            if let Some(auto) = nation.auto.as_mut()
                 && auto.zone_targets.len() == usize::from(ordinal.get())
             {
                 auto.zone_targets.push(AiTargetState::Unmarked);
