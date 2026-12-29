@@ -11,8 +11,10 @@ ui-codegen-check:
 [doc('Complete local verification: builds + gates + tests + integrity + runtime suite')]
 [group('gates')]
 precommit:
-  just --jobs 2 _precommit-builds
-  just --jobs 4 _precommit-after-build
+  # VFS-backed Docker hosts copy the entire toolchain per container. Limit
+  # concurrent recipes there without reducing parallelism inside the compiler.
+  just --jobs "${PRECOMMIT_JOBS:-2}" _precommit-builds
+  just --jobs "${PRECOMMIT_JOBS:-4}" _precommit-after-build
 
 [private]
 [parallel]
@@ -105,7 +107,8 @@ noop-audit *args:
 test:
   # Off-screen: a few of these exercise the Wine harness end to end, and without this
   # they map a game window on the developer's desktop and steal focus mid-run.
-  IMPERIALISM_RUNTIME_DISPLAY=virtual uv run python -m unittest discover -s tests/tools
+  # Buffer the simulated failures printed by CLI tests until a real assertion fails.
+  IMPERIALISM_RUNTIME_DISPLAY=virtual uv run python -m unittest discover -b -s tests/tools
 
 [doc('Audit every ported ReadFrom/WriteTo for save-file byte desync against the listing')]
 [group('reports')]
