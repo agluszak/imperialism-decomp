@@ -255,23 +255,16 @@ fn fort_marker_offset(state: &GameState, tile: TileId) -> Option<u16> {
     Some(picture << 6)
 }
 
-pub(super) fn town_transport_linked(state: &GameState, tile: TileId) -> bool {
-    let Some(owner) = state.map()[tile]
+/// TMapMgr::GetTown returns no town for a missing owner. GetTownOffset
+/// uses the linked sprite whenever there is no corresponding town marker.
+fn town_transport_linked(state: &GameState, tile: TileId) -> bool {
+    state.map()[tile]
         .owner_nation
         .and_then(TileOwnerTag::nation)
-    else {
-        return true;
-    };
-    let Some(major) = MajorNationId::from_nation(owner) else {
-        return true;
-    };
-    state
-        .nations()
-        .major(major)
-        .towns
-        .get(&tile)
-        .map(|town| town.transport_linked)
-        .unwrap_or(true)
+        .and_then(MajorNationId::from_nation)
+        .and_then(|major| state.nations().try_major(major))
+        .and_then(|major| major.towns.get(&tile))
+        .is_none_or(|town| town.transport_linked)
 }
 
 fn blit_improvement_sprite(pictures: &[IndexedPicture], offset: u16, surface: &mut IndexedPicture) {
@@ -412,4 +405,29 @@ fn blit_resource_overlay(
         IVec2::new(dest_x, dest_y),
         RIVER_MASK_TRANSPARENT_INDEX,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transport_marker_uses_the_no_town_fallback_after_owner_elimination() {
+        let mut parts = crate::ui::test_support::beginning_of_game_parts();
+        let live = MajorNationId::new(4);
+        let removed = MajorNationId::new(1);
+        let mut major = parts.nations.major(live).clone();
+        let (&disconnected, town) = major.towns.first_mut().unwrap();
+        town.transport_linked = false;
+        let stale = *parts.nations.major(removed).towns.keys().next().unwrap();
+        parts.map[disconnected].owner_nation = Some(TileOwnerTag::from_nation(live.nation()));
+        parts.map[stale].owner_nation = Some(TileOwnerTag::from_nation(removed.nation()));
+        parts.nations = Nations::new(
+            indexmap::indexmap! { live => major },
+            indexmap::IndexMap::new(),
+        );
+        let game = GameState::from_parts(parts);
+        assert!(!town_transport_linked(&game, disconnected));
+        assert!(town_transport_linked(&game, stale));
+    }
 }

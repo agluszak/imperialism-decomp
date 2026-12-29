@@ -1,7 +1,7 @@
 use super::GameSession;
 use super::RetailUiAssets;
 use super::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cursor};
-use super::diplomacy_map::{DiplomacyMapGeometry, compose_diplomacy_map};
+use super::diplomacy_map::{DiplomacyMapGeometry, compose_diplomacy_map, diplomacy_map_owners};
 use super::fill_brackets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
@@ -875,7 +875,7 @@ fn bind_diplomacy_controls(
         &mut session.game,
         NationId::all(),
     );
-    spawn_diplomacy_map_icons(commands, map, icon_atlas);
+    spawn_diplomacy_map_icons(commands, map, icon_atlas, session.game.nations());
 
     let map_key = tree.find(information, fourcc!("mkey"));
     let map_key_owner = assets.picture(PictureId::new(0x1393));
@@ -981,8 +981,13 @@ fn bind_diplomacy_radio(
     control
 }
 
-fn spawn_diplomacy_map_icons(commands: &mut Commands, map: Entity, icon_atlas: Handle<Image>) {
-    for nation in NationId::all() {
+fn spawn_diplomacy_map_icons(
+    commands: &mut Commands,
+    map: Entity,
+    icon_atlas: Handle<Image>,
+    nations: &Nations,
+) {
+    for (nation, _) in nations.common_states() {
         for kind in [
             DiplomacyNationIconKind::Compatibility,
             DiplomacyNationIconKind::Order,
@@ -1709,6 +1714,15 @@ fn sync_diplomacy_information(
         _ => view.map_key_owner.clone(),
     };
 
+    let Some(framed) = state.nations().common(screen.framed_nation) else {
+        for (_, _, _, mut visibility) in &mut icons {
+            visibility.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    };
+    let framed_economy = MajorNationId::from_nation(screen.framed_nation)
+        .and_then(|major| state.nations().try_major(major))
+        .map(|major| &major.economy);
     let show_compat = !matches!(
         screen.mode,
         DiplomacyMode::Information {
@@ -1722,9 +1736,10 @@ fn sync_diplomacy_information(
             overlay: DiplomacyInformationOverlay::Trade,
         } | DiplomacyMode::Trade(_)
     );
-    let framed_major = MajorNationId::from_nation(screen.framed_nation);
-    let framed_trade = state.nation(screen.framed_nation);
     for (icon, mut image, mut node, mut visibility) in &mut icons {
+        let trade_policy = framed.trade_policy_by_nation[icon.nation];
+        let colony_boycott = show_trade_orders
+            && framed_economy.is_some_and(|economy| economy.colony_boycott_flags[icon.nation] != 0);
         let (atlas_offset, left_offset, top_offset) = match icon.kind {
             DiplomacyNationIconKind::Compatibility => {
                 let level = state.diplomacy().mission_levels[screen.framed_nation][icon.nation];
@@ -1744,63 +1759,40 @@ fn sync_diplomacy_information(
                     DiplomacyMode::Information {
                         overlay: DiplomacyInformationOverlay::RelationshipType,
                     }
-                    | DiplomacyMode::Treaty(_) => framed_major.and_then(|major| {
-                        state
-                            .nations()
-                            .major(major)
-                            .economy
-                            .diplomacy_policy_by_nation[icon.nation]
+                    | DiplomacyMode::Treaty(_) => framed_economy.and_then(|economy| {
+                        economy.diplomacy_policy_by_nation[icon.nation]
                             .and_then(diplomacy_policy_icon_offset)
                     }),
                     DiplomacyMode::Information {
                         overlay: DiplomacyInformationOverlay::Trade,
                     }
-                    | DiplomacyMode::Trade(_) => framed_trade.and_then(|common| {
-                        let policy = common.trade_policy_by_nation[icon.nation];
-                        let colony_boycott = framed_major.is_some_and(|major| {
-                            state.nations().major(major).economy.colony_boycott_flags[icon.nation]
-                                != 0
-                        });
-                        if policy == TradePolicyScore::BOYCOTT && colony_boycott {
+                    | DiplomacyMode::Trade(_) => {
+                        if trade_policy == TradePolicyScore::BOYCOTT && colony_boycott {
                             Some(0x190)
                         } else {
-                            trade_policy_icon_offset(policy)
+                            trade_policy_icon_offset(trade_policy)
                         }
-                    }),
+                    }
                     DiplomacyMode::Information {
                         overlay: DiplomacyInformationOverlay::RelationshipNotch,
                     }
-                    | DiplomacyMode::Grant(_) => framed_major.and_then(|major| {
-                        state
-                            .nations()
-                            .major(major)
-                            .economy
-                            .diplomacy_grants_by_nation[icon.nation]
+                    | DiplomacyMode::Grant(_) => framed_economy.and_then(|economy| {
+                        economy.diplomacy_grants_by_nation[icon.nation]
                             .and_then(diplomacy_grant_icon_offset)
                     }),
                     _ => None,
                 };
                 (atlas_offset, 0.0, 8.0)
             }
-            DiplomacyNationIconKind::Boycott => {
-                let mut offset_overlay = false;
-                let show = show_trade_orders
-                    && framed_major.is_some_and(|major| {
-                        state.nations().major(major).economy.colony_boycott_flags[icon.nation] != 0
-                    })
-                    && !framed_trade.is_some_and(|common| {
-                        common.trade_policy_by_nation[icon.nation] == TradePolicyScore::BOYCOTT
-                    });
-                let atlas_offset = if show {
-                    offset_overlay = framed_trade.is_some_and(|common| {
-                        common.trade_policy_by_nation[icon.nation] != TradePolicyScore::NEUTRAL
-                    });
-                    Some(0xc0)
+            DiplomacyNationIconKind::Boycott => (
+                (colony_boycott && trade_policy != TradePolicyScore::BOYCOTT).then_some(0xc0),
+                if trade_policy == TradePolicyScore::NEUTRAL {
+                    0.0
                 } else {
-                    None
-                };
-                (atlas_offset, if offset_overlay { 16.0 } else { 0.0 }, 8.0)
-            }
+                    16.0
+                },
+                8.0,
+            ),
         };
         let Some(atlas_offset) = atlas_offset else {
             *visibility = Visibility::Hidden;
@@ -1836,11 +1828,6 @@ fn render_diplomacy_map(
     let (entity, image_node) = map.into_inner();
     let state = &session.game;
     let framed = screen.framed_nation;
-    let owner_at = |tile: TileId| {
-        state.map()[tile]
-            .owner_nation
-            .and_then(TileOwnerTag::nation)
-    };
     let fill = |nation: NationId| match screen.mode {
         DiplomacyMode::Information {
             overlay: DiplomacyInformationOverlay::RelationshipNotch,
@@ -1855,7 +1842,8 @@ fn render_diplomacy_map(
         | DiplomacyMode::Treaty(_) => diplomacy_relationship_fill(state, framed, nation),
         _ => nation_owner_palette(nation),
     };
-    let (picture, geometry) = compose_diplomacy_map(owner_at, fill, Some(framed));
+    let (picture, geometry) =
+        compose_diplomacy_map(diplomacy_map_owners(state), fill, Some(framed));
     let image = picture.to_keyed_image(assets.default_dib_palette(), 0x10);
     let mut entity_commands = commands.entity(entity);
     entity_commands.insert(geometry);
@@ -2322,7 +2310,7 @@ mod tests {
         assert_eq!(screen.mode, DiplomacyMode::Offers);
     }
 
-    fn offer_app(state: GameState) -> anyhow::Result<(App, Entity)> {
+    fn diplomacy_app(state: GameState) -> anyhow::Result<(App, Entity)> {
         let mut app = crate::ui::test_support::retail_app(AppState::Diplomacy)?;
         crate::ui::insert_game_session_world(app.world_mut(), state);
         app.add_plugins(DiplomacyPlugin);
@@ -2365,8 +2353,49 @@ mod tests {
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn inspecting_an_eliminated_power_hides_its_orders_and_missions() -> anyhow::Result<()> {
+        let mut parts = fixture_parts();
+        let player = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
+        let eliminated = MajorNationId::all()
+            .find(|&id| id != player)
+            .unwrap()
+            .nation();
+        parts.nations = Nations::new(
+            indexmap::indexmap! { player => parts.nations.major(player).clone() },
+            IndexMap::new(),
+        );
+        parts.diplomacy.mission_levels[eliminated][player.nation()] =
+            DiplomaticMissionLevel::Embassy;
+        let (mut app, _) = diplomacy_app(GameState::from_parts(parts))?;
+        let root = app
+            .world_mut()
+            .query_filtered::<Entity, With<DiplomacyScreen>>()
+            .single(app.world())?;
+        for overlay in [
+            DiplomacyInformationOverlay::RelationshipType,
+            DiplomacyInformationOverlay::RelationshipNotch,
+            DiplomacyInformationOverlay::Trade,
+        ] {
+            let mut screen = app.world_mut().get_mut::<DiplomacyScreen>(root).unwrap();
+            screen.framed_nation = eliminated;
+            screen.mode = DiplomacyMode::Information { overlay };
+            app.update();
+            let mut icons = app
+                .world_mut()
+                .query::<(&DiplomacyNationIcon, &Visibility)>();
+            assert_eq!(icons.iter(app.world()).count(), 3);
+            for (icon, visibility) in icons.iter(app.world()) {
+                assert_eq!(icon.nation, player.nation());
+                assert_eq!(*visibility, Visibility::Hidden);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn browse_information_and_council_then_return_to_the_same_offer() -> anyhow::Result<()> {
-        let (mut app, window) = offer_app(alliance_offer_state())?;
+        let (mut app, window) = diplomacy_app(alliance_offer_state())?;
         let root = app
             .world_mut()
             .query_filtered::<Entity, With<DiplomacyScreen>>()
@@ -2419,7 +2448,7 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn escape_rejects_an_incoming_war_join() -> anyhow::Result<()> {
-        let (mut app, window) = offer_app(war_join_state())?;
+        let (mut app, window) = diplomacy_app(war_join_state())?;
         let mut expected = app.world().resource::<GameSession>().game.clone();
         expected.answer_current_diplomacy_war_join(false);
         press_key(&mut app, window, KeyCode::Escape);

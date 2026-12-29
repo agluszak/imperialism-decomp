@@ -223,6 +223,18 @@ pub fn layout_diplomacy_nation_label_entities(
     }
 }
 
+/// TDiplomacyMapView::CreateDrawGeometries unions only live country regions.
+/// A tile can retain an eliminated owner's tag after its nation slot clears.
+pub(super) fn diplomacy_map_owners(game: &GameState) -> impl Fn(TileId) -> Option<NationId> + '_ {
+    let present = NationTable::from_fn(|nation| game.nations().common(nation).is_some());
+    move |tile| {
+        game.map()[tile]
+            .owner_nation
+            .and_then(TileOwnerTag::nation)
+            .filter(|&nation| present[nation])
+    }
+}
+
 pub fn compose_diplomacy_map(
     owner_at: impl Fn(TileId) -> Option<NationId>,
     fill: impl Fn(NationId) -> u8,
@@ -360,6 +372,28 @@ mod tests {
         assert_eq!(diplomacy_tile_pixel(0, 2), IVec2::new(10, 0));
         assert_eq!(diplomacy_tile_pixel(1, 2), IVec2::new(12, 5));
         assert_eq!(diplomacy_label_anchor(1, 2), IVec2::new(10, -1));
+    }
+
+    #[test]
+    fn eliminated_owner_is_neither_painted_nor_clickable_and_survivors_keep_their_slots() {
+        let mut parts = crate::ui::test_support::beginning_of_game_parts();
+        let eliminated = NationId::new(1);
+        let survivor = MajorNationId::new(4);
+        let minor = MinorNationId::new(7);
+        parts.nations = Nations::new(
+            indexmap::indexmap! { survivor => parts.nations.major(survivor).clone() },
+            indexmap::indexmap! { minor => parts.nations.minor(minor).unwrap().clone() },
+        );
+        for (tile, owner) in TileId::all().zip([eliminated, survivor.nation(), minor.nation()]) {
+            parts.map[tile].owner_nation = Some(TileOwnerTag::from_nation(owner));
+        }
+        let game = GameState::from_parts(parts);
+        let (picture, geometry) =
+            compose_diplomacy_map(diplomacy_map_owners(&game), |_| 0x16, Some(eliminated));
+        assert_eq!(picture.pixels[0], OFF_MAP);
+        assert_eq!(geometry.nation_at_pixel(0, 0), None);
+        assert_eq!(geometry.nation_at_pixel(5, 0), Some(survivor.nation()));
+        assert_eq!(geometry.nation_at_pixel(10, 0), Some(minor.nation()));
     }
 
     #[test]
