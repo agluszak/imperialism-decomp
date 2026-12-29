@@ -242,14 +242,14 @@ impl GameState {
                         garrison_order,
                     );
                     if let Some(home) = self.nations.home_tile(nation)
-                        && let Some(port) = self.port_zone_for_city_tile(home)
+                        && let Some(port) = self.ocean.port_zone_for_tile(home)
                     {
                         self.spawn_opening_frigate(nation, port);
                     }
                 }
                 if introductory_navy
                     && let Some(home) = self.nations.home_tile(nation)
-                    && let Some(port) = self.port_zone_for_city_tile(home)
+                    && let Some(port) = self.ocean.port_zone_for_tile(home)
                     && let Some(&neighbor) = self.ocean.zones[usize::from(port.get())]
                         .zone()
                         .primary_neighbors

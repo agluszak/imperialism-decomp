@@ -181,8 +181,7 @@ pub(super) fn queue_map_action_missions_for_port_zone_candidates(
     world: &MapMgr,
     province_capitals: &[Option<TileId>],
     adjacency: &[Vec<ProvinceId>],
-    ports: &PortZoneTable,
-    zones: &[ZoneKind],
+    ocean: &Ocean,
     nation: MajorNationId,
 ) -> Vec<MissionState> {
     let owner = TileOwnerTag::from_nation(nation.nation());
@@ -190,8 +189,14 @@ pub(super) fn queue_map_action_missions_for_port_zone_candidates(
     let mut missions = Vec::new();
 
     for &province in &owned {
-        if !province_mission_available(province, owner, world, province_capitals, adjacency, zones)
-        {
+        if !province_mission_available(
+            province,
+            owner,
+            world,
+            province_capitals,
+            adjacency,
+            &ocean.zones,
+        ) {
             continue;
         }
         missions.push(mission_state(
@@ -207,10 +212,14 @@ pub(super) fn queue_map_action_missions_for_port_zone_candidates(
         ));
     }
 
-    let Some(port) = ports.find_first_port_for_nation(world, nation.nation()) else {
+    let Some(port) = ocean.first_port_for_nation(world, nation.nation()) else {
         return missions;
     };
-    let Some(sea_or_neighbor) = port.primary_neighbor else {
+    let Some(&sea_or_neighbor) = ocean.zones[usize::from(port.get())]
+        .zone()
+        .primary_neighbors
+        .first()
+    else {
         return missions;
     };
 
@@ -222,7 +231,7 @@ pub(super) fn queue_map_action_missions_for_port_zone_candidates(
     ));
     missions.push(mission_state(
         nation,
-        MissionData::Escort(empty_navy_mission(Some(port.ordinal), Some(port.ordinal))),
+        MissionData::Escort(empty_navy_mission(Some(port), Some(port))),
         0,
     ));
     missions.push(mission_state(
@@ -235,14 +244,14 @@ pub(super) fn queue_map_action_missions_for_port_zone_candidates(
 pub(super) fn initialize_ai_targets(
     nations: &mut Nations,
     mission_queues: &MajorNationTable<Vec<MissionState>>,
-    live_zone_count: u16,
+    live_zone_count: usize,
 ) {
     for nation in MajorNationId::all() {
         let Some(auto) = nations.major_mut(nation).auto.as_mut() else {
             continue;
         };
         auto.zone_targets
-            .resize(usize::from(live_zone_count), AiTargetState::Unmarked);
+            .resize(live_zone_count, AiTargetState::Unmarked);
         for mission in &mission_queues[nation] {
             let target = match &mission.data {
                 MissionData::ControlSeaZone(navy) | MissionData::Escort(navy) => navy.target_zone,
