@@ -20,6 +20,22 @@ from tools.runtime.display import (
 
 
 class RuntimeDisplayTests(unittest.TestCase):
+    def test_worktree_display_outlives_the_launching_process_group(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch("tools.runtime.wine.BUILD_DIR", Path(root)),
+            patch.dict(os.environ, {"IMPERIALISM_RUNTIME_DISPLAY": "virtual"}),
+            patch("tools.runtime.display._xvfb_binary", return_value="/usr/bin/Xvfb"),
+            patch("tools.runtime.display._read_display_number", return_value="42"),
+            patch("tools.runtime.display.subprocess.Popen") as launch,
+        ):
+            launch.return_value.pid = 1234
+            with virtual_display({}) as display:
+                self.assertEqual(display, ":42")
+            self.assertTrue(launch.call_args.kwargs["start_new_session"])
+            self.assertIn("-noreset", launch.call_args.args[0])
+            launch.return_value.terminate.assert_not_called()
+
     @unittest.skipUnless(sys.platform == "linux", "Linux process identity")
     def test_unreaped_server_is_not_reused(self) -> None:
         with (

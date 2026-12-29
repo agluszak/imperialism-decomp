@@ -98,6 +98,10 @@ def virtual_display(environment: dict[str, str], log_path: Path | None = None):
                 "-nolisten",
                 "tcp",
             ],
+            # A later launch can already be using this worktree display when
+            # the previous command's process group is cleaned up.
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
             pass_fds=(write_fd,),
             stdout=log_handle if log_handle is not None else subprocess.DEVNULL,
             stderr=subprocess.STDOUT,
