@@ -1,7 +1,6 @@
 use crate::{
-    Difficulty, DiplomacyOfferPrompt, DiplomacyPhaseResult, DiplomacyWarJoinPrompt,
-    EliminationOutcome, GameState, MajorNationId, NationId, QuarterGateResult, Technology,
-    TradeProgress,
+    Difficulty, DiplomacyOfferPrompt, DiplomacyWarJoinPrompt, EliminationOutcome, GameState,
+    MajorNationId, NationId, QuarterGateResult, Technology,
 };
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
@@ -249,7 +248,6 @@ pub enum TurnStop {
 ///
 /// Included in semantic `GameState` serialization. The `.imp` writer omits it
 /// because retail cannot save at these transient boundaries.
-#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum TurnContinuation {
     #[default]
@@ -262,7 +260,9 @@ pub enum TurnContinuation {
     Trade(crate::TradeSession),
     LandBattle(crate::CombatMovesContinuation),
     NavalBattle(crate::NavyOrdersContinuation),
+    DealBook,
     TechnologyReport(Technology),
+    Newspaper,
     GreatPowerLoss,
     PostCombatReports,
     DecadeCinematic,
@@ -270,6 +270,35 @@ pub enum TurnContinuation {
     PlayerEliminated,
     Victory,
     GameScore,
+    HighScores,
+    SessionEnded,
+}
+
+impl TurnContinuation {
+    /// The saved phase identifies where execution resumes. Only the continuation
+    /// identifies a dialog still awaiting input.
+    fn stop(&self) -> Option<TurnStop> {
+        match self {
+            Self::None => None,
+            Self::DiplomacyOffer { .. } => Some(TurnStop::DiplomacyOffer),
+            Self::DiplomacyWarJoin(_) => Some(TurnStop::DiplomacyWarJoin),
+            Self::Trade(_) => Some(TurnStop::TradeOffer),
+            Self::LandBattle(_) => Some(TurnStop::LandBattle),
+            Self::NavalBattle(_) => Some(TurnStop::NavalBattle),
+            Self::TechnologyReport(_) => Some(TurnStop::TechnologyAdvance),
+            Self::GreatPowerLoss => Some(TurnStop::GreatPowerLoss),
+            Self::PostCombatReports => Some(TurnStop::PostCombatReports),
+            Self::DecadeCinematic => Some(TurnStop::DecadeCinematic),
+            Self::CouncilOfGovernors(_) => Some(TurnStop::CouncilOfGovernors),
+            Self::PlayerEliminated => Some(TurnStop::PlayerEliminated),
+            Self::Victory => Some(TurnStop::Victory),
+            Self::GameScore => Some(TurnStop::GameScore),
+            Self::HighScores => Some(TurnStop::HighScores),
+            Self::SessionEnded => Some(TurnStop::SessionEnded),
+            Self::DealBook => Some(TurnStop::DealBook),
+            Self::Newspaper => Some(TurnStop::Newspaper),
+        }
+    }
 }
 
 impl TurnState {
@@ -305,33 +334,27 @@ impl GameState {
 
     /// Accepts or rejects the diplomacy offer stored in the current continuation.
     pub fn answer_current_diplomacy_offer(&mut self, accept: bool) -> TurnStop {
-        let result = self.resolve_diplomacy_offer(accept);
-        if let Some(stop) = self.stop_from_diplomacy(result) {
-            return stop;
-        }
+        self.resolve_diplomacy_offer(accept);
         self.advance_turn()
     }
 
     /// Accepts or rejects the war-join dialog stored in the current continuation.
     pub fn answer_current_diplomacy_war_join(&mut self, accept: bool) -> TurnStop {
-        let result = self.resolve_diplomacy_war_join(accept);
-        if let Some(stop) = self.stop_from_diplomacy(result) {
-            return stop;
-        }
+        self.resolve_diplomacy_war_join(accept);
         self.advance_turn()
     }
 
     /// Applies the Offer Sheet decision and resumes ranked trade deals.
     pub fn answer_trade_offer(&mut self, quantity: i16, stop_buying: bool) -> TurnStop {
-        match self.reply_to_trade_offer(quantity, stop_buying) {
-            TradeProgress::Offer(_) => TurnStop::TradeOffer,
-            TradeProgress::Complete => self.advance_turn(),
-        }
+        self.reply_to_trade_offer(quantity, stop_buying);
+        self.advance_turn()
     }
 
     /// Closes the Deal Book opened by the turn driver and continues the turn.
     pub fn close_turn_deal_book(&mut self) -> TurnStop {
         assert_eq!(self.turn.phase(), PhaseCode::QUARTER_GATE);
+        assert_eq!(self.continuation, TurnContinuation::DealBook);
+        self.continuation = TurnContinuation::None;
         self.advance_turn()
     }
 
@@ -341,11 +364,7 @@ impl GameState {
             matches!(self.continuation, TurnContinuation::TechnologyReport(_)),
             "technology report answer requires an active technology continuation"
         );
-        self.continuation = TurnContinuation::None;
-        if let Some(tech_id) = self.consume_interactive_technology_unlock() {
-            self.continuation = TurnContinuation::TechnologyReport(tech_id);
-            return TurnStop::TechnologyAdvance;
-        }
+        self.queue_next_technology_report();
         self.advance_turn()
     }
 
@@ -353,6 +372,8 @@ impl GameState {
     /// music selection consumes the process-global CRT stream when music is enabled.
     pub fn close_newspaper(&mut self, music_enabled: bool) -> TurnStop {
         assert_eq!(self.turn.phase(), PhaseCode::RETURN_TO_MAP);
+        assert_eq!(self.continuation, TurnContinuation::Newspaper);
+        self.continuation = TurnContinuation::None;
         self.return_to_map();
         if let Some((unit, _)) = self.first_idle_civilian(self.turn.active_nation) {
             self.activate_civilian_selection(unit);
@@ -376,15 +397,6 @@ impl GameState {
         }
     }
 
-    /// Pressure-loss movie finished. Retail reinitializes; it does not continue to Deal Book.
-    pub fn acknowledge_great_power_loss(&mut self) {
-        assert!(
-            matches!(self.continuation, TurnContinuation::GreatPowerLoss),
-            "great-power loss resume requires a great-power-loss continuation"
-        );
-        self.continuation = TurnContinuation::None;
-    }
-
     /// Closes `TBattleReportView`. Reports stay until the next military phase's
     /// `CleanUpStacks`; phase is already `ELIMINATION`.
     pub fn close_post_combat_reports(&mut self) -> TurnStop {
@@ -399,7 +411,7 @@ impl GameState {
     /// After the opening cinematic: vote/win/lose from 0x0e/0x16/0x17 go to council;
     /// elimination win goes to Game Score; elimination/pressure loss ends the session.
     pub fn close_opening_cinematic(&mut self) -> TurnStop {
-        match &self.continuation {
+        self.continuation = match &self.continuation {
             TurnContinuation::DecadeCinematic => {
                 let stage = if self.turn.phase() == PhaseCode::COUNCIL_VICTORY
                     && self.turn.council_this_turn() == Some(CouncilKind::Regular)
@@ -410,31 +422,25 @@ impl GameState {
                 } else {
                     CouncilStage::Vote
                 };
-                self.continuation = TurnContinuation::CouncilOfGovernors(stage);
-                TurnStop::CouncilOfGovernors
+                TurnContinuation::CouncilOfGovernors(stage)
             }
             TurnContinuation::Victory if self.turn.phase() == PhaseCode::COUNCIL_VICTORY => {
-                self.continuation = TurnContinuation::CouncilOfGovernors(CouncilStage::Victory);
-                TurnStop::CouncilOfGovernors
+                TurnContinuation::CouncilOfGovernors(CouncilStage::Victory)
             }
-            TurnContinuation::Victory => {
-                self.continuation = TurnContinuation::GameScore;
-                TurnStop::GameScore
-            }
+            TurnContinuation::Victory => TurnContinuation::GameScore,
             TurnContinuation::PlayerEliminated
                 if self.turn.phase() == PhaseCode::COUNCIL_DEFEAT =>
             {
-                self.continuation = TurnContinuation::CouncilOfGovernors(CouncilStage::Defeat);
-                TurnStop::CouncilOfGovernors
+                TurnContinuation::CouncilOfGovernors(CouncilStage::Defeat)
             }
             TurnContinuation::PlayerEliminated | TurnContinuation::GreatPowerLoss => {
-                self.continuation = TurnContinuation::None;
-                TurnStop::SessionEnded
+                TurnContinuation::SessionEnded
             }
             other => {
                 panic!("opening cinematic resume requires a cinematic continuation, got {other:?}")
             }
-        }
+        };
+        self.advance_turn()
     }
 
     pub fn council_stage(&self) -> Option<CouncilStage> {
@@ -448,38 +454,27 @@ impl GameState {
     /// Declining keeps the vote statistics visible until the council closes.
     pub fn answer_council_victory(&mut self, decision: CouncilDecision) -> TurnStop {
         assert_eq!(self.council_stage(), Some(CouncilStage::VictoryDecision));
-        match decision {
-            CouncilDecision::AcceptVictory => {
-                self.continuation = TurnContinuation::None;
-                self.advance_turn()
-            }
+        self.continuation = match decision {
+            CouncilDecision::AcceptVictory => TurnContinuation::None,
             CouncilDecision::ContinuePlaying => {
                 self.diplomacy.last_processed_nation = None;
                 self.turn.phase = PhaseCode::SEASON_ADVANCE;
-                self.continuation = TurnContinuation::CouncilOfGovernors(CouncilStage::Vote);
-                TurnStop::CouncilOfGovernors
+                TurnContinuation::CouncilOfGovernors(CouncilStage::Vote)
             }
-        }
+        };
+        self.advance_turn()
     }
 
     /// `TCouncilView::StartVoting` replaces End with Score or Restart after the
     /// result movie. Only the original vote advances the turn machine.
     pub fn close_council_of_governors(&mut self) -> TurnStop {
-        match self.council_stage() {
-            Some(CouncilStage::Vote | CouncilStage::Decided) => {
-                self.continuation = TurnContinuation::None;
-                self.advance_turn()
-            }
-            Some(CouncilStage::Victory) => {
-                self.continuation = TurnContinuation::GameScore;
-                TurnStop::GameScore
-            }
-            Some(CouncilStage::Defeat) => {
-                self.continuation = TurnContinuation::None;
-                TurnStop::SessionEnded
-            }
+        self.continuation = match self.council_stage() {
+            Some(CouncilStage::Vote | CouncilStage::Decided) => TurnContinuation::None,
+            Some(CouncilStage::Victory) => TurnContinuation::GameScore,
+            Some(CouncilStage::Defeat) => TurnContinuation::SessionEnded,
             other => panic!("cannot close council in stage {other:?}"),
-        }
+        };
+        self.advance_turn()
     }
 
     /// Game Score `done` posts `kTurnEventHighScores` after reinitialize.
@@ -488,14 +483,15 @@ impl GameState {
             matches!(self.continuation, TurnContinuation::GameScore),
             "game-score resume requires a game-score continuation"
         );
-        self.continuation = TurnContinuation::None;
-        TurnStop::HighScores
+        self.continuation = TurnContinuation::HighScores;
+        self.advance_turn()
     }
 
     /// High-score table dismissed. Retail reinitializes to the main menu.
     pub fn close_high_scores(&mut self) -> TurnStop {
-        self.continuation = TurnContinuation::None;
-        TurnStop::SessionEnded
+        assert_eq!(self.continuation, TurnContinuation::HighScores);
+        self.continuation = TurnContinuation::SessionEnded;
+        self.advance_turn()
     }
 
     pub fn current_diplomacy_offer(&self) -> Option<DiplomacyOfferPrompt> {
@@ -527,12 +523,14 @@ impl GameState {
         }
     }
 
+    /// Run until the next player decision. Polling while a dialog is open
+    /// returns the same stop without consuming RNG or advancing the phase.
     pub fn advance_turn(&mut self) -> TurnStop {
         loop {
             if self.pending_town_naming().is_some() {
                 return TurnStop::TownNaming;
             }
-            if let Some(stop) = self.continuation_stop() {
+            if let Some(stop) = self.continuation.stop() {
                 return stop;
             }
             match self.turn.phase() {
@@ -552,17 +550,11 @@ impl GameState {
                 }
                 PhaseCode::DIPLOMACY => {
                     self.turn.phase = PhaseCode::TRADE;
-                    let result = self.do_diplomacy();
-                    if let Some(stop) = self.stop_from_diplomacy(result) {
-                        return stop;
-                    }
+                    self.do_diplomacy();
                 }
                 PhaseCode::TRADE => {
                     self.turn.phase = PhaseCode::CIVILIANS;
-                    match self.begin_trade_phase() {
-                        TradeProgress::Offer(_) => return TurnStop::TradeOffer,
-                        TradeProgress::Complete => {}
-                    }
+                    self.begin_trade_phase();
                 }
                 PhaseCode::CIVILIANS => {
                     self.turn.phase = PhaseCode::MILITARY;
@@ -572,14 +564,12 @@ impl GameState {
                     self.turn.phase = PhaseCode::COMBAT_MOVES;
                     if let Some(continuation) = self.do_military() {
                         self.continuation = TurnContinuation::NavalBattle(continuation);
-                        return TurnStop::NavalBattle;
                     }
                 }
                 PhaseCode::COMBAT_MOVES => {
                     self.turn.phase = PhaseCode::MILITARY_CLEANUP;
                     if let Some(continuation) = self.do_combat_moves() {
-                        self.continuation = TurnContinuation::LandBattle(continuation);
-                        return TurnStop::LandBattle;
+                        self.enter_land_battle(continuation);
                     }
                 }
                 PhaseCode::MILITARY_CLEANUP => {
@@ -593,20 +583,18 @@ impl GameState {
                         // `mode` is still `0x0b`; movie factory default is `"lose"`, then
                         // `ReinitializeGameFlow` — not the council path.
                         self.continuation = TurnContinuation::GreatPowerLoss;
-                        return TurnStop::GreatPowerLoss;
                     }
                 }
                 PhaseCode::DEAL_BOOK => {
                     self.turn.phase = PhaseCode::QUARTER_GATE;
                     if self.event_eligible(self.turn.active_nation) {
-                        return TurnStop::DealBook;
+                        self.continuation = TurnContinuation::DealBook;
                     }
                 }
                 PhaseCode::DIPLOMACY_OFFER => {
                     self.turn.phase = PhaseCode::ELIMINATION;
                     if self.diplomacy_offer_gate() {
                         self.continuation = TurnContinuation::PostCombatReports;
-                        return TurnStop::PostCombatReports;
                     }
                 }
                 PhaseCode::ELIMINATION => {
@@ -615,45 +603,39 @@ impl GameState {
                         EliminationOutcome::Continue => {}
                         EliminationOutcome::PlayerEliminated => {
                             self.continuation = TurnContinuation::PlayerEliminated;
-                            return TurnStop::PlayerEliminated;
                         }
                         EliminationOutcome::Victory => {
                             self.continuation = TurnContinuation::Victory;
-                            return TurnStop::Victory;
                         }
                     }
                 }
                 PhaseCode::QUARTER_GATE => {
                     if self.quarter_gate() == QuarterGateResult::DecadeCinematic {
                         self.continuation = TurnContinuation::DecadeCinematic;
-                        return TurnStop::DecadeCinematic;
                     }
                 }
                 PhaseCode::COUNCIL_VICTORY => {
                     // Case `0x16`: scores then `"win"` movie; follow-up is council.
                     self.continuation = TurnContinuation::Victory;
-                    return TurnStop::Victory;
                 }
                 PhaseCode::COUNCIL_DEFEAT => {
                     // Case `0x17`: `"lose"` movie; follow-up is council.
                     self.continuation = TurnContinuation::PlayerEliminated;
-                    return TurnStop::PlayerEliminated;
                 }
                 PhaseCode::SEASON_ADVANCE => {
                     self.advance_season_phase();
                 }
                 PhaseCode::TECHNOLOGY_ADVANCES => {
                     self.turn.phase = PhaseCode::NEWSPAPER;
-                    if let Some(stop) = self.run_technology_advances() {
-                        return stop;
-                    }
+                    self.apply_technology_advances_phase();
+                    self.queue_next_technology_report();
                 }
                 PhaseCode::NEWSPAPER => {
                     self.turn.phase = PhaseCode::RETURN_TO_MAP;
                     self.construct_newspaper_pages();
                     self.dispatch_pending_status_prompts();
                     self.mark_all_pending_status_flags_handled();
-                    return TurnStop::Newspaper;
+                    self.continuation = TurnContinuation::Newspaper;
                 }
                 PhaseCode::RETURN_TO_MAP => {
                     self.return_to_map();
@@ -663,38 +645,11 @@ impl GameState {
         }
     }
 
-    fn continuation_stop(&self) -> Option<TurnStop> {
-        match self.continuation {
-            TurnContinuation::None => None,
-            TurnContinuation::DiplomacyOffer { .. } => Some(TurnStop::DiplomacyOffer),
-            TurnContinuation::DiplomacyWarJoin(_) => Some(TurnStop::DiplomacyWarJoin),
-            TurnContinuation::Trade(_) => Some(TurnStop::TradeOffer),
-            TurnContinuation::LandBattle(_) => Some(TurnStop::LandBattle),
-            TurnContinuation::NavalBattle(_) => Some(TurnStop::NavalBattle),
-            TurnContinuation::TechnologyReport(_) => Some(TurnStop::TechnologyAdvance),
-            TurnContinuation::GreatPowerLoss => Some(TurnStop::GreatPowerLoss),
-            TurnContinuation::PostCombatReports => Some(TurnStop::PostCombatReports),
-            TurnContinuation::DecadeCinematic => Some(TurnStop::DecadeCinematic),
-            TurnContinuation::CouncilOfGovernors(_) => Some(TurnStop::CouncilOfGovernors),
-            TurnContinuation::PlayerEliminated => Some(TurnStop::PlayerEliminated),
-            TurnContinuation::Victory => Some(TurnStop::Victory),
-            TurnContinuation::GameScore => Some(TurnStop::GameScore),
-        }
-    }
-
-    fn stop_from_diplomacy(&self, result: DiplomacyPhaseResult) -> Option<TurnStop> {
-        match result {
-            DiplomacyPhaseResult::Resolved => None,
-            DiplomacyPhaseResult::Offer(_) => Some(TurnStop::DiplomacyOffer),
-            DiplomacyPhaseResult::WarJoin(_) => Some(TurnStop::DiplomacyWarJoin),
-        }
-    }
-
-    fn run_technology_advances(&mut self) -> Option<TurnStop> {
-        self.apply_technology_advances_phase();
-        let tech_id = self.consume_interactive_technology_unlock()?;
-        self.continuation = TurnContinuation::TechnologyReport(tech_id);
-        Some(TurnStop::TechnologyAdvance)
+    fn queue_next_technology_report(&mut self) {
+        self.continuation = self
+            .consume_interactive_technology_unlock()
+            .map(TurnContinuation::TechnologyReport)
+            .unwrap_or_default();
     }
 
     /// Retail case 8 body: write the resume phase, then `DoCityAndTransport`.
@@ -943,8 +898,17 @@ mod tests {
             panic!("game_state clothing-offer fixture must produce a pending trade offer");
         };
         let encoded = serde_json::to_vec(&state).expect("serialize");
-        let restored: crate::GameState = serde_json::from_slice(&encoded).expect("deserialize");
+        let mut restored: crate::GameState = serde_json::from_slice(&encoded).expect("deserialize");
         assert_eq!(restored.pending_trade_offer(), state.pending_trade_offer());
+        assert_eq!(
+            restored.pending_trade_offer_cursor(),
+            state.pending_trade_offer_cursor()
+        );
+        assert_eq!(
+            restored.reply_to_trade_offer(1, false),
+            state.reply_to_trade_offer(1, false)
+        );
+        assert_eq!(restored, state);
     }
 
     #[test]
@@ -1103,6 +1067,9 @@ mod tests {
         seed_town_tiles(&mut state);
         let stop = state.finish_player_orders(true);
         assert_eq!(stop, crate::TurnStop::DealBook);
+        let paused = state.clone();
+        assert_eq!(state.advance_turn(), stop);
+        assert_eq!(state, paused);
         assert_eq!(state.turn.phase(), crate::PhaseCode::QUARTER_GATE);
         let start_turn = state.turn.economic_turn;
         let mut stop = state.close_turn_deal_book();
@@ -1110,6 +1077,9 @@ mod tests {
             stop = state.acknowledge_technology_report();
         }
         assert_eq!(stop, crate::TurnStop::Newspaper);
+        let paused = state.clone();
+        assert_eq!(state.advance_turn(), stop);
+        assert_eq!(state, paused);
         assert_eq!(state.close_newspaper(false), crate::TurnStop::PlayerOrders);
         assert_eq!(state.turn.phase(), crate::PhaseCode::STRATEGIC_MAP);
         assert_eq!(state.turn.economic_turn, start_turn + 1);
@@ -1221,7 +1191,9 @@ mod tests {
             assert_eq!(state.council_stage(), Some(CouncilStage::Victory));
             assert_eq!(state.close_council_of_governors(), TurnStop::GameScore);
             assert_eq!(state.close_game_score(), TurnStop::HighScores);
+            assert_eq!(state.advance_turn(), TurnStop::HighScores);
             assert_eq!(state.close_high_scores(), TurnStop::SessionEnded);
+            assert_eq!(state.advance_turn(), TurnStop::SessionEnded);
             assert_eq!(
                 state.diplomacy.last_processed_nation,
                 Some(MajorNationId::new(0))

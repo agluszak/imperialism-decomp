@@ -124,8 +124,7 @@ fn queue_newspaper(
     preferences: Res<GamePreferences>,
     assets: Res<RetailAssetsResource>,
 ) {
-    let turn = session.game.turn();
-    if !turn.newspaper_messages_due() {
+    if !session.game.newspaper_messages_due() {
         return;
     }
     let game = &session.game;
@@ -139,7 +138,7 @@ fn queue_newspaper(
         .collect();
     if let Some(body) = production_report(
         &game.pending().nations[nation].turn_summary,
-        turn.economic_turn - 1,
+        game.turn().economic_turn - 1,
         game.nations().major(nation).economy.capacities.trade_offer,
         |group, offset| assets.get_string(group, offset),
     ) {

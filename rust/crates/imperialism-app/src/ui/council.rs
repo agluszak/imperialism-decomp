@@ -9,7 +9,7 @@ use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailPictureSwap, RetailTree, RetailUiAssets, RetailView};
-use super::session::{GameSession, TurnNavigation, remove_game_session};
+use super::session::{GameSession, TurnNavigation};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
@@ -389,14 +389,10 @@ fn bind_victory_prompt(
 
 fn on_council_close(
     _activate: On<Activate>,
-    mut commands: Commands,
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,
 ) {
     let stop = session.game.close_council_of_governors();
-    if stop == TurnStop::SessionEnded {
-        remove_game_session(&mut commands);
-    }
     navigation.apply(&mut session.game, stop);
 }
 

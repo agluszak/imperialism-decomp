@@ -394,7 +394,7 @@ RuntimeActionResult RunDealBookTurnStop(NativeTransition& transition) {
     return started;
   }
   g_pSimMgr->AdvanceGlobalTurnStateMachine();
-  return transition.Finish(json_value_init_string("deal_book"));
+  return transition.FinishTurnStop("deal_book", json_value_init_string("DealBook"));
 }
 
 RuntimeActionResult RunCityAndTransportTurnStop(NativeTransition& transition) {

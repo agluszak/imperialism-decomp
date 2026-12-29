@@ -4,7 +4,7 @@ use super::generated;
 use super::load_save::SaveDirectory;
 use super::retail::RetailBaseline;
 use super::retail::{RetailTree, RetailUiAssets};
-use super::session::{GameSession, remove_game_session};
+use super::session::{GameSession, TurnNavigation};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
@@ -84,17 +84,13 @@ fn score_cells(table: HighScoreTable) -> impl Iterator<Item = (i32, i32, String)
         })
 }
 
-fn close(
-    _: On<Activate>,
-    mut commands: Commands,
-    mut session: Option<ResMut<GameSession>>,
-    mut next_state: ResMut<NextState<AppState>>,
-) {
-    if let Some(session) = session.as_mut() {
-        session.game.close_high_scores();
-        remove_game_session(&mut commands);
+fn close(_: On<Activate>, session: Option<ResMut<GameSession>>, mut navigation: TurnNavigation) {
+    if let Some(mut session) = session {
+        let stop = session.game.close_high_scores();
+        navigation.apply(&mut session.game, stop);
+    } else {
+        navigation.next.set(AppState::MainMenu);
     }
-    next_state.set(AppState::MainMenu);
 }
 
 #[cfg(test)]
@@ -119,9 +115,39 @@ mod tests {
     }
 
     #[test]
+    fn closing_endgame_scores_removes_the_entire_session() {
+        use crate::ui::session::{
+            BattleReportPresentation, CityWindows, insert_game_session_world,
+        };
+        use crate::ui::strategic_map::StrategicMapSession;
+        use imperialism_core::{GameState, TurnContinuation};
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .init_resource::<crate::ui::GamePreferences>()
+            .insert_state(AppState::HighScore);
+        let mut parts = crate::ui::test_support::beginning_of_game_parts();
+        parts.continuation = TurnContinuation::HighScores;
+        insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        let entity = app.world_mut().spawn_empty().observe(close).id();
+        app.world_mut().trigger(Activate { entity });
+        app.update();
+        let world = app.world();
+        assert_eq!(
+            *world.resource::<State<AppState>>().get(),
+            AppState::MainMenu
+        );
+        assert!(!world.contains_resource::<GameSession>());
+        assert!(!world.contains_resource::<StrategicMapSession>());
+        assert!(!world.contains_resource::<CityWindows>());
+        assert!(!world.contains_resource::<BattleReportPresentation>());
+    }
+
+    #[test]
     fn clicking_an_empty_scoreboard_returns_to_the_menu_without_a_session() {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .init_resource::<crate::ui::GamePreferences>()
             .insert_state(AppState::HighScore);
         let entity = app.world_mut().spawn_empty().observe(close).id();
         app.world_mut().trigger(Activate { entity });

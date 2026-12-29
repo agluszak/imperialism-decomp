@@ -108,6 +108,7 @@ fn news_parts(tick: i32) -> (GameStateParts, MajorNationId) {
         turn.difficulty,
         turn.active_nation,
     );
+    parts.continuation = imperialism_core::TurnContinuation::Newspaper;
     let nation = MajorNationId::from_nation(turn.active_nation).unwrap();
     (parts, nation)
 }

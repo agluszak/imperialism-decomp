@@ -26,11 +26,6 @@ impl ManagementScreen {
 }
 
 impl TurnState {
-    /// Optional back issues skip THelpMgr's post-dispatch prompts.
-    pub fn newspaper_messages_due(&self) -> bool {
-        self.phase == PhaseCode::RETURN_TO_MAP && self.turn_cooldown_defer_counter < 1
-    }
-
     pub fn visited(&self, screen: ManagementScreen) -> bool {
         self.turn_flow_status_flags & screen.flag() != 0
     }
@@ -73,6 +68,12 @@ pub enum TurnAdvice {
 }
 
 impl GameState {
+    /// Optional back issues skip THelpMgr's post-dispatch prompts.
+    pub fn newspaper_messages_due(&self) -> bool {
+        matches!(self.continuation, TurnContinuation::Newspaper)
+            && self.turn.turn_cooldown_defer_counter < 1
+    }
+
     pub fn visit_management_screen(&mut self, screen: ManagementScreen) {
         self.turn.turn_flow_status_flags |= screen.flag();
         // TSimMgr only calls SetLastDiploEffort for the optional diplomacy map.
@@ -157,7 +158,7 @@ impl GameState {
     /// diplomatic favorites can consume random draws, even if no message results.
     pub fn newspaper_advice(&mut self) -> Vec<TurnAdvice> {
         let mut messages = Vec::new();
-        if !self.turn.newspaper_messages_due() {
+        if !self.newspaper_messages_due() {
             return messages;
         }
         let Some(player) = MajorNationId::from_nation(self.turn.active_nation) else {

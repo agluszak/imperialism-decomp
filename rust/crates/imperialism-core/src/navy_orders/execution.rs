@@ -86,7 +86,6 @@ impl GameState {
         };
         if let Some(continuation) = self.resume_navy_orders(continuation) {
             self.continuation = crate::turn_flow::TurnContinuation::NavalBattle(continuation);
-            return crate::TurnStop::NavalBattle;
         }
         self.advance_turn()
     }

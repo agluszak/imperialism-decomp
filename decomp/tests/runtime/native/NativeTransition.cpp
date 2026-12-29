@@ -49,6 +49,20 @@ RuntimeActionResult NativeTransition::Finish(JSON_Value* result) {
   return CaptureResult(result);
 }
 
+RuntimeActionResult NativeTransition::FinishTurnStop(const char* stop, JSON_Value* continuation) {
+  RuntimeActionResult finished = Finish(json_value_init_string(stop));
+  if (!finished.Succeeded()) {
+    json_value_free(continuation);
+    return finished;
+  }
+  if (json_object_dotset_value(run_.Captures(), "after.ephemeral.continuation", continuation) !=
+      JSONSuccess) {
+    json_value_free(continuation);
+    return RuntimeActionResult::Failure("turn continuation capture failed");
+  }
+  return finished;
+}
+
 RuntimeRun& NativeTransition::Run() const {
   return run_;
 }

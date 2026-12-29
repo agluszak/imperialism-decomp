@@ -142,7 +142,7 @@ RuntimeActionResult RunNewspaperTurnStop(NativeTransition& transition) {
   // Deterministic CRT seed: the news phase's filler stories consume rand().
   srand(0x1234);
   g_pSimMgr->AdvanceGlobalTurnStateMachine();
-  return transition.Finish(json_value_init_string("newspaper"));
+  return transition.FinishTurnStop("newspaper", json_value_init_string("Newspaper"));
 }
 
 RuntimeActionResult RunSecondTurnSequence(NativeTransition& transition) {

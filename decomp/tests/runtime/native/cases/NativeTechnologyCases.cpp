@@ -1,6 +1,5 @@
 #include "NativeTransition.h"
 #include "JsonObject.h"
-#include "RuntimeRun.h"
 
 #include "game/globals/shared_globals.h"
 #include "game/globals/navy_globals.h"
@@ -196,16 +195,7 @@ RuntimeActionResult RunTechnologyTurnStop(NativeTransition& transition) {
     return started;
   }
   g_pSimMgr->AdvanceGlobalTurnStateMachine();
-  RuntimeActionResult finished = transition.Finish(json_value_init_string("technology_advance"));
-  if (!finished.Succeeded()) {
-    return finished;
-  }
-
   JsonObject continuation;
   continuation.Set("TechnologyReport", technologyId);
-  if (json_object_dotset_value(transition.Run().Captures(), "after.ephemeral.continuation",
-                               continuation.Release()) != JSONSuccess) {
-    return RuntimeActionResult::Failure("technology continuation capture failed");
-  }
-  return finished;
+  return transition.FinishTurnStop("technology_advance", continuation.Release());
 }
