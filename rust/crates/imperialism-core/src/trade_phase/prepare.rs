@@ -5,7 +5,7 @@ use crate::*;
 impl GameState {
     pub(super) fn run_nation_update_passes(&mut self, phase: &mut TradePhase) {
         for nation in MajorNationId::all() {
-            if !self.major_is_trade_eligible(nation) {
+            if !self.nation_is_eligible_for_optional_phase(nation.nation()) {
                 continue;
             }
             if self.is_human(nation) {
@@ -22,7 +22,7 @@ impl GameState {
         }
 
         for nation in MajorNationId::all() {
-            if !self.major_is_trade_eligible(nation) {
+            if !self.nation_is_eligible_for_optional_phase(nation.nation()) {
                 continue;
             }
             if self.is_human(nation) {
