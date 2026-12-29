@@ -275,12 +275,8 @@ impl GameState {
             .to_vec();
         for province in owned {
             let garrison = self
-                .military_units
-                .values()
-                .filter(|unit| {
-                    unit.stationed_province == Some(province)
-                        && unit.unit_type.tactical_category() == ArmyUnitCategory::Garrison
-                })
+                .stationed_units(province)
+                .filter(|unit| unit.unit_type.tactical_category() == ArmyUnitCategory::Garrison)
                 .count();
             if garrison < threshold {
                 self.add_militia(nation, province);

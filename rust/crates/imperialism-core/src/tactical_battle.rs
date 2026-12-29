@@ -195,7 +195,7 @@ pub enum ArmyActionRejection {
 }
 
 /// Live `TArmyBattle` for one pending land battle. Mechanics stay in the private grid.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct ArmyBattle {
     inner: Battle,
 }
@@ -555,7 +555,7 @@ impl ArmyBattle {
             return Err(ArmyActionRejection::InvalidTarget);
         }
         let side = self.inner.units[selected].side;
-        let opponents = self.inner.sides[side.opponent()].units.clone();
+        let opponents = &self.inner.sides[side.opponent()].units;
         if opponents.is_empty() {
             self.inner.units[selected].attack_target = None;
             return Ok(ArmyTargetCycle {
@@ -563,13 +563,13 @@ impl ArmyBattle {
                 has_target: false,
             });
         }
-        let mut marker = self.inner.units[selected].attack_target;
-        let mut position = marker
-            .and_then(|marker| opponents.iter().position(|&idx| idx == marker))
-            .map_or(0, |position| position + 1);
-        if position == 0 {
-            marker = None;
-        }
+        let target = self.inner.units[selected].attack_target.and_then(|source| {
+            opponents
+                .iter()
+                .position(|&idx| self.inner.units[idx].source == source)
+        });
+        let mut marker = target.map(|position| opponents[position]);
+        let mut position = target.map_or(0, |position| position + 1);
         let category = self.inner.units[selected].unit_type.tactical_category();
         let selected_tile = self.inner.units[selected].tile;
         let range = self.inner.unit_range(selected);
@@ -603,7 +603,7 @@ impl ArmyBattle {
                     center = TacticalHex::from_index(self.inner.units[candidate].tile);
                     marker = Some(candidate);
                 } else {
-                    result = Some(candidate);
+                    result = Some(self.inner.units[candidate].source);
                 }
             }
             cursor = next;
@@ -721,7 +721,7 @@ impl BattleSide {
 
 type BattleSideTable<T> = EnumMap<BattleSide, T>;
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 struct Tile {
     terrain: TacticalTerrain,
     #[serde(skip)]
@@ -731,7 +731,7 @@ struct Tile {
     trench_mask: u8,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 struct TacUnit {
     source: MilitaryUnitId,
     unit_type: MilitaryUnitKind,
@@ -748,11 +748,10 @@ struct TacUnit {
     side: BattleSide,
     field24: i16,
     projection: ActionClassScores,
-    #[serde(skip)]
-    attack_target: Option<usize>,
+    attack_target: Option<MilitaryUnitId>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 struct Side {
     is_our: bool,
     ready: bool,
@@ -786,8 +785,6 @@ struct Battle {
     #[serde(skip, default = "empty_threat")]
     threat: [i8; TACTICAL_TILE_COUNT],
     #[serde(skip, default = "empty_i32_grid")]
-    candidate_scores: [i32; TACTICAL_TILE_COUNT],
-    #[serde(skip, default = "empty_i32_grid")]
     distance_field: [i32; TACTICAL_TILE_COUNT],
     units: Vec<TacUnit>,
     sides: BattleSideTable<Side>,
@@ -807,6 +804,28 @@ struct Battle {
     live: bool,
     #[serde(skip)]
     events: Vec<ArmyBattleEvent>,
+}
+
+impl PartialEq for Battle {
+    fn eq(&self, other: &Self) -> bool {
+        // Reachability, threat and distance grids are rebuilt as needed.
+        // Events are drained into ArmyBattleProgress before suspending play.
+        self.tiles == other.tiles
+            && self.units == other.units
+            && self.sides == other.sides
+            && self.records == other.records
+            && self.current_side == other.current_side
+            && self.selected == other.selected
+            && self.column_count == other.column_count
+            && self.outcome == other.outcome
+            && self.pending_end == other.pending_end
+            && self.fort_level == other.fort_level
+            && self.fort_strength == other.fort_strength
+            && self.battle_site == other.battle_site
+            && self.round == other.round
+            && self.composition_class == other.composition_class
+            && self.live == other.live
+    }
 }
 
 const fn empty_move_costs() -> [i16; TACTICAL_TILE_COUNT + 1] {
@@ -846,8 +865,8 @@ mod tile_array {
 }
 
 #[derive(Deserialize, Serialize)]
-struct ArmyBattleState {
-    battle: Battle,
+struct ArmyBattleState<B> {
+    battle: B,
     selected_unit: Option<MilitaryUnitId>,
     tile_occupants: Vec<Option<MilitaryUnitId>>,
     side_units: BattleSideTable<Vec<MilitaryUnitId>>,
@@ -862,7 +881,7 @@ impl Serialize for ArmyBattle {
     {
         let source = |index: usize| self.inner.units[index].source;
         ArmyBattleState {
-            battle: self.inner.clone(),
+            battle: &self.inner,
             selected_unit: self.inner.selected.map(source),
             tile_occupants: self
                 .inner
@@ -904,7 +923,7 @@ impl<'de> Deserialize<'de> for ArmyBattle {
             side_units,
             side_secondary,
             action_order,
-        } = ArmyBattleState::deserialize(deserializer)?;
+        } = ArmyBattleState::<Battle>::deserialize(deserializer)?;
         if tile_occupants.len() != TACTICAL_TILE_COUNT {
             return Err(D::Error::custom(
                 "army battle tile occupant count is not retail-sized",
@@ -917,6 +936,9 @@ impl<'de> Deserialize<'de> for ArmyBattle {
                 .position(|unit| unit.source == source)
                 .ok_or_else(|| D::Error::custom("army battle references an unknown source unit"))
         };
+        for target in battle.units.iter().filter_map(|unit| unit.attack_target) {
+            resolve(target)?;
+        }
         battle.selected = selected_unit.map(resolve).transpose()?;
         for (tile, occupant) in battle.tiles.iter_mut().zip(tile_occupants) {
             tile.occupant = occupant.map(resolve).transpose()?;
@@ -1363,7 +1385,6 @@ impl Battle {
             }; TACTICAL_TILE_COUNT],
             move_costs: [-1; TACTICAL_TILE_COUNT + 1],
             threat: [0; TACTICAL_TILE_COUNT],
-            candidate_scores: [0; TACTICAL_TILE_COUNT],
             distance_field: [0; TACTICAL_TILE_COUNT],
             units: Vec::new(),
             sides: BattleSideTable::from_array([
@@ -1610,7 +1631,7 @@ impl Battle {
         }
     }
 
-    fn select_defender_artillery_tile(&mut self) -> i32 {
+    fn select_defender_artillery_tile(&self) -> i32 {
         let mut best_score = 0;
         let mut best_tile = -1;
         for tile in 0..TACTICAL_TILE_COUNT as i32 {
@@ -1643,7 +1664,6 @@ impl Battle {
                 }
             }
             score += adjacent_artillery;
-            self.candidate_scores[tile as usize] = score;
             if score > best_score {
                 best_score = score;
                 best_tile = tile;
@@ -2241,15 +2261,13 @@ impl Battle {
         let quality_factor = 1.0 - f64::from(quality) * -0.1;
         let strength_term = self.units[idx].strength as f32 * 0.002;
         let scale = strength_term * quality_factor as f32;
-        let kind = source.unit_type;
+        let weights = source.unit_type.class_weights();
         self.units[idx].projection = ActionClassScores {
-            infantry: f32::from(kind.tactical_attribute(TacticalCombatClass::Infantry))
-                * scale
-                * strength_term,
-            cavalry: f32::from(kind.tactical_attribute(TacticalCombatClass::Cavalry)) * scale,
-            artillery: f32::from(kind.tactical_attribute(TacticalCombatClass::Artillery)) * scale,
-            armor: f32::from(kind.tactical_attribute(TacticalCombatClass::Armor)) * scale,
-            support: f32::from(kind.tactical_attribute(TacticalCombatClass::Support)) * scale,
+            infantry: f32::from(weights.infantry) * scale * strength_term,
+            cavalry: f32::from(weights.cavalry) * scale,
+            artillery: f32::from(weights.artillery) * scale,
+            armor: f32::from(weights.armor) * scale,
+            support: f32::from(weights.support) * scale,
         };
     }
 
@@ -2754,11 +2772,9 @@ impl Battle {
         for tile in 0..TACTICAL_TILE_COUNT as i32 {
             let column = tile % TACTICAL_STRIDE;
             if self.cost(tile) == -1 {
-                self.candidate_scores[tile as usize] = 0;
                 continue;
             }
             if !distance_built && (column == 0 || column == self.column_count - 1) {
-                self.candidate_scores[tile as usize] = 0;
                 continue;
             }
             let mut score = 0;
@@ -2773,7 +2789,6 @@ impl Battle {
                 best_tile = tile;
                 best_score = score;
             }
-            self.candidate_scores[tile as usize] = score;
         }
         best_tile
     }
@@ -4070,7 +4085,6 @@ mod tests {
             }; TACTICAL_TILE_COUNT],
             move_costs: [-1; TACTICAL_TILE_COUNT + 1],
             threat: [0; TACTICAL_TILE_COUNT],
-            candidate_scores: [0; TACTICAL_TILE_COUNT],
             distance_field: [0; TACTICAL_TILE_COUNT],
             units: Vec::new(),
             sides: BattleSideTable::from_array([side(true), side(false)]),
@@ -4175,7 +4189,38 @@ mod tests {
         id
     }
 
-    fn pending_regulars_vs_militia() -> (GameState, MilitaryUnitId, MilitaryUnitId) {
+    #[test]
+    fn late_game_units_keep_retail_weights_in_garrisons_and_battles() {
+        let mut state = game_state();
+        let mut battle = battle();
+        // Full strength and zero experience give both scoring paths a scale of one.
+        for (province, kind, expected) in [
+            (1, MilitaryUnitKind::Armor, [466, 566, 1, 1, 550]),
+            (2, MilitaryUnitKind::RailroadGuns, [400, 106, 961, 1280, 40]),
+            (3, MilitaryUnitKind::Saboteurs, [160, 80, 1846, 1, 80]),
+        ] {
+            let id = push_unit(&mut state, 0, province, kind, None);
+            state.military_units[&id].strength = 500;
+            let index = battle.units.len();
+            battle.units.push(TacUnit {
+                source: id,
+                unit_type: kind,
+                strength: 500,
+                ..unit(0, BattleSide::Defender)
+            });
+            battle.compute_projection(&state, index);
+
+            assert_eq!(kind.class_weights().components(), expected);
+            let scores = state.stationed_unit_scores(ProvinceId::new(province));
+            assert_eq!(scores.components(), expected.map(f32::from));
+            assert_eq!(
+                battle.units[index].projection.components(),
+                expected.map(f32::from)
+            );
+        }
+    }
+
+    fn regulars_vs_militia() -> (GameState, MilitaryUnitId, MilitaryUnitId) {
         let mut state = game_state();
         state.turn.economic_turn = 3;
         state.turn.phase = crate::PhaseCode::COMBAT_MOVES;
@@ -4187,6 +4232,11 @@ mod tests {
             DiplomaticRelationship::War;
         state.diplomacy.relationships[NationId::new(1)][NationId::new(0)] =
             DiplomaticRelationship::War;
+        (state, attacker, defender)
+    }
+
+    fn pending_regulars_vs_militia() -> (GameState, MilitaryUnitId, MilitaryUnitId) {
+        let (mut state, attacker, defender) = regulars_vs_militia();
         assert_eq!(state.advance_turn(), crate::TurnStop::LandBattle);
         (state, attacker, defender)
     }
@@ -4262,6 +4312,50 @@ mod tests {
     }
 
     #[test]
+    fn target_cycle_changes_game_state_and_resumes_on_the_next_enemy() {
+        let (mut state, _, _) = regulars_vs_militia();
+        push_unit(&mut state, 1, 2, MilitaryUnitKind::Militia, None);
+        assert_eq!(state.advance_turn(), crate::TurnStop::LandBattle);
+        let mut inner = Battle::init(&mut state);
+        let attacker = inner.sides[BattleSide::Attacker].units[0];
+        let first = inner.sides[BattleSide::Defender].units[0];
+        let second = inner.sides[BattleSide::Defender].units[1];
+        let origin = 7 * TACTICAL_STRIDE + 6;
+        inner.place_deployed(attacker, origin);
+        inner.place_deployed(first, origin + 1);
+        inner.place_deployed(second, origin + 2);
+        inner.live = true;
+        inner.set_current_selection(attacker);
+        state.store_army_battle(ArmyBattle { inner });
+
+        let before = state.clone();
+        let cycle = state.cycle_selected_army_target().unwrap();
+        assert!(cycle.has_target);
+        assert_eq!(cycle.center, TacticalHex::from_index(origin + 2));
+        assert_ne!(before, state);
+
+        let encoded = serde_json::to_vec(&state).unwrap();
+        let mut restored: GameState = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(restored.army_battle(), state.army_battle());
+        let next = state.cycle_selected_army_target().unwrap();
+        assert_eq!(next.center, TacticalHex::from_index(origin + 1));
+        assert_eq!(restored.cycle_selected_army_target(), Ok(next));
+        assert_eq!(restored.army_battle(), state.army_battle());
+    }
+
+    #[test]
+    fn battle_rejects_an_unknown_saved_attack_target() {
+        let (mut state, _, _) = pending_regulars_vs_militia();
+        let mut battle = ArmyBattle {
+            inner: Battle::init(&mut state),
+        };
+        battle.inner.units[0].attack_target = Some(MilitaryUnitId::from_serialized(999));
+        let encoded = serde_json::to_vec(&battle).unwrap();
+        let error = serde_json::from_slice::<ArmyBattle>(&encoded).unwrap_err();
+        assert!(error.to_string().contains("unknown source unit"));
+    }
+
+    #[test]
     fn live_army_battle_round_trip_preserves_semantic_state_and_continuation() {
         let (mut state, _, _) = pending_regulars_vs_militia();
         deploy_local_side(&mut state);
@@ -4282,6 +4376,7 @@ mod tests {
             serde_json::from_slice(&encoded).expect("deserialize live battle");
 
         let restored_battle = restored.army_battle().expect("restored live battle");
+        assert_eq!(Some(restored_battle), state.army_battle());
         assert_eq!(restored_battle.stage(), ArmyBattleStage::Live);
         assert_eq!(
             restored_battle.active_side(),
@@ -4317,6 +4412,7 @@ mod tests {
             state.army_action_at(target),
             restored.army_action_at(target)
         );
+        #[cfg(feature = "oracle")]
         assert_eq!(
             state.army_battle_differential_snapshot(),
             restored.army_battle_differential_snapshot()
