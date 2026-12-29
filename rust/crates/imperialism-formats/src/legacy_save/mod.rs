@@ -24,6 +24,9 @@ use model::{
     LegacyTechnologyState, LegacyTradeMarketState,
 };
 
+/// TAnimator::Install schedules an update every two 16 ms idle ticks.
+pub const ANIMATOR_IDLE_FREQUENCY: u8 = 2;
+
 const SAVE_LABEL_LENGTH: usize = 0x20;
 const ACTIVE_NATION_NAME_LENGTH: usize = 0x20;
 const RESOURCE_KIND_COUNT: usize = 23;

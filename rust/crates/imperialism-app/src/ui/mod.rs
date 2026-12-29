@@ -92,6 +92,10 @@ pub(crate) use turn_messages::TurnMessagesPlugin;
 pub(crate) use viewport::RetailViewportPlugin;
 pub(crate) use window::UiWindowPlugin;
 
+/// TEventHandler::HandleIdle measures time in 16 ms ticks.
+const ANIMATOR_TICK: std::time::Duration =
+    std::time::Duration::from_millis(16 * imperialism_formats::ANIMATOR_IDLE_FREQUENCY as u64);
+
 pub(in crate::ui) fn format_currency(value: i32) -> String {
     let negative = value < 0;
     let digits = i64::from(value).abs().to_string();

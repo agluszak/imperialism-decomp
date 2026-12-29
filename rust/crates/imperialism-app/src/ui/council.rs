@@ -17,7 +17,6 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use imperialism_core::{CouncilDecision, CouncilStage, GameState, MajorNationId, TurnStop};
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId, fourcc};
-use std::time::Duration;
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
@@ -29,8 +28,7 @@ pub(super) fn register(app: &mut App) {
         (
             layout_diplomacy_nation_label_entities,
             (
-                tick_ballot,
-                update_council_vote_flags,
+                tick_ballot.pipe(update_council_vote_flags),
                 finish_ballot,
                 bind_victory_prompt,
             )
@@ -53,8 +51,8 @@ struct CouncilControls {
 struct VictoryPrompt;
 
 #[derive(Component)]
-pub(super) struct CouncilTicker {
-    pub(super) tier: i16,
+struct CouncilTicker {
+    tier: i16,
     finish: i16,
     timer: Timer,
 }
@@ -66,7 +64,7 @@ impl CouncilTicker {
         Self {
             tier: 0,
             finish: tiers.iter().flatten().copied().max().unwrap_or(0) + 2,
-            timer: Timer::new(Duration::from_millis(16 * 2 * 2), TimerMode::Repeating),
+            timer: Timer::new(super::ANIMATOR_TICK * 2, TimerMode::Repeating),
         }
     }
 }
@@ -292,15 +290,10 @@ fn tick_ballot(
     time: Res<Time>,
     ticker: Single<&mut CouncilTicker>,
     mut cursor: ResMut<RequestedCursor>,
-) {
+) -> Option<i16> {
     let mut ticker = ticker.into_inner();
-    // A partial timer tick should not recompute the flags.
-    if ticker
-        .bypass_change_detection()
-        .timer
-        .tick(time.delta())
-        .just_finished()
-    {
+    let advanced = ticker.timer.tick(time.delta()).just_finished();
+    if advanced {
         ticker.tier += 1;
     }
     // TCouncilView::AdjustCursor holds turnEventCursors[26] until the last tick.
@@ -309,6 +302,7 @@ fn tick_ballot(
     } else {
         request_arrow_cursor(&mut cursor);
     }
+    advanced.then_some(ticker.tier)
 }
 
 fn finish_ballot(
@@ -411,6 +405,7 @@ mod tests {
     use super::*;
     use crate::ui::{self, test_support};
     use imperialism_core::TurnContinuation;
+    use std::time::Duration;
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]

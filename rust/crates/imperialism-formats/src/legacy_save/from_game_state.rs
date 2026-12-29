@@ -162,7 +162,7 @@ impl LegacySaveV62 {
         Self {
             header,
             simulation,
-            animator_idle_frequency: 0,
+            animator_idle_frequency: i32::from(ANIMATOR_IDLE_FREQUENCY),
             market: market_dto(state.market()),
             diplomacy: diplomacy_dto(state.diplomacy()),
             technology: technology_dto(state.technology()),
