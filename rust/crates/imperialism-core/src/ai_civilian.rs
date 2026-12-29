@@ -410,7 +410,10 @@ impl GameState {
                 return;
             }
             let (source, _) = trace_descending(target, secondary);
-            if self.owner_civilian_on_tile(source, nation).is_none() {
+            if self
+                .civilian_on_tile_for_nation(source, nation.nation())
+                .is_none()
+            {
                 self.move_civilian_to(engineer, source);
                 self.set_civilian_work_order(
                     engineer,
@@ -491,7 +494,7 @@ impl GameState {
         let Some(city_tile) = self.map.provinces[province].city_tile() else {
             return;
         };
-        let occupant = self.chain_head_on_tile(city_tile);
+        let occupant = self.civilian_chain_head_on_tile(city_tile);
         if occupant.is_some_and(|id| id != engineer) {
             return;
         }
@@ -937,15 +940,6 @@ impl GameState {
                 && unit.unit_type == kind
                 && matches!(unit.order, CivilianWorkOrder::DevelopResource { .. })
         })
-    }
-
-    fn owner_civilian_on_tile(
-        &self,
-        tile: TileId,
-        nation: MajorNationId,
-    ) -> Option<CivilianUnitId> {
-        self.civilians_on_tile(tile)
-            .find(|&id| self.civilian_units[&id].owner_nation == nation.nation())
     }
 
     fn nation_has_war(&self, nation: NationId) -> bool {

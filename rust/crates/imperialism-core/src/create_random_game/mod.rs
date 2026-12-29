@@ -286,7 +286,6 @@ pub fn create_random_game(
         nations,
         military_units,
         civilian_units: Default::default(),
-        civilian_stack_order: Vec::new(),
         object_ids,
         ships: Default::default(),
         admirals: Default::default(),
@@ -410,7 +409,6 @@ pub fn create_scenario_game(
         nations,
         military_units: IndexMap::new(),
         civilian_units: IndexMap::new(),
-        civilian_stack_order: Vec::new(),
         object_ids,
         ships: IndexMap::new(),
         admirals: IndexMap::new(),
@@ -435,7 +433,6 @@ pub fn create_scenario_game(
     }
 
     state.apply_scenario_script(instructions);
-    state.rebuild_civilian_stack_order();
     state
 }
 pub use map_post_pass::capital_selection_view_origin;

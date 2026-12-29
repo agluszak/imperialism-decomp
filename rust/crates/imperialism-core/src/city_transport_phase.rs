@@ -184,18 +184,11 @@ impl GameState {
         let Some(tile) = self.find_reachable_recruit_spawn_tile(home, false) else {
             return;
         };
-        let id = self.unit_ids.next_civilian();
-        let unit = CivilianUnitState {
-            nation: nation_id,
-            unit_type: CivilianUnitKind::Developer,
-            location: crate::CivilianLocation::OnMap(tile),
-            order: CivilianWorkOrder::Idle,
-            completion: None,
-            owner_nation: nation_id,
-            roster_id: 0,
-            registered: false,
-        };
-        self.insert_civilian_unit(id, unit);
+        self.insert_idle_civilian(
+            nation_id,
+            CivilianUnitKind::Developer,
+            CivilianLocation::OnMap(tile),
+        );
     }
 
     fn name_units(&mut self, nation: MajorNationId) {

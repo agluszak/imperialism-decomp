@@ -29,6 +29,10 @@ pub enum CivilianWorkOrder {
 }
 
 impl CivilianWorkOrder {
+    pub fn is_selectable(&self) -> bool {
+        matches!(self, Self::Idle | Self::Sleep | Self::Later)
+    }
+
     /// True when this order becomes idle on this turn.
     fn advance(&mut self) -> bool {
         let turns = match self {
@@ -190,10 +194,14 @@ const fn fort_cost(level: FortLevel) -> i32 {
 
 impl GameState {
     /// `TCivMgr::SetActiveCivilianSelection`: move the selected entry to the
-    /// front of the global stack order.
+    /// front of its tile stack without changing the order used to cycle units.
     pub fn activate_civilian_selection(&mut self, unit: CivilianUnitId) {
-        if self.civilian_units.contains_key(&unit) {
-            self.bring_civilian_to_front(unit);
+        if let Some(tile) = self
+            .civilian_units
+            .get(&unit)
+            .and_then(|u| u.location.tile())
+        {
+            self.move_civilian_to(unit, tile);
         }
     }
 
@@ -228,7 +236,7 @@ impl GameState {
         if !self.is_civilian_target_eligible(unit, tile) {
             if let Some((_, state)) = self.civilian_on_tile_for_nation(tile, selected.owner_nation)
             {
-                return if idle_selectable(&state.order) {
+                return if state.order.is_selectable() {
                     CivilianTileAction::SelectUnit
                 } else {
                     CivilianTileAction::ShowOrderReport
@@ -380,7 +388,7 @@ impl GameState {
         let Some(engineer) = self.civilian_units.get(&unit) else {
             return Vec::new();
         };
-        if engineer.unit_type != CivilianUnitKind::Engineer || !idle_selectable(&engineer.order) {
+        if engineer.unit_type != CivilianUnitKind::Engineer || !engineer.order.is_selectable() {
             return Vec::new();
         }
         let Some(tile) = engineer.location.tile() else {
@@ -854,10 +862,10 @@ impl GameState {
         tile: TileId,
         nation: NationId,
     ) -> Option<CivilianUnitId> {
-        self.civilians_on_tile(tile).find(|id| {
-            let unit = &self.civilian_units[id];
-            unit.owner_nation() == nation && idle_selectable(unit.order())
-        })
+        self.civilians_on_tile(tile)
+            .filter(|(_, unit)| unit.owner_nation == nation && unit.order.is_selectable())
+            .min_by_key(|(_, unit)| unit.stack_depth)
+            .map(|(id, _)| id)
     }
 
     /// Owner-matched civilian standing on `tile`, idle or not.
@@ -866,10 +874,18 @@ impl GameState {
         tile: TileId,
         nation: NationId,
     ) -> Option<(CivilianUnitId, &CivilianUnitState)> {
-        self.civilians_on_tile(tile).find_map(|id| {
-            let unit = &self.civilian_units[&id];
-            (unit.owner_nation() == nation).then_some((id, unit))
-        })
+        self.civilians_on_tile(tile)
+            .filter(|(_, unit)| unit.owner_nation == nation)
+            .min_by_key(|(_, unit)| unit.stack_depth)
+    }
+
+    /// `TCivMgr::ResetCycle` only brings back units deferred with Later.
+    pub fn reset_civilian_cycle(&mut self, nation: NationId) {
+        for unit in self.civilian_units.values_mut() {
+            if unit.nation() == nation && unit.order == CivilianWorkOrder::Later {
+                unit.order = CivilianWorkOrder::Idle;
+            }
+        }
     }
 
     /// `TCivMgr::ClearNationCivilianActionModesAndCycleSelection` unit walk (cycle is app-side).
@@ -896,7 +912,7 @@ impl GameState {
         let Some(unit) = self.civilian_units.get_mut(&id) else {
             return false;
         };
-        if !idle_selectable(&unit.order) {
+        if !unit.order.is_selectable() {
             return false;
         }
         unit.order = match mode {
@@ -909,13 +925,11 @@ impl GameState {
 
     /// `TCivUnit::ResetCivWorkOrderAndRefreshCounters` used by confirmed disband.
     pub fn disband_civilian(&mut self, id: CivilianUnitId) -> bool {
-        let Some(unit) = self.civilian_units.get(&id) else {
+        let Some(unit) = self.remove_civilian_unit(id) else {
             return false;
         };
         let kind = unit.unit_type;
         let nation = unit.owner_nation;
-        self.civilian_stack_order.retain(|&other| other != id);
-        self.civilian_units.shift_remove(&id);
         if kind == CivilianUnitKind::Developer {
             let audience = MajorNationId::from_nation(self.turn.active_nation);
             self.pending
@@ -940,7 +954,7 @@ impl GameState {
             .civilian_units
             .get(&id)
             .ok_or(RailOrderRejection::IneligibleUnit)?;
-        if unit.unit_type != CivilianUnitKind::Engineer || !idle_selectable(&unit.order) {
+        if unit.unit_type != CivilianUnitKind::Engineer || !unit.order.is_selectable() {
             return Err(RailOrderRejection::IneligibleUnit);
         }
         let origin = unit
@@ -976,7 +990,6 @@ impl GameState {
 
     /// Retail `TSimMgr::DoCivilians`.
     pub fn do_civilians(&mut self) {
-        self.rebuild_civilian_stack_order();
         self.resolve_civilian_disputes();
         for nation in MajorNationId::all() {
             if !self.civilian_nation_is_eligible(nation) {
@@ -1052,48 +1065,55 @@ impl GameState {
     }
 
     fn sort_tracked_orders_by_type_priority(&mut self, nation: MajorNationId) {
-        let nation = nation.nation();
-        let mut entries: Vec<_> = std::mem::take(&mut self.civilian_units)
-            .into_iter()
+        // Sort only this nation's roster slots. Retail swaps each better
+        // candidate immediately, which can reverse units of equal priority.
+        let slots: Vec<_> = self
+            .civilian_units
+            .values()
+            .enumerate()
+            .filter_map(|(slot, unit)| (unit.nation == nation.nation()).then_some(slot))
             .collect();
-        entries.sort_by_key(|(_, unit)| {
-            (
-                unit.nation,
-                (unit.nation == nation).then(|| civilian_sort_priority(unit.unit_type)),
-            )
-        });
-        self.civilian_units = entries.into_iter().collect();
+        for (index, &outer) in slots.iter().enumerate() {
+            for &inner in &slots[index + 1..] {
+                if CIVILIAN_SORT_PRIORITY[self.civilian_units[inner].unit_type]
+                    < CIVILIAN_SORT_PRIORITY[self.civilian_units[outer].unit_type]
+                {
+                    self.civilian_units.swap_indices(outer, inner);
+                }
+            }
+        }
     }
 
     fn resolve_civilian_disputes(&mut self) {
-        for tile_index in 0..STRATEGIC_TILE_COUNT {
-            let tile = TileId::new(tile_index as u16);
-            let on_tile: Vec<CivilianUnitId> = self.civilians_on_tile(tile).collect();
-            if on_tile.len() < 2 {
+        // Only purchases can compete. Tile order and front-to-back order
+        // within a tile both affect the sequence of random tie breaks.
+        let mut purchases: Vec<_> = self
+            .civilian_units
+            .iter()
+            .filter_map(|(&id, unit)| {
+                if unit.unit_type == CivilianUnitKind::Developer
+                    && matches!(unit.order, CivilianWorkOrder::PurchaseLand { .. })
+                {
+                    Some((unit.location.tile()?, unit.stack_depth, id))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        purchases.sort_by_key(|&(tile, depth, _)| (tile, depth));
+        for competing in purchases.chunk_by(|a, b| a.0 == b.0) {
+            if competing.len() < 2 {
                 continue;
             }
-            let competing: Vec<CivilianUnitId> = on_tile
-                .into_iter()
-                .filter(|&id| {
-                    self.civilian_units[&id].unit_type == CivilianUnitKind::Developer
-                        && matches!(
-                            self.civilian_units[&id].order,
-                            CivilianWorkOrder::PurchaseLand { .. }
-                        )
-                })
-                .collect();
-            if competing.len() <= 1 {
-                continue;
-            }
-
+            let (tile, _, first) = competing[0];
             let tile_owner = self.map[tile]
                 .owner_nation
                 .and_then(TileOwnerTag::nation)
                 .unwrap_or_else(|| NationId::new(0));
-            let mut winner = competing[0];
+            let mut winner = first;
             let mut winning_standing =
                 self.diplomacy.standings[self.civilian_units[&winner].owner_nation][tile_owner];
-            for &candidate in &competing[1..] {
+            for &(_, _, candidate) in &competing[1..] {
                 let candidate_standing = self.diplomacy.standings
                     [self.civilian_units[&candidate].owner_nation][tile_owner];
                 if candidate_standing > winning_standing
@@ -1106,9 +1126,10 @@ impl GameState {
 
             let refund = self.developer_tile_purchase_cost(tile);
             let winner_nation = self.civilian_units[&winner].owner_nation;
-            let losers: Vec<CivilianUnitId> =
-                competing.into_iter().filter(|&id| id != winner).collect();
-            for loser in losers {
+            for &(_, _, loser) in competing {
+                if loser == winner {
+                    continue;
+                }
                 let loser_nation = self.civilian_units[&loser].owner_nation;
                 self.civilian_units
                     .get_mut(&loser)
@@ -1436,55 +1457,76 @@ impl GameState {
         }
     }
 
-    pub(crate) fn bring_civilian_to_front(&mut self, id: CivilianUnitId) {
-        self.civilian_stack_order.retain(|&other| other != id);
-        self.civilian_stack_order.insert(0, id);
-    }
-
     pub(crate) fn move_civilian_to(&mut self, id: CivilianUnitId, tile: TileId) {
-        self.civilian_units
-            .get_mut(&id)
-            .expect("civilian remains present")
-            .location = CivilianLocation::OnMap(tile);
-        self.bring_civilian_to_front(id);
+        self.place_civilian(id, CivilianLocation::OnMap(tile));
     }
 
-    pub(crate) fn rebuild_civilian_stack_order(&mut self) {
-        self.civilian_stack_order = self.civilian_units.keys().rev().copied().collect();
-    }
-
-    pub(crate) fn chain_head_on_tile(&self, tile: TileId) -> Option<CivilianUnitId> {
-        self.civilian_stack_order.iter().copied().find(|id| {
-            self.civilian_units
-                .get(id)
-                .is_some_and(|unit| unit.location.tile() == Some(tile))
-        })
-    }
-
-    pub fn civilian_chain_head_on_tile(&self, tile: TileId) -> Option<CivilianUnitId> {
-        self.chain_head_on_tile(tile)
-    }
-
-    pub(crate) fn civilians_on_tile(
-        &self,
-        tile: TileId,
-    ) -> impl Iterator<Item = CivilianUnitId> + '_ {
-        self.civilian_stack_order.iter().copied().filter(move |id| {
-            self.civilian_units
-                .get(id)
-                .is_some_and(|unit| unit.location.tile() == Some(tile))
-        })
-    }
-
-    pub(crate) fn insert_civilian_unit(&mut self, id: CivilianUnitId, state: CivilianUnitState) {
-        self.civilian_units.insert(id, state);
-        self.bring_civilian_to_front(id);
+    fn place_civilian(&mut self, id: CivilianUnitId, destination: CivilianLocation) {
+        let moving = &self.civilian_units[&id];
+        let source = moving.location;
+        let depth = moving.stack_depth;
+        if source == destination && depth == 0 {
+            return;
+        }
+        // Moving within a tile only pushes back the peers ahead of this unit.
+        // Moving between tiles also closes the gap left in the old stack.
+        for peer in self.civilian_units.values_mut() {
+            if peer.location == destination && destination != CivilianLocation::OffMap {
+                if source != destination || peer.stack_depth < depth {
+                    peer.stack_depth += 1;
+                }
+            } else if peer.location == source && peer.stack_depth > depth {
+                peer.stack_depth -= 1;
+            }
+        }
+        let moving = &mut self.civilian_units[&id];
+        moving.location = destination;
+        moving.stack_depth = 0;
     }
 
     pub(crate) fn remove_civilian_unit(&mut self, id: CivilianUnitId) -> Option<CivilianUnitState> {
-        let removed = self.civilian_units.shift_remove(&id);
-        self.civilian_stack_order.retain(|&other| other != id);
-        removed
+        if self.civilian_units.get(&id)?.location.tile().is_some() {
+            self.place_civilian(id, CivilianLocation::OffMap);
+        }
+        self.civilian_units.shift_remove(&id)
+    }
+
+    pub(crate) fn remove_civilians_where(
+        &mut self,
+        remove: impl Fn(&CivilianUnitState, &MapMgr) -> bool,
+    ) {
+        // Removing in reverse keeps the remaining roster slots valid.
+        for slot in (0..self.civilian_units.len()).rev() {
+            let (&id, unit) = self
+                .civilian_units
+                .get_index(slot)
+                .expect("existing civilian slot");
+            if remove(unit, &self.map) {
+                self.remove_civilian_unit(id);
+            }
+        }
+    }
+
+    pub fn civilian_chain_head_on_tile(&self, tile: TileId) -> Option<CivilianUnitId> {
+        self.civilians_on_tile(tile)
+            .min_by_key(|(_, unit)| unit.stack_depth)
+            .map(|(id, _)| id)
+    }
+
+    fn civilians_on_tile(
+        &self,
+        tile: TileId,
+    ) -> impl Iterator<Item = (CivilianUnitId, &CivilianUnitState)> {
+        self.civilian_units.iter().filter_map(move |(&id, unit)| {
+            (unit.location.tile() == Some(tile)).then_some((id, unit))
+        })
+    }
+
+    pub(crate) fn insert_civilian_unit(&mut self, id: CivilianUnitId, mut unit: CivilianUnitState) {
+        let destination = unit.location;
+        unit.location = CivilianLocation::OffMap;
+        self.civilian_units.insert(id, unit);
+        self.place_civilian(id, destination);
     }
 
     pub(crate) fn set_civilian_work_order(&mut self, id: CivilianUnitId, order: CivilianWorkOrder) {
@@ -1497,17 +1539,6 @@ impl GameState {
 
 const CIVILIAN_SORT_PRIORITY: CivilianUnitTable<i16> =
     CivilianUnitTable::from_array([2, 0, 4, 3, 1, 5, 0, 0, 0]);
-
-fn civilian_sort_priority(kind: CivilianUnitKind) -> i16 {
-    CIVILIAN_SORT_PRIORITY[kind]
-}
-
-fn idle_selectable(order: &CivilianWorkOrder) -> bool {
-    matches!(
-        order,
-        CivilianWorkOrder::Idle | CivilianWorkOrder::Sleep | CivilianWorkOrder::Later
-    )
-}
 
 fn civilian_gate_qualifies(gate: i8) -> bool {
     matches!(gate, 2 | 3 | 5..=13 | 16..=23)
@@ -2339,6 +2370,94 @@ mod tests {
     }
 
     #[test]
+    fn a_tied_purchase_uses_live_tile_order_and_refunds_the_loser_once() {
+        let mut game = crate::test_support::game_state();
+        let tile = interior().0;
+        let owner = NationId::new(2);
+        let a = MajorNationId::new(0);
+        let b = MajorNationId::new(1);
+        let order = CivilianWorkOrder::PurchaseLand {
+            source: tile,
+            turns: 1,
+        };
+        let first = civilian_on(
+            &mut game,
+            21,
+            CivilianUnitKind::Developer,
+            tile,
+            order.clone(),
+            a.nation(),
+        );
+        let second = civilian_on(
+            &mut game,
+            22,
+            CivilianUnitKind::Developer,
+            tile,
+            order,
+            b.nation(),
+        );
+        game.map[tile].owner_nation = Some(TileOwnerTag::from_nation(owner));
+        game.map[tile].edge_resources = [Some(ResourceKind::Gems), None];
+        for nation in [a, b] {
+            game.diplomacy.standings[nation.nation()][owner] = 45;
+            game.nations.major_mut(nation).economy.diplomacy_eligible = true;
+        }
+        let before = game.nations.major(a).common.treasury;
+        assert_eq!(game.civilian_chain_head_on_tile(tile), Some(second));
+        game.activate_civilian_selection(first);
+        assert_eq!(game.civilian_chain_head_on_tile(tile), Some(first));
+        let mut expected = game.rng;
+        assert_eq!(expected.next_crt_rand() & 1, 1);
+        game.do_civilians();
+        assert_eq!(game.rng, expected);
+        assert_eq!(game.map[tile].secondary_owner_nation, Some(b));
+        assert_eq!(game.nations.major(a).common.treasury, before + 10_000);
+        assert_eq!(
+            game.pending_land_sales().collect::<Vec<_>>(),
+            vec![LandSale {
+                tile,
+                nation: b.nation()
+            }]
+        );
+        assert_eq!(game.civilian_chain_head_on_tile(tile), Some(first));
+        game.do_civilians();
+        assert_eq!(game.rng, expected);
+        assert_eq!(game.nations.major(a).common.treasury, before + 10_000);
+    }
+
+    #[test]
+    fn roster_swaps_preserve_other_nations_and_the_stack_on_the_tile() {
+        let mut game = crate::test_support::game_state();
+        let tile = interior().0;
+        let nation = NationId::new(0);
+        let mut add = |id, kind, owner| {
+            civilian_on(&mut game, id, kind, tile, CivilianWorkOrder::Idle, owner)
+        };
+        let a = add(1, CivilianUnitKind::Farmer, nation);
+        let foreign = add(2, CivilianUnitKind::Engineer, NationId::new(1));
+        let b = add(3, CivilianUnitKind::Farmer, nation);
+        let miner = add(4, CivilianUnitKind::Miner, nation);
+        game.activate_civilian_selection(b);
+        game.sort_tracked_orders_by_type_priority(MajorNationId::new(0));
+        assert_eq!(
+            game.civilian_units.keys().copied().collect::<Vec<_>>(),
+            [miner, foreign, b, a]
+        );
+        assert_eq!(game.first_idle_civilian(nation).unwrap().0, miner);
+        assert_eq!(game.civilian_chain_head_on_tile(tile), Some(b));
+        game.move_civilian_to(b, interior().1);
+        assert_eq!(game.civilian_chain_head_on_tile(tile), Some(miner));
+        assert_eq!(game.civilian_units[&miner].stack_depth, 0);
+        assert_eq!(game.civilian_units[&foreign].stack_depth, 1);
+        assert_eq!(game.civilian_units[&a].stack_depth, 2);
+        game.disband_civilian(miner);
+        assert_eq!(game.civilian_chain_head_on_tile(tile), Some(foreign));
+        assert_eq!(game.civilian_units[&foreign].stack_depth, 0);
+        assert_eq!(game.civilian_units[&a].stack_depth, 1);
+        assert_eq!(game.selectable_civilian_on_tile(tile, nation), Some(a));
+    }
+
+    #[test]
     fn protectorates_are_skipped_and_humans_sort_by_unit_kind() {
         let mut state = crate::test_support::game_state();
         let (first, second) = interior();
@@ -2426,7 +2545,7 @@ mod tests {
 
         assert!(state.disband_civilian(unit));
         assert!(state.civilian_unit(unit).is_none());
-        assert!(!state.civilians_on_tile(tile).any(|id| id == unit));
+        assert!(!state.civilians_on_tile(tile).any(|(id, _)| id == unit));
         let after = &state.nations.city(major).population;
         assert_eq!(after.count(), before.count() + 1);
         assert_eq!(after.strength(), before.strength() + 4);

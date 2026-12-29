@@ -181,20 +181,7 @@ impl GameState {
                     .owner_nation
                     .and_then(TileOwnerTag::nation)
                     .expect("scenario civilian tile has a nation owner");
-                let id = self.unit_ids.next_civilian();
-                self.civilian_units.insert(
-                    id,
-                    CivilianUnitState {
-                        nation: owner,
-                        unit_type: *kind,
-                        location: CivilianLocation::OnMap(*tile),
-                        order: CivilianWorkOrder::Idle,
-                        completion: None,
-                        owner_nation: owner,
-                        roster_id: 0,
-                        registered: false,
-                    },
-                );
+                self.insert_idle_civilian(owner, *kind, CivilianLocation::OnMap(*tile));
             }
             ScenarioInstruction::CreateShips {
                 nation,
