@@ -6,6 +6,26 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use imperialism_formats::{DibPalette, IndexedPicture};
 
+/// A dynamic map owns its pixels. Bevy's default transparent image is shared
+/// and skipped by the UI renderer. Allocate once and keep the handle on redraw.
+pub(super) fn draw_map_image(
+    commands: &mut Commands,
+    images: &mut Assets<Image>,
+    entity: Entity,
+    node: Option<&ImageNode>,
+    image: Image,
+) {
+    if let Some(node) = node
+        && node.image != bevy::image::TRANSPARENT_IMAGE_HANDLE
+    {
+        *images.get_mut(&node.image).expect("live map image") = image;
+    } else {
+        commands
+            .entity(entity)
+            .insert(ImageNode::new(images.add(image)));
+    }
+}
+
 pub(in crate::ui) fn indexed_picture(width: i32, height: i32, fill: u8) -> IndexedPicture {
     assert!(width >= 0 && height >= 0);
     IndexedPicture {
@@ -317,6 +337,42 @@ fn indexed_pixels_to_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn map_redraw_preserves_its_private_image_and_leaves_bevy_transparency_alone() {
+        let mut world = World::new();
+        let mut images = Assets::<Image>::default();
+        let transparent = bevy::image::TRANSPARENT_IMAGE_HANDLE;
+        images.insert(&transparent, Image::transparent()).unwrap();
+        for initial in [None, Some(ImageNode::default())] {
+            let map = world.spawn_empty().id();
+            draw_map_image(
+                &mut world.commands(),
+                &mut images,
+                map,
+                initial.as_ref(),
+                Image::default(),
+            );
+            world.flush();
+            let node = world.get::<ImageNode>(map).unwrap().clone();
+            assert_ne!(node.image, transparent);
+            let next = Image {
+                data: Some(vec![1, 2, 3, 4]),
+                ..default()
+            };
+            draw_map_image(&mut world.commands(), &mut images, map, Some(&node), next);
+            world.flush();
+            assert_eq!(world.get::<ImageNode>(map).unwrap().image, node.image);
+            assert_eq!(
+                images.get(&node.image).unwrap().data.as_deref(),
+                Some(&[1, 2, 3, 4][..])
+            );
+            assert_eq!(
+                images.get(&transparent).unwrap().data,
+                Image::transparent().data
+            );
+        }
+    }
 
     #[test]
     fn gdi_line_excludes_endpoint() {

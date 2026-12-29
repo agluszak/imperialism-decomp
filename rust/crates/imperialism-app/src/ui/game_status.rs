@@ -38,7 +38,7 @@ fn bind(
     mut commands: Commands,
     root: Single<Entity, Added<StatusRoot>>,
     tree: RetailTree,
-    assets: RetailUiAssets,
+    assets: Res<crate::RetailAssetsResource>,
 ) {
     let view = tree.view(*root);
     let end = view.find(fourcc!("end "));

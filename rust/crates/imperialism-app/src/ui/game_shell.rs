@@ -164,7 +164,7 @@ fn bind_status_text(
 
 fn sync_status_date_hover(
     map: Res<StrategicMapSession>,
-    assets: RetailUiAssets,
+    assets: Res<crate::RetailAssetsResource>,
     mut views: Query<&GameStatusView>,
     mut texts: Query<&mut HoverHelpText>,
 ) {

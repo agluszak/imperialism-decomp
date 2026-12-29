@@ -4,7 +4,7 @@
 use super::fill_brackets;
 use super::game_shell::GameNavigation;
 use super::generated;
-use super::retail::{RetailTree, RetailUiAssets};
+use super::retail::{RetailTextAssets, RetailTree};
 use super::session::{GameSession, TurnNavigation};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
@@ -38,7 +38,7 @@ fn bind_newspaper(
     mut commands: Commands,
     root: Single<Entity, Added<NewspaperRoot>>,
     tree: RetailTree,
-    assets: RetailUiAssets,
+    assets: RetailTextAssets,
     mut audio: RetailAudioAssets,
     session: Res<GameSession>,
 ) {
@@ -80,7 +80,7 @@ fn bind_newspaper(
     );
 }
 
-fn seasonal_summary(assets: &RetailUiAssets, game: &GameState, nation: MajorNationId) -> String {
+fn seasonal_summary(assets: &RetailTextAssets, game: &GameState, nation: MajorNationId) -> String {
     let season = (game.turn().economic_turn % 4) as u16;
     let value = match season {
         0 => game
@@ -102,7 +102,7 @@ fn seasonal_summary(assets: &RetailUiAssets, game: &GameState, nation: MajorNati
 
 fn populate_stories(
     commands: &mut Commands,
-    assets: &RetailUiAssets,
+    assets: &RetailTextAssets,
     main: Entity,
     game: &GameState,
     page: &NewsPage,
@@ -164,7 +164,7 @@ fn populate_stories(
     }
 }
 
-fn story_token(assets: &RetailUiAssets, game: &GameState, argument: &NewsArgument) -> String {
+fn story_token(assets: &RetailTextAssets, game: &GameState, argument: &NewsArgument) -> String {
     match argument {
         NewsArgument::NationMask { nations } => {
             let names: Vec<_> = game

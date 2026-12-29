@@ -17,31 +17,19 @@ pub(in crate::ui::city) fn on_city_canvas_click(
     let Ok((cursor, canvas)) = canvases.get(click.entity) else {
         return;
     };
-    let Some(normalized) = cursor.normalized.filter(|_| cursor.cursor_over()) else {
-        return;
-    };
-    let point = IVec2::new(
-        ((normalized.x + 0.5) * CITY_WIDTH).floor() as i32,
-        ((normalized.y + 0.5) * CITY_HEIGHT).floor() as i32,
-    );
-    let Some(building) = canvas
-        .buildings
-        .iter()
-        .rev()
-        .find(|building| building.mask.contains(point - building.origin))
-    else {
+    let Some(slot) = canvas.building_at(cursor) else {
         return;
     };
     let nation = session.active_major_nation();
-    if dialogs.iter().any(|dialog| dialog.slot == building.slot) {
+    if dialogs.iter().any(|dialog| dialog.slot == slot) {
         return;
     }
-    match city_building_click(&session.game, nation, building.slot) {
+    match city_building_click(&session.game, nation, slot) {
         Some(CityBuildingClick::Construction) => {
-            open_city_construction_dialog(&mut commands, &mut session, building.slot);
+            open_city_construction_dialog(&mut commands, &mut session, slot);
         }
         Some(CityBuildingClick::Production) => {
-            open_city_dialog(&mut commands, building.slot, None);
+            open_city_dialog(&mut commands, slot, None);
         }
         None => {}
     }

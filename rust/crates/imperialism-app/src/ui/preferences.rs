@@ -1,7 +1,7 @@
 use super::generated;
 use super::hover_help::{HoverHelpText, bind_hover_help_texts};
 use super::query_floater::bind_query_floater_control;
-use super::retail::{RetailTree, RetailTwoPicSliderParts, RetailUiAssets};
+use super::retail::{RetailTree, RetailTwoPicSliderParts};
 use crate::media::RetailAudioAssets;
 use crate::{AppState, ReturnTo};
 use bevy::prelude::*;
@@ -143,7 +143,7 @@ fn bind_preferences(
     root: Single<Entity, Added<PreferencesRoot>>,
     tree: RetailTree,
     prefs: Res<GamePreferences>,
-    assets: RetailUiAssets,
+    assets: Res<crate::RetailAssetsResource>,
     slider_parts: Query<&RetailTwoPicSliderParts>,
 ) {
     let root = *root;
@@ -181,7 +181,7 @@ fn bind_preferences(
                 move |change: On<ValueChange<bool>>,
                       mut commands: Commands,
                       mut texts: Query<&mut Text>,
-                      assets: RetailUiAssets| {
+                      assets: Res<crate::RetailAssetsResource>| {
                     let caption = preference_caption(&assets, row, change.value);
                     if let Ok(mut text) = texts.get_mut(label) {
                         text.0.clone_from(&caption);
@@ -260,7 +260,7 @@ fn preference_row_is_on(prefs: &GamePreferences, row: usize) -> bool {
     prefs.values[PREFERENCE_ROWS[row].0] != 0
 }
 
-fn preference_caption(assets: &RetailUiAssets, row: usize, is_on: bool) -> String {
+fn preference_caption(assets: &crate::RetailAssetsResource, row: usize, is_on: bool) -> String {
     assets.get_string(0x2743, row as u16 * 2 + 0x10 + u16::from(!is_on))
 }
 

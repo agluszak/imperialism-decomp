@@ -3,7 +3,7 @@
 use super::generated;
 use super::load_save::SaveDirectory;
 use super::retail::RetailBaseline;
-use super::retail::{RetailTree, RetailUiAssets};
+use super::retail::{RetailTextAssets, RetailTree};
 use super::session::{GameSession, TurnNavigation};
 use crate::AppState;
 use bevy::prelude::*;
@@ -28,7 +28,7 @@ fn bind(
     mut commands: Commands,
     root: Single<Entity, Added<HighScoreRoot>>,
     tree: RetailTree,
-    assets: RetailUiAssets,
+    assets: RetailTextAssets,
     directory: Option<Res<SaveDirectory>>,
 ) {
     let main = tree.find(*root, fourcc!("main"));

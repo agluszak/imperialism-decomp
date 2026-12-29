@@ -30,6 +30,27 @@ pub(in crate::ui::city) struct CityCanvas {
     pub(in crate::ui::city) buildings: Vec<CityBuildingHitRegion>,
 }
 
+impl CityCanvas {
+    pub(super) fn building_at(&self, cursor: &RelativeCursorPosition) -> Option<CityFacilitySlot> {
+        let normalized = cursor.normalized.filter(|_| cursor.cursor_over())?;
+        let point = IVec2::new(
+            ((normalized.x + 0.5) * CITY_WIDTH).floor() as i32,
+            ((normalized.y + 0.5) * CITY_HEIGHT).floor() as i32,
+        );
+        self.buildings
+            .iter()
+            .rev()
+            .find(|building| building.mask.contains(point - building.origin))
+            .map(|building| building.slot)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PlacardView {
+    root: Entity,
+    text: Entity,
+}
+
 #[derive(Component)]
 pub(in crate::ui::city) struct CitySceneRoot;
 
@@ -39,7 +60,6 @@ struct CitySummaryUi {
     population: PlacardView,
     power: PlacardView,
     needs: [(ResourceKind, PlacardView); 6],
-    treasury: Entity,
 }
 
 #[derive(Component)]
@@ -272,7 +292,7 @@ pub(in crate::ui::city) fn bind_city_screen(
         ChildOf(main),
     ));
     let summary = bind_city_summary_values(*root, &tree, &placard_parts);
-    let hover_title = bind_city_hover_title(&mut commands, *root, &tree, &mut assets);
+    let hover_title = tree.find(*root, fourcc!("curs"));
     spawn_city_buildings(
         &mut commands,
         *root,
@@ -317,17 +337,7 @@ fn bind_city_summary_values(
             (ResourceKind::Clothing, placard(fourcc!("clot"))),
             (ResourceKind::Furniture, placard(fourcc!("furn"))),
         ],
-        treasury: tree.find(root, fourcc!("trea")),
     }
-}
-
-fn bind_city_hover_title(
-    _commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
-    _assets: &mut RetailUiAssets,
-) -> Entity {
-    tree.find(root, fourcc!("curs"))
 }
 
 pub(in crate::ui::city) fn spawn_city_buildings(
@@ -536,66 +546,78 @@ pub(in crate::ui::city) fn animate_city_building_actions(
     }
 }
 
-pub(in crate::ui::city) fn render_city_screen(
+pub(super) fn render_city_summary(
     session: Res<GameSession>,
-    screen: Option<Single<&CityScreenView>>,
-    canvas: Option<Single<(&RelativeCursorPosition, &CityCanvas)>>,
-    mut ui: CityUi,
-    assets: Res<RetailAssetsResource>,
+    screen: Single<Ref<CityScreenView>>,
+    mut placards: Query<(&Node, &mut Visibility), With<PlacardParts>>,
+    mut labels: Query<(&mut Node, &mut Text), Without<PlacardParts>>,
 ) {
-    let Some(screen) = screen.map(Single::into_inner) else {
+    if !session.is_changed() && !screen.is_added() {
         return;
+    }
+    let mut show = |view: PlacardView, value: i16| {
+        let (node, mut visibility) = placards.get_mut(view.root).expect("bound placard");
+        if value == 0 {
+            *visibility = Visibility::Hidden;
+            return;
+        }
+        *visibility = Visibility::Visible;
+        let (Val::Px(width), Val::Px(height)) = (node.width, node.height) else {
+            return;
+        };
+        let (left, top) = placard_text_layout(width, height, value);
+        let (mut label, mut text) = labels.get_mut(view.text).expect("bound placard label");
+        text.0 = value.to_string();
+        label.left = px(left);
+        label.top = px(top);
     };
-    let nation = session.active_major_nation();
-    let major = session.game.nations().major(nation);
-    let city = &major.city;
+    let city = &session
+        .game
+        .nations()
+        .major(session.active_major_nation())
+        .city;
     let labor = city.population.baseline_labor();
     let summary = &screen.summary;
-    ui.placard(summary.labor[0], labor.low);
-    ui.placard(summary.labor[1], labor.medium);
-    ui.placard(summary.labor[2], labor.high);
-    ui.placard(summary.population, city.population.strength());
-    ui.placard(summary.power, city.power_available);
+    show(summary.labor[0], labor.low);
+    show(summary.labor[1], labor.medium);
+    show(summary.labor[2], labor.high);
+    show(summary.population, city.population.strength());
+    show(summary.power, city.power_available);
     for &(resource, placard) in &summary.needs {
-        ui.placard(
+        show(
             placard,
             city.population
                 .predicted_need_after_refresh(resource, city.orders.population_growth.quantity),
         );
     }
-    ui.text(summary.treasury, format_currency(major.common.treasury));
+}
 
-    let Some((cursor, canvas)) = canvas.map(Single::into_inner) else {
+pub(super) fn render_city_hover(
+    session: Res<GameSession>,
+    screen: Single<Ref<CityScreenView>>,
+    canvas: Single<(Ref<RelativeCursorPosition>, &CityCanvas)>,
+    assets: Res<RetailAssetsResource>,
+    mut texts: Query<&mut Text>,
+) {
+    let (cursor, canvas) = canvas.into_inner();
+    if !session.is_changed() && !screen.is_added() && !cursor.is_changed() {
         return;
-    };
-    let hovered = cursor
-        .normalized
-        .filter(|_| cursor.cursor_over())
-        .map(|normalized| {
-            IVec2::new(
-                ((normalized.x + 0.5) * CITY_WIDTH).floor() as i32,
-                ((normalized.y + 0.5) * CITY_HEIGHT).floor() as i32,
-            )
-        })
-        .and_then(|point| {
-            canvas
-                .buildings
-                .iter()
-                .rev()
-                .find(|building| building.mask.contains(point - building.origin))
-        });
-    let text = hovered.map_or_else(String::new, |building| {
-        if city_oil_industry_unlocked(&session.game, nation, building.slot) {
-            assets.string(building.slot.name_string())
-        } else {
-            String::new()
-        }
-    });
-    ui.text(screen.hover_title, text);
+    }
+    let nation = session.active_major_nation();
+    let title = canvas
+        .building_at(&cursor)
+        .filter(|&slot| city_oil_industry_unlocked(&session.game, nation, slot))
+        .map(|slot| assets.string(slot.name_string()))
+        .unwrap_or_default();
+    texts
+        .get_mut(screen.hover_title)
+        .expect("city hover title")
+        .set_if_neq(Text::new(title));
 }
 
 pub(in crate::ui::city) fn render_city_buildings(
     session: Res<GameSession>,
+    new_screens: Query<(), Added<CityScreenView>>,
     mut assets: RetailUiAssets,
     mut pictures: Query<(&mut CityBuildingSprite, &mut ImageNode, &mut Visibility)>,
     mut actions: Query<
@@ -603,6 +625,9 @@ pub(in crate::ui::city) fn render_city_buildings(
         Without<CityBuildingSprite>,
     >,
 ) {
+    if !session.is_changed() && new_screens.is_empty() {
+        return;
+    }
     let nation = session.active_major_nation();
     let city = &session.game.nations().major(nation).city;
     for (mut sprite, mut image, mut visibility) in &mut pictures {
@@ -666,6 +691,60 @@ pub(in crate::ui::city) fn spawn_city_dialog(
 mod tests {
     use super::*;
     use imperialism_formats::DibPalette;
+
+    #[test]
+    fn idle_city_leaves_the_summary_untouched_until_gameplay_changes() {
+        let mut app = App::new();
+        app.insert_resource(GameSession::new(
+            crate::ui::test_support::beginning_of_game(),
+        ))
+        .add_systems(Update, render_city_summary);
+        let mut placard = || {
+            let text = app
+                .world_mut()
+                .spawn((Node::default(), Text::default()))
+                .id();
+            let root = app
+                .world_mut()
+                .spawn((
+                    Node {
+                        width: px(20),
+                        height: px(14),
+                        ..default()
+                    },
+                    Visibility::Hidden,
+                    PlacardParts { text },
+                ))
+                .id();
+            PlacardView { root, text }
+        };
+        let summary = CitySummaryUi {
+            labor: std::array::from_fn(|_| placard()),
+            population: placard(),
+            power: placard(),
+            needs: std::array::from_fn(|_| (ResourceKind::Grain, placard())),
+        };
+        app.world_mut().spawn(CityScreenView {
+            summary,
+            hover_title: Entity::PLACEHOLDER,
+        });
+        app.update();
+        let label = summary.population.text;
+        let tick = |app: &App| {
+            app.world()
+                .entity(label)
+                .get_ref::<Text>()
+                .unwrap()
+                .last_changed()
+        };
+        let first = tick(&app);
+        assert!(!app.world().get::<Text>(label).unwrap().0.is_empty());
+        app.update();
+        assert_eq!(tick(&app), first);
+        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.update();
+        assert_ne!(tick(&app), first);
+    }
 
     #[test]
     fn action_occlusions_clear_the_same_rectangle_in_every_frame() {

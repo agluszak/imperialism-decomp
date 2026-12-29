@@ -242,7 +242,7 @@ fn render_transport(
     mut help: Query<&mut HoverHelpText>,
     mut nodes: Query<&mut Node>,
     mut backgrounds: Query<&mut BackgroundColor>,
-    assets: RetailUiAssets,
+    assets: Res<crate::RetailAssetsResource>,
 ) {
     if !session.is_changed() && !view.is_added() {
         return;
@@ -384,7 +384,7 @@ fn set_transport_enabled(commands: &mut Commands, entity: Entity, enabled: bool)
 }
 
 fn transport_hover_text(
-    assets: &RetailUiAssets,
+    assets: &crate::RetailAssetsResource,
     state: &GameState,
     nation: MajorNationId,
     allocation: TransportAllocation,
@@ -429,7 +429,7 @@ fn transport_hover_text(
     }
 }
 
-fn transport_string(assets: &RetailUiAssets, offset: i16) -> String {
+fn transport_string(assets: &crate::RetailAssetsResource, offset: i16) -> String {
     assets.get_string(0x2735, offset as u16)
 }
 
