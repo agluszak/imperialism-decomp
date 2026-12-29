@@ -10,8 +10,8 @@ impl LegacySaveV62 {
         map_view_origin: TileId,
         city_windows: &CityWindowLayout,
         battle_report_text: &[BattleReportText],
+        help_index: &HelpIndex,
         label: &str,
-        session_slot: i32,
     ) -> Self {
         let turn = state.turn();
         let loaded_unit_count =
@@ -102,7 +102,9 @@ impl LegacySaveV62 {
             .to_owned();
         let header = LegacySaveHeader {
             format_version: super::slots::SAVE_FORMAT_VERSION,
-            saved_session_slot: session_slot,
+            // DoWrite stores the multiplayer synchronization word, independent
+            // of which numbered or automatic file the player is writing.
+            saved_session_slot: 0,
             save_label: super::slots::normalize_save_label(label),
             preview_owner_nation_by_tile: state
                 .map()
@@ -110,7 +112,7 @@ impl LegacySaveV62 {
                 .iter()
                 .map(|tile| option_i8(tile.owner_nation.map(TileOwnerTag::get)))
                 .collect(),
-            preview_economic_year_offset: turn.economic_turn as i16,
+            preview_economic_year_offset: (turn.economic_turn / 4) as i16,
             preview_difficulty: turn.difficulty.retail(),
             preview_active_nation: turn.active_nation.get(),
             preview_active_nation_name: active_name,
@@ -119,7 +121,8 @@ impl LegacySaveV62 {
         let phase_state_by_decade = turn.phase_state_by_decade;
 
         let simulation = LegacySimulationPrefix {
-            language_code: 0,
+            // TAmbitApplication::WriteTo writes the English language pack ID.
+            language_code: u32::from_le_bytes(*b"enu\0"),
             economic_turn: turn.economic_turn as i16,
             active_nation: i16::from(turn.active_nation.get()),
             turn_state_code: turn.phase().retail() as i16,
@@ -169,11 +172,7 @@ impl LegacySaveV62 {
             army_reports: army_reports_from_state(state, battle_report_text),
             major_nations,
             minor_nations,
-            help: LegacyHelpState {
-                index_records: empty_records(),
-                civilian_completion_counters: [0; 5],
-                help_index_ready: 0,
-            },
+            help: help_index.clone(),
         }
     }
 }

@@ -5,7 +5,7 @@ use crate::ui::retail_amount_bar::{
 };
 
 pub(in crate::ui::city) fn on_city_amount_bar_click(
-    mut click: On<Pointer<Click>>,
+    mut click: On<PointerClick>,
     bars: Query<(&RelativeCursorPosition, &CityIndustryAmountBar)>,
     mut session: ResMut<GameSession>,
 ) {
@@ -33,7 +33,7 @@ pub(in crate::ui::city) fn on_city_amount_bar_click(
 }
 
 pub(in crate::ui::city) fn on_city_rail_amount_bar_click(
-    mut click: On<Pointer<Click>>,
+    mut click: On<PointerClick>,
     bars: Query<(&RelativeCursorPosition, &CityRailAmountBar)>,
     mut session: ResMut<GameSession>,
 ) {

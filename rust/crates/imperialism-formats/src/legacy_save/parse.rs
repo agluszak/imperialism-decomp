@@ -179,12 +179,12 @@ fn read_minor_record(stream: &mut LegacyStream<'_>) -> LegacyMinorState {
     }
 }
 
-fn read_help_manager(stream: &mut LegacyStream<'_>) -> LegacyHelpState {
-    LegacyHelpState {
-        index_records: read_fixed_record_list(stream),
-        civilian_completion_counters: read_be_short_array(stream),
-        help_index_ready: stream.read_le_i16(),
-    }
+fn read_help_manager(stream: &mut LegacyStream<'_>) -> HelpIndex {
+    HelpIndex::from_records(
+        read_fixed_record_list(stream),
+        read_be_short_array(stream),
+        stream.read_le_i16(),
+    )
 }
 
 fn read_trade_market(stream: &mut LegacyStream<'_>) -> LegacyTradeMarketState {

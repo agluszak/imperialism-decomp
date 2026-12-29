@@ -13,6 +13,28 @@ pub enum CinematicKind {
     Lose,
 }
 
+/// The vote and the subsequent result screen have different exit actions.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum CouncilStage {
+    Vote,
+    Decided,
+    VictoryDecision,
+    Victory,
+    Defeat,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CouncilDecision {
+    AcceptVictory,
+    ContinuePlaying,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CouncilKind {
+    Regular,
+    Final,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Enum, Eq, PartialEq, Serialize)]
 pub enum Decade {
     First,
@@ -25,6 +47,8 @@ pub enum Decade {
     Eighth,
     Ninth,
     Tenth,
+    Eleventh,
+    Twelfth,
 }
 
 pub type DecadeTable<T> = EnumMap<Decade, T>;
@@ -42,6 +66,8 @@ impl Decade {
             7 => Some(Self::Eighth),
             8 => Some(Self::Ninth),
             9 => Some(Self::Tenth),
+            10 => Some(Self::Eleventh),
+            11 => Some(Self::Twelfth),
             _ => None,
         }
     }
@@ -74,6 +100,28 @@ pub struct TurnState {
 }
 
 impl TurnState {
+    /// The news phase saves after constructing the page and handling status awards.
+    /// Optional newspaper views must never replace a player's last automatic save.
+    pub fn newspaper_autosave_due(&self) -> bool {
+        self.phase == PhaseCode::RETURN_TO_MAP
+            && (self.turn_cooldown_defer_counter < 1 || self.economic_turn & 0xf == 10)
+    }
+
+    /// `ResetTurnFlowStateAndRandomSeed` schedules a binding vote on turn 400.
+    pub(crate) const DEFAULT_COUNCILS: [u8; 12] = [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1];
+
+    pub(crate) fn council_this_turn(&self) -> Option<CouncilKind> {
+        if self.economic_turn % 40 != 0 {
+            return None;
+        }
+        let decade = Decade::for_economic_turn(self.economic_turn)?;
+        match self.phase_state_by_decade[decade as usize] {
+            0 => None,
+            2 => Some(CouncilKind::Final),
+            _ => Some(CouncilKind::Regular),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub const fn new(
         scenario_map: Option<ScenarioMapId>,
@@ -152,8 +200,8 @@ impl PhaseCode {
     pub const RETURN_TO_MAP: Self = Self(0x12);
     pub const COMBAT_MOVES: Self = Self(0x14);
     pub const MILITARY_CLEANUP: Self = Self(0x15);
-    pub const TOP_TEN_SCORES: Self = Self(0x16);
-    pub const OPENING_CINEMATIC: Self = Self(0x17);
+    pub const COUNCIL_VICTORY: Self = Self(0x16);
+    pub const COUNCIL_DEFEAT: Self = Self(0x17);
     pub const ELIMINATION: Self = Self(0x19);
     pub const fn from_retail(value: i32) -> Self {
         Self(value)
@@ -185,11 +233,11 @@ pub enum TurnStop {
     DecadeCinematic,
     /// Follow-up after the vote/win/lose movies (`kTurnEventCouncilOfGovernors` 0x07e0).
     CouncilOfGovernors,
-    /// Turn-machine case `0x19` when the active nation is a protectorate.
+    /// The player became a protectorate or lost the council vote.
     PlayerEliminated,
-    /// Turn-machine case `0x19` when one eligible major remains.
+    /// The player is the last great power or has won the council vote.
     Victory,
-    /// `kTurnEventGameScore` (0x05eb), after the elimination win movie.
+    /// `kTurnEventGameScore` (0x05eb), after elimination or council victory.
     GameScore,
     /// Game Score `done` → `kTurnEventHighScores` (0x05e0).
     HighScores,
@@ -218,7 +266,7 @@ pub enum TurnContinuation {
     GreatPowerLoss,
     PostCombatReports,
     DecadeCinematic,
-    CouncilOfGovernors,
+    CouncilOfGovernors(CouncilStage),
     PlayerEliminated,
     Victory,
     GameScore,
@@ -353,11 +401,20 @@ impl GameState {
     pub fn close_opening_cinematic(&mut self) -> TurnStop {
         match &self.continuation {
             TurnContinuation::DecadeCinematic => {
-                self.continuation = TurnContinuation::CouncilOfGovernors;
+                let stage = if self.turn.phase() == PhaseCode::COUNCIL_VICTORY
+                    && self.turn.council_this_turn() == Some(CouncilKind::Regular)
+                {
+                    CouncilStage::VictoryDecision
+                } else if self.diplomacy.last_processed_nation.is_some() {
+                    CouncilStage::Decided
+                } else {
+                    CouncilStage::Vote
+                };
+                self.continuation = TurnContinuation::CouncilOfGovernors(stage);
                 TurnStop::CouncilOfGovernors
             }
-            TurnContinuation::Victory if self.turn.phase() == PhaseCode::TOP_TEN_SCORES => {
-                self.continuation = TurnContinuation::CouncilOfGovernors;
+            TurnContinuation::Victory if self.turn.phase() == PhaseCode::COUNCIL_VICTORY => {
+                self.continuation = TurnContinuation::CouncilOfGovernors(CouncilStage::Victory);
                 TurnStop::CouncilOfGovernors
             }
             TurnContinuation::Victory => {
@@ -365,9 +422,9 @@ impl GameState {
                 TurnStop::GameScore
             }
             TurnContinuation::PlayerEliminated
-                if self.turn.phase() == PhaseCode::OPENING_CINEMATIC =>
+                if self.turn.phase() == PhaseCode::COUNCIL_DEFEAT =>
             {
-                self.continuation = TurnContinuation::CouncilOfGovernors;
+                self.continuation = TurnContinuation::CouncilOfGovernors(CouncilStage::Defeat);
                 TurnStop::CouncilOfGovernors
             }
             TurnContinuation::PlayerEliminated | TurnContinuation::GreatPowerLoss => {
@@ -380,14 +437,49 @@ impl GameState {
         }
     }
 
-    /// Council of Governors closed. `StartNextPhase` uses the already-updated phase.
+    pub fn council_stage(&self) -> Option<CouncilStage> {
+        match self.continuation {
+            TurnContinuation::CouncilOfGovernors(stage) => Some(stage),
+            _ => None,
+        }
+    }
+
+    /// `TCouncilView::NextTick` lets the player decline a non-final victory.
+    /// Declining keeps the vote statistics visible until the council closes.
+    pub fn answer_council_victory(&mut self, decision: CouncilDecision) -> TurnStop {
+        assert_eq!(self.council_stage(), Some(CouncilStage::VictoryDecision));
+        match decision {
+            CouncilDecision::AcceptVictory => {
+                self.continuation = TurnContinuation::None;
+                self.advance_turn()
+            }
+            CouncilDecision::ContinuePlaying => {
+                self.diplomacy.last_processed_nation = None;
+                self.turn.phase = PhaseCode::SEASON_ADVANCE;
+                self.continuation = TurnContinuation::CouncilOfGovernors(CouncilStage::Vote);
+                TurnStop::CouncilOfGovernors
+            }
+        }
+    }
+
+    /// `TCouncilView::StartVoting` replaces End with Score or Restart after the
+    /// result movie. Only the original vote advances the turn machine.
     pub fn close_council_of_governors(&mut self) -> TurnStop {
-        assert!(
-            matches!(self.continuation, TurnContinuation::CouncilOfGovernors),
-            "council resume requires a council continuation"
-        );
-        self.continuation = TurnContinuation::None;
-        self.advance_turn()
+        match self.council_stage() {
+            Some(CouncilStage::Vote | CouncilStage::Decided) => {
+                self.continuation = TurnContinuation::None;
+                self.advance_turn()
+            }
+            Some(CouncilStage::Victory) => {
+                self.continuation = TurnContinuation::GameScore;
+                TurnStop::GameScore
+            }
+            Some(CouncilStage::Defeat) => {
+                self.continuation = TurnContinuation::None;
+                TurnStop::SessionEnded
+            }
+            other => panic!("cannot close council in stage {other:?}"),
+        }
     }
 
     /// Game Score `done` posts `kTurnEventHighScores` after reinitialize.
@@ -448,6 +540,9 @@ impl GameState {
                 PhaseCode::CAPITAL_SELECTION => {
                     for nation in MajorNationId::all() {
                         self.finalize_home_city_setup(nation);
+                    }
+                    if self.turn.scenario_map.is_none() {
+                        self.name_capitals();
                     }
                     if let Some(active) = MajorNationId::from_nation(self.turn.active_nation) {
                         self.reset_diplomacy_need_scores_and_clear_aid_allocation_matrix(active);
@@ -534,12 +629,12 @@ impl GameState {
                         return TurnStop::DecadeCinematic;
                     }
                 }
-                PhaseCode::TOP_TEN_SCORES => {
+                PhaseCode::COUNCIL_VICTORY => {
                     // Case `0x16`: scores then `"win"` movie; follow-up is council.
                     self.continuation = TurnContinuation::Victory;
                     return TurnStop::Victory;
                 }
-                PhaseCode::OPENING_CINEMATIC => {
+                PhaseCode::COUNCIL_DEFEAT => {
                     // Case `0x17`: `"lose"` movie; follow-up is council.
                     self.continuation = TurnContinuation::PlayerEliminated;
                     return TurnStop::PlayerEliminated;
@@ -556,6 +651,7 @@ impl GameState {
                 PhaseCode::NEWSPAPER => {
                     self.turn.phase = PhaseCode::RETURN_TO_MAP;
                     self.construct_newspaper_pages();
+                    self.dispatch_pending_status_prompts();
                     self.mark_all_pending_status_flags_handled();
                     return TurnStop::Newspaper;
                 }
@@ -579,7 +675,7 @@ impl GameState {
             TurnContinuation::GreatPowerLoss => Some(TurnStop::GreatPowerLoss),
             TurnContinuation::PostCombatReports => Some(TurnStop::PostCombatReports),
             TurnContinuation::DecadeCinematic => Some(TurnStop::DecadeCinematic),
-            TurnContinuation::CouncilOfGovernors => Some(TurnStop::CouncilOfGovernors),
+            TurnContinuation::CouncilOfGovernors(_) => Some(TurnStop::CouncilOfGovernors),
             TurnContinuation::PlayerEliminated => Some(TurnStop::PlayerEliminated),
             TurnContinuation::Victory => Some(TurnStop::Victory),
             TurnContinuation::GameScore => Some(TurnStop::GameScore),
@@ -641,9 +737,10 @@ mod tests {
     use crate::test_support::game_state;
     use crate::{
         AutoGreatPowerState, BattleReport, BattleReportKind, BattleReportLocation,
-        BattleReportSide, BattleReportSideSlot, BattleReportSideTable, DiplomacyPolicy,
-        DiplomaticRelationship, MajorNationId, NationId, ProvinceId, ResourceKind, ShipType,
-        TileId, TileOwnerTag, TradeProgress,
+        BattleReportSide, BattleReportSideSlot, BattleReportSideTable, CinematicKind,
+        CouncilDecision, CouncilStage, DiplomacyPolicy, DiplomaticRelationship, GameState,
+        MajorNationId, NationId, PhaseCode, ProvinceId, ResourceKind, ShipType, TileId,
+        TileOwnerTag, TradeProgress, TurnStop,
     };
 
     fn seed_town_tiles(state: &mut crate::GameState) {
@@ -873,6 +970,33 @@ mod tests {
     }
 
     #[test]
+    fn only_a_new_edition_autosaves_and_deferred_turns_use_the_retail_schedule() {
+        let mut state = game_state();
+        state.turn.phase = PhaseCode::RETURN_TO_MAP;
+        for (counter, turn, due) in [
+            (-1, 1, true),
+            (0, 9, true),
+            (1, 9, false),
+            (1, 10, true),
+            (2, 11, false),
+            (2, 26, true),
+            (2, 42, true),
+            (2, 43, false),
+        ] {
+            state.turn.turn_cooldown_defer_counter = counter;
+            state.turn.economic_turn = turn;
+            assert_eq!(
+                state.turn.newspaper_autosave_due(),
+                due,
+                "counter={counter} turn={turn}"
+            );
+        }
+        state.turn.turn_cooldown_defer_counter = 0;
+        state.turn.phase = PhaseCode::STRATEGIC_MAP;
+        assert!(!state.turn.newspaper_autosave_due());
+    }
+
+    #[test]
     fn newspaper_stop_constructs_pages_before_returning() {
         let mut state = game_state();
         state.turn.phase = crate::PhaseCode::NEWSPAPER;
@@ -1038,8 +1162,93 @@ mod tests {
         );
         assert!(matches!(
             state.continuation,
-            crate::TurnContinuation::CouncilOfGovernors
+            crate::TurnContinuation::CouncilOfGovernors(crate::CouncilStage::Vote)
         ));
+    }
+
+    fn open_council_vote(turn: i32, winner: u8) -> GameState {
+        let mut state = game_state();
+        state.turn.economic_turn = turn;
+        state.turn.phase = PhaseCode::QUARTER_GATE;
+        state.diplomacy.last_processed_nation = Some(MajorNationId::new(winner));
+        let rng = state.rng;
+        assert_eq!(state.advance_turn(), TurnStop::DecadeCinematic);
+        assert_eq!(state.opening_cinematic_movie(), CinematicKind::Vote);
+        assert_eq!(
+            state.close_opening_cinematic(),
+            TurnStop::CouncilOfGovernors
+        );
+        assert_eq!(state.rng, rng);
+        state
+    }
+
+    #[test]
+    fn player_can_decline_a_regular_council_win_and_continue_next_season() {
+        let mut state = open_council_vote(40, 0);
+        let rng = state.rng;
+        assert_eq!(state.council_stage(), Some(CouncilStage::VictoryDecision));
+        assert_eq!(
+            state.answer_council_victory(CouncilDecision::ContinuePlaying),
+            TurnStop::CouncilOfGovernors
+        );
+        assert_eq!(state.council_stage(), Some(CouncilStage::Vote));
+        assert_eq!(state.diplomacy.last_processed_nation, None);
+        assert_eq!(state.turn.phase(), PhaseCode::SEASON_ADVANCE);
+        assert_eq!(state.turn.economic_turn, 40);
+        assert_eq!(state.rng, rng);
+        assert_eq!(state.close_council_of_governors(), TurnStop::Newspaper);
+        assert_eq!(state.turn.economic_turn, 41);
+    }
+
+    #[test]
+    fn council_win_reaches_scores_once_whether_accepted_or_mandatory() {
+        for turn in [40, 400] {
+            let mut state = open_council_vote(turn, 0);
+            let rng = state.rng;
+            let outcome = if turn == 40 {
+                assert_eq!(state.council_stage(), Some(CouncilStage::VictoryDecision));
+                state.answer_council_victory(CouncilDecision::AcceptVictory)
+            } else {
+                assert_eq!(state.council_stage(), Some(CouncilStage::Decided));
+                state.close_council_of_governors()
+            };
+            assert_eq!(outcome, TurnStop::Victory);
+            assert_eq!(state.opening_cinematic_movie(), CinematicKind::Win);
+            assert_eq!(
+                state.close_opening_cinematic(),
+                TurnStop::CouncilOfGovernors
+            );
+            assert_eq!(state.council_stage(), Some(CouncilStage::Victory));
+            assert_eq!(state.close_council_of_governors(), TurnStop::GameScore);
+            assert_eq!(state.close_game_score(), TurnStop::HighScores);
+            assert_eq!(state.close_high_scores(), TurnStop::SessionEnded);
+            assert_eq!(
+                state.diplomacy.last_processed_nation,
+                Some(MajorNationId::new(0))
+            );
+            assert_eq!(state.turn.economic_turn, turn);
+            assert_eq!(state.rng, rng);
+        }
+    }
+
+    #[test]
+    fn council_defeat_ends_the_session_instead_of_replaying_the_movie() {
+        let mut state = open_council_vote(40, 1);
+        let rng = state.rng;
+        assert_eq!(state.council_stage(), Some(CouncilStage::Decided));
+        assert_eq!(
+            state.close_council_of_governors(),
+            TurnStop::PlayerEliminated
+        );
+        assert_eq!(state.opening_cinematic_movie(), CinematicKind::Lose);
+        assert_eq!(
+            state.close_opening_cinematic(),
+            TurnStop::CouncilOfGovernors
+        );
+        assert_eq!(state.council_stage(), Some(CouncilStage::Defeat));
+        assert_eq!(state.close_council_of_governors(), TurnStop::SessionEnded);
+        assert_eq!(state.council_stage(), None);
+        assert_eq!(state.rng, rng);
     }
 
     #[test]

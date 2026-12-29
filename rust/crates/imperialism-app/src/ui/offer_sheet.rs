@@ -8,10 +8,11 @@ use super::retail_resources::ResourceKindRetailResources;
 use super::session::{GameSession, apply_turn_stop};
 use crate::AppState;
 use bevy::input_focus::AutoFocus;
+use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter, TextCursorStyle};
 use bevy::ui::{Checked, InteractionDisabled};
-use bevy::ui_widgets::{Activate, SelectAllOnFocus};
+use bevy::ui_widgets::{Activate, SelectAllOnFocus, TextInput};
 use imperialism_core::*;
 use imperialism_formats::fourcc;
 
@@ -111,7 +112,9 @@ fn bind_offer_sheet_controls(
     commands
         .entity(nomo)
         .remove::<(Checked, InteractionDisabled)>();
-    commands.entity(purc).insert((
+    commands.entity(purc).remove::<Text>().insert((
+        TextInput,
+        TabIndex(0),
         SelectAllOnFocus,
         AutoFocus,
         TextCursorStyle::default(),
@@ -119,7 +122,7 @@ fn bind_offer_sheet_controls(
         EditableText {
             max_characters: Some(6),
             allow_newlines: false,
-            ..EditableText::new(String::new())
+            ..default()
         },
     ));
     let view = OfferSheetView {
@@ -357,7 +360,7 @@ mod tests {
             fourcc!("icon"),
         ] {
             let mut entity = commands.spawn((RetailTag(tag), Node::default(), ChildOf(root)));
-            if tag != fourcc!("icon") && tag != fourcc!("purc") && tag != fourcc!("nomo") {
+            if tag != fourcc!("icon") && tag != fourcc!("nomo") {
                 entity.insert(Text::default());
             }
             if tag == fourcc!("icon") {
@@ -400,5 +403,9 @@ mod tests {
             .next()
             .expect("offer sheet binds a semantic view");
         assert_ne!(view.amount, view.stop_buying);
+        let amount = app.world().entity(view.amount);
+        assert!(amount.contains::<TextInput>());
+        assert!(amount.contains::<TabIndex>());
+        assert!(!amount.contains::<Text>());
     }
 }

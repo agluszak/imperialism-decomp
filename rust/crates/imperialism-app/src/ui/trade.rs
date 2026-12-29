@@ -8,7 +8,7 @@ use super::retail_amount_bar::{
     amount_bar_x_from_normalized, trade_amount_bar_click_value, trade_amount_bar_geometry,
 };
 use crate::AppState;
-use bevy::picking::events::{Click, Pointer};
+use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::InteractionDisabled;
@@ -241,7 +241,7 @@ fn bind_trade_row(
     let offer_indicator = tree.find(row, fourcc!("gree"));
     let gauge = tree.find(row, fourcc!("bar "));
     commands.entity(gauge).observe(
-        move |mut click: On<Pointer<Click>>, mut session: ResMut<GameSession>| {
+        move |mut click: On<PointerClick>, mut session: ResMut<GameSession>| {
             let Some(position) = click.hit.position else {
                 return;
             };

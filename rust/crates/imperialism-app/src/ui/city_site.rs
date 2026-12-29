@@ -14,7 +14,7 @@ use crate::ui::strategic_map::{
 use crate::ui::window::{bind_modal_keys, dismiss_on_activate, no_modal, spawn_modal_window};
 use crate::ui::{GameSession, StrategicMapSession};
 use crate::{AppState, RetailAssetsResource};
-use bevy::picking::events::{Click, Pointer};
+use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 use bevy::ui_widgets::Activate;
@@ -242,7 +242,7 @@ fn highlights_city_site_candidate(state: &GameState, nation: MajorNationId, tile
 }
 
 fn on_city_site_map_click(
-    click: On<Pointer<Click>>,
+    click: On<PointerClick>,
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     maps: Query<&RelativeCursorPosition, With<StrategicBaseTerrainCanvas>>,
@@ -421,25 +421,22 @@ fn numbered_resource_item_scene(x: i32, y: i32, icon: Handle<Image>, count: i16)
             height: px(RESOURCE_ITEM_HEIGHT),
         }
         Children [
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0), top: px(0), width: px(31), height: px(23),
-                }
-                template(move |_context| Ok(ImageNode::new(icon.clone())))
-                Pickable::IGNORE
-            ),
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0), top: px(RESOURCE_ITEM_HEIGHT - 12),
-                    width: px(RESOURCE_ITEM_WIDTH), height: px(12),
-                }
-                template(move |_context| Ok(Text::new(count.to_string())))
-                retail_text_style(3, 0, 9, -1)
-                retail_text_color(0)
-                Pickable::IGNORE
-            )
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0), top: px(0), width: px(31), height: px(23),
+            }
+            template(move |_context| Ok(ImageNode::new(icon.clone())))
+            Pickable::IGNORE
+            --
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0), top: px(RESOURCE_ITEM_HEIGHT - 12),
+                width: px(RESOURCE_ITEM_WIDTH), height: px(12),
+            }
+            template(move |_context| Ok(Text::new(count.to_string())))
+            @retail_text_style(3, 0, 9, -1)
+            @retail_text_color(0)
+            Pickable::IGNORE
         ]
     }
 }

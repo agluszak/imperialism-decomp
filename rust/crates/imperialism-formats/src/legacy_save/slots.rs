@@ -1,11 +1,12 @@
 use super::{ACTIVE_NATION_NAME_LENGTH, SAVE_LABEL_LENGTH};
 use super::{
-    BattleReportText, CityWindowLayout, LegacyGameStateContext, LegacySaveV62, LoadedGame,
+    BattleReportText, CityWindowLayout, HelpIndex, LegacyGameStateContext, LegacySaveV62,
+    LoadedGame,
 };
 use imperialism_core::{GameState, PhaseCode, STRATEGIC_TILE_COUNT, TileId, TileOwnerTag};
-use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use tempfile::NamedTempFile;
 
 pub const SAVE_MAGIC: u32 = 0x414d_4249;
 pub const SAVE_FORMAT_VERSION: u32 = 0x3e;
@@ -177,28 +178,27 @@ pub fn write_save_file(
     policy: OverwritePolicy,
 ) -> Result<(), SaveFileError> {
     let path = path.as_ref();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut options = OpenOptions::new();
-    options.write(true);
-    match policy {
-        OverwritePolicy::CreateNew => {
-            options.create_new(true);
-        }
-        OverwritePolicy::Replace => {
-            options.create(true).truncate(true);
-        }
-    }
-    let mut file = match options.open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            return Err(SaveFileError::AlreadyExists(path.to_path_buf()));
-        }
-        Err(error) => return Err(error.into()),
-    };
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    // A failed autosave must leave the preceding turn playable. Write in
+    // the destination directory so replacement is a same-filesystem rename.
+    let mut file = NamedTempFile::new_in(parent)?;
     file.write_all(bytes)?;
-    Ok(())
+    file.as_file().sync_all()?;
+    let installed = match policy {
+        OverwritePolicy::CreateNew => file.persist_noclobber(path),
+        OverwritePolicy::Replace => file.persist(path),
+    };
+    match installed {
+        Ok(_) => Ok(()),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+            Err(SaveFileError::AlreadyExists(path.to_path_buf()))
+        }
+        Err(error) => Err(error.error.into()),
+    }
 }
 
 pub fn load_game_from_bytes(
@@ -217,31 +217,24 @@ pub fn load_game_from_bytes(
         return Err(LoadGameError::UnsupportedVersion(version));
     }
     let save = LegacySaveV62::parse(bytes);
-    let map_view_origin = save.map_view_origin();
-    let city_windows = save.city_window_layout();
-    let battle_report_text = save.battle_report_text();
     let mut game = save.game_state(context);
     match game.turn().phase() {
-        PhaseCode::STRATEGIC_MAP | PhaseCode::CAPITAL_SELECTION => Ok(LoadedGame {
-            game,
-            map_view_origin,
-            city_windows,
-            battle_report_text,
-        }),
+        PhaseCode::STRATEGIC_MAP | PhaseCode::CAPITAL_SELECTION => {}
         // Manual saves are written while the optional save screen has phase 4;
         // the newspaper autosave is written after case 0xf sets phase 0x12.
         // TSimMgr::ReadFrom resumes both through phase 4 onto the strategic map.
         PhaseCode::HOME_PLACEMENT | PhaseCode::RETURN_TO_MAP => {
             game.resume_retail_save_on_strategic_map();
-            Ok(LoadedGame {
-                game,
-                map_view_origin,
-                city_windows,
-                battle_report_text,
-            })
         }
-        phase => Err(LoadGameError::UnsupportedPhase { phase }),
+        phase => return Err(LoadGameError::UnsupportedPhase { phase }),
     }
+    Ok(LoadedGame {
+        game,
+        map_view_origin: save.map_view_origin(),
+        city_windows: save.city_window_layout(),
+        battle_report_text: save.battle_report_text(),
+        help_index: save.help,
+    })
 }
 
 pub fn load_game_from_path(
@@ -257,18 +250,33 @@ pub fn write_game_state(
     map_view_origin: TileId,
     city_windows: &CityWindowLayout,
     battle_report_text: &[BattleReportText],
+    help_index: &HelpIndex,
     label: &str,
-    session_slot: i32,
+    slot: SaveSlot,
 ) -> Vec<u8> {
-    LegacySaveV62::from_game_state(
+    let mut save = LegacySaveV62::from_game_state(
         state,
         map_view_origin,
         city_windows,
         battle_report_text,
+        help_index,
         label,
-        session_slot,
-    )
-    .to_bytes()
+    );
+    // TSimMgr writes both the next phase and the mode which opened the screen.
+    // These are file metadata, not a phase transition for the running game.
+    let simulation = &mut save.simulation;
+    match slot {
+        SaveSlot::Numbered(_) => {
+            simulation.turn_state_code = PhaseCode::HOME_PLACEMENT.retail() as i16;
+            simulation.mode = 0x6f; // kGamePhaseOptionalSaveGame
+            simulation.previous_turn_state_code = state.turn().phase().retail() as i16;
+        }
+        SaveSlot::Autosave => {
+            simulation.turn_state_code = PhaseCode::RETURN_TO_MAP.retail() as i16;
+            simulation.mode = PhaseCode::NEWSPAPER.retail() as i16;
+        }
+    }
+    save.to_bytes()
 }
 
 fn fixed_text(bytes: &[u8]) -> String {

@@ -16,7 +16,7 @@ use super::{CityWindows, GameSession};
 use crate::{AppState, RetailAssetsResource};
 use bevy::ecs::system::SystemParam;
 use bevy::log::warn;
-use bevy::picking::events::{Click, Pointer};
+use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};
 use bevy::ui_widgets::{Activate, ValueChange};

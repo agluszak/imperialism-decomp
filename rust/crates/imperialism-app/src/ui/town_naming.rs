@@ -127,24 +127,21 @@ fn town_resource_row(row: i32, icon: Handle<Image>, amount: i16) -> impl Scene {
             width: px(0xdc), height: px(0x10),
         }
         Children [
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0), top: px(0), width: px(31), height: px(23),
-                }
-                template(move |_context| Ok(ImageNode::new(icon.clone())))
-                Pickable::IGNORE
-            ),
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0x28), top: px(0), width: px(0xb0), height: px(0x10),
-                }
-                template(move |_context| Ok(Text::new(amount.to_string())))
-                retail_text_style(3, 0, 10, -2)
-                retail_text_color(0)
-                Pickable::IGNORE
-            )
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0), top: px(0), width: px(31), height: px(23),
+            }
+            template(move |_context| Ok(ImageNode::new(icon.clone())))
+            Pickable::IGNORE
+            --
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0x28), top: px(0), width: px(0xb0), height: px(0x10),
+            }
+            template(move |_context| Ok(Text::new(amount.to_string())))
+            @retail_text_style(3, 0, 10, -2)
+            @retail_text_color(0)
+            Pickable::IGNORE
         ]
     }
 }

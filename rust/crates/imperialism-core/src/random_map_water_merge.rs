@@ -1,5 +1,5 @@
-//! Water-region border/merge/compact from `TMapMaker::AssignOrCompactCityRegionIdsAndRebuildBorders`
-//! (mode 0), after `GenerateWaterRegionIds` and before keyword overrides.
+//! Water-region borders, merges and routes for `TMapMaker::NumberProvincesAndBuildBorders`.
+//! Generated maps supply flooded region IDs. Fixed maps renumber their water tags first.
 //!
 //! Ports:
 //! - `BuildCityRegionBorderOverlaySegments` (0x0052c1a0)
@@ -8,8 +8,8 @@
 
 use crate::random_map_terrain::GeneratedTerrainTileScratch;
 use crate::{
-    HexDirection, MapGeometry, OceanRoute, OceanZoneId, STRATEGIC_MAP_HEIGHT, STRATEGIC_MAP_WIDTH,
-    TerrainKind, TileId,
+    HexDirection, MapGeometry, MapMgr, OceanRoute, OceanZoneId, STRATEGIC_MAP_HEIGHT,
+    STRATEGIC_MAP_WIDTH, TerrainKind, TileId, TileOwnerTag,
 };
 
 const SEA_OWNER_BIAS: i32 = 0x17;
@@ -97,7 +97,46 @@ pub(crate) fn merge_small_water_regions(
     tiles: &mut [GeneratedTerrainTileScratch],
     geometry: MapGeometry,
 ) -> WaterMergeResult {
-    let mut region_count = city_region_count(tiles);
+    let mut regions: Vec<_> = tiles.iter().map(water_region_id).collect();
+    let result = merge_regions(&mut regions, geometry);
+    for (tile, region) in tiles.iter_mut().zip(regions) {
+        if region >= 0 {
+            tile.owner_nation = (region + SEA_OWNER_BIAS) as i8;
+        }
+    }
+    result
+}
+
+/// `TMapMaker::NumberProvincesAndBuildBorders(1)` (0x529f60). Fixed maps can
+/// omit intermediate owner tags. Scenario scripts address the final zone ordinals.
+pub(crate) fn rebuild_scenario_water_regions(world: &mut MapMgr) -> WaterMergeResult {
+    let mut remap = [None; 256];
+    let mut next = 0;
+    let mut regions = Vec::with_capacity(world.tiles.len());
+    for tile in world.tiles.iter() {
+        let region = match tile.owner_nation {
+            Some(owner) if tile.terrain == TerrainKind::Water && !owner.is_claimed_nation() => {
+                *remap[usize::from(owner.get())].get_or_insert_with(|| {
+                    let id = next;
+                    next += 1;
+                    id
+                })
+            }
+            _ => -1,
+        };
+        regions.push(region);
+    }
+    let result = merge_regions(&mut regions, world.geometry());
+    for (tile, region) in world.tiles.iter_mut().zip(regions) {
+        if region >= 0 {
+            tile.owner_nation = Some(TileOwnerTag::new((region + SEA_OWNER_BIAS) as u8));
+        }
+    }
+    result
+}
+
+fn merge_regions(regions: &mut [i32], geometry: MapGeometry) -> WaterMergeResult {
+    let mut region_count = regions.iter().copied().max().unwrap_or(-1) + 1;
     if region_count <= 0 {
         return WaterMergeResult {
             region_count: 0,
@@ -105,13 +144,12 @@ pub(crate) fn merge_small_water_regions(
             zone_links: Vec::new(),
         };
     }
-    let quads = build_city_region_border_overlay_segments(tiles, geometry);
+    let quads = build_city_region_border_overlay_segments(regions, geometry);
     let mut links = build_overlay_span_records_from_quad_border_links(quads);
 
     let mut tile_counts = vec![0_i32; region_count as usize];
     let mut merged_flags = vec![0_u8; region_count as usize];
-    for tile in tiles.iter() {
-        let region = water_region_id(tile);
+    for &region in regions.iter() {
         if region >= 0 {
             tile_counts[region as usize] += 1;
         }
@@ -191,8 +229,8 @@ pub(crate) fn merge_small_water_regions(
             }
 
             if merge_target.is_none() && tile_counts[region as usize] < TINY_REGION_FALLBACK {
-                'tiles: for (tile_idx, tile) in tiles.iter().enumerate() {
-                    if water_region_id(tile) != region {
+                'tiles: for (tile_idx, &tile_region) in regions.iter().enumerate() {
+                    if tile_region != region {
                         continue;
                     }
                     let tile_id = TileId::new(tile_idx as u16);
@@ -200,7 +238,7 @@ pub(crate) fn merge_small_water_regions(
                         let Some(neighbor) = geometry.neighbor(tile_id, direction) else {
                             continue;
                         };
-                        let neighbor_region = water_region_id(&tiles[usize::from(neighbor.get())]);
+                        let neighbor_region = regions[usize::from(neighbor.get())];
                         if neighbor_region >= 0 && neighbor_region != region {
                             merge_target = Some(neighbor_region as usize);
                             break 'tiles;
@@ -213,9 +251,9 @@ pub(crate) fn merge_small_water_regions(
                 tile_counts[merge_target] += tile_counts[region as usize];
                 tile_counts[region as usize] = 0;
                 merged_flags[merge_target] = 1;
-                for tile in tiles.iter_mut() {
-                    if water_region_id(tile) == region {
-                        set_water_region_id(tile, merge_target as i32);
+                for tile_region in regions.iter_mut() {
+                    if *tile_region == region {
+                        *tile_region = merge_target as i32;
                     }
                 }
                 if let Some(best_link) = best_link {
@@ -237,9 +275,9 @@ pub(crate) fn merge_small_water_regions(
             region_count = last;
             tile_counts[region as usize] = tile_counts[last as usize];
             merged_flags[region as usize] = merged_flags[region_count as usize];
-            for tile in tiles.iter_mut() {
-                if water_region_id(tile) == region_count {
-                    set_water_region_id(tile, i32::from(region_byte));
+            for tile_region in regions.iter_mut() {
+                if *tile_region == region_count {
+                    *tile_region = i32::from(region_byte);
                 }
             }
             for link in links.iter_mut().flatten() {
@@ -254,14 +292,6 @@ pub(crate) fn merge_small_water_regions(
     }
 }
 
-fn city_region_count(tiles: &[GeneratedTerrainTileScratch]) -> i32 {
-    let mut max = -1_i32;
-    for tile in tiles {
-        max = max.max(water_region_id(tile));
-    }
-    max + 1
-}
-
 fn water_region_id(tile: &GeneratedTerrainTileScratch) -> i32 {
     if tile.terrain_kind != TerrainKind::Water {
         return -1;
@@ -269,19 +299,8 @@ fn water_region_id(tile: &GeneratedTerrainTileScratch) -> i32 {
     i32::from(tile.owner_nation as u8) - SEA_OWNER_BIAS
 }
 
-fn set_water_region_id(tile: &mut GeneratedTerrainTileScratch, region: i32) {
-    tile.owner_nation = (region + SEA_OWNER_BIAS) as i8;
-}
-
-fn region_at_tile(tiles: &[GeneratedTerrainTileScratch], tile_index: i32) -> i32 {
-    if tile_index < 0 {
-        return -1;
-    }
-    let index = tile_index as usize;
-    if index >= tiles.len() {
-        return -1;
-    }
-    water_region_id(&tiles[index])
+fn region_at_tile(regions: &[i32], tile_index: i32) -> i32 {
+    regions.get(tile_index as usize).copied().unwrap_or(-1)
 }
 
 fn hex_neighbor(geometry: MapGeometry, tile_index: i32, direction: HexDirection) -> i32 {
@@ -353,7 +372,7 @@ fn clockwise_delta(from: HexDirection, to: HexDirection) -> u8 {
 
 /// `TMapMaker::BuildCityRegionBorderOverlaySegments`.
 fn build_city_region_border_overlay_segments(
-    tiles: &[GeneratedTerrainTileScratch],
+    tiles: &[i32],
     geometry: MapGeometry,
 ) -> Vec<Seapoint> {
     let mut quads = Vec::new();
@@ -597,6 +616,39 @@ mod tests {
     }
 
     #[test]
+    fn scenario_water_tags_are_numbered_in_tile_order_before_building_routes() {
+        let mut world = MapMgr::new(
+            crate::MapTopology::Wrapping,
+            vec![crate::TileState::default(); crate::STRATEGIC_TILE_COUNT],
+        );
+        for tile in world.tiles.iter_mut() {
+            tile.terrain = TerrainKind::Plains;
+            tile.owner_nation = Some(TileOwnerTag::new(1));
+        }
+        let width = usize::from(STRATEGIC_MAP_WIDTH);
+        for row in 10..20 {
+            for col in 10..30 {
+                let tile = &mut world.tiles[row * width + col];
+                tile.terrain = TerrainKind::Water;
+                tile.owner_nation = Some(TileOwnerTag::new(if col < 20 { 78 } else { 45 }));
+            }
+        }
+        let water = rebuild_scenario_water_regions(&mut world);
+        assert_eq!(water.region_count, 2);
+        assert_eq!(
+            world.tiles[10 * width + 10].owner_nation,
+            Some(TileOwnerTag::new(23))
+        );
+        assert_eq!(
+            world.tiles[19 * width + 20].owner_nation,
+            Some(TileOwnerTag::new(24))
+        );
+        assert_eq!(world.tiles[0].owner_nation, Some(TileOwnerTag::new(1)));
+        assert!(!water.routes.is_empty());
+        assert_eq!(water.zone_links.len(), water.routes.len());
+    }
+
+    #[test]
     fn merges_tiny_isolated_water_region_into_neighbor() {
         let width = STRATEGIC_MAP_WIDTH as usize;
         let height = STRATEGIC_MAP_HEIGHT as usize;
@@ -609,8 +661,7 @@ mod tests {
         tiles[10 * width + 41] = water_tile(1);
         tiles[10 * width + 42] = water_tile(1);
 
-        let before = city_region_count(&tiles);
-        assert_eq!(before, 2);
+        assert_eq!(water_region_id(&tiles[10 * width + 40]), 1);
         let after =
             merge_small_water_regions(&mut tiles, MapGeometry::new(crate::MapTopology::Wrapping));
         assert_eq!(after.region_count, 1);

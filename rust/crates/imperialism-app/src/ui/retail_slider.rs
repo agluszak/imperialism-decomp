@@ -5,7 +5,7 @@ use super::retail::{
 };
 use crate::RetailAssetsResource;
 use bevy::ecs::template::TemplateContext;
-use bevy::picking::events::{Pointer, Press};
+use bevy::picking::events::PointerPress;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use bevy::ui_widgets::{
@@ -41,37 +41,32 @@ pub fn retail_two_pic_slider(
             Ok(ImageNode::new(load_template_picture(context, PictureId::new(picture_base))?))
         })
         Children [
-            (
-                #Input
-                Node { position_type: PositionType::Absolute, left: px(0), top: px(0), right: px(0), bottom: px(TWO_PIC_SLIDER_SPLIT_PAD as f32) }
-                Slider { track_click: TrackClick::Snap, orientation: SliderOrientation::Vertical }
-                SliderValue(0.0)
-                SliderRange::new(0.0, scale as f32)
-                SliderPrecision(0)
-            ),
-            (
-                #Zero
-                Node { position_type: PositionType::Absolute, left: px(0), right: px(0), bottom: px(0), height: px(TWO_PIC_SLIDER_SPLIT_PAD as f32) }
-                TwoPicSliderZeroStrip { input: #Input }
-            ),
-            (
-                #Lower
-                Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: percent(100), height: px(0), overflow: Overflow::clip() }
-                template(move |context| {
-                    Ok(ImageNode::new(load_template_picture(context, PictureId::new(picture_base + 1))?))
-                })
-                Pickable::IGNORE
-            ),
-            (
-                #Off
-                Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: percent(100), height: percent(100), justify_content: JustifyContent::Center, align_items: AlignItems::Center }
-                template(move |context| Ok(Text(load_off_string(context, off_group, off_index))))
-                retail_text_style(1, 0, 14, 1)
-                retail_text_color(0x28)
-                retail_text_shadow(0, 1, 1)
-                Visibility::Visible
-                Pickable::IGNORE
-            ),
+            #Input
+            Node { position_type: PositionType::Absolute, left: px(0), top: px(0), right: px(0), bottom: px(TWO_PIC_SLIDER_SPLIT_PAD as f32) }
+            Slider { track_click: TrackClick::Snap, orientation: SliderOrientation::Vertical }
+            SliderValue(0.0)
+            SliderRange::new(0.0, scale as f32)
+            SliderPrecision(0)
+            --
+            #Zero
+            Node { position_type: PositionType::Absolute, left: px(0), right: px(0), bottom: px(0), height: px(TWO_PIC_SLIDER_SPLIT_PAD as f32) }
+            TwoPicSliderZeroStrip { input: #Input }
+            --
+            #Lower
+            Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: percent(100), height: px(0), overflow: Overflow::clip() }
+            template(move |context| {
+                Ok(ImageNode::new(load_template_picture(context, PictureId::new(picture_base + 1))?))
+            })
+            Pickable::IGNORE
+            --
+            #Off
+            Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: percent(100), height: percent(100), justify_content: JustifyContent::Center, align_items: AlignItems::Center }
+            template(move |context| Ok(Text(load_off_string(context, off_group, off_index))))
+            @retail_text_style(1, 0, 14, 1)
+            @retail_text_color(0x28)
+            @retail_text_shadow(0, 1, 1)
+            Visibility::Visible
+            Pickable::IGNORE
         ]
     }
 }
@@ -90,7 +85,7 @@ pub(super) fn register_slider(app: &mut App) {
 }
 
 fn on_two_pic_zero_strip_press(
-    mut press: On<Pointer<Press>>,
+    mut press: On<PointerPress>,
     strips: Query<&TwoPicSliderZeroStrip>,
     mut commands: Commands,
 ) {

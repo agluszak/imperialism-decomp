@@ -235,7 +235,7 @@ impl StrategicView {
         };
     }
 
-    fn center_on(&mut self, game: &GameState, tile: TileId) {
+    pub(in crate::ui) fn center_on(&mut self, game: &GameState, tile: TileId) {
         match self {
             Self::Detailed { origin } => {
                 *origin = game.map().viewport_origin_centered_on(tile);

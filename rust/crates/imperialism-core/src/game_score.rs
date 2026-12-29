@@ -88,7 +88,7 @@ impl GameState {
         } else {
             relation_sum / relation_count
         };
-        let merchant_marine = i32::from(major.city.merchant_capacity());
+        let merchant_marine = i32::from(major.economy.capacities.trade_offer);
         let year = (100 - self.turn.economic_turn / 4) * 10;
         let subtotal = labor
             + transport
@@ -114,5 +114,21 @@ impl GameState {
             difficulty_percent,
             total: subtotal * difficulty_percent / 10,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{MajorNationId, test_support::game_state};
+
+    #[test]
+    fn score_uses_recorded_merchant_capacity_even_before_the_next_fleet_recount() {
+        let mut game = game_state();
+        let player = MajorNationId::new(0);
+        let nation = game.nations.major_mut(player);
+        nation.economy.capacities.trade_offer = 15;
+        nation.economy.capacities.available_merchant = 3;
+        assert_ne!(nation.city.merchant_capacity(), 15);
+        assert_eq!(game.generate_game_score(player).merchant_marine, 15);
     }
 }

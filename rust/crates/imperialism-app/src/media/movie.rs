@@ -213,6 +213,28 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR and GStreamer Cinepak"]
+    fn decodes_untouched_gog_cinematics() -> anyhow::Result<()> {
+        use imperialism_formats::{MovieId, RetailAssets};
+
+        let root = std::env::var("IMPERIALISM_RETAIL_DIR")?;
+        let assets = RetailAssets::open(root)?;
+        for movie in [MovieId::Open, MovieId::Vote, MovieId::Win, MovieId::Lose] {
+            let backend = MovieBackend::open(assets.movie_path(movie))?;
+            backend.play()?;
+            let frame = backend
+                .pull_video_frame(Duration::from_secs(5))?
+                .unwrap_or_else(|| panic!("no first frame for {movie}"));
+            assert!(frame.width > 0 && frame.height > 0);
+            assert_eq!(frame.rgba.len(), (frame.width * frame.height * 4) as usize);
+            let image = rgba_frame_to_image(&frame);
+            assert_eq!(image.width(), frame.width);
+            assert_eq!(image.height(), frame.height);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn missing_movie_is_unplayable_without_stranding() {
         let dir = TempDir::new().unwrap();
         match MovieBackend::open(dir.path().join("missing.avi")) {

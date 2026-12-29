@@ -1161,13 +1161,10 @@ impl GameState {
                     self.nations.major_mut(major).common.treasury += refund;
                     if self.nations.major(major).economy.diplomacy_eligible {
                         self.pending.nations[major].turn_start_events.push(
-                            TurnStartEvent::LandSale {
-                                tag: LAND_SALE_TAG,
-                                sale: LandSale {
-                                    tile,
-                                    nation: winner_nation,
-                                },
-                            },
+                            TurnStartEvent::land_sale(LandSale {
+                                tile,
+                                nation: winner_nation,
+                            }),
                         );
                     }
                 }
@@ -1546,8 +1543,6 @@ impl GameState {
             .order = order;
     }
 }
-
-const LAND_SALE_TAG: i32 = 0x6c61_6e64;
 
 const CIVILIAN_SORT_PRIORITY: CivilianUnitTable<i16> =
     CivilianUnitTable::from_array([2, 0, 4, 3, 1, 5, 0, 0, 0]);

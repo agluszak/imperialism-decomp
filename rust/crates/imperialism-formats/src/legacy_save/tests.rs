@@ -83,8 +83,8 @@ fn retail_midgame_navy_round_trips_semantics_and_navy_records() {
         retail.map_view_origin(),
         &retail.city_window_layout(),
         &retail.battle_report_text(),
+        &retail.help,
         &retail.header.save_label,
-        retail.header.saved_session_slot,
     );
 
     assert_eq!(
@@ -109,8 +109,8 @@ fn turn_flow_status_flags_project_and_persist_through_v62() {
         retail.map_view_origin(),
         &retail.city_window_layout(),
         &retail.battle_report_text(),
+        &retail.help,
         &retail.header.save_label,
-        retail.header.saved_session_slot,
     );
     assert_eq!(written.simulation.turn_flow_status_flags, 0x1051);
     assert_eq!(
@@ -167,8 +167,8 @@ fn retail_midgame_city_tasks_round_trip_semantics_and_task_records() {
         retail.map_view_origin(),
         &retail.city_window_layout(),
         &retail.battle_report_text(),
+        &retail.help,
         &retail.header.save_label,
-        retail.header.saved_session_slot,
     );
 
     assert_eq!(encoded_city_tasks(&written), encoded_city_tasks(&retail));
@@ -215,8 +215,8 @@ fn retail_midgame_transport_requests_round_trip_semantics_and_records() {
         retail.map_view_origin(),
         &retail.city_window_layout(),
         &retail.battle_report_text(),
+        &retail.help,
         &retail.header.save_label,
-        retail.header.saved_session_slot,
     );
 
     assert_eq!(
@@ -934,8 +934,8 @@ fn navy_growth_handled_reward_levels_round_trip_through_retail_save() {
         TileId::new(1),
         &CityWindowLayout::default(),
         &[],
+        &HelpIndex::default(),
         "- Autosave -",
-        0,
     )
     .to_bytes();
     let round_tripped =
@@ -1023,8 +1023,8 @@ fn game_state_write_round_trips_semantically_through_the_parser() {
         TileId::new(1),
         &CityWindowLayout::default(),
         &[],
+        &HelpIndex::default(),
         "- Autosave -",
-        0,
     )
     .to_bytes();
     let round_tripped =
@@ -1045,8 +1045,8 @@ fn city_window_layout_round_trips_without_entering_game_state() {
         map_view_origin,
         &city_windows,
         &[],
+        &HelpIndex::default(),
         "- Autosave -",
-        0,
     )
     .to_bytes();
     let loaded = load_game_from_bytes(&bytes, game_context()).expect("rust-written save loads");
@@ -1092,8 +1092,8 @@ fn battle_report_text_round_trips_outside_game_state() {
         TileId::new(1),
         &CityWindowLayout::default(),
         &report_text,
+        &HelpIndex::default(),
         "- Autosave -",
-        0,
     )
     .to_bytes();
     let loaded = load_game_from_bytes(&bytes, game_context()).expect("rust-written save loads");
@@ -1120,8 +1120,8 @@ fn cached_overlay_anchor_round_trips_through_save_and_load() {
         TileId::new(1),
         &CityWindowLayout::default(),
         &save.battle_report_text(),
+        &save.help,
         "- Autosave -",
-        0,
     )
     .to_bytes();
     let loaded = load_game_from_bytes(&bytes, game_context()).expect("rust-written save loads");
@@ -1148,8 +1148,8 @@ fn eliminated_major_slot_stays_absent_through_save_and_load() {
         TileId::new(1),
         &CityWindowLayout::default(),
         &[],
+        &HelpIndex::default(),
         "- Autosave -",
-        0,
     )
     .to_bytes();
     let round_tripped = LegacySaveV62::parse(&bytes).game_state(game_context());
@@ -1173,8 +1173,8 @@ fn eliminated_minor_slot_stays_absent_through_save_and_load() {
         TileId::new(1),
         &CityWindowLayout::default(),
         &[],
+        &HelpIndex::default(),
         "- Autosave -",
-        0,
     )
     .to_bytes();
     let round_tripped = LegacySaveV62::parse(&bytes).game_state(game_context());
@@ -1196,4 +1196,35 @@ fn failed_load_leaves_an_existing_game_state_untouched() {
     assert_eq!(current, original);
     current = original.clone();
     assert_eq!(current, original);
+}
+
+#[test]
+fn slot_headers_use_elapsed_years_and_standalone_session_word() {
+    let source = LegacySaveV62::parse(RETAIL_FIXTURE);
+    let mut parts = source.game_state_parts(game_context());
+    parts.turn.economic_turn = 43;
+    let state = GameState::from_parts(parts);
+    for (slot, phase, mode) in [
+        (SaveSlot::Numbered(7), 4, 0x6f),
+        (SaveSlot::Autosave, 0x12, 0xf),
+    ] {
+        let bytes = write_game_state(
+            &state,
+            source.map_view_origin(),
+            &source.city_window_layout(),
+            &source.battle_report_text(),
+            &source.help,
+            "Test",
+            slot,
+        );
+        assert_eq!(i32::from_le_bytes(bytes[8..12].try_into().unwrap()), 0);
+        assert_eq!(peek_save_header(&bytes).unwrap().economic_year_offset, 10);
+        let save = LegacySaveV62::parse(&bytes);
+        assert_eq!(save.simulation.language_code.to_le_bytes(), *b"enu\0");
+        assert_eq!(save.simulation.turn_state_code, phase);
+        assert_eq!(save.simulation.mode, mode);
+        let loaded = load_game_from_bytes(&bytes, game_context()).unwrap();
+        assert_eq!(loaded.game.turn().phase(), PhaseCode::STRATEGIC_MAP);
+        assert_eq!(loaded.game.turn().economic_turn, 43);
+    }
 }

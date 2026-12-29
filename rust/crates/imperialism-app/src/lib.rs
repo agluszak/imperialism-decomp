@@ -7,7 +7,7 @@ mod ui;
 use bevy::input_focus::tab_navigation::TabNavigationPlugin;
 use bevy::prelude::*;
 use bevy::window::WindowPlugin;
-use imperialism_core::{GameData, RandomGameNames};
+use imperialism_core::RandomGameNames;
 use imperialism_formats::{LoadedGame, RetailAssets};
 use std::path::PathBuf;
 
@@ -37,6 +37,7 @@ pub(crate) enum AppState {
     OpeningCinematic,
     CouncilOfGovernors,
     BattleReport,
+    GameStatus,
     GameScore,
     HighScore,
     Credits,
@@ -44,7 +45,7 @@ pub(crate) enum AppState {
 }
 
 /// Screen restored when leaving an overlay such as Credits, Preferences,
-/// Load/Save, or Deal Book.
+/// Load/Save.
 #[derive(Resource, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ReturnTo(pub(crate) AppState);
 
@@ -69,6 +70,13 @@ impl RetailAssetsResource {
     /// `TSimMgr::GetString`: zero-based offset (adds one before the direct lookup).
     pub(crate) fn get_string(&self, group: u16, offset: u16) -> String {
         self.string(imperialism_formats::StringGroup::new(group).offset(offset))
+    }
+
+    /// TSimMgr::GetSeason uses a zero-based offset. The Deal Book omits
+    /// the comma used by the toolbar and the newspaper.
+    pub(crate) fn turn_date(&self, turn: i32, separator: &str) -> String {
+        let season = self.get_string(10_000, (turn % 4) as u16);
+        format!("{season}{separator}{}", 1815 + turn / 4)
     }
 
     /// Direct `LoadUiStringResourceByGroupAndIndex` / `LoadStringA` group/index.
@@ -114,6 +122,7 @@ fn add_game_plugins(app: &mut App) {
             ui::TechnologyAdvancePlugin,
             ui::TechnologyStorePlugin,
             ui::NewspaperPlugin,
+            ui::TurnMessagesPlugin,
             ui::LandBattlePlugin,
             ui::NavalBattlePlugin,
             ui::EndgamePlugin,
@@ -151,9 +160,7 @@ pub fn run(
             imperialism_core::PhaseCode::STRATEGIC_MAP,
             "Bevy may only start from a strategic-map core phase"
         );
-        loaded.game.set_game_data(GameData::from_news_story_ids(
-            retail_assets.news_table().story_ids().to_vec(),
-        ));
+        loaded.game.set_game_data(retail_assets.game_data()?);
         ui::insert_loaded_game_world(app.world_mut(), loaded);
         app.insert_state(AppState::StrategicMap);
     } else {

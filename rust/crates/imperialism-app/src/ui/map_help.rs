@@ -1,19 +1,14 @@
 use super::generated;
 use super::retail::RetailTree;
+use super::session::Briefings;
 use super::window::CaptionedWindowParts;
-use super::{RetailUiAssets, fill_brackets};
+use super::{GameSession, RetailUiAssets, fill_brackets};
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button as UiButton};
-use imperialism_formats::{FourCc, RetailTextStylePreset, fourcc};
+use imperialism_core::{CouncilStage, MajorNationId};
+use imperialism_formats::{FourCc, HelpIndex, HelpSet, PictureId, RetailTextStylePreset, fourcc};
 
-const TERRAIN_HELP_SETS: [i16; 5] = [0x0bc2, 0x0bcc, 0x0c94, 0x0c9e, 0x0ca8];
-const CITY_HELP_SETS: [i16; 3] = [0x0bd6, 0x0c44, 0x0c4e];
-const TRADE_HELP_SETS: [i16; 2] = [0x0bea, 0x0bf4];
-const DIPLOMACY_HELP_SETS: [i16; 2] = [0x0bfe, 0x0c26];
-const TRANSPORT_HELP_SETS: [i16; 1] = [0x0c3a];
-const TECHNOLOGY_HELP_SETS: [i16; 1] = [0x0c08];
-const TACTICAL_HELP_SETS: [i16; 1] = [0x0c76];
 const TOPIC_TAGS: [FourCc; 5] = [
     fourcc!("nam1"),
     fourcc!("nam2"),
@@ -25,10 +20,10 @@ const LINK_BLUE: Color = Color::srgb(0.05, 0.08, 0.65);
 
 #[derive(Component)]
 struct MapHelpView {
-    context: HelpContext,
-    set: usize,
+    set: HelpSet,
     topic: Option<usize>,
     subject: Entity,
+    scroll: Entity,
     body: Entity,
     topics: [Entity; 5],
     previous: Entity,
@@ -36,122 +31,154 @@ struct MapHelpView {
     toggle: Entity,
 }
 
-#[derive(Clone, Copy)]
-enum HelpContext {
-    TerrainMap,
-    City,
-    Trade,
-    Diplomacy,
-    Transport,
-    TechnologyStore,
-    LandBattle,
+// THelpMgr selects records by the turn event that opened the window.
+fn briefing_event(state: AppState) -> Option<i16> {
+    Some(match state {
+        AppState::StrategicMap => 0x07dd,
+        AppState::City => 0x07db,
+        AppState::Trade => 0x07d9,
+        AppState::Diplomacy => 0x07d8,
+        AppState::Transport => 0x07de,
+        AppState::TechnologyStore => 0x08fc,
+        AppState::LandBattle => 0x0ed8,
+        AppState::CouncilOfGovernors => 0x07e0,
+        AppState::CitySite => 0x03b8,
+        AppState::Preferences => 0x1036,
+        AppState::Newspaper => 0x2103,
+        AppState::BattleReport => 0x0547,
+        AppState::DealBook => 0x2260,
+        AppState::GameStatus => 0x10cc,
+        _ => return None,
+    })
 }
 
-impl HelpContext {
-    const fn for_app_state(state: AppState) -> Option<Self> {
-        match state {
-            AppState::StrategicMap => Some(Self::TerrainMap),
-            AppState::City => Some(Self::City),
-            AppState::Trade => Some(Self::Trade),
-            AppState::Diplomacy => Some(Self::Diplomacy),
-            AppState::Transport => Some(Self::Transport),
-            AppState::TechnologyStore => Some(Self::TechnologyStore),
-            AppState::LandBattle => Some(Self::LandBattle),
-            _ => None,
-        }
-    }
-
-    const fn sets(self) -> &'static [i16] {
-        match self {
-            Self::TerrainMap => &TERRAIN_HELP_SETS,
-            Self::City => &CITY_HELP_SETS,
-            Self::Trade => &TRADE_HELP_SETS,
-            Self::Diplomacy => &DIPLOMACY_HELP_SETS,
-            Self::Transport => &TRANSPORT_HELP_SETS,
-            Self::TechnologyStore => &TECHNOLOGY_HELP_SETS,
-            Self::LandBattle => &TACTICAL_HELP_SETS,
-        }
-    }
-
-    const fn event_code(self) -> i16 {
-        match self {
-            Self::TerrainMap => 0x07dd,
-            Self::City => 0x07db,
-            Self::Trade => 0x07d9,
-            Self::Diplomacy => 0x07d8,
-            Self::Transport => 0x07de,
-            Self::TechnologyStore => 0x08fc,
-            Self::LandBattle => 0x07e0,
-        }
-    }
-
-    const fn topic_count(self, set: usize) -> usize {
-        match self {
-            Self::TerrainMap
-            | Self::City
-            | Self::Diplomacy
-            | Self::Transport
-            | Self::LandBattle => 5,
-            Self::Trade if set == 1 => 4,
-            Self::Trade => 5,
-            Self::TechnologyStore => 4,
-        }
-    }
-
-    const fn app_state(self) -> AppState {
-        match self {
-            Self::TerrainMap => AppState::StrategicMap,
-            Self::City => AppState::City,
-            Self::Trade => AppState::Trade,
-            Self::Diplomacy => AppState::Diplomacy,
-            Self::Transport => AppState::Transport,
-            Self::TechnologyStore => AppState::TechnologyStore,
-            Self::LandBattle => AppState::LandBattle,
-        }
+// TViewMgr::ClassifyTurnStateForOverlayMode uses the underlying screen
+// for both context-specific briefings and the reference book.
+fn help_book(state: AppState, stage: Option<CouncilStage>) -> u16 {
+    match state {
+        AppState::CouncilOfGovernors => match stage {
+            Some(CouncilStage::Victory | CouncilStage::Defeat) => 1,
+            _ => 0,
+        },
+        AppState::Trade | AppState::Diplomacy | AppState::Newspaper | AppState::DealBook => 0,
+        AppState::LandBattle | AppState::BattleReport => 1,
+        _ => 2,
     }
 }
 
 pub(crate) fn register(app: &mut App) {
-    app.add_systems(Update, (bind_added_help, project_map_help));
+    app.init_resource::<Briefings>().add_systems(
+        Update,
+        (open_help, bind_added_help, project_map_help).chain(),
+    );
 }
 
 pub(crate) fn spawn(commands: &mut Commands, state: AppState) {
-    let context = HelpContext::for_app_state(state).expect("game screen has a retail help context");
-    spawn_for_context(commands, context);
+    commands.insert_resource(HelpRequest::Latest(state));
+}
+
+pub(crate) fn spawn_reference(commands: &mut Commands, state: AppState) {
+    commands.insert_resource(HelpRequest::Reference(state));
 }
 
 pub(crate) fn spawn_technology(commands: &mut Commands) {
-    spawn_for_context(commands, HelpContext::TechnologyStore);
+    spawn(commands, AppState::TechnologyStore);
 }
 
-fn spawn_for_context(commands: &mut Commands, context: HelpContext) {
-    let root = commands.spawn_scene(generated::linger_3000()).id();
-    // Bind inserts MapHelpView once the scene is ready.
-    commands
-        .entity(root)
-        .insert(DespawnOnExit(context.app_state()))
-        .insert(PendingMapHelp(context));
+// Multiple requests in the same frame share one pending dialog.
+#[derive(Resource, Clone, Copy)]
+enum HelpRequest {
+    Latest(AppState),
+    Reference(AppState),
+}
+
+impl HelpRequest {
+    fn select(self, state: AppState, index: &HelpIndex, turn: i32) -> Option<HelpSet> {
+        match self {
+            Self::Latest(owner) if owner == state => index.latest(briefing_event(state)?, turn),
+            // THelpMgr::SelectAndActivatePendingEventType1A0A walks the saved list
+            // in order, ignoring the rank, seen flag and previous link.
+            Self::Reference(owner) if owner == state => index.first_in_context(0x1a0a),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Component)]
-struct PendingMapHelp(HelpContext);
+struct PendingMapHelp(HelpSet);
+
+fn open_help(
+    mut commands: Commands,
+    request: Option<Res<HelpRequest>>,
+    state: Res<State<AppState>>,
+    session: Option<Res<GameSession>>,
+    mut briefings: ResMut<Briefings>,
+    mut views: Query<&mut MapHelpView>,
+) {
+    let Some(request) = request else { return };
+    commands.remove_resource::<HelpRequest>();
+    let turn = session
+        .as_ref()
+        .map_or(0, |session| session.game.turn().economic_turn);
+    let Some(set) = request.select(*state.get(), &briefings.0, turn) else {
+        return;
+    };
+    if let Some(session) = session {
+        briefings
+            .0
+            .mark_shown(set.group, session.game.turn().active_nation);
+    }
+    if let Ok(mut view) = views.single_mut() {
+        view.set = set;
+        view.topic = None;
+        return;
+    }
+    let root = commands.spawn_scene(generated::linger_3000()).id();
+    commands
+        .entity(root)
+        .insert((DespawnOnExit(*state.get()), PendingMapHelp(set)));
+}
 
 fn bind_added_help(
     mut commands: Commands,
     pending: Query<(Entity, &PendingMapHelp), Added<PendingMapHelp>>,
+    state: Res<State<AppState>>,
     captioned_parts: Query<&CaptionedWindowParts>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
-    retail: Res<RetailAssetsResource>,
+    session: Option<Res<GameSession>>,
 ) {
-    for (root, PendingMapHelp(context)) in &pending {
+    for (root, PendingMapHelp(set)) in &pending {
         if let Ok(parts) = captioned_parts.get(root) {
             super::window::bind_captioned_close(&mut commands, parts, root);
         }
-        let context = *context;
+        // Retail ShowHelpSet (0x503556, 0x503679) reuses the book index
+        // for the picture and minister title. The context ID only picks the set.
+        let book = help_book(
+            *state.get(),
+            session
+                .as_ref()
+                .and_then(|session| session.game.council_stage()),
+        );
+        commands
+            .entity(tree.find(root, fourcc!("DLOG")))
+            .insert(ImageNode::new(
+                assets.picture(PictureId::new(3000 + book as i16)),
+            ));
+        let coat = tree.find(root, fourcc!("coat"));
+        if let Some(player) = session
+            .as_ref()
+            .and_then(|session| MajorNationId::from_nation(session.game.turn().active_nation))
+        {
+            commands.entity(coat).insert(ImageNode::new(
+                assets.picture(PictureId::new(9500 + i16::from(player.get()))),
+            ));
+        } else {
+            commands.entity(coat).insert(Visibility::Hidden);
+        }
         let title = fill_brackets(
-            &retail.get_string(0x2749, 6),
-            &[&retail.get_string(0x2749, context.event_code() as u16)],
+            &assets.get_string(0x2749, 6),
+            &[&assets.get_string(0x2749, book)],
         );
         set_text(
             &mut commands,
@@ -163,7 +190,17 @@ fn bind_added_help(
             Color::BLACK,
         );
         let subject = tree.find(root, fourcc!("subj"));
-        let body = tree.find(root, fourcc!("swin"));
+        let scroll = tree.find(root, fourcc!("swin"));
+        let body = commands
+            .spawn((
+                Node {
+                    width: percent(100),
+                    ..default()
+                },
+                Pickable::IGNORE,
+                ChildOf(scroll),
+            ))
+            .id();
         set_text(&mut commands, &mut assets, subject, "", 12, 1, Color::BLACK);
         set_text(&mut commands, &mut assets, body, "", 12, 3, Color::BLACK);
 
@@ -204,10 +241,10 @@ fn bind_added_help(
             .insert((UiButton, Pickable::default()));
 
         let view = MapHelpView {
-            context,
-            set: 0,
+            set: *set,
             topic: None,
             subject,
+            scroll,
             body,
             topics,
             previous,
@@ -221,7 +258,9 @@ fn bind_added_help(
                     let Ok(mut view) = views.get_mut(root) else {
                         return;
                     };
-                    view.topic = Some(index);
+                    if index < view.set.topic_count {
+                        view.topic = Some(index);
+                    }
                 },
             );
         }
@@ -233,18 +272,24 @@ fn bind_added_help(
                 view.topic = None;
             },
         );
-        for (entity, step) in [(previous, -1i8), (next, 1)] {
+        for (entity, forward) in [(previous, false), (next, true)] {
             commands.entity(entity).observe(
-                move |_: On<Activate>, mut views: Query<&mut MapHelpView>| {
+                move |_: On<Activate>,
+                      briefings: Res<Briefings>,
+                      mut views: Query<&mut MapHelpView>| {
                     let Ok(mut view) = views.get_mut(root) else {
                         return;
                     };
-                    if step < 0 {
-                        view.set = view.set.saturating_sub(1);
+                    let group = if forward {
+                        view.set.next
                     } else {
-                        view.set = (view.set + 1).min(view.context.sets().len() - 1);
+                        view.set.previous
+                    };
+                    // THelpPicture follows the links without marking the page as shown.
+                    if let Some(set) = group.and_then(|id| briefings.0.get(id)) {
+                        view.set = set;
+                        view.topic = None;
                     }
-                    view.topic = None;
                 },
             );
         }
@@ -264,6 +309,7 @@ fn project_map_help(
     assets: Res<RetailAssetsResource>,
     mut texts: Query<&mut Text>,
     mut visibilities: Query<&mut Visibility>,
+    mut scrolls: Query<&mut ScrollPosition>,
 ) {
     let Ok(view_ref) = views.single() else {
         return;
@@ -273,12 +319,15 @@ fn project_map_help(
     }
     let view = view_ref.into_inner();
     if let Some(topic) = view.topic {
-        let group = view.context.sets()[view.set];
+        let group = view.set.group;
         texts.get_mut(view.subject).expect("bound help subject").0 =
             assets.ui_string(group as u16, topic as u16 + 2);
         texts.get_mut(view.body).expect("bound help body").0 =
             assets.text(group as u16 + topic as u16 + 1);
-        *visibilities.get_mut(view.body).expect("bound help body") = Visibility::Visible;
+        *scrolls.get_mut(view.scroll).expect("bound help scroll") = ScrollPosition::default();
+        *visibilities
+            .get_mut(view.scroll)
+            .expect("bound help scroll") = Visibility::Inherited;
         for entity in view.topics {
             *visibilities.get_mut(entity).expect("bound help topic") = Visibility::Hidden;
         }
@@ -287,30 +336,37 @@ fn project_map_help(
         }
         *visibilities
             .get_mut(view.toggle)
-            .expect("bound help toggle") = Visibility::Visible;
+            .expect("bound help toggle") = Visibility::Inherited;
         return;
     }
 
-    let group = view.context.sets()[view.set];
+    let group = view.set.group;
     texts.get_mut(view.subject).expect("bound help subject").0 = assets.ui_string(group as u16, 1);
-    *visibilities.get_mut(view.body).expect("bound help body") = Visibility::Hidden;
+    *visibilities
+        .get_mut(view.scroll)
+        .expect("bound help scroll") = Visibility::Hidden;
     for (index, entity) in view.topics.into_iter().enumerate() {
-        texts.get_mut(entity).expect("bound help topic").0 =
-            assets.ui_string(group as u16, index as u16 + 2);
-        *visibilities.get_mut(entity).expect("bound help topic") =
-            if index < view.context.topic_count(view.set) {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            };
+        let mut visibility = visibilities.get_mut(entity).expect("bound help topic");
+        if index >= view.set.topic_count {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
+        let label = assets.ui_string(group as u16, index as u16 + 2);
+        // The fifth topic of Terrain Map Briefing #4 is blank in STR#ENU.
+        *visibility = if label.is_empty() {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+        texts.get_mut(entity).expect("bound help topic").0 = label;
     }
     for (entity, index, visible) in [
-        (view.previous, 14, view.set > 0),
-        (view.next, 15, view.set + 1 < view.context.sets().len()),
+        (view.previous, 14, view.set.previous.is_some()),
+        (view.next, 15, view.set.next.is_some()),
     ] {
         texts.get_mut(entity).expect("bound help nav").0 = assets.ui_string(0x2749, index);
         *visibilities.get_mut(entity).expect("bound help nav") = if visible {
-            Visibility::Visible
+            Visibility::Inherited
         } else {
             Visibility::Hidden
         };
@@ -334,4 +390,63 @@ fn set_text(
     commands
         .entity(entity)
         .insert((Text::new(text), font, layout, line_height, TextColor(color)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn help_events_select_the_first_link_at_turn_zero() {
+        let index = HelpIndex::default();
+        for (state, group, count) in [
+            (AppState::StrategicMap, 3010, 5),
+            (AppState::City, 3030, 5),
+            (AppState::Trade, 3050, 5),
+            (AppState::Diplomacy, 3070, 5),
+            (AppState::TechnologyStore, 3080, 4),
+            (AppState::Transport, 3130, 5),
+            (AppState::BattleReport, 3170, 3),
+            (AppState::LandBattle, 3180, 5),
+            (AppState::CouncilOfGovernors, 3190, 5),
+            (AppState::DealBook, 3210, 4),
+            (AppState::Preferences, 3250, 3),
+            (AppState::Newspaper, 3260, 5),
+            (AppState::CitySite, 3280, 5),
+            (AppState::GameStatus, 3290, 2),
+        ] {
+            let set = HelpRequest::Latest(state).select(state, &index, 0).unwrap();
+            assert_eq!(set.group, group);
+            assert_eq!(set.topic_count, count);
+            assert_eq!(set.previous, None);
+        }
+        let trade = index.get(3050).unwrap();
+        let next = index.get(trade.next.unwrap()).unwrap();
+        assert_eq!(next.topic_count, 4);
+        assert_eq!(next.previous, Some(trade.group));
+    }
+
+    #[test]
+    fn reference_uses_first_saved_record_even_when_seen_and_discards_stale_requests() {
+        let mut index = HelpIndex::default();
+        let state = AppState::StrategicMap;
+        let request = HelpRequest::Reference(state);
+        assert_eq!(request.select(state, &index, 0), index.get(3270));
+        index.mark_shown(3270, MajorNationId::new(1).nation());
+        assert_eq!(request.select(state, &index, 12), index.get(3270));
+        assert_eq!(request.select(AppState::City, &index, 12), None);
+    }
+
+    #[test]
+    fn result_and_tactical_screens_show_the_military_minister() {
+        assert_eq!(help_book(AppState::LandBattle, None), 1);
+        assert_eq!(help_book(AppState::BattleReport, None), 1);
+        assert_eq!(help_book(AppState::Newspaper, None), 0);
+        assert_eq!(help_book(AppState::DealBook, None), 0);
+        let council = AppState::CouncilOfGovernors;
+        assert_eq!(help_book(council, Some(CouncilStage::Vote)), 0);
+        assert_eq!(help_book(council, Some(CouncilStage::VictoryDecision)), 0);
+        assert_eq!(help_book(council, Some(CouncilStage::Victory)), 1);
+        assert_eq!(help_book(council, Some(CouncilStage::Defeat)), 1);
+    }
 }

@@ -449,12 +449,6 @@ impl LegacyMajorNationState {
     }
 }
 
-pub(crate) struct LegacyHelpState {
-    pub index_records: LegacyFixedRecordList,
-    pub civilian_completion_counters: [i16; 5],
-    pub help_index_ready: i16,
-}
-
 pub(crate) struct LegacyArmyMission {
     pub present_location: i16,
     pub required_equipage_bits: [u32; 5],

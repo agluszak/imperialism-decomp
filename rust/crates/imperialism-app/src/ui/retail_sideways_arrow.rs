@@ -5,7 +5,7 @@
 //! path with [`RetailSidewaysArrowHilite`].
 
 use bevy::picking::PickingSystems;
-use bevy::picking::events::{Cancel, DragEnd, Pointer, Press, Release};
+use bevy::picking::events::{PointerCancel, PointerDragEnd, PointerPress, PointerRelease};
 use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::{PointerButton, PointerId};
 use bevy::prelude::*;
@@ -82,7 +82,7 @@ pub fn poll_repeat_deadline(deadline: &mut u32, now: u32, begin: bool) -> bool {
 }
 
 fn on_sideways_arrow_press(
-    mut press: On<Pointer<Press>>,
+    mut press: On<PointerPress>,
     time: Res<Time<Real>>,
     disabled: Query<Has<InteractionDisabled>>,
     tracking: Query<(), With<RetailSidewaysArrowTracking>>,
@@ -90,7 +90,7 @@ fn on_sideways_arrow_press(
     mut repeats: Query<&mut RetailSidewaysArrowRepeat, With<RetailSidewaysArrow>>,
     mut commands: Commands,
 ) {
-    if press.event.button != PointerButton::Primary {
+    if press.button != PointerButton::Primary {
         return;
     }
     let entity = press.entity;
@@ -105,7 +105,7 @@ fn on_sideways_arrow_press(
         commands.entity(entity).insert(Pressed);
     }
     commands.entity(entity).insert(RetailSidewaysArrowTracking {
-        pointer_id: press.pointer_id,
+        pointer_id: press.pointer.id,
     });
     let tick = retail_tick(time.as_ref());
     if poll_repeat_deadline(&mut repeat.repeat_deadline_tick, tick, true) {
@@ -136,14 +136,14 @@ fn clear_sideways_arrow_hold(
 }
 
 fn on_sideways_arrow_release(
-    mut release: On<Pointer<Release>>,
+    mut release: On<PointerRelease>,
     hilite: Query<(), With<RetailSidewaysArrowHilite>>,
     tracking: Query<&RetailSidewaysArrowTracking, With<RetailSidewaysArrow>>,
     mut commands: Commands,
 ) {
     if clear_sideways_arrow_hold(
         release.entity,
-        release.pointer_id,
+        release.pointer.id,
         &hilite,
         &tracking,
         &mut commands,
@@ -153,14 +153,14 @@ fn on_sideways_arrow_release(
 }
 
 fn on_sideways_arrow_cancel(
-    mut cancel: On<Pointer<Cancel>>,
+    mut cancel: On<PointerCancel>,
     hilite: Query<(), With<RetailSidewaysArrowHilite>>,
     tracking: Query<&RetailSidewaysArrowTracking, With<RetailSidewaysArrow>>,
     mut commands: Commands,
 ) {
     if clear_sideways_arrow_hold(
         cancel.entity,
-        cancel.pointer_id,
+        cancel.pointer.id,
         &hilite,
         &tracking,
         &mut commands,
@@ -170,14 +170,14 @@ fn on_sideways_arrow_cancel(
 }
 
 fn on_sideways_arrow_drag_end(
-    mut drag_end: On<Pointer<DragEnd>>,
+    mut drag_end: On<PointerDragEnd>,
     hilite: Query<(), With<RetailSidewaysArrowHilite>>,
     tracking: Query<&RetailSidewaysArrowTracking, With<RetailSidewaysArrow>>,
     mut commands: Commands,
 ) {
     if clear_sideways_arrow_hold(
         drag_end.entity,
-        drag_end.pointer_id,
+        drag_end.pointer.id,
         &hilite,
         &tracking,
         &mut commands,
@@ -252,7 +252,7 @@ mod tests {
     use bevy::camera::Camera;
     use bevy::ecs::entity::EntityHashMap;
     use bevy::picking::backend::HitData;
-    use bevy::picking::events::{Pointer, Press, Release};
+    use bevy::picking::events::{Pointer, PointerPress, PointerRelease};
     use bevy::picking::hover::HoverMap;
     use bevy::picking::pointer::{PointerButton, PointerId};
     use bevy::ui_widgets::{Button, ButtonPlugin};
@@ -284,28 +284,22 @@ mod tests {
     }
 
     fn press(entity: Entity, app: &mut App) {
-        app.world_mut().trigger(Pointer::new(
-            PointerId::Mouse,
-            pointer_location(),
-            Press {
-                button: PointerButton::Primary,
-                hit: dummy_hit(),
-                count: 1,
-            },
+        app.world_mut().trigger(PointerPress {
             entity,
-        ));
+            pointer: Pointer::new(PointerId::Mouse, pointer_location()),
+            button: PointerButton::Primary,
+            hit: dummy_hit(),
+            count: 1,
+        });
     }
 
     fn release(entity: Entity, app: &mut App) {
-        app.world_mut().trigger(Pointer::new(
-            PointerId::Mouse,
-            pointer_location(),
-            Release {
-                button: PointerButton::Primary,
-                hit: dummy_hit(),
-            },
+        app.world_mut().trigger(PointerRelease {
             entity,
-        ));
+            pointer: Pointer::new(PointerId::Mouse, pointer_location()),
+            button: PointerButton::Primary,
+            hit: dummy_hit(),
+        });
     }
 
     fn set_hovered(app: &mut App, entity: Entity) {

@@ -40,3 +40,33 @@ pub fn strategic_map_beginning_context() -> LegacyGameStateContext {
         zone_status_lcg: 3_916_827_792,
     }
 }
+
+/// Test the generated scenes with the installed resources and no renderer.
+pub fn retail_app(initial: crate::AppState) -> anyhow::Result<bevy::prelude::App> {
+    use crate::{RetailAssetsResource, RetailFonts, ui};
+    use bevy::prelude::*;
+    let assets = imperialism_formats::RetailAssets::open(std::env::var("IMPERIALISM_RETAIL_DIR")?)?;
+    let mut fonts = Assets::default();
+    let retail_fonts = RetailFonts::load(&assets, &mut fonts)?;
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        bevy::state::app::StatesPlugin,
+        AssetPlugin::default(),
+        bevy::scene::ScenePlugin,
+    ))
+    .insert_state(initial)
+    .insert_resource(RetailAssetsResource::new(assets))
+    .insert_resource(fonts)
+    .insert_resource(retail_fonts)
+    .init_resource::<Assets<Image>>()
+    .init_resource::<Assets<AudioSource>>()
+    .init_resource::<ui::GamePreferences>()
+    .init_resource::<ui::cursor::RequestedCursor>()
+    .add_plugins((
+        ui::UiWindowPlugin,
+        ui::RetailUiPlugin,
+        crate::media::ImperialismMediaPlugin,
+    ));
+    Ok(app)
+}

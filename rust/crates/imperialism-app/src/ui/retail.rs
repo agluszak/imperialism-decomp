@@ -1,14 +1,18 @@
 use super::retail_raster::IndexedRasterExt;
 use crate::{RetailAssetsResource, RetailFont, RetailFonts};
 use bevy::asset::RenderAssetUsages;
+use bevy::ecs::event::EventPattern;
 use bevy::ecs::system::SystemParam;
 use bevy::ecs::template::TemplateContext;
 use bevy::image::{CompressedImageFormats, ImageSampler, ImageType, TextureError};
+use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
 use bevy::reflect::Is;
-use bevy::scene::template_value;
-use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle};
+use bevy::text::{
+    ComputedTextBlock, EditableText, EditableTextFilter, LineHeight, TextCursorStyle,
+};
 use bevy::ui::{Checked, InteractionDisabled, Pressed};
+use bevy::ui_widgets::TextInput;
 use imperialism_formats::*;
 use std::collections::HashMap;
 use std::panic::Location;
@@ -35,7 +39,7 @@ pub struct RetailTag(pub FourCc);
 #[derive(Component, FromTemplate, Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RetailScene(pub &'static str);
 
-/// `TPictureButton::HiliteState` pressed overlay; hidden until `Pressed`.
+/// `TPictureButton::HiliteState` paints the highlight only while pressed.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component)]
 pub struct RetailPictureButtonOverlay;
@@ -149,7 +153,7 @@ pub fn retail_built_text_style(point_size: i32, alignment: i32) -> impl Scene {
 fn retail_text_style_preset(preset: RetailTextStylePreset) -> impl Scene {
     let style =
         resolve_retail_text_style(preset).expect("generated retail text style must resolve");
-    let underline = style.underline.then(|| bsn! { Underline });
+    let underline = style.underline.then_some(bsn! { Underline });
     let line_height = LineHeight::Px(style.logical_pixel_height as f32);
     bsn! {
         template(move |context| {
@@ -157,13 +161,13 @@ fn retail_text_style_preset(preset: RetailTextStylePreset) -> impl Scene {
                 retail_text_components(style, world.resource::<RetailFonts>().get(style.face)).0
             }))
         })
-        template_value(line_height)
+        line_height
         TextLayout::justify(match style.alignment {
             RetailTextAlignment::Left => Justify::Left,
             RetailTextAlignment::Center => Justify::Center,
             RetailTextAlignment::Right => Justify::Right,
         })
-        {underline}
+        @{underline}
     }
 }
 
@@ -190,16 +194,15 @@ pub fn retail_text_shadow(index: u8, x: i32, y: i32) -> impl Scene {
 
 pub fn retail_editable_text(value: &'static str, max_characters: Option<usize>) -> impl Scene {
     bsn! {
-        template(move |_context| {
-            let mut text = EditableText::new(value);
-            text.allow_newlines = false;
-            text.max_characters = max_characters;
-            Ok(text)
-        })
+        TextInput
+        TabIndex(0)
+        template(move |_| Ok(EditableText {
+            max_characters,
+            allow_newlines: false,
+            ..EditableText::new(value)
+        }))
         TextCursorStyle
-        template(move |_context| {
-            Ok(EditableTextFilter::new(|character| !character.is_control()))
-        })
+        EditableTextFilter::new(|character| !character.is_control())
     }
 }
 
@@ -355,6 +358,10 @@ impl RetailUiAssets<'_> {
         self.retail_assets.get_string(group, offset)
     }
 
+    pub fn turn_date(&self, turn: i32, separator: &str) -> String {
+        self.retail_assets.turn_date(turn, separator)
+    }
+
     /// Direct `LoadUiStringResourceByGroupAndIndex` / `LoadStringA` group/index.
     pub fn ui_string(&self, group: u16, index: u16) -> String {
         self.retail_assets.ui_string(group, index)
@@ -430,30 +437,55 @@ impl RetailUiAssets<'_> {
     }
 }
 
+#[derive(Component)]
+pub(super) struct RetailBaseline(pub f32);
+
+// QuickDraw uses TA_BASELINE. Position the shaped text by its measured ascent.
+fn align_baselines(
+    mut cells: Query<(
+        &RetailBaseline,
+        &ComputedTextBlock,
+        &ComputedNode,
+        &mut Node,
+    )>,
+) {
+    for (baseline, text, computed, mut node) in &mut cells {
+        if let Some(line) = text.buffer().lines().next() {
+            let top = px(baseline.0 - line.metrics().baseline * computed.inverse_scale_factor());
+            if node.top != top {
+                node.top = top;
+            }
+        }
+    }
+}
+
 pub struct RetailUiPlugin;
 
 impl Plugin for RetailUiPlugin {
     fn build(&self, app: &mut App) {
+        super::linger::register(app);
         app.init_resource::<RetailPictureHandles>()
-            .add_observer(on_retail_picture_button_overlay::<Add>)
-            .add_observer(on_retail_picture_button_overlay::<Remove>)
-            .add_observer(on_retail_picture_swap_state::<Add, RetailPictureSwap>)
-            .add_observer(on_retail_picture_swap_state::<Add, Pressed>)
-            .add_observer(on_retail_picture_swap_state::<Remove, Pressed>)
-            .add_observer(on_retail_picture_swap_state::<Add, Checked>)
-            .add_observer(on_retail_picture_swap_state::<Remove, Checked>)
-            .add_observer(on_retail_madness_picture_state::<Add, RetailMadnessPicture>)
-            .add_observer(on_retail_madness_picture_state::<Add, Pressed>)
-            .add_observer(on_retail_madness_picture_state::<Remove, Pressed>)
-            .add_observer(on_retail_madness_picture_state::<Add, Checked>)
-            .add_observer(on_retail_madness_picture_state::<Remove, Checked>)
-            .add_observer(on_retail_madness_picture_state::<Add, InteractionDisabled>)
-            .add_observer(on_retail_madness_picture_state::<Remove, InteractionDisabled>)
-            .add_observer(on_radio_text_fill_state::<Add, Pressed>)
-            .add_observer(on_radio_text_fill_state::<Remove, Pressed>)
-            .add_observer(on_radio_text_fill_state::<Add, Checked>)
-            .add_observer(on_radio_text_fill_state::<Remove, Checked>)
-            .add_observer(on_radio_text_fill_state::<Add, RetailRadioTextFill>);
+            .add_systems(Update, align_baselines)
+            .add_observer(
+                on_retail_picture_button_overlay::<Add<(RetailPictureButtonOverlay, Pressed)>>,
+            )
+            .add_observer(on_retail_picture_button_overlay::<Remove<Pressed>>)
+            .add_observer(
+                on_retail_picture_swap_state::<Add<(RetailPictureSwap, Pressed, Checked)>>,
+            )
+            .add_observer(on_retail_picture_swap_state::<Remove<Pressed>>)
+            .add_observer(on_retail_picture_swap_state::<Remove<Checked>>)
+            .add_observer(
+                on_retail_madness_picture_state::<
+                    Add<(RetailMadnessPicture, Pressed, Checked, InteractionDisabled)>,
+                >,
+            )
+            .add_observer(on_retail_madness_picture_state::<Remove<Pressed>>)
+            .add_observer(on_retail_madness_picture_state::<Remove<Checked>>)
+            .add_observer(on_retail_madness_picture_state::<Remove<InteractionDisabled>>)
+            .add_observer(on_radio_text_fill_state::<Add<(RetailRadioTextFill, Pressed, Checked)>>)
+            .add_observer(on_radio_text_fill_state::<Remove<Pressed>>)
+            .add_observer(on_radio_text_fill_state::<Remove<Checked>>);
         super::retail_slider::register_slider(app);
         super::retail_numbered_arrow::register_numbered_arrow(app);
         super::retail_sideways_arrow::register_sideways_arrow(app);
@@ -479,17 +511,17 @@ fn madness_frame_index(checked: bool, pressed: bool, disabled: bool) -> usize {
     }
 }
 
-fn on_retail_madness_picture_state<E: EntityEvent, C: Component>(
-    event: On<E, C>,
+fn on_retail_madness_picture_state<E: EventPattern<Event: EntityEvent>>(
+    event: On<E>,
     mut nodes: Query<MadnessPictureQuery>,
 ) {
     let Ok((skin, mut image, pressed, checked, disabled)) = nodes.get_mut(event.event_target())
     else {
         return;
     };
-    let pressed = pressed && !(E::is::<Remove>() && C::is::<Pressed>());
-    let checked = checked && !(E::is::<Remove>() && C::is::<Checked>());
-    let disabled = disabled && !(E::is::<Remove>() && C::is::<InteractionDisabled>());
+    let pressed = pressed && !E::is::<Remove<Pressed>>();
+    let checked = checked && !E::is::<Remove<Checked>>();
+    let disabled = disabled && !E::is::<Remove<InteractionDisabled>>();
     image.image = skin.frames[madness_frame_index(checked, pressed, disabled)].clone();
 }
 
@@ -501,22 +533,20 @@ type MadnessPictureQuery = (
     Has<InteractionDisabled>,
 );
 
-fn on_retail_picture_button_overlay<E: EntityEvent>(
-    event: On<E, Pressed>,
-    mut overlays: Query<&mut Visibility, With<RetailPictureButtonOverlay>>,
+fn on_retail_picture_button_overlay<E: EventPattern<Event: EntityEvent>>(
+    event: On<E>,
+    mut overlays: Query<(&mut ImageNode, Has<Pressed>), With<RetailPictureButtonOverlay>>,
 ) {
-    let Ok(mut visibility) = overlays.get_mut(event.event_target()) else {
+    let Ok((mut image, pressed)) = overlays.get_mut(event.event_target()) else {
         return;
     };
-    *visibility = if E::is::<Add>() {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
-    };
+    // Hiding the button itself would also remove its idle hit area from UI picking.
+    let pressed = pressed && !E::is::<Remove<Pressed>>();
+    image.color.set_alpha(if pressed { 1.0 } else { 0.0 });
 }
 
-fn on_retail_picture_swap_state<E: EntityEvent, C: Component>(
-    event: On<E, C>,
+fn on_retail_picture_swap_state<E: EventPattern<Event: EntityEvent>>(
+    event: On<E>,
     mut nodes: Query<(
         &RetailPictureSwap,
         &mut ImageNode,
@@ -528,8 +558,8 @@ fn on_retail_picture_swap_state<E: EntityEvent, C: Component>(
         return;
     };
     // `Remove` fires before the component is gone, so it still matches `Has<Pressed>`/`Has<Checked>`.
-    let pressed = pressed && !(E::is::<Remove>() && C::is::<Pressed>());
-    let checked = checked && !(E::is::<Remove>() && C::is::<Checked>());
+    let pressed = pressed && !E::is::<Remove<Pressed>>();
+    let checked = checked && !E::is::<Remove<Checked>>();
     image.image = if pressed || checked {
         swap.active.clone()
     } else {
@@ -537,8 +567,8 @@ fn on_retail_picture_swap_state<E: EntityEvent, C: Component>(
     };
 }
 
-fn on_radio_text_fill_state<E: EntityEvent, C: Component>(
-    event: On<E, C>,
+fn on_radio_text_fill_state<E: EventPattern<Event: EntityEvent>>(
+    event: On<E>,
     mut fills: Query<(
         &RetailRadioTextFill,
         &mut BackgroundColor,
@@ -549,8 +579,8 @@ fn on_radio_text_fill_state<E: EntityEvent, C: Component>(
     let Ok((fill, mut background, pressed, checked)) = fills.get_mut(event.event_target()) else {
         return;
     };
-    let pressed = pressed && !(E::is::<Remove>() && C::is::<Pressed>());
-    let checked = checked && !(E::is::<Remove>() && C::is::<Checked>());
+    let pressed = pressed && !E::is::<Remove<Pressed>>();
+    let checked = checked && !E::is::<Remove<Checked>>();
     background.0 = if pressed {
         fill.pressed
     } else if checked {
@@ -915,6 +945,45 @@ mod tests {
     }
 
     #[test]
+    fn retail_edit_field_receives_focused_keyboard_input() {
+        use bevy::input::ButtonState;
+        use bevy::input::keyboard::{Key, KeyboardInput};
+        use bevy::input_focus::{FocusedInput, InputFocus};
+        use bevy::text::TextEdit;
+        use bevy::ui_widgets::TextInputPlugin;
+
+        let mut app = scene_app();
+        app.add_plugins(TextInputPlugin)
+            .init_resource::<ButtonInput<Key>>();
+        let world = app.world_mut();
+        let field = world
+            .spawn_scene(retail_editable_text("A", Some(12)))
+            .expect("editable scene")
+            .id();
+        let window = world.spawn(Window::default()).id();
+        world.insert_resource(InputFocus::from_entity(field));
+        world.trigger(FocusedInput::new(
+            field,
+            KeyboardInput {
+                key_code: KeyCode::KeyB,
+                logical_key: Key::Character("b".into()),
+                text: Some("b".into()),
+                state: ButtonState::Pressed,
+                repeat: false,
+                window,
+            },
+            window,
+        ));
+        let text = world.get::<EditableText>(field).unwrap();
+        assert_eq!(text.value(), "A");
+        assert_eq!(text.max_characters, Some(12));
+        assert_eq!(
+            text.pending_edits.last(),
+            Some(&TextEdit::Insert("b".into()))
+        );
+    }
+
+    #[test]
     fn picture_swap_initializes_checked_state_when_spawned_from_scene() {
         let mut app = scene_app();
         let (idle, active) = {
@@ -946,26 +1015,37 @@ mod tests {
     }
 
     #[test]
-    fn picture_button_overlay_follows_pressed_state() {
+    fn picture_button_highlight_changes_only_image_alpha() {
         let mut app = scene_app();
+        let tint = Color::srgb(0.25, 0.5, 0.75);
         let entity = app
             .world_mut()
-            .spawn((RetailPictureButtonOverlay, Visibility::Hidden))
+            .spawn_scene(bsn! {
+                bevy::ui_widgets::Button
+                ImageNode { color: tint }
+                RetailPictureButtonOverlay
+            })
+            .expect("picture button scene")
             .id();
+        let assert_button = |app: &App, visibility: Visibility, alpha: f32| {
+            let button = app.world().entity(entity);
+            assert_eq!(button.get::<Visibility>(), Some(&visibility));
+            assert_eq!(
+                button.get::<ImageNode>().unwrap().color,
+                tint.with_alpha(alpha)
+            );
+        };
+        assert_button(&app, Visibility::Inherited, 0.0);
 
         app.world_mut().entity_mut(entity).insert(Pressed);
-        app.update();
-        assert_eq!(
-            app.world().get::<Visibility>(entity),
-            Some(&Visibility::Visible)
-        );
+        assert_button(&app, Visibility::Inherited, 1.0);
 
+        // A screen may hide a control independently while the pointer is still down.
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(Visibility::Hidden);
         app.world_mut().entity_mut(entity).remove::<Pressed>();
-        app.update();
-        assert_eq!(
-            app.world().get::<Visibility>(entity),
-            Some(&Visibility::Hidden)
-        );
+        assert_button(&app, Visibility::Hidden, 0.0);
     }
 
     #[test]

@@ -12,6 +12,7 @@
 use super::retail::{
     load_template_transparent_picture, retail_built_text_style, retail_text_color,
 };
+use bevy::ecs::event::EventPattern;
 use bevy::prelude::*;
 use bevy::reflect::Is;
 use bevy::ui::{Overflow, Pressed};
@@ -72,55 +73,49 @@ pub fn retail_numbered_arrow() -> impl Scene {
         Node { overflow: Overflow::visible() }
         NumberedArrowParts { upper: #Upper, lower: #Lower, count: #Count }
         Children [
-            (
-                #UpperImage
-                Node { position_type: PositionType::Absolute, left: px(0), top: px(UPPER_GLYPH_TOP), width: px(WIDTH), height: px(GLYPH_HEIGHT) }
-                template(|context| Ok(ImageNode {
-                    image: load_template_transparent_picture(context, PictureId::new(ARROW_ATLAS), TRANSPARENT_INDEX)?,
-                    rect: Some(TOP_IDLE), ..default()
-                }))
-                Pickable::IGNORE
-            ),
-            (
-                #LowerImage
-                Node { position_type: PositionType::Absolute, left: px(0), top: px(LOWER_GLYPH_TOP), width: px(WIDTH), height: px(GLYPH_HEIGHT) }
-                template(|context| Ok(ImageNode {
-                    image: load_template_transparent_picture(context, PictureId::new(ARROW_ATLAS), TRANSPARENT_INDEX)?,
-                    rect: Some(BOTTOM_IDLE), ..default()
-                }))
-                Pickable::IGNORE
-            ),
-            (
-                #Upper
-                Node { position_type: PositionType::Absolute, left: px(0), top: px(UPPER_HIT_TOP), width: px(WIDTH), height: px(UPPER_HIT_HEIGHT) }
-                Button
-                ArrowGlyph { image: #UpperImage, idle: TOP_IDLE, pressed: TOP_PRESSED }
-            ),
-            (
-                #Lower
-                Node { position_type: PositionType::Absolute, left: px(0), top: px(LOWER_HIT_TOP), width: px(WIDTH), height: px(LOWER_HIT_HEIGHT) }
-                Button
-                ArrowGlyph { image: #LowerImage, idle: BOTTOM_IDLE, pressed: BOTTOM_PRESSED }
-            ),
-            (
-                #Count
-                Node { position_type: PositionType::Absolute, left: px(COUNT_ORIGIN_X), top: px(0) }
-                Text("")
-                retail_built_text_style(10, 0)
-                retail_text_color(0)
-                Pickable::IGNORE
-            ),
+            #UpperImage
+            Node { position_type: PositionType::Absolute, left: px(0), top: px(UPPER_GLYPH_TOP), width: px(WIDTH), height: px(GLYPH_HEIGHT) }
+            template(|context| Ok(ImageNode {
+                image: load_template_transparent_picture(context, PictureId::new(ARROW_ATLAS), TRANSPARENT_INDEX)?,
+                rect: Some(TOP_IDLE), ..default()
+            }))
+            Pickable::IGNORE
+            --
+            #LowerImage
+            Node { position_type: PositionType::Absolute, left: px(0), top: px(LOWER_GLYPH_TOP), width: px(WIDTH), height: px(GLYPH_HEIGHT) }
+            template(|context| Ok(ImageNode {
+                image: load_template_transparent_picture(context, PictureId::new(ARROW_ATLAS), TRANSPARENT_INDEX)?,
+                rect: Some(BOTTOM_IDLE), ..default()
+            }))
+            Pickable::IGNORE
+            --
+            #Upper
+            Node { position_type: PositionType::Absolute, left: px(0), top: px(UPPER_HIT_TOP), width: px(WIDTH), height: px(UPPER_HIT_HEIGHT) }
+            Button
+            ArrowGlyph { image: #UpperImage, idle: TOP_IDLE, pressed: TOP_PRESSED }
+            --
+            #Lower
+            Node { position_type: PositionType::Absolute, left: px(0), top: px(LOWER_HIT_TOP), width: px(WIDTH), height: px(LOWER_HIT_HEIGHT) }
+            Button
+            ArrowGlyph { image: #LowerImage, idle: BOTTOM_IDLE, pressed: BOTTOM_PRESSED }
+            --
+            #Count
+            Node { position_type: PositionType::Absolute, left: px(COUNT_ORIGIN_X), top: px(0) }
+            Text("")
+            @retail_built_text_style(10, 0)
+            @retail_text_color(0)
+            Pickable::IGNORE
         ]
     }
 }
 
 pub(super) fn register_numbered_arrow(app: &mut App) {
-    app.add_observer(on_numbered_arrow_glyph_pressed::<Add>)
-        .add_observer(on_numbered_arrow_glyph_pressed::<Remove>);
+    app.add_observer(on_numbered_arrow_glyph_pressed::<Add<Pressed>>)
+        .add_observer(on_numbered_arrow_glyph_pressed::<Remove<Pressed>>);
 }
 
-fn on_numbered_arrow_glyph_pressed<E: EntityEvent>(
-    event: On<E, Pressed>,
+fn on_numbered_arrow_glyph_pressed<E: EventPattern<Event: EntityEvent>>(
+    event: On<E>,
     glyphs: Query<&ArrowGlyph>,
     mut images: Query<&mut ImageNode>,
 ) {
@@ -130,7 +125,7 @@ fn on_numbered_arrow_glyph_pressed<E: EntityEvent>(
     let Ok(mut image) = images.get_mut(glyph.image) else {
         return;
     };
-    image.rect = Some(if !E::is::<Remove>() {
+    image.rect = Some(if !E::is::<Remove<Pressed>>() {
         glyph.pressed
     } else {
         glyph.idle

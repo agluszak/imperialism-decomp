@@ -1,6 +1,8 @@
 mod battle_reports;
 mod city;
 mod city_site;
+mod council;
+mod council_map;
 mod credits;
 mod cursor;
 mod deal_book;
@@ -8,7 +10,9 @@ mod diplomacy;
 mod diplomacy_map;
 mod endgame;
 mod game_shell;
+mod game_status;
 pub(crate) mod generated;
+mod high_scores;
 mod hover_help;
 mod land_battle;
 mod linger;
@@ -45,6 +49,8 @@ mod test_support;
 mod town_naming;
 mod trade;
 mod transport;
+mod turn_messages;
+mod turn_rewards;
 mod viewport;
 pub(crate) mod window;
 
@@ -82,6 +88,7 @@ pub(crate) use technology_store::TechnologyStorePlugin;
 pub(crate) use town_naming::TownNamingPlugin;
 pub(crate) use trade::TradePlugin;
 pub(crate) use transport::TransportPlugin;
+pub(crate) use turn_messages::TurnMessagesPlugin;
 pub(crate) use viewport::RetailViewportPlugin;
 pub(crate) use window::UiWindowPlugin;
 

@@ -3,6 +3,7 @@
 
 mod change_master;
 mod council;
+pub use council::StatusMetric;
 mod offers;
 mod planner;
 mod relationships;
@@ -373,10 +374,7 @@ impl GameState {
     }
 
     pub(crate) fn event_eligible(&self, nation: NationId) -> bool {
-        if !self.nation_is_present(nation) {
-            return false;
-        }
-        MajorNationId::from_nation(nation).is_none_or(|major| self.major_is_event_eligible(major))
+        self.nation_is_eligible_for_optional_phase(nation)
     }
 
     pub(crate) fn select_priority_nations_for_minor_relations(&mut self) {

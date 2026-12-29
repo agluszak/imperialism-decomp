@@ -629,24 +629,23 @@ def _emit_picture_art(node: Node) -> list[str]:
     if behavior is None:
         return []
     if isinstance(behavior, StaticPicture):
-        return [f"retail_picture({behavior.picture})"]
+        return [f"@retail_picture({behavior.picture})"]
     if isinstance(behavior, PictureSwap):
-        return [f"retail_picture_swap({behavior.idle}, {behavior.active})"]
+        return [f"@retail_picture_swap({behavior.idle}, {behavior.active})"]
     if isinstance(behavior, PressedOverlay):
-        # `TPictureButton::HiliteState` toggles visibility on the pressed overlay;
-        # adjacent picture IDs are different controls (transport return vs query).
+        # The picture is only the pressed overlay. Its alpha can change without
+        # hiding the button's hit area or its children.
         return [
-            f"retail_picture({behavior.picture})",
-            "Visibility::Hidden",
+            f"@retail_picture({behavior.picture})",
             "RetailPictureButtonOverlay",
         ]
     if isinstance(behavior, CheckboxPictures):
-        return [f"retail_picture_swap({behavior.unchecked}, {behavior.checked})"]
-    return [f"retail_madness_picture({behavior.base})"]
+        return [f"@retail_picture_swap({behavior.unchecked}, {behavior.checked})"]
+    return [f"@retail_madness_picture({behavior.base})"]
 
 
 def _emit_hover_help_bar() -> list[str]:
-    return ["hover_help_bar()"]
+    return ["@hover_help_bar()"]
 
 
 CAPTIONED_FLOATING_WINDOW = WindowPresentation(
@@ -708,7 +707,7 @@ def _emit_font_family(family: int) -> str:
     return "1" if family == 0 else str(family)
 
 
-def _emit_text_lines(node: Node, pad: str, *, field: bool) -> list[str]:
+def _emit_text_lines(node: Node, *, field: bool) -> list[str]:
     if node.text is None:
         raise ValueError(f"{node.tag!r}: missing text presentation")
     text = node.text
@@ -717,32 +716,32 @@ def _emit_text_lines(node: Node, pad: str, *, field: bool) -> list[str]:
         mc = node.max_chars
         mc_arg = "None" if mc is None or mc < 0 else f"Some({mc})"
         lines += [
-            f"{pad}    retail_edit_field()",
-            f"{pad}    retail_editable_text({_rust_str(text.value)}, {mc_arg})",
+            "@retail_edit_field()",
+            f"@retail_editable_text({_rust_str(text.value)}, {mc_arg})",
         ]
     else:
-        lines.append(f"{pad}    Text({_rust_str(text.value)})")
+        lines.append(f"Text({_rust_str(text.value)})")
     lines.append(
-        f"{pad}    retail_text_style({_emit_font_family(text.font_family)}, "
+        f"@retail_text_style({_emit_font_family(text.font_family)}, "
         f"{text.face_flags}, {text.point_size}, {text.alignment})"
     )
     if text.color_index is not None:
-        lines.append(f"{pad}    retail_text_color(0x{int(text.color_index):x})")
+        lines.append(f"@retail_text_color(0x{int(text.color_index):x})")
     else:
-        lines.append(f"{pad}    TextColor(Color::BLACK)")
+        lines.append("TextColor(Color::BLACK)")
     if text.shadow_color_index is not None:
         lines.append(
-            f"{pad}    retail_text_shadow(0x{int(text.shadow_color_index):x}, "
+            f"@retail_text_shadow(0x{int(text.shadow_color_index):x}, "
             f"{text.shadow_offset[0]}, {text.shadow_offset[1]})"
         )
     if text.center_vertically:
         inset_top = int((node.insets or (0, 0, 0, 0))[1])
         lines.append(
-            f"{pad}    retail_centered_text_padding({_emit_font_family(text.font_family)}, "
+            f"@retail_centered_text_padding({_emit_font_family(text.font_family)}, "
             f"{text.face_flags}, {text.point_size}, {node.geometry[3]}, {inset_top})"
         )
     if _interaction_disabled(node) and (field or node.type_code == "nmbr"):
-        lines.append(f"{pad}    InteractionDisabled")
+        lines.append("InteractionDisabled")
     return lines
 
 
@@ -767,26 +766,26 @@ def _class_lines(node: Node) -> list[str]:
     if cls == "TRightLeftView":
         return _emit_sideways_arrow(node, hilite=False)
     if cls == "TArmyPlacard":
-        return [f"retail_army_placard({_require_picture(node)})"]
+        return [f"@retail_army_placard({_require_picture(node)})"]
     if cls == "TShipPlacard":
-        return [f"retail_ship_placard({_require_picture(node)})"]
+        return [f"@retail_ship_placard({_require_picture(node)})"]
     if cls == "TPlacard":
-        return [f"retail_placard({_require_picture(node)})"]
+        return [f"@retail_placard({_require_picture(node)})"]
     if cls in ("TIndustryAmtBar", "TRailAmtBar"):
-        lines = ["retail_production_amount_bar()"]
+        lines = ["@retail_production_amount_bar()"]
         lines.extend(_emit_interaction_disabled(node))
         return lines
     if cls == "TTraderAmtBar":
-        lines = ["retail_trade_amount_bar()"]
+        lines = ["@retail_trade_amount_bar()"]
         lines.extend(_emit_interaction_disabled(node))
         return lines
     if cls == "TNumberedArrowButton":
-        lines = ["retail_numbered_arrow()"]
+        lines = ["@retail_numbered_arrow()"]
         lines.extend(_emit_interaction_disabled(node))
         return lines
     if cls == "TTwoPicSlider":
         s = _require_slider(node)
-        lines = [f"retail_two_pic_slider({s[0]}, {s[1]}, {s[2]}, {s[3]})"]
+        lines = [f"@retail_two_pic_slider({s[0]}, {s[1]}, {s[2]}, {s[3]})"]
         lines.extend(_emit_interaction_disabled(node))
         return lines
     if cls == "TTransportPicture":
@@ -802,7 +801,7 @@ def _class_lines(node: Node) -> list[str]:
     if cls in RADIO_CLASSES:
         lines = ["RadioButton"]
         if cls == "TRadioText":
-            lines.append("retail_radio_text_fill()")
+            lines.append("@retail_radio_text_fill()")
         lines.extend(_emit_checked(node))
         lines.extend(_emit_interaction_disabled(node))
         if cls != "TRadioText":
@@ -824,42 +823,31 @@ def _class_lines(node: Node) -> list[str]:
 
 def _emit_node(node: Node, indent: int) -> list[str]:
     pad, x, y, w, h = " " * indent, *node.geometry
-    lines = [f"{pad}(", f"{pad}    retail_node(fourcc!({_rust_str(node.tag)}), {x}, {y}, {w}, {h})"]
+    lines = [f"{pad}@retail_node(fourcc!({_rust_str(node.tag)}), {x}, {y}, {w}, {h})"]
     ins = node.insets or (0, 0, 0, 0)
     if any(ins):
-        lines += [f"{pad}    Node {{ padding: UiRect {{ left: px({ins[0]}), top: px({ins[1]}), "
+        lines += [f"{pad}Node {{ padding: UiRect {{ left: px({ins[0]}), top: px({ins[1]}), "
                   f"right: px({ins[2]}), bottom: px({ins[3]}) }} }}"]
-    lines.extend(f"{pad}    {line}" for line in _class_lines(node))
-    if node.text and node.type_code == "edit":
-        lines.extend(_emit_text_lines(node, pad, field=True))
-    elif node.text:
-        lines.extend(_emit_text_lines(node, pad, field=False))
+    lines.extend(pad + line for line in _class_lines(node))
+    if node.text:
+        lines.extend(pad + line for line in _emit_text_lines(node, field=node.type_code == "edit"))
     if node.class_name in ATOMIC_CLASSES and node.children:
         raise ValueError(f"{node.tag}: atomic class {node.class_name} cannot have children")
     if node.class_name == "TTransportPicture":
-        capacity = node.tag == "tota"
-        gauge_fn = "transport_capacity_gauge" if capacity else "transport_allocation_gauge"
-        lines.append(f"{pad}    {{{gauge_fn}({x}, bsn_list![")
-        for child in node.children:
-            chunk = _emit_node(child, indent + 8)
-            chunk[-1] += ","
-            lines.extend(chunk)
-        lines.append(f"{pad}    ])}}")
-    elif node.window == CAPTIONED_FLOATING_WINDOW:
-        lines.append(f"{pad}    {{captioned_window(bsn_list![")
-        for child in node.children:
-            chunk = _emit_node(child, indent + 8)
-            chunk[-1] += ","
-            lines.extend(chunk)
-        lines.append(f"{pad}    ])}}")
+        gauge_fn = "transport_capacity_gauge" if node.tag == "tota" else "transport_allocation_gauge"
+        opening, closing = f"@{gauge_fn}({x}, bsn_list! {{", "})"
+    elif _is_captioned_floating_window(node):
+        opening, closing = "@captioned_window(bsn_list! {", "})"
     elif node.children:
-        lines.append(f"{pad}    Children [")
-        for child in node.children:
-            chunk = _emit_node(child, indent + 8)
-            chunk[-1] += ","
-            lines.extend(chunk)
-        lines.append(f"{pad}    ]")
-    lines.append(f"{pad})")
+        opening, closing = "Children [", "]"
+    else:
+        return lines
+    lines.append(pad + opening)
+    for index, child in enumerate(node.children):
+        if index:
+            lines.append(f"{pad}    --")
+        lines.extend(_emit_node(child, indent + 4))
+    lines.append(pad + closing)
     return lines
 
 
@@ -901,17 +889,13 @@ def _render_family(scenes: list[tuple[str, str, Node]]) -> str:
     for fn, view_name, root in scenes:
         body += ["#[rustfmt::skip]", f"pub fn {fn}() -> impl Scene {{", "    bsn! {"]
         if _emit_root_directly(root):
-            chunk = _emit_node(root, 8)
-            chunk.insert(1, f"            RetailScene({_rust_str(view_name)})")
+            body.append(f"        RetailScene({_rust_str(view_name)})")
+            body.extend(_emit_node(root, 8))
         else:
-            body.append(f"        retail_view({_rust_str(view_name)})")
+            body.append(f"        @retail_view({_rust_str(view_name)})")
             body.append("        Children [")
-            chunk = _emit_node(root, 12)
-            chunk[-1] += ","
-            body.extend(chunk)
-            body += ["        ]"]
-            chunk = []
-        body.extend(chunk)
+            body.extend(_emit_node(root, 12))
+            body.append("        ]")
         body += ["    }", "}", ""]
     return header + "\n".join(body)
 

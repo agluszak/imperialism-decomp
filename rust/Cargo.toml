@@ -17,7 +17,7 @@ too_many_arguments = "allow"
 [workspace.dependencies]
 anyhow = "1"
 bitflags = { version = "2", features = ["serde"] }
-bevy = { version = "0.19", default-features = false, features = [
+bevy = { version = "0.20.1", default-features = false, features = [
     # Prefer official collections over hand-picking every crate, but omit
     # default_platform extras (wayland/gilrs/udev) we do not need here.
     "default_app",

@@ -2,7 +2,7 @@ use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::random_setup_map;
 use crate::ui::retail::{RADIO_CLUSTER_FRAME_PALETTE, RetailTree, RetailUiAssets};
-use crate::ui::session::apply_turn_stop;
+use crate::ui::session::{apply_turn_stop, retail_game_data};
 use crate::ui::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::ui::{insert_game_session, insert_loaded_game};
 use crate::{AppState, RandomGameNamesResource, RetailAssetsResource};
@@ -226,7 +226,6 @@ fn bind_random_setup_controls(
             CountryNameField,
             SelectAllOnFocus,
             AutoFocus,
-            TabIndex(0),
             Pickable::default(),
             TextCursorStyle {
                 color: Color::BLACK,
@@ -236,7 +235,7 @@ fn bind_random_setup_controls(
             EditableText {
                 max_characters: Some(COUNTRY_NAME_MAX_CHARS),
                 allow_newlines: false,
-                ..EditableText::new(setup.country_name.clone())
+                ..EditableText::new(&setup.country_name)
             },
         ))
         .observe(on_country_name_edited);
@@ -257,7 +256,7 @@ fn bind_random_setup_controls(
                     &setup,
                     &preview,
                     &names.0,
-                    retail.assets(),
+                    &retail,
                     &mut commands,
                     &mut next_state,
                 );
@@ -423,7 +422,7 @@ fn sync_country_name_from_setup(
             *editable = EditableText {
                 max_characters: Some(COUNTRY_NAME_MAX_CHARS),
                 allow_newlines: false,
-                ..EditableText::new(setup.country_name.clone())
+                ..EditableText::new(&setup.country_name)
             };
         }
     }
@@ -487,7 +486,7 @@ fn accept_random_setup(
     setup: &RandomGameSetup,
     preview: &RandomSetupPreview,
     names: &RandomGameNames,
-    assets: &imperialism_formats::RetailAssets,
+    assets: &RetailAssetsResource,
     commands: &mut Commands,
     next_state: &mut NextState<AppState>,
 ) {
@@ -501,9 +500,7 @@ fn accept_random_setup(
         1,
         names,
     );
-    game.set_game_data(GameData::from_news_story_ids(
-        assets.news_table().story_ids().to_vec(),
-    ));
+    game.set_game_data(retail_game_data(assets));
     if requires_capital_site_selection(setup.difficulty) {
         let map_view_origin = capital_selection_view_origin(game.map(), setup.nation);
         insert_loaded_game(
@@ -513,6 +510,7 @@ fn accept_random_setup(
                 map_view_origin,
                 city_windows: imperialism_formats::CityWindowLayout::default(),
                 battle_report_text: Vec::new(),
+                help_index: Default::default(),
             },
         );
         next_state.set(AppState::CitySite);
@@ -558,11 +556,10 @@ fn bind_planet_seed_dialog(
         PlanetSeedField,
         SelectAllOnFocus,
         AutoFocus,
-        TabIndex(0),
         EditableText {
             max_characters: Some(PLANET_SEED_MAX_CHARS),
             allow_newlines: false,
-            ..EditableText::new(setup.planet_seed.clone())
+            ..EditableText::new(&setup.planet_seed)
         },
     ));
 

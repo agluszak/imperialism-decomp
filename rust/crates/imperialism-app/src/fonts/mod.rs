@@ -4,7 +4,6 @@
 //! This module moves those bytes, plus the vendored Windows System face, into
 //! Bevy `Font` assets and keeps only handles and GDI cell-height conversion.
 
-use anyhow::Context;
 use bevy::prelude::*;
 use imperialism_formats::{
     RetailAssets, RetailFontCellMetrics, RetailFontFace, RetailFontMetricsError,
@@ -93,7 +92,7 @@ impl RetailFonts {
 fn shipped_font(assets: &RetailAssets, face: RetailFontFace) -> anyhow::Result<Vec<u8>> {
     assets
         .read_font(face)?
-        .with_context(|| format!("{face:?} is a shipped Data/*.ttf file"))
+        .ok_or_else(|| anyhow::anyhow!("{face:?} is a shipped Data/*.ttf file"))
 }
 
 #[cfg(test)]

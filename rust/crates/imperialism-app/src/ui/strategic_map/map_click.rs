@@ -11,7 +11,7 @@ use crate::AppState;
 use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
 use crate::ui::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cursor};
-use bevy::picking::events::{Click, Pointer};
+use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
@@ -94,14 +94,41 @@ fn navy_selection_cursor_token(
 }
 
 pub(super) fn register(app: &mut App) {
+    super::terrain_help::register(app);
     app.add_systems(
         Update,
         sync_strategic_map_cursor.run_if(in_state(AppState::StrategicMap)),
     );
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MapClick {
+    Inspect,
+    Center,
+    Normal,
+}
+
+/// TWorldView::HandleMouseDown (0x00596100) checks the secondary button
+/// before querying either modifier.
+fn map_click(button: PointerButton, keys: &ButtonInput<KeyCode>) -> Option<MapClick> {
+    match button {
+        PointerButton::Secondary => Some(MapClick::Inspect),
+        PointerButton::Primary
+            if keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) =>
+        {
+            Some(MapClick::Center)
+        }
+        PointerButton::Primary if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) => {
+            Some(MapClick::Inspect)
+        }
+        PointerButton::Primary => Some(MapClick::Normal),
+        _ => None,
+    }
+}
+
 pub(super) fn on_strategic_map_click(
-    click: On<Pointer<Click>>,
+    click: On<PointerPress>,
+    keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
     land: Query<
         &RelativeCursorPosition,
@@ -112,9 +139,9 @@ pub(super) fn on_strategic_map_click(
     mut map: ResMut<StrategicMapSession>,
     mut audio: RetailAudioAssets,
 ) {
-    if click.event.button != PointerButton::Primary {
+    let Some(action) = map_click(click.button, &keys) else {
         return;
-    }
+    };
     let tile = match map.view {
         StrategicView::Detailed { origin } => land.get(click.entity).ok().and_then(|cursor| {
             strategic_base_terrain_tile_at_cursor(&session.game, origin, cursor)
@@ -132,14 +159,18 @@ pub(super) fn on_strategic_map_click(
     let Some(tile) = tile else {
         return;
     };
-    handle_map_click_by_interaction_mode(
-        &mut commands,
-        &mut session,
-        &mut map,
-        &mut audio,
-        tile,
-        0,
-    );
+    match action {
+        MapClick::Inspect => commands.trigger(super::terrain_help::InspectTile(tile)),
+        MapClick::Center => map.view.center_on(&session.game, tile),
+        MapClick::Normal => handle_map_click_by_interaction_mode(
+            &mut commands,
+            &mut session,
+            &mut map,
+            &mut audio,
+            tile,
+            0,
+        ),
+    }
 }
 
 fn handle_map_click_by_interaction_mode(
@@ -588,6 +619,30 @@ fn sync_strategic_map_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mouse_inspection_takes_precedence_over_control_then_shift_then_orders() {
+        let mut keys = ButtonInput::default();
+        assert_eq!(
+            map_click(PointerButton::Primary, &keys),
+            Some(MapClick::Normal)
+        );
+        keys.press(KeyCode::ShiftRight);
+        assert_eq!(
+            map_click(PointerButton::Primary, &keys),
+            Some(MapClick::Inspect)
+        );
+        keys.press(KeyCode::ControlLeft);
+        assert_eq!(
+            map_click(PointerButton::Primary, &keys),
+            Some(MapClick::Center)
+        );
+        assert_eq!(
+            map_click(PointerButton::Secondary, &keys),
+            Some(MapClick::Inspect)
+        );
+        assert_eq!(map_click(PointerButton::Middle, &keys), None);
+    }
 
     #[test]
     fn civilian_order_sounds_match_tcivmgr_order_acceptance_cues() {

@@ -15,7 +15,7 @@ use super::tactical_viewport::{
 };
 use crate::AppState;
 use crate::media::MusicDirector;
-use bevy::picking::events::{Click, Pointer};
+use bevy::picking::events::PointerClick;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -1962,7 +1962,7 @@ fn tactical_scroll_origin(origin: i32, column_count: i32, direction: i32) -> i32
 
 #[allow(clippy::type_complexity)]
 fn on_battlefield_click(
-    click: On<Pointer<Click>>,
+    click: On<PointerClick>,
     mut fields: Query<(Entity, &RelativeCursorPosition, &mut LandBattlefield)>,
     animations: Query<
         (),
@@ -1977,7 +1977,7 @@ fn on_battlefield_click(
     prefs: Res<super::preferences::GamePreferences>,
     mut commands: Commands,
 ) {
-    if click.event.button != PointerButton::Primary || !animations.is_empty() {
+    if click.button != PointerButton::Primary || !animations.is_empty() {
         return;
     }
     let Ok((field, cursor, mut view)) = fields.get_mut(click.entity) else {
@@ -2644,29 +2644,23 @@ mod tests {
                 dest_pixel.1 as f32 / BATTLEFIELD_HEIGHT_PX as f32 - 0.5,
             ));
         }
-        app.world_mut().trigger(Pointer::new_without_propagate(
-            PointerId::Mouse,
-            Location {
-                target: NormalizedRenderTarget::None {
-                    width: BATTLEFIELD_WIDTH_PX as u32,
-                    height: BATTLEFIELD_HEIGHT_PX as u32,
+        app.world_mut().trigger(PointerClick {
+            entity: field,
+            pointer: Pointer::new(
+                PointerId::Mouse,
+                Location {
+                    target: NormalizedRenderTarget::None {
+                        width: BATTLEFIELD_WIDTH_PX as u32,
+                        height: BATTLEFIELD_HEIGHT_PX as u32,
+                    },
+                    position: Vec2::new(dest_pixel.0 as f32, dest_pixel.1 as f32),
                 },
-                position: Vec2::new(dest_pixel.0 as f32, dest_pixel.1 as f32),
-            },
-            Click {
-                button: PointerButton::Primary,
-                hit: HitData {
-                    camera: Entity::PLACEHOLDER,
-                    depth: 0.0,
-                    position: None,
-                    normal: None,
-                    extra: None,
-                },
-                duration: Duration::ZERO,
-                count: 1,
-            },
-            field,
-        ));
+            ),
+            button: PointerButton::Primary,
+            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+            duration: Duration::ZERO,
+            count: 1,
+        });
         let after = app
             .world()
             .resource::<GameSession>()

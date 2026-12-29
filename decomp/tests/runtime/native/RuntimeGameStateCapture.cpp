@@ -465,6 +465,18 @@ JSON_Value* CaptureNationPairMissionTable(const short* values) {
   return rows.Release();
 }
 
+JSON_Value* CaptureCouncilVoteTiers(const short* tiers) {
+  if (tiers != 0) {
+    return CaptureOptionalShortArray(tiers, kDiplomacyPairMatrixEntries);
+  }
+  // Neither a fresh start nor a loaded save has a ballot to replay.
+  JsonArray empty;
+  for (int province = 0; province < kDiplomacyPairMatrixEntries; ++province) {
+    empty.AddNull();
+  }
+  return empty.Release();
+}
+
 JSON_Value* CaptureDiplomacy() {
   TDiplomacyMgr* manager = g_pDiplomacyTurnStateManager;
   ASSERT(manager != 0);
@@ -478,6 +490,7 @@ JSON_Value* CaptureDiplomacy() {
              CaptureShortArray(manager->relationCodeMatrix, kDiplomacyPairMatrixEntries));
   object.Set("influence_sides", CaptureOptionalMajorNationByteArray(
                                     manager->pendingPolicyCodeMatrix, kDiplomacyPairMatrixEntries));
+  object.Set("council_vote_tiers", CaptureCouncilVoteTiers(0));
   object.Set("last_diplomatic_effort_turn", static_cast<int>(manager->lastDiplomaticEffortTurn));
   object.Set("mission_levels", CaptureNationPairMissionTable(manager->relationSideEffectMatrix));
 
@@ -1127,11 +1140,9 @@ JSON_Value* CaptureTurn(const RuntimeRun& run) {
   object.Set("turn_flow_status_flags", g_pSimMgr->turnFlowStatusFlags);
   object.Set("dispatched_event",
              g_pViewMgr != 0 ? static_cast<int>(g_pViewMgr->currentTurnEventCode) : -1);
-  JsonArray quarterGateByDecade;
-  for (int decade = 0; decade < 10; ++decade) {
-    quarterGateByDecade.Add(static_cast<int>(g_pSimMgr->councilByDecade[decade]));
-  }
-  object.Set("quarter_gate_by_decade", quarterGateByDecade.Release());
+  object.Set(
+      "quarter_gate_by_decade",
+      CaptureUnsignedByteArray(g_pSimMgr->councilByDecade, sizeof(g_pSimMgr->councilByDecade)));
   object.Set("difficulty", DifficultyName(g_pSimMgr->difficultyLevel));
   object.Set("active_nation", g_pSimMgr->activeNationSlot);
   object.Set("selected_nation", run.SelectedNationSlot());
@@ -1179,10 +1190,17 @@ JSON_Value* CaptureNewsArgument(int kind, int value) {
     argument.Set("kind", "nation_mask");
     argument.Set("nations", CaptureNewspaperNationMask(value));
     break;
-  case 2:
-    argument.Set("kind", "nation_list");
-    argument.Set("nations", CaptureNewspaperNationMask(value));
+  case 2: {
+    JsonArray resources;
+    for (int item = 0; item < kResourceKindCount; ++item) {
+      if ((value & (1 << item)) != 0) {
+        resources.Add(kResourceNames[item]);
+      }
+    }
+    argument.Set("kind", "resource_list");
+    argument.Set("resources", resources.Release());
     break;
+  }
   case 3:
     if (value < 0 || value > 0xffff) {
       FailSemanticCapture("newspaper province argument is outside the unsigned-short range");
@@ -2825,18 +2843,28 @@ JSON_Value* CaptureTurnSummary(TSortedPtrList* queue) {
       FailSemanticCapture("turn-summary queue contains a null record");
     }
     JsonObject object;
-    if (packet->orderKind == 3 && packet->payload >= 0 &&
-        packet->payload < kMilitaryUnitKindCount) {
-      object.Set("kind", "military_recruit");
-      object.Set("turn_tick", static_cast<int>(packet->turnTick));
-      object.Set("unit_type", MilitaryUnitKindName(packet->payload));
-      object.Set("count", static_cast<int>(packet->flags));
-    } else {
-      object.Set("kind", "retail");
-      object.Set("turn_tick", static_cast<int>(packet->turnTick));
-      object.Set("order_kind", static_cast<int>(packet->orderKind));
-      object.Set("payload", static_cast<int>(packet->payload));
-      object.Set("flags", static_cast<int>(packet->flags));
+    object.Set("turn_tick", static_cast<int>(packet->turnTick));
+    object.Set("count", static_cast<int>(packet->flags));
+    switch (packet->orderKind) {
+    case 0:
+    case 1:
+      object.Set("kind", packet->orderKind == 0 ? "warship" : "merchant");
+      object.Set("unit_type", ShipTypeName(packet->payload));
+      break;
+    case 2:
+      object.Set("kind", "civilian_recruit");
+      object.Set("unit_type", CivilianUnitKindName(packet->payload));
+      break;
+    case 3:
+      if (packet->payload == 0x2508) {
+        object.Set("kind", "admiral");
+      } else {
+        object.Set("kind", "military_recruit");
+        object.Set("unit_type", MilitaryUnitKindName(packet->payload));
+      }
+      break;
+    default:
+      FailSemanticCapture("turn-summary order kind is outside its semantic range");
     }
     summaries.Add(object.Release());
   }
@@ -3718,7 +3746,8 @@ JSON_Value* CaptureTechnologyEphemeral() {
   return object.Release();
 }
 
-bool BuildRuntimeEphemeralState(const RuntimeRun& run, JSON_Value** state) {
+bool BuildRuntimeEphemeralState(const RuntimeRun& run, JSON_Value** state,
+                                const short* councilVoteTiers) {
   if (state == 0 || g_pSimMgr == 0 || g_pDiplomacyTurnStateManager == 0) {
     return false;
   }
@@ -3745,11 +3774,12 @@ bool BuildRuntimeEphemeralState(const RuntimeRun& run, JSON_Value** state) {
   }
   SetOptionalMajorNation(object, "last_processed_nation",
                          g_pDiplomacyTurnStateManager->lastProcessedNationSlot);
+  object.Set("council_vote_tiers", CaptureCouncilVoteTiers(councilVoteTiers));
   *state = object.Release();
   return true;
 }
 
-bool CaptureSaveBackedGameState(RuntimeRun& run, const char* name) {
+bool CaptureSaveBackedGameState(RuntimeRun& run, const char* name, const short* councilVoteTiers) {
   if (name == 0 || name[0] == '\0' || g_pAssetMgr == 0) {
     return false;
   }
@@ -3761,7 +3791,7 @@ bool CaptureSaveBackedGameState(RuntimeRun& run, const char* name) {
   }
 
   JSON_Value* ephemeral = 0;
-  if (!BuildRuntimeEphemeralState(run, &ephemeral)) {
+  if (!BuildRuntimeEphemeralState(run, &ephemeral, councilVoteTiers)) {
     return false;
   }
 

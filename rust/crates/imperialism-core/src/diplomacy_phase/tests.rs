@@ -31,6 +31,75 @@ fn computer_major() -> MajorNation {
 }
 
 #[test]
+fn council_counts_votes_by_province_owner_and_candidate_affiliation() {
+    let mut state = game_state();
+    state.diplomacy.congress.chairman = Some(major(2));
+    state.diplomacy.congress.counterpart = Some(major(4));
+    for id in 7..=9 {
+        state
+            .nations
+            .minors
+            .insert(MinorNationId::new(id), independent_minor(id));
+    }
+    state
+        .nations
+        .set_country_status(nation(7), CountryStatus::ColonyOf(nation(2)));
+    state
+        .nations
+        .set_country_status(nation(8), CountryStatus::ColonyOf(nation(4)));
+    state
+        .nations
+        .set_country_status(nation(9), CountryStatus::ColonyOf(nation(0)));
+    for (id, (owner, vote)) in [
+        (2, Some(2)),
+        (4, Some(4)),
+        (4, Some(4)),
+        (7, Some(2)),
+        (7, Some(2)),
+        (8, Some(4)),
+        (0, Some(2)),
+        (1, None),
+        (6, Some(2)),
+        (3, Some(4)),
+        (9, Some(4)),
+        (9, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let province = ProvinceId::new(id as u16);
+        state.map.provinces[province].set_owner(Some(nation(owner)));
+        state.diplomacy.influence_sides[province] = vote.map(major);
+    }
+    assert_eq!(state.council_vote_counts(), [[1, 2, 2, 0], [2, 1, 1, 1]]);
+}
+
+#[test]
+fn optional_phase_skips_absent_nations_and_protectorates_only_among_great_powers() {
+    let mut state = game_state();
+    assert!(state.nation_is_eligible_for_optional_phase(nation(1)));
+    assert!(!state.nation_is_eligible_for_optional_phase(nation(7)));
+    state
+        .nations
+        .minors
+        .insert(MinorNationId::new(7), independent_minor(7));
+    for id in [1, 7] {
+        state
+            .nations
+            .set_country_status(nation(id), CountryStatus::ProtectorateOf(nation(0)));
+    }
+    assert!(!state.nation_is_eligible_for_optional_phase(nation(1)));
+    assert!(state.nation_is_eligible_for_optional_phase(nation(7)));
+    state.nations.remove_major(major(2));
+    assert!(!state.nation_is_eligible_for_optional_phase(nation(2)));
+    assert!(
+        state
+            .favorite_trade_partner(MinorNationId::new(7))
+            .is_some()
+    );
+}
+
+#[test]
 fn grant_to_a_peer_transfers_treasury_and_raises_embassy_standing() {
     let mut state = game_state();
     let source = major(0);

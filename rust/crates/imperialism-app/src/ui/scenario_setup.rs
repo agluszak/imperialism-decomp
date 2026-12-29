@@ -3,7 +3,7 @@ use super::retail::{RetailTree, retail_text_style};
 use super::satellite_preview::SatellitePreview;
 use super::session::{apply_turn_stop, insert_game_session};
 use crate::{AppState, RetailAssetsResource};
-use bevy::picking::events::{Click, Pointer};
+use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
 use bevy::ui_widgets::{Activate, Button};
@@ -147,7 +147,7 @@ fn scenario_row(title: String, index: usize) -> impl Scene {
         Button
         template(move |_context| Ok(SelectScenario(index)))
         template(move |_context| Ok(Text::new(title.clone())))
-        retail_text_style(1, 0, 12, -2)
+        @retail_text_style(1, 0, 12, -2)
         TextColor(Color::BLACK)
     }
 }
@@ -165,7 +165,7 @@ fn on_select_scenario(
 }
 
 fn on_map_click(
-    click: On<Pointer<Click>>,
+    click: On<PointerClick>,
     maps: Query<(&RelativeCursorPosition, &ScenarioMapPreview)>,
     mut setup: ResMut<ScenarioSetup>,
 ) {
