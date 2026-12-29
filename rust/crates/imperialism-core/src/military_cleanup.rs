@@ -478,7 +478,7 @@ impl GameState {
         let pressure = defend_pressure_scale(nation, compatible, metrics);
         if !compatible {
             let kind = self.latest_militia_kind(nation);
-            let costs = kind.class_costs();
+            let costs = kind.class_weights().components();
             let sum: i32 = costs.iter().map(|&cost| i32::from(cost)).sum();
             if sum == 0 {
                 return [0; 5];
@@ -507,10 +507,7 @@ impl GameState {
     }
 
     fn attack_required_equipage(&self, target: ProvinceId) -> [u32; 5] {
-        let mut scores = ActionClassScores::default();
-        for unit in self.units_stationed_in(target) {
-            accumulate_unit_priority(unit, &mut scores, 1.0, PROVINCE_UNIT_ORDER_WEIGHT);
-        }
+        let scores = self.stationed_unit_scores(target);
         let fort_level = self.map.provinces[target].fort_level();
         let fort = fort_level != FortLevel::None;
         let mut similarity = scores.similarity(if fort {
@@ -890,7 +887,8 @@ impl GameState {
                     continue;
                 }
                 let weighted = kind
-                    .class_costs()
+                    .class_weights()
+                    .components()
                     .into_iter()
                     .zip(pools)
                     .filter(|(_, pool)| *pool > 0)
@@ -925,9 +923,10 @@ impl GameState {
                     continue;
                 };
                 let weighted = upgrade
-                    .class_costs()
+                    .class_weights()
+                    .components()
                     .into_iter()
-                    .zip(original.class_costs())
+                    .zip(original.class_weights().components())
                     .zip(pools)
                     .filter(|(_, pool)| *pool > 0)
                     .fold(0_i32, |weighted, ((upgrade, original), pool)| {
@@ -1126,7 +1125,7 @@ fn accumulate_development_lack(state: &GameState, mission: &MissionState, pools:
 }
 
 fn subtract_unit_costs(pools: &mut [i32; 9], kind: MilitaryUnitKind) {
-    for (pool, cost) in pools.iter_mut().zip(kind.class_costs()) {
+    for (pool, cost) in pools.iter_mut().zip(kind.class_weights().components()) {
         *pool = pool.wrapping_sub(i32::from(cost));
     }
 }

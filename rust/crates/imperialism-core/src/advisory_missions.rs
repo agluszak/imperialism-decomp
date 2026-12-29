@@ -715,9 +715,7 @@ impl GameState {
     }
 
     fn weighted_neighbor_score(&self, province: ProvinceId) -> i32 {
-        self.military_units
-            .values()
-            .filter(|unit| unit.stationed_province() == Some(province))
+        self.stationed_units(province)
             .map(|unit| NEIGHBOR_UNIT_WEIGHT[unit.unit_type])
             .sum()
     }
