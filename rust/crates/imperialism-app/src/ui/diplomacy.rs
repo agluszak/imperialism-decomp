@@ -1,7 +1,7 @@
 use super::GameSession;
 use super::RetailUiAssets;
 use super::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cursor};
-use super::diplomacy_map::{DiplomacyMapGeometry, compose_diplomacy_map, diplomacy_map_owners};
+use super::diplomacy_map::{DiplomacyMapGeometry, diplomacy_map_owners};
 use super::fill_brackets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
@@ -234,7 +234,7 @@ impl DiplomacyMode {
     }
 }
 
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
 struct DiplomacyScreen {
     framed_nation: NationId,
     mode: DiplomacyMode,
@@ -261,18 +261,20 @@ impl DiplomacyScreen {
         }
     }
 
-    fn switch_topic(&mut self, topic: DiplomacyTopic, player: NationId) {
+    fn with_topic(mut self, topic: DiplomacyTopic, player: NationId) -> Self {
         if self.topic() != topic {
             self.mode = DiplomacyMode::from_topic(topic);
             self.framed_nation = player;
         }
+        self
     }
 
-    fn inspect(&mut self, target: NationId) {
+    fn inspecting(mut self, target: NationId) -> Self {
         if self.framed_nation != target {
             self.framed_nation = target;
             self.mode = DiplomacyMode::from_topic(self.topic());
         }
+        self
     }
 
     fn topic(&self) -> DiplomacyTopic {
@@ -293,9 +295,6 @@ struct DiplomacyView {
     council: Entity,
     offers: Entity,
     radios: Vec<(Entity, DiplomacyMode)>,
-    accept: Entity,
-    reject: Entity,
-    offer_text: Entity,
     map_key: Entity,
     map_key_names: [Entity; 7],
     left_bracket: Entity,
@@ -320,8 +319,19 @@ impl DiplomacyView {
     }
 }
 
+/// Bound to the proposal text only when the turn is paused for a letter.
 #[derive(Component)]
-struct DiplomacyMapPicture;
+struct DiplomacyLetter {
+    accept: Entity,
+    reject: Entity,
+    ready: bool,
+}
+
+#[derive(Component)]
+struct DiplomacyMapPicture {
+    geometry: DiplomacyMapGeometry,
+    painted: Option<(NationId, NationTable<u8>)>,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DiplomacyNationIconKind {
@@ -392,15 +402,21 @@ impl Plugin for DiplomacyPlugin {
             (
                 bind_diplomacy_notice,
                 bind_diplomacy_entanglement_notice,
-                render_diplomacy_chrome,
-                sync_diplomacy_panel_text,
+                render_diplomacy_chrome.run_if(any_match_filter::<Changed<DiplomacyScreen>>),
+                (
+                    sync_diplomacy_panel_text,
+                    sync_diplomacy_information,
+                    render_diplomacy_letter,
+                    render_diplomacy_map,
+                )
+                    .run_if(
+                        resource_changed::<GameSession>
+                            .or_eager(any_match_filter::<Changed<DiplomacyScreen>>),
+                    ),
                 layout_diplomacy_panel_text,
-                sync_diplomacy_information,
-                render_diplomacy_map,
                 super::diplomacy_map::layout_diplomacy_nation_label_entities,
-                sync_diplomacy_map_cursor,
+                sync_diplomacy_map_cursor.after(render_diplomacy_map),
             )
-                .chain()
                 .run_if(in_state(AppState::Diplomacy)),
         )
         .add_systems(OnExit(AppState::Diplomacy), reset_diplomacy_cursor)
@@ -664,17 +680,28 @@ fn bind_diplomacy_controls(
         .entity(tree.find(offers, fourcc!("wait")))
         .despawn();
     let sheet = tree.view(tree.find(offers, fourcc!("shee")));
-    let offer_text = bind_offer_text(commands, assets, sheet.child(fourcc!("prop")));
     let accept = sheet.child(fourcc!("acce"));
     let reject = sheet.child(fourcc!("reje"));
-    commands
-        .entity(accept)
-        .insert(HoverHelpText(assets.get_string(0x274a, 6)))
-        .observe(answer_diplomacy_offer::<true>);
-    commands
-        .entity(reject)
-        .insert(HoverHelpText(assets.get_string(0x274a, 7)))
-        .observe(answer_diplomacy_offer::<false>);
+    if posing {
+        let text = bind_offer_text(commands, assets, sheet.child(fourcc!("prop")));
+        commands.entity(text).insert(DiplomacyLetter {
+            accept,
+            reject,
+            ready: false,
+        });
+        commands
+            .entity(accept)
+            .insert(HoverHelpText(assets.get_string(0x274a, 6)))
+            .observe(answer_diplomacy_offer::<true>);
+        commands
+            .entity(reject)
+            .insert(HoverHelpText(assets.get_string(0x274a, 7)))
+            .observe(answer_diplomacy_offer::<false>);
+    } else {
+        for button in [accept, reject] {
+            commands.entity(button).insert(InteractionDisabled);
+        }
+    }
 
     bind_diplomacy_map(commands, main, assets, game);
     let pictures = DiplomacyBracketPictures {
@@ -690,9 +717,17 @@ fn bind_diplomacy_controls(
     let map_key_relationship_type = assets.picture(PictureId::new(0x1395));
     let map_key_relationship_notch = assets.picture(PictureId::new(0x1396));
     let map_key_trade = assets.picture(PictureId::new(0x1397));
-    let map_key_names = DIPLOMACY_MAP_KEY_MAJOR_NAME_TAGS.map(|tag| {
-        let entity = tree.find(root, tag);
-        commands.entity(entity).insert(Visibility::Inherited);
+    let map_key_names = std::array::from_fn(|index| {
+        let entity = tree.find(root, DIPLOMACY_MAP_KEY_MAJOR_NAME_TAGS[index]);
+        let major = MajorNationId::new(index as u8);
+        commands.entity(entity).insert((
+            Visibility::Inherited,
+            Text::new(
+                game.nations()
+                    .display_name(major.nation())
+                    .unwrap_or_default(),
+            ),
+        ));
         entity
     });
 
@@ -704,9 +739,6 @@ fn bind_diplomacy_controls(
         council,
         offers,
         radios,
-        accept,
-        reject,
-        offer_text,
         map_key,
         map_key_names,
         left_bracket: tree.find(root, fourcc!("ltab")),
@@ -750,9 +782,11 @@ fn bind_diplomacy_tabs(
             .insert(HoverHelpText(hint))
             .observe(
                 move |_activate: On<Activate>,
-                      mut screen: Single<&mut DiplomacyScreen>,
+                      screen: Single<&mut DiplomacyScreen>,
                       session: Res<GameSession>| {
-                    screen.switch_topic(destination, session.active_major_nation().nation());
+                    let next =
+                        screen.with_topic(destination, session.active_major_nation().nation());
+                    screen.into_inner().set_if_neq(next);
                 },
             );
     }
@@ -777,8 +811,10 @@ fn bind_diplomacy_map(
             BackgroundColor(Color::NONE),
             UiButton,
             RelativeCursorPosition::default(),
-            DiplomacyMapPicture,
-            DiplomacyMapGeometry::default(),
+            DiplomacyMapPicture {
+                geometry: DiplomacyMapGeometry::new(diplomacy_map_owners(game)),
+                painted: None,
+            },
             ZIndex(1),
             ChildOf(main),
         ))
@@ -916,14 +952,13 @@ fn bind_diplomacy_radios(
 
 fn bind_diplomacy_radio(commands: &mut Commands, control: Entity, mode: DiplomacyMode) {
     commands.entity(control).observe(
-        move |change: On<ValueChange<bool>>, mut screens: Query<&mut DiplomacyScreen>| {
-            if !change.value {
-                return;
+        move |change: On<ValueChange<bool>>, screen: Single<&mut DiplomacyScreen>| {
+            if change.value && screen.topic() == mode.topic() {
+                screen
+                    .into_inner()
+                    .map_unchanged(|screen| &mut screen.mode)
+                    .set_if_neq(mode);
             }
-            let mut screen = screens
-                .single_mut()
-                .expect("Diplomacy control has one open Diplomacy screen");
-            select_diplomacy_radio_mode(mode, &mut screen);
         },
     );
 }
@@ -957,20 +992,15 @@ fn spawn_diplomacy_map_icons(
     }
 }
 
-fn select_diplomacy_radio_mode(mode: DiplomacyMode, screen: &mut DiplomacyScreen) {
-    if screen.topic() == mode.topic() {
-        screen.mode = mode;
-    }
-}
-
 fn diplomacy_offer_key(
     input: On<FocusedInput<KeyboardInput>>,
     windows: Query<(), With<PrimaryWindow>>,
-    screen: Single<(&DiplomacyScreen, &DiplomacyView)>,
+    screen: Single<&DiplomacyScreen>,
+    letter: Single<&DiplomacyLetter>,
     mut commands: Commands,
 ) {
-    let (screen, view) = *screen;
-    if screen.mode != DiplomacyMode::Offers
+    if !letter.ready
+        || screen.mode != DiplomacyMode::Offers
         || !windows.contains(input.focused_entity)
         || input.input.state != ButtonState::Pressed
         || input.input.repeat
@@ -978,8 +1008,8 @@ fn diplomacy_offer_key(
         return;
     }
     let entity = match input.input.key_code {
-        KeyCode::Enter | KeyCode::NumpadEnter => view.accept,
-        KeyCode::Escape => view.reject,
+        KeyCode::Enter | KeyCode::NumpadEnter => letter.accept,
+        KeyCode::Escape => letter.reject,
         _ => return,
     };
     commands.trigger(Activate { entity });
@@ -988,10 +1018,11 @@ fn diplomacy_offer_key(
 fn answer_diplomacy_offer<const ACCEPT: bool>(
     _: On<Activate>,
     mut screen: Single<&mut DiplomacyScreen>,
+    mut letter: Single<&mut DiplomacyLetter>,
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,
 ) {
-    if screen.mode != DiplomacyMode::Offers {
+    if !letter.ready || screen.mode != DiplomacyMode::Offers {
         return;
     }
     let stop = if session.game.current_diplomacy_offer().is_some() {
@@ -1001,6 +1032,7 @@ fn answer_diplomacy_offer<const ACCEPT: bool>(
     } else {
         return;
     };
+    letter.ready = false;
     match stop {
         TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => screen.pose_pending(&session.game),
         stop => navigation.apply(&mut session.game, stop),
@@ -1009,12 +1041,12 @@ fn answer_diplomacy_offer<const ACCEPT: bool>(
 
 fn on_diplomacy_map_click(
     click: On<PointerClick>,
-    maps: Query<(&RelativeCursorPosition, &DiplomacyMapGeometry), With<DiplomacyMapPicture>>,
-    mut screens: Query<&mut DiplomacyScreen>,
+    maps: Query<(&RelativeCursorPosition, &DiplomacyMapPicture)>,
+    screen: Single<&mut DiplomacyScreen>,
     mut session: ResMut<GameSession>,
     mut commands: Commands,
 ) {
-    let Ok((cursor, geometry)) = maps.get(click.entity) else {
+    let Ok((cursor, map)) = maps.get(click.entity) else {
         return;
     };
     if !cursor.cursor_over() {
@@ -1023,16 +1055,14 @@ fn on_diplomacy_map_click(
     let Some(normalized) = cursor.normalized else {
         return;
     };
-    let Some(target) = geometry.nation_at_normalized(normalized) else {
+    let Some(target) = map.geometry.nation_at_normalized(normalized) else {
         return;
     };
-    let mut screen = screens
-        .single_mut()
-        .expect("Diplomacy map has one open Diplomacy screen");
     let source = session.active_major_nation();
     let rejection = match screen.mode {
         DiplomacyMode::Information { .. } | DiplomacyMode::Offers => {
-            screen.inspect(target);
+            let next = screen.inspecting(target);
+            screen.into_inner().set_if_neq(next);
             None
         }
         DiplomacyMode::Council => None,
@@ -1080,7 +1110,7 @@ fn player_diplomacy_rejection(
 }
 
 fn sync_diplomacy_map_cursor(
-    maps: Query<(&RelativeCursorPosition, &DiplomacyMapGeometry), With<DiplomacyMapPicture>>,
+    maps: Query<(&RelativeCursorPosition, &DiplomacyMapPicture)>,
     screens: Query<&DiplomacyScreen>,
     session: Res<GameSession>,
     mut requested: ResMut<RequestedCursor>,
@@ -1089,7 +1119,7 @@ fn sync_diplomacy_map_cursor(
         request_arrow_cursor(&mut requested);
         return;
     };
-    let Ok((cursor, geometry)) = maps.single() else {
+    let Ok((cursor, map)) = maps.single() else {
         request_arrow_cursor(&mut requested);
         return;
     };
@@ -1102,7 +1132,7 @@ fn sync_diplomacy_map_cursor(
         return;
     };
     let source = session.active_major_nation();
-    let Some(target) = geometry.nation_at_normalized(normalized) else {
+    let Some(target) = map.geometry.nation_at_normalized(normalized) else {
         request_turn_event_cursor(&mut requested, DIPLOMACY_IDLE_CURSOR);
         return;
     };
@@ -1374,9 +1404,11 @@ fn spawn_panel_text(
 /// Retail draws a single intrinsic string at its measured origin.  Bevy needs
 /// one layout pass before the corresponding centered/right-aligned origin is
 /// known; no fabricated wrapping rectangle is involved.
-fn layout_diplomacy_panel_text(mut labels: Query<(&DiplomacyPanelText, &ComputedNode, &mut Node)>) {
+fn layout_diplomacy_panel_text(
+    mut labels: Query<(&DiplomacyPanelText, &ComputedNode, &mut Node), Changed<ComputedNode>>,
+) {
     for (label, computed, mut node) in &mut labels {
-        let width = computed.size.x;
+        let width = computed.size.x * computed.inverse_scale_factor();
         if width <= 0.0 {
             continue;
         }
@@ -1393,102 +1425,105 @@ fn layout_diplomacy_panel_text(mut labels: Query<(&DiplomacyPanelText, &Computed
 
 fn sync_diplomacy_panel_text(
     session: Res<GameSession>,
-    screens: Query<Ref<DiplomacyScreen>>,
-    panels: Single<Ref<DiplomacyPanelContent>>,
+    screen: Single<&DiplomacyScreen>,
+    panels: Single<&DiplomacyPanelContent>,
     mut texts: Query<&mut Text>,
     mut visibilities: Query<&mut Visibility>,
     assets: Res<RetailAssetsResource>,
 ) {
-    let screen = screens
-        .single()
-        .expect("Diplomacy state has one Diplomacy screen");
-    if !session.is_changed() && !screen.is_added() && !screen.is_changed() && !panels.is_added() {
-        return;
-    }
-    let panels = panels.into_inner();
     let state = &session.game;
-    let source = MajorNationId::from_nation(state.turn().active_nation)
-        .expect("Diplomacy screen requires an active major nation");
-    let major = state.nations().major(source);
-    let (name, labels, values) = diplomacy_information(state, screen.framed_nation);
-    texts
-        .get_mut(panels.information_name)
-        .expect("bound diplomacy information name")
-        .0 = name;
-    for (entity, label) in panels.information_labels.into_iter().zip(labels) {
+    let mut write = |entity, value: String| {
         texts
             .get_mut(entity)
-            .expect("bound diplomacy information label")
-            .0 = label;
-    }
-    for (entity, value) in panels.information_values.into_iter().zip(values) {
-        texts
-            .get_mut(entity)
-            .expect("bound diplomacy information value")
-            .0 = value;
-    }
-    texts
-        .get_mut(panels.grants_total)
-        .expect("bound diplomacy grants total")
-        .0 = format!(
-        "{} {}",
-        assets.get_string(0x2733, 0x25),
-        format_currency(major.economy.grant_total_cost)
-    );
-
-    let council_data = council_panel_text(state, &assets);
-    texts
-        .get_mut(panels.council_title)
-        .expect("bound diplomacy council title")
-        .0 = council_data.title;
-    if let Some(rows) = council_data.rows {
-        for (row, (label, value)) in rows.into_iter().enumerate() {
-            *visibilities
-                .get_mut(panels.council_labels[row])
-                .expect("bound diplomacy council label") = Visibility::Inherited;
-            *visibilities
-                .get_mut(panels.council_values[row])
-                .expect("bound diplomacy council value") = Visibility::Inherited;
-            texts
-                .get_mut(panels.council_labels[row])
-                .expect("bound diplomacy council label")
-                .0 = label;
-            texts
-                .get_mut(panels.council_values[row])
-                .expect("bound diplomacy council value")
-                .0 = value;
+            .expect("bound diplomacy panel text")
+            .set_if_neq(Text(value));
+    };
+    match screen.topic() {
+        DiplomacyTopic::Information => {
+            let (name, labels, values) = diplomacy_information(state, screen.framed_nation);
+            write(panels.information_name, name);
+            for (entity, label) in panels.information_labels.into_iter().zip(labels) {
+                write(entity, label);
+            }
+            for (entity, value) in panels.information_values.into_iter().zip(values) {
+                write(entity, value);
+            }
         }
-    } else {
-        for row in 0..3 {
-            *visibilities
-                .get_mut(panels.council_labels[row])
-                .expect("bound diplomacy council label") = Visibility::Hidden;
-            *visibilities
-                .get_mut(panels.council_values[row])
-                .expect("bound diplomacy council value") = Visibility::Hidden;
+        DiplomacyTopic::Grants => {
+            let economy = &state.nations().major(session.active_major_nation()).economy;
+            write(
+                panels.grants_total,
+                format!(
+                    "{} {}",
+                    assets.get_string(0x2733, 0x25),
+                    format_currency(economy.grant_total_cost)
+                ),
+            );
+        }
+        DiplomacyTopic::Council => {
+            let council = council_panel_text(state, &assets);
+            write(panels.council_title, council.title);
+            let visible = if council.rows.is_some() {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            for entity in panels
+                .council_labels
+                .into_iter()
+                .chain(panels.council_values)
+            {
+                visibilities
+                    .get_mut(entity)
+                    .expect("bound council row")
+                    .set_if_neq(visible);
+            }
+            if let Some(rows) = council.rows {
+                for (row, (label, value)) in rows.into_iter().enumerate() {
+                    write(panels.council_labels[row], label);
+                    write(panels.council_values[row], value);
+                }
+            }
+        }
+        DiplomacyTopic::Treaties | DiplomacyTopic::Trade | DiplomacyTopic::Offers => {}
+    }
+}
+
+fn render_diplomacy_letter(
+    mut commands: Commands,
+    screen: Single<&DiplomacyScreen>,
+    proposal: Single<(&mut DiplomacyLetter, &mut Text)>,
+    disabled: Query<(), With<InteractionDisabled>>,
+    session: Res<GameSession>,
+    assets: Res<RetailAssetsResource>,
+) {
+    let (mut letter, mut text) = proposal.into_inner();
+    if !letter.ready
+        && let Some(message) = diplomacy_offer_message(&session.game, &assets)
+            .or_else(|| diplomacy_war_join_message(&session.game, &assets))
+    {
+        text.0 = message;
+        letter.ready = true;
+    }
+    let enabled = letter.ready && screen.mode == DiplomacyMode::Offers;
+    for entity in [letter.accept, letter.reject] {
+        if enabled && disabled.contains(entity) {
+            commands.entity(entity).remove::<InteractionDisabled>();
+        } else if !enabled && !disabled.contains(entity) {
+            commands.entity(entity).insert(InteractionDisabled);
         }
     }
 }
 
 fn render_diplomacy_chrome(
     mut commands: Commands,
-    session: Res<GameSession>,
-    screens: Query<Ref<DiplomacyScreen>>,
-    view: Single<Ref<DiplomacyView>>,
-    assets: Res<RetailAssetsResource>,
+    screen: Single<&DiplomacyScreen>,
+    view: Single<&DiplomacyView>,
     mut nodes: Query<&mut Node>,
-    mut texts: Query<&mut Text>,
     mut images: Query<&mut ImageNode>,
     mut visibilities: Query<&mut Visibility>,
     checked: Query<(), With<Checked>>,
 ) {
-    let screen = screens
-        .single()
-        .expect("Diplomacy state has one Diplomacy screen");
-    if !session.is_changed() && !screen.is_added() && !screen.is_changed() && !view.is_added() {
-        return;
-    }
-    let view = view.into_inner();
     for topic in [
         DiplomacyTopic::Information,
         DiplomacyTopic::Treaties,
@@ -1497,14 +1532,15 @@ fn render_diplomacy_chrome(
         DiplomacyTopic::Council,
         DiplomacyTopic::Offers,
     ] {
-        let mut node = nodes
+        let node = nodes
             .get_mut(view.panel(topic))
             .expect("bound diplomacy panel must exist");
-        node.top = Val::Px(if topic == screen.topic() {
-            PANEL_TOP
-        } else {
-            PANEL_OFFSCREEN_TOP
-        });
+        node.map_unchanged(|node| &mut node.top)
+            .set_if_neq(Val::Px(if topic == screen.topic() {
+                PANEL_TOP
+            } else {
+                PANEL_OFFSCREEN_TOP
+            }));
     }
 
     let mode = screen.mode;
@@ -1523,13 +1559,14 @@ fn render_diplomacy_chrome(
     );
     for (entity, left) in [(view.left_bracket, true), (view.right_bracket, false)] {
         let visible = left == left_visible;
-        *visibilities
+        visibilities
             .get_mut(entity)
-            .expect("bound diplomacy bracket must exist") = if visible {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
+            .expect("bound diplomacy bracket must exist")
+            .set_if_neq(if visible {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            });
         if !visible {
             continue;
         }
@@ -1544,50 +1581,29 @@ fn render_diplomacy_chrome(
         images
             .get_mut(entity)
             .expect("bound diplomacy bracket must exist")
-            .image = picture.clone();
+            .map_unchanged(|image| &mut image.image)
+            .clone_from_if_neq(picture);
     }
 
-    for entity in [view.accept, view.reject] {
-        if mode == DiplomacyMode::Offers {
-            commands.entity(entity).remove::<InteractionDisabled>();
-        } else {
-            commands.entity(entity).insert(InteractionDisabled);
-        }
-    }
-
-    let state = &session.game;
-    if let Some(message) = diplomacy_offer_message(state, &assets)
-        .or_else(|| diplomacy_war_join_message(state, &assets))
-    {
-        texts
-            .get_mut(view.offer_text)
-            .expect("bound diplomacy offer text must exist")
-            .0 = message;
-    }
     let show_map_key_names = match screen.mode {
         DiplomacyMode::Information { overlay } => overlay == DiplomacyInformationOverlay::Owner,
         _ => true,
     };
-    for (major, entity) in MajorNationId::all().zip(view.map_key_names) {
-        let text = &mut texts
+    for entity in view.map_key_names {
+        visibilities
             .get_mut(entity)
             .expect("bound diplomacy map-key name must exist")
-            .0;
-        text.clear();
-        text.push_str(state.nations().display_name(major.nation()).unwrap_or(""));
-        *visibilities
-            .get_mut(entity)
-            .expect("bound diplomacy map-key name must exist") = if show_map_key_names {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
+            .set_if_neq(if show_map_key_names {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            });
     }
 }
 
 fn sync_diplomacy_information(
     session: Res<GameSession>,
-    screens: Query<Ref<DiplomacyScreen>>,
+    screen: Single<&DiplomacyScreen>,
     view: Single<&DiplomacyView>,
     mut map_keys: Query<&mut ImageNode, Without<DiplomacyNationIcon>>,
     mut icons: Query<(
@@ -1597,28 +1613,23 @@ fn sync_diplomacy_information(
         &mut Visibility,
     )>,
 ) {
-    let screen = screens
-        .single()
-        .expect("Diplomacy state has one Diplomacy screen");
-    if !session.is_changed() && !screen.is_added() && !screen.is_changed() {
-        return;
-    }
     let state = &session.game;
     map_keys
         .get_mut(view.map_key)
         .expect("bound diplomacy map key must exist")
-        .image = match screen.mode {
-        DiplomacyMode::Information {
-            overlay: DiplomacyInformationOverlay::RelationshipNotch,
-        } => view.map_key_relationship_notch.clone(),
-        DiplomacyMode::Information {
-            overlay: DiplomacyInformationOverlay::Trade,
-        } => view.map_key_trade.clone(),
-        DiplomacyMode::Information {
-            overlay: DiplomacyInformationOverlay::RelationshipType,
-        } => view.map_key_relationship_type.clone(),
-        _ => view.map_key_owner.clone(),
-    };
+        .map_unchanged(|image| &mut image.image)
+        .set_if_neq(match screen.mode {
+            DiplomacyMode::Information {
+                overlay: DiplomacyInformationOverlay::RelationshipNotch,
+            } => view.map_key_relationship_notch.clone(),
+            DiplomacyMode::Information {
+                overlay: DiplomacyInformationOverlay::Trade,
+            } => view.map_key_trade.clone(),
+            DiplomacyMode::Information {
+                overlay: DiplomacyInformationOverlay::RelationshipType,
+            } => view.map_key_relationship_type.clone(),
+            _ => view.map_key_owner.clone(),
+        });
 
     let Some(framed) = state.nations().common(screen.framed_nation) else {
         for (_, _, _, mut visibility) in &mut icons {
@@ -1642,7 +1653,7 @@ fn sync_diplomacy_information(
             overlay: DiplomacyInformationOverlay::Trade,
         } | DiplomacyMode::Trade(_)
     );
-    for (icon, mut image, mut node, mut visibility) in &mut icons {
+    for (icon, image, mut node, mut visibility) in &mut icons {
         let trade_policy = framed.trade_policy_by_nation[icon.nation];
         let colony_boycott = show_trade_orders
             && framed_economy.is_some_and(|economy| economy.colony_boycott_flags[icon.nation] != 0);
@@ -1701,23 +1712,29 @@ fn sync_diplomacy_information(
             ),
         };
         let Some(atlas_offset) = atlas_offset else {
-            *visibility = Visibility::Hidden;
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
         let Some(anchor) = icon.anchor(state.nations()) else {
-            *visibility = Visibility::Hidden;
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
         let (row, column) = state.map().geometry().row_column(anchor);
-        node.left = Val::Px(f32::from(column) * 5.0 - 8.0 + left_offset);
-        node.top = Val::Px(f32::from(row) * 5.0 + top_offset);
-        image.rect = Some(Rect::new(
-            atlas_offset as f32,
-            0.0,
-            (atlas_offset + 16) as f32,
-            16.0,
-        ));
-        *visibility = Visibility::Visible;
+        let left = px(f32::from(column) * 5.0 - 8.0 + left_offset);
+        let top = px(f32::from(row) * 5.0 + top_offset);
+        if (node.left, node.top) != (left, top) {
+            node.left = left;
+            node.top = top;
+        }
+        image
+            .map_unchanged(|image| &mut image.rect)
+            .set_if_neq(Some(Rect::new(
+                atlas_offset as f32,
+                0.0,
+                (atlas_offset + 16) as f32,
+                16.0,
+            )));
+        visibility.set_if_neq(Visibility::Visible);
     }
 }
 
@@ -1726,16 +1743,13 @@ fn render_diplomacy_map(
     session: Res<GameSession>,
     assets: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
-    screen: Single<Ref<DiplomacyScreen>>,
-    map: Single<(Entity, Option<&ImageNode>), With<DiplomacyMapPicture>>,
+    screen: Single<&DiplomacyScreen>,
+    map: Single<(Entity, &mut DiplomacyMapPicture, Option<&ImageNode>)>,
 ) {
-    if !session.is_changed() && !screen.is_added() && !screen.is_changed() {
-        return;
-    }
-    let (entity, image_node) = map.into_inner();
+    let (entity, mut map, image_node) = map.into_inner();
     let state = &session.game;
     let framed = screen.framed_nation;
-    let fill = |nation: NationId| match screen.mode {
+    let fills = NationTable::from_fn(|nation| match screen.mode {
         DiplomacyMode::Information {
             overlay: DiplomacyInformationOverlay::RelationshipNotch,
         }
@@ -1748,11 +1762,21 @@ fn render_diplomacy_map(
         }
         | DiplomacyMode::Treaty(_) => diplomacy_relationship_fill(state, framed, nation),
         _ => nation_owner_palette(nation),
-    };
-    let (picture, geometry) =
-        compose_diplomacy_map(diplomacy_map_owners(state), fill, Some(framed));
+    });
+    // Answering a letter can change borders. Changing a radio never does.
+    if session.is_changed() && !map.is_added() && !map.geometry.matches(diplomacy_map_owners(state))
+    {
+        map.geometry = DiplomacyMapGeometry::new(diplomacy_map_owners(state));
+    } else if map
+        .painted
+        .as_ref()
+        .is_some_and(|(selected, colors)| *selected == framed && *colors == fills)
+    {
+        return;
+    }
+    let picture = map.geometry.paint(|nation| fills[nation], Some(framed));
     let image = picture.to_keyed_image(assets.default_dib_palette(), 0x10);
-    commands.entity(entity).insert(geometry);
+    map.painted = Some((framed, fills));
     super::retail_raster::draw_map_image(&mut commands, &mut images, entity, image_node, image);
 }
 
@@ -2085,12 +2109,19 @@ mod tests {
     }
 
     fn alliance_offer_state() -> GameState {
+        alliance_offers(1)
+    }
+
+    fn alliance_offers(count: usize) -> GameState {
         let mut parts = fixture_parts();
         let player = MajorNationId::from_nation(parts.turn.active_nation)
             .expect("beginning-of-game fixture names a major nation");
-        let computer = MajorNationId::new(if player.get() == 0 { 1 } else { 0 });
+        let computers = MajorNationId::all()
+            .filter(|id| *id != player)
+            .take(count)
+            .collect::<Vec<_>>();
         rebuild_nations(&mut parts, |id, major| {
-            if id != computer {
+            if !computers.contains(&id) {
                 return;
             }
             major.auto = Some(AutoGreatPowerState::default());
@@ -2155,6 +2186,11 @@ mod tests {
             .spawn_empty()
             .observe(answer_diplomacy_offer::<false>)
             .id();
+        app.world_mut().spawn(DiplomacyLetter {
+            accept,
+            reject,
+            ready: true,
+        });
         (app, accept, reject)
     }
 
@@ -2190,16 +2226,17 @@ mod tests {
             framed_nation: player,
             mode: trade,
         };
-        screen.inspect(player);
+        screen = screen.inspecting(player);
         assert_eq!(screen.mode, trade);
-        screen.inspect(other);
+        screen = screen.inspecting(other);
         assert_eq!(screen.framed_nation, other);
         assert_eq!(
             screen.mode,
             DiplomacyMode::from_topic(DiplomacyTopic::Information)
         );
-        screen.switch_topic(DiplomacyTopic::Offers, player);
-        screen.inspect(NationId::new(7));
+        screen = screen
+            .with_topic(DiplomacyTopic::Offers, player)
+            .inspecting(NationId::new(7));
         assert_eq!(screen.framed_nation, NationId::new(7));
         assert_eq!(screen.mode, DiplomacyMode::Offers);
     }
@@ -2243,6 +2280,107 @@ mod tests {
         app.world_mut()
             .trigger(FocusedInput::new(window, key, window));
         app.update();
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn only_a_displayed_letter_can_be_answered() -> anyhow::Result<()> {
+        let (mut app, _) = diplomacy_app(alliance_offers(2))?;
+        let mut expected = app.world().resource::<GameSession>().game.clone();
+        let mut letters = app.world_mut().query::<(&DiplomacyLetter, &Text)>();
+        let (letter, text) = letters.single(app.world())?;
+        let first = text.0.clone();
+        let (accept, reject) = (letter.accept, letter.reject);
+        assert_eq!(
+            expected.answer_current_diplomacy_offer(true),
+            TurnStop::DiplomacyOffer
+        );
+        app.world_mut().trigger(Activate { entity: accept });
+        app.world_mut().trigger(Activate { entity: reject });
+        app.update();
+        assert!(app.world().resource::<GameSession>().game == expected);
+        let (letter, text) = letters.single(app.world())?;
+        assert!(letter.ready);
+        assert_ne!(text.0, first);
+        expected.answer_current_diplomacy_offer(false);
+        activate(&mut app, reject);
+        assert!(app.world().resource::<GameSession>().game == expected);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn treaty_radio_changes_keep_the_map_and_border_changes_refresh_picking() -> anyhow::Result<()>
+    {
+        let mut parts = fixture_parts();
+        let tile = TileId::new(0);
+        parts.map[tile].owner_nation = None;
+        let (mut app, _) = diplomacy_app(GameState::from_parts(parts))?;
+        let treaties = tagged(&mut app, fourcc!("trtt"));
+        activate(&mut app, treaties);
+        let mut maps = app
+            .world_mut()
+            .query_filtered::<Entity, With<DiplomacyMapPicture>>();
+        let map = maps.single(app.world())?;
+        let image = app.world().get::<ImageNode>(map).unwrap().image.clone();
+        let map_tick = |app: &App| {
+            app.world()
+                .entity(map)
+                .get_ref::<DiplomacyMapPicture>()
+                .unwrap()
+                .last_changed()
+        };
+        let before = map_tick(&app);
+        let (root, view, screen) = app
+            .world_mut()
+            .query::<(Entity, &DiplomacyView, &DiplomacyScreen)>()
+            .single(app.world())?;
+        let &(radio, mode) = view
+            .radios
+            .iter()
+            .find(|(_, mode)| mode.topic() == DiplomacyTopic::Treaties && *mode != screen.mode)
+            .unwrap();
+        let click = ValueChange {
+            source: radio,
+            value: true,
+            is_final: true,
+        };
+        app.world_mut().trigger(click);
+        app.update();
+        let current = app
+            .world()
+            .entity(root)
+            .get_ref::<DiplomacyScreen>()
+            .unwrap();
+        assert_eq!(current.mode, mode);
+        let tick = current.last_changed();
+        assert_eq!(map_tick(&app), before);
+        app.world_mut().trigger(click);
+        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.update();
+        assert_eq!(
+            app.world()
+                .entity(root)
+                .get_ref::<DiplomacyScreen>()
+                .unwrap()
+                .last_changed(),
+            tick
+        );
+        assert_eq!(map_tick(&app), before);
+        let mut changed = fixture_parts();
+        let owner = changed.turn.active_nation;
+        changed.map[tile].owner_nation = Some(TileOwnerTag::from_nation(owner));
+        app.world_mut().resource_mut::<GameSession>().game = GameState::from_parts(changed);
+        app.update();
+        assert_ne!(map_tick(&app), before);
+        assert_eq!(app.world().get::<ImageNode>(map).unwrap().image, image);
+        let geometry = &app
+            .world()
+            .get::<DiplomacyMapPicture>(map)
+            .unwrap()
+            .geometry;
+        assert_eq!(geometry.nation_at_pixel(0, 0), Some(owner));
+        Ok(())
     }
 
     #[test]
@@ -2299,15 +2437,17 @@ mod tests {
         let prompt = expected.current_diplomacy_offer().unwrap();
         assert_eq!(screen(&app).framed_nation, prompt.source);
         let view = app.world().get::<DiplomacyView>(root).unwrap();
-        let accept = view.accept;
-        let message = app.world().get::<Text>(view.offer_text).unwrap();
+        let picture = view.brackets.offers.clone();
+        let bracket = view.right_bracket;
+        let (letter, message) = app
+            .world_mut()
+            .query::<(&DiplomacyLetter, &Text)>()
+            .single(app.world())?;
+        let accept = letter.accept;
         assert!(!message.0.is_empty() && !message.0.contains('['));
         assert_eq!(
-            app.world()
-                .get::<ImageNode>(view.right_bracket)
-                .unwrap()
-                .image,
-            view.brackets.offers
+            app.world().get::<ImageNode>(bracket).unwrap().image,
+            picture
         );
         let info = tagged(&mut app, fourcc!("inft"));
         let council = tagged(&mut app, fourcc!("cout"));
