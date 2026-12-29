@@ -157,8 +157,8 @@ void RuntimeScenario::ObserveBuiltUiTree(RuntimeContext&, int eventCode, TView* 
 }
 
 void RuntimeScenario::ObserveTurnEvent(RuntimeContext&, int eventCode) {
-  if (RecordsGameFlow() && g_pSimMgr != 0 && g_pSimMgr->multiplayerSessionRole == kSessionRoleStandalone &&
-      eventCode == 0x5e4) {
+  if (RecordsGameFlow() && g_pSimMgr != 0 &&
+      g_pSimMgr->multiplayerSessionRole == kSessionRoleStandalone && eventCode == 0x5e4) {
     FailScenario("single-player game entered multiplayer synchronization event 0x5e4");
     return;
   }
@@ -341,6 +341,14 @@ void RuntimeScenario::AwaitAt(unsigned int observationKinds, const char* express
 }
 
 void RuntimeScenario::ContinueAfterAction() {
+  // An action can finish synchronously in OnIdle without posting any messages.
+  // Give MFC a message to drain so the next idle cycle does not depend on
+  // unrelated input or a repaint. The scenario still waits for real idle.
+  CString failure;
+  if (!RuntimeUiDriver::PostBarrier(&failure)) {
+    FailScenario(failure);
+    return;
+  }
   // Named so a stall immediately after an action reports the action rather than an empty
   // wait; run->LastAction() says which action it was.
   AwaitAt(kObserveApplicationIdle, "the application to go idle after the last action", 0, 0);
