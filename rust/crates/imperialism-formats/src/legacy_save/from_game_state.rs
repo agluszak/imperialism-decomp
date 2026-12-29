@@ -939,11 +939,11 @@ fn technology_dto(technology: &TechnologyState) -> LegacyTechnologyState {
         .map(technology_research_status_to_retail);
         ability_active_by_nation[slot] =
             enum_u8(&technology.military_unit_ability_active_by_nation[nation]);
-        let capabilities = &technology.city_capabilities_by_nation[nation];
-        university_recruitment_availability[slot] = enum_u8(&capabilities.university.available);
+        let university = &technology.university_by_nation[nation];
+        university_recruitment_availability[slot] = enum_u8(&university.available);
         capability_value_by_nation_and_resource[slot] = std::array::from_fn(|index| {
             i16::from(
-                capabilities.university.requirement_levels
+                university.requirement_levels
                     [ResourceKind::from_index(index as u8).expect("resource index")]
                 .retail(),
             )

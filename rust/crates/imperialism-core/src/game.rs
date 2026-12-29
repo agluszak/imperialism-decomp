@@ -278,18 +278,6 @@ impl GameState {
         computed
     }
 
-    /// Sets whether a civilian unit kind is unlocked in the nation's University.
-    pub fn set_university_civilian_available(
-        &mut self,
-        nation: MajorNationId,
-        kind: crate::CivilianUnitKind,
-        available: bool,
-    ) {
-        self.technology.city_capabilities_by_nation[nation]
-            .university
-            .available[kind] = available;
-    }
-
     /// First idle civilian for `nation` that is on the map, if any.
     pub fn first_idle_civilian_tile(&self, nation: NationId) -> Option<TileId> {
         self.first_idle_civilian(nation)

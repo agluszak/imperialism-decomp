@@ -49,7 +49,7 @@ pub(super) fn place_initial_frog_cities(
         let Some(home) = select_best_secondary_home_tile(
             world,
             nation,
-            &technology.city_capabilities_by_nation[nation].university,
+            &technology.university_by_nation[nation],
         ) else {
             continue;
         };

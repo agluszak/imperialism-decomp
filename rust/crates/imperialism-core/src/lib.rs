@@ -191,9 +191,9 @@ pub use tactical_battle::{
     HoverAction, MoveResult, TacticalHex,
 };
 pub use technology::{
-    CityTechnologyCapabilities, CivilianTerrainAccess, FortLevelCap, Technology,
-    TechnologyResearchRejection, TechnologyResearchStatus, TechnologyResearchToggle,
-    TechnologyState, TechnologyTable, UniversityRequirementLevel, UniversityTechnologyState,
+    CivilianTerrainAccess, Technology, TechnologyResearchRejection, TechnologyResearchStatus,
+    TechnologyResearchToggle, TechnologyState, TechnologyTable, UniversityRequirementLevel,
+    UniversityTechnologyState,
 };
 pub use territory::{
     CountryStatus, FortLevel, FortLevelTable, ProvinceDevelopmentStage, ProvinceState,
