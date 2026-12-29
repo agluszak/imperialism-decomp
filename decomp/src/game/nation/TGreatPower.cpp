@@ -2377,7 +2377,7 @@ short TGreatPower::ComputeNationRuntimeAdvisoryMetricCase6() {
     TPopulationMgr* summary = nationCity->productionSummary;
     TLaborPool* bucket = summary->productionSlots;
     short folded = bucket->highSkillCount * 2 + bucket->mediumSkillCount;
-    folded *= 2 + bucket->lowSkillCount;
+    folded = folded * 2 + bucket->lowSkillCount;
     return folded + summary->powerPlantOutput;
   }
   return 0;
