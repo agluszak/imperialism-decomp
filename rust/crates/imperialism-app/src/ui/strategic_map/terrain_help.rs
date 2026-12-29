@@ -335,10 +335,11 @@ fn highlight_topic(
 
 #[cfg(test)]
 mod tests {
-    use super::super::StrategicBaseTerrainCanvas;
+    use super::super::tests::press_top_left_tile;
     use super::*;
     use crate::ui::{self, test_support};
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::picking::pointer::PointerButton;
 
     #[test]
     fn developed_tile_topics_match_retail_for_all_gate_values() {
@@ -423,34 +424,6 @@ mod tests {
         );
     }
 
-    fn press_top_left_tile(app: &mut App) {
-        use bevy::picking::backend::HitData;
-        use bevy::picking::events::{Pointer, PointerPress};
-        use bevy::picking::pointer::{Location, PointerButton, PointerId};
-        use bevy::ui::RelativeCursorPosition;
-        let world = app.world_mut();
-        let entity = world
-            .query_filtered::<Entity, With<StrategicBaseTerrainCanvas>>()
-            .single(world)
-            .unwrap();
-        let position = Vec2::splat(32.0);
-        world.entity_mut(entity).insert(RelativeCursorPosition {
-            cursor_over: true,
-            normalized: Some(position / Vec2::new(512.0, 448.0) - Vec2::splat(0.5)),
-        });
-        let target = bevy::camera::NormalizedRenderTarget::None {
-            width: 512,
-            height: 448,
-        };
-        world.trigger(PointerPress {
-            entity,
-            pointer: Pointer::new(PointerId::Mouse, Location { target, position }),
-            button: PointerButton::Secondary,
-            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-            count: 1,
-        });
-    }
-
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn inspecting_twice_reuses_the_help_window_and_resets_the_topic() -> anyhow::Result<()> {
@@ -483,7 +456,7 @@ mod tests {
         let selected = app.world().resource::<StrategicMapSession>().selection;
         app.world_mut().resource_mut::<StrategicMapSession>().view =
             StrategicView::Detailed { origin: tile };
-        press_top_left_tile(&mut app);
+        press_top_left_tile(&mut app, PointerButton::Secondary);
         app.update();
 
         let root = app

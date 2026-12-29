@@ -347,14 +347,45 @@ mod tests {
     }
 
     #[test]
-    fn alternate_map_visibility_follows_projection() {
+    fn zoom_uses_the_visible_cursor_sample_for_the_first_frame_in_both_directions() {
+        use super::super::{
+            StrategicSelection, map_click::sync_strategic_map_cursor, tests::two_engineers,
+        };
+        use crate::ui::cursor::RequestedCursor;
+
+        let (game, selected, origin, target) = two_engineers();
+        let detailed = StrategicView::Detailed { origin };
+        let overview = OceanViewport::default();
+        let geometry = game.map().geometry();
+        let sea_point = OceanProjection::new(geometry, &overview)
+            .tile_center(target)
+            .unwrap();
+        let cursor = |point: Vec2| RelativeCursorPosition {
+            normalized: Some(
+                point / Vec2::new(VIEWPORT_WIDTH as f32, VIEWPORT_HEIGHT as f32) - Vec2::splat(0.5),
+            ),
+            cursor_over: true,
+        };
         let mut app = App::new();
-        app.insert_resource(StrategicMapSession::default());
-        app.add_systems(Update, sync_ocean_view_frames);
+        app.insert_resource(GameSession::new(game))
+            .insert_resource(StrategicMapSession {
+                selection: StrategicSelection::Civilian(Some(selected)),
+                view: detailed,
+            })
+            .init_resource::<RequestedCursor>()
+            .add_systems(
+                Update,
+                (sync_strategic_map_cursor, sync_ocean_view_frames).chain(),
+            );
         let land = app
             .world_mut()
-            .spawn((StrategicBaseTerrainCanvas, Visibility::Visible))
+            .spawn((
+                StrategicBaseTerrainCanvas,
+                Visibility::Visible,
+                cursor(sea_point),
+            ))
             .id();
+        let overlay = app.world_mut().spawn(MapHover::default()).id();
         let sea = app
             .world_mut()
             .spawn((
@@ -362,6 +393,8 @@ mod tests {
                     labels: Vec::new(),
                     frames: [Entity::PLACEHOLDER; 7],
                 },
+                RelativeCursorPosition::default(),
+                MapHover::default(),
                 Visibility::Hidden,
             ))
             .id();
@@ -377,7 +410,7 @@ mod tests {
         );
 
         app.world_mut().resource_mut::<StrategicMapSession>().view =
-            StrategicView::Overview(default());
+            StrategicView::Overview(overview);
         app.update();
         assert_eq!(
             app.world().get::<Visibility>(land),
@@ -387,6 +420,26 @@ mod tests {
             app.world().get::<Visibility>(sea),
             Some(&Visibility::Visible)
         );
+
+        let assert_hover = |app: &App, entity| {
+            assert_eq!(
+                app.world().get::<MapHover>(entity).unwrap().0.unwrap().tile,
+                target
+            );
+            assert_eq!(
+                *app.world().resource::<RequestedCursor>(),
+                RequestedCursor::TurnEvent(1011)
+            );
+        };
+        assert_hover(&app, sea);
+
+        // Only the overview received the latest mouse movement.
+        app.world_mut()
+            .entity_mut(sea)
+            .insert(cursor(Vec2::splat(160.0)));
+        app.world_mut().resource_mut::<StrategicMapSession>().view = detailed;
+        app.update();
+        assert_hover(&app, overlay);
     }
 
     #[test]

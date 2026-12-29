@@ -52,7 +52,9 @@ impl Plugin for StrategicMapPlugin {
                 scroll_strategic_map.run_if(no_modal),
                 // Project the same camera in the terrain, labels and cursor.
                 (
-                    super::map_click::sync_strategic_map_cursor.run_if(no_modal),
+                    super::map_click::sync_strategic_map_cursor
+                        .before(super::ocean_view::sync_ocean_view_frames)
+                        .run_if(no_modal),
                     (
                         sync_strategic_base_terrain,
                         sync_strategic_units,

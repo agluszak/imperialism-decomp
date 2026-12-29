@@ -10,6 +10,7 @@ use crate::ui::retail_palette::major_nation_palette;
 use crate::ui::test_support::{
     beginning_map_view_origin, beginning_of_game_parts_with, strategic_map_beginning_context,
 };
+use bevy::picking::pointer::PointerButton;
 use imperialism_core::{
     GameState, GameStateParts, MapMgr, MapTopology, NationId, STRATEGIC_TILE_COUNT, TerrainKind,
     TileId, TileOwnerTag, TileRendering, TileState,
@@ -17,6 +18,33 @@ use imperialism_core::{
 
 fn fixture_parts() -> GameStateParts {
     beginning_of_game_parts_with(strategic_map_beginning_context())
+}
+
+pub(super) fn press_top_left_tile(app: &mut App, button: PointerButton) {
+    use bevy::picking::backend::HitData;
+    use bevy::picking::events::{Pointer, PointerPress};
+    use bevy::picking::pointer::{Location, PointerId};
+    let world = app.world_mut();
+    let entity = world
+        .query_filtered::<Entity, With<StrategicBaseTerrainCanvas>>()
+        .single(world)
+        .unwrap();
+    let position = Vec2::splat(32.0);
+    world.entity_mut(entity).insert(RelativeCursorPosition {
+        cursor_over: true,
+        normalized: Some(position / Vec2::new(512.0, 448.0) - Vec2::splat(0.5)),
+    });
+    let target = bevy::camera::NormalizedRenderTarget::None {
+        width: 512,
+        height: 448,
+    };
+    world.trigger(PointerPress {
+        entity,
+        pointer: Pointer::new(PointerId::Mouse, Location { target, position }),
+        button,
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        count: 1,
+    });
 }
 
 /// The idle engineer can inspect the completed order of the second.
