@@ -211,16 +211,6 @@ impl GameState {
         })
     }
 
-    pub(crate) fn can_afford_diplomacy(&self, nation: MajorNationId, cost: i32) -> bool {
-        let major = &self.nations.majors[&nation];
-        major
-            .economy
-            .available_diplomacy_budget(major.common.treasury)
-            - major.economy.grant_total_cost
-            - cost
-            >= 0
-    }
-
     pub(crate) fn war_stamp_stale(&self, source: NationId, target: NationId) -> bool {
         self.at_war(source, target)
             && self.diplomacy.relationship_turns[source][target]

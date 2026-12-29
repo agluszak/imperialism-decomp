@@ -300,51 +300,22 @@ impl GameState {
         target: NationId,
         policy: DiplomacyPolicy,
     ) {
-        let embassy = self.diplomacy.mission_levels[nation.nation()][target]
-            == DiplomaticMissionLevel::Embassy;
-        let mut apply = true;
-        match policy {
-            DiplomacyPolicy::JoinEmpire
-            | DiplomacyPolicy::Alliance
-            | DiplomacyPolicy::NonAggressionPact
-                if !embassy =>
+        if policy == DiplomacyPolicy::DeclareWar {
+            self.queue_war(nation.nation(), target, None);
+            if self.diplomacy.relationships[target][nation.nation()]
+                == DiplomaticRelationship::Alliance
             {
-                apply = false;
+                self.apply_peace_relationship(nation.nation(), target, true);
             }
-            DiplomacyPolicy::DeclareWar => {
-                self.queue_war(nation.nation(), target, None);
-                if self.diplomacy.relationships[target][nation.nation()]
-                    == DiplomaticRelationship::Alliance
-                {
-                    self.apply_peace_relationship(nation.nation(), target, true);
-                }
-                if let CountryStatus::ColonyOf(master) = self.status_of(target)
-                    && !self.at_war(nation.nation(), master)
-                {
-                    self.post_policy(nation, master, DiplomacyPolicy::DeclareWar);
-                }
-                if self.nations.majors[&nation].auto.is_none() {
-                    let _ = self.set_diplomacy_grant(nation, target, None);
-                }
+            if let CountryStatus::ColonyOf(master) = self.status_of(target)
+                && !self.at_war(nation.nation(), master)
+            {
+                self.post_policy(nation, master, DiplomacyPolicy::DeclareWar);
             }
-            DiplomacyPolicy::BuildConsulate => {
-                apply = self.can_afford_diplomacy(nation, 500);
-                if apply {
-                    self.nations.majors[&nation].common.treasury -= 500;
-                }
+            if self.nations.majors[&nation].auto.is_none() {
+                let _ = self.set_diplomacy_grant(nation, target, None);
             }
-            DiplomacyPolicy::BuildEmbassy => {
-                apply = self.can_afford_diplomacy(nation, 5000);
-                if apply {
-                    self.nations.majors[&nation].common.treasury -= 5000;
-                }
-            }
-            _ => {}
         }
-        if apply {
-            self.nations.majors[&nation]
-                .economy
-                .diplomacy_policy_by_nation[target] = Some(policy);
-        }
+        let _ = self.apply_diplomacy_policy(nation, target, policy);
     }
 }

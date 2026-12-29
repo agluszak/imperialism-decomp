@@ -410,7 +410,7 @@ impl Plugin for DiplomacyPlugin {
                     render_diplomacy_map,
                 )
                     .run_if(
-                        resource_changed::<GameSession>
+                        resource_exists_and_changed::<GameSession>
                             .or_eager(any_match_filter::<Changed<DiplomacyScreen>>),
                     ),
                 layout_diplomacy_panel_text,
@@ -1101,9 +1101,9 @@ fn player_diplomacy_rejection(
     result: PlayerDiplomacyOrderResult,
 ) -> Option<PlayerDiplomacyRejection> {
     match result {
-        PlayerDiplomacyOrderResult::Rejected(rejection) => Some(rejection),
+        PlayerDiplomacyOrderResult::Rejected(rejection)
+        | PlayerDiplomacyOrderResult::NotApplied(rejection) => Some(rejection),
         PlayerDiplomacyOrderResult::Applied
-        | PlayerDiplomacyOrderResult::NotApplied
         | PlayerDiplomacyOrderResult::SelectedNation
         | PlayerDiplomacyOrderResult::NeedsEntanglementConfirmation => None,
     }
