@@ -55,7 +55,14 @@ pub struct ArmyRosterModel {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FleetReportKind {
     Friendly(TaskForceId),
-    Intelligence { zone: OceanZoneId, nation: NationId },
+    Intelligence {
+        zone: OceanZoneId,
+        nation: NationId,
+    },
+    Invasion {
+        zone: OceanZoneId,
+        force: TaskForceId,
+    },
 }
 
 /// Admiral/ship attribution used by fleet reports and intelligence source lines.
@@ -85,8 +92,14 @@ pub struct EnemyFleetReport {
     pub nation_name: String,
     pub zone: OceanZoneId,
     pub zone_name: String,
-    pub authority: FleetAuthority,
+    pub source: EnemyFleetSource,
     pub composition: Vec<(ShipType, i32)>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum EnemyFleetSource {
+    Observation(FleetAuthority),
+    Invasion { target_city: String },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -194,9 +207,30 @@ impl GameState {
             FleetReportKind::Friendly(force) => self
                 .friendly_fleet_report(force)
                 .map(FleetReportModel::Friendly),
-            FleetReportKind::Intelligence { zone, nation } => Some(FleetReportModel::Intelligence(
-                self.enemy_fleet_report(zone, nation),
-            )),
+            FleetReportKind::Intelligence { zone, nation } => {
+                let ships = self.ships_in_zone_for_nation(zone, nation);
+                Some(self.enemy_fleet_report(
+                    zone,
+                    nation,
+                    EnemyFleetSource::Observation(self.observing_authority(zone)),
+                    ships,
+                ))
+            }
+            FleetReportKind::Invasion { zone, force } => {
+                let entry = self.task_force(force)?;
+                let TaskForceTarget::Province(target) = entry.target else {
+                    return None;
+                };
+                let source = EnemyFleetSource::Invasion {
+                    target_city: self.province_display_name(target),
+                };
+                Some(self.enemy_fleet_report(
+                    zone,
+                    entry.nation,
+                    source,
+                    entry.ships().map(|(id, _)| id),
+                ))
+            }
         }
     }
 
@@ -258,16 +292,21 @@ impl GameState {
         })
     }
 
-    fn enemy_fleet_report(&self, zone: OceanZoneId, nation: NationId) -> EnemyFleetReport {
-        let ships = self.ships_in_zone_for_nation(zone, nation);
-        EnemyFleetReport {
+    fn enemy_fleet_report(
+        &self,
+        zone: OceanZoneId,
+        nation: NationId,
+        source: EnemyFleetSource,
+        ships: impl Iterator<Item = ShipId>,
+    ) -> FleetReportModel {
+        FleetReportModel::Intelligence(EnemyFleetReport {
             nation,
             nation_name: self.nations.display_name(nation).unwrap_or("").to_owned(),
             zone,
             zone_name: self.zone_display_name(zone).to_owned(),
-            authority: self.observing_authority(zone),
+            source,
             composition: self.ship_composition(ships),
-        }
+        })
     }
 
     fn nation_navy_roster_rows(&self) -> Vec<NavyRosterRow<'_>> {
@@ -684,7 +723,7 @@ mod tests {
                 location: zone,
                 nation,
                 defeated: false,
-                ingot_tile: -1,
+                order_marker: None,
                 flagship: Some(frigate),
                 ships: [(frigate, true), (extra, false)].into_iter().collect(),
             },
@@ -747,7 +786,7 @@ mod tests {
                 location: zone,
                 nation,
                 defeated: false,
-                ingot_tile: -1,
+                order_marker: None,
                 flagship: Some(first),
                 ships,
             },

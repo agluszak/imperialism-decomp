@@ -141,9 +141,9 @@ pub use military::{
     TaskForceOrder, TaskForceState, TaskForceTarget,
 };
 pub use military_reports::{
-    ArmyReportModel, ArmyRosterModel, ArmyRosterRow, EnemyFleetReport, FleetAuthority,
-    FleetReportKind, FleetReportModel, FriendlyFleetReport, GarrisonModel, GarrisonRow,
-    NavyRosterKind, NavyRosterRow,
+    ArmyReportModel, ArmyRosterModel, ArmyRosterRow, EnemyFleetReport, EnemyFleetSource,
+    FleetAuthority, FleetReportKind, FleetReportModel, FriendlyFleetReport, GarrisonModel,
+    GarrisonRow, NavyRosterKind, NavyRosterRow,
 };
 pub use nation_economy::{
     ForeignTradeBid, ForeignTradeState, GreatPowerState, MinorTradeState, MinorTradeThresholds,
@@ -153,7 +153,7 @@ pub use navy_orders::{
     NavyActionRejection, NavyBattle, NavyBattleStage, NavyMoveResult, NavyTargeting, NavyUnitView,
 };
 pub use navy_orders::{
-    NavyOrder, NavySelectionClick, NavyTileClick, NavyToolbarClass, NavyToolbarCounts,
+    NavyMapAction, NavyOrder, NavyTileClick, NavyToolbarClass, NavyToolbarCounts,
 };
 pub use navy_orders::{NavyOrdersContinuation, PendingNavalBattle};
 pub use news::{

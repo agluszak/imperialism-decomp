@@ -513,8 +513,9 @@ pub struct TileState {
     pub gate: i8,
     /// Retail `TTerrainStateRecord::perTileVisitedFlag0f`.
     pub per_tile_visited: i8,
-    /// Retail `TTerrainStateRecord::tileActionOrdinal1a`.
-    pub tile_action_ordinal: i16,
+    /// Position within the indicated nation's order queue, newest force first.
+    /// A fleet marker without an index reports the entire sea zone.
+    pub invasion_force_index: Option<u16>,
     pub development: TileDevelopment,
     pub edge_resources: [Option<crate::ResourceKind>; 2],
     /// Completed directional transport links from this tile.
@@ -896,7 +897,7 @@ impl Default for TileState {
             province: None,
             gate: 0,
             per_tile_visited: 0,
-            tile_action_ordinal: -1,
+            invasion_force_index: None,
             development: TileDevelopment::default(),
             edge_resources: [None; 2],
             transport_links: TileTransportLinks::default(),

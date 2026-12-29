@@ -58,39 +58,19 @@ const fn army_selected_cursor_token(state: ArmyMapCursorState) -> u16 {
     }
 }
 
-fn navy_cursor_token(action_code: i32) -> u16 {
-    const TOKENS: [u16; 17] = [
-        0, 0x3f0, 0x3f2, 0x3f2, 0x3f2, 0x3f2, 0x3f2, 0x3f2, 0x3f2, 0x3f1, 0x3f3, 0x3f3, 0x3f6,
-        0x3f8, 0x3f4, 0x3f5, 0x3f7,
-    ];
-    TOKENS
-        .get(usize::try_from(action_code).unwrap_or(0))
-        .copied()
-        .unwrap_or(0)
-}
-
-fn navy_action_cursor_token(
-    state: &GameState,
-    tile: TileId,
-    selected_zone: Option<OceanZoneId>,
-) -> u16 {
-    navy_cursor_token(state.navy_map_action_code(tile, selected_zone))
-}
-
-fn navy_selection_cursor_token(
-    state: &GameState,
-    tile: TileId,
-    force: Option<TaskForceId>,
-    selected_zone: Option<OceanZoneId>,
-) -> u16 {
-    let action = state.navy_map_action_code(tile, selected_zone);
-    if action != 0 {
-        return navy_cursor_token(action);
+const fn navy_cursor_token(action: NavyMapAction) -> u16 {
+    match action {
+        NavyMapAction::None => 0,
+        NavyMapAction::Blocked => 1008,
+        NavyMapAction::SelectZone(_) => 1009,
+        NavyMapAction::Intelligence(_) => 1010,
+        NavyMapAction::Roster | NavyMapAction::InspectForce => 1011,
+        NavyMapAction::Blockade(_) => 1012,
+        NavyMapAction::SailToSea(_) => 1013,
+        NavyMapAction::Patrol => 1014,
+        NavyMapAction::Marines(_) => 1015,
+        NavyMapAction::SailToPort(_) => 1016,
     }
-    let Some(force) = force else {
-        return navy_cursor_token(0);
-    };
-    navy_cursor_token(state.navy_command_for_tile(force, tile))
 }
 
 pub(super) fn register(app: &mut App) {
@@ -157,94 +137,47 @@ pub(super) fn on_strategic_map_click(
     match action {
         MapClick::Inspect => commands.trigger(super::terrain_help::InspectTile(tile)),
         MapClick::Center => map.view.center_on(&session.game, tile),
-        MapClick::Normal => handle_map_click_by_interaction_mode(
-            &mut commands,
-            &mut session,
-            &mut map,
-            &mut audio,
-            tile,
-            0,
-        ),
+        MapClick::Normal => {
+            handle_map_click(&mut commands, &mut session, &mut map, &mut audio, tile)
+        }
     }
 }
 
-fn handle_map_click_by_interaction_mode(
+fn handle_map_click(
     commands: &mut Commands,
     session: &mut GameSession,
     map: &mut StrategicMapSession,
     audio: &mut RetailAudioAssets,
     tile: TileId,
-    input_flags: i32,
 ) {
     let nation = session.game.turn().active_nation;
-    let has_selection = map.selection.has_target();
-    match map.selection {
+    let selection = map.selection;
+    if apply_army_unselected(session, map, nation, tile) {
+        return;
+    }
+    // The civilian tool handles its own selection while resolving orders.
+    if !matches!(selection, StrategicSelection::Civilian(_))
+        && apply_civilian_selection_or_report(commands, session, map, audio, tile, nation)
+    {
+        return;
+    }
+    if apply_navy_tile_click(commands, session, map, tile) {
+        return;
+    }
+
+    let advance = match selection {
         StrategicSelection::Civilian(_) => {
-            if apply_army_unselected(session, map, nation, tile, input_flags, has_selection)
-                || apply_navy_selection(commands, session, map, tile, nation)
-            {
-                return;
-            }
-            if apply_civilian_tile_order(commands, session, &mut map.selection, audio, tile, nation)
-            {
-                map.cycle_selection(&mut session.game, commands);
-            }
+            apply_civilian_tile_order(commands, session, &mut map.selection, audio, tile, nation)
         }
-        StrategicSelection::Army(pending) => {
-            if apply_army_unselected(session, map, nation, tile, input_flags, has_selection)
-                || apply_civilian_selection_or_report(
-                    commands,
-                    session,
-                    map,
-                    audio,
-                    tile,
-                    nation,
-                    input_flags,
-                )
-                || apply_navy_selection(commands, session, map, tile, nation)
-            {
-                return;
-            }
-            if let Some(pending) = pending
-                && apply_army_selected(commands, session, map, nation, pending, tile)
-            {
-                map.cycle_selection(&mut session.game, commands);
-            }
+        StrategicSelection::Army(Some(pending)) => {
+            apply_army_selected(commands, session, map, nation, pending, tile)
         }
-        StrategicSelection::Navy { .. } => {
-            if apply_army_unselected(session, map, nation, tile, input_flags, has_selection)
-                || apply_civilian_selection_or_report(
-                    commands,
-                    session,
-                    map,
-                    audio,
-                    tile,
-                    nation,
-                    input_flags,
-                )
-            {
-                return;
-            }
-            if apply_navy_tile_click(commands, session, map, tile, nation) {
-                map.cycle_selection(&mut session.game, commands);
-            }
-        }
-        StrategicSelection::None => {
-            if apply_army_unselected(session, map, nation, tile, input_flags, has_selection)
-                || apply_civilian_selection_or_report(
-                    commands,
-                    session,
-                    map,
-                    audio,
-                    tile,
-                    nation,
-                    input_flags,
-                )
-            {
-                return;
-            }
-            apply_navy_selection(commands, session, map, tile, nation);
-        }
+        StrategicSelection::Army(None)
+        | StrategicSelection::Navy { .. }
+        | StrategicSelection::None => false,
+    };
+    if advance {
+        map.cycle_selection(&mut session.game, commands);
     }
 }
 
@@ -253,12 +186,10 @@ fn apply_army_unselected(
     map: &mut StrategicMapSession,
     nation: NationId,
     tile: TileId,
-    input_flags: i32,
-    has_selection: bool,
 ) -> bool {
     match session
         .game
-        .handle_army_unselected_map_click(nation, tile, input_flags, has_selection)
+        .handle_army_unselected_map_click(nation, tile, 0, map.selection.has_target())
     {
         ArmyMapClickOutcome::Ignored => false,
         ArmyMapClickOutcome::SelectedProvince(province) => {
@@ -308,7 +239,6 @@ fn apply_civilian_selection_or_report(
     audio: &mut RetailAudioAssets,
     tile: TileId,
     nation: NationId,
-    input_flags: i32,
 ) -> bool {
     let Some((id, unit)) = session.game.civilian_on_tile_for_nation(tile, nation) else {
         return false;
@@ -317,7 +247,7 @@ fn apply_civilian_selection_or_report(
         .flags
         .contains(TileFlags::CITY_MARKER);
     if unit.order().is_selectable() {
-        if input_flags == 2 || !city {
+        if !city {
             map.select(&session.game, StrategicSelection::Civilian(Some(id)));
             session.game.activate_civilian_selection(id);
             audio.play(commands, CIVILIAN_SELECTED_SOUND);
@@ -429,91 +359,27 @@ pub(in crate::ui) const fn completion_sound(completion: CivilianCompletion) -> O
     }
 }
 
-fn apply_navy_selection(
-    commands: &mut Commands,
-    session: &mut GameSession,
-    map: &mut StrategicMapSession,
-    tile: TileId,
-    nation: NationId,
-) -> bool {
-    match session
-        .game
-        .navy_selection_click(tile, map.selection.navy_zone(), nation)
-    {
-        NavySelectionClick::Ignored => false,
-        NavySelectionClick::SelectZone { zone, force } => {
-            map.select_navy(&session.game, zone, force);
-            true
-        }
-        click @ (NavySelectionClick::Intelligence { .. }
-        | NavySelectionClick::InspectForce(_)
-        | NavySelectionClick::Roster) => {
-            spawn_navy_selection_ui(commands, click, map.selection.navy_force());
-            true
-        }
-    }
-}
-
 fn apply_navy_tile_click(
     commands: &mut Commands,
     session: &mut GameSession,
     map: &mut StrategicMapSession,
     tile: TileId,
-    nation: NationId,
 ) -> bool {
     match session.game.navy_do_tile_click(
         tile,
         map.selection.navy_force(),
         map.selection.navy_zone(),
-        nation,
     ) {
-        NavyTileClick::Ignored => false,
-        NavyTileClick::Selection(selection) => {
-            match selection {
-                NavySelectionClick::SelectZone { zone, force } => {
-                    map.select_navy(&session.game, zone, force);
-                }
-                click @ (NavySelectionClick::Intelligence { .. }
-                | NavySelectionClick::InspectForce(_)
-                | NavySelectionClick::Roster) => {
-                    spawn_navy_selection_ui(commands, click, map.selection.navy_force());
-                }
-                NavySelectionClick::Ignored => {}
-            }
-            false
+        NavyTileClick::Ignored => return false,
+        NavyTileClick::StaleMarker => {}
+        NavyTileClick::SelectZone { zone, force } => map.select_navy(&session.game, zone, force),
+        NavyTileClick::Report(report) => spawn_fleet_report(commands, report),
+        NavyTileClick::Roster(force) => {
+            spawn_navy_roster(commands, NavyRosterKind::TaskForce(force))
         }
-        NavyTileClick::Submitted => true,
-        NavyTileClick::Roster => {
-            if let Some(force) = map.selection.navy_force() {
-                spawn_navy_roster(commands, NavyRosterKind::TaskForce(force));
-            }
-            true
-        }
+        NavyTileClick::Submitted => map.cycle_selection(&mut session.game, commands),
     }
-}
-
-fn spawn_navy_selection_ui(
-    commands: &mut Commands,
-    click: NavySelectionClick,
-    selected_force: Option<TaskForceId>,
-) {
-    match click {
-        NavySelectionClick::Intelligence { zone, code } => {
-            let Some(nation) = NationId::try_new(code.saturating_sub(2) as u8) else {
-                return;
-            };
-            spawn_fleet_report(commands, FleetReportKind::Intelligence { zone, nation });
-        }
-        NavySelectionClick::InspectForce(force) => {
-            spawn_fleet_report(commands, FleetReportKind::Friendly(force));
-        }
-        NavySelectionClick::Roster => {
-            if let Some(force) = selected_force {
-                spawn_navy_roster(commands, NavyRosterKind::TaskForce(force));
-            }
-        }
-        NavySelectionClick::Ignored | NavySelectionClick::SelectZone { .. } => {}
-    }
+    true
 }
 
 fn sync_strategic_map_cursor(
@@ -535,70 +401,28 @@ fn sync_strategic_map_cursor(
         request_arrow_cursor(&mut requested);
         return;
     };
-    let has_selection = map.selection.has_target();
-    let nation = session.game.turn().active_nation;
-    let token = match map.selection {
-        StrategicSelection::Civilian(unit) => {
-            if let Some(unit) = unit {
-                civilian_cursor_token(session.game.civilian_tile_action(unit, tile))
-            } else {
-                let army_token = army_unselected_cursor_token(session.game.army_map_cursor_state(
-                    nation,
-                    None,
-                    tile,
-                    0,
-                    has_selection,
-                ));
-                if army_token != 0 {
-                    army_token
-                } else {
-                    let navy_token =
-                        navy_action_cursor_token(&session.game, tile, map.selection.navy_zone());
-                    if navy_token != 0 { navy_token } else { 0 }
-                }
-            }
-        }
-        StrategicSelection::Army(pending) => {
-            let army_token = army_unselected_cursor_token(session.game.army_map_cursor_state(
-                nation,
-                None,
+    let game = &session.game;
+    let selection = map.selection;
+    let nation = game.turn().active_nation;
+    let has_target = selection.has_target();
+    let token = if let StrategicSelection::Civilian(Some(unit)) = selection {
+        civilian_cursor_token(game.civilian_tile_action(unit, tile))
+    } else {
+        let army = army_unselected_cursor_token(
+            game.army_map_cursor_state(nation, None, tile, 0, has_target),
+        );
+        match selection {
+            StrategicSelection::None => army,
+            _ if army != 0 => army,
+            StrategicSelection::Army(Some(pending)) => army_selected_cursor_token(
+                game.army_map_cursor_state(nation, Some(pending), tile, 0, has_target),
+            ),
+            _ => navy_cursor_token(game.navy_map_action(
                 tile,
-                0,
-                has_selection,
-            ));
-            if army_token != 0 {
-                army_token
-            } else if let Some(pending) = pending {
-                army_selected_cursor_token(session.game.army_map_cursor_state(
-                    nation,
-                    Some(pending),
-                    tile,
-                    0,
-                    has_selection,
-                ))
-            } else {
-                navy_action_cursor_token(&session.game, tile, map.selection.navy_zone())
-            }
+                selection.navy_force(),
+                selection.navy_zone(),
+            )),
         }
-        StrategicSelection::Navy { zone, force } => {
-            let army_token = army_unselected_cursor_token(session.game.army_map_cursor_state(
-                nation,
-                None,
-                tile,
-                0,
-                has_selection,
-            ));
-            if army_token != 0 {
-                army_token
-            } else {
-                navy_selection_cursor_token(&session.game, tile, force, zone)
-            }
-        }
-        StrategicSelection::None => army_unselected_cursor_token(
-            session
-                .game
-                .army_map_cursor_state(nation, None, tile, 0, has_selection),
-        ),
     };
     if token == 0 || token == 0x3e7 {
         request_arrow_cursor(&mut requested);
@@ -715,7 +539,7 @@ mod tests {
                 location,
                 nation,
                 false,
-                -1,
+                None,
                 [(first, true), (second, true)]
                     .into_iter()
                     .collect::<indexmap::IndexMap<_, _>>(),
@@ -724,33 +548,80 @@ mod tests {
         (GameState::from_parts(parts), location, force, first)
     }
 
-    fn first_navy_mission_tile(
-        state: &GameState,
-        force: TaskForceId,
-        zone: OceanZoneId,
-    ) -> Option<(TileId, i32)> {
-        let geometry = state.map().geometry();
-        for row in 0..STRATEGIC_MAP_HEIGHT {
-            for column in 0..STRATEGIC_MAP_WIDTH {
-                let Some(tile) = geometry.tile(row, column) else {
-                    continue;
-                };
-                if state.navy_map_action_code(tile, Some(zone)) != 0 {
-                    continue;
-                }
-                let command = state.navy_command_for_tile(force, tile);
-                if (0x0c..=0x10).contains(&command) {
-                    return Some((tile, command));
-                }
+    #[test]
+    fn fleet_marker_cursors_follow_the_linked_zone_and_current_selection() {
+        let mut parts = crate::ui::test_support::beginning_of_game_parts();
+        let zone = OceanZoneId::new(0);
+        parts.ocean.zones = vec![ZoneKind::Zone(Zone::default())];
+        let cases = [
+            (-16, 0),
+            (-1, 0),
+            (0, 0),
+            (1, 0),
+            (2, 1011),
+            (3, 0),
+            (4, 1011),
+            (5, 1011),
+            (6, 1011),
+            (7, 1010),
+            (8, 1010),
+            (9, 1010),
+            (10, 1010),
+            (11, 1010),
+            (12, 1010),
+            (13, 1010),
+            // A docked marker resolves via ports. With no port and no selection
+            // both contexts are empty, so retail requests the roster cursor.
+            (14, 1011),
+            (15, 1009),
+            (16, 1009),
+            (17, 1009),
+            (18, 1009),
+            (19, 1009),
+            (20, 1009),
+            (21, 1009),
+            (22, 0),
+        ];
+        for (tile, (marker, _)) in TileId::all().zip(cases) {
+            parts.map[tile].action = TileAction::try_from_retail(marker);
+            parts.map[tile].owner_nation = Some(TileOwnerTag::new(NATION_COUNT as u8));
+        }
+        let game = GameState::from_parts(parts);
+        for (tile, (marker, expected)) in TileId::all().zip(cases) {
+            let cursor = |selected| navy_cursor_token(game.navy_map_action(tile, None, selected));
+            assert_eq!(cursor(None), expected, "marker {marker}");
+            match marker {
+                14 => assert_eq!(cursor(Some(zone)), 1009),
+                16 | 21 => assert_eq!(cursor(Some(zone)), 1011),
+                _ => {}
             }
         }
-        None
+    }
+
+    #[test]
+    fn navy_map_cursors_distinguish_port_and_open_sea_orders() {
+        let zone = OceanZoneId::new(0);
+        use NavyMapAction as Action;
+        for (action, expected) in [
+            (Action::None, 0),
+            (Action::Blocked, 1008),
+            (Action::SelectZone(Some(zone)), 1009),
+            (Action::Intelligence(NationId::new(5)), 1010),
+            (Action::Roster, 1011),
+            (Action::InspectForce, 1011),
+            (Action::Blockade(zone), 1012),
+            (Action::SailToSea(zone), 1013),
+            (Action::Patrol, 1014),
+            (Action::Marines(ProvinceId::new(0)), 1015),
+            (Action::SailToPort(zone), 1016),
+        ] {
+            assert_eq!(navy_cursor_token(action), expected);
+        }
     }
 
     #[test]
     fn navy_mission_flow_selects_a_map_target_without_mission_buttons() {
         let (state, zone, force, first) = two_frigates_in_player_port();
-        let nation = state.turn().active_nation;
         let mut session = GameSession::new(state);
         let mut map = StrategicMapSession::from_origin(TileId::new(1));
         map.select_navy(&session.game, zone, Some(force));
@@ -778,28 +649,23 @@ mod tests {
             Some(NavalAggression::Aggressive)
         );
 
-        let (tile, command) = first_navy_mission_tile(&session.game, force, zone)
-            .expect("selected frigates can reach a map target");
-        let token = navy_cursor_token(command);
-        assert_ne!(token, 0);
-        assert_eq!(
-            navy_selection_cursor_token(&session.game, tile, Some(force), Some(zone)),
-            token
-        );
-
-        assert_eq!(
-            session
-                .game
-                .navy_do_tile_click(tile, Some(force), Some(zone), nation),
-            NavyTileClick::Submitted
-        );
-        let order = session.game.task_force(force).map(|entry| entry.order);
-        assert_ne!(order, Some(TaskForceOrder::None));
-
-        map.cycle_selection(&mut session.game, &mut World::new().commands());
-        assert_ne!(
-            session.game.task_force(force).map(|entry| entry.order),
-            Some(TaskForceOrder::None)
-        );
+        let (tile, destination) = TileId::all()
+            .find_map(
+                |tile| match session.game.navy_map_action(tile, Some(force), Some(zone)) {
+                    NavyMapAction::SailToSea(target) => Some((tile, target)),
+                    _ => None,
+                },
+            )
+            .expect("selected frigates can reach open sea");
+        assert!(apply_navy_tile_click(
+            &mut World::new().commands(),
+            &mut session,
+            &mut map,
+            tile
+        ));
+        let fleet = session.game.task_force(force).expect("committed force");
+        assert_eq!(fleet.order, TaskForceOrder::Sail);
+        assert_eq!(fleet.target, TaskForceTarget::Zone(destination));
+        assert!(fleet.ships().all(|(id, _)| id != first));
     }
 }

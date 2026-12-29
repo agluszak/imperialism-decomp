@@ -501,7 +501,7 @@ mod tests {
                 location: OceanZoneId::new(0),
                 nation: hostile,
                 defeated: false,
-                ingot_tile: -1,
+                order_marker: None,
                 flagship: None,
                 ships: [(ShipId::new(0), true)].into_iter().collect(),
             },

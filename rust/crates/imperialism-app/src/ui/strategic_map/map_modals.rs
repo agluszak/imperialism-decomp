@@ -104,7 +104,9 @@ pub(crate) fn spawn_army_report(commands: &mut Commands, province: ProvinceId) {
 pub(crate) fn spawn_fleet_report(commands: &mut Commands, kind: FleetReportKind) {
     let modal = match kind {
         FleetReportKind::Friendly(_) => spawn_modal(commands, generated::mapview_9474()),
-        FleetReportKind::Intelligence { .. } => spawn_modal(commands, generated::mapview_9475()),
+        FleetReportKind::Intelligence { .. } | FleetReportKind::Invasion { .. } => {
+            spawn_modal(commands, generated::mapview_9475())
+        }
     };
     commands.entity(modal).insert(FleetReportDialog(kind));
 }
@@ -1096,23 +1098,26 @@ fn bind_enemy_fleet_report(
     report: &EnemyFleetReport,
 ) {
     let view = tree.view(root);
-    let mut string_index = 0x29;
-    let title = assets.get_string(0x2762, string_index);
-    string_index += 1;
-    let lab1 = assets.get_string(0x2762, string_index);
-    string_index += 1;
-    let lab2 = assets.get_string(0x2762, string_index);
-    string_index += 1;
-    let lab3 = assets.get_string(0x2762, string_index);
-    string_index += 1;
-    let lab4 = assets.get_string(0x2762, string_index);
+    let (first, source) = match &report.source {
+        EnemyFleetSource::Observation(authority) => {
+            (0x29, intelligence_source_text(assets, authority))
+        }
+        EnemyFleetSource::Invasion { target_city } => (
+            0x2e,
+            fill_brackets(&assets.ui_string(0x2762, 0x34), &[target_city]),
+        ),
+    };
+    for (offset, tag, size, alignment) in [
+        (0, fourcc!("titl"), 14, 1),
+        (1, fourcc!("lab1"), 10, 3),
+        (2, fourcc!("lab2"), 10, 3),
+        (3, fourcc!("lab3"), 12, 0),
+        (4, fourcc!("lab4"), 10, 3),
+    ] {
+        let text = assets.get_string(0x2762, first + offset);
+        insert_styled_text(commands, assets, view.find(tag), &text, size, alignment);
+    }
     let composition = ship_composition_text(assets, &report.composition);
-    let source = intelligence_source_text(assets, &report.authority);
-    insert_styled_text(commands, assets, view.find(fourcc!("titl")), &title, 14, 1);
-    insert_styled_text(commands, assets, view.find(fourcc!("lab1")), &lab1, 10, 3);
-    insert_styled_text(commands, assets, view.find(fourcc!("lab2")), &lab2, 10, 3);
-    insert_styled_text(commands, assets, view.find(fourcc!("lab3")), &lab3, 12, 0);
-    insert_styled_text(commands, assets, view.find(fourcc!("lab4")), &lab4, 10, 3);
     insert_styled_text(
         commands,
         assets,
@@ -1276,7 +1281,7 @@ fn navy_roster_toggles_the_live_ship_without_resetting_the_second_page() -> anyh
             location,
             nation,
             false,
-            -1,
+            None,
             members,
         ),
     );
@@ -1545,4 +1550,66 @@ fn insert_styled_text(
         line_height,
         TextColor(Color::BLACK),
     ));
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn invasion_marker_uses_the_beachhead_report_and_target_city() -> anyhow::Result<()> {
+    use crate::ui::{insert_game_session_world, retail::RetailTag, test_support};
+
+    let mut parts = test_support::beginning_of_game_parts();
+    let zone = OceanZoneId::new(0);
+    let nation = NationId::new(2);
+    let ship = parts.object_ids.ship();
+    parts.ships.insert(
+        ship,
+        ShipState {
+            ship_type: ShipType::Frigate,
+            location: zone,
+            aggression: NavalAggression::Balanced,
+            nation,
+            name: "Scout".into(),
+            strength: 900,
+            experience: 0,
+            selection: ShipSelection::Available,
+        },
+    );
+    let force = parts.object_ids.task_force();
+    let target = ProvinceId::new(0);
+    parts.map.provinces[target].name = "Haven".into();
+    parts.task_forces.insert(
+        force,
+        TaskForceState::from_parts(
+            NavalAggression::Balanced,
+            TaskForceOrder::Marines,
+            TaskForceTarget::Province(target),
+            zone,
+            nation,
+            false,
+            None,
+            [(ship, true)].into_iter().collect(),
+        ),
+    );
+    let mut app = test_support::retail_app(AppState::StrategicMap)?;
+    insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    app.add_systems(Update, bind_added_fleet_reports);
+    spawn_fleet_report(
+        &mut app.world_mut().commands(),
+        FleetReportKind::Invasion { zone, force },
+    );
+    app.world_mut().flush();
+    app.update();
+    let mut labels = app.world_mut().query::<(&RetailTag, &Text)>();
+    for (tag, expected) in [
+        (fourcc!("titl"), "Enemy Beachhead Report"),
+        (fourcc!("adam"), "Coastwatchers in Haven"),
+    ] {
+        let (_, text) = labels
+            .iter(app.world())
+            .find(|(id, _)| id.0 == tag)
+            .unwrap();
+        assert_eq!(text.0, expected);
+    }
+    Ok(())
 }

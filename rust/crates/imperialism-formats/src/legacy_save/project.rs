@@ -462,7 +462,7 @@ fn task_force_states(
                         .expect("retail task force has a location"),
                     nation_id_from_retail_i16(force.nation),
                     force.defeated != 0,
-                    force.ingot_tile,
+                    optional_tile_id(i32::from(force.ingot_tile)),
                     ships,
                 ),
             ))
@@ -673,7 +673,7 @@ impl LegacyTerrainTile {
             province: optional_province_id(self.city_record_index),
             gate: self.gate,
             per_tile_visited: self.per_tile_visited,
-            tile_action_ordinal: self.tile_action_ordinal,
+            invasion_force_index: optional_u16(self.tile_action_ordinal),
             development: TileDevelopment {
                 surface: DevelopmentLevel::new((self.development_classes as u8) & 0x0f),
                 extractive: DevelopmentLevel::new((self.development_classes as u8) >> 4),

@@ -814,7 +814,7 @@ fn navy_dto(state: &GameState) -> LegacyNavyState {
                     .expect("task-force location ordinal fits a save short"),
                 nation: i16::from(force.nation.get()),
                 defeated: u8::from(force.defeated),
-                ingot_tile: force.ingot_tile,
+                ingot_tile: option_i16(force.order_marker.map(TileId::get)),
                 ships: force
                     .ships()
                     .map(|(ship, selected)| {
@@ -1040,7 +1040,7 @@ fn tile_dto(tile: &TileState) -> LegacyTerrainTile {
             .action
             .map(|action| action.retail() as i8)
             .unwrap_or(-1),
-        tile_action_ordinal: tile.tile_action_ordinal,
+        tile_action_ordinal: option_i16(tile.invasion_force_index),
         active_flags: tile.flags.bits(),
     }
 }
