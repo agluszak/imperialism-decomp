@@ -340,11 +340,17 @@ impl GameState {
                 }
                 auto.province_targets[province] = AiTargetState::Unmarked;
             }
+            // KillUnitsIn first removes the old owner's civilians in this province.
+            self.remove_civilians_where(|unit, map| {
+                unit.nation == old_owner.nation()
+                    && unit
+                        .location
+                        .tile()
+                        .is_some_and(|tile| map[tile].province == Some(province))
+            });
             self.nations.majors[&old_owner].lose_province(
                 old_owner,
                 province,
-                &self.map,
-                &mut self.civilian_units,
                 &mut self.military_units,
                 &mut self.missions,
             );

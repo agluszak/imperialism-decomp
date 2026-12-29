@@ -124,17 +124,12 @@ impl GameState {
             let other = MajorNationId::new(index as u8).nation();
             other != owner && self.nation_is_present(other) && self.at_war(owner, other)
         });
-        self.civilian_units.retain(|_, unit| {
-            let Some(tile) = unit.location.tile() else {
-                return true;
-            };
-            if !tiles.contains(&tile) {
-                return true;
-            }
-            let Some(owner) = MajorNationId::from_nation(unit.owner_nation) else {
-                return true;
-            };
-            !enemies[usize::from(owner.get())]
+        self.remove_civilians_where(|unit, _| {
+            unit.location
+                .tile()
+                .is_some_and(|tile| tiles.contains(&tile))
+                && MajorNationId::from_nation(unit.owner_nation)
+                    .is_some_and(|owner| enemies[usize::from(owner.get())])
         });
     }
 

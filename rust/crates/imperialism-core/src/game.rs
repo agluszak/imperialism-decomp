@@ -44,8 +44,6 @@ pub struct GameState {
     pub(crate) nations: Nations,
     pub(crate) military_units: IndexMap<MilitaryUnitId, MilitaryUnitState>,
     pub(crate) civilian_units: IndexMap<CivilianUnitId, CivilianUnitState>,
-    #[serde(default)]
-    pub(crate) civilian_stack_order: Vec<CivilianUnitId>,
     pub(crate) object_ids: ObjectIdAllocator,
     pub(crate) ships: IndexMap<ShipId, ShipState>,
     pub(crate) admirals: IndexMap<AdmiralId, AdmiralState>,
@@ -94,7 +92,17 @@ pub struct GameStateParts {
 
 impl GameState {
     /// Assembles authoritative state from loader-built parts.
-    pub fn from_parts(parts: GameStateParts) -> Self {
+    pub fn from_parts(mut parts: GameStateParts) -> Self {
+        // Loading places each civilian at the front of its tile in file order.
+        // Subsequent movement changes tile order independently of the roster.
+        let mut depths = std::collections::HashMap::new();
+        for unit in parts.civilian_units.values_mut().rev() {
+            if let Some(tile) = unit.location.tile() {
+                let depth = depths.entry(tile).or_insert(0);
+                unit.stack_depth = *depth;
+                *depth += 1;
+            }
+        }
         let mut state = Self {
             turn: parts.turn,
             unit_ids: parts.unit_ids,
@@ -107,7 +115,6 @@ impl GameState {
             nations: parts.nations,
             military_units: parts.military_units,
             civilian_units: parts.civilian_units,
-            civilian_stack_order: Vec::new(),
             object_ids: parts.object_ids,
             ships: parts.ships,
             admirals: parts.admirals,
@@ -124,7 +131,6 @@ impl GameState {
                 state.elect_task_force_flagship(force);
             }
         }
-        state.rebuild_civilian_stack_order();
         state
     }
 

@@ -1,8 +1,8 @@
 use crate::{
-    CivilianLocation, CivilianUnitKind, CivilianUnitState, CivilianWorkOrder, Difficulty,
-    GameState, MajorNationId, MilitaryOrderCode, MilitaryUnitKind, MilitaryUnitState, NationId,
-    NavalAggression, OceanZoneId, PendingActionKind, ProducedUnit, ProvinceId, ShipSelection,
-    ShipState, ShipType, TileFlags, TileId, TileOwnerTag,
+    CivilianLocation, CivilianUnitKind, CivilianUnitState, Difficulty, GameState, MajorNationId,
+    MilitaryOrderCode, MilitaryUnitKind, MilitaryUnitState, NationId, NavalAggression, OceanZoneId,
+    PendingActionKind, ProducedUnit, ProvinceId, ShipSelection, ShipState, ShipType, TileFlags,
+    TileId, TileOwnerTag,
 };
 #[cfg(test)]
 use crate::{CivilianUnitId, MapMgr, MilitaryUnitId, TurnSummary};
@@ -156,24 +156,14 @@ impl GameState {
         self.insert_idle_civilian(nation_id, kind, location);
     }
 
-    fn insert_idle_civilian(
+    pub(crate) fn insert_idle_civilian(
         &mut self,
         nation_id: NationId,
         kind: CivilianUnitKind,
         location: CivilianLocation,
     ) {
         let id = self.unit_ids.next_civilian();
-        let unit = CivilianUnitState {
-            nation: nation_id,
-            unit_type: kind,
-            location,
-            order: CivilianWorkOrder::Idle,
-            completion: None,
-            owner_nation: nation_id,
-            roster_id: 0,
-            registered: false,
-        };
-        self.insert_civilian_unit(id, unit);
+        self.insert_civilian_unit(id, CivilianUnitState::idle(nation_id, kind, location));
     }
 
     /// `TCountry::InitialMilitia`.
@@ -509,17 +499,12 @@ mod tests {
         }
     }
 
-    fn civilian(_id: i32, nation: u8, tile: TileId) -> CivilianUnitState {
-        CivilianUnitState {
-            nation: NationId::new(nation),
-            unit_type: CivilianUnitKind::Miner,
-            location: crate::CivilianLocation::OnMap(tile),
-            order: CivilianWorkOrder::Idle,
-            completion: None,
-            owner_nation: NationId::new(nation),
-            roster_id: 0,
-            registered: false,
-        }
+    fn civilian(nation: u8, tile: TileId) -> CivilianUnitState {
+        CivilianUnitState::idle(
+            NationId::new(nation),
+            CivilianUnitKind::Miner,
+            CivilianLocation::OnMap(tile),
+        )
     }
 
     fn world() -> MapMgr {
@@ -609,7 +594,7 @@ mod tests {
         state.map[first_neighbor].owner_nation = Some(crate::TileOwnerTag::new(0));
         state
             .civilian_units
-            .insert(CivilianUnitId::new(1), civilian(1, 0, start));
+            .insert(CivilianUnitId::new(1), civilian(0, start));
 
         assert_eq!(
             state.find_reachable_recruit_spawn_tile(start, false),
@@ -638,7 +623,7 @@ mod tests {
         state.map[start].owner_nation = Some(crate::TileOwnerTag::new(0));
         state
             .civilian_units
-            .insert(CivilianUnitId::new(1), civilian(1, 1, start));
+            .insert(CivilianUnitId::new(1), civilian(1, start));
 
         assert_eq!(
             state.find_reachable_recruit_spawn_tile(start, false),
@@ -658,7 +643,7 @@ mod tests {
         state.map[first_neighbor].owner_nation = Some(crate::TileOwnerTag::new(0));
         state
             .civilian_units
-            .insert(CivilianUnitId::new(40), civilian(40, 0, start));
+            .insert(CivilianUnitId::new(40), civilian(0, start));
         state.produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Forester, 2);
 
         assert_eq!(state.civilian_units.len(), 2);
