@@ -85,15 +85,17 @@ fn select_city_production_policy_band(rng: &mut RngState, treasury: f32) -> usiz
 
 impl GameState {
     pub(crate) fn rebalance_ai_transport(&mut self, nation: MajorNationId) {
-        let summary = {
-            let city = self.nations.city_mut(nation);
-            let population_order = city.orders.population_growth.quantity;
-            *city.refresh_unreserved_city_needs(population_order)
-        };
+        self.nations
+            .city_mut(nation)
+            .refresh_unreserved_city_needs();
 
         let mut unfilled = 0_i16;
         for resource in [ResourceKind::Grain, ResourceKind::Fruit] {
-            let requested = summary[resource];
+            let requested = self
+                .nations
+                .city(nation)
+                .population
+                .predicted_need(resource);
             let allocated = self.request_ai_resource(
                 nation,
                 resource,
@@ -103,7 +105,11 @@ impl GameState {
             unfilled += requested - allocated;
         }
 
-        let animal_need = summary[ResourceKind::Livestock];
+        let animal_need = self
+            .nations
+            .city(nation)
+            .population
+            .predicted_need(ResourceKind::Livestock);
         let fish = self.request_ai_resource(
             nation,
             ResourceKind::Fish,
@@ -145,13 +151,10 @@ impl GameState {
             AiResourcePolicy::FOR_TRANSPORT,
         );
         for resource in ResourceKind::CITY_PRODUCTION {
-            let current = self.nations.majors[&nation].economy.need_current_by_type[resource];
-            self.request_ai_resource(
-                nation,
-                resource,
-                summary[resource] + current,
-                AiResourcePolicy::FOR_TRANSPORT,
-            );
+            let major = self.nations.major(nation);
+            let requested = major.city.population.predicted_need(resource)
+                + major.economy.need_current_by_type[resource];
+            self.request_ai_resource(nation, resource, requested, AiResourcePolicy::FOR_TRANSPORT);
         }
     }
 

@@ -466,6 +466,42 @@ mod tests {
     }
 
     #[test]
+    fn ai_transport_refreshes_and_publishes_needs_once_before_allocating() {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        let major = state.nations.major_mut(nation);
+        major.city.orders.population_growth.quantity = 1;
+        major.city.reserved_by_type[ResourceKind::Grain] = 1;
+        major.city.reserved_by_type[ResourceKind::Fish] = 1;
+        major.city.population.predicted_need_by_resource[ResourceKind::Arms] = 6;
+        major.city.reserved_by_type[ResourceKind::Arms] = 2;
+        major.economy.capacities.transport = 16;
+        for kind in [
+            ResourceKind::Grain,
+            ResourceKind::Fruit,
+            ResourceKind::Fish,
+            ResourceKind::Livestock,
+        ] {
+            major.economy.need_current_by_type[kind] = 5;
+        }
+
+        state.rebalance_ai_transport(nation);
+
+        let major = state.nations.major(nation);
+        let cached = major.city.population.predicted_need_by_resource();
+        assert_eq!(cached[ResourceKind::Grain], 3);
+        assert_eq!(cached[ResourceKind::Fruit], 2);
+        assert_eq!(cached[ResourceKind::Livestock], 1);
+        assert_eq!(cached[ResourceKind::Arms], 4);
+        let targets = &major.economy.need_target_by_type;
+        assert_eq!(targets[ResourceKind::Grain], 3);
+        assert_eq!(targets[ResourceKind::Fruit], 2);
+        assert_eq!(targets[ResourceKind::Fish], 1);
+        assert_eq!(targets[ResourceKind::Livestock], 0);
+        assert_eq!(major.economy.capacities.reserved_transport, 6);
+    }
+
+    #[test]
     fn owned_region_development_skips_the_capital_and_leaves_last_turn_tick() {
         let mut state = game_state();
         let nation = MajorNationId::new(0);

@@ -67,26 +67,22 @@ impl CityState {
         true
     }
 
-    /// Mirrors `TCity::GetCitySummaryRecordSlot74` after the population need
-    /// vector has been refreshed.
-    pub fn refresh_unreserved_city_needs(
-        &mut self,
-        supported_order_quantity: i16,
-    ) -> &ResourceTable<i16> {
+    /// One projected TCity::GetUnmetNeeds entry, without publishing a new
+    /// population summary to transport or the save file.
+    pub(crate) fn unreserved_need(&self, resource: ResourceKind) -> i16 {
+        let predicted = self
+            .population
+            .predicted_need_after_refresh(resource, self.orders.population_growth.quantity);
+        after_reservations(resource, predicted, &self.reserved_by_type)
+    }
+
+    /// The AI needs the full summary and leaves it in the population's cache.
+    pub(crate) fn refresh_unreserved_city_needs(&mut self) -> &ResourceTable<i16> {
         let summary = self
             .population
-            .refresh_predicted_needs(supported_order_quantity);
-        for (resource, reserved) in &self.reserved_by_type {
-            let remaining = summary[resource];
-            if remaining != 0 {
-                summary[resource] = remaining - *reserved;
-                if resource == ResourceKind::Livestock {
-                    summary[resource] -= self.reserved_by_type[ResourceKind::Fish];
-                }
-                if summary[resource] < 0 {
-                    summary[resource] = 0;
-                }
-            }
+            .refresh_predicted_needs(self.orders.population_growth.quantity);
+        for (resource, need) in summary.iter_mut() {
+            *need = after_reservations(resource, *need, &self.reserved_by_type);
         }
         summary
     }
@@ -118,6 +114,21 @@ impl CityState {
     pub(crate) fn adjust_stock(&mut self, resource: ResourceKind, delta: i16) {
         self.stockpile.wrapping_add(resource, delta);
     }
+}
+
+fn after_reservations(
+    resource: ResourceKind,
+    predicted: i16,
+    reserved: &ResourceTable<i16>,
+) -> i16 {
+    if predicted == 0 {
+        return 0;
+    }
+    let mut remaining = predicted - reserved[resource];
+    if resource == ResourceKind::Livestock {
+        remaining -= reserved[ResourceKind::Fish];
+    }
+    remaining.max(0)
 }
 
 #[cfg(test)]
@@ -170,11 +181,46 @@ mod tests {
         state.reserved_by_type[ResourceKind::Grain] = 1;
         state.reserved_by_type[ResourceKind::Fruit] = 3;
         state.reserved_by_type[ResourceKind::Fish] = 1;
-        let summary = state.refresh_unreserved_city_needs(0);
+        let summary = state.refresh_unreserved_city_needs();
         assert_eq!(summary[ResourceKind::Grain], 3);
         assert_eq!(summary[ResourceKind::Fruit], 0);
         assert_eq!(summary[ResourceKind::Fish], 0);
         assert_eq!(summary[ResourceKind::Livestock], 0);
+    }
+
+    #[test]
+    fn projected_needs_match_the_next_refresh_without_changing_the_cache() {
+        let mut state = city();
+        state.orders.population_growth.quantity = 5;
+        state.population.predicted_need_by_resource = ResourceTable::from_fn(|_| 9);
+        state.reserved_by_type[ResourceKind::Grain] = 2;
+        state.reserved_by_type[ResourceKind::Fruit] = 4;
+        state.reserved_by_type[ResourceKind::Fish] = 1;
+        state.reserved_by_type[ResourceKind::Livestock] = 1;
+        state.reserved_by_type[ResourceKind::Arms] = 2;
+        state.reserved_by_type[ResourceKind::Hardware] = -1;
+
+        let projected = ResourceTable::from_fn(|kind| state.unreserved_need(kind));
+        assert_eq!(projected[ResourceKind::Grain], 4);
+        assert_eq!(projected[ResourceKind::Fruit], 0);
+        assert_eq!(projected[ResourceKind::Livestock], 1);
+        assert_eq!(projected[ResourceKind::Hardware], 0);
+        assert_eq!(projected[ResourceKind::Arms], 7);
+        assert!(
+            state
+                .population
+                .predicted_need_by_resource()
+                .values()
+                .all(|&need| need == 9)
+        );
+        assert_eq!(state.refresh_unreserved_city_needs(), &projected);
+
+        // Only food and the strike resources are rebuilt. Reservations on
+        // other resources continue to apply to the previously published need.
+        let second = state.refresh_unreserved_city_needs();
+        assert_eq!(second[ResourceKind::Grain], 4);
+        assert_eq!(second[ResourceKind::Livestock], 1);
+        assert_eq!(second[ResourceKind::Arms], 5);
     }
 
     #[test]

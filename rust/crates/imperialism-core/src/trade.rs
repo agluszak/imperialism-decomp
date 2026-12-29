@@ -575,7 +575,7 @@ impl GameState {
 }
 
 fn transport_allocation_total(
-    amounts: &ResourceTable<i16>,
+    amounts: &impl std::ops::Index<ResourceKind, Output = i16>,
     allocation: TransportAllocation,
 ) -> i16 {
     let (primary, secondary) = allocation.resources();
@@ -614,37 +614,10 @@ fn nation_transport_requirement(
     })
 }
 
-fn transport_row_consumed_stock(city: &CityState, allocation: TransportAllocation) -> i16 {
-    match allocation {
-        TransportAllocation::COTTON_AND_WOOL => {
-            city.stockpile[ResourceKind::Cotton] + city.stockpile[ResourceKind::Wool]
-        }
-        TransportAllocation::FISH_AND_LIVESTOCK => {
-            city.stockpile[ResourceKind::Fish] + city.stockpile[ResourceKind::Livestock]
-        }
-        TransportAllocation::TIMBER
-        | TransportAllocation::COAL
-        | TransportAllocation::IRON
-        | TransportAllocation::OIL
-        | TransportAllocation::FABRIC
-        | TransportAllocation::LUMBER
-        | TransportAllocation::STEEL
-        | TransportAllocation::FUEL
-        | TransportAllocation::GRAIN
-        | TransportAllocation::FRUIT => city.stockpile[allocation.resources().0],
-        TransportAllocation::HORSES
-        | TransportAllocation::CLOTHING
-        | TransportAllocation::FURNITURE
-        | TransportAllocation::HARDWARE
-        | TransportAllocation::GEMS
-        | TransportAllocation::GOLD => 0,
-    }
-}
-
 fn transport_row_limit(major: &MajorNation, allocation: TransportAllocation) -> Option<i16> {
     Some(
         (nation_transport_requirement(major, allocation)?
-            - transport_row_consumed_stock(&major.city, allocation))
+            - transport_allocation_total(&major.city.stockpile, allocation))
         .max(0),
     )
 }
@@ -1057,6 +1030,27 @@ mod tests {
                 TradePolicyScore::new(expected)
             );
         }
+    }
+
+    #[test]
+    fn transport_limits_pool_stock_in_the_same_rows_as_available_goods() {
+        let nation = MajorNationId::new(6);
+        let mut game = state();
+        let city = game.nations.city_mut(nation);
+        city.production_orders[CityFacilitySlot::TextileMill] = 3;
+        city.stockpile[ResourceKind::Cotton] = 2;
+        city.stockpile[ResourceKind::Wool] = 3;
+        city.population.predicted_need_by_resource[ResourceKind::Livestock] = 8;
+        city.stockpile[ResourceKind::Fish] = 2;
+        city.stockpile[ResourceKind::Livestock] = 3;
+        city.population.predicted_need_by_resource[ResourceKind::Grain] = 4;
+        city.stockpile[ResourceKind::Grain] = 5;
+
+        let limit = |row| game.transport_row_status(nation, row).limit;
+        assert_eq!(limit(TransportAllocation::COTTON_AND_WOOL), Some(1));
+        assert_eq!(limit(TransportAllocation::FISH_AND_LIVESTOCK), Some(3));
+        assert_eq!(limit(TransportAllocation::GRAIN), Some(0));
+        assert_eq!(limit(TransportAllocation::GOLD), None);
     }
 
     #[test]

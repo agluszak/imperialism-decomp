@@ -305,14 +305,11 @@ impl GameState {
     }
 
     fn evaluate_resources(&mut self, nation: MajorNationId, tile: TileId) -> i16 {
-        let order_quantity = self.nations.city(nation).orders.population_growth.quantity;
-        let summary = *self
-            .nations
-            .city_mut(nation)
-            .refresh_unreserved_city_needs(order_quantity);
         let yields = self.projected_town_yield(nation, tile);
-        let interior = &self.nations.majors[&nation].economy.interior_civilian;
-        let need_current = &self.nations.majors[&nation].economy.need_current_by_type;
+        let major = self.nations.major_mut(nation);
+        let summary = major.city.refresh_unreserved_city_needs();
+        let interior = &major.economy.interior_civilian;
+        let need_current = &major.economy.need_current_by_type;
         let mut score = 0_i16;
         for resource in [
             ResourceKind::Cotton,

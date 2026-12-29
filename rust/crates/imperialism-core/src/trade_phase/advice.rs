@@ -65,23 +65,20 @@ impl GameState {
             Fuel => TransportAllocation::FUEL,
             Horses | Clothing | Furniture | Hardware | Arms => return 0,
             Food => {
-                // GetUnmetNeeds rebuilds the city's cached summary. Keep that
-                // scratch work local so redrawing advice never changes a turn.
-                let mut city = self.nations.city(buyer).clone();
-                let growth = self.city_order_quantity(buyer, CityOrderId::PopulationGrowth);
-                let needs = city.refresh_unreserved_city_needs(growth);
-                let need = needs[ResourceKind::Grain]
-                    .wrapping_add(needs[ResourceKind::Fruit])
-                    .wrapping_add(needs[ResourceKind::Livestock]);
-                return [
-                    ResourceKind::Food,
-                    ResourceKind::Livestock,
+                let city = self.nations.city(buyer);
+                // Fish reservations satisfy livestock demand, but this trade
+                // calculation excludes fish already in the warehouse.
+                let mut need = 0_i16;
+                for kind in [
                     ResourceKind::Grain,
                     ResourceKind::Fruit,
-                ]
-                .into_iter()
-                .fold(need, |total, kind| total.wrapping_sub(city.stockpile[kind]))
-                .max(0);
+                    ResourceKind::Livestock,
+                ] {
+                    need = need
+                        .wrapping_add(city.unreserved_need(kind))
+                        .wrapping_sub(city.stockpile[kind]);
+                }
+                return need.wrapping_sub(city.stockpile[ResourceKind::Food]).max(0);
             }
         };
         self.transport_requirement(buyer, row)
@@ -101,9 +98,15 @@ mod tests {
         city.reserved_by_type[ResourceKind::Fish] = 1;
         city.stockpile[ResourceKind::Fruit] = 1;
         city.stockpile[ResourceKind::Food] = 2;
+        city.stockpile[ResourceKind::Fish] = 10;
+        city.population.predicted_need_by_resource[ResourceKind::Grain] = 99;
         // Seven people need four grain, two fruit and one livestock.
         // Reserved fish meets the livestock need. Three more units are in stock.
         assert_eq!(game.industrial_need(buyer, TradeCommodity::Food), 3);
+        assert_eq!(
+            game.transport_requirement(buyer, TransportAllocation::GRAIN),
+            Some(99)
+        );
         game.nations.major_mut(buyer).city.stockpile[ResourceKind::Grain] = 4;
         assert_eq!(game.industrial_need(buyer, TradeCommodity::Food), 0);
     }
