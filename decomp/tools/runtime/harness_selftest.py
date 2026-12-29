@@ -3,29 +3,28 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import subprocess
 import tempfile
 import time
 
+from tools.runtime import wine
 from tools.runtime.catalog import RuntimeTestSpec, apply_expected_failure
+from tools.runtime.display import virtual_display
 from tools.runtime.protocol import (
     attach_captures_checksum,
     read_json_file,
+    resolve_captures_path,
     validate_result,
     write_empty_captures_sidecar,
 )
 
 
-def _windows_path(path: Path) -> str:
-    return "Z:" + str(path.resolve()).replace("/", "\\")
-
-
+@wine.wine_run_lock()
 def run_harness_selftest(
-    spec: RuntimeTestSpec, seed: int, build_dir: Path, result_dir: Path
+    spec: RuntimeTestSpec, seed: int, timeout_seconds: float, result_dir: Path
 ) -> int:
-    executable = build_dir / "ImperialismRuntimeSelfTest.exe"
+    executable = wine.BUILD_DIR / "ImperialismRuntimeSelfTest.exe"
     if not executable.is_file():
         raise SystemExit(f"missing {executable}; run `just runtime-test-build` first")
     result_dir.mkdir(parents=True, exist_ok=True)
@@ -33,80 +32,75 @@ def run_harness_selftest(
     native_result_path = result_dir / f"{spec.name}.native-result.json"
     result_path.unlink(missing_ok=True)
     native_result_path.unlink(missing_ok=True)
-    environment = os.environ.copy()
-    environment.setdefault("WINEDEBUG", "-all")
-    started = time.monotonic()
-    # Wine services may outlive the console test and inherit its pipes. Wait
-    # for the executable itself and keep its diagnostic output in a file.
-    with tempfile.TemporaryFile() as log:
-        completed = subprocess.run(
-            [
-                "wine",
-                str(executable.resolve()),
-                _windows_path(native_result_path),
-                spec.name,
-                str(seed),
-            ],
-            cwd=build_dir,
-            env=environment,
-            check=False,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-        )
+    prefix = wine.worktree_prefix()
+    environment = wine.prefix_environment(prefix)
+    # This is a console executable but still starts Wine services. Use the same
+    # isolated server as the game, including for the first run in a cold suite.
+    with virtual_display(environment), tempfile.TemporaryFile() as log:
+        started = time.monotonic()
+        wine.initialize_wine_prefix(prefix, environment)
+        command = [
+            "wine",
+            str(executable.resolve()),
+            wine.windows_path(native_result_path, environment),
+            spec.name,
+            str(seed),
+        ]
+        # Services can outlive the executable and inherit its output pipes.
+        try:
+            exit_code = subprocess.run(
+                command,
+                cwd=wine.BUILD_DIR,
+                env=environment,
+                check=False,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=timeout_seconds,
+            ).returncode
+        except subprocess.TimeoutExpired:
+            exit_code = None
         log.seek(0)
         diagnostic = log.read().decode(errors="replace").strip()
     duration = time.monotonic() - started
     raw = read_json_file(native_result_path)
-    if raw is None:
-        captures_path = write_empty_captures_sidecar(
-            result_dir, f"{spec.name}.captures.json"
-        )
-        result = {
-            "name": spec.name,
-            "seed": seed,
-            "status": "failed",
-            "captures_path": str((result_dir / captures_path).resolve()),
-            "failure": (
-                "native harness self-test produced no result; "
-                f"exit={completed.returncode} output={diagnostic}"
-            ),
-        }
+    failure = None
+    if exit_code is None:
+        failure = f"native harness self-test timed out after {timeout_seconds}s; output={diagnostic}"
+    elif raw is None:
+        failure = f"native harness self-test produced no result; exit={exit_code} output={diagnostic}"
     else:
         try:
             validate_result(raw, spec.name, seed)
             attach_captures_checksum(raw, native_result_path)
         except (ValueError, OSError) as error:
-            captures_path = write_empty_captures_sidecar(
-                result_dir, f"{spec.name}.captures.json"
-            )
-            result = {
-                "name": spec.name,
-                "seed": seed,
-                "status": "failed",
-                "captures_path": str((result_dir / captures_path).resolve()),
-                "failure": f"invalid native harness self-test result: {error}",
-            }
+            failure = f"invalid native harness self-test result: {error}"
         else:
             result = dict(raw)
-            if not Path(str(result.get("captures_path", ""))).is_absolute():
-                result["captures_path"] = str(
-                    (native_result_path.parent / str(result["captures_path"])).resolve()
-                )
+            result["captures_path"] = str(resolve_captures_path(raw, native_result_path).resolve())
+    if failure:
+        captures_path = write_empty_captures_sidecar(result_dir, f"{spec.name}.captures.json")
+        result = {
+            "name": spec.name,
+            "seed": seed,
+            "status": "failed",
+            "captures_path": str((result_dir / captures_path).resolve()),
+            "failure": failure,
+        }
     if result.get("status") == "failed" and not result.get("failure"):
         result["failure"] = "native harness self-test failed"
-    if completed.returncode != 0 and result.get("status") == "passed":
+    if exit_code != 0 and result.get("status") == "passed":
         result["status"] = "failed"
-        result["failure"] = f"native harness self-test exited {completed.returncode}"
+        result["failure"] = f"native harness self-test exited {exit_code}"
     apply_expected_failure(spec, result)
     result["host"] = {
         "execution": "native_harness",
         "duration_seconds": round(duration, 3),
-        "exit_code": completed.returncode,
+        "exit_code": exit_code,
     }
     result["summary"] = {
         "duration_seconds": round(duration, 3),
         "phase": "finished",
-        "classification": None,
+        "classification": "action_timeout" if exit_code is None else None,
         "action": "native_harness_self_test",
         "artifact_path": str(result_path),
         "primary_failure": result.get("failure"),

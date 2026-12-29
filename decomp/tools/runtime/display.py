@@ -21,11 +21,14 @@ from contextlib import contextmanager
 from pathlib import Path
 import json
 import os
+import selectors
 import shutil
 import signal
 import subprocess
 import sys
 import time
+
+from tools.runtime import wine
 
 # Xvfb writes the display number it chose to a pipe, which avoids racing another
 # session for a hard-coded number -- several runtime tests can run concurrently.
@@ -64,14 +67,21 @@ def virtual_display(environment: dict[str, str], log_path: Path | None = None):
     # A live worktree-scoped Xvfb is reused rather than restarted. wineserver is kept
     # warm across runs and stays bound to whatever display it started on, so a per-run
     # display would leave it pointing at a dead server on the next test.
-    live = _live_worktree_display()
-    if live is not None:
-        reused, _ = live
-        environment["DISPLAY"] = reused
-        environment["IMPERIALISM_WINE_VIRTUAL_DESKTOP"] = "1"
-        yield reused
-        return
+    # Debugger runs have independent prefixes and bypass the Wine run lock.
+    # Serialize lookup and publication only, so they can share the server.
+    with wine.worktree_lock("xvfb-display.lock"):
+        live = _live_worktree_display()
+        display = live[0] if live is not None else _start_worktree_display(log_path)
+    environment["DISPLAY"] = display
+    environment["IMPERIALISM_WINE_VIRTUAL_DESKTOP"] = "1"
+    try:
+        yield display
+    finally:
+        environment.pop("DISPLAY", None)
+        environment.pop("IMPERIALISM_WINE_VIRTUAL_DESKTOP", None)
 
+
+def _start_worktree_display(log_path: Path | None) -> str:
     binary = _xvfb_binary()
     if binary is None:
         raise RuntimeError(
@@ -83,7 +93,6 @@ def virtual_display(environment: dict[str, str], log_path: Path | None = None):
     read_fd, write_fd = os.pipe()
     process: subprocess.Popen[bytes] | None = None
     try:
-        os.set_inheritable(write_fd, True)
         process = subprocess.Popen(
             [
                 binary,
@@ -116,20 +125,18 @@ def virtual_display(environment: dict[str, str], log_path: Path | None = None):
             )
 
         display = f":{display_number}"
-        environment["DISPLAY"] = display
-        environment["IMPERIALISM_WINE_VIRTUAL_DESKTOP"] = "1"
         _record_worktree_display(display, process.pid)
-        try:
-            yield display
-        finally:
-            environment.pop("DISPLAY", None)
-            environment.pop("IMPERIALISM_WINE_VIRTUAL_DESKTOP", None)
+        return display
+    except BaseException:
+        # Without a published PID no later run can find the detached server.
+        if process is not None:
+            process.kill()
+            process.wait()
+        raise
     finally:
         if write_fd != -1:
             os.close(write_fd)
         os.close(read_fd)
-        # Deliberately left running: it is worktree-scoped and the warm wineserver is
-        # bound to it. `just runtime-clean` reaps it.
         if log_handle is not None:
             log_handle.close()
 
@@ -138,29 +145,21 @@ def _read_display_number(read_fd: int, process: subprocess.Popen[bytes]) -> str 
     """Wait for Xvfb to announce its display number; None if it never does."""
     deadline = time.monotonic() + _STARTUP_TIMEOUT_SECONDS
     collected = b""
-    os.set_blocking(read_fd, False)
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            return None
-        try:
+    with selectors.DefaultSelector() as selector:
+        selector.register(read_fd, selectors.EVENT_READ)
+        while len(collected) < 32 and selector.select(deadline - time.monotonic()):
             chunk = os.read(read_fd, 32)
-        except BlockingIOError:
-            time.sleep(0.05)
-            continue
-        if not chunk:
-            time.sleep(0.05)
-            continue
-        collected += chunk
-        if b"\n" in collected:
-            number = collected.split(b"\n", 1)[0].decode("ascii", "ignore").strip()
-            return number or None
+            if not chunk or process.poll() is not None:
+                return None
+            collected += chunk
+            if b"\n" in collected:
+                number = collected.partition(b"\n")[0]
+                return number.decode("ascii") if number.isdigit() else None
     return None
 
 
 def _display_state_path() -> Path:
-    from tools.runtime.wine import BUILD_DIR
-
-    return BUILD_DIR / "xvfb-display.json"
+    return wine.BUILD_DIR / "xvfb-display.json"
 
 
 def _live_worktree_display() -> tuple[str, int] | None:
@@ -185,15 +184,16 @@ def _live_worktree_display() -> tuple[str, int] | None:
 
 
 def stop_worktree_display() -> None:
-    live = _live_worktree_display()
-    if live is not None:
-        display, pid = live
-        try:
-            os.kill(pid, signal.SIGTERM)
-            print(f"stopped Xvfb {display} (pid {pid})")
-        except ProcessLookupError:
-            pass
-    _display_state_path().unlink(missing_ok=True)
+    with wine.worktree_lock("xvfb-display.lock"):
+        live = _live_worktree_display()
+        if live is not None:
+            display, pid = live
+            try:
+                os.kill(pid, signal.SIGTERM)
+                print(f"stopped Xvfb {display} (pid {pid})")
+            except ProcessLookupError:
+                pass
+        _display_state_path().unlink(missing_ok=True)
 
 
 def _record_worktree_display(display: str, pid: int) -> None:
