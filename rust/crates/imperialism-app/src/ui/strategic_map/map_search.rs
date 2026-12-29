@@ -157,6 +157,7 @@ fn bind_search_miss(
 
 #[cfg(test)]
 mod tests {
+    use super::super::map_interaction::OceanViewport;
     use super::*;
     use crate::ui::strategic_map::StrategicView;
     use crate::ui::test_support::beginning_of_game_parts;
@@ -207,15 +208,13 @@ mod tests {
                 origin: game.map().geometry().tile(22, 31).unwrap(),
             }
         );
-        let mut view = StrategicView::Overview {
-            origin: IVec2::ZERO,
-        };
+        let mut view = StrategicView::Overview(default());
         view.center_on(&game, tile);
         assert_eq!(
             view,
-            StrategicView::Overview {
+            StrategicView::Overview(OceanViewport {
                 origin: IVec2::new(19, 11)
-            }
+            })
         );
     }
 
@@ -227,15 +226,15 @@ mod tests {
             parts.map.provinces[ProvinceId::new(0)] = ProvinceState::default();
             let game = GameState::from_parts(parts);
             let tile = MapSearch::Province.target(&game, "").unwrap();
-            let mut view = StrategicView::Overview {
+            let mut view = StrategicView::Overview(OceanViewport {
                 origin: IVec2::new(12, 12),
-            };
+            });
             view.center_on(&game, tile);
             assert_eq!(
                 view,
-                StrategicView::Overview {
+                StrategicView::Overview(OceanViewport {
                     origin: IVec2::new(x, 0)
-                }
+                })
             );
         }
     }

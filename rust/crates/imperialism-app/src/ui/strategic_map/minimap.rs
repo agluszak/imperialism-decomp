@@ -5,7 +5,7 @@ use super::super::GameSession;
 use super::super::RetailUiAssets;
 use super::super::retail::RetailTree;
 use super::super::retail_raster::{IndexedRasterExt, indexed_picture};
-use super::map_interaction::{MapAction, StrategicMapSession, StrategicView};
+use super::map_interaction::{StrategicMapSession, StrategicView};
 use crate::RetailAssetsResource;
 use crate::ui::retail_palette::view_mgr_color;
 use bevy::picking::events::{PointerClick, PointerDrag, PointerDragEnd, PointerPress};
@@ -46,11 +46,9 @@ const MARKER_PALETTE: u8 = 0x13;
 #[cfg(test)]
 const WHITE_RGBA: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 
-#[derive(Component)]
+#[derive(Component, Default, PartialEq)]
 pub(crate) struct MiniMap {
     drag_pixel: Option<(i32, i32)>,
-    scroll_column: i32,
-    scroll_row: i32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,7 +67,7 @@ pub(crate) fn bind_minimap(
     origin: TileId,
 ) {
     let toolbar = tree.find(root, TOOL_TAG);
-    let (image, window) = compose_minimap(
+    let (image, _) = compose_minimap(
         &session.game,
         origin,
         assets.default_dib_palette(),
@@ -80,11 +78,7 @@ pub(crate) fn bind_minimap(
     commands.entity(toolbar).with_children(|parent| {
         parent
             .spawn((
-                MiniMap {
-                    drag_pixel: None,
-                    scroll_column: window.source_column,
-                    scroll_row: window.source_row,
-                },
+                MiniMap::default(),
                 Node {
                     position_type: PositionType::Absolute,
                     left: px(FRAME_X),
@@ -110,213 +104,105 @@ pub(crate) fn sync_minimap(
     map: Res<StrategicMapSession>,
     mut images: ResMut<Assets<Image>>,
     retail_assets: Res<RetailAssetsResource>,
-    mut minimaps: Query<(&mut MiniMap, &ImageNode)>,
+    minimaps: Query<(Ref<MiniMap>, &ImageNode)>,
 ) {
-    let (view_origin, marker) = active_minimap_view(&session, map.view);
-    let palette = retail_assets.assets().default_dib_palette();
-    for (mut minimap, image_node) in &mut minimaps {
-        if !session.is_changed() && !map.is_changed() && !minimap.is_added() {
+    for (minimap, image_node) in &minimaps {
+        if !session.is_changed() && !map.is_changed() && !minimap.is_changed() {
             continue;
         }
-        let drag_pixel = minimap.drag_pixel;
-        write_minimap(
-            &mut minimap,
-            image_node,
-            &mut images,
-            &session.game,
-            view_origin,
-            palette,
-            drag_pixel,
-            marker,
-        );
+        let (origin, marker) = active_minimap_view(&session.game, map.view);
+        if let Some(mut image) = images.get_mut(&image_node.image) {
+            *image = compose_minimap(
+                &session.game,
+                origin,
+                retail_assets.assets().default_dib_palette(),
+                minimap.drag_pixel,
+                marker,
+            )
+            .0;
+        }
     }
 }
 
 fn on_minimap_press(
     press: On<PointerPress>,
-    session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
-    mut images: ResMut<Assets<Image>>,
-    retail_assets: Res<RetailAssetsResource>,
-    mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap, &ImageNode)>,
+    mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap)>,
 ) {
-    if press.button != PointerButton::Primary {
-        return;
+    if press.button == PointerButton::Primary
+        && let Ok((cursor, mut minimap)) = minimaps.get_mut(press.entity)
+    {
+        minimap.drag_pixel = cursor_pixel(cursor);
     }
-    let Ok((cursor, mut minimap, image_node)) = minimaps.get_mut(press.entity) else {
-        return;
-    };
-    let Some(pixel) = cursor_pixel(cursor) else {
-        return;
-    };
-    let (view_origin, marker) = active_minimap_view(&session, map.view);
-    minimap.drag_pixel = Some(pixel);
-    write_minimap(
-        &mut minimap,
-        image_node,
-        &mut images,
-        &session.game,
-        view_origin,
-        retail_assets.assets().default_dib_palette(),
-        Some(pixel),
-        marker,
-    );
 }
 
 fn on_minimap_drag(
     drag: On<PointerDrag>,
-    session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
-    mut images: ResMut<Assets<Image>>,
-    retail_assets: Res<RetailAssetsResource>,
-    mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap, &ImageNode)>,
+    mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap)>,
 ) {
-    if drag.button != PointerButton::Primary {
-        return;
+    if drag.button == PointerButton::Primary
+        && let Ok((cursor, mut minimap)) = minimaps.get_mut(drag.entity)
+        && let Some(pixel) = cursor_pixel(cursor)
+        && minimap.drag_pixel != Some(pixel)
+    {
+        minimap.drag_pixel = Some(pixel);
     }
-    let Ok((cursor, mut minimap, image_node)) = minimaps.get_mut(drag.entity) else {
-        return;
-    };
-    let Some(pixel) = cursor_pixel(cursor) else {
-        return;
-    };
-    let (view_origin, marker) = active_minimap_view(&session, map.view);
-    minimap.drag_pixel = Some(pixel);
-    write_minimap(
-        &mut minimap,
-        image_node,
-        &mut images,
-        &session.game,
-        view_origin,
-        retail_assets.assets().default_dib_palette(),
-        Some(pixel),
-        marker,
-    );
 }
 
 fn on_minimap_click(
     click: On<PointerClick>,
-    mut session: ResMut<GameSession>,
+    session: Res<GameSession>,
     mut map: ResMut<StrategicMapSession>,
-    mut images: ResMut<Assets<Image>>,
-    retail_assets: Res<RetailAssetsResource>,
-    mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap, &ImageNode)>,
+    mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap)>,
 ) {
-    if click.button != PointerButton::Primary {
-        return;
+    if click.button == PointerButton::Primary
+        && let Ok((cursor, mut minimap)) = minimaps.get_mut(click.entity)
+    {
+        minimap.commit(cursor, &session.game, &mut map.view);
     }
-    let Ok((cursor, mut minimap, image_node)) = minimaps.get_mut(click.entity) else {
-        return;
-    };
-    commit_minimap_track(
-        cursor,
-        &mut minimap,
-        image_node,
-        &mut session,
-        &mut map,
-        &mut images,
-        retail_assets.assets().default_dib_palette(),
-    );
 }
 
 fn on_minimap_drag_end(
-    drag_end: On<PointerDragEnd>,
-    mut session: ResMut<GameSession>,
+    drag: On<PointerDragEnd>,
+    session: Res<GameSession>,
     mut map: ResMut<StrategicMapSession>,
-    mut images: ResMut<Assets<Image>>,
-    retail_assets: Res<RetailAssetsResource>,
-    mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap, &ImageNode)>,
+    mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap)>,
 ) {
-    if drag_end.button != PointerButton::Primary {
-        return;
-    }
-    let Ok((cursor, mut minimap, image_node)) = minimaps.get_mut(drag_end.entity) else {
-        return;
-    };
-    commit_minimap_track(
-        cursor,
-        &mut minimap,
-        image_node,
-        &mut session,
-        &mut map,
-        &mut images,
-        retail_assets.assets().default_dib_palette(),
-    );
-}
-
-fn commit_minimap_track(
-    cursor: &RelativeCursorPosition,
-    minimap: &mut MiniMap,
-    image_node: &ImageNode,
-    session: &mut GameSession,
-    map: &mut StrategicMapSession,
-    images: &mut Assets<Image>,
-    palette: &DibPalette,
-) {
-    let Some(drag_pixel) = minimap.drag_pixel else {
-        return;
-    };
-    let pixel = cursor_pixel_unclamped(cursor).unwrap_or(drag_pixel);
-    let marker = marker_size(map.view);
-    let (column, row) =
-        minimap_release_cell(pixel, minimap.scroll_column, minimap.scroll_row, marker);
-    map.apply(
-        &mut session.game,
-        MapAction::SetUpperLeft(IVec2::new(column, row)),
-    );
-    minimap.drag_pixel = None;
-    let (view_origin, marker) = active_minimap_view(session, map.view);
-    write_minimap(
-        minimap,
-        image_node,
-        images,
-        &session.game,
-        view_origin,
-        palette,
-        None,
-        marker,
-    );
-}
-
-fn write_minimap(
-    minimap: &mut MiniMap,
-    image_node: &ImageNode,
-    images: &mut Assets<Image>,
-    state: &GameState,
-    view_origin: TileId,
-    palette: &DibPalette,
-    drag_pixel: Option<(i32, i32)>,
-    marker: ViewportMarker,
-) {
-    let (image, window) = compose_minimap(state, view_origin, palette, drag_pixel, marker);
-    minimap.scroll_column = window.source_column;
-    minimap.scroll_row = window.source_row;
-    let Some(mut existing) = images.get_mut(&image_node.image) else {
-        return;
-    };
-    *existing = image;
-}
-
-fn marker_size(view: StrategicView) -> ViewportMarker {
-    if view.is_overview() {
-        OCEAN_MARKER
-    } else {
-        DETAILED_MARKER
+    if drag.button == PointerButton::Primary
+        && let Ok((cursor, mut minimap)) = minimaps.get_mut(drag.entity)
+    {
+        minimap.commit(cursor, &session.game, &mut map.view);
     }
 }
 
-fn active_minimap_view(session: &GameSession, view: StrategicView) -> (TileId, ViewportMarker) {
-    let marker = marker_size(view);
+impl MiniMap {
+    fn commit(
+        &mut self,
+        cursor: &RelativeCursorPosition,
+        game: &GameState,
+        view: &mut StrategicView,
+    ) {
+        let Some(last) = self.drag_pixel.take() else {
+            return;
+        };
+        let pixel = cursor_pixel_unclamped(cursor).unwrap_or(last);
+        let (origin, marker) = active_minimap_view(game, *view);
+        let window = minimap_window(origin, marker);
+        let (column, row) =
+            minimap_release_cell(pixel, window.source_column, window.source_row, marker);
+        view.set_upper_left(game, IVec2::new(column, row));
+    }
+}
+
+fn active_minimap_view(game: &GameState, view: StrategicView) -> (TileId, ViewportMarker) {
     match view {
-        StrategicView::Detailed { origin } => (origin, marker),
-        StrategicView::Overview { origin } => {
-            let origin = session
-                .game
+        StrategicView::Detailed { origin } => (origin, DETAILED_MARKER),
+        StrategicView::Overview(ocean) => {
+            let origin = game
                 .map()
                 .geometry()
-                .tile(origin.y as u16, origin.x as u16)
+                .tile(ocean.origin.y as u16, ocean.origin.x as u16)
                 .expect("retail ocean origin is inside the map");
-            (origin, marker)
+            (origin, OCEAN_MARKER)
         }
     }
 }

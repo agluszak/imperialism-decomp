@@ -1,6 +1,6 @@
 //! `TWorldView::HandleMapClickByInteractionMode` (0x005964b0).
 
-use super::map_interaction::{MapAction, StrategicMapSession, StrategicSelection, StrategicView};
+use super::map_interaction::{StrategicMapSession, StrategicSelection, StrategicView};
 use super::map_modals::{
     spawn_army_report, spawn_civilian_report, spawn_developer_purchase,
     spawn_engineer_construction, spawn_fleet_report, spawn_garrison, spawn_navy_roster,
@@ -146,15 +146,10 @@ pub(super) fn on_strategic_map_click(
         StrategicView::Detailed { origin } => land.get(click.entity).ok().and_then(|cursor| {
             strategic_base_terrain_tile_at_cursor(&session.game, origin, cursor)
         }),
-        StrategicView::Overview { origin } => {
-            ocean_maps.get(click.entity).ok().and_then(|cursor| {
-                ocean_tile_at_cursor(
-                    &session.game,
-                    cursor,
-                    &super::map_interaction::OceanViewport { origin },
-                )
-            })
-        }
+        StrategicView::Overview(viewport) => ocean_maps
+            .get(click.entity)
+            .ok()
+            .and_then(|cursor| ocean_tile_at_cursor(&session.game, cursor, &viewport)),
     };
     let Some(tile) = tile else {
         return;
@@ -192,7 +187,7 @@ fn handle_map_click_by_interaction_mode(
             }
             if apply_civilian_tile_order(commands, session, &mut map.selection, audio, tile, nation)
             {
-                map.cycle_selection(&mut session.game);
+                map.cycle_selection(&mut session.game, commands);
             }
         }
         StrategicSelection::Army(pending) => {
@@ -213,7 +208,7 @@ fn handle_map_click_by_interaction_mode(
             if let Some(pending) = pending
                 && apply_army_selected(commands, session, map, nation, pending, tile)
             {
-                map.cycle_selection(&mut session.game);
+                map.cycle_selection(&mut session.game, commands);
             }
         }
         StrategicSelection::Navy { .. } => {
@@ -231,7 +226,7 @@ fn handle_map_click_by_interaction_mode(
                 return;
             }
             if apply_navy_tile_click(commands, session, map, tile, nation) {
-                map.cycle_selection(&mut session.game);
+                map.cycle_selection(&mut session.game, commands);
             }
         }
         StrategicSelection::None => {
@@ -267,10 +262,7 @@ fn apply_army_unselected(
     {
         ArmyMapClickOutcome::Ignored => false,
         ArmyMapClickOutcome::SelectedProvince(province) => {
-            map.apply(
-                &mut session.game,
-                MapAction::Select(StrategicSelection::Army(Some(province))),
-            );
+            map.select(&session.game, StrategicSelection::Army(Some(province)));
             true
         }
         ArmyMapClickOutcome::Marched | ArmyMapClickOutcome::IssuedOrders => true,
@@ -294,10 +286,7 @@ fn apply_army_selected(
     {
         ArmyMapClickOutcome::Ignored | ArmyMapClickOutcome::OrderRejected(_) => false,
         ArmyMapClickOutcome::SelectedProvince(province) => {
-            map.apply(
-                &mut session.game,
-                MapAction::Select(StrategicSelection::Army(Some(province))),
-            );
+            map.select(&session.game, StrategicSelection::Army(Some(province)));
             true
         }
         ArmyMapClickOutcome::IssuedOrders | ArmyMapClickOutcome::Marched => true,
@@ -324,19 +313,12 @@ fn apply_civilian_selection_or_report(
     let Some((id, unit)) = session.game.civilian_on_tile_for_nation(tile, nation) else {
         return false;
     };
-    let idle = matches!(
-        unit.order(),
-        CivilianWorkOrder::Idle | CivilianWorkOrder::Sleep | CivilianWorkOrder::Later
-    );
     let city = session.game.map()[tile]
         .flags
         .contains(TileFlags::CITY_MARKER);
-    if idle {
+    if unit.order().is_selectable() {
         if input_flags == 2 || !city {
-            map.apply(
-                &mut session.game,
-                MapAction::Select(StrategicSelection::Civilian(Some(id))),
-            );
+            map.select(&session.game, StrategicSelection::Civilian(Some(id)));
             session.game.activate_civilian_selection(id);
             audio.play(commands, CIVILIAN_SELECTED_SOUND);
             return true;
@@ -460,7 +442,7 @@ fn apply_navy_selection(
     {
         NavySelectionClick::Ignored => false,
         NavySelectionClick::SelectZone { zone, force } => {
-            map.select_navy(&mut session.game, zone, force);
+            map.select_navy(&session.game, zone, force);
             true
         }
         click @ (NavySelectionClick::Intelligence { .. }
@@ -489,7 +471,7 @@ fn apply_navy_tile_click(
         NavyTileClick::Selection(selection) => {
             match selection {
                 NavySelectionClick::SelectZone { zone, force } => {
-                    map.select_navy(&mut session.game, zone, force);
+                    map.select_navy(&session.game, zone, force);
                 }
                 click @ (NavySelectionClick::Intelligence { .. }
                 | NavySelectionClick::InspectForce(_)
@@ -542,13 +524,9 @@ fn sync_strategic_map_cursor(
     mut requested: ResMut<RequestedCursor>,
 ) {
     let tile = match map.view {
-        StrategicView::Overview { origin } => ocean.iter().find_map(|cursor| {
-            ocean_tile_at_cursor(
-                &session.game,
-                cursor,
-                &super::map_interaction::OceanViewport { origin },
-            )
-        }),
+        StrategicView::Overview(viewport) => ocean
+            .iter()
+            .find_map(|cursor| ocean_tile_at_cursor(&session.game, cursor, &viewport)),
         StrategicView::Detailed { origin } => land.iter().find_map(|cursor| {
             strategic_base_terrain_tile_at_cursor(&session.game, origin, cursor)
         }),
@@ -775,7 +753,7 @@ mod tests {
         let nation = state.turn().active_nation;
         let mut session = GameSession::new(state);
         let mut map = StrategicMapSession::from_origin(TileId::new(1));
-        map.select_navy(&mut session.game, zone, Some(force));
+        map.select_navy(&session.game, zone, Some(force));
         assert_eq!(
             map.selection,
             StrategicSelection::Navy {
@@ -818,7 +796,7 @@ mod tests {
         let order = session.game.task_force(force).map(|entry| entry.order);
         assert_ne!(order, Some(TaskForceOrder::None));
 
-        map.cycle_selection(&mut session.game);
+        map.cycle_selection(&mut session.game, &mut World::new().commands());
         assert_ne!(
             session.game.task_force(force).map(|entry| entry.order),
             Some(TaskForceOrder::None)

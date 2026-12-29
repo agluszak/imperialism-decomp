@@ -780,21 +780,27 @@ fn selected_survey_feedback_precedes_the_order_marker() {
 }
 
 #[test]
-fn strategic_compose_key_tracks_rendered_overlay_facts_not_recruitment_search_state() {
+fn the_map_projection_reflects_live_markers_and_river_outlets() {
+    let (terrain, rivers, improvements, icons, overlays, orders) = synthetic_sprites();
+    let sprites = sprites_from(&terrain, &rivers, &improvements, &icons, &overlays, &orders);
     let mut fixture = MapFixture::new();
     let origin = fixture.origin;
-    let initial = strategic_map_compose_key(&fixture.state(), origin, None, None);
-
-    // Civilian eligibility is a pure predicate, not map tile state, so the
-    // compose key must remain stable.
-    let recruitment = strategic_map_compose_key(&fixture.state(), origin, None, None);
-    assert_eq!(initial, recruitment);
-
-    fixture.edit(|map, origin| map[origin].per_tile_visited = 1);
-    let marker = strategic_map_compose_key(&fixture.state(), origin, None, None);
-    assert_ne!(recruitment, marker);
-
-    fixture.edit(|map, origin| map.pending_river_mouth_tile = Some(origin));
-    let river_mouth = strategic_map_compose_key(&fixture.state(), origin, None, None);
-    assert_ne!(marker, river_mouth);
+    fixture.edit(|map, tile| {
+        map[tile].terrain = TerrainKind::Water;
+        map[tile].per_tile_visited = 0;
+        map.pending_river_mouth_tile = None;
+    });
+    let render = |fixture: &MapFixture| {
+        compose_strategic_map_picture(&fixture.state(), origin, None, sprites).pixels
+    };
+    let initial = render(&fixture);
+    fixture.edit(|map, tile| map[tile].per_tile_visited = 2);
+    let marker = render(&fixture);
+    assert!(marker != initial);
+    fixture.edit(|map, tile| {
+        map[tile].per_tile_visited = 0;
+        map.pending_river_mouth_tile = Some(tile);
+    });
+    let outlet = render(&fixture);
+    assert!(outlet != marker && outlet != initial);
 }

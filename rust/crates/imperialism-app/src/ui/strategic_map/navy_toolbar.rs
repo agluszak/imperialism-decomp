@@ -143,29 +143,32 @@ pub(super) fn bind_navy_toolbar(
     }
     commands.entity(tree.child(page, fourcc!("dfnd"))).observe(
         |_: On<Activate>,
+         mut commands: Commands,
          mut session: ResMut<GameSession>,
          mut map: ResMut<StrategicMapSession>| {
             if let Some(force) = map.selection.navy_force() {
                 session.game.drop_task_force_ships(force, false);
             }
-            map.cycle_selection(&mut session.game);
+            map.cycle_selection(&mut session.game, &mut commands);
         },
     );
     commands.entity(tree.child(page, fourcc!("done"))).observe(
         |_: On<Activate>,
+         mut commands: Commands,
          mut session: ResMut<GameSession>,
          mut map: ResMut<StrategicMapSession>| {
             if let Some(force) = map.selection.navy_force() {
                 session.game.drop_task_force_ships(force, true);
             }
-            map.cycle_selection(&mut session.game);
+            map.cycle_selection(&mut session.game, &mut commands);
         },
     );
     commands.entity(tree.child(page, fourcc!("next"))).observe(
         |_: On<Activate>,
+         mut commands: Commands,
          mut session: ResMut<GameSession>,
          mut map: ResMut<StrategicMapSession>| {
-            map.cycle_selection(&mut session.game);
+            map.cycle_selection(&mut session.game, &mut commands);
         },
     );
     commands.entity(tree.child(page, fourcc!("bomb"))).observe(
