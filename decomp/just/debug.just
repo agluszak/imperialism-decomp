@@ -57,8 +57,9 @@ diff-run scenario *args:
 #   just gdb-script --script session.gdb --seconds 60
 [doc('Scripted gdb session on the recomp via the winedbg gdb proxy')]
 [group('debug')]
+[positional-arguments]
 gdb-script *args:
-  uv run python -m tools.runtime.gdb_script {{args}}
+  uv run python -m tools.runtime.gdb_script "$@"
 
 # Run the recomp under winedbg from the retail install directory. By default breaks
 # on MessageBoxA, continues, prints a backtrace, and quits — useful for tracing

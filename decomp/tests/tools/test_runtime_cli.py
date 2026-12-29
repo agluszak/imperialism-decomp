@@ -5,18 +5,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 from threading import Barrier
 import unittest
-
-from tools.runtime import runner
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
+from tools.runtime import runner, wine
 from tools.runtime.catalog import RuntimeTestSpec
-from tools.runtime.cli import _suite_execution_order, run_determinism, run_one, run_suite
+from tools.runtime.cli import run_determinism, run_one, run_suite
 from tools.runtime.harness_selftest import run_harness_selftest
 from tools.runtime.models import HostResult, RunConfig
 from tools.runtime.runner import RunnerDependencies
@@ -96,6 +97,7 @@ class RuntimeSuiteTests(unittest.TestCase):
         ):
             self.assertEqual(run_one(args), 0)
         harness.assert_called_once()
+        self.assertEqual(harness.call_args.args[2], spec.default_timeout)
         game.assert_not_called()
 
     def test_harness_preserves_the_raw_native_envelope(self) -> None:
@@ -115,7 +117,11 @@ class RuntimeSuiteTests(unittest.TestCase):
                 execution="harness",
             )
 
-            def fake_run(*_args: object, **_kwargs: object) -> SimpleNamespace:
+            def fake_run(command, **kwargs) -> SimpleNamespace:
+                self.assertEqual(kwargs["env"]["WINEPREFIX"], str(build_dir / "wineprefix"))
+                self.assertEqual(kwargs["env"]["DISPLAY"], ":42")
+                self.assertEqual(kwargs["timeout"], 3.5)
+                self.assertEqual(command[2], r"Z:\result.json")
                 captures_path = result_dir / f"{spec.name}.captures.json"
                 captures_path.write_text("{}\n", encoding="utf-8")
                 native = {
@@ -129,10 +135,15 @@ class RuntimeSuiteTests(unittest.TestCase):
                 )
                 return SimpleNamespace(returncode=0, stderr="")
 
-            with patch(
-                "tools.runtime.harness_selftest.subprocess.run", side_effect=fake_run
+            with (
+                patch.object(wine, "BUILD_DIR", build_dir),
+                patch.object(wine, "initialize_wine_prefix") as initialize,
+                patch.object(wine, "windows_path", return_value=r"Z:\result.json"),
+                patch.dict(os.environ, {"IMPERIALISM_RUNTIME_DISPLAY": ":42"}),
+                patch("tools.runtime.harness_selftest.subprocess.run", side_effect=fake_run),
             ):
-                self.assertEqual(run_harness_selftest(spec, 7, build_dir, result_dir), 0)
+                self.assertEqual(run_harness_selftest(spec, 7, 3.5, result_dir), 0)
+                initialize.assert_called_once()
 
             native = json.loads(
                 (result_dir / f"{spec.name}.native-result.json").read_text(
@@ -153,26 +164,40 @@ class RuntimeSuiteTests(unittest.TestCase):
             self.assertIn("host", canonical)
             self.assertIn("summary", canonical)
 
-    def test_host_only_cases_run_before_the_shared_wine_prefix_starts(self) -> None:
-        first_game = RuntimeTestSpec(
-            "first_game", "FirstGame", ("pr",), "internal_invariant"
-        )
-        harness = RuntimeTestSpec(
-            "harness",
-            "Harness",
-            ("pr",),
-            "internal_invariant",
-            execution="harness",
-        )
-        second_game = RuntimeTestSpec(
-            "second_game", "SecondGame", ("pr",), "internal_invariant"
-        )
+    def test_harness_timeout_rejects_an_early_success_report(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(wine, "BUILD_DIR", Path(temporary)),
+            patch.object(wine, "initialize_wine_prefix"),
+            patch.object(wine, "windows_path", return_value=r"Z:\result.json"),
+            patch.dict(os.environ, {"IMPERIALISM_RUNTIME_DISPLAY": ":42"}),
+            patch("tools.runtime.harness_selftest.subprocess.run") as run,
+        ):
+            root = Path(temporary)
+            (root / "ImperialismRuntimeSelfTest.exe").touch()
+            spec = RuntimeTestSpec(
+                "harness", "Harness", ("pr",), "internal_invariant", execution="harness"
+            )
 
-        ordered = _suite_execution_order((first_game, harness, second_game))
+            def hang(command, **kwargs):
+                (root / "captures.json").write_text("{}", encoding="utf-8")
+                report = {
+                    "name": spec.name,
+                    "seed": 1,
+                    "status": "passed",
+                    "captures_path": "captures.json",
+                }
+                (root / "harness.native-result.json").write_text(
+                    json.dumps(report), encoding="utf-8"
+                )
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
 
-        self.assertEqual(
-            [test.name for test in ordered], ["harness", "first_game", "second_game"]
-        )
+            run.side_effect = hang
+            self.assertEqual(run_harness_selftest(spec, 1, 4.0, root), 1)
+            result = json.loads((root / "harness.json").read_text(encoding="utf-8"))
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(result["summary"]["classification"], "action_timeout")
+            self.assertIn("timed out after 4.0s", result["failure"])
 
     def test_parallel_cases_have_independent_options_and_one_lazy_ui_model_per_suite(self) -> None:
         tests = (

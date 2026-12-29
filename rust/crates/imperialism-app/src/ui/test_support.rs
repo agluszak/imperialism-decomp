@@ -1,8 +1,14 @@
+use crate::RetailAssetsResource;
 use imperialism_core::{GameState, GameStateParts, TileId};
-use imperialism_formats::{LegacyGameStateContext, LegacySaveV62};
+use imperialism_formats::{LegacyGameStateContext, LegacySaveV62, RetailAssets};
+use std::sync::LazyLock;
 
 pub const BEGINNING_OF_GAME: &[u8] =
     include_bytes!("../../../../../fixtures/retail/beginning_of_game.imp");
+
+static BEGINNING_SAVE: LazyLock<LegacySaveV62> = LazyLock::new(|| {
+    LegacySaveV62::parse(BEGINNING_OF_GAME).expect("valid beginning-of-game fixture")
+});
 
 pub fn beginning_context() -> LegacyGameStateContext {
     LegacyGameStateContext {
@@ -17,9 +23,7 @@ pub fn beginning_of_game() -> GameState {
 }
 
 pub fn beginning_map_view_origin() -> TileId {
-    LegacySaveV62::parse(BEGINNING_OF_GAME)
-        .unwrap()
-        .map_view_origin()
+    BEGINNING_SAVE.map_view_origin()
 }
 
 pub fn beginning_of_game_parts() -> GameStateParts {
@@ -27,17 +31,11 @@ pub fn beginning_of_game_parts() -> GameStateParts {
 }
 
 pub fn beginning_of_game_with(context: LegacyGameStateContext) -> GameState {
-    LegacySaveV62::parse(BEGINNING_OF_GAME)
-        .unwrap()
-        .game_state(context)
-        .unwrap()
+    BEGINNING_SAVE.game_state(context).unwrap()
 }
 
 pub fn beginning_of_game_parts_with(context: LegacyGameStateContext) -> GameStateParts {
-    LegacySaveV62::parse(BEGINNING_OF_GAME)
-        .unwrap()
-        .game_state_parts(context)
-        .unwrap()
+    BEGINNING_SAVE.game_state_parts(context).unwrap()
 }
 
 /// Zone-status LCG used by strategic-map presentation tests.
@@ -47,6 +45,18 @@ pub fn strategic_map_beginning_context() -> LegacyGameStateContext {
         map_generation_lcg: 0,
         zone_status_lcg: 3_916_827_792,
     }
+}
+
+fn retail_archives() -> anyhow::Result<RetailAssetsResource> {
+    // Share only the read-only archives. Each world owns its handles and mutable assets.
+    static ARCHIVES: LazyLock<anyhow::Result<RetailAssetsResource>> = LazyLock::new(|| {
+        let assets = RetailAssets::open(std::env::var("IMPERIALISM_RETAIL_DIR")?)?;
+        Ok(RetailAssetsResource::new(assets))
+    });
+    ARCHIVES
+        .as_ref()
+        .cloned()
+        .map_err(|error| anyhow::anyhow!("{error:#}"))
 }
 
 fn headless_app() -> bevy::prelude::App {
@@ -66,7 +76,6 @@ fn headless_app() -> bevy::prelude::App {
 /// Same plugins, assets and initial state as a cold launch, without a renderer.
 pub(super) fn game_app(save_dir: std::path::PathBuf) -> anyhow::Result<bevy::prelude::App> {
     use bevy::prelude::*;
-    let assets = imperialism_formats::RetailAssets::open(std::env::var("IMPERIALISM_RETAIL_DIR")?)?;
     let mut app = headless_app();
     app.init_resource::<Assets<Font>>()
         .init_resource::<ButtonInput<KeyCode>>()
@@ -75,21 +84,23 @@ pub(super) fn game_app(save_dir: std::path::PathBuf) -> anyhow::Result<bevy::pre
         .init_resource::<bevy::input_focus::InputFocusVisible>();
     app.world_mut()
         .spawn((Window::default(), bevy::window::PrimaryWindow));
-    crate::configure_game(&mut app, assets, None, save_dir)?;
+    crate::configure_game(&mut app, retail_archives()?, None, save_dir)?;
     Ok(app)
 }
 
 /// Test the generated scenes with the installed resources and no renderer.
 pub fn retail_app(initial: crate::AppState) -> anyhow::Result<bevy::prelude::App> {
-    use crate::{RetailAssetsResource, RetailFonts, ui};
+    use crate::{RetailFonts, ui};
     use bevy::prelude::*;
-    let assets = imperialism_formats::RetailAssets::open(std::env::var("IMPERIALISM_RETAIL_DIR")?)?;
+
+    let archives = retail_archives()?;
+    let assets = archives.assets();
     let mut fonts = Assets::default();
-    let retail_fonts = RetailFonts::load(&assets, &mut fonts)?;
+    let retail_fonts = RetailFonts::load(assets, &mut fonts)?;
     let mut app = headless_app();
     app.insert_state(initial)
         .insert_resource(ui::GameCatalog(assets.game_data()?))
-        .insert_resource(RetailAssetsResource::new(assets))
+        .insert_resource(archives)
         .insert_resource(fonts)
         .insert_resource(retail_fonts)
         .init_resource::<ui::GamePreferences>()

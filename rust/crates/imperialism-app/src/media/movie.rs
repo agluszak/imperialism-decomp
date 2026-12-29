@@ -221,11 +221,24 @@ mod tests {
         let assets = RetailAssets::open(root)?;
         for movie in [MovieId::Open, MovieId::Vote, MovieId::Win, MovieId::Lose] {
             let backend = MovieBackend::open(assets.movie_path(movie))?;
+            // Decode the original audio stream without opening a host sound device.
+            let audio_sink = gst_app::AppSink::builder()
+                .caps(&gst::Caps::builder("audio/x-raw").build())
+                .max_buffers(1)
+                .drop(true)
+                .wait_on_eos(false)
+                .build();
+            backend.playbin.set_property("audio-sink", &audio_sink);
             backend.play()?;
+            let timeout = Duration::from_secs(5);
             let frame = backend
-                .pull_video_frame(Duration::from_secs(5))?
+                .pull_video_frame(timeout)?
                 .unwrap_or_else(|| panic!("no first frame for {movie}"));
-            assert!(frame.width > 0 && frame.height > 0);
+            let audio = audio_sink
+                .try_pull_sample(clock_time(timeout))
+                .unwrap_or_else(|| panic!("no audio for {movie}"));
+            assert!(audio.buffer().is_some_and(|buffer| buffer.size() > 0));
+            assert_eq!((frame.width, frame.height), (452, 340));
             assert_eq!(frame.rgba.len(), (frame.width * frame.height * 4) as usize);
             let image = rgba_frame_to_image(&frame);
             assert_eq!(image.width(), frame.width);

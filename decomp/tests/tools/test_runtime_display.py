@@ -26,15 +26,40 @@ class RuntimeDisplayTests(unittest.TestCase):
             patch("tools.runtime.wine.BUILD_DIR", Path(root)),
             patch.dict(os.environ, {"IMPERIALISM_RUNTIME_DISPLAY": "virtual"}),
             patch("tools.runtime.display._xvfb_binary", return_value="/usr/bin/Xvfb"),
-            patch("tools.runtime.display._read_display_number", return_value="42"),
             patch("tools.runtime.display.subprocess.Popen") as launch,
         ):
+            def announce_display(command, **_kwargs):
+                os.write(int(command[command.index("-displayfd") + 1]), b"42\n")
+                return launch.return_value
+
+            launch.side_effect = announce_display
             launch.return_value.pid = 1234
+            launch.return_value.poll.return_value = None
             with virtual_display({}) as display:
                 self.assertEqual(display, ":42")
             self.assertTrue(launch.call_args.kwargs["start_new_session"])
             self.assertIn("-noreset", launch.call_args.args[0])
             launch.return_value.terminate.assert_not_called()
+            launch.return_value.kill.assert_not_called()
+
+    def test_failed_display_handshake_reaps_the_detached_server(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch("tools.runtime.wine.BUILD_DIR", Path(root)),
+            patch.dict(os.environ, {"IMPERIALISM_RUNTIME_DISPLAY": "virtual"}),
+            patch("tools.runtime.display._xvfb_binary", return_value="/usr/bin/Xvfb"),
+            patch("tools.runtime.display.subprocess.Popen") as launch,
+            patch("tools.runtime.display._STARTUP_TIMEOUT_SECONDS", 0.1),
+        ):
+            launch.return_value.poll.return_value = None
+            environment = {"DISPLAY": ":77"}
+            with self.assertRaisesRegex(RuntimeError, "Xvfb failed to start"):
+                with virtual_display(environment):
+                    self.fail("Wine would have been launched without a display")
+            launch.return_value.kill.assert_called_once()
+            launch.return_value.wait.assert_called_once()
+            self.assertFalse((Path(root) / "xvfb-display.json").exists())
+            self.assertEqual(environment, {"DISPLAY": ":77"})
 
     @unittest.skipUnless(sys.platform == "linux", "Linux process identity")
     def test_unreaped_server_is_not_reused(self) -> None:
@@ -68,6 +93,8 @@ class RuntimeDisplayTests(unittest.TestCase):
     def test_virtual_mode_requires_xvfb_instead_of_inheriting_display(self) -> None:
         environment = {"DISPLAY": ":77"}
         with (
+            tempfile.TemporaryDirectory() as root,
+            patch("tools.runtime.wine.BUILD_DIR", Path(root)),
             patch.dict(os.environ, {"IMPERIALISM_RUNTIME_DISPLAY": "virtual"}, clear=False),
             patch("tools.runtime.display._live_worktree_display", return_value=None),
             patch("tools.runtime.display._xvfb_binary", return_value=None),
