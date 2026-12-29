@@ -18,6 +18,7 @@ use crate::media::MusicDirector;
 use bevy::picking::events::PointerClick;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
+use bevy::state::state::StateTransitionSystems;
 use bevy::ui::InteractionDisabled;
 use bevy::ui::RelativeCursorPosition;
 use bevy::ui_widgets::Activate;
@@ -336,6 +337,12 @@ pub(crate) struct LandBattlePlugin;
 impl Plugin for LandBattlePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
+            StateTransition,
+            resolve_unwatched_land_battles
+                .before(StateTransitionSystems::DependentTransitions)
+                .run_if(resource_exists::<GameSession>),
+        )
+        .add_systems(
             OnEnter(AppState::LandBattle),
             (
                 spawn_land_battle,
@@ -362,6 +369,27 @@ impl Plugin for LandBattlePlugin {
                 .run_if(in_state(AppState::LandBattle).and_then(resource_exists::<GameSession>)),
         )
         .add_systems(OnExit(AppState::LandBattle), reset_land_battle_cursor);
+    }
+}
+
+// Combat can follow a trade, diplomacy or naval prompt as well as End Turn.
+// Resolve unwatched battles before Bevy builds the tactical screen or plays its music.
+fn resolve_unwatched_land_battles(
+    mut next: ResMut<NextState<AppState>>,
+    mut session: ResMut<GameSession>,
+    prefs: Res<super::preferences::GamePreferences>,
+) {
+    if matches!(
+        *next,
+        NextState::Pending(AppState::LandBattle)
+            | NextState::PendingIfDifferent(AppState::LandBattle)
+    ) {
+        let stop = session
+            .game
+            .apply_land_battle_watch_policy(TurnStop::LandBattle, prefs.tactical_battles_enabled());
+        if stop != TurnStop::LandBattle {
+            apply_turn_stop(stop, &mut next);
+        }
     }
 }
 
@@ -2358,6 +2386,56 @@ mod tests {
                     ),
             );
         app
+    }
+
+    #[test]
+    fn turn_resumed_from_an_offer_skips_unwatched_battles_before_entering_tactics() {
+        let game = two_land_battles_state();
+        let mut expected = game.clone();
+        assert_eq!(expected.auto_resolve_land_battle(), TurnStop::LandBattle);
+        assert_eq!(
+            expected.auto_resolve_land_battle(),
+            TurnStop::PostCombatReports
+        );
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin, LandBattlePlugin))
+            .insert_state(AppState::OfferSheet)
+            .init_resource::<super::super::preferences::GamePreferences>()
+            .insert_resource(GameSession::new(game));
+        let world = app.world_mut();
+        apply_turn_stop(
+            TurnStop::LandBattle,
+            &mut world.resource_mut::<NextState<AppState>>(),
+        );
+        world.run_schedule(StateTransition);
+
+        assert_eq!(
+            *world.resource::<State<AppState>>().get(),
+            AppState::BattleReport
+        );
+        assert_eq!(world.resource::<GameSession>().game, expected);
+    }
+
+    #[test]
+    fn watched_battle_keeps_its_pending_tactical_screen_and_units() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let game = two_land_battles_state();
+        let mut app = test_app(game.clone());
+        let world = app.world_mut();
+        apply_turn_stop(
+            TurnStop::LandBattle,
+            &mut world.resource_mut::<NextState<AppState>>(),
+        );
+        world
+            .run_system_once(resolve_unwatched_land_battles)
+            .unwrap();
+        assert!(matches!(
+            *world.resource::<NextState<AppState>>(),
+            NextState::Pending(AppState::LandBattle)
+        ));
+        assert_eq!(world.resource::<GameSession>().game, game);
     }
 
     fn spawn_test_land_battle(mut commands: Commands) {
