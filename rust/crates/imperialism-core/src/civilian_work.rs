@@ -183,7 +183,7 @@ const fn rail_cost(terrain: TerrainKind) -> i32 {
     }
 }
 
-const fn fort_cost(level: FortLevel) -> i32 {
+pub(crate) const fn fort_cost(level: FortLevel) -> i32 {
     match level {
         FortLevel::None => 5_000,
         FortLevel::One => 7_500,
@@ -223,8 +223,8 @@ impl GameState {
         if bounded_seam_tile(&self.map, tile) {
             return CivilianTileAction::Blocked;
         }
-        if let Some((clicked, state)) =
-            self.civilian_on_tile_for_nation(tile, selected.owner_nation)
+        let occupant = self.civilian_on_tile_for_nation(tile, selected.owner_nation);
+        if let Some((clicked, state)) = occupant
             && clicked != unit
         {
             return if matches!(state.order, CivilianWorkOrder::Idle) {
@@ -233,16 +233,15 @@ impl GameState {
                 CivilianTileAction::ShowOrderReport
             };
         }
-        if !self.is_civilian_target_eligible(unit, tile) {
-            if let Some((_, state)) = self.civilian_on_tile_for_nation(tile, selected.owner_nation)
-            {
+        if !self.civilian_target_eligible(selected, tile) {
+            if let Some((_, state)) = occupant {
                 return if state.order.is_selectable() {
                     CivilianTileAction::SelectUnit
                 } else {
                     CivilianTileAction::ShowOrderReport
                 };
             }
-            return if self.can_assign_civilian_to_tile(unit, tile) {
+            return if self.can_assign_civilian_to_tile(selected, tile) {
                 CivilianTileAction::MoveUnit
             } else {
                 CivilianTileAction::Blocked
@@ -290,9 +289,6 @@ impl GameState {
             | CivilianTileAction::SelectUnit
             | CivilianTileAction::ShowOrderReport => Err(CivilianOrderRejection::Blocked),
             CivilianTileAction::MoveUnit => {
-                if !self.can_assign_civilian_to_tile(unit, tile) {
-                    return Err(CivilianOrderRejection::Blocked);
-                }
                 let source = self.civilian_units[&unit]
                     .location
                     .tile()
@@ -604,35 +600,28 @@ impl GameState {
     }
 
     pub fn is_civilian_target_eligible(&self, unit: CivilianUnitId, tile: TileId) -> bool {
-        let Some(state) = self.civilian_units.get(&unit) else {
-            return false;
-        };
-        let Some(nation) = MajorNationId::from_nation(state.owner_nation) else {
-            return false;
-        };
-        self.civilian_target_eligible(state.unit_type, nation, state.location.tile(), tile)
+        self.civilian_units
+            .get(&unit)
+            .is_some_and(|state| self.civilian_target_eligible(state, tile))
     }
 
-    fn civilian_target_eligible(
-        &self,
-        kind: CivilianUnitKind,
-        nation: MajorNationId,
-        origin: Option<TileId>,
-        tile: TileId,
-    ) -> bool {
+    fn civilian_target_eligible(&self, unit: &CivilianUnitState, tile: TileId) -> bool {
+        let Some(nation) = MajorNationId::from_nation(unit.owner_nation) else {
+            return false;
+        };
         let state = &self.map[tile];
+        let kind = unit.unit_type;
         match kind {
-            CivilianUnitKind::Engineer => origin.is_some_and(|origin| {
+            CivilianUnitKind::Engineer => unit.location.tile().is_some_and(|origin| {
                 if tile == origin {
                     let access = self.technology.primary_civilian_distance_terrain(nation);
-                    return rail_terrain_allowed(state.terrain, access)
+                    return access.allows(state.terrain)
                         && (state.region.is_none()
                             || state.province.is_some_and(|province| {
                                 self.map.provinces[province].fort_level() < FortLevel::Three
                             }));
                 }
-                self.rail_construction_target_from(origin, nation, tile)
-                    .is_ok()
+                self.rail_construction_target(origin, nation, tile).is_ok()
             }),
             CivilianUnitKind::Prospector => {
                 state.terrain != TerrainKind::Water
@@ -682,7 +671,7 @@ impl GameState {
                 self.civilian_owned_by(nation, tile)
                     && civilian_gate_qualifies(state.gate)
                     && state.edge_resources.into_iter().flatten().any(|resource| {
-                        civilian_required_kind(resource) == Some(kind)
+                        surface_specialist(resource) == Some(kind)
                             && (civilian_resource_always_qualifies(resource)
                                 || self.map[tile].owner_nation
                                     == Some(TileOwnerTag::from_nation(nation.nation())))
@@ -692,6 +681,7 @@ impl GameState {
             }
         }
     }
+
     /// Issues one player rail-construction order.
     ///
     /// Retail `HandleEngineerConstructionAction` for an adjacent click: charge
@@ -702,7 +692,10 @@ impl GameState {
         unit: CivilianUnitId,
         destination: TileId,
     ) -> Result<(), RailOrderRejection> {
-        let (segment, nation) = self.rail_construction_target(unit, destination)?;
+        let (origin, nation) = self
+            .rail_engineer(unit)
+            .ok_or(RailOrderRejection::IneligibleUnit)?;
+        let segment = self.rail_construction_target(origin, nation, destination)?;
         let cost = rail_cost(self.map[segment.destination()].terrain);
         let major = self.nations.major(nation);
         if major
@@ -729,21 +722,29 @@ impl GameState {
 
     /// Neighbor tiles `DimByEngineering` would leave undimmed for a rail click.
     pub fn rail_construction_destinations(&self, unit: CivilianUnitId) -> [Option<TileId>; 6] {
-        let Some(civilian) = self.civilian_units.get(&unit) else {
+        let Some((origin, nation)) = self.rail_engineer(unit) else {
             return [None; 6];
         };
-        let Some(origin) = civilian.location.tile() else {
-            return [None; 6];
-        };
+        // DimByEngineering walks BuildHexAreaTileIndexList, which does not wrap.
         MapGeometry::new(MapTopology::Bounded)
             .neighbors(origin)
-            .map(|destination| {
-                destination
-                    .filter(|&destination| self.rail_construction_target(unit, destination).is_ok())
+            .map(|neighbor| {
+                neighbor.filter(|&tile| self.rail_construction_target(origin, nation, tile).is_ok())
             })
     }
 
-    fn rail_construction_target_from(
+    fn rail_engineer(&self, id: CivilianUnitId) -> Option<(TileId, MajorNationId)> {
+        let unit = self.civilian_units.get(&id)?;
+        if unit.unit_type != CivilianUnitKind::Engineer || !unit.order.is_selectable() {
+            return None;
+        }
+        let origin = unit.location.tile()?;
+        let nation = MajorNationId::from_nation(unit.owner_nation)
+            .expect("engineers belong to a major nation");
+        Some((origin, nation))
+    }
+
+    fn rail_construction_target(
         &self,
         origin: TileId,
         nation: MajorNationId,
@@ -755,8 +756,8 @@ impl GameState {
             return Err(RailOrderRejection::InvalidTarget);
         }
         let access = self.technology.primary_civilian_distance_terrain(nation);
-        if !rail_terrain_allowed(self.map[origin].terrain, access)
-            || !rail_terrain_allowed(self.map[destination].terrain, access)
+        if !access.allows(self.map[origin].terrain)
+            || !access.allows(self.map[destination].terrain)
             || self.map[destination].owner_nation
                 != Some(TileOwnerTag::from_nation(nation.nation()))
             || self.map[origin]
@@ -774,10 +775,7 @@ impl GameState {
             || state.secondary_owner_nation == Some(nation)
     }
 
-    fn can_assign_civilian_to_tile(&self, unit: CivilianUnitId, tile: TileId) -> bool {
-        let Some(unit) = self.civilian_units.get(&unit) else {
-            return false;
-        };
+    fn can_assign_civilian_to_tile(&self, unit: &CivilianUnitState, tile: TileId) -> bool {
         if unit.location.tile() == Some(tile)
             || self.map[tile].gate == 0
             || (self.map[tile].flags.contains(TileFlags::BASE_TRANSPORT)
@@ -818,7 +816,7 @@ impl GameState {
             .edge_resources
             .into_iter()
             .flatten()
-            .filter(|&resource| civilian_required_kind(resource) == Some(kind))
+            .filter(|&resource| development_specialist(resource) == Some(kind))
             .map(|resource| {
                 i16::from(
                     self.technology.university_by_nation[nation].requirement_levels[resource]
@@ -943,49 +941,6 @@ impl GameState {
             self.nations.city_mut(nation).population.add_expert(1);
         }
         true
-    }
-
-    fn rail_construction_target(
-        &self,
-        id: CivilianUnitId,
-        destination: TileId,
-    ) -> Result<(RailSegment, MajorNationId), RailOrderRejection> {
-        let unit = self
-            .civilian_units
-            .get(&id)
-            .ok_or(RailOrderRejection::IneligibleUnit)?;
-        if unit.unit_type != CivilianUnitKind::Engineer || !unit.order.is_selectable() {
-            return Err(RailOrderRejection::IneligibleUnit);
-        }
-        let origin = unit
-            .location
-            .tile()
-            .ok_or(RailOrderRejection::IneligibleUnit)?;
-        let nation = MajorNationId::from_nation(unit.owner_nation)
-            .expect("engineers belong to a major nation");
-        // DimByEngineering walks BuildHexAreaTileIndexList, which does not wrap.
-        let segment = RailSegment::between(MapTopology::Bounded, origin, destination)
-            .ok_or(RailOrderRejection::InvalidTarget)?;
-        if bounded_seam_tile(&self.map, destination) {
-            return Err(RailOrderRejection::InvalidTarget);
-        }
-        let access = self.technology.primary_civilian_distance_terrain(nation);
-        if !rail_terrain_allowed(self.map[origin].terrain, access)
-            || !rail_terrain_allowed(self.map[destination].terrain, access)
-        {
-            return Err(RailOrderRejection::InvalidTarget);
-        }
-        if self.map[destination].owner_nation != Some(TileOwnerTag::from_nation(unit.owner_nation))
-        {
-            return Err(RailOrderRejection::InvalidTarget);
-        }
-        if self.map[origin]
-            .transport_links
-            .contains(TileTransportLinks::for_direction(segment.direction()))
-        {
-            return Err(RailOrderRejection::InvalidTarget);
-        }
-        Ok((segment, nation))
     }
 
     /// Retail `TSimMgr::DoCivilians`.
@@ -1513,10 +1468,10 @@ impl GameState {
             .map(|(id, _)| id)
     }
 
-    fn civilians_on_tile(
+    pub(crate) fn civilians_on_tile(
         &self,
         tile: TileId,
-    ) -> impl Iterator<Item = (CivilianUnitId, &CivilianUnitState)> {
+    ) -> impl DoubleEndedIterator<Item = (CivilianUnitId, &CivilianUnitState)> {
         self.civilian_units.iter().filter_map(move |(&id, unit)| {
             (unit.location.tile() == Some(tile)).then_some((id, unit))
         })
@@ -1540,27 +1495,35 @@ impl GameState {
 const CIVILIAN_SORT_PRIORITY: CivilianUnitTable<i16> =
     CivilianUnitTable::from_array([2, 0, 4, 3, 1, 5, 0, 0, 0]);
 
-fn civilian_gate_qualifies(gate: i8) -> bool {
+pub(crate) fn civilian_gate_qualifies(gate: i8) -> bool {
     matches!(gate, 2 | 3 | 5..=13 | 16..=23)
 }
 
-fn civilian_required_kind(resource: ResourceKind) -> Option<CivilianUnitKind> {
+/// Retail g_anResourceTypeRequiredOrderType (0x696ed8) covers surface
+/// development. The interior minister uses it for assignments and recruitment.
+pub(crate) fn surface_specialist(resource: ResourceKind) -> Option<CivilianUnitKind> {
     match resource {
         ResourceKind::Cotton | ResourceKind::Grain | ResourceKind::Fruit => {
             Some(CivilianUnitKind::Farmer)
         }
         ResourceKind::Wool | ResourceKind::Livestock => Some(CivilianUnitKind::Rancher),
         ResourceKind::Timber => Some(CivilianUnitKind::Forester),
-        ResourceKind::Coal | ResourceKind::Iron | ResourceKind::Gems | ResourceKind::Gold => {
-            Some(CivilianUnitKind::Miner)
-        }
-        ResourceKind::Oil => Some(CivilianUnitKind::Driller),
         ResourceKind::Fish => Some(CivilianUnitKind::Fisherman),
         _ => None,
     }
 }
 
-fn civilian_resource_always_qualifies(resource: ResourceKind) -> bool {
+fn development_specialist(resource: ResourceKind) -> Option<CivilianUnitKind> {
+    match resource {
+        ResourceKind::Coal | ResourceKind::Iron | ResourceKind::Gems | ResourceKind::Gold => {
+            Some(CivilianUnitKind::Miner)
+        }
+        ResourceKind::Oil => Some(CivilianUnitKind::Driller),
+        _ => surface_specialist(resource),
+    }
+}
+
+pub(crate) fn civilian_resource_always_qualifies(resource: ResourceKind) -> bool {
     matches!(
         resource,
         ResourceKind::Cotton
@@ -1582,21 +1545,28 @@ fn bounded_seam_tile(map: &MapMgr, tile: TileId) -> bool {
     column == 0 || column + 1 == STRATEGIC_MAP_WIDTH
 }
 
-fn rail_terrain_allowed(terrain: TerrainKind, access: CivilianTerrainAccess) -> bool {
-    match terrain {
-        TerrainKind::Plains | TerrainKind::Forest | TerrainKind::Desert | TerrainKind::Farmland => {
-            true
-        }
-        TerrainKind::Hills => access.hills,
-        TerrainKind::Mountain => access.mountain,
-        TerrainKind::Swamp => access.swamp,
-        TerrainKind::Water => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_development_includes_extractive_specialists() {
+        for (resource, kind) in [
+            (ResourceKind::Coal, CivilianUnitKind::Miner),
+            (ResourceKind::Oil, CivilianUnitKind::Driller),
+        ] {
+            assert_eq!(surface_specialist(resource), None);
+            assert_eq!(development_specialist(resource), Some(kind));
+        }
+        assert_eq!(
+            surface_specialist(ResourceKind::Cotton),
+            Some(CivilianUnitKind::Farmer)
+        );
+        assert_eq!(
+            development_specialist(ResourceKind::Cotton),
+            Some(CivilianUnitKind::Farmer)
+        );
+    }
 
     fn interior() -> (TileId, TileId) {
         let geometry = MapGeometry::new(MapTopology::Bounded);
@@ -1739,7 +1709,7 @@ mod tests {
     }
 
     #[test]
-    fn bounded_seam_and_busy_engineer_are_rejected() {
+    fn bounded_seam_is_not_a_rail_target() {
         let mut state = crate::test_support::game_state();
         let geometry = state.map.geometry();
         let origin = geometry.tile(2, 1).unwrap();
@@ -1749,15 +1719,38 @@ mod tests {
             state.order_rail_construction(unit, seam),
             Err(RailOrderRejection::InvalidTarget)
         );
+    }
 
-        state.civilian_units[&unit].unit_type = CivilianUnitKind::Miner;
-        let (_, destination) = interior();
-        state.civilian_units[&unit].location = CivilianLocation::OnMap(origin);
-        state.map[destination].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(0)));
-        assert_eq!(
-            state.order_rail_construction(unit, destination),
-            Err(RailOrderRejection::IneligibleUnit)
+    #[test]
+    fn only_a_selectable_engineer_can_preview_or_issue_a_rail_order() {
+        let mut state = crate::test_support::game_state();
+        let (origin, destination) = interior();
+        let unit = engineer_on(&mut state, origin, destination);
+        assert!(
+            state
+                .rail_construction_destinations(unit)
+                .contains(&Some(destination))
         );
+        for (kind, order) in [
+            (CivilianUnitKind::Miner, CivilianWorkOrder::Idle),
+            (
+                CivilianUnitKind::Engineer,
+                CivilianWorkOrder::BuildDepot {
+                    source: origin,
+                    turns: 2,
+                },
+            ),
+        ] {
+            state.civilian_units[&unit].unit_type = kind;
+            state.civilian_units[&unit].order = order;
+            let before = state.clone();
+            assert_eq!(state.rail_construction_destinations(unit), [None; 6]);
+            assert_eq!(
+                state.order_rail_construction(unit, destination),
+                Err(RailOrderRejection::IneligibleUnit)
+            );
+            assert_eq!(state, before);
+        }
     }
 
     #[test]
@@ -1791,13 +1784,26 @@ mod tests {
         let (origin, destination) = interior();
         let unit = engineer_on(&mut state, origin, destination);
         state.map[destination].terrain = TerrainKind::Hills;
+        assert!(!state.is_civilian_target_eligible(unit, destination));
+        assert!(
+            !state
+                .rail_construction_destinations(unit)
+                .contains(&Some(destination))
+        );
         assert_eq!(
             state.order_rail_construction(unit, destination),
             Err(RailOrderRejection::InvalidTarget)
         );
         state.technology.research_status_by_nation[MajorNationId::new(0)]
             [Technology::CompoundSteamEngine] = TechnologyResearchStatus::Researched;
+        assert!(state.is_civilian_target_eligible(unit, destination));
+        assert!(
+            state
+                .rail_construction_destinations(unit)
+                .contains(&Some(destination))
+        );
         state.order_rail_construction(unit, destination).unwrap();
+        assert_eq!(state.rail_construction_destinations(unit), [None; 6]);
         assert_eq!(
             state.nations.major(MajorNationId::new(0)).common.treasury,
             800

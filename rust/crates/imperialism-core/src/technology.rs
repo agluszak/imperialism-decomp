@@ -298,6 +298,21 @@ pub struct CivilianTerrainAccess {
     pub swamp: bool,
 }
 
+impl CivilianTerrainAccess {
+    pub(crate) fn allows(self, terrain: TerrainKind) -> bool {
+        match terrain {
+            TerrainKind::Plains
+            | TerrainKind::Forest
+            | TerrainKind::Desert
+            | TerrainKind::Farmland => true,
+            TerrainKind::Hills => self.hills,
+            TerrainKind::Mountain => self.mountain,
+            TerrainKind::Swamp => self.swamp,
+            TerrainKind::Water => false,
+        }
+    }
+}
+
 impl TechnologyState {
     pub(crate) fn for_random_start(seed: u32) -> Self {
         let mut state = Self::default();
