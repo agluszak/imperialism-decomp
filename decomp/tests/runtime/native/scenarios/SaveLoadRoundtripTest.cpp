@@ -2,6 +2,7 @@
 #include "RuntimeScriptMacros.h"
 #include "RuntimeTestFactory.h"
 #include "RuntimeGameStateCapture.h"
+#include "fixtures/FreshMapFixture.h"
 #include "probes/UnitChainProbe.h"
 #include "screens/LoadSaveScreen.h"
 #include "screens/NewspaperScreen.h"
@@ -148,6 +149,8 @@ protected:
     savedScenarioMap = g_pSimMgr->scenarioMapIndexPlusOne;
     SetSelectedNation(savedNation);
     RT_REQUIRE(CreatePersistedNavyState());
+    FreshMapFixture::InitializeHomeMarkers();
+    FreshMapFixture::SetMissionHoldsForSave();
     RT_REQUIRE(CapturePersistentGameState(RunState(), beforePersistentState));
 
     RT_DO("open the save dialog", LoadSaveScreen::OpenForSave());

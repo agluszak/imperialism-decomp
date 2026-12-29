@@ -3,32 +3,13 @@
 Wine maps a real window for every run. On a developer's desktop that steals focus for
 the second or two the game lives, which makes the suite unusable while working -- and on
 a headless host (CI, a cloud session) there is no display to map into at all. Both are
-solved the same way: give each session its own Xvfb server and point `DISPLAY` at it.
+solved the same way. Give the worktree one private Xvfb server and point Wine
+at it across launches.
 
-Selected with `IMPERIALISM_RUNTIME_DISPLAY`:
-
-  virtual   private Xvfb per session (off-screen; needs an Xvfb binary on PATH)
-  host      the inherited DISPLAY (explicit opt-in for visual/debugging work)
-  :5        a specific display that is already running
-
-Off-screen runs seed `Managed=N` into the prefix (see tools/runtime/wine.py). With no
-window manager present, Wine's managed-window path waits on a WM that never answers;
-owning its windows outright is what makes the game paint normally, and it fixed the
-whole render-cache failure class off-screen.
-
-The default is `virtual`, so normal runtime-test runs cannot map a window on the
-developer's desktop or steal focus. Set `IMPERIALISM_RUNTIME_DISPLAY=host` explicitly
-for visual/debugging work. Two scenarios that pick a capital by screen coordinate --
-`random_game_enters_map` and `save_load_roundtrip` -- select a slightly different tile
-off-screen, because window decorations shift the mapping from pixel to tile. Their
-map-state expectations are therefore display-specific, and the difference is real game
-state (a few terrain counts move) rather than a harness artifact. Committing a second
-set of expectations would just move the problem, so the honest fix is to make those
-scenarios address tiles rather than pixels.
-
-Everything else passes off-screen: the whole serialization suite, load_saved_game,
-random_game_easy_skips_capital, and the manager/boot tests -- the ones worth running
-repeatedly while working. `just test` uses the virtual display unconditionally.
+IMPERIALISM_RUNTIME_DISPLAY selects the display. The default, virtual, keeps
+tests off the desktop. Use host to inherit DISPLAY, or specify an existing
+display such as :5. Virtual runs set Managed=N because Xvfb has no window
+manager to map the game's windows.
 
 Screenshots keep working: `tools.runtime.screenshot` captures by window id against
 whatever `DISPLAY` names, so it reads the virtual server without changes.
@@ -111,6 +92,9 @@ def virtual_display(environment: dict[str, str], log_path: Path | None = None):
                 "-screen",
                 "0",
                 _SCREEN_GEOMETRY,
+                # There can be no clients between Wine launches. A server reset
+                # at that point can disconnect the next client during startup.
+                "-noreset",
                 "-nolisten",
                 "tcp",
             ],
