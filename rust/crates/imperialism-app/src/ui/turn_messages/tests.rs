@@ -296,3 +296,113 @@ fn production_waits_for_earlier_modal_then_dismisses_once() -> anyhow::Result<()
     assert_eq!(app.world().resource::<GameSession>().game, game);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_once()
+-> anyhow::Result<()> {
+    use imperialism_core::{
+        CivilianLocation, CivilianUnitId, CivilianUnitState, CivilianWorkOrder, RailSegment,
+    };
+    let mut parts = test_support::beginning_of_game_parts();
+    parts.turn.difficulty = Difficulty::Introductory;
+    let active = parts.turn.active_nation;
+    let id = CivilianUnitId::from_serialized(9999);
+    let source = TileId::new(3487);
+    let target = TileId::new(3488);
+    let segment = RailSegment::between(parts.map.topology, source, target).unwrap();
+    parts.civilian_units.clear();
+    parts.civilian_units.insert(
+        id,
+        CivilianUnitState::new(
+            active,
+            CivilianUnitKind::Engineer,
+            CivilianLocation::OnMap(target),
+            CivilianWorkOrder::LayRail { segment, turns: 1 },
+            active,
+            0,
+            false,
+        )
+        .unwrap(),
+    );
+    let mut game = GameState::from_parts(parts);
+    game.advance_civilian_work(id);
+    let mut map = StrategicMapSession::from_origin(source);
+    map.cycle_selection(&mut game);
+    assert_eq!(map.pending_completion, Some(CivilianCompletion::Rail));
+    assert_eq!(game.take_civilian_completion(id), None);
+    let mut app = test_support::retail_app(AppState::StrategicMap)?;
+    ui::insert_game_session_world(app.world_mut(), game);
+    app.insert_resource(map).add_plugins(TurnMessagesPlugin);
+    let mut history = app.world_mut().resource_mut::<Briefings>();
+    assert!(
+        !history
+            .0
+            .record_civilian_completion(CivilianCompletion::Rail)
+    );
+    assert!(
+        !history
+            .0
+            .record_civilian_completion(CivilianCompletion::Rail)
+    );
+    let earlier = app.world_mut().spawn(ModalWindow).id();
+    app.update();
+    assert!(
+        app.world()
+            .resource::<StrategicMapSession>()
+            .pending_completion
+            .is_some()
+    );
+    app.world_mut().despawn(earlier);
+    app.update();
+    let assets = app.world().resource::<RetailAssetsResource>();
+    let title = assets.get_string(0x2753, 0x2e);
+    let body = assets.get_string(0x2753, 0x2f);
+    assert!(text(&mut app, fourcc!("titl")).ends_with(&title));
+    assert_eq!(text(&mut app, fourcc!("info")), body);
+    activate(&mut app, fourcc!("okay"));
+    app.world_mut()
+        .resource_mut::<StrategicMapSession>()
+        .pending_completion = Some(CivilianCompletion::Rail);
+    app.update();
+    assert!(
+        app.world()
+            .resource::<StrategicMapSession>()
+            .pending_completion
+            .is_none()
+    );
+    assert_eq!(
+        app.world_mut().query::<&Notice>().iter(app.world()).count(),
+        0
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn higher_difficulties_consume_completions_without_advancing_advice() -> anyhow::Result<()> {
+    let mut parts = test_support::beginning_of_game_parts();
+    parts.turn.difficulty = Difficulty::Easy;
+    let mut app = test_support::retail_app(AppState::StrategicMap)?;
+    ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    app.add_plugins(TurnMessagesPlugin);
+    app.world_mut()
+        .resource_mut::<StrategicMapSession>()
+        .pending_completion = Some(CivilianCompletion::Port);
+    app.update();
+    assert!(
+        app.world()
+            .resource::<StrategicMapSession>()
+            .pending_completion
+            .is_none()
+    );
+    assert_eq!(
+        app.world().resource::<Briefings>().0,
+        Briefings::default().0
+    );
+    assert_eq!(
+        app.world_mut().query::<&Notice>().iter(app.world()).count(),
+        0
+    );
+    Ok(())
+}

@@ -396,10 +396,10 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(session);
         app.insert_resource(StrategicMapSession {
-            selection: StrategicSelection::default(),
             view: StrategicView::Overview {
                 origin: IVec2::ZERO,
             },
+            ..default()
         });
         app.add_systems(Update, sync_ocean_labels);
         let label = app
@@ -467,10 +467,10 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(first);
         app.insert_resource(StrategicMapSession {
-            selection: StrategicSelection::default(),
             view: StrategicView::Overview {
                 origin: ocean.origin,
             },
+            ..default()
         });
         app.add_systems(Update, sync_ocean_labels);
         let label = app

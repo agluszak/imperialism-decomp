@@ -190,6 +190,7 @@ impl GameState {
             unit_type: CivilianUnitKind::Developer,
             location: crate::CivilianLocation::OnMap(tile),
             order: CivilianWorkOrder::Idle,
+            completion: None,
             owner_nation: nation_id,
             roster_id: 0,
             registered: false,

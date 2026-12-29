@@ -655,6 +655,9 @@ pub struct CivilianUnitState {
     pub(crate) unit_type: CivilianUnitKind,
     pub(crate) location: CivilianLocation,
     pub(crate) order: CivilianWorkOrder,
+    // TCivUnit::WriteTo omits the pending notification, even during development.
+    #[serde(skip)]
+    pub(crate) completion: Option<CivilianCompletion>,
     pub(crate) owner_nation: NationId,
     pub(crate) roster_id: i16,
     pub(crate) registered: bool,
@@ -701,6 +704,7 @@ impl CivilianUnitState {
             unit_type,
             location,
             order,
+            completion: None,
             owner_nation,
             roster_id,
             registered,
