@@ -82,19 +82,23 @@ const TRADE_ADVISORIES: [(FourCc, TradeAdvisory); 10] = [
     ),
 ];
 
-/// Retail picture for a trade card state.
-fn trade_card_picture(commodity: TradeCommodity, kind: TradeCardKind, active: bool) -> PictureId {
-    let base = if commodity == TradeCommodity::Clothing {
-        PictureId::new(2125)
-    } else {
-        PictureId::new(2111)
-    };
-    base.offset(match (kind, active) {
-        (TradeCardKind::Bid, true) => 0,
-        (TradeCardKind::Bid, false) => 1,
-        (TradeCardKind::Offer, true) => 2,
-        (TradeCardKind::Offer, false) => 3,
-    })
+/// All rows except Clothing share one set of retail tab pictures.
+struct TradeCardPictures {
+    bid: Handle<Image>,
+    idle_bid: Handle<Image>,
+    offer: Handle<Image>,
+    idle_offer: Handle<Image>,
+}
+
+impl TradeCardPictures {
+    fn load(assets: &mut RetailUiAssets, base: PictureId) -> Self {
+        Self {
+            bid: assets.picture(base),
+            idle_bid: assets.picture(base.offset(1)),
+            offer: assets.picture(base.offset(2)),
+            idle_offer: assets.picture(base.offset(3)),
+        }
+    }
 }
 
 #[derive(Component)]
@@ -102,8 +106,8 @@ struct TradeScreen;
 
 #[derive(Component)]
 struct TradeView {
-    capacity: Entity,
-    advisories: [Entity; TRADE_ADVISORIES.len()],
+    cards: TradeCardPictures,
+    clothing_cards: TradeCardPictures,
     rows: TradeCommodityTable<TradeRowView>,
 }
 
@@ -116,10 +120,7 @@ struct TradeRowView {
     quantity: Entity,
     offer_indicator: Entity,
     gauge: Entity,
-    gauge_fill: Entity,
     gauge_limit: Entity,
-    price: Entity,
-    stock: Entity,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -175,30 +176,58 @@ fn bind_trade_screen(
     );
     bind_game_status_display(&mut commands, &assets, root, &tree);
 
-    let capacity = tree.find(root, fourcc!("mCap"));
-    commands.entity(capacity).insert(InteractionDisabled);
-    let advisories = TRADE_ADVISORIES.map(|(tag, _)| tree.find(root, tag));
+    // Editing orders leaves cargo capacity, stock, prices and supply needs
+    // fixed until we leave the board. Bind those displays once.
+    let nation = session.active_major_nation();
+    let major = session.game.nations().major(nation);
+    let capacity = major.economy.capacities.trade_offer;
+    let geometry = trade_amount_bar_geometry(capacity);
+    commands
+        .entity(tree.find(root, fourcc!("mCap")))
+        .insert((InteractionDisabled, Text::new(capacity.to_string())));
+    for (tag, rule) in TRADE_ADVISORIES {
+        commands
+            .entity(tree.find(root, tag))
+            .insert(trade_visibility(trade_advisory_needed(
+                &session.game,
+                nation,
+                rule,
+            )));
+    }
     let advanced = session.game.technology().advanced_production_unlocked();
     let text_style = assets.text_style(RetailTextStylePreset::explicit(2, 0, 14, -1));
-    let row_text_color = Color::BLACK;
     let rows = TRADE_ROW_TAGS.map(|commodity, tag| {
         let row = tree.find(root, tag);
         if !advanced && matches!(commodity, TradeCommodity::Oil | TradeCommodity::Fuel) {
             commands.entity(row).insert(Visibility::Hidden);
         }
-        bind_trade_row(
+        let stock = major.city.stockpile[commodity.resource()];
+        let price = format_currency(session.game.market().rows[commodity].price);
+        spawn_trade_row_text(&mut commands, row, 180.0, 58.0, &text_style, price);
+        spawn_trade_row_text(
             &mut commands,
-            &tree,
             row,
-            commodity,
+            238.0,
+            62.0,
             &text_style,
-            row_text_color,
-            &amount_bars,
-        )
+            match stock {
+                0 => "--".to_owned(),
+                _ => stock.to_string(),
+            },
+        );
+        let gauge = tree.find(row, fourcc!("bar "));
+        let parts = amount_bars.get(gauge).expect("bound trade amount bar");
+        let marker = geometry.span(capacity.saturating_sub(stock));
+        commands
+            .entity(parts.fill)
+            .insert(trade_visibility(marker > 0))
+            .entry::<Node>()
+            .and_modify(move |mut node| node.left = px(f32::from(marker.saturating_sub(1))));
+        bind_trade_row(&mut commands, &tree, row, commodity, gauge, parts.limit)
     });
     commands.entity(root).insert(TradeView {
-        capacity,
-        advisories,
+        cards: TradeCardPictures::load(&mut assets, PictureId::new(2111)),
+        clothing_cards: TradeCardPictures::load(&mut assets, PictureId::new(2125)),
         rows,
     });
 }
@@ -208,9 +237,8 @@ fn bind_trade_row(
     tree: &RetailTree,
     row: Entity,
     commodity: TradeCommodity,
-    text_style: &(TextFont, TextLayout, LineHeight, bool),
-    text_color: Color,
-    amount_bars: &Query<&AmountBarParts>,
+    gauge: Entity,
+    gauge_limit: Entity,
 ) -> TradeRowView {
     commands.entity(row).insert(Pickable::IGNORE);
 
@@ -239,7 +267,6 @@ fn bind_trade_row(
 
     let quantity = tree.find(row, fourcc!("Sell"));
     let offer_indicator = tree.find(row, fourcc!("gree"));
-    let gauge = tree.find(row, fourcc!("bar "));
     commands.entity(gauge).observe(
         move |mut click: On<PointerClick>, mut session: ResMut<GameSession>| {
             let Some(position) = click.hit.position else {
@@ -266,24 +293,16 @@ fn bind_trade_row(
             let geometry = trade_amount_bar_geometry(capacity);
             let x = amount_bar_x_from_normalized(geometry, position.x);
             let quantity = trade_amount_bar_click_value(geometry, x);
-            if quantity == 0 {
-                session
-                    .game
-                    .set_player_trade_order(nation, commodity, PlayerTradeOrder::None);
-                return;
-            }
-            session.game.set_player_trade_order(
-                nation,
-                commodity,
-                PlayerTradeOrder::Sell(quantity),
-            );
+            let order = if quantity == 0 {
+                PlayerTradeOrder::None
+            } else {
+                PlayerTradeOrder::Sell(quantity)
+            };
+            session
+                .game
+                .set_player_trade_order(nation, commodity, order);
         },
     );
-    let price = spawn_trade_row_text(commands, row, 180.0, 58.0, text_style, text_color);
-    let stock = spawn_trade_row_text(commands, row, 238.0, 62.0, text_style, text_color);
-    let gauge_parts = amount_bars
-        .get(gauge)
-        .expect("bound trade amount bar must exist");
     TradeRowView {
         bid,
         offer,
@@ -292,10 +311,7 @@ fn bind_trade_row(
         quantity,
         offer_indicator,
         gauge,
-        gauge_fill: gauge_parts.fill,
-        gauge_limit: gauge_parts.limit,
-        price,
-        stock,
+        gauge_limit,
     }
 }
 
@@ -305,30 +321,28 @@ fn spawn_trade_row_text(
     left: f32,
     width: f32,
     text_style: &(TextFont, TextLayout, LineHeight, bool),
-    color: Color,
-) -> Entity {
+    text: String,
+) {
     let (font, layout, line_height, underline) = text_style;
     assert!(!underline, "retail Trade row text is not underlined");
-    commands
-        .spawn((
-            Text::default(),
-            font.clone(),
-            *layout,
-            *line_height,
-            TextColor(color),
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(left),
-                top: px(0),
-                width: px(width),
-                height: px(14),
-                ..default()
-            },
-            Pickable::IGNORE,
-            ZIndex(1),
-            ChildOf(row),
-        ))
-        .id()
+    commands.spawn((
+        Text::new(text),
+        font.clone(),
+        *layout,
+        *line_height,
+        TextColor(Color::BLACK),
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(left),
+            top: px(0),
+            width: px(width),
+            height: px(14),
+            ..default()
+        },
+        Pickable::IGNORE,
+        ZIndex(1),
+        ChildOf(row),
+    ));
 }
 
 fn remember_trade_orders(mut session: ResMut<GameSession>) {
@@ -339,11 +353,10 @@ fn remember_trade_orders(mut session: ResMut<GameSession>) {
 fn render_trade(
     session: Res<GameSession>,
     view: Single<Ref<TradeView>>,
-    mut assets: RetailUiAssets,
-    mut commands: Commands,
     mut texts: Query<&mut Text>,
     mut images: Query<&mut ImageNode>,
     mut nodes: Query<&mut Node>,
+    mut visibility: Query<&mut Visibility>,
 ) {
     if !session.is_changed() && !view.is_added() {
         return;
@@ -351,134 +364,89 @@ fn render_trade(
     let nation = session.active_major_nation();
     let major = session.game.nations().major(nation);
     let capacity = major.economy.capacities.trade_offer;
-    texts
-        .get_mut(view.capacity)
-        .expect("bound trade capacity text must exist")
-        .0 = capacity.to_string();
-    let bid_count = view
-        .rows
-        .iter()
-        .filter(|(commodity, _)| {
-            session.game.player_trade_order(nation, *commodity) == PlayerTradeOrder::Buy
-        })
+    let geometry = trade_amount_bar_geometry(capacity);
+    let orders = TradeCommodityTable::from_fn(|commodity| {
+        session.game.player_trade_order(nation, commodity)
+    });
+    let bid_count = orders
+        .values()
+        .filter(|&&order| order == PlayerTradeOrder::Buy)
         .count();
+    let mut show = |entity, visible| {
+        visibility
+            .get_mut(entity)
+            .expect("bound trade control")
+            .set_if_neq(trade_visibility(visible));
+    };
 
     for (commodity, row) in &view.rows {
-        let order = session.game.player_trade_order(nation, commodity);
-        let bid_active = order == PlayerTradeOrder::Buy;
-        let offer_active = matches!(order, PlayerTradeOrder::Sell(_));
-        render_trade_card(
-            row.bid,
-            assets.picture(trade_card_picture(
-                commodity,
-                TradeCardKind::Bid,
-                bid_active,
-            )),
-            TradeCardKind::Bid,
-            bid_active,
-            &mut images,
-            &mut nodes,
-        );
-        render_trade_card(
-            row.offer,
-            assets.picture(trade_card_picture(
-                commodity,
-                TradeCardKind::Offer,
-                offer_active,
-            )),
-            TradeCardKind::Offer,
-            offer_active,
-            &mut images,
-            &mut nodes,
-        );
-        // C++ `TTradeCluster::DoControlAction`: idle `card` tabs stay shown while
-        // `fieldEc < 4`, otherwise `Show(0)`. Opening with `merchantCapacity == 0`
-        // forces `fieldEc = 5`, which hides every non-selected bid tab.
-        set_trade_visibility(
-            &mut commands,
-            row.bid,
-            trade_bid_tab_visible(capacity, bid_active, bid_count),
-        );
-        set_trade_visibility(
-            &mut commands,
-            row.offer,
-            trade_offer_tab_visible(
-                capacity,
-                offer_active,
-                major.city.stockpile[commodity.resource()],
-            ),
-        );
+        let order = orders[commodity];
+        let buying = order == PlayerTradeOrder::Buy;
         let quantity = match order {
             PlayerTradeOrder::Sell(quantity) => quantity,
             _ => 0,
         };
+        let offering = quantity > 0;
+        let cards = if commodity == TradeCommodity::Clothing {
+            &view.clothing_cards
+        } else {
+            &view.cards
+        };
+        for (entity, kind, active) in [
+            (row.bid, TradeCardKind::Bid, buying),
+            (row.offer, TradeCardKind::Offer, offering),
+        ] {
+            let picture = match (kind, active) {
+                (TradeCardKind::Bid, true) => &cards.bid,
+                (TradeCardKind::Bid, false) => &cards.idle_bid,
+                (TradeCardKind::Offer, true) => &cards.offer,
+                (TradeCardKind::Offer, false) => &cards.idle_offer,
+            };
+            let mut image = images.get_mut(entity).expect("bound trade card image");
+            if image.image != *picture {
+                image.image = picture.clone();
+                let mut node = nodes.get_mut(entity).expect("bound trade card");
+                node.width = px(if active { 65 } else { 17 });
+                if kind == TradeCardKind::Offer {
+                    node.left = px(if active { 115 } else { 163 });
+                }
+            }
+        }
+        // Retail hides every idle bid tab when the fourth bid is placed.
+        show(row.bid, trade_bid_tab_visible(capacity, buying, bid_count));
+        show(
+            row.offer,
+            trade_offer_tab_visible(
+                capacity,
+                offering,
+                major.city.stockpile[commodity.resource()],
+            ),
+        );
+        let selling = offering && capacity > 0;
+        for entity in [
+            row.decrease,
+            row.increase,
+            row.quantity,
+            row.offer_indicator,
+            row.gauge,
+        ] {
+            show(entity, selling);
+        }
         texts
             .get_mut(row.quantity)
-            .expect("bound trade quantity text must exist")
-            .0 = if quantity > 0 {
-            quantity.to_string()
-        } else {
-            String::new()
-        };
-        let selling = quantity > 0 && capacity > 0;
-        set_trade_visibility(&mut commands, row.decrease, selling);
-        set_trade_visibility(&mut commands, row.increase, selling);
-        set_trade_visibility(&mut commands, row.quantity, selling);
-        set_trade_visibility(&mut commands, row.offer_indicator, selling);
-        set_trade_visibility(&mut commands, row.gauge, selling);
-        let geometry = trade_amount_bar_geometry(capacity);
-        let stock = major.city.stockpile[commodity.resource()];
-        let stock_marker = geometry.span(capacity.saturating_sub(stock));
-        let offer_marker = trade_offer_marker(capacity, quantity);
-        let mut stock_node = nodes
-            .get_mut(row.gauge_fill)
-            .expect("bound trade amount bar stock marker");
-        stock_node.left = Val::Px(f32::from(stock_marker.saturating_sub(1)));
-        let mut offer_node = nodes
+            .expect("bound trade quantity")
+            .set_if_neq(if offering {
+                Text::new(quantity.to_string())
+            } else {
+                Text::default()
+            });
+        let marker = geometry.span(quantity);
+        nodes
             .get_mut(row.gauge_limit)
-            .expect("bound trade amount bar offer marker");
-        offer_node.left = Val::Px(f32::from(offer_marker.saturating_sub(1)));
-        set_trade_visibility(&mut commands, row.gauge_fill, stock_marker > 0);
-        set_trade_visibility(&mut commands, row.gauge_limit, offer_marker > 0);
-        texts
-            .get_mut(row.price)
-            .expect("bound trade price text must exist")
-            .0 = format_currency(session.game.market().rows[commodity].price);
-        texts
-            .get_mut(row.stock)
-            .expect("bound trade stock text must exist")
-            .0 = match major.city.stockpile[commodity.resource()] {
-            0 => "--".to_owned(),
-            stock => stock.to_string(),
-        };
-    }
-    for ((_, rule), entity) in TRADE_ADVISORIES.iter().zip(view.advisories) {
-        set_trade_visibility(
-            &mut commands,
-            entity,
-            trade_advisory_needed(&session.game, nation, *rule),
-        );
-    }
-}
-
-fn render_trade_card(
-    entity: Entity,
-    picture: Handle<Image>,
-    kind: TradeCardKind,
-    active: bool,
-    images: &mut Query<&mut ImageNode>,
-    nodes: &mut Query<&mut Node>,
-) {
-    let mut image = images
-        .get_mut(entity)
-        .expect("bound trade card image must exist");
-    image.image = picture;
-    let mut node = nodes
-        .get_mut(entity)
-        .expect("bound trade card node must exist");
-    node.width = px(if active { 65 } else { 17 });
-    if kind == TradeCardKind::Offer {
-        node.left = px(if active { 115 } else { 163 });
+            .expect("bound trade offer marker")
+            .map_unchanged(|node| &mut node.left)
+            .set_if_neq(px(f32::from(marker.saturating_sub(1))));
+        show(row.gauge_limit, marker > 0);
     }
 }
 
@@ -522,21 +490,17 @@ fn trade_input_short(
     on_hand(primary) + secondary.map_or(0, on_hand) < i32::from(required)
 }
 
-fn set_trade_visibility(commands: &mut Commands, entity: Entity, visible: bool) {
-    commands.entity(entity).insert(if visible {
-        Visibility::Visible
+fn trade_visibility(visible: bool) -> Visibility {
+    if visible {
+        Visibility::Inherited
     } else {
         Visibility::Hidden
-    });
+    }
 }
 
 /// Idle buy tabs follow retail `fieldEc` / merchant-capacity gating.
 const fn trade_bid_tab_visible(capacity: i16, active: bool, bid_count: usize) -> bool {
     active || (capacity > 0 && bid_count < 4)
-}
-
-fn trade_offer_marker(capacity: i16, quantity: i16) -> i16 {
-    trade_amount_bar_geometry(capacity).span(quantity)
 }
 
 fn bind_trade_card(
@@ -621,7 +585,95 @@ mod tests {
     }
 
     #[test]
-    fn trade_offer_marker_reaches_bar_end_at_full_capacity() {
-        assert_eq!(trade_offer_marker(10, 10).saturating_sub(1), 99);
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn trade_steps_keep_idle_controls_unchanged_and_four_bids_hide_them() -> anyhow::Result<()> {
+        let mut parts = crate::ui::test_support::beginning_of_game_parts();
+        let capacity = 4 * ShipType::Trader.cargo_hold();
+        let majors = MajorNationTable::from_fn(|nation| {
+            let mut major = parts.nations.major(nation).clone();
+            major.city.ship_order_count_by_type = default();
+            major.city.ship_order_count_by_type[ShipType::Trader] = 4;
+            major.city.stockpile[ResourceKind::Timber] = capacity;
+            major.economy.remembered_trade_offers_by_resource = default();
+            major
+        });
+        parts.nations = Nations::new(majors, indexmap::IndexMap::new());
+        let mut app = crate::ui::test_support::retail_app(AppState::Trade)?;
+        crate::ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        app.add_plugins(TradePlugin);
+        app.update();
+        let rows = app
+            .world_mut()
+            .query::<&TradeView>()
+            .single(app.world())?
+            .rows;
+        let sale = rows[TradeCommodity::Timber];
+        let idle = rows[TradeCommodity::Clothing];
+        app.world_mut().trigger(Activate { entity: sale.offer });
+        app.update();
+        assert_eq!(
+            app.world().get::<Text>(sale.quantity).unwrap().0,
+            capacity.to_string()
+        );
+        assert_eq!(
+            app.world().get::<Node>(sale.gauge_limit).unwrap().left,
+            px(99)
+        );
+        assert_eq!(app.world().get::<Node>(sale.offer).unwrap().width, px(65));
+
+        let last_changed = |world: &World| {
+            (
+                world
+                    .entity(sale.offer)
+                    .get_ref::<ImageNode>()
+                    .unwrap()
+                    .last_changed(),
+                world
+                    .entity(idle.quantity)
+                    .get_ref::<Text>()
+                    .unwrap()
+                    .last_changed(),
+                world
+                    .entity(idle.bid)
+                    .get_ref::<Visibility>()
+                    .unwrap()
+                    .last_changed(),
+            )
+        };
+        let before = last_changed(app.world());
+        app.world_mut().trigger(Step {
+            entity: sale.decrease,
+        });
+        app.update();
+        assert_eq!(
+            app.world().get::<Text>(sale.quantity).unwrap().0,
+            (capacity - 1).to_string()
+        );
+        assert_eq!(before, last_changed(app.world()));
+
+        for commodity in [
+            TradeCommodity::Cotton,
+            TradeCommodity::Wool,
+            TradeCommodity::Coal,
+            TradeCommodity::Iron,
+        ] {
+            app.world_mut().trigger(Activate {
+                entity: rows[commodity].bid,
+            });
+        }
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(idle.bid),
+            Some(&Visibility::Hidden)
+        );
+        app.world_mut().trigger(Activate {
+            entity: rows[TradeCommodity::Iron].bid,
+        });
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(idle.bid),
+            Some(&Visibility::Inherited)
+        );
+        Ok(())
     }
 }
