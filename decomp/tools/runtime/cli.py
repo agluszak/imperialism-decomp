@@ -381,12 +381,10 @@ def clean_worktree_runtime(_: argparse.Namespace) -> int:
     The runtime session deliberately leaves both running between tests; this is how a
     worktree gives them back when it is done, or recovers if one wedges.
     """
-    import json
-    import os
     import shutil
-    import subprocess
 
-    from tools.runtime.wine import BUILD_DIR, prefix_environment, worktree_prefix
+    from tools.runtime.display import stop_worktree_display
+    from tools.runtime.wine import prefix_environment, worktree_prefix
 
     prefix = worktree_prefix()
     if prefix.is_dir():
@@ -395,14 +393,7 @@ def clean_worktree_runtime(_: argparse.Namespace) -> int:
         )
         shutil.rmtree(prefix, ignore_errors=True)
         print(f"removed {prefix}")
-    display_state = BUILD_DIR / "xvfb-display.json"
-    try:
-        state = json.loads(display_state.read_text(encoding="utf-8"))
-        os.kill(int(state["pid"]), 15)
-        print(f"stopped Xvfb {state['display']} (pid {state['pid']})")
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    display_state.unlink(missing_ok=True)
+    stop_worktree_display()
     return 0
 
 

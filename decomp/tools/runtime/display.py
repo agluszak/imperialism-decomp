@@ -41,7 +41,9 @@ from pathlib import Path
 import json
 import os
 import shutil
+import signal
 import subprocess
+import sys
 import time
 
 # Xvfb writes the display number it chose to a pipe, which avoids racing another
@@ -81,8 +83,9 @@ def virtual_display(environment: dict[str, str], log_path: Path | None = None):
     # A live worktree-scoped Xvfb is reused rather than restarted. wineserver is kept
     # warm across runs and stays bound to whatever display it started on, so a per-run
     # display would leave it pointing at a dead server on the next test.
-    reused = _live_worktree_display()
-    if reused is not None:
+    live = _live_worktree_display()
+    if live is not None:
+        reused, _ = live
         environment["DISPLAY"] = reused
         environment["IMPERIALISM_WINE_VIRTUAL_DESKTOP"] = "1"
         yield reused
@@ -172,19 +175,37 @@ def _display_state_path() -> Path:
     return BUILD_DIR / "xvfb-display.json"
 
 
-def _live_worktree_display() -> str | None:
+def _live_worktree_display() -> tuple[str, int] | None:
     """Return this worktree's Xvfb display if its server is still running."""
     try:
         state = json.loads(_display_state_path().read_text(encoding="utf-8"))
         pid = int(state["pid"])
         display = str(state["display"])
-    except (OSError, ValueError, KeyError, TypeError):
+        if pid <= 0:
+            return None
+        # A PID can still exist after Xvfb has exited. Linux keeps it for
+        # unreaped children and can later give it to a different process.
+        if sys.platform == "linux":
+            binary = _xvfb_binary()
+            if binary is None or not Path(f"/proc/{pid}/exe").samefile(binary):
+                return None
+        else:
+            os.kill(pid, 0)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
         return None
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return None
-    return display
+    return display, pid
+
+
+def stop_worktree_display() -> None:
+    live = _live_worktree_display()
+    if live is not None:
+        display, pid = live
+        try:
+            os.kill(pid, signal.SIGTERM)
+            print(f"stopped Xvfb {display} (pid {pid})")
+        except ProcessLookupError:
+            pass
+    _display_state_path().unlink(missing_ok=True)
 
 
 def _record_worktree_display(display: str, pid: int) -> None:
