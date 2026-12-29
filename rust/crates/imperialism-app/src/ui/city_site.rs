@@ -8,8 +8,9 @@ use crate::ui::retail::{RetailTree, retail_text_color, retail_text_style};
 use crate::ui::retail_resources::ResourceKindRetailResources;
 use crate::ui::session::TurnNavigation;
 use crate::ui::strategic_map::{
-    StrategicBaseTerrainCanvas, bind_minimap, bind_strategic_base_terrain,
-    compose_city_site_terrain, strategic_base_terrain_tile_at_cursor, sync_minimap,
+    StrategicBaseTerrainCanvas, StrategicTerrainArt, StrategicUnitSprites, bind_minimap,
+    bind_strategic_base_terrain, compose_city_site_terrain, strategic_base_terrain_tile_at_cursor,
+    sync_minimap,
 };
 use crate::ui::window::{bind_modal_keys, dismiss_on_activate, no_modal, spawn_modal_window};
 use crate::ui::{GameSession, StrategicMapSession};
@@ -100,6 +101,8 @@ impl Plugin for CitySitePlugin {
 }
 
 fn enter_city_site(mut commands: Commands) {
+    commands.init_resource::<StrategicTerrainArt>();
+    commands.init_resource::<StrategicUnitSprites>();
     let root = commands.spawn_scene(generated::startup_952()).id();
     commands
         .entity(root)
@@ -113,12 +116,22 @@ fn bind_city_site(
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
+    art: Res<StrategicTerrainArt>,
+    mut sprites: ResMut<StrategicUnitSprites>,
 ) {
     let root = *root;
-    bind_city_site_controls(&mut commands, root, &tree, &mut assets);
+    bind_city_site_controls(&mut commands, root, &tree, &assets);
     let origin = map.view.detailed_origin(&session.game);
-    let map_entity =
-        bind_strategic_base_terrain(&mut commands, root, &tree, &mut assets, &session, &map);
+    let map_entity = bind_strategic_base_terrain(
+        &mut commands,
+        root,
+        &tree,
+        &mut assets,
+        &session,
+        &map,
+        &art,
+        &mut sprites,
+    );
     bind_minimap(&mut commands, root, &tree, &mut assets, &session, origin);
     commands
         .entity(map_entity)
@@ -131,7 +144,7 @@ fn bind_city_site_controls(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
-    assets: &mut RetailUiAssets,
+    assets: &RetailAssetsResource,
 ) {
     bind_query_floater_control(commands, root, tree);
     let cancel = tree.find(root, fourcc!("canc"));
@@ -199,16 +212,12 @@ fn sync_city_site_hover(
     map: Res<StrategicMapSession>,
     retail_assets: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
-    mut maps: Query<(
-        &StrategicBaseTerrainCanvas,
-        &RelativeCursorPosition,
-        &ImageNode,
-        &mut CitySiteHover,
-    )>,
+    art: Res<StrategicTerrainArt>,
+    mut maps: Query<(&RelativeCursorPosition, &ImageNode, &mut CitySiteHover)>,
 ) {
     let nation = session.active_major_nation();
     let origin = map.view.detailed_origin(&session.game);
-    for (canvas, cursor, image_node, mut hover) in &mut maps {
+    for (cursor, image_node, mut hover) in &mut maps {
         let tile = strategic_base_terrain_tile_at_cursor(&session.game, origin, cursor);
         if hover.0 == tile && !session.is_changed() && !map.is_changed() {
             continue;
@@ -219,10 +228,10 @@ fn sync_city_site_hover(
         let image = compose_city_site_terrain(
             &session.game,
             origin,
-            canvas,
+            &art,
             nation,
             highlighted,
-            retail_assets.assets().default_dib_palette(),
+            retail_assets.default_dib_palette(),
         );
         let Some(mut existing) = images.get_mut(&image_node.image) else {
             continue;
@@ -247,7 +256,7 @@ fn on_city_site_map_click(
     map: Res<StrategicMapSession>,
     maps: Query<&RelativeCursorPosition, With<StrategicBaseTerrainCanvas>>,
     mut commands: Commands,
-    assets: RetailUiAssets,
+    assets: Res<RetailAssetsResource>,
 ) {
     let cursor = maps
         .get(click.entity)

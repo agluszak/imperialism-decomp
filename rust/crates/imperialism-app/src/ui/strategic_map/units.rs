@@ -9,6 +9,7 @@ use super::RetailUiAssets;
 use super::map_projection::DetailedMapProjection;
 use super::{StrategicMapSession, StrategicSelection, StrategicView};
 use super::{TILE_SIZE, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
+use crate::RetailAssetsResource;
 use crate::ui::retail_raster::{IndexedRasterExt, indexed_picture};
 use crate::ui::retail_resources::CivilianUnitKindRetailResources;
 use bevy::prelude::*;
@@ -181,7 +182,12 @@ impl StrategicSelectionPulse {
 }
 
 #[derive(Component)]
-pub(super) struct StrategicUnitSprites {
+pub(super) struct StrategicUnitLayer;
+
+/// Indexed frames and the images composed from them outlive the viewport.
+/// The current ship technology determines which fleet atlas is valid.
+#[derive(Resource)]
+pub(in crate::ui) struct StrategicUnitSprites {
     civilians: HashMap<(CivilianUnitKind, CivilianPose), Vec<IndexedPicture>>,
     army_counts: [IndexedPicture; 4],
     selected_army_counts: [IndexedPicture; 4],
@@ -200,10 +206,12 @@ pub(super) fn bind_strategic_units(
     state: &GameState,
     view_origin: TileId,
     selection: StrategicSelection,
+    sprites: &mut StrategicUnitSprites,
 ) {
-    let mut sprites = load_strategic_unit_sprites(assets, state);
+    sprites.refresh_fleet(assets, state);
     let layer = commands
         .spawn((
+            StrategicUnitLayer,
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
@@ -220,11 +228,10 @@ pub(super) fn bind_strategic_units(
     spawn_units(
         commands,
         layer,
-        &mut sprites,
+        sprites,
         assets,
         visible_strategic_units(state, view_origin, selection),
     );
-    commands.entity(layer).insert(sprites);
 }
 
 pub(super) fn sync_strategic_units(
@@ -232,14 +239,16 @@ pub(super) fn sync_strategic_units(
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     mut assets: RetailUiAssets,
-    mut layers: Query<(Entity, &mut StrategicUnitSprites, Option<&Children>)>,
+    mut sprites: ResMut<StrategicUnitSprites>,
+    layers: Query<(Entity, Option<&Children>), With<StrategicUnitLayer>>,
     mut units: Query<(&ProjectedUnit, &mut Node)>,
 ) {
     if !session.is_changed() && !map.is_changed() {
         return;
     }
     let state = &session.game;
-    for (layer, mut sprites, children) in &mut layers {
+    let fleet_changed = sprites.refresh_fleet(&assets, state);
+    for (layer, children) in &layers {
         let StrategicView::Detailed { origin } = map.view else {
             // CommitModeChange frees all animations, including their future RNG draws.
             if children.is_some() {
@@ -247,15 +256,6 @@ pub(super) fn sync_strategic_units(
             }
             continue;
         };
-        let fleet_id = fleet_atlas_picture_id(state);
-        let fleet_changed = sprites.fleet_atlas_id != fleet_id;
-        if fleet_changed {
-            sprites.fleet_frames = load_fleet_frames(&assets, state);
-            sprites.fleet_atlas_id = fleet_id;
-            sprites
-                .composed
-                .retain(|sprite, _| !matches!(sprite, StrategicUnitSprite::Naval { .. }));
-        }
         let mut visible = visible_strategic_units(state, origin, map.selection);
         // Keep the animator's registration order. New arrivals are appended
         // in tile order after all surviving sprites, as in TAnimator::AddAnimation.
@@ -348,7 +348,8 @@ pub(super) fn animate_strategic_selection(
     time: Res<Time>,
     mut pulse: Local<StrategicSelectionPulse>,
     mut assets: RetailUiAssets,
-    mut layers: Query<(&mut StrategicUnitSprites, &Children)>,
+    mut sprites: ResMut<StrategicUnitSprites>,
+    layers: Query<&Children, With<StrategicUnitLayer>>,
     mut units: Query<(&StrategicSelectionAnimation, &mut ImageNode)>,
 ) {
     if units.is_empty() {
@@ -358,7 +359,7 @@ pub(super) fn animate_strategic_selection(
         return;
     };
     let palette = *assets.default_dib_palette();
-    for (mut sprites, children) in &mut layers {
+    for children in &layers {
         for child in children {
             let Ok((selection, mut image)) = units.get_mut(*child) else {
                 continue;
@@ -379,11 +380,12 @@ pub(super) fn animate_civilian_work(
     time: Res<Time>,
     mut session: ResMut<GameSession>,
     mut assets: RetailUiAssets,
-    mut layers: Query<(&mut StrategicUnitSprites, &Children)>,
+    mut sprites: ResMut<StrategicUnitSprites>,
+    layers: Query<&Children, With<StrategicUnitLayer>>,
     mut units: Query<(&mut CivilianWorkAnimation, &mut ImageNode)>,
 ) {
     let palette = *assets.default_dib_palette();
-    for (mut sprites, children) in &mut layers {
+    for children in &layers {
         for child in children {
             let Ok((mut animation, mut image)) = units.get_mut(*child) else {
                 continue;
@@ -412,43 +414,54 @@ pub(super) fn animate_civilian_work(
     }
 }
 
-fn load_strategic_unit_sprites(assets: &RetailUiAssets, state: &GameState) -> StrategicUnitSprites {
-    let mut civilians = HashMap::new();
-    for kind in (0..CivilianUnitKind::LENGTH).map(CivilianUnitKind::from_usize) {
-        for pose in [
-            CivilianPose::Idle,
-            CivilianPose::Selected,
-            CivilianPose::Working,
-            CivilianPose::Animated,
-        ] {
-            if let Some(pictures) = load_civilian_pictures(assets, kind, pose) {
-                civilians.insert((kind, pose), pictures);
+impl FromWorld for StrategicUnitSprites {
+    fn from_world(world: &mut World) -> Self {
+        let assets = world.resource::<RetailAssetsResource>();
+        let mut civilians = HashMap::new();
+        for kind in (0..CivilianUnitKind::LENGTH).map(CivilianUnitKind::from_usize) {
+            for pose in [
+                CivilianPose::Idle,
+                CivilianPose::Selected,
+                CivilianPose::Working,
+                CivilianPose::Animated,
+            ] {
+                if let Some(pictures) = load_civilian_pictures(assets, kind, pose) {
+                    civilians.insert((kind, pose), pictures);
+                }
             }
         }
+        let fleet_atlas_id = fleet_atlas_picture_id(&world.resource::<GameSession>().game);
+        Self {
+            civilians,
+            army_counts: ARMY_COUNT_PICTURE_IDS.map(|id| assets.indexed_picture(id)),
+            selected_army_counts: SELECTED_ARMY_COUNT_PICTURE_IDS
+                .map(|id| assets.indexed_picture(id)),
+            owner_flags: assets.indexed_picture(OWNER_FLAG_PICTURE_ID),
+            forts: FORT_PICTURE_IDS.map(|id| assets.indexed_picture(id)),
+            order_markers: assets.indexed_picture(ORDER_MARKER_PICTURE_ID),
+            fleet_frames: load_fleet_frames(assets, fleet_atlas_id),
+            fleet_atlas_id,
+            composed: HashMap::new(),
+        }
     }
-    let army_counts = ARMY_COUNT_PICTURE_IDS.map(|id| load_required_picture(assets, id));
-    let selected_army_counts =
-        SELECTED_ARMY_COUNT_PICTURE_IDS.map(|id| load_required_picture(assets, id));
-    let owner_flags = load_required_picture(assets, OWNER_FLAG_PICTURE_ID);
-    let forts = FORT_PICTURE_IDS.map(|id| load_required_picture(assets, id));
-    let order_markers = load_required_picture(assets, ORDER_MARKER_PICTURE_ID);
-    let fleet_atlas_id = fleet_atlas_picture_id(state);
-    let fleet_frames = load_fleet_frames(assets, state);
-    StrategicUnitSprites {
-        civilians,
-        army_counts,
-        selected_army_counts,
-        owner_flags,
-        forts,
-        order_markers,
-        fleet_frames,
-        fleet_atlas_id,
-        composed: HashMap::new(),
+}
+
+impl StrategicUnitSprites {
+    fn refresh_fleet(&mut self, assets: &RetailAssetsResource, state: &GameState) -> bool {
+        let fleet_id = fleet_atlas_picture_id(state);
+        if self.fleet_atlas_id == fleet_id {
+            return false;
+        }
+        self.fleet_frames = load_fleet_frames(assets, fleet_id);
+        self.fleet_atlas_id = fleet_id;
+        self.composed
+            .retain(|sprite, _| !matches!(sprite, StrategicUnitSprite::Naval { .. }));
+        true
     }
 }
 
 fn load_civilian_pictures(
-    assets: &RetailUiAssets,
+    assets: &RetailAssetsResource,
     kind: CivilianUnitKind,
     pose: CivilianPose,
 ) -> Option<Vec<IndexedPicture>> {
@@ -486,8 +499,8 @@ fn civilian_picture_id(kind: CivilianUnitKind, pose: CivilianPose) -> PictureId 
     }
 }
 
-fn load_fleet_frames(assets: &RetailUiAssets, state: &GameState) -> Vec<IndexedPicture> {
-    let atlas = load_required_picture(assets, fleet_atlas_picture_id(state));
+fn load_fleet_frames(assets: &RetailAssetsResource, atlas_id: PictureId) -> Vec<IndexedPicture> {
+    let atlas = assets.indexed_picture(atlas_id);
     (0..OCEAN_ATLAS_FRAME_COUNT as u32)
         .filter_map(|frame| {
             let x = frame * TILE_SIZE as u32;
@@ -495,10 +508,6 @@ fn load_fleet_frames(assets: &RetailUiAssets, state: &GameState) -> Vec<IndexedP
                 .then(|| atlas.crop(IRect::new(x as i32, 0, x as i32 + TILE_SIZE, TILE_SIZE)))
         })
         .collect()
-}
-
-fn load_required_picture(assets: &RetailUiAssets, picture_id: PictureId) -> IndexedPicture {
-    assets.indexed_picture(picture_id)
 }
 
 fn first_tile_frame(picture: IndexedPicture) -> IndexedPicture {

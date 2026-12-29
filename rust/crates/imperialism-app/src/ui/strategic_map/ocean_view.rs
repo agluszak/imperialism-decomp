@@ -3,7 +3,7 @@
 use super::map_interaction::{OceanViewport, StrategicMapSession, StrategicView};
 use super::map_projection::OceanProjection;
 use super::ocean_raster::{OceanRenderAssets, compose_ocean_raster};
-use super::{VIEWPORT_HEIGHT, VIEWPORT_WIDTH, viewport_point};
+use super::{CivilianHighlight, VIEWPORT_HEIGHT, VIEWPORT_WIDTH, viewport_point};
 use crate::AppState;
 use crate::ui::GameSession;
 use crate::ui::RetailUiAssets;
@@ -19,11 +19,8 @@ const LAND_POS: Vec2 = Vec2::new(5.0, 0x1b as f32);
 #[derive(Component)]
 pub(crate) struct LandMapFrame;
 
-#[derive(Component)]
-pub(crate) struct OceanMapCanvas {
-    assets: OceanRenderAssets,
-    hovered: Option<TileId>,
-}
+#[derive(Component, Default, PartialEq)]
+pub(super) struct OceanMapCanvas(pub(super) Option<CivilianHighlight>);
 
 #[derive(Component)]
 struct OceanLabel {
@@ -34,7 +31,7 @@ struct OceanLabel {
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         Update,
-        (sync_ocean_view_frames, sync_ocean_canvas, sync_ocean_labels)
+        (sync_ocean_view_frames, sync_ocean_labels)
             .chain()
             .run_if(in_state(AppState::StrategicMap)),
     );
@@ -49,7 +46,6 @@ pub(super) fn bind_ocean_view(
 ) -> Entity {
     let land = tree.find(root, fourcc!("DLOG"));
     commands.entity(land).insert(LandMapFrame);
-    let ocean_assets = OceanRenderAssets::load(|id| assets.indexed_picture(id));
 
     let ocean = tree.find(root, fourcc!("DOOG"));
     let palette = *assets.default_dib_palette();
@@ -57,10 +53,7 @@ pub(super) fn bind_ocean_view(
         indexed_picture(VIEWPORT_WIDTH as i32, VIEWPORT_HEIGHT as i32, 0).to_image(&palette),
     );
     commands.entity(ocean).insert((
-        OceanMapCanvas {
-            assets: ocean_assets,
-            hovered: None,
-        },
+        OceanMapCanvas::default(),
         ImageNode::new(image),
         Visibility::Hidden,
         RelativeCursorPosition::default(),
@@ -98,31 +91,24 @@ fn sync_ocean_view_frames(
     }
 }
 
-fn sync_ocean_canvas(
+pub(super) fn sync_ocean_canvas(
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     retail: Res<crate::RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
-    mut canvases: Query<(&mut OceanMapCanvas, &ImageNode, &RelativeCursorPosition)>,
+    art: Res<OceanRenderAssets>,
+    canvases: Query<(Ref<OceanMapCanvas>, &ImageNode)>,
 ) {
     let StrategicView::Overview(ocean) = map.view else {
         return;
     };
-    for (mut canvas, node, cursor) in &mut canvases {
-        let hovered = ocean_tile_at_cursor(&session.game, cursor, &ocean);
-        if canvas.hovered == hovered && !session.is_changed() && !map.is_changed() {
+    for (canvas, node) in &canvases {
+        if !canvas.is_changed() && !session.is_changed() && !map.is_changed() {
             continue;
         }
-        let picture = compose_ocean_raster(
-            &session.game,
-            &ocean,
-            map.selection,
-            hovered,
-            &canvas.assets,
-        );
         if let Some(mut existing) = images.get_mut(&node.image) {
-            *existing = picture.to_image(retail.assets().default_dib_palette());
-            canvas.hovered = hovered;
+            let picture = compose_ocean_raster(&session.game, &ocean, canvas.0, &art);
+            *existing = picture.to_image(retail.default_dib_palette());
         }
     }
 }
@@ -277,7 +263,7 @@ mod tests {
             .id();
         let sea = app
             .world_mut()
-            .spawn((test_ocean_canvas(), Visibility::Hidden))
+            .spawn((OceanMapCanvas::default(), Visibility::Hidden))
             .id();
 
         app.update();
@@ -433,17 +419,6 @@ mod tests {
             app.world().get::<Visibility>(label),
             Some(&Visibility::Visible)
         );
-    }
-
-    fn test_ocean_canvas() -> OceanMapCanvas {
-        OceanMapCanvas {
-            assets: OceanRenderAssets::load(|_| IndexedPicture {
-                width: 1,
-                height: 1,
-                pixels: vec![0],
-            }),
-            hovered: None,
-        }
     }
 
     fn keep_only_owned_tile(map: &mut MapMgr, owner: TileOwnerTag, keep: TileId) {

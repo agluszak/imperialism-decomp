@@ -2,7 +2,7 @@
 
 use super::map_interaction::{StrategicMapSession, StrategicView};
 use super::terrain::{frame_for_offset, unadorned_terrain_offset};
-use super::{StrategicBaseTerrainCanvas, compose_strategic_tile};
+use super::{StrategicTerrainArt, compose_strategic_tile};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use crate::ui::retail::{RetailTree, RetailUiAssets};
@@ -160,7 +160,7 @@ fn terrain_topics(
     ids
 }
 
-fn location_title(game: &GameState, tile: TileId, assets: &RetailUiAssets) -> String {
+fn location_title(game: &GameState, tile: TileId, assets: &crate::RetailAssetsResource) -> String {
     let record = game.map()[tile];
     if record.terrain == TerrainKind::Water {
         return game
@@ -207,7 +207,7 @@ fn bind_terrain(
         (Entity, Ref<TerrainHelp>, &CaptionedWindowParts, &mut Node),
         Changed<TerrainHelp>,
     >,
-    canvas: Single<&StrategicBaseTerrainCanvas>,
+    art: Res<StrategicTerrainArt>,
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     tree: RetailTree,
@@ -285,7 +285,7 @@ fn bind_terrain(
 
     // TLonelyTileView::Draw (0x00505b60). Only the first preview in
     // detailed mode uses the composed map tile instead of the raw sprite.
-    let sprites = canvas.sprites();
+    let sprites = art.sprites();
     let bare = &sprites.terrain[frame_for_offset(unadorned_terrain_offset(game.map()[help.tile]))];
     let image = bare.to_image(assets.default_dib_palette());
     let right = assets.add_image(image);
@@ -309,7 +309,7 @@ fn bind_terrain(
 fn highlight_topic(
     window: Single<(Entity, &TerrainHelp, &Highlight), Changed<Highlight>>,
     tree: RetailTree,
-    assets: RetailUiAssets,
+    assets: Res<crate::RetailAssetsResource>,
     mut commands: Commands,
 ) {
     let (root, help, selected) = window.into_inner();
@@ -335,6 +335,7 @@ fn highlight_topic(
 
 #[cfg(test)]
 mod tests {
+    use super::super::StrategicBaseTerrainCanvas;
     use super::*;
     use crate::ui::{self, test_support};
     use bevy::ecs::system::RunSystemOnce;

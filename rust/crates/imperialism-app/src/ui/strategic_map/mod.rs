@@ -30,7 +30,7 @@ mod units;
 
 use borders::compose_strategic_borders;
 pub(super) use map_click::completion_sound;
-use map_click::{on_strategic_map_click, register as register_map_click};
+use map_click::on_strategic_map_click;
 pub(crate) use map_interaction::{
     MapEdges, StrategicMapSession, StrategicSelection, StrategicView,
 };
@@ -44,6 +44,7 @@ use overlays::{
 };
 pub(crate) use shell::StrategicMapPlugin;
 use terrain::{compose_strategic_base_tile, uses_bounded_seam_frame};
+pub(super) use units::StrategicUnitSprites;
 use units::{animate_civilian_work, animate_strategic_selection, sync_strategic_units};
 
 const MAP_TAG: FourCc = fourcc!("DLOG");
@@ -56,14 +57,52 @@ const TERRAIN_ATLAS_FRAME_COUNT: usize = 51;
 pub(super) const RIVER_MASK_PICTURE_COUNT: usize = 36;
 pub(super) const RIVER_MASK_TRANSPARENT_INDEX: u8 = 0x10;
 
-#[derive(Component)]
-pub(crate) struct StrategicSelectionCanvas {
-    hovered: Option<TileId>,
+/// Shared by the detailed tile and ocean overview. The two views draw
+/// the engineer's eligible neighbors differently.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct CivilianHighlight {
+    tile: TileId,
+    neighbors: [Option<TileId>; 6],
 }
 
-/// The bounded strategic map: retail bases, transitions, rivers, borders, and static infrastructure.
+impl CivilianHighlight {
+    fn for_action(game: &GameState, tile: TileId, action: CivilianTileAction) -> Option<Self> {
+        if matches!(
+            action,
+            CivilianTileAction::None
+                | CivilianTileAction::Blocked
+                | CivilianTileAction::SelectUnit(_)
+        ) {
+            return None;
+        }
+        let neighbors = if action == CivilianTileAction::EngineerSameTile
+            && game.map()[tile].region.is_none()
+        {
+            let owner = TileOwnerTag::from_nation(game.turn().active_nation);
+            game.map().geometry().neighbors(tile).map(|neighbor| {
+                neighbor.filter(|&neighbor| {
+                    let neighbor = game.map()[neighbor];
+                    neighbor.region.is_none()
+                        && (neighbor.terrain == TerrainKind::Water
+                            || neighbor.owner_nation == Some(owner))
+                })
+            })
+        } else {
+            [None; 6]
+        };
+        Some(Self { tile, neighbors })
+    }
+}
+
+#[derive(Component, Default, PartialEq)]
+struct StrategicSelectionCanvas(Option<CivilianHighlight>);
+
 #[derive(Component)]
-pub(crate) struct StrategicBaseTerrainCanvas {
+pub(crate) struct StrategicBaseTerrainCanvas;
+
+/// Indexed art shared across strategic-map entries, city placement, and terrain help.
+#[derive(Resource)]
+pub(super) struct StrategicTerrainArt {
     terrain_pictures: Vec<IndexedPicture>,
     river_masks: Vec<IndexedPicture>,
     improvement_pictures: Vec<IndexedPicture>,
@@ -84,48 +123,42 @@ pub(super) struct StrategicMapSprites<'a> {
     pub(super) order_markers: &'a IndexedPicture,
 }
 
-pub(crate) fn bind_strategic_base_terrain(
+pub(super) fn bind_strategic_base_terrain(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
     assets: &mut RetailUiAssets,
     session: &GameSession,
     camera: &StrategicMapSession,
+    art: &StrategicTerrainArt,
+    sprites: &mut StrategicUnitSprites,
 ) -> Entity {
     let state = &session.game;
     let view_origin = camera.view.detailed_origin(state);
     let selected_civilian = camera.selection.civilian();
     let map = tree.find(root, MAP_TAG);
-    let terrain_pictures = load_strategic_terrain_pictures(assets);
-    let river_masks = load_strategic_river_masks(assets);
-    let improvement_pictures = load_strategic_improvement_pictures(assets);
-    let resource_icons = load_picture(assets, PictureId::new(750));
-    let resource_overlays = load_picture(assets, PictureId::new(751));
-    let survey_feedback = load_picture(assets, PictureId::new(801));
-    let order_markers = load_picture(assets, PictureId::new(806));
-    let canvas = StrategicBaseTerrainCanvas {
-        terrain_pictures,
-        river_masks,
-        improvement_pictures,
-        resource_icons,
-        resource_overlays,
-        survey_feedback,
-        order_markers,
-    };
     let image = compose_strategic_map(
         state,
         view_origin,
         selected_civilian,
-        canvas.sprites(),
+        art.sprites(),
         assets.default_dib_palette(),
     );
     let image = assets.add_image(image);
     commands.entity(map).insert((
         ImageNode::new(image),
         RelativeCursorPosition::default(),
-        canvas,
+        StrategicBaseTerrainCanvas,
     ));
-    units::bind_strategic_units(commands, map, assets, state, view_origin, camera.selection);
+    units::bind_strategic_units(
+        commands,
+        map,
+        assets,
+        state,
+        view_origin,
+        camera.selection,
+        sprites,
+    );
     bind_strategic_selection(commands, map, assets);
     map
 }
@@ -144,12 +177,34 @@ fn bind_strategic_selection(commands: &mut Commands, map: Entity, assets: &mut R
         ImageNode::new(image),
         ZIndex(3),
         Pickable::IGNORE,
-        StrategicSelectionCanvas { hovered: None },
+        StrategicSelectionCanvas::default(),
         ChildOf(map),
     ));
 }
 
-impl StrategicBaseTerrainCanvas {
+impl FromWorld for StrategicTerrainArt {
+    fn from_world(world: &mut World) -> Self {
+        let assets = world.resource::<RetailAssetsResource>();
+        Self {
+            terrain_pictures: (0..TERRAIN_ATLAS_FRAME_COUNT)
+                .map(|frame| load_tile_picture(assets, strategic_terrain_picture_id(frame)))
+                .collect(),
+            river_masks: (0..RIVER_MASK_PICTURE_COUNT)
+                .map(|mask| load_tile_picture(assets, river_mask_picture_id(mask)))
+                .collect(),
+            improvement_pictures: IMPROVEMENT_PICTURE_IDS
+                .into_iter()
+                .map(|id| load_tile_picture(assets, id))
+                .collect(),
+            resource_icons: assets.indexed_picture(PictureId::new(750)),
+            resource_overlays: assets.indexed_picture(PictureId::new(751)),
+            survey_feedback: assets.indexed_picture(PictureId::new(801)),
+            order_markers: assets.indexed_picture(PictureId::new(806)),
+        }
+    }
+}
+
+impl StrategicTerrainArt {
     fn sprites(&self) -> StrategicMapSprites<'_> {
         StrategicMapSprites {
             terrain: &self.terrain_pictures,
@@ -168,7 +223,8 @@ fn sync_strategic_base_terrain(
     map: Res<StrategicMapSession>,
     retail_assets: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
-    maps: Query<(&StrategicBaseTerrainCanvas, &ImageNode)>,
+    art: Res<StrategicTerrainArt>,
+    maps: Query<&ImageNode, With<StrategicBaseTerrainCanvas>>,
 ) {
     let StrategicView::Detailed { origin } = map.view else {
         return;
@@ -176,14 +232,14 @@ fn sync_strategic_base_terrain(
     if !session.is_changed() && !map.is_changed() {
         return;
     }
-    for (canvas, image_node) in &maps {
+    for image_node in &maps {
         if let Some(mut image) = images.get_mut(&image_node.image) {
             *image = compose_strategic_map(
                 &session.game,
                 origin,
                 map.selection.civilian(),
-                canvas.sprites(),
-                retail_assets.assets().default_dib_palette(),
+                art.sprites(),
+                retail_assets.default_dib_palette(),
             );
         }
     }
@@ -194,68 +250,24 @@ fn sync_strategic_selection(
     map: Res<StrategicMapSession>,
     retail_assets: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
-    maps: Query<&RelativeCursorPosition, With<StrategicBaseTerrainCanvas>>,
-    mut overlays: Query<(&ChildOf, &mut StrategicSelectionCanvas, &ImageNode)>,
+    overlays: Query<(Ref<StrategicSelectionCanvas>, &ImageNode)>,
 ) {
     let StrategicView::Detailed { origin } = map.view else {
         return;
     };
-    for (parent, mut overlay, image_node) in &mut overlays {
-        let Ok(cursor) = maps.get(parent.parent()) else {
-            continue;
-        };
-        let hovered = map
-            .selection
-            .civilian()
-            .and_then(|_| strategic_base_terrain_tile_at_cursor(&session.game, origin, cursor));
-        if overlay.hovered == hovered
-            && (hovered.is_none() || (!session.is_changed() && !map.is_changed()))
-        {
+    for (overlay, image_node) in &overlays {
+        if !overlay.is_changed() && (!map.is_changed() || overlay.0.is_none()) {
             continue;
         }
-        let image = compose_strategic_selection(
-            &session.game,
-            origin,
-            map.selection.civilian(),
-            hovered,
-            retail_assets.assets().default_dib_palette(),
-        );
-        let Some(mut existing) = images.get_mut(&image_node.image) else {
-            continue;
-        };
-        *existing = image;
-        overlay.hovered = hovered;
+        if let Some(mut image) = images.get_mut(&image_node.image) {
+            *image = compose_strategic_selection(
+                &session.game,
+                origin,
+                overlay.0,
+                retail_assets.default_dib_palette(),
+            );
+        }
     }
-}
-
-fn load_strategic_terrain_pictures(assets: &RetailUiAssets) -> Vec<IndexedPicture> {
-    (0..TERRAIN_ATLAS_FRAME_COUNT)
-        .map(|frame| {
-            let picture_id = strategic_terrain_picture_id(frame);
-            let picture = assets.indexed_picture(picture_id);
-            assert_eq!(
-                (picture.width, picture.height),
-                (TILE_SIZE as u32, TILE_SIZE as u32),
-                "retail strategic terrain picture {picture_id} must be 64x64"
-            );
-            picture
-        })
-        .collect()
-}
-
-fn load_strategic_river_masks(assets: &RetailUiAssets) -> Vec<IndexedPicture> {
-    (0..RIVER_MASK_PICTURE_COUNT)
-        .map(|mask| {
-            let picture_id = river_mask_picture_id(mask);
-            let picture = assets.indexed_picture(picture_id);
-            assert_eq!(
-                (picture.width, picture.height),
-                (TILE_SIZE as u32, TILE_SIZE as u32),
-                "retail strategic river mask {picture_id} must be 64x64"
-            );
-            picture
-        })
-        .collect()
 }
 
 fn strategic_terrain_picture_id(frame: usize) -> PictureId {
@@ -268,19 +280,8 @@ fn strategic_terrain_picture_id(frame: usize) -> PictureId {
     }
 }
 
-fn load_strategic_improvement_pictures(assets: &RetailUiAssets) -> Vec<IndexedPicture> {
-    IMPROVEMENT_PICTURE_IDS
-        .iter()
-        .map(|&id| load_tile_picture(assets, id))
-        .collect()
-}
-
-fn load_picture(assets: &RetailUiAssets, picture_id: PictureId) -> IndexedPicture {
-    assets.indexed_picture(picture_id)
-}
-
-fn load_tile_picture(assets: &RetailUiAssets, picture_id: PictureId) -> IndexedPicture {
-    let picture = load_picture(assets, picture_id);
+fn load_tile_picture(assets: &RetailAssetsResource, picture_id: PictureId) -> IndexedPicture {
+    let picture = assets.indexed_picture(picture_id);
     assert_eq!(
         (picture.width, picture.height),
         (TILE_SIZE as u32, TILE_SIZE as u32),
@@ -316,58 +317,29 @@ fn empty_selection() -> IndexedPicture {
 fn compose_strategic_selection(
     state: &GameState,
     view_origin: TileId,
-    selected_civilian: Option<CivilianUnitId>,
-    hovered_tile: Option<TileId>,
+    highlight: Option<CivilianHighlight>,
     palette: &DibPalette,
 ) -> Image {
     let mut picture = empty_selection();
-    if let (Some(unit), Some(tile)) = (selected_civilian, hovered_tile) {
-        draw_civilian_hover_highlight(state, view_origin, unit, tile, &mut picture);
+    if let Some(highlight) = highlight {
+        draw_civilian_hover_highlight(state, view_origin, highlight, &mut picture);
     }
     picture.to_keyed_image(palette, 0)
 }
 
-/// `TMapDialog::RenderStrategicTileSelectionAndNeighborHighlights`: an actionable
-/// civilian cursor frames its hovered tile. The engineer's same-tile construction
-/// cursor also outlines the adjacent water or domestic non-city construction choices.
+/// TMapDialog::RenderStrategicTileSelectionAndNeighborHighlights.
 fn draw_civilian_hover_highlight(
     state: &GameState,
     view_origin: TileId,
-    unit: CivilianUnitId,
-    hovered: TileId,
+    highlight: CivilianHighlight,
     surface: &mut IndexedPicture,
 ) {
-    let Some(civilian) = state.civilian_unit(unit) else {
-        return;
-    };
-    let action = state.civilian_tile_action(unit, hovered);
-    if matches!(
-        action,
-        CivilianTileAction::None | CivilianTileAction::Blocked | CivilianTileAction::SelectUnit
-    ) {
-        return;
-    }
-
     let projection = DetailedMapProjection::new(state.map().geometry(), view_origin);
-    let Some(origin) = projection.tile_origin(hovered) else {
+    let Some(origin) = projection.tile_origin(highlight.tile) else {
         return;
     };
     draw_frame(surface, origin.x, origin.y, MAP_SELECTION_PALETTE_INDEX);
-    if civilian.unit_type() != CivilianUnitKind::Engineer
-        || action != CivilianTileAction::EngineerSameTile
-        || state.map()[hovered].region.is_some()
-    {
-        return;
-    }
-    let owner = TileOwnerTag::from_nation(state.turn().active_nation);
-    let neighbors = state.map().geometry().neighbors(hovered).map(|neighbor| {
-        neighbor.filter(|&neighbor| {
-            let neighbor = state.map()[neighbor];
-            neighbor.region.is_none()
-                && (neighbor.terrain == TerrainKind::Water || neighbor.owner_nation == Some(owner))
-        })
-    });
-    draw_city_site_neighbor_outline(&projection, neighbors, surface);
+    draw_city_site_neighbor_outline(&projection, highlight.neighbors, surface);
 }
 
 pub(super) fn compose_strategic_map_picture(
@@ -408,10 +380,10 @@ fn compose_strategic_map_picture_with_city_overlay(
     picture
 }
 
-pub(crate) fn compose_city_site_terrain(
+pub(super) fn compose_city_site_terrain(
     state: &GameState,
     view_origin: TileId,
-    canvas: &StrategicBaseTerrainCanvas,
+    art: &StrategicTerrainArt,
     nation: MajorNationId,
     highlighted_tile: Option<TileId>,
     palette: &DibPalette,
@@ -421,7 +393,7 @@ pub(crate) fn compose_city_site_terrain(
         view_origin,
         None,
         false,
-        canvas.sprites(),
+        art.sprites(),
     );
     if let Some(tile) = highlighted_tile {
         draw_city_site_selection(state, view_origin, nation, tile, &mut picture);

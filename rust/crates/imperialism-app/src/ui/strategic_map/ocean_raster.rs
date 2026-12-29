@@ -1,9 +1,9 @@
 //! Retail `TOceanDialog::Draw` indexed-pixel compositor.
 
-use super::map_interaction::{OceanViewport, StrategicSelection};
+use super::map_interaction::OceanViewport;
 use super::map_projection::{OCEAN_CELL_SIZE, OceanCell, OceanProjection, ProjectedTile};
-use super::{VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
-use bevy::prelude::{IRect, IVec2};
+use super::{CivilianHighlight, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
+use bevy::prelude::{FromWorld, IRect, IVec2, Resource, World};
 use imperialism_core::*;
 use imperialism_formats::{IndexedPicture, PictureId};
 
@@ -30,6 +30,7 @@ const DIAGONAL_OFFSETS: [[i32; 8]; 3] = [
     [2, 2, 5, 5, 2, 3, 2, 2],
 ];
 
+#[derive(Resource)]
 pub(super) struct OceanRenderAssets {
     base_a: IndexedPicture,
     base_b: IndexedPicture,
@@ -37,18 +38,21 @@ pub(super) struct OceanRenderAssets {
     active: Vec<IndexedPicture>,
 }
 
-impl OceanRenderAssets {
-    pub(super) fn load(mut picture: impl FnMut(PictureId) -> IndexedPicture) -> Self {
+impl FromWorld for OceanRenderAssets {
+    fn from_world(world: &mut World) -> Self {
+        let assets = world.resource::<crate::RetailAssetsResource>();
         Self {
-            base_a: picture(PictureId::new(1422)),
-            base_b: picture(PictureId::new(1423)),
-            visited: picture(PictureId::new(807)),
+            base_a: assets.indexed_picture(PictureId::new(1422)),
+            base_b: assets.indexed_picture(PictureId::new(1423)),
+            visited: assets.indexed_picture(PictureId::new(807)),
             active: (0..21)
-                .map(|offset| picture(PictureId::new(1401).offset(offset)))
+                .map(|offset| assets.indexed_picture(PictureId::new(1401).offset(offset)))
                 .collect(),
         }
     }
+}
 
+impl OceanRenderAssets {
     fn active(&self, nation: MajorNationId, variant: usize) -> &IndexedPicture {
         &self.active[variant * usize::from(MajorNationId::COUNT) + usize::from(nation.get())]
     }
@@ -57,8 +61,7 @@ impl OceanRenderAssets {
 pub(super) fn compose_ocean_raster(
     state: &GameState,
     ocean: &OceanViewport,
-    selection: StrategicSelection,
-    hovered: Option<TileId>,
+    highlight: Option<CivilianHighlight>,
     assets: &OceanRenderAssets,
 ) -> IndexedPicture {
     let projection = OceanProjection::new(state.map().geometry(), ocean);
@@ -67,7 +70,12 @@ pub(super) fn compose_ocean_raster(
     draw_improvements(&mut picture, state, &cells, assets);
     draw_unit_overlays(&mut picture, state, &projection, assets);
     draw_routes(&mut picture, state, &projection);
-    draw_selection(&mut picture, state, &projection, selection, hovered);
+    if let Some(highlight) = highlight {
+        draw_ocean_tile_frame(&mut picture, &projection, highlight.tile);
+        for neighbor in highlight.neighbors.into_iter().flatten() {
+            draw_ocean_tile_frame(&mut picture, &projection, neighbor);
+        }
+    }
     picture
 }
 
@@ -261,53 +269,6 @@ fn draw_unit_overlays(
             blit_ocean_sprite(picture, &assets.base_a, source_x, origin);
         } else {
             blit_ocean_sprite(picture, &assets.base_b, source_x - 1024, origin);
-        }
-    }
-}
-
-fn draw_selection(
-    picture: &mut IndexedPicture,
-    state: &GameState,
-    projection: &OceanProjection,
-    selection: StrategicSelection,
-    hovered: Option<TileId>,
-) {
-    let StrategicSelection::Civilian(Some(unit)) = selection else {
-        return;
-    };
-    let Some(hovered) = hovered else {
-        return;
-    };
-    let Some(civilian) = state.civilian_unit(unit) else {
-        return;
-    };
-    let action = state.civilian_tile_action(unit, hovered);
-    if matches!(
-        action,
-        CivilianTileAction::None | CivilianTileAction::Blocked | CivilianTileAction::SelectUnit
-    ) {
-        return;
-    }
-    draw_ocean_tile_frame(picture, projection, hovered);
-    if civilian.unit_type() != CivilianUnitKind::Engineer
-        || action != CivilianTileAction::EngineerSameTile
-        || state.map()[hovered].region.is_some()
-    {
-        return;
-    }
-    let owner = TileOwnerTag::from_nation(state.turn().active_nation);
-    for neighbor in state
-        .map()
-        .geometry()
-        .neighbors(hovered)
-        .into_iter()
-        .flatten()
-    {
-        let tile = state.map()[neighbor];
-        if tile.region.is_none()
-            && (tile.terrain == TerrainKind::Water || tile.owner_nation == Some(owner))
-        {
-            draw_ocean_tile_frame(picture, projection, neighbor);
         }
     }
 }

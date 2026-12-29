@@ -1,10 +1,10 @@
 use super::toolbar::{UnitRowParts, bind_toolbars, sync_toolbars};
 use super::{
-    MapEdges, StrategicMapSession, StrategicSelection, StrategicView, animate_civilian_work,
-    animate_strategic_selection, bind_minimap, bind_ocean_view, bind_strategic_base_terrain,
-    on_strategic_map_click, register_map_click, register_map_keys, register_map_modals,
-    register_ocean_view, sync_minimap, sync_strategic_base_terrain, sync_strategic_selection,
-    sync_strategic_units,
+    MapEdges, StrategicMapSession, StrategicSelection, StrategicTerrainArt, StrategicUnitSprites,
+    StrategicView, animate_civilian_work, animate_strategic_selection, bind_minimap,
+    bind_ocean_view, bind_strategic_base_terrain, on_strategic_map_click, register_map_keys,
+    register_map_modals, register_ocean_view, sync_minimap, sync_strategic_base_terrain,
+    sync_strategic_selection, sync_strategic_units,
 };
 use crate::AppState;
 use crate::ui::GameSession;
@@ -33,7 +33,7 @@ pub(crate) struct StrategicMapPlugin;
 
 impl Plugin for StrategicMapPlugin {
     fn build(&self, app: &mut App) {
-        register_map_click(app);
+        super::terrain_help::register(app);
         register_map_keys(app);
         register_map_modals(app);
         register_ocean_view(app);
@@ -52,7 +52,9 @@ impl Plugin for StrategicMapPlugin {
                 scroll_strategic_map.run_if(no_modal),
                 sync_strategic_base_terrain,
                 sync_strategic_units,
+                super::map_click::sync_strategic_map_cursor,
                 sync_strategic_selection,
+                super::ocean_view::sync_ocean_canvas,
                 animate_strategic_selection,
                 animate_civilian_work,
                 sync_minimap,
@@ -113,6 +115,9 @@ fn strategic_edge_scroll_mask(position: Vec2, dialog_size: Vec2) -> MapEdges {
 }
 
 fn spawn_strategic_map(mut commands: Commands) {
+    commands.init_resource::<StrategicTerrainArt>();
+    commands.init_resource::<StrategicUnitSprites>();
+    commands.init_resource::<super::ocean_raster::OceanRenderAssets>();
     let root = commands.spawn_scene(generated::mapview_2013()).id();
     commands
         .entity(root)
@@ -145,6 +150,8 @@ fn bind_strategic_map(
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     unit_rows: UnitRowParts,
+    art: Res<StrategicTerrainArt>,
+    mut sprites: ResMut<StrategicUnitSprites>,
 ) {
     bind_native_game_screen_nav(
         &mut commands,
@@ -173,8 +180,16 @@ fn bind_strategic_map(
     commands
         .entity(tree.find(*root, fourcc!("send")))
         .insert(Visibility::Hidden);
-    let land =
-        bind_strategic_base_terrain(&mut commands, *root, &tree, &mut assets, &session, &map);
+    let land = bind_strategic_base_terrain(
+        &mut commands,
+        *root,
+        &tree,
+        &mut assets,
+        &session,
+        &map,
+        &art,
+        &mut sprites,
+    );
     commands.entity(land).observe(on_strategic_map_click);
     let ocean = bind_ocean_view(&mut commands, &mut assets, *root, &tree, &session);
     commands.entity(ocean).observe(on_strategic_map_click);
@@ -188,7 +203,7 @@ fn bind_strategic_map(
     );
     bind_toolbars(&mut commands, *root, &tree, &mut assets, &unit_rows);
     bind_game_status_display(&mut commands, &mut assets, *root, &tree);
-    bind_strategic_hover(&mut commands, &mut assets, *root, &tree);
+    bind_strategic_hover(&mut commands, &assets, *root, &tree);
 }
 
 fn on_end_turn(
@@ -196,6 +211,7 @@ fn on_end_turn(
     mut commands: Commands,
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,
+    mut reports: ResMut<crate::ui::BattleReportPresentation>,
 ) {
     let stop = session
         .game
@@ -205,6 +221,9 @@ fn on_end_turn(
             crate::ui::turn_messages::queue_alerts(&mut commands, alerts);
         }
         stop => {
+            // Orders were accepted. The next military phase replaces the
+            // report batch, even when the new book has the same page count.
+            reports.0.clear();
             navigation.apply(&mut session.game, stop);
         }
     }
@@ -212,7 +231,7 @@ fn on_end_turn(
 
 fn bind_strategic_hover(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
+    assets: &crate::RetailAssetsResource,
     root: Entity,
     tree: &RetailTree,
 ) {
@@ -241,7 +260,7 @@ fn on_ocean_toggle(
     _activate: On<Activate>,
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
-    assets: RetailUiAssets,
+    assets: Res<crate::RetailAssetsResource>,
     session: Res<GameSession>,
     mut map: ResMut<StrategicMapSession>,
 ) {
@@ -296,6 +315,66 @@ fn bind_strategic_map_management_pictures(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loaded_report_captions_survive_a_resave_but_expire_when_orders_are_accepted() {
+        use crate::ui::{BattleReportPresentation, GamePreferences, test_support};
+        use imperialism_core::{
+            BattleReport, BattleReportKind, BattleReportLocation, BattleReportSide,
+            BattleReportSideSlot, BattleReportSideTable, GameState, ProvinceId,
+        };
+        use imperialism_formats::{BattleReportSideText, BattleReportText};
+
+        let mut parts = test_support::beginning_of_game_parts();
+        parts.battle_reports = vec![BattleReport {
+            participant: Some(BattleReportSideSlot::Left),
+            displayed_side: BattleReportSideSlot::Left,
+            kind: BattleReportKind::LandBattle,
+            location: BattleReportLocation::Province(ProvinceId::new(21)),
+            sides: BattleReportSideTable::from_array([0, 1].map(|id| BattleReportSide {
+                nation: NationId::new(id),
+                children: vec![],
+                task_force_order: None,
+            })),
+        }];
+        let game = GameState::from_parts(parts);
+        let text = BattleReportText::from_array(["Old left", "Old right"].map(|name| {
+            BattleReportSideText {
+                name: name.into(),
+                overlay: "Imported".into(),
+            }
+        }));
+        let captured = BattleReportPresentation(vec![text.clone()]);
+        let bytes = imperialism_formats::write_game_state(
+            &game,
+            test_support::beginning_map_view_origin(),
+            &default(),
+            &captured.0,
+            &default(),
+            "Battle",
+            imperialism_formats::SaveSlot::Autosave,
+        );
+        let loaded =
+            imperialism_formats::load_game_from_bytes(&bytes, test_support::beginning_context())
+                .unwrap();
+        assert_eq!(loaded.battle_report_text, vec![text]);
+
+        let mut app = App::new();
+        app.insert_resource(State::new(AppState::StrategicMap))
+            .init_resource::<NextState<AppState>>()
+            .init_resource::<GamePreferences>()
+            .insert_resource(crate::ui::GameCatalog(game.game_data().clone()));
+        crate::ui::restore_game(app.world_mut(), loaded);
+        let entity = app.world_mut().spawn_empty().observe(on_end_turn).id();
+        app.world_mut().trigger(Activate { entity });
+        app.world_mut().flush();
+        assert!(
+            app.world()
+                .resource::<BattleReportPresentation>()
+                .0
+                .is_empty()
+        );
+    }
 
     #[test]
     fn strategic_scroll_uses_retail_dialog_edges_not_map_child_edges() {

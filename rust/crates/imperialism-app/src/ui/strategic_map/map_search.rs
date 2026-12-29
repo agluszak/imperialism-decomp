@@ -3,7 +3,7 @@
 use super::StrategicMapSession;
 use crate::AppState;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
-use crate::ui::retail::{RetailTree, RetailUiAssets};
+use crate::ui::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
 use crate::ui::window::{bind_modal_keys, spawn_modal_window};
 use crate::ui::{GameSession, fill_brackets, generated};
 use bevy::input_focus::AutoFocus;
@@ -78,7 +78,7 @@ impl MapSearch {
 fn bind_search(
     root: Single<(Entity, &MapSearch), Added<MapSearch>>,
     tree: RetailTree,
-    assets: RetailUiAssets,
+    assets: RetailTextAssets,
     mut commands: Commands,
 ) {
     let (root, &kind) = root.into_inner();
