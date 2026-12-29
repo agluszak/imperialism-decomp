@@ -530,7 +530,7 @@ bool TViewMgr::RunNationInfoModalAndReturnNonCancel(int messageKind, CString tit
   int measuredHeight = static_cast<short>(info->MeasureCurrentTextHeightInLayoutRect());
   if (measuredHeight > info->frameHeight) {
     info->GetFrame(&bounds);
-    bounds.right = bounds.top - 10;
+    bounds.top -= 10;
     info->SetFrame(&bounds, false);
     if (measuredHeight > info->frameHeight) {
       TScrollView* scrollView = new TScrollView();
