@@ -50,7 +50,7 @@ fn bind_technology_advance(
     mut assets: RetailUiAssets,
 ) {
     let root = *root;
-    bind_game_status_display(&mut commands, &mut assets, root, &tree);
+    bind_game_status_display(&mut commands, &assets, root, &tree);
     commands.entity(root).insert(TechnologyAdvanceView {
         picture: tree.find(root, fourcc!("main")),
         text: tree.find(root, fourcc!("text")),

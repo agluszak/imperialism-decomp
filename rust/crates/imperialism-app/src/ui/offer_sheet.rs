@@ -88,7 +88,7 @@ fn bind_offer_sheet(
     }
     // HoverHelpBar + recovered curs / offe/purT/unit/noof/purc/mCap/info styles
     // come from codegen / Windows deltas (including STR# 0x2740 index 10 on info).
-    bind_game_status_display(&mut commands, &mut assets, root, &tree);
+    bind_game_status_display(&mut commands, &assets, root, &tree);
     commands.entity(root).insert(view);
 }
 

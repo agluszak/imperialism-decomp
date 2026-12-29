@@ -7,7 +7,7 @@ use crate::ui::format_currency;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::map_help;
 use crate::ui::query_floater::bind_query_floater_control;
-use crate::ui::retail::RetailTree;
+use crate::ui::retail::{RetailTextAssets, RetailTree};
 use crate::ui::strategic_map::{StrategicMapSession, StrategicSelection};
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::input_focus::FocusedInput;
@@ -65,42 +65,32 @@ impl Plugin for GameShellPlugin {
 
 pub(crate) fn bind_game_status_display(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     root: Entity,
     tree: &RetailTree,
 ) {
-    let (season_font, season_layout, season_line_height, _) = assets.text_style(
-        imperialism_formats::RetailTextStylePreset::explicit(1, 0, 12, -2),
-    );
-    let (treasury_font, treasury_layout, treasury_line_height, _) = assets.text_style(
-        imperialism_formats::RetailTextStylePreset::explicit(1, 0, 12, 1),
-    );
     // Retail draws the nominal text first, then its offset "shadow" copy over it.
     // Bevy draws shadows behind text, so use the retail shadow as the visible face.
-    let text_color = assets.palette_color(0x28);
-    let shadow_color = assets.palette_color(0);
-    let date = bind_status_text(
-        commands,
-        root,
-        tree,
-        fourcc!("seas"),
-        season_font,
-        season_layout,
-        season_line_height,
-        text_color,
-        shadow_color,
-    );
-    let treasury = bind_status_text(
-        commands,
-        root,
-        tree,
-        fourcc!("trea"),
-        treasury_font,
-        treasury_layout,
-        treasury_line_height,
-        text_color,
-        shadow_color,
-    );
+    let mut bind = |tag, alignment| {
+        let entity = tree.find(root, tag);
+        let (font, layout, line_height, _) = assets.text_style(
+            imperialism_formats::RetailTextStylePreset::explicit(1, 0, 12, alignment),
+        );
+        commands.entity(entity).insert((
+            Text::default(),
+            font,
+            layout,
+            line_height,
+            TextColor(assets.palette_color(0x28)),
+            TextShadow {
+                offset: Vec2::ONE,
+                color: assets.palette_color(0),
+            },
+        ));
+        entity
+    };
+    let date = bind(fourcc!("seas"), -2);
+    let treasury = bind(fourcc!("trea"), 1);
     commands
         .entity(root)
         .insert(GameStatusView { date, treasury });
@@ -123,55 +113,28 @@ fn render_game_status(
         if !session_changed && !view.is_added() {
             continue;
         }
-        texts
-            .get_mut(view.date)
-            .expect("bound status date text")
-            .0
-            .clone_from(&date);
-        texts
-            .get_mut(view.treasury)
-            .expect("bound status treasury text")
-            .0 = treasury.clone();
+        for (entity, value) in [(view.date, &date), (view.treasury, &treasury)] {
+            let mut caption = texts.get_mut(entity).expect("bound status text");
+            if caption.0 != *value {
+                caption.0.clone_from(value);
+            }
+        }
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn bind_status_text(
-    commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
-    tag: FourCc,
-    font: TextFont,
-    layout: TextLayout,
-    line_height: bevy::text::LineHeight,
-    text_color: Color,
-    shadow_color: Color,
-) -> Entity {
-    let entity = tree.find(root, tag);
-    commands.entity(entity).insert((
-        Text::default(),
-        font,
-        layout,
-        line_height,
-        TextColor(text_color),
-        TextShadow {
-            offset: Vec2::ONE,
-            color: shadow_color,
-        },
-    ));
-    entity
 }
 
 fn sync_status_date_hover(
     map: Res<StrategicMapSession>,
-    assets: Res<crate::RetailAssetsResource>,
-    mut views: Query<&GameStatusView>,
-    mut texts: Query<&mut HoverHelpText>,
+    assets: Res<RetailAssetsResource>,
+    view: Single<Ref<GameStatusView>>,
+    mut commands: Commands,
+    mut last_army: Local<bool>,
 ) {
-    if !map.is_changed() {
+    let army = matches!(map.selection, StrategicSelection::Army(_));
+    if !view.is_added() && army == *last_army {
         return;
     }
-    let help = if matches!(map.selection, StrategicSelection::Army(_)) {
+    *last_army = army;
+    let help = if army {
         assets.get_string(0x2732, 0x11)
     } else {
         format!(
@@ -180,13 +143,7 @@ fn sync_status_date_hover(
             assets.get_string(0x2730, 8)
         )
     };
-    for view in &mut views {
-        texts
-            .get_mut(view.date)
-            .expect("bound status date text")
-            .0
-            .clone_from(&help);
-    }
+    commands.entity(view.date).insert(HoverHelpText(help));
 }
 
 /// Bound once to controls on the active game screen. Mandatory diplomacy

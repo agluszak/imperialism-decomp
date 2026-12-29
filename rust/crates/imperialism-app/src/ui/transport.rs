@@ -166,7 +166,7 @@ fn bind_transport_screen(
 
     let nation = session.active_major_nation();
     session.game.rebuild_nation_resource_yields(nation);
-    bind_game_status_display(&mut commands, &mut assets, *root, &tree);
+    bind_game_status_display(&mut commands, &assets, *root, &tree);
     // HoverHelpBar + curs style come from codegen (same as other management screens).
     let view = bind_transport_view(&mut commands, *root, &tree, &gauges);
     commands.entity(*root).insert(view);
