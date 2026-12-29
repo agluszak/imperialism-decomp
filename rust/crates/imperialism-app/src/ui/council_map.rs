@@ -1,6 +1,5 @@
 //! Council of Governors country textures and vote markers in retail draw order.
 
-use super::council::CouncilTicker;
 use super::diplomacy_map::{
     DIPLOMACY_MAP_HEIGHT, DIPLOMACY_MAP_WIDTH, compose_diplomacy_map, diplomacy_tile_pixel,
     spawn_diplomacy_nation_labels,
@@ -46,12 +45,12 @@ impl CouncilVoteFlag {
 }
 
 pub(super) fn update_council_vote_flags(
-    ticker: Option<Single<&CouncilTicker, Changed<CouncilTicker>>>,
+    In(tier): In<Option<i16>>,
     mut flags: Query<(&CouncilVoteFlag, &mut Visibility, &mut ImageNode)>,
 ) {
-    let Some(ticker) = ticker else { return };
+    let Some(tier) = tier else { return };
     for (flag, mut visibility, mut image) in &mut flags {
-        let (next, rect) = flag.appearance(Some(ticker.tier));
+        let (next, rect) = flag.appearance(Some(tier));
         visibility.set_if_neq(next);
         if image.rect != Some(rect) {
             image.rect = Some(rect);

@@ -1107,6 +1107,31 @@ fn fixture_dto_write_round_trips_projected_game_state() {
 }
 
 #[test]
+fn new_saves_use_the_installed_animator_frequency() {
+    for fixture in [
+        RETAIL_FIXTURE,
+        MIDGAME_NAVY_FIXTURE,
+        MIDGAME_CITY_TASKS_FIXTURE,
+        MIDGAME_TRANSPORT_REQUESTS_FIXTURE,
+    ] {
+        let save = LegacySaveV62::parse(fixture);
+        assert_eq!(save.animator_idle_frequency, 2);
+        let rebuilt = LegacySaveV62::from_game_state(
+            &save.game_state(game_context()),
+            TileId::new(1),
+            &CityWindowLayout::default(),
+            &[],
+            &HelpIndex::default(),
+            "- Autosave -",
+        );
+        assert_eq!(
+            LegacySaveV62::parse(&rebuilt.to_bytes()).animator_idle_frequency,
+            save.animator_idle_frequency
+        );
+    }
+}
+
+#[test]
 fn game_state_write_round_trips_semantically_through_the_parser() {
     let original = LegacySaveV62::parse(RETAIL_FIXTURE).game_state(game_context());
     let bytes = LegacySaveV62::from_game_state(
