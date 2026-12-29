@@ -37,86 +37,88 @@ impl GameState {
         )
     }
 
-    /// Applies one retail Board of Trade order without settling any trade.
+    pub fn trade_commodity_unlocked(&self, commodity: TradeCommodity) -> bool {
+        !matches!(commodity, TradeCommodity::Oil | TradeCommodity::Fuel)
+            || self.technology.advanced_production_unlocked()
+    }
+
+    /// The board counts current bids, independently of the trade phase's
+    /// saved unfilled-offer counter. A recalled bid still occupies a slot.
+    pub fn has_free_trade_bid(&self, nation: MajorNationId) -> bool {
+        all_trade_commodities()
+            .filter(|&row| self.player_trade_order(nation, row) == PlayerTradeOrder::Buy)
+            .count()
+            < 4
+    }
+
+    pub fn maximum_trade_offer(&self, nation: MajorNationId, commodity: TradeCommodity) -> i16 {
+        let major = self.nations.major(nation);
+        major.city.stockpile[commodity.resource()].min(major.economy.capacities.trade_offer)
+    }
+
+    /// Returns whether the ledger changed. A rejected or repeated order is a no-op.
     pub fn set_player_trade_order(
         &mut self,
         nation: MajorNationId,
         commodity: TradeCommodity,
         order: PlayerTradeOrder,
-    ) -> PlayerTradeOrder {
+    ) -> bool {
         assert!(
-            self.nations.majors[&nation].economy.diplomacy_eligible,
+            self.nations.major(nation).economy.diplomacy_eligible,
             "player trade order requires a diplomacy-eligible major nation"
         );
-
-        let resource = commodity.resource();
-        let current = self.player_trade_order(nation, commodity);
-        if order != PlayerTradeOrder::None
-            && matches!(commodity, TradeCommodity::Oil | TradeCommodity::Fuel)
-            && !self.technology.advanced_production_unlocked()
-        {
-            return current;
+        if order != PlayerTradeOrder::None && !self.trade_commodity_unlocked(commodity) {
+            return false;
         }
         let value = match order {
             PlayerTradeOrder::None => 0,
             PlayerTradeOrder::Buy => {
-                let bid_count = all_trade_commodities()
-                    .filter(|&row| self.player_trade_order(nation, row) == PlayerTradeOrder::Buy)
-                    .count();
-                if current != PlayerTradeOrder::Buy && bid_count >= 4 {
-                    return current;
+                if self.player_trade_order(nation, commodity) != PlayerTradeOrder::Buy
+                    && !self.has_free_trade_bid(nation)
+                {
+                    return false;
                 }
                 -1
             }
             PlayerTradeOrder::Sell(requested) => {
-                let major = &self.nations.majors[&nation];
-                let maximum =
-                    major.city.stockpile[resource].min(major.economy.capacities.trade_offer);
+                let maximum = self.maximum_trade_offer(nation, commodity);
                 if maximum <= 0 {
-                    return current;
+                    return false;
                 }
                 requested.clamp(1, maximum)
             }
         };
-
-        let major = &mut self.nations.majors[&nation].economy;
-        major.set_item_potential(resource, value);
-        PlayerTradeOrder::from_potential(major.item_potentials[resource])
+        let resource = commodity.resource();
+        let economy = &mut self.nations.majors[&nation].economy;
+        let old = economy.item_potentials[resource];
+        economy.set_item_potential(resource, value);
+        economy.item_potentials[resource] != old
     }
 
-    /// Steps one selected Board of Trade offer without re-clamping a recalled order.
+    /// A recalled sale can exceed capacity. Decrease it one unit at a time
+    /// without re-clamping it to the current maximum.
     pub fn step_player_trade_offer(
         &mut self,
         nation: MajorNationId,
         commodity: TradeCommodity,
         delta: i16,
-    ) -> PlayerTradeOrder {
+    ) -> bool {
         assert!(matches!(delta, -1 | 1), "trade offer step must be -1 or 1");
         assert!(
-            self.nations.majors[&nation].economy.diplomacy_eligible,
+            self.nations.major(nation).economy.diplomacy_eligible,
             "player trade order requires a diplomacy-eligible major nation"
         );
-
-        if matches!(commodity, TradeCommodity::Oil | TradeCommodity::Fuel)
-            && !self.technology.advanced_production_unlocked()
-        {
-            return self.player_trade_order(nation, commodity);
-        }
         let PlayerTradeOrder::Sell(quantity) = self.player_trade_order(nation, commodity) else {
-            return self.player_trade_order(nation, commodity);
+            return false;
         };
-        let resource = commodity.resource();
-        let major = &self.nations.majors[&nation];
-        let maximum = major.city.stockpile[resource].min(major.economy.capacities.trade_offer);
-        let next = if delta < 0 && quantity > 1 {
-            quantity - 1
-        } else if delta > 0 && quantity < maximum {
-            quantity + 1
-        } else {
-            quantity
-        };
-        self.nations.majors[&nation].economy.item_potentials[resource] = next;
-        PlayerTradeOrder::Sell(next)
+        if !self.trade_commodity_unlocked(commodity)
+            || (delta < 0 && quantity == 1)
+            || (delta > 0 && quantity >= self.maximum_trade_offer(nation, commodity))
+        {
+            return false;
+        }
+        self.nations.majors[&nation].economy.item_potentials[commodity.resource()] += delta;
+        true
     }
 
     pub fn purchase_item(
@@ -169,14 +171,12 @@ impl GameState {
             city,
             ..
         } = &mut self.nations.majors[&nation];
-        let stockpile = city.stockpile;
-
         for resource in all_resources() {
             let bid = major.remembered_trade_offers_by_resource[resource];
             if bid == -1 {
-                major.unfilled_trade_offer_count += 1;
+                major.unfilled_trade_offer_count = major.unfilled_trade_offer_count.wrapping_add(1);
             }
-            major.item_potentials[resource] = bid.min(stockpile[resource]);
+            major.item_potentials[resource] = bid.min(city.stockpile[resource]);
         }
         major.aid_allocation_by_minor_nation = Default::default();
     }
@@ -336,65 +336,94 @@ mod tests {
     use crate::test_support::game_state;
 
     #[test]
-    fn player_trade_orders_preserve_retail_modes_and_limits() {
+    fn recalled_sales_can_step_down_above_capacity_without_being_clamped() {
         let nation = MajorNationId::new(6);
         let mut game = game_state();
-        game.nations.city_mut(nation).stockpile[ResourceKind::Fabric] = 3;
-        game.nations.majors[&nation].economy.capacities.trade_offer = 0;
+        let fabric = TradeCommodity::Fabric;
+        let major = game.nations.major_mut(nation);
+        major.economy.capacities.trade_offer = 4;
+        major.city.stockpile[ResourceKind::Fabric] = 3;
+        assert!(game.set_player_trade_order(nation, fabric, PlayerTradeOrder::Sell(9)));
         assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Cotton, PlayerTradeOrder::Buy),
-            PlayerTradeOrder::Buy
-        );
-        game.set_player_trade_order(nation, TradeCommodity::Cotton, PlayerTradeOrder::None);
-        game.nations.majors[&nation].economy.capacities.trade_offer = 4;
-        assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Fabric, PlayerTradeOrder::Sell(9)),
+            game.player_trade_order(nation, fabric),
             PlayerTradeOrder::Sell(3)
         );
+        assert!(!game.set_player_trade_order(nation, fabric, PlayerTradeOrder::Sell(4)));
+        assert!(game.set_player_trade_order(nation, fabric, PlayerTradeOrder::Sell(0)));
         assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Fabric, PlayerTradeOrder::Sell(0)),
+            game.player_trade_order(nation, fabric),
             PlayerTradeOrder::Sell(1)
         );
+        assert!(!game.step_player_trade_offer(nation, fabric, -1));
 
-        game.nations.city_mut(nation).stockpile[ResourceKind::Fabric] = 10;
-        game.nations.majors[&nation]
+        let major = game.nations.major_mut(nation);
+        major.city.stockpile[ResourceKind::Fabric] = 10;
+        major.economy.remembered_trade_offers_by_resource[ResourceKind::Fabric] = 10;
+        game.recall_player_trade_orders(nation);
+        assert!(game.step_player_trade_offer(nation, fabric, -1));
+        assert!(!game.step_player_trade_offer(nation, fabric, 1));
+        assert_eq!(
+            game.player_trade_order(nation, fabric),
+            PlayerTradeOrder::Sell(9)
+        );
+
+        game.nations
+            .major_mut(nation)
             .economy
-            .remembered_trade_offers_by_resource[ResourceKind::Fabric] = 10;
+            .capacities
+            .trade_offer = 0;
         game.recall_player_trade_orders(nation);
         assert_eq!(
-            game.step_player_trade_offer(nation, TradeCommodity::Fabric, -1),
-            PlayerTradeOrder::Sell(9)
-        );
-        assert_eq!(
-            game.step_player_trade_offer(nation, TradeCommodity::Fabric, 1),
-            PlayerTradeOrder::Sell(9)
-        );
-        game.nations.majors[&nation].economy.capacities.trade_offer = 0;
-        game.recall_player_trade_orders(nation);
-        assert_eq!(
-            game.player_trade_order(nation, TradeCommodity::Fabric),
+            game.player_trade_order(nation, fabric),
             PlayerTradeOrder::None
         );
-        game.nations.majors[&nation].economy.capacities.trade_offer = 4;
+        assert!(!game.set_player_trade_order(nation, fabric, PlayerTradeOrder::Sell(1)));
+    }
 
+    #[test]
+    fn only_current_bids_count_toward_the_four_bid_limit() {
+        let nation = MajorNationId::new(6);
+        let mut game = game_state();
+        // Capacity gates idle controls, but a bid can exist without merchant ships.
+        assert!(game.set_player_trade_order(nation, TradeCommodity::Cotton, PlayerTradeOrder::Buy));
+        game.remember_trade_bids(nation);
+        let economy = &mut game.nations.major_mut(nation).economy;
+        economy.capacities.trade_offer = 4;
+        economy.unfilled_trade_offer_count = i16::MAX;
+        game.recall_player_trade_orders(nation);
+        assert_eq!(
+            game.nations
+                .major(nation)
+                .economy
+                .unfilled_trade_offer_count,
+            i16::MIN
+        );
         for commodity in [
-            TradeCommodity::Cotton,
             TradeCommodity::Wool,
             TradeCommodity::Timber,
             TradeCommodity::Coal,
         ] {
-            assert_eq!(
-                game.set_player_trade_order(nation, commodity, PlayerTradeOrder::Buy),
-                PlayerTradeOrder::Buy
-            );
+            assert!(game.has_free_trade_bid(nation));
+            assert!(game.set_player_trade_order(nation, commodity, PlayerTradeOrder::Buy));
         }
-        assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Iron, PlayerTradeOrder::Buy),
+        assert!(!game.has_free_trade_bid(nation));
+        let before = game.clone();
+        assert!(!game.set_player_trade_order(nation, TradeCommodity::Iron, PlayerTradeOrder::Buy));
+        assert!(!game.set_player_trade_order(
+            nation,
+            TradeCommodity::Cotton,
+            PlayerTradeOrder::Buy
+        ));
+        assert_eq!(before, game);
+        assert!(game.set_player_trade_order(
+            nation,
+            TradeCommodity::Cotton,
             PlayerTradeOrder::None
-        );
-        game.set_player_trade_order(nation, TradeCommodity::Cotton, PlayerTradeOrder::None);
+        ));
+        assert!(game.has_free_trade_bid(nation));
+        assert!(game.set_player_trade_order(nation, TradeCommodity::Iron, PlayerTradeOrder::Buy));
         assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Iron, PlayerTradeOrder::Buy),
+            game.player_trade_order(nation, TradeCommodity::Iron),
             PlayerTradeOrder::Buy
         );
     }
@@ -405,23 +434,24 @@ mod tests {
         let mut game = game_state();
         game.nations.city_mut(nation).stockpile[ResourceKind::Fuel] = 4;
         game.nations.majors[&nation].economy.capacities.trade_offer = 4;
-
-        assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Oil, PlayerTradeOrder::Buy),
-            PlayerTradeOrder::None
-        );
-        assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Fuel, PlayerTradeOrder::Sell(4)),
-            PlayerTradeOrder::None
-        );
+        let before = game.clone();
+        assert!(!game.set_player_trade_order(nation, TradeCommodity::Oil, PlayerTradeOrder::Buy));
+        assert!(!game.set_player_trade_order(
+            nation,
+            TradeCommodity::Fuel,
+            PlayerTradeOrder::Sell(4)
+        ));
+        assert_eq!(game, before);
 
         game.technology.global_unlocks_by_technology[Technology::OilDrilling] = true;
+        assert!(game.set_player_trade_order(nation, TradeCommodity::Oil, PlayerTradeOrder::Buy));
+        assert!(game.set_player_trade_order(
+            nation,
+            TradeCommodity::Fuel,
+            PlayerTradeOrder::Sell(4)
+        ));
         assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Oil, PlayerTradeOrder::Buy),
-            PlayerTradeOrder::Buy
-        );
-        assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Fuel, PlayerTradeOrder::Sell(4)),
+            game.player_trade_order(nation, TradeCommodity::Fuel),
             PlayerTradeOrder::Sell(4)
         );
     }

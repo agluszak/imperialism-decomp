@@ -163,11 +163,10 @@ fn bind_trade_screen(
             ));
         }
     }
-    let advanced = session.game.technology().advanced_production_unlocked();
     let text_style = assets.text_style(RetailTextStylePreset::explicit(2, 0, 14, -1));
     let rows = TRADE_ROW_TAGS.map(|commodity, tag| {
         let row = tree.find(root, tag);
-        if !advanced && matches!(commodity, TradeCommodity::Oil | TradeCommodity::Fuel) {
+        if !session.game.trade_commodity_unlocked(commodity) {
             commands.entity(row).insert(Visibility::Hidden);
         }
         let stock = major.city.stockpile[commodity.resource()];
@@ -226,9 +225,13 @@ fn bind_trade_row(
                     return;
                 }
                 let nation = session.active_major_nation();
-                session
+                if session
+                    .bypass_change_detection()
                     .game
-                    .step_player_trade_offer(nation, commodity, delta);
+                    .step_player_trade_offer(nation, commodity, delta)
+                {
+                    session.set_changed();
+                }
             },
         );
         step
@@ -237,7 +240,7 @@ fn bind_trade_row(
     let quantity = tree.find(row, fourcc!("Sell"));
     let offer_indicator = tree.find(row, fourcc!("gree"));
     commands.entity(gauge).observe(
-        move |mut click: On<PointerClick>, mut session: ResMut<GameSession>| {
+        move |mut click: On<PointerClick>, session: ResMut<GameSession>| {
             let Some(position) = click.hit.position else {
                 return;
             };
@@ -267,9 +270,7 @@ fn bind_trade_row(
             } else {
                 PlayerTradeOrder::Sell(quantity)
             };
-            session
-                .game
-                .set_player_trade_order(nation, commodity, order);
+            submit_order(session, nation, commodity, order);
         },
     );
     TradeRowView {
@@ -314,6 +315,21 @@ fn spawn_trade_row_text(
     ));
 }
 
+fn submit_order(
+    mut session: ResMut<GameSession>,
+    nation: MajorNationId,
+    commodity: TradeCommodity,
+    order: PlayerTradeOrder,
+) {
+    if session
+        .bypass_change_detection()
+        .game
+        .set_player_trade_order(nation, commodity, order)
+    {
+        session.set_changed();
+    }
+}
+
 fn remember_trade_orders(mut session: ResMut<GameSession>) {
     let nation = session.active_major_nation();
     session.game.remember_trade_bids(nation);
@@ -334,13 +350,7 @@ fn render_trade(
     let major = session.game.nations().major(nation);
     let capacity = major.economy.capacities.trade_offer;
     let geometry = trade_amount_bar_geometry(capacity);
-    let orders = TradeCommodityTable::from_fn(|commodity| {
-        session.game.player_trade_order(nation, commodity)
-    });
-    let bid_count = orders
-        .values()
-        .filter(|&&order| order == PlayerTradeOrder::Buy)
-        .count();
+    let free_bid = session.game.has_free_trade_bid(nation);
     let mut show = |entity, visible| {
         visibility
             .get_mut(entity)
@@ -349,7 +359,7 @@ fn render_trade(
     };
 
     for (commodity, row) in &view.rows {
-        let order = orders[commodity];
+        let order = session.game.player_trade_order(nation, commodity);
         let buying = order == PlayerTradeOrder::Buy;
         let quantity = match order {
             PlayerTradeOrder::Sell(quantity) => quantity,
@@ -382,7 +392,7 @@ fn render_trade(
             }
         }
         // Retail hides every idle bid tab when the fourth bid is placed.
-        show(row.bid, trade_bid_tab_visible(capacity, buying, bid_count));
+        show(row.bid, trade_bid_tab_visible(capacity, buying, free_bid));
         show(
             row.offer,
             trade_offer_tab_visible(
@@ -428,8 +438,8 @@ fn trade_visibility(visible: bool) -> Visibility {
 }
 
 /// Idle buy tabs follow retail `fieldEc` / merchant-capacity gating.
-const fn trade_bid_tab_visible(capacity: i16, active: bool, bid_count: usize) -> bool {
-    active || (capacity > 0 && bid_count < 4)
+const fn trade_bid_tab_visible(capacity: i16, active: bool, free_bid: bool) -> bool {
+    active || (capacity > 0 && free_bid)
 }
 
 fn bind_trade_card(
@@ -460,7 +470,7 @@ fn bind_trade_card(
             move |activate: On<Activate>,
                   disabled: Query<Has<InteractionDisabled>>,
                   visibility: Query<&Visibility>,
-                  mut session: ResMut<GameSession>| {
+                  session: ResMut<GameSession>| {
                 if disabled.get(activate.entity).unwrap_or(false) {
                     return;
                 }
@@ -474,11 +484,11 @@ fn bind_trade_card(
                     (TradeCardKind::Bid, PlayerTradeOrder::Buy)
                     | (TradeCardKind::Offer, PlayerTradeOrder::Sell(_)) => PlayerTradeOrder::None,
                     (TradeCardKind::Bid, _) => PlayerTradeOrder::Buy,
-                    (TradeCardKind::Offer, _) => PlayerTradeOrder::Sell(i16::MAX),
+                    (TradeCardKind::Offer, _) => {
+                        PlayerTradeOrder::Sell(session.game.maximum_trade_offer(nation, commodity))
+                    }
                 };
-                session
-                    .game
-                    .set_player_trade_order(nation, commodity, order);
+                submit_order(session, nation, commodity, order);
             },
         );
     entity
@@ -504,13 +514,12 @@ mod tests {
     }
 
     #[test]
-    fn idle_bid_tabs_follow_retail_four_bid_and_capacity_gates() {
-        assert!(trade_bid_tab_visible(4, false, 0));
-        assert!(trade_bid_tab_visible(4, false, 3));
-        assert!(!trade_bid_tab_visible(4, false, 4));
-        assert!(trade_bid_tab_visible(4, true, 4));
-        assert!(!trade_bid_tab_visible(0, false, 0));
-        assert!(trade_bid_tab_visible(0, true, 1));
+    fn only_idle_bid_tabs_require_a_free_slot_and_capacity() {
+        assert!(trade_bid_tab_visible(4, false, true));
+        assert!(!trade_bid_tab_visible(4, false, false));
+        assert!(trade_bid_tab_visible(4, true, false));
+        assert!(!trade_bid_tab_visible(0, false, true));
+        assert!(trade_bid_tab_visible(0, true, true));
     }
 
     #[test]
@@ -613,6 +622,17 @@ mod tests {
             )
         };
         let before = last_changed(app.world());
+        // A held arrow can repeat at the sale ceiling. It must leave the
+        // change tick untouched, even when the button itself is enabled.
+        let tick = app.world().resource_ref::<GameSession>().last_changed();
+        app.world_mut().trigger(Step {
+            entity: sale.increase,
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource_ref::<GameSession>().last_changed(),
+            tick
+        );
         app.world_mut().trigger(Step {
             entity: sale.decrease,
         });
@@ -633,7 +653,14 @@ mod tests {
                 entity: rows[commodity].bid,
             });
         }
+        // The fifth click arrives before the renderer hides the idle tabs.
+        let tick = app.world().resource_ref::<GameSession>().last_changed();
+        app.world_mut().trigger(Activate { entity: idle.bid });
         app.update();
+        assert_eq!(
+            app.world().resource_ref::<GameSession>().last_changed(),
+            tick
+        );
         assert_eq!(
             app.world().get::<Visibility>(idle.bid),
             Some(&Visibility::Hidden)
