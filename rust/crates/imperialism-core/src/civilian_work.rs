@@ -1293,15 +1293,14 @@ impl GameState {
         let town_region = self.map[town_tile].region;
         let owner = Some(TileOwnerTag::from_nation(nation.nation()));
         let mut yields = ResourceTable::default();
-        let mut tiles = self
+        for tile_id in self
             .map
             .geometry()
             .neighbors(town_tile)
             .into_iter()
             .flatten()
-            .collect::<Vec<_>>();
-        tiles.push(town_tile);
-        for tile_id in tiles {
+            .chain([town_tile])
+        {
             let tile = &self.map[tile_id];
             if !((tile.owner_nation == owner && tile.region == town_region)
                 || tile.terrain == TerrainKind::Water)
@@ -1312,19 +1311,8 @@ impl GameState {
                 if resource == ResourceKind::Fish && town.enabled == 0 {
                     continue;
                 }
-                let development = if matches!(
-                    resource,
-                    ResourceKind::Coal
-                        | ResourceKind::Iron
-                        | ResourceKind::Oil
-                        | ResourceKind::Gems
-                        | ResourceKind::Gold
-                ) {
-                    tile.development.extractive.get()
-                } else {
-                    tile.development.surface.get()
-                };
-                yields[resource] += resource_development_yield(resource, development);
+                yields[resource] +=
+                    resource_development_yield(resource, tile.development.level_for(resource));
             }
             if tile.terrain == TerrainKind::Water && town.enabled != 0 {
                 yields[ResourceKind::Fish] += 1;

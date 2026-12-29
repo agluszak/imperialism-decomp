@@ -1,6 +1,5 @@
 //! City and transport resolution (`TSimMgr::DoCityAndTransport`).
 
-use crate::create_random_game::resource_capability_requirement_level;
 use crate::*;
 
 const LIQUIDATION_ORDER: [TradeCommodity; TradeCommodity::LENGTH] = [
@@ -196,21 +195,16 @@ impl GameState {
         &mut self,
         nation: MajorNationId,
     ) {
-        let home_tile = self.nations.major(nation).common.home_tile;
-        let owned: Vec<ProvinceId> = self.nations.major(nation).common.owned_regions().to_vec();
+        let major = self.nations.major_mut(nation);
+        let home_tile = major.common.home_tile;
         let economic_turn = self.turn.economic_turn;
         let advanced_production_unlocked = self.technology.advanced_production_unlocked();
-        let clothing_limit = building_type_limit(
-            self.nations.city(nation).production_orders[CityFacilitySlot::ClothingFactory],
-        );
-        let furniture_limit = building_type_limit(
-            self.nations.city(nation).production_orders[CityFacilitySlot::FurnitureFactory],
-        );
-        let steel_limit = building_type_limit(
-            self.nations.city(nation).production_orders[CityFacilitySlot::Metalworks],
-        );
+        let orders = &major.city.production_orders;
+        let clothing_limit = building_type_limit(orders[CityFacilitySlot::ClothingFactory]);
+        let furniture_limit = building_type_limit(orders[CityFacilitySlot::FurnitureFactory]);
+        let steel_limit = building_type_limit(orders[CityFacilitySlot::Metalworks]);
 
-        for province_id in owned {
+        for &province_id in major.common.owned_regions() {
             let city_tile = self.map.provinces[province_id].city_tile();
             if city_tile == home_tile {
                 continue;
@@ -222,107 +216,77 @@ impl GameState {
                 continue;
             }
 
-            let linked_tiles = self.map.provinces[province_id].linked_tiles.clone();
-            let mut resource_sums = ResourceTable::<i32>::default();
-            for tile in linked_tiles {
-                let tile_state = &self.map[tile];
-                for edge in 0..2 {
-                    if let Some(resource) = tile_state.edge_resources[edge] {
+            let mut pending_stage = ProvinceDevelopmentStage::None;
+            if turn_delta & 1 == 0 {
+                let mut resource_sums = ResourceTable::<i32>::default();
+                for &tile in &self.map.provinces[province_id].linked_tiles {
+                    let tile = &self.map[tile];
+                    for resource in tile.edge_resources.into_iter().flatten() {
+                        // Province development uses the whole byte for surface
+                        // resources, unlike city placement and trade.
+                        let level = if resource.is_extractive() {
+                            tile.development.extractive.get()
+                        } else {
+                            tile.development.packed_byte() as u8
+                        };
                         resource_sums[resource] +=
-                            resource_capability_requirement_level(tile_state, edge);
+                            i32::from(resource_development_yield(resource, level.min(3)));
                     }
                 }
-            }
 
-            let mut pending_stage = ProvinceDevelopmentStage::None;
-            let current_stage = self.map.provinces[province_id].development_stage();
-            {
+                use ResourceKind::*;
                 let development =
                     self.map.provinces[province_id].resource_development_by_type_mut();
-
-                if turn_delta & 1 == 0 {
-                    let cotton_wool =
-                        resource_sums[ResourceKind::Cotton] + resource_sums[ResourceKind::Wool];
-                    if cotton_wool != 0
-                        && i32::from(development[ResourceKind::Fabric]) < clothing_limit
-                        && i32::from(development[ResourceKind::Fabric]) < cotton_wool / 2
-                    {
+                for (product, supply, limit) in [
+                    (
+                        Fabric,
+                        resource_sums[Cotton] + resource_sums[Wool],
+                        clothing_limit,
+                    ),
+                    (Lumber, resource_sums[Timber], furniture_limit),
+                    (Steel, resource_sums[Coal], steel_limit),
+                ] {
+                    if supply != 0 && i32::from(development[product]) < limit.min(supply / 2) {
                         pending_stage = ProvinceDevelopmentStage::Village;
-                        development[ResourceKind::Fabric] += 1;
-                    }
-                    if resource_sums[ResourceKind::Timber] != 0
-                        && i32::from(development[ResourceKind::Lumber]) < furniture_limit
-                        && i32::from(development[ResourceKind::Lumber])
-                            < resource_sums[ResourceKind::Timber] / 2
-                    {
-                        pending_stage = ProvinceDevelopmentStage::Village;
-                        development[ResourceKind::Lumber] += 1;
-                    }
-                    if resource_sums[ResourceKind::Coal] != 0
-                        && i32::from(development[ResourceKind::Steel]) < steel_limit
-                        && i32::from(development[ResourceKind::Steel])
-                            < resource_sums[ResourceKind::Coal] / 2
-                    {
-                        pending_stage = ProvinceDevelopmentStage::Village;
-                        development[ResourceKind::Steel] += 1;
-                    }
-                    if resource_sums[ResourceKind::Oil] != 0
-                        && advanced_production_unlocked
-                        && i32::from(development[ResourceKind::Fuel])
-                            < resource_sums[ResourceKind::Oil] / 2
-                    {
-                        pending_stage = ProvinceDevelopmentStage::Village;
-                        development[ResourceKind::Fuel] += 1;
+                        development[product] += 1;
                     }
                 }
-
-                if turn_delta > 9 && turn_delta & 1 != 0 {
-                    if development[ResourceKind::Fabric] != 0
-                        && i32::from(development[ResourceKind::Clothing])
-                            < i32::from(development[ResourceKind::Fabric]) / 2
-                    {
+                if advanced_production_unlocked
+                    && resource_sums[Oil] != 0
+                    && i32::from(development[Fuel]) < resource_sums[Oil] / 2
+                {
+                    pending_stage = ProvinceDevelopmentStage::Village;
+                    development[Fuel] += 1;
+                }
+            } else if turn_delta > 9 {
+                use ResourceKind::*;
+                let development =
+                    self.map.provinces[province_id].resource_development_by_type_mut();
+                for (input, product) in [(Fabric, Clothing), (Lumber, Furniture), (Steel, Hardware)]
+                {
+                    if development[input] != 0 && development[product] < development[input] / 2 {
                         pending_stage = ProvinceDevelopmentStage::Town;
-                        development[ResourceKind::Clothing] += 1;
-                    }
-                    if development[ResourceKind::Lumber] != 0
-                        && i32::from(development[ResourceKind::Furniture])
-                            < i32::from(development[ResourceKind::Lumber]) / 2
-                    {
-                        pending_stage = ProvinceDevelopmentStage::Town;
-                        development[ResourceKind::Furniture] += 1;
-                    }
-                    if development[ResourceKind::Steel] != 0
-                        && i32::from(development[ResourceKind::Hardware])
-                            < i32::from(development[ResourceKind::Steel]) / 2
-                    {
-                        pending_stage = ProvinceDevelopmentStage::Town;
-                        development[ResourceKind::Hardware] += 1;
+                        development[product] += 1;
                     }
                 }
             }
 
-            if current_stage < pending_stage {
-                self.map.provinces[province_id].set_development_stage(pending_stage);
-            } else {
-                pending_stage = ProvinceDevelopmentStage::None;
+            let province = &mut self.map.provinces[province_id];
+            if province.development_stage() >= pending_stage {
+                continue;
             }
+            province.set_development_stage(pending_stage);
 
             if pending_stage == ProvinceDevelopmentStage::Town {
-                self.nations.majors[&nation].economy.pending_actions
-                    [PendingActionKind::TownDevelopment]
+                major.economy.pending_actions[PendingActionKind::TownDevelopment]
                     .queue_with_payload(province_id.get() as i16);
             } else if pending_stage == ProvinceDevelopmentStage::Village {
-                self.nations.majors[&nation].economy.pending_actions
-                    [PendingActionKind::VillageDevelopment]
+                major.economy.pending_actions[PendingActionKind::VillageDevelopment]
                     .queue_with_payload(province_id.get() as i16);
-                if self.nations.majors[&nation].economy.pending_actions
-                    [PendingActionKind::RailyardExpansion]
-                    .status()
+                if major.economy.pending_actions[PendingActionKind::RailyardExpansion].status()
                     < PendingActionStatus::HANDLED
                 {
-                    self.nations.majors[&nation].economy.pending_actions
-                        [PendingActionKind::RailyardExpansion]
-                        .queue();
+                    major.economy.pending_actions[PendingActionKind::RailyardExpansion].queue();
                 }
             }
         }
@@ -474,6 +438,57 @@ mod tests {
     }
 
     #[test]
+    fn province_surface_development_includes_the_extractive_byte_contribution() {
+        let mut game = game_state();
+        let nation = MajorNationId::new(0);
+        let province = ProvinceId::new(1);
+        let tile = TileId::new(21);
+        game.turn.economic_turn = 10;
+        game.nations.city_mut(nation).production_orders[CityFacilitySlot::ClothingFactory] = 4;
+        seed_owned_province(&mut game, nation, province, TileId::new(50), tile, 4);
+        game.map[tile].development.surface = DevelopmentLevel::ZERO;
+        game.map[tile].development.extractive = DevelopmentLevel::new(1);
+        assert_eq!(
+            game.map[tile]
+                .development
+                .developed_yield(ResourceKind::Cotton),
+            1
+        );
+
+        game.advance_owned_region_development_counters_and_handle_events(nation);
+
+        assert_eq!(
+            game.map.provinces[province].resource_development_by_type()[ResourceKind::Fabric],
+            1
+        );
+    }
+
+    #[test]
+    fn village_growth_respects_both_factory_and_local_supply_limits() {
+        use ResourceKind::*;
+        let mut game = game_state();
+        let nation = MajorNationId::new(0);
+        let province = ProvinceId::new(1);
+        let tile = TileId::new(21);
+        game.turn.economic_turn = 10;
+        let orders = &mut game.nations.city_mut(nation).production_orders;
+        orders[CityFacilitySlot::FurnitureFactory] = 4;
+        orders[CityFacilitySlot::Metalworks] = 12;
+        seed_owned_province(&mut game, nation, province, TileId::new(50), tile, 4);
+        game.map[tile].edge_resources = [Some(Timber), Some(Coal)];
+        game.map[tile].development.extractive = DevelopmentLevel::new(1);
+
+        // Timber provides enough for two lumber, but the factory limit is one.
+        // Metalworks could take three steel, but coal provides only one.
+        for _ in 0..2 {
+            game.advance_owned_region_development_counters_and_handle_events(nation);
+        }
+        let output = game.map.provinces[province].resource_development_by_type();
+        assert_eq!(output[Lumber], 1);
+        assert_eq!(output[Steel], 1);
+    }
+
+    #[test]
     fn owned_region_development_skips_the_capital_and_leaves_last_turn_tick() {
         let mut state = game_state();
         let nation = MajorNationId::new(0);
@@ -537,9 +552,15 @@ mod tests {
             TileId::new(21),
             9,
         );
-        state.map.provinces[other].resource_development_by_type_mut()[ResourceKind::Fabric] = 2;
+        let input = state.map.provinces[other].resource_development_by_type_mut();
+        input[ResourceKind::Fabric] = 2;
+        input[ResourceKind::Lumber] = 1;
+        input[ResourceKind::Steel] = 3;
 
         state.advance_owned_region_development_counters_and_handle_events(nation);
+        let output = state.map.provinces[other].resource_development_by_type();
+        assert_eq!(output[ResourceKind::Furniture], 0);
+        assert_eq!(output[ResourceKind::Hardware], 1);
 
         assert_eq!(state.map.provinces[other].last_turn_tick, 9);
         assert_eq!(

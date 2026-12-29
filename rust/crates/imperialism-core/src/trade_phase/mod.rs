@@ -31,7 +31,6 @@ pub(super) const DEAL_CATEGORY_ORDER: [TradeCommodity; TradeCommodity::LENGTH] =
     TradeCommodity::Horses,
     TradeCommodity::Oil,
 ];
-pub(super) const NO_RESOURCE: i16 = -10;
 pub(super) const GRANT_DELTA_SCALE: f32 = -1.0 / 255.0;
 pub(super) const RELATION_SCALE: f64 = 1.0 / 255.0;
 pub(super) const RELATION_RAND_SCALE: f64 = 32767.0;
@@ -104,8 +103,8 @@ impl RankedDeal {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub(super) struct TradePhase {
-    pub(super) recurring_grant: MinorNationTable<ResourceTable<i16>>,
-    pub(super) status_by_major: MinorNationTable<ResourceTable<[i16; MAJOR_NATION_COUNT]>>,
+    /// Yield from each foreign company's improvements, retained until settlement.
+    company_yield: MinorNationTable<ResourceTable<MajorNationTable<i16>>>,
     pub(super) deals: TradeCommodityTable<Vec<RankedDeal>>,
     pub(super) arms_basic_split: i16,
     pub(super) arms_advanced_split: i16,
@@ -159,8 +158,8 @@ impl GameState {
         let mut phase = Box::<TradePhase>::default();
         self.initialize_deal_books();
         self.reset_market_rows();
-        self.run_nation_update_passes(&mut phase);
-        self.set_minors_trade_bids(&mut phase);
+        self.prepare_nations_for_trade(&mut phase);
+        self.set_minors_trade_bids(&phase);
         self.tally_major_trade_bids();
         self.market.recalculate_prices();
         self.calculate_deal_order(&mut phase);
@@ -414,28 +413,8 @@ impl GameState {
     }
 }
 
-pub(super) fn offer_or_grant(
-    state: &mut MinorNation,
-    recurring: &ResourceTable<i16>,
-    resource: ResourceKind,
-    threshold: i16,
-    price: i32,
-) {
-    if i32::from(threshold) < price {
-        state.trade.offers[resource] = state.trade.current_supply[resource];
-    } else if recurring[resource] != 0 {
-        state.trade.offers[resource] = recurring[resource];
-    }
-}
-
 pub(super) fn trade_commodity(resource: ResourceKind) -> TradeCommodity {
     TradeCommodity::from_resource(resource).expect("market commodity")
-}
-
-pub(super) fn resource_code(commodity: Option<TradeCommodity>) -> i16 {
-    commodity.map_or(NO_RESOURCE, |commodity| {
-        i16::from(commodity.resource().retail())
-    })
 }
 
 pub(super) fn preferred_nation(status: CountryStatus, own: NationId) -> NationId {

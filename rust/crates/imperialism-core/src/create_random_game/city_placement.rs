@@ -1,25 +1,11 @@
 use super::*;
 use indexmap::IndexMap;
 
-/// `g_abResourceTypeUsesHighNibbleFlag` — nonzero means extractive nibble / tech override.
-pub(super) const RESOURCE_USES_HIGH_NIBBLE: [u8; 24] = [
-    0, 0, 0, 1, 1, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0,
-];
 /// `g_abGateFlagQualifies` — farmland auto-development gate check in `PlaceCity`.
 pub(super) const GATE_FLAG_QUALIFIES: [u8; 24] = [
     0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
 ];
 
-const fn resource_uses_high_nibble(resource: ResourceKind) -> bool {
-    matches!(
-        resource,
-        ResourceKind::Coal
-            | ResourceKind::Iron
-            | ResourceKind::Oil
-            | ResourceKind::Gems
-            | ResourceKind::Gold
-    )
-}
 /// Accept-time `CreateFrogCityAtHomeRegionAndAttach` placement.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn place_initial_frog_cities(
@@ -444,14 +430,20 @@ pub(crate) fn calculate_city_resources(
         if state.owner_nation != Some(owner) && state.terrain != TerrainKind::Water {
             continue;
         }
-        for resource in crate::all_resources() {
-            let mut amount = resource_capability_level(state, resource);
-            if amount != 0 {
-                let gate = state.gate;
-                if (0..24).contains(&gate) && RESOURCE_USES_HIGH_NIBBLE[gate as usize] != 0 {
-                    let capability = university.requirement_levels[resource];
-                    amount = resource_development_yield(resource, capability.retail());
-                }
+        // The university override is keyed by the tile gate, even when the
+        // resource on that edge belongs to a different development channel.
+        let use_university =
+            ResourceKind::from_index(state.gate as u8).is_some_and(ResourceKind::is_extractive);
+        // Cities count a resource at most once per tile. Trade and towns count both edges.
+        let [first, second] = state.edge_resources;
+        for resource in [first, second.filter(|&value| Some(value) != first)]
+            .into_iter()
+            .flatten()
+        {
+            let mut amount = state.development.developed_yield(resource);
+            if amount != 0 && use_university {
+                let capability = university.requirement_levels[resource];
+                amount = resource_development_yield(resource, capability.retail());
             }
             yields[resource] += amount;
         }
@@ -461,35 +453,7 @@ pub(crate) fn calculate_city_resources(
     }
     yields
 }
-pub(crate) fn resource_capability_level(tile: &TileState, resource: ResourceKind) -> i16 {
-    if !tile.edge_resources.contains(&Some(resource)) {
-        return 0;
-    }
-    let packed = (tile.development.extractive.get() << 4) | tile.development.surface.get();
-    let index = if resource_uses_high_nibble(resource) {
-        packed >> 4
-    } else {
-        packed & 0x0f
-    };
-    resource_development_yield(resource, index.min(3))
-}
 
-/// `TMapMgr::FindResourceCapabilityRequirementLevel` for one terrain-record edge.
-///
-/// Unlike [`resource_capability_level`], this does not mask the low nibble when the
-/// resource uses the packed development byte as a whole.
-pub(crate) fn resource_capability_requirement_level(tile: &TileState, edge: usize) -> i32 {
-    let Some(resource) = tile.edge_resources[edge] else {
-        return 0;
-    };
-    let packed = (tile.development.extractive.get() << 4) | tile.development.surface.get();
-    let index = if resource_uses_high_nibble(resource) {
-        packed >> 4
-    } else {
-        packed
-    };
-    i32::from(resource_development_yield(resource, index.min(3)))
-}
 /// Accept-time AI `PlaceCity`: province capital rewrite, flags, flood-fill, farmland nibble.
 pub(super) fn place_ai_capital(
     world: &mut MapMgr,

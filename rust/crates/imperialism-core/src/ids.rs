@@ -89,7 +89,7 @@ impl MinorNationId {
         Self(value)
     }
 
-    const fn try_new(value: u8) -> Option<Self> {
+    pub(crate) const fn try_new(value: u8) -> Option<Self> {
         if value >= Self::FIRST && value < NationId::COUNT {
             Some(Self(value))
         } else {

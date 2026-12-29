@@ -2,123 +2,108 @@ use super::*;
 use crate::market::all_trade_commodities;
 use crate::*;
 
+impl MinorTradeState {
+    fn offer_resources(
+        &mut self,
+        market: &TradeMarketState,
+        random_offer: TradeCommodity,
+        companies: &ResourceTable<MajorNationTable<i16>>,
+    ) {
+        for commodity in RAW_COMMODITIES.into_iter().chain([TradeCommodity::Food]) {
+            let resource = commodity.resource();
+            let price = market.rows[commodity].price;
+            if price > i32::from(self.thresholds.general_offer_price)
+                || (commodity == random_offer
+                    && price > i32::from(self.thresholds.random_offer_price))
+            {
+                self.offers[resource] = self.current_supply[resource];
+            }
+        }
+
+        // A below-threshold mineral is offered only from foreign holdings,
+        // even if the general price rule already offered the entire supply.
+        for (commodity, threshold) in [
+            (TradeCommodity::Coal, self.thresholds.coal_offer_price),
+            (TradeCommodity::Iron, self.thresholds.iron_offer_price),
+            (TradeCommodity::Oil, self.thresholds.oil_offer_price),
+        ] {
+            let resource = commodity.resource();
+            if market.rows[commodity].price > i32::from(threshold) {
+                self.offers[resource] = self.current_supply[resource];
+            } else {
+                let foreign = companies[resource].iter().sum();
+                if foreign != 0 {
+                    self.offers[resource] = foreign;
+                }
+            }
+        }
+        for resource in [
+            ResourceKind::Cotton,
+            ResourceKind::Wool,
+            ResourceKind::Timber,
+        ] {
+            if self.offers[resource] == 0 {
+                self.offers[resource] = companies[resource].iter().sum();
+            }
+        }
+    }
+}
+
 impl GameState {
-    pub(super) fn set_minors_trade_bids(&mut self, phase: &mut TradePhase) {
+    pub(super) fn set_minors_trade_bids(&mut self, phase: &TradePhase) {
+        // Bids consume RNG in nation order even if the save stored minors in another order.
         for minor in MinorNationId::all() {
-            if self.nations.minors.contains_key(&minor) {
-                self.set_minor_trade_bids(minor, phase);
+            let Some(state) = self.nations.minors.get_mut(&minor) else {
+                continue;
+            };
+            if !matches!(state.common.status(), CountryStatus::ColonyOf(_)) {
+                let random_offer = match self.rng.next_crt_rand() % 100 {
+                    0..=24 => TradeCommodity::Cotton,
+                    25..=49 => TradeCommodity::Wool,
+                    50..=74 => TradeCommodity::Timber,
+                    _ => TradeCommodity::Food,
+                };
+                state.trade.offer_resources(
+                    &self.market,
+                    random_offer,
+                    &phase.company_yield[minor],
+                );
+            }
+
+            // The previous primary request survives the reset only to prevent
+            // drawing that same commodity twice in a row.
+            let trade = &mut state.trade;
+            let primary = loop {
+                let rolled = match self.rng.next_crt_rand() % 100 {
+                    0..=29 => TradeCommodity::Clothing,
+                    30..=59 => TradeCommodity::Furniture,
+                    60..=89 => TradeCommodity::Hardware,
+                    _ => TradeCommodity::Arms,
+                };
+                if Some(rolled) != trade.primary_manufactured_request {
+                    break rolled;
+                }
+            };
+            trade.primary_manufactured_request = (self.market.rows[primary].price
+                <= i32::from(trade.thresholds.primary_manufactured_price))
+            .then_some(primary);
+            trade.secondary_manufactured_request =
+                MANUFACTURED_COMMODITIES.into_iter().find(|&commodity| {
+                    self.market.rows[commodity].price
+                        < i32::from(trade.thresholds.secondary_manufactured_price)
+                        && Some(commodity) != trade.primary_manufactured_request
+                });
+            for commodity in [
+                trade.primary_manufactured_request,
+                trade.secondary_manufactured_request,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                trade.offers[commodity.resource()] = -1;
             }
         }
         self.tally_minors_trade_bids();
-    }
-
-    pub(super) fn set_minor_trade_bids(&mut self, minor: MinorNationId, phase: &TradePhase) {
-        let state = &self.nations.minors[&minor];
-        let offer_independent_resources =
-            !matches!(state.common.status(), CountryStatus::ColonyOf(_));
-        let saved_primary = state.trade.primary_manufactured_request;
-
-        if offer_independent_resources {
-            let roll = self.rng.next_crt_rand() % 100;
-            let random_resource = if roll < 0x19 {
-                ResourceKind::Cotton
-            } else if roll < 0x32 {
-                ResourceKind::Wool
-            } else if roll <= 0x4a {
-                ResourceKind::Timber
-            } else {
-                ResourceKind::Food
-            };
-            let Some(state) = self.nations.minors.get_mut(&minor) else {
-                return;
-            };
-            if i32::from(state.trade.thresholds.random_offer_price)
-                < self.market.rows[trade_commodity(random_resource)].price
-            {
-                state.trade.offers[random_resource] = state.trade.current_supply[random_resource];
-            }
-            for resource in RAW_COMMODITIES
-                .into_iter()
-                .map(TradeCommodity::resource)
-                .chain([ResourceKind::Food])
-            {
-                if i32::from(state.trade.thresholds.general_offer_price)
-                    < self.market.rows[trade_commodity(resource)].price
-                {
-                    state.trade.offers[resource] = state.trade.current_supply[resource];
-                }
-            }
-            for (resource, threshold) in [
-                (ResourceKind::Coal, state.trade.thresholds.coal_offer_price),
-                (ResourceKind::Iron, state.trade.thresholds.iron_offer_price),
-                (ResourceKind::Oil, state.trade.thresholds.oil_offer_price),
-            ] {
-                offer_or_grant(
-                    state,
-                    &phase.recurring_grant[minor],
-                    resource,
-                    threshold,
-                    self.market.rows[trade_commodity(resource)].price,
-                );
-            }
-            for resource in [
-                ResourceKind::Cotton,
-                ResourceKind::Wool,
-                ResourceKind::Timber,
-            ] {
-                if state.trade.offers[resource] == 0 {
-                    state.trade.offers[resource] = phase.recurring_grant[minor][resource];
-                }
-            }
-        }
-
-        let Some(state) = self.nations.minors.get_mut(&minor) else {
-            return;
-        };
-        if saved_primary == state.trade.primary_manufactured_request {
-            let current = resource_code(state.trade.primary_manufactured_request);
-            let mut rolled;
-            loop {
-                let roll = self.rng.next_crt_rand() % 100;
-                rolled = if roll < 0x1e {
-                    0x0d
-                } else if roll < 0x3c {
-                    0x0e
-                } else if roll > 0x59 {
-                    0x10
-                } else {
-                    0x0f
-                };
-                if rolled != current {
-                    break;
-                }
-            }
-            let price =
-                self.market.rows[TradeCommodity::from_retail(rolled).expect("manufactured")].price;
-            if i32::from(state.trade.thresholds.primary_manufactured_price) < price {
-                state.trade.primary_manufactured_request = None;
-            } else {
-                state.trade.primary_manufactured_request = TradeCommodity::from_retail(rolled);
-            }
-        }
-
-        state.trade.secondary_manufactured_request = None;
-        for commodity in MANUFACTURED_COMMODITIES {
-            if self.market.rows[commodity].price
-                < i32::from(state.trade.thresholds.secondary_manufactured_price)
-                && Some(commodity) != state.trade.primary_manufactured_request
-            {
-                state.trade.secondary_manufactured_request = Some(commodity);
-                break;
-            }
-        }
-
-        if let Some(commodity) = state.trade.primary_manufactured_request {
-            state.trade.offers[commodity.resource()] = -1;
-        }
-        if let Some(commodity) = state.trade.secondary_manufactured_request {
-            state.trade.offers[commodity.resource()] = -1;
-        }
     }
 
     pub(super) fn tally_minors_trade_bids(&mut self) {

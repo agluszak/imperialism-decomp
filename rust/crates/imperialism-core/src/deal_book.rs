@@ -315,23 +315,36 @@ impl GameState {
         let current = &self.market.rows[commodity].current_offer_by_nation;
         let player = current[nation.nation()];
         let player_participated = player != 0;
-        let mut offers = Vec::new();
-        for other in NationId::all().rev() {
-            if current[other] <= 0 {
-                continue;
-            }
-            offers.push(DealBookOfferRow {
-                nation: other,
-                amount: current[other],
-                bidder_nations: bidders_for(self, commodity, other),
-            });
-        }
-        let mut bids = Vec::new();
-        for other in NationId::all() {
-            if current[other] < 0 {
-                bids.push(DealBookBidRow { nation: other });
+        // A sale can appear in both ledgers. Merge the records once, visiting
+        // only existing powers, then display unique bidder flags in slot order.
+        let mut bidders = NationTable::<NationTable<bool>>::default();
+        for (&owner, major) in &self.nations.majors {
+            for entry in &major.economy.deal_book[commodity] {
+                let (seller, buyer) = match entry.kind {
+                    DealBookEntryKind::Accept => (owner.nation(), entry.nation),
+                    DealBookEntryKind::Offer => (entry.nation, owner.nation()),
+                };
+                if seller != buyer {
+                    bidders[seller][buyer] = true;
+                }
             }
         }
+        let offers = NationId::all()
+            .rev()
+            .filter(|&seller| current[seller] > 0)
+            .map(|seller| DealBookOfferRow {
+                nation: seller,
+                amount: current[seller],
+                bidder_nations: NationId::all()
+                    .filter(|&buyer| bidders[seller][buyer])
+                    .take(MAX_BIDDER_FLAGS)
+                    .collect(),
+            })
+            .collect();
+        let bids = NationId::all()
+            .filter(|&buyer| current[buyer] < 0)
+            .map(|nation| DealBookBidRow { nation })
+            .collect();
         DealBookCategory {
             player_participated,
             offers,
@@ -364,29 +377,6 @@ fn aid_allocation_total(economy: &GreatPowerState) -> i32 {
     all_resources()
         .map(|resource| aid_column_total(economy, resource))
         .sum()
-}
-
-fn bidders_for(state: &GameState, commodity: TradeCommodity, seller: NationId) -> Vec<NationId> {
-    let mut bidders = Vec::new();
-    for buyer in NationId::all() {
-        if buyer == seller || bidders.len() == MAX_BIDDER_FLAGS {
-            continue;
-        }
-        let from_seller = MajorNationId::from_nation(seller).is_some_and(|seller| {
-            state.nations.major(seller).economy.deal_book[commodity]
-                .iter()
-                .any(|entry| entry.kind == DealBookEntryKind::Accept && entry.nation == buyer)
-        });
-        let from_buyer = MajorNationId::from_nation(buyer).is_some_and(|buyer| {
-            state.nations.major(buyer).economy.deal_book[commodity]
-                .iter()
-                .any(|entry| entry.kind == DealBookEntryKind::Offer && entry.nation == seller)
-        });
-        if from_seller || from_buyer {
-            bidders.push(buyer);
-        }
-    }
-    bidders
 }
 
 fn paginate_history(
@@ -731,6 +721,32 @@ mod tests {
             category.into_pages().sold[0][0],
             DealBookCategoryRow::Header
         ));
+    }
+
+    #[test]
+    fn bidder_flags_merge_both_ledgers_in_nation_order_after_an_elimination() {
+        use DealBookEntryKind::{Accept, Offer};
+        let mut game = game_state();
+        let commodity = TradeCommodity::Cotton;
+        game.nations.remove_major(major(2));
+        game.market.rows[commodity].current_offer_by_nation[nation(3)] = 9;
+        game.market.rows[commodity].current_offer_by_nation[nation(12)] = 2;
+        game.nations.major_mut(major(3)).economy.deal_book[commodity] = [11, 10, 9, 8, 7, 5, 4, 3]
+            .map(|id| entry(Accept, id, 1, 100))
+            .into();
+        game.nations.major_mut(major(4)).economy.deal_book[commodity] =
+            vec![entry(Offer, 3, 1, 100), entry(Offer, 12, 0, 100)];
+        game.nations.major_mut(major(1)).economy.deal_book[commodity] =
+            vec![entry(Offer, 3, 0, 100)];
+
+        let category = game.deal_book_category(major(0), commodity);
+        assert_eq!(category.offers[0].nation, nation(12));
+        assert_eq!(category.offers[0].bidder_nations, [nation(4)]);
+        assert_eq!(category.offers[1].nation, nation(3));
+        assert_eq!(
+            category.offers[1].bidder_nations,
+            [1, 4, 5, 7, 8, 9, 10].map(nation)
+        );
     }
 
     #[test]
