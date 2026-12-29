@@ -173,7 +173,7 @@ fn bind_trade_screen(
         true,
         AppState::Trade,
     );
-    bind_game_status_display(&mut commands, &mut assets, root, &tree);
+    bind_game_status_display(&mut commands, &assets, root, &tree);
 
     let capacity = tree.find(root, fourcc!("mCap"));
     commands.entity(capacity).insert(InteractionDisabled);

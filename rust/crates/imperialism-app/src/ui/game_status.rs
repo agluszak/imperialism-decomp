@@ -10,21 +10,30 @@ use crate::{AppState, media::RetailAudioAssets};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
-use imperialism_core::StatusMetric;
+use imperialism_core::{MajorNationTable, StatusMetric};
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId, fourcc};
 
 #[derive(Component)]
 struct StatusRoot;
 
 #[derive(Component)]
-struct Comparison(StatusMetric);
+struct StatusChart {
+    selected: Entity,
+    title: Entity,
+    rows: MajorNationTable<Option<StatusRow>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct StatusRow {
+    root: Entity,
+    bars: [Entity; 2],
+}
 
 #[derive(Component)]
 struct StatusTab(StatusMetric);
 
 pub(super) fn register(app: &mut App) {
-    app.add_systems(OnEnter(AppState::GameStatus), (spawn, bind).chain())
-        .add_systems(Update, draw_chart.run_if(in_state(AppState::GameStatus)));
+    app.add_systems(OnEnter(AppState::GameStatus), (spawn, bind).chain());
 }
 
 fn spawn(mut commands: Commands) {
@@ -38,7 +47,9 @@ fn bind(
     mut commands: Commands,
     root: Single<Entity, Added<StatusRoot>>,
     tree: RetailTree,
-    assets: Res<crate::RetailAssetsResource>,
+    mut assets: RetailUiAssets,
+    session: Res<GameSession>,
+    mut images: Query<&mut ImageNode>,
 ) {
     let view = tree.view(*root);
     let end = view.find(fourcc!("end "));
@@ -69,116 +80,157 @@ fn bind(
     ];
     // Each tab's first image is its selected overlay. The unselected icons
     // are already present in the background and must still accept clicks.
-    for (index, (tag, metric)) in tags.into_iter().zip(StatusMetric::ALL).enumerate() {
+    let main = view.find(fourcc!("main"));
+    let tabs = tags.map(|tag| view.find(tag));
+    let selected = tabs[0];
+    let foreground = TextColor(assets.palette_color(0x5c));
+    let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(14, 1));
+    let title = commands
+        .spawn((
+            Node {
+                width: px(640),
+                ..at(0, 46)
+            },
+            font,
+            layout,
+            height,
+            foreground,
+            RetailBaseline(60.),
+            Pickable::IGNORE,
+            ChildOf(main),
+        ))
+        .id();
+    for (index, (entity, metric)) in tabs.into_iter().zip(StatusMetric::ALL).enumerate() {
+        let caption = assets.ui_string(0x2757, 9 + index as u16);
+        let mut image = images.get_mut(entity).expect("comparison tab picture");
+        if entity == selected {
+            image.color = Color::WHITE;
+            commands.entity(title).insert(Text::new(caption.clone()));
+        } else {
+            image.color = Color::NONE;
+        }
         commands
-            .entity(view.find(tag))
+            .entity(entity)
             .remove::<(InteractionDisabled, RetailPictureSwap)>()
-            .insert((
-                StatusTab(metric),
-                HoverHelpText(assets.ui_string(0x2757, 9 + index as u16)),
-            ))
+            .insert((StatusTab(metric), HoverHelpText(caption)))
             .observe(select_tab);
     }
-    commands.spawn((
-        Comparison(StatusMetric::CouncilProjection),
-        Node {
-            position_type: PositionType::Absolute,
-            width: px(640),
-            height: px(480),
-            ..default()
-        },
-        Pickable::IGNORE,
-        ChildOf(view.find(fourcc!("main"))),
-    ));
+    let rows = spawn_rows(&mut commands, &mut assets, main, &session.game, foreground);
+    commands.entity(*root).insert(StatusChart {
+        selected,
+        title,
+        rows,
+    });
+}
+
+fn spawn_rows(
+    commands: &mut Commands,
+    assets: &mut RetailUiAssets,
+    main: Entity,
+    game: &imperialism_core::GameState,
+    foreground: TextColor,
+) -> MajorNationTable<Option<StatusRow>> {
+    let mut rows = MajorNationTable::default();
+    let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(12, 0));
+    // The eligible nations are fixed for the lifetime of this report. Each coat,
+    // name and pair of bars moves as a single row when the ranking changes.
+    for (rank, (id, value)) in game
+        .status_chart(StatusMetric::CouncilProjection)
+        .into_iter()
+        .enumerate()
+    {
+        let row = commands
+            .spawn((
+                Node {
+                    width: px(640),
+                    height: px(55),
+                    ..at(0, row_top(rank))
+                },
+                Pickable::IGNORE,
+                ChildOf(main),
+            ))
+            .id();
+        let coat = PictureId::new(4311).offset(i16::from(id.get()));
+        commands.spawn((
+            Node {
+                width: px(35),
+                height: px(52),
+                ..at(113, 0)
+            },
+            ImageNode::new(assets.picture(coat)),
+            Pickable::IGNORE,
+            ChildOf(row),
+        ));
+        commands.spawn((
+            at(154, 0),
+            Text::new(game.nations().display_name(id.nation()).unwrap_or_default()),
+            font.clone(),
+            layout,
+            height,
+            foreground,
+            RetailBaseline(12.),
+            Pickable::IGNORE,
+            ChildOf(row),
+        ));
+        let color = assets.palette_color(major_nation_palette(id));
+        let bars = [(1, Color::BLACK), (0, color)].map(|(shift, fill)| {
+            commands
+                .spawn((
+                    Node {
+                        width: px(value.max(0)),
+                        height: px(12),
+                        ..at(151 + shift, 20 + shift)
+                    },
+                    BackgroundColor(fill),
+                    Pickable::IGNORE,
+                    ChildOf(row),
+                ))
+                .id()
+        });
+        rows[id] = Some(StatusRow { root: row, bars });
+    }
+    rows
+}
+
+fn row_top(rank: usize) -> i32 {
+    80 + 55 * rank as i32
 }
 
 fn select_tab(
     activate: On<Activate>,
-    tabs: Query<&StatusTab>,
-    mut comparison: Single<&mut Comparison>,
+    tabs: Query<(&StatusTab, &HoverHelpText)>,
+    mut chart: Single<&mut StatusChart>,
+    mut images: Query<&mut ImageNode>,
+    mut texts: Query<&mut Text>,
+    mut nodes: Query<&mut Node>,
+    session: Res<GameSession>,
     mut audio: RetailAudioAssets,
     mut commands: Commands,
 ) {
-    let metric = tabs.get(activate.entity).unwrap().0;
-    if comparison.0 != metric {
-        comparison.0 = metric;
-        audio.play(&mut commands, SoundId::new(0x13f0));
+    if chart.selected == activate.entity {
+        return;
     }
-}
-
-fn draw_chart(
-    mut commands: Commands,
-    charts: Query<(Entity, &Comparison), Changed<Comparison>>,
-    mut tabs: Query<(&StatusTab, &HoverHelpText, &mut ImageNode)>,
-    session: Res<GameSession>,
-    mut assets: RetailUiAssets,
-) {
-    for (chart, comparison) in &charts {
-        commands.entity(chart).despawn_children();
-        let foreground = TextColor(assets.palette_color(0x5c));
-        for (tab, caption, mut image) in &mut tabs {
-            let selected = comparison.0 == tab.0;
-            image.color = if selected { Color::WHITE } else { Color::NONE };
-            if selected {
-                let (font, layout, height, _) =
-                    assets.text_style(RetailTextStylePreset::built(14, 1));
-                commands.spawn((
-                    Node {
-                        width: px(640),
-                        ..at(0, 46)
-                    },
-                    Text::new(caption.0.clone()),
-                    font,
-                    layout,
-                    height,
-                    foreground,
-                    RetailBaseline(60.),
-                    Pickable::IGNORE,
-                    ChildOf(chart),
-                ));
-            }
+    let (tab, caption) = tabs.get(activate.entity).expect("bound comparison tab");
+    images.get_mut(chart.selected).unwrap().color = Color::NONE;
+    chart.selected = activate.entity;
+    images.get_mut(chart.selected).unwrap().color = Color::WHITE;
+    texts.get_mut(chart.title).unwrap().0.clone_from(&caption.0);
+    for (rank, (id, value)) in session.game.status_chart(tab.0).into_iter().enumerate() {
+        let row = chart.rows[id].as_ref().expect("eligible nation has a row");
+        let mut node = nodes.get_mut(row.root).unwrap();
+        let top = px(row_top(rank));
+        if node.top != top {
+            node.top = top;
         }
-        let game = &session.game;
-        let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(12, 0));
-        for (row, (id, value)) in game.status_chart(comparison.0).into_iter().enumerate() {
-            let y = 100 + 55 * row as i32;
-            let coat = PictureId::new(4311).offset(i16::from(id.get()));
-            commands.spawn((
-                Node {
-                    width: px(35),
-                    height: px(52),
-                    ..at(113, y - 20)
-                },
-                ImageNode::new(assets.picture(coat)),
-                Pickable::IGNORE,
-                ChildOf(chart),
-            ));
-            commands.spawn((
-                at(154, y - 20),
-                Text::new(game.nations().display_name(id.nation()).unwrap_or_default()),
-                font.clone(),
-                layout,
-                height,
-                foreground,
-                RetailBaseline((y - 8) as f32),
-                Pickable::IGNORE,
-                ChildOf(chart),
-            ));
-            let color = assets.palette_color(major_nation_palette(id));
-            for (shift, fill) in [(1, Color::BLACK), (0, color)] {
-                commands.spawn((
-                    Node {
-                        width: px(value.max(0)),
-                        height: px(12),
-                        ..at(151 + shift, y + shift)
-                    },
-                    BackgroundColor(fill),
-                    Pickable::IGNORE,
-                    ChildOf(chart),
-                ));
+        let width = px(value.max(0));
+        for bar in row.bars {
+            let mut node = nodes.get_mut(bar).unwrap();
+            if node.width != width {
+                node.width = width;
             }
         }
     }
+    audio.play(&mut commands, SoundId::new(0x13f0));
 }
 
 fn at(x: i32, y: i32) -> Node {
@@ -219,6 +271,8 @@ mod tests {
             .map(|(entity, tab)| (entity, tab.0))
             .collect::<Vec<_>>();
         assert_eq!(tabs.len(), StatusMetric::ALL.len());
+        let mut charts = app.world_mut().query::<&StatusChart>();
+        let rows = charts.single(app.world())?.rows;
         for &(entity, metric) in &tabs {
             assert!(app.world().get::<InteractionDisabled>(entity).is_none());
             app.world_mut().trigger(Activate { entity });
@@ -229,7 +283,22 @@ mod tests {
                 .query_filtered::<&Text, With<RetailBaseline>>();
             let labels = labels.iter(app.world()).collect::<Vec<_>>();
             assert!(labels.iter().any(|label| label.0 == caption));
-            assert_eq!(labels.len(), game.status_chart(metric).len() + 1);
+            let ranked = game.status_chart(metric);
+            assert_eq!(labels.len(), ranked.len() + 1);
+            assert_eq!(charts.single(app.world())?.rows, rows);
+            for (rank, (id, value)) in ranked.into_iter().enumerate() {
+                let row = rows[id].unwrap();
+                assert_eq!(
+                    app.world().get::<Node>(row.root).unwrap().top,
+                    px(80 + 55 * rank as i32)
+                );
+                for bar in row.bars {
+                    assert_eq!(
+                        app.world().get::<Node>(bar).unwrap().width,
+                        px(value.max(0))
+                    );
+                }
+            }
             for &(id, other) in &tabs {
                 let image = app.world().get::<ImageNode>(id).unwrap();
                 assert_eq!(

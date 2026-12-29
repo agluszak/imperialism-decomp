@@ -428,7 +428,7 @@ fn bind_diplomacy_screen(
     mut assets: RetailUiAssets,
     mut session: ResMut<GameSession>,
 ) {
-    bind_game_status_display(&mut commands, &mut assets, *root, &tree);
+    bind_game_status_display(&mut commands, &assets, *root, &tree);
     let view = bind_diplomacy_controls(&mut commands, *root, &tree, &mut assets, &mut session.game);
     let panel_content = bind_diplomacy_panel_text(&mut commands, &assets, &view);
     commands.entity(*root).insert((view, panel_content));

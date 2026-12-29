@@ -274,7 +274,7 @@ pub(in crate::ui::city) fn bind_city_screen(
     );
 
     let nation = session.active_major_nation();
-    bind_game_status_display(&mut commands, &mut assets, *root, &tree);
+    bind_game_status_display(&mut commands, &assets, *root, &tree);
     // `TCityProductionView::Draw` composites the 640x480 backdrop before facility blits.
     let main = tree.find(*root, fourcc!("main"));
     commands.spawn((

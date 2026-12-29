@@ -204,7 +204,7 @@ fn bind_deal_book(
         .observe(|_: On<Activate>, mut commands: Commands| {
             super::map_help::spawn(&mut commands, AppState::DealBook);
         });
-    bind_game_status_display(&mut commands, &mut assets, root, &tree);
+    bind_game_status_display(&mut commands, &assets, root, &tree);
     let history = tree.find(root, fourcc!("mark"));
     commands.entity(history).observe(on_deal_book_history);
     // `mark` is a generated `TPictureButton`: picture 8812 is its hilite bitmap with

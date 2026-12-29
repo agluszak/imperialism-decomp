@@ -13,7 +13,7 @@ use crate::ui::game_shell::{
     TurnSummaryNotice, bind_game_status_display, bind_native_game_screen_nav,
 };
 use crate::ui::generated;
-use crate::ui::hover_help::bind_hover_help_texts;
+use crate::ui::hover_help::HoverHelpText;
 use crate::ui::linger::spawn_linger_dialog;
 use crate::ui::retail::{RetailPictureSwap, RetailTree};
 use crate::ui::session::TurnNavigation;
@@ -202,8 +202,12 @@ fn bind_strategic_map(
         map.view.detailed_origin(&session.game),
     );
     bind_toolbars(&mut commands, *root, &tree, &mut assets, &unit_rows);
-    bind_game_status_display(&mut commands, &mut assets, *root, &tree);
-    bind_strategic_hover(&mut commands, &assets, *root, &tree);
+    bind_game_status_display(&mut commands, &assets, *root, &tree);
+    commands
+        .entity(tree.find(*root, fourcc!("ZmOt")))
+        .insert(HoverHelpText(String::new()))
+        .remove::<InteractionDisabled>()
+        .observe(on_ocean_toggle);
 }
 
 fn on_end_turn(
@@ -227,33 +231,6 @@ fn on_end_turn(
             navigation.apply(&mut session.game, stop);
         }
     }
-}
-
-fn bind_strategic_hover(
-    commands: &mut Commands,
-    assets: &crate::RetailAssetsResource,
-    root: Entity,
-    tree: &RetailTree,
-) {
-    // HoverHelpBar + recovered curs style come from codegen / Windows deltas.
-    let civilian_seas = format!(
-        "{}, {}",
-        assets.get_string(0x2730, 0x12),
-        assets.get_string(0x2730, 8)
-    );
-    bind_hover_help_texts(
-        commands,
-        root,
-        tree,
-        [
-            (fourcc!("seas"), civilian_seas),
-            (fourcc!("ZmOt"), String::new()),
-        ],
-    );
-    commands
-        .entity(tree.find(root, fourcc!("ZmOt")))
-        .remove::<InteractionDisabled>()
-        .observe(on_ocean_toggle);
 }
 
 fn on_ocean_toggle(

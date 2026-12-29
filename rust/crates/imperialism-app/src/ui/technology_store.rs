@@ -112,7 +112,7 @@ fn bind_technology_store(
         false,
         AppState::TechnologyStore,
     );
-    bind_game_status_display(&mut commands, &mut assets, root, &tree);
+    bind_game_status_display(&mut commands, &assets, root, &tree);
     commands
         .entity(tree.find(root, fourcc!("quer")))
         .remove::<InteractionDisabled>()
