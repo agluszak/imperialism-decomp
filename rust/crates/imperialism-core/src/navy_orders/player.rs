@@ -115,18 +115,27 @@ impl GameState {
         ship: ShipId,
         selected: bool,
     ) {
-        let found = self.task_force_mut(force).is_some_and(|entry| {
-            entry.ships.get_mut(&ship).is_some_and(|node| {
-                *node = selected;
-                true
-            })
-        });
-        if found
-            && selected
-            && let Some(state) = self.ship_mut(ship)
-        {
+        self.update_ship_selection(force, ship, |_| selected);
+    }
+
+    /// The roster may stay open across multiple clicks or a toolbar change.
+    pub fn toggle_task_force_ship(&mut self, force: TaskForceId, ship: ShipId) -> Option<bool> {
+        self.update_ship_selection(force, ship, |selected| !selected)
+    }
+
+    fn update_ship_selection(
+        &mut self,
+        force: TaskForceId,
+        ship: ShipId,
+        update: impl FnOnce(bool) -> bool,
+    ) -> Option<bool> {
+        let node = self.task_force_mut(force)?.ships.get_mut(&ship)?;
+        let selected = update(*node);
+        *node = selected;
+        if selected && let Some(state) = self.ship_mut(ship) {
             state.selection = ShipSelection::Available;
         }
+        Some(selected)
     }
 
     /// `TTaskForce::Select(toolbarSlot, activeFlag)`.
@@ -146,13 +155,7 @@ impl GameState {
         }) else {
             return;
         };
-        let entry = self
-            .task_force_mut(force)
-            .expect("selected task force exists");
-        *entry.ships.get_mut(&ship_id).expect("selected ship exists") = selecting;
-        if selecting && let Some(state) = self.ship_mut(ship_id) {
-            state.selection = ShipSelection::Available;
-        }
+        self.set_task_force_ship_selected(force, ship_id, selecting);
     }
 
     /// `TTaskForce::GetSelected` plus `shipCountsByToolbarSlot`.
@@ -892,6 +895,29 @@ mod tests {
             ),
         );
         (state, force, first, second)
+    }
+
+    #[test]
+    fn roster_toggles_the_live_ship_and_only_selection_releases_a_reservation() {
+        let (mut game, force, first, second) = two_selected_frigates();
+        game.ship_mut(first).unwrap().selection = ShipSelection::Reserved;
+        assert_eq!(game.toggle_task_force_ship(force, first), Some(false));
+        assert_eq!(game.ship(first).unwrap().selection, ShipSelection::Reserved);
+        assert_eq!(game.toggle_task_force_ship(force, first), Some(true));
+        assert_eq!(
+            game.ship(first).unwrap().selection,
+            ShipSelection::Available
+        );
+        game.select_task_force_toolbar_class(force, NavyToolbarClass::Class1, false);
+        assert_eq!(game.toggle_task_force_ship(force, first), Some(true));
+        assert!(
+            game.task_force(force)
+                .unwrap()
+                .ships()
+                .eq([(first, true), (second, true)])
+        );
+        let absent = game.object_ids.ship();
+        assert_eq!(game.toggle_task_force_ship(force, absent), None);
     }
 
     #[test]

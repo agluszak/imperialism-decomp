@@ -1148,9 +1148,9 @@ fn bind_added_navy_rosters(
     session: Res<GameSession>,
 ) {
     for (root, NavyRosterDialog(kind)) in &added {
-        let model = session.game.navy_roster_model(*kind);
+        let ships = session.game.navy_roster_rows(*kind);
         let (page, previous, next, last_column) =
-            roster_paging_entities(&tree, root, model.ships.len(), MINI_ROSTER_PER_COLUMN);
+            roster_paging_entities(&tree, root, ships.len(), MINI_ROSTER_PER_COLUMN);
         if let NavyRosterKind::Nation = kind {
             spawn_roster_title(
                 &mut commands,
@@ -1161,12 +1161,12 @@ fn bind_added_navy_rosters(
             );
         }
         let (font, layout, line_height) = roster_text_style(&mut assets, 12);
-        let mut rows = Vec::new();
-        for (index, row) in model.ships.iter().enumerate() {
+        let mut rows = Vec::with_capacity(ships.len());
+        for (index, row) in ships.into_iter().enumerate() {
             let column = index / MINI_ROSTER_PER_COLUMN;
             let row_in_column = index % MINI_ROSTER_PER_COLUMN;
             let kind_name = navy_roster_type_label(&assets, row.ship_type);
-            let selected = if row.selected { "* " } else { "" };
+            let label = || format!("{kind_name}{}\n{}", row.name, row.zone_name);
             let row_entity = spawn_paged_row(
                 &mut commands,
                 page,
@@ -1174,7 +1174,10 @@ fn bind_added_navy_rosters(
                 row_in_column,
                 column < PAGED_VISIBLE_COLUMNS,
                 MINI_ROSTER_ROW_HEIGHT,
-                format!("{selected}{kind_name}{}\n{}", row.name, row.zone_name),
+                match kind {
+                    NavyRosterKind::Nation => label(),
+                    NavyRosterKind::TaskForce(_) => navy_selection_marker(row.selected).to_owned(),
+                },
                 font.clone(),
                 layout,
                 line_height,
@@ -1200,23 +1203,130 @@ fn bind_added_navy_rosters(
                 NavyRosterKind::TaskForce(force) => {
                     let force = *force;
                     let ship = row.ship;
-                    let selected = row.selected;
-                    commands.entity(row_entity).insert(Button).observe(
-                        move |_: On<Activate>,
-                              mut session: ResMut<GameSession>,
-                              mut commands: Commands| {
-                            session
-                                .game
-                                .set_task_force_ship_selected(force, ship, !selected);
-                            commands.entity(root).try_despawn();
-                            spawn_navy_roster(&mut commands, NavyRosterKind::TaskForce(force));
-                        },
-                    );
+                    // Only the selection marker changes. The name and location
+                    // remain a separate span even for ships named with a star.
+                    commands
+                        .entity(row_entity)
+                        .insert(Button)
+                        .with_child((
+                            TextSpan::new(label()),
+                            font.clone(),
+                            line_height,
+                            TextColor(Color::BLACK),
+                        ))
+                        .observe(
+                            move |activate: On<Activate>,
+                                  mut session: ResMut<GameSession>,
+                                  mut texts: Query<&mut Text>| {
+                                if let Some(selected) =
+                                    session.game.toggle_task_force_ship(force, ship)
+                                    && let Ok(mut text) = texts.get_mut(activate.entity)
+                                {
+                                    text.0.clear();
+                                    text.0.push_str(navy_selection_marker(selected));
+                                }
+                            },
+                        );
                 }
             }
         }
         insert_paged_rows(&mut commands, root, rows, previous, next, last_column);
     }
+}
+
+fn navy_selection_marker(selected: bool) -> &'static str {
+    if selected { "* " } else { "" }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn navy_roster_toggles_the_live_ship_without_resetting_the_second_page() -> anyhow::Result<()> {
+    use crate::ui::{insert_game_session_world, test_support};
+
+    let mut parts = test_support::beginning_of_game_parts();
+    let force = parts.object_ids.task_force();
+    let location = OceanZoneId::new(0);
+    let nation = parts.turn.active_nation;
+    let mut members = indexmap::IndexMap::new();
+    for index in 0..=MINI_ROSTER_PER_COLUMN * PAGED_VISIBLE_COLUMNS {
+        let id = parts.object_ids.ship();
+        parts.ships.insert(
+            id,
+            ShipState {
+                ship_type: ShipType::Frigate,
+                location,
+                aggression: NavalAggression::Balanced,
+                nation,
+                name: format!("Ship {index}"),
+                strength: 900,
+                experience: 0,
+                selection: ShipSelection::Available,
+            },
+        );
+        members.insert(id, false);
+    }
+    let ship = *members.last().unwrap().0;
+    parts.task_forces.insert(
+        force,
+        TaskForceState::from_parts(
+            NavalAggression::Balanced,
+            TaskForceOrder::None,
+            TaskForceTarget::None,
+            location,
+            nation,
+            false,
+            -1,
+            members,
+        ),
+    );
+    let mut app = test_support::retail_app(AppState::StrategicMap)?;
+    insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    app.add_systems(
+        Update,
+        (bind_added_navy_rosters, project_paged_rows).chain(),
+    );
+    spawn_navy_roster(
+        &mut app.world_mut().commands(),
+        NavyRosterKind::TaskForce(force),
+    );
+    app.world_mut().flush();
+    app.update();
+    let (root, page) = app
+        .world_mut()
+        .query::<(Entity, &PagedRows)>()
+        .single(app.world())?;
+    let row = page.rows.last().unwrap().entity;
+    let next = page.next;
+    app.world_mut().trigger(Activate { entity: next });
+    app.update();
+
+    // Selection may have changed since the observer was bound.
+    app.world_mut()
+        .resource_mut::<GameSession>()
+        .game
+        .set_task_force_ship_selected(force, ship, true);
+    for expected in [false, true, false] {
+        app.world_mut().trigger(Activate { entity: row });
+        app.update();
+        let page = app.world().get::<PagedRows>(root).unwrap();
+        assert_eq!(page.current_column, PAGED_VISIBLE_COLUMNS);
+        assert_eq!(page.rows.last().unwrap().entity, row);
+        assert_eq!(
+            app.world().get::<Visibility>(row),
+            Some(&Visibility::Inherited)
+        );
+        assert_eq!(
+            app.world().get::<Text>(row).unwrap().0,
+            if expected { "* " } else { "" }
+        );
+        let game = &app.world().resource::<GameSession>().game;
+        assert_eq!(
+            game.task_force(force).unwrap().ships().last(),
+            Some((ship, expected))
+        );
+    }
+    Ok(())
 }
 
 fn roster_paging_entities(

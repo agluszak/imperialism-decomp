@@ -103,24 +103,16 @@ pub enum NavyRosterKind {
     TaskForce(TaskForceId),
 }
 
-/// One `TMiniShipLine` / `TShipLine`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NavyRosterRow {
+/// One `TMiniShipLine` / `TShipLine`, borrowing live names for the roster.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NavyRosterRow<'a> {
     pub ship: ShipId,
-    pub name: String,
+    pub name: &'a str,
     pub ship_type: ShipType,
     pub location: OceanZoneId,
-    pub zone_name: String,
+    pub zone_name: &'a str,
     pub force: Option<TaskForceId>,
     pub selected: bool,
-    pub has_admiral: bool,
-}
-
-/// `TSuperNavyRoster` / `TNavyRoster::StuffValues`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NavyRosterModel {
-    pub kind: NavyRosterKind,
-    pub ships: Vec<NavyRosterRow>,
 }
 
 impl GameState {
@@ -210,12 +202,11 @@ impl GameState {
     }
 
     /// Nation-wide navy book or the selected task force's ship list.
-    pub fn navy_roster_model(&self, kind: NavyRosterKind) -> NavyRosterModel {
-        let ships = match kind {
+    pub fn navy_roster_rows(&self, kind: NavyRosterKind) -> Vec<NavyRosterRow<'_>> {
+        match kind {
             NavyRosterKind::Nation => self.nation_navy_roster_rows(),
             NavyRosterKind::TaskForce(force) => self.task_force_navy_roster_rows(force),
-        };
-        NavyRosterModel { kind, ships }
+        }
     }
 
     /// `TArmyUnitView` checkbox: idle ↔ later (`UNIT_ORDER_LATR`). Militia is ignored.
@@ -247,9 +238,9 @@ impl GameState {
         let aggression = entry.aggression;
         let target_name = match (order, entry.target) {
             (TaskForceOrder::Sail | TaskForceOrder::Blockade, TaskForceTarget::Zone(target)) => {
-                Some(self.zone_display_name(target))
+                Some(self.zone_display_name(target).to_owned())
             }
-            (TaskForceOrder::Patrol, _) => Some(self.zone_display_name(zone)),
+            (TaskForceOrder::Patrol, _) => Some(self.zone_display_name(zone).to_owned()),
             (TaskForceOrder::Marines, TaskForceTarget::Province(province)) => {
                 Some(self.province_display_name(province))
             }
@@ -259,7 +250,7 @@ impl GameState {
         Some(FriendlyFleetReport {
             force,
             zone,
-            zone_name: self.zone_display_name(zone),
+            zone_name: self.zone_display_name(zone).to_owned(),
             authority: self.flagship_authority(entry.flagship()),
             composition,
             order,
@@ -274,13 +265,13 @@ impl GameState {
             nation,
             nation_name: self.nations.display_name(nation).unwrap_or("").to_owned(),
             zone,
-            zone_name: self.zone_display_name(zone),
+            zone_name: self.zone_display_name(zone).to_owned(),
             authority: self.observing_authority(zone),
             composition: self.ship_composition(ships),
         }
     }
 
-    fn nation_navy_roster_rows(&self) -> Vec<NavyRosterRow> {
+    fn nation_navy_roster_rows(&self) -> Vec<NavyRosterRow<'_>> {
         let nation = self.turn.active_nation;
         let mut rows = Vec::new();
         for zone in (0..self.ocean.zones.len())
@@ -291,13 +282,13 @@ impl GameState {
                 if ship.location != zone || ship.nation != nation {
                     continue;
                 }
-                rows.push(self.navy_roster_row(id, ship));
+                rows.push(self.navy_roster_row(id, ship, self.task_force_of_ship(id), false));
             }
         }
         rows
     }
 
-    fn task_force_navy_roster_rows(&self, force: TaskForceId) -> Vec<NavyRosterRow> {
+    fn task_force_navy_roster_rows(&self, force: TaskForceId) -> Vec<NavyRosterRow<'_>> {
         let Some(entry) = self.task_force(force) else {
             return Vec::new();
         };
@@ -305,24 +296,26 @@ impl GameState {
             .ships()
             .filter_map(|(id, selected)| {
                 let ship = self.ship(id)?;
-                let mut row = self.navy_roster_row(id, ship);
-                row.force = Some(force);
-                row.selected = selected;
-                Some(row)
+                Some(self.navy_roster_row(id, ship, Some(force), selected))
             })
             .collect()
     }
 
-    fn navy_roster_row(&self, id: ShipId, ship: &ShipState) -> NavyRosterRow {
+    fn navy_roster_row<'a>(
+        &'a self,
+        id: ShipId,
+        ship: &'a ShipState,
+        force: Option<TaskForceId>,
+        selected: bool,
+    ) -> NavyRosterRow<'a> {
         NavyRosterRow {
             ship: id,
-            name: ship.name.clone(),
+            name: &ship.name,
             ship_type: ship.ship_type,
             location: ship.location,
             zone_name: self.zone_display_name(ship.location),
-            force: self.task_force_of_ship(id),
-            selected: false,
-            has_admiral: self.admiral_assigned_to(id).is_some(),
+            force,
+            selected,
         }
     }
 
@@ -418,11 +411,11 @@ impl GameState {
         self.map.provinces[province].name.clone()
     }
 
-    fn zone_display_name(&self, zone: OceanZoneId) -> String {
+    fn zone_display_name(&self, zone: OceanZoneId) -> &str {
         self.ocean
             .zones
             .get(usize::from(zone.get()))
-            .map(|zone| zone.zone().display_name.clone())
+            .map(|zone| zone.zone().display_name.as_str())
             .unwrap_or_default()
     }
 }
@@ -686,6 +679,7 @@ mod tests {
         let nation = state.turn.active_nation;
         add_ship(&mut state, ShipType::Frigate, near, nation, "Old");
         add_ship(&mut state, ShipType::Raider, far, nation, "New");
+        add_ship(&mut state, ShipType::Frigate, near, nation, "Nearer");
         add_ship(
             &mut state,
             ShipType::Frigate,
@@ -693,14 +687,10 @@ mod tests {
             NationId::new(1),
             "Foreign",
         );
-        let roster = state.navy_roster_model(NavyRosterKind::Nation);
+        let roster = state.navy_roster_rows(NavyRosterKind::Nation);
         assert_eq!(
-            roster
-                .ships
-                .iter()
-                .map(|row| row.name.as_str())
-                .collect::<Vec<_>>(),
-            ["New", "Old"]
+            roster.iter().map(|row| row.name).collect::<Vec<_>>(),
+            ["New", "Nearer", "Old"]
         );
     }
 
@@ -729,12 +719,11 @@ mod tests {
                 ships,
             },
         );
-        let roster = state.navy_roster_model(NavyRosterKind::TaskForce(force));
+        let roster = state.navy_roster_rows(NavyRosterKind::TaskForce(force));
         assert_eq!(
             roster
-                .ships
                 .iter()
-                .map(|row| (row.name.as_str(), row.selected))
+                .map(|row| (row.name, row.selected))
                 .collect::<Vec<_>>(),
             [("A", true), ("B", false)]
         );
