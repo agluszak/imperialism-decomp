@@ -309,11 +309,10 @@ void AddUnitToPriorityVector(TMilitaryUnit* unit, float* vector, float scale, fl
   short quality = unit->experiencePercent;
   short stat5 = unit->GetAttribute(5);
   short strength = unit->strength;
-  float dampen = 1.0f - static_cast<float>(stat5) * weight * -0.0001f;
-  scale = static_cast<float>(strength) * 0.002f *
-          (1.0f - static_cast<float>(static_cast<short>(quality / 100)) * -0.1f) * scale;
-  vector[0] = vector[0] - static_cast<float>(strength) * -0.002f *
-                              static_cast<float>(unit->GetAttribute(0)) * scale * dampen;
+  float dampen = static_cast<float>(1.0 + stat5 * weight * 0.0001);
+  scale = static_cast<float>(strength * 0.002 * (1.0 + (quality / 100) * 0.1) * scale);
+  vector[0] =
+      static_cast<float>(vector[0] + strength * 0.002 * unit->GetAttribute(0) * scale * dampen);
   vector[1] = static_cast<float>(unit->GetAttribute(1)) * scale * dampen + vector[1];
   vector[2] = static_cast<float>(unit->GetAttribute(2)) * scale + vector[2];
   vector[3] = static_cast<float>(unit->GetAttribute(3)) * scale + vector[3];

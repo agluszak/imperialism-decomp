@@ -75,7 +75,12 @@ bool CapturedPixels::CaptureFrom(TView* view) {
   const int pixelCount = view->frameWidth * view->frameHeight;
   if (copied != 0 && capturedStorage != 0) {
     pixels = new unsigned long[pixelCount];
-    memcpy(pixels, capturedStorage, pixelCount * sizeof(unsigned long));
+    // A 32-bit BI_RGB DIB reserves its high byte. GDI can change it on a redraw
+    // even when all three color channels stay identical.
+    const DWORD* captured = static_cast<const DWORD*>(capturedStorage);
+    for (int index = 0; index < pixelCount; ++index) {
+      pixels[index] = captured[index] & 0x00ffffff;
+    }
     width = view->frameWidth;
     height = view->frameHeight;
   }

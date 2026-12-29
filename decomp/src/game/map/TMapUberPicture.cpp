@@ -993,7 +993,7 @@ void TMapUberPicture::CommitModeChange(TView* controlOverride) {
       zoomControl->controlTag = kControlTagZmIn;
     }
     invalidationFlag = false;
-    goodGoldTagControl->CenterOn(mapDialog->GetCentertile());
+    goodGoldTagControl->CenterOn(mapDialog->GetCenterTile());
     mapDialog->Locate(g_MapUberModeLayoutScratch, false);
     goodGoldTagControl->Locate(g_MapUberModeSecondaryLayoutScratch, true);
     TMiniMapView* miniMap = miniMapView;
