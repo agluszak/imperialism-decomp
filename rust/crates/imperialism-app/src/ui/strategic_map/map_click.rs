@@ -6,8 +6,10 @@ use super::map_modals::{
     spawn_engineer_construction, spawn_fleet_report, spawn_garrison, spawn_navy_roster,
 };
 use super::ocean_view::{OceanMapCanvas, ocean_tile_at_cursor};
-use super::{StrategicBaseTerrainCanvas, strategic_base_terrain_tile_at_cursor};
-use crate::AppState;
+use super::{
+    CivilianHighlight, StrategicBaseTerrainCanvas, StrategicSelectionCanvas,
+    strategic_base_terrain_tile_at_cursor,
+};
 use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
 use crate::ui::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cursor};
@@ -22,7 +24,7 @@ const CIVILIAN_SELECTED_SOUND: SoundId = SoundId::new(0x2338);
 
 const fn civilian_cursor_token(action: CivilianTileAction) -> u16 {
     match action {
-        CivilianTileAction::None | CivilianTileAction::SelectUnit => 0,
+        CivilianTileAction::None | CivilianTileAction::SelectUnit(_) => 0,
         CivilianTileAction::Blocked => 1008,
         CivilianTileAction::MoveUnit => 1004,
         CivilianTileAction::EngineerSameTile => 1003,
@@ -30,8 +32,8 @@ const fn civilian_cursor_token(action: CivilianTileAction) -> u16 {
         CivilianTileAction::EngineerDirection03 => 1018,
         CivilianTileAction::EngineerDirection25 => 1019,
         CivilianTileAction::Prospect => 1001,
-        CivilianTileAction::DevelopResource => 1003,
-        CivilianTileAction::ShowOrderReport => 1011,
+        CivilianTileAction::DevelopResource(_) => 1003,
+        CivilianTileAction::ShowOrderReport(_) => 1011,
         CivilianTileAction::PurchaseLand => 1025,
     }
 }
@@ -71,14 +73,6 @@ const fn navy_cursor_token(action: NavyMapAction) -> u16 {
         NavyMapAction::Marines(_) => 1015,
         NavyMapAction::SailToPort(_) => 1016,
     }
-}
-
-pub(super) fn register(app: &mut App) {
-    super::terrain_help::register(app);
-    app.add_systems(
-        Update,
-        sync_strategic_map_cursor.run_if(in_state(AppState::StrategicMap)),
-    );
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -138,205 +132,141 @@ pub(super) fn on_strategic_map_click(
         MapClick::Inspect => commands.trigger(super::terrain_help::InspectTile(tile)),
         MapClick::Center => map.view.center_on(&session.game, tile),
         MapClick::Normal => {
-            handle_map_click(&mut commands, &mut session, &mut map, &mut audio, tile)
+            let result =
+                handle_map_click(&mut commands, &mut session.game, &mut map, &mut audio, tile);
+            if result == ClickResult::AdvanceSelection {
+                map.cycle_selection(&mut session.game, &mut commands);
+            }
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ClickResult {
+    Ignored,
+    Consumed,
+    AdvanceSelection,
 }
 
 fn handle_map_click(
     commands: &mut Commands,
-    session: &mut GameSession,
+    game: &mut GameState,
     map: &mut StrategicMapSession,
     audio: &mut RetailAudioAssets,
     tile: TileId,
-) {
-    let nation = session.game.turn().active_nation;
+) -> ClickResult {
+    let nation = game.turn().active_nation;
     let selection = map.selection;
-    if apply_army_unselected(session, map, nation, tile) {
-        return;
-    }
-    // The civilian tool handles its own selection while resolving orders.
-    if !matches!(selection, StrategicSelection::Civilian(_))
-        && apply_civilian_selection_or_report(commands, session, map, audio, tile, nation)
-    {
-        return;
-    }
-    if apply_navy_tile_click(commands, session, map, tile) {
-        return;
+    let army = game.handle_army_map_click(nation, None, tile, 0, selection.has_target());
+    let result = apply_army_click(commands, game, map, army);
+    if result != ClickResult::Ignored {
+        return result;
     }
 
-    let advance = match selection {
-        StrategicSelection::Civilian(_) => {
-            apply_civilian_tile_order(commands, session, &mut map.selection, audio, tile, nation)
+    // Outside the civilian tool a clicked civilian takes priority over fleet markers.
+    if !matches!(selection, StrategicSelection::Civilian(_)) {
+        let result = apply_civilian_click(commands, game, map, audio, None, tile);
+        if result != ClickResult::Ignored {
+            return result;
+        }
+    }
+    let result = apply_navy_tile_click(commands, game, map, tile);
+    if result != ClickResult::Ignored {
+        return result;
+    }
+    match selection {
+        StrategicSelection::Civilian(unit) => {
+            apply_civilian_click(commands, game, map, audio, unit, tile)
         }
         StrategicSelection::Army(Some(pending)) => {
-            apply_army_selected(commands, session, map, nation, pending, tile)
+            let army = game.handle_army_map_click(nation, Some(pending), tile, 0, true);
+            apply_army_click(commands, game, map, army)
         }
         StrategicSelection::Army(None)
         | StrategicSelection::Navy { .. }
-        | StrategicSelection::None => false,
-    };
-    if advance {
-        map.cycle_selection(&mut session.game, commands);
+        | StrategicSelection::None => ClickResult::Ignored,
     }
 }
 
-fn apply_army_unselected(
-    session: &mut GameSession,
-    map: &mut StrategicMapSession,
-    nation: NationId,
-    tile: TileId,
-) -> bool {
-    match session
-        .game
-        .handle_army_unselected_map_click(nation, tile, 0, map.selection.has_target())
-    {
-        ArmyMapClickOutcome::Ignored => false,
-        ArmyMapClickOutcome::SelectedProvince(province) => {
-            map.select(&session.game, StrategicSelection::Army(Some(province)));
-            true
-        }
-        ArmyMapClickOutcome::Marched | ArmyMapClickOutcome::IssuedOrders => true,
-        ArmyMapClickOutcome::SpyReport(_)
-        | ArmyMapClickOutcome::Garrison(_)
-        | ArmyMapClickOutcome::OrderRejected(_) => true,
-    }
-}
-
-fn apply_army_selected(
+/// Both army classifiers can open the same report. Only a submitted order cycles selection.
+fn apply_army_click(
     commands: &mut Commands,
-    session: &mut GameSession,
+    game: &GameState,
     map: &mut StrategicMapSession,
-    nation: NationId,
-    pending: ProvinceId,
-    tile: TileId,
-) -> bool {
-    match session
-        .game
-        .handle_army_selected_map_click(nation, pending, tile)
-    {
-        ArmyMapClickOutcome::Ignored | ArmyMapClickOutcome::OrderRejected(_) => false,
+    outcome: ArmyMapClickOutcome,
+) -> ClickResult {
+    match outcome {
+        ArmyMapClickOutcome::Ignored => return ClickResult::Ignored,
         ArmyMapClickOutcome::SelectedProvince(province) => {
-            map.select(&session.game, StrategicSelection::Army(Some(province)));
-            true
+            map.select(game, StrategicSelection::Army(Some(province)));
         }
-        ArmyMapClickOutcome::IssuedOrders | ArmyMapClickOutcome::Marched => true,
-        ArmyMapClickOutcome::Garrison(province) => {
-            spawn_garrison(commands, province);
-            true
-        }
-        ArmyMapClickOutcome::SpyReport(province) => {
-            spawn_army_report(commands, province);
-            true
-        }
+        ArmyMapClickOutcome::IssuedOrders => return ClickResult::AdvanceSelection,
+        ArmyMapClickOutcome::Marched | ArmyMapClickOutcome::OrderRejected(_) => {}
+        ArmyMapClickOutcome::Garrison(province) => spawn_garrison(commands, province),
+        ArmyMapClickOutcome::SpyReport(province) => spawn_army_report(commands, province),
     }
+    ClickResult::Consumed
 }
 
-fn apply_civilian_selection_or_report(
+fn apply_civilian_click(
     commands: &mut Commands,
-    session: &mut GameSession,
+    game: &mut GameState,
     map: &mut StrategicMapSession,
     audio: &mut RetailAudioAssets,
+    selected: Option<CivilianUnitId>,
     tile: TileId,
-    nation: NationId,
-) -> bool {
-    let Some((id, unit)) = session.game.civilian_on_tile_for_nation(tile, nation) else {
-        return false;
-    };
-    let city = session.game.map()[tile]
-        .flags
-        .contains(TileFlags::CITY_MARKER);
-    if unit.order().is_selectable() {
-        if !city {
-            map.select(&session.game, StrategicSelection::Civilian(Some(id)));
-            session.game.activate_civilian_selection(id);
-            audio.play(commands, CIVILIAN_SELECTED_SOUND);
-            return true;
+) -> ClickResult {
+    let action = if let Some(unit) = selected {
+        if game.civilian_unit(unit).is_none() {
+            map.selection = StrategicSelection::Civilian(None);
+            return ClickResult::Consumed;
         }
-        return false;
-    }
-    spawn_civilian_report(commands, id);
-    true
-}
-
-fn apply_civilian_tile_order(
-    commands: &mut Commands,
-    session: &mut GameSession,
-    selection: &mut StrategicSelection,
-    audio: &mut RetailAudioAssets,
-    tile: TileId,
-    nation: NationId,
-) -> bool {
-    let civilian = selection.civilian();
-    if let Some(unit) = session.game.selectable_civilian_on_tile(tile, nation)
-        && Some(unit) != civilian
-    {
-        *selection = StrategicSelection::Civilian(Some(unit));
-        session.game.activate_civilian_selection(unit);
-        audio.play(commands, CIVILIAN_SELECTED_SOUND);
-        return false;
-    }
-    let Some(unit) = civilian else {
-        return false;
+        match game.handle_selected_civilian_click(unit, tile) {
+            Ok(action) => action,
+            Err(CivilianOrderRejection::ConstructionRequiresChoice) => {
+                spawn_engineer_construction(commands, unit);
+                return ClickResult::Consumed;
+            }
+            Err(CivilianOrderRejection::PurchaseLandRequiresConfirmation) => {
+                spawn_developer_purchase(commands, unit, tile);
+                return ClickResult::Consumed;
+            }
+            Err(CivilianOrderRejection::Blocked | CivilianOrderRejection::InsufficientFunds) => {
+                return ClickResult::Consumed;
+            }
+        }
+    } else {
+        game.unselected_civilian_action(tile)
     };
-    if session.game.civilian_unit(unit).is_none() {
-        *selection = StrategicSelection::Civilian(None);
-        return false;
-    }
-    let action = session.game.civilian_tile_action(unit, tile);
     match action {
-        CivilianTileAction::ShowOrderReport => {
-            let Some((clicked, _)) = session.game.civilian_on_tile_for_nation(tile, nation) else {
-                return false;
-            };
-            spawn_civilian_report(commands, clicked);
-            return false;
+        CivilianTileAction::None => return ClickResult::Ignored,
+        CivilianTileAction::SelectUnit(id) => {
+            map.select(game, StrategicSelection::Civilian(Some(id)));
+            game.activate_civilian_selection(id);
+            audio.play(commands, CIVILIAN_SELECTED_SOUND);
         }
-        CivilianTileAction::EngineerSameTile => {
-            spawn_engineer_construction(commands, unit);
-            return false;
-        }
-        CivilianTileAction::PurchaseLand => {
-            spawn_developer_purchase(commands, unit, tile);
-            return false;
-        }
-        _ => {}
-    }
-    let kind = session
-        .game
-        .civilian_unit(unit)
-        .map(|unit| unit.unit_type());
-    match session.game.issue_civilian_tile_order(unit, tile) {
-        Ok(_) => {
-            if let Some(sound) = civilian_order_sound(action, kind) {
+        CivilianTileAction::ShowOrderReport(id) => spawn_civilian_report(commands, id),
+        _ => {
+            if let Some(sound) = civilian_order_sound(action) {
                 audio.play(commands, sound);
             }
-            *selection = StrategicSelection::Civilian(None);
-            true
+            map.selection = StrategicSelection::Civilian(None);
+            return ClickResult::AdvanceSelection;
         }
-        Err(
-            CivilianOrderRejection::Blocked
-            | CivilianOrderRejection::InsufficientFunds
-            | CivilianOrderRejection::ConstructionRequiresChoice
-            | CivilianOrderRejection::PurchaseLandRequiresConfirmation,
-        ) => false,
     }
+    ClickResult::Consumed
 }
 
-const fn civilian_order_sound(
-    action: CivilianTileAction,
-    kind: Option<CivilianUnitKind>,
-) -> Option<SoundId> {
+const fn civilian_order_sound(action: CivilianTileAction) -> Option<SoundId> {
     match action {
         CivilianTileAction::MoveUnit => Some(SoundId::new(0x2328)),
         CivilianTileAction::EngineerDirection14
         | CivilianTileAction::EngineerDirection03
         | CivilianTileAction::EngineerDirection25 => completion_sound(CivilianCompletion::Rail),
         CivilianTileAction::Prospect => Some(SoundId::new(0x232e)),
-        CivilianTileAction::DevelopResource => match kind {
-            Some(kind) => completion_sound(CivilianCompletion::Development(kind)),
-            None => None,
-        },
+        CivilianTileAction::DevelopResource(kind) => {
+            completion_sound(CivilianCompletion::Development(kind))
+        }
         _ => None,
     }
 }
@@ -361,67 +291,50 @@ pub(in crate::ui) const fn completion_sound(completion: CivilianCompletion) -> O
 
 fn apply_navy_tile_click(
     commands: &mut Commands,
-    session: &mut GameSession,
+    game: &mut GameState,
     map: &mut StrategicMapSession,
     tile: TileId,
-) -> bool {
-    match session.game.navy_do_tile_click(
-        tile,
-        map.selection.navy_force(),
-        map.selection.navy_zone(),
-    ) {
-        NavyTileClick::Ignored => return false,
+) -> ClickResult {
+    match game.navy_do_tile_click(tile, map.selection.navy_force(), map.selection.navy_zone()) {
+        NavyTileClick::Ignored => return ClickResult::Ignored,
         NavyTileClick::StaleMarker => {}
-        NavyTileClick::SelectZone { zone, force } => map.select_navy(&session.game, zone, force),
+        NavyTileClick::SelectZone { zone, force } => map.select_navy(game, zone, force),
         NavyTileClick::Report(report) => spawn_fleet_report(commands, report),
         NavyTileClick::Roster(force) => {
             spawn_navy_roster(commands, NavyRosterKind::TaskForce(force))
         }
-        NavyTileClick::Submitted => map.cycle_selection(&mut session.game, commands),
+        NavyTileClick::Submitted => return ClickResult::AdvanceSelection,
     }
-    true
+    ClickResult::Consumed
 }
 
-fn sync_strategic_map_cursor(
+pub(super) fn sync_strategic_map_cursor(
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     land: Query<&RelativeCursorPosition, With<StrategicBaseTerrainCanvas>>,
-    ocean: Query<&RelativeCursorPosition, With<OceanMapCanvas>>,
+    mut overlays: Query<&mut StrategicSelectionCanvas>,
+    mut ocean: Query<(&RelativeCursorPosition, &mut OceanMapCanvas)>,
     mut requested: ResMut<RequestedCursor>,
 ) {
-    let tile = match map.view {
-        StrategicView::Overview(viewport) => ocean
-            .iter()
-            .find_map(|cursor| ocean_tile_at_cursor(&session.game, cursor, &viewport)),
-        StrategicView::Detailed { origin } => land.iter().find_map(|cursor| {
-            strategic_base_terrain_tile_at_cursor(&session.game, origin, cursor)
-        }),
-    };
-    let Some(tile) = tile else {
-        request_arrow_cursor(&mut requested);
-        return;
-    };
     let game = &session.game;
-    let selection = map.selection;
-    let nation = game.turn().active_nation;
-    let has_target = selection.has_target();
-    let token = if let StrategicSelection::Civilian(Some(unit)) = selection {
-        civilian_cursor_token(game.civilian_tile_action(unit, tile))
-    } else {
-        let army = army_unselected_cursor_token(
-            game.army_map_cursor_state(nation, None, tile, 0, has_target),
-        );
-        match selection {
-            StrategicSelection::None => army,
-            _ if army != 0 => army,
-            StrategicSelection::Army(Some(pending)) => army_selected_cursor_token(
-                game.army_map_cursor_state(nation, Some(pending), tile, 0, has_target),
-            ),
-            _ => navy_cursor_token(game.navy_map_action(
-                tile,
-                selection.navy_force(),
-                selection.navy_zone(),
-            )),
+    let token = match map.view {
+        StrategicView::Overview(viewport) => {
+            let Ok((cursor, mut canvas)) = ocean.single_mut() else {
+                return;
+            };
+            let tile = ocean_tile_at_cursor(game, cursor, &viewport);
+            let (token, highlight) = map_hover(game, map.selection, tile);
+            canvas.set_if_neq(OceanMapCanvas(highlight));
+            token
+        }
+        StrategicView::Detailed { origin } => {
+            let Ok(cursor) = land.single() else { return };
+            let tile = strategic_base_terrain_tile_at_cursor(game, origin, cursor);
+            let (token, highlight) = map_hover(game, map.selection, tile);
+            if let Ok(mut overlay) = overlays.single_mut() {
+                overlay.set_if_neq(StrategicSelectionCanvas(highlight));
+            }
+            token
         }
     };
     if token == 0 || token == 0x3e7 {
@@ -429,6 +342,52 @@ fn sync_strategic_map_cursor(
     } else {
         request_turn_event_cursor(&mut requested, token);
     }
+}
+
+fn map_hover(
+    game: &GameState,
+    selection: StrategicSelection,
+    tile: Option<TileId>,
+) -> (u16, Option<CivilianHighlight>) {
+    let Some(tile) = tile else { return (0, None) };
+    let nation = game.turn().active_nation;
+    let army = army_unselected_cursor_token(game.army_map_cursor_state(
+        nation,
+        None,
+        tile,
+        0,
+        selection.has_target(),
+    ));
+    if army != 0 {
+        return (army, None);
+    }
+    if !matches!(selection, StrategicSelection::Civilian(_)) {
+        let action = game.unselected_civilian_action(tile);
+        if action != CivilianTileAction::None {
+            return (civilian_cursor_token(action), None);
+        }
+    }
+    let navy = game.navy_map_action(tile, selection.navy_force(), selection.navy_zone());
+    if !matches!(navy, NavyMapAction::None | NavyMapAction::Blocked) {
+        return (navy_cursor_token(navy), None);
+    }
+    let token = match selection {
+        StrategicSelection::Civilian(Some(unit)) => {
+            let action = game.civilian_tile_action(unit, tile);
+            return (
+                civilian_cursor_token(action),
+                CivilianHighlight::for_action(game, tile, action),
+            );
+        }
+        StrategicSelection::Civilian(None) => {
+            civilian_cursor_token(game.unselected_civilian_action(tile))
+        }
+        StrategicSelection::Army(Some(pending)) => army_selected_cursor_token(
+            game.army_map_cursor_state(nation, Some(pending), tile, 0, true),
+        ),
+        _ => navy_cursor_token(navy),
+    };
+    (token, None)
 }
 
 #[cfg(test)]
@@ -460,37 +419,191 @@ mod tests {
     }
 
     #[test]
+    fn waking_a_civilian_updates_both_cursor_and_highlight_without_moving_the_pointer() {
+        let mut parts = crate::ui::test_support::beginning_of_game_parts();
+        let nation = parts.turn.active_nation;
+        let origin = parts.map.geometry().tile(10, 10).unwrap();
+        let hovered = parts.map.geometry().tile(12, 12).unwrap();
+        parts.map[hovered].action = None;
+        parts.map[hovered].per_tile_visited = 0;
+        parts.civilian_units.clear();
+        let selected = CivilianUnitId::from_serialized(999);
+        for (id, tile, order) in [
+            (selected, origin, CivilianWorkOrder::Idle),
+            (
+                CivilianUnitId::from_serialized(1000),
+                hovered,
+                CivilianWorkOrder::Done,
+            ),
+        ] {
+            parts.civilian_units.insert(
+                id,
+                CivilianUnitState::new(
+                    nation,
+                    CivilianUnitKind::Engineer,
+                    CivilianLocation::OnMap(tile),
+                    order,
+                    nation,
+                    0,
+                    false,
+                )
+                .unwrap(),
+            );
+        }
+        let mut app = App::new();
+        app.insert_resource(GameSession::new(GameState::from_parts(parts)))
+            .insert_resource(StrategicMapSession {
+                selection: StrategicSelection::Civilian(Some(selected)),
+                view: StrategicView::Detailed { origin },
+            })
+            .init_resource::<RequestedCursor>()
+            .add_systems(Update, sync_strategic_map_cursor);
+        app.world_mut().spawn((
+            StrategicBaseTerrainCanvas,
+            RelativeCursorPosition {
+                cursor_over: true,
+                normalized: Some(Vec2::new(160.0 / 512.0 - 0.5, 160.0 / 448.0 - 0.5)),
+            },
+        ));
+        let overlay = app
+            .world_mut()
+            .spawn(StrategicSelectionCanvas::default())
+            .id();
+        app.update();
+        assert_eq!(
+            *app.world().resource::<RequestedCursor>(),
+            RequestedCursor::TurnEvent(1011)
+        );
+        assert_eq!(
+            app.world()
+                .get::<StrategicSelectionCanvas>(overlay)
+                .unwrap()
+                .0
+                .unwrap()
+                .tile,
+            hovered
+        );
+
+        app.world_mut()
+            .resource_mut::<GameSession>()
+            .game
+            .clear_nation_civilian_action_modes(nation);
+        app.update();
+        assert_eq!(
+            *app.world().resource::<RequestedCursor>(),
+            RequestedCursor::Arrow
+        );
+        assert!(
+            app.world()
+                .get::<StrategicSelectionCanvas>(overlay)
+                .unwrap()
+                .0
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn selecting_a_province_keeps_the_selection_until_orders_are_issued() {
+        let game = crate::ui::test_support::beginning_of_game();
+        let tile = TileId::new(1);
+        let mut map = StrategicMapSession::from_origin(tile);
+        let mut world = World::new();
+        let mut commands = world.commands();
+        let province = ProvinceId::new(1);
+        assert_eq!(
+            apply_army_click(
+                &mut commands,
+                &game,
+                &mut map,
+                ArmyMapClickOutcome::SelectedProvince(province)
+            ),
+            ClickResult::Consumed
+        );
+        assert_eq!(map.selection, StrategicSelection::Army(Some(province)));
+        assert_eq!(
+            apply_army_click(
+                &mut commands,
+                &game,
+                &mut map,
+                ArmyMapClickOutcome::IssuedOrders
+            ),
+            ClickResult::AdvanceSelection
+        );
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn unselected_foreign_city_opens_a_report_without_advancing_selection() -> anyhow::Result<()> {
+        use crate::ui::{insert_game_session_world, retail::RetailTag, test_support};
+        use bevy::ecs::system::RunSystemOnce;
+        use imperialism_formats::fourcc;
+
+        let game = test_support::beginning_of_game();
+        let nation = game.turn().active_nation;
+        let tile = TileId::all()
+            .find(|&tile| {
+                game.map()[tile].province.is_some()
+                    && game.army_map_cursor_state(nation, None, tile, 0, false)
+                        == ArmyMapCursorState::SpyReport
+            })
+            .expect("foreign city");
+        let city = game
+            .army_report_model(game.map()[tile].province.unwrap())
+            .city_name;
+        assert_eq!(
+            map_hover(&game, StrategicSelection::Civilian(None), Some(tile)),
+            (1010, None)
+        );
+
+        let mut app = test_support::retail_app(crate::AppState::StrategicMap)?;
+        insert_game_session_world(app.world_mut(), game);
+        super::super::register_map_modals(&mut app);
+        let result = app
+            .world_mut()
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut session: ResMut<GameSession>,
+                      mut map: ResMut<StrategicMapSession>,
+                      mut audio: RetailAudioAssets| {
+                    handle_map_click(&mut commands, &mut session.game, &mut map, &mut audio, tile)
+                },
+            )
+            .unwrap();
+        assert_eq!(result, ClickResult::Consumed);
+        app.update();
+        let mut labels = app.world_mut().query::<(&RetailTag, &Text)>();
+        let (_, orders) = labels
+            .iter(app.world())
+            .find(|(tag, _)| tag.0 == fourcc!("ords"))
+            .expect("army report orders");
+        assert!(!city.is_empty() && orders.0.contains(&city));
+        Ok(())
+    }
+
+    #[test]
     fn civilian_order_sounds_match_tcivmgr_order_acceptance_cues() {
         assert_eq!(
-            civilian_order_sound(CivilianTileAction::MoveUnit, None),
+            civilian_order_sound(CivilianTileAction::MoveUnit),
             Some(SoundId::new(0x2328))
         );
         assert_eq!(
-            civilian_order_sound(
-                CivilianTileAction::EngineerDirection14,
-                Some(CivilianUnitKind::Engineer),
-            ),
+            civilian_order_sound(CivilianTileAction::EngineerDirection14),
             Some(SoundId::new(0x2329))
         );
         assert_eq!(
-            civilian_order_sound(
-                CivilianTileAction::DevelopResource,
-                Some(CivilianUnitKind::Miner),
-            ),
+            civilian_order_sound(CivilianTileAction::DevelopResource(CivilianUnitKind::Miner)),
             Some(SoundId::new(0x232d))
         );
         assert_eq!(
-            civilian_order_sound(
-                CivilianTileAction::DevelopResource,
-                Some(CivilianUnitKind::Fisherman),
-            ),
+            civilian_order_sound(CivilianTileAction::DevelopResource(
+                CivilianUnitKind::Fisherman
+            )),
             None
         );
         assert_eq!(
-            civilian_order_sound(
-                CivilianTileAction::DevelopResource,
-                Some(CivilianUnitKind::Driller),
-            ),
+            civilian_order_sound(CivilianTileAction::DevelopResource(
+                CivilianUnitKind::Driller
+            )),
             Some(SoundId::new(0x2339))
         );
     }
@@ -657,12 +770,15 @@ mod tests {
                 },
             )
             .expect("selected frigates can reach open sea");
-        assert!(apply_navy_tile_click(
-            &mut World::new().commands(),
-            &mut session,
-            &mut map,
-            tile
-        ));
+        assert_eq!(
+            apply_navy_tile_click(
+                &mut World::new().commands(),
+                &mut session.game,
+                &mut map,
+                tile
+            ),
+            ClickResult::AdvanceSelection
+        );
         let fleet = session.game.task_force(force).expect("committed force");
         assert_eq!(fleet.order, TaskForceOrder::Sail);
         assert_eq!(fleet.target, TaskForceTarget::Zone(destination));

@@ -124,19 +124,18 @@ pub enum RailOrderRejection {
 
 /// Retail `CivilianTileActionCode` (0x004d2960).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
 pub enum CivilianTileAction {
     None,
     Blocked,
-    SelectUnit,
+    SelectUnit(CivilianUnitId),
     MoveUnit,
     EngineerSameTile,
     EngineerDirection14,
     EngineerDirection03,
     EngineerDirection25,
     Prospect,
-    DevelopResource,
-    ShowOrderReport,
+    DevelopResource(CivilianUnitKind),
+    ShowOrderReport(CivilianUnitId),
     PurchaseLand,
 }
 
@@ -215,6 +214,22 @@ impl GameState {
         unit.completion.take()
     }
 
+    /// Without a selected civilian, TCivMgr uses CanBeOrdered. With a selection
+    /// a different unit on the clicked tile must actually be idle.
+    pub fn unselected_civilian_action(&self, tile: TileId) -> CivilianTileAction {
+        let Some((id, unit)) = self.civilian_on_tile_for_nation(tile, self.turn.active_nation)
+        else {
+            return CivilianTileAction::None;
+        };
+        if !unit.order.is_selectable() {
+            CivilianTileAction::ShowOrderReport(id)
+        } else if self.map[tile].flags.contains(TileFlags::CITY_MARKER) {
+            CivilianTileAction::None
+        } else {
+            CivilianTileAction::SelectUnit(id)
+        }
+    }
+
     /// `TCivMgr::ResolveCivilianTileOrderActionCode` for a selected civilian.
     pub fn civilian_tile_action(&self, unit: CivilianUnitId, tile: TileId) -> CivilianTileAction {
         let Some(selected) = self.civilian_units.get(&unit) else {
@@ -228,17 +243,17 @@ impl GameState {
             && clicked != unit
         {
             return if matches!(state.order, CivilianWorkOrder::Idle) {
-                CivilianTileAction::SelectUnit
+                CivilianTileAction::SelectUnit(clicked)
             } else {
-                CivilianTileAction::ShowOrderReport
+                CivilianTileAction::ShowOrderReport(clicked)
             };
         }
         if !self.civilian_target_eligible(selected, tile) {
-            if let Some((_, state)) = occupant {
+            if let Some((clicked, state)) = occupant {
                 return if state.order.is_selectable() {
-                    CivilianTileAction::SelectUnit
+                    CivilianTileAction::SelectUnit(clicked)
                 } else {
-                    CivilianTileAction::ShowOrderReport
+                    CivilianTileAction::ShowOrderReport(clicked)
                 };
             }
             return if self.can_assign_civilian_to_tile(selected, tile) {
@@ -273,21 +288,25 @@ impl GameState {
             | CivilianUnitKind::Forester
             | CivilianUnitKind::Rancher
             | CivilianUnitKind::Fisherman
-            | CivilianUnitKind::Driller => CivilianTileAction::DevelopResource,
+            | CivilianUnitKind::Driller => CivilianTileAction::DevelopResource(selected.unit_type),
         }
     }
 
-    /// Executes the non-modal branches of `TCivMgr::HandleCivilianTileOrderAction`.
-    pub fn issue_civilian_tile_order(
+    /// Classify once before moving the unit. Selection and report actions carry
+    /// the actual occupant for the UI, while orders update the simulation here.
+    pub fn handle_selected_civilian_click(
         &mut self,
         unit: CivilianUnitId,
         tile: TileId,
     ) -> Result<CivilianTileAction, CivilianOrderRejection> {
-        match self.civilian_tile_action(unit, tile) {
-            CivilianTileAction::Blocked
-            | CivilianTileAction::None
-            | CivilianTileAction::SelectUnit
-            | CivilianTileAction::ShowOrderReport => Err(CivilianOrderRejection::Blocked),
+        let action = self.civilian_tile_action(unit, tile);
+        match action {
+            CivilianTileAction::Blocked | CivilianTileAction::None => {
+                Err(CivilianOrderRejection::Blocked)
+            }
+            CivilianTileAction::SelectUnit(_) | CivilianTileAction::ShowOrderReport(_) => {
+                Ok(action)
+            }
             CivilianTileAction::MoveUnit => {
                 let source = self.civilian_units[&unit]
                     .location
@@ -298,7 +317,7 @@ impl GameState {
                     CivilianWorkOrder::Redeploy { source, turns: 0 },
                 );
                 self.move_civilian_to(unit, tile);
-                Ok(CivilianTileAction::MoveUnit)
+                Ok(action)
             }
             CivilianTileAction::EngineerSameTile => {
                 Err(CivilianOrderRejection::ConstructionRequiresChoice)
@@ -307,7 +326,7 @@ impl GameState {
             | CivilianTileAction::EngineerDirection03
             | CivilianTileAction::EngineerDirection25 => self
                 .order_rail_construction(unit, tile)
-                .map(|_| self.civilian_tile_action(unit, tile))
+                .map(|_| action)
                 .map_err(|error| match error {
                     RailOrderRejection::InsufficientFunds => {
                         CivilianOrderRejection::InsufficientFunds
@@ -326,19 +345,17 @@ impl GameState {
                     unit,
                     CivilianWorkOrder::Prospect { source, turns: 1 },
                 );
-                Ok(CivilianTileAction::Prospect)
+                Ok(action)
             }
-            CivilianTileAction::DevelopResource => {
+            CivilianTileAction::DevelopResource(kind) => {
                 let source = self.civilian_units[&unit]
                     .location
                     .tile()
                     .expect("selected civilian is on the strategic map");
                 let nation = MajorNationId::from_nation(self.civilian_units[&unit].owner_nation)
                     .expect("civilian orders belong to major nations");
-                let extractive = matches!(
-                    self.civilian_units[&unit].unit_type,
-                    CivilianUnitKind::Miner | CivilianUnitKind::Driller
-                );
+                let extractive =
+                    matches!(kind, CivilianUnitKind::Miner | CivilianUnitKind::Driller);
                 let class = if extractive {
                     self.map[tile].development.extractive.get()
                 } else {
@@ -367,7 +384,7 @@ impl GameState {
                     .get_mut(&unit)
                     .expect("selected civilian");
                 worker.completion = Some(CivilianCompletion::Development(worker.unit_type));
-                Ok(CivilianTileAction::DevelopResource)
+                Ok(action)
             }
             CivilianTileAction::PurchaseLand => {
                 Err(CivilianOrderRejection::PurchaseLandRequiresConfirmation)
@@ -1595,6 +1612,40 @@ mod tests {
     }
 
     #[test]
+    fn civilian_click_returns_the_occupant_and_respects_the_current_selection() {
+        let mut state = crate::test_support::game_state();
+        let (origin, tile) = interior();
+        let engineer = engineer_on(&mut state, origin, tile);
+        let nation = NationId::new(0);
+        state.turn.active_nation = nation;
+        let other = civilian_on(
+            &mut state,
+            2,
+            CivilianUnitKind::Miner,
+            tile,
+            CivilianWorkOrder::Sleep,
+            nation,
+        );
+        assert_eq!(
+            state.unselected_civilian_action(tile),
+            CivilianTileAction::SelectUnit(other)
+        );
+        assert_eq!(
+            state.handle_selected_civilian_click(engineer, tile),
+            Ok(CivilianTileAction::ShowOrderReport(other))
+        );
+        state.set_civilian_work_order(other, CivilianWorkOrder::Idle);
+        assert_eq!(
+            state.handle_selected_civilian_click(engineer, tile),
+            Ok(CivilianTileAction::SelectUnit(other))
+        );
+        assert_eq!(
+            state.civilian_units[&engineer].location(),
+            CivilianLocation::OnMap(origin)
+        );
+    }
+
+    #[test]
     fn issuing_rail_writes_both_pending_ends_moves_the_unit_and_completes() {
         let mut state = crate::test_support::game_state();
         let (origin, destination) = interior();
@@ -1608,7 +1659,10 @@ mod tests {
             .pending_rail_links
             .insert_direction(HexDirection::NorthEast);
 
-        state.order_rail_construction(unit, destination).unwrap();
+        assert_eq!(
+            state.handle_selected_civilian_click(unit, destination),
+            Ok(CivilianTileAction::EngineerDirection14)
+        );
 
         let east = TileTransportLinks::for_direction(HexDirection::East);
         let west = TileTransportLinks::for_direction(HexDirection::West);
@@ -1819,7 +1873,7 @@ mod tests {
             CivilianTileAction::EngineerSameTile
         );
         assert_eq!(
-            state.issue_civilian_tile_order(engineer, origin),
+            state.handle_selected_civilian_click(engineer, origin),
             Err(CivilianOrderRejection::ConstructionRequiresChoice)
         );
         assert_eq!(
@@ -1851,7 +1905,7 @@ mod tests {
         state.activate_civilian_selection(miner);
         assert_eq!(
             state.civilian_tile_action(miner, miner_tile),
-            CivilianTileAction::DevelopResource
+            CivilianTileAction::DevelopResource(CivilianUnitKind::Driller)
         );
 
         let move_tile = state.map.geometry().tile(3, 12).unwrap();
@@ -1862,7 +1916,7 @@ mod tests {
             CivilianTileAction::MoveUnit
         );
         assert_eq!(
-            state.issue_civilian_tile_order(miner, move_tile),
+            state.handle_selected_civilian_click(miner, move_tile),
             Ok(CivilianTileAction::MoveUnit)
         );
         assert_eq!(
@@ -1898,11 +1952,11 @@ mod tests {
         state.activate_civilian_selection(miner);
         assert_eq!(
             state.civilian_tile_action(miner, target),
-            CivilianTileAction::DevelopResource
+            CivilianTileAction::DevelopResource(CivilianUnitKind::Miner)
         );
 
         state.nations.major_mut(major).common.treasury = 100;
-        state.issue_civilian_tile_order(miner, target).unwrap();
+        state.handle_selected_civilian_click(miner, target).unwrap();
         assert_eq!(state.take_civilian_completion(miner), None);
         state.cancel_civilian_work_order(miner).unwrap();
         assert_eq!(

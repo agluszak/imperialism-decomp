@@ -6,7 +6,7 @@ use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
 use crate::ui::generated;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
-use crate::ui::retail::RetailTree;
+use crate::ui::retail::{RetailTextAssets, RetailTree};
 use crate::ui::retail_resources::CivilianUnitKindRetailResources;
 use crate::ui::retail_resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail_resources::ResourceKindRetailResources;
@@ -184,7 +184,7 @@ fn bind_added_civilian_ledgers(
     mut commands: Commands,
     added: Query<Entity, Added<CivilianLedger>>,
     tree: RetailTree,
-    assets: RetailUiAssets,
+    assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
     for root in &added {
@@ -484,7 +484,7 @@ fn bind_engineer_dialog(
                       mut map: ResMut<StrategicMapSession>,
                       mut session: ResMut<GameSession>,
                       mut commands: Commands,
-                      assets: RetailUiAssets,
+                      assets: Res<crate::RetailAssetsResource>,
                       mut audio: RetailAudioAssets| {
                     match session
                         .game
@@ -705,7 +705,7 @@ fn bind_civilian_report(
 }
 
 fn civilian_report_text(
-    assets: &RetailUiAssets,
+    assets: &crate::RetailAssetsResource,
     state: &GameState,
     unit: CivilianUnitId,
 ) -> String {
@@ -795,7 +795,7 @@ fn city_name(state: &GameState, tile: TileId) -> String {
 
 fn insert_retail_text(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     entity: Entity,
     text: &str,
     point_size: i32,
@@ -823,7 +823,7 @@ fn bind_added_army_reports(
     mut commands: Commands,
     added: Query<(Entity, &ArmyReportDialog), Added<ArmyReportDialog>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
     for (root, ArmyReportDialog(province)) in &added {
@@ -838,7 +838,7 @@ fn bind_added_army_reports(
         let orders = fill_brackets(&order_template, &[&report.city_name]);
         insert_styled_text(
             &mut commands,
-            &mut assets,
+            &assets,
             view.find(fourcc!("titl")),
             &title,
             14,
@@ -846,7 +846,7 @@ fn bind_added_army_reports(
         );
         insert_styled_text(
             &mut commands,
-            &mut assets,
+            &assets,
             view.find(fourcc!("lab2")),
             &lab2,
             12,
@@ -854,7 +854,7 @@ fn bind_added_army_reports(
         );
         insert_styled_text(
             &mut commands,
-            &mut assets,
+            &assets,
             view.find(fourcc!("lab3")),
             &lab3,
             12,
@@ -862,7 +862,7 @@ fn bind_added_army_reports(
         );
         insert_styled_text(
             &mut commands,
-            &mut assets,
+            &assets,
             view.find(fourcc!("whom")),
             &composition,
             10,
@@ -870,7 +870,7 @@ fn bind_added_army_reports(
         );
         insert_styled_text(
             &mut commands,
-            &mut assets,
+            &assets,
             view.find(fourcc!("gene")),
             "",
             10,
@@ -878,7 +878,7 @@ fn bind_added_army_reports(
         );
         insert_styled_text(
             &mut commands,
-            &mut assets,
+            &assets,
             view.find(fourcc!("ords")),
             &orders,
             10,
@@ -894,14 +894,14 @@ fn bind_added_garrisons(
     mut commands: Commands,
     added: Query<(Entity, &GarrisonDialog), Added<GarrisonDialog>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
     for (root, GarrisonDialog(province)) in &added {
         let model = session.game.garrison_model(*province);
         let (page, previous, next, last_column) =
             roster_paging_entities(&tree, root, model.units.len(), GARRISON_PER_COLUMN);
-        let (font, layout, line_height) = roster_text_style(&mut assets, 12);
+        let (font, layout, line_height) = roster_text_style(&assets, 12);
         let mut rows = Vec::new();
         for (index, row) in model.units.iter().enumerate() {
             let column = index / GARRISON_PER_COLUMN;
@@ -929,7 +929,7 @@ fn bind_added_garrisons(
                     move |activate: On<Activate>,
                           mut texts: Query<&mut Text>,
                           mut session: ResMut<GameSession>,
-                          assets: RetailUiAssets| {
+                          assets: Res<crate::RetailAssetsResource>| {
                         session.game.toggle_garrison_unit_ready(unit);
                         let Some(state) = session.game.military_unit(unit) else {
                             return;
@@ -950,7 +950,7 @@ fn bind_added_army_rosters(
     mut commands: Commands,
     added: Query<Entity, Added<ArmyRosterDialog>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
     for root in &added {
@@ -960,11 +960,11 @@ fn bind_added_army_rosters(
         spawn_roster_title(
             &mut commands,
             tree.view(root).find(fourcc!("DLOG")),
-            &mut assets,
+            &assets,
             0x2746,
             0xb,
         );
-        let (font, layout, line_height) = roster_text_style(&mut assets, 12);
+        let (font, layout, line_height) = roster_text_style(&assets, 12);
         let mut rows = Vec::new();
         for (index, row) in model.units.iter().enumerate() {
             let column = index / MINI_ROSTER_PER_COLUMN;
@@ -1004,7 +1004,7 @@ fn bind_added_fleet_reports(
     mut commands: Commands,
     added: Query<(Entity, &FleetReportDialog), Added<FleetReportDialog>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
     for (root, FleetReportDialog(kind)) in &added {
@@ -1014,10 +1014,10 @@ fn bind_added_fleet_reports(
         };
         match model {
             FleetReportModel::Friendly(report) => {
-                bind_friendly_fleet_report(&mut commands, root, &tree, &mut assets, &report);
+                bind_friendly_fleet_report(&mut commands, root, &tree, &assets, &report);
             }
             FleetReportModel::Intelligence(report) => {
-                bind_enemy_fleet_report(&mut commands, root, &tree, &mut assets, &report);
+                bind_enemy_fleet_report(&mut commands, root, &tree, &assets, &report);
             }
         }
     }
@@ -1027,7 +1027,7 @@ fn bind_friendly_fleet_report(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     report: &FriendlyFleetReport,
 ) {
     let view = tree.view(root);
@@ -1094,7 +1094,7 @@ fn bind_enemy_fleet_report(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     report: &EnemyFleetReport,
 ) {
     let view = tree.view(root);
@@ -1149,7 +1149,7 @@ fn bind_added_navy_rosters(
     mut commands: Commands,
     added: Query<(Entity, &NavyRosterDialog), Added<NavyRosterDialog>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
     for (root, NavyRosterDialog(kind)) in &added {
@@ -1160,12 +1160,12 @@ fn bind_added_navy_rosters(
             spawn_roster_title(
                 &mut commands,
                 tree.view(root).find(fourcc!("DLOG")),
-                &mut assets,
+                &assets,
                 0x2746,
                 0xc,
             );
         }
-        let (font, layout, line_height) = roster_text_style(&mut assets, 12);
+        let (font, layout, line_height) = roster_text_style(&assets, 12);
         let mut rows = Vec::with_capacity(ships.len());
         for (index, row) in ships.into_iter().enumerate() {
             let column = index / MINI_ROSTER_PER_COLUMN;
@@ -1374,7 +1374,7 @@ fn insert_paged_rows(
 fn spawn_roster_title(
     commands: &mut Commands,
     dialog: Entity,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     group: u16,
     offset: u16,
 ) {
@@ -1442,7 +1442,7 @@ fn spawn_paged_row(
 }
 
 fn roster_text_style(
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     point_size: i32,
 ) -> (TextFont, TextLayout, LineHeight) {
     let (font, layout, line_height, _) =
@@ -1450,11 +1450,11 @@ fn roster_text_style(
     (font, layout, line_height)
 }
 
-fn garrison_order_text(assets: &RetailUiAssets, order: MilitaryOrderCode) -> String {
+fn garrison_order_text(assets: &crate::RetailAssetsResource, order: MilitaryOrderCode) -> String {
     assets.get_string(0x272c, order.get() as u16)
 }
 
-fn navy_roster_type_label(assets: &RetailUiAssets, ship_type: ShipType) -> String {
+fn navy_roster_type_label(assets: &crate::RetailAssetsResource, ship_type: ShipType) -> String {
     match ship_type.navy_roster_status_string() {
         Some(id) => format!("{} ", assets.string(id)),
         None => String::new(),
@@ -1462,7 +1462,7 @@ fn navy_roster_type_label(assets: &RetailUiAssets, ship_type: ShipType) -> Strin
 }
 
 fn army_composition_text(
-    assets: &RetailUiAssets,
+    assets: &crate::RetailAssetsResource,
     composition: &[(ArmyUnitCategory, i32)],
 ) -> String {
     join_counted_labels(composition.iter().map(|(category, count)| {
@@ -1471,7 +1471,10 @@ fn army_composition_text(
     }))
 }
 
-fn ship_composition_text(assets: &RetailUiAssets, composition: &[(ShipType, i32)]) -> String {
+fn ship_composition_text(
+    assets: &crate::RetailAssetsResource,
+    composition: &[(ShipType, i32)],
+) -> String {
     join_counted_labels(composition.iter().map(|(kind, count)| {
         let name = assets.string(if *count < 2 {
             kind.name_string()
@@ -1495,7 +1498,10 @@ fn join_counted_labels(items: impl Iterator<Item = (i32, String)>) -> String {
     text
 }
 
-fn friendly_orders_text(assets: &RetailUiAssets, report: &FriendlyFleetReport) -> String {
+fn friendly_orders_text(
+    assets: &crate::RetailAssetsResource,
+    report: &FriendlyFleetReport,
+) -> String {
     match report.order {
         TaskForceOrder::Sail => fill_brackets(
             &assets.get_string(0x2762, 0xb),
@@ -1514,7 +1520,10 @@ fn friendly_orders_text(assets: &RetailUiAssets, report: &FriendlyFleetReport) -
     }
 }
 
-fn fleet_authority_text(assets: &RetailUiAssets, authority: &FleetAuthority) -> String {
+fn fleet_authority_text(
+    assets: &crate::RetailAssetsResource,
+    authority: &FleetAuthority,
+) -> String {
     match (&authority.admiral, &authority.ship) {
         (None, None) => assets.get_string(0x2762, 0xd),
         (Some(admiral), Some(ship)) => fill_brackets(
@@ -1526,7 +1535,10 @@ fn fleet_authority_text(assets: &RetailUiAssets, authority: &FleetAuthority) -> 
     }
 }
 
-fn intelligence_source_text(assets: &RetailUiAssets, authority: &FleetAuthority) -> String {
+fn intelligence_source_text(
+    assets: &crate::RetailAssetsResource,
+    authority: &FleetAuthority,
+) -> String {
     match (&authority.admiral, &authority.ship) {
         (None, None) => assets.get_string(0x2762, 0x10),
         _ => fleet_authority_text(assets, authority),
@@ -1535,7 +1547,7 @@ fn intelligence_source_text(assets: &RetailUiAssets, authority: &FleetAuthority)
 
 fn insert_styled_text(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     entity: Entity,
     text: &str,
     point_size: i32,

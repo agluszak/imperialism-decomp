@@ -167,7 +167,13 @@ fn engineer_same_tile_hover_frames_the_tile_and_construction_neighbors() {
     );
 
     let mut surface = indexed_picture(VIEWPORT_WIDTH as i32, VIEWPORT_HEIGHT as i32, 0xff);
-    draw_civilian_hover_highlight(&state, view_origin, engineer, hovered, &mut surface);
+    let highlight = CivilianHighlight::for_action(
+        &state,
+        hovered,
+        state.civilian_tile_action(engineer, hovered),
+    )
+    .unwrap();
+    draw_civilian_hover_highlight(&state, view_origin, highlight, &mut surface);
     let viewport = surface.pixels;
 
     let hover_origin = DetailedMapProjection::new(state.map().geometry(), view_origin)
@@ -190,13 +196,8 @@ fn engineer_same_tile_hover_frames_the_tile_and_construction_neighbors() {
         "the hover frame must include the retail construction-neighbor outline"
     );
 
-    let overlay = compose_strategic_selection(
-        &state,
-        view_origin,
-        Some(engineer),
-        Some(hovered),
-        &DibPalette::default(),
-    );
+    let overlay =
+        compose_strategic_selection(&state, view_origin, Some(highlight), &DibPalette::default());
     let pixels = overlay.data.as_ref().expect("selection overlay pixels");
     let frame = (hover_y as usize * VIEWPORT_WIDTH + hover_x as usize) * 4;
     let center = ((hover_y + TILE_SIZE / 2) as usize * VIEWPORT_WIDTH
