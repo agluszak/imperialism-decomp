@@ -9,11 +9,12 @@ use crate::{CivilianUnitId, MapMgr, MilitaryUnitId, TurnSummary};
 
 impl GameState {
     pub(crate) fn find_reachable_recruit_spawn_tile(
-        &mut self,
+        &self,
         start: TileId,
-        allow_active_flag_2: bool,
+        allow_reserved: bool,
     ) -> Option<TileId> {
         let owner = self.map[start].owner_nation;
+        let nation = owner.and_then(TileOwnerTag::nation);
         let geometry = self.map.geometry();
         let mut visited = vec![false; crate::STRATEGIC_TILE_COUNT];
         let mut pending = vec![start];
@@ -28,15 +29,14 @@ impl GameState {
                 continue;
             }
 
-            let occupied = self.civilian_units.values().any(|civilian| {
-                civilian.location.tile() == Some(tile_id)
-                    && Some(civilian.owner_nation) == owner.and_then(TileOwnerTag::nation)
-            });
+            let occupied = self
+                .civilians_on_tile(tile_id)
+                .any(|(_, civilian)| Some(civilian.owner_nation) == nation);
             if !occupied
                 && (!self.map[tile_id]
                     .flags
                     .contains(TileFlags::RECRUITMENT_RESERVED)
-                    || allow_active_flag_2)
+                    || allow_reserved)
             {
                 return Some(tile_id);
             }
@@ -47,9 +47,7 @@ impl GameState {
         }
         None
     }
-}
 
-impl GameState {
     pub fn selected_military_power_score(&self, nation: NationId) -> i32 {
         self.military_units
             .values()

@@ -1,15 +1,26 @@
 //! AI civilian assignment (`TCityInteriorMinister::ProcessUnitOrders`).
 
 use crate::civilian_phase::civilian_sea_scan_neighbor;
+use crate::civilian_work::{
+    civilian_gate_qualifies, civilian_resource_always_qualifies, fort_cost, surface_specialist,
+};
 use crate::*;
 use enum_map::Enum;
 
-const FORT_COST_BY_LEVEL: FortLevelTable<i32> =
-    FortLevelTable::from_array([5_000, 7_500, 10_000, 0]);
 const WORK_ORDER_COST_BY_CLASS: [i32; 3] = [100, 1_000, 5_000];
-const GATE_QUALIFIES: [u8; 24] = [
-    0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-];
+
+impl InteriorCivilianState {
+    fn next_railhead_resource(&self) -> Option<ResourceKind> {
+        if self.railhead_target.is_some() {
+            return None;
+        }
+        let priorities = &self.railhead_priority_by_resource;
+        // The first resource wins equal priorities. Only zero is skipped.
+        all_resources()
+            .filter(|&resource| is_map_resource(resource) && priorities[resource] != 0)
+            .min_by_key(|&resource| std::cmp::Reverse(priorities[resource]))
+    }
+}
 
 impl GameState {
     #[allow(clippy::too_many_lines)]
@@ -33,49 +44,17 @@ impl GameState {
             self.seek_lost_towns(nation, &primary, &secondary);
         }
 
-        let mut selected = Some(ResourceKind::Cotton);
-        while self.nations.majors[&nation]
+        while let Some(resource) = self
+            .nations
+            .major(nation)
             .economy
             .interior_civilian
-            .railhead_target
-            .is_none()
-            && selected.is_some()
+            .next_railhead_resource()
         {
-            selected = None;
-            for resource in all_resources() {
-                if !railhead_resource(resource) {
-                    continue;
-                }
-                let priority = self.nations.majors[&nation]
-                    .economy
-                    .interior_civilian
-                    .railhead_priority_by_resource[resource];
-                if priority == 0 {
-                    continue;
-                }
-                if selected.is_none_or(|current| {
-                    self.nations.majors[&nation]
-                        .economy
-                        .interior_civilian
-                        .railhead_priority_by_resource[current]
-                        < priority
-                }) {
-                    selected = Some(resource);
-                }
-            }
-            if let Some(resource) = selected {
-                self.start_railhead_project(nation, resource, &owned_tiles, &primary, &secondary);
-                if self.nations.majors[&nation]
-                    .economy
-                    .interior_civilian
-                    .railhead_target
-                    .is_none()
-                {
-                    self.nations.majors[&nation]
-                        .economy
-                        .interior_civilian
-                        .railhead_priority_by_resource[resource] = 0;
-                }
+            self.start_railhead_project(nation, resource, &owned_tiles, &primary, &secondary);
+            let interior = &mut self.nations.major_mut(nation).economy.interior_civilian;
+            if interior.railhead_target.is_none() {
+                interior.railhead_priority_by_resource[resource] = 0;
             }
         }
 
@@ -131,11 +110,11 @@ impl GameState {
         nation: MajorNationId,
         owned_tiles: &[TileId],
     ) -> Vec<i8> {
-        let allowed = self.technology.primary_civilian_distance_terrain(nation);
+        let access = self.technology.primary_civilian_distance_terrain(nation);
         let transport = self
             .apply_town_transport_links(nation)
             .unwrap_or_else(|| vec![0; STRATEGIC_TILE_COUNT]);
-        expand_distance_map(self, owned_tiles, allowed, |tile| {
+        expand_distance_map(self, owned_tiles, access, |tile| {
             transport[tile_index(tile)] != 0
         })
     }
@@ -145,10 +124,10 @@ impl GameState {
         nation: MajorNationId,
         owned_tiles: &[TileId],
     ) -> Vec<i8> {
-        let allowed = self.technology.secondary_civilian_distance_terrain(nation);
-        expand_distance_map(self, owned_tiles, allowed, |tile| {
+        let access = self.technology.secondary_civilian_distance_terrain(nation);
+        expand_distance_map(self, owned_tiles, access, |tile| {
             self.map[tile].region.is_none()
-                && terrain_allowed(self.map[tile].terrain, allowed)
+                && access.allows(self.map[tile].terrain)
                 && self.has_reachable_sea_outside_beginning_turn_mask(tile)
         })
     }
@@ -210,7 +189,7 @@ impl GameState {
             .interior_civilian
             .as_mut();
         for resource in all_resources() {
-            if traded_resource(resource) && interior.resource_order_metrics[resource] != 0 {
+            if is_map_resource(resource) && interior.resource_order_metrics[resource] != 0 {
                 let demand = work_delta[resource];
                 interior.civilian_order_demand_by_resource[resource] = demand;
                 let need = interior.resource_order_metrics[resource];
@@ -344,38 +323,28 @@ impl GameState {
     fn projected_town_yield(&self, nation: MajorNationId, tile: TileId) -> ResourceTable<i16> {
         let town_region = self.map[tile].region;
         let mut yields = ResourceTable::<i16>::default();
-        let mut harvest = HexDirection::ALL
+        let harvest = HexDirection::ALL
             .into_iter()
             .map(|direction| civilian_sea_scan_neighbor(tile, direction))
-            .collect::<Vec<_>>();
-        harvest.push(tile);
+            .chain([tile]);
         for harvest_tile in harvest {
             if !self.tile_owned_by(harvest_tile, nation) {
                 continue;
             }
-            let region = self.map[harvest_tile].region;
-            if region != town_region && region.is_some() {
+            let record = &self.map[harvest_tile];
+            if record.region != town_region && record.region.is_some() {
                 continue;
             }
-            for (edge, resource) in self.map[harvest_tile]
-                .edge_resources
-                .into_iter()
-                .flatten()
-                .enumerate()
-            {
-                let mut level = if extractive_resource(resource) {
-                    self.map[harvest_tile].development.extractive.get()
+            for resource in record.edge_resources.into_iter().flatten() {
+                let level = if extractive_resource(resource) {
+                    record.development.extractive.get().max(1)
                 } else {
-                    self.map[harvest_tile].development.surface.get()
+                    record.development.surface.get()
                 };
-                if extractive_resource(resource) && level == 0 {
-                    level = 1;
-                }
-                let _ = edge;
                 yields[resource] =
                     yields[resource].wrapping_add(resource_development_yield(resource, level));
             }
-            if let Some(province) = self.map[harvest_tile].province
+            if let Some(province) = record.province
                 && self.map.provinces[province].city_tile() == Some(harvest_tile)
             {
                 for resource in ResourceKind::CITY_PRODUCTION {
@@ -472,7 +441,7 @@ impl GameState {
             .interior_civilian
             .as_mut();
         for resource in all_resources() {
-            if harvested_or_raw_trade(resource) && yields[resource] != 0 {
+            if is_map_resource(resource) && yields[resource] != 0 {
                 interior.railhead_priority_by_resource[resource] = 0;
             }
         }
@@ -499,7 +468,7 @@ impl GameState {
             return;
         }
         let fort_level = self.map.provinces[province].fort_level();
-        let cost = FORT_COST_BY_LEVEL[fort_level];
+        let cost = fort_cost(fort_level);
         if cost > self.nations.major(nation).common.treasury {
             return;
         }
@@ -632,15 +601,17 @@ impl GameState {
                 if self.has_kind_with_develop(tile, kind) {
                     continue;
                 }
-                if !gate_qualifies(self.map[tile].gate) {
+                if !civilian_gate_qualifies(self.map[tile].gate) {
                     continue;
                 }
                 let mut assigned = false;
                 for resource in self.map[tile].edge_resources.into_iter().flatten() {
-                    if required_civilian_kind(resource) != Some(kind) {
+                    if surface_specialist(resource) != Some(kind) {
                         continue;
                     }
-                    if !always_qualifies(resource) && !self.tile_owned_by(tile, nation) {
+                    if !civilian_resource_always_qualifies(resource)
+                        && !self.tile_owned_by(tile, nation)
+                    {
                         continue;
                     }
                     let available = self.max_resource_capability(tile, extractive, nation);
@@ -695,7 +666,7 @@ impl GameState {
                 continue;
             }
             let needed = all_resources().any(|resource| {
-                required_civilian_kind(resource) == Some(kind)
+                surface_specialist(resource) == Some(kind)
                     && self.nations.majors[&nation]
                         .economy
                         .interior_civilian
@@ -802,7 +773,7 @@ impl GameState {
             {
                 continue;
             }
-            if !gate_qualifies(self.map[tile].gate)
+            if !civilian_gate_qualifies(self.map[tile].gate)
                 || self.diplomacy.mission_levels[nation.nation()][owner]
                     != DiplomaticMissionLevel::Embassy
                 || self.map[tile].secondary_owner_nation.is_some()
@@ -811,12 +782,8 @@ impl GameState {
             }
 
             if prospectable_terrain(self.map[tile].terrain, oil) {
-                let has_active_prospecting = self.civilian_units.values().rev().any(|unit| {
-                    unit.location.tile() == Some(tile)
-                        && matches!(
-                            unit.order,
-                            CivilianWorkOrder::PurchaseLand { turns, .. } if turns == 8
-                        )
+                let has_active_prospecting = self.civilians_on_tile(tile).rev().any(|(_, unit)| {
+                    matches!(unit.order, CivilianWorkOrder::PurchaseLand { turns: 8, .. })
                 });
                 let visible = self.map[tile].development.resource_visible_to_majors[nation];
                 if !has_active_prospecting
@@ -935,9 +902,8 @@ impl GameState {
     }
 
     fn has_kind_with_develop(&self, tile: TileId, kind: CivilianUnitKind) -> bool {
-        self.civilian_units.values().any(|unit| {
-            unit.location.tile() == Some(tile)
-                && unit.unit_type == kind
+        self.civilians_on_tile(tile).any(|(_, unit)| {
+            unit.unit_type == kind
                 && matches!(unit.order, CivilianWorkOrder::DevelopResource { .. })
         })
     }
@@ -951,7 +917,7 @@ impl GameState {
 fn expand_distance_map(
     state: &GameState,
     owned_tiles: &[TileId],
-    allowed: CivilianTerrainAccess,
+    access: CivilianTerrainAccess,
     mut seed: impl FnMut(TileId) -> bool,
 ) -> Vec<i8> {
     let mut distance = vec![0_i8; STRATEGIC_TILE_COUNT];
@@ -965,8 +931,7 @@ fn expand_distance_map(
     while remaining != 0 {
         let previous = remaining as i16;
         for &tile in owned_tiles {
-            if distance[tile_index(tile)] != 0 || !terrain_allowed(state.map[tile].terrain, allowed)
-            {
+            if distance[tile_index(tile)] != 0 || !access.allows(state.map[tile].terrain) {
                 continue;
             }
             let mut best = 0_i8;
@@ -1048,89 +1013,8 @@ pub(crate) fn extractive_resource(resource: ResourceKind) -> bool {
     )
 }
 
-fn traded_resource(resource: ResourceKind) -> bool {
-    !matches!(
-        resource,
-        ResourceKind::Food
-            | ResourceKind::Fabric
-            | ResourceKind::Lumber
-            | ResourceKind::Paper
-            | ResourceKind::Steel
-            | ResourceKind::Fuel
-            | ResourceKind::Clothing
-            | ResourceKind::Furniture
-            | ResourceKind::Hardware
-            | ResourceKind::Arms
-    )
-}
-
-fn railhead_resource(resource: ResourceKind) -> bool {
-    matches!(
-        resource,
-        ResourceKind::Cotton
-            | ResourceKind::Wool
-            | ResourceKind::Timber
-            | ResourceKind::Coal
-            | ResourceKind::Iron
-            | ResourceKind::Horses
-            | ResourceKind::Oil
-            | ResourceKind::Grain
-            | ResourceKind::Fruit
-            | ResourceKind::Fish
-            | ResourceKind::Livestock
-            | ResourceKind::Gems
-            | ResourceKind::Gold
-    )
-}
-
-fn harvested_or_raw_trade(resource: ResourceKind) -> bool {
-    matches!(
-        resource,
-        ResourceKind::Cotton
-            | ResourceKind::Wool
-            | ResourceKind::Timber
-            | ResourceKind::Coal
-            | ResourceKind::Iron
-            | ResourceKind::Horses
-            | ResourceKind::Oil
-            | ResourceKind::Grain
-            | ResourceKind::Fruit
-            | ResourceKind::Fish
-            | ResourceKind::Livestock
-            | ResourceKind::Gems
-            | ResourceKind::Gold
-    )
-}
-
-fn required_civilian_kind(resource: ResourceKind) -> Option<CivilianUnitKind> {
-    match resource {
-        ResourceKind::Cotton | ResourceKind::Grain | ResourceKind::Fruit => {
-            Some(CivilianUnitKind::Farmer)
-        }
-        ResourceKind::Wool | ResourceKind::Livestock => Some(CivilianUnitKind::Rancher),
-        ResourceKind::Timber => Some(CivilianUnitKind::Forester),
-        ResourceKind::Fish => Some(CivilianUnitKind::Fisherman),
-        _ => None,
-    }
-}
-
-fn always_qualifies(resource: ResourceKind) -> bool {
-    matches!(
-        resource,
-        ResourceKind::Cotton
-            | ResourceKind::Wool
-            | ResourceKind::Timber
-            | ResourceKind::Coal
-            | ResourceKind::Iron
-            | ResourceKind::Oil
-            | ResourceKind::Gems
-            | ResourceKind::Gold
-    )
-}
-
-fn gate_qualifies(gate: i8) -> bool {
-    let index = gate as u8 as usize;
-    GATE_QUALIFIES.get(index).is_some_and(|flag| *flag != 0)
+fn is_map_resource(resource: ResourceKind) -> bool {
+    !ResourceKind::CITY_PRODUCTION.contains(&resource)
 }
 
 fn prospectable_terrain(terrain: TerrainKind, oil: bool) -> bool {
@@ -1141,14 +1025,24 @@ fn prospectable_terrain(terrain: TerrainKind, oil: bool) -> bool {
     }
 }
 
-fn terrain_allowed(terrain: TerrainKind, access: CivilianTerrainAccess) -> bool {
-    match terrain {
-        TerrainKind::Plains | TerrainKind::Forest | TerrainKind::Desert | TerrainKind::Farmland => {
-            true
-        }
-        TerrainKind::Hills => access.hills,
-        TerrainKind::Mountain => access.mountain,
-        TerrainKind::Swamp => access.swamp,
-        TerrainKind::Water => false,
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn railhead_selection_skips_city_goods_and_preserves_resource_order_on_ties() {
+        let mut interior = InteriorCivilianState::default();
+        interior.railhead_priority_by_resource[ResourceKind::Steel] = 10;
+        assert_eq!(interior.next_railhead_resource(), None);
+        interior.railhead_priority_by_resource[ResourceKind::Gold] = -1;
+        assert_eq!(interior.next_railhead_resource(), Some(ResourceKind::Gold));
+        interior.railhead_priority_by_resource[ResourceKind::Fish] = 2;
+        interior.railhead_priority_by_resource[ResourceKind::Horses] = 2;
+        assert_eq!(
+            interior.next_railhead_resource(),
+            Some(ResourceKind::Horses)
+        );
+        interior.railhead_target = Some(TileId::new(1));
+        assert_eq!(interior.next_railhead_resource(), None);
     }
 }
