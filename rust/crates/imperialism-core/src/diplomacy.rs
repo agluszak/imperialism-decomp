@@ -223,6 +223,17 @@ impl TradePolicyScore {
     pub const NEUTRAL: Self = Self(100);
     pub const BOYCOTT: Self = Self(300);
 
+    /// Player-selectable trade policies in diplomacy panel order.
+    pub const PLAYER_CHOICES: [Self; 7] = [
+        Self(95),
+        Self(90),
+        Self(75),
+        Self(50),
+        Self(25),
+        Self(0),
+        Self::BOYCOTT,
+    ];
+
     pub const fn new(score: i32) -> Self {
         Self(score)
     }
@@ -260,6 +271,11 @@ impl Default for TradePolicyScore {
 pub struct DiplomacyGrant {
     pub amount: i32,
     pub recurring: bool,
+}
+
+impl DiplomacyGrant {
+    /// Player-selectable amounts for both one-time and recurring grants.
+    pub const PLAYER_AMOUNTS: [i32; 4] = [1_000, 3_000, 5_000, 10_000];
 }
 
 /// A proposed diplomatic relationship with one nation.
@@ -397,17 +413,6 @@ impl DiplomacyWarJoinPrompt {
         })
     }
 }
-
-const PLAYER_DIPLOMACY_GRANT_AMOUNTS: [i32; 4] = [1_000, 3_000, 5_000, 10_000];
-const PLAYER_TRADE_POLICY_SCORES: [TradePolicyScore; 7] = [
-    TradePolicyScore::new(95),
-    TradePolicyScore::new(90),
-    TradePolicyScore::new(75),
-    TradePolicyScore::new(50),
-    TradePolicyScore::new(25),
-    TradePolicyScore::new(0),
-    TradePolicyScore::BOYCOTT,
-];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlayerDiplomacyOrderResult {
@@ -571,7 +576,7 @@ impl GameState {
             "player diplomacy orders require a diplomacy-eligible major nation"
         );
         assert!(
-            PLAYER_DIPLOMACY_GRANT_AMOUNTS.contains(&grant.amount),
+            DiplomacyGrant::PLAYER_AMOUNTS.contains(&grant.amount),
             "player diplomacy grants use one of the four recovered amounts"
         );
         if source.nation() == target {
@@ -613,7 +618,7 @@ impl GameState {
             "player diplomacy orders require a diplomacy-eligible major nation"
         );
         assert!(
-            PLAYER_TRADE_POLICY_SCORES.contains(&policy),
+            TradePolicyScore::PLAYER_CHOICES.contains(&policy),
             "player trade policy uses one of the seven recovered scores"
         );
         if source.nation() == target {

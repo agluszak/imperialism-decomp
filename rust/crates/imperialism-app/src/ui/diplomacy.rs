@@ -37,16 +37,6 @@ const DIPLOMACY_CURSOR_BY_ACTION: EnumMap<DiplomacyMapAction, u16> = EnumMap::fr
     0x41b, 0x41b, 0x408, 0x407, 0x406, 0x404, 0x405, 0x411, 0x415, 0x409, 0x41b, 0x40f, 0x410,
     0x3f3, 0x419, 0x41a,
 ]);
-const GRANT_AMOUNTS: [i32; 4] = [1_000, 3_000, 5_000, 10_000];
-const TRADE_POLICY_SCORES: [TradePolicyScore; 7] = [
-    TradePolicyScore::new(95),
-    TradePolicyScore::new(90),
-    TradePolicyScore::new(75),
-    TradePolicyScore::new(50),
-    TradePolicyScore::new(25),
-    TradePolicyScore::new(0),
-    TradePolicyScore::BOYCOTT,
-];
 const TREATY_POLICIES: [DiplomacyPolicy; 7] = [
     DiplomacyPolicy::JoinEmpire,
     DiplomacyPolicy::Alliance,
@@ -175,13 +165,6 @@ impl TradePolicyChoice {
             Self::Policy(_) => DiplomacyMapAction::TradeSubsidy,
         }
     }
-
-    fn score(self) -> Option<TradePolicyScore> {
-        match self {
-            Self::Policy(score) => Some(score),
-            Self::ColonyBoycott => None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -190,10 +173,7 @@ enum DiplomacyMode {
         overlay: DiplomacyInformationOverlay,
     },
     Treaty(DiplomacyPolicy),
-    Grant {
-        amount: i32,
-        recurring: bool,
-    },
+    Grant(DiplomacyGrant),
     Trade(TradePolicyChoice),
     Council,
     Offers,
@@ -206,11 +186,10 @@ impl DiplomacyMode {
                 overlay: DiplomacyInformationOverlay::Owner,
             },
             DiplomacyTopic::Treaties => Self::Treaty(DiplomacyPolicy::BuildConsulate),
-            DiplomacyTopic::Grants => Self::Grant {
-                amount: GRANT_AMOUNTS[0],
-                recurring: false,
-            },
-            DiplomacyTopic::Trade => Self::Trade(TradePolicyChoice::Policy(TRADE_POLICY_SCORES[0])),
+            DiplomacyTopic::Grants => diplomacy_grant_mode(0),
+            DiplomacyTopic::Trade => Self::Trade(TradePolicyChoice::Policy(
+                TradePolicyScore::PLAYER_CHOICES[0],
+            )),
             DiplomacyTopic::Council => Self::Council,
             DiplomacyTopic::Offers => Self::Offers,
         }
@@ -220,7 +199,7 @@ impl DiplomacyMode {
         match self {
             Self::Information { .. } => DiplomacyTopic::Information,
             Self::Treaty(_) => DiplomacyTopic::Treaties,
-            Self::Grant { .. } => DiplomacyTopic::Grants,
+            Self::Grant(_) => DiplomacyTopic::Grants,
             Self::Trade(_) => DiplomacyTopic::Trade,
             Self::Council => DiplomacyTopic::Council,
             Self::Offers => DiplomacyTopic::Offers,
@@ -233,12 +212,8 @@ impl DiplomacyMode {
             Self::Treaty(policy) => policy
                 .map_action()
                 .expect("treaty mode holds a map-selectable policy"),
-            Self::Grant {
-                recurring: true, ..
-            } => DiplomacyMapAction::RecurringGrant,
-            Self::Grant {
-                recurring: false, ..
-            } => DiplomacyMapAction::OneTimeGrant,
+            Self::Grant(grant) if grant.recurring => DiplomacyMapAction::RecurringGrant,
+            Self::Grant(_) => DiplomacyMapAction::OneTimeGrant,
             Self::Trade(choice) => choice.map_action(),
             Self::Council => DiplomacyMapAction::None,
         }
@@ -246,17 +221,13 @@ impl DiplomacyMode {
 
     fn cursor_offset(self) -> usize {
         match self {
-            Self::Grant { amount, .. } => GRANT_AMOUNTS
+            Self::Grant(grant) => DiplomacyGrant::PLAYER_AMOUNTS
                 .iter()
-                .position(|&candidate| candidate == amount)
+                .position(|&candidate| candidate == grant.amount)
                 .unwrap_or(0),
-            Self::Trade(choice) => choice
-                .score()
-                .and_then(|score| {
-                    TRADE_POLICY_SCORES
-                        .iter()
-                        .position(|&candidate| candidate == score)
-                })
+            Self::Trade(TradePolicyChoice::Policy(score)) => TradePolicyScore::PLAYER_CHOICES
+                .iter()
+                .position(|&candidate| candidate == score)
                 .unwrap_or(0),
             _ => 0,
         }
@@ -367,6 +338,19 @@ enum DiplomacyNationIconKind {
 struct DiplomacyNationIcon {
     nation: NationId,
     kind: DiplomacyNationIconKind,
+}
+
+impl DiplomacyNationIcon {
+    fn anchor(self, nations: &Nations) -> Option<TileId> {
+        match self.kind {
+            DiplomacyNationIconKind::Compatibility => nations.home_tile(self.nation),
+            // CreateDrawGeometries places both policy icons at the same cached
+            // geopolitical center as the label, even after territory changes.
+            DiplomacyNationIconKind::Order | DiplomacyNationIconKind::Boycott => {
+                nations.overlay_anchor_tile(self.nation)
+            }
+        }
+    }
 }
 
 #[derive(Component)]
@@ -760,7 +744,7 @@ fn bind_diplomacy_controls(
     .try_into()
     .expect("eight grant radios");
 
-    let trade_radios = TRADE_POLICY_SCORES
+    let trade_radios = TradePolicyScore::PLAYER_CHOICES
         .into_iter()
         .zip([
             fourcc!("traa"),
@@ -965,10 +949,10 @@ fn bind_offer_text(commands: &mut Commands, assets: &mut RetailUiAssets, prop: E
 }
 
 fn diplomacy_grant_mode(index: usize) -> DiplomacyMode {
-    DiplomacyMode::Grant {
-        amount: GRANT_AMOUNTS[index / 2],
+    DiplomacyMode::Grant(DiplomacyGrant {
+        amount: DiplomacyGrant::PLAYER_AMOUNTS[index / 2],
         recurring: !index.is_multiple_of(2),
-    }
+    })
 }
 
 fn bind_diplomacy_radio(
@@ -1112,23 +1096,19 @@ fn on_diplomacy_map_click(
                 other => player_diplomacy_rejection(other),
             }
         }
-        DiplomacyMode::Grant { amount, recurring } => {
-            player_diplomacy_rejection(session.game.toggle_player_diplomacy_grant(
-                source,
-                target,
-                DiplomacyGrant { amount, recurring },
-            ))
+        DiplomacyMode::Grant(grant) => player_diplomacy_rejection(
+            session
+                .game
+                .toggle_player_diplomacy_grant(source, target, grant),
+        ),
+        DiplomacyMode::Trade(TradePolicyChoice::ColonyBoycott) => {
+            player_diplomacy_rejection(session.game.toggle_player_colony_boycott(source, target))
         }
-        DiplomacyMode::Trade(choice) => match choice.score() {
-            None => player_diplomacy_rejection(
-                session.game.toggle_player_colony_boycott(source, target),
-            ),
-            Some(score) => player_diplomacy_rejection(
-                session
-                    .game
-                    .toggle_player_trade_policy(source, target, score),
-            ),
-        },
+        DiplomacyMode::Trade(TradePolicyChoice::Policy(score)) => player_diplomacy_rejection(
+            session
+                .game
+                .toggle_player_trade_policy(source, target, score),
+        ),
     };
     if let Some(rejection) = rejection {
         commands.trigger(OpenDiplomacyRejectionNotice { rejection });
@@ -1174,10 +1154,7 @@ fn sync_diplomacy_map_cursor(
         request_turn_event_cursor(&mut requested, DIPLOMACY_IDLE_CURSOR);
         return;
     };
-    let mut action = screen.map_action();
-    if action != DiplomacyMapAction::InspectNation && target == source.nation() {
-        action = DiplomacyMapAction::SelectedNation;
-    }
+    let action = screen.map_action();
     let valid = session
         .game
         .player_diplomacy_map_action_is_valid(source, target, action);
@@ -1456,7 +1433,9 @@ fn layout_diplomacy_panel_text(mut labels: Query<(&DiplomacyPanelText, &Computed
             Justify::Right => label.origin.x as f32 - width,
             _ => label.origin.x as f32,
         };
-        node.left = px(left);
+        if node.left != px(left) {
+            node.left = px(left);
+        }
     }
 }
 
@@ -1585,7 +1564,10 @@ fn render_diplomacy_chrome(
             mode == diplomacy_grant_mode(index),
         );
     }
-    for (score, entity) in TRADE_POLICY_SCORES.into_iter().zip(view.trade_radios) {
+    for (score, entity) in TradePolicyScore::PLAYER_CHOICES
+        .into_iter()
+        .zip(view.trade_radios)
+    {
         set_checked(
             &mut commands,
             entity,
@@ -1743,7 +1725,7 @@ fn sync_diplomacy_information(
     let framed_major = MajorNationId::from_nation(screen.framed_nation);
     let framed_trade = state.nation(screen.framed_nation);
     for (icon, mut image, mut node, mut visibility) in &mut icons {
-        let (anchor, atlas_offset, left_offset, top_offset) = match icon.kind {
+        let (atlas_offset, left_offset, top_offset) = match icon.kind {
             DiplomacyNationIconKind::Compatibility => {
                 let level = state.diplomacy().mission_levels[screen.framed_nation][icon.nation];
                 let atlas_offset = if !show_compat {
@@ -1755,12 +1737,7 @@ fn sync_diplomacy_information(
                         DiplomaticMissionLevel::Embassy => Some(0x180),
                     }
                 };
-                (
-                    state.nations().home_tile(icon.nation),
-                    atlas_offset,
-                    0.0,
-                    -8.0,
-                )
+                (atlas_offset, 0.0, -8.0)
             }
             DiplomacyNationIconKind::Order => {
                 let atlas_offset = match screen.mode {
@@ -1793,7 +1770,7 @@ fn sync_diplomacy_information(
                     DiplomacyMode::Information {
                         overlay: DiplomacyInformationOverlay::RelationshipNotch,
                     }
-                    | DiplomacyMode::Grant { .. } => framed_major.and_then(|major| {
+                    | DiplomacyMode::Grant(_) => framed_major.and_then(|major| {
                         state
                             .nations()
                             .major(major)
@@ -1803,12 +1780,7 @@ fn sync_diplomacy_information(
                     }),
                     _ => None,
                 };
-                (
-                    representative_tile_for_nation(state, icon.nation),
-                    atlas_offset,
-                    0.0,
-                    8.0,
-                )
+                (atlas_offset, 0.0, 8.0)
             }
             DiplomacyNationIconKind::Boycott => {
                 let mut offset_overlay = false;
@@ -1827,19 +1799,14 @@ fn sync_diplomacy_information(
                 } else {
                     None
                 };
-                (
-                    representative_tile_for_nation(state, icon.nation),
-                    atlas_offset,
-                    if offset_overlay { 16.0 } else { 0.0 },
-                    8.0,
-                )
+                (atlas_offset, if offset_overlay { 16.0 } else { 0.0 }, 8.0)
             }
         };
-        let Some(anchor) = anchor else {
+        let Some(atlas_offset) = atlas_offset else {
             *visibility = Visibility::Hidden;
             continue;
         };
-        let Some(atlas_offset) = atlas_offset else {
+        let Some(anchor) = icon.anchor(state.nations()) else {
             *visibility = Visibility::Hidden;
             continue;
         };
@@ -1878,7 +1845,7 @@ fn render_diplomacy_map(
         DiplomacyMode::Information {
             overlay: DiplomacyInformationOverlay::RelationshipNotch,
         }
-        | DiplomacyMode::Grant { .. } => {
+        | DiplomacyMode::Grant(_) => {
             DiplomacyRelationshipNotch::from_standing(state.diplomacy_standing(framed, nation))
                 .palette()
         }
@@ -1952,7 +1919,7 @@ fn diplomacy_information(
 }
 
 fn diplomacy_grant_icon_offset(grant: DiplomacyGrant) -> Option<usize> {
-    let row = GRANT_AMOUNTS
+    let row = DiplomacyGrant::PLAYER_AMOUNTS
         .iter()
         .position(|amount| *amount == grant.amount)?;
     Some((if grant.recurring { 17 + row } else { 13 + row }) * 16)
@@ -1971,7 +1938,7 @@ fn diplomacy_policy_icon_offset(policy: DiplomacyPolicy) -> Option<usize> {
 }
 
 fn trade_policy_icon_offset(policy: TradePolicyScore) -> Option<usize> {
-    TRADE_POLICY_SCORES
+    TradePolicyScore::PLAYER_CHOICES
         .iter()
         .position(|candidate| *candidate == policy)
         .map(|row| (row + 5) * 16)
@@ -2039,67 +2006,6 @@ fn council_panel_text(state: &GameState, assets: &RetailUiAssets) -> CouncilPane
             rows: None,
         }
     }
-}
-fn representative_tile_for_nation(state: &GameState, nation: NationId) -> Option<TileId> {
-    let home_region_class = state
-        .nations()
-        .home_tile(nation)
-        .and_then(|tile| state.map()[tile].province)
-        .and_then(|province| state.map().provinces[province].region_class);
-    let geometry = state.map().geometry();
-    let mut column_sum = 0_u32;
-    let mut row_sum = 0_u32;
-    let mut tile_count = 0_u32;
-    let mut west_count = 0_u32;
-    let mut east_count = 0_u32;
-    let mut fallback = None;
-
-    for tile in TileId::all() {
-        if state.map()[tile]
-            .owner_nation
-            .and_then(TileOwnerTag::nation)
-            != Some(nation)
-        {
-            continue;
-        }
-        fallback = Some(tile);
-        if let Some(home_region_class) = home_region_class
-            && state.map()[tile]
-                .province
-                .and_then(|province| state.map().provinces[province].region_class)
-                != Some(home_region_class)
-        {
-            continue;
-        }
-        let (row, column) = geometry.row_column(tile);
-        if column < 25 {
-            west_count += 1;
-        }
-        if column > 83 {
-            east_count += 1;
-        }
-        column_sum += u32::from(column);
-        row_sum += u32::from(row);
-        tile_count += 1;
-    }
-
-    if tile_count == 0 {
-        return (state
-            .nations()
-            .owned_region_count(nation)
-            .unwrap_or_default()
-            > 0)
-        .then_some(fallback)
-        .flatten();
-    }
-    if west_count != 0 && east_count != 0 {
-        column_sum += west_count * u32::from(STRATEGIC_MAP_WIDTH);
-    }
-    let column = (column_sum / tile_count) % u32::from(STRATEGIC_MAP_WIDTH);
-    let row = row_sum / tile_count;
-    Some(TileId::new(
-        (row * u32::from(STRATEGIC_MAP_WIDTH) + column) as u16,
-    ))
 }
 
 fn set_checked(
@@ -2229,6 +2135,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn diplomacy_choices_use_the_same_row_for_controls_cursors_and_icons() {
+        for (row, amount) in DiplomacyGrant::PLAYER_AMOUNTS.into_iter().enumerate() {
+            for recurring in [false, true] {
+                let mode = diplomacy_grant_mode(row * 2 + usize::from(recurring));
+                let grant = DiplomacyGrant { amount, recurring };
+                assert_eq!(mode, DiplomacyMode::Grant(grant));
+                assert_eq!(mode.cursor_offset(), row);
+                let base = if recurring { 0x110 } else { 0xd0 };
+                assert_eq!(diplomacy_grant_icon_offset(grant), Some(base + row * 16));
+            }
+        }
+        for (row, score) in TradePolicyScore::PLAYER_CHOICES.into_iter().enumerate() {
+            let mode = DiplomacyMode::Trade(TradePolicyChoice::Policy(score));
+            assert_eq!(mode.cursor_offset(), row);
+            assert_eq!(trade_policy_icon_offset(score), Some(0x50 + row * 16));
+        }
+        assert_eq!(trade_policy_icon_offset(TradePolicyScore::NEUTRAL), None);
+    }
+
     use crate::ui::test_support::beginning_of_game_parts;
 
     fn fixture_parts() -> GameStateParts {
@@ -2248,6 +2174,32 @@ mod tests {
             .filter_map(|id| parts.nations.minor(id).cloned().map(|minor| (id, minor)))
             .collect::<IndexMap<_, _>>();
         parts.nations = Nations::new(majors, minors);
+    }
+
+    #[test]
+    fn diplomacy_icons_share_the_saved_label_anchor_but_missions_stay_at_home() {
+        use DiplomacyNationIconKind::*;
+
+        let mut parts = fixture_parts();
+        let home = TileId::new(53);
+        let saved = TileId::new(1400);
+        rebuild_nations(&mut parts, |id, major| {
+            major.common.home_tile = Some(home);
+            major.common.overlay_anchor_tile = (id.get() == 0).then_some(saved);
+        });
+        let anchor = |slot, kind| {
+            DiplomacyNationIcon {
+                nation: NationId::new(slot),
+                kind,
+            }
+            .anchor(&parts.nations)
+        };
+        for kind in [Order, Boycott] {
+            assert_eq!(anchor(0, kind), Some(saved));
+            assert_eq!(anchor(1, kind), None);
+        }
+        assert_eq!(anchor(0, Compatibility), Some(home));
+        assert_eq!(anchor(1, Compatibility), Some(home));
     }
 
     fn alliance_offer_state() -> GameState {
