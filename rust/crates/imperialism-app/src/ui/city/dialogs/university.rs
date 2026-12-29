@@ -35,9 +35,7 @@ pub(in crate::ui::city) fn bind_university(
     state: &GameState,
 ) -> UniversityUi {
     let nation = MajorNationId::from_nation(state.turn().active_nation).expect("major nation");
-    let available = state.technology().city_capabilities_by_nation[nation]
-        .university
-        .available;
+    let available = state.technology().university_by_nation[nation].available;
     let rows = std::array::from_fn(|index| {
         let (kind, order_tag, button_tag) = UNIVERSITY_ROWS[index];
         let bound = bind_recruitment_order_row(
@@ -155,9 +153,7 @@ pub(in crate::ui::city) fn render_university(
     let production = city.population.production_labor();
     let workforce_available = production.high.min(city.population.strength() / 4);
     let specialties = CIVILIAN_RESOURCE_SPECIALTIES[kind];
-    let levels = &session.game.technology().city_capabilities_by_nation[nation]
-        .university
-        .requirement_levels;
+    let levels = &session.game.technology().university_by_nation[nation].requirement_levels;
     let maximum = specialties
         .iter()
         .flatten()

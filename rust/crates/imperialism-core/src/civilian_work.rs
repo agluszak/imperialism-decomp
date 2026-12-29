@@ -391,10 +391,7 @@ impl GameState {
         let mut options = Vec::new();
         if let Some(province) = self.map[tile].province
             && self.map.provinces[province].city_tile() == Some(tile)
-            && self.map.provinces[province].fort_level()
-                < self.technology.city_capabilities_by_nation[nation]
-                    .fort_level_cap
-                    .level()
+            && self.map.provinces[province].fort_level() < self.technology.fort_level_cap(nation)
         {
             options.push(EngineerConstructionOption {
                 choice: EngineerConstructionChoice::Fort,
@@ -619,8 +616,7 @@ impl GameState {
         match kind {
             CivilianUnitKind::Engineer => origin.is_some_and(|origin| {
                 if tile == origin {
-                    let access = self.technology.city_capabilities_by_nation[nation]
-                        .primary_civilian_distance_terrain;
+                    let access = self.technology.primary_civilian_distance_terrain(nation);
                     return rail_terrain_allowed(state.terrain, access)
                         && (state.region.is_none()
                             || state.province.is_some_and(|province| {
@@ -634,7 +630,7 @@ impl GameState {
                 state.terrain != TerrainKind::Water
                     && self.civilian_order_compatible(nation, tile)
                     && (matches!(state.gate, 8 | 9)
-                        || (self.technology.city_capabilities_by_nation[nation].oil_drilling
+                        || (self.technology.researched(nation, Technology::OilDrilling)
                             && matches!(state.gate, 10..=12)))
                     && !state.development.resource_visible_to_majors[nation]
             }
@@ -659,7 +655,7 @@ impl GameState {
                                     | ResourceKind::Gold
                             ))
                             || (resource == ResourceKind::Oil
-                                && self.technology.city_capabilities_by_nation[nation].oil_drilling
+                                && self.technology.researched(nation, Technology::OilDrilling)
                                 && state.development.resource_visible_to_majors[nation])
                     })
             }
@@ -750,8 +746,7 @@ impl GameState {
         if bounded_seam_tile(&self.map, destination) {
             return Err(RailOrderRejection::InvalidTarget);
         }
-        let access =
-            self.technology.city_capabilities_by_nation[nation].primary_civilian_distance_terrain;
+        let access = self.technology.primary_civilian_distance_terrain(nation);
         if !rail_terrain_allowed(self.map[origin].terrain, access)
             || !rail_terrain_allowed(self.map[destination].terrain, access)
             || self.map[destination].owner_nation
@@ -818,9 +813,7 @@ impl GameState {
             .filter(|&resource| civilian_required_kind(resource) == Some(kind))
             .map(|resource| {
                 i16::from(
-                    self.technology.city_capabilities_by_nation[nation]
-                        .university
-                        .requirement_levels[resource]
+                    self.technology.university_by_nation[nation].requirement_levels[resource]
                         .retail(),
                 )
             })
@@ -849,9 +842,7 @@ impl GameState {
                             })
                 })
             && i16::from(
-                self.technology.city_capabilities_by_nation[nation]
-                    .university
-                    .requirement_levels[ResourceKind::Fish]
+                self.technology.university_by_nation[nation].requirement_levels[ResourceKind::Fish]
                     .retail(),
             ) > i16::from(self.map[tile].development.extractive.get()) * 16
                 + i16::from(self.map[tile].development.surface.get())
@@ -964,8 +955,7 @@ impl GameState {
         if bounded_seam_tile(&self.map, destination) {
             return Err(RailOrderRejection::InvalidTarget);
         }
-        let access =
-            self.technology.city_capabilities_by_nation[nation].primary_civilian_distance_terrain;
+        let access = self.technology.primary_civilian_distance_terrain(nation);
         if !rail_terrain_allowed(self.map[origin].terrain, access)
             || !rail_terrain_allowed(self.map[destination].terrain, access)
         {
@@ -1774,9 +1764,8 @@ mod tests {
             state.order_rail_construction(unit, destination),
             Err(RailOrderRejection::InvalidTarget)
         );
-        state.technology.city_capabilities_by_nation[MajorNationId::new(0)]
-            .primary_civilian_distance_terrain
-            .hills = true;
+        state.technology.research_status_by_nation[MajorNationId::new(0)]
+            [Technology::CompoundSteamEngine] = TechnologyResearchStatus::Researched;
         state.order_rail_construction(unit, destination).unwrap();
         assert_eq!(
             state.nations.major(MajorNationId::new(0)).common.treasury,
@@ -1825,9 +1814,8 @@ mod tests {
             CivilianTileAction::Blocked
         );
         state.civilian_units[&miner].unit_type = CivilianUnitKind::Driller;
-        state.technology.city_capabilities_by_nation[MajorNationId::new(0)]
-            .university
-            .requirement_levels[ResourceKind::Oil] = UniversityRequirementLevel::One;
+        state.technology.university_by_nation[MajorNationId::new(0)].requirement_levels
+            [ResourceKind::Oil] = UniversityRequirementLevel::One;
         state.activate_civilian_selection(miner);
         assert_eq!(
             state.civilian_tile_action(miner, miner_tile),
@@ -1871,9 +1859,8 @@ mod tests {
         );
         state.map[target].owner_nation = Some(TileOwnerTag::from_nation(nation));
         state.map[target].edge_resources = [Some(ResourceKind::Coal), None];
-        state.technology.city_capabilities_by_nation[major]
-            .university
-            .requirement_levels[ResourceKind::Coal] = UniversityRequirementLevel::One;
+        state.technology.university_by_nation[major].requirement_levels[ResourceKind::Coal] =
+            UniversityRequirementLevel::One;
         state.map[target].development.resource_visible_to_majors[MajorNationId::new(1)] = true;
 
         state.activate_civilian_selection(miner);

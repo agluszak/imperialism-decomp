@@ -169,7 +169,7 @@ pub fn validate_capital_site_selection(
 
 /// `TTown::CalculateCityResources` plus the New City dialog's food-sustain math.
 pub fn capital_site_report(state: &GameState, site: CapitalSite) -> CapitalSiteReport {
-    let university = &state.technology.city_capabilities_by_nation[site.nation()].university;
+    let university = &state.technology.university_by_nation[site.nation()];
     let yields = crate::create_random_game::calculate_city_resources(
         &state.map,
         site.tile(),

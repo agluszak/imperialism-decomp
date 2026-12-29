@@ -519,9 +519,7 @@ fn spawn_developer_legend(
     };
     let nation = MajorNationId::from_nation(state.turn().active_nation)
         .expect("civilian toolbar requires an active major nation");
-    let levels = state.technology().city_capabilities_by_nation[nation]
-        .university
-        .requirement_levels;
+    let levels = state.technology().university_by_nation[nation].requirement_levels;
     let (font, layout, line_height, _) = legend_text_style(assets);
     let color = assets.palette_color(LEGEND_PALETTE);
     spawn_legend_text(

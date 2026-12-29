@@ -359,7 +359,7 @@ impl GameState {
     }
 
     fn has_oil(&self, nation: MajorNationId) -> bool {
-        self.technology.city_capabilities_by_nation[nation].oil_drilling
+        self.technology.researched(nation, Technology::OilDrilling)
     }
 
     fn random_eligible_peer(&mut self, nation: MajorNationId) -> Option<MajorNationId> {

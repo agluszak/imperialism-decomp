@@ -416,8 +416,8 @@ fn reads_phase_six_inputs_from_their_exact_v62_offsets() {
     let save = LegacySaveV62::parse(&bytes);
     let state = save.game_state(game_context());
     assert_eq!(state.turn().diplomacy_year_term_raw, -1234);
-    assert!(state.technology().advanced_iron_working);
-    assert!(state.technology().marine_engineering);
+    assert!(state.technology().industry_enabled_by_slot[IndustryCapabilitySlot::Armory]);
+    assert!(state.technology().industry_enabled_by_slot[IndustryCapabilitySlot::PowerPlant]);
     assert_eq!(
         state.market().rows[TradeCommodity::Oil].maximum_offer_by_nation[NationId::new(22)],
         321
@@ -488,6 +488,41 @@ fn technology_decoder_reads_retail_resource_type_fields() {
         technology.capability_value_by_nation_and_resource[1][ResourceKind::Oil as usize],
         3
     );
+}
+
+#[test]
+fn technology_round_trip_preserves_independent_university_and_industry_rows() {
+    let mut save = LegacySaveV62::parse(RETAIL_FIXTURE);
+    let nation = MajorNationId::new(0);
+    save.technology.research_status_by_nation[0][Technology::BessemerConverter as usize] = 1;
+    save.technology.research_status_by_nation[0][Technology::OilDrilling as usize] = 0;
+    save.technology.university_recruitment_availability[0][CivilianUnitKind::Driller as usize] = 1;
+    save.technology.capability_value_by_nation_and_resource[0][ResourceKind::Oil as usize] = 3;
+    save.technology.resource_type_enabled
+        [usize::from(IndustryCapabilitySlot::PowerPlant.retail())] = 1;
+
+    let game = save.game_state(game_context());
+    let technology = game.technology();
+    assert_eq!(technology.fort_level_cap(nation), FortLevel::Two);
+    assert!(!technology.researched(nation, Technology::OilDrilling));
+    let university = &technology.university_by_nation[nation];
+    assert!(university.available[CivilianUnitKind::Driller]);
+    assert_eq!(
+        university.requirement_levels[ResourceKind::Oil],
+        UniversityRequirementLevel::Three
+    );
+    assert_eq!(technology.naval_production_capacity(7, 4), 4);
+
+    let written = LegacySaveV62::from_game_state(
+        &game,
+        save.map_view_origin(),
+        &save.city_window_layout(),
+        &save.battle_report_text(),
+        &save.help,
+        &save.header.save_label,
+    );
+    let loaded = LegacySaveV62::parse(&written.to_bytes()).game_state(game_context());
+    assert_eq!(loaded.technology(), technology);
 }
 
 #[test]

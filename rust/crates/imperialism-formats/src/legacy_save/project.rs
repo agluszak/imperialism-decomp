@@ -814,49 +814,21 @@ fn military_capability_kind(value: i16) -> MilitaryUnitKind {
 }
 
 fn technology_state(legacy: &LegacyTechnologyState) -> TechnologyState {
-    let status = |nation: usize, tech: Technology| {
-        legacy.research_status_by_nation[nation][usize::from(tech.retail())]
-    };
-    let researched = |nation: usize, tech: Technology| status(nation, tech) == 2;
-    let city_capabilities_by_nation = std::array::from_fn(|nation| CityTechnologyCapabilities {
-        advanced_iron_working: researched(nation, Technology::AdvancedIronWorking),
-        oil_drilling: researched(nation, Technology::OilDrilling),
-        university: UniversityTechnologyState {
-            available: CivilianUnitTable::from_array(
-                legacy.university_recruitment_availability[nation].map(|value| value != 0),
-            ),
-            requirement_levels: ResourceTable::from_array(
-                legacy.capability_value_by_nation_and_resource[nation].map(|value| {
-                    UniversityRequirementLevel::from_retail(
-                        u8::try_from(value).expect("retail university requirement level"),
-                    )
-                    .expect("retail university requirement level")
-                }),
-            ),
-        },
-        primary_civilian_distance_terrain: CivilianTerrainAccess {
-            hills: researched(nation, Technology::CompoundSteamEngine),
-            mountain: researched(nation, Technology::Dynamite),
-            swamp: researched(nation, Technology::IronRailroadBridge),
-        },
-        secondary_civilian_hills: researched(nation, Technology::BessemerConverter),
-        secondary_civilian_swamp: researched(nation, Technology::SquareSetTimbering),
-        fort_level_cap: if status(nation, Technology::LargeArtillery) != 0 {
-            FortLevelCap::Three
-        } else if status(nation, Technology::BessemerConverter) != 0 {
-            FortLevelCap::Two
-        } else {
-            FortLevelCap::One
-        },
+    let university_by_nation = std::array::from_fn(|nation| UniversityTechnologyState {
+        available: CivilianUnitTable::from_array(
+            legacy.university_recruitment_availability[nation].map(|value| value != 0),
+        ),
+        requirement_levels: ResourceTable::from_array(
+            legacy.capability_value_by_nation_and_resource[nation].map(|value| {
+                UniversityRequirementLevel::from_retail(
+                    u8::try_from(value).expect("retail university requirement level"),
+                )
+                .expect("retail university requirement level")
+            }),
+        ),
     });
 
     TechnologyState {
-        advanced_iron_working: legacy.resource_type_enabled
-            [usize::from(IndustryCapabilitySlot::Armory.retail())]
-            != 0,
-        marine_engineering: legacy.resource_type_enabled
-            [usize::from(IndustryCapabilitySlot::PowerPlant.retail())]
-            != 0,
         scheduled_unlock_turn_by_technology: TechnologyTable::from_array(legacy.priority_slots),
         global_unlocks_by_technology: TechnologyTable::from_array(
             legacy.per_technology_unlock_flags.map(|value| value != 0),
@@ -893,7 +865,7 @@ fn technology_state(legacy: &LegacyTechnologyState) -> TechnologyState {
                 .nation_capability_slots
                 .map(|row| ArmyCategoryTable::from_array(row.map(military_capability_kind))),
         ),
-        city_capabilities_by_nation: MajorNationTable::from_array(city_capabilities_by_nation),
+        university_by_nation: MajorNationTable::from_array(university_by_nation),
         navy_growth_ship_type: ShipType::from_index(legacy.active_zone_index as u8)
             .expect("retail activeZoneIndex1d4 is a ship type"),
     }

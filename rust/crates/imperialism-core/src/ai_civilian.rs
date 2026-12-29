@@ -131,9 +131,7 @@ impl GameState {
         nation: MajorNationId,
         owned_tiles: &[TileId],
     ) -> Vec<i8> {
-        let allowed = primary_distance_terrain(
-            self.technology.city_capabilities_by_nation[nation].primary_civilian_distance_terrain,
-        );
+        let allowed = self.technology.primary_civilian_distance_terrain(nation);
         let transport = self
             .apply_town_transport_links(nation)
             .unwrap_or_else(|| vec![0; STRATEGIC_TILE_COUNT]);
@@ -147,8 +145,7 @@ impl GameState {
         nation: MajorNationId,
         owned_tiles: &[TileId],
     ) -> Vec<i8> {
-        let capabilities = self.technology.city_capabilities_by_nation[nation];
-        let allowed = secondary_distance_terrain(capabilities);
+        let allowed = self.technology.secondary_civilian_distance_terrain(nation);
         expand_distance_map(self, owned_tiles, allowed, |tile| {
             self.map[tile].region.is_none()
                 && terrain_allowed(self.map[tile].terrain, allowed)
@@ -520,9 +517,7 @@ impl GameState {
         let average = 1.0_f32;
         let expansion = 0.0_f32;
         let at_war = self.nation_has_war(nation.nation());
-        let cap = self.technology.city_capabilities_by_nation[nation]
-            .fort_level_cap
-            .level();
+        let cap = self.technology.fort_level_cap(nation);
         let mut best_region = None;
         let mut best_score = -1.0_f32;
         for &province in self.nations.major(nation).common.owned_regions() {
@@ -693,11 +688,7 @@ impl GameState {
             .rev()
             .map(CivilianUnitKind::from_usize)
         {
-            if !self.technology.city_capabilities_by_nation[nation]
-                .university
-                .available[kind]
-                || has_kind[kind]
-            {
+            if !self.technology.university_by_nation[nation].available[kind] || has_kind[kind] {
                 continue;
             }
             let needed = all_resources().any(|resource| {
@@ -773,6 +764,7 @@ impl GameState {
         let mut developer_tiles = vec![-1_i16; developer_count];
         let mut developer_scores = vec![0.0_f32; developer_count];
 
+        let oil = self.technology.researched(nation, Technology::OilDrilling);
         let mut resource_weights = ResourceTable::<i32>::default();
         {
             let exterior = &self.nations.majors[&nation]
@@ -784,11 +776,10 @@ impl GameState {
             resource_weights[ResourceKind::Timber] = i32::from(exterior[ResourceKind::Timber]);
             resource_weights[ResourceKind::Coal] = i32::from(exterior[ResourceKind::Coal]) + 5;
             resource_weights[ResourceKind::Iron] = i32::from(exterior[ResourceKind::Iron]) + 5;
-            if self.technology.city_capabilities_by_nation[nation].oil_drilling {
+            if oil {
                 resource_weights[ResourceKind::Oil] = i32::from(exterior[ResourceKind::Oil]) + 10;
             }
         }
-        let oil = self.technology.city_capabilities_by_nation[nation].oil_drilling;
 
         for index in 0..STRATEGIC_TILE_COUNT {
             let tile = TileId::new(index as u16);
@@ -922,10 +913,7 @@ impl GameState {
                 continue;
             }
             let value = i16::from(
-                self.technology.city_capabilities_by_nation[nation]
-                    .university
-                    .requirement_levels[resource]
-                    .retail(),
+                self.technology.university_by_nation[nation].requirement_levels[resource].retail(),
             );
             if value > max_value {
                 max_value = value;
@@ -1156,18 +1144,6 @@ fn prospectable_terrain(terrain: TerrainKind, oil: bool) -> bool {
         TerrainKind::Hills | TerrainKind::Mountain => true,
         TerrainKind::Swamp | TerrainKind::Desert => oil,
         _ => false,
-    }
-}
-
-fn primary_distance_terrain(access: CivilianTerrainAccess) -> CivilianTerrainAccess {
-    access
-}
-
-fn secondary_distance_terrain(capabilities: CityTechnologyCapabilities) -> CivilianTerrainAccess {
-    CivilianTerrainAccess {
-        hills: capabilities.secondary_civilian_hills,
-        mountain: capabilities.oil_drilling,
-        swamp: capabilities.secondary_civilian_swamp,
     }
 }
 

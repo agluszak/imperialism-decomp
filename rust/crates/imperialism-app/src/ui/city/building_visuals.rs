@@ -144,7 +144,9 @@ fn city_oil_industry_unlocked(
 ) -> bool {
     city_oil_industry_unlocked_for(
         slot,
-        state.technology().city_capabilities_by_nation[nation].oil_drilling,
+        state
+            .technology()
+            .researched(nation, Technology::OilDrilling),
     )
 }
 
@@ -177,7 +179,9 @@ pub(in crate::ui::city) fn city_building_click(
         major
             .city
             .building_type(slot, &major.economy, major.common.owned_region_count()),
-        state.technology().city_capabilities_by_nation[nation].oil_drilling,
+        state
+            .technology()
+            .researched(nation, Technology::OilDrilling),
     )
 }
 
@@ -191,7 +195,9 @@ pub(in crate::ui::city) fn city_building_level(
         slot,
         &major.economy,
         major.common.owned_region_count(),
-        state.technology().city_capabilities_by_nation[nation].advanced_iron_working,
+        state
+            .technology()
+            .researched(nation, Technology::AdvancedIronWorking),
     )
 }
 

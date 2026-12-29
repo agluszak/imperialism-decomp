@@ -537,7 +537,7 @@ impl GameState {
         previous_allocation: Option<&ProductionTable<i16>>,
     ) {
         let mut priority = ExpandableFacility::ALL;
-        let oil = self.technology.city_capabilities_by_nation[nation].oil_drilling;
+        let oil = self.technology.researched(nation, Technology::OilDrilling);
         if !oil {
             let deficits = &mut self.nations.majors[&nation]
                 .economy
@@ -885,9 +885,7 @@ impl GameState {
         if current_labor >= target_labor {
             return target_labor;
         }
-        if self.technology.research_status_by_nation[nation][Technology::OilDrilling]
-            != TechnologyResearchStatus::Researched
-        {
+        if !self.technology.researched(nation, Technology::OilDrilling) {
             return current_labor;
         }
 
