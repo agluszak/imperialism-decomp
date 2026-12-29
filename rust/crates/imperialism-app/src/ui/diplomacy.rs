@@ -11,7 +11,7 @@ use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::RetailTree;
 use super::retail_raster::{IndexedRasterExt, indexed_picture};
 use super::satellite_preview::nation_owner_palette;
-use super::session::apply_turn_stop;
+use super::session::TurnNavigation;
 use crate::AppState;
 use crate::RetailAssetsResource;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
@@ -1053,7 +1053,7 @@ fn answer_diplomacy_offer<const ACCEPT: bool>(
     _: On<Activate>,
     mut screen: Single<&mut DiplomacyScreen>,
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     if screen.mode != DiplomacyMode::Offers {
         return;
@@ -1067,7 +1067,7 @@ fn answer_diplomacy_offer<const ACCEPT: bool>(
     };
     match stop {
         TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => screen.pose_pending(&session.game),
-        stop => apply_turn_stop(stop, &mut next_state),
+        stop => navigation.apply(&mut session.game, stop),
     }
 }
 
@@ -2308,6 +2308,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .add_plugins(bevy::state::app::StatesPlugin)
             .insert_resource(GameSession::new(state))
+            .init_resource::<crate::ui::GamePreferences>()
             .insert_state(AppState::Diplomacy);
         app.world_mut().spawn(screen);
         let accept = app

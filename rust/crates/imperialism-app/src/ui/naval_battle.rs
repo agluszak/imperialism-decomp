@@ -1,6 +1,6 @@
 use super::generated;
 use super::retail::RetailTree;
-use super::session::{GameSession, apply_turn_stop};
+use super::session::{GameSession, TurnNavigation};
 use super::tactical_viewport::{
     BATTLEFIELD_HEIGHT_PX, TACTICAL_TILE_ROW_HEIGHT_PX, TacticalViewport, battlefield_cursor_pixel,
     rect_xywh,
@@ -103,14 +103,13 @@ impl Plugin for NavalBattlePlugin {
 
 fn synchronize_interactive_navy_battle(
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     if session.game.pending_naval_battle().is_some()
         && session.game.navy_battle().is_none()
         && let Some(stop) = session.game.synchronize_navy_battle()
-        && stop != TurnStop::NavalBattle
     {
-        apply_turn_stop(stop, &mut next_state);
+        navigation.apply(&mut session.game, stop);
     }
 }
 
@@ -132,7 +131,7 @@ fn bind_naval_battle(
 fn apply_naval_battle_action(
     action: NavalBattleAction,
     session: &mut GameSession,
-    next_state: &mut NextState<AppState>,
+    navigation: &mut TurnNavigation,
 ) {
     let stop = match action {
         NavalBattleAction::Done => session
@@ -143,8 +142,8 @@ fn apply_naval_battle_action(
         NavalBattleAction::Retreat => session.game.retreat_from_navy_battle().ok().flatten(),
         NavalBattleAction::Auto => Some(session.game.auto_resolve_navy_battle()),
     };
-    if let Some(stop) = stop.filter(|stop| *stop != TurnStop::NavalBattle) {
-        apply_turn_stop(stop, next_state);
+    if let Some(stop) = stop {
+        navigation.apply(&mut session.game, stop);
     }
 }
 
@@ -164,10 +163,10 @@ fn bind_naval_battle_controls(commands: &mut Commands, root: Entity, tree: &Reta
             .observe(
                 move |_: On<Activate>,
                       mut session: ResMut<GameSession>,
-                      mut next_state: ResMut<NextState<AppState>>,
+                      mut navigation: TurnNavigation,
                       mut music: Option<ResMut<MusicDirector>>,
                       time: Option<Res<Time>>| {
-                    apply_naval_battle_action(action, &mut session, &mut next_state);
+                    apply_naval_battle_action(action, &mut session, &mut navigation);
                     if let Some(music) = music.as_mut() {
                         cue_tactical_result(&session.game, music, time.as_deref());
                     }
@@ -356,7 +355,7 @@ fn on_battlefield_click(
     click: On<PointerClick>,
     fields: Query<(&RelativeCursorPosition, &NavalBattlefield)>,
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     if click.button != PointerButton::Primary {
         return;
@@ -369,9 +368,8 @@ fn on_battlefield_click(
     };
     if let Some(stop) =
         apply_battlefield_click(&mut session, x, y, view.view_origin_x, view.view_origin_y)
-        && stop != TurnStop::NavalBattle
     {
-        apply_turn_stop(stop, &mut next_state);
+        navigation.apply(&mut session.game, stop);
     }
 }
 
@@ -507,6 +505,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .add_plugins(StatesPlugin)
             .insert_resource(GameSession::new(state))
+            .init_resource::<crate::ui::GamePreferences>()
             .insert_state(AppState::NavalBattle)
             .add_systems(
                 OnEnter(AppState::NavalBattle),

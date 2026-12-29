@@ -1,5 +1,7 @@
+use super::GamePreferences;
 use super::strategic_map::StrategicMapSession;
 use crate::{AppState, RetailAssetsResource, ReturnTo};
+use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::World;
 use bevy::prelude::*;
 use imperialism_core::{GameData, GameState, MajorNationId, PhaseCode, TileId, TurnStop};
@@ -90,28 +92,60 @@ pub(crate) fn retail_game_data(assets: &RetailAssetsResource) -> GameData {
         .expect("retail simulation data must load")
 }
 
-/// Maps one core turn stop onto the matching Bevy screen.
-pub(crate) fn apply_turn_stop(stop: TurnStop, next_state: &mut NextState<AppState>) {
-    match stop {
-        TurnStop::PlayerOrders | TurnStop::TurnAlerts(_) => next_state.set(AppState::StrategicMap),
-        TurnStop::TownNaming => next_state.set(AppState::TownNaming),
-        TurnStop::TradeOffer => next_state.set(AppState::OfferSheet),
-        TurnStop::DealBook => next_state.set(AppState::DealBook),
-        TurnStop::TechnologyAdvance => next_state.set(AppState::TechnologyAdvance),
-        TurnStop::Newspaper => next_state.set(AppState::Newspaper),
-        TurnStop::DiplomacyOffer => next_state.set(AppState::Diplomacy),
-        TurnStop::DiplomacyWarJoin => next_state.set(AppState::Diplomacy),
-        TurnStop::LandBattle => next_state.set(AppState::LandBattle),
-        TurnStop::NavalBattle => next_state.set(AppState::NavalBattle),
-        TurnStop::GreatPowerLoss
-        | TurnStop::PlayerEliminated
-        | TurnStop::Victory
-        | TurnStop::DecadeCinematic => next_state.set(AppState::OpeningCinematic),
-        TurnStop::PostCombatReports => next_state.set(AppState::BattleReport),
-        TurnStop::CouncilOfGovernors => next_state.set(AppState::CouncilOfGovernors),
-        TurnStop::GameScore => next_state.set(AppState::GameScore),
-        TurnStop::HighScores => next_state.set(AppState::HighScore),
-        TurnStop::SessionEnded => next_state.set(AppState::MainMenu),
+/// Route a core continuation before scheduling any screen or playing its music.
+#[derive(SystemParam)]
+pub(super) struct TurnNavigation<'w> {
+    pub(super) preferences: Res<'w, GamePreferences>,
+    pub(super) next: ResMut<'w, NextState<AppState>>,
+    current: Res<'w, State<AppState>>,
+}
+
+impl TurnNavigation<'_> {
+    pub(super) fn apply(&mut self, game: &mut GameState, stop: TurnStop) {
+        if let Some(screen) = self.destination(game, stop) {
+            self.next.set(screen);
+        }
+    }
+
+    /// The battlefield can finish playing its animation before switching screens.
+    pub(super) fn destination(&self, game: &mut GameState, stop: TurnStop) -> Option<AppState> {
+        let stop =
+            game.apply_land_battle_watch_policy(stop, self.preferences.tactical_battles_enabled());
+        let screen = match stop {
+            TurnStop::PlayerOrders | TurnStop::TurnAlerts(_) => AppState::StrategicMap,
+            TurnStop::TownNaming => AppState::TownNaming,
+            TurnStop::TradeOffer => AppState::OfferSheet,
+            TurnStop::DealBook => AppState::DealBook,
+            TurnStop::TechnologyAdvance => AppState::TechnologyAdvance,
+            TurnStop::Newspaper => AppState::Newspaper,
+            TurnStop::DiplomacyOffer => AppState::Diplomacy,
+            TurnStop::DiplomacyWarJoin => AppState::Diplomacy,
+            TurnStop::LandBattle => AppState::LandBattle,
+            TurnStop::NavalBattle => AppState::NavalBattle,
+            TurnStop::GreatPowerLoss
+            | TurnStop::PlayerEliminated
+            | TurnStop::Victory
+            | TurnStop::DecadeCinematic => AppState::OpeningCinematic,
+            TurnStop::PostCombatReports => AppState::BattleReport,
+            TurnStop::CouncilOfGovernors => AppState::CouncilOfGovernors,
+            TurnStop::GameScore => AppState::GameScore,
+            TurnStop::HighScores => AppState::HighScore,
+            TurnStop::SessionEnded => AppState::MainMenu,
+        };
+        // These screens can present the next item in place. Others, including
+        // repeated town naming prompts, need their OnEnter systems to run again.
+        if self.current.get() == &screen
+            && matches!(
+                screen,
+                AppState::LandBattle
+                    | AppState::NavalBattle
+                    | AppState::OfferSheet
+                    | AppState::TechnologyAdvance
+            )
+        {
+            return None;
+        }
+        Some(screen)
     }
 }
 

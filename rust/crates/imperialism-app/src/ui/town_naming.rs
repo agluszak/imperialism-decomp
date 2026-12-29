@@ -1,7 +1,7 @@
 use crate::ui::generated;
 use crate::ui::retail::{RetailTree, retail_text_color, retail_text_style};
 use crate::ui::retail_resources::ResourceKindRetailResources;
-use crate::ui::session::apply_turn_stop;
+use crate::ui::session::TurnNavigation;
 use crate::ui::window::{bind_modal_keys, spawn_modal_window};
 use crate::ui::{GameSession, RetailUiAssets};
 use crate::{AppState, RetailAssetsResource};
@@ -150,9 +150,9 @@ fn commit_town_name(
     _activate: On<Activate>,
     field: Single<&EditableText, With<TownNameField>>,
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     session.game.name_pending_town(field.value().to_string());
     let stop = session.game.advance_turn();
-    apply_turn_stop(stop, &mut next_state);
+    navigation.apply(&mut session.game, stop);
 }

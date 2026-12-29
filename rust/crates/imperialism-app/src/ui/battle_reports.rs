@@ -5,7 +5,7 @@ use super::generated;
 use super::retail::RetailTree;
 use super::retail_raster::IndexedRasterExt;
 use super::satellite_preview::nation_owner_palette;
-use super::session::{BattleReportPresentation, GameSession, apply_turn_stop};
+use super::session::{BattleReportPresentation, GameSession, TurnNavigation};
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::AppState;
 use bevy::picking::events::PointerClick;
@@ -678,14 +678,15 @@ fn on_battle_report_close(
     _activate: On<Activate>,
     mut session: ResMut<GameSession>,
     mut reports: ResMut<BattleReportPresentation>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     if let Some(destination) = session.optional_report_return() {
-        next_state.set(destination);
+        navigation.next.set(destination);
         return;
     }
     reports.0.clear();
-    apply_turn_stop(session.game.close_post_combat_reports(), &mut next_state);
+    let stop = session.game.close_post_combat_reports();
+    navigation.apply(&mut session.game, stop);
 }
 
 fn on_battle_report_detail(

@@ -1,12 +1,11 @@
 //! TNewspaperView displays the active nation's already selected stories.
 //! Opening a back issue must not build the page again or consume randomness.
 
-use super::GamePreferences;
 use super::fill_brackets;
 use super::game_shell::GameNavigation;
 use super::generated;
 use super::retail::{RetailTree, RetailUiAssets};
-use super::session::{GameSession, apply_turn_stop};
+use super::session::{GameSession, TurnNavigation};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
@@ -213,20 +212,19 @@ fn on_newspaper_activate(
     _activate: On<Activate>,
     mut commands: Commands,
     mut session: ResMut<GameSession>,
-    preferences: Res<GamePreferences>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     // The optional newspaper returns directly to ShowMap, even when opened
     // from Game Status. Only the original issue runs the turn-start phase.
     if let Some(destination) = session.optional_report_return() {
-        next_state.set(destination);
+        navigation.next.set(destination);
         return;
     }
     super::turn_messages::queue_land_sales(&mut commands, session.game.pending_land_sales());
     let stop = session
         .game
-        .close_newspaper(preferences.music_volume() != 0);
-    apply_turn_stop(stop, &mut next_state);
+        .close_newspaper(navigation.preferences.music_volume() != 0);
+    navigation.apply(&mut session.game, stop);
 }
 
 #[cfg(test)]
@@ -249,7 +247,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
             .insert_state(AppState::Newspaper)
-            .init_resource::<GamePreferences>()
+            .init_resource::<crate::ui::GamePreferences>()
             .insert_resource(GameSession::new(game.clone()));
         let entity = app
             .world_mut()

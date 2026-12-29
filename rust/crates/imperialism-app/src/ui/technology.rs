@@ -2,12 +2,11 @@ use super::game_shell::bind_game_status_display;
 use super::generated;
 use super::retail::{RetailTree, RetailUiAssets};
 use super::retail_resources::TechnologyRetailResources;
-use super::session::{GameSession, apply_turn_stop};
+use super::session::{GameSession, TurnNavigation};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
-use imperialism_core::*;
 use imperialism_formats::fourcc;
 
 #[derive(Component)]
@@ -92,10 +91,8 @@ fn render_technology_advance(
 fn on_technology_advance_activate(
     _activate: On<Activate>,
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
-    match session.game.acknowledge_technology_report() {
-        TurnStop::TechnologyAdvance => {}
-        stop => apply_turn_stop(stop, &mut next_state),
-    }
+    let stop = session.game.acknowledge_technology_report();
+    navigation.apply(&mut session.game, stop);
 }

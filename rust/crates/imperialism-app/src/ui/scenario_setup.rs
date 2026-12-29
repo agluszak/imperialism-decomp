@@ -1,7 +1,7 @@
 use super::generated;
 use super::retail::{RetailTree, retail_text_style};
 use super::satellite_preview::SatellitePreview;
-use super::session::{apply_turn_stop, insert_game_session};
+use super::session::{TurnNavigation, insert_game_session};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -224,7 +224,7 @@ fn on_start_scenario(
     setup: Res<ScenarioSetup>,
     retail: Res<RetailAssetsResource>,
     mut commands: Commands,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     let choice = &setup.choices[setup.selected];
     let difficulty = choice.info.difficulty_by_nation[setup.nation]
@@ -239,7 +239,7 @@ fn on_start_scenario(
     );
     game.set_game_data(super::session::retail_game_data(&retail));
     let stop = enter_strategic_map_without_capital_selection(&mut game, setup.nation);
-    apply_turn_stop(stop, &mut next_state);
+    navigation.apply(&mut game, stop);
     insert_game_session(&mut commands, game);
 }
 

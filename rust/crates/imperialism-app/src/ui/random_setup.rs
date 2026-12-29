@@ -2,7 +2,7 @@ use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::random_setup_map;
 use crate::ui::retail::{RADIO_CLUSTER_FRAME_PALETTE, RetailTree, RetailUiAssets};
-use crate::ui::session::{apply_turn_stop, retail_game_data};
+use crate::ui::session::{TurnNavigation, retail_game_data};
 use crate::ui::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::ui::{insert_game_session, insert_loaded_game};
 use crate::{AppState, RandomGameNamesResource, RetailAssetsResource};
@@ -250,7 +250,7 @@ fn bind_random_setup_controls(
              preview: Res<RandomSetupPreview>,
              names: Res<RandomGameNamesResource>,
              retail: Res<RetailAssetsResource>,
-             mut next_state: ResMut<NextState<AppState>>,
+             mut navigation: TurnNavigation,
              mut commands: Commands| {
                 accept_random_setup(
                     &setup,
@@ -258,7 +258,7 @@ fn bind_random_setup_controls(
                     &names.0,
                     &retail,
                     &mut commands,
-                    &mut next_state,
+                    &mut navigation,
                 );
             },
         );
@@ -488,7 +488,7 @@ fn accept_random_setup(
     names: &RandomGameNames,
     assets: &RetailAssetsResource,
     commands: &mut Commands,
-    next_state: &mut NextState<AppState>,
+    navigation: &mut TurnNavigation,
 ) {
     // Live play still uses a fixed Accept CRT seed until wall-clock CRT wiring lands.
     let mut game = create_random_game(
@@ -513,10 +513,10 @@ fn accept_random_setup(
                 help_index: Default::default(),
             },
         );
-        next_state.set(AppState::CitySite);
+        navigation.next.set(AppState::CitySite);
     } else {
         let stop = enter_strategic_map_without_capital_selection(&mut game, setup.nation);
-        apply_turn_stop(stop, next_state);
+        navigation.apply(&mut game, stop);
         insert_game_session(commands, game);
     }
 }
