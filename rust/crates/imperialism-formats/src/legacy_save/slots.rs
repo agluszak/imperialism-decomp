@@ -84,6 +84,8 @@ pub enum LoadGameError {
         "this save is in phase {phase:?}; retail cannot create a single-player save in that phase"
     )]
     UnsupportedPhase { phase: PhaseCode },
+    #[error("invalid task force at navy queue index {index}")]
+    InvalidTaskForce { index: usize },
     #[error(transparent)]
     Io(#[from] io::Error),
 }
@@ -217,7 +219,7 @@ pub fn load_game_from_bytes(
         return Err(LoadGameError::UnsupportedVersion(version));
     }
     let save = LegacySaveV62::try_parse(bytes).ok_or(LoadGameError::Truncated)?;
-    let mut game = save.game_state(context);
+    let mut game = save.game_state(context)?;
     match game.turn().phase() {
         PhaseCode::STRATEGIC_MAP | PhaseCode::CAPITAL_SELECTION => {}
         // Manual saves are written while the optional save screen has phase 4;

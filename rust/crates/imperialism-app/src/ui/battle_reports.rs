@@ -1596,7 +1596,7 @@ fn generated_sea_overlay(
 
 /// String-table index for a sea-side task-force order in group `0x2762`.
 fn sea_overlay_order_string_index(order: TaskForceOrder) -> u16 {
-    u16::try_from(order.get()).expect("task-force order fits u16") + 0x13
+    0x13 + order as u16
 }
 
 #[cfg(test)]

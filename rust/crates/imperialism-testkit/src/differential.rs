@@ -186,7 +186,7 @@ pub fn load_save_backed_state(capture: SaveBackedState) -> Result<GameState> {
         crt_rand_state: capture.ephemeral.rng.crt_rand.state(),
         map_generation_lcg: capture.ephemeral.rng.map_generation.state(),
         zone_status_lcg: capture.ephemeral.rng.zone_status.state(),
-    });
+    })?;
     parts.turn = turn;
     parts.unit_ids = capture.ephemeral.unit_ids;
     parts.rng = capture.ephemeral.rng;

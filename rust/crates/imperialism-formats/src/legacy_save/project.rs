@@ -417,57 +417,41 @@ fn admiral_states(
         .collect()
 }
 
-fn task_force_states(
-    navy: &LegacyNavyState,
-    ship_ids: &[ShipId],
-    object_ids: &mut ObjectIdAllocator,
-) -> IndexMap<TaskForceId, TaskForceState> {
-    navy.task_forces
-        .iter()
-        .rev()
-        .filter_map(|force| {
-            let ships = force
-                .ships
-                .iter()
-                .map(|pair| {
-                    let ship = ship_ids
-                        .get(usize::try_from(pair[0]).expect("retail ship ordinal is non-negative"))
-                        .copied()
-                        .expect("task-force ship ordinal is in the primary ship list");
-                    (ship, pair[1] != 0)
-                })
-                .collect::<IndexMap<_, _>>();
-            if ships.is_empty() {
-                return None;
+impl LegacyTaskForce {
+    /// Translate the queue's ordinals before handing the force to the simulation.
+    fn project(&self, ship_ids: &[ShipId], zones: usize) -> Option<TaskForceState> {
+        let zone = |raw| {
+            let id = u16::try_from(raw).ok()?;
+            (usize::from(id) < zones).then(|| OceanZoneId::new(id))
+        };
+        let order = TaskForceOrder::try_from(self.order).ok()?;
+        let target = match (order, self.target_ordinal) {
+            (TaskForceOrder::Marines, raw) => {
+                TaskForceTarget::Province(ProvinceId::try_new(u16::try_from(raw).ok()?)?)
             }
-            let order = TaskForceOrder::from_retail(force.order);
-            let target = if order == TaskForceOrder::Marines {
-                TaskForceTarget::Province(
-                    optional_province_id(force.target_ordinal)
-                        .expect("retail marines order has a province target"),
-                )
-            } else {
-                optional_ocean_zone_id(force.target_ordinal)
-                    .map(TaskForceTarget::Zone)
-                    .unwrap_or(TaskForceTarget::None)
-            };
-            Some((
-                object_ids.task_force(),
-                TaskForceState::from_parts(
-                    NavalAggression::from_retail(force.aggression)
-                        .expect("retail task-force aggression is in 0..=2"),
-                    order,
-                    target,
-                    optional_ocean_zone_id(force.location_ordinal)
-                        .expect("retail task force has a location"),
-                    nation_id_from_retail_i16(force.nation),
-                    force.defeated != 0,
-                    optional_tile_id(i32::from(force.ingot_tile)),
-                    ships,
-                ),
-            ))
-        })
-        .collect()
+            (_, -1) => TaskForceTarget::None,
+            (_, raw) => TaskForceTarget::Zone(zone(raw)?),
+        };
+        let marker = match self.ingot_tile {
+            -1 => None,
+            raw => Some(TileId::try_new(u16::try_from(raw).ok()?)?),
+        };
+        let mut ships = IndexMap::with_capacity(self.ships.len());
+        for &[ordinal, selected] in &self.ships {
+            let &ship = ship_ids.get(usize::try_from(ordinal).ok()?)?;
+            ships.insert(ship, selected != 0);
+        }
+        Some(TaskForceState::from_parts(
+            NavalAggression::from_retail(self.aggression)?,
+            order,
+            target,
+            zone(self.location_ordinal)?,
+            NationId::try_new(u8::try_from(self.nation).ok()?)?,
+            self.defeated != 0,
+            marker,
+            ships,
+        ))
+    }
 }
 
 fn production_progress(order: &LegacyProductionOrder) -> ProductionProgress {
@@ -909,12 +893,14 @@ impl LegacySaveV62 {
 
     /// Projects persistable save fields into construction parts. Runtime-only RNG and
     /// selection state must be supplied because the retail stream does not contain them.
-    pub fn game_state_parts(&self, context: LegacyGameStateContext) -> GameStateParts {
+    pub fn game_state_parts(
+        &self,
+        context: LegacyGameStateContext,
+    ) -> Result<GameStateParts, LoadGameError> {
         let mut object_ids = ObjectIdAllocator::default();
         let ships = ship_states(&self.navy, &mut object_ids);
         let ship_ids = ships.keys().rev().copied().collect::<Vec<_>>();
         let admirals = admiral_states(&self.navy, &ship_ids, &mut object_ids);
-        let task_forces = task_force_states(&self.navy, &ship_ids, &mut object_ids);
 
         let mut minors = IndexMap::new();
         let mut military_units = IndexMap::new();
@@ -924,6 +910,16 @@ impl LegacySaveV62 {
         let map = self.map.map_mgr();
         let ocean = ocean_state(&self.ocean, &map);
         let live_ocean_context_count = ocean.zones.len();
+        let mut task_forces = IndexMap::new();
+        for (index, force) in self.navy.task_forces.iter().enumerate().rev() {
+            if force.ships.is_empty() {
+                continue;
+            }
+            let force = force
+                .project(&ship_ids, live_ocean_context_count)
+                .ok_or(LoadGameError::InvalidTaskForce { index })?;
+            task_forces.insert(object_ids.task_force(), force);
+        }
         let mut majors = IndexMap::new();
         for (&major_id, nation) in &self.major_nations {
             let slot = usize::from(major_id.get());
@@ -1029,7 +1025,7 @@ impl LegacySaveV62 {
         let persistent_unit_id_counter =
             self.simulation.persistent_unit_id_counter + loaded_unit_count;
 
-        GameStateParts {
+        Ok(GameStateParts {
             turn: TurnState::new(
                 (self.simulation.game_setup.scenario_map_index_plus_one > 0).then(|| {
                     ScenarioMapId::new(
@@ -1068,11 +1064,11 @@ impl LegacySaveV62 {
             pending,
             battle_reports: battle_reports(&self.army_reports),
             continuation: TurnContinuation::default(),
-        }
+        })
     }
 
-    pub fn game_state(&self, context: LegacyGameStateContext) -> GameState {
-        GameState::from_parts(self.game_state_parts(context))
+    pub fn game_state(&self, context: LegacyGameStateContext) -> Result<GameState, LoadGameError> {
+        self.game_state_parts(context).map(GameState::from_parts)
     }
 }
 

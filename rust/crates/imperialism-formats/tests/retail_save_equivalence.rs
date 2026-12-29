@@ -20,7 +20,7 @@ fn beginning_save_projection_matches_cpp_loaded_state() -> anyhow::Result<()> {
         crt_rand_state: expected.rng().crt_rand.state(),
         map_generation_lcg: expected.rng().map_generation.state(),
         zone_status_lcg: expected.rng().zone_status.state(),
-    });
+    })?;
 
     // Reproduce the strategic-map entry that the runtime oracle completed before capture:
     // retail selects the first idle civilian, prepares its targets, and centers on it.
@@ -42,7 +42,7 @@ fn midgame_navy_projection_matches_cpp_loaded_state() -> anyhow::Result<()> {
         crt_rand_state: expected.rng().crt_rand.state(),
         map_generation_lcg: expected.rng().map_generation.state(),
         zone_status_lcg: expected.rng().zone_status.state(),
-    });
+    })?;
     if let Some((unit, _)) = actual.first_idle_civilian(actual.turn().active_nation) {
         actual.activate_civilian_selection(unit);
     }
@@ -60,7 +60,7 @@ fn midgame_city_tasks_projection_matches_cpp_loaded_state() -> anyhow::Result<()
         crt_rand_state: expected.rng().crt_rand.state(),
         map_generation_lcg: expected.rng().map_generation.state(),
         zone_status_lcg: expected.rng().zone_status.state(),
-    });
+    })?;
     if let Some((unit, _)) = actual.first_idle_civilian(actual.turn().active_nation) {
         actual.activate_civilian_selection(unit);
     }
@@ -78,7 +78,7 @@ fn midgame_transport_requests_projection_matches_cpp_loaded_state() -> anyhow::R
         crt_rand_state: expected.rng().crt_rand.state(),
         map_generation_lcg: expected.rng().map_generation.state(),
         zone_status_lcg: expected.rng().zone_status.state(),
-    });
+    })?;
     if let Some((unit, _)) = actual.first_idle_civilian(actual.turn().active_nation) {
         actual.activate_civilian_selection(unit);
     }

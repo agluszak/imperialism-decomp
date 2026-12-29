@@ -159,7 +159,7 @@ impl LegacySaveV62 {
             technology: technology_dto(state.technology()),
             map: map_dto(state.map(), map_view_origin),
             ocean: ocean_dto(state.ocean()),
-            navy: navy_dto(state),
+            navy: navy_dto(state, &ship_ordinals),
             army_reports: army_reports_from_state(state, battle_report_text),
             major_nations,
             minor_nations,
@@ -753,7 +753,10 @@ fn army_dto(
     }
 }
 
-fn navy_dto(state: &GameState) -> LegacyNavyState {
+fn navy_dto(
+    state: &GameState,
+    ship_ordinals: &std::collections::HashMap<ShipId, i16>,
+) -> LegacyNavyState {
     let ships: Vec<LegacyShip> = state
         .ships_in_retail_order()
         .map(|(_, ship)| LegacyShip {
@@ -769,16 +772,6 @@ fn navy_dto(state: &GameState) -> LegacyNavyState {
         })
         .collect();
     let ship_count = i16::try_from(ships.len()).expect("ship count fits a save short");
-    let ship_ordinals: std::collections::HashMap<ShipId, i16> = state
-        .ships_in_retail_order()
-        .enumerate()
-        .map(|(ordinal, (id, _))| {
-            (
-                id,
-                i16::try_from(ordinal).expect("ship ordinal fits a save short"),
-            )
-        })
-        .collect();
     let admirals = state
         .admirals_in_retail_order()
         .map(|(_, admiral)| LegacyAdmiral {
@@ -808,7 +801,7 @@ fn navy_dto(state: &GameState) -> LegacyNavyState {
             };
             LegacyTaskForce {
                 aggression: force.aggression.retail(),
-                order: force.order.get(),
+                order: i32::from(force.order),
                 target_ordinal,
                 location_ordinal: i16::try_from(force.location.get())
                     .expect("task-force location ordinal fits a save short"),
