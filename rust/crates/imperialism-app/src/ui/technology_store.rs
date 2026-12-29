@@ -536,12 +536,18 @@ mod tests {
             .add_plugins(TechnologyStorePlugin);
         let purchase = app
             .world_mut()
-            .spawn(TechnologyPurchase(Technology::HighPressureSteamEngine))
+            .spawn((
+                TechnologyPurchase(Technology::HighPressureSteamEngine),
+                Text::new("$1,000"),
+                HoverHelpText("Purchase".to_owned()),
+            ))
             .id();
 
-        app.world_mut()
-            .commands()
-            .trigger(Activate { entity: purchase });
-        app.world_mut().flush();
+        app.world_mut().trigger(Activate { entity: purchase });
+        assert_eq!(app.world().get::<Text>(purchase).unwrap().0, "$1,000");
+        assert_eq!(
+            app.world().get::<HoverHelpText>(purchase).unwrap().0,
+            "Purchase"
+        );
     }
 }

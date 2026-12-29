@@ -10,6 +10,7 @@ use bevy::window::WindowPlugin;
 use imperialism_core::RandomGameNames;
 use imperialism_formats::{LoadedGame, RetailAssets};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub(crate) use fonts::{RetailFont, RetailFonts};
 
@@ -49,15 +50,15 @@ pub(crate) enum AppState {
 #[derive(Resource, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ReturnTo(pub(crate) AppState);
 
-#[derive(Resource)]
-pub(crate) struct RetailAssetsResource(RetailAssets);
+#[derive(Resource, Clone)]
+pub(crate) struct RetailAssetsResource(Arc<RetailAssets>);
 
 impl RetailAssetsResource {
     pub(crate) fn new(assets: RetailAssets) -> Self {
-        Self(assets)
+        Self(Arc::new(assets))
     }
 
-    pub(crate) const fn assets(&self) -> &RetailAssets {
+    pub(crate) fn assets(&self) -> &RetailAssets {
         &self.0
     }
 
