@@ -1,12 +1,13 @@
+use super::SavePreview;
+use super::parse::{fixed_text, read_save_preview};
 use super::{ACTIVE_NATION_NAME_LENGTH, SAVE_LABEL_LENGTH};
 use super::{
     BattleReportText, CityWindowLayout, HelpIndex, LegacyGameStateContext, LegacySaveV62,
     LoadedGame,
 };
-use imperialism_core::{
-    Difficulty, GameState, PhaseCode, STRATEGIC_TILE_COUNT, TileId, TileOwnerTag,
-};
-use std::io::{self, Write};
+use crate::legacy_stream::LegacyStream;
+use imperialism_core::{GameState, PhaseCode, STRATEGIC_TILE_COUNT, TileId};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
@@ -18,7 +19,8 @@ const SINGLE_PLAYER_SLOT_PREFIX: &str = "slot";
 const SAVE_EXTENSION: &str = ".imp";
 const HEADER_LABEL_OFFSET: usize = 0x0c;
 const HEADER_OWNERS_OFFSET: usize = HEADER_LABEL_OFFSET + SAVE_LABEL_LENGTH;
-const HEADER_SUMMARY_OFFSET: usize = HEADER_OWNERS_OFFSET + STRATEGIC_TILE_COUNT;
+const HEADER_LENGTH: usize =
+    HEADER_OWNERS_OFFSET + STRATEGIC_TILE_COUNT + 4 + ACTIVE_NATION_NAME_LENGTH;
 
 /// One of the eight numbered retail slots, or the autosave slot `slotA.imp`.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -48,14 +50,11 @@ impl SaveSlot {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SaveHeaderInfo {
     pub label: String,
-    pub economic_year_offset: i16,
-    /// A missing or damaged preview must leave the slot selectable.
-    pub difficulty: Option<Difficulty>,
-    pub active_nation: u8,
-    pub active_nation_name: String,
+    /// Short files still have a selectable slot and may have a readable label.
+    pub preview: Option<SavePreview>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SaveDirectoryListing {
     pub slots: [Option<SaveHeaderInfo>; NUMBERED_SAVE_SLOT_COUNT as usize],
     pub autosave: Option<SaveHeaderInfo>,
@@ -113,59 +112,38 @@ pub fn normalize_save_label(label: &str) -> String {
 }
 
 pub fn peek_save_header(bytes: &[u8]) -> Option<SaveHeaderInfo> {
-    if bytes.len() < HEADER_LABEL_OFFSET + SAVE_LABEL_LENGTH {
-        return None;
-    }
-    let label = fixed_text(&bytes[HEADER_LABEL_OFFSET..HEADER_LABEL_OFFSET + SAVE_LABEL_LENGTH]);
-    if bytes.len() < HEADER_SUMMARY_OFFSET + 2 + 1 + 1 + ACTIVE_NATION_NAME_LENGTH {
-        return Some(SaveHeaderInfo {
-            label,
-            ..Default::default()
-        });
-    }
-    let summary = &bytes[HEADER_SUMMARY_OFFSET..];
-    Some(SaveHeaderInfo {
-        label,
-        economic_year_offset: i16::from_le_bytes([summary[0], summary[1]]),
-        difficulty: Difficulty::try_from(summary[2]).ok(),
-        active_nation: summary[3],
-        active_nation_name: fixed_text(&summary[4..4 + ACTIVE_NATION_NAME_LENGTH]),
-    })
+    let mut stream = LegacyStream::new(bytes);
+    stream.skip(HEADER_LABEL_OFFSET);
+    let label = fixed_text(stream.read_bytes(SAVE_LABEL_LENGTH)?);
+    let preview = read_save_preview(&mut stream);
+    Some(SaveHeaderInfo { label, preview })
 }
 
-/// Tile-owner tags the Load/Save satellite preview reads from the save header.
-pub fn peek_save_preview_owners(bytes: &[u8]) -> Option<Vec<Option<TileOwnerTag>>> {
-    let end = HEADER_OWNERS_OFFSET + STRATEGIC_TILE_COUNT;
-    if bytes.len() < end {
-        return None;
+impl SaveDirectoryListing {
+    pub fn header(&self, slot: SaveSlot) -> Option<&SaveHeaderInfo> {
+        match slot {
+            SaveSlot::Numbered(index) => self.slots.get(usize::from(index))?.as_ref(),
+            SaveSlot::Autosave => self.autosave.as_ref(),
+        }
     }
-    Some(
-        bytes[HEADER_OWNERS_OFFSET..end]
-            .iter()
-            .map(|&byte| {
-                let value = byte as i8;
-                (value != -1).then(|| TileOwnerTag::new(value as u8))
-            })
-            .collect(),
-    )
 }
 
 pub fn list_save_slots(directory: impl AsRef<Path>) -> SaveDirectoryListing {
     let directory = directory.as_ref();
-    let mut slots = std::array::from_fn(|_| None);
-    for (index, slot) in SaveSlot::all_numbered().enumerate() {
-        slots[index] = read_slot_header(directory, slot);
-    }
+    let read = |slot| {
+        let file = std::fs::File::open(retail_save_path(directory, slot)).ok()?;
+        read_slot_header(file).ok()
+    };
     SaveDirectoryListing {
-        slots,
-        autosave: read_slot_header(directory, SaveSlot::Autosave),
+        slots: std::array::from_fn(|index| read(SaveSlot::Numbered(index as u8))),
+        autosave: read(SaveSlot::Autosave),
     }
 }
 
-fn read_slot_header(directory: &Path, slot: SaveSlot) -> Option<SaveHeaderInfo> {
-    let path = retail_save_path(directory, slot);
-    let bytes = std::fs::read(path).ok()?;
-    Some(peek_save_header(&bytes).unwrap_or_default())
+fn read_slot_header(reader: impl Read) -> io::Result<SaveHeaderInfo> {
+    let mut bytes = Vec::with_capacity(HEADER_LENGTH);
+    reader.take(HEADER_LENGTH as u64).read_to_end(&mut bytes)?;
+    Ok(peek_save_header(&bytes).unwrap_or_default())
 }
 
 pub fn write_save_file(
@@ -276,14 +254,6 @@ pub fn write_game_state(
     save.to_bytes()
 }
 
-fn fixed_text(bytes: &[u8]) -> String {
-    let length = bytes
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..length]).into_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,14 +339,17 @@ mod tests {
     }
 
     #[test]
-    fn peek_save_preview_owners_reads_signed_header_tags() {
-        let mut bytes = vec![0; HEADER_OWNERS_OFFSET + STRATEGIC_TILE_COUNT];
+    fn listing_reads_only_the_header_and_preserves_signed_owner_tags() {
+        use imperialism_core::TileOwnerTag;
+        let mut bytes = vec![0; HEADER_LENGTH + 32];
         bytes[HEADER_OWNERS_OFFSET] = 3;
         bytes[HEADER_OWNERS_OFFSET + 1] = 0xff;
-        let owners = peek_save_preview_owners(&bytes).unwrap();
-        assert_eq!(owners.len(), STRATEGIC_TILE_COUNT);
-        assert_eq!(owners[0], Some(TileOwnerTag::new(3)));
-        assert_eq!(owners[1], None);
-        assert!(peek_save_preview_owners(&bytes[..HEADER_OWNERS_OFFSET]).is_none());
+        let mut reader = bytes.as_slice();
+        let preview = read_slot_header(&mut reader).unwrap().preview.unwrap();
+        assert_eq!(reader.len(), 32);
+        assert_eq!(preview.owner_at(TileId::new(0)), Some(TileOwnerTag::new(3)));
+        assert_eq!(preview.owner_at(TileId::new(1)), None);
+        let short = read_slot_header(&bytes[..HEADER_LENGTH - 1]).unwrap();
+        assert!(short.preview.is_none());
     }
 }

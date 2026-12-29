@@ -25,8 +25,8 @@ use imperialism_core::{GameState, NationId, PhaseCode, TileId, TileOwnerTag};
 use imperialism_formats::{
     FourCc, LegacyGameStateContext, LoadGameError, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy,
     PictureId, RetailTextStylePreset, SAVE_LABEL_MAX_CHARS, SaveDirectoryListing, SaveFileError,
-    SaveHeaderInfo, SaveSlot, fourcc, list_save_slots, load_game_from_path, peek_save_header,
-    peek_save_preview_owners, retail_save_path, write_game_state, write_save_file,
+    SavePreview, SaveSlot, fourcc, list_save_slots, load_game_from_path, retail_save_path,
+    write_game_state, write_save_file,
 };
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -133,30 +133,7 @@ struct LoadSaveRoot {
     info: Entity,
     map: Entity,
     name_field: Option<Entity>,
-    presentation: LoadSavePresentation,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum LoadSavePreviewKey {
-    CurrentGame,
-    Slot(SaveSlot),
-}
-
-#[derive(Component, Default)]
-struct LoadSaveMapPreview {
-    shown: Option<LoadSavePreviewKey>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct SlotPresentation {
-    label: String,
-    info: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct LoadSavePresentation {
-    slots: [Option<SlotPresentation>; NUMBERED_SAVE_SLOT_COUNT as usize],
-    autosave: Option<SlotPresentation>,
+    listing: SaveDirectoryListing,
     empty_label: String,
 }
 
@@ -205,12 +182,7 @@ impl Plugin for LoadSavePlugin {
             )
             .add_systems(
                 Update,
-                (
-                    bind_load_save_notice,
-                    sync_load_save_preview,
-                    sync_slot_colors,
-                )
-                    .run_if(in_state(AppState::LoadSave)),
+                (bind_load_save_notice, sync_load_selection).run_if(in_state(AppState::LoadSave)),
             )
             .add_systems(
                 Update,
@@ -324,6 +296,7 @@ fn bind_load_save(
     tree: RetailTree,
     mut assets: RetailUiAssets,
     save_dir: Res<SaveDirectory>,
+    session: Option<Res<GameSession>>,
 ) {
     let Ok((root_entity, pending)) = pending.single() else {
         return;
@@ -334,15 +307,27 @@ fn bind_load_save(
     let controls = bind_load_save_actions(&mut commands, root_entity, &tree, mode);
     let listing = list_save_slots(&save_dir.0);
     let empty_label = assets.ui_string(EMPTY_SLOT_STRING_GROUP, EMPTY_SLOT_STRING_INDEX);
-    let presentation = presentation_from_listing(&listing, &empty_label, &assets);
-    populate_load_save_slots(&mut commands, &controls, mode, &presentation);
-    if mode == LoadSaveMode::Load {
-        apply_load_okay_pictures(&mut commands, &mut assets, controls.okay);
-    }
-    let preview_image = assets.add_image(Image::transparent());
+    populate_load_save_slots(&mut commands, &controls, mode, &listing, &empty_label);
+    let image = match mode {
+        LoadSaveMode::Load => {
+            apply_load_okay_pictures(&mut commands, &mut assets, controls.okay);
+            Image::transparent()
+        }
+        LoadSaveMode::Save => {
+            let game = &session
+                .expect("saving requires an active game")
+                .into_inner()
+                .game;
+            satellite_preview(
+                |tile| game.map()[tile].owner_nation,
+                game.turn().active_nation,
+            )
+            .to_image(assets.default_dib_palette())
+        }
+    };
     commands
         .entity(map)
-        .insert((LoadSaveMapPreview::default(), ImageNode::new(preview_image)));
+        .insert(ImageNode::new(assets.add_image(image)));
     let root = LoadSaveRoot {
         mode,
         controls,
@@ -350,7 +335,8 @@ fn bind_load_save(
         info,
         map,
         name_field: None,
-        presentation,
+        listing,
+        empty_label,
     };
     bind_load_save_text(&mut commands, root_entity, &tree, &root, &assets);
     commands
@@ -393,8 +379,7 @@ fn bind_load_save_actions(
         okay: tree.find(root, fourcc!("okay")),
         cancel: tree.find(root, fourcc!("cncl")),
     };
-    for (index, &entity) in controls.slots.iter().enumerate() {
-        let slot = SaveSlot::numbered(index as u8).expect("slot tags are numbered 0..=7");
+    for (entity, slot) in controls.slots.into_iter().zip(SaveSlot::all_numbered()) {
         commands.entity(entity).insert(Button);
         observe_select_slot(commands, entity, slot);
     }
@@ -426,23 +411,25 @@ fn observe_select_slot(commands: &mut Commands, entity: Entity, slot: SaveSlot) 
         move |activate: On<Activate>,
               notices: Query<(), With<LoadSaveNotice>>,
               mut roots: Query<&mut LoadSaveRoot>,
-              mut texts: Query<&mut Text>,
-              style: Query<(&TextFont, &LineHeight)>,
+              labels: Query<(&Text, &TextFont, &LineHeight)>,
               mut commands: Commands| {
-            if !notices.is_empty() {
-                return;
-            }
             let Ok(mut root) = roots.single_mut() else {
                 return;
             };
-            select_slot(
-                &mut commands,
-                &mut root,
-                activate.entity,
-                slot,
-                &mut texts,
-                &style,
-            );
+            if !notices.is_empty() || root.selected == Some(slot) || root.name_field.is_some() {
+                return;
+            }
+            root.selected = Some(slot);
+            if root.mode == LoadSaveMode::Save {
+                let (text, font, height) = labels.get(activate.entity).expect("save slot label");
+                root.name_field = Some(edit_slot_name(
+                    &mut commands,
+                    activate.entity,
+                    text,
+                    font,
+                    height,
+                ));
+            }
         },
     );
 }
@@ -507,66 +494,77 @@ fn bind_load_save_text(
     ));
 }
 
-fn sync_slot_colors(
+fn sync_load_selection(
     root: Single<&LoadSaveRoot, Changed<LoadSaveRoot>>,
     mut colors: Query<&mut TextColor>,
+    mut texts: Query<&mut Text>,
+    nodes: Query<&ImageNode>,
+    mut images: ResMut<Assets<Image>>,
     assets: Res<RetailAssetsResource>,
 ) {
     // Only a numbered load slot gets the selected style. Choosing Auto Save
     // restores the previous row, and an editable save name keeps its ink.
-    for (index, &entity) in root.controls.slots.iter().enumerate() {
-        let selected = root.mode == LoadSaveMode::Load
-            && root.selected == Some(SaveSlot::Numbered(index as u8));
+    for (entity, slot) in root
+        .controls
+        .slots
+        .into_iter()
+        .zip(SaveSlot::all_numbered())
+    {
+        let selected = root.mode == LoadSaveMode::Load && root.selected == Some(slot);
         if let Ok(mut color) = colors.get_mut(entity) {
-            color.0 = assets.palette_color(if selected { 0x13 } else { 0x28 });
+            color.set_if_neq(TextColor(assets.palette_color(if selected {
+                0x13
+            } else {
+                0x28
+            })));
         }
     }
-}
-
-fn presentation_from_listing(
-    listing: &SaveDirectoryListing,
-    empty_label: &str,
-    assets: &RetailAssetsResource,
-) -> LoadSavePresentation {
-    LoadSavePresentation {
-        slots: std::array::from_fn(|index| {
-            listing.slots[index]
-                .as_ref()
-                .map(|header| slot_presentation(header, assets))
-        }),
-        autosave: listing
-            .autosave
-            .as_ref()
-            .map(|header| slot_presentation(header, assets)),
-        empty_label: empty_label.to_owned(),
-    }
-}
-
-fn slot_presentation(header: &SaveHeaderInfo, assets: &RetailAssetsResource) -> SlotPresentation {
-    let year = i32::from(header.economic_year_offset) + 1815;
-    let info = if let Some(level) = header.difficulty {
-        let difficulty = assets.get_string(
-            DIFFICULTY_STRING_GROUP,
-            DIFFICULTY_STRING_BASE + u16::from(level.retail()),
-        );
-        format!("{year}, {difficulty}")
-    } else {
-        year.to_string()
+    let (LoadSaveMode::Load, Some(slot)) = (root.mode, root.selected) else {
+        return;
     };
-    SlotPresentation {
-        label: header.label.clone(),
-        info,
-    }
+    // Caption and map come from the same directory snapshot. A damaged slot
+    // must clear both instead of retaining the last successful selection.
+    let preview = root
+        .listing
+        .header(slot)
+        .and_then(|header| header.preview.as_ref());
+    let mut caption = texts.get_mut(root.info).expect("load information");
+    caption.0 = preview
+        .map(|data| slot_caption(data, &assets))
+        .unwrap_or_default();
+    let image = nodes.get(root.map).expect("load preview image");
+    *images
+        .get_mut(&image.image)
+        .expect("screen-owned map image") = match preview {
+        Some(data) if let Some(selected) = data.active_nation() => {
+            satellite_preview(|tile| data.owner_at(tile), selected)
+                .to_image(assets.default_dib_palette())
+        }
+        _ => Image::transparent(),
+    };
+}
+
+fn slot_caption(preview: &SavePreview, assets: &RetailAssetsResource) -> String {
+    let year = i32::from(preview.economic_year_offset) + 1815;
+    let Some(level) = preview.difficulty() else {
+        return year.to_string();
+    };
+    let difficulty = assets.get_string(
+        DIFFICULTY_STRING_GROUP,
+        DIFFICULTY_STRING_BASE + u16::from(level.retail()),
+    );
+    format!("{year}, {difficulty}")
 }
 
 fn populate_load_save_slots(
     commands: &mut Commands,
     controls: &LoadSaveControls,
     mode: LoadSaveMode,
-    presentation: &LoadSavePresentation,
+    listing: &SaveDirectoryListing,
+    empty_label: &str,
 ) {
     for (index, &entity) in controls.slots.iter().enumerate() {
-        match presentation.slots[index].as_ref() {
+        match listing.slots[index].as_ref() {
             Some(slot) => {
                 commands
                     .entity(entity)
@@ -583,10 +581,7 @@ fn populate_load_save_slots(
             None => {
                 commands
                     .entity(entity)
-                    .insert((
-                        Text::new(presentation.empty_label.clone()),
-                        Visibility::Visible,
-                    ))
+                    .insert((Text::new(empty_label), Visibility::Visible))
                     .remove::<InteractionDisabled>();
             }
         }
@@ -612,72 +607,6 @@ fn satellite_preview(
     let mut preview = SatellitePreview::compose(owners);
     preview.enhance(selected_nation);
     preview
-}
-
-fn apply_satellite_preview(
-    assets: &mut RetailUiAssets,
-    image_node: &mut ImageNode,
-    preview: &SatellitePreview,
-) {
-    assets.replace_image(
-        &image_node.image,
-        preview.to_image(assets.default_dib_palette()),
-    );
-}
-
-fn sync_load_save_preview(
-    mut assets: RetailUiAssets,
-    roots: Query<&LoadSaveRoot>,
-    mut maps: Query<(&mut ImageNode, &mut LoadSaveMapPreview)>,
-    save_dir: Res<SaveDirectory>,
-    session: Option<Res<GameSession>>,
-) {
-    let Ok(root) = roots.single() else {
-        return;
-    };
-    let Ok((mut image_node, mut preview)) = maps.get_mut(root.map) else {
-        return;
-    };
-    let key = match root.mode {
-        LoadSaveMode::Save => LoadSavePreviewKey::CurrentGame,
-        LoadSaveMode::Load => match root.selected {
-            Some(slot) => LoadSavePreviewKey::Slot(slot),
-            None => return,
-        },
-    };
-    if preview.shown == Some(key) {
-        return;
-    }
-    preview.shown = Some(key);
-    match key {
-        LoadSavePreviewKey::CurrentGame => {
-            let Some(session) = session else {
-                return;
-            };
-            let selected = session.game.turn().active_nation;
-            let preview = satellite_preview(|tile| session.game.map()[tile].owner_nation, selected);
-            apply_satellite_preview(&mut assets, &mut image_node, &preview);
-        }
-        LoadSavePreviewKey::Slot(slot) => {
-            let path = retail_save_path(&save_dir.0, slot);
-            let Ok(bytes) = std::fs::read(path) else {
-                return;
-            };
-            let Some(owners) = peek_save_preview_owners(&bytes) else {
-                return;
-            };
-            let Some(selected) =
-                peek_save_header(&bytes).and_then(|header| NationId::try_new(header.active_nation))
-            else {
-                return;
-            };
-            let preview = satellite_preview(
-                |tile| owners.get(usize::from(tile.get())).copied().flatten(),
-                selected,
-            );
-            apply_satellite_preview(&mut assets, &mut image_node, &preview);
-        }
-    }
 }
 
 fn on_cancel(
@@ -737,57 +666,33 @@ fn on_save(
         .and_then(|entity| editables.get(entity).ok())
         .map(|field| field.value().to_string())
         .filter(|text| !text.is_empty())
-        .unwrap_or_else(|| root.presentation.empty_label.clone());
+        .unwrap_or_else(|| root.empty_label.clone());
     match current.save(&save_dir.0, slot, &label) {
         Ok(()) => next_state.set(returning.0),
         Err(error) => spawn_notice(&mut commands, LoadSaveNotice::SaveError(error)),
     }
 }
 
-fn select_slot(
+fn edit_slot_name(
     commands: &mut Commands,
-    root: &mut LoadSaveRoot,
     entity: Entity,
-    slot: SaveSlot,
-    texts: &mut Query<&mut Text>,
-    style: &Query<(&TextFont, &LineHeight)>,
-) {
-    if root.selected == Some(slot) {
-        return;
-    }
-    if root.name_field.is_some() {
-        return;
-    }
-    root.selected = Some(slot);
-    if root.mode == LoadSaveMode::Load {
-        if let Some(caption) = slot_info(&root.presentation, slot)
-            && let Ok(mut text) = texts.get_mut(root.info)
-        {
-            text.0 = caption.to_owned();
-        }
-        return;
-    }
-    if slot == SaveSlot::Autosave {
-        return;
-    }
-    let caption = texts
-        .get(entity)
-        .map(|text| text.0.clone())
-        .unwrap_or_default();
+    text: &Text,
+    font: &TextFont,
+    height: &LineHeight,
+) -> Entity {
     // TLoadSavePicture creates a fresh editor over the slot. Giving it
     // its own entity keeps Bevy's static and editable text layouts separate.
-    let (font, height) = style.get(entity).expect("a save slot has a label");
     let mut name = EditableText {
         max_characters: Some(SAVE_LABEL_MAX_CHARS),
         allow_newlines: false,
-        ..EditableText::new(caption)
+        ..EditableText::new(text.0.clone())
     };
     name.queue_edit(TextEdit::SelectAll);
     commands
         .entity(entity)
         .remove_with_requires::<Button>()
         .remove::<Text>();
-    let editor = commands
+    commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
@@ -810,20 +715,7 @@ fn select_slot(
             name,
             ChildOf(entity),
         ))
-        .id();
-    root.name_field = Some(editor);
-}
-
-fn slot_info(presentation: &LoadSavePresentation, slot: SaveSlot) -> Option<&str> {
-    match slot {
-        SaveSlot::Numbered(index) => presentation.slots[usize::from(index)]
-            .as_ref()
-            .map(|slot| slot.info.as_str()),
-        SaveSlot::Autosave => presentation
-            .autosave
-            .as_ref()
-            .map(|slot| slot.info.as_str()),
-    }
+        .id()
 }
 
 fn apply_load(
@@ -1095,7 +987,7 @@ mod tests {
     use crate::ui::test_support::beginning_of_game;
     use crate::ui::window::ModalWindow;
     use bevy::input::keyboard::Key;
-    use imperialism_formats::{HelpIndex, load_game_from_bytes};
+    use imperialism_formats::{HelpIndex, SaveHeaderInfo, load_game_from_bytes, peek_save_header};
 
     fn fixture_state() -> GameState {
         beginning_of_game()
@@ -1178,31 +1070,24 @@ mod tests {
             info,
             map: info,
             name_field: None,
-            presentation: LoadSavePresentation {
-                slots: std::array::from_fn(|_| None),
-                autosave: None,
-                empty_label: String::new(),
-            },
+            listing: default(),
+            empty_label: String::new(),
         });
         commands.entity(entity).remove::<PendingLoadSave>();
     }
 
     fn populate_test_save_labels(mut commands: Commands, root: Single<&LoadSaveRoot>) {
-        let presentation = LoadSavePresentation {
-            slots: std::array::from_fn(|index| {
-                (index == 0).then(|| SlotPresentation {
-                    label: "England".to_owned(),
-                    info: "1815, Easy".to_owned(),
-                })
-            }),
-            autosave: None,
-            empty_label: "Empty Slot".to_owned(),
-        };
+        let mut listing = SaveDirectoryListing::default();
+        listing.slots[0] = Some(SaveHeaderInfo {
+            label: "England".into(),
+            ..default()
+        });
         populate_load_save_slots(
             &mut commands,
             &root.controls,
             LoadSaveMode::Load,
-            &presentation,
+            &listing,
+            "Empty Slot",
         );
     }
 
@@ -1302,6 +1187,61 @@ mod tests {
             app.world().resource::<State<AppState>>().get(),
             &AppState::StrategicMap
         );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn changing_slots_uses_the_listed_header_and_clears_a_missing_preview() -> anyhow::Result<()> {
+        let mut app = crate::ui::test_support::retail_app(AppState::LoadSave)?;
+        let directory = tempfile::tempdir()?;
+        let valid = SaveSlot::Numbered(0);
+        let short = SaveSlot::Numbered(1);
+        save_fixture(
+            directory.path(),
+            valid,
+            &GameSession::new(fixture_state()),
+            "England",
+        );
+        std::fs::write(retail_save_path(directory.path(), short), b"short")?;
+        app.insert_resource(SaveDirectory(directory.path().to_owned()))
+            .insert_resource(LoadSaveRequest(LoadSaveMode::Load))
+            .insert_resource(ReturnTo(AppState::MainMenu))
+            .add_plugins(LoadSavePlugin);
+        app.update();
+        let first = tagged(&mut app, fourcc!("slt0"));
+        let second = tagged(&mut app, fourcc!("slt1"));
+        let root = app
+            .world_mut()
+            .query::<&LoadSaveRoot>()
+            .single(app.world())?;
+        let (map, info) = (root.map, root.info);
+        let image = app.world().get::<ImageNode>(map).unwrap().image.clone();
+        // A replaced file cannot mix a previously listed caption
+        // with a new map. The actual load still opens the file on confirmation.
+        std::fs::write(retail_save_path(directory.path(), valid), b"short")?;
+        for (entity, present) in [(first, true), (second, false), (first, true)] {
+            app.world_mut().trigger(Activate { entity });
+            app.update();
+            assert_eq!(app.world().get::<ImageNode>(map).unwrap().image, image);
+            let pixels = app.world().resource::<Assets<Image>>().get(&image).unwrap();
+            assert_eq!(pixels.width() > 1, present);
+            assert_eq!(
+                !app.world().get::<Text>(info).unwrap().0.is_empty(),
+                present
+            );
+        }
+        let okay = tagged(&mut app, fourcc!("okay"));
+        app.world_mut().trigger(Activate { entity: okay });
+        app.update();
+        let notice = app
+            .world_mut()
+            .query::<&LoadSaveNotice>()
+            .single(app.world())?;
+        assert!(matches!(
+            notice,
+            LoadSaveNotice::LoadError(LoadGameError::Truncated)
+        ));
         Ok(())
     }
 
@@ -1638,7 +1578,7 @@ mod tests {
         assert_eq!(issue_date, "Summer, 1817");
         let header = peek_save_header(&bytes).unwrap();
         assert_eq!(header.label, "- Autosave -");
-        assert_eq!(header.economic_year_offset, 2);
+        assert_eq!(header.preview.unwrap().economic_year_offset, 2);
 
         let end = tagged(&mut app, fourcc!("end "));
         app.world_mut().trigger(Activate { entity: end });
