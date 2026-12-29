@@ -18,6 +18,7 @@ use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use imperialism_core::*;
 use imperialism_formats::fourcc;
+use std::collections::HashMap;
 
 #[derive(Component)]
 struct NavalBattleRoot;
@@ -37,8 +38,12 @@ struct NavalBattlefield {
     centered_ship: Option<ShipId>,
 }
 
-#[derive(Component, Clone, Copy)]
-struct NavalBattleUnit;
+/// Identity of a visible piece. The battle owns all positions and move costs.
+#[derive(Component, Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum NavalPiece {
+    Guide(i32),
+    Ship(ShipId),
+}
 
 fn navy_viewport(origin_x: i32, origin_y: i32) -> TacticalViewport {
     TacticalViewport::navy(IVec2::new(origin_x, origin_y))
@@ -84,6 +89,7 @@ impl Plugin for NavalBattlePlugin {
             (
                 synchronize_interactive_navy_battle,
                 scroll_naval_battle,
+                position_naval_battle,
                 project_naval_battle,
             )
                 .chain()
@@ -209,51 +215,61 @@ fn bind_naval_battle_controls(commands: &mut Commands, root: Entity, tree: &Reta
         .and_modify(|mut node| node.overflow = Overflow::clip());
 }
 
+fn position_naval_battle(
+    session: Res<GameSession>,
+    mut field: Single<&mut NavalBattlefield>,
+    mut nodes: Query<&mut Node, Without<NavalPiece>>,
+) {
+    if !session.is_changed() && !field.is_changed() {
+        return;
+    }
+    let selected = session.game.selected_navy_unit();
+    let ship = selected.map(|unit| unit.ship);
+    if field.centered_ship != ship {
+        if let Some(unit) = selected
+            && unit.tile >= 0
+        {
+            field.view_origin_y =
+                center_navy_origin_y(field.view_origin_y, unit.tile / NavyBattle::tile_stride());
+        }
+        field.centered_ship = ship;
+    }
+    nodes
+        .get_mut(field.surface)
+        .expect("battle surface")
+        .map_unchanged(|node| &mut node.top)
+        .set_if_neq(px(-field.view_origin_y));
+}
+
 fn project_naval_battle(
     mut commands: Commands,
     session: Res<GameSession>,
-    mut field_view: Single<&mut NavalBattlefield>,
-    mut nodes: Query<&mut Node>,
+    field: Single<Ref<NavalBattlefield>>,
+    mut pieces: Query<(Entity, &NavalPiece, &mut Node, &mut BackgroundColor)>,
 ) {
-    if !session.is_changed() && !field_view.is_changed() {
+    if !session.is_changed() && !field.is_added() {
         return;
     }
-    let field = field_view.surface;
-    if session.is_changed() || field_view.is_added() {
-        let Some(battle) = session.game.navy_battle() else {
-            return;
-        };
-        let selected = session.game.selected_navy_unit();
-        let ship = selected.map(|unit| unit.ship);
-        if field_view.centered_ship != ship {
-            if let Some(unit) = selected
-                && unit.tile >= 0
-            {
-                field_view.view_origin_y = center_navy_origin_y(
-                    field_view.view_origin_y,
-                    unit.tile / NavyBattle::tile_stride(),
-                );
-            }
-            field_view.centered_ship = ship;
-        }
-        commands.entity(field).despawn_children();
-        project_naval_units(&mut commands, field, battle, ship);
-    }
-    nodes.get_mut(field).expect("battle surface").top = px(-field_view.view_origin_y);
-}
-
-fn project_naval_units(
-    commands: &mut Commands,
-    field: Entity,
-    battle: &NavyBattle,
-    selected: Option<ShipId>,
-) {
-    let tile_map = navy_viewport(0, 0);
+    let Some(battle) = session.game.navy_battle() else {
+        return;
+    };
+    let surface = field.surface;
+    // Reconcile by ship and tile, including when another encounter takes
+    // over this surface. Scrolling only translates the parent node.
+    let mut existing: HashMap<_, _> = pieces
+        .iter()
+        .map(|(entity, &piece, _, _)| (piece, entity))
+        .collect();
+    let map = navy_viewport(0, 0);
     for tile in battle.selected_reachable_tiles() {
-        let (x, y, width, height) = navy_tile_xywh(&tile_map, tile);
+        let guide = NavalPiece::Guide(tile);
+        if existing.remove(&guide).is_some() {
+            continue;
+        }
+        let (x, y, width, height) = navy_tile_xywh(&map, tile);
         commands.spawn((
-            Pickable::IGNORE,
-            ChildOf(field),
+            guide,
+            ChildOf(surface),
             Node {
                 position_type: PositionType::Absolute,
                 left: px(x),
@@ -263,34 +279,52 @@ fn project_naval_units(
                 ..default()
             },
             BackgroundColor(Color::srgba(1.0, 1.0, 0.2, 0.35)),
-        ));
-    }
-    for unit in battle.units() {
-        if unit.destroyed || unit.tile < 0 {
-            continue;
-        }
-        let (x, y, width, height) = navy_unit_xywh(&tile_map, unit.tile);
-        let color = match unit.side {
-            BattleSide::Attacker => Color::srgb(0.75, 0.2, 0.15),
-            BattleSide::Defender => Color::srgb(0.15, 0.3, 0.75),
-        };
-        let selected = selected == Some(unit.ship);
-        commands.spawn((
-            NavalBattleUnit,
-            ChildOf(field),
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(x),
-                top: px(y),
-                width: px(width),
-                height: px(height),
-                border: UiRect::all(px(if selected { 2 } else { 0 })),
-                ..default()
-            },
-            BorderColor::all(Color::WHITE),
-            BackgroundColor(color),
             Pickable::IGNORE,
         ));
+    }
+    for unit in battle
+        .units()
+        .filter(|unit| !unit.destroyed && unit.tile >= 0)
+    {
+        let piece = NavalPiece::Ship(unit.ship);
+        let (x, y, width, height) = navy_unit_xywh(&map, unit.tile);
+        let node = Node {
+            position_type: PositionType::Absolute,
+            left: px(x),
+            top: px(y),
+            width: px(width),
+            height: px(height),
+            border: UiRect::all(px(if battle.selected_ship() == Some(unit.ship) {
+                2
+            } else {
+                0
+            })),
+            ..default()
+        };
+        let color = BackgroundColor(match unit.side {
+            BattleSide::Attacker => Color::srgb(0.75, 0.2, 0.15),
+            BattleSide::Defender => Color::srgb(0.15, 0.3, 0.75),
+        });
+        if let Some(entity) = existing.remove(&piece) {
+            let (_, _, mut projected, mut background) =
+                pieces.get_mut(entity).expect("retained ship");
+            projected.set_if_neq(node);
+            background.set_if_neq(color);
+        } else {
+            commands.spawn((
+                piece,
+                ChildOf(surface),
+                node,
+                BorderColor::all(Color::WHITE),
+                color,
+                // Later moves can add guides after surviving ships.
+                ZIndex(1),
+                Pickable::IGNORE,
+            ));
+        }
+    }
+    for entity in existing.into_values() {
+        commands.entity(entity).despawn();
     }
 }
 
@@ -485,7 +519,11 @@ mod tests {
             )
             .add_systems(
                 Update,
-                (synchronize_interactive_navy_battle, project_naval_battle)
+                (
+                    synchronize_interactive_navy_battle,
+                    position_naval_battle,
+                    project_naval_battle,
+                )
                     .chain()
                     .run_if(
                         in_state(AppState::NavalBattle).and_then(resource_exists::<GameSession>),
@@ -628,8 +666,9 @@ mod tests {
 
         let mut projected: Vec<_> = app
             .world_mut()
-            .query::<(&NavalBattleUnit, &Node)>()
+            .query::<(&NavalPiece, &Node)>()
             .iter(app.world())
+            .filter(|(piece, _)| matches!(piece, NavalPiece::Ship(_)))
             .map(|(_, node)| node_left_top(node))
             .collect();
         projected.sort();
@@ -664,6 +703,8 @@ mod tests {
             .iter()
             .collect();
         assert!(!guides.is_empty());
+        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.update();
         app.world_mut()
             .get_mut::<NavalBattlefield>(field)
             .unwrap()
@@ -731,6 +772,28 @@ mod tests {
             })
             .expect("ship still in the battle");
         assert_eq!(after, destination);
+        let entity = app
+            .world_mut()
+            .query::<(Entity, &NavalPiece)>()
+            .iter(app.world())
+            .find_map(|(entity, piece)| (*piece == NavalPiece::Ship(ship)).then_some(entity))
+            .expect("deployed ship");
+        let (x, y, _, _) = navy_unit_xywh(&navy_viewport(0, 0), destination);
+        assert_eq!(
+            node_left_top(app.world().get::<Node>(entity).unwrap()),
+            (x, y)
+        );
+        let ticks = |world: &World| {
+            let ship = world.entity(entity);
+            (
+                ship.get_ref::<Node>().unwrap().last_changed(),
+                ship.get_ref::<BackgroundColor>().unwrap().last_changed(),
+            )
+        };
+        let before = ticks(app.world());
+        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.update();
+        assert_eq!(ticks(app.world()), before);
     }
 
     #[test]

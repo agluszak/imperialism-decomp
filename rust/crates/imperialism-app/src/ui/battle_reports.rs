@@ -46,16 +46,6 @@ const MERCHANT_ATLAS_SLOTS: [i16; 14] = [0, 0, 1, 0, 0, 2, 3, 0, 0, 0, 4, 0, 0, 
 #[derive(Component)]
 struct BattleReportScreen;
 
-/// The fixed diplomacy-map destination behind the reports. The map base and
-/// marker set recompose only when the report collection changes; the map
-/// surface is independent of which report is selected.
-#[derive(Component)]
-struct BattleReportMap {
-    marker_atlas: Handle<Image>,
-}
-
-/// One dynamic map marker. A report's location is world-ish state, so the
-/// marker is an entity that owns its position, sprite, and blink.
 #[derive(Component)]
 struct BattleReportMarker {
     report: usize,
@@ -81,8 +71,6 @@ struct BattleReportView {
 #[derive(Component)]
 struct BattleReportDetailView {
     page: usize,
-    /// Summary selection last projected into this book; used to reset paging.
-    selected_report: usize,
     nat_l: Entity,
     nat_r: Entity,
     flg_l: Entity,
@@ -97,9 +85,6 @@ struct BattleReportDetailView {
     experience_strip: Handle<Image>,
 }
 
-#[derive(Component)]
-struct BattleDetailLine;
-
 pub(crate) struct BattleReportPlugin;
 
 impl Plugin for BattleReportPlugin {
@@ -112,11 +97,9 @@ impl Plugin for BattleReportPlugin {
             Update,
             (
                 render_battle_report,
-                render_battle_report_map,
                 super::diplomacy_map::layout_diplomacy_nation_label_entities,
                 blink_selected_battle_report_marker,
-                bind_detail,
-                render_detail,
+                (bind_detail, render_detail).chain(),
             )
                 .run_if(in_state(AppState::BattleReport).and_then(resource_exists::<GameSession>)),
         );
@@ -140,31 +123,7 @@ fn bind_battle_report(
 ) {
     let root = *root;
     let main = tree.find(root, fourcc!("main"));
-    let marker_atlas = assets.keyed_picture(MARKER_ATLAS, KEYED_TRANSPARENT);
-    let map_entity = commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(MAP_LEFT),
-                top: px(MAP_TOP),
-                width: px(MAP_WIDTH),
-                height: px(MAP_HEIGHT),
-                overflow: Overflow::clip(),
-                ..default()
-            },
-            RelativeCursorPosition::default(),
-            BattleReportMap { marker_atlas },
-            ChildOf(main),
-        ))
-        .observe(on_battle_report_map_click)
-        .id();
-    super::diplomacy_map::spawn_diplomacy_nation_labels(
-        &mut commands,
-        &assets,
-        map_entity,
-        &mut session.game,
-        NationId::all(),
-    );
+    spawn_battle_report_map(&mut commands, &mut assets, main, &mut session.game);
     // Every surviving player with reports visits this screen before the
     // newspaper autosave. Reopening the book preserves the original captions.
     if reports.0.is_empty() {
@@ -196,14 +155,16 @@ fn bind_battle_report(
                 if count == 0 {
                     return;
                 }
-                let Ok(mut view) = views.single_mut() else {
+                let Ok(view) = views.single_mut() else {
                     return;
                 };
-                view.selected = if is_previous {
+                let selected = if is_previous {
                     view.selected.saturating_sub(1)
                 } else {
-                    (view.selected + 1).min(count.saturating_sub(1))
+                    (view.selected + 1).min(count - 1)
                 };
+                view.map_unchanged(|view| &mut view.selected)
+                    .set_if_neq(selected);
             },
         );
     }
@@ -228,17 +189,11 @@ fn render_battle_report(
     mut commands: Commands,
     session: Res<GameSession>,
     reports: Res<BattleReportPresentation>,
-    views: Query<Ref<BattleReportView>>,
+    view: Single<&BattleReportView, Changed<BattleReportView>>,
     mut assets: super::RetailUiAssets,
     mut texts: Query<&mut Text>,
     mut flags: Query<&mut ImageNode>,
 ) {
-    let Ok(view) = views.single() else {
-        return;
-    };
-    if !session.is_changed() && !view.is_added() && !view.is_changed() && !reports.is_changed() {
-        return;
-    }
     let reports_game = session.game.battle_reports();
     let Some(report) = reports_game.get(view.selected) else {
         for entity in [
@@ -313,25 +268,38 @@ fn battle_report_flag_picture(nation: NationId) -> PictureId {
     PictureId::new(0x1130 + i16::from(nation.get()))
 }
 
-/// Recomposes the diplomacy map and rebuilds the marker set when the game or
-/// report collection changes. Selection only blinks an existing marker, so
-/// Prev/Next does not touch the expensive map surface.
-fn render_battle_report_map(
-    mut commands: Commands,
-    session: Res<GameSession>,
-    map: Query<(Entity, Option<&ImageNode>, Ref<BattleReportMap>)>,
-    markers: Query<Entity, With<BattleReportMarker>>,
-    assets: Res<RetailAssetsResource>,
-    mut images: ResMut<Assets<Image>>,
+/// Reports and territory are fixed until the book closes. Only the marker
+/// highlight changes as the player pages through this snapshot.
+fn spawn_battle_report_map(
+    commands: &mut Commands,
+    assets: &mut super::RetailUiAssets,
+    main: Entity,
+    state: &mut GameState,
 ) {
-    let Ok((map_entity, map_image, map_data)) = map.single() else {
-        return;
-    };
-    if !session.is_changed() && !map_data.is_added() {
-        return;
-    }
-    let reports_game = session.game.battle_reports();
-    let state = &session.game;
+    let marker_atlas = assets.keyed_picture(MARKER_ATLAS, KEYED_TRANSPARENT);
+    let map_entity = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(MAP_LEFT),
+                top: px(MAP_TOP),
+                width: px(MAP_WIDTH),
+                height: px(MAP_HEIGHT),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            RelativeCursorPosition::default(),
+            ChildOf(main),
+        ))
+        .observe(on_battle_report_map_click)
+        .id();
+    super::diplomacy_map::spawn_diplomacy_nation_labels(
+        commands,
+        assets,
+        map_entity,
+        state,
+        NationId::all(),
+    );
     let owner_at = |tile: TileId| {
         state.map()[tile]
             .owner_nation
@@ -340,21 +308,21 @@ fn render_battle_report_map(
     let (picture, _) =
         super::diplomacy_map::compose_diplomacy_map(owner_at, nation_owner_palette, None);
     let image = picture.to_keyed_image(assets.default_dib_palette(), 0x10);
-    super::retail_raster::draw_map_image(&mut commands, &mut images, map_entity, map_image, image);
-    for marker in &markers {
-        commands.entity(marker).despawn();
-    }
+    commands
+        .entity(map_entity)
+        .insert(ImageNode::new(assets.add_image(image)));
     let mut crowd = vec![0u8; STRATEGIC_TILE_COUNT];
     let geometry = state.map().geometry();
     // Retail walks this one-based list from count down to one. The crowd grid
     // is mutated after every marker, so this order is observable.
-    for (index, report) in reports_game.iter().enumerate().rev() {
+    for (index, report) in state.battle_reports().iter().enumerate().rev() {
         let Some(tile) = battle_report_tile(state, report) else {
             continue;
         };
         let tile = battle_report_marker_tile(geometry, tile, &mut crowd);
-        let (row, column) = state.map().geometry().row_column(tile);
+        let (row, column) = geometry.row_column(tile);
         let point = super::diplomacy_map::diplomacy_tile_pixel(row, column) - IVec2::splat(9);
+        let sprite = battle_report_marker_sprite(state, report);
         commands.spawn((
             Node {
                 position_type: PositionType::Absolute,
@@ -365,13 +333,13 @@ fn render_battle_report_map(
                 ..default()
             },
             ImageNode {
-                image: map_data.marker_atlas.clone(),
-                rect: Some(marker_rect(battle_report_marker_sprite(state, report))),
+                image: marker_atlas.clone(),
+                rect: Some(marker_rect(sprite)),
                 ..default()
             },
             BattleReportMarker {
                 report: index,
-                sprite: battle_report_marker_sprite(state, report),
+                sprite,
             },
             ChildOf(map_entity),
             ZIndex(1),
@@ -381,24 +349,27 @@ fn render_battle_report_map(
 
 fn blink_selected_battle_report_marker(
     time: Res<Time>,
-    views: Query<&BattleReportView>,
+    view: Single<Ref<BattleReportView>>,
+    mut last_phase: Local<bool>,
     mut markers: Query<(&BattleReportMarker, &mut ImageNode)>,
 ) {
-    let Ok(view) = views.single() else {
-        return;
-    };
     // TBattleReportView flips the selected sprite column every 15 idle ticks.
-    let phase = i32::from((time.elapsed().as_millis() / 250) & 1 == 0);
-    for (marker, mut image) in &mut markers {
-        image.rect = Some(marker_rect(
-            marker.sprite + i32::from(marker.report == view.selected) * phase,
-        ));
+    let phase = (time.elapsed().as_millis() / 250) & 1 == 0;
+    if !view.is_changed() && *last_phase == phase {
+        return;
+    }
+    *last_phase = phase;
+    for (marker, image) in &mut markers {
+        let highlighted = phase && marker.report == view.selected;
+        image
+            .map_unchanged(|image| &mut image.rect)
+            .set_if_neq(Some(marker_rect(marker.sprite + i32::from(highlighted))));
     }
 }
 
 fn on_battle_report_map_click(
     click: On<PointerClick>,
-    maps: Query<&RelativeCursorPosition, With<BattleReportMap>>,
+    maps: Query<&RelativeCursorPosition>,
     markers: Query<(&BattleReportMarker, &Node)>,
     mut views: Query<&mut BattleReportView>,
 ) {
@@ -425,8 +396,9 @@ fn on_battle_report_map_click(
     }) else {
         return;
     };
-    if let Ok(mut view) = views.single_mut() {
-        view.selected = report;
+    if let Ok(view) = views.single_mut() {
+        view.map_unchanged(|view| &mut view.selected)
+            .set_if_neq(report);
     }
 }
 
@@ -688,7 +660,7 @@ fn on_battle_report_detail(
     _activate: On<Activate>,
     mut commands: Commands,
     session: Res<GameSession>,
-    details: Query<(), With<BattleReportDetailView>>,
+    details: Query<(), With<DetailBookRoot>>,
 ) {
     if details.is_empty() && !session.game.battle_reports().is_empty() {
         spawn_detail(&mut commands);
@@ -711,17 +683,8 @@ fn bind_detail(
     root: Single<Entity, Added<DetailBookRoot>>,
     tree: RetailTree,
     mut assets: super::RetailUiAssets,
-    session: Res<GameSession>,
-    reports: Res<BattleReportPresentation>,
-    views: Query<&BattleReportView>,
 ) {
     let root = *root;
-    let Ok(view) = views.single() else {
-        return;
-    };
-    let Some(report) = session.game.battle_reports().get(view.selected) else {
-        return;
-    };
     let nat_l = tree.find(root, fourcc!("natL"));
     let nat_r = tree.find(root, fourcc!("natR"));
     let flg_l = tree.find(root, fourcc!("flgL"));
@@ -760,13 +723,8 @@ fn bind_detail(
     let (font, layout, line_height, _) = assets.text_style(RetailTextStylePreset::built(14, 1));
     let text_color = assets.palette_color(0x28);
     let shadow_color = assets.palette_color(0xd2);
-    let report_text = &reports.0[view.selected];
-    for (entity, side) in [
-        (nat_l, BattleReportSideSlot::Left),
-        (nat_r, BattleReportSideSlot::Right),
-    ] {
+    for entity in [nat_l, nat_r] {
         commands.entity(entity).insert((
-            Text::new(report_text[side].name.clone()),
             font.clone(),
             layout,
             line_height,
@@ -782,23 +740,8 @@ fn bind_detail(
     let merc_atlas = assets.keyed_picture(PictureId::new(MERC_CHECKBOX_ATLAS), KEYED_TRANSPARENT);
     let experience_strip =
         assets.keyed_picture(PictureId::new(EXPERIENCE_STRIP), KEYED_TRANSPARENT);
-    for (entity, picture) in [
-        (
-            flg_l,
-            0x1147 + i16::from(report.sides[BattleReportSideSlot::Left].nation.get()),
-        ),
-        (
-            flg_r,
-            0x114e + i16::from(report.sides[BattleReportSideSlot::Right].nation.get()),
-        ),
-    ] {
-        commands
-            .entity(entity)
-            .insert(ImageNode::new(assets.picture(PictureId::new(picture))));
-    }
     commands.entity(root).insert(BattleReportDetailView {
         page: 1,
-        selected_report: view.selected,
         nat_l,
         nat_r,
         flg_l,
@@ -828,65 +771,51 @@ fn render_detail(
     mut commands: Commands,
     session: Res<GameSession>,
     reports: Res<BattleReportPresentation>,
-    selected: Query<Ref<BattleReportView>>,
-    mut details: Query<&mut BattleReportDetailView>,
-    lines: Query<Entity, With<BattleDetailLine>>,
+    selected: Single<Ref<BattleReportView>>,
+    mut detail: Single<&mut BattleReportDetailView>,
     mut texts: Query<&mut Text>,
     mut images: Query<&mut ImageNode>,
     mut assets: super::RetailUiAssets,
 ) {
-    let Ok(selected) = selected.single() else {
-        return;
-    };
-    let Ok(mut detail) = details.single_mut() else {
-        return;
-    };
-    let selection_changed = detail.selected_report != selected.selected;
-    if !detail.is_added()
-        && !detail.is_changed()
-        && !selection_changed
-        && !reports.is_changed()
-        && !selected.is_changed()
-    {
+    if !detail.is_changed() && !selected.is_changed() {
         return;
     }
     let Some(report) = session.game.battle_reports().get(selected.selected) else {
         return;
     };
-    if selection_changed {
+    if detail.is_added() || selected.is_changed() {
         detail.page = 1;
-        detail.selected_report = selected.selected;
-    }
-    let page = detail.page;
-    let report_text = &reports.0[selected.selected];
-    if let Ok(mut text) = texts.get_mut(detail.nat_l) {
-        text.0 = report_text[BattleReportSideSlot::Left].name.clone();
-    }
-    if let Ok(mut text) = texts.get_mut(detail.nat_r) {
-        text.0 = report_text[BattleReportSideSlot::Right].name.clone();
-    }
-    for (entity, picture) in [
-        (
-            detail.flg_l,
-            0x1147 + i16::from(report.sides[BattleReportSideSlot::Left].nation.get()),
-        ),
-        (
-            detail.flg_r,
-            0x114e + i16::from(report.sides[BattleReportSideSlot::Right].nation.get()),
-        ),
-    ] {
-        if let Ok(mut image) = images.get_mut(entity) {
-            image.image = assets.picture(PictureId::new(picture));
+        let captions = &reports.0[selected.selected];
+        for (side, name, flag, base) in [
+            (
+                BattleReportSideSlot::Left,
+                detail.nat_l,
+                detail.flg_l,
+                0x1147,
+            ),
+            (
+                BattleReportSideSlot::Right,
+                detail.nat_r,
+                detail.flg_r,
+                0x114e,
+            ),
+        ] {
+            texts
+                .get_mut(name)
+                .expect("bound report country")
+                .0
+                .clone_from(&captions[side].name);
+            let picture = PictureId::new(base + i16::from(report.sides[side].nation.get()));
+            images.get_mut(flag).expect("bound report flag").image = assets.picture(picture);
         }
     }
-    for line in &lines {
-        commands.entity(line).despawn();
-    }
+    let page = detail.page;
     let skip = page.saturating_sub(1) * DETAIL_ROWS_PER_PAGE;
     for (panel, side) in [
         (detail.page_panel, BattleReportSideSlot::Left),
         (detail.pagf_panel, BattleReportSideSlot::Right),
     ] {
+        commands.entity(panel).despawn_children();
         for (index, row) in report.sides[side]
             .children
             .iter()
@@ -940,7 +869,6 @@ fn spawn_detail_row(
                 ..default()
             },
             Pickable::IGNORE,
-            BattleDetailLine,
             ChildOf(panel),
         ))
         .id();
@@ -1668,10 +1596,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn detail_page_count_uses_six_rows_per_page() {
+    fn land_report(player: NationId, count: usize) -> BattleReport {
         let mut children = Vec::new();
-        for index in 0..13 {
+        for index in 0..count {
             children.push(BattleReportUnit {
                 kind: BattleReportUnitKind::Military(MilitaryUnitKind::Regulars),
                 stock_or_required: 100,
@@ -1680,14 +1607,14 @@ mod tests {
                 detail_identity: BATTLE_REPORT_ARMY_IDENTITY,
             });
         }
-        let report = BattleReport {
+        BattleReport {
             participant: Some(BattleReportSideSlot::Left),
             displayed_side: BattleReportSideSlot::Left,
             kind: BattleReportKind::LandBattle,
-            location: BattleReportLocation::Province(ProvinceId::new(0)),
+            location: BattleReportLocation::Province(ProvinceId::new(21)),
             sides: BattleReportSideTable::from_array([
                 BattleReportSide {
-                    nation: NationId::new(1),
+                    nation: player,
                     children,
                     task_force_order: None,
                 },
@@ -1697,8 +1624,115 @@ mod tests {
                     task_force_order: None,
                 },
             ]),
+        }
+    }
+
+    #[test]
+    fn detail_page_count_uses_six_rows_per_page() {
+        assert_eq!(detail_page_count(&land_report(NationId::new(1), 13)), 3);
+    }
+
+    fn report_app() -> anyhow::Result<App> {
+        use bevy::time::TimeUpdateStrategy;
+        let mut parts = crate::ui::test_support::beginning_of_game_parts();
+        let player = parts.turn.active_nation;
+        parts.battle_reports = vec![land_report(player, 7), land_report(player, 1)];
+        let mut app = crate::ui::test_support::retail_app(AppState::BattleReport)?;
+        crate::ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        app.add_plugins(BattleReportPlugin)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::ZERO,
+            ));
+        app.update();
+        Ok(app)
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn only_the_selected_report_blinks_and_idle_markers_stay_unchanged() -> anyhow::Result<()> {
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+        let mut app = report_app()?;
+        let mut markers = app.world_mut().query::<(Entity, &BattleReportMarker)>();
+        let [first, second] = [0, 1].map(|index| {
+            markers
+                .iter(app.world())
+                .find(|(_, marker)| marker.report == index)
+                .unwrap()
+                .0
+        });
+        let view = app
+            .world_mut()
+            .query::<&BattleReportView>()
+            .single(app.world())?;
+        let (next, previous) = (view.next, view.previous);
+        let changed = |world: &World, entity: Entity| {
+            world
+                .entity(entity)
+                .get_ref::<ImageNode>()
+                .unwrap()
+                .last_changed()
         };
-        assert_eq!(detail_page_count(&report), 3);
+        let rect = |world: &World, entity: Entity| world.get::<ImageNode>(entity).unwrap().rect;
+        let initial = [first, second].map(|entity| changed(app.world(), entity));
+        assert_eq!(rect(app.world(), first), Some(marker_rect(1)));
+        assert_eq!(rect(app.world(), second), Some(marker_rect(0)));
+
+        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.world_mut().trigger(Activate { entity: previous });
+        app.update();
+        assert_eq!(
+            [first, second].map(|entity| changed(app.world(), entity)),
+            initial
+        );
+        app.world_mut().trigger(Activate { entity: next });
+        app.update();
+        assert_eq!(rect(app.world(), first), Some(marker_rect(0)));
+        assert_eq!(rect(app.world(), second), Some(marker_rect(1)));
+        let idle_tick = changed(app.world(), first);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            250,
+        )));
+        app.update();
+        assert_eq!(changed(app.world(), first), idle_tick);
+        assert_eq!(rect(app.world(), second), Some(marker_rect(0)));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn detail_book_binds_the_first_page_and_retains_headers_when_paging() -> anyhow::Result<()> {
+        let mut app = report_app()?;
+        let info = app
+            .world_mut()
+            .query::<&BattleReportView>()
+            .single(app.world())?
+            .info;
+        app.world_mut().trigger(Activate { entity: info });
+        app.update();
+        let book = app
+            .world_mut()
+            .query::<&BattleReportDetailView>()
+            .single(app.world())?;
+        let (panel, next, name, flag) = (book.page_panel, book.rcor, book.nat_l, book.flg_l);
+        let headers = |world: &World| {
+            (
+                world.entity(name).get_ref::<Text>().unwrap().last_changed(),
+                world
+                    .entity(flag)
+                    .get_ref::<ImageNode>()
+                    .unwrap()
+                    .last_changed(),
+            )
+        };
+        assert_eq!(app.world().get::<Children>(panel).unwrap().len(), 6);
+        assert!(!app.world().get::<Text>(name).unwrap().0.is_empty());
+        let before = headers(app.world());
+        app.world_mut().trigger(Activate { entity: next });
+        app.update();
+        assert_eq!(app.world().get::<Children>(panel).unwrap().len(), 1);
+        assert_eq!(headers(app.world()), before);
+        Ok(())
     }
 
     #[test]
