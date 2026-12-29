@@ -558,18 +558,20 @@ pub(super) fn render_city_summary(
     let mut show = |view: PlacardView, value: i16| {
         let (node, mut visibility) = placards.get_mut(view.root).expect("bound placard");
         if value == 0 {
-            *visibility = Visibility::Hidden;
+            visibility.set_if_neq(Visibility::Hidden);
             return;
         }
-        *visibility = Visibility::Visible;
+        visibility.set_if_neq(Visibility::Visible);
         let (Val::Px(width), Val::Px(height)) = (node.width, node.height) else {
             return;
         };
         let (left, top) = placard_text_layout(width, height, value);
         let (mut label, mut text) = labels.get_mut(view.text).expect("bound placard label");
-        text.0 = value.to_string();
-        label.left = px(left);
-        label.top = px(top);
+        text.set_if_neq(Text::new(value.to_string()));
+        if (label.left, label.top) != (px(left), px(top)) {
+            label.left = px(left);
+            label.top = px(top);
+        }
     };
     let city = &session
         .game
@@ -633,12 +635,14 @@ pub(in crate::ui::city) fn render_city_buildings(
     for (mut sprite, mut image, mut visibility) in &mut pictures {
         let level = city_building_level(&session.game, nation, sprite.slot);
         let Some(picture) = city_building_picture(city, sprite.slot, level) else {
-            sprite.picture = None;
-            *visibility = Visibility::Hidden;
+            sprite
+                .map_unchanged(|sprite| &mut sprite.picture)
+                .set_if_neq(None);
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
         if sprite.picture == Some(picture) {
-            *visibility = Visibility::Visible;
+            visibility.set_if_neq(Visibility::Visible);
             continue;
         }
         let indexed = assets.indexed_picture(picture);
@@ -651,14 +655,14 @@ pub(in crate::ui::city) fn render_city_buildings(
             apply_index_transparency(picture_image, &indexed, transparent);
         });
         sprite.picture = Some(picture);
-        *visibility = Visibility::Visible;
+        visibility.set_if_neq(Visibility::Visible);
     }
     for (action, mut visibility) in &mut actions {
-        *visibility = if city_building_action_enabled(city, action.slot) {
+        visibility.set_if_neq(if city_building_action_enabled(city, action.slot) {
             Visibility::Visible
         } else {
             Visibility::Hidden
-        };
+        });
     }
 }
 
@@ -693,7 +697,7 @@ mod tests {
     use imperialism_formats::DibPalette;
 
     #[test]
-    fn idle_city_leaves_the_summary_untouched_until_gameplay_changes() {
+    fn city_summary_writes_only_changed_labels() {
         let mut app = App::new();
         app.insert_resource(GameSession::new(
             crate::ui::test_support::beginning_of_game(),
@@ -743,7 +747,16 @@ mod tests {
         assert_eq!(tick(&app), first);
         app.world_mut().resource_mut::<GameSession>().set_changed();
         app.update();
-        assert_ne!(tick(&app), first);
+        assert_eq!(tick(&app), first);
+
+        let expected = app.world().get::<Text>(label).unwrap().clone();
+        app.world_mut().get_mut::<Text>(label).unwrap().0.clear();
+        // An idle frame leaves the widget alone. The next refresh should restore it.
+        app.update();
+        assert!(app.world().get::<Text>(label).unwrap().0.is_empty());
+        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.update();
+        assert_eq!(app.world().get::<Text>(label).unwrap(), &expected);
     }
 
     #[test]

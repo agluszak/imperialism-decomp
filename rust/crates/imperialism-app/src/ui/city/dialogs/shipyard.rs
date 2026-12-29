@@ -34,14 +34,16 @@ const SHIPYARD_MATERIALS: [ResourceKind; 6] = [
 ];
 
 /// Icons remain indexed; recovered numeric labels use the normal UI text path.
+#[derive(Component)]
 pub(in crate::ui::city) struct ShipyardUi {
-    pub(in crate::ui::city) selected: ShipOrderSlot,
+    selected: ShipOrderSlot,
     rows: ShipOrderTable<SelectionRow>,
     ship_name: Entity,
     description: Entity,
     picture: Entity,
     details: Entity,
-    details_text_root: Entity,
+    materials: [[Entity; 2]; SHIPYARD_MATERIALS.len()],
+    stats: [Entity; SHIPYARD_STAT_ORIGINS.len()],
 }
 
 pub(in crate::ui::city) fn bind_shipyard(
@@ -50,7 +52,7 @@ pub(in crate::ui::city) fn bind_shipyard(
     root: Entity,
     tree: &RetailTree,
     state: &GameState,
-) -> ShipyardUi {
+) {
     let nation = MajorNationId::from_nation(state.turn().active_nation).expect("major nation");
     let city = &state.nations().major(nation).city;
     let queue_icons = assets.indexed_picture(PictureId::new(9807));
@@ -86,11 +88,16 @@ pub(in crate::ui::city) fn bind_shipyard(
             } else {
                 commands.entity(button).insert(InteractionDisabled);
             }
-            bind_row_selection(commands, tree, root, bound.row, button, move |view| {
-                if let CityDialogView::Shipyard(s) = view {
-                    s.selected = slot;
-                }
-            });
+            bind_row_selection(
+                commands,
+                tree,
+                root,
+                bound.row,
+                button,
+                move |view: Mut<ShipyardUi>| {
+                    view.map_unchanged(|v| &mut v.selected).set_if_neq(slot);
+                },
+            );
             commands.entity(bound.quantity).insert(InteractionDisabled);
             SelectionRow(button, bound.quantity)
         },
@@ -107,29 +114,26 @@ pub(in crate::ui::city) fn bind_shipyard(
     let details_base = assets.indexed_picture(PictureId::new(9800));
     let details_image = assets.add_image(details_base.to_image(assets.default_dib_palette()));
     commands.entity(dlog).insert(ImageNode::new(details_image));
-    let details_text_root = commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0),
-                top: px(0),
-                width: percent(100),
-                height: percent(100),
-                ..default()
-            },
-            Pickable::IGNORE,
-            ChildOf(dlog),
-        ))
-        .id();
-    ShipyardUi {
+    let materials = std::array::from_fn(|column| {
+        let left = 0x3a + column as i32 * 0x28;
+        [0xb2, 0xe6].map(|baseline| detail_label(commands, assets, dlog, left, baseline, ""))
+    });
+    let stats = std::array::from_fn(|index| {
+        let (left, baseline) = SHIPYARD_STAT_ORIGINS[index];
+        let caption = assets.get_string(0x2736, 0x10 + index as u16);
+        detail_label(commands, assets, dlog, left, baseline, caption);
+        detail_label(commands, assets, dlog, left + 0x3c, baseline, "")
+    });
+    commands.entity(root).insert(ShipyardUi {
         selected: ShipOrderSlot::MerchantEarlyPrimary,
         rows,
         ship_name,
         description,
         picture,
         details: dlog,
-        details_text_root,
-    }
+        materials,
+        stats,
+    });
 }
 
 fn shipyard_queue_pictures(
@@ -152,15 +156,19 @@ fn shipyard_queue_pictures(
 }
 
 pub(in crate::ui::city) fn render_shipyard(
-    view: &ShipyardUi,
-    session: &GameSession,
-    assets: &mut RetailUiAssets,
-    ui: &mut CityUi,
+    view: Single<Ref<ShipyardUi>>,
+    session: Res<GameSession>,
+    mut assets: RetailUiAssets,
+    mut ui: CityUi,
 ) {
+    let view = view.into_inner();
+    if !view.is_changed() && !session.is_changed() {
+        return;
+    }
     let nation = session.active_major_nation();
     for (slot, row) in &view.rows {
         sync_recruitment_row(
-            ui,
+            &mut ui,
             *row,
             slot == view.selected,
             session
@@ -175,6 +183,33 @@ pub(in crate::ui::city) fn render_shipyard(
     if ship_type == ShipType::NoShip {
         return;
     }
+    let costs = ship_order_costs(ship_type);
+    let materials = SHIPYARD_MATERIALS
+        .into_iter()
+        .filter(|&resource| costs[resource] != 0);
+    let mut columns = materials.clone();
+    for [required_label, available_label] in view.materials {
+        let resource = columns.next();
+        if view.is_changed() {
+            ui.visible(required_label, resource.is_some());
+            ui.visible(available_label, resource.is_some());
+        }
+        let Some(resource) = resource else { continue };
+        let required = costs[resource];
+        let available = city.stockpile[resource];
+        if view.is_changed() {
+            ui.text(required_label, required.to_string());
+        }
+        ui.text(available_label, available.to_string());
+        ui.color(
+            available_label,
+            assets.palette_color(if available < required { 0xcb } else { 0xd2 }),
+        );
+    }
+    // Editing an order can affect any stock level but never the ship design.
+    if !view.is_changed() {
+        return;
+    }
     ui.text(view.ship_name, assets.string(ship_type.name_string()));
     ui.text(
         view.description,
@@ -182,54 +217,11 @@ pub(in crate::ui::city) fn render_shipyard(
     );
     ui.image(view.picture, assets.picture(ship_type.detail_picture()));
     let mut picture = assets.indexed_picture(PictureId::new(9800));
-    ui.commands
-        .entity(view.details_text_root)
-        .despawn_children();
-    let (font, layout, line_height, _) =
-        assets.text_style(RetailTextStylePreset::explicit(3, 0, 10, -2));
-    let costs = ship_order_costs(ship_type);
-    for (column, resource) in SHIPYARD_MATERIALS
-        .iter()
-        .filter_map(|&resource| {
-            let required = costs[resource];
-            (required != 0).then_some(resource)
-        })
-        .enumerate()
-    {
-        let text_x = 0x3a + column as i32 * 0x28;
+    for (column, resource) in materials.enumerate() {
+        let left = 0x1a + column as i32 * 0x28;
         let material = assets.indexed_picture(resource.material_picture());
-        picture.blit_keyed_at(&material, IVec2::new(text_x - 0x20, 0x98), 0x10);
-        picture.blit_keyed_at(&material, IVec2::new(text_x - 0x20, 0xcc), 0x10);
-        let required = costs[resource];
-        let available = city.stockpile[resource];
-        for (baseline, value, color) in [
-            (0xb2, required, assets.palette_color(0xd2)),
-            (
-                0xe6,
-                available,
-                if available < required {
-                    assets.palette_color(0xcb)
-                } else {
-                    assets.palette_color(0xd2)
-                },
-            ),
-        ] {
-            ui.commands.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(text_x),
-                    top: px(baseline - 11),
-                    ..default()
-                },
-                Text::new(value.to_string()),
-                font.clone(),
-                layout,
-                line_height,
-                TextColor(color),
-                Pickable::IGNORE,
-                ChildOf(view.details_text_root),
-            ));
-        }
+        picture.blit_keyed_at(&material, IVec2::new(left, 0x98), 0x10);
+        picture.blit_keyed_at(&material, IVec2::new(left, 0xcc), 0x10);
     }
     let capabilities = ship_capabilities(ship_type);
     let values = [
@@ -240,28 +232,9 @@ pub(in crate::ui::city) fn render_shipyard(
         capabilities.navy_priority_weight,
         capabilities.resource_weight,
     ];
-    for (index, &(left, baseline)) in SHIPYARD_STAT_ORIGINS.iter().enumerate() {
-        for (x, value) in [
-            (left, assets.get_string(0x2736, 0x10 + index as u16)),
-            (left + 0x3c, values[index].to_string()),
-        ] {
-            ui.commands.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(x),
-                    top: px(baseline - 11),
-                    ..default()
-                },
-                Text::new(value),
-                font.clone(),
-                layout,
-                line_height,
-                TextColor(assets.palette_color(0xd2)),
-                Pickable::IGNORE,
-                ChildOf(view.details_text_root),
-            ));
-        }
+    for (entity, value) in view.stats.into_iter().zip(values) {
+        ui.text(entity, value.to_string());
     }
-    let image = ui.images.get_mut(view.details).expect("details");
+    let image = ui.images.get(view.details).expect("details");
     assets.replace_image(&image.image, picture.to_image(assets.default_dib_palette()));
 }
