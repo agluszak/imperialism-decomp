@@ -5,7 +5,7 @@
 #![allow(clippy::needless_range_loop)] // parallel C++ index walks
 #![allow(clippy::neg_cmp_op_on_partial_ord)] // retail `!(a < b)` form
 
-use crate::military::{ActionClassScores, ActionClassWeights, TACTICAL_COMPOSITION};
+use crate::military::{ActionClassScores, TACTICAL_COMPOSITION};
 use crate::tactical_tables::*;
 use crate::*;
 use enum_map::{Enum, EnumMap};
@@ -747,13 +747,11 @@ struct TacUnit {
     flag3c: bool,
     side: BattleSide,
     field24: i16,
-    projection: ActionClassScores,
     attack_target: Option<MilitaryUnitId>,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 struct Side {
-    is_our: bool,
     ready: bool,
     auto_play: bool,
     nation: NationId,
@@ -762,18 +760,25 @@ struct Side {
     units: Vec<usize>,
     #[serde(skip)]
     secondary: Vec<usize>,
-    projection_sums: ActionClassScores,
-    baseline_similarity: f32,
-    composition_similarity: f32,
-    max_range: i16,
-    max_non_artillery_range: i16,
     field20: bool,
     allow_broken_targets: bool,
-    has_artillery_or_engineers: bool,
     field_f: bool,
     last_stance: Option<TacticalStance>,
     retreat_toward_north: bool,
     cached_bombard_tile: i32,
+}
+
+/// Calculated from the ready units each time a player selects a strategy.
+#[derive(Default)]
+struct SideMetrics {
+    baseline_similarity: f32,
+    composition_similarity: f32,
+    armor: f32,
+    max_range: i32,
+    max_non_artillery_range: i32,
+    has_active: bool,
+    has_artillery: bool,
+    has_engineers: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -929,11 +934,16 @@ impl<'de> Deserialize<'de> for ArmyBattle {
                 "army battle tile occupant count is not retail-sized",
             ));
         }
+        let mut indices = std::collections::HashMap::with_capacity(battle.units.len());
+        for (index, unit) in battle.units.iter().enumerate() {
+            if indices.insert(unit.source, index).is_some() {
+                return Err(D::Error::custom("army battle has a duplicate source unit"));
+            }
+        }
         let resolve = |source: MilitaryUnitId| {
-            battle
-                .units
-                .iter()
-                .position(|unit| unit.source == source)
+            indices
+                .get(&source)
+                .copied()
                 .ok_or_else(|| D::Error::custom("army battle references an unknown source unit"))
         };
         for target in battle.units.iter().filter_map(|unit| unit.attack_target) {
@@ -1352,22 +1362,15 @@ impl Battle {
         let fort_level = state.map.provinces[battle.province].fort_level();
         let composition = classify_city_gate_terrain(state, battle.province);
 
-        let empty_side = |is_our: bool, nation: NationId, retreat_toward_north: bool| Side {
-            is_our,
+        let empty_side = |nation: NationId, retreat_toward_north: bool| Side {
             ready: false,
             auto_play: nation != state.turn.active_nation,
             nation,
             cursor: 0,
             units: Vec::new(),
             secondary: Vec::new(),
-            projection_sums: ActionClassScores::default(),
-            baseline_similarity: 0.0,
-            composition_similarity: 0.0,
-            max_range: 0,
-            max_non_artillery_range: 0,
             field20: false,
             allow_broken_targets: false,
-            has_artillery_or_engineers: false,
             field_f: false,
             last_stance: None,
             retreat_toward_north,
@@ -1388,8 +1391,8 @@ impl Battle {
             distance_field: [0; TACTICAL_TILE_COUNT],
             units: Vec::new(),
             sides: BattleSideTable::from_array([
-                empty_side(true, battle.attacker_nation, our_retreat_toward_north),
-                empty_side(false, battle.defender_nation, enemy_retreat_toward_north),
+                empty_side(battle.attacker_nation, our_retreat_toward_north),
+                empty_side(battle.defender_nation, enemy_retreat_toward_north),
             ]),
             records: Vec::new(),
             current_side: BattleSide::Defender,
@@ -1475,7 +1478,6 @@ impl Battle {
                 && combat_category(unit.unit_type) == TacticalCombatClass::Infantry,
             side,
             field24: 0,
-            projection: ActionClassScores::default(),
             attack_target: None,
         };
         record.action_points = record.base_action_points();
@@ -1580,7 +1582,7 @@ impl Battle {
         if self.sides[side].units.len() as i32 > free {
             self.prune_to(state, side, free);
         }
-        if self.sides[side].is_our {
+        if side == BattleSide::Attacker {
             self.deploy_attacker(state, side);
         } else {
             self.deploy_defender(state, side);
@@ -2038,15 +2040,6 @@ fn classify_city_gate_terrain(state: &GameState, province: ProvinceId) -> i32 {
     }
 }
 
-fn composition_row(row: usize) -> ActionClassWeights {
-    match row {
-        1 => TACTICAL_COMPOSITION.fort_siege,
-        2 => TACTICAL_COMPOSITION.open_field,
-        3 => TACTICAL_COMPOSITION.fort_garrison,
-        _ => TACTICAL_COMPOSITION.baseline,
-    }
-}
-
 fn compare_deploy_priority(a: &TacUnit, b: &TacUnit) -> i16 {
     const PRIORITY: TacticalCombatClassTable<i16> =
         TacticalCombatClassTable::from_array([1, 0, 2, 0, 0]);
@@ -2203,26 +2196,27 @@ impl Battle {
     }
 
     fn prune_to(&mut self, state: &GameState, side: BattleSide, max_count: i32) {
-        let profile_row = if self.sides[side].is_our {
-            usize::from(self.fort_level != FortLevel::None) + 1
+        // SelectBestUnits uses the opposite fort/open-field rows to CalculateAttributes.
+        let profile = if side == BattleSide::Defender {
+            TACTICAL_COMPOSITION.baseline
+        } else if self.fort_level == FortLevel::None {
+            TACTICAL_COMPOSITION.fort_siege
         } else {
-            0
+            TACTICAL_COMPOSITION.open_field
         };
-        let mut secondary = Vec::new();
-        for ordinal in (1..=self.sides[side].units.len()).rev() {
-            let idx = self.sides[side].units[ordinal - 1];
-            self.compute_projection(state, idx);
-            secondary.push(idx);
-        }
-        secondary.reverse();
+        let mut secondary: Vec<_> = self.sides[side]
+            .units
+            .iter()
+            .map(|&idx| (idx, self.unit_projection(state, idx)))
+            .collect();
         self.sides[side].units.clear();
         let mut remaining = max_count;
         if remaining != 0
-            && let Some(pos) = secondary.iter().position(|&idx| {
+            && let Some(pos) = secondary.iter().position(|&(idx, _)| {
                 self.units[idx].unit_type.tactical_category() == ArmyUnitCategory::Generals
             })
         {
-            let kept = secondary.remove(pos);
+            let (kept, _) = secondary.remove(pos);
             self.sides[side].units.push(kept);
             remaining -= 1;
         }
@@ -2231,23 +2225,23 @@ impl Battle {
             let mut best_ordinal = 0;
             let mut best_score = 0.0f32;
             for candidate_ordinal in 1..secondary.len() {
-                let candidate = secondary[candidate_ordinal - 1];
-                kept_sum.add_assign(self.units[candidate].projection);
-                let score = kept_sum.similarity(composition_row(profile_row));
+                let (_, projection) = secondary[candidate_ordinal - 1];
+                kept_sum.add_assign(projection);
+                let score = kept_sum.similarity(profile);
                 if score > best_score {
                     best_score = score;
                     best_ordinal = candidate_ordinal as i32;
                 }
-                kept_sum.subtract_assign(self.units[candidate].projection);
+                kept_sum.subtract_assign(projection);
             }
             if best_ordinal == 0 || best_ordinal as usize > secondary.len() {
                 continue;
             }
-            let kept = secondary.remove((best_ordinal - 1) as usize);
+            let (kept, projection) = secondary.remove((best_ordinal - 1) as usize);
             self.sides[side].units.push(kept);
-            kept_sum.add_assign(self.units[kept].projection);
+            kept_sum.add_assign(projection);
         }
-        self.sides[side].secondary = secondary;
+        self.sides[side].secondary = secondary.into_iter().map(|(idx, _)| idx).collect();
         for &pruned in &self.sides[side].secondary {
             if let Some(pos) = self.records.iter().position(|&idx| idx == pruned) {
                 self.records.remove(pos);
@@ -2255,60 +2249,51 @@ impl Battle {
         }
     }
 
-    fn compute_projection(&mut self, state: &GameState, idx: usize) {
+    fn unit_projection(&self, state: &GameState, idx: usize) -> ActionClassScores {
         let source = &state.military_units[&self.units[idx].source];
         let quality = source.experience / 100;
         let quality_factor = 1.0 - f64::from(quality) * -0.1;
         let strength_term = self.units[idx].strength as f32 * 0.002;
         let scale = strength_term * quality_factor as f32;
         let weights = source.unit_type.class_weights();
-        self.units[idx].projection = ActionClassScores {
+        ActionClassScores {
             infantry: f32::from(weights.infantry) * scale * strength_term,
             cavalry: f32::from(weights.cavalry) * scale,
             artillery: f32::from(weights.artillery) * scale,
             armor: f32::from(weights.armor) * scale,
             support: f32::from(weights.support) * scale,
-        };
+        }
     }
 
-    fn accumulate_metrics(&mut self, state: &GameState, side: BattleSide) {
-        self.sides[side].max_non_artillery_range = 0;
-        self.sides[side].max_range = 0;
-        self.sides[side].projection_sums = ActionClassScores::default();
-        self.sides[side].has_artillery_or_engineers = false;
-        let units = self.sides[side].units.clone();
-        for idx in units {
-            if self.units[idx].state != TacticalUnitState::Ready {
+    fn side_metrics(&self, state: &GameState, side: BattleSide) -> SideMetrics {
+        let mut metrics = SideMetrics::default();
+        let mut sums = ActionClassScores::default();
+        for &idx in &self.sides[side].units {
+            let unit = &self.units[idx];
+            if unit.state != TacticalUnitState::Ready {
                 continue;
             }
-            self.compute_projection(state, idx);
-            self.sides[side]
-                .projection_sums
-                .add_assign(self.units[idx].projection);
-            let range = self.unit_range(idx) as i16;
-            if range > self.sides[side].max_range {
-                self.sides[side].max_range = range;
-            }
-            if AI_CLASS[self.units[idx].unit_type] != TacticalCombatClass::Artillery
-                && range > self.sides[side].max_non_artillery_range
-            {
-                self.sides[side].max_non_artillery_range = range;
-            }
-            if AI_CLASS[self.units[idx].unit_type] == TacticalCombatClass::Artillery
-                || self.units[idx].unit_type.tactical_category() == ArmyUnitCategory::Engineers
-            {
-                self.sides[side].has_artillery_or_engineers = true;
+            sums.add_assign(self.unit_projection(state, idx));
+            let range = self.unit_range(idx);
+            metrics.max_range = metrics.max_range.max(range);
+            metrics.has_active = true;
+            metrics.has_engineers |=
+                unit.unit_type.tactical_category() == ArmyUnitCategory::Engineers;
+            if AI_CLASS[unit.unit_type] == TacticalCombatClass::Artillery {
+                metrics.has_artillery = true;
+            } else {
+                metrics.max_non_artillery_range = metrics.max_non_artillery_range.max(range);
             }
         }
-        let sums = self.sides[side].projection_sums;
-        let baseline = sums.similarity(TACTICAL_COMPOSITION.baseline);
-        let row = if self.fort_level != FortLevel::None {
-            1
+        let profile = if self.fort_level != FortLevel::None {
+            TACTICAL_COMPOSITION.fort_siege
         } else {
-            2
+            TACTICAL_COMPOSITION.open_field
         };
-        self.sides[side].baseline_similarity = baseline;
-        self.sides[side].composition_similarity = sums.similarity(composition_row(row));
+        metrics.armor = sums.armor;
+        metrics.baseline_similarity = sums.similarity(TACTICAL_COMPOSITION.baseline);
+        metrics.composition_similarity = sums.similarity(profile);
+        metrics
     }
 
     fn site_is_home_capital(&self, state: &GameState, side: BattleSide) -> bool {
@@ -2335,77 +2320,48 @@ impl Battle {
     }
 
     fn select_and_apply_cursor_mode(&mut self, state: &GameState, side: BattleSide) {
-        let opponent = side.opponent();
-        self.accumulate_metrics(state, side);
-        self.accumulate_metrics(state, opponent);
-        let opponent_projection = self.sides[opponent].projection_sums;
-        let opponent_baseline_similarity = self.sides[opponent].baseline_similarity;
-        let opponent_composition_similarity = self.sides[opponent].composition_similarity;
-        let enemy_has_active = self.sides[opponent]
-            .units
-            .iter()
-            .any(|&idx| self.units[idx].state == TacticalUnitState::Ready);
-        self.sides[side].allow_broken_targets = !enemy_has_active;
+        let own = self.side_metrics(state, side);
+        let enemy = self.side_metrics(state, side.opponent());
+        self.sides[side].allow_broken_targets = !enemy.has_active;
         let mut stance;
-        if !self.sides[side].is_our {
-            if !enemy_has_active {
+        if side == BattleSide::Defender {
+            let strength_ratio = own.composition_similarity / enemy.composition_similarity;
+            if !enemy.has_active {
                 stance = TacticalStance::Unopposed;
-            } else if !self.sides[opponent].has_artillery_or_engineers && !self.fort_breached() {
+            } else if !enemy.has_artillery && !enemy.has_engineers && !self.fort_breached() {
                 stance = TacticalStance::Garrison;
-            } else if self.sides[side].composition_similarity / opponent_composition_similarity
-                > CURSOR_STRONG_RATIO
-            {
-                if self.fort_breached() {
-                    stance = TacticalStance::Bombard;
-                } else if self.sides[side].composition_similarity / opponent_composition_similarity
-                    > CURSOR_OVERWHELM_RATIO
-                {
+            } else if strength_ratio > CURSOR_STRONG_RATIO {
+                if self.fort_breached() || strength_ratio > CURSOR_OVERWHELM_RATIO {
                     stance = TacticalStance::Bombard;
                 } else {
                     stance = TacticalStance::Hold;
                 }
-            } else if self.sides[side].baseline_similarity / opponent_composition_similarity
-                < CURSOR_WEAK_RATIO
+            } else if own.baseline_similarity / enemy.composition_similarity < CURSOR_WEAK_RATIO
                 && !self.site_is_home_capital(state, side)
             {
                 stance = TacticalStance::Retreat;
             } else {
-                stance = if self.sides[side].max_range < self.sides[opponent].max_range {
+                stance = if own.max_range < enemy.max_range {
                     TacticalStance::Bombard
                 } else {
                     TacticalStance::Hold
                 };
             }
         } else {
-            let strength_ratio =
-                self.sides[side].composition_similarity / opponent_baseline_similarity;
-            let have_sapper = self.sides[side].units.iter().any(|&idx| {
-                self.units[idx].unit_type.tactical_category() == ArmyUnitCategory::Engineers
-                    && self.units[idx].state == TacticalUnitState::Ready
-            });
-            let have_artillery = self.sides[side].units.iter().any(|&idx| {
-                AI_CLASS[self.units[idx].unit_type] == TacticalCombatClass::Artillery
-                    && self.units[idx].state == TacticalUnitState::Ready
-            });
+            let strength_ratio = own.composition_similarity / enemy.baseline_similarity;
             if !self.fort_breached() {
-                if have_sapper {
+                if own.has_engineers {
                     stance = TacticalStance::Siege;
-                } else if !have_artillery {
-                    stance = TacticalStance::Retreat;
-                } else if self.sides[side].projection_sums.armor / opponent_projection.armor
-                    < CURSOR_ARTILLERY_PARITY
-                {
+                } else if !own.has_artillery || own.armor / enemy.armor < CURSOR_ARTILLERY_PARITY {
                     stance = TacticalStance::Retreat;
                 } else {
                     stance = TacticalStance::Siege;
                 }
-            } else if !enemy_has_active {
+            } else if !enemy.has_active {
                 stance = TacticalStance::Unopposed;
             } else if strength_ratio > CURSOR_STRONG_RATIO {
                 stance = TacticalStance::Assault;
-            } else if !(self.sides[side].projection_sums.armor / opponent_projection.armor
-                < CURSOR_ARTILLERY_SUPERIORITY)
-                && have_artillery
+            } else if !(own.armor / enemy.armor < CURSOR_ARTILLERY_SUPERIORITY) && own.has_artillery
             {
                 stance = TacticalStance::Siege;
             } else if !(strength_ratio < CURSOR_ASSAULT_RATIO) {
@@ -2428,17 +2384,17 @@ impl Battle {
             return;
         }
         self.sides[side].last_stance = Some(stance);
-        self.apply_stance(side, stance);
-    }
-
-    fn apply_stance(&mut self, side: BattleSide, stance: TacticalStance) {
         match stance {
             TacticalStance::Hold => self.stance_hold(side),
             TacticalStance::Retreat => self.stance_retreat(side),
             TacticalStance::Bombard => self.stance_bombard(side),
-            TacticalStance::Siege => self.stance_siege(side),
-            TacticalStance::Assault => self.stance_assault(side),
-            TacticalStance::Standoff => self.stance_standoff(side),
+            TacticalStance::Siege => self.stance_siege(side, enemy.max_non_artillery_range),
+            TacticalStance::Assault => {
+                self.stance_assault_or_standoff(side, 5, enemy.max_non_artillery_range)
+            }
+            TacticalStance::Standoff => {
+                self.stance_assault_or_standoff(side, 2, enemy.max_non_artillery_range)
+            }
             TacticalStance::Unopposed => self.stance_unopposed(side),
             TacticalStance::Garrison => self.stance_garrison(side),
         }
@@ -2491,9 +2447,8 @@ impl Battle {
         }
     }
 
-    fn stance_siege(&mut self, side: BattleSide) {
+    fn stance_siege(&mut self, side: BattleSide, opponent_range: i32) {
         let enemy_artillery = self.opponent_has_artillery(side);
-        let opponent_range = self.sides[side.opponent()].max_non_artillery_range;
         let wall_up = self.tiles[174].deploy_mark.is_fort_wall();
         for &idx in &self.sides[side].units.clone() {
             if self.units[idx].unit_type.tactical_category() == ArmyUnitCategory::Engineers {
@@ -2501,11 +2456,7 @@ impl Battle {
                 continue;
             }
             self.units[idx].ai_state = match AI_CLASS[self.units[idx].unit_type] {
-                TacticalCombatClass::Infantry
-                    if self.unit_range(idx) > i32::from(opponent_range) =>
-                {
-                    0x11
-                }
+                TacticalCombatClass::Infantry if self.unit_range(idx) > opponent_range => 0x11,
                 TacticalCombatClass::Infantry
                     if self.units[idx].unit_type.tactical_category()
                         == ArmyUnitCategory::LightInfantry =>
@@ -2530,24 +2481,11 @@ impl Battle {
         }
     }
 
-    fn stance_assault(&mut self, side: BattleSide) {
-        self.stance_assault_or_standoff(side, 5);
-    }
-
-    fn stance_standoff(&mut self, side: BattleSide) {
-        self.stance_assault_or_standoff(side, 2);
-    }
-
-    fn stance_assault_or_standoff(&mut self, side: BattleSide, flank: i32) {
+    fn stance_assault_or_standoff(&mut self, side: BattleSide, flank: i32, opponent_range: i32) {
         let enemy_artillery = self.opponent_has_artillery(side);
-        let opponent_range = self.sides[side.opponent()].max_non_artillery_range;
         for &idx in &self.sides[side].units.clone() {
             self.units[idx].ai_state = match AI_CLASS[self.units[idx].unit_type] {
-                TacticalCombatClass::Infantry
-                    if self.unit_range(idx) > i32::from(opponent_range) =>
-                {
-                    0x11
-                }
+                TacticalCombatClass::Infantry if self.unit_range(idx) > opponent_range => 0x11,
                 TacticalCombatClass::Infantry
                     if self.units[idx].unit_type.tactical_category()
                         == ArmyUnitCategory::LightInfantry =>
@@ -2766,7 +2704,7 @@ impl Battle {
         let mut best_score = -99999;
         let mut distance_built = false;
         if weights[8] > 0 {
-            self.build_distance_field(self.sides[side].is_our);
+            self.build_distance_field(side == BattleSide::Attacker);
             distance_built = true;
         }
         for tile in 0..TACTICAL_TILE_COUNT as i32 {
@@ -4029,23 +3967,16 @@ mod tests {
     use super::*;
     use crate::test_support::game_state;
 
-    fn side(is_our: bool) -> Side {
+    fn side() -> Side {
         Side {
-            is_our,
             ready: false,
             auto_play: false,
             nation: NationId::new(0),
             cursor: 0,
             units: Vec::new(),
             secondary: Vec::new(),
-            projection_sums: ActionClassScores::default(),
-            baseline_similarity: 0.0,
-            composition_similarity: 0.0,
-            max_range: 0,
-            max_non_artillery_range: 0,
             field20: false,
             allow_broken_targets: false,
-            has_artillery_or_engineers: false,
             field_f: false,
             last_stance: None,
             retreat_toward_north: false,
@@ -4069,7 +4000,6 @@ mod tests {
             flag3c: false,
             side,
             field24: 0,
-            projection: ActionClassScores::default(),
             attack_target: None,
         }
     }
@@ -4087,7 +4017,7 @@ mod tests {
             threat: [0; TACTICAL_TILE_COUNT],
             distance_field: [0; TACTICAL_TILE_COUNT],
             units: Vec::new(),
-            sides: BattleSideTable::from_array([side(true), side(false)]),
+            sides: BattleSideTable::from_array([side(), side()]),
             records: Vec::new(),
             current_side: BattleSide::Defender,
             selected: None,
@@ -4208,15 +4138,12 @@ mod tests {
                 strength: 500,
                 ..unit(0, BattleSide::Defender)
             });
-            battle.compute_projection(&state, index);
+            let projection = battle.unit_projection(&state, index);
 
             assert_eq!(kind.class_weights().components(), expected);
             let scores = state.stationed_unit_scores(ProvinceId::new(province));
             assert_eq!(scores.components(), expected.map(f32::from));
-            assert_eq!(
-                battle.units[index].projection.components(),
-                expected.map(f32::from)
-            );
+            assert_eq!(projection.components(), expected.map(f32::from));
         }
     }
 
@@ -4341,6 +4268,40 @@ mod tests {
         assert_eq!(next.center, TacticalHex::from_index(origin + 1));
         assert_eq!(restored.cycle_selected_army_target(), Ok(next));
         assert_eq!(restored.army_battle(), state.army_battle());
+    }
+
+    #[test]
+    fn refreshing_unchanged_strategy_does_not_change_saved_battle_after_damage() {
+        let (mut state, _, _) = pending_regulars_vs_militia();
+        let mut battle = ArmyBattle {
+            inner: Battle::init(&mut state),
+        };
+        let defender = BattleSide::Defender;
+        let attacker = battle.inner.sides[BattleSide::Attacker].units[0];
+        battle.inner.units[attacker].strength = 50;
+        battle.inner.select_and_apply_cursor_mode(&state, defender);
+        assert!(battle.inner.sides[defender].last_stance == Some(TacticalStance::Bombard));
+        battle.inner.units[attacker].strength -= 10;
+
+        let encoded = serde_json::to_vec(&battle).unwrap();
+        let mut restored: ArmyBattle = serde_json::from_slice(&encoded).unwrap();
+        restored
+            .inner
+            .select_and_apply_cursor_mode(&state, defender);
+        assert_eq!(restored, battle);
+        assert_eq!(serde_json::to_vec(&restored).unwrap(), encoded);
+    }
+
+    #[test]
+    fn battle_rejects_ambiguous_source_unit_references() {
+        let (mut state, _, _) = pending_regulars_vs_militia();
+        let mut battle = ArmyBattle {
+            inner: Battle::init(&mut state),
+        };
+        battle.inner.units[1].source = battle.inner.units[0].source;
+        let encoded = serde_json::to_vec(&battle).unwrap();
+        let error = serde_json::from_slice::<ArmyBattle>(&encoded).unwrap_err();
+        assert!(error.to_string().contains("duplicate source unit"));
     }
 
     #[test]
