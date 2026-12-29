@@ -297,6 +297,8 @@ impl StrategicView {
 pub(crate) struct StrategicMapSession {
     pub selection: StrategicSelection,
     pub view: StrategicView,
+    /// Selection feedback waits for earlier turn-start dialogs to close.
+    pub pending_completion: Option<CivilianCompletion>,
 }
 
 impl StrategicMapSession {
@@ -304,6 +306,7 @@ impl StrategicMapSession {
         Self {
             selection: StrategicSelection::Civilian(None),
             view: StrategicView::Detailed { origin },
+            pending_completion: None,
         }
     }
 
@@ -428,12 +431,20 @@ impl StrategicMapSession {
         }
     }
 
+    pub(super) fn idle_civilian_for_cycle(
+        &mut self,
+        game: &mut GameState,
+    ) -> Option<(CivilianUnitId, Option<TileId>)> {
+        let (id, unit) = game.first_idle_civilian(game.turn().active_nation)?;
+        let tile = unit.location().tile();
+        if let Some(completion) = game.take_civilian_completion(id) {
+            self.pending_completion = Some(completion);
+        }
+        Some((id, tile))
+    }
+
     fn try_select_next_civilian(&mut self, game: &mut GameState) -> bool {
-        let nation = game.turn().active_nation;
-        let Some((id, tile)) = game
-            .first_idle_civilian(nation)
-            .map(|(id, unit)| (id, unit.location().tile()))
-        else {
+        let Some((id, tile)) = self.idle_civilian_for_cycle(game) else {
             return false;
         };
         self.apply(

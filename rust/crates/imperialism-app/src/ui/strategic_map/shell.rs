@@ -117,11 +117,13 @@ fn spawn_strategic_map(mut commands: Commands) {
         .insert((StrategicMapRoot, DespawnOnExit(AppState::StrategicMap)));
 }
 
-fn enter_strategic_map_view(session: Res<GameSession>, mut map: ResMut<StrategicMapSession>) {
-    let nation = session.game.turn().active_nation;
-    let idle = session.game.first_idle_civilian(nation).map(|(id, _)| id);
-    map.selection = StrategicSelection::Civilian(idle);
-    if let Some(tile) = session.game.first_idle_civilian_tile(nation) {
+fn enter_strategic_map_view(
+    mut session: ResMut<GameSession>,
+    mut map: ResMut<StrategicMapSession>,
+) {
+    let idle = map.idle_civilian_for_cycle(&mut session.game);
+    map.selection = StrategicSelection::Civilian(idle.map(|(id, _)| id));
+    if let Some((_, Some(tile))) = idle {
         map.view = StrategicView::Detailed {
             origin: session.game.map().viewport_origin_centered_on(tile),
         };

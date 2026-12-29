@@ -1,5 +1,15 @@
 use crate::*;
 
+/// One-shot feedback delivered when TCivMgr::Cycle activates an idle unit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CivilianCompletion {
+    MineralsDiscovered,
+    Rail,
+    Depot,
+    Port,
+    Development(CivilianUnitKind),
+}
+
 /// A recovered civilian work-order kind.
 #[derive(Clone, Debug, serde::Deserialize, Eq, PartialEq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,6 +29,7 @@ pub enum CivilianWorkOrder {
 }
 
 impl CivilianWorkOrder {
+    /// True when this order becomes idle on this turn.
     fn advance(&mut self) -> bool {
         let turns = match self {
             Self::LayRail { turns, .. }
@@ -28,9 +39,8 @@ impl CivilianWorkOrder {
             | Self::DevelopResource { turns, .. }
             | Self::BuildFort { turns, .. }
             | Self::PurchaseLand { turns, .. } => turns,
-            Self::Idle | Self::Redeploy { .. } | Self::Sleep | Self::Later | Self::Done => {
-                unreachable!("only civilian work orders advance")
-            }
+            Self::Sleep | Self::Idle => return false,
+            Self::Redeploy { .. } | Self::Later | Self::Done => return true,
         };
         *turns -= 1;
         *turns == 0
@@ -187,6 +197,16 @@ impl GameState {
         }
     }
 
+    /// Consume feedback only on an automatic cycle. Manual activation leaves
+    /// the marker intact, as does a cycle while the unit is still working.
+    pub fn take_civilian_completion(&mut self, id: CivilianUnitId) -> Option<CivilianCompletion> {
+        let unit = self.civilian_units.get_mut(&id)?;
+        if unit.nation != self.turn.active_nation || unit.order != CivilianWorkOrder::Idle {
+            return None;
+        }
+        unit.completion.take()
+    }
+
     /// `TCivMgr::ResolveCivilianTileOrderActionCode` for a selected civilian.
     pub fn civilian_tile_action(&self, unit: CivilianUnitId, tile: TileId) -> CivilianTileAction {
         let Some(selected) = self.civilian_units.get(&unit) else {
@@ -337,6 +357,12 @@ impl GameState {
                     unit,
                     CivilianWorkOrder::DevelopResource { source, turns: 3 },
                 );
+                // Development sets the marker on issue, unlike construction.
+                let worker = self
+                    .civilian_units
+                    .get_mut(&unit)
+                    .expect("selected civilian");
+                worker.completion = Some(CivilianCompletion::Development(worker.unit_type));
                 Ok(CivilianTileAction::DevelopResource)
             }
             CivilianTileAction::PurchaseLand => {
@@ -1003,94 +1029,35 @@ impl GameState {
     }
 
     fn continue_civilian_order(&mut self, id: CivilianUnitId) {
-        enum Completion {
-            None,
-            Idle,
-            Rail(RailSegment),
-            Depot,
-            Port,
-            Prospect,
-            Develop,
-            Fort,
-            Purchase,
-        }
-        let order = &mut self
+        let unit = self
             .civilian_units
             .get_mut(&id)
-            .expect("civilian remains present")
-            .order;
-        let completion = match order {
-            CivilianWorkOrder::Sleep => Completion::None,
+            .expect("civilian remains present");
+        if !unit.order.advance() {
+            return;
+        }
+        match std::mem::replace(&mut unit.order, CivilianWorkOrder::Idle) {
+            CivilianWorkOrder::LayRail { segment, .. } => {
+                unit.completion = Some(CivilianCompletion::Rail);
+                self.complete_rail_construction(segment);
+            }
+            CivilianWorkOrder::BuildDepot { .. } => {
+                unit.completion = Some(CivilianCompletion::Depot);
+                self.complete_depot_construction(id);
+            }
+            CivilianWorkOrder::BuildPort { .. } => {
+                unit.completion = Some(CivilianCompletion::Port);
+                self.complete_port_construction(id);
+            }
+            CivilianWorkOrder::Prospect { .. } => self.complete_prospecting(id),
+            CivilianWorkOrder::DevelopResource { .. } => self.complete_resource_development(id),
+            CivilianWorkOrder::BuildFort { .. } => self.complete_fort_construction(id),
+            CivilianWorkOrder::PurchaseLand { .. } => self.complete_land_purchase(id),
             CivilianWorkOrder::Idle
             | CivilianWorkOrder::Later
             | CivilianWorkOrder::Done
-            | CivilianWorkOrder::Redeploy { .. } => Completion::Idle,
-            CivilianWorkOrder::LayRail { segment, .. } => {
-                let segment = *segment;
-                if order.advance() {
-                    Completion::Rail(segment)
-                } else {
-                    Completion::None
-                }
-            }
-            CivilianWorkOrder::BuildDepot { .. } => {
-                if order.advance() {
-                    Completion::Depot
-                } else {
-                    Completion::None
-                }
-            }
-            CivilianWorkOrder::BuildPort { .. } => {
-                if order.advance() {
-                    Completion::Port
-                } else {
-                    Completion::None
-                }
-            }
-            CivilianWorkOrder::Prospect { .. } => {
-                if order.advance() {
-                    Completion::Prospect
-                } else {
-                    Completion::None
-                }
-            }
-            CivilianWorkOrder::DevelopResource { .. } => {
-                if order.advance() {
-                    Completion::Develop
-                } else {
-                    Completion::None
-                }
-            }
-            CivilianWorkOrder::BuildFort { .. } => {
-                if order.advance() {
-                    Completion::Fort
-                } else {
-                    Completion::None
-                }
-            }
-            CivilianWorkOrder::PurchaseLand { .. } => {
-                if order.advance() {
-                    Completion::Purchase
-                } else {
-                    Completion::None
-                }
-            }
-        };
-        match completion {
-            Completion::None => {}
-            Completion::Idle => {
-                self.civilian_units
-                    .get_mut(&id)
-                    .expect("civilian remains present")
-                    .order = CivilianWorkOrder::Idle
-            }
-            Completion::Rail(segment) => self.complete_rail_construction(id, segment),
-            Completion::Depot => self.complete_depot_construction(id),
-            Completion::Port => self.complete_port_construction(id),
-            Completion::Prospect => self.complete_prospecting(id),
-            Completion::Develop => self.complete_resource_development(id),
-            Completion::Fort => self.complete_fort_construction(id),
-            Completion::Purchase => self.complete_land_purchase(id),
+            | CivilianWorkOrder::Sleep
+            | CivilianWorkOrder::Redeploy { .. } => {}
         }
     }
 
@@ -1190,10 +1157,6 @@ impl GameState {
         } else {
             tile_state.development.surface.advance();
         }
-        self.civilian_units
-            .get_mut(&id)
-            .expect("civilian remains present")
-            .order = CivilianWorkOrder::Idle;
     }
 
     /// Completes one retail `LayRail` order.
@@ -1201,7 +1164,7 @@ impl GameState {
     /// A completed rail section becomes a pair of permanent directional
     /// transport links. The pending rail links are placed when the order is
     /// issued and therefore remain unchanged here.
-    fn complete_rail_construction(&mut self, id: CivilianUnitId, segment: RailSegment) {
+    fn complete_rail_construction(&mut self, segment: RailSegment) {
         let source = segment.origin();
         let destination = segment.destination();
         let direction = segment.direction();
@@ -1209,10 +1172,6 @@ impl GameState {
         self.map[destination]
             .transport_links
             .insert_direction(direction.opposite());
-        self.civilian_units
-            .get_mut(&id)
-            .expect("civilian remains present")
-            .order = CivilianWorkOrder::Idle;
     }
 
     fn complete_prospecting(&mut self, id: CivilianUnitId) {
@@ -1224,10 +1183,28 @@ impl GameState {
         let owner = MajorNationId::from_nation(unit.owner_nation)
             .expect("prospectors belong to a major nation");
         self.map[tile].development.resource_visible_to_majors[owner] = true;
-        self.civilian_units
-            .get_mut(&id)
-            .expect("civilian remains present")
-            .order = CivilianWorkOrder::Idle;
+        // TMapMgr::AreMineralsPresent checks raw code zero (cotton) before
+        // scanning either slot. An absent resource is encoded as -1.
+        let resources = self.map[tile].edge_resources;
+        if self.nations.major(owner).economy.diplomacy_eligible
+            && resources[0] != Some(ResourceKind::Cotton)
+            && resources
+                .into_iter()
+                .flatten()
+                .any(|resource| match resource {
+                    ResourceKind::Coal
+                    | ResourceKind::Iron
+                    | ResourceKind::Gems
+                    | ResourceKind::Gold => true,
+                    ResourceKind::Oil => self.technology.advanced_production_unlocked(),
+                    _ => false,
+                })
+        {
+            self.civilian_units
+                .get_mut(&id)
+                .expect("prospector")
+                .completion = Some(CivilianCompletion::MineralsDiscovered);
+        }
     }
 
     fn complete_land_purchase(&mut self, id: CivilianUnitId) {
@@ -1239,10 +1216,6 @@ impl GameState {
         let owner = MajorNationId::from_nation(unit.owner_nation)
             .expect("developers belong to a major nation");
         self.map[tile].secondary_owner_nation = Some(owner);
-        self.civilian_units
-            .get_mut(&id)
-            .expect("civilian remains present")
-            .order = CivilianWorkOrder::Idle;
     }
 
     fn complete_fort_construction(&mut self, id: CivilianUnitId) {
@@ -1258,10 +1231,6 @@ impl GameState {
                 .insert(TileFlags::PROVINCE_CAPITAL_FORTIFICATION);
             self.map.provinces[province].increment_fort_level();
         }
-        self.civilian_units
-            .get_mut(&id)
-            .expect("civilian remains present")
-            .order = CivilianWorkOrder::Idle;
     }
 
     fn complete_depot_construction(&mut self, id: CivilianUnitId) {
@@ -1274,10 +1243,6 @@ impl GameState {
             .expect("engineers belong to a major nation");
         self.queue_depot_construction(tile, nation);
         let _ = self.apply_town_transport_links(nation);
-        self.civilian_units
-            .get_mut(&id)
-            .expect("civilian remains present")
-            .order = CivilianWorkOrder::Idle;
     }
 
     fn complete_port_construction(&mut self, id: CivilianUnitId) {
@@ -1290,10 +1255,6 @@ impl GameState {
             .expect("engineers belong to a major nation");
         self.queue_port_construction(tile, nation);
         let _ = self.apply_town_transport_links(nation);
-        self.civilian_units
-            .get_mut(&id)
-            .expect("civilian remains present")
-            .order = CivilianWorkOrder::Idle;
     }
 
     pub(crate) fn queue_depot_construction(&mut self, tile: TileId, nation: MajorNationId) {
@@ -1689,7 +1650,14 @@ mod tests {
             900
         );
 
+        assert_eq!(state.take_civilian_completion(unit), None);
         state.advance_civilian_work(unit);
+        state.activate_civilian_selection(unit);
+        assert_eq!(
+            state.take_civilian_completion(unit),
+            Some(CivilianCompletion::Rail)
+        );
+        assert_eq!(state.take_civilian_completion(unit), None);
         assert!(state.map[origin].transport_links.contains(east));
         assert!(state.map[destination].transport_links.contains(west));
         assert_eq!(
@@ -1914,6 +1882,15 @@ mod tests {
             CivilianTileAction::DevelopResource
         );
 
+        state.nations.major_mut(major).common.treasury = 100;
+        state.issue_civilian_tile_order(miner, target).unwrap();
+        assert_eq!(state.take_civilian_completion(miner), None);
+        state.cancel_civilian_work_order(miner).unwrap();
+        assert_eq!(
+            state.take_civilian_completion(miner),
+            Some(CivilianCompletion::Development(CivilianUnitKind::Miner))
+        );
+
         state.map[target].development.resource_visible_to_majors[MajorNationId::new(1)] = false;
         state.activate_civilian_selection(miner);
         assert_eq!(
@@ -2088,6 +2065,50 @@ mod tests {
     }
 
     #[test]
+    fn prospecting_always_reveals_but_only_eligible_discoveries_notify() {
+        use ResourceKind::*;
+        let mut state = crate::test_support::game_state();
+        let tile = interior().0;
+        let nation = MajorNationId::new(0);
+        let id = civilian_on(
+            &mut state,
+            2,
+            CivilianUnitKind::Prospector,
+            tile,
+            CivilianWorkOrder::Idle,
+            nation.nation(),
+        );
+        for (resources, eligible, oil, notify) in [
+            ([None, None], true, true, false),
+            ([Some(Cotton), Some(Iron)], true, false, false),
+            ([None, Some(Iron)], true, false, true),
+            ([Some(Coal), None], false, false, false),
+            ([Some(Oil), None], true, false, false),
+            ([Some(Oil), None], true, true, true),
+            ([Some(Grain), Some(Gems)], true, false, true),
+            ([Some(Gold), None], true, false, true),
+        ] {
+            state.nations.major_mut(nation).economy.diplomacy_eligible = eligible;
+            state.technology.global_unlocks_by_technology[Technology::OilDrilling] = oil;
+            state.map[tile].edge_resources = resources;
+            state.map[tile].development.resource_visible_to_majors[nation] = false;
+            state.set_civilian_work_order(
+                id,
+                CivilianWorkOrder::Prospect {
+                    source: tile,
+                    turns: 1,
+                },
+            );
+            state.advance_civilian_work(id);
+            assert!(state.map[tile].development.resource_visible_to_majors[nation]);
+            assert_eq!(
+                state.take_civilian_completion(id),
+                notify.then_some(CivilianCompletion::MineralsDiscovered)
+            );
+        }
+    }
+
+    #[test]
     fn do_civilians_completes_remaining_work_orders_and_idles_redeploy() {
         let mut state = crate::test_support::game_state();
         let geometry = MapGeometry::new(MapTopology::Bounded);
@@ -2231,6 +2252,18 @@ mod tests {
 
         state.do_civilians();
 
+        for (id, expected) in [
+            (2, None),
+            (3, None),
+            (4, None),
+            (5, Some(CivilianCompletion::Depot)),
+            (6, Some(CivilianCompletion::Port)),
+        ] {
+            assert_eq!(
+                state.take_civilian_completion(CivilianUnitId::new(id)),
+                expected
+            );
+        }
         assert!(
             state.map[prospect_tile]
                 .development

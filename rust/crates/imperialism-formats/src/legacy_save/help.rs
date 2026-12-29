@@ -2,7 +2,7 @@
 
 use super::model::LegacyFixedRecordList;
 use crate::legacy_stream::{LegacyStream, LegacyWriter};
-use imperialism_core::NationId;
+use imperialism_core::{CivilianCompletion, NationId};
 
 const RECORD_SIZE: u16 = 14;
 
@@ -186,6 +186,20 @@ impl HelpIndex {
         }
     }
 
+    /// THelpMgr::CheckUnitAdvice. All development professions share one tip.
+    pub fn record_civilian_completion(&mut self, completion: CivilianCompletion) -> bool {
+        let (slot, threshold) = match completion {
+            CivilianCompletion::MineralsDiscovered => (0, 1),
+            CivilianCompletion::Rail => (1, 3),
+            CivilianCompletion::Depot => (2, 1),
+            CivilianCompletion::Port => (3, 1),
+            CivilianCompletion::Development(_) => (4, 1),
+        };
+        let count = &mut self.civilian_completion_counters[slot];
+        *count = count.wrapping_add(1);
+        *count == threshold
+    }
+
     pub fn trade_advice_detail_level(&self) -> i16 {
         self.trade_advice_detail_level
     }
@@ -204,6 +218,31 @@ impl HelpIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_thresholds_resume_from_saved_signed_counts() {
+        use CivilianCompletion::*;
+        use imperialism_core::CivilianUnitKind::{Farmer, Miner};
+        let mut index = HelpIndex::default();
+        for (event, due) in [
+            (Rail, false),
+            (Depot, true),
+            (Rail, false),
+            (Development(Miner), true),
+            (MineralsDiscovered, true),
+            (Development(Farmer), false),
+            (Port, true),
+        ] {
+            assert_eq!(index.record_civilian_completion(event), due);
+        }
+        assert_eq!(index.civilian_completion_counters, [1, 2, 1, 1, 2]);
+        let mut index = HelpIndex::from_records(index.records(), [1, 2, 1, i16::MAX, 2], 1);
+        assert!(index.record_civilian_completion(Rail));
+        for event in [Rail, Depot, Port, MineralsDiscovered, Development(Miner)] {
+            assert!(!index.record_civilian_completion(event));
+        }
+        assert_eq!(index.civilian_completion_counters, [2, 4, 2, i16::MIN, 3]);
+    }
 
     #[test]
     fn trade_advice_cycles_only_the_three_known_detail_levels() {

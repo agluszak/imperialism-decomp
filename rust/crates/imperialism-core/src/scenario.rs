@@ -189,6 +189,7 @@ impl GameState {
                         unit_type: *kind,
                         location: CivilianLocation::OnMap(*tile),
                         order: CivilianWorkOrder::Idle,
+                        completion: None,
                         owner_nation: owner,
                         roster_id: 0,
                         registered: false,

@@ -30,6 +30,7 @@ mod units;
 use army_toolbar::{bind_army_toolbar, register as register_army_toolbar};
 use borders::compose_strategic_borders;
 use civilian_toolbar::{bind_civilian_toolbar, register_civilian_toolbar};
+pub(super) use map_click::completion_sound;
 use map_click::{on_strategic_map_click, register as register_map_click};
 pub(crate) use map_interaction::{
     MapAction, MapEdges, StrategicMapSession, StrategicSelection, StrategicView,

@@ -419,17 +419,30 @@ const fn civilian_order_sound(
         CivilianTileAction::MoveUnit => Some(SoundId::new(0x2328)),
         CivilianTileAction::EngineerDirection14
         | CivilianTileAction::EngineerDirection03
-        | CivilianTileAction::EngineerDirection25 => Some(SoundId::new(0x2329)),
+        | CivilianTileAction::EngineerDirection25 => completion_sound(CivilianCompletion::Rail),
         CivilianTileAction::Prospect => Some(SoundId::new(0x232e)),
         CivilianTileAction::DevelopResource => match kind {
-            Some(CivilianUnitKind::Miner) => Some(SoundId::new(0x232d)),
-            Some(CivilianUnitKind::Farmer) => Some(SoundId::new(0x2332)),
-            Some(CivilianUnitKind::Forester) => Some(SoundId::new(0x2331)),
-            Some(CivilianUnitKind::Rancher) => Some(SoundId::new(0x2333)),
-            Some(CivilianUnitKind::Developer) => Some(SoundId::new(0x2335)),
-            Some(CivilianUnitKind::Driller) => Some(SoundId::new(0x2339)),
-            _ => None,
+            Some(kind) => completion_sound(CivilianCompletion::Development(kind)),
+            None => None,
         },
+        _ => None,
+    }
+}
+
+pub(in crate::ui) const fn completion_sound(completion: CivilianCompletion) -> Option<SoundId> {
+    use CivilianCompletion::*;
+    use CivilianUnitKind::*;
+    match completion {
+        Rail => Some(SoundId::new(0x2329)),
+        Depot => Some(SoundId::new(0x232a)),
+        Port => Some(SoundId::new(0x232b)),
+        MineralsDiscovered => Some(SoundId::new(0x232f)),
+        Development(Miner) => Some(SoundId::new(0x232d)),
+        Development(Farmer) => Some(SoundId::new(0x2332)),
+        Development(Forester) => Some(SoundId::new(0x2331)),
+        Development(Rancher) => Some(SoundId::new(0x2333)),
+        Development(Developer) => Some(SoundId::new(0x2335)),
+        Development(Driller) => Some(SoundId::new(0x2339)),
         _ => None,
     }
 }

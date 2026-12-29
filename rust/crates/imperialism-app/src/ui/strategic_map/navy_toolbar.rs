@@ -359,7 +359,7 @@ mod tests {
                 zone: None,
                 force: Some(cautious),
             },
-            view: Default::default(),
+            ..default()
         });
 
         app.update();

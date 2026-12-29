@@ -1284,3 +1284,36 @@ fn slot_headers_use_elapsed_years_and_standalone_session_word() {
         assert_eq!(loaded.game.turn().economic_turn, 43);
     }
 }
+
+#[test]
+fn management_visits_and_advice_history_survive_a_v62_save() {
+    let mut session = load_game_from_bytes(RETAIL_FIXTURE, game_context()).unwrap();
+    session
+        .game
+        .visit_management_screen(ManagementScreen::Diplomacy);
+    let history = &mut session.help_index;
+    history.cycle_trade_advice();
+    for _ in 0..2 {
+        assert!(!history.record_civilian_completion(CivilianCompletion::Rail));
+    }
+    let bytes = LegacySaveV62::from_game_state(
+        &session.game,
+        session.map_view_origin,
+        &session.city_windows,
+        &session.battle_report_text,
+        history,
+        "Advice",
+    )
+    .to_bytes();
+    let mut reloaded = load_game_from_bytes(&bytes, game_context()).unwrap();
+    assert_eq!(
+        reloaded.game.diplomacy().last_diplomatic_effort_turn,
+        session.game.turn().economic_turn as i16
+    );
+    assert_eq!(reloaded.help_index, *history);
+    assert!(
+        reloaded
+            .help_index
+            .record_civilian_completion(CivilianCompletion::Rail)
+    );
+}

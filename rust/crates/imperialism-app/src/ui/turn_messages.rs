@@ -6,7 +6,7 @@ use super::fill_brackets;
 use super::linger::{Minister, MinisterHeading, bind_linger_dialog, spawn_linger_dialog};
 use super::preferences::GamePreferences;
 use super::retail::{RetailTree, RetailUiAssets};
-use super::session::GameSession;
+use super::session::{Briefings, GameSession};
 use super::strategic_map::StrategicMapSession;
 use super::window::no_modal;
 use crate::media::RetailAudioAssets;
@@ -14,8 +14,8 @@ use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use imperialism_core::{
-    CityGap, GameState, LandSale, MilitaryUnitKind, ProducedUnit, TurnAdvice, TurnAlert,
-    TurnReward, TurnSummary,
+    CityGap, CivilianCompletion, Difficulty, GameState, LandSale, MilitaryUnitKind, ProducedUnit,
+    TurnAdvice, TurnAlert, TurnReward, TurnSummary,
 };
 use imperialism_formats::SoundId;
 use std::collections::VecDeque;
@@ -31,6 +31,9 @@ impl Plugin for TurnMessagesPlugin {
                 Update,
                 (
                     show_next.run_if(no_modal),
+                    show_completion
+                        .run_if(in_state(AppState::StrategicMap))
+                        .run_if(no_modal),
                     super::turn_rewards::bind,
                     bind_notice,
                 )
@@ -57,6 +60,7 @@ enum Notice {
     Alert(TurnAlert),
     Advice(TurnAdvice),
     LandSale(LandSale),
+    Civilian(CivilianCompletion),
 }
 
 fn queue(commands: &mut Commands, screen: AppState, messages: VecDeque<Message>) {
@@ -179,6 +183,31 @@ fn show_next(
     }
 }
 
+fn show_completion(
+    mut commands: Commands,
+    mut map: ResMut<StrategicMapSession>,
+    session: Res<GameSession>,
+    mut briefings: ResMut<Briefings>,
+    mut audio: RetailAudioAssets,
+) {
+    let Some(completion) = map.pending_completion else {
+        return;
+    };
+    map.pending_completion = None;
+    if let Some(sound) = super::strategic_map::completion_sound(completion) {
+        audio.play(&mut commands, sound);
+    }
+    if session.game.turn().difficulty == Difficulty::Introductory
+        && briefings.0.record_civilian_completion(completion)
+    {
+        spawn_linger_dialog(
+            &mut commands,
+            Notice::Civilian(completion),
+            AppState::StrategicMap,
+        );
+    }
+}
+
 fn bind_notice(
     mut commands: Commands,
     notice: Single<(Entity, &Notice), Added<Notice>>,
@@ -219,6 +248,16 @@ impl Notice {
             (minister, kind(title), body)
         };
         match self {
+            Self::Civilian(completion) => {
+                let title = match completion {
+                    CivilianCompletion::MineralsDiscovered => 0x2c,
+                    CivilianCompletion::Rail => 0x2e,
+                    CivilianCompletion::Development(_) => 0x30,
+                    CivilianCompletion::Depot => 0x32,
+                    CivilianCompletion::Port => 0x34,
+                };
+                pair(Interior, Advice, title, &[])
+            }
             Self::Production(body) => (Interior, Report(String::new()), body.clone()),
             Self::LandSale(sale) => {
                 let seller = game.map()[sale.tile]
