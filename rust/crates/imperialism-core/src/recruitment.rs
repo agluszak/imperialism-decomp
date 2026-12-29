@@ -486,7 +486,7 @@ mod tests {
             province: None,
             gate: 0,
             per_tile_visited: 0,
-            tile_action_ordinal: -1,
+            invasion_force_index: None,
             development: Default::default(),
             edge_resources: [None; 2],
             transport_links: Default::default(),

@@ -625,15 +625,7 @@ impl GameState {
             if other * 100 < weight[inner_force.aggression] * this || inner_force.defeated {
                 return false;
             }
-            let worst = outer_force
-                .ships
-                .iter()
-                .filter_map(|(&child, &selected)| selected.then_some(child))
-                .map(|child| {
-                    descriptor_weight(self.ship(child).expect("task-force ship exists").ship_type)
-                })
-                .min()
-                .unwrap_or(0);
+            let worst = self.slowest_selected_speed(outer_force).unwrap_or(0);
             if self.rng.next_crt_rand() % 100 < (worst + 5) * 10 - self.task_force_deci_speed(inner)
             {
                 self.task_forces
@@ -645,15 +637,7 @@ impl GameState {
             return true;
         }
         if other * 100 < weight[inner_force.aggression] * this {
-            let worst = inner_force
-                .ships
-                .iter()
-                .filter_map(|(&child, &selected)| selected.then_some(child))
-                .map(|child| {
-                    descriptor_weight(self.ship(child).expect("task-force ship exists").ship_type)
-                })
-                .min()
-                .unwrap_or(0);
+            let worst = self.slowest_selected_speed(inner_force).unwrap_or(0);
             if self.rng.next_crt_rand() % 100 < (worst + 5) * 10 - self.task_force_deci_speed(outer)
             {
                 self.task_forces
@@ -1226,16 +1210,7 @@ impl GameState {
             return;
         };
         let location = force_state.location;
-        let mut min_weight = 10_000;
-        for (&ship, &selected) in &force_state.ships {
-            if !selected {
-                continue;
-            }
-            if let Some(ship) = self.ship(ship) {
-                min_weight = min_weight.min(descriptor_weight(ship.ship_type));
-            }
-        }
-        let hops = if min_weight < 10_000 { min_weight } else { 0 };
+        let hops = self.slowest_selected_speed(force_state).unwrap_or(0);
         let distances = self.zone_hop_distances_from(destination);
         let mut current = location;
         for _ in 0..hops {
@@ -1316,7 +1291,7 @@ impl GameState {
                 location,
                 nation,
                 defeated: false,
-                ingot_tile: -1,
+                order_marker: None,
                 flagship: Some(ship),
                 ships: [(ship, true)].into_iter().collect(),
             },
@@ -1506,7 +1481,7 @@ mod tests {
                 location,
                 nation,
                 defeated: false,
-                ingot_tile: -1,
+                order_marker: None,
                 flagship: Some(ship),
                 ships: [(ship, true)].into_iter().collect(),
             },

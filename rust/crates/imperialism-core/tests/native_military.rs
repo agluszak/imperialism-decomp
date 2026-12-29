@@ -697,7 +697,7 @@ fn navy_create_force() {
         let force = state
             .demand_task_force_for_zone(case.zone, nation)
             .expect("loose ships must create a task force");
-        assert!(state.submit_navy_order(force, NavyOrder::Evade, TaskForceTarget::None));
+        assert!(state.submit_navy_order(force, NavyOrder::Evade));
     })
     .unwrap();
 }
@@ -750,7 +750,7 @@ fn navy_submit_order() {
         let force = state
             .demand_task_force_for_zone(case.zone, nation)
             .expect("loose ships must create a task force");
-        assert!(state.submit_navy_order(force, NavyOrder::Evade, TaskForceTarget::None));
+        assert!(state.submit_navy_order(force, NavyOrder::Evade));
     })
     .unwrap();
 }

@@ -203,7 +203,7 @@ mod tests {
                 location,
                 nation,
                 false,
-                -1,
+                None,
                 [(cautious_ship, true)]
                     .into_iter()
                     .collect::<IndexMap<_, _>>(),
@@ -218,7 +218,7 @@ mod tests {
                 location,
                 nation,
                 false,
-                -1,
+                None,
                 [(aggressive_ship, true)]
                     .into_iter()
                     .collect::<IndexMap<_, _>>(),

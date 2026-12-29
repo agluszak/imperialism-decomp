@@ -15,7 +15,7 @@ pub(super) fn tile_from_generated(tile: GeneratedTerrainTile) -> TileState {
         province: tile.province,
         gate: tile.gate.map_or(-1, |gate| gate.code()),
         per_tile_visited: 0,
-        tile_action_ordinal: -1,
+        invasion_force_index: None,
         development: Default::default(),
         edge_resources: [None, None],
         transport_links: Default::default(),

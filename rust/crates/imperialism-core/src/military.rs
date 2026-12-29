@@ -816,7 +816,7 @@ pub struct TaskForceState {
     pub location: OceanZoneId,
     pub nation: NationId,
     pub defeated: bool,
-    pub ingot_tile: i16,
+    pub order_marker: Option<TileId>,
     pub(crate) flagship: Option<ShipId>,
     pub(crate) ships: IndexMap<ShipId, bool>,
 }
@@ -829,7 +829,7 @@ impl TaskForceState {
         location: OceanZoneId,
         nation: NationId,
         defeated: bool,
-        ingot_tile: i16,
+        order_marker: Option<TileId>,
         ships: IndexMap<ShipId, bool>,
     ) -> Self {
         Self {
@@ -839,7 +839,7 @@ impl TaskForceState {
             location,
             nation,
             defeated,
-            ingot_tile,
+            order_marker,
             flagship: None,
             ships,
         }

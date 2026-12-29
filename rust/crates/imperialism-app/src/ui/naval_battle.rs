@@ -461,7 +461,7 @@ mod tests {
                 location,
                 hostile,
                 false,
-                -1,
+                None,
                 [(attacker_ship, true)]
                     .into_iter()
                     .collect::<IndexMap<_, _>>(),
@@ -476,7 +476,7 @@ mod tests {
                 location,
                 player,
                 false,
-                -1,
+                None,
                 [(defender_ship, true)]
                     .into_iter()
                     .collect::<IndexMap<_, _>>(),

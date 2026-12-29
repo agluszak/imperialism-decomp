@@ -1774,7 +1774,7 @@ mod tests {
                 location,
                 nation,
                 defeated: false,
-                ingot_tile: -1,
+                order_marker: None,
                 flagship: Some(ship),
                 ships: [(ship, true)].into_iter().collect(),
             },
