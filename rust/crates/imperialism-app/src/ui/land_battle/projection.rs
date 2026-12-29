@@ -1,8 +1,40 @@
 use super::*;
 use crate::ui::tactical_viewport::UNIT_SPRITE_LIFT_PX;
+use bevy::platform::collections::HashMap;
 
 #[derive(Component)]
 pub(super) struct LandBattleSelection(u128);
+
+#[derive(Component, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct TileGraphic {
+    hex: TacticalHex,
+    layer: TileLayer,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum TileLayer {
+    TrenchBase,
+    Trench,
+    Cover(i32),
+    Link(usize),
+    WallBase,
+    Wall,
+}
+
+#[derive(Component)]
+pub(super) struct BattleGuide {
+    pub(super) hex: TacticalHex,
+    deployment: bool,
+    accents: [Entity; 2],
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct PieceNodes<'w, 's> {
+    nodes: Query<'w, 's, &'static mut Node>,
+    visibilities: Query<'w, 's, &'static mut Visibility>,
+    borders: Query<'w, 's, &'static mut BorderColor>,
+    colors: Query<'w, 's, &'static mut BackgroundColor>,
+}
 
 /// Non-zero rows from retail `g_aTacticalUnitFacingOffsetTable[29][7][2]`.
 const TACTICAL_UNIT_FACING_OFFSETS: [[[(i32, i32); 2]; 7]; 12] = [
@@ -121,6 +153,11 @@ pub(super) fn project_land_battle(
     time: Res<Time>,
     session: Res<GameSession>,
     field: Single<(&LandBattlefield, Ref<LandBattleVisuals>)>,
+    children: Query<&Children>,
+    mut graphics: Query<(Entity, &TileGraphic, &mut ImageNode, &mut ZIndex)>,
+    guides: Query<(Entity, &BattleGuide)>,
+    mut units: Query<(Entity, &mut LandBattleUnit)>,
+    mut nodes: PieceNodes,
 ) {
     let (view, visuals) = field.into_inner();
     if !session.is_changed() && !visuals.is_added() {
@@ -129,27 +166,77 @@ pub(super) fn project_land_battle(
     let Some(battle) = session.game.army_battle() else {
         return;
     };
+
+    // An encounter owns its atlas handles and unit identities. Within it, use
+    // the live entities as the index and discard only pieces no longer drawn.
+    let mut terrain = HashMap::new();
+    let mut markers = HashMap::new();
+    let mut sprites = HashMap::new();
     if visuals.is_added() {
         project_scenery(&mut commands, view.scenery, battle, &visuals);
+        commands.entity(view.pieces).despawn_children();
+    } else {
+        terrain.extend(
+            graphics
+                .iter_mut()
+                .map(|(entity, key, image, z)| (*key, (entity, image, z))),
+        );
+        markers.extend(
+            guides
+                .iter()
+                .map(|(entity, guide)| ((guide.hex, guide.deployment), (entity, guide))),
+        );
+        sprites.extend(
+            units
+                .iter_mut()
+                .map(|(entity, unit)| (unit.id, (entity, unit))),
+        );
     }
     let map = land_viewport(battle.column_count(), 0);
     let tiles: Vec<_> = battle.tiles().collect();
-    commands.entity(view.pieces).despawn_children();
-    project_tile_atlases(&mut commands, view.pieces, battle, &map, &visuals, &tiles);
+    let mut order = Vec::new();
+    project_tile_atlases(battle, &tiles, |hex, layer, cell, z| {
+        let key = TileGraphic { hex, layer };
+        let rect = tile_source_rect(cell);
+        let entity = if let Some((entity, image, mut index)) = terrain.remove(&key) {
+            image
+                .map_unchanged(|image| &mut image.rect)
+                .set_if_neq(Some(rect));
+            index.set_if_neq(ZIndex(z));
+            entity
+        } else {
+            spawn_tile_atlas_cell(&mut commands, view.pieces, &map, &visuals, key, rect, z)
+        };
+        order.push(entity);
+    });
     project_guides(
-        &mut commands,
-        view.pieces,
         battle,
-        &map,
         &visuals,
         &tiles,
         &session.game.selected_army_unit_reachable_hexes(),
+        |hex, deployment, colors| {
+            let entity = if let Some((entity, guide)) = markers.remove(&(hex, deployment)) {
+                for line in guide.accents {
+                    nodes
+                        .colors
+                        .get_mut(line)
+                        .expect("guide accent")
+                        .set_if_neq(BackgroundColor(colors[1]));
+                }
+                entity
+            } else {
+                spawn_guide(&mut commands, view.pieces, &map, hex, deployment, colors)
+            };
+            order.push(entity);
+        },
     );
     let selected = session.game.selected_army_unit().map(|unit| unit.id);
     for unit in battle.units() {
         let Some(hex) = unit.hex else { continue };
-        project_unit(
+        order.push(project_unit(
             &mut commands,
+            &mut nodes,
+            sprites.remove(&unit.id),
             view.pieces,
             &map,
             &visuals,
@@ -157,7 +244,25 @@ pub(super) fn project_land_battle(
             unit,
             hex,
             (selected == Some(unit.id)).then_some(time.elapsed().as_millis()),
-        );
+        ));
+    }
+    for (entity, _, _) in terrain.into_values() {
+        commands.entity(entity).despawn();
+    }
+    for (entity, _) in markers.into_values() {
+        commands.entity(entity).despawn();
+    }
+    for (entity, _) in sprites.into_values() {
+        commands.entity(entity).despawn();
+    }
+    // A newly placed unit or trench can precede existing siblings at the
+    // same Z index. Keep the retail draw order without reparenting idle pieces.
+    if !visuals.is_added()
+        && children
+            .get(view.pieces)
+            .is_ok_and(|current| !current.iter().eq(order.iter().copied()))
+    {
+        commands.entity(view.pieces).replace_children(&order);
     }
 }
 
@@ -202,24 +307,16 @@ fn project_scenery(
 }
 
 fn project_guides(
-    commands: &mut Commands,
-    field: Entity,
     battle: &ArmyBattle,
-    map: &TacticalViewport,
     visuals: &LandBattleVisuals,
     tiles: &[ArmyTileView],
     reachable: &[TacticalHex],
+    mut draw: impl FnMut(TacticalHex, bool, [Color; 2]),
 ) {
     if battle.stage() == ArmyBattleStage::Deploying {
         for &hex in reachable {
             if hex.row() > 0 && !tiles[hex.index() as usize].occupied {
-                spawn_guide(
-                    commands,
-                    field,
-                    map,
-                    hex,
-                    [visuals.guide_primary, visuals.guide_secondary],
-                );
+                draw(hex, true, [visuals.guide_primary, visuals.guide_secondary]);
             }
         }
     }
@@ -234,12 +331,14 @@ fn project_guides(
         } else {
             visuals.morale_color
         };
-        spawn_guide(commands, field, map, hex, [visuals.inset_color, accent]);
+        draw(hex, false, [visuals.inset_color, accent]);
     }
 }
 
 fn project_unit(
     commands: &mut Commands,
+    nodes: &mut PieceNodes,
+    existing: Option<(Entity, Mut<LandBattleUnit>)>,
     field: Entity,
     map: &TacticalViewport,
     visuals: &LandBattleVisuals,
@@ -247,11 +346,81 @@ fn project_unit(
     unit: ArmyUnitView,
     hex: TacticalHex,
     selected_since: Option<u128>,
-) {
+) -> Entity {
     let (x, y, width, height) = hex_unit_xywh(map, hex);
+    let tile = tiles[hex.index() as usize];
+    let (dx, dy) = if tile.unit_cover {
+        tactical_unit_facing_offset(unit, tactical_unit_orientation(tiles, hex))
+    } else {
+        (0, 0)
+    };
+    let sprite_visibility = if (24..=26).contains(&unit.unit_type.retail()) && tile.trench_mask != 0
+    {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    let border = BorderColor::all(if unit.can_fire {
+        Color::WHITE
+    } else {
+        Color::BLACK
+    });
+    let outline = if unit.can_fire {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    let [strength, morale] =
+        [unit.strength, unit.morale].map(|value| ((value + 0x18) / 0x19).clamp(0, 20));
+    if let Some((root, mut parts)) = existing {
+        for (entity, left, top) in [(root, x, y), (parts.sprite, dx, dy)] {
+            let mut node = nodes.nodes.get_mut(entity).expect("battle unit position");
+            if node.left != px(left) || node.top != px(top) {
+                node.left = px(left);
+                node.top = px(top);
+            }
+        }
+        for (bar, width) in [(parts.strength, strength), (parts.morale, morale)] {
+            nodes
+                .nodes
+                .get_mut(bar)
+                .expect("battle unit bar")
+                .map_unchanged(|n| &mut n.width)
+                .set_if_neq(px(width));
+        }
+        // Glides own the root visibility. A trench can hide just the sprite.
+        for (entity, visibility) in [
+            (parts.sprite, sprite_visibility),
+            (parts.flag_outline, outline),
+        ] {
+            nodes
+                .visibilities
+                .get_mut(entity)
+                .expect("battle unit art")
+                .set_if_neq(visibility);
+        }
+        nodes
+            .borders
+            .get_mut(parts.flag_border)
+            .expect("battle unit flag")
+            .set_if_neq(border);
+        match (parts.selection, selected_since) {
+            (Some(outlines), None) => {
+                for entity in outlines {
+                    commands.entity(entity).despawn();
+                }
+                parts.selection = None;
+            }
+            (None, Some(now)) => {
+                parts.selection = Some(spawn_selection(commands, root, visuals, now))
+            }
+            _ => {}
+        }
+        return root;
+    }
+
     let root = commands
         .spawn((
-            LandBattleUnit(unit.id),
             ChildOf(field),
             Node {
                 position_type: PositionType::Absolute,
@@ -265,44 +434,10 @@ fn project_unit(
             ZIndex(2),
         ))
         .id();
-    if let Some(now) = selected_since {
-        spawn_hex_outline(
-            commands,
-            root,
-            visuals.selection_color,
-            3,
-            UNIT_SPRITE_LIFT_PX,
-            Some(now),
-        );
-        spawn_hex_outline(
-            commands,
-            root,
-            visuals.inset_color,
-            4,
-            UNIT_SPRITE_LIFT_PX,
-            None,
-        );
-    }
-    spawn_unit_stat_bars(
-        commands,
-        root,
-        unit,
-        [
-            visuals.stat_background,
-            visuals.strength_color,
-            visuals.morale_color,
-        ],
-    );
-    spawn_unit_status_flag(commands, root, unit, visuals);
-    let tile = tiles[hex.index() as usize];
-    if (24..=26).contains(&unit.unit_type.retail()) && tile.trench_mask != 0 {
-        return;
-    }
-    let (dx, dy) = if tile.unit_cover {
-        tactical_unit_facing_offset(unit, tactical_unit_orientation(tiles, hex))
-    } else {
-        (0, 0)
-    };
+    let selection = selected_since.map(|now| spawn_selection(commands, root, visuals, now));
+    let [strength, morale] = spawn_unit_stat_bars(commands, root, [strength, morale], visuals);
+    let [flag_border, flag_outline] =
+        spawn_unit_status_flag(commands, root, border, outline, visuals);
     let source = Vec2::new(
         f32::from(unit.unit_type.retail()) * TACTICAL_UNIT_CELL_PX as f32,
         match unit.side {
@@ -310,26 +445,57 @@ fn project_unit(
             BattleSide::Defender => TACTICAL_UNIT_CELL_PX as f32,
         },
     );
-    commands.spawn((
-        ChildOf(root),
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(dx),
-            top: px(dy),
-            width: px(width),
-            height: px(height),
-            ..default()
-        },
-        ImageNode {
-            image: visuals.unit_atlas.clone(),
-            rect: Some(Rect::from_corners(
-                source,
-                source + Vec2::splat(TACTICAL_UNIT_CELL_PX as f32),
-            )),
-            ..default()
-        },
-        Pickable::IGNORE,
-    ));
+    let sprite = commands
+        .spawn((
+            ChildOf(root),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(dx),
+                top: px(dy),
+                width: px(width),
+                height: px(height),
+                ..default()
+            },
+            ImageNode {
+                image: visuals.unit_atlas.clone(),
+                rect: Some(Rect::from_corners(
+                    source,
+                    source + Vec2::splat(TACTICAL_UNIT_CELL_PX as f32),
+                )),
+                ..default()
+            },
+            sprite_visibility,
+            Pickable::IGNORE,
+        ))
+        .id();
+    commands.entity(root).insert(LandBattleUnit {
+        id: unit.id,
+        sprite,
+        strength,
+        morale,
+        flag_border,
+        flag_outline,
+        selection,
+    });
+    root
+}
+
+fn spawn_selection(
+    commands: &mut Commands,
+    root: Entity,
+    visuals: &LandBattleVisuals,
+    now: u128,
+) -> [Entity; 2] {
+    let outer = spawn_hex_outline(
+        commands,
+        root,
+        visuals.selection_color,
+        3,
+        UNIT_SPRITE_LIFT_PX,
+    );
+    let inner = spawn_hex_outline(commands, root, visuals.inset_color, 4, UNIT_SPRITE_LIFT_PX);
+    commands.entity(outer).insert(LandBattleSelection(now));
+    [outer, inner]
 }
 
 fn tactical_unit_orientation(tiles: &[ArmyTileView], hex: TacticalHex) -> usize {
@@ -417,7 +583,6 @@ pub(super) fn spawn_hex_outline(
     color: Color,
     inset: i32,
     top: i32,
-    blink_start: Option<u128>,
 ) -> Entity {
     let (width, height) = (TACTICAL_TILE_WIDTH_PX, TACTICAL_TILE_ROW_HEIGHT_PX);
     let root = commands
@@ -448,7 +613,7 @@ pub(super) fn spawn_hex_outline(
         (right - 5, bottom, 6, 1),
         (right, bottom - 5, 1, 6),
     ] {
-        let mut line = commands.spawn((
+        commands.spawn((
             ChildOf(root),
             Node {
                 position_type: PositionType::Absolute,
@@ -462,31 +627,27 @@ pub(super) fn spawn_hex_outline(
             Pickable::IGNORE,
             ZIndex(4),
         ));
-        if let Some(start) = blink_start {
-            line.insert(LandBattleSelection(start));
-        }
     }
     root
 }
 
 pub(super) fn animate_land_battle_selection(
     time: Res<Time>,
-    visuals: Query<&LandBattleVisuals>,
-    mut lines: Query<(&LandBattleSelection, &mut BackgroundColor)>,
+    visuals: Single<&LandBattleVisuals>,
+    selection: Single<(&LandBattleSelection, &Children)>,
+    mut colors: Query<&mut BackgroundColor>,
 ) {
-    let Ok(visuals) = visuals.single() else {
-        return;
+    let (start, lines) = selection.into_inner();
+    let next = if ((time.elapsed().as_millis() - start.0) / 160) & 1 == 0 {
+        visuals.selection_color
+    } else {
+        visuals.inset_color
     };
-    let now = time.elapsed().as_millis();
-    for (line, mut color) in &mut lines {
-        let next = if ((now - line.0) / 160) & 1 == 0 {
-            visuals.selection_color
-        } else {
-            visuals.inset_color
-        };
-        if color.0 != next {
-            color.0 = next;
-        }
+    for line in lines {
+        colors
+            .get_mut(*line)
+            .expect("selection line")
+            .set_if_neq(BackgroundColor(next));
     }
 }
 
@@ -495,69 +656,81 @@ fn spawn_guide(
     field: Entity,
     map: &TacticalViewport,
     hex: TacticalHex,
+    deployment: bool,
     colors: [Color; 2],
-) {
+) -> Entity {
     let (x, y, width, height) = hex_cell_xywh(map, hex);
     let center_x = x + width / 2;
     let center_y = y + height / 2;
-    for (left, top, width, color) in [
-        (center_x - 2, center_y, 5, colors[0]),
-        (center_x - 1, center_y + 1, 3, colors[0]),
-        (center_x - 1, center_y - 1, 3, colors[1]),
-        (center_x - 1, center_y, 3, colors[1]),
-    ] {
-        commands.spawn((
-            ChildOf(field),
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(left),
-                top: px(top),
-                width: px(width),
-                height: px(1),
-                ..default()
-            },
-            BackgroundColor(color),
-            Pickable::IGNORE,
-            ZIndex(3),
-        ));
-    }
+    let mut line = |parent, left: i32, top: i32, width: i32, color| {
+        commands
+            .spawn((
+                ChildOf(parent),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(left),
+                    top: px(top),
+                    width: px(width),
+                    height: px(1),
+                    ..default()
+                },
+                BackgroundColor(color),
+                Pickable::IGNORE,
+                ZIndex(3),
+            ))
+            .id()
+    };
+    let root = line(field, center_x - 2, center_y, 5, colors[0]);
+    line(root, 1, 1, 3, colors[0]);
+    let accents = [-1, 0].map(|dy| line(root, 1, dy, 3, colors[1]));
+    commands.entity(root).insert(BattleGuide {
+        hex,
+        deployment,
+        accents,
+    });
+    root
 }
 
 fn spawn_unit_stat_bars(
     commands: &mut Commands,
     field: Entity,
-    unit: ArmyUnitView,
-    colors: [Color; 3],
-) {
+    [strength, morale]: [i32; 2],
+    visuals: &LandBattleVisuals,
+) -> [Entity; 2] {
     let y = UNIT_SPRITE_LIFT_PX;
     let left = TACTICAL_TILE_WIDTH_PX / 2 - 10;
     let bar = |commands: &mut Commands, width: i32, color: Color, z: i32| {
-        commands.spawn((
-            ChildOf(field),
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(left),
-                top: px(y - 5),
-                width: px(width.clamp(0, 20)),
-                height: px(3),
-                ..default()
-            },
-            BackgroundColor(color),
-            Pickable::IGNORE,
-            ZIndex(z),
-        ));
+        commands
+            .spawn((
+                ChildOf(field),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(left),
+                    top: px(y - 5),
+                    width: px(width),
+                    height: px(3),
+                    ..default()
+                },
+                BackgroundColor(color),
+                Pickable::IGNORE,
+                ZIndex(z),
+            ))
+            .id()
     };
-    bar(commands, 20, colors[0], 4);
-    bar(commands, (unit.strength + 0x18) / 0x19, colors[1], 5);
-    bar(commands, (unit.morale + 0x18) / 0x19, colors[2], 5);
+    bar(commands, 20, visuals.stat_background, 4);
+    [
+        bar(commands, strength, visuals.strength_color, 5),
+        bar(commands, morale, visuals.morale_color, 5),
+    ]
 }
 
 fn spawn_unit_status_flag(
     commands: &mut Commands,
     field: Entity,
-    unit: ArmyUnitView,
+    border: BorderColor,
+    outline: Visibility,
     visuals: &LandBattleVisuals,
-) {
+) -> [Entity; 2] {
     let y = UNIT_SPRITE_LIFT_PX;
     let bar_left = TACTICAL_TILE_WIDTH_PX / 2 - 10;
     // 0x005aba77..0x005abb3f places the 9x6 destination left of the stat bar
@@ -582,69 +755,43 @@ fn spawn_unit_status_flag(
         Pickable::IGNORE,
         ZIndex(6),
     ));
-    let frame = |commands: &mut Commands, inset: i32, color: Color, z: i32| {
-        commands.spawn((
-            ChildOf(field),
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(left - inset),
-                top: px(top - inset),
-                width: px(9 + inset * 2),
-                height: px(6 + inset * 2),
-                border: UiRect::all(px(1)),
-                ..default()
-            },
-            BorderColor::all(color),
-            Pickable::IGNORE,
-            ZIndex(z),
-        ));
+    let frame = |commands: &mut Commands, inset: i32, color: BorderColor, z: i32| {
+        commands
+            .spawn((
+                ChildOf(field),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(left - inset),
+                    top: px(top - inset),
+                    width: px(9 + inset * 2),
+                    height: px(6 + inset * 2),
+                    border: UiRect::all(px(1)),
+                    ..default()
+                },
+                color,
+                Pickable::IGNORE,
+                ZIndex(z),
+            ))
+            .id()
     };
-    frame(
-        commands,
-        1,
-        if unit.can_fire {
-            Color::WHITE
-        } else {
-            Color::BLACK
-        },
-        7,
-    );
-    if unit.can_fire {
-        frame(commands, 2, Color::BLACK, 8);
-    }
+    let inner = frame(commands, 1, border, 7);
+    let outer = frame(commands, 2, BorderColor::all(Color::BLACK), 8);
+    commands.entity(outer).insert(outline);
+    [inner, outer]
 }
 
 fn project_tile_atlases(
-    commands: &mut Commands,
-    field: Entity,
     battle: &ArmyBattle,
-    hex_map: &TacticalViewport,
-    visuals: &LandBattleVisuals,
     tiles: &[ArmyTileView],
+    mut draw: impl FnMut(TacticalHex, TileLayer, i32, i32),
 ) {
     for tile in tiles {
         if tile.trench_mask != 0 {
             if tile.trench_mask & 0x80 != 0 {
-                spawn_tile_atlas_cell(
-                    commands,
-                    field,
-                    hex_map,
-                    tile.hex,
-                    &visuals.effect_atlas,
-                    0,
-                    0,
-                );
+                draw(tile.hex, TileLayer::TrenchBase, 0, 0);
             }
             if let Some(cell) = trench_sprite_cell(tile.trench_mask) {
-                spawn_tile_atlas_cell(
-                    commands,
-                    field,
-                    hex_map,
-                    tile.hex,
-                    &visuals.effect_atlas,
-                    cell,
-                    0,
-                );
+                draw(tile.hex, TileLayer::Trench, cell, 0);
             }
         }
 
@@ -655,15 +802,7 @@ fn project_tile_atlases(
                 (orientation * 3 + 1, 1),
                 (orientation * 3 + 2, 3),
             ] {
-                spawn_tile_atlas_cell(
-                    commands,
-                    field,
-                    hex_map,
-                    tile.hex,
-                    &visuals.fort_atlas,
-                    cell,
-                    layer,
-                );
+                draw(tile.hex, TileLayer::Cover(layer), cell, layer);
             }
         }
 
@@ -691,15 +830,7 @@ fn project_tile_atlases(
         };
         for (link, present) in links.into_iter().enumerate() {
             if present {
-                spawn_tile_atlas_cell(
-                    commands,
-                    field,
-                    hex_map,
-                    tile.hex,
-                    &visuals.fort_atlas,
-                    0x15 + link as i32,
-                    1,
-                );
+                draw(tile.hex, TileLayer::Link(link), 0x15 + link as i32, 1);
             }
         }
 
@@ -727,15 +858,7 @@ fn project_tile_atlases(
         let breached = !tiles[wall_index].fort_wall_intact;
         if edge == 2 || breached {
             let cell = if breached { edge + 0xb } else { 1 };
-            spawn_tile_atlas_cell(
-                commands,
-                field,
-                hex_map,
-                tile.hex,
-                &visuals.fort_atlas,
-                cell,
-                0,
-            );
+            draw(tile.hex, TileLayer::WallBase, cell, 0);
         }
         if edge != 2 {
             let wall_neighbor = match edge {
@@ -757,12 +880,9 @@ fn project_tile_atlases(
             } else {
                 edge - 1
             };
-            spawn_tile_atlas_cell(
-                commands,
-                field,
-                hex_map,
+            draw(
                 tile.hex,
-                &visuals.fort_atlas,
+                TileLayer::Wall,
                 cell,
                 if gun_occupied { 3 } else { 1 },
             );
@@ -770,42 +890,49 @@ fn project_tile_atlases(
     }
 }
 
+fn tile_source_rect(cell: i32) -> Rect {
+    let source = Vec2::new((cell * TACTICAL_TILE_WIDTH_PX) as f32, 0.0);
+    Rect::from_corners(
+        source,
+        source
+            + Vec2::new(
+                TACTICAL_TILE_WIDTH_PX as f32,
+                TACTICAL_TILE_ROW_HEIGHT_PX as f32,
+            ),
+    )
+}
+
 fn spawn_tile_atlas_cell(
     commands: &mut Commands,
     field: Entity,
     hex_map: &TacticalViewport,
-    hex: TacticalHex,
-    atlas: &Handle<Image>,
-    cell: i32,
+    visuals: &LandBattleVisuals,
+    key: TileGraphic,
+    rect: Rect,
     layer: i32,
-) {
-    let (x, y, width, height) = hex_cell_xywh(hex_map, hex);
-    let source = Vec2::new((cell * TACTICAL_TILE_WIDTH_PX) as f32, 0.0);
-    commands.spawn((
-        ChildOf(field),
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(x),
-            top: px(y),
-            width: px(width),
-            height: px(height),
-            ..default()
-        },
-        ImageNode {
-            image: atlas.clone(),
-            rect: Some(Rect::from_corners(
-                source,
-                source
-                    + Vec2::new(
-                        TACTICAL_TILE_WIDTH_PX as f32,
-                        TACTICAL_TILE_ROW_HEIGHT_PX as f32,
-                    ),
-            )),
-            ..default()
-        },
-        Pickable::IGNORE,
-        ZIndex(layer),
-    ));
+) -> Entity {
+    let (x, y, width, height) = hex_cell_xywh(hex_map, key.hex);
+    let atlas = match key.layer {
+        TileLayer::TrenchBase | TileLayer::Trench => &visuals.effect_atlas,
+        _ => &visuals.fort_atlas,
+    };
+    commands
+        .spawn((
+            key,
+            ChildOf(field),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(x),
+                top: px(y),
+                width: px(width),
+                height: px(height),
+                ..default()
+            },
+            ImageNode::new(atlas.clone()).with_rect(rect),
+            Pickable::IGNORE,
+            ZIndex(layer),
+        ))
+        .id()
 }
 
 pub(super) fn trench_sprite_cell(mask: u8) -> Option<i32> {

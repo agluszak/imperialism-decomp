@@ -105,7 +105,7 @@ pub(super) fn hide_gliding_units(
         return;
     }
     for (unit, mut visibility) in &mut units {
-        visibility.set_if_neq(if glides.iter().any(|g| g.unit == unit.0) {
+        visibility.set_if_neq(if glides.iter().any(|g| g.unit == unit.id) {
             Visibility::Hidden
         } else {
             Visibility::Inherited
