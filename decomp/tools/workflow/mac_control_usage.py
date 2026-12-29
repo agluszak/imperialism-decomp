@@ -121,15 +121,15 @@ def _source_module_evidence(repo_root: Path) -> dict:
             address_value = int(marker.group(1), 0)
             address = f"0x{address_value:08x}"
             evidence: dict[str, list[dict]] = defaultdict(list)
+            # Count whole words once per body. A lone occurrence may be the
+            # path's own definition rather than a reference from the function.
+            words = Counter(re.findall(r"\w+", body))
             for symbol, definition in definitions.items():
-                occurrences = len(re.findall(rf"\b{re.escape(symbol)}\b", body))
-                defined_here = bool(
-                    re.search(
-                        rf"\b{re.escape(symbol)}\s*(?:\[[^]]*\])?\s*=",
-                        body,
-                    )
-                )
-                if occurrences <= int(defined_here):
+                if symbol not in words:
+                    continue
+                if words[symbol] == 1 and re.search(
+                    rf"\b{re.escape(symbol)}\s*(?:\[[^]]*\])?\s*=", body
+                ):
                     continue
                 evidence[definition["module"]].append(
                     {

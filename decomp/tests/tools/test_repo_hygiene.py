@@ -9,33 +9,13 @@ justify the exemption.
 
 from __future__ import annotations
 
-import subprocess
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from tests.tools.git_fixture import GitRepoTestCase
 from tools.workflow.check_repo_hygiene import DEFAULT_MAX_BINARY_BYTES, find_offenders
 
 
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
-
-
-class RepoHygieneTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.repo = Path(self._tmp.name)
-        _git(self.repo, "init", "-q")
-        self.addCleanup(self._tmp.cleanup)
-
-    def _track(self, relative: str, content: bytes = b"x") -> None:
-        path = self.repo / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
-        # -f because the point of several of these paths is that .gitignore would
-        # normally hide them; the gate exists for when that protection is bypassed.
-        _git(self.repo, "add", "-f", relative)
-
+class RepoHygieneTest(GitRepoTestCase):
     def _offenders(self) -> dict[str, str]:
         return dict(find_offenders(self.repo, DEFAULT_MAX_BINARY_BYTES))
 
