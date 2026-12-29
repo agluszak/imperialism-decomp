@@ -140,11 +140,8 @@ fn bind_transport_screen(
                 );
                 step
             });
-        let unit_value = match allocation {
-            TransportAllocation::Gold => Some(200),
-            TransportAllocation::Gems => Some(500),
-            _ => None,
-        };
+        let (resource, _) = allocation.resources();
+        let unit_value = resource.precious_metal_value();
         TransportRowView {
             row,
             allocation,

@@ -95,13 +95,12 @@ impl GameState {
             ..
         } = &mut self.nations.majors[&nation];
 
-        common.treasury += i32::from(major.need_target_by_type[ResourceKind::Gems]) * 500;
-        city.stockpile[ResourceKind::Gems] = 0;
-        city.stockpile.verify_stocks();
-
-        common.treasury += i32::from(major.need_target_by_type[ResourceKind::Gold]) * 200;
-        city.stockpile[ResourceKind::Gold] = 0;
-        city.stockpile.verify_stocks();
+        // AddCreatedItems settles gems first and verifies stocks after each credit.
+        for (resource, value) in ResourceKind::PRECIOUS_METALS.into_iter().rev() {
+            common.treasury += i32::from(major.need_target_by_type[resource]) * value;
+            city.stockpile[resource] = 0;
+            city.stockpile.verify_stocks();
+        }
 
         for resource in all_resources() {
             city.stockpile

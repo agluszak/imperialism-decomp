@@ -66,8 +66,9 @@ impl GameState {
         let treasury = self.nations.majors[&nation].common.treasury;
         let mut base_pressure = sum_aid_allocation(&self.nations.majors[&nation].economy);
         let need = &self.nations.majors[&nation].economy.need_target_by_type;
-        base_pressure += i32::from(need[ResourceKind::Gold]) * 200;
-        base_pressure += i32::from(need[ResourceKind::Gems]) * 500;
+        for (resource, value) in ResourceKind::PRECIOUS_METALS {
+            base_pressure += i32::from(need[resource]) * value;
+        }
         base_pressure += self.nations.majors[&nation].economy.budget_pool_base;
         let floor = BASE_PRESSURE[difficulty];
         if base_pressure < floor {

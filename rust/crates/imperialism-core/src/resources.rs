@@ -37,6 +37,18 @@ pub type ResourceTable<T> = EnumMap<ResourceKind, T>;
 impl ResourceKind {
     pub const LENGTH: usize = enum_map::enum_len::<Self>();
 
+    // Market commodities have fluctuating prices. Precious metals instead
+    // have a fixed value for transport, concessions and strategic scoring.
+    pub(crate) const GEMS_VALUE: i32 = 500;
+    pub(crate) const PRECIOUS_METALS: [(Self, i32); 2] =
+        [(Self::Gold, 200), (Self::Gems, Self::GEMS_VALUE)];
+
+    pub fn precious_metal_value(self) -> Option<i32> {
+        Self::PRECIOUS_METALS
+            .into_iter()
+            .find_map(|(kind, value)| (self == kind).then_some(value))
+    }
+
     pub const CITY_PRODUCTION: [Self; 10] = [
         Self::Food,
         Self::Fabric,
