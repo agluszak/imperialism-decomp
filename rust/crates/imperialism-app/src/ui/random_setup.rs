@@ -2,17 +2,17 @@ use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::random_setup_map;
 use crate::ui::retail::{RADIO_CLUSTER_FRAME_PALETTE, RetailTree, RetailUiAssets};
+use crate::ui::satellite_preview::SatellitePreview;
 use crate::ui::session::{GameCatalog, TurnNavigation};
 use crate::ui::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::{AppState, RandomGameNamesResource};
-use bevy::ecs::system::SystemParam;
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
 use bevy::text::TextCursorStyle;
 use bevy::text::{EditableText, TextEditChange};
 use bevy::ui::{Checked, InteractionDisabled};
-use bevy::ui_widgets::{Activate, SelectAllOnFocus, ValueChange};
+use bevy::ui_widgets::{Activate, SelectAllOnFocus, ValueChange, radio_self_update};
 use imperialism_core::*;
 use imperialism_formats::{OKAY, fourcc};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -22,140 +22,128 @@ const PLANET_SEED_MAX_CHARS: usize = 32;
 pub(crate) const COUNTRY_NAME_MAX_CHARS: usize = 12;
 
 /// Presentation-owned values edited by the random-game setup screen.
-#[derive(Resource, Clone, Debug, Eq, PartialEq)]
-pub(crate) struct RandomGameSetup {
-    pub(crate) planet_seed: String,
-    pub(crate) topology: MapTopology,
-    pub(crate) nation: MajorNationId,
-    pub(crate) country_name: String,
-    pub(crate) difficulty: Difficulty,
-    pub(crate) name_mode: NationNameMode,
+#[derive(Resource)]
+struct RandomGameSetup {
+    clock_seed: u32,
+    planet_seed: String,
+    topology: MapTopology,
+    country_name: String,
+    difficulty: Difficulty,
+    name_mode: NationNameMode,
     name_rng: RetailLcg,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum NationNameMode {
+enum NationNameMode {
     Historical,
     Random,
 }
 
-impl FromWorld for RandomGameSetup {
-    fn from_world(world: &mut World) -> Self {
-        let clock_seed = world.resource::<RandomSetupClockSeed>().0;
-        let mut crt_rng = RetailCrtRng::from_state(clock_seed);
-        let nation =
-            MajorNationId::new((crt_rng.next_rand() % i32::from(MajorNationId::COUNT)) as u8);
+impl Default for RandomGameSetup {
+    fn default() -> Self {
+        let clock_seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_secs() as u32);
+        Self::from_seed(clock_seed)
+    }
+}
+
+impl RandomGameSetup {
+    fn from_seed(clock_seed: u32) -> Self {
         let mut name_rng = RetailLcg::from_state(clock_seed);
         Self {
+            clock_seed,
             planet_seed: generate_english_name(&mut name_rng),
             topology: MapTopology::Wrapping,
-            nation,
             country_name: generate_english_name(&mut name_rng),
             difficulty: Difficulty::Introductory,
             name_mode: NationNameMode::Historical,
             name_rng,
         }
     }
+
+    fn generate(&self, nation: MajorNationId, marker_rng: RetailCrtRng) -> RandomSetupPreview {
+        let generated = generate_random_setup_preview_with_clock_seed(
+            self.planet_seed.as_bytes(),
+            self.topology,
+            self.clock_seed,
+            marker_rng,
+        );
+        let tiles = generated.map.tiles();
+        let mut surface = SatellitePreview::compose(|tile| tiles[usize::from(tile.get())].owner);
+        surface.enhance(nation.nation());
+        RandomSetupPreview {
+            generated,
+            nation,
+            surface,
+        }
+    }
+
+    fn regenerate(&self, preview: &mut RandomSetupPreview) {
+        *preview = self.generate(preview.nation, RetailCrtRng::from_state(self.clock_seed));
+    }
 }
 
-/// The generated map data owned by the setup screen.
-#[derive(Resource, Clone, Debug, Eq, PartialEq)]
-pub(crate) struct RandomSetupPreview(pub(crate) imperialism_core::RandomSetupPreview);
+/// Only a new planet or a different nation invalidates the displayed map.
+#[derive(Resource)]
+pub(super) struct RandomSetupPreview {
+    generated: imperialism_core::RandomSetupPreview,
+    pub(super) nation: MajorNationId,
+    pub(super) surface: SatellitePreview,
+}
 
 impl FromWorld for RandomSetupPreview {
     fn from_world(world: &mut World) -> Self {
-        let clock = world.resource::<RandomSetupClockSeed>().0;
         let setup = world.resource::<RandomGameSetup>();
-        let mut sea_zone_marker_crt = RetailCrtRng::from_state(clock);
-        let _ = sea_zone_marker_crt.next_rand();
-        Self(generate_random_setup_preview_with_clock_seed(
-            setup.planet_seed.as_bytes(),
-            setup.topology,
-            clock,
-            sea_zone_marker_crt,
-        ))
+        // Opening the screen draws a nation before seeding the sea markers.
+        // Subsequent planets start at the original seed without that draw.
+        let mut rng = RetailCrtRng::from_state(setup.clock_seed);
+        let nation = MajorNationId::new((rng.next_rand() % i32::from(MajorNationId::COUNT)) as u8);
+        setup.generate(nation, rng)
     }
 }
-
-#[derive(Resource, Clone, Copy, Debug, Eq, PartialEq)]
-struct RandomSetupClockSeed(u32);
-
-impl Default for RandomSetupClockSeed {
-    fn default() -> Self {
-        let seconds = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_secs());
-        Self(seconds as u32)
-    }
-}
-
-#[derive(Component)]
-struct RandomSetupGlobe;
-
-#[derive(Component, Clone, Copy, Debug, Eq, PartialEq)]
-struct DifficultyChoice(Difficulty);
-
-#[derive(Component, Clone, Copy, Debug, Eq, PartialEq)]
-struct LocalizedNamesChoice(NationNameMode);
-
-#[derive(Component)]
-struct CountryNameField;
 
 #[derive(Component)]
 struct RandomSetupRoot;
 
 #[derive(Component)]
-pub(crate) struct PlanetSeedDialogRoot;
-
-#[derive(Component)]
-struct PlanetSeedField;
-
-#[derive(Component)]
-struct PlanetSeedAccept;
+struct PlanetSeedDialogRoot;
 
 pub(crate) struct RandomSetupPlugin;
 
 impl Plugin for RandomSetupPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::MainMenu), drop_random_setup_draft)
-            .add_systems(
-                Update,
-                (
-                    sync_difficulty_checked,
-                    sync_localized_names_checked,
-                    sync_country_name_from_setup,
-                )
-                    .run_if(in_state(AppState::RandomSetup)),
-            )
-            .add_systems(
-                OnEnter(AppState::RandomSetup),
-                (
-                    ensure_random_setup_draft,
-                    enter_random_setup,
-                    bind_random_setup,
-                )
-                    .chain(),
-            )
-            .add_systems(Update, bind_planet_seed_dialog);
+        app.add_systems(
+            OnEnter(AppState::RandomSetup),
+            (enter_random_setup, bind_random_setup).chain(),
+        )
+        .add_systems(
+            Update,
+            bind_planet_seed_dialog.run_if(in_state(AppState::RandomSetup)),
+        )
+        // Capital selection can return to this exact draft. Once the player
+        // commits or cancels setup, release even the generated world data.
+        .add_systems(OnExit(AppState::RandomSetup), finish_random_setup_step)
+        .add_systems(OnExit(AppState::CitySite), finish_random_setup_step);
     }
 }
 
-fn ensure_random_setup_draft(world: &mut World) {
-    if world.contains_resource::<RandomGameSetup>() {
-        return;
+fn finish_random_setup_step(mut commands: Commands, destination: Res<State<AppState>>) {
+    match destination.get() {
+        AppState::CitySite => {}
+        // The rejected capital placement belongs to a provisional session.
+        // Keep only the setup draft when returning to the options screen.
+        AppState::RandomSetup => crate::ui::remove_game_session(&mut commands),
+        _ => {
+            commands.remove_resource::<RandomGameSetup>();
+            commands.remove_resource::<RandomSetupPreview>();
+        }
     }
-    world.init_resource::<RandomSetupClockSeed>();
-    world.init_resource::<RandomGameSetup>();
-    world.init_resource::<RandomSetupPreview>();
-}
-
-fn drop_random_setup_draft(mut commands: Commands) {
-    commands.remove_resource::<RandomGameSetup>();
-    commands.remove_resource::<RandomSetupPreview>();
-    commands.remove_resource::<RandomSetupClockSeed>();
 }
 
 fn enter_random_setup(mut commands: Commands) {
+    commands.init_resource::<RandomGameSetup>();
+    commands.init_resource::<RandomSetupPreview>();
     let root = commands.spawn_scene(generated::startup_1501()).id();
     commands
         .entity(root)
@@ -172,7 +160,7 @@ fn bind_random_setup(
 ) {
     bind_random_setup_controls(&mut commands, *root, &tree, &setup);
     bind_random_setup_labels(&mut commands, *root, &tree, &mut nodes, &mut assets);
-    random_setup_map::attach_random_setup_meanings(&mut commands, *root, &tree);
+    random_setup_map::bind_random_setup_map(&mut commands, *root, &tree, &mut assets);
     bind_random_setup_hover_help(&mut commands, *root, &tree, &mut assets);
 }
 
@@ -183,6 +171,11 @@ fn bind_random_setup_controls(
     tree: &RetailTree,
     setup: &RandomGameSetup,
 ) {
+    for tag in [fourcc!("diff"), fourcc!("name")] {
+        commands
+            .entity(tree.find(root, tag))
+            .observe(radio_self_update);
+    }
     for (tag, difficulty) in [
         (fourcc!("dif0"), Difficulty::Introductory),
         (fourcc!("dif1"), Difficulty::Easy),
@@ -192,9 +185,13 @@ fn bind_random_setup_controls(
     ] {
         let entity = tree.find(root, tag);
         let mut entity_commands = commands.entity(entity);
-        entity_commands
-            .insert((DifficultyChoice(difficulty), Pickable::default()))
-            .observe(on_difficulty_selected);
+        entity_commands.insert(Pickable::default()).observe(
+            move |event: On<ValueChange<bool>>, mut setup: ResMut<RandomGameSetup>| {
+                if event.value && setup.difficulty != difficulty {
+                    setup.difficulty = difficulty;
+                }
+            },
+        );
         if setup.difficulty == difficulty {
             entity_commands.insert(Checked);
         } else {
@@ -208,9 +205,13 @@ fn bind_random_setup_controls(
     ] {
         let entity = tree.find(root, tag);
         let mut entity_commands = commands.entity(entity);
-        entity_commands
-            .insert((LocalizedNamesChoice(localized), Pickable::default()))
-            .observe(on_localized_names_selected);
+        entity_commands.insert(Pickable::default()).observe(
+            move |event: On<ValueChange<bool>>, mut setup: ResMut<RandomGameSetup>| {
+                if event.value && setup.name_mode != localized {
+                    setup.name_mode = localized;
+                }
+            },
+        );
         if setup.name_mode == localized {
             entity_commands.insert(Checked);
         } else {
@@ -222,7 +223,6 @@ fn bind_random_setup_controls(
     commands
         .entity(country)
         .insert((
-            CountryNameField,
             SelectAllOnFocus,
             AutoFocus,
             Pickable::default(),
@@ -257,7 +257,6 @@ fn bind_random_setup_controls(
     );
     commands
         .entity(tree.find(root, fourcc!("glob")))
-        .insert(RandomSetupGlobe)
         .observe(on_random_setup_globe);
 }
 
@@ -356,111 +355,27 @@ fn bind_random_setup_hover_help(
     );
 }
 
-fn sync_difficulty_checked(
-    setup: Res<RandomGameSetup>,
-    mut commands: Commands,
-    radios: Query<(Entity, &DifficultyChoice, Has<Checked>)>,
-) {
-    if !setup.is_changed() {
-        return;
-    }
-    for (entity, choice, checked) in &radios {
-        let should_check = choice.0 == setup.difficulty;
-        if should_check && !checked {
-            commands.entity(entity).insert(Checked);
-        } else if !should_check && checked {
-            commands.entity(entity).remove::<Checked>();
-        }
-    }
-}
-
-fn sync_localized_names_checked(
-    setup: Res<RandomGameSetup>,
-    mut commands: Commands,
-    radios: Query<(Entity, &LocalizedNamesChoice, Has<Checked>)>,
-) {
-    if !setup.is_changed() {
-        return;
-    }
-    for (entity, choice, checked) in &radios {
-        let should_check = choice.0 == setup.name_mode;
-        if should_check && !checked {
-            commands.entity(entity).insert(Checked);
-        } else if !should_check && checked {
-            commands.entity(entity).remove::<Checked>();
-        }
-    }
-}
-
-fn sync_country_name_from_setup(
-    setup: Res<RandomGameSetup>,
-    mut fields: Query<&mut EditableText, With<CountryNameField>>,
-) {
-    if !setup.is_changed() {
-        return;
-    }
-    for mut editable in &mut fields {
-        if editable.value().to_string() != setup.country_name {
-            *editable = EditableText {
-                max_characters: Some(COUNTRY_NAME_MAX_CHARS),
-                allow_newlines: false,
-                ..EditableText::new(&setup.country_name)
-            };
-        }
-    }
-}
-
 fn on_random_setup_globe(
     _activate: On<Activate>,
-    clock_seed: Res<RandomSetupClockSeed>,
     mut setup: ResMut<RandomGameSetup>,
     mut preview: ResMut<RandomSetupPreview>,
 ) {
-    regenerate_random_setup_planet(clock_seed.0, &mut setup, &mut preview);
-}
-
-fn on_difficulty_selected(
-    change: On<ValueChange<bool>>,
-    choices: Query<&DifficultyChoice>,
-    mut setup: ResMut<RandomGameSetup>,
-) {
-    if !change.value {
-        return;
-    }
-    let choice = choices
-        .get(change.source)
-        .expect("difficulty ValueChange is bound on a DifficultyChoice control");
-    setup.difficulty = choice.0;
-}
-
-fn on_localized_names_selected(
-    change: On<ValueChange<bool>>,
-    choices: Query<&LocalizedNamesChoice>,
-    mut setup: ResMut<RandomGameSetup>,
-) {
-    if !change.value {
-        return;
-    }
-    let choice = choices
-        .get(change.source)
-        .expect("name-mode ValueChange is bound on a LocalizedNamesChoice control");
-    setup.name_mode = choice.0;
+    setup.planet_seed = generate_english_name(&mut setup.name_rng);
+    setup.regenerate(&mut preview);
 }
 
 fn on_country_name_edited(
     change: On<TextEditChange>,
-    fields: Query<&EditableText, With<CountryNameField>>,
+    fields: Query<&EditableText>,
     mut setup: ResMut<RandomGameSetup>,
 ) {
     let editable = fields
         .get(change.event_target())
         .expect("country-name TextEditChange is bound on the country name field");
-    let mut value = editable.value().to_string();
-    if value.chars().count() > COUNTRY_NAME_MAX_CHARS {
-        value = value.chars().take(COUNTRY_NAME_MAX_CHARS).collect();
-    }
-    if setup.country_name != value {
-        setup.country_name = value;
+    // The widget owns the editable buffer and enforces the retail length limit.
+    let value = editable.value();
+    if value != setup.country_name.as_str() {
+        setup.country_name = value.to_string();
     }
 }
 
@@ -474,8 +389,8 @@ fn accept_random_setup(
 ) {
     // Live play still uses a fixed Accept CRT seed until wall-clock CRT wiring lands.
     let game = create_random_game(
-        &preview.0,
-        setup.nation,
+        &preview.generated,
+        preview.nation,
         setup.difficulty,
         &setup.country_name,
         setup.name_mode == NationNameMode::Historical,
@@ -483,26 +398,6 @@ fn accept_random_setup(
         &names.0,
     );
     navigation.start_game(game, &catalog);
-}
-
-fn regenerate_random_setup_planet(
-    clock_seed: u32,
-    setup: &mut RandomGameSetup,
-    preview: &mut RandomSetupPreview,
-) {
-    setup.planet_seed = generate_english_name(&mut setup.name_rng);
-    preview.regenerate(setup, clock_seed);
-}
-
-impl RandomSetupPreview {
-    fn regenerate(&mut self, setup: &RandomGameSetup, clock_seed: u32) {
-        self.0 = generate_random_setup_preview_with_clock_seed(
-            setup.planet_seed.as_bytes(),
-            setup.topology,
-            clock_seed,
-            RetailCrtRng::from_state(clock_seed),
-        );
-    }
 }
 
 fn open_planet_seed_dialog(commands: &mut Commands) {
@@ -520,7 +415,6 @@ fn bind_planet_seed_dialog(
 ) {
     let plan = tree.find(*root, fourcc!("plan"));
     commands.entity(plan).insert((
-        PlanetSeedField,
         SelectAllOnFocus,
         AutoFocus,
         EditableText {
@@ -531,38 +425,22 @@ fn bind_planet_seed_dialog(
     ));
 
     let okay = tree.find(*root, OKAY);
-    commands
-        .entity(okay)
-        .insert((PlanetSeedAccept, TabIndex(1)))
-        .observe(on_planet_seed_accept);
+    commands.entity(okay).insert(TabIndex(1)).observe(
+        move |_: On<Activate>,
+              fields: Query<&EditableText>,
+              mut setup: ResMut<RandomGameSetup>,
+              mut preview: ResMut<RandomSetupPreview>| {
+            let field = fields.get(plan).expect("bound planet name");
+            let draft = field.value();
+            if draft != "" && draft != setup.planet_seed.as_str() {
+                setup.planet_seed = draft.to_string();
+                setup.regenerate(&mut preview);
+            }
+        },
+    );
     // Retail cancel control stays disabled; Escape does not dismiss.
     dismiss_on_activate(&mut commands, okay, *root);
     bind_modal_keys(&mut commands, *root, Some(okay), None);
-}
-
-#[derive(SystemParam)]
-struct PlanetSeedCommit<'w, 's> {
-    fields: Query<'w, 's, &'static EditableText, With<PlanetSeedField>>,
-    clock_seed: Res<'w, RandomSetupClockSeed>,
-    setup: ResMut<'w, RandomGameSetup>,
-    preview: ResMut<'w, RandomSetupPreview>,
-}
-
-fn on_planet_seed_accept(_activate: On<Activate>, mut commit: PlanetSeedCommit) {
-    commit_planet_seed_dialog(&mut commit);
-}
-
-fn commit_planet_seed_dialog(commit: &mut PlanetSeedCommit<'_, '_>) {
-    let Ok(editable) = commit.fields.single() else {
-        return;
-    };
-    let draft = editable.value().to_string();
-    if !draft.is_empty() && draft != commit.setup.planet_seed {
-        commit.setup.planet_seed = draft;
-        commit
-            .preview
-            .regenerate(&commit.setup, commit.clock_seed.0);
-    }
 }
 
 #[cfg(test)]
@@ -570,14 +448,35 @@ mod tests {
     use super::*;
     use crate::ui::retail::RetailTag;
 
+    use bevy::ui_widgets::{RadioButton, RadioGroup};
+
+    fn tagged(world: &mut World, tag: imperialism_formats::FourCc) -> Entity {
+        world
+            .query::<(Entity, &RetailTag)>()
+            .iter(world)
+            .find_map(|(id, found)| (found.0 == tag).then_some(id))
+            .expect("fixture tag")
+    }
+
     fn spawn_binding_fixture(mut commands: Commands) {
         let root = commands.spawn((RandomSetupRoot, Node::default())).id();
-        for tag in ["dif0", "dif1", "dif2", "dif3", "dif4", "hist", "rand"] {
-            commands.spawn((
-                RetailTag(imperialism_formats::FourCc::new(tag)),
-                bevy::ui_widgets::RadioButton,
-                ChildOf(root),
-            ));
+        for (group, tags) in [
+            (
+                fourcc!("diff"),
+                &["dif0", "dif1", "dif2", "dif3", "dif4"][..],
+            ),
+            (fourcc!("name"), &["hist", "rand"][..]),
+        ] {
+            let group = commands
+                .spawn((RetailTag(group), RadioGroup, ChildOf(root)))
+                .id();
+            for tag in tags {
+                commands.spawn((
+                    RetailTag(imperialism_formats::FourCc::new(tag)),
+                    RadioButton,
+                    ChildOf(group),
+                ));
+            }
         }
         for tag in ["coun", "okay", "cncl", "glob", "key "] {
             commands.spawn((
@@ -591,17 +490,14 @@ mod tests {
     #[test]
     fn random_setup_binds_native_radios_and_editable_text_to_typed_meanings() {
         let setup = RandomGameSetup {
-            planet_seed: "Planet".to_owned(),
-            topology: MapTopology::Wrapping,
-            nation: MajorNationId::new(0),
             country_name: "Country".to_owned(),
             difficulty: Difficulty::Hard,
             name_mode: NationNameMode::Random,
-            name_rng: RetailLcg::from_state(1),
+            ..RandomGameSetup::from_seed(1)
         };
         let mut app = App::new();
         app.insert_resource(setup).add_systems(
-            Update,
+            Startup,
             (
                 spawn_binding_fixture,
                 |mut commands: Commands,
@@ -615,81 +511,151 @@ mod tests {
         );
         app.update();
 
-        let mut difficulties = app.world_mut().query::<(
-            &DifficultyChoice,
-            Has<Checked>,
-            Has<bevy::ui_widgets::RadioButton>,
-        )>();
-        assert!(
-            difficulties
-                .iter(app.world())
-                .any(|(choice, checked, radio)| {
-                    choice.0 == Difficulty::Hard && checked && radio
-                })
+        let world = app.world_mut();
+        let hard = tagged(world, fourcc!("dif3"));
+        let easy = tagged(world, fourcc!("dif1"));
+        let group = tagged(world, fourcc!("diff"));
+        let random = tagged(world, fourcc!("rand"));
+        assert!(world.entity(hard).contains::<RadioButton>());
+        assert!(world.entity(hard).contains::<Checked>());
+        // The native radio widget notifies both the button and its group.
+        world.trigger(ValueChange {
+            source: easy,
+            value: true,
+            is_final: true,
+        });
+        world.trigger(ValueChange {
+            source: group,
+            value: easy,
+            is_final: true,
+        });
+        world.flush();
+        assert_eq!(
+            world.resource::<RandomGameSetup>().difficulty,
+            Difficulty::Easy
         );
-        let mut fields = app
-            .world_mut()
-            .query_filtered::<(&EditableText, Has<AutoFocus>, &TextCursorStyle), With<CountryNameField>>();
-        let (field, auto_focus, cursor) = fields.single(app.world()).unwrap();
+        assert!(world.entity(easy).contains::<Checked>());
+        assert!(!world.entity(hard).contains::<Checked>());
+        assert!(world.entity(random).contains::<Checked>());
+
+        let country = tagged(world, fourcc!("coun"));
+        let field = world.get::<EditableText>(country).unwrap();
         assert_eq!(field.value(), "Country");
         assert_eq!(field.max_characters, Some(COUNTRY_NAME_MAX_CHARS));
-        assert!(auto_focus);
-        assert_eq!(cursor.selected_text_color, Some(Color::BLACK));
-        let mut globe = app
-            .world_mut()
-            .query_filtered::<Entity, With<RandomSetupGlobe>>();
-        assert!(globe.iter(app.world()).next().is_some());
+        assert!(world.entity(country).contains::<AutoFocus>());
+        assert_eq!(
+            world
+                .get::<TextCursorStyle>(country)
+                .unwrap()
+                .selected_text_color,
+            Some(Color::BLACK)
+        );
     }
 
     #[test]
     fn activating_globe_advances_name_stream_and_rebuilds_preview() {
-        let clock_seed = 1;
-        let setup = RandomGameSetup {
-            planet_seed: "Initial".to_owned(),
-            topology: MapTopology::Wrapping,
-            nation: MajorNationId::new(0),
-            country_name: "Country".to_owned(),
-            difficulty: Difficulty::Hard,
-            name_mode: NationNameMode::Random,
-            name_rng: RetailLcg::from_state(clock_seed),
-        };
-        let preview = RandomSetupPreview(generate_random_setup_preview_with_clock_seed(
-            setup.planet_seed.as_bytes(),
-            setup.topology,
-            clock_seed,
-            RetailCrtRng::from_state(clock_seed),
-        ));
-        let initial_preview = preview.clone();
         let mut app = App::new();
-        app.insert_resource(RandomSetupClockSeed(clock_seed))
-            .insert_resource(setup)
-            .insert_resource(preview);
+        app.insert_resource(RandomGameSetup {
+            name_rng: RetailLcg::from_state(1),
+            ..RandomGameSetup::from_seed(1)
+        })
+        .init_resource::<RandomSetupPreview>();
+        let preview = app.world().resource::<RandomSetupPreview>();
+        let initial_preview = preview.generated.clone();
+        let nation = preview.nation;
         let globe = app
             .world_mut()
-            .spawn(RandomSetupGlobe)
+            .spawn_empty()
             .observe(on_random_setup_globe)
             .id();
-
-        app.world_mut()
-            .commands()
-            .trigger(Activate { entity: globe });
-        app.world_mut().flush();
+        app.world_mut().trigger(Activate { entity: globe });
         assert_eq!(
             app.world().resource::<RandomGameSetup>().planet_seed,
             "Woopnist"
         );
-        assert_ne!(
-            app.world().resource::<RandomSetupPreview>().clone(),
-            initial_preview
-        );
-
-        app.world_mut()
-            .commands()
-            .trigger(Activate { entity: globe });
-        app.world_mut().flush();
+        let preview = app.world().resource::<RandomSetupPreview>();
+        assert_ne!(preview.generated, initial_preview);
+        assert_eq!(preview.nation, nation);
+        app.world_mut().trigger(Activate { entity: globe });
         assert_eq!(
             app.world().resource::<RandomGameSetup>().planet_seed,
             "Purtast"
         );
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn generated_map_survives_city_site_cancel_and_releases_draft_when_committed()
+    -> anyhow::Result<()> {
+        let mut app = crate::ui::test_support::retail_app(AppState::RandomSetup)?;
+        app.insert_resource(RandomGameSetup::from_seed(1))
+            .add_plugins((RandomSetupPlugin, random_setup_map::MapPreviewPlugin));
+        app.update();
+        let map = tagged(app.world_mut(), fourcc!("map "));
+        let globe = tagged(app.world_mut(), fourcc!("glob"));
+        let flag = tagged(app.world_mut(), fourcc!("flag"));
+        let coat = tagged(app.world_mut(), fourcc!("coat"));
+        let image = app.world().get::<ImageNode>(map).unwrap().image.clone();
+        let pixels = |world: &World, handle: &Handle<Image>| {
+            world
+                .resource::<Assets<Image>>()
+                .get(handle)
+                .unwrap()
+                .data
+                .clone()
+        };
+        let initial = pixels(app.world(), &image);
+        let ticks = |world: &World| {
+            [coat, flag, map].map(|id| {
+                world
+                    .entity(id)
+                    .get_ref::<ImageNode>()
+                    .unwrap()
+                    .last_changed()
+            })
+        };
+        let before = ticks(app.world());
+        app.world_mut()
+            .resource_mut::<RandomGameSetup>()
+            .country_name = "New name".into();
+        app.update();
+        assert_eq!(ticks(app.world()), before);
+        app.world_mut().trigger(Activate { entity: globe });
+        app.update();
+        let regenerated = pixels(app.world(), &image);
+        assert_ne!(regenerated, initial);
+        assert_eq!(ticks(app.world()), before);
+
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::CitySite);
+        app.update();
+        assert!(app.world().get_entity(map).is_err());
+        assert!(app.world().contains_resource::<RandomSetupPreview>());
+        crate::ui::insert_game_session_world(
+            app.world_mut(),
+            crate::ui::test_support::beginning_of_game(),
+        );
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::RandomSetup);
+        app.update();
+        assert!(!app.world().contains_resource::<crate::ui::GameSession>());
+        let new_map = tagged(app.world_mut(), fourcc!("map "));
+        let restored = &app.world().get::<ImageNode>(new_map).unwrap().image;
+        assert_ne!(restored, &image);
+        assert_eq!(pixels(app.world(), restored), regenerated);
+
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::CitySite);
+        app.update();
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::StrategicMap);
+        app.update();
+        assert!(!app.world().contains_resource::<RandomGameSetup>());
+        assert!(!app.world().contains_resource::<RandomSetupPreview>());
+        Ok(())
     }
 }

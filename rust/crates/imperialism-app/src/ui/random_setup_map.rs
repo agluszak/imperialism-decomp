@@ -1,39 +1,24 @@
 use super::RetailUiAssets;
-use super::random_setup::{RandomGameSetup, RandomSetupPreview};
+use super::random_setup::RandomSetupPreview;
 use super::retail::RetailTree;
-use super::satellite_preview::SatellitePreview;
-use crate::RetailAssetsResource;
+use crate::AppState;
 use bevy::math::Rect;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
-use imperialism_core::MajorNationId;
-use imperialism_formats::{FourCc, PictureId, fourcc};
+use imperialism_formats::{PictureId, fourcc};
 
-const MAP_TAG: FourCc = fourcc!("map ");
-const COAT_TAG: FourCc = fourcc!("coat");
-const FLAG_TAG: FourCc = fourcc!("flag");
 const FIRST_MAJOR_NATION_COAT_PICTURE: PictureId = PictureId::new(0x11c6);
 const FLAG_ATLAS_PICTURE: PictureId = PictureId::new(8699);
-const FLAG_WIDTH: usize = 32;
-const FLAG_HEIGHT: usize = 24;
+const FLAG_WIDTH: f32 = 32.0;
+const FLAG_HEIGHT: f32 = 24.0;
 const OFF_MAP_PALETTE: u8 = 0x10;
 
-/// The retail 8-bit map surface retained for both display and click sampling.
-#[derive(Component, Default)]
-struct RandomSetupMapPreview {
-    preview: SatellitePreview,
-    nation: Option<MajorNationId>,
-}
-
-#[derive(Component, Default)]
-struct RandomSetupCoat {
-    nation: Option<MajorNationId>,
-}
-
-#[derive(Component, Default)]
-struct RandomSetupFlag {
-    nation: Option<MajorNationId>,
+#[derive(Component)]
+struct RandomSetupMapView {
+    map: Entity,
+    coat: Entity,
+    flag: Entity,
 }
 
 pub(crate) struct MapPreviewPlugin;
@@ -42,143 +27,75 @@ impl Plugin for MapPreviewPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (
-                render_map_preview,
-                sync_random_setup_coat,
-                sync_random_setup_flag,
-            )
-                .chain()
-                .run_if(in_state(crate::AppState::RandomSetup)),
+            render_map_preview
+                .run_if(in_state(AppState::RandomSetup).and_then(preview_needs_drawing)),
         );
     }
 }
 
-/// Attach map/coat/flag screen meanings once when random-setup is created.
-pub(crate) fn attach_random_setup_meanings(
+fn preview_needs_drawing(
+    preview: Res<RandomSetupPreview>,
+    new_views: Query<(), Added<RandomSetupMapView>>,
+) -> bool {
+    // Canceling capital selection restores the same draft on a new screen.
+    preview.is_changed() || !new_views.is_empty()
+}
+
+pub(super) fn bind_random_setup_map(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
+    assets: &mut RetailUiAssets,
 ) {
-    // PointerCanvas behavior already adds RelativeCursorPosition for the map.
-    let map = tree.find(root, MAP_TAG);
+    let map = tree.find(root, fourcc!("map "));
+    let flag = tree.find(root, fourcc!("flag"));
+    let coat = tree.find(root, fourcc!("coat"));
     commands
         .entity(map)
-        .insert(RandomSetupMapPreview::default())
+        .insert(ImageNode::default())
         .observe(on_map_preview_click);
-    let coat = tree.find(root, COAT_TAG);
-    commands.entity(coat).insert(RandomSetupCoat::default());
-    let flag = tree.find(root, FLAG_TAG);
-    commands.entity(flag).insert(RandomSetupFlag::default());
-}
-
-fn sync_random_setup_coat(
-    setup: Res<RandomGameSetup>,
-    mut pictures: RetailUiAssets,
-    mut coats: Query<(&mut RandomSetupCoat, &mut ImageNode)>,
-) {
-    let added = coats.iter_mut().any(|(coat, _)| coat.is_added());
-    if !setup.is_changed() && !added {
-        return;
-    }
-    for (mut coat, mut image_node) in &mut coats {
-        if coat.nation == Some(setup.nation) {
-            continue;
-        }
-        let picture_id = FIRST_MAJOR_NATION_COAT_PICTURE.offset(i16::from(setup.nation.get()));
-        image_node.image = pictures.picture(picture_id);
-        coat.nation = Some(setup.nation);
-    }
-}
-
-fn sync_random_setup_flag(
-    mut commands: Commands,
-    setup: Res<RandomGameSetup>,
-    mut pictures: RetailUiAssets,
-    mut flags: Query<(Entity, &mut RandomSetupFlag, Option<&mut ImageNode>)>,
-    mut transparent_atlas: Local<Option<Handle<Image>>>,
-) {
-    let added = flags.iter_mut().any(|(_, flag, _)| flag.is_added());
-    if !setup.is_changed() && !added {
-        return;
-    }
-    let handle = if let Some(handle) = transparent_atlas.clone() {
-        handle
-    } else {
-        let handle = pictures.keyed_picture(FLAG_ATLAS_PICTURE, OFF_MAP_PALETTE);
-        *transparent_atlas = Some(handle.clone());
-        handle
-    };
-
-    for (entity, mut flag, image_node) in &mut flags {
-        if flag.nation == Some(setup.nation) {
-            continue;
-        }
-        let left = f32::from(setup.nation.get()) * FLAG_WIDTH as f32;
-        let rect = Rect::new(left, 0.0, left + FLAG_WIDTH as f32, FLAG_HEIGHT as f32);
-        if let Some(mut image_node) = image_node {
-            image_node.image = handle.clone();
-            image_node.rect = Some(rect);
-        } else {
-            commands.entity(entity).insert(ImageNode {
-                image: handle.clone(),
-                rect: Some(rect),
-                ..default()
-            });
-        }
-        flag.nation = Some(setup.nation);
-    }
+    let atlas = assets.keyed_picture(FLAG_ATLAS_PICTURE, OFF_MAP_PALETTE);
+    commands.entity(flag).insert(ImageNode::new(atlas));
+    commands
+        .entity(root)
+        .insert(RandomSetupMapView { map, coat, flag });
 }
 
 fn render_map_preview(
-    mut commands: Commands,
-    setup: Res<RandomGameSetup>,
-    generated_preview: Res<RandomSetupPreview>,
-    retail_assets: Res<RetailAssetsResource>,
-    mut images: ResMut<Assets<Image>>,
-    mut maps: Query<(Entity, &mut RandomSetupMapPreview, Option<&ImageNode>)>,
+    preview: Res<RandomSetupPreview>,
+    view: Single<Ref<RandomSetupMapView>>,
+    mut pictures: RetailUiAssets,
+    mut nodes: Query<&mut ImageNode>,
 ) {
-    for (entity, mut map_preview, image_node) in &mut maps {
-        if !generated_preview.is_changed() && map_preview.nation == Some(setup.nation) {
-            continue;
-        }
-        map_preview.nation = Some(setup.nation);
+    let image = preview.surface.to_image(pictures.default_dib_palette());
+    let mut map = nodes.get_mut(view.map).expect("bound random map");
+    if view.is_added() {
+        map.image = pictures.add_image(image);
+    } else {
+        pictures.replace_image(&map.image, image);
+    }
 
-        let generated = &generated_preview.0;
-
-        map_preview.preview = compose_preview(generated.map.tiles(), setup.nation);
-        let palette = retail_assets.assets().default_dib_palette();
-        let image = map_preview.preview.to_image(palette);
-        super::retail_raster::draw_map_image(&mut commands, &mut images, entity, image_node, image);
+    let left = f32::from(preview.nation.get()) * FLAG_WIDTH;
+    let rect = Some(Rect::new(left, 0.0, left + FLAG_WIDTH, FLAG_HEIGHT));
+    let mut flag = nodes.get_mut(view.flag).expect("bound nation flag");
+    if flag.rect != rect {
+        flag.rect = rect;
+        let picture = FIRST_MAJOR_NATION_COAT_PICTURE.offset(i16::from(preview.nation.get()));
+        nodes.get_mut(view.coat).expect("bound coat of arms").image = pictures.picture(picture);
     }
 }
 
 fn on_map_preview_click(
     click: On<PointerClick>,
-    mut setup: ResMut<RandomGameSetup>,
-    maps: Query<(&RelativeCursorPosition, &RandomSetupMapPreview)>,
+    cursors: Query<&RelativeCursorPosition>,
+    mut preview: ResMut<RandomSetupPreview>,
 ) {
-    let (cursor, map_preview) = maps
-        .get(click.entity)
-        .expect("map preview click is bound on RandomSetupMapPreview");
-    if !cursor.cursor_over() {
-        return;
+    let cursor = cursors.get(click.entity).expect("bound random map cursor");
+    if let Some(position) = cursor.normalized.filter(|_| cursor.cursor_over())
+        && let Some(nation) = preview.surface.major_nation_at(position)
+        && nation != preview.nation
+    {
+        preview.nation = nation;
+        preview.surface.enhance(nation.nation());
     }
-    let Some(normalized) = cursor.normalized else {
-        return;
-    };
-    let Some(nation) = map_preview.preview.major_nation_at(normalized) else {
-        return;
-    };
-    if setup.nation != nation {
-        setup.nation = nation;
-    }
-}
-
-fn compose_preview(
-    tiles: &[imperialism_core::GeneratedTerrainTile],
-    selected_nation: MajorNationId,
-) -> SatellitePreview {
-    let mut preview = SatellitePreview::compose(|tile| tiles[usize::from(tile.get())].owner);
-    preview.enhance(selected_nation.nation());
-    preview
 }
