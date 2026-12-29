@@ -69,7 +69,8 @@ pub use ai::{
     InteriorCivilianState, PendingDevelopmentAction,
 };
 pub use army_orders::{
-    ArmyIdleOrderMode, ArmyMapClickOutcome, ArmyMapCursorState, ArmyOrderIssue, ArmyToolbarCounts,
+    ArmyAvailabilityChange, ArmyIdleOrderMode, ArmyMapClickOutcome, ArmyMapCursorState,
+    ArmyOrderIssue, ArmyToolbarCounts,
 };
 pub use battle_report::{
     BATTLE_REPORT_ARMY_IDENTITY, BATTLE_REPORT_NAVY_IDENTITY, BattleReport, BattleReportKind,

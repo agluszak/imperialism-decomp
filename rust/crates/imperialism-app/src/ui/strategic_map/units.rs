@@ -745,10 +745,7 @@ fn army_badge_on_tile(
     let province = tile_state.province?;
     let mut present = false;
     let mut displayed = 0_u16;
-    for (_, unit) in state.military_units() {
-        if unit.stationed_province() != Some(province) {
-            continue;
-        }
+    for unit in state.stationed_units(province) {
         present = true;
         if !garrison_filler(unit.unit_type()) {
             displayed += 1;

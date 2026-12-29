@@ -82,9 +82,11 @@ pub(super) fn bind_army_toolbar(
                 let Some(province) = map.selection.army() else {
                     return;
                 };
-                session
-                    .game
-                    .activate_first_active_unit_by_category(province, category_capture);
+                session.game.adjust_army_availability(
+                    province,
+                    category_capture,
+                    ArmyAvailabilityChange::Increase,
+                );
             },
         );
         commands.entity(lower).observe(
@@ -94,9 +96,11 @@ pub(super) fn bind_army_toolbar(
                 let Some(province) = map.selection.army() else {
                     return;
                 };
-                session
-                    .game
-                    .activate_first_idle_unit_by_category(province, category_capture);
+                session.game.adjust_army_availability(
+                    province,
+                    category_capture,
+                    ArmyAvailabilityChange::Decrease,
+                );
             },
         );
     }
