@@ -28,8 +28,7 @@ pub(super) fn place_initial_frog_cities(
     nations: &mut Nations,
     human_nation: MajorNationId,
     technology: &TechnologyState,
-    port_zones: &mut PortZoneTable,
-    ocean_zones: &[ZoneKind],
+    ocean: &mut Ocean,
     mission_queues: &mut MajorNationTable<Vec<MissionState>>,
     difficulty: Difficulty,
     localized_names: bool,
@@ -54,7 +53,7 @@ pub(super) fn place_initial_frog_cities(
             continue;
         };
         place_ai_capital(world, province_capitals, home, nation);
-        ensure_port_zone_for_tile(world, port_zones, home, zone_status_rng);
+        ensure_port_zone_for_tile(world, ocean, home, zone_status_rng);
         let major = nations.major_mut(nation);
         major.common.home_tile = Some(home);
         let old_tile = major
@@ -76,8 +75,7 @@ pub(super) fn place_initial_frog_cities(
                 world,
                 province_capitals,
                 &province_adjacency,
-                port_zones,
-                ocean_zones,
+                ocean,
                 nation,
             );
         }
@@ -93,7 +91,7 @@ pub(super) fn bootstrap_minors(
     military_units: &mut IndexMap<MilitaryUnitId, MilitaryUnitState>,
     unit_ids: &mut UnitIdAllocator,
     difficulty: Difficulty,
-    port_zones: &mut PortZoneTable,
+    ocean: &mut Ocean,
     localized_names: bool,
     zone_status_rng: &mut RetailLcg,
 ) {
@@ -113,7 +111,7 @@ pub(super) fn bootstrap_minors(
         };
         reset_tile_to_base_transport_flag(world, province_capitals, home);
         // Retail calls `EnsurePortZoneForTile` after the minor home stamp.
-        ensure_port_zone_for_tile(world, port_zones, home, zone_status_rng);
+        ensure_port_zone_for_tile(world, ocean, home, zone_status_rng);
         if let Some(minor) = nations.minors.get_mut(&minor_id) {
             minor.common.home_tile = Some(home);
         }

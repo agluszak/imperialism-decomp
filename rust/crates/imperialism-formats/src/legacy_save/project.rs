@@ -1181,9 +1181,7 @@ fn ocean_state(ocean: &LegacyOceanState, map: &MapMgr) -> Ocean {
             },
         )
         .collect();
-    let mut ocean = Ocean { zones, routes };
-    rebuild_ocean_neighbors(&mut ocean, map);
-    ocean
+    Ocean::from_unlinked_zones(zones, routes, map)
 }
 
 fn zone_state(context: &LegacyZone) -> Zone {
@@ -1200,100 +1198,6 @@ fn zone_state(context: &LegacyZone) -> Zone {
         primary_neighbors: Vec::new(),
         secondary_neighbors: Vec::new(),
     }
-}
-
-fn rebuild_ocean_neighbors(ocean: &mut Ocean, map: &MapMgr) {
-    let geometry = map.geometry();
-    for tile in TileId::all() {
-        let Some(zone_index) = ocean_zone_for_tile(ocean, map, tile) else {
-            continue;
-        };
-        if matches!(ocean.zones[zone_index], ZoneKind::PortZone(_)) {
-            let has_primary = match &ocean.zones[zone_index] {
-                ZoneKind::PortZone(port) => !port.zone.primary_neighbors.is_empty(),
-                ZoneKind::Zone(_) => unreachable!(),
-            };
-            if has_primary {
-                continue;
-            }
-            let target_tile = match &ocean.zones[zone_index] {
-                ZoneKind::PortZone(port) => port.zone.target_tile,
-                ZoneKind::Zone(_) => unreachable!(),
-            }
-            .expect("retail port zone has a target tile");
-            let owner = map[target_tile]
-                .owner_nation
-                .map(TileOwnerTag::get)
-                .filter(|&owner| owner >= 0x17)
-                .expect("retail port-zone target tile has a base ocean zone");
-            let base_index = usize::from(owner - 0x17);
-            let port_id = OceanZoneId::new(zone_index as u16);
-            let base_id = OceanZoneId::new(base_index as u16);
-            let ZoneKind::PortZone(port) = &mut ocean.zones[zone_index] else {
-                unreachable!()
-            };
-            port.zone.primary_neighbors.push(base_id);
-            let ZoneKind::Zone(base) = &mut ocean.zones[base_index] else {
-                unreachable!()
-            };
-            base.primary_neighbors.push(port_id);
-            continue;
-        }
-
-        for neighbor in geometry.neighbors(tile).into_iter().flatten() {
-            if let Some(province) = map[neighbor].province {
-                let ZoneKind::Zone(zone) = &mut ocean.zones[zone_index] else {
-                    unreachable!()
-                };
-                if !zone.secondary_neighbors.contains(&province) {
-                    zone.secondary_neighbors.push(province);
-                }
-                continue;
-            }
-            let Some(candidate) = ocean_zone_for_tile(ocean, map, neighbor) else {
-                continue;
-            };
-            if candidate == zone_index || matches!(ocean.zones[candidate], ZoneKind::PortZone(_)) {
-                continue;
-            }
-            let candidate = OceanZoneId::new(candidate as u16);
-            let ZoneKind::Zone(zone) = &mut ocean.zones[zone_index] else {
-                unreachable!()
-            };
-            if !zone.primary_neighbors.contains(&candidate) {
-                zone.primary_neighbors.push(candidate);
-            }
-        }
-    }
-}
-
-fn ocean_zone_for_tile(ocean: &Ocean, map: &MapMgr, tile: TileId) -> Option<usize> {
-    if map[tile]
-        .action
-        .is_some_and(|action| matches!(action.retail(), 3 | 14))
-    {
-        return ocean
-            .zones
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(ordinal, zone)| match zone {
-                ZoneKind::PortZone(port)
-                    if port.port_tile == tile
-                        || port.zone.target_tile == Some(tile)
-                        || port.zone.active_tile == Some(tile) =>
-                {
-                    Some(ordinal)
-                }
-                _ => None,
-            });
-    }
-    let ordinal = map[tile]
-        .owner_nation
-        .map(TileOwnerTag::get)?
-        .checked_sub(0x17)?;
-    let ordinal = usize::from(ordinal);
-    matches!(ocean.zones.get(ordinal), Some(ZoneKind::Zone(_))).then_some(ordinal)
 }
 
 fn foreign_minister_personality(

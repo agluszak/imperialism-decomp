@@ -252,17 +252,10 @@ impl GameState {
 
     /// `TZone::HasDiplomaticallyRelatedNationInActiveType3Or4OrderMask`.
     fn sea_zone_allows_port_access(&self, sea_tile: TileId, origin_nation: NationId) -> bool {
-        const SEA_OWNER_BIAS: u8 = 0x17;
-
-        let owner = self.map[sea_tile]
+        let zone = self.map[sea_tile]
             .owner_nation
-            .expect("reachable sea tile must name its ocean context")
-            .get();
-        let zone = OceanZoneId::new(u16::from(
-            owner
-                .checked_sub(SEA_OWNER_BIAS)
-                .expect("sea owner tag must name a base ocean zone"),
-        ));
+            .and_then(TileOwnerTag::ocean_zone)
+            .expect("reachable sea tile must name a base ocean zone");
         let mut active_nations = 0_u32;
         for (&ship_id, ship) in &self.ships {
             if ship.location != zone {

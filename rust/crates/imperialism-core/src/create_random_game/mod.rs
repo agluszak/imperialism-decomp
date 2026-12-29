@@ -26,19 +26,11 @@ use sea_zones::*;
 /// `g_fScatteredShipsMissionDefaultScore` (0.001f) as IEEE-754 bits.
 const SCATTERED_SHIPS_IMPORTANCE_BITS: u32 = 981_668_463;
 
-/// `kMapTileActionStateAnchor`.
-const ACTION_STATE_ANCHOR: i16 = 3;
-
-const ACTION_STATE_PORT_ZONE_MARKER: i16 = -14;
-
 const ACTION_STATE_ZONE_CENTER: i16 = -16;
 
 const ACTION_STATE_ZONE_NORTH_WEST: i16 = -18;
 
 const ACTION_STATE_ZONE_NORTH_EAST: i16 = -20;
-
-/// Water-region owner tags are biased by this amount (`label + 0x17`).
-const SEA_OWNER_BIAS: u8 = 0x17;
 
 /// Starting treasury by difficulty for human majors (`g_anNationStartingTreasuryByLocale`).
 ///
@@ -142,9 +134,11 @@ pub fn create_random_game(
     let mut crt_rand = RetailCrtRng::from_state(runtime_seed);
     let _ = crt_rand.next_rand();
 
-    // Sea-zone ordinals are `owner_tag - 0x17` after water-region assign (and, in retail,
-    // after border/merge/compact). Port zones continue that ordinal space.
-    let mut port_zones = PortZoneTable::new(sea_zone_count(&world));
+    // Append ports to the same zone list that the initial missions address.
+    let mut ocean = Ocean {
+        zones: ocean_zones,
+        routes: preview.map.ocean_routes.clone(),
+    };
     let mut mission_queues: MajorNationTable<Vec<MissionState>> =
         MajorNationTable::from_fn(|_| Vec::new());
     // Nation names and port statuses share this clock-seeded LCG and are interleaved by the
@@ -160,8 +154,7 @@ pub fn create_random_game(
         &mut nations,
         human_nation,
         &technology,
-        &mut port_zones,
-        &ocean_zones,
+        &mut ocean,
         &mut mission_queues,
         difficulty,
         localized_names,
@@ -182,42 +175,13 @@ pub fn create_random_game(
         &mut military_units,
         &mut unit_ids,
         difficulty,
-        &mut port_zones,
+        &mut ocean,
         localized_names,
         &mut zone_status_rng,
     );
     let diplomacy = DiplomacyState::for_random_start(human_nation, difficulty, &mut crt_rand);
 
-    initialize_ai_targets(&mut nations, &mission_queues, port_zones.next_ordinal);
-    for port in port_zones.ports.iter().rev() {
-        debug_assert_eq!(usize::from(port.ordinal.get()), ocean_zones.len());
-        if let Some(neighbor) = port.primary_neighbor {
-            let neighbor = &mut ocean_zones[usize::from(neighbor.get())];
-            let neighbor = match neighbor {
-                ZoneKind::Zone(zone) => zone,
-                ZoneKind::PortZone(port) => &mut port.zone,
-            };
-            if !neighbor.primary_neighbors.contains(&port.ordinal) {
-                neighbor.primary_neighbors.push(port.ordinal);
-            }
-        }
-        ocean_zones.push(ZoneKind::PortZone(PortZone {
-            zone: Zone {
-                display_name: String::new(),
-                status_code: Some(port.status_code),
-                target_tile: Some(port.sea_tile),
-                seed_owner: Some(port.seed_owner),
-                active_tile: port.active_tile,
-                primary_neighbors: port.primary_neighbor.into_iter().collect(),
-                secondary_neighbors: Vec::new(),
-            },
-            port_tile: port.port_tile,
-        }));
-    }
-    let mut ocean = Ocean {
-        zones: ocean_zones,
-        routes: preview.map.ocean_routes.clone(),
-    };
+    initialize_ai_targets(&mut nations, &mission_queues, ocean.zones.len());
     let mut object_ids = ObjectIdAllocator::default();
     let missions = flatten_mission_queues(&mut mission_queues)
         .into_iter()
@@ -371,7 +335,7 @@ pub fn create_scenario_game(
     let technology = TechnologyState::for_random_start(runtime_seed);
     let mut mission_queues: MajorNationTable<Vec<MissionState>> =
         MajorNationTable::from_fn(|_| Vec::new());
-    initialize_ai_targets(&mut nations, &mission_queues, zones.len() as u16);
+    initialize_ai_targets(&mut nations, &mission_queues, zones.len());
     let mut object_ids = ObjectIdAllocator::default();
     let missions = flatten_mission_queues(&mut mission_queues)
         .into_iter()
