@@ -38,7 +38,7 @@ use map_keys::register as register_map_keys;
 use map_modals::register as register_map_modals;
 use map_projection::DetailedMapProjection;
 pub(crate) use minimap::{bind_minimap, sync_minimap};
-use ocean_view::{bind_ocean_view, register as register_ocean_view};
+use ocean_view::{OceanMapCanvas, bind_ocean_view};
 use overlays::{
     IMPROVEMENT_PICTURE_IDS, compose_strategic_improvements, compose_strategic_railways,
 };
@@ -95,7 +95,7 @@ impl CivilianHighlight {
 }
 
 #[derive(Component, Default, PartialEq)]
-struct StrategicSelectionCanvas(Option<CivilianHighlight>);
+pub(super) struct MapHover(Option<CivilianHighlight>);
 
 #[derive(Component)]
 pub(crate) struct StrategicBaseTerrainCanvas;
@@ -177,7 +177,7 @@ fn bind_strategic_selection(commands: &mut Commands, map: Entity, assets: &mut R
         ImageNode::new(image),
         ZIndex(3),
         Pickable::IGNORE,
-        StrategicSelectionCanvas::default(),
+        MapHover::default(),
         ChildOf(map),
     ));
 }
@@ -260,12 +260,15 @@ fn sync_strategic_selection(
     map: Res<StrategicMapSession>,
     retail_assets: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
-    overlays: Query<(Ref<StrategicSelectionCanvas>, &ImageNode)>,
+    overlays: Query<(Ref<MapHover>, &ImageNode), Without<OceanMapCanvas>>,
 ) {
     let StrategicView::Detailed { origin } = map.view else {
         return;
     };
     for (overlay, image_node) in &overlays {
+        if overlay.is_added() && overlay.0.is_none() {
+            continue;
+        }
         if !overlay.is_changed() && (!map.is_changed() || overlay.0.is_none()) {
             continue;
         }
@@ -320,7 +323,7 @@ fn compose_strategic_map(
     compose_strategic_map_picture(state, view_origin, selected_civilian, sprites).to_image(palette)
 }
 
-fn empty_selection() -> IndexedPicture {
+pub(super) fn empty_selection() -> IndexedPicture {
     indexed_picture(VIEWPORT_WIDTH as i32, VIEWPORT_HEIGHT as i32, 0)
 }
 
@@ -394,21 +397,10 @@ pub(super) fn compose_city_site_terrain(
     state: &GameState,
     view_origin: TileId,
     art: &StrategicTerrainArt,
-    nation: MajorNationId,
-    highlighted_tile: Option<TileId>,
     palette: &DibPalette,
 ) -> Image {
-    let mut picture = compose_strategic_map_picture_with_city_overlay(
-        state,
-        view_origin,
-        None,
-        false,
-        art.sprites(),
-    );
-    if let Some(tile) = highlighted_tile {
-        draw_city_site_selection(state, view_origin, nation, tile, &mut picture);
-    }
-    picture.to_image(palette)
+    compose_strategic_map_picture_with_city_overlay(state, view_origin, None, false, art.sprites())
+        .to_image(palette)
 }
 
 pub(super) fn draw_city_site_selection(

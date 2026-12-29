@@ -1,9 +1,8 @@
 //! Retail `TOceanDialog::Draw` indexed-pixel compositor.
 
-use super::map_interaction::OceanViewport;
 use super::map_projection::{OCEAN_CELL_SIZE, OceanCell, OceanProjection, ProjectedTile};
-use super::{CivilianHighlight, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
-use bevy::prelude::{FromWorld, IRect, IVec2, Resource, World};
+use super::{VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
+use bevy::prelude::{IRect, IVec2};
 use imperialism_core::*;
 use imperialism_formats::{IndexedPicture, PictureId};
 
@@ -30,7 +29,6 @@ const DIAGONAL_OFFSETS: [[i32; 8]; 3] = [
     [2, 2, 5, 5, 2, 3, 2, 2],
 ];
 
-#[derive(Resource)]
 pub(super) struct OceanRenderAssets {
     base_a: IndexedPicture,
     base_b: IndexedPicture,
@@ -38,9 +36,8 @@ pub(super) struct OceanRenderAssets {
     active: Vec<IndexedPicture>,
 }
 
-impl FromWorld for OceanRenderAssets {
-    fn from_world(world: &mut World) -> Self {
-        let assets = world.resource::<crate::RetailAssetsResource>();
+impl OceanRenderAssets {
+    pub(super) fn load(assets: &crate::RetailAssetsResource) -> Self {
         Self {
             base_a: assets.indexed_picture(PictureId::new(1422)),
             base_b: assets.indexed_picture(PictureId::new(1423)),
@@ -50,9 +47,7 @@ impl FromWorld for OceanRenderAssets {
                 .collect(),
         }
     }
-}
 
-impl OceanRenderAssets {
     fn active(&self, nation: MajorNationId, variant: usize) -> &IndexedPicture {
         &self.active[variant * usize::from(MajorNationId::COUNT) + usize::from(nation.get())]
     }
@@ -60,22 +55,14 @@ impl OceanRenderAssets {
 
 pub(super) fn compose_ocean_raster(
     state: &GameState,
-    ocean: &OceanViewport,
-    highlight: Option<CivilianHighlight>,
+    projection: &OceanProjection,
     assets: &OceanRenderAssets,
 ) -> IndexedPicture {
-    let projection = OceanProjection::new(state.map().geometry(), ocean);
     let cells = projection.visible_cells();
     let mut picture = draw_base_ownership_and_borders(state, &cells);
     draw_improvements(&mut picture, state, &cells, assets);
-    draw_unit_overlays(&mut picture, state, &projection, assets);
-    draw_routes(&mut picture, state, &projection);
-    if let Some(highlight) = highlight {
-        draw_ocean_tile_frame(&mut picture, &projection, highlight.tile);
-        for neighbor in highlight.neighbors.into_iter().flatten() {
-            draw_ocean_tile_frame(&mut picture, &projection, neighbor);
-        }
-    }
+    draw_unit_overlays(&mut picture, state, projection, assets);
+    draw_routes(&mut picture, state, projection);
     picture
 }
 
@@ -245,15 +232,15 @@ fn draw_unit_overlays(
         blit_ocean_sprite(picture, &assets.base_a, 0xe0, origin);
     }
 
-    let mut drawn_provinces = Vec::new();
+    let mut drawn_provinces = ProvinceTable::<bool>::default();
     for (_, unit) in state.military_units() {
         let Some(province) = unit.stationed_province() else {
             continue;
         };
-        if drawn_provinces.contains(&province) {
+        if drawn_provinces[province] {
             continue;
         }
-        drawn_provinces.push(province);
+        drawn_provinces[province] = true;
         let Some(tile) = state.map().provinces[province].city_tile() else {
             continue;
         };
@@ -271,13 +258,6 @@ fn draw_unit_overlays(
             blit_ocean_sprite(picture, &assets.base_b, source_x - 1024, origin);
         }
     }
-}
-
-fn draw_ocean_tile_frame(picture: &mut IndexedPicture, projection: &OceanProjection, tile: TileId) {
-    let Some(origin) = projection.tile_origin(tile) else {
-        return;
-    };
-    picture.frame_rect(ocean_cell(origin.x, origin.y), 0x20);
 }
 
 fn draw_ocean_borders(
@@ -496,6 +476,7 @@ fn draw_lower_edge(
 
 #[cfg(test)]
 mod tests {
+    use super::super::map_interaction::OceanViewport;
     use super::*;
     use crate::ui::test_support::{beginning_of_game_parts_with, strategic_map_beginning_context};
 

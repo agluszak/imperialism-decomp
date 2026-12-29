@@ -19,6 +19,41 @@ fn fixture_parts() -> GameStateParts {
     beginning_of_game_parts_with(strategic_map_beginning_context())
 }
 
+/// The idle engineer can inspect the completed order of the second.
+pub(super) fn two_engineers() -> (GameState, CivilianUnitId, TileId, TileId) {
+    let mut parts = crate::ui::test_support::beginning_of_game_parts();
+    let nation = parts.turn.active_nation;
+    let origin = parts.map.geometry().tile(10, 10).unwrap();
+    let hovered = parts.map.geometry().tile(12, 12).unwrap();
+    parts.map[hovered].action = None;
+    parts.map[hovered].per_tile_visited = 0;
+    parts.civilian_units.clear();
+    let selected = CivilianUnitId::from_serialized(999);
+    for (id, tile, order) in [
+        (selected, origin, CivilianWorkOrder::Idle),
+        (
+            CivilianUnitId::from_serialized(1000),
+            hovered,
+            CivilianWorkOrder::Done,
+        ),
+    ] {
+        parts.civilian_units.insert(
+            id,
+            CivilianUnitState::new(
+                nation,
+                CivilianUnitKind::Engineer,
+                CivilianLocation::OnMap(tile),
+                order,
+                nation,
+                0,
+                false,
+            )
+            .unwrap(),
+        );
+    }
+    (GameState::from_parts(parts), selected, origin, hovered)
+}
+
 fn solid_frame(index: u8) -> IndexedPicture {
     IndexedPicture {
         width: TILE_SIZE as u32,

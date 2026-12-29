@@ -99,7 +99,14 @@ pub(super) fn register(app: &mut App) {
             bind_added_fleet_reports,
             bind_added_navy_rosters,
         )
-            .run_if(in_state(AppState::StrategicMap)),
+            // Some civilian prompts use the shared linger dialog and have
+            // no MapModal marker. Both kinds bind only on creation.
+            .run_if(
+                in_state(AppState::StrategicMap).and_then(
+                    any_match_filter::<Added<MapModal>>
+                        .or_eager(any_match_filter::<Added<CivilianModal>>),
+                ),
+            ),
     );
 }
 

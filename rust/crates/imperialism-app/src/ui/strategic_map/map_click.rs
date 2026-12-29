@@ -7,8 +7,7 @@ use super::map_modals::{
 };
 use super::ocean_view::{OceanMapCanvas, ocean_tile_at_cursor};
 use super::{
-    CivilianHighlight, StrategicBaseTerrainCanvas, StrategicSelectionCanvas,
-    strategic_base_terrain_tile_at_cursor,
+    CivilianHighlight, MapHover, StrategicBaseTerrainCanvas, strategic_base_terrain_tile_at_cursor,
 };
 use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
@@ -311,32 +310,35 @@ fn apply_navy_tile_click(
 pub(super) fn sync_strategic_map_cursor(
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
-    land: Query<&RelativeCursorPosition, With<StrategicBaseTerrainCanvas>>,
-    mut overlays: Query<&mut StrategicSelectionCanvas>,
-    mut ocean: Query<(&RelativeCursorPosition, &mut OceanMapCanvas)>,
+    land: Query<Ref<RelativeCursorPosition>, With<StrategicBaseTerrainCanvas>>,
+    ocean: Query<Ref<RelativeCursorPosition>, With<OceanMapCanvas>>,
+    mut overlays: Query<(&mut MapHover, Has<OceanMapCanvas>)>,
     mut requested: ResMut<RequestedCursor>,
 ) {
-    let game = &session.game;
-    let token = match map.view {
-        StrategicView::Overview(viewport) => {
-            let Ok((cursor, mut canvas)) = ocean.single_mut() else {
-                return;
-            };
-            let tile = ocean_tile_at_cursor(game, cursor, &viewport);
-            let (token, highlight) = map_hover(game, map.selection, tile);
-            canvas.set_if_neq(OceanMapCanvas(highlight));
-            token
-        }
+    let cursor = match map.view {
+        StrategicView::Detailed { .. } => land.single(),
+        StrategicView::Overview(_) => ocean.single(),
+    };
+    let Ok(cursor) = cursor else { return };
+    // A modal can reset the OS cursor while the pointer remains stationary.
+    if !cursor.is_changed() && !session.is_changed() && !map.is_changed() && !requested.is_changed()
+    {
+        return;
+    }
+    let tile = match map.view {
         StrategicView::Detailed { origin } => {
-            let Ok(cursor) = land.single() else { return };
-            let tile = strategic_base_terrain_tile_at_cursor(game, origin, cursor);
-            let (token, highlight) = map_hover(game, map.selection, tile);
-            if let Ok(mut overlay) = overlays.single_mut() {
-                overlay.set_if_neq(StrategicSelectionCanvas(highlight));
-            }
-            token
+            strategic_base_terrain_tile_at_cursor(&session.game, origin, &cursor)
+        }
+        StrategicView::Overview(viewport) => {
+            ocean_tile_at_cursor(&session.game, &cursor, &viewport)
         }
     };
+    let (token, highlight) = map_hover(&session.game, map.selection, tile);
+    for (mut overlay, overview) in &mut overlays {
+        if overview == map.view.is_overview() {
+            overlay.set_if_neq(MapHover(highlight));
+        }
+    }
     if token == 0 || token == 0x3e7 {
         request_arrow_cursor(&mut requested);
     } else {
@@ -420,38 +422,10 @@ mod tests {
 
     #[test]
     fn waking_a_civilian_updates_both_cursor_and_highlight_without_moving_the_pointer() {
-        let mut parts = crate::ui::test_support::beginning_of_game_parts();
-        let nation = parts.turn.active_nation;
-        let origin = parts.map.geometry().tile(10, 10).unwrap();
-        let hovered = parts.map.geometry().tile(12, 12).unwrap();
-        parts.map[hovered].action = None;
-        parts.map[hovered].per_tile_visited = 0;
-        parts.civilian_units.clear();
-        let selected = CivilianUnitId::from_serialized(999);
-        for (id, tile, order) in [
-            (selected, origin, CivilianWorkOrder::Idle),
-            (
-                CivilianUnitId::from_serialized(1000),
-                hovered,
-                CivilianWorkOrder::Done,
-            ),
-        ] {
-            parts.civilian_units.insert(
-                id,
-                CivilianUnitState::new(
-                    nation,
-                    CivilianUnitKind::Engineer,
-                    CivilianLocation::OnMap(tile),
-                    order,
-                    nation,
-                    0,
-                    false,
-                )
-                .unwrap(),
-            );
-        }
+        let (game, selected, origin, hovered) = super::super::tests::two_engineers();
+        let nation = game.turn().active_nation;
         let mut app = App::new();
-        app.insert_resource(GameSession::new(GameState::from_parts(parts)))
+        app.insert_resource(GameSession::new(game))
             .insert_resource(StrategicMapSession {
                 selection: StrategicSelection::Civilian(Some(selected)),
                 view: StrategicView::Detailed { origin },
@@ -465,10 +439,7 @@ mod tests {
                 normalized: Some(Vec2::new(160.0 / 512.0 - 0.5, 160.0 / 448.0 - 0.5)),
             },
         ));
-        let overlay = app
-            .world_mut()
-            .spawn(StrategicSelectionCanvas::default())
-            .id();
+        let overlay = app.world_mut().spawn(MapHover::default()).id();
         app.update();
         assert_eq!(
             *app.world().resource::<RequestedCursor>(),
@@ -476,12 +447,20 @@ mod tests {
         );
         assert_eq!(
             app.world()
-                .get::<StrategicSelectionCanvas>(overlay)
+                .get::<MapHover>(overlay)
                 .unwrap()
                 .0
                 .unwrap()
                 .tile,
             hovered
+        );
+
+        // Dismissing a modal must restore the cursor without a mouse move.
+        *app.world_mut().resource_mut::<RequestedCursor>() = RequestedCursor::Arrow;
+        app.update();
+        assert_eq!(
+            *app.world().resource::<RequestedCursor>(),
+            RequestedCursor::TurnEvent(1011)
         );
 
         app.world_mut()
@@ -493,13 +472,7 @@ mod tests {
             *app.world().resource::<RequestedCursor>(),
             RequestedCursor::Arrow
         );
-        assert!(
-            app.world()
-                .get::<StrategicSelectionCanvas>(overlay)
-                .unwrap()
-                .0
-                .is_none()
-        );
+        assert!(app.world().get::<MapHover>(overlay).unwrap().0.is_none());
     }
 
     #[test]

@@ -53,6 +53,10 @@ struct WorkSequence {
 }
 
 impl WorkSequence {
+    fn last_frame(&self) -> u8 {
+        *self.frames.iter().max().expect("nonempty work sequence")
+    }
+
     const fn new(first: i16, ticks: u32, frames: &'static [u8]) -> Self {
         Self {
             first: PictureId::new(first),
@@ -114,14 +118,16 @@ enum StrategicUnitSprite {
 #[derive(Component)]
 pub(super) struct CivilianWorkAnimation {
     kind: CivilianUnitKind,
+    frames: Box<[Handle<Image>]>,
     step: usize,
     timer: Timer,
 }
 
 impl CivilianWorkAnimation {
-    fn new(kind: CivilianUnitKind) -> Self {
+    fn new(kind: CivilianUnitKind, image: impl FnMut(u8) -> Handle<Image>) -> Self {
         Self {
             kind,
+            frames: (0..=WORK_SEQUENCES[kind].last_frame()).map(image).collect(),
             step: 0,
             timer: Timer::new(
                 ANIMATOR_TICK * WORK_SEQUENCES[kind].ticks,
@@ -152,8 +158,8 @@ impl CivilianWorkAnimation {
 
 #[derive(Component)]
 pub(super) struct StrategicSelectionAnimation {
-    normal: StrategicUnitSprite,
-    alternate: StrategicUnitSprite,
+    normal: Handle<Image>,
+    alternate: Handle<Image>,
 }
 
 pub(super) struct StrategicSelectionPulse {
@@ -208,7 +214,10 @@ pub(super) fn bind_strategic_units(
     selection: StrategicSelection,
     sprites: &mut StrategicUnitSprites,
 ) {
-    sprites.refresh_fleet(assets, state);
+    let atlas = fleet_atlas_picture_id(state);
+    if sprites.fleet_atlas_id != atlas {
+        sprites.replace_fleet(assets, atlas);
+    }
     let layer = commands
         .spawn((
             StrategicUnitLayer,
@@ -243,11 +252,12 @@ pub(super) fn sync_strategic_units(
     layers: Query<(Entity, Ref<StrategicUnitLayer>, Option<&Children>)>,
     mut units: Query<(&ProjectedUnit, &mut Node)>,
 ) {
-    if !session.is_changed() && !map.is_changed() {
-        return;
-    }
     let state = &session.game;
-    let fleet_changed = sprites.refresh_fleet(&assets, state);
+    let atlas = fleet_atlas_picture_id(state);
+    let fleet_changed = sprites.fleet_atlas_id != atlas;
+    if fleet_changed {
+        sprites.replace_fleet(&assets, atlas);
+    }
     for (layer, bound, children) in &layers {
         // Binding already projected the current camera and game on this layer.
         if bound.is_added()
@@ -288,7 +298,9 @@ pub(super) fn sync_strategic_units(
                 }
             }
         }
-        spawn_units(&mut commands, layer, &mut sprites, &mut assets, visible);
+        if !visible.is_empty() {
+            spawn_units(&mut commands, layer, &mut sprites, &mut assets, visible);
+        }
     }
 }
 
@@ -324,6 +336,12 @@ fn spawn_units(
         let Some(image) = unit_sprite_image(sprites, assets, &palette, rendered_sprite) else {
             continue;
         };
+        let selection = selection.and_then(|(_, alternate)| {
+            Some(StrategicSelectionAnimation {
+                normal: image.clone(),
+                alternate: unit_sprite_image(sprites, assets, &palette, alternate)?,
+            })
+        });
         let z = if matches!(unit.sprite, StrategicUnitSprite::Civilian { .. }) {
             2
         } else {
@@ -343,10 +361,22 @@ fn spawn_units(
             ..
         } = unit.sprite
         {
-            entity.insert(CivilianWorkAnimation::new(kind));
+            // Bind the short sequence once. Ticks only swap handles and never
+            // borrow the image store or the shared sprite cache for writing.
+            entity.insert(CivilianWorkAnimation::new(kind, |frame| {
+                let sprite = StrategicUnitSprite::Civilian {
+                    kind,
+                    pose: CivilianPose::Animated,
+                    frame,
+                    owner_badge: None,
+                    framed: false,
+                };
+                unit_sprite_image(sprites, assets, &palette, sprite)
+                    .expect("animation pictures load as a complete sequence")
+            }));
         }
-        if let Some((normal, alternate)) = selection {
-            entity.insert(StrategicSelectionAnimation { normal, alternate });
+        if let Some(selection) = selection {
+            entity.insert(selection);
         }
     }
 }
@@ -354,31 +384,19 @@ fn spawn_units(
 pub(super) fn animate_strategic_selection(
     time: Res<Time>,
     mut pulse: Local<StrategicSelectionPulse>,
-    mut assets: RetailUiAssets,
-    mut sprites: ResMut<StrategicUnitSprites>,
-    layers: Query<&Children, With<StrategicUnitLayer>>,
     mut units: Query<(&StrategicSelectionAnimation, &mut ImageNode)>,
 ) {
-    if units.is_empty() {
-        return;
-    }
     let Some(outlined) = pulse.tick(time.delta()) else {
         return;
     };
-    let palette = *assets.default_dib_palette();
-    for children in &layers {
-        for child in children {
-            let Ok((selection, mut image)) = units.get_mut(*child) else {
-                continue;
-            };
-            let sprite = if outlined {
-                selection.alternate
-            } else {
-                selection.normal
-            };
-            if let Some(handle) = unit_sprite_image(&mut sprites, &mut assets, &palette, sprite) {
-                image.image = handle;
-            }
+    for (selection, mut image) in &mut units {
+        let handle = if outlined {
+            &selection.alternate
+        } else {
+            &selection.normal
+        };
+        if image.image != *handle {
+            image.image.clone_from(handle);
         }
     }
 }
@@ -386,15 +404,10 @@ pub(super) fn animate_strategic_selection(
 pub(super) fn animate_civilian_work(
     time: Res<Time>,
     mut session: ResMut<GameSession>,
-    mut assets: RetailUiAssets,
-    mut sprites: ResMut<StrategicUnitSprites>,
     layers: Query<&Children, With<StrategicUnitLayer>>,
     mut units: Query<(&mut CivilianWorkAnimation, &mut ImageNode)>,
 ) {
-    if units.is_empty() {
-        return;
-    }
-    let palette = *assets.default_dib_palette();
+    // Visit workers in registration order to preserve their shared RNG draws.
     for children in &layers {
         for child in children {
             let Ok((mut animation, mut image)) = units.get_mut(*child) else {
@@ -410,16 +423,9 @@ pub(super) fn animate_civilian_work(
             }) else {
                 continue;
             };
-            let sprite = StrategicUnitSprite::Civilian {
-                kind: animation.kind,
-                pose: CivilianPose::Animated,
-                frame,
-                owner_badge: None,
-                framed: false,
-            };
-            if let Some(handle) = unit_sprite_image(&mut sprites, &mut assets, &palette, sprite) {
-                image.image = handle;
-            }
+            image
+                .image
+                .clone_from(&animation.frames[usize::from(frame)]);
         }
     }
 }
@@ -457,16 +463,11 @@ impl FromWorld for StrategicUnitSprites {
 }
 
 impl StrategicUnitSprites {
-    fn refresh_fleet(&mut self, assets: &RetailAssetsResource, state: &GameState) -> bool {
-        let fleet_id = fleet_atlas_picture_id(state);
-        if self.fleet_atlas_id == fleet_id {
-            return false;
-        }
+    fn replace_fleet(&mut self, assets: &RetailAssetsResource, fleet_id: PictureId) {
         self.fleet_frames = load_fleet_frames(assets, fleet_id);
         self.fleet_atlas_id = fleet_id;
         self.composed
             .retain(|sprite, _| !matches!(sprite, StrategicUnitSprite::Naval { .. }));
-        true
     }
 }
 
@@ -477,7 +478,7 @@ fn load_civilian_pictures(
 ) -> Option<Vec<IndexedPicture>> {
     let picture_id = civilian_picture_id(kind, pose);
     if pose == CivilianPose::Animated {
-        let last = *WORK_SEQUENCES[kind].frames.iter().max()?;
+        let last = WORK_SEQUENCES[kind].last_frame();
         return (0..=last)
             .map(|frame| {
                 assets
@@ -1088,7 +1089,7 @@ mod tests {
     #[test]
     fn rancher_draws_from_the_shared_crt_stream_only_on_attempts_to_leave_frame_zero() {
         let mut game = fixture_state();
-        let mut animation = CivilianWorkAnimation::new(CivilianUnitKind::Rancher);
+        let mut animation = CivilianWorkAnimation::new(CivilianUnitKind::Rancher, |_| default());
         // TCivAnimation2::Tick with srand(1). The third interval returns from
         // frame one without consuming the next gameplay draw.
         for (frame, state) in [
@@ -1124,7 +1125,7 @@ mod tests {
     fn every_work_sequence_loops_through_only_its_own_atlas_frames() {
         for kind in (0..CivilianUnitKind::LENGTH).map(CivilianUnitKind::from_usize) {
             let sequence = &WORK_SEQUENCES[kind];
-            let mut animation = CivilianWorkAnimation::new(kind);
+            let mut animation = CivilianWorkAnimation::new(kind, |_| default());
             let mut image = 0;
             let mut draws = 0;
             for expected in sequence
@@ -1212,6 +1213,8 @@ mod tests {
         app.update();
         assert_ne!(app.world().get::<Node>(worker).unwrap().left, left);
         assert_eq!(rng(&app), 1);
+        let frame_zero = app.world().get::<ImageNode>(worker).unwrap().image.clone();
+        let bound_images = app.world().resource_ref::<Assets<Image>>().last_changed();
         app.update();
         assert_eq!(rng(&app), 2_745_024);
         for _ in 0..3 {
@@ -1226,6 +1229,14 @@ mod tests {
             1
         );
         assert_eq!(rng(&app), 3_357_800_067);
+        assert_ne!(
+            app.world().get::<ImageNode>(worker).unwrap().image,
+            frame_zero
+        );
+        assert_eq!(
+            app.world().resource_ref::<Assets<Image>>().last_changed(),
+            bound_images
+        );
         assert_eq!(
             app.world().resource_ref::<GameSession>().last_changed(),
             initial_tick
@@ -1239,6 +1250,46 @@ mod tests {
         assert_eq!(workers.iter(app.world()).count(), 0);
         assert_eq!(rng(&app), 3_357_800_067);
         Ok(())
+    }
+
+    #[test]
+    fn selection_pulse_only_writes_a_changed_frame_and_needs_no_asset_store() {
+        let mut images = Assets::<Image>::default();
+        let normal = images.add(Image::default());
+        let alternate = images.add(Image::default());
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .add_systems(Update, animate_strategic_selection);
+        let unit = app
+            .world_mut()
+            .spawn((
+                ImageNode::new(normal.clone()),
+                StrategicSelectionAnimation {
+                    normal,
+                    alternate: alternate.clone(),
+                },
+            ))
+            .id();
+        let initial = app
+            .world()
+            .entity(unit)
+            .get_ref::<ImageNode>()
+            .unwrap()
+            .last_changed();
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(480));
+        app.update();
+        assert_eq!(
+            app.world()
+                .entity(unit)
+                .get_ref::<ImageNode>()
+                .unwrap()
+                .last_changed(),
+            initial
+        );
+        app.update();
+        assert_eq!(app.world().get::<ImageNode>(unit).unwrap().image, alternate);
     }
 
     #[test]
