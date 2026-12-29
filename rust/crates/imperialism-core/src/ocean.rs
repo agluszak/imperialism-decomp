@@ -148,17 +148,18 @@ impl Ocean {
 
     /// Saves omit links. Discover them in tile and hex direction order, preserving
     /// the first encounter of each neighbor for routing and mission selection.
+    /// Returns None when a port has no target or its target is not in a base zone.
     pub fn from_unlinked_zones(
         zones: Vec<ZoneKind>,
         routes: Vec<OceanRoute>,
         map: &MapMgr,
-    ) -> Self {
+    ) -> Option<Self> {
         let mut ocean = Self { zones, routes };
         let geometry = map.geometry();
         for tile in TileId::all() {
             if has_port_action(&map[tile]) {
                 if let Some(port) = ocean.port_zone_for_tile(tile) {
-                    ocean.link_port_to_base(map, port);
+                    ocean.link_port_to_base(map, port)?;
                 }
                 continue;
             }
@@ -183,7 +184,7 @@ impl Ocean {
                 }
             }
         }
-        ocean
+        Some(ocean)
     }
 
     fn base_zone(&self, tile: &TileState) -> Option<OceanZoneId> {
@@ -195,20 +196,19 @@ impl Ocean {
         .then_some(id)
     }
 
-    fn link_port_to_base(&mut self, map: &MapMgr, port: OceanZoneId) {
+    fn link_port_to_base(&mut self, map: &MapMgr, port: OceanZoneId) -> Option<()> {
         let index = usize::from(port.get());
         let zone = self.zones[index].zone();
         if !zone.primary_neighbors.is_empty() {
-            return;
+            return Some(());
         }
-        let target = zone.target_tile.expect("port zone has a target tile");
-        let base = self
-            .base_zone(&map[target])
-            .expect("port target belongs to a base ocean zone");
+        let target = zone.target_tile?;
+        let base = self.base_zone(&map[target])?;
         self.zones[index].zone_mut().add_primary_neighbor(base);
         self.zones[usize::from(base.get())]
             .zone_mut()
             .add_primary_neighbor(port);
+        Some(())
     }
 
     /// Setup and live construction allocate the same stable ordinal. Look up
@@ -453,7 +453,7 @@ mod tests {
                 ..Zone::default()
             },
         }));
-        let ocean = Ocean::from_unlinked_zones(zones, Vec::new(), &map);
+        let ocean = Ocean::from_unlinked_zones(zones, Vec::new(), &map).unwrap();
         let base = ocean.zones[0].zone();
         assert_eq!(base.primary_neighbors, [3, 2, 1].map(OceanZoneId::new));
         assert_eq!(base.secondary_neighbors, [7, 3].map(ProvinceId::new));

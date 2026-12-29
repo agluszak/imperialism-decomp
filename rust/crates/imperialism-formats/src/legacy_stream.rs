@@ -15,6 +15,27 @@ impl<'a> LegacyStream<'a> {
         self.remaining.is_none()
     }
 
+    /// Collection lengths come from the file. Bound allocation and iteration
+    /// before materializing any records, including after an earlier short read.
+    pub(crate) fn read_list_count(&mut self, minimum_bytes: usize) -> u32 {
+        let count = self.read_le_u32();
+        self.checked_count(count, minimum_bytes)
+    }
+
+    pub(crate) fn read_short_count(&mut self, minimum_bytes: usize) -> u32 {
+        let count = self.read_le_u16();
+        self.checked_count(u32::from(count), minimum_bytes)
+    }
+
+    fn checked_count(&mut self, count: u32, minimum_bytes: usize) -> u32 {
+        let available = self.remaining.unwrap_or_default().len();
+        if count != 0 && (minimum_bytes == 0 || count as usize > available / minimum_bytes) {
+            self.remaining = None;
+            return 0;
+        }
+        count
+    }
+
     pub(crate) fn read_bytes(&mut self, length: usize) -> Option<&'a [u8]> {
         let (bytes, rest) = self.remaining.take()?.split_at_checked(length)?;
         self.remaining = Some(rest);
@@ -167,6 +188,24 @@ impl LegacyWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_counts_are_bounded_by_the_remaining_record_bytes() {
+        let mut valid = LegacyStream::new(&[2, 0, 0, 0, 1, 2, 3, 4]);
+        assert_eq!(valid.read_list_count(2), 2);
+        assert_eq!(valid.read_le_u32(), 0x04030201);
+        assert!(!valid.is_truncated());
+
+        let mut too_many = LegacyStream::new(&[0xff; 8]);
+        assert_eq!(too_many.read_list_count(4), 0);
+        assert!(too_many.is_truncated());
+        let mut too_short = LegacyStream::new(&[2, 0, 1, 2, 3]);
+        assert_eq!(too_short.read_short_count(2), 0);
+        assert!(too_short.is_truncated());
+        let mut zero_width = LegacyStream::new(&[1, 0, 0, 0]);
+        assert_eq!(zero_width.read_list_count(0), 0);
+        assert!(zero_width.is_truncated());
+    }
 
     #[test]
     fn reads_all_mfc_string_length_forms() {

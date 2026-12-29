@@ -17,7 +17,9 @@ pub fn beginning_of_game() -> GameState {
 }
 
 pub fn beginning_map_view_origin() -> TileId {
-    LegacySaveV62::parse(BEGINNING_OF_GAME).map_view_origin()
+    LegacySaveV62::parse(BEGINNING_OF_GAME)
+        .unwrap()
+        .map_view_origin()
 }
 
 pub fn beginning_of_game_parts() -> GameStateParts {
@@ -26,17 +28,19 @@ pub fn beginning_of_game_parts() -> GameStateParts {
 
 pub fn beginning_of_game_with(context: LegacyGameStateContext) -> GameState {
     LegacySaveV62::parse(BEGINNING_OF_GAME)
+        .unwrap()
         .game_state(context)
         .unwrap()
 }
 
 pub fn beginning_of_game_parts_with(context: LegacyGameStateContext) -> GameStateParts {
     LegacySaveV62::parse(BEGINNING_OF_GAME)
+        .unwrap()
         .game_state_parts(context)
         .unwrap()
 }
 
-/// Zone-status LCG and nation used by strategic-map presentation tests.
+/// Zone-status LCG used by strategic-map presentation tests.
 pub fn strategic_map_beginning_context() -> LegacyGameStateContext {
     LegacyGameStateContext {
         crt_rand_state: 1,

@@ -144,7 +144,7 @@ pub fn load_save_backed_parts(
     capture: SaveBackedState,
 ) -> Result<imperialism_core::GameStateParts> {
     let turn = capture.ephemeral.turn.into_core();
-    let save = LegacySaveV62::parse(&capture.save);
+    let save = LegacySaveV62::parse(&capture.save)?;
     let mut parts = save.game_state_parts(LegacyGameStateContext {
         crt_rand_state: capture.ephemeral.rng.crt_rand.state(),
         map_generation_lcg: capture.ephemeral.rng.map_generation.state(),
@@ -385,7 +385,7 @@ mod tests {
     fn game_state_comparison_reports_reordered_missions() -> Result<()> {
         let save = LegacySaveV62::parse(include_bytes!(
             "../../../../fixtures/retail/beginning_of_game.imp"
-        ));
+        ))?;
         let mut parts = save.game_state_parts(LegacyGameStateContext {
             crt_rand_state: 1,
             map_generation_lcg: 2,

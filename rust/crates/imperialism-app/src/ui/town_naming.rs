@@ -7,10 +7,10 @@ use crate::ui::{GameSession, RetailUiAssets};
 use crate::{AppState, RetailAssetsResource};
 use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
-use bevy::text::EditableText;
+use bevy::text::{EditableText, EditableTextFilter};
 use bevy::ui_widgets::{Activate, SelectAllOnFocus};
 use imperialism_core::ResourceTable;
-use imperialism_formats::fourcc;
+use imperialism_formats::{TOWN_NAME_LENGTH, fourcc, is_town_name_character, normalize_town_name};
 
 const ROW_HEIGHT: i32 = 0x20;
 
@@ -86,10 +86,11 @@ fn bind_town_naming(
         TownNameField,
         AutoFocus,
         SelectAllOnFocus,
+        EditableTextFilter::new(is_town_name_character),
         EditableText {
-            max_characters: Some(16),
+            max_characters: Some(TOWN_NAME_LENGTH),
             allow_newlines: false,
-            ..EditableText::new(suggestion)
+            ..EditableText::new(normalize_town_name(&suggestion))
         },
     ));
     spawn_resource_rows(
@@ -152,7 +153,13 @@ fn commit_town_name(
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,
 ) {
-    session.game.name_pending_town(field.value().to_string());
+    if navigation.is_leaving_screen() {
+        return;
+    }
+    let name = normalize_town_name(&field.value().to_string());
+    if !session.game.name_pending_town(name) {
+        return;
+    }
     let stop = session.game.advance_turn();
     navigation.apply(&mut session.game, stop);
 }
