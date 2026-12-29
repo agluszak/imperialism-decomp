@@ -4,8 +4,12 @@
 //! algorithm. Only [`TSidewaysArrow`] also hilites via `TUpDownPictureButton`; mark that
 //! path with [`RetailSidewaysArrowHilite`].
 
+use bevy::ecs::event::PropagateEntityTrigger;
+use bevy::ecs::query::QueryData;
 use bevy::picking::PickingSystems;
-use bevy::picking::events::{PointerCancel, PointerDragEnd, PointerPress, PointerRelease};
+use bevy::picking::events::{
+    PointerCancel, PointerDragEnd, PointerEvent, PointerPress, PointerRelease, PointerTraversal,
+};
 use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::{PointerButton, PointerId};
 use bevy::prelude::*;
@@ -46,14 +50,14 @@ const INITIAL_REPEAT_DELAY: u32 = 10;
 
 pub(super) fn register_sideways_arrow(app: &mut App) {
     app.add_observer(on_sideways_arrow_press)
-        .add_observer(on_sideways_arrow_release)
-        .add_observer(on_sideways_arrow_cancel)
-        .add_observer(on_sideways_arrow_drag_end)
+        .add_observer(end_hold::<PointerRelease>)
+        .add_observer(end_hold::<PointerCancel>)
+        .add_observer(end_hold::<PointerDragEnd>)
         .add_systems(
             PreUpdate,
-            (sync_sideways_arrow_pressed, repeat_sideways_arrows)
-                .chain()
-                .after(PickingSystems::Hover),
+            repeat_sideways_arrows
+                .after(PickingSystems::Hover)
+                .run_if(any_with_component::<RetailSidewaysArrowTracking>),
         );
 }
 
@@ -69,180 +73,123 @@ fn pointer_inside(entity: Entity, pointer_id: PointerId, hover_map: &HoverMap) -
 }
 
 /// Mirrors retail `TrackMouse` gating: five-tick hold-off, ten-tick begin deferral.
-pub fn poll_repeat_deadline(deadline: &mut u32, now: u32, begin: bool) -> bool {
-    if now < deadline.saturating_add(TICKS_PER_REPEAT) {
-        return false;
-    }
-    *deadline = if begin {
-        now.saturating_add(INITIAL_REPEAT_DELAY)
-    } else {
-        now
-    };
-    true
+fn next_deadline(deadline: u32, now: u32, begin: bool) -> Option<u32> {
+    (now >= deadline.saturating_add(TICKS_PER_REPEAT)).then(|| {
+        if begin {
+            now.saturating_add(INITIAL_REPEAT_DELAY)
+        } else {
+            now
+        }
+    })
 }
+
+type AvailableArrow = (
+    With<RetailSidewaysArrow>,
+    Without<InteractionDisabled>,
+    Without<RetailSidewaysArrowTracking>,
+);
 
 fn on_sideways_arrow_press(
     mut press: On<PointerPress>,
     time: Res<Time<Real>>,
-    disabled: Query<Has<InteractionDisabled>>,
-    tracking: Query<(), With<RetailSidewaysArrowTracking>>,
-    hilite: Query<(), With<RetailSidewaysArrowHilite>>,
-    mut repeats: Query<&mut RetailSidewaysArrowRepeat, With<RetailSidewaysArrow>>,
+    mut arrows: Query<
+        (
+            &mut RetailSidewaysArrowRepeat,
+            Has<RetailSidewaysArrowHilite>,
+        ),
+        AvailableArrow,
+    >,
     mut commands: Commands,
 ) {
     if press.button != PointerButton::Primary {
         return;
     }
     let entity = press.entity;
-    let Ok(mut repeat) = repeats.get_mut(entity) else {
+    let Ok((mut repeat, hilite)) = arrows.get_mut(entity) else {
         return;
     };
-    if disabled.get(entity).unwrap_or(false) || tracking.get(entity).is_ok() {
-        return;
-    }
     press.propagate(false);
-    if hilite.get(entity).is_ok() {
+    if hilite {
         commands.entity(entity).insert(Pressed);
     }
     commands.entity(entity).insert(RetailSidewaysArrowTracking {
         pointer_id: press.pointer.id,
     });
-    let tick = retail_tick(time.as_ref());
-    if poll_repeat_deadline(&mut repeat.repeat_deadline_tick, tick, true) {
+    if let Some(deadline) = next_deadline(repeat.repeat_deadline_tick, retail_tick(&time), true) {
+        repeat.repeat_deadline_tick = deadline;
         commands.trigger(Step { entity });
     }
 }
 
-fn clear_sideways_arrow_hold(
-    entity: Entity,
-    pointer_id: PointerId,
-    hilite: &Query<(), With<RetailSidewaysArrowHilite>>,
-    tracking: &Query<&RetailSidewaysArrowTracking, With<RetailSidewaysArrow>>,
-    commands: &mut Commands,
-) -> bool {
-    let Ok(state) = tracking.get(entity) else {
-        return false;
+fn end_hold<E>(
+    mut event: On<E>,
+    tracking: Query<(&RetailSidewaysArrowTracking, Has<RetailSidewaysArrowHilite>)>,
+    mut commands: Commands,
+) where
+    E: PointerEvent
+        + for<'a> Event<Trigger<'a> = PropagateEntityTrigger<true, E, PointerTraversal>>,
+{
+    let entity = event.event_target();
+    let Ok((state, hilite)) = tracking.get(entity) else {
+        return;
     };
-    if state.pointer_id != pointer_id {
-        return false;
+    if state.pointer_id != event.pointer().id {
+        return;
     }
+    event.propagate(false);
     commands
         .entity(entity)
         .remove::<RetailSidewaysArrowTracking>();
-    if hilite.get(entity).is_ok() {
+    if hilite {
         commands.entity(entity).remove::<Pressed>();
     }
-    true
 }
 
-fn on_sideways_arrow_release(
-    mut release: On<PointerRelease>,
-    hilite: Query<(), With<RetailSidewaysArrowHilite>>,
-    tracking: Query<&RetailSidewaysArrowTracking, With<RetailSidewaysArrow>>,
-    mut commands: Commands,
-) {
-    if clear_sideways_arrow_hold(
-        release.entity,
-        release.pointer.id,
-        &hilite,
-        &tracking,
-        &mut commands,
-    ) {
-        release.propagate(false);
-    }
-}
-
-fn on_sideways_arrow_cancel(
-    mut cancel: On<PointerCancel>,
-    hilite: Query<(), With<RetailSidewaysArrowHilite>>,
-    tracking: Query<&RetailSidewaysArrowTracking, With<RetailSidewaysArrow>>,
-    mut commands: Commands,
-) {
-    if clear_sideways_arrow_hold(
-        cancel.entity,
-        cancel.pointer.id,
-        &hilite,
-        &tracking,
-        &mut commands,
-    ) {
-        cancel.propagate(false);
-    }
-}
-
-fn on_sideways_arrow_drag_end(
-    mut drag_end: On<PointerDragEnd>,
-    hilite: Query<(), With<RetailSidewaysArrowHilite>>,
-    tracking: Query<&RetailSidewaysArrowTracking, With<RetailSidewaysArrow>>,
-    mut commands: Commands,
-) {
-    if clear_sideways_arrow_hold(
-        drag_end.entity,
-        drag_end.pointer.id,
-        &hilite,
-        &tracking,
-        &mut commands,
-    ) {
-        drag_end.propagate(false);
-    }
-}
-
-fn sync_sideways_arrow_pressed(
-    hover_map: Option<Res<HoverMap>>,
-    tracking: Query<(Entity, &RetailSidewaysArrowTracking), With<RetailSidewaysArrowHilite>>,
-    disabled: Query<Has<InteractionDisabled>>,
-    pressed: Query<Has<Pressed>>,
-    mut commands: Commands,
-) {
-    let Some(hover_map) = hover_map else {
-        return;
-    };
-    for (entity, state) in tracking.iter() {
-        if disabled.get(entity).unwrap_or(false) {
-            continue;
-        }
-        let inside = pointer_inside(entity, state.pointer_id, hover_map.as_ref());
-        let has_pressed = pressed.get(entity).unwrap_or(false);
-        if inside && !has_pressed {
-            commands.entity(entity).insert(Pressed);
-        } else if !inside && has_pressed {
-            commands.entity(entity).remove::<Pressed>();
-        }
-    }
+#[derive(QueryData)]
+#[query_data(mutable)]
+struct HeldArrow {
+    entity: Entity,
+    tracking: &'static RetailSidewaysArrowTracking,
+    repeat: &'static mut RetailSidewaysArrowRepeat,
+    hilite: Has<RetailSidewaysArrowHilite>,
+    disabled: Has<InteractionDisabled>,
+    pressed: Has<Pressed>,
 }
 
 fn repeat_sideways_arrows(
     time: Res<Time<Real>>,
-    hover_map: Option<Res<HoverMap>>,
-    disabled: Query<Has<InteractionDisabled>>,
-    mut tracking: Query<
-        (
-            Entity,
-            &RetailSidewaysArrowTracking,
-            &mut RetailSidewaysArrowRepeat,
-        ),
-        With<RetailSidewaysArrow>,
-    >,
+    hover_map: Res<HoverMap>,
+    mut tracking: Query<HeldArrow>,
     mut commands: Commands,
 ) {
-    let Some(hover_map) = hover_map else {
-        return;
-    };
-    let tick = retail_tick(time.as_ref());
-    for (entity, state, mut repeat) in tracking.iter_mut() {
-        if disabled.get(entity).unwrap_or(false) {
+    let tick = retail_tick(&time);
+    for mut arrow in &mut tracking {
+        let entity = arrow.entity;
+        if arrow.disabled {
             commands
                 .entity(entity)
                 .remove::<RetailSidewaysArrowTracking>();
-            commands.entity(entity).remove::<Pressed>();
+            if arrow.hilite {
+                commands.entity(entity).remove::<Pressed>();
+            }
             continue;
         }
-        if !poll_repeat_deadline(&mut repeat.repeat_deadline_tick, tick, false) {
-            continue;
+        let inside = pointer_inside(entity, arrow.tracking.pointer_id, &hover_map);
+        if arrow.hilite && arrow.pressed != inside {
+            if inside {
+                commands.entity(entity).insert(Pressed);
+            } else {
+                commands.entity(entity).remove::<Pressed>();
+            }
         }
-        if !pointer_inside(entity, state.pointer_id, hover_map.as_ref()) {
-            continue;
+        // Tracking outside still consumes repeat intervals. A return inside
+        // does not generate an immediate extra step.
+        if let Some(deadline) = next_deadline(arrow.repeat.repeat_deadline_tick, tick, false) {
+            arrow.repeat.repeat_deadline_tick = deadline;
+            if inside {
+                commands.trigger(Step { entity });
+            }
         }
-        commands.trigger(Step { entity });
     }
 }
 
@@ -263,7 +210,9 @@ mod tests {
 
     fn test_app() -> App {
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, ButtonPlugin))
+        // Only advance_time drives the repeat clock, even under a busy test runner.
+        app.add_plugins(ButtonPlugin)
+            .init_resource::<Time<Real>>()
             .init_resource::<HoverMap>();
         register_sideways_arrow(&mut app);
         app
@@ -320,12 +269,44 @@ mod tests {
 
     #[test]
     fn poll_matches_retail_begin_and_repeat_gates() {
-        let mut deadline = 0;
-        assert!(poll_repeat_deadline(&mut deadline, 100, true));
-        assert_eq!(deadline, 110);
-        assert!(!poll_repeat_deadline(&mut deadline, 114, false));
-        assert!(poll_repeat_deadline(&mut deadline, 115, false));
-        assert_eq!(deadline, 115);
+        assert_eq!(next_deadline(0, 100, true), Some(110));
+        assert_eq!(next_deadline(110, 114, false), None);
+        assert_eq!(next_deadline(110, 115, false), Some(115));
+    }
+
+    #[test]
+    fn disabled_during_hold_clears_tracking_and_hilite_without_changing_deadline() {
+        let mut app = test_app();
+        let entity = app
+            .world_mut()
+            .spawn((RetailSidewaysArrow, RetailSidewaysArrowHilite))
+            .id();
+        set_hovered(&mut app, entity);
+        app.update();
+        advance_time(&mut app, 100 * 16);
+        press(entity, &mut app);
+        let last_deadline_change = |app: &App| {
+            app.world()
+                .entity(entity)
+                .get_ref::<RetailSidewaysArrowRepeat>()
+                .unwrap()
+                .last_changed()
+        };
+        let tick = last_deadline_change(&app);
+        app.update();
+        assert_eq!(last_deadline_change(&app), tick);
+        assert!(app.world().get::<Pressed>(entity).is_some());
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(InteractionDisabled);
+        app.update();
+        assert!(app.world().get::<Pressed>(entity).is_none());
+        assert!(
+            app.world()
+                .get::<RetailSidewaysArrowTracking>(entity)
+                .is_none()
+        );
+        assert_eq!(last_deadline_change(&app), tick);
     }
 
     #[test]
@@ -352,12 +333,7 @@ mod tests {
         let mut app = test_app();
         let entity = app
             .world_mut()
-            .spawn((
-                RetailSidewaysArrow,
-                RetailSidewaysArrowRepeat::default(),
-                RetailSidewaysArrowHilite,
-                Pickable::default(),
-            ))
+            .spawn((RetailSidewaysArrow, RetailSidewaysArrowHilite))
             .id();
         app.update();
         app.init_resource::<StepCount>();
@@ -399,12 +375,7 @@ mod tests {
         let mut app = test_app();
         let entity = app
             .world_mut()
-            .spawn((
-                RetailSidewaysArrow,
-                RetailSidewaysArrowRepeat::default(),
-                RetailSidewaysArrowHilite,
-                Pickable::default(),
-            ))
+            .spawn((RetailSidewaysArrow, RetailSidewaysArrowHilite))
             .id();
         app.update();
         app.init_resource::<StepCount>();
@@ -446,12 +417,7 @@ mod tests {
         let mut app = test_app();
         let entity = app
             .world_mut()
-            .spawn((
-                RetailSidewaysArrow,
-                RetailSidewaysArrowRepeat::default(),
-                RetailSidewaysArrowHilite,
-                Pickable::default(),
-            ))
+            .spawn((RetailSidewaysArrow, RetailSidewaysArrowHilite))
             .id();
         app.update();
         app.init_resource::<StepCount>();
@@ -486,14 +452,7 @@ mod tests {
     #[test]
     fn right_left_view_repeats_without_pressed_hilite() {
         let mut app = test_app();
-        let entity = app
-            .world_mut()
-            .spawn((
-                RetailSidewaysArrow,
-                RetailSidewaysArrowRepeat::default(),
-                Pickable::default(),
-            ))
-            .id();
+        let entity = app.world_mut().spawn(RetailSidewaysArrow).id();
         app.update();
         app.init_resource::<StepCount>();
         app.world_mut()
@@ -523,12 +482,7 @@ mod tests {
         let mut app = test_app();
         let entity = app
             .world_mut()
-            .spawn((
-                RetailSidewaysArrow,
-                RetailSidewaysArrowRepeat::default(),
-                RetailSidewaysArrowHilite,
-                Pickable::default(),
-            ))
+            .spawn((RetailSidewaysArrow, RetailSidewaysArrowHilite))
             .id();
         app.update();
         app.init_resource::<StepCount>();

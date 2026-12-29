@@ -59,58 +59,41 @@ fn local_pixels(hit: Vec3, size: Vec2) -> Option<(f32, f32)> {
     Some((x, y))
 }
 
-fn corner_hit_valid(
-    entity: Entity,
-    hit: &HitData,
-    corners: &Query<&RetailPageCorner>,
-    nodes: &Query<&ComputedNode>,
-    disabled: &Query<(), With<InteractionDisabled>>,
-) -> bool {
-    let Ok(corner) = corners.get(entity) else {
-        return true;
-    };
-    if disabled.get(entity).is_ok() {
-        return false;
-    }
-    let Ok(node) = nodes.get(entity) else {
-        return false;
-    };
-    let Some(hit) = hit.position else {
-        return false;
-    };
-    let Some((x, y)) = local_pixels(hit, node.size) else {
-        return false;
-    };
-    page_corner_hit(*corner, node.size.x, node.size.y, x, y)
-}
+type CornerHit = (
+    &'static RetailPageCorner,
+    Option<&'static ComputedNode>,
+    Has<InteractionDisabled>,
+);
 
-/// Drop rejected triangle/disabled hits; truncate after the first retained corner.
-pub fn filter_page_corner_picks(
-    picks: &mut Vec<(Entity, HitData)>,
-    corners: &Query<&RetailPageCorner>,
-    nodes: &Query<&ComputedNode>,
-    disabled: &Query<(), With<InteractionDisabled>>,
-) {
-    picks.retain(|(entity, hit)| corner_hit_valid(*entity, hit, corners, nodes, disabled));
-    if let Some(index) = picks
-        .iter()
-        .position(|(entity, _)| corners.get(*entity).is_ok())
-    {
-        picks.truncate(index + 1);
-    }
+/// Invalid hits fall through. The first accepted corner blocks all lower picks.
+fn filter_page_corner_picks(picks: &mut Vec<(Entity, HitData)>, corners: &Query<CornerHit>) {
+    let mut blocked = false;
+    picks.retain(|(entity, hit)| {
+        if blocked {
+            return false;
+        }
+        let Ok((corner, node, disabled)) = corners.get(*entity) else {
+            return true;
+        };
+        let (Some(node), Some(position)) = (node, hit.position) else {
+            return false;
+        };
+        blocked = !disabled
+            && local_pixels(position, node.size)
+                .is_some_and(|(x, y)| page_corner_hit(*corner, node.size.x, node.size.y, x, y));
+        blocked
+    });
 }
 
 fn filter_page_corner_pointer_hits(
     pointer_hits: Option<MessageMutator<PointerHits>>,
-    corners: Query<&RetailPageCorner>,
-    nodes: Query<&ComputedNode>,
-    disabled: Query<(), With<InteractionDisabled>>,
+    corners: Query<CornerHit>,
 ) {
     let Some(mut pointer_hits) = pointer_hits else {
         return;
     };
     for hits in pointer_hits.read() {
-        filter_page_corner_picks(&mut hits.picks, &corners, &nodes, &disabled);
+        filter_page_corner_picks(&mut hits.picks, &corners);
     }
 }
 
@@ -138,13 +121,9 @@ mod tests {
     }
 
     fn filter_picks(app: &mut App, picks: &mut Vec<(Entity, HitData)>) {
-        let mut state = SystemState::<(
-            Query<&RetailPageCorner>,
-            Query<&ComputedNode>,
-            Query<(), With<InteractionDisabled>>,
-        )>::new(app.world_mut());
-        let (corners, nodes, disabled) = state.get_mut(app.world_mut()).unwrap();
-        filter_page_corner_picks(picks, &corners, &nodes, &disabled);
+        let mut state = SystemState::<Query<CornerHit>>::new(app.world_mut());
+        let corners = state.get_mut(app.world_mut()).unwrap();
+        filter_page_corner_picks(picks, &corners);
     }
 
     fn pointer_location() -> bevy::picking::pointer::Location {
