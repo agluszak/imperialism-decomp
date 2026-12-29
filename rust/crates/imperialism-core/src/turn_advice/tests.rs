@@ -182,6 +182,7 @@ fn capability_reminder_checks_the_latest_unlock_every_fifth_turn() {
     use TechnologyResearchStatus::*;
     let mut game = game_state();
     game.turn.phase = PhaseCode::RETURN_TO_MAP;
+    game.continuation = TurnContinuation::Newspaper;
     for (tick, status, shown) in [
         (4, NotStarted, false),
         (5, NotStarted, true),
@@ -230,6 +231,9 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
     let rng = game.rng;
     assert!(game.newspaper_advice().is_empty());
     game.turn.phase = PhaseCode::RETURN_TO_MAP;
+    // A resume phase alone does not mean the newspaper was dispatched.
+    assert!(game.newspaper_advice().is_empty());
+    game.continuation = TurnContinuation::Newspaper;
     game.turn.turn_cooldown_defer_counter = 1;
     assert!(game.newspaper_advice().is_empty());
     assert_eq!(game.rng, rng);
@@ -307,6 +311,7 @@ fn wartime_reports_list_only_exposed_places_and_do_not_count_toward_reminder_lim
     let mut game = game_state();
     game.turn.economic_turn = 10;
     game.turn.phase = PhaseCode::RETURN_TO_MAP;
+    game.continuation = TurnContinuation::Newspaper;
     game.technology.research_status_by_nation[PLAYER][game.technology.latest_global_unlock] =
         TechnologyResearchStatus::NotStarted;
     let tile = TileId::new(1);
@@ -346,6 +351,7 @@ fn wartime_reports_list_only_exposed_places_and_do_not_count_toward_reminder_lim
 fn sale_events_are_available_in_order_until_the_newspaper_closes() {
     let mut game = game_state();
     game.turn.phase = PhaseCode::RETURN_TO_MAP;
+    game.continuation = TurnContinuation::Newspaper;
     let sales = [3487, 991].map(|tile| LandSale {
         tile: TileId::new(tile),
         nation: NationId::new(5),

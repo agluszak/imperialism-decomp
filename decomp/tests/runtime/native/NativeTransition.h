@@ -28,6 +28,10 @@ public:
   RuntimeActionResult Finish(int result);
   RuntimeActionResult Finish(JSON_Value* result);
 
+  // A turn dialog is pending even though the saved phase points past it.
+  // Takes ownership of continuation, including on failure.
+  RuntimeActionResult FinishTurnStop(const char* stop, JSON_Value* continuation);
+
   RuntimeRun& Run() const;
 
 private:

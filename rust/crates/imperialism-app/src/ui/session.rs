@@ -94,14 +94,18 @@ pub(crate) fn retail_game_data(assets: &RetailAssetsResource) -> GameData {
 
 /// Route a core continuation before scheduling any screen or playing its music.
 #[derive(SystemParam)]
-pub(super) struct TurnNavigation<'w> {
+pub(super) struct TurnNavigation<'w, 's> {
+    commands: Commands<'w, 's>,
     pub(super) preferences: Res<'w, GamePreferences>,
     pub(super) next: ResMut<'w, NextState<AppState>>,
     current: Res<'w, State<AppState>>,
 }
 
-impl TurnNavigation<'_> {
+impl TurnNavigation<'_, '_> {
     pub(super) fn apply(&mut self, game: &mut GameState, stop: TurnStop) {
+        if stop == TurnStop::SessionEnded {
+            remove_game_session(&mut self.commands);
+        }
         if let Some(screen) = self.destination(game, stop) {
             self.next.set(screen);
         }

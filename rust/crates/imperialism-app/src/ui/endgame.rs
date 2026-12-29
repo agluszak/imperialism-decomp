@@ -2,7 +2,7 @@
 
 use super::generated;
 use super::retail::{RetailTree, RetailUiAssets};
-use super::session::{GameSession, TurnNavigation, remove_game_session};
+use super::session::{GameSession, TurnNavigation};
 use crate::media::{MovieBackend, MusicDirector, rgba_frame_to_image};
 use crate::ui::load_save::SaveDirectory;
 use crate::{AppState, RetailAssetsResource};
@@ -185,9 +185,6 @@ fn finish_opening_cinematic(
         return;
     };
     let stop = session.game.close_opening_cinematic();
-    if stop == TurnStop::SessionEnded {
-        remove_game_session(commands);
-    }
     navigation.apply(&mut session.game, stop);
 }
 
