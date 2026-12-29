@@ -226,7 +226,7 @@ fn render_offer_sheet(
 fn render_trade_advice(
     views: Query<Ref<OfferSheetView>>,
     mut texts: Query<(&mut Text, &mut TextLayout)>,
-    assets: RetailUiAssets,
+    assets: Res<crate::RetailAssetsResource>,
     session: Res<GameSession>,
     briefings: Res<Briefings>,
 ) {
@@ -326,7 +326,7 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
               mut session: ResMut<GameSession>,
               mut navigation: TurnNavigation,
               mut commands: Commands,
-              assets: RetailUiAssets| {
+              assets: Res<crate::RetailAssetsResource>| {
             if !notices.is_empty() {
                 return;
             }

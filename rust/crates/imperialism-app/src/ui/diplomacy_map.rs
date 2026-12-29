@@ -5,7 +5,7 @@
 //! Nation names are ordinary Bevy text children positioned by the recovered
 //! collision-layout algorithm once Bevy has measured each label.
 
-use super::retail::RetailUiAssets;
+use super::retail::RetailTextAssets;
 use super::retail_raster::{IndexedRasterExt, indexed_picture};
 use bevy::prelude::*;
 use imperialism_core::*;
@@ -141,7 +141,7 @@ fn label_colors(nation: NationId, status: CountryStatus) -> (u8, u8) {
 
 pub fn spawn_diplomacy_nation_labels(
     commands: &mut Commands,
-    assets: &RetailUiAssets,
+    assets: &RetailTextAssets,
     map: Entity,
     game: &mut GameState,
     nations: impl IntoIterator<Item = NationId>,

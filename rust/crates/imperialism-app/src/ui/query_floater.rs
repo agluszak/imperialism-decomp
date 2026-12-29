@@ -1,6 +1,6 @@
 use super::generated;
 use super::linger::{Minister, bind_linger_dialog, spawn_linger_dialog};
-use super::retail::{RetailTree, RetailUiAssets};
+use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
 use super::session::GameSession;
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::AppState;
@@ -67,7 +67,7 @@ fn bind_query_floaters(
     mut commands: Commands,
     roots: Query<Entity, Added<QueryFloaterRoot>>,
     tree: RetailTree,
-    assets: RetailUiAssets,
+    assets: RetailTextAssets,
     session: Option<Res<GameSession>>,
 ) {
     for root in &roots {

@@ -293,12 +293,21 @@ enum RetailImageKey {
 #[derive(Resource, Default)]
 struct RetailPictureHandles(HashMap<RetailImageKey, Handle<Image>>);
 
-#[derive(SystemParam)]
-pub struct RetailUiAssets<'w> {
+/// Text binding only needs the immutable retail catalog and loaded fonts.
+#[derive(SystemParam, Deref)]
+pub(crate) struct RetailTextAssets<'w> {
+    #[deref]
     retail_assets: Res<'w, RetailAssetsResource>,
+    retail_fonts: Res<'w, RetailFonts>,
+}
+
+/// Reserve write access to the image store and cache for picture producers.
+#[derive(SystemParam, Deref)]
+pub(crate) struct RetailUiAssets<'w> {
+    #[deref]
+    text: RetailTextAssets<'w>,
     images: ResMut<'w, Assets<Image>>,
     handles: ResMut<'w, RetailPictureHandles>,
-    retail_fonts: Res<'w, RetailFonts>,
 }
 
 pub fn apply_index_transparency(image: &mut Image, indexed: &IndexedPicture, index: u8) -> bool {
@@ -324,15 +333,41 @@ pub fn apply_index_transparency(image: &mut Image, indexed: &IndexedPicture, ind
     true
 }
 
-impl RetailUiAssets<'_> {
-    pub fn assets(&self) -> &RetailAssets {
-        self.retail_assets.assets()
-    }
-
+impl RetailAssetsResource {
     pub fn default_dib_palette(&self) -> &DibPalette {
         self.assets().default_dib_palette()
     }
 
+    pub fn palette_color(&self, index: u8) -> Color {
+        let [red, green, blue] = self.default_dib_palette()[index].to_array();
+        Color::srgb_u8(red, green, blue)
+    }
+
+    pub fn try_indexed_picture(
+        &self,
+        picture_id: PictureId,
+    ) -> Result<IndexedPicture, RetailAssetError> {
+        self.assets().indexed_picture(picture_id)
+    }
+
+    pub fn indexed_picture(&self, picture_id: PictureId) -> IndexedPicture {
+        self.try_indexed_picture(picture_id)
+            .unwrap_or_else(|error| panic!("retail picture {picture_id} must load: {error}"))
+    }
+}
+
+impl RetailTextAssets<'_> {
+    pub fn text_style(
+        &self,
+        preset: RetailTextStylePreset,
+    ) -> (TextFont, TextLayout, LineHeight, bool) {
+        let style = resolve_retail_text_style(preset)
+            .unwrap_or_else(|error| panic!("retail text style {preset:?} must resolve: {error}"));
+        retail_text_components(style, self.retail_fonts.get(style.face))
+    }
+}
+
+impl RetailUiAssets<'_> {
     pub fn add_image(&mut self, image: Image) -> Handle<Image> {
         self.images.add(image)
     }
@@ -344,34 +379,11 @@ impl RetailUiAssets<'_> {
             .expect("application-owned image handle remains loaded") = image;
     }
 
-    pub fn palette_color(&self, index: u8) -> Color {
-        let [red, green, blue] = self.default_dib_palette()[index].to_array();
-        Color::srgb_u8(red, green, blue)
-    }
-
-    pub fn string(&self, id: StringResourceId) -> String {
-        self.retail_assets.string(id)
-    }
-
-    /// `TSimMgr::GetString`: zero-based offset (adds one before the direct lookup).
-    pub fn get_string(&self, group: u16, offset: u16) -> String {
-        self.retail_assets.get_string(group, offset)
-    }
-
-    pub fn turn_date(&self, turn: i32, separator: &str) -> String {
-        self.retail_assets.turn_date(turn, separator)
-    }
-
-    /// Direct `LoadUiStringResourceByGroupAndIndex` / `LoadStringA` group/index.
-    pub fn ui_string(&self, group: u16, index: u16) -> String {
-        self.retail_assets.ui_string(group, index)
-    }
-
     /// Soft-fail picture load for cases where retail itself tolerates a missing bitmap.
     fn try_picture(&mut self, picture_id: PictureId) -> Result<Handle<Image>, RetailPictureError> {
         load_retail_image(
             RetailImageKey::Opaque(picture_id),
-            &self.retail_assets,
+            &self.text.retail_assets,
             &mut self.images,
             &mut self.handles,
         )
@@ -404,7 +416,7 @@ impl RetailUiAssets<'_> {
     ) -> Handle<Image> {
         load_retail_image(
             RetailImageKey::Transparent(picture_id, transparent_palette_index),
-            &self.retail_assets,
+            &self.text.retail_assets,
             &mut self.images,
             &mut self.handles,
         )
@@ -413,27 +425,6 @@ impl RetailUiAssets<'_> {
                 "retail keyed picture {picture_id}/{transparent_palette_index} must load: {error}"
             )
         })
-    }
-
-    pub fn try_indexed_picture(
-        &self,
-        picture_id: PictureId,
-    ) -> Result<IndexedPicture, RetailAssetError> {
-        self.retail_assets.assets().indexed_picture(picture_id)
-    }
-
-    pub fn indexed_picture(&self, picture_id: PictureId) -> IndexedPicture {
-        self.try_indexed_picture(picture_id)
-            .unwrap_or_else(|error| panic!("retail picture {picture_id} must load: {error}"))
-    }
-
-    pub fn text_style(
-        &self,
-        preset: RetailTextStylePreset,
-    ) -> (TextFont, TextLayout, LineHeight, bool) {
-        let style = resolve_retail_text_style(preset)
-            .unwrap_or_else(|error| panic!("retail text style {preset:?} must resolve: {error}"));
-        retail_text_components(style, self.retail_fonts.get(style.face))
     }
 }
 
@@ -695,12 +686,9 @@ pub(super) fn retail_text_components(
 }
 
 fn template_palette_color(context: &TemplateContext, index: u8) -> Color {
-    let [red, green, blue] = context
+    context
         .resource::<RetailAssetsResource>()
-        .assets()
-        .default_dib_palette()[index]
-        .to_array();
-    Color::srgb_u8(red, green, blue)
+        .palette_color(index)
 }
 
 /// Hierarchy lookup for recovered View tags. The same FourCc can appear in

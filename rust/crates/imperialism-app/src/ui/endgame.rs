@@ -1,7 +1,7 @@
 //! Retail cinematics, Council of Governors, Game Score, and high-score screens.
 
 use super::generated;
-use super::retail::{RetailTree, RetailUiAssets};
+use super::retail::{RetailTextAssets, RetailTree};
 use super::session::{GameSession, TurnNavigation};
 use crate::media::{MovieBackend, MusicDirector, rgba_frame_to_image};
 use crate::ui::load_save::SaveDirectory;
@@ -200,7 +200,7 @@ fn bind_game_score(
     root: Single<Entity, Added<GameScoreRoot>>,
     tree: RetailTree,
     session: Res<GameSession>,
-    assets: RetailUiAssets,
+    assets: RetailTextAssets,
 ) {
     let view = tree.view(*root);
     commands

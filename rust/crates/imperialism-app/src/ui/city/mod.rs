@@ -38,12 +38,6 @@ use lifecycle::*;
 const CITY_TEXT_STRING_GROUP: u16 = 0x2738;
 
 #[derive(Clone, Copy)]
-struct PlacardView {
-    root: Entity,
-    text: Entity,
-}
-
-#[derive(Clone, Copy)]
 struct AmountBarView {
     root: Entity,
     fill: Entity,
@@ -98,30 +92,6 @@ impl CityUi<'_, '_> {
         } else if !checked && is_checked {
             self.commands.entity(entity).remove::<Checked>();
         }
-    }
-
-    fn placard(&mut self, view: PlacardView, value: i16) {
-        let shown = value != 0;
-        *self.visibility.get_mut(view.root).expect("placard") = if shown {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
-        if !shown {
-            return;
-        }
-        let (width, height) = {
-            let node = self.nodes.get(view.root).expect("placard node");
-            let (Val::Px(width), Val::Px(height)) = (node.width, node.height) else {
-                return;
-            };
-            (width, height)
-        };
-        let (left, top) = placard_text_layout(width, height, value);
-        self.texts.get_mut(view.text).expect("placard text").0 = value.to_string();
-        let mut text_node = self.nodes.get_mut(view.text).expect("placard text node");
-        text_node.left = Val::Px(left);
-        text_node.top = Val::Px(top);
     }
 
     /// Production amount bar: fill span, optional limit marker, optional quantity caption.
@@ -225,7 +195,8 @@ impl Plugin for CityPlugin {
         .add_systems(
             Update,
             (
-                render_city_screen,
+                render_city_summary,
+                render_city_hover,
                 render_city_buildings,
                 render_city_dialogs,
                 animate_city_building_actions,
@@ -244,19 +215,17 @@ fn render_city_dialogs(
     let nation = session.active_major_nation();
     let game_changed = session.is_changed();
     for (dialog, view) in &dialogs {
-        let expensive = game_changed || view.is_added() || view.is_changed();
+        if !game_changed && !view.is_changed() {
+            continue;
+        }
         match &*view {
             CityDialogView::Industry(v) => {
                 render_industry(dialog.slot, v, &session, nation, &assets, &mut ui)
             }
             CityDialogView::Training(v) => render_training(v, &session, nation, &mut ui),
             CityDialogView::Armory(v) => render_armory(v, &session, &mut assets, &mut ui),
-            CityDialogView::University(v) if expensive => {
-                render_university(v, &session, &mut assets, &mut ui)
-            }
-            CityDialogView::Shipyard(v) if expensive => {
-                render_shipyard(v, &session, &mut assets, &mut ui)
-            }
+            CityDialogView::University(v) => render_university(v, &session, &mut assets, &mut ui),
+            CityDialogView::Shipyard(v) => render_shipyard(v, &session, &mut assets, &mut ui),
             CityDialogView::Warehouse(v) => render_warehouse(v, &session, &mut ui),
             CityDialogView::Food(v) => render_food(v, &session, nation, &mut ui),
             CityDialogView::Power(v) => render_power(v, &session, nation, &mut ui),
@@ -264,7 +233,6 @@ fn render_city_dialogs(
             CityDialogView::Population(v) => {
                 render_population(v, &session, nation, &assets, &mut ui)
             }
-            CityDialogView::University(_) | CityDialogView::Shipyard(_) => {}
         }
     }
 }

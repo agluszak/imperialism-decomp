@@ -8,8 +8,8 @@ use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
-use super::retail::RetailTree;
-use super::retail_raster::{IndexedRasterExt, indexed_picture};
+use super::retail::{RetailTextAssets, RetailTree, RetailView};
+use super::retail_raster::IndexedRasterExt;
 use super::satellite_preview::nation_owner_palette;
 use super::session::TurnNavigation;
 use crate::AppState;
@@ -292,11 +292,7 @@ struct DiplomacyView {
     trade: Entity,
     council: Entity,
     offers: Entity,
-    grant_radios: [Entity; 8],
-    trade_radios: [Entity; 7],
-    colony_boycott: Entity,
-    overlay_radios: [Entity; 4],
-    treaty_radios: [Entity; 7],
+    radios: Vec<(Entity, DiplomacyMode)>,
     accept: Entity,
     reject: Entity,
     offer_text: Entity,
@@ -433,32 +429,14 @@ fn bind_diplomacy_screen(
     mut session: ResMut<GameSession>,
 ) {
     bind_game_status_display(&mut commands, &mut assets, *root, &tree);
-    let pictures = DiplomacyBracketPictures {
-        information: assets.picture(PictureId::new(5001)),
-        council: assets.picture(PictureId::new(5002)),
-        treaties: assets.picture(PictureId::new(5003)),
-        grants: assets.picture(PictureId::new(5004)),
-        trade: assets.picture(PictureId::new(5005)),
-        offers: assets.picture(PictureId::new(8410)),
-    };
-    let icon_picture = PictureId::new(802);
-    let icon_atlas = assets.keyed_picture(icon_picture, 0x10);
-    let view = bind_diplomacy_controls(
-        &mut commands,
-        *root,
-        &tree,
-        pictures,
-        icon_atlas,
-        &mut assets,
-        &mut session,
-    );
-    let panel_content = bind_diplomacy_panel_text(&mut commands, &mut assets, &view);
+    let view = bind_diplomacy_controls(&mut commands, *root, &tree, &mut assets, &mut session.game);
+    let panel_content = bind_diplomacy_panel_text(&mut commands, &assets, &view);
     commands.entity(*root).insert((view, panel_content));
 }
 
 fn bind_diplomacy_panel_text(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     view: &DiplomacyView,
 ) -> DiplomacyPanelContent {
     let title = RetailTextStylePreset::built(14, 0);
@@ -640,18 +618,15 @@ fn bind_diplomacy_panel_text(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn bind_diplomacy_controls(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
-    pictures: DiplomacyBracketPictures,
-    icon_atlas: Handle<Image>,
     assets: &mut RetailUiAssets,
-    session: &mut GameSession,
+    game: &mut GameState,
 ) -> DiplomacyView {
-    let posing = session.game.current_diplomacy_offer().is_some()
-        || session.game.current_diplomacy_war_join().is_some();
+    let posing =
+        game.current_diplomacy_offer().is_some() || game.current_diplomacy_war_join().is_some();
     let main = tree.find(root, fourcc!("main"));
     if posing {
         for tag in [fourcc!("topB"), fourcc!("quer"), fourcc!("end ")] {
@@ -681,12 +656,75 @@ fn bind_diplomacy_controls(
     let offers = view.child(fourcc!("offr"));
     let trade_cluster = tree.find(trade, fourcc!("clus"));
 
-    for panel in [information, treaties, grants, trade, council] {
-        let picture = indexed_picture(518, 122, 0x10);
-        let image = assets.add_image(picture.to_keyed_image(assets.default_dib_palette(), 0x10));
-        commands.entity(panel).insert(ImageNode::new(image));
-    }
+    bind_diplomacy_tabs(commands, &view, posing, assets);
+    let radios = bind_diplomacy_radios(commands, tree, root, information, trade_cluster, assets);
 
+    // The single-player view always uses the letter, never the multiplayer wait sheet.
+    commands
+        .entity(tree.find(offers, fourcc!("wait")))
+        .despawn();
+    let sheet = tree.view(tree.find(offers, fourcc!("shee")));
+    let offer_text = bind_offer_text(commands, assets, sheet.child(fourcc!("prop")));
+    let accept = sheet.child(fourcc!("acce"));
+    let reject = sheet.child(fourcc!("reje"));
+    commands
+        .entity(accept)
+        .insert(HoverHelpText(assets.get_string(0x274a, 6)))
+        .observe(answer_diplomacy_offer::<true>);
+    commands
+        .entity(reject)
+        .insert(HoverHelpText(assets.get_string(0x274a, 7)))
+        .observe(answer_diplomacy_offer::<false>);
+
+    bind_diplomacy_map(commands, main, assets, game);
+    let pictures = DiplomacyBracketPictures {
+        information: assets.picture(PictureId::new(5001)),
+        council: assets.picture(PictureId::new(5002)),
+        treaties: assets.picture(PictureId::new(5003)),
+        grants: assets.picture(PictureId::new(5004)),
+        trade: assets.picture(PictureId::new(5005)),
+        offers: assets.picture(PictureId::new(8410)),
+    };
+    let map_key = tree.find(information, fourcc!("mkey"));
+    let map_key_owner = assets.picture(PictureId::new(0x1393));
+    let map_key_relationship_type = assets.picture(PictureId::new(0x1395));
+    let map_key_relationship_notch = assets.picture(PictureId::new(0x1396));
+    let map_key_trade = assets.picture(PictureId::new(0x1397));
+    let map_key_names = DIPLOMACY_MAP_KEY_MAJOR_NAME_TAGS.map(|tag| {
+        let entity = tree.find(root, tag);
+        commands.entity(entity).insert(Visibility::Inherited);
+        entity
+    });
+
+    DiplomacyView {
+        information,
+        treaties,
+        grants,
+        trade,
+        council,
+        offers,
+        radios,
+        accept,
+        reject,
+        offer_text,
+        map_key,
+        map_key_names,
+        left_bracket: tree.find(root, fourcc!("ltab")),
+        right_bracket: tree.find(root, fourcc!("rtab")),
+        brackets: pictures,
+        map_key_owner,
+        map_key_relationship_notch,
+        map_key_trade,
+        map_key_relationship_type,
+    }
+}
+
+fn bind_diplomacy_tabs(
+    commands: &mut Commands,
+    view: &RetailView,
+    posing: bool,
+    assets: &RetailAssetsResource,
+) {
     for (index, (tag, topic)) in [
         (fourcc!("inft"), DiplomacyTopic::Information),
         (fourcc!("trtt"), DiplomacyTopic::Treaties),
@@ -718,136 +756,14 @@ fn bind_diplomacy_controls(
                 },
             );
     }
+}
 
-    let start_mode = DiplomacyMode::from_topic(DiplomacyTopic::Information);
-    let grant_radios = [
-        fourcc!("doc0"),
-        fourcc!("doc1"),
-        fourcc!("doc2"),
-        fourcc!("doc3"),
-        fourcc!("doc4"),
-        fourcc!("doc5"),
-        fourcc!("doc6"),
-        fourcc!("doc7"),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(index, tag)| {
-        bind_diplomacy_radio(
-            commands,
-            tree.find(root, tag),
-            diplomacy_grant_mode(index),
-            start_mode,
-        )
-    })
-    .collect::<Vec<_>>()
-    .try_into()
-    .expect("eight grant radios");
-
-    let trade_radios = TradePolicyScore::PLAYER_CHOICES
-        .into_iter()
-        .zip([
-            fourcc!("traa"),
-            fourcc!("trab"),
-            fourcc!("trac"),
-            fourcc!("trad"),
-            fourcc!("trae"),
-            fourcc!("traf"),
-            fourcc!("trag"),
-        ])
-        .map(|(score, tag)| {
-            bind_diplomacy_radio(
-                commands,
-                tree.find(trade_cluster, tag),
-                DiplomacyMode::Trade(TradePolicyChoice::Policy(score)),
-                start_mode,
-            )
-        })
-        .collect::<Vec<_>>()
-        .try_into()
-        .expect("seven trade radios");
-
-    let overlay_radios = [
-        (DiplomacyInformationOverlay::Owner, fourcc!("ovr0")),
-        (
-            DiplomacyInformationOverlay::RelationshipNotch,
-            fourcc!("ovr1"),
-        ),
-        (DiplomacyInformationOverlay::Trade, fourcc!("ovr2")),
-        (
-            DiplomacyInformationOverlay::RelationshipType,
-            fourcc!("ovr4"),
-        ),
-    ]
-    .map(|(overlay, tag)| {
-        let control = tree.find(information, tag);
-        let hint = match overlay {
-            DiplomacyInformationOverlay::Owner => 0x4e,
-            DiplomacyInformationOverlay::RelationshipType => 0x4f,
-            DiplomacyInformationOverlay::RelationshipNotch => 0x50,
-            DiplomacyInformationOverlay::Trade => 0x51,
-        };
-        commands
-            .entity(control)
-            .remove::<InteractionDisabled>()
-            .insert(HoverHelpText(assets.get_string(0x2733, hint)));
-        bind_diplomacy_radio(
-            commands,
-            control,
-            DiplomacyMode::Information { overlay },
-            start_mode,
-        )
-    });
-
-    let treaty_radios = TREATY_POLICIES
-        .into_iter()
-        .zip([
-            fourcc!("scr0"),
-            fourcc!("scr1"),
-            fourcc!("scr2"),
-            fourcc!("scr3"),
-            fourcc!("scr4"),
-            fourcc!("scr5"),
-            fourcc!("scr6"),
-        ])
-        .map(|(policy, tag)| {
-            let control = tree.find(root, tag);
-            commands.entity(control).remove::<InteractionDisabled>();
-            bind_diplomacy_radio(commands, control, DiplomacyMode::Treaty(policy), start_mode)
-        })
-        .collect::<Vec<_>>()
-        .try_into()
-        .expect("seven treaty radios");
-
-    let colony_boycott = tree.find(trade_cluster, fourcc!("link"));
-    commands
-        .entity(colony_boycott)
-        .remove::<InteractionDisabled>()
-        .remove::<Checked>();
-    bind_diplomacy_radio(
-        commands,
-        colony_boycott,
-        DiplomacyMode::Trade(TradePolicyChoice::ColonyBoycott),
-        start_mode,
-    );
-
-    // The single-player view always uses the letter, never the multiplayer wait sheet.
-    commands
-        .entity(tree.find(offers, fourcc!("wait")))
-        .despawn();
-    let sheet = tree.view(tree.find(offers, fourcc!("shee")));
-    let offer_text = bind_offer_text(commands, assets, sheet.child(fourcc!("prop")));
-    let accept = sheet.child(fourcc!("acce"));
-    let reject = sheet.child(fourcc!("reje"));
-    commands
-        .entity(accept)
-        .insert(HoverHelpText(assets.get_string(0x274a, 6)))
-        .observe(answer_diplomacy_offer::<true>);
-    commands
-        .entity(reject)
-        .insert(HoverHelpText(assets.get_string(0x274a, 7)))
-        .observe(answer_diplomacy_offer::<false>);
-
+fn bind_diplomacy_map(
+    commands: &mut Commands,
+    main: Entity,
+    assets: &mut RetailUiAssets,
+    game: &mut GameState,
+) {
     let map = commands
         .spawn((
             Node {
@@ -872,55 +788,14 @@ fn bind_diplomacy_controls(
         commands,
         assets,
         map,
-        &mut session.game,
+        game,
         NationId::all(),
     );
-    spawn_diplomacy_map_icons(commands, map, icon_atlas, session.game.nations());
-
-    let map_key = tree.find(information, fourcc!("mkey"));
-    let map_key_owner = assets.picture(PictureId::new(0x1393));
-    let map_key_relationship_type = assets.picture(PictureId::new(0x1395));
-    let map_key_relationship_notch = assets.picture(PictureId::new(0x1396));
-    let map_key_trade = assets.picture(PictureId::new(0x1397));
-    let map_key_names = MajorNationId::all()
-        .zip(DIPLOMACY_MAP_KEY_MAJOR_NAME_TAGS)
-        .map(|(_, tag)| {
-            let entity = tree.find(root, tag);
-            commands.entity(entity).insert(Visibility::Inherited);
-            entity
-        })
-        .collect::<Vec<_>>()
-        .try_into()
-        .expect("seven map-key major names");
-
-    DiplomacyView {
-        information,
-        treaties,
-        grants,
-        trade,
-        council,
-        offers,
-        grant_radios,
-        trade_radios,
-        colony_boycott,
-        overlay_radios,
-        treaty_radios,
-        accept,
-        reject,
-        offer_text,
-        map_key,
-        map_key_names,
-        left_bracket: tree.find(root, fourcc!("ltab")),
-        right_bracket: tree.find(root, fourcc!("rtab")),
-        brackets: pictures,
-        map_key_owner,
-        map_key_relationship_notch,
-        map_key_trade,
-        map_key_relationship_type,
-    }
+    let icon_atlas = assets.keyed_picture(PictureId::new(802), 0x10);
+    spawn_diplomacy_map_icons(commands, map, icon_atlas, game.nations());
 }
 
-fn bind_offer_text(commands: &mut Commands, assets: &mut RetailUiAssets, prop: Entity) -> Entity {
+fn bind_offer_text(commands: &mut Commands, assets: &RetailTextAssets, prop: Entity) -> Entity {
     // TOffersPanelView centers the wrapped proposal within the generated prop rectangle.
     commands
         .entity(prop)
@@ -955,14 +830,92 @@ fn diplomacy_grant_mode(index: usize) -> DiplomacyMode {
     })
 }
 
-fn bind_diplomacy_radio(
+fn bind_diplomacy_radios(
     commands: &mut Commands,
-    control: Entity,
-    mode: DiplomacyMode,
-    start_mode: DiplomacyMode,
-) -> Entity {
-    let mut entity = commands.entity(control);
-    entity.observe(
+    tree: &RetailTree,
+    root: Entity,
+    information: Entity,
+    trade_cluster: Entity,
+    assets: &RetailAssetsResource,
+) -> Vec<(Entity, DiplomacyMode)> {
+    let mut radios = Vec::new();
+    for (index, tag) in [
+        fourcc!("doc0"),
+        fourcc!("doc1"),
+        fourcc!("doc2"),
+        fourcc!("doc3"),
+        fourcc!("doc4"),
+        fourcc!("doc5"),
+        fourcc!("doc6"),
+        fourcc!("doc7"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        radios.push((tree.find(root, tag), diplomacy_grant_mode(index)));
+    }
+    for (score, tag) in TradePolicyScore::PLAYER_CHOICES.into_iter().zip([
+        fourcc!("traa"),
+        fourcc!("trab"),
+        fourcc!("trac"),
+        fourcc!("trad"),
+        fourcc!("trae"),
+        fourcc!("traf"),
+        fourcc!("trag"),
+    ]) {
+        radios.push((
+            tree.find(trade_cluster, tag),
+            DiplomacyMode::Trade(TradePolicyChoice::Policy(score)),
+        ));
+    }
+    for (overlay, tag, hint) in [
+        (DiplomacyInformationOverlay::Owner, fourcc!("ovr0"), 0x4e),
+        (
+            DiplomacyInformationOverlay::RelationshipNotch,
+            fourcc!("ovr1"),
+            0x50,
+        ),
+        (DiplomacyInformationOverlay::Trade, fourcc!("ovr2"), 0x51),
+        (
+            DiplomacyInformationOverlay::RelationshipType,
+            fourcc!("ovr4"),
+            0x4f,
+        ),
+    ] {
+        let control = tree.find(information, tag);
+        commands
+            .entity(control)
+            .remove::<InteractionDisabled>()
+            .insert(HoverHelpText(assets.get_string(0x2733, hint)));
+        radios.push((control, DiplomacyMode::Information { overlay }));
+    }
+    for (policy, tag) in TREATY_POLICIES.into_iter().zip([
+        fourcc!("scr0"),
+        fourcc!("scr1"),
+        fourcc!("scr2"),
+        fourcc!("scr3"),
+        fourcc!("scr4"),
+        fourcc!("scr5"),
+        fourcc!("scr6"),
+    ]) {
+        let control = tree.find(root, tag);
+        commands.entity(control).remove::<InteractionDisabled>();
+        radios.push((control, DiplomacyMode::Treaty(policy)));
+    }
+    let boycott = tree.find(trade_cluster, fourcc!("link"));
+    commands.entity(boycott).remove::<InteractionDisabled>();
+    radios.push((
+        boycott,
+        DiplomacyMode::Trade(TradePolicyChoice::ColonyBoycott),
+    ));
+    for &(control, mode) in &radios {
+        bind_diplomacy_radio(commands, control, mode);
+    }
+    radios
+}
+
+fn bind_diplomacy_radio(commands: &mut Commands, control: Entity, mode: DiplomacyMode) {
+    commands.entity(control).observe(
         move |change: On<ValueChange<bool>>, mut screens: Query<&mut DiplomacyScreen>| {
             if !change.value {
                 return;
@@ -973,12 +926,6 @@ fn bind_diplomacy_radio(
             select_diplomacy_radio_mode(mode, &mut screen);
         },
     );
-    if start_mode == mode {
-        entity.insert(Checked);
-    } else {
-        entity.remove::<Checked>();
-    }
-    control
 }
 
 fn spawn_diplomacy_map_icons(
@@ -1290,7 +1237,7 @@ fn bind_diplomacy_entanglement_notice(
 
 fn diplomacy_entanglement_body(
     state: &GameState,
-    assets: &RetailUiAssets,
+    assets: &RetailAssetsResource,
     target: NationId,
     policy: DiplomacyPolicy,
 ) -> String {
@@ -1388,7 +1335,7 @@ struct DiplomacyPanelText {
 #[allow(clippy::too_many_arguments)]
 fn spawn_panel_text(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     panel: Entity,
     text: String,
     origin: IVec2,
@@ -1450,7 +1397,7 @@ fn sync_diplomacy_panel_text(
     panels: Single<Ref<DiplomacyPanelContent>>,
     mut texts: Query<&mut Text>,
     mut visibilities: Query<&mut Visibility>,
-    assets: RetailUiAssets,
+    assets: Res<RetailAssetsResource>,
 ) {
     let screen = screens
         .single()
@@ -1561,53 +1508,12 @@ fn render_diplomacy_chrome(
     }
 
     let mode = screen.mode;
-    for (index, entity) in view.grant_radios.into_iter().enumerate() {
+    for &(entity, choice) in &view.radios {
         set_checked(
             &mut commands,
             entity,
             checked.contains(entity),
-            mode == diplomacy_grant_mode(index),
-        );
-    }
-    for (score, entity) in TradePolicyScore::PLAYER_CHOICES
-        .into_iter()
-        .zip(view.trade_radios)
-    {
-        set_checked(
-            &mut commands,
-            entity,
-            checked.contains(entity),
-            mode == DiplomacyMode::Trade(TradePolicyChoice::Policy(score)),
-        );
-    }
-    set_checked(
-        &mut commands,
-        view.colony_boycott,
-        checked.contains(view.colony_boycott),
-        mode == DiplomacyMode::Trade(TradePolicyChoice::ColonyBoycott),
-    );
-    for (overlay, entity) in [
-        DiplomacyInformationOverlay::Owner,
-        DiplomacyInformationOverlay::RelationshipNotch,
-        DiplomacyInformationOverlay::Trade,
-        DiplomacyInformationOverlay::RelationshipType,
-    ]
-    .into_iter()
-    .zip(view.overlay_radios)
-    {
-        set_checked(
-            &mut commands,
-            entity,
-            checked.contains(entity),
-            mode == DiplomacyMode::Information { overlay },
-        );
-    }
-    for (policy, entity) in TREATY_POLICIES.into_iter().zip(view.treaty_radios) {
-        set_checked(
-            &mut commands,
-            entity,
-            checked.contains(entity),
-            mode == DiplomacyMode::Treaty(policy),
+            mode == choice,
         );
     }
 
@@ -1818,7 +1724,8 @@ fn sync_diplomacy_information(
 fn render_diplomacy_map(
     mut commands: Commands,
     session: Res<GameSession>,
-    mut assets: RetailUiAssets,
+    assets: Res<RetailAssetsResource>,
+    mut images: ResMut<Assets<Image>>,
     screen: Single<Ref<DiplomacyScreen>>,
     map: Single<(Entity, Option<&ImageNode>), With<DiplomacyMapPicture>>,
 ) {
@@ -1845,14 +1752,8 @@ fn render_diplomacy_map(
     let (picture, geometry) =
         compose_diplomacy_map(diplomacy_map_owners(state), fill, Some(framed));
     let image = picture.to_keyed_image(assets.default_dib_palette(), 0x10);
-    let mut entity_commands = commands.entity(entity);
-    entity_commands.insert(geometry);
-    if let Some(image_node) = image_node {
-        assets.replace_image(&image_node.image, image);
-    } else {
-        let handle = assets.add_image(image);
-        entity_commands.insert(ImageNode::new(handle));
-    }
+    commands.entity(entity).insert(geometry);
+    super::retail_raster::draw_map_image(&mut commands, &mut images, entity, image_node, image);
 }
 
 fn diplomacy_information(
@@ -1955,7 +1856,7 @@ struct CouncilPanelText {
     rows: Option<[(String, String); 3]>,
 }
 
-fn council_panel_text(state: &GameState, assets: &RetailUiAssets) -> CouncilPanelText {
+fn council_panel_text(state: &GameState, assets: &RetailAssetsResource) -> CouncilPanelText {
     let congress = &state.diplomacy().congress;
     if let (Some(chairman), Some(counterpart)) = (congress.chairman, congress.counterpart) {
         let decade = (state.turn().economic_turn / 4) / 10 * 10 + 1815;
@@ -2047,15 +1948,8 @@ mod tests {
         });
         let screen_id = screen.id();
         let mode = DiplomacyMode::Treaty(DiplomacyPolicy::NonAggressionPact);
-        let radio = {
-            let mut commands = app.world_mut().commands();
-            bind_diplomacy_radio(
-                &mut commands,
-                screen_id,
-                mode,
-                DiplomacyMode::Treaty(DiplomacyPolicy::BuildConsulate),
-            )
-        };
+        let radio = app.world_mut().spawn_empty().id();
+        bind_diplomacy_radio(&mut app.world_mut().commands(), radio, mode);
         app.world_mut().commands().trigger(ValueChange {
             source: radio,
             value: true,

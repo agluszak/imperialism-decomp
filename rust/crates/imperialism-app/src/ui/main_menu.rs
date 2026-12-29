@@ -1,7 +1,7 @@
 use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::load_save::{LoadSaveMode, open_load_save};
-use crate::ui::retail::{RetailTree, RetailUiAssets};
+use crate::ui::retail::RetailTree;
 use crate::{AppState, ReturnTo};
 use bevy::app::AppExit;
 use bevy::prelude::*;
@@ -99,7 +99,7 @@ fn bind_main_menu_hover_help(
     mut commands: Commands,
     root: Single<Entity, Added<MainMenuRoot>>,
     tree: RetailTree,
-    assets: RetailUiAssets,
+    assets: Res<crate::RetailAssetsResource>,
 ) {
     // HoverHelpBar + recovered curs style come from codegen / Windows deltas.
     bind_hover_help_texts(
