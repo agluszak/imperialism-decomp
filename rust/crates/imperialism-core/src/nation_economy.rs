@@ -57,15 +57,25 @@ impl ForeignTradeState {
             _ => ShipType::Indiaman,
         };
         Self {
-            interior_bid: None,
-            phase_counter: 0,
             refresh_interval,
             requested_ship,
+            trade_partner_enabled: TradePartnerCommodityTable::from_array([true; 7]),
+            ..Self::inactive()
+        }
+    }
+
+    /// No foreign minister runs trade bids for a protectorate.
+    pub fn inactive() -> Self {
+        Self {
+            interior_bid: None,
+            phase_counter: 0,
+            refresh_interval: 0,
+            requested_ship: ShipType::Trader,
             purchase_priority: TradeCommodityTable::default(),
             preferred_resources: [None; 4],
             capability_flag_14: 0,
             capability_flag_16: 0,
-            trade_partner_enabled: TradePartnerCommodityTable::from_array([true; 7]),
+            trade_partner_enabled: TradePartnerCommodityTable::default(),
         }
     }
 }

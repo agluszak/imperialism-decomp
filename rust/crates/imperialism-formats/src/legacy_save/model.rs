@@ -358,6 +358,7 @@ pub(crate) struct LegacyDefenseMinisterState {
     pub thresholds: [i16; 4],
 }
 
+#[derive(Default)]
 pub(crate) struct LegacyGreatPowerMinisters {
     pub foreign: Option<LegacyForeignMinisterState>,
     pub interior: Option<LegacyInteriorMinisterState>,

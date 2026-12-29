@@ -33,11 +33,7 @@ impl LegacySaveV62 {
 
         for slot in 0..MAJOR_NATION_COUNT {
             let major_id = MajorNationId::new(slot as u8);
-            let Some(nation) = state
-                .nations()
-                .major_is_present(major_id)
-                .then(|| state.nations().major(major_id))
-            else {
+            let Some(nation) = state.nations().try_major(major_id) else {
                 continue;
             };
             nation_availability[slot] = 1;
@@ -127,11 +123,7 @@ impl LegacySaveV62 {
             mode: 0,
             previous_turn_state_code: 0,
             previous_mode: 0,
-            nation_count: state
-                .nations()
-                .majors()
-                .filter(|major| matches!(major.common.status(), CountryStatus::Independent))
-                .count() as i32,
+            nation_count: state.nations().independent_major_count() as i32,
             minor_nation_count: MINOR_NATION_COUNT as i32,
             turn_flow_status_flags: turn.turn_flow_status_flags,
             difficulty: turn.difficulty.retail(),
@@ -187,6 +179,15 @@ fn major_nation_dto(
     city_windows: &ProductionTable<Option<CityWindowPosition>>,
     ship_ordinals: &std::collections::HashMap<ShipId, i16>,
 ) -> LegacyMajorNationState {
+    // BecomeProtectorateOf frees all four objects. The country, towns and
+    // remaining great-power fields still occupy their original nation slot.
+    let (ministers, city) = match nation.common.status() {
+        CountryStatus::ProtectorateOf(_) => (LegacyGreatPowerMinisters::default(), None),
+        _ => (
+            ministers_dto(&nation.economy),
+            Some(city_dto(&nation.city, city_windows)),
+        ),
+    };
     let power = LegacyGreatPowerState {
         country: country_dto(
             &nation.common,
@@ -195,8 +196,8 @@ fn major_nation_dto(
             i16::from(major_id.get()),
         ),
         prefix: great_power_prefix_dto(&nation.economy, pending),
-        ministers: ministers_dto(&nation.economy),
-        city: Some(city_dto(&nation.city, city_windows)),
+        ministers,
+        city,
         post_city: post_city_dto(&nation.economy, &nation.towns, civilians, topology),
     };
     match &nation.auto {

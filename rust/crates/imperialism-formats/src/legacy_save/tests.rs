@@ -1328,6 +1328,69 @@ fn eliminated_major_slot_stays_absent_through_save_and_load() {
 }
 
 #[test]
+fn protectorate_keeps_its_slot_without_city_or_ministers_after_an_elimination() {
+    let eliminated = MajorNationId::new(0);
+    let protectorate = MajorNationId::new(1);
+    let player = MajorNationId::new(6);
+    let mut save = LegacySaveV62::parse(RETAIL_FIXTURE);
+    save.simulation.nation_availability[usize::from(eliminated.get())] = 0;
+    save.major_nations.shift_remove(&eliminated);
+    save.simulation.nation_count -= 2;
+
+    // TAutoGreatPower::BecomeProtectorateOf leaves a country record with a
+    // zero presence byte between the deal book and the town list.
+    let LegacyMajorNationState::Auto(auto) = save.major_nations.get_mut(&protectorate).unwrap()
+    else {
+        panic!("fixture's second great power is automated")
+    };
+    auto.missions.clear();
+    let power = &mut auto.great_power;
+    power.country.encoded_country_status = 106;
+    power.ministers = LegacyGreatPowerMinisters::default();
+    power.city = None;
+    power.post_city.civilian_units.clear();
+
+    let loaded = load_game_from_bytes(&save.to_bytes(), game_context()).unwrap();
+    let nations = loaded.game.nations();
+    assert!(!nations.major_is_present(eliminated));
+    let subject = nations.major(protectorate);
+    assert_eq!(
+        subject.common.status(),
+        CountryStatus::ProtectorateOf(player.nation())
+    );
+    assert_eq!(subject.city, CityState::inactive());
+    assert_eq!(subject.economy.foreign_trade, ForeignTradeState::inactive());
+    assert_eq!(
+        loaded.city_windows[protectorate],
+        ProductionTable::default()
+    );
+
+    let bytes = write_game_state(
+        &loaded.game,
+        loaded.map_view_origin,
+        &loaded.city_windows,
+        &loaded.battle_report_text,
+        &loaded.help_index,
+        "- Autosave -",
+        SaveSlot::Autosave,
+    );
+    let written = LegacySaveV62::parse(&bytes);
+    assert_eq!(
+        written.simulation.nation_count,
+        save.simulation.nation_count
+    );
+    assert!(!written.major_nations.contains_key(&eliminated));
+    let subject = written.major_nations[&protectorate].great_power();
+    assert!(subject.city.is_none());
+    assert!(subject.ministers.foreign.is_none());
+    assert!(subject.ministers.interior.is_none());
+    assert!(subject.ministers.defense.is_none());
+    assert!(written.major_nations[&player].great_power().city.is_some());
+    let reloaded = load_game_from_bytes(&bytes, game_context()).unwrap();
+    assert_eq!(reloaded.game, expected_after_reload(&save));
+}
+
+#[test]
 fn eliminated_minor_slot_stays_absent_through_save_and_load() {
     let eliminated = MinorNationId::new(7);
     let mut save = LegacySaveV62::parse(RETAIL_FIXTURE);
