@@ -54,19 +54,8 @@ impl GameState {
             }
 
             for resource in tile.edge_resources.into_iter().flatten() {
-                let development = if matches!(
-                    resource,
-                    ResourceKind::Coal
-                        | ResourceKind::Iron
-                        | ResourceKind::Oil
-                        | ResourceKind::Gems
-                        | ResourceKind::Gold
-                ) {
-                    tile.development.extractive.get()
-                } else {
-                    tile.development.surface.get()
-                };
-                let contribution = resource_development_yield(resource, development);
+                let contribution =
+                    resource_development_yield(resource, tile.development.level_for(resource));
                 current[resource] = current[resource].wrapping_add(contribution);
             }
 

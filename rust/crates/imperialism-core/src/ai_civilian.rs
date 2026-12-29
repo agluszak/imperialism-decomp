@@ -153,7 +153,7 @@ impl GameState {
                 let current_capability = self.max_resource_capability(tile, false, nation);
                 let current_cost = i16::from(self.map[tile].development.surface.get());
                 for resource in self.map[tile].edge_resources.into_iter().flatten() {
-                    let gain = if extractive_resource(resource) {
+                    let gain = if resource.is_extractive() {
                         developed_capability - developed_cost
                     } else {
                         current_capability - current_cost
@@ -336,7 +336,7 @@ impl GameState {
                 continue;
             }
             for resource in record.edge_resources.into_iter().flatten() {
-                let level = if extractive_resource(resource) {
+                let level = if resource.is_extractive() {
                     record.development.extractive.get().max(1)
                 } else {
                     record.development.surface.get()
@@ -879,7 +879,7 @@ impl GameState {
     ) -> i16 {
         let mut max_value = 0_i16;
         for resource in self.map[tile].edge_resources.into_iter().flatten() {
-            if extractive_resource(resource) != extractive {
+            if resource.is_extractive() != extractive {
                 continue;
             }
             let value = i16::from(
@@ -1000,17 +1000,6 @@ fn insert_scored_candidate(
 
 fn tile_index(tile: TileId) -> usize {
     usize::from(tile.get())
-}
-
-pub(crate) fn extractive_resource(resource: ResourceKind) -> bool {
-    matches!(
-        resource,
-        ResourceKind::Coal
-            | ResourceKind::Iron
-            | ResourceKind::Oil
-            | ResourceKind::Gems
-            | ResourceKind::Gold
-    )
 }
 
 fn is_map_resource(resource: ResourceKind) -> bool {

@@ -895,7 +895,7 @@ impl GameState {
                 .edge_resources
                 .into_iter()
                 .flatten()
-                .filter(|resource| !crate::ai_civilian::extractive_resource(*resource))
+                .filter(|resource| !resource.is_extractive())
                 .map(|resource| requirements[resource])
                 .max()
                 .unwrap_or(UniversityRequirementLevel::None);

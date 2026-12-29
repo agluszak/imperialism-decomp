@@ -412,68 +412,6 @@ impl GameState {
         }
     }
 
-    /// Resets the retail player trade phase.
-    ///
-    /// Nations outside this mode use a different retail virtual implementation.
-    /// Calling the player implementation for one is an internal phase-dispatch bug.
-    pub fn reset_player_trade_phase(&mut self, nation: MajorNationId) {
-        assert!(
-            self.nations.majors[&nation].economy.diplomacy_eligible,
-            "player trade phase requires a diplomacy-eligible major nation"
-        );
-
-        self.refresh_merchant_capacity(nation);
-        let major = &mut self.nations.majors[&nation].economy;
-        major.unfilled_trade_offer_count = 0;
-        major.budget_pool_base = 0;
-        major.budget_pool_delta = 0;
-        self.recall_trade_bids(nation);
-    }
-
-    /// Retail `TGreatPower::ResetDiplomacyNeedScoresAndClearAidAllocationMatrix`
-    /// and the `TAutoGreatPower` override.
-    pub(crate) fn reset_diplomacy_need_scores_and_clear_aid_allocation_matrix(
-        &mut self,
-        nation: MajorNationId,
-    ) {
-        self.refresh_merchant_capacity(nation);
-        let is_auto = self.is_auto(nation);
-        let major = &mut self.nations.majors[&nation].economy;
-        major.unfilled_trade_offer_count = 0;
-        major.budget_pool_delta = 0;
-        major.budget_pool_base = 0;
-        if is_auto {
-            major.item_potentials = ResourceTable::default();
-            major.aid_allocation_by_minor_nation = Default::default();
-            return;
-        }
-        self.recall_trade_bids(nation);
-    }
-
-    /// Retail `TGreatPower::ResetDiplomacyNeedSlots7012AndRefreshIfModeGateMatches`
-    /// and the `TAutoGreatPower` override.
-    pub fn reset_diplomacy_need_slots_7012_if_mode_gate_matches(&mut self, nation: MajorNationId) {
-        if self.is_auto(nation) {
-            self.set_ai_trade_bids(nation);
-            self.do_usual_subsidy_rule(nation);
-            return;
-        }
-        if self.turn.difficulty != Difficulty::Introductory {
-            return;
-        }
-        for resource in [
-            ResourceKind::Food,
-            ResourceKind::Cotton,
-            ResourceKind::Wool,
-            ResourceKind::Timber,
-        ] {
-            self.nations.majors[&nation]
-                .economy
-                .set_item_potential(resource, -1);
-        }
-        self.remember_trade_bids(nation);
-    }
-
     /// Credits a minor nation's resource-specific aid allocation.
     pub fn add_aid_allocation(
         &mut self,

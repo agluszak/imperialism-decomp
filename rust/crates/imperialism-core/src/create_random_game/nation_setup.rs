@@ -234,23 +234,24 @@ pub(super) const fn minor_trade_thresholds(
     }
 }
 pub(super) fn initialize_minor_trade_state(world: &MapMgr, nations: &mut Nations) {
-    for nation in MinorNationId::all() {
-        let minor = &mut nations.minors[&nation];
-        let owner = TileOwnerTag::from_nation(nation.nation());
-        let mut counts = ResourceTable::default();
-        for tile in world.tiles.iter() {
-            if tile.owner_nation != Some(owner) || tile.gate == 0xf {
-                continue;
-            }
-            for resource in tile.edge_resources.into_iter().flatten() {
-                counts[resource] += 1;
-            }
+    for minor in nations.minors.values_mut() {
+        minor.trade.independent_resource_counts = ResourceTable::default();
+    }
+    for (owner, tile) in world.minor_resource_tiles() {
+        if tile.gate == 0x0f {
+            continue;
         }
-        minor.trade.current_supply = counts;
+        let counts = &mut nations.minors[&owner].trade.independent_resource_counts;
+        for resource in tile.edge_resources.into_iter().flatten() {
+            counts[resource] += 1;
+        }
+    }
+    for minor in nations.minors.values_mut() {
+        minor.trade.current_supply = minor.trade.independent_resource_counts;
         minor.trade.current_supply[ResourceKind::Food] = 5;
-        minor.trade.independent_resource_counts = counts;
     }
 }
+
 pub(super) fn scenario_city(
     difficulty: Difficulty,
     human: bool,

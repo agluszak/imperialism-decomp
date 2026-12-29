@@ -58,6 +58,13 @@ impl ResourceKind {
         Self::Oil,
     ];
 
+    pub(crate) const fn is_extractive(self) -> bool {
+        matches!(
+            self,
+            Self::Coal | Self::Iron | Self::Oil | Self::Gems | Self::Gold
+        )
+    }
+
     pub fn from_index(index: u8) -> Option<Self> {
         (usize::from(index) < Self::LENGTH).then(|| Self::from_usize(usize::from(index)))
     }

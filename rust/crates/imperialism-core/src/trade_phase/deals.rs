@@ -297,14 +297,9 @@ impl GameState {
         }
 
         state.trade.grant_deltas[resource] += amount;
-        if phase.recurring_grant[minor][resource] == 0 {
-            return;
-        }
-
         let need_current = state.trade.current_supply[resource];
-        let mut grants = Vec::new();
         for major in MajorNationId::all() {
-            let link = phase.status_by_major[minor][resource][usize::from(major.get())];
+            let link = phase.company_yield[minor][resource][major];
             if link == 0 {
                 continue;
             }
@@ -326,9 +321,6 @@ impl GameState {
             if integer_grant > grant_amount {
                 grant_amount = integer_grant;
             }
-            grants.push((major, grant_amount));
-        }
-        for (major, grant_amount) in grants {
             self.add_aid_allocation(major, minor, resource, grant_amount);
         }
     }

@@ -543,8 +543,8 @@ impl GameState {
                         self.name_capitals();
                     }
                     if let Some(active) = MajorNationId::from_nation(self.turn.active_nation) {
-                        self.reset_diplomacy_need_scores_and_clear_aid_allocation_matrix(active);
-                        self.reset_diplomacy_need_slots_7012_if_mode_gate_matches(active);
+                        self.reset_capital_trade_ledger(active);
+                        self.prepare_capital_trade_bids(active);
                     }
                     self.turn.phase = PhaseCode::SEASON_ADVANCE;
                 }
