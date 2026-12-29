@@ -9,9 +9,9 @@ from pathlib import Path
 
 import yaml
 
+from tools.turn_event_vocabulary import load_turn_event_vocabulary
 from tools.ui_cpp_codegen import (
     DEFAULT_CLASSES,
-    _render_factory_with_map,
     apply_case_windows_overrides,
     load_class_substitutions,
     load_windows_child_node_patches,
@@ -20,6 +20,7 @@ from tools.ui_cpp_codegen import (
     load_ui_views,
     load_windows_views,
     normalize_resource_view,
+    render_factory,
 )
 
 
@@ -119,9 +120,12 @@ def build_report(repo_root: Path) -> tuple[dict, list[str]]:
         "unexplained_deltas": 0,
     }
 
+    vocabulary, _ = load_turn_event_vocabulary(repo_root)
     for recipe in recipes:
-        generated_cpp, source_map = _render_factory_with_map(
-            recipe, raw_views, text_resources, windows_views
+        generated_cpp, source_map = render_factory(
+            repo_root, recipe, raw_views, text_resources, windows_views,
+            vocabulary_by_event=vocabulary,
+            class_substitutions=class_substitutions,
         )
         function_key = f"0x{recipe.address:08x}"
         function_row = {

@@ -1423,19 +1423,17 @@ def _emit_semantic_view(
     return classes, source_map
 
 
-def _render_factory_with_map(
+def render_factory(
+    repo_root: Path,
     recipe: UiFactoryRecipe,
     views: dict[UiResourceKey, dict],
     text_resources: TextResources,
     windows_views: dict[str, UiSemanticView],
+    *,
+    vocabulary_by_event: dict[int, str],
+    class_substitutions: dict[str, str],
     annotation_kind: str = "FUNCTION",
 ) -> tuple[str, dict[str, object]]:
-    vocabulary_by_event, _ = load_turn_event_vocabulary(
-        repo_root_from_file(__file__, levels_up=1)
-    )
-    class_substitutions = load_class_substitutions(
-        repo_root_from_file(__file__, levels_up=1)
-    )
     body: list[str] = []
     classes: set[str] = set()
     case_maps: dict[str, dict] = {}
@@ -1510,9 +1508,8 @@ def _render_factory_with_map(
         '#include "game/core/global_data_tables.h"',
         '#include "game/app/ui_resource_builder.h"',
     ]
-    _codegen_repo_root = repo_root_from_file(__file__, levels_up=1)
     includes.extend(
-        f'#include "{find_game_header(_codegen_repo_root, class_name) or f"game/{class_name}.h"}"'
+        f'#include "{find_game_header(repo_root, class_name) or f"game/{class_name}.h"}"'
         for class_name in sorted(classes)
         if class_name != "TView"
     )
@@ -1531,18 +1528,6 @@ def _render_factory_with_map(
         "generated_file": recipe.output_name,
         "cases": case_maps,
     }
-
-
-def render_factory(
-    recipe: UiFactoryRecipe,
-    views: dict[UiResourceKey, dict],
-    text_resources: TextResources,
-    windows_views: dict[str, UiSemanticView],
-    annotation_kind: str = "FUNCTION",
-) -> str:
-    return _render_factory_with_map(
-        recipe, views, text_resources, windows_views, annotation_kind
-    )[0]
 
 
 def _write_if_changed(path: Path, content: str) -> None:
@@ -1569,9 +1554,14 @@ def write_generated(
             stale.unlink()
     files: list[dict[str, object]] = []
     source_maps: dict[str, object] = {}
+    vocabulary, _ = load_turn_event_vocabulary(repo_root)
+    substitutions = load_class_substitutions(repo_root)
     for recipe in recipe_list:
-        text, source_map = _render_factory_with_map(
-            recipe, views, text_resources, windows_views, annotation_kind
+        text, source_map = render_factory(
+            repo_root, recipe, views, text_resources, windows_views,
+            vocabulary_by_event=vocabulary,
+            class_substitutions=substitutions,
+            annotation_kind=annotation_kind,
         )
         _write_if_changed(output_dir / recipe.output_name, text)
         files.append(
@@ -1778,13 +1768,14 @@ def main() -> int:
     output_dir = resolve_repo_path(repo_root, args.gen_dir)
     if args.function:
         output_dir.mkdir(parents=True, exist_ok=True)
+        vocabulary, _ = load_turn_event_vocabulary(repo_root)
+        substitutions = load_class_substitutions(repo_root)
         for recipe in selected:
-            text = render_factory(
-                recipe,
-                views,
-                text_resources,
-                windows_views,
-                args.annotation_kind,
+            text, _ = render_factory(
+                repo_root, recipe, views, text_resources, windows_views,
+                vocabulary_by_event=vocabulary,
+                class_substitutions=substitutions,
+                annotation_kind=args.annotation_kind,
             )
             _write_if_changed(output_dir / recipe.output_name, text)
         print(f"Wrote {len(selected)} UI factory TUs to {output_dir}")

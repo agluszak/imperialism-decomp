@@ -1,93 +1,83 @@
-"""Detection tests for check_generated_integrity.
-
-Thirteenth of the eighteen. Unlike the first twelve this gate has no pure helper to
-exercise -- it shells out to `git diff` against a merge base -- so each test builds a
-throwaway repo and commits into it, the same shape as tests/tools/test_repo_hygiene.py.
-
-Positive detection tests, for the same reason as the rest of the batch: the failure that
-matters is the gate quietly matching nothing and still exiting 0.
-"""
+"""Exercise the generated-artifact gate against real commits and staged files."""
 
 from __future__ import annotations
 
-import subprocess
+from contextlib import redirect_stdout
+from io import StringIO
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from tools.workflow.check_generated_integrity import GENERATED_PREFIXES, changed_paths
-
-
-def _git(repo: Path, *args: str) -> str:
-    proc = subprocess.run(
-        ["git", *args], cwd=repo, check=True, capture_output=True, text=True
-    )
-    return proc.stdout.strip()
+from tests.tools.git_fixture import GitRepoTestCase
+from tools.workflow import check_generated_integrity as gate
 
 
-class GeneratedIntegrityTest(unittest.TestCase):
+class GeneratedIntegrityTest(GitRepoTestCase):
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.repo = Path(self._tmp.name)
-        _git(self.repo, "init", "-q")
-        _git(self.repo, "config", "user.email", "test@example.invalid")
-        _git(self.repo, "config", "user.name", "Test")
-        self._commit("README.md", "base\n", "base commit")
-        self.base = _git(self.repo, "rev-parse", "HEAD")
+        super().setUp()
+        self._git("config", "user.email", "test@example.invalid")
+        self._git("config", "user.name", "Test")
+        self._track("README.md")
+        self._git("commit", "-q", "-m", "base commit")
+        self.base = self._git("rev-parse", "HEAD")
 
-    def _commit(self, relative: str, content: str, message: str) -> None:
-        path = self.repo / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-        _git(self.repo, "add", "-f", relative)
-        _git(self.repo, "commit", "-q", "-m", message)
+    def _run_gate(self, *args: str) -> tuple[int, str]:
+        output = StringIO()
+        with (
+            patch.object(gate, "repo_root_from_file", return_value=self.repo),
+            patch("sys.argv", ["check_generated_integrity", "--base", self.base, *args]),
+            redirect_stdout(output),
+        ):
+            status = gate.main()
+        return status, output.getvalue()
 
-    def _offenders(self, no_worktree: bool = False) -> list[str]:
-        return [
-            path
-            for path in changed_paths(self.repo, self.base, no_worktree)
-            if path.startswith(GENERATED_PREFIXES)
-        ]
+    def test_committed_generated_artifacts_are_all_reported(self) -> None:
+        # Use independent examples so dropping a prefix from the gate fails this test.
+        paths = (
+            "build-msvc500/generated/symbols.csv",
+            "src/autogen/stubs/test.cpp",
+            "src/ghidra_autogen/test.cpp",
+            "include/ghidra_autogen/test.h",
+            "resources/generated/test.rc",
+        )
+        for path in paths:
+            self._track(path)
+        self._track("src/game/city/TCity.cpp")
+        self._git("commit", "-q", "-m", "mix generated artifacts and manual source")
 
-    def test_a_committed_generated_artifact_is_detected(self) -> None:
-        self._commit("build-msvc500/generated/symbols.csv", "a|b\n", "commit a build input")
-        self.assertEqual(self._offenders(), ["build-msvc500/generated/symbols.csv"])
-
-    def test_every_generated_prefix_is_covered(self) -> None:
-        # If a prefix silently stops matching, the tree it guards becomes committable
-        # without anyone noticing -- which is the whole failure mode of this bead.
-        for index, prefix in enumerate(GENERATED_PREFIXES):
-            with self.subTest(prefix=prefix):
-                path = f"{prefix}sample{index}.txt"
-                self._commit(path, "x\n", f"commit under {prefix}")
-                self.assertIn(path, self._offenders())
+        status, output = self._run_gate()
+        self.assertEqual(status, 1)
+        for path in paths:
+            self.assertIn(path, output)
+        self.assertNotIn("src/game/city/TCity.cpp", output)
 
     def test_manual_source_is_not_flagged(self) -> None:
-        self._commit("src/game/city/TCity.cpp", "void f() {}\n", "manual source")
-        self.assertEqual(self._offenders(), [])
+        self._track("src/game/city/TCity.cpp")
+        self._git("commit", "-q", "-m", "manual source")
+        self.assertEqual(self._run_gate()[0], 0)
 
     def test_an_uncommitted_generated_artifact_is_caught_by_default(self) -> None:
-        # The default includes the worktree, so an artifact staged but not yet committed
-        # still fails -- catching it before the commit exists is the point.
-        path = self.repo / "build-msvc500" / "stray.o"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("x\n", encoding="utf-8")
-        _git(self.repo, "add", "-f", "build-msvc500/stray.o")
-        self.assertIn("build-msvc500/stray.o", self._offenders())
+        self._track("build-msvc500/stray.o")
+        status, output = self._run_gate()
+        self.assertEqual(status, 1)
+        self.assertIn("build-msvc500/stray.o", output)
 
-    def test_no_worktree_restricts_the_comparison_to_committed_changes(self) -> None:
-        path = self.repo / "build-msvc500" / "stray.o"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("x\n", encoding="utf-8")
-        _git(self.repo, "add", "-f", "build-msvc500/stray.o")
-        self.assertEqual(self._offenders(no_worktree=True), [])
+    def test_no_worktree_ignores_staged_files(self) -> None:
+        self._track("build-msvc500/stray.o")
+        self.assertEqual(self._run_gate("--no-worktree")[0], 0)
+
+    def test_no_worktree_still_detects_committed_artifacts(self) -> None:
+        self._track("build-msvc500/generated/symbols.csv")
+        self._git("commit", "-q", "-m", "commit a build input")
+        self._track("build-msvc500/stray.o")
+        status, output = self._run_gate("--no-worktree")
+        self.assertEqual(status, 1)
+        self.assertIn("build-msvc500/generated/symbols.csv", output)
+        self.assertNotIn("build-msvc500/stray.o", output)
 
     def test_an_unknown_base_is_a_clean_error_not_a_silent_pass(self) -> None:
-        # A gate that returns "nothing changed" when it cannot resolve the base would
-        # report clean for every branch. It must fail loudly instead.
+        self.base = "definitely-not-a-ref"
         with self.assertRaises(SystemExit):
-            changed_paths(self.repo, "definitely-not-a-ref", False)
+            self._run_gate()
 
 
 if __name__ == "__main__":
