@@ -733,8 +733,9 @@ pub enum TaskForceTarget {
     Province(ProvinceId),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[repr(i32)]
+#[serde(try_from = "i32", into = "i32")]
 pub enum TaskForceOrder {
     None = 0,
     Sail = 1,
@@ -747,9 +748,11 @@ pub enum TaskForceOrder {
     Evade = 9,
 }
 
-impl TaskForceOrder {
-    pub fn from_retail(value: i32) -> Self {
-        match value {
+impl TryFrom<i32> for TaskForceOrder {
+    type Error = &'static str;
+
+    fn try_from(value: i32) -> Result<Self, Self::Error> {
+        Ok(match value {
             0 => Self::None,
             1 => Self::Sail,
             3 => Self::Patrol,
@@ -759,52 +762,14 @@ impl TaskForceOrder {
             7 => Self::Escort,
             8 => Self::Repair,
             9 => Self::Evade,
-            _ => panic!("unrecovered task-force order {value}"),
-        }
-    }
-
-    pub const fn get(self) -> i32 {
-        match self {
-            Self::None => 0,
-            Self::Sail => 1,
-            Self::Patrol => 3,
-            Self::Transit => 4,
-            Self::Marines => 5,
-            Self::Blockade => 6,
-            Self::Escort => 7,
-            Self::Repair => 8,
-            Self::Evade => 9,
-        }
+            _ => return Err("unrecognized naval order"),
+        })
     }
 }
 
 impl From<TaskForceOrder> for i32 {
     fn from(order: TaskForceOrder) -> Self {
-        order.get()
-    }
-}
-
-impl From<i32> for TaskForceOrder {
-    fn from(value: i32) -> Self {
-        Self::from_retail(value)
-    }
-}
-
-impl Serialize for TaskForceOrder {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        self.get().serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for TaskForceOrder {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        i32::deserialize(deserializer).map(Self::from_retail)
+        order as i32
     }
 }
 

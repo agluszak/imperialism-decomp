@@ -25,11 +25,15 @@ pub fn beginning_of_game_parts() -> GameStateParts {
 }
 
 pub fn beginning_of_game_with(context: LegacyGameStateContext) -> GameState {
-    LegacySaveV62::parse(BEGINNING_OF_GAME).game_state(context)
+    LegacySaveV62::parse(BEGINNING_OF_GAME)
+        .game_state(context)
+        .unwrap()
 }
 
 pub fn beginning_of_game_parts_with(context: LegacyGameStateContext) -> GameStateParts {
-    LegacySaveV62::parse(BEGINNING_OF_GAME).game_state_parts(context)
+    LegacySaveV62::parse(BEGINNING_OF_GAME)
+        .game_state_parts(context)
+        .unwrap()
 }
 
 /// Zone-status LCG and nation used by strategic-map presentation tests.

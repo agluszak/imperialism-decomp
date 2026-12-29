@@ -53,7 +53,7 @@ fn game_context() -> LegacyGameStateContext {
 // A second load constructs the same units again, then restores their IDs.
 // Keep comparing the entire game, including the advanced allocator.
 fn expected_after_reload(source: &LegacySaveV62) -> GameState {
-    let mut parts = source.game_state_parts(game_context());
+    let mut parts = source.game_state_parts(game_context()).unwrap();
     let units = parts.military_units.len() + parts.civilian_units.len();
     parts.unit_ids = UnitIdAllocator::from_retail(parts.unit_ids.current() + units as i32);
     GameState::from_parts(parts)
@@ -183,9 +183,37 @@ fn midgame_navy_fixture_is_the_narrow_supported_save_slice() {
 }
 
 #[test]
+fn rejects_broken_task_force_references_before_entering_the_simulation() {
+    let mut save = LegacySaveV62::parse(MIDGAME_NAVY_FIXTURE);
+    let index = save
+        .navy
+        .task_forces
+        .iter()
+        .position(|force| !force.ships.is_empty())
+        .unwrap();
+    let check = |save: &LegacySaveV62| {
+        assert!(matches!(
+            load_game_from_bytes(&save.to_bytes(), game_context()),
+            Err(LoadGameError::InvalidTaskForce { index: bad }) if bad == index
+        ));
+    };
+    let force = &mut save.navy.task_forces[index];
+    let order = force.order;
+    let marker = force.ingot_tile;
+    force.order = 2;
+    check(&save);
+    save.navy.task_forces[index].order = order;
+    save.navy.task_forces[index].ingot_tile = TileId::COUNT as i16;
+    check(&save);
+    save.navy.task_forces[index].ingot_tile = marker;
+    save.navy.task_forces[index].ships[0][0] = -1;
+    check(&save);
+}
+
+#[test]
 fn retail_midgame_navy_round_trips_semantics_and_navy_records() {
     let retail = LegacySaveV62::parse(MIDGAME_NAVY_FIXTURE);
-    let original = retail.game_state(game_context());
+    let original = retail.game_state(game_context()).unwrap();
     let written = LegacySaveV62::from_game_state(
         &original,
         retail.map_view_origin(),
@@ -200,7 +228,7 @@ fn retail_midgame_navy_round_trips_semantics_and_navy_records() {
         encoded_navy_records(&retail)
     );
     let expected = expected_after_reload(&retail);
-    assert_eq!(written.game_state(game_context()), expected);
+    assert_eq!(written.game_state(game_context()).unwrap(), expected);
     let loaded = load_game_from_bytes(&written.to_bytes(), game_context())
         .expect("a midgame navy save loads through the public boundary");
     assert_eq!(loaded.game, expected);
@@ -210,7 +238,7 @@ fn retail_midgame_navy_round_trips_semantics_and_navy_records() {
 fn turn_flow_status_flags_project_and_persist_through_v62() {
     let mut retail = LegacySaveV62::parse(RETAIL_FIXTURE);
     retail.simulation.turn_flow_status_flags = 0x1051;
-    let state = retail.game_state(game_context());
+    let state = retail.game_state(game_context()).unwrap();
     assert_eq!(state.turn().turn_flow_status_flags, 0x1051);
 
     let written = LegacySaveV62::from_game_state(
@@ -270,7 +298,7 @@ fn midgame_city_tasks_fixture_is_the_narrow_supported_save_slice() {
 #[test]
 fn retail_midgame_city_tasks_round_trip_semantics_and_task_records() {
     let retail = LegacySaveV62::parse(MIDGAME_CITY_TASKS_FIXTURE);
-    let original = retail.game_state(game_context());
+    let original = retail.game_state(game_context()).unwrap();
     let written = LegacySaveV62::from_game_state(
         &original,
         retail.map_view_origin(),
@@ -282,7 +310,7 @@ fn retail_midgame_city_tasks_round_trip_semantics_and_task_records() {
 
     assert_eq!(encoded_city_tasks(&written), encoded_city_tasks(&retail));
     let expected = expected_after_reload(&retail);
-    assert_eq!(written.game_state(game_context()), expected);
+    assert_eq!(written.game_state(game_context()).unwrap(), expected);
     let loaded = load_game_from_bytes(&written.to_bytes(), game_context())
         .expect("a midgame city-task save loads through the public boundary");
     assert_eq!(loaded.game, expected);
@@ -319,7 +347,7 @@ fn midgame_transport_requests_fixture_is_the_narrow_supported_save_slice() {
 #[test]
 fn retail_midgame_transport_requests_round_trip_semantics_and_records() {
     let retail = LegacySaveV62::parse(MIDGAME_TRANSPORT_REQUESTS_FIXTURE);
-    let original = retail.game_state(game_context());
+    let original = retail.game_state(game_context()).unwrap();
     let written = LegacySaveV62::from_game_state(
         &original,
         retail.map_view_origin(),
@@ -334,7 +362,7 @@ fn retail_midgame_transport_requests_round_trip_semantics_and_records() {
         encoded_city_transport_requests(&retail)
     );
     let expected = expected_after_reload(&retail);
-    assert_eq!(written.game_state(game_context()), expected);
+    assert_eq!(written.game_state(game_context()).unwrap(), expected);
     let loaded = load_game_from_bytes(&written.to_bytes(), game_context())
         .expect("a midgame transport-request save loads through the public boundary");
     assert_eq!(loaded.game, expected);
@@ -469,7 +497,7 @@ fn reads_phase_six_inputs_from_their_exact_v62_offsets() {
     );
 
     let save = LegacySaveV62::parse(&bytes);
-    let state = save.game_state(game_context());
+    let state = save.game_state(game_context()).unwrap();
     assert_eq!(state.turn().diplomacy_year_term_raw, -1234);
     assert!(state.technology().industry_enabled_by_slot[IndustryCapabilitySlot::Armory]);
     assert!(state.technology().industry_enabled_by_slot[IndustryCapabilitySlot::PowerPlant]);
@@ -556,7 +584,7 @@ fn technology_round_trip_preserves_independent_university_and_industry_rows() {
     save.technology.resource_type_enabled
         [usize::from(IndustryCapabilitySlot::PowerPlant.retail())] = 1;
 
-    let game = save.game_state(game_context());
+    let game = save.game_state(game_context()).unwrap();
     let technology = game.technology();
     assert_eq!(technology.fort_level_cap(nation), FortLevel::Two);
     assert!(!technology.researched(nation, Technology::OilDrilling));
@@ -576,7 +604,9 @@ fn technology_round_trip_preserves_independent_university_and_industry_rows() {
         &save.help,
         &save.header.save_label,
     );
-    let loaded = LegacySaveV62::parse(&written.to_bytes()).game_state(game_context());
+    let loaded = LegacySaveV62::parse(&written.to_bytes())
+        .game_state(game_context())
+        .unwrap();
     assert_eq!(loaded.technology(), technology);
 }
 
@@ -585,11 +615,15 @@ fn projects_advanced_production_unlock_from_the_exact_v62_flag() {
     let mut bytes = RETAIL_FIXTURE.to_vec();
     let offset = TECH_ABSOLUTE_OFFSET_V62 + TECH_GLOBAL_UNLOCK_FLAGS_OFFSET_V62;
     bytes[offset + TECH_OIL_DRILLING_ID] = 0;
-    let locked = LegacySaveV62::parse(&bytes).game_state(game_context());
+    let locked = LegacySaveV62::parse(&bytes)
+        .game_state(game_context())
+        .unwrap();
     assert!(!locked.technology().advanced_production_unlocked());
 
     bytes[offset + TECH_OIL_DRILLING_ID] = 1;
-    let unlocked = LegacySaveV62::parse(&bytes).game_state(game_context());
+    let unlocked = LegacySaveV62::parse(&bytes)
+        .game_state(game_context())
+        .unwrap();
     assert!(unlocked.technology().advanced_production_unlocked());
 }
 
@@ -663,7 +697,7 @@ fn projects_typed_relationship_queues_in_retail_source_order_without_rng_draws()
     let mut context = game_context();
     context.crt_rand_state = 0x1234_5678;
 
-    let state = save.game_state(context);
+    let state = save.game_state(context).unwrap();
     let pending = &state.pending().nations[MajorNationId::new(0)];
     assert_eq!(
         pending.turn_events,
@@ -699,7 +733,7 @@ fn projects_exact_fixture_phase_ten_inputs_and_ocean() {
     let save = LegacySaveV62::parse(RETAIL_FIXTURE);
     assert_eq!(save.ocean.zones.len(), 60);
     assert_eq!(save.ocean.port_zones.len(), 23);
-    let state = save.game_state(game_context());
+    let state = save.game_state(game_context()).unwrap();
     let expected_mission_queued = [[22, 66], [42, 65], [26, 64], [21, 63], [8, 62], [11, 61]];
     let expected_provinces = [
         [79, 80, 89, 90, 91, 100, 101, 111],
@@ -821,7 +855,7 @@ fn assert_projected_zone(zone: &Zone, saved: &LegacyZone) {
 #[test]
 fn retail_projection_preserves_minister_identity_and_direct_state() {
     let save = LegacySaveV62::parse(RETAIL_FIXTURE);
-    let state = save.game_state(game_context());
+    let state = save.game_state(game_context()).unwrap();
     assert_eq!(
         save.simulation.game_setup.foreign_minister_policy_ids,
         [1, 4, 2, 4, 3, 5, 3]
@@ -912,7 +946,7 @@ fn projects_mission_holds_and_ordered_pending_development_actions() {
         .unwrap()
         .integer_lists[2] = vec![34, 7];
 
-    let state = save.game_state(game_context());
+    let state = save.game_state(game_context()).unwrap();
     let held_mission_indices = state
         .missions()
         .enumerate()
@@ -947,7 +981,7 @@ fn projects_mission_holds_and_ordered_pending_development_actions() {
 #[test]
 fn retail_projection_preserves_country_and_province_semantics() {
     let save = LegacySaveV62::parse(RETAIL_FIXTURE);
-    let state = save.game_state(game_context());
+    let state = save.game_state(game_context()).unwrap();
 
     let nation_zero = &state.nations().major(MajorNationId::new(0)).common;
     assert_eq!(nation_zero.status(), CountryStatus::Independent);
@@ -1028,11 +1062,14 @@ fn preserves_and_projects_the_one_based_scenario_map_index() {
     let mut save = LegacySaveV62::parse(RETAIL_FIXTURE);
     save.simulation.game_setup.scenario_map_index_plus_one = 1;
     assert_eq!(
-        save.game_state(game_context()).turn().scenario_map,
+        save.game_state(game_context()).unwrap().turn().scenario_map,
         Some(ScenarioMapId::new(0))
     );
     save.simulation.game_setup.scenario_map_index_plus_one = -1;
-    assert_eq!(save.game_state(game_context()).turn().scenario_map, None);
+    assert_eq!(
+        save.game_state(game_context()).unwrap().turn().scenario_map,
+        None
+    );
 }
 
 #[test]
@@ -1043,7 +1080,7 @@ fn semantic_projection_preserves_inactive_pending_action_payload() {
     prefix.pending_action_status[action] = 0;
     prefix.pending_action_payload_by_action[action] = 0;
 
-    let state = save.game_state(game_context());
+    let state = save.game_state(game_context()).unwrap();
     assert_eq!(
         state
             .nations()
@@ -1065,7 +1102,7 @@ fn navy_growth_handled_reward_levels_round_trip_through_retail_save() {
     prefix.pending_action_status[action] = 0x34;
     prefix.pending_action_payload_by_action[action] = 1;
 
-    let state = save.game_state(game_context());
+    let state = save.game_state(game_context()).unwrap();
     let pending = state
         .nations()
         .major(MajorNationId::new(0))
@@ -1102,7 +1139,7 @@ fn navy_growth_handled_reward_levels_round_trip_through_retail_save() {
     first_great_power_mut(&mut save)
         .prefix
         .pending_action_payload_by_action[action] = 6;
-    let level_six = save.game_state(game_context());
+    let level_six = save.game_state(game_context()).unwrap();
     let pending = level_six
         .nations()
         .major(MajorNationId::new(0))
@@ -1129,7 +1166,7 @@ fn deal_book_projection_reconstructs_retail_sorted_load_order() {
     };
     list.records = vec![record(1, 8, 11, 1, 123), record(0, 0, 22, 0, 456)];
 
-    let state = save.game_state(game_context());
+    let state = save.game_state(game_context()).unwrap();
     assert_eq!(
         state
             .nations()
@@ -1155,9 +1192,13 @@ fn deal_book_projection_reconstructs_retail_sorted_load_order() {
 
 #[test]
 fn fixture_dto_write_round_trips_projected_game_state() {
-    let original = LegacySaveV62::parse(RETAIL_FIXTURE).game_state(game_context());
+    let original = LegacySaveV62::parse(RETAIL_FIXTURE)
+        .game_state(game_context())
+        .unwrap();
     let bytes = LegacySaveV62::parse(RETAIL_FIXTURE).to_bytes();
-    let round_tripped = LegacySaveV62::parse(&bytes).game_state(game_context());
+    let round_tripped = LegacySaveV62::parse(&bytes)
+        .game_state(game_context())
+        .unwrap();
     assert_eq!(round_tripped, original);
 }
 
@@ -1172,7 +1213,7 @@ fn new_saves_use_the_installed_animator_frequency() {
         let save = LegacySaveV62::parse(fixture);
         assert_eq!(save.animator_idle_frequency, 2);
         let rebuilt = LegacySaveV62::from_game_state(
-            &save.game_state(game_context()),
+            &save.game_state(game_context()).unwrap(),
             TileId::new(1),
             &CityWindowLayout::default(),
             &[],
@@ -1190,7 +1231,7 @@ fn new_saves_use_the_installed_animator_frequency() {
 fn game_state_write_round_trips_semantically_through_the_parser() {
     let source = LegacySaveV62::parse(RETAIL_FIXTURE);
     let bytes = LegacySaveV62::from_game_state(
-        &source.game_state(game_context()),
+        &source.game_state(game_context()).unwrap(),
         TileId::new(1),
         &CityWindowLayout::default(),
         &[],
@@ -1212,7 +1253,7 @@ fn city_window_layout_round_trips_without_entering_game_state() {
         Some(CityWindowPosition { left: 12, top: 34 });
 
     let bytes = LegacySaveV62::from_game_state(
-        &source.game_state(game_context()),
+        &source.game_state(game_context()).unwrap(),
         map_view_origin,
         &city_windows,
         &[],
@@ -1250,7 +1291,7 @@ fn battle_report_text_round_trips_outside_game_state() {
             },
         ],
     }];
-    let game = save.game_state(game_context());
+    let game = save.game_state(game_context()).unwrap();
     let report_text = save.battle_report_text();
     assert_eq!(game.battle_reports()[0].participant, None);
     assert_eq!(
@@ -1281,7 +1322,7 @@ fn battle_report_text_round_trips_outside_game_state() {
 #[test]
 fn cached_overlay_anchor_round_trips_through_save_and_load() {
     let save = LegacySaveV62::parse(RETAIL_FIXTURE);
-    let mut game = save.game_state(game_context());
+    let mut game = save.game_state(game_context()).unwrap();
     let nation = NationId::new(0);
     let anchor = game
         .overlay_anchor_for_nation(nation)
@@ -1310,7 +1351,9 @@ fn eliminated_major_slot_stays_absent_through_save_and_load() {
     save.simulation.nation_count -= 1;
     save.major_nations.shift_remove(&eliminated);
 
-    let state = LegacySaveV62::parse(&save.to_bytes()).game_state(game_context());
+    let state = LegacySaveV62::parse(&save.to_bytes())
+        .game_state(game_context())
+        .unwrap();
     assert!(!state.nations().major_is_present(eliminated));
     assert!(state.nations().major_is_present(MajorNationId::new(1)));
 
@@ -1323,7 +1366,9 @@ fn eliminated_major_slot_stays_absent_through_save_and_load() {
         "- Autosave -",
     )
     .to_bytes();
-    let round_tripped = LegacySaveV62::parse(&bytes).game_state(game_context());
+    let round_tripped = LegacySaveV62::parse(&bytes)
+        .game_state(game_context())
+        .unwrap();
     assert!(!round_tripped.nations().major_is_present(eliminated));
 }
 
@@ -1398,7 +1443,9 @@ fn eliminated_minor_slot_stays_absent_through_save_and_load() {
     save.simulation.nation_count -= 1;
     save.minor_nations.shift_remove(&eliminated);
 
-    let state = LegacySaveV62::parse(&save.to_bytes()).game_state(game_context());
+    let state = LegacySaveV62::parse(&save.to_bytes())
+        .game_state(game_context())
+        .unwrap();
     assert!(state.nations().minor(eliminated).is_none());
     assert!(state.nations().minor(MinorNationId::new(8)).is_some());
 
@@ -1411,7 +1458,9 @@ fn eliminated_minor_slot_stays_absent_through_save_and_load() {
         "- Autosave -",
     )
     .to_bytes();
-    let round_tripped = LegacySaveV62::parse(&bytes).game_state(game_context());
+    let round_tripped = LegacySaveV62::parse(&bytes)
+        .game_state(game_context())
+        .unwrap();
     assert!(round_tripped.nations().minor(eliminated).is_none());
     assert!(
         round_tripped
@@ -1423,7 +1472,9 @@ fn eliminated_minor_slot_stays_absent_through_save_and_load() {
 
 #[test]
 fn failed_load_leaves_an_existing_game_state_untouched() {
-    let original = LegacySaveV62::parse(RETAIL_FIXTURE).game_state(game_context());
+    let original = LegacySaveV62::parse(RETAIL_FIXTURE)
+        .game_state(game_context())
+        .unwrap();
     let mut current = original.clone();
     let error = load_game_from_bytes(b"not a save file!!", game_context()).unwrap_err();
     assert!(matches!(error, LoadGameError::InvalidMagic));
@@ -1435,7 +1486,7 @@ fn failed_load_leaves_an_existing_game_state_untouched() {
 #[test]
 fn slot_headers_use_elapsed_years_and_standalone_session_word() {
     let source = LegacySaveV62::parse(RETAIL_FIXTURE);
-    let mut parts = source.game_state_parts(game_context());
+    let mut parts = source.game_state_parts(game_context()).unwrap();
     parts.turn.economic_turn = 43;
     let state = GameState::from_parts(parts);
     for (slot, phase, mode) in [
