@@ -125,11 +125,7 @@ impl GameState {
                     .diplomacy_grants_by_nation[target];
                 if let Some(grant) = grant {
                     if let Some(major) = MajorNationId::from_nation(target) {
-                        self.add_diplomacy_notice(
-                            major,
-                            NationId::new(0),
-                            grant_notice_code(grant),
-                        );
+                        self.add_diplomacy_notice(major, source.nation(), grant_notice_code(grant));
                     }
                     self.give_grant_to(source, target);
                 }

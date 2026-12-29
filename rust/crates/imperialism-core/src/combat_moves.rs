@@ -149,13 +149,18 @@ impl GameState {
         self.continuation = crate::turn_flow::TurnContinuation::LandBattle(continuation);
     }
 
-    /// Continues `DoCombatMoves` after the current land battle has been resolved.
-    pub fn resume_after_land_battle(&mut self) -> crate::TurnStop {
+    pub(crate) fn take_land_battle_continuation(&mut self) -> CombatMovesContinuation {
         let crate::turn_flow::TurnContinuation::LandBattle(continuation) =
             std::mem::take(&mut self.continuation)
         else {
             panic!("land-battle resume requires a combat-moves continuation");
         };
+        continuation
+    }
+
+    /// Continues `DoCombatMoves` after the current land battle has been resolved.
+    pub fn resume_after_land_battle(&mut self) -> crate::TurnStop {
+        let continuation = self.take_land_battle_continuation();
         if let Some(continuation) = self.resume_combat_moves(continuation) {
             self.enter_land_battle(continuation);
         }

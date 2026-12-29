@@ -137,7 +137,9 @@ fn newspaper_pending_status() {
 fn elimination_phase_with_landed_great_powers() {
     compare_native(
         "elimination_phase_with_landed_great_powers",
-        |state, (): ()| state.do_elimination_phase(),
+        |state, (): ()| {
+            assert_eq!(state.do_elimination_phase(), EliminationOutcome::Continue);
+        },
     )
     .unwrap();
 }

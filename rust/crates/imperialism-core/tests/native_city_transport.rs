@@ -1,7 +1,9 @@
 //! Native transition differentials for city/transport phase orchestration.
 
 use imperialism_core::*;
-use imperialism_testkit::compare_native;
+use imperialism_testkit::{
+    assert_game_state_eq, compare_native, load_save_backed_state, run_native,
+};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -12,13 +14,38 @@ struct NationCase {
 #[derive(Debug, Deserialize)]
 struct EmptyCase {}
 
+#[derive(Debug, Deserialize)]
+struct RegionDevelopmentResult {
+    provinces: ProvinceDevelopment,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProvinceDevelopment {
+    province: ProvinceId,
+    owner: NationId,
+    dev_stage: i8,
+    last_turn: i16,
+    dev_counts: [i16; 10],
+}
+
 #[test]
 #[ignore = "requires the native C++ oracle"]
 fn owned_region_development() {
-    compare_native("owned_region_development", |state, case: NationCase| {
-        state.advance_owned_region_development_counters_and_handle_events(case.nation);
-    })
-    .unwrap();
+    let native =
+        run_native::<NationCase, RegionDevelopmentResult>("owned_region_development").unwrap();
+    let mut state = load_save_backed_state(native.before).unwrap();
+    state.advance_owned_region_development_counters_and_handle_events(native.case.nation);
+
+    let expected = native.result.provinces;
+    let province = &state.map().provinces[expected.province];
+    assert_eq!(province.owner(), Some(expected.owner));
+    assert_eq!(province.development_stage().retail(), expected.dev_stage);
+    assert_eq!(province.last_turn_tick, expected.last_turn);
+    assert_eq!(
+        ResourceKind::CITY_PRODUCTION.map(|item| province.resource_development_by_type()[item]),
+        expected.dev_counts,
+    );
+    assert_game_state_eq(&load_save_backed_state(native.after).unwrap(), &state).unwrap();
 }
 
 #[test]

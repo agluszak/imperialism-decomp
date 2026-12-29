@@ -11,14 +11,9 @@ use serde::de::{DeserializeOwned, Error};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::Debug;
-use std::fs;
-use std::path::Path;
-use std::process::Command;
 
-use crate::first_serialized_difference;
-use crate::runtime_capture::repository_root;
-
-const NATIVE_ORACLE_JUST: &str = "native-oracle";
+use crate::difference_at;
+use crate::runtime_capture::{RuntimeRun, run_transition};
 
 #[derive(Debug, Deserialize)]
 struct SaveBackedCapture {
@@ -131,55 +126,23 @@ where
     C: DeserializeOwned,
     R: DeserializeOwned,
 {
-    let output_dir = tempfile::Builder::new()
-        .prefix("imperialism-native-")
-        .tempdir()
-        .context("creating a unique native result directory")?;
-    let output = Command::new("just")
-        .current_dir(repository_root()?.join("decomp"))
-        .args(["--quiet", NATIVE_ORACLE_JUST, case_name, "--seed", "1"])
-        .env("IMPERIALISM_RUNTIME_RESULT_DIR", output_dir.path())
-        .output()
-        .context("launching the native transition oracle")?;
-    if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        bail!("native transition case {case_name} failed:\n{detail}");
-    }
-
-    let result_path = output_dir.path().join("result.json");
-    let result_json: serde_json::Value = serde_json::from_slice(
-        &fs::read(&result_path)
-            .with_context(|| format!("reading native result {}", result_path.display()))?,
-    )
-    .with_context(|| format!("parsing native result {}", result_path.display()))?;
-    let status = result_json.get("status").and_then(|value| value.as_str());
-    if status != Some("passed") {
-        bail!(
-            "native transition case {case_name} status {}",
-            status.unwrap_or("missing")
-        );
-    }
-
-    let captures_name = result_json
-        .get("captures_path")
-        .and_then(|value| value.as_str())
-        .unwrap_or("captures.json");
-    let captures_path = output_dir.path().join(captures_name);
-    let captures: serde_json::Value = serde_json::from_slice(
-        &fs::read(&captures_path)
-            .with_context(|| format!("reading native captures {}", captures_path.display()))?,
-    )
-    .with_context(|| format!("parsing native captures {}", captures_path.display()))?;
-
+    let run = run_transition(case_name)?;
     Ok(NativeCaptures {
-        before: read_save_backed_capture(output_dir.path(), &captures, "before")?,
-        case: read_capture(&captures, "case")?,
-        result: read_capture(&captures, "result")?,
-        after: read_save_backed_capture(output_dir.path(), &captures, "after")?,
+        before: run.save_backed_capture("before")?,
+        case: run.capture("case")?,
+        result: run.capture("result")?,
+        after: run.save_backed_capture("after")?,
     })
 }
 
 pub fn load_save_backed_state(capture: SaveBackedState) -> Result<GameState> {
+    load_save_backed_parts(capture).map(GameState::from_parts)
+}
+
+/// Use when a native case provides extra observations that the save cannot encode.
+pub fn load_save_backed_parts(
+    capture: SaveBackedState,
+) -> Result<imperialism_core::GameStateParts> {
     let turn = capture.ephemeral.turn.into_core();
     let save = LegacySaveV62::parse(&capture.save);
     let mut parts = save.game_state_parts(LegacyGameStateContext {
@@ -195,18 +158,25 @@ pub fn load_save_backed_state(capture: SaveBackedState) -> Result<GameState> {
     parts.diplomacy.last_processed_nation = capture.ephemeral.last_processed_nation;
     parts.diplomacy.council_vote_tiers = capture.ephemeral.council_vote_tiers;
     parts.continuation = capture.ephemeral.continuation;
-    Ok(GameState::from_parts(parts))
+    Ok(parts)
 }
 
 pub fn assert_game_state_eq(expected: &GameState, actual: &GameState) -> Result<()> {
-    let mut expected_json =
-        serde_json::to_value(expected).context("serializing native game state")?;
-    let mut actual_json = serde_json::to_value(actual).context("serializing Rust game state")?;
-    discard_process_local_allocator_state(&mut expected_json, expected);
-    discard_process_local_allocator_state(&mut actual_json, actual);
-    match first_serialized_difference(&expected_json, &actual_json)
-        .context("comparing game states")?
-    {
+    // IndexMap equality ignores iteration order. Even when all typed fields
+    // match, compare the ordered object lists that retail writes to the save.
+    let expected_lists = ordered_object_lists(expected);
+    let actual_lists = ordered_object_lists(actual);
+    if expected == actual && expected_lists == actual_lists {
+        return Ok(());
+    }
+
+    // Differences can be process-local. Only build the full JSON trees when
+    // we need normalization or a precise path to the first mismatch.
+    let expected_json =
+        comparison_state(expected, expected_lists).context("serializing native game state")?;
+    let actual_json =
+        comparison_state(actual, actual_lists).context("serializing Rust game state")?;
+    match difference_at(String::new(), Some(&expected_json), Some(&actual_json)) {
         None => Ok(()),
         Some(difference) => bail!(
             "{} differs: expected {:?}, actual {:?}",
@@ -217,16 +187,24 @@ pub fn assert_game_state_eq(expected: &GameState, actual: &GameState) -> Result<
     }
 }
 
-fn discard_process_local_allocator_state(state: &mut serde_json::Value, game: &GameState) {
-    let state = state
-        .as_object_mut()
-        .expect("GameState serializes as an object");
+fn comparison_state(
+    game: &GameState,
+    lists: serde_json::Map<String, serde_json::Value>,
+) -> Result<serde_json::Value, serde_json::Error> {
+    let serde_json::Value::Object(mut state) = serde_json::to_value(game)? else {
+        unreachable!("GameState serializes as an object");
+    };
     state.remove("object_ids");
-    discard_uncalculated_new_town_adjacent_city(state);
+    discard_uncalculated_new_town_adjacent_city(&mut state);
+    state.extend(lists);
+    Ok(serde_json::Value::Object(state))
+}
 
+fn ordered_object_lists(game: &GameState) -> serde_json::Map<String, serde_json::Value> {
     // Retail saves these ordered lists but not their object pointers. Loader-assigned numeric
     // keys therefore depend on how many other pointer-like objects the capture contains; list
     // order, contents, and relationships are the complete persisted semantics.
+    let mut lists = serde_json::Map::new();
     let mut ship_ordinals = HashMap::new();
     let ships = game
         .ships()
@@ -237,7 +215,7 @@ fn discard_process_local_allocator_state(state: &mut serde_json::Value, game: &G
             serde_json::to_value(ship).expect("ship serializes")
         })
         .collect();
-    state.insert("ships".to_owned(), serde_json::Value::Array(ships));
+    lists.insert("ships".to_owned(), serde_json::Value::Array(ships));
 
     let admirals = game
         .admirals()
@@ -247,7 +225,7 @@ fn discard_process_local_allocator_state(state: &mut serde_json::Value, game: &G
             admiral
         })
         .collect();
-    state.insert("admirals".to_owned(), serde_json::Value::Array(admirals));
+    lists.insert("admirals".to_owned(), serde_json::Value::Array(admirals));
 
     let mut task_force_ordinals = HashMap::new();
     let task_forces = game
@@ -261,7 +239,7 @@ fn discard_process_local_allocator_state(state: &mut serde_json::Value, game: &G
             force
         })
         .collect();
-    state.insert(
+    lists.insert(
         "task_forces".to_owned(),
         serde_json::Value::Array(task_forces),
     );
@@ -275,7 +253,8 @@ fn discard_process_local_allocator_state(state: &mut serde_json::Value, game: &G
             mission
         })
         .collect();
-    state.insert("missions".to_owned(), serde_json::Value::Array(missions));
+    lists.insert("missions".to_owned(), serde_json::Value::Array(missions));
+    lists
 }
 
 fn discard_uncalculated_new_town_adjacent_city(
@@ -382,43 +361,18 @@ fn replace_task_force_ids(value: &mut serde_json::Value, ordinals: &HashMap<u64,
     }
 }
 
-fn read_capture<T: DeserializeOwned>(captures: &serde_json::Value, name: &str) -> Result<T> {
-    let value = captures
-        .get(name)
-        .with_context(|| format!("native captures.json is missing {name}"))?;
-    serde_json::from_value(value.clone()).with_context(|| format!("decoding native {name} capture"))
-}
+impl RuntimeRun {
+    fn save_backed_capture(&self, name: &str) -> Result<SaveBackedState> {
+        let capture: SaveBackedCapture = self.capture(name)?;
+        Ok(SaveBackedState {
+            save: self.read_save(name, &capture.save)?,
+            ephemeral: capture.ephemeral,
+        })
+    }
 
-fn read_save_backed_capture(
-    run_dir: &Path,
-    captures: &serde_json::Value,
-    name: &str,
-) -> Result<SaveBackedState> {
-    let capture: SaveBackedCapture = read_capture(captures, name)?;
-    let published_path = run_dir.join(&capture.save);
-    let runtime_path = run_dir
-        .join("game")
-        .join("Save")
-        .join(format!("rt_native_{name}.imp"));
-    let save_path = if published_path.is_file() {
-        published_path
-    } else {
-        runtime_path
-    };
-    let save = fs::read(&save_path)
-        .with_context(|| format!("reading save-backed capture {}", save_path.display()))?;
-    Ok(SaveBackedState {
-        save,
-        ephemeral: capture.ephemeral,
-    })
-}
-
-pub(crate) fn load_save_backed_capture(
-    run_dir: &Path,
-    captures: &serde_json::Value,
-    name: &str,
-) -> Result<GameState> {
-    load_save_backed_state(read_save_backed_capture(run_dir, captures, name)?)
+    pub fn save_backed_game_state(&self, name: &str) -> Result<GameState> {
+        load_save_backed_state(self.save_backed_capture(name)?)
+    }
 }
 
 #[cfg(test)]
@@ -426,6 +380,25 @@ mod tests {
     use super::*;
     use imperialism_core::PROVINCE_COUNT;
     use serde_json::json;
+
+    #[test]
+    fn game_state_comparison_reports_reordered_missions() -> Result<()> {
+        let save = LegacySaveV62::parse(include_bytes!(
+            "../../../../fixtures/retail/beginning_of_game.imp"
+        ));
+        let mut parts = save.game_state_parts(LegacyGameStateContext {
+            crt_rand_state: 1,
+            map_generation_lcg: 2,
+            zone_status_lcg: 3,
+        })?;
+        let expected = GameState::from_parts(parts.clone());
+        parts.missions.swap_indices(0, 1);
+        let actual = GameState::from_parts(parts);
+        assert!(expected == actual);
+        let error = assert_game_state_eq(&expected, &actual).unwrap_err();
+        assert!(error.to_string().starts_with("missions[0]."), "{error}");
+        Ok(())
+    }
 
     #[test]
     fn save_backed_capture_restores_late_councils_and_province_vote_tiers() -> Result<()> {

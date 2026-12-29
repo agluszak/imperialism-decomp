@@ -90,6 +90,12 @@ void RuntimeScenario::Observe(RuntimeContext&, unsigned int observationKinds) {
   if ((awaitedObservations & observationKinds) == 0) {
     return;
   }
+  // A turn command may queue further transitions. Let the game finish
+  // dispatching them before handing the new view to the next action.
+  if ((observationKinds & kObserveRuntimeBarrier) && RuntimeHarness::HasPendingTurnEvents()) {
+    Await(kObserveTurnEventActivated, "the pending turn event to finish");
+    return;
+  }
   AdvanceDriver(observationKinds);
 }
 
@@ -157,17 +163,14 @@ void RuntimeScenario::ObserveBuiltUiTree(RuntimeContext&, int eventCode, TView* 
 }
 
 void RuntimeScenario::ObserveTurnEvent(RuntimeContext&, int eventCode) {
-  if (RecordsGameFlow() && g_pSimMgr != 0 && g_pSimMgr->multiplayerSessionRole == kSessionRoleStandalone &&
-      eventCode == 0x5e4) {
+  if (RecordsGameFlow() && g_pSimMgr != 0 &&
+      g_pSimMgr->multiplayerSessionRole == kSessionRoleStandalone && eventCode == 0x5e4) {
     FailScenario("single-player game entered multiplayer synchronization event 0x5e4");
     return;
   }
   if (DifficultyLevel() <= 1 && eventCode == 0x3b8) {
     FailScenario("difficulty that skips capital selection entered event 0x3b8");
     return;
-  }
-  if (driverState == kRunningFlow && activeFlow != 0) {
-    activeFlow->ObserveTurnEvent(*this, eventCode);
   }
 }
 
@@ -340,10 +343,19 @@ void RuntimeScenario::AwaitAt(unsigned int observationKinds, const char* express
   run->AwaitState().Arm(observationKinds, expression, file, line);
 }
 
-void RuntimeScenario::ContinueAfterAction() {
-  // Named so a stall immediately after an action reports the action rather than an empty
-  // wait; run->LastAction() says which action it was.
-  AwaitAt(kObserveApplicationIdle, "the application to go idle after the last action", 0, 0);
+void RuntimeScenario::ContinueAfterAction(unsigned int observation) {
+  // A script handing control back to a flow inherits the wait armed by Start.
+  if (awaitedObservations != kObserveNone) {
+    return;
+  }
+  CString failure;
+  if (!RuntimeUiDriver::PostBarrier(&failure)) {
+    FailScenario(failure);
+    return;
+  }
+  Await(observation, observation == kObserveApplicationIdle
+                         ? "the game update after the input"
+                         : "the message barrier after the last action");
 }
 
 void RuntimeScenario::EnterScenarioStep(const char* phaseName, const char* action) {

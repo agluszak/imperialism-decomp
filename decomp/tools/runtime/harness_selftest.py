@@ -6,10 +6,16 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import time
 
 from tools.runtime.catalog import RuntimeTestSpec, apply_expected_failure
-from tools.runtime.protocol import read_json_file, validate_result, write_empty_captures_sidecar
+from tools.runtime.protocol import (
+    attach_captures_checksum,
+    read_json_file,
+    validate_result,
+    write_empty_captures_sidecar,
+)
 
 
 def _windows_path(path: Path) -> str:
@@ -30,20 +36,25 @@ def run_harness_selftest(
     environment = os.environ.copy()
     environment.setdefault("WINEDEBUG", "-all")
     started = time.monotonic()
-    completed = subprocess.run(
-        [
-            "wine",
-            _windows_path(executable),
-            _windows_path(native_result_path),
-            spec.name,
-            str(seed),
-        ],
-        cwd=build_dir,
-        env=environment,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    # Wine services may outlive the console test and inherit its pipes. Wait
+    # for the executable itself and keep its diagnostic output in a file.
+    with tempfile.TemporaryFile() as log:
+        completed = subprocess.run(
+            [
+                "wine",
+                str(executable.resolve()),
+                _windows_path(native_result_path),
+                spec.name,
+                str(seed),
+            ],
+            cwd=build_dir,
+            env=environment,
+            check=False,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+        log.seek(0)
+        diagnostic = log.read().decode(errors="replace").strip()
     duration = time.monotonic() - started
     raw = read_json_file(native_result_path)
     if raw is None:
@@ -57,13 +68,14 @@ def run_harness_selftest(
             "captures_path": str((result_dir / captures_path).resolve()),
             "failure": (
                 "native harness self-test produced no result; "
-                f"exit={completed.returncode} stderr={completed.stderr.strip()}"
+                f"exit={completed.returncode} output={diagnostic}"
             ),
         }
     else:
         try:
             validate_result(raw, spec.name, seed)
-        except ValueError as error:
+            attach_captures_checksum(raw, native_result_path)
+        except (ValueError, OSError) as error:
             captures_path = write_empty_captures_sidecar(
                 result_dir, f"{spec.name}.captures.json"
             )

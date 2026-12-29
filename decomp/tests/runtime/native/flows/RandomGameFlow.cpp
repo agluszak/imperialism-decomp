@@ -34,12 +34,6 @@ RuntimeFlowStatus RandomGameFlow::Advance(RuntimeScenario& scenario) {
   return kRuntimeFlowComplete;
 }
 
-void RandomGameFlow::ObserveTurnEvent(RuntimeScenario& scenario, int eventCode) {
-  if (phase == kStrategicMapEntry) {
-    strategicMapEntryFlow.ObserveTurnEvent(scenario, eventCode);
-  }
-}
-
 RuntimeFlowCheckpoint RandomGameFlow::Checkpoint() const {
   if (phase == kMainMenu) {
     return mainMenuFlow.Checkpoint();

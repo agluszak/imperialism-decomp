@@ -317,8 +317,7 @@ void TDefendProvinceMission::CalculateNeeds() {
 
   for (int j = 0; j < 5; ++j) {
     short val = referenceProfile[j];
-    requiredEquipageByClass[j] =
-        static_cast<float>(val) * requiredStrength * static_cast<float>(0.01);
+    requiredEquipageByClass[j] = static_cast<float>(val * requiredStrength * 0.01);
   }
 }
 

@@ -2,6 +2,7 @@
 #include "RuntimeScriptMacros.h"
 #include "RuntimeTestFactory.h"
 #include "RuntimeGameStateCapture.h"
+#include "fixtures/FreshMapFixture.h"
 #include "probes/UnitChainProbe.h"
 #include "screens/LoadSaveScreen.h"
 #include "screens/NewspaperScreen.h"
@@ -148,9 +149,11 @@ protected:
     savedScenarioMap = g_pSimMgr->scenarioMapIndexPlusOne;
     SetSelectedNation(savedNation);
     RT_REQUIRE(CreatePersistedNavyState());
+    FreshMapFixture::InitializeHomeMarkers();
+    FreshMapFixture::SetMissionHoldsForSave();
     RT_REQUIRE(CapturePersistentGameState(RunState(), beforePersistentState));
 
-    RT_DO("open the save dialog", LoadSaveScreen::OpenForNation(savedNation));
+    RT_DO("open the save dialog", LoadSaveScreen::OpenForSave());
     RT_REQUIRE(LoadSaveScreen::IsCurrent());
 
     RT_DO("select the first save slot", LoadSave().SelectSlot(kSaveSlot));
@@ -164,8 +167,7 @@ protected:
     RT_REQUIRE(TryGetFileMetadataForPath(&savedPath) != 0);
     ReportSavedFileShape(savedPath);
 
-    // The retail save flow leaves this screen by itself.
-    RT_AWAIT(LoadSaveScreen::IsDismissed(), kObserveUiStateChanged);
+    RT_AWAIT_CURRENT(StrategicMapScreen);
     RT_DO("reopen the saved game through the real load path", ReopenSavedGame());
 
     while (!StrategicMapScreen::IsCurrent()) {
@@ -246,7 +248,8 @@ private:
       return RuntimeActionResult::Failure(
           "the just-written save would not open through the real load path");
     }
-    return RuntimeActionResult::Success();
+    // ReadFrom posts ShowMap. The previous map can still be current until that command runs.
+    return RuntimeActionResult::SuccessAfterMessageBarrier();
   }
 
   // Header + length only: cheap, and enough to separate "the writer produced nonsense"

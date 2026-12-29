@@ -560,6 +560,14 @@ impl GameState {
             .any(|nation| self.nations.major(nation).economy.diplomacy_eligible)
     }
 
+    pub(crate) fn start_unwatched_army_battle(&mut self) -> ArmyBattle {
+        let mut inner = Battle::init(self);
+        inner.sides[BattleSide::Attacker].auto_play = true;
+        inner.sides[BattleSide::Defender].auto_play = true;
+        inner.start(self);
+        ArmyBattle { inner }
+    }
+
     /// Headless retail Auto: TArmyPlayer auto-deploy + Auto turn pump + ApplyChanges
     /// + ApplyPostBattleStackOutcomeAndGrowUnitMeters, then remaining combat-moves.
     pub fn auto_resolve_land_battle(&mut self) -> TurnStop {
@@ -580,13 +588,7 @@ impl GameState {
                 }
                 live.inner
             }
-            None => {
-                let mut battle = Battle::init(self);
-                battle.sides[BattleSide::Attacker].auto_play = true;
-                battle.sides[BattleSide::Defender].auto_play = true;
-                battle.start(self);
-                battle
-            }
+            None => self.start_unwatched_army_battle().inner,
         };
         let mut guard = 20_000;
         loop {
@@ -661,6 +663,26 @@ impl GameState {
         &mut self,
         target: TacticalHex,
     ) -> Result<(ArmyAction, ArmyBattleProgress), ArmyActionRejection> {
+        let (action, battle) = self.dispatch_army_action(target)?;
+        Ok((action, self.finish_interactive_army_action(battle)))
+    }
+
+    #[cfg(feature = "oracle")]
+    pub(crate) fn army_action_before_commit(
+        &mut self,
+        target: TacticalHex,
+    ) -> Result<ArmyAction, ArmyActionRejection> {
+        let (action, mut battle) = self.dispatch_army_action(target)?;
+        assert!(battle.inner.live);
+        battle.inner.pump_until_active_input(self);
+        self.store_army_battle(battle);
+        Ok(action)
+    }
+
+    fn dispatch_army_action(
+        &mut self,
+        target: TacticalHex,
+    ) -> Result<(ArmyAction, Box<ArmyBattle>), ArmyActionRejection> {
         let (mut battle, selected) = self.take_controlled_army_battle()?;
         let result = match battle
             .inner
@@ -675,7 +697,7 @@ impl GameState {
         if !battle.inner.live && battle.inner.sides[battle.inner.current_side].ready {
             battle.inner.handover_deployment(self);
         }
-        Ok((result, self.finish_interactive_army_action(battle)))
+        Ok((result, battle))
     }
 
     pub fn finish_selected_army_unit_action(
@@ -752,6 +774,7 @@ impl GameState {
 
     fn pump_army_battle(&mut self, mut battle: Box<ArmyBattle>) -> ArmyBattleProgress {
         if battle.inner.pump_until_active_input(self) {
+            battle.inner.commit_outcome(self);
             let winner = match battle.inner.outcome {
                 BattleOutcome::AttackerWon => Some(battle.nation(BattleSide::Attacker)),
                 BattleOutcome::DefenderWon => Some(battle.nation(BattleSide::Defender)),
@@ -814,7 +837,8 @@ impl Battle {
     }
 
     /// Synchronous `TNextMoveCommand::DoIt` pump for an interactive battle.
-    /// Returns true after committing a terminal battle, false at local input.
+    /// Returns true at a terminal outcome, before the next move commits it to
+    /// the strategic map. Returns false at local input.
     fn pump_until_active_input(&mut self, state: &mut GameState) -> bool {
         let mut guard = 20_000;
         loop {
@@ -824,7 +848,6 @@ impl Battle {
             );
             guard -= 1;
             if self.outcome != BattleOutcome::InProgress {
-                self.commit_outcome(state);
                 return true;
             }
             if self.action_in_progress {

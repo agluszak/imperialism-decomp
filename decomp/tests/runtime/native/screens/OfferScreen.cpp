@@ -94,13 +94,26 @@ RuntimeActionResult OfferScreen::PoseOfferToSelf(short nationSlot, short resourc
   return RuntimeActionResult::Success();
 }
 
+CString OfferScreen::OfferText() const {
+  CString text;
+  TView* paragraph = Find(kControlTagOffe);
+  if (paragraph != 0 && paragraph->IsKindOf(RUNTIME_CLASS(TStaticText))) {
+    static_cast<TStaticText*>(paragraph)->CopyTextTo(&text);
+  }
+  return text;
+}
+
+bool OfferScreen::HasOffer() const {
+  // The desk and its enabled buttons can precede the first deal. PoseOfferSheet
+  // fills the paragraph only when there is an offer for a player to answer.
+  return !OfferText().IsEmpty();
+}
+
 bool OfferScreen::OfferTextNamesNation(short nationSlot) const {
-  TView* paragraph = offerDesk != 0 ? offerDesk->FindSubView(kControlTagOffe) : 0;
-  if (paragraph == 0 || paragraph->IsKindOf(RUNTIME_CLASS(TStaticText)) == 0 || g_pSimMgr == 0) {
+  if (g_pSimMgr == 0) {
     return false;
   }
-  CString displayed;
-  static_cast<TStaticText*>(paragraph)->CopyTextTo(&displayed);
+  CString displayed = OfferText();
   CString sellerName = g_pSimMgr->GetCountryName(nationSlot);
   return displayed.GetLength() != 0 && sellerName.GetLength() != 0 &&
          displayed.Find(static_cast<LPCSTR>(sellerName)) >= 0;

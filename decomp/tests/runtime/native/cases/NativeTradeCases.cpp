@@ -6,6 +6,7 @@
 #include "game/city_ui/TCountry.h"
 #include "game/globals/shared_globals.h"
 #include "game/globals/gfx_globals.h"
+#include "game/military_ui/TDiplomacyMgr.h"
 #include "game/nation/TAutoGreatPower.h"
 #include "game/nation/TGreatPower.h"
 #include "game/resource_domain_types.h"
@@ -565,6 +566,10 @@ RuntimeActionResult RunTradeTurnStop(NativeTransition& transition) {
     }
     SeedMerchantCapacity(major->city);
     SeedTradeableStocks(major);
+    // Rank the human buyer ahead of the minors that would buy out the clothing supply.
+    if (major != nation) {
+      g_pDiplomacyTurnStateManager->SetRelationship(ActiveNationSlot(), slot, 255);
+    }
   }
   SeedHumanTradeOrders(nation, true);
   g_pSimMgr->turnStateCode = kGamePhaseTrade;
@@ -577,12 +582,13 @@ RuntimeActionResult RunTradeTurnStop(NativeTransition& transition) {
   g_pSimMgr->AdvanceGlobalTurnStateMachine();
 
   TView* activeDialog = g_pDisplayMgr->activeDialog;
-  TOfferDeskPicture* sheet =
-      activeDialog == 0
-          ? 0
-          : static_cast<TOfferDeskPicture*>(activeDialog->FindSubView(kControlTagMain));
-  if (sheet == 0 || sheet->respondingNationSlot < 0) {
-    return RuntimeActionResult::Failure("trade phase did not pose an Offer Sheet");
+  TView* main = activeDialog == 0 ? 0 : activeDialog->FindSubView(kControlTagMain);
+  if (main == 0 || !main->IsKindOf(RUNTIME_CLASS(TOfferDeskPicture))) {
+    return RuntimeActionResult::Failure("trade phase did not open an Offer Sheet");
+  }
+  TOfferDeskPicture* sheet = static_cast<TOfferDeskPicture*>(main);
+  if (sheet->respondingNationSlot != ActiveNationSlot() || sheet->proposedAmount <= 0) {
+    return RuntimeActionResult::Failure("trade phase did not pose an offer to the player");
   }
   JsonObject result;
   result.Set("stop", "trade_offer");

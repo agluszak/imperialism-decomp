@@ -22,14 +22,7 @@ public:
   LoadSaveScreen();
 
   static bool IsCurrent();
-  // The dialog is no longer up: neither its turn event nor its view. Deliberately not
-  // !IsCurrent(), which is also true while a modal merely covers it -- the retail save flow moves
-  // on from this screen by itself, and that is what a caller waits for.
-  static bool IsDismissed();
-
-  // Raise the dialog through the game's own turn-event dispatch: it is reached from a menu the
-  // scenarios do not otherwise visit.
-  static RuntimeActionResult OpenForNation(short nationSlot);
+  static RuntimeActionResult OpenForSave();
 
   TLoadSavePicture* View() const;
 

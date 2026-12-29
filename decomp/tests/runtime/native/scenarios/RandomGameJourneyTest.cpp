@@ -48,6 +48,7 @@ protected:
     // Hand navigation back. The script continues below once the flow reports the map, which is why
     // the wait after this is not reached until then.
     RestartRandomGameAtStrategicMapEntry();
+    RT_YIELD();
     RT_AWAIT(StrategicMapScreen::IsCurrent(), kObserveUiStateChanged);
 
     RT_DO("verify the map renders", StrategicMapProbe::VerifyRendering());

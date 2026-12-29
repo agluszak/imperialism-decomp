@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
+from threading import Lock
 
 from tools.workflow.ui_platform_diff import build_report
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
 
 def semantic_node_paths(nodes: dict[str, dict]) -> dict[str, tuple[str, dict]]:
     paths: dict[str, str] = {}
@@ -121,13 +125,30 @@ def compare_ui_snapshot(report: dict, snapshot: dict) -> dict:
     }
 
 
-def evaluate_ui_oracle(result: dict) -> dict | None:
+def suite_ui_oracle() -> Callable[[dict], dict | None]:
+    """Share the read-only platform model across one suite's workers and retries."""
+    model = None
+    lock = Lock()
+
+    def load_model() -> tuple[dict, list[str]]:
+        nonlocal model
+        with lock:
+            if model is None:
+                model = build_report(REPO_ROOT)
+            return model
+
+    return partial(evaluate_ui_oracle, load_model=load_model)
+
+
+def evaluate_ui_oracle(
+    result: dict, *, load_model: Callable[[], tuple[dict, list[str]]] | None = None
+) -> dict | None:
     captures = result.get("captures")
     ui_tree = captures.get("ui_tree") if isinstance(captures, dict) else None
     snapshots = ui_tree.get("snapshots", []) if isinstance(ui_tree, dict) else []
     if not snapshots:
         return None
-    report, errors = build_report(REPO_ROOT)
+    report, errors = load_model() if load_model is not None else build_report(REPO_ROOT)
     if errors:
         raise ValueError("UI platform model is invalid: " + "; ".join(errors))
     comparisons = [compare_ui_snapshot(report, snapshot) for snapshot in snapshots]

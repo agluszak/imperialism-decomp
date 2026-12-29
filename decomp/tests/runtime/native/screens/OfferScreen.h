@@ -32,6 +32,7 @@ public:
   short RespondingNationSlot() const;
   short OfferingNationSlot() const;
 
+  bool HasOffer() const;
   // True once the accept/reject controls resolve; the desk is constructed before they do.
   bool ResponseControlsAreReady() const;
 
@@ -61,6 +62,7 @@ public:
   RuntimeActionResult SelectBookmark(short row);
 
 private:
+  CString OfferText() const;
   TDealTabControl* Bookmarks() const;
 
   TOfferDeskPicture* offerDesk;

@@ -178,24 +178,13 @@ impl GameState {
     }
 
     pub fn cancel_task_force(&mut self, force: TaskForceId) -> Option<TileId> {
-        let context = self.task_force(force).and_then(|entry| {
-            let zone = entry.location;
-            let target = self
-                .ocean
-                .zones
-                .get(usize::from(zone.get()))?
-                .zone()
-                .target_tile;
-            Some((zone, entry.nation, target))
-        });
-        self.destroy_order_marker(force);
+        let zone = self.task_force(force)?.location;
         self.free_task_force(force);
-        if let Some((zone, nation, target)) = context {
-            self.refresh_zone_focus(zone, nation);
-            target
-        } else {
-            None
-        }
+        self.ocean
+            .zones
+            .get(usize::from(zone.get()))?
+            .zone()
+            .target_tile
     }
 
     /// `TNavyMgr::FreeShipsOf` (0x00556f60): cancel every queued force for `nation`.
@@ -205,7 +194,6 @@ impl GameState {
             .iter()
             .find_map(|(&id, force)| (force.nation == nation).then_some(id))
         {
-            self.destroy_order_marker(force);
             self.free_task_force(force);
         }
         for ship in self.ships.values_mut() {

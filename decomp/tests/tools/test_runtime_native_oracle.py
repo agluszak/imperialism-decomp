@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stderr
+from io import StringIO
 import json
 from pathlib import Path
 import tempfile
@@ -112,6 +114,28 @@ class NativeOracleTests(unittest.TestCase):
             self.assertNotIn("summary", result)
             self.assertEqual((run_dir / "before.imp").read_bytes(), b"before-bytes")
             self.assertEqual((run_dir / "after.imp").read_bytes(), b"after-bytes")
+
+    def test_missing_result_reports_wine_diagnostics_before_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "beginning_of_game.imp").write_bytes(b"fixture")
+
+            def fake_execute(config: RunConfig) -> HostResult:
+                (config.run_dir / "wine.log").write_bytes(b"x" * 8000 + b"wine: failed to start")
+                return host_result(config.run_dir, classification="exited_without_result")
+
+            stderr = StringIO()
+            with redirect_stderr(stderr):
+                code = run_native_transition(
+                    "city_item_order_increase",
+                    result_dir=root / "run",
+                    execute=fake_execute,
+                    fixture_dir=root,
+                )
+            self.assertEqual(code, 1)
+            self.assertIn("exited_without_result", stderr.getvalue())
+            self.assertIn("wine: failed to start", stderr.getvalue())
+            self.assertLess(len(stderr.getvalue()), 4400)
 
     def test_failed_process_does_not_copy_saves(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

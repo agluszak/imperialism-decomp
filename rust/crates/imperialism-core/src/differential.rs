@@ -5,7 +5,10 @@
 //! `pay_for_military`, and `finish_player_orders` from production code.
 
 use crate::military_cleanup::NationOrderPriorityMetrics as Metrics;
-use crate::{CombatMovesContinuation, GameState, MajorNationId, MilitaryUnitId, TaskForceId};
+use crate::{
+    ArmyAction, ArmyActionRejection, CombatMovesContinuation, GameState, MajorNationId,
+    MilitaryUnitId, TacticalHex, TaskForceId,
+};
 use serde::{Deserialize, Serialize};
 
 pub use crate::random_map::{
@@ -24,11 +27,21 @@ pub fn do_army_movement(state: &mut GameState, nation: MajorNationId) {
     state.do_army_movement(nation);
 }
 
-pub fn resume_combat_moves(
+/// Native `ResolveNextMove` captures the stacks after `StartBattle` has
+/// already deployed both unwatched sides, before the first tactical move.
+pub fn combat_moves(
     state: &mut GameState,
-    continuation: CombatMovesContinuation,
+    continuation: Option<CombatMovesContinuation>,
 ) -> Option<CombatMovesContinuation> {
-    state.resume_combat_moves(continuation)
+    let next = match continuation {
+        Some(previous) => state.resume_combat_moves(previous),
+        None => state.do_combat_moves(),
+    }?;
+    state.enter_land_battle(next);
+    let deployed = state.start_unwatched_army_battle();
+    let mut next = state.take_land_battle_continuation();
+    next.army_battle = Some(Box::new(deployed));
+    Some(next)
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -55,6 +68,15 @@ pub struct ArmyBattleSnapshot {
 
 pub fn army_battle_snapshot(state: &GameState) -> Option<ArmyBattleSnapshot> {
     state.army_battle_differential_snapshot()
+}
+
+/// The native attack capture observes the terminal tactical grid before
+/// the next `NextMove` commits its outcome and releases the battle.
+pub fn army_action_before_commit(
+    state: &mut GameState,
+    target: TacticalHex,
+) -> Result<ArmyAction, ArmyActionRejection> {
+    state.army_action_before_commit(target)
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

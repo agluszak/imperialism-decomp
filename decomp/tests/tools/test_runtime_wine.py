@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -14,6 +15,26 @@ from tools.runtime import wine
 
 
 class WinePrefixTemplateTests(unittest.TestCase):
+    def test_only_the_shared_worktree_prefix_keeps_wine_warm(self) -> None:
+        with (
+            patch.object(wine, "ensure_template_prefix", return_value=Path("template")),
+            patch.object(wine, "_restore_mutable_state"),
+            patch.object(wine, "seed_runtime_registry") as seed,
+            patch.object(wine.subprocess, "run") as run,
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(wine, "BUILD_DIR", Path(temporary)),
+        ):
+            shared = wine.worktree_prefix()
+            disposable = Path(temporary) / "debugger"
+            for prefix in (shared, disposable):
+                prefix.mkdir()
+                (prefix / "system.reg").touch()
+                wine.initialize_wine_prefix(prefix, wine.prefix_environment(prefix))
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0], ["wineserver", "-p60"])
+            self.assertEqual(run.call_args.kwargs["env"]["WINEPREFIX"], str(shared))
+            self.assertEqual(seed.call_count, 2)
+
     def test_identity_changes_with_current_template_inputs(self) -> None:
         baseline = wine.template_identity("wine-10.0")
         self.assertNotEqual(wine.template_identity("wine-10.1"), baseline)
@@ -66,21 +87,91 @@ class WinePrefixTemplateTests(unittest.TestCase):
 
 
 class RuntimeRegistryTests(unittest.TestCase):
-    def test_each_attempt_deletes_and_reseeds_the_game_settings_key(self) -> None:
-        with patch.object(wine.subprocess, "run") as run:
+    def test_one_import_resets_settings_and_only_seeds_x11_for_virtual_displays(self) -> None:
+        settings = r"HKEY_CURRENT_USER\Software\SSI\Imperialism\Settings"
+        expected = [
+            "Windows Registry Editor Version 5.00",
+            "",
+            f"[-{settings}]",
+            "",
+            f"[{settings}]",
+            '"AutoRes"=dword:00000000',
+            '"Language"="ENGLISH"',
+        ]
+        virtual = ["", r"[HKEY_CURRENT_USER\Software\Wine\X11 Driver]", '"Managed"="N"']
+        environment = {"WINEPREFIX": "/tmp/prefix"}
+        for offscreen, lines in ((False, expected), (True, expected + virtual)):
+            with (
+                self.subTest(virtual_desktop=offscreen),
+                patch.object(wine, "windows_path") as translate,
+                patch.object(wine.subprocess, "run") as run,
+            ):
+                def read_seed(path, env):
+                    self.assertEqual(env, environment)
+                    self.assertEqual(path.read_bytes().decode("utf-16").splitlines(), lines)
+                    return r"Z:\seed.reg"
+
+                translate.side_effect = read_seed
+                wine.seed_runtime_registry(environment, offscreen)
+                run.assert_called_once()
+                self.assertEqual(
+                    run.call_args.args[0],
+                    ["wine", r"C:\windows\system32\reg.exe", "import", r"Z:\seed.reg"],
+                )
+                self.assertEqual(run.call_args.kwargs["env"], environment)
+                self.assertTrue(run.call_args.kwargs["check"])
+                self.assertFalse(translate.call_args.args[0].exists())
+
+    def test_import_failure_reports_wine_diagnostics(self) -> None:
+        def fail(command, **kwargs):
+            kwargs["stdout"].write(b"reg: failed to open the file\n")
+            raise wine.subprocess.CalledProcessError(1, command)
+
+        with (
+            patch.object(wine, "windows_path", return_value=r"Z:\seed.reg"),
+            patch.object(wine.subprocess, "run", side_effect=fail),
+            self.assertRaises(wine.subprocess.CalledProcessError) as raised,
+        ):
             wine.seed_runtime_registry({"WINEPREFIX": "/tmp/prefix"})
-        commands = [call.args[0] for call in run.call_args_list]
-        self.assertEqual(
-            commands[0], ["wine", "reg", "delete", wine.SETTINGS_KEY, "/f"]
-        )
-        self.assertEqual(len(commands), 1 + len(wine.SEEDED_REGISTRY_VALUES))
-        for name, _value_type, value in wine.SEEDED_REGISTRY_VALUES:
-            matching = [command for command in commands[1:] if name in command]
-            self.assertEqual(len(matching), 1)
-            self.assertIn(value, matching[0])
+        self.assertIn("reg: failed to open the file", raised.exception.__notes__)
 
 
 class GameSandboxTests(unittest.TestCase):
+    def test_asset_hashes_are_reused_only_for_unchanged_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "retail"
+            source.mkdir()
+            asset = source / "data.gob"
+            asset.write_bytes(b"old")
+            original_mtime = asset.stat().st_mtime_ns
+            with (
+                patch.object(wine, "BUILD_DIR", root),
+                patch.object(wine, "file_identity", wraps=wine.file_identity) as hashed,
+            ):
+                initial = wine._game_asset_manifest(source)
+                self.assertEqual(wine._game_asset_manifest(source), initial)
+                hashed.assert_called_once_with(asset)
+
+                replacement = root / "replacement"
+                replacement.write_bytes(b"new")
+                os.utime(replacement, ns=(original_mtime, original_mtime))
+                replacement.replace(asset)
+                changed = wine._game_asset_manifest(source)
+                self.assertNotEqual(initial[0], changed[0])
+                self.assertEqual(hashed.call_count, 2)
+
+                extra = source / "new.gob"
+                extra.write_bytes(b"extra")
+                self.assertNotEqual(wine._game_asset_manifest(source)[0], changed[0])
+                extra.unlink()
+                self.assertEqual(wine._game_asset_manifest(source), changed)
+                self.assertEqual(hashed.call_count, 3)
+
+                (root / "game-asset-digests.json").write_text("{", encoding="utf-8")
+                self.assertEqual(wine._game_asset_manifest(source), changed)
+                self.assertEqual(hashed.call_count, 4)
+
     def test_attempts_get_clean_writable_trees_with_read_only_cached_assets(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
