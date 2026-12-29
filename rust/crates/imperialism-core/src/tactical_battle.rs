@@ -85,7 +85,7 @@ pub struct ArmyUnitView {
     pub action_points: i32,
     pub quality: i16,
     /// Retail readiness marker. The current unit comes from GameState::selected_army_unit.
-    pub selected: bool,
+    pub can_fire: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -106,13 +106,13 @@ pub struct ArmyTileView {
     pub threatened: bool,
 }
 
-/// Result of `MoveTacticalUnitTowardTile` for the UI.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// Actual endpoints of the whole action. Each step and any reaction fire
+/// are already recorded in order in `ArmyBattleProgress::events`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MoveResult {
     pub unit: ArmyUnitId,
     pub from: TacticalHex,
     pub to: TacticalHex,
-    pub path: Vec<TacticalHex>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -146,11 +146,13 @@ pub enum ArmyAction {
 pub enum ArmyBattleEvent {
     Move {
         unit: ArmyUnitId,
+        unit_type: MilitaryUnitKind,
         from: TacticalHex,
         to: TacticalHex,
     },
     Attack {
         attacker: ArmyUnitId,
+        unit_type: MilitaryUnitKind,
         target: TacticalHex,
         fort_target: bool,
     },
@@ -160,9 +162,16 @@ pub enum ArmyBattleEvent {
     Rally,
 }
 
+/// Outcome of this encounter, before resuming the turn can resolve more battles.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TacticalResult {
+    pub winner: Option<NationId>,
+    pub stop: TurnStop,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ArmyBattleProgress {
-    pub stop: Option<TurnStop>,
+    pub completion: Option<TacticalResult>,
     pub events: Vec<ArmyBattleEvent>,
 }
 
@@ -608,7 +617,7 @@ impl GameState {
     pub fn ensure_army_battle(&mut self) -> &ArmyBattle {
         let stop = self
             .synchronize_army_battle()
-            .and_then(|progress| progress.stop);
+            .and_then(|progress| progress.completion);
         assert!(
             stop.is_none(),
             "interactive army battle ended before reaching local input"
@@ -743,8 +752,16 @@ impl GameState {
 
     fn pump_army_battle(&mut self, mut battle: Box<ArmyBattle>) -> ArmyBattleProgress {
         if battle.inner.pump_until_active_input(self) {
+            let winner = match battle.inner.outcome {
+                BattleOutcome::AttackerWon => Some(battle.nation(BattleSide::Attacker)),
+                BattleOutcome::DefenderWon => Some(battle.nation(BattleSide::Defender)),
+                BattleOutcome::InProgress => None,
+            };
             ArmyBattleProgress {
-                stop: Some(self.resume_after_land_battle()),
+                completion: Some(TacticalResult {
+                    winner,
+                    stop: self.resume_after_land_battle(),
+                }),
                 events: battle.inner.events,
             }
         } else {
@@ -755,7 +772,10 @@ impl GameState {
     fn suspend_army_battle(&mut self, mut battle: Box<ArmyBattle>) -> ArmyBattleProgress {
         let events = std::mem::take(&mut battle.inner.events);
         self.store_army_battle(battle);
-        ArmyBattleProgress { stop: None, events }
+        ArmyBattleProgress {
+            completion: None,
+            events,
+        }
     }
 
     fn take_controlled_army_battle(
@@ -1025,7 +1045,7 @@ impl TacUnit {
             morale: self.morale,
             action_points: self.action_points,
             quality: self.quality,
-            selected: self.can_fire,
+            can_fire: self.can_fire,
         })
     }
 

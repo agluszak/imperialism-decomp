@@ -245,8 +245,8 @@ impl Battle {
         rng: &mut RetailCrtRng,
         unit: usize,
         target: i32,
-    ) -> Vec<TacticalHex> {
-        let path = self.move_toward(rng, unit, target);
+    ) {
+        self.move_toward(rng, unit, target);
         if self.units[unit].unit_type.tactical_category() == ArmyUnitCategory::SiegeArtillery {
             self.units[unit].can_fire = false;
         }
@@ -254,14 +254,13 @@ impl Battle {
             && self.outcome == BattleOutcome::InProgress
         {
             if self.units[unit].can_fire && self.has_followup(unit) {
-                return path;
+                return;
             }
             if self.has_adjacent_reachable(unit) {
-                return path;
+                return;
             }
         }
         self.finish_action();
-        path
     }
 
     pub(super) fn fire_and_maybe_finish(&mut self, unit: usize, target: i32) {
@@ -321,20 +320,12 @@ impl Battle {
         })
     }
 
-    fn move_toward(
-        &mut self,
-        rng: &mut RetailCrtRng,
-        unit: usize,
-        target: i32,
-    ) -> Vec<TacticalHex> {
-        let mut moved = TacticalHex::from_index(self.units[unit].tile)
-            .into_iter()
-            .collect::<Vec<_>>();
+    fn move_toward(&mut self, rng: &mut RetailCrtRng, unit: usize, target: i32) {
         let mut path = [0; 12];
         path[0] = target;
         let mut step_count = self.build_path(target, 0, self.units[unit].tile, &mut path, rng);
         if step_count == -1 {
-            return moved;
+            return;
         }
         if step_count != 0 {
             let mut stopped = false;
@@ -342,9 +333,6 @@ impl Battle {
                 let from = path[step_count as usize];
                 let to = path[(step_count - 1) as usize];
                 self.move_between(unit, from, to);
-                if let Some(hex) = TacticalHex::from_index(to) {
-                    moved.push(hex);
-                }
                 step_count -= 1;
                 stopped = self.reaction_fire(path[step_count as usize]);
             }
@@ -367,7 +355,6 @@ impl Battle {
             }
         }
         self.compute_reachable(unit);
-        moved
     }
 
     fn build_path(
@@ -441,6 +428,7 @@ impl Battle {
         {
             self.events.push(ArmyBattleEvent::Move {
                 unit: ArmyUnitId(self.units[unit].source),
+                unit_type: self.units[unit].unit_type,
                 from,
                 to,
             });
@@ -479,6 +467,7 @@ impl Battle {
         if let Some(target) = TacticalHex::from_index(target) {
             self.events.push(ArmyBattleEvent::Attack {
                 attacker: ArmyUnitId(self.units[attacker].source),
+                unit_type: self.units[attacker].unit_type,
                 target,
                 fort_target: fort_wall_targeted,
             });
@@ -576,7 +565,7 @@ impl Battle {
             }
         }
         if best_tile != self.units[unit].tile {
-            let _ = self.move_toward(rng, unit, best_tile);
+            self.move_toward(rng, unit, best_tile);
         }
         if self.units[unit].state == TacticalUnitState::MoraleBroken {
             let enemy = self.units[unit].side.opponent();
@@ -659,22 +648,16 @@ impl Battle {
         self.finish_action();
     }
 
-    pub(super) fn dig(
-        &mut self,
-        rng: &mut RetailCrtRng,
-        unit: usize,
-        tile: i32,
-    ) -> Vec<TacticalHex> {
+    pub(super) fn dig(&mut self, rng: &mut RetailCrtRng, unit: usize, tile: i32) {
         let before = self.units[unit].action_points;
         self.dig_trench(unit, tile);
-        let path = self.move_toward(rng, unit, tile);
+        self.move_toward(rng, unit, tile);
         self.units[unit].action_points =
             before - BASE_ACTION_POINTS[self.units[unit].unit_type] / 2;
         self.compute_reachable(unit);
         if self.units[unit].action_points == 0 {
             self.finish_action();
         }
-        path
     }
 
     fn dig_trench(&mut self, unit: usize, target: i32) {

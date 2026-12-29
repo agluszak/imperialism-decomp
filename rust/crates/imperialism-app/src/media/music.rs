@@ -11,6 +11,7 @@ use bevy::audio::{
     AudioPlayer, AudioSink, AudioSinkPlayback, AudioSource, PlaybackSettings, Volume,
 };
 use bevy::prelude::*;
+use imperialism_core::NationId;
 use imperialism_formats::{MusicTrack, RetailAssets};
 use std::collections::HashMap;
 use std::fs;
@@ -56,6 +57,17 @@ impl Default for MusicDirector {
 }
 
 impl MusicDirector {
+    /// Tactical results switch immediately, without replacing the current pool.
+    pub(crate) fn cue_tactical_result(&mut self, player: NationId, winner: Option<NationId>) {
+        let Some(winner) = winner else { return };
+        let cue = if winner == player {
+            MusicTrack::BATTLE_VICTORY
+        } else {
+            MusicTrack::BATTLE_DEFEAT
+        };
+        self.request_preset(cue, false, 0);
+    }
+
     pub(crate) fn output_volume(&self, now_tick16: u32, preference: i16) -> i16 {
         if preference <= 0 {
             return 0;
@@ -347,6 +359,18 @@ mod tests {
             rng: seed,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn only_a_decisive_tactical_result_changes_the_cue() {
+        let player = NationId::new(0);
+        let mut music = MusicDirector::default();
+        music.cue_tactical_result(player, Some(player));
+        assert_eq!(music.active, Some(MusicTrack::BATTLE_VICTORY));
+        music.cue_tactical_result(player, None);
+        assert_eq!(music.active, Some(MusicTrack::BATTLE_VICTORY));
+        music.cue_tactical_result(player, Some(NationId::new(1)));
+        assert_eq!(music.active, Some(MusicTrack::BATTLE_DEFEAT));
     }
 
     #[test]

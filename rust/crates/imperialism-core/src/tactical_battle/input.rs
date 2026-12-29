@@ -168,11 +168,10 @@ impl Battle {
         let from =
             TacticalHex::from_index(self.units[idx].tile).ok_or(ArmyActionRejection::Unplaced)?;
         self.compute_reachable(idx);
-        let moved = |battle: &Battle, path| MoveResult {
+        let moved = |battle: &Battle| MoveResult {
             unit,
             from,
             to: TacticalHex::from_index(battle.units[idx].tile).unwrap_or(target),
-            path,
         };
         match self.special_action(idx, target.index) {
             Some(SpecialAction::Mine) => {
@@ -180,8 +179,8 @@ impl Battle {
                 return Ok(ArmyAction::Mine { unit, target });
             }
             Some(SpecialAction::Dig) => {
-                let path = self.dig(rng, idx, target.index);
-                return Ok(ArmyAction::Dig(moved(self, path)));
+                self.dig(rng, idx, target.index);
+                return Ok(ArmyAction::Dig(moved(self)));
             }
             Some(SpecialAction::Rally(occupant)) => {
                 let target = ArmyUnitId(self.units[occupant].source);
@@ -191,8 +190,8 @@ impl Battle {
             None => {}
         }
         if self.cost(target.index) > 0 && tile.occupant.is_none() {
-            let path = self.move_and_maybe_finish(rng, idx, target.index);
-            return Ok(ArmyAction::Move(moved(self, path)));
+            self.move_and_maybe_finish(rng, idx, target.index);
+            return Ok(ArmyAction::Move(moved(self)));
         }
         if tile.occupant == Some(idx) {
             self.finish_action();

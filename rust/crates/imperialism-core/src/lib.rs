@@ -150,7 +150,7 @@ pub use nation_economy::{
 };
 pub use nations::{AutoGreatPowerState, MajorNation, MinorNation, NationCommonState, Nations};
 pub use navy_orders::{
-    NavyActionRejection, NavyBattle, NavyBattleStage, NavyMoveResult, NavyTargeting, NavyUnitView,
+    NavyActionRejection, NavyBattle, NavyBattleStage, NavyTargeting, NavyUnitView,
 };
 pub use navy_orders::{
     NavyMapAction, NavyOrder, NavyTileClick, NavyToolbarClass, NavyToolbarCounts,
@@ -189,7 +189,7 @@ pub use tables::{
 pub use tactical_battle::{
     ArmyAction, ArmyActionRejection, ArmyBattle, ArmyBattleEvent, ArmyBattleProgress,
     ArmyBattleStage, ArmyTargetCycle, ArmyTileView, ArmyUnitId, ArmyUnitView, BattleSide,
-    HoverAction, MoveResult, TacticalHex,
+    HoverAction, MoveResult, TacticalHex, TacticalResult,
 };
 pub use technology::{
     CivilianTerrainAccess, Technology, TechnologyResearchRejection, TechnologyResearchStatus,
