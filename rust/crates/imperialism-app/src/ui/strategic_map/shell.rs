@@ -1,10 +1,10 @@
 use super::{
-    MapAction, MapEdges, StrategicMapSession, StrategicSelection, StrategicView,
-    animate_civilian_work, animate_strategic_selection, bind_army_toolbar, bind_civilian_toolbar,
-    bind_minimap, bind_navy_toolbar, bind_ocean_view, bind_strategic_base_terrain,
-    on_strategic_map_click, register_army_toolbar, register_civilian_toolbar, register_map_click,
-    register_map_keys, register_map_modals, register_navy_toolbar, register_ocean_view,
-    sync_minimap, sync_strategic_base_terrain, sync_strategic_selection, sync_strategic_units,
+    MapEdges, StrategicMapSession, StrategicSelection, StrategicView, animate_civilian_work,
+    animate_strategic_selection, bind_army_toolbar, bind_civilian_toolbar, bind_minimap,
+    bind_navy_toolbar, bind_ocean_view, bind_strategic_base_terrain, on_strategic_map_click,
+    register_army_toolbar, register_civilian_toolbar, register_map_click, register_map_keys,
+    register_map_modals, register_navy_toolbar, register_ocean_view, sync_minimap,
+    sync_strategic_base_terrain, sync_strategic_selection, sync_strategic_units,
 };
 use crate::AppState;
 use crate::ui::GameSession;
@@ -70,7 +70,7 @@ fn scroll_strategic_map(
     time: Res<Time>,
     mut last_scroll_tick: Local<Option<u128>>,
     window: Single<&Window, With<PrimaryWindow>>,
-    mut session: ResMut<GameSession>,
+    session: Res<GameSession>,
     mut map: ResMut<StrategicMapSession>,
 ) {
     let Some(cursor) = window.cursor_position() else {
@@ -85,7 +85,11 @@ fn scroll_strategic_map(
         return;
     }
     *last_scroll_tick = Some(tick16);
-    map.apply(&mut session.game, MapAction::Scroll(edges));
+    let mut view = map.view;
+    view.scroll(&session.game, edges);
+    if view != map.view {
+        map.view = view;
+    }
 }
 
 fn strategic_edge_scroll_mask(position: Vec2, dialog_size: Vec2) -> MapEdges {
@@ -118,18 +122,20 @@ fn spawn_strategic_map(mut commands: Commands) {
 }
 
 fn enter_strategic_map_view(
+    mut commands: Commands,
     mut session: ResMut<GameSession>,
     mut map: ResMut<StrategicMapSession>,
 ) {
-    let idle = map.idle_civilian_for_cycle(&mut session.game);
-    map.selection = StrategicSelection::Civilian(idle.map(|(id, _)| id));
-    if let Some((_, Some(tile))) = idle {
-        map.view = StrategicView::Detailed {
-            origin: session.game.map().viewport_origin_centered_on(tile),
-        };
-    } else if map.view.is_overview() {
-        let origin = map.view.detailed_origin(&session.game);
-        map.view = StrategicView::Detailed { origin };
+    session.game.enter_terrain_map();
+    let idle = StrategicMapSession::idle_civilian_for_cycle(&mut session.game, &mut commands);
+    map.selection = StrategicSelection::Civilian(idle);
+    map.view = StrategicView::Detailed {
+        origin: map.view.detailed_origin(&session.game),
+    };
+    map.center_selection(&session.game);
+    // The original fills this serialized cache once on map entry.
+    for nation in NationId::all() {
+        session.game.overlay_anchor_for_nation(nation);
     }
 }
 
@@ -138,7 +144,7 @@ fn bind_strategic_map(
     root: Single<Entity, Added<StrategicMapRoot>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
-    mut session: ResMut<GameSession>,
+    session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     arrow_parts: Query<&crate::ui::retail::NumberedArrowParts>,
     placard_parts: Query<&crate::ui::retail::PlacardParts>,
@@ -152,7 +158,6 @@ fn bind_strategic_map(
         true,
         AppState::StrategicMap,
     );
-    session.game.enter_terrain_map();
     bind_strategic_map_management_pictures(
         &mut commands,
         &mut assets,
@@ -171,21 +176,9 @@ fn bind_strategic_map(
     commands
         .entity(tree.find(*root, fourcc!("send")))
         .insert(Visibility::Hidden);
-    let land = bind_strategic_base_terrain(
-        &mut commands,
-        *root,
-        &tree,
-        &mut assets,
-        &session,
-        map.view.detailed_origin(&session.game),
-    );
+    let land =
+        bind_strategic_base_terrain(&mut commands, *root, &tree, &mut assets, &session, &map);
     commands.entity(land).observe(on_strategic_map_click);
-    // `TCountry` lazily fills this serialized cache while the view is bound.
-    // Continuous map projection reads the resulting tile without mutating game
-    // state.
-    for nation in NationId::all() {
-        session.game.overlay_anchor_for_nation(nation);
-    }
     let ocean = bind_ocean_view(&mut commands, &mut assets, *root, &tree, &session);
     commands.entity(ocean).observe(on_strategic_map_click);
     bind_minimap(
@@ -254,7 +247,7 @@ fn on_ocean_toggle(
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
     assets: RetailUiAssets,
-    mut session: ResMut<GameSession>,
+    session: Res<GameSession>,
     mut map: ResMut<StrategicMapSession>,
 ) {
     if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
@@ -271,7 +264,7 @@ fn on_ocean_toggle(
         );
         return;
     }
-    map.apply(&mut session.game, MapAction::ToggleZoom);
+    map.view.toggle_zoom(&session.game);
 }
 
 fn bind_strategic_map_management_pictures(

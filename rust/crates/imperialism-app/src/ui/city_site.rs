@@ -118,7 +118,7 @@ fn bind_city_site(
     bind_city_site_controls(&mut commands, root, &tree, &mut assets);
     let origin = map.view.detailed_origin(&session.game);
     let map_entity =
-        bind_strategic_base_terrain(&mut commands, root, &tree, &mut assets, &session, origin);
+        bind_strategic_base_terrain(&mut commands, root, &tree, &mut assets, &session, &map);
     bind_minimap(&mut commands, root, &tree, &mut assets, &session, origin);
     commands
         .entity(map_entity)

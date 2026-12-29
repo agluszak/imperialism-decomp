@@ -33,7 +33,7 @@ use civilian_toolbar::{bind_civilian_toolbar, register_civilian_toolbar};
 pub(super) use map_click::completion_sound;
 use map_click::{on_strategic_map_click, register as register_map_click};
 pub(crate) use map_interaction::{
-    MapAction, MapEdges, StrategicMapSession, StrategicSelection, StrategicView,
+    MapEdges, StrategicMapSession, StrategicSelection, StrategicView,
 };
 use map_keys::register as register_map_keys;
 use map_modals::register as register_map_modals;
@@ -43,7 +43,6 @@ use navy_toolbar::{bind_navy_toolbar, register as register_navy_toolbar};
 use ocean_view::{bind_ocean_view, register as register_ocean_view};
 use overlays::{
     IMPROVEMENT_PICTURE_IDS, compose_strategic_improvements, compose_strategic_railways,
-    town_transport_linked,
 };
 pub(crate) use shell::StrategicMapPlugin;
 use terrain::{compose_strategic_base_tile, uses_bounded_seam_frame};
@@ -59,22 +58,9 @@ const TERRAIN_ATLAS_FRAME_COUNT: usize = 51;
 pub(super) const RIVER_MASK_PICTURE_COUNT: usize = 36;
 pub(super) const RIVER_MASK_TRANSPARENT_INDEX: u8 = 0x10;
 
-/// Facts that change the composed strategic-map bitmap. Session-wide Bevy change detection is broader.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct StrategicMapComposeKey {
-    view_origin: TileId,
-    topology: MapTopology,
-    active_nation: NationId,
-    selected_civilian: Option<CivilianUnitId>,
-    hovered_tile: Option<TileId>,
-    pending_river_mouth_tile: Option<TileId>,
-    visible_tiles: u64,
-}
-
 #[derive(Component)]
 pub(crate) struct StrategicSelectionCanvas {
-    map: Entity,
-    composed: Option<StrategicMapComposeKey>,
+    hovered: Option<TileId>,
 }
 
 /// The bounded strategic map: retail bases, transitions, rivers, borders, and static infrastructure.
@@ -87,7 +73,6 @@ pub(crate) struct StrategicBaseTerrainCanvas {
     resource_overlays: IndexedPicture,
     survey_feedback: IndexedPicture,
     order_markers: IndexedPicture,
-    composed: Option<StrategicMapComposeKey>,
 }
 
 #[derive(Clone, Copy)]
@@ -107,10 +92,11 @@ pub(crate) fn bind_strategic_base_terrain(
     tree: &RetailTree,
     assets: &mut RetailUiAssets,
     session: &GameSession,
-    origin: TileId,
+    camera: &StrategicMapSession,
 ) -> Entity {
     let state = &session.game;
-    let view_origin = origin;
+    let view_origin = camera.view.detailed_origin(state);
+    let selected_civilian = camera.selection.civilian();
     let map = tree.find(root, MAP_TAG);
     let terrain_pictures = load_strategic_terrain_pictures(assets);
     let river_masks = load_strategic_river_masks(assets);
@@ -119,9 +105,6 @@ pub(crate) fn bind_strategic_base_terrain(
     let resource_overlays = load_picture(assets, PictureId::new(751));
     let survey_feedback = load_picture(assets, PictureId::new(801));
     let order_markers = load_picture(assets, PictureId::new(806));
-    let selected_civilian = state
-        .first_idle_civilian(state.turn().active_nation)
-        .map(|(id, _)| id);
     let canvas = StrategicBaseTerrainCanvas {
         terrain_pictures,
         river_masks,
@@ -130,12 +113,6 @@ pub(crate) fn bind_strategic_base_terrain(
         resource_overlays,
         survey_feedback,
         order_markers,
-        composed: Some(strategic_map_compose_key(
-            state,
-            view_origin,
-            selected_civilian,
-            None,
-        )),
     };
     let image = compose_strategic_map(
         state,
@@ -150,26 +127,13 @@ pub(crate) fn bind_strategic_base_terrain(
         RelativeCursorPosition::default(),
         canvas,
     ));
-    units::bind_strategic_units(commands, map, assets, state, view_origin);
-    bind_strategic_selection(commands, map, assets, state, view_origin, selected_civilian);
+    units::bind_strategic_units(commands, map, assets, state, view_origin, camera.selection);
+    bind_strategic_selection(commands, map, assets);
     map
 }
 
-fn bind_strategic_selection(
-    commands: &mut Commands,
-    map: Entity,
-    assets: &mut RetailUiAssets,
-    state: &GameState,
-    view_origin: TileId,
-    selected_civilian: Option<CivilianUnitId>,
-) {
-    let image = assets.add_image(compose_strategic_selection(
-        state,
-        view_origin,
-        selected_civilian,
-        None,
-        assets.default_dib_palette(),
-    ));
+fn bind_strategic_selection(commands: &mut Commands, map: Entity, assets: &mut RetailUiAssets) {
+    let image = assets.add_image(empty_selection().to_keyed_image(assets.default_dib_palette(), 0));
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -182,15 +146,7 @@ fn bind_strategic_selection(
         ImageNode::new(image),
         ZIndex(3),
         Pickable::IGNORE,
-        StrategicSelectionCanvas {
-            map,
-            composed: Some(strategic_map_compose_key(
-                state,
-                view_origin,
-                selected_civilian,
-                None,
-            )),
-        },
+        StrategicSelectionCanvas { hovered: None },
         ChildOf(map),
     ));
 }
@@ -214,27 +170,24 @@ fn sync_strategic_base_terrain(
     map: Res<StrategicMapSession>,
     retail_assets: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
-    mut maps: Query<(&mut StrategicBaseTerrainCanvas, &ImageNode)>,
+    maps: Query<(&StrategicBaseTerrainCanvas, &ImageNode)>,
 ) {
-    for (mut canvas, image_node) in &mut maps {
-        let selected_civilian = map.selection.civilian();
-        let origin = map.view.detailed_origin(&session.game);
-        let key = strategic_map_compose_key(&session.game, origin, selected_civilian, None);
-        if canvas.composed == Some(key) {
-            continue;
+    let StrategicView::Detailed { origin } = map.view else {
+        return;
+    };
+    if !session.is_changed() && !map.is_changed() {
+        return;
+    }
+    for (canvas, image_node) in &maps {
+        if let Some(mut image) = images.get_mut(&image_node.image) {
+            *image = compose_strategic_map(
+                &session.game,
+                origin,
+                map.selection.civilian(),
+                canvas.sprites(),
+                retail_assets.assets().default_dib_palette(),
+            );
         }
-        let image = compose_strategic_map(
-            &session.game,
-            origin,
-            selected_civilian,
-            canvas.sprites(),
-            retail_assets.assets().default_dib_palette(),
-        );
-        let Some(mut existing) = images.get_mut(&image_node.image) else {
-            continue;
-        };
-        *existing = image;
-        canvas.composed = Some(key);
     }
 }
 
@@ -244,17 +197,22 @@ fn sync_strategic_selection(
     retail_assets: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
     maps: Query<&RelativeCursorPosition, With<StrategicBaseTerrainCanvas>>,
-    mut overlays: Query<(&mut StrategicSelectionCanvas, &ImageNode)>,
+    mut overlays: Query<(&ChildOf, &mut StrategicSelectionCanvas, &ImageNode)>,
 ) {
-    for (mut overlay, image_node) in &mut overlays {
-        let Ok(cursor) = maps.get(overlay.map) else {
+    let StrategicView::Detailed { origin } = map.view else {
+        return;
+    };
+    for (parent, mut overlay, image_node) in &mut overlays {
+        let Ok(cursor) = maps.get(parent.parent()) else {
             continue;
         };
-        let origin = map.view.detailed_origin(&session.game);
-        let hovered = strategic_base_terrain_tile_at_cursor(&session.game, origin, cursor);
-        let key =
-            strategic_map_compose_key(&session.game, origin, map.selection.civilian(), hovered);
-        if overlay.composed == Some(key) {
+        let hovered = map
+            .selection
+            .civilian()
+            .and_then(|_| strategic_base_terrain_tile_at_cursor(&session.game, origin, cursor));
+        if overlay.hovered == hovered
+            && (hovered.is_none() || (!session.is_changed() && !map.is_changed()))
+        {
             continue;
         }
         let image = compose_strategic_selection(
@@ -268,7 +226,7 @@ fn sync_strategic_selection(
             continue;
         };
         *existing = image;
-        overlay.composed = Some(key);
+        overlay.hovered = hovered;
     }
 }
 
@@ -353,6 +311,10 @@ fn compose_strategic_map(
     compose_strategic_map_picture(state, view_origin, selected_civilian, sprites).to_image(palette)
 }
 
+fn empty_selection() -> IndexedPicture {
+    indexed_picture(VIEWPORT_WIDTH as i32, VIEWPORT_HEIGHT as i32, 0)
+}
+
 fn compose_strategic_selection(
     state: &GameState,
     view_origin: TileId,
@@ -360,35 +322,11 @@ fn compose_strategic_selection(
     hovered_tile: Option<TileId>,
     palette: &DibPalette,
 ) -> Image {
-    let mut picture = indexed_picture(VIEWPORT_WIDTH as i32, VIEWPORT_HEIGHT as i32, 0);
+    let mut picture = empty_selection();
     if let (Some(unit), Some(tile)) = (selected_civilian, hovered_tile) {
         draw_civilian_hover_highlight(state, view_origin, unit, tile, &mut picture);
     }
     picture.to_keyed_image(palette, 0)
-}
-
-fn strategic_map_compose_key(
-    state: &GameState,
-    view_origin: TileId,
-    selected_civilian: Option<CivilianUnitId>,
-    hovered_tile: Option<TileId>,
-) -> StrategicMapComposeKey {
-    use std::hash::Hasher;
-
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    let projection = DetailedMapProjection::new(state.map().geometry(), view_origin);
-    for projected in projection.visible_tiles() {
-        hash_visible_tile_facts(state, projected.tile, &mut hasher);
-    }
-    StrategicMapComposeKey {
-        view_origin,
-        topology: state.map().topology,
-        active_nation: state.turn().active_nation,
-        selected_civilian,
-        hovered_tile,
-        pending_river_mouth_tile: state.map().pending_river_mouth_tile,
-        visible_tiles: hasher.finish(),
-    }
 }
 
 /// `TMapDialog::RenderStrategicTileSelectionAndNeighborHighlights`: an actionable
@@ -432,54 +370,6 @@ fn draw_civilian_hover_highlight(
         })
     });
     draw_city_site_neighbor_outline(&projection, neighbors, surface);
-}
-
-fn hash_visible_tile_facts(state: &GameState, tile: TileId, hasher: &mut impl std::hash::Hasher) {
-    use std::hash::Hash;
-
-    let tile_state = state.map()[tile];
-    tile.get().hash(hasher);
-    tile_state.terrain.hash(hasher);
-    tile_state.gate.hash(hasher);
-    tile_state.per_tile_visited.hash(hasher);
-    tile_state.rendering.sprite_variant.hash(hasher);
-    tile_state
-        .rendering
-        .river_sprite
-        .map(RiverSprite::retail)
-        .hash(hasher);
-    tile_state.rendering.transition_mask.hash(hasher);
-    tile_state.rendering.coast_or_secondary_mask.hash(hasher);
-    tile_state.owner_nation.hash(hasher);
-    tile_state.former_owner_nation.hash(hasher);
-    tile_state.secondary_owner_nation.hash(hasher);
-    tile_state.owner_border_mask.hash(hasher);
-    tile_state.city_border_mask.hash(hasher);
-    tile_state.flags.bits().hash(hasher);
-    tile_state.transport_links.bits().hash(hasher);
-    tile_state.pending_rail_links.bits().hash(hasher);
-    tile_state.development.surface.get().hash(hasher);
-    tile_state.development.extractive.get().hash(hasher);
-    for nation in MajorNationId::all() {
-        tile_state.development.resource_visible_to_majors[nation].hash(hasher);
-    }
-    tile_state.edge_resources.hash(hasher);
-    town_transport_linked(state, tile).hash(hasher);
-    if let Some(province) = tile_state.province {
-        let province = &state.map().provinces[province];
-        province.development_stage().hash(hasher);
-        province.fort_level().hash(hasher);
-    }
-    for neighbor in state.map().geometry().neighbors(tile) {
-        let Some(neighbor) = neighbor else {
-            false.hash(hasher);
-            continue;
-        };
-        true.hash(hasher);
-        let neighbor = state.map()[neighbor];
-        neighbor.owner_nation.hash(hasher);
-        neighbor.terrain.hash(hasher);
-    }
 }
 
 pub(super) fn compose_strategic_map_picture(

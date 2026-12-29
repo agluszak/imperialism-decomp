@@ -31,9 +31,6 @@ impl Plugin for TurnMessagesPlugin {
                 Update,
                 (
                     show_next.run_if(no_modal),
-                    show_completion
-                        .run_if(in_state(AppState::StrategicMap))
-                        .run_if(no_modal),
                     super::turn_rewards::bind,
                     bind_notice,
                 )
@@ -44,10 +41,7 @@ impl Plugin for TurnMessagesPlugin {
 }
 
 #[derive(Component)]
-struct PendingTurnMessages {
-    screen: AppState,
-    messages: VecDeque<Message>,
-}
+struct PendingTurnMessages(VecDeque<Message>);
 
 enum Message {
     Reward(TurnReward),
@@ -64,12 +58,29 @@ enum Notice {
 }
 
 fn queue(commands: &mut Commands, screen: AppState, messages: VecDeque<Message>) {
-    if !messages.is_empty() {
-        commands.spawn((
-            PendingTurnMessages { screen, messages },
-            DespawnOnExit(screen),
-        ));
+    if messages.is_empty() {
+        return;
     }
+    // A land sale can already be waiting when entering the map cycles a unit.
+    // Append at command application time so even two simultaneous producers
+    // share one ordered queue with the lifetime of the destination screen.
+    commands.queue(move |world: &mut World| {
+        let mut queues = world.query::<(&DespawnOnExit<AppState>, &mut PendingTurnMessages)>();
+        if let Some((_, mut pending)) = queues.iter_mut(world).find(|(owner, _)| owner.0 == screen)
+        {
+            pending.0.extend(messages);
+        } else {
+            world.spawn((PendingTurnMessages(messages), DespawnOnExit(screen)));
+        }
+    });
+}
+
+pub(super) fn queue_completion(commands: &mut Commands, completion: CivilianCompletion) {
+    queue(
+        commands,
+        AppState::StrategicMap,
+        VecDeque::from([Message::Notice(Notice::Civilian(completion))]),
+    );
 }
 
 pub(super) fn queue_alerts(commands: &mut Commands, alerts: Vec<TurnAlert>) {
@@ -149,62 +160,44 @@ fn queue_newspaper(
 
 fn show_next(
     mut commands: Commands,
-    pending: Single<(Entity, &mut PendingTurnMessages)>,
+    mut pending: Query<(&DespawnOnExit<AppState>, &mut PendingTurnMessages)>,
     screen: Res<State<AppState>>,
     session: Res<GameSession>,
-    map: Option<ResMut<StrategicMapSession>>,
+    mut map: ResMut<StrategicMapSession>,
+    mut briefings: ResMut<Briefings>,
     mut audio: RetailAudioAssets,
 ) {
-    let (queue, mut pending) = pending.into_inner();
-    if pending.screen != *screen.get() {
+    // The screen owns the queue even when drained. A producer in the same
+    // update can append another notice before deferred commands are applied.
+    let Some((owner, mut pending)) = pending
+        .iter_mut()
+        .find(|(owner, queue)| owner.0 == *screen.get() && !queue.0.is_empty())
+    else {
         return;
-    }
-    match pending
-        .messages
-        .pop_front()
-        .expect("nonempty message queue")
-    {
+    };
+    let message = pending.0.pop_front().expect("selected a nonempty queue");
+    match message {
         Message::Reward(reward) => super::turn_rewards::spawn(&mut commands, reward),
         Message::Notice(notice) => {
             match &notice {
                 Notice::Production(_) => audio.play(&mut commands, SoundId::new(0xbcb)),
                 Notice::LandSale(sale) => {
-                    if let Some(mut map) = map {
-                        map.view.center_on(&session.game, sale.tile);
+                    map.view.center_on(&session.game, sale.tile);
+                }
+                Notice::Civilian(completion) => {
+                    if let Some(sound) = super::strategic_map::completion_sound(*completion) {
+                        audio.play(&mut commands, sound);
+                    }
+                    if session.game.turn().difficulty != Difficulty::Introductory
+                        || !briefings.0.record_civilian_completion(*completion)
+                    {
+                        return;
                     }
                 }
                 _ => {}
             }
-            spawn_linger_dialog(&mut commands, notice, pending.screen);
+            spawn_linger_dialog(&mut commands, notice, owner.0);
         }
-    }
-    if pending.messages.is_empty() {
-        commands.entity(queue).despawn();
-    }
-}
-
-fn show_completion(
-    mut commands: Commands,
-    mut map: ResMut<StrategicMapSession>,
-    session: Res<GameSession>,
-    mut briefings: ResMut<Briefings>,
-    mut audio: RetailAudioAssets,
-) {
-    let Some(completion) = map.pending_completion else {
-        return;
-    };
-    map.pending_completion = None;
-    if let Some(sound) = super::strategic_map::completion_sound(completion) {
-        audio.play(&mut commands, sound);
-    }
-    if session.game.turn().difficulty == Difficulty::Introductory
-        && briefings.0.record_civilian_completion(completion)
-    {
-        spawn_linger_dialog(
-            &mut commands,
-            Notice::Civilian(completion),
-            AppState::StrategicMap,
-        );
     }
 }
 

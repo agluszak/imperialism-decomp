@@ -118,13 +118,14 @@ pub(super) fn bind_civilian_toolbar(
         command_entities[index] = entity;
         commands.entity(entity).insert(InteractionDisabled).observe(
             move |_: On<Activate>,
+                  mut commands: Commands,
                   mut session: ResMut<GameSession>,
                   mut map: ResMut<StrategicMapSession>| {
                 let Some(unit) = map.selection.civilian() else {
                     return;
                 };
                 if session.game.set_civilian_idle_order(unit, mode) {
-                    map.cycle_selection(&mut session.game);
+                    map.cycle_selection(&mut session.game, &mut commands);
                 }
             },
         );

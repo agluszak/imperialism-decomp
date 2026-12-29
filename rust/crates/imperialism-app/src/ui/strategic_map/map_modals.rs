@@ -1,6 +1,6 @@
 //! Map-triggered recovered report/roster/garrison dialogs.
 
-use super::map_interaction::{MapAction, StrategicMapSession, StrategicSelection};
+use super::map_interaction::{StrategicMapSession, StrategicSelection};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
@@ -257,25 +257,16 @@ fn bind_added_civilian_ledgers(
                           mut session: ResMut<GameSession>,
                           mut commands: Commands,
                           mut audio: RetailAudioAssets| {
-                        map.apply(&mut session.game, MapAction::Center(tile));
+                        map.view.center_on(&session.game, tile);
                         let nation = session.game.turn().active_nation;
                         let selectable = session
                             .game
                             .civilian_on_tile_for_nation(tile, nation)
                             .and_then(|(unit, state)| {
-                                matches!(
-                                    state.order(),
-                                    CivilianWorkOrder::Idle
-                                        | CivilianWorkOrder::Sleep
-                                        | CivilianWorkOrder::Later
-                                )
-                                .then_some(unit)
+                                state.order().is_selectable().then_some(unit)
                             });
                         if let Some(unit) = selectable {
-                            map.apply(
-                                &mut session.game,
-                                MapAction::Select(StrategicSelection::Civilian(Some(unit))),
-                            );
+                            map.select(&session.game, StrategicSelection::Civilian(Some(unit)));
                             session.game.activate_civilian_selection(unit);
                             audio.play(&mut commands, SoundId::new(0x2338));
                         }
@@ -428,10 +419,11 @@ fn bind_added_civilian_modals(
                 linger.set_body(&mut commands, &mut assets, body);
                 commands.entity(linger.okay).observe(
                     move |_: On<Activate>,
+                          mut commands: Commands,
                           mut map: ResMut<StrategicMapSession>,
                           mut session: ResMut<GameSession>| {
                         if session.game.disband_civilian(unit) {
-                            map.cycle_selection(&mut session.game);
+                            map.cycle_selection(&mut session.game, &mut commands);
                         }
                     },
                 );
@@ -498,7 +490,7 @@ fn bind_engineer_dialog(
                     {
                         Ok(()) => {
                             audio.play(&mut commands, option.choice.confirm_sound());
-                            map.cycle_selection(&mut session.game);
+                            map.cycle_selection(&mut session.game, &mut commands);
                         }
                         Err(CivilianOrderRejection::InsufficientFunds) => {
                             let cost = session
@@ -657,7 +649,7 @@ fn bind_purchase_dialog(
                     .is_ok()
                 {
                     audio.play(&mut commands, SoundId::new(0x2335));
-                    map.cycle_selection(&mut session.game);
+                    map.cycle_selection(&mut session.game, &mut commands);
                 }
             },
         );
@@ -702,10 +694,7 @@ fn bind_civilian_report(
               mut map: ResMut<StrategicMapSession>,
               mut session: ResMut<GameSession>| {
             if session.game.cancel_civilian_work_order(unit).is_ok() {
-                map.apply(
-                    &mut session.game,
-                    MapAction::Select(StrategicSelection::Civilian(Some(unit))),
-                );
+                map.select(&session.game, StrategicSelection::Civilian(Some(unit)));
             }
         },
     );
@@ -1000,14 +989,7 @@ fn bind_added_army_rosters(
                       mut map: ResMut<StrategicMapSession>,
                       mut session: ResMut<GameSession>,
                       mut commands: Commands| {
-                    map.apply(
-                        &mut session.game,
-                        MapAction::Select(StrategicSelection::Army(Some(province))),
-                    );
-                    session.game.apply_army_province_selection(Some(province));
-                    if let Some(tile) = session.game.map().provinces[province].city_tile() {
-                        map.apply(&mut session.game, MapAction::Center(tile));
-                    }
+                    map.select_army(&mut session.game, province);
                     commands.entity(root).try_despawn();
                 },
             );
@@ -1096,9 +1078,9 @@ fn bind_friendly_fleet_report(
               mut session: ResMut<GameSession>| {
             let zone = session.game.task_force(force).map(|entry| entry.location);
             session.game.cancel_task_force(force);
-            map.apply(
-                &mut session.game,
-                MapAction::Select(StrategicSelection::Navy { zone, force: None }),
+            map.select(
+                &session.game,
+                StrategicSelection::Navy { zone, force: None },
             );
         },
     );
@@ -1208,9 +1190,9 @@ fn bind_added_navy_rosters(
                     commands.entity(row_entity).insert(Button).observe(
                         move |_: On<Activate>,
                               mut map: ResMut<StrategicMapSession>,
-                              mut session: ResMut<GameSession>,
+                              session: Res<GameSession>,
                               mut commands: Commands| {
-                            map.select_navy(&mut session.game, zone, force);
+                            map.select_navy(&session.game, zone, force);
                             commands.entity(root).try_despawn();
                         },
                     );

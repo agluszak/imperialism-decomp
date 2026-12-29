@@ -163,29 +163,12 @@ impl StrategicSelection {
             Self::None => false,
         }
     }
-
-    fn kind(self) -> SelectionKind {
-        match self {
-            Self::None => SelectionKind::None,
-            Self::Civilian(_) => SelectionKind::Civilian,
-            Self::Army(_) => SelectionKind::Army,
-            Self::Navy { .. } => SelectionKind::Navy,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum SelectionKind {
-    None,
-    Civilian,
-    Army,
-    Navy,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum StrategicView {
     Detailed { origin: TileId },
-    Overview { origin: IVec2 },
+    Overview(OceanViewport),
 }
 
 impl Default for StrategicView {
@@ -198,39 +181,27 @@ impl Default for StrategicView {
 
 impl StrategicView {
     pub(crate) fn is_overview(self) -> bool {
-        matches!(self, Self::Overview { .. })
+        matches!(self, Self::Overview(_))
     }
 
     pub(crate) fn detailed_origin(self, game: &GameState) -> TileId {
         match self {
             Self::Detailed { origin } => origin,
-            Self::Overview { origin } => game.map().viewport_origin_centered_on(
-                OceanViewport { origin }.center_tile(&game.map().geometry()),
-            ),
+            Self::Overview(ocean) => game
+                .map()
+                .viewport_origin_centered_on(ocean.center_tile(&game.map().geometry())),
         }
     }
 
-    pub(crate) fn ocean(self) -> OceanViewport {
-        match self {
-            Self::Overview { origin } => OceanViewport { origin },
-            Self::Detailed { .. } => OceanViewport::default(),
-        }
-    }
-
-    fn toggle_zoom(&mut self, game: &GameState) {
-        let geometry = game.map().geometry();
+    pub(super) fn toggle_zoom(&mut self, game: &GameState) {
         *self = match *self {
             Self::Detailed { origin } => {
                 let mut ocean = OceanViewport::default();
-                ocean.center_on(detailed_center_tile(game, origin), &geometry);
-                Self::Overview {
-                    origin: ocean.origin,
-                }
+                ocean.center_on(detailed_center_tile(game, origin), &game.map().geometry());
+                Self::Overview(ocean)
             }
-            Self::Overview { origin } => Self::Detailed {
-                origin: game
-                    .map()
-                    .viewport_origin_centered_on(OceanViewport { origin }.center_tile(&geometry)),
+            Self::Overview(_) => Self::Detailed {
+                origin: self.detailed_origin(game),
             },
         };
     }
@@ -240,30 +211,22 @@ impl StrategicView {
             Self::Detailed { origin } => {
                 *origin = game.map().viewport_origin_centered_on(tile);
             }
-            Self::Overview { origin } => {
-                let mut ocean = OceanViewport { origin: *origin };
-                ocean.center_on(tile, &game.map().geometry());
-                *origin = ocean.origin;
-            }
+            Self::Overview(ocean) => ocean.center_on(tile, &game.map().geometry()),
         }
     }
 
-    fn set_upper_left(&mut self, game: &GameState, upper_left: IVec2) {
+    pub(super) fn set_upper_left(&mut self, game: &GameState, upper_left: IVec2) {
         match self {
             Self::Detailed { origin } => {
                 *origin = game
                     .map()
                     .viewport_origin_from_upper_left(upper_left.x, upper_left.y);
             }
-            Self::Overview { origin } => {
-                let mut ocean = OceanViewport { origin: *origin };
-                ocean.set_upper_left(upper_left, &game.map().geometry());
-                *origin = ocean.origin;
-            }
+            Self::Overview(ocean) => ocean.set_upper_left(upper_left, &game.map().geometry()),
         }
     }
 
-    fn scroll(&mut self, game: &GameState, edges: MapEdges) {
+    pub(super) fn scroll(&mut self, game: &GameState, edges: MapEdges) {
         match self {
             Self::Detailed { origin } => {
                 *origin = game.map().scrolled_viewport_origin(
@@ -272,21 +235,7 @@ impl StrategicView {
                     edges.column_delta(),
                 );
             }
-            Self::Overview { origin } => {
-                let mut ocean = OceanViewport { origin: *origin };
-                ocean.nudge(edges, &game.map().geometry());
-                *origin = ocean.origin;
-            }
-        }
-    }
-
-    fn show_detailed_from_overview_center(&mut self, game: &GameState) {
-        if let Self::Overview { origin } = *self {
-            *self = Self::Detailed {
-                origin: game.map().viewport_origin_centered_on(
-                    OceanViewport { origin }.center_tile(&game.map().geometry()),
-                ),
-            };
+            Self::Overview(ocean) => ocean.nudge(edges, &game.map().geometry()),
         }
     }
 }
@@ -297,8 +246,6 @@ impl StrategicView {
 pub(crate) struct StrategicMapSession {
     pub selection: StrategicSelection,
     pub view: StrategicView,
-    /// Selection feedback waits for earlier turn-start dialogs to close.
-    pub pending_completion: Option<CivilianCompletion>,
 }
 
 impl StrategicMapSession {
@@ -306,171 +253,130 @@ impl StrategicMapSession {
         Self {
             selection: StrategicSelection::Civilian(None),
             view: StrategicView::Detailed { origin },
-            pending_completion: None,
         }
     }
 
-    pub(crate) fn apply(&mut self, game: &mut GameState, action: MapAction) {
-        match action {
-            MapAction::ToggleZoom => self.view.toggle_zoom(game),
-            MapAction::Center(tile) => self.view.center_on(game, tile),
-            MapAction::SetUpperLeft(upper_left) => self.view.set_upper_left(game, upper_left),
-            MapAction::Scroll(edges) => self.view.scroll(game, edges),
-            MapAction::Select(next) => {
-                if self.selection.kind() != next.kind()
-                    && matches!(next, StrategicSelection::Civilian(_))
-                {
-                    self.view.show_detailed_from_overview_center(game);
-                }
-                self.selection = next;
-            }
-        }
-    }
-
-    /// `TMapUberPicture::CycleMapInteractionSelectionAfterHandledClick` (0x00597a80).
-    pub(crate) fn cycle_selection(&mut self, game: &mut GameState) {
-        let nation = game.turn().active_nation;
-        let start = self.selection.kind();
-        let mut cursor = start;
-        let mut previous = start;
-        let mut visited = 0_u8;
-        if MajorNationId::from_nation(nation)
-            .is_none_or(|major| !game.nations().major(major).economy.diplomacy_eligible)
+    pub(super) fn select(&mut self, game: &GameState, next: StrategicSelection) {
+        if matches!(next, StrategicSelection::Civilian(_))
+            && !matches!(self.selection, StrategicSelection::Civilian(_))
+            && self.view.is_overview()
         {
-            visited = 7;
+            self.view.toggle_zoom(game);
         }
+        self.selection = next;
+    }
 
-        loop {
-            if visited == 7 {
-                break;
+    /// Finish the current pass in civilian, army, navy order, then wrap.
+    /// Later orders become eligible only when re-entering their list.
+    pub(crate) fn cycle_selection(&mut self, game: &mut GameState, commands: &mut Commands) {
+        let nation = game.turn().active_nation;
+        if MajorNationId::from_nation(nation)
+            .is_some_and(|major| game.nations().major(major).economy.diplomacy_eligible)
+        {
+            let from_civilians = matches!(self.selection, StrategicSelection::Civilian(_));
+            if from_civilians {
+                if self.try_select_next_civilian(game, commands) {
+                    return;
+                }
+                game.reset_army_cycle(nation);
             }
-            match cursor {
-                SelectionKind::Civilian => {
-                    if previous != SelectionKind::Civilian {
-                        visited |= 1;
-                    }
-                    if self.try_select_next_civilian(game) {
-                        return;
-                    }
-                    cursor = SelectionKind::Army;
-                    previous = SelectionKind::Civilian;
-                    if start != SelectionKind::Civilian {
-                        visited |= 1;
-                    }
-                }
-                SelectionKind::Army => {
-                    if previous != SelectionKind::Army {
-                        game.clear_province_selection_highlights_for_nation(nation);
-                        visited |= 2;
-                    }
-                    if self.try_select_next_army(game) {
-                        return;
-                    }
-                    cursor = SelectionKind::Navy;
-                    previous = SelectionKind::Army;
-                    if start != SelectionKind::Army {
-                        visited |= 2;
-                    }
-                }
-                SelectionKind::Navy => {
-                    let from_zone = self.selection.navy_zone();
-                    if self.try_select_next_navy(game, from_zone) {
-                        return;
-                    }
-                    cursor = SelectionKind::Civilian;
-                    if let StrategicSelection::Navy { .. } = self.selection {
-                        self.selection = StrategicSelection::Navy {
-                            zone: None,
-                            force: None,
-                        };
-                    }
-                    previous = SelectionKind::Navy;
-                    visited |= 4;
-                }
-                SelectionKind::None => cursor = SelectionKind::Civilian,
+            if (from_civilians || matches!(self.selection, StrategicSelection::Army(_)))
+                && self.try_select_next_army(game)
+            {
+                return;
             }
-            if visited == 7 {
-                break;
+            if self.selection != StrategicSelection::None
+                && self.try_select_next_navy(game, self.selection.navy_zone())
+            {
+                return;
+            }
+
+            game.reset_civilian_cycle(nation);
+            if self.try_select_next_civilian(game, commands) {
+                return;
+            }
+            if !from_civilians {
+                game.reset_army_cycle(nation);
+                if self.try_select_next_army(game) {
+                    return;
+                }
             }
         }
-
-        if visited == 7 && self.try_select_next_navy(game, None) {
-            return;
-        }
-
-        match self.selection {
-            StrategicSelection::Civilian(_) => {
-                self.selection = StrategicSelection::Civilian(None);
-            }
-            StrategicSelection::Army(_) => {
-                self.apply(game, MapAction::Select(StrategicSelection::None));
-            }
-            StrategicSelection::Navy { .. } => {
-                self.apply(game, MapAction::Select(StrategicSelection::None));
-            }
-            StrategicSelection::None => {}
+        if !self.try_select_next_navy(game, None) {
+            self.selection = match self.selection {
+                StrategicSelection::Civilian(_) => StrategicSelection::Civilian(None),
+                _ => StrategicSelection::None,
+            };
         }
     }
 
-    /// `TMapUberPicture::SetActiveMapOrderEntry` presentation: navy mode, zone/force, and center.
-    pub(crate) fn select_navy(
-        &mut self,
-        game: &mut GameState,
-        zone: OceanZoneId,
-        force: Option<TaskForceId>,
-    ) {
-        self.apply(
-            game,
-            MapAction::Select(StrategicSelection::Navy {
-                zone: Some(zone),
-                force,
-            }),
-        );
-        if let Some(tile) = navy_zone_center_tile(game, zone) {
-            self.apply(game, MapAction::Center(tile));
-        }
-    }
-
-    pub(super) fn idle_civilian_for_cycle(
-        &mut self,
-        game: &mut GameState,
-    ) -> Option<(CivilianUnitId, Option<TileId>)> {
-        let (id, unit) = game.first_idle_civilian(game.turn().active_nation)?;
-        let tile = unit.location().tile();
-        if let Some(completion) = game.take_civilian_completion(id) {
-            self.pending_completion = Some(completion);
-        }
-        Some((id, tile))
-    }
-
-    fn try_select_next_civilian(&mut self, game: &mut GameState) -> bool {
-        let Some((id, tile)) = self.idle_civilian_for_cycle(game) else {
+    fn try_select_next_civilian(&mut self, game: &mut GameState, commands: &mut Commands) -> bool {
+        let Some(id) = Self::idle_civilian_for_cycle(game, commands) else {
             return false;
         };
-        self.apply(
-            game,
-            MapAction::Select(StrategicSelection::Civilian(Some(id))),
-        );
+        self.select(game, StrategicSelection::Civilian(Some(id)));
         game.activate_civilian_selection(id);
-        if let Some(tile) = tile {
-            self.apply(game, MapAction::Center(tile));
-        }
+        self.center_selection(game);
         true
     }
 
+    pub(super) fn center_selection(&mut self, game: &GameState) {
+        let tile = match self.selection {
+            StrategicSelection::Civilian(unit) => unit
+                .and_then(|id| game.civilian_unit(id))
+                .and_then(|unit| unit.location().tile()),
+            StrategicSelection::Army(province) => {
+                province.and_then(|id| game.map().provinces[id].city_tile())
+            }
+            StrategicSelection::Navy { zone, .. } => {
+                zone.and_then(|zone| navy_zone_center_tile(game, zone))
+            }
+            StrategicSelection::None => {
+                game.representative_tile_for_nation(game.turn().active_nation)
+            }
+        };
+        if let Some(tile) = tile {
+            self.view.center_on(game, tile);
+        }
+    }
+
+    pub(super) fn select_navy(
+        &mut self,
+        game: &GameState,
+        zone: OceanZoneId,
+        force: Option<TaskForceId>,
+    ) {
+        self.selection = StrategicSelection::Navy {
+            zone: Some(zone),
+            force,
+        };
+        self.center_selection(game);
+    }
+
+    pub(super) fn idle_civilian_for_cycle(
+        game: &mut GameState,
+        commands: &mut Commands,
+    ) -> Option<CivilianUnitId> {
+        let (id, _) = game.first_idle_civilian(game.turn().active_nation)?;
+        if let Some(completion) = game.take_civilian_completion(id) {
+            crate::ui::turn_messages::queue_completion(commands, completion);
+        }
+        Some(id)
+    }
+
+    pub(super) fn select_army(&mut self, game: &mut GameState, province: ProvinceId) {
+        self.selection = StrategicSelection::Army(Some(province));
+        game.apply_army_province_selection(Some(province));
+        self.center_selection(game);
+    }
+
     fn try_select_next_army(&mut self, game: &mut GameState) -> bool {
-        let nation = game.turn().active_nation;
-        let Some(province) = game.find_next_selectable_army_province(nation, None) else {
+        let Some(province) =
+            game.find_next_selectable_army_province(game.turn().active_nation, None)
+        else {
             return false;
         };
-        self.apply(
-            game,
-            MapAction::Select(StrategicSelection::Army(Some(province))),
-        );
-        game.apply_army_province_selection(Some(province));
-        if let Some(tile) = game.map().provinces[province].city_tile() {
-            self.apply(game, MapAction::Center(tile));
-        }
+        self.select_army(game, province);
         true
     }
 
@@ -487,15 +393,6 @@ impl StrategicMapSession {
         self.select_navy(game, zone, force);
         true
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum MapAction {
-    ToggleZoom,
-    Center(TileId),
-    SetUpperLeft(IVec2),
-    Scroll(MapEdges),
-    Select(StrategicSelection),
 }
 
 pub(crate) fn detailed_center_tile(game: &GameState, origin: TileId) -> TileId {
@@ -528,7 +425,7 @@ mod tests {
 
     #[test]
     fn zoom_transfers_retail_dialog_centers_and_civilian_transition_only() {
-        let mut session = session();
+        let session = session();
         let mut map = StrategicMapSession::from_origin(TileId::new(1));
         map.view.set_upper_left(&session.game, IVec2::new(10, 10));
         let StrategicView::Detailed { origin } = map.view else {
@@ -536,22 +433,21 @@ mod tests {
         };
         let detailed_center = detailed_center_tile(&session.game, origin);
 
-        map.apply(&mut session.game, MapAction::ToggleZoom);
-        let StrategicView::Overview { origin: ocean } = map.view else {
+        map.view.toggle_zoom(&session.game);
+        let StrategicView::Overview(ocean) = map.view else {
             panic!("toggle zoom from detailed enters overview");
         };
         assert_eq!(
-            OceanViewport { origin: ocean }.center_tile(&session.game.map().geometry()),
+            ocean.center_tile(&session.game.map().geometry()),
             detailed_center
         );
 
         map.view.scroll(&session.game, MapEdges::RIGHT);
-        let StrategicView::Overview { origin: ocean } = map.view else {
+        let StrategicView::Overview(ocean) = map.view else {
             panic!("scroll keeps overview");
         };
-        let ocean_center =
-            OceanViewport { origin: ocean }.center_tile(&session.game.map().geometry());
-        map.apply(&mut session.game, MapAction::ToggleZoom);
+        let ocean_center = ocean.center_tile(&session.game.map().geometry());
+        map.view.toggle_zoom(&session.game);
         let StrategicView::Detailed { origin } = map.view else {
             panic!("toggle zoom from overview enters detailed");
         };
@@ -564,22 +460,15 @@ mod tests {
         assert_eq!(detailed_column, ocean_column);
         assert_eq!(detailed_row, ocean_row + 1);
 
-        for action in [
-            MapAction::Select(StrategicSelection::Army(None)),
-            MapAction::ToggleZoom,
-            MapAction::Select(StrategicSelection::Civilian(None)),
-        ] {
-            map.apply(&mut session.game, action);
-        }
+        map.select(&session.game, StrategicSelection::Army(None));
+        map.view.toggle_zoom(&session.game);
+        map.select(&session.game, StrategicSelection::Civilian(None));
         assert!(
             !map.view.is_overview(),
             "switching into civilian from overview forces detailed"
         );
-        map.apply(&mut session.game, MapAction::ToggleZoom);
-        map.apply(
-            &mut session.game,
-            MapAction::Select(StrategicSelection::Civilian(None)),
-        );
+        map.view.toggle_zoom(&session.game);
+        map.select(&session.game, StrategicSelection::Civilian(None));
         assert!(
             map.view.is_overview(),
             "already-civilian select leaves overview in place"
@@ -597,7 +486,7 @@ mod tests {
 
     #[test]
     fn activate_navy_selection_sets_mode_zone_force_and_centers() {
-        let mut session = session();
+        let session = session();
         let mut map = StrategicMapSession::from_origin(TileId::new(1));
         map.view.set_upper_left(&session.game, IVec2::new(10, 10));
         let StrategicView::Detailed {
@@ -609,7 +498,7 @@ mod tests {
         let zone = OceanZoneId::new(0);
         let force = TaskForceId::new(1);
 
-        map.select_navy(&mut session.game, zone, Some(force));
+        map.select_navy(&session.game, zone, Some(force));
 
         assert_eq!(
             map.selection,
@@ -630,18 +519,69 @@ mod tests {
     }
 
     #[test]
-    fn selection_cannot_carry_a_foreign_payload() {
-        let mut session = session();
-        let mut map = StrategicMapSession::from_origin(TileId::new(1));
-        map.apply(
-            &mut session.game,
-            MapAction::Select(StrategicSelection::Civilian(Some(
-                CivilianUnitId::from_serialized(1),
-            ))),
+    fn cycling_back_to_civilians_reactivates_only_deferred_orders() {
+        let mut parts = crate::ui::test_support::beginning_of_game_parts();
+        let nation = parts.turn.active_nation;
+        let [sleep, done, later, idle] = [1, 2, 3, 4].map(CivilianUnitId::from_serialized);
+        parts.civilian_units.clear();
+        for id in [sleep, done, later, idle] {
+            parts.civilian_units.insert(
+                id,
+                CivilianUnitState::new(
+                    nation,
+                    CivilianUnitKind::Miner,
+                    CivilianLocation::OnMap(TileId::new(3487)),
+                    CivilianWorkOrder::Idle,
+                    nation,
+                    0,
+                    false,
+                )
+                .unwrap(),
+            );
+        }
+        let mut game = GameState::from_parts(parts);
+        assert!(game.set_civilian_idle_order(sleep, CivilianIdleOrderMode::Sleep));
+        assert!(game.set_civilian_idle_order(done, CivilianIdleOrderMode::Done));
+        assert!(game.set_civilian_idle_order(later, CivilianIdleOrderMode::Later));
+
+        let mut world = World::new();
+        let mut map = StrategicMapSession::default();
+        map.cycle_selection(&mut game, &mut world.commands());
+        assert_eq!(map.selection.civilian(), Some(idle));
+        assert_eq!(
+            game.civilian_unit(later).unwrap().order(),
+            &CivilianWorkOrder::Later
         );
-        map.apply(
-            &mut session.game,
-            MapAction::Select(StrategicSelection::Army(Some(ProvinceId::new(1)))),
+
+        // Zone zero is the final zone in the reverse naval cycle.
+        map.select_navy(&game, OceanZoneId::new(0), None);
+        map.cycle_selection(&mut game, &mut world.commands());
+        assert_eq!(map.selection.civilian(), Some(later));
+        assert_eq!(
+            game.civilian_unit(later).unwrap().order(),
+            &CivilianWorkOrder::Idle
+        );
+        assert_eq!(
+            game.civilian_unit(sleep).unwrap().order(),
+            &CivilianWorkOrder::Sleep
+        );
+        assert_eq!(
+            game.civilian_unit(done).unwrap().order(),
+            &CivilianWorkOrder::Done
+        );
+    }
+
+    #[test]
+    fn selection_cannot_carry_a_foreign_payload() {
+        let session = session();
+        let mut map = StrategicMapSession::from_origin(TileId::new(1));
+        map.select(
+            &session.game,
+            StrategicSelection::Civilian(Some(CivilianUnitId::from_serialized(1))),
+        );
+        map.select(
+            &session.game,
+            StrategicSelection::Army(Some(ProvinceId::new(1))),
         );
         assert_eq!(map.selection.civilian(), None);
         assert_eq!(map.selection.army(), Some(ProvinceId::new(1)));

@@ -129,6 +129,7 @@ pub(super) fn bind_army_toolbar(
     ] {
         commands.entity(tree.child(page, tag)).observe(
             move |_: On<Activate>,
+                  mut commands: Commands,
                   mut session: ResMut<GameSession>,
                   mut map: ResMut<StrategicMapSession>| {
                 let Some(province) = map.selection.army() else {
@@ -137,7 +138,7 @@ pub(super) fn bind_army_toolbar(
                 session
                     .game
                     .set_idle_unit_orders_on_province(province, mode);
-                map.cycle_selection(&mut session.game);
+                map.cycle_selection(&mut session.game, &mut commands);
             },
         );
     }

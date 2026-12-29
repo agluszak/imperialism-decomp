@@ -258,8 +258,8 @@ impl GameState {
         }
     }
 
-    /// `TArmyMgr::ClearProvinceSelectionHighlightsForNation`.
-    pub fn clear_province_selection_highlights_for_nation(&mut self, nation: NationId) {
+    /// `TArmyMgr::ResetCycle`.
+    pub fn reset_army_cycle(&mut self, nation: NationId) {
         for unit in self.military_units.values_mut() {
             if unit.owner_nation() == nation && unit.order.code() == UNIT_ORDER_LATR {
                 set_unit_order(unit, UNIT_ORDER_IDLE, None);

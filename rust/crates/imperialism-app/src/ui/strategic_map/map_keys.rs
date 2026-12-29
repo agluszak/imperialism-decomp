@@ -1,8 +1,6 @@
 //! Confirmed `TWorldView::DoKeyEvent` bindings for the strategic map.
 
-use super::map_interaction::{
-    MapAction, StrategicMapSession, StrategicSelection, navy_zone_center_tile,
-};
+use super::map_interaction::{StrategicMapSession, StrategicSelection};
 use super::map_modals::{spawn_army_roster, spawn_civilian_roster, spawn_navy_roster};
 use super::map_search::MapSearch;
 use crate::AppState;
@@ -45,16 +43,16 @@ fn map_hotkeys(
         "n" | "N" => {
             session.game.clear_nation_army_action_modes(nation);
             if !map.selection.has_target() {
-                map.cycle_selection(&mut session.game);
+                map.cycle_selection(&mut session.game, &mut commands);
             }
         }
         "w" | "W" => {
             session.game.clear_nation_civilian_action_modes(nation);
             if !map.selection.has_target() {
-                map.cycle_selection(&mut session.game);
+                map.cycle_selection(&mut session.game, &mut commands);
             }
         }
-        "c" | "C" => center_current_selection(&mut session, &mut map),
+        "c" | "C" => map.center_selection(&session.game),
         "x" | "X" => {
             if let Some(tile) = session.game.representative_tile_for_nation(nation) {
                 map.view.center_on(&session.game, tile);
@@ -66,7 +64,7 @@ fn map_hotkeys(
                 map.selection = StrategicSelection::Navy { zone, force: None };
             }
         }
-        "z" | "Z" => map.apply(&mut session.game, MapAction::ToggleZoom),
+        "z" | "Z" => map.view.toggle_zoom(&session.game),
         // The second switch in TWorldView::DoKeyEvent only accepts lower case.
         "t" => spawn_civilian_roster(&mut commands),
         "u" => spawn_army_roster(&mut commands),
@@ -75,31 +73,55 @@ fn map_hotkeys(
     }
 }
 
-fn center_current_selection(session: &mut GameSession, map: &mut StrategicMapSession) {
-    let tile = match map.selection {
-        StrategicSelection::Civilian(civilian) => civilian
-            .and_then(|id| session.game.civilian_unit(id))
-            .and_then(|unit| unit.location().tile()),
-        StrategicSelection::Army(army) => {
-            army.and_then(|province| session.game.map().provinces[province].city_tile())
-        }
-        StrategicSelection::Navy { zone, .. } => {
-            zone.and_then(|zone| navy_zone_center_tile(&session.game, zone))
-        }
-        StrategicSelection::None => session
-            .game
-            .representative_tile_for_nation(session.game.turn().active_nation),
-    };
-    if let Some(tile) = tile {
-        map.apply(&mut session.game, MapAction::Center(tile));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::RetailAssetsResource;
     use crate::ui::{self, test_support, window::ModalWindow};
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn zoom_and_center_only_change_the_camera_on_the_generated_map() -> anyhow::Result<()> {
+        let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        ui::insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .add_plugins(super::super::StrategicMapPlugin);
+        let window = app
+            .world_mut()
+            .spawn((PrimaryWindow, Window::default()))
+            .id();
+        app.update();
+        let initial_tick = app.world().resource_ref::<GameSession>().last_changed();
+        for (code, key, overview) in [
+            (KeyCode::KeyZ, "z", true),
+            (KeyCode::KeyC, "c", true),
+            (KeyCode::KeyZ, "Z", false),
+        ] {
+            let input = KeyboardInput {
+                key_code: code,
+                logical_key: Key::Character(key.into()),
+                state: ButtonState::Pressed,
+                text: Some(key.into()),
+                repeat: false,
+                window,
+            };
+            app.world_mut()
+                .trigger(FocusedInput::new(window, input, window));
+            app.update();
+            assert_eq!(
+                app.world()
+                    .resource::<StrategicMapSession>()
+                    .view
+                    .is_overview(),
+                overview
+            );
+            assert_eq!(
+                app.world().resource_ref::<GameSession>().last_changed(),
+                initial_tick
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]

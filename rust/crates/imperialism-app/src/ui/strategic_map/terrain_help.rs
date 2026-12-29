@@ -290,7 +290,7 @@ fn bind_terrain(
     let image = bare.to_image(assets.default_dib_palette());
     let right = assets.add_image(image);
     let left = match map.view {
-        StrategicView::Overview { .. } => right.clone(),
+        StrategicView::Overview(_) => right.clone(),
         StrategicView::Detailed { origin } => {
             let picture =
                 compose_strategic_tile(game, origin, help.tile, map.selection.civilian(), sprites);
@@ -523,9 +523,8 @@ mod tests {
         assert_eq!(text(&app, caption), text(&app, second));
         assert_ne!(text(&app, info), initial);
 
-        app.world_mut().resource_mut::<StrategicMapSession>().view = StrategicView::Overview {
-            origin: IVec2::ZERO,
-        };
+        app.world_mut().resource_mut::<StrategicMapSession>().view =
+            StrategicView::Overview(default());
         app.world_mut().trigger(InspectTile(other));
         app.update();
         assert_eq!(app.world().get::<TerrainHelp>(root).unwrap().tile, other);

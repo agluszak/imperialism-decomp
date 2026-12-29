@@ -6,8 +6,8 @@
 
 use super::super::GameSession;
 use super::RetailUiAssets;
-use super::StrategicMapSession;
 use super::map_projection::DetailedMapProjection;
+use super::{StrategicMapSession, StrategicSelection, StrategicView};
 use super::{TILE_SIZE, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
 use crate::ui::retail_raster::{IndexedRasterExt, indexed_picture};
 use crate::ui::retail_resources::CivilianUnitKindRetailResources;
@@ -16,7 +16,6 @@ use enum_map::Enum;
 use imperialism_core::*;
 use imperialism_formats::*;
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
 const UNIT_TRANSPARENT_INDEX: u8 = 0x10;
@@ -123,22 +122,6 @@ struct VisibleStrategicUnit {
     z: i32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct StrategicUnitProjectKey {
-    view_origin: TileId,
-    active_nation: NationId,
-    fleet_atlas: PictureId,
-    visible: u64,
-}
-
-#[derive(Component)]
-pub(crate) struct StrategicUnitLayer {
-    projected: Option<StrategicUnitProjectKey>,
-}
-
-#[derive(Component)]
-pub(crate) struct StrategicMapUnit;
-
 #[derive(Component)]
 pub(crate) struct CivilianWorkAnimation {
     kind: CivilianUnitKind,
@@ -201,6 +184,7 @@ pub(super) fn bind_strategic_units(
     assets: &mut RetailUiAssets,
     state: &GameState,
     view_origin: TileId,
+    selection: StrategicSelection,
 ) {
     let mut sprites = load_strategic_unit_sprites(assets, state);
     let layer = commands
@@ -225,22 +209,9 @@ pub(super) fn bind_strategic_units(
         assets,
         state,
         view_origin,
-        None,
-        None,
-        None,
+        selection,
     );
-    commands.entity(layer).insert((
-        StrategicUnitLayer {
-            projected: Some(strategic_unit_project_key(
-                state,
-                view_origin,
-                None,
-                None,
-                None,
-            )),
-        },
-        sprites,
-    ));
+    commands.entity(layer).insert(sprites);
 }
 
 pub(super) fn sync_strategic_units(
@@ -248,37 +219,24 @@ pub(super) fn sync_strategic_units(
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     mut assets: RetailUiAssets,
-    mut layers: Query<(
-        Entity,
-        &mut StrategicUnitLayer,
-        &mut StrategicUnitSprites,
-        Option<&Children>,
-    )>,
-    units: Query<Entity, With<StrategicMapUnit>>,
+    mut layers: Query<(Entity, &mut StrategicUnitSprites)>,
 ) {
+    let StrategicView::Detailed { origin } = map.view else {
+        return;
+    };
+    if !session.is_changed() && !map.is_changed() {
+        return;
+    }
     let state = &session.game;
-    let origin = map.view.detailed_origin(state);
-    for (layer, mut projection, mut sprites, children) in &mut layers {
-        let selected_civilian = map.selection.civilian();
-        let selected_army = map.selection.army();
-        let selected_navy = map.selection.navy_zone();
+    for (layer, mut sprites) in &mut layers {
         let fleet_id = fleet_atlas_picture_id(state);
         if sprites.fleet_atlas_id != fleet_id {
             sprites.fleet_frames = load_fleet_frames(&assets, state);
             sprites.fleet_atlas_id = fleet_id;
             sprites.composed.clear();
         }
-        let key = strategic_unit_project_key(
-            state,
-            origin,
-            selected_civilian,
-            selected_army,
-            selected_navy,
-        );
-        if projection.projected == Some(key) {
-            continue;
-        }
-        despawn_projected_units(&mut commands, children, &units);
+        // Only projected unit sprites are children of this clipping layer.
+        commands.entity(layer).despawn_children();
         project_strategic_units_onto(
             &mut commands,
             layer,
@@ -286,26 +244,8 @@ pub(super) fn sync_strategic_units(
             &mut assets,
             state,
             origin,
-            selected_civilian,
-            selected_army,
-            selected_navy,
+            map.selection,
         );
-        projection.projected = Some(key);
-    }
-}
-
-fn despawn_projected_units(
-    commands: &mut Commands,
-    children: Option<&Children>,
-    units: &Query<Entity, With<StrategicMapUnit>>,
-) {
-    let Some(children) = children else {
-        return;
-    };
-    for child in children {
-        if units.contains(*child) {
-            commands.entity(*child).despawn();
-        }
     }
 }
 
@@ -316,17 +256,15 @@ fn project_strategic_units_onto(
     assets: &mut RetailUiAssets,
     state: &GameState,
     view_origin: TileId,
-    selected_civilian: Option<CivilianUnitId>,
-    selected_army: Option<ProvinceId>,
-    selected_navy: Option<OceanZoneId>,
+    selection: StrategicSelection,
 ) {
     let palette = *assets.default_dib_palette();
     for unit in visible_strategic_units(
         state,
         view_origin,
-        selected_civilian,
-        selected_army,
-        selected_navy,
+        selection.civilian(),
+        selection.army(),
+        selection.navy_zone(),
     ) {
         let selection = match unit.sprite {
             StrategicUnitSprite::Civilian {
@@ -370,7 +308,6 @@ fn project_strategic_units_onto(
             ImageNode::new(image),
             ZIndex(unit.z),
             Pickable::IGNORE,
-            StrategicMapUnit,
             ChildOf(layer),
         ));
         if let StrategicUnitSprite::Civilian {
@@ -534,14 +471,12 @@ fn load_civilian_pictures(
 
 fn civilian_picture_id(kind: CivilianUnitKind, pose: CivilianPose) -> PictureId {
     match pose {
-        CivilianPose::Idle => {
-            CIVILIAN_IDLE_PICTURE_BASE.offset(i16::from(civilian_sprite_class(kind)))
-        }
+        CivilianPose::Idle => CIVILIAN_IDLE_PICTURE_BASE.offset(i16::from(kind.sprite_class())),
         CivilianPose::Selected => {
-            CIVILIAN_IDLE_PICTURE_BASE.offset(9 + i16::from(civilian_sprite_class(kind)))
+            CIVILIAN_IDLE_PICTURE_BASE.offset(9 + i16::from(kind.sprite_class()))
         }
         CivilianPose::Working => {
-            CIVILIAN_WORKING_PICTURE_BASE.offset(i16::from(civilian_sprite_class(kind)))
+            CIVILIAN_WORKING_PICTURE_BASE.offset(i16::from(kind.sprite_class()))
         }
         CivilianPose::Animated => CIVILIAN_ANIMATION_PICTURE_IDS[kind],
     }
@@ -671,31 +606,6 @@ fn compose_unit_sprite(
         StrategicUnitSprite::Naval { frame, .. } => {
             sprites.fleet_frames.get(usize::from(frame)).cloned()
         }
-    }
-}
-
-fn strategic_unit_project_key(
-    state: &GameState,
-    view_origin: TileId,
-    selected_civilian: Option<CivilianUnitId>,
-    selected_army: Option<ProvinceId>,
-    selected_navy: Option<OceanZoneId>,
-) -> StrategicUnitProjectKey {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for unit in visible_strategic_units(
-        state,
-        view_origin,
-        selected_civilian,
-        selected_army,
-        selected_navy,
-    ) {
-        unit.hash(&mut hasher);
-    }
-    StrategicUnitProjectKey {
-        view_origin,
-        active_nation: state.turn().active_nation,
-        fleet_atlas: fleet_atlas_picture_id(state),
-        visible: hasher.finish(),
     }
 }
 
@@ -928,37 +838,23 @@ fn civilian_selection_sprite(kind: CivilianUnitKind, outlined: bool) -> Strategi
 }
 
 fn civilian_pose(order: &CivilianWorkOrder, foreign: bool, selected: bool) -> CivilianPose {
-    if selected && civilian_is_idle_selection(order) && !foreign {
+    if selected && order.is_selectable() && !foreign {
         CivilianPose::Selected
     } else if civilian_uses_work_animation(order) && !foreign {
         CivilianPose::Animated
-    } else if civilian_is_idle_selection(order) {
+    } else if order.is_selectable() {
         CivilianPose::Idle
     } else {
         CivilianPose::Working
     }
 }
 
-fn civilian_is_idle_selection(order: &CivilianWorkOrder) -> bool {
-    matches!(
-        order,
-        CivilianWorkOrder::Idle | CivilianWorkOrder::Sleep | CivilianWorkOrder::Later
-    )
-}
-
 fn civilian_uses_work_animation(order: &CivilianWorkOrder) -> bool {
-    !matches!(
-        order,
-        CivilianWorkOrder::Idle
-            | CivilianWorkOrder::Sleep
-            | CivilianWorkOrder::Later
-            | CivilianWorkOrder::Done
-            | CivilianWorkOrder::Redeploy { .. }
-    )
-}
-
-fn civilian_sprite_class(kind: CivilianUnitKind) -> u8 {
-    kind.sprite_class()
+    !order.is_selectable()
+        && !matches!(
+            order,
+            CivilianWorkOrder::Done | CivilianWorkOrder::Redeploy { .. }
+        )
 }
 
 fn civilian_tile_is_visible(owner: Option<TileOwnerTag>, active: NationId) -> bool {
@@ -1098,7 +994,7 @@ mod tests {
             .civilian_units()
             .find_map(|(id, unit)| {
                 (unit.owner_nation() == active
-                    && civilian_is_idle_selection(unit.order())
+                    && unit.order().is_selectable()
                     && !unit.registered())
                 .then(|| unit.location().tile().map(|tile| (id, tile)))
                 .flatten()
@@ -1174,15 +1070,15 @@ mod tests {
 
     #[test]
     fn civilian_sprite_classes_match_the_retail_order_type_table() {
-        assert_eq!(civilian_sprite_class(CivilianUnitKind::Engineer), 0);
-        assert_eq!(civilian_sprite_class(CivilianUnitKind::Farmer), 1);
-        assert_eq!(civilian_sprite_class(CivilianUnitKind::Miner), 2);
-        assert_eq!(civilian_sprite_class(CivilianUnitKind::Prospector), 3);
-        assert_eq!(civilian_sprite_class(CivilianUnitKind::Developer), 4);
-        assert_eq!(civilian_sprite_class(CivilianUnitKind::Fisherman), 5);
-        assert_eq!(civilian_sprite_class(CivilianUnitKind::Forester), 6);
-        assert_eq!(civilian_sprite_class(CivilianUnitKind::Rancher), 7);
-        assert_eq!(civilian_sprite_class(CivilianUnitKind::Driller), 8);
+        assert_eq!(CivilianUnitKind::Engineer.sprite_class(), 0);
+        assert_eq!(CivilianUnitKind::Farmer.sprite_class(), 1);
+        assert_eq!(CivilianUnitKind::Miner.sprite_class(), 2);
+        assert_eq!(CivilianUnitKind::Prospector.sprite_class(), 3);
+        assert_eq!(CivilianUnitKind::Developer.sprite_class(), 4);
+        assert_eq!(CivilianUnitKind::Fisherman.sprite_class(), 5);
+        assert_eq!(CivilianUnitKind::Forester.sprite_class(), 6);
+        assert_eq!(CivilianUnitKind::Rancher.sprite_class(), 7);
+        assert_eq!(CivilianUnitKind::Driller.sprite_class(), 8);
     }
 
     #[test]

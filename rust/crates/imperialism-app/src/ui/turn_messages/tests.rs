@@ -328,10 +328,9 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
     let mut game = GameState::from_parts(parts);
     game.advance_civilian_work(id);
     let mut map = StrategicMapSession::from_origin(source);
-    map.cycle_selection(&mut game);
-    assert_eq!(map.pending_completion, Some(CivilianCompletion::Rail));
-    assert_eq!(game.take_civilian_completion(id), None);
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
+    map.cycle_selection(&mut game, &mut app.world_mut().commands());
+    assert_eq!(game.take_civilian_completion(id), None);
     ui::insert_game_session_world(app.world_mut(), game);
     app.insert_resource(map).add_plugins(TurnMessagesPlugin);
     let mut history = app.world_mut().resource_mut::<Briefings>();
@@ -347,11 +346,14 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
     );
     let earlier = app.world_mut().spawn(ModalWindow).id();
     app.update();
-    assert!(
-        app.world()
-            .resource::<StrategicMapSession>()
-            .pending_completion
-            .is_some()
+    assert_eq!(
+        app.world_mut()
+            .query::<&PendingTurnMessages>()
+            .single(app.world())
+            .unwrap()
+            .0
+            .len(),
+        1
     );
     app.world_mut().despawn(earlier);
     app.update();
@@ -361,15 +363,14 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
     assert!(text(&mut app, fourcc!("titl")).ends_with(&title));
     assert_eq!(text(&mut app, fourcc!("info")), body);
     activate(&mut app, fourcc!("okay"));
-    app.world_mut()
-        .resource_mut::<StrategicMapSession>()
-        .pending_completion = Some(CivilianCompletion::Rail);
+    queue_completion(&mut app.world_mut().commands(), CivilianCompletion::Rail);
     app.update();
     assert!(
-        app.world()
-            .resource::<StrategicMapSession>()
-            .pending_completion
-            .is_none()
+        app.world_mut()
+            .query::<&PendingTurnMessages>()
+            .single(app.world())?
+            .0
+            .is_empty()
     );
     assert_eq!(
         app.world_mut().query::<&Notice>().iter(app.world()).count(),
@@ -386,15 +387,14 @@ fn higher_difficulties_consume_completions_without_advancing_advice() -> anyhow:
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
     ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
     app.add_plugins(TurnMessagesPlugin);
-    app.world_mut()
-        .resource_mut::<StrategicMapSession>()
-        .pending_completion = Some(CivilianCompletion::Port);
+    queue_completion(&mut app.world_mut().commands(), CivilianCompletion::Port);
     app.update();
     assert!(
-        app.world()
-            .resource::<StrategicMapSession>()
-            .pending_completion
-            .is_none()
+        app.world_mut()
+            .query::<&PendingTurnMessages>()
+            .single(app.world())?
+            .0
+            .is_empty()
     );
     assert_eq!(
         app.world().resource::<Briefings>().0,
@@ -402,6 +402,50 @@ fn higher_difficulties_consume_completions_without_advancing_advice() -> anyhow:
     );
     assert_eq!(
         app.world_mut().query::<&Notice>().iter(app.world()).count(),
+        0
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn concurrent_map_notices_stay_in_order_without_replacing_each_other() -> anyhow::Result<()> {
+    let mut parts = test_support::beginning_of_game_parts();
+    parts.turn.difficulty = Difficulty::Introductory;
+    let mut app = test_support::retail_app(AppState::StrategicMap)?;
+    ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    app.add_plugins(TurnMessagesPlugin);
+    let mut commands = app.world_mut().commands();
+    queue_land_sales(
+        &mut commands,
+        std::iter::once(LandSale {
+            tile: TileId::new(3487),
+            nation: MajorNationId::new(0).nation(),
+        }),
+    );
+    queue_completion(&mut commands, CivilianCompletion::Depot);
+    queue_completion(&mut commands, CivilianCompletion::Port);
+    app.update();
+    let mut notices = app.world_mut().query::<&Notice>();
+    assert!(matches!(notices.single(app.world())?, Notice::LandSale(_)));
+    for expected in [CivilianCompletion::Depot, CivilianCompletion::Port] {
+        activate(&mut app, fourcc!("okay"));
+        assert!(
+            matches!(notices.single(app.world())?, Notice::Civilian(event) if *event == expected)
+        );
+    }
+    activate(&mut app, fourcc!("okay"));
+    assert_eq!(notices.iter(app.world()).count(), 0);
+
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Trade);
+    app.update();
+    assert_eq!(
+        app.world_mut()
+            .query::<&PendingTurnMessages>()
+            .iter(app.world())
+            .count(),
         0
     );
     Ok(())
