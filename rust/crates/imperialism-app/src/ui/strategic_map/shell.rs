@@ -1,10 +1,10 @@
+use super::toolbar::{UnitRowParts, bind_toolbars, sync_toolbars};
 use super::{
     MapEdges, StrategicMapSession, StrategicSelection, StrategicView, animate_civilian_work,
-    animate_strategic_selection, bind_army_toolbar, bind_civilian_toolbar, bind_minimap,
-    bind_navy_toolbar, bind_ocean_view, bind_strategic_base_terrain, on_strategic_map_click,
-    register_army_toolbar, register_civilian_toolbar, register_map_click, register_map_keys,
-    register_map_modals, register_navy_toolbar, register_ocean_view, sync_minimap,
-    sync_strategic_base_terrain, sync_strategic_selection, sync_strategic_units,
+    animate_strategic_selection, bind_minimap, bind_ocean_view, bind_strategic_base_terrain,
+    on_strategic_map_click, register_map_click, register_map_keys, register_map_modals,
+    register_ocean_view, sync_minimap, sync_strategic_base_terrain, sync_strategic_selection,
+    sync_strategic_units,
 };
 use crate::AppState;
 use crate::ui::GameSession;
@@ -33,9 +33,6 @@ pub(crate) struct StrategicMapPlugin;
 
 impl Plugin for StrategicMapPlugin {
     fn build(&self, app: &mut App) {
-        register_civilian_toolbar(app);
-        register_army_toolbar(app);
-        register_navy_toolbar(app);
         register_map_click(app);
         register_map_keys(app);
         register_map_modals(app);
@@ -59,6 +56,7 @@ impl Plugin for StrategicMapPlugin {
                 animate_strategic_selection,
                 animate_civilian_work,
                 sync_minimap,
+                sync_toolbars,
             )
                 .chain()
                 .run_if(in_state(AppState::StrategicMap)),
@@ -146,8 +144,7 @@ fn bind_strategic_map(
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
-    arrow_parts: Query<&crate::ui::retail::NumberedArrowParts>,
-    placard_parts: Query<&crate::ui::retail::PlacardParts>,
+    unit_rows: UnitRowParts,
 ) {
     bind_native_game_screen_nav(
         &mut commands,
@@ -189,9 +186,7 @@ fn bind_strategic_map(
         &session,
         map.view.detailed_origin(&session.game),
     );
-    bind_civilian_toolbar(&mut commands, &mut assets, *root, &tree);
-    bind_army_toolbar(&mut commands, *root, &tree, &arrow_parts, &placard_parts);
-    bind_navy_toolbar(&mut commands, *root, &tree, &arrow_parts, &placard_parts);
+    bind_toolbars(&mut commands, *root, &tree, &mut assets, &unit_rows);
     bind_game_status_display(&mut commands, &mut assets, *root, &tree);
     bind_strategic_hover(&mut commands, &mut assets, *root, &tree);
 }

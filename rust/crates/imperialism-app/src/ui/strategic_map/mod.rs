@@ -25,11 +25,10 @@ mod overlays;
 mod shell;
 mod terrain;
 mod terrain_help;
+mod toolbar;
 mod units;
 
-use army_toolbar::{bind_army_toolbar, register as register_army_toolbar};
 use borders::compose_strategic_borders;
-use civilian_toolbar::{bind_civilian_toolbar, register_civilian_toolbar};
 pub(super) use map_click::completion_sound;
 use map_click::{on_strategic_map_click, register as register_map_click};
 pub(crate) use map_interaction::{
@@ -39,7 +38,6 @@ use map_keys::register as register_map_keys;
 use map_modals::register as register_map_modals;
 use map_projection::DetailedMapProjection;
 pub(crate) use minimap::{bind_minimap, sync_minimap};
-use navy_toolbar::{bind_navy_toolbar, register as register_navy_toolbar};
 use ocean_view::{bind_ocean_view, register as register_ocean_view};
 use overlays::{
     IMPROVEMENT_PICTURE_IDS, compose_strategic_improvements, compose_strategic_railways,
