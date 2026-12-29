@@ -29,11 +29,21 @@ impl DetailedMapProjection {
 
     pub(super) fn visible_tiles(&self) -> impl Iterator<Item = ProjectedTile> + '_ {
         (0..=7).flat_map(move |row_delta| {
-            (-1..=8).filter_map(move |column_delta| self.cell(row_delta, column_delta))
+            (-1..=8).filter_map(move |column_delta| self.cell(row_delta, column_delta, 0))
         })
     }
 
     pub(super) fn tile_origin(&self, tile: TileId) -> Option<IVec2> {
+        self.tile_origin_with_margin(tile, 0)
+    }
+
+    /// TMapDialog passes TAnimator::UpdateAniLocs a clip rectangle enlarged
+    /// by one tile. It preserves existing workers there without starting new ones.
+    pub(super) fn animation_origin(&self, tile: TileId) -> Option<IVec2> {
+        self.tile_origin_with_margin(tile, TILE_SIZE)
+    }
+
+    fn tile_origin_with_margin(&self, tile: TileId, margin: i32) -> Option<IVec2> {
         let (row, column) = self.geometry.row_column(tile);
         let row_delta = i32::from(row) - self.origin_row;
         let column_delta = i32::from(column) - self.origin_column;
@@ -41,7 +51,7 @@ impl DetailedMapProjection {
         [column_delta, column_delta - width, column_delta + width]
             .into_iter()
             .find_map(|column_delta| {
-                self.cell(row_delta, column_delta)
+                self.cell(row_delta, column_delta, margin)
                     .filter(|projected| projected.tile == tile)
                     .map(|projected| projected.origin)
             })
@@ -57,14 +67,11 @@ impl DetailedMapProjection {
         let row = self.origin_row + row_delta;
         let stagger = if row & 1 != 0 { TILE_SIZE / 2 } else { 0 };
         let column_delta = (point.x - stagger).div_euclid(TILE_SIZE);
-        self.cell(row_delta, column_delta)
+        self.cell(row_delta, column_delta, 0)
             .map(|projected| projected.tile)
     }
 
-    fn cell(&self, row_delta: i32, column_delta: i32) -> Option<ProjectedTile> {
-        if !(0..=7).contains(&row_delta) || !(-1..=8).contains(&column_delta) {
-            return None;
-        }
+    fn cell(&self, row_delta: i32, column_delta: i32, margin: i32) -> Option<ProjectedTile> {
         let row = self.origin_row + row_delta;
         if !(0..i32::from(STRATEGIC_MAP_HEIGHT)).contains(&row) {
             return None;
@@ -73,7 +80,12 @@ impl DetailedMapProjection {
             column_delta * TILE_SIZE + if row & 1 != 0 { TILE_SIZE / 2 } else { 0 },
             row_delta * TILE_SIZE,
         );
-        if origin.x >= VIEWPORT_WIDTH as i32 || origin.x + TILE_SIZE <= 0 {
+        // The normal tile cache includes the extra bottom row.
+        if origin.y < -margin
+            || origin.y > VIEWPORT_HEIGHT as i32
+            || origin.x >= VIEWPORT_WIDTH as i32 + margin
+            || origin.x + TILE_SIZE <= -margin
+        {
             return None;
         }
         let column = (self.origin_column + column_delta).rem_euclid(i32::from(STRATEGIC_MAP_WIDTH));
@@ -233,6 +245,28 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn only_running_animations_extend_into_the_one_tile_scroll_margin() {
+        let geometry = MapGeometry::new(MapTopology::Wrapping);
+        let projection = DetailedMapProjection::new(geometry, geometry.tile(4, 0).unwrap());
+        for (row, column, x, y) in [
+            (4, 107, -64, 0),
+            (3, 0, 32, -64),
+            (4, 8, 512, 0),
+            (5, 106, -96, 64),
+        ] {
+            let tile = geometry.tile(row, column).unwrap();
+            assert_eq!(projection.tile_origin(tile), None);
+            assert_eq!(projection.animation_origin(tile), Some(IVec2::new(x, y)));
+        }
+        for (row, column) in [(4, 106), (2, 0), (4, 9), (12, 0)] {
+            assert_eq!(
+                projection.animation_origin(geometry.tile(row, column).unwrap()),
+                None
+            );
         }
     }
 
