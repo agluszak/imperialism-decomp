@@ -83,66 +83,70 @@ pub(super) struct RankedDeal {
     pub(super) offer_amount: i16,
     pub(super) standing: i16,
     pub(super) price: i32,
-    pub(super) category: TradeCommodity,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+impl RankedDeal {
+    fn rank(self, commodity: TradeCommodity) -> (i32, i32) {
+        let standing = i32::from(self.standing);
+        let score = if MANUFACTURED_COMMODITIES.contains(&commodity) {
+            (0xff - standing) * self.price
+        } else {
+            -self.price * standing
+        };
+        let tie = (i32::from(self.offer_amount) * i32::from(self.buyer.get())
+            + self.price
+            + i32::from(self.seller.get()) * standing
+            + i32::from(commodity as u8))
+            % 7;
+        (score, tie)
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub(super) struct TradePhase {
     pub(super) recurring_grant: MinorNationTable<ResourceTable<i16>>,
     pub(super) status_by_major: MinorNationTable<ResourceTable<[i16; MAJOR_NATION_COUNT]>>,
     pub(super) deals: TradeCommodityTable<Vec<RankedDeal>>,
     pub(super) arms_basic_split: i16,
     pub(super) arms_advanced_split: i16,
+    category_index: usize,
+    entry_index: usize,
 }
 
 impl TradePhase {
-    fn new() -> Self {
-        Self {
-            recurring_grant: MinorNationTable::default(),
-            status_by_major: MinorNationTable::default(),
-            deals: TradeCommodityTable::default(),
-            arms_basic_split: 0,
-            arms_advanced_split: 0,
-        }
+    fn insert_deal(&mut self, commodity: TradeCommodity, deal: RankedDeal) {
+        let deals = &mut self.deals[commodity];
+        let rank = deal.rank(commodity);
+        // Retail inserts a new deal before any existing deal with equal rank.
+        let index = deals.partition_point(|other| other.rank(commodity) < rank);
+        deals.insert(index, deal);
     }
-}
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct TradeSession {
-    phase: TradePhase,
-    category: Option<TradeCommodity>,
-    entry_ordinal: usize,
-    pending: Option<PendingTradeOffer>,
-}
-
-impl TradeSession {
     fn skip_empty_categories(&mut self) {
-        while let Some(category) = self.category {
-            if !self.phase.deals[category].is_empty() {
+        while let Some(&category) = DEAL_CATEGORY_ORDER.get(self.category_index) {
+            if self.entry_index < self.deals[category].len() {
                 break;
             }
-            self.category = next_deal_commodity(category);
+            self.category_index += 1;
+            self.entry_index = 0;
         }
     }
 
-    fn advance_deal_cursor(&mut self) {
-        let category = self.category.expect("active deal cursor has a commodity");
-        let size = self.phase.deals[category].len();
-        self.entry_ordinal += 1;
-        if self.entry_ordinal > size {
-            self.category = next_deal_commodity(category);
-            self.skip_empty_categories();
-            self.entry_ordinal = 1;
-        }
+    // An offer suspends execution with the cursor already past the displayed deal.
+    fn next_deal(&mut self) -> Option<(TradeCommodity, RankedDeal)> {
+        let &category = DEAL_CATEGORY_ORDER.get(self.category_index)?;
+        let deal = self.deals[category][self.entry_index];
+        self.entry_index += 1;
+        self.skip_empty_categories();
+        Some((category, deal))
     }
 }
 
-fn next_deal_commodity(current: TradeCommodity) -> Option<TradeCommodity> {
-    DEAL_CATEGORY_ORDER
-        .iter()
-        .skip_while(|&&commodity| commodity != current)
-        .nth(1)
-        .copied()
+/// A trade continuation exists only while a buyer has an offer to answer.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct TradeSession {
+    phase: Box<TradePhase>,
+    pending: PendingTradeOffer,
 }
 
 impl GameState {
@@ -152,7 +156,7 @@ impl GameState {
     /// settling. The following civilian phase is not started.
     pub fn begin_trade_phase(&mut self) -> TradeProgress {
         self.select_priority_nations_for_minor_relations();
-        let mut phase = TradePhase::new();
+        let mut phase = Box::<TradePhase>::default();
         self.initialize_deal_books();
         self.reset_market_rows();
         self.run_nation_update_passes(&mut phase);
@@ -160,18 +164,8 @@ impl GameState {
         self.tally_major_trade_bids();
         self.market.recalculate_prices();
         self.calculate_deal_order(&mut phase);
-        let mut session = TradeSession {
-            phase,
-            category: DEAL_CATEGORY_ORDER.first().copied(),
-            entry_ordinal: 1,
-            pending: None,
-        };
-        session.skip_empty_categories();
-        let progress = self.continue_trade_deals(&mut session);
-        if matches!(progress, TradeProgress::Offer(_)) {
-            self.continuation = crate::turn_flow::TurnContinuation::Trade(session);
-        }
-        progress
+        phase.skip_empty_categories();
+        self.continue_trade_deals(phase)
     }
 
     /// Applies the player's Offer Sheet answer and resumes `TTradeMgr::NextTradeDeal`.
@@ -179,17 +173,13 @@ impl GameState {
     /// `amount` is the purchased quantity (`0` rejects). `stop_buying` is the `nomo`
     /// checkbox and becomes `SetDealResults` shortfall.
     pub fn reply_to_trade_offer(&mut self, amount: i16, stop_buying: bool) -> TradeProgress {
-        let mut session = match std::mem::take(&mut self.continuation) {
-            crate::turn_flow::TurnContinuation::Trade(session) => session,
+        let TradeSession { mut phase, pending } = match std::mem::take(&mut self.continuation) {
+            TurnContinuation::Trade(session) => session,
             other => {
                 self.continuation = other;
                 panic!("Offer Sheet reply requires an active trade session");
             }
         };
-        let pending = session
-            .pending
-            .take()
-            .expect("Offer Sheet reply requires a pending trade offer");
         self.set_deal_results(
             pending.buyer,
             pending.seller,
@@ -197,77 +187,57 @@ impl GameState {
             pending.price,
             pending.commodity,
             stop_buying,
-            &mut session.phase,
+            &mut phase,
         );
-        let progress = self.continue_trade_deals(&mut session);
-        if matches!(progress, TradeProgress::Offer(_)) {
-            self.continuation = crate::turn_flow::TurnContinuation::Trade(session);
-        }
-        progress
+        self.continue_trade_deals(phase)
     }
 
     pub fn pending_trade_offer(&self) -> Option<PendingTradeOffer> {
         match &self.continuation {
-            crate::turn_flow::TurnContinuation::Trade(session) => session.pending,
+            TurnContinuation::Trade(session) => Some(session.pending),
             _ => None,
         }
     }
 
     pub fn pending_trade_offer_cursor(&self) -> Option<(usize, usize)> {
-        let crate::turn_flow::TurnContinuation::Trade(session) = &self.continuation else {
+        let TurnContinuation::Trade(session) = &self.continuation else {
             return None;
         };
-        let category = session.category?;
-        let category_index = DEAL_CATEGORY_ORDER
-            .iter()
-            .position(|&candidate| candidate == category)
-            .expect("active trade commodity belongs to the retail deal order");
-        Some((category_index, session.entry_ordinal))
+        let phase = &session.phase;
+        // Retail reports a zero-based category and a one-based entry ordinal.
+        (phase.category_index < DEAL_CATEGORY_ORDER.len())
+            .then_some((phase.category_index, phase.entry_index + 1))
     }
 
-    fn continue_trade_deals(&mut self, session: &mut TradeSession) -> TradeProgress {
-        let mut blocked = false;
-        while let Some(commodity) = session.category {
-            let deal = session.phase.deals[commodity][session.entry_ordinal - 1];
+    fn continue_trade_deals(&mut self, mut phase: Box<TradePhase>) -> TradeProgress {
+        while let Some((commodity, deal)) = phase.next_deal() {
             let mut transfer = self.amount_unsold(deal.seller, commodity.resource());
             if let Some(seller_major) = MajorNationId::from_nation(deal.seller)
                 && MajorNationId::from_nation(deal.buyer).is_none()
             {
                 transfer = transfer.min(self.available_merchant(seller_major));
             }
-            if transfer > 0 {
-                blocked = self
-                    .settle_or_block_trade_offer(
-                        &mut session.phase,
-                        deal.buyer,
-                        deal.seller,
-                        transfer,
-                        deal.price as i16,
-                        commodity,
-                    )
-                    .inspect(|offer| session.pending = Some(*offer))
-                    .is_some();
-            }
-            session.advance_deal_cursor();
-            if blocked {
-                break;
+            if transfer > 0
+                && let Some(pending) = self.settle_or_block_trade_offer(
+                    &mut phase,
+                    deal.buyer,
+                    deal.seller,
+                    transfer,
+                    deal.price as i16,
+                    commodity,
+                )
+            {
+                self.continuation = TurnContinuation::Trade(TradeSession { phase, pending });
+                return TradeProgress::Offer(pending);
             }
         }
-        if blocked {
-            TradeProgress::Offer(
-                session
-                    .pending
-                    .expect("a blocked trade deal leaves a pending offer"),
-            )
-        } else {
-            self.end_trade_offers();
-            TradeProgress::Complete
-        }
+        self.end_trade_offers();
+        TradeProgress::Complete
     }
 
     fn initialize_deal_books(&mut self) {
-        for nation in MajorNationId::all().rev() {
-            self.nations.majors[&nation].economy.deal_book = TradeCommodityTable::default();
+        for major in self.nations.majors.values_mut() {
+            major.economy.deal_book = TradeCommodityTable::default();
         }
     }
 
@@ -317,27 +287,18 @@ impl GameState {
     }
 
     fn major_is_trade_eligible(&self, nation: MajorNationId) -> bool {
-        !matches!(
-            self.nations.majors[&nation].common.status(),
-            CountryStatus::ColonyOf(_)
-        )
+        self.nations
+            .majors
+            .get(&nation)
+            .is_some_and(|major| !matches!(major.common.status(), CountryStatus::ColonyOf(_)))
     }
 
     fn nation_present(&self, nation: NationId) -> bool {
         self.nations.common(nation).is_some()
     }
 
-    fn nation_status(&self, nation: NationId) -> CountryStatus {
-        self.nations
-            .common(nation)
-            .map(NationCommonState::status)
-            .unwrap_or(CountryStatus::Independent)
-    }
-
     fn nations_at_war(&self, source: NationId, target: NationId) -> bool {
-        self.nation_present(source)
-            && self.nation_present(target)
-            && self.diplomacy.relationships[source][target] == DiplomaticRelationship::War
+        self.nation_present(source) && self.nation_present(target) && self.at_war(source, target)
     }
 
     fn has_boycott(&self, source: NationId, target: NationId) -> bool {
@@ -563,33 +524,6 @@ pub(super) fn insert_sorted<T>(list: &mut Vec<T>, item: T, mut cmp: impl FnMut(&
     }
 }
 
-pub(super) fn compare_deals(a: &RankedDeal, b: &RankedDeal) -> i16 {
-    let invert = MANUFACTURED_COMMODITIES.contains(&a.category);
-    let mut score_a = if invert {
-        (0xff - i32::from(a.standing)) * a.price
-    } else {
-        -(a.price * i32::from(a.standing))
-    };
-    let mut score_b = if invert {
-        (0xff - i32::from(b.standing)) * b.price
-    } else {
-        -(b.price * i32::from(b.standing))
-    };
-    if score_a == score_b {
-        score_a = (i32::from(a.offer_amount) * i32::from(a.buyer.get())
-            + a.price
-            + i32::from(a.seller.get()) * i32::from(a.standing)
-            + i32::from(a.category as u8))
-            % 7;
-        score_b = (i32::from(b.category as u8)
-            + i32::from(b.offer_amount) * i32::from(b.buyer.get())
-            + b.price
-            + i32::from(b.seller.get()) * i32::from(b.standing))
-            % 7;
-    }
-    if score_a <= score_b { -1 } else { 1 }
-}
-
 pub(super) fn compare_by_nation(
     a: &TradeDealBookEntry,
     b: &TradeDealBookEntry,
@@ -614,6 +548,42 @@ pub(super) fn compare_relationship(a_key: i16, b_key: i16, rng: &mut RngState) -
 mod tests {
     use super::*;
     use crate::test_support::game_state;
+
+    #[test]
+    fn deal_order_breaks_exact_ties_newest_first_and_skips_empty_categories() {
+        let mut phase = TradePhase::default();
+        let deal = RankedDeal {
+            buyer: NationId::new(0),
+            seller: NationId::new(1),
+            offer_amount: 1,
+            standing: 100,
+            price: 30,
+        };
+        // Same standing, price and tie-breaker, even though the seller changed.
+        let tied = RankedDeal {
+            seller: NationId::new(8),
+            ..deal
+        };
+        let cheaper = RankedDeal { price: 20, ..deal };
+        for commodity in [TradeCommodity::Furniture, TradeCommodity::Cotton] {
+            for entry in [deal, tied, cheaper] {
+                phase.insert_deal(commodity, entry);
+            }
+        }
+        phase.skip_empty_categories();
+        let ordered = std::iter::from_fn(|| phase.next_deal()).collect::<Vec<_>>();
+        assert_eq!(
+            ordered,
+            [
+                (TradeCommodity::Furniture, cheaper),
+                (TradeCommodity::Furniture, tied),
+                (TradeCommodity::Furniture, deal),
+                (TradeCommodity::Cotton, tied),
+                (TradeCommodity::Cotton, deal),
+                (TradeCommodity::Cotton, cheaper),
+            ]
+        );
+    }
 
     fn seed_merchant_capacity(city: &mut CityState) {
         city.ship_order_count_by_type[ShipType::Trader] = 2;
@@ -660,6 +630,19 @@ mod tests {
                 .economy
                 .purchased_items_by_resource[ResourceKind::Clothing],
             0
+        );
+    }
+
+    #[test]
+    fn trade_skips_eliminated_nations_during_setup_and_settlement() {
+        let mut state = human_clothing_offer_state();
+        state.nations.remove_major(MajorNationId::new(6));
+        let TradeProgress::Offer(offer) = state.begin_trade_phase() else {
+            panic!("expected clothing offer");
+        };
+        assert_eq!(
+            state.reply_to_trade_offer(offer.amount, false),
+            TradeProgress::Complete
         );
     }
 
