@@ -1,9 +1,10 @@
 //! Right-hand civilian command page (`uciv` / `TCivToolbar` + `TCivDescription`).
 
 use super::super::format_currency;
-use super::super::retail::{RetailTree, RetailUiAssets};
+use super::super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
 use super::map_interaction::StrategicMapSession;
 use super::map_modals::{spawn_civilian_disband, spawn_civilian_roster};
+use super::toolbar::ToolbarWidgets;
 use crate::ui::GameSession;
 use crate::ui::retail_resources::CivilianUnitKindRetailResources;
 use bevy::prelude::*;
@@ -53,7 +54,7 @@ const DEVELOPMENT_STRIP_BASE_X: CivilianUnitTable<Option<i16>> = CivilianUnitTab
     Some(1064),
     Some(684),
 ]);
-const DEVELOPER_MAX_ROWS: CivilianUnitTable<i16> =
+const DEVELOPER_MAX_ROWS: CivilianUnitTable<usize> =
     CivilianUnitTable::from_array([2, 0, 3, 1, 0, 2, 0, 0, 3]);
 const DEVELOPER_ROW_ICON_X: [i16; 12] =
     [0, 0, 0, 0x237, 0, 0, 0x21c, 0x24c, 0, 0x216, 0x237, 0x258];
@@ -66,6 +67,8 @@ pub(super) struct CivilianToolbarView {
     legend: Entity,
     commands: [Entity; 4],
     atlases: LegendAtlases,
+    layout: Option<LegendLayout>,
+    count_labels: [Option<Entity>; 5],
 }
 
 struct LegendAtlases {
@@ -136,43 +139,132 @@ pub(super) fn bind_civilian_toolbar(
         legend,
         commands: [sleep, later, done, disband],
         atlases,
+        layout: None,
+        count_labels: [None; 5],
+    }
+}
+
+/// A change of profession or relevant technology can add/remove icons.
+/// Changing tiles or switching between two units of the same profession
+/// only affects the counts, which have stable text entities.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LegendLayout {
+    Engineer { blocked: [bool; 4] },
+    Prospector { columns: usize },
+    Developer,
+    Specialist(SpecialistLegend),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SpecialistLegend {
+    kind: CivilianUnitKind,
+    strip_x: i16,
+    yields: [Option<i16>; 4],
+    rows: usize,
+}
+
+impl LegendLayout {
+    fn new(game: &GameState, kind: CivilianUnitKind) -> Self {
+        let nation = MajorNationId::from_nation(game.turn().active_nation)
+            .expect("civilian toolbar requires an active major nation");
+        let technology = game.technology();
+        match kind {
+            CivilianUnitKind::Engineer => {
+                let steam = technology.researched(nation, Technology::CompoundSteamEngine);
+                Self::Engineer {
+                    blocked: [
+                        !technology.researched(nation, Technology::IronRailroadBridge),
+                        !steam,
+                        !steam,
+                        !technology.researched(nation, Technology::Dynamite),
+                    ],
+                }
+            }
+            CivilianUnitKind::Prospector => Self::Prospector {
+                columns: if technology.researched(nation, Technology::StreamlinedHulls) {
+                    5
+                } else {
+                    2
+                },
+            },
+            CivilianUnitKind::Developer => Self::Developer,
+            _ => {
+                let levels = &technology.university_by_nation[nation].requirement_levels;
+                let resources = CIVILIAN_RESOURCE_SPECIALTIES[kind];
+                let level = resources
+                    .into_iter()
+                    .flatten()
+                    .map(|r| levels[r].retail())
+                    .max()
+                    .unwrap_or_default();
+                let base = DEVELOPMENT_STRIP_BASE_X[kind].expect("specialist development strip");
+                let no_cotton = kind == CivilianUnitKind::Farmer
+                    && levels[ResourceKind::Cotton] == UniversityRequirementLevel::None;
+                Self::Specialist(SpecialistLegend {
+                    kind,
+                    strip_x: base + i16::from(level.saturating_sub(1)) * 38,
+                    yields: resources.map(|resource| {
+                        resource.map(|r| resource_development_yield(r, levels[r].retail()))
+                    }),
+                    rows: DEVELOPER_MAX_ROWS[kind] - usize::from(no_cotton),
+                })
+            }
+        }
     }
 }
 
 impl CivilianToolbarView {
     pub(super) fn render(
-        &self,
+        &mut self,
         commands: &mut Commands,
-        assets: &mut RetailUiAssets,
+        widgets: &mut ToolbarWidgets,
         state: &GameState,
         unit_id: Option<CivilianUnitId>,
     ) {
-        let selected = unit_id.and_then(|id| state.civilian_unit(id).map(|unit| (id, unit)));
-        for &button in &self.commands {
-            if selected.is_some() {
-                commands.entity(button).remove::<InteractionDisabled>();
-            } else {
-                commands.entity(button).insert(InteractionDisabled);
+        let Some((id, unit)) =
+            unit_id.and_then(|id| state.civilian_unit(id).map(|unit| (id, unit)))
+        else {
+            if self.layout.take().is_some() {
+                self.count_labels = [None; 5];
+                commands.entity(self.legend).despawn_children();
+                commands.entity(self.portrait).insert(Visibility::Hidden);
+                for &button in &self.commands {
+                    commands.entity(button).insert(InteractionDisabled);
+                }
             }
-        }
-        commands.entity(self.legend).despawn_children();
-        let Some((id, unit)) = selected else {
-            commands.entity(self.portrait).insert(Visibility::Hidden);
             return;
         };
-        let picture = assets.picture(unit.unit_type().portrait_picture());
+        let kind = unit.unit_type();
+        let layout = LegendLayout::new(state, kind);
+        let counts = match layout {
+            LegendLayout::Prospector { .. }
+            | LegendLayout::Specialist(SpecialistLegend { rows: 1.., .. }) => {
+                civilian_legend_target_counts(state, id, unit)
+            }
+            _ => [0; 5],
+        };
+        if self.layout == Some(layout) {
+            for (label, count) in self.count_labels.into_iter().zip(counts) {
+                if let Some(label) = label {
+                    widgets.set_count(label, Some(i32::from(count)));
+                }
+            }
+            return;
+        }
+
+        if self.layout.is_none() {
+            for &button in &self.commands {
+                commands.entity(button).remove::<InteractionDisabled>();
+            }
+        }
+        self.layout = Some(layout);
+        self.count_labels = [None; 5];
+        commands.entity(self.legend).despawn_children();
+        let picture = widgets.assets.picture(kind.portrait_picture());
         commands
             .entity(self.portrait)
             .insert((ImageNode::new(picture), Visibility::Visible));
-        spawn_civilian_legend(
-            commands,
-            assets,
-            self.legend,
-            state,
-            id,
-            unit,
-            &self.atlases,
-        );
+        self.spawn_legend(commands, &widgets.assets, kind, layout, counts);
     }
 }
 
@@ -197,67 +289,70 @@ fn civilian_legend_target_counts(
     let profiles = TARGET_TILE_PROFILES[unit.unit_type()];
     for &province in common.owned_regions() {
         for &linked in &state.map().provinces[province].linked_tiles {
-            if !state.is_civilian_target_eligible(unit_id, linked) {
-                continue;
-            }
             let profile = i16::from(state.map()[linked].gate);
-            for (slot, expected) in profiles.iter().copied().enumerate() {
-                if expected == Some(profile) {
-                    counts[slot] += 1;
-                }
+            if let Some(slot) = profiles
+                .iter()
+                .position(|&expected| expected == Some(profile))
+                && state.is_civilian_target_eligible(unit_id, linked)
+            {
+                counts[slot] += 1;
             }
         }
     }
     counts
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_civilian_legend(
-    commands: &mut Commands,
-    assets: &mut RetailUiAssets,
-    legend: Entity,
-    state: &GameState,
-    unit_id: CivilianUnitId,
-    unit: &CivilianUnitState,
-    atlases: &LegendAtlases,
-) {
-    let kind = unit.unit_type();
-    let name = assets.string(kind.name_string());
-    let (name_font, name_layout, name_line_height, _) =
-        assets.text_style(RetailTextStylePreset::built(12, 1));
-    spawn_legend_text(
-        commands,
-        legend,
-        name,
-        0.0,
-        0x46 as f32,
-        LEGEND_PANEL_WIDTH,
-        name_font,
-        name_layout,
-        name_line_height,
-        assets.palette_color(NAME_PALETTE),
-        Some(TextShadow {
-            offset: Vec2::ONE,
-            color: assets.palette_color(NAME_SHADOW_PALETTE),
-        }),
-    );
-    match kind {
-        CivilianUnitKind::Prospector => {
-            spawn_prospector_legend(commands, assets, legend, state, unit_id, unit, atlases);
+impl CivilianToolbarView {
+    fn spawn_legend(
+        &mut self,
+        commands: &mut Commands,
+        assets: &RetailTextAssets,
+        kind: CivilianUnitKind,
+        layout: LegendLayout,
+        counts: [i16; 5],
+    ) {
+        let legend = self.legend;
+        let labels = &mut self.count_labels;
+        let atlases = &self.atlases;
+        let name = assets.string(kind.name_string());
+        let (name_font, name_layout, name_line_height, _) =
+            assets.text_style(RetailTextStylePreset::built(12, 1));
+        spawn_legend_text(
+            commands,
+            legend,
+            name,
+            0.0,
+            0x46 as f32,
+            LEGEND_PANEL_WIDTH,
+            name_font,
+            name_layout,
+            name_line_height,
+            assets.palette_color(NAME_PALETTE),
+            Some(TextShadow {
+                offset: Vec2::ONE,
+                color: assets.palette_color(NAME_SHADOW_PALETTE),
+            }),
+        );
+        match layout {
+            LegendLayout::Prospector { columns } => {
+                spawn_prospector_legend(commands, assets, legend, columns, atlases, counts, labels)
+            }
+            LegendLayout::Engineer { blocked } => {
+                spawn_engineer_legend(commands, assets, legend, blocked, atlases)
+            }
+            LegendLayout::Developer => {}
+            LegendLayout::Specialist(details) => {
+                spawn_specialist_legend(commands, assets, legend, details, atlases, counts, labels)
+            }
         }
-        CivilianUnitKind::Engineer => {
-            spawn_engineer_legend(commands, assets, legend, state, atlases);
-        }
-        CivilianUnitKind::Developer => {}
-        _ => spawn_developer_legend(commands, assets, legend, state, unit_id, unit, atlases),
     }
 }
 
 fn spawn_engineer_legend(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     legend: Entity,
-    state: &GameState,
+    cannot_build: [bool; 4],
     atlases: &LegendAtlases,
 ) {
     let (font, layout, line_height, _) = legend_text_style(assets);
@@ -329,15 +424,6 @@ fn spawn_engineer_legend(
         color,
         None,
     );
-    let nation = MajorNationId::from_nation(state.turn().active_nation)
-        .expect("civilian toolbar requires an active major nation");
-    let status = state.technology().research_status_by_nation[nation];
-    let cannot_build = [
-        status[Technology::IronRailroadBridge] != TechnologyResearchStatus::Researched,
-        status[Technology::CompoundSteamEngine] != TechnologyResearchStatus::Researched,
-        status[Technology::CompoundSteamEngine] != TechnologyResearchStatus::Researched,
-        status[Technology::Dynamite] != TechnologyResearchStatus::Researched,
-    ];
     let terrain_icons = [10_i16, 7, 8, 9];
     let mut icon_x = 10.0;
     let mut icon_y = 216.0;
@@ -364,12 +450,12 @@ fn spawn_engineer_legend(
 
 fn spawn_prospector_legend(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     legend: Entity,
-    state: &GameState,
-    unit_id: CivilianUnitId,
-    unit: &CivilianUnitState,
+    column_count: usize,
     atlases: &LegendAtlases,
+    counts: [i16; 5],
+    labels: &mut [Option<Entity>; 5],
 ) {
     let (font, layout, line_height, _) = legend_text_style(assets);
     let color = assets.palette_color(LEGEND_PALETTE);
@@ -386,12 +472,6 @@ fn spawn_prospector_legend(
         color,
         None,
     );
-    let nation = MajorNationId::from_nation(state.turn().active_nation)
-        .expect("civilian toolbar requires an active major nation");
-    let streamlined_hulls_researched = state.technology().research_status_by_nation[nation]
-        [Technology::StreamlinedHulls]
-        == TechnologyResearchStatus::Researched;
-    let counts = civilian_legend_target_counts(state, unit_id, unit);
     let column_resources: [[i16; 4]; 5] = [
         [3, 4, -1, -1],
         [3, 4, 0x16, 0x15],
@@ -399,7 +479,6 @@ fn spawn_prospector_legend(
         [6, -1, -1, -1],
         [6, -1, -1, -1],
     ];
-    let column_count = if streamlined_hulls_researched { 5 } else { 2 };
     let mut column_top = 0x68 as f32;
     for column in 0..column_count {
         let mut icon_top = column_top;
@@ -416,7 +495,7 @@ fn spawn_prospector_legend(
             TERRAIN_ICON_SIZE,
             Vec2::new(f32::from(terrain) * 20.0, 0.0),
         );
-        spawn_legend_text(
+        labels[column] = Some(spawn_legend_text(
             commands,
             legend,
             counts[column].to_string(),
@@ -428,7 +507,7 @@ fn spawn_prospector_legend(
             line_height,
             color,
             None,
-        );
+        ));
         let mut first_row_right = 0x3c as f32;
         let mut second_row_x = 0.0;
         for resource in column_resources[column] {
@@ -460,22 +539,21 @@ fn spawn_prospector_legend(
     }
 }
 
-fn spawn_developer_legend(
+fn spawn_specialist_legend(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     legend: Entity,
-    state: &GameState,
-    unit_id: CivilianUnitId,
-    unit: &CivilianUnitState,
+    details: SpecialistLegend,
     atlases: &LegendAtlases,
+    counts: [i16; 5],
+    labels: &mut [Option<Entity>; 5],
 ) {
-    let kind = unit.unit_type();
-    let Some(strip_base) = DEVELOPMENT_STRIP_BASE_X[kind] else {
-        return;
-    };
-    let nation = MajorNationId::from_nation(state.turn().active_nation)
-        .expect("civilian toolbar requires an active major nation");
-    let levels = state.technology().university_by_nation[nation].requirement_levels;
+    let SpecialistLegend {
+        kind,
+        strip_x,
+        yields,
+        rows,
+    } = details;
     let (font, layout, line_height, _) = legend_text_style(assets);
     let color = assets.palette_color(LEGEND_PALETTE);
     spawn_legend_text(
@@ -491,16 +569,6 @@ fn spawn_developer_legend(
         color,
         None,
     );
-    let mut strip_level = 0_i16;
-    for resource in CIVILIAN_RESOURCE_SPECIALTIES[kind] {
-        let Some(resource) = resource else {
-            continue;
-        };
-        let reached = i16::from(levels[resource].retail()) - 1;
-        if strip_level <= reached {
-            strip_level = reached;
-        }
-    }
     spawn_atlas_icon(
         commands,
         legend,
@@ -510,7 +578,7 @@ fn spawn_developer_legend(
             0x12c as f32 - LEGEND_WINDOW_ORIGIN.y as f32,
         ),
         DEVELOPMENT_FRAME_SIZE,
-        Vec2::new(f32::from(strip_base + strip_level.max(0) * 38), 0.0),
+        Vec2::new(f32::from(strip_x), 0.0),
     );
     spawn_legend_text(
         commands,
@@ -550,7 +618,7 @@ fn spawn_developer_legend(
         spawn_legend_text(
             commands,
             legend,
-            resource_development_yield(resource, levels[resource].retail()).to_string(),
+            yields[slot].expect("specialty yield").to_string(),
             dest.x as f32 + 24.0,
             dest.y as f32 + 20.0,
             24.0,
@@ -561,19 +629,11 @@ fn spawn_developer_legend(
             None,
         );
     }
-    let mut row_limit = DEVELOPER_MAX_ROWS[kind];
-    if kind == CivilianUnitKind::Farmer
-        && levels[ResourceKind::Cotton] == UniversityRequirementLevel::None
-    {
-        row_limit -= 1;
-    }
-    let counts = civilian_legend_target_counts(state, unit_id, unit);
-    for row in 0..row_limit {
-        let Some(terrain) = TARGET_TILE_PROFILES[kind][row as usize] else {
+    for row in 0..rows {
+        let Some(terrain) = TARGET_TILE_PROFILES[kind][row] else {
             continue;
         };
-        let icon_x = DEVELOPER_ROW_ICON_X[row as usize + 3 * row_limit as usize]
-            - LEGEND_WINDOW_ORIGIN.x as i16;
+        let icon_x = DEVELOPER_ROW_ICON_X[row + 3 * rows] - LEGEND_WINDOW_ORIGIN.x as i16;
         spawn_atlas_icon(
             commands,
             legend,
@@ -585,10 +645,10 @@ fn spawn_developer_legend(
             TERRAIN_ICON_SIZE,
             Vec2::new(f32::from(terrain) * 20.0, 0.0),
         );
-        spawn_legend_text(
+        labels[row] = Some(spawn_legend_text(
             commands,
             legend,
-            counts[row as usize].to_string(),
+            counts[row].to_string(),
             f32::from(icon_x) + 24.0,
             0x100 as f32,
             24.0,
@@ -597,16 +657,16 @@ fn spawn_developer_legend(
             line_height,
             color,
             None,
-        );
+        ));
     }
 }
 
-fn legend_string(assets: &RetailUiAssets, index: i16) -> String {
+fn legend_string(assets: &crate::RetailAssetsResource, index: i16) -> String {
     assets.ui_string(CIVILIAN_LEGEND_GROUP, (index + 1) as u16)
 }
 
 fn legend_text_style(
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
 ) -> (TextFont, TextLayout, bevy::text::LineHeight, bool) {
     assets.text_style(RetailTextStylePreset::built(10, -2))
 }
@@ -624,7 +684,7 @@ fn spawn_legend_text(
     line_height: bevy::text::LineHeight,
     color: Color,
     shadow: Option<TextShadow>,
-) {
+) -> Entity {
     let mut entity = commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -645,6 +705,7 @@ fn spawn_legend_text(
     if let Some(shadow) = shadow {
         entity.insert(shadow);
     }
+    entity.id()
 }
 
 fn spawn_atlas_icon(
@@ -681,7 +742,9 @@ fn transparent_atlas(assets: &mut RetailUiAssets, picture_id: PictureId) -> Hand
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::test_support::{beginning_of_game_with, strategic_map_beginning_context};
+    use crate::ui::test_support::{
+        beginning_of_game_parts_with, beginning_of_game_with, strategic_map_beginning_context,
+    };
 
     fn fixture_state() -> GameState {
         beginning_of_game_with(strategic_map_beginning_context())
@@ -735,10 +798,31 @@ mod tests {
     }
 
     #[test]
-    fn engineer_and_prospector_are_not_developer_legends() {
-        assert_eq!(DEVELOPMENT_STRIP_BASE_X[CivilianUnitKind::Engineer], None);
-        assert_eq!(DEVELOPMENT_STRIP_BASE_X[CivilianUnitKind::Prospector], None);
-        assert!(DEVELOPMENT_STRIP_BASE_X[CivilianUnitKind::Miner].is_some());
-        assert!(DEVELOPMENT_STRIP_BASE_X[CivilianUnitKind::Developer].is_some());
+    fn streamlined_hulls_only_changes_the_prospector_layout() {
+        let game = |status| {
+            let mut parts = beginning_of_game_parts_with(strategic_map_beginning_context());
+            let nation = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
+            parts.technology.research_status_by_nation[nation][Technology::StreamlinedHulls] =
+                status;
+            GameState::from_parts(parts)
+        };
+        let before = game(TechnologyResearchStatus::Pending);
+        let after = game(TechnologyResearchStatus::Researched);
+        let prospector = CivilianUnitKind::Prospector;
+        assert!(matches!(
+            LegendLayout::new(&before, prospector),
+            LegendLayout::Prospector { columns: 2 }
+        ));
+        assert!(matches!(
+            LegendLayout::new(&after, prospector),
+            LegendLayout::Prospector { columns: 5 }
+        ));
+        for kind in [
+            CivilianUnitKind::Engineer,
+            CivilianUnitKind::Miner,
+            CivilianUnitKind::Developer,
+        ] {
+            assert!(LegendLayout::new(&before, kind) == LegendLayout::new(&after, kind));
+        }
     }
 }

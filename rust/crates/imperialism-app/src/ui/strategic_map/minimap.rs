@@ -51,6 +51,9 @@ const WHITE_RGBA: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 pub(crate) struct MiniMap {
     // TMacViewMgr::GenerateMiniMap paints the world once. TMiniMapView::Draw
     // samples this atlas without painting the viewport marker into it.
+    // The unsmoothed input is one palette index per tile. The atlas's edge
+    // filter can overwrite all four pixels of a tile, so compare inputs here.
+    colors: Box<[u8]>,
     atlas: IndexedPicture,
     drag_pixel: Option<(i32, i32)>,
 }
@@ -107,21 +110,33 @@ pub(crate) fn sync_minimap(
     mut images: ResMut<Assets<Image>>,
     retail_assets: Res<RetailAssetsResource>,
     mut minimaps: Query<(&mut MiniMap, &ImageNode)>,
+    mut last_view: Local<Option<(StrategicView, MapTopology)>>,
 ) {
+    let game = &session.game;
+    let view = (map.view, game.map().topology);
+    let view_changed = last_view.replace(view) != Some(view);
     for (mut minimap, image_node) in &mut minimaps {
-        // Binding already paints the atlas from the current session.
-        if session.is_changed() && session.is_changed_after(minimap.added()) {
-            minimap.atlas = compose_minimap_atlas(&session.game);
+        // The binding already drew the initial window and atlas.
+        if minimap.is_added()
+            && !minimap.is_changed_after(minimap.added())
+            && !map.is_changed_after(minimap.added())
+            && !session.is_changed_after(minimap.added())
+        {
+            continue;
         }
-        if !map.is_changed() && !minimap.is_changed() {
+        // Orders and toolbar edits can change the session without changing
+        // a single minimap color. Panning only samples the existing atlas.
+        if session.is_changed()
+            && session.is_changed_after(minimap.added())
+            && !minimap.matches_colors(game)
+        {
+            minimap.repaint_atlas(game);
+        }
+        if !view_changed && !minimap.is_changed() {
             continue;
         }
         if let Some(mut image) = images.get_mut(&image_node.image) {
-            *image = minimap.draw(
-                &session.game,
-                map.view,
-                retail_assets.assets().default_dib_palette(),
-            );
+            *image = minimap.draw(game, map.view, retail_assets.default_dib_palette());
         }
     }
 }
@@ -158,6 +173,7 @@ fn on_minimap_click(
 ) {
     if click.button == PointerButton::Primary
         && let Ok((cursor, mut minimap)) = minimaps.get_mut(click.entity)
+        && minimap.drag_pixel.is_some()
     {
         minimap.commit(cursor, &session.game, &mut map.view);
     }
@@ -171,6 +187,7 @@ fn on_minimap_drag_end(
 ) {
     if drag.button == PointerButton::Primary
         && let Ok((cursor, mut minimap)) = minimaps.get_mut(drag.entity)
+        && minimap.drag_pixel.is_some()
     {
         minimap.commit(cursor, &session.game, &mut map.view);
     }
@@ -178,9 +195,41 @@ fn on_minimap_drag_end(
 
 impl MiniMap {
     fn new(game: &GameState) -> Self {
-        Self {
-            atlas: compose_minimap_atlas(game),
+        let mut map = Self {
+            colors: vec![0; STRATEGIC_TILE_COUNT].into_boxed_slice(),
+            atlas: indexed_picture(ATLAS_WIDTH as i32, ATLAS_HEIGHT as i32, 0),
             drag_pixel: None,
+        };
+        map.repaint_atlas(game);
+        map
+    }
+
+    fn matches_colors(&self, game: &GameState) -> bool {
+        minimap_colors(game).eq(self.colors.iter().copied())
+    }
+
+    fn repaint_atlas(&mut self, game: &GameState) {
+        for (pixel, color) in self.colors.iter_mut().zip(minimap_colors(game)) {
+            *pixel = color;
+        }
+        // Each tile expands to a 2x2 square. At a corner, only the horizontal
+        // and vertical neighbors outside that square can differ from its color.
+        for (y, row) in self.atlas.pixels.chunks_exact_mut(ATLAS_WIDTH).enumerate() {
+            for (x, pixel) in row.iter_mut().enumerate() {
+                let index = y / 2 * MAP_COLUMNS as usize + x / 2;
+                let center = self.colors[index];
+                *pixel = center;
+                if (2..114).contains(&y) && (1..215).contains(&x) {
+                    let vertical = if y % 2 == 0 {
+                        index - MAP_COLUMNS as usize
+                    } else {
+                        index + MAP_COLUMNS as usize
+                    };
+                    if self.colors[vertical] != center {
+                        *pixel = self.colors[if x % 2 == 0 { index - 1 } else { index + 1 }];
+                    }
+                }
+            }
         }
     }
 
@@ -250,41 +299,10 @@ fn cursor_pixel_unclamped(cursor: &RelativeCursorPosition) -> Option<(i32, i32)>
     ))
 }
 
-fn compose_minimap_atlas(state: &GameState) -> IndexedPicture {
+fn minimap_colors(game: &GameState) -> impl Iterator<Item = u8> + '_ {
     let fill = view_mgr_color(0x32);
-    let mut atlas = indexed_picture(ATLAS_WIDTH as i32, ATLAS_HEIGHT as i32, fill);
-    for index in 0..STRATEGIC_TILE_COUNT {
-        let tile = TileId::new(index as u16);
-        let Some(palette_index) = atlas_owner_palette(state.map()[tile].owner_nation) else {
-            continue;
-        };
-        let column = (index % MAP_COLUMNS as usize) * 2;
-        let row = (index / MAP_COLUMNS as usize) * 2;
-        atlas.fill_rect(
-            IRect::new(column as i32, row as i32, column as i32 + 2, row as i32 + 2),
-            palette_index,
-        );
-    }
-    smooth_minimap_atlas(&mut atlas.pixels);
-    atlas
-}
-
-fn smooth_minimap_atlas(atlas: &mut [u8]) {
-    let mut scratch = atlas.to_vec();
-    for y in 2..114 {
-        for x in 1..215 {
-            let index = y * ATLAS_WIDTH + x;
-            let center = atlas[index];
-            let left = atlas[index - 1];
-            let right = atlas[index + 1];
-            if (atlas[index - ATLAS_WIDTH] != center || atlas[index + ATLAS_WIDTH] != center)
-                && (left != center || right != center)
-            {
-                scratch[index] = if left != center { left } else { right };
-            }
-        }
-    }
-    atlas.copy_from_slice(&scratch);
+    TileId::all()
+        .map(move |tile| atlas_owner_palette(game.map()[tile].owner_nation).unwrap_or(fill))
 }
 
 fn atlas_owner_palette(owner: Option<TileOwnerTag>) -> Option<u8> {
@@ -561,7 +579,7 @@ mod tests {
         let sea = parts.map.geometry().tile(10, 40).unwrap();
         parts.map[sea].owner_nation = Some(TileOwnerTag::new(0x17));
         let state = GameState::from_parts(parts);
-        let atlas = compose_minimap_atlas(&state);
+        let atlas = MiniMap::new(&state).atlas;
         assert_eq!(atlas.pixels[20 * ATLAS_WIDTH + 20], view_mgr_color(0x3e));
         assert_eq!(atlas.pixels[20 * ATLAS_WIDTH + 80], view_mgr_color(0x32));
         assert_eq!(atlas_owner_palette(Some(TileOwnerTag::new(0))), Some(0x15));
@@ -572,6 +590,58 @@ mod tests {
         assert_eq!(view_mgr_color(0), 0x16);
         assert_eq!(view_mgr_color(-1), 0xff);
         assert_eq!(view_mgr_color(6), 0x2e);
+    }
+
+    #[test]
+    fn unrelated_orders_leave_the_palette_unchanged_and_ownership_changes_repaint_in_place() {
+        let game = fixture_state();
+        let mut minimap = MiniMap::new(&game);
+        let mut parts = beginning_of_game_parts_with(strategic_map_beginning_context());
+        parts.civilian_units.clear();
+        assert!(minimap.matches_colors(&GameState::from_parts(parts)));
+        let mut parts = beginning_of_game_parts_with(strategic_map_beginning_context());
+        let tile = TileId::new(0);
+        parts.map[tile].owner_nation = if parts.map[tile].owner_nation.is_some() {
+            None
+        } else {
+            Some(TileOwnerTag::new(0))
+        };
+        let changed = GameState::from_parts(parts);
+        assert!(!minimap.matches_colors(&changed));
+        let buffer = minimap.atlas.pixels.as_ptr();
+        minimap.repaint_atlas(&changed);
+        assert_eq!(minimap.atlas.pixels.as_ptr(), buffer);
+        assert!(minimap.matches_colors(&changed));
+        assert_eq!(minimap.atlas.pixels[0], minimap.colors[0]);
+    }
+
+    #[test]
+    fn compact_source_matches_the_expanded_retail_edge_filter_at_every_pixel() {
+        let minimap = MiniMap::new(&fixture_state());
+        let pixel = |x: usize, y: usize| minimap.colors[y / 2 * MAP_COLUMNS as usize + x / 2];
+        for y in 0..ATLAS_HEIGHT {
+            for x in 0..ATLAS_WIDTH {
+                let center = pixel(x, y);
+                let expected = if (2..114).contains(&y)
+                    && (1..215).contains(&x)
+                    && (pixel(x, y - 1) != center || pixel(x, y + 1) != center)
+                    && (pixel(x - 1, y) != center || pixel(x + 1, y) != center)
+                {
+                    if pixel(x - 1, y) != center {
+                        pixel(x - 1, y)
+                    } else {
+                        pixel(x + 1, y)
+                    }
+                } else {
+                    center
+                };
+                assert_eq!(
+                    minimap.atlas.pixels[y * ATLAS_WIDTH + x],
+                    expected,
+                    "pixel {x},{y}"
+                );
+            }
+        }
     }
 
     #[test]
