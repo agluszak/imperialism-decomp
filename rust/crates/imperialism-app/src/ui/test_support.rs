@@ -1,8 +1,12 @@
 use imperialism_core::{GameState, GameStateParts, TileId};
-use imperialism_formats::{LegacyGameStateContext, LegacySaveV62};
+use imperialism_formats::{LegacyGameStateContext, LegacySaveV62, RetailAssets};
+use std::sync::LazyLock;
 
 pub const BEGINNING_OF_GAME: &[u8] =
     include_bytes!("../../../../../fixtures/retail/beginning_of_game.imp");
+
+static BEGINNING_SAVE: LazyLock<LegacySaveV62> =
+    LazyLock::new(|| LegacySaveV62::parse(BEGINNING_OF_GAME));
 
 pub fn beginning_context() -> LegacyGameStateContext {
     LegacyGameStateContext {
@@ -17,7 +21,7 @@ pub fn beginning_of_game() -> GameState {
 }
 
 pub fn beginning_map_view_origin() -> TileId {
-    LegacySaveV62::parse(BEGINNING_OF_GAME).map_view_origin()
+    BEGINNING_SAVE.map_view_origin()
 }
 
 pub fn beginning_of_game_parts() -> GameStateParts {
@@ -25,15 +29,11 @@ pub fn beginning_of_game_parts() -> GameStateParts {
 }
 
 pub fn beginning_of_game_with(context: LegacyGameStateContext) -> GameState {
-    LegacySaveV62::parse(BEGINNING_OF_GAME)
-        .game_state(context)
-        .unwrap()
+    BEGINNING_SAVE.game_state(context).unwrap()
 }
 
 pub fn beginning_of_game_parts_with(context: LegacyGameStateContext) -> GameStateParts {
-    LegacySaveV62::parse(BEGINNING_OF_GAME)
-        .game_state_parts(context)
-        .unwrap()
+    BEGINNING_SAVE.game_state_parts(context).unwrap()
 }
 
 /// Zone-status LCG and nation used by strategic-map presentation tests.
@@ -49,9 +49,18 @@ pub fn strategic_map_beginning_context() -> LegacyGameStateContext {
 pub fn retail_app(initial: crate::AppState) -> anyhow::Result<bevy::prelude::App> {
     use crate::{RetailAssetsResource, RetailFonts, ui};
     use bevy::prelude::*;
-    let assets = imperialism_formats::RetailAssets::open(std::env::var("IMPERIALISM_RETAIL_DIR")?)?;
+
+    // Share only the read-only archives. Each world owns its handles and mutable assets.
+    static ARCHIVES: LazyLock<anyhow::Result<RetailAssetsResource>> = LazyLock::new(|| {
+        let assets = RetailAssets::open(std::env::var("IMPERIALISM_RETAIL_DIR")?)?;
+        Ok(RetailAssetsResource::new(assets))
+    });
+    let archives = ARCHIVES
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("{error:#}"))?;
+    let assets = archives.assets();
     let mut fonts = Assets::default();
-    let retail_fonts = RetailFonts::load(&assets, &mut fonts)?;
+    let retail_fonts = RetailFonts::load(assets, &mut fonts)?;
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -61,7 +70,7 @@ pub fn retail_app(initial: crate::AppState) -> anyhow::Result<bevy::prelude::App
     ))
     .insert_state(initial)
     .insert_resource(ui::GameCatalog(assets.game_data()?))
-    .insert_resource(RetailAssetsResource::new(assets))
+    .insert_resource(archives.clone())
     .insert_resource(fonts)
     .insert_resource(retail_fonts)
     .init_resource::<Assets<Image>>()
