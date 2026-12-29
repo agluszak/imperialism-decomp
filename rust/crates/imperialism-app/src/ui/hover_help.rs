@@ -1,6 +1,7 @@
 use super::retail::RetailTree;
 use bevy::picking::hover::DirectlyHovered;
 use bevy::prelude::*;
+use bevy::ui::UiSystems;
 use imperialism_formats::FourCc;
 
 /// Hover-help string shown in the screen's info bar while this control is the cursor hit.
@@ -34,8 +35,8 @@ pub(crate) fn hover_help_bar() -> impl Scene {
 
 pub(crate) fn register_hover_help(app: &mut App) {
     app.add_systems(
-        Update,
-        (sync_hover_help_bar, sync_hover_help_accessible_labels),
+        PostUpdate,
+        (sync_hover_help_bar, sync_hover_help_accessible_labels).before(UiSystems::Prepare),
     );
 }
 
@@ -55,9 +56,9 @@ pub(crate) fn bind_hover_help_texts(
 fn sync_hover_help_bar(
     sources: Query<(&HoverHelpText, &DirectlyHovered)>,
     changed: Query<(), ChangedHoverHelp>,
-    mut bars: Query<&mut Text, With<HoverHelpBar>>,
+    mut bars: Query<(Ref<HoverHelpBar>, &mut Text)>,
 ) {
-    if changed.is_empty() {
+    if changed.is_empty() && !bars.iter().any(|(bar, _)| bar.is_added()) {
         return;
     }
 
@@ -68,19 +69,23 @@ fn sync_hover_help_bar(
         return;
     };
 
-    for mut bar in &mut bars {
-        bar.0.clone_from(help);
+    for (_, mut bar) in &mut bars {
+        if bar.0 != *help {
+            bar.0.clone_from(help);
+        }
     }
 }
 
 fn sync_hover_help_accessible_labels(
     mut commands: Commands,
-    sources: Query<(Entity, &HoverHelpText), Changed<HoverHelpText>>,
+    sources: Query<(Entity, &HoverHelpText, Option<&AccessibleLabel>), Changed<HoverHelpText>>,
 ) {
-    for (entity, help) in &sources {
+    for (entity, help, label) in &sources {
         if help.0.is_empty() {
-            commands.entity(entity).remove::<AccessibleLabel>();
-        } else {
+            if label.is_some() {
+                commands.entity(entity).remove::<AccessibleLabel>();
+            }
+        } else if label.is_none_or(|current| current.0 != help.0) {
             commands
                 .entity(entity)
                 .insert(AccessibleLabel::new(help.0.clone()));
@@ -97,8 +102,8 @@ mod tests {
 
     fn app() -> App {
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default(), ScenePlugin))
-            .add_systems(Update, sync_hover_help_bar);
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), ScenePlugin));
+        register_hover_help(&mut app);
         app
     }
 
@@ -110,6 +115,41 @@ mod tests {
             .id();
         let source = app.world_mut().spawn(HoverHelpText(text.to_owned())).id();
         (bar, source)
+    }
+
+    #[test]
+    fn late_bar_and_update_system_help_are_visible_in_the_same_frame() {
+        let mut app = app();
+        let source = app
+            .world_mut()
+            .spawn((HoverHelpText("first".into()), DirectlyHovered(true)))
+            .id();
+        app.update();
+        let bar = app.world_mut().spawn_scene(hover_help_bar()).unwrap().id();
+        app.update();
+        assert_eq!(app.world().get::<Text>(bar).unwrap().0, "first");
+        app.add_systems(Update, move |mut commands: Commands| {
+            commands
+                .entity(source)
+                .insert(HoverHelpText("second".into()));
+        });
+        app.update();
+        assert_eq!(app.world().get::<Text>(bar).unwrap().0, "second");
+        let tick = app
+            .world()
+            .entity(bar)
+            .get_ref::<Text>()
+            .unwrap()
+            .last_changed();
+        app.update();
+        assert_eq!(
+            app.world()
+                .entity(bar)
+                .get_ref::<Text>()
+                .unwrap()
+                .last_changed(),
+            tick
+        );
     }
 
     #[test]

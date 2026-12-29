@@ -432,13 +432,22 @@ impl RetailUiAssets<'_> {
 pub(super) struct RetailBaseline(pub f32);
 
 // QuickDraw uses TA_BASELINE. Position the shaped text by its measured ascent.
+type BaselineInputs = Or<(
+    Changed<RetailBaseline>,
+    Changed<ComputedTextBlock>,
+    Changed<ComputedNode>,
+)>;
+
 fn align_baselines(
-    mut cells: Query<(
-        &RetailBaseline,
-        &ComputedTextBlock,
-        &ComputedNode,
-        &mut Node,
-    )>,
+    mut cells: Query<
+        (
+            &RetailBaseline,
+            &ComputedTextBlock,
+            &ComputedNode,
+            &mut Node,
+        ),
+        BaselineInputs,
+    >,
 ) {
     for (baseline, text, computed, mut node) in &mut cells {
         if let Some(line) = text.buffer().lines().next() {
