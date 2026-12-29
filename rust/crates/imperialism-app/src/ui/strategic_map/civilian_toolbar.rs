@@ -3,9 +3,7 @@
 use super::super::format_currency;
 use super::super::retail::{RetailTree, RetailUiAssets};
 use super::map_interaction::StrategicMapSession;
-use super::map_interaction::StrategicSelection;
 use super::map_modals::{spawn_civilian_disband, spawn_civilian_roster};
-use crate::AppState;
 use crate::ui::GameSession;
 use crate::ui::retail_resources::CivilianUnitKindRetailResources;
 use bevy::prelude::*;
@@ -17,8 +15,6 @@ use imperialism_formats::*;
 const PAGE_TAG: FourCc = fourcc!("uciv");
 const PORTRAIT_TAG: FourCc = fourcc!("unit");
 const LEGEND_TAG: FourCc = fourcc!("back");
-const CIVILIAN_PAGE_VISIBLE: Vec2 = Vec2::new(0.0, 0x8f as f32);
-const CIVILIAN_PAGE_PARKED: Vec2 = Vec2::new(-1000.0, -1000.0);
 const CIVILIAN_LEGEND_GROUP: u16 = 0x272d;
 const RESOURCE_ICON_ATLAS: PictureId = PictureId::new(750);
 const DEVELOPMENT_STRIP_ATLAS: PictureId = PictureId::new(751);
@@ -64,29 +60,18 @@ const DEVELOPER_ROW_ICON_X: [i16; 12] =
 /// Window origin of `back` while `uciv` is at the civilian Locate point (0, 0x8f).
 const LEGEND_WINDOW_ORIGIN: IVec2 = IVec2::new(517, 182);
 
-#[derive(Component)]
-struct CivilianToolbarView {
+pub(super) struct CivilianToolbarView {
+    pub(super) page: Entity,
     portrait: Entity,
     legend: Entity,
     commands: [Entity; 4],
     atlases: LegendAtlases,
 }
 
-#[derive(Component)]
-struct CivilianLegendItem;
-
-#[derive(Clone)]
 struct LegendAtlases {
     resources: Handle<Image>,
     development: Handle<Image>,
     terrain: Handle<Image>,
-}
-
-pub(super) fn register_civilian_toolbar(app: &mut App) {
-    app.add_systems(
-        Update,
-        sync_civilian_toolbar.run_if(in_state(AppState::StrategicMap)),
-    );
 }
 
 pub(super) fn bind_civilian_toolbar(
@@ -94,9 +79,8 @@ pub(super) fn bind_civilian_toolbar(
     assets: &mut RetailUiAssets,
     root: Entity,
     tree: &RetailTree,
-) {
+) -> CivilianToolbarView {
     let page = tree.find(root, PAGE_TAG);
-    locate_node(commands, page, CIVILIAN_PAGE_PARKED);
     let portrait = tree.child(page, PORTRAIT_TAG);
     commands.entity(portrait).insert(Visibility::Hidden);
     let legend = tree.child(page, LEGEND_TAG);
@@ -105,17 +89,13 @@ pub(super) fn bind_civilian_toolbar(
         development: transparent_atlas(assets, DEVELOPMENT_STRIP_ATLAS),
         terrain: transparent_atlas(assets, TERRAIN_ICON_ATLAS),
     };
-    let mut command_entities = [Entity::PLACEHOLDER; 4];
-    for (index, (tag, mode)) in [
+    let [sleep, later, done] = [
         (fourcc!("dfnd"), CivilianIdleOrderMode::Sleep),
         (fourcc!("latr"), CivilianIdleOrderMode::Later),
         (fourcc!("done"), CivilianIdleOrderMode::Done),
     ]
-    .into_iter()
-    .enumerate()
-    {
+    .map(|(tag, mode)| {
         let entity = tree.child(page, tag);
-        command_entities[index] = entity;
         commands.entity(entity).insert(InteractionDisabled).observe(
             move |_: On<Activate>,
                   mut commands: Commands,
@@ -129,9 +109,9 @@ pub(super) fn bind_civilian_toolbar(
                 }
             },
         );
-    }
+        entity
+    });
     let disband = tree.child(page, fourcc!("garr"));
-    command_entities[3] = disband;
     commands
         .entity(disband)
         .insert(InteractionDisabled)
@@ -150,75 +130,50 @@ pub(super) fn bind_civilian_toolbar(
                 }
             },
         );
-    commands.entity(page).insert(CivilianToolbarView {
+    CivilianToolbarView {
+        page,
         portrait,
         legend,
-        commands: command_entities,
+        commands: [sleep, later, done, disband],
         atlases,
-    });
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn sync_civilian_toolbar(
-    session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
-    mut commands: Commands,
-    mut pages: Query<(&mut Node, &CivilianToolbarView)>,
-    items: Query<Entity, With<CivilianLegendItem>>,
-    children: Query<&Children>,
-    mut assets: RetailUiAssets,
-) {
-    if !session.is_changed() && !map.is_changed() {
-        return;
-    }
-    let Ok((mut page, view)) = pages.single_mut() else {
-        return;
-    };
-    let unit = map
-        .selection
-        .civilian()
-        .and_then(|id| session.game.civilian_unit(id).map(|unit| (id, unit)));
-    let position = if matches!(map.selection, StrategicSelection::Civilian(_)) {
-        CIVILIAN_PAGE_VISIBLE
-    } else {
-        CIVILIAN_PAGE_PARKED
-    };
-    page.left = Val::Px(position.x);
-    page.top = Val::Px(position.y);
-    let command_enabled = unit.is_some();
-    for &button in &view.commands {
-        let mut entity = commands.entity(button);
-        if command_enabled {
-            entity.remove::<InteractionDisabled>();
-        } else {
-            entity.insert(InteractionDisabled);
+impl CivilianToolbarView {
+    pub(super) fn render(
+        &self,
+        commands: &mut Commands,
+        assets: &mut RetailUiAssets,
+        state: &GameState,
+        unit_id: Option<CivilianUnitId>,
+    ) {
+        let selected = unit_id.and_then(|id| state.civilian_unit(id).map(|unit| (id, unit)));
+        for &button in &self.commands {
+            if selected.is_some() {
+                commands.entity(button).remove::<InteractionDisabled>();
+            } else {
+                commands.entity(button).insert(InteractionDisabled);
+            }
         }
+        commands.entity(self.legend).despawn_children();
+        let Some((id, unit)) = selected else {
+            commands.entity(self.portrait).insert(Visibility::Hidden);
+            return;
+        };
+        let picture = assets.picture(unit.unit_type().portrait_picture());
+        commands
+            .entity(self.portrait)
+            .insert((ImageNode::new(picture), Visibility::Visible));
+        spawn_civilian_legend(
+            commands,
+            assets,
+            self.legend,
+            state,
+            id,
+            unit,
+            &self.atlases,
+        );
     }
-    match unit {
-        Some((_, unit)) => {
-            let picture = assets.picture(unit.unit_type().portrait_picture());
-            commands
-                .entity(view.portrait)
-                .insert((ImageNode::new(picture), Visibility::Visible));
-        }
-        None => {
-            commands.entity(view.portrait).insert(Visibility::Hidden);
-        }
-    }
-    let legend_children = children.get(view.legend).ok();
-    despawn_legend_items(&mut commands, legend_children, &items);
-    let Some((id, unit)) = unit else {
-        return;
-    };
-    spawn_civilian_legend(
-        &mut commands,
-        &mut assets,
-        view.legend,
-        &session.game,
-        id,
-        unit,
-        view.atlases.clone(),
-    );
 }
 
 fn civilian_legend_target_counts(
@@ -264,7 +219,7 @@ fn spawn_civilian_legend(
     state: &GameState,
     unit_id: CivilianUnitId,
     unit: &CivilianUnitState,
-    atlases: LegendAtlases,
+    atlases: &LegendAtlases,
 ) {
     let kind = unit.unit_type();
     let name = assets.string(kind.name_string());
@@ -303,7 +258,7 @@ fn spawn_engineer_legend(
     assets: &mut RetailUiAssets,
     legend: Entity,
     state: &GameState,
-    atlases: LegendAtlases,
+    atlases: &LegendAtlases,
 ) {
     let (font, layout, line_height, _) = legend_text_style(assets);
     let color = assets.palette_color(LEGEND_PALETTE);
@@ -414,7 +369,7 @@ fn spawn_prospector_legend(
     state: &GameState,
     unit_id: CivilianUnitId,
     unit: &CivilianUnitState,
-    atlases: LegendAtlases,
+    atlases: &LegendAtlases,
 ) {
     let (font, layout, line_height, _) = legend_text_style(assets);
     let color = assets.palette_color(LEGEND_PALETTE);
@@ -512,7 +467,7 @@ fn spawn_developer_legend(
     state: &GameState,
     unit_id: CivilianUnitId,
     unit: &CivilianUnitState,
-    atlases: LegendAtlases,
+    atlases: &LegendAtlases,
 ) {
     let kind = unit.unit_type();
     let Some(strip_base) = DEVELOPMENT_STRIP_BASE_X[kind] else {
@@ -685,7 +640,6 @@ fn spawn_legend_text(
         line_height,
         TextColor(color),
         Pickable::IGNORE,
-        CivilianLegendItem,
         ChildOf(legend),
     ));
     if let Some(shadow) = shadow {
@@ -716,39 +670,12 @@ fn spawn_atlas_icon(
             ..default()
         },
         Pickable::IGNORE,
-        CivilianLegendItem,
         ChildOf(legend),
     ));
 }
 
 fn transparent_atlas(assets: &mut RetailUiAssets, picture_id: PictureId) -> Handle<Image> {
     assets.keyed_picture(picture_id, TRANSPARENT_INDEX)
-}
-
-fn despawn_legend_items(
-    commands: &mut Commands,
-    children: Option<&Children>,
-    items: &Query<Entity, With<CivilianLegendItem>>,
-) {
-    let Some(children) = children else {
-        return;
-    };
-    for child in children {
-        if items.contains(*child) {
-            commands.entity(*child).despawn();
-        }
-    }
-}
-
-fn locate_node(commands: &mut Commands, entity: Entity, position: Vec2) {
-    commands.entity(entity).insert(Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(position.x),
-        top: Val::Px(position.y),
-        width: Val::Px(126.0),
-        height: Val::Px(306.0),
-        ..default()
-    });
 }
 
 #[cfg(test)]
