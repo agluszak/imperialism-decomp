@@ -1,8 +1,8 @@
 //! Council of Governors country textures and vote markers in retail draw order.
 
 use super::diplomacy_map::{
-    DIPLOMACY_MAP_HEIGHT, DIPLOMACY_MAP_WIDTH, compose_diplomacy_map, diplomacy_tile_pixel,
-    spawn_diplomacy_nation_labels,
+    DIPLOMACY_MAP_HEIGHT, DIPLOMACY_MAP_WIDTH, compose_diplomacy_map, diplomacy_map_owners,
+    diplomacy_tile_pixel, spawn_diplomacy_nation_labels,
 };
 use super::retail::RetailUiAssets;
 use super::retail_palette::view_mgr_color;
@@ -10,7 +10,6 @@ use super::retail_raster::{IndexedRasterExt, indexed_picture};
 use bevy::prelude::*;
 use imperialism_core::{
     GameState, MajorNationId, MajorNationTable, NationId, NationTable, ProvinceId, TileId,
-    TileOwnerTag,
 };
 use imperialism_formats::{IndexedPicture, PictureId};
 
@@ -65,17 +64,8 @@ pub(super) fn spawn_council_map(
     game: &mut GameState,
     visible_tier: Option<i16>,
 ) {
-    let mut present = NationTable::default();
-    for (nation, _) in game.nations().common_states() {
-        present[nation] = true;
-    }
     let (countries, origins) = country_picture(
-        |tile| {
-            game.map()[tile]
-                .owner_nation
-                .and_then(TileOwnerTag::nation)
-                .filter(|&nation| present[nation])
-        },
+        diplomacy_map_owners(game),
         game.turn().active_nation,
         |id| assets.indexed_picture(id),
     );
