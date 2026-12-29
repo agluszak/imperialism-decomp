@@ -50,6 +50,62 @@ fn game_context() -> LegacyGameStateContext {
 }
 
 #[test]
+fn truncated_saves_are_rejected_before_projection() {
+    let bytes = LegacySaveV62::parse(RETAIL_FIXTURE).to_bytes();
+    for end in [
+        0,
+        7,
+        8,
+        11,
+        MARKET_ABSOLUTE_OFFSET_V62,
+        bytes.len() / 2,
+        bytes.len() - 32,
+        bytes.len() - 1,
+    ] {
+        assert!(
+            matches!(
+                load_game_from_bytes(&bytes[..end], game_context()),
+                Err(LoadGameError::Truncated)
+            ),
+            "truncated save ending at byte {end}"
+        );
+    }
+    load_game_from_bytes(&bytes, game_context()).unwrap();
+}
+
+#[test]
+fn truncated_mission_tag_and_class_name_are_rejected_before_dispatch() {
+    let class = b"TDefendProvinceMission";
+    let start = MIDGAME_NAVY_FIXTURE
+        .windows(class.len())
+        .position(|bytes| bytes == class)
+        .unwrap();
+    // MFC writes a two-byte class tag, schema and name length before the name.
+    for end in [start - 5, start - 1, start + 1] {
+        assert!(matches!(
+            load_game_from_bytes(&MIDGAME_NAVY_FIXTURE[..end], game_context()),
+            Err(LoadGameError::Truncated)
+        ));
+    }
+}
+
+#[test]
+fn missing_navy_mission_terminator_rejects_the_save() {
+    let class = b"TControlSeaZoneMission";
+    let start = MIDGAME_NAVY_FIXTURE
+        .windows(class.len())
+        .position(|bytes| bytes == class)
+        .unwrap();
+    // The common fields, two zones and four equipage words precede the ship list.
+    let ships = start + class.len() + 11 + 4 + 16;
+    assert_eq!(&MIDGAME_NAVY_FIXTURE[ships..ships + 4], &[0, 0, 0xff, 0xff]);
+    assert!(matches!(
+        load_game_from_bytes(&MIDGAME_NAVY_FIXTURE[..ships + 2], game_context()),
+        Err(LoadGameError::Truncated)
+    ));
+}
+
+#[test]
 fn retail_manual_and_autosave_phases_resume_on_the_strategic_map() {
     for saved_phase in [PhaseCode::HOME_PLACEMENT, PhaseCode::RETURN_TO_MAP] {
         let mut save = LegacySaveV62::parse(RETAIL_FIXTURE);

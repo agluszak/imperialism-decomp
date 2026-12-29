@@ -216,7 +216,7 @@ pub fn load_game_from_bytes(
     if version != SAVE_FORMAT_VERSION {
         return Err(LoadGameError::UnsupportedVersion(version));
     }
-    let save = LegacySaveV62::parse(bytes);
+    let save = LegacySaveV62::try_parse(bytes).ok_or(LoadGameError::Truncated)?;
     let mut game = save.game_state(context);
     match game.turn().phase() {
         PhaseCode::STRATEGIC_MAP | PhaseCode::CAPITAL_SELECTION => {}

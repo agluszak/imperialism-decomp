@@ -1,29 +1,41 @@
 pub(crate) struct LegacyStream<'a> {
-    bytes: &'a [u8],
-    position: usize,
+    // Some(&[]) is a complete read to the end. None records a short read
+    // permanently, including one inside a fixed-size array initializer.
+    remaining: Option<&'a [u8]>,
 }
 
 impl<'a> LegacyStream<'a> {
     pub(crate) const fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, position: 0 }
+        Self {
+            remaining: Some(bytes),
+        }
     }
 
-    pub(crate) fn read_bytes(&mut self, length: usize) -> &'a [u8] {
-        let start = self.position;
-        self.position += length;
-        &self.bytes[start..self.position]
+    pub(crate) fn is_truncated(&self) -> bool {
+        self.remaining.is_none()
     }
 
+    pub(crate) fn read_bytes(&mut self, length: usize) -> Option<&'a [u8]> {
+        let (bytes, rest) = self.remaining.take()?.split_at_checked(length)?;
+        self.remaining = Some(rest);
+        Some(bytes)
+    }
+
+    // Fixed-width fields can finish building their record after EOF. The
+    // enclosing decoder must discard it if is_truncated() is true.
     pub(crate) fn read_array<const N: usize>(&mut self) -> [u8; N] {
-        self.read_bytes(N).try_into().unwrap()
+        match self.read_bytes(N) {
+            Some(bytes) => bytes.try_into().expect("read_bytes returned N bytes"),
+            None => [0; N],
+        }
     }
 
     pub(crate) fn skip(&mut self, length: usize) {
-        self.read_bytes(length);
+        let _ = self.read_bytes(length);
     }
 
     pub(crate) fn read_u8(&mut self) -> u8 {
-        self.read_bytes(1)[0]
+        self.read_array::<1>()[0]
     }
 
     pub(crate) fn read_i8(&mut self) -> i8 {
@@ -67,7 +79,7 @@ impl<'a> LegacyStream<'a> {
                 self.read_le_u32() as usize
             }
         };
-        String::from_utf8_lossy(self.read_bytes(length)).into_owned()
+        String::from_utf8_lossy(self.read_bytes(length).unwrap_or_default()).into_owned()
     }
 }
 

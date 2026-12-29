@@ -4,7 +4,12 @@ use crate::legacy_stream::LegacyStream;
 use imperialism_core::*;
 
 impl LegacySaveV62 {
+    /// Decode a known-complete v62 fixture or oracle capture.
     pub fn parse(bytes: &[u8]) -> Self {
+        Self::try_parse(bytes).expect("truncated v62 save")
+    }
+
+    pub(super) fn try_parse(bytes: &[u8]) -> Option<Self> {
         let mut stream = LegacyStream::new(bytes);
 
         // The caller has selected the retail v62 reader. These fields remain in the
@@ -13,14 +18,14 @@ impl LegacySaveV62 {
         let header = LegacySaveHeader {
             format_version: stream.read_le_u32(),
             saved_session_slot: stream.read_le_i32(),
-            save_label: fixed_text(stream.read_bytes(SAVE_LABEL_LENGTH)),
+            save_label: fixed_text(stream.read_bytes(SAVE_LABEL_LENGTH)?),
             preview_owner_nation_by_tile: (0..STRATEGIC_TILE_COUNT)
                 .map(|_| stream.read_i8())
                 .collect(),
             preview_economic_year_offset: stream.read_le_i16(),
             preview_difficulty: stream.read_u8(),
             preview_active_nation: stream.read_u8(),
-            preview_active_nation_name: fixed_text(stream.read_bytes(ACTIVE_NATION_NAME_LENGTH)),
+            preview_active_nation_name: fixed_text(stream.read_bytes(ACTIVE_NATION_NAME_LENGTH)?),
         };
 
         let language_code = stream.read_le_u32();
@@ -73,10 +78,13 @@ impl LegacySaveV62 {
         let market = read_trade_market(&mut stream);
         let diplomacy = read_diplomacy_state(&mut stream);
         let technology = read_technology_state(&mut stream);
-        let map = read_map(&mut stream);
+        let map = read_map(&mut stream)?;
         let ocean = read_ocean(&mut stream);
         let navy = read_navy(&mut stream);
         let army_reports = read_army_reports(&mut stream);
+        if stream.is_truncated() {
+            return None;
+        }
 
         // MFC shares one class/object index space across all mission queues;
         // index zero is the null pointer.
@@ -93,7 +101,7 @@ impl LegacySaveV62 {
                     &mut stream,
                     foreign_policy_id,
                     &mut archive,
-                )))
+                )?))
             } else {
                 LegacyMajorNationState::Other(Box::new(read_great_power_record(
                     &mut stream,
@@ -113,7 +121,10 @@ impl LegacySaveV62 {
 
         // TViewMgr, TMacViewMgr, and TNewsMgr persist no fields beyond TObject.
         let help = read_help_manager(&mut stream);
-        Self {
+        if stream.is_truncated() {
+            return None;
+        }
+        Some(Self {
             header,
             simulation,
             animator_idle_frequency,
@@ -127,7 +138,7 @@ impl LegacySaveV62 {
             major_nations,
             minor_nations,
             help,
-        }
+        })
     }
 }
 
@@ -153,17 +164,17 @@ fn read_auto_great_power_record(
     stream: &mut LegacyStream<'_>,
     foreign_policy_id: i16,
     archive: &mut Vec<Option<String>>,
-) -> LegacyAutoGreatPowerState {
+) -> Option<LegacyAutoGreatPowerState> {
     let great_power = read_great_power_record(stream, foreign_policy_id);
     let (auto_prefix, mission_count) = read_auto_great_power_prefix(stream);
     let missions = (0..mission_count)
         .map(|_| read_mfc_mission(stream, archive))
-        .collect();
-    LegacyAutoGreatPowerState {
+        .collect::<Option<_>>()?;
+    Some(LegacyAutoGreatPowerState {
         great_power,
         auto_prefix,
         missions,
-    }
+    })
 }
 
 fn read_minor_record(stream: &mut LegacyStream<'_>) -> LegacyMinorState {
@@ -251,8 +262,8 @@ pub(super) fn read_technology_state(stream: &mut LegacyStream<'_>) -> LegacyTech
     }
 }
 
-fn read_map(stream: &mut LegacyStream<'_>) -> LegacyMapState {
-    LegacyMapState {
+fn read_map(stream: &mut LegacyStream<'_>) -> Option<LegacyMapState> {
+    Some(LegacyMapState {
         view_origin_tile: stream.read_le_i16(),
         map_data_ready: stream.read_u8(),
         recruit_search_active: stream.read_u8(),
@@ -261,12 +272,12 @@ fn read_map(stream: &mut LegacyStream<'_>) -> LegacyMapState {
         no_horizontal_wrap: stream.read_u8(),
         tiles: (0..STRATEGIC_TILE_COUNT)
             .map(|_| read_terrain_tile(stream))
-            .collect(),
+            .collect::<Option<_>>()?,
         provinces: (0..super::PROVINCE_COUNT)
             .map(|_| read_province(stream))
-            .collect(),
+            .collect::<Option<_>>()?,
         pending_river_mouth_tile: stream.read_le_i16(),
-    }
+    })
 }
 
 fn read_ocean(stream: &mut LegacyStream<'_>) -> LegacyOceanState {
@@ -489,7 +500,11 @@ fn read_fixed_record_list(stream: &mut LegacyStream<'_>) -> LegacyFixedRecordLis
     let record_size = stream.read_le_u16();
     let record_count = stream.read_le_u32();
     let records = (0..record_count)
-        .map(|_| stream.read_bytes(usize::from(record_size)).to_vec())
+        .map_while(|_| {
+            stream
+                .read_bytes(usize::from(record_size))
+                .map(<[u8]>::to_vec)
+        })
         .collect();
     LegacyFixedRecordList {
         record_size,
@@ -617,6 +632,9 @@ fn read_city(stream: &mut LegacyStream<'_>) -> LegacyCityState {
 
 fn read_city_transport_requests(stream: &mut LegacyStream<'_>) -> Vec<LegacyCityTransportRequest> {
     let list = read_fixed_record_list(stream);
+    if stream.is_truncated() {
+        return Vec::new();
+    }
     assert_eq!(list.record_size, 4, "retail city transport record size");
     list.records
         .into_iter()
@@ -752,7 +770,7 @@ fn read_great_power_post_city(stream: &mut LegacyStream<'_>) -> LegacyGreatPower
 
 fn read_town(stream: &mut LegacyStream<'_>) -> LegacyTown {
     LegacyTown {
-        name: fixed_text(stream.read_bytes(0x10)),
+        name: fixed_text(&stream.read_array::<0x10>()),
         tile_index: stream.read_le_i16(),
         opaque_fields: read_short_array(stream),
         created_turn: stream.read_le_i16(),
@@ -794,7 +812,7 @@ fn read_auto_great_power_prefix(
 fn read_mfc_mission(
     stream: &mut LegacyStream<'_>,
     archive: &mut Vec<Option<String>>,
-) -> LegacyMission {
+) -> Option<LegacyMission> {
     const NEW_CLASS_TAG: u16 = 0xffff;
     const CLASS_TAG: u16 = 0x8000;
     const BIG_TAG: u16 = 0x7fff;
@@ -803,7 +821,7 @@ fn read_mfc_mission(
     let class = if word_tag == NEW_CLASS_TAG {
         stream.skip(2);
         let name_length = usize::from(stream.read_le_u16());
-        let name = lossy_text(stream.read_bytes(name_length));
+        let name = lossy_text(stream.read_bytes(name_length)?);
         archive.push(Some(name.clone()));
         name
     } else {
@@ -812,12 +830,15 @@ fn read_mfc_mission(
         } else {
             usize::from(word_tag & !CLASS_TAG)
         };
+        if stream.is_truncated() {
+            return None;
+        }
         archive[class_index].clone().unwrap()
     };
 
     // ReadObject reserves the object index before invoking Serialize, allowing cycles.
     archive.push(None);
-    read_mission_payload(stream, &class)
+    Some(read_mission_payload(stream, &class))
 }
 
 fn read_mission_payload(stream: &mut LegacyStream<'_>, class: &str) -> LegacyMission {
@@ -903,7 +924,7 @@ fn read_navy_mission(stream: &mut LegacyStream<'_>) -> LegacyNavyMission {
     let mut ship_ordinals = Vec::new();
     loop {
         let ordinal = stream.read_le_i16();
-        if ordinal < 0 {
+        if ordinal < 0 || stream.is_truncated() {
             break;
         }
         ship_ordinals.push(ordinal);
@@ -918,9 +939,9 @@ fn read_navy_mission(stream: &mut LegacyStream<'_>) -> LegacyNavyMission {
     }
 }
 
-fn read_terrain_tile(stream: &mut LegacyStream<'_>) -> LegacyTerrainTile {
-    let bytes = stream.read_bytes(TERRAIN_TILE_SERIALIZED_SIZE);
-    LegacyTerrainTile {
+fn read_terrain_tile(stream: &mut LegacyStream<'_>) -> Option<LegacyTerrainTile> {
+    let bytes = stream.read_bytes(TERRAIN_TILE_SERIALIZED_SIZE)?;
+    Some(LegacyTerrainTile {
         terrain_kind: bytes[0] as i8,
         sprite_variant: bytes[1],
         river_sprite: bytes[2],
@@ -946,13 +967,13 @@ fn read_terrain_tile(stream: &mut LegacyStream<'_>) -> LegacyTerrainTile {
         rail_flags: bytes[0x17],
         tile_action_ordinal: le_i16_at(bytes, 0x1a),
         active_flags: le_u16_at(bytes, 0x1c),
-    }
+    })
 }
 
-fn read_province(stream: &mut LegacyStream<'_>) -> LegacyProvince {
-    let bytes = stream.read_bytes(PROVINCE_FIXED_SERIALIZED_SIZE);
+fn read_province(stream: &mut LegacyStream<'_>) -> Option<LegacyProvince> {
+    let bytes = stream.read_bytes(PROVINCE_FIXED_SERIALIZED_SIZE)?;
     let name = stream.read_mfc_string();
-    LegacyProvince {
+    Some(LegacyProvince {
         owner_nation: bytes[0] as i8,
         former_owner_nation: bytes[1] as i8,
         development_stage: bytes[2] as i8,
@@ -985,7 +1006,7 @@ fn read_province(stream: &mut LegacyStream<'_>) -> LegacyProvince {
         resource_presence_mask: bytes[0xa2] as i8,
         region_class: bytes[0xa3] as i8,
         name,
-    }
+    })
 }
 
 pub(super) fn read_game_setup(stream: &mut LegacyStream<'_>) -> LegacyGameSetup {
