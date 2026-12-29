@@ -59,6 +59,7 @@ mod territory;
 pub(crate) mod test_support;
 mod trade;
 mod trade_phase;
+mod transport;
 mod turn_advice;
 mod turn_flow;
 mod turn_tail;
@@ -199,8 +200,9 @@ pub use technology::{
 pub use territory::{
     CountryStatus, FortLevel, FortLevelTable, ProvinceDevelopmentStage, ProvinceState,
 };
-pub use trade::{PlayerTradeOrder, TransportAllocation, TransportRowStatus};
+pub use trade::PlayerTradeOrder;
 pub use trade_phase::{PendingTradeOffer, TradeAdvice, TradeProgress, TradeSession};
+pub use transport::{TransportAllocation, TransportRowStatus};
 pub use turn_advice::{CityGap, ManagementScreen, TurnAdvice};
 pub use turn_flow::{
     CinematicKind, CouncilDecision, CouncilStage, Decade, DecadeTable, PhaseCode, ScenarioMapId,

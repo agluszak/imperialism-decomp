@@ -54,15 +54,15 @@ impl GameState {
     fn industrial_need(&self, buyer: MajorNationId, commodity: TradeCommodity) -> i16 {
         use TradeCommodity::*;
         let row = match commodity {
-            Cotton | Wool => TransportAllocation::COTTON_AND_WOOL,
-            Timber => TransportAllocation::TIMBER,
-            Coal => TransportAllocation::COAL,
-            Iron => TransportAllocation::IRON,
-            Oil => TransportAllocation::OIL,
-            Fabric => TransportAllocation::FABRIC,
-            Lumber | Paper => TransportAllocation::LUMBER,
-            Steel => TransportAllocation::STEEL,
-            Fuel => TransportAllocation::FUEL,
+            Cotton | Wool => TransportAllocation::CottonAndWool,
+            Timber => TransportAllocation::Timber,
+            Coal => TransportAllocation::Coal,
+            Iron => TransportAllocation::Iron,
+            Oil => TransportAllocation::Oil,
+            Fabric => TransportAllocation::Fabric,
+            Lumber | Paper => TransportAllocation::Lumber,
+            Steel => TransportAllocation::Steel,
+            Fuel => TransportAllocation::Fuel,
             Horses | Clothing | Furniture | Hardware | Arms => return 0,
             Food => {
                 let city = self.nations.city(buyer);
@@ -104,7 +104,7 @@ mod tests {
         // Reserved fish meets the livestock need. Three more units are in stock.
         assert_eq!(game.industrial_need(buyer, TradeCommodity::Food), 3);
         assert_eq!(
-            game.transport_requirement(buyer, TransportAllocation::GRAIN),
+            game.transport_requirement(buyer, TransportAllocation::Grain),
             Some(99)
         );
         game.nations.major_mut(buyer).city.stockpile[ResourceKind::Grain] = 4;

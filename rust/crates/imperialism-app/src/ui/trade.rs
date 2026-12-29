@@ -46,39 +46,39 @@ const TRADE_ADVISORIES: [(FourCc, TradeAdvisory); 10] = [
     (fourcc!("food"), TradeAdvisory::Food),
     (
         fourcc!("cott"),
-        TradeAdvisory::Input(TransportAllocation::COTTON_AND_WOOL),
+        TradeAdvisory::Input(TransportAllocation::CottonAndWool),
     ),
     (
         fourcc!("wool"),
-        TradeAdvisory::Input(TransportAllocation::COTTON_AND_WOOL),
+        TradeAdvisory::Input(TransportAllocation::CottonAndWool),
     ),
     (
         fourcc!("timb"),
-        TradeAdvisory::Input(TransportAllocation::TIMBER),
+        TradeAdvisory::Input(TransportAllocation::Timber),
     ),
     (
         fourcc!("coal"),
-        TradeAdvisory::Input(TransportAllocation::COAL),
+        TradeAdvisory::Input(TransportAllocation::Coal),
     ),
     (
         fourcc!("iron"),
-        TradeAdvisory::Input(TransportAllocation::IRON),
+        TradeAdvisory::Input(TransportAllocation::Iron),
     ),
     (
         fourcc!("oil "),
-        TradeAdvisory::Input(TransportAllocation::OIL),
+        TradeAdvisory::Input(TransportAllocation::Oil),
     ),
     (
         fourcc!("fabr"),
-        TradeAdvisory::Input(TransportAllocation::FABRIC),
+        TradeAdvisory::Input(TransportAllocation::Fabric),
     ),
     (
         fourcc!("lumb"),
-        TradeAdvisory::Input(TransportAllocation::LUMBER),
+        TradeAdvisory::Input(TransportAllocation::Lumber),
     ),
     (
         fourcc!("stee"),
-        TradeAdvisory::Input(TransportAllocation::STEEL),
+        TradeAdvisory::Input(TransportAllocation::Steel),
     ),
 ];
 

@@ -18,24 +18,24 @@ use imperialism_core::*;
 use imperialism_formats::*;
 
 const TRANSPORT_ROWS: [(FourCc, TransportAllocation); 18] = [
-    (fourcc!("fish"), TransportAllocation::FISH_AND_LIVESTOCK),
-    (fourcc!("prod"), TransportAllocation::FRUIT),
-    (fourcc!("grai"), TransportAllocation::GRAIN),
-    (fourcc!("timb"), TransportAllocation::TIMBER),
-    (fourcc!("lumb"), TransportAllocation::LUMBER),
-    (fourcc!("furn"), TransportAllocation::FURNITURE),
-    (fourcc!("coal"), TransportAllocation::COAL),
-    (fourcc!("iron"), TransportAllocation::IRON),
-    (fourcc!("stee"), TransportAllocation::STEEL),
-    (fourcc!("hard"), TransportAllocation::HARDWARE),
-    (fourcc!("cott"), TransportAllocation::COTTON_AND_WOOL),
-    (fourcc!("fabr"), TransportAllocation::FABRIC),
-    (fourcc!("clot"), TransportAllocation::CLOTHING),
-    (fourcc!("oil "), TransportAllocation::OIL),
-    (fourcc!("fuel"), TransportAllocation::FUEL),
-    (fourcc!("hors"), TransportAllocation::HORSES),
-    (fourcc!("gold"), TransportAllocation::GOLD),
-    (fourcc!("gems"), TransportAllocation::GEMS),
+    (fourcc!("fish"), TransportAllocation::FishAndLivestock),
+    (fourcc!("prod"), TransportAllocation::Fruit),
+    (fourcc!("grai"), TransportAllocation::Grain),
+    (fourcc!("timb"), TransportAllocation::Timber),
+    (fourcc!("lumb"), TransportAllocation::Lumber),
+    (fourcc!("furn"), TransportAllocation::Furniture),
+    (fourcc!("coal"), TransportAllocation::Coal),
+    (fourcc!("iron"), TransportAllocation::Iron),
+    (fourcc!("stee"), TransportAllocation::Steel),
+    (fourcc!("hard"), TransportAllocation::Hardware),
+    (fourcc!("cott"), TransportAllocation::CottonAndWool),
+    (fourcc!("fabr"), TransportAllocation::Fabric),
+    (fourcc!("clot"), TransportAllocation::Clothing),
+    (fourcc!("oil "), TransportAllocation::Oil),
+    (fourcc!("fuel"), TransportAllocation::Fuel),
+    (fourcc!("hors"), TransportAllocation::Horses),
+    (fourcc!("gold"), TransportAllocation::Gold),
+    (fourcc!("gems"), TransportAllocation::Gems),
 ];
 
 #[derive(Component)]
@@ -133,8 +133,8 @@ fn bind_transport_screen(
                 step
             });
         let unit_value = match allocation {
-            TransportAllocation::GOLD => Some(200),
-            TransportAllocation::GEMS => Some(500),
+            TransportAllocation::Gold => Some(200),
+            TransportAllocation::Gems => Some(500),
             _ => None,
         };
         TransportRowView {
@@ -267,9 +267,9 @@ fn transport_hover_text(
 ) -> String {
     let allocation = row.allocation;
     let (resource, secondary) = allocation.resources();
-    let name = if allocation == TransportAllocation::COTTON_AND_WOOL {
+    let name = if allocation == TransportAllocation::CottonAndWool {
         transport_string(assets, 2)
-    } else if allocation == TransportAllocation::FISH_AND_LIVESTOCK {
+    } else if allocation == TransportAllocation::FishAndLivestock {
         transport_string(assets, 3)
     } else {
         assets.string(resource.name_string())
