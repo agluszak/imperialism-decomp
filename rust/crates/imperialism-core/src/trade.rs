@@ -235,13 +235,6 @@ impl GameState {
         }
     }
 
-    /// Queues or cancels the city's power-plant upgrade and applies its
-    /// corresponding treasury charge or refund.
-    pub fn set_power_plant_upgrade(&mut self, nation: MajorNationId, enabled: bool) {
-        let MajorNation { common, city, .. } = &mut self.nations.majors[&nation];
-        city.set_power_plant_upgrade(&mut common.treasury, enabled);
-    }
-
     /// Moves one resource into city stock, limited by both the resource need
     /// and unused transport capacity.
     pub fn direct_transport(
