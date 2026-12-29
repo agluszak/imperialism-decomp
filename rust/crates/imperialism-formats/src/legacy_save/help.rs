@@ -185,11 +185,39 @@ impl HelpIndex {
             set.flag = 1;
         }
     }
+
+    pub fn trade_advice_detail_level(&self) -> i16 {
+        self.trade_advice_detail_level
+    }
+
+    /// THelpMgr::ToggleTradeAdvice (0x503b90) leaves unknown save values alone.
+    pub fn cycle_trade_advice(&mut self) {
+        self.trade_advice_detail_level = match self.trade_advice_detail_level {
+            0 => 1,
+            1 => 2,
+            2 => 0,
+            other => other,
+        };
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trade_advice_cycles_only_the_three_known_detail_levels() {
+        let initial = HelpIndex::default();
+        assert_eq!(initial.trade_advice_detail_level(), 1);
+        for (from, to) in [(-1, -1), (0, 1), (1, 2), (2, 0), (3, 3)] {
+            let mut index = HelpIndex::from_records(initial.records(), [4; 5], from);
+            index.cycle_trade_advice();
+            assert_eq!(
+                index,
+                HelpIndex::from_records(initial.records(), [4; 5], to)
+            );
+        }
+    }
 
     #[test]
     fn new_index_matches_the_retail_save() {

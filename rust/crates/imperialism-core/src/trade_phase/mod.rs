@@ -1,5 +1,6 @@
 //! Retail `TSimMgr::DoTrade` as a resumable trade-phase continuation.
 
+mod advice;
 mod ai_bids;
 mod ai_replies;
 mod bids;
@@ -8,6 +9,7 @@ mod prepare;
 
 use crate::market::all_trade_commodities;
 use crate::*;
+pub use advice::TradeAdvice;
 use serde::{Deserialize, Serialize};
 
 pub(super) const DEAL_CATEGORY_ORDER: [TradeCommodity; TradeCommodity::LENGTH] = [
