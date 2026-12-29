@@ -327,6 +327,7 @@ impl GameState {
 
         if let Some(old_owner) = MajorNationId::from_nation(old_owner) {
             if let Some(auto) = self.nations.majors[&old_owner].auto.as_mut() {
+                auto.province_targets[province] = AiTargetState::Unmarked;
                 if let Some(id) = self.missions.iter().find_map(|(&id, mission)| {
                     (mission.nation == old_owner.nation()
                         && matches!(
@@ -336,9 +337,8 @@ impl GameState {
                         ))
                     .then_some(id)
                 }) {
-                    self.missions.shift_remove(&id);
+                    self.remove_mission(id);
                 }
-                auto.province_targets[province] = AiTargetState::Unmarked;
             }
             // KillUnitsIn first removes the old owner's civilians in this province.
             self.remove_civilians_where(|unit, map| {
@@ -348,17 +348,18 @@ impl GameState {
                         .tile()
                         .is_some_and(|tile| map[tile].province == Some(province))
             });
-            self.nations.majors[&old_owner].lose_province(
-                old_owner,
-                province,
-                &mut self.military_units,
-                &mut self.missions,
-            );
-        } else {
-            let old_owner = MinorNationId::new(old_owner.get());
             self.nations
-                .minors
-                .get_mut(&old_owner)
+                .major_mut(old_owner)
+                .common
+                .lose_province(province);
+            // TGreatPower::LoseProvince frees detached units. Troops still
+            // stationed in the lost province survive until eliminated in combat.
+            self.remove_military_units_where(|_, unit| {
+                unit.nation == old_owner.nation() && unit.stationed_province.is_none()
+            });
+        } else {
+            self.nations
+                .common_mut(old_owner)
                 .expect("owned province requires its minor nation to be present")
                 .lose_province(province);
             self.handle_minor_province_loss(&linked_tiles, new_owner);

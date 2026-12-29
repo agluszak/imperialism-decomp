@@ -5,7 +5,7 @@ use crate::military::{
 };
 use crate::navy_orders::{
     NAVY_DESCRIPTORS, NavyPriorityComponent, NavyPriorityTable, navy_category_baselines,
-    navy_state, ship_priority_contribution, ship_stock_cap,
+    ship_priority_contribution, ship_stock_cap,
 };
 use crate::*;
 
@@ -642,7 +642,7 @@ impl GameState {
             }
         }
         for id in remove {
-            self.missions.shift_remove(&id);
+            self.remove_mission(id);
         }
     }
 
@@ -688,7 +688,7 @@ impl GameState {
             let mission = &self.missions[&id];
             let mut eligible =
                 marker == 0 || marker & available_class_mask == marker || mission.state == 0;
-            if eligible && marker & 1 != 0 && army_state(&mission.data).is_none() {
+            if eligible && marker & 1 != 0 && mission.data.army().is_none() {
                 eligible = false;
             }
             if eligible && marker != 0 {
@@ -712,7 +712,7 @@ impl GameState {
         self.missions
             .values()
             .filter(|mission| mission.nation == nation)
-            .filter_map(|mission| army_state(&mission.data))
+            .filter_map(|mission| mission.data.army())
             .map(|army| army.units.iter().copied().collect())
             .collect()
     }
@@ -758,10 +758,7 @@ impl GameState {
             let mut best_mission = None;
             let mut eligible_runner_up = None;
             for (&id, candidate) in &self.missions {
-                if candidate.nation != nation
-                    || candidate.held
-                    || army_state(&candidate.data).is_none()
-                {
+                if candidate.nation != nation || candidate.held || candidate.data.army().is_none() {
                     continue;
                 }
                 let candidate_score = army_remaining_priority(self, candidate);
@@ -836,7 +833,7 @@ impl GameState {
             let Some(unit_id) = best_unit else {
                 return;
             };
-            let Some(army) = army_state_mut(&mut self.missions[&mission_id].data) else {
+            let Some(army) = self.missions[&mission_id].data.army_mut() else {
                 return;
             };
             army.units.insert(unit_id);
@@ -1070,7 +1067,7 @@ impl GameState {
 }
 
 fn accumulate_development_lack(state: &GameState, mission: &MissionState, pools: &mut [i32; 9]) {
-    if let Some(army) = army_state(&mission.data) {
+    if let Some(army) = mission.data.army() {
         let actual = army_vector(state, mission).components();
         let required = army.required_equipage_bits.map(f32::from_bits);
         for index in 0..5 {
@@ -1083,7 +1080,7 @@ fn accumulate_development_lack(state: &GameState, mission: &MissionState, pools:
         }
     }
 
-    let Some(navy) = navy_state(&mission.data) else {
+    let Some(navy) = mission.data.navy() else {
         return;
     };
     let active_target = match navy.state {
@@ -1289,34 +1286,6 @@ fn mission_efficiency(mission: &MissionState) -> f32 {
     f32::from_bits(mission.importance_bits) / cost
 }
 
-fn army_state(data: &MissionData) -> Option<&ArmyMissionState> {
-    match data {
-        MissionData::AttackProvince(attack) | MissionData::Invade { attack, .. } => {
-            Some(&attack.army)
-        }
-        MissionData::DefendProvince { army, .. } => Some(army),
-        MissionData::ControlSeaZone(_)
-        | MissionData::Escort(_)
-        | MissionData::ScatteredShips(_)
-        | MissionData::BlockadePort { .. }
-        | MissionData::Beachhead(_) => None,
-    }
-}
-
-fn army_state_mut(data: &mut MissionData) -> Option<&mut ArmyMissionState> {
-    match data {
-        MissionData::AttackProvince(attack) | MissionData::Invade { attack, .. } => {
-            Some(&mut attack.army)
-        }
-        MissionData::DefendProvince { army, .. } => Some(army),
-        MissionData::ControlSeaZone(_)
-        | MissionData::Escort(_)
-        | MissionData::ScatteredShips(_)
-        | MissionData::BlockadePort { .. }
-        | MissionData::Beachhead(_) => None,
-    }
-}
-
 fn army_target(data: &MissionData) -> Option<ProvinceId> {
     match data {
         MissionData::AttackProvince(attack) | MissionData::Invade { attack, .. } => {
@@ -1329,7 +1298,7 @@ fn army_target(data: &MissionData) -> Option<ProvinceId> {
 
 fn army_vector(state: &GameState, mission: &MissionState) -> ActionClassScores {
     let mut scores = ActionClassScores::default();
-    let Some(army) = army_state(&mission.data) else {
+    let Some(army) = mission.data.army() else {
         return scores;
     };
     let target = army_target(&mission.data);
@@ -1346,7 +1315,7 @@ fn army_vector(state: &GameState, mission: &MissionState) -> ActionClassScores {
 }
 
 fn army_satisfaction(state: &GameState, mission: &MissionState) -> f32 {
-    let Some(army) = army_state(&mission.data) else {
+    let Some(army) = mission.data.army() else {
         return 0.0;
     };
     let actual = army_vector(state, mission).components();
@@ -1376,7 +1345,7 @@ fn army_remaining_priority(state: &GameState, mission: &MissionState) -> f32 {
 }
 
 fn army_lack_profile(state: &GameState, mission: &MissionState) -> [f32; 5] {
-    let army = army_state(&mission.data).expect("army mission has army state");
+    let army = mission.data.army().expect("army mission has army state");
     let actual = army_vector(state, mission).components();
     let required = army.required_equipage_bits.map(f32::from_bits);
     let mut lack = [0.0; 5];
@@ -1459,7 +1428,7 @@ fn defend_pressure_scale(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::game_state;
+    use crate::test_support::{defend_mission, game_state};
 
     fn ship(_id: usize, selection: ShipSelection) -> ShipState {
         ShipState {
@@ -1495,24 +1464,6 @@ mod tests {
             0,
             String::new(),
         );
-    }
-
-    fn defend_mission(nation: NationId, province: ProvinceId) -> MissionState {
-        MissionState {
-            nation,
-            data: MissionData::DefendProvince {
-                province,
-                army: ArmyMissionState {
-                    required_equipage_bits: [0; 5],
-                    units: Default::default(),
-                },
-            },
-            path_nation: None,
-            state: 2,
-            importance_bits: 0,
-            held: false,
-            marker: 0,
-        }
     }
 
     #[test]

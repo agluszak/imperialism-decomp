@@ -194,3 +194,21 @@ pub(crate) fn game_state() -> GameState {
     state.map[TileId::new(1)].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(0)));
     state
 }
+
+pub(crate) fn defend_mission(nation: NationId, province: ProvinceId) -> MissionState {
+    MissionState {
+        nation,
+        data: MissionData::DefendProvince {
+            province,
+            army: ArmyMissionState {
+                required_equipage_bits: [0; 5],
+                units: Default::default(),
+            },
+        },
+        path_nation: None,
+        state: 2,
+        importance_bits: 0,
+        held: false,
+        marker: 0,
+    }
+}

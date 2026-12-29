@@ -1884,8 +1884,8 @@ impl Battle {
         let attacker_won = self.outcome == BattleOutcome::AttackerWon;
         let destroyed = self.apply_changes(state);
         state.resolve_land_battle(attacker_won);
-        for source in destroyed {
-            detach_unit(state, source);
+        if !destroyed.is_empty() {
+            state.remove_military_units_where(|id, _| destroyed.contains(&id));
         }
     }
 
@@ -1923,43 +1923,21 @@ impl Battle {
         self.compute_reachable(unit);
     }
 
-    fn apply_changes(&mut self, state: &mut GameState) -> Vec<MilitaryUnitId> {
-        let mut destroyed = Vec::new();
+    fn apply_changes(&self, state: &mut GameState) -> indexmap::IndexSet<MilitaryUnitId> {
+        let mut destroyed = indexmap::IndexSet::new();
         for side in [BattleSide::Attacker, BattleSide::Defender] {
-            let lists = [
-                self.sides[side].units.clone(),
-                self.sides[side].secondary.clone(),
-            ];
-            for list in lists {
-                for idx in list {
-                    let source = self.units[idx].source;
-                    let strength = self.units[idx].strength as i16;
-                    state.military_units[&source].strength = strength;
-                    if strength == 0 {
-                        destroyed.push(source);
-                    }
+            let army = &self.sides[side];
+            for &idx in army.units.iter().chain(&army.secondary) {
+                let unit = &self.units[idx];
+                let strength = unit.strength as i16;
+                state.military_units[&unit.source].strength = strength;
+                if strength == 0 {
+                    destroyed.insert(unit.source);
                 }
             }
         }
         destroyed
     }
-}
-
-fn detach_unit(state: &mut GameState, id: MilitaryUnitId) {
-    for mission in state.missions.values_mut() {
-        match &mut mission.data {
-            MissionData::DefendProvince { army, .. }
-            | MissionData::AttackProvince(AttackMissionState { army, .. })
-            | MissionData::Invade {
-                attack: AttackMissionState { army, .. },
-                ..
-            } => {
-                army.units.shift_remove(&id);
-            }
-            _ => {}
-        }
-    }
-    state.military_units.shift_remove(&id);
 }
 
 fn combat_category(kind: MilitaryUnitKind) -> TacticalCombatClass {

@@ -352,8 +352,23 @@ impl GameState {
     }
 
     fn remove_major_nation(&mut self, major: MajorNationId) {
-        self.nations.remove_major(major);
         let removed = major.nation();
+        // TAutoGreatPower::Free releases missions before TGreatPower and
+        // TCountry release their queues and unit lists. Published reports
+        // and the independent naval roster belong to other managers.
+        let missions: Vec<_> = self
+            .missions
+            .iter()
+            .rev()
+            .filter_map(|(&id, mission)| (mission.nation == removed).then_some(id))
+            .collect();
+        for id in missions {
+            self.remove_mission(id);
+        }
+        self.pending.nations[major] = NationPendingWork::default();
+        self.remove_civilians_where(|unit, _| unit.nation == removed);
+        self.remove_military_units_where(|_, unit| unit.nation == removed);
+        self.nations.remove_major(major);
         for other in NationId::all() {
             self.diplomacy.relationships[removed][other] = DiplomaticRelationship::Peace;
             self.diplomacy.relationships[other][removed] = DiplomaticRelationship::Peace;
@@ -642,6 +657,117 @@ mod tests {
             assert!(!state.nations.major_is_present(eliminated));
             assert!(!state.event_eligible(eliminated.nation()));
             assert_eq!(state.nations.display_name(eliminated.nation()), None);
+        }
+    }
+
+    #[test]
+    fn elimination_releases_owned_units_missions_and_pending_work() {
+        let mut state = game_state();
+        let survivor = MajorNationId::new(0);
+        let eliminated = MajorNationId::new(3);
+        let province = ProvinceId::new(1);
+        let tile = TileId::new(2);
+        for major in MajorNationId::all().filter(|&id| id != eliminated) {
+            state.nations.append_owned_region_during_construction(
+                major.nation(),
+                ProvinceId::new(u16::from(major.get())),
+            );
+        }
+        for (number, nation) in [
+            (1, survivor.nation()),
+            (2, eliminated.nation()),
+            (3, survivor.nation()),
+        ] {
+            state.insert_civilian_unit(
+                CivilianUnitId::new(number),
+                CivilianUnitState::new(
+                    nation,
+                    CivilianUnitKind::Miner,
+                    CivilianLocation::OnMap(tile),
+                    CivilianWorkOrder::Idle,
+                    nation,
+                    0,
+                    true,
+                )
+                .unwrap(),
+            );
+            state.military_units.insert(
+                MilitaryUnitId::new(number + 3),
+                MilitaryUnitState::new(
+                    nation,
+                    MilitaryUnitKind::Minutemen,
+                    Some(province),
+                    MilitaryOrder::idle([None; 3], [None; 3]),
+                    nation,
+                    0,
+                    true,
+                    String::new(),
+                    500,
+                    MilitaryEra::First,
+                    0,
+                    0,
+                ),
+            );
+        }
+        for major in [survivor, eliminated] {
+            state.pending.nations[major].turn_summary.push(TurnSummary {
+                turn_tick: 1,
+                count: 1,
+                unit: ProducedUnit::Admiral,
+            });
+            let mut mission = crate::test_support::defend_mission(major.nation(), province);
+            mission
+                .data
+                .army_mut()
+                .unwrap()
+                .units
+                .extend(state.military_units.keys().copied());
+            let id = state.object_ids.mission();
+            state.insert_mission(id, mission);
+        }
+        let rng = state.rng;
+        assert_eq!(state.do_elimination_phase(), EliminationOutcome::Continue);
+        assert_eq!(state.rng, rng);
+        assert_eq!(state.nations.independent_major_count(), 6);
+        assert_eq!(
+            state.pending.nations[eliminated],
+            NationPendingWork::default()
+        );
+        assert_eq!(state.pending.nations[survivor].turn_summary.len(), 1);
+        assert_eq!(
+            state.civilian_chain_head_on_tile(tile),
+            Some(CivilianUnitId::new(3))
+        );
+        assert_eq!(
+            state
+                .civilians_on_tile(tile)
+                .map(|(_, u)| u.stack_depth)
+                .collect::<Vec<_>>(),
+            [1, 0]
+        );
+        let remaining = [MilitaryUnitId::new(4), MilitaryUnitId::new(6)];
+        assert!(state.military_units.keys().copied().eq(remaining));
+        assert_eq!(state.missions.len(), 1);
+        let mission = state.missions.values().next().unwrap();
+        assert_eq!(mission.nation, survivor.nation());
+        assert!(
+            mission
+                .data
+                .army()
+                .unwrap()
+                .units
+                .iter()
+                .copied()
+                .eq(remaining)
+        );
+        for other in NationId::all() {
+            for (a, b) in [(eliminated.nation(), other), (other, eliminated.nation())] {
+                assert_eq!(
+                    state.diplomacy.relationships[a][b],
+                    DiplomaticRelationship::Peace
+                );
+                assert_eq!(state.diplomacy.standings[a][b], 90);
+            }
         }
     }
 

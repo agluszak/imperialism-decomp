@@ -309,35 +309,11 @@ impl GameState {
 fn assigned_navy_ships(missions: &IndexMap<MissionId, MissionState>) -> Vec<ShipId> {
     let mut assigned = Vec::new();
     for mission in missions.values() {
-        if let Some(navy) = navy_state(&mission.data) {
+        if let Some(navy) = mission.data.navy() {
             assigned.extend(navy.ships.keys().copied());
         }
     }
     assigned
-}
-
-pub(crate) fn navy_state(data: &MissionData) -> Option<&NavyMissionState> {
-    match data {
-        MissionData::ControlSeaZone(navy)
-        | MissionData::Escort(navy)
-        | MissionData::ScatteredShips(navy)
-        | MissionData::Beachhead(navy) => Some(navy),
-        MissionData::BlockadePort { navy, .. } => Some(navy),
-        MissionData::Invade { beachhead, .. } => beachhead.as_ref(),
-        MissionData::AttackProvince(_) | MissionData::DefendProvince { .. } => None,
-    }
-}
-
-fn navy_state_mut(data: &mut MissionData) -> Option<&mut NavyMissionState> {
-    match data {
-        MissionData::ControlSeaZone(navy)
-        | MissionData::Escort(navy)
-        | MissionData::ScatteredShips(navy)
-        | MissionData::Beachhead(navy) => Some(navy),
-        MissionData::BlockadePort { navy, .. } => Some(navy),
-        MissionData::Invade { beachhead, .. } => beachhead.as_mut(),
-        MissionData::AttackProvince(_) | MissionData::DefendProvince { .. } => None,
-    }
 }
 
 const NAVY_CONTROL_PROFILE: NavyPriorityTable<i16> = NavyPriorityTable::from_array([40, 40, 20, 0]);

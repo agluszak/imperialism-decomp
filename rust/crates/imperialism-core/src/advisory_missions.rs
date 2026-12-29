@@ -607,7 +607,7 @@ impl GameState {
         if result == 0.0 {
             result = 1.0;
         }
-        let gps = self.num_great_powers() as f32;
+        let gps = self.nations.independent_major_count() as f32;
         (sum - -6.0) / (gps * result - -6.0)
     }
 
@@ -706,12 +706,6 @@ impl GameState {
             composite = f5 * f7 * f2 * f4;
         }
         composite
-    }
-
-    fn num_great_powers(&self) -> i32 {
-        MajorNationId::all()
-            .filter(|&nation| self.status_of(nation.nation()) == CountryStatus::Independent)
-            .count() as i32
     }
 
     fn weighted_neighbor_score(&self, province: ProvinceId) -> i32 {
