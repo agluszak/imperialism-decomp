@@ -10,7 +10,12 @@ import tempfile
 import time
 
 from tools.runtime.catalog import RuntimeTestSpec, apply_expected_failure
-from tools.runtime.protocol import read_json_file, validate_result, write_empty_captures_sidecar
+from tools.runtime.protocol import (
+    attach_captures_checksum,
+    read_json_file,
+    validate_result,
+    write_empty_captures_sidecar,
+)
 
 
 def _windows_path(path: Path) -> str:
@@ -69,7 +74,8 @@ def run_harness_selftest(
     else:
         try:
             validate_result(raw, spec.name, seed)
-        except ValueError as error:
+            attach_captures_checksum(raw, native_result_path)
+        except (ValueError, OSError) as error:
             captures_path = write_empty_captures_sidecar(
                 result_dir, f"{spec.name}.captures.json"
             )
