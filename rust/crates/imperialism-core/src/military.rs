@@ -55,6 +55,16 @@ impl GameState {
         self.missions.shift_insert(position, id, mission);
     }
 
+    /// TNavyMission::Free also retires its task force. Invasion missions
+    /// own their naval assignment through the beachhead.
+    pub(crate) fn remove_mission(&mut self, id: MissionId) {
+        if let Some(mission) = self.missions.shift_remove(&id)
+            && let Some(force) = mission.data.navy().and_then(|navy| navy.task_force)
+        {
+            self.free_task_force(force);
+        }
+    }
+
     pub(crate) fn army_unit_power(&self, nation: NationId) -> i32 {
         self.military_units
             .values()
@@ -920,6 +930,78 @@ pub enum MissionData {
         port_zone: OceanZoneId,
     },
     Beachhead(NavyMissionState),
+}
+
+impl MissionData {
+    pub(crate) fn navy(&self) -> Option<&NavyMissionState> {
+        match self {
+            Self::ControlSeaZone(navy)
+            | Self::Escort(navy)
+            | Self::ScatteredShips(navy)
+            | Self::Beachhead(navy) => Some(navy),
+            Self::BlockadePort { navy, .. } => Some(navy),
+            Self::Invade { beachhead, .. } => beachhead.as_ref(),
+            Self::AttackProvince(_) | Self::DefendProvince { .. } => None,
+        }
+    }
+
+    pub(crate) fn navy_mut(&mut self) -> Option<&mut NavyMissionState> {
+        match self {
+            Self::ControlSeaZone(navy)
+            | Self::Escort(navy)
+            | Self::ScatteredShips(navy)
+            | Self::Beachhead(navy) => Some(navy),
+            Self::BlockadePort { navy, .. } => Some(navy),
+            Self::Invade { beachhead, .. } => beachhead.as_mut(),
+            Self::AttackProvince(_) | Self::DefendProvince { .. } => None,
+        }
+    }
+
+    pub(crate) fn army(&self) -> Option<&ArmyMissionState> {
+        match self {
+            Self::AttackProvince(attack) | Self::Invade { attack, .. } => Some(&attack.army),
+            Self::DefendProvince { army, .. } => Some(army),
+            Self::ControlSeaZone(_)
+            | Self::Escort(_)
+            | Self::ScatteredShips(_)
+            | Self::BlockadePort { .. }
+            | Self::Beachhead(_) => None,
+        }
+    }
+
+    pub(crate) fn army_mut(&mut self) -> Option<&mut ArmyMissionState> {
+        match self {
+            Self::AttackProvince(attack) | Self::Invade { attack, .. } => Some(&mut attack.army),
+            Self::DefendProvince { army, .. } => Some(army),
+            Self::ControlSeaZone(_)
+            | Self::Escort(_)
+            | Self::ScatteredShips(_)
+            | Self::BlockadePort { .. }
+            | Self::Beachhead(_) => None,
+        }
+    }
+}
+
+impl GameState {
+    /// Casualties, detached troops and eliminated armies must leave both the
+    /// national roster and every assignment. Preserve surviving roster order.
+    pub(crate) fn remove_military_units_where(
+        &mut self,
+        remove: impl Fn(MilitaryUnitId, &MilitaryUnitState) -> bool,
+    ) {
+        let before = self.military_units.len();
+        self.military_units.retain(|&id, unit| !remove(id, unit));
+        if self.military_units.len() == before {
+            return;
+        }
+        for army in self
+            .missions
+            .values_mut()
+            .filter_map(|mission| mission.data.army_mut())
+        {
+            army.units.retain(|id| self.military_units.contains_key(id));
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

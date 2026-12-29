@@ -21,7 +21,19 @@ impl Nations {
         }
     }
 
-    pub fn major(&self, nation: crate::MajorNationId) -> &MajorNation {
+    /// Look up a live great power by slot. Eliminated powers leave holes in the roster.
+    pub fn try_major(&self, nation: MajorNationId) -> Option<&MajorNation> {
+        self.majors.get(&nation)
+    }
+
+    /// The remaining independent powers counted by TSimMgr::GetNumGPs.
+    pub fn independent_major_count(&self) -> usize {
+        self.majors()
+            .filter(|major| major.common.status() == CountryStatus::Independent)
+            .count()
+    }
+
+    pub fn major(&self, nation: MajorNationId) -> &MajorNation {
         &self.majors[&nation]
     }
 
@@ -83,9 +95,9 @@ impl Nations {
         self.common(nation)?.overlay_anchor_tile
     }
 
-    pub(crate) fn common(&self, nation: NationId) -> Option<&NationCommonState> {
+    pub fn common(&self, nation: NationId) -> Option<&NationCommonState> {
         if let Some(nation) = MajorNationId::from_nation(nation) {
-            self.majors.get(&nation).map(|nation| &nation.common)
+            self.try_major(nation).map(|nation| &nation.common)
         } else {
             self.minors
                 .get(&MinorNationId::new(nation.get()))
@@ -189,35 +201,6 @@ impl MajorNation {
         }
     }
 
-    /// Retail `TGreatPower::LoseProvince` after any `TAutoGreatPower`
-    /// pre-dispatch work has run.
-    pub(crate) fn lose_province(
-        &mut self,
-        nation: MajorNationId,
-        province: ProvinceId,
-        military_units: &mut IndexMap<MilitaryUnitId, MilitaryUnitState>,
-        missions: &mut IndexMap<MissionId, MissionState>,
-    ) {
-        self.common.lose_province(province);
-
-        let nation = nation.nation();
-        // Second pass frees already-detached military units (`tileIndex06 == -1`).
-        // Units still stationed in the lost province stay on the map.
-        military_units.retain(|_, unit| unit.nation != nation || unit.stationed_province.is_some());
-        for mission in missions.values_mut() {
-            if mission.nation != nation {
-                continue;
-            }
-            let army = match &mut mission.data {
-                MissionData::DefendProvince { army, .. } => army,
-                MissionData::AttackProvince(attack) => &mut attack.army,
-                MissionData::Invade { attack, .. } => &mut attack.army,
-                _ => continue,
-            };
-            army.units.retain(|id| military_units.contains_key(id));
-        }
-    }
-
     /// Retail `TGreatPower::AddProvince`.
     pub(crate) fn add_province(&mut self, province: ProvinceId) {
         self.common.add_province(province);
@@ -242,11 +225,6 @@ pub struct MinorNation {
 }
 
 impl MinorNation {
-    /// Retail `TMinor::LoseProvince`.
-    pub(crate) fn lose_province(&mut self, province: ProvinceId) {
-        self.common.lose_province(province);
-    }
-
     /// Retail `TMinor::AddProvince`.
     pub(crate) fn add_province(&mut self, province: ProvinceId) {
         self.common.add_province(province);
@@ -305,7 +283,7 @@ impl NationCommonState {
         self.owned_regions.len()
     }
 
-    fn lose_province(&mut self, province: ProvinceId) {
+    pub(crate) fn lose_province(&mut self, province: ProvinceId) {
         let position = self
             .owned_regions
             .iter()
