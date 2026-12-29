@@ -1024,9 +1024,9 @@ impl LegacySaveV62 {
             military_units.extend(nation.country.military_unit_states(nation_id));
         }
 
-        // The retail load path restores this counter before deserializing units.
-        // Every TUnit constructor increments it once, even though ReadFrom then
-        // replaces the unit's generated ID with the persisted ID.
+        // TSimMgr::ReadFrom restores the counter before units are loaded.
+        // Each military and civilian unit calls TUnit::IUnit once. ReadFrom
+        // restores the unit's saved ID but leaves that increment in place.
         let loaded_unit_count = (military_units.len() + civilian_units.len()) as i32;
         let persistent_unit_id_counter =
             self.simulation.persistent_unit_id_counter + loaded_unit_count;

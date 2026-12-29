@@ -1113,6 +1113,16 @@ mod tests {
         beginning_of_game()
     }
 
+    fn reloaded_fixture_state() -> GameState {
+        // Retail reconstructs each IUnit before restoring its saved ID.
+        let mut parts = crate::ui::test_support::beginning_of_game_parts();
+        let count = parts.military_units.len() + parts.civilian_units.len();
+        parts.unit_ids = imperialism_core::UnitIdAllocator::from_retail(
+            parts.unit_ids.current() + i32::try_from(count).unwrap(),
+        );
+        GameState::from_parts(parts)
+    }
+
     fn save_fixture(directory: &Path, slot: SaveSlot, session: &GameSession, label: &str) {
         let mut world = World::new();
         insert_game_session_world(&mut world, session.game.clone());
@@ -1356,7 +1366,7 @@ mod tests {
         let bytes = std::fs::read(retail_save_path(directory.path(), SaveSlot::Numbered(0)))
             .expect("Enter from the name field writes the selected save slot");
         let loaded = load_game_from_bytes(&bytes, runtime_context_for_load(Some(&game))).unwrap();
-        assert_eq!(loaded.game, game);
+        assert_eq!(loaded.game, reloaded_fixture_state());
         assert_ne!(loaded.help_index, HelpIndex::default());
         assert_eq!(loaded.help_index, app.world().resource::<Briefings>().0);
 
@@ -1409,7 +1419,7 @@ mod tests {
         let bytes = std::fs::read(retail_save_path(dir.path(), SaveSlot::Numbered(1))).unwrap();
         let loaded =
             load_game_from_bytes(&bytes, runtime_context_for_load(Some(&original))).unwrap();
-        assert_eq!(loaded.game, original);
+        assert_eq!(loaded.game, reloaded_fixture_state());
         assert_eq!(
             loaded_game_destination(&loaded.game),
             AppState::StrategicMap
@@ -1428,7 +1438,7 @@ mod tests {
             runtime_context_for_load(Some(&original)),
         )
         .unwrap();
-        assert_eq!(loaded.game, original);
+        assert_eq!(loaded.game, reloaded_fixture_state());
         let bytes = std::fs::read(retail_save_path(dir.path(), SaveSlot::Numbered(0))).unwrap();
         assert_eq!(
             peek_save_header(&bytes).map(|header| header.label),
