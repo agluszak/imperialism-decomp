@@ -30,7 +30,7 @@ impl GameState {
     /// Retail `TSimMgr::DoCityAndTransport`.
     pub fn do_city_and_transport(&mut self) {
         for nation in MajorNationId::all().rev() {
-            if !self.nation_eligible_for_optional_phase(nation) {
+            if !self.nation_is_eligible_for_optional_phase(nation.nation()) {
                 continue;
             }
             self.fill_interior_minister_orders(nation);
@@ -41,13 +41,6 @@ impl GameState {
             self.refresh_great_power_relation_panels_and_dispatch_delta_summary(nation);
             self.refresh_merchant_capacity(nation);
         }
-    }
-
-    pub(crate) fn nation_eligible_for_optional_phase(&self, nation: MajorNationId) -> bool {
-        !matches!(
-            self.nations.major(nation).common.status(),
-            CountryStatus::ProtectorateOf(_)
-        )
     }
 
     /// `TGreatPower::FillInteriorMinisterOrders` / `TAutoGreatPower` override.

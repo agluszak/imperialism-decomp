@@ -947,7 +947,7 @@ impl GameState {
     pub fn do_civilians(&mut self) {
         self.resolve_civilian_disputes();
         for nation in MajorNationId::all() {
-            if !self.civilian_nation_is_eligible(nation) {
+            if !self.nation_is_eligible_for_optional_phase(nation.nation()) {
                 continue;
             }
             if self.nations.major(nation).auto.is_none() {
@@ -965,13 +965,6 @@ impl GameState {
             "work advances a present unit"
         );
         self.continue_civilian_order(civilian);
-    }
-
-    fn civilian_nation_is_eligible(&self, nation: MajorNationId) -> bool {
-        !matches!(
-            self.nations.major(nation).common.status(),
-            CountryStatus::ProtectorateOf(_)
-        )
     }
 
     pub(crate) fn continue_civilian_orders(&mut self, nation: MajorNationId) {
@@ -1048,6 +1041,7 @@ impl GameState {
             .filter_map(|(&id, unit)| {
                 if unit.unit_type == CivilianUnitKind::Developer
                     && matches!(unit.order, CivilianWorkOrder::PurchaseLand { .. })
+                    && self.nations.common(unit.owner_nation).is_some()
                 {
                     Some((unit.location.tile()?, unit.stack_depth, id))
                 } else {
@@ -1336,7 +1330,8 @@ impl GameState {
     pub fn pending_town_naming(&self) -> Option<(MajorNationId, TileId)> {
         MajorNationId::all().find_map(|nation| {
             self.nations
-                .major(nation)
+                .majors
+                .get(&nation)?
                 .towns
                 .iter()
                 .find_map(|(&tile, town)| town.needs_naming.then_some((nation, tile)))
@@ -2135,6 +2130,11 @@ mod tests {
     #[test]
     fn do_civilians_completes_remaining_work_orders_and_idles_redeploy() {
         let mut state = crate::test_support::game_state();
+        // Completing a port updates the zone targets of the remaining AI powers.
+        state.nations.remove_major(MajorNationId::new(1));
+        let ai = MajorNationId::new(2);
+        state.nations.major_mut(ai).auto = Some(AutoGreatPowerState::default());
+        state.set_country_status(ai.nation(), CountryStatus::ProtectorateOf(NationId::new(0)));
         let geometry = MapGeometry::new(MapTopology::Bounded);
         let prospect_tile = geometry.tile(3, 10).unwrap();
         let purchase_tile = geometry.tile(3, 12).unwrap();
@@ -2316,6 +2316,10 @@ mod tests {
                 .is_some_and(|town| town.enabled == 0 && town.active)
         );
         assert!(state.map[port_tile].flags.contains(TileFlags::PORT));
+        assert_eq!(
+            state.nations.major(ai).auto.as_ref().unwrap().zone_targets,
+            [AiTargetState::Unmarked]
+        );
         assert!(
             state
                 .nations
@@ -2373,6 +2377,36 @@ mod tests {
                     CivilianWorkOrder::DevelopResource { turns, .. } if turns == 2
                 )
         }));
+    }
+
+    #[test]
+    fn eliminated_owners_no_longer_contest_land_purchases() {
+        let mut game = crate::test_support::game_state();
+        let tile = interior().0;
+        let owner = NationId::new(2);
+        let survivor = MajorNationId::new(1);
+        let eliminated = MajorNationId::new(0);
+        for id in [survivor, eliminated] {
+            civilian_on(
+                &mut game,
+                i32::from(id.get()) + 1,
+                CivilianUnitKind::Developer,
+                tile,
+                CivilianWorkOrder::PurchaseLand {
+                    source: tile,
+                    turns: 1,
+                },
+                id.nation(),
+            );
+            game.diplomacy.standings[id.nation()][owner] = 45;
+        }
+        game.map[tile].owner_nation = Some(TileOwnerTag::from_nation(owner));
+        game.nations.remove_major(eliminated);
+        let rng = game.rng;
+        game.do_civilians();
+        assert_eq!(game.map[tile].secondary_owner_nation, Some(survivor));
+        assert_eq!(game.rng, rng);
+        assert!(game.pending_land_sales().next().is_none());
     }
 
     #[test]

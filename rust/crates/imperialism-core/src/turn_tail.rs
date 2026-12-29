@@ -574,6 +574,60 @@ mod tests {
     }
 
     #[test]
+    fn partial_elimination_runs_city_and_research_for_the_remaining_powers() {
+        let mut state = game_state();
+        let player = MajorNationId::new(1);
+        let protectorate = MajorNationId::new(3);
+        let rival = MajorNationId::new(5);
+        for id in [player, protectorate, rival] {
+            let tile = TileId::new(u16::from(id.get()));
+            let province = ProvinceId::new(u16::from(id.get()));
+            state
+                .nations
+                .append_owned_region_during_construction(id.nation(), province);
+            state.map[tile].owner_nation = Some(TileOwnerTag::from_nation(id.nation()));
+            state.map.provinces[province].region_class = Some(0);
+            let power = state.nations.major_mut(id);
+            power.common.home_tile = Some(tile);
+            power.towns = [(tile, TownState::for_frog_city(tile, id.nation()))].into();
+        }
+        state.set_country_status(
+            protectorate.nation(),
+            CountryStatus::ProtectorateOf(player.nation()),
+        );
+        state.turn.active_nation = player.nation();
+        state.turn.phase = PhaseCode::ELIMINATION;
+
+        assert_eq!(state.advance_turn(), TurnStop::DealBook);
+        assert!(!state.nations.major_is_present(MajorNationId::new(0)));
+        assert_eq!(state.city(player).phase_counter, 1);
+        assert_eq!(state.city(protectorate).phase_counter, 0);
+        assert_eq!(state.city(rival).phase_counter, 1);
+
+        for id in [protectorate, rival] {
+            state.nations.major_mut(id).economy.diplomacy_eligible = false;
+        }
+        state.technology.global_unlocks_by_technology[Technology::CottonGin] = true;
+        // Existing pending research still completes silently for a protectorate.
+        state.technology.research_status_by_nation[protectorate][Technology::FeedGrasses] =
+            TechnologyResearchStatus::Pending;
+        assert_eq!(state.close_turn_deal_book(), TurnStop::Newspaper);
+        assert!(state.technology.researched(rival, Technology::CottonGin));
+        assert!(
+            !state
+                .technology
+                .researched(protectorate, Technology::CottonGin)
+        );
+        assert!(
+            state
+                .technology
+                .researched(protectorate, Technology::FeedGrasses)
+        );
+        assert_eq!(state.close_newspaper(false), TurnStop::PlayerOrders);
+        assert_eq!(state.finish_player_orders(false), TurnStop::DealBook);
+    }
+
+    #[test]
     fn elimination_removes_empty_major_slots_and_detects_victory() {
         let mut state = game_state();
         let survivor = MajorNationId::new(0);
