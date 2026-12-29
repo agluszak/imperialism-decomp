@@ -3,7 +3,8 @@
 use anyhow::{Context, Result, bail};
 use imperialism_core::{
     Difficulty, GameState, MajorNationId, NationId, NewsState, PendingWorkState, PhaseCode,
-    RngState, ScenarioMapId, Technology, TurnContinuation, TurnState, UnitIdAllocator,
+    ProvinceTable, RngState, ScenarioMapId, Technology, TurnContinuation, TurnState,
+    UnitIdAllocator,
 };
 use imperialism_formats::{LegacyGameStateContext, LegacySaveV62};
 use serde::de::{DeserializeOwned, Error};
@@ -34,6 +35,7 @@ struct EphemeralGameState {
     pending: PendingWorkState,
     #[serde(default)]
     last_processed_nation: Option<MajorNationId>,
+    council_vote_tiers: ProvinceTable<Option<i16>>,
     #[serde(default, deserialize_with = "deserialize_native_continuation")]
     continuation: TurnContinuation,
 }
@@ -45,7 +47,7 @@ struct NativeTurnState {
     diplomacy_year_term_raw: i16,
     phase: PhaseCode,
     turn_flow_status_flags: u32,
-    quarter_gate_by_decade: [u8; 10],
+    quarter_gate_by_decade: [u8; 12],
     difficulty: Difficulty,
     active_nation: NationId,
     last_turn_alert_tick: i32,
@@ -53,8 +55,6 @@ struct NativeTurnState {
 
 impl NativeTurnState {
     fn into_core(self) -> TurnState {
-        let mut phase_state_by_decade = [0; 12];
-        phase_state_by_decade[..10].copy_from_slice(&self.quarter_gate_by_decade);
         let mut turn = TurnState::new(
             self.scenario_map,
             self.economic_turn,
@@ -62,7 +62,7 @@ impl NativeTurnState {
             0,
             self.phase,
             self.turn_flow_status_flags,
-            phase_state_by_decade,
+            self.quarter_gate_by_decade,
             self.difficulty,
             self.active_nation,
         );
@@ -193,6 +193,7 @@ pub fn load_save_backed_state(capture: SaveBackedState) -> Result<GameState> {
     parts.news = capture.ephemeral.news;
     parts.pending = capture.ephemeral.pending;
     parts.diplomacy.last_processed_nation = capture.ephemeral.last_processed_nation;
+    parts.diplomacy.council_vote_tiers = capture.ephemeral.council_vote_tiers;
     parts.continuation = capture.ephemeral.continuation;
     Ok(GameState::from_parts(parts))
 }
@@ -418,4 +419,40 @@ pub(crate) fn load_save_backed_capture(
     name: &str,
 ) -> Result<GameState> {
     load_save_backed_state(read_save_backed_capture(run_dir, captures, name)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use imperialism_core::PROVINCE_COUNT;
+    use serde_json::json;
+
+    #[test]
+    fn save_backed_capture_restores_late_councils_and_province_vote_tiers() -> Result<()> {
+        let schedule = [0_u8, 1, 0, 1, 1, 1, 0, 1, 1, 1, 2, 1];
+        let mut tiers = vec![None; PROVINCE_COUNT];
+        tiers[0] = Some(3_i16);
+        tiers[PROVINCE_COUNT - 1] = Some(27);
+        let ephemeral = serde_json::from_value(json!({
+            "turn": {
+                "scenario_map": null, "economic_turn": 400, "diplomacy_year_term_raw": 1914,
+                "phase": PhaseCode::QUARTER_GATE, "turn_flow_status_flags": 0,
+                "quarter_gate_by_decade": schedule, "difficulty": "normal",
+                "active_nation": 0, "last_turn_alert_tick": 0,
+            },
+            "unit_ids": 0, "rng": { "crt_rand": 1, "map_generation": 2, "zone_status": 3 },
+            "news": NewsState::default(), "pending": PendingWorkState::default(),
+            "last_processed_nation": null, "council_vote_tiers": tiers,
+        }))?;
+        let game = load_save_backed_state(SaveBackedState {
+            save: include_bytes!("../../../../fixtures/retail/beginning_of_game.imp").to_vec(),
+            ephemeral,
+        })?;
+        assert_eq!(game.turn().phase_state_by_decade, schedule);
+        assert_eq!(
+            game.diplomacy().council_vote_tiers.as_array(),
+            tiers.as_slice()
+        );
+        Ok(())
+    }
 }

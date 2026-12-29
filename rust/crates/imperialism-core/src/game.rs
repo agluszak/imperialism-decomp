@@ -9,11 +9,21 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GameData {
     news_story_ids: Vec<i32>,
+    pub(crate) capital_name_affixes: Option<(String, String)>,
 }
 
 impl GameData {
     pub fn from_news_story_ids(news_story_ids: Vec<i32>) -> Self {
-        Self { news_story_ids }
+        Self {
+            news_story_ids,
+            ..Self::default()
+        }
+    }
+
+    /// Localized text surrounding the country's name in a random capital name.
+    pub fn with_capital_name_affixes(mut self, prefix: &str, suffix: &str) -> Self {
+        self.capital_name_affixes = Some((prefix.to_owned(), suffix.to_owned()));
+        self
     }
 
     pub fn news_story_ids(&self) -> &[i32] {

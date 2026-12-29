@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 use imperialism_core::{
-    CountryStatus, MajorNationId, Technology, TechnologyResearchRejection, TechnologyResearchStatus,
+    MajorNationId, Technology, TechnologyResearchRejection, TechnologyResearchStatus,
 };
 use imperialism_formats::{PictureId, RetailTextStylePreset, fourcc};
 
@@ -83,16 +83,7 @@ fn on_open_technology_store(
     session: Res<GameSession>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
-    let Some(nation) = MajorNationId::from_nation(session.game.turn().active_nation) else {
-        return;
-    };
-    if matches!(
-        session.game.nations().major(nation).common.status(),
-        CountryStatus::ProtectorateOf(_)
-    ) {
-        return;
-    }
-    next_state.set(AppState::TechnologyStore);
+    super::game_shell::open_management_screen(&session, AppState::TechnologyStore, &mut next_state);
 }
 
 fn spawn_technology_store(mut commands: Commands) {
@@ -122,10 +113,6 @@ fn bind_technology_store(
         AppState::TechnologyStore,
     );
     bind_game_status_display(&mut commands, &mut assets, root, &tree);
-    commands
-        .entity(tree.find(root, fourcc!("end ")))
-        .remove::<InteractionDisabled>()
-        .observe(on_leave_technology_store);
     commands
         .entity(tree.find(root, fourcc!("quer")))
         .remove::<InteractionDisabled>()
@@ -255,55 +242,50 @@ fn technology_row_scene(
             height: px(63),
         }
         Children [
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0), top: px(0), width: px(64), height: px(63),
-                }
-                Button
-                template(move |_context| Ok(TechnologyHistory(technology)))
-                template(move |_context| Ok(ImageNode::new(history_picture.clone())))
-                template(move |_context| Ok(RetailPictureSwap {
-                    idle: picture.clone(),
-                    active: active_picture.clone(),
-                }))
-            ),
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(77), top: px(0), width: px(105), height: px(63),
-                    align_items: AlignItems::Center,
-                }
-                template(move |_context| Ok(Text::new(name.clone())))
-                retail_text_style(1, 0, 12, -2)
-                TextColor(Color::BLACK)
-            ),
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(186),
-                    top: px(if status == TechnologyResearchStatus::Researched { 0 } else { 18 }),
-                    width: px(83),
-                    height: px(if status == TechnologyResearchStatus::Researched { 63 } else { 24 }),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                }
-                template(move |_context| Ok(TechnologyStatusText(technology)))
-                Text::default()
-                retail_text_style(1, 0, 12, -2)
-                TextColor(Color::BLACK)
-                {purchase}
-            ),
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(295), top: px(0), width: px(269), height: px(63),
-                    align_items: AlignItems::Center,
-                }
-                template(move |_context| Ok(Text::new(description.clone())))
-                retail_text_style(1, 0, 12, -2)
-                TextColor(Color::BLACK)
-            ),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0), top: px(0), width: px(64), height: px(63),
+            }
+            Button
+            template(move |_context| Ok(TechnologyHistory(technology)))
+            template(move |_context| Ok(ImageNode::new(history_picture.clone())))
+            template(move |_context| Ok(RetailPictureSwap {
+                idle: picture.clone(),
+                active: active_picture.clone(),
+            }))
+            --
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(77), top: px(0), width: px(105), height: px(63),
+                align_items: AlignItems::Center,
+            }
+            template(move |_context| Ok(Text::new(name.clone())))
+            @retail_text_style(1, 0, 12, -2)
+            TextColor(Color::BLACK)
+            --
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(186),
+                top: px(if status == TechnologyResearchStatus::Researched { 0 } else { 18 }),
+                width: px(83),
+                height: px(if status == TechnologyResearchStatus::Researched { 63 } else { 24 }),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+            }
+            template(move |_context| Ok(TechnologyStatusText(technology)))
+            Text::default()
+            @retail_text_style(1, 0, 12, -2)
+            TextColor(Color::BLACK)
+            @{purchase}
+            --
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(295), top: px(0), width: px(269), height: px(63),
+                align_items: AlignItems::Center,
+            }
+            template(move |_context| Ok(Text::new(description.clone())))
+            @retail_text_style(1, 0, 12, -2)
+            TextColor(Color::BLACK)
         ]
     }
 }
@@ -483,10 +465,6 @@ fn project_technology_status(
             }
         };
     }
-}
-
-fn on_leave_technology_store(_activate: On<Activate>, mut next_state: ResMut<NextState<AppState>>) {
-    next_state.set(AppState::StrategicMap);
 }
 
 fn on_technology_help(_activate: On<Activate>, mut commands: Commands) {

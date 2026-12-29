@@ -42,18 +42,15 @@ fn production_amount_bar() -> impl Scene {
     bsn! {
         AmountBarParts { fill: #Fill, limit: #Limit }
         Children [
-            (
-                #Fill
-                Node { position_type: PositionType::Absolute, left: px(0), top: px(1), width: px(0), height: px(4) }
-                retail_background_color(INDUSTRY_BAR_FILL)
-                Pickable::IGNORE
-            ),
-            (
-                #Limit
-                Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(1), height: px(5) }
-                retail_background_color(0)
-                Pickable::IGNORE
-            ),
+            #Fill
+            Node { position_type: PositionType::Absolute, left: px(0), top: px(1), width: px(0), height: px(4) }
+            @retail_background_color(INDUSTRY_BAR_FILL)
+            Pickable::IGNORE
+            --
+            #Limit
+            Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(1), height: px(5) }
+            @retail_background_color(0)
+            Pickable::IGNORE
         ]
     }
 }
@@ -63,20 +60,17 @@ fn trade_amount_bar() -> impl Scene {
     bsn! {
         AmountBarParts { fill: #Fill, limit: #Limit }
         Children [
-            (
-                #Fill
-                Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(1), height: percent(100) }
-                retail_background_color(0)
-                Visibility::Hidden
-                Pickable::IGNORE
-            ),
-            (
-                #Limit
-                Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(1), height: px(5) }
-                retail_background_color(TRADE_BAR_FILL)
-                Visibility::Hidden
-                Pickable::IGNORE
-            ),
+            #Fill
+            Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(1), height: percent(100) }
+            @retail_background_color(0)
+            Visibility::Hidden
+            Pickable::IGNORE
+            --
+            #Limit
+            Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(1), height: px(5) }
+            @retail_background_color(TRADE_BAR_FILL)
+            Visibility::Hidden
+            Pickable::IGNORE
         ]
     }
 }

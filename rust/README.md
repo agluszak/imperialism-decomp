@@ -34,12 +34,13 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 ```
 
 Movie decode needs the GStreamer 1.24 development packages (`libgstreamer1.0-dev`,
-`libgstreamer-plugins-base1.0-dev`) plus `gstreamer1.0-libav` for Cinepak. GOG movie/music
-inventory tests stay ignored unless `IMPERIALISM_RETAIL_DIR` points at an English install:
+`libgstreamer-plugins-base1.0-dev`) plus `gstreamer1.0-libav` for Cinepak. To check the media
+inventory, decode the cinematics and test the council dialog, point the asset tests at an
+English GOG installation.
 
 ```sh
 IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-formats inventories_gog -- --ignored
-IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-app decodes_untouched -- --ignored
+IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-app --lib -- --ignored
 ```
 
 Native-oracle differential tests are ignored by default (they need Wine/`just native-oracle`):
@@ -57,7 +58,13 @@ and reads them directly before Bevy constructs a window; the retail path is not 
 cargo run -p imperialism-app -- --retail-dir /path/to/Imperialism
 ```
 
-Saves are read and written as retail `slot0.imp`…`slot7.imp` / `slotA.imp` files in `Save/` under the installation, matching the recovered game. Override that directory with `--save-dir` when developing:
+The game writes manual slots `slot0.imp` through `slot7.imp` and the autosave `slotA.imp`
+in the installation’s `Save/` directory. A new newspaper triggers the autosave after the
+turn’s rewards are applied. During the initial cooldown it only saves on turns where the
+low four bits equal 10. Opening a back issue leaves the autosave untouched. A failed
+write leaves the previous file in place.
+
+Use a separate directory for testing to keep your existing saves intact.
 
 ```sh
 cargo run -p imperialism-app -- \
@@ -82,6 +89,25 @@ cargo run -p imperialism-app -- \
 
 Use all four values from the same native capture. In particular, the zone-status RNG state is
 process-derived and must not be replaced with a fixture-wide default.
+
+## Game shortcuts
+
+On the strategic map, press **P** to locate a province or **O** to locate a sea zone.
+Enter the exact name, including capitalization, then press **Enter**.
+**Escape** opens the flag menu. In the save and load windows, **Enter** confirms the
+selected slot and **Escape** cancels.
+
+Press **H** on the map to open the query window. **Status** compares the major powers on ten
+tabs, starting with the council projection. **Newspaper**, **Deal Book** and **Battle Report**
+reopen available reports without advancing the turn. The current issue stays in memory
+until you leave the session. Loading a save restores the story catalog and the next
+issue becomes available when the turn ends. Scroll over a newspaper column to read
+stories that extend past the page.
+
+From the map or an optional management screen, use **1** for transport, **2** for city
+production, **3** for trade, **4** for diplomacy and **5** for technology.
+On a management screen, **H** opens the minister's briefing. **Enter**, **Space** or
+**Escape** returns to the map. A modal dialog takes priority over these shortcuts.
 
 ## Recovered native UI
 

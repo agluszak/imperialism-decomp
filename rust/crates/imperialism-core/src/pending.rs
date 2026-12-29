@@ -1,8 +1,48 @@
 use crate::{
-    GameState, MajorNationId, PendingActionKind, PendingActionTable, Technology,
-    TechnologyResearchStatus,
+    ArmyUnitCategory, GameState, MajorNationId, MilitaryUnitKind, NationId, PendingActionKind,
+    PendingActionTable, ProvinceId, ResourceKind, ShipType, Technology, TechnologyResearchStatus,
 };
 use serde::{Deserialize, Serialize};
+
+/// One status prompt captured before the turn consumes the pending flags.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TurnReward {
+    NavyGrowthReward(ShipType),
+    ArmyGrowthReward(MilitaryUnitKind),
+    OverseasDeveloperReward,
+    VillageDevelopment(ProvinceId),
+    TownDevelopment(ProvinceId),
+    ShipyardIronworkingUpgrade,
+    ConqueredCapitalArmoryUpgrade(NationId),
+    UniversityExpansion { second: bool },
+    RailyardExpansion,
+    AnnexedGreatPowerCapitalExpansion,
+    ColonyMonumentMerchantCapacity(NationId),
+    CouncilLeadMonument,
+    ConquestMonumentArmory,
+}
+
+impl TurnReward {
+    pub const fn kind(self) -> PendingActionKind {
+        use PendingActionKind::*;
+
+        match self {
+            Self::NavyGrowthReward(_) => NavyGrowthReward,
+            Self::ArmyGrowthReward(_) => ArmyGrowthReward,
+            Self::OverseasDeveloperReward => OverseasDeveloperReward,
+            Self::VillageDevelopment(_) => VillageDevelopment,
+            Self::TownDevelopment(_) => TownDevelopment,
+            Self::ShipyardIronworkingUpgrade => ShipyardIronworkingUpgrade,
+            Self::ConqueredCapitalArmoryUpgrade(_) => ConqueredCapitalArmoryUpgrade,
+            Self::UniversityExpansion { .. } => UniversityExpansion,
+            Self::RailyardExpansion => RailyardExpansion,
+            Self::AnnexedGreatPowerCapitalExpansion => AnnexedGreatPowerCapitalExpansion,
+            Self::ColonyMonumentMerchantCapacity(_) => ColonyMonumentMerchantCapacity,
+            Self::CouncilLeadMonument => CouncilLeadMonument,
+            Self::ConquestMonumentArmory => ConquestMonumentArmory,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PendingActionState {
@@ -90,6 +130,72 @@ impl PendingActionStatus {
 }
 
 impl GameState {
+    /// The newspaper's status prompts run for the player before all nations'
+    /// flags are marked handled. Only the university prompt changes stocks.
+    pub(crate) fn dispatch_pending_status_prompts(&mut self) {
+        use PendingActionKind::*;
+
+        self.news.rewards.clear();
+        if self.turn.turn_cooldown_defer_counter > 0 {
+            return;
+        }
+        self.turn.turn_cooldown_defer_counter = 0;
+        let Some(id) = MajorNationId::from_nation(self.turn.active_nation) else {
+            return;
+        };
+        let Some(player) = self.nations.majors.get_mut(&id) else {
+            return;
+        };
+        let actions = &player.economy.pending_actions;
+        let queued = |kind: PendingActionKind| actions[kind].status().is_queued();
+        let payload = |kind: PendingActionKind| actions[kind].payload().filter(|_| queued(kind));
+        let nation = |kind| NationId::try_new(u8::try_from(payload(kind)?).ok()?);
+        let province = |kind| ProvinceId::try_new(u16::try_from(payload(kind)?).ok()?);
+        let shipyard = actions[ShipyardIronworkingUpgrade].status() < PendingActionStatus::HANDLED
+            && self.technology.research_status_by_nation[id][Technology::AdvancedIronWorking]
+                == TechnologyResearchStatus::Researched;
+        let university = match payload(UniversityExpansion) {
+            Some(level @ (2 | 3)) => {
+                player
+                    .city
+                    .stockpile
+                    .wrapping_add_and_verify(ResourceKind::Paper, 10);
+                Some(TurnReward::UniversityExpansion { second: level == 3 })
+            }
+            _ => None,
+        };
+
+        // TGreatPower::DispatchPendingStatusPrompts starts at shipyard and
+        // wraps to the growth awards. The actual hull and general come from
+        // technology, while their pending payloads encode the growth level.
+        self.news.rewards.extend(
+            [
+                shipyard.then_some(TurnReward::ShipyardIronworkingUpgrade),
+                nation(ConqueredCapitalArmoryUpgrade)
+                    .map(TurnReward::ConqueredCapitalArmoryUpgrade),
+                university,
+                queued(RailyardExpansion).then_some(TurnReward::RailyardExpansion),
+                queued(AnnexedGreatPowerCapitalExpansion)
+                    .then_some(TurnReward::AnnexedGreatPowerCapitalExpansion),
+                nation(ColonyMonumentMerchantCapacity)
+                    .map(TurnReward::ColonyMonumentMerchantCapacity),
+                queued(CouncilLeadMonument).then_some(TurnReward::CouncilLeadMonument),
+                queued(ConquestMonumentArmory).then_some(TurnReward::ConquestMonumentArmory),
+                queued(NavyGrowthReward).then_some(TurnReward::NavyGrowthReward(
+                    self.technology.navy_growth_ship_type,
+                )),
+                queued(ArmyGrowthReward).then_some(TurnReward::ArmyGrowthReward(
+                    self.technology.selected_capability_slots[id][ArmyUnitCategory::Generals],
+                )),
+                queued(OverseasDeveloperReward).then_some(TurnReward::OverseasDeveloperReward),
+                province(VillageDevelopment).map(TurnReward::VillageDevelopment),
+                province(TownDevelopment).map(TurnReward::TownDevelopment),
+            ]
+            .into_iter()
+            .flatten(),
+        );
+    }
+
     /// Retail `TGreatPower::MarkAllPendingStatusFlagsHandled` for every event-eligible major.
     pub fn mark_all_pending_status_flags_handled(&mut self) {
         for nation in MajorNationId::all() {
@@ -176,6 +282,149 @@ fn mark_queued_as_payload_plus_handled(action: &mut PendingActionState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::game_state;
+    use crate::{PhaseCode, TurnStop};
+
+    #[test]
+    fn fresh_issue_captures_rewards_in_retail_order_before_consuming_the_flags() {
+        use PendingActionKind::*;
+
+        let player = MajorNationId::new(4);
+        let mut state = game_state();
+        state.turn.active_nation = player.nation();
+        state.turn.phase = PhaseCode::NEWSPAPER;
+        state.set_game_data(crate::GameData::from_news_story_ids(vec![1]));
+        state.technology.navy_growth_ship_type = ShipType::Dreadnought;
+        state.technology.selected_capability_slots[player][ArmyUnitCategory::Generals] =
+            MilitaryUnitKind::GeneralEra2;
+        state.technology.research_status_by_nation[player][Technology::AdvancedIronWorking] =
+            TechnologyResearchStatus::Researched;
+        let actions = &mut state.nations.major_mut(player).economy.pending_actions;
+        for (kind, action) in actions.iter_mut() {
+            if kind != ShipyardIronworkingUpgrade {
+                action.queue();
+            }
+        }
+        actions[ConqueredCapitalArmoryUpgrade].set_payload(Some(6));
+        actions[UniversityExpansion].set_payload(Some(3));
+        actions[ColonyMonumentMerchantCapacity].set_payload(Some(16));
+        actions[NavyGrowthReward].set_payload(Some(1));
+        actions[ArmyGrowthReward].set_payload(Some(4));
+        actions[VillageDevelopment].set_payload(Some(276));
+        actions[TownDevelopment].set_payload(Some(82));
+
+        assert_eq!(state.advance_turn(), TurnStop::Newspaper);
+        assert_eq!(
+            state.news().rewards,
+            [
+                TurnReward::ShipyardIronworkingUpgrade,
+                TurnReward::ConqueredCapitalArmoryUpgrade(NationId::new(6)),
+                TurnReward::UniversityExpansion { second: true },
+                TurnReward::RailyardExpansion,
+                TurnReward::AnnexedGreatPowerCapitalExpansion,
+                TurnReward::ColonyMonumentMerchantCapacity(NationId::new(16)),
+                TurnReward::CouncilLeadMonument,
+                TurnReward::ConquestMonumentArmory,
+                TurnReward::NavyGrowthReward(ShipType::Dreadnought),
+                TurnReward::ArmyGrowthReward(MilitaryUnitKind::GeneralEra2),
+                TurnReward::OverseasDeveloperReward,
+                TurnReward::VillageDevelopment(ProvinceId::new(276)),
+                TurnReward::TownDevelopment(ProvinceId::new(82)),
+            ]
+        );
+        let actions = &state.nations.major(player).economy.pending_actions;
+        for reward in &state.news().rewards {
+            assert!(!actions[reward.kind()].status().is_queued());
+        }
+        assert_eq!(
+            actions[ShipyardIronworkingUpgrade].status(),
+            PendingActionStatus::HANDLED
+        );
+        assert_eq!(actions[UniversityExpansion].payload(), None);
+        let snapshot = serde_json::to_value(state.news()).unwrap();
+        assert!(snapshot.get("rewards").is_none());
+        assert!(
+            serde_json::from_value::<crate::NewsState>(snapshot)
+                .unwrap()
+                .rewards
+                .is_empty()
+        );
+        state.return_to_map();
+        assert!(state.news().rewards.is_empty());
+        assert!(state.can_reopen_newspaper());
+    }
+
+    #[test]
+    fn newspaper_awards_paper_once_to_the_active_university_before_handling_flags() {
+        let player = MajorNationId::new(4);
+        let other = MajorNationId::new(0);
+        let university = PendingActionKind::UniversityExpansion;
+        for (level, status, payload) in [(2, 0x33, Some(2)), (3, 0x34, None)] {
+            let mut state = game_state();
+            state.turn.active_nation = player.nation();
+            state.turn.phase = PhaseCode::NEWSPAPER;
+            for nation in [player, other] {
+                state.nations.major_mut(nation).economy.pending_actions[university]
+                    .queue_with_payload(level);
+                state.nations.city_mut(nation).stockpile[ResourceKind::Paper] = 4;
+            }
+            assert_eq!(state.advance_turn(), TurnStop::Newspaper);
+            assert_eq!(
+                state.news().rewards,
+                [TurnReward::UniversityExpansion { second: level == 3 }]
+            );
+            assert_eq!(
+                state.nations.city(player).stockpile[ResourceKind::Paper],
+                14
+            );
+            assert_eq!(state.nations.city(other).stockpile[ResourceKind::Paper], 4);
+            for nation in [player, other] {
+                assert_eq!(
+                    state.nations.major(nation).economy.pending_actions[university],
+                    PendingActionState::new(PendingActionStatus::from_retail(status), payload)
+                );
+            }
+            state.dispatch_pending_status_prompts();
+            assert!(state.news().rewards.is_empty());
+            assert_eq!(
+                state.nations.city(player).stockpile[ResourceKind::Paper],
+                14
+            );
+        }
+    }
+
+    #[test]
+    fn university_grant_checks_cooldown_and_payload_then_verifies_stocks_without_rng() {
+        let mut state = game_state();
+        let rng = state.rng;
+        let player = MajorNationId::new(0);
+        let university = PendingActionKind::UniversityExpansion;
+        state.nations.city_mut(player).stockpile[ResourceKind::Paper] = i16::MAX;
+        state.nations.major_mut(player).economy.pending_actions[university].queue_with_payload(2);
+        state.turn.turn_cooldown_defer_counter = 1;
+        state.dispatch_pending_status_prompts();
+        assert_eq!(state.turn.turn_cooldown_defer_counter, 1);
+        assert!(state.news().rewards.is_empty());
+        assert_eq!(
+            state.nations.city(player).stockpile[ResourceKind::Paper],
+            i16::MAX
+        );
+
+        state.turn.turn_cooldown_defer_counter = -1;
+        state.nations.major_mut(player).economy.pending_actions[university].queue_with_payload(1);
+        state.dispatch_pending_status_prompts();
+        assert_eq!(state.turn.turn_cooldown_defer_counter, 0);
+        assert!(state.news().rewards.is_empty());
+        assert_eq!(
+            state.nations.city(player).stockpile[ResourceKind::Paper],
+            i16::MAX
+        );
+
+        state.nations.major_mut(player).economy.pending_actions[university].queue_with_payload(3);
+        state.dispatch_pending_status_prompts();
+        assert_eq!(state.nations.city(player).stockpile[ResourceKind::Paper], 0);
+        assert_eq!(state.rng, rng);
+    }
 
     #[test]
     fn pending_action_growth_reward_level_is_derived_from_the_raw_status_byte() {

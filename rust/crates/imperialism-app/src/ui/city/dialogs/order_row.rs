@@ -65,7 +65,7 @@ pub(in crate::ui::city) fn bind_industry_order_row(
     bind_sideways_step(commands, decrease, order, -step);
     bind_sideways_step(commands, increase, order, step);
     commands.entity(bar).observe(
-        move |mut click: On<Pointer<Click>>, mut session: ResMut<GameSession>| {
+        move |mut click: On<PointerClick>, mut session: ResMut<GameSession>| {
             let Some(position) = click.hit.position else {
                 return;
             };

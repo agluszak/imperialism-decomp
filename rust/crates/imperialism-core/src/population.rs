@@ -21,7 +21,11 @@ impl LaborPool {
     }
 
     pub(crate) const fn strength(self) -> i16 {
-        self.low + (self.medium + self.high * 2) * 2
+        self.high
+            .wrapping_mul(2)
+            .wrapping_add(self.medium)
+            .wrapping_mul(2)
+            .wrapping_add(self.low)
     }
 
     /// Mirrors `TLaborPool::TransferToLowSkillFirst`.
@@ -570,6 +574,14 @@ impl PopulationState {
 
     pub const fn production_labor(&self) -> LaborPool {
         self.production_labor
+    }
+
+    /// TGreatPower::ComputeNationRuntimeAdvisoryMetricCase6 uses unassigned
+    /// production labor and power plant output, with a signed 16-bit result.
+    pub(crate) fn available_labor(&self) -> i16 {
+        self.production_labor()
+            .strength()
+            .wrapping_add(self.extra())
     }
 
     pub const fn extra(&self) -> i16 {

@@ -182,7 +182,9 @@ impl GameState {
         }
     }
 
-    pub(crate) fn nation_is_eligible_for_optional_phase(&self, nation: NationId) -> bool {
+    /// Retail optional screens require a present nation. Only great-power
+    /// protectorates are excluded; the same status on a minor is allowed.
+    pub fn nation_is_eligible_for_optional_phase(&self, nation: NationId) -> bool {
         let Some(common) = self.nations.common(nation) else {
             return false;
         };

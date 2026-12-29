@@ -12,9 +12,10 @@ class RuntimeRun;
 // Builds the same semantic object deserialized by imperialism_core::GameState.
 // The caller owns the returned JSON value on success.
 bool BuildRuntimeGameState(const RuntimeRun& run, JSON_Value** state);
-// Runtime-only overlay for save-backed differentials: turn, unit_ids, rng, news,
-// and pending. The caller owns the value on success.
-bool BuildRuntimeEphemeralState(const RuntimeRun& run, JSON_Value** state);
+// Runtime-only overlay for save-backed differentials. Pass the tier table only if the
+// transition initialized it. The caller owns the value on success.
+bool BuildRuntimeEphemeralState(const RuntimeRun& run, JSON_Value** state,
+                                const short* councilVoteTiers = 0);
 // Snapshot the live game into a named capture (for example "before" / "after").
 bool CaptureGameState(RuntimeRun& run, const char* name);
 // Immediate random-start snapshot: fresh TMission::onHold and TTown::hasAdjacentCity bytes have
@@ -22,7 +23,8 @@ bool CaptureGameState(RuntimeRun& run, const char* name);
 bool CaptureFreshRandomGameState(RuntimeRun& run, const char* name);
 // Save-backed before/after transport: writes save/rt_native_<name>.imp and publishes
 // {save, ephemeral} where ephemeral holds non-persisted GameState fields.
-bool CaptureSaveBackedGameState(RuntimeRun& run, const char* name);
+bool CaptureSaveBackedGameState(RuntimeRun& run, const char* name,
+                                const short* councilVoteTiers = 0);
 void CaptureRuntimeGameState(RuntimeRun& run);
 unsigned int RuntimeCrtRandStateForTests();
 JSON_Value* CaptureRuntimeRngStateForTests();

@@ -779,6 +779,7 @@ fn diplomacy_state(diplomacy: &LegacyDiplomacyState) -> DiplomacyState {
                 .pending_policy_code_matrix
                 .map(optional_major_nation_id),
         ),
+        council_vote_tiers: ProvinceTable::default(),
         last_diplomatic_effort_turn: diplomacy.last_diplomatic_effort_turn,
         mission_levels: nation_pair_table(diplomacy.relation_side_effect_matrix.map(|value| {
             DiplomaticMissionLevel::try_from_retail(value).expect("retail diplomatic mission level")

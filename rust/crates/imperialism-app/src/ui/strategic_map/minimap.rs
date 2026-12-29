@@ -8,7 +8,7 @@ use super::super::retail_raster::{IndexedRasterExt, indexed_picture};
 use super::map_interaction::{MapAction, StrategicMapSession, StrategicView};
 use crate::RetailAssetsResource;
 use crate::ui::retail_palette::view_mgr_color;
-use bevy::picking::events::{Click, Drag, DragEnd, Pointer, Press};
+use bevy::picking::events::{PointerClick, PointerDrag, PointerDragEnd, PointerPress};
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 use imperialism_core::*;
@@ -133,14 +133,14 @@ pub(crate) fn sync_minimap(
 }
 
 fn on_minimap_press(
-    press: On<Pointer<Press>>,
+    press: On<PointerPress>,
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     mut images: ResMut<Assets<Image>>,
     retail_assets: Res<RetailAssetsResource>,
     mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap, &ImageNode)>,
 ) {
-    if press.event.button != PointerButton::Primary {
+    if press.button != PointerButton::Primary {
         return;
     }
     let Ok((cursor, mut minimap, image_node)) = minimaps.get_mut(press.entity) else {
@@ -164,14 +164,14 @@ fn on_minimap_press(
 }
 
 fn on_minimap_drag(
-    drag: On<Pointer<Drag>>,
+    drag: On<PointerDrag>,
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     mut images: ResMut<Assets<Image>>,
     retail_assets: Res<RetailAssetsResource>,
     mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap, &ImageNode)>,
 ) {
-    if drag.event.button != PointerButton::Primary {
+    if drag.button != PointerButton::Primary {
         return;
     }
     let Ok((cursor, mut minimap, image_node)) = minimaps.get_mut(drag.entity) else {
@@ -195,14 +195,14 @@ fn on_minimap_drag(
 }
 
 fn on_minimap_click(
-    click: On<Pointer<Click>>,
+    click: On<PointerClick>,
     mut session: ResMut<GameSession>,
     mut map: ResMut<StrategicMapSession>,
     mut images: ResMut<Assets<Image>>,
     retail_assets: Res<RetailAssetsResource>,
     mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap, &ImageNode)>,
 ) {
-    if click.event.button != PointerButton::Primary {
+    if click.button != PointerButton::Primary {
         return;
     }
     let Ok((cursor, mut minimap, image_node)) = minimaps.get_mut(click.entity) else {
@@ -220,14 +220,14 @@ fn on_minimap_click(
 }
 
 fn on_minimap_drag_end(
-    drag_end: On<Pointer<DragEnd>>,
+    drag_end: On<PointerDragEnd>,
     mut session: ResMut<GameSession>,
     mut map: ResMut<StrategicMapSession>,
     mut images: ResMut<Assets<Image>>,
     retail_assets: Res<RetailAssetsResource>,
     mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap, &ImageNode)>,
 ) {
-    if drag_end.event.button != PointerButton::Primary {
+    if drag_end.button != PointerButton::Primary {
         return;
     }
     let Ok((cursor, mut minimap, image_node)) = minimaps.get_mut(drag_end.entity) else {

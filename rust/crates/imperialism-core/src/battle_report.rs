@@ -133,6 +133,13 @@ impl GameState {
         !self.battle_reports.is_empty()
     }
 
+    /// TArmyMgr::HasBattlesInvolvingGP gates the optional report viewer.
+    pub fn has_battles_involving(&self, nation: NationId) -> bool {
+        self.battle_reports
+            .iter()
+            .any(|report| report.sides.values().any(|side| side.nation == nation))
+    }
+
     pub(crate) fn append_battle_report(&mut self, report: BattleReport) {
         self.battle_reports.push(report);
     }

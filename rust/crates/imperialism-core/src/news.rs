@@ -133,6 +133,9 @@ pub const NEWS_TEMPLATE_COUNT: usize = 360;
 pub struct NewsState {
     pub pages: MajorNationTable<Option<NewsPage>>,
     pub last_used_turn_by_nation_and_template: MajorNationTable<Vec<i16>>,
+    /// Ordered notifications for the active player's fresh issue only.
+    #[serde(skip)]
+    pub rewards: Vec<TurnReward>,
 }
 
 impl Default for NewsState {
@@ -142,6 +145,7 @@ impl Default for NewsState {
             last_used_turn_by_nation_and_template: MajorNationTable::from_fn(|_| {
                 vec![0; NEWS_TEMPLATE_COUNT]
             }),
+            rewards: Vec::new(),
         }
     }
 }
@@ -168,8 +172,8 @@ pub enum NewsArgument {
     NationMask {
         nations: NationTable<bool>,
     },
-    NationList {
-        nations: NationTable<bool>,
+    ResourceList {
+        resources: Vec<ResourceKind>,
     },
     Province {
         province: ProvinceId,
@@ -325,28 +329,37 @@ pub struct DiplomacyProposal {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum TurnSummary {
-    MilitaryRecruit {
-        turn_tick: i32,
-        unit_type: MilitaryUnitKind,
-        count: i16,
-    },
-    /// A recovered queue record whose presentation meaning has not yet been
-    /// interpreted by a Rust rule.
-    Retail {
-        turn_tick: i32,
-        order_kind: i16,
-        payload: i16,
-        flags: i16,
-    },
+pub struct TurnSummary {
+    pub turn_tick: i32,
+    pub count: i16,
+    #[serde(flatten)]
+    pub unit: ProducedUnit,
 }
-impl TurnSummary {
-    pub(crate) const fn order_key(self) -> i16 {
-        match self {
-            Self::MilitaryRecruit { .. } => 3,
-            Self::Retail { order_kind, .. } => order_kind,
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", content = "unit_type", rename_all = "snake_case")]
+pub enum ProducedUnit {
+    Warship(ShipType),
+    Merchant(ShipType),
+    CivilianRecruit(CivilianUnitKind),
+    MilitaryRecruit(MilitaryUnitKind),
+    Admiral,
+}
+
+impl GameState {
+    /// TGreatPower::AnnounceLater. TAutoGreatPower overrides this with a no-op.
+    pub(crate) fn announce_later(&mut self, nation: MajorNationId, unit: ProducedUnit, count: i16) {
+        if self.nations.major(nation).is_auto() {
+            return;
         }
+        let entry = TurnSummary {
+            turn_tick: self.turn.economic_turn,
+            count,
+            unit,
+        };
+        // TPtrList inserts a stack packet before its heap copies. Comparing the
+        // pointers consumes no random draws, even for two units of the same kind.
+        self.pending.nations[nation].turn_summary.insert(0, entry);
     }
 }
 
@@ -357,6 +370,16 @@ pub enum TurnStartEvent {
     Tagged { class: String, tag: i32 },
 }
 
+impl TurnStartEvent {
+    /// TLandSaleEvent::ILandSaleEvent tags newly constructed notices as 'land'.
+    pub const fn land_sale(sale: LandSale) -> Self {
+        Self::LandSale {
+            tag: i32::from_be_bytes(*b"land"),
+            sale,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct LandSale {
     pub tile: TileId,
@@ -364,12 +387,22 @@ pub struct LandSale {
 }
 
 impl GameState {
+    /// The current edition only exists after StartNewsPhase. Retail leaves it out of saves.
+    pub fn can_reopen_newspaper(&self) -> bool {
+        MajorNationId::from_nation(self.turn.active_nation)
+            .is_some_and(|nation| self.news.pages[nation].is_some())
+    }
+
     /// Mirrors `TNewsMgr::StartNewsPhase` page construction without loading `news.tab`.
     pub fn construct_newspaper_pages(&mut self) {
         self.news.pages = MajorNationTable::default();
         let active = MajorNationId::from_nation(self.turn.active_nation);
         for nation in MajorNationId::all() {
-            let eligible = self.nations.major(nation).economy.diplomacy_eligible;
+            let eligible = self
+                .nations
+                .majors
+                .get(&nation)
+                .is_some_and(|major| major.economy.diplomacy_eligible);
             if eligible || active == Some(nation) {
                 let page = self.create_newspaper(nation);
                 if page.stories.iter().flatten().any(Option::is_some) {
@@ -397,7 +430,9 @@ impl GameState {
         );
 
         let count = story_ids.len();
-        if count == 0 || row >= 3 {
+        // TNewsMgr draws the companion from live major slots. When there
+        // is no second power, keep the event stories and avoid an endless draw.
+        if count == 0 || row >= 3 || !self.nations.majors.keys().any(|&id| id != nation) {
             return page;
         }
 
@@ -439,7 +474,7 @@ impl GameState {
             } else if id != 1 {
                 continue;
             }
-            let other = random_other_major(&mut self.rng, nation);
+            let other = random_other_major(&mut self.rng, &self.nations, nation);
             page.stories[column][row] = Some(NewsStory {
                 template_index: pick as u16,
                 story_id: id as i16,
@@ -554,36 +589,42 @@ fn create_event_stories(
         return;
     }
 
-    ordinal = 0;
-    loop {
-        match find_event(events, ordinal, |event| {
-            matches!(event, PendingNewspaperEvent::Shortage { .. })
-                && event_subject(event) == nation_slot
-        }) {
-            None => break,
-            Some((index, event)) => {
-                ordinal = index + 1;
-                let mask = event_mask(event);
-                let resource_bits = event_related(event);
-                let mut want_id = -0x14;
-                if mask_popcount(mask) > 1 {
-                    want_id = -0x15;
-                }
-                if let Some(template) = find_template(story_ids, want_id) {
-                    place_event_story(
-                        page,
-                        column,
-                        row,
-                        template,
-                        want_id,
-                        nation_list_arg(resource_bits),
-                        nation_mask_arg(mask),
-                    );
-                }
-                if *row > 2 {
-                    break;
-                }
-            }
+    for event in events {
+        let PendingNewspaperEvent::Shortage {
+            subject,
+            affected_nations,
+            resource,
+        } = event
+        else {
+            continue;
+        };
+        if *subject != nation {
+            continue;
+        }
+        let multiple = affected_nations
+            .as_array()
+            .iter()
+            .filter(|&&affected| affected)
+            .count()
+            > 1;
+        let want_id = if multiple { -0x15 } else { -0x14 };
+        if let Some(template) = find_template(story_ids, want_id) {
+            place_event_story(
+                page,
+                column,
+                row,
+                template,
+                want_id,
+                NewsArgument::ResourceList {
+                    resources: vec![*resource],
+                },
+                NewsArgument::NationMask {
+                    nations: affected_nations.clone(),
+                },
+            );
+        }
+        if *row >= 3 {
+            break;
         }
     }
 
@@ -711,13 +752,6 @@ fn event_mask(event: &PendingNewspaperEvent) -> i32 {
     }
 }
 
-fn event_related(event: &PendingNewspaperEvent) -> i32 {
-    match event {
-        PendingNewspaperEvent::Shortage { resource, .. } => 1 << resource.retail(),
-        _ => 0,
-    }
-}
-
 fn event_story_code(event: &PendingNewspaperEvent) -> i32 {
     match event {
         PendingNewspaperEvent::Miscellaneous { story_code, .. } => *story_code,
@@ -753,12 +787,6 @@ fn nation_mask_arg(bits: i32) -> NewsArgument {
     }
 }
 
-fn nation_list_arg(bits: i32) -> NewsArgument {
-    NewsArgument::NationList {
-        nations: bits_to_nations(bits),
-    }
-}
-
 fn find_template(story_ids: &[i32], want_id: i32) -> Option<usize> {
     story_ids.iter().position(|&id| id == want_id)
 }
@@ -789,10 +817,14 @@ fn advance_page_cursor(column: &mut usize, row: &mut usize) {
     }
 }
 
-fn random_other_major(rng: &mut RngState, nation: MajorNationId) -> MajorNationId {
+fn random_other_major(
+    rng: &mut RngState,
+    nations: &Nations,
+    nation: MajorNationId,
+) -> MajorNationId {
     loop {
         let other = MajorNationId::new((rng.next_crt_rand() % 7) as u8);
-        if other != nation {
+        if other != nation && nations.major_is_present(other) {
             return other;
         }
     }
@@ -857,9 +889,65 @@ mod tests {
     }
 
     #[test]
+    fn features_draw_only_present_companions_and_stop_at_the_last_power() {
+        let mut game = game_state();
+        let player = MajorNationId::new(0);
+        let other = MajorNationId::new(4);
+        for id in MajorNationId::all().filter(|&id| id != player && id != other) {
+            game.nations.remove_major(id);
+        }
+        game.turn.economic_turn = 5;
+        game.set_game_data(filler_catalog());
+        game.construct_newspaper_pages();
+        let page = game.news.pages[player].as_ref().unwrap();
+        for story in page.stories.iter().flatten().flatten() {
+            assert_eq!(story.arguments[1], nation_mask_arg(1 << other.get()));
+        }
+        game.nations.remove_major(other);
+        let rng = game.rng;
+        game.construct_newspaper_pages();
+        assert_eq!(game.rng, rng);
+        assert!(game.news.pages[player].is_none());
+    }
+
+    #[test]
+    fn shortage_story_preserves_the_resource_and_affected_countries() {
+        let mut game = game_state();
+        let player = MajorNationId::new(0);
+        let mut affected_nations = NationTable::default();
+        affected_nations[NationId::new(2)] = true;
+        affected_nations[NationId::new(4)] = true;
+        game.pending
+            .queue_newspaper_event(PendingNewspaperEvent::Shortage {
+                subject: player,
+                affected_nations: affected_nations.clone(),
+                resource: ResourceKind::Gold,
+            });
+        let mut ids = vec![1; NEWS_TEMPLATE_COUNT];
+        ids[0] = -0x15;
+        game.set_game_data(GameData::from_news_story_ids(ids));
+        game.construct_newspaper_pages();
+        let page = game.news.pages[player].as_ref().unwrap();
+        let story = page.stories[0][0].as_ref().unwrap();
+        assert_eq!(
+            story.arguments[0],
+            NewsArgument::ResourceList {
+                resources: vec![ResourceKind::Gold]
+            }
+        );
+        assert_eq!(
+            story.arguments[1],
+            NewsArgument::NationMask {
+                nations: affected_nations
+            }
+        );
+    }
+
+    #[test]
     fn newspaper_construction_does_not_own_the_turn_phase() {
         let mut state = game_state();
         state.turn.phase = PhaseCode::RETURN_TO_MAP;
+        assert!(!state.can_reopen_newspaper());
         state
             .pending
             .queue_newspaper_event(PendingNewspaperEvent::Miscellaneous {
@@ -869,6 +957,7 @@ mod tests {
         state.set_game_data(filler_catalog());
         state.construct_newspaper_pages();
         assert_eq!(state.turn.phase, PhaseCode::RETURN_TO_MAP);
+        assert!(state.can_reopen_newspaper());
         assert!(state.pending.newspaper_events.is_empty());
         assert!(state.news.pages[MajorNationId::new(0)].is_some());
     }

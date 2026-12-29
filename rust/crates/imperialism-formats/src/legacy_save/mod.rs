@@ -1,5 +1,6 @@
 mod conversions;
 mod from_game_state;
+mod help;
 mod model;
 mod parse;
 mod project;
@@ -18,8 +19,8 @@ use imperialism_core::{
 };
 use indexmap::IndexMap;
 use model::{
-    LegacyDiplomacyState, LegacyHelpState, LegacyMajorNationState, LegacyMapState,
-    LegacyMinorState, LegacyNavyState, LegacyOceanState, LegacySaveHeader, LegacySimulationPrefix,
+    LegacyDiplomacyState, LegacyMajorNationState, LegacyMapState, LegacyMinorState,
+    LegacyNavyState, LegacyOceanState, LegacySaveHeader, LegacySimulationPrefix,
     LegacyTechnologyState, LegacyTradeMarketState,
 };
 
@@ -33,6 +34,7 @@ const PROVINCE_COUNT: usize = 0x180;
 const PROVINCE_FIXED_SERIALIZED_SIZE: usize = 0xa4;
 const AI_ZONE_TARGET_CAPACITY: usize = 0x70;
 
+pub use help::{HelpIndex, HelpSet};
 pub use slots::{
     LoadGameError, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy, SAVE_FORMAT_VERSION,
     SAVE_LABEL_MAX_CHARS, SAVE_MAGIC, SaveDirectoryListing, SaveFileError, SaveHeaderInfo,
@@ -54,7 +56,7 @@ pub struct LegacySaveV62 {
     army_reports: Vec<model::LegacyBattleReport>,
     major_nations: IndexMap<MajorNationId, LegacyMajorNationState>,
     minor_nations: IndexMap<MinorNationId, LegacyMinorState>,
-    help: LegacyHelpState,
+    help: HelpIndex,
 }
 
 /// Runtime-only state that the retail save format does not persist.
@@ -87,6 +89,7 @@ pub struct LoadedGame {
     pub map_view_origin: TileId,
     pub city_windows: CityWindowLayout,
     pub battle_report_text: Vec<BattleReportText>,
+    pub help_index: HelpIndex,
 }
 
 fn city_windows_from_retail(

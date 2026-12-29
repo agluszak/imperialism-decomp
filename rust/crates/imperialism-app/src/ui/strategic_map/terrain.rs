@@ -62,6 +62,17 @@ const SECONDARY_TRANSITION_OFFSETS: [[u16; 2]; 16] = [
     [0, 0],
     [0, 0],
 ];
+/// TLonelyTileView uses the unadorned gate sprite even on water.
+pub(super) fn unadorned_terrain_offset(tile: TileState) -> u16 {
+    let subtype = usize::try_from(tile.gate).expect("rendered tile subtype must not be negative");
+    let variant = if tile.terrain == TerrainKind::Mountain {
+        usize::from(tile.rendering.sprite_variant)
+    } else {
+        0
+    };
+    BASE_LAND_OFFSETS[subtype][variant]
+}
+
 pub(super) fn compose_strategic_base_tile(
     state: &GameState,
     view_origin: TileId,
@@ -83,14 +94,7 @@ pub(super) fn compose_strategic_base_tile(
         };
         BASE_WATER_OFFSETS[variant]
     } else {
-        let subtype = usize::try_from(tile_state.gate)
-            .expect("rendered land tile subtype must not be negative");
-        let variant = if tile_state.terrain == TerrainKind::Mountain {
-            usize::from(rendering.sprite_variant)
-        } else {
-            0
-        };
-        BASE_LAND_OFFSETS[subtype][variant]
+        unadorned_terrain_offset(tile_state)
     };
     let mut picture = terrain_pictures[frame_for_offset(base_offset)].clone();
 

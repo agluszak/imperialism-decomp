@@ -1,0 +1,347 @@
+//! Present minister messages in order, one dialog at a time. Each queue is
+//! owned by the screen where it is displayed, including notices carried from
+//! the newspaper to the map after the simulation clears its turn events.
+
+use super::fill_brackets;
+use super::linger::{Minister, MinisterHeading, bind_linger_dialog, spawn_linger_dialog};
+use super::preferences::GamePreferences;
+use super::retail::{RetailTree, RetailUiAssets};
+use super::session::GameSession;
+use super::strategic_map::StrategicMapSession;
+use super::window::no_modal;
+use crate::media::RetailAudioAssets;
+use crate::{AppState, RetailAssetsResource};
+use bevy::prelude::*;
+use bevy::ui::InteractionDisabled;
+use imperialism_core::{
+    CityGap, GameState, LandSale, MilitaryUnitKind, ProducedUnit, TurnAdvice, TurnAlert,
+    TurnReward, TurnSummary,
+};
+use imperialism_formats::SoundId;
+use std::collections::VecDeque;
+use std::fmt::Write;
+
+pub(crate) struct TurnMessagesPlugin;
+
+impl Plugin for TurnMessagesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(OnEnter(AppState::Newspaper), queue_newspaper)
+            .add_systems(OnEnter(AppState::City), queue_city_advice)
+            .add_systems(
+                Update,
+                (
+                    show_next.run_if(no_modal),
+                    super::turn_rewards::bind,
+                    bind_notice,
+                )
+                    .chain()
+                    .run_if(resource_exists::<GameSession>),
+            );
+    }
+}
+
+#[derive(Component)]
+struct PendingTurnMessages {
+    screen: AppState,
+    messages: VecDeque<Message>,
+}
+
+enum Message {
+    Reward(TurnReward),
+    Notice(Notice),
+}
+
+#[derive(Component)]
+enum Notice {
+    Production(String),
+    Alert(TurnAlert),
+    Advice(TurnAdvice),
+    LandSale(LandSale),
+}
+
+fn queue(commands: &mut Commands, screen: AppState, messages: VecDeque<Message>) {
+    if !messages.is_empty() {
+        commands.spawn((
+            PendingTurnMessages { screen, messages },
+            DespawnOnExit(screen),
+        ));
+    }
+}
+
+pub(super) fn queue_alerts(commands: &mut Commands, alerts: Vec<TurnAlert>) {
+    let messages = alerts
+        .into_iter()
+        .map(Notice::Alert)
+        .map(Message::Notice)
+        .collect();
+    queue(commands, AppState::StrategicMap, messages);
+}
+
+pub(super) fn queue_land_sales(commands: &mut Commands, sales: impl Iterator<Item = LandSale>) {
+    let messages = sales.map(Notice::LandSale).map(Message::Notice).collect();
+    queue(commands, AppState::StrategicMap, messages);
+}
+
+fn queue_city_advice(
+    mut commands: Commands,
+    session: Res<GameSession>,
+    preferences: Res<GamePreferences>,
+    mut last_shown: Local<i32>,
+) {
+    // The global advisory tick advances only after a successful comparison.
+    let tick = session.game.turn().economic_turn;
+    if preferences.turn_alerts_enabled()
+        && *last_shown < tick
+        && let Some(message) = session.game.city_advice()
+    {
+        *last_shown = tick;
+        queue(
+            &mut commands,
+            AppState::City,
+            VecDeque::from([Message::Notice(Notice::Advice(message))]),
+        );
+    }
+}
+
+fn queue_newspaper(
+    mut commands: Commands,
+    mut session: ResMut<GameSession>,
+    preferences: Res<GamePreferences>,
+    assets: Res<RetailAssetsResource>,
+) {
+    let turn = session.game.turn();
+    if !turn.newspaper_messages_due() {
+        return;
+    }
+    let game = &session.game;
+    let nation = session.active_major_nation();
+    let mut messages: VecDeque<_> = game
+        .news()
+        .rewards
+        .iter()
+        .copied()
+        .map(Message::Reward)
+        .collect();
+    if let Some(body) = production_report(
+        &game.pending().nations[nation].turn_summary,
+        turn.economic_turn - 1,
+        game.nations().major(nation).economy.capacities.trade_offer,
+        |group, offset| assets.get_string(group, offset),
+    ) {
+        messages.push_back(Message::Notice(Notice::Production(body)));
+    }
+    if preferences.turn_alerts_enabled() {
+        messages.extend(
+            session
+                .game
+                .newspaper_advice()
+                .into_iter()
+                .map(Notice::Advice)
+                .map(Message::Notice),
+        );
+    }
+    queue(&mut commands, AppState::Newspaper, messages);
+}
+
+fn show_next(
+    mut commands: Commands,
+    pending: Single<(Entity, &mut PendingTurnMessages)>,
+    screen: Res<State<AppState>>,
+    session: Res<GameSession>,
+    map: Option<ResMut<StrategicMapSession>>,
+    mut audio: RetailAudioAssets,
+) {
+    let (queue, mut pending) = pending.into_inner();
+    if pending.screen != *screen.get() {
+        return;
+    }
+    match pending
+        .messages
+        .pop_front()
+        .expect("nonempty message queue")
+    {
+        Message::Reward(reward) => super::turn_rewards::spawn(&mut commands, reward),
+        Message::Notice(notice) => {
+            match &notice {
+                Notice::Production(_) => audio.play(&mut commands, SoundId::new(0xbcb)),
+                Notice::LandSale(sale) => {
+                    if let Some(mut map) = map {
+                        map.view.center_on(&session.game, sale.tile);
+                    }
+                }
+                _ => {}
+            }
+            spawn_linger_dialog(&mut commands, notice, pending.screen);
+        }
+    }
+    if pending.messages.is_empty() {
+        commands.entity(queue).despawn();
+    }
+}
+
+fn bind_notice(
+    mut commands: Commands,
+    notice: Single<(Entity, &Notice), Added<Notice>>,
+    session: Res<GameSession>,
+    tree: RetailTree,
+    mut assets: RetailUiAssets,
+) {
+    let (root, notice) = notice.into_inner();
+    let linger = bind_linger_dialog(&mut commands, root, &tree);
+    let (minister, heading, body) = notice.text(&session.game, &assets);
+    linger.set_minister_heading(
+        &mut commands,
+        &mut assets,
+        session.game.turn().active_nation,
+        minister,
+        heading,
+    );
+    linger.set_body(&mut commands, &mut assets, body);
+    commands.entity(linger.okay).remove::<InteractionDisabled>();
+    commands.entity(linger.cancel).insert(Visibility::Hidden);
+}
+
+impl Notice {
+    fn text(
+        &self,
+        game: &GameState,
+        assets: &RetailUiAssets,
+    ) -> (Minister, MinisterHeading, String) {
+        use Minister::*;
+        use MinisterHeading::*;
+        let name = |nation| game.nations().display_name(nation).unwrap_or_default();
+        let pair = |minister, kind: fn(String) -> MinisterHeading, offset: u16, names: &[&str]| {
+            let title = assets.get_string(0x2753, offset);
+            let mut body = assets.get_string(0x2753, offset + 1);
+            if !names.is_empty() {
+                body = fill_brackets(&body, names);
+            }
+            (minister, kind(title), body)
+        };
+        match self {
+            Self::Production(body) => (Interior, Report(String::new()), body.clone()),
+            Self::LandSale(sale) => {
+                let seller = game.map()[sale.tile]
+                    .owner_nation
+                    .and_then(|tag| tag.nation())
+                    .map(name)
+                    .unwrap_or_default();
+                let body =
+                    fill_brackets(&assets.get_string(0x274d, 6), &[seller, name(sale.nation)]);
+                (Foreign, Report(String::new()), body)
+            }
+            Self::Alert(alert) => match alert {
+                TurnAlert::LandCapitolThreatened => pair(Military, Report, 0x28, &[]),
+                TurnAlert::NavalCapitolThreatened => pair(Military, Report, 0x2a, &[]),
+                TurnAlert::Treasury { prompt_code } => {
+                    pair(Foreign, Advice, (*prompt_code - 1) as u16, &[])
+                }
+                TurnAlert::CommodityShortage => pair(Interior, Advice, 0x46, &[]),
+                TurnAlert::TransportShortage => pair(Interior, Advice, 0x22, &[]),
+                TurnAlert::Starvation => pair(Interior, Advice, 0x20, &[]),
+            },
+            Self::Advice(advice) => match advice {
+                TurnAdvice::City { gap, leader } => {
+                    let (minister, offset) = match gap {
+                        CityGap::Transport => (Interior, 0),
+                        CityGap::MerchantFleet => (Foreign, 2),
+                        CityGap::Labor => (Interior, 4),
+                        CityGap::Textiles => (Interior, 6),
+                        CityGap::Steel => (Interior, 8),
+                        CityGap::Lumber => (Interior, 10),
+                        CityGap::MissingRefinery => (Interior, 12),
+                        CityGap::OilDrilling => (Interior, 14),
+                        CityGap::Refining => (Interior, 16),
+                        CityGap::Army => (Military, 18),
+                        CityGap::Navy => (Military, 20),
+                    };
+                    pair(minister, Advice, offset, &[name(leader.nation())])
+                }
+                TurnAdvice::LostInfluence { minor, favorite } => pair(
+                    Foreign,
+                    Report,
+                    0x1a,
+                    &[name(minor.nation()), name(favorite.nation())],
+                ),
+                TurnAdvice::LostTrade { minor, favorite } => pair(
+                    Foreign,
+                    Report,
+                    0x1e,
+                    &[name(favorite.nation()), name(minor.nation())],
+                ),
+                TurnAdvice::WarDeclared(nation) => pair(Foreign, Report, 0x1c, &[name(*nation)]),
+                TurnAdvice::UndefendedCoast(zones) => {
+                    let mut report = pair(Military, Report, 0x3c, &[]);
+                    for zone in zones {
+                        let name = &game.ocean().zones[usize::from(zone.get())]
+                            .zone()
+                            .display_name;
+                        write!(report.2, "\n     {name}").unwrap();
+                    }
+                    report
+                }
+                TurnAdvice::DisconnectedTowns(provinces) => {
+                    let mut report = pair(Military, Report, 0x42, &[]);
+                    for &id in provinces {
+                        write!(report.2, "\n     {}", game.map().provinces[id].name).unwrap();
+                    }
+                    report
+                }
+                TurnAdvice::FoodSubstitution => pair(Interior, Advice, 0x16, &[]),
+                TurnAdvice::TechnologyReminder => pair(Interior, Advice, 0x18, &[]),
+            },
+        }
+    }
+}
+
+fn production_report(
+    history: &[TurnSummary],
+    previous_turn: i32,
+    merchant_capacity: i16,
+    get_string: impl Fn(u16, u16) -> String,
+) -> Option<String> {
+    let mut body = None;
+    let mut cargo_gain = 0_i16;
+    for &entry in history
+        .iter()
+        .filter(|entry| entry.turn_tick == previous_turn)
+    {
+        let body = body.get_or_insert_with(|| get_string(0x2749, 9));
+        let plural = entry.count > 1;
+        let label = match entry.unit {
+            ProducedUnit::Warship(ship) | ProducedUnit::Merchant(ship) => {
+                if matches!(entry.unit, ProducedUnit::Merchant(_)) {
+                    cargo_gain =
+                        cargo_gain.wrapping_add(ship.cargo_hold().wrapping_mul(entry.count));
+                }
+                get_string(if plural { 0x271a } else { 0x2716 }, ship.retail().into())
+            }
+            ProducedUnit::CivilianRecruit(kind) => {
+                get_string(if plural { 0x2748 } else { 0x2718 }, kind.retail().into())
+            }
+            ProducedUnit::Admiral => get_string(0x2744, 2),
+            ProducedUnit::MilitaryRecruit(
+                MilitaryUnitKind::GeneralEra1
+                | MilitaryUnitKind::GeneralEra2
+                | MilitaryUnitKind::GeneralEra3,
+            ) if !plural => get_string(0x2744, 0),
+            ProducedUnit::MilitaryRecruit(kind) => fill_brackets(
+                &get_string(0x2747, plural.into()),
+                &[&get_string(0x2717, kind.retail().into())],
+            ),
+        };
+        write!(body, "\n      {} {label}", entry.count).expect("writing to a String");
+    }
+    let mut body = body?;
+    if cargo_gain != 0 {
+        body.push_str("\n\n");
+        body.push_str(&fill_brackets(
+            &get_string(0x2739, 1),
+            &[&merchant_capacity.to_string()],
+        ));
+    }
+    Some(body)
+}
+
+#[cfg(test)]
+mod tests;

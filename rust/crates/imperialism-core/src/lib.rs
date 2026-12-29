@@ -24,6 +24,7 @@ pub mod differential;
 mod difficulty;
 mod diplomacy;
 mod diplomacy_phase;
+pub use diplomacy_phase::StatusMetric;
 mod game;
 mod game_score;
 mod ids;
@@ -58,6 +59,7 @@ mod territory;
 pub(crate) mod test_support;
 mod trade;
 mod trade_phase;
+mod turn_advice;
 mod turn_flow;
 mod turn_tail;
 mod units;
@@ -155,10 +157,10 @@ pub use navy_orders::{NavyOrdersContinuation, PendingNavalBattle};
 pub use news::{
     DiplomacyNotice, DiplomacyProposal, InterNationNewsKind, LandSale, NEWS_TEMPLATE_COUNT,
     NationPendingWork, NewsArgument, NewsPage, NewsState, NewsStory, PendingNewspaperEvent,
-    PendingWorkState, TurnStartEvent, TurnSummary, WarTransition,
+    PendingWorkState, ProducedUnit, TurnStartEvent, TurnSummary, WarTransition,
 };
 pub use ocean::{Ocean, OceanRoute, PortZone, Zone, ZoneKind};
-pub use pending::{PendingActionState, PendingActionStatus};
+pub use pending::{PendingActionState, PendingActionStatus, TurnReward};
 pub use population::{
     FoodOutcome, LaborPool, PopulationAccumulator, PopulationState, SkillBand, StrikePhase,
 };
@@ -197,9 +199,10 @@ pub use territory::{
 };
 pub use trade::{PlayerTradeOrder, TransportAllocation, TransportRowStatus};
 pub use trade_phase::{PendingTradeOffer, TradeProgress, TradeSession};
+pub use turn_advice::{CityGap, ManagementScreen, TurnAdvice};
 pub use turn_flow::{
-    CinematicKind, Decade, DecadeTable, PhaseCode, ScenarioMapId, TurnContinuation, TurnState,
-    TurnStop,
+    CinematicKind, CouncilDecision, CouncilStage, Decade, DecadeTable, PhaseCode, ScenarioMapId,
+    TurnContinuation, TurnState, TurnStop,
 };
 pub use turn_tail::{EliminationOutcome, QuarterGateResult, TurnAlert};
 pub use units::{

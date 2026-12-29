@@ -73,13 +73,8 @@ pub struct DiplomaticCongressState {
     pub neutral_support: i16,
 }
 
-/// Persistent `TDiplomacyMgr` state plus its two constructor-restored runtime values.
-///
-/// Retail deliberately does not persist the pending-policy tier matrix, relation baseline copy,
-/// or comparative-power rows. At the beginning-save/phase-6 boundary, the tier and power rows are
-/// rebuilt before their later consumers, while the baseline belongs to multiplayer delta sync.
-/// They must be represented when a modeled checkpoint can stop between those writes and reads;
-/// the v62 payload alone cannot reconstruct them.
+/// Diplomacy state. Retail regenerates the vote tiers for every ballot and
+/// does not store them in v62 saves.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct DiplomacyState {
     pub standings: NationTable<NationTable<i16>>,
@@ -87,6 +82,7 @@ pub struct DiplomacyState {
     pub relationship_turns: NationTable<NationTable<Option<i16>>>,
     pub influence_thresholds: ProvinceTable<i16>,
     pub influence_sides: ProvinceTable<Option<MajorNationId>>,
+    pub council_vote_tiers: ProvinceTable<Option<i16>>,
     pub last_diplomatic_effort_turn: i16,
     pub mission_levels: NationTable<NationTable<DiplomaticMissionLevel>>,
     pub congress: DiplomaticCongressState,
@@ -198,6 +194,7 @@ impl DiplomacyState {
             relationship_turns: NationTable::default(),
             influence_thresholds: ProvinceTable::default(),
             influence_sides: ProvinceTable::default(),
+            council_vote_tiers: ProvinceTable::default(),
             last_diplomatic_effort_turn: 0,
             mission_levels,
             congress: DiplomaticCongressState {
@@ -351,6 +348,54 @@ pub enum DiplomacyWarJoinKind {
     AnnexMinor,
     JoinTargetAlly,
     JoinSourceAlly,
+}
+
+impl DiplomacyOfferPrompt {
+    /// Whether the incoming proposal warns about a third major power.
+    /// Peace can cost an alliance, whereas an alliance can start a war.
+    pub fn warns_of_entanglements(self, state: &GameState) -> bool {
+        let player = self.nation.nation();
+        match self.policy {
+            DiplomacyPolicy::Alliance | DiplomacyPolicy::PeaceTreaty => {
+                MajorNationId::all().any(|major| {
+                    let other = major.nation();
+                    other != player
+                        && other != self.source
+                        && state.at_war(other, self.source)
+                        && if self.policy == DiplomacyPolicy::Alliance {
+                            !state.at_war(player, other)
+                        } else {
+                            state.diplomacy.relationships[player][other]
+                                == DiplomaticRelationship::Alliance
+                        }
+                })
+            }
+            DiplomacyPolicy::JoinEmpireWithWarEntanglements => true,
+            _ => false,
+        }
+    }
+}
+
+impl DiplomacyWarJoinPrompt {
+    /// TOffersPanelView::PoseWarOffer excludes existing enemies from the warning.
+    pub fn warns_of_entanglements(self, state: &GameState) -> bool {
+        let player = self.nation.nation();
+        MajorNationId::all().any(|major| {
+            let other = major.nation();
+            !state.at_war(other, player)
+                && match self.kind {
+                    DiplomacyWarJoinKind::DefendMinor | DiplomacyWarJoinKind::AnnexMinor => {
+                        other != self.source && state.at_war(other, self.target)
+                    }
+                    DiplomacyWarJoinKind::JoinTargetAlly => {
+                        state.diplomacy.relationships[self.source][other]
+                            == DiplomaticRelationship::Alliance
+                    }
+                    // Retail always uses the ordinary letter for the aggressor's ally.
+                    DiplomacyWarJoinKind::JoinSourceAlly => false,
+                }
+        })
+    }
 }
 
 const PLAYER_DIPLOMACY_GRANT_AMOUNTS: [i32; 4] = [1_000, 3_000, 5_000, 10_000];
@@ -875,7 +920,7 @@ impl GameState {
     /// Retail nation information panel military classification.
     pub fn diplomacy_military_power_band(&self, nation: MajorNationId) -> u8 {
         let scores = MajorNationId::all()
-            .filter(|&candidate| self.major_is_event_eligible(candidate))
+            .filter(|&candidate| self.nation_is_eligible_for_optional_phase(candidate.nation()))
             .map(|candidate| self.military_power_score(candidate) as f32)
             .collect::<Vec<_>>();
         classify_diplomacy_information_band(self.military_power_score(nation) as f32, &scores)
@@ -884,7 +929,7 @@ impl GameState {
     /// Retail nation information panel industry classification.
     pub fn diplomacy_industry_band(&self, nation: MajorNationId) -> u8 {
         let scores = MajorNationId::all()
-            .filter(|&candidate| self.major_is_event_eligible(candidate))
+            .filter(|&candidate| self.nation_is_eligible_for_optional_phase(candidate.nation()))
             .map(|candidate| self.diplomacy_industry_score(candidate) as f32)
             .collect::<Vec<_>>();
         classify_diplomacy_information_band(self.diplomacy_industry_score(nation) as f32, &scores)
@@ -895,7 +940,9 @@ impl GameState {
         let minor_nation = minor.nation();
         let mut best_score = 0;
         let mut selected = None;
-        for major in MajorNationId::all().filter(|&major| self.major_is_event_eligible(major)) {
+        for major in MajorNationId::all()
+            .filter(|&major| self.nation_is_eligible_for_optional_phase(major.nation()))
+        {
             let policy = self.nations.majors[&major].common.trade_policy_by_nation[minor_nation];
             let score = (200 - policy.retail())
                 * i32::from(self.diplomacy.standings[minor_nation][major.nation()]);
@@ -926,13 +973,6 @@ impl GameState {
             }
         }
         selected
-    }
-
-    pub(crate) fn major_is_event_eligible(&self, nation: MajorNationId) -> bool {
-        !matches!(
-            self.nations.majors[&nation].common.status(),
-            CountryStatus::ProtectorateOf(_)
-        )
     }
 
     fn diplomacy_industry_score(&self, nation: MajorNationId) -> i32 {
@@ -978,6 +1018,68 @@ fn classify_diplomacy_information_band(own_score: f32, scores: &[f32]) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proposals_distinguish_new_enemies_from_allies_lost_by_making_peace() {
+        let mut state = crate::test_support::game_state();
+        let player = MajorNationId::new(0);
+        let source = NationId::new(1);
+        let other = NationId::new(2);
+        let alliance = DiplomacyOfferPrompt {
+            nation: player,
+            source,
+            index: 0,
+            policy: DiplomacyPolicy::Alliance,
+        };
+        let peace = DiplomacyOfferPrompt {
+            policy: DiplomacyPolicy::PeaceTreaty,
+            ..alliance
+        };
+        assert!(!alliance.warns_of_entanglements(&state));
+        state.diplomacy.relationships[other][source] = DiplomaticRelationship::War;
+        assert!(alliance.warns_of_entanglements(&state));
+        assert!(!peace.warns_of_entanglements(&state));
+        state.diplomacy.relationships[player.nation()][other] = DiplomaticRelationship::Alliance;
+        assert!(peace.warns_of_entanglements(&state));
+        state.diplomacy.relationships[player.nation()][other] = DiplomaticRelationship::War;
+        assert!(!alliance.warns_of_entanglements(&state));
+        assert!(!peace.warns_of_entanglements(&state));
+    }
+
+    #[test]
+    fn war_join_warning_depends_on_the_side_and_excludes_existing_enemies() {
+        let mut state = crate::test_support::game_state();
+        let nation = MajorNationId::new(0);
+        let source = NationId::new(1);
+        let other = NationId::new(2);
+        let target = NationId::new(7);
+        let mut prompt = DiplomacyWarJoinPrompt {
+            nation,
+            source,
+            target,
+            kind: DiplomacyWarJoinKind::DefendMinor,
+            pair_first: source,
+            pair_second: target,
+            cursor: 0,
+        };
+        state.diplomacy.relationships[source][target] = DiplomaticRelationship::War;
+        assert!(!prompt.warns_of_entanglements(&state));
+        state.diplomacy.relationships[other][target] = DiplomaticRelationship::War;
+        assert!(prompt.warns_of_entanglements(&state));
+        prompt.kind = DiplomacyWarJoinKind::AnnexMinor;
+        assert!(prompt.warns_of_entanglements(&state));
+        state.diplomacy.relationships[other][nation.nation()] = DiplomaticRelationship::War;
+        assert!(!prompt.warns_of_entanglements(&state));
+        prompt.kind = DiplomacyWarJoinKind::JoinTargetAlly;
+        prompt.target = NationId::new(3);
+        state.diplomacy.relationships[source][other] = DiplomaticRelationship::Alliance;
+        assert!(!prompt.warns_of_entanglements(&state));
+        state.diplomacy.relationships[other][nation.nation()] = DiplomaticRelationship::Peace;
+        assert!(prompt.warns_of_entanglements(&state));
+        prompt.kind = DiplomacyWarJoinKind::JoinSourceAlly;
+        state.diplomacy.relationships[prompt.target][other] = DiplomaticRelationship::Alliance;
+        assert!(!prompt.warns_of_entanglements(&state));
+    }
 
     #[test]
     fn random_start_diplomacy_preserves_retail_matrix_order_and_consortiums() {

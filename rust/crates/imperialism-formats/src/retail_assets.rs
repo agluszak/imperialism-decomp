@@ -3,7 +3,7 @@ use crate::media::{MovieId, MusicTrack, SoundId};
 use crate::retail_resources::*;
 use crate::{PictureId, RetailCursor, RetailFontFace, ScenarioInfo, StringGroup, StringResourceId};
 use imperialism_core::{
-    MajorNationId, MapMgr, NEWS_TEMPLATE_COUNT, NationId, NationTable, RandomGameNames,
+    GameData, MajorNationId, MapMgr, NEWS_TEMPLATE_COUNT, NationId, NationTable, RandomGameNames,
     ScenarioInstruction, ScenarioMapId,
 };
 use pelite::pe32::{Pe, PeFile};
@@ -27,7 +27,6 @@ const TABLE_ARCHIVE_PATH: &str = "Data/tabsenu.gob";
 const WAVE_ARCHIVE_PATH: &str = "Data/wave.gob";
 const WAVE_RESOURCE_TYPE: &str = "WAVE";
 const MUSIC_DIRECTORY: &str = "MUSIC";
-const MOVIES_DIRECTORY: &str = "Movies";
 const MUSIC_EXTENSIONS: [&str; 4] = ["ogg", "mp3", "flac", "wav"];
 
 const PICTURE_ARCHIVE_PATHS: [&str; 4] = [
@@ -125,6 +124,21 @@ impl RetailAssets {
 
     pub const fn news_table(&self) -> &NewsTable {
         &self.news
+    }
+
+    /// Immutable simulation data for both new and restored games.
+    pub fn game_data(&self) -> Result<GameData, RetailAssetError> {
+        let template = self.string(StringGroup::new(0x272a).offset(0))?;
+        let (prefix, suffix) = template.split_once("[1:]").ok_or_else(|| {
+            resource_error(
+                &self.strings.path,
+                "missing country placeholder in capital name",
+            )
+        })?;
+        Ok(
+            GameData::from_news_story_ids(self.news.story_ids().to_vec())
+                .with_capital_name_affixes(prefix, suffix),
+        )
     }
 
     /// Decodes the retail startup script for one scenario map.
@@ -353,12 +367,9 @@ impl RetailAssets {
         Ok(Some(read_file(&self.root.join(relative))?))
     }
 
-    /// `Movies/<stem>.avi`. Missing files are a caller-side continue, matching
-    /// `PlayMovieClipAndDispatchTurnStateFollowup`.
+    /// Missing movies are a caller-side continue, matching `PlayMovieClipAndDispatchTurnStateFollowup`.
     pub fn movie_path(&self, movie: MovieId) -> PathBuf {
-        self.root
-            .join(MOVIES_DIRECTORY)
-            .join(format!("{}.avi", movie.file_stem()))
+        resolve_movie_path(&self.root, movie)
     }
 
     /// GOG replacement for CD track `cue`, usually `MUSIC/TrackNN.ogg`.
@@ -423,6 +434,17 @@ impl RetailAssets {
             )
             .ok_or(RetailAssetError::ChromeBackdropNotFound)?;
         bitmap_resource_to_bmp(dib).map_err(|error| resource_error(&self.exe.path, error))
+    }
+}
+
+fn resolve_movie_path(root: &Path, movie: MovieId) -> PathBuf {
+    let name = format!("{movie}.avi");
+    // GOG ships uppercase paths. The original executable constructs Movies/<stem>.avi.
+    let shipped = root.join("MOVIES").join(name.to_ascii_uppercase());
+    if shipped.is_file() {
+        shipped
+    } else {
+        root.join("Movies").join(name)
     }
 }
 
@@ -757,6 +779,91 @@ fn decode_string_table_entry(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn movie_lookup_supports_both_gog_and_original_paths() -> std::io::Result<()> {
+        for relative in ["MOVIES/OPEN.AVI", "Movies/open.avi"] {
+            let install = tempfile::tempdir()?;
+            let path = install.path().join(relative);
+            fs::create_dir(path.parent().unwrap())?;
+            fs::write(path, b"clip")?;
+            assert_eq!(
+                fs::read(resolve_movie_path(install.path(), MovieId::Open))?,
+                b"clip"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR pointing at an English GOG installation"]
+    fn inventories_gog_movies_and_music() -> Result<(), RetailAssetError> {
+        let root = std::env::var_os("IMPERIALISM_RETAIL_DIR").expect("set IMPERIALISM_RETAIL_DIR");
+        let assets = RetailAssets::open(root)?;
+        for movie in [MovieId::Open, MovieId::Vote, MovieId::Win, MovieId::Lose] {
+            let path = assets.movie_path(movie);
+            assert!(path.is_file(), "missing movie at {}", path.display());
+        }
+        for track in 2..=12 {
+            assets.music_track_path(MusicTrack::new(track))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR pointing at an English GOG installation"]
+    fn gog_scenarios_build_routes_and_preserve_scripted_province_names()
+    -> Result<(), RetailAssetError> {
+        use imperialism_core::{
+            MapTopology, ProvinceId, ZoneKind, create_scenario_game,
+            enter_strategic_map_without_capital_selection,
+        };
+
+        let root = std::env::var_os("IMPERIALISM_RETAIL_DIR").expect("set IMPERIALISM_RETAIL_DIR");
+        let assets = RetailAssets::open(root)?;
+        let scenarios = assets.single_player_scenarios()?;
+        assert_eq!(scenarios.len(), 7);
+        for info in scenarios {
+            let (human, difficulty) = MajorNationId::all()
+                .find_map(|id| info.difficulty_by_nation[id].map(|difficulty| (id, difficulty)))
+                .expect("playable scenario has a selectable nation");
+            let mut game = create_scenario_game(
+                assets.scenario_map(info.scenario)?,
+                info.scenario,
+                &assets.scenario_script(info.scenario)?,
+                human,
+                difficulty,
+                1,
+            );
+            game.set_game_data(assets.game_data()?);
+            assert_eq!(game.map().topology, MapTopology::Bounded);
+            assert!(!game.ocean().routes.is_empty());
+            if info.scenario.index() == 13 {
+                // Retail NumberProvincesAndBuildBorders and BuildRoutes (0x52e413).
+                let sea_zones = game
+                    .ocean()
+                    .zones
+                    .iter()
+                    .filter(|kind| matches!(kind, ZoneKind::Zone(_)))
+                    .count();
+                assert_eq!(sea_zones, 40);
+                assert_eq!(game.ocean().routes.len(), 68);
+            }
+            let names: Vec<_> = ProvinceId::all()
+                .map(|id| game.map().provinces[id].name.clone())
+                .collect();
+            enter_strategic_map_without_capital_selection(&mut game, human);
+            for (id, name) in ProvinceId::all().zip(names) {
+                assert_eq!(
+                    game.map().provinces[id].name,
+                    name,
+                    "{:?} {id:?}",
+                    info.scenario
+                );
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn news_text_discards_the_retail_c_string_terminator() {

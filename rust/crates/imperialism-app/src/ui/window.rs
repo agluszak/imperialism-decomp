@@ -1,8 +1,8 @@
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
-use bevy::input_focus::tab_navigation::TabGroup;
+use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
 use bevy::input_focus::{AutoFocus, FocusCause, FocusedInput, InputFocus};
-use bevy::picking::events::{Drag, Pointer, Press};
+use bevy::picking::events::{PointerDrag, PointerPress};
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::scene::SceneList;
@@ -38,56 +38,54 @@ pub fn captioned_window(content: impl SceneList) -> impl Scene {
         Node { overflow: Overflow::visible() }
         on(on_window_press_raise)
         Children [
-            (
-                #Caption
+            #Caption
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                top: px(-CAPTION_HEIGHT),
+                width: Val::Percent(100.0),
+                height: px(CAPTION_HEIGHT),
+            }
+            BackgroundColor(Color::srgb_u8(0, 0, 128))
+            Pickable::default()
+            on(on_caption_drag)
+            Children [
+                #Close
+                Button
                 Node {
                     position_type: PositionType::Absolute,
-                    left: px(0),
-                    top: px(-CAPTION_HEIGHT),
-                    width: Val::Percent(100.0),
-                    height: px(CAPTION_HEIGHT),
+                    right: px(2),
+                    top: px(2),
+                    width: px(CLOSE_SIZE),
+                    height: px(CLOSE_SIZE),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
                 }
-                BackgroundColor(Color::srgb_u8(0, 0, 128))
-                Pickable::default()
-                on(on_caption_drag)
+                BackgroundColor(Color::srgb_u8(192, 192, 192))
+                ZIndex(1)
                 Children [
-                    (
-                        #Close
-                        Button
-                        Node {
-                            position_type: PositionType::Absolute,
-                            right: px(2),
-                            top: px(2),
-                            width: px(CLOSE_SIZE),
-                            height: px(CLOSE_SIZE),
-                            align_items: AlignItems::Center,
-                            justify_content: JustifyContent::Center,
-                        }
-                        BackgroundColor(Color::srgb_u8(192, 192, 192))
-                        ZIndex(1)
-                        Children [
-                            (
-                                Text("\u{00d7}")
-                                TextFont {
-                                    font_size: FontSize::Px(12.0),
-                                }
-                                TextColor(Color::BLACK)
-                                Pickable::IGNORE
-                            )
-                        ]
-                    )
+                    Text("\u{00d7}")
+                    TextFont {
+                        font_size: FontSize::Px(12.0),
+                    }
+                    TextColor(Color::BLACK)
+                    Pickable::IGNORE
                 ]
-            ),
-            {content},
+            ]
+            --
+            {content}
         ]
     }
 }
 
 /// Full-viewport pointer barrier, modal tab group, and restore-on-dismiss focus.
+/// A negative tab index catches clicks on non-focusable children without adding
+/// the barrier to the tab order. Enter and Escape then stay inside the modal.
 #[derive(Component, Debug, Default)]
 #[require(
     UiWindow,
     TabGroup = TabGroup::modal(),
+    TabIndex = TabIndex(-1),
     Pickable,
     AutoFocus,
     Node = modal_barrier_node()
@@ -184,14 +182,14 @@ fn modal_barrier_node() -> Node {
 }
 
 fn on_window_added(
-    added: On<Add, UiWindow>,
+    added: On<Add<UiWindow>>,
     mut windows: Query<(Entity, &mut GlobalZIndex), With<UiWindow>>,
 ) {
     raise_window(added.entity, &mut windows);
 }
 
 fn on_modal_removed(
-    removed: On<Remove, ModalWindow>,
+    removed: On<Remove<ModalWindow>>,
     modals: Query<(Entity, &GlobalZIndex), With<ModalWindow>>,
     mut focus: ResMut<InputFocus>,
 ) {
@@ -214,11 +212,11 @@ fn raise_window(entity: Entity, windows: &mut Query<(Entity, &mut GlobalZIndex),
 }
 
 fn on_caption_drag(
-    drag: On<Pointer<Drag>>,
+    drag: On<PointerDrag>,
     captions: Query<&ChildOf>,
     mut windows: Query<&mut Node, With<CaptionedWindow>>,
 ) {
-    if drag.event.button != PointerButton::Primary {
+    if drag.button != PointerButton::Primary {
         return;
     }
     let Ok(parent) = captions.get(drag.entity) else {
@@ -229,18 +227,15 @@ fn on_caption_drag(
         return;
     };
     let position = window_position(&node)
-        + IVec2::new(
-            drag.event.delta.x.round() as i32,
-            drag.event.delta.y.round() as i32,
-        );
+        + IVec2::new(drag.delta.x.round() as i32, drag.delta.y.round() as i32);
     set_window_position(&mut node, position);
 }
 
 fn on_window_press_raise(
-    press: On<Pointer<Press>>,
+    press: On<PointerPress>,
     mut windows: Query<(Entity, &mut GlobalZIndex), With<UiWindow>>,
 ) {
-    if press.event.button != PointerButton::Primary {
+    if press.button != PointerButton::Primary {
         return;
     }
     raise_window(press.entity, &mut windows);
@@ -306,7 +301,7 @@ mod tests {
         let mut app = test_app();
         let floating = app
             .world_mut()
-            .spawn_scene(captioned_window(bsn_list![]))
+            .spawn_scene(captioned_window(bsn_list! {}))
             .expect("captioned window scene")
             .id();
         let first = app.world_mut().spawn(ModalWindow).id();
@@ -391,6 +386,37 @@ mod tests {
     }
 
     #[test]
+    fn pressing_a_scroll_track_keeps_modal_keyboard_controls_active() {
+        use bevy::input_focus::{AcquireFocus, pointer_focus::PointerFocusPlugin};
+        let mut app = test_app();
+        app.add_plugins(PointerFocusPlugin);
+        let window = app
+            .world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .unwrap();
+        let root = app.world_mut().spawn(ModalWindow).id();
+        let track = app.world_mut().spawn(ChildOf(root)).id();
+        let okay = app
+            .world_mut()
+            .spawn(ChildOf(root))
+            .observe(|_: On<Activate>, mut activations: ResMut<Activations>| {
+                activations.default += 1
+            })
+            .id();
+        bind_test_keys(&mut app, root, Some(okay), None);
+        app.update();
+        app.world_mut().trigger(AcquireFocus {
+            focused_entity: track,
+            window,
+        });
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(root));
+        app.world_mut().write_message(keyboard(KeyCode::Enter));
+        app.update();
+        assert_eq!(app.world().resource::<Activations>().default, 1);
+    }
+
+    #[test]
     fn focused_modal_child_routes_enter_to_the_modal_default() {
         let mut app = test_app();
         let root = app.world_mut().spawn(ModalWindow).id();
@@ -452,7 +478,7 @@ mod tests {
                     width: px(64),
                     height: px(48),
                 }
-                captioned_window(bsn_list![])
+                @captioned_window(bsn_list! {})
             })
             .expect("captioned window scene")
             .id();
@@ -483,7 +509,7 @@ mod tests {
         let modal = app.world_mut().spawn(ModalWindow).id();
         let window = app
             .world_mut()
-            .spawn_scene(captioned_window(bsn_list![]))
+            .spawn_scene(captioned_window(bsn_list! {}))
             .expect("captioned window scene")
             .id();
         app.world_mut().entity_mut(window).insert(ChildOf(modal));

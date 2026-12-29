@@ -1,28 +1,33 @@
 use crate::RetailAssetsResource;
 use crate::ui::battle_reports::battle_report_texts_for_save;
 use crate::ui::generated;
+use crate::ui::hover_help::HoverHelpText;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::retail::{RetailPictureSwap, RetailTree, RetailUiAssets};
 use crate::ui::satellite_preview::SatellitePreview;
-use crate::ui::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
+use crate::ui::session::Briefings;
+use crate::ui::window::{bind_modal_keys, dismiss_on_activate, no_modal, spawn_modal_window};
 use crate::ui::{
     BattleReportPresentation, CityWindows, GameSession, StrategicMapSession, insert_loaded_game,
     remove_game_session,
 };
 use crate::{AppState, ReturnTo};
 use bevy::app::AppExit;
-use bevy::input_focus::AutoFocus;
+use bevy::ecs::system::SystemParam;
+use bevy::input::{ButtonState, keyboard::KeyboardInput};
+use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::input_focus::{AutoFocus, FocusedInput};
 use bevy::prelude::*;
-use bevy::text::{EditableText, EditableTextFilter, TextCursorStyle};
+use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle, TextEdit};
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::{Activate, Button, SelectAllOnFocus};
+use bevy::ui_widgets::{Activate, Button, SelectAllOnFocus, TextInput};
+use bevy::window::PrimaryWindow;
 use imperialism_core::{GameState, NationId, PhaseCode, TileId, TileOwnerTag};
 use imperialism_formats::{
-    BattleReportText, CityWindowLayout, FourCc, LegacyGameStateContext, LoadGameError,
-    NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy, PictureId, SAVE_LABEL_MAX_CHARS,
-    SaveDirectoryListing, SaveFileError, SaveHeaderInfo, SaveSlot, fourcc, list_save_slots,
-    load_game_from_bytes, normalize_save_label, peek_save_header, peek_save_preview_owners,
-    retail_save_path, write_game_state, write_save_file,
+    FourCc, LegacyGameStateContext, LoadGameError, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy,
+    PictureId, RetailTextStylePreset, SAVE_LABEL_MAX_CHARS, SaveDirectoryListing, SaveFileError,
+    SaveHeaderInfo, SaveSlot, fourcc, list_save_slots, load_game_from_path, peek_save_header,
+    peek_save_preview_owners, retail_save_path, write_game_state, write_save_file,
 };
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -37,7 +42,6 @@ const SLOT_TAGS: [FourCc; NUMBERED_SAVE_SLOT_COUNT as usize] = [
     fourcc!("slt6"),
     fourcc!("slt7"),
 ];
-const AUTOSAVE_SESSION_SLOT: i32 = 0xa1;
 const LOAD_OKAY_IDLE_PICTURE: PictureId = PictureId::new(4524);
 const LOAD_OKAY_ACTIVE_PICTURE: PictureId = PictureId::new(4525);
 const EMPTY_SLOT_STRING_GROUP: u16 = 0x2737;
@@ -115,11 +119,18 @@ pub(crate) fn open_load_save(
 #[derive(Component)]
 struct PendingLoadSave(LoadSaveMode);
 
+struct LoadSaveControls {
+    slots: [Entity; NUMBERED_SAVE_SLOT_COUNT as usize],
+    autosave: Entity,
+    okay: Entity,
+    cancel: Entity,
+}
+
 #[derive(Component)]
 struct LoadSaveRoot {
     mode: LoadSaveMode,
+    controls: LoadSaveControls,
     selected: Option<SaveSlot>,
-    renaming: bool,
     info: Entity,
     map: Entity,
     name_field: Option<Entity>,
@@ -186,22 +197,29 @@ pub(crate) struct LoadSavePlugin;
 
 impl Plugin for LoadSavePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            OnEnter(AppState::LoadSave),
-            (enter_load_save, bind_load_save).chain(),
-        )
-        .add_systems(
-            Update,
-            (bind_load_save_notice, sync_load_save_preview).run_if(in_state(AppState::LoadSave)),
-        )
-        .add_systems(
-            Update,
-            (bind_flag_menu, bind_flag_menu_prompt).run_if(in_state(AppState::StrategicMap)),
-        )
-        .add_systems(
-            OnExit(AppState::LoadSave),
-            crate::ui::session::clear_return_to,
-        );
+        app.add_observer(load_save_key.run_if(in_state(AppState::LoadSave).and_then(no_modal)));
+        app.add_systems(OnEnter(AppState::Newspaper), autosave_newspaper)
+            .add_systems(
+                OnEnter(AppState::LoadSave),
+                (enter_load_save, bind_load_save).chain(),
+            )
+            .add_systems(
+                Update,
+                (
+                    bind_load_save_notice,
+                    sync_load_save_preview,
+                    sync_slot_colors,
+                )
+                    .run_if(in_state(AppState::LoadSave)),
+            )
+            .add_systems(
+                Update,
+                (bind_flag_menu, bind_flag_menu_prompt).run_if(in_state(AppState::StrategicMap)),
+            )
+            .add_systems(
+                OnExit(AppState::LoadSave),
+                crate::ui::session::clear_return_to,
+            );
     }
 }
 
@@ -237,35 +255,52 @@ fn tick_derived_zone_seed() -> u32 {
         .map_or(0, |duration| (duration.as_millis() / 16) as u32)
 }
 
-pub(crate) fn save_current_game(
-    directory: &Path,
-    slot: SaveSlot,
-    session: &GameSession,
-    origin: TileId,
-    city_windows: &CityWindowLayout,
-    captured_reports: &[BattleReportText],
-    assets: Option<&RetailUiAssets>,
-    label: &str,
-) -> Result<(), SaveFileError> {
-    let label = normalize_save_label(label);
-    let session_slot = match slot {
-        SaveSlot::Numbered(index) => i32::from(index),
-        SaveSlot::Autosave => AUTOSAVE_SESSION_SLOT,
-    };
-    let battle_report_text = battle_report_texts_for_save(assets, session, captured_reports);
-    let bytes = write_game_state(
-        &session.game,
-        origin,
-        city_windows,
-        &battle_report_text,
-        &label,
-        session_slot,
-    );
-    write_save_file(
-        retail_save_path(directory, slot),
-        &bytes,
-        OverwritePolicy::Replace,
-    )
+/// The same presentation and simulation data backs manual and automatic saves.
+/// No save is available when loading from the main menu.
+#[derive(SystemParam)]
+struct CurrentGame<'w> {
+    session: Res<'w, GameSession>,
+    map: Res<'w, StrategicMapSession>,
+    city_windows: Res<'w, CityWindows>,
+    battle_reports: Res<'w, BattleReportPresentation>,
+    briefings: Res<'w, Briefings>,
+}
+
+impl CurrentGame<'_> {
+    fn save(
+        &self,
+        directory: &Path,
+        slot: SaveSlot,
+        label: &str,
+        assets: Option<&RetailUiAssets>,
+    ) -> Result<(), SaveFileError> {
+        let game = &self.session.game;
+        let reports = battle_report_texts_for_save(assets, &self.session, &self.battle_reports.0);
+        let bytes = write_game_state(
+            game,
+            self.map.view.detailed_origin(game),
+            &self.city_windows.0,
+            &reports,
+            &self.briefings.0,
+            label,
+            slot,
+        );
+        write_save_file(
+            retail_save_path(directory, slot),
+            &bytes,
+            OverwritePolicy::Replace,
+        )
+    }
+}
+
+fn autosave_newspaper(current: CurrentGame, directory: Res<SaveDirectory>, assets: RetailUiAssets) {
+    if !current.session.game.turn().newspaper_autosave_due() {
+        return;
+    }
+    let label = assets.ui_string(0x2758, 9);
+    if let Err(error) = current.save(&directory.0, SaveSlot::Autosave, &label, Some(&assets)) {
+        warn!("could not autosave in {}: {error}", directory.0.display());
+    }
 }
 
 fn loaded_game_destination(game: &GameState) -> AppState {
@@ -299,32 +334,54 @@ fn bind_load_save(
     let mode = pending.0;
     let info = tree.find(root_entity, fourcc!("info"));
     let map = tree.find(root_entity, fourcc!("map "));
-    bind_load_save_actions(&mut commands, root_entity, &tree, mode);
+    let controls = bind_load_save_actions(&mut commands, root_entity, &tree, mode);
     let listing = list_save_slots(&save_dir.0);
     let empty_label = assets.ui_string(EMPTY_SLOT_STRING_GROUP, EMPTY_SLOT_STRING_INDEX);
     let presentation = presentation_from_listing(&listing, &empty_label, &assets);
-    populate_load_save_slots(&mut commands, root_entity, &tree, mode, &presentation);
+    populate_load_save_slots(&mut commands, &controls, mode, &presentation);
     if mode == LoadSaveMode::Load {
-        apply_load_okay_pictures(&mut commands, &mut assets, root_entity, &tree);
-        commands
-            .entity(tree.find(root_entity, fourcc!("otto")))
-            .remove::<InteractionDisabled>();
+        apply_load_okay_pictures(&mut commands, &mut assets, controls.okay);
     }
-    commands.entity(info).insert(Text::new(String::new()));
     let preview_image = assets.add_image(Image::transparent());
     commands
         .entity(map)
         .insert((LoadSaveMapPreview::default(), ImageNode::new(preview_image)));
-    commands.entity(root_entity).insert(LoadSaveRoot {
+    let root = LoadSaveRoot {
         mode,
+        controls,
         selected: None,
-        renaming: false,
         info,
         map,
         name_field: None,
         presentation,
-    });
-    commands.entity(root_entity).remove::<PendingLoadSave>();
+    };
+    bind_load_save_text(&mut commands, root_entity, &tree, &root, &assets);
+    commands
+        .entity(root_entity)
+        .insert(root)
+        .remove::<PendingLoadSave>();
+}
+
+/// TLoadSavePicture::DoKeyEvent. A focused single-line editor passes these
+/// keys up to the window. An active confirmation gets first use of them.
+fn load_save_key(
+    input: On<FocusedInput<KeyboardInput>>,
+    windows: Query<(), With<PrimaryWindow>>,
+    root: Single<&LoadSaveRoot>,
+    mut commands: Commands,
+) {
+    if !windows.contains(input.focused_entity)
+        || input.input.state != ButtonState::Pressed
+        || input.input.repeat
+    {
+        return;
+    }
+    let entity = match input.input.key_code {
+        KeyCode::Enter | KeyCode::NumpadEnter => root.controls.okay,
+        KeyCode::Escape => root.controls.cancel,
+        _ => return,
+    };
+    commands.trigger(Activate { entity });
 }
 
 fn bind_load_save_actions(
@@ -332,26 +389,37 @@ fn bind_load_save_actions(
     root: Entity,
     tree: &RetailTree,
     mode: LoadSaveMode,
-) {
-    for (index, tag) in SLOT_TAGS.iter().copied().enumerate() {
-        let entity = tree.find(root, tag);
+) -> LoadSaveControls {
+    let controls = LoadSaveControls {
+        slots: SLOT_TAGS.map(|tag| tree.find(root, tag)),
+        autosave: tree.find(root, fourcc!("otto")),
+        okay: tree.find(root, fourcc!("okay")),
+        cancel: tree.find(root, fourcc!("cncl")),
+    };
+    for (index, &entity) in controls.slots.iter().enumerate() {
         let slot = SaveSlot::numbered(index as u8).expect("slot tags are numbered 0..=7");
         commands.entity(entity).insert(Button);
         observe_select_slot(commands, entity, slot);
     }
     commands
-        .entity(tree.find(root, fourcc!("okay")))
+        .entity(controls.okay)
         .remove::<InteractionDisabled>()
         .observe(on_okay);
     commands
-        .entity(tree.find(root, fourcc!("cncl")))
+        .entity(controls.cancel)
         .remove::<InteractionDisabled>()
         .observe(on_cancel);
-    let otto = tree.find(root, fourcc!("otto"));
-    observe_select_slot(commands, otto, SaveSlot::Autosave);
-    if mode == LoadSaveMode::Save {
-        commands.entity(otto).insert(InteractionDisabled);
+    if mode == LoadSaveMode::Load {
+        commands
+            .entity(controls.autosave)
+            .remove::<InteractionDisabled>();
+        observe_select_slot(commands, controls.autosave, SaveSlot::Autosave);
+    } else {
+        commands
+            .entity(controls.autosave)
+            .insert(InteractionDisabled);
     }
+    controls
 }
 
 fn observe_select_slot(commands: &mut Commands, entity: Entity, slot: SaveSlot) {
@@ -360,6 +428,7 @@ fn observe_select_slot(commands: &mut Commands, entity: Entity, slot: SaveSlot) 
               notices: Query<(), With<LoadSaveNotice>>,
               mut roots: Query<&mut LoadSaveRoot>,
               mut texts: Query<&mut Text>,
+              style: Query<(&TextFont, &LineHeight)>,
               mut commands: Commands| {
             if !notices.is_empty() {
                 return;
@@ -367,9 +436,92 @@ fn observe_select_slot(commands: &mut Commands, entity: Entity, slot: SaveSlot) 
             let Ok(mut root) = roots.single_mut() else {
                 return;
             };
-            select_slot(&mut commands, &mut root, activate.entity, slot, &mut texts);
+            select_slot(
+                &mut commands,
+                &mut root,
+                activate.entity,
+                slot,
+                &mut texts,
+                &style,
+            );
         },
     );
+}
+
+fn bind_load_save_text(
+    commands: &mut Commands,
+    entity: Entity,
+    tree: &RetailTree,
+    root: &LoadSaveRoot,
+    assets: &RetailUiAssets,
+) {
+    // SetControlString uses direct resource indexes in both modes.
+    let controls = &root.controls;
+    let main = tree.find(entity, fourcc!("main"));
+    let (hints, slot_hint) = match root.mode {
+        LoadSaveMode::Load => (
+            [
+                (main, 0x2737, 0x0c),
+                (controls.autosave, 0x2758, 0x11),
+                (controls.cancel, 0x2737, 0x14),
+                (controls.okay, 0x2758, 0x14),
+            ],
+            0x12,
+        ),
+        LoadSaveMode::Save => (
+            [
+                (main, 0x2737, 0x0b),
+                (controls.autosave, 0x2737, 0x0b),
+                (controls.cancel, 0x2758, 0x15),
+                (controls.okay, 0x2743, 2),
+            ],
+            0x16,
+        ),
+    };
+    for (control, group, index) in hints {
+        commands
+            .entity(control)
+            .insert(HoverHelpText(assets.ui_string(group, index)));
+    }
+    commands
+        .entity(root.map)
+        .insert(HoverHelpText(assets.ui_string(0x2737, 0x16)));
+    commands
+        .entity(tree.find(entity, fourcc!("curs")))
+        .insert(TextShadow {
+            offset: Vec2::ONE,
+            color: assets.palette_color(0xd2),
+        });
+    let hint = HoverHelpText(assets.ui_string(0x2758, slot_hint));
+    let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(12, 0));
+    for slot in controls.slots {
+        commands
+            .entity(slot)
+            .insert((hint.clone(), font.clone(), layout, height));
+    }
+    commands.entity(root.info).insert((
+        Text::default(),
+        font,
+        layout,
+        height,
+        TextColor(assets.palette_color(0x5c)),
+    ));
+}
+
+fn sync_slot_colors(
+    root: Single<&LoadSaveRoot, Changed<LoadSaveRoot>>,
+    mut colors: Query<&mut TextColor>,
+    assets: RetailUiAssets,
+) {
+    // Only a numbered load slot gets the selected style. Choosing Auto Save
+    // restores the previous row, and an editable save name keeps its ink.
+    for (index, &entity) in root.controls.slots.iter().enumerate() {
+        let selected = root.mode == LoadSaveMode::Load
+            && root.selected == Some(SaveSlot::Numbered(index as u8));
+        if let Ok(mut color) = colors.get_mut(entity) {
+            color.0 = assets.palette_color(if selected { 0x13 } else { 0x28 });
+        }
+    }
 }
 
 fn presentation_from_listing(
@@ -392,7 +544,7 @@ fn presentation_from_listing(
 }
 
 fn slot_presentation(header: &SaveHeaderInfo, assets: &RetailUiAssets) -> SlotPresentation {
-    let difficulty = assets.ui_string(
+    let difficulty = assets.get_string(
         DIFFICULTY_STRING_GROUP,
         DIFFICULTY_STRING_BASE + u16::from(header.difficulty),
     );
@@ -407,13 +559,11 @@ fn slot_presentation(header: &SaveHeaderInfo, assets: &RetailUiAssets) -> SlotPr
 
 fn populate_load_save_slots(
     commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
+    controls: &LoadSaveControls,
     mode: LoadSaveMode,
     presentation: &LoadSavePresentation,
 ) {
-    for (index, tag) in SLOT_TAGS.iter().copied().enumerate() {
-        let entity = tree.find(root, tag);
+    for (index, &entity) in controls.slots.iter().enumerate() {
         match presentation.slots[index].as_ref() {
             Some(slot) => {
                 commands
@@ -441,13 +591,7 @@ fn populate_load_save_slots(
     }
 }
 
-fn apply_load_okay_pictures(
-    commands: &mut Commands,
-    assets: &mut RetailUiAssets,
-    root: Entity,
-    tree: &RetailTree,
-) {
-    let okay = tree.find(root, fourcc!("okay"));
+fn apply_load_okay_pictures(commands: &mut Commands, assets: &mut RetailUiAssets, okay: Entity) {
     let idle = assets.picture(LOAD_OKAY_IDLE_PICTURE);
     let active = assets.picture(LOAD_OKAY_ACTIVE_PICTURE);
     commands.entity(okay).insert((
@@ -546,44 +690,54 @@ fn on_cancel(
     next_state.set(returning.0);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn on_okay(
     _activate: On<Activate>,
     notices: Query<(), With<LoadSaveNotice>>,
-    roots: Query<&LoadSaveRoot>,
+    root: Single<&LoadSaveRoot>,
     editables: Query<&EditableText>,
-    save_dir: Option<Res<SaveDirectory>>,
+    save_dir: Res<SaveDirectory>,
     returning: Res<ReturnTo>,
-    session: Option<Res<GameSession>>,
-    map: Option<Res<StrategicMapSession>>,
-    city_windows: Option<Res<CityWindows>>,
-    battle_reports: Option<Res<BattleReportPresentation>>,
+    current: Option<CurrentGame>,
     assets: Option<RetailUiAssets>,
+    retail: Option<Res<RetailAssetsResource>>,
     mut next_state: ResMut<NextState<AppState>>,
     mut commands: Commands,
 ) {
     if !notices.is_empty() {
         return;
     }
-    let Ok(root) = roots.single() else {
+    let Some(slot) = root.selected else {
+        if root.mode == LoadSaveMode::Save {
+            spawn_notice(&mut commands, LoadSaveNotice::PickSlot);
+        }
         return;
     };
-    let Some(save_dir) = save_dir else {
-        return;
-    };
-    confirm_or_apply(
-        &mut commands,
-        root,
-        &editables,
-        &save_dir.0,
-        session.as_deref(),
-        map.as_deref(),
-        city_windows.as_deref(),
-        battle_reports.as_deref(),
-        assets.as_ref(),
-        returning.0,
-        &mut next_state,
-    );
+    match root.mode {
+        LoadSaveMode::Load if returning.0 != AppState::MainMenu => {
+            spawn_notice(&mut commands, LoadSaveNotice::ConfirmLoad);
+        }
+        LoadSaveMode::Load => apply_load(
+            &mut commands,
+            &save_dir.0,
+            slot,
+            None,
+            &mut next_state,
+            retail.as_deref(),
+        ),
+        LoadSaveMode::Save => {
+            let current = current.expect("saving requires an active game");
+            let label = root
+                .name_field
+                .and_then(|entity| editables.get(entity).ok())
+                .map(|field| field.value().to_string())
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| root.presentation.empty_label.clone());
+            match current.save(&save_dir.0, slot, &label, assets.as_ref()) {
+                Ok(()) => next_state.set(returning.0),
+                Err(error) => spawn_notice(&mut commands, LoadSaveNotice::Error(error.to_string())),
+            }
+        }
+    }
 }
 
 fn select_slot(
@@ -592,11 +746,12 @@ fn select_slot(
     entity: Entity,
     slot: SaveSlot,
     texts: &mut Query<&mut Text>,
+    style: &Query<(&TextFont, &LineHeight)>,
 ) {
     if root.selected == Some(slot) {
         return;
     }
-    if root.mode == LoadSaveMode::Save && root.renaming {
+    if root.name_field.is_some() {
         return;
     }
     root.selected = Some(slot);
@@ -615,19 +770,44 @@ fn select_slot(
         .get(entity)
         .map(|text| text.0.clone())
         .unwrap_or_default();
-    commands.entity(entity).insert((
-        SelectAllOnFocus,
-        AutoFocus,
-        TextCursorStyle::default(),
-        EditableTextFilter::new(|character| !character.is_control()),
-        EditableText {
-            max_characters: Some(SAVE_LABEL_MAX_CHARS),
-            allow_newlines: false,
-            ..EditableText::new(caption)
-        },
-    ));
-    root.name_field = Some(entity);
-    root.renaming = true;
+    // TLoadSavePicture creates a fresh editor over the slot. Giving it
+    // its own entity keeps Bevy's static and editable text layouts separate.
+    let (font, height) = style.get(entity).expect("a save slot has a label");
+    let mut name = EditableText {
+        max_characters: Some(SAVE_LABEL_MAX_CHARS),
+        allow_newlines: false,
+        ..EditableText::new(caption)
+    };
+    name.queue_edit(TextEdit::SelectAll);
+    commands
+        .entity(entity)
+        .remove_with_requires::<Button>()
+        .remove::<Text>();
+    let editor = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                border: UiRect::all(px(2)),
+                ..default()
+            },
+            BackgroundColor(Color::WHITE),
+            BorderColor::all(Color::BLACK),
+            TextColor(Color::BLACK),
+            font.clone(),
+            *height,
+            TextInput,
+            TabIndex(0),
+            SelectAllOnFocus,
+            AutoFocus,
+            TextCursorStyle::default(),
+            EditableTextFilter::new(|character| !character.is_control()),
+            name,
+            ChildOf(entity),
+        ))
+        .id();
+    root.name_field = Some(editor);
 }
 
 fn slot_info(presentation: &LoadSavePresentation, slot: SaveSlot) -> Option<&str> {
@@ -639,72 +819,6 @@ fn slot_info(presentation: &LoadSavePresentation, slot: SaveSlot) -> Option<&str
             .autosave
             .as_ref()
             .map(|slot| slot.info.as_str()),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn confirm_or_apply(
-    commands: &mut Commands,
-    root: &LoadSaveRoot,
-    editables: &Query<&EditableText>,
-    save_dir: &Path,
-    session: Option<&GameSession>,
-    map: Option<&StrategicMapSession>,
-    city_windows: Option<&CityWindows>,
-    battle_reports: Option<&BattleReportPresentation>,
-    assets: Option<&RetailUiAssets>,
-    returning: AppState,
-    next_state: &mut NextState<AppState>,
-) {
-    let Some(slot) = root.selected else {
-        if root.mode == LoadSaveMode::Save {
-            spawn_notice(commands, LoadSaveNotice::PickSlot);
-        }
-        return;
-    };
-    match root.mode {
-        LoadSaveMode::Load => {
-            if returning != AppState::MainMenu {
-                spawn_notice(commands, LoadSaveNotice::ConfirmLoad);
-                return;
-            }
-            apply_load(
-                commands,
-                save_dir,
-                slot,
-                session.map(|session| &session.game),
-                next_state,
-                None,
-            );
-        }
-        LoadSaveMode::Save => {
-            let Some(session) = session else {
-                return;
-            };
-            let typed = root
-                .name_field
-                .and_then(|entity| editables.get(entity).ok())
-                .map(|editable| editable.value().to_string())
-                .unwrap_or_default();
-            let label = if typed.is_empty() {
-                root.presentation.empty_label.clone()
-            } else {
-                typed
-            };
-            apply_save(
-                commands,
-                save_dir,
-                slot,
-                session,
-                map,
-                city_windows,
-                battle_reports,
-                assets,
-                &label,
-                returning,
-                next_state,
-            );
-        }
     }
 }
 
@@ -720,12 +834,7 @@ fn apply_load(
     if !path.is_file() {
         return;
     }
-    let load = (|| {
-        let bytes = std::fs::read(&path)?;
-        let context = runtime_context_for_load(existing);
-        load_game_from_bytes(&bytes, context)
-    })();
-    match load {
+    match load_game_from_path(&path, runtime_context_for_load(existing)) {
         Ok(mut loaded) => {
             if let Some(assets) = assets {
                 loaded
@@ -744,44 +853,6 @@ fn apply_load(
                     .unwrap_or_else(|| error.to_string()),
             ),
         ),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn apply_save(
-    commands: &mut Commands,
-    save_dir: &Path,
-    slot: SaveSlot,
-    session: &GameSession,
-    map: Option<&StrategicMapSession>,
-    city_windows: Option<&CityWindows>,
-    battle_reports: Option<&BattleReportPresentation>,
-    assets: Option<&RetailUiAssets>,
-    label: &str,
-    returning: AppState,
-    next_state: &mut NextState<AppState>,
-) {
-    let origin = map
-        .expect("saving a game requires StrategicMapSession")
-        .view
-        .detailed_origin(&session.game);
-    let city_windows = &city_windows.expect("saving a game requires CityWindows").0;
-    let captured = battle_reports
-        .expect("saving a game requires BattleReportPresentation")
-        .0
-        .as_slice();
-    match save_current_game(
-        save_dir,
-        slot,
-        session,
-        origin,
-        city_windows,
-        captured,
-        assets,
-        label,
-    ) {
-        Ok(()) => next_state.set(returning),
-        Err(error) => spawn_notice(commands, LoadSaveNotice::Error(error.to_string())),
     }
 }
 
@@ -1034,24 +1105,23 @@ mod tests {
     use crate::ui::insert_game_session_world;
     use crate::ui::retail::RetailTag;
     use crate::ui::test_support::beginning_of_game;
-    use imperialism_formats::load_game_from_path;
+    use crate::ui::window::ModalWindow;
+    use bevy::input::keyboard::Key;
+    use imperialism_formats::{HelpIndex, load_game_from_bytes};
 
     fn fixture_state() -> GameState {
         beginning_of_game()
     }
 
     fn save_fixture(directory: &Path, slot: SaveSlot, session: &GameSession, label: &str) {
-        save_current_game(
-            directory,
-            slot,
-            session,
-            TileId::new(1),
-            &CityWindowLayout::default(),
-            &[],
-            None,
-            label,
-        )
-        .unwrap();
+        let mut world = World::new();
+        insert_game_session_world(&mut world, session.game.clone());
+        let mut current = bevy::ecs::system::SystemState::<CurrentGame>::new(&mut world);
+        current
+            .get(&world)
+            .unwrap()
+            .save(directory, slot, label, None)
+            .unwrap();
     }
 
     fn test_app(initial: AppState) -> App {
@@ -1060,13 +1130,15 @@ mod tests {
             .add_plugins(bevy::state::app::StatesPlugin)
             .add_plugins(bevy::ui_widgets::ButtonPlugin)
             .add_plugins(crate::ui::UiWindowPlugin)
+            .add_observer(load_save_key.run_if(in_state(AppState::LoadSave).and_then(no_modal)))
             .add_message::<AppExit>()
             .insert_state(initial)
             .insert_resource(ReturnTo(AppState::MainMenu));
-        app.add_systems(
-            OnEnter(AppState::LoadSave),
-            (spawn_test_load_save, bind_test_load_save).chain(),
-        );
+        app.add_systems(OnEnter(AppState::Newspaper), autosave_newspaper)
+            .add_systems(
+                OnEnter(AppState::LoadSave),
+                (spawn_test_load_save, bind_test_load_save).chain(),
+            );
         app
     }
 
@@ -1100,11 +1172,11 @@ mod tests {
             return;
         };
         let info = tree.find(entity, fourcc!("info"));
-        bind_load_save_actions(&mut commands, entity, &tree, pending.0);
+        let controls = bind_load_save_actions(&mut commands, entity, &tree, pending.0);
         commands.entity(entity).insert(LoadSaveRoot {
             mode: pending.0,
+            controls,
             selected: None,
-            renaming: false,
             info,
             map: info,
             name_field: None,
@@ -1117,11 +1189,7 @@ mod tests {
         commands.entity(entity).remove::<PendingLoadSave>();
     }
 
-    fn populate_test_save_labels(
-        mut commands: Commands,
-        root: Single<Entity, With<LoadSaveRoot>>,
-        tree: RetailTree,
-    ) {
+    fn populate_test_save_labels(mut commands: Commands, root: Single<&LoadSaveRoot>) {
         let presentation = LoadSavePresentation {
             slots: std::array::from_fn(|index| {
                 (index == 0).then(|| SlotPresentation {
@@ -1134,8 +1202,7 @@ mod tests {
         };
         populate_load_save_slots(
             &mut commands,
-            *root,
-            &tree,
+            &root.controls,
             LoadSaveMode::Load,
             &presentation,
         );
@@ -1150,12 +1217,106 @@ mod tests {
             .expect("tagged control")
     }
 
+    fn press_key(app: &mut App, window: Entity, focus: Entity, key_code: KeyCode) {
+        let key = KeyboardInput {
+            key_code,
+            logical_key: if key_code == KeyCode::Escape {
+                Key::Escape
+            } else {
+                Key::Enter
+            },
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        };
+        app.world_mut()
+            .trigger(FocusedInput::new(focus, key, window));
+        app.update();
+    }
+
+    #[test]
+    fn escape_respects_modals_then_cancels_the_edit_without_writing() {
+        let mut app = test_app(AppState::LoadSave);
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        let directory = tempfile::tempdir().unwrap();
+        app.insert_resource(SaveDirectory(directory.path().to_owned()))
+            .insert_resource(LoadSaveRequest(LoadSaveMode::Save));
+        app.update();
+        let slot = tagged(&mut app, fourcc!("slt3"));
+        app.world_mut().trigger(Activate { entity: slot });
+        app.update();
+        let modal = app.world_mut().spawn(ModalWindow).id();
+        press_key(&mut app, window, slot, KeyCode::Escape);
+        assert_eq!(
+            app.world().resource::<State<AppState>>().get(),
+            &AppState::LoadSave
+        );
+        app.world_mut().despawn(modal);
+        press_key(&mut app, window, slot, KeyCode::Escape);
+        assert_eq!(
+            app.world().resource::<State<AppState>>().get(),
+            &AppState::MainMenu
+        );
+        assert_eq!(directory.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn load_hints_highlight_and_numpad_enter_use_the_bound_controls() -> anyhow::Result<()> {
+        let mut app = crate::ui::test_support::retail_app(AppState::LoadSave)?;
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        let directory = tempfile::tempdir()?;
+        let session = GameSession::new(fixture_state());
+        save_fixture(directory.path(), SaveSlot::Numbered(0), &session, "England");
+        save_fixture(directory.path(), SaveSlot::Autosave, &session, "Auto");
+        app.insert_resource(SaveDirectory(directory.path().to_owned()))
+            .insert_resource(LoadSaveRequest(LoadSaveMode::Load))
+            .insert_resource(ReturnTo(AppState::MainMenu))
+            .add_plugins(LoadSavePlugin);
+        app.update();
+        let slot = tagged(&mut app, fourcc!("slt0"));
+        let auto = tagged(&mut app, fourcc!("otto"));
+        let assets = app.world().resource::<RetailAssetsResource>();
+        assert_eq!(
+            app.world().get::<HoverHelpText>(slot).unwrap().0,
+            assets.ui_string(0x2758, 0x12)
+        );
+        assert_eq!(
+            app.world().get::<HoverHelpText>(auto).unwrap().0,
+            assets.ui_string(0x2758, 0x11)
+        );
+        let original = app.world().get::<TextColor>(slot).unwrap().0;
+        app.world_mut().trigger(Activate { entity: slot });
+        app.update();
+        assert_ne!(app.world().get::<TextColor>(slot).unwrap().0, original);
+        app.world_mut().trigger(Activate { entity: auto });
+        app.update();
+        assert_eq!(app.world().get::<TextColor>(slot).unwrap().0, original);
+        press_key(&mut app, window, window, KeyCode::NumpadEnter);
+        assert_eq!(
+            app.world().resource::<State<AppState>>().get(),
+            &AppState::StrategicMap
+        );
+        Ok(())
+    }
+
     #[test]
     fn selecting_a_save_slot_starts_editing_its_label_and_saves() {
         let mut app = test_app(AppState::StrategicMap);
         let game = fixture_state();
         let directory = tempfile::tempdir().unwrap();
         insert_game_session_world(app.world_mut(), game.clone());
+        app.world_mut()
+            .resource_mut::<Briefings>()
+            .0
+            .mark_shown(0x0bc2, game.turn().active_nation);
         app.insert_resource(SaveDirectory(directory.path().to_owned()));
         app.insert_resource(LoadSaveRequest(LoadSaveMode::Save));
         app.world_mut()
@@ -1175,21 +1336,44 @@ mod tests {
             .single(app.world())
             .unwrap();
         assert_eq!(root.selected, Some(SaveSlot::Numbered(0)));
-        assert!(root.renaming);
-        assert_eq!(root.name_field, Some(slot));
-        assert!(app.world().get::<EditableText>(slot).is_some());
+        let field = root.name_field.unwrap();
+        let editor = app.world().entity(field);
+        assert_eq!(editor.get::<ChildOf>().unwrap().parent(), slot);
+        assert!(!app.world().entity(slot).contains::<Button>());
+        assert!(!app.world().entity(slot).contains::<Text>());
+        assert!(editor.contains::<EditableText>());
+        assert!(editor.contains::<TextInput>());
+        assert!(editor.contains::<TabIndex>());
+        assert!(!editor.contains::<Button>());
+        assert!(!editor.contains::<Text>());
 
-        let okay = tagged(&mut app, fourcc!("okay"));
-        app.world_mut()
-            .commands()
-            .trigger(Activate { entity: okay });
-        app.world_mut().flush();
-        app.update();
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        press_key(&mut app, window, field, KeyCode::Enter);
 
         let bytes = std::fs::read(retail_save_path(directory.path(), SaveSlot::Numbered(0)))
-            .expect("clicking okay writes the selected save slot");
+            .expect("Enter from the name field writes the selected save slot");
         let loaded = load_game_from_bytes(&bytes, runtime_context_for_load(Some(&game))).unwrap();
         assert_eq!(loaded.game, game);
+        assert_ne!(loaded.help_index, HelpIndex::default());
+        assert_eq!(loaded.help_index, app.world().resource::<Briefings>().0);
+
+        let mut menu = test_app(AppState::MainMenu);
+        menu.insert_resource(SaveDirectory(directory.path().to_owned()));
+        menu.insert_resource(LoadSaveRequest(LoadSaveMode::Load));
+        menu.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::LoadSave);
+        menu.update();
+        for tag in [fourcc!("slt0"), fourcc!("okay")] {
+            let entity = tagged(&mut menu, tag);
+            menu.world_mut().commands().trigger(Activate { entity });
+            menu.world_mut().flush();
+        }
+        menu.update();
+        assert_eq!(menu.world().resource::<Briefings>().0, loaded.help_index);
     }
 
     #[test]
@@ -1292,5 +1476,85 @@ mod tests {
             original.rng().zone_status,
             ".imp does not persist the zone LCG; a main-menu load uses the tick-derived stream"
         );
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn only_a_fresh_issue_autosaves_and_main_menu_load_restores_the_catalog() -> anyhow::Result<()>
+    {
+        use crate::ui::{self, test_support};
+        use imperialism_core::{TurnState, TurnStop};
+
+        let mut app = test_support::retail_app(AppState::Newspaper)?;
+        let dir = tempfile::tempdir()?;
+        let path = retail_save_path(dir.path(), SaveSlot::Autosave);
+        let mut parts = test_support::beginning_of_game_parts();
+        let t = parts.turn;
+        parts.turn = TurnState::new(
+            t.scenario_map,
+            10,
+            t.diplomacy_year_term_raw,
+            t.selected_asset_set,
+            PhaseCode::NEWSPAPER,
+            0,
+            t.phase_state_by_decade,
+            t.difficulty,
+            t.active_nation,
+        );
+        let mut game = GameState::from_parts(parts);
+        let data = ui::retail_game_data(app.world().resource::<RetailAssetsResource>());
+        game.set_game_data(data.clone());
+        assert_eq!(game.advance_turn(), TurnStop::Newspaper);
+        insert_game_session_world(app.world_mut(), game);
+        app.insert_resource(SaveDirectory(dir.path().to_owned()))
+            .add_plugins((LoadSavePlugin, ui::newspaper::NewspaperPlugin));
+        app.update();
+        let bytes = std::fs::read(&path)?;
+        let date = tagged(&mut app, fourcc!("date"));
+        let issue_date = app.world().get::<Text>(date).unwrap().0.clone();
+        assert_eq!(issue_date, "Summer, 1817");
+        let header = peek_save_header(&bytes).unwrap();
+        assert_eq!(header.label, "- Autosave -");
+        assert_eq!(header.economic_year_offset, 2);
+
+        let end = tagged(&mut app, fourcc!("end "));
+        app.world_mut().trigger(Activate { entity: end });
+        app.update();
+        let after = app.world().resource::<GameSession>().game.clone();
+        assert!(after.can_reopen_newspaper());
+        std::fs::write(&path, b"previous save")?;
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Newspaper);
+        app.update();
+        assert_eq!(std::fs::read(&path)?, b"previous save");
+        assert_eq!(app.world().resource::<GameSession>().game, after);
+
+        std::fs::write(&path, bytes)?;
+        ui::remove_game_session(&mut app.world_mut().commands());
+        app.world_mut().flush();
+        app.insert_resource(ReturnTo(AppState::MainMenu))
+            .insert_resource(LoadSaveRequest(LoadSaveMode::Load));
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::LoadSave);
+        app.update();
+        for tag in [fourcc!("otto"), fourcc!("okay")] {
+            let entity = tagged(&mut app, tag);
+            app.world_mut().trigger(Activate { entity });
+            app.update();
+        }
+        let loaded = &app.world().resource::<GameSession>().game;
+        assert_eq!(loaded.turn().phase(), PhaseCode::STRATEGIC_MAP);
+        assert_eq!(loaded.turn().economic_turn, 10);
+        let assets = app.world().resource::<RetailAssetsResource>();
+        assert_eq!(
+            assets.turn_date(loaded.turn().economic_turn, ", "),
+            issue_date
+        );
+        assert_eq!(assets.turn_date(12, ", "), "Winter, 1818");
+        assert_eq!(loaded.game_data(), &data);
+        assert!(!loaded.can_reopen_newspaper());
+        Ok(())
     }
 }

@@ -149,7 +149,7 @@ pub(crate) fn game_state() -> GameState {
             selected_asset_set: 0,
             phase: crate::PhaseCode::STRATEGIC_MAP,
             turn_flow_status_flags: 0,
-            phase_state_by_decade: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            phase_state_by_decade: TurnState::DEFAULT_COUNCILS,
             difficulty: Difficulty::Easy,
             active_nation: NationId::new(0),
             last_turn_alert_tick: 0,

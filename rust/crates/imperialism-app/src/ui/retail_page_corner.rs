@@ -120,7 +120,7 @@ mod tests {
     use bevy::camera::Camera;
     use bevy::ecs::system::SystemState;
     use bevy::picking::backend::HitData;
-    use bevy::picking::events::{Click, Pointer, Press};
+    use bevy::picking::events::{Pointer, PointerClick, PointerPress};
     use bevy::picking::pointer::{PointerButton, PointerId};
     use bevy::ui::Pressed;
     use bevy::ui_widgets::{Activate, ButtonPlugin};
@@ -282,16 +282,13 @@ mod tests {
             },
         );
 
-        app.world_mut().trigger(Pointer::new(
-            PointerId::Mouse,
-            pointer_location(),
-            Press {
-                button: PointerButton::Primary,
-                hit: HitData::new(Entity::from_bits(1), 0.0, None, None),
-                count: 1,
-            },
+        app.world_mut().trigger(PointerPress {
             entity,
-        ));
+            pointer: Pointer::new(PointerId::Mouse, pointer_location()),
+            button: PointerButton::Primary,
+            hit: HitData::new(Entity::from_bits(1), 0.0, None, None),
+            count: 1,
+        });
         app.update();
         assert_eq!(app.world().resource::<ActivateCount>().0, 0);
     }
@@ -310,17 +307,14 @@ mod tests {
             },
         );
 
-        app.world_mut().trigger(Pointer::new(
-            PointerId::Mouse,
-            pointer_location(),
-            Click {
-                button: PointerButton::Primary,
-                hit: HitData::new(Entity::from_bits(1), 0.0, None, None),
-                duration: Duration::ZERO,
-                count: 1,
-            },
+        app.world_mut().trigger(PointerClick {
             entity,
-        ));
+            pointer: Pointer::new(PointerId::Mouse, pointer_location()),
+            button: PointerButton::Primary,
+            hit: HitData::new(Entity::from_bits(1), 0.0, None, None),
+            duration: Duration::ZERO,
+            count: 1,
+        });
         app.update();
         assert_eq!(app.world().resource::<ActivateCount>().0, 1);
     }

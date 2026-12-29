@@ -5,6 +5,9 @@ use imperialism_core::{
     TileState,
 };
 
+// TSimMgr::LoadScenario sets the no-horizontal-wrap flag to 1 (0x57ca5d)
+// before TMapMgr::GenerateMap rebuilds region borders and province links.
+const SCENARIO_TOPOLOGY: MapTopology = MapTopology::Bounded;
 const TILE_BYTES: usize = 0x24;
 const PROVINCE_BYTES: usize = 0xa4;
 const PROVINCE_NAME_HEADER_BYTES: usize = 2;
@@ -39,7 +42,7 @@ pub(crate) fn decode_scenario_map(bytes: &[u8]) -> Result<MapMgr, String> {
     let provinces = ProvinceTable::from_array(std::array::from_fn(|index| {
         province_state(&legacy_provinces[index])
     }));
-    Ok(MapMgr::from_parts(MapTopology::Wrapping, tiles, provinces))
+    Ok(MapMgr::from_parts(SCENARIO_TOPOLOGY, tiles, provinces))
 }
 
 /// `TMapMgr::RebuildTileOwnerNeighborCachesAndFallbackAssignments` rebuilds the
@@ -65,7 +68,7 @@ fn rebuild_loaded_provinces(tiles: &[LegacyTerrainTile], provinces: &mut [Legacy
         province.linked_region_count += 1;
     }
 
-    let geometry = MapGeometry::new(MapTopology::Wrapping);
+    let geometry = MapGeometry::new(SCENARIO_TOPOLOGY);
     for province_index in 0..provinces.len() {
         let linked_count = provinces[province_index].linked_region_count as usize;
         if linked_count == 0 {

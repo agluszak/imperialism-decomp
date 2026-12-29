@@ -1,54 +1,77 @@
-//! Confirmed `TWorldView::DoKeyEvent` bindings: N/W/C/Z/X/A.
+//! Confirmed `TWorldView::DoKeyEvent` bindings for the strategic map.
 
 use super::map_interaction::{
     MapAction, StrategicMapSession, StrategicSelection, navy_zone_center_tile,
 };
+use super::map_modals::{spawn_army_roster, spawn_civilian_roster, spawn_navy_roster};
+use super::map_search::MapSearch;
 use crate::AppState;
 use crate::ui::GameSession;
 use crate::ui::window::no_modal;
+use bevy::input::{
+    ButtonState,
+    keyboard::{Key, KeyboardInput},
+};
+use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use imperialism_core::NavyRosterKind;
 
 pub(super) fn register(app: &mut App) {
-    app.add_systems(
-        Update,
-        map_hotkeys.run_if(in_state(AppState::StrategicMap).and_then(no_modal)),
-    );
+    super::map_search::register(app);
+    app.add_observer(map_hotkeys.run_if(in_state(AppState::StrategicMap).and_then(no_modal)));
 }
 
 fn map_hotkeys(
-    keys: Res<ButtonInput<KeyCode>>,
+    input: On<FocusedInput<KeyboardInput>>,
+    windows: Query<(), With<PrimaryWindow>>,
+    mut commands: Commands,
     mut session: ResMut<GameSession>,
     mut map: ResMut<StrategicMapSession>,
 ) {
-    let nation = session.game.turn().active_nation;
-    if keys.just_pressed(KeyCode::KeyN) {
-        session.game.clear_nation_army_action_modes(nation);
-        if !map.selection.has_target() {
-            map.cycle_selection(&mut session.game);
-        }
-    }
-    if keys.just_pressed(KeyCode::KeyW) {
-        session.game.clear_nation_civilian_action_modes(nation);
-        if !map.selection.has_target() {
-            map.cycle_selection(&mut session.game);
-        }
-    }
-    if keys.just_pressed(KeyCode::KeyC) {
-        center_current_selection(&mut session, &mut map);
-    }
-    if keys.just_pressed(KeyCode::KeyX)
-        && let Some(tile) = session.game.representative_tile_for_nation(nation)
+    if !windows.contains(input.focused_entity)
+        || input.input.state != ButtonState::Pressed
+        || input.input.repeat
     {
-        map.apply(&mut session.game, MapAction::Center(tile));
+        return;
     }
-    if keys.just_pressed(KeyCode::KeyA) {
-        session.game.free_ships_of(nation);
-        if let StrategicSelection::Navy { zone, .. } = map.selection {
-            map.selection = StrategicSelection::Navy { zone, force: None };
+    let Key::Character(key) = &input.input.logical_key else {
+        return;
+    };
+    let nation = session.game.turn().active_nation;
+    match key.as_str() {
+        "p" | "P" => MapSearch::Province.open(&mut commands),
+        "o" | "O" => MapSearch::SeaZone.open(&mut commands),
+        "n" | "N" => {
+            session.game.clear_nation_army_action_modes(nation);
+            if !map.selection.has_target() {
+                map.cycle_selection(&mut session.game);
+            }
         }
-    }
-    if keys.just_pressed(KeyCode::KeyZ) {
-        map.apply(&mut session.game, MapAction::ToggleZoom);
+        "w" | "W" => {
+            session.game.clear_nation_civilian_action_modes(nation);
+            if !map.selection.has_target() {
+                map.cycle_selection(&mut session.game);
+            }
+        }
+        "c" | "C" => center_current_selection(&mut session, &mut map),
+        "x" | "X" => {
+            if let Some(tile) = session.game.representative_tile_for_nation(nation) {
+                map.view.center_on(&session.game, tile);
+            }
+        }
+        "a" | "A" => {
+            session.game.free_ships_of(nation);
+            if let StrategicSelection::Navy { zone, .. } = map.selection {
+                map.selection = StrategicSelection::Navy { zone, force: None };
+            }
+        }
+        "z" | "Z" => map.apply(&mut session.game, MapAction::ToggleZoom),
+        // The second switch in TWorldView::DoKeyEvent only accepts lower case.
+        "t" => spawn_civilian_roster(&mut commands),
+        "u" => spawn_army_roster(&mut commands),
+        "v" => spawn_navy_roster(&mut commands, NavyRosterKind::Nation),
+        _ => {}
     }
 }
 
@@ -69,5 +92,64 @@ fn center_current_selection(session: &mut GameSession, map: &mut StrategicMapSes
     };
     if let Some(tile) = tile {
         map.apply(&mut session.game, MapAction::Center(tile));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RetailAssetsResource;
+    use crate::ui::{self, test_support, window::ModalWindow};
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn roster_keys_respect_letter_case_and_modal_focus() -> anyhow::Result<()> {
+        let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        ui::insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
+        register(&mut app);
+        super::super::map_modals::register(&mut app);
+        let window = app.world_mut().spawn(PrimaryWindow).id();
+        app.update();
+        let press = |app: &mut App, key_code, letter: &str| {
+            let input = KeyboardInput {
+                key_code,
+                logical_key: Key::Character(letter.into()),
+                state: ButtonState::Pressed,
+                text: Some(letter.into()),
+                repeat: false,
+                window,
+            };
+            app.world_mut()
+                .trigger(FocusedInput::new(window, input, window));
+            app.update();
+        };
+        let mut dialogs = app
+            .world_mut()
+            .query_filtered::<Entity, With<ModalWindow>>();
+        for (code, letter, title_index) in [
+            (KeyCode::KeyT, "t", 11),
+            (KeyCode::KeyU, "u", 12),
+            (KeyCode::KeyV, "v", 13),
+        ] {
+            press(&mut app, code, &letter.to_uppercase());
+            assert!(dialogs.iter(app.world()).next().is_none());
+            press(&mut app, code, letter);
+            let root = dialogs.single(app.world())?;
+            let title = app
+                .world()
+                .resource::<RetailAssetsResource>()
+                .ui_string(0x2746, title_index);
+            assert!(
+                app.world_mut()
+                    .query::<&Text>()
+                    .iter(app.world())
+                    .any(|text| text.0 == title)
+            );
+            press(&mut app, KeyCode::KeyP, "p");
+            assert_eq!(dialogs.single(app.world())?, root);
+            app.world_mut().despawn(root);
+            app.update();
+        }
+        Ok(())
     }
 }

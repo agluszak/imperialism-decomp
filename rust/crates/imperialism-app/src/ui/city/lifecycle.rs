@@ -8,7 +8,7 @@ pub(in crate::ui::city) struct CityBuildingDialog {
 }
 
 pub(in crate::ui::city) fn on_city_canvas_click(
-    click: On<Pointer<Click>>,
+    click: On<PointerClick>,
     canvases: Query<(&RelativeCursorPosition, &CityCanvas)>,
     dialogs: Query<&CityBuildingDialog>,
     mut session: ResMut<GameSession>,

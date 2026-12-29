@@ -684,10 +684,10 @@ fn write_minor(writer: &mut LegacyWriter, nation: &LegacyMinorState) {
     write_be_short_array(writer, &nation.diplomacy_save_extension);
 }
 
-fn write_help(writer: &mut LegacyWriter, help: &LegacyHelpState) {
-    write_fixed_record_list(writer, &help.index_records);
+fn write_help(writer: &mut LegacyWriter, help: &HelpIndex) {
+    write_fixed_record_list(writer, &help.records());
     write_be_short_array(writer, &help.civilian_completion_counters);
-    writer.write_le_i16(help.help_index_ready);
+    writer.write_le_i16(help.trade_advice_detail_level);
 }
 
 fn write_fixed_record_list(writer: &mut LegacyWriter, list: &LegacyFixedRecordList) {

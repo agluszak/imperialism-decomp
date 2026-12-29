@@ -908,7 +908,11 @@ impl GameState {
             })
     }
 
-    fn zone_has_secondary_neighbor_owner(&self, zone: OceanZoneId, nation: NationId) -> bool {
+    pub(crate) fn zone_has_secondary_neighbor_owner(
+        &self,
+        zone: OceanZoneId,
+        nation: NationId,
+    ) -> bool {
         self.ocean.zones[usize::from(zone.get())]
             .zone()
             .secondary_neighbors

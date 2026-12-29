@@ -16,6 +16,7 @@ mod map_interaction;
 mod map_keys;
 mod map_modals;
 mod map_projection;
+mod map_search;
 mod minimap;
 mod navy_toolbar;
 mod ocean_raster;
@@ -23,6 +24,7 @@ mod ocean_view;
 mod overlays;
 mod shell;
 mod terrain;
+mod terrain_help;
 mod units;
 
 use army_toolbar::{bind_army_toolbar, register as register_army_toolbar};
@@ -651,7 +653,6 @@ fn draw_line(surface: &mut IndexedPicture, start: (i32, i32), end: (i32, i32), c
     surface.line_to_gdi(start.into(), end.into(), color, 1);
 }
 
-#[cfg(test)]
 pub(super) fn compose_strategic_tile(
     state: &GameState,
     view_origin: TileId,

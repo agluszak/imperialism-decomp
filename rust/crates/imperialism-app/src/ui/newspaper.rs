@@ -1,19 +1,18 @@
+//! TNewspaperView displays the active nation's already selected stories.
+//! Opening a back issue must not build the page again or consume randomness.
+
 use super::GamePreferences;
 use super::fill_brackets;
+use super::game_shell::GameNavigation;
 use super::generated;
 use super::retail::{RetailTree, RetailUiAssets};
 use super::session::{GameSession, apply_turn_stop};
-use crate::{AppState, RetailAssetsResource};
+use crate::AppState;
+use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
-use bevy::text::LineHeight;
-use bevy::ui_widgets::Activate;
-use imperialism_core::*;
-use imperialism_formats::{NewsTable, RetailTextStylePreset, fourcc};
-
-const COLUMN_X: [f32; 3] = [24.0, 226.0, 428.0];
-const COLUMN_WIDTH: f32 = 188.0;
-const STORY_TOP: f32 = 80.0;
-const STORY_HEIGHT: f32 = 396.0;
+use bevy::ui_widgets::{Activate, ScrollArea};
+use imperialism_core::{GameState, MajorNationId, NewsArgument, NewsPage};
+use imperialism_formats::{RetailTextStylePreset, SoundId, fourcc};
 
 #[derive(Component)]
 struct NewspaperRoot;
@@ -40,258 +39,229 @@ fn bind_newspaper(
     mut commands: Commands,
     root: Single<Entity, Added<NewspaperRoot>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailUiAssets,
+    mut audio: RetailAudioAssets,
     session: Res<GameSession>,
-    retail: Res<RetailAssetsResource>,
 ) {
-    let root = *root;
+    // TViewMgr::ShowNewspaper plays the page sound for both entry paths.
+    audio.play(&mut commands, SoundId::new(0x14b4));
+    let view = tree.view(*root);
+    let game = &session.game;
+    let turn = game.turn().economic_turn;
+    let nation = MajorNationId::from_nation(game.turn().active_nation)
+        .filter(|&id| game.nations().major_is_present(id));
     commands
-        .entity(tree.find(root, fourcc!("date")))
-        .insert(Text::new(project_newspaper_date(
+        .entity(view.find(fourcc!("date")))
+        .insert(Text::new(assets.turn_date(turn, ", ")));
+    let summary = nation
+        .map(|id| seasonal_summary(&assets, game, id))
+        .unwrap_or_default();
+    commands
+        .entity(view.find(fourcc!("spec")))
+        .insert(Text::new(summary));
+    if let Some(page) = nation.and_then(|id| game.news().pages[id].as_ref()) {
+        populate_stories(
+            &mut commands,
             &assets,
-            session.game.turn().economic_turn,
-        )));
+            view.find(fourcc!("main")),
+            game,
+            page,
+        );
+    }
+
+    let end = view.find(fourcc!("end "));
+    commands.entity(end).observe(on_newspaper_activate);
     commands
-        .entity(tree.find(root, fourcc!("spec")))
-        .insert(Text::new(newspaper_spec_text(&assets, &session.game)));
-    fill_newspaper_stories(
-        &mut commands,
-        &mut assets,
-        root,
-        &tree,
-        &session.game,
-        retail.assets().news_table(),
+        .entity(*root)
+        .insert(GameNavigation::Report { end: Some(end) });
+    commands.entity(view.find(fourcc!("quer"))).observe(
+        |_: On<Activate>, mut commands: Commands| {
+            super::map_help::spawn(&mut commands, AppState::Newspaper);
+        },
     );
-    commands
-        .entity(tree.find(root, fourcc!("end ")))
-        .observe(on_newspaper_activate);
 }
 
-fn project_newspaper_date(assets: &RetailUiAssets, economic_turn: i32) -> String {
-    let season = assets.get_string(10_000, (economic_turn % 4) as u16);
-    format!("{season}, {}", 1815 + economic_turn / 4)
-}
-
-fn newspaper_spec_text(assets: &RetailUiAssets, state: &GameState) -> String {
-    let nation = MajorNationId::from_nation(state.turn().active_nation)
-        .expect("newspaper requires an active major nation");
-    let (template, value) = match state.turn().economic_turn % 4 {
-        0 => (
-            assets.get_string(0x275e, 0),
-            state
-                .nations()
-                .major(nation)
-                .economy
-                .escalation_counter
-                .to_string(),
-        ),
-        1 => {
-            let sum = (0..TradeCommodity::LENGTH)
-                .map(|index| {
-                    let commodity = TradeCommodity::from_retail(index as i16)
-                        .expect("market index is a retail trade commodity");
-                    let row = &state.market().rows[commodity];
-                    row.price - row.previous_price
-                })
-                .sum::<i32>();
-            let change = sum / TradeCommodity::LENGTH as i32;
-            (
-                assets.get_string(0x275e, 1),
-                if change > 0 {
-                    format!("+{change}")
-                } else {
-                    change.to_string()
-                },
-            )
-        }
-        2 => (
-            assets.get_string(0x275e, 2),
-            state.newspaper_commodity_power(nation).to_string(),
-        ),
-        3 => (
-            assets.get_string(0x275e, 3),
-            state.newspaper_military_power(nation).to_string(),
-        ),
+fn seasonal_summary(assets: &RetailUiAssets, game: &GameState, nation: MajorNationId) -> String {
+    let season = (game.turn().economic_turn % 4) as u16;
+    let value = match season {
+        0 => game
+            .nations()
+            .major(nation)
+            .economy
+            .escalation_counter
+            .to_string(),
+        1 => match game.market().price_change() {
+            change if change > 0 => format!("+{change}"),
+            change => change.to_string(),
+        },
+        2 => game.newspaper_commodity_power(nation).to_string(),
+        3 => game.newspaper_military_power(nation).to_string(),
         _ => unreachable!("economic turn modulo four is in range"),
     };
-    fill_brackets(&template, &[&value])
+    fill_brackets(&assets.get_string(0x275e, season), &[&value])
 }
 
-fn fill_newspaper_stories(
+fn populate_stories(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
-    root: Entity,
-    tree: &RetailTree,
-    state: &GameState,
-    news: &NewsTable,
+    assets: &RetailUiAssets,
+    main: Entity,
+    game: &GameState,
+    page: &NewsPage,
 ) {
-    let nation = MajorNationId::from_nation(state.turn().active_nation)
-        .expect("newspaper requires an active major nation");
-    let Some(page) = state.news().pages[nation].as_ref() else {
-        return;
-    };
-    let main = tree.find(root, fourcc!("main"));
-    let (feature_font, feature_layout, feature_line, _) =
-        assets.text_style(RetailTextStylePreset::explicit(2, 0, 14, 2));
-    let (event_font, event_layout, event_line, _) =
-        assets.text_style(RetailTextStylePreset::explicit(2, 1, 14, 2));
-    let (body_font, body_layout, body_line, _) =
-        assets.text_style(RetailTextStylePreset::explicit(2, 0, 12, 2));
-
-    let columns = COLUMN_X.map(|left| {
-        commands
+    let newspaper = assets.assets().news_table();
+    // TNewspaperView::AddTextView stacks each block at its measured text
+    // height plus a four-pixel inset on every side. Headlines are centered.
+    for (left, stories) in [24, 226, 428].into_iter().zip(&page.stories) {
+        let column = commands
             .spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    left: Val::Px(left),
-                    top: Val::Px(STORY_TOP),
-                    width: Val::Px(COLUMN_WIDTH),
-                    height: Val::Px(STORY_HEIGHT),
+                    left: px(left),
+                    top: px(80),
+                    width: px(188),
+                    height: px(396),
+                    overflow: Overflow::scroll_y(),
                     flex_direction: FlexDirection::Column,
                     ..default()
                 },
+                // Keep the original text sizes and let the reader scroll
+                // whenever the three selected stories exceed the paper.
+                ScrollArea,
+                Pickable::default(),
                 ChildOf(main),
             ))
-            .id()
-    });
-    for (column, stories) in page.stories.iter().enumerate() {
-        for story in stories.iter().flatten() {
-            let tokens = story_tokens(assets, state, story);
-            let token_refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
-            let headline = fill_brackets(news.headline(story.template_index), &token_refs);
-            let body = fill_brackets(news.body(story.template_index), &token_refs);
-            if story.feature {
-                spawn_story_text(
-                    commands,
-                    columns[column],
-                    headline,
-                    feature_font.clone(),
-                    feature_layout,
-                    feature_line,
-                );
-            } else {
-                spawn_story_text(
-                    commands,
-                    columns[column],
-                    headline,
-                    event_font.clone(),
-                    event_layout,
-                    event_line,
-                );
+            .id();
+        for story in stories.iter().flatten().filter(|story| story.story_id != 0) {
+            let tokens = story
+                .arguments
+                .each_ref()
+                .map(|arg| story_token(assets, game, arg));
+            let args = tokens.each_ref().map(String::as_str);
+            // The original uses a plain headline for features and bold for events.
+            let heading = RetailTextStylePreset::explicit(2, i32::from(!story.feature), 14, 1);
+            let body = RetailTextStylePreset::explicit(2, 0, 12, -2);
+            for (template, style) in [
+                (newspaper.headline(story.template_index), heading),
+                (newspaper.body(story.template_index), body),
+            ] {
+                let (font, layout, height, _) = assets.text_style(style);
+                commands.spawn((
+                    Node {
+                        width: percent(100),
+                        padding: UiRect::all(px(4)),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    Text::new(fill_brackets(template, &args)),
+                    font,
+                    layout,
+                    height,
+                    TextColor(Color::BLACK),
+                    Pickable::IGNORE,
+                    ChildOf(column),
+                ));
             }
-            spawn_story_text(
-                commands,
-                columns[column],
-                body,
-                body_font.clone(),
-                body_layout,
-                body_line,
-            );
         }
     }
 }
 
-fn spawn_story_text(
-    commands: &mut Commands,
-    parent: Entity,
-    text: String,
-    font: TextFont,
-    layout: TextLayout,
-    line_height: LineHeight,
-) {
-    commands.spawn((
-        Node {
-            width: Val::Percent(100.0),
-            padding: UiRect::all(Val::Px(4.0)),
-            flex_shrink: 0.0,
-            ..default()
-        },
-        Text::new(text),
-        font,
-        layout,
-        line_height,
-        TextColor(Color::BLACK),
-        ChildOf(parent),
-    ));
-}
-
-fn story_tokens(assets: &RetailUiAssets, state: &GameState, story: &NewsStory) -> [String; 4] {
-    std::array::from_fn(|index| match &story.arguments[index] {
-        NewsArgument::NationMask { nations } => format_nation_names(assets, state, nations, false),
-        NewsArgument::NationList { nations } => format_nation_names(assets, state, nations, true),
-        NewsArgument::Province { province } => state.map().provinces[*province].name.clone(),
-        NewsArgument::Zone { ordinal } => state.ocean().zones
+fn story_token(assets: &RetailUiAssets, game: &GameState, argument: &NewsArgument) -> String {
+    match argument {
+        NewsArgument::NationMask { nations } => {
+            let names: Vec<_> = game
+                .nations()
+                .common_states()
+                .filter(|(id, _)| nations[*id])
+                .map(|(_, nation)| nation.display_name.as_str())
+                .collect();
+            join_names(&names, &assets.get_string(0x275e, 4))
+        }
+        // Parameter kind 2 is a 23-bit resource list, indexed into STR#10001.
+        NewsArgument::ResourceList { resources } => {
+            let names: Vec<_> = resources
+                .iter()
+                .map(|resource| assets.get_string(0x2711, resource.retail().into()))
+                .collect();
+            join_names(&names, " and ")
+        }
+        NewsArgument::Province { province } => game.map().provinces[*province].name.clone(),
+        NewsArgument::Zone { ordinal } => game.ocean().zones
             [usize::try_from(*ordinal).expect("newspaper ocean-zone ordinal is nonnegative")]
         .zone()
         .display_name
         .clone(),
         NewsArgument::Empty => String::new(),
-    })
+    }
 }
 
-fn format_nation_names(
-    assets: &RetailUiAssets,
-    state: &GameState,
-    nations: &NationTable<bool>,
-    string_group: bool,
-) -> String {
-    let mut names = Vec::new();
-    for nation in NationId::all() {
-        if !nations[nation] {
-            continue;
-        }
-        if string_group {
-            names.push(assets.get_string(0x2711, u16::from(nation.get())));
-        } else if let Some(name) = state.nations().display_name(nation) {
-            names.push(name.to_owned());
-        }
-    }
-    join_with_conjunction(assets, &names, string_group)
-}
-
-fn join_with_conjunction(assets: &RetailUiAssets, names: &[String], list_and: bool) -> String {
-    match names.len() {
-        0 => String::new(),
-        1 => names[0].clone(),
-        2 => {
-            let conjunction = if list_and {
-                " and ".to_owned()
+fn join_names<S: AsRef<str>>(names: &[S], conjunction: &str) -> String {
+    let mut list = String::new();
+    for (index, name) in names.iter().enumerate() {
+        if index != 0 {
+            list.push_str(if index == names.len() - 1 {
+                conjunction
             } else {
-                assets.get_string(0x275e, 4)
-            };
-            format!("{}{}{}", names[0], conjunction, names[1])
+                ", "
+            });
         }
-        _ => {
-            let conjunction = if list_and {
-                " and ".to_owned()
-            } else {
-                assets.get_string(0x275e, 4)
-            };
-            let mut out = String::new();
-            for (index, name) in names.iter().enumerate() {
-                if index == 0 {
-                    out.push_str(name);
-                } else if index == names.len() - 1 {
-                    out.push_str(&conjunction);
-                    out.push_str(name);
-                } else {
-                    out.push_str(", ");
-                    out.push_str(name);
-                }
-            }
-            out
-        }
+        list.push_str(name.as_ref());
     }
+    list
 }
 
 fn on_newspaper_activate(
     _activate: On<Activate>,
+    mut commands: Commands,
     mut session: ResMut<GameSession>,
     preferences: Res<GamePreferences>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
+    // The optional newspaper returns directly to ShowMap, even when opened
+    // from Game Status. Only the original issue runs the turn-start phase.
+    if let Some(destination) = session.optional_report_return() {
+        next_state.set(destination);
+        return;
+    }
+    super::turn_messages::queue_land_sales(&mut commands, session.game.pending_land_sales());
     let stop = session
         .game
         .close_newspaper(preferences.music_volume() != 0);
     apply_turn_stop(stop, &mut next_state);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::test_support;
+
+    #[test]
+    fn story_lists_only_use_the_conjunction_before_the_last_entry() {
+        assert_eq!(join_names::<&str>(&[], " and "), "");
+        assert_eq!(join_names(&["Cotton"], " and "), "Cotton");
+        assert_eq!(join_names(&["Wool", "Arms"], " and "), "Wool and Arms");
+        assert_eq!(join_names(&["A", "B", "C"], " + "), "A, B + C");
+    }
+
+    #[test]
+    fn dismissing_a_back_issue_returns_to_map_without_advancing_the_game() {
+        let mut game = test_support::beginning_of_game();
+        game.resume_retail_save_on_strategic_map();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_state(AppState::Newspaper)
+            .init_resource::<GamePreferences>()
+            .insert_resource(GameSession::new(game.clone()));
+        let entity = app
+            .world_mut()
+            .spawn_empty()
+            .observe(on_newspaper_activate)
+            .id();
+        app.world_mut().trigger(Activate { entity });
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<AppState>>().get(),
+            AppState::StrategicMap
+        );
+        assert_eq!(app.world().resource::<GameSession>().game, game);
+    }
 }

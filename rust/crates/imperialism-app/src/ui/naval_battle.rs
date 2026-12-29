@@ -9,7 +9,7 @@ use super::tactical_viewport::{
 use super::tactical_viewport::{BATTLEFIELD_WIDTH_PX, TACTICAL_TILE_WIDTH_PX};
 use crate::AppState;
 use crate::media::MusicDirector;
-use bevy::picking::events::{Click, Pointer};
+use bevy::picking::events::PointerClick;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -353,12 +353,12 @@ fn navy_battle_caption(state: &GameState, battle: &PendingNavalBattle) -> String
 }
 
 fn on_battlefield_click(
-    click: On<Pointer<Click>>,
+    click: On<PointerClick>,
     fields: Query<(&RelativeCursorPosition, &NavalBattlefield)>,
     mut session: ResMut<GameSession>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
-    if click.event.button != PointerButton::Primary {
+    if click.button != PointerButton::Primary {
         return;
     }
     let Ok((cursor, view)) = fields.get(click.entity) else {

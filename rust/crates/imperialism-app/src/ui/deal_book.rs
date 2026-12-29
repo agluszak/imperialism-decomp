@@ -7,9 +7,9 @@ use super::generated;
 use super::retail::RetailTree;
 use super::retail_raster::IndexedRasterExt;
 use super::retail_resources::ResourceKindRetailResources;
-use super::session::{apply_turn_stop, clear_return_to};
-use crate::{AppState, RetailAssetsResource, ReturnTo};
-use bevy::picking::events::{Click, Pointer};
+use super::session::apply_turn_stop;
+use crate::{AppState, RetailAssetsResource};
+use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
@@ -98,7 +98,6 @@ impl Plugin for DealBookPlugin {
             OnEnter(AppState::DealBook),
             (spawn_deal_book, bind_deal_book).chain(),
         )
-        .add_systems(OnExit(AppState::DealBook), clear_return_to)
         .add_systems(
             Update,
             (hover_deal_book_tabs, sync_deal_book)
@@ -185,13 +184,20 @@ fn bind_deal_book(
             RelativeCursorPosition::default(),
         ))
         .observe(on_deal_book_tabs_click);
+    let end = tree.find(root, fourcc!("end "));
     commands
-        .entity(tree.find(root, fourcc!("end ")))
+        .entity(root)
+        .insert(super::game_shell::GameNavigation::Report { end: Some(end) });
+    commands
+        .entity(end)
         .remove::<InteractionDisabled>()
         .observe(on_deal_book_close);
     commands
         .entity(tree.find(root, fourcc!("quer")))
-        .insert(InteractionDisabled);
+        .remove::<InteractionDisabled>()
+        .observe(|_: On<Activate>, mut commands: Commands| {
+            super::map_help::spawn(&mut commands, AppState::DealBook);
+        });
     bind_game_status_display(&mut commands, &mut assets, root, &tree);
     let history = tree.find(root, fourcc!("mark"));
     commands.entity(history).observe(on_deal_book_history);
@@ -253,12 +259,11 @@ fn bind_deal_book(
 
 fn on_deal_book_close(
     _activate: On<Activate>,
-    return_state: Option<Res<ReturnTo>>,
     mut session: ResMut<GameSession>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
-    if let Some(return_state) = return_state.as_deref() {
-        next_state.set(return_state.0);
+    if let Some(destination) = session.optional_report_return() {
+        next_state.set(destination);
         return;
     }
     let stop = session.game.close_turn_deal_book();
@@ -287,7 +292,7 @@ fn deal_book_last_page(screen: &DealBookScreen, session: &GameSession) -> u16 {
 }
 
 fn on_deal_book_tabs_click(
-    mut click: On<Pointer<Click>>,
+    mut click: On<PointerClick>,
     cursors: Query<&RelativeCursorPosition>,
     mut screens: Query<&mut DealBookScreen>,
 ) {
@@ -534,7 +539,7 @@ fn project_category(
     set_text(
         texts,
         screen.title_right,
-        category_date(assets, state.turn().economic_turn),
+        assets.turn_date(state.turn().economic_turn, " "),
     );
 
     let category = state.deal_book_category(nation, commodity);
@@ -1111,11 +1116,6 @@ fn format_deal_line(
             &[&counterparty, &commodity],
         )
     }
-}
-
-fn category_date(assets: &RetailUiAssets, economic_turn: i32) -> String {
-    let season = assets.get_string(10_000, (economic_turn % 4) as u16);
-    format!("{season} {}", 1815 + economic_turn / 4)
 }
 
 fn nation_name(state: &GameState, nation: NationId) -> String {

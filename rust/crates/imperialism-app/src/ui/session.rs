@@ -2,8 +2,8 @@ use super::strategic_map::StrategicMapSession;
 use crate::{AppState, RetailAssetsResource, ReturnTo};
 use bevy::ecs::world::World;
 use bevy::prelude::*;
-use imperialism_core::{GameData, GameState, MajorNationId, TileId, TurnStop};
-use imperialism_formats::{BattleReportText, CityWindowLayout, LoadedGame};
+use imperialism_core::{GameData, GameState, MajorNationId, PhaseCode, TileId, TurnStop};
+use imperialism_formats::{BattleReportText, CityWindowLayout, HelpIndex, LoadedGame};
 
 /// Authoritative in-memory game owned by the running Bevy app.
 #[derive(Resource, Debug, PartialEq)]
@@ -19,9 +19,23 @@ pub(crate) struct CityWindows(pub CityWindowLayout);
 #[derive(Resource, Debug, Default, PartialEq)]
 pub(crate) struct BattleReportPresentation(pub Vec<BattleReportText>);
 
+/// Retail minister briefing selection and reading history, saved with the game.
+#[derive(Resource, Debug, Default, PartialEq)]
+pub(crate) struct Briefings(pub HelpIndex);
+
 impl GameSession {
     pub(crate) fn new(game: GameState) -> Self {
         Self { game }
+    }
+
+    /// Optional reports leave the player's orders or capital selection untouched.
+    /// A report reached during turn resolution must resume its core continuation.
+    pub(super) fn optional_report_return(&self) -> Option<AppState> {
+        match self.game.turn().phase() {
+            PhaseCode::STRATEGIC_MAP => Some(AppState::StrategicMap),
+            PhaseCode::CAPITAL_SELECTION => Some(AppState::CitySite),
+            _ => None,
+        }
     }
 
     pub(crate) fn active_major_nation(&self) -> MajorNationId {
@@ -31,16 +45,14 @@ impl GameSession {
 }
 
 pub(crate) fn insert_loaded_game(commands: &mut Commands, loaded: LoadedGame) {
-    commands.insert_resource(GameSession::new(loaded.game));
-    commands.insert_resource(StrategicMapSession::from_origin(loaded.map_view_origin));
-    commands.insert_resource(CityWindows(loaded.city_windows));
-    commands.insert_resource(BattleReportPresentation(loaded.battle_report_text));
+    commands.queue(move |world: &mut World| insert_loaded_game_world(world, loaded));
 }
 
 pub(crate) fn insert_loaded_game_world(world: &mut World, loaded: LoadedGame) {
     world.insert_resource(GameSession::new(loaded.game));
     world.insert_resource(StrategicMapSession::from_origin(loaded.map_view_origin));
     world.insert_resource(CityWindows(loaded.city_windows));
+    world.insert_resource(Briefings(loaded.help_index));
     world.insert_resource(BattleReportPresentation(loaded.battle_report_text));
 }
 
@@ -57,6 +69,7 @@ pub(crate) fn remove_game_session(commands: &mut Commands) {
     commands.remove_resource::<GameSession>();
     commands.remove_resource::<StrategicMapSession>();
     commands.remove_resource::<CityWindows>();
+    commands.insert_resource(Briefings::default());
     commands.remove_resource::<BattleReportPresentation>();
 }
 
@@ -66,11 +79,15 @@ fn loaded_from_game(game: GameState) -> LoadedGame {
         map_view_origin: TileId::new(1),
         city_windows: CityWindowLayout::default(),
         battle_report_text: Vec::new(),
+        help_index: HelpIndex::default(),
     }
 }
 
 pub(crate) fn retail_game_data(assets: &RetailAssetsResource) -> GameData {
-    GameData::from_news_story_ids(assets.assets().news_table().story_ids().to_vec())
+    assets
+        .assets()
+        .game_data()
+        .expect("retail simulation data must load")
 }
 
 /// Maps one core turn stop onto the matching Bevy screen.

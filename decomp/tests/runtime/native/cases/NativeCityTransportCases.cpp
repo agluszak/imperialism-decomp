@@ -3,6 +3,9 @@
 #include "JsonObject.h"
 
 #include "game/city/TCity.h"
+#include "game/city/TShipOrder.h"
+#include "game/city/TUnitOrder.h"
+#include "game/civilian_domain_types.h"
 #include "game/city_ui/TCountry.h"
 #include "game/city_ui/TLongintList.h"
 #include "game/globals/navy_globals.h"
@@ -106,6 +109,11 @@ RuntimeActionResult RunCityAndTransportPhase(NativeTransition& transition) {
     return RuntimeActionResult::Failure(
         "the loaded fixture has no non-capital owned province with linked tiles");
   }
+  // Exercise an early civilian order, two shipyard rows and the merchant
+  // award together, so both summary order and RNG consumption are observable.
+  nation->city->buildOrderSlots[9 + kCivilianUnitForester]->quantity = 1;
+  nation->city->shipOrderSlots[0]->quantity = 2;
+  nation->city->shipOrderSlots[1]->quantity = 1;
   nation->pendingActionStatus.byAction[10] = 0x32;
 
   JsonObject args;

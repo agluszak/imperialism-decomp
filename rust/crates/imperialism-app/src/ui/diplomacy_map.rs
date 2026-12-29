@@ -82,8 +82,8 @@ pub struct PlacedDiplomacyLabel {
 /// 23-entry width/x/y tables internally (indexed by `NationId`) and returns each
 /// country's placement; callers hand in semantic identities, never row/column
 /// DTOs.
-pub fn layout_diplomacy_labels<'a>(
-    labels: impl IntoIterator<Item = (NationId, &'a str, TileId)>,
+fn layout_diplomacy_labels(
+    labels: impl IntoIterator<Item = (NationId, TileId)>,
     geometry: MapGeometry,
     widths: &NationTable<i32>,
 ) -> Vec<PlacedDiplomacyLabel> {
@@ -92,11 +92,8 @@ pub fn layout_diplomacy_labels<'a>(
     let mut placed_widths = NationTable::default();
     let mut placed = Vec::new();
     let mut labels = labels.into_iter().collect::<Vec<_>>();
-    labels.sort_by_key(|(nation, _, _)| nation.get());
-    for (nation, name, tile) in labels {
-        if name.is_empty() {
-            continue;
-        }
+    labels.sort_by_key(|(nation, _)| nation.get());
+    for (nation, tile) in labels {
         let (row, column) = geometry.row_column(tile);
         let width = widths[nation];
         // Retail writes this slot immediately before laying it out. Future
@@ -117,109 +114,112 @@ pub fn layout_diplomacy_labels<'a>(
     placed
 }
 
-/// A nation-name label spawned as a Bevy `Text` child of the map. Bevy measures
-/// its laid-out width, then `layout_diplomacy_nation_label_entities` applies the
-/// recovered collision layout.
-#[derive(Component, Clone)]
+/// Labels keep their original width until Bevy has measured every name.
+#[derive(Component)]
 pub struct DiplomacyNationLabel {
     nation: NationId,
-    name: String,
     anchor: TileId,
-    measured: Option<i32>,
 }
 
-/// Spawn one Book Antiqua-10 `Text` child per country at its overlay anchor.
-/// The map node must be `DIPLOMACY_MAP_WIDTH`×`DIPLOMACY_MAP_HEIGHT`.
+/// TDiplomacyMapView::DrawNames and ResolveUiThemeColor. Colonies use the
+/// ruling power's ink, while independent minors reverse the major colors.
+fn label_colors(nation: NationId, status: CountryStatus) -> (u8, u8) {
+    const COLONY_INK: [u8; 7] = [1, 0xcb, 0xc9, 0x1b, 0x30, 0xc8, 0xe3];
+    match status {
+        CountryStatus::ProtectorateOf(_) => (0, 0x2a),
+        _ if MajorNationId::from_nation(nation).is_some() => (0x13, 0xd2),
+        CountryStatus::ColonyOf(owner) => {
+            let ink = COLONY_INK
+                .get(usize::from(owner.get()))
+                .copied()
+                .unwrap_or(0xd2);
+            (ink, 0x13)
+        }
+        CountryStatus::Independent => (0xd2, 0x13),
+    }
+}
+
 pub fn spawn_diplomacy_nation_labels(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
+    assets: &RetailUiAssets,
     map: Entity,
-    labels: impl IntoIterator<Item = (NationId, String, TileId)>,
+    game: &mut GameState,
+    nations: impl IntoIterator<Item = NationId>,
 ) {
     let (font, layout, line_height, _) = assets.text_style(RetailTextStylePreset::built(10, 1));
-    let geometry = MapGeometry::new(MapTopology::Bounded);
-    for (nation, name, tile) in labels {
-        if name.is_empty() {
+    for nation in nations {
+        let Some(status) = game.nations().country_status(nation) else {
             continue;
-        }
-        let (row, column) = geometry.row_column(tile);
-        let anchor = diplomacy_label_anchor(row, column);
+        };
+        let Some(anchor) = game.overlay_anchor_for_nation(nation) else {
+            continue;
+        };
+        let Some(name) = game
+            .nations()
+            .display_name(nation)
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        let (ink, shadow) = label_colors(nation, status);
+        let (row, column) = game.map().geometry().row_column(anchor);
+        let point = diplomacy_label_anchor(row, column);
         commands.spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: px(anchor.x),
-                top: px(anchor.y),
+                left: px(point.x),
+                top: px(point.y),
                 ..default()
             },
-            Text::new(name.clone()),
+            Text::new(name),
             font.clone(),
             layout,
             line_height,
-            TextColor(assets.palette_color(0x13)),
+            TextColor(assets.palette_color(ink)),
             TextShadow {
                 offset: Vec2::ONE,
-                color: assets.palette_color(0xd2),
+                color: assets.palette_color(shadow),
             },
             Pickable::IGNORE,
-            DiplomacyNationLabel {
-                nation,
-                name,
-                anchor: tile,
-                measured: None,
-            },
+            DiplomacyNationLabel { nation, anchor },
             ChildOf(map),
         ));
     }
 }
 
-/// Measures every diplomacy-map label through Bevy's text layout and, once all
-/// widths are known, applies the recovered collision-layout positions.
+/// Apply the collision layout once, after text measurement. Only the text and
+/// its positioned node remain for the rest of the screen's lifetime.
 pub fn layout_diplomacy_nation_label_entities(
-    mut labels: Query<(Entity, &mut DiplomacyNationLabel, &ComputedNode)>,
+    mut commands: Commands,
+    labels: Query<(Entity, &DiplomacyNationLabel, &ComputedNode)>,
     mut nodes: Query<&mut Node>,
 ) {
-    let mut all_measured = true;
-    for (_, mut label, computed) in &mut labels {
-        if label.measured.is_none() {
-            let width = computed.size.x.round() as i32;
-            if width <= 0 {
-                all_measured = false;
-            } else {
-                label.measured = Some(width);
-            }
-        }
-    }
-    if !all_measured {
+    if labels.is_empty() {
         return;
     }
-    let geometry = MapGeometry::new(MapTopology::Bounded);
-    let mut measured_widths = NationTable::default();
-    let mut placed: Vec<(Entity, NationId, String, TileId)> = Vec::new();
-    for (entity, label, _) in &mut labels {
-        let Some(width) = label.measured else {
-            continue;
-        };
-        measured_widths[label.nation] = width;
-        placed.push((entity, label.nation, label.name.clone(), label.anchor));
-    }
-    let items = placed
-        .iter()
-        .map(|&(_, nation, ref name, tile)| (nation, name.as_str(), tile))
-        .collect::<Vec<_>>();
-    for placed_label in layout_diplomacy_labels(items, geometry, &measured_widths) {
-        let Some((entity, _, _, _)) = placed
-            .iter()
-            .find(|(_, nation, _, _)| *nation == placed_label.nation)
-        else {
-            continue;
-        };
-        if let Ok(mut node) = nodes.get_mut(*entity) {
-            let rect = placed_label.rect;
-            node.left = px(rect.min.x);
-            node.top = px(rect.min.y);
-            node.width = px(rect.width());
-            node.height = px(rect.height());
+    let mut widths = NationTable::default();
+    let mut entities = NationTable::default();
+    for (entity, label, computed) in &labels {
+        let width = computed.size.x.round() as i32;
+        if width <= 0 {
+            return;
         }
+        widths[label.nation] = width;
+        entities[label.nation] = Some(entity);
+    }
+    let items = labels
+        .iter()
+        .map(|(_, label, _)| (label.nation, label.anchor));
+    let geometry = MapGeometry::new(MapTopology::Bounded);
+    for label in layout_diplomacy_labels(items, geometry, &widths) {
+        let entity = entities[label.nation].expect("measured label");
+        let mut node = nodes.get_mut(entity).expect("bound label node");
+        let rect = label.rect;
+        node.left = px(rect.min.x);
+        node.top = px(rect.min.y);
+        node.width = px(rect.width());
+        node.height = px(rect.height());
+        commands.entity(entity).remove::<DiplomacyNationLabel>();
     }
 }
 
@@ -409,12 +409,34 @@ mod tests {
     }
 
     #[test]
+    fn label_ink_reflects_country_status() {
+        let major = NationId::new(4);
+        let minor = NationId::new(8);
+        assert_eq!(
+            label_colors(major, CountryStatus::Independent),
+            (0x13, 0xd2)
+        );
+        assert_eq!(
+            label_colors(minor, CountryStatus::Independent),
+            (0xd2, 0x13)
+        );
+        assert_eq!(
+            label_colors(minor, CountryStatus::ColonyOf(major)),
+            (0x30, 0x13)
+        );
+        assert_eq!(
+            label_colors(minor, CountryStatus::ProtectorateOf(major)),
+            (0, 0x2a)
+        );
+    }
+
+    #[test]
     fn overlapping_labels_slide_until_they_clear() {
         let geometry = MapGeometry::new(MapTopology::Bounded);
         let nation = NationId::new(0);
         let other = NationId::new(1);
         let tile = geometry.tile(10, 10).expect("test tile in bounds");
-        let labels = [(nation, "France", tile), (other, "Spain", tile)];
+        let labels = [(nation, tile), (other, tile)];
         let mut widths = NationTable::default();
         widths[nation] = 6;
         widths[other] = 5;

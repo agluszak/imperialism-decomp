@@ -8,7 +8,7 @@ use super::satellite_preview::nation_owner_palette;
 use super::session::{BattleReportPresentation, GameSession, apply_turn_stop};
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::AppState;
-use bevy::picking::events::{Click, Pointer};
+use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
 use bevy::ui_widgets::Activate;
@@ -159,29 +159,25 @@ fn bind_battle_report(
         ))
         .observe(on_battle_report_map_click)
         .id();
-    let countries = session
-        .game
-        .nations()
-        .common_states()
-        .map(|(nation, common)| (nation, common.display_name.clone()))
-        .filter(|(_, name)| !name.is_empty())
-        .collect::<Vec<_>>();
-    let mut labels = Vec::new();
-    let session = &mut *session;
-    for (nation, name) in countries {
-        if let Some(anchor) = session.game.overlay_anchor_for_nation(nation) {
-            labels.push((nation, name, anchor));
-        }
-    }
     super::diplomacy_map::spawn_diplomacy_nation_labels(
         &mut commands,
-        &mut assets,
+        &assets,
         map_entity,
-        labels,
+        &mut session.game,
+        NationId::all(),
     );
-    ensure_battle_report_presentation(&mut assets, session, &mut reports.0);
+    ensure_battle_report_presentation(&mut assets, &session, &mut reports.0);
     let okay = tree.find(root, fourcc!("okay"));
     commands.entity(okay).observe(on_battle_report_close);
+    commands
+        .entity(root)
+        .insert(super::game_shell::GameNavigation::Report { end: Some(okay) });
+    commands
+        .entity(tree.find(root, fourcc!("quer")))
+        .remove::<InteractionDisabled>()
+        .observe(|_: On<Activate>, mut commands: Commands| {
+            super::map_help::spawn(&mut commands, AppState::BattleReport);
+        });
     dismiss_on_activate(&mut commands, okay, root);
     bind_modal_keys(&mut commands, root, Some(okay), None);
     let info = tree.find(root, fourcc!("info"));
@@ -404,12 +400,12 @@ fn blink_selected_battle_report_marker(
 }
 
 fn on_battle_report_map_click(
-    click: On<Pointer<Click>>,
+    click: On<PointerClick>,
     maps: Query<&RelativeCursorPosition, With<BattleReportMap>>,
     markers: Query<(&BattleReportMarker, &Node)>,
     mut views: Query<&mut BattleReportView>,
 ) {
-    if click.event.button != PointerButton::Primary {
+    if click.button != PointerButton::Primary {
         return;
     }
     let Ok(cursor) = maps.get(click.entity) else {
@@ -684,6 +680,10 @@ fn on_battle_report_close(
     mut reports: ResMut<BattleReportPresentation>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
+    if let Some(destination) = session.optional_report_return() {
+        next_state.set(destination);
+        return;
+    }
     reports.0.clear();
     apply_turn_stop(session.game.close_post_combat_reports(), &mut next_state);
 }

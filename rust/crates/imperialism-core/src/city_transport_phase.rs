@@ -125,7 +125,7 @@ impl GameState {
             let count =
                 &mut self.nations.city_mut(nation).ship_order_count_by_type[ShipType::Clipper];
             *count = count.wrapping_add(2);
-            self.announce_later(nation, 1, 6, 2);
+            self.announce_later(nation, ProducedUnit::Merchant(ShipType::Clipper), 2);
         }
 
         self.name_units(nation);
@@ -150,7 +150,7 @@ impl GameState {
             Some(province),
             MilitaryOrderCode::Idle,
         );
-        self.announce_later(nation, 3, i16::from(unit_kind.retail()), 1);
+        self.announce_later(nation, ProducedUnit::MilitaryRecruit(unit_kind), 1);
     }
 
     fn needs_overseas_developer(&self, nation: MajorNationId) -> bool {
@@ -383,34 +383,6 @@ impl GameState {
         self.nations.majors[&nation].common.treasury += interaction_score;
     }
 
-    fn announce_later(&mut self, nation: MajorNationId, order_kind: i16, payload: i16, flags: i16) {
-        if self.nations.major(nation).is_auto() {
-            return;
-        }
-        let turn_tick = self.turn.economic_turn;
-        let record =
-            if order_kind == 3 && payload >= 0 && (payload as usize) < MilitaryUnitKind::LENGTH {
-                TurnSummary::MilitaryRecruit {
-                    turn_tick,
-                    unit_type: MilitaryUnitKind::from_index(payload as u8)
-                        .expect("pending army-growth announce payload is a military unit kind"),
-                    count: flags,
-                }
-            } else {
-                TurnSummary::Retail {
-                    turn_tick,
-                    order_kind,
-                    payload,
-                    flags,
-                }
-            };
-        crate::recruitment::insert_turn_summary(
-            &mut self.rng,
-            &mut self.pending.nations[nation].turn_summary,
-            record,
-        );
-    }
-
     /// `CreateNavyPrimaryOrderNodeAndAssignDisplayName` plus `TAdmiral` assign.
     fn spawn_pending_navy_growth_unit(&mut self, nation: MajorNationId) {
         let nation_id = nation.nation();
@@ -440,8 +412,8 @@ impl GameState {
 
         self.insert_named_admiral(nation_id, ship);
 
-        self.announce_later(nation, 3, 0x2508, 1);
-        self.announce_later(nation, 0, i16::from(ship_type.retail()), 1);
+        self.announce_later(nation, ProducedUnit::Admiral, 1);
+        self.announce_later(nation, ProducedUnit::Warship(ship_type), 1);
     }
 }
 
@@ -623,17 +595,15 @@ mod tests {
         assert_eq!(
             state.pending.nations[nation].turn_summary,
             [
-                TurnSummary::Retail {
+                TurnSummary {
                     turn_tick: 1,
-                    order_kind: 0,
-                    payload: i16::from(ShipType::ShipOfTheLine.retail()),
-                    flags: 1,
+                    unit: ProducedUnit::Warship(ShipType::ShipOfTheLine),
+                    count: 1,
                 },
-                TurnSummary::Retail {
+                TurnSummary {
                     turn_tick: 1,
-                    order_kind: 3,
-                    payload: 0x2508,
-                    flags: 1,
+                    unit: ProducedUnit::Admiral,
+                    count: 1,
                 },
             ]
         );

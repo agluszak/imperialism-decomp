@@ -12,35 +12,26 @@ use imperialism_formats::fourcc;
 #[rustfmt::skip]
 pub fn minister_9480() -> impl Scene {
     bsn! {
-        retail_view("Minister.rsrc:9480")
+        @retail_view("Minister.rsrc:9480")
         Children [
-            (
-                retail_node(fourcc!("WIND"), 100, 80, 390, 282)
+            @retail_node(fourcc!("WIND"), 100, 80, 390, 282)
+            Children [
+                @retail_node(fourcc!("DLOG"), 0, 0, 390, 282)
+                @retail_picture(9514)
                 Children [
-                    (
-                        retail_node(fourcc!("DLOG"), 0, 0, 390, 282)
-                        retail_picture(9514)
-                        Children [
-                            (
-                                retail_node(fourcc!("okay"), 310, 248, 61, 23)
-                                Button
-                                retail_picture_swap(9410, 9411)
-                            ),
-                            (
-                                retail_node(fourcc!("rewa"), 112, 18, 167, 109)
-                                retail_picture(9480)
-                            ),
-                            (
-                                retail_node(fourcc!("coat"), 295, 12, 84, 125)
-                                retail_picture(9500)
-                            ),
-                            (
-                                retail_node(fourcc!("info"), 17, 160, 354, 84)
-                            ),
-                        ]
-                    ),
+                    @retail_node(fourcc!("okay"), 310, 248, 61, 23)
+                    Button
+                    @retail_picture_swap(9410, 9411)
+                    --
+                    @retail_node(fourcc!("rewa"), 112, 18, 167, 109)
+                    @retail_picture(9480)
+                    --
+                    @retail_node(fourcc!("coat"), 295, 12, 84, 125)
+                    @retail_picture(9500)
+                    --
+                    @retail_node(fourcc!("info"), 17, 160, 354, 84)
                 ]
-            ),
+            ]
         ]
     }
 }

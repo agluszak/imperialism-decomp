@@ -10,12 +10,11 @@ use crate::AppState;
 use crate::ui::GameSession;
 use crate::ui::RetailUiAssets;
 use crate::ui::game_shell::{
-    TurnAlertQueue, TurnSummaryNotice, bind_game_status_display, bind_native_game_screen_nav,
+    TurnSummaryNotice, bind_game_status_display, bind_native_game_screen_nav,
 };
 use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::linger::spawn_linger_dialog;
-use crate::ui::load_save::bind_open_flag_menu;
 use crate::ui::retail::{RetailPictureSwap, RetailTree};
 use crate::ui::session::apply_turn_stop;
 use crate::ui::window::no_modal;
@@ -24,6 +23,7 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use imperialism_core::NationId;
+use imperialism_core::{ManagementScreen, TurnState};
 use imperialism_formats::{PictureId, fourcc};
 
 #[derive(Component)]
@@ -150,15 +150,18 @@ fn bind_strategic_map(
         true,
         AppState::StrategicMap,
     );
-    bind_strategic_map_management_pictures(&mut commands, &mut assets, *root, &tree);
+    session.game.enter_terrain_map();
+    bind_strategic_map_management_pictures(
+        &mut commands,
+        &mut assets,
+        *root,
+        &tree,
+        session.game.turn(),
+    );
     commands
         .entity(tree.find(*root, fourcc!("DONE")))
         .remove::<InteractionDisabled>()
         .observe(on_end_turn);
-    let flag = tree.find(*root, fourcc!("Flag"));
-    bind_open_flag_menu(&mut commands, flag);
-    // `quer` is enabled by `bind_native_game_screen_nav` / query floater binding.
-    // Generated `TPictureButton` has the recovered picture and visibility contract.
     crate::ui::technology_store::bind_open_control(
         &mut commands,
         tree.find(*root, fourcc!("mmap")),
@@ -213,11 +216,9 @@ fn on_end_turn(
         .apply_land_battle_watch_policy(stop, prefs.tactical_battles_enabled());
     match stop {
         imperialism_core::TurnStop::TurnAlerts(alerts) => {
-            commands.insert_resource(TurnAlertQueue(alerts.into()));
-            next_state.set(AppState::StrategicMap);
+            crate::ui::turn_messages::queue_alerts(&mut commands, alerts);
         }
         stop => {
-            commands.remove_resource::<TurnAlertQueue>();
             apply_turn_stop(stop, &mut next_state);
         }
     }
@@ -280,14 +281,22 @@ fn bind_strategic_map_management_pictures(
     assets: &mut RetailUiAssets,
     root: Entity,
     tree: &RetailTree,
+    turn: &TurnState,
 ) {
+    use ManagementScreen::*;
     let toolbar = tree.find(root, fourcc!("tool"));
-    for (tag, idle_id) in [
-        (fourcc!("dipl"), PictureId::new(0x24d9)),
-        (fourcc!("trad"), PictureId::new(0x24db)),
-        (fourcc!("city"), PictureId::new(0x24dd)),
-        (fourcc!("tran"), PictureId::new(0x24df)),
+    for (tag, screen, visited, unvisited) in [
+        (fourcc!("dipl"), Diplomacy, 0x24d9, 0x24e1),
+        (fourcc!("trad"), Trade, 0x24db, 0x24e3),
+        (fourcc!("city"), City, 0x24dd, 0x24e5),
+        (fourcc!("tran"), Transport, 0x24df, 0x24e7),
+        (fourcc!("mmap"), Technology, 0x419, 0x24d7),
     ] {
+        let idle_id = PictureId::new(if turn.visited(screen) {
+            visited
+        } else {
+            unvisited
+        });
         let entity = tree.find(toolbar, tag);
         let idle = assets.picture(idle_id);
         let active = assets.picture(idle_id.offset(1));

@@ -264,7 +264,7 @@ pub fn create_random_game(
             selected_asset_set: 0,
             phase: crate::PhaseCode::CAPITAL_SELECTION,
             turn_flow_status_flags: 0,
-            phase_state_by_decade: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            phase_state_by_decade: TurnState::DEFAULT_COUNCILS,
             difficulty,
             active_nation: human_nation.nation(),
             last_turn_alert_tick: 0,
@@ -361,36 +361,10 @@ pub fn create_scenario_game(
         }
     }
 
-    let mut zone_links = Vec::new();
-    let geometry = world.geometry();
-    for tile in TileId::all() {
-        let Some(left) = world[tile]
-            .owner_nation
-            .map(TileOwnerTag::get)
-            .filter(|&owner| owner >= SEA_OWNER_BIAS)
-        else {
-            continue;
-        };
-        for neighbor in geometry.neighbors(tile).into_iter().flatten() {
-            let Some(right) = world[neighbor]
-                .owner_nation
-                .map(TileOwnerTag::get)
-                .filter(|&owner| owner >= SEA_OWNER_BIAS && owner != left)
-            else {
-                continue;
-            };
-            let pair = [
-                OceanZoneId::new(u16::from(left.min(right) - SEA_OWNER_BIAS)),
-                OceanZoneId::new(u16::from(left.max(right) - SEA_OWNER_BIAS)),
-            ];
-            if !zone_links.contains(&pair) {
-                zone_links.push(pair);
-            }
-        }
-    }
+    let water = crate::random_map_water_merge::rebuild_scenario_water_regions(&mut world);
     let mut zones =
         initialize_sea_zone_map_markers(&mut world, RetailCrtRng::from_state(runtime_seed));
-    initialize_sea_zone_neighbors(&mut zones, &world, &zone_links);
+    initialize_sea_zone_neighbors(&mut zones, &world, &water.zone_links);
 
     initialize_minor_trade_state(&world, &mut nations);
     let mut crt_rand = RetailCrtRng::from_state(runtime_seed);
@@ -413,7 +387,7 @@ pub fn create_scenario_game(
             selected_asset_set: 1,
             phase: PhaseCode::CAPITAL_SELECTION,
             turn_flow_status_flags: 0,
-            phase_state_by_decade: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            phase_state_by_decade: TurnState::DEFAULT_COUNCILS,
             difficulty,
             active_nation: human_nation.nation(),
             last_turn_alert_tick: 0,
@@ -423,7 +397,7 @@ pub fn create_scenario_game(
         map: world,
         ocean: Ocean {
             zones,
-            routes: Vec::new(),
+            routes: water.routes,
         },
         rng: RngState {
             crt_rand,

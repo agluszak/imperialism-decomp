@@ -4,7 +4,7 @@ use super::retail::RetailTree;
 use super::satellite_preview::SatellitePreview;
 use crate::RetailAssetsResource;
 use bevy::math::Rect;
-use bevy::picking::events::{Click, Pointer};
+use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 use imperialism_core::MajorNationId;
@@ -164,7 +164,7 @@ fn render_map_preview(
 }
 
 fn on_map_preview_click(
-    click: On<Pointer<Click>>,
+    click: On<PointerClick>,
     mut setup: ResMut<RandomGameSetup>,
     maps: Query<(&RelativeCursorPosition, &RandomSetupMapPreview)>,
 ) {

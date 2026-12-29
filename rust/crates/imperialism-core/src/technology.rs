@@ -587,7 +587,7 @@ impl GameState {
         let marker_before = self.technology.latest_global_unlock;
         self.check_technology_advances();
         if self.technology.latest_global_unlock == marker_before {
-            self.turn.turn_flow_status_flags |= 0x40;
+            self.visit_management_screen(ManagementScreen::Technology);
         }
         self.consume_non_interactive_technology_unlocks();
     }

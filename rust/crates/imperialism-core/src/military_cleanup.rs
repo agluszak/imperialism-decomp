@@ -181,11 +181,8 @@ impl GameState {
                 self.commit_purchased_items(nation);
             }
         }
-        if self.turn.economic_turn % 40 == 0
-            && Decade::for_economic_turn(self.turn.economic_turn)
-                .is_some_and(|decade| self.turn.phase_state_by_decade[decade as usize] != 0)
-        {
-            self.rebuild_council_ballot(false);
+        if let Some(kind) = self.turn.council_this_turn() {
+            self.rebuild_council_ballot(kind);
         }
     }
 
