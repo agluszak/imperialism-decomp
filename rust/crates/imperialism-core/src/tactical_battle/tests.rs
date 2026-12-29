@@ -442,7 +442,10 @@ fn deployment_done_keeps_core_selection_on_an_undeployed_unit() {
     let (mut state, attacker, _) = pending_regulars_vs_militia();
     state.ensure_army_battle();
 
-    assert_eq!(state.finish_selected_army_unit_action().unwrap().stop, None);
+    assert_eq!(
+        state.finish_selected_army_unit_action().unwrap().completion,
+        None
+    );
     let selected = state
         .selected_army_unit()
         .expect("deployment selection remains");
@@ -464,7 +467,7 @@ fn pre_live_retreat_hands_deployment_to_the_other_side() {
         BattleSide::Defender
     );
 
-    assert_eq!(state.retreat_from_army_battle().unwrap().stop, None);
+    assert_eq!(state.retreat_from_army_battle().unwrap().completion, None);
 
     let battle = state.army_battle().expect("deployment remains interactive");
     assert_eq!(battle.stage(), ArmyBattleStage::Deploying);
@@ -505,8 +508,24 @@ fn reachable_hexes_include_a_legal_step_and_move_updates_the_unit_tile() {
     let ArmyAction::Move(moved) = action else {
         panic!("reachable empty hex moves the selected unit");
     };
-    assert_eq!(stop.stop, None);
+    assert_eq!(stop.completion, None);
     assert_eq!(moved.from, origin);
+    let mut position = origin;
+    for event in stop.events {
+        if let ArmyBattleEvent::Move {
+            unit,
+            unit_type,
+            from,
+            to,
+        } = event
+            && unit == selected.id
+        {
+            assert_eq!(unit_type, selected.unit_type);
+            assert_eq!(from, position);
+            position = to;
+        }
+    }
+    assert_eq!(position, moved.to);
     let after = state
         .army_battle()
         .and_then(|battle| battle.unit(selected.id))
@@ -650,7 +669,7 @@ fn movement_ending_an_action_advances_to_exactly_the_next_unit() {
     let (_, stop) = state
         .army_action_at(destination)
         .expect("destination remains reachable at the exact action-point budget");
-    assert_eq!(stop.stop, None);
+    assert_eq!(stop.completion, None);
     assert_ne!(before, expected);
     assert_eq!(
         state.selected_army_unit().map(|unit| unit.id),
@@ -676,7 +695,10 @@ fn done_advances_to_exactly_the_next_unit() {
             .expect("another tactical unit follows")
     };
 
-    assert_eq!(state.finish_selected_army_unit_action().unwrap().stop, None);
+    assert_eq!(
+        state.finish_selected_army_unit_action().unwrap().completion,
+        None
+    );
     assert_eq!(
         state.selected_army_unit().map(|unit| unit.id),
         Some(expected)
@@ -695,15 +717,14 @@ fn retreat_uses_the_tactical_players_retreat_stance() {
         .expect("active tactical player may retreat");
 
     assert!(
-        stop.stop.is_some(),
+        stop.completion.is_some(),
         "retreat auto-runs until the battle ends"
     );
     assert_eq!(state.battle_reports().len(), reports_before + 1);
     let report = state.battle_reports().last().expect("battle was committed");
-    assert_ne!(
-        report.sides[report.participant.expect("battle report has a winner")].nation,
-        active_nation
-    );
+    let winner = report.sides[report.participant.expect("battle report has a winner")].nation;
+    assert_ne!(winner, active_nation);
+    assert_eq!(stop.completion.unwrap().winner, Some(winner));
     assert_eq!(
         state.retreat_from_army_battle(),
         Err(ArmyActionRejection::NoLiveBattle)

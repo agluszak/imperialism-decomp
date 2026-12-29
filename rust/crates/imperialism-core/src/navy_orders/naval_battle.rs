@@ -40,12 +40,6 @@ pub enum NavyActionRejection {
     InvalidTarget,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NavyMoveResult {
-    pub from: i32,
-    pub to: i32,
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct NavyUnitView {
     pub ship: ShipId,
@@ -77,7 +71,8 @@ struct NavyUnit {
     action_points: i32,
     quality: i16,
     order_seed: i16,
-    selected: bool,
+    #[serde(rename = "selected")] // Keep the existing saved field name.
+    can_fire: bool,
     state: NavyUnitState,
 }
 
@@ -95,14 +90,13 @@ struct NavySide {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct NavyBattle {
     forces: [TaskForceId; 2],
-    nations: [NationId; 2],
     units: Vec<NavyUnit>,
     occupants: Vec<Option<usize>>,
     move_costs: Vec<i16>,
     current_side: BattleSide,
     selected: Option<usize>,
     round: i32,
-    outcome: Option<u8>,
+    outcome: Option<BattleSide>,
     live: bool,
     pending_end: bool,
     records: Vec<usize>,
@@ -116,23 +110,22 @@ pub struct NavyBattle {
 impl NavyBattle {
     fn new(state: &mut GameState, pending: &PendingNavalBattle) -> Self {
         let forces = [pending.attacker, pending.defender];
-        let nations = forces.map(|force| {
-            state
-                .task_force(force)
-                .expect("pending naval force exists")
-                .nation
-        });
         let mut units = Vec::new();
-        let mut side_units = [Vec::new(), Vec::new()];
+        let mut sides = forces.map(|force| {
+            let nation = state.task_forces[&force].nation;
+            NavySide {
+                ready: false,
+                auto_play: nation != state.turn.active_nation,
+                nation,
+                cursor: 0,
+                units: Vec::new(),
+                secondary: Vec::new(),
+                targeting: NavyTargeting::Hull,
+            }
+        });
         for (side_index, force) in forces.into_iter().enumerate() {
-            let ships: Vec<_> = state
-                .task_force(force)
-                .expect("pending naval force exists")
-                .ships()
-                .map(|(ship, _)| ship)
-                .collect();
-            for ship_id in ships {
-                let ship = state.ship(ship_id).expect("task-force ship exists");
+            for (ship_id, _) in state.task_forces[&force].ships() {
+                let ship = &state.ships[&ship_id];
                 let unit_type = UNIT_TYPE_BY_SHIP_TYPE[usize::from(ship.ship_type.retail())];
                 if unit_type < 0 {
                     continue;
@@ -143,7 +136,7 @@ impl NavyBattle {
                         / 10;
                 let strength = i32::from(ship.strength);
                 let idx = units.len();
-                side_units[side_index].push(idx);
+                sides[side_index].units.push(idx);
                 units.push(NavyUnit {
                     ship: ship_id,
                     ship_type: ship.ship_type,
@@ -156,7 +149,7 @@ impl NavyBattle {
                     action_points: speed * 10,
                     quality: 0,
                     order_seed: state.rng.next_crt_rand() as i16,
-                    selected: side_index != 0,
+                    can_fire: side_index != 0,
                     state: NavyUnitState::Ready,
                 });
             }
@@ -168,10 +161,8 @@ impl NavyBattle {
             .unwrap_or(0)
             + 11;
         let records: Vec<usize> = (0..units.len()).collect();
-        let active = state.turn.active_nation;
         Self {
             forces,
-            nations,
             units,
             occupants: vec![None; TILE_COUNT],
             move_costs: vec![-1; TILE_COUNT + 1],
@@ -182,26 +173,7 @@ impl NavyBattle {
             live: false,
             pending_end: false,
             records,
-            sides: [
-                NavySide {
-                    ready: false,
-                    auto_play: nations[0] != active,
-                    nation: nations[0],
-                    cursor: 0,
-                    units: side_units[0].clone(),
-                    secondary: Vec::new(),
-                    targeting: NavyTargeting::Hull,
-                },
-                NavySide {
-                    ready: false,
-                    auto_play: nations[1] != active,
-                    nation: nations[1],
-                    cursor: 0,
-                    units: side_units[1].clone(),
-                    secondary: Vec::new(),
-                    targeting: NavyTargeting::Hull,
-                },
-            ],
+            sides,
             battlefield_column_count,
             tactical_initialized: false,
             move_cost_rotation_start: 0,
@@ -247,10 +219,6 @@ impl NavyBattle {
 
     pub const fn move_costs_by_direction(&self) -> [i16; 6] {
         self.move_cost_by_direction
-    }
-
-    pub const fn outcome(&self) -> Option<u8> {
-        self.outcome
     }
 
     pub const fn tile_stride() -> i32 {
@@ -333,14 +301,13 @@ impl NavyBattle {
 
     fn deploy_click(&mut self, tile: i32) -> bool {
         let side = self.current_side;
-        let list = &self.sides[side_index(side)].units;
-        let mut ordinal = 0;
-        while ordinal < list.len() {
-            let idx = list[ordinal];
-            ordinal += 1;
-            if self.units[idx].tile == -2 {
-                return self.place_and_advance(idx, tile);
-            }
+        // TNavyHumanPlayer::DeploymentClick scans in list order.
+        if let Some(&unit) = self.sides[side_index(side)]
+            .units
+            .iter()
+            .find(|&&idx| self.units[idx].tile == -2)
+        {
+            return self.place_and_advance(unit, tile);
         }
         self.sides[side_index(side)].ready = true;
         false
@@ -376,7 +343,7 @@ impl NavyBattle {
     }
 
     fn can_fire_on(&self, unit: usize, tile: i32) -> bool {
-        if !self.units[unit].selected {
+        if !self.units[unit].can_fire {
             return false;
         }
         let Some(target) = self.occupants.get(tile as usize).copied().flatten() else {
@@ -402,10 +369,6 @@ impl NavyBattle {
         if self.sides[side_index(incoming)].auto_play {
             self.auto_deploy();
         }
-    }
-
-    fn handover_deployment(&mut self) {
-        self.handover_after_side_ready();
     }
 
     fn finalize_turn_state(&mut self) {
@@ -489,12 +452,8 @@ impl NavyBattle {
     }
 
     fn selected_unit_is_controlled(&self, active_nation: NationId) -> bool {
-        self.selected.is_some_and(|unit| {
-            self.units[unit].side == self.current_side
-                && self.sides[side_index(self.current_side)].nation == active_nation
-                && !self.sides[side_index(self.current_side)].auto_play
-                && self.units[unit].state == NavyUnitState::Ready
-        })
+        self.selected_unit_for_action(active_nation)
+            .is_ok_and(|unit| self.units[unit].state == NavyUnitState::Ready)
     }
 
     fn pump_until_active_input(&mut self, state: &mut GameState) -> bool {
@@ -577,7 +536,7 @@ impl NavyBattle {
     fn set_current_selection(&mut self, unit: usize) {
         self.current_side = self.units[unit].side;
         self.units[unit].action_points = self.units[unit].base_action_points;
-        self.units[unit].selected = true;
+        self.units[unit].can_fire = true;
         self.selected = Some(unit);
         self.compute_reachable(unit);
     }
@@ -636,7 +595,7 @@ impl NavyBattle {
 
     fn move_and_maybe_finish(&mut self, state: &mut GameState, unit: usize, target: i32) {
         self.move_toward(state, unit, target);
-        if !self.units[unit].selected {
+        if !self.units[unit].can_fire {
             let selected = self.selected.unwrap_or(unit);
             if !self.has_adjacent_reachable(selected) {
                 self.finish_action();
@@ -782,7 +741,7 @@ impl NavyBattle {
         let mut fired = false;
         for reactor in reactors {
             if self.units[reactor].state == NavyUnitState::Ready
-                && self.units[reactor].selected
+                && self.units[reactor].can_fire
                 && self.units[reactor].tile >= 0
             {
                 let range = NAVY_DESCRIPTORS[self.units[reactor].ship_type].calculate_weight;
@@ -840,15 +799,6 @@ impl NavyBattle {
         self.move_costs[tile as usize]
     }
 
-    pub fn reachable_tiles(&mut self, ship: ShipId) -> &[i16] {
-        self.move_costs.fill(-1);
-        let Some(unit) = self.units.iter().position(|unit| unit.ship == ship) else {
-            return &self.move_costs;
-        };
-        self.compute_reachable(unit);
-        &self.move_costs
-    }
-
     fn resolve_shot(&mut self, state: &mut GameState, attacker: usize, target_tile: i32) {
         let Some(target) = self.occupants[target_tile as usize] else {
             return;
@@ -872,7 +822,7 @@ impl NavyBattle {
             let targeting = self.sides[side_index(self.units[attacker].side)].targeting;
             self.apply_damage(state, target, damage, targeting);
         }
-        self.units[attacker].selected = false;
+        self.units[attacker].can_fire = false;
         self.evaluate_outcome();
     }
 
@@ -916,7 +866,11 @@ impl NavyBattle {
         if live[0] && live[1] && self.round < ROUND_LIMIT {
             return;
         }
-        self.outcome = Some(u8::from(!(live[0] && self.round < ROUND_LIMIT)));
+        self.outcome = Some(if live[0] && self.round < ROUND_LIMIT {
+            BattleSide::Attacker
+        } else {
+            BattleSide::Defender
+        });
     }
 
     fn commit_outcome(&mut self, state: &mut GameState) {
@@ -972,7 +926,7 @@ impl GameState {
             .expect("interactive navy battle was just stored")
     }
 
-    pub fn synchronize_navy_battle(&mut self) -> Option<crate::TurnStop> {
+    pub fn synchronize_navy_battle(&mut self) -> Option<TacticalResult> {
         if self
             .navy_battle()
             .is_some_and(|battle| battle.tactical_initialized)
@@ -982,21 +936,9 @@ impl GameState {
         let crate::turn_flow::TurnContinuation::NavalBattle(_) = &self.continuation else {
             return None;
         };
-        let mut battle = if let Some(battle) = self.take_navy_battle() {
-            battle
-        } else {
-            let pending = self
-                .pending_naval_battle()
-                .cloned()
-                .expect("navy battle requires a pending encounter");
-            NavyBattle::new(self, &pending)
-        };
+        let mut battle = self.take_or_init_navy_battle();
         battle.start(self);
-        if battle.live && battle.pump_until_active_input(self) {
-            return Some(self.resume_after_naval_battle());
-        }
-        self.store_navy_battle(battle);
-        None
+        self.finish_interactive_navy_action(battle)
     }
 
     pub fn selected_navy_unit(&self) -> Option<NavyUnitView> {
@@ -1005,158 +947,29 @@ impl GameState {
         Some(battle.units[idx].view())
     }
 
-    pub fn deploy_navy_unit(&mut self, tile: i32) -> Result<bool, NavyActionRejection> {
-        let active_nation = self.turn.active_nation;
-        let mut battle = self
-            .take_navy_battle()
-            .ok_or(NavyActionRejection::NoLiveBattle)?;
-        if let Err(error) = battle.selected_unit_for_action(active_nation) {
-            self.store_navy_battle(battle);
-            return Err(error);
-        }
-        if battle.live {
-            self.store_navy_battle(battle);
-            return Err(NavyActionRejection::InvalidTarget);
-        }
-        let deployed = battle.deploy_click(tile);
-        if !battle.live {
-            self.store_navy_battle(battle);
-            return Ok(deployed);
-        }
-        let stop = self.finish_interactive_navy_action(battle);
-        Ok(deployed || stop.is_some())
-    }
-
-    pub fn move_navy_unit(
-        &mut self,
-        tile: i32,
-    ) -> Result<(NavyMoveResult, Option<crate::TurnStop>), NavyActionRejection> {
-        let active_nation = self.turn.active_nation;
-        let mut battle = self
-            .take_navy_battle()
-            .ok_or(NavyActionRejection::NoLiveBattle)?;
-        let idx = match battle.selected_unit_for_action(active_nation) {
-            Ok(idx) => idx,
-            Err(error) => {
-                self.store_navy_battle(battle);
-                return Err(error);
-            }
-        };
-        if !battle.live {
-            self.store_navy_battle(battle);
-            return Err(NavyActionRejection::InvalidTarget);
-        }
-        if battle.units[idx].tile < 0 {
-            self.store_navy_battle(battle);
-            return Err(NavyActionRejection::Unplaced);
-        }
-        if !(0..TILE_COUNT as i32).contains(&tile) {
-            self.store_navy_battle(battle);
-            return Err(NavyActionRejection::InvalidTarget);
-        }
-        battle.compute_reachable(idx);
-        if battle.cost(tile) <= 0 || battle.occupants[tile as usize].is_some() {
-            self.store_navy_battle(battle);
-            return Err(NavyActionRejection::InvalidTarget);
-        }
-        let from = battle.units[idx].tile;
-        battle.move_and_maybe_finish(self, idx, tile);
-        let to = battle.units[idx].tile;
-        let stop = self.finish_interactive_navy_action(battle);
-        Ok((NavyMoveResult { from, to }, stop))
-    }
-
-    pub fn fire_navy_unit(
-        &mut self,
-        tile: i32,
-    ) -> Result<Option<crate::TurnStop>, NavyActionRejection> {
-        let active_nation = self.turn.active_nation;
-        let mut battle = self
-            .take_navy_battle()
-            .ok_or(NavyActionRejection::NoLiveBattle)?;
-        let idx = match battle.selected_unit_for_action(active_nation) {
-            Ok(idx) => idx,
-            Err(error) => {
-                self.store_navy_battle(battle);
-                return Err(error);
-            }
-        };
-        if !battle.live {
-            self.store_navy_battle(battle);
-            return Err(NavyActionRejection::InvalidTarget);
-        }
-        if battle.units[idx].tile < 0 {
-            self.store_navy_battle(battle);
-            return Err(NavyActionRejection::Unplaced);
-        }
-        if !battle.can_fire_on(idx, tile) {
-            self.store_navy_battle(battle);
-            return Err(NavyActionRejection::InvalidTarget);
-        }
-        battle.fire_and_maybe_finish(self, idx, tile);
-        Ok(self.finish_interactive_navy_action(battle))
-    }
-
     pub fn finish_selected_navy_unit_action(
         &mut self,
-    ) -> Result<Option<crate::TurnStop>, NavyActionRejection> {
-        let active_nation = self.turn.active_nation;
-        let mut battle = self
-            .take_navy_battle()
-            .ok_or(NavyActionRejection::NoLiveBattle)?;
-        if let Err(error) = battle.selected_unit_for_action(active_nation) {
-            self.store_navy_battle(battle);
-            return Err(error);
+    ) -> Result<Option<TacticalResult>, NavyActionRejection> {
+        let (mut battle, _) = self.take_controlled_navy_battle()?;
+        if battle.live {
+            battle.finish_action();
+        } else {
+            battle.selected = battle.select_next_undeployed(battle.current_side);
         }
-        if !battle.live {
-            let side = battle.current_side;
-            battle.selected = battle.select_next_undeployed(side);
-            self.store_navy_battle(battle);
-            return Ok(None);
-        }
-        battle.finish_action();
         Ok(self.finish_interactive_navy_action(battle))
     }
 
     pub fn retreat_from_navy_battle(
         &mut self,
-    ) -> Result<Option<crate::TurnStop>, NavyActionRejection> {
-        let active_nation = self.turn.active_nation;
-        let mut battle = self
-            .take_navy_battle()
-            .ok_or(NavyActionRejection::NoLiveBattle)?;
-        if let Err(error) = battle.selected_unit_for_action(active_nation) {
-            self.store_navy_battle(battle);
-            return Err(error);
-        }
-        if !battle.live {
-            battle.handover_deployment();
-            if !battle.live {
-                self.store_navy_battle(battle);
-                return Ok(None);
-            }
-            return Ok(self.finish_interactive_navy_action(battle));
-        }
-        let slot = side_index(battle.current_side);
-        battle.sides[slot].auto_play = true;
-        if let Some(selected) = battle.selected {
+    ) -> Result<Option<TacticalResult>, NavyActionRejection> {
+        let (mut battle, selected) = self.take_controlled_navy_battle()?;
+        if battle.live {
+            battle.sides[side_index(battle.current_side)].auto_play = true;
             battle.advance_auto_pulse(self, selected);
+        } else {
+            battle.handover_after_side_ready();
         }
         Ok(self.finish_interactive_navy_action(battle))
-    }
-
-    pub fn navy_unit_reachable_costs(&mut self) -> Vec<i16> {
-        let Some(mut battle) = self.take_navy_battle() else {
-            return Vec::new();
-        };
-        let costs = if let Some(selected) = battle.selected {
-            battle.compute_reachable(selected);
-            battle.move_costs.clone()
-        } else {
-            Vec::new()
-        };
-        self.store_navy_battle(battle);
-        costs
     }
 
     pub fn set_navy_targeting(&mut self, targeting: NavyTargeting) {
@@ -1164,16 +977,6 @@ impl GameState {
             battle.set_targeting(targeting);
             self.store_navy_battle(battle);
         }
-    }
-
-    pub fn commit_finished_navy_battle(&mut self) -> Option<crate::TurnStop> {
-        let mut battle = self.take_navy_battle()?;
-        if battle.outcome.is_none() {
-            self.store_navy_battle(battle);
-            return None;
-        }
-        battle.commit_outcome(self);
-        Some(self.resume_after_naval_battle())
     }
 
     pub fn selected_navy_unit_reachable_tiles(&self) -> Vec<i32> {
@@ -1186,119 +989,100 @@ impl GameState {
     pub fn navy_action_at(
         &mut self,
         tile: i32,
-    ) -> Result<Option<crate::TurnStop>, NavyActionRejection> {
-        let active_nation = self.turn.active_nation;
-        let mut battle = self
-            .take_navy_battle()
-            .ok_or(NavyActionRejection::NoLiveBattle)?;
-        let idx = match battle.selected_unit_for_action(active_nation) {
-            Ok(idx) => idx,
-            Err(error) => {
-                self.store_navy_battle(battle);
-                return Err(error);
-            }
-        };
+    ) -> Result<Option<TacticalResult>, NavyActionRejection> {
+        let (mut battle, idx) = self.take_controlled_navy_battle()?;
         if !battle.live {
-            let _ = battle.deploy_click(tile);
-            if !battle.live {
+            if !battle.deploy_click(tile) {
                 self.store_navy_battle(battle);
-                return Ok(None);
+                return Err(NavyActionRejection::InvalidTarget);
             }
-            return Ok(self.finish_interactive_navy_action(battle));
-        }
-        if battle.units[idx].tile < 0 {
+        } else if battle.units[idx].tile < 0 {
             self.store_navy_battle(battle);
             return Err(NavyActionRejection::Unplaced);
-        }
-        if battle.can_fire_on(idx, tile) {
+        } else if battle.can_fire_on(idx, tile) {
             battle.fire_and_maybe_finish(self, idx, tile);
-            return Ok(self.finish_interactive_navy_action(battle));
+        } else {
+            if !(0..TILE_COUNT as i32).contains(&tile) || battle.occupants[tile as usize].is_some()
+            {
+                self.store_navy_battle(battle);
+                return Err(NavyActionRejection::InvalidTarget);
+            }
+            battle.compute_reachable(idx);
+            if battle.cost(tile) <= 0 {
+                self.store_navy_battle(battle);
+                return Err(NavyActionRejection::InvalidTarget);
+            }
+            battle.move_and_maybe_finish(self, idx, tile);
         }
-        if !(0..TILE_COUNT as i32).contains(&tile) {
-            self.store_navy_battle(battle);
-            return Err(NavyActionRejection::InvalidTarget);
-        }
-        battle.compute_reachable(idx);
-        if battle.cost(tile) <= 0 || battle.occupants[tile as usize].is_some() {
-            self.store_navy_battle(battle);
-            return Err(NavyActionRejection::InvalidTarget);
-        }
-        battle.move_and_maybe_finish(self, idx, tile);
         Ok(self.finish_interactive_navy_action(battle))
     }
 
     /// Headless Auto: auto-deploy the current side if needed, then pump both
     /// sides until the battle commits and navy orders resume.
-    pub fn auto_resolve_navy_battle(&mut self) -> crate::TurnStop {
-        let crate::turn_flow::TurnContinuation::NavalBattle(_) = &self.continuation else {
-            panic!("navy-battle auto-resolve requires a navy-orders continuation");
-        };
-        let mut battle = match self.take_navy_battle() {
-            Some(mut live) => {
-                if !live.tactical_initialized {
-                    for side in &mut live.sides {
-                        side.auto_play = true;
-                    }
-                    live.start(self);
-                    live
-                } else {
-                    if !live.live {
-                        let slot = side_index(live.current_side);
-                        live.sides[slot].auto_play = true;
-                        live.auto_deploy();
-                    }
-                    for side in &mut live.sides {
-                        side.auto_play = true;
-                    }
-                    live
-                }
-            }
-            None => {
-                let pending = self
-                    .pending_naval_battle()
-                    .cloned()
-                    .expect("navy battle requires a pending encounter");
-                let mut battle = NavyBattle::new(self, &pending);
-                for side in &mut battle.sides {
-                    side.auto_play = true;
-                }
-                battle.start(self);
-                battle
-            }
-        };
-        if battle.pump_until_active_input(self) {
-            return self.resume_after_naval_battle();
+    pub fn auto_resolve_navy_battle(&mut self) -> Option<TacticalResult> {
+        let mut battle = self.take_or_init_navy_battle();
+        for side in &mut battle.sides {
+            side.auto_play = true;
         }
-        self.store_navy_battle(battle);
-        crate::TurnStop::NavalBattle
+        if !battle.tactical_initialized {
+            battle.start(self);
+        } else if !battle.live {
+            battle.auto_deploy();
+        }
+        self.finish_interactive_navy_action(battle)
     }
 
     fn finish_interactive_navy_action(
         &mut self,
-        mut battle: NavyBattle,
-    ) -> Option<crate::TurnStop> {
-        if battle.pump_until_active_input(self) {
-            return Some(self.resume_after_naval_battle());
+        mut battle: Box<NavyBattle>,
+    ) -> Option<TacticalResult> {
+        if battle.live && battle.pump_until_active_input(self) {
+            return Some(TacticalResult {
+                winner: battle
+                    .outcome
+                    .map(|side| battle.sides[side_index(side)].nation),
+                stop: self.resume_after_naval_battle(),
+            });
         }
         self.store_navy_battle(battle);
         None
     }
 
-    fn take_navy_battle(&mut self) -> Option<NavyBattle> {
+    fn take_or_init_navy_battle(&mut self) -> Box<NavyBattle> {
+        self.take_navy_battle().unwrap_or_else(|| {
+            let pending = self
+                .pending_naval_battle()
+                .cloned()
+                .expect("navy battle requires a pending encounter");
+            Box::new(NavyBattle::new(self, &pending))
+        })
+    }
+
+    fn take_controlled_navy_battle(
+        &mut self,
+    ) -> Result<(Box<NavyBattle>, usize), NavyActionRejection> {
+        let selected = self
+            .navy_battle()
+            .ok_or(NavyActionRejection::NoLiveBattle)?
+            .selected_unit_for_action(self.turn.active_nation)?;
+        Ok((
+            self.take_navy_battle().expect("checked battle is present"),
+            selected,
+        ))
+    }
+
+    fn take_navy_battle(&mut self) -> Option<Box<NavyBattle>> {
         match &mut self.continuation {
-            crate::turn_flow::TurnContinuation::NavalBattle(continuation) => {
-                continuation.navy_battle.take().map(|battle| *battle)
-            }
+            TurnContinuation::NavalBattle(continuation) => continuation.navy_battle.take(),
             _ => None,
         }
     }
 
-    fn store_navy_battle(&mut self, battle: NavyBattle) {
-        let crate::turn_flow::TurnContinuation::NavalBattle(continuation) = &mut self.continuation
-        else {
+    fn store_navy_battle(&mut self, battle: Box<NavyBattle>) {
+        let TurnContinuation::NavalBattle(continuation) = &mut self.continuation else {
             panic!("navy battle storage requires a pending encounter")
         };
-        continuation.navy_battle = Some(Box::new(battle));
+        continuation.navy_battle = Some(battle);
     }
 
     #[cfg(feature = "oracle")]
@@ -1318,19 +1102,19 @@ impl GameState {
         crate::differential::NavyTacticalInitSnapshot {
             column_count: battle.battlefield_column_count,
             current_side: side_index(battle.current_side) as i32,
-            side0_nation: i32::from(battle.nations[0].get()),
-            side1_nation: i32::from(battle.nations[1].get()),
+            side0_nation: i32::from(battle.sides[0].nation.get()),
+            side1_nation: i32::from(battle.sides[1].nation.get()),
             side0_selected: i32::from(
                 battle
                     .units
                     .iter()
-                    .any(|unit| unit.side == BattleSide::Attacker && unit.selected),
+                    .any(|unit| unit.side == BattleSide::Attacker && unit.can_fire),
             ),
             side1_selected: i32::from(
                 battle
                     .units
                     .iter()
-                    .any(|unit| unit.side == BattleSide::Defender && unit.selected),
+                    .any(|unit| unit.side == BattleSide::Defender && unit.can_fire),
             ),
             side0_tiles: battle.deployable_tiles(BattleSide::Attacker),
             side1_tiles: battle.deployable_tiles(BattleSide::Defender),
@@ -1478,7 +1262,7 @@ mod tests {
             action_points: 40,
             quality: 0,
             order_seed: 0,
-            selected: true,
+            can_fire: true,
             state: NavyUnitState::Ready,
         }
     }
@@ -1493,9 +1277,9 @@ mod tests {
             side_units[side_index(unit.side)].push(index);
         }
         let records: Vec<usize> = (0..units.len()).collect();
+        let [attackers, defenders] = side_units;
         NavyBattle {
             forces: [TaskForceId::new(1), TaskForceId::new(2)],
-            nations: [NationId::new(0), NationId::new(1)],
             units,
             occupants,
             move_costs: vec![-1; TILE_COUNT + 1],
@@ -1512,7 +1296,7 @@ mod tests {
                     auto_play: false,
                     nation: NationId::new(0),
                     cursor: 1,
-                    units: side_units[0].clone(),
+                    units: attackers,
                     secondary: Vec::new(),
                     targeting: NavyTargeting::Hull,
                 },
@@ -1521,7 +1305,7 @@ mod tests {
                     auto_play: false,
                     nation: NationId::new(1),
                     cursor: 1,
-                    units: side_units[1].clone(),
+                    units: defenders,
                     secondary: Vec::new(),
                     targeting: NavyTargeting::Hull,
                 },
@@ -1574,7 +1358,8 @@ mod tests {
     fn navy_reachability_rotates_costs_for_the_first_two_ship_classes() {
         let mut battle = battle(vec![unit(1, BattleSide::Attacker, 7, 0)]);
         battle.units[0].action_points = 15;
-        let costs = battle.reachable_tiles(ShipId::new(1));
+        battle.compute_reachable(0);
+        let costs = &battle.move_costs;
         let neighbors = navy_neighbors(7);
         for (direction, neighbor) in neighbors.into_iter().enumerate() {
             if neighbor >= 0 {
@@ -1631,7 +1416,7 @@ mod tests {
             battle.units[1].strength < 100 || battle.units[1].secondary_strength < 100,
             "guaranteed hull hit must damage a combat pool"
         );
-        assert!(!battle.units[0].selected);
+        assert!(!battle.units[0].can_fire);
     }
 
     #[test]
@@ -1667,7 +1452,7 @@ mod tests {
         battle.evaluate_outcome();
         assert_eq!(
             battle.outcome,
-            Some(1),
+            Some(BattleSide::Defender),
             "a Ready ship retired to reserve must not keep its side alive"
         );
     }
@@ -1680,7 +1465,7 @@ mod tests {
                 TaskForceId::new(2),
             ),
         );
-        state.store_navy_battle(battle);
+        state.store_navy_battle(Box::new(battle));
     }
 
     #[test]
@@ -1693,11 +1478,14 @@ mod tests {
         battle.units[0].quality = 20;
         battle.compute_reachable(0);
         attach_live_battle(&mut state, battle);
-        assert_eq!(state.fire_navy_unit(8), Ok(None));
+        assert_eq!(state.navy_action_at(8), Ok(None));
+        let before = state.clone();
         assert_eq!(
-            state.fire_navy_unit(8),
+            state.navy_action_at(8),
             Err(NavyActionRejection::InvalidTarget)
         );
+        assert_eq!(state.navy_battle(), before.navy_battle());
+        assert_eq!(state.rng, before.rng);
     }
 
     #[test]
@@ -1710,7 +1498,7 @@ mod tests {
         attach_live_battle(&mut state, battle);
         let before = state.rng;
         assert_eq!(
-            state.fire_navy_unit(6 * DEPLOY_ROW_WIDTH),
+            state.navy_action_at(6 * DEPLOY_ROW_WIDTH),
             Err(NavyActionRejection::InvalidTarget)
         );
         assert_eq!(state.rng, before);
@@ -1723,14 +1511,16 @@ mod tests {
             &mut state,
             battle(vec![unit(1, BattleSide::Attacker, 7, 0)]),
         );
+        let before = state.rng;
         assert_eq!(
-            state.move_navy_unit(TILE_COUNT as i32),
+            state.navy_action_at(TILE_COUNT as i32),
             Err(NavyActionRejection::InvalidTarget)
         );
         assert_eq!(
-            state.move_navy_unit(10_000),
+            state.navy_action_at(10_000),
             Err(NavyActionRejection::InvalidTarget)
         );
+        assert_eq!(state.rng, before);
     }
 
     #[test]
@@ -1741,7 +1531,7 @@ mod tests {
         ]);
         battle.round = ROUND_LIMIT;
         battle.evaluate_outcome();
-        assert_eq!(battle.outcome, Some(1));
+        assert_eq!(battle.outcome, Some(BattleSide::Defender));
     }
 
     fn encounter_force(
@@ -1812,6 +1602,15 @@ mod tests {
         assert_eq!(
             state.navy_battle().map(NavyBattle::current_side),
             Some(BattleSide::Defender)
+        );
+        let before = state.clone();
+        assert_eq!(
+            state.navy_action_at(-1),
+            Err(NavyActionRejection::InvalidTarget)
+        );
+        assert!(
+            state == before,
+            "invalid deployment preserves the battle and RNG"
         );
         let deploy_tile = 5 * DEPLOY_ROW_WIDTH;
         assert!(

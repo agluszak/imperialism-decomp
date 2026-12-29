@@ -238,7 +238,7 @@ mod player;
 pub use execution::{NavyOrdersContinuation, PendingNavalBattle};
 pub use map_action::{NavyMapAction, NavyTileClick};
 pub use naval_battle::{
-    NavyActionRejection, NavyBattle, NavyBattleStage, NavyMoveResult, NavyTargeting, NavyUnitView,
+    NavyActionRejection, NavyBattle, NavyBattleStage, NavyTargeting, NavyUnitView,
 };
 pub use player::{NavyOrder, NavyToolbarCounts};
 
