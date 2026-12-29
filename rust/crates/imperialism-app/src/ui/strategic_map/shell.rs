@@ -3,8 +3,8 @@ use super::{
     MapEdges, StrategicMapSession, StrategicSelection, StrategicTerrainArt, StrategicUnitSprites,
     StrategicView, animate_civilian_work, animate_strategic_selection, bind_minimap,
     bind_ocean_view, bind_strategic_base_terrain, on_strategic_map_click, register_map_keys,
-    register_map_modals, register_ocean_view, sync_minimap, sync_strategic_base_terrain,
-    sync_strategic_selection, sync_strategic_units,
+    register_map_modals, sync_minimap, sync_strategic_base_terrain, sync_strategic_selection,
+    sync_strategic_units,
 };
 use crate::AppState;
 use crate::ui::GameSession;
@@ -36,7 +36,6 @@ impl Plugin for StrategicMapPlugin {
         super::terrain_help::register(app);
         register_map_keys(app);
         register_map_modals(app);
-        register_ocean_view(app);
         app.add_systems(
             OnEnter(AppState::StrategicMap),
             (
@@ -50,20 +49,47 @@ impl Plugin for StrategicMapPlugin {
             Update,
             (
                 scroll_strategic_map.run_if(no_modal),
-                sync_strategic_base_terrain,
-                sync_strategic_units,
-                super::map_click::sync_strategic_map_cursor,
-                sync_strategic_selection,
-                super::ocean_view::sync_ocean_canvas,
-                animate_strategic_selection,
-                animate_civilian_work,
-                sync_minimap,
-                sync_toolbars,
+                // Project the same camera in the terrain, labels and cursor.
+                (
+                    super::map_click::sync_strategic_map_cursor.run_if(no_modal),
+                    (
+                        sync_strategic_base_terrain,
+                        sync_strategic_units,
+                        super::ocean_view::sync_ocean_view_frames,
+                        sync_toolbars,
+                    )
+                        .run_if(map_inputs_changed),
+                    sync_minimap.run_if(
+                        map_inputs_changed
+                            .or_eager(any_match_filter::<Changed<super::minimap::MiniMap>>),
+                    ),
+                ),
+                // The hover projections consume the current cursor. Animations
+                // see all unit spawns/removals from this frame's projection.
+                (
+                    (
+                        sync_strategic_selection,
+                        super::ocean_view::sync_ocean_canvas
+                            .run_if(|map: Res<StrategicMapSession>| map.view.is_overview()),
+                    )
+                        .run_if(
+                            map_inputs_changed
+                                .or_eager(any_match_filter::<Changed<super::MapHover>>),
+                        ),
+                    animate_strategic_selection
+                        .run_if(any_with_component::<super::units::StrategicSelectionAnimation>),
+                    animate_civilian_work
+                        .run_if(any_with_component::<super::units::CivilianWorkAnimation>),
+                ),
             )
                 .chain()
                 .run_if(in_state(AppState::StrategicMap)),
         );
     }
+}
+
+fn map_inputs_changed(map: Res<StrategicMapSession>, session: Res<GameSession>) -> bool {
+    map.is_changed() || session.is_changed()
 }
 
 fn scroll_strategic_map(
@@ -117,7 +143,6 @@ fn strategic_edge_scroll_mask(position: Vec2, dialog_size: Vec2) -> MapEdges {
 fn spawn_strategic_map(mut commands: Commands) {
     commands.init_resource::<StrategicTerrainArt>();
     commands.init_resource::<StrategicUnitSprites>();
-    commands.init_resource::<super::ocean_raster::OceanRenderAssets>();
     let root = commands.spawn_scene(generated::mapview_2013()).id();
     commands
         .entity(root)
@@ -191,7 +216,7 @@ fn bind_strategic_map(
         &mut sprites,
     );
     commands.entity(land).observe(on_strategic_map_click);
-    let ocean = bind_ocean_view(&mut commands, &mut assets, *root, &tree, &session);
+    let ocean = bind_ocean_view(&mut commands, &assets, *root, &tree, &session);
     commands.entity(ocean).observe(on_strategic_map_click);
     bind_minimap(
         &mut commands,
