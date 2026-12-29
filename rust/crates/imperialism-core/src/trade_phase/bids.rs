@@ -179,14 +179,14 @@ impl GameState {
     pub(super) fn tally_major_trade_bids(&mut self) {
         let base = major_offer_base(self.turn.economic_turn);
         for nation in MajorNationId::all() {
-            if self.major_is_trade_eligible(nation) {
+            if self.nation_is_eligible_for_optional_phase(nation.nation()) {
                 self.assign_fallback_trade_offers(nation);
             }
         }
 
         for commodity in all_trade_commodities() {
             for nation in MajorNationId::all() {
-                if !self.major_is_trade_eligible(nation) {
+                if !self.nation_is_eligible_for_optional_phase(nation.nation()) {
                     continue;
                 }
                 let metric =
@@ -235,13 +235,10 @@ impl GameState {
             }
         }
 
-        if self.nations.majors[&nation].economy.item_potentials[ResourceKind::Horses] == -1 {
-            loop {
-                if let Some(candidate) = self.random_eligible_peer(nation) {
-                    self.set_trade_offers_for(candidate, ResourceKind::Horses, nation);
-                    break;
-                }
-            }
+        if self.nations.majors[&nation].economy.item_potentials[ResourceKind::Horses] == -1
+            && let Some(supplier) = self.horse_supplier(nation)
+        {
+            self.set_trade_offers_for(supplier, ResourceKind::Horses, nation);
         }
     }
 
@@ -254,17 +251,10 @@ impl GameState {
             self.set_trade_offers_for(selected, bid.commodity.resource(), nation);
         }
 
-        if self.foreign_trade(nation).purchase_priority[TradeCommodity::Horses] > 0 {
-            let mut fallback = None;
-            for _ in 1..=0x14 {
-                if let Some(candidate) = self.random_eligible_peer(nation) {
-                    fallback = Some(candidate);
-                    break;
-                }
-            }
-            if let Some(fallback) = fallback {
-                self.set_trade_offers_for(fallback, ResourceKind::Horses, nation);
-            }
+        if self.foreign_trade(nation).purchase_priority[TradeCommodity::Horses] > 0
+            && let Some(supplier) = self.horse_supplier(nation)
+        {
+            self.set_trade_offers_for(supplier, ResourceKind::Horses, nation);
         }
     }
 

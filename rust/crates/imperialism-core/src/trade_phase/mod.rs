@@ -286,13 +286,6 @@ impl GameState {
             .set_item_potential(resource, value);
     }
 
-    fn major_is_trade_eligible(&self, nation: MajorNationId) -> bool {
-        self.nations
-            .majors
-            .get(&nation)
-            .is_some_and(|major| !matches!(major.common.status(), CountryStatus::ColonyOf(_)))
-    }
-
     fn nation_present(&self, nation: NationId) -> bool {
         self.nations.common(nation).is_some()
     }
@@ -323,12 +316,26 @@ impl GameState {
         self.technology.researched(nation, Technology::OilDrilling)
     }
 
-    fn random_eligible_peer(&mut self, nation: MajorNationId) -> Option<MajorNationId> {
-        let candidate = MajorNationId::new((self.rng.next_crt_rand() % 7) as u8);
-        (self.major_is_trade_eligible(candidate)
-            && !self.nations_at_war(candidate.nation(), nation.nation())
-            && candidate != nation)
-            .then_some(candidate)
+    fn horse_supplier(&mut self, nation: MajorNationId) -> Option<MajorNationId> {
+        let eligible = MajorNationTable::from_fn(|candidate| {
+            candidate != nation
+                && self.nation_is_eligible_for_optional_phase(candidate.nation())
+                && !self.at_war(candidate.nation(), nation.nation())
+        });
+        let human = self.is_human(nation);
+        // The human fallback retries until it finds a supplier. A war or
+        // elimination can leave no valid draw. Ministers always try up to 20.
+        if human && !MajorNationId::all().any(|slot| eligible[slot]) {
+            return None;
+        }
+        let mut draws = std::iter::repeat_with(|| {
+            MajorNationId::new((self.rng.next_crt_rand() % MAJOR_NATION_COUNT as i32) as u8)
+        });
+        if human {
+            draws.find(|&slot| eligible[slot])
+        } else {
+            draws.take(20).find(|&slot| eligible[slot])
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -611,6 +618,56 @@ mod tests {
             .economy
             .remembered_trade_offers_by_resource[ResourceKind::Clothing] = 4;
         state
+    }
+
+    #[test]
+    fn protectorates_skip_trade_but_a_colony_can_still_make_an_offer() {
+        let buyer = MajorNationId::new(0);
+        let seller = MajorNationId::new(1);
+        let mut state = human_clothing_offer_state();
+        state.set_country_status(
+            seller.nation(),
+            CountryStatus::ProtectorateOf(buyer.nation()),
+        );
+        let mut colony = state.clone();
+        colony.set_country_status(seller.nation(), CountryStatus::ColonyOf(buyer.nation()));
+        assert_eq!(state.nations.independent_major_count(), 6);
+        assert_eq!(colony.nations.independent_major_count(), 6);
+        assert_eq!(state.begin_trade_phase(), TradeProgress::Complete);
+        let TradeProgress::Offer(offer) = colony.begin_trade_phase() else {
+            panic!("colony should offer clothing");
+        };
+        assert_eq!(offer.seller, seller.nation());
+    }
+
+    #[test]
+    fn horse_demand_after_elimination_respects_the_two_retry_rules() {
+        let mut state = game_state();
+        let buyer = MajorNationId::new(0);
+        let rival = MajorNationId::new(1);
+        for id in MajorNationId::all().skip(2) {
+            state.nations.remove_major(id);
+        }
+        state.diplomacy.relationships[rival.nation()][buyer.nation()] = DiplomaticRelationship::War;
+        let mut expected = state.rng;
+        state.nations.major_mut(buyer).economy.item_potentials[ResourceKind::Horses] = -1;
+        state.assign_fallback_trade_offers(buyer);
+        assert_eq!(state.rng, expected);
+        assert!(state.pending.newspaper_events.is_empty());
+
+        state.nations.major_mut(buyer).economy.diplomacy_eligible = false;
+        assert_eq!(state.horse_supplier(buyer), None);
+        for _ in 0..20 {
+            expected.next_crt_rand();
+        }
+        assert_eq!(state.rng, expected);
+
+        state.diplomacy.relationships[rival.nation()][buyer.nation()] =
+            DiplomaticRelationship::Peace;
+        state.nations.major_mut(buyer).economy.diplomacy_eligible = true;
+        while expected.next_crt_rand() % 7 != i32::from(rival.get()) {}
+        assert_eq!(state.horse_supplier(buyer), Some(rival));
+        assert_eq!(state.rng, expected);
     }
 
     #[test]

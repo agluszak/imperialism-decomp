@@ -358,7 +358,7 @@ impl GameState {
 
     pub(super) fn end_trade_offers(&mut self) {
         for nation in MajorNationId::all() {
-            if self.nations.major_is_present(nation) {
+            if self.nation_is_eligible_for_optional_phase(nation.nation()) {
                 self.clear_trade_offers(nation);
             }
         }
