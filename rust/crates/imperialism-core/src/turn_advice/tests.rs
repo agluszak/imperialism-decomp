@@ -35,6 +35,26 @@ fn visits_accumulate_once_and_suppress_only_their_own_warnings() {
 }
 
 #[test]
+fn voluntary_diplomacy_updates_effort_across_seasons_but_incoming_offers_do_not() {
+    let mut game = game_state();
+    game.visit_management_screen(ManagementScreen::Diplomacy);
+    assert_eq!(game.diplomacy.last_diplomatic_effort_turn, 1);
+    game.advance_season_phase();
+    game.turn.economic_turn = 3;
+    assert!(!game.turn.visited(ManagementScreen::Diplomacy));
+    assert!(
+        !game
+            .show_turn_alerts(true)
+            .iter()
+            .any(|a| matches!(a, TurnAlert::Treasury { .. }))
+    );
+    game.turn.phase = PhaseCode::DIPLOMACY_OFFER;
+    game.visit_management_screen(ManagementScreen::Diplomacy);
+    assert_eq!(game.diplomacy.last_diplomatic_effort_turn, 1);
+    assert!(game.turn.visited(ManagementScreen::Diplomacy));
+}
+
+#[test]
 fn treasury_prompts_use_the_signed_effort_difference_and_inclusive_cash_boundary() {
     let mut game = game_state();
     for (tick, effort, cash, expected) in [
