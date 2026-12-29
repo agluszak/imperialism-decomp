@@ -2,7 +2,6 @@
 
 use anyhow::Context;
 use clap::Parser;
-use imperialism_core::NationId;
 use imperialism_formats::{LegacyGameStateContext, RetailAssets, load_game_from_bytes};
 use std::path::PathBuf;
 
@@ -16,8 +15,8 @@ struct Args {
     load_save: Option<PathBuf>,
     #[arg(
         long = "game-state",
-        num_args = 4,
-        value_names = ["CRT_RAND", "MAP_LCG", "ZONE_LCG", "SELECTED_NATION"],
+        num_args = 3,
+        value_names = ["CRT_RAND", "MAP_LCG", "ZONE_LCG"],
         requires = "load_save"
     )]
     game_state: Option<Vec<u32>>,
@@ -33,10 +32,6 @@ fn main() -> anyhow::Result<()> {
         (Some(path), Some(context)) => {
             let bytes = std::fs::read(&path)
                 .with_context(|| format!("failed to read retail save {}", path.display()))?;
-            let _selected = u8::try_from(context[3])
-                .ok()
-                .and_then(NationId::try_new)
-                .context("selected nation is outside the retail nation range")?;
             Some(load_game_from_bytes(
                 &bytes,
                 LegacyGameStateContext {
