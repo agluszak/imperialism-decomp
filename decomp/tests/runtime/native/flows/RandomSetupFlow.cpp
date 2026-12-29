@@ -124,6 +124,8 @@ RuntimeFlowStatus RandomSetupFlow::Advance(RuntimeScenario& scenario) {
     scenario.ContinueAfterAction();
     return kRuntimeFlowRunning;
   }
+  // The game updates its idle handlers between player inputs. This includes
+  // the sound player, which uses the same random stream as nation setup.
   if (phase == kSettingCountryName) {
     RuntimeActionResult named = RandomSetup().SetCountryName("Testland");
     if (!named.Succeeded()) {
@@ -132,7 +134,7 @@ RuntimeFlowStatus RandomSetupFlow::Advance(RuntimeScenario& scenario) {
     }
     phase = kSelectingDifficulty;
     scenario.EnterFlowPhase("selecting_difficulty", "set_text_coun");
-    scenario.ContinueAfterAction();
+    scenario.ContinueAfterAction(kObserveApplicationIdle);
     return kRuntimeFlowRunning;
   }
   if (phase == kSelectingDifficulty) {
@@ -142,8 +144,8 @@ RuntimeFlowStatus RandomSetupFlow::Advance(RuntimeScenario& scenario) {
       return kRuntimeFlowRunning;
     }
     phase = kSelectingNames;
-    scenario.EnterFlowPhase("selecting_names", "select_requested_name_mode");
-    scenario.ContinueAfterAction();
+    scenario.EnterFlowPhase("selecting_names", "select_difficulty");
+    scenario.ContinueAfterAction(kObserveApplicationIdle);
     return kRuntimeFlowRunning;
   }
   if (phase == kSelectingNames) {
@@ -155,7 +157,7 @@ RuntimeFlowStatus RandomSetupFlow::Advance(RuntimeScenario& scenario) {
     }
     phase = kActivatingOkay;
     scenario.EnterFlowPhase("activating_okay", "select_requested_name_mode");
-    scenario.ContinueAfterAction();
+    scenario.ContinueAfterAction(kObserveApplicationIdle);
     return kRuntimeFlowRunning;
   }
   if (phase == kActivatingOkay) {

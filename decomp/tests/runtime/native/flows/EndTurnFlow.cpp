@@ -108,7 +108,7 @@ bool EndTurnFlow::AStepIsReady() const {
   if (CurrentTurnEventForFragment() == kTurnEventOpeningCinematic) {
     return true;
   }
-  if (OfferScreen::IsCurrent() && (rejectOffers || acceptOffers)) {
+  if ((rejectOffers || acceptOffers) && OfferScreen::IsCurrent() && OfferDesk().HasOffer()) {
     return true;
   }
   if (DealBookScreen::IsCurrent() && !leftDealBook) {
@@ -145,7 +145,8 @@ RuntimeScriptStatus EndTurnFlow::Advance() {
       // waiting on kObserveModalPopped and then re-testing every branch.
       RT_FRAGMENT_AWAIT(Modal().Top() != confirmedModal,
                         kObserveModalPopped | kObserveUiStateChanged);
-    } else if (OfferScreen::IsCurrent() && (rejectOffers || acceptOffers)) {
+    } else if ((rejectOffers || acceptOffers) && OfferScreen::IsCurrent() &&
+               OfferDesk().HasOffer()) {
       sawOfferDesk = true;
       RT_FRAGMENT_REQUIRE(OfferDesk().IsAddressedTo(g_pSimMgr != 0 ? g_pSimMgr->GetPlayerCountry()
                                                                    : static_cast<short>(-1)));

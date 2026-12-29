@@ -223,12 +223,6 @@ RuntimeFlowStatus StrategicMapEntryFlow::Advance(RuntimeScenario& scenario) {
   return kRuntimeFlowComplete;
 }
 
-void StrategicMapEntryFlow::ObserveTurnEvent(RuntimeScenario& scenario, int eventCode) {
-  if (phase == kWaitingForCombinedMap && eventCode == 0x7dd) {
-    scenario.ContinueAfterAction();
-  }
-}
-
 RuntimeFlowCheckpoint StrategicMapEntryFlow::Checkpoint() const {
   return checkpoint;
 }
