@@ -2,6 +2,7 @@ use super::fill_brackets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
+use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::map_help;
 use super::retail::{RetailPictureSwap, RetailTree, RetailUiAssets, retail_text_style};
@@ -12,9 +13,7 @@ use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
-use imperialism_core::{
-    MajorNationId, Technology, TechnologyResearchRejection, TechnologyResearchStatus,
-};
+use imperialism_core::{Technology, TechnologyOffer, TechnologyResearchRejection};
 use imperialism_formats::{PictureId, RetailTextStylePreset, fourcc};
 
 const TECHNOLOGIES_PER_PAGE: usize = 6;
@@ -24,9 +23,6 @@ struct TechnologyStoreRoot;
 
 #[derive(Component, Clone, Copy)]
 struct TechnologyPurchase(Technology);
-
-#[derive(Component, Clone, Copy)]
-struct TechnologyStatusText(Technology);
 
 #[derive(Component)]
 struct TechnologyStoreView {
@@ -61,11 +57,7 @@ impl Plugin for TechnologyStorePlugin {
             )
             .add_systems(
                 Update,
-                (
-                    bind_technology_modals,
-                    project_technology_status,
-                    render_technology_page,
-                )
+                (bind_technology_modals, render_technology_page)
                     .run_if(in_state(AppState::TechnologyStore)),
             );
     }
@@ -124,41 +116,35 @@ fn bind_technology_store(
         .expect("technology-store page node")
         .overflow = Overflow::clip();
     let nation = session.active_major_nation();
-    let technologies = Technology::all()
-        .rev()
-        .filter(|&technology| {
-            technology != Technology::ScientistsHaveDiscovered
-                && session.game.technology().global_unlocks_by_technology[technology]
-        })
-        .collect::<Vec<_>>();
     let previous = tree.find(root, fourcc!("lcor"));
     let next = tree.find(root, fourcc!("rcor"));
     let turn = |commands: &mut Commands, entity: Entity, delta: isize| {
         commands.entity(entity).insert(Button).observe(
             move |_: On<Activate>, mut views: Query<&mut TechnologyStoreView>| {
                 if let Ok(mut view) = views.get_mut(root) {
-                    let last_page = view.rows.len().saturating_sub(1) / TECHNOLOGIES_PER_PAGE;
-                    view.current_page = view
+                    let page = view
                         .current_page
                         .saturating_add_signed(delta)
-                        .min(last_page);
+                        .min(view.last_page());
+                    if page != view.current_page {
+                        view.current_page = page;
+                    }
                 }
             },
         );
     };
     turn(&mut commands, previous, -1);
     turn(&mut commands, next, 1);
-    let mut rows = Vec::with_capacity(technologies.len());
-    for (row, technology) in technologies.into_iter().enumerate() {
-        rows.push(spawn_technology_row(
-            &mut commands,
-            &mut assets,
-            page,
-            row,
-            nation,
-            technology,
-            &session.game,
-        ));
+    let research = session.game.technology();
+    let mut rows = Vec::new();
+    for technology in Technology::all().rev() {
+        let Some(offer) = research.store_offer(nation, technology) else {
+            continue;
+        };
+        let y = (rows.len() % TECHNOLOGIES_PER_PAGE) as f32 * 63.0;
+        let year = 1815 + i32::from(research.scheduled_unlock_turn_by_technology[technology]) / 4;
+        let scene = technology_row_scene(&mut assets, y, technology, year, offer);
+        rows.push(commands.spawn_scene(scene).insert(ChildOf(page)).id());
     }
     commands.entity(root).insert(TechnologyStoreView {
         current_page: 0,
@@ -168,63 +154,43 @@ fn bind_technology_store(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_technology_row(
-    commands: &mut Commands,
+impl TechnologyStoreView {
+    fn last_page(&self) -> usize {
+        self.rows.len().saturating_sub(1) / TECHNOLOGIES_PER_PAGE
+    }
+}
+
+fn technology_row_scene(
     assets: &mut RetailUiAssets,
-    page: Entity,
-    row: usize,
-    nation: MajorNationId,
+    y: f32,
     technology: Technology,
-    game: &imperialism_core::GameState,
-) -> Entity {
-    let y = (row % TECHNOLOGIES_PER_PAGE) as f32 * 63.0;
+    year: i32,
+    offer: TechnologyOffer,
+) -> impl Scene + use<> {
     let [picture, active_picture] = technology.store_pictures().map(|id| assets.picture(id));
-    let name = assets.string(technology.name_string());
-    let available_year =
-        1815 + i32::from(game.technology().scheduled_unlock_turn_by_technology[technology]) / 4;
-    let name = format!("{name}\n{available_year}");
+    let name = format!("{}\n{year}", assets.string(technology.name_string()));
     let description = assets.string(technology.description_string());
-    let status = game.technology().research_status_by_nation[nation][technology];
-    let purchase_pictures = (status != TechnologyResearchStatus::Researched
-        && game.technology_prerequisites_completed(nation, technology))
-    .then(|| {
+    let history_help = HoverHelpText(assets.ui_string(0x274f, 8));
+    let status = offer_text(offer, assets);
+    // TTechItemView uses full-height labels for dates and missing prerequisites.
+    let (left, top, height) = match offer {
+        TechnologyOffer::Missing { .. } => (189, 0, 63),
+        TechnologyOffer::Researched { .. } => (186, 0, 63),
+        TechnologyOffer::Available { .. } | TechnologyOffer::Pending => (186, 18, 24),
+    };
+    let purchase_pictures = purchase_help(offer, assets).map(|help| {
         (
             assets.picture(PictureId::new(0x08ff)),
             assets.picture(PictureId::new(0x0900)),
+            help,
         )
     });
-    commands
-        .spawn_scene(technology_row_scene(
-            y,
-            technology,
-            picture,
-            active_picture,
-            name,
-            description,
-            status,
-            purchase_pictures,
-        ))
-        .insert(ChildOf(page))
-        .id()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn technology_row_scene(
-    y: f32,
-    technology: Technology,
-    picture: Handle<Image>,
-    active_picture: Handle<Image>,
-    name: String,
-    description: String,
-    status: TechnologyResearchStatus,
-    purchase_pictures: Option<(Handle<Image>, Handle<Image>)>,
-) -> impl Scene {
-    let purchase = purchase_pictures.map(|(idle, active)| {
+    let purchase = purchase_pictures.map(|(idle, active, help)| {
         let image = idle.clone();
         bsn! {
             Button
             template(move |_context| Ok(TechnologyPurchase(technology)))
+            template(move |_context| Ok(help.clone()))
             template(move |_context| Ok(ImageNode::new(image.clone())))
             template(move |_context| Ok(RetailPictureSwap {
                 idle: idle.clone(),
@@ -248,6 +214,7 @@ fn technology_row_scene(
             }
             Button
             template(move |_context| Ok(TechnologyHistory(technology)))
+            template(move |_context| Ok(history_help.clone()))
             template(move |_context| Ok(ImageNode::new(history_picture.clone())))
             template(move |_context| Ok(RetailPictureSwap {
                 idle: picture.clone(),
@@ -265,15 +232,11 @@ fn technology_row_scene(
             --
             Node {
                 position_type: PositionType::Absolute,
-                left: px(186),
-                top: px(if status == TechnologyResearchStatus::Researched { 0 } else { 18 }),
-                width: px(83),
-                height: px(if status == TechnologyResearchStatus::Researched { 63 } else { 24 }),
+                left: px(left), top: px(top), width: px(83), height: px(height),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
             }
-            template(move |_context| Ok(TechnologyStatusText(technology)))
-            Text::default()
+            template(move |_context| Ok(Text::new(status.clone())))
             @retail_text_style(1, 0, 12, -2)
             TextColor(Color::BLACK)
             @{purchase}
@@ -292,23 +255,34 @@ fn technology_row_scene(
 
 fn on_technology_purchase(
     activate: On<Activate>,
-    purchases: Query<&TechnologyPurchase>,
+    mut purchases: Query<(&TechnologyPurchase, &mut Text, &mut HoverHelpText)>,
     mut session: ResMut<GameSession>,
+    assets: Res<RetailAssetsResource>,
     mut commands: Commands,
 ) {
-    let Ok(purchase) = purchases.get(activate.entity) else {
+    let Ok((purchase, mut caption, mut help)) = purchases.get_mut(activate.entity) else {
         return;
     };
     let nation = session.active_major_nation();
-    if matches!(
-        session.game.toggle_technology_research(nation, purchase.0),
-        Err(TechnologyResearchRejection::InsufficientFunds)
-    ) {
-        spawn_linger_dialog(
-            &mut commands,
-            TechnologyNoticeRoot,
-            AppState::TechnologyStore,
-        );
+    // Rejecting a purchase leaves gameplay and every displayed row unchanged.
+    match session
+        .bypass_change_detection()
+        .game
+        .toggle_technology_research(nation, purchase.0)
+    {
+        Ok(offer) => {
+            session.set_changed();
+            caption.0 = offer_text(offer, &assets);
+            *help = purchase_help(offer, &assets).expect("a toggle returns a purchase or refund");
+        }
+        Err(TechnologyResearchRejection::InsufficientFunds) => {
+            spawn_linger_dialog(
+                &mut commands,
+                TechnologyNoticeRoot,
+                AppState::TechnologyStore,
+            );
+        }
+        Err(_) => {}
     }
 }
 
@@ -320,14 +294,17 @@ fn render_technology_page(
     let Ok(view) = views.single() else {
         return;
     };
-    let last_page = view.rows.len().saturating_sub(1) / TECHNOLOGIES_PER_PAGE;
+    let last_page = view.last_page();
     for (index, &row) in view.rows.iter().enumerate() {
-        *visibility.get_mut(row).expect("row vis") =
-            if index / TECHNOLOGIES_PER_PAGE == view.current_page {
+        let visible = index / TECHNOLOGIES_PER_PAGE == view.current_page;
+        visibility
+            .get_mut(row)
+            .expect("technology row")
+            .set_if_neq(if visible {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden
-            };
+            });
     }
     for (entity, enabled) in [
         (view.previous, view.current_page > 0),
@@ -367,7 +344,6 @@ fn bind_technology_modals(
     notices: Query<Entity, Added<TechnologyNoticeRoot>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
-    retail: Res<RetailAssetsResource>,
 ) {
     for (root, history) in &histories {
         let view = tree.view(root);
@@ -395,7 +371,7 @@ fn bind_technology_modals(
                 width: percent(100),
                 ..default()
             },
-            Text::new(retail.text(technology.history_text_id())),
+            Text::new(assets.text(technology.history_text_id())),
             body_font,
             body_layout,
             body_line_height,
@@ -416,54 +392,32 @@ fn bind_technology_modals(
     }
 }
 
-fn project_technology_status(
-    session: Res<GameSession>,
-    retail: Res<RetailAssetsResource>,
-    added: Query<(), Added<TechnologyStatusText>>,
-    mut statuses: Query<(&TechnologyStatusText, &mut Text)>,
-) {
-    if !session.is_changed() && added.is_empty() {
-        return;
-    }
-    let nation = session.active_major_nation();
-    for (display, mut text) in &mut statuses {
-        let technology = display.0;
-        text.0 = match session.game.technology().research_status_by_nation[nation][technology] {
-            TechnologyResearchStatus::Researched => {
-                let template = retail.ui_string(0x274f, 1);
-                let year = (1815
-                    + i32::from(
-                        session.game.technology().completion_year_by_nation[nation][technology],
-                    ))
-                .to_string();
-                fill_brackets(&template, &[&year])
+fn purchase_help(offer: TechnologyOffer, assets: &RetailAssetsResource) -> Option<HoverHelpText> {
+    let entry = match offer {
+        TechnologyOffer::Available { .. } => 9,
+        TechnologyOffer::Pending => 10,
+        _ => return None,
+    };
+    Some(HoverHelpText(assets.ui_string(0x274f, entry)))
+}
+
+fn offer_text(offer: TechnologyOffer, assets: &RetailAssetsResource) -> String {
+    match offer {
+        TechnologyOffer::Researched { year_offset } => {
+            let year = (1815 + i32::from(year_offset)).to_string();
+            fill_brackets(&assets.ui_string(0x274f, 1), &[&year])
+        }
+        TechnologyOffer::Pending => assets.ui_string(0x274f, 4),
+        TechnologyOffer::Available { cost } => format_currency(cost),
+        TechnologyOffer::Missing { first, second } => {
+            let first = assets.string(first.name_string());
+            if let Some(second) = second {
+                let second = assets.string(second.name_string());
+                fill_brackets(&assets.ui_string(0x274f, 2), &[&first, &second])
+            } else {
+                fill_brackets(&assets.ui_string(0x274f, 3), &[&first])
             }
-            TechnologyResearchStatus::Pending => retail.ui_string(0x274f, 4),
-            TechnologyResearchStatus::NotStarted
-                if session
-                    .game
-                    .technology_prerequisites_completed(nation, technology) =>
-            {
-                format_currency(imperialism_core::GameState::technology_purchase_cost(
-                    technology,
-                ))
-            }
-            TechnologyResearchStatus::NotStarted => {
-                let missing = session
-                    .game
-                    .missing_technology_prerequisites(nation, technology);
-                let names = missing
-                    .into_iter()
-                    .flatten()
-                    .map(|prerequisite| retail.string(prerequisite.name_string()))
-                    .collect::<Vec<_>>();
-                let template = retail.ui_string(0x274f, if names.len() == 1 { 3 } else { 2 });
-                fill_brackets(
-                    &template,
-                    &names.iter().map(String::as_str).collect::<Vec<_>>(),
-                )
-            }
-        };
+        }
     }
 }
 
@@ -474,6 +428,79 @@ fn on_technology_help(_activate: On<Activate>, mut commands: Commands) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn only_the_activated_research_button_changes_on_purchase_and_refund() -> anyhow::Result<()> {
+        use crate::ui::{self, test_support};
+        use imperialism_core::{GameState, MajorNationId, TechnologyResearchStatus};
+
+        let mut parts = test_support::beginning_of_game_parts();
+        let nation = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
+        let research = &mut parts.technology;
+        for technology in [
+            Technology::CottonGin,
+            Technology::SeedDrill,
+            Technology::SpinningJenny,
+        ] {
+            research.global_unlocks_by_technology[technology] = true;
+            research.research_status_by_nation[nation][technology] =
+                TechnologyResearchStatus::NotStarted;
+            research.completion_year_by_nation[nation][technology] = 0;
+        }
+        let game = GameState::from_parts(parts);
+        let mut app = test_support::retail_app(AppState::TechnologyStore)?;
+        ui::insert_game_session_world(app.world_mut(), game.clone());
+        app.add_plugins(TechnologyStorePlugin);
+        app.update();
+        let mut buttons = app.world_mut().query::<(Entity, &TechnologyPurchase)>();
+        let mut find = |tech| {
+            buttons
+                .iter(app.world())
+                .find(|(_, button)| button.0 == tech)
+                .map(|(id, _)| id)
+        };
+        let selected = find(Technology::CottonGin).unwrap();
+        let other = find(Technology::SeedDrill).unwrap();
+        assert_eq!(find(Technology::SpinningJenny), None);
+        let other_tick = app
+            .world()
+            .entity(other)
+            .get_ref::<Text>()
+            .unwrap()
+            .last_changed();
+        let initial_help = app
+            .world()
+            .get::<HoverHelpText>(selected)
+            .unwrap()
+            .0
+            .clone();
+        let initial_price = app.world().get::<Text>(selected).unwrap().0.clone();
+        assert_eq!(initial_price, format_currency(1000));
+        for pending in [true, false] {
+            app.world_mut().trigger(Activate { entity: selected });
+            app.update();
+            let text = &app.world().get::<Text>(selected).unwrap().0;
+            let help = &app.world().get::<HoverHelpText>(selected).unwrap().0;
+            assert_eq!(text != &initial_price, pending);
+            assert_eq!(help != &initial_help, pending);
+            assert_eq!(
+                app.world()
+                    .entity(other)
+                    .get_ref::<Text>()
+                    .unwrap()
+                    .last_changed(),
+                other_tick
+            );
+            let session = app.world().resource::<GameSession>();
+            assert_eq!(
+                session.game.nations().major(nation).common.treasury,
+                game.nations().major(nation).common.treasury - if pending { 1000 } else { 0 }
+            );
+        }
+        assert_eq!(app.world().resource::<GameSession>().game, game);
+        Ok(())
+    }
 
     #[test]
     fn microscope_control_enters_the_technology_store() {
