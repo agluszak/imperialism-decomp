@@ -9,7 +9,6 @@ from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 from typing import TYPE_CHECKING
 import xml.etree.ElementTree as ET
@@ -77,7 +76,7 @@ def run_one(
     if test.execution == "harness":
         from tools.runtime.harness_selftest import run_harness_selftest
 
-        return run_harness_selftest(test, args.seed, REPO_ROOT / "build-runtime-tests", RESULT_DIR)
+        return run_harness_selftest(test, args.seed, args.timeout, RESULT_DIR)
     from tools.runtime.runtime_tests import run_test
 
     return run_test(args, dependencies)
@@ -160,23 +159,10 @@ def _run_suite_case(
     return SuiteCaseResult(name, returncode, status, parsed)
 
 
-def _suite_execution_order(tests: tuple) -> tuple:
-    """Run host-only checks before starting the shared Wine game prefix.
-
-    The worktree wineserver exits after a few client-free seconds. Interleaving the
-    native harness between game cases therefore makes the following game pay a second
-    server startup. Harness cases have no game-state relationship to Wine scenarios,
-    so grouping them first preserves the relative order of both groups.
-    """
-    return tuple(test for test in tests if test.execution == "harness") + tuple(
-        test for test in tests if test.execution != "harness"
-    )
-
-
 def run_suite(args: argparse.Namespace) -> int:
     from tools.runtime.runner import format_console_summary
 
-    tests = _suite_execution_order(tests_in_suite(args.suite))
+    tests = tests_in_suite(args.suite)
     if not tests:
         raise SystemExit(f"unknown or empty suite {args.suite!r}; choices: {', '.join(suite_names())}")
 
@@ -394,16 +380,15 @@ def clean_worktree_runtime(_: argparse.Namespace) -> int:
     import shutil
 
     from tools.runtime.display import stop_worktree_display
-    from tools.runtime.wine import prefix_environment, worktree_prefix
+    from tools.runtime import wine
 
-    prefix = worktree_prefix()
-    if prefix.is_dir():
-        subprocess.run(
-            ["wineserver", "-k"], env=prefix_environment(prefix), check=False, capture_output=True
-        )
-        shutil.rmtree(prefix, ignore_errors=True)
-        print(f"removed {prefix}")
-    stop_worktree_display()
+    with wine.wine_run_lock():
+        prefix = wine.worktree_prefix()
+        if prefix.is_dir():
+            wine.shut_down_wine_prefix(wine.prefix_environment(prefix))
+            shutil.rmtree(prefix)
+            print(f"removed {prefix}")
+        stop_worktree_display()
     return 0
 
 

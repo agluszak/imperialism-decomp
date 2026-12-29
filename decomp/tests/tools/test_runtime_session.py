@@ -3,16 +3,18 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools.runtime.debug.session import (
     DebuggerLifecycle,
     DebuggerTransportError,
     StopEvent,
 )
-from tools.runtime.models import RunConfig
+from tools.runtime.models import HostResult, RunConfig
 from tools.runtime.session import SessionDependencies, execute_run
 from tools.runtime.transports import GdbTransport
 
@@ -146,29 +148,23 @@ class ProxyExitGdbSession(FailingPollGdbSession):
         )
 
 
-class _NoVirtualDisplay:
-    """Stands in for tools.runtime.display.virtual_display in session unit tests."""
-
-    def __enter__(self) -> None:
-        return None
-
-    def __exit__(self, *_exception) -> bool:
-        return False
-
-
 class RuntimeSessionTests(unittest.TestCase):
-    @staticmethod
-    def _config(run_dir: Path, timeout: float = 30.0) -> RunConfig:
-        return RunConfig(
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.run_dir = self.root / "run"
+        (self.root / "Imperialism.exe").touch()
+        # Exercise locking without queuing synthetic GDB sessions behind a real game.
+        self.enterContext(patch("tools.runtime.wine.BUILD_DIR", self.root))
+
+    def _run(self, session_factory: type, timeout: float = 30.0) -> HostResult:
+        config = RunConfig(
             name="boot_managers",
-            run_dir=run_dir,
+            run_dir=self.run_dir,
             seed=1,
             timeout_seconds=timeout,
             use_gdb=True,
         )
 
-    @staticmethod
-    def _dependencies(root: Path, session_factory: type) -> SessionDependencies:
         def transport_factory(
             _use_gdb: bool,
             executable: Path,
@@ -186,13 +182,13 @@ class RuntimeSessionTests(unittest.TestCase):
                 session_factory=session_factory,
             )
 
-        return SessionDependencies(
-            executable_provider=lambda: root / "Imperialism.exe",
-            prefix_provider=lambda: root / "prefix",
+        dependencies = SessionDependencies(
+            executable_provider=lambda: self.root / "Imperialism.exe",
+            prefix_provider=lambda: self.root / "prefix",
             environment_builder=lambda _prefix: {},
-            display_factory=lambda _environment, _log: _NoVirtualDisplay(),
+            display_factory=lambda _environment, _log: nullcontext(),
             sandbox_factory=lambda _run_dir, _executable, _fixture: (
-                root,
+                self.root,
                 None,
                 "asset-hash",
             ),
@@ -203,18 +199,13 @@ class RuntimeSessionTests(unittest.TestCase):
             screenshot_capture=lambda *_args, **_kwargs: None,
             sleep=lambda _seconds: None,
         )
+        return execute_run(config, dependencies)
 
     def test_transport_failure_cannot_be_overwritten_by_healthy_heartbeat(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "Imperialism.exe").write_bytes(b"")
-            run_dir = root / "run"
-            run_dir.mkdir()
-            (run_dir / "debug-record.json").write_text("stale", encoding="utf-8")
-            result = execute_run(
-                self._config(run_dir, timeout=0.0),
-                self._dependencies(root, FailingPollGdbSession),
-            )
+        self.run_dir.mkdir()
+        stale = self.run_dir / "debug-record.json"
+        stale.write_text("stale", encoding="utf-8")
+        result = self._run(FailingPollGdbSession, timeout=0.0)
 
         self.assertEqual(result.classification, "debugger_transport_failure")
         self.assertEqual(result.debugger_transport_error, "GDB transport disappeared")
@@ -222,16 +213,11 @@ class RuntimeSessionTests(unittest.TestCase):
         self.assertIsNotNone(session)
         self.assertTrue(session.closed)
         self.assertEqual(session.process.poll_calls, 0)
-        self.assertFalse((run_dir / "debug-record.json").exists())
+        self.assertTrue((self.run_dir / "heartbeat.json").is_file())
+        self.assertFalse(stale.exists())
 
     def test_invariant_stop_is_captured_and_fails_the_run(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "Imperialism.exe").write_bytes(b"")
-            run_dir = root / "run"
-            result = execute_run(
-                self._config(run_dir), self._dependencies(root, InvariantGdbSession)
-            )
+        result = self._run(InvariantGdbSession)
 
         self.assertEqual(result.classification, "runtime_invariant_violation")
         self.assertEqual(
@@ -246,26 +232,16 @@ class RuntimeSessionTests(unittest.TestCase):
         self.assertEqual(session.process.returncode, -9)
 
     def test_clean_inferior_exit_is_authoritative_over_live_proxy(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "Imperialism.exe").write_bytes(b"")
-            run_dir = root / "run"
-            result = execute_run(
-                self._config(run_dir), self._dependencies(root, InferiorExitGdbSession)
-            )
+        result = self._run(InferiorExitGdbSession)
+
         self.assertEqual(result.classification, "exited_without_result")
         self.assertEqual(result.inferior_exit_code, 0)
         self.assertEqual(result.inferior_terminal_reason, "exited-normally")
         self.assertIsNone(result.proxy_exit_code)
 
     def test_proxy_exit_while_inferior_active_is_transport_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "Imperialism.exe").write_bytes(b"")
-            run_dir = root / "run"
-            result = execute_run(
-                self._config(run_dir), self._dependencies(root, ProxyExitGdbSession)
-            )
+        result = self._run(ProxyExitGdbSession)
+
         self.assertEqual(result.classification, "debugger_transport_failure")
         self.assertEqual(result.proxy_exit_code, 3)
         self.assertIsNone(result.inferior_exit_code)

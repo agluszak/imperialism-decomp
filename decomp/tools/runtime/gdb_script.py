@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import argparse
-import os
+from contextlib import ExitStack
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,71 +12,49 @@ import tempfile
 
 from tools.runtime.debug.session import WineGdbProxy
 from tools.runtime.display import virtual_display
-from tools.runtime.wine import ensure_template_prefix, prefix_environment
+from tools.runtime import wine
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BUILD_DIR = REPO_ROOT / "build-msvc500"
-DEFAULT_PORT = 47632
-
-_DISPLAY_HANDLES: dict[str, object] = {}
-
-
-def game_dir() -> Path:
-    original = os.environ.get("ORIGINAL_BINARY")
-    if not original:
-        raise SystemExit("Set ORIGINAL_BINARY in .env")
-    return Path(original).resolve().parent
 
 
 def create_wine_prefix() -> tuple[Path, dict[str, str]]:
-    """Per-invocation WINEPREFIX so concurrent runs never share a wineserver.
-
-    Cloned from the seeded per-Wine-version template (see runtime_tests) —
-    ~0.6s instead of a ~6.5s wineboot.
-
-    Honours IMPERIALISM_RUNTIME_DISPLAY the same way the semantic runner does, so a
-    debug session can go off-screen instead of mapping a window on the developer's desktop.
-    The Xvfb handle is stashed on the returned environment and released by
-    shut_down_wine_prefix.
-    """
-    parent = Path(tempfile.mkdtemp(prefix="imperialism-runtime-wine-"))
-    prefix = parent / "prefix"
-    environment = prefix_environment(prefix)
-    display = virtual_display(environment)
-    display.__enter__()
-    _DISPLAY_HANDLES[str(prefix)] = display
-    template = ensure_template_prefix(
-        bool(environment.get("IMPERIALISM_WINE_VIRTUAL_DESKTOP"))
-    )
-    subprocess.run(
-        ["cp", "-a", "--reflink=auto", str(template), str(prefix)],
-        check=True,
-        capture_output=True,
-        timeout=180,
-    )
-    return parent, environment
+    """Clone a private debugger prefix, leaving the shared game server untouched."""
+    with ExitStack() as cleanup:
+        parent = Path(tempfile.mkdtemp(prefix="imperialism-runtime-wine-"))
+        cleanup.callback(shutil.rmtree, parent)
+        prefix = parent / "prefix"
+        environment = wine.prefix_environment(prefix)
+        # Xvfb belongs to the worktree. Retain the selected display in the
+        # debugger's own environment after the temporary override ends.
+        with virtual_display(environment):
+            wine.initialize_wine_prefix(prefix, environment)
+            debugger_environment = environment.copy()
+        cleanup.pop_all()
+        return parent, debugger_environment
 
 
-def shut_down_wine_prefix(prefix: Path, environment: dict[str, str]) -> None:
-    """Scoped cleanup: kill only this run's wineserver, then drop the prefix."""
-    subprocess.run(["wineserver", "-k"], env=environment, capture_output=True)
-    subprocess.run(
-        ["wineserver", "--wait"], env=environment, capture_output=True, timeout=60
-    )
-    shutil.rmtree(prefix, ignore_errors=True)
-    # After wineserver is gone: it has to reach the same X display the run used.
-    for key in [k for k in _DISPLAY_HANDLES if k.startswith(str(prefix))]:
-        _DISPLAY_HANDLES.pop(key).__exit__(None, None, None)
+def shut_down_wine_prefix(parent: Path, environment: dict[str, str]) -> None:
+    try:
+        wine.shut_down_wine_prefix(environment)
+    finally:
+        shutil.rmtree(parent)
 
 
 def launch_proxy(
-    port: int, environment: dict[str, str], executable: Path | None = None
+    port: int | None, environment: dict[str, str], executable: Path | None = None
 ) -> WineGdbProxy:
     if executable is None:
-        executable = BUILD_DIR / "Imperialism.exe"
-    if not executable.exists():
-        raise SystemExit(f"Missing {executable}; run `just build` first")
-    proxy = WineGdbProxy(executable, game_dir(), environment, port=port)
+        build = BUILD_DIR / "Imperialism.exe"
+        if not build.is_file():
+            raise SystemExit(f"Missing {build}; run `just build` first")
+        # WineDbg crashes when it finds the VC5 PDB beside the executable.
+        # The runtime sandbox stages just the PE, assets and a writable save folder.
+        cwd, _, _ = wine.prepare_game_sandbox(Path(environment["WINEPREFIX"]), build)
+        executable = cwd / build.name
+    else:
+        cwd = wine.retail_game_dir()
+    proxy = WineGdbProxy(executable, cwd, environment, port=port)
     proxy.start()
     return proxy
 
@@ -108,10 +86,12 @@ def run_gdb(port: int, script: str, seconds: float) -> str:
             text=True,
             check=False,
         )
-        return completed.stdout + completed.stderr
+        log = completed.stdout + completed.stderr
+        if completed.returncode:
+            raise SystemExit(f"GDB failed (exit {completed.returncode})\n{log}")
+        return log
     finally:
         script_path.unlink()
-
 
 
 def cmd_gdb(args: argparse.Namespace) -> int:
@@ -121,26 +101,24 @@ def cmd_gdb(args: argparse.Namespace) -> int:
         script = "\n".join(args.ex) + "\n"
     else:
         raise SystemExit("pass --script FILE or one or more --ex commands")
-    prefix, environment = create_wine_prefix()
-    proxy = launch_proxy(args.port, environment)
-    try:
-        print(run_gdb(args.port, script, args.seconds))
-    finally:
+    with ExitStack() as cleanup:
+        parent, environment = create_wine_prefix()
+        cleanup.callback(shut_down_wine_prefix, parent, environment)
+        proxy = launch_proxy(args.port, environment)
+        cleanup.callback(proxy.close)
+        print(run_gdb(proxy.port, script, args.seconds))
         if args.keep_running:
+            cleanup.pop_all()
             proxy_pid = proxy.process.pid if proxy.process is not None else "unknown"
             print(
                 "leaving reconnectable Wine debug target running:\n"
                 f"  proxy PID: {proxy_pid}\n"
-                f"  reconnect: gdb -ex 'target remote localhost:{args.port}'\n"
+                f"  reconnect: gdb -ex 'target remote localhost:{proxy.port}'\n"
                 f"  WINEPREFIX={environment['WINEPREFIX']}\n"
                 f"  cleanup: WINEPREFIX={environment['WINEPREFIX']} wineserver -k; "
                 f"kill {proxy_pid}"
             )
-        else:
-            proxy.close()
-            shut_down_wine_prefix(prefix, environment)
     return 0
-
 
 
 def main() -> int:
@@ -148,7 +126,7 @@ def main() -> int:
     parser.add_argument("--script")
     parser.add_argument("--ex", action="append")
     parser.add_argument("--seconds", type=float, default=30)
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--port", type=int, help="override the automatically selected proxy port")
     parser.add_argument("--keep-running", action="store_true")
     args = parser.parse_args()
     return cmd_gdb(args)

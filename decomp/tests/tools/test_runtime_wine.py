@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -17,23 +18,98 @@ from tools.runtime import wine
 class WinePrefixTemplateTests(unittest.TestCase):
     def test_only_the_shared_worktree_prefix_keeps_wine_warm(self) -> None:
         with (
-            patch.object(wine, "ensure_template_prefix", return_value=Path("template")),
+            patch.object(wine, "ensure_template_prefix") as ensure,
             patch.object(wine, "_restore_mutable_state"),
             patch.object(wine, "seed_runtime_registry") as seed,
             patch.object(wine.subprocess, "run") as run,
             tempfile.TemporaryDirectory() as temporary,
             patch.object(wine, "BUILD_DIR", Path(temporary)),
         ):
+            template = Path(temporary) / "template"
+            template.mkdir()
+            (template / ".imperialism-template").write_bytes(b"current")
+            ensure.return_value = template
             shared = wine.worktree_prefix()
             disposable = Path(temporary) / "debugger"
             for prefix in (shared, disposable):
                 prefix.mkdir()
                 (prefix / "system.reg").touch()
+                (prefix / ".imperialism-template").write_bytes(b"current")
                 wine.initialize_wine_prefix(prefix, wine.prefix_environment(prefix))
             run.assert_called_once()
             self.assertEqual(run.call_args.args[0], ["wineserver", "-p60"])
             self.assertEqual(run.call_args.kwargs["env"]["WINEPREFIX"], str(shared))
             self.assertEqual(seed.call_count, 2)
+
+    def test_worktree_refreshes_after_a_change_of_wine_or_display_policy(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(wine, "BUILD_DIR", Path(temporary)),
+            patch.object(wine, "ensure_template_prefix") as ensure,
+            patch.object(wine, "seed_runtime_registry"),
+            patch.object(wine, "shut_down_wine_prefix") as shutdown,
+            patch.object(wine.subprocess, "run"),
+        ):
+            template = Path(temporary) / "template"
+            template.mkdir()
+            (template / "system.reg").write_bytes(b"current settings")
+            (template / ".imperialism-template").write_bytes(b"current")
+            ensure.return_value = template
+            prefix = wine.worktree_prefix()
+            prefix.mkdir()
+            (prefix / "system.reg").write_bytes(b"old settings")
+            (prefix / ".imperialism-template").write_bytes(b"old")
+            environment = wine.prefix_environment(prefix)
+            with patch.object(wine, "_clone_tree", side_effect=shutil.copytree) as copy:
+                wine.initialize_wine_prefix(prefix, environment)
+                wine.initialize_wine_prefix(prefix, environment)
+            copy.assert_called_once()
+            shutdown.assert_called_once_with(environment)
+            self.assertEqual((prefix / "system.reg").read_bytes(), b"current settings")
+
+    def test_interrupted_prefix_copy_is_not_reused(self) -> None:
+        def partial_copy(source: Path, destination: Path) -> None:
+            destination.mkdir()
+            (destination / "system.reg").touch()
+            (destination / ".imperialism-template").write_bytes(b"current")
+            raise OSError("disk full")
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(wine, "BUILD_DIR", Path(temporary)),
+            patch.object(wine, "ensure_template_prefix", return_value=Path("template")),
+            patch.object(wine, "_clone_tree", side_effect=partial_copy),
+        ):
+            prefix = wine.worktree_prefix()
+            with self.assertRaisesRegex(OSError, "disk full"):
+                wine.initialize_wine_prefix(prefix, wine.prefix_environment(prefix))
+            self.assertFalse(prefix.exists())
+
+    def test_template_recovers_from_a_missing_registry_or_invalid_stamp(self) -> None:
+        def populate(path, _env):
+            path.mkdir()
+            (path / "system.reg").write_bytes(b"fresh")
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(wine, "BUILD_DIR", Path(temporary)),
+            patch.object(wine.subprocess, "run", return_value=SimpleNamespace(stdout="wine-11")),
+            patch.object(wine, "populate_wine_prefix", side_effect=populate) as boot,
+        ):
+            template = wine.ensure_template_prefix({})
+            stamp = template / ".imperialism-template"
+            expected = stamp.read_bytes()
+            stamp.write_bytes(expected.strip())
+            self.assertEqual(wine.ensure_template_prefix({}), template)
+            boot.assert_called_once()
+            stamp.write_bytes(b"invalid")
+            self.assertEqual(wine.ensure_template_prefix({}), template)
+            self.assertEqual(stamp.read_bytes(), expected)
+            registry = template / "system.reg"
+            registry.unlink()
+            self.assertEqual(wine.ensure_template_prefix({}), template)
+            self.assertEqual(registry.read_bytes(), b"fresh")
+            self.assertEqual(boot.call_count, 3)
 
     def test_identity_changes_with_current_template_inputs(self) -> None:
         baseline = wine.template_identity("wine-10.0")
@@ -54,22 +130,33 @@ class WinePrefixTemplateTests(unittest.TestCase):
             old_template.mkdir()
             (old_template / "keep").write_text("live", encoding="utf-8")
 
-            def populate(path: Path, virtual_desktop: bool = False) -> None:
-                del virtual_desktop
-                path.mkdir(parents=True)
-                (path / "system.reg").write_text("seeded", encoding="utf-8")
+            environment = {
+                "WINEPREFIX": str(root / "wineprefix"),
+                "DISPLAY": ":42",
+                "IMPERIALISM_WINE_VIRTUAL_DESKTOP": "1",
+            }
+
+            def run(command, **kwargs):
+                if command == ["wine", "--version"]:
+                    return SimpleNamespace(stdout="wine-10.0\n")
+                self.assertEqual(kwargs["env"]["DISPLAY"], ":42")
+                path = Path(kwargs["env"]["WINEPREFIX"])
+                self.assertNotEqual(path, root / "wineprefix")
+                if command == ["wineboot", "--init"]:
+                    (path / "system.reg").write_text("seeded", encoding="utf-8")
 
             with (
                 patch.object(wine, "BUILD_DIR", root),
-                patch.object(wine, "populate_wine_prefix", side_effect=populate),
-                patch.object(
-                    wine.subprocess,
-                    "run",
-                    return_value=SimpleNamespace(stdout="wine-10.0\n"),
-                ),
+                patch.dict(os.environ, {"DISPLAY": ":77"}),
+                patch.object(wine, "seed_runtime_registry") as seed,
+                patch.object(wine.subprocess, "run", side_effect=run),
             ):
-                template = wine.ensure_template_prefix()
-                second = wine.ensure_template_prefix()
+                template = wine.ensure_template_prefix(environment)
+                second = wine.ensure_template_prefix(environment)
+
+            seed.assert_called_once()
+            self.assertEqual(seed.call_args.args[0]["DISPLAY"], ":42")
+            self.assertEqual(environment["WINEPREFIX"], str(root / "wineprefix"))
 
             self.assertEqual(template, second)
             self.assertTrue((old_template / "keep").is_file())
@@ -79,7 +166,7 @@ class WinePrefixTemplateTests(unittest.TestCase):
             self.assertEqual(
                 stamp,
                 {
-                    "identity": wine.template_identity("wine-10.0"),
+                    "identity": wine.template_identity("wine-10.0", virtual_desktop=True),
                     "wine": "wine-10.0",
                 },
             )
@@ -99,8 +186,10 @@ class RuntimeRegistryTests(unittest.TestCase):
             '"Language"="ENGLISH"',
         ]
         virtual = ["", r"[HKEY_CURRENT_USER\Software\Wine\X11 Driver]", '"Managed"="N"']
-        environment = {"WINEPREFIX": "/tmp/prefix"}
         for offscreen, lines in ((False, expected), (True, expected + virtual)):
+            environment = {"WINEPREFIX": "/tmp/prefix"}
+            if offscreen:
+                environment["IMPERIALISM_WINE_VIRTUAL_DESKTOP"] = "1"
             with (
                 self.subTest(virtual_desktop=offscreen),
                 patch.object(wine, "windows_path") as translate,
@@ -112,7 +201,7 @@ class RuntimeRegistryTests(unittest.TestCase):
                     return r"Z:\seed.reg"
 
                 translate.side_effect = read_seed
-                wine.seed_runtime_registry(environment, offscreen)
+                wine.seed_runtime_registry(environment)
                 run.assert_called_once()
                 self.assertEqual(
                     run.call_args.args[0],
