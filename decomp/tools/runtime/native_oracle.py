@@ -113,10 +113,22 @@ def run_native_transition(
     process_error = _process_failed(host)
     result_path = run_dir / "result.json"
     result = read_json_file(result_path)
-    if result is None and process_error is not None:
-        return _fail(f"native transition {case}: {process_error}", result=result)
     if result is None:
-        return _fail(f"native transition {case}: missing result.json")
+        # Rust drops the per-case temporary directory on failure. Include the
+        # last game action and Wine output while the artifacts still exist.
+        detail = process_error or "missing result.json"
+        if host.phase or host.action:
+            detail += f" (phase={host.phase}, action={host.action})"
+        try:
+            with (run_dir / "wine.log").open("rb") as log:
+                size = log.seek(0, os.SEEK_END)
+                log.seek(max(0, size - 4096))
+                tail = log.read().decode(errors="replace").strip()
+        except OSError:
+            tail = ""
+        if tail:
+            detail += f"\n{tail}"
+        return _fail(f"native transition {case}: {detail}")
     if result.get("status") != "passed":
         return _fail(
             f"native transition {case}: {result.get('status')}",

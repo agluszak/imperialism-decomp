@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
+from threading import Barrier
 import unittest
 
 from tools.runtime import runner
@@ -15,7 +16,7 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from tools.runtime.catalog import RuntimeTestSpec
-from tools.runtime.cli import _suite_command, _suite_execution_order, run_one, run_suite
+from tools.runtime.cli import _suite_execution_order, run_determinism, run_one, run_suite
 from tools.runtime.harness_selftest import run_harness_selftest
 from tools.runtime.models import HostResult, RunConfig
 from tools.runtime.runner import RunnerDependencies
@@ -173,18 +174,120 @@ class RuntimeSuiteTests(unittest.TestCase):
             [test.name for test in ordered], ["harness", "first_game", "second_game"]
         )
 
-    def test_suite_command_uses_catalog_timeout_unless_cli_overrides_it(self) -> None:
-        args = suite_args(Path("runtime.xml"))
-        args.timeout = None
-        spec = RuntimeTestSpec(
-            "custom", "CustomTest", ("full",), "internal_invariant", default_timeout=42.5
+    def test_parallel_cases_have_independent_options_and_one_lazy_ui_model_per_suite(self) -> None:
+        tests = (
+            RuntimeTestSpec(
+                "first", "First", ("full",), "internal_invariant", default_timeout=42.5
+            ),
+            RuntimeTestSpec(
+                "second", "Second", ("full",), "internal_invariant", default_timeout=8.0
+            ),
         )
-        with patch("tools.runtime.cli.find_test", return_value=spec):
-            command = _suite_command("custom", args)
-            self.assertEqual(command[command.index("--timeout") + 1], "42.5")
-            args.timeout = 17.0
-            command = _suite_command("custom", args)
-            self.assertEqual(command[command.index("--timeout") + 1], "17.0")
+        specs = {spec.name: spec for spec in tests}
+        cases = {"0x0001": {"nodes": {}, "source": "test"}}
+        model = {"functions": {"factory": {"cases": cases}}}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = suite_args(root / "runtime.xml", require_fixtures=True)
+            args.jobs = 2
+            args.no_gdb = True
+            barrier = Barrier(args.jobs, timeout=5)
+            options = {}
+            snapshots = []
+
+            def fake_run(case, dependencies):
+                options[case.name] = case
+                barrier.wait()
+                report = dependencies.ui_oracle({"captures": {"ui_tree": {"snapshots": snapshots}}})
+                if snapshots:
+                    self.assertEqual(report["status"], "passed")
+                else:
+                    self.assertIsNone(report)
+                (root / f"{case.name}.json").write_text('{"status":"passed"}', encoding="utf-8")
+                return 0
+
+            with (
+                patch("tools.runtime.cli.RESULT_DIR", root),
+                patch("tools.runtime.cli.tests_in_suite", return_value=tests),
+                patch("tools.runtime.cli.find_test", side_effect=specs.get),
+                patch("tools.runtime.runtime_tests.run_test", side_effect=fake_run),
+                patch("tools.runtime.oracles.ui.build_report", return_value=(model, [])) as build,
+            ):
+                args.timeout = 17.0
+                self.assertEqual(run_suite(args), 0)
+                self.assertEqual([case.timeout for case in options.values()], [17.0, 17.0])
+                build.assert_not_called()
+                args.timeout = None
+                snapshots.append({"event": 1, "nodes": []})
+                for invocation in (1, 2):
+                    self.assertEqual(run_suite(args), 0)
+                    self.assertEqual(build.call_count, invocation)
+                    self.assertEqual(options["first"].timeout, 42.5)
+                    self.assertEqual(options["second"].timeout, 8.0)
+                    self.assertIsNone(args.timeout)
+                    for case in options.values():
+                        self.assertTrue(case.no_gdb)
+                        self.assertTrue(case.require_fixtures)
+
+    def test_launch_failures_do_not_cancel_the_rest_of_the_suite_or_junit(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = suite_args(root / "suite.xml")
+            names = ("exit", "error", "missing", "last")
+            tests = tuple(
+                RuntimeTestSpec(name, name, ("full",), "internal_invariant") for name in names
+            )
+            (root / "missing.json").write_text('{"status":"passed"}', encoding="utf-8")
+
+            def fake_run(case, dependencies):
+                if case.name == "exit":
+                    raise SystemExit("fixture not configured")
+                if case.name == "error":
+                    raise OSError("Wine unavailable")
+                if case.name == "last":
+                    (root / "last.json").write_text('{"status":"passed"}', encoding="utf-8")
+                return 0
+
+            with (
+                patch("tools.runtime.cli.RESULT_DIR", root),
+                patch("tools.runtime.cli.tests_in_suite", return_value=tests),
+                patch("tools.runtime.cli.run_one", side_effect=fake_run),
+            ):
+                self.assertEqual(run_suite(args), 1)
+
+            suite = ET.parse(args.junit).getroot()
+            self.assertEqual(suite.get("tests"), "4")
+            self.assertEqual(suite.get("failures"), "3")
+            failures = {
+                case.get("name"): case.find("failure").get("message")
+                for case in suite.findall("./testcase[failure]")
+            }
+            self.assertIn("fixture not configured", failures["exit"])
+            self.assertIn("Wine unavailable", failures["error"])
+            self.assertIn("missing.json", failures["missing"])
+
+    def test_determinism_reports_identical_launch_failures_in_every_order(self) -> None:
+        spec = RuntimeTestSpec("sample", "Sample", ("full",), "internal_invariant")
+        with tempfile.TemporaryDirectory() as temporary:
+            results = Path(temporary) / "results"
+            args = argparse.Namespace(suite="full", seed=1, gdb=False)
+            with (
+                patch("tools.runtime.cli.RESULT_DIR", results),
+                patch("tools.runtime.cli.tests_in_suite", return_value=(spec,)),
+                patch("tools.runtime.cli.run_one", side_effect=OSError("Wine unavailable")),
+            ):
+                self.assertEqual(run_determinism(args), 1)
+
+            report = json.loads((results / "determinism-full.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(
+                [item["order"] for item in report["findings"]],
+                ["same_order_1", "same_order_2", "reverse_order"],
+            )
+            for item in report["findings"]:
+                self.assertEqual(item["kind"], "case_failure")
+                self.assertEqual(item["test"], spec.name)
+                self.assertIn("Wine unavailable", item["failure"])
 
     def test_skipped_canonical_result_is_not_counted_as_passed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -193,8 +296,8 @@ class RuntimeSuiteTests(unittest.TestCase):
             result_dir.mkdir()
             junit = root / "runtime.xml"
 
-            def fake_run(command: list[str], **_kwargs: object) -> SimpleNamespace:
-                name = command[4]
+            def fake_run(case, dependencies) -> int:
+                name = case.name
                 status = "skipped" if name == "load_saved_game" else "passed"
                 result = {"name": name, "status": status}
                 if status == "skipped":
@@ -202,11 +305,11 @@ class RuntimeSuiteTests(unittest.TestCase):
                 (result_dir / f"{name}.json").write_text(
                     json.dumps(result), encoding="utf-8"
                 )
-                return SimpleNamespace(returncode=0)
+                return 0
 
             with (
                 patch("tools.runtime.cli.RESULT_DIR", result_dir),
-                patch("tools.runtime.cli.subprocess.run", side_effect=fake_run),
+                patch("tools.runtime.cli.run_one", side_effect=fake_run),
             ):
                 returncode = run_suite(suite_args(junit))
 
@@ -224,8 +327,8 @@ class RuntimeSuiteTests(unittest.TestCase):
             result_dir.mkdir()
             junit = root / "runtime.xml"
 
-            def fake_run(command: list[str], **_kwargs: object) -> SimpleNamespace:
-                name = command[4]
+            def fake_run(case, dependencies) -> int:
+                name = case.name
                 failed = name == "boot_managers"
                 result = {
                     "name": name,
@@ -251,11 +354,11 @@ class RuntimeSuiteTests(unittest.TestCase):
                 (result_dir / f"{name}.json").write_text(
                     json.dumps(result), encoding="utf-8"
                 )
-                return SimpleNamespace(returncode=1 if failed else 0)
+                return 1 if failed else 0
 
             with (
                 patch("tools.runtime.cli.RESULT_DIR", result_dir),
-                patch("tools.runtime.cli.subprocess.run", side_effect=fake_run),
+                patch("tools.runtime.cli.run_one", side_effect=fake_run),
             ):
                 self.assertEqual(run_suite(suite_args(junit)), 1)
 

@@ -11,14 +11,9 @@ use serde::de::{DeserializeOwned, Error};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::Debug;
-use std::fs;
-use std::path::Path;
-use std::process::Command;
 
 use crate::difference_at;
-use crate::runtime_capture::repository_root;
-
-const NATIVE_ORACLE_JUST: &str = "native-oracle";
+use crate::runtime_capture::{RuntimeRun, run_transition};
 
 #[derive(Debug, Deserialize)]
 struct SaveBackedCapture {
@@ -131,51 +126,12 @@ where
     C: DeserializeOwned,
     R: DeserializeOwned,
 {
-    let output_dir = tempfile::Builder::new()
-        .prefix("imperialism-native-")
-        .tempdir()
-        .context("creating a unique native result directory")?;
-    let output = Command::new("just")
-        .current_dir(repository_root()?.join("decomp"))
-        .args(["--quiet", NATIVE_ORACLE_JUST, case_name, "--seed", "1"])
-        .env("IMPERIALISM_RUNTIME_RESULT_DIR", output_dir.path())
-        .output()
-        .context("launching the native transition oracle")?;
-    if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        bail!("native transition case {case_name} failed:\n{detail}");
-    }
-
-    let result_path = output_dir.path().join("result.json");
-    let result_json: serde_json::Value = serde_json::from_slice(
-        &fs::read(&result_path)
-            .with_context(|| format!("reading native result {}", result_path.display()))?,
-    )
-    .with_context(|| format!("parsing native result {}", result_path.display()))?;
-    let status = result_json.get("status").and_then(|value| value.as_str());
-    if status != Some("passed") {
-        bail!(
-            "native transition case {case_name} status {}",
-            status.unwrap_or("missing")
-        );
-    }
-
-    let captures_name = result_json
-        .get("captures_path")
-        .and_then(|value| value.as_str())
-        .unwrap_or("captures.json");
-    let captures_path = output_dir.path().join(captures_name);
-    let captures: serde_json::Value = serde_json::from_slice(
-        &fs::read(&captures_path)
-            .with_context(|| format!("reading native captures {}", captures_path.display()))?,
-    )
-    .with_context(|| format!("parsing native captures {}", captures_path.display()))?;
-
+    let run = run_transition(case_name)?;
     Ok(NativeCaptures {
-        before: read_save_backed_capture(output_dir.path(), &captures, "before")?,
-        case: read_capture(&captures, "case")?,
-        result: read_capture(&captures, "result")?,
-        after: read_save_backed_capture(output_dir.path(), &captures, "after")?,
+        before: run.save_backed_capture("before")?,
+        case: run.capture("case")?,
+        result: run.capture("result")?,
+        after: run.save_backed_capture("after")?,
     })
 }
 
@@ -405,43 +361,18 @@ fn replace_task_force_ids(value: &mut serde_json::Value, ordinals: &HashMap<u64,
     }
 }
 
-fn read_capture<T: DeserializeOwned>(captures: &serde_json::Value, name: &str) -> Result<T> {
-    let value = captures
-        .get(name)
-        .with_context(|| format!("native captures.json is missing {name}"))?;
-    T::deserialize(value).with_context(|| format!("decoding native {name} capture"))
-}
+impl RuntimeRun {
+    fn save_backed_capture(&self, name: &str) -> Result<SaveBackedState> {
+        let capture: SaveBackedCapture = self.capture(name)?;
+        Ok(SaveBackedState {
+            save: self.read_save(name, &capture.save)?,
+            ephemeral: capture.ephemeral,
+        })
+    }
 
-fn read_save_backed_capture(
-    run_dir: &Path,
-    captures: &serde_json::Value,
-    name: &str,
-) -> Result<SaveBackedState> {
-    let capture: SaveBackedCapture = read_capture(captures, name)?;
-    let published_path = run_dir.join(&capture.save);
-    let runtime_path = run_dir
-        .join("game")
-        .join("Save")
-        .join(format!("rt_native_{name}.imp"));
-    let save_path = if published_path.is_file() {
-        published_path
-    } else {
-        runtime_path
-    };
-    let save = fs::read(&save_path)
-        .with_context(|| format!("reading save-backed capture {}", save_path.display()))?;
-    Ok(SaveBackedState {
-        save,
-        ephemeral: capture.ephemeral,
-    })
-}
-
-pub(crate) fn load_save_backed_capture(
-    run_dir: &Path,
-    captures: &serde_json::Value,
-    name: &str,
-) -> Result<GameState> {
-    load_save_backed_state(read_save_backed_capture(run_dir, captures, name)?)
+    pub fn save_backed_game_state(&self, name: &str) -> Result<GameState> {
+        load_save_backed_state(self.save_backed_capture(name)?)
+    }
 }
 
 #[cfg(test)]

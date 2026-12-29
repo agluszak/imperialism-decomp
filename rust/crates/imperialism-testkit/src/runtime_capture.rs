@@ -2,9 +2,9 @@ use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
-pub(crate) fn repository_root() -> Result<&'static Path> {
+fn repository_root() -> Result<&'static Path> {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(3)
@@ -28,8 +28,16 @@ impl RuntimeRun {
         T::deserialize(value).with_context(|| format!("decoding runtime {name} capture"))
     }
 
-    pub fn save_backed_game_state(&self, name: &str) -> Result<imperialism_core::GameState> {
-        crate::differential::load_save_backed_capture(&self.capture_dir, &self.captures, name)
+    pub(crate) fn read_save(&self, name: &str, filename: &str) -> Result<Vec<u8>> {
+        let published = self.capture_dir.join(filename);
+        let path = if published.is_file() {
+            published
+        } else {
+            self.game_dir
+                .join("Save")
+                .join(format!("rt_native_{name}.imp"))
+        };
+        fs::read(&path).with_context(|| format!("reading save-backed capture {}", path.display()))
     }
 
     pub fn game_dir(&self) -> &Path {
@@ -39,42 +47,69 @@ impl RuntimeRun {
 
 /// Run one catalogued native runtime scenario into a unique output directory.
 pub fn run_runtime(scenario: &str) -> Result<RuntimeRun> {
-    let output_dir = tempfile::Builder::new()
-        .prefix("imperialism-runtime-")
-        .tempdir()
-        .context("creating a unique native result directory")?;
-    let output = Command::new("just")
-        .current_dir(repository_root()?.join("decomp"))
-        .args(["--quiet", "runtime-run", scenario, "--seed", "1"])
-        .env("IMPERIALISM_RUNTIME_RESULT_DIR", output_dir.path())
-        .output()
-        .context("launching native runtime scenario")?;
-
-    if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        bail!("native scenario {scenario} failed:\n{detail}");
-    }
-
-    let result_path = output_dir.path().join(format!("{scenario}.json"));
-    let result_json: serde_json::Value = serde_json::from_slice(
-        &fs::read(&result_path)
-            .with_context(|| format!("reading native result {}", result_path.display()))?,
-    )
-    .with_context(|| format!("parsing native result {}", result_path.display()))?;
-    let status = result_json.get("status").and_then(|value| value.as_str());
-    if status != Some("passed") {
-        bail!(
-            "native scenario {scenario} status {}",
-            status.unwrap_or("missing")
-        );
-    }
-    let game_dir = result_json
-        .get("host")
-        .and_then(|host| host.get("game_dir"))
+    let dir = launch("runtime-run", scenario)?;
+    let result = read_result(&dir.path().join(format!("{scenario}.json")))?;
+    let game_dir = result
+        .pointer("/host/game_dir")
         .and_then(|value| value.as_str())
         .map(PathBuf::from)
         .context("native runtime result is missing host.game_dir")?;
+    load_run(dir, game_dir, &result)
+}
 
+pub(crate) fn run_transition(case: &str) -> Result<RuntimeRun> {
+    let dir = launch("native-oracle", case)?;
+    let result = read_result(&dir.path().join("result.json"))?;
+    let game_dir = dir.path().join("game");
+    load_run(dir, game_dir, &result)
+}
+
+fn launch(recipe: &str, case: &str) -> Result<tempfile::TempDir> {
+    let dir = tempfile::Builder::new()
+        .prefix("imperialism-runtime-")
+        .tempdir()
+        .context("creating a unique native result directory")?;
+    // Capture diagnostics even on cold Wine startup failures. The canonical
+    // results are in files, so the console JSON need not be buffered as well.
+    let output = Command::new("just")
+        .current_dir(repository_root()?.join("decomp"))
+        .args([recipe, case, "--seed", "1"])
+        .env("IMPERIALISM_RUNTIME_RESULT_DIR", dir.path())
+        .stdout(Stdio::null())
+        .output()
+        .with_context(|| format!("launching {recipe} {case}"))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        bail!(
+            "{recipe} {case} failed ({}):\n{}",
+            output.status,
+            detail.trim()
+        );
+    }
+    Ok(dir)
+}
+
+fn read_result(path: &Path) -> Result<serde_json::Value> {
+    let result: serde_json::Value = serde_json::from_slice(
+        &fs::read(path).with_context(|| format!("reading native result {}", path.display()))?,
+    )
+    .with_context(|| format!("parsing native result {}", path.display()))?;
+    let status = result.get("status").and_then(|value| value.as_str());
+    if status != Some("passed") {
+        bail!(
+            "native result {} status {}",
+            path.display(),
+            status.unwrap_or("missing")
+        );
+    }
+    Ok(result)
+}
+
+fn load_run(
+    output_dir: tempfile::TempDir,
+    game_dir: PathBuf,
+    result_json: &serde_json::Value,
+) -> Result<RuntimeRun> {
     let captures_name = result_json
         .get("captures_path")
         .and_then(|value| value.as_str())

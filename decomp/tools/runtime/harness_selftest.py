@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import time
 
 from tools.runtime.catalog import RuntimeTestSpec, apply_expected_failure
@@ -30,20 +31,25 @@ def run_harness_selftest(
     environment = os.environ.copy()
     environment.setdefault("WINEDEBUG", "-all")
     started = time.monotonic()
-    completed = subprocess.run(
-        [
-            "wine",
-            _windows_path(executable),
-            _windows_path(native_result_path),
-            spec.name,
-            str(seed),
-        ],
-        cwd=build_dir,
-        env=environment,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    # Wine services may outlive the console test and inherit its pipes. Wait
+    # for the executable itself and keep its diagnostic output in a file.
+    with tempfile.TemporaryFile() as log:
+        completed = subprocess.run(
+            [
+                "wine",
+                str(executable.resolve()),
+                _windows_path(native_result_path),
+                spec.name,
+                str(seed),
+            ],
+            cwd=build_dir,
+            env=environment,
+            check=False,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+        log.seek(0)
+        diagnostic = log.read().decode(errors="replace").strip()
     duration = time.monotonic() - started
     raw = read_json_file(native_result_path)
     if raw is None:
@@ -57,7 +63,7 @@ def run_harness_selftest(
             "captures_path": str((result_dir / captures_path).resolve()),
             "failure": (
                 "native harness self-test produced no result; "
-                f"exit={completed.returncode} stderr={completed.stderr.strip()}"
+                f"exit={completed.returncode} output={diagnostic}"
             ),
         }
     else:
