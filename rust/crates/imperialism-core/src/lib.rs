@@ -198,7 +198,7 @@ pub use territory::{
     CountryStatus, FortLevel, FortLevelTable, ProvinceDevelopmentStage, ProvinceState,
 };
 pub use trade::{PlayerTradeOrder, TransportAllocation, TransportRowStatus};
-pub use trade_phase::{PendingTradeOffer, TradeProgress, TradeSession};
+pub use trade_phase::{PendingTradeOffer, TradeAdvice, TradeProgress, TradeSession};
 pub use turn_advice::{CityGap, ManagementScreen, TurnAdvice};
 pub use turn_flow::{
     CinematicKind, CouncilDecision, CouncilStage, Decade, DecadeTable, PhaseCode, ScenarioMapId,
