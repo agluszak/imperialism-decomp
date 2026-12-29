@@ -105,11 +105,11 @@ fn saves_write_the_live_unit_counter_and_each_load_advances_it() {
 fn malformed_preview_difficulty_keeps_the_slot_and_uses_the_simulation_value() {
     let mut save = LegacySaveV62::parse(RETAIL_FIXTURE);
     // This raw byte would select a missing string block in the retail browser.
-    save.header.preview_difficulty = 54;
+    save.header.preview.difficulty = 54;
     let bytes = save.to_bytes();
     let header = peek_save_header(&bytes).unwrap();
     assert_eq!(header.label, save.header.save_label);
-    assert_eq!(header.difficulty, None);
+    assert_eq!(header.preview.unwrap().difficulty(), None);
     let loaded = load_game_from_bytes(&bytes, game_context()).unwrap();
     assert_eq!(
         loaded.game.turn().difficulty.retail(),
@@ -122,7 +122,14 @@ fn invalid_simulation_difficulty_rejects_the_save_even_with_a_valid_preview() {
     let mut save = LegacySaveV62::parse(RETAIL_FIXTURE);
     save.simulation.difficulty = u8::MAX;
     let bytes = save.to_bytes();
-    assert!(peek_save_header(&bytes).unwrap().difficulty.is_some());
+    assert!(
+        peek_save_header(&bytes)
+            .unwrap()
+            .preview
+            .unwrap()
+            .difficulty()
+            .is_some()
+    );
     assert!(matches!(
         load_game_from_bytes(&bytes, game_context()),
         Err(LoadGameError::InvalidDifficulty(u8::MAX))
@@ -1546,7 +1553,14 @@ fn slot_headers_use_elapsed_years_and_standalone_session_word() {
             slot,
         );
         assert_eq!(i32::from_le_bytes(bytes[8..12].try_into().unwrap()), 0);
-        assert_eq!(peek_save_header(&bytes).unwrap().economic_year_offset, 10);
+        assert_eq!(
+            peek_save_header(&bytes)
+                .unwrap()
+                .preview
+                .unwrap()
+                .economic_year_offset,
+            10
+        );
         let save = LegacySaveV62::parse(&bytes);
         assert_eq!(save.simulation.language_code.to_le_bytes(), *b"enu\0");
         assert_eq!(save.simulation.turn_state_code, phase);

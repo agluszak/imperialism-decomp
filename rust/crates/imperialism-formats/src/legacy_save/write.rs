@@ -10,20 +10,13 @@ impl LegacySaveV62 {
         writer.write_le_u32(self.header.format_version);
         writer.write_le_i32(self.header.saved_session_slot);
         writer.write_fixed_text(&self.header.save_label, SAVE_LABEL_LENGTH);
-        assert_eq!(
-            self.header.preview_owner_nation_by_tile.len(),
-            STRATEGIC_TILE_COUNT
-        );
-        for tag in &self.header.preview_owner_nation_by_tile {
-            writer.write_i8(*tag);
-        }
-        writer.write_le_i16(self.header.preview_economic_year_offset);
-        writer.write_u8(self.header.preview_difficulty);
-        writer.write_u8(self.header.preview_active_nation);
-        writer.write_fixed_text(
-            &self.header.preview_active_nation_name,
-            ACTIVE_NATION_NAME_LENGTH,
-        );
+        let preview = &self.header.preview;
+        assert_eq!(preview.owners.len(), STRATEGIC_TILE_COUNT);
+        writer.write_bytes(&preview.owners);
+        writer.write_le_i16(preview.economic_year_offset);
+        writer.write_u8(preview.difficulty);
+        writer.write_u8(preview.active_nation);
+        writer.write_fixed_text(&preview.active_nation_name, ACTIVE_NATION_NAME_LENGTH);
 
         writer.write_le_u32(self.simulation.language_code);
         writer.write_le_i16(self.simulation.economic_turn);

@@ -98,16 +98,18 @@ impl LegacySaveV62 {
             // of which numbered or automatic file the player is writing.
             saved_session_slot: 0,
             save_label: super::slots::normalize_save_label(label),
-            preview_owner_nation_by_tile: state
-                .map()
-                .tiles
-                .iter()
-                .map(|tile| option_i8(tile.owner_nation.map(TileOwnerTag::get)))
-                .collect(),
-            preview_economic_year_offset: (turn.economic_turn / 4) as i16,
-            preview_difficulty: turn.difficulty.retail(),
-            preview_active_nation: turn.active_nation.get(),
-            preview_active_nation_name: active_name,
+            preview: SavePreview {
+                owners: state
+                    .map()
+                    .tiles
+                    .iter()
+                    .map(|tile| tile.owner_nation.map_or(u8::MAX, TileOwnerTag::get))
+                    .collect(),
+                economic_year_offset: (turn.economic_turn / 4) as i16,
+                difficulty: turn.difficulty.retail(),
+                active_nation: turn.active_nation.get(),
+                active_nation_name: active_name,
+            },
         };
 
         let phase_state_by_decade = turn.phase_state_by_decade;

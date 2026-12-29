@@ -19,13 +19,7 @@ impl LegacySaveV62 {
             format_version: stream.read_le_u32(),
             saved_session_slot: stream.read_le_i32(),
             save_label: fixed_text(stream.read_bytes(SAVE_LABEL_LENGTH)?),
-            preview_owner_nation_by_tile: (0..STRATEGIC_TILE_COUNT)
-                .map(|_| stream.read_i8())
-                .collect(),
-            preview_economic_year_offset: stream.read_le_i16(),
-            preview_difficulty: stream.read_u8(),
-            preview_active_nation: stream.read_u8(),
-            preview_active_nation_name: fixed_text(stream.read_bytes(ACTIVE_NATION_NAME_LENGTH)?),
+            preview: read_save_preview(&mut stream)?,
         };
 
         let language_code = stream.read_le_u32();
@@ -1059,7 +1053,17 @@ fn read_be_u32_array<const N: usize>(stream: &mut LegacyStream<'_>) -> [u32; N] 
     std::array::from_fn(|_| u32::from_be_bytes(stream.read_array()))
 }
 
-fn fixed_text(bytes: &[u8]) -> String {
+pub(super) fn read_save_preview(stream: &mut LegacyStream) -> Option<SavePreview> {
+    Some(SavePreview {
+        owners: stream.read_bytes(STRATEGIC_TILE_COUNT)?.to_vec(),
+        economic_year_offset: stream.read_le_i16(),
+        difficulty: stream.read_u8(),
+        active_nation: stream.read_u8(),
+        active_nation_name: fixed_text(stream.read_bytes(ACTIVE_NATION_NAME_LENGTH)?),
+    })
+}
+
+pub(super) fn fixed_text(bytes: &[u8]) -> String {
     let length = bytes
         .iter()
         .position(|byte| *byte == 0)
