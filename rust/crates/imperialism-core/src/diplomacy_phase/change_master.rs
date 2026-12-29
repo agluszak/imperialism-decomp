@@ -1,4 +1,5 @@
 use super::*;
+use indexmap::IndexSet;
 
 impl GameState {
     pub(super) fn change_master(&mut self, subject: NationId, master: NationId) {
@@ -37,8 +38,10 @@ impl GameState {
             }
             self.set_boycott_policies_to_match(subject, master);
             self.set_relationships_to_match(subject, master);
-            self.kill_enemy_civilians(subject);
-            self.deport_civilians(subject);
+            let tiles = self.colony_tiles(subject);
+            self.kill_enemy_civilians(subject, &tiles);
+            self.remove_boycotted_companies(subject, &tiles);
+            self.deport_boycotted_civilians(subject, &tiles);
             if let Some(major) = MajorNationId::from_nation(master) {
                 let pending = &mut self.nations.majors[&major].economy.pending_actions
                     [PendingActionKind::ColonyMonumentMerchantCapacity];
@@ -91,7 +94,7 @@ impl GameState {
             {
                 self.add_diplomacy_notice(target, minor, DiplomacyPolicy::DeclareWar.retail());
             }
-            self.kill_enemy_civilians(minor);
+            self.kill_enemy_civilians(minor, &self.colony_tiles(minor));
         }
     }
 
@@ -110,65 +113,53 @@ impl GameState {
         }
     }
 
-    pub(super) fn kill_enemy_civilians(&mut self, nation: NationId) {
-        let owner = self.owner_slot(nation);
-        let Some(common) = self.nations.common(nation) else {
-            return;
-        };
-        let tiles: Vec<_> = common
-            .owned_regions()
-            .iter()
+    fn colony_tiles(&self, colony: NationId) -> IndexSet<TileId> {
+        self.nations
+            .common(colony)
+            .into_iter()
+            .flat_map(|common| common.owned_regions())
             .flat_map(|&province| self.map.provinces[province].linked_tiles.iter().copied())
-            .collect();
-        let enemies: [bool; MAJOR_NATION_COUNT] = std::array::from_fn(|index| {
-            let other = MajorNationId::new(index as u8).nation();
+            .collect()
+    }
+
+    fn kill_enemy_civilians(&mut self, colony: NationId, tiles: &IndexSet<TileId>) {
+        let owner = self.owner_slot(colony);
+        let enemies = MajorNationTable::from_fn(|major| {
+            let other = major.nation();
             other != owner && self.nation_is_present(other) && self.at_war(owner, other)
         });
         self.remove_civilians_where(|unit, _| {
-            unit.location
-                .tile()
-                .is_some_and(|tile| tiles.contains(&tile))
-                && MajorNationId::from_nation(unit.owner_nation)
-                    .is_some_and(|owner| enemies[usize::from(owner.get())])
+            MajorNationId::from_nation(unit.owner_nation).is_some_and(|major| enemies[major])
+                && unit
+                    .location
+                    .tile()
+                    .is_some_and(|tile| tiles.contains(&tile))
         });
     }
 
-    pub(super) fn deport_civilians(&mut self, nation: NationId) {
-        self.kill_boycotted_foreign_companies(nation);
-        let owner = self.owner_slot(nation);
-        let Some(common) = self.nations.common(nation) else {
-            return;
-        };
-        let tiles: Vec<_> = common
-            .owned_regions()
-            .iter()
-            .flat_map(|&province| self.map.provinces[province].linked_tiles.iter().copied())
-            .collect();
-        let targets: [bool; MAJOR_NATION_COUNT] = std::array::from_fn(|index| {
-            let other = MajorNationId::new(index as u8).nation();
-            other != owner && self.nation_is_present(other) && self.need_level_300(nation, other)
+    fn deport_boycotted_civilians(&mut self, colony: NationId, tiles: &IndexSet<TileId>) {
+        let owner = self.owner_slot(colony);
+        let targets = MajorNationTable::from_fn(|major| {
+            let other = major.nation();
+            other != owner
+                && self.nation_is_present(other)
+                && self.either_side_boycotts(colony, other)
         });
-        for id in self.civilian_units.keys().copied().collect::<Vec<_>>() {
-            let Some(unit) = self.civilian_units.get(&id) else {
-                continue;
-            };
-            let Some(tile) = unit.location.tile() else {
-                continue;
-            };
-            if !tiles.contains(&tile) {
-                continue;
-            }
-            let Some(owner) = MajorNationId::from_nation(unit.owner_nation) else {
-                continue;
-            };
-            if !targets[usize::from(owner.get())] {
-                continue;
-            }
-            let Some(home) = self.nations.majors[&owner].common.home_tile else {
-                self.remove_civilian_unit(id);
-                continue;
-            };
-            if let Some(destination) = self.find_reachable_recruit_spawn_tile(home, false) {
+        // Keep roster order. Each return can change the next civilian's spawn tile.
+        let deportees: Vec<_> = self
+            .civilian_units
+            .iter()
+            .filter_map(|(&id, unit)| {
+                let major = MajorNationId::from_nation(unit.owner_nation)?;
+                (targets[major] && tiles.contains(&unit.location.tile()?)).then_some((id, major))
+            })
+            .collect();
+        for (id, major) in deportees {
+            let destination = self.nations.majors[&major]
+                .common
+                .home_tile
+                .and_then(|home| self.find_reachable_recruit_spawn_tile(home, false));
+            if let Some(destination) = destination {
                 self.move_civilian_to(id, destination);
             } else {
                 self.remove_civilian_unit(id);
@@ -176,45 +167,31 @@ impl GameState {
         }
     }
 
-    pub(super) fn kill_boycotted_foreign_companies(&mut self, nation: NationId) {
-        let Some(common) = self.nations.common(nation) else {
+    fn remove_boycotted_companies(&mut self, colony: NationId, tiles: &IndexSet<TileId>) {
+        let Some(common) = self.nations.common(colony) else {
             return;
         };
-        let boycott: [bool; MAJOR_NATION_COUNT] = std::array::from_fn(|index| {
-            common.trade_policy_by_nation[MajorNationId::new(index as u8).nation()]
-                == TradePolicyScore::BOYCOTT
-        });
-        let tiles: Vec<_> = common
-            .owned_regions()
-            .iter()
-            .flat_map(|&province| self.map.provinces[province].linked_tiles.iter().copied())
-            .collect();
-        let mut notify = [false; MAJOR_NATION_COUNT];
-        for tile in tiles {
+        let mut notify = MajorNationTable::<bool>::default();
+        for &tile in tiles {
             let Some(owner) = self.map[tile].secondary_owner_nation else {
                 continue;
             };
-            let index = usize::from(owner.get());
-            if boycott[index] {
-                notify[index] = true;
+            if common.trade_policy_by_nation[owner.nation()] == TradePolicyScore::BOYCOTT {
+                notify[owner] = true;
                 self.map[tile].secondary_owner_nation = None;
             }
         }
-        for (index, flagged) in notify.into_iter().enumerate() {
-            if !flagged {
-                continue;
-            }
-            let major = MajorNationId::new(index as u8);
-            self.add_diplomacy_notice(major, nation, 0x137);
+        for major in MajorNationId::all().filter(|&major| notify[major]) {
+            self.add_diplomacy_notice(major, colony, 0x137);
             self.add_treaty_event(
                 InterNationNewsKind::MinorTerritoryRelationshipAffected,
                 major.nation(),
-                nation,
+                colony,
             );
         }
     }
 
-    pub(super) fn need_level_300(&self, source: NationId, target: NationId) -> bool {
+    fn either_side_boycotts(&self, source: NationId, target: NationId) -> bool {
         self.nations.common(source).is_some_and(|common| {
             common.trade_policy_by_nation[target] == TradePolicyScore::BOYCOTT
         }) || self.nations.common(target).is_some_and(|common| {

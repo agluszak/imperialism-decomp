@@ -501,6 +501,69 @@ fn province(owner: NationId, adjacency: &[u16], linked: &[u16]) -> ProvinceState
 }
 
 #[test]
+fn colony_war_removes_enemy_civilians_only_in_the_colony_and_preserves_survivor_order() {
+    let mut state = game_state();
+    let master = nation(0);
+    let enemy = nation(1);
+    let colony = nation(7);
+    let mut minor = independent_minor(7);
+    minor.add_province(ProvinceId::new(0));
+    state.nations.minors.insert(MinorNationId::new(7), minor);
+    state
+        .nations
+        .set_country_status(colony, CountryStatus::ColonyOf(master));
+    state.map.provinces[ProvinceId::new(0)] = province(colony, &[], &[20]);
+    state.diplomacy.relationships[master][enemy] = DiplomaticRelationship::War;
+    for (id, owner, tile) in [
+        (1, master, 20),
+        (2, enemy, 20),
+        (3, master, 20),
+        (4, enemy, 20),
+        (5, enemy, 21),
+    ] {
+        state.insert_civilian_unit(
+            CivilianUnitId::new(id),
+            CivilianUnitState::new(
+                owner,
+                CivilianUnitKind::Miner,
+                CivilianLocation::OnMap(TileId::new(tile)),
+                CivilianWorkOrder::Idle,
+                owner,
+                0,
+                false,
+            )
+            .unwrap(),
+        );
+    }
+
+    state.declare_war_for_colonies(master, enemy);
+
+    assert!(state.at_war(colony, enemy));
+    assert!(
+        state
+            .civilian_units
+            .keys()
+            .copied()
+            .eq([1, 3, 5].map(CivilianUnitId::new))
+    );
+    assert_eq!(
+        state
+            .civilians_on_tile(TileId::new(20))
+            .map(|(_, unit)| unit.stack_depth)
+            .collect::<Vec<_>>(),
+        [1, 0]
+    );
+    assert_eq!(
+        state.civilian_chain_head_on_tile(TileId::new(20)),
+        Some(CivilianUnitId::new(3))
+    );
+    assert_eq!(
+        state.civilian_chain_head_on_tile(TileId::new(21)),
+        Some(CivilianUnitId::new(5))
+    );
+}
+
+#[test]
 fn colony_annex_clears_boycotted_companies_and_deports_civilians() {
     let mut state = game_state();
     let source = major(0);

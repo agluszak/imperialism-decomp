@@ -15,7 +15,6 @@ const PRESSURE_RISE_CAP: EnumMap<Difficulty, i32> = EnumMap::from_array([20, 35,
 const PRESSURE_DECAY_STEP: EnumMap<Difficulty, i32> = EnumMap::from_array([2, 2, 1, 1, 1]);
 const PRESSURE_RISE_STEP: EnumMap<Difficulty, i32> = EnumMap::from_array([1, 1, 1, 2, 3]);
 const PRESSURE_HARD_ALERT: EnumMap<Difficulty, i32> = EnumMap::from_array([6, 6, 6, 6, 6]);
-const PRESSURE_COMPILE_THRESHOLD: EnumMap<Difficulty, i32> = EnumMap::from_array([5, 5, 5, 5, 5]);
 const COMMODITY_ALERT_ITEMS: [ManufacturedItem; 5] = [
     ManufacturedItem::Fabric,
     ManufacturedItem::Lumber,
@@ -103,8 +102,8 @@ impl GameState {
                     i32::from(self.nations.majors[&nation].economy.pressure_counter);
                 if PRESSURE_HARD_ALERT[difficulty] <= pressure_tier {
                     hard_alert = true;
-                } else if pressure_tier >= PRESSURE_COMPILE_THRESHOLD[difficulty] {
-                    self.compile_great_power_relationship_delta_lines(nation);
+                } else {
+                    self.liquidate_stock_to_cover_deficit(nation);
                 }
             }
         } else if self.nations.majors[&nation].economy.pressure_counter != 0 {
@@ -424,6 +423,36 @@ mod tests {
             state.nations.majors[&nation].economy.army_movement_budget,
             5
         );
+    }
+
+    #[test]
+    fn pressure_five_sells_whole_stocks_in_order_until_the_deficit_is_covered() {
+        let nation = MajorNationId::new(0);
+        for pressure in [4, 5, 6] {
+            let mut state = game_state();
+            let major = state.nations.major_mut(nation);
+            major.economy.pressure_counter = pressure - 1;
+            major.common.treasury = -100;
+            major.city.stockpile[ResourceKind::Hardware] = 3;
+            major.city.stockpile[ResourceKind::Furniture] = 1;
+            major.city.stockpile[ResourceKind::Clothing] = 5;
+            state.market.rows[TradeCommodity::Hardware].price = 101;
+            state.market.rows[TradeCommodity::Furniture].price = 105;
+
+            assert_eq!(state.update_great_power_pressure(nation), pressure == 6);
+            let major = state.nations.major(nation);
+            assert_eq!(major.economy.pressure_counter, pressure);
+            assert_eq!(major.city.stockpile[ResourceKind::Clothing], 5);
+            if pressure == 5 {
+                // Each sale is rounded down independently, crediting 75 + 26.
+                assert_eq!(major.common.treasury, 1);
+                assert_eq!(major.city.stockpile[ResourceKind::Hardware], 0);
+                assert_eq!(major.city.stockpile[ResourceKind::Furniture], 0);
+            } else {
+                assert_eq!(major.city.stockpile[ResourceKind::Hardware], 3);
+                assert_eq!(major.city.stockpile[ResourceKind::Furniture], 1);
+            }
+        }
     }
 
     #[test]

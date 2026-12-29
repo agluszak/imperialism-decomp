@@ -3,28 +3,27 @@
 use crate::create_random_game::resource_capability_requirement_level;
 use crate::*;
 
-const COMPILE_DELTA_RESOURCE_ORDER: [ResourceKind; 17] = [
-    ResourceKind::Hardware,
-    ResourceKind::Furniture,
-    ResourceKind::Clothing,
-    ResourceKind::Arms,
-    ResourceKind::Fuel,
-    ResourceKind::Fabric,
-    ResourceKind::Paper,
-    ResourceKind::Lumber,
-    ResourceKind::Steel,
-    ResourceKind::Oil,
-    ResourceKind::Coal,
-    ResourceKind::Iron,
-    ResourceKind::Horses,
-    ResourceKind::Cotton,
-    ResourceKind::Wool,
-    ResourceKind::Timber,
-    ResourceKind::Food,
+const LIQUIDATION_ORDER: [TradeCommodity; TradeCommodity::LENGTH] = [
+    TradeCommodity::Hardware,
+    TradeCommodity::Furniture,
+    TradeCommodity::Clothing,
+    TradeCommodity::Arms,
+    TradeCommodity::Fuel,
+    TradeCommodity::Fabric,
+    TradeCommodity::Paper,
+    TradeCommodity::Lumber,
+    TradeCommodity::Steel,
+    TradeCommodity::Oil,
+    TradeCommodity::Coal,
+    TradeCommodity::Iron,
+    TradeCommodity::Horses,
+    TradeCommodity::Cotton,
+    TradeCommodity::Wool,
+    TradeCommodity::Timber,
+    TradeCommodity::Food,
 ];
 
-const COMPILE_THRESHOLD_BY_DIFFICULTY: DifficultyTable<i32> =
-    DifficultyTable::from_array([5, 5, 5, 5, 5]);
+const LIQUIDATION_PRESSURE: i16 = 5;
 
 impl GameState {
     /// Retail `TSimMgr::DoCityAndTransport`.
@@ -36,9 +35,9 @@ impl GameState {
             self.fill_interior_minister_orders(nation);
             self.process_city_tasks(nation);
             self.process_city_transport_requests(nation);
-            self.calculate_potentials(nation);
-            self.execute_nation_pending_action_state_machine(nation);
-            self.refresh_great_power_relation_panels_and_dispatch_delta_summary(nation);
+            self.nations.city_mut(nation).refresh_local_summary_flags();
+            self.produce_units_and_apply_rewards(nation);
+            self.resolve_province_yields_and_city_output(nation);
             self.refresh_merchant_capacity(nation);
         }
     }
@@ -76,12 +75,8 @@ impl GameState {
         self.determine_ai_trade_bid(nation);
     }
 
-    fn calculate_potentials(&mut self, nation: MajorNationId) {
-        self.nations.city_mut(nation).refresh_local_summary_flags();
-    }
-
     /// `TGreatPower::ExecuteNationPendingActionStateMachine`.
-    fn execute_nation_pending_action_state_machine(&mut self, nation: MajorNationId) {
+    fn produce_units_and_apply_rewards(&mut self, nation: MajorNationId) {
         self.produce_city_units(nation);
 
         let army_queued = self.nations.major(nation).economy.pending_actions
@@ -121,7 +116,7 @@ impl GameState {
             self.announce_later(nation, ProducedUnit::Merchant(ShipType::Clipper), 2);
         }
 
-        self.name_units(nation);
+        self.name_land_units(nation.nation());
     }
 
     fn spawn_pending_army_growth_unit(&mut self, nation: MajorNationId) {
@@ -184,21 +179,14 @@ impl GameState {
         );
     }
 
-    fn name_units(&mut self, nation: MajorNationId) {
-        self.name_land_units(nation.nation());
-    }
-
     /// `TGreatPower::RefreshGreatPowerRelationPanelsAndDispatchDeltaSummary`
     /// and the `TAutoGreatPower` override.
-    fn refresh_great_power_relation_panels_and_dispatch_delta_summary(
-        &mut self,
-        nation: MajorNationId,
-    ) {
+    fn resolve_province_yields_and_city_output(&mut self, nation: MajorNationId) {
         self.rebuild_nation_resource_yields(nation);
         self.advance_owned_region_development_counters_and_handle_events(nation);
         if self.nations.major(nation).auto.is_none() {
             self.add_created_items(nation);
-            self.compile_great_power_relationship_delta_lines(nation);
+            self.liquidate_stock_to_cover_deficit(nation);
             self.end_city_phase(nation);
         }
     }
@@ -341,33 +329,31 @@ impl GameState {
     }
 
     /// `TGreatPower::CompileGreatPowerRelationshipDeltaLinesAndDispatchMessage`.
-    pub(crate) fn compile_great_power_relationship_delta_lines(&mut self, nation: MajorNationId) {
-        let pressure = i32::from(self.nations.major(nation).economy.pressure_counter);
-        let threshold = COMPILE_THRESHOLD_BY_DIFFICULTY[self.turn.difficulty];
-        if threshold > pressure {
+    pub(crate) fn liquidate_stock_to_cover_deficit(&mut self, nation: MajorNationId) {
+        let major = self.nations.major_mut(nation);
+        if major.economy.pressure_counter < LIQUIDATION_PRESSURE {
             return;
         }
 
-        let mut interaction_score = 0_i32;
-        let treasury = self.nations.major(nation).common.treasury;
-        for resource in COMPILE_DELTA_RESOURCE_ORDER {
-            if interaction_score + treasury >= 0 {
+        let mut proceeds = 0;
+        let stockpile = &mut major.city.stockpile;
+        for commodity in LIQUIDATION_ORDER {
+            if proceeds + major.common.treasury >= 0 {
                 break;
             }
-            let stock = self.nations.city(nation).stockpile[resource];
+            let resource = commodity.resource();
+            let stock = stockpile[resource];
             if stock <= 0 {
                 continue;
             }
-            self.nations.city_mut(nation).stockpile[resource] = 0;
-            self.nations.city_mut(nation).stockpile.verify_stocks();
-            let Some(commodity) = TradeCommodity::from_resource(resource) else {
-                continue;
-            };
+            stockpile[resource] = 0;
+            stockpile.verify_stocks();
+            // The whole stock is sold at a quarter of market value. Truncate
+            // after each sale before checking whether the deficit is covered.
             let price = self.market.rows[commodity].price;
-            interaction_score =
-                (interaction_score as f32 - (price * i32::from(stock)) as f32 * -0.25) as i32;
+            proceeds = (proceeds as f32 + (price * i32::from(stock)) as f32 * 0.25) as i32;
         }
-        self.nations.majors[&nation].common.treasury += interaction_score;
+        major.common.treasury += proceeds;
     }
 
     /// `CreateNavyPrimaryOrderNodeAndAssignDisplayName` plus `TAdmiral` assign.
@@ -599,7 +585,7 @@ mod tests {
         state.nations.majors[&nation].economy.pending_actions[PendingActionKind::NavyGrowthReward]
             .queue();
 
-        state.execute_nation_pending_action_state_machine(nation);
+        state.produce_units_and_apply_rewards(nation);
 
         assert_eq!(state.ships.len(), 1);
         let (ship_id, ship) = state.ships.first().expect("ship was created");
@@ -647,7 +633,7 @@ mod tests {
         state.nations.majors[&nation].economy.pending_actions[PendingActionKind::NavyGrowthReward]
             .queue();
 
-        state.execute_nation_pending_action_state_machine(nation);
+        state.produce_units_and_apply_rewards(nation);
 
         assert_eq!(
             state.ships.first().expect("ship was created").1.ship_type,
@@ -672,7 +658,7 @@ mod tests {
         state.nations.majors[&nation].economy.pending_actions[PendingActionKind::ArmyGrowthReward]
             .queue();
 
-        state.execute_nation_pending_action_state_machine(nation);
+        state.produce_units_and_apply_rewards(nation);
 
         assert_eq!(state.military_units.len(), 1);
         assert_eq!(
@@ -722,7 +708,7 @@ mod tests {
         };
 
         unnamed(&mut state);
-        state.execute_nation_pending_action_state_machine(nation);
+        state.produce_units_and_apply_rewards(nation);
         let first = *state.military_units.first().expect("first unit").0;
         assert_eq!(state.military_units[&first].name(), "1st Regulars");
         assert_eq!(state.military_units[&first].roster_id(), 1);
@@ -735,7 +721,7 @@ mod tests {
         assert_eq!(state.nations.majors[&nation].common.unit_name_counter, 2);
 
         unnamed(&mut state);
-        state.execute_nation_pending_action_state_machine(nation);
+        state.produce_units_and_apply_rewards(nation);
         let second = *state.military_units.last().expect("second unit").0;
         assert_eq!(state.military_units[&second].name(), "2nd Regulars");
         assert_eq!(state.military_units[&second].roster_id(), 2);
