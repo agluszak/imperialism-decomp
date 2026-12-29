@@ -86,8 +86,9 @@ pub(in crate::ui::city) fn bind_industry(
     root: Entity,
     tree: &RetailTree,
     amount_bars: &Query<&AmountBarParts>,
-    slot: CityFacilitySlot,
+    facility: ExpandableFacility,
 ) -> IndustryUi {
+    let slot = facility.slot();
     let items = industry_items(slot);
     let input_requirements = industry_input_requirements(&items);
 
@@ -106,8 +107,8 @@ pub(in crate::ui::city) fn bind_industry(
         .collect();
     let orders = bind_industry_orders(commands, root, tree, amount_bars, &items);
     commands.entity(tree.find(root, fourcc!("expa"))).observe(
-        move |_: On<Activate>, session: Res<GameSession>, mut commands: Commands| {
-            open_city_expansion_dialog(&mut commands, &session, slot);
+        move |_: On<Activate>, mut commands: Commands| {
+            BuildingChangeDialog::Expansion(facility).open(&mut commands);
         },
     );
     IndustryUi {

@@ -13,7 +13,6 @@ pub(in crate::ui::city) fn on_city_canvas_click(
     dialogs: Query<&CityBuildingDialog>,
     mut session: ResMut<GameSession>,
     mut commands: Commands,
-    mut assets: RetailUiAssets,
 ) {
     let Ok((cursor, canvas)) = canvases.get(click.entity) else {
         return;
@@ -39,7 +38,7 @@ pub(in crate::ui::city) fn on_city_canvas_click(
     }
     match city_building_click(&session.game, nation, building.slot) {
         Some(CityBuildingClick::Construction) => {
-            open_city_construction_dialog(&mut commands, &mut assets, &mut session, building.slot);
+            open_city_construction_dialog(&mut commands, &mut session, building.slot);
         }
         Some(CityBuildingClick::Production) => {
             open_city_dialog(&mut commands, building.slot, None);
@@ -83,14 +82,14 @@ pub(in crate::ui::city) fn bind_city_dialogs(
                 .and_modify(move |mut node| set_window_position(&mut node, position));
         }
 
-        let view = if ExpandableFacility::try_from_slot(dialog.slot).is_some() {
+        let view = if let Some(facility) = ExpandableFacility::try_from_slot(dialog.slot) {
             CityDialogView::Industry(bind_industry(
                 &mut commands,
                 &mut assets,
                 root,
                 &tree,
                 &amount_bars,
-                dialog.slot,
+                facility,
             ))
         } else {
             match dialog.slot {

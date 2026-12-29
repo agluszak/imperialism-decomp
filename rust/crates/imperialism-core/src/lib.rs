@@ -81,12 +81,12 @@ pub(crate) use city::EXPANSION_INPUTS;
 pub use city::{
     CIVILIAN_RESOURCE_SPECIALTIES, CityFacilitySlot, CityOrderId, CityOrderUpdate, CityOrders,
     CityState, CityTaskOperation, CityTaskState, CityTransportRequest, ExpandableFacility,
-    ExpansionOrderTable, IndustryCapabilitySlot, IndustryCapabilityTable, ItemInputs,
-    ItemOrderTable, ManufacturedItem, MilitaryRecruitOrderState, MilitaryRecruitOrderTable,
-    MilitaryRecruitmentCategory, OrderLimit, PowerPlantOrderState, ProductionConstraint,
-    ProductionProgress, RecruitmentOrderSpec, RequestedCityOrderState, ResourceCost,
-    ShipCapabilities, ShipMaterials, ShipOrderSlot, ShipOrderState, ShipOrderTable, Stockpile,
-    TownState, TrainingLevel, TrainingOrderTable, civilian_recruitment_spec,
+    ExpansionOrderTable, FacilityExpansion, IndustryCapabilitySlot, IndustryCapabilityTable,
+    ItemInputs, ItemOrderTable, ManufacturedItem, MilitaryRecruitOrderState,
+    MilitaryRecruitOrderTable, MilitaryRecruitmentCategory, OrderLimit, PowerPlantOrderState,
+    ProductionConstraint, ProductionProgress, RecruitmentOrderSpec, RequestedCityOrderState,
+    ResourceCost, ShipCapabilities, ShipMaterials, ShipOrderSlot, ShipOrderState, ShipOrderTable,
+    Stockpile, TownState, TrainingLevel, TrainingOrderTable, civilian_recruitment_spec,
     military_recruitment_spec, resource_development_yield, ship_capabilities, ship_order_costs,
 };
 pub use city_site::{
