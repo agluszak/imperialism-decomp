@@ -1,10 +1,10 @@
 use super::GameSession;
-use super::RetailUiAssets;
 use super::fill_brackets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
+use super::retail::RetailTextAssets;
 use super::retail::{RetailTree, TransportGaugeParts, transport_gauge_width};
 use super::retail_resources::ResourceKindRetailResources;
 use super::retail_transport_gauge::{
@@ -17,85 +17,25 @@ use bevy::ui::InteractionDisabled;
 use imperialism_core::*;
 use imperialism_formats::*;
 
-#[derive(Clone, Copy)]
-struct TransportRowBinding {
-    tag: FourCc,
-    allocation: TransportAllocation,
-}
-
-const TRANSPORT_ROWS: [TransportRowBinding; 18] = [
-    TransportRowBinding {
-        tag: fourcc!("fish"),
-        allocation: TransportAllocation::FISH_AND_LIVESTOCK,
-    },
-    TransportRowBinding {
-        tag: fourcc!("prod"),
-        allocation: TransportAllocation::FRUIT,
-    },
-    TransportRowBinding {
-        tag: fourcc!("grai"),
-        allocation: TransportAllocation::GRAIN,
-    },
-    TransportRowBinding {
-        tag: fourcc!("timb"),
-        allocation: TransportAllocation::TIMBER,
-    },
-    TransportRowBinding {
-        tag: fourcc!("lumb"),
-        allocation: TransportAllocation::LUMBER,
-    },
-    TransportRowBinding {
-        tag: fourcc!("furn"),
-        allocation: TransportAllocation::FURNITURE,
-    },
-    TransportRowBinding {
-        tag: fourcc!("coal"),
-        allocation: TransportAllocation::COAL,
-    },
-    TransportRowBinding {
-        tag: fourcc!("iron"),
-        allocation: TransportAllocation::IRON,
-    },
-    TransportRowBinding {
-        tag: fourcc!("stee"),
-        allocation: TransportAllocation::STEEL,
-    },
-    TransportRowBinding {
-        tag: fourcc!("hard"),
-        allocation: TransportAllocation::HARDWARE,
-    },
-    TransportRowBinding {
-        tag: fourcc!("cott"),
-        allocation: TransportAllocation::COTTON_AND_WOOL,
-    },
-    TransportRowBinding {
-        tag: fourcc!("fabr"),
-        allocation: TransportAllocation::FABRIC,
-    },
-    TransportRowBinding {
-        tag: fourcc!("clot"),
-        allocation: TransportAllocation::CLOTHING,
-    },
-    TransportRowBinding {
-        tag: fourcc!("oil "),
-        allocation: TransportAllocation::OIL,
-    },
-    TransportRowBinding {
-        tag: fourcc!("fuel"),
-        allocation: TransportAllocation::FUEL,
-    },
-    TransportRowBinding {
-        tag: fourcc!("hors"),
-        allocation: TransportAllocation::HORSES,
-    },
-    TransportRowBinding {
-        tag: fourcc!("gold"),
-        allocation: TransportAllocation::GOLD,
-    },
-    TransportRowBinding {
-        tag: fourcc!("gems"),
-        allocation: TransportAllocation::GEMS,
-    },
+const TRANSPORT_ROWS: [(FourCc, TransportAllocation); 18] = [
+    (fourcc!("fish"), TransportAllocation::FISH_AND_LIVESTOCK),
+    (fourcc!("prod"), TransportAllocation::FRUIT),
+    (fourcc!("grai"), TransportAllocation::GRAIN),
+    (fourcc!("timb"), TransportAllocation::TIMBER),
+    (fourcc!("lumb"), TransportAllocation::LUMBER),
+    (fourcc!("furn"), TransportAllocation::FURNITURE),
+    (fourcc!("coal"), TransportAllocation::COAL),
+    (fourcc!("iron"), TransportAllocation::IRON),
+    (fourcc!("stee"), TransportAllocation::STEEL),
+    (fourcc!("hard"), TransportAllocation::HARDWARE),
+    (fourcc!("cott"), TransportAllocation::COTTON_AND_WOOL),
+    (fourcc!("fabr"), TransportAllocation::FABRIC),
+    (fourcc!("clot"), TransportAllocation::CLOTHING),
+    (fourcc!("oil "), TransportAllocation::OIL),
+    (fourcc!("fuel"), TransportAllocation::FUEL),
+    (fourcc!("hors"), TransportAllocation::HORSES),
+    (fourcc!("gold"), TransportAllocation::GOLD),
+    (fourcc!("gems"), TransportAllocation::GEMS),
 ];
 
 #[derive(Component)]
@@ -103,19 +43,18 @@ struct TransportScreen;
 
 #[derive(Clone, Copy)]
 struct TransportGaugeView {
-    track: Entity,
-    fill: Entity,
-    limit: Option<Entity>,
+    parts: TransportGaugeParts,
     caption: Entity,
 }
 
 #[derive(Clone, Copy)]
 struct TransportRowView {
     row: Entity,
+    allocation: TransportAllocation,
     decrease: Entity,
     increase: Entity,
     gauge: TransportGaugeView,
-    money: Option<Entity>,
+    money: Option<(Entity, i32)>,
 }
 
 #[derive(Component)]
@@ -151,7 +90,7 @@ fn bind_transport_screen(
     root: Single<Entity, Added<TransportScreen>>,
     tree: RetailTree,
     gauges: Query<&TransportGaugeParts>,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
     mut session: ResMut<GameSession>,
 ) {
     bind_native_game_screen_nav(
@@ -168,37 +107,13 @@ fn bind_transport_screen(
     session.game.rebuild_nation_resource_yields(nation);
     bind_game_status_display(&mut commands, &assets, *root, &tree);
     // HoverHelpBar + curs style come from codegen (same as other management screens).
-    let view = bind_transport_view(&mut commands, *root, &tree, &gauges);
-    commands.entity(*root).insert(view);
-}
-
-fn bind_gauge_view(
-    tree: &RetailTree,
-    gauges: &Query<&TransportGaugeParts>,
-    entity: Entity,
-) -> TransportGaugeView {
-    let parts = *gauges
-        .get(entity)
-        .expect("bound transport gauge must exist");
-    TransportGaugeView {
-        track: parts.track,
-        fill: parts.fill,
-        limit: parts.limit,
+    let gauge = |entity| TransportGaugeView {
+        parts: *gauges.get(entity).expect("bound transport gauge"),
         caption: tree.find(entity, fourcc!("text")),
-    }
-}
-
-fn bind_transport_view(
-    commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
-    gauges: &Query<&TransportGaugeParts>,
-) -> TransportView {
-    let capacity = bind_gauge_view(tree, gauges, tree.find(root, fourcc!("tota")));
-    let rows = std::array::from_fn(|index| {
-        let binding = TRANSPORT_ROWS[index];
-        let row = tree.find(root, binding.tag);
-        commands.entity(row).insert(HoverHelpText(String::new()));
+    };
+    let capacity = gauge(tree.find(*root, fourcc!("tota")));
+    let rows = TRANSPORT_ROWS.map(|(tag, allocation)| {
+        let row = tree.find(*root, tag);
         let [decrease, increase] =
             [(fourcc!("left"), -1), (fourcc!("rght"), 1)].map(|(tag, delta)| {
                 let step = tree.find(row, tag);
@@ -212,34 +127,36 @@ fn bind_transport_view(
                         let nation = session.active_major_nation();
                         session
                             .game
-                            .step_transport_allocation(nation, binding.allocation, delta);
+                            .step_transport_allocation(nation, allocation, delta);
                     },
                 );
                 step
             });
-        let money = match binding.allocation {
-            TransportAllocation::GOLD | TransportAllocation::GEMS => {
-                Some(tree.find(row, fourcc!("valu")))
-            }
+        let unit_value = match allocation {
+            TransportAllocation::GOLD => Some(200),
+            TransportAllocation::GEMS => Some(500),
             _ => None,
         };
         TransportRowView {
             row,
+            allocation,
             decrease,
             increase,
-            gauge: bind_gauge_view(tree, gauges, row),
-            money,
+            gauge: gauge(row),
+            money: unit_value.map(|value| (tree.find(row, fourcc!("valu")), value)),
         }
     });
-    TransportView { capacity, rows }
+    commands
+        .entity(*root)
+        .insert(TransportView { capacity, rows });
 }
 
 fn render_transport(
     session: Res<GameSession>,
     view: Single<Ref<TransportView>>,
     mut commands: Commands,
+    disabled: Query<Has<InteractionDisabled>>,
     mut texts: Query<&mut Text>,
-    mut help: Query<&mut HoverHelpText>,
     mut nodes: Query<&mut Node>,
     mut backgrounds: Query<&mut BackgroundColor>,
     assets: Res<crate::RetailAssetsResource>,
@@ -248,126 +165,92 @@ fn render_transport(
         return;
     }
     let nation = session.active_major_nation();
-    let major = session.game.nations().major(nation);
-    let economy = &major.economy;
     let partial = assets.palette_color(TRANSPORT_GAUGE_PARTIAL_PALETTE);
     let full = assets.palette_color(TRANSPORT_GAUGE_FULL_PALETTE);
-    for (binding, row) in TRANSPORT_ROWS.iter().zip(&view.rows) {
-        let status = session
-            .game
-            .transport_row_status(nation, binding.allocation);
-        help.get_mut(row.row)
-            .expect("bound transport hover help must exist")
-            .0 = transport_hover_text(&assets, &session.game, nation, binding.allocation);
-        if let Some(money) = row.money {
-            let (resource, unit_value) = match binding.allocation {
-                TransportAllocation::GOLD => (ResourceKind::Gold, 200),
-                TransportAllocation::GEMS => (ResourceKind::Gems, 500),
-                _ => unreachable!("only gold and gems have transport money captions"),
-            };
-            let target = economy.need_target_by_type[resource];
-            texts
-                .get_mut(money)
-                .expect("bound transport money text must exist")
-                .0 = format_currency(i32::from(target) * unit_value);
+    let mut color = |entity, complete| {
+        backgrounds
+            .get_mut(entity)
+            .expect("transport gauge color")
+            .set_if_neq(BackgroundColor(if complete { full } else { partial }));
+    };
+    for row in &view.rows {
+        let status = session.game.transport_row_status(nation, row.allocation);
+        // A step only reallocates current yields. Supply, requirements and
+        // stock (and therefore the help and gauge chrome) stay fixed here.
+        if view.is_added() {
+            let help = transport_hover_text(&assets, &session.game, nation, row, status.available);
+            commands.entity(row.row).insert(HoverHelpText(help));
+            if !status.adjustable {
+                commands.entity(row.row).insert(Visibility::Hidden);
+            }
+            let (visible, limit_visible) =
+                allocation_gauge_visibility(status.available, status.limit.is_some());
+            let parts = row.gauge.parts;
+            if !visible {
+                commands.entity(parts.track).insert(Visibility::Hidden);
+                commands.entity(parts.fill).insert(Visibility::Hidden);
+            }
+            if limit_visible && let Some(limit) = parts.limit {
+                commands.entity(limit).insert(Visibility::Inherited);
+            }
         }
-        set_transport_visibility(&mut commands, row.row, status.adjustable);
-        set_transport_enabled(&mut commands, row.decrease, status.can_decrease);
-        set_transport_enabled(&mut commands, row.increase, status.can_increase);
-        write_allocation_gauge(
+        // Filling or freeing the last transport slot can change other rows.
+        for (entity, enabled) in [
+            (row.decrease, status.can_decrease),
+            (row.increase, status.can_increase),
+        ] {
+            let was_enabled = !disabled.get(entity).expect("bound transport arrow");
+            if was_enabled == enabled {
+                continue;
+            }
+            if enabled {
+                commands.entity(entity).remove::<InteractionDisabled>();
+            } else {
+                commands.entity(entity).insert(InteractionDisabled);
+            }
+        }
+        if let Some((entity, unit_value)) = row.money {
+            texts
+                .get_mut(entity)
+                .expect("transport money caption")
+                .set_if_neq(Text::new(format_currency(
+                    i32::from(status.allocated) * unit_value,
+                )));
+        }
+        write_gauge(
             &row.gauge,
             status.allocated,
             status.available,
-            status.limit,
             &mut nodes,
             &mut texts,
-            &mut backgrounds,
-            &mut commands,
-            partial,
-            full,
         );
-    }
-    let capacities = economy.capacities;
-    write_capacity_gauge(
-        &view.capacity,
-        capacities.reserved_transport,
-        capacities.transport,
-        &mut nodes,
-        &mut texts,
-        &mut backgrounds,
-        partial,
-        full,
-    );
-}
-
-fn write_allocation_gauge(
-    gauge: &TransportGaugeView,
-    current: i16,
-    total: i16,
-    limit: Option<i16>,
-    nodes: &mut Query<&mut Node>,
-    texts: &mut Query<&mut Text>,
-    backgrounds: &mut Query<&mut BackgroundColor>,
-    commands: &mut Commands,
-    partial: Color,
-    full: Color,
-) {
-    nodes
-        .get_mut(gauge.fill)
-        .expect("transport gauge fill")
-        .width = Val::Px(transport_gauge_width(current, total));
-    texts
-        .get_mut(gauge.caption)
-        .expect("transport gauge caption")
-        .0 = format!("{current}  /  {total}");
-    let (visible, limit_visible) = allocation_gauge_visibility(total, limit.is_some());
-    set_transport_visibility(commands, gauge.track, visible);
-    set_transport_visibility(commands, gauge.fill, visible);
-    if let Some(limit_entity) = gauge.limit {
-        set_transport_visibility(commands, limit_entity, limit_visible);
-        if let Some(limit) = limit.filter(|_| visible) {
-            backgrounds
-                .get_mut(limit_entity)
-                .expect("transport gauge limit")
-                .0 = if current < limit { partial } else { full };
+        if let Some((entity, limit)) = row.gauge.parts.limit.zip(status.limit) {
+            color(entity, status.allocated >= limit);
         }
     }
+    let capacities = session.game.nations().major(nation).economy.capacities;
+    let current = capacities.reserved_transport;
+    let total = capacities.transport;
+    write_gauge(&view.capacity, current, total, &mut nodes, &mut texts);
+    color(view.capacity.parts.fill, total > 0 && current == total);
 }
 
-fn write_capacity_gauge(
+fn write_gauge(
     gauge: &TransportGaugeView,
     current: i16,
     total: i16,
     nodes: &mut Query<&mut Node>,
     texts: &mut Query<&mut Text>,
-    backgrounds: &mut Query<&mut BackgroundColor>,
-    partial: Color,
-    full: Color,
 ) {
     nodes
-        .get_mut(gauge.fill)
+        .get_mut(gauge.parts.fill)
         .expect("transport gauge fill")
-        .width = Val::Px(transport_gauge_width(current, total));
+        .map_unchanged(|node| &mut node.width)
+        .set_if_neq(Val::Px(transport_gauge_width(current, total)));
     texts
         .get_mut(gauge.caption)
         .expect("transport gauge caption")
-        .0 = format!("{current}  /  {total}");
-    backgrounds
-        .get_mut(gauge.fill)
-        .expect("transport gauge fill colour")
-        .0 = if total > 0 && current == total {
-        full
-    } else {
-        partial
-    };
-}
-
-fn set_transport_visibility(commands: &mut Commands, entity: Entity, visible: bool) {
-    commands.entity(entity).insert(if visible {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
-    });
+        .set_if_neq(Text::new(format!("{current}  /  {total}")));
 }
 
 const fn allocation_gauge_visibility(total: i16, has_limit: bool) -> (bool, bool) {
@@ -375,23 +258,15 @@ const fn allocation_gauge_visibility(total: i16, has_limit: bool) -> (bool, bool
     (chrome, chrome && has_limit)
 }
 
-fn set_transport_enabled(commands: &mut Commands, entity: Entity, enabled: bool) {
-    if enabled {
-        commands.entity(entity).remove::<InteractionDisabled>();
-    } else {
-        commands.entity(entity).insert(InteractionDisabled);
-    }
-}
-
 fn transport_hover_text(
     assets: &crate::RetailAssetsResource,
     state: &GameState,
     nation: MajorNationId,
-    allocation: TransportAllocation,
+    row: &TransportRowView,
+    available: i16,
 ) -> String {
-    let major = state.nations().major(nation);
-    let city = &major.city;
-    let (resource, _) = allocation.resources();
+    let allocation = row.allocation;
+    let (resource, secondary) = allocation.resources();
     let name = if allocation == TransportAllocation::COTTON_AND_WOOL {
         transport_string(assets, 2)
     } else if allocation == TransportAllocation::FISH_AND_LIVESTOCK {
@@ -400,28 +275,21 @@ fn transport_hover_text(
         assets.string(resource.name_string())
     };
 
-    if allocation == TransportAllocation::GOLD || allocation == TransportAllocation::GEMS {
-        let unit_value = if allocation == TransportAllocation::GOLD {
-            200
-        } else {
-            500
-        };
+    if let Some((_, unit_value)) = row.money {
         return fill_brackets(
             &transport_string(assets, 9),
             &[&name, &format_currency(unit_value)],
         );
     }
 
-    let stock = allocation_amount(allocation, |resource| city.stockpile[resource]);
-    let needed = state.transport_requirement(nation, allocation);
-
-    if let Some(needed) = needed {
+    if let Some(needed) = state.transport_requirement(nation, allocation) {
+        let stockpile = &state.nations().major(nation).city.stockpile;
+        let stock = stockpile[resource] + secondary.map_or(0, |other| stockpile[other]);
         fill_brackets(
             &transport_string(assets, 7),
             &[&name, &stock.to_string(), &needed.to_string()],
         )
     } else {
-        let available = state.transport_row_status(nation, allocation).available;
         fill_brackets(
             &transport_string(assets, 8),
             &[&name, &available.to_string()],
@@ -433,14 +301,6 @@ fn transport_string(assets: &crate::RetailAssetsResource, offset: i16) -> String
     assets.get_string(0x2735, offset as u16)
 }
 
-fn allocation_amount(
-    allocation: TransportAllocation,
-    mut amount: impl FnMut(ResourceKind) -> i16,
-) -> i16 {
-    let (primary, secondary) = allocation.resources();
-    amount(primary) + secondary.map_or(0, amount)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -449,5 +309,88 @@ mod tests {
         assert_eq!(allocation_gauge_visibility(0, true), (false, false));
         assert_eq!(allocation_gauge_visibility(10, true), (true, true));
         assert_eq!(allocation_gauge_visibility(10, false), (true, false));
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn reallocating_cargo_updates_totals_without_rewriting_idle_gauges() -> anyhow::Result<()> {
+        let mut app = crate::ui::test_support::retail_app(AppState::Transport)?;
+        crate::ui::insert_game_session_world(
+            app.world_mut(),
+            crate::ui::test_support::beginning_of_game(),
+        );
+        app.add_plugins(TransportPlugin);
+        app.update();
+        let view = app
+            .world_mut()
+            .query::<&TransportView>()
+            .single(app.world())?;
+        let capacity = view.capacity;
+        let session = app.world().resource::<GameSession>();
+        let nation = session.active_major_nation();
+        let (row, old) = view
+            .rows
+            .iter()
+            .map(|&row| {
+                (
+                    row,
+                    session.game.transport_row_status(nation, row.allocation),
+                )
+            })
+            .find(|(_, status)| status.can_decrease || status.can_increase)
+            .expect("fixture has an adjustable allocation");
+        let idle = view
+            .rows
+            .iter()
+            .find(|other| other.row != row.row)
+            .unwrap()
+            .gauge;
+        let last_changed = |world: &World| {
+            (
+                world
+                    .entity(row.row)
+                    .get_ref::<HoverHelpText>()
+                    .unwrap()
+                    .last_changed(),
+                world
+                    .entity(idle.caption)
+                    .get_ref::<Text>()
+                    .unwrap()
+                    .last_changed(),
+                world
+                    .entity(idle.parts.fill)
+                    .get_ref::<Node>()
+                    .unwrap()
+                    .last_changed(),
+            )
+        };
+        let before = last_changed(app.world());
+        let entity = if old.can_decrease {
+            row.decrease
+        } else {
+            row.increase
+        };
+        app.world_mut().trigger(Step { entity });
+        app.update();
+
+        let session = app.world().resource::<GameSession>();
+        let status = session.game.transport_row_status(nation, row.allocation);
+        assert_ne!(status.allocated, old.allocated);
+        let caps = session.game.nations().major(nation).economy.capacities;
+        for (gauge, current, total) in [
+            (row.gauge, status.allocated, status.available),
+            (capacity, caps.reserved_transport, caps.transport),
+        ] {
+            assert_eq!(
+                app.world().get::<Text>(gauge.caption).unwrap().0,
+                format!("{current}  /  {total}")
+            );
+            assert_eq!(
+                app.world().get::<Node>(gauge.parts.fill).unwrap().width,
+                px(transport_gauge_width(current, total))
+            );
+        }
+        assert_eq!(before, last_changed(app.world()));
+        Ok(())
     }
 }
