@@ -45,13 +45,8 @@ pub fn strategic_map_beginning_context() -> LegacyGameStateContext {
     }
 }
 
-/// Test the generated scenes with the installed resources and no renderer.
-pub fn retail_app(initial: crate::AppState) -> anyhow::Result<bevy::prelude::App> {
-    use crate::{RetailAssetsResource, RetailFonts, ui};
+fn headless_app() -> bevy::prelude::App {
     use bevy::prelude::*;
-    let assets = imperialism_formats::RetailAssets::open(std::env::var("IMPERIALISM_RETAIL_DIR")?)?;
-    let mut fonts = Assets::default();
-    let retail_fonts = RetailFonts::load(&assets, &mut fonts)?;
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -59,19 +54,46 @@ pub fn retail_app(initial: crate::AppState) -> anyhow::Result<bevy::prelude::App
         AssetPlugin::default(),
         bevy::scene::ScenePlugin,
     ))
-    .insert_state(initial)
-    .insert_resource(ui::GameCatalog(assets.game_data()?))
-    .insert_resource(RetailAssetsResource::new(assets))
-    .insert_resource(fonts)
-    .insert_resource(retail_fonts)
     .init_resource::<Assets<Image>>()
-    .init_resource::<Assets<AudioSource>>()
-    .init_resource::<ui::GamePreferences>()
-    .init_resource::<ui::cursor::RequestedCursor>()
-    .add_plugins((
-        ui::UiWindowPlugin,
-        ui::RetailUiPlugin,
-        crate::media::ImperialismMediaPlugin,
-    ));
+    .init_resource::<Assets<AudioSource>>();
+    app
+}
+
+/// Same plugins, assets and initial state as a cold launch, without a renderer.
+pub(super) fn game_app(save_dir: std::path::PathBuf) -> anyhow::Result<bevy::prelude::App> {
+    use bevy::prelude::*;
+    let assets = imperialism_formats::RetailAssets::open(std::env::var("IMPERIALISM_RETAIL_DIR")?)?;
+    let mut app = headless_app();
+    app.init_resource::<Assets<Font>>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<bevy::input_focus::InputFocus>()
+        .init_resource::<bevy::input_focus::InputFocusVisible>();
+    app.world_mut()
+        .spawn((Window::default(), bevy::window::PrimaryWindow));
+    crate::configure_game(&mut app, assets, None, save_dir)?;
+    Ok(app)
+}
+
+/// Test the generated scenes with the installed resources and no renderer.
+pub fn retail_app(initial: crate::AppState) -> anyhow::Result<bevy::prelude::App> {
+    use crate::{RetailAssetsResource, RetailFonts, ui};
+    use bevy::prelude::*;
+    let assets = imperialism_formats::RetailAssets::open(std::env::var("IMPERIALISM_RETAIL_DIR")?)?;
+    let mut fonts = Assets::default();
+    let retail_fonts = RetailFonts::load(&assets, &mut fonts)?;
+    let mut app = headless_app();
+    app.insert_state(initial)
+        .insert_resource(ui::GameCatalog(assets.game_data()?))
+        .insert_resource(RetailAssetsResource::new(assets))
+        .insert_resource(fonts)
+        .insert_resource(retail_fonts)
+        .init_resource::<ui::GamePreferences>()
+        .init_resource::<ui::cursor::RequestedCursor>()
+        .add_plugins((
+            ui::UiWindowPlugin,
+            ui::RetailUiPlugin,
+            crate::media::ImperialismMediaPlugin,
+        ));
     Ok(app)
 }

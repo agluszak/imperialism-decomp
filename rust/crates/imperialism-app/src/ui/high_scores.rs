@@ -85,6 +85,9 @@ fn score_cells(table: HighScoreTable) -> impl Iterator<Item = (i32, i32, String)
 }
 
 fn close(_: On<Activate>, session: Option<ResMut<GameSession>>, mut navigation: TurnNavigation) {
+    if navigation.is_leaving_screen() {
+        return;
+    }
     if let Some(mut session) = session {
         let stop = session.game.close_high_scores();
         navigation.apply(&mut session.game, stop);

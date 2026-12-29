@@ -281,6 +281,9 @@ fn on_game_score_close(
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,
 ) {
+    if navigation.is_leaving_screen() {
+        return;
+    }
     let stop = session.game.close_game_score();
     navigation.apply(&mut session.game, stop);
 }

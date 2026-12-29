@@ -648,6 +648,9 @@ fn on_battle_report_close(
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,
 ) {
+    if navigation.is_leaving_screen() {
+        return;
+    }
     if let Some(destination) = session.optional_report_return() {
         navigation.next.set(destination);
         return;
