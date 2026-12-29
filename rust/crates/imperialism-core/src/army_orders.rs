@@ -1,14 +1,7 @@
 //! Strategic army map orders (`TArmyMgr` interaction methods, not combat execution).
 
 use crate::combat_moves::{set_unit_order, stationed_chain_ids};
-use crate::military_phase::tactical_category;
 use crate::*;
-
-const UNIT_ORDER_IDLE: MilitaryOrderCode = MilitaryOrderCode::Idle;
-const UNIT_ORDER_REDEPLOY: MilitaryOrderCode = MilitaryOrderCode::Redeploy;
-const UNIT_ORDER_SLEEP: MilitaryOrderCode = MilitaryOrderCode::Sleep;
-const UNIT_ORDER_LATR: MilitaryOrderCode = MilitaryOrderCode::Latr;
-const UNIT_ORDER_DONE: MilitaryOrderCode = MilitaryOrderCode::Done;
 
 const HEX_COL_DELTA: HexDirectionTable<i16> = HexDirectionTable::from_array([1, 2, 1, -1, -2, -1]);
 const HEX_ROW_DELTA: HexDirectionTable<i16> = HexDirectionTable::from_array([-1, 0, 1, 1, 0, -1]);
@@ -17,7 +10,7 @@ const HEX_ROW_DELTA: HexDirectionTable<i16> = HexDirectionTable::from_array([-1,
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(i32)]
 pub enum ArmyIdleOrderMode {
-    /// `dfnd` → `SetOrdersForIdleUnitsOnPendingTile(2)` / `UNIT_ORDER_SLEEP`.
+    /// `dfnd` → `SetOrdersForIdleUnitsOnPendingTile(2)` / `MilitaryOrderCode::Sleep`.
     Sleep = 2,
     /// `latr` → retail unitOrder 3.
     Latr = 3,
@@ -33,6 +26,13 @@ impl ArmyIdleOrderMode {
             Self::Done => MilitaryOrderCode::Done,
         }
     }
+}
+
+/// Change the number of idle units in one tactical category.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ArmyAvailabilityChange {
+    Increase,
+    Decrease,
 }
 
 /// `TArmyMgr::ComputeMapCursorStateIndex` / `ComputeCivilianMapCursorStateIndex` results.
@@ -119,19 +119,49 @@ pub enum ArmyMapClickOutcome {
     OrderRejected(ArmyOrderIssue),
 }
 
+impl MapMgr {
+    fn provinces_are_adjacent(&self, a: ProvinceId, b: ProvinceId) -> bool {
+        self.provinces[a].adjacency().contains(&b)
+    }
+}
+
+impl MilitaryUnitState {
+    fn is_idle_movable(&self) -> bool {
+        self.order.code() == MilitaryOrderCode::Idle && !self.unit_type().is_militia_category()
+    }
+}
+
 impl GameState {
-    /// `TArmyToolbar::SetProvince` count walk over the stationed-unit chain.
+    /// Units in a province, without sorting into tactical order.
+    pub fn stationed_units(
+        &self,
+        province: ProvinceId,
+    ) -> impl Iterator<Item = &MilitaryUnitState> {
+        self.military_units
+            .values()
+            .filter(move |unit| unit.stationed_province() == Some(province))
+    }
+
+    fn stationed_units_mut(
+        &mut self,
+        province: ProvinceId,
+    ) -> impl Iterator<Item = &mut MilitaryUnitState> {
+        self.military_units
+            .values_mut()
+            .filter(move |unit| unit.stationed_province() == Some(province))
+    }
+
+    /// `TArmyToolbar::SetProvince` category totals and available units.
     pub fn army_toolbar_counts(&self, province: ProvinceId) -> ArmyToolbarCounts {
         let mut counts = ArmyToolbarCounts::default();
-        for id in stationed_chain_ids(&self.military_units, province) {
-            let unit = &self.military_units[&id];
-            let category = tactical_category(unit.unit_type());
+        for unit in self.stationed_units(province) {
+            let category = unit.unit_type().tactical_category();
             match unit.order.code() {
-                UNIT_ORDER_IDLE => {
+                MilitaryOrderCode::Idle => {
                     counts.available[category] += 1;
                     counts.totals[category] += 1;
                 }
-                UNIT_ORDER_SLEEP | UNIT_ORDER_LATR | UNIT_ORDER_DONE => {
+                MilitaryOrderCode::Sleep | MilitaryOrderCode::Latr | MilitaryOrderCode::Done => {
                     counts.totals[category] += 1;
                 }
                 _ => {}
@@ -155,81 +185,42 @@ impl GameState {
         province: ProvinceId,
         mode: ArmyIdleOrderMode,
     ) {
-        let ids = stationed_chain_ids(&self.military_units, province);
-        for id in ids {
-            if self.military_units[&id].order.code() == UNIT_ORDER_IDLE {
-                set_unit_order(
-                    self.military_units
-                        .get_mut(&id)
-                        .expect("stationed unit remains live"),
-                    mode.order(),
-                    None,
-                );
+        for unit in self.stationed_units_mut(province) {
+            if unit.order.code() == MilitaryOrderCode::Idle {
+                set_unit_order(unit, mode.order(), None);
             }
         }
     }
 
-    /// `TArmyMgr::ActivateFirstIdleTacticalUnitByCategoryAtTile`.
-    pub fn activate_first_idle_unit_by_category(
+    /// `TArmyMgr::DeSelectUnitType` and `SelectUnitType` change the first
+    /// eligible unit in chain order and return the resulting idle count.
+    pub fn adjust_army_availability(
         &mut self,
         province: ProvinceId,
         category: ArmyUnitCategory,
+        change: ArmyAvailabilityChange,
     ) -> i16 {
-        let ids = stationed_chain_ids(&self.military_units, province);
-        let mut activated = false;
-        let mut remaining = 0_i16;
-        for id in ids {
-            let unit = &self.military_units[&id];
-            if tactical_category(unit.unit_type()) != category
-                || unit.order.code() != UNIT_ORDER_IDLE
-            {
-                continue;
-            }
-            if activated {
-                remaining += 1;
-            } else {
-                set_unit_order(
-                    self.military_units
-                        .get_mut(&id)
-                        .expect("stationed unit remains live"),
-                    UNIT_ORDER_DONE,
-                    None,
-                );
-                activated = true;
-            }
-        }
-        remaining
-    }
+        use MilitaryOrderCode::{Done, Idle, Latr, Sleep};
 
-    /// `TArmyMgr::ActivateFirstActiveTacticalUnitByCategoryAtTile`.
-    pub fn activate_first_active_unit_by_category(
-        &mut self,
-        province: ProvinceId,
-        category: ArmyUnitCategory,
-    ) -> i16 {
-        let ids = stationed_chain_ids(&self.military_units, province);
-        let mut deactivated = false;
-        let mut idle = 0_i16;
-        for id in ids {
-            if tactical_category(self.military_units[&id].unit_type()) != category {
+        let mut changed = false;
+        let mut idle = 0;
+        for id in stationed_chain_ids(&self.military_units, province) {
+            let unit = &mut self.military_units[&id];
+            if unit.unit_type().tactical_category() != category {
                 continue;
             }
-            let order = self.military_units[&id].order.code();
-            if order == UNIT_ORDER_IDLE {
-                idle += 1;
-            } else if matches!(order, UNIT_ORDER_SLEEP | UNIT_ORDER_LATR | UNIT_ORDER_DONE)
-                && !deactivated
-            {
-                set_unit_order(
-                    self.military_units
-                        .get_mut(&id)
-                        .expect("stationed unit remains live"),
-                    UNIT_ORDER_IDLE,
-                    None,
-                );
-                deactivated = true;
-                idle += 1;
+            if !changed {
+                let next = match (change, unit.order.code()) {
+                    (ArmyAvailabilityChange::Increase, Sleep | Latr | Done) => Some(Idle),
+                    (ArmyAvailabilityChange::Decrease, Idle) => Some(Done),
+                    _ => None,
+                };
+                if let Some(order) = next {
+                    set_unit_order(unit, order, None);
+                    changed = true;
+                }
             }
+            idle += i16::from(unit.order.code() == Idle);
         }
         idle
     }
@@ -240,20 +231,13 @@ impl GameState {
         let Some(province) = province else {
             return;
         };
-        let ids = stationed_chain_ids(&self.military_units, province);
-        for id in ids {
-            let order = self.military_units[&id].order.code();
-            if matches!(order, UNIT_ORDER_LATR | UNIT_ORDER_DONE)
-                && tactical_category(self.military_units[&id].unit_type())
-                    != ArmyUnitCategory::Garrison
+        for unit in self.stationed_units_mut(province) {
+            if matches!(
+                unit.order.code(),
+                MilitaryOrderCode::Latr | MilitaryOrderCode::Done
+            ) && unit.unit_type().tactical_category() != ArmyUnitCategory::Garrison
             {
-                set_unit_order(
-                    self.military_units
-                        .get_mut(&id)
-                        .expect("stationed unit remains live"),
-                    UNIT_ORDER_IDLE,
-                    None,
-                );
+                set_unit_order(unit, MilitaryOrderCode::Idle, None);
             }
         }
     }
@@ -261,8 +245,8 @@ impl GameState {
     /// `TArmyMgr::ResetCycle`.
     pub fn reset_army_cycle(&mut self, nation: NationId) {
         for unit in self.military_units.values_mut() {
-            if unit.owner_nation() == nation && unit.order.code() == UNIT_ORDER_LATR {
-                set_unit_order(unit, UNIT_ORDER_IDLE, None);
+            if unit.owner_nation() == nation && unit.order.code() == MilitaryOrderCode::Latr {
+                set_unit_order(unit, MilitaryOrderCode::Idle, None);
             }
         }
     }
@@ -288,25 +272,17 @@ impl GameState {
 
     /// `TArmyMgr::ClearNationArmyActionModesAndCycleSelection` unit walk (cycle is app-side).
     pub fn clear_nation_army_action_modes(&mut self, nation: NationId) {
-        let regions: Vec<ProvinceId> = self
-            .nation(nation)
-            .map(|common| common.owned_regions().to_vec())
-            .unwrap_or_default();
-        for province in regions {
-            let ids = stationed_chain_ids(&self.military_units, province);
-            for id in ids {
-                let unit = &self.military_units[&id];
-                if !unit.unit_type().is_militia_category()
-                    && unit.order.code() != UNIT_ORDER_REDEPLOY
-                {
-                    set_unit_order(
-                        self.military_units
-                            .get_mut(&id)
-                            .expect("stationed unit remains live"),
-                        UNIT_ORDER_IDLE,
-                        None,
-                    );
-                }
+        let Some(owner) = self.nations.common(nation) else {
+            return;
+        };
+        for unit in self.military_units.values_mut() {
+            if unit
+                .stationed_province()
+                .is_some_and(|province| owner.owned_regions().contains(&province))
+                && !unit.unit_type().is_militia_category()
+                && unit.order.code() != MilitaryOrderCode::Redeploy
+            {
+                set_unit_order(unit, MilitaryOrderCode::Idle, None);
             }
         }
     }
@@ -382,7 +358,7 @@ impl GameState {
                 ArmyMapClickOutcome::SelectedProvince(target)
             }
             ArmyMapCursorState::FriendlyAdjacent | ArmyMapCursorState::FriendlyNonAdjacent => {
-                if self.provinces_are_adjacent(pending, target) {
+                if self.map.provinces_are_adjacent(pending, target) {
                     match self.select_movable_units_on_province(pending, target, false) {
                         ArmyOrderIssue::Issued => ArmyMapClickOutcome::IssuedOrders,
                         other => ArmyMapClickOutcome::OrderRejected(other),
@@ -496,7 +472,7 @@ impl GameState {
             if !has_movable {
                 return ArmyMapCursorState::EmptyOrBlocked;
             }
-            return if self.provinces_are_adjacent(pending, city) {
+            return if self.map.provinces_are_adjacent(pending, city) {
                 ArmyMapCursorState::FriendlyAdjacent
             } else {
                 ArmyMapCursorState::FriendlyNonAdjacent
@@ -518,7 +494,7 @@ impl GameState {
         if !self.at_war(pending_owner, city_owner) {
             return ArmyMapCursorState::EmptyOrBlocked;
         }
-        if self.provinces_are_adjacent(pending, city)
+        if self.map.provinces_are_adjacent(pending, city)
             || MajorNationId::from_nation(pending_owner)
                 .is_some_and(|major| self.map.provinces[city].explored_by_majors()[major])
         {
@@ -533,18 +509,10 @@ impl GameState {
         to: ProvinceId,
         hostile_overlay: bool,
     ) -> ArmyOrderIssue {
-        let ids = stationed_chain_ids(&self.military_units, from);
         let mut found = false;
-        for id in ids {
-            let unit = &self.military_units[&id];
-            if unit.order.code() == UNIT_ORDER_IDLE && !unit.unit_type().is_militia_category() {
-                set_unit_order(
-                    self.military_units
-                        .get_mut(&id)
-                        .expect("stationed unit remains live"),
-                    UNIT_ORDER_REDEPLOY,
-                    Some(to),
-                );
+        for unit in self.stationed_units_mut(from) {
+            if unit.is_idle_movable() {
+                set_unit_order(unit, MilitaryOrderCode::Redeploy, Some(to));
                 found = true;
             }
         }
@@ -589,7 +557,7 @@ impl GameState {
         if cost == 0 {
             return ArmyOrderIssue::NoMovableUnits;
         }
-        if !self.provinces_are_adjacent(from, to) {
+        if !self.map.provinces_are_adjacent(from, to) {
             if !self.province_has_port(from) {
                 return ArmyOrderIssue::NoPort;
             }
@@ -623,26 +591,18 @@ impl GameState {
         };
         let same_owner = self.map.provinces[dest].owner() == Some(nation);
         let mut refund = 0_i32;
-        let ids: Vec<_> = self.military_units.keys().copied().collect();
-        for id in ids {
-            let unit = &self.military_units[&id];
+        for unit in self.military_units.values_mut() {
             if unit.owner_nation() != nation || unit.order.target() != Some(dest) {
                 continue;
             }
             if same_owner
                 && unit
                     .stationed_province()
-                    .is_some_and(|from| !self.provinces_are_adjacent(from, dest))
+                    .is_some_and(|from| !self.map.provinces_are_adjacent(from, dest))
             {
                 refund += unit.unit_type().arms_carried();
             }
-            set_unit_order(
-                self.military_units
-                    .get_mut(&id)
-                    .expect("ordered unit remains live"),
-                UNIT_ORDER_IDLE,
-                None,
-            );
+            set_unit_order(unit, MilitaryOrderCode::Idle, None);
         }
         if refund != 0
             && let Some(major) = MajorNationId::from_nation(nation)
@@ -711,12 +671,8 @@ impl GameState {
     }
 
     fn idle_movable_arms_cost(&self, province: ProvinceId) -> i32 {
-        stationed_chain_ids(&self.military_units, province)
-            .into_iter()
-            .map(|id| &self.military_units[&id])
-            .filter(|unit| {
-                unit.order.code() == UNIT_ORDER_IDLE && !unit.unit_type().is_militia_category()
-            })
+        self.stationed_units(province)
+            .filter(|unit| unit.is_idle_movable())
             .map(|unit| unit.unit_type().arms_carried())
             .sum()
     }
@@ -726,27 +682,19 @@ impl GameState {
             .values()
             .filter(|unit| {
                 unit.owner_nation() == nation
-                    && unit.order.code() == UNIT_ORDER_REDEPLOY
+                    && unit.order.code() == MilitaryOrderCode::Redeploy
                     && unit.order.target() == Some(dest)
                     && unit
                         .stationed_province()
-                        .is_some_and(|from| !self.provinces_are_adjacent(from, dest))
+                        .is_some_and(|from| !self.map.provinces_are_adjacent(from, dest))
             })
             .map(|unit| unit.unit_type().arms_carried())
             .sum()
     }
 
     fn has_idle_movable_unit(&self, province: ProvinceId) -> bool {
-        stationed_chain_ids(&self.military_units, province)
-            .into_iter()
-            .map(|id| &self.military_units[&id])
-            .any(|unit| {
-                unit.order.code() == UNIT_ORDER_IDLE && !unit.unit_type().is_militia_category()
-            })
-    }
-
-    fn provinces_are_adjacent(&self, a: ProvinceId, b: ProvinceId) -> bool {
-        self.map.provinces[a].adjacency().contains(&b)
+        self.stationed_units(province)
+            .any(MilitaryUnitState::is_idle_movable)
     }
 
     fn province_permits_army_selection(&self, province: ProvinceId, nation: NationId) -> bool {
@@ -954,43 +902,52 @@ mod tests {
     }
 
     #[test]
-    fn category_arrows_toggle_first_matching_unit() {
+    fn category_arrows_change_only_the_first_eligible_unit_in_chain_order() {
         let mut state = game_state();
         let province = ProvinceId::new(3);
         own(&mut state, province);
-        place_unit(&mut state, MilitaryUnitKind::Regulars, province, 0);
-        place_unit(&mut state, MilitaryUnitKind::Regulars, province, 0);
-        let remaining =
-            state.activate_first_idle_unit_by_category(province, ArmyUnitCategory::LineInfantry);
-        assert_eq!(remaining, 1);
-        let codes: Vec<MilitaryOrderCode> = state
-            .military_units
-            .values()
-            .map(|unit| unit.order.code())
-            .collect();
-        assert_eq!(
-            codes
-                .iter()
-                .filter(|&&code| code == MilitaryOrderCode::Done)
-                .count(),
-            1
-        );
-        assert_eq!(
-            codes
-                .iter()
-                .filter(|&&code| code == MilitaryOrderCode::Idle)
-                .count(),
-            1
-        );
-        let idle =
-            state.activate_first_active_unit_by_category(province, ArmyUnitCategory::LineInfantry);
-        assert_eq!(idle, 2);
-        assert!(
-            state
-                .military_units
-                .values()
-                .all(|unit| unit.order.code() == MilitaryOrderCode::Idle)
-        );
+        let first = place_unit(&mut state, MilitaryUnitKind::Regulars, province, 0);
+        let second = place_unit(&mut state, MilitaryUnitKind::Regulars, province, 0);
+        let redeploying = place_unit(&mut state, MilitaryUnitKind::Regulars, province, 1);
+        let other = place_unit(&mut state, MilitaryUnitKind::Minutemen, province, 0);
+        let category = ArmyUnitCategory::LineInfantry;
+        use ArmyAvailabilityChange::{Decrease, Increase};
+        use MilitaryOrderCode::{Done, Idle, Latr, Redeploy, Sleep};
+
+        // Retail SelectUnitType and DeSelectUnitType, including both limits.
+        let check =
+            |state: &mut GameState, change, remaining: i16, orders: [MilitaryOrderCode; 2]| {
+                assert_eq!(
+                    state.adjust_army_availability(province, category, change),
+                    remaining
+                );
+                assert_eq!(
+                    [first, second].map(|id| state.military_units[&id].order.code()),
+                    orders
+                );
+                assert_eq!(state.military_units[&redeploying].order.code(), Redeploy);
+                assert_eq!(state.military_units[&other].order.code(), Idle);
+                assert_eq!(
+                    state.army_toolbar_counts(province).available[category],
+                    i32::from(remaining)
+                );
+                assert_eq!(
+                    [first, second].map(|id| state.military_units[&id].order.target()),
+                    [None; 2]
+                );
+            };
+        check(&mut state, Decrease, 1, [Idle, Done]);
+        check(&mut state, Decrease, 0, [Done, Done]);
+        check(&mut state, Decrease, 0, [Done, Done]);
+        check(&mut state, Increase, 1, [Done, Idle]);
+        check(&mut state, Increase, 2, [Idle, Idle]);
+        check(&mut state, Increase, 2, [Idle, Idle]);
+
+        set_unit_order(&mut state.military_units[&first], Sleep, None);
+        set_unit_order(&mut state.military_units[&second], Latr, None);
+        check(&mut state, Increase, 1, [Sleep, Idle]);
+        check(&mut state, Increase, 2, [Idle, Idle]);
+        check(&mut state, Increase, 2, [Idle, Idle]);
     }
 
     #[test]
@@ -1140,7 +1097,7 @@ mod tests {
                 .expect("first unit")
                 .order
                 .code(),
-            UNIT_ORDER_REDEPLOY
+            MilitaryOrderCode::Redeploy
         );
         assert_eq!(
             state

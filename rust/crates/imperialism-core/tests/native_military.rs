@@ -535,7 +535,11 @@ struct ArmyCategoryCase {
 #[ignore = "requires the native C++ oracle"]
 fn army_select_category() {
     compare_native("army_select_category", |state, case: ArmyCategoryCase| {
-        i32::from(state.activate_first_idle_unit_by_category(case.province, case.category))
+        i32::from(state.adjust_army_availability(
+            case.province,
+            case.category,
+            ArmyAvailabilityChange::Decrease,
+        ))
     })
     .unwrap();
 }

@@ -2,8 +2,7 @@
 //! `TSuperArmyRoster`, `InspectTaskForceDialog` / `NavalIntelligenceDialog`,
 //! `TNavyRoster` / `TSuperNavyRoster`).
 
-use crate::combat_moves::stationed_chain_ids;
-use crate::military_phase::tactical_category;
+use crate::combat_moves::{StationedUnits, stationed_chain_ids};
 use crate::*;
 use enum_map::Enum;
 
@@ -119,9 +118,8 @@ impl GameState {
     /// Stationed-unit category counts for MapView 3100.
     pub fn army_report_model(&self, province: ProvinceId) -> ArmyReportModel {
         let mut counts = ArmyCategoryTable::<i32>::default();
-        for id in stationed_chain_ids(&self.military_units, province) {
-            let unit = &self.military_units[&id];
-            counts[tactical_category(unit.unit_type())] += 1;
+        for unit in self.stationed_units(province) {
+            counts[unit.unit_type().tactical_category()] += 1;
         }
         let composition = ArmyUnitCategory::all()
             .filter_map(|category| {
@@ -143,18 +141,18 @@ impl GameState {
         let units = stationed_chain_ids(&self.military_units, province)
             .into_iter()
             .filter_map(|id| {
-                let unit = self.military_units.get(&id)?;
-                if unit.order.code() == MilitaryOrderCode::Redeploy {
+                let unit = &self.military_units[&id];
+                let order = unit.order.code();
+                if order == MilitaryOrderCode::Redeploy {
                     return None;
                 }
-                let order = unit.order.code();
                 Some(GarrisonRow {
                     unit: id,
                     name: unit.name().to_owned(),
                     kind: unit.unit_type(),
                     order,
                     idle: order == MilitaryOrderCode::Idle,
-                    militia: tactical_category(unit.unit_type()) == ArmyUnitCategory::Garrison,
+                    militia: unit.unit_type().tactical_category() == ArmyUnitCategory::Garrison,
                     can_upgrade: self.unit_can_upgrade(unit),
                 })
             })
@@ -169,19 +167,20 @@ impl GameState {
     /// Every unit stationed in a province owned by the active nation.
     pub fn army_roster_model(&self) -> ArmyRosterModel {
         let nation = self.turn.active_nation;
+        let stationed = StationedUnits::from_units(&self.military_units);
         let mut units = Vec::new();
         for province in ProvinceId::all() {
-            if self.normalized_province_owner(province) != Some(nation) {
+            let chain = stationed.in_province(province);
+            if chain.is_empty() || self.normalized_province_owner(province) != Some(nation) {
                 continue;
             }
-            let city_name = self.province_display_name(province);
-            for id in stationed_chain_ids(&self.military_units, province) {
+            for &id in chain {
                 let unit = &self.military_units[&id];
                 units.push(ArmyRosterRow {
                     unit: id,
                     name: unit.name().to_owned(),
                     province,
-                    city_name: city_name.clone(),
+                    city_name: self.province_display_name(province),
                     can_upgrade: self.unit_can_upgrade(unit),
                 });
             }
@@ -214,7 +213,7 @@ impl GameState {
         let Some(state) = self.military_units.get(&unit) else {
             return;
         };
-        if tactical_category(state.unit_type()) == ArmyUnitCategory::Garrison {
+        if state.unit_type().tactical_category() == ArmyUnitCategory::Garrison {
             return;
         }
         let next = if state.order.code() == MilitaryOrderCode::Idle {
@@ -620,6 +619,40 @@ mod tests {
                 .map(|row| (row.name.as_str(), row.province, row.city_name.as_str()))
                 .collect::<Vec<_>>(),
             [("First", first, "City1"), ("Later", second, "City5")]
+        );
+    }
+
+    #[test]
+    fn garrison_and_roster_order_each_province_by_category_then_newest_first() {
+        let mut state = game_state();
+        let first = ProvinceId::new(1);
+        let second = ProvinceId::new(5);
+        own(&mut state, first);
+        own(&mut state, second);
+        let mut add = |province, kind, name| {
+            place_unit(&mut state, kind, province, MilitaryOrderCode::Idle, name)
+        };
+        let cavalry = add(first, MilitaryUnitKind::Hussars, "Cavalry");
+        let regulars = add(first, MilitaryUnitKind::Regulars, "Line");
+        let other = add(second, MilitaryUnitKind::Regulars, "Other");
+        let militia = add(first, MilitaryUnitKind::Minutemen, "Militia");
+        let rifles = add(first, MilitaryUnitKind::RifleInfantry, "Rifles");
+        let newer = add(second, MilitaryUnitKind::Regulars, "Newer");
+
+        let garrison = |province| {
+            state
+                .garrison_model(province)
+                .units
+                .into_iter()
+                .map(|row| row.unit)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(garrison(first), [militia, rifles, regulars, cavalry]);
+        assert_eq!(garrison(second), [newer, other]);
+        let roster = state.army_roster_model();
+        assert_eq!(
+            roster.units.iter().map(|row| row.unit).collect::<Vec<_>>(),
+            [militia, rifles, regulars, cavalry, newer, other]
         );
     }
 

@@ -934,7 +934,7 @@ impl GameState {
 
     fn activate_military_ability(&mut self, nation: MajorNationId, kind: MilitaryUnitKind) {
         self.technology.military_unit_ability_active_by_nation[nation][kind] = true;
-        let group = crate::military_phase::tactical_category(kind);
+        let group = kind.tactical_category();
         self.technology.selected_capability_slots[nation][group] = kind;
         if let Some(category) = military_recruitment_category(group) {
             let previous =
@@ -951,9 +951,7 @@ impl GameState {
     fn upgrade_matching_category_units(&mut self, nation: MajorNationId, group: ArmyUnitCategory) {
         let mut ids = Vec::new();
         for (&id, unit) in &self.military_units {
-            if unit.nation() == nation.nation()
-                && crate::military_phase::tactical_category(unit.unit_type()) == group
-            {
+            if unit.nation() == nation.nation() && unit.unit_type().tactical_category() == group {
                 ids.push(id);
             }
         }

@@ -279,7 +279,7 @@ impl GameState {
                 .values()
                 .filter(|unit| {
                     unit.stationed_province == Some(province)
-                        && tactical_category(unit.unit_type) == ArmyUnitCategory::Garrison
+                        && unit.unit_type.tactical_category() == ArmyUnitCategory::Garrison
                 })
                 .count();
             if garrison < threshold {
@@ -356,10 +356,6 @@ pub(crate) fn is_recruit_quarter_tick_gate(tick: i32) -> bool {
     mod4 ^= sign;
     mod4 -= sign;
     mod4 == 2
-}
-
-pub(crate) fn tactical_category(kind: MilitaryUnitKind) -> ArmyUnitCategory {
-    kind.tactical_category()
 }
 
 pub(crate) fn strategic_combat_class(kind: MilitaryUnitKind) -> StrategicCombatClass {
