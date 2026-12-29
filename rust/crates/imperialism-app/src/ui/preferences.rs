@@ -212,27 +212,15 @@ fn bind_preferences(
             .entity(slider_root)
             .insert(HoverHelpText(assets.ui_string(0x2743, hover)))
             .remove::<InteractionDisabled>();
-        let write_on_drag = matches!(slot, PreferenceSlot::MusicVolume);
         commands
             .entity(input)
             .insert(SliderValue(f32::from(prefs.values[slot])))
             .observe(slider_self_update)
-            .remove::<InteractionDisabled>()
-            .observe(
-                move |change: On<ValueChange<f32>>,
-                      mut prefs: ResMut<GamePreferences>,
-                      mut commands: Commands,
-                      mut audio: RetailAudioAssets| {
-                    if write_on_drag || change.is_final {
-                        prefs.values[slot] = change.value as i16;
-                    }
-                    if matches!(slot, PreferenceSlot::SoundVolume) && change.is_final {
-                        audio.play(&mut commands, SoundId::UI_CLICK);
-                    }
-                },
-            );
+            .remove::<InteractionDisabled>();
         input
     });
+    commands.entity(music).observe(on_music_volume);
+    commands.entity(sound).observe(on_sound_volume);
     commands.entity(root).insert(PreferencesView {
         music,
         sound,
@@ -254,6 +242,29 @@ fn bind_preferences(
     commands
         .entity(tree.find(root, fourcc!("opca")))
         .remove::<InteractionDisabled>();
+}
+
+fn on_music_volume(change: On<ValueChange<f32>>, prefs: ResMut<GamePreferences>) {
+    prefs
+        .map_unchanged(|prefs| &mut prefs.values[PreferenceSlot::MusicVolume])
+        .set_if_neq(change.value as i16);
+}
+
+fn on_sound_volume(
+    change: On<ValueChange<f32>>,
+    mut commands: Commands,
+    mut sound: ParamSet<(ResMut<GamePreferences>, RetailAudioAssets)>,
+) {
+    if !change.is_final {
+        return;
+    }
+    // Playback reads the volume from preferences. Finish the write before
+    // accessing that same resource through RetailAudioAssets.
+    sound
+        .p0()
+        .map_unchanged(|prefs| &mut prefs.values[PreferenceSlot::SoundVolume])
+        .set_if_neq(change.value as i16);
+    sound.p1().play(&mut commands, SoundId::UI_CLICK);
 }
 
 fn preference_row_is_on(prefs: &GamePreferences, row: usize) -> bool {
@@ -283,4 +294,62 @@ fn on_preferences_activate(
     prefs.values[PreferenceSlot::SoundVolume] =
         values.get(view.sound).expect("bound sound slider").0 as i16;
     next_state.set(returning.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn volume_controls_apply_music_live_but_preview_sound_only_on_release() -> anyhow::Result<()> {
+        let mut app = crate::ui::test_support::retail_app(AppState::Preferences)?;
+        app.add_plugins(PreferencesPlugin);
+        app.update();
+        let view = app
+            .world_mut()
+            .query::<&PreferencesView>()
+            .single(app.world())?;
+        let (music, sound) = (view.music, view.sound);
+        let change = |app: &mut App, source, value: f32, is_final| {
+            app.world_mut().trigger(ValueChange {
+                source,
+                value,
+                is_final,
+            });
+            app.world_mut().flush();
+        };
+        change(&mut app, music, 128., false);
+        assert_eq!(
+            app.world().resource::<GamePreferences>().music_volume(),
+            128
+        );
+        change(&mut app, sound, 25., false);
+        assert_eq!(app.world().get::<SliderValue>(sound).unwrap().0, 25.);
+        assert_eq!(
+            app.world()
+                .resource::<GamePreferences>()
+                .sound_volume_percent(),
+            100
+        );
+        let mut previews = app.world_mut().query::<&PlaybackSettings>();
+        assert!(previews.iter(app.world()).next().is_none());
+        change(&mut app, sound, 25., true);
+        assert_eq!(
+            app.world()
+                .resource::<GamePreferences>()
+                .sound_volume_percent(),
+            25
+        );
+        assert_eq!(previews.single(app.world())?.volume.to_linear(), 0.25);
+        change(&mut app, sound, 0., true);
+        assert_eq!(
+            app.world()
+                .resource::<GamePreferences>()
+                .sound_volume_percent(),
+            0
+        );
+        assert_eq!(previews.iter(app.world()).count(), 1);
+        Ok(())
+    }
 }
