@@ -201,6 +201,16 @@ impl GreatPowerState {
         (treasury + self.diplomacy_budget_base / 100).max(0)
     }
 
+    /// Release a pending reservation and return the amount. A voluntary
+    /// replacement refunds it, while elimination leaves the treasury alone.
+    pub(crate) fn cancel_pending_grant(&mut self, target: NationId) -> i32 {
+        let amount = self.diplomacy_grants_by_nation[target]
+            .take()
+            .map_or(0, |grant| grant.amount);
+        self.grant_total_cost -= amount;
+        amount
+    }
+
     pub(crate) fn update_need_target(&mut self, resource: ResourceKind, value: i16) {
         let target = &mut self.need_target_by_type[resource];
         self.capacities.reserved_transport += value - *target;

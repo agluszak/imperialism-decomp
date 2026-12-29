@@ -336,7 +336,10 @@ impl GameState {
             }
             let major = self.nations.major_mut(peer);
             major.common.trade_policy_by_nation[target] = TradePolicyScore::NEUTRAL;
-            major.economy.diplomacy_grants_by_nation[target] = None;
+            // NewStatusFor removes the grant without a treasury refund.
+            // Also release its reservation, which retail leaves in CanAfford
+            // even though the grant can no longer be delivered.
+            major.economy.cancel_pending_grant(target);
             major.economy.diplomacy_policy_by_nation[target] = None;
             self.set_nation_pair_relationship(
                 peer.nation(),
@@ -632,6 +635,46 @@ mod tests {
     }
 
     #[test]
+    fn elimination_releases_only_the_lost_recurring_grant_without_refunding_it() {
+        let mut state = game_state();
+        let player = MajorNationId::new(0);
+        let ally = MajorNationId::new(1);
+        let lost = MajorNationId::new(4);
+        for id in [player, ally] {
+            state.nations.append_owned_region_during_construction(
+                id.nation(),
+                ProvinceId::new(u16::from(id.get())),
+            );
+        }
+        state.nations.major_mut(player).common.treasury = 20_000;
+        for (target, amount) in [(lost, 1_000), (ally, 3_000)] {
+            assert!(state.set_diplomacy_grant(
+                player,
+                target.nation(),
+                Some(DiplomacyGrant {
+                    amount,
+                    recurring: true,
+                }),
+            ));
+        }
+        // The first payment has settled and the next payment is already reserved.
+        assert_eq!(state.do_diplomacy(), DiplomacyPhaseResult::Resolved);
+        assert_eq!(state.nations.major(player).economy.grant_total_cost, 4_000);
+        assert_eq!(state.do_elimination_phase(), EliminationOutcome::Continue);
+        let major = state.nations.major(player);
+        assert_eq!(major.common.treasury, 12_000);
+        assert_eq!(
+            major.economy.diplomacy_grants_by_nation[lost.nation()],
+            None
+        );
+        assert_eq!(major.economy.grant_total_cost, 3_000);
+
+        assert_eq!(state.do_diplomacy(), DiplomacyPhaseResult::Resolved);
+        assert_eq!(state.nations.major(player).common.treasury, 9_000);
+        assert_eq!(state.nations.major(player).economy.grant_total_cost, 3_000);
+    }
+
+    #[test]
     fn partial_elimination_runs_city_and_research_for_the_remaining_powers() {
         let mut state = game_state();
         let player = MajorNationId::new(1);
@@ -861,11 +904,11 @@ mod tests {
             recurring: true,
         });
         for peer in [rival, protectorate, peaceful] {
+            assert!(state.set_diplomacy_grant(peer, target, grant));
             let major = state.nations.major_mut(peer);
             major.auto = Some(AutoGreatPowerState::default());
             major.economy.candidate_nation_flags[target] = 1;
             major.economy.diplomacy_policy_by_nation[target] = Some(DiplomacyPolicy::DeclareWar);
-            major.economy.diplomacy_grants_by_nation[target] = grant;
             major.common.trade_policy_by_nation[target] = TradePolicyScore::BOYCOTT;
         }
         let unrelated = NationId::new(0);
@@ -889,6 +932,8 @@ mod tests {
                 TradePolicyScore::NEUTRAL
             );
             assert_eq!(major.economy.diplomacy_grants_by_nation[target], None);
+            assert_eq!(major.economy.grant_total_cost, 0);
+            assert_eq!(major.common.treasury, 875);
             assert_eq!(major.economy.diplomacy_policy_by_nation[target], None);
             assert_eq!(major.economy.candidate_nation_flags[target], 0);
         }

@@ -412,7 +412,9 @@ impl GameState {
         }
     }
 
-    /// Credits a minor nation's resource-specific aid allocation.
+    /// Both precious metals and sales of raw goods include concessions in
+    /// the minor's supply after the investor is eliminated. Only surviving
+    /// powers collect the profits (`TMinor::InitializeTradeStatus`, `PurchaseItem`).
     pub fn add_aid_allocation(
         &mut self,
         nation: MajorNationId,
@@ -420,11 +422,14 @@ impl GameState {
         resource: ResourceKind,
         amount: i32,
     ) {
-        let MajorNation {
+        let Some(MajorNation {
             common,
             economy: major,
             ..
-        } = &mut self.nations.majors[&nation];
+        }) = self.nations.majors.get_mut(&nation)
+        else {
+            return;
+        };
         common.treasury += amount;
         major.aid_allocation_by_minor_nation[minor_nation][resource] += amount;
         major.aid_allocation_total += amount;
@@ -456,8 +461,8 @@ impl GameState {
             return false;
         }
 
-        major.grant_total_cost += proposed_amount - current_amount;
-        common.treasury += current_amount - proposed_amount;
+        common.treasury += major.cancel_pending_grant(target) - proposed_amount;
+        major.grant_total_cost += proposed_amount;
         major.diplomacy_grants_by_nation[target] = grant;
         true
     }
@@ -469,9 +474,10 @@ impl GameState {
             let recurring_grant = {
                 let major = &mut self.nations.majors[&nation].economy;
                 major.diplomacy_policy_by_nation[target] = None;
-                let grant = major.diplomacy_grants_by_nation[target];
-                major.diplomacy_grants_by_nation[target] = None;
-                grant.filter(|grant| grant.recurring)
+                // Payment already settled the reservation in give_grant_to.
+                major.diplomacy_grants_by_nation[target]
+                    .take()
+                    .filter(|grant| grant.recurring)
             };
 
             if let Some(grant) = recurring_grant {

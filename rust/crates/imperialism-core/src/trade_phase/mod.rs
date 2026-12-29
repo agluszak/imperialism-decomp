@@ -683,6 +683,74 @@ mod tests {
     }
 
     #[test]
+    fn eliminated_investor_still_contributes_supply_but_receives_no_trade_payments() {
+        let mut state = game_state();
+        let buyer = MajorNationId::new(0);
+        let investor = MajorNationId::new(1);
+        let eliminated = MajorNationId::new(4);
+        for id in [buyer, investor] {
+            state.nations.append_owned_region_during_construction(
+                id.nation(),
+                ProvinceId::new(u16::from(id.get())),
+            );
+        }
+        let minor = MinorNationId::new(7);
+        state.nations.minors.insert(
+            minor,
+            MinorNation {
+                common: NationCommonState::from_parts(
+                    String::new(),
+                    CountryStatus::Independent,
+                    vec![ProvinceId::new(7)],
+                    0,
+                    None,
+                    NationTable::default(),
+                ),
+                consortium_members: [minor; 4],
+                trade: MinorTradeState::default(),
+            },
+        );
+        for (index, company) in [(2, eliminated), (3, investor)] {
+            let tile = &mut state.map.tiles[index];
+            tile.owner_nation = Some(TileOwnerTag::from_nation(minor.nation()));
+            tile.secondary_owner_nation = Some(company);
+            tile.edge_resources = [Some(ResourceKind::Gold), Some(ResourceKind::Coal)];
+            tile.development.extractive = DevelopmentLevel::new(2);
+        }
+        state.diplomacy.standings[minor.nation()][investor.nation()] = 255;
+        let player = state.nations.major_mut(buyer);
+        seed_merchant_capacity(&mut player.city);
+        player.economy.remembered_trade_offers_by_resource[ResourceKind::Coal] = -1;
+
+        assert_eq!(state.do_elimination_phase(), EliminationOutcome::Continue);
+        assert!(!state.nations.major_is_present(eliminated));
+        let TradeProgress::Offer(offer) = state.begin_trade_phase() else {
+            panic!("expected the minor's coal offer");
+        };
+        assert_eq!(offer.commodity, TradeCommodity::Coal);
+        assert_eq!(offer.amount, 8);
+        assert_eq!(
+            state.nations.minors[&minor].trade.current_supply[ResourceKind::Gold],
+            4
+        );
+        assert_eq!(
+            state.reply_to_trade_offer(offer.amount, false),
+            TradeProgress::Complete
+        );
+        let payments = &state
+            .nations
+            .major(investor)
+            .economy
+            .aid_allocation_by_minor_nation[minor];
+        assert_eq!(payments[ResourceKind::Gold], 400);
+        assert_eq!(payments[ResourceKind::Coal], 4 * i32::from(offer.price));
+        assert_eq!(
+            state.nations.minors[&minor].trade.grant_deltas[ResourceKind::Coal],
+            -8
+        );
+    }
+
+    #[test]
     fn rejecting_a_human_offer_resumes_and_can_complete() {
         let mut state = human_clothing_offer_state();
         let TradeProgress::Offer(_) = state.begin_trade_phase() else {
