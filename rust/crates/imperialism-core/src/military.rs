@@ -624,22 +624,31 @@ fn class_diff(component: f32, target: i16, sum: f32) -> f32 {
 pub(crate) fn accumulate_unit_priority(
     unit: &MilitaryUnitState,
     scores: &mut ActionClassScores,
-    mut scale: f32,
+    scale: f32,
     weight: f32,
 ) {
     let UnitTypeStats {
         classes: stats,
         dampen,
     } = UNIT_TYPE_STATS[unit.unit_type()];
-    let quality = unit.experience();
-    let strength = unit.strength();
-    let dampen = 1.0 - f32::from(dampen) * weight * -0.0001;
-    scale *= f32::from(strength) * 0.002 * (1.0 - f32::from(quality / 100) * -0.1);
-    scores.infantry += f32::from(strength) * 0.002 * f32::from(stats.infantry) * scale * dampen;
-    scores.cavalry += f32::from(stats.cavalry) * scale * dampen;
-    scores.artillery += f32::from(stats.artillery) * scale;
-    scores.armor += f32::from(stats.armor) * scale;
-    scores.support += f32::from(stats.support) * scale * dampen;
+    // The retail code stores the two factors and each vector component as
+    // floats, but evaluates the products with double constants on the x87.
+    let strength = f64::from(unit.strength()) * 0.002;
+    let experience = 1.0 + f64::from(unit.experience() / 100) * 0.1;
+    let scale = f64::from((strength * experience * f64::from(scale)) as f32);
+    let dampen = f64::from((1.0 + f64::from(dampen) * f64::from(weight) * 0.0001) as f32);
+    let add = |score: &mut f32, attribute: i16, factor: f64| {
+        *score = (f64::from(*score) + f64::from(attribute) * factor) as f32;
+    };
+    add(
+        &mut scores.infantry,
+        stats.infantry,
+        strength * scale * dampen,
+    );
+    add(&mut scores.cavalry, stats.cavalry, scale * dampen);
+    add(&mut scores.artillery, stats.artillery, scale);
+    add(&mut scores.armor, stats.armor, scale);
+    add(&mut scores.support, stats.support, scale * dampen);
 }
 
 /// A ship in primary-list order. Runtime relationships use stable IDs; retail

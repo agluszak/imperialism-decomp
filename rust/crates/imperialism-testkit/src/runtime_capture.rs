@@ -25,8 +25,7 @@ impl RuntimeRun {
             .captures
             .get(name)
             .with_context(|| format!("runtime captures.json is missing {name}"))?;
-        serde_json::from_value(value.clone())
-            .with_context(|| format!("decoding runtime {name} capture"))
+        T::deserialize(value).with_context(|| format!("decoding runtime {name} capture"))
     }
 
     pub fn save_backed_game_state(&self, name: &str) -> Result<imperialism_core::GameState> {

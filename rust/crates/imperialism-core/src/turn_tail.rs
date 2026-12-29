@@ -120,14 +120,14 @@ impl GameState {
 
         let treasury = self.nations.majors[&nation].common.treasury;
         if treasury >= 0 {
-            self.nations.majors[&nation].economy.army_movement_budget = 0;
+            self.nations.majors[&nation].economy.pending_commitment_cost = 0;
             return false;
         }
 
         let drain = (199
             - i32::from(self.nations.majors[&nation].economy.escalation_counter) * treasury)
             / 200;
-        self.nations.majors[&nation].economy.army_movement_budget = drain;
+        self.nations.majors[&nation].economy.pending_commitment_cost = drain;
         self.nations.majors[&nation].common.treasury = treasury - drain;
         false
     }
@@ -413,6 +413,7 @@ mod tests {
         let nation = MajorNationId::new(0);
         state.nations.majors[&nation].auto = None;
         state.nations.majors[&nation].common.treasury = -100;
+        state.nations.majors[&nation].economy.army_movement_budget = 15;
         state.nations.majors[&nation].economy.diplomacy_budget_base = 50_000;
         state.nations.majors[&nation].economy.escalation_counter = 10;
         state.turn.difficulty = Difficulty::Easy;
@@ -422,6 +423,12 @@ mod tests {
         assert_eq!(state.nations.majors[&nation].common.treasury, -105);
         assert_eq!(
             state.nations.majors[&nation].economy.army_movement_budget,
+            15
+        );
+        assert_eq!(
+            state.nations.majors[&nation]
+                .economy
+                .pending_commitment_cost,
             5
         );
     }
@@ -476,14 +483,18 @@ mod tests {
         state.nations.majors[&nation].common.treasury = 500;
         state.nations.majors[&nation].economy.pressure_counter = 2;
         state.nations.majors[&nation].economy.escalation_counter = 10;
-        state.nations.majors[&nation].economy.army_movement_budget = 12;
+        state.nations.majors[&nation]
+            .economy
+            .pending_commitment_cost = 12;
         state.turn.difficulty = Difficulty::Easy;
 
         assert!(!state.update_great_power_pressure(nation));
         assert_eq!(state.nations.majors[&nation].economy.pressure_counter, 0);
         assert_eq!(state.nations.majors[&nation].economy.escalation_counter, 8);
         assert_eq!(
-            state.nations.majors[&nation].economy.army_movement_budget,
+            state.nations.majors[&nation]
+                .economy
+                .pending_commitment_cost,
             0
         );
     }

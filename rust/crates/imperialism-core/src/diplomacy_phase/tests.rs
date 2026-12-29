@@ -102,7 +102,7 @@ fn optional_phase_skips_absent_nations_and_protectorates_only_among_great_powers
 #[test]
 fn grant_to_a_peer_transfers_treasury_and_raises_embassy_standing() {
     let mut state = game_state();
-    let source = major(0);
+    let source = major(2);
     let target = nation(1);
     state.nations.majors[&source].common.treasury = 20_000;
     assert!(state.set_diplomacy_grant(
@@ -141,7 +141,7 @@ fn grant_to_a_peer_transfers_treasury_and_raises_embassy_standing() {
     assert_eq!(
         state.pending.nations[major(1)].turn_events,
         [DiplomacyNotice {
-            source: nation(0),
+            source: source.nation(),
             code: 1_000,
         }]
     );

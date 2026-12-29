@@ -42,6 +42,61 @@ struct IssuedRailSectionCase {
     destination: TileId,
 }
 
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct DevelopmentResult {
+    tiles: [TouchedTile; 2],
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct TouchedTile {
+    tile: TileId,
+    owner: i32,
+    adjacency: u8,
+    dev_nibbles: u8,
+    pending: u8,
+    rail_flags: u8,
+    active_flags: u16,
+    province: i32,
+}
+
+fn province_index(province: Option<ProvinceId>) -> i32 {
+    province.map_or(-1, |id| i32::from(id.get()))
+}
+
+fn development_result(state: &GameState, touched: [TileId; 2]) -> DevelopmentResult {
+    let tiles = touched.map(|tile| {
+        let record = &state.map()[tile];
+        let development = &record.development;
+        let pending = MajorNationId::all().fold(0, |mask, nation| {
+            mask | (u8::from(development.resource_visible_to_majors[nation]) << nation.get())
+        });
+        TouchedTile {
+            tile,
+            owner: record
+                .owner_nation
+                .map_or(-1, |owner| i32::from(owner.get())),
+            adjacency: record.transport_links.bits(),
+            dev_nibbles: development.surface.get() | (development.extractive.get() << 4),
+            pending,
+            rail_flags: record.pending_rail_links.bits(),
+            active_flags: record.flags.bits(),
+            province: province_index(record.province),
+        }
+    });
+    DevelopmentResult { tiles }
+}
+
+fn civilian_tile(state: &GameState, worker: CivilianUnitId) -> TileId {
+    state
+        .civilian_unit(worker)
+        .unwrap()
+        .location()
+        .tile()
+        .unwrap()
+}
+
 #[test]
 #[ignore = "requires the native C++ oracle"]
 fn specialist_recruitment() {
@@ -69,8 +124,12 @@ fn completed_resource_development() {
     compare_native(
         "completed_resource_development",
         |state, case: ResourceDevelopmentCase| {
-            state.advance_civilian_work(case.extractive_worker);
-            state.advance_civilian_work(case.surface_worker);
+            let workers = [case.extractive_worker, case.surface_worker];
+            let touched = workers.map(|worker| civilian_tile(state, worker));
+            for worker in workers {
+                state.advance_civilian_work(worker);
+            }
+            development_result(state, touched)
         },
     )
     .unwrap();
@@ -82,7 +141,14 @@ fn completed_rail_section() {
     compare_native(
         "completed_rail_section",
         |state, case: RailConstructionCase| {
+            let CivilianWorkOrder::LayRail { segment, .. } =
+                state.civilian_unit(case.civilian).unwrap().order()
+            else {
+                panic!("engineer must be laying rail");
+            };
+            let touched = [segment.origin(), segment.destination()];
             state.advance_civilian_work(case.civilian);
+            development_result(state, touched)
         },
     )
     .unwrap();
@@ -94,9 +160,11 @@ fn issued_rail_section() {
     compare_native(
         "issued_rail_section",
         |state, case: IssuedRailSectionCase| {
+            let origin = civilian_tile(state, case.civilian);
             state
                 .order_rail_construction(case.civilian, case.destination)
                 .unwrap();
+            development_result(state, [origin, case.destination])
         },
     )
     .unwrap();
@@ -122,6 +190,12 @@ fn second_turn_civilians_phase() {
 
 #[derive(Debug, Deserialize)]
 struct EmptyCase {}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InteractiveBattleResult {
+    snapshots: Vec<differential::ArmyBattleSnapshot>,
+}
 
 #[derive(Debug, Deserialize)]
 struct InteractiveMoveResult {
@@ -203,19 +277,51 @@ fn military_phase_ships_without_orders() {
     .unwrap();
 }
 
+fn compare_naval_encounter(case_name: &str) -> Option<BattleReportSideSlot> {
+    let native = run_native::<EmptyCase, Option<NavyOrdersContinuation>>(case_name).unwrap();
+    let mut state = load_save_backed_state(native.before).unwrap();
+    let mut expected = imperialism_testkit::load_save_backed_parts(native.after).unwrap();
+    let [report] = expected.battle_reports.as_mut_slice() else {
+        panic!("retail strategic naval encounter appends one battle report");
+    };
+    assert_eq!(report.kind, BattleReportKind::SeaBattle);
+    let BattleReportLocation::Zone(zone) = report.location else {
+        panic!("sea battle requires a zone");
+    };
+
+    // Retail saves the overlay text, not the orders. Each nation has exactly one
+    // force in this zone before combat, and either force may sink in the battle.
+    for side in report.sides.values_mut() {
+        let mut forces = state
+            .task_forces()
+            .filter(|(_, force)| force.location == zone && force.nation == side.nation);
+        let (_, force) = forces.next().expect("missing pre-battle task force");
+        assert!(forces.next().is_none(), "ambiguous pre-battle task force");
+        side.task_force_order = Some(force.order);
+    }
+
+    assert_eq!(state.do_military(), native.result);
+    let expected = GameState::from_parts(expected);
+    assert_game_state_eq(&expected, &state).unwrap();
+    state.battle_reports()[0].participant
+}
+
 #[test]
 #[ignore = "requires the native C++ oracle"]
 fn military_phase_naval_encounter() {
-    compare_native("military_phase_naval_encounter", |state, _: EmptyCase| {
-        let continuation = state.do_military();
-        let [report] = state.battle_reports() else {
-            panic!("retail strategic naval encounter appends one battle report")
-        };
-        assert_eq!(report.kind, BattleReportKind::SeaBattle);
-        assert_eq!(report.participant, None);
-        continuation
-    })
-    .unwrap();
+    assert_eq!(
+        compare_naval_encounter("military_phase_naval_encounter"),
+        None
+    );
+}
+
+#[test]
+#[ignore = "requires the native C++ oracle"]
+fn military_phase_naval_escalation() {
+    assert_eq!(
+        compare_naval_encounter("military_phase_naval_escalation"),
+        Some(BattleReportSideSlot::Left)
+    );
 }
 
 #[test]
@@ -248,13 +354,37 @@ fn army_movement_give_orders() {
     .unwrap();
 }
 
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct MilitaryUnitPosition {
+    id: MilitaryUnitId,
+    tile: i32,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct CombatMovesResult {
+    battles: Vec<PendingLandBattle>,
+    units: Vec<MilitaryUnitPosition>,
+}
+
+fn combat_moves_result(state: &GameState, battles: Vec<PendingLandBattle>) -> CombatMovesResult {
+    let units = state
+        .military_units()
+        .map(|(id, unit)| MilitaryUnitPosition {
+            id,
+            tile: province_index(unit.stationed_province()),
+        })
+        .collect();
+    CombatMovesResult { battles, units }
+}
+
 #[test]
 #[ignore = "requires the native C++ oracle"]
 fn combat_moves_uncontested() {
     compare_native("combat_moves_uncontested", |state, _: EmptyCase| {
-        state
-            .do_combat_moves()
-            .map(|continuation| continuation.battle)
+        assert!(differential::combat_moves(state, None).is_none());
+        combat_moves_result(state, Vec::new())
     })
     .unwrap();
 }
@@ -263,9 +393,9 @@ fn combat_moves_uncontested() {
 #[ignore = "requires the native C++ oracle"]
 fn combat_moves_creates_battle() {
     compare_native("combat_moves_creates_battle", |state, _: EmptyCase| {
-        state
-            .do_combat_moves()
-            .map(|continuation| continuation.battle)
+        let first =
+            differential::combat_moves(state, None).expect("hostile stack creates a battle");
+        combat_moves_result(state, vec![first.battle])
     })
     .unwrap();
 }
@@ -286,10 +416,8 @@ fn auto_resolve_land_battle() {
 #[test]
 #[ignore = "requires the native C++ oracle"]
 fn interactive_army_battle_done() {
-    let native = run_native::<EmptyCase, Vec<differential::ArmyBattleSnapshot>>(
-        "interactive_army_battle_done",
-    )
-    .unwrap();
+    let native =
+        run_native::<EmptyCase, InteractiveBattleResult>("interactive_army_battle_done").unwrap();
     let mut state = load_save_backed_state(native.before).unwrap();
     let expected = load_save_backed_state(native.after).unwrap();
     let continuation = state
@@ -305,7 +433,7 @@ fn interactive_army_battle_done() {
     snapshots.push(differential::army_battle_snapshot(&state).unwrap());
     let _ = state.auto_resolve_land_battle();
 
-    assert_eq!(snapshots, native.result);
+    assert_eq!(snapshots, native.result.snapshots);
     assert_game_state_eq(&expected, &state).unwrap();
 }
 
@@ -349,6 +477,8 @@ fn compare_interactive_army_battle_attack(case_name: &str) {
     state.enter_land_battle(continuation);
     differential::auto_deploy_army_battle(&mut state);
     let mut snapshots = vec![differential::army_battle_snapshot(&state).unwrap()];
+    assert_eq!(native.result.kinds.len(), native.result.targets.len());
+    assert_eq!(native.result.kinds.len(), native.result.actuals.len());
     for ((&kind, &target), &actual) in native
         .result
         .kinds
@@ -371,18 +501,14 @@ fn compare_interactive_army_battle_attack(case_name: &str) {
             }
             2 => {
                 let target = TacticalHex::from_index(target).unwrap();
-                let (action, _) = state.army_action_at(target).unwrap();
+                let action = differential::army_action_before_commit(&mut state, target).unwrap();
                 assert!(matches!(action, ArmyAction::Attack { .. }));
             }
             _ => panic!("unknown native tactical input kind {kind}"),
         }
-        if let Some(snapshot) = differential::army_battle_snapshot(&state) {
-            snapshots.push(snapshot);
-        }
+        snapshots.push(differential::army_battle_snapshot(&state).unwrap());
     }
-    if state.pending_land_battle().is_some() {
-        let _ = state.auto_resolve_land_battle();
-    }
+    let _ = state.auto_resolve_land_battle();
     assert_eq!(snapshots, native.result.snapshots);
     assert_game_state_eq(&expected, &state).unwrap();
 }
@@ -402,10 +528,9 @@ fn interactive_army_battle_ranged() {
 #[test]
 #[ignore = "requires the native C++ oracle"]
 fn interactive_army_battle_retreat() {
-    let native = run_native::<EmptyCase, differential::ArmyBattleSnapshot>(
-        "interactive_army_battle_retreat",
-    )
-    .unwrap();
+    let native =
+        run_native::<EmptyCase, InteractiveBattleResult>("interactive_army_battle_retreat")
+            .unwrap();
     let mut state = load_save_backed_state(native.before).unwrap();
     let expected = load_save_backed_state(native.after).unwrap();
     let continuation = state
@@ -414,8 +539,8 @@ fn interactive_army_battle_retreat() {
     state.enter_land_battle(continuation);
     differential::auto_deploy_army_battle(&mut state);
     assert_eq!(
-        differential::army_battle_snapshot(&state),
-        Some(native.result)
+        [differential::army_battle_snapshot(&state).unwrap()],
+        native.result.snapshots.as_slice()
     );
     assert!(
         state
@@ -427,33 +552,18 @@ fn interactive_army_battle_retreat() {
     assert_game_state_eq(&expected, &state).unwrap();
 }
 
-#[derive(Debug, Deserialize, PartialEq)]
-struct TwoLandBattles {
-    first: PendingLandBattle,
-    second: PendingLandBattle,
-}
-
-#[derive(Debug, Deserialize, PartialEq)]
-struct CombatMovesResumeResult {
-    first: PendingLandBattle,
-    second: Option<PendingLandBattle>,
-}
-
 #[test]
 #[ignore = "requires the native C++ oracle"]
 fn combat_moves_resumes_after_battle() {
     compare_native(
         "combat_moves_resumes_after_battle",
         |state, _: EmptyCase| {
-            let first = state
-                .do_combat_moves()
+            let first = differential::combat_moves(state, None)
                 .expect("first hostile stack creates a battle");
-            let second = differential::resume_combat_moves(state, first.clone())
+            let first_battle = first.battle.clone();
+            let second = differential::combat_moves(state, Some(first))
                 .expect("remaining stack creates a second battle");
-            TwoLandBattles {
-                first: first.battle,
-                second: second.battle,
-            }
+            combat_moves_result(state, vec![first_battle, second.battle])
         },
     )
     .unwrap();
@@ -465,13 +575,13 @@ fn combat_moves_battle_then_later_movement() {
     compare_native(
         "combat_moves_battle_then_later_movement",
         |state, _: EmptyCase| {
-            let continuation = state
-                .do_combat_moves()
-                .expect("hostile stack creates a battle");
-            let first = continuation.battle.clone();
-            let second = differential::resume_combat_moves(state, continuation)
-                .map(|continuation| continuation.battle);
-            CombatMovesResumeResult { first, second }
+            let continuation =
+                differential::combat_moves(state, None).expect("hostile stack creates a battle");
+            let mut battles = vec![continuation.battle.clone()];
+            if let Some(second) = differential::combat_moves(state, Some(continuation)) {
+                battles.push(second.battle);
+            }
+            combat_moves_result(state, battles)
         },
     )
     .unwrap();
@@ -515,6 +625,7 @@ struct ArmyProvinceCase {
 
 #[derive(Debug, Deserialize, PartialEq)]
 struct ArmyToolbarResult {
+    pending_index: i32,
     #[serde(deserialize_with = "deserialize_army_category_table")]
     totals: ArmyCategoryTable<i32>,
     #[serde(deserialize_with = "deserialize_army_category_table")]
@@ -528,6 +639,7 @@ fn army_toolbar_counts() {
     compare_native("army_toolbar_counts", |state, case: ArmyProvinceCase| {
         let counts = state.army_toolbar_counts(case.province);
         ArmyToolbarResult {
+            pending_index: province_index(None),
             totals: counts.totals,
             available: counts.available,
             can_upgrade: counts.can_upgrade,
@@ -543,17 +655,35 @@ struct ArmyCategoryCase {
     category: ArmyUnitCategory,
 }
 
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct ArmyCategoryResult {
+    remaining: i16,
+    pending_index: i32,
+}
+
 #[test]
 #[ignore = "requires the native C++ oracle"]
 fn army_select_category() {
     compare_native("army_select_category", |state, case: ArmyCategoryCase| {
-        i32::from(state.adjust_army_availability(
-            case.province,
-            case.category,
-            ArmyAvailabilityChange::Decrease,
-        ))
+        ArmyCategoryResult {
+            remaining: state.adjust_army_availability(
+                case.province,
+                case.category,
+                ArmyAvailabilityChange::Decrease,
+            ),
+            pending_index: province_index(None),
+        }
     })
     .unwrap();
+}
+
+// TArmyMgr retains the selected province between operations. In Rust the
+// map session owns that selection and passes it into each core operation.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct ArmySelectionResult {
+    pending_index: ProvinceId,
 }
 
 #[derive(Debug, Deserialize)]
@@ -573,6 +703,9 @@ fn army_set_order_mode() {
             other => panic!("unproven army idle order mode {other}"),
         };
         state.set_idle_unit_orders_on_province(case.province, mode);
+        ArmySelectionResult {
+            pending_index: case.province,
+        }
     })
     .unwrap();
 }
@@ -582,6 +715,9 @@ fn army_set_order_mode() {
 fn army_select_province() {
     compare_native("army_select_province", |state, case: ArmyProvinceCase| {
         state.apply_army_province_selection(Some(case.province));
+        ArmySelectionResult {
+            pending_index: case.province,
+        }
     })
     .unwrap();
 }
@@ -592,11 +728,18 @@ struct ArmyTileCase {
     tile: TileId,
 }
 
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct ArmyCursorResult {
+    cursor: i32,
+    pending_index: ProvinceId,
+}
+
 #[test]
 #[ignore = "requires the native C++ oracle"]
 fn army_click_blocked() {
     compare_native("army_click_blocked", |state, case: ArmyTileCase| {
-        state
+        let cursor = state
             .army_map_cursor_state(
                 state.turn().active_nation,
                 Some(case.province),
@@ -604,7 +747,11 @@ fn army_click_blocked() {
                 0,
                 true,
             )
-            .retail()
+            .retail();
+        ArmyCursorResult {
+            cursor,
+            pending_index: case.province,
+        }
     })
     .unwrap();
 }
@@ -615,20 +762,17 @@ struct ArmyTargetCase {
     target: ProvinceId,
 }
 
-fn army_click_target_friendly(state: &mut GameState, from: ProvinceId, to: ProvinceId) {
-    state.issue_army_redeploy(from, to);
-}
-
-fn army_click_target_hostile(state: &mut GameState, from: ProvinceId, to: ProvinceId) {
-    let nation = state.turn().active_nation;
-    state.issue_army_hostile_order(nation, from, to);
-}
-
 #[test]
 #[ignore = "requires the native C++ oracle"]
 fn army_click_friendly() {
     compare_native("army_click_friendly", |state, case: ArmyTargetCase| {
-        army_click_target_friendly(state, case.province, case.target);
+        assert_eq!(
+            state.issue_army_redeploy(case.province, case.target),
+            ArmyOrderIssue::Issued
+        );
+        ArmySelectionResult {
+            pending_index: case.province,
+        }
     })
     .unwrap();
 }
@@ -637,19 +781,34 @@ fn army_click_friendly() {
 #[ignore = "requires the native C++ oracle"]
 fn army_click_hostile() {
     compare_native("army_click_hostile", |state, case: ArmyTargetCase| {
-        army_click_target_hostile(state, case.province, case.target);
+        assert_eq!(
+            state.issue_army_hostile_order(state.turn().active_nation, case.province, case.target),
+            ArmyOrderIssue::Issued
+        );
+        ArmySelectionResult {
+            pending_index: case.province,
+        }
     })
     .unwrap();
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct ArmyCycleResult {
+    next: i32,
+    pending_index: ProvinceId,
 }
 
 #[test]
 #[ignore = "requires the native C++ oracle"]
 fn army_selection_cycling() {
     compare_native("army_selection_cycling", |state, case: ArmyProvinceCase| {
-        state
-            .find_next_selectable_army_province(state.turn().active_nation, Some(case.province))
-            .map(|province| i32::from(province.get()))
-            .unwrap_or(-1)
+        let next = state
+            .find_next_selectable_army_province(state.turn().active_nation, Some(case.province));
+        ArmyCycleResult {
+            next: province_index(next),
+            pending_index: case.province,
+        }
     })
     .unwrap();
 }
