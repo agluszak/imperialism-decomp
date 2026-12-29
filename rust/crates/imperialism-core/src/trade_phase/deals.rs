@@ -56,9 +56,8 @@ impl GameState {
                     offer_amount: cell,
                     standing: self.diplomacy.standings[buyer][seller],
                     price: self.deal_price(buyer, seller, commodity),
-                    category: commodity,
                 };
-                insert_sorted(&mut phase.deals[commodity], deal, compare_deals);
+                phase.insert_deal(commodity, deal);
             }
         }
     }
@@ -74,10 +73,10 @@ impl GameState {
         }
         let price = self.market.rows[commodity].price;
         let base = self.market.rows[commodity].base_price;
-        if preferred_nation(self.nation_status(seller), seller) == buyer {
+        if preferred_nation(self.status_of(seller), seller) == buyer {
             return price.min(base);
         }
-        if preferred_nation(self.nation_status(buyer), buyer) == seller {
+        if preferred_nation(self.status_of(buyer), buyer) == seller {
             return price.max(base);
         }
 
@@ -359,7 +358,9 @@ impl GameState {
 
     pub(super) fn end_trade_offers(&mut self) {
         for nation in MajorNationId::all() {
-            self.clear_trade_offers(nation);
+            if self.nations.major_is_present(nation) {
+                self.clear_trade_offers(nation);
+            }
         }
         for commodity in all_trade_commodities() {
             for nation in NationId::all() {
