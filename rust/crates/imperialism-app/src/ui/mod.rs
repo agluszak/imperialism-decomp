@@ -45,7 +45,7 @@ mod tactical_viewport;
 mod technology;
 mod technology_store;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 mod town_naming;
 mod trade;
 mod transport;
