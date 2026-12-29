@@ -1,16 +1,13 @@
 use super::generated;
 use super::retail::{RetailTree, retail_text_style};
 use super::satellite_preview::SatellitePreview;
-use super::session::{TurnNavigation, insert_game_session};
+use super::session::{GameCatalog, TurnNavigation};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
 use bevy::ui_widgets::{Activate, Button};
-use imperialism_core::{
-    MajorNationId, MapMgr, ScenarioInstruction, create_scenario_game,
-    enter_strategic_map_without_capital_selection,
-};
+use imperialism_core::{MajorNationId, MapMgr, ScenarioInstruction, create_scenario_game};
 use imperialism_formats::{ScenarioInfo, fourcc};
 
 #[derive(Component)]
@@ -29,7 +26,6 @@ struct ScenarioSetupView {
 #[derive(Component, Default)]
 struct ScenarioMapPreview {
     preview: SatellitePreview,
-    rendered_selection: Option<(usize, MajorNationId)>,
 }
 
 struct ScenarioChoice {
@@ -121,7 +117,7 @@ fn bind_scenario_setup(
     commands.entity(nation_description).insert(Text::default());
     commands
         .entity(map)
-        .insert((ScenarioMapPreview::default(), ImageNode::default()))
+        .insert(ScenarioMapPreview::default())
         .remove::<InteractionDisabled>()
         .observe(on_map_click);
     commands
@@ -184,13 +180,13 @@ fn on_map_click(
 }
 
 fn render_scenario_setup(
+    mut commands: Commands,
     setup: Res<ScenarioSetup>,
     view: Single<&ScenarioSetupView>,
     retail: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
     mut texts: Query<&mut Text>,
-    mut maps: Query<&mut ScenarioMapPreview>,
-    mut image_nodes: Query<&mut ImageNode>,
+    mut maps: Query<(&mut ScenarioMapPreview, Option<&ImageNode>)>,
 ) {
     if !setup.is_changed() {
         return;
@@ -206,30 +202,31 @@ fn render_scenario_setup(
         .expect("bound nation description")
         .0
         .clone_from(&choice.info.nation_descriptions[setup.nation]);
-    let Ok(mut map) = maps.get_mut(view.map) else {
+    let Ok((mut map, image_node)) = maps.get_mut(view.map) else {
         return;
     };
     let mut preview = SatellitePreview::compose(|tile| choice.map[tile].owner_nation);
     preview.enhance(setup.nation.nation());
-    image_nodes
-        .get_mut(view.map)
-        .expect("bound scenario map preview")
-        .image = images.add(preview.to_image(retail.assets().default_dib_palette()));
+    super::retail_raster::draw_map_image(
+        &mut commands,
+        &mut images,
+        view.map,
+        image_node,
+        preview.to_image(retail.default_dib_palette()),
+    );
     map.preview = preview;
-    map.rendered_selection = Some((setup.selected, setup.nation));
 }
 
 fn on_start_scenario(
     _activate: On<Activate>,
     setup: Res<ScenarioSetup>,
-    retail: Res<RetailAssetsResource>,
-    mut commands: Commands,
+    catalog: Res<GameCatalog>,
     mut navigation: TurnNavigation,
 ) {
     let choice = &setup.choices[setup.selected];
     let difficulty = choice.info.difficulty_by_nation[setup.nation]
         .expect("scenario chooser only permits available nations");
-    let mut game = create_scenario_game(
+    let game = create_scenario_game(
         choice.map.clone(),
         choice.info.scenario,
         &choice.instructions,
@@ -237,10 +234,7 @@ fn on_start_scenario(
         difficulty,
         1,
     );
-    game.set_game_data(super::session::retail_game_data(&retail));
-    let stop = enter_strategic_map_without_capital_selection(&mut game, setup.nation);
-    navigation.apply(&mut game, stop);
-    insert_game_session(&mut commands, game);
+    navigation.start_game(game, &catalog);
 }
 
 fn on_exit_scenario_setup(_activate: On<Activate>, mut next_state: ResMut<NextState<AppState>>) {

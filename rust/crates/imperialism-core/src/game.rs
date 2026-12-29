@@ -8,14 +8,14 @@ use serde::{Deserialize, Serialize};
 /// written to `.imp` saves; restore from retail data after load.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GameData {
-    news_story_ids: Vec<i32>,
+    news_story_ids: std::sync::Arc<[i32]>,
     pub(crate) capital_name_affixes: Option<(String, String)>,
 }
 
 impl GameData {
     pub fn from_news_story_ids(news_story_ids: Vec<i32>) -> Self {
         Self {
-            news_story_ids,
+            news_story_ids: news_story_ids.into(),
             ..Self::default()
         }
     }

@@ -31,6 +31,21 @@ impl LegacySaveV62 {
             })
             .collect();
 
+        // A mission refers to units by ordinal within its country's saved list.
+        // Partition in game iteration order so the records and ordinals always agree.
+        let mut military = NationTable::<Vec<_>>::default();
+        for (id, unit) in state.military_units() {
+            military[unit.nation()].push((id, unit));
+        }
+        let mut civilians = NationTable::<Vec<_>>::default();
+        for (id, unit) in state.civilian_units() {
+            civilians[unit.nation()].push((id, unit));
+        }
+        let mut missions = NationTable::<Vec<_>>::default();
+        for (_, mission) in state.missions() {
+            missions[mission.nation].push(mission);
+        }
+
         for slot in 0..MAJOR_NATION_COUNT {
             let major_id = MajorNationId::new(slot as u8);
             let Some(nation) = state.nations().try_major(major_id) else {
@@ -41,30 +56,15 @@ impl LegacySaveV62 {
             nation_control_modes[slot] = if nation.auto.is_some() { 2 } else { 0 };
             foreign_minister_policy_ids[slot] =
                 foreign_minister_personality_to_retail(nation.economy.foreign_minister_personality);
-            let military = state
-                .military_units()
-                .filter(|(_, unit)| unit.nation() == major_id.nation())
-                .map(|(id, unit)| (id, unit.clone()))
-                .collect::<Vec<_>>();
-            let civilians = state
-                .civilian_units()
-                .filter(|(_, unit)| unit.nation() == major_id.nation())
-                .map(|(id, unit)| (id, unit.clone()))
-                .collect::<Vec<_>>();
-            let missions = state
-                .missions()
-                .filter(|(_, mission)| mission.nation == major_id.nation())
-                .map(|(_, mission)| mission.clone())
-                .collect::<Vec<_>>();
             let pending = &state.pending().nations[major_id];
             major_nations.insert(
                 major_id,
                 major_nation_dto(
                     nation,
                     major_id,
-                    &military,
-                    &civilians,
-                    &missions,
+                    &military[major_id.nation()],
+                    &civilians[major_id.nation()],
+                    &missions[major_id.nation()],
                     pending,
                     state.map().topology,
                     &city_windows[major_id],
@@ -81,12 +81,10 @@ impl LegacySaveV62 {
             let slot = usize::from(minor_id.get());
             nation_availability[slot] = 1;
             nation_names[slot] = minor.common.display_name.clone();
-            let military = state
-                .military_units()
-                .filter(|(_, unit)| unit.nation() == minor_id.nation())
-                .map(|(id, unit)| (id, unit.clone()))
-                .collect::<Vec<_>>();
-            minor_nations.insert(minor_id, minor_nation_dto(minor, minor_id, &military));
+            minor_nations.insert(
+                minor_id,
+                minor_nation_dto(minor, minor_id, &military[minor_id.nation()]),
+            );
         }
 
         let active_name = state
@@ -171,9 +169,9 @@ impl LegacySaveV62 {
 fn major_nation_dto(
     nation: &MajorNation,
     major_id: MajorNationId,
-    military: &[(MilitaryUnitId, MilitaryUnitState)],
-    civilians: &[(CivilianUnitId, CivilianUnitState)],
-    missions: &[MissionState],
+    military: &[(MilitaryUnitId, &MilitaryUnitState)],
+    civilians: &[(CivilianUnitId, &CivilianUnitState)],
+    missions: &[&MissionState],
     pending: &NationPendingWork,
     topology: MapTopology,
     city_windows: &ProductionTable<Option<CityWindowPosition>>,
@@ -216,7 +214,7 @@ fn major_nation_dto(
 fn minor_nation_dto(
     nation: &MinorNation,
     minor_id: MinorNationId,
-    military: &[(MilitaryUnitId, MilitaryUnitState)],
+    military: &[(MilitaryUnitId, &MilitaryUnitState)],
 ) -> LegacyMinorState {
     LegacyMinorState {
         country: country_dto(
@@ -250,7 +248,7 @@ fn minor_nation_dto(
 
 fn country_dto(
     common: &NationCommonState,
-    military: &[(MilitaryUnitId, MilitaryUnitState)],
+    military: &[(MilitaryUnitId, &MilitaryUnitState)],
     identity: String,
     nation_slot: i16,
 ) -> LegacyCountryBase {
@@ -576,7 +574,7 @@ fn city_orders_dto(orders: &CityOrders) -> LegacyCityOrders {
 fn post_city_dto(
     economy: &GreatPowerState,
     towns: &indexmap::IndexMap<TileId, TownState>,
-    civilians: &[(CivilianUnitId, CivilianUnitState)],
+    civilians: &[(CivilianUnitId, &CivilianUnitState)],
     topology: MapTopology,
 ) -> LegacyGreatPowerPostCity {
     LegacyGreatPowerPostCity {
@@ -673,7 +671,7 @@ fn auto_prefix_dto(auto: &AutoGreatPowerState) -> LegacyAutoGreatPowerPrefix {
 
 fn mission_dto(
     mission: &MissionState,
-    military: &[(MilitaryUnitId, MilitaryUnitState)],
+    military: &[(MilitaryUnitId, &MilitaryUnitState)],
     ship_ordinals: &std::collections::HashMap<ShipId, i16>,
 ) -> LegacyMission {
     let common = LegacyMissionCommon {
@@ -732,7 +730,7 @@ fn mission_dto(
 fn army_dto(
     army: &ArmyMissionState,
     present: Option<ProvinceId>,
-    military: &[(MilitaryUnitId, MilitaryUnitState)],
+    military: &[(MilitaryUnitId, &MilitaryUnitState)],
 ) -> LegacyArmyMission {
     let unit_ordinals = army
         .units

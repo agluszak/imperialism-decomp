@@ -133,6 +133,17 @@ fn add_game_plugins(app: &mut App) {
         ));
 }
 
+fn initialize_app_state(app: &mut App, initial_game: Option<LoadedGame>) {
+    let screen = if let Some(loaded) = initial_game {
+        let destination = ui::load_save::loaded_game_destination(&loaded.game);
+        ui::restore_game(app.world_mut(), loaded);
+        destination
+    } else {
+        AppState::OpeningCinematic
+    };
+    app.insert_state(screen);
+}
+
 pub fn run(
     retail_assets: RetailAssets,
     initial_game: Option<LoadedGame>,
@@ -154,18 +165,8 @@ pub fn run(
                 ..default()
             }),
     );
-    if let Some(mut loaded) = initial_game {
-        assert_eq!(
-            loaded.game.turn().phase(),
-            imperialism_core::PhaseCode::STRATEGIC_MAP,
-            "Bevy may only start from a strategic-map core phase"
-        );
-        loaded.game.set_game_data(retail_assets.game_data()?);
-        ui::insert_loaded_game_world(app.world_mut(), loaded);
-        app.insert_state(AppState::StrategicMap);
-    } else {
-        app.insert_state(AppState::OpeningCinematic);
-    }
+    app.insert_resource(ui::GameCatalog(retail_assets.game_data()?));
+    initialize_app_state(&mut app, initial_game);
     app.insert_resource(RetailAssetsResource::new(retail_assets))
         .insert_resource(RandomGameNamesResource(random_game_names))
         .insert_resource(ui::SaveDirectory(save_directory));

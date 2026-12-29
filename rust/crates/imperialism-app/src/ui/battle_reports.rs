@@ -7,7 +7,7 @@ use super::retail_raster::IndexedRasterExt;
 use super::satellite_preview::nation_owner_palette;
 use super::session::{BattleReportPresentation, GameSession, TurnNavigation};
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
-use crate::AppState;
+use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
@@ -152,7 +152,6 @@ fn bind_battle_report(
                 overflow: Overflow::clip(),
                 ..default()
             },
-            ImageNode::default(),
             RelativeCursorPosition::default(),
             BattleReportMap { marker_atlas },
             ChildOf(main),
@@ -166,7 +165,11 @@ fn bind_battle_report(
         &mut session.game,
         NationId::all(),
     );
-    ensure_battle_report_presentation(&mut assets, &session, &mut reports.0);
+    // Every surviving player with reports visits this screen before the
+    // newspaper autosave. Reopening the book preserves the original captions.
+    if reports.0.is_empty() {
+        reports.0 = generate_battle_report_texts(&session.game, &assets);
+    }
     let okay = tree.find(root, fourcc!("okay"));
     commands.entity(okay).observe(on_battle_report_close);
     commands
@@ -254,7 +257,7 @@ fn render_battle_report(
         }
         return;
     };
-    let report_text = battle_report_text(Some(&assets), &session, &reports.0, view.selected);
+    let report_text = &reports.0[view.selected];
     let participant = report.displayed_side;
     let other = other_side(participant);
     texts
@@ -316,15 +319,15 @@ fn battle_report_flag_picture(nation: NationId) -> PictureId {
 fn render_battle_report_map(
     mut commands: Commands,
     session: Res<GameSession>,
-    reports: Res<BattleReportPresentation>,
     map: Query<(Entity, Option<&ImageNode>, Ref<BattleReportMap>)>,
     markers: Query<Entity, With<BattleReportMarker>>,
-    mut assets: super::RetailUiAssets,
+    assets: Res<RetailAssetsResource>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     let Ok((map_entity, map_image, map_data)) = map.single() else {
         return;
     };
-    if !session.is_changed() && !reports.is_changed() && !map_data.is_added() {
+    if !session.is_changed() && !map_data.is_added() {
         return;
     }
     let reports_game = session.game.battle_reports();
@@ -337,13 +340,7 @@ fn render_battle_report_map(
     let (picture, _) =
         super::diplomacy_map::compose_diplomacy_map(owner_at, nation_owner_palette, None);
     let image = picture.to_keyed_image(assets.default_dib_palette(), 0x10);
-    if let Some(image_node) = map_image {
-        assets.replace_image(&image_node.image, image);
-    } else {
-        commands
-            .entity(map_entity)
-            .insert(ImageNode::new(assets.add_image(image)));
-    }
+    super::retail_raster::draw_map_image(&mut commands, &mut images, map_entity, map_image, image);
     for marker in &markers {
         commands.entity(marker).despawn();
     }
@@ -434,7 +431,7 @@ fn on_battle_report_map_click(
 }
 
 fn battle_report_location_text(
-    assets: &super::RetailUiAssets,
+    assets: &RetailAssetsResource,
     state: &GameState,
     report: &BattleReport,
 ) -> String {
@@ -559,7 +556,7 @@ fn step_hex_row_col_by_wrap_rules(
 }
 
 fn battle_report_result_text(
-    assets: &super::RetailUiAssets,
+    assets: &RetailAssetsResource,
     state: &GameState,
     report: &BattleReport,
 ) -> String {
@@ -677,14 +674,12 @@ fn marker_rect(sprite: i32) -> Rect {
 fn on_battle_report_close(
     _activate: On<Activate>,
     mut session: ResMut<GameSession>,
-    mut reports: ResMut<BattleReportPresentation>,
     mut navigation: TurnNavigation,
 ) {
     if let Some(destination) = session.optional_report_return() {
         navigation.next.set(destination);
         return;
     }
-    reports.0.clear();
     let stop = session.game.close_post_combat_reports();
     navigation.apply(&mut session.game, stop);
 }
@@ -765,7 +760,7 @@ fn bind_detail(
     let (font, layout, line_height, _) = assets.text_style(RetailTextStylePreset::built(14, 1));
     let text_color = assets.palette_color(0x28);
     let shadow_color = assets.palette_color(0xd2);
-    let report_text = battle_report_text(Some(&assets), &session, &reports.0, view.selected);
+    let report_text = &reports.0[view.selected];
     for (entity, side) in [
         (nat_l, BattleReportSideSlot::Left),
         (nat_r, BattleReportSideSlot::Right),
@@ -863,7 +858,7 @@ fn render_detail(
         detail.selected_report = selected.selected;
     }
     let page = detail.page;
-    let report_text = battle_report_text(Some(&assets), &session, &reports.0, selected.selected);
+    let report_text = &reports.0[selected.selected];
     if let Ok(mut text) = texts.get_mut(detail.nat_l) {
         text.0 = report_text[BattleReportSideSlot::Left].name.clone();
     }
@@ -1211,7 +1206,7 @@ fn spawn_navy_detail_row(
     }
 }
 
-fn navy_type_name(assets: &super::RetailUiAssets, ship: ShipType) -> String {
+fn navy_type_name(assets: &RetailAssetsResource, ship: ShipType) -> String {
     // TNavyBoyView slots 3,4,7,8,9,11,12,13 from group 0x2760; 12 and 13 share index 6.
     let index = match ship.retail() {
         3 => Some(0),
@@ -1415,86 +1410,23 @@ fn spawn_text_only_detail_row(
     ));
 }
 
-pub(crate) fn battle_report_texts_for_save(
-    assets: Option<&super::RetailUiAssets>,
-    session: &GameSession,
-    captured: &[BattleReportText],
+fn generate_battle_report_texts(
+    game: &GameState,
+    assets: &RetailAssetsResource,
 ) -> Vec<BattleReportText> {
-    session
-        .game
-        .battle_reports()
+    game.battle_reports()
         .iter()
-        .enumerate()
-        .map(|(index, _)| battle_report_text(assets, session, captured, index))
+        .map(|report| {
+            BattleReportText::from_array(
+                [BattleReportSideSlot::Left, BattleReportSideSlot::Right]
+                    .map(|slot| generated_battle_report_side_text(assets, game, report, slot)),
+            )
+        })
         .collect()
 }
 
-/// Fill missing presentation entries so every live report has name/overlay
-/// buffers before UI projection or save serialization.
-fn ensure_battle_report_presentation(
-    assets: &mut super::RetailUiAssets,
-    session: &GameSession,
-    captured: &mut Vec<BattleReportText>,
-) {
-    let count = session.game.battle_reports().len();
-    if captured.len() >= count {
-        return;
-    }
-    for index in captured.len()..count {
-        captured.push(battle_report_text(Some(assets), session, captured, index));
-    }
-}
-
-fn battle_report_text(
-    assets: Option<&super::RetailUiAssets>,
-    session: &GameSession,
-    captured: &[BattleReportText],
-    index: usize,
-) -> BattleReportText {
-    if let Some(text) = captured.get(index) {
-        return text.clone();
-    }
-    let report = &session.game.battle_reports()[index];
-    let Some(assets) = assets else {
-        // Unit-test / asset-free save paths still emit one entry per report so
-        // the legacy writer does not drop the parallel presentation slot.
-        return BattleReportText::from_array([
-            BattleReportSideText {
-                name: session
-                    .game
-                    .nation(report.sides[BattleReportSideSlot::Left].nation)
-                    .map(|nation| nation.display_name.clone())
-                    .unwrap_or_default(),
-                overlay: String::new(),
-            },
-            BattleReportSideText {
-                name: session
-                    .game
-                    .nation(report.sides[BattleReportSideSlot::Right].nation)
-                    .map(|nation| nation.display_name.clone())
-                    .unwrap_or_default(),
-                overlay: String::new(),
-            },
-        ]);
-    };
-    BattleReportText::from_array([
-        generated_battle_report_side_text(
-            assets,
-            &session.game,
-            report,
-            BattleReportSideSlot::Left,
-        ),
-        generated_battle_report_side_text(
-            assets,
-            &session.game,
-            report,
-            BattleReportSideSlot::Right,
-        ),
-    ])
-}
-
 fn generated_battle_report_side_text(
-    assets: &super::RetailUiAssets,
+    assets: &RetailAssetsResource,
     state: &GameState,
     report: &BattleReport,
     slot: BattleReportSideSlot,
@@ -1519,28 +1451,30 @@ fn generated_battle_report_side_text(
     BattleReportSideText { name, overlay }
 }
 
-fn generated_land_overlay(assets: &super::RetailUiAssets, side: &BattleReportSide) -> String {
-    let mut overlay = String::new();
-    for kind_index in 0..MilitaryUnitKind::LENGTH {
-        let kind = MilitaryUnitKind::from_index(kind_index as u8).expect("military kind index");
-        let matching = side
-            .children
-            .iter()
-            .filter(|row| row.kind == BattleReportUnitKind::Military(kind))
-            .collect::<Vec<_>>();
-        if matching.is_empty() {
-            continue;
+fn land_overlay_counts(
+    side: &BattleReportSide,
+) -> impl Iterator<Item = (MilitaryUnitKind, usize, usize)> {
+    let mut counts = MilitaryUnitTable::<(usize, usize)>::default();
+    for child in &side.children {
+        if let BattleReportUnitKind::Military(kind) = child.kind {
+            let (total, inactive) = &mut counts[kind];
+            *total += 1;
+            *inactive += usize::from(child.stock_or_required <= 0);
         }
+    }
+    counts
+        .into_iter()
+        .filter_map(|(kind, (total, inactive))| (total != 0).then_some((kind, total, inactive)))
+}
+
+fn generated_land_overlay(assets: &RetailAssetsResource, side: &BattleReportSide) -> String {
+    let mut overlay = String::new();
+    for (kind, count, inactive_count) in land_overlay_counts(side) {
         if !overlay.is_empty() {
             overlay.push_str(", ");
         }
         let unit_name = assets.get_string(0x2717, u16::from(kind.retail()));
-        let active = matching
-            .iter()
-            .filter(|row| row.stock_or_required > 0)
-            .count();
-        let count = matching.len();
-        let fragment = if active == count {
+        let fragment = if inactive_count == 0 {
             fill_brackets("[1] [2]", &[&count.to_string(), &unit_name])
         } else {
             let inactive = assets.get_string(0x273d, 0xb);
@@ -1549,7 +1483,7 @@ fn generated_land_overlay(assets: &super::RetailUiAssets, side: &BattleReportSid
                 &[
                     &count.to_string(),
                     &unit_name,
-                    &(count - active).to_string(),
+                    &inactive_count.to_string(),
                     &inactive,
                 ],
             )
@@ -1560,7 +1494,7 @@ fn generated_land_overlay(assets: &super::RetailUiAssets, side: &BattleReportSid
 }
 
 fn generated_sea_overlay(
-    assets: &super::RetailUiAssets,
+    assets: &RetailAssetsResource,
     state: &GameState,
     report: &BattleReport,
     side: &BattleReportSide,
@@ -1603,27 +1537,6 @@ fn sea_overlay_order_string_index(order: TaskForceOrder) -> u16 {
 mod tests {
     use super::*;
     use crate::ui::test_support::beginning_of_game;
-
-    fn land_overlay_counts(side: &BattleReportSide) -> Vec<(MilitaryUnitKind, usize, usize)> {
-        let mut counts = Vec::new();
-        for kind_index in 0..MilitaryUnitKind::LENGTH {
-            let kind = MilitaryUnitKind::from_index(kind_index as u8).expect("military kind index");
-            let matching = side
-                .children
-                .iter()
-                .filter(|row| row.kind == BattleReportUnitKind::Military(kind))
-                .collect::<Vec<_>>();
-            if matching.is_empty() {
-                continue;
-            }
-            let active = matching
-                .iter()
-                .filter(|row| row.stock_or_required > 0)
-                .count();
-            counts.push((kind, matching.len(), matching.len() - active));
-        }
-        counts
-    }
 
     #[test]
     fn battle_report_marker_spiral_matches_retail_placement_order() {
@@ -1750,7 +1663,7 @@ mod tests {
             task_force_order: None,
         };
         assert_eq!(
-            land_overlay_counts(&side),
+            land_overlay_counts(&side).collect::<Vec<_>>(),
             vec![(MilitaryUnitKind::Regulars, 2, 1)]
         );
     }
