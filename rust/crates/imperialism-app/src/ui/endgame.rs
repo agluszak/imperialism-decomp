@@ -2,7 +2,7 @@
 
 use super::generated;
 use super::retail::{RetailTree, RetailUiAssets};
-use super::session::{GameSession, apply_turn_stop, remove_game_session};
+use super::session::{GameSession, TurnNavigation, remove_game_session};
 use crate::media::{MovieBackend, MusicDirector, rgba_frame_to_image};
 use crate::ui::load_save::SaveDirectory;
 use crate::{AppState, RetailAssetsResource};
@@ -54,7 +54,7 @@ fn spawn_opening_cinematic(
     mut music: ResMut<MusicDirector>,
     save_dir: Res<SaveDirectory>,
     mut session: Option<ResMut<GameSession>>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     music.stop_all();
     let movie_id = session.as_ref().map_or(MovieId::Open, |session| {
@@ -89,13 +89,13 @@ fn spawn_opening_cinematic(
         Ok(movie) => movie,
         Err(error) => {
             warn!("skipping unavailable retail movie {movie_id}: {error}");
-            finish_opening_cinematic(&mut commands, &mut session, &mut next_state);
+            finish_opening_cinematic(&mut commands, &mut session, &mut navigation);
             return;
         }
     };
     if let Err(error) = movie.play() {
         warn!("skipping unplayable retail movie {movie_id}: {error}");
-        finish_opening_cinematic(&mut commands, &mut session, &mut next_state);
+        finish_opening_cinematic(&mut commands, &mut session, &mut navigation);
         return;
     }
 
@@ -136,7 +136,7 @@ fn pump_opening_cinematic(
     mut images: ResMut<Assets<Image>>,
     mut commands: Commands,
     mut session: Option<ResMut<GameSession>>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     let Some(active) = active else {
         return;
@@ -166,7 +166,7 @@ fn pump_opening_cinematic(
 
     if finished {
         active.movie.stop();
-        finish_opening_cinematic(&mut commands, &mut session, &mut next_state);
+        finish_opening_cinematic(&mut commands, &mut session, &mut navigation);
     }
 }
 
@@ -177,20 +177,18 @@ fn cleanup_opening_cinematic(mut commands: Commands) {
 fn finish_opening_cinematic(
     commands: &mut Commands,
     session: &mut Option<ResMut<GameSession>>,
-    next_state: &mut NextState<AppState>,
+    navigation: &mut TurnNavigation,
 ) {
     commands.remove_resource::<ActiveCinematic>();
     let Some(session) = session.as_mut() else {
-        next_state.set(AppState::MainMenu);
+        navigation.next.set(AppState::MainMenu);
         return;
     };
     let stop = session.game.close_opening_cinematic();
     if stop == TurnStop::SessionEnded {
         remove_game_session(commands);
-        next_state.set(AppState::MainMenu);
-    } else {
-        apply_turn_stop(stop, next_state);
     }
+    navigation.apply(&mut session.game, stop);
 }
 
 fn spawn_game_score(mut commands: Commands) {
@@ -284,9 +282,10 @@ const SCORE_ROWS: [(FourCc, FourCc); 12] = [
 fn on_game_score_close(
     _activate: On<Activate>,
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
-    apply_turn_stop(session.game.close_game_score(), &mut next_state);
+    let stop = session.game.close_game_score();
+    navigation.apply(&mut session.game, stop);
 }
 
 fn persist_high_score(directory: &std::path::Path, score: i32, name: &str) -> std::io::Result<()> {

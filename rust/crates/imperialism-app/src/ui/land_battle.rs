@@ -6,7 +6,7 @@ use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailPictureSwap, RetailTree};
 use super::retail_palette::view_mgr_color;
 use super::retail_resources::MilitaryUnitKindRetailResources;
-use super::session::{GameSession, apply_turn_stop};
+use super::session::{GameSession, TurnNavigation};
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_HEIGHT_PX;
 use super::tactical_viewport::{
@@ -18,7 +18,6 @@ use crate::media::MusicDirector;
 use bevy::picking::events::PointerClick;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
-use bevy::state::state::StateTransitionSystems;
 use bevy::ui::InteractionDisabled;
 use bevy::ui::RelativeCursorPosition;
 use bevy::ui_widgets::Activate;
@@ -300,7 +299,7 @@ struct LandBattleAnimationQueue {
 }
 
 #[derive(Component)]
-struct LandBattleDeferredStop(Option<TurnStop>);
+struct LandBattleDestination(AppState);
 
 type LandBattleAnimationBlock = Or<(
     With<LandBattleEffect>,
@@ -337,12 +336,6 @@ pub(crate) struct LandBattlePlugin;
 impl Plugin for LandBattlePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
-            StateTransition,
-            resolve_unwatched_land_battles
-                .before(StateTransitionSystems::DependentTransitions)
-                .run_if(resource_exists::<GameSession>),
-        )
-        .add_systems(
             OnEnter(AppState::LandBattle),
             (
                 spawn_land_battle,
@@ -372,35 +365,13 @@ impl Plugin for LandBattlePlugin {
     }
 }
 
-// Combat can follow a trade, diplomacy or naval prompt as well as End Turn.
-// Resolve unwatched battles before Bevy builds the tactical screen or plays its music.
-fn resolve_unwatched_land_battles(
-    mut next: ResMut<NextState<AppState>>,
-    mut session: ResMut<GameSession>,
-    prefs: Res<super::preferences::GamePreferences>,
-) {
-    if matches!(
-        *next,
-        NextState::Pending(AppState::LandBattle)
-            | NextState::PendingIfDifferent(AppState::LandBattle)
-    ) {
-        let stop = session
-            .game
-            .apply_land_battle_watch_policy(TurnStop::LandBattle, prefs.tactical_battles_enabled());
-        if stop != TurnStop::LandBattle {
-            apply_turn_stop(stop, &mut next);
-        }
-    }
-}
-
 fn reset_land_battle_cursor(mut requested: ResMut<RequestedCursor>) {
     request_arrow_cursor(&mut requested);
 }
 
 fn synchronize_interactive_army_battle(
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
-    prefs: Res<super::preferences::GamePreferences>,
+    mut navigation: TurnNavigation,
     mut fields: Query<(Entity, &mut LandBattlefield)>,
     mut commands: Commands,
 ) {
@@ -414,9 +385,8 @@ fn synchronize_interactive_army_battle(
             field,
             &mut view,
             progress,
-            &mut next_state,
+            &mut navigation,
             &mut session.game,
-            prefs.tactical_battles_enabled(),
         );
     }
 }
@@ -478,10 +448,9 @@ fn bind_land_battle_controls(
             .observe(
                 move |_: On<Activate>,
                       mut session: ResMut<GameSession>,
-                      mut next_state: ResMut<NextState<AppState>>,
+                      mut navigation: TurnNavigation,
                       mut music: Option<ResMut<MusicDirector>>,
                       time: Option<Res<Time>>,
-                      prefs: Res<super::preferences::GamePreferences>,
                       mut fields: Query<(Entity, &mut LandBattlefield)>,
                       animations: Query<(), LandBattleAnimationBlock>,
                       mut commands: Commands,
@@ -493,8 +462,7 @@ fn bind_land_battle_controls(
                         action,
                         &mut commands,
                         &mut session,
-                        &mut next_state,
-                        &prefs,
+                        &mut navigation,
                         &mut fields,
                         &mut audio,
                         music.as_deref_mut(),
@@ -559,8 +527,7 @@ fn bind_land_battle_retreat_prompt(
 fn on_confirm_land_battle_retreat(
     _activate: On<Activate>,
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
-    prefs: Res<super::preferences::GamePreferences>,
+    mut navigation: TurnNavigation,
     mut fields: Query<(Entity, &mut LandBattlefield)>,
     mut commands: Commands,
 ) {
@@ -573,9 +540,8 @@ fn on_confirm_land_battle_retreat(
             field,
             &mut view,
             progress,
-            &mut next_state,
+            &mut navigation,
             &mut session.game,
-            prefs.tactical_battles_enabled(),
         );
     }
 }
@@ -1278,7 +1244,7 @@ fn animate_land_battle_actions(
         &mut LandBattlefield,
         &LandBattleVisuals,
         Option<&mut LandBattleAnimationQueue>,
-        Option<&mut LandBattleDeferredStop>,
+        Option<&LandBattleDestination>,
     )>,
     mut next_state: ResMut<NextState<AppState>>,
     mut assets: RetailUiAssets,
@@ -1436,14 +1402,11 @@ fn animate_land_battle_actions(
             .remove::<LandBattleAnimationQueue>();
         return;
     }
-    if let Some(mut stop) = deferred {
-        apply_turn_stop(
-            stop.0.take().expect("deferred turn stop is consumed once"),
-            &mut next_state,
-        );
+    if let Some(destination) = deferred {
+        next_state.set(destination.0);
         commands
             .entity(field_entity)
-            .remove::<LandBattleDeferredStop>();
+            .remove::<LandBattleDestination>();
     }
 }
 
@@ -1888,19 +1851,13 @@ fn queue_land_battle_progress(
     commands: &mut Commands,
     field: Entity,
     view: &mut LandBattlefield,
-    mut progress: ArmyBattleProgress,
-    next_state: &mut NextState<AppState>,
+    progress: ArmyBattleProgress,
+    navigation: &mut TurnNavigation,
     game: &mut GameState,
-    tactical_battles_enabled: bool,
 ) {
-    if let Some(stop) = progress.stop.take() {
-        progress.stop = Some(game.apply_land_battle_watch_policy(stop, tactical_battles_enabled));
-    }
     if progress.events.is_empty() {
-        if let Some(stop) = progress.stop
-            && stop != TurnStop::LandBattle
-        {
-            apply_turn_stop(stop, next_state);
+        if let Some(stop) = progress.stop {
+            navigation.apply(game, stop);
         }
         return;
     }
@@ -1910,11 +1867,11 @@ fn queue_land_battle_progress(
         next: 0,
     });
     if let Some(stop) = progress.stop
-        && stop != TurnStop::LandBattle
+        && let Some(destination) = navigation.destination(game, stop)
     {
         commands
             .entity(field)
-            .insert(LandBattleDeferredStop(Some(stop)));
+            .insert(LandBattleDestination(destination));
     }
 }
 
@@ -2001,8 +1958,7 @@ fn on_battlefield_click(
         )>,
     >,
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
-    prefs: Res<super::preferences::GamePreferences>,
+    mut navigation: TurnNavigation,
     mut commands: Commands,
 ) {
     if click.button != PointerButton::Primary || !animations.is_empty() {
@@ -2029,9 +1985,8 @@ fn on_battlefield_click(
         field,
         &mut view,
         progress,
-        &mut next_state,
+        &mut navigation,
         &mut session.game,
-        prefs.tactical_battles_enabled(),
     );
 }
 
@@ -2040,8 +1995,7 @@ fn apply_land_battle_action(
     action: LandBattleAction,
     commands: &mut Commands,
     session: &mut GameSession,
-    next_state: &mut NextState<AppState>,
-    prefs: &super::preferences::GamePreferences,
+    navigation: &mut TurnNavigation,
     fields: &mut Query<(Entity, &mut LandBattlefield)>,
     audio: &mut crate::media::RetailAudioAssets,
     music: Option<&mut MusicDirector>,
@@ -2073,9 +2027,8 @@ fn apply_land_battle_action(
                     field,
                     &mut view,
                     progress,
-                    next_state,
+                    navigation,
                     &mut session.game,
-                    prefs.tactical_battles_enabled(),
                 );
             }
         }
@@ -2088,9 +2041,8 @@ fn apply_land_battle_action(
                     field,
                     &mut view,
                     progress,
-                    next_state,
+                    navigation,
                     &mut session.game,
-                    prefs.tactical_battles_enabled(),
                 );
             }
         }
@@ -2111,9 +2063,8 @@ fn apply_land_battle_action(
                     field,
                     &mut view,
                     progress,
-                    next_state,
+                    navigation,
                     &mut session.game,
-                    prefs.tactical_battles_enabled(),
                 );
             }
         }
@@ -2128,8 +2079,7 @@ fn land_battle_keyboard(
     view: Single<&LandBattleView>,
     mut commands: Commands,
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
-    prefs: Res<super::preferences::GamePreferences>,
+    mut navigation: TurnNavigation,
     mut fields: Query<(Entity, &mut LandBattlefield)>,
     animations: Query<(), LandBattleAnimationBlock>,
 ) {
@@ -2157,9 +2107,8 @@ fn land_battle_keyboard(
             field,
             &mut view,
             progress,
-            &mut next_state,
+            &mut navigation,
             &mut session.game,
-            prefs.tactical_battles_enabled(),
         );
     }
 }
@@ -2190,6 +2139,7 @@ mod tests {
     use super::*;
     use crate::ui::test_support::beginning_of_game_parts;
     use bevy::camera::NormalizedRenderTarget;
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::picking::backend::HitData;
     use bevy::picking::pointer::{Location, PointerId};
     use bevy::state::app::StatesPlugin;
@@ -2388,54 +2338,108 @@ mod tests {
         app
     }
 
-    #[test]
-    fn turn_resumed_from_an_offer_skips_unwatched_battles_before_entering_tactics() {
-        let game = two_land_battles_state();
-        let mut expected = game.clone();
-        assert_eq!(expected.auto_resolve_land_battle(), TurnStop::LandBattle);
-        assert_eq!(
-            expected.auto_resolve_land_battle(),
-            TurnStop::PostCombatReports
-        );
-
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, StatesPlugin, LandBattlePlugin))
-            .insert_state(AppState::OfferSheet)
-            .init_resource::<super::super::preferences::GamePreferences>()
-            .insert_resource(GameSession::new(game));
-        let world = app.world_mut();
-        apply_turn_stop(
-            TurnStop::LandBattle,
-            &mut world.resource_mut::<NextState<AppState>>(),
-        );
-        world.run_schedule(StateTransition);
-
-        assert_eq!(
-            *world.resource::<State<AppState>>().get(),
-            AppState::BattleReport
-        );
-        assert_eq!(world.resource::<GameSession>().game, expected);
+    fn resume_battle(mut session: ResMut<GameSession>, mut navigation: TurnNavigation) {
+        let stop = session.game.advance_turn();
+        navigation.apply(&mut session.game, stop);
     }
 
     #[test]
-    fn watched_battle_keeps_its_pending_tactical_screen_and_units() {
-        use bevy::ecs::system::RunSystemOnce;
-
+    fn resuming_an_offer_routes_only_watched_battles_to_tactics() {
         let game = two_land_battles_state();
-        let mut app = test_app(game.clone());
-        let world = app.world_mut();
-        apply_turn_stop(
-            TurnStop::LandBattle,
-            &mut world.resource_mut::<NextState<AppState>>(),
+        let mut resolved = game.clone();
+        assert_eq!(resolved.auto_resolve_land_battle(), TurnStop::LandBattle);
+        assert_eq!(
+            resolved.auto_resolve_land_battle(),
+            TurnStop::PostCombatReports
         );
-        world
-            .run_system_once(resolve_unwatched_land_battles)
+
+        for (enabled, destination, expected) in [
+            (false, AppState::BattleReport, &resolved),
+            (true, AppState::LandBattle, &game),
+        ] {
+            let mut app = App::new();
+            let mut preferences = crate::ui::GamePreferences::default();
+            preferences.set_tactical_battles_enabled(enabled);
+            app.add_plugins((MinimalPlugins, StatesPlugin))
+                .insert_state(AppState::OfferSheet)
+                .insert_resource(preferences)
+                .insert_resource(GameSession::new(game.clone()));
+            app.world_mut().run_system_once(resume_battle).unwrap();
+            app.update();
+
+            assert_eq!(
+                app.world().resource::<State<AppState>>().get(),
+                &destination
+            );
+            assert_eq!(&app.world().resource::<GameSession>().game, expected);
+        }
+    }
+
+    #[test]
+    fn watched_continuation_keeps_the_current_battlefield_and_units() {
+        let mut app = test_app(two_land_battles_state());
+        app.update();
+        let field = app
+            .world_mut()
+            .query_filtered::<Entity, With<LandBattlefield>>()
+            .single(app.world())
             .unwrap();
-        assert!(matches!(
-            *world.resource::<NextState<AppState>>(),
-            NextState::Pending(AppState::LandBattle)
-        ));
-        assert_eq!(world.resource::<GameSession>().game, game);
+        let game = app.world().resource::<GameSession>().game.clone();
+
+        app.world_mut().run_system_once(resume_battle).unwrap();
+        app.update();
+
+        assert!(app.world().get::<LandBattlefield>(field).is_some());
+        assert_eq!(app.world().resource::<GameSession>().game, game);
+    }
+
+    #[test]
+    fn animation_defers_only_the_report_after_an_unwatched_followup() {
+        let mut app = test_app(two_land_battles_state());
+        app.update();
+        app.world_mut()
+            .resource_mut::<crate::ui::GamePreferences>()
+            .set_tactical_battles_enabled(false);
+        let field = app
+            .world_mut()
+            .run_system_once(
+                |mut commands: Commands,
+                 mut session: ResMut<GameSession>,
+                 mut navigation: TurnNavigation,
+                 field: Single<(Entity, &mut LandBattlefield)>| {
+                    let (entity, mut view) = field.into_inner();
+                    let stop = session.game.auto_resolve_land_battle();
+                    assert_eq!(stop, TurnStop::LandBattle);
+                    queue_land_battle_progress(
+                        &mut commands,
+                        entity,
+                        &mut view,
+                        ArmyBattleProgress {
+                            stop: Some(stop),
+                            events: vec![ArmyBattleEvent::Rally],
+                        },
+                        &mut navigation,
+                        &mut session.game,
+                    );
+                    entity
+                },
+            )
+            .unwrap();
+        app.update();
+        let world = app.world();
+        assert_eq!(
+            world.resource::<GameSession>().game.battle_reports().len(),
+            2
+        );
+        assert_eq!(
+            world.resource::<State<AppState>>().get(),
+            &AppState::LandBattle
+        );
+        assert!(world.get::<LandBattleAnimationQueue>(field).is_some());
+        assert_eq!(
+            world.get::<LandBattleDestination>(field).unwrap().0,
+            AppState::BattleReport
+        );
     }
 
     fn spawn_test_land_battle(mut commands: Commands) {

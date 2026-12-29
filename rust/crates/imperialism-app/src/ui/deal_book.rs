@@ -7,7 +7,7 @@ use super::generated;
 use super::retail::RetailTree;
 use super::retail_raster::IndexedRasterExt;
 use super::retail_resources::ResourceKindRetailResources;
-use super::session::apply_turn_stop;
+use super::session::TurnNavigation;
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -260,14 +260,14 @@ fn bind_deal_book(
 fn on_deal_book_close(
     _activate: On<Activate>,
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     if let Some(destination) = session.optional_report_return() {
-        next_state.set(destination);
+        navigation.next.set(destination);
         return;
     }
     let stop = session.game.close_turn_deal_book();
-    apply_turn_stop(stop, &mut next_state);
+    navigation.apply(&mut session.game, stop);
 }
 
 fn on_deal_book_history(_activate: On<Activate>, mut screens: Query<&mut DealBookScreen>) {

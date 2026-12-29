@@ -16,7 +16,7 @@ use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::linger::spawn_linger_dialog;
 use crate::ui::retail::{RetailPictureSwap, RetailTree};
-use crate::ui::session::apply_turn_stop;
+use crate::ui::session::TurnNavigation;
 use crate::ui::window::no_modal;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -207,18 +207,17 @@ fn on_end_turn(
     _activate: On<Activate>,
     mut commands: Commands,
     mut session: ResMut<GameSession>,
-    prefs: Res<crate::ui::preferences::GamePreferences>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     let stop = session
         .game
-        .finish_player_orders(prefs.turn_alerts_enabled());
+        .finish_player_orders(navigation.preferences.turn_alerts_enabled());
     match stop {
         imperialism_core::TurnStop::TurnAlerts(alerts) => {
             crate::ui::turn_messages::queue_alerts(&mut commands, alerts);
         }
         stop => {
-            apply_turn_stop(stop, &mut next_state);
+            navigation.apply(&mut session.game, stop);
         }
     }
 }

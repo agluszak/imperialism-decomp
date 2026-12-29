@@ -6,7 +6,7 @@ use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::{RetailTree, retail_text_color, retail_text_style};
 use crate::ui::retail_resources::ResourceKindRetailResources;
-use crate::ui::session::apply_turn_stop;
+use crate::ui::session::TurnNavigation;
 use crate::ui::strategic_map::{
     StrategicBaseTerrainCanvas, bind_minimap, bind_strategic_base_terrain,
     compose_city_site_terrain, strategic_base_terrain_tile_at_cursor, sync_minimap,
@@ -478,10 +478,10 @@ fn on_new_city_activate(
     _activate: On<Activate>,
     dialog: Single<&NewCityDialogRoot>,
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     let stop = confirm_capital_site(&mut session.game, dialog.0);
-    apply_turn_stop(stop, &mut next_state);
+    navigation.apply(&mut session.game, stop);
 }
 
 #[allow(clippy::too_many_arguments)]

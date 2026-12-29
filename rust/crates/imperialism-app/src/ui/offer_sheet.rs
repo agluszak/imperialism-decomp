@@ -5,7 +5,7 @@ use super::generated;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailTree, RetailUiAssets};
 use super::retail_resources::ResourceKindRetailResources;
-use super::session::{Briefings, GameSession, apply_turn_stop};
+use super::session::{Briefings, GameSession, TurnNavigation};
 use crate::AppState;
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
@@ -324,7 +324,7 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
               stop_buying: Query<Has<Checked>>,
               notices: Query<(), With<OfferSheetNotice>>,
               mut session: ResMut<GameSession>,
-              mut next_state: ResMut<NextState<AppState>>,
+              mut navigation: TurnNavigation,
               mut commands: Commands,
               assets: RetailUiAssets| {
             if !notices.is_empty() {
@@ -361,10 +361,8 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
             } else {
                 0
             };
-            match session.game.answer_trade_offer(amount, stop_buying) {
-                TurnStop::TradeOffer => {}
-                stop => apply_turn_stop(stop, &mut next_state),
-            }
+            let stop = session.game.answer_trade_offer(amount, stop_buying);
+            navigation.apply(&mut session.game, stop);
         },
     );
 }
@@ -427,6 +425,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .add_plugins(StatesPlugin)
             .insert_resource(GameSession::new(state))
+            .init_resource::<crate::ui::GamePreferences>()
             .insert_state(AppState::OfferSheet)
             .add_systems(OnEnter(AppState::OfferSheet), enter_offer_sheet_phase)
             .add_systems(

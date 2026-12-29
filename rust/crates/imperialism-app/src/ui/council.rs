@@ -9,7 +9,7 @@ use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailPictureSwap, RetailTree, RetailUiAssets, RetailView};
-use super::session::{GameSession, apply_turn_stop, remove_game_session};
+use super::session::{GameSession, TurnNavigation, remove_game_session};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
@@ -316,7 +316,7 @@ fn finish_ballot(
     mut session: ResMut<GameSession>,
     mut commands: Commands,
     mut audio: RetailAudioAssets,
-    mut next: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     let (root, ticker, controls) = ticker.into_inner();
     if ticker.tier < ticker.finish {
@@ -326,7 +326,8 @@ fn finish_ballot(
     match session.game.council_stage().expect("council continuation") {
         CouncilStage::Vote => reveal_stats(&mut commands, controls, &mut audio),
         CouncilStage::Decided => {
-            apply_turn_stop(session.game.close_council_of_governors(), &mut next)
+            let stop = session.game.close_council_of_governors();
+            navigation.apply(&mut session.game, stop)
         }
         CouncilStage::VictoryDecision => {
             spawn_linger_dialog(&mut commands, VictoryPrompt, AppState::CouncilOfGovernors);
@@ -378,14 +379,14 @@ fn bind_victory_prompt(
                 move |_: On<Activate>,
                       controls: Single<&CouncilControls>,
                       mut session: ResMut<GameSession>,
-                      mut next: ResMut<NextState<AppState>>,
+                      mut navigation: TurnNavigation,
                       mut commands: Commands,
                       mut audio: RetailAudioAssets| {
                     let stop = session.game.answer_council_victory(decision);
                     if stop == TurnStop::CouncilOfGovernors {
                         reveal_stats(&mut commands, &controls, &mut audio);
                     } else {
-                        apply_turn_stop(stop, &mut next);
+                        navigation.apply(&mut session.game, stop);
                     }
                 },
             );
@@ -396,13 +397,13 @@ fn on_council_close(
     _activate: On<Activate>,
     mut commands: Commands,
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     let stop = session.game.close_council_of_governors();
     if stop == TurnStop::SessionEnded {
         remove_game_session(&mut commands);
     }
-    apply_turn_stop(stop, &mut next_state);
+    navigation.apply(&mut session.game, stop);
 }
 
 #[cfg(test)]
@@ -504,6 +505,7 @@ mod tests {
             parts.continuation = TurnContinuation::CouncilOfGovernors(stage);
             let mut app = App::new();
             app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+                .init_resource::<crate::ui::GamePreferences>()
                 .insert_state(AppState::CouncilOfGovernors);
             ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
             let entity = app.world_mut().spawn_empty().observe(on_council_close).id();
