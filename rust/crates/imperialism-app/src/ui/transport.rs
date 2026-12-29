@@ -11,6 +11,7 @@ use super::retail_transport_gauge::{
     TRANSPORT_GAUGE_FULL_PALETTE, TRANSPORT_GAUGE_PARTIAL_PALETTE,
 };
 use crate::AppState;
+use crate::media::RetailAudioAssets;
 use crate::ui::retail::Step;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -120,14 +121,21 @@ fn bind_transport_screen(
                 commands.entity(step).observe(
                     move |step_event: On<Step>,
                           disabled: Query<Has<InteractionDisabled>>,
-                          mut session: ResMut<GameSession>| {
+                          mut session: ResMut<GameSession>,
+                          mut audio: RetailAudioAssets,
+                          mut commands: Commands| {
                         if disabled.get(step_event.entity).unwrap_or(false) {
                             return;
                         }
                         let nation = session.active_major_nation();
-                        session
+                        if session
+                            .bypass_change_detection()
                             .game
-                            .step_transport_allocation(nation, allocation, delta);
+                            .step_transport_allocation(nation, allocation, delta)
+                        {
+                            session.set_changed();
+                            audio.play(&mut commands, SoundId::UI_CLICK);
+                        }
                     },
                 );
                 step
@@ -178,13 +186,13 @@ fn render_transport(
         // A step only reallocates current yields. Supply, requirements and
         // stock (and therefore the help and gauge chrome) stay fixed here.
         if view.is_added() {
-            let help = transport_hover_text(&assets, &session.game, nation, row, status.available);
+            let help = transport_hover_text(&assets, row, status);
             commands.entity(row.row).insert(HoverHelpText(help));
-            if !status.adjustable {
+            if status.available == 0 {
                 commands.entity(row.row).insert(Visibility::Hidden);
             }
             let (visible, limit_visible) =
-                allocation_gauge_visibility(status.available, status.limit.is_some());
+                allocation_gauge_visibility(status.available, status.limit().is_some());
             let parts = row.gauge.parts;
             if !visible {
                 commands.entity(parts.track).insert(Visibility::Hidden);
@@ -196,8 +204,8 @@ fn render_transport(
         }
         // Filling or freeing the last transport slot can change other rows.
         for (entity, enabled) in [
-            (row.decrease, status.can_decrease),
-            (row.increase, status.can_increase),
+            (row.decrease, status.can_decrease()),
+            (row.increase, status.can_increase()),
         ] {
             let was_enabled = !disabled.get(entity).expect("bound transport arrow");
             if was_enabled == enabled {
@@ -224,7 +232,7 @@ fn render_transport(
             &mut nodes,
             &mut texts,
         );
-        if let Some((entity, limit)) = row.gauge.parts.limit.zip(status.limit) {
+        if let Some((entity, limit)) = row.gauge.parts.limit.zip(status.limit()) {
             color(entity, status.allocated >= limit);
         }
     }
@@ -260,13 +268,11 @@ const fn allocation_gauge_visibility(total: i16, has_limit: bool) -> (bool, bool
 
 fn transport_hover_text(
     assets: &crate::RetailAssetsResource,
-    state: &GameState,
-    nation: MajorNationId,
     row: &TransportRowView,
-    available: i16,
+    status: TransportRowStatus,
 ) -> String {
     let allocation = row.allocation;
-    let (resource, secondary) = allocation.resources();
+    let (resource, _) = allocation.resources();
     let name = if allocation == TransportAllocation::CottonAndWool {
         transport_string(assets, 2)
     } else if allocation == TransportAllocation::FishAndLivestock {
@@ -282,17 +288,20 @@ fn transport_hover_text(
         );
     }
 
-    if let Some(needed) = state.transport_requirement(nation, allocation) {
-        let stockpile = &state.nations().major(nation).city.stockpile;
-        let stock = stockpile[resource] + secondary.map_or(0, |other| stockpile[other]);
+    if let Some(needed) = status.requirement {
+        let template = if allocation == TransportAllocation::FishAndLivestock {
+            10
+        } else {
+            7
+        };
         fill_brackets(
-            &transport_string(assets, 7),
-            &[&name, &stock.to_string(), &needed.to_string()],
+            &transport_string(assets, template),
+            &[&name, &status.stock.to_string(), &needed.to_string()],
         )
     } else {
         fill_brackets(
             &transport_string(assets, 8),
-            &[&name, &available.to_string()],
+            &[&name, &status.available.to_string()],
         )
     }
 }
@@ -337,7 +346,7 @@ mod tests {
                     session.game.transport_row_status(nation, row.allocation),
                 )
             })
-            .find(|(_, status)| status.can_decrease || status.can_increase)
+            .find(|(_, status)| status.can_decrease() || status.can_increase())
             .expect("fixture has an adjustable allocation");
         let idle = view
             .rows
@@ -365,7 +374,7 @@ mod tests {
             )
         };
         let before = last_changed(app.world());
-        let entity = if old.can_decrease {
+        let entity = if old.can_decrease() {
             row.decrease
         } else {
             row.increase
@@ -391,6 +400,8 @@ mod tests {
             );
         }
         assert_eq!(before, last_changed(app.world()));
+        let mut sounds = app.world_mut().query::<&PlaybackSettings>();
+        assert_eq!(sounds.iter(app.world()).count(), 1);
         Ok(())
     }
 }

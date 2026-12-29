@@ -36,50 +36,18 @@ const TRADE_ROW_TAGS: TradeCommodityTable<FourCc> = TradeCommodityTable::from_ar
     fourcc!("gd3 "),
 ]);
 
-#[derive(Clone, Copy)]
-enum TradeAdvisory {
-    Food,
-    Input(TransportAllocation),
-}
-
-const TRADE_ADVISORIES: [(FourCc, TradeAdvisory); 10] = [
-    (fourcc!("food"), TradeAdvisory::Food),
-    (
-        fourcc!("cott"),
-        TradeAdvisory::Input(TransportAllocation::CottonAndWool),
-    ),
-    (
-        fourcc!("wool"),
-        TradeAdvisory::Input(TransportAllocation::CottonAndWool),
-    ),
-    (
-        fourcc!("timb"),
-        TradeAdvisory::Input(TransportAllocation::Timber),
-    ),
-    (
-        fourcc!("coal"),
-        TradeAdvisory::Input(TransportAllocation::Coal),
-    ),
-    (
-        fourcc!("iron"),
-        TradeAdvisory::Input(TransportAllocation::Iron),
-    ),
-    (
-        fourcc!("oil "),
-        TradeAdvisory::Input(TransportAllocation::Oil),
-    ),
-    (
-        fourcc!("fabr"),
-        TradeAdvisory::Input(TransportAllocation::Fabric),
-    ),
-    (
-        fourcc!("lumb"),
-        TradeAdvisory::Input(TransportAllocation::Lumber),
-    ),
-    (
-        fourcc!("stee"),
-        TradeAdvisory::Input(TransportAllocation::Steel),
-    ),
+// TViewMgr::RefreshTradeAndIndustryOverviewScreen, STR# 0x2731.
+const TRADE_ADVISORIES: [(FourCc, TradeCommodity, u16); 10] = [
+    (fourcc!("food"), TradeCommodity::Food, 4),
+    (fourcc!("cott"), TradeCommodity::Cotton, 0x13),
+    (fourcc!("wool"), TradeCommodity::Wool, 0x13),
+    (fourcc!("timb"), TradeCommodity::Timber, 0x15),
+    (fourcc!("coal"), TradeCommodity::Coal, 0x16),
+    (fourcc!("iron"), TradeCommodity::Iron, 0x17),
+    (fourcc!("oil "), TradeCommodity::Oil, 0x18),
+    (fourcc!("fabr"), TradeCommodity::Fabric, 0x19),
+    (fourcc!("lumb"), TradeCommodity::Lumber, 0x1a),
+    (fourcc!("stee"), TradeCommodity::Steel, 0x1b),
 ];
 
 /// All rows except Clothing share one set of retail tab pictures.
@@ -185,14 +153,15 @@ fn bind_trade_screen(
     commands
         .entity(tree.find(root, fourcc!("mCap")))
         .insert((InteractionDisabled, Text::new(capacity.to_string())));
-    for (tag, rule) in TRADE_ADVISORIES {
-        commands
-            .entity(tree.find(root, tag))
-            .insert(trade_visibility(trade_advisory_needed(
-                &session.game,
-                nation,
-                rule,
-            )));
+    for (tag, commodity, help) in TRADE_ADVISORIES {
+        let shortage = session.game.trade_shortage(nation, commodity);
+        let mut icon = commands.entity(tree.find(root, tag));
+        icon.insert(trade_visibility(shortage));
+        if shortage {
+            icon.insert(super::hover_help::HoverHelpText(
+                assets.get_string(0x2731, help),
+            ));
+        }
     }
     let advanced = session.game.technology().advanced_production_unlocked();
     let text_style = assets.text_style(RetailTextStylePreset::explicit(2, 0, 14, -1));
@@ -450,46 +419,6 @@ fn render_trade(
     }
 }
 
-fn trade_advisory_needed(state: &GameState, nation: MajorNationId, rule: TradeAdvisory) -> bool {
-    let major = state.nations().major(nation);
-    let city = &major.city;
-    let economy = &major.economy;
-    match rule {
-        TradeAdvisory::Food => {
-            let on_hand = i32::from(city.stockpile[ResourceKind::Food])
-                + i32::from(city.stockpile[ResourceKind::Livestock])
-                + i32::from(city.stockpile[ResourceKind::Grain])
-                + i32::from(city.stockpile[ResourceKind::Fruit])
-                + i32::from(economy.need_target_by_type[ResourceKind::Livestock])
-                + i32::from(economy.need_target_by_type[ResourceKind::Fruit])
-                + i32::from(economy.need_target_by_type[ResourceKind::Fish])
-                + i32::from(economy.need_target_by_type[ResourceKind::Grain]);
-            let required = i32::from(city.population.predicted_need(ResourceKind::Livestock))
-                + i32::from(city.population.predicted_need(ResourceKind::Fruit))
-                + i32::from(city.population.predicted_need(ResourceKind::Grain));
-            on_hand < required
-        }
-        TradeAdvisory::Input(allocation) => trade_input_short(state, nation, allocation),
-    }
-}
-
-fn trade_input_short(
-    state: &GameState,
-    nation: MajorNationId,
-    allocation: TransportAllocation,
-) -> bool {
-    let Some(required) = state.transport_requirement(nation, allocation) else {
-        return false;
-    };
-    let major = state.nations().major(nation);
-    let (primary, secondary) = allocation.resources();
-    let on_hand = |resource| {
-        i32::from(major.city.stockpile[resource])
-            + i32::from(major.economy.need_target_by_type[resource])
-    };
-    on_hand(primary) + secondary.map_or(0, on_hand) < i32::from(required)
-}
-
 fn trade_visibility(visible: bool) -> Visibility {
     if visible {
         Visibility::Inherited
@@ -582,6 +511,49 @@ mod tests {
         assert!(trade_bid_tab_visible(4, true, 4));
         assert!(!trade_bid_tab_visible(0, false, 0));
         assert!(trade_bid_tab_visible(0, true, 1));
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn board_binds_shortage_help_to_the_recovered_controls() -> anyhow::Result<()> {
+        use crate::ui::{hover_help::HoverHelpText, retail::RetailTag};
+
+        let mut parts = crate::ui::test_support::beginning_of_game_parts();
+        let majors = MajorNationTable::from_fn(|nation| {
+            let mut major = parts.nations.major(nation).clone();
+            major.city.production_orders[CityFacilitySlot::TextileMill] = 2;
+            major.city.stockpile[ResourceKind::Wool] = 1;
+            major.city.stockpile[ResourceKind::Cotton] = 1;
+            major.city.stockpile[ResourceKind::Food] = 100;
+            major.economy.need_target_by_type = default();
+            major
+        });
+        parts.nations = Nations::new(majors, indexmap::IndexMap::new());
+        let mut app = crate::ui::test_support::retail_app(AppState::Trade)?;
+        crate::ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        app.add_plugins(TradePlugin);
+        app.update();
+        let mut controls = app
+            .world_mut()
+            .query::<(&RetailTag, &Visibility, Option<&HoverHelpText>)>();
+        for tag in [fourcc!("cott"), fourcc!("wool"), fourcc!("food")] {
+            let (_, visible, help) = controls
+                .iter(app.world())
+                .find(|(control, ..)| control.0 == tag)
+                .unwrap();
+            if tag == fourcc!("food") {
+                assert_eq!(*visible, Visibility::Hidden);
+            } else {
+                assert_eq!(*visible, Visibility::Inherited);
+                let text = app
+                    .world()
+                    .resource::<crate::RetailAssetsResource>()
+                    .get_string(0x2731, 0x13);
+                assert!(!text.is_empty());
+                assert_eq!(help.unwrap().0, text);
+            }
+        }
+        Ok(())
     }
 
     #[test]
