@@ -192,8 +192,8 @@ pub use tactical_battle::{
     HoverAction, MoveResult, TacticalHex, TacticalResult,
 };
 pub use technology::{
-    CivilianTerrainAccess, Technology, TechnologyResearchRejection, TechnologyResearchStatus,
-    TechnologyResearchToggle, TechnologyState, TechnologyTable, UniversityRequirementLevel,
+    CivilianTerrainAccess, Technology, TechnologyOffer, TechnologyResearchRejection,
+    TechnologyResearchStatus, TechnologyState, TechnologyTable, UniversityRequirementLevel,
     UniversityTechnologyState,
 };
 pub use territory::{

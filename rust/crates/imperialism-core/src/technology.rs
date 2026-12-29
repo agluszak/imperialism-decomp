@@ -206,9 +206,18 @@ pub enum TechnologyResearchStatus {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TechnologyResearchToggle {
-    Purchased,
-    Refunded,
+pub enum TechnologyOffer {
+    Researched {
+        year_offset: i16,
+    },
+    Missing {
+        first: Technology,
+        second: Option<Technology>,
+    },
+    Available {
+        cost: i32,
+    },
+    Pending,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -340,6 +349,44 @@ impl TechnologyState {
         self.research_status_by_nation[nation][technology] == TechnologyResearchStatus::Researched
     }
 
+    /// The store shows completed research first, then checks prerequisites
+    /// before offering either purchase or cancellation (TTechItemView).
+    pub fn store_offer(
+        &self,
+        nation: MajorNationId,
+        technology: Technology,
+    ) -> Option<TechnologyOffer> {
+        if technology == Technology::ScientistsHaveDiscovered
+            || !self.global_unlocks_by_technology[technology]
+        {
+            return None;
+        }
+        let status = self.research_status_by_nation[nation][technology];
+        if status == TechnologyResearchStatus::Researched {
+            return Some(TechnologyOffer::Researched {
+                year_offset: self.completion_year_by_nation[nation][technology],
+            });
+        }
+        let (primary, secondary) = TECH_ITEM_PREREQUISITES[technology];
+        let mut missing = [primary, secondary]
+            .into_iter()
+            .map(|index| Technology::from_index(index).expect("retail prerequisite id"))
+            .filter(|&required| !self.researched(nation, required));
+        if let Some(first) = missing.next() {
+            return Some(TechnologyOffer::Missing {
+                first,
+                second: missing.next(),
+            });
+        }
+        Some(if status == TechnologyResearchStatus::Pending {
+            TechnologyOffer::Pending
+        } else {
+            TechnologyOffer::Available {
+                cost: TECH_ITEM_PURCHASE_COST[technology],
+            }
+        })
+    }
+
     /// TTechMgr::GetBestFort counts a purchase immediately, even while pending.
     pub fn fort_level_cap(&self, nation: MajorNationId) -> FortLevel {
         let status = &self.research_status_by_nation[nation];
@@ -410,80 +457,50 @@ impl GameState {
         }
     }
 
-    pub fn technology_purchase_cost(technology: Technology) -> i32 {
-        TECH_ITEM_PURCHASE_COST[technology]
-    }
-
-    pub fn missing_technology_prerequisites(
-        &self,
-        nation: MajorNationId,
-        technology: Technology,
-    ) -> [Option<Technology>; 2] {
-        let (primary, secondary) = TECH_ITEM_PREREQUISITES[technology];
-        let mut missing = [None, None];
-        for (output, id) in missing.iter_mut().zip([primary, secondary]) {
-            let prerequisite = Technology::from_index(id).expect("retail prerequisite id");
-            if self.technology.research_status_by_nation[nation][prerequisite]
-                != TechnologyResearchStatus::Researched
-            {
-                *output = Some(prerequisite);
-            }
-        }
-        missing
-    }
-
-    pub fn technology_prerequisites_completed(
-        &self,
-        nation: MajorNationId,
-        technology: Technology,
-    ) -> bool {
-        self.missing_technology_prerequisites(nation, technology)
-            .into_iter()
-            .all(|prerequisite| prerequisite.is_none())
-    }
-
-    /// Mirrors `TTechItemView::DoEvent` and the paired `TTechMgr`
-    /// purchase/refund operations used by the technology store.
+    /// Return the new state of the activated offer. Only a successful purchase
+    /// or refund changes the treasury, and neither completes research this turn.
     pub fn toggle_technology_research(
         &mut self,
         nation: MajorNationId,
         technology: Technology,
-    ) -> Result<TechnologyResearchToggle, TechnologyResearchRejection> {
-        if !self.technology.global_unlocks_by_technology[technology] {
-            return Err(TechnologyResearchRejection::Locked);
-        }
-        match self.technology.research_status_by_nation[nation][technology] {
-            TechnologyResearchStatus::Researched => {
-                return Err(TechnologyResearchRejection::AlreadyResearched);
-            }
-            TechnologyResearchStatus::Pending => {
-                self.nations.major_mut(nation).common.treasury +=
-                    TECH_ITEM_PURCHASE_COST[technology];
+    ) -> Result<TechnologyOffer, TechnologyResearchRejection> {
+        use TechnologyResearchRejection as Reject;
+        match self
+            .technology
+            .store_offer(nation, technology)
+            .ok_or(Reject::Locked)?
+        {
+            TechnologyOffer::Researched { .. } => Err(Reject::AlreadyResearched),
+            TechnologyOffer::Missing { .. } => Err(Reject::MissingPrerequisite),
+            TechnologyOffer::Pending => {
+                let cost = TECH_ITEM_PURCHASE_COST[technology];
+                self.nations.major_mut(nation).common.treasury += cost;
                 self.technology.research_status_by_nation[nation][technology] =
                     TechnologyResearchStatus::NotStarted;
                 self.technology.completion_year_by_nation[nation][technology] = 0;
-                return Ok(TechnologyResearchToggle::Refunded);
+                Ok(TechnologyOffer::Available { cost })
             }
-            TechnologyResearchStatus::NotStarted => {}
+            TechnologyOffer::Available { cost } => {
+                let major = self.nations.major(nation);
+                if cost
+                    > major
+                        .economy
+                        .available_diplomacy_budget(major.common.treasury)
+                {
+                    return Err(Reject::InsufficientFunds);
+                }
+                self.purchase_technology(nation, technology);
+                Ok(TechnologyOffer::Pending)
+            }
         }
-        if !self.technology_prerequisites_completed(nation, technology) {
-            return Err(TechnologyResearchRejection::MissingPrerequisite);
-        }
-        let cost = TECH_ITEM_PURCHASE_COST[technology];
-        let major = self.nations.major(nation);
-        if cost
-            > major
-                .economy
-                .available_diplomacy_budget(major.common.treasury)
-        {
-            return Err(TechnologyResearchRejection::InsufficientFunds);
-        }
-        self.nations.major_mut(nation).common.treasury -= cost;
+    }
+
+    fn purchase_technology(&mut self, nation: MajorNationId, technology: Technology) {
+        self.nations.major_mut(nation).common.treasury -= TECH_ITEM_PURCHASE_COST[technology];
         self.technology.research_status_by_nation[nation][technology] =
             TechnologyResearchStatus::Pending;
         self.technology.completion_year_by_nation[nation][technology] =
             (self.turn.economic_turn / 4) as i16;
-        Ok(TechnologyResearchToggle::Purchased)
     }
 
     /// Mirrors `TTechMgr::CheckForAdvances`.
@@ -516,11 +533,7 @@ impl GameState {
                 {
                     continue;
                 }
-                self.nations.major_mut(nation).common.treasury -= TECH_ITEM_PURCHASE_COST[tech_id];
-                self.technology.research_status_by_nation[nation][tech_id] =
-                    TechnologyResearchStatus::Pending;
-                self.technology.completion_year_by_nation[nation][tech_id] =
-                    (economic_turn / 4) as i16;
+                self.purchase_technology(nation, tech_id);
             }
         }
     }
@@ -1169,6 +1182,37 @@ mod tests {
     }
 
     #[test]
+    fn technology_store_offers_and_actions_agree_on_missing_prerequisites() {
+        use Technology::{CottonGin, FeedGrasses, SpinningJenny};
+        let mut state = crate::test_support::game_state();
+        let nation = MajorNationId::new(0);
+        let tech = SpinningJenny;
+        state.technology.global_unlocks_by_technology[tech] = true;
+        state.nations.major_mut(nation).common.treasury = 10_000;
+        for (first, second) in [(FeedGrasses, Some(CottonGin)), (CottonGin, None)] {
+            assert_eq!(
+                state.technology.store_offer(nation, tech),
+                Some(TechnologyOffer::Missing { first, second })
+            );
+            let before = state.clone();
+            assert_eq!(
+                state.toggle_technology_research(nation, tech),
+                Err(TechnologyResearchRejection::MissingPrerequisite)
+            );
+            assert_eq!(state, before);
+            state.technology.research_status_by_nation[nation][first] =
+                TechnologyResearchStatus::Researched;
+        }
+        let before = state.technology.store_offer(nation, tech).unwrap();
+        assert_eq!(before, TechnologyOffer::Available { cost: 3000 });
+        assert_eq!(
+            state.toggle_technology_research(nation, tech),
+            Ok(TechnologyOffer::Pending)
+        );
+        assert_eq!(state.toggle_technology_research(nation, tech), Ok(before));
+    }
+
+    #[test]
     fn technology_store_purchase_and_refund_are_inverse_operations() {
         let mut state = crate::test_support::game_state();
         let nation = MajorNationId::new(0);
@@ -1179,7 +1223,7 @@ mod tests {
 
         assert_eq!(
             state.toggle_technology_research(nation, technology),
-            Ok(TechnologyResearchToggle::Purchased)
+            Ok(TechnologyOffer::Pending)
         );
         assert_eq!(state.nations.major(nation).common.treasury, 9_000);
         assert_eq!(
@@ -1193,7 +1237,7 @@ mod tests {
 
         assert_eq!(
             state.toggle_technology_research(nation, technology),
-            Ok(TechnologyResearchToggle::Refunded)
+            Ok(TechnologyOffer::Available { cost: 1_000 })
         );
         assert_eq!(state.nations.major(nation).common.treasury, 10_000);
         assert_eq!(
@@ -1239,7 +1283,7 @@ mod tests {
     #[test]
     fn technology_store_changes_fort_limit_on_purchase_and_refund() {
         use Technology::{BessemerConverter, LargeArtillery, RifledArtillery};
-        use TechnologyResearchToggle::{Purchased, Refunded};
+        use TechnologyOffer::{Available, Pending};
 
         let mut state = crate::test_support::game_state();
         let nation = MajorNationId::new(0);
@@ -1251,10 +1295,10 @@ mod tests {
 
         assert_eq!(state.technology.fort_level_cap(nation), FortLevel::One);
         for (tech, toggle, cap) in [
-            (BessemerConverter, Purchased, FortLevel::Two),
-            (LargeArtillery, Purchased, FortLevel::Three),
-            (LargeArtillery, Refunded, FortLevel::Two),
-            (BessemerConverter, Refunded, FortLevel::One),
+            (BessemerConverter, Pending, FortLevel::Two),
+            (LargeArtillery, Pending, FortLevel::Three),
+            (LargeArtillery, Available { cost: 40_000 }, FortLevel::Two),
+            (BessemerConverter, Available { cost: 6_000 }, FortLevel::One),
         ] {
             assert_eq!(state.toggle_technology_research(nation, tech), Ok(toggle));
             assert_eq!(state.technology.fort_level_cap(nation), cap);
