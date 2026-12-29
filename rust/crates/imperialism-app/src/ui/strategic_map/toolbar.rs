@@ -39,13 +39,14 @@ pub(super) fn sync_toolbars(
     mut commands: Commands,
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
-    views: Single<Ref<MapToolbars>>,
+    views: Single<&mut MapToolbars>,
     mut last_selection: Local<Option<StrategicSelection>>,
     mut pages: Query<&mut Node>,
     mut widgets: ToolbarWidgets,
 ) {
     // The camera is also part of StrategicMapSession. Panning and zooming
     // do not affect unit counts or the civilian legend.
+    let mut views = views.into_inner();
     let previous = last_selection.replace(map.selection);
     if previous == Some(map.selection) && !session.is_changed() && !views.is_added() {
         return;
@@ -54,7 +55,7 @@ pub(super) fn sync_toolbars(
         StrategicSelection::Civilian(unit) => {
             views
                 .civilian
-                .render(&mut commands, &mut widgets.assets, &session.game, unit);
+                .render(&mut commands, &mut widgets, &session.game, unit);
             Some(views.civilian.page)
         }
         StrategicSelection::Army(Some(province)) => {
@@ -72,12 +73,15 @@ pub(super) fn sync_toolbars(
     for page in [views.civilian.page, views.army.page, views.navy.page] {
         let mut node = pages.get_mut(page).expect("bound command page");
         // Retail locates the active page at x=0, preserving its generated y.
-        node.left = px(0);
-        node.display = if active == Some(page) {
+        let display = if active == Some(page) {
             Display::Flex
         } else {
             Display::None
         };
+        if node.left != px(0) || node.display != display {
+            node.left = px(0);
+            node.display = display;
+        }
     }
 }
 
@@ -116,7 +120,7 @@ impl UnitRowParts<'_, '_> {
 
 #[derive(SystemParam)]
 pub(super) struct ToolbarWidgets<'w, 's> {
-    assets: RetailUiAssets<'w>,
+    pub(super) assets: RetailUiAssets<'w>,
     images: Query<'w, 's, &'static mut ImageNode>,
     texts: Query<'w, 's, &'static mut Text>,
     visibility: Query<'w, 's, &'static mut Visibility>,
@@ -124,20 +128,30 @@ pub(super) struct ToolbarWidgets<'w, 's> {
 
 impl ToolbarWidgets<'_, '_> {
     pub(super) fn set_picture(&mut self, entity: Entity, picture: PictureId) {
-        self.images.get_mut(entity).expect("toolbar image").image = self.assets.picture(picture);
+        let image = self.assets.picture(picture);
+        let mut node = self.images.get_mut(entity).expect("toolbar image");
+        if node.image != image {
+            node.image = image;
+        }
     }
 
     pub(super) fn set_visible(&mut self, entity: Entity, visible: bool) {
-        *self.visibility.get_mut(entity).expect("toolbar control") = if visible {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
+        self.visibility
+            .get_mut(entity)
+            .expect("toolbar control")
+            .set_if_neq(if visible {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            });
     }
 
     pub(super) fn set_count(&mut self, entity: Entity, count: Option<i32>) {
-        self.texts.get_mut(entity).expect("toolbar caption").0 =
-            count.map(|n| n.to_string()).unwrap_or_default();
+        let caption = count.map(|n| n.to_string()).unwrap_or_default();
+        self.texts
+            .get_mut(entity)
+            .expect("toolbar caption")
+            .set_if_neq(Text::new(caption));
     }
 
     pub(super) fn set_arrow(&mut self, row: &UnitRow, count: Option<i32>) {
@@ -197,6 +211,13 @@ mod tests {
         let items = |app: &App| app.world().get::<Children>(legend).unwrap().to_vec();
         let initial_items = items(&app);
         assert!(!initial_items.is_empty());
+        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.update();
+        assert_eq!(
+            items(&app),
+            initial_items,
+            "unchanged legend must preserve its entities"
+        );
         for zoom in [false, true] {
             app.world_mut()
                 .run_system_once(

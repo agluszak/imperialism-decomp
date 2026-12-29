@@ -224,15 +224,25 @@ fn sync_strategic_base_terrain(
     retail_assets: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
     art: Res<StrategicTerrainArt>,
-    maps: Query<&ImageNode, With<StrategicBaseTerrainCanvas>>,
+    maps: Query<(&ImageNode, Ref<StrategicBaseTerrainCanvas>)>,
+    mut last_view: Local<Option<(TileId, Option<CivilianUnitId>)>>,
 ) {
     let StrategicView::Detailed { origin } = map.view else {
+        *last_view = None;
         return;
     };
-    if !session.is_changed() && !map.is_changed() {
+    // Army and fleet selection only affect the overlaid units.
+    let view = (origin, map.selection.civilian());
+    if last_view.replace(view) == Some(view) && !session.is_changed() {
         return;
     }
-    for image_node in &maps {
+    for (image_node, canvas) in &maps {
+        if canvas.is_added()
+            && !session.is_changed_after(canvas.added())
+            && !map.is_changed_after(canvas.added())
+        {
+            continue;
+        }
         if let Some(mut image) = images.get_mut(&image_node.image) {
             *image = compose_strategic_map(
                 &session.game,
