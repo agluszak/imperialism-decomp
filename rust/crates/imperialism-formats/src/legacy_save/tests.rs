@@ -17,6 +17,7 @@ const MIDGAME_CITY_TASKS_FIXTURE: &[u8] =
     include_bytes!("../../../../../fixtures/retail/midgame_city_tasks.imp");
 const MIDGAME_TRANSPORT_REQUESTS_FIXTURE: &[u8] =
     include_bytes!("../../../../../fixtures/retail/midgame_transport_requests.imp");
+const UNIT_ID_COUNTER_OFFSET_V62: usize = 0x19fc;
 const DIPLOMACY_YEAR_TERM_ABSOLUTE_OFFSET_V62: usize = 0x1a1f;
 const MARKET_ABSOLUTE_OFFSET_V62: usize = 0x1ac1;
 const MARKET_ROW_SERIALIZED_SIZE_V62: usize = 0x9e;
@@ -47,6 +48,57 @@ fn game_context() -> LegacyGameStateContext {
         map_generation_lcg: 0,
         zone_status_lcg: 3_916_827_792,
     }
+}
+
+// A second load constructs the same units again, then restores their IDs.
+// Keep comparing the entire game, including the advanced allocator.
+fn expected_after_reload(source: &LegacySaveV62) -> GameState {
+    let mut parts = source.game_state_parts(game_context());
+    let units = parts.military_units.len() + parts.civilian_units.len();
+    parts.unit_ids = UnitIdAllocator::from_retail(parts.unit_ids.current() + units as i32);
+    GameState::from_parts(parts)
+}
+
+#[test]
+fn saves_write_the_live_unit_counter_and_each_load_advances_it() {
+    let counter = |bytes: &[u8]| {
+        let start = UNIT_ID_COUNTER_OFFSET_V62;
+        i32::from_le_bytes(bytes[start..start + 4].try_into().unwrap())
+    };
+    assert_eq!(counter(RETAIL_FIXTURE), 475);
+    let mut session = load_game_from_bytes(RETAIL_FIXTURE, game_context()).unwrap();
+    assert_eq!(session.game.military_units().len(), 461);
+    assert_eq!(session.game.civilian_units().len(), 14);
+    assert_eq!(session.game.unit_ids().current(), 950);
+
+    for (slot, saved, loaded) in [
+        (SaveSlot::Numbered(0), 950, 1_425),
+        (SaveSlot::Autosave, 1_425, 1_900),
+    ] {
+        let bytes = write_game_state(
+            &session.game,
+            session.map_view_origin,
+            &session.city_windows,
+            &session.battle_report_text,
+            &session.help_index,
+            "Unit IDs",
+            slot,
+        );
+        assert_eq!(counter(&bytes), saved);
+        assert_eq!(session.game.unit_ids().current(), saved);
+        session = load_game_from_bytes(&bytes, game_context()).unwrap();
+        assert_eq!(session.game.unit_ids().current(), loaded);
+    }
+
+    session
+        .game
+        .produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Engineer, 1);
+    assert!(
+        session
+            .game
+            .civilian_unit(CivilianUnitId::from_serialized(1_901))
+            .is_some()
+    );
 }
 
 #[test]
@@ -147,10 +199,11 @@ fn retail_midgame_navy_round_trips_semantics_and_navy_records() {
         encoded_navy_records(&written),
         encoded_navy_records(&retail)
     );
-    assert_eq!(written.game_state(game_context()), original);
+    let expected = expected_after_reload(&retail);
+    assert_eq!(written.game_state(game_context()), expected);
     let loaded = load_game_from_bytes(&written.to_bytes(), game_context())
         .expect("a midgame navy save loads through the public boundary");
-    assert_eq!(loaded.game, original);
+    assert_eq!(loaded.game, expected);
 }
 
 #[test]
@@ -228,10 +281,11 @@ fn retail_midgame_city_tasks_round_trip_semantics_and_task_records() {
     );
 
     assert_eq!(encoded_city_tasks(&written), encoded_city_tasks(&retail));
-    assert_eq!(written.game_state(game_context()), original);
+    let expected = expected_after_reload(&retail);
+    assert_eq!(written.game_state(game_context()), expected);
     let loaded = load_game_from_bytes(&written.to_bytes(), game_context())
         .expect("a midgame city-task save loads through the public boundary");
-    assert_eq!(loaded.game, original);
+    assert_eq!(loaded.game, expected);
 }
 
 fn city_tasks(save: &LegacySaveV62) -> Vec<&LegacyCityTask> {
@@ -279,10 +333,11 @@ fn retail_midgame_transport_requests_round_trip_semantics_and_records() {
         encoded_city_transport_requests(&written),
         encoded_city_transport_requests(&retail)
     );
-    assert_eq!(written.game_state(game_context()), original);
+    let expected = expected_after_reload(&retail);
+    assert_eq!(written.game_state(game_context()), expected);
     let loaded = load_game_from_bytes(&written.to_bytes(), game_context())
         .expect("a midgame transport-request save loads through the public boundary");
-    assert_eq!(loaded.game, original);
+    assert_eq!(loaded.game, expected);
 }
 
 fn city_transport_requests(save: &LegacySaveV62) -> Vec<&LegacyCityTransportRequest> {
@@ -1133,9 +1188,9 @@ fn new_saves_use_the_installed_animator_frequency() {
 
 #[test]
 fn game_state_write_round_trips_semantically_through_the_parser() {
-    let original = LegacySaveV62::parse(RETAIL_FIXTURE).game_state(game_context());
+    let source = LegacySaveV62::parse(RETAIL_FIXTURE);
     let bytes = LegacySaveV62::from_game_state(
-        &original,
+        &source.game_state(game_context()),
         TileId::new(1),
         &CityWindowLayout::default(),
         &[],
@@ -1145,19 +1200,19 @@ fn game_state_write_round_trips_semantically_through_the_parser() {
     .to_bytes();
     let round_tripped =
         load_game_from_bytes(&bytes, game_context()).expect("rust-written save loads");
-    assert_eq!(round_tripped.game, original);
+    assert_eq!(round_tripped.game, expected_after_reload(&source));
 }
 
 #[test]
 fn city_window_layout_round_trips_without_entering_game_state() {
-    let original = LegacySaveV62::parse(RETAIL_FIXTURE).game_state(game_context());
+    let source = LegacySaveV62::parse(RETAIL_FIXTURE);
     let map_view_origin = TileId::new(2_345);
     let mut city_windows = CityWindowLayout::default();
     city_windows[MajorNationId::new(0)][CityFacilitySlot::Shipyard] =
         Some(CityWindowPosition { left: 12, top: 34 });
 
     let bytes = LegacySaveV62::from_game_state(
-        &original,
+        &source.game_state(game_context()),
         map_view_origin,
         &city_windows,
         &[],
@@ -1167,7 +1222,7 @@ fn city_window_layout_round_trips_without_entering_game_state() {
     .to_bytes();
     let loaded = load_game_from_bytes(&bytes, game_context()).expect("rust-written save loads");
 
-    assert_eq!(loaded.game, original);
+    assert_eq!(loaded.game, expected_after_reload(&source));
     assert_eq!(loaded.map_view_origin, map_view_origin);
     assert_eq!(loaded.city_windows, city_windows);
 }
@@ -1214,7 +1269,7 @@ fn battle_report_text_round_trips_outside_game_state() {
     .to_bytes();
     let loaded = load_game_from_bytes(&bytes, game_context()).expect("rust-written save loads");
 
-    assert_eq!(loaded.game, game);
+    assert_eq!(loaded.game, expected_after_reload(&save));
     assert_eq!(loaded.game.battle_reports()[0].participant, None);
     assert_eq!(
         loaded.game.battle_reports()[0].displayed_side,

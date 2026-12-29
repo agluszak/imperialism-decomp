@@ -14,8 +14,6 @@ impl LegacySaveV62 {
         label: &str,
     ) -> Self {
         let turn = state.turn();
-        let loaded_unit_count =
-            (state.military_units().len() + state.civilian_units().len()) as i32;
         let mut nation_availability = [0_u8; NATION_COUNT];
         let mut nation_control_modes = [0_i16; MAJOR_NATION_COUNT];
         let mut foreign_minister_policy_ids = [0_i16; MAJOR_NATION_COUNT];
@@ -149,7 +147,8 @@ impl LegacySaveV62 {
                     .map(|id| id.index() as i16 + 1)
                     .unwrap_or(0),
             },
-            persistent_unit_id_counter: state.unit_ids().current() - loaded_unit_count,
+            // TSimMgr::WriteTo writes the live counter. Only loading advances it.
+            persistent_unit_id_counter: state.unit_ids().current(),
             nation_availability,
             saved_multiplayer_role: 0,
             preference_slot_10: 0,
