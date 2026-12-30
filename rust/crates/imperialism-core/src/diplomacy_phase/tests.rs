@@ -412,6 +412,52 @@ fn loaded_proposal_queue_keeps_its_full_cursor_until_the_next_letter() {
 }
 
 #[test]
+fn cooldown_rejects_human_letters_before_policy_matching_but_ai_still_replies() {
+    let mut state = game_state();
+    let human = major(0);
+    let computer = major(1);
+    state.nations.majors[&computer] = computer_major();
+    state.turn.turn_cooldown_defer_counter = 1;
+    let pact = DiplomacyPolicy::NonAggressionPact;
+    state.nations.majors[&human]
+        .economy
+        .diplomacy_policy_by_nation[nation(2)] = Some(pact);
+    for (recipient, source) in [
+        (human, nation(2)),
+        (human, nation(3)),
+        (computer, nation(4)),
+    ] {
+        state.pending.nations[recipient]
+            .proposals
+            .push(DiplomacyProposal {
+                source,
+                policy: pact,
+            });
+    }
+
+    state.continuation = state.reply_to_diplomacy_offers_from(0, 0);
+
+    assert_eq!(
+        state.diplomacy_phase_result(),
+        DiplomacyPhaseResult::Resolved
+    );
+    for source in [major(2), major(3)] {
+        assert_eq!(
+            state.pending.nations[source].turn_events,
+            [DiplomacyNotice {
+                source: human.nation(),
+                code: -pact.retail(),
+            }]
+        );
+    }
+    assert_eq!(
+        state.diplomacy.relationships[computer.nation()][nation(4)],
+        DiplomaticRelationship::NonAggressionPact
+    );
+    assert_eq!(state.turn.turn_cooldown_defer_counter, 1);
+}
+
+#[test]
 fn human_offer_stops_for_a_reply_and_accepting_forms_the_alliance() {
     let mut state = game_state();
     state.nations.majors[&major(1)] = computer_major();

@@ -1721,18 +1721,24 @@ void TGreatPower::ImproveTradePolicyTo(NationSlot nationSlot) {
 
 // FUNCTION: IMPERIALISM 0x004dedf0
 void TGreatPower::AddNoticeFrom(short sourceNation, short actionCode) {
+  if (this == 0) {
+    return;
+  }
   DiplomacyProposalCodeStorage proposalCode = static_cast<DiplomacyProposalCodeStorage>(actionCode);
 
   if (diplomacyEligibility != 0) {
-    int packedCode = (static_cast<int>(static_cast<unsigned short>(sourceNation)) << 16) |
-                     static_cast<unsigned short>(actionCode);
-    turnEventQueue->Insert(&packedCode);
+    short notice[2] = {actionCode, sourceNation};
+    turnEventQueue->Insert(notice);
 
     NewsEvent payload;
-    payload.marker0 = 1;
-    payload.subjectNationMask = 1 << (static_cast<unsigned char>(this->nationSlot) & 0x1F);
-    payload.marker8 = 1;
-    payload.targetNationMask = 1 << (static_cast<unsigned char>(sourceNation) & 0x1F);
+    payload.storyId = actionCode;
+    if (actionCode <= 0x16) {
+      ++payload.storyId;
+    }
+    payload.parmKind[0] = 1;
+    payload.parmValue[0] = 1 << this->nationSlot;
+    payload.parmKind[1] = 1;
+    payload.parmValue[1] = 1 << sourceNation;
 
     bool immediateDispatch = IsRemote();
     if (!immediateDispatch) {
@@ -1742,7 +1748,6 @@ void TGreatPower::AddNoticeFrom(short sourceNation, short actionCode) {
     }
   }
 
-  TDiplomacyMgr* diplomacyState = g_pDiplomacyTurnStateManager;
   int nationSlot = this->nationSlot;
 
   if (proposalCode == kDiplomacyProposalPeaceTreaty &&

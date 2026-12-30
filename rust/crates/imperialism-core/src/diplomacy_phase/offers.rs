@@ -179,6 +179,14 @@ impl GameState {
     ) -> Option<bool> {
         let DiplomacyProposal { source, policy } = proposal;
         let recipient = &self.nations.majors[&nation];
+        // TGreatPower checks the cooldown before comparing policies. The
+        // foreign minister replies independently of the player's cooldown.
+        if !recipient.is_auto() {
+            if self.turn.turn_cooldown_defer_counter > 0 {
+                return Some(false);
+            }
+            self.turn.turn_cooldown_defer_counter = 0;
+        }
         if recipient.economy.diplomacy_policy_by_nation[source] == Some(policy) {
             return Some(true);
         }
