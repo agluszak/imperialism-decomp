@@ -269,6 +269,15 @@ mod tests {
             tile.development.surface = DevelopmentLevel::new(2);
             tile.development.extractive = DevelopmentLevel::new(3);
         }
+        // Surface cotton on the mixed tiles above has packed offset 0x32
+        // (Fuel row, yield zero). Only these two surface-only edges pay out.
+        for (index, company) in [(9, first), (10, second)] {
+            let tile = &mut game.map.tiles[index];
+            tile.owner_nation = Some(TileOwnerTag::new(7));
+            tile.secondary_owner_nation = Some(company);
+            tile.edge_resources = [Some(Cotton), None];
+            tile.development.surface = DevelopmentLevel::new(2);
+        }
         game.diplomacy.standings[minor.nation()][first.nation()] = 255;
         game.diplomacy.standings[minor.nation()][second.nation()] = 255;
         game.diplomacy.standings[colony.nation()][second.nation()] = 128;
@@ -279,6 +288,8 @@ mod tests {
         assert_eq!(game.rng, expected);
         let trade = &game.nations.minors[&minor].trade;
         assert_eq!(trade.current_supply[Food], 2);
+        assert_eq!(phase.company_yield[minor][Cotton][first], 3);
+        assert_eq!(phase.company_yield[minor][Cotton][second], 3);
         assert_eq!(trade.current_supply[Cotton], 7);
         assert_eq!(trade.current_supply[Coal], 7);
         assert_eq!(trade.current_supply[Gold], 3);

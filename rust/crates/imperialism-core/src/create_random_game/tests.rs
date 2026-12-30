@@ -34,23 +34,27 @@ fn city_yields_count_unique_resources_and_apply_gate_override_only_after_develop
     tile.owner_nation = owner;
     tile.edge_resources = [Some(Cotton), Some(Cotton)];
     tile.development.surface = DevelopmentLevel::new(1);
-    tile.development.extractive = DevelopmentLevel::new(2);
+    tile.development.extractive = DevelopmentLevel::ZERO;
     tile.gate = 0;
     let yields = calculate_city_resources(&game.map, home, nation, &university);
     assert_eq!(yields[Cotton], 2);
 
     game.map[home].edge_resources = [Some(Cotton), Some(Coal)];
+    game.map[home].development.extractive = DevelopmentLevel::new(2);
+    // Packed 0x21 indexes the second Fabric column for cotton. The gate
+    // must not substitute a university yield when that lookup returns zero.
     let yields = calculate_city_resources(&game.map, home, nation, &university);
-    assert_eq!(yields[Cotton], 2);
+    assert_eq!(yields[Cotton], 0);
     assert_eq!(yields[Coal], 4);
 
     game.map[home].gate = 6;
     let yields = calculate_city_resources(&game.map, home, nation, &university);
-    assert_eq!(yields[Cotton], 3);
+    assert_eq!(yields[Cotton], 0);
     assert_eq!(yields[Coal], 6);
 
     game.map[home].development.extractive = DevelopmentLevel::ZERO;
     let yields = calculate_city_resources(&game.map, home, nation, &university);
+    assert_eq!(yields[Cotton], 3);
     assert_eq!(yields[Coal], 0);
 }
 

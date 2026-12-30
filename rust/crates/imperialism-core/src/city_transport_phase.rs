@@ -221,15 +221,8 @@ impl GameState {
                 for &tile in &self.map.provinces[province_id].linked_tiles {
                     let tile = &self.map[tile];
                     for resource in tile.edge_resources.into_iter().flatten() {
-                        // Province development uses the whole byte for surface
-                        // resources, unlike city placement and trade.
-                        let level = if resource.is_extractive() {
-                            tile.development.extractive.get()
-                        } else {
-                            tile.development.packed_byte() as u8
-                        };
                         resource_sums[resource] +=
-                            i32::from(resource_development_yield(resource, level.min(3)));
+                            i32::from(tile.development.developed_yield(resource));
                     }
                 }
 
@@ -657,21 +650,23 @@ mod tests {
         game.turn.economic_turn = 10;
         game.nations.city_mut(nation).production_orders[CityFacilitySlot::ClothingFactory] = 4;
         seed_owned_province(&mut game, nation, province, TileId::new(50), tile, 4);
-        game.map[tile].development.surface = DevelopmentLevel::ZERO;
         game.map[tile].development.extractive = DevelopmentLevel::new(1);
-        assert_eq!(
-            game.map[tile]
-                .development
-                .developed_yield(ResourceKind::Cotton),
-            1
-        );
-
-        game.advance_owned_region_development_counters_and_handle_events(nation);
-
-        assert_eq!(
-            game.map.provinces[province].resource_development_by_type()[ResourceKind::Fabric],
-            1
-        );
+        // A surface lookup at 0x10 reads the first iron column (zero).
+        // At 0x11 that same row supplies exactly enough for one fabric.
+        for (surface, cotton, fabric) in [(0, 0, 0), (1, 2, 1)] {
+            game.map[tile].development.surface = DevelopmentLevel::new(surface);
+            assert_eq!(
+                game.map[tile]
+                    .development
+                    .developed_yield(ResourceKind::Cotton),
+                cotton
+            );
+            game.advance_owned_region_development_counters_and_handle_events(nation);
+            assert_eq!(
+                game.map.provinces[province].resource_development_by_type()[ResourceKind::Fabric],
+                fabric
+            );
+        }
     }
 
     #[test]

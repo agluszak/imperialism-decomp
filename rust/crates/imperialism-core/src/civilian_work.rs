@@ -1299,8 +1299,7 @@ impl GameState {
                 if resource == ResourceKind::Fish && town.enabled == 0 {
                     continue;
                 }
-                yields[resource] +=
-                    resource_development_yield(resource, tile.development.level_for(resource));
+                yields[resource] += tile.development.developed_yield(resource);
             }
             if tile.terrain == TerrainKind::Water && town.enabled != 0 {
                 yields[ResourceKind::Fish] += 1;
