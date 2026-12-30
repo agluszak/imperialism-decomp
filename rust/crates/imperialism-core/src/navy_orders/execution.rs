@@ -1356,16 +1356,20 @@ impl GameState {
         let Some(force_state) = self.task_force(force) else {
             return;
         };
-        let added = !force_state.ships.contains_key(&ship);
-        if added {
-            self.task_force_mut(force)
-                .expect("task force remains present")
-                .ships
-                .insert(ship, true);
+        if force_state.ships.contains_key(&ship) {
+            return;
         }
-        if added {
-            self.consider_task_force_flagship(force, ship);
-        }
+        // `TTaskForce::Add` inserts before the first equal or higher toolbar slot.
+        let class = toolbar_class(self.ships[&ship].ship_type);
+        let index = force_state
+            .ships
+            .keys()
+            .position(|id| toolbar_class(self.ships[id].ship_type) >= class)
+            .unwrap_or(force_state.ships.len());
+        self.task_forces[&force]
+            .ships
+            .shift_insert(index, ship, true);
+        self.consider_task_force_flagship(force, ship);
     }
 
     pub(super) fn remove_ship_from_force(&mut self, ship: ShipId, force: TaskForceId) {
@@ -1972,10 +1976,12 @@ mod tests {
             vec![ships[0], ships[2]]
         );
         assert_eq!(
-            state.task_force(force).expect("force survives").ships,
+            state
+                .task_force(force)
+                .expect("force survives")
+                .ships()
+                .collect::<Vec<_>>(),
             [(ships[2], true), (ships[0], true)]
-                .into_iter()
-                .collect::<IndexMap<_, _>>()
         );
         assert_eq!(
             state.task_force(force).expect("force survives").flagship(),

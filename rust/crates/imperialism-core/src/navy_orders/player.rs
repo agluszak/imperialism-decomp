@@ -18,10 +18,6 @@ pub struct NavyToolbarCounts {
     pub selected: NavyToolbarClassTable<i16>,
 }
 
-fn toolbar_class(ship_type: ShipType) -> Option<NavyToolbarClass> {
-    NAVY_DESCRIPTORS[ship_type].toolbar_class
-}
-
 impl GameState {
     /// `TTaskForce::Select(TShip*, activeFlag)`.
     pub fn set_task_force_ship_selected(
@@ -236,12 +232,7 @@ impl GameState {
             self.fill_task_force_from_loose_ships(force);
             return Some(force);
         }
-        let ship = self.ships.iter().find_map(|(&id, ship)| {
-            (ship.location == zone
-                && ship.nation == nation
-                && self.task_force_of_ship(id).is_none())
-            .then_some(id)
-        })?;
+        let ship = self.loose_ships_in_zone(zone, nation).next()?;
         let force = self.create_task_force(zone, nation, ship);
         self.fill_task_force_from_loose_ships(force);
         self.democratically_determine_aggression(force);
@@ -273,21 +264,27 @@ impl GameState {
         })
     }
 
+    /// `TTaskForce::MaxOut` walks the primary list newest first. Adding a ship
+    /// before others in its class then restores creation order within each class.
+    fn loose_ships_in_zone(
+        &self,
+        zone: OceanZoneId,
+        nation: NationId,
+    ) -> impl Iterator<Item = ShipId> {
+        self.ships_in_retail_order().filter_map(move |(id, ship)| {
+            (ship.location == zone
+                && ship.nation == nation
+                && self.task_force_of_ship(id).is_none())
+            .then_some(id)
+        })
+    }
+
     fn fill_task_force_from_loose_ships(&mut self, force: TaskForceId) {
         let Some(entry) = self.task_force(force) else {
             return;
         };
-        let location = entry.location;
-        let nation = entry.nation;
-        let loose: Vec<ShipId> = self
-            .ships
-            .iter()
-            .filter_map(|(&id, ship)| {
-                (ship.location == location
-                    && ship.nation == nation
-                    && self.task_force_of_ship(id).is_none())
-                .then_some(id)
-            })
+        let loose: Vec<_> = self
+            .loose_ships_in_zone(entry.location, entry.nation)
             .collect();
         for ship in loose {
             self.reassign_ship_to_force(ship, force);
@@ -470,6 +467,47 @@ mod tests {
             ),
         );
         (state, force, first, second)
+    }
+
+    #[test]
+    fn assembling_a_force_orders_ships_by_toolbar_class_then_creation() {
+        let mut game = game_state();
+        let location = OceanZoneId::new(0);
+        let nation = NationId::new(0);
+        let [first, ironclad, second, ship_of_the_line] = [
+            ShipType::Frigate,
+            ShipType::AdvancedIronclad,
+            ShipType::Frigate,
+            ShipType::ShipOfTheLine,
+        ]
+        .map(|ship_type| {
+            let id = game.object_ids.ship();
+            game.ships.insert(
+                id,
+                ShipState {
+                    ship_type,
+                    location,
+                    nation,
+                    aggression: NavalAggression::Balanced,
+                    name: String::new(),
+                    strength: ship_stock_cap(ship_type),
+                    experience: 0,
+                    selection: ShipSelection::Available,
+                },
+            );
+            id
+        });
+
+        let force = game.demand_task_force_for_zone(location, nation).unwrap();
+        assert_eq!(
+            game.task_force(force).unwrap().ships().collect::<Vec<_>>(),
+            [
+                (ironclad, true),
+                (ship_of_the_line, true),
+                (first, true),
+                (second, true)
+            ]
+        );
     }
 
     #[test]
