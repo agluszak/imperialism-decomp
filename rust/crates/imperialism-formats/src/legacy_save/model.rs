@@ -60,7 +60,7 @@ pub(crate) struct LegacySimulationPrefix {
     pub persistent_unit_id_counter: i32,
     pub nation_availability: [u8; NATION_COUNT],
     pub saved_multiplayer_role: i32,
-    pub preference_slot_10: i16,
+    pub preference_slot_10: Option<i16>,
     pub selected_asset_set: i16,
     pub diplomacy_year_term_raw: i16,
     pub phase_state_by_decade: [u8; 12],

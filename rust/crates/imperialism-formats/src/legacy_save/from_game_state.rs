@@ -142,7 +142,7 @@ impl LegacySaveV62 {
             persistent_unit_id_counter: state.unit_ids().current(),
             nation_availability,
             saved_multiplayer_role: 0,
-            preference_slot_10: i16::from(settings.automatic_help),
+            preference_slot_10: settings.automatic_help.map(i16::from),
             selected_asset_set: turn.selected_asset_set,
             diplomacy_year_term_raw: turn.diplomacy_year_term_raw,
             phase_state_by_decade,

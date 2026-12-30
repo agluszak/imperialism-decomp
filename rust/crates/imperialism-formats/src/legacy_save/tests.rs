@@ -245,6 +245,7 @@ fn v35_import_reads_native_tables_and_reconstructs_missing_state() {
     assert_eq!(save.simulation.language_code, 0x0065_7573);
     assert_eq!(save.simulation.economic_turn, 31);
     assert_eq!(save.simulation.persistent_unit_id_counter, 10_001);
+    assert_eq!(save.simulation.preference_slot_10, None);
     assert_eq!(
         save.simulation.phase_state_by_decade,
         [0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1]
@@ -1951,7 +1952,7 @@ fn management_visits_and_advice_history_survive_a_v62_save() {
         .visit_management_screen(ManagementScreen::Diplomacy);
     session.settings = SavedSettings {
         language_code: u32::from_le_bytes(*b"fra\0"),
-        automatic_help: true,
+        automatic_help: Some(true),
     };
     let history = &mut session.help_index;
     history.cycle_trade_advice();

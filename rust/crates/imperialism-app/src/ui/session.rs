@@ -100,7 +100,7 @@ pub(crate) fn remove_game_session(commands: &mut Commands) {
 fn new_session(world: &mut World, game: GameState, map_view_origin: TileId) {
     // TSimMgr::SetDifficultyLevel runs for both random and scenario starts.
     let settings = imperialism_formats::SavedSettings {
-        automatic_help: game.turn().difficulty == imperialism_core::Difficulty::Introductory,
+        automatic_help: Some(game.turn().difficulty == imperialism_core::Difficulty::Introductory),
         language_code: world
             .get_resource::<crate::RetailAssetsResource>()
             .map_or_else(

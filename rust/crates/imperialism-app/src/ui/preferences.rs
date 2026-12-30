@@ -192,13 +192,15 @@ impl GamePreferences {
 
     pub(crate) fn restore_settings(&mut self, settings: SavedSettings) {
         self.language_code = settings.language_code;
-        self.values[PreferenceSlot::AutomaticHelp] = i16::from(settings.automatic_help);
+        if let Some(enabled) = settings.automatic_help {
+            self.values[PreferenceSlot::AutomaticHelp] = i16::from(enabled);
+        }
     }
 
     pub(crate) fn saved_settings(&self) -> SavedSettings {
         SavedSettings {
             language_code: self.language_code,
-            automatic_help: self.automatic_help(),
+            automatic_help: Some(self.automatic_help()),
         }
     }
 
@@ -528,6 +530,24 @@ mod tests {
         world.flush();
         assert!(!GamePreferences::load(directory.path()).auto_resolution);
         Ok(())
+    }
+
+    #[test]
+    fn missing_automatic_help_preserves_the_live_setting_until_an_explicit_override() {
+        let mut prefs = GamePreferences::default();
+        for enabled in [true, false] {
+            prefs.values[PreferenceSlot::AutomaticHelp] = i16::from(enabled);
+            prefs.restore_settings(SavedSettings {
+                automatic_help: None,
+                ..default()
+            });
+            assert_eq!(prefs.saved_settings().automatic_help, Some(enabled));
+            prefs.restore_settings(SavedSettings {
+                automatic_help: Some(!enabled),
+                ..default()
+            });
+            assert_eq!(prefs.automatic_help(), !enabled);
+        }
     }
 
     #[test]

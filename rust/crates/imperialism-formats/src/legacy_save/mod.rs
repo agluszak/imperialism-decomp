@@ -93,14 +93,15 @@ pub type BattleReportText = BattleReportSideTable<BattleReportSideText>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SavedSettings {
     pub language_code: u32,
-    pub automatic_help: bool,
+    /// Version 35 omits this preference, leaving the current setting in effect.
+    pub automatic_help: Option<bool>,
 }
 
 impl Default for SavedSettings {
     fn default() -> Self {
         Self {
             language_code: u32::from_le_bytes(*b"enu\0"),
-            automatic_help: false,
+            automatic_help: Some(false),
         }
     }
 }
