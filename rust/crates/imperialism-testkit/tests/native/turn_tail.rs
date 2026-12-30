@@ -4,11 +4,32 @@ use super::NationCase;
 use imperialism_core::*;
 
 native!(great_power_pressure_human_debt, |state, (): ()| {
-    state.do_great_power_pressure_phase()
+    state
+        .do_great_power_pressure_phase()
+        .contains(&DebtNotice::Bankruptcy)
+});
+
+native!(great_power_pressure_forced_sale, |state, (): ()| {
+    let notices = state.do_great_power_pressure_phase();
+    assert_eq!(notices.front(), Some(&DebtNotice::ForcedSale));
+    let Some(DebtNotice::Sale { proceeds, sold }) = notices.get(1) else {
+        panic!("missing forced-sale report");
+    };
+    assert!(*proceeds > 0);
+    assert!(sold.starts_with(&[(ResourceKind::Hardware, 3), (ResourceKind::Furniture, 1)]));
+    notices.contains(&DebtNotice::Bankruptcy)
+});
+
+native!(great_power_pressure_bankruptcy, |state, (): ()| {
+    let notices = state.do_great_power_pressure_phase();
+    assert_eq!(notices, [DebtNotice::Bankruptcy]);
+    notices.contains(&DebtNotice::Bankruptcy)
 });
 
 native!(great_power_pressure_ai_noop, |state, case: NationCase| {
-    state.update_great_power_pressure(case.nation)
+    state
+        .update_great_power_pressure(case.nation)
+        .contains(&DebtNotice::Bankruptcy)
 });
 
 native!(season_advance_clears_status_flags, |state, (): ()| {

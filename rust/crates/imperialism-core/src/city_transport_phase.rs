@@ -1,6 +1,7 @@
 //! City and transport resolution (`TSimMgr::DoCityAndTransport`).
 
 use crate::*;
+use std::collections::VecDeque;
 
 const LIQUIDATION_ORDER: [TradeCommodity; TradeCommodity::LENGTH] = [
     TradeCommodity::Hardware,
@@ -22,11 +23,10 @@ const LIQUIDATION_ORDER: [TradeCommodity; TradeCommodity::LENGTH] = [
     TradeCommodity::Food,
 ];
 
-const LIQUIDATION_PRESSURE: i16 = 5;
-
 impl GameState {
     /// Retail `TSimMgr::DoCityAndTransport`.
-    pub fn do_city_and_transport(&mut self) {
+    pub fn do_city_and_transport(&mut self) -> VecDeque<DebtNotice> {
+        let mut notices = VecDeque::new();
         for nation in MajorNationId::all().rev() {
             if !self.nation_is_eligible_for_optional_phase(nation.nation()) {
                 continue;
@@ -36,9 +36,10 @@ impl GameState {
             self.process_city_transport_requests(nation);
             self.nations.city_mut(nation).refresh_local_summary_flags();
             self.produce_units_and_apply_rewards(nation);
-            self.resolve_province_yields_and_city_output(nation);
+            notices.extend(self.resolve_province_yields_and_city_output(nation));
             self.refresh_merchant_capacity(nation);
         }
+        notices
     }
 
     /// `TGreatPower::FillInteriorMinisterOrders` / `TAutoGreatPower` override.
@@ -179,14 +180,19 @@ impl GameState {
 
     /// `TGreatPower::RefreshGreatPowerRelationPanelsAndDispatchDeltaSummary`
     /// and the `TAutoGreatPower` override.
-    fn resolve_province_yields_and_city_output(&mut self, nation: MajorNationId) {
+    fn resolve_province_yields_and_city_output(
+        &mut self,
+        nation: MajorNationId,
+    ) -> Option<DebtNotice> {
         self.rebuild_nation_resource_yields(nation);
         self.advance_owned_region_development_counters_and_handle_events(nation);
         if self.nations.major(nation).auto.is_none() {
             self.add_created_items(nation);
-            self.liquidate_stock_to_cover_deficit(nation);
+            let sale = self.liquidate_stock_to_cover_deficit(nation);
             self.end_city_phase(nation);
+            return sale;
         }
+        None
     }
 
     /// Retail `TGreatPower::AdvanceOwnedRegionDevelopmentCountersAndHandleEvents`.
@@ -284,14 +290,18 @@ impl GameState {
         }
     }
 
-    /// `TGreatPower::CompileGreatPowerRelationshipDeltaLinesAndDispatchMessage`.
-    pub(crate) fn liquidate_stock_to_cover_deficit(&mut self, nation: MajorNationId) {
+    /// `TGreatPower::SellStockToCoverDebt`.
+    pub(crate) fn liquidate_stock_to_cover_deficit(
+        &mut self,
+        nation: MajorNationId,
+    ) -> Option<DebtNotice> {
         let major = self.nations.major_mut(nation);
-        if major.economy.pressure_counter < LIQUIDATION_PRESSURE {
-            return;
+        if major.economy.pressure_counter < turn_tail::LIQUIDATION_PRESSURE {
+            return None;
         }
 
         let mut proceeds = 0;
+        let mut sold = Vec::new();
         let stockpile = &mut major.city.stockpile;
         for commodity in LIQUIDATION_ORDER {
             if proceeds + major.common.treasury >= 0 {
@@ -303,6 +313,7 @@ impl GameState {
                 continue;
             }
             stockpile[resource] = 0;
+            sold.push((resource, stock));
             stockpile.verify_stocks();
             // The whole stock is sold at a quarter of market value. Truncate
             // after each sale before checking whether the deficit is covered.
@@ -310,6 +321,7 @@ impl GameState {
             proceeds = (proceeds as f32 + (price * i32::from(stock)) as f32 * 0.25) as i32;
         }
         major.common.treasury += proceeds;
+        (proceeds > 0).then_some(DebtNotice::Sale { proceeds, sold })
     }
 
     /// `CreateNavyPrimaryOrderNodeAndAssignDisplayName` plus `TAdmiral` assign.
