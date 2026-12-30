@@ -93,15 +93,7 @@ fn bind_transport_screen(
     assets: RetailTextAssets,
     mut session: ResMut<GameSession>,
 ) {
-    bind_native_game_screen_nav(
-        &mut commands,
-        *root,
-        &tree,
-        fourcc!("topB"),
-        Some(fourcc!("tool")),
-        true,
-        AppState::Transport,
-    );
+    bind_native_game_screen_nav(&mut commands, *root, &tree, &assets, AppState::Transport);
 
     let nation = session.active_major_nation();
     session.game.rebuild_nation_resource_yields(nation);

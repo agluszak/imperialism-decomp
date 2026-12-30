@@ -135,15 +135,7 @@ fn bind_trade_screen(
     mut assets: RetailUiAssets,
 ) {
     let root = *root;
-    bind_native_game_screen_nav(
-        &mut commands,
-        root,
-        &tree,
-        fourcc!("topB"),
-        Some(fourcc!("tool")),
-        true,
-        AppState::Trade,
-    );
+    bind_native_game_screen_nav(&mut commands, root, &tree, &assets, AppState::Trade);
     bind_game_status_display(&mut commands, &assets, root, &tree);
 
     // Editing orders leaves cargo capacity, stock, prices and supply needs

@@ -21,6 +21,7 @@ use std::sync::Arc;
 const ENGLISH_LANGUAGE: u32 = 1033;
 const NEUTRAL_LANGUAGE: u32 = 0;
 const STRING_RESOURCE_TYPE: u32 = 6;
+const VERSION_RESOURCE_TYPE: u32 = 16;
 const BITMAP_RESOURCE_TYPE: u32 = 2;
 const CURSOR_RESOURCE_TYPE: u32 = 1;
 const GROUP_CURSOR_RESOURCE_TYPE: u32 = 12;
@@ -455,6 +456,16 @@ impl RetailAssets {
                 ResourceName::Text(_) => None,
             })
             .collect()
+    }
+
+    /// The fixed file version may differ from the localized FileVersion string.
+    pub fn file_version(&self) -> Option<[u16; 4]> {
+        let data = self
+            .exe
+            .find(ResourceName::Id(VERSION_RESOURCE_TYPE), ResourceName::Id(1))?;
+        let info = pelite::resources::version_info::VersionInfo::try_from(data).ok()?;
+        let version = info.fixed()?.dwFileVersion;
+        Some([version.Major, version.Minor, version.Patch, version.Build])
     }
 
     /// Host-frame tile from `Imperialism.exe` BITMAP `0x119` (`CMainFrame::OnEraseBkgnd`).
