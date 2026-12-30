@@ -6,7 +6,6 @@
 #include "game/ui_core/quickdraw_rendering.h"
 #include "game/map/TMapUberPicture.h"
 #include "game/navy/TNavyMgr.h"
-#include "game/military_ui/TDiplomacyMgr.h"
 #include "game/navy/TOcean.h"
 #include "game/navy/TTaskForce.h"
 #include "game/ui_core/TViewMgr.h"
@@ -334,52 +333,13 @@ int __stdcall GetActiveMapOrderEntryActionCode(short nTileIndex, int dwInputFlag
   if (g_pGlobalMapState->terrainStateTable[nTileIndex].terrainKindStorage ==
       kStrategicTerrainWater) {
     TZone* zone = g_pActiveMapOrderContext->GetZoneAt(nTileIndex);
-    bool reachable = false;
-    if (zone != 0 && entry->shipCountsByToolbarSlot[0] + entry->shipCountsByToolbarSlot[1] +
-                             entry->shipCountsByToolbarSlot[2] +
-                             entry->shipCountsByToolbarSlot[3] !=
-                         0) {
-      TMapOrderChildLinkNode* scan = entry->shipList;
-      while (scan != 0 && scan->active == 0) {
-        scan = scan->next;
-      }
-      if (scan != 0) {
-        short minWeight = 10000;
-        for (TMapOrderChildLinkNode* node = entry->shipList; node != 0; node = node->next) {
-          if (node->active != 0) {
-            short weight = g_NavyOrderResourceDescriptorTable[node->payload->type].Firepower();
-            if (weight < minWeight) {
-              minWeight = weight;
-            }
-          }
-        }
-        short distance = entry->location->GetDistanceTo(zone);
-        reachable = distance <= (minWeight == 10000 ? static_cast<short>(0) : minWeight);
-      }
-    }
-    if (reachable) {
+    if (entry->IsValidTarget(zone)) {
       return entry->MouseCodeForTarget(zone);
     }
   } else {
     Province* province = GetProvinceByTileIndex(nTileIndex);
-    unsigned char eligible = 0;
-    if (province != 0 && entry->shipCountsByToolbarSlot[0] + entry->shipCountsByToolbarSlot[1] +
-                                 entry->shipCountsByToolbarSlot[2] +
-                                 entry->shipCountsByToolbarSlot[3] !=
-                             0) {
-      TMapOrderChildLinkNode* scan = entry->shipList;
-      while (scan != 0 && scan->active == 0) {
-        scan = scan->next;
-      }
-      if (scan != 0) {
-        eligible = province->navyOrderReachable;
-      }
-    }
-    if (eligible != 0) {
-      return g_pDiplomacyTurnStateManager->AreInEstablishedWar(entry->nation,
-                                                               province->ownerNationCode)
-                 ? 0x10
-                 : 1;
+    if (entry->IsValidTarget(province)) {
+      return entry->MouseCodeForTarget(province);
     }
   }
   return 1;

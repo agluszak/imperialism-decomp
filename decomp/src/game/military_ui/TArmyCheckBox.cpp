@@ -90,7 +90,7 @@ void TArmyCheckBox::Draw(RECT* rectBuffer) {
 // FUNCTION: IMPERIALISM 0x004aa280
 void TArmyCheckBox::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (commandId == kControlCommandHiliteToggle) {
-    if ((GetAsyncKeyState(0x11) & 0x8000) != 0 || isOn != 0) {
+    if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0 || isOn != 0) {
       Toggle(true);
     }
   }
