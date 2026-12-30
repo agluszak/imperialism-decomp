@@ -18,7 +18,20 @@ pub enum Minister {
     Interior,
 }
 
+/// TGarrisonView can switch the interior minister's portrait for the rest
+/// of the process. This override survives closing the current game.
+#[derive(Resource)]
+pub(super) struct AlternateInteriorMinister;
+
 impl Minister {
+    pub(super) fn picture(self, assets: &RetailUiAssets) -> PictureId {
+        if self == Self::Interior && assets.alternate_interior_minister.is_some() {
+            PictureId::new(0x24d0)
+        } else {
+            PictureId::new(9421 + 2 * self.context())
+        }
+    }
+
     pub(super) const fn context(self) -> i16 {
         match self {
             Self::Foreign => 0,
@@ -138,7 +151,7 @@ impl LingerControls {
             MinisterHeading::Advice(title) => (5, title),
         };
         let context = minister.context();
-        let picture = PictureId::new(9421 + 2 * context);
+        let picture = minister.picture(assets);
         commands
             .entity(self.dialog)
             .insert(ImageNode::new(assets.picture(picture)));

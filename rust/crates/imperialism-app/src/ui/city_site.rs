@@ -1,7 +1,7 @@
 use crate::ui::RetailUiAssets;
 use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
-use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
+use crate::ui::linger::{Minister, bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::raster::IndexedRasterExt;
 use crate::ui::retail::resources::ResourceKindRetailResources;
@@ -29,7 +29,6 @@ const MINISTER_STRING_GROUP: u16 = 0x2749;
 const NEW_CITY_DIALOG_WIDTH: i32 = 328;
 const RESOURCE_ITEM_WIDTH: i32 = 0x2c;
 const RESOURCE_ITEM_HEIGHT: i32 = 0x20;
-const CITY_SITE_INTRO_GOLD_PICTURE: PictureId = PictureId::new(0x24d1);
 const COAT_PICTURE_BASE: PictureId = PictureId::new(9500);
 
 fn city_site_error_string(
@@ -170,6 +169,7 @@ fn bind_city_site_intro(
     title.push_str("\n\n");
     title.push_str(&assets.get_string(PLACE_CITY_STRING_GROUP, 3));
     let body = assets.get_string(PLACE_CITY_STRING_GROUP, 4);
+    let portrait = Minister::Interior.picture(&assets);
     stuff_minister_dialog(
         &mut commands,
         root,
@@ -177,7 +177,7 @@ fn bind_city_site_intro(
         &mut assets,
         &title,
         &body,
-        Some(CITY_SITE_INTRO_GOLD_PICTURE),
+        Some(portrait),
         nation,
     );
 }

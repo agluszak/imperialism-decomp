@@ -4,7 +4,7 @@ use super::map_interaction::StrategicMapSession;
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use crate::ui::generated;
-use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
+use crate::ui::linger::{AlternateInteriorMinister, bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
 use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
@@ -814,7 +814,7 @@ fn bind_added_garrisons(
                     AppState::StrategicMap,
                 );
             } else {
-                session.game.disband_garrison_units(province);
+                disband_garrison(&mut commands, &mut session.game, province);
             }
         };
         commands
@@ -824,11 +824,26 @@ fn bind_added_garrisons(
     for (root, &GarrisonDisband(province)) in &confirmations {
         let linger = bind_linger_dialog(&mut commands, root, &tree);
         linger.set_confirmation_body(&mut commands, &assets, assets.ui_string(0x2746, 9));
-        let confirm = move |_: On<DialogChoice>, mut session: ResMut<GameSession>| {
-            session.game.disband_garrison_units(province);
-        };
+        let confirm =
+            move |_: On<DialogChoice>, mut commands: Commands, mut session: ResMut<GameSession>| {
+                disband_garrison(&mut commands, &mut session.game, province);
+            };
         commands.entity(linger.okay).observe(confirm);
     }
+}
+
+fn disband_garrison(commands: &mut Commands, game: &mut GameState, province: ProvinceId) {
+    // TGarrisonView::Close (0x4a8b34) checks both names before freeing the unit.
+    let player = game.turn().active_nation;
+    if game.nations().display_name(player) == Some("Frog")
+        && game.capitol_province(player) == Some(province)
+        && game
+            .stationed_units(province)
+            .any(|unit| unit.order().code == MilitaryOrderCode::Disband && unit.name() == "Snidely")
+    {
+        commands.insert_resource(AlternateInteriorMinister);
+    }
+    game.disband_garrison_units(province);
 }
 
 #[cfg(test)]
@@ -850,9 +865,13 @@ fn ctrl_click_marks_garrison_units_for_disband_on_close() -> anyhow::Result<()> 
 
     let mut parts = test_support::beginning_of_game_parts();
     let nation = parts.turn.active_nation;
-    let province = ProvinceId::all()
-        .find(|&id| parts.map.provinces[id].owner() == Some(nation))
+    let major = MajorNationId::from_nation(nation).unwrap();
+    let mut player = parts.nations.major(major).clone();
+    player.common.display_name = "Frog".into();
+    let province = parts.map[parts.nations.home_tile(nation).unwrap()]
+        .province
         .unwrap();
+    parts.nations = Nations::new([(major, player)], indexmap::IndexMap::new());
     let unit = MilitaryUnitId::from_serialized(parts.unit_ids.current() + 1);
     parts.military_units.insert(
         unit,
@@ -864,7 +883,7 @@ fn ctrl_click_marks_garrison_units_for_disband_on_close() -> anyhow::Result<()> 
             nation,
             0,
             true,
-            "Guard".into(),
+            "Snidely".into(),
             400,
             MilitaryEra::First,
             0,
@@ -892,7 +911,7 @@ fn ctrl_click_marks_garrison_units_for_disband_on_close() -> anyhow::Result<()> 
             .rows[index]
     };
     let assets = app.world().resource::<crate::RetailAssetsResource>();
-    let marked = format!("Guard\n{}", assets.get_string(0x2746, 7));
+    let marked = format!("Snidely\n{}", assets.get_string(0x2746, 7));
     let prompt = assets.ui_string(0x2746, 9);
     for (alerts, key) in [(true, KeyCode::ControlLeft), (false, KeyCode::ControlRight)] {
         insert_game_session_world(app.world_mut(), game.clone());
@@ -920,11 +939,13 @@ fn ctrl_click_marks_garrison_units_for_disband_on_close() -> anyhow::Result<()> 
             let mut labels = app.world_mut().query::<&Text>();
             assert!(labels.iter(app.world()).any(|label| label.0 == prompt));
             activate(&mut app, fourcc!("cncl"));
+            assert!(!app.world().contains_resource::<AlternateInteriorMinister>());
             let row = open(&mut app);
             assert_eq!(app.world().get::<Text>(row).unwrap().0, marked);
             activate(&mut app, fourcc!("okay"));
             activate(&mut app, fourcc!("okay"));
         }
+        assert!(app.world().contains_resource::<AlternateInteriorMinister>());
         assert!(
             app.world()
                 .resource::<GameSession>()
