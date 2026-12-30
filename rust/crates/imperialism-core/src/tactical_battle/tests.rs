@@ -870,3 +870,79 @@ fn rejected_battle_controls_leave_the_same_live_battle_and_streams() {
     );
     assert_eq!(state, before);
 }
+
+fn battle_at_fort_gun_slot(kind: MilitaryUnitKind, side: BattleSide) -> (ArmyBattle, TacticalHex) {
+    let mut battle = battle();
+    battle.live = true;
+    battle.fort_level = FortLevel::One;
+    battle.fort_strength = [1000; 8];
+    let wall = 7 * TACTICAL_STRIDE + battle.column_count - 6;
+    battle.tiles[wall as usize].deploy_mark = DeployMark::FortWallLevelOne;
+    battle.units.push(TacUnit {
+        unit_type: kind,
+        ..unit(wall - 1, side)
+    });
+    battle.place_deployed(0, wall - 1);
+    battle.set_current_selection(0);
+    (
+        ArmyBattle { inner: battle },
+        TacticalHex::from_index(wall).unwrap(),
+    )
+}
+
+#[test]
+fn bombardment_precedes_movement_into_a_walkable_fort_gun_slot() {
+    let (mut battle, target) =
+        battle_at_fort_gun_slot(MilitaryUnitKind::FieldArtillery, BattleSide::Defender);
+    let nation = battle.nation(BattleSide::Defender);
+    let mut rng = RetailCrtRng::from_state(23);
+    let before = rng;
+    assert!(battle.inner.movement.cost(target.index()) > 0);
+    assert_eq!(battle.hover_action(target, nation), HoverAction::Attack);
+    assert!(matches!(
+        battle.inner.action_at(target, 0, &mut rng),
+        Ok(ArmyAction::Attack { .. })
+    ));
+    assert_eq!(battle.inner.units[0].tile, target.index() - 1);
+    assert!(battle.inner.fort_strength[3] < 1000);
+    assert!(matches!(
+        battle.inner.events.as_slice(),
+        [ArmyBattleEvent::Attack {
+            fort_target: true,
+            ..
+        }]
+    ));
+    assert_eq!(rng, before);
+}
+
+#[test]
+fn direct_fire_cannot_target_a_fort_gun_slot_until_the_wall_is_breached() {
+    let (mut battle, target) =
+        battle_at_fort_gun_slot(MilitaryUnitKind::Minutemen, BattleSide::Attacker);
+    let nation = battle.nation(BattleSide::Attacker);
+    battle.inner.units.push(TacUnit {
+        source: MilitaryUnitId::from_serialized(1),
+        ..unit(target.index(), BattleSide::Defender)
+    });
+    battle.inner.place_deployed(1, target.index());
+    battle.inner.set_current_selection(0);
+    let mut rng = RetailCrtRng::from_state(23);
+    let before = rng;
+    assert_eq!(battle.hover_action(target, nation), HoverAction::CanAttack);
+    assert_eq!(
+        battle.inner.action_at(target, 0, &mut rng),
+        Err(ArmyActionRejection::InvalidTarget)
+    );
+    assert!(battle.inner.events.is_empty());
+    assert_eq!(battle.inner.units[1].strength, 100);
+    assert_eq!(rng, before);
+
+    battle.inner.fort_strength[3] = 0;
+    assert_eq!(battle.hover_action(target, nation), HoverAction::Melee);
+    assert!(matches!(
+        battle.inner.action_at(target, 0, &mut rng),
+        Ok(ArmyAction::Attack { .. })
+    ));
+    assert!(battle.inner.units[1].strength < 100);
+    assert_eq!(rng, before);
+}
