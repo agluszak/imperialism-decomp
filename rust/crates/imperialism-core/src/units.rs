@@ -641,6 +641,7 @@ pub enum MilitaryOrderCode {
     Sleep = 2,
     Latr = 3,
     Done = 4,
+    Disband = 14,
 }
 
 impl TryFrom<i32> for MilitaryOrderCode {
@@ -653,6 +654,7 @@ impl TryFrom<i32> for MilitaryOrderCode {
             2 => Ok(Self::Sleep),
             3 => Ok(Self::Latr),
             4 => Ok(Self::Done),
+            14 => Ok(Self::Disband),
             _ => Err("invalid military order code"),
         }
     }
@@ -800,6 +802,14 @@ mod tests {
             }
         );
         assert_eq!(to_value(targeted).unwrap(), capture);
+    }
+
+    #[test]
+    fn pending_garrison_disband_round_trips_as_order_fourteen() {
+        let order = MilitaryOrder::at(MilitaryOrderCode::Disband, Some(ProvinceId::new(4)));
+        let capture = to_value(order).unwrap();
+        assert_eq!(capture["code"], 14);
+        assert_eq!(from_value::<MilitaryOrder>(capture).unwrap(), order);
     }
 
     #[test]

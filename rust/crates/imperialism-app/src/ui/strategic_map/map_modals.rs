@@ -3,7 +3,6 @@
 use super::map_interaction::StrategicMapSession;
 use crate::AppState;
 use crate::media::RetailAudioAssets;
-use crate::ui::GameSession;
 use crate::ui::generated;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
@@ -11,7 +10,10 @@ use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::resources::ShipTypeRetailResources;
 use crate::ui::retail::{RetailTextAssets, RetailTree};
-use crate::ui::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
+use crate::ui::window::{
+    bind_modal_keys, dismiss_on_activate, spawn_modal_window, window_accepts_input,
+};
+use crate::ui::{GamePreferences, GameSession};
 use crate::ui::{RetailUiAssets, format_currency};
 use bevy::prelude::*;
 use bevy::text::LineHeight;
@@ -77,6 +79,9 @@ struct ArmyReportDialog(ProvinceId);
 struct GarrisonDialog(ProvinceId);
 
 #[derive(Component)]
+struct GarrisonDisband(ProvinceId);
+
+#[derive(Component)]
 struct ArmyRosterDialog;
 
 #[derive(Component)]
@@ -98,12 +103,12 @@ pub(super) fn register(app: &mut App) {
             bind_added_fleet_reports,
             bind_added_navy_rosters,
         )
-            // Some civilian prompts use the shared linger dialog and have
-            // no MapModal marker. Both kinds bind only on creation.
+            // Shared linger prompts have no MapModal marker.
             .run_if(
                 in_state(AppState::StrategicMap).and_then(
                     any_match_filter::<Added<MapModal>>
-                        .or_eager(any_match_filter::<Added<CivilianModal>>),
+                        .or_eager(any_match_filter::<Added<CivilianModal>>)
+                        .or_eager(any_match_filter::<Added<GarrisonDisband>>),
                 ),
             ),
     );
@@ -758,24 +763,27 @@ fn bind_added_army_reports(
 fn bind_added_garrisons(
     mut commands: Commands,
     added: Query<(Entity, &GarrisonDialog), Added<GarrisonDialog>>,
+    confirmations: Query<(Entity, &GarrisonDisband), Added<GarrisonDisband>>,
     tree: RetailTree,
     assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
-    for (root, GarrisonDialog(province)) in &added {
-        let model = session.game.garrison_model(*province);
+    for (root, &GarrisonDialog(province)) in &added {
+        let model = session.game.garrison_model(province);
         let mut roster = RosterBuilder::new(&tree, root, &assets, GARRISON_LAYOUT);
         for row in model.units {
             let kind = garrison_order_text(&assets, row.order);
             let row_entity = roster.spawn_row(&mut commands, format!("{}\n{kind}", row.name));
             if !row.militia {
                 let unit = row.unit;
-                commands.entity(row_entity).insert(Button).observe(
+                let toggle =
                     move |activate: On<Activate>,
+                          keys: Res<ButtonInput<KeyCode>>,
                           mut texts: Query<&mut Text>,
                           mut session: ResMut<GameSession>,
                           assets: Res<crate::RetailAssetsResource>| {
-                        session.game.toggle_garrison_unit_ready(unit);
+                        let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+                        session.game.toggle_garrison_unit_ready(unit, ctrl);
                         let Some(state) = session.game.military_unit(unit) else {
                             return;
                         };
@@ -783,12 +791,151 @@ fn bind_added_garrisons(
                         if let Ok(mut text) = texts.get_mut(activate.entity) {
                             text.0 = format!("{}\n{kind}", state.name());
                         }
-                    },
-                );
+                    };
+                commands
+                    .entity(row_entity)
+                    .insert(Button)
+                    .observe(toggle.run_if(window_accepts_input(root)));
             }
         }
         roster.bind(&mut commands, root, &tree);
+        // TGarrisonView resolves all marked units together on closing the roster.
+        let close = move |_: On<Activate>,
+                          mut commands: Commands,
+                          prefs: Res<GamePreferences>,
+                          mut session: ResMut<GameSession>| {
+            if !session.game.has_pending_garrison_disband(province) {
+                return;
+            }
+            if prefs.turn_alerts_enabled() {
+                spawn_linger_dialog(
+                    &mut commands,
+                    GarrisonDisband(province),
+                    AppState::StrategicMap,
+                );
+            } else {
+                session.game.disband_garrison_units(province);
+            }
+        };
+        commands
+            .entity(tree.find(root, fourcc!("okay")))
+            .observe(close.run_if(window_accepts_input(root)));
     }
+    for (root, &GarrisonDisband(province)) in &confirmations {
+        let linger = bind_linger_dialog(&mut commands, root, &tree);
+        linger.set_confirmation_body(&mut commands, &assets, assets.ui_string(0x2746, 9));
+        let confirm = move |_: On<Activate>, mut session: ResMut<GameSession>| {
+            session.game.disband_garrison_units(province);
+        };
+        commands
+            .entity(linger.okay)
+            .observe(confirm.run_if(window_accepts_input(root)));
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn ctrl_click_marks_garrison_units_for_disband_on_close() -> anyhow::Result<()> {
+    use crate::ui::{insert_game_session_world, retail::RetailTag, test_support};
+
+    fn activate(app: &mut App, tag: imperialism_formats::FourCc) {
+        let entity = app
+            .world_mut()
+            .query::<(Entity, &RetailTag)>()
+            .iter(app.world())
+            .find_map(|(id, found)| (found.0 == tag).then_some(id))
+            .unwrap();
+        app.world_mut().trigger(Activate { entity });
+        app.update();
+    }
+
+    let mut parts = test_support::beginning_of_game_parts();
+    let nation = parts.turn.active_nation;
+    let province = ProvinceId::all()
+        .find(|&id| parts.map.provinces[id].owner() == Some(nation))
+        .unwrap();
+    let unit = MilitaryUnitId::from_serialized(parts.unit_ids.current() + 1);
+    parts.military_units.insert(
+        unit,
+        MilitaryUnitState::new(
+            nation,
+            MilitaryUnitKind::Regulars,
+            Some(province),
+            MilitaryOrder::at(MilitaryOrderCode::Idle, Some(province)),
+            nation,
+            0,
+            true,
+            "Guard".into(),
+            400,
+            MilitaryEra::First,
+            0,
+            0,
+        ),
+    );
+    let game = GameState::from_parts(parts);
+    let index = game
+        .garrison_model(province)
+        .units
+        .iter()
+        .position(|row| row.unit == unit)
+        .unwrap();
+    let mut app = test_support::retail_app(AppState::StrategicMap)?;
+    app.init_resource::<ButtonInput<KeyCode>>();
+    register(&mut app);
+    let open = |app: &mut App| {
+        spawn_garrison(&mut app.world_mut().commands(), province);
+        app.world_mut().flush();
+        app.update();
+        app.world_mut()
+            .query::<&PagedRows>()
+            .single(app.world())
+            .unwrap()
+            .rows[index]
+    };
+    let assets = app.world().resource::<crate::RetailAssetsResource>();
+    let marked = format!("Guard\n{}", assets.get_string(0x2746, 7));
+    let prompt = assets.ui_string(0x2746, 9);
+    for (alerts, key) in [(true, KeyCode::ControlLeft), (false, KeyCode::ControlRight)] {
+        insert_game_session_world(app.world_mut(), game.clone());
+        if !alerts {
+            let directory = tempfile::tempdir()?;
+            std::fs::write(
+                directory.path().join("settings.ini"),
+                "[Settings]\nPref8=0\n",
+            )?;
+            app.insert_resource(GamePreferences::load(directory.path()));
+        }
+        let entity = open(&mut app);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(key);
+        for _ in 0..2 {
+            app.world_mut().trigger(Activate { entity });
+            assert_eq!(app.world().get::<Text>(entity).unwrap().0, marked);
+        }
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(key);
+        activate(&mut app, fourcc!("okay"));
+        if alerts {
+            let mut labels = app.world_mut().query::<&Text>();
+            assert!(labels.iter(app.world()).any(|label| label.0 == prompt));
+            activate(&mut app, fourcc!("cncl"));
+            let row = open(&mut app);
+            assert_eq!(app.world().get::<Text>(row).unwrap().0, marked);
+            activate(&mut app, fourcc!("okay"));
+            activate(&mut app, fourcc!("okay"));
+        }
+        assert!(
+            app.world()
+                .resource::<GameSession>()
+                .game
+                .military_unit(unit)
+                .is_none()
+        );
+    }
+    Ok(())
 }
 
 fn bind_added_army_rosters(
@@ -1406,7 +1553,11 @@ fn spawn_roster_title(
 }
 
 fn garrison_order_text(assets: &crate::RetailAssetsResource, order: MilitaryOrderCode) -> String {
-    assets.get_string(0x272c, order as u16)
+    if order == MilitaryOrderCode::Disband {
+        assets.get_string(0x2746, 7)
+    } else {
+        assets.get_string(0x272c, order as u16)
+    }
 }
 
 fn navy_roster_type_label(assets: &crate::RetailAssetsResource, ship_type: ShipType) -> String {

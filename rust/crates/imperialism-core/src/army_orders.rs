@@ -152,7 +152,7 @@ impl GameState {
                 MilitaryOrderCode::Sleep | MilitaryOrderCode::Latr | MilitaryOrderCode::Done => {
                     counts.totals[category] += 1;
                 }
-                _ => {}
+                MilitaryOrderCode::Redeploy | MilitaryOrderCode::Disband => {}
             }
             if self.unit_can_upgrade(unit) {
                 counts.can_upgrade = true;

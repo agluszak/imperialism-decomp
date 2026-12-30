@@ -239,20 +239,37 @@ impl GameState {
         }
     }
 
-    /// `TArmyUnitView` checkbox: idle ↔ later (`UNIT_ORDER_LATR`). Militia is ignored.
-    pub fn toggle_garrison_unit_ready(&mut self, unit: MilitaryUnitId) {
+    /// `TArmyUnitView::DoEvent` marks a unit for disbanding on Ctrl-click.
+    /// A plain click readies any non-idle unit, including a marked one.
+    pub fn toggle_garrison_unit_ready(&mut self, unit: MilitaryUnitId, ctrl: bool) {
+        use MilitaryOrderCode::{Disband, Idle, Latr, Redeploy};
         let Some(state) = self.military_units.get_mut(&unit) else {
             return;
         };
-        if state.unit_type().tactical_category() == ArmyUnitCategory::Garrison {
+        if state.stationed_province().is_none() || state.unit_type().is_militia_category() {
             return;
         }
-        let next = if state.order.code == MilitaryOrderCode::Idle {
-            MilitaryOrderCode::Latr
-        } else {
-            MilitaryOrderCode::Idle
+        let next = match (ctrl, state.order.code) {
+            (_, Redeploy) | (true, Disband) => return,
+            (true, _) => Disband,
+            (false, Idle) => Latr,
+            (false, _) => Idle,
         };
         state.order.set(next, None);
+    }
+
+    /// Declining the prompt in `TGarrisonView::Close` leaves the marks in place.
+    pub fn has_pending_garrison_disband(&self, province: ProvinceId) -> bool {
+        self.stationed_units(province)
+            .any(|unit| unit.order.code == MilitaryOrderCode::Disband)
+    }
+
+    /// Apply the confirmed dismissals for the closing province only.
+    pub fn disband_garrison_units(&mut self, province: ProvinceId) {
+        self.remove_military_units_where(|_, unit| {
+            unit.stationed_province() == Some(province)
+                && unit.order.code == MilitaryOrderCode::Disband
+        });
     }
 
     fn friendly_fleet_report(&self, force: TaskForceId) -> Option<FriendlyFleetReport> {
@@ -402,7 +419,7 @@ impl GameState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::game_state;
+    use crate::test_support::{defend_mission, game_state};
     use indexmap::IndexMap;
 
     fn place_unit(
@@ -523,7 +540,7 @@ mod tests {
             MilitaryOrderCode::Idle,
             "Ready",
         );
-        place_unit(
+        let moving = place_unit(
             &mut state,
             MilitaryUnitKind::Regulars,
             province,
@@ -546,16 +563,98 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(militia, true, true), (idle, false, true)]
         );
-        state.toggle_garrison_unit_ready(idle);
+        state.toggle_garrison_unit_ready(idle, false);
         assert_eq!(
             state.military_unit(idle).map(|unit| unit.order.code),
             Some(MilitaryOrderCode::Latr)
         );
-        state.toggle_garrison_unit_ready(militia);
+        state.toggle_garrison_unit_ready(militia, false);
+        state.toggle_garrison_unit_ready(militia, true);
+        state.toggle_garrison_unit_ready(moving, true);
+        assert!(!state.has_pending_garrison_disband(province));
         assert_eq!(
             state.military_unit(militia).map(|unit| unit.order.code),
             Some(MilitaryOrderCode::Idle)
         );
+    }
+
+    #[test]
+    fn ctrl_marks_once_and_a_plain_click_restores_readiness_after_declining() {
+        use MilitaryOrderCode::{Disband, Done, Idle, Latr, Sleep};
+        let mut state = game_state();
+        let province = ProvinceId::new(4);
+        let unit = place_unit(
+            &mut state,
+            MilitaryUnitKind::Regulars,
+            province,
+            Idle,
+            "1st",
+        );
+        let category = ArmyUnitCategory::LineInfantry;
+        for order in [Idle, Latr, Sleep, Done] {
+            state.military_units[&unit].order = MilitaryOrder::at(order, Some(province));
+            state.toggle_garrison_unit_ready(unit, true);
+            state.toggle_garrison_unit_ready(unit, true);
+            assert!(state.has_pending_garrison_disband(province));
+            assert_eq!(
+                state.military_units[&unit].order,
+                MilitaryOrder::at(Disband, Some(province))
+            );
+            // Closing without confirmation and reselecting the province keeps order 14.
+            state.apply_army_province_selection(Some(province));
+            let row = &state.garrison_model(province).units[0];
+            assert_eq!(row.order, Disband);
+            assert!(!row.idle);
+            let counts = state.army_toolbar_counts(province);
+            assert_eq!(
+                (counts.available[category], counts.totals[category]),
+                (0, 0)
+            );
+            state.toggle_garrison_unit_ready(unit, false);
+            assert_eq!(state.military_units[&unit].order.code, Idle);
+            assert_eq!(state.army_toolbar_counts(province).available[category], 1);
+            assert!(!state.has_pending_garrison_disband(province));
+        }
+    }
+
+    #[test]
+    fn confirming_disband_removes_marked_garrison_units_from_roster_and_mission() {
+        use MilitaryOrderCode::{Disband, Idle};
+        let mut state = game_state();
+        let province = ProvinceId::new(4);
+        let other = ProvinceId::new(5);
+        let mut place = |province, order| {
+            place_unit(
+                &mut state,
+                MilitaryUnitKind::Regulars,
+                province,
+                order,
+                "Regulars",
+            )
+        };
+        let first = place(province, Disband);
+        let kept = place(province, Idle);
+        let last = place(province, Disband);
+        let elsewhere = place(other, Disband);
+        let mut mission = defend_mission(state.turn.active_nation, province);
+        mission
+            .data
+            .army_mut()
+            .unwrap()
+            .units
+            .extend([first, kept, last]);
+        let id = state.object_ids.mission();
+        state.insert_mission(id, mission);
+
+        state.disband_garrison_units(province);
+        assert!(!state.has_pending_garrison_disband(province));
+        assert!(state.has_pending_garrison_disband(other));
+        assert_eq!(
+            state.military_units.keys().copied().collect::<Vec<_>>(),
+            [kept, elsewhere]
+        );
+        let army = state.missions[&id].data.army().unwrap();
+        assert_eq!(army.units.iter().copied().collect::<Vec<_>>(), [kept]);
     }
 
     #[test]

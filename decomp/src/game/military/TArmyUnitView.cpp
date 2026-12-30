@@ -112,7 +112,7 @@ void TArmyUnitView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
   if (sourceHandler->controlTag == kControlTagChec) {
     short availableCountDelta = 0;
     if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) {
-      // Ctrl held: force the unit into escort-order mode (0xe) unless already there.
+      // Ctrl marks the unit for disbanding when TGarrisonView::Close runs.
       if (militaryUnit->unitOrder != 0xe) {
         if (militaryUnit->unitOrder == 0) {
           availableCountDelta = -1;
