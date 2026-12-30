@@ -84,10 +84,10 @@ To start from a retail save, also provide the runtime state that the `.imp` file
 cargo run -p imperialism-app -- \
   --retail-dir /path/to/Imperialism \
   --load-save ../fixtures/retail/beginning_of_game.imp \
-  --game-state CRT_RAND MAP_LCG ZONE_LCG SELECTED_NATION
+  --game-state CRT_RAND MAP_LCG ZONE_LCG
 ```
 
-Use all four values from the same native capture. In particular, the zone-status RNG state is
+Use all three RNG values from the same native capture. In particular, the zone-status RNG state is
 process-derived and must not be replaced with a fixture-wide default.
 
 ## Game shortcuts

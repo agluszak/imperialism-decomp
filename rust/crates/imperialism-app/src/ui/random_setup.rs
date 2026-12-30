@@ -121,19 +121,23 @@ impl Plugin for RandomSetupPlugin {
             Update,
             bind_planet_seed_dialog.run_if(in_state(AppState::RandomSetup)),
         )
-        // Capital selection can return to this exact draft. Once the player
-        // commits or cancels setup, release even the generated world data.
         .add_systems(OnExit(AppState::RandomSetup), finish_random_setup_step)
         .add_systems(OnExit(AppState::CitySite), finish_random_setup_step);
     }
 }
 
-fn finish_random_setup_step(mut commands: Commands, destination: Res<State<AppState>>) {
+fn finish_random_setup_step(
+    mut commands: Commands,
+    destination: Res<State<AppState>>,
+    session: Option<Res<crate::ui::GameSession>>,
+) {
     match destination.get() {
         AppState::CitySite => {}
         // The rejected capital placement belongs to a provisional session.
         // Keep only the setup draft when returning to the options screen.
         AppState::RandomSetup => crate::ui::remove_game_session(&mut commands),
+        // Reports change screens without advancing capital selection.
+        _ if session.is_some_and(|s| s.optional_report_return() == Some(AppState::CitySite)) => {}
         _ => {
             commands.remove_resource::<RandomGameSetup>();
             commands.remove_resource::<RandomSetupPreview>();
@@ -387,6 +391,9 @@ fn accept_random_setup(
     catalog: Res<GameCatalog>,
     mut navigation: TurnNavigation,
 ) {
+    if navigation.is_leaving_screen() {
+        return;
+    }
     // Live play still uses a fixed Accept CRT seed until wall-clock CRT wiring lands.
     let game = create_random_game(
         &preview.generated,
@@ -581,6 +588,82 @@ mod tests {
             app.world().resource::<RandomGameSetup>().planet_seed,
             "Purtast"
         );
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn cold_start_preserves_setup_through_reports_and_releases_it_on_commit() -> anyhow::Result<()>
+    {
+        let saves = tempfile::tempdir()?;
+        let mut app = crate::ui::test_support::game_app(saves.path().to_owned())?;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+        app.update();
+
+        let screen = |app: &App| *app.world().resource::<State<AppState>>().get();
+        let press = |app: &mut App, tag| {
+            let entity = tagged(app.world_mut(), tag);
+            app.world_mut().trigger(Activate { entity });
+            app.update();
+        };
+        assert_eq!(screen(&app), AppState::MainMenu);
+        let mut setup = RandomGameSetup::from_seed(1);
+        setup.difficulty = Difficulty::Normal;
+        setup.country_name = "Atlantis".to_owned();
+        app.insert_resource(setup);
+        press(&mut app, fourcc!("rand"));
+        assert_eq!(screen(&app), AppState::RandomSetup);
+        let preview = app
+            .world()
+            .get_resource_ref::<RandomSetupPreview>()
+            .unwrap()
+            .last_changed();
+        press(&mut app, OKAY);
+        assert_eq!(screen(&app), AppState::CitySite);
+        press(&mut app, OKAY);
+        press(&mut app, fourcc!("quer"));
+        press(&mut app, fourcc!("char"));
+        assert_eq!(screen(&app), AppState::GameStatus);
+        press(&mut app, fourcc!("end "));
+        assert_eq!(screen(&app), AppState::CitySite);
+        press(&mut app, OKAY);
+        press(&mut app, fourcc!("canc"));
+        assert_eq!(screen(&app), AppState::RandomSetup);
+        assert_eq!(
+            app.world().resource::<RandomGameSetup>().country_name,
+            "Atlantis"
+        );
+        assert_eq!(
+            app.world()
+                .get_resource_ref::<RandomSetupPreview>()
+                .unwrap()
+                .last_changed(),
+            preview
+        );
+        assert!(!app.world().contains_resource::<crate::ui::GameSession>());
+
+        app.world_mut().resource_mut::<RandomGameSetup>().difficulty = Difficulty::Introductory;
+        press(&mut app, OKAY);
+        assert_eq!(screen(&app), AppState::Newspaper);
+        assert!(!app.world().contains_resource::<RandomSetupPreview>());
+        assert!(!app.world().contains_resource::<RandomGameSetup>());
+        press(&mut app, fourcc!("end "));
+        assert_eq!(screen(&app), AppState::StrategicMap);
+        press(&mut app, fourcc!("Flag"));
+        press(&mut app, fourcc!("newg"));
+        press(&mut app, OKAY);
+        assert_eq!(screen(&app), AppState::MainMenu);
+        assert!(!app.world().contains_resource::<crate::ui::GameSession>());
+        assert!(
+            !app.world()
+                .contains_resource::<crate::ui::StrategicMapSession>()
+        );
+        Ok(())
     }
 
     #[test]

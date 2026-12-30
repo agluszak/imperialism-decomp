@@ -618,7 +618,7 @@ fn write_unit_order(writer: &mut LegacyWriter, order: &LegacyUnitOrder) {
 fn write_great_power_post_city(writer: &mut LegacyWriter, post: &LegacyGreatPowerPostCity) {
     writer.write_le_u32(post.towns.len() as u32);
     for town in &post.towns {
-        writer.write_fixed_text(&town.name, 0x10);
+        writer.write_bytes(&super::town_name::encode(&town.name));
         writer.write_le_i16(town.tile_index);
         write_le_short_array(writer, &town.opaque_fields);
         writer.write_le_i16(town.created_turn);

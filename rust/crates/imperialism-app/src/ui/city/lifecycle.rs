@@ -70,80 +70,47 @@ pub(in crate::ui::city) fn bind_city_dialogs(
                 .and_modify(move |mut node| set_window_position(&mut node, position));
         }
 
-        let view = if let Some(facility) = ExpandableFacility::try_from_slot(dialog.slot) {
-            CityDialogView::Industry(bind_industry(
+        if let Some(facility) = ExpandableFacility::try_from_slot(dialog.slot) {
+            bind_industry(
                 &mut commands,
                 &mut assets,
                 root,
                 &tree,
                 &amount_bars,
                 facility,
-            ))
+            )
         } else {
             match dialog.slot {
-                CityFacilitySlot::TradeSchool => CityDialogView::Training(bind_training(
-                    &mut commands,
-                    &assets,
-                    root,
-                    &tree,
-                    &amount_bars,
-                )),
-                CityFacilitySlot::Armory => CityDialogView::Armory(bind_armory(
-                    &mut commands,
-                    &mut assets,
-                    root,
-                    &tree,
-                    &session.game,
-                )),
-                CityFacilitySlot::University => CityDialogView::University(bind_university(
-                    &mut commands,
-                    &mut assets,
-                    root,
-                    &tree,
-                    &session.game,
-                )),
-                CityFacilitySlot::Shipyard => CityDialogView::Shipyard(bind_shipyard(
-                    &mut commands,
-                    &mut assets,
-                    root,
-                    &tree,
-                    &session.game,
-                )),
-                CityFacilitySlot::Warehouse => CityDialogView::Warehouse(bind_warehouse(
-                    &mut commands,
-                    &mut assets,
-                    root,
-                    &tree,
-                    &session.game,
-                )),
-                CityFacilitySlot::FoodProcessing => CityDialogView::Food(bind_food(
-                    &mut commands,
-                    &mut assets,
-                    root,
-                    &tree,
-                    &amount_bars,
-                )),
-                CityFacilitySlot::PowerPlant => CityDialogView::Power(bind_power(
-                    &mut commands,
-                    &mut assets,
-                    root,
-                    &tree,
-                    &amount_bars,
-                )),
-                CityFacilitySlot::Transport => CityDialogView::Transport(bind_transport(
-                    &mut commands,
-                    &mut assets,
-                    root,
-                    &tree,
-                    &amount_bars,
-                )),
-                CityFacilitySlot::RegionalPopulation => CityDialogView::Population(
-                    bind_population(&mut commands, &mut assets, root, &tree, &amount_bars),
-                ),
+                CityFacilitySlot::TradeSchool => {
+                    bind_training(&mut commands, &assets, root, &tree, &amount_bars)
+                }
+                CityFacilitySlot::Armory => {
+                    bind_armory(&mut commands, &mut assets, root, &tree, &session.game)
+                }
+                CityFacilitySlot::University => {
+                    bind_university(&mut commands, &mut assets, root, &tree, &session.game)
+                }
+                CityFacilitySlot::Shipyard => {
+                    bind_shipyard(&mut commands, &mut assets, root, &tree, &session.game)
+                }
+                CityFacilitySlot::Warehouse => {
+                    bind_warehouse(&mut commands, &mut assets, root, &tree, &session.game)
+                }
+                CityFacilitySlot::FoodProcessing => {
+                    bind_food(&mut commands, &mut assets, root, &tree, &amount_bars)
+                }
+                CityFacilitySlot::PowerPlant => {
+                    bind_power(&mut commands, &mut assets, root, &tree, &amount_bars)
+                }
+                CityFacilitySlot::Transport => {
+                    bind_transport(&mut commands, &mut assets, root, &tree, &amount_bars)
+                }
+                CityFacilitySlot::RegionalPopulation => {
+                    bind_population(&mut commands, &mut assets, root, &tree, &amount_bars)
+                }
                 _ => unreachable!("ordinary industry is classified by ExpandableFacility"),
             }
-        };
-        commands.entity(root).insert(view);
+        }
     }
 }
 

@@ -31,6 +31,115 @@ fn computer_major() -> MajorNation {
 }
 
 #[test]
+fn mission_preview_and_posting_respect_grants_and_allow_retraction_without_cash() {
+    use PlayerDiplomacyOrderResult::{Applied, NotApplied};
+    let source = major(0);
+    let target = nation(7);
+    for (policy, level, cost, reason) in [
+        (
+            DiplomacyPolicy::BuildConsulate,
+            DiplomaticMissionLevel::None,
+            500,
+            PlayerDiplomacyRejection::InsufficientConsulateFunds,
+        ),
+        (
+            DiplomacyPolicy::BuildEmbassy,
+            DiplomaticMissionLevel::TradeConsulate,
+            5_000,
+            PlayerDiplomacyRejection::InsufficientEmbassyFunds,
+        ),
+    ] {
+        let mut state = game_state();
+        state
+            .nations
+            .minors
+            .insert(MinorNationId::new(7), independent_minor(7));
+        state.diplomacy.mission_levels[source.nation()][target] = level;
+        state.nations.major_mut(source).common.treasury = cost + 1_000;
+        assert!(state.set_diplomacy_grant(
+            source,
+            nation(1),
+            Some(DiplomacyGrant {
+                amount: 1_000,
+                recurring: true,
+            }),
+        ));
+        let action = policy.map_action().unwrap();
+        let before = state.nations.major(source).clone();
+        assert!(!state.player_diplomacy_map_action_is_valid(source, target, action));
+        assert_eq!(
+            state.toggle_player_diplomacy_policy(source, target, policy, false),
+            NotApplied(reason)
+        );
+        assert_eq!(state.nations.major(source), &before);
+
+        // The budget supplement now covers exactly the outstanding grant.
+        state
+            .nations
+            .major_mut(source)
+            .economy
+            .diplomacy_budget_base = 100_000;
+        assert!(state.player_diplomacy_map_action_is_valid(source, target, action));
+        assert_eq!(
+            state.toggle_player_diplomacy_policy(source, target, policy, false),
+            Applied
+        );
+        assert_eq!(state.nations.major(source).common.treasury, 0);
+        assert!(state.player_diplomacy_map_action_is_valid(source, target, action));
+        assert_eq!(
+            state.toggle_player_diplomacy_policy(source, target, policy, false),
+            Applied
+        );
+        let player = state.nations.major(source);
+        assert_eq!(player.common.treasury, cost);
+        assert_eq!(player.economy.diplomacy_policy_by_nation[target], None);
+        assert_eq!(player.economy.grant_total_cost, 1_000);
+    }
+}
+
+#[test]
+fn player_requires_cash_while_the_minister_can_spend_the_diplomacy_budget() {
+    let mut state = game_state();
+    let player = major(0);
+    let minister = major(1);
+    let target = nation(7);
+    for id in [7, 8] {
+        state
+            .nations
+            .minors
+            .insert(MinorNationId::new(id), independent_minor(id));
+    }
+    state.nations.majors[&minister] = computer_major();
+    state.nations.major_mut(minister).economy.diplomacy_eligible = false;
+    for source in [player, minister] {
+        let major = state.nations.major_mut(source);
+        major.common.treasury = 499;
+        major.economy.diplomacy_budget_base = 100;
+    }
+    let policy = DiplomacyPolicy::BuildConsulate;
+    assert!(!state.player_diplomacy_map_action_is_valid(
+        player,
+        target,
+        policy.map_action().unwrap()
+    ));
+    assert_eq!(
+        state.toggle_player_diplomacy_policy(player, target, policy, false),
+        PlayerDiplomacyOrderResult::Rejected(PlayerDiplomacyRejection::InsufficientConsulateFunds)
+    );
+    state.post_policy(minister, target, policy);
+    let major = state.nations.major(minister);
+    assert_eq!(major.common.treasury, -1);
+    assert_eq!(
+        major.economy.diplomacy_policy_by_nation[target],
+        Some(policy)
+    );
+    state.post_policy(minister, nation(8), policy);
+    let major = state.nations.major(minister);
+    assert_eq!(major.common.treasury, -1);
+    assert_eq!(major.economy.diplomacy_policy_by_nation[nation(8)], None);
+}
+
+#[test]
 fn council_counts_votes_by_province_owner_and_candidate_affiliation() {
     let mut state = game_state();
     state.diplomacy.congress.chairman = Some(major(2));

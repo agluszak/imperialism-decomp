@@ -214,6 +214,9 @@ fn on_newspaper_activate(
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,
 ) {
+    if navigation.is_leaving_screen() {
+        return;
+    }
     // The optional newspaper returns directly to ShowMap, even when opened
     // from Game Status. Only the original issue runs the turn-start phase.
     if let Some(destination) = session.optional_report_return() {

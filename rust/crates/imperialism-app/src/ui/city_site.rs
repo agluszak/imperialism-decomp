@@ -93,7 +93,7 @@ impl Plugin for CitySitePlugin {
                 bind_city_site_intro.run_if(any_match_filter::<Added<CitySiteIntro>>),
                 bind_new_city_dialog.run_if(any_match_filter::<Added<NewCityDialogRoot>>),
                 bind_city_site_notice.run_if(any_match_filter::<Added<CitySiteNotice>>),
-                sync_city_site_hover.run_if(no_modal.and_then(city_site_input_changed)),
+                sync_city_site_hover.run_if(no_modal),
                 sync_minimap,
             )
                 .run_if(in_state(AppState::CitySite)),
@@ -203,35 +203,30 @@ fn bind_site_overlay(mut overlay: Single<(&mut ZIndex, &mut Visibility), With<Ma
     *overlay.1 = Visibility::Hidden;
 }
 
-fn city_site_input_changed(
-    session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
-    cursor: Query<(), (With<CitySiteHover>, Changed<RelativeCursorPosition>)>,
-) -> bool {
-    session.is_changed() || map.is_changed() || !cursor.is_empty()
-}
-
 fn sync_city_site_hover(
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     retail_assets: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
     art: Res<StrategicTerrainArt>,
-    canvas: Single<(&RelativeCursorPosition, &ImageNode, &mut CitySiteHover)>,
+    canvas: Single<(Ref<RelativeCursorPosition>, &ImageNode, &mut CitySiteHover)>,
     overlay: Single<(&ImageNode, &mut Visibility), With<MapHover>>,
 ) {
     let (cursor, terrain, mut hover) = canvas.into_inner();
+    let redraw_terrain = hover.is_added() || session.is_changed() || map.is_changed();
+    if !redraw_terrain && !cursor.is_changed() {
+        return;
+    }
     let (outline, mut visibility) = overlay.into_inner();
     let nation = session.active_major_nation();
     let origin = map.view.detailed_origin(&session.game);
     let palette = retail_assets.default_dib_palette();
-    let redraw_terrain = hover.is_added() || session.is_changed() || map.is_changed();
     if redraw_terrain {
         *images.get_mut(&terrain.image).expect("bound city terrain") =
             compose_city_site_terrain(&session.game, origin, &art, palette);
     }
 
-    let highlighted = strategic_base_terrain_tile_at_cursor(&session.game, origin, cursor)
+    let highlighted = strategic_base_terrain_tile_at_cursor(&session.game, origin, &cursor)
         .filter(|&tile| highlights_city_site_candidate(&session.game, nation, tile));
     if hover.0 == highlighted && !redraw_terrain {
         return;
@@ -489,6 +484,9 @@ fn on_new_city_activate(
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,
 ) {
+    if navigation.is_leaving_screen() {
+        return;
+    }
     let stop = confirm_capital_site(&mut session.game, dialog.0);
     navigation.apply(&mut session.game, stop);
 }

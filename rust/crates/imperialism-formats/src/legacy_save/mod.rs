@@ -6,6 +6,7 @@ mod parse;
 mod project;
 mod scenario_map;
 mod slots;
+mod town_name;
 mod write;
 
 pub(crate) use scenario_map::decode_scenario_map;
@@ -39,6 +40,8 @@ const AI_ZONE_TARGET_CAPACITY: usize = 0x70;
 
 pub use help::{HelpIndex, HelpSet};
 pub use model::SavePreview;
+pub use town_name::{TOWN_NAME_LENGTH, is_town_name_character, normalize_town_name};
+type LoadResult<T> = Result<T, LoadGameError>;
 pub use slots::{
     LoadGameError, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy, SAVE_FORMAT_VERSION,
     SAVE_LABEL_MAX_CHARS, SAVE_MAGIC, SaveDirectoryListing, SaveFileError, SaveHeaderInfo,

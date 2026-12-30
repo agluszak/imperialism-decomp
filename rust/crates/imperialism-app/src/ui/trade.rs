@@ -36,50 +36,18 @@ const TRADE_ROW_TAGS: TradeCommodityTable<FourCc> = TradeCommodityTable::from_ar
     fourcc!("gd3 "),
 ]);
 
-#[derive(Clone, Copy)]
-enum TradeAdvisory {
-    Food,
-    Input(TransportAllocation),
-}
-
-const TRADE_ADVISORIES: [(FourCc, TradeAdvisory); 10] = [
-    (fourcc!("food"), TradeAdvisory::Food),
-    (
-        fourcc!("cott"),
-        TradeAdvisory::Input(TransportAllocation::COTTON_AND_WOOL),
-    ),
-    (
-        fourcc!("wool"),
-        TradeAdvisory::Input(TransportAllocation::COTTON_AND_WOOL),
-    ),
-    (
-        fourcc!("timb"),
-        TradeAdvisory::Input(TransportAllocation::TIMBER),
-    ),
-    (
-        fourcc!("coal"),
-        TradeAdvisory::Input(TransportAllocation::COAL),
-    ),
-    (
-        fourcc!("iron"),
-        TradeAdvisory::Input(TransportAllocation::IRON),
-    ),
-    (
-        fourcc!("oil "),
-        TradeAdvisory::Input(TransportAllocation::OIL),
-    ),
-    (
-        fourcc!("fabr"),
-        TradeAdvisory::Input(TransportAllocation::FABRIC),
-    ),
-    (
-        fourcc!("lumb"),
-        TradeAdvisory::Input(TransportAllocation::LUMBER),
-    ),
-    (
-        fourcc!("stee"),
-        TradeAdvisory::Input(TransportAllocation::STEEL),
-    ),
+// TViewMgr::RefreshTradeAndIndustryOverviewScreen, STR# 0x2731.
+const TRADE_ADVISORIES: [(FourCc, TradeCommodity, u16); 10] = [
+    (fourcc!("food"), TradeCommodity::Food, 4),
+    (fourcc!("cott"), TradeCommodity::Cotton, 0x13),
+    (fourcc!("wool"), TradeCommodity::Wool, 0x13),
+    (fourcc!("timb"), TradeCommodity::Timber, 0x15),
+    (fourcc!("coal"), TradeCommodity::Coal, 0x16),
+    (fourcc!("iron"), TradeCommodity::Iron, 0x17),
+    (fourcc!("oil "), TradeCommodity::Oil, 0x18),
+    (fourcc!("fabr"), TradeCommodity::Fabric, 0x19),
+    (fourcc!("lumb"), TradeCommodity::Lumber, 0x1a),
+    (fourcc!("stee"), TradeCommodity::Steel, 0x1b),
 ];
 
 /// All rows except Clothing share one set of retail tab pictures.
@@ -185,20 +153,20 @@ fn bind_trade_screen(
     commands
         .entity(tree.find(root, fourcc!("mCap")))
         .insert((InteractionDisabled, Text::new(capacity.to_string())));
-    for (tag, rule) in TRADE_ADVISORIES {
-        commands
-            .entity(tree.find(root, tag))
-            .insert(trade_visibility(trade_advisory_needed(
-                &session.game,
-                nation,
-                rule,
-            )));
+    for (tag, commodity, help) in TRADE_ADVISORIES {
+        let shortage = session.game.trade_shortage(nation, commodity);
+        let mut icon = commands.entity(tree.find(root, tag));
+        icon.insert(trade_visibility(shortage));
+        if shortage {
+            icon.insert(super::hover_help::HoverHelpText(
+                assets.get_string(0x2731, help),
+            ));
+        }
     }
-    let advanced = session.game.technology().advanced_production_unlocked();
     let text_style = assets.text_style(RetailTextStylePreset::explicit(2, 0, 14, -1));
     let rows = TRADE_ROW_TAGS.map(|commodity, tag| {
         let row = tree.find(root, tag);
-        if !advanced && matches!(commodity, TradeCommodity::Oil | TradeCommodity::Fuel) {
+        if !session.game.trade_commodity_unlocked(commodity) {
             commands.entity(row).insert(Visibility::Hidden);
         }
         let stock = major.city.stockpile[commodity.resource()];
@@ -257,9 +225,13 @@ fn bind_trade_row(
                     return;
                 }
                 let nation = session.active_major_nation();
-                session
+                if session
+                    .bypass_change_detection()
                     .game
-                    .step_player_trade_offer(nation, commodity, delta);
+                    .step_player_trade_offer(nation, commodity, delta)
+                {
+                    session.set_changed();
+                }
             },
         );
         step
@@ -268,7 +240,7 @@ fn bind_trade_row(
     let quantity = tree.find(row, fourcc!("Sell"));
     let offer_indicator = tree.find(row, fourcc!("gree"));
     commands.entity(gauge).observe(
-        move |mut click: On<PointerClick>, mut session: ResMut<GameSession>| {
+        move |mut click: On<PointerClick>, session: ResMut<GameSession>| {
             let Some(position) = click.hit.position else {
                 return;
             };
@@ -298,9 +270,7 @@ fn bind_trade_row(
             } else {
                 PlayerTradeOrder::Sell(quantity)
             };
-            session
-                .game
-                .set_player_trade_order(nation, commodity, order);
+            submit_order(session, nation, commodity, order);
         },
     );
     TradeRowView {
@@ -345,6 +315,21 @@ fn spawn_trade_row_text(
     ));
 }
 
+fn submit_order(
+    mut session: ResMut<GameSession>,
+    nation: MajorNationId,
+    commodity: TradeCommodity,
+    order: PlayerTradeOrder,
+) {
+    if session
+        .bypass_change_detection()
+        .game
+        .set_player_trade_order(nation, commodity, order)
+    {
+        session.set_changed();
+    }
+}
+
 fn remember_trade_orders(mut session: ResMut<GameSession>) {
     let nation = session.active_major_nation();
     session.game.remember_trade_bids(nation);
@@ -365,13 +350,7 @@ fn render_trade(
     let major = session.game.nations().major(nation);
     let capacity = major.economy.capacities.trade_offer;
     let geometry = trade_amount_bar_geometry(capacity);
-    let orders = TradeCommodityTable::from_fn(|commodity| {
-        session.game.player_trade_order(nation, commodity)
-    });
-    let bid_count = orders
-        .values()
-        .filter(|&&order| order == PlayerTradeOrder::Buy)
-        .count();
+    let free_bid = session.game.has_free_trade_bid(nation);
     let mut show = |entity, visible| {
         visibility
             .get_mut(entity)
@@ -380,7 +359,7 @@ fn render_trade(
     };
 
     for (commodity, row) in &view.rows {
-        let order = orders[commodity];
+        let order = session.game.player_trade_order(nation, commodity);
         let buying = order == PlayerTradeOrder::Buy;
         let quantity = match order {
             PlayerTradeOrder::Sell(quantity) => quantity,
@@ -413,7 +392,7 @@ fn render_trade(
             }
         }
         // Retail hides every idle bid tab when the fourth bid is placed.
-        show(row.bid, trade_bid_tab_visible(capacity, buying, bid_count));
+        show(row.bid, trade_bid_tab_visible(capacity, buying, free_bid));
         show(
             row.offer,
             trade_offer_tab_visible(
@@ -450,46 +429,6 @@ fn render_trade(
     }
 }
 
-fn trade_advisory_needed(state: &GameState, nation: MajorNationId, rule: TradeAdvisory) -> bool {
-    let major = state.nations().major(nation);
-    let city = &major.city;
-    let economy = &major.economy;
-    match rule {
-        TradeAdvisory::Food => {
-            let on_hand = i32::from(city.stockpile[ResourceKind::Food])
-                + i32::from(city.stockpile[ResourceKind::Livestock])
-                + i32::from(city.stockpile[ResourceKind::Grain])
-                + i32::from(city.stockpile[ResourceKind::Fruit])
-                + i32::from(economy.need_target_by_type[ResourceKind::Livestock])
-                + i32::from(economy.need_target_by_type[ResourceKind::Fruit])
-                + i32::from(economy.need_target_by_type[ResourceKind::Fish])
-                + i32::from(economy.need_target_by_type[ResourceKind::Grain]);
-            let required = i32::from(city.population.predicted_need(ResourceKind::Livestock))
-                + i32::from(city.population.predicted_need(ResourceKind::Fruit))
-                + i32::from(city.population.predicted_need(ResourceKind::Grain));
-            on_hand < required
-        }
-        TradeAdvisory::Input(allocation) => trade_input_short(state, nation, allocation),
-    }
-}
-
-fn trade_input_short(
-    state: &GameState,
-    nation: MajorNationId,
-    allocation: TransportAllocation,
-) -> bool {
-    let Some(required) = state.transport_requirement(nation, allocation) else {
-        return false;
-    };
-    let major = state.nations().major(nation);
-    let (primary, secondary) = allocation.resources();
-    let on_hand = |resource| {
-        i32::from(major.city.stockpile[resource])
-            + i32::from(major.economy.need_target_by_type[resource])
-    };
-    on_hand(primary) + secondary.map_or(0, on_hand) < i32::from(required)
-}
-
 fn trade_visibility(visible: bool) -> Visibility {
     if visible {
         Visibility::Inherited
@@ -499,8 +438,8 @@ fn trade_visibility(visible: bool) -> Visibility {
 }
 
 /// Idle buy tabs follow retail `fieldEc` / merchant-capacity gating.
-const fn trade_bid_tab_visible(capacity: i16, active: bool, bid_count: usize) -> bool {
-    active || (capacity > 0 && bid_count < 4)
+const fn trade_bid_tab_visible(capacity: i16, active: bool, free_bid: bool) -> bool {
+    active || (capacity > 0 && free_bid)
 }
 
 fn bind_trade_card(
@@ -531,7 +470,7 @@ fn bind_trade_card(
             move |activate: On<Activate>,
                   disabled: Query<Has<InteractionDisabled>>,
                   visibility: Query<&Visibility>,
-                  mut session: ResMut<GameSession>| {
+                  session: ResMut<GameSession>| {
                 if disabled.get(activate.entity).unwrap_or(false) {
                     return;
                 }
@@ -545,11 +484,11 @@ fn bind_trade_card(
                     (TradeCardKind::Bid, PlayerTradeOrder::Buy)
                     | (TradeCardKind::Offer, PlayerTradeOrder::Sell(_)) => PlayerTradeOrder::None,
                     (TradeCardKind::Bid, _) => PlayerTradeOrder::Buy,
-                    (TradeCardKind::Offer, _) => PlayerTradeOrder::Sell(i16::MAX),
+                    (TradeCardKind::Offer, _) => {
+                        PlayerTradeOrder::Sell(session.game.maximum_trade_offer(nation, commodity))
+                    }
                 };
-                session
-                    .game
-                    .set_player_trade_order(nation, commodity, order);
+                submit_order(session, nation, commodity, order);
             },
         );
     entity
@@ -575,13 +514,55 @@ mod tests {
     }
 
     #[test]
-    fn idle_bid_tabs_follow_retail_four_bid_and_capacity_gates() {
-        assert!(trade_bid_tab_visible(4, false, 0));
-        assert!(trade_bid_tab_visible(4, false, 3));
-        assert!(!trade_bid_tab_visible(4, false, 4));
-        assert!(trade_bid_tab_visible(4, true, 4));
-        assert!(!trade_bid_tab_visible(0, false, 0));
-        assert!(trade_bid_tab_visible(0, true, 1));
+    fn only_idle_bid_tabs_require_a_free_slot_and_capacity() {
+        assert!(trade_bid_tab_visible(4, false, true));
+        assert!(!trade_bid_tab_visible(4, false, false));
+        assert!(trade_bid_tab_visible(4, true, false));
+        assert!(!trade_bid_tab_visible(0, false, true));
+        assert!(trade_bid_tab_visible(0, true, true));
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn board_binds_shortage_help_to_the_recovered_controls() -> anyhow::Result<()> {
+        use crate::ui::{hover_help::HoverHelpText, retail::RetailTag};
+
+        let mut parts = crate::ui::test_support::beginning_of_game_parts();
+        let majors = MajorNationTable::from_fn(|nation| {
+            let mut major = parts.nations.major(nation).clone();
+            major.city.production_orders[CityFacilitySlot::TextileMill] = 2;
+            major.city.stockpile[ResourceKind::Wool] = 1;
+            major.city.stockpile[ResourceKind::Cotton] = 1;
+            major.city.stockpile[ResourceKind::Food] = 100;
+            major.economy.need_target_by_type = default();
+            major
+        });
+        parts.nations = Nations::new(majors, indexmap::IndexMap::new());
+        let mut app = crate::ui::test_support::retail_app(AppState::Trade)?;
+        crate::ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        app.add_plugins(TradePlugin);
+        app.update();
+        let mut controls = app
+            .world_mut()
+            .query::<(&RetailTag, &Visibility, Option<&HoverHelpText>)>();
+        for tag in [fourcc!("cott"), fourcc!("wool"), fourcc!("food")] {
+            let (_, visible, help) = controls
+                .iter(app.world())
+                .find(|(control, ..)| control.0 == tag)
+                .unwrap();
+            if tag == fourcc!("food") {
+                assert_eq!(*visible, Visibility::Hidden);
+            } else {
+                assert_eq!(*visible, Visibility::Inherited);
+                let text = app
+                    .world()
+                    .resource::<crate::RetailAssetsResource>()
+                    .get_string(0x2731, 0x13);
+                assert!(!text.is_empty());
+                assert_eq!(help.unwrap().0, text);
+            }
+        }
+        Ok(())
     }
 
     #[test]
@@ -641,6 +622,17 @@ mod tests {
             )
         };
         let before = last_changed(app.world());
+        // A held arrow can repeat at the sale ceiling. It must leave the
+        // change tick untouched, even when the button itself is enabled.
+        let tick = app.world().resource_ref::<GameSession>().last_changed();
+        app.world_mut().trigger(Step {
+            entity: sale.increase,
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource_ref::<GameSession>().last_changed(),
+            tick
+        );
         app.world_mut().trigger(Step {
             entity: sale.decrease,
         });
@@ -661,7 +653,14 @@ mod tests {
                 entity: rows[commodity].bid,
             });
         }
+        // The fifth click arrives before the renderer hides the idle tabs.
+        let tick = app.world().resource_ref::<GameSession>().last_changed();
+        app.world_mut().trigger(Activate { entity: idle.bid });
         app.update();
+        assert_eq!(
+            app.world().resource_ref::<GameSession>().last_changed(),
+            tick
+        );
         assert_eq!(
             app.world().get::<Visibility>(idle.bid),
             Some(&Visibility::Hidden)

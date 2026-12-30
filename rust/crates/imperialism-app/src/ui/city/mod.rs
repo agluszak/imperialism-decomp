@@ -66,23 +66,36 @@ struct CityUi<'w, 's> {
 
 impl CityUi<'_, '_> {
     fn text(&mut self, entity: Entity, value: impl Into<String>) {
-        self.texts.get_mut(entity).expect("text").0 = value.into();
+        self.texts
+            .get_mut(entity)
+            .expect("text")
+            .set_if_neq(Text::new(value));
     }
 
     fn visible(&mut self, entity: Entity, visible: bool) {
-        *self.visibility.get_mut(entity).expect("vis") = if visible {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
+        self.visibility
+            .get_mut(entity)
+            .expect("vis")
+            .set_if_neq(if visible {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            });
     }
 
     fn color(&mut self, entity: Entity, color: Color) {
-        self.colors.get_mut(entity).expect("color").0 = color;
+        self.colors
+            .get_mut(entity)
+            .expect("color")
+            .set_if_neq(TextColor(color));
     }
 
     fn image(&mut self, entity: Entity, image: Handle<Image>) {
-        self.images.get_mut(entity).expect("image").image = image;
+        self.images
+            .get_mut(entity)
+            .expect("image")
+            .map_unchanged(|node| &mut node.image)
+            .set_if_neq(image);
     }
 
     fn checked(&mut self, entity: Entity, checked: bool) {
@@ -100,10 +113,14 @@ impl CityUi<'_, '_> {
         self.nodes
             .get_mut(view.fill)
             .expect("amount bar fill")
-            .width = Val::Px(f32::from(geometry.span(value)));
+            .map_unchanged(|node| &mut node.width)
+            .set_if_neq(Val::Px(f32::from(geometry.span(value))));
         if let Some(limit) = view.limit {
-            self.nodes.get_mut(limit).expect("amount bar limit").left =
-                Val::Px(f32::from(geometry.span(maximum)));
+            self.nodes
+                .get_mut(limit)
+                .expect("amount bar limit")
+                .map_unchanged(|node| &mut node.left)
+                .set_if_neq(Val::Px(f32::from(geometry.span(maximum))));
         }
         let Some(quantity) = view.quantity else {
             return;
@@ -118,8 +135,11 @@ impl CityUi<'_, '_> {
             (left, top)
         };
         let mut counter = self.nodes.get_mut(quantity).expect("bound quantity node");
-        counter.left = Val::Px(bar_left + offset.x);
-        counter.top = Val::Px(bar_top + offset.y);
+        let (left, top) = (px(bar_left + offset.x), px(bar_top + offset.y));
+        if (counter.left, counter.top) != (left, top) {
+            counter.left = left;
+            counter.top = top;
+        }
     }
 }
 
@@ -131,46 +151,32 @@ fn sync_recruitment_row(ui: &mut CityUi, row: SelectionRow, selected: bool, quan
     ui.text(row.1, quantity_text);
 }
 
-fn bind_row_selection(
+fn bind_row_selection<V: Component<Mutability = bevy::ecs::component::Mutable>>(
     commands: &mut Commands,
     tree: &RetailTree,
     root: Entity,
     row: Entity,
     button: Entity,
-    select: impl Fn(&mut CityDialogView) + Copy + Send + Sync + 'static,
+    select: impl Fn(Mut<V>) + Copy + Send + Sync + 'static,
 ) {
     for tag in [fourcc!("minu"), fourcc!("plus")] {
         commands.entity(tree.find(row, tag)).observe(
-            move |_: On<Activate>, mut views: Query<&mut CityDialogView>| {
-                if let Ok(mut view) = views.get_mut(root) {
-                    select(&mut view);
+            move |_: On<Activate>, mut views: Query<&mut V>| {
+                if let Ok(view) = views.get_mut(root) {
+                    select(view);
                 }
             },
         );
     }
     commands.entity(button).observe(
-        move |change: On<ValueChange<bool>>, mut views: Query<&mut CityDialogView>| {
+        move |change: On<ValueChange<bool>>, mut views: Query<&mut V>| {
             if change.value
-                && let Ok(mut view) = views.get_mut(root)
+                && let Ok(view) = views.get_mut(root)
             {
-                select(&mut view);
+                select(view);
             }
         },
     );
-}
-
-#[derive(Component)]
-enum CityDialogView {
-    Industry(IndustryUi),
-    Training(TrainingUi),
-    Armory(ArmoryUi),
-    University(UniversityUi),
-    Shipyard(ShipyardUi),
-    Warehouse(WarehouseUi),
-    Food(FoodUi),
-    Power(RailUi),
-    Transport(TransportUi),
-    Population(PopulationUi),
 }
 
 pub(crate) struct CityPlugin;
@@ -198,7 +204,19 @@ impl Plugin for CityPlugin {
                 render_city_summary,
                 render_city_hover,
                 render_city_buildings,
-                render_city_dialogs,
+                (
+                    render_industry,
+                    render_training,
+                    render_armory,
+                    render_university,
+                    render_shipyard,
+                    render_warehouse,
+                    render_food,
+                    render_power,
+                    render_transport,
+                    render_population,
+                )
+                    .after(bind_city_dialogs),
                 animate_city_building_actions,
             )
                 .run_if(in_state(AppState::City)),
@@ -206,33 +224,52 @@ impl Plugin for CityPlugin {
     }
 }
 
-fn render_city_dialogs(
-    session: Res<GameSession>,
-    dialogs: Query<(&CityBuildingDialog, Ref<CityDialogView>)>,
-    mut ui: CityUi,
-    mut assets: RetailUiAssets,
-) {
-    let nation = session.active_major_nation();
-    let game_changed = session.is_changed();
-    for (dialog, view) in &dialogs {
-        if !game_changed && !view.is_changed() {
-            continue;
-        }
-        match &*view {
-            CityDialogView::Industry(v) => {
-                render_industry(dialog.slot, v, &session, nation, &assets, &mut ui)
-            }
-            CityDialogView::Training(v) => render_training(v, &session, nation, &mut ui),
-            CityDialogView::Armory(v) => render_armory(v, &session, &mut assets, &mut ui),
-            CityDialogView::University(v) => render_university(v, &session, &mut assets, &mut ui),
-            CityDialogView::Shipyard(v) => render_shipyard(v, &session, &mut assets, &mut ui),
-            CityDialogView::Warehouse(v) => render_warehouse(v, &session, &mut ui),
-            CityDialogView::Food(v) => render_food(v, &session, nation, &mut ui),
-            CityDialogView::Power(v) => render_power(v, &session, nation, &mut ui),
-            CityDialogView::Transport(v) => render_transport(v, &session, nation, &mut ui),
-            CityDialogView::Population(v) => {
-                render_population(v, &session, nation, &assets, &mut ui)
-            }
-        }
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn city_orders_keep_dialog_labels_and_artwork_alive() -> anyhow::Result<()> {
+    use crate::ui::test_support;
+    let mut app = test_support::retail_app(AppState::City)?;
+    crate::ui::insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
+    app.add_plugins(CityPlugin);
+    app.update();
+    for slot in [
+        CityFacilitySlot::TextileMill,
+        CityFacilitySlot::LumberMill,
+        CityFacilitySlot::Shipyard,
+        CityFacilitySlot::University,
+        CityFacilitySlot::TradeSchool,
+        CityFacilitySlot::Armory,
+        CityFacilitySlot::PowerPlant,
+        CityFacilitySlot::Warehouse,
+        CityFacilitySlot::FoodProcessing,
+        CityFacilitySlot::Transport,
+        CityFacilitySlot::RegionalPopulation,
+    ] {
+        open_city_dialog(&mut app.world_mut().commands(), slot, None);
     }
+    app.world_mut().flush();
+    app.update();
+
+    let labels = |world: &mut World| {
+        let mut labels: Vec<_> = world
+            .query_filtered::<Entity, With<Text>>()
+            .iter(world)
+            .collect();
+        labels.sort_unstable();
+        labels
+    };
+    let before = labels(app.world_mut());
+    let images_before = app.world().resource::<Assets<Image>>().len();
+    let mut session = app.world_mut().resource_mut::<GameSession>();
+    let nation = session.active_major_nation();
+    assert_eq!(
+        session
+            .game
+            .adjust_city_order(nation, CityOrderId::Item(ManufacturedItem::Lumber), 1),
+        CityOrderUpdate::Applied
+    );
+    app.update();
+    assert_eq!(before, labels(app.world_mut()));
+    assert_eq!(images_before, app.world().resource::<Assets<Image>>().len());
+    Ok(())
 }

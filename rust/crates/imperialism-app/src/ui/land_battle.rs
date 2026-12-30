@@ -18,6 +18,7 @@ use super::tactical_viewport::{
     BATTLEFIELD_WIDTH_PX, TACTICAL_TILE_ROW_HEIGHT_PX, TACTICAL_TILE_WIDTH_PX, TacticalViewport,
     battlefield_cursor_pixel, rect_xywh,
 };
+use super::window::no_modal;
 use crate::AppState;
 use crate::media::MusicDirector;
 use animation::{
@@ -142,8 +143,16 @@ struct LandBattleVisuals {
     guide_secondary: Color,
 }
 
-#[derive(Component, Clone, Copy)]
-struct LandBattleUnit(ArmyUnitId);
+#[derive(Component)]
+struct LandBattleUnit {
+    id: ArmyUnitId,
+    sprite: Entity,
+    strength: Entity,
+    morale: Entity,
+    flag_border: Entity,
+    flag_outline: Entity,
+    selection: Option<[Entity; 2]>,
+}
 
 #[derive(Component)]
 struct LandBattleRetreatPrompt;
@@ -218,9 +227,9 @@ impl Plugin for LandBattlePlugin {
                 synchronize_interactive_army_battle,
                 bind_land_battle_retreat_prompt,
                 synchronize_land_battle_visuals,
-                scroll_land_battle,
+                scroll_land_battle.run_if(no_modal),
                 position_land_battle,
-                track_land_battle_hover,
+                track_land_battle_hover.run_if(no_modal),
                 project_land_battle,
                 project_land_battle_toolbar,
                 project_land_battle_portraits,
@@ -229,7 +238,7 @@ impl Plugin for LandBattlePlugin {
                 play_next_battle_event,
                 (advance_tactical_glides, advance_tactical_effects),
                 hide_gliding_units,
-                land_battle_keyboard,
+                land_battle_keyboard.run_if(no_modal),
             )
                 .chain()
                 .run_if(in_state(AppState::LandBattle).and_then(resource_exists::<GameSession>)),
@@ -325,18 +334,19 @@ fn bind_land_battle_controls(
         .entity(help)
         .remove::<InteractionDisabled>()
         .observe(
-            |_: On<Activate>,
-             mut commands: Commands,
-             animations: Query<(), LandBattleAnimationBlock>| {
+            (|_: On<Activate>,
+              mut commands: Commands,
+              animations: Query<(), LandBattleAnimationBlock>| {
                 if animations.is_empty() {
                     super::map_help::spawn(&mut commands, AppState::LandBattle);
                 }
-            },
+            })
+            .run_if(no_modal),
         );
     commands
         .entity(target)
         .remove::<InteractionDisabled>()
-        .observe(cycle_land_battle_target);
+        .observe(cycle_land_battle_target.run_if(no_modal));
     for (entity, action) in [
         (done, LandBattleAction::Done),
         (auto, LandBattleAction::Auto),
@@ -345,11 +355,14 @@ fn bind_land_battle_controls(
         commands
             .entity(entity)
             .remove::<InteractionDisabled>()
-            .observe(move |_: On<Activate>, mut input: LandBattleInput| {
-                if input.animations.is_empty() {
-                    input.apply(action);
-                }
-            });
+            .observe(
+                (move |_: On<Activate>, mut input: LandBattleInput| {
+                    if input.animations.is_empty() {
+                        input.apply(action);
+                    }
+                })
+                .run_if(no_modal),
+            );
     }
     let field = tree.find(root, fourcc!("DLOG"));
     let layer = |commands: &mut Commands, parent| {
@@ -369,7 +382,7 @@ fn bind_land_battle_controls(
     let surface = layer(commands, field);
     let scenery = layer(commands, surface);
     let pieces = layer(commands, surface);
-    let hover = spawn_hex_outline(commands, surface, Color::WHITE, 5, 0, None);
+    let hover = spawn_hex_outline(commands, surface, Color::WHITE, 5, 0);
     commands.entity(hover).insert(Visibility::Hidden);
     commands
         .entity(field)
@@ -386,7 +399,7 @@ fn bind_land_battle_controls(
             RelativeCursorPosition::default(),
             Pickable::default(),
         ))
-        .observe(on_battlefield_click);
+        .observe(on_battlefield_click.run_if(no_modal));
     commands
         .entity(field)
         .entry::<Node>()
@@ -557,6 +570,9 @@ fn track_land_battle_hover(
             y,
         )
     });
+    if field.hovered_hex == hovered && !session.is_changed() && !requested.is_changed() {
+        return;
+    }
     if field.hovered_hex != hovered {
         field.hovered_hex = hovered;
         let (mut node, mut visibility) =
@@ -595,21 +611,44 @@ fn project_land_battle_toolbar(
     let Some(battle) = session.game.army_battle() else {
         return;
     };
-    let current = session.game.selected_army_unit();
+    let name = session
+        .game
+        .selected_army_unit()
+        .and_then(|unit| session.game.military_unit(unit.id.source()))
+        .map_or("", MilitaryUnitState::name);
+    if field_help.0 != name {
+        name.clone_into(&mut field_help.0);
+    }
+    let coat = assets.picture(tactical_coat_picture(battle.nation(battle.active_side())));
+    images
+        .get_mut(view.coat)
+        .expect("land battle coat")
+        .map_unchanged(|node| &mut node.image)
+        .set_if_neq(coat);
+
     let stage = battle.stage();
+    let visibility = if stage == ArmyBattleStage::Deploying {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    let mut stage_changed = visuals.is_added();
     for entity in [view.target, view.auto] {
-        *visibilities
+        let changed = visibilities
             .get_mut(entity)
-            .expect("land battle toolbar control") = if stage == ArmyBattleStage::Deploying {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        };
-        if stage == ArmyBattleStage::Deploying {
-            commands.entity(entity).insert(InteractionDisabled);
-        } else {
-            commands.entity(entity).remove::<InteractionDisabled>();
+            .expect("land battle toolbar control")
+            .set_if_neq(visibility);
+        if changed || visuals.is_added() {
+            stage_changed = true;
+            if stage == ArmyBattleStage::Deploying {
+                commands.entity(entity).insert(InteractionDisabled);
+            } else {
+                commands.entity(entity).remove::<InteractionDisabled>();
+            }
         }
+    }
+    if !stage_changed {
+        return;
     }
     for (entity, button) in [
         (view.done, LandBattleStageButton::Done),
@@ -629,12 +668,6 @@ fn project_land_battle_toolbar(
             help.0 = assets.ui_string(0x273d, help_index);
         }
     }
-
-    field_help.0 = current
-        .and_then(|unit| session.game.military_unit(unit.id.source()))
-        .map_or_else(String::new, |unit| unit.name().to_owned());
-    let coat = assets.picture(tactical_coat_picture(battle.nation(battle.active_side())));
-    images.get_mut(view.coat).expect("land battle coat").image = coat;
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -674,10 +707,7 @@ impl BattlePortraits<'_, '_> {
             return;
         };
         let mut draw = |portrait: &BattlePortrait, unit: Option<ArmyUnitView>| {
-            let [
-                (mut image, mut visible, _),
-                (mut strip, mut bar_visible, mut bar),
-            ] = self
+            let [(image, mut visible, _), (mut strip, mut bar_visible, bar)] = self
                 .images
                 .get_many_mut([portrait.image, portrait.experience])
                 .expect("portrait and experience strip are bound together");
@@ -687,7 +717,9 @@ impl BattlePortraits<'_, '_> {
             };
             visible.set_if_neq(Visibility::Inherited);
             let defender = unit.side == BattleSide::Defender;
-            image.image = picture(unit.unit_type.tactical_portrait_picture(defender));
+            image
+                .map_unchanged(|n| &mut n.image)
+                .set_if_neq(picture(unit.unit_type.tactical_portrait_picture(defender)));
             let experience = session
                 .game
                 .military_unit(unit.id.source())
@@ -698,9 +730,13 @@ impl BattlePortraits<'_, '_> {
             } else {
                 Visibility::Hidden
             });
-            bar.width = px(width);
-            strip.image = visuals.experience_strip.clone();
-            strip.rect = Some(Rect::new(0.0, 0.0, width as f32, 10.0));
+            bar.map_unchanged(|node| &mut node.width)
+                .set_if_neq(px(width));
+            let rect = Some(Rect::new(0.0, 0.0, width as f32, 10.0));
+            if strip.image != visuals.experience_strip || strip.rect != rect {
+                strip.image = visuals.experience_strip.clone();
+                strip.rect = rect;
+            }
         };
         if refresh {
             draw(

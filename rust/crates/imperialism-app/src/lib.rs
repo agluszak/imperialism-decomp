@@ -150,7 +150,6 @@ pub fn run(
     initial_game: Option<LoadedGame>,
     save_directory: PathBuf,
 ) -> anyhow::Result<()> {
-    let random_game_names = retail_assets.random_game_names()?;
     let logical_resolution = ui::generated::LOGICAL_RESOLUTION;
     let mut app = App::new();
     app.insert_resource(ClearColor(Color::BLACK)).add_plugins(
@@ -166,23 +165,48 @@ pub fn run(
                 ..default()
             }),
     );
-    app.insert_resource(ui::GameCatalog(retail_assets.game_data()?));
-    initialize_app_state(&mut app, initial_game);
-    app.insert_resource(RetailAssetsResource::new(retail_assets))
-        .insert_resource(RandomGameNamesResource(random_game_names))
-        .insert_resource(ui::SaveDirectory(save_directory));
-    add_game_plugins(&mut app);
-    let retail_fonts =
-        app.world_mut()
-            .resource_scope(|world, mut font_assets: Mut<Assets<Font>>| {
-                RetailFonts::load(
-                    world.resource::<RetailAssetsResource>().assets(),
-                    &mut font_assets,
-                )
-            })?;
-    app.insert_resource(retail_fonts);
+    configure_game(
+        &mut app,
+        RetailAssetsResource::new(retail_assets),
+        initial_game,
+        save_directory,
+    )?;
     app.world_mut()
         .spawn((Camera2d, Msaa::Off, UiAntiAlias::Off));
     app.run();
     Ok(())
+}
+
+fn configure_game(
+    app: &mut App,
+    retail_assets: RetailAssetsResource,
+    initial_game: Option<LoadedGame>,
+    save_directory: PathBuf,
+) -> anyhow::Result<()> {
+    let assets = retail_assets.assets();
+    let random_game_names = assets.random_game_names()?;
+    let retail_fonts =
+        RetailFonts::load(assets, &mut app.world_mut().resource_mut::<Assets<Font>>())?;
+    app.insert_resource(ui::GameCatalog(assets.game_data()?));
+    initialize_app_state(app, initial_game);
+    app.insert_resource(retail_assets)
+        .insert_resource(retail_fonts)
+        .insert_resource(RandomGameNamesResource(random_game_names))
+        .insert_resource(ui::SaveDirectory(save_directory));
+    add_game_plugins(app);
+    Ok(())
+}
+
+#[test]
+fn gameplay_conditions_can_run_before_a_session_exists() {
+    // Inactive screen sets still evaluate nested run conditions.
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+        .insert_state(AppState::MainMenu)
+        .add_plugins((
+            ui::StrategicMapPlugin,
+            ui::CitySitePlugin,
+            ui::DiplomacyPlugin,
+        ));
+    app.update();
 }

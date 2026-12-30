@@ -201,8 +201,9 @@ impl GameState {
                 .expect("manufactured heatmap weights use trade commodities");
             resource_weights[commodity.resource()] = self.market.rows[commodity].base_price;
         }
-        resource_weights[ResourceKind::Gems] = 500;
-        resource_weights[ResourceKind::Gold] = 200;
+        for (resource, value) in ResourceKind::PRECIOUS_METALS {
+            resource_weights[resource] = value;
+        }
         let advanced_production_unlocked = self.technology.advanced_production_unlocked();
 
         let mut region_scores = ProvinceTable::from_fn(|_| 200);

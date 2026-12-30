@@ -1,25 +1,29 @@
+use super::LoadGameError::{InvalidRecord, Truncated};
 use super::model::*;
 use super::*;
 use crate::legacy_stream::LegacyStream;
 use imperialism_core::*;
 
 impl LegacySaveV62 {
-    /// Decode a known-complete v62 fixture or oracle capture.
-    pub fn parse(bytes: &[u8]) -> Self {
-        Self::try_parse(bytes).expect("truncated v62 save")
-    }
-
-    pub(super) fn try_parse(bytes: &[u8]) -> Option<Self> {
+    /// Decode a retail v62 save or native capture, including its format header.
+    pub fn parse(bytes: &[u8]) -> Result<Self, LoadGameError> {
         let mut stream = LegacyStream::new(bytes);
-
-        // The caller has selected the retail v62 reader. These fields remain in the
-        // raw DTO, but do not need a second format-dispatch check here.
-        stream.skip(4);
+        let magic = stream.read_le_u32();
+        let format_version = stream.read_le_u32();
+        if stream.is_truncated() {
+            return Err(Truncated);
+        }
+        if magic != SAVE_MAGIC {
+            return Err(LoadGameError::InvalidMagic);
+        }
+        if format_version != SAVE_FORMAT_VERSION {
+            return Err(LoadGameError::UnsupportedVersion(format_version));
+        }
         let header = LegacySaveHeader {
-            format_version: stream.read_le_u32(),
+            format_version,
             saved_session_slot: stream.read_le_i32(),
-            save_label: fixed_text(stream.read_bytes(SAVE_LABEL_LENGTH)?),
-            preview: read_save_preview(&mut stream)?,
+            save_label: fixed_text(stream.read_bytes(SAVE_LABEL_LENGTH).ok_or(Truncated)?),
+            preview: read_save_preview(&mut stream).ok_or(Truncated)?,
         };
 
         let language_code = stream.read_le_u32();
@@ -72,12 +76,15 @@ impl LegacySaveV62 {
         let market = read_trade_market(&mut stream);
         let diplomacy = read_diplomacy_state(&mut stream);
         let technology = read_technology_state(&mut stream);
-        let map = read_map(&mut stream)?;
+        let map = read_map(&mut stream).ok_or(Truncated)?;
+        if TileId::try_new(map.view_origin_tile as u16).is_none() {
+            return Err(InvalidRecord("map view origin"));
+        }
         let ocean = read_ocean(&mut stream);
         let navy = read_navy(&mut stream);
         let army_reports = read_army_reports(&mut stream);
         if stream.is_truncated() {
-            return None;
+            return Err(Truncated);
         }
 
         // MFC shares one class/object index space across all mission queues;
@@ -100,7 +107,7 @@ impl LegacySaveV62 {
                 LegacyMajorNationState::Other(Box::new(read_great_power_record(
                     &mut stream,
                     foreign_policy_id,
-                )))
+                )?))
             };
             major_nations.insert(nation, major);
         }
@@ -114,11 +121,11 @@ impl LegacySaveV62 {
         }
 
         // TViewMgr, TMacViewMgr, and TNewsMgr persist no fields beyond TObject.
-        let help = read_help_manager(&mut stream);
+        let help = read_help_manager(&mut stream)?;
         if stream.is_truncated() {
-            return None;
+            return Err(Truncated);
         }
-        Some(Self {
+        Ok(Self {
             header,
             simulation,
             animator_idle_frequency,
@@ -139,32 +146,34 @@ impl LegacySaveV62 {
 fn read_great_power_record(
     stream: &mut LegacyStream<'_>,
     foreign_policy_id: i16,
-) -> LegacyGreatPowerState {
+) -> LoadResult<LegacyGreatPowerState> {
     let country = read_country_base(stream);
     let (prefix, minister_presence_mask) = read_great_power_prefix(stream);
     let ministers = read_great_power_ministers(stream, minister_presence_mask, foreign_policy_id);
-    let city = (minister_presence_mask & 8 != 0).then(|| read_city(stream));
-    let post_city = read_great_power_post_city(stream);
-    LegacyGreatPowerState {
+    let city = (minister_presence_mask & 8 != 0)
+        .then(|| read_city(stream))
+        .transpose()?;
+    let post_city = read_great_power_post_city(stream)?;
+    Ok(LegacyGreatPowerState {
         country,
         prefix,
         ministers,
         city,
         post_city,
-    }
+    })
 }
 
 fn read_auto_great_power_record(
     stream: &mut LegacyStream<'_>,
     foreign_policy_id: i16,
     archive: &mut Vec<Option<String>>,
-) -> Option<LegacyAutoGreatPowerState> {
-    let great_power = read_great_power_record(stream, foreign_policy_id);
+) -> LoadResult<LegacyAutoGreatPowerState> {
+    let great_power = read_great_power_record(stream, foreign_policy_id)?;
     let (auto_prefix, mission_count) = read_auto_great_power_prefix(stream);
     let missions = (0..mission_count)
         .map(|_| read_mfc_mission(stream, archive))
-        .collect::<Option<_>>()?;
-    Some(LegacyAutoGreatPowerState {
+        .collect::<LoadResult<_>>()?;
+    Ok(LegacyAutoGreatPowerState {
         great_power,
         auto_prefix,
         missions,
@@ -184,7 +193,7 @@ fn read_minor_record(stream: &mut LegacyStream<'_>) -> LegacyMinorState {
     }
 }
 
-fn read_help_manager(stream: &mut LegacyStream<'_>) -> HelpIndex {
+fn read_help_manager(stream: &mut LegacyStream<'_>) -> LoadResult<HelpIndex> {
     HelpIndex::from_records(
         read_fixed_record_list(stream),
         read_be_short_array(stream),
@@ -277,11 +286,11 @@ fn read_map(stream: &mut LegacyStream<'_>) -> Option<LegacyMapState> {
 fn read_ocean(stream: &mut LegacyStream<'_>) -> LegacyOceanState {
     LegacyOceanState {
         zones: {
-            let count = stream.read_le_u16();
+            let count = stream.read_short_count(13);
             (0..count).map(|_| read_zone(stream)).collect()
         },
         port_zones: {
-            let count = stream.read_le_u16();
+            let count = stream.read_short_count(15);
             (0..count)
                 .map(|_| LegacyPortZone {
                     zone: read_zone(stream),
@@ -290,7 +299,7 @@ fn read_ocean(stream: &mut LegacyStream<'_>) -> LegacyOceanState {
                 .collect()
         },
         route_segments: {
-            let count = stream.read_le_u16();
+            let count = stream.read_short_count(16);
             (0..count)
                 .map(|_| {
                     [
@@ -317,13 +326,13 @@ fn read_zone(stream: &mut LegacyStream<'_>) -> LegacyZone {
 }
 
 fn read_navy(stream: &mut LegacyStream<'_>) -> LegacyNavyState {
-    let ship_count = stream.read_le_u16();
+    let ship_count = stream.read_short_count(19);
     let mut ships: Vec<_> = (0..ship_count).map(|_| read_ship(stream)).collect();
     // TSortedList inserts each deserialized ship at the head.
     ships.reverse();
-    let admiral_count = stream.read_le_u16();
+    let admiral_count = stream.read_short_count(7);
     let admirals = (0..admiral_count).map(|_| read_admiral(stream)).collect();
-    let task_force_count = stream.read_le_u16();
+    let task_force_count = stream.read_short_count(19);
     let task_forces = (0..task_force_count)
         .map(|_| read_task_force(stream))
         .collect();
@@ -366,7 +375,7 @@ fn read_task_force(stream: &mut LegacyStream<'_>) -> LegacyTaskForce {
         defeated: stream.read_u8(),
         ingot_tile: stream.read_le_i16(),
         ships: {
-            let count = stream.read_le_u16();
+            let count = stream.read_short_count(4);
             (0..count)
                 .map(|_| [stream.read_le_i16(), stream.read_le_i16()])
                 .collect()
@@ -375,7 +384,7 @@ fn read_task_force(stream: &mut LegacyStream<'_>) -> LegacyTaskForce {
 }
 
 fn read_army_reports(stream: &mut LegacyStream<'_>) -> Vec<LegacyBattleReport> {
-    let report_count = stream.read_le_u16() as usize;
+    let report_count = stream.read_short_count(588);
     (0..report_count)
         .map(|_| {
             let participant_index = stream.read_u8();
@@ -386,7 +395,7 @@ fn read_army_reports(stream: &mut LegacyStream<'_>) -> Vec<LegacyBattleReport> {
                 let nation = stream.read_u8();
                 let name = fixed_text(&stream.read_array::<0x20>());
                 let overlay = fixed_text(&stream.read_array::<0xff>());
-                let child_count = stream.read_le_u16() as usize;
+                let child_count = stream.read_short_count(42);
                 let children = (0..child_count)
                     .map(|_| LegacyBattleReportChild {
                         resource_type: stream.read_le_i16(),
@@ -428,13 +437,12 @@ fn read_country_base(stream: &mut LegacyStream<'_>) -> LegacyCountryBase {
         need_level_by_nation: read_be_short_array(stream),
         military_units: {
             // TSortedList::ReadFrom is a retail no-op; the count follows immediately.
-            let count = stream.read_le_u32();
+            let count = stream.read_list_count(40);
             (0..count).map(|_| read_military_unit(stream)).collect()
         },
         owned_regions: {
             // TLongintList::NoOpReadFrom is likewise a no-op.
-            let count = stream.read_le_u32();
-            (0..count).map(|_| stream.read_le_i32()).collect()
+            read_longint_list(stream)
         },
     }
 }
@@ -492,7 +500,7 @@ fn read_great_power_prefix(stream: &mut LegacyStream<'_>) -> (LegacyGreatPowerPr
 
 fn read_fixed_record_list(stream: &mut LegacyStream<'_>) -> LegacyFixedRecordList {
     let record_size = stream.read_le_u16();
-    let record_count = stream.read_le_u32();
+    let record_count = stream.read_list_count(usize::from(record_size));
     let records = (0..record_count)
         .map_while(|_| {
             stream
@@ -561,12 +569,12 @@ fn read_defense_minister(stream: &mut LegacyStream<'_>) -> LegacyDefenseMinister
 }
 
 fn read_longint_list(stream: &mut LegacyStream<'_>) -> Vec<i32> {
-    let count = stream.read_le_u32();
+    let count = stream.read_list_count(4);
     (0..count).map(|_| stream.read_le_i32()).collect()
 }
 
-fn read_city(stream: &mut LegacyStream<'_>) -> LegacyCityState {
-    LegacyCityState {
+fn read_city(stream: &mut LegacyStream<'_>) -> LoadResult<LegacyCityState> {
+    Ok(LegacyCityState {
         power_plant_upgrade_queued: stream.read_u8(),
         low_production: stream.read_u8(),
         low_stock: stream.read_u8(),
@@ -592,7 +600,7 @@ fn read_city(stream: &mut LegacyStream<'_>) -> LegacyCityState {
         orders: read_city_orders(stream),
         tasks: {
             // TTaskList's inherited TSortedList stream hook is a no-op.
-            let count = stream.read_le_u32();
+            let count = stream.read_list_count(9);
             (0..count)
                 .map(|_| {
                     let kind = stream.read_u8();
@@ -620,27 +628,27 @@ fn read_city(stream: &mut LegacyStream<'_>) -> LegacyCityState {
                 })
                 .collect()
         },
-        transport_requests: read_city_transport_requests(stream),
-    }
+        transport_requests: read_city_transport_requests(stream)?,
+    })
 }
 
-fn read_city_transport_requests(stream: &mut LegacyStream<'_>) -> Vec<LegacyCityTransportRequest> {
-    let list = read_fixed_record_list(stream);
+fn read_city_transport_requests(
+    stream: &mut LegacyStream<'_>,
+) -> LoadResult<Vec<LegacyCityTransportRequest>> {
+    let width = stream.read_le_u16();
+    let count = stream.read_list_count(4);
     if stream.is_truncated() {
-        return Vec::new();
+        return Err(Truncated);
     }
-    assert_eq!(list.record_size, 4, "retail city transport record size");
-    list.records
-        .into_iter()
-        .map(|record| LegacyCityTransportRequest {
-            resource_type: i16::from_le_bytes(
-                record[0..2].try_into().expect("record size checked"),
-            ),
-            requested_amount: i16::from_le_bytes(
-                record[2..4].try_into().expect("record size checked"),
-            ),
+    if width != 4 {
+        return Err(InvalidRecord("city transport record width"));
+    }
+    Ok((0..count)
+        .map(|_| LegacyCityTransportRequest {
+            resource_type: stream.read_le_i16(),
+            requested_amount: stream.read_le_i16(),
         })
-        .collect()
+        .collect())
 }
 
 fn read_city_orders(stream: &mut LegacyStream<'_>) -> LegacyCityOrders {
@@ -722,10 +730,12 @@ fn read_population(stream: &mut LegacyStream<'_>) -> LegacyPopulationState {
     }
 }
 
-fn read_great_power_post_city(stream: &mut LegacyStream<'_>) -> LegacyGreatPowerPostCity {
-    let town_count = stream.read_le_u32();
+fn read_great_power_post_city(
+    stream: &mut LegacyStream<'_>,
+) -> LoadResult<LegacyGreatPowerPostCity> {
+    let town_count = stream.read_list_count(76);
     let towns = (0..town_count).map(|_| read_town(stream)).collect();
-    let civilian_count = stream.read_le_u32();
+    let civilian_count = stream.read_list_count(21);
     let civilian_units = (0..civilian_count)
         .map(|_| read_civilian_unit(stream))
         .collect();
@@ -739,13 +749,15 @@ fn read_great_power_post_city(stream: &mut LegacyStream<'_>) -> LegacyGreatPower
 
     // No supported fixture has a polymorphic turn-start queue, whose object
     // payloads need their concrete runtime classes to locate the following data.
-    assert_eq!(stream.read_le_u32(), 0, "unsupported turn-start queue");
+    if stream.read_le_u32() != 0 {
+        return Err(LoadGameError::UnsupportedTurnStartQueue);
+    }
 
     let special_resource_trade_balance = stream.read_le_i32();
     let aid_allocation_total = stream.read_le_i32();
     let colony_boycott_flags = stream.read_array();
     let military_expenses = stream.read_le_i32();
-    LegacyGreatPowerPostCity {
+    Ok(LegacyGreatPowerPostCity {
         towns,
         civilian_units,
         candidate_nation_flags,
@@ -759,12 +771,12 @@ fn read_great_power_post_city(stream: &mut LegacyStream<'_>) -> LegacyGreatPower
         aid_allocation_total,
         colony_boycott_flags,
         military_expenses,
-    }
+    })
 }
 
 fn read_town(stream: &mut LegacyStream<'_>) -> LegacyTown {
     LegacyTown {
-        name: fixed_text(&stream.read_array::<0x10>()),
+        name: town_name::decode(stream.read_array()),
         tile_index: stream.read_le_i16(),
         opaque_fields: read_short_array(stream),
         created_turn: stream.read_le_i16(),
@@ -799,14 +811,14 @@ fn read_auto_great_power_prefix(
         map_node_state_flags: stream.read_array(),
         port_zone_state_flags: stream.read_array(),
     };
-    let mission_count = stream.read_le_u32();
+    let mission_count = stream.read_list_count(13);
     (prefix, mission_count)
 }
 
 fn read_mfc_mission(
     stream: &mut LegacyStream<'_>,
     archive: &mut Vec<Option<String>>,
-) -> Option<LegacyMission> {
+) -> LoadResult<LegacyMission> {
     const NEW_CLASS_TAG: u16 = 0xffff;
     const CLASS_TAG: u16 = 0x8000;
     const BIG_TAG: u16 = 0x7fff;
@@ -815,27 +827,36 @@ fn read_mfc_mission(
     let class = if word_tag == NEW_CLASS_TAG {
         stream.skip(2);
         let name_length = usize::from(stream.read_le_u16());
-        let name = lossy_text(stream.read_bytes(name_length)?);
+        let name = lossy_text(stream.read_bytes(name_length).ok_or(Truncated)?);
         archive.push(Some(name.clone()));
         name
     } else {
-        let class_index = if word_tag == BIG_TAG {
-            (stream.read_le_u32() & 0x7fff_ffff) as usize
+        let (tag, class_bit) = if word_tag == BIG_TAG {
+            (stream.read_le_u32(), 0x8000_0000)
         } else {
-            usize::from(word_tag & !CLASS_TAG)
+            (u32::from(word_tag), u32::from(CLASS_TAG))
         };
         if stream.is_truncated() {
-            return None;
+            return Err(Truncated);
         }
-        archive[class_index].clone().unwrap()
+        // An object reference has no class bit or inline mission payload.
+        if tag & class_bit == 0 {
+            return Err(InvalidRecord("mission class tag"));
+        }
+        let class_index = (tag & !class_bit) as usize;
+        archive
+            .get(class_index)
+            .and_then(Option::as_ref)
+            .ok_or(InvalidRecord("mission class reference"))?
+            .clone()
     };
 
     // ReadObject reserves the object index before invoking Serialize, allowing cycles.
     archive.push(None);
-    Some(read_mission_payload(stream, &class))
+    read_mission_payload(stream, &class)
 }
 
-fn read_mission_payload(stream: &mut LegacyStream<'_>, class: &str) -> LegacyMission {
+fn read_mission_payload(stream: &mut LegacyStream<'_>, class: &str) -> LoadResult<LegacyMission> {
     let common = LegacyMissionCommon {
         source_nation: stream.read_le_i16(),
         state: stream.read_u8(),
@@ -845,13 +866,13 @@ fn read_mission_payload(stream: &mut LegacyStream<'_>, class: &str) -> LegacyMis
         marker: stream.read_u8(),
     };
 
-    match class {
+    Ok(match class {
         "TDefendProvinceMission" => LegacyMission::DefendProvince {
             common,
-            army: read_army_mission(stream),
+            army: read_army_mission(stream)?,
         },
         "TAttackProvinceMission" => {
-            let army = read_army_mission(stream);
+            let army = read_army_mission(stream)?;
             let target_province = stream.read_le_i16();
             let amassing_province = stream.read_le_i16();
             LegacyMission::AttackProvince {
@@ -862,7 +883,7 @@ fn read_mission_payload(stream: &mut LegacyStream<'_>, class: &str) -> LegacyMis
             }
         }
         "TInvadeMission" => {
-            let army = read_army_mission(stream);
+            let army = read_army_mission(stream)?;
             let target_province = stream.read_le_i16();
             let amassing_province = stream.read_le_i16();
             let beachhead = read_navy_mission(stream);
@@ -895,20 +916,29 @@ fn read_mission_payload(stream: &mut LegacyStream<'_>, class: &str) -> LegacyMis
             navy: read_navy_mission(stream),
             blockade_port_zone: stream.read_le_i16(),
         },
-        _ => panic!("unsupported mission runtime class {class}"),
-    }
+        _ => return Err(LoadGameError::UnsupportedMission(class.to_owned())),
+    })
 }
 
-fn read_army_mission(stream: &mut LegacyStream<'_>) -> LegacyArmyMission {
+fn read_army_mission(stream: &mut LegacyStream<'_>) -> LoadResult<LegacyArmyMission> {
     let present_location = stream.read_le_i16();
     let required_equipage_bits = read_be_u32_array(stream);
-    let count = stream.read_le_i16() as usize;
-    let unit_ordinals = (0..count).map(|_| stream.read_le_i16()).collect();
-    LegacyArmyMission {
+    let count = usize::try_from(stream.read_le_i16())
+        .map_err(|_| InvalidRecord("army mission unit count"))?;
+    let unit_ordinals = stream
+        .read_bytes(count * 2)
+        .ok_or(Truncated)?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(i16::from_le_bytes)
+        .collect();
+    Ok(LegacyArmyMission {
         present_location,
         required_equipage_bits,
         unit_ordinals,
-    }
+    })
 }
 
 fn read_navy_mission(stream: &mut LegacyStream<'_>) -> LegacyNavyMission {

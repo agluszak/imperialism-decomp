@@ -1,8 +1,7 @@
 use super::model::{LegacyProvince, LegacyTerrainTile};
-use super::project::province_state;
+use super::project::province_table;
 use imperialism_core::{
-    MapGeometry, MapMgr, MapTopology, ProvinceTable, STRATEGIC_TILE_COUNT, TerrainKind, TileId,
-    TileState,
+    MapGeometry, MapMgr, MapTopology, STRATEGIC_TILE_COUNT, TerrainKind, TileId, TileState,
 };
 
 // TSimMgr::LoadScenario sets the no-horizontal-wrap flag to 1 (0x57ca5d)
@@ -29,7 +28,11 @@ pub(crate) fn decode_scenario_map(bytes: &[u8]) -> Result<MapMgr, String> {
         .chunks_exact(TILE_BYTES)
         .map(scenario_tile)
         .collect::<Vec<_>>();
-    let tiles: Vec<TileState> = legacy_tiles.iter().map(|tile| tile.tile_state()).collect();
+    let tiles: Vec<TileState> = legacy_tiles
+        .iter()
+        .map(LegacyTerrainTile::tile_state)
+        .collect::<super::LoadResult<_>>()
+        .map_err(|error| error.to_string())?;
     let mut legacy_provinces = Vec::with_capacity(PROVINCE_COUNT);
     for _ in 0..PROVINCE_COUNT {
         let (record, rest) = province_bytes.split_at(PROVINCE_BYTES);
@@ -38,17 +41,18 @@ pub(crate) fn decode_scenario_map(bytes: &[u8]) -> Result<MapMgr, String> {
         province_bytes = rest;
         legacy_provinces.push(scenario_province(record, fixed_text(name)));
     }
-    rebuild_loaded_provinces(&legacy_tiles, &mut legacy_provinces);
-    let provinces = ProvinceTable::from_array(std::array::from_fn(|index| {
-        province_state(&legacy_provinces[index])
-    }));
+    rebuild_loaded_provinces(&legacy_tiles, &mut legacy_provinces)?;
+    let provinces = province_table(&legacy_provinces).map_err(|error| error.to_string())?;
     Ok(MapMgr::from_parts(SCENARIO_TOPOLOGY, tiles, provinces))
 }
 
 /// `TMapMgr::RebuildTileOwnerNeighborCachesAndFallbackAssignments` rebuilds the
 /// transient province links discarded by fixed `.map` tables before class assignment.
 #[allow(clippy::needless_range_loop)]
-fn rebuild_loaded_provinces(tiles: &[LegacyTerrainTile], provinces: &mut [LegacyProvince]) {
+fn rebuild_loaded_provinces(
+    tiles: &[LegacyTerrainTile],
+    provinces: &mut [LegacyProvince],
+) -> Result<(), String> {
     for province in provinces.iter_mut() {
         province.linked_region_count = 0;
         province.linked_tile_indices.fill(-1);
@@ -62,9 +66,14 @@ fn rebuild_loaded_provinces(tiles: &[LegacyTerrainTile], provinces: &mut [Legacy
         if tile.terrain_kind == TerrainKind::Water.retail() {
             continue;
         }
-        let province = &mut provinces[tile.city_record_index as usize];
+        let province = provinces
+            .get_mut(tile.city_record_index as usize)
+            .ok_or("invalid scenario land tile province")?;
         let count = province.linked_region_count as usize;
-        province.linked_tile_indices[count] = tile_index as i16;
+        *province
+            .linked_tile_indices
+            .get_mut(count)
+            .ok_or("too many linked tiles in scenario province")? = tile_index as i16;
         province.linked_region_count += 1;
     }
 
@@ -113,6 +122,7 @@ fn rebuild_loaded_provinces(tiles: &[LegacyTerrainTile], provinces: &mut [Legacy
     }
 
     assign_sequential_region_classes(provinces);
+    Ok(())
 }
 
 /// Loaded maps leave `regionClassA3` unset. `TMapMgr` assigns one sequential class to

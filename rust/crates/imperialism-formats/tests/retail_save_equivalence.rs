@@ -15,7 +15,7 @@ fn beginning_save_projection_matches_cpp_loaded_state() -> anyhow::Result<()> {
     let runtime = run_runtime("load_saved_game")?;
     let expected = runtime.save_backed_game_state("game_state")?;
 
-    let save = LegacySaveV62::parse(BEGINNING_OF_GAME);
+    let save = LegacySaveV62::parse(BEGINNING_OF_GAME)?;
     let mut actual = save.game_state(LegacyGameStateContext {
         crt_rand_state: expected.rng().crt_rand.state(),
         map_generation_lcg: expected.rng().map_generation.state(),
@@ -37,7 +37,7 @@ fn midgame_navy_projection_matches_cpp_loaded_state() -> anyhow::Result<()> {
     let runtime = run_runtime("load_midgame_navy")?;
     let expected = runtime.save_backed_game_state("game_state")?;
 
-    let save = LegacySaveV62::parse(MIDGAME_NAVY);
+    let save = LegacySaveV62::parse(MIDGAME_NAVY)?;
     let mut actual = save.game_state(LegacyGameStateContext {
         crt_rand_state: expected.rng().crt_rand.state(),
         map_generation_lcg: expected.rng().map_generation.state(),
@@ -55,7 +55,7 @@ fn midgame_city_tasks_projection_matches_cpp_loaded_state() -> anyhow::Result<()
     let runtime = run_runtime("load_midgame_city_tasks")?;
     let expected = runtime.save_backed_game_state("game_state")?;
 
-    let save = LegacySaveV62::parse(MIDGAME_CITY_TASKS);
+    let save = LegacySaveV62::parse(MIDGAME_CITY_TASKS)?;
     let mut actual = save.game_state(LegacyGameStateContext {
         crt_rand_state: expected.rng().crt_rand.state(),
         map_generation_lcg: expected.rng().map_generation.state(),
@@ -73,7 +73,7 @@ fn midgame_transport_requests_projection_matches_cpp_loaded_state() -> anyhow::R
     let runtime = run_runtime("load_midgame_transport_requests")?;
     let expected = runtime.save_backed_game_state("game_state")?;
 
-    let save = LegacySaveV62::parse(MIDGAME_TRANSPORT_REQUESTS);
+    let save = LegacySaveV62::parse(MIDGAME_TRANSPORT_REQUESTS)?;
     let mut actual = save.game_state(LegacyGameStateContext {
         crt_rand_state: expected.rng().crt_rand.state(),
         map_generation_lcg: expected.rng().map_generation.state(),

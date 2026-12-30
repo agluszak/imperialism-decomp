@@ -194,10 +194,8 @@ impl GameState {
                     .transport_capacity += unavailable_supply;
             }
             economy.update_need_target(resource, current_target + available_capacity);
-            if resource == ResourceKind::Gold {
-                common.treasury += i32::from(available_capacity) * 200;
-            } else if resource == ResourceKind::Gems {
-                common.treasury += i32::from(available_capacity) * 500;
+            if let Some(value) = resource.precious_metal_value() {
+                common.treasury += i32::from(available_capacity) * value;
             } else {
                 city.adjust_stock(resource, available_capacity);
             }
@@ -206,7 +204,7 @@ impl GameState {
             economy.update_need_target(resource, current_target + available_supply);
             if resource == ResourceKind::Gold {
                 // Retail's short branch uses the Gems value here.
-                common.treasury += i32::from(available_supply) * 500;
+                common.treasury += i32::from(available_supply) * ResourceKind::GEMS_VALUE;
             } else {
                 city.adjust_stock(resource, available_supply);
             }

@@ -17,6 +17,7 @@ use crate::ui::hover_help::HoverHelpText;
 use crate::ui::linger::spawn_linger_dialog;
 use crate::ui::retail::{RetailPictureSwap, RetailTree};
 use crate::ui::session::TurnNavigation;
+use crate::ui::turn_messages::no_pending_messages;
 use crate::ui::window::no_modal;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -51,7 +52,9 @@ impl Plugin for StrategicMapPlugin {
                 scroll_strategic_map.run_if(no_modal),
                 // Project the same camera in the terrain, labels and cursor.
                 (
-                    super::map_click::sync_strategic_map_cursor.run_if(no_modal),
+                    super::map_click::sync_strategic_map_cursor
+                        .before(super::ocean_view::sync_ocean_view_frames)
+                        .run_if(no_modal),
                     (
                         sync_strategic_base_terrain,
                         sync_strategic_units,
@@ -69,8 +72,11 @@ impl Plugin for StrategicMapPlugin {
                 (
                     (
                         sync_strategic_selection,
-                        super::ocean_view::sync_ocean_canvas
-                            .run_if(|map: Res<StrategicMapSession>| map.view.is_overview()),
+                        super::ocean_view::sync_ocean_canvas.run_if(
+                            |map: Option<Res<StrategicMapSession>>| {
+                                map.is_some_and(|map| map.view.is_overview())
+                            },
+                        ),
                     )
                         .run_if(
                             map_inputs_changed
@@ -88,8 +94,12 @@ impl Plugin for StrategicMapPlugin {
     }
 }
 
-fn map_inputs_changed(map: Res<StrategicMapSession>, session: Res<GameSession>) -> bool {
-    map.is_changed() || session.is_changed()
+// Bevy may evaluate nested conditions even outside the enclosing screen's state.
+fn map_inputs_changed(
+    map: Option<Res<StrategicMapSession>>,
+    session: Option<Res<GameSession>>,
+) -> bool {
+    map.is_some_and(|map| map.is_changed()) || session.is_some_and(|session| session.is_changed())
 }
 
 fn scroll_strategic_map(
@@ -197,7 +207,7 @@ fn bind_strategic_map(
     commands
         .entity(tree.find(*root, fourcc!("DONE")))
         .remove::<InteractionDisabled>()
-        .observe(on_end_turn);
+        .observe(on_end_turn.run_if(no_modal.and_then(no_pending_messages)));
     crate::ui::technology_store::bind_open_control(
         &mut commands,
         tree.find(*root, fourcc!("mmap")),
@@ -242,6 +252,9 @@ fn on_end_turn(
     mut navigation: TurnNavigation,
     mut reports: ResMut<crate::ui::BattleReportPresentation>,
 ) {
+    if navigation.is_leaving_screen() {
+        return;
+    }
     let stop = session
         .game
         .finish_player_orders(navigation.preferences.turn_alerts_enabled());
@@ -317,6 +330,27 @@ fn bind_strategic_map_management_pictures(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn end_turn_only_accepts_one_activation_before_the_screen_changes() {
+        let mut app = App::new();
+        app.insert_resource(State::new(AppState::StrategicMap))
+            .init_resource::<NextState<AppState>>()
+            .init_resource::<crate::ui::GamePreferences>();
+        crate::ui::insert_game_session_world(
+            app.world_mut(),
+            crate::ui::test_support::beginning_of_game(),
+        );
+        let entity = app.world_mut().spawn_empty().observe(on_end_turn).id();
+        app.world_mut().trigger(Activate { entity });
+        assert!(matches!(
+            app.world().resource::<NextState<AppState>>(),
+            NextState::Pending(_)
+        ));
+        let after = app.world().resource::<GameSession>().game.clone();
+        app.world_mut().trigger(Activate { entity });
+        assert_eq!(app.world().resource::<GameSession>().game, after);
+    }
 
     #[test]
     fn loaded_report_captions_survive_a_resave_but_expire_when_orders_are_accepted() {

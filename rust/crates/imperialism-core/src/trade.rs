@@ -21,69 +21,6 @@ impl PlayerTradeOrder {
     }
 }
 
-/// One row in retail's transport-allocation ledger.
-///
-/// Cotton and wool share a row, as do fish and livestock. The remaining
-/// visible rows each address one resource directly.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[allow(non_camel_case_types)]
-pub enum TransportAllocation {
-    COTTON_AND_WOOL,
-    TIMBER,
-    COAL,
-    IRON,
-    HORSES,
-    OIL,
-    FABRIC,
-    LUMBER,
-    STEEL,
-    FUEL,
-    CLOTHING,
-    FURNITURE,
-    HARDWARE,
-    GRAIN,
-    FRUIT,
-    FISH_AND_LIVESTOCK,
-    GEMS,
-    GOLD,
-}
-
-/// The authoritative values displayed by one retail transport-ledger row.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TransportRowStatus {
-    pub allocated: i16,
-    pub available: i16,
-    pub limit: Option<i16>,
-    pub adjustable: bool,
-    pub can_decrease: bool,
-    pub can_increase: bool,
-}
-
-impl TransportAllocation {
-    pub const fn resources(self) -> (ResourceKind, Option<ResourceKind>) {
-        match self {
-            Self::COTTON_AND_WOOL => (ResourceKind::Cotton, Some(ResourceKind::Wool)),
-            Self::TIMBER => (ResourceKind::Timber, None),
-            Self::COAL => (ResourceKind::Coal, None),
-            Self::IRON => (ResourceKind::Iron, None),
-            Self::HORSES => (ResourceKind::Horses, None),
-            Self::OIL => (ResourceKind::Oil, None),
-            Self::FABRIC => (ResourceKind::Fabric, None),
-            Self::LUMBER => (ResourceKind::Lumber, None),
-            Self::STEEL => (ResourceKind::Steel, None),
-            Self::FUEL => (ResourceKind::Fuel, None),
-            Self::CLOTHING => (ResourceKind::Clothing, None),
-            Self::FURNITURE => (ResourceKind::Furniture, None),
-            Self::HARDWARE => (ResourceKind::Hardware, None),
-            Self::GRAIN => (ResourceKind::Grain, None),
-            Self::FRUIT => (ResourceKind::Fruit, None),
-            Self::FISH_AND_LIVESTOCK => (ResourceKind::Fish, Some(ResourceKind::Livestock)),
-            Self::GEMS => (ResourceKind::Gems, None),
-            Self::GOLD => (ResourceKind::Gold, None),
-        }
-    }
-}
-
 impl GameState {
     /// Recalculates the world's seventeen market commodity prices in retail order.
     pub fn recalculate_trade_prices(&mut self) {
@@ -100,86 +37,88 @@ impl GameState {
         )
     }
 
-    /// Applies one retail Board of Trade order without settling any trade.
+    pub fn trade_commodity_unlocked(&self, commodity: TradeCommodity) -> bool {
+        !matches!(commodity, TradeCommodity::Oil | TradeCommodity::Fuel)
+            || self.technology.advanced_production_unlocked()
+    }
+
+    /// The board counts current bids, independently of the trade phase's
+    /// saved unfilled-offer counter. A recalled bid still occupies a slot.
+    pub fn has_free_trade_bid(&self, nation: MajorNationId) -> bool {
+        all_trade_commodities()
+            .filter(|&row| self.player_trade_order(nation, row) == PlayerTradeOrder::Buy)
+            .count()
+            < 4
+    }
+
+    pub fn maximum_trade_offer(&self, nation: MajorNationId, commodity: TradeCommodity) -> i16 {
+        let major = self.nations.major(nation);
+        major.city.stockpile[commodity.resource()].min(major.economy.capacities.trade_offer)
+    }
+
+    /// Returns whether the ledger changed. A rejected or repeated order is a no-op.
     pub fn set_player_trade_order(
         &mut self,
         nation: MajorNationId,
         commodity: TradeCommodity,
         order: PlayerTradeOrder,
-    ) -> PlayerTradeOrder {
+    ) -> bool {
         assert!(
-            self.nations.majors[&nation].economy.diplomacy_eligible,
+            self.nations.major(nation).economy.diplomacy_eligible,
             "player trade order requires a diplomacy-eligible major nation"
         );
-
-        let resource = commodity.resource();
-        let current = self.player_trade_order(nation, commodity);
-        if order != PlayerTradeOrder::None
-            && matches!(commodity, TradeCommodity::Oil | TradeCommodity::Fuel)
-            && !self.technology.advanced_production_unlocked()
-        {
-            return current;
+        if order != PlayerTradeOrder::None && !self.trade_commodity_unlocked(commodity) {
+            return false;
         }
         let value = match order {
             PlayerTradeOrder::None => 0,
             PlayerTradeOrder::Buy => {
-                let bid_count = all_trade_commodities()
-                    .filter(|&row| self.player_trade_order(nation, row) == PlayerTradeOrder::Buy)
-                    .count();
-                if current != PlayerTradeOrder::Buy && bid_count >= 4 {
-                    return current;
+                if self.player_trade_order(nation, commodity) != PlayerTradeOrder::Buy
+                    && !self.has_free_trade_bid(nation)
+                {
+                    return false;
                 }
                 -1
             }
             PlayerTradeOrder::Sell(requested) => {
-                let major = &self.nations.majors[&nation];
-                let maximum =
-                    major.city.stockpile[resource].min(major.economy.capacities.trade_offer);
+                let maximum = self.maximum_trade_offer(nation, commodity);
                 if maximum <= 0 {
-                    return current;
+                    return false;
                 }
                 requested.clamp(1, maximum)
             }
         };
-
-        let major = &mut self.nations.majors[&nation].economy;
-        major.set_item_potential(resource, value);
-        PlayerTradeOrder::from_potential(major.item_potentials[resource])
+        let resource = commodity.resource();
+        let economy = &mut self.nations.majors[&nation].economy;
+        let old = economy.item_potentials[resource];
+        economy.set_item_potential(resource, value);
+        economy.item_potentials[resource] != old
     }
 
-    /// Steps one selected Board of Trade offer without re-clamping a recalled order.
+    /// A recalled sale can exceed capacity. Decrease it one unit at a time
+    /// without re-clamping it to the current maximum.
     pub fn step_player_trade_offer(
         &mut self,
         nation: MajorNationId,
         commodity: TradeCommodity,
         delta: i16,
-    ) -> PlayerTradeOrder {
+    ) -> bool {
         assert!(matches!(delta, -1 | 1), "trade offer step must be -1 or 1");
         assert!(
-            self.nations.majors[&nation].economy.diplomacy_eligible,
+            self.nations.major(nation).economy.diplomacy_eligible,
             "player trade order requires a diplomacy-eligible major nation"
         );
-
-        if matches!(commodity, TradeCommodity::Oil | TradeCommodity::Fuel)
-            && !self.technology.advanced_production_unlocked()
-        {
-            return self.player_trade_order(nation, commodity);
-        }
         let PlayerTradeOrder::Sell(quantity) = self.player_trade_order(nation, commodity) else {
-            return self.player_trade_order(nation, commodity);
+            return false;
         };
-        let resource = commodity.resource();
-        let major = &self.nations.majors[&nation];
-        let maximum = major.city.stockpile[resource].min(major.economy.capacities.trade_offer);
-        let next = if delta < 0 && quantity > 1 {
-            quantity - 1
-        } else if delta > 0 && quantity < maximum {
-            quantity + 1
-        } else {
-            quantity
-        };
-        self.nations.majors[&nation].economy.item_potentials[resource] = next;
-        PlayerTradeOrder::Sell(next)
+        if !self.trade_commodity_unlocked(commodity)
+            || (delta < 0 && quantity == 1)
+            || (delta > 0 && quantity >= self.maximum_trade_offer(nation, commodity))
+        {
+            return false;
+        }
+        self.nations.majors[&nation].economy.item_potentials[commodity.resource()] += delta;
+        true
     }
 
     pub fn purchase_item(
@@ -204,148 +143,6 @@ impl GameState {
         economy.settle_purchased_items(city);
     }
 
-    /// Settles the nation's transported-item ledger into city stock.
-    pub fn settle_transported_items(&mut self, nation: MajorNationId) {
-        let MajorNation { economy, city, .. } = &mut self.nations.majors[&nation];
-        economy.settle_transported_items(city);
-    }
-
-    /// Mirrors `TGreatPower::AddCreatedItems` at the city-and-transport phase
-    /// boundary. Commodity targets remain available for the rest of the phase;
-    /// only the city's settled stock changes here.
-    pub fn add_created_items(&mut self, nation: MajorNationId) {
-        let MajorNation {
-            common,
-            economy: major,
-            city,
-            ..
-        } = &mut self.nations.majors[&nation];
-
-        common.treasury += i32::from(major.need_target_by_type[ResourceKind::Gems]) * 500;
-        city.stockpile[ResourceKind::Gems] = 0;
-        city.stockpile.verify_stocks();
-
-        common.treasury += i32::from(major.need_target_by_type[ResourceKind::Gold]) * 200;
-        city.stockpile[ResourceKind::Gold] = 0;
-        city.stockpile.verify_stocks();
-
-        for resource in all_resources() {
-            city.stockpile
-                .wrapping_add_and_verify(resource, major.need_target_by_type[resource]);
-        }
-    }
-
-    /// Moves one resource into city stock, limited by both the resource need
-    /// and unused transport capacity.
-    pub fn direct_transport(
-        &mut self,
-        nation: MajorNationId,
-        resource: ResourceKind,
-        requested: i16,
-    ) -> i16 {
-        let MajorNation {
-            economy: major,
-            city,
-            ..
-        } = &mut self.nations.majors[&nation];
-        city.direct_transport(major, resource, requested)
-    }
-
-    /// Steps one retail transport-ledger row down or up by one unit.
-    ///
-    /// This changes the allocation that will be delivered during city and
-    /// transport resolution. It deliberately does not credit city stock now.
-    pub fn step_transport_allocation(
-        &mut self,
-        nation: MajorNationId,
-        allocation: TransportAllocation,
-        delta: i16,
-    ) -> bool {
-        assert!(
-            delta == -1 || delta == 1,
-            "transport ledger steps are one unit"
-        );
-
-        let cotton_first = self.market.rows[TradeCommodity::Cotton].price
-            > self.market.rows[TradeCommodity::Wool].price;
-        let major = &mut self.nations.majors[&nation].economy;
-        let current = transport_allocation_total(&major.need_current_by_type, allocation);
-        let target = transport_allocation_total(&major.need_target_by_type, allocation);
-        if current == 0
-            || (delta > 0
-                && (target >= current
-                    || major.capacities.reserved_transport == major.capacities.transport))
-            || (delta < 0 && target <= 0)
-        {
-            return false;
-        }
-
-        let new_target = target + delta;
-        if allocation == TransportAllocation::COTTON_AND_WOOL {
-            let (primary, secondary) = if cotton_first {
-                (ResourceKind::Cotton, ResourceKind::Wool)
-            } else {
-                (ResourceKind::Wool, ResourceKind::Cotton)
-            };
-            split_transport_allocation(major, primary, secondary, new_target);
-        } else if allocation == TransportAllocation::FISH_AND_LIVESTOCK {
-            split_transport_allocation(
-                major,
-                ResourceKind::Fish,
-                ResourceKind::Livestock,
-                new_target,
-            );
-        } else {
-            major.update_need_target(allocation.resources().0, new_target);
-        }
-        true
-    }
-
-    pub fn transport_row_status(
-        &self,
-        nation: MajorNationId,
-        allocation: TransportAllocation,
-    ) -> TransportRowStatus {
-        let major = &self.nations.majors[&nation];
-        let economy = &major.economy;
-        let available = transport_allocation_total(&economy.need_current_by_type, allocation);
-        let allocated = transport_allocation_total(&economy.need_target_by_type, allocation);
-        let adjustable = available != 0;
-        TransportRowStatus {
-            allocated,
-            available,
-            limit: transport_row_limit(major, allocation),
-            adjustable,
-            can_decrease: adjustable && allocated > 0,
-            can_increase: adjustable
-                && allocated < available
-                && economy.capacities.reserved_transport != economy.capacities.transport,
-        }
-    }
-
-    /// Units of this transport row a nation's production currently consumes.
-    ///
-    /// Facility rows use building capacity (×2 except coal/iron). Food rows use
-    /// predicted population need. Precious metals and finished goods have none.
-    pub fn transport_requirement(
-        &self,
-        nation: MajorNationId,
-        allocation: TransportAllocation,
-    ) -> Option<i16> {
-        nation_transport_requirement(self.nations.major(nation), allocation)
-    }
-
-    /// Spends one lumber and one steel to add one transport-capacity unit.
-    ///
-    pub fn increase_rolling_stock(&mut self, nation: MajorNationId) -> bool {
-        let MajorNation {
-            economy: major,
-            city,
-            ..
-        } = &mut self.nations.majors[&nation];
-        city.increase_rolling_stock(major)
-    }
-
     /// Spends three lumber and one fabric to add one merchant-capacity unit.
     ///
     pub fn increase_merchant_marine(&mut self, nation: MajorNationId) -> bool {
@@ -355,14 +152,6 @@ impl GameState {
             ..
         } = &mut self.nations.majors[&nation];
         city.increase_merchant_marine(major)
-    }
-
-    /// Allocates the next transport capacity across the retail city-policy
-    /// priority list.
-    pub fn allocate_transport_needs(&mut self, nation: MajorNationId) {
-        self.nations.majors[&nation]
-            .economy
-            .allocate_transport_needs();
     }
 
     /// Replaces a major nation's merchant capacity with its city's current
@@ -382,14 +171,12 @@ impl GameState {
             city,
             ..
         } = &mut self.nations.majors[&nation];
-        let stockpile = city.stockpile;
-
         for resource in all_resources() {
             let bid = major.remembered_trade_offers_by_resource[resource];
             if bid == -1 {
-                major.unfilled_trade_offer_count += 1;
+                major.unfilled_trade_offer_count = major.unfilled_trade_offer_count.wrapping_add(1);
             }
-            major.item_potentials[resource] = bid.min(stockpile[resource]);
+            major.item_potentials[resource] = bid.min(city.stockpile[resource]);
         }
         major.aid_allocation_by_minor_nation = Default::default();
     }
@@ -412,7 +199,9 @@ impl GameState {
         }
     }
 
-    /// Credits a minor nation's resource-specific aid allocation.
+    /// Both precious metals and sales of raw goods include concessions in
+    /// the minor's supply after the investor is eliminated. Only surviving
+    /// powers collect the profits (`TMinor::InitializeTradeStatus`, `PurchaseItem`).
     pub fn add_aid_allocation(
         &mut self,
         nation: MajorNationId,
@@ -420,11 +209,14 @@ impl GameState {
         resource: ResourceKind,
         amount: i32,
     ) {
-        let MajorNation {
+        let Some(MajorNation {
             common,
             economy: major,
             ..
-        } = &mut self.nations.majors[&nation];
+        }) = self.nations.majors.get_mut(&nation)
+        else {
+            return;
+        };
         common.treasury += amount;
         major.aid_allocation_by_minor_nation[minor_nation][resource] += amount;
         major.aid_allocation_total += amount;
@@ -456,8 +248,8 @@ impl GameState {
             return false;
         }
 
-        major.grant_total_cost += proposed_amount - current_amount;
-        common.treasury += current_amount - proposed_amount;
+        common.treasury += major.cancel_pending_grant(target) - proposed_amount;
+        major.grant_total_cost += proposed_amount;
         major.diplomacy_grants_by_nation[target] = grant;
         true
     }
@@ -469,9 +261,10 @@ impl GameState {
             let recurring_grant = {
                 let major = &mut self.nations.majors[&nation].economy;
                 major.diplomacy_policy_by_nation[target] = None;
-                let grant = major.diplomacy_grants_by_nation[target];
-                major.diplomacy_grants_by_nation[target] = None;
-                grant.filter(|grant| grant.recurring)
+                // Payment already settled the reservation in give_grant_to.
+                major.diplomacy_grants_by_nation[target]
+                    .take()
+                    .filter(|grant| grant.recurring)
             };
 
             if let Some(grant) = recurring_grant {
@@ -503,65 +296,6 @@ impl GameState {
             self.set_diplomacy_grant(nation, target, None);
         }
     }
-}
-
-fn transport_allocation_total(
-    amounts: &impl std::ops::Index<ResourceKind, Output = i16>,
-    allocation: TransportAllocation,
-) -> i16 {
-    let (primary, secondary) = allocation.resources();
-    amounts[primary] + secondary.map_or(0, |resource| amounts[resource])
-}
-
-fn nation_transport_requirement(
-    major: &MajorNation,
-    allocation: TransportAllocation,
-) -> Option<i16> {
-    let city = &major.city;
-    let building =
-        |slot| city.building_type(slot, &major.economy, major.common.owned_region_count());
-    Some(match allocation {
-        TransportAllocation::COTTON_AND_WOOL => building(CityFacilitySlot::TextileMill) * 2,
-        TransportAllocation::TIMBER => building(CityFacilitySlot::LumberMill) * 2,
-        TransportAllocation::COAL | TransportAllocation::IRON => {
-            building(CityFacilitySlot::SteelMill)
-        }
-        TransportAllocation::OIL => building(CityFacilitySlot::OilRefinery) * 2,
-        TransportAllocation::FABRIC => building(CityFacilitySlot::ClothingFactory) * 2,
-        TransportAllocation::LUMBER => building(CityFacilitySlot::FurnitureFactory) * 2,
-        TransportAllocation::STEEL => building(CityFacilitySlot::Metalworks) * 2,
-        TransportAllocation::FUEL => building(CityFacilitySlot::PowerPlant) * 2,
-        TransportAllocation::GRAIN => city.population.predicted_need(ResourceKind::Grain),
-        TransportAllocation::FRUIT => city.population.predicted_need(ResourceKind::Fruit),
-        TransportAllocation::FISH_AND_LIVESTOCK => {
-            city.population.predicted_need(ResourceKind::Livestock)
-        }
-        TransportAllocation::HORSES
-        | TransportAllocation::CLOTHING
-        | TransportAllocation::FURNITURE
-        | TransportAllocation::HARDWARE
-        | TransportAllocation::GEMS
-        | TransportAllocation::GOLD => return None,
-    })
-}
-
-fn transport_row_limit(major: &MajorNation, allocation: TransportAllocation) -> Option<i16> {
-    Some(
-        (nation_transport_requirement(major, allocation)?
-            - transport_allocation_total(&major.city.stockpile, allocation))
-        .max(0),
-    )
-}
-
-fn split_transport_allocation(
-    major: &mut GreatPowerState,
-    primary: ResourceKind,
-    secondary: ResourceKind,
-    total: i16,
-) {
-    let primary_target = major.need_current_by_type[primary].min(total);
-    major.update_need_target(primary, primary_target);
-    major.update_need_target(secondary, total - primary_target);
 }
 
 fn settle_purchase(
@@ -599,225 +333,97 @@ const fn is_special_nation_interaction_resource(resource: ResourceKind) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use indexmap::IndexMap;
-
-    fn major() -> GreatPowerState {
-        let mut major = crate::test_support::great_power_state();
-        major.capacities = crate::NationCapacities::from_array([10, 4, 0, 0]);
-        major.budget_pool_base = 200;
-        major.budget_pool_delta = 100;
-        major.special_resource_trade_balance = 30;
-        major
-    }
-
-    fn state() -> GameState {
-        let majors = crate::MajorNationTable::from_fn(|nation| MajorNation {
-            auto: None,
-            common: NationCommonState::from_parts(
-                String::new(),
-                crate::CountryStatus::Independent,
-                Vec::new(),
-                1_000,
-                Some(crate::TileId::new(0)),
-                crate::NationTable::default(),
-            ),
-            economy: major(),
-            city: city(),
-            towns: [(
-                crate::TileId::new(0),
-                crate::TownState::for_frog_city(crate::TileId::new(0), nation.nation()),
-            )]
-            .into_iter()
-            .collect(),
-        });
-        let mut diplomacy_rng = RetailCrtRng::from_state(1);
-        GameState {
-            turn: TurnState {
-                scenario_map: None,
-                economic_turn: 1,
-                diplomacy_year_term_raw: 1914,
-                selected_asset_set: 0,
-                phase: crate::PhaseCode::STRATEGIC_MAP,
-                turn_flow_status_flags: 0,
-                phase_state_by_decade: TurnState::DEFAULT_COUNCILS,
-                difficulty: Difficulty::Easy,
-                active_nation: NationId::new(6),
-                last_turn_alert_tick: 0,
-                turn_cooldown_defer_counter: 0,
-            },
-            unit_ids: crate::UnitIdAllocator::default(),
-            map: MapMgr::new(
-                crate::MapTopology::Bounded,
-                vec![crate::TileState::default(); crate::STRATEGIC_TILE_COUNT],
-            ),
-            ocean: Ocean::default(),
-            rng: RngState {
-                crt_rand: RetailCrtRng::from_state(1),
-                map_generation: RetailLcg::from_state(1),
-                zone_status: RetailLcg::from_state(1),
-            },
-            market: crate::TradeMarketState::default(),
-            technology: crate::TechnologyState::default(),
-            diplomacy: crate::DiplomacyState::for_random_start(
-                crate::MajorNationId::new(6),
-                Difficulty::Normal,
-                &mut diplomacy_rng,
-            ),
-            nations: Nations::new(majors, IndexMap::new()),
-            military_units: Default::default(),
-            civilian_units: Default::default(),
-            object_ids: crate::ObjectIdAllocator::default(),
-            ships: Default::default(),
-            admirals: Default::default(),
-            task_forces: Default::default(),
-            missions: Default::default(),
-            news: crate::NewsState::default(),
-            pending: crate::PendingWorkState::default(),
-            battle_reports: Vec::new(),
-            continuation: crate::turn_flow::TurnContinuation::None,
-            data: GameData::default(),
-        }
-    }
-
-    fn city() -> CityState {
-        CityState {
-            population: PopulationState {
-                count: 0,
-                accumulator: crate::PopulationAccumulator::from_bits(0),
-                strength: 0,
-                extra: 0,
-                strike_phase: crate::StrikePhase::default(),
-                baseline_labor: LaborPool::default(),
-                production_labor: LaborPool::default(),
-                pending_labor_delta: LaborPool::default(),
-                predicted_need_by_resource: crate::ResourceTable::default(),
-            },
-            ..crate::test_support::city()
-        }
-    }
+    use crate::test_support::game_state;
 
     #[test]
-    fn transport_ledger_steps_grouped_rows_without_settling_city_stock() {
+    fn recalled_sales_can_step_down_above_capacity_without_being_clamped() {
         let nation = MajorNationId::new(6);
-        let mut game = state();
-        let city_before = game.nations.majors[&nation].city.stockpile;
-        let major = &mut game.nations.majors[&nation].economy;
-        major.capacities.transport = 10;
-        major.need_current_by_type[ResourceKind::Cotton] = 2;
-        major.need_current_by_type[ResourceKind::Wool] = 2;
-        major.need_current_by_type[ResourceKind::Fish] = 1;
-        major.need_current_by_type[ResourceKind::Livestock] = 2;
-
-        let status = game.transport_row_status(nation, TransportAllocation::COTTON_AND_WOOL);
-        assert_eq!(status.allocated, 0);
-        assert_eq!(status.available, 4);
-        assert!(status.adjustable);
-        assert!(!status.can_decrease);
-        assert!(status.can_increase);
-
-        // Equal prices prioritize wool in the recovered ledger.
-        assert!(game.step_transport_allocation(nation, TransportAllocation::COTTON_AND_WOOL, 1));
-        let major = &game.nations.majors[&nation].economy;
-        assert_eq!(major.need_target_by_type[ResourceKind::Cotton], 0);
-        assert_eq!(major.need_target_by_type[ResourceKind::Wool], 1);
-
-        game.market.rows[TradeCommodity::Cotton].price += 1;
-        assert!(game.step_transport_allocation(nation, TransportAllocation::COTTON_AND_WOOL, 1));
-        let major = &game.nations.majors[&nation].economy;
-        assert_eq!(major.need_target_by_type[ResourceKind::Cotton], 2);
-        assert_eq!(major.need_target_by_type[ResourceKind::Wool], 0);
-        let status = game.transport_row_status(nation, TransportAllocation::COTTON_AND_WOOL);
-        assert_eq!(status.allocated, 2);
-        assert!(status.can_decrease);
-
-        assert!(game.step_transport_allocation(nation, TransportAllocation::FISH_AND_LIVESTOCK, 1));
-        assert!(game.step_transport_allocation(nation, TransportAllocation::FISH_AND_LIVESTOCK, 1));
-        assert!(game.step_transport_allocation(
-            nation,
-            TransportAllocation::FISH_AND_LIVESTOCK,
-            -1
-        ));
-        let major = &game.nations.majors[&nation].economy;
-        assert_eq!(major.need_target_by_type[ResourceKind::Fish], 1);
-        assert_eq!(major.need_target_by_type[ResourceKind::Livestock], 0);
-        assert_eq!(major.capacities.reserved_transport, 3);
-        assert_eq!(game.nations.majors[&nation].city.stockpile, city_before);
-
-        let major = &mut game.nations.majors[&nation].economy;
-        major.need_current_by_type[ResourceKind::Hardware] = 2;
-        major.capacities.transport = 3;
-        major.capacities.reserved_transport = 3;
-        assert!(!game.step_transport_allocation(nation, TransportAllocation::HARDWARE, 1));
-        game.nations.majors[&nation]
-            .economy
-            .capacities
-            .reserved_transport = 4;
-        assert!(game.step_transport_allocation(nation, TransportAllocation::HARDWARE, 1));
-        let major = &game.nations.majors[&nation].economy;
-        assert_eq!(major.need_target_by_type[ResourceKind::Hardware], 1);
-        assert_eq!(major.capacities.reserved_transport, 5);
-    }
-
-    #[test]
-    fn player_trade_orders_preserve_retail_modes_and_limits() {
-        let nation = MajorNationId::new(6);
-        let mut game = state();
-        game.nations.city_mut(nation).stockpile[ResourceKind::Fabric] = 3;
-        game.nations.majors[&nation].economy.capacities.trade_offer = 0;
+        let mut game = game_state();
+        let fabric = TradeCommodity::Fabric;
+        let major = game.nations.major_mut(nation);
+        major.economy.capacities.trade_offer = 4;
+        major.city.stockpile[ResourceKind::Fabric] = 3;
+        assert!(game.set_player_trade_order(nation, fabric, PlayerTradeOrder::Sell(9)));
         assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Cotton, PlayerTradeOrder::Buy),
-            PlayerTradeOrder::Buy
-        );
-        game.set_player_trade_order(nation, TradeCommodity::Cotton, PlayerTradeOrder::None);
-        game.nations.majors[&nation].economy.capacities.trade_offer = 4;
-        assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Fabric, PlayerTradeOrder::Sell(9)),
+            game.player_trade_order(nation, fabric),
             PlayerTradeOrder::Sell(3)
         );
+        assert!(!game.set_player_trade_order(nation, fabric, PlayerTradeOrder::Sell(4)));
+        assert!(game.set_player_trade_order(nation, fabric, PlayerTradeOrder::Sell(0)));
         assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Fabric, PlayerTradeOrder::Sell(0)),
+            game.player_trade_order(nation, fabric),
             PlayerTradeOrder::Sell(1)
         );
+        assert!(!game.step_player_trade_offer(nation, fabric, -1));
 
-        game.nations.city_mut(nation).stockpile[ResourceKind::Fabric] = 10;
-        game.nations.majors[&nation]
+        let major = game.nations.major_mut(nation);
+        major.city.stockpile[ResourceKind::Fabric] = 10;
+        major.economy.remembered_trade_offers_by_resource[ResourceKind::Fabric] = 10;
+        game.recall_player_trade_orders(nation);
+        assert!(game.step_player_trade_offer(nation, fabric, -1));
+        assert!(!game.step_player_trade_offer(nation, fabric, 1));
+        assert_eq!(
+            game.player_trade_order(nation, fabric),
+            PlayerTradeOrder::Sell(9)
+        );
+
+        game.nations
+            .major_mut(nation)
             .economy
-            .remembered_trade_offers_by_resource[ResourceKind::Fabric] = 10;
+            .capacities
+            .trade_offer = 0;
         game.recall_player_trade_orders(nation);
         assert_eq!(
-            game.step_player_trade_offer(nation, TradeCommodity::Fabric, -1),
-            PlayerTradeOrder::Sell(9)
-        );
-        assert_eq!(
-            game.step_player_trade_offer(nation, TradeCommodity::Fabric, 1),
-            PlayerTradeOrder::Sell(9)
-        );
-        game.nations.majors[&nation].economy.capacities.trade_offer = 0;
-        game.recall_player_trade_orders(nation);
-        assert_eq!(
-            game.player_trade_order(nation, TradeCommodity::Fabric),
+            game.player_trade_order(nation, fabric),
             PlayerTradeOrder::None
         );
-        game.nations.majors[&nation].economy.capacities.trade_offer = 4;
+        assert!(!game.set_player_trade_order(nation, fabric, PlayerTradeOrder::Sell(1)));
+    }
 
+    #[test]
+    fn only_current_bids_count_toward_the_four_bid_limit() {
+        let nation = MajorNationId::new(6);
+        let mut game = game_state();
+        // Capacity gates idle controls, but a bid can exist without merchant ships.
+        assert!(game.set_player_trade_order(nation, TradeCommodity::Cotton, PlayerTradeOrder::Buy));
+        game.remember_trade_bids(nation);
+        let economy = &mut game.nations.major_mut(nation).economy;
+        economy.capacities.trade_offer = 4;
+        economy.unfilled_trade_offer_count = i16::MAX;
+        game.recall_player_trade_orders(nation);
+        assert_eq!(
+            game.nations
+                .major(nation)
+                .economy
+                .unfilled_trade_offer_count,
+            i16::MIN
+        );
         for commodity in [
-            TradeCommodity::Cotton,
             TradeCommodity::Wool,
             TradeCommodity::Timber,
             TradeCommodity::Coal,
         ] {
-            assert_eq!(
-                game.set_player_trade_order(nation, commodity, PlayerTradeOrder::Buy),
-                PlayerTradeOrder::Buy
-            );
+            assert!(game.has_free_trade_bid(nation));
+            assert!(game.set_player_trade_order(nation, commodity, PlayerTradeOrder::Buy));
         }
-        assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Iron, PlayerTradeOrder::Buy),
+        assert!(!game.has_free_trade_bid(nation));
+        let before = game.clone();
+        assert!(!game.set_player_trade_order(nation, TradeCommodity::Iron, PlayerTradeOrder::Buy));
+        assert!(!game.set_player_trade_order(
+            nation,
+            TradeCommodity::Cotton,
+            PlayerTradeOrder::Buy
+        ));
+        assert_eq!(before, game);
+        assert!(game.set_player_trade_order(
+            nation,
+            TradeCommodity::Cotton,
             PlayerTradeOrder::None
-        );
-        game.set_player_trade_order(nation, TradeCommodity::Cotton, PlayerTradeOrder::None);
+        ));
+        assert!(game.has_free_trade_bid(nation));
+        assert!(game.set_player_trade_order(nation, TradeCommodity::Iron, PlayerTradeOrder::Buy));
         assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Iron, PlayerTradeOrder::Buy),
+            game.player_trade_order(nation, TradeCommodity::Iron),
             PlayerTradeOrder::Buy
         );
     }
@@ -825,70 +431,36 @@ mod tests {
     #[test]
     fn player_trade_orders_reject_locked_advanced_production_rows() {
         let nation = MajorNationId::new(6);
-        let mut game = state();
+        let mut game = game_state();
         game.nations.city_mut(nation).stockpile[ResourceKind::Fuel] = 4;
         game.nations.majors[&nation].economy.capacities.trade_offer = 4;
-
-        assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Oil, PlayerTradeOrder::Buy),
-            PlayerTradeOrder::None
-        );
-        assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Fuel, PlayerTradeOrder::Sell(4)),
-            PlayerTradeOrder::None
-        );
+        let before = game.clone();
+        assert!(!game.set_player_trade_order(nation, TradeCommodity::Oil, PlayerTradeOrder::Buy));
+        assert!(!game.set_player_trade_order(
+            nation,
+            TradeCommodity::Fuel,
+            PlayerTradeOrder::Sell(4)
+        ));
+        assert_eq!(game, before);
 
         game.technology.global_unlocks_by_technology[Technology::OilDrilling] = true;
+        assert!(game.set_player_trade_order(nation, TradeCommodity::Oil, PlayerTradeOrder::Buy));
+        assert!(game.set_player_trade_order(
+            nation,
+            TradeCommodity::Fuel,
+            PlayerTradeOrder::Sell(4)
+        ));
         assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Oil, PlayerTradeOrder::Buy),
-            PlayerTradeOrder::Buy
-        );
-        assert_eq!(
-            game.set_player_trade_order(nation, TradeCommodity::Fuel, PlayerTradeOrder::Sell(4)),
+            game.player_trade_order(nation, TradeCommodity::Fuel),
             PlayerTradeOrder::Sell(4)
         );
-    }
-
-    #[test]
-    fn created_items_credit_precious_metals_and_settle_targets_into_city_stock() {
-        let nation = MajorNationId::new(6);
-        let mut game = state();
-        let major = &mut game.nations.majors[&nation].economy;
-        major.need_target_by_type[ResourceKind::Cotton] = 2;
-        major.need_target_by_type[ResourceKind::Food] = 7;
-        major.need_target_by_type[ResourceKind::Fabric] = 1;
-        major.need_target_by_type[ResourceKind::Gems] = 3;
-        major.need_target_by_type[ResourceKind::Gold] = 4;
-
-        let city = game.nations.city_mut(MajorNationId::new(6));
-        city.stockpile[ResourceKind::Cotton] = -5;
-        city.stockpile[ResourceKind::Food] = 3;
-        city.stockpile[ResourceKind::Fabric] = 5;
-        city.stockpile[ResourceKind::Steel] = -1;
-        city.stockpile[ResourceKind::Gems] = 99;
-        city.stockpile[ResourceKind::Gold] = 99;
-
-        game.add_created_items(nation);
-
-        let state = &game.nations.majors[&nation];
-        let major = &state.economy;
-        let city = &game.nations.majors[&MajorNationId::new(6)].city;
-        assert_eq!(state.common.treasury, 3_300);
-        assert_eq!(city.stockpile[ResourceKind::Cotton], 2);
-        assert_eq!(city.stockpile[ResourceKind::Food], 10);
-        assert_eq!(city.stockpile[ResourceKind::Fabric], 6);
-        assert_eq!(city.stockpile[ResourceKind::Steel], 0);
-        assert_eq!(city.stockpile[ResourceKind::Gems], 3);
-        assert_eq!(city.stockpile[ResourceKind::Gold], 4);
-        assert_eq!(major.need_target_by_type[ResourceKind::Gems], 3);
-        assert_eq!(major.need_target_by_type[ResourceKind::Gold], 4);
     }
 
     #[test]
     fn diplomacy_grant_settlement_replaces_or_rejects_grants() {
         let nation = MajorNationId::new(6);
         let target = NationId::new(8);
-        let mut game = state();
+        let mut game = game_state();
         let state = &mut game.nations.majors[&nation];
         state.common.treasury = 10_000;
         let major = &mut state.economy;
@@ -939,7 +511,7 @@ mod tests {
     fn decrements_trade_policy_score_through_the_retail_steps() {
         let nation = MajorNationId::new(6);
         let target = NationId::new(0);
-        let mut game = state();
+        let mut game = game_state();
 
         for (score, treasury, expected) in [
             (100, 0, 95),
@@ -960,59 +532,5 @@ mod tests {
                 TradePolicyScore::new(expected)
             );
         }
-    }
-
-    #[test]
-    fn transport_limits_pool_stock_in_the_same_rows_as_available_goods() {
-        let nation = MajorNationId::new(6);
-        let mut game = state();
-        let city = game.nations.city_mut(nation);
-        city.production_orders[CityFacilitySlot::TextileMill] = 3;
-        city.stockpile[ResourceKind::Cotton] = 2;
-        city.stockpile[ResourceKind::Wool] = 3;
-        city.population.predicted_need_by_resource[ResourceKind::Livestock] = 8;
-        city.stockpile[ResourceKind::Fish] = 2;
-        city.stockpile[ResourceKind::Livestock] = 3;
-        city.population.predicted_need_by_resource[ResourceKind::Grain] = 4;
-        city.stockpile[ResourceKind::Grain] = 5;
-
-        let limit = |row| game.transport_row_status(nation, row).limit;
-        assert_eq!(limit(TransportAllocation::COTTON_AND_WOOL), Some(1));
-        assert_eq!(limit(TransportAllocation::FISH_AND_LIVESTOCK), Some(3));
-        assert_eq!(limit(TransportAllocation::GRAIN), Some(0));
-        assert_eq!(limit(TransportAllocation::GOLD), None);
-    }
-
-    #[test]
-    fn transport_requirement_follows_facility_capacity_and_population_need() {
-        let nation = MajorNationId::new(6);
-        let mut game = state();
-        game.nations.city_mut(nation).production_orders[CityFacilitySlot::TextileMill] = 3;
-        game.nations.city_mut(nation).production_orders[CityFacilitySlot::SteelMill] = 5;
-        game.nations
-            .city_mut(nation)
-            .population
-            .predicted_need_by_resource[ResourceKind::Grain] = 4;
-
-        assert_eq!(
-            game.transport_requirement(nation, TransportAllocation::COTTON_AND_WOOL),
-            Some(6)
-        );
-        assert_eq!(
-            game.transport_requirement(nation, TransportAllocation::COAL),
-            Some(5)
-        );
-        assert_eq!(
-            game.transport_requirement(nation, TransportAllocation::IRON),
-            Some(5)
-        );
-        assert_eq!(
-            game.transport_requirement(nation, TransportAllocation::GRAIN),
-            Some(4)
-        );
-        assert_eq!(
-            game.transport_requirement(nation, TransportAllocation::GOLD),
-            None
-        );
     }
 }

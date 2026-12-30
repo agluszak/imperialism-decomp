@@ -392,6 +392,9 @@ fn on_council_close(
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,
 ) {
+    if navigation.is_leaving_screen() {
+        return;
+    }
     let stop = session.game.close_council_of_governors();
     navigation.apply(&mut session.game, stop);
 }

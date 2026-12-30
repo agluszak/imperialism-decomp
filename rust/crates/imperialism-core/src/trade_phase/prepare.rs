@@ -143,7 +143,7 @@ impl GameState {
                 continue;
             }
             for major in MajorNationId::all() {
-                for (resource, scale) in [(ResourceKind::Gold, 200), (ResourceKind::Gems, 500)] {
+                for (resource, scale) in ResourceKind::PRECIOUS_METALS {
                     let amount = phase.company_yield[minor][resource][major];
                     if amount != 0 {
                         let standing = self.diplomacy.standings[minor.nation()][major.nation()];

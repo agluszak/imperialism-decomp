@@ -38,11 +38,12 @@ pub(in crate::ui::city) struct IndustryOrderUi {
     pub(in crate::ui::city) bar: AmountBarView,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Component)]
 pub(in crate::ui::city) struct RailUi {
     pub(in crate::ui::city) bar: AmountBarView,
 }
 
+#[derive(Component)]
 pub(in crate::ui::city) struct IndustryUi {
     capacity: Entity,
     labor: Entity,
@@ -87,7 +88,7 @@ pub(in crate::ui::city) fn bind_industry(
     tree: &RetailTree,
     amount_bars: &Query<&AmountBarParts>,
     facility: ExpandableFacility,
-) -> IndustryUi {
+) {
     let slot = facility.slot();
     let items = industry_items(slot);
     let input_requirements = industry_input_requirements(&items);
@@ -111,40 +112,45 @@ pub(in crate::ui::city) fn bind_industry(
             BuildingChangeDialog::Expansion(facility).open(&mut commands);
         },
     );
-    IndustryUi {
+    commands.entity(root).insert(IndustryUi {
         capacity,
         labor,
         stocks,
         expansion: tree.find(root, fourcc!("flag")),
         orders,
-    }
+    });
 }
 
 pub(in crate::ui::city) fn render_industry(
-    slot: CityFacilitySlot,
-    view: &IndustryUi,
-    session: &GameSession,
-    nation: MajorNationId,
-    assets: &RetailUiAssets,
-    ui: &mut CityUi,
+    dialogs: Query<(&CityBuildingDialog, Ref<IndustryUi>)>,
+    session: Res<GameSession>,
+    assets: RetailUiAssets,
+    mut ui: CityUi,
 ) {
-    let city = &session.game.nations().major(nation).city;
-    let capacity_template = city_text(assets, 0x10);
-    ui.text(
-        view.capacity,
-        format_retail_number(&capacity_template, city.production_orders[slot]),
-    );
-    ui.visible(view.labor, city.population.strength() >= 2);
-    for &(entity, resource, minimum) in &view.stocks {
-        ui.visible(entity, city.stockpile[resource] < minimum);
-    }
-    ui.visible(view.expansion, city_is_expanding(city, slot));
-    for order in &view.orders {
-        let order_id = CityOrderId::Item(order.item);
-        let quantity = session.game.city_order_quantity(nation, order_id);
-        let range = amount_bar_range(&session.game, nation, order_id);
-        let maximum = session.game.city_order_limit(nation, order_id).maximum;
-        ui.amount_bar(order.bar, quantity, range, maximum);
+    let nation = session.active_major_nation();
+    for (dialog, view) in &dialogs {
+        if !session.is_changed() && !view.is_added() {
+            continue;
+        }
+        let slot = dialog.slot;
+        let city = &session.game.nations().major(nation).city;
+        let capacity_template = city_text(&assets, 0x10);
+        ui.text(
+            view.capacity,
+            format_retail_number(&capacity_template, city.production_orders[slot]),
+        );
+        ui.visible(view.labor, city.population.strength() >= 2);
+        for &(entity, resource, minimum) in &view.stocks {
+            ui.visible(entity, city.stockpile[resource] < minimum);
+        }
+        ui.visible(view.expansion, city_is_expanding(city, slot));
+        for order in &view.orders {
+            let order_id = CityOrderId::Item(order.item);
+            let quantity = session.game.city_order_quantity(nation, order_id);
+            let range = amount_bar_range(&session.game, nation, order_id);
+            let maximum = session.game.city_order_limit(nation, order_id).maximum;
+            ui.amount_bar(order.bar, quantity, range, maximum);
+        }
     }
 }
 

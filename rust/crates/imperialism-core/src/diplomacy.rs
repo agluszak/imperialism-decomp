@@ -417,7 +417,9 @@ impl DiplomacyWarJoinPrompt {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlayerDiplomacyOrderResult {
     Applied,
-    NotApplied,
+    /// The map accepted the action, but the power could not post it.
+    /// Keep retail's distinct outcome while explaining the failure to the player.
+    NotApplied(PlayerDiplomacyRejection),
     SelectedNation,
     Rejected(PlayerDiplomacyRejection),
     NeedsEntanglementConfirmation,
@@ -476,20 +478,6 @@ impl PlayerDiplomacyRejection {
     }
 }
 
-#[derive(Clone, Copy)]
-enum PlayerDiplomacyAction {
-    JoinEmpire,
-    Alliance,
-    NonAggressionPact,
-    PeaceTreaty,
-    DeclareWar,
-    Grant,
-    TradeSubsidy,
-    Boycott,
-    BuildConsulate,
-    BuildEmbassy,
-}
-
 /// Retail `eDipAction` used by the diplomacy map click and cursor paths.
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
 #[repr(u8)]
@@ -513,23 +501,16 @@ pub enum DiplomacyMapAction {
 }
 
 impl DiplomacyMapAction {
-    const fn player_action(self) -> Option<PlayerDiplomacyAction> {
+    const fn policy(self) -> Option<DiplomacyPolicy> {
         match self {
-            Self::JoinEmpire => Some(PlayerDiplomacyAction::JoinEmpire),
-            Self::Alliance => Some(PlayerDiplomacyAction::Alliance),
-            Self::NonAggressionPact => Some(PlayerDiplomacyAction::NonAggressionPact),
-            Self::PeaceTreaty => Some(PlayerDiplomacyAction::PeaceTreaty),
-            Self::DeclareWar => Some(PlayerDiplomacyAction::DeclareWar),
-            Self::OneTimeGrant | Self::RecurringGrant => Some(PlayerDiplomacyAction::Grant),
-            Self::TradeSubsidy => Some(PlayerDiplomacyAction::TradeSubsidy),
-            Self::Boycott => Some(PlayerDiplomacyAction::Boycott),
-            Self::BuildConsulate => Some(PlayerDiplomacyAction::BuildConsulate),
-            Self::BuildEmbassy => Some(PlayerDiplomacyAction::BuildEmbassy),
-            Self::None
-            | Self::SelectedNation
-            | Self::TradePolicy
-            | Self::LinkTradePolicy
-            | Self::InspectNation => None,
+            Self::JoinEmpire => Some(DiplomacyPolicy::JoinEmpire),
+            Self::Alliance => Some(DiplomacyPolicy::Alliance),
+            Self::NonAggressionPact => Some(DiplomacyPolicy::NonAggressionPact),
+            Self::PeaceTreaty => Some(DiplomacyPolicy::PeaceTreaty),
+            Self::DeclareWar => Some(DiplomacyPolicy::DeclareWar),
+            Self::BuildConsulate => Some(DiplomacyPolicy::BuildConsulate),
+            Self::BuildEmbassy => Some(DiplomacyPolicy::BuildEmbassy),
+            _ => None,
         }
     }
 }
@@ -548,10 +529,13 @@ impl DiplomacyPolicy {
         }
     }
 
-    const fn player_action(self) -> Option<PlayerDiplomacyAction> {
-        match self.map_action() {
-            Some(action) => action.player_action(),
-            None => None,
+    const fn construction_cost(self) -> Option<(i32, PlayerDiplomacyRejection)> {
+        match self {
+            Self::BuildConsulate => {
+                Some((500, PlayerDiplomacyRejection::InsufficientConsulateFunds))
+            }
+            Self::BuildEmbassy => Some((5_000, PlayerDiplomacyRejection::InsufficientEmbassyFunds)),
+            _ => None,
         }
     }
 
@@ -593,16 +577,19 @@ impl GameState {
             return PlayerDiplomacyOrderResult::Applied;
         }
 
-        if let Err(rejection) =
-            self.validate_player_diplomacy_action(source, target, PlayerDiplomacyAction::Grant)
-        {
-            return Self::reject_player_diplomacy(rejection);
+        let action = if grant.recurring {
+            DiplomacyMapAction::RecurringGrant
+        } else {
+            DiplomacyMapAction::OneTimeGrant
+        };
+        if let Err(rejection) = self.validate_player_diplomacy_action(source, target, action) {
+            return PlayerDiplomacyOrderResult::Rejected(rejection);
         }
 
         if self.set_diplomacy_grant(source, target, Some(grant)) {
             PlayerDiplomacyOrderResult::Applied
         } else {
-            Self::reject_player_diplomacy(PlayerDiplomacyRejection::InsufficientGrantFunds)
+            PlayerDiplomacyOrderResult::Rejected(PlayerDiplomacyRejection::InsufficientGrantFunds)
         }
     }
 
@@ -625,12 +612,12 @@ impl GameState {
             return PlayerDiplomacyOrderResult::SelectedNation;
         }
         let action = if policy == TradePolicyScore::BOYCOTT {
-            PlayerDiplomacyAction::Boycott
+            DiplomacyMapAction::Boycott
         } else {
-            PlayerDiplomacyAction::TradeSubsidy
+            DiplomacyMapAction::TradeSubsidy
         };
         if let Err(rejection) = self.validate_player_diplomacy_action(source, target, action) {
-            return Self::reject_player_diplomacy(rejection);
+            return PlayerDiplomacyOrderResult::Rejected(rejection);
         }
 
         let current = self.nations.majors[&source].common.trade_policy_by_nation[target];
@@ -660,7 +647,7 @@ impl GameState {
             "player diplomacy orders require a diplomacy-eligible major nation"
         );
         let action = policy
-            .player_action()
+            .map_action()
             .expect("player diplomacy map posts one of the seven treaty actions");
         if source.nation() == target {
             return PlayerDiplomacyOrderResult::SelectedNation;
@@ -671,12 +658,16 @@ impl GameState {
             .diplomacy_policy_by_nation[target]
             == Some(policy)
         {
-            self.clear_player_diplomacy_policy(source, target);
+            let major = self.nations.major_mut(source);
+            major.economy.diplomacy_policy_by_nation[target] = None;
+            if let Some((cost, _)) = policy.construction_cost() {
+                major.common.treasury += cost;
+            }
             return PlayerDiplomacyOrderResult::Applied;
         }
 
         if let Err(rejection) = self.validate_player_diplomacy_action(source, target, action) {
-            return Self::reject_player_diplomacy(rejection);
+            return PlayerDiplomacyOrderResult::Rejected(rejection);
         }
         if policy.requires_entanglement_check()
             && !confirm_entanglements
@@ -685,10 +676,18 @@ impl GameState {
             return PlayerDiplomacyOrderResult::NeedsEntanglementConfirmation;
         }
 
-        if self.apply_player_diplomacy_policy(source, target, policy) {
-            PlayerDiplomacyOrderResult::Applied
-        } else {
-            PlayerDiplomacyOrderResult::NotApplied
+        // The map records the declaration now. Diplomacy resolution queues the war.
+        if policy == DiplomacyPolicy::DeclareWar {
+            if self.diplomacy.relationships[target][source.nation()]
+                == DiplomaticRelationship::Alliance
+            {
+                self.apply_peace_relationship(source.nation(), target, true);
+            }
+            self.set_diplomacy_grant(source, target, None);
+        }
+        match self.apply_diplomacy_policy(source, target, policy) {
+            Ok(()) => PlayerDiplomacyOrderResult::Applied,
+            Err(reason) => PlayerDiplomacyOrderResult::NotApplied(reason),
         }
     }
 
@@ -718,11 +717,9 @@ impl GameState {
         self.diplomacy.standings[source][target]
     }
 
-    fn reject_player_diplomacy(rejection: PlayerDiplomacyRejection) -> PlayerDiplomacyOrderResult {
-        PlayerDiplomacyOrderResult::Rejected(rejection)
-    }
-
-    /// Bool result of `ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode`.
+    /// Retail previews only `IsActionAllowed`. Include the later posting check
+    /// so the cursor reflects grants already committed, and allow retraction
+    /// even if the player could no longer pay for a new mission.
     pub fn player_diplomacy_map_action_is_valid(
         &self,
         source: MajorNationId,
@@ -732,19 +729,32 @@ impl GameState {
         if source.nation() == target {
             return false;
         }
-        match action.player_action() {
-            None => matches!(self.status_of(target), CountryStatus::Independent),
-            Some(action) => self
-                .validate_player_diplomacy_action(source, target, action)
-                .is_ok(),
+        if let Some(policy) = action.policy() {
+            if self
+                .nations
+                .major(source)
+                .economy
+                .diplomacy_policy_by_nation[target]
+                == Some(policy)
+            {
+                return true;
+            }
+            if self
+                .diplomacy_policy_charge(source, target, policy)
+                .is_err()
+            {
+                return false;
+            }
         }
+        self.validate_player_diplomacy_action(source, target, action)
+            .is_ok()
     }
 
     fn validate_player_diplomacy_action(
         &self,
         source: MajorNationId,
         target: NationId,
-        action: PlayerDiplomacyAction,
+        action: DiplomacyMapAction,
     ) -> Result<(), PlayerDiplomacyRejection> {
         let source_nation = source.nation();
         match self.status_of(target) {
@@ -760,9 +770,8 @@ impl GameState {
         let mission = self.diplomacy.mission_levels[source_nation][target];
         let relationship = self.diplomacy.relationships[source_nation][target];
         let at_war = relationship == DiplomaticRelationship::War;
-        let treasury = self.nations.majors[&source].common.treasury;
         match action {
-            PlayerDiplomacyAction::JoinEmpire => {
+            DiplomacyMapAction::JoinEmpire => {
                 if mission != DiplomaticMissionLevel::Embassy {
                     return Err(PlayerDiplomacyRejection::EmbassyRequired);
                 }
@@ -773,7 +782,7 @@ impl GameState {
                     return Err(PlayerDiplomacyRejection::JoinEmpireRequiresMinor);
                 }
             }
-            PlayerDiplomacyAction::Alliance => {
+            DiplomacyMapAction::Alliance => {
                 if MajorNationId::from_nation(target).is_none() {
                     return Err(PlayerDiplomacyRejection::AllianceRequiresGreatPower);
                 }
@@ -784,7 +793,7 @@ impl GameState {
                     return Err(PlayerDiplomacyRejection::AlreadyAllied);
                 }
             }
-            PlayerDiplomacyAction::NonAggressionPact => {
+            DiplomacyMapAction::NonAggressionPact => {
                 if mission != DiplomaticMissionLevel::Embassy {
                     return Err(PlayerDiplomacyRejection::EmbassyRequired);
                 }
@@ -798,43 +807,40 @@ impl GameState {
                     return Err(PlayerDiplomacyRejection::NonAggressionPactRequiresMinor);
                 }
             }
-            PlayerDiplomacyAction::PeaceTreaty => {
+            DiplomacyMapAction::PeaceTreaty => {
                 if !self.war_stamp_stale(source_nation, target) {
                     return Err(PlayerDiplomacyRejection::PeaceRequiresOngoingWar);
                 }
             }
-            PlayerDiplomacyAction::DeclareWar => {
+            DiplomacyMapAction::DeclareWar => {
                 if at_war {
                     return Err(PlayerDiplomacyRejection::AlreadyDeclaringWar);
                 }
             }
-            PlayerDiplomacyAction::Grant => {
+            DiplomacyMapAction::OneTimeGrant | DiplomacyMapAction::RecurringGrant => {
                 if mission != DiplomaticMissionLevel::Embassy {
                     return Err(PlayerDiplomacyRejection::EmbassyRequired);
                 }
             }
-            PlayerDiplomacyAction::TradeSubsidy => {
+            DiplomacyMapAction::TradeSubsidy => {
                 if mission == DiplomaticMissionLevel::None {
                     return Err(PlayerDiplomacyRejection::TradeConsulateRequired);
                 }
             }
-            PlayerDiplomacyAction::Boycott => {
+            DiplomacyMapAction::Boycott => {
                 if relationship == DiplomaticRelationship::Alliance {
                     return Err(PlayerDiplomacyRejection::AlliedNationCannotBeBoycotted);
                 }
             }
-            PlayerDiplomacyAction::BuildConsulate => {
+            DiplomacyMapAction::BuildConsulate => {
                 if mission != DiplomaticMissionLevel::None {
                     return Err(PlayerDiplomacyRejection::ConsulateAlreadyPresent);
                 }
                 if at_war {
                     return Err(PlayerDiplomacyRejection::AlreadyAtWar);
                 }
-                if treasury < 500 {
-                    return Err(PlayerDiplomacyRejection::InsufficientConsulateFunds);
-                }
             }
-            PlayerDiplomacyAction::BuildEmbassy => {
+            DiplomacyMapAction::BuildEmbassy => {
                 if mission == DiplomaticMissionLevel::None {
                     return Err(PlayerDiplomacyRejection::EmbassyRequiresConsulate);
                 }
@@ -844,82 +850,66 @@ impl GameState {
                 if at_war {
                     return Err(PlayerDiplomacyRejection::AlreadyAtWar);
                 }
-                if treasury < 5000 {
-                    return Err(PlayerDiplomacyRejection::InsufficientEmbassyFunds);
-                }
             }
+            DiplomacyMapAction::None
+            | DiplomacyMapAction::SelectedNation
+            | DiplomacyMapAction::TradePolicy
+            | DiplomacyMapAction::LinkTradePolicy
+            | DiplomacyMapAction::InspectNation => {}
+        }
+        // IsActionAllowed requires cash on hand for player construction even
+        // when the additional diplomacy budget would cover the difference.
+        if let Some((cost, reason)) = action.policy().and_then(DiplomacyPolicy::construction_cost)
+            && self.nations.major(source).common.treasury < cost
+        {
+            return Err(reason);
         }
         Ok(())
     }
 
-    fn clear_player_diplomacy_policy(&mut self, source: MajorNationId, target: NationId) {
-        let previous = self.nations.majors[&source]
-            .economy
-            .diplomacy_policy_by_nation[target];
-        match previous {
-            Some(DiplomacyPolicy::BuildConsulate) => {
-                self.nations.majors[&source].common.treasury += 500;
-            }
-            Some(DiplomacyPolicy::BuildEmbassy) => {
-                self.nations.majors[&source].common.treasury += 5000;
-            }
-            _ => {}
+    /// The posting rules from `TGreatPower::SetDiplomacyPolicyTo` apply both
+    /// to the player and to the foreign minister.
+    fn diplomacy_policy_charge(
+        &self,
+        source: MajorNationId,
+        target: NationId,
+        policy: DiplomacyPolicy,
+    ) -> Result<i32, PlayerDiplomacyRejection> {
+        if matches!(
+            policy,
+            DiplomacyPolicy::JoinEmpire
+                | DiplomacyPolicy::Alliance
+                | DiplomacyPolicy::NonAggressionPact
+        ) && self.diplomacy.mission_levels[source.nation()][target]
+            != DiplomaticMissionLevel::Embassy
+        {
+            return Err(PlayerDiplomacyRejection::EmbassyRequired);
         }
-        self.nations.majors[&source]
+        let Some((cost, reason)) = policy.construction_cost() else {
+            return Ok(0);
+        };
+        let major = self.nations.major(source);
+        let available = major
             .economy
-            .diplomacy_policy_by_nation[target] = None;
+            .available_diplomacy_budget(major.common.treasury)
+            - major.economy.grant_total_cost;
+        if available < cost {
+            return Err(reason);
+        }
+        Ok(cost)
     }
 
-    /// `TGreatPower::ApplyDiplomacyPolicyStateForTargetWithCostChecks` while the
-    /// diplomacy map is open (`TSimMgr::mode != 6`), so declare-war does not
-    /// queue a war transition.
-    pub(crate) fn apply_player_diplomacy_policy(
+    pub(crate) fn apply_diplomacy_policy(
         &mut self,
         source: MajorNationId,
         target: NationId,
         policy: DiplomacyPolicy,
-    ) -> bool {
-        let embassy = self.diplomacy.mission_levels[source.nation()][target]
-            == DiplomaticMissionLevel::Embassy;
-        let mut apply = true;
-        match policy {
-            DiplomacyPolicy::JoinEmpire
-            | DiplomacyPolicy::Alliance
-            | DiplomacyPolicy::NonAggressionPact
-                if !embassy =>
-            {
-                apply = false;
-            }
-            DiplomacyPolicy::DeclareWar => {
-                if self.diplomacy.relationships[target][source.nation()]
-                    == DiplomaticRelationship::Alliance
-                {
-                    self.apply_peace_relationship(source.nation(), target, true);
-                }
-                if self.nations.majors[&source].economy.diplomacy_eligible {
-                    let _ = self.set_diplomacy_grant(source, target, None);
-                }
-            }
-            DiplomacyPolicy::BuildConsulate => {
-                apply = self.can_afford_diplomacy(source, 500);
-                if apply {
-                    self.nations.majors[&source].common.treasury -= 500;
-                }
-            }
-            DiplomacyPolicy::BuildEmbassy => {
-                apply = self.can_afford_diplomacy(source, 5000);
-                if apply {
-                    self.nations.majors[&source].common.treasury -= 5000;
-                }
-            }
-            _ => {}
-        }
-        if apply {
-            self.nations.majors[&source]
-                .economy
-                .diplomacy_policy_by_nation[target] = Some(policy);
-        }
-        apply
+    ) -> Result<(), PlayerDiplomacyRejection> {
+        let cost = self.diplomacy_policy_charge(source, target, policy)?;
+        let major = self.nations.major_mut(source);
+        major.common.treasury -= cost;
+        major.economy.diplomacy_policy_by_nation[target] = Some(policy);
+        Ok(())
     }
 
     /// Retail nation information panel military classification.

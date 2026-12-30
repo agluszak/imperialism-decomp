@@ -6,7 +6,7 @@ use super::{
     LoadedGame,
 };
 use crate::legacy_stream::LegacyStream;
-use imperialism_core::{GameState, PhaseCode, STRATEGIC_TILE_COUNT, TileId};
+use imperialism_core::{GameState, MajorNationId, PhaseCode, STRATEGIC_TILE_COUNT, TileId};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
@@ -76,6 +76,12 @@ pub enum SaveFileError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadGameError {
+    #[error("invalid {0} in save file")]
+    InvalidRecord(&'static str),
+    #[error("unsupported mission class {0:?} in save file")]
+    UnsupportedMission(String),
+    #[error("this save contains an unsupported turn-start queue")]
+    UnsupportedTurnStartQueue,
     #[error("save file is too short to be a retail .imp")]
     Truncated,
     #[error("save file is not a retail Imperialism document")]
@@ -179,18 +185,7 @@ pub fn load_game_from_bytes(
     bytes: &[u8],
     context: LegacyGameStateContext,
 ) -> Result<LoadedGame, LoadGameError> {
-    if bytes.len() < 8 {
-        return Err(LoadGameError::Truncated);
-    }
-    let magic = u32::from_le_bytes(bytes[0..4].try_into().expect("length checked"));
-    if magic != SAVE_MAGIC {
-        return Err(LoadGameError::InvalidMagic);
-    }
-    let version = u32::from_le_bytes(bytes[4..8].try_into().expect("length checked"));
-    if version != SAVE_FORMAT_VERSION {
-        return Err(LoadGameError::UnsupportedVersion(version));
-    }
-    let save = LegacySaveV62::try_parse(bytes).ok_or(LoadGameError::Truncated)?;
+    let save = LegacySaveV62::parse(bytes)?;
     let (parts, battle_report_text) = save.project(context)?;
     let mut game = GameState::from_parts(parts);
     match game.turn().phase() {
@@ -202,6 +197,12 @@ pub fn load_game_from_bytes(
             game.resume_retail_save_on_strategic_map();
         }
         phase => return Err(LoadGameError::UnsupportedPhase { phase }),
+    }
+    // Every supported resume screen reads the active great power immediately.
+    if !MajorNationId::from_nation(game.turn().active_nation)
+        .is_some_and(|id| game.nations().major_is_present(id))
+    {
+        return Err(LoadGameError::InvalidRecord("active great power"));
     }
     Ok(LoadedGame {
         game,

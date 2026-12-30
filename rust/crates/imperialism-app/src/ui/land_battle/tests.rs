@@ -65,7 +65,13 @@ fn garrison_unit(
         nation,
         kind,
         Some(province),
-        MilitaryOrder::idle([Some(province); 3], [Some(province); 3]),
+        // Sleeping infantry provides layered cover on an unfortified field.
+        MilitaryOrder::retail(
+            MilitaryOrderCode::Sleep,
+            None,
+            [Some(province); 3],
+            [Some(province); 3],
+        ),
         nation,
         0,
         true,
@@ -201,15 +207,17 @@ fn test_app(state: GameState) -> App {
                 synchronize_interactive_army_battle,
                 bind_test_visuals,
                 position_land_battle,
-                track_land_battle_hover,
+                scroll_land_battle.run_if(no_modal),
+                track_land_battle_hover.run_if(no_modal),
                 project_land_battle,
+                animate_land_battle_selection,
                 |mut portraits: BattlePortraits, session: Res<GameSession>| {
                     portraits.project(&session, |_| default());
                 },
                 finish_land_battle_animations,
                 advance_tactical_glides,
                 hide_gliding_units,
-                land_battle_keyboard,
+                land_battle_keyboard.run_if(no_modal),
             )
                 .chain()
                 .run_if(in_state(AppState::LandBattle).and_then(resource_exists::<GameSession>)),
@@ -222,7 +230,11 @@ fn bind_test_visuals(
     fields: Query<Entity, (With<LandBattlefield>, Without<LandBattleVisuals>)>,
 ) {
     for entity in &fields {
-        commands.entity(entity).insert(LandBattleVisuals::default());
+        commands.entity(entity).insert(LandBattleVisuals {
+            selection_color: Color::WHITE,
+            inset_color: Color::BLACK,
+            ..default()
+        });
     }
 }
 
@@ -298,9 +310,10 @@ fn idle_hover_and_pan_keep_the_battle_entities() {
     // Only the active unit receives a blinking outline, even if several can fire.
     assert_eq!(
         app.world_mut()
-            .query::<&projection::LandBattleSelection>()
-            .iter(app.world())
-            .count(),
+            .query_filtered::<&Children, With<projection::LandBattleSelection>>()
+            .single(app.world())
+            .unwrap()
+            .len(),
         8
     );
     let bar = app
@@ -631,7 +644,7 @@ fn glide_temporarily_hides_the_retained_unit() {
         .world_mut()
         .query::<(Entity, &LandBattleUnit)>()
         .iter(app.world())
-        .find_map(|(entity, id)| (id.0 == unit).then_some(entity))
+        .find_map(|(entity, id)| (id.id == unit).then_some(entity))
         .unwrap();
     let glide = app
         .world_mut()
@@ -658,8 +671,7 @@ fn glide_temporarily_hides_the_retained_unit() {
 
 #[test]
 fn multi_step_glide_keeps_the_intermediate_sprite_during_reaction_fire() {
-    let mut game = two_land_battles_state();
-    game.ensure_army_battle();
+    let game = deployed_battle();
     let mover = game.selected_army_unit().unwrap();
     let reactor = game
         .army_battle()
@@ -669,15 +681,14 @@ fn multi_step_glide_keeps_the_intermediate_sprite_during_reaction_fire() {
         .unwrap();
     let [start, middle, end] =
         [1, 2, 3].map(|column| TacticalHex::from_row_column(4, column).unwrap());
-    let mut app = App::new();
-    app.init_resource::<Time>().add_systems(
-        Update,
-        (advance_tactical_glides, hide_gliding_units).chain(),
-    );
+    let mut app = test_app(game);
+    app.update();
     let sprite = app
         .world_mut()
-        .spawn((LandBattleUnit(mover.id), Visibility::Inherited))
-        .id();
+        .query::<(Entity, &LandBattleUnit)>()
+        .iter(app.world())
+        .find_map(|(entity, unit)| (unit.id == mover.id).then_some(entity))
+        .unwrap();
     let queue = app
         .world_mut()
         .spawn(LandBattleAnimationQueue {
@@ -964,4 +975,236 @@ fn battlefield_pointer_click_places_the_core_selected_unit() {
         .and_then(|unit| unit.hex)
         .expect("unit still on the grid");
     assert_eq!(after, destination);
+}
+
+#[test]
+fn rejected_battlefield_click_preserves_pieces_and_the_blink_clock() {
+    let game = deployed_battle();
+    let battle = game.army_battle().unwrap();
+    let rejected = battle
+        .tiles()
+        .find(|tile| {
+            tile.hex.column() < battle.column_count()
+                && battle.hover_action(tile.hex, game.turn().active_nation) == HoverAction::None
+        })
+        .unwrap()
+        .hex;
+    let mut app = test_app(game);
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        Duration::from_millis(170),
+    ));
+    app.update();
+    let pieces = app
+        .world_mut()
+        .query::<&LandBattlefield>()
+        .single(app.world())
+        .unwrap()
+        .pieces;
+    let ids = |app: &App| {
+        let world = app.world();
+        world
+            .get::<Children>(pieces)
+            .unwrap()
+            .iter()
+            .map(|entity| {
+                let item = world.entity(entity);
+                (
+                    entity,
+                    item.get_ref::<Node>().unwrap().last_changed(),
+                    item.get::<Children>()
+                        .map(|children| children.iter().collect::<Vec<_>>()),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = ids(&app);
+    assert!(before.iter().any(|(entity, ..)| {
+        app.world()
+            .get::<projection::BattleGuide>(*entity)
+            .is_some()
+    }));
+    assert!(before.iter().any(|(entity, ..)| {
+        app.world()
+            .get::<projection::TileGraphic>(*entity)
+            .is_some()
+    }));
+    let (outline, line) = app
+        .world_mut()
+        .query_filtered::<(Entity, &Children), With<projection::LandBattleSelection>>()
+        .single(app.world())
+        .map(|(entity, children)| (entity, children[0]))
+        .unwrap();
+    assert_eq!(
+        app.world().get::<BackgroundColor>(line).unwrap().0,
+        Color::WHITE
+    );
+    let before_game = app.world().resource::<GameSession>().game.clone();
+    click_hex(&mut app, rejected);
+    app.update();
+    assert!(app.world().resource::<GameSession>().game == before_game);
+    assert_eq!(ids(&app), before);
+    assert!(
+        app.world()
+            .get::<projection::LandBattleSelection>(outline)
+            .is_some()
+    );
+    assert_eq!(
+        app.world().get::<BackgroundColor>(line).unwrap().0,
+        Color::BLACK
+    );
+}
+
+#[test]
+fn movement_reuses_the_unit_and_projects_the_current_reachability() {
+    let game = deployed_battle();
+    let selected = game.selected_army_unit().unwrap();
+    let destination = game
+        .selected_army_unit_reachable_hexes()
+        .into_iter()
+        .filter(|&hex| {
+            game.army_battle()
+                .unwrap()
+                .hover_action(hex, game.turn().active_nation)
+                == HoverAction::Move
+        })
+        .min_by_key(|hex| {
+            let origin = selected.hex.unwrap();
+            (hex.column() - origin.column()).abs() + (hex.row() - origin.row()).abs()
+        })
+        .expect("nearby reachable hex");
+    let mut app = test_app(game);
+    app.update();
+    let (root, sprite) = app
+        .world_mut()
+        .query::<(Entity, &LandBattleUnit)>()
+        .iter(app.world())
+        .find_map(|(entity, unit)| (unit.id == selected.id).then_some((entity, unit.sprite)))
+        .unwrap();
+    let before = node_left_top(app.world().get::<Node>(root).unwrap());
+    click_hex(&mut app, destination);
+    app.update();
+    let world = app.world();
+    let game = &world.resource::<GameSession>().game;
+    let battle = game.army_battle().unwrap();
+    assert_eq!(battle.unit(selected.id).unwrap().hex, Some(destination));
+    let unit = world.get::<LandBattleUnit>(root).unwrap();
+    assert_eq!(unit.sprite, sprite);
+    let (x, y, ..) = hex_unit_xywh(&land_viewport(battle.column_count(), 0), destination);
+    assert_ne!((x, y), before);
+    assert_eq!(node_left_top(world.get::<Node>(root).unwrap()), (x, y));
+    let pieces = app
+        .world_mut()
+        .query::<&LandBattlefield>()
+        .single(app.world())
+        .unwrap()
+        .pieces;
+    let reachable = app
+        .world()
+        .resource::<GameSession>()
+        .game
+        .selected_army_unit_reachable_hexes();
+    let projected: Vec<_> = app
+        .world()
+        .get::<Children>(pieces)
+        .unwrap()
+        .iter()
+        .filter_map(|entity| {
+            app.world()
+                .get::<projection::BattleGuide>(entity)
+                .map(|guide| guide.hex)
+        })
+        .collect();
+    assert_eq!(projected, reachable);
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()> {
+    let mut app = crate::ui::test_support::retail_app(AppState::LandBattle)?;
+    let mut game = deployed_battle();
+    let selected = game.selected_army_unit().unwrap().hex.unwrap();
+    crate::ui::insert_game_session_world(app.world_mut(), game.clone());
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            Duration::from_millis(100),
+        ))
+        .add_plugins(LandBattlePlugin);
+    app.update();
+    let [retreat, done, auto, target, help] = app
+        .world_mut()
+        .query::<&LandBattleView>()
+        .single(app.world())
+        .map(|v| [v.retreat, v.done, v.auto, v.target, v.help])?;
+    app.world_mut().trigger(Activate { entity: retreat });
+    app.update();
+    let modal = app
+        .world_mut()
+        .query_filtered::<Entity, With<LandBattleRetreatPrompt>>()
+        .single(app.world())?;
+    let field = app
+        .world_mut()
+        .query_filtered::<Entity, With<LandBattlefield>>()
+        .single(app.world())?;
+    let edges = app
+        .world_mut()
+        .query_filtered::<Entity, With<LandBattleEdgeScroll>>()
+        .single(app.world())?;
+    app.world_mut()
+        .get_mut::<LandBattlefield>(field)
+        .unwrap()
+        .view_origin_x = 50;
+    app.world_mut()
+        .entity_mut(edges)
+        .insert(RelativeCursorPosition {
+            cursor_over: true,
+            normalized: Some(Vec2::new(-0.499, 0.0)),
+        });
+    let tick = app.world().resource_ref::<GameSession>().last_changed();
+    click_hex(&mut app, selected);
+    for entity in [done, auto, target, help, retreat] {
+        app.world_mut().trigger(Activate { entity });
+    }
+    for key in [KeyCode::KeyD, KeyCode::KeyS, KeyCode::Space, KeyCode::KeyH] {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(key);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+        assert_eq!(
+            app.world().resource_ref::<GameSession>().last_changed(),
+            tick,
+            "{key:?}"
+        );
+        assert_eq!(
+            app.world()
+                .get::<LandBattlefield>(field)
+                .unwrap()
+                .view_origin_x,
+            50
+        );
+    }
+    assert!(app.world().resource::<GameSession>().game == game);
+    let cancel = app
+        .world_mut()
+        .run_system_once(move |tree: RetailTree| tree.find(modal, fourcc!("cncl")))
+        .unwrap();
+    app.world_mut().trigger(Activate { entity: cancel });
+    app.update();
+    assert!(app.world().get_entity(modal).is_err());
+    assert_eq!(
+        app.world()
+            .get::<LandBattlefield>(field)
+            .unwrap()
+            .view_origin_x,
+        0
+    );
+    game.finish_selected_army_unit_action().unwrap();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyD);
+    app.update();
+    assert!(app.world().resource::<GameSession>().game == game);
+    Ok(())
 }

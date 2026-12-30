@@ -99,15 +99,26 @@ fn map_click(button: PointerButton, keys: &ButtonInput<KeyCode>) -> Option<MapCl
     }
 }
 
+type MapCanvas = Or<(With<StrategicBaseTerrainCanvas>, With<OceanMapCanvas>)>;
+
+fn tile_at_cursor(
+    game: &GameState,
+    view: StrategicView,
+    cursor: &RelativeCursorPosition,
+) -> Option<TileId> {
+    match view {
+        StrategicView::Detailed { origin } => {
+            strategic_base_terrain_tile_at_cursor(game, origin, cursor)
+        }
+        StrategicView::Overview(viewport) => ocean_tile_at_cursor(game, cursor, &viewport),
+    }
+}
+
 pub(super) fn on_strategic_map_click(
     click: On<PointerPress>,
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
-    land: Query<
-        &RelativeCursorPosition,
-        (With<StrategicBaseTerrainCanvas>, Without<OceanMapCanvas>),
-    >,
-    ocean_maps: Query<&RelativeCursorPosition, With<OceanMapCanvas>>,
+    canvases: Query<(&RelativeCursorPosition, Has<OceanMapCanvas>), MapCanvas>,
     mut session: ResMut<GameSession>,
     mut map: ResMut<StrategicMapSession>,
     mut audio: RetailAudioAssets,
@@ -115,35 +126,40 @@ pub(super) fn on_strategic_map_click(
     let Some(action) = map_click(click.button, &keys) else {
         return;
     };
-    let tile = match map.view {
-        StrategicView::Detailed { origin } => land.get(click.entity).ok().and_then(|cursor| {
-            strategic_base_terrain_tile_at_cursor(&session.game, origin, cursor)
-        }),
-        StrategicView::Overview(viewport) => ocean_maps
-            .get(click.entity)
-            .ok()
-            .and_then(|cursor| ocean_tile_at_cursor(&session.game, cursor, &viewport)),
-    };
-    let Some(tile) = tile else {
+    let Ok((cursor, overview)) = canvases.get(click.entity) else {
         return;
     };
+    if overview != map.view.is_overview() {
+        return;
+    }
+    let Some(tile) = tile_at_cursor(&session.game, map.view, cursor) else {
+        return;
+    };
+    let mut next = *map;
     match action {
         MapClick::Inspect => commands.trigger(super::terrain_help::InspectTile(tile)),
-        MapClick::Center => map.view.center_on(&session.game, tile),
+        MapClick::Center => next.view.center_on(&session.game, tile),
         MapClick::Normal => {
-            let result =
-                handle_map_click(&mut commands, &mut session.game, &mut map, &mut audio, tile);
-            if result == ClickResult::AdvanceSelection {
-                map.cycle_selection(&mut session.game, &mut commands);
+            // Core resolves and applies a press in one call per tool. Publish its
+            // outcome without invalidating the map for reports and rejections.
+            let game = &mut session.bypass_change_detection().game;
+            match handle_map_click(&mut commands, game, &mut next, &mut audio, tile) {
+                ClickResult::Ignored | ClickResult::PresentationOnly => {}
+                ClickResult::GameChanged => session.set_changed(),
+                ClickResult::AdvanceSelection => {
+                    next.cycle_selection(&mut session.game, &mut commands);
+                }
             }
         }
     }
+    map.set_if_neq(next);
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ClickResult {
     Ignored,
-    Consumed,
+    PresentationOnly,
+    GameChanged,
     AdvanceSelection,
 }
 
@@ -198,13 +214,15 @@ fn apply_army_click(
         ArmyMapClickOutcome::Ignored => return ClickResult::Ignored,
         ArmyMapClickOutcome::SelectedProvince(province) => {
             map.select(game, StrategicSelection::Army(Some(province)));
+            return ClickResult::GameChanged;
         }
         ArmyMapClickOutcome::IssuedOrders => return ClickResult::AdvanceSelection,
-        ArmyMapClickOutcome::Marched | ArmyMapClickOutcome::OrderRejected(_) => {}
+        ArmyMapClickOutcome::Marched => return ClickResult::GameChanged,
+        ArmyMapClickOutcome::OrderRejected(_) => {}
         ArmyMapClickOutcome::Garrison(province) => spawn_garrison(commands, province),
         ArmyMapClickOutcome::SpyReport(province) => spawn_army_report(commands, province),
     }
-    ClickResult::Consumed
+    ClickResult::PresentationOnly
 }
 
 fn apply_civilian_click(
@@ -218,20 +236,20 @@ fn apply_civilian_click(
     let action = if let Some(unit) = selected {
         if game.civilian_unit(unit).is_none() {
             map.selection = StrategicSelection::Civilian(None);
-            return ClickResult::Consumed;
+            return ClickResult::PresentationOnly;
         }
         match game.handle_selected_civilian_click(unit, tile) {
             Ok(action) => action,
             Err(CivilianOrderRejection::ConstructionRequiresChoice) => {
                 spawn_engineer_construction(commands, unit);
-                return ClickResult::Consumed;
+                return ClickResult::PresentationOnly;
             }
             Err(CivilianOrderRejection::PurchaseLandRequiresConfirmation) => {
                 spawn_developer_purchase(commands, unit, tile);
-                return ClickResult::Consumed;
+                return ClickResult::PresentationOnly;
             }
             Err(CivilianOrderRejection::Blocked | CivilianOrderRejection::InsufficientFunds) => {
-                return ClickResult::Consumed;
+                return ClickResult::PresentationOnly;
             }
         }
     } else {
@@ -243,6 +261,7 @@ fn apply_civilian_click(
             map.select(game, StrategicSelection::Civilian(Some(id)));
             game.activate_civilian_selection(id);
             audio.play(commands, CIVILIAN_SELECTED_SOUND);
+            return ClickResult::GameChanged;
         }
         CivilianTileAction::ShowOrderReport(id) => spawn_civilian_report(commands, id),
         _ => {
@@ -253,7 +272,7 @@ fn apply_civilian_click(
             return ClickResult::AdvanceSelection;
         }
     }
-    ClickResult::Consumed
+    ClickResult::PresentationOnly
 }
 
 const fn civilian_order_sound(action: CivilianTileAction) -> Option<SoundId> {
@@ -297,42 +316,44 @@ fn apply_navy_tile_click(
     match game.navy_do_tile_click(tile, map.selection.navy_force(), map.selection.navy_zone()) {
         NavyTileClick::Ignored => return ClickResult::Ignored,
         NavyTileClick::StaleMarker => {}
-        NavyTileClick::SelectZone { zone, force } => map.select_navy(game, zone, force),
+        NavyTileClick::SelectZone { zone, force } => {
+            map.select_navy(game, zone, force);
+            // Demanding a force can create it or add loose ships to it.
+            if force.is_some() {
+                return ClickResult::GameChanged;
+            }
+        }
         NavyTileClick::Report(report) => spawn_fleet_report(commands, report),
         NavyTileClick::Roster(force) => {
             spawn_navy_roster(commands, NavyRosterKind::TaskForce(force))
         }
         NavyTileClick::Submitted => return ClickResult::AdvanceSelection,
     }
-    ClickResult::Consumed
+    ClickResult::PresentationOnly
 }
 
 pub(super) fn sync_strategic_map_cursor(
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
-    land: Query<Ref<RelativeCursorPosition>, With<StrategicBaseTerrainCanvas>>,
-    ocean: Query<Ref<RelativeCursorPosition>, With<OceanMapCanvas>>,
+    canvases: Query<(&Visibility, Ref<RelativeCursorPosition>), MapCanvas>,
     mut overlays: Query<(&mut MapHover, Has<OceanMapCanvas>)>,
     mut requested: ResMut<RequestedCursor>,
 ) {
-    let cursor = match map.view {
-        StrategicView::Detailed { .. } => land.single(),
-        StrategicView::Overview(_) => ocean.single(),
+    // Bevy samples only visible nodes in PreUpdate. Both canvases occupy the
+    // same rectangle, so project the last visible sample through the new view
+    // before sync_ocean_view_frames changes their visibility on zoom.
+    let Some((_, cursor)) = canvases
+        .iter()
+        .find(|(visibility, _)| **visibility != Visibility::Hidden)
+    else {
+        return;
     };
-    let Ok(cursor) = cursor else { return };
     // A modal can reset the OS cursor while the pointer remains stationary.
     if !cursor.is_changed() && !session.is_changed() && !map.is_changed() && !requested.is_changed()
     {
         return;
     }
-    let tile = match map.view {
-        StrategicView::Detailed { origin } => {
-            strategic_base_terrain_tile_at_cursor(&session.game, origin, &cursor)
-        }
-        StrategicView::Overview(viewport) => {
-            ocean_tile_at_cursor(&session.game, &cursor, &viewport)
-        }
-    };
+    let tile = tile_at_cursor(&session.game, map.view, &cursor);
     let (token, highlight) = map_hover(&session.game, map.selection, tile);
     for (mut overlay, overview) in &mut overlays {
         if overview == map.view.is_overview() {
@@ -394,7 +415,10 @@ fn map_hover(
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::press_top_left_tile;
     use super::*;
+    use crate::ui::{insert_game_session_world, test_support};
+    use bevy::ecs::change_detection::Tick;
 
     #[test]
     fn mouse_inspection_takes_precedence_over_control_then_shift_then_orders() {
@@ -434,6 +458,7 @@ mod tests {
             .add_systems(Update, sync_strategic_map_cursor);
         app.world_mut().spawn((
             StrategicBaseTerrainCanvas,
+            Visibility::Visible,
             RelativeCursorPosition {
                 cursor_over: true,
                 normalized: Some(Vec2::new(160.0 / 512.0 - 0.5, 160.0 / 448.0 - 0.5)),
@@ -490,7 +515,7 @@ mod tests {
                 &mut map,
                 ArmyMapClickOutcome::SelectedProvince(province)
             ),
-            ClickResult::Consumed
+            ClickResult::GameChanged
         );
         assert_eq!(map.selection, StrategicSelection::Army(Some(province)));
         assert_eq!(
@@ -504,11 +529,81 @@ mod tests {
         );
     }
 
+    fn map_app(game: GameState) -> anyhow::Result<App> {
+        let mut app = test_support::retail_app(crate::AppState::StrategicMap)?;
+        insert_game_session_world(app.world_mut(), game);
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .add_plugins(super::super::StrategicMapPlugin);
+        app.update();
+        Ok(app)
+    }
+
+    fn input_ticks(app: &App) -> (Tick, Tick) {
+        (
+            app.world().resource_ref::<GameSession>().last_changed(),
+            app.world()
+                .resource_ref::<StrategicMapSession>()
+                .last_changed(),
+        )
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn blocked_press_skips_redraw_and_an_order_advances_selection() -> anyhow::Result<()> {
+        let mut app = map_app(test_support::beginning_of_game())?;
+        let selection = app.world().resource::<StrategicMapSession>().selection;
+        let worker = selection.civilian().expect("initial civilian");
+        let game = &app.world().resource::<GameSession>().game;
+        let target = |action| {
+            TileId::all()
+                .find(|&tile| {
+                    game.civilian_tile_action(worker, tile) == action
+                        && map_hover(game, selection, Some(tile)).0 == civilian_cursor_token(action)
+                })
+                .unwrap()
+        };
+        let blocked = target(CivilianTileAction::Blocked);
+        let destination = target(CivilianTileAction::MoveUnit);
+
+        app.world_mut().resource_mut::<StrategicMapSession>().view =
+            StrategicView::Detailed { origin: blocked };
+        app.update();
+        let before = input_ticks(&app);
+        let images = app.world().resource_ref::<Assets<Image>>().last_changed();
+        press_top_left_tile(&mut app, PointerButton::Primary);
+        app.update();
+        assert_eq!(input_ticks(&app), before);
+        assert_eq!(
+            app.world().resource_ref::<Assets<Image>>().last_changed(),
+            images
+        );
+
+        app.world_mut().resource_mut::<StrategicMapSession>().view = StrategicView::Detailed {
+            origin: destination,
+        };
+        app.update();
+        let before = input_ticks(&app);
+        press_top_left_tile(&mut app, PointerButton::Primary);
+        app.update();
+        let after = input_ticks(&app);
+        assert_ne!(after.0, before.0);
+        assert_ne!(after.1, before.1);
+        let game = &app.world().resource::<GameSession>().game;
+        assert_eq!(
+            game.civilian_unit(worker).unwrap().location().tile(),
+            Some(destination)
+        );
+        assert_ne!(
+            app.world().resource::<StrategicMapSession>().selection,
+            selection
+        );
+        Ok(())
+    }
+
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn unselected_foreign_city_opens_a_report_without_advancing_selection() -> anyhow::Result<()> {
-        use crate::ui::{insert_game_session_world, retail::RetailTag, test_support};
-        use bevy::ecs::system::RunSystemOnce;
+        use crate::ui::retail::RetailTag;
         use imperialism_formats::fourcc;
 
         let game = test_support::beginning_of_game();
@@ -528,22 +623,14 @@ mod tests {
             (1010, None)
         );
 
-        let mut app = test_support::retail_app(crate::AppState::StrategicMap)?;
-        insert_game_session_world(app.world_mut(), game);
-        super::super::register_map_modals(&mut app);
-        let result = app
-            .world_mut()
-            .run_system_once(
-                move |mut commands: Commands,
-                      mut session: ResMut<GameSession>,
-                      mut map: ResMut<StrategicMapSession>,
-                      mut audio: RetailAudioAssets| {
-                    handle_map_click(&mut commands, &mut session.game, &mut map, &mut audio, tile)
-                },
-            )
-            .unwrap();
-        assert_eq!(result, ClickResult::Consumed);
+        let mut app = map_app(game)?;
+        *app.world_mut().resource_mut::<StrategicMapSession>() =
+            StrategicMapSession::from_origin(tile);
         app.update();
+        let before = input_ticks(&app);
+        press_top_left_tile(&mut app, PointerButton::Primary);
+        app.update();
+        assert_eq!(input_ticks(&app), before);
         let mut labels = app.world_mut().query::<(&RetailTag, &Text)>();
         let (_, orders) = labels
             .iter(app.world())

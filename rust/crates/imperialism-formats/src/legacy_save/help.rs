@@ -119,19 +119,21 @@ impl HelpIndex {
         records: LegacyFixedRecordList,
         civilian_completion_counters: [i16; 5],
         trade_advice_detail_level: i16,
-    ) -> Self {
+    ) -> super::LoadResult<Self> {
         if records.record_size == 0 && records.records.is_empty() {
             // A missing list has no record size. An initialized list may itself be empty.
-            return Self {
+            return Ok(Self {
                 civilian_completion_counters,
                 trade_advice_detail_level,
                 ..Self::default()
-            };
+            });
         }
-        assert_eq!(records.record_size, RECORD_SIZE);
+        if records.record_size != RECORD_SIZE {
+            return Err(super::LoadGameError::InvalidRecord("help record width"));
+        }
         // TSortedPtrList::WriteTo visits entries in forward order. The order
         // varies between saves and resolves equal ranks in ShowLatestHelp.
-        Self {
+        Ok(Self {
             sets: records
                 .records
                 .iter()
@@ -139,7 +141,7 @@ impl HelpIndex {
                 .collect(),
             civilian_completion_counters,
             trade_advice_detail_level,
-        }
+        })
     }
 
     pub(super) fn records(&self) -> LegacyFixedRecordList {
@@ -236,7 +238,8 @@ mod tests {
             assert_eq!(index.record_civilian_completion(event), due);
         }
         assert_eq!(index.civilian_completion_counters, [1, 2, 1, 1, 2]);
-        let mut index = HelpIndex::from_records(index.records(), [1, 2, 1, i16::MAX, 2], 1);
+        let mut index =
+            HelpIndex::from_records(index.records(), [1, 2, 1, i16::MAX, 2], 1).unwrap();
         assert!(index.record_civilian_completion(Rail));
         for event in [Rail, Depot, Port, MineralsDiscovered, Development(Miner)] {
             assert!(!index.record_civilian_completion(event));
@@ -249,11 +252,11 @@ mod tests {
         let initial = HelpIndex::default();
         assert_eq!(initial.trade_advice_detail_level(), 1);
         for (from, to) in [(-1, -1), (0, 1), (1, 2), (2, 0), (3, 3)] {
-            let mut index = HelpIndex::from_records(initial.records(), [4; 5], from);
+            let mut index = HelpIndex::from_records(initial.records(), [4; 5], from).unwrap();
             index.cycle_trade_advice();
             assert_eq!(
                 index,
-                HelpIndex::from_records(initial.records(), [4; 5], to)
+                HelpIndex::from_records(initial.records(), [4; 5], to).unwrap()
             );
         }
     }
@@ -271,7 +274,7 @@ mod tests {
             record_size: 0,
             records: vec![],
         };
-        assert_eq!(HelpIndex::from_records(empty, [0; 5], 1), index);
+        assert_eq!(HelpIndex::from_records(empty, [0; 5], 1).unwrap(), index);
     }
 
     #[test]
@@ -280,13 +283,16 @@ mod tests {
         records.records.reverse();
         records.records[0][11] = 0xa5;
         let mut expected = records.records.clone();
-        let mut index = HelpIndex::from_records(records, [4; 5], 2);
+        let mut index = HelpIndex::from_records(records, [4; 5], 2).unwrap();
         assert_eq!(index.latest(0x07dd, 1).unwrap().group, 3010);
         index.mark_shown(3010, NationId::new(4));
         expected[0][8..11].copy_from_slice(&[4, 0, 1]);
         assert_eq!(index.records().records, expected);
         assert_eq!(index.latest(0x07dd, 1).unwrap().group, 3020);
         assert_eq!(index.latest(0x07dd, 0).unwrap().group, 3010);
-        assert_eq!(HelpIndex::from_records(index.records(), [4; 5], 2), index);
+        assert_eq!(
+            HelpIndex::from_records(index.records(), [4; 5], 2).unwrap(),
+            index
+        );
     }
 }

@@ -91,9 +91,6 @@ const FLAG_MENU_ROWS: [(FourCc, Option<FourCc>, Option<FlagMenuAction>); 8] = [
 #[derive(Resource, Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SaveDirectory(pub(crate) PathBuf);
 
-#[derive(Component, Clone, Copy, Debug, Eq, PartialEq)]
-struct OpenFlagMenu;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum LoadSaveMode {
     Load,
@@ -174,7 +171,9 @@ pub(crate) struct LoadSavePlugin;
 
 impl Plugin for LoadSavePlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(load_save_key.run_if(in_state(AppState::LoadSave).and_then(no_modal)));
+        app.add_observer(
+            load_save_key.run_if(in_state(AppState::LoadSave).and_then(screen_accepts_input())),
+        );
         app.add_systems(OnEnter(AppState::Newspaper), autosave_newspaper)
             .add_systems(
                 OnEnter(AppState::LoadSave),
@@ -288,6 +287,7 @@ fn enter_load_save(mut commands: Commands, request: Res<LoadSaveRequest>) {
         PendingLoadSave(request.0),
         DespawnOnExit(AppState::LoadSave),
     ));
+    commands.remove_resource::<LoadSaveRequest>();
 }
 
 fn bind_load_save(
@@ -367,6 +367,16 @@ fn load_save_key(
     commands.trigger(Activate { entity });
 }
 
+// Controls stay alive until Bevy applies the next state. Further activations
+// in this frame must not write a cancelled save or redirect a restored game.
+fn no_pending_transition(next: Res<NextState<AppState>>) -> bool {
+    matches!(*next, NextState::Unchanged)
+}
+
+fn screen_accepts_input() -> impl SystemCondition<()> {
+    no_modal.and_then(no_pending_transition)
+}
+
 fn bind_load_save_actions(
     commands: &mut Commands,
     root: Entity,
@@ -386,13 +396,13 @@ fn bind_load_save_actions(
     let mut okay = commands.entity(controls.okay);
     okay.remove::<InteractionDisabled>();
     match mode {
-        LoadSaveMode::Load => okay.observe(on_load),
-        LoadSaveMode::Save => okay.observe(on_save),
+        LoadSaveMode::Load => okay.observe(on_load.run_if(screen_accepts_input())),
+        LoadSaveMode::Save => okay.observe(on_save.run_if(screen_accepts_input())),
     };
     commands
         .entity(controls.cancel)
         .remove::<InteractionDisabled>()
-        .observe(on_cancel);
+        .observe(on_cancel.run_if(screen_accepts_input()));
     if mode == LoadSaveMode::Load {
         commands
             .entity(controls.autosave)
@@ -407,31 +417,28 @@ fn bind_load_save_actions(
 }
 
 fn observe_select_slot(commands: &mut Commands, entity: Entity, slot: SaveSlot) {
-    commands.entity(entity).observe(
-        move |activate: On<Activate>,
-              notices: Query<(), With<LoadSaveNotice>>,
-              mut roots: Query<&mut LoadSaveRoot>,
-              labels: Query<(&Text, &TextFont, &LineHeight)>,
-              mut commands: Commands| {
-            let Ok(mut root) = roots.single_mut() else {
-                return;
-            };
-            if !notices.is_empty() || root.selected == Some(slot) || root.name_field.is_some() {
-                return;
-            }
-            root.selected = Some(slot);
-            if root.mode == LoadSaveMode::Save {
-                let (text, font, height) = labels.get(activate.entity).expect("save slot label");
-                root.name_field = Some(edit_slot_name(
-                    &mut commands,
-                    activate.entity,
-                    text,
-                    font,
-                    height,
-                ));
-            }
-        },
-    );
+    let select = move |activate: On<Activate>,
+                       mut root: Single<&mut LoadSaveRoot>,
+                       labels: Query<(&Text, &TextFont, &LineHeight)>,
+                       mut commands: Commands| {
+        if root.selected == Some(slot) || root.name_field.is_some() {
+            return;
+        }
+        root.selected = Some(slot);
+        if root.mode == LoadSaveMode::Save {
+            let (text, font, height) = labels.get(activate.entity).expect("save slot label");
+            root.name_field = Some(edit_slot_name(
+                &mut commands,
+                activate.entity,
+                text,
+                font,
+                height,
+            ));
+        }
+    };
+    commands
+        .entity(entity)
+        .observe(select.run_if(screen_accepts_input()));
 }
 
 fn bind_load_save_text(
@@ -611,28 +618,20 @@ fn satellite_preview(
 
 fn on_cancel(
     _activate: On<Activate>,
-    notices: Query<(), With<LoadSaveNotice>>,
     returning: Res<ReturnTo>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
-    if !notices.is_empty() {
-        return;
-    }
     next_state.set(returning.0);
 }
 
 fn on_load(
     _activate: On<Activate>,
-    notices: Query<(), With<LoadSaveNotice>>,
     root: Single<&LoadSaveRoot>,
     save_dir: Res<SaveDirectory>,
     returning: Res<ReturnTo>,
     mut next_state: ResMut<NextState<AppState>>,
     mut commands: Commands,
 ) {
-    if !notices.is_empty() {
-        return;
-    }
     let Some(slot) = root.selected else {
         return;
     };
@@ -645,7 +644,6 @@ fn on_load(
 
 fn on_save(
     _activate: On<Activate>,
-    notices: Query<(), With<LoadSaveNotice>>,
     root: Single<&LoadSaveRoot>,
     editables: Query<&EditableText>,
     save_dir: Res<SaveDirectory>,
@@ -654,9 +652,6 @@ fn on_save(
     mut next_state: ResMut<NextState<AppState>>,
     mut commands: Commands,
 ) {
-    if !notices.is_empty() {
-        return;
-    }
     let Some(slot) = root.selected else {
         spawn_notice(&mut commands, LoadSaveNotice::PickSlot);
         return;
@@ -776,7 +771,9 @@ fn bind_load_save_notice(
     commands.entity(linger.okay).remove::<InteractionDisabled>();
     match notice {
         LoadSaveNotice::ConfirmLoad => {
-            commands.entity(linger.okay).observe(on_confirm_load_notice);
+            commands
+                .entity(linger.okay)
+                .observe(on_confirm_load_notice.run_if(no_pending_transition));
             commands
                 .entity(linger.cancel)
                 .remove::<InteractionDisabled>();
@@ -810,9 +807,8 @@ fn on_confirm_load_notice(
 pub(crate) fn bind_open_flag_menu(commands: &mut Commands, flag: Entity) {
     commands
         .entity(flag)
-        .insert(OpenFlagMenu)
         .remove::<InteractionDisabled>()
-        .observe(on_open_flag_menu);
+        .observe(on_open_flag_menu.run_if(screen_accepts_input()));
 }
 
 fn on_open_flag_menu(_activate: On<Activate>, mut commands: Commands) {
@@ -865,16 +861,15 @@ fn bind_flag_menu(
             .insert(AccessibleLabel::new(caption))
             .remove::<InteractionDisabled>();
         if let Some(action) = action {
+            let choose = move |_: On<Activate>,
+                               mut next_state: ResMut<NextState<AppState>>,
+                               mut commands: Commands| {
+                apply_flag_menu_action(action, &mut commands, &mut next_state);
+            };
             control.observe(
-                move |_: On<Activate>,
-                      prompts: Query<(), With<FlagMenuPrompt>>,
-                      mut next_state: ResMut<NextState<AppState>>,
-                      mut commands: Commands| {
-                    if !prompts.is_empty() {
-                        return;
-                    }
-                    apply_flag_menu_action(action, &mut commands, &mut next_state);
-                },
+                choose.run_if(
+                    no_pending_transition.and_then(not(any_with_component::<FlagMenuPrompt>)),
+                ),
             );
         } else {
             dismiss_on_activate(&mut commands, control_entity, root);
@@ -948,7 +943,7 @@ fn bind_flag_menu_prompt(
     commands
         .entity(linger.okay)
         .remove::<InteractionDisabled>()
-        .observe(on_flag_menu_prompt_activate);
+        .observe(on_flag_menu_prompt_activate.run_if(no_pending_transition));
     commands
         .entity(linger.cancel)
         .remove::<InteractionDisabled>();
@@ -1020,7 +1015,9 @@ mod tests {
             .add_plugins(bevy::state::app::StatesPlugin)
             .add_plugins(bevy::ui_widgets::ButtonPlugin)
             .add_plugins(crate::ui::UiWindowPlugin)
-            .add_observer(load_save_key.run_if(in_state(AppState::LoadSave).and_then(no_modal)))
+            .add_observer(
+                load_save_key.run_if(in_state(AppState::LoadSave).and_then(screen_accepts_input())),
+            )
             .add_message::<AppExit>()
             .insert_state(initial)
             .insert_resource(ReturnTo(AppState::MainMenu));
@@ -1145,6 +1142,67 @@ mod tests {
             &AppState::MainMenu
         );
         assert_eq!(directory.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn cancel_then_okay_in_one_frame_cannot_write_a_save() {
+        let mut app = test_app(AppState::LoadSave);
+        let directory = tempfile::tempdir().unwrap();
+        insert_game_session_world(app.world_mut(), fixture_state());
+        app.insert_resource(SaveDirectory(directory.path().to_owned()))
+            .insert_resource(LoadSaveRequest(LoadSaveMode::Save))
+            .insert_resource(ReturnTo(AppState::StrategicMap));
+        app.update();
+        let slot = tagged(&mut app, fourcc!("slt3"));
+        app.world_mut().trigger(Activate { entity: slot });
+        app.update();
+        for tag in [fourcc!("cncl"), fourcc!("okay")] {
+            let entity = tagged(&mut app, tag);
+            app.world_mut().commands().trigger(Activate { entity });
+        }
+        app.world_mut().flush();
+        app.update();
+        assert_eq!(
+            app.world().resource::<State<AppState>>().get(),
+            &AppState::StrategicMap
+        );
+        assert_eq!(directory.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn repeated_flag_activations_open_one_menu_and_keep_the_first_choice() -> anyhow::Result<()> {
+        let mut app = crate::ui::test_support::retail_app(AppState::StrategicMap)?;
+        let directory = tempfile::tempdir()?;
+        insert_game_session_world(app.world_mut(), fixture_state());
+        app.insert_resource(SaveDirectory(directory.path().to_owned()))
+            .add_plugins(LoadSavePlugin);
+        let flag = app.world_mut().spawn_empty().id();
+        bind_open_flag_menu(&mut app.world_mut().commands(), flag);
+        app.update();
+        for _ in 0..2 {
+            app.world_mut()
+                .commands()
+                .trigger(Activate { entity: flag });
+        }
+        app.world_mut().flush();
+        app.update();
+        app.world_mut()
+            .query::<&FlagMenuRoot>()
+            .single(app.world())?;
+        for tag in [fourcc!("save"), fourcc!("load")] {
+            let entity = tagged(&mut app, tag);
+            app.world_mut().commands().trigger(Activate { entity });
+        }
+        app.world_mut().flush();
+        app.update();
+        let dialog = app
+            .world_mut()
+            .query::<&LoadSaveRoot>()
+            .single(app.world())?;
+        assert_eq!(dialog.mode, LoadSaveMode::Save);
+        assert!(!app.world().contains_resource::<LoadSaveRequest>());
+        Ok(())
     }
 
     #[test]
@@ -1355,7 +1413,8 @@ mod tests {
             .resource_mut::<NextState<AppState>>()
             .set(AppState::LoadSave);
         menu.update();
-        for tag in [fourcc!("slt0"), fourcc!("okay")] {
+        // A late Cancel from the same frame cannot redirect a restored game.
+        for tag in [fourcc!("slt0"), fourcc!("okay"), fourcc!("cncl")] {
             let entity = tagged(&mut menu, tag);
             menu.world_mut().commands().trigger(Activate { entity });
             menu.world_mut().flush();

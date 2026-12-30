@@ -107,7 +107,7 @@ struct PlayerColonyBoycottCase {
 fn player_order_result(result: PlayerDiplomacyOrderResult) -> i32 {
     match result {
         PlayerDiplomacyOrderResult::Applied => 1,
-        PlayerDiplomacyOrderResult::NotApplied => 0,
+        PlayerDiplomacyOrderResult::NotApplied(_) => 0,
         PlayerDiplomacyOrderResult::NeedsEntanglementConfirmation => 2,
         PlayerDiplomacyOrderResult::SelectedNation => 3,
         PlayerDiplomacyOrderResult::Rejected(rejection) => -i32::from(rejection.proposal_mode()),

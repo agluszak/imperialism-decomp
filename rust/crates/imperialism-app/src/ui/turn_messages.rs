@@ -41,7 +41,17 @@ impl Plugin for TurnMessagesPlugin {
 }
 
 #[derive(Component)]
-struct PendingTurnMessages(VecDeque<Message>);
+pub(super) struct PendingTurnMessages(VecDeque<Message>);
+
+/// The queue can contain an alert before its modal has been spawned.
+pub(super) fn no_pending_messages(
+    screen: Res<State<AppState>>,
+    pending: Query<(&DespawnOnExit<AppState>, &PendingTurnMessages)>,
+) -> bool {
+    !pending
+        .iter()
+        .any(|(owner, queue)| owner.0 == *screen.get() && !queue.0.is_empty())
+}
 
 enum Message {
     Reward(TurnReward),

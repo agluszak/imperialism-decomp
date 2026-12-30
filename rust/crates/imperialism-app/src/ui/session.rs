@@ -102,6 +102,12 @@ pub(super) struct TurnNavigation<'w, 's> {
 }
 
 impl TurnNavigation<'_, '_> {
+    /// Observers can receive another activation before Bevy replaces the screen,
+    /// including when consecutive prompts re-enter the same state.
+    pub(super) fn is_leaving_screen(&self) -> bool {
+        !matches!(*self.next, NextState::Unchanged)
+    }
+
     pub(super) fn start_game(&mut self, mut game: GameState, catalog: &GameCatalog) {
         game.set_game_data(catalog.0.clone());
         let nation = MajorNationId::from_nation(game.turn().active_nation)
