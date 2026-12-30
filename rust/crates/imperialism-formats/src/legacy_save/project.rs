@@ -821,13 +821,6 @@ impl LegacySaveV62 {
 
     /// Retail saves omit the RNG streams, so loading preserves the supplied runtime state.
     pub fn game_state_parts(&self, rng: RngState) -> Result<GameStateParts, LoadGameError> {
-        self.project(rng).map(|(parts, _)| parts)
-    }
-
-    pub(super) fn project(
-        &self,
-        rng: RngState,
-    ) -> Result<(GameStateParts, Vec<BattleReportText>), LoadGameError> {
         let difficulty = Difficulty::try_from(self.simulation.difficulty)
             .map_err(|_| LoadGameError::InvalidDifficulty(self.simulation.difficulty))?;
         let mut object_ids = ObjectIdAllocator::default();
@@ -973,11 +966,7 @@ impl LegacySaveV62 {
             .checked_add(loaded_unit_count)
             .ok_or(InvalidRecord("unit counter"))?;
 
-        // Unsupported reports must drop their captions too. Both outputs use the
-        // same record order when a loaded game is displayed or saved again.
-        let (battle_reports, report_text) =
-            self.army_reports.iter().filter_map(battle_report).unzip();
-        let parts = GameStateParts {
+        Ok(GameStateParts {
             turn: TurnState::new(
                 (self.simulation.game_setup.scenario_map_index_plus_one > 0).then(|| {
                     ScenarioMapId::new(
@@ -1010,10 +999,9 @@ impl LegacySaveV62 {
             missions,
             news: NewsState::default(),
             pending,
-            battle_reports,
+            battle_reports: self.army_reports.iter().filter_map(battle_report).collect(),
             continuation: TurnContinuation::default(),
-        };
-        Ok((parts, report_text))
+        })
     }
 
     pub fn game_state(&self, rng: RngState) -> Result<GameState, LoadGameError> {
@@ -1524,14 +1512,9 @@ fn country_common(country: &LegacyCountryBase) -> LoadResult<NationCommonState> 
     Ok(common)
 }
 
-fn battle_report(report: &LegacyBattleReport) -> Option<(BattleReport, BattleReportText)> {
+fn battle_report(report: &LegacyBattleReport) -> Option<BattleReport> {
     let kind = battle_report_kind_from_retail(report.kind, report.node_id)?;
-    let text =
-        BattleReportText::from_array(report.sides.each_ref().map(|side| BattleReportSideText {
-            name: side.name.clone(),
-            overlay: side.overlay.clone(),
-        }));
-    let battle = BattleReport {
+    Some(BattleReport {
         participant: BattleReportSideSlot::from_retail(report.participant_index),
         displayed_side: BattleReportSideSlot::from_retail(report.displayed_participant)
             .unwrap_or(BattleReportSideSlot::Left),
@@ -1540,8 +1523,7 @@ fn battle_report(report: &LegacyBattleReport) -> Option<(BattleReport, BattleRep
             battle_report_side(&report.sides[0], kind)?,
             battle_report_side(&report.sides[1], kind)?,
         ]),
-    };
-    Some((battle, text))
+    })
 }
 
 fn battle_report_side(
@@ -1575,7 +1557,11 @@ fn battle_report_side(
     Some(BattleReportSide {
         nation: NationId::try_new(side.nation).unwrap_or(NationId::new(0)),
         children,
-        // Loaded saves use captured presentation text for overlays.
+        // Saves carry the historical summary, but omit the originating order.
         task_force_order: None,
+        caption: Some(BattleReportCaption {
+            name: side.name.clone(),
+            overlay: side.overlay.clone(),
+        }),
     })
 }

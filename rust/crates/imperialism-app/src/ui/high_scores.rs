@@ -143,9 +143,7 @@ mod tests {
 
     #[test]
     fn closing_endgame_scores_removes_the_entire_session() {
-        use crate::ui::session::{
-            BattleReportPresentation, CityWindows, insert_game_session_world,
-        };
+        use crate::ui::session::{CityWindows, insert_game_session_world};
         use crate::ui::strategic_map::StrategicMapSession;
         use imperialism_core::{GameState, TurnContinuation};
 
@@ -167,7 +165,6 @@ mod tests {
         assert!(!world.contains_resource::<GameSession>());
         assert!(!world.contains_resource::<StrategicMapSession>());
         assert!(!world.contains_resource::<CityWindows>());
-        assert!(!world.contains_resource::<BattleReportPresentation>());
     }
 
     #[test]

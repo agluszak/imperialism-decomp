@@ -5,7 +5,9 @@ use crate::ui::generated;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, RetailTree};
 use crate::ui::session::{no_pending_transition, remove_game_session, screen_accepts_input};
-use crate::ui::window::{ModalWindows, bind_modal_keys, queue_screen_menu, window_accepts_input};
+use crate::ui::window::{
+    DialogChoice, ModalWindows, bind_modal_keys, queue_screen_menu, window_accepts_input,
+};
 use bevy::app::AppExit;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -163,7 +165,7 @@ fn bind_prompt(
     let body = assets.ui_string(0x2737, index);
     let linger = bind_linger_dialog(&mut commands, root, &tree);
     linger.set_confirmation_body(&mut commands, &assets, body);
-    let accept = move |_: On<Activate>,
+    let accept = move |_: On<DialogChoice>,
                        mut commands: Commands,
                        mut next: ResMut<NextState<AppState>>,
                        mut exit: MessageWriter<AppExit>| {
@@ -179,7 +181,7 @@ fn bind_prompt(
     };
     commands
         .entity(linger.okay)
-        .observe(accept.run_if(window_accepts_input(root).and_then(no_pending_transition)));
+        .observe(accept.run_if(no_pending_transition));
 }
 
 #[cfg(test)]

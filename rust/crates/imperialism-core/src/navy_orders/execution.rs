@@ -859,6 +859,7 @@ impl GameState {
                 })
                 .collect(),
             task_force_order: Some(order),
+            caption: None,
         }
     }
 

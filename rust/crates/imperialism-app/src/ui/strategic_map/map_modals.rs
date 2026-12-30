@@ -11,10 +11,10 @@ use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::resources::ShipTypeRetailResources;
 use crate::ui::retail::{RetailTextAssets, RetailTree};
 use crate::ui::window::{
-    bind_modal_keys, dismiss_on_activate, spawn_modal_window, window_accepts_input,
+    DialogChoice, bind_dialog_choice, bind_modal_keys, dismiss_on_activate, spawn_modal_window,
+    window_accepts_input,
 };
-use crate::ui::{GamePreferences, GameSession};
-use crate::ui::{RetailUiAssets, format_currency};
+use crate::ui::{GamePreferences, GameSession, RetailUiAssets, format_currency};
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
@@ -195,7 +195,7 @@ fn bind_added_map_modals(
     for root in &added {
         for tag in [fourcc!("okay"), fourcc!("end ")] {
             if let Some(entity) = tree.try_find(root, tag) {
-                dismiss_on_activate(&mut commands, entity, root);
+                bind_dialog_choice(&mut commands, entity, root);
                 bind_modal_keys(&mut commands, root, Some(entity), None);
                 break;
             }
@@ -296,7 +296,7 @@ fn bind_added_civilian_modals(
                 linger.set_title(&mut commands, &assets, title);
                 linger.set_confirmation_body(&mut commands, &assets, body);
                 commands.entity(linger.okay).observe(
-                    move |_: On<Activate>,
+                    move |_: On<DialogChoice>,
                           mut commands: Commands,
                           mut map: ResMut<StrategicMapSession>,
                           mut session: ResMut<GameSession>| {
@@ -509,9 +509,9 @@ fn bind_purchase_dialog(
     );
     linger.set_title(commands, assets, title);
     if affordable {
-        linger.set_body(commands, assets, body);
+        linger.set_confirmation_body(commands, assets, body);
         commands.entity(linger.okay).observe(
-            move |_: On<Activate>,
+            move |_: On<DialogChoice>,
                   mut map: ResMut<StrategicMapSession>,
                   mut session: ResMut<GameSession>,
                   mut audio: RetailAudioAssets,
@@ -800,7 +800,7 @@ fn bind_added_garrisons(
         }
         roster.bind(&mut commands, root, &tree);
         // TGarrisonView resolves all marked units together on closing the roster.
-        let close = move |_: On<Activate>,
+        let close = move |_: On<DialogChoice>,
                           mut commands: Commands,
                           prefs: Res<GamePreferences>,
                           mut session: ResMut<GameSession>| {
@@ -819,17 +819,15 @@ fn bind_added_garrisons(
         };
         commands
             .entity(tree.find(root, fourcc!("okay")))
-            .observe(close.run_if(window_accepts_input(root)));
+            .observe(close);
     }
     for (root, &GarrisonDisband(province)) in &confirmations {
         let linger = bind_linger_dialog(&mut commands, root, &tree);
         linger.set_confirmation_body(&mut commands, &assets, assets.ui_string(0x2746, 9));
-        let confirm = move |_: On<Activate>, mut session: ResMut<GameSession>| {
+        let confirm = move |_: On<DialogChoice>, mut session: ResMut<GameSession>| {
             session.game.disband_garrison_units(province);
         };
-        commands
-            .entity(linger.okay)
-            .observe(confirm.run_if(window_accepts_input(root)));
+        commands.entity(linger.okay).observe(confirm);
     }
 }
 

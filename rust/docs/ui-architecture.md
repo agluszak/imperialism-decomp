@@ -53,6 +53,16 @@ selection, window positions and other presentation state have a distinct
 screen-local resource/component owner. Hover, press, focus and slider state
 belong to the widget.
 
+Read the editor or checked controls when a form is accepted. Keep a value
+outside the widget only if it has a separate lifetime, such as a country
+name needed when returning from the map. A save editor owns its slot.
+A load confirmation keeps the slot that was selected when it opened.
+
+Battle reports store historical names and summaries on each
+`BattleReportSide`. Loading restores those strings, including empty ones.
+The report screen supplies localized captions for pending sides on first
+open. Clearing the reports also drops their captions.
+
 Bind interactions to direct typed operations. Constants used by one handler
 belong in its closure. The resulting coarse screen renderer reads the
 authoritative state and writes Bevy `Text`, `Node`, `Visibility`,
@@ -111,6 +121,13 @@ on each visit, such as town naming, uses a full transition.
 Modal input belongs to the foreground barrier. Menu actions that open a
 second dialog check the foreground again when the command runs, since an
 earlier activation can change the window order in the same frame.
+
+Use `bind_screen_action` when an activation must see earlier deferred
+widget writes or screen changes. It queues the action and checks that
+the control can still receive input when the action runs. A modal dialog
+resolves the first enabled foreground button, sends `DialogChoice` to it
+and closes the dialog. Bind the response to that choice so dismissal and
+confirmation cannot run as independent reactions to the same click.
 
 ## Generated hierarchy
 

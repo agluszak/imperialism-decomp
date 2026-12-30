@@ -9,7 +9,6 @@ impl LegacySaveV62 {
         state: &GameState,
         map_view_origin: TileId,
         city_windows: &CityWindowLayout,
-        battle_report_text: &[BattleReportText],
         help_index: &HelpIndex,
         settings: SavedSettings,
         label: &str,
@@ -165,7 +164,7 @@ impl LegacySaveV62 {
             map: map_dto(state.map(), map_view_origin),
             ocean: ocean_dto(state.ocean()),
             navy: navy_dto(state, &ship_ordinals),
-            army_reports: army_reports_from_state(state, battle_report_text),
+            army_reports: army_reports_from_state(state),
             major_nations,
             minor_nations,
             help: help_index.clone(),
@@ -1214,26 +1213,19 @@ fn optional_commodity_i16(commodity: Option<TradeCommodity>) -> i16 {
     commodity.map(trade_commodity_i16).unwrap_or(-10)
 }
 
-fn army_reports_from_state(
-    state: &GameState,
-    battle_report_text: &[BattleReportText],
-) -> Vec<LegacyBattleReport> {
+fn army_reports_from_state(state: &GameState) -> Vec<LegacyBattleReport> {
     state
         .battle_reports()
         .iter()
-        .enumerate()
-        .map(|(index, report)| {
+        .map(|report| {
             let (kind, node_id) = battle_report_kind_to_retail(report.kind);
             let sides = [BattleReportSideSlot::Left, BattleReportSideSlot::Right].map(|slot| {
                 let side = &report.sides[slot];
-                let text = battle_report_text
-                    .get(index)
-                    .map(|text| text[slot].clone())
-                    .unwrap_or_default();
+                let caption = side.caption.clone().unwrap_or_default();
                 LegacyBattleReportSide {
                     nation: side.nation.get(),
-                    name: text.name,
-                    overlay: text.overlay,
+                    name: caption.name,
+                    overlay: caption.overlay,
                     children: side
                         .children
                         .iter()

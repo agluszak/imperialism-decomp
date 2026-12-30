@@ -1,6 +1,6 @@
 use super::generated;
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
-use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
+use super::window::{bind_dialog_choice, bind_modal_keys, queue_screen_menu, spawn_modal_window};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -40,6 +40,15 @@ pub struct LingerControls {
     pub okay: Entity,
     pub cancel: Entity,
     pub coat: Entity,
+}
+
+/// A screen notice cannot open on top of another dialog in the same flush.
+pub(super) fn queue_screen_notice(commands: &mut Commands, extra: impl Bundle, screen: AppState) {
+    queue_screen_menu(
+        commands,
+        generated::linger_2020(),
+        (extra, DespawnOnExit(screen)),
+    );
 }
 
 pub fn spawn_linger_dialog(
@@ -91,8 +100,9 @@ pub fn bind_linger_dialog(
         cancel: view.find(fourcc!("cncl")),
         coat: view.find(fourcc!("coat")),
     };
-    dismiss_on_activate(commands, controls.okay, root);
-    dismiss_on_activate(commands, controls.cancel, root);
+    for button in [controls.okay, controls.cancel] {
+        bind_dialog_choice(commands, button, root);
+    }
     bind_modal_keys(commands, root, Some(controls.okay), Some(controls.cancel));
     controls
 }

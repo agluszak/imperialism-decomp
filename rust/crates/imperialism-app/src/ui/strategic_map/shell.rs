@@ -205,17 +205,10 @@ fn on_end_turn(
     _activate: On<Activate>,
     turn: TurnResponse,
     preferences: Res<crate::ui::GamePreferences>,
-    mut reports: ResMut<crate::ui::BattleReportPresentation>,
 ) {
     turn.answer(|game| {
         game.set_turn_music_enabled(preferences.music_volume() != 0);
-        let stop = game.finish_player_orders(preferences.turn_alerts_enabled());
-        // A warning leaves the current reports available. Only accepted
-        // orders begin a new batch, even when the page count stays the same.
-        if !matches!(stop, imperialism_core::TurnStop::TurnAlerts(_)) {
-            reports.0.clear();
-        }
-        stop
+        game.finish_player_orders(preferences.turn_alerts_enabled())
     });
 }
 
@@ -404,13 +397,12 @@ mod tests {
     }
 
     #[test]
-    fn loaded_report_captions_survive_a_resave_but_expire_when_orders_are_accepted() {
-        use crate::ui::{BattleReportPresentation, GamePreferences, test_support};
+    fn loaded_report_captions_survive_a_resave_and_expire_with_their_reports() {
+        use crate::ui::{GamePreferences, test_support};
         use imperialism_core::{
-            BattleReport, BattleReportKind, BattleReportSide, BattleReportSideSlot,
-            BattleReportSideTable, GameState, LandBattleOutcome, ProvinceId,
+            BattleReport, BattleReportCaption, BattleReportKind, BattleReportSide,
+            BattleReportSideSlot, BattleReportSideTable, GameState, LandBattleOutcome, ProvinceId,
         };
-        use imperialism_formats::{BattleReportSideText, BattleReportText};
 
         let mut parts = test_support::beginning_of_game_parts();
         parts.battle_reports = vec![BattleReport {
@@ -421,21 +413,17 @@ mod tests {
                 nation: NationId::new(id),
                 children: vec![],
                 task_force_order: None,
+                caption: Some(BattleReportCaption {
+                    name: if id == 0 { "Old left" } else { "Old right" }.into(),
+                    overlay: "Imported".into(),
+                }),
             })),
         }];
         let game = GameState::from_parts(parts);
-        let text = BattleReportText::from_array(["Old left", "Old right"].map(|name| {
-            BattleReportSideText {
-                name: name.into(),
-                overlay: "Imported".into(),
-            }
-        }));
-        let captured = BattleReportPresentation(vec![text.clone()]);
         let bytes = imperialism_formats::write_game_state(
             &game,
             test_support::beginning_map_view_origin(),
             &default(),
-            &captured.0,
             &default(),
             default(),
             "Battle",
@@ -444,7 +432,7 @@ mod tests {
         let loaded =
             imperialism_formats::load_game_from_bytes(&bytes, test_support::beginning_context())
                 .unwrap();
-        assert_eq!(loaded.battle_report_text, vec![text]);
+        assert_eq!(loaded.game.battle_reports(), game.battle_reports());
 
         let mut app = App::new();
         app.insert_resource(State::new(AppState::StrategicMap))
@@ -457,8 +445,9 @@ mod tests {
         app.world_mut().flush();
         assert!(
             app.world()
-                .resource::<BattleReportPresentation>()
-                .0
+                .resource::<GameSession>()
+                .game
+                .battle_reports()
                 .is_empty()
         );
     }
