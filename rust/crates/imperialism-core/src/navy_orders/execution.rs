@@ -76,14 +76,18 @@ impl GameState {
         }
     }
 
-    /// Continues the retained `CarryOutOrders` scan after the tactical naval
-    /// battle has applied its outcome to the two authoritative task forces.
-    pub fn resume_after_naval_battle(&mut self) -> crate::TurnStop {
+    /// Commit the completed encounter once, then resume the retained orders scan.
+    pub(super) fn resume_after_naval_battle(&mut self) -> crate::TurnStop {
         let crate::turn_flow::TurnContinuation::NavalBattle(continuation) =
             std::mem::take(&mut self.continuation)
         else {
             panic!("naval-battle resume requires a navy-orders continuation");
         };
+        continuation
+            .navy_battle
+            .as_ref()
+            .expect("completed naval battle")
+            .commit_outcome(self, &continuation.battle);
         if let Some(continuation) = self.resume_navy_orders(continuation) {
             self.continuation = crate::turn_flow::TurnContinuation::NavalBattle(continuation);
         }
