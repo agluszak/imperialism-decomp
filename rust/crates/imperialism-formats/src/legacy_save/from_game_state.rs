@@ -279,24 +279,19 @@ fn country_dto(
 }
 
 fn military_unit_dto(id: MilitaryUnitId, unit: &MilitaryUnitState) -> LegacyMilitaryUnit {
+    let province_id = |province: Option<ProvinceId>| option_i16(province.map(ProvinceId::get));
     LegacyMilitaryUnit {
         unit_type: i16::from(unit.unit_type().retail()),
-        stationed_province: option_i16(unit.stationed_province().map(ProvinceId::get)),
-        order_target: option_i16(unit.order().target().map(ProvinceId::get)),
+        stationed_province: province_id(unit.stationed_province()),
+        order_target: province_id(unit.order().target),
         owner_nation: i16::from(unit.owner_nation().get()),
         roster_id: unit.roster_id(),
         registered: u8::from(unit.registered()),
-        order: unit.order().code().get(),
+        order: i32::from(unit.order().code),
         persistent_id: id.get(),
         name: unit.name().to_owned(),
-        order_target_tiles: unit
-            .order()
-            .targets()
-            .map(|province| option_i16(province.map(ProvinceId::get))),
-        order_target_mirrors: unit
-            .order()
-            .target_mirrors()
-            .map(|province| option_i16(province.map(ProvinceId::get))),
+        order_target_tiles: unit.order().targets.map(province_id),
+        order_target_mirrors: unit.order().target_mirrors.map(province_id),
         strength: unit.strength(),
         era: unit.era().retail(),
         experience: unit.experience(),

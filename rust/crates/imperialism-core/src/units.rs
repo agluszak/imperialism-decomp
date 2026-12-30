@@ -436,6 +436,28 @@ pub struct MilitaryUnitState {
 }
 
 impl MilitaryUnitState {
+    pub(crate) fn spawn(
+        nation: NationId,
+        unit_type: MilitaryUnitKind,
+        stationed_province: Option<ProvinceId>,
+        code: MilitaryOrderCode,
+    ) -> Self {
+        Self {
+            nation,
+            unit_type,
+            stationed_province,
+            order: MilitaryOrder::at(code, stationed_province),
+            owner_nation: nation,
+            roster_id: 0,
+            registered: true,
+            name: String::new(),
+            strength: 500,
+            era: unit_type.spawn_era(),
+            experience: 0,
+            battle_flags: 0,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         nation: NationId,
@@ -516,9 +538,36 @@ impl MilitaryUnitState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum MilitaryOrder {
+/// The current order and destination can change independently of either saved path.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(from = "CapturedMilitaryOrder", into = "CapturedMilitaryOrder")]
+pub struct MilitaryOrder {
+    pub code: MilitaryOrderCode,
+    pub target: Option<ProvinceId>,
+    pub targets: [Option<ProvinceId>; 3],
+    pub target_mirrors: [Option<ProvinceId>; 3],
+}
+
+impl MilitaryOrder {
+    pub const fn at(code: MilitaryOrderCode, province: Option<ProvinceId>) -> Self {
+        Self {
+            code,
+            target: None,
+            targets: [province; 3],
+            target_mirrors: [province; 3],
+        }
+    }
+
+    pub(crate) fn set(&mut self, code: MilitaryOrderCode, target: Option<ProvinceId>) {
+        self.code = code;
+        self.target = target;
+    }
+}
+
+// CaptureMilitaryOrder omits the code only for idle units without a destination.
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum CapturedMilitaryOrder {
     Idle {
         targets: [Option<ProvinceId>; 3],
         target_mirrors: [Option<ProvinceId>; 3],
@@ -531,64 +580,62 @@ pub enum MilitaryOrder {
     },
 }
 
-impl MilitaryOrder {
-    pub const fn idle(
-        targets: [Option<ProvinceId>; 3],
-        target_mirrors: [Option<ProvinceId>; 3],
-    ) -> Self {
-        Self::Idle {
-            targets,
-            target_mirrors,
+impl From<CapturedMilitaryOrder> for MilitaryOrder {
+    fn from(order: CapturedMilitaryOrder) -> Self {
+        match order {
+            CapturedMilitaryOrder::Idle {
+                targets,
+                target_mirrors,
+            } => Self {
+                targets,
+                target_mirrors,
+                ..Self::default()
+            },
+            CapturedMilitaryOrder::Retail {
+                code,
+                target,
+                targets,
+                target_mirrors,
+            } => Self {
+                code,
+                target,
+                targets,
+                target_mirrors,
+            },
         }
     }
+}
 
-    pub const fn retail(
-        code: MilitaryOrderCode,
-        target: Option<ProvinceId>,
-        targets: [Option<ProvinceId>; 3],
-        target_mirrors: [Option<ProvinceId>; 3],
-    ) -> Self {
-        Self::Retail {
+impl From<MilitaryOrder> for CapturedMilitaryOrder {
+    fn from(order: MilitaryOrder) -> Self {
+        let MilitaryOrder {
             code,
             target,
             targets,
             target_mirrors,
-        }
-    }
-
-    pub const fn targets(&self) -> &[Option<ProvinceId>; 3] {
-        match self {
-            Self::Idle { targets, .. } | Self::Retail { targets, .. } => targets,
-        }
-    }
-
-    pub const fn target_mirrors(&self) -> &[Option<ProvinceId>; 3] {
-        match self {
-            Self::Idle { target_mirrors, .. } | Self::Retail { target_mirrors, .. } => {
-                target_mirrors
+        } = order;
+        if code == MilitaryOrderCode::Idle && target.is_none() {
+            Self::Idle {
+                targets,
+                target_mirrors,
             }
-        }
-    }
-
-    pub const fn target(&self) -> Option<ProvinceId> {
-        match *self {
-            Self::Idle { .. } => None,
-            Self::Retail { target, .. } => target,
-        }
-    }
-
-    pub const fn code(&self) -> MilitaryOrderCode {
-        match *self {
-            Self::Idle { .. } => MilitaryOrderCode::Idle,
-            Self::Retail { code, .. } => code,
+        } else {
+            Self::Retail {
+                code,
+                target,
+                targets,
+                target_mirrors,
+            }
         }
     }
 }
 
 /// Land-unit order discriminator recovered from retail `UnitOrder`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "i32", into = "i32")]
 #[repr(i32)]
 pub enum MilitaryOrderCode {
+    #[default]
     Idle = 0,
     Redeploy = 1,
     Sleep = 2,
@@ -596,56 +643,24 @@ pub enum MilitaryOrderCode {
     Done = 4,
 }
 
-impl MilitaryOrderCode {
-    pub fn from_retail(value: i32) -> Self {
-        match value {
-            0 => Self::Idle,
-            1 => Self::Redeploy,
-            2 => Self::Sleep,
-            3 => Self::Latr,
-            4 => Self::Done,
-            _ => panic!("unrecovered military order code {value}"),
-        }
-    }
+impl TryFrom<i32> for MilitaryOrderCode {
+    type Error = &'static str;
 
-    pub const fn get(self) -> i32 {
-        match self {
-            Self::Idle => 0,
-            Self::Redeploy => 1,
-            Self::Sleep => 2,
-            Self::Latr => 3,
-            Self::Done => 4,
+    fn try_from(value: i32) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Idle),
+            1 => Ok(Self::Redeploy),
+            2 => Ok(Self::Sleep),
+            3 => Ok(Self::Latr),
+            4 => Ok(Self::Done),
+            _ => Err("invalid military order code"),
         }
     }
 }
 
 impl From<MilitaryOrderCode> for i32 {
     fn from(code: MilitaryOrderCode) -> Self {
-        code.get()
-    }
-}
-
-impl From<i32> for MilitaryOrderCode {
-    fn from(value: i32) -> Self {
-        Self::from_retail(value)
-    }
-}
-
-impl Serialize for MilitaryOrderCode {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        self.get().serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for MilitaryOrderCode {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        i32::deserialize(deserializer).map(Self::from_retail)
+        code as i32
     }
 }
 
@@ -755,5 +770,48 @@ impl CivilianUnitState {
 
     pub const fn registered(&self) -> bool {
         self.registered
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{from_value, json, to_value};
+
+    #[test]
+    fn native_idle_orders_distinguish_a_live_destination() {
+        let mut capture = json!({
+            "kind": "idle", "targets": [1, null, 2], "target_mirrors": [null, 3, 1]
+        });
+        let idle: MilitaryOrder = from_value(capture.clone()).unwrap();
+        assert_eq!(idle.code, MilitaryOrderCode::Idle);
+        assert_eq!(idle.target, None);
+        assert_eq!(to_value(idle).unwrap(), capture);
+
+        capture["kind"] = json!("retail");
+        capture["code"] = json!(0);
+        capture["target"] = json!(2);
+        let targeted: MilitaryOrder = from_value(capture.clone()).unwrap();
+        assert_eq!(
+            targeted,
+            MilitaryOrder {
+                target: Some(ProvinceId::new(2)),
+                ..idle
+            }
+        );
+        assert_eq!(to_value(targeted).unwrap(), capture);
+    }
+
+    #[test]
+    fn native_orders_reject_missing_or_inconsistent_discriminators() {
+        let mut capture = json!({"targets": [1, 2, 3], "target_mirrors": [3, 2, 1]});
+        assert!(from_value::<MilitaryOrder>(capture.clone()).is_err());
+        capture["kind"] = json!("retail");
+        assert!(from_value::<MilitaryOrder>(capture.clone()).is_err());
+        capture["code"] = json!(5);
+        assert!(from_value::<MilitaryOrder>(capture.clone()).is_err());
+        capture["kind"] = json!("idle");
+        capture["code"] = json!(1);
+        assert!(from_value::<MilitaryOrder>(capture).is_err());
     }
 }

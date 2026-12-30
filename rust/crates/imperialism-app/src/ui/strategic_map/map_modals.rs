@@ -790,7 +790,7 @@ fn bind_added_garrisons(
                         let Some(state) = session.game.military_unit(unit) else {
                             return;
                         };
-                        let kind = garrison_order_text(&assets, state.order().code());
+                        let kind = garrison_order_text(&assets, state.order().code);
                         if let Ok(mut text) = texts.get_mut(activate.entity) {
                             text.0 = format!("{}\n{kind}", state.name());
                         }
@@ -1358,7 +1358,7 @@ fn spawn_roster_title(
 }
 
 fn garrison_order_text(assets: &crate::RetailAssetsResource, order: MilitaryOrderCode) -> String {
-    assets.get_string(0x272c, order.get() as u16)
+    assets.get_string(0x272c, order as u16)
 }
 
 fn navy_roster_type_label(assets: &crate::RetailAssetsResource, ship_type: ShipType) -> String {

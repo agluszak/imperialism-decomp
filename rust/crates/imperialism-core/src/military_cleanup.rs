@@ -1544,7 +1544,7 @@ mod tests {
                 nation.nation(),
                 kind,
                 Some(province),
-                MilitaryOrder::idle([Some(province); 3], [Some(province); 3]),
+                MilitaryOrder::at(MilitaryOrderCode::Idle, Some(province)),
                 nation.nation(),
                 0,
                 true,

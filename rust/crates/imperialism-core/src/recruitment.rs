@@ -400,24 +400,15 @@ impl GameState {
         if let Some((home_province, experienced)) = military_start {
             for _ in 0..pending_delta {
                 let id = self.unit_ids.next_military();
-                let experience = if experienced { 100 } else { 0 };
-                let unit = MilitaryUnitState {
-                    nation: nation_id,
-                    unit_type: unit_kind,
-                    stationed_province: Some(home_province),
-                    order: crate::MilitaryOrder::idle(
-                        [Some(home_province); 3],
-                        [Some(home_province); 3],
-                    ),
-                    owner_nation: nation_id,
-                    roster_id: 0,
-                    registered: true,
-                    name: String::new(),
-                    strength: 500,
-                    era: unit_kind.spawn_era(),
-                    experience,
-                    battle_flags: 0,
-                };
+                let mut unit = MilitaryUnitState::spawn(
+                    nation_id,
+                    unit_kind,
+                    Some(home_province),
+                    MilitaryOrderCode::Idle,
+                );
+                if experienced {
+                    unit.experience = 100;
+                }
                 self.military_units.insert(id, unit);
 
                 let pending = self.nations.majors[&nation].economy.pending_actions
