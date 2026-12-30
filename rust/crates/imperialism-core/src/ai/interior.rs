@@ -729,39 +729,28 @@ impl GameState {
     ) {
         let mut priority = ExpandableFacility::ALL;
         let oil = self.technology.researched(nation, Technology::OilDrilling);
+        let deficits = &mut self.nations.majors[&nation]
+            .economy
+            .interior_civilian
+            .production_deficit_by_slot;
         if !oil {
-            let deficits = &mut self.nations.majors[&nation]
-                .economy
-                .interior_civilian
-                .production_deficit_by_slot;
             deficits[CityFacilitySlot::OilRefinery] = -1;
         }
-        for destination in 0..6 {
-            let mut best = destination;
-            for candidate in destination + 1..7 {
-                let deficits = &self.nations.majors[&nation]
-                    .economy
-                    .interior_civilian
-                    .production_deficit_by_slot;
+        // Each swap changes the later ties and thus the number of CRT draws.
+        for destination in 0..priority.len() {
+            for candidate in destination + 1..priority.len() {
                 let candidate_score = deficits[priority[candidate].slot()];
-                let best_score = deficits[priority[best].slot()];
+                let best_score = deficits[priority[destination].slot()];
                 if candidate_score > best_score
                     || (candidate_score == best_score && self.rng.next_crt_rand() & 1 != 0)
                 {
-                    best = candidate;
+                    priority.swap(destination, candidate);
                 }
             }
-            priority.swap(destination, best);
         }
 
         let best_facility = priority[0];
-        let selected = if self.nations.majors[&nation]
-            .economy
-            .interior_civilian
-            .production_deficit_by_slot[best_facility.slot()]
-            == 0
-            && self.turn.economic_turn & 1 != 0
-        {
+        let selected = if deficits[best_facility.slot()] == 0 && self.turn.economic_turn & 1 != 0 {
             let choice = self.rng.next_crt_rand() % if oil { 4 } else { 3 };
             let selected = if choice == 3 {
                 ExpandableFacility::OilRefinery
@@ -1170,33 +1159,25 @@ impl GameState {
     }
 
     pub(crate) fn determine_ai_trade_bid(&mut self, nation: MajorNationId) {
-        let cotton = self.nations.majors[&nation]
-            .economy
-            .interior_civilian
-            .resource_order_metrics[ResourceKind::Cotton];
-        let wool = self.nations.majors[&nation]
-            .economy
-            .interior_civilian
-            .resource_order_metrics[ResourceKind::Wool];
-        if cotton != 0 || wool != 0 {
-            let delta = i16::from(self.rng.next_crt_rand() % 100 >= 75);
-            self.nations.majors[&nation]
-                .economy
-                .foreign_trade
-                .purchase_priority[TradeCommodity::Cotton] += delta;
+        let economy = &mut self.nations.major_mut(nation).economy;
+        let metrics = &economy.interior_civilian.resource_order_metrics;
+        let priority = &mut economy.foreign_trade.purchase_priority;
+        let cotton = metrics[ResourceKind::Cotton];
+        if cotton != 0 || metrics[ResourceKind::Wool] != 0 {
+            // Both choices use the cotton metric, even when only wool triggered the roll.
+            let commodity = if self.rng.next_crt_rand() % 100 >= 75 {
+                TradeCommodity::Wool
+            } else {
+                TradeCommodity::Cotton
+            };
+            priority[commodity] = priority[commodity].wrapping_add(cotton);
         }
         for resource in ResourceKind::INDUSTRIAL_RAW {
-            let delta = self.nations.majors[&nation]
-                .economy
-                .interior_civilian
-                .resource_order_metrics[resource];
+            let delta = metrics[resource];
             if delta != 0 {
                 let commodity = TradeCommodity::from_resource(resource)
                     .expect("industrial raw resource has a trade row");
-                self.nations.majors[&nation]
-                    .economy
-                    .foreign_trade
-                    .purchase_priority[commodity] += delta;
+                priority[commodity] = priority[commodity].wrapping_add(delta);
             }
         }
 

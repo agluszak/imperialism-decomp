@@ -401,6 +401,54 @@ mod tests {
     }
 
     #[test]
+    fn ai_textile_roll_chooses_the_commodity_and_uses_the_cotton_amount() {
+        let nation = MajorNationId::new(0);
+        // The first CRT draws for 11 and 42 end in 74 and 75 respectively.
+        for (seed, cotton, wool, expected) in
+            [(11, 4, 0, (4, 0)), (42, 4, 1, (0, 4)), (42, 0, 3, (0, 0))]
+        {
+            let mut state = game_state();
+            let major = state.nations.major_mut(nation);
+            let metrics = &mut major.economy.interior_civilian.resource_order_metrics;
+            metrics[ResourceKind::Cotton] = cotton;
+            metrics[ResourceKind::Wool] = wool;
+            state.rng.seed_crt(seed);
+            let mut expected_rng = state.rng;
+            expected_rng.next_crt_rand();
+            state.determine_ai_trade_bid(nation);
+            let major = state.nations.major(nation);
+            let priority = &major.economy.foreign_trade.purchase_priority;
+            assert_eq!(
+                (
+                    priority[TradeCommodity::Cotton],
+                    priority[TradeCommodity::Wool]
+                ),
+                expected
+            );
+            assert_eq!(state.rng, expected_rng);
+        }
+    }
+
+    #[test]
+    fn ai_expansion_breaks_ties_after_each_swap() {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        let major = state.nations.major_mut(nation);
+        let deficits = &mut major.economy.interior_civilian.production_deficit_by_slot;
+        deficits[CityFacilitySlot::SteelMill] = 1;
+        deficits[CityFacilitySlot::LumberMill] = 1;
+        deficits[CityFacilitySlot::FurnitureFactory] = 2;
+        state.rng.seed_crt(1_053_939_610);
+        state.choose_ai_expansion(nation, None);
+        let minister = &state.nations.major(nation).economy.interior_civilian;
+        assert_eq!(
+            minister.city_order_demand.expansions[ExpandableFacility::LumberMill],
+            1
+        );
+        assert_eq!(state.rng.next_crt_rand(), 22_565);
+    }
+
+    #[test]
     fn ai_consumes_queued_army_and_ship_requests_at_the_first_eligible_turn() {
         let mut state = game_state();
         let nation = MajorNationId::new(0);

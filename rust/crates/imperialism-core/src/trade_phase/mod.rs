@@ -379,12 +379,14 @@ impl GameState {
         buyer: MajorNationId,
         commodity: TradePartnerCommodity,
         split: i16,
-    ) {
-        if self.foreign_trade(buyer).trade_partner_enabled[commodity] {
-            let trade = self.foreign_trade_mut(buyer);
-            trade.capability_flag_16 = split;
-            trade.trade_partner_enabled[commodity] = false;
+    ) -> bool {
+        let trade = self.foreign_trade_mut(buyer);
+        if !trade.trade_partner_enabled[commodity] {
+            return false;
         }
+        trade.capability_flag_16 = split;
+        trade.trade_partner_enabled[commodity] = false;
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -546,6 +548,69 @@ pub(super) fn compare_relationship(a_key: i16, b_key: i16, rng: &mut RngState) -
 mod tests {
     use super::*;
     use crate::test_support::game_state;
+
+    #[test]
+    fn bill_applies_the_timber_minimum_only_to_the_first_offer() {
+        let mut state = game_state();
+        let buyer = MajorNationId::new(1);
+        let mut phase = TradePhase::default();
+        state.market.rows[TradeCommodity::Coal].price = 105;
+        state.market.rows[TradeCommodity::Iron].price = 105;
+        let economy = &mut state.nations.major_mut(buyer).economy;
+        economy.foreign_minister_personality = ForeignMinisterPersonality::Bill;
+        economy.capacities.available_merchant = 2;
+        for (seller, amount) in [(17, 1), (19, 11)] {
+            state.ai_reply_to_trade_offer(
+                buyer,
+                NationId::new(seller),
+                amount,
+                101,
+                TradeCommodity::Timber,
+                &mut phase,
+            );
+            let economy = &state.nations.major(buyer).economy;
+            assert_eq!(economy.purchased_items_by_resource[ResourceKind::Timber], 1);
+            assert_eq!(economy.capacities.available_merchant, 1);
+            assert_eq!(economy.foreign_trade.capability_flag_16, 0);
+        }
+    }
+
+    #[test]
+    fn arms_only_consumes_partner_flags_for_shared_quotas() {
+        let buyer = MajorNationId::new(1);
+        for advanced in [false, true] {
+            let mut state = game_state();
+            let mut phase = TradePhase::default();
+            if advanced {
+                state.technology.research_status_by_nation[buyer][Technology::OilDrilling] =
+                    TechnologyResearchStatus::Researched;
+            }
+            let economy = &mut state.nations.major_mut(buyer).economy;
+            economy.foreign_minister_personality = ForeignMinisterPersonality::Arms;
+            economy.capacities.available_merchant = 12;
+            for commodity in [
+                TradeCommodity::Cotton,
+                TradeCommodity::Iron,
+                TradeCommodity::Steel,
+            ] {
+                state.ai_reply_to_trade_offer(
+                    buyer,
+                    NationId::new(17),
+                    1,
+                    101,
+                    commodity,
+                    &mut phase,
+                );
+            }
+            let enabled = &state.foreign_trade(buyer).trade_partner_enabled;
+            assert_eq!(enabled[TradePartnerCommodity::Cotton], advanced);
+            assert_eq!(enabled[TradePartnerCommodity::Iron], !advanced);
+            assert_eq!(
+                (phase.arms_basic_split, phase.arms_advanced_split),
+                if advanced { (0, 1) } else { (1, 0) }
+            );
+        }
+    }
 
     #[test]
     fn deal_order_breaks_exact_ties_newest_first_and_skips_empty_categories() {
