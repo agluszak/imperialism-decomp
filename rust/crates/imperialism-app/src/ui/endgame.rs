@@ -28,7 +28,9 @@ impl Plugin for EndgamePlugin {
         app.add_systems(OnEnter(AppState::OpeningCinematic), spawn_opening_cinematic)
             .add_systems(
                 Update,
-                pump_opening_cinematic.run_if(in_state(AppState::OpeningCinematic)),
+                cinematic_skip_requested
+                    .pipe(pump_opening_cinematic)
+                    .run_if(in_state(AppState::OpeningCinematic)),
             )
             .add_systems(
                 OnEnter(AppState::GameScore),
@@ -114,21 +116,32 @@ fn spawn_opening_cinematic(
     ));
 }
 
-fn pump_opening_cinematic(
-    active: Single<(&MovieBackend, &ImageNode)>,
+fn cinematic_skip_requested(
+    screen: Res<State<AppState>>,
+    session: Option<Res<GameSession>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+) -> bool {
+    // PreUpdate can dismiss a dialog and start a movie in the same frame.
+    // That activation belongs to the dialog. The startup movie has no caller.
+    if session.is_some() && screen.is_changed() {
+        return false;
+    }
+    keyboard.just_pressed(KeyCode::Escape)
+        || keyboard.just_pressed(KeyCode::Space)
+        || keyboard.just_pressed(KeyCode::Enter)
+        || keyboard.just_pressed(KeyCode::NumpadEnter)
+        || mouse.get_just_pressed().next().is_some()
+}
+
+fn pump_opening_cinematic(
+    In(skip): In<bool>,
+    active: Single<(&MovieBackend, &ImageNode)>,
     mut images: ResMut<Assets<Image>>,
     session: Option<ResMut<GameSession>>,
     navigation: TurnNavigation,
 ) {
     let (movie, node) = active.into_inner();
-    let skip = keyboard.just_pressed(KeyCode::Escape)
-        || keyboard.just_pressed(KeyCode::Space)
-        || keyboard.just_pressed(KeyCode::Enter)
-        || keyboard.just_pressed(KeyCode::NumpadEnter)
-        || mouse.get_just_pressed().next().is_some();
-
     if !skip {
         let image = images.get_mut(&node.image).expect("live movie image");
         match movie.update_image(image, Duration::ZERO) {
@@ -256,6 +269,80 @@ fn persist_high_score(path: &std::path::Path, score: i32, name: &str) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn enter_dismissing_bankruptcy_does_not_skip_the_loss_movie() -> anyhow::Result<()> {
+        use crate::ui::{self, test_support, window::ModalWindow};
+        use bevy::input::{
+            ButtonState,
+            keyboard::{Key, KeyboardInput},
+        };
+        use bevy::input_focus::FocusedInput;
+
+        let mut parts = test_support::beginning_of_game_parts();
+        parts.continuation = TurnContinuation::DebtNotices([DebtNotice::Bankruptcy].into());
+        let mut app = test_support::retail_app(AppState::DebtNotice)?;
+        ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        app.add_plugins(ui::TurnMessagesPlugin)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            // Exercise the real skip and close paths without requiring a movie decoder.
+            .add_systems(
+                Update,
+                finish_opening_cinematic
+                    .run_if(in_state(AppState::OpeningCinematic))
+                    .run_if(cinematic_skip_requested),
+            );
+        app.update();
+
+        let world = app.world_mut();
+        let modal = world
+            .query_filtered::<Entity, With<ModalWindow>>()
+            .single(world)?;
+        let window = world.spawn(Window::default()).id();
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Enter);
+        world.trigger(FocusedInput::new(
+            modal,
+            KeyboardInput {
+                key_code: KeyCode::Enter,
+                logical_key: Key::Enter,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window,
+            },
+            window,
+        ));
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<AppState>>().get(),
+            AppState::OpeningCinematic
+        );
+        assert_eq!(
+            app.world()
+                .resource::<GameSession>()
+                .game
+                .opening_cinematic_movie(),
+            CinematicKind::Lose
+        );
+        assert!(matches!(
+            app.world().resource::<NextState<AppState>>(),
+            NextState::Unchanged
+        ));
+
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.reset_all();
+        keys.press(KeyCode::Enter);
+        app.update();
+        assert!(matches!(
+            app.world().resource::<NextState<AppState>>(),
+            NextState::Pending(AppState::MainMenu)
+        ));
+        Ok(())
+    }
 
     #[test]
     fn score_multipliers_omit_trailing_zero() {
