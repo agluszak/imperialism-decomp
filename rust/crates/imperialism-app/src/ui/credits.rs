@@ -1,6 +1,6 @@
 use super::generated;
 use super::retail::{RetailTextAssets, RetailTree};
-use super::session::screen_accepts_input;
+use super::session::{ScreenAction, screen_control_accepts_input};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -27,7 +27,7 @@ impl Plugin for CreditsPlugin {
             OnEnter(AppState::Credits),
             (spawn_credits, bind_credits).chain(),
         )
-        .add_systems(Update, advance_credits.run_if(in_state(AppState::Credits)));
+        .add_systems(Update, consume_request.run_if(in_state(AppState::Credits)));
     }
 }
 
@@ -60,21 +60,30 @@ fn bind_credits(
     let advance = |event: On<Activate>, mut commands: Commands| {
         commands.entity(event.entity).insert(AdvanceCredits);
     };
+    let button = view.find(fourcc!("main"));
     commands
-        .entity(view.find(fourcc!("main")))
+        .entity(button)
         .insert((Button, CreditsPage::First(columns)))
-        .observe(advance.run_if(screen_accepts_input()))
+        .observe(advance.run_if(screen_control_accepts_input(button)))
+        .observe(advance_credits.run_if(screen_control_accepts_input(button)))
         .remove::<InteractionDisabled>();
 }
 
+fn consume_request(mut commands: Commands, button: Single<Entity, With<AdvanceCredits>>) {
+    // Drop blocked presses too, so dismissing a modal cannot replay them.
+    commands.entity(*button).remove::<AdvanceCredits>();
+    commands.trigger(ScreenAction { entity: *button });
+}
+
 fn advance_credits(
+    press: On<ScreenAction>,
     mut commands: Commands,
-    request: Single<(Entity, &CreditsPage), With<AdvanceCredits>>,
+    pages: Query<&CreditsPage>,
     assets: Res<crate::RetailAssetsResource>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    let (button, page) = request.into_inner();
-    commands.entity(button).remove::<AdvanceCredits>();
+    let button = press.entity;
+    let Ok(page) = pages.get(button) else { return };
     let CreditsPage::First(columns) = *page else {
         next.set(AppState::StrategicMap);
         return;
@@ -114,6 +123,30 @@ mod tests {
             panic!("credits start on the first page");
         };
         let columns = *columns;
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.world_mut().trigger(Activate { entity: button });
+        app.update();
+        assert!(matches!(
+            app.world().get::<CreditsPage>(button),
+            Some(CreditsPage::First(_))
+        ));
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+
+        app.world_mut().trigger(Activate { entity: button });
+        app.world_mut().flush();
+        let modal = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
+        app.update();
+        app.world_mut().despawn(modal);
+        app.update();
+        assert!(matches!(
+            app.world().get::<CreditsPage>(button),
+            Some(CreditsPage::First(_))
+        ));
+
         for (page, ids) in [[0xfb0, 0xfb1], [0xfb2, 0xfb3]].into_iter().enumerate() {
             let assets = app.world().resource::<crate::RetailAssetsResource>();
             for (column, id) in columns.into_iter().zip(ids) {

@@ -2,13 +2,12 @@
 
 use super::generated;
 use super::retail::{RetailTextAssets, RetailTree};
-use super::session::{GameSession, TurnNavigation, TurnResponse};
+use super::session::{GameSession, ScreenAction, TurnNavigation, TurnResponse, bind_screen_action};
 use crate::media::{MovieBackend, MusicDirector};
 use crate::ui::load_save::SaveDirectory;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui::widget::NodeImageMode;
-use bevy::ui_widgets::Activate;
 use imperialism_core::*;
 use imperialism_formats::{
     FourCc, MovieId, OverwritePolicy, RetailTextStylePreset, SaveFileError, empty_high_score_table,
@@ -177,9 +176,11 @@ fn bind_game_score(
     assets: RetailTextAssets,
 ) {
     let view = tree.view(*root);
-    commands
-        .entity(view.find(fourcc!("done")))
-        .observe(on_game_score_close);
+    bind_screen_action(
+        &mut commands,
+        view.find(fourcc!("done")),
+        on_game_score_close,
+    );
     let game = &session.game;
     let Some(nation) = MajorNationId::from_nation(game.turn().active_nation) else {
         return;
@@ -250,7 +251,7 @@ const SCORE_ROWS: [(FourCc, FourCc); 12] = [
     (fourcc!("scrl"), fourcc!("numl")),
 ];
 
-fn on_game_score_close(_activate: On<Activate>, turn: TurnResponse) {
+fn on_game_score_close(_: On<ScreenAction>, turn: TurnResponse) {
     turn.answer(GameState::close_game_score);
 }
 
@@ -269,6 +270,47 @@ fn persist_high_score(path: &std::path::Path, score: i32, name: &str) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn covered_score_screens_preserve_the_endgame_until_dismissed() -> anyhow::Result<()> {
+        use crate::ui::{self, retail::RetailTag, test_support, window::ModalWindow};
+        use bevy::ui_widgets::{Activate, Button};
+
+        let mut parts = test_support::beginning_of_game_parts();
+        parts.continuation = TurnContinuation::GameScore;
+        let mut app = test_support::retail_app(AppState::GameScore)?;
+        ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        app.add_plugins(EndgamePlugin);
+        app.update();
+
+        for (screen, tag) in [
+            (AppState::GameScore, fourcc!("done")),
+            (AppState::HighScore, fourcc!("main")),
+        ] {
+            let entity = app
+                .world_mut()
+                .query_filtered::<(Entity, &RetailTag), With<Button>>()
+                .iter(app.world())
+                .find(|(_, t)| t.0 == tag)
+                .unwrap()
+                .0;
+            let modal = app.world_mut().spawn(ModalWindow).id();
+            app.world_mut().trigger(Activate { entity });
+            app.update();
+            assert_eq!(*app.world().resource::<State<AppState>>().get(), screen);
+            assert!(app.world().contains_resource::<GameSession>());
+            app.world_mut().despawn(modal);
+            app.world_mut().trigger(Activate { entity });
+            app.update();
+        }
+        assert_eq!(
+            *app.world().resource::<State<AppState>>().get(),
+            AppState::MainMenu
+        );
+        assert!(!app.world().contains_resource::<GameSession>());
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
