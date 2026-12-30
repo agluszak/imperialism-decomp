@@ -82,8 +82,7 @@ impl RandomGameSetup {
             self.clock_seed,
             marker_rng,
         );
-        let tiles = generated.map.tiles();
-        let mut surface = SatellitePreview::compose(|tile| tiles[usize::from(tile.get())].owner);
+        let mut surface = SatellitePreview::compose(|tile| generated.owner(tile));
         surface.enhance(nation.nation());
         RandomSetupPreview {
             generated,

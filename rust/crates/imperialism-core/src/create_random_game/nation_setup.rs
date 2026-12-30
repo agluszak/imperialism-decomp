@@ -1,188 +1,152 @@
 use super::*;
+use indexmap::IndexMap;
 
 pub(super) fn bootstrap_nations(
-    map: &GeneratedMap,
+    world: &MapMgr,
     human_nation: MajorNationId,
     difficulty: Difficulty,
-    foreign_ministers: MajorNationTable<ForeignMinisterPersonality>,
     country_name: &str,
     localized_nation_names: Option<&NationTable<String>>,
 ) -> Nations {
-    Nations::new(
-        MajorNationId::all()
-            .map(|nation| {
-                let owned_region_count = map
-                    .provinces()
-                    .iter()
-                    .filter(|province| province.owner.nation() == Some(nation.nation()))
-                    .count();
-                (
-                    nation,
-                    major_nation(
-                        nation,
-                        difficulty,
-                        nation == human_nation,
-                        foreign_ministers[nation],
-                        owned_region_count,
-                        if nation == human_nation {
-                            country_name.to_owned()
-                        } else {
-                            localized_nation_names
-                                .map(|names| names[nation.nation()].clone())
-                                .unwrap_or_default()
-                        },
-                    ),
-                )
-            })
-            .collect::<IndexMap<_, _>>(),
-        MinorNationId::all()
-            .map(|nation| {
-                (
-                    nation,
-                    minor_nation(
-                        nation,
-                        localized_nation_names
-                            .map(|names| names[nation.nation()].clone())
-                            .unwrap_or_default(),
-                    ),
-                )
-            })
-            .collect::<IndexMap<_, _>>(),
-    )
+    // Retail appends provinces in table order. The last known region class
+    // for each country determines its isolation when assigning AI profiles.
+    let mut owned_regions: NationTable<Vec<ProvinceId>> = NationTable::default();
+    let mut region_classes = NationTable::default();
+    for province in ProvinceId::all() {
+        let state = &world.provinces[province];
+        let Some(owner) = state.owner() else { continue };
+        owned_regions[owner].push(province);
+        if state.region_class.is_some() {
+            region_classes[owner] = state.region_class;
+        }
+    }
+
+    let ministers = choose_foreign_ministers(region_classes, human_nation);
+    let name = |nation| {
+        if nation == human_nation.nation() {
+            country_name.to_owned()
+        } else {
+            localized_nation_names
+                .map(|names| names[nation].clone())
+                .unwrap_or_default()
+        }
+    };
+    let majors = MajorNationId::all()
+        .map(|nation| {
+            let major = major_nation(
+                nation,
+                difficulty,
+                nation == human_nation,
+                ministers[nation],
+                std::mem::take(&mut owned_regions[nation.nation()]),
+                name(nation.nation()),
+            );
+            (nation, major)
+        })
+        .collect::<IndexMap<_, _>>();
+    let minors = MinorNationId::all()
+        .map(|nation| {
+            let owned = std::mem::take(&mut owned_regions[nation.nation()]);
+            (nation, minor_nation(nation, name(nation.nation()), owned))
+        })
+        .collect::<IndexMap<_, _>>();
+    Nations::new(majors, minors)
 }
-pub(super) fn major_nation(
+
+fn major_nation(
     nation: MajorNationId,
     difficulty: Difficulty,
     human: bool,
     foreign_minister: ForeignMinisterPersonality,
-    owned_region_count: usize,
+    owned_regions: Vec<ProvinceId>,
     display_name: String,
 ) -> MajorNation {
-    let treasury = if human {
-        STARTING_TREASURY_BY_DIFFICULTY[difficulty]
+    // IAutoGreatPower forces treasury to 10000 and uses the Normal city preset.
+    let (treasury, preset) = if human {
+        (STARTING_TREASURY_BY_DIFFICULTY[difficulty], difficulty)
     } else {
-        // IAutoGreatPower forces treasury to 10000 after IGreatPower.
-        10_000
+        (10_000, Difficulty::Normal)
     };
-    // AI majors always use the Normal preset row for their scenario city.
-    let preset_difficulty = if human {
-        difficulty
-    } else {
-        Difficulty::Normal
-    };
-    MajorNation::for_random_start(
-        nation,
-        treasury,
-        human,
-        difficulty,
-        foreign_minister,
-        scenario_city(preset_difficulty, human, owned_region_count),
-        display_name,
-    )
+    let mut town = TownState::for_frog_city(TileId::new(0), nation.nation());
+    if human {
+        town.name = "Frog City".to_owned();
+    }
+    MajorNation {
+        auto: (!human).then(AutoGreatPowerState::default),
+        city: scenario_city(preset, human, owned_regions.len()),
+        common: NationCommonState::from_parts(
+            display_name,
+            CountryStatus::Independent,
+            owned_regions,
+            treasury,
+            None,
+            NationTable::default(),
+        ),
+        economy: GreatPowerState::for_random_start(human, difficulty, foreign_minister),
+        towns: [(TileId::new(0), town)].into_iter().collect(),
+    }
 }
+
 /// `TMapMgr::ChooseNationSetupProfilesForOpenSlots` followed by the foreign-minister
 /// column of `g_aDefaultNationSetupPolicyProfiles`.
-pub(super) fn choose_foreign_ministers(
-    map: &GeneratedMap,
+fn choose_foreign_ministers(
+    region_classes: NationTable<Option<u8>>,
     human_nation: MajorNationId,
 ) -> MajorNationTable<ForeignMinisterPersonality> {
-    let mut region_class_by_nation = [None; NATION_COUNT];
-    for province in map.provinces() {
-        region_class_by_nation[usize::from(province.owner.get())] = Some(province.region_class);
-    }
+    use ForeignMinisterPersonality::*;
 
-    choose_foreign_ministers_from_region_classes(region_class_by_nation, human_nation)
-}
-
-pub(super) fn choose_scenario_foreign_ministers(
-    map: &MapMgr,
-    human_nation: MajorNationId,
-) -> MajorNationTable<ForeignMinisterPersonality> {
-    let mut region_class_by_nation = [None; NATION_COUNT];
-    for province in ProvinceId::all() {
-        let province = &map.provinces[province];
-        if let (Some(owner), Some(region_class)) = (province.owner(), province.region_class) {
-            region_class_by_nation[usize::from(owner.get())] = Some(region_class);
-        }
-    }
-    choose_foreign_ministers_from_region_classes(region_class_by_nation, human_nation)
-}
-
-fn choose_foreign_ministers_from_region_classes(
-    region_class_by_nation: [Option<u8>; NATION_COUNT],
-    human_nation: MajorNationId,
-) -> MajorNationTable<ForeignMinisterPersonality> {
-    const PROFILE_ORDER: [usize; 7] = [1, 5, 4, 6, 2, 3, 3];
-    const PREFERRED_ISOLATION_BY_PROFILE: [[u8; 3]; 7] = [
-        [0, 1, 2],
-        [2, 1, 0],
-        [0, 1, 2],
-        [0, 1, 2],
-        [1, 2, 0],
-        [1, 2, 0],
-        [0, 1, 2],
-    ];
-    const FOREIGN_MINISTER_BY_PROFILE: [ForeignMinisterPersonality; 7] = [
-        ForeignMinisterPersonality::Diplomat,
-        ForeignMinisterPersonality::Ted,
-        ForeignMinisterPersonality::Bill,
-        ForeignMinisterPersonality::Diplomat,
-        ForeignMinisterPersonality::Textile,
-        ForeignMinisterPersonality::Trader,
-        ForeignMinisterPersonality::Bill,
+    // Profiles 1, 5, 4, 6, 2, 3 in retail selection order. Each lists its
+    // preferred isolation levels, with ties broken by ascending nation slot.
+    const PROFILES: [(ForeignMinisterPersonality, [u8; 3]); MAJOR_NATION_COUNT - 1] = [
+        (Ted, [2, 1, 0]),
+        (Trader, [1, 2, 0]),
+        (Textile, [1, 2, 0]),
+        (Bill, [0, 1, 2]),
+        (Bill, [0, 1, 2]),
+        (Diplomat, [0, 1, 2]),
     ];
 
-    let major_count = usize::from(MajorNationId::COUNT);
     let isolation_by_major = MajorNationTable::from_fn(|nation| {
-        let class = region_class_by_nation[usize::from(nation.get())]
-            .expect("accepted random maps assign a region class to every major nation");
-        if (0..major_count).any(|other| {
-            other != usize::from(nation.get()) && region_class_by_nation[other] == Some(class)
-        }) {
-            0
-        } else if (major_count..NATION_COUNT)
-            .any(|other| region_class_by_nation[other] == Some(class))
+        let class = region_classes[nation.nation()]
+            .expect("every starting major nation has a region class");
+        if MajorNationId::all()
+            .any(|other| other != nation && region_classes[other.nation()] == Some(class))
         {
+            0
+        } else if MinorNationId::all().any(|other| region_classes[other.nation()] == Some(class)) {
             1
         } else {
             2
         }
     });
 
-    let mut profile_by_major = MajorNationTable::from_fn(|_| None);
-    for &profile in PROFILE_ORDER.iter().take(major_count - 1) {
-        let nation = PREFERRED_ISOLATION_BY_PROFILE[profile]
-            .iter()
-            .find_map(|&isolation| {
-                (0..major_count).find_map(|slot| {
-                    let nation = MajorNationId::new(slot as u8);
-                    (nation != human_nation
-                        && profile_by_major[nation].is_none()
-                        && isolation_by_major[nation] == isolation)
-                        .then_some(nation)
+    let mut ministers = MajorNationTable::default();
+    ministers[human_nation] = Some(Base);
+    for (minister, preferences) in PROFILES {
+        let nation = preferences
+            .into_iter()
+            .find_map(|isolation| {
+                MajorNationId::all().find(|&nation| {
+                    ministers[nation].is_none() && isolation_by_major[nation] == isolation
                 })
             })
-            .expect("each generated-map AI profile has an eligible open nation slot");
-        profile_by_major[nation] = Some(profile);
+            .expect("each AI profile has an eligible open nation slot");
+        ministers[nation] = Some(minister);
     }
-
-    MajorNationTable::from_fn(|nation| {
-        if nation == human_nation {
-            ForeignMinisterPersonality::Base
-        } else {
-            let profile =
-                profile_by_major[nation].expect("every AI nation receives a setup profile");
-            FOREIGN_MINISTER_BY_PROFILE[profile]
-        }
-    })
+    MajorNationTable::from_fn(|nation| ministers[nation].expect("every major has a minister"))
 }
-pub(super) fn minor_nation(nation: MinorNationId, display_name: String) -> MinorNation {
+
+pub(super) fn minor_nation(
+    nation: MinorNationId,
+    display_name: String,
+    owned_regions: Vec<ProvinceId>,
+) -> MinorNation {
     let first_member = MinorNationId::FIRST + (nation.get() - MinorNationId::FIRST) / 4 * 4;
     MinorNation {
         common: NationCommonState::from_parts(
             display_name,
             CountryStatus::Independent,
-            Vec::new(),
+            owned_regions,
             5_000,
             None,
             NationTable::default(),
@@ -252,11 +216,7 @@ pub(super) fn initialize_minor_trade_state(world: &MapMgr, nations: &mut Nations
     }
 }
 
-pub(super) fn scenario_city(
-    difficulty: Difficulty,
-    human: bool,
-    owned_region_count: usize,
-) -> CityState {
+fn scenario_city(difficulty: Difficulty, human: bool, owned_region_count: usize) -> CityState {
     // Intro (preset 0) uses SetPopulation(2, 3, 2); every other level uses (4, 2, 1).
     let labor = if difficulty == Difficulty::Introductory {
         LaborPool::new(2, 3, 2)

@@ -17,10 +17,11 @@ fn sea_zone_count(world: &MapMgr) -> u16 {
 ///
 /// Map construction consumes the current CRT stream to break equal-score sea-zone seed ties,
 /// stamps three negative overlay frames per zone, then reseeds CRT before setup continues.
-pub(super) fn initialize_sea_zone_map_markers(
+pub(super) fn initialize_ocean(
     world: &mut MapMgr,
     mut map_build_crt: RetailCrtRng,
-) -> Vec<ZoneKind> {
+    borders: &[crate::random_map_water_merge::WaterBorder],
+) -> Ocean {
     let geometry = world.geometry();
     let costs = build_sea_zone_cost_field(world, geometry);
     let count = sea_zone_count(world);
@@ -47,15 +48,11 @@ pub(super) fn initialize_sea_zone_map_markers(
             ..Zone::default()
         }));
     }
-    zones
-}
 
-pub(super) fn initialize_sea_zone_neighbors(
-    zones: &mut [ZoneKind],
-    world: &MapMgr,
-    links: &[[OceanZoneId; 2]],
-) {
-    for &[left, right] in links {
+    let mut routes = Vec::with_capacity(borders.len());
+    for border in borders {
+        routes.push(border.route);
+        let [left, right] = border.zones();
         for (source, neighbor) in [(left, right), (right, left)] {
             let ZoneKind::Zone(zone) = &mut zones[usize::from(source.get())] else {
                 unreachable!("water-region links only name base zones")
@@ -64,7 +61,6 @@ pub(super) fn initialize_sea_zone_neighbors(
         }
     }
 
-    let geometry = world.geometry();
     for tile in TileId::all() {
         let Some(id) = world[tile].owner_nation.and_then(TileOwnerTag::ocean_zone) else {
             continue;
@@ -79,6 +75,7 @@ pub(super) fn initialize_sea_zone_neighbors(
             }
         }
     }
+    Ocean { zones, routes }
 }
 
 fn naming_rng(scenario_tag: &[u8], runtime_seed: u32) -> RetailLcg {

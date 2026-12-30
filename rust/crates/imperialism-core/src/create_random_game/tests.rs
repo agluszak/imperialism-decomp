@@ -64,7 +64,7 @@ fn starting_minor_supply_counts_edges_before_development_and_sets_five_food() {
     for minor in MinorNationId::all() {
         game.nations
             .minors
-            .insert(minor, minor_nation(minor, String::new()));
+            .insert(minor, minor_nation(minor, String::new(), Vec::new()));
     }
     for (index, (owner, gate, resource)) in [
         (22, 0, ResourceKind::Coal),
@@ -104,9 +104,13 @@ fn picture_assignment_consumes_ordered_mountain_and_river_draws_without_rewritin
     let mut river_connections = vec![0u8; STRATEGIC_TILE_COUNT];
     river_connections[usize::from(first_river.get())] = 4;
     river_connections[usize::from(second_river.get())] = 3;
-    let original_connections = river_connections.clone();
     let mut rng = RetailLcg::from_state(1);
-    assign_fresh_map_pictures(&mut tiles, &mut river_connections, geometry, &mut rng);
+    assign_fresh_map_pictures(
+        &mut tiles,
+        river_connections.iter().copied(),
+        geometry,
+        &mut rng,
+    );
 
     let mut expected_rng = RetailLcg::from_state(1);
     expected_rng.advance(); // mountain variant
@@ -117,7 +121,7 @@ fn picture_assignment_consumes_ordered_mountain_and_river_draws_without_rewritin
             .iter()
             .map(|tile| tile.river().map(RiverSegment::connection_code).unwrap_or(0))
             .collect::<Vec<_>>(),
-        original_connections
+        river_connections
     );
 }
 
@@ -133,22 +137,13 @@ fn picture_assignment_draws_in_direction_order_for_each_land_edge_on_water() {
         let neighbor = geometry.neighbor(target, direction).unwrap();
         tiles[usize::from(neighbor.get())].terrain = TerrainKind::Plains;
     }
-    let mut sprite_variants = vec![0; STRATEGIC_TILE_COUNT];
-    let mut river_sprite_codes = vec![0; STRATEGIC_TILE_COUNT];
     let mut rng = RetailLcg::from_state(3);
 
-    assign_picture_to_tile_for_rng(
-        &tiles,
-        geometry,
-        usize::from(target.get()),
-        &mut sprite_variants,
-        &mut river_sprite_codes,
-        &mut rng,
-    );
+    assign_picture_to_tile_for_rng(&mut tiles, geometry, usize::from(target.get()), 0, &mut rng);
 
     assert_eq!(rng.state(), 0x7ed3_5321);
     assert_eq!(
-        sprite_variants[usize::from(target.get())],
+        tiles[usize::from(target.get())].rendering.sprite_variant,
         1 << HexDirection::SouthWest as u8
     );
 }
@@ -158,64 +153,54 @@ fn open_water_variant_draws_depend_on_already_processed_northern_tiles() {
     let geometry = MapGeometry::new(MapTopology::Bounded);
     let target = geometry.tile(10, 10).unwrap();
     let north_west = geometry.neighbor(target, HexDirection::NorthWest).unwrap();
-    let tiles = vec![
+    let mut tiles = vec![
         TileState {
             terrain: TerrainKind::Water,
             ..TileState::default()
         };
         STRATEGIC_TILE_COUNT
     ];
-    let mut river_sprite_codes = vec![0; STRATEGIC_TILE_COUNT];
-    let mut propagated_variants = vec![0; STRATEGIC_TILE_COUNT];
-    propagated_variants[usize::from(north_west.get())] = 4;
+    tiles[usize::from(north_west.get())]
+        .rendering
+        .sprite_variant = 4;
     let mut propagation_rng = RetailLcg::from_state(5);
     assign_picture_to_tile_for_rng(
-        &tiles,
+        &mut tiles,
         geometry,
         usize::from(target.get()),
-        &mut propagated_variants,
-        &mut river_sprite_codes,
+        0,
         &mut propagation_rng,
     );
     assert_eq!(propagation_rng.state(), 0x06c3_870a);
-    assert_eq!(propagated_variants[usize::from(target.get())], 1);
+    assert_eq!(tiles[usize::from(target.get())].rendering.sprite_variant, 1);
 
-    let mut isolated_variants = vec![0; STRATEGIC_TILE_COUNT];
+    tiles[usize::from(north_west.get())]
+        .rendering
+        .sprite_variant = 0;
     let mut isolated_rng = RetailLcg::from_state(50);
     assign_picture_to_tile_for_rng(
-        &tiles,
+        &mut tiles,
         geometry,
         usize::from(target.get()),
-        &mut isolated_variants,
-        &mut river_sprite_codes,
+        0,
         &mut isolated_rng,
     );
     assert_eq!(isolated_rng.state(), 0xd73b_4ad8);
-    assert_eq!(isolated_variants[usize::from(target.get())], 1);
+    assert_eq!(tiles[usize::from(target.get())].rendering.sprite_variant, 1);
 }
 
 #[test]
 fn fallback_capital_stamps_the_province_anchor_state() {
     let tile = TileId::new(0);
-    let mut tiles = vec![
-        TileState {
-            gate: 1,
-            ..TileState::default()
-        };
-        STRATEGIC_TILE_COUNT
-    ];
-    tiles[usize::from(tile.get())].province = Some(ProvinceId::new(0));
-    let capitals = assign_province_fallback_capitals(
-        &mut tiles,
-        MapGeometry::new(MapTopology::Bounded),
-        &mut RetailLcg::from_state(1),
-    );
+    let province = ProvinceId::new(0);
+    let mut world = crate::test_support::game_state().map;
+    world[tile].gate = 1;
+    world[tile].province = Some(province);
+    world.provinces[province].linked_tiles.push(tile);
+    assign_province_fallback_capitals(&mut world, &mut RetailLcg::from_state(1));
 
-    assert_eq!(capitals, vec![Some(tile)]);
-    assert_eq!(
-        tiles[usize::from(tile.get())].flags,
-        TileFlags::PROVINCE_ANCHOR_STATE
-    );
+    assert_eq!(world.provinces[province].city_tile(), Some(tile));
+    assert_eq!(world[tile].flags, TileFlags::PROVINCE_ANCHOR_STATE);
 }
 
 #[test]
@@ -224,29 +209,22 @@ fn reanchoring_resets_the_old_tile_and_only_clears_sibling_city_markers() {
     let old_tile = TileId::new(0);
     let new_tile = TileId::new(1);
     let sibling = TileId::new(2);
-    let mut world = MapMgr::new(
-        MapTopology::Bounded,
-        vec![
-            TileState {
-                gate: 1,
-                ..TileState::default()
-            };
-            STRATEGIC_TILE_COUNT
-        ],
-    );
+    let mut world = crate::test_support::game_state().map;
     for tile in [old_tile, new_tile, sibling] {
+        world[tile].gate = 1;
         world[tile].province = Some(province);
+        world.provinces[province].linked_tiles.push(tile);
     }
     world[old_tile].flags = TileFlags::PLACED_CITY_STATE;
     let sibling_flags = TileFlags::PLACED_CITY_STATE | TileFlags::PROVINCE_CAPITAL_FORTIFICATION;
     world[sibling].flags = sibling_flags;
-    let mut capitals = vec![Some(old_tile)];
+    world.provinces[province].replace_city_tile(old_tile);
 
-    set_region_tile_subtype_and_refresh_neighbor_flags(&mut world, &mut capitals, new_tile);
+    set_region_tile_subtype_and_refresh_neighbor_flags(&mut world, new_tile);
 
     assert_eq!(world[old_tile].flags, TileFlags::empty());
     assert_eq!(world[new_tile].flags, TileFlags::PROVINCE_ANCHOR_STATE);
-    assert_eq!(capitals, vec![Some(new_tile)]);
+    assert_eq!(world.provinces[province].city_tile(), Some(new_tile));
     let mut expected_sibling_flags = sibling_flags;
     expected_sibling_flags.clear_city_marker();
     assert_eq!(world[sibling].flags, expected_sibling_flags);
@@ -256,45 +234,43 @@ fn reanchoring_resets_the_old_tile_and_only_clears_sibling_city_markers() {
 fn minor_home_garrison_preserves_the_base_state_and_marks_the_capital() {
     let province = ProvinceId::new(0);
     let tile = TileId::new(0);
-    let mut world = MapMgr::new(
-        MapTopology::Bounded,
-        vec![
-            TileState {
-                gate: 1,
-                ..TileState::default()
-            };
-            STRATEGIC_TILE_COUNT
-        ],
-    );
-    world[tile].province = Some(province);
-    let mut capitals = vec![None];
+    let minor = MinorNationId::new(MinorNationId::FIRST);
+    let mut state = crate::test_support::game_state();
+    state.turn.difficulty = Difficulty::Normal;
+    state.map[tile].gate = 1;
+    state.map[tile].province = Some(province);
+    state.map.provinces[province].linked_tiles.push(tile);
+    state
+        .nations
+        .minors
+        .insert(minor, minor_nation(minor, String::new(), vec![province]));
 
-    reset_tile_to_base_transport_flag(&mut world, &mut capitals, tile);
-    assert_eq!(world[tile].flags, TileFlags::MINOR_HOME_STATE);
+    reset_tile_to_base_transport_flag(&mut state.map, tile);
+    assert_eq!(state.map[tile].flags, TileFlags::MINOR_HOME_STATE);
+    state.nations.minors[&minor].common.home_tile = Some(tile);
+    state.map.scenario_tag = "+".to_owned(); // Bonus Regulars apply to majors only.
+    state.grant_minor_starting_units();
 
-    let mut units = indexmap::IndexMap::new();
-    let mut unit_ids = UnitIdAllocator::default();
-    let mut name_ordinals = MilitaryUnitTable::from_array([1; MilitaryUnitKind::LENGTH]);
-    let mut next_roster_id = 1;
-    spawn_initial_militia_for_minor(
-        &mut world,
-        &capitals,
-        MinorNationId::new(MinorNationId::FIRST),
-        &[province],
-        Difficulty::Normal,
-        &mut units,
-        &mut unit_ids,
-        &mut name_ordinals,
-        &mut next_roster_id,
-    );
-
+    use MilitaryUnitKind::{Artillery, Minutemen, Regulars};
+    let units = &state.military_units;
     assert_eq!(
-        units.len(),
-        6,
-        "three garrison units and three militia units"
+        units
+            .values()
+            .map(MilitaryUnitState::unit_type)
+            .collect::<Vec<_>>(),
+        [
+            Regulars, Regulars, Artillery, Minutemen, Minutemen, Minutemen, Regulars, Regulars
+        ]
     );
+    let last = units.last().unwrap().1;
+    assert_eq!(last.name(), "4th Regulars");
+    assert_eq!(last.roster_id(), 8);
+    let common = &state.nations.minors[&minor].common;
+    assert_eq!(common.unit_name_counter, 1);
+    assert_eq!(common.unit_name_ordinal_by_type[Regulars], 1);
+    assert_eq!(state.map.provinces[province].fort_level(), FortLevel::One);
     assert_eq!(
-        world[tile].flags,
+        state.map[tile].flags,
         TileFlags::MINOR_HOME_STATE | TileFlags::PROVINCE_CAPITAL_FORTIFICATION
     );
 }
