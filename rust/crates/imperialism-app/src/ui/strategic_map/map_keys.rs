@@ -1,6 +1,6 @@
 //! Confirmed `TWorldView::DoKeyEvent` bindings for the strategic map.
 
-use super::map_interaction::{StrategicMapSession, StrategicSelection};
+use super::map_interaction::StrategicMapSession;
 use super::map_modals::{spawn_army_roster, spawn_civilian_roster, spawn_navy_roster};
 use super::map_search::MapSearch;
 use crate::AppState;
@@ -13,7 +13,7 @@ use bevy::input::{
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use imperialism_core::NavyRosterKind;
+use imperialism_core::{NavyFocus, NavyRosterKind, StrategicSelection};
 
 pub(super) fn register(app: &mut App) {
     super::map_search::register(app);
@@ -59,10 +59,11 @@ fn map_hotkeys(
             }
         }
         "a" | "A" => {
-            session.game.free_ships_of(nation);
-            if let StrategicSelection::Navy { zone, .. } = map.selection {
-                map.selection = StrategicSelection::Navy { zone, force: None };
+            if let Some(focus @ NavyFocus::Force(_)) = map.selection.navy() {
+                let zone = focus.zone(&session.game);
+                map.selection = StrategicSelection::Navy(zone.map(NavyFocus::Zone));
             }
+            session.game.free_ships_of(nation);
         }
         "z" | "Z" => map.view.toggle_zoom(&session.game),
         // The second switch in TWorldView::DoKeyEvent only accepts lower case.

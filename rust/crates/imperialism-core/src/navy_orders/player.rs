@@ -218,20 +218,14 @@ impl GameState {
             .filter(|zone| usize::from(zone.get()) < self.ocean.zones.len())
     }
 
-    /// `TOcean::EnsureSelectedTaskForceForOrderOwnerAndRefresh` /
-    /// `CreateTaskForceFromNavyOrdersForNationIfEligible`.
+    /// `TZone::AssembleTaskForce` builds a new force from unassigned ships only.
     pub fn demand_task_force_for_zone(
         &mut self,
         zone: OceanZoneId,
         nation: NationId,
     ) -> Option<TaskForceId> {
-        let existing = self.task_forces.iter().find_map(|(&id, force)| {
-            (force.location == zone && force.nation == nation).then_some(id)
-        });
-        let force = self.fill_task_force_from_loose_ships(zone, nation, existing)?;
-        if existing.is_none() {
-            self.democratically_determine_aggression(force);
-        }
+        let force = self.fill_task_force_from_loose_ships(zone, nation, None)?;
+        self.democratically_determine_aggression(force);
         Some(force)
     }
 
@@ -471,11 +465,138 @@ mod tests {
                 .is_some_and(|entry| entry.ships().eq([(first, true), (second, true)]))
         );
     }
+
+    #[test]
+    fn focus_after_a_partial_order_assembles_only_the_remaining_loose_ships() {
+        let (mut game, committed, sailing, loose) = two_selected_frigates();
+        let zone = OceanZoneId::new(0);
+        let destination = OceanZoneId::new(1);
+        let marker = TileId::new(1);
+        game.ocean.zones = vec![ZoneKind::Zone(Zone::default()); 2];
+        game.ocean.zones[1].zone_mut().target_tile = Some(marker);
+        game.set_task_force_ship_selected(committed, loose, false);
+        assert!(game.submit_navy_order(committed, NavyOrder::Sail(destination)));
+        let order = game.task_forces[&committed].clone();
+
+        let temporary = game.focus_navy_zone(zone).force().unwrap();
+        assert_ne!(temporary, committed);
+        assert!(game.task_forces[&temporary].ships().eq([(loose, true)]));
+        assert_eq!(game.task_force_of_ship(sailing), Some(committed));
+        assert_eq!(game.focus_navy_zone(zone), NavyFocus::Zone(zone));
+
+        // A stale selection must not retarget a force which now has orders.
+        let tile = TileId::new(2);
+        game.map[tile].action = TileAction::try_from_retail(16);
+        game.map[tile].owner_nation = Some(TileOwnerTag::from_ocean_zone(destination));
+        let stale = StrategicSelection::Navy(Some(NavyFocus::Force(committed)));
+        assert_eq!(
+            game.click_strategic_map(stale, tile),
+            StrategicMapClick::SelectZone(NavyFocus::Zone(destination))
+        );
+        assert_eq!(
+            game.select_navy_roster_ship(Some(NavyFocus::Force(temporary)), sailing),
+            Some(NavyRosterTarget::Order(Some(marker)))
+        );
+        assert_eq!(game.task_forces[&committed], order);
+        assert_eq!(game.map[marker].action, TileAction::try_from_retail(4));
+    }
+
+    #[test]
+    fn switching_zones_reuses_the_selected_temporary_force_and_releases_old_ships() {
+        let (mut game, force, ship, _) = two_selected_frigates();
+        let tile = TileId::new(1);
+        let other_tile = TileId::new(2);
+        let zone = OceanZoneId::new(0);
+        let destination = OceanZoneId::new(1);
+        game.ocean.zones = vec![ZoneKind::Zone(Zone::default()); 2];
+        for (marker, location) in [(tile, zone), (other_tile, destination)] {
+            game.map[marker].action = TileAction::try_from_retail(16);
+            game.map[marker].owner_nation = Some(TileOwnerTag::from_ocean_zone(location));
+        }
+        let other = game.insert_ship(ShipState {
+            location: destination,
+            ..game.ships[&ship].clone()
+        });
+        game.set_task_force_aggression(force, NavalAggression::Aggressive);
+        let focus = NavyFocus::Force(force);
+        let selected = StrategicSelection::Navy(Some(focus));
+        assert_eq!(
+            game.select_navy_roster_ship(None, ship),
+            Some(NavyRosterTarget::Focus(focus))
+        );
+        assert_eq!(focus.zone(&game), Some(zone));
+        assert_eq!(
+            game.click_strategic_map(selected, tile),
+            StrategicMapClick::Roster(force)
+        );
+
+        assert_eq!(
+            game.click_strategic_map(selected, other_tile),
+            StrategicMapClick::SelectZone(focus)
+        );
+        let moved = &game.task_forces[&force];
+        assert_eq!(moved.aggression, NavalAggression::Aggressive);
+        assert_eq!(moved.flagship(), Some(other));
+        assert!(moved.ships().eq([(other, true)]));
+        assert_eq!(game.task_force_of_ship(ship), None);
+        assert_eq!(game.task_force_of_ship(other), Some(force));
+        assert_eq!(focus.zone(&game), Some(destination));
+        assert_eq!(
+            game.navy_map_action(tile, Some(focus)),
+            NavyMapAction::SelectZone(Some(zone))
+        );
+        game.cancel_task_force(force);
+        assert_eq!(focus.zone(&game), None);
+        let Some(NavyRosterTarget::Focus(rebuilt)) =
+            game.select_navy_roster_ship(Some(focus), other)
+        else {
+            panic!("a released ship can be assembled again");
+        };
+        assert_eq!(rebuilt.zone(&game), Some(destination));
+        assert_ne!(rebuilt, focus);
+        assert!(rebuilt.force().is_some());
+        let absent = game.object_ids.ship();
+        assert_eq!(game.select_navy_roster_ship(None, absent), None);
+    }
+
+    #[test]
+    fn roster_cursor_without_a_live_force_consumes_the_click() {
+        let mut game = game_state();
+        let tile = TileId::new(1);
+        let zone = OceanZoneId::new(0);
+        game.ocean.zones.push(ZoneKind::Zone(Zone::default()));
+        game.map[tile].action = TileAction::try_from_retail(16);
+        game.map[tile].owner_nation = Some(TileOwnerTag::from_ocean_zone(zone));
+        let focus = NavyFocus::Zone(zone);
+        assert_eq!(
+            game.click_strategic_map(StrategicSelection::None, tile),
+            StrategicMapClick::SelectZone(focus)
+        );
+        assert_eq!(
+            game.navy_map_action(tile, Some(focus)),
+            NavyMapAction::Roster
+        );
+        assert_eq!(
+            game.click_strategic_map(StrategicSelection::Navy(Some(focus)), tile),
+            StrategicMapClick::StaleMarker
+        );
+
+        // A docked marker with no linked port compares equal to a missing context.
+        game.map[tile].action = TileAction::try_from_retail(14);
+        let stale = NavyFocus::Force(game.object_ids.task_force());
+        for focus in [None, Some(stale)] {
+            assert_eq!(game.navy_map_action(tile, focus), NavyMapAction::Roster);
+            assert_eq!(
+                game.click_strategic_map(StrategicSelection::Navy(focus), tile),
+                StrategicMapClick::StaleMarker
+            );
+        }
+    }
+
     #[test]
     fn fleet_markers_consume_clicks_even_without_a_current_order() {
         let (mut game, force, _, _) = two_selected_frigates();
         let tile = TileId::new(1);
-        let zone = OceanZoneId::new(0);
         let destination = OceanZoneId::new(1);
         game.ocean.zones = vec![
             ZoneKind::Zone(Zone {
@@ -489,24 +610,26 @@ mod tests {
         ];
         game.map[tile].terrain = TerrainKind::Water;
         game.map[tile].owner_nation = Some(TileOwnerTag::from_ocean_zone(destination));
-        let action = |game: &GameState| game.navy_map_action(tile, Some(force), Some(zone));
-        let click = |game: &mut GameState| game.navy_do_tile_click(tile, Some(force), Some(zone));
+        let focus = Some(NavyFocus::Force(force));
+        let action = |game: &GameState| game.navy_map_action(tile, focus);
+        let click =
+            |game: &mut GameState| game.click_strategic_map(StrategicSelection::Navy(focus), tile);
 
         assert_eq!(action(&game), NavyMapAction::SailToSea(destination));
         for marker in [2, 4, 5, 6] {
             game.map[tile].action = TileAction::try_from_retail(marker);
             let before = game.clone();
             assert_eq!(action(&game), NavyMapAction::InspectForce);
-            assert_eq!(click(&mut game), NavyTileClick::StaleMarker);
+            assert_eq!(click(&mut game), StrategicMapClick::StaleMarker);
             assert_eq!(game, before);
         }
         game.map[tile].action = None;
-        assert_eq!(click(&mut game), NavyTileClick::Submitted);
+        assert_eq!(click(&mut game), StrategicMapClick::OrdersIssued);
         assert_eq!(game.task_forces[&force].order_marker, Some(tile));
         let before = game.clone();
         assert_eq!(
             click(&mut game),
-            NavyTileClick::Report(FleetReportKind::Friendly(force))
+            StrategicMapClick::FleetReport(FleetReportKind::Friendly(force))
         );
         assert_eq!(game, before);
         game.cancel_task_force(force);
@@ -554,12 +677,12 @@ mod tests {
             game.map[tile].invasion_force_index = index;
             let before = game.clone();
             assert_eq!(
-                game.navy_map_action(tile, None, None),
+                game.navy_map_action(tile, None),
                 NavyMapAction::Intelligence(nation)
             );
             assert_eq!(
-                game.navy_do_tile_click(tile, None, None),
-                NavyTileClick::Report(report)
+                game.click_strategic_map(StrategicSelection::None, tile),
+                StrategicMapClick::FleetReport(report)
             );
             assert_eq!(game, before);
         }
@@ -606,7 +729,7 @@ mod tests {
         game.map[tile].action = TileAction::try_from_retail(3);
         let player = game.turn.active_nation;
         game.map[port_tile].owner_nation = Some(TileOwnerTag::from_nation(player));
-        let action = |game: &GameState| game.navy_map_action(tile, Some(force), Some(zone));
+        let action = |game: &GameState| game.navy_map_action(tile, Some(NavyFocus::Force(force)));
         assert_eq!(action(&game), NavyMapAction::SailToPort(port));
         let enemy = NationId::new(3);
         game.map[port_tile].owner_nation = Some(TileOwnerTag::from_nation(enemy));

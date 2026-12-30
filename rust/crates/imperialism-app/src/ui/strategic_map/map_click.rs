@@ -1,6 +1,6 @@
 //! `TWorldView::HandleMapClickByInteractionMode` (0x005964b0).
 
-use super::map_interaction::{StrategicMapSession, StrategicSelection, StrategicView};
+use super::map_interaction::{StrategicMapSession, StrategicView};
 use super::map_modals::{
     spawn_army_report, spawn_civilian_report, spawn_developer_purchase,
     spawn_engineer_construction, spawn_fleet_report, spawn_garrison, spawn_navy_roster,
@@ -37,16 +37,7 @@ const fn civilian_cursor_token(action: CivilianTileAction) -> u16 {
     }
 }
 
-const fn army_unselected_cursor_token(state: ArmyMapCursorState) -> u16 {
-    match state {
-        ArmyMapCursorState::SelectProvince => 1000,
-        ArmyMapCursorState::MarchOverlay | ArmyMapCursorState::SameProvinceCity => 1011,
-        ArmyMapCursorState::SpyReport => 1010,
-        _ => 0,
-    }
-}
-
-const fn army_selected_cursor_token(state: ArmyMapCursorState) -> u16 {
+const fn army_cursor_token(state: ArmyMapCursorState) -> u16 {
     match state {
         ArmyMapCursorState::None => 0,
         ArmyMapCursorState::EmptyOrBlocked => 1008,
@@ -140,139 +131,57 @@ pub(super) fn on_strategic_map_click(
         MapClick::Inspect => commands.trigger(super::terrain_help::InspectTile(tile)),
         MapClick::Center => next.view.center_on(&session.game, tile),
         MapClick::Normal => {
-            // Core resolves and applies a press in one call per tool. Publish its
-            // outcome without invalidating the map for reports and rejections.
-            let game = &mut session.bypass_change_detection().game;
-            match handle_map_click(&mut commands, game, &mut next, &mut audio, tile) {
-                ClickResult::Ignored | ClickResult::PresentationOnly => {}
-                ClickResult::GameChanged => session.set_changed(),
-                ClickResult::AdvanceSelection => {
+            use StrategicMapClick as Click;
+            // A report, confirmation or blocked tile should not invalidate the map.
+            // Publish only the outcomes that actually wrote to the simulation.
+            let effect = session
+                .bypass_change_detection()
+                .game
+                .click_strategic_map(next.selection, tile);
+            match effect {
+                Click::Ignored | Click::StaleMarker | Click::ArmyOrderRejected(_) => {}
+                Click::SelectProvince(province) => {
+                    next.select(&mut session.game, StrategicSelection::Army(province));
+                }
+                Click::SelectCivilian(unit) => {
+                    if unit.is_some() {
+                        audio.play(&mut commands, CIVILIAN_SELECTED_SOUND);
+                    }
+                    next.select(&mut session.game, StrategicSelection::Civilian(unit));
+                }
+                Click::SelectZone(focus) => {
+                    next.select_navy(&mut session.game, focus);
+                }
+                Click::Marched => session.set_changed(),
+                Click::Garrison(province) => spawn_garrison(&mut commands, province),
+                Click::SpyReport(province) => spawn_army_report(&mut commands, province),
+                Click::CivilianReport(unit) => spawn_civilian_report(&mut commands, unit),
+                Click::FleetReport(report) => spawn_fleet_report(&mut commands, report),
+                Click::Roster(force) => {
+                    spawn_navy_roster(&mut commands, NavyRosterKind::TaskForce(force))
+                }
+                Click::CivilianOrderRejected(unit, reason) => match reason {
+                    CivilianOrderRejection::ConstructionRequiresChoice => {
+                        spawn_engineer_construction(&mut commands, unit)
+                    }
+                    CivilianOrderRejection::PurchaseLandRequiresConfirmation => {
+                        spawn_developer_purchase(&mut commands, unit, tile)
+                    }
+                    CivilianOrderRejection::Blocked | CivilianOrderRejection::InsufficientFunds => {
+                    }
+                },
+                Click::CivilianOrderIssued(_) | Click::OrdersIssued => {
+                    if let Click::CivilianOrderIssued(action) = effect
+                        && let Some(sound) = civilian_order_sound(action)
+                    {
+                        audio.play(&mut commands, sound);
+                    }
                     next.cycle_selection(&mut session.game, &mut commands);
                 }
             }
         }
     }
     map.set_if_neq(next);
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ClickResult {
-    Ignored,
-    PresentationOnly,
-    GameChanged,
-    AdvanceSelection,
-}
-
-fn handle_map_click(
-    commands: &mut Commands,
-    game: &mut GameState,
-    map: &mut StrategicMapSession,
-    audio: &mut RetailAudioAssets,
-    tile: TileId,
-) -> ClickResult {
-    let nation = game.turn().active_nation;
-    let selection = map.selection;
-    let army = game.handle_army_map_click(nation, None, tile, 0, selection.has_target());
-    let result = apply_army_click(commands, game, map, army);
-    if result != ClickResult::Ignored {
-        return result;
-    }
-
-    // Outside the civilian tool a clicked civilian takes priority over fleet markers.
-    if !matches!(selection, StrategicSelection::Civilian(_)) {
-        let result = apply_civilian_click(commands, game, map, audio, None, tile);
-        if result != ClickResult::Ignored {
-            return result;
-        }
-    }
-    let result = apply_navy_tile_click(commands, game, map, tile);
-    if result != ClickResult::Ignored {
-        return result;
-    }
-    match selection {
-        StrategicSelection::Civilian(unit) => {
-            apply_civilian_click(commands, game, map, audio, unit, tile)
-        }
-        StrategicSelection::Army(Some(pending)) => {
-            let army = game.handle_army_map_click(nation, Some(pending), tile, 0, true);
-            apply_army_click(commands, game, map, army)
-        }
-        StrategicSelection::Army(None)
-        | StrategicSelection::Navy { .. }
-        | StrategicSelection::None => ClickResult::Ignored,
-    }
-}
-
-/// Both army classifiers can open the same report. Only a submitted order cycles selection.
-fn apply_army_click(
-    commands: &mut Commands,
-    game: &GameState,
-    map: &mut StrategicMapSession,
-    outcome: ArmyMapClickOutcome,
-) -> ClickResult {
-    match outcome {
-        ArmyMapClickOutcome::Ignored => return ClickResult::Ignored,
-        ArmyMapClickOutcome::SelectedProvince(province) => {
-            map.select(game, StrategicSelection::Army(Some(province)));
-            return ClickResult::GameChanged;
-        }
-        ArmyMapClickOutcome::IssuedOrders => return ClickResult::AdvanceSelection,
-        ArmyMapClickOutcome::Marched => return ClickResult::GameChanged,
-        ArmyMapClickOutcome::OrderRejected(_) => {}
-        ArmyMapClickOutcome::Garrison(province) => spawn_garrison(commands, province),
-        ArmyMapClickOutcome::SpyReport(province) => spawn_army_report(commands, province),
-    }
-    ClickResult::PresentationOnly
-}
-
-fn apply_civilian_click(
-    commands: &mut Commands,
-    game: &mut GameState,
-    map: &mut StrategicMapSession,
-    audio: &mut RetailAudioAssets,
-    selected: Option<CivilianUnitId>,
-    tile: TileId,
-) -> ClickResult {
-    let action = if let Some(unit) = selected {
-        if game.civilian_unit(unit).is_none() {
-            map.selection = StrategicSelection::Civilian(None);
-            return ClickResult::PresentationOnly;
-        }
-        match game.handle_selected_civilian_click(unit, tile) {
-            Ok(action) => action,
-            Err(CivilianOrderRejection::ConstructionRequiresChoice) => {
-                spawn_engineer_construction(commands, unit);
-                return ClickResult::PresentationOnly;
-            }
-            Err(CivilianOrderRejection::PurchaseLandRequiresConfirmation) => {
-                spawn_developer_purchase(commands, unit, tile);
-                return ClickResult::PresentationOnly;
-            }
-            Err(CivilianOrderRejection::Blocked | CivilianOrderRejection::InsufficientFunds) => {
-                return ClickResult::PresentationOnly;
-            }
-        }
-    } else {
-        game.unselected_civilian_action(tile)
-    };
-    match action {
-        CivilianTileAction::None => return ClickResult::Ignored,
-        CivilianTileAction::SelectUnit(id) => {
-            map.select(game, StrategicSelection::Civilian(Some(id)));
-            game.activate_civilian_selection(id);
-            audio.play(commands, CIVILIAN_SELECTED_SOUND);
-            return ClickResult::GameChanged;
-        }
-        CivilianTileAction::ShowOrderReport(id) => spawn_civilian_report(commands, id),
-        _ => {
-            if let Some(sound) = civilian_order_sound(action) {
-                audio.play(commands, sound);
-            }
-            map.selection = StrategicSelection::Civilian(None);
-            return ClickResult::AdvanceSelection;
-        }
-    }
-    ClickResult::PresentationOnly
 }
 
 const fn civilian_order_sound(action: CivilianTileAction) -> Option<SoundId> {
@@ -305,31 +214,6 @@ pub(in crate::ui) const fn completion_sound(completion: CivilianCompletion) -> O
         Development(Driller) => Some(SoundId::new(0x2339)),
         _ => None,
     }
-}
-
-fn apply_navy_tile_click(
-    commands: &mut Commands,
-    game: &mut GameState,
-    map: &mut StrategicMapSession,
-    tile: TileId,
-) -> ClickResult {
-    match game.navy_do_tile_click(tile, map.selection.navy_force(), map.selection.navy_zone()) {
-        NavyTileClick::Ignored => return ClickResult::Ignored,
-        NavyTileClick::StaleMarker => {}
-        NavyTileClick::SelectZone { zone, force } => {
-            map.select_navy(game, zone, force);
-            // Demanding a force can create it or add loose ships to it.
-            if force.is_some() {
-                return ClickResult::GameChanged;
-            }
-        }
-        NavyTileClick::Report(report) => spawn_fleet_report(commands, report),
-        NavyTileClick::Roster(force) => {
-            spawn_navy_roster(commands, NavyRosterKind::TaskForce(force))
-        }
-        NavyTileClick::Submitted => return ClickResult::AdvanceSelection,
-    }
-    ClickResult::PresentationOnly
 }
 
 pub(super) fn sync_strategic_map_cursor(
@@ -373,44 +257,16 @@ fn map_hover(
     tile: Option<TileId>,
 ) -> (u16, Option<CivilianHighlight>) {
     let Some(tile) = tile else { return (0, None) };
-    let nation = game.turn().active_nation;
-    let army = army_unselected_cursor_token(game.army_map_cursor_state(
-        nation,
-        None,
-        tile,
-        0,
-        selection.has_target(),
-    ));
-    if army != 0 {
-        return (army, None);
-    }
-    if !matches!(selection, StrategicSelection::Civilian(_)) {
-        let action = game.unselected_civilian_action(tile);
-        if action != CivilianTileAction::None {
-            return (civilian_cursor_token(action), None);
+    match game.strategic_map_action(selection, tile) {
+        StrategicMapAction::Army(action) => (army_cursor_token(action), None),
+        StrategicMapAction::Navy(action) => (navy_cursor_token(action), None),
+        StrategicMapAction::Civilian(action) => {
+            let highlight = selection
+                .civilian()
+                .and_then(|_| CivilianHighlight::for_action(game, tile, action));
+            (civilian_cursor_token(action), highlight)
         }
     }
-    let navy = game.navy_map_action(tile, selection.navy_force(), selection.navy_zone());
-    if !matches!(navy, NavyMapAction::None | NavyMapAction::Blocked) {
-        return (navy_cursor_token(navy), None);
-    }
-    let token = match selection {
-        StrategicSelection::Civilian(Some(unit)) => {
-            let action = game.civilian_tile_action(unit, tile);
-            return (
-                civilian_cursor_token(action),
-                CivilianHighlight::for_action(game, tile, action),
-            );
-        }
-        StrategicSelection::Civilian(None) => {
-            civilian_cursor_token(game.unselected_civilian_action(tile))
-        }
-        StrategicSelection::Army(Some(pending)) => army_selected_cursor_token(
-            game.army_map_cursor_state(nation, Some(pending), tile, 0, true),
-        ),
-        _ => navy_cursor_token(navy),
-    };
-    (token, None)
 }
 
 #[cfg(test)]
@@ -502,30 +358,27 @@ mod tests {
 
     #[test]
     fn selecting_a_province_keeps_the_selection_until_orders_are_issued() {
-        let game = crate::ui::test_support::beginning_of_game();
-        let tile = TileId::new(1);
-        let mut map = StrategicMapSession::from_origin(tile);
-        let mut world = World::new();
-        let mut commands = world.commands();
-        let province = ProvinceId::new(1);
+        let mut game = test_support::beginning_of_game();
+        let tile = TileId::all()
+            .find(|&tile| {
+                game.strategic_map_action(StrategicSelection::None, tile)
+                    == StrategicMapAction::Army(ArmyMapCursorState::SelectProvince)
+            })
+            .expect("friendly city");
+        let province = game.map()[tile].province.unwrap();
         assert_eq!(
-            apply_army_click(
-                &mut commands,
-                &game,
-                &mut map,
-                ArmyMapClickOutcome::SelectedProvince(province)
-            ),
-            ClickResult::GameChanged
+            map_hover(&game, StrategicSelection::None, Some(tile)),
+            (1000, None)
         );
-        assert_eq!(map.selection, StrategicSelection::Army(Some(province)));
         assert_eq!(
-            apply_army_click(
-                &mut commands,
-                &game,
-                &mut map,
-                ArmyMapClickOutcome::IssuedOrders
-            ),
-            ClickResult::AdvanceSelection
+            game.click_strategic_map(StrategicSelection::None, tile),
+            StrategicMapClick::SelectProvince(province)
+        );
+        let selection = StrategicSelection::Army(province);
+        assert_eq!(map_hover(&game, selection, Some(tile)), (1011, None));
+        assert_eq!(
+            game.click_strategic_map(selection, tile),
+            StrategicMapClick::Garrison(province)
         );
     }
 
@@ -722,6 +575,17 @@ mod tests {
     }
 
     #[test]
+    fn switching_to_land_orders_releases_the_temporary_fleet() {
+        let (mut game, _, force, ship) = two_frigates_in_player_port();
+        let mut map = StrategicMapSession::default();
+        map.select_navy(&mut game, NavyFocus::Force(force));
+        map.select_army(&mut game, ProvinceId::new(1));
+        assert!(game.task_force(force).is_none());
+        assert!(game.ship(ship).is_some());
+        assert_eq!(map.selection, StrategicSelection::Army(ProvinceId::new(1)));
+    }
+
+    #[test]
     fn fleet_marker_cursors_follow_the_linked_zone_and_current_selection() {
         let mut parts = crate::ui::test_support::beginning_of_game_parts();
         let zone = OceanZoneId::new(0);
@@ -761,7 +625,9 @@ mod tests {
         }
         let game = GameState::from_parts(parts);
         for (tile, (marker, expected)) in TileId::all().zip(cases) {
-            let cursor = |selected| navy_cursor_token(game.navy_map_action(tile, None, selected));
+            let cursor = |selected: Option<OceanZoneId>| {
+                navy_cursor_token(game.navy_map_action(tile, selected.map(NavyFocus::Zone)))
+            };
             assert_eq!(cursor(None), expected, "marker {marker}");
             match marker {
                 14 => assert_eq!(cursor(Some(zone)), 1009),
@@ -797,13 +663,17 @@ mod tests {
         let (state, zone, force, first) = two_frigates_in_player_port();
         let mut session = GameSession::new(state);
         let mut map = StrategicMapSession::from_origin(TileId::new(1));
-        map.select_navy(&session.game, zone, Some(force));
+        map.select_navy(&mut session.game, NavyFocus::Force(force));
+        assert_eq!(map.selection.navy_force(), Some(force));
         assert_eq!(
-            map.selection,
-            StrategicSelection::Navy {
-                zone: Some(zone),
-                force: Some(force),
-            }
+            map.selection.navy().unwrap().zone(&session.game),
+            Some(zone)
+        );
+        let center =
+            super::super::map_interaction::navy_zone_center_tile(&session.game, zone).unwrap();
+        assert_eq!(
+            map.view.detailed_origin(&session.game),
+            session.game.map().viewport_origin_centered_on(center)
         );
 
         session
@@ -824,20 +694,15 @@ mod tests {
 
         let (tile, destination) = TileId::all()
             .find_map(
-                |tile| match session.game.navy_map_action(tile, Some(force), Some(zone)) {
+                |tile| match session.game.navy_map_action(tile, map.selection.navy()) {
                     NavyMapAction::SailToSea(target) => Some((tile, target)),
                     _ => None,
                 },
             )
             .expect("selected frigates can reach open sea");
         assert_eq!(
-            apply_navy_tile_click(
-                &mut World::new().commands(),
-                &mut session.game,
-                &mut map,
-                tile
-            ),
-            ClickResult::AdvanceSelection
+            session.game.click_strategic_map(map.selection, tile),
+            StrategicMapClick::OrdersIssued
         );
         let fleet = session.game.task_force(force).expect("committed force");
         assert_eq!(fleet.order, TaskForceOrder::Sail);

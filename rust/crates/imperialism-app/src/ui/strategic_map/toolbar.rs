@@ -1,15 +1,16 @@
 //! The generated map has three overlapping command pages. Bind all three once
 //! and project only the page for the current selection.
 
+use super::StrategicMapSession;
 use super::army_toolbar::{ArmyToolbarView, bind_army_toolbar};
 use super::civilian_toolbar::{CivilianToolbarView, bind_civilian_toolbar};
 use super::navy_toolbar::{NavyToolbarView, bind_navy_toolbar};
-use super::{StrategicMapSession, StrategicSelection};
 use crate::ui::GameSession;
 use crate::ui::retail::{RetailTree, RetailUiAssets};
 use crate::ui::widgets::{NumberedArrowParts, PlacardParts};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use imperialism_core::StrategicSelection;
 use imperialism_formats::PictureId;
 
 #[derive(Component)]
@@ -59,17 +60,20 @@ pub(super) fn sync_toolbars(
                 .render(&mut commands, &mut widgets, &session.game, unit);
             Some(views.civilian.page)
         }
-        StrategicSelection::Army(Some(province)) => {
+        StrategicSelection::Army(province) => {
             views.army.render(&mut widgets, &session, province);
             Some(views.army.page)
         }
-        StrategicSelection::Navy { force, .. } => {
-            views
-                .navy
-                .render(&mut commands, &mut widgets, &session.game, force);
+        StrategicSelection::Navy(_) => {
+            views.navy.render(
+                &mut commands,
+                &mut widgets,
+                &session.game,
+                map.selection.navy_force(),
+            );
             Some(views.navy.page)
         }
-        StrategicSelection::None | StrategicSelection::Army(None) => None,
+        StrategicSelection::None => None,
     };
     for page in [views.civilian.page, views.army.page, views.navy.page] {
         let mut node = pages.get_mut(page).expect("bound command page");
@@ -235,15 +239,8 @@ mod tests {
             assert_eq!(items(&app), initial_items);
         }
         for (selection, active) in [
-            (StrategicSelection::Army(Some(province)), Some(army)),
-            (StrategicSelection::Army(None), None),
-            (
-                StrategicSelection::Navy {
-                    zone: None,
-                    force: None,
-                },
-                Some(navy),
-            ),
+            (StrategicSelection::Army(province), Some(army)),
+            (StrategicSelection::Navy(None), Some(navy)),
             (StrategicSelection::None, None),
             (StrategicSelection::Civilian(None), Some(civilian)),
         ] {

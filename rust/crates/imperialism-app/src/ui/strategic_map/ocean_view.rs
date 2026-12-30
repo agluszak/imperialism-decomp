@@ -355,9 +355,7 @@ mod tests {
 
     #[test]
     fn zoom_uses_the_visible_cursor_sample_for_the_first_frame_in_both_directions() {
-        use super::super::{
-            StrategicSelection, map_click::sync_strategic_map_cursor, tests::two_engineers,
-        };
+        use super::super::{map_click::sync_strategic_map_cursor, tests::two_engineers};
         use crate::ui::cursor::RequestedCursor;
 
         let (game, selected, origin, target) = two_engineers();
@@ -469,7 +467,7 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn overview_hover_moves_only_the_frame_and_reuses_the_image() -> anyhow::Result<()> {
-        use super::super::{StrategicMapPlugin, StrategicSelection};
+        use super::super::StrategicMapPlugin;
         use crate::AppState;
         use crate::ui::{insert_game_session_world, test_support};
         use bevy::window::PrimaryWindow;

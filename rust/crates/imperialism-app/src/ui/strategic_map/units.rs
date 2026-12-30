@@ -7,7 +7,7 @@
 use super::super::{ANIMATOR_TICK, GameSession};
 use super::RetailUiAssets;
 use super::map_projection::DetailedMapProjection;
-use super::{StrategicMapSession, StrategicSelection, StrategicView};
+use super::{StrategicMapSession, StrategicView};
 use super::{TILE_SIZE, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
 use crate::RetailAssetsResource;
 use crate::ui::retail::raster::{IndexedRasterExt, indexed_picture};
@@ -635,7 +635,8 @@ fn visible_strategic_units(
     selection: StrategicSelection,
 ) -> Vec<(ProjectedUnit, IVec2)> {
     let mut units = Vec::new();
-    let selected_navy_tile = selection.navy_zone().and_then(|zone| {
+    let selected_navy_tile = selection.navy().and_then(|focus| {
+        let zone = focus.zone(state)?;
         state
             .ocean()
             .zones
@@ -1430,14 +1431,11 @@ mod tests {
             .expect("opening save has a stationed army");
         let view_origin = state.map().viewport_origin_centered_on(tile);
 
-        let (projected, _) = visible_strategic_units(
-            &state,
-            view_origin,
-            StrategicSelection::Army(Some(province)),
-        )
-        .into_iter()
-        .find(|(unit, _)| unit.identity == StrategicUnitIdentity::Army(province))
-        .expect("selected army is visible");
+        let (projected, _) =
+            visible_strategic_units(&state, view_origin, StrategicSelection::Army(province))
+                .into_iter()
+                .find(|(unit, _)| unit.identity == StrategicUnitIdentity::Army(province))
+                .expect("selected army is visible");
         assert!(matches!(
             projected.sprite,
             StrategicUnitSprite::Army { selected: true, .. }
@@ -1843,10 +1841,7 @@ mod tests {
         let (projected, _) = visible_strategic_units(
             &state,
             view_origin,
-            StrategicSelection::Navy {
-                zone: Some(zone),
-                force: None,
-            },
+            StrategicSelection::Navy(Some(NavyFocus::Zone(zone))),
         )
         .into_iter()
         .find(|(unit, _)| unit.identity == StrategicUnitIdentity::Naval(tile))

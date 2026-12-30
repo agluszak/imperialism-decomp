@@ -1,9 +1,8 @@
 use super::toolbar::{UnitRowParts, bind_toolbars, sync_toolbars};
 use super::{
-    MapEdges, StrategicMapSession, StrategicSelection, StrategicView, animate_civilian_work,
-    animate_strategic_selection, bind_map_layers, bind_ocean_view, map_inputs_changed,
-    on_strategic_map_click, project_map_layers, register_map_keys, register_map_modals,
-    sync_strategic_selection,
+    MapEdges, StrategicMapSession, animate_civilian_work, animate_strategic_selection,
+    bind_map_layers, bind_ocean_view, map_inputs_changed, on_strategic_map_click,
+    project_map_layers, register_map_keys, register_map_modals, sync_strategic_selection,
 };
 use crate::AppState;
 use crate::ui::GameSession;
@@ -24,7 +23,6 @@ use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
-use imperialism_core::NationId;
 use imperialism_core::{ManagementScreen, TurnState};
 use imperialism_formats::{PictureId, fourcc};
 
@@ -147,17 +145,10 @@ fn enter_strategic_map_view(
     mut session: ResMut<GameSession>,
     mut map: ResMut<StrategicMapSession>,
 ) {
-    session.game.enter_terrain_map();
-    let idle = StrategicMapSession::idle_civilian_for_cycle(&mut session.game, &mut commands);
-    map.selection = StrategicSelection::Civilian(idle);
-    map.view = StrategicView::Detailed {
-        origin: map.view.detailed_origin(&session.game),
-    };
-    map.center_selection(&session.game);
-    // The original fills this serialized cache once on map entry.
-    for nation in NationId::all() {
-        session.game.overlay_anchor_for_nation(nation);
-    }
+    let origin = map.view.detailed_origin(&session.game);
+    let result = session.game.enter_terrain_map();
+    *map = StrategicMapSession::from_origin(origin);
+    map.show_selection(&session.game, &mut commands, result);
 }
 
 fn bind_strategic_map(
@@ -288,6 +279,53 @@ mod tests {
     use super::*;
     use crate::ui::{insert_game_session_world, test_support::beginning_of_game};
     use bevy::ecs::system::RunSystemOnce;
+    use imperialism_core::NationId;
+
+    #[test]
+    fn map_entry_skips_unavailable_civilians_and_centers_the_first_army() {
+        use imperialism_core::*;
+        let mut parts = crate::ui::test_support::beginning_of_game_parts();
+        parts.civilian_units.clear();
+        let nation = parts.turn.active_nation;
+        let province = ProvinceId::all()
+            .find(|&id| {
+                let city = &parts.map.provinces[id];
+                city.owner() == Some(nation) && city.city_tile().is_some()
+            })
+            .unwrap();
+        let id = MilitaryUnitId::from_serialized(parts.unit_ids.current() + 1);
+        parts.military_units.insert(
+            id,
+            MilitaryUnitState::new(
+                nation,
+                MilitaryUnitKind::Regulars,
+                Some(province),
+                MilitaryOrder::at(MilitaryOrderCode::Latr, Some(province)),
+                nation,
+                0,
+                true,
+                String::new(),
+                400,
+                MilitaryEra::First,
+                0,
+                0,
+            ),
+        );
+        let game = GameState::from_parts(parts);
+        let city = game.map().provinces[province].city_tile().unwrap();
+        let origin = game.map().viewport_origin_centered_on(city);
+        let mut world = World::new();
+        insert_game_session_world(&mut world, game);
+        world.run_system_once(enter_strategic_map_view).unwrap();
+        let map = world.resource::<StrategicMapSession>();
+        let game = &world.resource::<GameSession>().game;
+        assert_eq!(map.selection, StrategicSelection::Army(province));
+        assert_eq!(map.view.detailed_origin(game), origin);
+        assert_eq!(
+            game.find_next_selectable_army_province(game.turn().active_nation, None),
+            Some(province)
+        );
+    }
 
     #[test]
     fn edge_scroll_changes_the_camera_without_marking_gameplay_changed() {
