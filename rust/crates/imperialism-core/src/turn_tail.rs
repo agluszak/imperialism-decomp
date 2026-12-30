@@ -229,6 +229,9 @@ impl GameState {
     /// Turn-machine case `0x12` reset work, then the strategic map.
     pub fn return_to_map(&mut self) {
         self.turn.phase = PhaseCode::STRATEGIC_MAP;
+        // TMapUberPicture::DoPostCreate refreshes fleets on map entry,
+        // including scenario ships placed before the first military phase.
+        self.update_naval_occupants();
         self.news.rewards.clear();
         for nation in MajorNationId::all() {
             if !self.event_eligible(nation.nation()) {

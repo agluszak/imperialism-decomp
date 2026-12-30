@@ -155,7 +155,12 @@ impl LegacySaveV62 {
             simulation,
             animator_idle_frequency: i32::from(ANIMATOR_IDLE_FREQUENCY),
             market: saved_market(state.market()),
-            market_history: Default::default(),
+            // TSortedPtrList::ReadFrom restores the width even for empty
+            // rankings. TTradeMgr then inserts 16-byte TradeDealEntry records.
+            market_history: std::array::from_fn(|_| LegacyFixedRecordList {
+                record_size: 16,
+                records: Vec::new(),
+            }),
             diplomacy: diplomacy_dto(state.diplomacy()),
             technology: technology_dto(state.technology()),
             map: map_dto(state.map(), map_view_origin),

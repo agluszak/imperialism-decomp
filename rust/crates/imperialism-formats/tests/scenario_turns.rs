@@ -1,7 +1,7 @@
 use imperialism_core::{
     CouncilDecision, CouncilStage, Difficulty, EliminationOutcome, GameState, MajorNationId,
-    MapTopology, NavalBattleAction, PhaseCode, ProvinceId, RetailCrtRng, ScenarioMapId, TurnStop,
-    ZoneKind, create_random_game, create_scenario_game,
+    MapTopology, NationId, NavalBattleAction, PhaseCode, ProvinceId, RandomGameNames, RetailCrtRng,
+    ScenarioMapId, TurnStop, ZoneKind, create_random_game, create_scenario_game,
     enter_strategic_map_without_capital_selection, generate_random_setup_preview_with_clock_seed,
 };
 use imperialism_formats::RetailAssets;
@@ -12,9 +12,12 @@ static ASSETS: LazyLock<RetailAssets> = LazyLock::new(|| {
     RetailAssets::open(root).expect("open retail installation")
 });
 
+static NAMES: LazyLock<RandomGameNames> =
+    LazyLock::new(|| ASSETS.random_game_names().expect("load localized names"));
+
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR pointing at an English GOG installation"]
-fn all_playable_scenario_nations_advance_four_seasons() -> anyhow::Result<()> {
+fn all_playable_scenario_nations_advance_at_least_four_seasons() -> anyhow::Result<()> {
     let mut assets = ASSETS.clone();
     assert_eq!(assets.language_code().to_le_bytes(), *b"enu\0");
     let scenarios = assets.single_player_scenarios()?;
@@ -54,17 +57,30 @@ fn all_playable_scenario_nations_advance_four_seasons() -> anyhow::Result<()> {
                 nation,
                 difficulty,
                 1,
+                &NAMES.localized_nation_names,
             );
             assert_eq!(game.turn().selected_asset_set, art);
             game.set_game_data(data.clone());
             enter_scenario(&mut game, info.scenario, nation);
-            advance_seasons(&mut game, nation, 4);
+            // Exercise the mission regrouping and resource-table lookups
+            // that failed only after several years of play on these starts.
+            let seasons = match (info.scenario.index(), nation.get()) {
+                (0, 2) => 20, // Recovery of France
+                (1, 0) => 60, // Naval Competition
+                _ => 4,
+            };
+            advance_seasons(&mut game, nation, seasons);
         }
     }
     Ok(())
 }
 
 fn enter_scenario(game: &mut GameState, scenario: ScenarioMapId, nation: MajorNationId) {
+    assert!(NationId::all().all(|nation| {
+        game.nations()
+            .display_name(nation)
+            .is_some_and(|name| !name.is_empty())
+    }));
     assert_eq!(game.map().topology, MapTopology::Bounded);
     assert!(!game.ocean().routes.is_empty());
     if scenario.index() == 13 {
@@ -88,34 +104,70 @@ fn enter_scenario(game: &mut GameState, scenario: ScenarioMapId, nation: MajorNa
     return_to_orders(game, stop);
 }
 
-#[test]
-#[ignore = "requires IMPERIALISM_RETAIL_DIR with the military tutorial"]
-fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()> {
-    use imperialism_core::{
-        ArmyAction, ArmyAvailabilityChange, ArmyUnitCategory, BattleReportKind,
-        BattleReportSideSlot, LandBattleOutcome, ProvinceId, ScenarioMapId, StrategicMapClick,
-        StrategicSelection, TacticalHex, TileId,
-    };
-
-    let assets = RetailAssets::open(std::env::var("IMPERIALISM_RETAIL_DIR")?)?;
+fn military_tutorial() -> anyhow::Result<(GameState, MajorNationId)> {
     let scenario = ScenarioMapId::new(10);
     let player = MajorNationId::new(0);
-    let info = assets
+    let info = ASSETS
         .single_player_scenarios()?
         .into_iter()
         .find(|info| info.scenario == scenario)
         .expect("Tutorial Two: Military Units");
     let mut game = create_scenario_game(
-        assets.scenario_map(scenario)?,
+        ASSETS.scenario_map(scenario)?,
         scenario,
-        &assets.scenario_script(scenario)?,
+        &ASSETS.scenario_script(scenario)?,
         player,
         info.difficulty_by_nation[player].expect("playable tutorial nation"),
         1,
+        &NAMES.localized_nation_names,
     );
-    game.set_game_data(assets.game_data()?);
-    let stop = enter_strategic_map_without_capital_selection(&mut game, player);
-    return_to_orders(&mut game, stop);
+    game.set_game_data(ASSETS.game_data()?);
+    enter_scenario(&mut game, scenario, player);
+    Ok((game, player))
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR with the military tutorial"]
+fn military_tutorial_starts_with_defense_missions_and_visible_fleets() -> anyhow::Result<()> {
+    use imperialism_core::{MissionData, NavyMapAction, OceanZoneId, TileId};
+
+    let (game, player) = military_tutorial()?;
+    // Retail's first ReassessMissions looks up these defense missions
+    // before assigning the scripted garrisons to them.
+    for ai in MajorNationId::all().filter(|&nation| nation != player) {
+        for &province in game.nation(ai.nation()).unwrap().owned_regions() {
+            assert!(game.missions().any(|(_, mission)| {
+                mission.nation == ai.nation()
+                    && matches!(mission.data, MissionData::DefendProvince { province: p, .. } if p == province)
+            }), "missing defense for {ai:?} in {province:?}");
+        }
+    }
+
+    // All seven nations start with traders in the same port. Opening the
+    // map shows our fleet and one intelligence flag per foreign nation.
+    assert_eq!(
+        game.navy_map_action(TileId::new(2340), None),
+        NavyMapAction::SelectZone(Some(OceanZoneId::new(65)))
+    );
+    for (nation, tile) in (1..=6).zip([2448, 2447, 2446, 2445, 2443, 2442]) {
+        assert_eq!(
+            game.navy_map_action(TileId::new(tile), None),
+            NavyMapAction::Intelligence(NationId::new(nation))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR with the military tutorial"]
+fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()> {
+    use imperialism_core::{
+        ArmyAction, ArmyAvailabilityChange, ArmyUnitCategory, BattleReportKind,
+        BattleReportSideSlot, LandBattleOutcome, StrategicMapClick, StrategicSelection,
+        TacticalHex, TileId,
+    };
+
+    let (mut game, player) = military_tutorial()?;
     let start = game.turn().economic_turn;
 
     // Wake both regulars in the starting garrison and attack the adjacent province.
@@ -202,7 +254,7 @@ fn campaign_continues_for_forty_years_after_a_major_power_is_eliminated() -> any
         "Testland",
         true,
         1,
-        &ASSETS.random_game_names()?,
+        &NAMES,
     );
     game.set_game_data(ASSETS.game_data()?);
     let stop = enter_strategic_map_without_capital_selection(&mut game, player);
