@@ -160,6 +160,20 @@ impl HelpIndex {
         self.sets.iter().find(|set| set.context == context).copied()
     }
 
+    /// THelpMgr::CheckHelp stops at the first unread entry or a current
+    /// turn rank, whichever comes first in the saved list.
+    pub fn automatic(&self, context: i16, turn: i32) -> Option<HelpSet> {
+        for &set in self.sets.iter().filter(|set| set.context == context) {
+            if set.rank == turn as i16 {
+                return None;
+            }
+            if set.flag == 0 {
+                return Some(set);
+            }
+        }
+        None
+    }
+
     /// ShowLatestHelp prefers the first lowest rank strictly below the turn.
     /// Fallbacks use the last flagged match and then the last unlinked head.
     pub fn latest(&self, context: i16, turn: i32) -> Option<HelpSet> {
@@ -220,6 +234,21 @@ impl HelpIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_help_stops_at_the_first_unread_or_current_turn_record() {
+        let mut index = HelpIndex::default();
+        let map = 0x07dd;
+        assert_eq!(index.automatic(map, 0), None);
+        index.mark_shown(3230, NationId::new(1));
+        assert_eq!(index.automatic(map, 1), index.get(3240));
+        index.mark_shown(3240, NationId::new(2));
+        assert_eq!(index.automatic(map, 1), None);
+        assert_eq!(index.automatic(map, 2), None);
+        assert_eq!(index.automatic(map, 3), index.get(3220));
+        index.mark_shown(3260, NationId::new(3));
+        assert_eq!(index.automatic(0x2103, 4), None);
+    }
 
     #[test]
     fn completion_thresholds_resume_from_saved_signed_counts() {

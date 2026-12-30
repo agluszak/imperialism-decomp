@@ -5,6 +5,7 @@ use crate::ui::retail::{RADIO_CLUSTER_FRAME_PALETTE, RetailTree, RetailUiAssets}
 use crate::ui::satellite_preview::SatellitePreview;
 use crate::ui::session::{GameCatalog, TurnNavigation};
 use crate::ui::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
+use crate::ui::{GamePreferences, SaveDirectory};
 use crate::{AppState, RandomGameNamesResource};
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
@@ -15,7 +16,6 @@ use bevy::ui::{Checked, InteractionDisabled};
 use bevy::ui_widgets::{Activate, SelectAllOnFocus, ValueChange, radio_self_update};
 use imperialism_core::*;
 use imperialism_formats::{OKAY, fourcc};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const PLANET_SEED_MAX_CHARS: usize = 32;
 /// Retail country-name edit limit used by Random Setup (`coun`).
@@ -34,17 +34,21 @@ struct RandomGameSetup {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum NationNameMode {
+pub(crate) enum NationNameMode {
     Historical,
     Random,
 }
 
-impl Default for RandomGameSetup {
-    fn default() -> Self {
-        let clock_seed = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_secs() as u32);
-        Self::from_seed(clock_seed)
+impl FromWorld for RandomGameSetup {
+    fn from_world(world: &mut World) -> Self {
+        let mut setup = Self::from_seed(super::session::clock_seed());
+        let prefs = world.resource::<GamePreferences>();
+        setup.difficulty = prefs.setup_difficulty();
+        setup.name_mode = prefs.name_mode();
+        if let Some(country) = &prefs.country_name {
+            setup.country_name.clone_from(country);
+        }
+        setup
     }
 }
 
@@ -390,20 +394,41 @@ fn accept_random_setup(
     names: Res<RandomGameNamesResource>,
     catalog: Res<GameCatalog>,
     mut navigation: TurnNavigation,
+    mut commands: Commands,
 ) {
     if navigation.is_leaving_screen() {
         return;
     }
-    // Live play still uses a fixed Accept CRT seed until wall-clock CRT wiring lands.
+    // Random setup persists the accepted name and radio choices before leaving
+    // the screen. Historical names must be distinct from all other countries.
+    let localized = &names.0.localized_nation_names;
+    let country = if setup.name_mode == NationNameMode::Historical
+        && NationId::all()
+            .any(|id| id != preview.nation.nation() && localized[id] == setup.country_name)
+    {
+        localized[preview.nation.nation()].clone()
+    } else {
+        setup.country_name.clone()
+    };
+    let difficulty = setup.difficulty;
+    let name_mode = setup.name_mode;
     let game = create_random_game(
         &preview.generated,
         preview.nation,
         setup.difficulty,
-        &setup.country_name,
-        setup.name_mode == NationNameMode::Historical,
-        1,
+        &country,
+        name_mode == NationNameMode::Historical,
+        super::session::clock_seed(),
         &names.0,
     );
+    commands.queue(move |world: &mut World| {
+        world
+            .resource_mut::<GamePreferences>()
+            .remember_setup(difficulty, name_mode, &country);
+        if let Some(directory) = world.get_resource::<SaveDirectory>() {
+            world.resource::<GamePreferences>().persist(&directory.0);
+        }
+    });
     navigation.start_game(game, &catalog);
 }
 
@@ -625,6 +650,10 @@ mod tests {
             .last_changed();
         press(&mut app, OKAY);
         assert_eq!(screen(&app), AppState::CitySite);
+        let saved = GamePreferences::load(saves.path());
+        assert_eq!(saved.country_name.as_deref(), Some("Atlantis"));
+        assert_eq!(saved.setup_difficulty(), Difficulty::Normal);
+        assert!(!saved.automatic_help());
         press(&mut app, OKAY);
         press(&mut app, fourcc!("quer"));
         press(&mut app, fourcc!("char"));
@@ -650,6 +679,7 @@ mod tests {
         app.world_mut().resource_mut::<RandomGameSetup>().difficulty = Difficulty::Introductory;
         press(&mut app, OKAY);
         assert_eq!(screen(&app), AppState::Newspaper);
+        assert!(GamePreferences::load(saves.path()).automatic_help());
         assert!(!app.world().contains_resource::<RandomSetupPreview>());
         assert!(!app.world().contains_resource::<RandomGameSetup>());
         press(&mut app, fourcc!("end "));

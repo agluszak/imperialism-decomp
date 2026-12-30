@@ -2,7 +2,6 @@ use super::*;
 use imperialism_core::*;
 
 pub(crate) struct LegacySaveHeader {
-    pub format_version: u32,
     pub saved_session_slot: i32,
     pub save_label: String,
     pub preview: SavePreview,

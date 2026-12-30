@@ -293,6 +293,26 @@ enum RetailImageKey {
 #[derive(Resource, Default)]
 struct RetailPictureHandles(HashMap<RetailImageKey, Handle<Image>>);
 
+/// Swap the third retail picture library before constructing the next scene.
+/// Existing image handles in the outgoing screen remain valid until despawn.
+pub(super) fn select_map_art(world: &mut World, slot: i16) {
+    let Some(mut assets) = world.get_resource_mut::<RetailAssetsResource>() else {
+        return;
+    };
+    match assets.0.select_map_art(slot) {
+        Ok(true) => {
+            // Owner flags and fleet frames are decoded separately from the
+            // picture cache. The next map entry builds them for this session.
+            world.remove_resource::<super::strategic_map::StrategicUnitSprites>();
+            if let Some(mut handles) = world.get_resource_mut::<RetailPictureHandles>() {
+                handles.0.clear();
+            }
+        }
+        Ok(false) => {}
+        Err(error) => warn!("Unable to load retail map art set {slot}: {error}"),
+    }
+}
+
 /// Text binding only needs the immutable retail catalog and loaded fonts.
 #[derive(SystemParam, Deref)]
 pub(crate) struct RetailTextAssets<'w> {
@@ -904,6 +924,33 @@ mod tests {
     use bevy::ecs::system::SystemState;
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
     use bevy::text::{FontSize, FontSource};
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn switching_scenarios_refreshes_owner_flags_and_fleet_sprites() -> anyhow::Result<()> {
+        use crate::ui::strategic_map::StrategicUnitSprites;
+        use crate::ui::{insert_game_session_world, test_support};
+        let mut app = test_support::retail_app(crate::AppState::StrategicMap)?;
+        let world = app.world_mut();
+        let mut assets = SystemState::<RetailUiAssets>::new(world);
+        let mut start = |slot| {
+            let mut parts = test_support::beginning_of_game_parts();
+            parts.turn.selected_asset_set = slot;
+            insert_game_session_world(world, imperialism_core::GameState::from_parts(parts));
+            let stale = world.contains_resource::<StrategicUnitSprites>();
+            world.init_resource::<StrategicUnitSprites>();
+            let flags = assets.get_mut(world).unwrap().picture(PictureId::new(580));
+            (flags, stale)
+        };
+        let (original, _) = start(0);
+        let (historical, stale) = start(1);
+        assert!(!stale);
+        assert_ne!(original, historical);
+        assert_eq!(start(1), (historical.clone(), true));
+        let images = world.resource::<Assets<Image>>();
+        assert!(images.get(&original).unwrap().data != images.get(&historical).unwrap().data);
+        Ok(())
+    }
 
     #[test]
     fn index_transparency_does_not_key_an_equal_rgb_entry() {

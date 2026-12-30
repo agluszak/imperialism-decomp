@@ -34,6 +34,7 @@ English GOG installation.
 ```sh
 IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-formats inventories_gog -- --ignored
 IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-app --lib -- --ignored
+IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-formats --test scenario_turns -- --ignored
 ```
 
 ## C++ parity tests
@@ -79,12 +80,23 @@ scenarios through `just runtime-run`. To inspect a transition's files outside Ca
 
 ## Normal retail launch
 
-Normal launch requires an explicit English GOG installation. The app validates the files it uses
-and reads them directly before Bevy constructs a window; the retail path is not persisted.
+Pass the installation directory on each launch. The app reads the first `Data/*.irg` language
+pack to locate its string, picture, table and sound libraries. Installations without a selector
+use the English library names. Western scenario text, names and save labels use Windows-1252.
+The English GOG release is the tested installation.
 
 ```sh
 cargo run -p imperialism-app -- --retail-dir /path/to/Imperialism
 ```
+
+The scenario chooser scans installed scenarios in slots 0 through 63. Use **More** to page
+through the list and click a playable country on the preview to change the starting nation.
+Each game selects its own map artwork. Accepted preferences and random-game setup choices
+are stored in `settings.ini` in the save directory.
+
+The game reads single-player save versions 35 through 62. Saving an imported game writes
+version 62. The loader still rejects unsupported turn phases and nonempty polymorphic
+turn-start event queues.
 
 The game writes manual slots `slot0.imp` through `slot7.imp` and the autosave `slotA.imp`
 in the installation’s `Save/` directory. A new newspaper triggers the autosave after the
@@ -92,7 +104,8 @@ turn’s rewards are applied. During the initial cooldown it only saves on turns
 low four bits equal 10. Opening a back issue leaves the autosave untouched. A failed
 write leaves the previous file in place.
 
-Use a separate directory for testing to keep your existing saves intact.
+High scores use the installation’s `Data/scores.dat`. A separate `--save-dir` keeps
+`scores.dat` alongside the test saves and leaves the installed leaderboard untouched.
 
 ```sh
 cargo run -p imperialism-app -- \

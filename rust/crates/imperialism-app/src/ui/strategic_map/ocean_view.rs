@@ -129,6 +129,10 @@ pub(super) fn sync_ocean_canvas(
     canvas: Single<OceanCanvas<'_>>,
     mut widgets: Query<(&mut Node, &mut Visibility)>,
 ) {
+    // Scenario picture libraries supply the active-nation ship frames.
+    if retail.is_changed() {
+        *art = None;
+    }
     let StrategicView::Overview(ocean) = map.view else {
         return;
     };

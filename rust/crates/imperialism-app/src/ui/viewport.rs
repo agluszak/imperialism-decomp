@@ -4,7 +4,9 @@ use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use bevy::ui::widget::NodeImageMode;
-use bevy::window::PrimaryWindow;
+use bevy::window::{
+    Monitor, MonitorSelection, PrimaryMonitor, PrimaryWindow, VideoModeSelection, WindowMode,
+};
 
 const RETAIL_WIDTH: f32 = 640.0;
 const RETAIL_HEIGHT: f32 = 480.0;
@@ -14,7 +16,35 @@ pub(crate) struct RetailViewportPlugin;
 impl Plugin for RetailViewportPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, (maximize_window, spawn_chrome_backdrop))
+            .add_systems(Update, apply_game_resolution)
             .add_systems(PostUpdate, center_retail_views.before(UiSystems::Prepare));
+    }
+}
+
+fn apply_game_resolution(
+    prefs: Res<super::GamePreferences>,
+    primary: Single<&Monitor, With<PrimaryMonitor>>,
+    mut window: Single<&mut Window, With<PrimaryWindow>>,
+    mut applied: Local<Option<bool>>,
+) {
+    if *applied == Some(prefs.auto_resolution) {
+        return;
+    }
+    *applied = Some(prefs.auto_resolution);
+    if prefs.auto_resolution {
+        if let Some(mode) = primary
+            .video_modes
+            .iter()
+            .find(|mode| mode.physical_size == UVec2::new(640, 480) && mode.bit_depth >= 8)
+        {
+            window.mode = WindowMode::Fullscreen(
+                MonitorSelection::Primary,
+                VideoModeSelection::Specific(*mode),
+            );
+        }
+    } else {
+        window.mode = WindowMode::Windowed;
+        window.set_maximized(true);
     }
 }
 

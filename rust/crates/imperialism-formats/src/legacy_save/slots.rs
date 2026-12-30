@@ -1,11 +1,12 @@
-use super::SavePreview;
-use super::parse::{fixed_text, read_save_preview};
+use super::parse::read_save_preview;
 use super::{ACTIVE_NATION_NAME_LENGTH, SAVE_LABEL_LENGTH};
 use super::{
     BattleReportText, CityWindowLayout, HelpIndex, LegacyGameStateContext, LegacySaveV62,
     LoadedGame,
 };
+use super::{SavePreview, SavedSettings};
 use crate::legacy_stream::LegacyStream;
+use crate::windows_1252::decode_fixed as fixed_text;
 use imperialism_core::{GameState, MajorNationId, PhaseCode, STRATEGIC_TILE_COUNT, TileId};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -13,6 +14,8 @@ use tempfile::NamedTempFile;
 
 pub const SAVE_MAGIC: u32 = 0x414d_4249;
 pub const SAVE_FORMAT_VERSION: u32 = 0x3e;
+// TAmbitFileBasedDocument::OpenDocument rejects files predating 0x23.
+pub(super) const READABLE_VERSIONS: std::ops::RangeInclusive<u32> = 0x23..=SAVE_FORMAT_VERSION;
 pub const SAVE_LABEL_MAX_CHARS: usize = 0x1f;
 pub const NUMBERED_SAVE_SLOT_COUNT: u8 = 8;
 const SINGLE_PLAYER_SLOT_PREFIX: &str = "slot";
@@ -107,14 +110,11 @@ pub fn retail_save_path(directory: impl AsRef<Path>, slot: SaveSlot) -> PathBuf 
 }
 
 pub fn normalize_save_label(label: &str) -> String {
-    let mut bytes = label.as_bytes();
-    if bytes.len() > SAVE_LABEL_MAX_CHARS {
-        bytes = &bytes[..SAVE_LABEL_MAX_CHARS];
-        while !bytes.is_empty() && std::str::from_utf8(bytes).is_err() {
-            bytes = &bytes[..bytes.len() - 1];
-        }
-    }
-    String::from_utf8_lossy(bytes).into_owned()
+    label
+        .chars()
+        .filter(|ch| !ch.is_control() && crate::windows_1252::byte_for(*ch).is_some())
+        .take(SAVE_LABEL_MAX_CHARS)
+        .collect()
 }
 
 pub fn peek_save_header(bytes: &[u8]) -> Option<SaveHeaderInfo> {
@@ -205,6 +205,10 @@ pub fn load_game_from_bytes(
         return Err(LoadGameError::InvalidRecord("active great power"));
     }
     Ok(LoadedGame {
+        settings: SavedSettings {
+            automatic_help: save.simulation.preference_slot_10 != 0,
+            language_code: save.simulation.language_code,
+        },
         game,
         map_view_origin: save.map_view_origin(),
         city_windows: save.city_window_layout(),
@@ -227,6 +231,7 @@ pub fn write_game_state(
     city_windows: &CityWindowLayout,
     battle_report_text: &[BattleReportText],
     help_index: &HelpIndex,
+    settings: SavedSettings,
     label: &str,
     slot: SaveSlot,
 ) -> Vec<u8> {
@@ -236,6 +241,7 @@ pub fn write_game_state(
         city_windows,
         battle_report_text,
         help_index,
+        settings,
         label,
     );
     // TSimMgr writes both the next phase and the mode which opened the screen.
@@ -281,6 +287,7 @@ mod tests {
     fn normalize_save_label_truncates_to_the_retail_edit_limit() {
         assert_eq!(normalize_save_label(""), "");
         assert_eq!(normalize_save_label("England"), "England");
+        assert_eq!(normalize_save_label(&"é".repeat(32)), "é".repeat(31));
         let long = "abcdefghijklmnopqrstuvwxyz0123456789";
         assert_eq!(normalize_save_label(long).len(), SAVE_LABEL_MAX_CHARS);
         assert_eq!(&normalize_save_label(long), &long[..SAVE_LABEL_MAX_CHARS]);

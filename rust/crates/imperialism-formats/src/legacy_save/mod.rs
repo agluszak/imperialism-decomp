@@ -89,8 +89,25 @@ pub struct BattleReportSideText {
 
 pub type BattleReportText = BattleReportSideTable<BattleReportSideText>;
 
+/// Presentation settings stored alongside the simulation prefix.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SavedSettings {
+    pub language_code: u32,
+    pub automatic_help: bool,
+}
+
+impl Default for SavedSettings {
+    fn default() -> Self {
+        Self {
+            language_code: u32::from_le_bytes(*b"enu\0"),
+            automatic_help: false,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct LoadedGame {
+    pub settings: SavedSettings,
     pub game: GameState,
     pub map_view_origin: TileId,
     pub city_windows: CityWindowLayout,

@@ -11,6 +11,7 @@ impl LegacySaveV62 {
         city_windows: &CityWindowLayout,
         battle_report_text: &[BattleReportText],
         help_index: &HelpIndex,
+        settings: SavedSettings,
         label: &str,
     ) -> Self {
         let turn = state.turn();
@@ -93,7 +94,6 @@ impl LegacySaveV62 {
             .unwrap_or("")
             .to_owned();
         let header = LegacySaveHeader {
-            format_version: super::slots::SAVE_FORMAT_VERSION,
             // DoWrite stores the multiplayer synchronization word, independent
             // of which numbered or automatic file the player is writing.
             saved_session_slot: 0,
@@ -115,8 +115,7 @@ impl LegacySaveV62 {
         let phase_state_by_decade = turn.phase_state_by_decade;
 
         let simulation = LegacySimulationPrefix {
-            // TAmbitApplication::WriteTo writes the English language pack ID.
-            language_code: u32::from_le_bytes(*b"enu\0"),
+            language_code: settings.language_code,
             economic_turn: turn.economic_turn as i16,
             active_nation: i16::from(turn.active_nation.get()),
             turn_state_code: turn.phase().retail() as i16,
@@ -143,7 +142,7 @@ impl LegacySaveV62 {
             persistent_unit_id_counter: state.unit_ids().current(),
             nation_availability,
             saved_multiplayer_role: 0,
-            preference_slot_10: 0,
+            preference_slot_10: i16::from(settings.automatic_help),
             selected_asset_set: turn.selected_asset_set,
             diplomacy_year_term_raw: turn.diplomacy_year_term_raw,
             phase_state_by_decade,
@@ -850,7 +849,7 @@ fn navy_mission_dto(
     }
 }
 
-fn empty_navy_mission() -> LegacyNavyMission {
+pub(super) fn empty_navy_mission() -> LegacyNavyMission {
     LegacyNavyMission {
         target_zone: -1,
         resolved_port_zone: -1,

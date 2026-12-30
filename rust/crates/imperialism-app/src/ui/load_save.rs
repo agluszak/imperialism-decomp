@@ -235,6 +235,7 @@ struct CurrentGame<'w> {
     city_windows: Res<'w, CityWindows>,
     battle_reports: Res<'w, BattleReportPresentation>,
     briefings: Res<'w, Briefings>,
+    preferences: Res<'w, crate::ui::GamePreferences>,
 }
 
 impl CurrentGame<'_> {
@@ -246,6 +247,7 @@ impl CurrentGame<'_> {
             &self.city_windows.0,
             &self.battle_reports.0,
             &self.briefings.0,
+            self.preferences.saved_settings(),
             label,
             slot,
         );
@@ -1541,6 +1543,7 @@ mod tests {
                 &default(),
                 &[],
                 &default(),
+                default(),
                 "Startup",
             )
             .to_bytes();

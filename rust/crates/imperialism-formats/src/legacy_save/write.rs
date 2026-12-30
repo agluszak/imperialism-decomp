@@ -7,7 +7,8 @@ impl LegacySaveV62 {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut writer = LegacyWriter::new();
         writer.write_le_u32(super::slots::SAVE_MAGIC);
-        writer.write_le_u32(self.header.format_version);
+        // Imports are upgraded to the current layout on the next save.
+        writer.write_le_u32(SAVE_FORMAT_VERSION);
         writer.write_le_i32(self.header.saved_session_slot);
         writer.write_fixed_text(&self.header.save_label, SAVE_LABEL_LENGTH);
         let preview = &self.header.preview;

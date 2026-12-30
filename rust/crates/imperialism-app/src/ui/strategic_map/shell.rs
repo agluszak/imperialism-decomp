@@ -387,6 +387,7 @@ mod tests {
             &default(),
             &captured.0,
             &default(),
+            default(),
             "Battle",
             imperialism_formats::SaveSlot::Autosave,
         );

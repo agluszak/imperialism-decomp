@@ -12,7 +12,7 @@ pub struct ScenarioInfo {
 }
 
 pub fn decode_scenario_info(scenario: ScenarioMapId, bytes: &[u8]) -> Result<ScenarioInfo, String> {
-    let text = String::from_utf8_lossy(bytes);
+    let text = crate::windows_1252::decode(bytes);
     let fields = text.split('#').collect::<Vec<_>>();
     if fields.len() < 10 {
         return Err("scenario metadata is missing fields".to_owned());
@@ -29,12 +29,21 @@ pub fn decode_scenario_info(scenario: ScenarioMapId, bytes: &[u8]) -> Result<Sce
     if values.len() < 8 {
         return Err("scenario metadata is missing nation selection values".to_owned());
     }
-    let difficulty_by_nation = MajorNationTable::from_fn(|nation| {
+    let mut difficulty_by_nation = MajorNationTable::default();
+    for nation in MajorNationId::all() {
         let value = values[usize::from(nation.get())];
-        (value >= 0).then(|| Difficulty::try_from(value as u8).expect("scenario difficulty"))
-    });
-    let preview_nation = MajorNationId::try_new(values[7] as u8)
-        .filter(|_| values[7] >= 0)
+        if value != -1 {
+            let difficulty = u8::try_from(value)
+                .ok()
+                .and_then(|v| Difficulty::try_from(v).ok())
+                .ok_or_else(|| format!("invalid scenario difficulty {value}"))?;
+            difficulty_by_nation[nation] = Some(difficulty);
+        }
+    }
+    let preview_nation = u8::try_from(values[7])
+        .ok()
+        .and_then(MajorNationId::try_new)
+        .filter(|&nation| difficulty_by_nation[nation].is_some())
         .ok_or_else(|| format!("invalid scenario preview nation {}", values[7]))?;
     Ok(ScenarioInfo {
         scenario,
@@ -388,17 +397,25 @@ impl ScenarioReader<'_> {
 
     fn name(&mut self) -> Result<String, ScenarioScriptError> {
         let bytes = self.read_array::<64>()?;
-        let end = bytes
-            .iter()
-            .position(|&byte| byte == 0)
-            .unwrap_or(bytes.len());
-        Ok(String::from_utf8_lossy(&bytes[..end]).into_owned())
+        Ok(crate::windows_1252::decode_fixed(&bytes))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chooser_decodes_ansi_and_requires_a_playable_preview() {
+        let decode = |values: &str| {
+            let mut bytes = b"Preu\xdfen#Intro########".to_vec();
+            bytes.extend_from_slice(values.as_bytes());
+            decode_scenario_info(ScenarioMapId::new(0), &bytes)
+        };
+        assert_eq!(decode("1 -1 -1 -1 -1 -1 -1 0").unwrap().title, "Preußen");
+        assert!(decode("1 -1 -1 -1 -1 -1 -1 1").is_err());
+        assert!(decode("257 -1 -1 -1 -1 -1 -1 0").is_err());
+    }
 
     #[test]
     fn decodes_big_endian_tokens_fixed_names_and_stops_at_term() {

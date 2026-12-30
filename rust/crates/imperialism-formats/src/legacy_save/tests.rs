@@ -85,6 +85,7 @@ fn saves_write_the_live_unit_counter_and_each_load_advances_it() {
             &session.city_windows,
             &session.battle_report_text,
             &session.help_index,
+            session.settings,
             "Unit IDs",
             slot,
         );
@@ -138,6 +139,174 @@ fn invalid_simulation_difficulty_rejects_the_save_even_with_a_valid_preview() {
         load_game_from_bytes(&bytes, game_context()),
         Err(LoadGameError::InvalidDifficulty(u8::MAX))
     ));
+}
+
+#[test]
+fn retail_version_bounds_are_checked_before_decoding() {
+    for version in [0x22_u32, 0x3f] {
+        let mut bytes = SAVE_MAGIC.to_le_bytes().to_vec();
+        bytes.extend(version.to_le_bytes());
+        assert!(matches!(
+            load_game_from_bytes(&bytes, game_context()),
+            Err(LoadGameError::UnsupportedVersion(v)) if v == version
+        ));
+    }
+}
+
+#[test]
+fn v61_two_byte_grants_load_and_resave_as_v62() {
+    // The only single-player layout change in v62 was widening grantTotalCost.
+    // Mark each field so we can remove its upper word even in variable-length
+    // country and mission lists without duplicating their serializers.
+    let mut save = parse_fixture(RETAIL_FIXTURE);
+    const MARK: i32 = 0x1234_fedc;
+    for nation in save.major_nations.values_mut() {
+        let power = match nation {
+            LegacyMajorNationState::Other(power) => power.as_mut(),
+            LegacyMajorNationState::Auto(auto) => &mut auto.great_power,
+        };
+        power.prefix.grant_total_cost = MARK;
+    }
+    let mut bytes = save.to_bytes();
+    let offsets: Vec<_> = bytes
+        .windows(4)
+        .enumerate()
+        .filter_map(|(i, word)| (word == MARK.to_le_bytes()).then_some(i))
+        .collect();
+    assert_eq!(offsets.len(), MAJOR_NATION_COUNT);
+    for offset in offsets.into_iter().rev() {
+        bytes.drain(offset + 2..offset + 4);
+    }
+    bytes[4..8].copy_from_slice(&61_u32.to_le_bytes());
+    let imported = LegacySaveV62::parse(&bytes).unwrap();
+    assert!(
+        imported
+            .major_nations
+            .values()
+            .all(|nation| nation.great_power().prefix.grant_total_cost == 0xfedc)
+    );
+    let upgraded = imported.to_bytes();
+    assert_eq!(upgraded[4..8], SAVE_FORMAT_VERSION.to_le_bytes());
+    assert_eq!(
+        load_game_from_bytes(&bytes, game_context()).unwrap().game,
+        load_game_from_bytes(&upgraded, game_context())
+            .unwrap()
+            .game,
+    );
+}
+
+#[test]
+fn v35_import_reads_native_tables_and_reconstructs_missing_state() {
+    // One computer-controlled power. Nonzero markers at section boundaries
+    // check alignment independently of the v62 writer.
+    let mut bytes = RETAIL_FIXTURE[..0x19a0].to_vec();
+    bytes[4..8].copy_from_slice(&35_u32.to_le_bytes());
+    bytes.extend([0, 0, 3, 0, 7, 0]); // language word, quarter, year
+    bytes.extend([0; 24]); // simulation scalars
+    let mut setup = [0; 60];
+    setup[2] = 2; // computer control of the first power
+    bytes.extend(setup);
+    bytes.push(1);
+    bytes.extend([0; NATION_COUNT - 1 + 4]); // other countries absent, standalone role
+    bytes.extend(17_i32.to_le_bytes());
+    for price in 0..17_i16 {
+        let mut row = [0; 160];
+        row[2..4].copy_from_slice(&price.to_le_bytes());
+        row[20..22].copy_from_slice(&321_i16.to_le_bytes());
+        bytes.extend(row);
+    }
+    bytes.extend([0; 6 * 17]); // empty market histories
+    bytes.extend([0; DIPLOMACY_SERIALIZED_SIZE_V62 - NATION_COUNT * NATION_COUNT * 2]);
+    let mut tech = [0; TECH_SERIALIZED_SIZE_V62 - 6 * 46 - 4];
+    tech[0..2].copy_from_slice(&73_i16.to_le_bytes());
+    tech[58..60].copy_from_slice(&41_i16.to_le_bytes());
+    tech[104..106].copy_from_slice(&9_i16.to_le_bytes());
+    bytes.extend(tech);
+    bytes.extend([0; 10]); // map prefix including empty scenario tag
+    bytes.resize(
+        bytes.len() + STRATEGIC_TILE_COUNT * 36 + PROVINCE_COUNT * 165,
+        0,
+    );
+    bytes.extend([0; 12]); // empty ocean and navy lists
+    bytes.extend([0; 126]); // country identity and scalar fields
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend([0; 36]); // one unnamed military unit without a persistent ID
+    bytes.extend(0_u32.to_le_bytes()); // owned provinces
+    bytes.extend([0; 13 + 10 * 46 + 8 + 16 * 23 * 4 + 13 * 3]); // great power
+    bytes.extend([0; 19 * 6 + 1]); // empty queues, no ministers or city
+    bytes.extend(0_u32.to_le_bytes()); // towns
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend([0; 17]); // one civilian without a persistent ID
+    bytes.extend([0; 23 + 15 + 4]); // enemy flags, budget, empty events
+    bytes.extend([0; 12 + 384 + 112 + 4]); // AI tables, empty mission list
+    bytes.extend([14, 0, 0, 0, 0, 0]); // help list, no counters or advice level
+
+    let save = LegacySaveV62::parse(&bytes).unwrap();
+    assert_eq!(save.simulation.language_code, 0x0065_7573);
+    assert_eq!(save.simulation.economic_turn, 31);
+    assert_eq!(save.simulation.persistent_unit_id_counter, 10_001);
+    assert_eq!(
+        save.simulation.phase_state_by_decade,
+        [0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1]
+    );
+    assert_eq!(save.animator_idle_frequency, 17);
+    assert_eq!(save.market.rows[16].price, 16);
+    assert_eq!(save.market.rows[16].current_offer_by_nation[0], 321);
+    assert_eq!(save.diplomacy.relation_turn_stamp_matrix[0], -1);
+    assert_eq!(save.technology.priority_slots[0], 73);
+    assert_eq!(
+        save.technology
+            .initial_capability_value_by_nation_and_resource[0][0],
+        41
+    );
+    assert_eq!(save.technology.tech_selector, 9);
+    assert_eq!(save.technology.active_prerequisite_pair, [25, 0]);
+    assert_eq!(save.map.pending_river_mouth_tile, -1);
+    let LegacyMajorNationState::Auto(auto) = &save.major_nations[&MajorNationId::new(0)] else {
+        panic!("expected computer control");
+    };
+    assert_eq!(
+        auto.great_power.country.military_units[0].persistent_id,
+        10_002
+    );
+    assert_eq!(
+        auto.great_power.post_city.civilian_units[0].persistent_id,
+        10_003
+    );
+    assert!(matches!(
+        auto.missions.as_slice(),
+        [LegacyMission::ScatteredShips { .. }]
+    ));
+    assert_eq!(save.help.trade_advice_detail_level, 1);
+    assert!(matches!(
+        LegacySaveV62::parse(&bytes[..bytes.len() - 1]),
+        Err(LoadGameError::Truncated)
+    ));
+}
+
+#[test]
+fn v43_reports_read_short_length_prefixed_captions() {
+    let mut bytes = vec![1, 0]; // one record
+    bytes.extend([0; 8]);
+    for nation in [0, 1] {
+        bytes.push(nation);
+        bytes.extend(b"\x03\0Ulm\x04\0Land");
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend([0; 4]);
+        bytes.extend(b"\x06\0Cannon");
+        bytes.extend(2_i16.to_le_bytes());
+        bytes.extend(9_u32.to_le_bytes());
+    }
+    let mut stream = LegacyStream::new(&bytes);
+    stream.save_version = 43;
+    let reports = read_army_reports(&mut stream);
+    assert!(!stream.is_truncated());
+    let side = &reports[0].sides[1];
+    assert_eq!(side.nation, 1);
+    assert_eq!(side.name, "Ulm");
+    assert_eq!(side.overlay, "Land");
+    assert_eq!(side.children[0].name, "Cannon");
+    assert_eq!(side.children[0].detail_identity, 9);
 }
 
 #[test]
@@ -355,6 +524,7 @@ fn retail_midgame_navy_round_trips_semantics_and_navy_records() {
         &retail.city_window_layout(),
         &report_text,
         &retail.help,
+        SavedSettings::default(),
         &retail.header.save_label,
     );
 
@@ -383,6 +553,7 @@ fn turn_flow_status_flags_project_and_persist_through_v62() {
         &retail.city_window_layout(),
         &report_text,
         &retail.help,
+        SavedSettings::default(),
         &retail.header.save_label,
     );
     assert_eq!(written.simulation.turn_flow_status_flags, 0x1051);
@@ -442,6 +613,7 @@ fn retail_midgame_city_tasks_round_trip_semantics_and_task_records() {
         &retail.city_window_layout(),
         &report_text,
         &retail.help,
+        SavedSettings::default(),
         &retail.header.save_label,
     );
 
@@ -492,6 +664,7 @@ fn retail_midgame_transport_requests_round_trip_semantics_and_records() {
         &retail.city_window_layout(),
         &report_text,
         &retail.help,
+        SavedSettings::default(),
         &retail.header.save_label,
     );
 
@@ -741,6 +914,7 @@ fn technology_round_trip_preserves_independent_university_and_industry_rows() {
         &save.city_window_layout(),
         &report_text,
         &save.help,
+        SavedSettings::default(),
         &save.header.save_label,
     );
     let loaded = parse_fixture(&written.to_bytes())
@@ -1253,6 +1427,7 @@ fn navy_growth_handled_reward_levels_round_trip_through_retail_save() {
         &CityWindowLayout::default(),
         &[],
         &HelpIndex::default(),
+        SavedSettings::default(),
         "- Autosave -",
     )
     .to_bytes();
@@ -1351,6 +1526,7 @@ fn new_saves_use_the_installed_animator_frequency() {
             &CityWindowLayout::default(),
             &[],
             &HelpIndex::default(),
+            SavedSettings::default(),
             "- Autosave -",
         );
         assert_eq!(
@@ -1369,6 +1545,7 @@ fn game_state_write_round_trips_semantically_through_the_parser() {
         &CityWindowLayout::default(),
         &[],
         &HelpIndex::default(),
+        SavedSettings::default(),
         "- Autosave -",
     )
     .to_bytes();
@@ -1394,6 +1571,7 @@ fn reload_preserves_each_nations_unit_order_and_first_idle_civilian() {
         &CityWindowLayout::default(),
         &[],
         &HelpIndex::default(),
+        SavedSettings::default(),
         "Order",
         SaveSlot::Numbered(0),
     );
@@ -1457,6 +1635,7 @@ fn full_width_western_town_name_survives_load_and_resave() {
             &session.city_windows,
             &session.battle_report_text,
             &session.help_index,
+            SavedSettings::default(),
             "Town",
             SaveSlot::Autosave,
         );
@@ -1477,6 +1656,7 @@ fn city_window_layout_round_trips_without_entering_game_state() {
         &city_windows,
         &[],
         &HelpIndex::default(),
+        SavedSettings::default(),
         "- Autosave -",
     )
     .to_bytes();
@@ -1544,6 +1724,7 @@ fn battle_report_text_follows_retained_reports_through_load_and_resave() {
         &CityWindowLayout::default(),
         &report_text,
         &HelpIndex::default(),
+        SavedSettings::default(),
         "- Autosave -",
     )
     .to_bytes();
@@ -1573,6 +1754,7 @@ fn cached_overlay_anchor_round_trips_through_save_and_load() {
         &CityWindowLayout::default(),
         &report_text,
         &save.help,
+        SavedSettings::default(),
         "- Autosave -",
     )
     .to_bytes();
@@ -1603,6 +1785,7 @@ fn eliminated_major_slot_stays_absent_through_save_and_load() {
         &CityWindowLayout::default(),
         &[],
         &HelpIndex::default(),
+        SavedSettings::default(),
         "- Autosave -",
     )
     .to_bytes();
@@ -1654,6 +1837,7 @@ fn protectorate_keeps_its_slot_without_city_or_ministers_after_an_elimination() 
         &loaded.city_windows,
         &loaded.battle_report_text,
         &loaded.help_index,
+        loaded.settings,
         "- Autosave -",
         SaveSlot::Autosave,
     );
@@ -1693,6 +1877,7 @@ fn eliminated_minor_slot_stays_absent_through_save_and_load() {
         &CityWindowLayout::default(),
         &[],
         &HelpIndex::default(),
+        SavedSettings::default(),
         "- Autosave -",
     )
     .to_bytes();
@@ -1735,6 +1920,7 @@ fn slot_headers_use_elapsed_years_and_standalone_session_word() {
             &source.city_window_layout(),
             &report_text,
             &source.help,
+            SavedSettings::default(),
             "Test",
             slot,
         );
@@ -1763,6 +1949,10 @@ fn management_visits_and_advice_history_survive_a_v62_save() {
     session
         .game
         .visit_management_screen(ManagementScreen::Diplomacy);
+    session.settings = SavedSettings {
+        language_code: u32::from_le_bytes(*b"fra\0"),
+        automatic_help: true,
+    };
     let history = &mut session.help_index;
     history.cycle_trade_advice();
     for _ in 0..2 {
@@ -1774,6 +1964,7 @@ fn management_visits_and_advice_history_survive_a_v62_save() {
         &session.city_windows,
         &session.battle_report_text,
         history,
+        session.settings,
         "Advice",
     )
     .to_bytes();
@@ -1783,6 +1974,7 @@ fn management_visits_and_advice_history_survive_a_v62_save() {
         session.game.turn().economic_turn as i16
     );
     assert_eq!(reloaded.help_index, *history);
+    assert_eq!(reloaded.settings, session.settings);
     assert!(
         reloaded
             .help_index
