@@ -1,4 +1,4 @@
-use super::model::{LegacyProvince, LegacyTerrainTile};
+use super::conversions::{option_i8, optional_u8};
 use super::parse::MapFormat;
 use super::project::province_table;
 use super::{
@@ -7,15 +7,17 @@ use super::{
 };
 use crate::legacy_stream::LegacyStream;
 use imperialism_core::{
-    MapGeometry, MapMgr, MapTopology, STRATEGIC_TILE_COUNT, TerrainKind, TileId, TileState,
+    MapMgr, MapTopology, ProvinceId, STRATEGIC_MAP_WIDTH, STRATEGIC_TILE_COUNT, TerrainKind,
+    TileId, TileOwnerTag,
 };
 
 // TSimMgr::LoadScenario sets the no-horizontal-wrap flag to 1 (0x57ca5d)
 // before TMapMgr::GenerateMap rebuilds region borders and province links.
 const SCENARIO_TOPOLOGY: MapTopology = MapTopology::Bounded;
-const EXPECTED_BYTES: usize = STRATEGIC_TILE_COUNT * TERRAIN_TILE_SERIALIZED_SIZE
-    + PROVINCE_COUNT
-        * (PROVINCE_FIXED_SERIALIZED_SIZE + SCENARIO_NAME_HEADER_BYTES + SCENARIO_NAME_BYTES);
+const PROVINCE_BYTES: usize =
+    PROVINCE_FIXED_SERIALIZED_SIZE + SCENARIO_NAME_HEADER_BYTES + SCENARIO_NAME_BYTES;
+const EXPECTED_BYTES: usize =
+    STRATEGIC_TILE_COUNT * TERRAIN_TILE_SERIALIZED_SIZE + PROVINCE_COUNT * PROVINCE_BYTES;
 
 pub(crate) fn decode_scenario_map(bytes: &[u8]) -> Result<MapMgr, String> {
     if bytes.len() != EXPECTED_BYTES {
@@ -26,131 +28,117 @@ pub(crate) fn decode_scenario_map(bytes: &[u8]) -> Result<MapMgr, String> {
     }
 
     let mut stream = LegacyStream::new(bytes);
-    let mut legacy_tiles = (0..STRATEGIC_TILE_COUNT)
-        .map(|_| MapFormat::Scenario.read_tile(&mut stream))
-        .collect::<Option<Vec<_>>>()
-        .ok_or("truncated scenario tile")?;
-    // TMapMgr::LoadScenarioMapStateFromTableResource clears stale wrap
-    // art on water tiles at the left edge of the bounded scenario map.
-    for tile in legacy_tiles
-        .iter_mut()
-        .step_by(imperialism_core::STRATEGIC_MAP_WIDTH as usize)
-    {
-        if tile.terrain_kind == TerrainKind::Water.retail() {
+    let mut tiles = Vec::with_capacity(STRATEGIC_TILE_COUNT);
+    for id in TileId::all() {
+        let mut tile = MapFormat::Scenario
+            .read_tile(&mut stream)
+            .ok_or("truncated scenario tile")?;
+        // LoadScenarioMapStateFromTableResource clears stale wrap art on left-edge water.
+        if id.get().is_multiple_of(STRATEGIC_MAP_WIDTH)
+            && tile.terrain_kind == TerrainKind::Water.retail()
+        {
             tile.water_adjacency_mask = 0;
             tile.adjacency_mask_b = 0;
             tile.sprite_variant = 0;
         }
+        tiles.push(tile.tile_state().map_err(|error| error.to_string())?);
     }
-    let tiles: Vec<TileState> = legacy_tiles
-        .iter()
-        .map(LegacyTerrainTile::tile_state)
-        .collect::<super::LoadResult<_>>()
-        .map_err(|error| error.to_string())?;
-    let mut legacy_provinces = (0..PROVINCE_COUNT)
+
+    // Fixed .map files discard the transient links. Rebuild the populated prefixes
+    // and both owner fields before validating the remaining province metadata.
+    let mut records = (0..PROVINCE_COUNT)
         .map(|_| MapFormat::Scenario.read_province(&mut stream))
         .collect::<Option<Vec<_>>>()
         .ok_or("truncated scenario province")?;
-    rebuild_loaded_provinces(&legacy_tiles, &mut legacy_provinces)?;
-    let provinces = province_table(&legacy_provinces).map_err(|error| error.to_string())?;
-    Ok(MapMgr::from_parts(SCENARIO_TOPOLOGY, tiles, provinces))
-}
-
-/// `TMapMgr::RebuildTileOwnerNeighborCachesAndFallbackAssignments` rebuilds the
-/// transient province links discarded by fixed `.map` tables before class assignment.
-fn rebuild_loaded_provinces(
-    tiles: &[LegacyTerrainTile],
-    provinces: &mut [LegacyProvince],
-) -> Result<(), String> {
-    for province in provinces.iter_mut() {
-        province.linked_region_count = 0;
-        province.linked_tile_indices.fill(-1);
-        province.adjacent_region_count = 0;
-        province.adjacent_region_ids.fill(-1);
-        province.adjacent_region_anchor_tiles.fill(-1);
-        province.resource_presence_mask = 0;
+    for record in &mut records {
+        record.linked_region_count = 0;
+        record.adjacent_region_count = 0;
+        record.resource_presence_mask = 0;
     }
-
-    for (tile_index, tile) in tiles.iter().enumerate() {
-        if tile.terrain_kind == TerrainKind::Water.retail() {
+    for (id, tile) in TileId::all().zip(&tiles) {
+        if tile.terrain == TerrainKind::Water {
             continue;
         }
-        let province = provinces
-            .get_mut(tile.city_record_index as usize)
-            .ok_or("invalid scenario land tile province")?;
-        let count = province.linked_region_count as usize;
-        *province
+        let province = tile.province.ok_or("invalid scenario land tile province")?;
+        let record = &mut records[usize::from(province.get())];
+        let count = record.linked_region_count as usize;
+        if count == 0 {
+            let owner = option_i8(tile.owner_nation.map(TileOwnerTag::get));
+            record.owner_nation = owner;
+            record.former_owner_nation = owner;
+        }
+        *record
             .linked_tile_indices
             .get_mut(count)
-            .ok_or("too many linked tiles in scenario province")? = tile_index as i16;
-        province.linked_region_count += 1;
+            .ok_or("too many linked tiles in scenario province")? = id.get() as i16;
+        record.linked_region_count += 1;
+        for resource in tile.edge_resources.into_iter().flatten() {
+            record.resource_presence_mask |= 1_i8.wrapping_shl(u32::from(resource.retail()));
+        }
     }
 
-    let geometry = MapGeometry::new(SCENARIO_TOPOLOGY);
-    for (province_index, province) in provinces.iter_mut().enumerate() {
-        let linked_count = province.linked_region_count as usize;
-        if linked_count == 0 {
+    let provinces = province_table(&records).map_err(|error| error.to_string())?;
+    let mut map = MapMgr::from_parts(SCENARIO_TOPOLOGY, tiles, provinces);
+    map.index_province_neighbors(records[0].adjacent_region_ids.len());
+    assign_sequential_region_classes(&mut map);
+    Ok(map)
+}
+
+/// TMapMgr::GenerateMap numbers connected components in province order.
+fn assign_sequential_region_classes(map: &mut MapMgr) {
+    let mut next_class = 0;
+    let mut pending = Vec::new();
+    for id in ProvinceId::all() {
+        let province = &map.provinces[id];
+        if province.linked_tiles.is_empty() || province.region_class.is_some() {
             continue;
         }
-        let linked_tiles = &province.linked_tile_indices[..linked_count];
-        let owner = tiles[linked_tiles[0] as usize].owner_nation;
-        province.owner_nation = owner;
-        province.former_owner_nation = owner;
-
-        for &tile_index in linked_tiles {
-            for neighbor in geometry
-                .neighbors(TileId::new(tile_index as u16))
-                .into_iter()
-                .flatten()
-            {
-                let adjacent = tiles[usize::from(neighbor.get())].city_record_index;
-                if adjacent == -1
-                    || adjacent as usize == province_index
-                    || province.adjacent_region_ids.contains(&adjacent)
-                {
-                    continue;
-                }
-                let count = province.adjacent_region_count as usize;
-                if count < province.adjacent_region_ids.len() {
-                    province.adjacent_region_ids[count] = adjacent;
-                    province.adjacent_region_anchor_tiles[count] = neighbor.get() as i16;
-                    province.adjacent_region_count += 1;
-                }
+        let class = optional_u8(next_class);
+        next_class = next_class.wrapping_add(1);
+        pending.push(id);
+        while let Some(current) = pending.pop() {
+            let record = &mut map.provinces[current];
+            if record.region_class != class {
+                record.region_class = class;
+                pending.extend(record.adjacency().iter().rev());
             }
-            for resource in tiles[tile_index as usize].edge_resources {
-                if resource >= 0 {
-                    province.resource_presence_mask |= 1_i8.wrapping_shl(resource as u32);
-                }
-            }
-        }
-    }
-
-    assign_sequential_region_classes(provinces);
-    Ok(())
-}
-
-/// Loaded maps leave `regionClassA3` unset. `TMapMgr` assigns one sequential class to
-/// each connected component of populated province records before nation setup reads it.
-fn assign_sequential_region_classes(provinces: &mut [LegacyProvince]) {
-    let mut next_class = 0_i8;
-    for province in 0..provinces.len() {
-        if provinces[province].linked_tile_indices[0] != -1
-            && provinces[province].region_class == -1
-        {
-            assign_region_class(provinces, province, next_class);
-            next_class += 1;
         }
     }
 }
 
-fn assign_region_class(provinces: &mut [LegacyProvince], province: usize, class: i8) {
-    if provinces[province].region_class == class {
-        return;
+#[test]
+fn scenario_links_replace_stale_records_before_projection() {
+    use imperialism_core::{NationId, ResourceKind};
+
+    let mut bytes = vec![0; EXPECTED_BYTES];
+    let (tiles, records) = bytes.split_at_mut(STRATEGIC_TILE_COUNT * TERRAIN_TILE_SERIALIZED_SIZE);
+    for (index, tile) in tiles
+        .chunks_exact_mut(TERRAIN_TILE_SERIALIZED_SIZE)
+        .enumerate()
+    {
+        let province = [0_i16, 0, 1, -1, 2].get(index).copied().unwrap_or(-1);
+        if province == -1 {
+            tile[0] = TerrainKind::Water.retail() as u8;
+        }
+        tile[0x14..0x16].copy_from_slice(&province.to_be_bytes());
+        tile[0x11..0x13].fill(ResourceKind::Grain.retail());
     }
-    provinces[province].region_class = class;
-    let count = usize::try_from(provinces[province].adjacent_region_count.max(0)).unwrap();
-    let adjacent = provinces[province].adjacent_region_ids[..count].to_vec();
-    for adjacent in adjacent {
-        assign_region_class(provinces, adjacent as usize, class);
+    tiles[4] = 3; // First tile's owner wins.
+    for record in records.chunks_exact_mut(PROVINCE_BYTES).take(3) {
+        record[..2].fill(99);
+        record[8] = 99;
+        record[0x3a] = 99;
+        record[0xa2..=0xa3].fill(0xff);
     }
+
+    let map = decode_scenario_map(&bytes).unwrap();
+    let first = &map.provinces[ProvinceId::new(0)];
+    assert_eq!(first.owner(), Some(NationId::new(3)));
+    assert_eq!(first.former_owner(), first.owner());
+    assert_eq!(first.linked_tiles, [TileId::new(0), TileId::new(1)]);
+    assert_eq!(first.adjacency(), &[ProvinceId::new(1)]);
+    assert_eq!(first.adjacency_anchor_tiles, [TileId::new(2)]);
+    assert_eq!(first.resource_presence_mask, 2);
+    assert_eq!(map.provinces[ProvinceId::new(1)].region_class, Some(0));
+    assert_eq!(map.provinces[ProvinceId::new(2)].region_class, Some(1));
 }

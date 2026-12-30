@@ -1,10 +1,8 @@
 use crate::{
-    AiTargetState, ArmyMissionState, DiplomaticRelationship, GameState, MajorNationId,
-    MajorNationTable, MapMgr, MinorNationId, MissionData, MissionState, NationId, ProvinceId,
-    ResourceTable, TileId,
+    AiTargetState, DiplomaticRelationship, GameState, MajorNationId, MajorNationTable, MapMgr,
+    MinorNationId, MissionData, NationId, ProvinceId, ResourceTable, TileId,
 };
 use enum_map::{Enum, EnumMap};
-use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
 const REGION_CLASS_COUNT: usize = 24;
@@ -234,6 +232,15 @@ impl ProvinceState {
         self.city_tile
     }
 
+    pub(crate) fn set_generated_owner(&mut self, owner: NationId) {
+        self.owner = Some(owner);
+        self.former_owner = Some(owner);
+    }
+
+    pub(crate) fn replace_city_tile(&mut self, tile: TileId) -> Option<TileId> {
+        self.city_tile.replace(tile)
+    }
+
     pub const fn resource_development_by_type(&self) -> &ResourceTable<i16> {
         &self.resource_development_by_type
     }
@@ -276,39 +283,52 @@ where
 }
 
 impl MapMgr {
-    /// Direct and second-degree branches of retail
-    /// `IsNodeTypeLinkUnavailableAndNoActiveMapActionContext`.
-    fn province_has_nation_graph_link(&self, province: ProvinceId, nation: NationId) -> bool {
-        let record = &self.provinces[province];
-        if record
+    /// Index a newly built map in retail tile and direction order. Each edge
+    /// keeps the first tile reached in the neighboring province as its anchor.
+    /// Saved games already carry their own ordered lists.
+    pub fn index_province_neighbors(&mut self, max_neighbors: usize) {
+        let geometry = self.geometry();
+        for province in ProvinceId::all() {
+            let record = &mut self.provinces[province];
+            record.adjacency.clear();
+            record.adjacency_anchor_tiles.clear();
+            for &tile in &record.linked_tiles {
+                for neighbor in geometry.neighbors(tile).into_iter().flatten() {
+                    let Some(other) = self.tiles[usize::from(neighbor.get())].province else {
+                        continue;
+                    };
+                    if other != province
+                        && record.adjacency.len() < max_neighbors
+                        && !record.adjacency.contains(&other)
+                    {
+                        record.adjacency.push(other);
+                        record.adjacency_anchor_tiles.push(neighbor);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn has_nation_neighbor(&self, province: ProvinceId, nation: NationId) -> bool {
+        self.provinces[province]
             .adjacency
             .iter()
-            .any(|&adjacent| self.provinces[adjacent].owner == Some(nation))
-        {
-            return true;
-        }
+            .any(|&neighbor| self.provinces[neighbor].owner == Some(nation))
+    }
 
+    /// `TMapMgr::CollectSecondaryLinks` (0x00517f80) checks ownership of the
+    /// original province and whether any neighbor has an onward link.
+    pub(crate) fn has_second_degree_link(&self, province: ProvinceId, nation: NationId) -> bool {
+        let record = &self.provinces[province];
         record.owner == Some(nation)
             && record
                 .adjacency
                 .iter()
-                .any(|&adjacent| !self.provinces[adjacent].adjacency.is_empty())
+                .any(|&neighbor| !self.provinces[neighbor].adjacency.is_empty())
     }
 }
 
 impl GameState {
-    /// Retail `IsNodeTypeLinkUnavailableAndNoActiveMapActionContext`, inverted to
-    /// "available": graph link or an ocean context that lists the province.
-    pub(crate) fn province_mission_node_available(
-        &self,
-        province: ProvinceId,
-        nation: MajorNationId,
-    ) -> bool {
-        self.map
-            .province_has_nation_graph_link(province, nation.nation())
-            || self.ocean.context_containing_province(province).is_some()
-    }
-
     /// Retail `TMapMgr::ChangeProvinceOwner` and its ordered virtual country dispatch.
     pub fn change_province_owner(&mut self, province: ProvinceId, new_owner: NationId) {
         self.nations
@@ -367,45 +387,7 @@ impl GameState {
 
         if let Some(new_owner) = MajorNationId::from_nation(new_owner) {
             self.nations.majors[&new_owner].add_province(province);
-            if self.nations.majors[&new_owner].is_auto() {
-                let available = self.province_mission_node_available(province, new_owner);
-                let targets = &mut self.nations.majors[&new_owner]
-                    .auto
-                    .as_mut()
-                    .expect("automatic great power requires auto state")
-                    .province_targets;
-                targets[province] = if available {
-                    AiTargetState::Candidate
-                } else {
-                    AiTargetState::Unmarked
-                };
-                if available {
-                    let id = self.object_ids.mission();
-                    self.insert_mission(
-                        id,
-                        MissionState {
-                            nation: new_owner.nation(),
-                            data: MissionData::DefendProvince {
-                                province,
-                                army: ArmyMissionState {
-                                    required_equipage_bits: [0; 5],
-                                    units: IndexSet::new(),
-                                },
-                            },
-                            path_nation: None,
-                            state: 2,
-                            importance_bits: 0,
-                            held: false,
-                            marker: 0,
-                        },
-                    );
-                    self.nations.majors[&new_owner]
-                        .auto
-                        .as_mut()
-                        .expect("automatic great power requires auto state")
-                        .province_targets[province] = AiTargetState::MissionQueued;
-                }
-            }
+            self.queue_province_defense(new_owner, province);
         } else {
             self.nations
                 .minors
@@ -574,7 +556,7 @@ impl GameState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AutoGreatPowerState, MinorNation, ProvinceTable, TileOwnerTag};
+    use crate::{AutoGreatPowerState, MinorNation, MissionState, ProvinceTable, TileOwnerTag};
 
     fn set_owned(state: &mut GameState, nation: NationId, provinces: &[u16]) {
         let common = state.nations.common(nation).unwrap().clone();
