@@ -84,7 +84,10 @@ pub fn is_valid_secondary_nation_home_tile_candidate(world: &MapMgr, tile: TileI
     world.river_reaches_sea_without_crossing_nation(tile)
 }
 
-fn home_site_neighbor_conflicts(owner: Option<TileOwnerTag>, home: Option<TileOwnerTag>) -> bool {
+pub(crate) fn home_site_neighbor_conflicts(
+    owner: Option<TileOwnerTag>,
+    home: Option<TileOwnerTag>,
+) -> bool {
     match owner {
         None => home.is_some(),
         Some(owner) => owner.is_claimed_nation() && Some(owner) != home,
@@ -165,7 +168,7 @@ pub fn confirm_capital_site(state: &mut GameState, site: CapitalSite) -> crate::
     let tile = site.tile();
     let owner = TileOwnerTag::from_nation(site.nation().nation());
     place_city(&mut state.map, tile, owner);
-    bind_home_city_tile(state, site.nation(), tile);
+    state.nations.bind_home_city_tile(site.nation(), tile);
     state.advance_turn()
 }
 
@@ -183,7 +186,7 @@ pub fn enter_strategic_map_without_capital_selection(
         .next()
         .copied()
         .expect("generated Introductory/Easy game has a home town tile");
-    bind_home_city_tile(state, nation, home);
+    state.nations.bind_home_city_tile(nation, home);
     state.advance_turn()
 }
 
@@ -203,16 +206,18 @@ impl GameState {
     }
 }
 
-fn bind_home_city_tile(state: &mut GameState, nation: MajorNationId, tile: TileId) {
-    let nation_state = state.nations.major_mut(nation);
-    nation_state.common.home_tile = Some(tile);
-    let (_, mut home_town) = nation_state
-        .towns
-        .shift_remove_index(0)
-        .expect("great power capital placement requires its FrogCity marker");
-    home_town.name = "FrogCity".to_owned();
-    home_town.owner_nation = nation.nation();
-    nation_state.towns.insert(tile, home_town);
+impl crate::Nations {
+    pub(crate) fn bind_home_city_tile(&mut self, nation: MajorNationId, tile: TileId) {
+        let nation_state = self.major_mut(nation);
+        nation_state.common.home_tile = Some(tile);
+        let (_, mut home_town) = nation_state
+            .towns
+            .shift_remove_index(0)
+            .expect("great power capital placement requires its FrogCity marker");
+        home_town.name = "FrogCity".to_owned();
+        home_town.owner_nation = nation.nation();
+        nation_state.towns.insert(tile, home_town);
+    }
 }
 
 fn flood_fill_region_marker(world: &mut MapMgr, tile: TileId, owner_nation: TileOwnerTag) {

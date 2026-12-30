@@ -294,7 +294,7 @@ impl GameState {
         self.military_units.insert(id, unit);
     }
 
-    fn add_militia(&mut self, nation: NationId, province: ProvinceId) {
+    pub(crate) fn add_militia(&mut self, nation: NationId, province: ProvinceId) {
         let unit_type = self.militia_kind(nation);
         self.insert_land_unit(nation, unit_type, Some(province), MilitaryOrderCode::Sleep);
     }
@@ -436,31 +436,11 @@ mod tests {
     }
 
     fn set_owned_province(state: &mut GameState, province: u16, owner: u8, adjacent: &[u16]) {
-        let owner = NationId::new(owner);
-        let id = ProvinceId::new(province);
-        state.map.provinces[id] = ProvinceState::new(
-            Some(owner),
-            Some(owner),
-            ProvinceDevelopmentStage::None,
-            adjacent.iter().copied().map(ProvinceId::new).collect(),
-            vec![TileId::new(0); adjacent.len()],
-            None,
-            FortLevel::None,
-            None,
-            0,
-            None,
-            None,
-            Vec::new(),
-            ResourceTable::default(),
-            MajorNationTable::default(),
-            0,
-            false,
-            0,
-            String::new(),
+        crate::test_support::seed_province(state, province, owner, adjacent);
+        state.nations.append_owned_region_during_construction(
+            NationId::new(owner),
+            ProvinceId::new(province),
         );
-        state
-            .nations
-            .append_owned_region_during_construction(owner, id);
     }
 
     fn add_armor(state: &mut GameState, nation: NationId, province: ProvinceId) {
@@ -522,6 +502,94 @@ mod tests {
                 .unwrap()
                 .province_targets[ProvinceId::new(1)],
             AiTargetState::MissionQueued
+        );
+    }
+
+    fn overseas_candidate(owner: u8, adjacency: &[u16]) -> GameState {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        let target = ProvinceId::new(0);
+        set_owned_province(&mut state, 0, owner, adjacency);
+        state.map.provinces[target].set_city_score(100);
+        state.map.city_score_total = 100;
+        state.ocean.zones = vec![
+            ZoneKind::Zone(Zone {
+                secondary_neighbors: vec![target],
+                ..Default::default()
+            });
+            2
+        ];
+        let major = state.nations.major_mut(nation);
+        major.auto = Some(AutoGreatPowerState {
+            zone_targets: vec![AiTargetState::Unmarked; 2],
+            ..Default::default()
+        });
+        major.economy.candidate_nation_flags[NationId::new(owner)] = 1;
+        state.diplomacy.standings[nation.nation()][NationId::new(owner)] = 1;
+        state
+    }
+
+    #[test]
+    fn overseas_advice_uses_the_newest_zone_and_marks_only_the_province() {
+        let mut state = overseas_candidate(1, &[]);
+        let nation = MajorNationId::new(0);
+        let owner = NationId::new(1);
+        let target = ProvinceId::new(0);
+        state.diplomacy.standings[nation.nation()][owner] = 100;
+        state.select_and_queue_advisory_map_missions_for(nation);
+        assert!(state.missions.is_empty());
+        assert_eq!(
+            state
+                .nations
+                .major(nation)
+                .auto
+                .as_ref()
+                .unwrap()
+                .province_targets[target],
+            AiTargetState::Candidate
+        );
+
+        state.diplomacy.standings[nation.nation()][owner] = 1;
+        state.select_and_queue_advisory_map_missions_for(nation);
+        let mission = state.missions.first().unwrap().1;
+        let MissionData::Invade {
+            attack,
+            beachhead: Some(navy),
+        } = &mission.data
+        else {
+            panic!("expected an invasion")
+        };
+        assert_eq!(mission.marker, 3);
+        assert_eq!(mission.path_nation, Some(owner));
+        assert_eq!(attack.target_province, target);
+        assert_eq!(navy.target_zone, Some(OceanZoneId::new(1)));
+        let auto = state.nations.major(nation).auto.as_ref().unwrap();
+        assert_eq!(auto.province_targets[target], AiTargetState::MissionQueued);
+        assert_eq!(auto.zone_targets, [AiTargetState::Unmarked; 2]);
+    }
+
+    #[test]
+    fn second_degree_link_keeps_a_candidate_but_blocks_an_overseas_attack() {
+        let mut state = overseas_candidate(0, &[1]);
+        let nation = MajorNationId::new(0);
+        set_owned_province(&mut state, 1, 1, &[0]);
+        state.select_and_queue_advisory_map_missions_for(nation);
+        assert!(state.missions.is_empty());
+        let target = ProvinceId::new(0);
+        assert_eq!(
+            state
+                .nations
+                .major(nation)
+                .auto
+                .as_ref()
+                .unwrap()
+                .province_targets[target],
+            AiTargetState::Candidate
+        );
+        state.ocean.zones.clear();
+        state.queue_province_defense(nation, target);
+        assert!(
+            matches!(state.missions.first().unwrap().1.data, MissionData::DefendProvince { province, .. } if province == target)
         );
     }
 

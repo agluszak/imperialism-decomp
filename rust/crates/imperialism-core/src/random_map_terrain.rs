@@ -1,14 +1,13 @@
 #[cfg(feature = "oracle")]
 use crate::TerrainKindTable;
-#[cfg(feature = "oracle")]
-use crate::random_map::trace_coarse_random_map;
-use crate::random_map::{CoarseMap, generate_coarse_random_map};
+use crate::random_map::{CoarseMapGrid, adjacent_cell, expand_random_map};
 use crate::{
-    EXPANDED_MAP_HEIGHT, EXPANDED_MAP_WIDTH, HexDirection, HexDirectionTable, MapGeometry,
-    MapTopology, OceanRoute, OceanZoneId, ProvinceId, RANDOM_MAP_CLASS_COUNT, RetailCrtRng,
-    RetailLcg, RiverSegment, TerrainKind, TileId, TileOwnerTag, hash_retail_scenario_tag,
+    COARSE_MAP_CELL_COUNT, COARSE_MAP_WIDTH, EXPANDED_MAP_HEIGHT, EXPANDED_MAP_WIDTH, HexDirection,
+    HexDirectionTable, MapGeometry, MapTopology, NATION_COUNT, NationId, ProvinceId,
+    RANDOM_MAP_CLASS_COUNT, RetailCrtRng, RetailLcg, RiverSegment, TerrainKind, TileId,
+    TileOwnerTag, hash_retail_scenario_tag,
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 const TILE_COUNT: usize = EXPANDED_MAP_WIDTH * EXPANDED_MAP_HEIGHT;
 use TerrainKind::{
@@ -114,15 +113,6 @@ impl RandomMapTuning {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct GeneratedTerrainTileScratch {
-    pub terrain_kind: TerrainKind,
-    pub river_sprite_code: u8,
-    pub owner_nation: i8,
-    pub gate_flag: i8,
-    pub province_index: i16,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct GeneratedTerrainTile {
     pub terrain: TerrainKind,
     pub river: Option<RiverSegment>,
@@ -131,66 +121,38 @@ pub struct GeneratedTerrainTile {
     pub province: Option<ProvinceId>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(transparent)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GenerationGate(i8);
 impl GenerationGate {
     /// Recovered generation subtype code used only by the random-game post-pass.
     pub(crate) const fn code(self) -> i8 {
         self.0
     }
-
-    #[cfg(test)]
-    pub(crate) const fn get(self) -> i8 {
-        self.0
-    }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GeneratedProvince {
-    pub owner: TileOwnerTag,
+    pub owner: NationId,
     pub region_class: u8,
 }
 
 /// The final terrain map used to create a game. The supplied [`RetailLcg`] has
 /// advanced through every rejected attempt when this value is returned.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GeneratedMap {
-    tiles: Box<[GeneratedTerrainTile]>,
+    tiles: Box<[GeneratedTerrainTile; TILE_COUNT]>,
     provinces: Box<[GeneratedProvince]>,
     seed_candidate_tiles: [TileId; RANDOM_MAP_CLASS_COUNT],
-    pub(crate) ocean_routes: Vec<OceanRoute>,
-    pub(crate) ocean_zone_links: Vec<[OceanZoneId; 2]>,
+    pub(crate) borders: Vec<crate::random_map_water_merge::WaterBorder>,
 }
 
 impl GeneratedMap {
-    fn from_parts(
-        tiles: Box<[GeneratedTerrainTile]>,
-        provinces: Box<[GeneratedProvince]>,
-        seed_candidate_tiles: [TileId; RANDOM_MAP_CLASS_COUNT],
-        ocean_routes: Vec<OceanRoute>,
-        ocean_zone_links: Vec<[OceanZoneId; 2]>,
-    ) -> Self {
-        assert_eq!(
-            tiles.len(),
-            crate::STRATEGIC_TILE_COUNT,
-            "accepted generated maps have the strategic tile count"
-        );
-        Self {
-            tiles,
-            provinces,
-            seed_candidate_tiles,
-            ocean_routes,
-            ocean_zone_links,
-        }
-    }
-
     pub fn tile(&self, tile: TileId) -> GeneratedTerrainTile {
         self.tiles[usize::from(tile.get())]
     }
 
     pub fn tiles(&self) -> &[GeneratedTerrainTile] {
-        &self.tiles
+        &self.tiles[..]
     }
 
     pub fn provinces(&self) -> &[GeneratedProvince] {
@@ -202,54 +164,26 @@ impl GeneratedMap {
     }
 }
 
-impl<'de> Deserialize<'de> for GeneratedMap {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        struct SerializedGeneratedMap {
-            tiles: Box<[GeneratedTerrainTile]>,
-            provinces: Box<[GeneratedProvince]>,
-            seed_candidate_tiles: [TileId; RANDOM_MAP_CLASS_COUNT],
-            ocean_routes: Vec<OceanRoute>,
-            ocean_zone_links: Vec<[OceanZoneId; 2]>,
-        }
-
-        let map = SerializedGeneratedMap::deserialize(deserializer)?;
-        if map.tiles.len() != crate::STRATEGIC_TILE_COUNT {
-            return Err(serde::de::Error::custom(format!(
-                "generated map has {} tiles; expected {}",
-                map.tiles.len(),
-                crate::STRATEGIC_TILE_COUNT
-            )));
-        }
-        Ok(Self::from_parts(
-            map.tiles,
-            map.provinces,
-            map.seed_candidate_tiles,
-            map.ocean_routes,
-            map.ocean_zone_links,
-        ))
-    }
-}
-
 /// The generated map preview retained by the random-game setup screen.
 ///
 /// `final_map_lcg` is the state after every rejected and accepted map-generation
 /// attempt. `sea_zone_marker_crt` is the separate CRT stream at the point where
 /// that retained map assigns its sea-zone markers. Accepting the setup can
 /// therefore preserve both retail RNG results without regenerating the preview.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RandomSetupPreview {
     /// Retail `TMapMgr::scenarioTagText`, retained exactly from the accepted setup seed.
-    pub scenario_tag: String,
-    /// The topology used for the retained map. Accept must not be able to
-    /// commit a different topology than the one it previews.
-    pub topology: MapTopology,
-    pub map: GeneratedMap,
-    pub final_map_lcg: u32,
-    pub sea_zone_marker_crt: RetailCrtRng,
+    pub(crate) scenario_tag: String,
+    pub(crate) topology: MapTopology,
+    pub(crate) map: GeneratedMap,
+    pub(crate) final_map_lcg: RetailLcg,
+    pub(crate) sea_zone_marker_crt: RetailCrtRng,
+}
+
+impl RandomSetupPreview {
+    pub fn owner(&self, tile: TileId) -> Option<TileOwnerTag> {
+        self.map.tile(tile).owner
+    }
 }
 
 /// A retail setup seed needs the original clock-derived fallback when its
@@ -323,79 +257,47 @@ pub fn generate_random_setup_preview(
     topology: MapTopology,
     sea_zone_marker_crt: RetailCrtRng,
 ) -> Result<RandomSetupPreview, RandomSetupPreviewError> {
-    let mut rng = retail_random_setup_lcg(seed)?;
-    Ok(generate_random_setup_preview_from_lcg(
-        seed,
-        topology,
-        &mut rng,
-        sea_zone_marker_crt,
-    ))
+    let rng = setup_rng(hash_retail_scenario_tag(seed), None)?;
+    Ok(build_preview(seed, topology, rng, sea_zone_marker_crt))
 }
 
-/// Generates a setup preview using the clock-derived value retail supplies
-/// when the seed's signed-byte hash is zero.
-///
-/// Callers without a clock value can use [`generate_random_setup_preview`],
-/// which makes the fallback requirement explicit. The setup screen owns the
-/// clock value, so it uses this exact branch instead of substituting a made-up
-/// seed.
+/// The setup screen supplies the clock fallback for a zero seed hash.
 pub fn generate_random_setup_preview_with_clock_seed(
     seed: &[u8],
     topology: MapTopology,
     clock_seed: u32,
     sea_zone_marker_crt: RetailCrtRng,
 ) -> RandomSetupPreview {
-    let mut rng = retail_random_setup_lcg_with_clock_seed(seed, clock_seed);
-    generate_random_setup_preview_from_lcg(seed, topology, &mut rng, sea_zone_marker_crt)
+    let rng = setup_rng(hash_retail_scenario_tag(seed), Some(clock_seed))
+        .expect("clock fallback supplied");
+    build_preview(seed, topology, rng, sea_zone_marker_crt)
 }
 
-fn generate_random_setup_preview_from_lcg(
+fn setup_rng(hash: i32, clock_seed: Option<u32>) -> Result<RetailLcg, RandomSetupPreviewError> {
+    let seed = match hash {
+        0 => clock_seed.ok_or(RandomSetupPreviewError::ClockSeedRequired)?,
+        _ => hash as u32,
+    };
+    let mut rng = RetailLcg::from_state(seed);
+    rng.advance();
+    Ok(rng)
+}
+
+fn build_preview(
     seed: &[u8],
     topology: MapTopology,
-    rng: &mut RetailLcg,
+    mut rng: RetailLcg,
     sea_zone_marker_crt: RetailCrtRng,
 ) -> RandomSetupPreview {
-    let map = generate_random_map(seed, topology, rng);
+    let map = generate_random_map(seed, topology, &mut rng);
     RandomSetupPreview {
         scenario_tag: String::from_utf8(seed.to_vec())
             .expect("random setup seed text is valid UTF-8"),
         topology,
         map,
-        final_map_lcg: rng.state(),
+        final_map_lcg: rng,
         sea_zone_marker_crt,
     }
-}
-
-fn retail_random_setup_lcg(seed: &[u8]) -> Result<RetailLcg, RandomSetupPreviewError> {
-    retail_random_setup_lcg_from_hash(hash_retail_scenario_tag(seed))
-}
-
-fn retail_random_setup_lcg_from_hash(seed: i32) -> Result<RetailLcg, RandomSetupPreviewError> {
-    if seed == 0 {
-        return Err(RandomSetupPreviewError::ClockSeedRequired);
-    }
-    Ok(retail_random_setup_lcg_from_seed_state(seed as u32))
-}
-
-fn retail_random_setup_lcg_with_clock_seed(seed: &[u8], clock_seed: u32) -> RetailLcg {
-    retail_random_setup_lcg_from_seed_state(random_setup_map_seed_state(
-        hash_retail_scenario_tag(seed),
-        clock_seed,
-    ))
-}
-
-const fn random_setup_map_seed_state(seed_hash: i32, clock_seed: u32) -> u32 {
-    if seed_hash == 0 {
-        clock_seed
-    } else {
-        seed_hash as u32
-    }
-}
-
-fn retail_random_setup_lcg_from_seed_state(seed: u32) -> RetailLcg {
-    let mut rng = RetailLcg::from_state(seed);
-    rng.advance();
-    rng
 }
 
 #[cfg(feature = "oracle")]
@@ -425,83 +327,55 @@ fn generate_random_map_impl(
 ) -> GeneratedMap {
     let geometry = MapGeometry::new(topology);
     loop {
+        let expanded = expand_random_map(
+            rng,
+            #[cfg(feature = "oracle")]
+            attempts.is_some(),
+        );
+        let mut tiles = expanded.tiles;
         #[cfg(feature = "oracle")]
-        let (coarse_map, coarse_trace) = if attempts.is_some() {
-            let trace = trace_coarse_random_map(rng);
-            (trace.final_map(), Some(trace))
-        } else {
-            (generate_coarse_random_map(rng), None)
+        let capture = |tiles: &[GeneratedTerrainTile], rng: &RetailLcg, water: Option<&[i32]>| {
+            attempts
+                .as_ref()
+                .map(|_| summarize_stage(tiles, rng.state(), water))
         };
-        #[cfg(not(feature = "oracle"))]
-        let coarse_map = generate_coarse_random_map(rng);
-
-        let (expanded_tiles, provinces) = coarse_map.expanded_seed_data();
-        let mut tiles = expanded_tiles
-            .iter()
-            .map(|tile| GeneratedTerrainTileScratch {
-                terrain_kind: tile.terrain_kind,
-                river_sprite_code: 0,
-                owner_nation: tile.owner_nation,
-                gate_flag: -1,
-                province_index: tile.province_index,
-            })
-            .collect::<Vec<_>>();
-
         #[cfg(feature = "oracle")]
-        let after_expansion = attempts
-            .as_ref()
-            .map(|_| summarize_stage(&tiles, rng.state()));
-        randomize_templates_and_smooth(&mut tiles, &coarse_map, geometry, rng);
+        let after_expansion = capture(&tiles, rng, None);
+        randomize_templates_and_smooth(&mut tiles, &expanded.grid, geometry, rng);
         #[cfg(feature = "oracle")]
-        let after_templates = attempts
-            .as_ref()
-            .map(|_| summarize_stage(&tiles, rng.state()));
+        let after_templates = capture(&tiles, rng, None);
         place_terrain_features(&mut tiles, geometry, tuning, rng);
         #[cfg(feature = "oracle")]
-        let after_features = attempts
-            .as_ref()
-            .map(|_| summarize_stage(&tiles, rng.state()));
+        let after_features = capture(&tiles, rng, None);
         #[allow(unused_variables)]
         let rotation_column = rotate_map_columns(&mut tiles);
         #[cfg(feature = "oracle")]
-        let after_rotation = attempts
-            .as_ref()
-            .map(|_| summarize_stage(&tiles, rng.state()));
-        generate_water_region_ids(
-            &mut tiles,
-            geometry,
-            tuning.region_seed_rows,
-            tuning.region_seed_columns,
-            rng,
-        );
+        let after_rotation = capture(&tiles, rng, None);
+
+        let mut regions = generate_water_region_ids(&tiles, geometry, tuning, rng);
         #[cfg(feature = "oracle")]
-        let after_water_regions = attempts
-            .as_ref()
-            .map(|_| summarize_stage(&tiles, rng.state()));
-        // `AssignOrCompactCityRegionIdsAndRebuildBorders(0)` tail: border quads → span
-        // links → MergeSmallCityRegionsAndCompactIds. No LCG draws.
-        let water_merge =
-            crate::random_map_water_merge::merge_small_water_regions(&mut tiles, geometry);
-        debug_assert_eq!(
-            water_merge.region_count,
-            tiles
-                .iter()
-                .filter(|tile| tile.terrain_kind == WATER)
-                .map(|tile| i32::from(tile.owner_nation as u8) - 0x17)
-                .max()
-                .unwrap_or(-1)
-                + 1
-        );
+        let after_water_regions = capture(&tiles, rng, Some(&regions));
+        let borders = crate::random_map_water_merge::merge_regions(&mut regions, geometry);
         apply_scenario_keyword_override(&mut tiles, scenario_tag, rng);
         #[cfg(feature = "oracle")]
-        let after_keyword = attempts
-            .as_ref()
-            .map(|_| summarize_keyword_stage(&tiles, rng.state()));
+        let after_keyword = capture(&tiles, rng, None);
+
+        // Only the water-region trace sees the temporary labels. Validation
+        // reads compacted owners as signed bytes, with negative values unowned.
+        for (tile, region) in tiles.iter_mut().zip(regions) {
+            if region >= 0 {
+                tile.owner = i8::try_from(region + NATION_COUNT as i32)
+                    .ok()
+                    .map(|tag| TileOwnerTag::new(tag as u8));
+            }
+        }
         let (accepted, seed_candidate_tiles) = validate_seed_candidates(&tiles, geometry, rng);
         #[cfg(feature = "oracle")]
         if let Some(attempts) = &mut attempts {
             attempts.push(RandomMapTerrainAttemptTrace {
-                coarse_generation: coarse_trace.expect("trace collection selects a coarse trace"),
+                coarse_generation: expanded
+                    .trace
+                    .expect("trace collection selects a coarse trace"),
                 after_expansion: after_expansion.expect("trace collection summarizes expansion"),
                 after_templates: after_templates.expect("trace collection summarizes templates"),
                 after_features: after_features.expect("trace collection summarizes features"),
@@ -516,76 +390,49 @@ fn generate_random_map_impl(
             });
         }
         if accepted {
-            return GeneratedMap::from_parts(
-                tiles.into_iter().map(normalize_generated_tile).collect(),
-                provinces
-                    .into_iter()
-                    .map(|province| GeneratedProvince {
-                        owner: TileOwnerTag::new(
-                            u8::try_from(province.owner_nation)
-                                .expect("accepted province owner is nonnegative"),
-                        ),
-                        region_class: u8::try_from(province.region_class)
-                            .expect("accepted province region class is nonnegative"),
-                    })
-                    .collect(),
+            return GeneratedMap {
+                tiles: tiles
+                    .into_boxed_slice()
+                    .try_into()
+                    .expect("coarse expansion fills the strategic map"),
+                provinces: expanded.provinces.into_boxed_slice(),
                 seed_candidate_tiles,
-                water_merge.routes,
-                water_merge.zone_links,
-            );
+                borders,
+            };
         }
     }
 }
 
 #[cfg(feature = "oracle")]
 fn summarize_stage(
-    tiles: &[GeneratedTerrainTileScratch],
+    tiles: &[GeneratedTerrainTile],
     map_lcg: u32,
-) -> RandomMapTerrainStageTrace {
-    summarize_stage_with_water_ownership(tiles, map_lcg, true)
-}
-
-#[cfg(feature = "oracle")]
-fn summarize_keyword_stage(
-    tiles: &[GeneratedTerrainTileScratch],
-    map_lcg: u32,
-) -> RandomMapTerrainStageTrace {
-    summarize_stage_with_water_ownership(tiles, map_lcg, false)
-}
-
-#[cfg(feature = "oracle")]
-fn summarize_stage_with_water_ownership(
-    tiles: &[GeneratedTerrainTileScratch],
-    map_lcg: u32,
-    include_water_ownership: bool,
+    water: Option<&[i32]>,
 ) -> RandomMapTerrainStageTrace {
     let mut tile_hash = 0x811c_9dc5_u32;
     let mut terrain_counts = TerrainKindTable::default();
     let mut river_tile_count = 0;
-    for tile in tiles {
-        let owner = if include_water_ownership || tile.terrain_kind != WATER {
-            tile.owner_nation
-        } else {
-            -1
+    for (index, tile) in tiles.iter().enumerate() {
+        let owner = match water {
+            Some(regions) if tile.terrain == WATER => (regions[index] + NATION_COUNT as i32) as u8,
+            _ => tile.owner.map_or(u8::MAX, TileOwnerTag::get),
         };
-        let province_index = if include_water_ownership || tile.terrain_kind != WATER {
-            tile.province_index
-        } else {
-            -1
-        };
-        let province = province_index.to_le_bytes();
+        let province = tile
+            .province
+            .map_or(u16::MAX, ProvinceId::get)
+            .to_le_bytes();
         for byte in [
-            tile.terrain_kind.retail() as u8,
-            tile.river_sprite_code,
-            owner as u8,
-            tile.gate_flag as u8,
+            tile.terrain.retail() as u8,
+            tile.river.map_or(0, RiverSegment::connection_code),
+            owner,
+            tile.gate.map_or(-1, GenerationGate::code) as u8,
             province[0],
             province[1],
         ] {
             tile_hash = (tile_hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
         }
-        terrain_counts[tile.terrain_kind] += 1;
-        if tile.river_sprite_code != 0 {
+        terrain_counts[tile.terrain] += 1;
+        if tile.river.is_some() {
             river_tile_count += 1;
         }
     }
@@ -598,82 +445,59 @@ fn summarize_stage_with_water_ownership(
 }
 
 fn randomize_templates_and_smooth(
-    tiles: &mut [GeneratedTerrainTileScratch],
-    coarse: &CoarseMap,
+    tiles: &mut [GeneratedTerrainTile],
+    coarse: &CoarseMapGrid,
     geometry: MapGeometry,
     rng: &mut RetailLcg,
 ) {
-    for coarse_index in 0..378_i32 {
-        let base = coarse_class(coarse, coarse_index);
-        let class1 = coarse_class(coarse, coarse_neighbor(coarse_index, HexDirection::East));
-        let class2 = coarse_class(
-            coarse,
-            coarse_neighbor(coarse_index, HexDirection::SouthEast),
-        );
-        let class3 = coarse_class(
-            coarse,
-            coarse_neighbor(coarse_index, HexDirection::SouthWest),
-        );
-        randomize_template_banks(tiles, coarse_index, base, class1, class3, class2, rng);
+    for index in 0..COARSE_MAP_CELL_COUNT - COARSE_MAP_WIDTH {
+        let row = index / COARSE_MAP_WIDTH;
+        let column = index % COARSE_MAP_WIDTH;
+        let base = 4 * (row * EXPANDED_MAP_WIDTH + column) - 2 * (row & 1);
+        let class = coarse.cell(index as i32);
+        let differs = |direction| coarse.cell(adjacent_cell(index as i32, direction)) != class;
+
+        if differs(HexDirection::East) {
+            for y in [1, 2] {
+                let left = base + y * EXPANDED_MAP_WIDTH + 3;
+                match rng.next_sample_15() % 5 {
+                    1 => tiles[left] = tiles[left + 1],
+                    2 => tiles[left + 1] = tiles[left],
+                    _ => {}
+                }
+            }
+        }
+        for (direction, dx) in [(HexDirection::SouthWest, 0), (HexDirection::SouthEast, 2)] {
+            if differs(direction) {
+                let upper =
+                    base + 3 * EXPANDED_MAP_WIDTH + dx + ((rng.advance() >> 12) & 1) as usize;
+                let lower = upper + EXPANDED_MAP_WIDTH;
+                if matches!(rng.next_sample_15() % 7, 0 | 1 | 3 | 5) {
+                    tiles[upper] = tiles[lower];
+                } else {
+                    tiles[lower] = tiles[upper];
+                }
+            }
+        }
     }
     smooth_ownership(tiles, geometry, rng);
 }
 
-fn randomize_template_banks(
-    tiles: &mut [GeneratedTerrainTileScratch],
-    coarse_index: i32,
-    base: i16,
-    class3: i16,
-    class4: i16,
-    class5: i16,
-    rng: &mut RetailLcg,
-) {
-    let cell = fine_cell_base(coarse_index);
-    if class3 != base {
-        match rng.next_sample_15() % 5 {
-            1 => copy_tile(tiles, cell + 111, cell + 112),
-            2 => copy_tile(tiles, cell + 112, cell + 111),
-            _ => {}
-        }
-        match rng.next_sample_15() % 5 {
-            1 => copy_tile(tiles, cell + 219, cell + 220),
-            2 => copy_tile(tiles, cell + 220, cell + 219),
-            _ => {}
-        }
-    }
-    if class4 != base {
-        let destination = cell + 324 + i32::from((rng.advance() >> 12) & 1 != 0);
-        match rng.next_sample_15() % 7 {
-            0 | 1 | 3 | 5 => copy_tile(tiles, destination, destination + 108),
-            2 | 4 | 6 => copy_tile(tiles, destination + 108, destination),
-            _ => unreachable!(),
-        }
-    }
-    if class5 != base {
-        let destination = cell + 326 + i32::from((rng.advance() >> 12) & 1 != 0);
-        match rng.next_sample_15() % 7 {
-            0 | 1 | 3 | 5 => copy_tile(tiles, destination, destination + 108),
-            2 | 4 | 6 => copy_tile(tiles, destination + 108, destination),
-            _ => unreachable!(),
-        }
-    }
-}
-
 fn smooth_ownership(
-    tiles: &mut [GeneratedTerrainTileScratch],
+    tiles: &mut [GeneratedTerrainTile],
     geometry: MapGeometry,
     rng: &mut RetailLcg,
 ) {
     for tile_index in 108..TILE_COUNT - 108 {
-        let owner = tiles[tile_index].owner_nation;
+        let owner = tiles[tile_index].owner;
         let mut same_owner_count = 0;
         let mut differing_neighbor = None;
         for direction in HexDirection::ALL {
             let neighbor = full_neighbor(geometry, tile_index, direction);
-            let neighbor_owner = neighbor.map_or(-1, |index| tiles[index].owner_nation);
+            let neighbor_owner = neighbor.and_then(|index| tiles[index].owner);
             if neighbor_owner == owner {
                 same_owner_count += 1;
-            } else if neighbor_owner != -1 {
+            } else if neighbor_owner.is_some() {
                 differing_neighbor = neighbor;
             }
         }
@@ -688,10 +512,10 @@ fn smooth_ownership(
         }
     }
     for tile_index in 108..TILE_COUNT - 108 {
-        let owner = tiles[tile_index].owner_nation;
+        let owner = tiles[tile_index].owner;
         let has_same_owner = HexDirection::ALL.into_iter().any(|direction| {
             full_neighbor(geometry, tile_index, direction)
-                .is_some_and(|neighbor| tiles[neighbor].owner_nation == owner)
+                .is_some_and(|neighbor| tiles[neighbor].owner == owner)
         });
         if !has_same_owner {
             let direction = sampled_hex_direction(rng);
@@ -703,7 +527,7 @@ fn smooth_ownership(
 }
 
 fn place_terrain_features(
-    tiles: &mut [GeneratedTerrainTileScratch],
+    tiles: &mut [GeneratedTerrainTile],
     geometry: MapGeometry,
     tuning: RandomMapTuning,
     rng: &mut RetailLcg,
@@ -713,7 +537,7 @@ fn place_terrain_features(
         let retry_budget = (rng.next_sample_15() % 12) as i32 + 3;
         let tile = loop {
             let candidate = (rng.next_sample_15() % TILE_COUNT as u32) as usize;
-            if tiles[candidate].terrain_kind == PLAINS {
+            if tiles[candidate].terrain == PLAINS {
                 break candidate;
             }
         };
@@ -723,23 +547,23 @@ fn place_terrain_features(
 
     let mut hills = tuning.hills_quota;
     for source in 0..TILE_COUNT {
-        if tiles[source].terrain_kind != MOUNTAIN {
+        if tiles[source].terrain != MOUNTAIN {
             continue;
         }
         for direction in HexDirection::ALL {
             if let Some(neighbor) = full_neighbor(geometry, source, direction)
-                && tiles[neighbor].terrain_kind == PLAINS
+                && tiles[neighbor].terrain == PLAINS
                 && rng.next_sample_15() % 100 < 40
             {
-                tiles[neighbor].terrain_kind = HILLS;
+                tiles[neighbor].terrain = HILLS;
                 hills -= 1;
             }
         }
     }
     while hills > 0 {
         let tile = (rng.next_sample_15() % TILE_COUNT as u32) as usize;
-        if tiles[tile].terrain_kind == PLAINS {
-            tiles[tile].terrain_kind = HILLS;
+        if tiles[tile].terrain == PLAINS {
+            tiles[tile].terrain = HILLS;
             hills -= 1;
         }
     }
@@ -761,165 +585,132 @@ fn place_terrain_features(
     while swamp > 0 {
         let tile = loop {
             let candidate = (rng.next_sample_15() % TILE_COUNT as u32) as usize;
-            if tiles[candidate].terrain_kind == PLAINS {
+            if tiles[candidate].terrain == PLAINS {
                 break candidate;
             }
         };
         let clear = HexDirection::ALL.into_iter().all(|direction| {
             full_neighbor(geometry, tile, direction)
-                .is_none_or(|neighbor| tiles[neighbor].terrain_kind != DESERT)
+                .is_none_or(|neighbor| tiles[neighbor].terrain != DESERT)
         });
         if clear {
-            tiles[tile].terrain_kind = SWAMP;
+            tiles[tile].terrain = SWAMP;
             swamp -= 1;
         }
     }
 
     for tile in tiles.iter_mut() {
-        if tile.terrain_kind == PLAINS && rng.next_sample_15() % 100 < 45 {
-            tile.terrain_kind = FARMLAND;
+        if tile.terrain == PLAINS && rng.next_sample_15() % 100 < 45 {
+            tile.terrain = FARMLAND;
         }
     }
     create_rivers(tiles, geometry, tuning.river_count, rng);
 }
 
 fn seed_mountain_range(
-    tiles: &mut [GeneratedTerrainTileScratch],
+    tiles: &mut [GeneratedTerrainTile],
     geometry: MapGeometry,
-    tile: usize,
+    mut tile: usize,
     retry_budget: i32,
     direction: HexDirection,
     rng: &mut RetailLcg,
 ) -> i32 {
-    if tiles[tile].terrain_kind != PLAINS
-        || HexDirection::ALL.into_iter().any(|dir| {
-            full_neighbor(geometry, tile, dir)
-                .is_some_and(|neighbor| tiles[neighbor].terrain_kind == WATER)
-        })
-    {
-        return 0;
-    }
-    tiles[tile].terrain_kind = MOUNTAIN;
-    let roll = rng.next_sample_15() % 100;
-    let threshold = if matches!(direction, HexDirection::East | HexDirection::West) {
-        39
-    } else {
-        59
+    let (straight, turn) = match direction {
+        HexDirection::East | HexDirection::West => (40, 70),
+        _ => (60, 80),
     };
-    let upper = if matches!(direction, HexDirection::East | HexDirection::West) {
-        70
-    } else {
-        80
-    };
-    let mut next_direction = direction;
-    if roll > threshold {
-        next_direction = if roll < upper {
+    let mut placed = 0;
+    for _ in 0..retry_budget {
+        if tiles[tile].terrain != PLAINS
+            || HexDirection::ALL.into_iter().any(|dir| {
+                full_neighbor(geometry, tile, dir)
+                    .is_some_and(|neighbor| tiles[neighbor].terrain == WATER)
+            })
+        {
+            break;
+        }
+        tiles[tile].terrain = MOUNTAIN;
+        placed += 1;
+        // Every step, including the last, rolls relative to the original heading.
+        let roll = rng.next_sample_15() % 100;
+        let next = if roll < straight {
+            direction
+        } else if roll < turn {
             direction.previous_clockwise()
         } else {
             direction.next_clockwise()
         };
-    }
-    let next_tile = full_neighbor(geometry, tile, next_direction);
-    let mut placed = 1;
-    if retry_budget != 1
-        && let Some(next_tile) = next_tile
-    {
-        placed += seed_mountain_range(tiles, geometry, next_tile, retry_budget - 1, direction, rng);
+        let Some(neighbor) = full_neighbor(geometry, tile, next) else {
+            break;
+        };
+        tile = neighbor;
     }
     placed
 }
 
-fn create_deserts(
-    tiles: &mut [GeneratedTerrainTileScratch],
-    geometry: MapGeometry,
-    rng: &mut RetailLcg,
-) {
+fn create_deserts(tiles: &mut [GeneratedTerrainTile], geometry: MapGeometry, rng: &mut RetailLcg) {
     let mut remaining = 250;
-    let mut chance_step: i32 = 5;
-    let mut upper_row = 0;
-    let mut lower_row = 59;
-    let mut chance = 120;
-    while chance > 90 && remaining > 0 {
-        remaining -= desert_ring(tiles, geometry, upper_row, chance, false, rng);
-        remaining -= desert_ring(tiles, geometry, lower_row, chance, false, rng);
-        upper_row += 1;
-        lower_row -= 1;
-        chance -= 5;
+    for row in 0..6 {
+        let chance = 120 - row as u32 * 5;
+        remaining -= desert_ring(tiles, geometry, row, chance, false, rng);
+        remaining -= desert_ring(
+            tiles,
+            geometry,
+            EXPANDED_MAP_HEIGHT - 1 - row,
+            chance,
+            false,
+            rng,
+        );
+        if remaining <= 0 {
+            return;
+        }
     }
-    if remaining > 0 {
-        let mut row = 25;
-        while row > 4 && remaining > 0 {
-            let neighbor_chance = (chance_step.abs_diff(7) as i32 + 12) * 5;
-            remaining -= desert_ring(tiles, geometry, row, neighbor_chance, true, rng);
-            remaining -= desert_ring(
-                tiles,
-                geometry,
-                chance_step + 30,
-                neighbor_chance,
-                true,
-                rng,
-            );
-            chance_step += 2;
-            row -= 2;
+    for offset in (5_usize..=25).step_by(2) {
+        let chance = (offset.abs_diff(7) as u32 + 12) * 5;
+        remaining -= desert_ring(tiles, geometry, 30 - offset, chance, true, rng);
+        remaining -= desert_ring(tiles, geometry, 30 + offset, chance, true, rng);
+        if remaining <= 0 {
+            return;
         }
     }
 }
 
-// Retail advances this record pointer linearly while wrapping a separate logical column.
-#[allow(clippy::explicit_counter_loop)]
 fn desert_ring(
-    tiles: &mut [GeneratedTerrainTileScratch],
+    tiles: &mut [GeneratedTerrainTile],
     geometry: MapGeometry,
-    row: i32,
-    chance: i32,
+    row: usize,
+    chance: u32,
     spreads: bool,
     rng: &mut RetailLcg,
 ) -> i32 {
-    let row_start = row as usize * EXPANDED_MAP_WIDTH;
-    let Some(mut column) =
-        (0..EXPANDED_MAP_WIDTH).find(|column| tiles[row_start + column].terrain_kind == WATER)
+    let row_start = row * EXPANDED_MAP_WIDTH;
+    let Some(first_water) =
+        (0..EXPANDED_MAP_WIDTH).find(|column| tiles[row_start + column].terrain == WATER)
     else {
         return 0;
     };
-    let mut pointer_tile = row_start + column;
     let mut marked = 0;
-    let mut in_land = false;
-    for _ in 0..107 {
-        column += 1;
-        pointer_tile += 1;
-        if column == EXPANDED_MAP_WIDTH {
-            column = 0;
+    for offset in 1..EXPANDED_MAP_WIDTH {
+        // Retail walks tile records linearly, but wraps the logical column for neighbors.
+        let column = first_water + offset;
+        let tile = row_start + column;
+        if tiles[tile].terrain != PLAINS || rng.next_sample_15() % 100 >= chance {
+            continue;
         }
-        let tile = pointer_tile;
-        if !in_land && tiles[tile].terrain_kind != WATER {
-            in_land = true;
-        }
-        if in_land {
-            if tiles[tile].terrain_kind == PLAINS {
-                if rng.next_sample_15() % 100 < chance as u32 {
-                    tiles[tile].terrain_kind = DESERT;
-                    tiles[tile].gate_flag = if spreads { 11 } else { 12 };
+        tiles[tile].terrain = DESERT;
+        tiles[tile].gate = Some(GenerationGate(if spreads { 11 } else { 12 }));
+        marked += 1;
+        if spreads {
+            let logical_tile = row_start + column % EXPANDED_MAP_WIDTH;
+            for direction in [HexDirection::NorthWest, HexDirection::SouthWest] {
+                if let Some(neighbor) = full_neighbor(geometry, logical_tile, direction)
+                    && tiles[neighbor].terrain == PLAINS
+                    && rng.next_sample_15() % 100 < chance
+                {
+                    // Only the source gets a gate.
+                    tiles[neighbor].terrain = DESERT;
                     marked += 1;
-                    if spreads {
-                        let logical_tile = row_start + column;
-                        for direction in [HexDirection::NorthWest, HexDirection::SouthWest] {
-                            let Some(neighbor) = full_neighbor(geometry, logical_tile, direction)
-                            else {
-                                continue;
-                            };
-                            if tiles[neighbor].terrain_kind == PLAINS
-                                && rng.next_sample_15() % 100 < chance as u32
-                            {
-                                tiles[neighbor].terrain_kind = DESERT;
-                                // Retail writes the source tile's +0x13 again here.
-                                tiles[tile].gate_flag = 11;
-                                marked += 1;
-                            }
-                        }
-                    }
                 }
-            } else if tiles[tile].terrain_kind == WATER {
-                in_land = false;
             }
         }
     }
@@ -927,23 +718,23 @@ fn desert_ring(
 }
 
 fn place_forest(
-    tiles: &mut [GeneratedTerrainTileScratch],
+    tiles: &mut [GeneratedTerrainTile],
     geometry: MapGeometry,
     tile: usize,
     retry_budget: i32,
     urgent: bool,
     rng: &mut RetailLcg,
 ) -> i32 {
-    if tiles[tile].terrain_kind != PLAINS
+    if tiles[tile].terrain != PLAINS
         || HexDirection::ALL.into_iter().any(|direction| {
             full_neighbor(geometry, tile, direction)
-                .is_some_and(|neighbor| tiles[neighbor].terrain_kind == DESERT)
+                .is_some_and(|neighbor| tiles[neighbor].terrain == DESERT)
         })
     {
         return 0;
     }
-    tiles[tile].terrain_kind = FOREST;
-    tiles[tile].gate_flag = if urgent { 15 } else { 13 };
+    tiles[tile].terrain = FOREST;
+    tiles[tile].gate = Some(GenerationGate(if urgent { 15 } else { 13 }));
     let mut remaining = retry_budget - 1;
     for direction in HexDirection::ALL {
         let neighbor = full_neighbor(geometry, tile, direction);
@@ -960,124 +751,79 @@ fn place_forest(
 }
 
 fn create_rivers(
-    tiles: &mut [GeneratedTerrainTileScratch],
+    tiles: &mut [GeneratedTerrainTile],
     geometry: MapGeometry,
     river_count: i32,
     rng: &mut RetailLcg,
 ) {
     let mut remaining = river_count;
+    let mut path = Vec::new();
     let mut attempts = 5_000_000;
-    while remaining != 0 {
-        let tile = loop {
-            let candidate = (rng.next_sample_15() % TILE_COUNT as u32) as usize;
-            attempts -= 1;
-            if attempts == 0 {
-                return;
-            }
-            if tiles[candidate].terrain_kind == MOUNTAIN {
-                break candidate;
-            }
-        };
-        let first_direction = sampled_river_direction(rng);
-        let mut direction = first_direction;
-        loop {
-            direction = direction.next_clockwise();
-            let mountain_neighbor = full_neighbor(geometry, tile, direction)
-                .is_some_and(|neighbor| tiles[neighbor].terrain_kind == MOUNTAIN);
-            if !mountain_neighbor || direction == first_direction {
-                break;
-            }
+    while remaining > 0 {
+        let source = (rng.next_sample_15() % TILE_COUNT as u32) as usize;
+        attempts -= 1;
+        if attempts == 0 {
+            return;
         }
-        if direction != first_direction
-            && grow_river(tiles, geometry, tile, direction, None, 0, true, rng)
+        if tiles[source].terrain != MOUNTAIN {
+            continue;
+        }
+        let first = HexDirection::ALL[rng.next_sample_15() as usize % 5];
+        if tiles[source].river.is_some() {
+            continue;
+        }
+        let mut heading = first.next_clockwise();
+        while heading != first
+            && full_neighbor(geometry, source, heading)
+                .is_some_and(|neighbor| tiles[neighbor].terrain == MOUNTAIN)
         {
-            remaining -= 1;
+            heading = heading.next_clockwise();
         }
-    }
-}
+        if heading == first {
+            continue;
+        }
 
-#[allow(clippy::too_many_arguments)]
-fn grow_river(
-    tiles: &mut [GeneratedTerrainTileScratch],
-    geometry: MapGeometry,
-    tile: usize,
-    incoming_direction: HexDirection,
-    outgoing_direction: Option<HexDirection>,
-    depth: i32,
-    started_on_hills: bool,
-    rng: &mut RetailLcg,
-) -> bool {
-    let terrain = tiles[tile].terrain_kind;
-    let began_on_hills = terrain == HILLS;
-    if tiles[tile].river_sprite_code != 0
-        || (terrain == MOUNTAIN && depth != 0)
-        || (terrain == HILLS && !started_on_hills)
-    {
-        return false;
-    }
-    if terrain == WATER {
-        if depth < 5 {
-            return false;
-        }
-        tiles[tile].river_sprite_code =
-            outgoing_direction.map_or(0x16, |direction| direction.retail() + 0x10);
-        return true;
-    }
-    let mut opposite = None;
-    let mut next_direction = incoming_direction;
-    if let Some(outgoing_direction) = outgoing_direction {
-        opposite = Some(outgoing_direction.opposite());
-        loop {
-            next_direction = match rng.next_sample_15() % 3 {
-                0 => incoming_direction.next_clockwise(),
-                1 => incoming_direction,
-                2 => incoming_direction.previous_clockwise(),
-                _ => unreachable!(),
-            };
-            if RIVER_CONNECTION[next_direction][opposite.expect("river has an opposite")] != 0 {
+        // Keep a tentative path until a river reaches the sea at sufficient depth.
+        path.clear();
+        path.push((source, heading.retail() + 10));
+        let mut tile = source;
+        let mut direction = heading;
+        while let Some(next) = full_neighbor(geometry, tile, direction) {
+            tile = next;
+            if tiles[tile].river.is_some() || matches!(tiles[tile].terrain, MOUNTAIN | HILLS) {
                 break;
+            }
+            if tiles[tile].terrain == WATER {
+                if path.len() >= 5 {
+                    path.push((tile, direction.retail() + 0x10));
+                    for &(index, code) in path.iter().rev() {
+                        tiles[index].river = RiverSegment::from_connection_code(code);
+                    }
+                    remaining -= 1;
+                }
+                break;
+            }
+            let entry = direction.opposite();
+            loop {
+                direction = match rng.next_sample_15() % 3 {
+                    0 => heading.next_clockwise(),
+                    1 => heading,
+                    _ => heading.previous_clockwise(),
+                };
+                let code = RIVER_CONNECTION[direction][entry];
+                if code != 0 {
+                    path.push((tile, code));
+                    break;
+                }
             }
         }
     }
-    let Some(neighbor) = full_neighbor(geometry, tile, next_direction) else {
-        return false;
-    };
-    if !grow_river(
-        tiles,
-        geometry,
-        neighbor,
-        incoming_direction,
-        Some(next_direction),
-        depth + 1,
-        began_on_hills,
-        rng,
-    ) {
-        return false;
-    }
-    tiles[tile].river_sprite_code = if depth == 0 {
-        next_direction.retail() + 10
-    } else {
-        RIVER_CONNECTION[next_direction][opposite.expect("river has an opposite")]
-    };
-    true
 }
 
-fn normalize_generated_tile(tile: GeneratedTerrainTileScratch) -> GeneratedTerrainTile {
-    GeneratedTerrainTile {
-        terrain: tile.terrain_kind,
-        river: RiverSegment::from_connection_code(tile.river_sprite_code),
-        owner: u8::try_from(tile.owner_nation).ok().map(TileOwnerTag::new),
-        gate: (tile.gate_flag != -1).then_some(GenerationGate(tile.gate_flag)),
-        province: u16::try_from(tile.province_index)
-            .ok()
-            .and_then(ProvinceId::try_new),
-    }
-}
-
-fn rotate_map_columns(tiles: &mut [GeneratedTerrainTileScratch]) -> usize {
+fn rotate_map_columns(tiles: &mut [GeneratedTerrainTile]) -> usize {
     let counts: [usize; EXPANDED_MAP_WIDTH] = std::array::from_fn(|column| {
         (0..EXPANDED_MAP_HEIGHT)
-            .filter(|row| tiles[row * EXPANDED_MAP_WIDTH + column].terrain_kind == WATER)
+            .filter(|row| tiles[row * EXPANDED_MAP_WIDTH + column].terrain == WATER)
             .count()
     });
     let mut window = [
@@ -1116,328 +862,194 @@ fn rotate_map_columns(tiles: &mut [GeneratedTerrainTileScratch]) -> usize {
             (right + left) / 2
         };
     }
-    let source = tiles.to_vec();
-    for destination_column in 0..EXPANDED_MAP_WIDTH {
-        let source_column =
-            (best_column + EXPANDED_MAP_WIDTH - 1 + destination_column) % EXPANDED_MAP_WIDTH;
-        for row in 0..EXPANDED_MAP_HEIGHT {
-            tiles[row * EXPANDED_MAP_WIDTH + destination_column] =
-                source[row * EXPANDED_MAP_WIDTH + source_column];
-        }
+    for row in tiles.as_chunks_mut::<EXPANDED_MAP_WIDTH>().0 {
+        row.rotate_left((best_column + EXPANDED_MAP_WIDTH - 1) % EXPANDED_MAP_WIDTH);
     }
     best_column
 }
 
-/// Runs the water-region seed and flood subpass that retail places between map rotation and
-/// keyword overrides. Border/span/merge follows immediately in [`generate_random_map_impl`];
-/// this subpass must live here because it owns both the water owner codes and the intervening LCG
-/// draws observed by every keyword and final seed-candidate validation.
 fn generate_water_region_ids(
-    tiles: &mut [GeneratedTerrainTileScratch],
+    tiles: &[GeneratedTerrainTile],
     geometry: MapGeometry,
-    region_rows: i32,
-    region_columns: i32,
+    tuning: RandomMapTuning,
     rng: &mut RetailLcg,
-) {
-    let mut labels = tiles
-        .iter()
-        .map(|tile| {
-            if tile.terrain_kind == WATER {
-                -1_i16
-            } else {
-                -2_i16
+) -> Vec<i32> {
+    let mut regions = vec![-1; tiles.len()];
+    let mut region_count = 0;
+    let width = EXPANDED_MAP_WIDTH as i32;
+    let rows = tuning.region_seed_rows;
+    let columns = tuning.region_seed_columns;
+    for r in 0..rows {
+        for c in 0..columns {
+            // Retail scales both coordinates by the map width.
+            let mut column = r * width / rows + 2 + (rng.next_sample_15() % 5) as i32;
+            let row = c * width / columns + 2 + (rng.next_sample_15() % 5) as i32;
+            if c & 1 != 0 {
+                column = (column + rows / 2) % width;
             }
-        })
-        .collect::<Vec<_>>();
-    let mut region_count = 0_i16;
-    if region_rows > 0 {
-        let mut row_base = 0;
-        for _row_index in 0..region_rows {
-            if region_columns > 0 {
-                let mut column_base = 0;
-                for column_index in 0..region_columns {
-                    let first = rng.advance();
-                    let second = rng.advance();
-                    let mut column =
-                        row_base / region_rows + 2 + ((first >> 12) & 0x7fff) as i32 % 5;
-                    let mut row =
-                        column_base / region_columns + 2 + ((second >> 12) & 0x7fff) as i32 % 5;
-                    if column_index & 1 != 0 {
-                        column += region_rows / 2;
-                        if column > 107 {
-                            column -= 108;
-                        }
-                    }
-                    let mut radius = 0;
-                    let mut ring = 1;
-                    let mut direction = HexDirection::NorthEast;
-                    step_water_seed(
-                        &mut row,
-                        &mut column,
-                        HexDirection::West,
-                        geometry.wraps_horizontally(),
-                    );
-                    step_water_seed(
-                        &mut row,
-                        &mut column,
-                        direction,
-                        geometry.wraps_horizontally(),
-                    );
-                    while ring < 3 {
-                        let tile = if (0..60).contains(&row) && (0..108).contains(&column) {
-                            Some((column + row * 108) as usize)
-                        } else {
-                            None
+            let mut position = (row, column);
+            'rings: for radius in 1..=2 {
+                position = step_water_seed(geometry, position, HexDirection::West);
+                for direction in HexDirection::ALL {
+                    for _ in 0..radius {
+                        position = step_water_seed(geometry, position, direction);
+                        let Some(id) = geometry.tile_at(position) else {
+                            continue;
                         };
-                        if let Some(tile) = tile
-                            && labels[tile] == -1
-                        {
-                            labels[tile] = region_count;
+                        let index = usize::from(id.get());
+                        if tiles[index].terrain == WATER && regions[index] == -1 {
+                            regions[index] = region_count;
                             region_count += 1;
-                            break;
+                            break 'rings;
                         }
-                        radius += 1;
-                        if ring <= radius {
-                            radius = 0;
-                            direction = direction.next_clockwise();
-                            if direction == HexDirection::NorthEast {
-                                ring += 1;
-                                step_water_seed(
-                                    &mut row,
-                                    &mut column,
-                                    HexDirection::West,
-                                    geometry.wraps_horizontally(),
-                                );
-                            }
-                        }
-                        step_water_seed(
-                            &mut row,
-                            &mut column,
-                            direction,
-                            geometry.wraps_horizontally(),
-                        );
                     }
-                    column_base += 108;
                 }
             }
-            row_base += 108;
         }
     }
 
+    // Each wave sees only the previous wave. The last matching direction wins ties.
+    let mut wave = Vec::new();
     loop {
-        let mut changed = 0;
-        for tile in 0..TILE_COUNT {
-            if labels[tile] == -1 {
-                for direction in HexDirection::ALL {
-                    if let Some(neighbor) = full_neighbor(geometry, tile, direction) {
-                        let label = labels[neighbor];
-                        if (0..0x400).contains(&label) {
-                            labels[tile] = label + 0x400;
-                            changed += 1;
-                        }
-                    }
-                }
+        for (index, tile) in tiles.iter().enumerate() {
+            if tile.terrain != WATER || regions[index] >= 0 {
+                continue;
+            }
+            let tile_id = TileId::new(index as u16);
+            if let Some(region) = geometry
+                .neighbors(tile_id)
+                .into_iter()
+                .rev()
+                .flatten()
+                .map(|neighbor| regions[usize::from(neighbor.get())])
+                .find(|&region| region >= 0)
+            {
+                wave.push((index, region));
             }
         }
-        for label in &mut labels {
-            if *label > 0x3ff {
-                *label -= 0x400;
-            }
-        }
-        if changed == 0 {
+        if wave.is_empty() {
             break;
         }
-    }
-    for (tile, label) in tiles.iter_mut().zip(labels) {
-        if label >= 0 {
-            tile.owner_nation = (label + 23) as i8;
+        for (index, region) in wave.drain(..) {
+            regions[index] = region;
         }
     }
+    // Border construction reads an isolated sea's unclaimed owner byte as 255.
+    for (tile, region) in tiles.iter().zip(&mut regions) {
+        if tile.terrain == WATER && *region == -1 {
+            *region = i32::from(u8::MAX) - NATION_COUNT as i32;
+        }
+    }
+    regions
 }
 
 fn step_water_seed(
-    row: &mut i32,
-    column: &mut i32,
+    geometry: MapGeometry,
+    (row, column): (i32, i32),
     direction: HexDirection,
-    wraps_horizontally: bool,
-) {
-    match direction {
-        HexDirection::West => {
-            *column -= 1;
-            if *column < 0 {
-                if !wraps_horizontally {
-                    return;
-                }
-                *column = 107;
-            }
-        }
-        HexDirection::SouthWest | HexDirection::NorthWest if *row & 1 == 0 => {
-            *column -= 1;
-            if *column < 0 {
-                if !wraps_horizontally {
-                    return;
-                }
-                *column = 107;
-            }
-        }
-        HexDirection::East => {
-            *column += 1;
-            if *column > 107 {
-                if !wraps_horizontally {
-                    return;
-                }
-                *column = 0;
-            }
-        }
-        HexDirection::NorthEast | HexDirection::SouthEast if *row & 1 != 0 => {
-            *column += 1;
-            if *column > 107 {
-                if !wraps_horizontally {
-                    return;
-                }
-                *column = 0;
-            }
-        }
-        _ => {}
-    }
-    match direction {
-        HexDirection::NorthEast | HexDirection::NorthWest => *row -= 1,
-        HexDirection::SouthEast | HexDirection::SouthWest => *row += 1,
-        HexDirection::East | HexDirection::West => {}
+) -> (i32, i32) {
+    let (y, x) = geometry.step((row, column), direction);
+    // On a bounded map a step further out past either edge skips the row change.
+    if (x < 0 && x < column) || (x >= EXPANDED_MAP_WIDTH as i32 && x > column) {
+        (row, x)
+    } else {
+        (y, x)
     }
 }
 
+fn scenario_keyword(tag: &[u8]) -> &[u8] {
+    tag.split(|&byte| matches!(byte, 0 | b' '))
+        .next()
+        .unwrap_or_default()
+}
+
 fn apply_scenario_keyword_override(
-    tiles: &mut [GeneratedTerrainTileScratch],
+    tiles: &mut [GeneratedTerrainTile],
     tag: &[u8],
     rng: &mut RetailLcg,
 ) {
     enum Override {
-        Ninety(TerrainKind, Option<i8>),
+        Uniform(TerrainKind, Option<i8>),
         Mirkwood,
-        Eighty(TerrainKind),
         Eclectia,
     }
-    let override_kind = if keyword_matches(tag, b"Dune") {
-        Some(Override::Ninety(DESERT, None))
-    } else if keyword_matches(tag, b"Congo") {
-        Some(Override::Ninety(FOREST, Some(13)))
-    } else if keyword_matches(tag, b"Mirkwood") {
-        Some(Override::Mirkwood)
-    } else if keyword_matches(tag, b"Yucatan") || keyword_matches(tag, b"Siberia") {
-        Some(Override::Ninety(FOREST, Some(15)))
-    } else if keyword_matches(tag, b"Antarctica") {
-        Some(Override::Ninety(DESERT, Some(12)))
-    } else if keyword_matches(tag, b"Kansas") {
-        Some(Override::Ninety(PLAINS, None))
-    } else if keyword_matches(tag, b"Eden") {
-        Some(Override::Ninety(FARMLAND, None))
-    } else if keyword_matches(tag, b"Everglades") {
-        Some(Override::Eighty(SWAMP))
-    } else if keyword_matches(tag, b"Nepal") {
-        Some(Override::Eighty(MOUNTAIN))
-    } else if keyword_matches(tag, b"Scotland") {
-        Some(Override::Eighty(HILLS))
-    } else if keyword_matches(tag, b"Eclectia") {
-        Some(Override::Eclectia)
-    } else {
-        None
-    };
-    let Some(override_kind) = override_kind else {
-        return;
+    use Override::*;
+    let (divisor, mode) = match scenario_keyword(tag) {
+        b"Dune" => (10, Uniform(DESERT, None)),
+        b"Congo" => (10, Uniform(FOREST, Some(13))),
+        b"Mirkwood" => (10, Mirkwood),
+        b"Yucatan" | b"Siberia" => (10, Uniform(FOREST, Some(15))),
+        b"Antarctica" => (10, Uniform(DESERT, Some(12))),
+        b"Kansas" => (10, Uniform(PLAINS, None)),
+        b"Eden" => (10, Uniform(FARMLAND, None)),
+        b"Everglades" => (5, Uniform(SWAMP, None)),
+        b"Nepal" => (5, Uniform(MOUNTAIN, None)),
+        b"Scotland" => (5, Uniform(HILLS, None)),
+        b"Eclectia" => (5, Eclectia),
+        _ => return,
     };
     for tile in tiles {
-        let bucket = match tile.owner_nation % 7 {
-            0 => PLAINS,
-            1 => FOREST,
-            2 => HILLS,
-            3 => MOUNTAIN,
-            4 => SWAMP,
-            5 => DESERT,
-            _ => FARMLAND,
-        };
-        if tile.terrain_kind == WATER {
+        if tile.terrain == WATER || rng.next_sample_15().is_multiple_of(divisor) {
             continue;
         }
-        match override_kind {
-            Override::Ninety(terrain, gate) => {
-                if !rng.next_sample_15().is_multiple_of(10) {
-                    tile.terrain_kind = terrain;
-                    if let Some(gate) = gate {
-                        tile.gate_flag = gate;
-                    }
-                }
+        let (terrain, gate) = match mode {
+            Uniform(terrain, gate) => (terrain, gate),
+            Mirkwood => (
+                FOREST,
+                Some(if rng.next_sample_15() & 1 == 0 {
+                    15
+                } else {
+                    13
+                }),
+            ),
+            Eclectia => {
+                let owner = tile.owner.expect("land has a nation").get();
+                let terrain = [PLAINS, FOREST, HILLS, MOUNTAIN, SWAMP, DESERT, FARMLAND]
+                    [usize::from(owner % 7)];
+                (terrain, (terrain == FOREST).then_some(15))
             }
-            Override::Mirkwood => {
-                if !rng.next_sample_15().is_multiple_of(10) {
-                    tile.terrain_kind = FOREST;
-                    tile.gate_flag = (((!((rng.advance() >> 12) as u8) & 1) << 1) | 13) as i8;
-                }
-            }
-            Override::Eighty(terrain) => {
-                if !rng.next_sample_15().is_multiple_of(5) {
-                    tile.terrain_kind = terrain;
-                }
-            }
-            Override::Eclectia => {
-                if !rng.next_sample_15().is_multiple_of(5) {
-                    tile.terrain_kind = bucket;
-                    if bucket == FOREST {
-                        tile.gate_flag = 15;
-                    }
-                }
-            }
+        };
+        tile.terrain = terrain;
+        if let Some(code) = gate {
+            tile.gate = Some(GenerationGate(code));
         }
     }
 }
 
 fn validate_seed_candidates(
-    tiles: &[GeneratedTerrainTileScratch],
+    tiles: &[GeneratedTerrainTile],
     geometry: MapGeometry,
     rng: &mut RetailLcg,
 ) -> (bool, [TileId; RANDOM_MAP_CLASS_COUNT]) {
     let mut found = [false; RANDOM_MAP_CLASS_COUNT];
     let mut candidates = [TileId::new(0); RANDOM_MAP_CLASS_COUNT];
-    for (tile_index, tile) in tiles.iter().enumerate() {
-        let class = tile.owner_nation;
-        if !(0..RANDOM_MAP_CLASS_COUNT as i8).contains(&class) || found[class as usize] {
+    for (index, tile) in tiles.iter().enumerate() {
+        let Some(nation) = tile.owner.and_then(TileOwnerTag::nation) else {
+            continue;
+        };
+        let slot = usize::from(nation.get());
+        if found[slot] {
             continue;
         }
-        let mut has_candidate = false;
-        for direction in HexDirection::ALL {
-            let Some(neighbor) = full_neighbor(geometry, tile_index, direction) else {
-                continue;
-            };
-            if tiles[neighbor].terrain_kind != WATER {
-                continue;
-            }
-            has_candidate = true;
-            for water_direction in HexDirection::ALL {
-                if let Some(water_neighbor) = full_neighbor(geometry, neighbor, water_direction) {
-                    let neighbor_class = tiles[water_neighbor].owner_nation;
-                    if neighbor_class < RANDOM_MAP_CLASS_COUNT as i8 && neighbor_class != class {
-                        has_candidate = false;
-                        break;
-                    }
-                }
-            }
-            if has_candidate {
-                let slot = &mut candidates[class as usize];
-                if slot.get() == 0 || rng.next_sample_15() % 5 == 3 {
-                    *slot = TileId::new(neighbor as u16);
-                }
-                break;
-            }
+        let neighbors = geometry.neighbors(TileId::new(index as u16));
+        let Some(sea) = neighbors.into_iter().flatten().find(|&sea| {
+            tiles[usize::from(sea.get())].terrain == WATER
+                && geometry.neighbors(sea).into_iter().flatten().all(|other| {
+                    !crate::city_site::home_site_neighbor_conflicts(
+                        tiles[usize::from(other.get())].owner,
+                        tile.owner,
+                    )
+                })
+        }) else {
+            continue;
+        };
+        // Even unsuitable land can replace the seed before the terrain check.
+        if candidates[slot].get() == 0 || rng.next_sample_15() % 5 == 3 {
+            candidates[slot] = sea;
         }
-        if has_candidate && matches!(tile.terrain_kind, PLAINS | FARMLAND | FOREST | DESERT) {
-            found[class as usize] = true;
-        }
+        found[slot] = crate::city_site::supports_city_site_terrain(tile.terrain);
     }
     (found.into_iter().all(|value| value), candidates)
-}
-
-fn keyword_matches(text: &[u8], keyword: &[u8]) -> bool {
-    text.starts_with(keyword) && matches!(text.get(keyword.len()).copied().unwrap_or(0), 0 | b' ')
 }
 
 fn full_neighbor(geometry: MapGeometry, tile: usize, direction: HexDirection) -> Option<usize> {
@@ -1447,68 +1059,7 @@ fn full_neighbor(geometry: MapGeometry, tile: usize, direction: HexDirection) ->
 }
 
 fn sampled_hex_direction(rng: &mut RetailLcg) -> HexDirection {
-    match rng.next_sample_15() % 6 {
-        0 => HexDirection::NorthEast,
-        1 => HexDirection::East,
-        2 => HexDirection::SouthEast,
-        3 => HexDirection::SouthWest,
-        4 => HexDirection::West,
-        5 => HexDirection::NorthWest,
-        _ => unreachable!(),
-    }
-}
-
-fn sampled_river_direction(rng: &mut RetailLcg) -> HexDirection {
-    match rng.next_sample_15() % 5 {
-        0 => HexDirection::NorthEast,
-        1 => HexDirection::East,
-        2 => HexDirection::SouthEast,
-        3 => HexDirection::SouthWest,
-        4 => HexDirection::West,
-        _ => unreachable!(),
-    }
-}
-
-fn coarse_class(coarse: &CoarseMap, index: i32) -> i16 {
-    coarse
-        .grid
-        .flattened()
-        .nth(index as usize)
-        .map(i16::from)
-        .expect("retail coarse neighbor index is valid")
-}
-
-fn coarse_neighbor(cell: i32, direction: HexDirection) -> i32 {
-    const EVEN: HexDirectionTable<i32> = HexDirectionTable::from_array([1, 1, 1, 0, -1, 0]);
-    const ODD: HexDirectionTable<i32> = HexDirectionTable::from_array([0, 1, 0, -1, -1, -1]);
-    const ROW: HexDirectionTable<i32> = HexDirectionTable::from_array([-1, 0, 1, 1, 0, -1]);
-    let row = cell / 27;
-    let mut column = cell % 27
-        + if row & 1 == 0 {
-            EVEN[direction]
-        } else {
-            ODD[direction]
-        };
-    column = column.rem_euclid(27);
-    let row = row + ROW[direction];
-    let result = column + row * 27;
-    if !(0..405).contains(&result) {
-        -1
-    } else {
-        result
-    }
-}
-
-fn fine_cell_base(coarse_index: i32) -> i32 {
-    let row = coarse_index / 27;
-    let column = coarse_index % 27;
-    column * 4 + row * 4 * 108 - if row & 1 != 0 { 2 } else { 0 }
-}
-
-fn copy_tile(tiles: &mut [GeneratedTerrainTileScratch], destination: i32, source: i32) {
-    let source = tiles[usize::try_from(source).expect("retail template source became negative")];
-    tiles[usize::try_from(destination).expect("retail template destination became negative")] =
-        source;
+    HexDirection::ALL[rng.next_sample_15() as usize % 6]
 }
 
 #[cfg(test)]
@@ -1525,7 +1076,7 @@ mod tests {
                 tile.terrain.retail() as u8,
                 tile.river.map_or(0, RiverSegment::connection_code),
                 tile.owner.map_or(-1, |owner| owner.get() as i8) as u8,
-                tile.gate.map_or(-1, GenerationGate::get) as u8,
+                tile.gate.map_or(-1, GenerationGate::code) as u8,
                 province[0],
                 province[1],
             ]
@@ -1585,43 +1136,36 @@ mod tests {
 
     #[test]
     fn keyword_matching_requires_exact_case_and_a_retail_boundary() {
-        assert!(keyword_matches(b"Dune", b"Dune"));
-        assert!(keyword_matches(b"Dune @^>d", b"Dune"));
-        assert!(!keyword_matches(b"dune", b"Dune"));
-        assert!(!keyword_matches(b"Dunes", b"Dune"));
-        assert!(!keyword_matches(b"prefix Dune", b"Dune"));
+        assert_eq!(scenario_keyword(b"Dune"), b"Dune");
+        assert_eq!(scenario_keyword(b"Dune @^>d"), b"Dune");
+        assert_eq!(scenario_keyword(b"Dune\0s"), b"Dune");
+        assert_ne!(scenario_keyword(b"dune"), b"Dune");
+        assert_ne!(scenario_keyword(b"Dunes"), b"Dune");
+        assert_ne!(scenario_keyword(b"prefix Dune"), b"Dune");
+    }
+
+    fn plain(owner: u8, province: u16) -> GeneratedTerrainTile {
+        GeneratedTerrainTile {
+            terrain: PLAINS,
+            owner: Some(TileOwnerTag::new(owner)),
+            province: Some(ProvinceId::new(province)),
+            river: None,
+            gate: None,
+        }
     }
 
     #[test]
     fn keyword_overrides_preserve_conditional_draw_order() {
         let original = [
-            GeneratedTerrainTileScratch {
-                terrain_kind: PLAINS,
-                river_sprite_code: 0,
-                owner_nation: 0,
-                gate_flag: -1,
-                province_index: 0,
-            },
-            GeneratedTerrainTileScratch {
-                terrain_kind: PLAINS,
-                river_sprite_code: 0,
-                owner_nation: 1,
-                gate_flag: -1,
-                province_index: 1,
-            },
-            GeneratedTerrainTileScratch {
-                terrain_kind: PLAINS,
-                river_sprite_code: 0,
-                owner_nation: 6,
-                gate_flag: -1,
-                province_index: 2,
-            },
-            GeneratedTerrainTileScratch {
-                terrain_kind: WATER,
-                river_sprite_code: 0,
-                owner_nation: 23,
-                gate_flag: -1,
-                province_index: -1,
+            plain(0, 0),
+            plain(1, 1),
+            plain(6, 2),
+            GeneratedTerrainTile {
+                terrain: WATER,
+                owner: Some(TileOwnerTag::new(23)),
+                province: None,
+                river: None,
+                gate: None,
             },
         ];
 
@@ -1629,7 +1173,7 @@ mod tests {
         let mut dune_rng = RetailLcg::from_state(2);
         apply_scenario_keyword_override(&mut dune_tiles, b"Dune", &mut dune_rng);
         assert_eq!(
-            dune_tiles.map(|tile| tile.terrain_kind),
+            dune_tiles.map(|tile| tile.terrain),
             [DESERT, DESERT, PLAINS, WATER]
         );
         assert_eq!(dune_rng.state(), 0xd54a_6449);
@@ -1638,7 +1182,7 @@ mod tests {
         let mut mirkwood_rng = RetailLcg::from_state(2);
         apply_scenario_keyword_override(&mut mirkwood_tiles, b"Mirkwood", &mut mirkwood_rng);
         assert_eq!(
-            mirkwood_tiles.map(|tile| (tile.terrain_kind, tile.gate_flag)),
+            mirkwood_tiles.map(|tile| (tile.terrain, tile.gate.map_or(-1, GenerationGate::code))),
             [(FOREST, 13), (PLAINS, -1), (FOREST, 13), (WATER, -1)]
         );
         assert_eq!(mirkwood_rng.state(), 0x56ce_5f37);
@@ -1647,7 +1191,7 @@ mod tests {
         let mut eclectia_rng = RetailLcg::from_state(2);
         apply_scenario_keyword_override(&mut eclectia_tiles, b"Eclectia", &mut eclectia_rng);
         assert_eq!(
-            eclectia_tiles.map(|tile| (tile.terrain_kind, tile.gate_flag)),
+            eclectia_tiles.map(|tile| (tile.terrain, tile.gate.map_or(-1, GenerationGate::code))),
             [(PLAINS, -1), (FOREST, 15), (PLAINS, -1), (WATER, -1)]
         );
         assert_eq!(eclectia_rng.state(), 0xd54a_6449);
@@ -1656,16 +1200,7 @@ mod tests {
     #[test]
     fn north_edge_forest_spread_still_draws_for_off_map_neighbors() {
         let geometry = MapGeometry::new(MapTopology::Wrapping);
-        let mut tiles = vec![
-            GeneratedTerrainTileScratch {
-                terrain_kind: PLAINS,
-                river_sprite_code: 0,
-                owner_nation: 0,
-                gate_flag: -1,
-                province_index: 0,
-            };
-            TILE_COUNT
-        ];
+        let mut tiles = vec![plain(0, 0); TILE_COUNT];
         let mut rng = RetailLcg::from_state(1);
         assert_eq!(place_forest(&mut tiles, geometry, 0, 1, false, &mut rng), 1);
         let mut expected = RetailLcg::from_state(1);
@@ -1673,11 +1208,33 @@ mod tests {
             let _ = expected.next_sample_15();
         }
         assert_eq!(rng, expected);
-        assert_eq!(tiles[0].terrain_kind, FOREST);
+        assert_eq!(tiles[0].terrain, FOREST);
     }
 
     #[test]
-    fn wrapping_and_bounded_maps_provide_coastal_seeds_for_every_nation() {
+    fn unseeded_inland_water_uses_the_unsigned_owner_sentinel() {
+        let mut tiles = vec![plain(0, 0); TILE_COUNT];
+        tiles[0] = GeneratedTerrainTile {
+            terrain: WATER,
+            owner: None,
+            province: None,
+            ..tiles[0]
+        };
+        let mut tuning = RandomMapTuning::from_scenario_tag(b"ordinary");
+        tuning.region_seed_rows = 1;
+        tuning.region_seed_columns = 1;
+        let regions = generate_water_region_ids(
+            &tiles,
+            MapGeometry::new(MapTopology::Bounded),
+            tuning,
+            &mut RetailLcg::from_state(1),
+        );
+        assert_eq!(regions[0], 232);
+        assert!(regions[1..].iter().all(|&id| id == -1));
+    }
+
+    #[test]
+    fn wrapping_and_bounded_maps_preserve_coastal_seeds_and_province_owners() {
         for topology in [MapTopology::Wrapping, MapTopology::Bounded] {
             for seed in [1_u32, 2, 9] {
                 let mut rng = RetailLcg::from_state(seed);
@@ -1696,6 +1253,16 @@ mod tests {
                             .any(|neighbor| generated.tile(neighbor).owner == owner),
                         "{topology:?} seed {seed}, tile {tile:?} must border nation {nation}"
                     );
+                }
+                for tile in generated.tiles() {
+                    if tile.terrain == WATER {
+                        assert!(tile.province.is_none());
+                        assert!(tile.owner.and_then(TileOwnerTag::ocean_zone).is_some());
+                    } else {
+                        let id = tile.province.expect("land tile has a province");
+                        let province = generated.provinces()[usize::from(id.get())];
+                        assert_eq!(tile.owner, Some(TileOwnerTag::from_nation(province.owner)));
+                    }
                 }
             }
         }
@@ -1723,21 +1290,24 @@ mod tests {
         );
         // Includes post-merge water owner tags from AssignOrCompactCityRegionIdsAndRebuildBorders.
         assert_eq!(final_tile_hash(generated.tiles()), 0xdf9d_e868);
-        assert!(!generated.ocean_routes.is_empty());
-        assert!(generated.ocean_routes.iter().all(|route| {
+        assert!(!generated.borders.is_empty());
+        assert!(generated.borders.iter().all(|border| {
+            let route = border.route;
             route.start_column != route.end_column || route.start_row != route.end_row
         }));
         assert_eq!(rng.state(), 0x46a4_5026);
 
         assert_eq!(
-            retail_random_setup_lcg(b"ordinary").unwrap().state(),
+            setup_rng(hash_retail_scenario_tag(b"ordinary"), None)
+                .unwrap()
+                .state(),
             3_122_877_655
         );
         let sea_zone_marker_crt = RetailCrtRng::from_state(1);
         let preview =
             generate_random_setup_preview(b"ordinary", topology, sea_zone_marker_crt).unwrap();
         assert_eq!(preview.map, generated);
-        assert_eq!(preview.final_map_lcg, rng.state());
+        assert_eq!(preview.final_map_lcg, rng);
         assert_eq!(preview.sea_zone_marker_crt, sea_zone_marker_crt);
         assert_eq!(
             generate_random_setup_preview_with_clock_seed(
@@ -1765,11 +1335,15 @@ mod tests {
     #[test]
     fn setup_preview_requires_a_clock_seed_for_a_zero_hash() {
         assert_eq!(
-            retail_random_setup_lcg_from_hash(0),
+            setup_rng(0, None),
             Err(RandomSetupPreviewError::ClockSeedRequired)
         );
-        assert_eq!(random_setup_map_seed_state(0, 0x1234_5678), 0x1234_5678);
-        assert_eq!(random_setup_map_seed_state(-1, 0x1234_5678), u32::MAX);
+        let mut fallback = RetailLcg::from_state(0x1234_5678);
+        fallback.advance();
+        assert_eq!(setup_rng(0, Some(0x1234_5678)), Ok(fallback));
+        let mut nonzero = RetailLcg::from_state(u32::MAX);
+        nonzero.advance();
+        assert_eq!(setup_rng(-1, Some(0x1234_5678)), Ok(nonzero));
     }
 
     #[cfg(feature = "oracle")]

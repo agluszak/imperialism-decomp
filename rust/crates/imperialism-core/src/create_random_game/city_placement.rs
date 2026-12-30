@@ -1,34 +1,29 @@
 use super::*;
-use indexmap::IndexMap;
 
 /// `g_abGateFlagQualifies` — farmland auto-development gate check in `PlaceCity`.
-pub(super) const GATE_FLAG_QUALIFIES: [u8; 24] = [
+const GATE_FLAG_QUALIFIES: [u8; 24] = [
     0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
 ];
 
 /// Accept-time `CreateFrogCityAtHomeRegionAndAttach` placement.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn place_initial_frog_cities(
     world: &mut MapMgr,
-    province_capitals: &mut [Option<TileId>],
     nations: &mut Nations,
-    human_nation: MajorNationId,
     technology: &TechnologyState,
     ocean: &mut Ocean,
-    mission_queues: &mut MajorNationTable<Vec<MissionState>>,
     difficulty: Difficulty,
     localized_names: bool,
     zone_status_rng: &mut RetailLcg,
 ) {
-    let province_adjacency = build_province_adjacency(world);
     for nation in MajorNationId::all().rev() {
+        let auto = nations.major(nation).is_auto();
         if !localized_names {
             let generated = generate_random_nation_name(zone_status_rng, nation.nation());
-            if nation != human_nation {
+            if auto {
                 nations.major_mut(nation).common.display_name = generated;
             }
         }
-        if nation == human_nation && requires_capital_site_selection(difficulty) {
+        if !auto && requires_capital_site_selection(difficulty) {
             continue;
         }
         let Some(home) = select_best_secondary_home_tile(
@@ -38,101 +33,33 @@ pub(super) fn place_initial_frog_cities(
         ) else {
             continue;
         };
-        place_ai_capital(world, province_capitals, home, nation);
+        place_ai_capital(world, home, nation);
         ensure_port_zone_for_tile(world, ocean, home, zone_status_rng);
-        let major = nations.major_mut(nation);
-        major.common.home_tile = Some(home);
-        let old_tile = major
-            .towns
-            .keys()
-            .next()
-            .copied()
-            .expect("random great power has its initial FrogCity marker");
-        let (_, mut home_town) = major
-            .towns
-            .shift_remove_entry(&old_tile)
-            .expect("random great power has its initial FrogCity marker");
-        home_town.name = "FrogCity".to_owned();
-        home_town.owner_nation = nation.nation();
-        major.towns.insert(home, home_town);
-        // `QueueMapActionMissionsForPortZoneCandidates` runs only for setup-mode-2 AI.
-        if nation != human_nation {
-            mission_queues[nation] = queue_map_action_missions_for_port_zone_candidates(
-                world,
-                province_capitals,
-                &province_adjacency,
-                ocean,
-                nation,
-            );
-        }
+        nations.bind_home_city_tile(nation, home);
     }
 }
-/// `RebuildSecondaryNationStateForSlot` for minors: home pick, militia, trailing Regulars.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn bootstrap_minors(
+
+/// `RebuildSecondaryNationStateForSlot` places the minor homes in slot order.
+pub(super) fn place_minor_homes(
     world: &mut MapMgr,
-    province_capitals: &mut [Option<TileId>],
     nations: &mut Nations,
-    crt: &mut RetailCrtRng,
-    military_units: &mut IndexMap<MilitaryUnitId, MilitaryUnitState>,
-    unit_ids: &mut UnitIdAllocator,
-    difficulty: Difficulty,
     ocean: &mut Ocean,
     localized_names: bool,
-    zone_status_rng: &mut RetailLcg,
+    rng: &mut RngState,
 ) {
     for minor_id in MinorNationId::all() {
+        let minor = &mut nations.minors[&minor_id];
         if !localized_names {
-            let generated = generate_random_nation_name(zone_status_rng, minor_id.nation());
-            nations
-                .minors
-                .get_mut(&minor_id)
-                .expect("fresh minor exists")
-                .common
-                .display_name = generated;
+            minor.common.display_name =
+                generate_random_nation_name(&mut rng.zone_status, minor_id.nation());
         }
         let owner = TileOwnerTag::from_nation(minor_id.nation());
-        let Some(home) = select_minor_home_tile(world, owner, crt) else {
+        let Some(home) = select_minor_home_tile(world, owner, &mut rng.crt_rand) else {
             continue;
         };
-        reset_tile_to_base_transport_flag(world, province_capitals, home);
-        // Retail calls `EnsurePortZoneForTile` after the minor home stamp.
-        ensure_port_zone_for_tile(world, ocean, home, zone_status_rng);
-        if let Some(minor) = nations.minors.get_mut(&minor_id) {
-            minor.common.home_tile = Some(home);
-        }
-
-        let mut name_ordinals = MilitaryUnitTable::from_array([1; MilitaryUnitKind::LENGTH]);
-        let mut next_roster_id = 1i16;
-        let owned = owned_province_ids(world, province_capitals, owner);
-        spawn_initial_militia_for_minor(
-            world,
-            province_capitals,
-            minor_id,
-            &owned,
-            difficulty,
-            military_units,
-            unit_ids,
-            &mut name_ordinals,
-            &mut next_roster_id,
-        );
-        // RebuildSecondaryNationStateForSlot trailing pair after InitialMilitia.
-        let home_province = world[home].province;
-        for _ in 0..2 {
-            let unit = MilitaryUnitState::spawn(
-                minor_id.nation(),
-                MilitaryUnitKind::Regulars,
-                home_province,
-                MilitaryOrderCode::Sleep,
-            );
-            military_units.insert(unit_ids.next_military(), unit);
-        }
-        name_units_for_nation(
-            military_units,
-            minor_id.nation(),
-            &mut name_ordinals,
-            &mut next_roster_id,
-        );
+        reset_tile_to_base_transport_flag(world, home);
+        ensure_port_zone_for_tile(world, ocean, home, &mut rng.zone_status);
+        minor.common.home_tile = Some(home);
     }
 }
 
@@ -144,143 +71,42 @@ fn generate_random_nation_name(rng: &mut RetailLcg, nation: NationId) -> String 
         }
     }
 }
-pub(super) fn select_minor_home_tile(
+
+fn select_minor_home_tile(
     world: &MapMgr,
     owner: TileOwnerTag,
     crt: &mut RetailCrtRng,
 ) -> Option<TileId> {
     let mut selected = None;
     let mut candidates = Vec::new();
-    for (index, tile) in world.tiles.iter().enumerate() {
-        if tile.owner_nation != Some(owner) {
+    for tile in TileId::all() {
+        if world[tile].owner_nation != Some(owner) {
             continue;
         }
-        if tile.flags.has_base_transport() {
-            selected = Some(TileId::new(index as u16));
+        if world[tile].flags.has_base_transport() {
+            selected = Some(tile);
         }
-        let tile_id = TileId::new(index as u16);
-        if is_valid_secondary_nation_home_tile_candidate(world, tile_id) {
-            candidates.push(tile_id);
+        if is_valid_secondary_nation_home_tile_candidate(world, tile) {
+            candidates.push(tile);
         }
     }
-    if selected.is_some() {
+    if selected.is_some() || candidates.is_empty() {
         return selected;
-    }
-    if candidates.is_empty() {
-        return None;
     }
     // `At(rand() % count + 1)` on a 1-based list ≡ zero-based `rand() % count`.
     let pick = (crt.next_rand() as usize) % candidates.len();
     Some(candidates[pick])
 }
+
 /// `TMapMgr::ResetTileToBaseTransportFlag` (0x00518990).
-pub(super) fn reset_tile_to_base_transport_flag(
-    world: &mut MapMgr,
-    province_capitals: &mut [Option<TileId>],
-    tile: TileId,
-) {
-    set_region_tile_subtype_and_refresh_neighbor_flags(world, province_capitals, tile);
+pub(super) fn reset_tile_to_base_transport_flag(world: &mut MapMgr, tile: TileId) {
+    set_region_tile_subtype_and_refresh_neighbor_flags(world, tile);
     world[tile].flags = TileFlags::MINOR_HOME_STATE;
-    initialize_world_tile_neighbor_connection_mask_if_needed(world, tile);
-}
-pub(super) fn owned_province_ids(
-    world: &MapMgr,
-    province_capitals: &[Option<TileId>],
-    owner: TileOwnerTag,
-) -> Vec<ProvinceId> {
-    let mut owned = Vec::new();
-    for (province_index, capital) in province_capitals.iter().enumerate() {
-        let Some(capital) = *capital else {
-            continue;
-        };
-        if world[capital].owner_nation == Some(owner) {
-            owned.push(ProvinceId::new(province_index as u16));
-        }
-    }
-    owned
-}
-/// `TCountry::InitialMilitia` for random-map minors at the pre-capital boundary.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn spawn_initial_militia_for_minor(
-    world: &mut MapMgr,
-    province_capitals: &[Option<TileId>],
-    minor_id: MinorNationId,
-    owned_provinces: &[ProvinceId],
-    difficulty: Difficulty,
-    military_units: &mut IndexMap<MilitaryUnitId, MilitaryUnitState>,
-    unit_ids: &mut UnitIdAllocator,
-    name_ordinals: &mut MilitaryUnitTable<i16>,
-    next_roster_id: &mut i16,
-) {
-    let nation = minor_id.nation();
-    let garrison_order = match difficulty {
-        Difficulty::Introductory | Difficulty::Easy => MilitaryOrderCode::Sleep,
-        _ => MilitaryOrderCode::Idle,
-    };
-    let reinforced = matches!(difficulty, Difficulty::Hard | Difficulty::NighOnImpossible);
-    let militia_count = if reinforced { 4 } else { 3 };
-    for &province in owned_provinces {
-        let mut spawn = |kind, order| {
-            let unit = MilitaryUnitState::spawn(nation, kind, Some(province), order);
-            military_units.insert(unit_ids.next_military(), unit);
-        };
-        let capital = province_capitals[usize::from(province.get())];
-        if let Some(capital) = capital
-            && world[capital].flags.has_base_transport()
-        {
-            spawn(MilitaryUnitKind::Regulars, garrison_order);
-            spawn(MilitaryUnitKind::Regulars, garrison_order);
-            spawn(MilitaryUnitKind::Artillery, garrison_order);
-            world[capital]
-                .flags
-                .insert(TileFlags::PROVINCE_CAPITAL_FORTIFICATION);
-        }
-        for _ in 0..militia_count {
-            spawn(MilitaryUnitKind::Minutemen, MilitaryOrderCode::Sleep);
-        }
-        if reinforced {
-            spawn(MilitaryUnitKind::Artillery, MilitaryOrderCode::Idle);
-        }
-    }
-    name_units_for_nation(military_units, nation, name_ordinals, next_roster_id);
+    initialize_tile_neighbor_connection_mask_if_needed(world, tile);
 }
 
-/// `TCountry::NameUnits` for non-general land units (English STR# 0x2717 / 0x275f).
-pub(crate) fn name_units_for_nation(
-    military_units: &mut IndexMap<MilitaryUnitId, MilitaryUnitState>,
-    nation: NationId,
-    name_ordinals: &mut MilitaryUnitTable<i16>,
-    next_roster_id: &mut i16,
-) {
-    for unit in military_units
-        .values_mut()
-        .filter(|unit| unit.nation == nation)
-    {
-        if unit.roster_id != 0 {
-            continue;
-        }
-        let Some(type_name) = unit.unit_type.roster_name() else {
-            continue;
-        };
-        let ordinal = name_ordinals[unit.unit_type];
-        unit.name = format!("{} {}", english_ordinal(ordinal), type_name);
-        unit.roster_id = *next_roster_id;
-        *next_roster_id += 1;
-        name_ordinals[unit.unit_type] = ordinal + 1;
-    }
-}
-pub(crate) fn english_ordinal(value: i16) -> String {
-    let value = i32::from(value);
-    let suffix = match value % 10 {
-        1 if value != 11 => "st",
-        2 if value != 12 => "nd",
-        3 if value != 13 => "rd",
-        _ => "th",
-    };
-    format!("{value}{suffix}")
-}
 /// `TCityInteriorMinister::SelectBestSecondaryHomeTileByFrogCityScore` (0x004c11c0).
-pub(super) fn select_best_secondary_home_tile(
+fn select_best_secondary_home_tile(
     world: &MapMgr,
     nation: MajorNationId,
     university: &UniversityTechnologyState,
@@ -288,8 +114,7 @@ pub(super) fn select_best_secondary_home_tile(
     let owner = TileOwnerTag::from_nation(nation.nation());
     let mut best_score: i32 = -1;
     let mut best_tile: Option<TileId> = None;
-    for index in 0..STRATEGIC_TILE_COUNT {
-        let tile = TileId::new(index as u16);
+    for tile in TileId::all() {
         let state = &world[tile];
         if state.owner_nation != Some(owner) {
             continue;
@@ -312,7 +137,8 @@ pub(super) fn select_best_secondary_home_tile(
     }
     best_tile
 }
-pub(super) fn frog_city_score(yields: &ResourceTable<i16>) -> i32 {
+
+fn frog_city_score(yields: &ResourceTable<i16>) -> i32 {
     let grain = yields[ResourceKind::Grain];
     let fruit = yields[ResourceKind::Fruit];
     let clamped_grain = grain.clamp(0, 6);
@@ -335,6 +161,7 @@ pub(super) fn frog_city_score(yields: &ResourceTable<i16>) -> i32 {
         + i32::from(fruit_surplus)
         + i32::from(food_bonus)
 }
+
 /// `TTown::CalculateCityResources` (0x005b73e0) for an enabled Frog City marker.
 pub(crate) fn calculate_city_resources(
     world: &MapMgr,
@@ -381,14 +208,9 @@ pub(crate) fn calculate_city_resources(
 }
 
 /// Accept-time AI `PlaceCity`: province capital rewrite, flags, flood-fill, farmland nibble.
-pub(super) fn place_ai_capital(
-    world: &mut MapMgr,
-    province_capitals: &mut [Option<TileId>],
-    tile: TileId,
-    nation: MajorNationId,
-) {
+fn place_ai_capital(world: &mut MapMgr, tile: TileId, nation: MajorNationId) {
     let index = usize::from(tile.get());
-    set_region_tile_subtype_and_refresh_neighbor_flags(world, province_capitals, tile);
+    set_region_tile_subtype_and_refresh_neighbor_flags(world, tile);
     let owner = TileOwnerTag::from_nation(nation.nation());
     place_city(world, tile, owner);
 
@@ -413,17 +235,16 @@ pub(super) fn place_ai_capital(
     }
     world[tile].gate = resolve_region_tile_subtype_code(&world[tile], index);
 }
+
 /// `TMapMgr::SetRegionTileSubtypeAndRefreshNeighborFlags` (0x00515f80) tile mutations.
 pub(super) fn set_region_tile_subtype_and_refresh_neighbor_flags(
     world: &mut MapMgr,
-    province_capitals: &mut [Option<TileId>],
     new_tile: TileId,
 ) {
     let Some(province) = world[new_tile].province else {
         return;
     };
-    let province_index = usize::from(province.get());
-    if let Some(old_tile) = province_capitals[province_index] {
+    if let Some(old_tile) = world.provinces[province].replace_city_tile(new_tile) {
         let old_index = usize::from(old_tile.get());
         world[old_tile].flags = TileFlags::empty();
         world[old_tile].edge_resources[0] = Some(ResourceKind::Grain);
@@ -431,20 +252,19 @@ pub(super) fn set_region_tile_subtype_and_refresh_neighbor_flags(
     }
     let new_index = usize::from(new_tile.get());
     world[new_tile].flags = TileFlags::PROVINCE_ANCHOR_STATE;
-    province_capitals[province_index] = Some(new_tile);
     world[new_tile].gate = resolve_region_tile_subtype_code(&world[new_tile], new_index);
 
-    for index in 0..STRATEGIC_TILE_COUNT {
-        let tile_id = TileId::new(index as u16);
-        if tile_id != new_tile && world[tile_id].province == Some(province) {
-            world[tile_id].flags.clear_city_marker();
+    for &tile in &world.provinces[province].linked_tiles {
+        if tile != new_tile {
+            world.tiles[usize::from(tile.get())]
+                .flags
+                .clear_city_marker();
         }
     }
 }
-pub(super) fn initialize_world_tile_neighbor_connection_mask_if_needed(
-    world: &mut MapMgr,
-    tile: TileId,
-) {
+
+/// `TMapMgr::InitializeTileNeighborConnectionMaskIfNeeded` (0x005107e0).
+pub(super) fn initialize_tile_neighbor_connection_mask_if_needed(world: &mut MapMgr, tile: TileId) {
     let index = usize::from(tile.get());
     if world[tile].gate == 1 {
         return;
@@ -461,8 +281,9 @@ pub(super) fn initialize_world_tile_neighbor_connection_mask_if_needed(
         world[neighbor].rendering.transition_mask &= !(1_u8 << direction.opposite() as u8);
     }
 }
+
 /// Harvest ring from `TMapMgr::PlaceCity` (directions 0..5 via hex-area deltas, 6 = self).
-pub(super) fn place_city_harvest_tiles(tile_index: usize) -> [Option<usize>; 7] {
+fn place_city_harvest_tiles(tile_index: usize) -> [Option<usize>; 7] {
     const COL_DELTA: [i32; 6] = [1, 2, 1, -1, -2, -1];
     const ROW_DELTA: [i32; 6] = [-1, 0, 1, 1, 0, -1];
     let mut out = [None; 7];
