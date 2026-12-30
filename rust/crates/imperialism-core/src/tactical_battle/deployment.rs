@@ -49,6 +49,10 @@ impl Battle {
         let empty_side = |nation: NationId, retreat_toward_north: bool| Side {
             ready: false,
             auto_play: nation != state.turn.active_nation,
+            at_home_capital: state
+                .nations
+                .home_tile(nation)
+                .is_some_and(|home| state.map[home].province == Some(battle.province)),
             nation,
             deployment_cursor: 0,
             units: Vec::new(),
@@ -195,37 +199,37 @@ impl Battle {
         }
     }
 
-    pub(super) fn start(&mut self, state: &mut GameState) {
-        self.start_side(state, BattleSide::Defender);
+    pub(super) fn start(&mut self, rng: &mut RetailCrtRng) {
+        self.start_side(rng, BattleSide::Defender);
         if self.sides[BattleSide::Defender].ready {
-            self.handover_deployment(state);
+            self.handover_deployment(rng);
         }
     }
 
-    fn start_side(&mut self, state: &mut GameState, side: BattleSide) {
+    fn start_side(&mut self, rng: &mut RetailCrtRng, side: BattleSide) {
         self.current_side = side;
         self.selected = self.select_next_undeployed(side);
         if self.sides[side].auto_play {
-            self.update_stance(state, side);
-            self.auto_deploy(&mut state.rng.crt_rand, side);
+            self.update_stance(side);
+            self.auto_deploy(rng, side);
         }
     }
 
-    pub(super) fn handover_deployment(&mut self, state: &mut GameState) {
+    pub(super) fn handover_deployment(&mut self, rng: &mut RetailCrtRng) {
         let incoming = self.current_side.opponent();
         self.current_side = incoming;
         self.selected = self.select_next_undeployed(incoming);
         if self.sides[incoming].ready {
-            self.finalize_turn_state(&mut state.rng.crt_rand);
+            self.finalize_turn_state(rng);
             return;
         }
-        self.start_side(state, incoming);
+        self.start_side(rng, incoming);
         if self.sides[incoming].ready {
             let next = incoming.opponent();
             self.current_side = next;
             self.selected = self.select_next_undeployed(next);
             if self.sides[next].ready {
-                self.finalize_turn_state(&mut state.rng.crt_rand);
+                self.finalize_turn_state(rng);
             }
         }
     }
