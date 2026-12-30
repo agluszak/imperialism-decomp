@@ -151,6 +151,16 @@ const TACTICAL_UNIT_FACING_OFFSETS: [[[(i32, i32); 2]; 7]; 12] = [
     ],
 ];
 
+/// Reuse allocation capacity only. Every projection consumes or drains
+/// all keys so despawns and encounter changes cannot leave stale bindings.
+#[derive(Default)]
+pub(super) struct PieceScratch {
+    terrain: HashMap<TileGraphic, Entity>,
+    markers: HashMap<(TacticalHex, bool), Entity>,
+    sprites: HashMap<ArmyUnitId, Entity>,
+    order: Vec<Entity>,
+}
+
 pub(super) fn project_land_battle(
     mut commands: Commands,
     time: Res<Time>,
@@ -162,7 +172,7 @@ pub(super) fn project_land_battle(
     units: Query<(Entity, &LandBattleUnit)>,
     selection: Option<Single<(Entity, &ChildOf, &mut LandBattleSelection)>>,
     mut nodes: PieceNodes,
-    mut order: Local<Vec<Entity>>,
+    mut scratch: Local<PieceScratch>,
 ) {
     let (view, visuals) = field.into_inner();
     if !session.is_changed() && !visuals.is_added() {
@@ -174,31 +184,31 @@ pub(super) fn project_land_battle(
 
     // An encounter owns its atlas handles and unit identities. Within it, use
     // the live entities as the index and discard only pieces no longer drawn.
-    let mut terrain = HashMap::new();
-    let mut markers = HashMap::new();
-    let mut sprites = HashMap::new();
+    let PieceScratch {
+        terrain,
+        markers,
+        sprites,
+        order,
+    } = &mut *scratch;
     if visuals.is_added() {
         project_scenery(&mut commands, view.scenery, battle, &visuals);
         commands.entity(view.pieces).despawn_children();
     } else {
-        terrain.extend(
-            graphics
-                .iter_mut()
-                .map(|(entity, key, image, z)| (*key, (entity, image, z))),
-        );
+        terrain.extend(graphics.iter().map(|(entity, key, ..)| (*key, entity)));
         markers.extend(
             guides
                 .iter()
-                .map(|(entity, guide)| ((guide.hex, guide.deployment), (entity, guide))),
+                .map(|(entity, guide)| ((guide.hex, guide.deployment), entity)),
         );
-        sprites.extend(units.iter().map(|(entity, unit)| (unit.id, (entity, unit))));
+        sprites.extend(units.iter().map(|(entity, unit)| (unit.id, entity)));
     }
     let map = land_viewport(battle.column_count(), 0);
-    order.clear();
+
     project_tile_atlases(battle, |hex, layer, cell, z| {
         let key = TileGraphic { hex, layer };
         let rect = tile_source_rect(cell);
-        let entity = if let Some((entity, image, mut index)) = terrain.remove(&key) {
+        let entity = if let Some(entity) = terrain.remove(&key) {
+            let (_, _, image, mut index) = graphics.get_mut(entity).expect("retained tile");
             image
                 .map_unchanged(|image| &mut image.rect)
                 .set_if_neq(Some(rect));
@@ -214,7 +224,8 @@ pub(super) fn project_land_battle(
         &visuals,
         session.game.selected_army_unit_reachable_hexes(),
         |hex, deployment, colors| {
-            let entity = if let Some((entity, guide)) = markers.remove(&(hex, deployment)) {
+            let entity = if let Some(entity) = markers.remove(&(hex, deployment)) {
+                let (_, guide) = guides.get(entity).expect("retained guide");
                 for line in guide.accents {
                     nodes
                         .colors
@@ -236,7 +247,9 @@ pub(super) fn project_land_battle(
         let root = project_unit(
             &mut commands,
             &mut nodes,
-            sprites.remove(&unit.id),
+            sprites
+                .remove(&unit.id)
+                .map(|id| units.get(id).expect("retained unit")),
             view.pieces,
             &map,
             &visuals,
@@ -258,13 +271,12 @@ pub(super) fn project_land_battle(
         &visuals,
         time.elapsed().as_millis(),
     );
-    for (entity, _, _) in terrain.into_values() {
-        commands.entity(entity).despawn();
-    }
-    for (entity, _) in markers.into_values() {
-        commands.entity(entity).despawn();
-    }
-    for (entity, _) in sprites.into_values() {
+    for entity in terrain
+        .drain()
+        .map(|(_, e)| e)
+        .chain(markers.drain().map(|(_, e)| e))
+        .chain(sprites.drain().map(|(_, e)| e))
+    {
         commands.entity(entity).despawn();
     }
     // A newly placed unit or trench can precede existing siblings at the
@@ -274,8 +286,9 @@ pub(super) fn project_land_battle(
             .get(view.pieces)
             .is_ok_and(|current| !current.iter().eq(order.iter().copied()))
     {
-        commands.entity(view.pieces).replace_children(&order);
+        commands.entity(view.pieces).replace_children(order);
     }
+    order.clear();
 }
 
 fn project_scenery(

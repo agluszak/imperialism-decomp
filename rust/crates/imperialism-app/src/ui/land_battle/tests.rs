@@ -465,7 +465,7 @@ fn animation_defers_only_the_report_after_an_unwatched_followup() {
             |mut session: ResMut<GameSession>,
              mut navigation: TurnNavigation,
              mut music: ResMut<MusicDirector>,
-             field: Single<(Entity, &mut LandBattlefield)>| {
+             field: Single<(Entity, &mut BattleTimeline)>| {
                 let (entity, mut field) = field.into_inner();
                 let stop = session.game.auto_resolve_land_battle();
                 assert_eq!(stop, TurnStop::LandBattle);
@@ -493,11 +493,8 @@ fn animation_defers_only_the_report_after_an_unwatched_followup() {
         world.resource::<State<AppState>>().get(),
         &AppState::LandBattle
     );
-    let mut field = app.world_mut().get_mut::<LandBattlefield>(field).unwrap();
-    let queue = field
-        .playback
-        .as_mut()
-        .expect("playing the committed result");
+    let mut field = app.world_mut().get_mut::<BattleTimeline>(field).unwrap();
+    let queue = field.active.as_mut().expect("playing the committed result");
     assert_eq!(queue.destination, Some(AppState::BattleReport));
     assert_eq!(queue.events.next(), Some(ArmyBattleEvent::Rally));
     app.update();
@@ -716,9 +713,9 @@ fn multi_step_glide_keeps_the_intermediate_sprite_during_reaction_fire() {
         .into_iter(),
     };
     app.world_mut()
-        .get_mut::<LandBattlefield>(field)
+        .get_mut::<BattleTimeline>(field)
         .unwrap()
-        .playback = Some(playback);
+        .active = Some(playback);
     let glide = |from, to, frame| {
         (
             LandBattleGlide {
@@ -742,9 +739,9 @@ fn multi_step_glide_keeps_the_intermediate_sprite_during_reaction_fire() {
     // The effect consumes the attack, leaving the next move in the queue.
     let pop = |app: &mut App| {
         app.world_mut()
-            .get_mut::<LandBattlefield>(field)
+            .get_mut::<BattleTimeline>(field)
             .unwrap()
-            .playback
+            .active
             .as_mut()
             .unwrap()
             .events
@@ -1089,9 +1086,9 @@ fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()>
     assert!(app.world().get_entity(prompt).is_err());
     let queue = app
         .world_mut()
-        .query::<&LandBattlefield>()
+        .query::<&BattleTimeline>()
         .single(app.world())?
-        .playback
+        .active
         .as_ref()
         .expect("result playback");
     let Some(&ArmyBattleEvent::Result(summary)) = queue.events.as_slice().last() else {
@@ -1099,6 +1096,8 @@ fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()>
     };
     // At most six frames per attack, plus a tick to dispatch each event.
     let ticks = 7 * queue.events.len();
+    let mut fields = app.world_mut().query::<Ref<LandBattlefield>>();
+    let view_tick = fields.single(app.world())?.last_changed();
     let mut dialogs = app
         .world_mut()
         .query_filtered::<Entity, With<ModalWindow>>();
@@ -1110,6 +1109,11 @@ fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()>
     }
     app.update();
     let modal = dialogs.single(app.world()).expect("result waits for OK");
+    assert_eq!(
+        fields.single(app.world())?.last_changed(),
+        view_tick,
+        "dispatching effects and the result must not invalidate camera or hover"
+    );
     let mut texts = app.world_mut().query::<&Text>();
     let game = &app.world().resource::<GameSession>().game;
     assert!(game.pending_land_battle().is_some());
@@ -1395,11 +1399,11 @@ fn a_second_control_cannot_replace_movement_before_commands_flush() {
     assert_eq!(app.world().resource::<GameSession>().game, expected);
     let field = app
         .world_mut()
-        .query::<&LandBattlefield>()
+        .query::<&BattleTimeline>()
         .single(app.world())
         .unwrap();
     assert_eq!(
-        field.playback.as_ref().unwrap().events.as_slice(),
+        field.active.as_ref().unwrap().events.as_slice(),
         progress.events
     );
 }
