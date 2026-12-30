@@ -109,31 +109,29 @@ impl GameState {
     }
 
     pub(crate) fn do_usual_subsidy_rule(&mut self, nation: MajorNationId) {
-        let loop_count = i32::from(self.has_oil(nation)) + 5;
-        for resource in RAW_COMMODITIES
-            .into_iter()
-            .map(TradeCommodity::resource)
-            .take(loop_count as usize)
-        {
+        // Oil Drilling adds a draw immediately before the final horse roll.
+        for commodity in [
+            TradeCommodity::Cotton,
+            TradeCommodity::Wool,
+            TradeCommodity::Timber,
+            TradeCommodity::Coal,
+            TradeCommodity::Iron,
+            TradeCommodity::Oil,
+            TradeCommodity::Horses,
+        ] {
+            if commodity == TradeCommodity::Oil && !self.has_oil(nation) {
+                continue;
+            }
             let roll = self.rng.next_crt_rand();
-            let price = self.market.rows[trade_commodity(resource)].price;
+            let price = self.market.rows[commodity].price;
             if roll % 100 + 200 < price {
+                let resource = commodity.resource();
                 self.set_trade_potential(
                     nation,
                     resource,
                     subsidy_from_stock(self.city_stock(nation, resource)),
                 );
             }
-        }
-
-        let roll = self.rng.next_crt_rand();
-        let price = self.market.rows[TradeCommodity::Horses].price;
-        if roll % 100 + 200 < price {
-            self.set_trade_potential(
-                nation,
-                ResourceKind::Horses,
-                subsidy_from_stock(self.city_stock(nation, ResourceKind::Horses)),
-            );
         }
     }
 

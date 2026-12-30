@@ -550,6 +550,34 @@ mod tests {
     use crate::test_support::game_state;
 
     #[test]
+    fn oil_drilling_inserts_a_subsidy_roll_before_horses() {
+        let seller = MajorNationId::new(1);
+        for researched in [false, true] {
+            let mut state = game_state();
+            if researched {
+                state.technology.research_status_by_nation[seller][Technology::OilDrilling] =
+                    TechnologyResearchStatus::Researched;
+            }
+            let major = state.nations.major_mut(seller);
+            major.economy.capacities.trade_offer = 5;
+            major.city.stockpile[ResourceKind::Oil] = 8;
+            major.city.stockpile[ResourceKind::Horses] = 6;
+            state.market.rows[TradeCommodity::Oil].price = 225;
+            state.market.rows[TradeCommodity::Horses].price = 225;
+            // Draw six is 24 and draw seven is 78 after taking the remainder.
+            state.rng.seed_crt(1);
+            state.do_usual_subsidy_rule(seller);
+            let offers = &state.nations.major(seller).economy.item_potentials;
+            assert_eq!(offers[ResourceKind::Oil], if researched { 4 } else { 0 });
+            assert_eq!(offers[ResourceKind::Horses], if researched { 0 } else { 3 });
+            assert_eq!(
+                state.rng.next_crt_rand(),
+                if researched { 29358 } else { 11478 }
+            );
+        }
+    }
+
+    #[test]
     fn bill_applies_the_timber_minimum_only_to_the_first_offer() {
         let mut state = game_state();
         let buyer = MajorNationId::new(1);

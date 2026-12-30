@@ -146,6 +146,27 @@ protected:
       RT_REQUIRE_EQ(withGems + 3, minister->EvaluateResources(site));
     }
 
+    {
+      // With seed 1, draw six (24) clears the price test. Draw seven (78) fails.
+      // Oil Drilling moves horses from the sixth roll to the seventh.
+      TGreatPower* seller = g_apNationStates[1];
+      seller->merchantCapacity = 5;
+      seller->city->stockByType[kResourceOil] = 8;
+      seller->city->stockByType[kResourceHorses] = 6;
+      g_pTradeMgr->UpdatePrice(kResourceOil, 225);
+      g_pTradeMgr->UpdatePrice(kResourceHorses, 225);
+      for (int researched = 0; researched <= 1; ++researched) {
+        g_pTechMgr->techStatusRows[1].techStatusByTechId[19] = researched ? 2 : 0;
+        seller->itemPotentials[kResourceOil] = 0;
+        seller->itemPotentials[kResourceHorses] = 0;
+        srand(1);
+        seller->foreignMinister->DoUsualSubsidyRule();
+        RT_REQUIRE_EQ(researched ? 4 : 0, seller->itemPotentials[kResourceOil]);
+        RT_REQUIRE_EQ(researched ? 0 : 3, seller->itemPotentials[kResourceHorses]);
+        RT_REQUIRE_EQ(researched ? 29358 : 11478, rand());
+      }
+    }
+
     RT_PASS();
     RT_END();
   }
