@@ -4,7 +4,6 @@
 
 use crate::combat_moves::{StationedUnits, stationed_chain_ids};
 use crate::*;
-use enum_map::Enum;
 
 /// `TArmyInfoView::StuffValues` for a province's stationed units.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -374,53 +373,12 @@ impl GameState {
     }
 
     fn observing_authority(&self, zone: OceanZoneId) -> FleetAuthority {
-        let observer = self.turn.active_nation;
-        let Some(ship) = self.finest_ship_in_zone(zone, observer) else {
-            return FleetAuthority {
-                admiral: None,
-                ship: None,
-            };
-        };
-        self.flagship_authority(Some(ship))
-    }
-
-    fn finest_ship_in_zone(&self, zone: OceanZoneId, nation: NationId) -> Option<ShipId> {
-        self.ships_in_zone_for_nation(zone, nation)
-            .reduce(|best, candidate| {
-                if self.ship_outranks(candidate, best) {
-                    candidate
-                } else {
-                    best
-                }
-            })
-    }
-
-    fn ship_outranks(&self, ship: ShipId, candidate: ShipId) -> bool {
-        match (
-            self.admiral_assigned_to(ship)
-                .map(|admiral| admiral.experience),
-            self.admiral_assigned_to(candidate)
-                .map(|admiral| admiral.experience),
-        ) {
-            (Some(left), Some(right)) if left != right => left > right,
-            (Some(_), None) => true,
-            (None, Some(_)) => false,
-            _ => {
-                let left = self.ship(ship).expect("finest candidate exists");
-                let right = self.ship(candidate).expect("finest candidate exists");
-                left.ship_type.into_usize() > right.ship_type.into_usize()
-            }
-        }
-    }
-
-    fn ships_in_zone_for_nation(
-        &self,
-        zone: OceanZoneId,
-        nation: NationId,
-    ) -> impl Iterator<Item = ShipId> + '_ {
-        self.ships_in_retail_order().filter_map(move |(id, ship)| {
-            (ship.location == zone && ship.nation == nation).then_some(id)
-        })
+        // TZone::GetNavalAuthority compares the current leader to each
+        // incoming candidate. The last equal ship in the list wins.
+        let ship = self
+            .ships_in_zone_for_nation(zone, self.turn.active_nation)
+            .max_by_key(|&id| self.flagship_rank(id));
+        self.flagship_authority(ship)
     }
 
     fn ship_composition(&self, ships: impl Iterator<Item = ShipId>) -> Vec<(ShipType, i32)> {
@@ -437,12 +395,6 @@ impl GameState {
                 (count != 0).then_some((kind, count))
             })
             .collect()
-    }
-
-    fn admiral_assigned_to(&self, ship: ShipId) -> Option<&AdmiralState> {
-        self.admirals
-            .values()
-            .find(|admiral| admiral.ship == Some(ship))
     }
 
     fn province_display_name(&self, province: ProvinceId) -> String {
@@ -693,6 +645,24 @@ mod tests {
             roster.units.iter().map(|row| row.unit).collect::<Vec<_>>(),
             [militia, rifles, regulars, cavalry, newer, other]
         );
+    }
+
+    #[test]
+    fn observing_authority_uses_experience_buckets_then_hull_strength() {
+        let mut state = game_state();
+        let zone = add_zone(&mut state, "Home Sea");
+        let nation = state.turn.active_nation;
+        let first = add_ship(&mut state, ShipType::Frigate, zone, nation, "First");
+        let second = add_ship(&mut state, ShipType::Frigate, zone, nation, "Second");
+        let leader = |game: &GameState| game.observing_authority(zone).ship.unwrap();
+        assert_eq!(leader(&state), "First");
+        state.ships[&first].strength -= 1;
+        state.ships[&first].experience = 99;
+        assert_eq!(leader(&state), "Second");
+        state.ships[&first].experience = 100;
+        assert_eq!(leader(&state), "First");
+        state.ships[&second].experience = 101;
+        assert_eq!(leader(&state), "Second");
     }
 
     #[test]

@@ -26,7 +26,7 @@ impl NavyPriorityComponent {
 pub(crate) type NavyPriorityTable<T> = EnumMap<NavyPriorityComponent, T>;
 
 /// Retail navy toolbar classes `cls0` through `cls3`.
-#[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Enum, Eq, Ord, PartialEq, PartialOrd)]
 #[repr(i16)]
 pub enum NavyToolbarClass {
     Class0,
@@ -234,6 +234,7 @@ mod execution;
 mod map_action;
 mod naval_battle;
 mod player;
+mod roster;
 
 pub use execution::{NavyOrdersContinuation, PendingNavalBattle};
 pub use map_action::{NavyMapAction, NavyTileClick};
