@@ -1,5 +1,5 @@
 use super::GamePreferences;
-use super::strategic_map::StrategicMapSession;
+use super::strategic_map::StrategicView;
 use super::window::no_modal;
 use crate::AppState;
 use bevy::ecs::system::{IntoObserverSystem, SystemParam};
@@ -128,7 +128,9 @@ fn install_session(world: &mut World, loaded: LoadedGame) {
         .resource_mut::<GamePreferences>()
         .restore_settings(loaded.settings);
     world.insert_resource(GameSession::new(loaded.game));
-    world.insert_resource(StrategicMapSession::from_origin(loaded.map_view_origin));
+    world.insert_resource(StrategicView::Detailed {
+        origin: loaded.map_view_origin,
+    });
     world.insert_resource(CityWindows(loaded.city_windows));
     world.insert_resource(Briefings(loaded.help_index));
 }
@@ -141,7 +143,7 @@ pub(crate) fn insert_game_session_world(world: &mut World, game: GameState) {
 pub(crate) fn remove_game_session(commands: &mut Commands) {
     commands.queue(|world: &mut World| super::retail::select_map_art(world, 0));
     commands.remove_resource::<GameSession>();
-    commands.remove_resource::<StrategicMapSession>();
+    commands.remove_resource::<StrategicView>();
     commands.remove_resource::<CityWindows>();
     commands.insert_resource(Briefings::default());
 }

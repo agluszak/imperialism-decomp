@@ -7,7 +7,7 @@ use super::preferences::GamePreferences;
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTree, RetailUiAssets};
 use super::session::{Briefings, GameSession, TurnResponse};
-use super::strategic_map::StrategicMapSession;
+use super::strategic_map::StrategicView;
 use super::window::no_modal;
 use crate::media::RetailAudioAssets;
 use crate::{AppState, RetailAssetsResource};
@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 use imperialism_core::{
     CityGap, CivilianCompletion, DebtNotice, Difficulty, GameState, LandSale, MilitaryUnitKind,
-    ProducedUnit, TurnAdvice, TurnAlert, TurnReward, TurnSummary,
+    ProducedUnit, TurnAdvice, TurnAlert, TurnSummary,
 };
 use imperialism_formats::SoundId;
 use std::collections::VecDeque;
@@ -30,19 +30,22 @@ impl Plugin for TurnMessagesPlugin {
             .add_systems(OnEnter(AppState::DebtNotice), show_debt_notice)
             .add_systems(
                 Update,
-                (
-                    show_next.run_if(no_modal),
-                    super::turn_rewards::bind,
-                    bind_notice,
-                )
-                    .chain()
-                    .run_if(resource_exists::<GameSession>),
+                show_next.run_if(
+                    resource_exists::<GameSession>
+                        .and_then(no_modal)
+                        .and_then(not(no_pending_messages)),
+                ),
             );
     }
 }
 
-#[derive(Component)]
-pub(super) struct PendingTurnMessages(VecDeque<Message>);
+#[derive(Component, Default)]
+pub(super) struct PendingTurnMessages {
+    // The newspaper owns the awards until it closes. Only the unread range
+    // belongs to the presentation, followed by any generated notices.
+    rewards: std::ops::Range<usize>,
+    notices: VecDeque<Notice>,
+}
 
 /// The queue can contain an alert before its modal has been spawned.
 pub(super) fn no_pending_messages(
@@ -58,16 +61,20 @@ pub(super) fn no_pending_messages(
 
 impl PendingTurnMessages {
     fn is_pending_for(&self, owner: &DespawnOnExit<AppState>, screen: AppState) -> bool {
-        owner.0 == screen && !self.0.is_empty()
+        owner.0 == screen && !self.is_empty()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.rewards.is_empty() && self.notices.is_empty()
+    }
+
+    fn spawn(self, commands: &mut Commands, owner: AppState) {
+        if !self.is_empty() {
+            commands.spawn((self, DespawnOnExit(owner)));
+        }
     }
 }
 
-enum Message {
-    Reward(TurnReward),
-    Notice(Notice),
-}
-
-#[derive(Component)]
 enum Notice {
     Production(String),
     Debt,
@@ -77,44 +84,43 @@ enum Notice {
     Civilian(CivilianCompletion),
 }
 
-fn queue(commands: &mut Commands, screen: AppState, messages: VecDeque<Message>) {
-    if messages.is_empty() {
-        return;
-    }
-    // A land sale can already be waiting when entering the map cycles a unit.
-    // Append at command application time so even two simultaneous producers
-    // share one ordered queue with the lifetime of the destination screen.
-    commands.queue(move |world: &mut World| {
-        let mut queues = world.query::<(&DespawnOnExit<AppState>, &mut PendingTurnMessages)>();
-        if let Some((_, mut pending)) = queues.iter_mut(world).find(|(owner, _)| owner.0 == screen)
-        {
-            pending.0.extend(messages);
-        } else {
-            world.spawn((PendingTurnMessages(messages), DespawnOnExit(screen)));
+// Land sales can already be waiting when entering the map cycles a unit.
+// Append in command order so simultaneous producers share one screen queue.
+fn append_map_notices(
+    In(notices): In<VecDeque<Notice>>,
+    mut queues: Query<(&DespawnOnExit<AppState>, &mut PendingTurnMessages)>,
+    mut commands: Commands,
+) {
+    if let Some((_, mut pending)) = queues
+        .iter_mut()
+        .find(|(owner, _)| owner.0 == AppState::StrategicMap)
+    {
+        pending.notices.extend(notices);
+    } else {
+        PendingTurnMessages {
+            notices,
+            ..default()
         }
-    });
+        .spawn(&mut commands, AppState::StrategicMap);
+    }
 }
 
 pub(super) fn queue_completion(commands: &mut Commands, completion: CivilianCompletion) {
-    queue(
-        commands,
-        AppState::StrategicMap,
-        VecDeque::from([Message::Notice(Notice::Civilian(completion))]),
+    commands.run_system_cached_with(
+        append_map_notices,
+        VecDeque::from([Notice::Civilian(completion)]),
     );
 }
 
 pub(super) fn queue_alerts(commands: &mut Commands, alerts: Vec<TurnAlert>) {
-    let messages = alerts
-        .into_iter()
-        .map(Notice::Alert)
-        .map(Message::Notice)
-        .collect();
-    queue(commands, AppState::StrategicMap, messages);
+    commands.run_system_cached_with(
+        append_map_notices,
+        alerts.into_iter().map(Notice::Alert).collect(),
+    );
 }
 
 pub(super) fn queue_land_sales(commands: &mut Commands, sales: impl Iterator<Item = LandSale>) {
-    let messages = sales.map(Notice::LandSale).map(Message::Notice).collect();
-    queue(commands, AppState::StrategicMap, messages);
+    commands.run_system_cached_with(append_map_notices, sales.map(Notice::LandSale).collect());
 }
 
 fn queue_city_advice(
@@ -130,11 +136,11 @@ fn queue_city_advice(
         && let Some(message) = session.game.city_advice()
     {
         *last_shown = tick;
-        queue(
-            &mut commands,
-            AppState::City,
-            VecDeque::from([Message::Notice(Notice::Advice(message))]),
-        );
+        PendingTurnMessages {
+            notices: VecDeque::from([Notice::Advice(message)]),
+            ..default()
+        }
+        .spawn(&mut commands, AppState::City);
     }
 }
 
@@ -149,13 +155,10 @@ fn queue_newspaper(
     }
     let game = &session.game;
     let nation = session.active_major_nation();
-    let mut messages: VecDeque<_> = game
-        .news()
-        .rewards
-        .iter()
-        .copied()
-        .map(Message::Reward)
-        .collect();
+    let mut pending = PendingTurnMessages {
+        rewards: 0..game.news().rewards.len(),
+        ..default()
+    };
     if let Some(body) = production_report(
         &game.pending().nations[nation].turn_summary,
         game.turn().economic_turn - 1,
@@ -163,19 +166,18 @@ fn queue_newspaper(
         assets.assets().language(),
         |group, offset| assets.get_string(group, offset),
     ) {
-        messages.push_back(Message::Notice(Notice::Production(body)));
+        pending.notices.push_back(Notice::Production(body));
     }
     if preferences.turn_alerts_enabled() {
-        messages.extend(
+        pending.notices.extend(
             session
                 .game
                 .newspaper_advice()
                 .into_iter()
-                .map(Notice::Advice)
-                .map(Message::Notice),
+                .map(Notice::Advice),
         );
     }
-    queue(&mut commands, AppState::Newspaper, messages);
+    pending.spawn(&mut commands, AppState::Newspaper);
 }
 
 fn show_next(
@@ -183,7 +185,7 @@ fn show_next(
     mut pending: Query<(&DespawnOnExit<AppState>, &mut PendingTurnMessages)>,
     screen: Res<State<AppState>>,
     session: Res<GameSession>,
-    mut map: ResMut<StrategicMapSession>,
+    mut map: ResMut<StrategicView>,
     mut briefings: ResMut<Briefings>,
     mut audio: RetailAudioAssets,
 ) {
@@ -195,48 +197,56 @@ fn show_next(
     else {
         return;
     };
-    let message = pending.0.pop_front().expect("selected a nonempty queue");
-    match message {
-        Message::Reward(reward) => super::turn_rewards::spawn(&mut commands, reward),
-        Message::Notice(notice) => {
-            match &notice {
-                Notice::Production(_) => audio.play(&mut commands, SoundId::new(0xbcb)),
-                Notice::LandSale(sale) => {
-                    map.view.center_on(&session.game, sale.tile);
-                }
-                Notice::Civilian(completion) => {
-                    if let Some(sound) = super::strategic_map::completion_sound(*completion) {
-                        audio.play(&mut commands, sound);
-                    }
-                    if session.game.turn().difficulty != Difficulty::Introductory
-                        || !briefings.0.record_civilian_completion(*completion)
-                    {
-                        return;
-                    }
-                }
-                _ => {}
-            }
-            spawn_linger_dialog(&mut commands, notice, owner.0);
-        }
+    if let Some(index) = pending.rewards.next() {
+        super::turn_rewards::spawn(&mut commands, session.game.news().rewards[index]);
+        return;
     }
+    let notice = pending
+        .notices
+        .pop_front()
+        .expect("selected a nonempty queue");
+    match &notice {
+        Notice::Production(_) => audio.play(&mut commands, SoundId::new(0xbcb)),
+        Notice::LandSale(sale) => {
+            map.center_on(&session.game, sale.tile);
+        }
+        Notice::Civilian(completion) => {
+            if let Some(sound) = super::strategic_map::completion_sound(*completion) {
+                audio.play(&mut commands, sound);
+            }
+            if session.game.turn().difficulty != Difficulty::Introductory
+                || !briefings.0.record_civilian_completion(*completion)
+            {
+                return;
+            }
+        }
+        _ => {}
+    }
+    spawn_notice(&mut commands, notice, owner.0);
 }
 
 fn show_debt_notice(mut commands: Commands) {
-    spawn_linger_dialog(&mut commands, Notice::Debt, AppState::DebtNotice);
+    spawn_notice(&mut commands, Notice::Debt, AppState::DebtNotice);
 }
 
 fn acknowledge_debt_notice(_: On<Activate>, turn: TurnResponse) {
     turn.answer(GameState::acknowledge_debt_notice);
 }
 
+fn spawn_notice(commands: &mut Commands, notice: Notice, owner: AppState) {
+    let root = spawn_linger_dialog(commands, (), owner);
+    // Consume the message after scene spawn. The controls own the rendered text.
+    commands.run_system_cached_with(bind_notice, (root, notice));
+}
+
 fn bind_notice(
+    In((root, notice)): In<(Entity, Notice)>,
     mut commands: Commands,
-    notice: Single<(Entity, &Notice), Added<Notice>>,
     session: Res<GameSession>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
 ) {
-    let (root, notice) = notice.into_inner();
+    let debt = matches!(notice, Notice::Debt);
     let linger = bind_linger_dialog(&mut commands, root, &tree);
     let (minister, heading, body) = notice.text(&session.game, &assets);
     linger.set_minister_heading(
@@ -247,7 +257,7 @@ fn bind_notice(
         heading,
     );
     linger.set_notice_body(&mut commands, &assets, body);
-    if matches!(notice, Notice::Debt) {
+    if debt {
         commands
             .entity(linger.okay)
             .observe(acknowledge_debt_notice);
@@ -256,7 +266,7 @@ fn bind_notice(
 
 impl Notice {
     fn text(
-        &self,
+        self,
         game: &GameState,
         assets: &RetailUiAssets,
     ) -> (Minister, MinisterHeading, String) {
@@ -282,7 +292,7 @@ impl Notice {
                 };
                 pair(Interior, Advice, title, &[])
             }
-            Self::Production(body) => (Interior, Report(String::new()), body.clone()),
+            Self::Production(body) => (Interior, Report(String::new()), body),
             Self::Debt => {
                 let notice = game.current_debt_notice().expect("pending debt notice");
                 (
@@ -305,7 +315,7 @@ impl Notice {
                 TurnAlert::LandCapitolThreatened => pair(Military, Report, 0x28, &[]),
                 TurnAlert::NavalCapitolThreatened => pair(Military, Report, 0x2a, &[]),
                 TurnAlert::Treasury { prompt_code } => {
-                    pair(Foreign, Advice, (*prompt_code - 1) as u16, &[])
+                    pair(Foreign, Advice, (prompt_code - 1) as u16, &[])
                 }
                 TurnAlert::CommodityShortage => pair(Interior, Advice, 0x46, &[]),
                 TurnAlert::TransportShortage => pair(Interior, Advice, 0x22, &[]),
@@ -340,7 +350,7 @@ impl Notice {
                     0x1e,
                     &[name(favorite.nation()), name(minor.nation())],
                 ),
-                TurnAdvice::WarDeclared(nation) => pair(Foreign, Report, 0x1c, &[name(*nation)]),
+                TurnAdvice::WarDeclared(nation) => pair(Foreign, Report, 0x1c, &[name(nation)]),
                 TurnAdvice::UndefendedCoast(zones) => {
                     let mut report = pair(Military, Report, 0x3c, &[]);
                     for zone in zones {
@@ -353,7 +363,7 @@ impl Notice {
                 }
                 TurnAdvice::DisconnectedTowns(provinces) => {
                     let mut report = pair(Military, Report, 0x42, &[]);
-                    for &id in provinces {
+                    for id in provinces {
                         write!(report.2, "\n     {}", game.map().provinces[id].name).unwrap();
                     }
                     report

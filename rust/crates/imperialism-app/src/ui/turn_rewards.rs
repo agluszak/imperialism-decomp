@@ -10,27 +10,24 @@ use bevy::prelude::*;
 use imperialism_core::{GameState, MilitaryUnitKind, ShipType, TurnReward};
 use imperialism_formats::{PictureId, SoundId, fourcc};
 
-#[derive(Component)]
-pub(super) struct RewardNotice(TurnReward);
-
 pub(super) fn spawn(commands: &mut Commands, reward: TurnReward) {
-    spawn_modal_window(
+    let root = spawn_modal_window(
         commands,
         generated::minister_9480(),
-        RewardNotice(reward),
+        (),
         AppState::Newspaper,
     );
+    commands.run_system_cached_with(bind, (root, reward));
 }
 
-pub(super) fn bind(
+fn bind(
+    In((root, reward)): In<(Entity, TurnReward)>,
     mut commands: Commands,
-    notice: Single<(Entity, &RewardNotice), Added<RewardNotice>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     mut audio: RetailAudioAssets,
     session: Res<GameSession>,
 ) {
-    let (root, &RewardNotice(reward)) = notice.into_inner();
     let view = tree.view(root);
     let okay = view.find(fourcc!("okay"));
     dismiss_on_activate(&mut commands, okay, root);
@@ -108,6 +105,7 @@ fn presentation(reward: TurnReward) -> (Minister, i16, SoundId) {
 mod tests {
     use super::*;
     use crate::ui::{self, retail::RetailTag, test_support};
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::ui_widgets::Activate;
     use imperialism_core::{PhaseCode, ProvinceId, TurnState};
 
@@ -158,12 +156,19 @@ mod tests {
         let mut app = test_support::retail_app(AppState::Newspaper)?;
         ui::insert_game_session_world(app.world_mut(), game.clone());
         app.add_plugins((ui::NewspaperPlugin, ui::TurnMessagesPlugin));
-        let mut notices = app.world_mut().query::<&RewardNotice>();
+        let mut notices = app.world_mut().query::<&ui::window::ModalWindow>();
         let mut controls = app.world_mut().query::<(Entity, &RetailTag)>();
         let mut pictures = std::collections::HashSet::new();
         for reward in rewards {
             app.update();
-            assert_eq!(notices.single(app.world()).unwrap().0, reward);
+            assert_eq!(notices.iter(app.world()).count(), 1);
+            let art = presentation(reward).1;
+            let expected = app
+                .world_mut()
+                .run_system_once(move |mut assets: RetailUiAssets| {
+                    assets.picture(PictureId::new(art))
+                })
+                .unwrap();
             let mut control = |tag| {
                 controls
                     .iter(app.world())
@@ -176,7 +181,9 @@ mod tests {
             let okay = control(fourcc!("okay"));
             let body = &app.world().get::<Text>(info).unwrap().0;
             assert!(!body.is_empty() && !body.contains('['));
-            assert!(pictures.insert(app.world().get::<ImageNode>(award).unwrap().image.id()));
+            let picture = &app.world().get::<ImageNode>(award).unwrap().image;
+            assert_eq!(picture, &expected);
+            assert!(pictures.insert(picture.id()));
             app.world_mut().trigger(Activate { entity: okay });
         }
         app.update();

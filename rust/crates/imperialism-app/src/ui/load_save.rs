@@ -11,7 +11,7 @@ use crate::ui::session::{
 };
 use crate::ui::widgets::RetailPictureSwap;
 use crate::ui::window::DialogChoice;
-use crate::ui::{CityWindows, GameSession, StrategicMapSession, restore_game};
+use crate::ui::{CityWindows, GameSession, StrategicView, restore_game};
 use bevy::ecs::system::SystemParam;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::input_focus::tab_navigation::TabIndex;
@@ -131,7 +131,7 @@ fn rng_for_load(existing: Option<&GameState>) -> RngState {
 #[derive(SystemParam)]
 struct CurrentGame<'w> {
     session: Res<'w, GameSession>,
-    map: Res<'w, StrategicMapSession>,
+    map: Res<'w, StrategicView>,
     city_windows: Res<'w, CityWindows>,
     briefings: Res<'w, Briefings>,
     preferences: Res<'w, crate::ui::GamePreferences>,
@@ -142,7 +142,7 @@ impl CurrentGame<'_> {
         let game = &self.session.game;
         let bytes = write_game_state(
             game,
-            self.map.view.detailed_origin(game),
+            self.map.detailed_origin(game),
             &self.city_windows.0,
             &self.briefings.0,
             self.preferences.saved_settings(),

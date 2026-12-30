@@ -149,7 +149,7 @@ pub(super) fn bind_added_army_rosters(
             commands.entity(parent).insert(Button).observe(
                 (move |event: On<Activate>,
                        enabled: EnabledControls,
-                       mut map: ResMut<StrategicMapSession>,
+                       mut map: MapInteraction,
                        mut session: ResMut<GameSession>,
                        mut commands: Commands| {
                     if !enabled.contains(event.entity) {
@@ -248,7 +248,7 @@ fn bind_mini_ship(
     commands.entity(parent).insert(Button).observe(
         (move |event: On<Activate>,
                enabled: EnabledControls,
-               mut map: ResMut<StrategicMapSession>,
+               mut map: MapInteraction,
                mut session: ResMut<GameSession>,
                mut commands: Commands| {
             if !enabled.contains(event.entity) {
@@ -262,7 +262,7 @@ fn bind_mini_ship(
                 Some(NavyRosterTarget::Order(marker)) => {
                     map.select(game, StrategicSelection::None);
                     if let Some(tile) = marker {
-                        map.view.center_on(game, tile);
+                        map.center_on(game, tile);
                     }
                 }
                 None => {}
@@ -426,6 +426,7 @@ fn project_ships(
 mod tests {
     use super::*;
     use crate::ui::retail::RetailScene;
+    use crate::ui::strategic_map::MapSelection;
     use crate::ui::{insert_game_session_world, test_support};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::text::EditableText;
@@ -509,6 +510,7 @@ mod tests {
         let zone = game.ship(ship).unwrap().location;
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         insert_game_session_world(app.world_mut(), game);
+        let map_root = app.world_mut().spawn(MapSelection::default()).id();
         app.add_systems(Update, bind_added_navy_rosters);
         for cancel_before_activation in [false, true] {
             let entity = open_national_book_at(&mut app, ship);
@@ -519,7 +521,7 @@ mod tests {
                     .cancel_task_force(force);
             }
             activate(&mut app, entity);
-            let selection = app.world().resource::<StrategicMapSession>().selection;
+            let selection = app.world().get::<MapSelection>(map_root).unwrap().0;
             let selected = selection.navy_force().expect("ship assembled for orders");
             let game = &app.world().resource::<GameSession>().game;
             assert_eq!(selected != force, cancel_before_activation);
@@ -556,15 +558,15 @@ mod tests {
         let game = GameState::from_parts(parts);
         let queued = game.task_force(force).unwrap().clone();
         insert_game_session_world(app.world_mut(), game);
-        app.insert_resource(StrategicMapSession::from_origin(TileId::new(1)));
+        let map_root = app.world_mut().spawn(MapSelection::default()).id();
         super::super::register(&mut app);
         app.update();
 
         // Selecting another ship in the same zone must leave the patrol intact.
         let row = open_national_book_at(&mut app, loose);
         activate(&mut app, row);
-        let map = app.world().resource::<StrategicMapSession>();
-        let editable = map.selection.navy_force().expect("loose ship selected");
+        let selection = app.world().get::<MapSelection>(map_root).unwrap();
+        let editable = selection.navy_force().expect("loose ship selected");
         let game = &app.world().resource::<GameSession>().game;
         assert_ne!(editable, force);
         assert_eq!(
@@ -586,11 +588,13 @@ mod tests {
         assert!(badges.contains(&(16. * f32::from(nation.get() + 7))));
         assert!(badges.contains(&(16. * 5.)));
         activate(&mut app, row);
-        let map = app.world().resource::<StrategicMapSession>();
+        let selection = app.world().get::<MapSelection>(map_root).unwrap();
         let game = &app.world().resource::<GameSession>().game;
-        assert_eq!(map.selection, StrategicSelection::None);
+        assert_eq!(selection.0, StrategicSelection::None);
         assert_eq!(
-            map.view.detailed_origin(game),
+            app.world()
+                .resource::<crate::ui::StrategicView>()
+                .detailed_origin(game),
             game.map().viewport_origin_centered_on(marker)
         );
         Ok(())

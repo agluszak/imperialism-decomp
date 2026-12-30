@@ -1,7 +1,7 @@
 use super::retail::raster::{IndexedRasterExt, draw_map_image, indexed_picture};
 use super::retail::{RetailTree, absolute_node};
 use super::session::GameSession;
-use crate::{AppState, RetailAssetsResource};
+use crate::RetailAssetsResource;
 use bevy::ecs::{schedule::ScheduleConfigs, system::ScheduleSystem};
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
@@ -31,7 +31,8 @@ mod units;
 use borders::compose_strategic_borders;
 pub(super) use map_click::completion_sound;
 use map_click::on_strategic_map_click;
-pub(crate) use map_interaction::{MapEdges, StrategicMapSession, StrategicView};
+pub(crate) use map_interaction::{MapEdges, StrategicView};
+pub(super) use map_interaction::{MapInteraction, MapSelection};
 use map_keys::register as register_map_keys;
 use map_modals::register as register_map_modals;
 use map_projection::DetailedMapProjection;
@@ -164,19 +165,22 @@ pub(super) fn bind_map_layers(
 pub(super) fn project_map_layers() -> ScheduleConfigs<ScheduleSystem> {
     (
         (sync_strategic_base_terrain, sync_strategic_units).run_if(
-            map_inputs_changed.or_eager(any_match_filter::<Added<StrategicBaseTerrainCanvas>>),
+            view_or_game_changed
+                .or_eager(any_match_filter::<Changed<MapSelection>>)
+                .or_eager(any_match_filter::<Added<StrategicBaseTerrainCanvas>>),
         ),
-        sync_minimap.run_if(map_inputs_changed.or_eager(any_match_filter::<Changed<MiniMap>>)),
+        sync_minimap.run_if(view_or_game_changed.or_eager(any_match_filter::<Changed<MiniMap>>)),
     )
         .into_configs()
 }
 
 // Nested conditions can run outside the owning screen, before a game is installed.
-fn map_inputs_changed(
-    map: Option<Res<StrategicMapSession>>,
+fn view_or_game_changed(
+    view: Option<Res<StrategicView>>,
     session: Option<Res<GameSession>>,
 ) -> bool {
-    map.is_some_and(|map| map.is_changed()) || session.is_some_and(|session| session.is_changed())
+    view.is_some_and(|view| view.is_changed())
+        || session.is_some_and(|session| session.is_changed())
 }
 
 impl FromWorld for StrategicTerrainArt {
@@ -211,9 +215,9 @@ struct TerrainView {
 
 fn sync_strategic_base_terrain(
     mut commands: Commands,
-    screen: Res<State<AppState>>,
     session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
+    camera: Res<StrategicView>,
+    selection: Option<Single<&MapSelection>>,
     retail: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
     art: Res<StrategicTerrainArt>,
@@ -221,23 +225,18 @@ fn sync_strategic_base_terrain(
     mut scratch: Local<ViewportPixels>,
 ) {
     let (entity, mut canvas, image) = canvas.into_inner();
-    let StrategicView::Detailed { origin } = map.view else {
+    let StrategicView::Detailed { origin } = *camera else {
         // The ocean canvas may have been visible when gameplay changed.
         if session.is_changed() {
             canvas.last_view = None;
         }
         return;
     };
-    let show_cities = *screen.get() != AppState::CitySite;
-    let selected = if show_cities {
-        map.selection.civilian()
-    } else {
-        None
-    };
+    // City placement shares these layers but has no order selection.
     let view = TerrainView {
         origin,
-        selected,
-        show_cities,
+        show_cities: selection.is_some(),
+        selected: selection.and_then(|selection| selection.civilian()),
     };
     if canvas.last_view == Some(view) && !session.is_changed() {
         return;
@@ -270,17 +269,17 @@ impl Default for ViewportPixels {
 pub(super) fn sync_strategic_selection(
     mut commands: Commands,
     session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
+    camera: Res<StrategicView>,
     retail: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
     overlay: Single<(Entity, Ref<MapHover>, Option<&ImageNode>, &mut Visibility)>,
     mut scratch: Local<ViewportPixels>,
 ) {
-    let StrategicView::Detailed { origin } = map.view else {
+    let StrategicView::Detailed { origin } = *camera else {
         return;
     };
     let (entity, hover, image, mut visibility) = overlay.into_inner();
-    if !hover.is_changed() && !map.is_changed() {
+    if !hover.is_changed() && !camera.is_changed() {
         return;
     }
     let Some(highlight) = hover.0 else {

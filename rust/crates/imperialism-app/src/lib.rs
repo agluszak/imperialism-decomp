@@ -101,7 +101,6 @@ fn add_game_plugins(app: &mut App) {
             ui::MainMenuPlugin,
             ui::LoadSavePlugin,
             ui::RandomSetupPlugin,
-            ui::MapPreviewPlugin,
             ui::CitySitePlugin,
             ui::GameShellPlugin,
             ui::CityPlugin,

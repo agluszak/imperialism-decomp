@@ -72,14 +72,14 @@ pub(super) fn bind_added_civilian_ledgers(
             commands.entity(row).insert(Button).observe(
                 (move |event: On<Activate>,
                        enabled: EnabledControls,
-                       mut map: ResMut<StrategicMapSession>,
+                       mut map: MapInteraction,
                        mut session: ResMut<GameSession>,
                        mut commands: Commands,
                        mut audio: RetailAudioAssets| {
                     if !enabled.contains(event.entity) {
                         return;
                     }
-                    map.view.center_on(&session.game, tile);
+                    map.center_on(&session.game, tile);
                     let nation = session.game.turn().active_nation;
                     if let Some((id, unit)) = session.game.civilian_on_tile_for_nation(tile, nation)
                         && unit.order().is_selectable()
@@ -143,9 +143,7 @@ pub(super) fn bind_civilian_report(
     dismiss_on_activate(commands, okay, root);
     let cancel = tree.find(root, fourcc!("canc"));
     commands.entity(cancel).observe(
-        move |_: On<Activate>,
-              mut map: ResMut<StrategicMapSession>,
-              mut session: ResMut<GameSession>| {
+        move |_: On<Activate>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
             if session.game.cancel_civilian_work_order(unit).is_ok() {
                 map.select(&mut session.game, StrategicSelection::Civilian(Some(unit)));
             }
@@ -237,6 +235,7 @@ fn work_description(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::strategic_map::MapSelection;
     use crate::ui::{self, test_support};
 
     #[test]
@@ -324,6 +323,7 @@ mod tests {
             .unwrap(),
         );
         ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        let map_root = app.world_mut().spawn(MapSelection::default()).id();
         super::super::register(&mut app);
         for button in [fourcc!("okay"), fourcc!("canc")] {
             spawn_civilian_report(&mut app.world_mut().commands(), id);
@@ -350,7 +350,7 @@ mod tests {
                 assert_eq!(unit.order(), &CivilianWorkOrder::Idle);
                 assert_eq!(money, treasury + 2_000);
                 assert_eq!(
-                    world.resource::<StrategicMapSession>().selection.civilian(),
+                    world.get::<MapSelection>(map_root).unwrap().0.civilian(),
                     Some(id)
                 );
             }
@@ -424,6 +424,7 @@ mod tests {
         assert!(report.contains(&description));
         assert!(report.ends_with(&assets.fill_brackets(&assets.get_string(0x2724, 9), &["6"])));
         ui::insert_game_session_world(app.world_mut(), game);
+        let map_root = app.world_mut().spawn(MapSelection::default()).id();
         super::super::register(&mut app);
         app.update();
         // A loaded tile stack is in reverse file order. Either row targets its head.
@@ -454,7 +455,7 @@ mod tests {
             world.trigger(Activate { entity: row });
             world.flush();
             assert!(world.get_entity(root).is_err());
-            let selection = world.resource::<StrategicMapSession>().selection;
+            let selection = world.get::<MapSelection>(map_root).unwrap().0;
             assert_eq!(selection.civilian(), (row_index >= 2).then_some(engineer));
         }
         Ok(())

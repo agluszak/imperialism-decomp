@@ -1,13 +1,13 @@
 //! Right-hand army command page (`uarm` / `TArmyToolbar`).
 
 use super::super::retail::RetailTree;
-use super::map_interaction::StrategicMapSession;
 use super::map_modals::{spawn_army_roster, spawn_garrison};
 use super::toolbar::{ToolbarWidgets, UnitRow, UnitRowParts};
+use super::{MapInteraction, MapSelection};
 use crate::ui::GameSession;
 use crate::ui::retail::resources::MilitaryUnitKindRetailResources;
+use crate::ui::session::{ScreenAction, bind_screen_action};
 use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
 use imperialism_core::*;
 use imperialism_formats::*;
 
@@ -42,11 +42,13 @@ pub(super) fn bind_army_toolbar(
             (upper, ArmyAvailabilityChange::Increase),
             (lower, ArmyAvailabilityChange::Decrease),
         ] {
-            commands.entity(button).observe(
-                move |_: On<Activate>,
+            bind_screen_action(
+                commands,
+                button,
+                move |_: On<ScreenAction>,
                       mut session: ResMut<GameSession>,
-                      map: Res<StrategicMapSession>| {
-                    if let Some(province) = map.selection.army() {
+                      selection: Single<&MapSelection>| {
+                    if let Some(province) = selection.army() {
                         session
                             .game
                             .adjust_army_availability(province, category, change);
@@ -62,11 +64,13 @@ pub(super) fn bind_army_toolbar(
         (fourcc!("latr"), ArmyIdleOrderMode::Latr),
         (fourcc!("done"), ArmyIdleOrderMode::Done),
     ] {
-        commands.entity(tree.child(page, tag)).observe(
-            move |_: On<Activate>,
+        bind_screen_action(
+            commands,
+            tree.child(page, tag),
+            move |_: On<ScreenAction>,
                   mut commands: Commands,
                   mut session: ResMut<GameSession>,
-                  mut map: ResMut<StrategicMapSession>| {
+                  mut map: MapInteraction| {
                 let Some(province) = map.selection.army() else {
                     return;
                 };
@@ -77,12 +81,14 @@ pub(super) fn bind_army_toolbar(
             },
         );
     }
-    commands.entity(garrison).observe(
-        |_: On<Activate>,
+    bind_screen_action(
+        commands,
+        garrison,
+        |_: On<ScreenAction>,
          keys: Res<ButtonInput<KeyCode>>,
          mut commands: Commands,
-         map: Res<StrategicMapSession>| {
-            let Some(province) = map.selection.army() else {
+         selection: Single<&MapSelection>| {
+            let Some(province) = selection.army() else {
                 return;
             };
             if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {

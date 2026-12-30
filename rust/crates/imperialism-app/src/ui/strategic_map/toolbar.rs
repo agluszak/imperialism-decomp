@@ -1,7 +1,7 @@
 //! The generated map has three overlapping command pages. Bind all three once
 //! and project only the page for the current selection.
 
-use super::StrategicMapSession;
+use super::MapSelection;
 use super::army_toolbar::{ArmyToolbarView, bind_army_toolbar};
 use super::civilian_toolbar::{CivilianToolbarView, bind_civilian_toolbar};
 use super::navy_toolbar::{NavyToolbarView, bind_navy_toolbar};
@@ -40,20 +40,12 @@ pub(super) fn bind_toolbars(
 pub(super) fn sync_toolbars(
     mut commands: Commands,
     session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
-    views: Single<&mut MapToolbars>,
-    mut last_selection: Local<Option<StrategicSelection>>,
+    toolbar: Single<(&MapSelection, &mut MapToolbars)>,
     mut pages: Query<&mut Node>,
     mut widgets: ToolbarWidgets,
 ) {
-    // The camera is also part of StrategicMapSession. Panning and zooming
-    // do not affect unit counts or the civilian legend.
-    let mut views = views.into_inner();
-    let previous = last_selection.replace(map.selection);
-    if previous == Some(map.selection) && !session.is_changed() && !views.is_added() {
-        return;
-    }
-    let active = match map.selection {
+    let (selection, mut views) = toolbar.into_inner();
+    let active = match selection.0 {
         StrategicSelection::Civilian(unit) => {
             views
                 .civilian
@@ -69,7 +61,7 @@ pub(super) fn sync_toolbars(
                 &mut commands,
                 &mut widgets,
                 &session.game,
-                map.selection.navy_force(),
+                selection.navy_force(),
             );
             Some(views.navy.page)
         }
@@ -177,6 +169,62 @@ mod tests {
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn toolbar_actions_require_a_live_selection_and_an_open_input_window() -> anyhow::Result<()> {
+        use super::super::StrategicView;
+        use bevy::ui_widgets::Activate;
+        use imperialism_core::TurnAlert;
+
+        let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .add_plugins(StrategicMapPlugin);
+        app.update();
+        let root = super::super::tests::map_root(&mut app);
+        let (next_fleet, done, zoom) = app
+            .world_mut()
+            .run_system_once(move |tree: RetailTree, view: Single<&MapToolbars>| {
+                (
+                    tree.child(view.navy.page, fourcc!("next")),
+                    tree.child(view.civilian.page, fourcc!("done")),
+                    tree.find(root, fourcc!("ZmOt")),
+                )
+            })
+            .unwrap();
+        let world = app.world_mut();
+        let camera = *world.resource::<StrategicView>();
+        let selection = world.get::<MapSelection>(root).unwrap().0;
+        assert!(selection.civilian().is_some());
+        let tick = world.resource_ref::<GameSession>().last_changed();
+
+        // A hidden navy button cannot cycle the civilian, even on direct activation.
+        world.trigger(Activate { entity: next_fleet });
+        world.flush();
+        assert_eq!(world.resource_ref::<GameSession>().last_changed(), tick);
+
+        // A queued alert owns input before its dialog appears.
+        crate::ui::turn_messages::queue_alerts(&mut world.commands(), vec![TurnAlert::Starvation]);
+        world.flush();
+        for entity in [done, zoom] {
+            world.trigger(Activate { entity });
+            world.flush();
+        }
+        assert_eq!(world.resource_ref::<GameSession>().last_changed(), tick);
+        assert_eq!(world.get::<MapSelection>(root).unwrap().0, selection);
+        assert_eq!(*world.resource::<StrategicView>(), camera);
+
+        world
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Trade);
+        app.update();
+        let world = app.world_mut();
+        assert!(world.get_entity(root).is_err());
+        assert_eq!(world.query::<&MapSelection>().iter(world).count(), 0);
+        assert_eq!(*world.resource::<StrategicView>(), camera);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn map_pages_follow_selection_and_keep_the_legend_during_camera_motion() -> anyhow::Result<()> {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         let game = test_support::beginning_of_game();
@@ -190,6 +238,7 @@ mod tests {
         app.world_mut().spawn((PrimaryWindow, Window::default()));
         app.update();
 
+        let root = super::super::tests::map_root(&mut app);
         let (pages, legend) = app
             .world_mut()
             .run_system_once(|tree: RetailTree, view: Single<&MapToolbars>| {
@@ -226,11 +275,12 @@ mod tests {
         for zoom in [false, true] {
             app.world_mut()
                 .run_system_once(
-                    move |mut map: ResMut<StrategicMapSession>, session: Res<GameSession>| {
+                    move |mut map: ResMut<super::super::StrategicView>,
+                          session: Res<GameSession>| {
                         if zoom {
-                            map.view.toggle_zoom(&session.game);
+                            map.toggle_zoom(&session.game);
                         } else {
-                            map.view.scroll(&session.game, MapEdges::RIGHT);
+                            map.scroll(&session.game, MapEdges::RIGHT);
                         }
                     },
                 )
@@ -244,9 +294,7 @@ mod tests {
             (StrategicSelection::None, None),
             (StrategicSelection::Civilian(None), Some(civilian)),
         ] {
-            app.world_mut()
-                .resource_mut::<StrategicMapSession>()
-                .selection = selection;
+            app.world_mut().get_mut::<MapSelection>(root).unwrap().0 = selection;
             app.update();
             check_pages(&app, active);
         }

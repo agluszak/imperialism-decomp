@@ -174,7 +174,7 @@ fn render_advice(
 
 fn render_offer_sheet(
     view: Single<&OfferSheetView>,
-    mut book: Single<&mut DealBookView>,
+    book: Single<&mut DealBookView>,
     mut commands: Commands,
     mut amounts: Query<&mut EditableText>,
     mut texts: Query<&mut Text>,
@@ -184,7 +184,7 @@ fn render_offer_sheet(
 ) {
     // Enter and Escape can answer an offer while its book is open.
     // Always show the editor when presenting the next offer.
-    book.go_home();
+    book.into_inner().set_if_neq(DealBookView::Home);
     let game = &session.game;
     let offer = game
         .pending_trade_offer()

@@ -6,6 +6,14 @@ use super::overlays::{
 };
 use super::terrain::{BASE_WATER_OFFSETS, frame_for_offset};
 use super::*;
+
+pub(super) fn map_root(app: &mut App) -> Entity {
+    app.world_mut()
+        .query_filtered::<Entity, With<MapSelection>>()
+        .single(app.world())
+        .unwrap()
+}
+
 use crate::ui::retail::palette::major_nation_palette;
 use crate::ui::test_support::{
     beginning_map_view_origin, beginning_of_game_parts_with, strategic_map_beginning_context,

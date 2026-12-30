@@ -6,7 +6,7 @@
 
 use super::super::{ANIMATOR_TICK, GameSession};
 use super::map_projection::DetailedMapProjection;
-use super::{StrategicMapSession, StrategicView};
+use super::{MapSelection, StrategicView};
 use super::{TILE_SIZE, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
 use crate::RetailAssetsResource;
 use crate::ui::RetailUiAssets;
@@ -221,27 +221,29 @@ pub(super) fn bind_strategic_units(commands: &mut Commands, map: Entity) {
 pub(super) fn sync_strategic_units(
     mut commands: Commands,
     session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
+    camera: Res<StrategicView>,
+    selection: Option<Single<&MapSelection>>,
     mut assets: RetailUiAssets,
     mut sprites: ResMut<StrategicUnitSprites>,
     layers: Query<(Entity, Option<&Children>), With<StrategicUnitLayer>>,
     mut units: Query<(&ProjectedUnit, &mut Node)>,
 ) {
     let state = &session.game;
+    let selection = selection.map_or(StrategicSelection::None, |selection| selection.0);
     let atlas = fleet_atlas_picture_id(state);
     let fleet_changed = sprites.fleet_atlas_id != atlas;
     if fleet_changed {
         sprites.replace_fleet(&assets, atlas);
     }
     for (layer, children) in &layers {
-        let StrategicView::Detailed { origin } = map.view else {
+        let StrategicView::Detailed { origin } = *camera else {
             // CommitModeChange frees all animations, including their future RNG draws.
             if children.is_some() {
                 commands.entity(layer).despawn_children();
             }
             continue;
         };
-        let projection = UnitProjection::new(state, origin, map.selection);
+        let projection = UnitProjection::new(state, origin, selection);
         // Keep surviving children in TAnimator registration order. Identical
         // army badges can occupy multiple tiles, so match them FIFO as well.
         let mut existing = HashMap::<ProjectedUnit, Vec<Entity>>::with_capacity(
@@ -1117,7 +1119,7 @@ mod tests {
         let target = game.map().scrolled_viewport_origin(origin, 0, 1);
         let mut app = ui::test_support::retail_app(AppState::CitySite)?;
         ui::insert_game_session_world(app.world_mut(), game);
-        app.insert_resource(StrategicMapSession::from_origin(origin))
+        app.insert_resource(StrategicView::Detailed { origin })
             .add_plugins(ui::CitySitePlugin);
         app.update();
 
@@ -1176,7 +1178,7 @@ mod tests {
         app.world_mut().trigger(click);
         app.update();
         assert_eq!(
-            app.world().resource::<StrategicMapSession>().view,
+            *app.world().resource::<StrategicView>(),
             StrategicView::Detailed { origin: target }
         );
         verify_terrain(app.world(), target);
@@ -1219,7 +1221,7 @@ mod tests {
         let origin = game.map().viewport_origin_centered_on(tile);
         let mut app = ui::test_support::retail_app(AppState::StrategicMap)?;
         ui::insert_game_session_world(app.world_mut(), game);
-        app.insert_resource(StrategicMapSession::from_origin(origin))
+        app.insert_resource(StrategicView::Detailed { origin })
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 160,
             )))
@@ -1243,12 +1245,12 @@ mod tests {
         let initial_tick = app.world().resource_ref::<GameSession>().last_changed();
         assert_eq!(rng(&app), 1);
         app.update();
-        let mut view = app.world().resource::<StrategicMapSession>().view;
+        let mut view = *app.world().resource::<StrategicView>();
         view.scroll(
             &app.world().resource::<GameSession>().game,
             super::super::MapEdges::RIGHT,
         );
-        app.world_mut().resource_mut::<StrategicMapSession>().view = view;
+        *app.world_mut().resource_mut::<StrategicView>() = view;
         app.update();
         assert_ne!(app.world().get::<Node>(worker).unwrap().left, left);
         assert_eq!(rng(&app), 1);
@@ -1282,7 +1284,7 @@ mod tests {
         );
 
         view.toggle_zoom(&app.world().resource::<GameSession>().game);
-        app.world_mut().resource_mut::<StrategicMapSession>().view = view;
+        *app.world_mut().resource_mut::<StrategicView>() = view;
         for _ in 0..6 {
             app.update();
         }
@@ -1520,7 +1522,7 @@ mod tests {
         let mut app = ui::test_support::retail_app(AppState::StrategicMap)?;
         ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
         app.init_resource::<StrategicUnitSprites>()
-            .insert_resource(StrategicMapSession::from_origin(origin))
+            .insert_resource(StrategicView::Detailed { origin })
             .add_systems(Update, sync_strategic_units);
         let layer = app.world_mut().spawn(StrategicUnitLayer).id();
         app.update();
@@ -1539,7 +1541,7 @@ mod tests {
         let before = badges(app.world());
         assert_eq!(before.len(), 2);
         assert_ne!(before[0].0, before[1].0);
-        app.insert_resource(StrategicMapSession::from_origin(next));
+        app.insert_resource(StrategicView::Detailed { origin: next });
         app.update();
         assert_eq!(
             badges(app.world()),

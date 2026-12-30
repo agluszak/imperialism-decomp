@@ -504,7 +504,7 @@ mod tests {
             let scoring = stage == CouncilStage::Victory;
             assert_eq!(app.world().contains_resource::<GameSession>(), scoring);
             assert_eq!(
-                app.world().contains_resource::<ui::StrategicMapSession>(),
+                app.world().contains_resource::<ui::StrategicView>(),
                 scoring
             );
             assert_eq!(app.world().contains_resource::<ui::CityWindows>(), scoring);

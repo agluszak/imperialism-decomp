@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn closing_endgame_scores_removes_the_entire_session() {
         use crate::ui::session::{CityWindows, insert_game_session_world};
-        use crate::ui::strategic_map::StrategicMapSession;
+        use crate::ui::strategic_map::StrategicView;
         use imperialism_core::{GameState, TurnContinuation};
 
         let mut app = App::new();
@@ -163,7 +163,7 @@ mod tests {
             AppState::MainMenu
         );
         assert!(!world.contains_resource::<GameSession>());
-        assert!(!world.contains_resource::<StrategicMapSession>());
+        assert!(!world.contains_resource::<StrategicView>());
         assert!(!world.contains_resource::<CityWindows>());
     }
 

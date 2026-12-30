@@ -1,11 +1,11 @@
 //! Confirmed `TWorldView::DoKeyEvent` bindings for the strategic map.
 
-use super::map_interaction::StrategicMapSession;
+use super::MapInteraction;
 use super::map_modals::{spawn_army_roster, spawn_civilian_roster, spawn_navy_roster};
 use super::map_search::MapSearch;
 use crate::AppState;
 use crate::ui::GameSession;
-use crate::ui::window::no_modal;
+use crate::ui::session::screen_accepts_input;
 use bevy::input::{
     ButtonState,
     keyboard::{Key, KeyboardInput},
@@ -17,7 +17,9 @@ use imperialism_core::{NavyFocus, NavyRosterKind, StrategicSelection};
 
 pub(super) fn register(app: &mut App) {
     super::map_search::register(app);
-    app.add_observer(map_hotkeys.run_if(in_state(AppState::StrategicMap).and_then(no_modal)));
+    app.add_observer(
+        map_hotkeys.run_if(in_state(AppState::StrategicMap).and_then(screen_accepts_input())),
+    );
 }
 
 fn map_hotkeys(
@@ -25,7 +27,7 @@ fn map_hotkeys(
     windows: Query<(), With<PrimaryWindow>>,
     mut commands: Commands,
     mut session: ResMut<GameSession>,
-    mut map: ResMut<StrategicMapSession>,
+    mut map: MapInteraction,
 ) {
     if !windows.contains(input.focused_entity)
         || input.input.state != ButtonState::Pressed
@@ -55,13 +57,13 @@ fn map_hotkeys(
         "c" | "C" => map.center_selection(&session.game),
         "x" | "X" => {
             if let Some(tile) = session.game.representative_tile_for_nation(nation) {
-                map.view.center_on(&session.game, tile);
+                map.center_on(&session.game, tile);
             }
         }
         "a" | "A" => {
             if let Some(focus @ NavyFocus::Force(_)) = map.selection.navy() {
                 let zone = focus.zone(&session.game);
-                map.selection = StrategicSelection::Navy(zone.map(NavyFocus::Zone));
+                map.selection.0 = StrategicSelection::Navy(zone.map(NavyFocus::Zone));
             }
             session.game.free_ships_of(nation);
         }
@@ -76,6 +78,7 @@ fn map_hotkeys(
 
 #[cfg(test)]
 mod tests {
+    use super::super::MapSelection;
     use super::*;
     use crate::RetailAssetsResource;
     use crate::ui::{self, test_support, window::ModalWindow};
@@ -110,28 +113,33 @@ mod tests {
             .spawn((PrimaryWindow, Window::default()))
             .id();
         app.update();
+        let root = super::super::tests::map_root(&mut app);
         let selected = StrategicSelection::Civilian(Some(engineer));
-        app.world_mut()
-            .resource_mut::<StrategicMapSession>()
-            .selection = selected;
+        app.world_mut().get_mut::<MapSelection>(root).unwrap().0 = selected;
+        let selection_tick = app
+            .world()
+            .entity(root)
+            .get_ref::<MapSelection>()
+            .unwrap()
+            .last_changed();
         let initial_tick = app.world().resource_ref::<GameSession>().last_changed();
         let camera = |app: &App| {
             assert_eq!(
                 app.world().resource_ref::<GameSession>().last_changed(),
                 initial_tick
             );
-            let map = app.world().resource::<StrategicMapSession>();
-            assert_eq!(map.selection, selected);
-            map.view
+            let selection = app.world().entity(root).get_ref::<MapSelection>().unwrap();
+            assert_eq!(selection.0, selected);
+            assert_eq!(selection.last_changed(), selection_tick);
+            *app.world().resource::<StrategicView>()
         };
 
         press(&mut app, window, KeyCode::KeyZ, "z");
         assert!(camera(&app).is_overview());
         // Move off the engineer so ignoring the center key would fail the test.
-        app.world_mut().resource_mut::<StrategicMapSession>().view =
-            StrategicView::Overview(OceanViewport {
-                origin: IVec2::new(40, 20),
-            });
+        *app.world_mut().resource_mut::<StrategicView>() = StrategicView::Overview(OceanViewport {
+            origin: IVec2::new(40, 20),
+        });
         press(&mut app, window, KeyCode::KeyC, "c");
         assert_eq!(camera(&app), StrategicView::Overview(centered));
         press(&mut app, window, KeyCode::KeyZ, "Z");
@@ -144,6 +152,7 @@ mod tests {
     fn roster_keys_respect_letter_case_and_modal_focus() -> anyhow::Result<()> {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         ui::insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
+        app.world_mut().spawn(MapSelection::default());
         register(&mut app);
         super::super::map_modals::register(&mut app);
         let window = app.world_mut().spawn(PrimaryWindow).id();

@@ -1,16 +1,18 @@
 //! Right-hand navy command page (`unav` / `TNavyToolbarCluster`).
 
 use super::super::retail::RetailTree;
-use super::map_interaction::StrategicMapSession;
 use super::map_modals::spawn_navy_roster;
 use super::toolbar::{ToolbarWidgets, UnitRow, UnitRowParts};
+use super::{MapInteraction, MapSelection};
 use crate::ui::GameSession;
 use crate::ui::retail::resources::ShipTypeRetailResources;
+use crate::ui::session::{ScreenAction, bind_screen_action};
 use bevy::prelude::*;
 use bevy::ui::Checked;
-use bevy::ui_widgets::Activate;
 use enum_map::EnumMap;
-use imperialism_core::{GameState, NavalAggression, NavyRosterKind, NavyToolbarClass, TaskForceId};
+use imperialism_core::{
+    GameState, NavalAggression, NavyRosterKind, NavyToolbarClass, StrategicSelection, TaskForceId,
+};
 use imperialism_formats::*;
 
 pub(super) struct NavyToolbarView {
@@ -39,11 +41,13 @@ pub(super) fn bind_navy_toolbar(
             tree.child(cluster, fourcc!("arro")),
         );
         for (button, select) in [(upper, true), (lower, false)] {
-            commands.entity(button).observe(
-                move |_: On<Activate>,
+            bind_screen_action(
+                commands,
+                button,
+                move |_: On<ScreenAction>,
                       mut session: ResMut<GameSession>,
-                      map: Res<StrategicMapSession>| {
-                    if let Some(force) = map.selection.navy_force() {
+                      selection: Single<&MapSelection>| {
+                    if let Some(force) = selection.navy_force() {
                         session
                             .game
                             .select_task_force_toolbar_class(force, class, select);
@@ -60,47 +64,58 @@ pub(super) fn bind_navy_toolbar(
     ]
     .map(|(tag, level)| {
         let button = tree.child(page, tag);
-        commands.entity(button).observe(
-            move |_: On<Activate>,
+        bind_screen_action(
+            commands,
+            button,
+            move |_: On<ScreenAction>,
                   mut session: ResMut<GameSession>,
-                  map: Res<StrategicMapSession>| {
-                if let Some(force) = map.selection.navy_force() {
+                  selection: Single<&MapSelection>| {
+                if let Some(force) = selection.navy_force() {
                     session.game.set_task_force_aggression(force, level);
                 }
             },
         );
         (button, level)
     });
-    for (tag, done) in [(fourcc!("dfnd"), false), (fourcc!("done"), true)] {
-        commands.entity(tree.child(page, tag)).observe(
-            move |_: On<Activate>,
+    for (tag, reserve_extra) in [
+        (fourcc!("dfnd"), Some(false)),
+        (fourcc!("done"), Some(true)),
+        (fourcc!("next"), None),
+    ] {
+        bind_screen_action(
+            commands,
+            tree.child(page, tag),
+            move |_: On<ScreenAction>,
                   mut commands: Commands,
                   mut session: ResMut<GameSession>,
-                  mut map: ResMut<StrategicMapSession>| {
-                if let Some(force) = map.selection.navy_force() {
-                    session.game.drop_task_force_ships(force, done);
+                  mut map: MapInteraction| {
+                // Cycling can retire this page before another activation is applied.
+                if !matches!(map.selection.0, StrategicSelection::Navy(_)) {
+                    return;
+                }
+                if let (Some(force), Some(reserve_extra)) =
+                    (map.selection.navy_force(), reserve_extra)
+                {
+                    session.game.drop_task_force_ships(force, reserve_extra);
                 }
                 map.cycle_selection(&mut session.game, &mut commands);
             },
         );
     }
-    commands.entity(tree.child(page, fourcc!("next"))).observe(
-        |_: On<Activate>,
-         mut commands: Commands,
-         mut session: ResMut<GameSession>,
-         mut map: ResMut<StrategicMapSession>| {
-            map.cycle_selection(&mut session.game, &mut commands);
-        },
-    );
-    commands.entity(tree.child(page, fourcc!("bomb"))).observe(
-        |_: On<Activate>,
+    bind_screen_action(
+        commands,
+        tree.child(page, fourcc!("bomb")),
+        |_: On<ScreenAction>,
          keys: Res<ButtonInput<KeyCode>>,
          mut commands: Commands,
-         map: Res<StrategicMapSession>| {
+         selection: Single<&MapSelection>| {
+            if !matches!(selection.0, StrategicSelection::Navy(_)) {
+                return;
+            }
             let roster =
                 if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
                     NavyRosterKind::Nation
-                } else if let Some(force) = map.selection.navy_force() {
+                } else if let Some(force) = selection.navy_force() {
                     NavyRosterKind::TaskForce(force)
                 } else {
                     return;
@@ -170,6 +185,7 @@ mod tests {
         keyboard::{Key, KeyboardInput},
     };
     use bevy::input_focus::FocusedInput;
+    use bevy::ui_widgets::Activate;
     use bevy::window::PrimaryWindow;
     use imperialism_core::*;
     use indexmap::IndexMap;
@@ -238,11 +254,15 @@ mod tests {
         let zone = game.task_force(selected).unwrap().location;
         let mut app = App::new();
         app.insert_resource(State::new(AppState::StrategicMap))
+            .init_resource::<NextState<AppState>>()
             .insert_resource(GameSession::new(game))
-            .insert_resource(StrategicMapSession {
-                selection: StrategicSelection::Navy(Some(NavyFocus::Force(selected))),
-                ..default()
-            });
+            .init_resource::<super::super::StrategicView>();
+        let root = app
+            .world_mut()
+            .spawn(MapSelection(StrategicSelection::Navy(Some(
+                NavyFocus::Force(selected),
+            ))))
+            .id();
         super::super::map_keys::register(&mut app);
         let window = app.world_mut().spawn(PrimaryWindow).id();
         let input = KeyboardInput {
@@ -260,7 +280,7 @@ mod tests {
         assert!(game.task_force(first).is_none());
         assert!(game.task_force(selected).is_none());
         assert_eq!(
-            app.world().resource::<StrategicMapSession>().selection,
+            app.world().get::<MapSelection>(root).unwrap().0,
             StrategicSelection::Navy(Some(NavyFocus::Zone(zone)))
         );
     }
@@ -314,10 +334,10 @@ mod tests {
             .unwrap();
         let checked =
             |app: &App| buttons.map(|button| app.world().entity(button).contains::<Checked>());
+        let root = super::super::tests::map_root(&mut app);
         let select = |app: &mut App, force| {
-            app.world_mut()
-                .resource_mut::<StrategicMapSession>()
-                .selection = StrategicSelection::Navy(Some(NavyFocus::Force(force)));
+            app.world_mut().get_mut::<MapSelection>(root).unwrap().0 =
+                StrategicSelection::Navy(Some(NavyFocus::Force(force)));
             app.update();
         };
         select(&mut app, cautious);

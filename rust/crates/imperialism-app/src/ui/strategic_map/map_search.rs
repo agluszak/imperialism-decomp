@@ -1,6 +1,6 @@
 //! Province and sea-zone searches in `TWorldView::DoKeyEvent` (0x00595130).
 
-use super::StrategicMapSession;
+use super::StrategicView;
 use crate::AppState;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
@@ -112,7 +112,7 @@ fn bind_search(
         move |_: On<Activate>,
               fields: Query<&EditableText>,
               session: Res<GameSession>,
-              mut map: ResMut<StrategicMapSession>,
+              mut map: ResMut<StrategicView>,
               mut commands: Commands| {
             let name = fields
                 .get(field)
@@ -121,7 +121,7 @@ fn bind_search(
                 .to_string();
             commands.entity(root).despawn();
             if let Some(tile) = kind.target(&session.game, &name) {
-                map.view.center_on(&session.game, tile);
+                map.center_on(&session.game, tile);
             } else if !name.is_empty() {
                 spawn_linger_dialog(
                     &mut commands,

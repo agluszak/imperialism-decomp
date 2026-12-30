@@ -1,6 +1,6 @@
 //! Bevy projection for the retail `DOOG` alternate strategic view.
 
-use super::map_interaction::{StrategicMapSession, StrategicView};
+use super::StrategicView;
 use super::map_projection::{OCEAN_CELL_SIZE, OceanProjection};
 use super::ocean_raster::{OceanRaster, OceanRenderAssets};
 use super::{
@@ -95,11 +95,11 @@ fn spawn_hover_frames(commands: &mut Commands, ocean: Entity, color: Color) -> [
 }
 
 pub(super) fn sync_ocean_view_frames(
-    map: Res<StrategicMapSession>,
+    map: Res<StrategicView>,
     mut land: Single<&mut Visibility, (With<StrategicBaseTerrainCanvas>, Without<OceanMapCanvas>)>,
     mut sea: Single<&mut Visibility, With<OceanMapCanvas>>,
 ) {
-    let (land_visibility, sea_visibility) = if map.view.is_overview() {
+    let (land_visibility, sea_visibility) = if map.is_overview() {
         (Visibility::Hidden, Visibility::Inherited)
     } else {
         (Visibility::Inherited, Visibility::Hidden)
@@ -113,7 +113,7 @@ type OceanCanvas<'a> = (Entity, &'a mut OceanMapCanvas, Option<&'a ImageNode>);
 pub(super) fn sync_ocean_canvas(
     mut commands: Commands,
     session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
+    map: Res<StrategicView>,
     retail: Res<crate::RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
     mut art: Local<Option<OceanRenderAssets>>,
@@ -126,7 +126,7 @@ pub(super) fn sync_ocean_canvas(
     if retail.is_changed() {
         *art = None;
     }
-    let StrategicView::Overview(ocean) = map.view else {
+    let StrategicView::Overview(ocean) = *map else {
         return;
     };
     let (entity, mut canvas, image) = canvas.into_inner();
@@ -301,7 +301,7 @@ fn spawn_ocean_label(
 #[cfg(test)]
 mod tests {
     use super::super::map_interaction::OceanViewport;
-    use super::super::viewport_point;
+    use super::super::{MapSelection, viewport_point};
     use super::*;
     use crate::ui::test_support::{
         beginning_of_game_parts_with, beginning_of_game_with, strategic_map_beginning_context,
@@ -320,9 +320,9 @@ mod tests {
         app.add_systems(
             Update,
             move |session: Res<GameSession>,
-                  map: Res<StrategicMapSession>,
+                  map: Res<StrategicView>,
                   mut widgets: Query<(&mut Node, &mut Visibility)>| {
-                if let StrategicView::Overview(ocean) = map.view {
+                if let StrategicView::Overview(ocean) = *map {
                     label.place(
                         &OceanProjection::new(session.game.map().geometry(), &ocean),
                         &mut widgets,
@@ -354,11 +354,11 @@ mod tests {
         let mut app = App::new();
         crate::ui::test_support::enable_visibility(&mut app);
         let root = app.world_mut().spawn(Visibility::Inherited).id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(MapSelection(StrategicSelection::Civilian(Some(selected))));
         app.insert_resource(GameSession::new(game))
-            .insert_resource(StrategicMapSession {
-                selection: StrategicSelection::Civilian(Some(selected)),
-                view: detailed,
-            })
+            .insert_resource(detailed)
             .init_resource::<RequestedCursor>()
             .add_systems(
                 Update,
@@ -398,8 +398,7 @@ mod tests {
             Some(&Visibility::Hidden)
         );
 
-        app.world_mut().resource_mut::<StrategicMapSession>().view =
-            StrategicView::Overview(overview);
+        *app.world_mut().resource_mut::<StrategicView>() = StrategicView::Overview(overview);
         app.update();
         assert_eq!(
             app.world().get::<Visibility>(land),
@@ -427,7 +426,7 @@ mod tests {
         app.world_mut()
             .entity_mut(sea)
             .insert(cursor(Vec2::splat(160.0)));
-        app.world_mut().resource_mut::<StrategicMapSession>().view = detailed;
+        *app.world_mut().resource_mut::<StrategicView>() = detailed;
         app.update();
         assert_hover(&app, overlay);
         assert!(app.world().get::<InheritedVisibility>(land).unwrap().get());
@@ -466,10 +465,11 @@ mod tests {
             .single(app.world())?;
         assert!(app.world().get::<ImageNode>(ocean).is_none());
         let view = OceanViewport::default();
-        *app.world_mut().resource_mut::<StrategicMapSession>() = StrategicMapSession {
-            view: StrategicView::Overview(view),
-            selection: StrategicSelection::Civilian(Some(selected)),
-        };
+        let root = super::super::tests::map_root(&mut app);
+        app.world_mut()
+            .entity_mut(root)
+            .insert(MapSelection(StrategicSelection::Civilian(Some(selected))));
+        app.insert_resource(StrategicView::Overview(view));
         app.update();
         let canvas = app.world().get::<OceanMapCanvas>(ocean).unwrap();
         let frame = canvas.frames[0];
@@ -528,19 +528,16 @@ mod tests {
         app.update();
         assert_eq!(widget_ticks(&app, frame), hovered);
         assert_eq!((image_tick(&app), label_ticks(&app)), first);
-        app.world_mut()
-            .resource_mut::<StrategicMapSession>()
-            .selection = StrategicSelection::None;
+        app.world_mut().get_mut::<MapSelection>(root).unwrap().0 = StrategicSelection::None;
         app.update();
         assert_eq!(
             app.world().get::<Visibility>(frame),
             Some(&Visibility::Hidden)
         );
         assert_eq!((image_tick(&app), label_ticks(&app)), first);
-        app.world_mut().resource_mut::<StrategicMapSession>().view =
-            StrategicView::Overview(OceanViewport {
-                origin: IVec2::new(4, 0),
-            });
+        *app.world_mut().resource_mut::<StrategicView>() = StrategicView::Overview(OceanViewport {
+            origin: IVec2::new(4, 0),
+        });
         app.update();
         assert_eq!(app.world().get::<ImageNode>(ocean).unwrap().image, image);
         assert_eq!(pixel_buffer(&app), initial_buffer);
@@ -576,17 +573,13 @@ mod tests {
         let tile = session.game.map().geometry().tile(10, 10).unwrap();
         let mut app = App::new();
         app.insert_resource(session);
-        app.insert_resource(StrategicMapSession {
-            view: StrategicView::Overview(default()),
-            ..default()
-        });
+        app.insert_resource(StrategicView::Overview(default()));
         let label = bind_test_label(&mut app, tile);
         app.update();
         let first_left = app.world().get::<Node>(label).unwrap().left;
-        app.world_mut().resource_mut::<StrategicMapSession>().view =
-            StrategicView::Overview(OceanViewport {
-                origin: IVec2::new(4, 0),
-            });
+        *app.world_mut().resource_mut::<StrategicView>() = StrategicView::Overview(OceanViewport {
+            origin: IVec2::new(4, 0),
+        });
         app.update();
 
         assert!(app.world().get_entity(label).is_ok());
@@ -636,10 +629,7 @@ mod tests {
 
         let mut app = App::new();
         app.insert_resource(first);
-        app.insert_resource(StrategicMapSession {
-            view: StrategicView::Overview(ocean),
-            ..default()
-        });
+        app.insert_resource(StrategicView::Overview(ocean));
         let label = bind_test_label(&mut app, first_tile);
         app.update();
         let first_left = app.world().get::<Node>(label).unwrap().left;

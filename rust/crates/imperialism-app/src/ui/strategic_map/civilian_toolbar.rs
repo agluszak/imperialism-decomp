@@ -2,14 +2,14 @@
 
 use super::super::format_currency;
 use super::super::retail::{RetailTextAssets, RetailTree, RetailUiAssets, absolute_node};
-use super::map_interaction::StrategicMapSession;
 use super::map_modals::{spawn_civilian_disband, spawn_civilian_roster};
 use super::toolbar::ToolbarWidgets;
+use super::{MapInteraction, MapSelection};
 use crate::ui::GameSession;
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
+use crate::ui::session::{ScreenAction, bind_screen_action};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::Activate;
 use imperialism_core::*;
 use imperialism_formats::*;
 
@@ -99,11 +99,14 @@ pub(super) fn bind_civilian_toolbar(
     ]
     .map(|(tag, mode)| {
         let entity = tree.child(page, tag);
-        commands.entity(entity).insert(InteractionDisabled).observe(
-            move |_: On<Activate>,
+        commands.entity(entity).insert(InteractionDisabled);
+        bind_screen_action(
+            commands,
+            entity,
+            move |_: On<ScreenAction>,
                   mut commands: Commands,
                   mut session: ResMut<GameSession>,
-                  mut map: ResMut<StrategicMapSession>| {
+                  mut map: MapInteraction| {
                 let Some(unit) = map.selection.civilian() else {
                     return;
                 };
@@ -115,24 +118,24 @@ pub(super) fn bind_civilian_toolbar(
         entity
     });
     let disband = tree.child(page, fourcc!("garr"));
-    commands
-        .entity(disband)
-        .insert(InteractionDisabled)
-        .observe(
-            |_: On<Activate>,
-             keys: Res<ButtonInput<KeyCode>>,
-             mut commands: Commands,
-             map: Res<StrategicMapSession>| {
-                let Some(unit) = map.selection.civilian() else {
-                    return;
-                };
-                if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
-                    spawn_civilian_roster(&mut commands);
-                } else {
-                    spawn_civilian_disband(&mut commands, unit);
-                }
-            },
-        );
+    commands.entity(disband).insert(InteractionDisabled);
+    bind_screen_action(
+        commands,
+        disband,
+        |_: On<ScreenAction>,
+         keys: Res<ButtonInput<KeyCode>>,
+         mut commands: Commands,
+         selection: Single<&MapSelection>| {
+            let Some(unit) = selection.civilian() else {
+                return;
+            };
+            if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
+                spawn_civilian_roster(&mut commands);
+            } else {
+                spawn_civilian_disband(&mut commands, unit);
+            }
+        },
+    );
     CivilianToolbarView {
         page,
         portrait,
