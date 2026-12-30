@@ -503,7 +503,8 @@ mod tests {
 
         let world = app.world_mut();
         let row = world.spawn(Visibility::Hidden).id();
-        let card = world.spawn((Node::default(), ChildOf(row))).id();
+        let group = world.spawn((Visibility::Inherited, ChildOf(row))).id();
+        let card = world.spawn((Node::default(), ChildOf(group))).id();
         bind_trade_card(&mut world.commands(), card, commodity, TradeCardKind::Bid);
         world.entity_mut(card).insert(trade_visibility(true));
         app.update();
@@ -521,6 +522,18 @@ mod tests {
         app.world_mut()
             .entity_mut(row)
             .insert(Visibility::Inherited);
+        app.update();
+        // A row can close before PostUpdate propagates visibility to its cards.
+        app.world_mut().entity_mut(row).insert(Visibility::Hidden);
+        assert!(app.world().get::<InheritedVisibility>(card).unwrap().get());
+        app.world_mut().trigger(Activate { entity: card });
+        app.world_mut().flush();
+        assert_eq!(order(&app), PlayerTradeOrder::None);
+
+        // An explicitly visible group stops inheriting the row's visibility.
+        app.world_mut()
+            .entity_mut(group)
+            .insert(Visibility::Visible);
         app.update();
         assert!(app.world().get::<InheritedVisibility>(card).unwrap().get());
         app.world_mut().trigger(Activate { entity: card });

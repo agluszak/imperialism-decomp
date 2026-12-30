@@ -4,10 +4,10 @@ use super::generated;
 use super::load_save::SaveDirectory;
 use super::retail::RetailBaseline;
 use super::retail::{RetailTextAssets, RetailTree};
-use super::session::{GameSession, TurnNavigation};
+use super::session::{GameSession, ScreenAction, TurnNavigation, bind_screen_action};
 use crate::AppState;
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::Button;
 use imperialism_formats::{HighScoreTable, RetailTextStylePreset, fourcc, read_scores_dat};
 use std::path::{Path, PathBuf};
 
@@ -46,10 +46,8 @@ fn bind(
 ) {
     let main = tree.find(*root, fourcc!("main"));
     // The entire picture sends command 10, including when scores.dat is absent.
-    commands
-        .entity(main)
-        .insert((Button, Pickable::default()))
-        .observe(close);
+    commands.entity(main).insert((Button, Pickable::default()));
+    bind_screen_action(&mut commands, main, close);
     commands
         .entity(tree.find(*root, fourcc!("labl")))
         .insert(Pickable::IGNORE);
@@ -99,7 +97,11 @@ fn score_cells(table: HighScoreTable) -> impl Iterator<Item = (i32, i32, String)
         })
 }
 
-fn close(_: On<Activate>, session: Option<ResMut<GameSession>>, mut navigation: TurnNavigation) {
+fn close(
+    _: On<ScreenAction>,
+    session: Option<ResMut<GameSession>>,
+    mut navigation: TurnNavigation,
+) {
     if navigation.transition_pending() {
         return;
     }
@@ -155,7 +157,7 @@ mod tests {
         parts.continuation = TurnContinuation::HighScores;
         insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
         let entity = app.world_mut().spawn_empty().observe(close).id();
-        app.world_mut().trigger(Activate { entity });
+        app.world_mut().trigger(ScreenAction { entity });
         app.update();
         let world = app.world();
         assert_eq!(
@@ -174,7 +176,7 @@ mod tests {
             .init_resource::<crate::ui::GamePreferences>()
             .insert_state(AppState::HighScore);
         let entity = app.world_mut().spawn_empty().observe(close).id();
-        app.world_mut().trigger(Activate { entity });
+        app.world_mut().trigger(ScreenAction { entity });
         app.update();
         assert_eq!(
             *app.world().resource::<State<AppState>>().get(),
