@@ -85,6 +85,9 @@ jobs:
             compiler_pid=$!
           fi
           if [[ "$LIVE_TESTS" == true ]]; then
+            # The Azure mirror can exhaust the job timeout downloading Wine's i386 dependencies.
+            sudo sed -i -E 's|https?://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' \
+              /etc/apt/sources.list.d/ubuntu.sources
             sudo dpkg --add-architecture i386
             extra=(innoextract wine wine32:i386 wine64 xvfb x11-utils
                    gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav)
