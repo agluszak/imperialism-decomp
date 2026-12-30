@@ -7,18 +7,14 @@ from tools.ui_resources import UiResourceKey
 from tools.ui_rust_codegen import (
     CAPTIONED_FLOATING_WINDOW,
     DEFAULT_WINDOW,
-    CheckboxPictures,
     Node,
-    PictureSwap,
-    PressedOverlay,
-    StaticPicture,
     TextPresentation,
     _apply_patches,
     _build_tree,
-    _classify_picture_behavior,
     _emit_node,
     _index_nodes,
     _is_captioned_floating_window,
+    _load_city_building_actions,
     _parse_mac_node,
     _parse_windows_node,
     _patches_by_view,
@@ -51,7 +47,7 @@ class UiRustCodegenTests(unittest.TestCase):
             "geometry": [44, 19, 70, 25], "family": {"text": {"point_size": 10, "flags": 2}},
         }
         evidence = {
-            "overrides": {}, "text_patches": {}, "slider_patches": {}, "pictures": set(),
+            "overrides": {}, "text_patches": {}, "slider_patches": {},
             "child_patches": _patches_by_view([patch]),
         }
         flat = {}
@@ -91,11 +87,12 @@ class UiRustCodegenTests(unittest.TestCase):
                 "state": 0, "family": {"picture_id": 9410},
             },
             {"state": 1, "input_gate": 0},
-            {9410, 9411},
         )
         self.assertEqual((button.state, button.enabled, button.input_gate), (0, 1, 0))
         self.assertEqual(button.parent_id, "dialog")
-        self.assertEqual(button.picture_behavior, PictureSwap(9410, 9411))
+        self.assertEqual(button.picture_id, 9410)
+        self.assertIn("@retail_picture_swap(9410, 9411)", _emit_node(button, 0, {9410, 9411}))
+        self.assertIn("@retail_picture_swap(9410, 9410)", _emit_node(button, 0, {9410}))
 
     def test_present_picture_button_uses_the_enabled_override(self) -> None:
         button = _parse_mac_node(
@@ -105,19 +102,19 @@ class UiRustCodegenTests(unittest.TestCase):
                 "state": 1, "enabled": 0, "input_gate": 1, "family": {"picture_id": 4024},
             },
             UiResourceKey("Transport.rsrc", 2014),
-            {"subs": {}, "node_class_subs": {}, "pictures": {4024, 4025}},
+            {"subs": {}, "node_class_subs": {}},
         )
         self.assertEqual(button.enabled, 1)
-        self.assertEqual(button.picture_behavior, PressedOverlay(4024))
-        self.assertNotIn("InteractionDisabled", _emit_node(button, 0))
+        lines = _emit_node(button, 0, {4024, 4025})
+        self.assertIn("@retail_pressed_overlay(4024)", lines)
+        self.assertNotIn("InteractionDisabled", lines)
 
     def test_control_state_and_input_gate_are_independent_of_picture_availability(self) -> None:
         checkbox = Node(
             "0x0001", "chkb", "flag", "TCzechBox", None, (0, 0, 16, 16),
-            1, 1, 0, control_state=1,
-            picture_behavior=_classify_picture_behavior(801, "TCzechBox", "chkb", {800}),
+            1, 1, 0, control_state=1, picture_id=801,
         )
-        lines = _emit_node(checkbox, 0)
+        lines = _emit_node(checkbox, 0, {800})
         self.assertIn("Checkbox", lines)
         self.assertIn("Checked", lines)
         self.assertIn("InteractionDisabled", lines)
@@ -128,7 +125,7 @@ class UiRustCodegenTests(unittest.TestCase):
             "0x0001", "nmbr", "fuel", "TPictureNumberText", None, (89, 214, 36, 17),
             1, 0, 1, text=TextPresentation("", 3, 0, 10, 1, color_index=0),
         )
-        lines = _emit_node(number, 0)
+        lines = _emit_node(number, 0, set())
         self.assertIn("Button", lines)
         self.assertIn('Text("")', lines)
         self.assertEqual(lines.count("InteractionDisabled"), 1)
@@ -140,7 +137,7 @@ class UiRustCodegenTests(unittest.TestCase):
                     "0x0001", "stat", "text", "TStaticText", None, (0, 0, 24, 10),
                     1, 1, 1, text=TextPresentation("", 1, 0, 10, 1, color_index=color),
                 )
-                lines = _emit_node(label, 0)
+                lines = _emit_node(label, 0, set())
                 self.assertIn(f"@retail_text_style(1, 0, 10, 1, {expected})", lines)
 
     def test_siblings_stay_separate_in_children_and_scene_lists(self) -> None:
@@ -157,7 +154,7 @@ class UiRustCodegenTests(unittest.TestCase):
             panel,
             Node("5", "view", "info", "TInfoBarText", "1", (0, 40, 80, 10), 1, 1, 1),
         ]
-        self.assertEqual(_emit_node(window, 0), [
+        self.assertEqual(_emit_node(window, 0, set()), [
             '@retail_node(fourcc!("WIND"), 0, 0, 100, 50)',
             '@captioned_window(bsn_list! {',
             '    @retail_node(fourcc!("main"), 1, 2, 80, 40)',
@@ -174,35 +171,30 @@ class UiRustCodegenTests(unittest.TestCase):
             '})',
         ])
 
-    def test_picture_behavior_normalizes_class_and_catalog_evidence(self) -> None:
+    def test_control_class_type_and_catalog_select_the_picture_widget(self) -> None:
         pictures = {801, 1111, 4020, 4024, 4025}
-        self.assertEqual(
-            _classify_picture_behavior(4024, "TPictureButton", "pict", pictures),
-            PressedOverlay(4024),
-        )
-        self.assertEqual(
-            _classify_picture_behavior(4024, "T2PictureButton", "pict", pictures),
-            StaticPicture(4024),
-        )
-        self.assertEqual(
-            _classify_picture_behavior(4020, "TRightLeftView", "pict", pictures),
-            StaticPicture(4020),
-        )
-        self.assertEqual(
-            _classify_picture_behavior(1111, "TUpDownPictureButton", "pict", pictures),
-            PictureSwap(1111, 1111),
-        )
-        self.assertEqual(
-            _classify_picture_behavior(800, "TCzechBox", "chkb", pictures),
-            CheckboxPictures(800, 801),
-        )
+        for cls, code, picture, expected in [
+            ("TPictureButton", "pict", 4024, "@retail_pressed_overlay(4024)"),
+            ("T2PictureButton", "pict", 4024, "@retail_picture(4024)"),
+            ("TRightLeftView", "pict", 4020, "@retail_picture(4020)"),
+            ("TUpDownPictureButton", "pict", 1111, "@retail_picture_swap(1111, 1111)"),
+            ("TUpDownPictureButton", "pict", 4024, "@retail_picture_swap(4024, 4025)"),
+            ("TCzechBox", "pict", 800, "@retail_picture_swap(800, 801)"),
+            ("TToggleButton", "chkb", 801, "@retail_picture_swap(800, 801)"),
+            ("TMadnessButton", "pict", 4024, "@retail_madness_picture(4024)"),
+        ]:
+            with self.subTest(cls=cls, code=code, picture=picture):
+                node = Node(
+                    "1", code, "test", cls, None, (0, 0, 10, 10), 1, 1, 1, picture_id=picture,
+                )
+                self.assertEqual(_emit_node(node, 0, pictures)[2:], [expected])
 
     def test_picture_button_keeps_its_hit_area_when_idle(self) -> None:
         button = Node(
             "1", "pict", "DONE", "TPictureButton", None, (4, 453, 112, 19), 1, 1, 1,
-            picture_behavior=PressedOverlay(1011),
+            picture_id=1011,
         )
-        self.assertEqual(_emit_node(button, 0), [
+        self.assertEqual(_emit_node(button, 0, {1011, 1012}), [
             '@retail_node(fourcc!("DONE"), 4, 453, 112, 19)',
             'Button',
             '@retail_pressed_overlay(1011)',
@@ -221,6 +213,16 @@ class UiRustCodegenTests(unittest.TestCase):
             _require_slider(slider)
         with self.assertRaises(ValueError):
             _require_picture(placard)
+
+    def test_city_action_picture_group_cannot_wrap_to_the_last_slot(self) -> None:
+        view = UiResourceKey("Citymain.rsrc", 2011)
+        action = {
+            "slot": "power_plant", "level": 1, "picture_id": 14990,
+            "frame_count": 1, "origin": [0, 0], "frame_size": [1, 1],
+        }
+        section = {"view": view.text(), "evidence": "test", "actions": [action]}
+        with self.assertRaisesRegex(ValueError, "slot or level"):
+            _load_city_building_actions(section, view)
 
     def test_captioned_floating_window_classification_uses_recovered_fields(self) -> None:
         node = Node(
