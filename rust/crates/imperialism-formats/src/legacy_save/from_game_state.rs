@@ -1295,53 +1295,41 @@ fn army_reports_from_state(
         .battle_reports()
         .iter()
         .enumerate()
-        .map(|(index, report)| LegacyBattleReport {
-            participant_index: report
-                .participant
-                .map(BattleReportSideSlot::retail)
-                .unwrap_or(u8::MAX),
-            displayed_participant: report.displayed_side.retail(),
-            kind: report.kind.retail(),
-            node_id: match report.location {
-                BattleReportLocation::Province(province) => province.get() as i16,
-                BattleReportLocation::Zone(zone) => zone.get() as i16,
-            },
-            sides: [
-                (
-                    BattleReportSideSlot::Left,
-                    &report.sides[BattleReportSideSlot::Left],
-                ),
-                (
-                    BattleReportSideSlot::Right,
-                    &report.sides[BattleReportSideSlot::Right],
-                ),
-            ]
-            .map(|(slot, side)| LegacyBattleReportSide {
-                nation: side.nation.get(),
-                name: battle_report_text
+        .map(|(index, report)| {
+            let (kind, node_id) = battle_report_kind_to_retail(report.kind);
+            let sides = [BattleReportSideSlot::Left, BattleReportSideSlot::Right].map(|slot| {
+                let side = &report.sides[slot];
+                let text = battle_report_text
                     .get(index)
-                    .map(|text| text[slot].name.clone())
-                    .unwrap_or_default(),
-                overlay: battle_report_text
-                    .get(index)
-                    .map(|text| text[slot].overlay.clone())
-                    .unwrap_or_default(),
-                children: side
-                    .children
-                    .iter()
-                    .map(|child| LegacyBattleReportChild {
-                        resource_type: match child.kind {
-                            BattleReportUnitKind::Military(kind) => i16::from(kind.retail()),
-                            BattleReportUnitKind::Ship(kind) => i16::from(kind.retail()),
-                            BattleReportUnitKind::Resource(kind) => i16::from(kind.retail()),
-                        },
-                        stock_or_required: child.stock_or_required,
-                        name: child.name.clone(),
-                        strength_bucket: child.strength_bucket,
-                        detail_identity: child.detail_identity,
-                    })
-                    .collect(),
-            }),
+                    .map(|text| text[slot].clone())
+                    .unwrap_or_default();
+                LegacyBattleReportSide {
+                    nation: side.nation.get(),
+                    name: text.name,
+                    overlay: text.overlay,
+                    children: side
+                        .children
+                        .iter()
+                        .map(|child| LegacyBattleReportChild {
+                            resource_type: i16::from(child.kind.retail()),
+                            stock_or_required: child.stock_or_required,
+                            name: child.name.clone(),
+                            strength_bucket: child.strength_bucket,
+                            detail_identity: child.detail_identity,
+                        })
+                        .collect(),
+                }
+            });
+            LegacyBattleReport {
+                participant_index: report
+                    .participant
+                    .map(BattleReportSideSlot::retail)
+                    .unwrap_or(u8::MAX),
+                displayed_participant: report.displayed_side.retail(),
+                kind,
+                node_id,
+                sides,
+            }
         })
         .collect()
 }

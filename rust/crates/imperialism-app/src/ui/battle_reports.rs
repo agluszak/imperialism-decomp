@@ -232,7 +232,7 @@ fn render_battle_report(
     set_text(view.result, assets.get_string(group, index));
     set_text(
         view.location,
-        battle_report_location_text(&assets, &session.game, report),
+        battle_report_location_text(&assets, &session.game, report.kind),
     );
     set_text(view.friendly_admiral, report_text[participant].name.clone());
     set_text(view.enemy_admiral, report_text[other].name.clone());
@@ -319,7 +319,7 @@ fn spawn_battle_report_map(
     // is mutated after every marker. Spawning in that same order also puts
     // the lowest ordinal on top for overlapping picks, as in DoMouseCommand.
     for (index, report) in state.battle_reports().iter().enumerate().rev() {
-        let Some(tile) = battle_report_tile(state, report) else {
+        let Some(tile) = battle_report_tile(state, report.kind) else {
             continue;
         };
         let tile = battle_report_marker_tile(geometry, tile, &mut crowd);
@@ -385,19 +385,25 @@ fn on_battle_report_map_click(
     }
 }
 
+fn battle_report_zone_name(state: &GameState, zone: OceanZoneId) -> &str {
+    state
+        .ocean()
+        .zones
+        .get(usize::from(zone.get()))
+        .map(|zone| zone.zone().display_name.as_str())
+        .unwrap_or_default()
+}
+
 fn battle_report_location_text(
     assets: &RetailAssetsResource,
     state: &GameState,
-    report: &BattleReport,
+    kind: BattleReportKind,
 ) -> String {
-    match report.location {
-        BattleReportLocation::Zone(id) => state
-            .ocean()
-            .zones
-            .get(usize::from(id.get()))
-            .map(|zone| zone.zone().display_name.clone())
-            .unwrap_or_default(),
-        BattleReportLocation::Province(id) => {
+    match kind {
+        BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
+            battle_report_zone_name(state, zone).to_owned()
+        }
+        BattleReportKind::Land(id, _) => {
             let province = &state.map().provinces[id];
             let owner = province
                 .city_tile()
@@ -516,77 +522,52 @@ fn step_hex_row_col_by_wrap_rules(
 fn battle_report_result_string_index(state: &GameState, report: &BattleReport) -> (u16, u16) {
     let active = state.turn().active_nation;
     let winner = report.participant.unwrap_or(report.displayed_side);
+    let other = report.sides[other_side(winner)].nation;
     let relation = if report.sides[winner].nation == active {
         1_i16
-    } else if report.sides[other_side(winner)].nation == active {
+    } else if other == active {
         -1
     } else {
         0
     };
     match report.kind {
-        BattleReportKind::MerchantInterception => (0x273c, (relation + 4) as u16),
-        BattleReportKind::SeaBattle => (0x273c, (relation + 7) as u16),
-        BattleReportKind::PreemptedLandBattle => (0x273d, (relation + 39) as u16),
-        BattleReportKind::UncontestedTakeover => (0x273d, (relation + 42) as u16),
-        BattleReportKind::LandBattle => {
-            let report_sides_are_same = report.displayed_side == winner;
-            let report_participant_is_active = report.sides[winner].nation == active;
-            let active_nation_is_other_report_side = relation != 0 && !report_participant_is_active;
-            let displayed_participant_is_active =
-                report.sides[report.displayed_side].nation == active;
-            let mut other_nation = report.sides[BattleReportSideSlot::Left].nation;
-            if other_nation == active {
-                other_nation = report.sides[BattleReportSideSlot::Right].nation;
-            }
-            let BattleReportLocation::Province(province) = report.location else {
-                unreachable!("land battle reports store a province");
-            };
-            let active_nation_owns_battle_site = state.capitol_province(active) == Some(province);
-            let other_nation_owns_battle_site =
-                state.capitol_province(other_nation) == Some(province);
-            let index = if active_nation_owns_battle_site && displayed_participant_is_active {
-                47
-            } else if active_nation_owns_battle_site && active_nation_is_other_report_side {
-                48
-            } else if report_participant_is_active
-                && report_sides_are_same
-                && other_nation_owns_battle_site
-            {
-                47
-            } else if report_participant_is_active && report_sides_are_same {
-                3
-            } else if report_participant_is_active {
-                6
-            } else if active_nation_is_other_report_side && report_sides_are_same {
-                4
-            } else if active_nation_is_other_report_side {
-                1
-            } else if report_sides_are_same {
-                2
-            } else {
-                5
+        BattleReportKind::MerchantInterception(_) => (0x273c, (relation + 4) as u16),
+        BattleReportKind::SeaBattle(_) => (0x273c, (relation + 7) as u16),
+        BattleReportKind::Land(_, LandBattleOutcome::Preempted) => (0x273d, (relation + 39) as u16),
+        BattleReportKind::Land(_, LandBattleOutcome::UncontestedTakeover) => {
+            (0x273d, (relation + 42) as u16)
+        }
+        BattleReportKind::Land(province, LandBattleOutcome::Fought) => {
+            let at_home = state.capitol_province(active) == Some(province);
+            let index = match (relation, report.displayed_side == winner) {
+                _ if at_home && report.sides[report.displayed_side].nation == active => 47,
+                (-1, _) if at_home => 48,
+                (1, true) if state.capitol_province(other) == Some(province) => 47,
+                (1, true) => 3,
+                (1, false) => 6,
+                (-1, true) => 4,
+                (-1, false) => 1,
+                (_, true) => 2,
+                (_, false) => 5,
             };
             (0x273d, index)
         }
     }
 }
 
-fn battle_report_tile(state: &GameState, report: &BattleReport) -> Option<TileId> {
-    match report.location {
-        BattleReportLocation::Province(province) => state.map().provinces[province].city_tile(),
-        // Retail places Battle Report markers on `TZone::tileOrTerrainId0c`,
-        // which projects to `target_tile` (not `active_tile`).
-        BattleReportLocation::Zone(zone) => state
-            .ocean()
-            .zones
-            .get(usize::from(zone.get()))
-            .and_then(|zone| zone_report_marker_tile(zone.zone().target_tile)),
+fn battle_report_tile(state: &GameState, kind: BattleReportKind) -> Option<TileId> {
+    match kind {
+        BattleReportKind::Land(province, _) => state.map().provinces[province].city_tile(),
+        // Retail places markers on `TZone::tileOrTerrainId0c`, projected to `target_tile`.
+        BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
+            state
+                .ocean()
+                .zones
+                .get(usize::from(zone.get()))?
+                .zone()
+                .target_tile
+        }
     }
-}
-
-/// Sea-report map markers use the zone's `target_tile` only.
-fn zone_report_marker_tile(target_tile: Option<TileId>) -> Option<TileId> {
-    target_tile
 }
 
 fn battle_report_marker_sprite(state: &GameState, report: &BattleReport) -> i32 {
@@ -600,7 +581,10 @@ fn battle_report_marker_sprite(state: &GameState, report: &BattleReport) -> i32 
     } else {
         8
     };
-    base + i32::from(report.kind == BattleReportKind::MerchantInterception) * 2
+    base + i32::from(matches!(
+        report.kind,
+        BattleReportKind::MerchantInterception(_)
+    )) * 2
 }
 
 fn other_side(side: BattleReportSideSlot) -> BattleReportSideSlot {
@@ -1039,7 +1023,7 @@ fn spawn_item_detail_row(
     state: Option<&GameState>,
 ) {
     let count = row.stock_or_required;
-    let resource_type = report_unit_resource_type(row.kind);
+    let resource_type = i16::from(row.kind.retail());
     let kind_name = assets.get_string(0x2711, resource_type as u16);
     let count_text = count.to_string();
     let header = if let Some(state) = state {
@@ -1081,14 +1065,6 @@ fn spawn_item_detail_row(
     }
 }
 
-fn report_unit_resource_type(kind: BattleReportUnitKind) -> i16 {
-    match kind {
-        BattleReportUnitKind::Resource(resource) => i16::from(resource.retail()),
-        BattleReportUnitKind::Ship(ship) => i16::from(ship.retail()),
-        BattleReportUnitKind::Military(military) => i16::from(military.retail()),
-    }
-}
-
 fn generate_battle_report_texts(
     game: &GameState,
     assets: &RetailAssetsResource,
@@ -1115,19 +1091,23 @@ fn generated_battle_report_side_text(
         .nation(side.nation)
         .map(|nation| nation.display_name.as_str())
         .unwrap_or("");
-    if report.kind.is_land() {
-        let template_index = if slot == BattleReportSideSlot::Left {
-            0x10
-        } else {
-            0x11
-        };
-        let name = assets.fill_brackets(&assets.get_string(0x273d, template_index), &[nation_name]);
-        let overlay = generated_land_overlay(assets, side);
-        return BattleReportSideText { name, overlay };
+    match report.kind {
+        BattleReportKind::Land(..) => {
+            let template_index = 0x10 + u16::from(slot.retail());
+            BattleReportSideText {
+                name: assets
+                    .fill_brackets(&assets.get_string(0x273d, template_index), &[nation_name]),
+                overlay: generated_land_overlay(assets, side),
+            }
+        }
+        BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
+            let zone_name = battle_report_zone_name(state, zone);
+            BattleReportSideText {
+                name: nation_name.to_owned(),
+                overlay: generated_sea_overlay(assets, side, nation_name, zone_name),
+            }
+        }
     }
-    let name = nation_name.to_owned();
-    let overlay = generated_sea_overlay(assets, state, report, side, nation_name);
-    BattleReportSideText { name, overlay }
 }
 
 fn land_overlay_counts(
@@ -1163,22 +1143,12 @@ fn generated_land_overlay(assets: &RetailAssetsResource, side: &BattleReportSide
 
 fn generated_sea_overlay(
     assets: &RetailAssetsResource,
-    state: &GameState,
-    report: &BattleReport,
     side: &BattleReportSide,
     nation_name: &str,
+    zone_name: &str,
 ) -> String {
     let child_count = side.children.len();
     let template = assets.ui_string(0x2762, u16::from(child_count != 1) + 0x11);
-    let zone_name = match report.location {
-        BattleReportLocation::Zone(id) => state
-            .ocean()
-            .zones
-            .get(usize::from(id.get()))
-            .map(|zone| zone.zone().display_name.as_str())
-            .unwrap_or(""),
-        BattleReportLocation::Province(_) => "",
-    };
     let order_kind = assets.ui_string(
         0x2762,
         side.task_force_order
@@ -1255,7 +1225,7 @@ mod tests {
         // displayed other side.
         let report = BattleReport {
             participant: Some(BattleReportSideSlot::Right),
-            location: BattleReportLocation::Province(ProvinceId::new(80)),
+            kind: BattleReportKind::Land(ProvinceId::new(80), LandBattleOutcome::Fought),
             ..report
         };
         assert_eq!(
@@ -1265,8 +1235,7 @@ mod tests {
         // Sea-battle strings key off the winner/active relation alone.
         let report = BattleReport {
             participant: Some(BattleReportSideSlot::Left),
-            kind: BattleReportKind::SeaBattle,
-            location: BattleReportLocation::Zone(OceanZoneId::new(0)),
+            kind: BattleReportKind::SeaBattle(OceanZoneId::new(0)),
             ..report
         };
         assert_eq!(
@@ -1316,8 +1285,7 @@ mod tests {
         BattleReport {
             participant: Some(BattleReportSideSlot::Left),
             displayed_side: BattleReportSideSlot::Left,
-            kind: BattleReportKind::LandBattle,
-            location: BattleReportLocation::Province(ProvinceId::new(21)),
+            kind: BattleReportKind::Land(ProvinceId::new(21), LandBattleOutcome::Fought),
             sides: BattleReportSideTable::from_array([
                 BattleReportSide {
                     nation: player,
@@ -1597,7 +1565,18 @@ mod tests {
     #[test]
     fn battle_report_tile_zone_prefers_target_tile() {
         let target = TileId::new(42);
-        assert_eq!(zone_report_marker_tile(Some(target)), Some(target));
-        assert_eq!(zone_report_marker_tile(None), None);
+        let mut parts = crate::ui::test_support::beginning_of_game_parts();
+        for (index, target_tile) in [Some(target), None].into_iter().enumerate() {
+            parts.ocean.zones[index] = ZoneKind::Zone(Zone {
+                target_tile,
+                active_tile: Some(TileId::new(1)),
+                ..default()
+            });
+        }
+        let game = GameState::from_parts(parts);
+        let battle = BattleReportKind::SeaBattle(OceanZoneId::new(0));
+        let interception = BattleReportKind::MerchantInterception(OceanZoneId::new(1));
+        assert_eq!(battle_report_tile(&game, battle), Some(target));
+        assert_eq!(battle_report_tile(&game, interception), None);
     }
 }

@@ -1778,6 +1778,25 @@ fn city_window_layout_round_trips_without_entering_game_state() {
 }
 
 #[test]
+fn report_ids_preserve_their_province_or_zone() {
+    use BattleReportKind::*;
+    use LandBattleOutcome::*;
+
+    let province = ProvinceId::new(4);
+    let zone = OceanZoneId::new(9);
+    for (raw, kind) in [
+        ((0, 4), Land(province, Fought)),
+        ((1, 9), SeaBattle(zone)),
+        ((2, 9), MerchantInterception(zone)),
+        ((3, 4), Land(province, Preempted)),
+        ((4, 4), Land(province, UncontestedTakeover)),
+    ] {
+        assert_eq!(battle_report_kind_from_retail(raw.0, raw.1), Some(kind));
+        assert_eq!(battle_report_kind_to_retail(kind), raw);
+    }
+}
+
+#[test]
 fn battle_report_text_follows_retained_reports_through_load_and_resave() {
     let mut save = parse_fixture(RETAIL_FIXTURE);
     let report = |kind, node_id, label: &str| LegacyBattleReport {
@@ -1792,7 +1811,7 @@ fn battle_report_text_follows_retained_reports_through_load_and_resave() {
             children: Vec::new(),
         }),
     };
-    let land = BattleReportKind::LandBattle.retail();
+    let land = 0;
     let mut invalid_unit = report(land, 0, "Invalid military type");
     invalid_unit.sides[0]
         .children

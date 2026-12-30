@@ -535,24 +535,16 @@ fn create_event_stories(
 
     if *row < 3 && !battle_reports.is_empty() {
         let report = &battle_reports[rng.next_crt_rand() as usize % battle_reports.len()];
-        let (want_id, location) = if report.kind.is_land() {
-            let BattleReportLocation::Province(province) = report.location else {
-                panic!("land battle report requires a province location");
-            };
-            (
+        let at_sea = |zone: OceanZoneId| NewsArgument::Zone {
+            ordinal: zone.get() as i16,
+        };
+        let (want_id, location) = match report.kind {
+            BattleReportKind::Land(province, _) => (
                 i32::from(report.participant == Some(BattleReportSideSlot::Right)) - 0x1a,
                 NewsArgument::Province { province },
-            )
-        } else {
-            let BattleReportLocation::Zone(zone) = report.location else {
-                panic!("naval battle report requires a zone location");
-            };
-            (
-                -0x1b - i32::from(report.kind != BattleReportKind::SeaBattle),
-                NewsArgument::Zone {
-                    ordinal: zone.get() as i16,
-                },
-            )
+            ),
+            BattleReportKind::SeaBattle(zone) => (-0x1b, at_sea(zone)),
+            BattleReportKind::MerchantInterception(zone) => (-0x1c, at_sea(zone)),
         };
         if let Some(template) = find_template(story_ids, want_id) {
             page.stories[*column][*row] = Some(NewsStory {
@@ -822,24 +814,15 @@ mod tests {
     #[test]
     fn newspaper_uses_battle_location_participants_and_report_variant() {
         let mut state = game_state();
-        state.append_battle_report(BattleReport {
-            participant: Some(BattleReportSideSlot::Right),
-            displayed_side: BattleReportSideSlot::Left,
-            kind: BattleReportKind::LandBattle,
-            location: BattleReportLocation::Province(ProvinceId::new(4)),
-            sides: BattleReportSideTable::from_array([
-                BattleReportSide {
-                    nation: MajorNationId::new(1).nation(),
-                    children: Vec::new(),
-                    task_force_order: None,
-                },
-                BattleReportSide {
-                    nation: MajorNationId::new(2).nation(),
-                    children: Vec::new(),
-                    task_force_order: None,
-                },
-            ]),
-        });
+        state.append_land_battle_report(
+            LandBattleOutcome::Fought,
+            ProvinceId::new(4),
+            NationId::new(1),
+            NationId::new(2),
+            &[],
+            &[],
+            false,
+        );
         let mut ids = vec![1; NEWS_TEMPLATE_COUNT];
         ids[0] = -1003;
         ids[1] = -0x19;
