@@ -5,7 +5,7 @@ use super::retail::{
 };
 use super::retail_palette::view_mgr_color;
 use super::satellite_preview::SatellitePreview;
-use super::session::{GameCatalog, TurnNavigation};
+use super::session::{GameCatalog, TurnNavigation, no_pending_transition};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -35,25 +35,48 @@ struct ScenarioSetupView {
     map: Entity,
     choices: Vec<ScenarioChoice>,
     selected: usize,
-    nation: MajorNationId,
-    preview: SatellitePreview,
 }
 
 struct ScenarioChoice {
     info: ScenarioInfo,
-    // Decoded on first selection and moved into the session on Start.
-    map: Option<MapMgr>,
+    loaded: Option<LoadedScenario>,
+}
+
+/// Keep the indexed preview with the map it samples. Start moves the map
+/// into the game, and the chooser drops the other visited scenarios on exit.
+struct LoadedScenario {
+    map: MapMgr,
+    preview: SatellitePreview,
+    nation: MajorNationId,
+}
+
+impl LoadedScenario {
+    fn select_nation(&mut self, nation: MajorNationId) {
+        self.nation = nation;
+        self.preview.enhance(nation.nation());
+    }
 }
 
 impl ScenarioChoice {
-    fn preview(&mut self, retail: &RetailAssetsResource) -> SatellitePreview {
-        let map = self.map.get_or_insert_with(|| {
-            retail
+    fn show_default_nation(&mut self, retail: &RetailAssetsResource) {
+        let nation = self.info.preview_nation;
+        if let Some(loaded) = &mut self.loaded {
+            if loaded.nation != nation {
+                loaded.select_nation(nation);
+            }
+        } else {
+            let map = retail
                 .assets()
                 .scenario_map(self.info.scenario)
-                .expect("installed scenario map")
-        });
-        SatellitePreview::compose(|tile| map[tile].owner_nation)
+                .expect("installed scenario map");
+            let mut preview = SatellitePreview::compose(|tile| map[tile].owner_nation);
+            preview.enhance(nation.nation());
+            self.loaded = Some(LoadedScenario {
+                map,
+                preview,
+                nation,
+            });
+        }
     }
 }
 
@@ -92,14 +115,12 @@ fn bind_scenario_setup(
         .single_player_scenarios()
         .expect("installed scenario metadata")
         .into_iter()
-        .map(|info| ScenarioChoice { info, map: None })
+        .map(|info| ScenarioChoice { info, loaded: None })
         .collect::<Vec<_>>();
-    let first = choices
+    choices
         .first_mut()
-        .expect("installed single-player scenarios");
-    let nation = first.info.preview_nation;
-    let mut preview = first.preview(&retail);
-    preview.enhance(nation.nation());
+        .expect("installed single-player scenarios")
+        .show_default_nation(&retail);
 
     let list = tree.find(root, fourcc!("list"));
     for (index, choice) in choices.iter().enumerate() {
@@ -116,22 +137,7 @@ fn bind_scenario_setup(
                 },
                 BackgroundColor::default(),
             ))
-            .observe(
-                move |_: On<Activate>,
-                      mut view: Single<&mut ScenarioSetupView>,
-                      retail: Res<RetailAssetsResource>| {
-                    let nation = view.choices[index].info.preview_nation;
-                    if index != view.selected {
-                        view.preview = view.choices[index].preview(&retail);
-                        view.selected = index;
-                    } else if nation == view.nation {
-                        return;
-                    }
-                    // Clicking the current row also restores its default nation.
-                    view.nation = nation;
-                    view.preview.enhance(nation.nation());
-                },
-            );
+            .observe(on_scenario_row.run_if(no_pending_transition));
     }
 
     let more = tree.find(root, fourcc!("more"));
@@ -152,7 +158,7 @@ fn bind_scenario_setup(
                 Button,
                 ScenarioPage::default(),
             ))
-            .observe(on_more_scenarios);
+            .observe(on_more_scenarios.run_if(no_pending_transition));
     }
     bind_hover_help_texts(
         &mut commands,
@@ -183,23 +189,47 @@ fn bind_scenario_setup(
     commands
         .entity(map)
         .remove::<InteractionDisabled>()
-        .observe(on_map_click);
+        .observe(on_map_click.run_if(no_pending_transition));
     commands
         .entity(tree.find(root, fourcc!("star")))
         .remove::<InteractionDisabled>()
-        .observe(on_start_scenario);
+        .observe(on_start_scenario.run_if(no_pending_transition));
     commands
         .entity(tree.find(root, fourcc!("exit")))
-        .observe(on_exit_scenario_setup);
+        .observe(on_exit_scenario_setup.run_if(no_pending_transition));
     commands.entity(root).insert(ScenarioSetupView {
         scenario_description,
         nation_description,
         map,
         choices,
         selected: 0,
-        nation,
-        preview,
     });
+}
+
+fn on_scenario_row(
+    event: On<Activate>,
+    rows: Query<(&ScenarioRow, &Visibility)>,
+    mut view: Single<&mut ScenarioSetupView>,
+    retail: Res<RetailAssetsResource>,
+) {
+    let (row, visibility) = rows.get(event.entity).expect("bound scenario row");
+    // Paging hides rows without removing their button or keyboard focus.
+    if *visibility == Visibility::Hidden {
+        return;
+    }
+    let index = row.0;
+    let choice = &view.choices[index];
+    if index == view.selected
+        && choice
+            .loaded
+            .as_ref()
+            .is_some_and(|loaded| loaded.nation == choice.info.preview_nation)
+    {
+        return;
+    }
+    // Clicking the current row also restores its default nation.
+    view.choices[index].show_default_nation(&retail);
+    view.selected = index;
 }
 
 fn on_more_scenarios(
@@ -210,11 +240,11 @@ fn on_more_scenarios(
 ) {
     page.0 = (page.0 + 1) % view.choices.len().div_ceil(PAGE_SIZE);
     for (row, mut visibility) in &mut rows {
-        *visibility = if row.0 / PAGE_SIZE == page.0 {
+        visibility.set_if_neq(if row.0 / PAGE_SIZE == page.0 {
             Visibility::Inherited
         } else {
             Visibility::Hidden
-        };
+        });
     }
 }
 
@@ -240,13 +270,19 @@ fn on_map_click(
     let cursor = cursors
         .get(click.entity)
         .expect("bound scenario map cursor");
+    let index = view.selected;
+    let choice = &view.choices[index];
+    let loaded = choice.loaded.as_ref().expect("selected scenario");
     if let Some(position) = cursor.normalized.filter(|_| cursor.cursor_over())
-        && let Some(nation) = view.preview.major_nation_at(position)
-        && nation != view.nation
-        && view.choices[view.selected].info.difficulty_by_nation[nation].is_some()
+        && let Some(nation) = loaded.preview.major_nation_at(position)
+        && nation != loaded.nation
+        && choice.info.difficulty_by_nation[nation].is_some()
     {
-        view.nation = nation;
-        view.preview.enhance(nation.nation());
+        view.choices[index]
+            .loaded
+            .as_mut()
+            .expect("selected scenario")
+            .select_nation(nation);
     }
 }
 
@@ -267,15 +303,15 @@ fn render_scenario_setup(
         }));
     }
     let choice = &view.choices[view.selected];
-    if choice.map.is_none() {
+    let Some(loaded) = &choice.loaded else {
         return;
-    }
+    };
     let info = &choice.info;
     for (entity, value) in [
         (view.scenario_description, &info.description),
         (
             view.nation_description,
-            &info.nation_descriptions[view.nation],
+            &info.nation_descriptions[loaded.nation],
         ),
     ] {
         let mut text = texts.get_mut(entity).expect("bound scenario description");
@@ -288,7 +324,7 @@ fn render_scenario_setup(
         &mut images,
         view.map,
         nodes.get(view.map).ok(),
-        view.preview.to_image(retail.default_dib_palette()),
+        loaded.preview.to_image(retail.default_dib_palette()),
     );
 }
 
@@ -300,11 +336,8 @@ fn on_start_scenario(
     mut navigation: TurnNavigation,
 ) {
     let index = view.selected;
-    let nation = view.nation;
     let choice = &mut view.choices[index];
-    let Some(map) = choice.map.take() else {
-        return; // A second activation before the state transition.
-    };
+    let LoadedScenario { map, nation, .. } = choice.loaded.take().expect("selected scenario");
     let difficulty = choice.info.difficulty_by_nation[nation]
         .expect("scenario chooser only permits available nations");
     let scenario = choice.info.scenario;
@@ -337,13 +370,140 @@ mod tests {
     use bevy::picking::pointer::{Location, PointerButton, PointerId};
     use std::time::Duration;
 
+    fn scenario_app() -> anyhow::Result<App> {
+        let mut app = crate::ui::test_support::retail_app(AppState::ScenarioSetup)?;
+        app.add_plugins(ScenarioSetupPlugin);
+        app.update();
+        Ok(app)
+    }
+
+    fn map_pixels<'a>(world: &'a World, image: &Handle<Image>) -> &'a [u8] {
+        world
+            .resource::<Assets<Image>>()
+            .get(image)
+            .unwrap()
+            .data
+            .as_deref()
+            .unwrap()
+    }
+
+    fn control(app: &mut App, tag: imperialism_formats::FourCc) -> Entity {
+        app.world_mut()
+            .query::<(Entity, &crate::ui::retail::RetailTag)>()
+            .iter(app.world())
+            .find(|(_, found)| found.0 == tag)
+            .unwrap()
+            .0
+    }
+
+    fn click_other_nation(app: &mut App, available: bool) -> anyhow::Result<()> {
+        let view = app
+            .world_mut()
+            .query::<&ScenarioSetupView>()
+            .single(app.world())?;
+        let map = view.map;
+        let choice = &view.choices[view.selected];
+        let loaded = choice.loaded.as_ref().unwrap();
+        let position = (0..OWNER_MAP_HEIGHT)
+            .find_map(|y| {
+                (0..OWNER_MAP_WIDTH).find_map(|x| {
+                    let position = Vec2::new(
+                        (x as f32 + 0.5) / OWNER_MAP_WIDTH as f32 - 0.5,
+                        (y as f32 + 0.5) / OWNER_MAP_HEIGHT as f32 - 0.5,
+                    );
+                    let nation = loaded.preview.major_nation_at(position)?;
+                    (nation != loaded.nation
+                        && choice.info.difficulty_by_nation[nation].is_some() == available)
+                        .then_some(position)
+                })
+            })
+            .expect("another nation matching the requested availability");
+        *app.world_mut()
+            .get_mut::<RelativeCursorPosition>(map)
+            .unwrap() = RelativeCursorPosition {
+            cursor_over: true,
+            normalized: Some(position),
+        };
+        app.world_mut().trigger(PointerClick {
+            entity: map,
+            pointer: Pointer::new(
+                PointerId::Mouse,
+                Location {
+                    target: NormalizedRenderTarget::None {
+                        width: 324,
+                        height: 180,
+                    },
+                    position: Vec2::ZERO,
+                },
+            ),
+            button: PointerButton::Primary,
+            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+            duration: Duration::ZERO,
+            count: 1,
+        });
+        app.update();
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn revisiting_a_scenario_restores_its_default_outline_and_exit_cancels_start()
+    -> anyhow::Result<()> {
+        let mut app = scenario_app()?;
+        let mut rows = app.world_mut().query::<(Entity, &ScenarioRow)>();
+        let [first, second] = [0, 1].map(|i| {
+            rows.iter(app.world())
+                .find(|(_, row)| row.0 == i)
+                .unwrap()
+                .0
+        });
+        let mut views = app.world_mut().query::<&ScenarioSetupView>();
+        let view = views.single(app.world())?;
+        let default_nation = view.choices[0].info.preview_nation;
+        let image = app
+            .world()
+            .get::<ImageNode>(view.map)
+            .unwrap()
+            .image
+            .clone();
+        let initial = map_pixels(app.world(), &image).to_vec();
+        click_other_nation(&mut app, true)?;
+        assert_ne!(map_pixels(app.world(), &image), initial);
+
+        app.world_mut().trigger(Activate { entity: second });
+        app.update();
+        let view = views.single(app.world())?;
+        assert_eq!(view.selected, 1);
+        let retained = view.choices[0].loaded.as_ref().unwrap();
+        assert_ne!(retained.nation, default_nation);
+        let tiles = retained.map.tiles.as_ptr();
+        app.world_mut().trigger(Activate { entity: first });
+        app.update();
+        let view = views.single(app.world())?;
+        let restored = view.choices[0].loaded.as_ref().unwrap();
+        assert_eq!(restored.map.tiles.as_ptr(), tiles);
+        assert_eq!(restored.nation, default_nation);
+        assert_eq!(map_pixels(app.world(), &image), initial);
+
+        let exit = control(&mut app, fourcc!("exit"));
+        let start = control(&mut app, fourcc!("star"));
+        app.world_mut().trigger(Activate { entity: exit });
+        app.world_mut().trigger(Activate { entity: start });
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<AppState>>().get(),
+            AppState::MainMenu
+        );
+        assert!(!app.world().contains_resource::<crate::ui::GameSession>());
+        assert!(views.iter(app.world()).next().is_none());
+        Ok(())
+    }
+
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn scenario_controls_update_only_changed_content_and_release_the_chooser() -> anyhow::Result<()>
     {
-        let mut app = crate::ui::test_support::retail_app(AppState::ScenarioSetup)?;
-        app.add_plugins(ScenarioSetupPlugin);
-        app.update();
+        let mut app = scenario_app()?;
         let mut views = app.world_mut().query::<(Entity, &ScenarioSetupView)>();
         let (root, view) = views.single(app.world())?;
         let map = view.map;
@@ -352,7 +512,7 @@ mod tests {
         assert_eq!(
             view.choices
                 .iter()
-                .filter(|choice| choice.map.is_some())
+                .filter(|choice| choice.loaded.is_some())
                 .count(),
             1
         );
@@ -365,14 +525,6 @@ mod tests {
                 .get_ref::<Text>()
                 .unwrap()
                 .last_changed()
-        };
-        let pixels = |world: &World| {
-            world
-                .resource::<Assets<Image>>()
-                .get(&image)
-                .unwrap()
-                .data
-                .clone()
         };
         let mut records = app
             .world_mut()
@@ -412,50 +564,18 @@ mod tests {
             Some(&Visibility::Inherited)
         );
         assert_eq!(views.single(app.world())?.1.selected, 0);
+        app.world_mut().trigger(Activate { entity: next_row });
+        app.update();
+        let (_, view) = views.single(app.world())?;
+        assert_eq!(view.selected, 0);
+        assert!(view.choices[1].loaded.is_none());
         app.world_mut().trigger(Activate { entity: last_row });
         app.update();
         let (_, view) = views.single(app.world())?;
         assert_eq!(view.selected + 1, view.choices.len());
-        let current = &view.choices[view.selected].info;
-        let initial_nation = view.nation;
-        let position = (0..OWNER_MAP_HEIGHT)
-            .find_map(|y| {
-                (0..OWNER_MAP_WIDTH).find_map(|x| {
-                    let position = Vec2::new(
-                        (x as f32 + 0.5) / OWNER_MAP_WIDTH as f32 - 0.5,
-                        (y as f32 + 0.5) / OWNER_MAP_HEIGHT as f32 - 0.5,
-                    );
-                    let nation = view.preview.major_nation_at(position)?;
-                    (nation != initial_nation && current.difficulty_by_nation[nation].is_none())
-                        .then_some(position)
-                })
-            })
-            .expect("a nation unavailable in this scenario");
+        let initial_nation = view.choices[view.selected].info.preview_nation;
         let before = text_version(app.world());
-        let first = pixels(app.world());
-        *app.world_mut()
-            .get_mut::<RelativeCursorPosition>(map)
-            .unwrap() = RelativeCursorPosition {
-            cursor_over: true,
-            normalized: Some(position),
-        };
-        let click = || PointerClick {
-            entity: map,
-            pointer: Pointer::new(
-                PointerId::Mouse,
-                Location {
-                    target: NormalizedRenderTarget::None {
-                        width: 324,
-                        height: 180,
-                    },
-                    position: Vec2::ZERO,
-                },
-            ),
-            button: PointerButton::Primary,
-            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-            duration: Duration::ZERO,
-            count: 1,
-        };
+        let first = map_pixels(app.world(), &image).to_vec();
         let version = |world: &World| {
             world
                 .entity(root)
@@ -464,16 +584,19 @@ mod tests {
                 .last_changed()
         };
         let after = version(app.world());
-        app.world_mut().trigger(click());
-        app.update();
+        click_other_nation(&mut app, false)?;
         assert_eq!(version(app.world()), after);
         assert_eq!(text_version(app.world()), before);
 
         app.world_mut().trigger(Activate { entity: last_row });
         app.update();
         assert_eq!(version(app.world()), after);
-        assert_eq!(views.single(app.world())?.1.nation, initial_nation);
-        assert_eq!(pixels(app.world()), first);
+        let (_, view) = views.single(app.world())?;
+        assert_eq!(
+            view.choices[view.selected].loaded.as_ref().unwrap().nation,
+            initial_nation
+        );
+        assert_eq!(map_pixels(app.world(), &image), first);
         app.world_mut().trigger(Activate { entity: more });
         app.update();
         assert_eq!(
@@ -489,20 +612,28 @@ mod tests {
             selected.choices[1].info.description
         );
         assert_eq!(app.world().get::<ImageNode>(map).unwrap().image, image);
-        let tile_storage = selected.choices[1].map.as_ref().unwrap().tiles.as_ptr();
-        let start = app
-            .world_mut()
-            .query::<(Entity, &crate::ui::retail::RetailTag)>()
-            .iter(app.world())
-            .find(|(_, tag)| tag.0 == fourcc!("star"))
+        let tile_storage = selected.choices[1]
+            .loaded
+            .as_ref()
             .unwrap()
-            .0;
-        app.world_mut().trigger(Activate { entity: start });
-        app.world_mut().trigger(Activate { entity: start });
+            .map
+            .tiles
+            .as_ptr();
+        let start = control(&mut app, fourcc!("star"));
+        let exit = control(&mut app, fourcc!("exit"));
+        // The retiring chooser must neither start a second game nor change
+        // the destination of the game it just installed.
+        for entity in [start, first_row, start, exit] {
+            app.world_mut().trigger(Activate { entity });
+        }
         app.world_mut().flush();
         let game = &app.world().resource::<crate::ui::GameSession>().game;
         assert_eq!(game.map().tiles.as_ptr(), tile_storage);
         app.update();
+        assert_ne!(
+            *app.world().resource::<State<AppState>>().get(),
+            AppState::MainMenu
+        );
         assert!(app.world().get_entity(root).is_err());
         assert!(app.world().get_entity(next_row).is_err());
         Ok(())

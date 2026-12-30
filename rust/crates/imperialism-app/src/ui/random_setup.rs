@@ -6,7 +6,7 @@ use crate::ui::retail::{
     retail_radio_text_fill, retail_text_color, retail_text_shadow,
 };
 use crate::ui::satellite_preview::SatellitePreview;
-use crate::ui::session::{GameCatalog, TurnNavigation};
+use crate::ui::session::{GameCatalog, TurnNavigation, screen_accepts_input};
 use crate::ui::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::ui::{GamePreferences, SaveDirectory};
 use crate::{AppState, RandomGameNamesResource};
@@ -259,21 +259,20 @@ fn bind_random_setup_controls(
     commands
         .entity(okay)
         .remove::<InteractionDisabled>()
-        .observe(accept_random_setup.run_if(super::window::no_modal));
-
-    commands.entity(tree.find(root, fourcc!("cncl"))).observe(
-        |_: On<Activate>, mut next_state: ResMut<NextState<AppState>>| {
-            next_state.set(AppState::MainMenu);
-        },
-    );
-    commands.entity(tree.find(root, fourcc!("key "))).observe(
-        |_: On<Activate>, mut commands: Commands| {
-            open_planet_seed_dialog(&mut commands);
-        },
-    );
+        .observe(accept_random_setup.run_if(screen_accepts_input()));
+    commands
+        .entity(tree.find(root, fourcc!("cncl")))
+        .observe(cancel_random_setup.run_if(screen_accepts_input()));
+    commands
+        .entity(tree.find(root, fourcc!("key ")))
+        .observe(open_planet_seed_dialog.run_if(screen_accepts_input()));
     commands
         .entity(tree.find(root, fourcc!("glob")))
-        .observe(on_random_setup_globe);
+        .observe(on_random_setup_globe.run_if(screen_accepts_input()));
+}
+
+fn cancel_random_setup(_: On<Activate>, mut next: ResMut<NextState<AppState>>) {
+    next.set(AppState::MainMenu);
 }
 
 fn bind_random_setup_labels(
@@ -420,9 +419,6 @@ fn accept_random_setup(
     retail: Res<crate::RetailAssetsResource>,
     mut start: RandomStart,
 ) {
-    if start.navigation.is_leaving_screen() {
-        return;
-    }
     // TSetupRandomMapPicture resolves duplicate names before PickGender.
     let localized = &start.names.0.localized_nation_names;
     let selected = start.preview.nation.nation();
@@ -543,8 +539,8 @@ impl RandomStart<'_, '_> {
     }
 }
 
-fn open_planet_seed_dialog(commands: &mut Commands) {
-    let (modal, _window) = spawn_modal_window(commands, generated::linger_954());
+fn open_planet_seed_dialog(_: On<Activate>, mut commands: Commands) {
+    let (modal, _window) = spawn_modal_window(&mut commands, generated::linger_954());
     commands
         .entity(modal)
         .insert((PlanetSeedDialogRoot, DespawnOnExit(AppState::RandomSetup)));
@@ -818,12 +814,21 @@ mod tests {
             .get_resource_ref::<RandomSetupPreview>()
             .unwrap()
             .last_changed();
-        press(&mut app, OKAY);
+        // A late globe or cancel activation belongs to the retiring setup.
+        // Changing the planet here would detach the draft from this game.
+        for tag in [OKAY, fourcc!("glob"), fourcc!("cncl")] {
+            let entity = tagged(app.world_mut(), tag);
+            app.world_mut().trigger(Activate { entity });
+        }
+        app.update();
         assert_eq!(screen(&app), AppState::CitySite);
         let saved = GamePreferences::load(saves.path());
         assert_eq!(saved.country_name.as_deref(), Some("Atlantis"));
         assert_eq!(saved.setup_difficulty(), Difficulty::Normal);
         assert!(!saved.automatic_help());
+        // The intro owns input until its confirmation.
+        press(&mut app, fourcc!("canc"));
+        assert_eq!(screen(&app), AppState::CitySite);
         press(&mut app, OKAY);
         press(&mut app, fourcc!("quer"));
         press(&mut app, fourcc!("char"));

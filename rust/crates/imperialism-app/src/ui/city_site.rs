@@ -6,7 +6,7 @@ use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::{RetailTree, retail_text_color, retail_text_style};
 use crate::ui::retail_raster::IndexedRasterExt;
 use crate::ui::retail_resources::ResourceKindRetailResources;
-use crate::ui::session::TurnNavigation;
+use crate::ui::session::{TurnNavigation, screen_accepts_input};
 use crate::ui::strategic_map::{
     MapHover, StrategicBaseTerrainCanvas, StrategicTerrainArt, StrategicUnitSprites, bind_minimap,
     bind_strategic_base_terrain, compose_city_site_terrain, draw_city_site_selection,
@@ -136,7 +136,7 @@ fn bind_city_site(
     commands
         .entity(map_entity)
         .insert(CitySiteHover::default())
-        .observe(on_city_site_map_click);
+        .observe(on_city_site_map_click.run_if(screen_accepts_input()));
     spawn_linger_dialog(&mut commands, CitySiteIntro, AppState::CitySite);
 }
 
@@ -147,12 +147,9 @@ fn bind_city_site_controls(
     assets: &RetailAssetsResource,
 ) {
     bind_query_floater_control(commands, root, tree);
-    let cancel = tree.find(root, fourcc!("canc"));
-    commands.entity(cancel).observe(
-        |_: On<Activate>, mut next_state: ResMut<NextState<AppState>>| {
-            next_state.set(AppState::RandomSetup);
-        },
-    );
+    commands
+        .entity(tree.find(root, fourcc!("canc")))
+        .observe(cancel_city_site.run_if(screen_accepts_input()));
     // HoverHelpBar + recovered curs style come from codegen / Windows deltas.
     bind_hover_help_texts(
         commands,
@@ -168,6 +165,10 @@ fn bind_city_site_controls(
             (fourcc!("quer"), assets.ui_string(0x2730, 3)),
         ],
     );
+}
+
+fn cancel_city_site(_: On<Activate>, mut next: ResMut<NextState<AppState>>) {
+    next.set(AppState::RandomSetup);
 }
 
 fn bind_city_site_intro(

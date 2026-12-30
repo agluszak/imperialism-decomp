@@ -1,6 +1,7 @@
 use super::RetailUiAssets;
 use super::random_setup::RandomSetupPreview;
 use super::retail::RetailTree;
+use super::session::screen_accepts_input;
 use crate::AppState;
 use bevy::math::Rect;
 use bevy::picking::events::PointerClick;
@@ -53,7 +54,7 @@ pub(super) fn bind_random_setup_map(
     commands
         .entity(map)
         .insert(ImageNode::default())
-        .observe(on_map_preview_click);
+        .observe(on_map_preview_click.run_if(screen_accepts_input()));
     let atlas = assets.keyed_picture(FLAG_ATLAS_PICTURE, OFF_MAP_PALETTE);
     commands.entity(flag).insert(ImageNode::new(atlas));
     commands
