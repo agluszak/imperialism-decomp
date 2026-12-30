@@ -345,6 +345,33 @@ fn minor_non_aggression_pact_is_accepted_immediately() {
 }
 
 #[test]
+fn loaded_proposal_queue_keeps_its_full_cursor_until_the_next_letter() {
+    let mut state = game_state();
+    let player = major(0);
+    let source = nation(1);
+    let proposal = DiplomacyProposal {
+        source,
+        policy: DiplomacyPolicy::NonAggressionPact,
+    };
+    state.pending.nations[player].proposals = vec![proposal; 257];
+    state.do_diplomacy();
+    for index in 0..257 {
+        assert_eq!(
+            state.continuation,
+            TurnContinuation::DiplomacyOffer {
+                nation: player,
+                index
+            }
+        );
+        state.resolve_diplomacy_prompt(false);
+    }
+    assert_eq!(
+        state.diplomacy_phase_result(),
+        DiplomacyPhaseResult::Resolved
+    );
+}
+
+#[test]
 fn human_offer_stops_for_a_reply_and_accepting_forms_the_alliance() {
     let mut state = game_state();
     state.nations.majors[&major(1)] = computer_major();
@@ -361,7 +388,6 @@ fn human_offer_stops_for_a_reply_and_accepting_forms_the_alliance() {
         prompt,
         DiplomacyOfferPrompt {
             nation: major(0),
-            index: 0,
             source: nation(1),
             policy: DiplomacyPolicy::Alliance,
         }
@@ -565,6 +591,11 @@ fn declaring_war_on_an_independent_minor_stops_for_the_favorite_human() {
         DiplomacyPhaseResult::WarJoin(prompt) => prompt,
         other => panic!("expected a war-join prompt, got {other:?}"),
     };
+    let encoded = serde_json::to_string(&state.diplomacy_phase_result()).unwrap();
+    assert_eq!(
+        serde_json::from_str::<DiplomacyPhaseResult>(&encoded).unwrap(),
+        DiplomacyPhaseResult::WarJoin(prompt)
+    );
     assert_eq!(prompt.kind, DiplomacyWarJoinKind::DefendMinor);
     assert_eq!(prompt.nation, major(0));
     assert_eq!(prompt.target, nation(7));

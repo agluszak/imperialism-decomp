@@ -1235,7 +1235,11 @@ fn diplomacy_offer_message(
         DiplomacyPolicy::PeaceTreaty if prompt.warns_of_entanglements(state) => (0x274a, 9),
         DiplomacyPolicy::PeaceTreaty => (0x274a, 3),
         DiplomacyPolicy::JoinEmpireWithWarEntanglements => (0x274a, 4),
-        other => unreachable!("non-offer diplomacy policy {other:?}"),
+        // A saved proposal queue can also contain unilateral orders.
+        // TOffersPanelView::PoseOffer opens the sheet with no template for these.
+        DiplomacyPolicy::DeclareWar
+        | DiplomacyPolicy::BuildConsulate
+        | DiplomacyPolicy::BuildEmbassy => return String::new(),
     };
     assets.fill_brackets(&assets.get_string(group, index), &[&target, &target])
 }
@@ -2202,6 +2206,34 @@ mod tests {
             screens.single(app.world())?.mode.topic(),
             DiplomacyTopic::Treaties
         );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn loaded_unilateral_order_keeps_an_empty_sheet_and_resumes_at_the_next_offer()
+    -> anyhow::Result<()> {
+        let mut parts = fixture_parts();
+        let player = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
+        let source = MajorNationId::all()
+            .find(|&nation| nation != player)
+            .unwrap()
+            .nation();
+        parts.pending.nations[player].proposals =
+            [DiplomacyPolicy::BuildEmbassy, DiplomacyPolicy::Alliance]
+                .map(|policy| DiplomacyProposal { source, policy })
+                .into();
+        let mut state = GameState::from_parts(parts);
+        assert_eq!(state.finish_player_orders(true), TurnStop::DiplomacyOffer);
+        let (mut app, _) = diplomacy_app(state)?;
+        let mut letters = app.world_mut().query::<(&DiplomacyLetter, &Text)>();
+        let (letter, text) = letters.single(app.world())?;
+        assert!(text.0.is_empty());
+        let reject = letter.reject;
+        activate(&mut app, reject);
+        let (letter, text) = letters.single(app.world())?;
+        assert_eq!(letter.reject, reject);
+        assert!(!text.0.is_empty());
         Ok(())
     }
 

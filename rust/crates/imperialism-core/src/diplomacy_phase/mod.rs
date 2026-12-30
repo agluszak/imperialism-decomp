@@ -60,10 +60,11 @@ impl GameState {
     pub fn diplomacy_phase_result(&self) -> DiplomacyPhaseResult {
         match self.continuation {
             TurnContinuation::DiplomacyOffer { nation, index } => {
-                let proposal = self.pending.nations[nation].proposals[usize::from(index)];
+                let Some(proposal) = self.pending.nations[nation].proposals.get(index) else {
+                    return DiplomacyPhaseResult::Resolved;
+                };
                 DiplomacyPhaseResult::Offer(DiplomacyOfferPrompt {
                     nation,
-                    index,
                     source: proposal.source,
                     policy: proposal.policy,
                 })
@@ -74,17 +75,17 @@ impl GameState {
     }
 
     pub(crate) fn resolve_diplomacy_prompt(&mut self, accept: bool) {
-        self.continuation = match std::mem::take(&mut self.continuation) {
+        self.continuation = match self.continuation {
             TurnContinuation::DiplomacyOffer { nation, index } => {
-                let index = usize::from(index);
-                self.apply_human_offer_decision(nation, index, accept);
+                let proposal = self.pending.nations[nation].proposals[index];
+                self.apply_offer_decision(nation, proposal, accept);
                 self.reply_to_diplomacy_offers_from(nation.get(), index + 1)
             }
             TurnContinuation::DiplomacyWarJoin(prompt) => {
                 self.apply_war_join_decision(prompt, accept);
                 self.continue_war_reactions(prompt.source, prompt.target, prompt.cursor)
             }
-            other => panic!("diplomacy reply requires a pending letter, got {other:?}"),
+            ref other => panic!("diplomacy reply requires a pending letter, got {other:?}"),
         };
     }
 

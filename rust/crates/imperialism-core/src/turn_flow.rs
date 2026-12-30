@@ -254,7 +254,7 @@ pub enum TurnContinuation {
     None,
     DiplomacyOffer {
         nation: MajorNationId,
-        index: u8,
+        index: usize,
     },
     DiplomacyWarJoin(DiplomacyWarJoinPrompt),
     Trade(crate::TradeSession),
