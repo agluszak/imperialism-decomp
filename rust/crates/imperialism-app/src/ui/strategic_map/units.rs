@@ -469,6 +469,23 @@ fn load_civilian_pictures(
         .map(|picture| vec![first_tile_frame(picture)])
 }
 
+/// TMapMgr::GetUnitOffset selects a static 64-pixel frame for the ledger.
+pub(super) fn civilian_ledger_picture(unit: &CivilianUnitState) -> Option<PictureId> {
+    if unit.registered() {
+        return Some(PictureId::new(0x226));
+    }
+    // TMacViewMgr skips the fisherman slot in each atlas group.
+    if unit.unit_type() == CivilianUnitKind::Fisherman {
+        return None;
+    }
+    let pose = if unit.order().is_selectable() {
+        CivilianPose::Idle
+    } else {
+        CivilianPose::Working
+    };
+    Some(civilian_picture_id(unit.unit_type(), pose))
+}
+
 fn civilian_picture_id(kind: CivilianUnitKind, pose: CivilianPose) -> PictureId {
     match pose {
         CivilianPose::Idle => CIVILIAN_IDLE_PICTURE_BASE.offset(i16::from(kind.sprite_class())),
@@ -605,7 +622,7 @@ fn compose_unit_sprite(
     }
 }
 
-fn fleet_atlas_picture_id(state: &GameState) -> PictureId {
+pub(super) fn fleet_atlas_picture_id(state: &GameState) -> PictureId {
     let nation = MajorNationId::from_nation(state.turn().active_nation)
         .expect("strategic map requires an active major nation");
     let status = &state.technology().research_status_by_nation[nation];

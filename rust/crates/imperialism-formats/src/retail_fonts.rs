@@ -81,6 +81,31 @@ pub struct ResolvedRetailTextStyle {
     pub underline: bool,
 }
 
+impl ResolvedRetailTextStyle {
+    /// Measure individual glyphs at this style's Windows cell height. Parse the
+    /// font once for all labels in the same list.
+    pub fn glyph_widths(
+        self,
+        bytes: &[u8],
+    ) -> Result<impl Fn(char) -> f32 + '_, RetailFontMetricsError> {
+        let invalid = |_| RetailFontMetricsError::InvalidFont { face: self.face };
+        let font = FontRef::from_index(bytes, 0).map_err(invalid)?;
+        let metrics = font_cell_metrics(self.face, &font)?;
+        let (_, _, cmap) = font
+            .cmap()
+            .map_err(invalid)?
+            .best_subtable()
+            .ok_or(RetailFontMetricsError::InvalidFont { face: self.face })?;
+        let hmtx = font.hmtx().map_err(invalid)?;
+        let scale = metrics.em_pixel_size(self.logical_pixel_height) as f32
+            / f32::from(metrics.units_per_em.max(1));
+        Ok(move |ch| {
+            let glyph = cmap.map_codepoint(ch).unwrap_or_default();
+            f32::from(hmtx.advance(glyph).unwrap_or_default()) * scale
+        })
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RetailTextStyleError {
     #[error(
@@ -203,6 +228,14 @@ pub fn decode_retail_font_cell_metrics(
 ) -> Result<RetailFontCellMetrics, RetailFontMetricsError> {
     let invalid = |_| RetailFontMetricsError::InvalidFont { face };
     let font = FontRef::from_index(bytes, 0).map_err(invalid)?;
+    font_cell_metrics(face, &font)
+}
+
+fn font_cell_metrics(
+    face: RetailFontFace,
+    font: &FontRef<'_>,
+) -> Result<RetailFontCellMetrics, RetailFontMetricsError> {
+    let invalid = |_| RetailFontMetricsError::InvalidFont { face };
     let head = font.head().map_err(invalid)?;
     let hhea = font.hhea().map_err(invalid)?;
     let maxp = font.maxp().map_err(invalid)?;
