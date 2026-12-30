@@ -24,42 +24,38 @@ pub const TRANSPORT_GAUGE_FULL_PALETTE: u8 = 0x34;
 const CAPACITY_FILL_PALETTE: u8 = TRANSPORT_GAUGE_PARTIAL_PALETTE;
 const ALLOCATION_FILL_PALETTE: u8 = 0x3a;
 
-/// Child refs for a transport-gauge hierarchy.
+/// The track is static. Only the fill and optional limit change at runtime.
 #[derive(Component, FromTemplate, Clone, Copy)]
 pub struct TransportGaugeParts {
-    pub track: Entity,
     pub fill: Entity,
     #[template(built_in)]
     pub limit: Option<Entity>,
+}
+
+fn gauge_strip(left: f32, width: f32, palette: u8) -> impl Scene {
+    bsn! {
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(left),
+            top: px(TRACK_TOP),
+            width: px(width),
+            height: px(TRACK_HEIGHT),
+        }
+        @retail_background_color(palette)
+        Pickable::IGNORE
+    }
 }
 
 /// Capacity (`tota`) gauge row: parts, private track/fill, then recovered siblings.
 pub fn transport_capacity_gauge(owner_left: i32, recovered: impl SceneList) -> impl Scene {
     let track_left = transport_gauge_track_left(owner_left);
     bsn! {
-        TransportGaugeParts { track: #Track, fill: #Fill }
+        TransportGaugeParts { fill: #Fill }
         Children [
-            #Track
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(track_left),
-                top: px(TRACK_TOP),
-                width: px(TRACK_WIDTH),
-                height: px(TRACK_HEIGHT),
-            }
-            @retail_background_color(TRACK_BG_PALETTE)
-            Pickable::IGNORE
+            @gauge_strip(track_left, TRACK_WIDTH, TRACK_BG_PALETTE)
             --
             #Fill
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(track_left),
-                top: px(TRACK_TOP),
-                width: px(0.0),
-                height: px(TRACK_HEIGHT),
-            }
-            @retail_background_color(CAPACITY_FILL_PALETTE)
-            Pickable::IGNORE
+            @gauge_strip(track_left, 0.0, CAPACITY_FILL_PALETTE)
             --
             {recovered}
         ]
@@ -70,29 +66,12 @@ pub fn transport_capacity_gauge(owner_left: i32, recovered: impl SceneList) -> i
 pub fn transport_allocation_gauge(owner_left: i32, recovered: impl SceneList) -> impl Scene {
     let track_left = transport_gauge_track_left(owner_left);
     bsn! {
-        TransportGaugeParts { track: #Track, fill: #Fill, limit: OptionTemplate::Some(#Limit) }
+        TransportGaugeParts { fill: #Fill, limit: OptionTemplate::Some(#Limit) }
         Children [
-            #Track
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(track_left),
-                top: px(TRACK_TOP),
-                width: px(TRACK_WIDTH),
-                height: px(TRACK_HEIGHT),
-            }
-            @retail_background_color(TRACK_BG_PALETTE)
-            Pickable::IGNORE
+            @gauge_strip(track_left, TRACK_WIDTH, TRACK_BG_PALETTE)
             --
             #Fill
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(track_left),
-                top: px(TRACK_TOP),
-                width: px(0.0),
-                height: px(TRACK_HEIGHT),
-            }
-            @retail_background_color(ALLOCATION_FILL_PALETTE)
-            Pickable::IGNORE
+            @gauge_strip(track_left, 0.0, ALLOCATION_FILL_PALETTE)
             --
             #Limit
             Node {
@@ -138,8 +117,6 @@ pub fn transport_gauge_width(value: i16, total: i16) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::asset::AssetPlugin;
-    use bevy::scene::ScenePlugin;
 
     #[test]
     fn transport_gauge_track_left_follows_refresh_rule() {
@@ -156,40 +133,59 @@ mod tests {
     }
 
     #[test]
-    fn production_gauges_resolve_optional_limit_parts() {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default(), ScenePlugin));
-        let capacity = app
-            .world_mut()
-            .spawn_scene(bsn! {
-                TransportGaugeParts { track: #Track, fill: #Fill }
-                Children [#Track -- #Fill]
-            })
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn production_gauges_keep_private_parts_before_recovered_controls() -> anyhow::Result<()> {
+        let mut app = crate::ui::test_support::retail_app(crate::AppState::Transport)?;
+        let world = app.world_mut();
+        let capacity = world
+            .spawn_scene(transport_capacity_gauge(
+                325,
+                bsn_list! { Text("capacity") },
+            ))
             .expect("capacity gauge scene")
             .id();
-        let allocation = app
-            .world_mut()
-            .spawn_scene(bsn! {
-                TransportGaugeParts { track: #Track, fill: #Fill, limit: OptionTemplate::Some(#Limit) }
-                Children [#Track -- #Fill -- #Limit]
-            })
+        let allocation = world
+            .spawn_scene(transport_allocation_gauge(
+                70,
+                bsn_list! { Text("allocation") },
+            ))
             .expect("allocation gauge scene")
             .id();
-        app.update();
-
-        assert_eq!(
-            app.world()
-                .get::<TransportGaugeParts>(capacity)
-                .unwrap()
-                .limit,
-            None
-        );
-        let limit = app
-            .world()
-            .get::<TransportGaugeParts>(allocation)
-            .unwrap()
-            .limit
-            .expect("allocation gauge limit");
-        assert!(app.world().get_entity(limit).is_ok());
+        world.flush();
+        let assets = world.resource::<crate::RetailAssetsResource>();
+        for (root, left, palette, caption) in [
+            (capacity, 93, CAPACITY_FILL_PALETTE, "capacity"),
+            (allocation, 97, ALLOCATION_FILL_PALETTE, "allocation"),
+        ] {
+            let parts = world.get::<TransportGaugeParts>(root).unwrap();
+            let children = world.get::<Children>(root).unwrap();
+            for child in [children[0], parts.fill] {
+                assert_eq!(world.get::<Visibility>(child), Some(&Visibility::Inherited));
+            }
+            let track = world.get::<Node>(children[0]).unwrap();
+            assert_eq!(track.left, px(left));
+            assert_eq!(track.width, px(TRACK_WIDTH));
+            assert_eq!(children[1], parts.fill);
+            let fill = world.get::<Node>(parts.fill).unwrap();
+            assert_eq!(fill.left, track.left);
+            assert_eq!(fill.width, px(0));
+            assert_eq!(
+                world.get::<BackgroundColor>(parts.fill).unwrap().0,
+                assets.palette_color(palette),
+            );
+            let text_index = if root == allocation {
+                assert_eq!(parts.limit, Some(children[2]));
+                assert_eq!(
+                    world.get::<Visibility>(children[2]),
+                    Some(&Visibility::Hidden)
+                );
+                3
+            } else {
+                assert_eq!(parts.limit, None);
+                2
+            };
+            assert_eq!(world.get::<Text>(children[text_index]).unwrap().0, caption);
+        }
+        Ok(())
     }
 }
