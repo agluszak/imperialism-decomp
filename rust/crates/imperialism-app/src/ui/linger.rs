@@ -1,5 +1,6 @@
 use super::generated;
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets, absolute_node};
+use super::widgets::set_control_visible;
 use super::window::{bind_dialog_choice, bind_modal_keys, queue_screen_menu, spawn_modal_window};
 use crate::AppState;
 use bevy::prelude::*;
@@ -171,9 +172,7 @@ impl LingerControls {
     ) {
         self.set_body(commands, assets, body);
         // The recovered cancel button has no action on a one-button notice.
-        commands
-            .entity(self.cancel)
-            .insert((Visibility::Hidden, InteractionDisabled));
+        set_control_visible(commands, self.cancel, false);
     }
 
     /// Confirmations allow both the default action and an explicit cancellation.
@@ -184,10 +183,7 @@ impl LingerControls {
         body: impl AsRef<str>,
     ) {
         self.set_body(commands, assets, body);
-        commands
-            .entity(self.cancel)
-            .insert(Visibility::Inherited)
-            .remove::<InteractionDisabled>();
+        set_control_visible(commands, self.cancel, true);
     }
 
     fn set_body(&self, commands: &mut Commands, assets: &RetailTextAssets, text: impl AsRef<str>) {

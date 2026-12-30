@@ -133,6 +133,16 @@ pub(super) fn window_accepts_input(root: Entity) -> impl Fn(ModalWindows) -> boo
     move |windows| windows.foreground().is_none_or(|modal| modal == root)
 }
 
+/// A focused control can receive activation after its page or window is hidden.
+pub(super) fn window_control_accepts_input(
+    root: Entity,
+    control: Entity,
+) -> impl SystemCondition<()> {
+    window_accepts_input(root)
+        .and_then(super::session::no_pending_transition)
+        .and_then(move |enabled: EnabledControls| enabled.contains(control))
+}
+
 pub fn window_position(node: &Node) -> IVec2 {
     IVec2::new(px_coord(node.left), px_coord(node.top))
 }

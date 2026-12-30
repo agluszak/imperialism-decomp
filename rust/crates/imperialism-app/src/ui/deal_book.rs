@@ -5,7 +5,8 @@ use super::game_shell::bind_game_status_display;
 use super::generated;
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, absolute_node};
-use super::session::{TurnResponse, screen_accepts_input};
+use super::session::{TurnResponse, screen_accepts_input, screen_control_accepts_input};
+use super::widgets::set_control_visible;
 use crate::AppState;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -220,25 +221,20 @@ fn bind_deal_book(
 }
 
 fn bind_page_button(commands: &mut Commands, button: Entity, forward: bool) {
-    let turn = move |activate: On<Activate>,
-                     enabled: Query<(), Without<InteractionDisabled>>,
-                     children: Query<&Children>,
-                     mut view: Single<&mut DealBookView>| {
-        let Some(page) = view.page else { return };
-        if !enabled.contains(activate.entity) {
-            return;
-        }
-        // A second activation can arrive before the corners are redrawn.
-        if forward && page < view.last_page(&children) {
-            view.page = Some(page + 1);
-        } else if !forward && page > 0 {
-            view.page = Some(page - 1);
-        }
-    };
+    let turn =
+        move |_: On<Activate>, children: Query<&Children>, mut view: Single<&mut DealBookView>| {
+            let Some(page) = view.page else { return };
+            // A second activation can arrive before the corners are redrawn.
+            if forward && page < view.last_page(&children) {
+                view.page = Some(page + 1);
+            } else if !forward && page > 0 {
+                view.page = Some(page - 1);
+            }
+        };
     commands
         .entity(button)
         .insert((UiButton, Visibility::Hidden, InteractionDisabled))
-        .observe(turn.run_if(screen_accepts_input()));
+        .observe(turn.run_if(screen_control_accepts_input(button)));
 }
 
 fn on_deal_book_close(_activate: On<Activate>, turn: TurnResponse) {
@@ -443,15 +439,9 @@ fn show_page(
             set_visible(&mut visibilities, entity, index == page);
         }
     }
-    set_page_button(
+    set_control_visible(&mut commands, screen.page_previous, page > 0);
+    set_control_visible(
         &mut commands,
-        &mut visibilities,
-        screen.page_previous,
-        page > 0,
-    );
-    set_page_button(
-        &mut commands,
-        &mut visibilities,
         screen.page_next,
         page < view.last_page(&children),
     );
@@ -928,19 +918,6 @@ fn set_visible(visibilities: &mut Query<&mut Visibility>, entity: Entity, visibl
         });
 }
 
-fn set_page_button(
-    commands: &mut Commands,
-    visibilities: &mut Query<&mut Visibility>,
-    entity: Entity,
-    enabled: bool,
-) {
-    set_visible(visibilities, entity, enabled);
-    if enabled {
-        commands.entity(entity).remove::<InteractionDisabled>();
-    } else {
-        commands.entity(entity).insert(InteractionDisabled);
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1014,7 +991,8 @@ mod tests {
 
     #[test]
     fn page_corners_respect_disabled_state_and_bound_repeated_activations_without_a_session() {
-        let mut world = World::new();
+        let mut app = crate::ui::test_support::scene_app();
+        let world = app.world_mut();
         world.init_resource::<NextState<AppState>>();
         let spread = world.spawn_empty().id();
         world.spawn(ChildOf(spread));
@@ -1027,12 +1005,15 @@ mod tests {
                 category: [spread, Entity::PLACEHOLDER],
             })
             .id();
-        let previous = world.spawn_empty().id();
-        let next = world.spawn_empty().id();
+        let previous = world.spawn(Node::default()).id();
+        let next = world.spawn(Node::default()).id();
         let history = world.spawn_empty().observe(on_deal_book_history).id();
         bind_page_button(&mut world.commands(), previous, false);
         bind_page_button(&mut world.commands(), next, true);
         world.flush();
+        world.entity_mut(next).insert(Visibility::Inherited);
+        app.update();
+        let world = app.world_mut();
 
         world.trigger(Activate { entity: next });
         assert_eq!(world.get::<DealBookView>(root).unwrap().page, Some(0));
@@ -1043,6 +1024,12 @@ mod tests {
         world.trigger(Activate { entity: previous });
         assert_eq!(world.get::<DealBookView>(root).unwrap().page, Some(1));
         world.entity_mut(previous).remove::<InteractionDisabled>();
+        // Direct activation also has to respect hidden corners.
+        world.trigger(Activate { entity: previous });
+        assert_eq!(world.get::<DealBookView>(root).unwrap().page, Some(1));
+        world.entity_mut(previous).insert(Visibility::Inherited);
+        app.update();
+        let world = app.world_mut();
         world.trigger(Activate { entity: previous });
         world.trigger(Activate { entity: previous });
         assert_eq!(world.get::<DealBookView>(root).unwrap().page, Some(0));

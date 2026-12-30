@@ -22,7 +22,7 @@ pub(super) use button::{
     retail_pressed_overlay, retail_radio_text_fill,
 };
 pub(super) use numbered_arrow::{NumberedArrowParts, retail_numbered_arrow};
-pub(super) use page_corner::RetailPageCorner;
+pub(super) use page_corner::{RetailPageCorner, bind_paged_rows};
 pub(super) use placard::{
     PlacardParts, placard_text_layout, retail_army_placard, retail_placard, retail_ship_placard,
 };
@@ -33,6 +33,20 @@ pub(super) use transport_gauge::{
     TransportGaugeParts, transport_allocation_gauge, transport_capacity_gauge,
     transport_gauge_width,
 };
+
+/// Keep the control's interaction state in sync with its local visibility.
+pub(super) fn set_control_visible(commands: &mut Commands, entity: Entity, visible: bool) {
+    if visible {
+        commands
+            .entity(entity)
+            .insert(Visibility::Inherited)
+            .remove::<InteractionDisabled>();
+    } else {
+        commands
+            .entity(entity)
+            .insert((Visibility::Hidden, InteractionDisabled));
+    }
+}
 
 /// Keyboard shortcuts, direct activation and held repeats bypass pointer picking.
 #[derive(SystemParam)]

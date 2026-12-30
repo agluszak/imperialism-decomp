@@ -9,13 +9,13 @@ use crate::ui::retail::palette::view_mgr_color;
 use crate::ui::retail::raster::IndexedRasterExt;
 use crate::ui::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
 use crate::ui::session::screen_control_accepts_input;
+use crate::ui::widgets::set_control_visible;
 use crate::ui::window::{
     CaptionedWindowParts, bind_captioned_close, bind_modal_keys, dismiss_on_activate,
     set_window_position, spawn_modal_window,
 };
 use crate::ui::{GameSession, generated};
 use bevy::prelude::*;
-use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 use imperialism_core::*;
 use imperialism_formats::{FourCc, RetailTextStylePreset, SoundId, fourcc};
@@ -299,19 +299,12 @@ fn render_terrain(
     // A new tile always refreshes the description, even if topic zero was selected.
     view.selected = 0;
     for (index, entity) in view.topics.into_iter().enumerate() {
-        let mut button = commands.entity(entity);
-        match help.topics.get(index) {
-            None | Some(0) => {
-                button.insert((Visibility::Hidden, InteractionDisabled));
-            }
-            Some(&id) => {
-                button
-                    .insert((
-                        Visibility::Inherited,
-                        Text::new(assets.ui_string(0x2755, id)),
-                    ))
-                    .remove::<InteractionDisabled>();
-            }
+        let id = help.topics.get(index).copied().unwrap_or_default();
+        set_control_visible(&mut commands, entity, id != 0);
+        if id != 0 {
+            commands
+                .entity(entity)
+                .insert(Text::new(assets.ui_string(0x2755, id)));
         }
     }
     commands

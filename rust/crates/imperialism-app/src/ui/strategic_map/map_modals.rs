@@ -11,7 +11,11 @@ use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::resources::ShipTypeRetailResources;
 use crate::ui::retail::{RetailTextAssets, RetailTree, absolute_node};
-use crate::ui::window::{DialogChoice, bind_modal_keys, dismiss_on_activate, spawn_modal_window};
+use crate::ui::widgets::bind_paged_rows;
+use crate::ui::window::{
+    DialogChoice, bind_modal_keys, dismiss_on_activate, spawn_modal_window,
+    window_control_accepts_input,
+};
 use crate::ui::{RetailUiAssets, format_currency};
 use bevy::prelude::*;
 use bevy::text::LineHeight;
@@ -51,15 +55,6 @@ const MINI_ROSTER_LAYOUT: RosterLayout = RosterLayout {
 
 #[derive(Component)]
 struct CivilianLedger;
-
-#[derive(Component)]
-struct PagedRows {
-    current: usize,
-    rows_per_page: usize,
-    rows: Vec<Entity>,
-    previous: Entity,
-    next: Entity,
-}
 
 #[derive(Component)]
 enum CivilianModal {
@@ -223,11 +218,11 @@ fn bind_added_civilian_ledgers(
             let row = roster.spawn_row(&mut commands, format!("{name}\n{location}"));
             // TMiniCivView selects the tile. Resolve its current stack on activation.
             commands.entity(row).insert(Button).observe(
-                move |_: On<Activate>,
-                      mut map: ResMut<StrategicMapSession>,
-                      mut session: ResMut<GameSession>,
-                      mut commands: Commands,
-                      mut audio: RetailAudioAssets| {
+                (move |_: On<Activate>,
+                       mut map: ResMut<StrategicMapSession>,
+                       mut session: ResMut<GameSession>,
+                       mut commands: Commands,
+                       mut audio: RetailAudioAssets| {
                     map.view.center_on(&session.game, tile);
                     let nation = session.game.turn().active_nation;
                     if let Some((id, unit)) = session.game.civilian_on_tile_for_nation(tile, nation)
@@ -238,10 +233,11 @@ fn bind_added_civilian_ledgers(
                         audio.play(&mut commands, SoundId::new(0x2338));
                     }
                     commands.entity(root).try_despawn();
-                },
+                })
+                .run_if(window_control_accepts_input(root, row)),
             );
         }
-        roster.bind(&mut commands, root, &tree);
+        roster.bind(&mut commands, root);
     }
 }
 
@@ -799,10 +795,10 @@ fn bind_added_garrisons(
             if !row.militia {
                 let unit = row.unit;
                 commands.entity(row_entity).insert(Button).observe(
-                    move |activate: On<Activate>,
-                          mut texts: Query<&mut Text>,
-                          mut session: ResMut<GameSession>,
-                          assets: Res<crate::RetailAssetsResource>| {
+                    (move |activate: On<Activate>,
+                           mut texts: Query<&mut Text>,
+                           mut session: ResMut<GameSession>,
+                           assets: Res<crate::RetailAssetsResource>| {
                         session.game.toggle_garrison_unit_ready(unit);
                         let Some(state) = session.game.military_unit(unit) else {
                             return;
@@ -811,11 +807,12 @@ fn bind_added_garrisons(
                         if let Ok(mut text) = texts.get_mut(activate.entity) {
                             text.0 = format!("{}\n{kind}", state.name());
                         }
-                    },
+                    })
+                    .run_if(window_control_accepts_input(root, row_entity)),
                 );
             }
         }
-        roster.bind(&mut commands, root, &tree);
+        roster.bind(&mut commands, root);
     }
 }
 
@@ -841,16 +838,17 @@ fn bind_added_army_rosters(
             let row_entity =
                 roster.spawn_row(&mut commands, format!("{}\n{}", row.name, row.city_name));
             commands.entity(row_entity).insert(Button).observe(
-                move |_: On<Activate>,
-                      mut map: ResMut<StrategicMapSession>,
-                      mut session: ResMut<GameSession>,
-                      mut commands: Commands| {
+                (move |_: On<Activate>,
+                       mut map: ResMut<StrategicMapSession>,
+                       mut session: ResMut<GameSession>,
+                       mut commands: Commands| {
                     map.select_army(&mut session.game, province);
                     commands.entity(root).try_despawn();
-                },
+                })
+                .run_if(window_control_accepts_input(root, row_entity)),
             );
         }
-        roster.bind(&mut commands, root, &tree);
+        roster.bind(&mut commands, root);
     }
 }
 
@@ -1032,10 +1030,10 @@ fn bind_added_navy_rosters(
             match kind {
                 NavyRosterKind::Nation => {
                     commands.entity(row_entity).insert(Button).observe(
-                        move |_: On<Activate>,
-                              mut map: ResMut<StrategicMapSession>,
-                              mut session: ResMut<GameSession>,
-                              mut commands: Commands| {
+                        (move |_: On<Activate>,
+                               mut map: ResMut<StrategicMapSession>,
+                               mut session: ResMut<GameSession>,
+                               mut commands: Commands| {
                             match session
                                 .game
                                 .select_navy_roster_ship(map.selection.navy(), ship)
@@ -1052,7 +1050,8 @@ fn bind_added_navy_rosters(
                                 None => {}
                             }
                             commands.entity(root).try_despawn();
-                        },
+                        })
+                        .run_if(window_control_accepts_input(root, row_entity)),
                     );
                 }
                 NavyRosterKind::TaskForce(force) => {
@@ -1069,9 +1068,9 @@ fn bind_added_navy_rosters(
                             TextColor(Color::BLACK),
                         ))
                         .observe(
-                            move |activate: On<Activate>,
-                                  mut session: ResMut<GameSession>,
-                                  mut texts: Query<&mut Text>| {
+                            (move |activate: On<Activate>,
+                                   mut session: ResMut<GameSession>,
+                                   mut texts: Query<&mut Text>| {
                                 if let Some(selected) =
                                     session.game.toggle_task_force_ship(force, ship)
                                     && let Ok(mut text) = texts.get_mut(activate.entity)
@@ -1079,12 +1078,13 @@ fn bind_added_navy_rosters(
                                     text.0.clear();
                                     text.0.push_str(navy_selection_marker(selected));
                                 }
-                            },
+                            })
+                            .run_if(window_control_accepts_input(root, row_entity)),
                         );
                 }
             }
         }
-        roster.bind(&mut commands, root, &tree);
+        roster.bind(&mut commands, root);
     }
 }
 
@@ -1134,6 +1134,21 @@ fn paged_navy_roster() -> (GameState, TaskForceId, ShipId) {
 }
 
 #[cfg(test)]
+fn navy_roster_controls(app: &mut App) -> anyhow::Result<[Entity; 3]> {
+    use bevy::ecs::system::RunSystemOnce;
+    let root = app
+        .world_mut()
+        .query_filtered::<Entity, With<NavyRosterDialog>>()
+        .single(app.world())?;
+    Ok(app
+        .world_mut()
+        .run_system_once(move |tree: RetailTree| {
+            [fourcc!("page"), fourcc!("rcor"), fourcc!("lcor")].map(|tag| tree.find(root, tag))
+        })
+        .unwrap())
+}
+
+#[cfg(test)]
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn national_roster_resolves_ship_membership_when_activated() -> anyhow::Result<()> {
@@ -1153,8 +1168,18 @@ fn national_roster_resolves_ship_membership_when_activated() -> anyhow::Result<(
         spawn_navy_roster(&mut app.world_mut().commands(), NavyRosterKind::Nation);
         app.world_mut().flush();
         app.update();
-        let rows = app.world_mut().query::<&PagedRows>().single(app.world())?;
-        let entity = rows.rows[index];
+        let [panel, next, _] = navy_roster_controls(&mut app)?;
+        let entity = app.world().get::<Children>(panel).unwrap()[index];
+        for _ in 0..index / (MINI_ROSTER_LAYOUT.rows_per_column * COLUMNS_PER_PAGE) {
+            app.world_mut().trigger(Activate { entity: next });
+            app.update();
+        }
+        assert!(
+            app.world()
+                .get::<InheritedVisibility>(entity)
+                .unwrap()
+                .get()
+        );
         if cancel_before_activation {
             app.world_mut()
                 .resource_mut::<GameSession>()
@@ -1190,14 +1215,33 @@ fn navy_roster_toggles_the_live_ship_without_resetting_the_second_page() -> anyh
     );
     app.world_mut().flush();
     app.update();
-    let (root, page) = app
-        .world_mut()
-        .query::<(Entity, &PagedRows)>()
-        .single(app.world())?;
-    let row = *page.rows.last().unwrap();
-    let next = page.next;
+    let [panel, next, previous] = navy_roster_controls(&mut app)?;
+    let row = *app.world().get::<Children>(panel).unwrap().last().unwrap();
+    // A keyboard activation can still target a row on an invisible page.
+    app.world_mut().trigger(Activate { entity: row });
+    assert_eq!(
+        app.world()
+            .resource::<GameSession>()
+            .game
+            .task_force(force)
+            .unwrap()
+            .ships()
+            .last(),
+        Some((ship, false))
+    );
     app.world_mut().trigger(Activate { entity: next });
     app.update();
+
+    // A newer modal also blocks both the current row and the page corners.
+    let cover = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
+    app.world_mut().trigger(Activate { entity: row });
+    app.world_mut().trigger(Activate { entity: previous });
+    assert_eq!(
+        app.world().get::<Visibility>(row),
+        Some(&Visibility::Inherited)
+    );
+    assert_eq!(app.world().get::<Text>(row).unwrap().0, "");
+    app.world_mut().despawn(cover);
 
     // Selection may have changed since the observer was bound.
     app.world_mut()
@@ -1207,9 +1251,14 @@ fn navy_roster_toggles_the_live_ship_without_resetting_the_second_page() -> anyh
     for expected in [false, true, false] {
         app.world_mut().trigger(Activate { entity: row });
         app.update();
-        let page = app.world().get::<PagedRows>(root).unwrap();
-        assert_eq!(page.current, 1);
-        assert_eq!(*page.rows.last().unwrap(), row);
+        assert_eq!(
+            app.world().get::<Visibility>(previous),
+            Some(&Visibility::Inherited)
+        );
+        assert_eq!(
+            *app.world().get::<Children>(panel).unwrap().last().unwrap(),
+            row
+        );
         assert_eq!(
             app.world().get::<Visibility>(row),
             Some(&Visibility::Inherited)
@@ -1231,7 +1280,7 @@ fn navy_roster_toggles_the_live_ship_without_resetting_the_second_page() -> anyh
 /// then turn pages by changing visibility on only the outgoing and incoming rows.
 struct RosterBuilder {
     page: Entity,
-    rows: Vec<Entity>,
+    count: usize,
     layout: RosterLayout,
     font: TextFont,
     text_layout: TextLayout,
@@ -1249,7 +1298,7 @@ impl RosterBuilder {
             assets.text_style(RetailTextStylePreset::explicit(3, 0, 12, -2));
         Self {
             page: tree.find(root, fourcc!("page")),
-            rows: Vec::new(),
+            count: 0,
             layout,
             font,
             text_layout,
@@ -1258,135 +1307,75 @@ impl RosterBuilder {
     }
 
     fn spawn_row(&mut self, commands: &mut Commands, text: String) -> Entity {
-        let index = self.rows.len();
+        let index = self.count;
+        self.count += 1;
         let column = index / self.layout.rows_per_column;
         let row = index % self.layout.rows_per_column;
-        let entity = commands
+        commands
             .spawn((
                 Node {
-                    position_type: PositionType::Absolute,
-                    left: px((column % COLUMNS_PER_PAGE) as f32 * ROSTER_ROW_WIDTH),
-                    top: px(row as f32 * self.layout.height),
-                    width: px(ROSTER_ROW_WIDTH),
-                    height: px(self.layout.height),
                     padding: UiRect::all(px(self.layout.padding)),
-                    ..default()
+                    ..absolute_node(
+                        (column % COLUMNS_PER_PAGE) as f32 * ROSTER_ROW_WIDTH,
+                        row as f32 * self.layout.height,
+                        ROSTER_ROW_WIDTH,
+                        self.layout.height,
+                    )
                 },
                 Text::new(text),
                 self.font.clone(),
                 self.text_layout,
                 self.line_height,
                 TextColor(Color::BLACK),
-                if column < COLUMNS_PER_PAGE {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                },
                 ChildOf(self.page),
             ))
-            .id();
-        self.rows.push(entity);
-        entity
+            .id()
     }
 
-    fn bind(self, commands: &mut Commands, root: Entity, tree: &RetailTree) {
-        let page = PagedRows {
-            current: 0,
-            rows_per_page: self.layout.rows_per_column * COLUMNS_PER_PAGE,
-            rows: self.rows,
-            previous: tree.find(root, fourcc!("lcor")),
-            next: tree.find(root, fourcc!("rcor")),
-        };
-        page.bind(commands, root);
-    }
-}
-
-impl PagedRows {
     fn bind(self, commands: &mut Commands, root: Entity) {
-        self.show_arrows(commands);
-        for (button, forward) in [(self.previous, false), (self.next, true)] {
-            commands.entity(button).insert(Button).observe(
-                move |_: On<Activate>, mut pages: Query<&mut PagedRows>, mut commands: Commands| {
-                    let Ok(mut page) = pages.get_mut(root) else {
-                        return;
-                    };
-                    let next = if forward {
-                        page.current + 1
-                    } else {
-                        page.current.saturating_sub(1)
-                    };
-                    if next == page.current || next > page.last() {
-                        return;
-                    }
-                    page.show_rows(&mut commands, Visibility::Hidden);
-                    page.current = next;
-                    page.show_rows(&mut commands, Visibility::Inherited);
-                    page.show_arrows(&mut commands);
-                },
-            );
-        }
-        commands.entity(root).insert(self);
-    }
-
-    fn last(&self) -> usize {
-        self.rows.len().saturating_sub(1) / self.rows_per_page
-    }
-
-    fn show_rows(&self, commands: &mut Commands, visibility: Visibility) {
-        let start = self.current * self.rows_per_page;
-        for &row in self.rows[start..].iter().take(self.rows_per_page) {
-            commands.entity(row).insert(visibility);
-        }
-    }
-
-    fn show_arrows(&self, commands: &mut Commands) {
-        for (entity, visible) in [
-            (self.previous, self.current > 0),
-            (self.next, self.current < self.last()),
-        ] {
-            commands.entity(entity).insert(if visible {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            });
-        }
+        bind_paged_rows(
+            commands,
+            root,
+            [self.page],
+            self.layout.rows_per_column * COLUMNS_PER_PAGE,
+        );
     }
 }
 
 #[cfg(test)]
 #[test]
 fn repeated_roster_arrows_never_split_a_two_column_page() {
-    let mut world = World::new();
-    let root = world.spawn_empty().id();
-    let previous = world.spawn_empty().id();
-    let next = world.spawn_empty().id();
+    use crate::ui::{retail::stub_picture, test_support};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut app = test_support::scene_app();
+    app.init_resource::<NextState<AppState>>();
+    stub_picture(&mut app, 3500);
+    stub_picture(&mut app, 3507);
+    let root = app
+        .world_mut()
+        .spawn_scene(generated::mapview_3500())
+        .unwrap()
+        .id();
     let capacity = CIVILIAN_LAYOUT.rows_per_column * COLUMNS_PER_PAGE;
-    let rows = (0..2 * capacity)
-        .map(|i| {
-            world
-                .spawn(if i < capacity {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                })
-                .id()
+    let [panel, previous, next] = app
+        .world_mut()
+        .run_system_once(move |mut commands: Commands, tree: RetailTree| {
+            let controls =
+                [fourcc!("page"), fourcc!("lcor"), fourcc!("rcor")].map(|tag| tree.find(root, tag));
+            for _ in 0..2 * capacity {
+                commands.spawn((Node::default(), ChildOf(controls[0])));
+            }
+            bind_paged_rows(&mut commands, root, [controls[0]], capacity);
+            controls
         })
-        .collect();
-    PagedRows {
-        current: 0,
-        rows_per_page: capacity,
-        rows,
-        previous,
-        next,
-    }
-    .bind(&mut world.commands(), root);
-    world.flush();
+        .unwrap();
+    app.update();
     for (button, expected) in [(previous, 0), (next, 1), (next, 1), (previous, 0)] {
-        world.trigger(Activate { entity: button });
-        world.flush();
-        let pages = world.get::<PagedRows>(root).unwrap();
-        assert_eq!(pages.current, expected);
-        for (index, &entity) in pages.rows.iter().enumerate() {
+        app.world_mut().trigger(Activate { entity: button });
+        app.update();
+        let world = app.world();
+        for (index, entity) in world.get::<Children>(panel).unwrap().iter().enumerate() {
             assert_eq!(
                 world.get::<Visibility>(entity) == Some(&Visibility::Inherited),
                 index / capacity == expected
