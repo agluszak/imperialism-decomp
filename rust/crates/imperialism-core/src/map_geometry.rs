@@ -44,36 +44,15 @@ impl HexDirection {
     ];
 
     pub(crate) const fn opposite(self) -> Self {
-        match self {
-            Self::NorthEast => Self::SouthWest,
-            Self::East => Self::West,
-            Self::SouthEast => Self::NorthWest,
-            Self::SouthWest => Self::NorthEast,
-            Self::West => Self::East,
-            Self::NorthWest => Self::SouthEast,
-        }
+        Self::ALL[(self as usize + 3) % 6]
     }
 
     pub(crate) const fn next_clockwise(self) -> Self {
-        match self {
-            Self::NorthEast => Self::East,
-            Self::East => Self::SouthEast,
-            Self::SouthEast => Self::SouthWest,
-            Self::SouthWest => Self::West,
-            Self::West => Self::NorthWest,
-            Self::NorthWest => Self::NorthEast,
-        }
+        Self::ALL[(self as usize + 1) % 6]
     }
 
     pub(crate) const fn previous_clockwise(self) -> Self {
-        match self {
-            Self::NorthEast => Self::NorthWest,
-            Self::East => Self::NorthEast,
-            Self::SouthEast => Self::East,
-            Self::SouthWest => Self::SouthEast,
-            Self::West => Self::SouthWest,
-            Self::NorthWest => Self::West,
-        }
+        Self::ALL[(self as usize + 5) % 6]
     }
 
     pub(crate) const fn retail(self) -> u8 {
@@ -81,26 +60,11 @@ impl HexDirection {
     }
 
     pub const fn bit(self) -> u8 {
-        match self {
-            Self::NorthEast => 1,
-            Self::East => 2,
-            Self::SouthEast => 4,
-            Self::SouthWest => 8,
-            Self::West => 16,
-            Self::NorthWest => 32,
-        }
+        1 << self.retail()
     }
 
     pub(crate) fn from_retail(value: i32) -> Option<Self> {
-        match value {
-            0 => Some(Self::NorthEast),
-            1 => Some(Self::East),
-            2 => Some(Self::SouthEast),
-            3 => Some(Self::SouthWest),
-            4 => Some(Self::West),
-            5 => Some(Self::NorthWest),
-            _ => None,
-        }
+        Self::ALL.get(usize::try_from(value).ok()?).copied()
     }
 }
 
@@ -134,26 +98,29 @@ impl MapGeometry {
 
     pub fn neighbor(self, tile: TileId, direction: HexDirection) -> Option<TileId> {
         let (row, column) = self.row_column(tile);
-        let odd_row = row & 1 != 0;
-        let (row_delta, column_delta) = match direction {
-            HexDirection::NorthEast => (-1, i16::from(odd_row)),
+        self.tile_at(self.step((i32::from(row), i32::from(column)), direction))
+    }
+
+    pub(crate) fn tile_at(self, (row, column): (i32, i32)) -> Option<TileId> {
+        self.tile(row.try_into().ok()?, column.try_into().ok()?)
+    }
+
+    /// Keep off-map positions so a spiral can leave the map and step back on.
+    pub(crate) fn step(self, (row, column): (i32, i32), direction: HexDirection) -> (i32, i32) {
+        let odd = row & 1;
+        let (dr, dc) = match direction {
+            HexDirection::NorthEast => (-1, odd),
             HexDirection::East => (0, 1),
-            HexDirection::SouthEast => (1, i16::from(odd_row)),
-            HexDirection::SouthWest => (1, if odd_row { 0 } else { -1 }),
+            HexDirection::SouthEast => (1, odd),
+            HexDirection::SouthWest => (1, odd - 1),
             HexDirection::West => (0, -1),
-            HexDirection::NorthWest => (-1, if odd_row { 0 } else { -1 }),
+            HexDirection::NorthWest => (-1, odd - 1),
         };
-        let next_row = i32::from(row) + row_delta;
-        if !(0..i32::from(STRATEGIC_MAP_HEIGHT)).contains(&next_row) {
-            return None;
+        let mut column = column + dc;
+        if self.wraps_horizontally() {
+            column = column.rem_euclid(i32::from(STRATEGIC_MAP_WIDTH));
         }
-        let mut next_column = i32::from(column) + i32::from(column_delta);
-        if self.topology.wraps_horizontally() {
-            next_column = next_column.rem_euclid(i32::from(STRATEGIC_MAP_WIDTH));
-        } else if !(0..i32::from(STRATEGIC_MAP_WIDTH)).contains(&next_column) {
-            return None;
-        }
-        self.tile(next_row as u16, next_column as u16)
+        (row + dr, column)
     }
 
     pub(crate) fn direction_to(self, source: TileId, destination: TileId) -> Option<HexDirection> {
@@ -165,6 +132,18 @@ impl MapGeometry {
     pub fn neighbors(self, tile: TileId) -> [Option<TileId>; 6] {
         HexDirection::ALL.map(|direction| self.neighbor(tile, direction))
     }
+}
+
+/// Port and civilian scans wrap horizontally and clamp at the poles,
+/// regardless of the session topology.
+pub(crate) fn civilian_sea_scan_neighbor(tile: TileId, direction: HexDirection) -> TileId {
+    let geometry = MapGeometry::new(MapTopology::Wrapping);
+    let (row, column) = geometry.row_column(tile);
+    let (row, column) = geometry.step((i32::from(row), i32::from(column)), direction);
+    let row = row.clamp(0, i32::from(STRATEGIC_MAP_HEIGHT) - 1);
+    geometry
+        .tile_at((row, column))
+        .expect("retail sea scan produced a valid tile")
 }
 
 #[cfg(test)]
@@ -210,5 +189,20 @@ mod tests {
         );
         let top = wrapping.tile(0, 20).unwrap();
         assert_eq!(wrapping.neighbor(top, HexDirection::NorthEast), None);
+    }
+
+    #[test]
+    fn civilian_scan_wraps_diagonally_before_clamping_the_row() {
+        let geometry = MapGeometry::new(MapTopology::Bounded);
+        let top_left = geometry.tile(0, 0).unwrap();
+        let bottom_right = geometry.tile(59, 107).unwrap();
+        assert_eq!(
+            civilian_sea_scan_neighbor(top_left, HexDirection::NorthWest),
+            geometry.tile(0, 107).unwrap()
+        );
+        assert_eq!(
+            civilian_sea_scan_neighbor(bottom_right, HexDirection::SouthEast),
+            geometry.tile(59, 0).unwrap()
+        );
     }
 }

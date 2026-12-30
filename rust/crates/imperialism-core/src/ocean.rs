@@ -1,4 +1,4 @@
-use crate::civilian_phase::civilian_sea_scan_neighbor;
+use crate::map_geometry::civilian_sea_scan_neighbor;
 use crate::*;
 use serde::{Deserialize, Serialize};
 
@@ -323,7 +323,7 @@ pub(crate) fn select_port_sea_tile(
             return Some(candidate);
         }
     }
-    crate::city_site::trace_terrain_flow_to_nearest_sea_tile(world, tile)
+    world.trace_terrain_flow_to_nearest_sea_tile(tile)
 }
 
 fn find_nearest_active_port_zone_tile(
@@ -333,19 +333,15 @@ fn find_nearest_active_port_zone_tile(
 ) -> Option<TileId> {
     let geometry = world.geometry();
     let (row, column) = geometry.row_column(origin);
-    let mut row = i32::from(row);
-    let mut column = i32::from(column);
+    let mut position = (i32::from(row), i32::from(column));
     // Each hex ring starts one tile farther west. Keep walking through
     // out-of-bounds coordinates so the same ring can re-enter a bounded map.
     for radius in 1..10 {
-        step_port_zone_row_column(&mut row, &mut column, HexDirection::West, world.topology);
+        position = geometry.step(position, HexDirection::West);
         for direction in HexDirection::ALL {
             for _ in 0..radius {
-                step_port_zone_row_column(&mut row, &mut column, direction, world.topology);
-                let (Ok(row), Ok(column)) = (u16::try_from(row), u16::try_from(column)) else {
-                    continue;
-                };
-                let Some(candidate) = geometry.tile(row, column) else {
+                position = geometry.step(position, direction);
+                let Some(candidate) = geometry.tile_at(position) else {
                     continue;
                 };
                 let tile = &world[candidate];
@@ -358,32 +354,6 @@ fn find_nearest_active_port_zone_tile(
         }
     }
     None
-}
-
-fn step_port_zone_row_column(
-    row: &mut i32,
-    column: &mut i32,
-    direction: HexDirection,
-    topology: MapTopology,
-) {
-    let odd_row = *row & 1 != 0;
-    if direction == HexDirection::West
-        || (matches!(direction, HexDirection::SouthWest | HexDirection::NorthWest) && !odd_row)
-    {
-        *column -= 1;
-    } else if direction == HexDirection::East
-        || (matches!(direction, HexDirection::NorthEast | HexDirection::SouthEast) && odd_row)
-    {
-        *column += 1;
-    }
-    if topology == MapTopology::Wrapping {
-        *column = column.rem_euclid(i32::from(STRATEGIC_MAP_WIDTH));
-    }
-    if matches!(direction, HexDirection::NorthWest | HexDirection::NorthEast) {
-        *row -= 1;
-    } else if matches!(direction, HexDirection::SouthWest | HexDirection::SouthEast) {
-        *row += 1;
-    }
 }
 
 #[cfg(test)]
