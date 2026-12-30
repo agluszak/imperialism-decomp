@@ -3,6 +3,7 @@ use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
+use super::management::{ManagementOrders, prepare_transport};
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree};
 use super::widgets::transport_gauge::{
@@ -68,7 +69,12 @@ impl Plugin for TransportPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(AppState::Transport),
-            (enter_transport_screen, bind_transport_screen).chain(),
+            (
+                prepare_transport,
+                enter_transport_screen,
+                bind_transport_screen,
+            )
+                .chain(),
         )
         .add_systems(
             Update,
@@ -90,7 +96,6 @@ fn bind_transport_screen(
     tree: RetailTree,
     gauges: Query<&TransportGaugeParts>,
     assets: RetailTextAssets,
-    mut session: ResMut<GameSession>,
 ) {
     bind_management_nav(
         &mut commands,
@@ -100,8 +105,6 @@ fn bind_transport_screen(
         |i| assets.get_string(0x2730, i),
     );
 
-    let nation = session.active_major_nation();
-    session.game.rebuild_nation_resource_yields(nation);
     bind_game_status_display(&mut commands, &assets, *root, &tree);
     // HoverHelpBar + curs style come from codegen (same as other management screens).
     let gauge = |entity| TransportGaugeView {
@@ -113,16 +116,10 @@ fn bind_transport_screen(
         let row = tree.find(*root, tag);
         let [decrease, increase] = bind_step_pair(&mut commands, &tree, row, move |delta| {
             move |_: On<Step>,
-                  mut session: ResMut<GameSession>,
+                  mut orders: ManagementOrders,
                   mut audio: RetailAudioAssets,
                   mut commands: Commands| {
-                let nation = session.active_major_nation();
-                if session
-                    .bypass_change_detection()
-                    .game
-                    .step_transport_allocation(nation, allocation, delta)
-                {
-                    session.set_changed();
+                if orders.transport(allocation, delta) {
                     audio.play(&mut commands, SoundId::UI_CLICK);
                 }
             }

@@ -18,6 +18,7 @@ mod land_battle;
 mod linger;
 pub(crate) mod load_save;
 mod main_menu;
+mod management;
 mod map_help;
 mod naval_battle;
 mod newspaper;
