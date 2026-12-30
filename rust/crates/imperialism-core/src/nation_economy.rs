@@ -294,20 +294,11 @@ impl GreatPowerState {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn city() -> CityState {
-        crate::test_support::city()
-    }
-
-    fn nation() -> GreatPowerState {
-        let mut nation = crate::test_support::great_power_state();
-        nation.capacities = crate::NationCapacities::from_array([0, 0, 15, 11]);
-        nation
-    }
+    use crate::test_support::{city, trading_nation};
 
     #[test]
     fn clamps_the_available_diplomacy_budget() {
-        let mut state = nation();
+        let mut state = trading_nation();
         state.diplomacy_budget_base = 250;
         assert_eq!(state.available_diplomacy_budget(10), 12);
         assert_eq!(state.available_diplomacy_budget(-2), 0);
@@ -316,7 +307,7 @@ mod tests {
 
     #[test]
     fn updates_current_target_and_reserved_capacity() {
-        let mut state = nation();
+        let mut state = trading_nation();
         let resource = ResourceKind::Steel;
         state.need_current_by_type[resource] = 10;
         state.update_need_target(resource, 7);
@@ -328,7 +319,7 @@ mod tests {
 
     #[test]
     fn trade_offer_leaves_preserve_capacity() {
-        let mut state = nation();
+        let mut state = trading_nation();
         state.capacities.available_merchant = 5;
         state.capacities.trade_offer = 3;
         state.deliver_item(2);
@@ -347,7 +338,7 @@ mod tests {
 
     #[test]
     fn advanced_manufactured_exhaustion_uses_only_resources_thirteen_through_sixteen() {
-        let mut state = nation();
+        let mut state = trading_nation();
         state.item_potentials[ResourceKind::Steel] = 10;
         state.item_potentials[ResourceKind::Clothing] = 2;
         state.purchased_items_by_resource[ResourceKind::Clothing] = -2;
@@ -359,7 +350,7 @@ mod tests {
 
     #[test]
     fn purchased_settlement_tracks_only_unfilled_requested_offers() {
-        let mut state = nation();
+        let mut state = trading_nation();
         let mut owner_city = city();
         let cotton = ResourceKind::Cotton;
         let wool = ResourceKind::Wool;
@@ -386,7 +377,7 @@ mod tests {
 
     #[test]
     fn allocates_transport_needs_in_retail_priority_order() {
-        let mut state = nation();
+        let mut state = trading_nation();
         state.capacities.transport = 8;
         state.capacities.reserved_transport = 2;
         state.need_current_by_type[ResourceKind::Grain] = 4;

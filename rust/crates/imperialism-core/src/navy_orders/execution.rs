@@ -1501,47 +1501,9 @@ fn remove_mission_ship_id(data: &mut MissionData, removed: ShipId) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::zone;
+    use super::super::tests::{encounter_force, frigate, opposing_forces, zone};
     use super::*;
     use crate::test_support::game_state;
-
-    fn encounter_force(
-        state: &mut GameState,
-        nation: NationId,
-        location: OceanZoneId,
-        order: TaskForceOrder,
-    ) -> (ShipId, TaskForceId) {
-        let ship = state.object_ids.ship();
-        let force = state.object_ids.task_force();
-        state.ships.insert(
-            ship,
-            ShipState {
-                ship_type: ShipType::Frigate,
-                location,
-                aggression: NavalAggression::Balanced,
-                nation,
-                name: String::new(),
-                strength: 900,
-                experience: 0,
-                selection: ShipSelection::Available,
-            },
-        );
-        state.task_forces.insert(
-            force,
-            TaskForceState {
-                aggression: NavalAggression::Balanced,
-                order,
-                target: TaskForceTarget::None,
-                location,
-                nation,
-                defeated: false,
-                order_marker: None,
-                flagship: Some(ship),
-                ships: [(ship, true)].into_iter().collect(),
-            },
-        );
-        (ship, force)
-    }
 
     #[test]
     fn fleet_markers_follow_visible_survivors_and_retire_with_their_orders() {
@@ -1586,7 +1548,7 @@ mod tests {
         let mut state = game_state();
         let nation = NationId::new(0);
         state.ocean.zones = vec![ZoneKind::PortZone(PortZone {
-            zone: zone(Vec::new()),
+            zone: Zone::default(),
             port_tile: TileId::new(0),
         })];
         for (index, (ship_type, strength)) in [
@@ -1691,16 +1653,7 @@ mod tests {
         let ship = state.object_ids.ship();
         state.ships.insert(
             ship,
-            ShipState {
-                ship_type: ShipType::Frigate,
-                location: OceanZoneId::new(2),
-                aggression: NavalAggression::Balanced,
-                nation,
-                name: String::new(),
-                strength: 900,
-                experience: 0,
-                selection: ShipSelection::Available,
-            },
+            frigate(nation, OceanZoneId::new(2), NavalAggression::Balanced),
         );
         let replacement = state.create_task_force(OceanZoneId::new(2), nation, ship);
         assert_ne!(replacement, removed);
@@ -1718,30 +1671,10 @@ mod tests {
         let attacker = NationId::new(0);
         let defender = NationId::new(1);
         state.diplomacy.relationships[defender][attacker] = DiplomaticRelationship::War;
-        let (_, first_attacker) = encounter_force(
-            &mut state,
-            attacker,
-            OceanZoneId::new(0),
-            TaskForceOrder::Patrol,
-        );
-        let (_, first_defender) = encounter_force(
-            &mut state,
-            defender,
-            OceanZoneId::new(0),
-            TaskForceOrder::Blockade,
-        );
-        let (_, second_attacker) = encounter_force(
-            &mut state,
-            attacker,
-            OceanZoneId::new(1),
-            TaskForceOrder::Patrol,
-        );
-        let (_, second_defender) = encounter_force(
-            &mut state,
-            defender,
-            OceanZoneId::new(1),
-            TaskForceOrder::Blockade,
-        );
+        let [(_, first_attacker), (_, first_defender)] =
+            opposing_forces(&mut state, attacker, defender, OceanZoneId::new(0));
+        let [(_, second_attacker), (_, second_defender)] =
+            opposing_forces(&mut state, attacker, defender, OceanZoneId::new(1));
 
         let first = state.carry_out_navy_orders().expect("first encounter");
         assert_eq!(first.battle.attacker, first_attacker);
@@ -1758,18 +1691,10 @@ mod tests {
         let defender = NationId::new(1);
         state.turn.active_nation = attacker;
         state.diplomacy.relationships[defender][attacker] = DiplomaticRelationship::War;
-        let (attacker_ship, attacker_force) = encounter_force(
-            &mut state,
-            attacker,
-            OceanZoneId::new(0),
-            TaskForceOrder::Patrol,
-        );
-        let (defender_ship, defender_force) = encounter_force(
-            &mut state,
-            defender,
-            OceanZoneId::new(0),
-            TaskForceOrder::Blockade,
-        );
+        let [
+            (attacker_ship, attacker_force),
+            (defender_ship, defender_force),
+        ] = opposing_forces(&mut state, attacker, defender, OceanZoneId::new(0));
         let continuation = state.carry_out_navy_orders().expect("player encounter");
         assert_eq!(continuation.battle.attacker, attacker_force);
         assert_eq!(continuation.battle.defender, defender_force);
@@ -1820,30 +1745,9 @@ mod tests {
         let attacker = NationId::new(0);
         let defender = NationId::new(1);
         state.diplomacy.relationships[defender][attacker] = DiplomaticRelationship::War;
-        encounter_force(
-            &mut state,
-            attacker,
-            OceanZoneId::new(0),
-            TaskForceOrder::Patrol,
-        );
-        encounter_force(
-            &mut state,
-            defender,
-            OceanZoneId::new(0),
-            TaskForceOrder::Blockade,
-        );
-        let (_, expected_attacker) = encounter_force(
-            &mut state,
-            attacker,
-            OceanZoneId::new(1),
-            TaskForceOrder::Patrol,
-        );
-        let (_, expected_defender) = encounter_force(
-            &mut state,
-            defender,
-            OceanZoneId::new(1),
-            TaskForceOrder::Blockade,
-        );
+        opposing_forces(&mut state, attacker, defender, OceanZoneId::new(0));
+        let [(_, expected_attacker), (_, expected_defender)] =
+            opposing_forces(&mut state, attacker, defender, OceanZoneId::new(1));
 
         let first = state.carry_out_navy_orders().expect("first encounter");
         let encoded = serde_json::to_string(&first).expect("serialize continuation");
@@ -1853,16 +1757,7 @@ mod tests {
         let loose_ship = state.object_ids.ship();
         state.ships.insert(
             loose_ship,
-            ShipState {
-                ship_type: ShipType::Frigate,
-                location: OceanZoneId::new(9),
-                aggression: NavalAggression::Balanced,
-                nation: attacker,
-                name: String::new(),
-                strength: 900,
-                experience: 0,
-                selection: ShipSelection::Available,
-            },
+            frigate(attacker, OceanZoneId::new(9), NavalAggression::Balanced),
         );
         let inserted = state.create_task_force(OceanZoneId::new(9), attacker, loose_ship);
         assert_eq!(state.task_forces.last().map(|(id, _)| *id), Some(inserted));
@@ -1878,18 +1773,7 @@ mod tests {
         let attacker = NationId::new(0);
         let defender = NationId::new(1);
         state.diplomacy.relationships[defender][attacker] = DiplomaticRelationship::War;
-        encounter_force(
-            &mut state,
-            attacker,
-            OceanZoneId::new(0),
-            TaskForceOrder::Patrol,
-        );
-        encounter_force(
-            &mut state,
-            defender,
-            OceanZoneId::new(0),
-            TaskForceOrder::Blockade,
-        );
+        opposing_forces(&mut state, attacker, defender, OceanZoneId::new(0));
         let continuation = state.carry_out_navy_orders().expect("encounter");
         let mut value = serde_json::to_value(continuation).expect("serialize continuation");
         value["pass"] = serde_json::Value::String("invalid".into());
@@ -1911,16 +1795,7 @@ mod tests {
             let ship = state.object_ids.ship();
             state.ships.insert(
                 ship,
-                ShipState {
-                    ship_type: ShipType::Frigate,
-                    location: OceanZoneId::new(0),
-                    aggression: NavalAggression::Balanced,
-                    nation,
-                    name: String::new(),
-                    strength: 900,
-                    experience: 0,
-                    selection: ShipSelection::Available,
-                },
+                frigate(nation, OceanZoneId::new(0), NavalAggression::Balanced),
             );
             state.reassign_ship_to_force(ship, force);
             ships.push(ship);
@@ -2011,18 +1886,7 @@ mod tests {
         let left = NationId::new(1);
         let right = NationId::new(2);
         state.diplomacy.relationships[right][left] = DiplomaticRelationship::War;
-        encounter_force(
-            &mut state,
-            left,
-            OceanZoneId::new(0),
-            TaskForceOrder::Patrol,
-        );
-        encounter_force(
-            &mut state,
-            right,
-            OceanZoneId::new(0),
-            TaskForceOrder::Blockade,
-        );
+        opposing_forces(&mut state, left, right, OceanZoneId::new(0));
         let rng_before = state.rng;
 
         assert_eq!(state.carry_out_navy_orders(), None);
@@ -2036,18 +1900,7 @@ mod tests {
         let enemy = NationId::new(1);
         state.turn.active_nation = active;
         state.diplomacy.relationships[enemy][active] = DiplomaticRelationship::War;
-        encounter_force(
-            &mut state,
-            active,
-            OceanZoneId::new(0),
-            TaskForceOrder::Patrol,
-        );
-        encounter_force(
-            &mut state,
-            enemy,
-            OceanZoneId::new(0),
-            TaskForceOrder::Blockade,
-        );
+        opposing_forces(&mut state, active, enemy, OceanZoneId::new(0));
         let rng_before = state.rng;
 
         assert_eq!(state.do_military(), None);
@@ -2068,16 +1921,7 @@ mod tests {
         ];
         state.ships.insert(
             ShipId::new(0),
-            ShipState {
-                ship_type: ShipType::Frigate,
-                location: OceanZoneId::new(0),
-                aggression: NavalAggression::Cautious,
-                nation,
-                name: String::new(),
-                strength: 900,
-                experience: 0,
-                selection: ShipSelection::Available,
-            },
+            frigate(nation, OceanZoneId::new(0), NavalAggression::Cautious),
         );
         let mission = state.object_ids.mission();
         state.missions.insert(

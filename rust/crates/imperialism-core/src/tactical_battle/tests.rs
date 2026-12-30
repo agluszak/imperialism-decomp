@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::game_state;
+use crate::test_support::{game_state, push_unit, seed_province};
 
 fn side() -> Side {
     Side {
@@ -90,67 +90,6 @@ fn retail_second_flank_bug_blocks_reachability_from_the_east_slot() {
     battle.compute_reachable(0);
 
     assert_eq!(battle.cost(target), -1);
-}
-
-fn seed_province(state: &mut GameState, province: u16, owner: u8, adjacency: &[u16]) {
-    state.map.provinces[ProvinceId::new(province)] = ProvinceState::new(
-        Some(NationId::new(owner)),
-        Some(NationId::new(owner)),
-        ProvinceDevelopmentStage::None,
-        adjacency.iter().copied().map(ProvinceId::new).collect(),
-        vec![TileId::new(0); adjacency.len()],
-        Some(0),
-        FortLevel::None,
-        None,
-        0,
-        None,
-        None,
-        Vec::new(),
-        ResourceTable::default(),
-        MajorNationTable::default(),
-        0,
-        false,
-        0,
-        String::new(),
-    );
-}
-
-fn push_unit(
-    state: &mut GameState,
-    nation: u8,
-    province: u16,
-    kind: MilitaryUnitKind,
-    dest: Option<u16>,
-) -> MilitaryUnitId {
-    let id = state.unit_ids.next_military();
-    let province = ProvinceId::new(province);
-    let order = match dest {
-        Some(dest) => MilitaryOrder::retail(
-            MilitaryOrderCode::Redeploy,
-            Some(ProvinceId::new(dest)),
-            [Some(province); 3],
-            [Some(province); 3],
-        ),
-        None => MilitaryOrder::idle([Some(province); 3], [Some(province); 3]),
-    };
-    state.military_units.insert(
-        id,
-        MilitaryUnitState::new(
-            NationId::new(nation),
-            kind,
-            Some(province),
-            order,
-            NationId::new(nation),
-            0,
-            true,
-            String::new(),
-            400,
-            kind.spawn_era(),
-            0,
-            0,
-        ),
-    );
-    id
 }
 
 #[test]
