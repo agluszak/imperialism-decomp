@@ -1,13 +1,16 @@
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.ui_resources import (
     STRINGS_PATH,
+    TEXT_RESOURCES_PATH,
     TextResources,
     UiResourceKey,
     index_ui_views,
     load_text_resources,
+    load_text_styles,
 )
 
 
@@ -31,6 +34,16 @@ class UiResourceTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "duplicate string key"):
                 load_text_resources(root)
+
+    def test_duplicate_text_styles_fail_loading(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / TEXT_RESOURCES_PATH
+            path.parent.mkdir(parents=True)
+            row = {"resource_file": "A.rsrc", "resource_id": 1}
+            path.write_text(json.dumps({"text_styles": [row, row]}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "duplicate text style"):
+                load_text_styles(root)
 
     def test_only_empty_string_sentinels_skip_lookup(self) -> None:
         resources = TextResources({("A.rsrc", 1, 0): "value"}, {})

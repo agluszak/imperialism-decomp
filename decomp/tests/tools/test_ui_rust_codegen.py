@@ -6,17 +6,20 @@ from pathlib import Path
 from tools.ui_resources import UiResourceKey
 from tools.ui_rust_codegen import (
     CAPTIONED_FLOATING_WINDOW,
-    CheckboxPictures,
     DEFAULT_WINDOW,
+    CheckboxPictures,
     Node,
     PictureSwap,
     PressedOverlay,
     StaticPicture,
     TextPresentation,
+    _build_tree,
     _classify_picture_behavior,
     _emit_node,
+    _index_nodes,
     _is_captioned_floating_window,
     _parse_mac_node,
+    _parse_windows_node,
     _require_picture,
     _require_slider,
     generate,
@@ -29,6 +32,38 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 class UiRustCodegenTests(unittest.TestCase):
     def test_generated_output_is_current(self) -> None:
         self.assertTrue(is_current(REPO_ROOT, generate(REPO_ROOT)))
+
+    def test_tree_preserves_sibling_order_when_children_precede_parents(self) -> None:
+        first = Node("a", "view", "left", "TView", "row", (0, 0, 1, 1), 1, 1, 1)
+        row = Node("row", "view", "row ", "TView", None, (0, 0, 2, 1), 1, 1, 1)
+        second = Node("b", "view", "rght", "TView", "row", (1, 0, 1, 1), 1, 1, 1)
+        root = _build_tree(_index_nodes([first, row, second]))
+        self.assertEqual(root.children, [first, second])
+
+    def test_invalid_hierarchies_fail_before_emission(self) -> None:
+        root = Node("root", "view", "base", "TView", None, (0, 0, 2, 1), 1, 1, 1)
+        a = Node("a", "view", "left", "TView", "b", (0, 0, 1, 1), 1, 1, 1)
+        b = Node("b", "view", "rght", "TView", "a", (1, 0, 1, 1), 1, 1, 1)
+        with self.assertRaisesRegex(ValueError, "duplicate node a"):
+            _index_nodes([root, a, a])
+        with self.assertRaisesRegex(ValueError, "node a has missing parent b"):
+            _build_tree(_index_nodes([root, a]))
+        with self.assertRaisesRegex(ValueError, "parent cycle"):
+            _build_tree(_index_nodes([root, a, b]))
+
+    def test_windows_node_overrides_view_defaults_and_uses_picture_catalog(self) -> None:
+        button = _parse_windows_node(
+            {
+                "id": "okay", "parent": "dialog", "type": "pict", "tag": "okay",
+                "class": "TUpDownPictureButton", "geometry": [249, 89, 61, 24],
+                "state": 0, "family": {"picture_id": 9410},
+            },
+            {"state": 1, "input_gate": 0},
+            {9410, 9411},
+        )
+        self.assertEqual((button.state, button.enabled, button.input_gate), (0, 1, 0))
+        self.assertEqual(button.parent_id, "dialog")
+        self.assertEqual(button.picture_behavior, PictureSwap(9410, 9411))
 
     def test_present_picture_button_uses_the_enabled_override(self) -> None:
         button = _parse_mac_node(

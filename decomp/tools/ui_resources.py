@@ -95,10 +95,13 @@ def load_text_styles(repo_root: Path) -> dict[tuple[str, int], dict]:
     text_resources = json.loads(
         (repo_root / TEXT_RESOURCES_PATH).read_text(encoding="utf-8")
     )
-    return {
-        (str(row["resource_file"]), int(row["resource_id"])): row
-        for row in text_resources["text_styles"]
-    }
+    styles = {}
+    for row in text_resources["text_styles"]:
+        key = (str(row["resource_file"]), int(row["resource_id"]))
+        if key in styles:
+            raise ValueError(f"{TEXT_RESOURCES_PATH}: duplicate text style {key!r}")
+        styles[key] = row
+    return styles
 
 
 def load_text_resources(repo_root: Path) -> TextResources:

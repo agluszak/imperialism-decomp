@@ -265,23 +265,6 @@ def _load_evidence(root: Path) -> dict[str, Any]:
             keys.append(key)
             if case.get("windows_overrides"):
                 overrides[key] = [{"node_id": f"0x{int(n):04x}", **p} for n, p in case["windows_overrides"].items()]
-    windows_views: dict[str, list[dict]] = {}
-    for view_id, row in (win_yaml.get("views") or {}).items():
-        defaults = row.get("defaults", {})
-        nodes = []
-        for raw in row["nodes"]:
-            fam = raw.get("family", {})
-            nodes.append({"node_id": str(raw["id"]), "type_code": raw["type"], "tag": raw["tag"],
-                          "class_name": raw["class"], "parent_id": str(raw["parent"]) if raw.get("parent") else None,
-                          "geometry": tuple(int(v) for v in raw["geometry"]),
-                          "state": int(raw.get("state", defaults.get("state", 1))),
-                          "enabled": int(raw.get("enabled", defaults.get("enabled", 1))),
-                          "input_gate": int(raw.get("input_gate", defaults.get("input_gate", 1))),
-                          "insets": tuple(int(v) for v in fam["content_insets"]) if "content_insets" in fam else None,
-                          "picture_id": int(fam["picture_id"]) if "picture_id" in fam else None,
-                          "text": fam.get("text"), "max_chars": int(fam["max_chars"]) if "max_chars" in fam else None,
-                          "window": fam.get("window")})
-        windows_views[view_id] = nodes
     node_sub_rows = deltas.get("node_class_substitutions") or []
     if not isinstance(node_sub_rows, list):
         raise ValueError(f"{DELTAS_PATH}: node_class_substitutions must be a list")
@@ -296,7 +279,7 @@ def _load_evidence(root: Path) -> dict[str, Any]:
         "text_patches": deltas.get("node_property_patches") or [],
         "child_patches": deltas.get("windows_child_nodes") or [],
         "slider_patches": deltas.get("two_pic_slider_instances") or [],
-        "windows_views": windows_views,
+        "windows_views": win_yaml.get("views") or {},
         "city_buildings": deltas.get("city_buildings"),
         "city_building_actions": deltas.get("city_building_actions"),
     }
@@ -398,7 +381,42 @@ def _parse_mac_node(row: dict, key: UiResourceKey, ev: dict[str, Any]) -> Node:
     )
 
 
-def _apply_patches(flat: dict[str, Node], order: list[str], key: UiResourceKey, ev: dict[str, Any]) -> None:
+def _parse_windows_node(raw: dict, defaults: dict, picture_ids: set[int]) -> Node:
+    family = raw.get("family", {})
+    picture_id = int(family["picture_id"]) if "picture_id" in family else None
+    text = None
+    spec = family.get("text")
+    if isinstance(spec, dict):
+        if "font_family" in spec:
+            text = _text_from_patch(spec)
+        elif "point_size" in spec:
+            text = _text_from_windows_child(spec)
+    return Node(
+        str(raw["id"]), raw["type"], raw["tag"], raw["class"],
+        str(raw["parent"]) if raw.get("parent") else None,
+        tuple(int(v) for v in raw["geometry"]),
+        int(raw.get("state", defaults.get("state", 1))),
+        int(raw.get("enabled", defaults.get("enabled", 1))),
+        int(raw.get("input_gate", defaults.get("input_gate", 1))),
+        insets=tuple(int(v) for v in family["content_insets"]) if "content_insets" in family else None,
+        picture_id=picture_id,
+        text=text,
+        max_chars=int(family["max_chars"]) if "max_chars" in family else None,
+        window=WindowPresentation.from_mapping(family["window"]) if family.get("window") else None,
+        picture_behavior=_classify_picture_behavior(picture_id, raw["class"], raw["type"], picture_ids),
+    )
+
+
+def _index_nodes(nodes: list[Node]) -> dict[str, Node]:
+    flat = {}
+    for node in nodes:
+        if node.node_id in flat:
+            raise ValueError(f"duplicate node {node.node_id}")
+        flat[node.node_id] = node
+    return flat
+
+
+def _apply_patches(flat: dict[str, Node], key: UiResourceKey, ev: dict[str, Any]) -> None:
     for row in ev["overrides"].get(key, []):
         node = flat[row["node_id"]]
         if "enabled" in row:
@@ -430,6 +448,8 @@ def _apply_patches(flat: dict[str, Node], order: list[str], key: UiResourceKey, 
         text = _text_from_windows_child(child_text) if isinstance(child_text, dict) else None
         node_id = f"windows:{parent_id}:{patch['tag']}"
         picture_id = int(fam["picture_id"]) if "picture_id" in fam else None
+        if node_id in flat:
+            raise ValueError(f"duplicate node {node_id} in {key.text()}")
         flat[node_id] = Node(
             node_id,
             patch["type"],
@@ -450,7 +470,6 @@ def _apply_patches(flat: dict[str, Node], order: list[str], key: UiResourceKey, 
                 picture_id, patch["class"], patch["type"], ev["pictures"]
             ),
         )
-        order.append(node_id)
     for patch in ev["slider_patches"]:
         if UiResourceKey.parse(patch["view"]) != key:
             continue
@@ -459,52 +478,47 @@ def _apply_patches(flat: dict[str, Node], order: list[str], key: UiResourceKey, 
         node.slider = (int(patch["picture_base"]), int(patch["scale"]), int(off["group"]), int(off["index"]))
 
 
-def _build_tree(flat: dict[str, Node], order: list[str]) -> Node:
-    roots: list[Node] = []
-    for node_id in order:
-        node = flat[node_id]
-        node.children = []
-        (roots if node.parent_id is None else flat[node.parent_id].children).append(node)
+def _build_tree(flat: dict[str, Node]) -> Node:
+    # Dict insertion order is the recovered sibling order. Parents need not
+    # precede children, so initialize all child lists before linking any nodes.
+    for node in flat.values():
+        node.children.clear()
+    roots = []
+    for node in flat.values():
+        if node.parent_id is None:
+            roots.append(node)
+        elif node.parent_id in flat:
+            flat[node.parent_id].children.append(node)
+        else:
+            raise ValueError(f"node {node.node_id} has missing parent {node.parent_id}")
     if len(roots) != 1:
         raise ValueError(f"expected one root, found {len(roots)}")
+
+    # With one parent per non-root node, only a cycle can leave nodes unreachable.
+    unseen = set(flat)
+    pending = roots.copy()
+    while pending:
+        node = pending.pop()
+        unseen.remove(node.node_id)
+        pending.extend(node.children)
+    if unseen:
+        raise ValueError(f"parent cycle leaves nodes unreachable: {sorted(unseen)}")
     return roots[0]
 
 
 def resolve_scenes(evidence: dict[str, Any]) -> list[tuple[str, str, Node]]:
     scenes = []
     for key in evidence["keys"]:
-        mac_nodes = [_parse_mac_node(r, key, evidence) for r in evidence["views"][key]["nodes"]]
-        flat, order = {n.node_id: n for n in mac_nodes}, [n.node_id for n in mac_nodes]
-        _apply_patches(flat, order, key, evidence)
-        scenes.append((_fn_name(key.resource_file, key.view_id), key.text(), _build_tree(flat, order)))
+        rows = evidence["views"][key]["nodes"]
+        flat = _index_nodes([_parse_mac_node(row, key, evidence) for row in rows])
+        _apply_patches(flat, key, evidence)
+        scenes.append((_fn_name(key.resource_file, key.view_id), key.text(), _build_tree(flat)))
     for name in evidence["win_names"]:
-        raw_nodes = evidence["windows_views"][name]
-        flat = {
-            raw["node_id"]: _node_from_raw(raw, evidence["pictures"])
-            for raw in raw_nodes
-        }
-        scenes.append((name, name, _build_tree(flat, [raw["node_id"] for raw in raw_nodes])))
+        view = evidence["windows_views"][name]
+        defaults = view.get("defaults", {})
+        nodes = [_parse_windows_node(row, defaults, evidence["pictures"]) for row in view["nodes"]]
+        scenes.append((name, name, _build_tree(_index_nodes(nodes))))
     return scenes
-
-
-def _node_from_raw(raw: dict[str, Any], picture_ids: set[int]) -> Node:
-    fam_text = raw.get("text")
-    text = _text_from_patch(fam_text) if isinstance(fam_text, dict) and "font_family" in fam_text else None
-    if isinstance(fam_text, dict) and "point_size" in fam_text and text is None:
-        text = _text_from_windows_child(fam_text)
-    picture_id = raw.get("picture_id")
-    return Node(
-        raw["node_id"], raw["type_code"], raw["tag"], raw["class_name"], raw.get("parent_id"),
-        raw["geometry"], raw["state"], raw["enabled"], raw["input_gate"], raw.get("insets"),
-        picture_id, raw.get("control_state"), text, raw.get("max_chars"),
-        WindowPresentation.from_mapping(raw["window"]) if raw.get("window") else None,
-        raw.get("slider"), picture_behavior=_classify_picture_behavior(
-            picture_id,
-            raw["class_name"],
-            raw["type_code"],
-            picture_ids,
-        ),
-    )
 
 
 def _classify_picture_behavior(
