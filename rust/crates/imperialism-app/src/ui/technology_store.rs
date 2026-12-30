@@ -50,9 +50,10 @@ impl Plugin for TechnologyStorePlugin {
         )
         .add_systems(
             Update,
-            render_research
-                .run_if(in_state(AppState::TechnologyStore))
-                .run_if(resource_changed::<GameSession>),
+            render_research.run_if(
+                in_state(AppState::TechnologyStore)
+                    .and_then(resource_exists_and_changed::<GameSession>),
+            ),
         );
     }
 }
