@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::retail::RetailPictureSwap;
+use crate::ui::widgets::RetailPictureSwap;
 
 #[derive(Component)]
 pub(in crate::ui::city) struct TrainingUi {
@@ -108,34 +108,31 @@ pub(in crate::ui::city) fn bind_armory(
         title_line_height,
         TextColor(normal_color),
     ));
-    let rows = MilitaryRecruitOrderTable::from_array(ARMORY_ROW_CONTROLS).map(
-        |category, (order_tag, button_tag)| {
-            let row = bind_recruitment_order_row(
-                commands,
-                root,
-                tree,
-                CityOrderId::MilitaryRecruit(category),
-                order_tag,
-                button_tag,
-                true,
-                move |view: Mut<ArmoryUi>| {
-                    view.map_unchanged(|v| &mut v.selected).set_if_neq(category);
-                },
-            );
-            let unit = city.orders.military_recruitment[category].unit_kind;
-            let [idle_id, selected_id] = armory_row_pictures(unit);
-            let idle = assets.picture(idle_id);
-            let selected = assets.picture(selected_id);
-            commands.entity(row.button).insert((
-                ImageNode::new(idle.clone()),
-                RetailPictureSwap {
-                    idle,
-                    active: selected,
-                },
-            ));
-            row
-        },
-    );
+    let rows = MilitaryRecruitOrderTable::from_array(ARMORY_ROW_CONTROLS).map(|category, tags| {
+        let row = bind_recruitment_order_row(
+            commands,
+            root,
+            tree,
+            CityOrderId::MilitaryRecruit(category),
+            tags,
+            true,
+            move |view: Mut<ArmoryUi>| {
+                view.map_unchanged(|v| &mut v.selected).set_if_neq(category);
+            },
+        );
+        let unit = city.orders.military_recruitment[category].unit_kind;
+        let [idle_id, selected_id] = armory_row_pictures(unit);
+        let idle = assets.picture(idle_id);
+        let selected = assets.picture(selected_id);
+        commands.entity(row.button).insert((
+            ImageNode::new(idle.clone()),
+            RetailPictureSwap {
+                idle,
+                active: selected,
+            },
+        ));
+        row
+    });
     let mut bind_detail = |tag, font, line_height| {
         let entity = tree.find(root, tag);
         commands

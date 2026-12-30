@@ -27,16 +27,6 @@ mod query_floater;
 mod random_setup;
 mod random_setup_map;
 mod retail;
-mod retail_amount_bar;
-mod retail_numbered_arrow;
-mod retail_page_corner;
-mod retail_palette;
-mod retail_placard;
-mod retail_raster;
-mod retail_resources;
-mod retail_sideways_arrow;
-mod retail_slider;
-mod retail_transport_gauge;
 mod satellite_preview;
 mod scenario_setup;
 mod session;
@@ -52,9 +42,11 @@ mod transport;
 mod turn_messages;
 mod turn_rewards;
 mod viewport;
+mod widgets;
 pub(crate) mod window;
 
 pub(crate) use battle_reports::BattleReportPlugin;
+use bevy::prelude::{App, Commands, Entity, Plugin, Visibility};
 pub(crate) use city::CityPlugin;
 pub(crate) use city_site::CitySitePlugin;
 pub(crate) use credits::CreditsPlugin;
@@ -73,7 +65,7 @@ pub(crate) use preferences::{GamePreferences, PreferencesPlugin};
 pub(crate) use query_floater::QueryFloaterPlugin;
 pub(crate) use random_setup::RandomSetupPlugin;
 pub(crate) use random_setup_map::MapPreviewPlugin;
-pub(crate) use retail::{RetailUiAssets, RetailUiPlugin};
+use retail::RetailUiAssets;
 pub(crate) use scenario_setup::ScenarioSetupPlugin;
 #[cfg(test)]
 pub(crate) use session::insert_game_session_world;
@@ -91,6 +83,27 @@ pub(crate) use transport::TransportPlugin;
 pub(crate) use turn_messages::TurnMessagesPlugin;
 pub(crate) use viewport::RetailViewportPlugin;
 pub(crate) use window::UiWindowPlugin;
+
+pub(crate) struct RetailUiPlugin;
+
+impl Plugin for RetailUiPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<retail::RetailPictureHandles>()
+            .add_systems(bevy::prelude::Update, retail::align_baselines);
+        linger::register(app);
+        widgets::register(app);
+        hover_help::register_hover_help(app);
+    }
+}
+
+/// Locally shown controls must still respect a hidden parent.
+pub(in crate::ui) fn set_child_visible(commands: &mut Commands, entity: Entity, visible: bool) {
+    commands.entity(entity).insert(if visible {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+}
 
 /// TEventHandler::HandleIdle measures time in 16 ms ticks.
 const ANIMATOR_TICK: std::time::Duration =

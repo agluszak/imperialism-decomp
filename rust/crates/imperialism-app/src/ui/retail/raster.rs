@@ -8,7 +8,7 @@ use imperialism_formats::{DibPalette, IndexedPicture};
 
 /// A dynamic map owns its pixels. Bevy's default transparent image is shared
 /// and skipped by the UI renderer. Allocate once and keep the handle on redraw.
-pub(super) fn draw_map_image(
+pub(in crate::ui) fn draw_map_image(
     commands: &mut Commands,
     images: &mut Assets<Image>,
     entity: Entity,

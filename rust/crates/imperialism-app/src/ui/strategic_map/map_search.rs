@@ -151,8 +151,7 @@ fn bind_search_miss(
         session.game.turn().active_nation,
         crate::ui::linger::Minister::Foreign,
     );
-    dialog.set_body(&mut commands, &mut assets, body);
-    commands.entity(dialog.cancel).insert(Visibility::Hidden);
+    dialog.set_notice_body(&mut commands, &assets, body);
 }
 
 #[cfg(test)]

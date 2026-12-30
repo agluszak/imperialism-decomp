@@ -1,9 +1,9 @@
 use super::building_layout_generated::{CITY_BUILDING_ACTIONS, CITY_BUILDINGS};
 use super::generated;
 use super::*;
-use crate::ui::retail::PlacardParts;
 use crate::ui::retail::apply_index_transparency;
-use crate::ui::retail_raster::IndexedRasterExt;
+use crate::ui::retail::raster::IndexedRasterExt;
+use crate::ui::widgets::PlacardParts;
 
 pub(crate) struct CityBuildingVisual {
     pub(crate) slot: CityFacilitySlot,
@@ -295,8 +295,7 @@ pub(in crate::ui::city) fn bind_city_screen(
     let hover_title = tree.find(*root, fourcc!("curs"));
     spawn_city_buildings(
         &mut commands,
-        *root,
-        &tree,
+        main,
         CITY_BUILDINGS,
         CITY_BUILDING_ACTIONS,
         &session.game,
@@ -340,17 +339,15 @@ fn bind_city_summary_values(
     }
 }
 
-pub(in crate::ui::city) fn spawn_city_buildings(
+fn spawn_city_buildings(
     commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
+    main: Entity,
     visuals: &[CityBuildingVisual],
     actions: &[CityBuildingActionVisual],
     state: &GameState,
     nation: MajorNationId,
     assets: &mut RetailUiAssets,
 ) {
-    let main = tree.find(root, fourcc!("main"));
     let mut hit_regions = Vec::new();
     for (draw_order, visual) in visuals.iter().enumerate() {
         let level = city_building_level(state, nation, visual.slot);
@@ -561,7 +558,7 @@ pub(super) fn render_city_summary(
             visibility.set_if_neq(Visibility::Hidden);
             return;
         }
-        visibility.set_if_neq(Visibility::Visible);
+        visibility.set_if_neq(Visibility::Inherited);
         let (Val::Px(width), Val::Px(height)) = (node.width, node.height) else {
             return;
         };
@@ -642,7 +639,7 @@ pub(in crate::ui::city) fn render_city_buildings(
             continue;
         };
         if sprite.picture == Some(picture) {
-            visibility.set_if_neq(Visibility::Visible);
+            visibility.set_if_neq(Visibility::Inherited);
             continue;
         }
         let indexed = assets.indexed_picture(picture);
@@ -655,11 +652,11 @@ pub(in crate::ui::city) fn render_city_buildings(
             apply_index_transparency(picture_image, &indexed, transparent);
         });
         sprite.picture = Some(picture);
-        visibility.set_if_neq(Visibility::Visible);
+        visibility.set_if_neq(Visibility::Inherited);
     }
     for (action, mut visibility) in &mut actions {
         visibility.set_if_neq(if city_building_action_enabled(city, action.slot) {
-            Visibility::Visible
+            Visibility::Inherited
         } else {
             Visibility::Hidden
         });

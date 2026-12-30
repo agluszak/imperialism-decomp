@@ -1,3 +1,5 @@
+use super::viewport::RetailCanvas;
+use super::widgets::EnabledControls;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
@@ -7,7 +9,6 @@ use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::scene::SceneList;
 use bevy::text::FontSize;
-use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 
 const CAPTION_HEIGHT: f32 = 18.0;
@@ -88,7 +89,7 @@ pub fn captioned_window(content: impl SceneList) -> impl Scene {
     TabIndex = TabIndex(-1),
     Pickable,
     AutoFocus,
-    Node = modal_barrier_node()
+    RetailCanvas
 )]
 pub struct ModalWindow;
 
@@ -132,7 +133,7 @@ pub fn bind_modal_keys(
 ) {
     commands.entity(root).observe(
         move |mut input: On<FocusedInput<KeyboardInput>>,
-              disabled: Query<Has<InteractionDisabled>>,
+              enabled: EnabledControls,
               mut commands: Commands| {
             if input.input.state != ButtonState::Pressed || input.input.repeat {
                 return;
@@ -143,8 +144,7 @@ pub fn bind_modal_keys(
                 _ => return,
             };
             input.propagate(false);
-            if let Some(control) = control.filter(|entity| !disabled.get(*entity).unwrap_or(false))
-            {
+            if let Some(control) = control.filter(|entity| enabled.contains(*entity)) {
                 commands.trigger(Activate { entity: control });
             }
         },
@@ -167,18 +167,6 @@ pub fn bind_captioned_close(
     dismiss_target: Entity,
 ) {
     dismiss_on_activate(commands, parts.close, dismiss_target);
-}
-
-fn modal_barrier_node() -> Node {
-    Node {
-        position_type: PositionType::Absolute,
-        left: px(0),
-        top: px(0),
-        width: px(640),
-        height: px(480),
-        overflow: Overflow::clip(),
-        ..default()
-    }
 }
 
 fn on_window_added(
@@ -255,6 +243,7 @@ mod tests {
     use bevy::input::keyboard::{Key, NativeKey};
     use bevy::input_focus::{InputFocusPlugin, dispatch_focused_input};
     use bevy::scene::ScenePlugin;
+    use bevy::ui::InteractionDisabled;
     use bevy::window::PrimaryWindow;
 
     #[derive(Resource, Default)]
@@ -271,6 +260,7 @@ mod tests {
             .add_systems(PreUpdate, dispatch_focused_input::<KeyboardInput>)
             .init_resource::<Activations>()
             .add_plugins(UiWindowPlugin);
+        crate::ui::test_support::enable_visibility(&mut app);
         app.world_mut().spawn((Window::default(), PrimaryWindow));
         app
     }
@@ -293,7 +283,7 @@ mod tests {
         cancel: Option<Entity>,
     ) {
         bind_modal_keys(&mut app.world_mut().commands(), root, default, cancel);
-        app.world_mut().flush();
+        app.update();
     }
 
     #[test]
@@ -333,7 +323,7 @@ mod tests {
         let first = app.world_mut().spawn(ModalWindow).id();
         let cancel = app
             .world_mut()
-            .spawn(ChildOf(first))
+            .spawn((Node::default(), Button, ChildOf(first)))
             .observe(|_: On<Activate>, mut activations: ResMut<Activations>| {
                 activations.cancel += 1;
             })
@@ -356,14 +346,14 @@ mod tests {
         let root = app.world_mut().spawn(ModalWindow).id();
         let okay = app
             .world_mut()
-            .spawn(ChildOf(root))
+            .spawn((Node::default(), Button, ChildOf(root)))
             .observe(|_: On<Activate>, mut activations: ResMut<Activations>| {
                 activations.default += 1;
             })
             .id();
         let cancel = app
             .world_mut()
-            .spawn((InteractionDisabled, ChildOf(root)))
+            .spawn((Node::default(), Button, InteractionDisabled, ChildOf(root)))
             .observe(|_: On<Activate>, mut activations: ResMut<Activations>| {
                 activations.cancel += 1;
             })
@@ -386,6 +376,41 @@ mod tests {
     }
 
     #[test]
+    fn modal_shortcuts_respect_local_and_ancestor_visibility() {
+        let mut app = test_app();
+        let root = app.world_mut().spawn(ModalWindow).id();
+        let row = app.world_mut().spawn((Node::default(), ChildOf(root))).id();
+        let okay = app
+            .world_mut()
+            .spawn((Node::default(), Button, ChildOf(row)))
+            .observe(|_: On<Activate>, mut activations: ResMut<Activations>| {
+                activations.default += 1;
+            })
+            .id();
+        bind_test_keys(&mut app, root, Some(okay), None);
+        let enter = |app: &mut App| {
+            app.world_mut().write_message(keyboard(KeyCode::Enter));
+            app.update();
+            app.world().resource::<Activations>().default
+        };
+
+        // Local changes take effect even before the next visibility pass.
+        app.world_mut().entity_mut(okay).insert(Visibility::Hidden);
+        assert_eq!(enter(&mut app), 0);
+        app.world_mut()
+            .entity_mut(okay)
+            .insert(Visibility::Inherited);
+        app.world_mut().entity_mut(row).insert(Visibility::Hidden);
+        app.update();
+        assert_eq!(enter(&mut app), 0);
+        app.world_mut()
+            .entity_mut(row)
+            .insert(Visibility::Inherited);
+        app.update();
+        assert_eq!(enter(&mut app), 1);
+    }
+
+    #[test]
     fn pressing_a_scroll_track_keeps_modal_keyboard_controls_active() {
         use bevy::input_focus::{AcquireFocus, pointer_focus::PointerFocusPlugin};
         let mut app = test_app();
@@ -399,7 +424,7 @@ mod tests {
         let track = app.world_mut().spawn(ChildOf(root)).id();
         let okay = app
             .world_mut()
-            .spawn(ChildOf(root))
+            .spawn((Node::default(), Button, ChildOf(root)))
             .observe(|_: On<Activate>, mut activations: ResMut<Activations>| {
                 activations.default += 1
             })
@@ -425,7 +450,7 @@ mod tests {
         let field = app.world_mut().spawn((AutoFocus, ChildOf(root))).id();
         let okay = app
             .world_mut()
-            .spawn(ChildOf(root))
+            .spawn((Node::default(), Button, ChildOf(root)))
             .observe(|_: On<Activate>, mut activations: ResMut<Activations>| {
                 activations.default += 1;
             })

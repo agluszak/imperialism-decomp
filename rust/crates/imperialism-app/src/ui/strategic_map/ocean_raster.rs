@@ -6,7 +6,7 @@ use bevy::prelude::{IRect, IVec2};
 use imperialism_core::*;
 use imperialism_formats::{IndexedPicture, PictureId};
 
-use crate::ui::retail_raster::{IndexedRasterExt, indexed_picture};
+use crate::ui::retail::raster::{IndexedRasterExt, indexed_picture};
 
 const OCEAN_FILL: u8 = 0x1a;
 const BOUNDED_MAP_BLANK: u8 = 0x16;

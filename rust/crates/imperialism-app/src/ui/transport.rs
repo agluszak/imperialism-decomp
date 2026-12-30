@@ -3,15 +3,15 @@ use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
-use super::retail::RetailTextAssets;
-use super::retail::{RetailTree, TransportGaugeParts, transport_gauge_width};
-use super::retail_resources::ResourceKindRetailResources;
-use super::retail_transport_gauge::{
+use super::retail::resources::ResourceKindRetailResources;
+use super::retail::{RetailTextAssets, RetailTree};
+use super::set_child_visible;
+use super::widgets::transport_gauge::{
     TRANSPORT_GAUGE_FULL_PALETTE, TRANSPORT_GAUGE_PARTIAL_PALETTE,
 };
+use super::widgets::{Step, TransportGaugeParts, bind_step_pair, transport_gauge_width};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
-use crate::ui::retail::Step;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use imperialism_core::*;
@@ -114,31 +114,22 @@ fn bind_transport_screen(
     let capacity = gauge(tree.find(*root, fourcc!("tota")));
     let rows = TRANSPORT_ROWS.map(|(tag, allocation)| {
         let row = tree.find(*root, tag);
-        let [decrease, increase] =
-            [(fourcc!("left"), -1), (fourcc!("rght"), 1)].map(|(tag, delta)| {
-                let step = tree.find(row, tag);
-                commands.entity(step).observe(
-                    move |step_event: On<Step>,
-                          disabled: Query<Has<InteractionDisabled>>,
-                          mut session: ResMut<GameSession>,
-                          mut audio: RetailAudioAssets,
-                          mut commands: Commands| {
-                        if disabled.get(step_event.entity).unwrap_or(false) {
-                            return;
-                        }
-                        let nation = session.active_major_nation();
-                        if session
-                            .bypass_change_detection()
-                            .game
-                            .step_transport_allocation(nation, allocation, delta)
-                        {
-                            session.set_changed();
-                            audio.play(&mut commands, SoundId::UI_CLICK);
-                        }
-                    },
-                );
-                step
-            });
+        let [decrease, increase] = bind_step_pair(&mut commands, &tree, row, move |delta| {
+            move |_: On<Step>,
+                  mut session: ResMut<GameSession>,
+                  mut audio: RetailAudioAssets,
+                  mut commands: Commands| {
+                let nation = session.active_major_nation();
+                if session
+                    .bypass_change_detection()
+                    .game
+                    .step_transport_allocation(nation, allocation, delta)
+                {
+                    session.set_changed();
+                    audio.play(&mut commands, SoundId::UI_CLICK);
+                }
+            }
+        });
         let (resource, _) = allocation.resources();
         let unit_value = resource.precious_metal_value();
         TransportRowView {
@@ -187,16 +178,12 @@ fn render_transport(
             if status.available == 0 {
                 commands.entity(row.row).insert(Visibility::Hidden);
             }
-            let (visible, limit_visible) =
-                allocation_gauge_visibility(status.available, status.limit().is_some());
-            let parts = row.gauge.parts;
-            if !visible {
-                commands.entity(parts.track).insert(Visibility::Hidden);
-                commands.entity(parts.fill).insert(Visibility::Hidden);
-            }
-            if limit_visible && let Some(limit) = parts.limit {
-                commands.entity(limit).insert(Visibility::Inherited);
-            }
+            set_allocation_gauge_visibility(
+                &mut commands,
+                row.gauge.parts,
+                status.available,
+                status.limit().is_some(),
+            );
         }
         // Filling or freeing the last transport slot can change other rows.
         for (entity, enabled) in [
@@ -257,6 +244,20 @@ fn write_gauge(
         .set_if_neq(Text::new(format!("{current}  /  {total}")));
 }
 
+fn set_allocation_gauge_visibility(
+    commands: &mut Commands,
+    parts: TransportGaugeParts,
+    total: i16,
+    has_limit: bool,
+) {
+    let (visible, limit_visible) = allocation_gauge_visibility(total, has_limit);
+    set_child_visible(commands, parts.track, visible);
+    set_child_visible(commands, parts.fill, visible);
+    if let Some(limit) = parts.limit {
+        set_child_visible(commands, limit, limit_visible);
+    }
+}
+
 const fn allocation_gauge_visibility(total: i16, has_limit: bool) -> (bool, bool) {
     let chrome = total > 0;
     (chrome, chrome && has_limit)
@@ -309,6 +310,34 @@ fn transport_string(assets: &crate::RetailAssetsResource, offset: i16) -> String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nonempty_gauge_stays_hidden_until_its_row_is_shown() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        crate::ui::test_support::enable_visibility(&mut app);
+        let world = app.world_mut();
+        let row = world.spawn(Visibility::Hidden).id();
+        let children = [(); 3].map(|_| world.spawn((Node::default(), ChildOf(row))).id());
+        let [track, fill, limit] = children;
+        let parts = TransportGaugeParts {
+            track,
+            fill,
+            limit: Some(limit),
+        };
+        set_allocation_gauge_visibility(&mut world.commands(), parts, 5, true);
+        app.update();
+        let visible = |app: &App| {
+            children.map(|id| app.world().get::<InheritedVisibility>(id).unwrap().get())
+        };
+        assert_eq!(visible(&app), [false; 3]);
+        app.world_mut()
+            .entity_mut(row)
+            .insert(Visibility::Inherited);
+        app.update();
+        assert_eq!(visible(&app), [true; 3]);
+    }
+
     #[test]
     fn zero_total_allocation_gauge_hides_all_chrome() {
         assert_eq!(allocation_gauge_visibility(0, true), (false, false));

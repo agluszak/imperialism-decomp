@@ -11,7 +11,6 @@ use super::window::no_modal;
 use crate::media::RetailAudioAssets;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
-use bevy::ui::InteractionDisabled;
 use imperialism_core::{
     CityGap, CivilianCompletion, Difficulty, GameState, LandSale, MilitaryUnitKind, ProducedUnit,
     TurnAdvice, TurnAlert, TurnReward, TurnSummary,
@@ -227,9 +226,7 @@ fn bind_notice(
         minister,
         heading,
     );
-    linger.set_body(&mut commands, &mut assets, body);
-    commands.entity(linger.okay).remove::<InteractionDisabled>();
-    commands.entity(linger.cancel).insert(Visibility::Hidden);
+    linger.set_notice_body(&mut commands, &assets, body);
 }
 
 impl Notice {

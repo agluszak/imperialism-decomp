@@ -6,11 +6,10 @@ from pathlib import Path
 from tools.source_model import build_model
 from tools.ui_cpp_codegen import (
     load_recipes,
-    load_text_resources,
-    load_ui_views,
     load_windows_views,
     validate,
 )
+from tools.ui_resources import load_text_resources, load_ui_views
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

@@ -6,7 +6,7 @@ use super::map_interaction::StrategicMapSession;
 use super::map_modals::{spawn_civilian_disband, spawn_civilian_roster};
 use super::toolbar::ToolbarWidgets;
 use crate::ui::GameSession;
-use crate::ui::retail_resources::CivilianUnitKindRetailResources;
+use crate::ui::retail::resources::CivilianUnitKindRetailResources;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
@@ -263,7 +263,7 @@ impl CivilianToolbarView {
         let picture = widgets.assets.picture(kind.portrait_picture());
         commands
             .entity(self.portrait)
-            .insert((ImageNode::new(picture), Visibility::Visible));
+            .insert((ImageNode::new(picture), Visibility::Inherited));
         self.spawn_legend(commands, &widgets.assets, kind, layout, counts);
     }
 }

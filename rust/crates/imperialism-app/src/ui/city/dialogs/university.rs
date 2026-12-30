@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::retail_raster::IndexedRasterExt;
+use crate::ui::retail::raster::IndexedRasterExt;
 
 const UNIVERSITY_ROWS: [(CivilianUnitKind, FourCc, FourCc); 7] = [
     (CivilianUnitKind::Miner, fourcc!("clu0"), fourcc!("civ0")),
@@ -37,15 +37,13 @@ pub(in crate::ui::city) fn bind_university(
 ) {
     let nation = MajorNationId::from_nation(state.turn().active_nation).expect("major nation");
     let available = state.technology().university_by_nation[nation].available;
-    let rows = std::array::from_fn(|index| {
-        let (kind, order_tag, button_tag) = UNIVERSITY_ROWS[index];
+    let rows = UNIVERSITY_ROWS.map(|(kind, order_tag, button_tag)| {
         let row = bind_recruitment_order_row(
             commands,
             root,
             tree,
             CityOrderId::CivilianRecruit(kind),
-            order_tag,
-            button_tag,
+            (order_tag, button_tag),
             available[kind],
             move |view: Mut<UniversityUi>| {
                 view.map_unchanged(|v| &mut v.selected).set_if_neq(kind);
