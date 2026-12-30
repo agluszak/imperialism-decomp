@@ -4,10 +4,10 @@ use crate::AppState;
 use crate::ui::generated;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, RetailTree};
-use crate::ui::session::{no_pending_transition, remove_game_session, screen_accepts_input};
-use crate::ui::window::{
-    DialogChoice, ModalWindows, bind_modal_keys, queue_screen_menu, window_accepts_input,
+use crate::ui::session::{
+    ScreenAction, no_pending_transition, remove_game_session, screen_accepts_input,
 };
+use crate::ui::window::{DialogChoice, bind_modal_keys, bind_window_action, queue_screen_menu};
 use bevy::app::AppExit;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -118,36 +118,29 @@ fn bind_flag_menu(
             continue;
         };
         let control_entity = tree.find(root, control_tag);
-        let choose = move |_: On<Activate>, mut commands: Commands| {
-            commands.run_system_cached_with(choose_action, (root, action));
-        };
         commands
             .entity(control_entity)
             .insert(AccessibleLabel::new(caption))
-            .remove::<InteractionDisabled>()
-            .observe(choose.run_if(window_accepts_input(root)));
+            .remove::<InteractionDisabled>();
+        bind_window_action(
+            &mut commands,
+            root,
+            control_entity,
+            move |_: On<ScreenAction>,
+                  mut next: ResMut<NextState<AppState>>,
+                  mut commands: Commands| {
+                match action {
+                    Action::Open(screen) => next.set(screen),
+                    Action::Confirm(prompt) => {
+                        spawn_linger_dialog(&mut commands, prompt, AppState::StrategicMap);
+                    }
+                    Action::Cancel => commands.entity(root).try_despawn(),
+                }
+            },
+        );
         if matches!(action, Action::Cancel) {
             bind_modal_keys(&mut commands, root, None, Some(control_entity));
         }
-    }
-}
-
-fn choose_action(
-    In((root, action)): In<(Entity, Action)>,
-    windows: ModalWindows,
-    mut next: ResMut<NextState<AppState>>,
-    mut commands: Commands,
-) {
-    // Earlier activations can open a prompt or close the menu during this flush.
-    if windows.foreground() != Some(root) || !matches!(*next, NextState::Unchanged) {
-        return;
-    }
-    match action {
-        Action::Open(screen) => next.set(screen),
-        Action::Confirm(prompt) => {
-            spawn_linger_dialog(&mut commands, prompt, AppState::StrategicMap);
-        }
-        Action::Cancel => commands.entity(root).try_despawn(),
     }
 }
 
@@ -211,6 +204,28 @@ mod tests {
             .query_filtered::<Entity, With<FlagMenuRoot>>()
             .single(app.world())?;
         Ok((app, root))
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn inactive_menu_button_cannot_open_a_prompt() -> anyhow::Result<()> {
+        let (mut app, root) = open_menu()?;
+        let world = app.world_mut();
+        let entity = world
+            .run_system_once(move |tree: RetailTree| tree.find(root, fourcc!("newg")))
+            .unwrap();
+        world.entity_mut(entity).insert(InteractionDisabled);
+        world.trigger(Activate { entity });
+        world.flush();
+        assert!(world.query::<&Prompt>().iter(world).next().is_none());
+        world
+            .entity_mut(entity)
+            .remove::<InteractionDisabled>()
+            .insert(Visibility::Hidden);
+        world.trigger(Activate { entity });
+        world.flush();
+        assert!(world.query::<&Prompt>().iter(world).next().is_none());
+        Ok(())
     }
 
     #[test]

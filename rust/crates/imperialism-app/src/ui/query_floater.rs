@@ -1,8 +1,8 @@
 use super::generated;
 use super::linger::{Minister, bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
-use super::session::GameSession;
-use super::window::{ModalWindows, bind_modal_keys, queue_screen_menu, window_accepts_input};
+use super::session::{GameSession, ScreenAction};
+use super::window::{bind_modal_keys, bind_window_action, queue_screen_menu};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -105,46 +105,57 @@ fn bind_query_floaters(
             (fourcc!("news"), Action::Report(AppState::Newspaper)),
             (fourcc!("deal"), Action::Report(AppState::DealBook)),
         ] {
-            let mut button = commands.entity(view.find(tag));
+            let button = view.find(tag);
             if matches!(action, Action::Report(_)) && session.is_none() {
-                button.insert(InteractionDisabled);
+                commands.entity(button).insert(InteractionDisabled);
                 continue;
             }
-            let choose = move |_: On<Activate>, mut commands: Commands| {
-                commands.run_system_cached_with(choose_action, (root, action));
-            };
-            button
-                .remove::<InteractionDisabled>()
-                .observe(choose.run_if(window_accepts_input(root)));
+            commands.entity(button).remove::<InteractionDisabled>();
+            bind_window_action(
+                &mut commands,
+                root,
+                button,
+                move |_: On<ScreenAction>,
+                      session: Option<Res<GameSession>>,
+                      state: Res<State<AppState>>,
+                      mut next: ResMut<NextState<AppState>>,
+                      mut commands: Commands| {
+                    match action {
+                        Action::Cancel => commands.entity(root).try_despawn(),
+                        Action::Help(show) => {
+                            commands.entity(root).try_despawn();
+                            show(&mut commands, *state.get());
+                        }
+                        Action::Report(report) => {
+                            if let Some(session) = session {
+                                open_report(
+                                    &mut commands,
+                                    root,
+                                    report,
+                                    &session.game,
+                                    *state.get(),
+                                    &mut next,
+                                );
+                            }
+                        }
+                    }
+                },
+            );
             if matches!(action, Action::Cancel) {
-                let cancel = button.id();
-                bind_modal_keys(&mut commands, root, None, Some(cancel));
+                bind_modal_keys(&mut commands, root, None, Some(button));
             }
         }
     }
 }
 
-fn choose_action(
-    In((menu, action)): In<(Entity, Action)>,
-    windows: ModalWindows,
-    session: Option<Res<GameSession>>,
-    state: Res<State<AppState>>,
-    mut next: ResMut<NextState<AppState>>,
-    mut commands: Commands,
+fn open_report(
+    commands: &mut Commands,
+    menu: Entity,
+    report: AppState,
+    game: &imperialism_core::GameState,
+    state: AppState,
+    next: &mut NextState<AppState>,
 ) {
-    // Earlier activations can open a notice or close the menu during this flush.
-    if windows.foreground() != Some(menu) || !matches!(*next, NextState::Unchanged) {
-        return;
-    }
-    let Action::Report(report) = action else {
-        commands.entity(menu).try_despawn();
-        if let Action::Help(show) = action {
-            show(&mut commands, *state.get());
-        }
-        return;
-    };
-    let Some(session) = session else { return };
-    let game = &session.game;
     let player = game.turn().active_nation;
     // TQueryFloater leaves the menu under the military minister's notices.
     // A request for the paper always closes the menu.
@@ -160,7 +171,7 @@ fn choose_action(
         commands.entity(menu).try_despawn();
     }
     if let Some(notice) = notice {
-        spawn_linger_dialog(&mut commands, notice, *state.get());
+        spawn_linger_dialog(commands, notice, state);
     } else if report != AppState::DealBook || game.nation_is_eligible_for_optional_phase(player) {
         next.set(report);
     }
@@ -211,6 +222,33 @@ mod tests {
         }
         app.update();
         Ok(app)
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn inactive_menu_button_cannot_open_a_prompt() -> anyhow::Result<()> {
+        let mut app = open_menu(test_support::beginning_of_game())?;
+        let root = app
+            .world_mut()
+            .query_filtered::<Entity, With<QueryFloaterRoot>>()
+            .single(app.world())?;
+        let world = app.world_mut();
+        let entity = world
+            .run_system_once(move |tree: RetailTree| tree.find(root, fourcc!("batt")))
+            .unwrap();
+        let mut notices = world.query::<&UnavailableReport>();
+        world.entity_mut(entity).insert(InteractionDisabled);
+        world.trigger(Activate { entity });
+        world.flush();
+        assert!(notices.iter(world).next().is_none());
+        world
+            .entity_mut(entity)
+            .remove::<InteractionDisabled>()
+            .insert(Visibility::Hidden);
+        world.trigger(Activate { entity });
+        world.flush();
+        assert!(notices.iter(world).next().is_none());
+        Ok(())
     }
 
     #[test]

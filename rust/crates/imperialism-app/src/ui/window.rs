@@ -1,7 +1,8 @@
+use super::session::{ScreenAction, enqueue_screen_action};
 use super::viewport::RetailCanvas;
 use super::widgets::EnabledControls;
 use crate::AppState;
-use bevy::ecs::system::SystemParam;
+use bevy::ecs::system::{IntoObserverSystem, SystemParam};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
@@ -143,6 +144,20 @@ pub(super) fn window_control_accepts_input(
         .and_then(move |enabled: EnabledControls| enabled.contains(control))
 }
 
+/// A button must be interactive both when pressed and after prior commands
+/// have changed the foreground window, page or pending screen transition.
+pub(super) fn bind_window_action<M: 'static>(
+    commands: &mut Commands,
+    root: Entity,
+    button: Entity,
+    action: impl IntoObserverSystem<ScreenAction, M>,
+) {
+    commands
+        .entity(button)
+        .observe(enqueue_screen_action.run_if(window_control_accepts_input(root, button)))
+        .observe(action.run_if(window_control_accepts_input(root, button)));
+}
+
 pub fn window_position(node: &Node) -> IVec2 {
     IVec2::new(px_coord(node.left), px_coord(node.top))
 }
@@ -223,35 +238,29 @@ pub(super) struct DialogChoice {
 }
 
 pub(super) fn bind_dialog_choice(commands: &mut Commands, button: Entity, root: Entity) {
-    let choose = move |_: On<Activate>, mut commands: Commands| {
-        commands.run_system_cached_with(resolve_dialog_choice, (root, button));
-    };
-    commands
-        .entity(button)
-        .observe(choose.run_if(window_accepts_input(root)));
-}
-
-fn resolve_dialog_choice(
-    In((root, button)): In<(Entity, Entity)>,
-    windows: ModalWindows,
-    controls: EnabledControls,
-    mut commands: Commands,
-) {
-    // An earlier activation can cover or dismiss the dialog in this flush.
-    if windows.foreground() == Some(root) && controls.contains(button) {
-        commands.trigger(DialogChoice { entity: button });
-        commands.entity(root).try_despawn();
-    }
+    bind_window_action(
+        commands,
+        root,
+        button,
+        move |_: On<ScreenAction>, windows: ModalWindows, mut commands: Commands| {
+            if windows.foreground() == Some(root) {
+                commands.trigger(DialogChoice { entity: button });
+                commands.entity(root).try_despawn();
+            }
+        },
+    );
 }
 
 /// Dismisses `root` when the given control activates.
 pub fn dismiss_on_activate(commands: &mut Commands, button: Entity, root: Entity) {
-    let dismiss = move |_: On<Activate>, mut commands: Commands| {
-        commands.entity(root).try_despawn();
-    };
-    commands
-        .entity(button)
-        .observe(dismiss.run_if(window_accepts_input(root)));
+    bind_window_action(
+        commands,
+        root,
+        button,
+        move |_: On<ScreenAction>, mut commands: Commands| {
+            commands.entity(root).try_despawn();
+        },
+    );
 }
 
 /// Binds a captioned close control once at scene bind time.
@@ -350,6 +359,7 @@ mod tests {
             .add_message::<KeyboardInput>()
             .add_plugins(InputFocusPlugin)
             .add_systems(PreUpdate, dispatch_focused_input::<KeyboardInput>)
+            .init_resource::<NextState<AppState>>()
             .init_resource::<Activations>()
             .add_plugins(UiWindowPlugin);
         crate::ui::test_support::enable_visibility(&mut app);
@@ -484,7 +494,10 @@ mod tests {
                     activations.default += 1;
                 })
                 .id();
-            let close = app.world_mut().spawn(ChildOf(root)).id();
+            let close = app
+                .world_mut()
+                .spawn((Node::default(), Button, ChildOf(root)))
+                .id();
             dismiss_on_activate(&mut app.world_mut().commands(), close, root);
             bind_test_keys(&mut app, root, Some(okay), None);
             app.world_mut()
@@ -508,6 +521,40 @@ mod tests {
         app.world_mut().write_message(keyboard(KeyCode::Enter));
         app.update();
         assert_eq!(app.world().resource::<Activations>().default, 2);
+    }
+
+    #[test]
+    fn pending_transition_blocks_dialog_choices_and_window_dismissal() {
+        let mut app = test_app();
+        let world = app.world_mut();
+        let root = world.spawn(ModalWindow).id();
+        let choice = world
+            .spawn((Node::default(), Button, ChildOf(root)))
+            .observe(
+                |_: On<DialogChoice>, mut activations: ResMut<Activations>| {
+                    activations.default += 1;
+                },
+            )
+            .id();
+        let close = world.spawn((Node::default(), Button, ChildOf(root))).id();
+        bind_dialog_choice(&mut world.commands(), choice, root);
+        dismiss_on_activate(&mut world.commands(), close, root);
+        app.update();
+        let world = app.world_mut();
+        world
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::MainMenu);
+        for entity in [choice, close] {
+            world.trigger(Activate { entity });
+            world.flush();
+        }
+        assert_eq!(world.resource::<Activations>().default, 0);
+        assert!(world.get_entity(root).is_ok());
+        *world.resource_mut::<NextState<AppState>>() = NextState::Unchanged;
+        world.trigger(Activate { entity: choice });
+        world.flush();
+        assert_eq!(world.resource::<Activations>().default, 1);
+        assert!(world.get_entity(root).is_err());
     }
 
     #[test]
