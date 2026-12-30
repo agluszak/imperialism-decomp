@@ -11,6 +11,7 @@ use imperialism_core::{
 };
 use pelite::pe32::{Pe, PeFile};
 use pelite::resources::{FindError, Name};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::fs;
@@ -59,34 +60,31 @@ pub struct RetailAssets {
     exe: Arc<ResourceArchive>,
     waves: Option<Arc<ResourceArchive>>,
     default_dib_palette: DibPalette,
-    news: Arc<NewsTable>,
+    game_data: GameData,
+    news: NewsTable,
 }
 
-/// Decoded `news.tab` / `news.tex` pair used to build and render newspaper pages.
+/// The simulation selects a row by story ID. Saves and the UI refer to that
+/// same row by index, including when several templates share a story ID.
 #[derive(Clone, Debug)]
 pub struct NewsTable {
-    story_ids: Vec<i32>,
-    headlines: Vec<String>,
-    bodies: Vec<String>,
+    templates: Arc<[NewsTemplate]>,
+}
+
+#[derive(Debug)]
+struct NewsTemplate {
+    headline: String,
+    body: String,
 }
 
 impl NewsTable {
-    pub fn story_ids(&self) -> &[i32] {
-        &self.story_ids
-    }
-
-    pub fn headline(&self, template_index: u16) -> &str {
-        self.headlines
+    /// Headline and body in retail order. Preserve both blank text blocks
+    /// when a saved issue references a missing row.
+    pub fn template(&self, template_index: u16) -> (&str, &str) {
+        self.templates
             .get(usize::from(template_index))
-            .map(String::as_str)
-            .unwrap_or("")
-    }
-
-    pub fn body(&self, template_index: u16) -> &str {
-        self.bodies
-            .get(usize::from(template_index))
-            .map(String::as_str)
-            .unwrap_or("")
+            .map(|row| (row.headline.as_str(), row.body.as_str()))
+            .unwrap_or_default()
     }
 }
 
@@ -115,7 +113,11 @@ impl RetailAssets {
         let exe = ResourceArchive::read(&root, EXE_PATH)?;
         let waves = optional_archive(&root, &pack.waves)?;
         let language = LanguageTable::load(&root, pack.code)?;
-        let news = load_news_table(&root, &pack.tables, &language)?;
+        let (news, data) = load_news_table(&root, &pack.tables, &language)?;
+        let template = strings.string(StringGroup::new(0x272a).offset(0))?;
+        let (prefix, suffix) = template.split_once("[1:]").ok_or_else(|| {
+            resource_error(&strings.path, "missing country placeholder in capital name")
+        })?;
 
         Ok(Self {
             root,
@@ -127,7 +129,8 @@ impl RetailAssets {
             exe: Arc::new(exe),
             waves: waves.map(Arc::new),
             default_dib_palette,
-            news: Arc::new(news),
+            game_data: data.with_capital_name_affixes(prefix, suffix),
+            news,
         })
     }
 
@@ -168,19 +171,9 @@ impl RetailAssets {
         &self.news
     }
 
-    /// Immutable simulation data for both new and restored games.
-    pub fn game_data(&self) -> Result<GameData, RetailAssetError> {
-        let template = self.string(StringGroup::new(0x272a).offset(0))?;
-        let (prefix, suffix) = template.split_once("[1:]").ok_or_else(|| {
-            resource_error(
-                &self.strings.path,
-                "missing country placeholder in capital name",
-            )
-        })?;
-        Ok(
-            GameData::from_news_story_ids(self.news.story_ids().to_vec())
-                .with_capital_name_affixes(prefix, suffix),
-        )
+    /// Share the immutable catalogs loaded for this language pack with a new or restored game.
+    pub fn game_data(&self) -> GameData {
+        self.game_data.clone()
     }
 
     /// Decodes the retail startup script for one scenario map.
@@ -251,10 +244,7 @@ impl RetailAssets {
 
     /// Loads one Windows `LoadStringA` / `RT_STRING` identifier from the retail string library.
     pub fn string(&self, id: StringResourceId) -> Result<String, RetailAssetError> {
-        match self.string_table_entry(id.get()) {
-            Some(result) => result,
-            None => Err(RetailAssetError::StringNotFound(id)),
-        }
+        self.strings.string(id)
     }
 
     /// Loads one long-form help body by its raw PE resource ID.
@@ -262,15 +252,10 @@ impl RetailAssets {
     /// Callers treat these as a distinct provenance from ordinary UI string
     /// lookups even though retail stores both in the same `RT_STRING` table.
     pub fn text(&self, resource_id: u16) -> Result<String, RetailAssetError> {
-        match self.string_table_entry(resource_id) {
+        match self.strings.string_table_entry(resource_id) {
             Some(result) => result,
             None => Err(RetailAssetError::TextNotFound(resource_id)),
         }
-    }
-
-    /// Shared `RT_STRING` block/slot decode used by [`Self::string`] and [`Self::text`].
-    fn string_table_entry(&self, id: u16) -> Option<Result<String, RetailAssetError>> {
-        self.strings.string_table_entry(id)
     }
 
     /// Materializes the localized STR# inputs used by random-game province and ocean naming.
@@ -612,6 +597,13 @@ struct ResourceArchive {
 }
 
 impl ResourceArchive {
+    fn string(&self, id: StringResourceId) -> Result<String, RetailAssetError> {
+        match self.string_table_entry(id.get()) {
+            Some(result) => result,
+            None => Err(RetailAssetError::StringNotFound(id)),
+        }
+    }
+
     fn string_table_entry(&self, id: u16) -> Option<Result<String, RetailAssetError>> {
         let block_id = u32::from((id >> 4) + 1);
         let slot = usize::from(id & 0xf);
@@ -801,57 +793,60 @@ fn load_news_table(
     root: &Path,
     tables: &str,
     language: &LanguageTable,
-) -> Result<NewsTable, RetailAssetError> {
+) -> Result<(NewsTable, GameData), RetailAssetError> {
     let archive = optional_archive(root, tables)?;
     let tab = load_named_table(root, archive.as_ref(), &language.news_tab)?;
     let tex = load_named_table(root, archive.as_ref(), &language.news_tex)?;
     parse_news_table(root, &tab, &tex)
 }
 
-fn load_named_table(
+fn load_named_table<'a>(
     root: &Path,
-    archive: Option<&ResourceArchive>,
+    archive: Option<&'a ResourceArchive>,
     name: &str,
-) -> Result<Vec<u8>, RetailAssetError> {
+) -> Result<Cow<'a, [u8]>, RetailAssetError> {
     if let Some(archive) = archive
         && let Some(bytes) = archive.find(
             ResourceName::Text("TABLE".to_owned()),
             ResourceName::Text(name.to_ascii_uppercase()),
         )
     {
-        return Ok(bytes.to_vec());
+        return Ok(Cow::Borrowed(bytes));
     }
     for relative in [name, &format!("Data/{name}")] {
         let path = installed_path(root, relative);
         if path.exists() {
-            return read_file(&path);
+            return read_file(&path).map(Cow::Owned);
         }
     }
     Err(RetailAssetError::NewsTableNotFound)
 }
 
-fn parse_news_table(root: &Path, tab: &[u8], tex: &[u8]) -> Result<NewsTable, RetailAssetError> {
+fn parse_news_table(
+    root: &Path,
+    tab: &[u8],
+    tex: &[u8],
+) -> Result<(NewsTable, GameData), RetailAssetError> {
     let path = root.join(NEWS_TAB_NAME);
     if tab.len() != NEWS_TEMPLATE_COUNT * NEWS_ROW_BYTES {
         return Err(RetailAssetError::NewsTableSize { path });
     }
     let mut story_ids = Vec::with_capacity(NEWS_TEMPLATE_COUNT);
-    let mut headlines = Vec::with_capacity(NEWS_TEMPLATE_COUNT);
-    let mut bodies = Vec::with_capacity(NEWS_TEMPLATE_COUNT);
+    let mut templates = Vec::with_capacity(NEWS_TEMPLATE_COUNT);
     let (records, _) = tab.as_chunks::<NEWS_ROW_BYTES>();
     for (row, record) in records.iter().enumerate() {
         let story_id = i32::from_be_bytes(record[0..4].try_into().expect("news.tab story id"));
         let headline = news_tex_slice(&path, row, tex, record[4..12].try_into().unwrap())?;
         let body = news_tex_slice(&path, row, tex, record[12..20].try_into().unwrap())?;
         story_ids.push(story_id);
-        headlines.push(headline);
-        bodies.push(body);
+        templates.push(NewsTemplate { headline, body });
     }
-    Ok(NewsTable {
-        story_ids,
-        headlines,
-        bodies,
-    })
+    Ok((
+        NewsTable {
+            templates: templates.into(),
+        },
+        GameData::from_news_story_ids(story_ids),
+    ))
 }
 
 fn news_tex_slice(
@@ -1019,6 +1014,72 @@ mod tests {
             assets.music_track_path(MusicTrack::new(track))?;
         }
         Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn new_and_restored_games_share_the_news_catalog() -> Result<(), RetailAssetError> {
+        let root = std::env::var_os("IMPERIALISM_RETAIL_DIR").expect("set IMPERIALISM_RETAIL_DIR");
+        let assets = RetailAssets::open(root)?;
+        let new_game = assets.game_data();
+        let restored_game = assets.game_data();
+        assert!(std::ptr::eq(
+            new_game.news_story_ids(),
+            restored_game.news_story_ids(),
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn news_rows_pair_text_and_catalog_ids_in_file_order() {
+        let mut tab = vec![0; NEWS_TEMPLATE_COUNT * NEWS_ROW_BYTES];
+        let tex = b"A\0First\0B\0Second\0";
+        for (row, fields) in [
+            (0, [-25_i32, 0, 2, 2, 6]),
+            (1, [-25, 8, 2, 10, 7]),
+            (NEWS_TEMPLATE_COUNT - 1, [1, 8, 2, 2, 6]),
+        ] {
+            let start = row * NEWS_ROW_BYTES;
+            for (dst, field) in tab[start..].as_chunks_mut::<4>().0.iter_mut().zip(fields) {
+                dst.copy_from_slice(&field.to_be_bytes());
+            }
+        }
+        let (news, data) = parse_news_table(Path::new("."), &tab, tex).unwrap();
+        let ids = data.news_story_ids();
+        assert_eq!(ids.len(), NEWS_TEMPLATE_COUNT);
+        assert_eq!(&ids[..3], &[-25, -25, 0]);
+        assert_eq!(ids[NEWS_TEMPLATE_COUNT - 1], 1);
+        assert_eq!(news.template(0), ("A", "First"));
+        assert_eq!(news.template(1), ("B", "Second"));
+        assert_eq!(news.template(359), ("B", "First"));
+        assert_eq!(news.template(360), ("", ""));
+        assert_eq!(news.template(u16::MAX), ("", ""));
+    }
+
+    #[test]
+    fn malformed_news_tables_cannot_shift_or_truncate_rows() {
+        let root = Path::new(".");
+        let size = NEWS_TEMPLATE_COUNT * NEWS_ROW_BYTES;
+        for length in [
+            size - NEWS_ROW_BYTES,
+            size - 1,
+            size + 1,
+            size + NEWS_ROW_BYTES,
+        ] {
+            assert!(matches!(
+                parse_news_table(root, &vec![0; length], &[]),
+                Err(RetailAssetError::NewsTableSize { .. })
+            ));
+        }
+        for field in [4, 8, 12, 16] {
+            let mut tab = vec![0; size];
+            let start = 2 * NEWS_ROW_BYTES + field;
+            tab[start..start + 4].copy_from_slice(&(-1_i32).to_be_bytes());
+            assert!(matches!(
+                parse_news_table(root, &tab, &[]),
+                Err(RetailAssetError::NewsTextRange { row: 2, .. })
+            ));
+        }
     }
 
     #[test]

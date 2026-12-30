@@ -110,7 +110,7 @@ pub fn retail_app(initial: crate::AppState) -> anyhow::Result<bevy::prelude::App
     let retail_fonts = RetailFonts::load(assets, &mut fonts)?;
     let mut app = headless_app();
     app.insert_state(initial)
-        .insert_resource(ui::GameCatalog(assets.game_data()?))
+        .insert_resource(ui::GameCatalog(assets.game_data()))
         .insert_resource(archives)
         .insert_resource(fonts)
         .insert_resource(retail_fonts)

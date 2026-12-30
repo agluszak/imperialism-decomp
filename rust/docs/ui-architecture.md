@@ -96,8 +96,9 @@ current pressed and checked state.
 Keyboard shortcuts and held arrows can bypass Bevy picking. Use
 `EnabledControls` to check local visibility, inherited visibility and
 `InteractionDisabled`. Screen actions also use `screen_control_accepts_input`
-to respect open modals and pending transitions. Use `window_control_accepts_input`
-for controls inside a modal so only the foreground window accepts input.
+to respect open modals, pending transitions and notices queued for the
+current screen. Use `window_control_accepts_input` for controls inside a
+modal so only the foreground window accepts input.
 
 ## City buildings
 
@@ -135,6 +136,15 @@ The core continuation identifies the pending decision. A prompt answers it
 through `TurnResponse::answer`, which applies the typed core operation and
 routes the resulting stop together. `close_report` returns optional reports
 to the current map phase without advancing the simulation.
+
+Newspaper selection happens once in `GameState::construct_newspaper_pages`.
+A page records the chosen row for each story. Read both text blocks from
+that row when binding the view, including when reopening a back issue.
+Several rows can have the same story ID and different text or usage history.
+
+`PendingTurnMessages` belongs to the destination screen. Its queue blocks
+screen actions between dialogs, even before the next modal is spawned.
+A queued land sale for the map leaves the newspaper controls available.
 
 Bevy keeps controls alive until the state transition runs. For repeated
 prompts on a retained screen, `TurnNavigation` uses

@@ -21,7 +21,7 @@ fn all_playable_scenario_nations_advance_at_least_four_seasons() -> anyhow::Resu
     let mut assets = ASSETS.clone();
     assert_eq!(assets.language_code().to_le_bytes(), *b"enu\0");
     let scenarios = assets.single_player_scenarios()?;
-    let data = assets.game_data()?;
+    let data = assets.game_data();
     assert_eq!(
         scenarios
             .iter()
@@ -43,7 +43,7 @@ fn all_playable_scenario_nations_advance_at_least_four_seasons() -> anyhow::Resu
         assert_eq!(assets.select_map_art(art)?, active_art != art);
         active_art = art;
         assert!(!assets.select_map_art(art)?);
-        assert_eq!(assets.game_data()?, data);
+        assert_eq!(assets.game_data(), data);
 
         for nation in MajorNationId::all() {
             let Some(difficulty) = info.difficulty_by_nation[nation] else {
@@ -121,7 +121,7 @@ fn military_tutorial() -> anyhow::Result<(GameState, MajorNationId)> {
         1,
         &NAMES.localized_nation_names,
     );
-    game.set_game_data(ASSETS.game_data()?);
+    game.set_game_data(ASSETS.game_data());
     enter_scenario(&mut game, scenario, player);
     Ok((game, player))
 }
@@ -256,7 +256,7 @@ fn campaign_continues_for_forty_years_after_a_major_power_is_eliminated() -> any
         1,
         &NAMES,
     );
-    game.set_game_data(ASSETS.game_data()?);
+    game.set_game_data(ASSETS.game_data());
     let stop = enter_strategic_map_without_capital_selection(&mut game, player);
     return_to_orders(&mut game, stop);
     let provinces = game.nation(eliminated).unwrap().owned_regions().to_vec();

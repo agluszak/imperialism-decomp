@@ -183,7 +183,7 @@ fn configure_game(
     let random_game_names = assets.random_game_names()?;
     let retail_fonts =
         RetailFonts::load(assets, &mut app.world_mut().resource_mut::<Assets<Font>>())?;
-    app.insert_resource(ui::GameCatalog(assets.game_data()?));
+    app.insert_resource(ui::GameCatalog(assets.game_data()));
     app.insert_resource(retail_assets)
         .insert_resource(retail_fonts)
         .insert_resource(RandomGameNamesResource(random_game_names))
