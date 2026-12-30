@@ -23,14 +23,6 @@ use std::collections::HashMap;
 #[derive(Component)]
 struct NavalBattleRoot;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum NavalBattleAction {
-    Click(i32),
-    Done,
-    Auto,
-    Retreat,
-}
-
 #[derive(Component)]
 struct NavalBattlefield {
     caption: Entity,
@@ -144,13 +136,7 @@ impl NavalBattleInput<'_, '_> {
             return;
         }
         let game = &mut self.session.game;
-        let result = match action {
-            NavalBattleAction::Click(tile) => game.navy_action_at(tile).ok().flatten(),
-            NavalBattleAction::Done => game.finish_selected_navy_unit_action().ok().flatten(),
-            NavalBattleAction::Retreat => game.retreat_from_navy_battle().ok().flatten(),
-            NavalBattleAction::Auto => game.auto_resolve_navy_battle(),
-        };
-        if let Some(result) = result {
+        if let Ok(Some(result)) = game.apply_navy_action(action) {
             finish_naval_battle(game, result, &mut self.navigation, &mut self.music);
         }
     }
