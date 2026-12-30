@@ -113,7 +113,9 @@ fn scenario_links_replace_stale_records_before_projection() {
     let mut bytes = vec![0; EXPECTED_BYTES];
     let (tiles, records) = bytes.split_at_mut(STRATEGIC_TILE_COUNT * TERRAIN_TILE_SERIALIZED_SIZE);
     for (index, tile) in tiles
-        .chunks_exact_mut(TERRAIN_TILE_SERIALIZED_SIZE)
+        .as_chunks_mut::<TERRAIN_TILE_SERIALIZED_SIZE>()
+        .0
+        .iter_mut()
         .enumerate()
     {
         let province = [0_i16, 0, 1, -1, 2].get(index).copied().unwrap_or(-1);
@@ -124,7 +126,12 @@ fn scenario_links_replace_stale_records_before_projection() {
         tile[0x11..0x13].fill(ResourceKind::Grain.retail());
     }
     tiles[4] = 3; // First tile's owner wins.
-    for record in records.chunks_exact_mut(PROVINCE_BYTES).take(3) {
+    for record in records
+        .as_chunks_mut::<PROVINCE_BYTES>()
+        .0
+        .iter_mut()
+        .take(3)
+    {
         record[..2].fill(99);
         record[8] = 99;
         record[0x3a] = 99;

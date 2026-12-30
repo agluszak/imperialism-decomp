@@ -99,7 +99,7 @@ impl GeneratorScratch {
         let mut provinces = Vec::new();
         for (row, cells) in self.grid.cells.iter().enumerate() {
             let mut strip = [water; EXPANDED_MAP_WIDTH];
-            for (block, &class) in strip.chunks_exact_mut(4).zip(cells) {
+            for (block, &class) in strip.as_chunks_mut::<4>().0.iter_mut().zip(cells) {
                 if matches!(class, UNASSIGNED | DISCONNECTED_OCEAN) {
                     continue;
                 }

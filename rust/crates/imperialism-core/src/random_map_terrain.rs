@@ -862,7 +862,7 @@ fn rotate_map_columns(tiles: &mut [GeneratedTerrainTile]) -> usize {
             (right + left) / 2
         };
     }
-    for row in tiles.chunks_exact_mut(EXPANDED_MAP_WIDTH) {
+    for row in tiles.as_chunks_mut::<EXPANDED_MAP_WIDTH>().0 {
         row.rotate_left((best_column + EXPANDED_MAP_WIDTH - 1) % EXPANDED_MAP_WIDTH);
     }
     best_column
