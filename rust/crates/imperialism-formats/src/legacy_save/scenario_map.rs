@@ -24,10 +24,8 @@ pub(crate) fn decode_scenario_map(bytes: &[u8]) -> Result<MapMgr, String> {
     }
 
     let (tile_bytes, mut province_bytes) = bytes.split_at(STRATEGIC_TILE_COUNT * TILE_BYTES);
-    let mut legacy_tiles = tile_bytes
-        .chunks_exact(TILE_BYTES)
-        .map(scenario_tile)
-        .collect::<Vec<_>>();
+    let (records, _) = tile_bytes.as_chunks::<TILE_BYTES>();
+    let mut legacy_tiles = records.iter().map(scenario_tile).collect::<Vec<_>>();
     // TMapMgr::LoadScenarioMapStateFromTableResource clears stale wrap
     // art on water tiles at the left edge of the bounded scenario map.
     for tile in legacy_tiles
@@ -166,7 +164,7 @@ fn assign_region_class(provinces: &mut [LegacyProvince], province: usize, class:
     }
 }
 
-fn scenario_tile(bytes: &[u8]) -> LegacyTerrainTile {
+fn scenario_tile(bytes: &[u8; TILE_BYTES]) -> LegacyTerrainTile {
     LegacyTerrainTile {
         terrain_kind: bytes[0] as i8,
         sprite_variant: bytes[1],

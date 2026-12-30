@@ -50,7 +50,7 @@ impl GameState {
     /// Applies posted diplomacy and replies to resulting offers.
     ///
     /// AI nations auto-reply. A human offer that retail would pose as a dialog
-    /// returns [`DiplomacyPhaseResult::Offer`]; [`Self::resolve_diplomacy_offer`]
+    /// returns [`DiplomacyPhaseResult::Offer`]. [`Self::answer_current_diplomacy_offer`]
     /// continues the same pass. After replies complete, one queued war is
     /// processed and may return [`DiplomacyPhaseResult::WarJoin`].
     pub fn do_diplomacy(&mut self) -> DiplomacyPhaseResult {

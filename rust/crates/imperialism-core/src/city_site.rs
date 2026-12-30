@@ -206,7 +206,7 @@ fn sustainable_food_population(yields: &ResourceTable<i16>) -> (i16, i16) {
     (total_food, sustainable_population)
 }
 
-/// Tile marking from `TMapMgr::PlaceCity` that fits the current [`TileState`] fields.
+/// Tile marking from `TMapMgr::PlaceCity` that fits the current [`crate::TileState`] fields.
 pub fn place_city(world: &mut MapMgr, tile: TileId, owner_nation: TileOwnerTag) {
     world[tile].flags = TileFlags::PLACED_CITY_STATE;
     flood_fill_region_marker(world, tile, owner_nation);

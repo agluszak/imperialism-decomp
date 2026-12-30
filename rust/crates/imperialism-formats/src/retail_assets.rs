@@ -827,7 +827,8 @@ fn parse_news_table(root: &Path, tab: &[u8], tex: &[u8]) -> Result<NewsTable, Re
     let mut story_ids = Vec::with_capacity(NEWS_TEMPLATE_COUNT);
     let mut headlines = Vec::with_capacity(NEWS_TEMPLATE_COUNT);
     let mut bodies = Vec::with_capacity(NEWS_TEMPLATE_COUNT);
-    for (row, record) in tab.chunks_exact(NEWS_ROW_BYTES).enumerate() {
+    let (records, _) = tab.as_chunks::<NEWS_ROW_BYTES>();
+    for (row, record) in records.iter().enumerate() {
         let story_id = i32::from_be_bytes(record[0..4].try_into().expect("news.tab story id"));
         let headline = news_tex_slice(&path, row, tex, record[4..12].try_into().unwrap())?;
         let body = news_tex_slice(&path, row, tex, record[12..20].try_into().unwrap())?;
@@ -923,9 +924,11 @@ fn decode_string_table_entry(
             .get(offset..end)
             .ok_or_else(|| invalid_resource_shape(path, "truncated RT_STRING entry text"))?;
         if current_slot == slot {
-            let words = encoded
-                .chunks_exact(2)
-                .map(|word| u16::from_le_bytes([word[0], word[1]]))
+            let (pairs, _) = encoded.as_chunks::<2>();
+            let words = pairs
+                .iter()
+                .copied()
+                .map(u16::from_le_bytes)
                 .collect::<Vec<_>>();
             return String::from_utf16(&words).map_err(|error| resource_error(path, error));
         }

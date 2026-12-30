@@ -214,7 +214,8 @@ impl MiniMap {
         }
         // Each tile expands to a 2x2 square. At a corner, only the horizontal
         // and vertical neighbors outside that square can differ from its color.
-        for (y, row) in self.atlas.pixels.chunks_exact_mut(ATLAS_WIDTH).enumerate() {
+        let (rows, _) = self.atlas.pixels.as_chunks_mut::<ATLAS_WIDTH>();
+        for (y, row) in rows.iter_mut().enumerate() {
             for (x, pixel) in row.iter_mut().enumerate() {
                 let index = y / 2 * MAP_COLUMNS as usize + x / 2;
                 let center = self.colors[index];
