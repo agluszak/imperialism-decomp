@@ -8,6 +8,7 @@
 #endif
 
 #include "RuntimeActionResult.h"
+#include "game/unit_domain_types.h"
 
 // The engineer's construction-options dialog.
 //
@@ -18,6 +19,7 @@ class EngineerDialogScreen {
 public:
   // Queue the cancel that will close the dialog when the map click opens it.
   static RuntimeActionResult ArmCancel();
+  static RuntimeActionResult ArmConstruction(UnitOrder order);
 };
 
 #endif

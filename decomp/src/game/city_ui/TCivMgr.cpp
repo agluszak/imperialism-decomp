@@ -686,7 +686,7 @@ bool TCivMgr::EngineerClick(short nTileIndex) {
   bool refreshPanel = false;
 
   if (nTileIndex == pCiv->tileIndex) {
-    int choice = g_pViewMgr->MakeEngineeringDialog();
+    int choice = g_pViewMgr->MakeEngineeringDialog(nTileIndex);
     if (choice == kControlTagFort) { // 'fort'
       short cityIndex = g_pGlobalMapState->terrainStateTable[nTileIndex].cityRecordIndex;
       int fortLevel = g_pGlobalMapState->cityScoreTable[cityIndex].fortLevel;
@@ -711,7 +711,7 @@ bool TCivMgr::EngineerClick(short nTileIndex) {
       } else {
         short nationId = g_pSimMgr->GetPlayerCountry();
         g_apNationStates[nationId]->treasuryValue -= cost;
-        pCiv->SetOrders(kUnitOrderBuildDepot, pCiv->tileIndex);
+        pCiv->SetOrders(kUnitOrderBuildFort, pCiv->tileIndex);
         g_pSfxPlaybackSystem->PlaySoundEffect(0x232c, 0, 1);
         actionFinalized = true;
       }
@@ -762,7 +762,7 @@ bool TCivMgr::EngineerClick(short nTileIndex) {
       } else {
         short nationId = g_pSimMgr->GetPlayerCountry();
         g_apNationStates[nationId]->treasuryValue -= 2000;
-        pCiv->SetOrders(kUnitOrderBuildFort, pCiv->tileIndex);
+        pCiv->SetOrders(kUnitOrderBuildDepot, pCiv->tileIndex);
         if (g_pViewMgr->mapUberPicture != NULL) {
           g_pViewMgr->mapUberPicture->InvalidateTile(nTileIndex);
         }

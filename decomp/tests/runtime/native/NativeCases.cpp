@@ -100,6 +100,9 @@ RuntimeActionResult RunRecomputeNationOrderPriorityMetrics(NativeTransition& tra
 
 RuntimeActionResult RunCompletedRailSection(NativeTransition& transition);
 RuntimeActionResult RunIssuedRailSection(NativeTransition& transition);
+RuntimeActionResult RunIssuedDepot(NativeTransition& transition);
+RuntimeActionResult RunIssuedPort(NativeTransition& transition);
+RuntimeActionResult RunIssuedFort(NativeTransition& transition);
 RuntimeActionResult RunCompletedResourceDevelopment(NativeTransition& transition);
 RuntimeActionResult RunOwnedRegionDevelopment(NativeTransition& transition);
 RuntimeActionResult RunCityAndTransportPhase(NativeTransition& transition);
@@ -255,6 +258,9 @@ const NativeCase kCases[] = {
     {"recompute_nation_order_priority_metrics", RunRecomputeNationOrderPriorityMetrics},
     {"completed_rail_section", RunCompletedRailSection},
     {"issued_rail_section", RunIssuedRailSection},
+    {"issued_depot", RunIssuedDepot},
+    {"issued_port", RunIssuedPort},
+    {"issued_fort", RunIssuedFort},
     {"completed_resource_development", RunCompletedResourceDevelopment},
     {"owned_region_development", RunOwnedRegionDevelopment},
     {"city_and_transport_phase", RunCityAndTransportPhase},

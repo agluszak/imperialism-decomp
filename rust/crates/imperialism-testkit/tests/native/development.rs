@@ -11,7 +11,7 @@ struct ResourceDevelopmentCase {
 }
 
 #[derive(Debug, Deserialize)]
-struct RailConstructionCase {
+struct EngineerCase {
     civilian: CivilianUnitId,
 }
 
@@ -84,19 +84,34 @@ native!(
     }
 );
 
-native!(
-    completed_rail_section,
-    |state, case: RailConstructionCase| {
-        let CivilianWorkOrder::LayRail { segment, .. } =
-            state.civilian_unit(case.civilian).unwrap().order()
-        else {
-            panic!("engineer must be laying rail");
-        };
-        let touched = [segment.origin(), segment.destination()];
-        state.advance_civilian_work(case.civilian);
-        development_result(state, touched)
-    }
-);
+native!(completed_rail_section, |state, case: EngineerCase| {
+    let CivilianWorkOrder::LayRail { segment, .. } =
+        state.civilian_unit(case.civilian).unwrap().order()
+    else {
+        panic!("engineer must be laying rail");
+    };
+    let touched = [segment.origin(), segment.destination()];
+    state.advance_civilian_work(case.civilian);
+    development_result(state, touched)
+});
+
+native!(issued_depot, |state, case: EngineerCase| {
+    state
+        .queue_engineer_construction(case.civilian, EngineerConstructionChoice::Depot)
+        .is_ok()
+});
+
+native!(issued_port, |state, case: EngineerCase| {
+    state
+        .queue_engineer_construction(case.civilian, EngineerConstructionChoice::Port)
+        .is_ok()
+});
+
+native!(issued_fort, |state, case: EngineerCase| {
+    state
+        .queue_engineer_construction(case.civilian, EngineerConstructionChoice::Fort)
+        .is_ok()
+});
 
 native!(issued_rail_section, |state, case: IssuedRailSectionCase| {
     let origin = civilian_tile(state, case.civilian);
