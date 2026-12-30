@@ -55,8 +55,7 @@ impl GameState {
             }
 
             for resource in tile.edge_resources.into_iter().flatten() {
-                let contribution =
-                    resource_development_yield(resource, tile.development.level_for(resource));
+                let contribution = tile.development.developed_yield(resource);
                 current[resource] = current[resource].wrapping_add(contribution);
             }
 
