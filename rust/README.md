@@ -65,12 +65,15 @@ native!(
 );
 ```
 
-`native!` calls `compare_native` with that identifier. The testkit runs `just native-oracle`,
-restores the captured `before` save and runtime-only fields, applies the operation and checks
-both its typed result and the complete semantic post-state, including ordered effects and
-RNG streams. Use `()` for JSON null and `EmptyCase` for an empty argument object. Derive
-`Deserialize` for case inputs and `Deserialize, Serialize, PartialEq` for result types.
-Serialization provides paths to mismatches.
+`native!` calls `compare_native` with that identifier. The launcher checks the registry name
+reported by C++ in `native_case` before publishing either save. The `case` capture holds the
+operation arguments. The testkit restores the `before` save and runtime-only fields, applies
+the operation and checks both its typed result and the complete semantic post-state,
+including ordered effects and RNG streams.
+
+Use `()` for JSON null and `EmptyCase` for an empty argument object. Derive `Deserialize` for
+case inputs and `Deserialize, Serialize, PartialEq` for result types. Serialization provides
+paths to mismatches.
 
 For inputs selected during play, see the interactive army battles in `battle.rs`.
 They use `run_native` to read the selected targets and finish with the same

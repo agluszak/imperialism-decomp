@@ -76,6 +76,12 @@ def _publish_transition(config: RunConfig, host: HostResult) -> None:
     if result["captures_path"] != "captures.json":
         raise ValueError(f"unexpected native captures_path {result['captures_path']!r}")
     captures = load_captures(result, result_path)
+    if "native_case" not in captures:
+        raise ValueError("missing native_case capture. Rebuild with `just runtime-test-build`")
+    if captures["native_case"] != config.native_case:
+        raise ValueError(
+            f"driver ran case {captures['native_case']!r}, requested {config.native_case!r}"
+        )
     missing = [name for name in REQUIRED_CAPTURES if name not in captures]
     if missing:
         raise ValueError(f"missing capture(s) {', '.join(missing)}")
