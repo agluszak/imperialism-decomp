@@ -154,11 +154,7 @@ fn read_simulation(stream: &mut LegacyStream<'_>) -> LoadResult<LegacySimulation
     };
     let nation_availability = stream.read_array();
     let saved_multiplayer_role = stream.read_le_i32();
-    let preference_slot_10 = if version >= 0x24 {
-        stream.read_le_i16()
-    } else {
-        0
-    };
+    let preference_slot_10 = (version >= 0x24).then(|| stream.read_le_i16());
     let selected_asset_set = if version >= 0x34 {
         stream.read_le_i16()
     } else {

@@ -206,7 +206,7 @@ pub fn load_game_from_bytes(
     }
     Ok(LoadedGame {
         settings: SavedSettings {
-            automatic_help: save.simulation.preference_slot_10 != 0,
+            automatic_help: save.simulation.preference_slot_10.map(|value| value != 0),
             language_code: save.simulation.language_code,
         },
         game,

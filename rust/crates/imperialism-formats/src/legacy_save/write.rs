@@ -35,7 +35,9 @@ impl LegacySaveV62 {
         writer.write_le_i32(self.simulation.persistent_unit_id_counter);
         writer.write_bytes(&self.simulation.nation_availability);
         writer.write_le_i32(self.simulation.saved_multiplayer_role);
-        writer.write_le_i16(self.simulation.preference_slot_10);
+        // A raw v35 upgrade has no live preferences. The app supplies the
+        // current value on every save, including after loading a v35 game.
+        writer.write_le_i16(self.simulation.preference_slot_10.unwrap_or_default());
         writer.write_le_i16(self.simulation.selected_asset_set);
         writer.write_le_i16(self.simulation.diplomacy_year_term_raw);
         writer.write_bytes(&self.simulation.phase_state_by_decade);
