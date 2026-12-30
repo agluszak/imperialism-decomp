@@ -195,7 +195,8 @@ def _text_from_patch(text: dict[str, Any]) -> TextPresentation:
 
 def _text_from_windows_child(text: dict[str, Any]) -> TextPresentation:
     return _text_from_patch({
-        **text, "value": "", "font_family": 1, "face_flags": text.get("flags", 0), "alignment": 1,
+        **text, "value": "", "font_family": text.get("mode", 1),
+        "face_flags": text.get("flags", 0), "alignment": 1,
     })
 
 
