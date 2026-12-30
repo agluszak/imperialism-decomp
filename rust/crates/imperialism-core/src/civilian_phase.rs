@@ -12,9 +12,59 @@ impl GameState {
     /// the rebuilt supply are reduced through the same reserved-capacity seam
     /// used by player allocation.
     pub fn rebuild_nation_resource_yields(&mut self, nation: MajorNationId) {
-        let (_transport_influence, town_transport_linked) = self
-            .transport_influence(nation)
+        let (influence, town_transport_linked) = self
+            .resource_connection_map(nation)
             .expect("resource-yield rebuild requires the nation's home town marker");
+
+        let mut current = ResourceTable::<i16>::default();
+        for (index, &level) in influence.iter().enumerate() {
+            if level == 0 {
+                continue;
+            }
+            let tile_id = TileId::new(index as u16);
+            let tile = &self.map[tile_id];
+            if tile.gate == 0 {
+                if level == 2 {
+                    current[ResourceKind::Fish] = current[ResourceKind::Fish].wrapping_add(1);
+                }
+                continue;
+            }
+
+            self.collect_land_resources(tile_id, &mut current);
+            if tile.river().is_some() && level == 2 {
+                current[ResourceKind::Fish] = current[ResourceKind::Fish].wrapping_add(1);
+            }
+        }
+
+        let major = &mut self.nations.majors[&nation];
+        for ((_, town), linked) in major.towns.iter_mut().zip(town_transport_linked) {
+            town.transport_linked = linked;
+        }
+        major.economy.need_current_by_type = current;
+        for resource in all_resources() {
+            if major.economy.need_current_by_type[resource]
+                < major.economy.need_target_by_type[resource]
+            {
+                major
+                    .economy
+                    .update_need_target(resource, major.economy.need_current_by_type[resource]);
+            }
+        }
+        if major.is_auto() {
+            let fish = major.economy.need_current_by_type[ResourceKind::Fish];
+            major.economy.need_current_by_type[ResourceKind::Fish] = 0;
+            major.economy.need_current_by_type[ResourceKind::Livestock] =
+                major.economy.need_current_by_type[ResourceKind::Livestock].wrapping_add(fish);
+        }
+    }
+
+    /// TGreatPower::MakeConnectionMap includes the neighboring catchment of each
+    /// linked town. A preview must not commit the new links or change allocations.
+    pub(crate) fn resource_connection_map(
+        &self,
+        nation: MajorNationId,
+    ) -> Option<(Vec<u8>, Vec<bool>)> {
+        let (_, town_transport_linked) = self.transport_influence(nation)?;
 
         let mut influence = vec![0_u8; STRATEGIC_TILE_COUNT];
         let major = &self.nations.majors[&nation];
@@ -40,58 +90,24 @@ impl GameState {
             }
         }
 
-        let mut current = ResourceTable::<i16>::default();
-        for (index, &level) in influence.iter().enumerate() {
-            if level == 0 {
-                continue;
-            }
-            let tile_id = TileId::new(index as u16);
-            let tile = &self.map[tile_id];
-            if tile.gate == 0 {
-                if level == 2 {
-                    current[ResourceKind::Fish] = current[ResourceKind::Fish].wrapping_add(1);
-                }
-                continue;
-            }
+        Some((influence, town_transport_linked))
+    }
 
-            for resource in tile.edge_resources.into_iter().flatten() {
-                let contribution = tile.development.developed_yield(resource);
-                current[resource] = current[resource].wrapping_add(contribution);
-            }
-
-            if tile.river().is_some() && level == 2 {
-                current[ResourceKind::Fish] = current[ResourceKind::Fish].wrapping_add(1);
-            }
-            if let Some(province) = tile.province
-                && self.map.provinces[province].city_tile() == Some(tile_id)
-            {
-                for resource in ResourceKind::CITY_PRODUCTION {
-                    current[resource] = current[resource].wrapping_add(
-                        self.map.provinces[province].resource_development_by_type()[resource],
-                    );
-                }
-            }
+    pub(crate) fn collect_land_resources(&self, tile_id: TileId, current: &mut ResourceTable<i16>) {
+        let tile = &self.map[tile_id];
+        for resource in tile.edge_resources.into_iter().flatten() {
+            let contribution = tile.development.developed_yield(resource);
+            current[resource] = current[resource].wrapping_add(contribution);
         }
 
-        let major = &mut self.nations.majors[&nation];
-        for ((_, town), linked) in major.towns.iter_mut().zip(town_transport_linked) {
-            town.transport_linked = linked;
-        }
-        major.economy.need_current_by_type = current;
-        for resource in all_resources() {
-            if major.economy.need_current_by_type[resource]
-                < major.economy.need_target_by_type[resource]
-            {
-                major
-                    .economy
-                    .update_need_target(resource, major.economy.need_current_by_type[resource]);
+        if let Some(province) = tile.province
+            && self.map.provinces[province].city_tile() == Some(tile_id)
+        {
+            for resource in ResourceKind::CITY_PRODUCTION {
+                current[resource] = current[resource].wrapping_add(
+                    self.map.provinces[province].resource_development_by_type()[resource],
+                );
             }
-        }
-        if major.is_auto() {
-            let fish = major.economy.need_current_by_type[ResourceKind::Fish];
-            major.economy.need_current_by_type[ResourceKind::Fish] = 0;
-            major.economy.need_current_by_type[ResourceKind::Livestock] =
-                major.economy.need_current_by_type[ResourceKind::Livestock].wrapping_add(fish);
         }
     }
 

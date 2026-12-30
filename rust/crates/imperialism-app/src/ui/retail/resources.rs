@@ -247,7 +247,7 @@ impl EngineerConstructionChoiceRetailResources for EngineerConstructionChoice {
     }
 
     fn label_string(self, fort_level: FortLevel) -> StringResourceId {
-        ENGINEER_CONSTRUCTION.offset(match self {
+        ENGINEER_CONSTRUCTION.entry(match self {
             Self::Fort => fort_level.retail() as u16 + 3,
             Self::Depot => 1,
             Self::Port => 2,
@@ -370,19 +370,19 @@ mod tests {
     fn engineer_construction_labels_depend_on_fort_level() {
         assert_eq!(
             EngineerConstructionChoice::Fort.label_string(FortLevel::None),
-            StringGroup::new(0x1c20).offset(3)
+            StringGroup::new(0x1c20).entry(3)
         );
         assert_eq!(
             EngineerConstructionChoice::Fort.label_string(FortLevel::Two),
-            StringGroup::new(0x1c20).offset(5)
+            StringGroup::new(0x1c20).entry(5)
         );
         assert_eq!(
             EngineerConstructionChoice::Depot.label_string(FortLevel::Three),
-            StringGroup::new(0x1c20).offset(1)
+            StringGroup::new(0x1c20).entry(1)
         );
         assert_eq!(
             EngineerConstructionChoice::Port.label_string(FortLevel::One),
-            StringGroup::new(0x1c20).offset(2)
+            StringGroup::new(0x1c20).entry(2)
         );
     }
 
