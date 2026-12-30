@@ -90,7 +90,8 @@ pub fn spawn_diplomacy_nation_labels(
     game: &mut GameState,
     nations: impl IntoIterator<Item = NationId>,
 ) {
-    let (font, layout, line_height, _) = assets.text_style(RetailTextStylePreset::built(10, 1));
+    let (font, layout, line_height, _) =
+        assets.text_style(RetailTextStylePreset::explicit(1, 0, 10, 1));
     for nation in nations {
         let Some(status) = game.nations().country_status(nation) else {
             continue;

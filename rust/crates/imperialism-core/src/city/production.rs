@@ -20,7 +20,7 @@ pub(crate) use order_recruitment::*;
 pub(crate) use order_ships::*;
 pub(crate) use order_training::*;
 pub(crate) use pipeline::*;
-pub(crate) use specs::UNIVERSITY_REQUIREMENT_LEVEL_BY_RETAIL_ID;
+pub(crate) use specs::resource_yield_at_offset;
 pub use specs::*;
 pub use types::*;
 pub(crate) use types::{ship_creates_navy_object, ship_stock_cap};

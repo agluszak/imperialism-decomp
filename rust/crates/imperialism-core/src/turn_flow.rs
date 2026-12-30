@@ -1,9 +1,10 @@
 use crate::{
-    Difficulty, DiplomacyWarJoinPrompt, EliminationOutcome, GameState, MajorNationId, NationId,
-    QuarterGateResult, Technology,
+    DebtNotice, Difficulty, DiplomacyWarJoinPrompt, EliminationOutcome, GameState, MajorNationId,
+    NationId, QuarterGateResult, Technology,
 };
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CinematicKind {
@@ -225,6 +226,7 @@ pub enum TurnStop {
     TradeOffer,
     LandBattle,
     NavalBattle,
+    DebtNotice,
     DealBook,
     TechnologyAdvance,
     Newspaper,
@@ -265,6 +267,7 @@ pub enum TurnContinuation {
     Trade(crate::TradeSession),
     LandBattle(crate::CombatMovesContinuation),
     NavalBattle(crate::NavyOrdersContinuation),
+    DebtNotices(VecDeque<DebtNotice>),
     DealBook,
     TechnologyReport(Technology),
     Newspaper,
@@ -290,6 +293,7 @@ impl TurnContinuation {
             Self::Trade(_) => Some(TurnStop::TradeOffer),
             Self::LandBattle(_) => Some(TurnStop::LandBattle),
             Self::NavalBattle(_) => Some(TurnStop::NavalBattle),
+            Self::DebtNotices(_) => Some(TurnStop::DebtNotice),
             Self::TechnologyReport(_) => Some(TurnStop::TechnologyAdvance),
             Self::GreatPowerLoss => Some(TurnStop::GreatPowerLoss),
             Self::PostCombatReports => Some(TurnStop::PostCombatReports),
@@ -515,6 +519,27 @@ impl GameState {
         self.advance_turn()
     }
 
+    pub fn current_debt_notice(&self) -> Option<&DebtNotice> {
+        let TurnContinuation::DebtNotices(notices) = &self.continuation else {
+            return None;
+        };
+        notices.front()
+    }
+
+    /// The interrupted case has already applied the sales and interest. Dismiss
+    /// one report at a time before resuming the saved phase or the loss movie.
+    pub fn acknowledge_debt_notice(&mut self) -> TurnStop {
+        let TurnContinuation::DebtNotices(notices) = &mut self.continuation else {
+            panic!("no debt notice to acknowledge");
+        };
+        if notices.pop_front().expect("pending debt notice") == DebtNotice::Bankruptcy {
+            self.continuation = TurnContinuation::GreatPowerLoss;
+        } else if notices.is_empty() {
+            self.continuation = TurnContinuation::None;
+        }
+        self.advance_turn()
+    }
+
     pub fn current_technology_report(&self) -> Option<Technology> {
         match self.continuation {
             TurnContinuation::TechnologyReport(tech_id) => Some(tech_id),
@@ -578,10 +603,9 @@ impl GameState {
                 PhaseCode::CITY_AND_TRANSPORT => self.apply_city_and_transport_case(),
                 PhaseCode::GREAT_POWER_PRESSURE => {
                     self.turn.phase = PhaseCode::DEAL_BOOK;
-                    if self.do_great_power_pressure_phase() {
-                        // `mode` is still `0x0b`; movie factory default is `"lose"`, then
-                        // `ReinitializeGameFlow` — not the council path.
-                        self.continuation = TurnContinuation::GreatPowerLoss;
+                    let notices = self.do_great_power_pressure_phase();
+                    if !notices.is_empty() {
+                        self.continuation = TurnContinuation::DebtNotices(notices);
                     }
                 }
                 PhaseCode::DEAL_BOOK => {
@@ -652,7 +676,10 @@ impl GameState {
     /// Retail case 8 body: write the resume phase, then `DoCityAndTransport`.
     pub fn apply_city_and_transport_case(&mut self) {
         self.turn.phase = PhaseCode::GREAT_POWER_PRESSURE;
-        self.do_city_and_transport();
+        let notices = self.do_city_and_transport();
+        if !notices.is_empty() {
+            self.continuation = TurnContinuation::DebtNotices(notices);
+        }
     }
 
     /// Mirrors `TSimMgr::AllHumansFinished` across all live major nations.
@@ -688,10 +715,10 @@ fn reset_finished_flag(eligible: bool, finished: &mut bool) {
 mod tests {
     use crate::test_support::game_state;
     use crate::{
-        AutoGreatPowerState, CinematicKind, CouncilDecision, CouncilStage, DiplomacyPhaseResult,
-        DiplomacyPolicy, DiplomaticRelationship, GameState, LandBattleOutcome, MajorNationId,
-        NationId, PhaseCode, ProvinceId, ResourceKind, ShipType, TileId, TileOwnerTag,
-        TradeProgress, TurnStop,
+        AutoGreatPowerState, CinematicKind, CouncilDecision, CouncilStage, DebtNotice,
+        DiplomacyPhaseResult, DiplomacyPolicy, DiplomaticRelationship, GameState,
+        LandBattleOutcome, MajorNationId, NationId, PhaseCode, ProvinceId, ResourceKind, ShipType,
+        TileId, TileOwnerTag, TradeCommodity, TradeProgress, TurnStop,
     };
 
     fn seed_town_tiles(state: &mut crate::GameState) {
@@ -794,6 +821,63 @@ mod tests {
             expected.next_crt_rand();
             assert_eq!(state.rng.crt_rand, expected.crt_rand);
         }
+    }
+
+    #[test]
+    fn forced_sale_pauses_twice_without_reapplying_the_pressure_phase() {
+        let mut state = game_state();
+        let player = MajorNationId::new(0);
+        state.turn.phase = PhaseCode::GREAT_POWER_PRESSURE;
+        let major = state.nations.major_mut(player);
+        major.common.treasury = -100;
+        major.economy.pressure_counter = 4;
+        major.city.stockpile[ResourceKind::Hardware] = 4;
+        state.market.rows[TradeCommodity::Hardware].price = 100;
+
+        assert_eq!(state.advance_turn(), TurnStop::DebtNotice);
+        assert_eq!(state.turn.phase(), PhaseCode::DEAL_BOOK);
+        assert_eq!(state.current_debt_notice(), Some(&DebtNotice::ForcedSale));
+        assert_eq!(state.advance_turn(), TurnStop::DebtNotice);
+        assert_eq!(state.acknowledge_debt_notice(), TurnStop::DebtNotice);
+        assert_eq!(
+            state.current_debt_notice(),
+            Some(&DebtNotice::Sale {
+                proceeds: 100,
+                sold: vec![(ResourceKind::Hardware, 4)],
+            })
+        );
+        assert_eq!(state.acknowledge_debt_notice(), TurnStop::DealBook);
+        assert_eq!(state.current_debt_notice(), None);
+        assert_eq!(state.nations.major(player).common.treasury, 0);
+        assert_eq!(state.nations.major(player).economy.pressure_counter, 5);
+    }
+
+    #[test]
+    fn city_liquidation_precedes_bankruptcy_and_loss_movie() {
+        let mut state = game_state();
+        seed_town_tiles(&mut state);
+        let player = MajorNationId::new(0);
+        state.turn.phase = PhaseCode::CITY_AND_TRANSPORT;
+        let major = state.nations.major_mut(player);
+        major.common.treasury = -100_000;
+        major.economy.pressure_counter = 5;
+        major.city.stockpile[ResourceKind::Hardware] = 4;
+        state.market.rows[TradeCommodity::Hardware].price = 100;
+
+        assert_eq!(state.advance_turn(), TurnStop::DebtNotice);
+        assert_eq!(state.turn.phase(), PhaseCode::GREAT_POWER_PRESSURE);
+        assert!(matches!(
+            state.current_debt_notice(),
+            Some(DebtNotice::Sale { .. })
+        ));
+        let treasury = state.nations.major(player).common.treasury;
+        assert_eq!(state.acknowledge_debt_notice(), TurnStop::DebtNotice);
+        assert_eq!(state.current_debt_notice(), Some(&DebtNotice::Bankruptcy));
+        assert_eq!(state.turn.phase(), PhaseCode::DEAL_BOOK);
+        assert_eq!(state.nations.major(player).common.treasury, treasury);
+        assert_eq!(state.acknowledge_debt_notice(), TurnStop::GreatPowerLoss);
+        assert_eq!(state.opening_cinematic_movie(), CinematicKind::Lose);
+        assert_eq!(state.close_opening_cinematic(), TurnStop::SessionEnded);
     }
 
     #[test]

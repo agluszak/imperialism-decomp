@@ -160,15 +160,7 @@ fn bind_strategic_map(
     map: Res<StrategicMapSession>,
     unit_rows: UnitRowParts,
 ) {
-    bind_native_game_screen_nav(
-        &mut commands,
-        *root,
-        &tree,
-        fourcc!("tool"),
-        None,
-        true,
-        AppState::StrategicMap,
-    );
+    bind_native_game_screen_nav(&mut commands, *root, &tree, &assets, AppState::StrategicMap);
     bind_strategic_map_management_pictures(
         &mut commands,
         &mut assets,
@@ -178,6 +170,7 @@ fn bind_strategic_map(
     );
     commands
         .entity(tree.find(*root, fourcc!("DONE")))
+        .insert(HoverHelpText(assets.get_string(0x2730, 0x11)))
         .remove::<InteractionDisabled>()
         .observe(on_end_turn.run_if(no_modal.and_then(no_pending_messages)));
     bind_management_control(
@@ -222,19 +215,35 @@ fn on_ocean_toggle(
 ) {
     if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
         let tag = session.game.map().scenario_tag.as_str();
-        let body = if tag.is_empty() {
-            String::from("Imperialism")
-        } else {
-            assets.fill_brackets(&assets.get_string(0x273f, 1), &[tag])
-        };
-        spawn_linger_dialog(
-            &mut commands,
-            TurnSummaryNotice(body),
-            AppState::StrategicMap,
-        );
+        let mut body = String::new();
+        if !tag.is_empty() {
+            body = assets.fill_brackets(&assets.get_string(0x273f, 1), &[tag]);
+        }
+        if let Some(version) = assets.assets().file_version() {
+            if !body.is_empty() {
+                body.push_str("\n\n");
+            }
+            body.push_str(&format_version(version));
+        }
+        if !body.is_empty() {
+            spawn_linger_dialog(
+                &mut commands,
+                TurnSummaryNotice(body),
+                AppState::StrategicMap,
+            );
+        }
         return;
     }
     map.view.toggle_zoom(&session.game);
+}
+
+// TAssetMgr::FormatVersionStringFromVersionResource omits trailing zeros.
+fn format_version([major, minor, build, revision]: [u16; 4]) -> String {
+    match (build, revision) {
+        (0, 0) => format!("(v. {major}.{minor})"),
+        (_, 0) => format!("(v. {major}.{minor}.{build})"),
+        _ => format!("(v. {major}.{minor}.{build}.{revision})"),
+    }
 }
 
 fn bind_strategic_map_management_pictures(
@@ -336,6 +345,77 @@ mod tests {
 
         assert_ne!(world.resource::<StrategicMapSession>().view, before);
         assert!(!world.is_resource_changed::<GameSession>());
+    }
+
+    #[test]
+    fn version_keeps_zero_components_before_the_last_nonzero_field() {
+        assert_eq!(format_version([1, 0, 0, 0]), "(v. 1.0)");
+        assert_eq!(format_version([1, 1, 2, 0]), "(v. 1.1.2)");
+        assert_eq!(format_version([1, 1, 0, 5]), "(v. 1.1.0.5)");
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn control_zoom_reports_the_scenario_and_executable_version_without_changing_map_scale()
+    -> anyhow::Result<()> {
+        use crate::ui::{insert_game_session_world, test_support};
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        let mut parts = test_support::beginning_of_game_parts();
+        parts.map.scenario_tag = "ATLANTIC".to_owned();
+        insert_game_session_world(
+            app.world_mut(),
+            imperialism_core::GameState::from_parts(parts),
+        );
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .add_plugins(StrategicMapPlugin);
+        app.world_mut().spawn((PrimaryWindow, Window::default()));
+        app.update();
+        let world = app.world_mut();
+        let [zoom, flag, query, end, trade, treasury] = world
+            .run_system_once(
+                |tree: RetailTree, root: Single<Entity, With<StrategicMapRoot>>| {
+                    [
+                        fourcc!("ZmOt"),
+                        fourcc!("Flag"),
+                        fourcc!("quer"),
+                        fourcc!("DONE"),
+                        fourcc!("trad"),
+                        fourcc!("trea"),
+                    ]
+                    .map(|tag| tree.find(*root, tag))
+                },
+            )
+            .unwrap();
+        let assets = world.resource::<crate::RetailAssetsResource>();
+        for (entity, hint) in [
+            (flag, 0),
+            (query, 2),
+            (end, 0x11),
+            (trade, 0x13),
+            (treasury, 9),
+        ] {
+            assert_eq!(
+                world.get::<HoverHelpText>(entity).unwrap().0,
+                assets.get_string(0x2730, hint)
+            );
+        }
+        let scenario = assets.fill_brackets(&assets.get_string(0x273f, 1), &["ATLANTIC"]);
+        let version = format_version(assets.assets().file_version().unwrap());
+        let before = world.resource::<StrategicMapSession>().view.is_overview();
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ControlLeft);
+        world.trigger(Activate { entity: zoom });
+        world.flush();
+        assert_eq!(
+            world.resource::<StrategicMapSession>().view.is_overview(),
+            before
+        );
+        let notice = world.query::<&TurnSummaryNotice>().single(world).unwrap();
+        assert_eq!(notice.0, format!("{scenario}\n\n{version}"));
+        Ok(())
     }
 
     #[test]

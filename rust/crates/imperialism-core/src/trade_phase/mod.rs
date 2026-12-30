@@ -203,6 +203,15 @@ impl GameState {
         self.continue_trade_deals(phase)
     }
 
+    /// The offer desk shows every ranked bidder, including buyers still
+    /// waiting for their turn. Browsing does not consume the active offer.
+    pub(crate) fn active_trade_ranking(&self, commodity: TradeCommodity) -> Option<&[RankedDeal]> {
+        match &self.continuation {
+            TurnContinuation::Trade(session) => Some(&session.phase.deals[commodity]),
+            _ => None,
+        }
+    }
+
     pub fn pending_trade_offer(&self) -> Option<PendingTradeOffer> {
         match &self.continuation {
             TurnContinuation::Trade(session) => Some(session.pending),
@@ -772,6 +781,42 @@ mod tests {
                 .purchased_items_by_resource[ResourceKind::Clothing],
             0
         );
+    }
+
+    #[test]
+    fn pending_offer_book_preserves_ranked_bidders_and_the_trade_cursor() {
+        let mut state = human_clothing_offer_state();
+        let TradeProgress::Offer(offer) = state.begin_trade_phase() else {
+            panic!("expected an offer");
+        };
+        let TurnContinuation::Trade(session) = &mut state.continuation else {
+            unreachable!()
+        };
+        let deals = &mut session.phase.deals[offer.commodity];
+        let first = deals[0];
+        deals.insert(
+            0,
+            RankedDeal {
+                buyer: NationId::new(4),
+                ..first
+            },
+        );
+        deals.insert(
+            1,
+            RankedDeal {
+                seller: NationId::new(3),
+                ..first
+            },
+        );
+        let previous = state.clone();
+        let category = state.deal_book_category(MajorNationId::new(0), offer.commodity);
+        let row = category
+            .offers
+            .iter()
+            .find(|row| row.nation == offer.seller)
+            .unwrap();
+        assert_eq!(&row.bidder_nations[..2], &[NationId::new(4), offer.buyer]);
+        assert_eq!(state, previous);
     }
 
     #[test]

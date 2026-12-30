@@ -102,9 +102,7 @@ fn bind_technology_store(
         &mut commands,
         root,
         &tree,
-        fourcc!("topB"),
-        Some(fourcc!("tool")),
-        false,
+        &assets,
         AppState::TechnologyStore,
     );
     bind_game_status_display(&mut commands, &assets, root, &tree);

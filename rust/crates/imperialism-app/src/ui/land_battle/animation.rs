@@ -182,6 +182,7 @@ pub(super) fn finish_land_battle_animations(
     mut field: Single<&mut LandBattlefield>,
     playing: Query<(), PlayingBattleEvent>,
     mut navigation: TurnNavigation,
+    mut music: ResMut<MusicDirector>,
 ) {
     let Some(queue) = &field.playback else {
         return;
@@ -190,6 +191,7 @@ pub(super) fn finish_land_battle_animations(
         return;
     }
     if let Some(destination) = queue.destination {
+        music.stop_all();
         navigation.enter(destination);
     }
     field.playback = None;

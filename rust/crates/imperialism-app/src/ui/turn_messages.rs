@@ -4,16 +4,18 @@
 
 use super::linger::{Minister, MinisterHeading, bind_linger_dialog, spawn_linger_dialog};
 use super::preferences::GamePreferences;
+use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTree, RetailUiAssets};
-use super::session::{Briefings, GameSession};
+use super::session::{Briefings, GameSession, TurnResponse};
 use super::strategic_map::StrategicMapSession;
 use super::window::no_modal;
 use crate::media::RetailAudioAssets;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
+use bevy::ui_widgets::Activate;
 use imperialism_core::{
-    CityGap, CivilianCompletion, Difficulty, GameState, LandSale, MilitaryUnitKind, ProducedUnit,
-    TurnAdvice, TurnAlert, TurnReward, TurnSummary,
+    CityGap, CivilianCompletion, DebtNotice, Difficulty, GameState, LandSale, MilitaryUnitKind,
+    ProducedUnit, TurnAdvice, TurnAlert, TurnReward, TurnSummary,
 };
 use imperialism_formats::SoundId;
 use std::collections::VecDeque;
@@ -25,6 +27,7 @@ impl Plugin for TurnMessagesPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AppState::Newspaper), queue_newspaper)
             .add_systems(OnEnter(AppState::City), queue_city_advice)
+            .add_systems(OnEnter(AppState::DebtNotice), show_debt_notice)
             .add_systems(
                 Update,
                 (
@@ -59,6 +62,7 @@ enum Message {
 #[derive(Component)]
 enum Notice {
     Production(String),
+    Debt,
     Alert(TurnAlert),
     Advice(TurnAdvice),
     LandSale(LandSale),
@@ -209,6 +213,14 @@ fn show_next(
     }
 }
 
+fn show_debt_notice(mut commands: Commands) {
+    spawn_linger_dialog(&mut commands, Notice::Debt, AppState::DebtNotice);
+}
+
+fn acknowledge_debt_notice(_: On<Activate>, turn: TurnResponse) {
+    turn.answer(GameState::acknowledge_debt_notice);
+}
+
 fn bind_notice(
     mut commands: Commands,
     notice: Single<(Entity, &Notice), Added<Notice>>,
@@ -227,6 +239,11 @@ fn bind_notice(
         heading,
     );
     linger.set_notice_body(&mut commands, &assets, body);
+    if matches!(notice, Notice::Debt) {
+        commands
+            .entity(linger.okay)
+            .observe(acknowledge_debt_notice);
+    }
 }
 
 impl Notice {
@@ -258,6 +275,14 @@ impl Notice {
                 pair(Interior, Advice, title, &[])
             }
             Self::Production(body) => (Interior, Report(String::new()), body.clone()),
+            Self::Debt => {
+                let notice = game.current_debt_notice().expect("pending debt notice");
+                (
+                    Interior,
+                    Report(String::new()),
+                    debt_notice_text(notice, assets),
+                )
+            }
             Self::LandSale(sale) => {
                 let seller = game.map()[sale.tile]
                     .owner_nation
@@ -328,6 +353,27 @@ impl Notice {
                 TurnAdvice::FoodSubstitution => pair(Interior, Advice, 0x16, &[]),
                 TurnAdvice::TechnologyReminder => pair(Interior, Advice, 0x18, &[]),
             },
+        }
+    }
+}
+
+fn debt_notice_text(notice: &DebtNotice, assets: &RetailUiAssets) -> String {
+    let message = |offset| assets.get_string(0x274b, offset);
+    match notice {
+        DebtNotice::OverLimit => message(2),
+        DebtNotice::LiquidationWarning => message(3),
+        DebtNotice::ForcedSale => message(1),
+        DebtNotice::Bankruptcy => message(4),
+        DebtNotice::Sale { proceeds, sold } => {
+            // SellStockToCoverDebt (0x4db21f) appends the list to the currency header.
+            let mut body = format!("{}{}: \n", message(0), super::format_currency(*proceeds));
+            for (index, (resource, amount)) in sold.iter().enumerate() {
+                if index > 0 {
+                    body.push_str(", ");
+                }
+                write!(body, "{amount} {}", assets.string(resource.name_string())).unwrap();
+            }
+            body
         }
     }
 }

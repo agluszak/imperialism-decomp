@@ -10,6 +10,7 @@ use super::widgets::amount_bar::{
 };
 use super::widgets::{AmountBarParts, Step, bind_step_pair};
 use crate::AppState;
+use crate::media::ButtonClickSound;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
@@ -90,7 +91,7 @@ struct TradeRowView {
     quantity: Entity,
     offer_indicator: Entity,
     gauge: Entity,
-    gauge_limit: Entity,
+    offer_fill: Entity,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -135,15 +136,7 @@ fn bind_trade_screen(
     mut assets: RetailUiAssets,
 ) {
     let root = *root;
-    bind_native_game_screen_nav(
-        &mut commands,
-        root,
-        &tree,
-        fourcc!("topB"),
-        Some(fourcc!("tool")),
-        true,
-        AppState::Trade,
-    );
+    bind_native_game_screen_nav(&mut commands, root, &tree, &assets, AppState::Trade);
     bind_game_status_display(&mut commands, &assets, root, &tree);
 
     // Editing orders leaves cargo capacity, stock, prices and supply needs
@@ -189,11 +182,11 @@ fn bind_trade_screen(
         let parts = amount_bars.get(gauge).expect("bound trade amount bar");
         let marker = geometry.span(capacity.saturating_sub(stock));
         commands
-            .entity(parts.fill)
+            .entity(parts.limit)
             .insert(trade_visibility(marker > 0))
             .entry::<Node>()
             .and_modify(move |mut node| node.left = px(f32::from(marker.saturating_sub(1))));
-        bind_trade_row(&mut commands, &tree, row, commodity, gauge, parts.limit)
+        bind_trade_row(&mut commands, &tree, row, commodity, gauge, parts.fill)
     });
     commands.entity(root).insert(TradeView {
         cards: TradeCardPictures::load(&mut assets, PictureId::new(2111)),
@@ -208,7 +201,7 @@ fn bind_trade_row(
     row: Entity,
     commodity: TradeCommodity,
     gauge: Entity,
-    gauge_limit: Entity,
+    offer_fill: Entity,
 ) -> TradeRowView {
     commands.entity(row).insert(Pickable::IGNORE);
 
@@ -275,7 +268,7 @@ fn bind_trade_row(
         quantity,
         offer_indicator,
         gauge,
-        gauge_limit,
+        offer_fill,
     }
 }
 
@@ -294,7 +287,7 @@ fn spawn_trade_row_text(
         font.clone(),
         *layout,
         *line_height,
-        TextColor(Color::BLACK),
+        TextColor(Color::WHITE),
         Node {
             position_type: PositionType::Absolute,
             left: px(left),
@@ -413,13 +406,15 @@ fn render_trade(
             } else {
                 Text::default()
             });
-        let marker = geometry.span(quantity);
+        // TTraderAmtBar::DrawAmt strokes from the origin to amount - 1
+        // with a five-pixel pen. The green track stays visible underneath.
+        let width = geometry.span(quantity);
         nodes
-            .get_mut(row.gauge_limit)
-            .expect("bound trade offer marker")
-            .map_unchanged(|node| &mut node.left)
-            .set_if_neq(px(f32::from(marker.saturating_sub(1))));
-        show(row.gauge_limit, marker > 0);
+            .get_mut(row.offer_fill)
+            .expect("bound trade offer fill")
+            .map_unchanged(|node| &mut node.width)
+            .set_if_neq(px(f32::from(width)));
+        show(row.offer_fill, width > 0);
     }
 }
 
@@ -472,7 +467,13 @@ fn bind_trade_card(
     };
     commands
         .entity(entity)
-        .insert((UiButton, Pickable::default(), ZIndex(1)))
+        .insert((
+            UiButton,
+            Pickable::default(),
+            ZIndex(1),
+            // TTradeOrderPicture::DoMouseCommand uses this wave for both tabs.
+            ButtonClickSound(SoundId::new(0x4269)),
+        ))
         .observe(on_activate.run_if(screen_control_accepts_input(entity)));
     entity
 }
@@ -628,16 +629,25 @@ mod tests {
             .rows;
         let sale = rows[TradeCommodity::Timber];
         let idle = rows[TradeCommodity::Clothing];
+        for tab in [sale.offer, idle.bid] {
+            assert_eq!(
+                app.world().get::<ButtonClickSound>(tab).unwrap().0,
+                SoundId::new(17001)
+            );
+        }
         app.world_mut().trigger(Activate { entity: sale.offer });
         app.update();
         assert_eq!(
             app.world().get::<Text>(sale.quantity).unwrap().0,
             capacity.to_string()
         );
+        let fill = app.world().get::<Node>(sale.offer_fill).unwrap();
         assert_eq!(
-            app.world().get::<Node>(sale.gauge_limit).unwrap().left,
-            px(99)
+            (fill.left, fill.width, fill.height),
+            (px(0), px(100), px(5))
         );
+        let color = app.world().get::<TextColor>(sale.quantity).unwrap();
+        assert_eq!(color.0, Color::srgb_u8(255, 255, 255));
         assert_eq!(app.world().get::<Node>(sale.offer).unwrap().width, px(65));
 
         let last_changed = |world: &World| {
@@ -679,6 +689,9 @@ mod tests {
             app.world().get::<Text>(sale.quantity).unwrap().0,
             (capacity - 1).to_string()
         );
+        let fill = app.world().get::<Node>(sale.offer_fill).unwrap();
+        assert_eq!(fill.left, px(0));
+        assert_eq!(fill.width, px(f32::from(100 * (capacity - 1) / capacity)));
         assert_eq!(before, last_changed(app.world()));
 
         for commodity in [

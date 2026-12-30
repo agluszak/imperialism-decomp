@@ -431,7 +431,7 @@ void TSoundPlayer::StopAllSounds() {
 // FUNCTION: IMPERIALISM 0x005e5020
 void TSoundPlayer::SetMasterVolumeFromPercent(short percent) {
   if (directSoundInitPending) {
-    double val = -pow(2.0, (100 - percent) * g_dMasterVolumeExponentScale);
+    double val = -exp((100 - percent) * g_dMasterVolumeExponentScale);
     int volume = val;
     if (volume > 0) {
       volume = 0;

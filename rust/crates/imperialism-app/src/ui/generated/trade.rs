@@ -55,8 +55,9 @@ pub fn trade_2009() -> impl Scene {
                     @retail_node(fourcc!("mCap"), 594, 136, 40, 14)
                     Node { padding: UiRect { left: px(0), top: px(0), right: px(3), bottom: px(0) } }
                     Text("185")
-                    @retail_text_style(21, 1, 12, 1, None)
-                    @retail_centered_text_padding(21, 1, 12, 14, 0)
+                    @retail_text_style(3, 0, 10, 1, Some(0x28))
+                    @retail_text_shadow(0x0, 1, 1)
+                    @retail_centered_text_padding(3, 0, 10, 14, 0)
                     --
                     @retail_node(fourcc!("gd0 "), 51, 98, 519, 20)
                     Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
@@ -64,7 +65,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 342, 1, 33, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 17, 20)
@@ -96,7 +97,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 343, 1, 32, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 17, 20)
@@ -128,7 +129,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 344, 1, 31, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -160,7 +161,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 343, 1, 32, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -192,7 +193,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 344, 1, 31, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -224,7 +225,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 343, 1, 32, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -256,7 +257,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 343, 1, 32, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -288,7 +289,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 343, 1, 32, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -320,7 +321,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -352,7 +353,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -384,7 +385,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -416,7 +417,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -448,7 +449,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -480,7 +481,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -512,7 +513,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -544,7 +545,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -576,7 +577,7 @@ pub fn trade_2009() -> impl Scene {
                         @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                         Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                         Text("0")
-                        @retail_text_style(2, 0, 14, -1, None)
+                        @retail_text_style(2, 0, 14, -1, Some(0x13))
                         InteractionDisabled
                         --
                         @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -604,27 +605,30 @@ pub fn trade_2009() -> impl Scene {
                     --
                     @retail_node(fourcc!("topT"), 54, 37, 533, 20)
                     Text("Board of Trade")
-                    @retail_text_style(1, 0, 0, 1, None)
+                    @retail_text_style(1, 0, 16, 1, Some(0x28))
+                    @retail_text_shadow(0x0, 1, 1)
                     --
                     @retail_node(fourcc!("comT"), 48, 73, 90, 23)
                     Text("Commodity")
-                    @retail_text_style(1, 0, 0, 1, None)
+                    @retail_text_style(1, 0, 12, 1, Some(0x28))
+                    @retail_text_shadow(0x0, 1, 1)
                     --
                     @retail_node(fourcc!("ordT"), 138, 73, 90, 23)
                     Text("Orders")
-                    @retail_text_style(1, 0, 0, 1, None)
+                    @retail_text_style(1, 0, 12, 1, Some(0x28))
+                    @retail_text_shadow(0x0, 1, 1)
                     --
                     @retail_node(fourcc!("priT"), 240, 73, 67, 23)
                     Text("Price")
-                    @retail_text_style(1, 0, 0, 1, None)
+                    @retail_text_style(1, 0, 12, 1, Some(0x13))
                     --
                     @retail_node(fourcc!("avaT"), 310, 73, 72, 21)
                     Text("Available")
-                    @retail_text_style(1, 0, 0, 1, None)
+                    @retail_text_style(1, 0, 12, 1, Some(0x13))
                     --
                     @retail_node(fourcc!("qtyT"), 386, 73, 181, 21)
                     Text("Quantity to Offer")
-                    @retail_text_style(1, 0, 0, 1, None)
+                    @retail_text_style(1, 0, 12, 1, Some(0x13))
                     --
                     @retail_node(fourcc!("topB"), 267, 5, 105, 26)
                     Children [
@@ -703,7 +707,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 342, 1, 33, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 17, 20)
@@ -735,7 +739,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 343, 1, 32, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 17, 20)
@@ -767,7 +771,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 344, 1, 31, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -799,7 +803,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 343, 1, 32, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -831,7 +835,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 344, 1, 31, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -863,7 +867,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 343, 1, 32, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -895,7 +899,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 343, 1, 32, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -927,7 +931,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 343, 1, 32, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -959,7 +963,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -991,7 +995,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -1023,7 +1027,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -1055,7 +1059,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -1087,7 +1091,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -1119,7 +1123,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -1151,7 +1155,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -1183,7 +1187,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -1215,7 +1219,7 @@ pub fn trade_2010() -> impl Scene {
                             @retail_node(fourcc!("Sell"), 334, 1, 41, 17)
                             Node { padding: UiRect { left: px(1), top: px(0), right: px(0), bottom: px(0) } }
                             Text("0")
-                            @retail_text_style(2, 0, 14, -1, None)
+                            @retail_text_style(2, 0, 14, -1, Some(0x13))
                             InteractionDisabled
                             --
                             @retail_node(fourcc!("card"), 82, 0, 16, 18)
@@ -1243,27 +1247,30 @@ pub fn trade_2010() -> impl Scene {
                         --
                         @retail_node(fourcc!("topT"), 54, 37, 533, 20)
                         Text("Board of Trade")
-                        @retail_text_style(1, 0, 0, 1, None)
+                        @retail_text_style(1, 0, 16, 1, Some(0x28))
+                        @retail_text_shadow(0x0, 1, 1)
                         --
                         @retail_node(fourcc!("comT"), 48, 73, 90, 23)
                         Text("Commodity")
-                        @retail_text_style(1, 0, 0, 1, None)
+                        @retail_text_style(1, 0, 12, 1, Some(0x28))
+                        @retail_text_shadow(0x0, 1, 1)
                         --
                         @retail_node(fourcc!("ordT"), 138, 73, 90, 23)
                         Text("Orders")
-                        @retail_text_style(1, 0, 0, 1, None)
+                        @retail_text_style(1, 0, 12, 1, Some(0x28))
+                        @retail_text_shadow(0x0, 1, 1)
                         --
                         @retail_node(fourcc!("priT"), 240, 73, 67, 23)
                         Text("Price")
-                        @retail_text_style(1, 0, 0, 1, None)
+                        @retail_text_style(1, 0, 12, 1, Some(0x13))
                         --
                         @retail_node(fourcc!("avaT"), 310, 73, 72, 21)
                         Text("Available")
-                        @retail_text_style(1, 0, 0, 1, None)
+                        @retail_text_style(1, 0, 12, 1, Some(0x13))
                         --
                         @retail_node(fourcc!("qtyT"), 386, 73, 181, 21)
                         Text("Quantity to Offer")
-                        @retail_text_style(1, 0, 0, 1, None)
+                        @retail_text_style(1, 0, 12, 1, Some(0x13))
                         --
                         @retail_node(fourcc!("tool"), 7, 6, 228, 67)
                         Children [
@@ -1285,8 +1292,9 @@ pub fn trade_2010() -> impl Scene {
                         @retail_node(fourcc!("mCap"), 594, 136, 40, 14)
                         Node { padding: UiRect { left: px(0), top: px(0), right: px(3), bottom: px(0) } }
                         Text("185")
-                        @retail_text_style(21, 1, 12, 1, None)
-                        @retail_centered_text_padding(21, 1, 12, 14, 0)
+                        @retail_text_style(3, 0, 10, 1, Some(0x28))
+                        @retail_text_shadow(0x0, 1, 1)
+                        @retail_centered_text_padding(3, 0, 10, 14, 0)
                         --
                         @retail_node(fourcc!("cott"), 5, 149, 42, 24)
                         @retail_picture(1318)

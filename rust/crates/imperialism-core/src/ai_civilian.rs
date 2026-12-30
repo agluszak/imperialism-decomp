@@ -346,13 +346,12 @@ impl GameState {
                 continue;
             }
             for resource in record.edge_resources.into_iter().flatten() {
-                let level = if resource.is_extractive() {
-                    record.development.extractive.get().max(1)
-                } else {
-                    record.development.surface.get()
-                };
+                let mut development = record.development;
+                if resource.is_extractive() && development.extractive == DevelopmentLevel::ZERO {
+                    development.extractive = DevelopmentLevel::new(1);
+                }
                 yields[resource] =
-                    yields[resource].wrapping_add(resource_development_yield(resource, level));
+                    yields[resource].wrapping_add(development.developed_yield(resource));
             }
             if let Some(province) = record.province
                 && self.map.provinces[province].city_tile() == Some(harvest_tile)

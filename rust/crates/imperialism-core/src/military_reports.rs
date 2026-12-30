@@ -18,12 +18,18 @@ pub struct ArmyReportModel {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GarrisonRow {
     pub unit: MilitaryUnitId,
-    pub name: String,
     pub kind: MilitaryUnitKind,
-    pub order: MilitaryOrderCode,
-    pub idle: bool,
     pub militia: bool,
-    pub can_upgrade: bool,
+    pub upgrade: Option<GarrisonUpgrade>,
+    pub strength: i16,
+    pub experience: i16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GarrisonUpgrade {
+    pub arms: i16,
+    pub cash: i16,
+    pub fuel: i16,
 }
 
 /// `TGarrisonView::StuffValues`.
@@ -41,7 +47,8 @@ pub struct ArmyRosterRow {
     pub name: String,
     pub province: ProvinceId,
     pub city_name: String,
-    pub can_upgrade: bool,
+    pub strength: i16,
+    pub upgrade: Option<GarrisonUpgrade>,
 }
 
 /// `TSuperArmyRoster::PopulateArmyOrderPageEntries`.
@@ -118,10 +125,21 @@ pub enum NavyRosterKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NavyRosterRow<'a> {
     pub ship: ShipId,
+    pub order: TaskForceOrder,
     pub name: &'a str,
     pub ship_type: ShipType,
     pub zone_name: &'a str,
     pub selected: bool,
+    pub strength: i16,
+    pub admiral: Option<&'a str>,
+}
+
+impl MilitaryUnitState {
+    fn marked_for_dismissal(&self, nation: NationId, province: ProvinceId) -> bool {
+        self.owner_nation() == nation
+            && self.stationed_province() == Some(province)
+            && self.order.code == MilitaryOrderCode::Dismiss
+    }
 }
 
 impl GameState {
@@ -146,6 +164,13 @@ impl GameState {
         }
     }
 
+    fn army_upgrade_cost(&self, unit: &MilitaryUnitState) -> Option<GarrisonUpgrade> {
+        let owner = MajorNationId::from_nation(unit.owner_nation())?;
+        let candidate = self.upgrade_type(owner, unit.unit_type())?;
+        let (arms, cash, fuel) = crate::technology::upgrade_resource_costs(candidate);
+        Some(GarrisonUpgrade { arms, cash, fuel })
+    }
+
     /// Stationed units excluding those already on a redeploy order.
     pub fn garrison_model(&self, province: ProvinceId) -> GarrisonModel {
         let units = stationed_chain_ids(&self.military_units, province)
@@ -158,12 +183,11 @@ impl GameState {
                 }
                 Some(GarrisonRow {
                     unit: id,
-                    name: unit.name().to_owned(),
                     kind: unit.unit_type(),
-                    order,
-                    idle: order == MilitaryOrderCode::Idle,
                     militia: unit.unit_type().tactical_category() == ArmyUnitCategory::Garrison,
-                    can_upgrade: self.unit_can_upgrade(unit),
+                    strength: unit.strength(),
+                    experience: unit.experience(),
+                    upgrade: self.army_upgrade_cost(unit),
                 })
             })
             .collect();
@@ -191,7 +215,8 @@ impl GameState {
                     name: unit.name().to_owned(),
                     province,
                     city_name: self.province_display_name(province),
-                    can_upgrade: self.unit_can_upgrade(unit),
+                    strength: unit.strength(),
+                    upgrade: self.army_upgrade_cost(unit),
                 });
             }
         }
@@ -239,37 +264,97 @@ impl GameState {
         }
     }
 
-    /// `TArmyUnitView::DoEvent` marks a unit for disbanding on Ctrl-click.
-    /// A plain click readies any non-idle unit, including a marked one.
-    pub fn toggle_garrison_unit_ready(&mut self, unit: MilitaryUnitId, ctrl: bool) {
-        use MilitaryOrderCode::{Disband, Idle, Latr, Redeploy};
-        let Some(state) = self.military_units.get_mut(&unit) else {
+    fn garrison_unit(&self, id: MilitaryUnitId) -> Option<&MilitaryUnitState> {
+        self.military_units.get(&id).filter(|unit| {
+            unit.owner_nation() == self.turn.active_nation
+                && unit.stationed_province().is_some()
+                && unit.order.code != MilitaryOrderCode::Redeploy
+        })
+    }
+
+    /// TArmyUnitView::DoEvent. Ctrl marks a unit for dismissal. An ordinary
+    /// click on that unit restores it to idle before the garrison closes.
+    pub fn toggle_garrison_unit_ready(&mut self, id: MilitaryUnitId, dismiss: bool) {
+        let Some(unit) = self.garrison_unit(id) else {
             return;
         };
-        if state.stationed_province().is_none() || state.unit_type().is_militia_category() {
+        if unit.unit_type().tactical_category() == ArmyUnitCategory::Garrison {
             return;
         }
-        let next = match (ctrl, state.order.code) {
-            (_, Redeploy) | (true, Disband) => return,
-            (true, _) => Disband,
-            (false, Idle) => Latr,
-            (false, _) => Idle,
+        let next = if dismiss {
+            MilitaryOrderCode::Dismiss
+        } else if unit.order.code == MilitaryOrderCode::Idle {
+            MilitaryOrderCode::Latr
+        } else {
+            MilitaryOrderCode::Idle
         };
-        state.order.set(next, None);
+        if unit.order.code != next {
+            self.military_units[&id].order.set(next, None);
+        }
     }
 
-    /// Declining the prompt in `TGarrisonView::Close` leaves the marks in place.
-    pub fn has_pending_garrison_disband(&self, province: ProvinceId) -> bool {
-        self.stationed_units(province)
-            .any(|unit| unit.order.code == MilitaryOrderCode::Disband)
+    pub fn rename_garrison_unit(&mut self, id: MilitaryUnitId, name: &str) {
+        if self.garrison_unit(id).is_some() {
+            self.military_units[&id].name = name.chars().take(24).collect();
+        }
     }
 
-    /// Apply the confirmed dismissals for the closing province only.
-    pub fn disband_garrison_units(&mut self, province: ProvinceId) {
-        self.remove_military_units_where(|_, unit| {
-            unit.stationed_province() == Some(province)
-                && unit.order.code == MilitaryOrderCode::Disband
-        });
+    /// TMiniArmyView includes units with pending redeployment orders.
+    pub fn upgrade_army_roster_unit(&mut self, id: MilitaryUnitId) -> bool {
+        let Some(unit) = self.military_unit(id) else {
+            return false;
+        };
+        let Some(province) = unit.stationed_province() else {
+            return false;
+        };
+        let Some(nation) = MajorNationId::from_nation(self.turn.active_nation) else {
+            return false;
+        };
+        if unit.owner_nation() != nation.nation()
+            || self.normalized_province_owner(province) != Some(nation.nation())
+        {
+            return false;
+        }
+        self.upgrade_military_unit(nation, id)
+    }
+
+    /// TShipView::RenameShip accepts only the confirmed text of the 16-character
+    /// MapView 3508 field. A stale dialog cannot rename a ship that left its force.
+    pub fn rename_task_force_ship(&mut self, force: TaskForceId, ship: ShipId, name: &str) {
+        let nation = self.turn.active_nation;
+        if self
+            .task_force(force)
+            .is_some_and(|force| force.nation == nation && force.ships.contains_key(&ship))
+            && let Some(state) = self.ship_mut(ship)
+            && state.nation == nation
+        {
+            state.name = name.chars().take(16).collect();
+        }
+    }
+
+    pub fn upgrade_garrison_unit(&mut self, id: MilitaryUnitId) -> bool {
+        let Some(nation) = self
+            .garrison_unit(id)
+            .and_then(|unit| MajorNationId::from_nation(unit.owner_nation()))
+        else {
+            return false;
+        };
+        self.upgrade_military_unit(nation, id)
+    }
+
+    pub fn garrison_dismissals(
+        &self,
+        province: ProvinceId,
+    ) -> impl Iterator<Item = &MilitaryUnitState> {
+        self.military_units
+            .values()
+            .filter(move |unit| unit.marked_for_dismissal(self.turn.active_nation, province))
+    }
+
+    /// TGarrisonView::Close removes marked troops from the roster and their missions.
+    pub fn dismiss_garrison_units(&mut self, province: ProvinceId) {
+        let nation = self.turn.active_nation;
+        self.remove_military_units_where(|_, unit| unit.marked_for_dismissal(nation, province));
     }
 
     fn friendly_fleet_report(&self, force: TaskForceId) -> Option<FriendlyFleetReport> {
@@ -355,10 +440,18 @@ impl GameState {
     ) -> NavyRosterRow<'a> {
         NavyRosterRow {
             ship: id,
+            order: self
+                .task_force_of_ship(id)
+                .and_then(|force| self.task_force(force))
+                .map_or(TaskForceOrder::None, |force| force.order),
             name: &ship.name,
             ship_type: ship.ship_type,
             zone_name: self.zone_display_name(ship.location),
             selected,
+            strength: ship.strength,
+            admiral: self
+                .admiral_assigned_to(id)
+                .map(|admiral| admiral.name.as_str()),
         }
     }
 
@@ -419,7 +512,7 @@ impl GameState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{defend_mission, game_state};
+    use crate::test_support::game_state;
     use indexmap::IndexMap;
 
     fn place_unit(
@@ -540,7 +633,7 @@ mod tests {
             MilitaryOrderCode::Idle,
             "Ready",
         );
-        let moving = place_unit(
+        place_unit(
             &mut state,
             MilitaryUnitKind::Regulars,
             province,
@@ -559,7 +652,11 @@ mod tests {
             model
                 .units
                 .iter()
-                .map(|row| (row.unit, row.militia, row.idle))
+                .map(|row| (
+                    row.unit,
+                    row.militia,
+                    state.military_unit(row.unit).unwrap().order.code == MilitaryOrderCode::Idle
+                ))
                 .collect::<Vec<_>>(),
             [(militia, true, true), (idle, false, true)]
         );
@@ -569,9 +666,6 @@ mod tests {
             Some(MilitaryOrderCode::Latr)
         );
         state.toggle_garrison_unit_ready(militia, false);
-        state.toggle_garrison_unit_ready(militia, true);
-        state.toggle_garrison_unit_ready(moving, true);
-        assert!(!state.has_pending_garrison_disband(province));
         assert_eq!(
             state.military_unit(militia).map(|unit| unit.order.code),
             Some(MilitaryOrderCode::Idle)
@@ -579,82 +673,122 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_marks_once_and_a_plain_click_restores_readiness_after_declining() {
-        use MilitaryOrderCode::{Disband, Done, Idle, Latr, Sleep};
-        let mut state = game_state();
-        let province = ProvinceId::new(4);
-        let unit = place_unit(
-            &mut state,
+    fn garrison_dismissals_are_reversible_and_only_remove_marked_local_troops() {
+        let mut game = game_state();
+        let here = ProvinceId::new(1);
+        let there = ProvinceId::new(2);
+        let mut add = |kind, at, order| place_unit(&mut game, kind, at, order, "Test");
+        let first = add(MilitaryUnitKind::Regulars, here, MilitaryOrderCode::Idle);
+        let second = add(MilitaryUnitKind::Regulars, here, MilitaryOrderCode::Sleep);
+        let militia = add(MilitaryUnitKind::Militia, here, MilitaryOrderCode::Idle);
+        let out = add(
             MilitaryUnitKind::Regulars,
-            province,
-            Idle,
-            "1st",
+            here,
+            MilitaryOrderCode::Redeploy,
         );
-        let category = ArmyUnitCategory::LineInfantry;
-        for order in [Idle, Latr, Sleep, Done] {
-            state.military_units[&unit].order = MilitaryOrder::at(order, Some(province));
-            state.toggle_garrison_unit_ready(unit, true);
-            state.toggle_garrison_unit_ready(unit, true);
-            assert!(state.has_pending_garrison_disband(province));
-            assert_eq!(
-                state.military_units[&unit].order,
-                MilitaryOrder::at(Disband, Some(province))
-            );
-            // Closing without confirmation and reselecting the province keeps order 14.
-            state.apply_army_province_selection(Some(province));
-            let row = &state.garrison_model(province).units[0];
-            assert_eq!(row.order, Disband);
-            assert!(!row.idle);
-            let counts = state.army_toolbar_counts(province);
-            assert_eq!(
-                (counts.available[category], counts.totals[category]),
-                (0, 0)
-            );
-            state.toggle_garrison_unit_ready(unit, false);
-            assert_eq!(state.military_units[&unit].order.code, Idle);
-            assert_eq!(state.army_toolbar_counts(province).available[category], 1);
-            assert!(!state.has_pending_garrison_disband(province));
+        let other = add(MilitaryUnitKind::Regulars, there, MilitaryOrderCode::Idle);
+        let enemy = add(MilitaryUnitKind::Regulars, here, MilitaryOrderCode::Idle);
+        game.military_units[&enemy].owner_nation = NationId::new(1);
+        for id in [first, second, militia, out, other, enemy] {
+            game.toggle_garrison_unit_ready(id, true);
         }
+        assert_eq!(game.garrison_dismissals(here).count(), 2);
+        assert_eq!(game.military_unit(first).unwrap().order().code as i32, 14);
+        game.toggle_garrison_unit_ready(second, false);
+        assert_eq!(
+            game.military_unit(second).unwrap().order().code,
+            MilitaryOrderCode::Idle
+        );
+        game.dismiss_garrison_units(here);
+        assert!(game.military_unit(first).is_none());
+        assert_eq!(game.garrison_dismissals(here).count(), 0);
+        assert_eq!(game.garrison_dismissals(there).count(), 1);
+        for id in [second, militia, out, other, enemy] {
+            assert!(game.military_unit(id).is_some());
+        }
+        assert_eq!(
+            game.military_unit(militia).unwrap().order().code,
+            MilitaryOrderCode::Idle
+        );
+        assert_eq!(
+            game.military_unit(out).unwrap().order().code,
+            MilitaryOrderCode::Redeploy
+        );
+        assert_eq!(
+            game.military_unit(enemy).unwrap().order().code,
+            MilitaryOrderCode::Idle
+        );
     }
 
     #[test]
-    fn confirming_disband_removes_marked_garrison_units_from_roster_and_mission() {
-        use MilitaryOrderCode::{Disband, Idle};
-        let mut state = game_state();
-        let province = ProvinceId::new(4);
-        let other = ProvinceId::new(5);
-        let mut place = |province, order| {
-            place_unit(
-                &mut state,
-                MilitaryUnitKind::Regulars,
-                province,
-                order,
-                "Regulars",
-            )
-        };
-        let first = place(province, Disband);
-        let kept = place(province, Idle);
-        let last = place(province, Disband);
-        let elsewhere = place(other, Disband);
-        let mut mission = defend_mission(state.turn.active_nation, province);
-        mission
-            .data
-            .army_mut()
-            .unwrap()
-            .units
-            .extend([first, kept, last]);
-        let id = state.object_ids.mission();
-        state.insert_mission(id, mission);
-
-        state.disband_garrison_units(province);
-        assert!(!state.has_pending_garrison_disband(province));
-        assert!(state.has_pending_garrison_disband(other));
-        assert_eq!(
-            state.military_units.keys().copied().collect::<Vec<_>>(),
-            [kept, elsewhere]
+    fn garrison_upgrade_spends_the_displayed_cost_and_preserves_a_renamed_unit() {
+        let mut game = game_state();
+        let nation = MajorNationId::from_nation(game.turn.active_nation).unwrap();
+        let province = ProvinceId::new(1);
+        let id = place_unit(
+            &mut game,
+            MilitaryUnitKind::Scouts,
+            province,
+            MilitaryOrderCode::Idle,
+            "Scouts",
         );
-        let army = state.missions[&id].data.army().unwrap();
-        assert_eq!(army.units.iter().copied().collect::<Vec<_>>(), [kept]);
+        game.rename_garrison_unit(id, "Armoured reconnaissance group");
+        let name = game.military_unit(id).unwrap().name().to_owned();
+        assert_eq!(name.chars().count(), 24);
+        game.technology.military_unit_ability_active_by_nation[nation]
+            [MilitaryUnitKind::MechanizedInfantry] = true;
+        let price = game.garrison_model(province).units[0].upgrade.unwrap();
+        assert!(price.arms > 0 && price.fuel > 0 && price.cash > 0);
+        let power = game.nations.major_mut(nation);
+        power.common.treasury = 5000;
+        power.city.stockpile[ResourceKind::Arms] = price.arms;
+        power.city.stockpile[ResourceKind::Fuel] = price.fuel - 1;
+        let before = game.clone();
+        assert!(!game.upgrade_garrison_unit(id));
+        assert_eq!(game, before);
+        game.nations.city_mut(nation).stockpile[ResourceKind::Fuel] = price.fuel;
+        assert!(game.upgrade_garrison_unit(id));
+        let unit = game.military_unit(id).unwrap();
+        assert_eq!(unit.unit_type(), MilitaryUnitKind::MechanizedInfantry);
+        assert_eq!(unit.name(), name);
+        let power = game.nations.major(nation);
+        assert_eq!(power.common.treasury, 5000 - i32::from(price.cash));
+        assert_eq!(power.city.stockpile[ResourceKind::Arms], 0);
+        assert_eq!(power.city.stockpile[ResourceKind::Fuel], 0);
+        assert!(!game.upgrade_garrison_unit(id));
+    }
+
+    #[test]
+    fn national_army_roster_upgrades_a_redeploying_unit_without_changing_its_order() {
+        let mut game = game_state();
+        let nation = MajorNationId::from_nation(game.turn.active_nation).unwrap();
+        let home = ProvinceId::new(1);
+        own(&mut game, home);
+        let id = place_unit(
+            &mut game,
+            MilitaryUnitKind::Scouts,
+            home,
+            MilitaryOrderCode::Redeploy,
+            "Scouts",
+        );
+        game.technology.military_unit_ability_active_by_nation[nation]
+            [MilitaryUnitKind::MechanizedInfantry] = true;
+        assert!(game.garrison_model(home).units.is_empty());
+        assert!(!game.upgrade_garrison_unit(id));
+        let cost = game.army_roster_model().units[0].upgrade.unwrap();
+        let power = game.nations.major_mut(nation);
+        power.common.treasury = 5000;
+        power.city.stockpile[ResourceKind::Arms] = cost.arms;
+        power.city.stockpile[ResourceKind::Fuel] = cost.fuel;
+        assert!(game.upgrade_army_roster_unit(id));
+        let upgraded = game.military_unit(id).unwrap();
+        assert_eq!(upgraded.unit_type(), MilitaryUnitKind::MechanizedInfantry);
+        assert_eq!(upgraded.order().code, MilitaryOrderCode::Redeploy);
+        assert_eq!(
+            game.nations.major(nation).common.treasury,
+            5000 - i32::from(cost.cash)
+        );
+        assert!(game.army_roster_model().units[0].upgrade.is_none());
     }
 
     #[test]
@@ -853,5 +987,18 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("A", true), ("B", false)]
         );
+
+        let other = add_ship(&mut state, ShipType::Raider, zone, nation, "Other");
+        state.rename_task_force_ship(force, other, "Stale");
+        assert_eq!(state.ship(other).unwrap().name, "Other");
+        state.rename_task_force_ship(force, first, "Étoile du matin des mers");
+        let roster = state.navy_roster_rows(NavyRosterKind::TaskForce(force));
+        assert_eq!(roster[0].name, "Étoile du matin ");
+        assert!(roster[0].selected);
+        assert_eq!(roster[1].name, "B");
+        assert!(!roster[1].selected);
+        state.turn.active_nation = NationId::new(1);
+        state.rename_task_force_ship(force, second, "Foreign");
+        assert_eq!(state.ship(second).unwrap().name, "B");
     }
 }

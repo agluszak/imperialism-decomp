@@ -135,7 +135,12 @@ native!(
 );
 
 fn player_trade_policy_result(state: &mut GameState, case: PlayerTradePolicyCase) -> i32 {
-    player_order_result(state.toggle_player_trade_policy(case.source, case.target, case.policy))
+    player_order_result(state.apply_player_trade_policy(
+        case.source,
+        case.target,
+        case.policy,
+        false,
+    ))
 }
 
 native!(

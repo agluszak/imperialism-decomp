@@ -1,3 +1,5 @@
+mod interception;
+
 use super::*;
 use crate::military::NavalAggressionTable;
 use serde::{Deserialize, Serialize};
@@ -443,6 +445,7 @@ impl GameState {
     }
 
     fn finish_carry_out_navy_orders(&mut self) {
+        self.resolve_naval_interactions();
         self.clear_all_transient_navy_orders();
         self.update_naval_occupants();
     }
@@ -503,7 +506,7 @@ impl GameState {
     }
 
     /// `TOcean::UpdateOccupants` rebuilds fleet markers after movement and losses.
-    fn update_naval_occupants(&mut self) {
+    pub(crate) fn update_naval_occupants(&mut self) {
         let player = self.turn.active_nation;
         let mut occupants = vec![0_u32; self.ocean.zones.len()];
         for ship in self.ships.values() {
@@ -778,7 +781,6 @@ impl GameState {
             self.apply_naval_attrition(right_id, left_power, left_eligible.min(right_count));
             let [left_empty, right_empty] = [left_id, right_id].map(|id| {
                 self.prune_sunk_force_ships(id);
-                self.elect_task_force_flagship(id);
                 let force = &mut self.task_forces[&id];
                 // Empty forces are defeated even when both sink in a draw.
                 let empty = force.ships.is_empty();
@@ -803,22 +805,7 @@ impl GameState {
             };
             let remaining = self.task_forces[&loser].ships.len();
             let bump = ((loser_start - remaining) * 5 + remaining) as i16;
-            let winner_count = self.task_forces[&winner].ships.len() as i16;
-            if winner_count > 0 {
-                if let Some(flagship) = self.task_forces[&winner].flagship
-                    && let Some(admiral) = self
-                        .admirals
-                        .values_mut()
-                        .find(|admiral| admiral.ship == Some(flagship))
-                {
-                    admiral.experience = (admiral.experience + bump).min(499);
-                }
-                let gain = bump * 3 / winner_count;
-                for (child, _) in self.task_forces[&winner].ships.clone() {
-                    let ship = self.ship_mut(child).expect("task-force ship exists");
-                    ship.experience = (ship.experience + gain).min(499);
-                }
-            }
+            self.award_naval_experience(winner, i32::from(bump));
             self.task_forces
                 .get_mut(&loser)
                 .expect("task force remains queued")
@@ -835,6 +822,26 @@ impl GameState {
             &right_report_ships,
         );
         self.battle_reports.push(report);
+    }
+
+    fn award_naval_experience(&mut self, force: TaskForceId, points: i32) {
+        let force = &self.task_forces[&force];
+        if force.ships.is_empty() {
+            return;
+        }
+        if let Some(flagship) = force.flagship
+            && let Some(admiral) = self
+                .admirals
+                .values_mut()
+                .find(|admiral| admiral.ship == Some(flagship))
+        {
+            admiral.experience = admiral.experience.wrapping_add(points as i16).min(499);
+        }
+        let gain = (points * 3 / force.ships.len() as i32) as i16;
+        for ship in force.ships.keys() {
+            let ship = &mut self.ships[ship];
+            ship.experience = ship.experience.wrapping_add(gain).min(499);
+        }
     }
 
     fn naval_report_side(
@@ -1022,6 +1029,7 @@ impl GameState {
         for ship in sunk {
             self.remove_ship_completely(ship);
         }
+        self.elect_task_force_flagship(force);
     }
 
     fn remove_ship_completely(&mut self, ship: ShipId) {
@@ -1282,6 +1290,255 @@ mod tests {
     use super::*;
     use crate::test_support::game_state;
 
+    const BUYER: MajorNationId = MajorNationId::new(0);
+    const SELLER: MajorNationId = MajorNationId::new(1);
+    const RAIDER: MajorNationId = MajorNationId::new(2);
+    const GOODS: TradeCommodity = TradeCommodity::Lumber;
+
+    fn convoy(seed: u32, target: MajorNationId) -> (GameState, ShipId, TaskForceId) {
+        let mut state = game_state();
+        state.rng.crt_rand = RetailCrtRng::from_state(seed);
+        let sea = OceanZoneId::new(0);
+        state.ocean.zones.push(ZoneKind::Zone(Zone::default()));
+        for (nation, partner, kind) in [
+            (BUYER, SELLER, DealBookEntryKind::Offer),
+            (SELLER, BUYER, DealBookEntryKind::Accept),
+        ] {
+            let tile = TileId::new(u16::from(nation.get()) + 10);
+            state.map[tile].owner_nation = Some(TileOwnerTag::from_nation(nation.nation()));
+            state.map[tile].former_owner_nation = state.map[tile].owner_nation;
+            state.ocean.zones.push(ZoneKind::PortZone(PortZone {
+                port_tile: tile,
+                zone: zone(vec![sea]),
+            }));
+            let major = state.nations.major_mut(nation);
+            major.city.ship_order_count_by_type[ShipType::Trader] = 2;
+            major.economy.capacities.trade_offer = 4;
+            major.economy.capacities.available_merchant = 0;
+            major.economy.deal_book[GOODS].push(TradeDealBookEntry {
+                kind,
+                nation: partner.nation(),
+                amount: 4,
+                unit_price: 25,
+            });
+        }
+        let (ship, force) =
+            encounter_force(&mut state, RAIDER.nation(), sea, TaskForceOrder::Blockade);
+        let port = state.first_port_zone_for_nation(target.nation()).unwrap();
+        state.task_forces[&force].target = TaskForceTarget::Zone(port);
+        for (a, b) in [(RAIDER, BUYER), (BUYER, RAIDER)] {
+            state.diplomacy.relationships[a.nation()][b.nation()] = DiplomaticRelationship::War;
+        }
+        (state, ship, force)
+    }
+
+    #[test]
+    fn blockade_turns_back_a_departing_convoy_and_cancels_both_deal_entries_once() {
+        let (mut state, ship, _) = convoy(1, BUYER);
+        let mut expected = state.rng;
+        assert_eq!(expected.next_crt_rand() % 100, 41);
+        assert_eq!(expected.next_crt_rand() % 100, 67);
+        assert_eq!(state.carry_out_navy_orders_without_tactical_battles(), None);
+        assert_eq!(state.rng, expected);
+        let buyer = state.nations.major(BUYER);
+        let seller = state.nations.major(SELLER);
+        assert_eq!((buyer.common.treasury, seller.common.treasury), (1100, 900));
+        assert_eq!(buyer.economy.budget_pool_delta, -100);
+        assert_eq!(seller.economy.budget_pool_base, -100);
+        assert_eq!(
+            seller.economy.purchased_items_by_resource[GOODS.resource()],
+            4
+        );
+        for (nation, status) in [(buyer, -123_459), (seller, -123_457)] {
+            let line = nation.economy.deal_book[GOODS][0];
+            assert_eq!((line.amount, line.unit_price), (0, status));
+        }
+        assert_eq!(state.ships[&ship].experience, 12);
+        assert_eq!(state.battle_reports().len(), 1);
+        let report = &state.battle_reports()[0];
+        assert_eq!(
+            report.kind,
+            BattleReportKind::MerchantInterception(OceanZoneId::new(0))
+        );
+        assert_eq!(report.sides[BattleReportSideSlot::Right].children.len(), 1);
+    }
+
+    #[test]
+    fn convoy_at_the_foreign_port_can_lose_ships_and_cargo_to_capture_or_sinking() {
+        for (seed, captured) in [(22, true), (27, false)] {
+            let (mut state, ship, force) = convoy(seed, SELLER);
+            state.task_forces[&force].order = TaskForceOrder::Patrol;
+            // Only the foreign port opens onto the patrol zone.
+            state.ocean.zones.push(ZoneKind::Zone(Zone::default()));
+            state.ocean.zones[1].zone_mut().primary_neighbors = vec![OceanZoneId::new(3)];
+            let mut expected = state.rng;
+            for _ in 0..4 {
+                expected.next_crt_rand();
+            }
+            state.carry_out_navy_orders_without_tactical_battles();
+            assert_eq!(state.rng, expected);
+            let buyer = state.nations.major(BUYER);
+            let raider = state.nations.major(RAIDER);
+            assert_eq!(buyer.city.ship_order_count_by_type[ShipType::Trader], 0);
+            assert_eq!(
+                raider.city.ship_order_count_by_type[ShipType::Trader],
+                if captured { 2 } else { 0 }
+            );
+            assert_eq!(
+                buyer.economy.purchased_items_by_resource[GOODS.resource()],
+                -4
+            );
+            assert_eq!(
+                raider.economy.purchased_items_by_resource[GOODS.resource()],
+                if captured { 4 } else { 0 }
+            );
+            assert_eq!(buyer.common.treasury, 1000);
+            assert_eq!(buyer.economy.deal_book[GOODS][0].unit_price, -123_456);
+            assert_eq!(state.ships[&ship].experience, 48);
+            let report = &state.battle_reports()[0];
+            let details = &report.sides[BattleReportSideSlot::Right].children;
+            assert_eq!(details.len(), if captured { 4 } else { 3 });
+            assert_eq!(details[0].detail_identity, BATTLE_REPORT_RUPT_IDENTITY);
+            assert_eq!(details[0].strength_bucket, 1);
+            for row in &details[1..3] {
+                assert_eq!(row.kind, BattleReportUnitKind::Ship(ShipType::Trader));
+                assert_eq!(row.stock_or_required, i16::from(captured));
+            }
+            if captured {
+                assert_eq!(details[3].detail_identity, BATTLE_REPORT_ITEM_IDENTITY);
+                assert_eq!(details[3].stock_or_required, 4);
+            }
+        }
+    }
+
+    #[test]
+    fn escort_deterrence_precedes_cleanup_and_consumes_one_roll_per_healthy_ship_per_pass() {
+        let (mut state, _, force) = convoy(2, BUYER);
+        state.task_forces[&force].aggression = NavalAggression::Cautious;
+        let home = state.first_port_zone_for_nation(BUYER.nation()).unwrap();
+        let (_, escort) = encounter_force(&mut state, BUYER.nation(), home, TaskForceOrder::Escort);
+        let mut expected = state.rng;
+        for _ in 0..3 {
+            expected.next_crt_rand();
+        }
+        state.carry_out_navy_orders_without_tactical_battles();
+        assert_eq!(state.rng, expected);
+        assert!(state.task_force(escort).is_none());
+        assert_eq!(
+            state.nations.major(BUYER).economy.deal_book[GOODS][0].amount,
+            4
+        );
+        assert_eq!(state.battle_reports().len(), 1);
+        let report = &state.battle_reports()[0];
+        assert_eq!(
+            report.kind,
+            BattleReportKind::SeaBattle(OceanZoneId::new(0))
+        );
+        assert_eq!(report.participant, Some(BattleReportSideSlot::Right));
+        assert_eq!(
+            report.sides[BattleReportSideSlot::Right].task_force_order,
+            Some(TaskForceOrder::Escort)
+        );
+    }
+
+    #[test]
+    fn winning_the_escort_battle_does_not_grant_the_raider_a_second_interception() {
+        let (mut state, raider, _) = convoy(27, BUYER);
+        let home = state.first_port_zone_for_nation(BUYER.nation()).unwrap();
+        let (guard, _) = encounter_force(&mut state, BUYER.nation(), home, TaskForceOrder::Escort);
+        // At 0x55842c retail resolves the fight strategically and clears
+        // the candidate. This seed sinks the escort in three volleys.
+        let mut expected = state.rng;
+        for _ in 0..2 + 3 * 6 {
+            // Escort and contact, then two tier and four damage rolls per volley.
+            expected.next_crt_rand();
+        }
+        assert_eq!(state.carry_out_navy_orders_without_tactical_battles(), None);
+        assert_eq!(state.rng, expected);
+        assert_eq!(state.ships[&raider].strength, 158);
+        let [report] = state.battle_reports() else {
+            panic!("expected only the escort battle")
+        };
+        assert_eq!(
+            report.kind,
+            BattleReportKind::SeaBattle(OceanZoneId::new(0))
+        );
+        assert_eq!(report.participant, Some(BattleReportSideSlot::Left));
+        assert_eq!(
+            report.sides[BattleReportSideSlot::Right].task_force_order,
+            Some(TaskForceOrder::Escort)
+        );
+        assert!(state.ship(guard).is_none());
+        for nation in [BUYER, SELLER] {
+            let party = state.nations.major(nation);
+            assert_eq!(party.economy.deal_book[GOODS][0].amount, 4);
+            assert_eq!(party.common.treasury, 1000);
+        }
+    }
+
+    #[test]
+    fn mixed_escorts_roll_in_toolbar_order_with_older_ships_first_within_a_slot() {
+        let (mut state, _, raider) = convoy(1, BUYER);
+        let port = state.first_port_zone_for_nation(BUYER.nation()).unwrap();
+        let [frigate, line, ironclad, scout] = [
+            ShipType::Frigate,
+            ShipType::ShipOfTheLine,
+            ShipType::AdvancedIronclad,
+            ShipType::Raider,
+        ]
+        .map(|ship_type| {
+            state.insert_ship(ShipState {
+                ship_type,
+                location: port,
+                aggression: NavalAggression::Balanced,
+                nation: BUYER.nation(),
+                name: String::new(),
+                strength: ship_stock_cap(ship_type),
+                experience: 0,
+                selection: ShipSelection::Available,
+            })
+        });
+        state.prepare_to_carry_out_navy_orders();
+        state.task_forces[&raider].defeated = true;
+        state
+            .nations
+            .major_mut(BUYER)
+            .economy
+            .capacities
+            .trade_offer = 8;
+        let escort = state.task_force_of_ship(frigate).unwrap();
+        let mut expected = state.rng;
+        // The second pass rolls 69, 24, 78, 58 at a 50% chance.
+        for _ in 0..8 {
+            expected.next_crt_rand();
+        }
+        state.resolve_naval_interactions();
+        assert_eq!(state.rng, expected);
+        assert_eq!(
+            state.task_forces[&escort].ships().collect::<Vec<_>>(),
+            [
+                (line, false),
+                (ironclad, true),
+                (frigate, false),
+                (scout, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_new_war_cannot_interrupt_a_convoy_until_next_turn() {
+        let (mut state, _, _) = convoy(1, BUYER);
+        state.diplomacy.relationship_turns[RAIDER.nation()][BUYER.nation()] =
+            Some(state.turn.economic_turn as i16);
+        let before = state.rng;
+        state.carry_out_navy_orders_without_tactical_battles();
+        assert_eq!(state.rng, before);
+        assert!(state.battle_reports().is_empty());
+        state.turn.economic_turn += 1;
+        state.carry_out_navy_orders_without_tactical_battles();
+        assert_eq!(state.battle_reports().len(), 1);
+    }
+
     #[test]
     fn foreign_ship_creation_uses_player_marker_until_the_fleet_rebuild() {
         let mut state = game_state();
@@ -1402,6 +1659,24 @@ mod tests {
             state.task_force_of_ship(ShipId::new(1)),
             Some(TaskForceId::new(2))
         );
+    }
+
+    #[test]
+    fn transferring_the_first_ship_of_a_mission_does_not_leave_a_sunk_flagship() {
+        let mut state = game_state();
+        let nation = NationId::new(0);
+        let zone = OceanZoneId::new(0);
+        let (ship, old) = encounter_force(&mut state, nation, zone, TaskForceOrder::Patrol);
+        let (companion, _) = encounter_force(&mut state, nation, zone, TaskForceOrder::Escort);
+        state.reassign_ship_to_force(companion, old);
+        let new = state.create_task_force(zone, nation, ship);
+        assert_eq!(state.task_force_of_ship(ship), Some(new));
+        assert_eq!(state.task_forces[&old].flagship, Some(companion));
+        state.remove_ship_completely(ship);
+        assert!(state.task_force_of_ship(ship).is_none());
+        assert_eq!(state.task_forces[&new].flagship, None);
+        state.reassign_ship_to_force(companion, new);
+        assert_eq!(state.task_forces[&new].flagship, Some(companion));
     }
 
     #[test]
@@ -1825,6 +2100,27 @@ mod tests {
         assert!(
             state.task_forces.is_empty(),
             "sail orders are stragglers after CarryOutOrders"
+        );
+
+        state.give_navy_mission_orders(mission);
+        let _ = state.carry_out_navy_orders();
+        assert_eq!(state.ships[&ShipId::new(0)].location, OceanZoneId::new(4));
+        state.give_navy_mission_orders(mission);
+        let patrol = state.missions[&mission]
+            .data
+            .navy()
+            .unwrap()
+            .task_force
+            .unwrap();
+        let forces: Vec<_> = state
+            .task_forces
+            .iter()
+            .filter_map(|(&id, force)| force.ships.contains_key(&ShipId::new(0)).then_some(id))
+            .collect();
+        assert_eq!(
+            forces,
+            [patrol],
+            "the mission took the ship from its sail force"
         );
     }
 }

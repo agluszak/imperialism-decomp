@@ -384,6 +384,24 @@ fn truncated_saves_are_rejected_before_projection() {
 }
 
 #[test]
+fn new_mission_class_headers_match_the_windows_archive() {
+    let rewritten = parse_fixture(MIDGAME_NAVY_FIXTURE).to_bytes();
+    for class in ["TDefendProvinceMission", "TControlSeaZoneMission"] {
+        for bytes in [MIDGAME_NAVY_FIXTURE, &rewritten] {
+            let start = bytes
+                .windows(class.len())
+                .position(|window| window == class.as_bytes())
+                .unwrap();
+            // MFC's new-class tag, schema and class name length.
+            assert_eq!(
+                &bytes[start - 6..start],
+                &[0xff, 0xff, 1, 0, class.len() as u8, 0]
+            );
+        }
+    }
+}
+
+#[test]
 fn truncated_mission_tag_and_class_name_are_rejected_before_dispatch() {
     let class = b"TDefendProvinceMission";
     let start = MIDGAME_NAVY_FIXTURE
@@ -483,6 +501,13 @@ fn rejects_bad_map_and_simulation_values_before_resuming_play() {
     }
     check("active great power", |save| {
         save.simulation.active_nation = 7
+    });
+    check("military recruitment unit kind", |save| {
+        let city = first_great_power_mut(save).city.as_mut().unwrap();
+        let recruits = &mut city.production.orders.military_recruitment;
+        recruits[MilitaryRecruitmentCategory::LightInfantry]
+            .order
+            .resource_type_index = i16::from(MilitaryUnitKind::Militia.retail());
     });
     check("ship task type", |save| {
         let city = first_great_power_mut(save).city.as_mut().unwrap();
@@ -698,6 +723,26 @@ fn encoded_navy_records(save: &LegacySaveV62) -> Vec<u8> {
         write_navy_mission(&mut writer, mission);
     }
     writer.into_bytes()
+}
+
+#[test]
+fn export_restores_the_retail_city_order_recipes() {
+    // All 47 orders carry their own product and recipe fields. Retail
+    // restores these verbatim, including divisors in TUnitOrder::MaxOrder.
+    fn encoded_orders(save: &LegacySaveV62) -> Vec<u8> {
+        let mut writer = LegacyWriter::new();
+        for nation in save.major_nations.values() {
+            if let Some(city) = &nation.great_power().city {
+                city.production.orders.write(&mut writer);
+            }
+        }
+        writer.into_bytes()
+    }
+
+    let retail = parse_fixture(RETAIL_FIXTURE);
+    let game = retail.game_state(game_context()).unwrap();
+    let written = export_fixture(&retail, &game);
+    assert_eq!(encoded_orders(&written), encoded_orders(&retail));
 }
 
 #[test]
@@ -1870,6 +1915,53 @@ fn report_ids_preserve_their_province_or_zone() {
 }
 
 #[test]
+fn merchant_report_rows_keep_their_ship_or_commodity_identity_on_load() {
+    let mut save = parse_fixture(RETAIL_FIXTURE);
+    let row = |resource_type, detail_identity| LegacyBattleReportChild {
+        resource_type,
+        stock_or_required: 1,
+        name: String::new(),
+        strength_bucket: 0,
+        detail_identity,
+    };
+    save.army_reports = vec![LegacyBattleReport {
+        participant_index: 0,
+        displayed_participant: 0,
+        kind: 2,
+        node_id: 0,
+        sides: [0, 1].map(|nation| LegacyBattleReportSide {
+            nation,
+            name: String::new(),
+            overlay: String::new(),
+            children: if nation == 0 {
+                vec![row(3, BATTLE_REPORT_NAVY_IDENTITY)]
+            } else {
+                vec![
+                    row(1, BATTLE_REPORT_RUPT_IDENTITY),
+                    row(1, BATTLE_REPORT_MERC_IDENTITY),
+                    row(1, BATTLE_REPORT_ITEM_IDENTITY),
+                ]
+            },
+        }),
+    }];
+    let loaded = load_game_from_bytes(&save.to_bytes(), game_context()).unwrap();
+    let sides = &loaded.game.battle_reports()[0].sides;
+    assert_eq!(
+        sides[BattleReportSideSlot::Left].children[0].kind,
+        BattleReportUnitKind::Ship(ShipType::Frigate)
+    );
+    let goods = BattleReportUnitKind::Resource(ResourceKind::Wool);
+    assert_eq!(
+        sides[BattleReportSideSlot::Right]
+            .children
+            .iter()
+            .map(|row| row.kind)
+            .collect::<Vec<_>>(),
+        [goods, BattleReportUnitKind::Ship(ShipType::Trader), goods]
+    );
+}
+
+#[test]
 fn retained_battle_report_sides_keep_captions_through_load_and_resave() {
     let mut save = parse_fixture(RETAIL_FIXTURE);
     let report = |kind, node_id, label: &str| LegacyBattleReport {
@@ -2118,6 +2210,13 @@ fn slot_headers_use_elapsed_years_and_standalone_session_word() {
         );
         let save = parse_fixture(&bytes);
         assert_eq!(save.simulation.language_code.to_le_bytes(), *b"enu\0");
+        assert_eq!(
+            save.simulation.game_setup.nation_control_modes,
+            source.simulation.game_setup.nation_control_modes
+        );
+        for (written, retail) in save.market_history.iter().zip(&source.market_history) {
+            assert_eq!(written.record_size, retail.record_size);
+        }
         assert_eq!(save.simulation.turn_state_code, phase);
         assert_eq!(save.simulation.mode, mode);
         let loaded = load_game_from_bytes(&bytes, game_context()).unwrap();

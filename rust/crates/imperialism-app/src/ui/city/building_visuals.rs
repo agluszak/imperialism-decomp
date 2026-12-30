@@ -59,13 +59,14 @@ struct CitySummaryUi {
     labor: [PlacardView; 3],
     population: PlacardView,
     power: PlacardView,
+    sick: PlacardView,
+    dead: PlacardView,
     needs: [(ResourceKind, PlacardView); 6],
 }
 
 #[derive(Component)]
 pub(in crate::ui::city) struct CityScreenView {
     summary: CitySummaryUi,
-    hover_title: Entity,
 }
 
 #[derive(Component)]
@@ -263,15 +264,7 @@ pub(in crate::ui::city) fn bind_city_screen(
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    bind_native_game_screen_nav(
-        &mut commands,
-        *root,
-        &tree,
-        fourcc!("topB"),
-        Some(fourcc!("tool")),
-        true,
-        AppState::City,
-    );
+    bind_native_game_screen_nav(&mut commands, *root, &tree, &assets, AppState::City);
 
     let nation = session.active_major_nation();
     bind_game_status_display(&mut commands, &assets, *root, &tree);
@@ -291,8 +284,7 @@ pub(in crate::ui::city) fn bind_city_screen(
         ZIndex(-1),
         ChildOf(main),
     ));
-    let summary = bind_city_summary_values(*root, &tree, &placard_parts);
-    let hover_title = tree.find(*root, fourcc!("curs"));
+    let summary = bind_city_summary_values(&mut commands, *root, &tree, &placard_parts);
     spawn_city_buildings(
         &mut commands,
         main,
@@ -302,19 +294,18 @@ pub(in crate::ui::city) fn bind_city_screen(
         nation,
         &mut assets,
     );
-    commands.entity(*root).insert(CityScreenView {
-        summary,
-        hover_title,
-    });
+    commands.entity(*root).insert(CityScreenView { summary });
 }
 
 fn bind_city_summary_values(
+    commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
     placard_parts: &Query<&PlacardParts>,
 ) -> CitySummaryUi {
-    let placard = |tag: FourCc| {
+    let mut placard = |tag: FourCc| {
         let root = tree.find(root, tag);
+        commands.entity(root).insert(HoverHelpText(String::new()));
         PlacardView {
             root,
             text: placard_parts.get(root).expect("placard parts").text,
@@ -328,6 +319,8 @@ fn bind_city_summary_values(
         ],
         population: placard(fourcc!("labP")),
         power: placard(fourcc!("powe")),
+        sick: placard(fourcc!("sick")),
+        dead: placard(fourcc!("dead")),
         needs: [
             (ResourceKind::Grain, placard(fourcc!("grai"))),
             (ResourceKind::Fruit, placard(fourcc!("prod"))),
@@ -338,6 +331,85 @@ fn bind_city_summary_values(
         ],
     }
 }
+
+// TCityProductionView::InitializeCityProductionDialog uses unmet food needs here.
+// The counters themselves display predicted total demand after population growth.
+pub(super) fn render_city_summary_help(
+    session: Res<GameSession>,
+    screen: Single<Ref<CityScreenView>>,
+    assets: Res<RetailAssetsResource>,
+    mut sources: Query<&mut HoverHelpText>,
+) {
+    if !session.is_changed() && !screen.is_added() {
+        return;
+    }
+    let summary = &screen.summary;
+    let game = &session.game;
+    let nation = session.active_major_nation();
+    let city = &game.nations().major(nation).city;
+    let labor = city.population.baseline_labor();
+    let mut set_help = |placard: PlacardView, value: String| {
+        sources
+            .get_mut(placard.root)
+            .expect("bound city placard")
+            .set_if_neq(HoverHelpText(value));
+    };
+    for (placard, value, offset) in [
+        (summary.sick, city.food_substitution_count, 1),
+        (summary.dead, city.starvation_population_loss, 3),
+        (summary.population, city.population.strength(), 0xb),
+        (summary.labor[0], labor.low, 0xd),
+        (summary.labor[1], labor.medium, 0xf),
+        (summary.labor[2], labor.high, 0x11),
+        (summary.power, city.power_available, 0x13),
+    ] {
+        set_help(
+            placard,
+            assets.get_string(0x2734, offset + u16::from(value == 0)),
+        );
+    }
+    let template = assets.get_string(0x2734, 0x1e);
+    for &(resource, placard) in &summary.needs {
+        let allocation = match resource {
+            ResourceKind::Grain => TransportAllocation::Grain,
+            ResourceKind::Fruit => TransportAllocation::Fruit,
+            ResourceKind::Livestock => TransportAllocation::FishAndLivestock,
+            ResourceKind::Hardware | ResourceKind::Clothing | ResourceKind::Furniture => {
+                let offset = match resource {
+                    ResourceKind::Clothing => 5,
+                    ResourceKind::Hardware => 7,
+                    _ => 9,
+                };
+                let demand = city
+                    .population
+                    .predicted_need_after_refresh(resource, city.orders.population_growth.quantity);
+                set_help(
+                    placard,
+                    assets.get_string(0x2734, offset + u16::from(demand == 0)),
+                );
+                continue;
+            }
+            _ => unreachable!("non-consumer resource in city summary"),
+        };
+        let status = game.transport_row_status(nation, allocation);
+        let name = if resource == ResourceKind::Livestock {
+            assets.get_string(0x2734, 0x1f)
+        } else {
+            assets.string(resource.name_string())
+        };
+        let needed = status.requirement.expect("food transport requirement");
+        set_help(
+            placard,
+            assets.fill_brackets(
+                &template,
+                &[&name, &needed.to_string(), &status.allocated.to_string()],
+            ),
+        );
+    }
+}
+
+#[derive(Component)]
+pub(super) struct CitySiteOutline(CityFacilitySlot);
 
 fn spawn_city_buildings(
     commands: &mut Commands,
@@ -357,15 +429,39 @@ fn spawn_city_buildings(
             warn!("city building mask {mask_picture} has no usable silhouette");
             continue;
         };
+        let node = Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(visual.origin[0] as f32),
+            top: Val::Px(visual.origin[1] as f32),
+            width: Val::Px(mask.width as f32),
+            height: Val::Px(mask.height as f32),
+            ..default()
+        };
+        if level == 0
+            && visual.slot.is_capacity_center()
+            && city_oil_industry_unlocked(state, nation, visual.slot)
+        {
+            // AdjustCursor frames the same clip region used to hit-test an unbuilt site.
+            let mut outline =
+                crate::ui::retail::raster::indexed_picture(mask.width, mask.height, 0x10);
+            let mut previous = *mask.polygon.last().expect("nonempty building silhouette");
+            for &point in &mask.polygon {
+                outline.line_to_gdi(previous, point, 0, 1);
+                previous = point;
+            }
+            let image = outline.to_keyed_image(assets.default_dib_palette(), 0x10);
+            commands.spawn((
+                node.clone(),
+                CitySiteOutline(visual.slot),
+                ImageNode::new(assets.add_image(image)),
+                Visibility::Hidden,
+                ZIndex(visuals.len() as i32),
+                Pickable::IGNORE,
+                ChildOf(main),
+            ));
+        }
         commands.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(visual.origin[0] as f32),
-                top: Val::Px(visual.origin[1] as f32),
-                width: Val::Px(mask.width as f32),
-                height: Val::Px(mask.height as f32),
-                ..default()
-            },
+            node,
             ImageNode::default(),
             Visibility::Hidden,
             ZIndex(draw_order as i32),
@@ -390,6 +486,7 @@ fn spawn_city_buildings(
                 buildings: hit_regions,
             },
             RelativeCursorPosition::default(),
+            HoverHelpText(String::new()),
         ))
         .observe(on_city_canvas_click);
     spawn_city_building_actions(commands, main, actions, state, nation, assets);
@@ -582,6 +679,8 @@ pub(super) fn render_city_summary(
     show(summary.labor[2], labor.high);
     show(summary.population, city.population.strength());
     show(summary.power, city.power_available);
+    show(summary.sick, city.food_substitution_count);
+    show(summary.dead, city.starvation_population_loss);
     for &(resource, placard) in &summary.needs {
         show(
             placard,
@@ -591,27 +690,73 @@ pub(super) fn render_city_summary(
     }
 }
 
+fn city_building_help(
+    assets: &RetailAssetsResource,
+    state: &GameState,
+    nation: MajorNationId,
+    slot: CityFacilitySlot,
+) -> String {
+    let name = assets.string(slot.name_string());
+    if !slot.is_capacity_center() {
+        return name;
+    }
+    let major = state.nations().major(nation);
+    let city = &major.city;
+    let expanding = if slot == CityFacilitySlot::PowerPlant {
+        city.power_plant_upgrade_queued
+    } else {
+        city_is_expanding(city, slot)
+    };
+    if city_building_level(state, nation, slot) == 0 {
+        let template = assets.get_string(0x2734, if expanding { 0x19 } else { 0x1a });
+        return assets.fill_brackets(&template, &[&name]);
+    }
+    if slot == CityFacilitySlot::PowerPlant {
+        let production = city.orders.power_plant.progress.quantity;
+        return assets.fill_brackets(
+            &assets.get_string(0x2734, 0x1d),
+            &[&name, &production.to_string()],
+        );
+    }
+    let capacity = city.building_type(slot, &major.economy, major.common.owned_region_count());
+    let production = capacity - city.production_accum[slot];
+    let template = assets.get_string(0x2734, if expanding { 0x1c } else { 0x1b });
+    assets.fill_brackets(
+        &template,
+        &[&name, &production.to_string(), &capacity.to_string()],
+    )
+}
+
 pub(super) fn render_city_hover(
     session: Res<GameSession>,
-    screen: Single<Ref<CityScreenView>>,
-    canvas: Single<(Ref<RelativeCursorPosition>, &CityCanvas)>,
+    canvas: Single<(
+        Ref<RelativeCursorPosition>,
+        &CityCanvas,
+        Ref<bevy::picking::hover::DirectlyHovered>,
+        &mut HoverHelpText,
+    )>,
     assets: Res<RetailAssetsResource>,
-    mut texts: Query<&mut Text>,
+    mut outlines: Query<(&CitySiteOutline, &mut Visibility)>,
 ) {
-    let (cursor, canvas) = canvas.into_inner();
-    if !session.is_changed() && !screen.is_added() && !cursor.is_changed() {
+    let (cursor, canvas, hovered, mut help) = canvas.into_inner();
+    if !session.is_changed() && !hovered.is_changed() && !cursor.is_changed() {
         return;
     }
     let nation = session.active_major_nation();
-    let title = canvas
+    let selected = canvas
         .building_at(&cursor)
-        .filter(|&slot| city_oil_industry_unlocked(&session.game, nation, slot))
-        .map(|slot| assets.string(slot.name_string()))
+        .filter(|&slot| hovered.get() && city_oil_industry_unlocked(&session.game, nation, slot));
+    let title = selected
+        .map(|slot| city_building_help(&assets, &session.game, nation, slot))
         .unwrap_or_default();
-    texts
-        .get_mut(screen.hover_title)
-        .expect("city hover title")
-        .set_if_neq(Text::new(title));
+    help.set_if_neq(HoverHelpText(title));
+    for (outline, mut visibility) in &mut outlines {
+        visibility.set_if_neq(if selected == Some(outline.0) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
 }
 
 pub(in crate::ui::city) fn render_city_buildings(
@@ -694,6 +839,117 @@ mod tests {
     use imperialism_formats::DibPalette;
 
     #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn city_food_counters_and_production_help_use_current_orders() -> anyhow::Result<()> {
+        use crate::ui::test_support;
+        let mut parts = test_support::beginning_of_game_parts();
+        let nation = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
+        let mut major = parts.nations.major(nation).clone();
+        major.city.food_substitution_count = 2;
+        major.city.starvation_population_loss = 1;
+        major.city.power_available = 0;
+        major.city.orders.power_plant.progress.quantity = 0;
+        major.city.stockpile[ResourceKind::Fuel] = 1;
+        major.economy.need_target_by_type[ResourceKind::Fish] = 4;
+        major.economy.need_target_by_type[ResourceKind::Livestock] = 3;
+        let mill = CityFacilitySlot::TextileMill;
+        major.city.production_orders[mill] = 8;
+        major.city.production_accum[mill] = 5;
+        major.city.orders.expansions[ExpandableFacility::TextileMill]
+            .progress
+            .quantity = 1;
+        let site = CityFacilitySlot::ClothingFactory;
+        major.city.production_orders[site] = 0;
+        parts.nations = Nations::new([(nation, major)], indexmap::IndexMap::new());
+        let mut app = test_support::retail_app(AppState::City)?;
+        crate::ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        app.add_plugins(CityPlugin);
+        app.update();
+        let world = app.world_mut();
+        let summary = world.query::<&CityScreenView>().single(world)?.summary;
+        let assets = world.resource::<RetailAssetsResource>();
+        let game = &world.resource::<GameSession>().game;
+        for (placard, value, help) in [(summary.sick, "2", 1), (summary.dead, "1", 3)] {
+            assert!(
+                world
+                    .get::<InheritedVisibility>(placard.root)
+                    .unwrap()
+                    .get()
+            );
+            assert_eq!(world.get::<Text>(placard.text).unwrap().0, value);
+            assert_eq!(
+                world.get::<HoverHelpText>(placard.root).unwrap().0,
+                assets.get_string(0x2734, help)
+            );
+        }
+        let (_, meat) = summary
+            .needs
+            .iter()
+            .find(|(kind, _)| *kind == ResourceKind::Livestock)
+            .unwrap();
+        let needed = game
+            .transport_row_status(nation, TransportAllocation::FishAndLivestock)
+            .requirement
+            .unwrap();
+        assert_eq!(
+            world.get::<HoverHelpText>(meat.root).unwrap().0,
+            assets.fill_brackets(
+                &assets.get_string(0x2734, 0x1e),
+                &[&assets.get_string(0x2734, 0x1f), &needed.to_string(), "7"]
+            )
+        );
+        assert_eq!(
+            city_building_help(assets, game, nation, mill),
+            assets.fill_brackets(
+                &assets.get_string(0x2734, 0x1c),
+                &[&assets.string(mill.name_string()), "3", "8"]
+            )
+        );
+        assert_eq!(
+            city_building_help(assets, game, nation, site),
+            assets.fill_brackets(
+                &assets.get_string(0x2734, 0x1a),
+                &[&assets.string(site.name_string())]
+            )
+        );
+        assert!(
+            world
+                .query::<&CitySiteOutline>()
+                .iter(world)
+                .any(|outline| outline.0 == site)
+        );
+        assert!(
+            !world
+                .get::<InheritedVisibility>(summary.power.root)
+                .unwrap()
+                .get()
+        );
+        assert_eq!(
+            world.resource_mut::<GameSession>().game.adjust_city_order(
+                nation,
+                CityOrderId::PowerPlant,
+                6
+            ),
+            CityOrderUpdate::Applied
+        );
+        app.update();
+        let world = app.world();
+        assert!(
+            world
+                .get::<InheritedVisibility>(summary.power.root)
+                .unwrap()
+                .get()
+        );
+        assert_eq!(
+            world.get::<HoverHelpText>(summary.power.root).unwrap().0,
+            world
+                .resource::<RetailAssetsResource>()
+                .get_string(0x2734, 0x13)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn city_summary_writes_only_changed_labels() {
         let mut app = App::new();
         app.insert_resource(GameSession::new(
@@ -723,12 +979,11 @@ mod tests {
             labor: std::array::from_fn(|_| placard()),
             population: placard(),
             power: placard(),
+            sick: placard(),
+            dead: placard(),
             needs: std::array::from_fn(|_| (ResourceKind::Grain, placard())),
         };
-        app.world_mut().spawn(CityScreenView {
-            summary,
-            hover_title: Entity::PLACEHOLDER,
-        });
+        app.world_mut().spawn(CityScreenView { summary });
         app.update();
         let label = summary.population.text;
         let tick = |app: &App| {

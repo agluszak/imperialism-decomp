@@ -450,6 +450,7 @@ impl LegacyCityOrders {
                         unit_kind: u8::try_from(order.resource_type_index)
                             .ok()
                             .and_then(MilitaryUnitKind::from_index)
+                            .filter(|&kind| military_recruitment_spec(kind).is_some())
                             .ok_or(InvalidRecord("military recruitment unit kind"))?,
                         progress: production_progress(order)?,
                     })
@@ -1543,9 +1544,12 @@ fn battle_report_side(
                     BattleReportKind::SeaBattle(_) => {
                         BattleReportUnitKind::Ship(ShipType::from_index(value)?)
                     }
-                    BattleReportKind::MerchantInterception(_) => {
-                        BattleReportUnitKind::Resource(ResourceKind::from_index(value)?)
-                    }
+                    BattleReportKind::MerchantInterception(_) => match child.detail_identity {
+                        BATTLE_REPORT_NAVY_IDENTITY | BATTLE_REPORT_MERC_IDENTITY => {
+                            BattleReportUnitKind::Ship(ShipType::from_index(value)?)
+                        }
+                        _ => BattleReportUnitKind::Resource(ResourceKind::from_index(value)?),
+                    },
                 },
                 stock_or_required: child.stock_or_required,
                 name: child.name.clone(),

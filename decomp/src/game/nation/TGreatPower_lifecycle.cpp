@@ -951,8 +951,8 @@ void TGreatPower::SellStockToCoverDebt(void) {
     g_pSimMgr->GetString(0x274b, 0, &headerText);
     g_pSimMgr->NumToCurrency(proceeds, &currencyText);
     headerText += currencyText + ": \n";
-    summaryMessageRef += headerText;
-    g_pViewMgr->ModalMessage(summaryMessageRef, g_ptGreatPowerModalMessage, 2, 0);
+    headerText += summaryMessageRef;
+    g_pViewMgr->ModalMessage(headerText, g_ptGreatPowerModalMessage, 2, 0);
   }
 }
 

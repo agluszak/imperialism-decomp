@@ -1,6 +1,7 @@
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
+use super::hover_help::HoverHelpText;
 use super::retail::resources::{
     CityFacilityRetailResources, CivilianUnitKindRetailResources, MilitaryUnitKindRetailResources,
     ResourceKindRetailResources, ShipTypeRetailResources,
@@ -116,6 +117,7 @@ impl Plugin for CityPlugin {
             Update,
             (
                 render_city_summary,
+                render_city_summary_help,
                 render_city_hover,
                 render_city_buildings,
                 (
@@ -154,6 +156,39 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
     }
     app.add_plugins(CityPlugin);
     app.update();
+
+    // Marker controls are blank in the recovered scene until DoStartup binds them.
+    let world = app.world_mut();
+    let mut controls = world.query::<(&crate::ui::retail::RetailTag, &Text)>();
+    for tag in [
+        fourcc!("cott"),
+        fourcc!("wool"),
+        fourcc!("pap1"),
+        fourcc!("mon2"),
+        fourcc!("traV"),
+    ] {
+        assert!(
+            controls
+                .iter(world)
+                .any(|(id, text)| id.0 == tag && text.0 == "X"),
+            "{tag:?}"
+        );
+    }
+    let mut help = world.query::<(&crate::ui::retail::RetailTag, &HoverHelpText)>();
+    for (tag, index) in [
+        (fourcc!("equa"), 0),
+        (fourcc!("expa"), 0x12),
+        (fourcc!("equ5"), 0x1f),
+    ] {
+        let expected = world
+            .resource::<RetailAssetsResource>()
+            .get_string(CITY_TEXT_STRING_GROUP, index);
+        assert!(
+            help.iter(world)
+                .any(|(id, text)| id.0 == tag && text.0 == expected),
+            "{tag:?}"
+        );
+    }
 
     let mut dialogs = ProductionTable::<Option<Entity>>::default();
     for (entity, dialog) in app

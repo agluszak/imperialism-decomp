@@ -171,9 +171,15 @@ pub(super) fn on_strategic_map_click(
                     }
                 },
                 Click::CivilianOrderIssued(_) | Click::OrdersIssued => {
-                    if let Click::CivilianOrderIssued(action) = effect
-                        && let Some(sound) = civilian_order_sound(action)
-                    {
+                    let sound = match effect {
+                        Click::CivilianOrderIssued(action) => civilian_order_sound(action),
+                        // TArmyMgr::MoveArmies and the accepted hostile move.
+                        Click::OrdersIssued if next.selection.army().is_some() => {
+                            Some(SoundId::new(0x3aa7))
+                        }
+                        _ => None,
+                    };
+                    if let Some(sound) = sound {
                         audio.play(&mut commands, sound);
                     }
                     next.cycle_selection(&mut session.game, &mut commands);
