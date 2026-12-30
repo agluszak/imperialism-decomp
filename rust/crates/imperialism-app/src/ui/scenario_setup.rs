@@ -3,12 +3,16 @@ use super::hover_help::bind_hover_help_texts;
 use super::retail::palette::view_mgr_color;
 use super::retail::{RetailTextAssets, RetailTree, retail_built_text_style, retail_text_shadow};
 use super::satellite_preview::SetupMap;
-use super::session::{GameCatalog, TurnNavigation, no_pending_transition};
+use super::session::{
+    GameCatalog, ScreenAction, TurnNavigation, bind_screen_action, screen_control_accepts_input,
+};
 use crate::{AppState, RandomGameNamesResource, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::{Activate, Button};
+#[cfg(test)]
+use bevy::ui_widgets::Activate;
+use bevy::ui_widgets::Button;
 use imperialism_core::{MapMgr, create_scenario_game};
 use imperialism_formats::{RetailTextStylePreset, ScenarioInfo, fourcc};
 
@@ -107,7 +111,7 @@ fn bind_scenario_setup(
 
     let list = tree.find(root, fourcc!("list"));
     for (index, choice) in choices.iter().enumerate() {
-        commands
+        let button = commands
             .spawn_scene(scenario_row(choice.info.title.clone(), index))
             .insert((
                 ChildOf(list),
@@ -120,28 +124,27 @@ fn bind_scenario_setup(
                 },
                 BackgroundColor::default(),
             ))
-            .observe(on_scenario_row.run_if(no_pending_transition));
+            .id();
+        bind_screen_action(&mut commands, button, on_scenario_row);
     }
 
     let more = tree.find(root, fourcc!("more"));
     if choices.len() > PAGE_SIZE {
         let (font, layout, height, _) = fonts.text_style(RetailTextStylePreset::built(14, 1));
-        commands
-            .entity(more)
-            .insert((
-                Text::new(retail.get_string(0x2758, 0x20)),
-                TextColor(retail.palette_color(0x5c)),
-                TextShadow {
-                    offset: Vec2::new(-1., -1.),
-                    color: retail.palette_color(0x28),
-                },
-                font,
-                layout,
-                height,
-                Button,
-                ScenarioPage::default(),
-            ))
-            .observe(on_more_scenarios.run_if(no_pending_transition));
+        commands.entity(more).insert((
+            Text::new(retail.get_string(0x2758, 0x20)),
+            TextColor(retail.palette_color(0x5c)),
+            TextShadow {
+                offset: Vec2::new(-1., -1.),
+                color: retail.palette_color(0x28),
+            },
+            font,
+            layout,
+            height,
+            Button,
+            ScenarioPage::default(),
+        ));
+        bind_screen_action(&mut commands, more, on_more_scenarios);
     }
     bind_hover_help_texts(
         &mut commands,
@@ -173,14 +176,15 @@ fn bind_scenario_setup(
         .entity(map)
         .insert(ImageNode::default())
         .remove::<InteractionDisabled>()
-        .observe(on_map_click.run_if(no_pending_transition));
-    commands
-        .entity(tree.find(root, fourcc!("star")))
-        .remove::<InteractionDisabled>()
-        .observe(on_start_scenario.run_if(no_pending_transition));
-    commands
-        .entity(tree.find(root, fourcc!("exit")))
-        .observe(on_exit_scenario_setup.run_if(no_pending_transition));
+        .observe(on_map_click.run_if(screen_control_accepts_input(map)));
+    let start = tree.find(root, fourcc!("star"));
+    commands.entity(start).remove::<InteractionDisabled>();
+    bind_screen_action(&mut commands, start, on_start_scenario);
+    bind_screen_action(
+        &mut commands,
+        tree.find(root, fourcc!("exit")),
+        on_exit_scenario_setup,
+    );
     commands.entity(root).insert(ScenarioSetupView {
         scenario_description,
         nation_description,
@@ -191,17 +195,12 @@ fn bind_scenario_setup(
 }
 
 fn on_scenario_row(
-    event: On<Activate>,
-    rows: Query<(&ScenarioRow, &Visibility)>,
+    event: On<ScreenAction>,
+    rows: Query<&ScenarioRow>,
     mut view: Single<&mut ScenarioSetupView>,
     retail: Res<RetailAssetsResource>,
 ) {
-    let (row, visibility) = rows.get(event.entity).expect("bound scenario row");
-    // Paging hides rows without removing their button or keyboard focus.
-    if *visibility == Visibility::Hidden {
-        return;
-    }
-    let index = row.0;
+    let index = rows.get(event.entity).expect("bound scenario row").0;
     let choice = &view.choices[index];
     if index == view.selected
         && choice
@@ -217,7 +216,7 @@ fn on_scenario_row(
 }
 
 fn on_more_scenarios(
-    _: On<Activate>,
+    _: On<ScreenAction>,
     mut page: Single<&mut ScenarioPage>,
     view: Single<&ScenarioSetupView>,
     mut rows: Query<(&ScenarioRow, &mut Visibility)>,
@@ -301,7 +300,7 @@ fn render_scenario_setup(
 }
 
 fn on_start_scenario(
-    _activate: On<Activate>,
+    _activate: On<ScreenAction>,
     mut view: Single<&mut ScenarioSetupView>,
     catalog: Res<GameCatalog>,
     names: Res<RandomGameNamesResource>,
@@ -331,7 +330,10 @@ fn on_start_scenario(
     navigation.start_game(game, &catalog);
 }
 
-fn on_exit_scenario_setup(_activate: On<Activate>, mut next_state: ResMut<NextState<AppState>>) {
+fn on_exit_scenario_setup(
+    _activate: On<ScreenAction>,
+    mut next_state: ResMut<NextState<AppState>>,
+) {
     next_state.set(AppState::MainMenu);
 }
 

@@ -204,9 +204,17 @@ notices can use `spawn_text_notice` directly.
 
 Use `bind_screen_action` to open a menu or act on a screen control. Use
 `bind_window_action` for a window control that can leave its owner open,
-such as a page turn or a menu item that opens a nested prompt. Both check
-input again in command order, since an earlier action can cover the window,
-disable a button or request a screen transition before Bevy applies it.
+such as a page turn or a menu item that opens a nested prompt. Both use
+`bind_control_action` to check the button and its input scope at activation
+and again when the action runs in command order. This rejects a press on
+a hidden button even if it becomes visible before the queue drains. It
+also rejects stale input after an earlier action opens a dialog or starts
+a screen transition.
+
+For additional restrictions such as battle playback or a paged parent
+row, supply the scope to `bind_control_action` so both checks include it.
+Use `bind_report_navigation` for reports with a help button and keyboard
+exit. Each caller supplies the report's close operation.
 
 For a button that closes its dialog, use `bind_dialog_choice` and handle
 the response on `DialogChoice`. The first enabled foreground choice sends

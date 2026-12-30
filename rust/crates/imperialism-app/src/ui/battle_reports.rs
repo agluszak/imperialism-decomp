@@ -127,18 +127,14 @@ fn bind_battle_report(
             generate_battle_report_caption(&assets, game, report, side)
         });
     let okay = tree.find(root, fourcc!("okay"));
-    bind_screen_action(&mut commands, okay, on_battle_report_close);
-    commands
-        .entity(root)
-        .insert(super::game_shell::GameNavigation::Report { end: Some(okay) });
     let query = tree.find(root, fourcc!("quer"));
     commands.entity(query).remove::<InteractionDisabled>();
-    bind_screen_action(
+    super::game_shell::bind_report_navigation(
         &mut commands,
+        root,
+        okay,
         query,
-        |_: On<ScreenAction>, mut commands: Commands| {
-            super::map_help::spawn(&mut commands, AppState::BattleReport);
-        },
+        on_battle_report_close,
     );
     bind_modal_keys(&mut commands, root, Some(okay), None);
     let info = tree.find(root, fourcc!("info"));

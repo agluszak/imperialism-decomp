@@ -8,9 +8,10 @@ use crate::ui::hover_help::HoverHelpText;
 use crate::ui::map_help;
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::{RetailTextAssets, RetailTree};
-use crate::ui::session::screen_accepts_input;
+use crate::ui::session::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::strategic_map::MapSelection;
 use crate::ui::widgets::EnabledControls;
+use bevy::ecs::system::IntoObserverSystem;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
@@ -171,6 +172,28 @@ pub(super) enum GameNavigation {
     Report { end: Option<Entity> },
 }
 
+/// Register the keyboard exit and both report buttons together. Each
+/// report owns the operation that resumes the turn or returns to the map.
+pub(super) fn bind_report_navigation<M: 'static>(
+    commands: &mut Commands,
+    root: Entity,
+    end: Entity,
+    help: Entity,
+    close: impl IntoObserverSystem<ScreenAction, M>,
+) {
+    commands
+        .entity(root)
+        .insert(GameNavigation::Report { end: Some(end) });
+    bind_screen_action(commands, end, close);
+    bind_screen_action(
+        commands,
+        help,
+        |_: On<ScreenAction>, state: Res<State<AppState>>, mut commands: Commands| {
+            map_help::spawn(&mut commands, *state.get());
+        },
+    );
+}
+
 // CIncludeView sends F1 to the game window as the help command ('h').
 fn help_key(key: KeyCode) -> bool {
     matches!(key, KeyCode::KeyH | KeyCode::F1)
@@ -274,14 +297,13 @@ pub(super) fn bind_management_control(
             .insert(HoverHelpText(help(index)))
             .remove::<Checked>();
     }
-    let open =
-        move |_: On<Activate>, session: Res<GameSession>, mut next: ResMut<NextState<AppState>>| {
-            open_management_screen(&session, destination, &mut next);
-        };
-    commands
-        .entity(entity)
-        .remove::<InteractionDisabled>()
-        .observe(open.run_if(screen_accepts_input()));
+    let open = move |_: On<ScreenAction>,
+                     session: Res<GameSession>,
+                     mut next: ResMut<NextState<AppState>>| {
+        open_management_screen(&session, destination, &mut next);
+    };
+    commands.entity(entity).remove::<InteractionDisabled>();
+    bind_screen_action(commands, entity, open);
 }
 
 fn open_management_screen(
@@ -353,14 +375,14 @@ pub(super) fn bind_management_nav(
     commands
         .entity(root)
         .insert(GameNavigation::Management { end });
-    let return_to_map = |_: On<Activate>, mut next: ResMut<NextState<AppState>>| {
+    let return_to_map = |_: On<ScreenAction>, mut next: ResMut<NextState<AppState>>| {
         next.set(AppState::StrategicMap);
     };
     commands
         .entity(end)
         .insert(HoverHelpText(help(hint)))
-        .remove::<InteractionDisabled>()
-        .observe(return_to_map.run_if(screen_accepts_input()));
+        .remove::<InteractionDisabled>();
+    bind_screen_action(commands, end, return_to_map);
 }
 
 #[cfg(test)]

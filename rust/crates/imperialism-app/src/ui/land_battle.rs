@@ -13,8 +13,7 @@ use super::retail::palette::view_mgr_color;
 use super::retail::resources::MilitaryUnitKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, absolute_node};
 use super::session::{
-    GameSession, ScreenAction, TurnNavigation, enqueue_screen_action, screen_accepts_input,
-    screen_control_accepts_input,
+    GameSession, ScreenAction, TurnNavigation, bind_control_action, screen_accepts_input,
 };
 #[cfg(test)]
 use super::tactical_viewport::{BATTLEFIELD_HEIGHT_PX, BATTLEFIELD_WIDTH_PX};
@@ -152,10 +151,6 @@ struct BattlePlayback {
 
 fn playback_idle(field: Single<&LandBattlefield>) -> bool {
     field.playback.is_none()
-}
-
-fn battle_control_accepts_input(entity: Entity) -> impl SystemCondition<()> {
-    screen_control_accepts_input(entity).and_then(playback_idle)
 }
 
 fn battle_accepts_input() -> impl SystemCondition<()> {
@@ -299,20 +294,18 @@ fn bind_land_battle_controls(
     let retreat = tree.find(root, fourcc!("retr"));
     // A prior activation can open the retreat dialog or start playback in this flush.
     for button in [help, target, done, auto, retreat] {
-        commands
-            .entity(button)
-            .remove::<InteractionDisabled>()
-            .observe(enqueue_screen_action.run_if(battle_accepts_input()));
+        commands.entity(button).remove::<InteractionDisabled>();
     }
     let show_help = |_: On<ScreenAction>, mut commands: Commands| {
         super::map_help::spawn(&mut commands, AppState::LandBattle);
     };
-    commands
-        .entity(help)
-        .observe(show_help.run_if(battle_control_accepts_input(help)));
-    commands
-        .entity(target)
-        .observe(cycle_land_battle_target.run_if(battle_control_accepts_input(target)));
+    bind_control_action(commands, help, battle_accepts_input, show_help);
+    bind_control_action(
+        commands,
+        target,
+        battle_accepts_input,
+        cycle_land_battle_target,
+    );
     for (entity, control) in [
         (done, ArmyBattleControl::Done),
         (auto, ArmyBattleControl::Auto),
@@ -334,9 +327,7 @@ fn bind_land_battle_controls(
                 input.apply(control);
             }
         };
-        commands
-            .entity(entity)
-            .observe(activate.run_if(battle_control_accepts_input(entity)));
+        bind_control_action(commands, entity, battle_accepts_input, activate);
     }
     let field = tree.find(root, fourcc!("DLOG"));
     let layer = |commands: &mut Commands, parent| {

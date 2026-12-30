@@ -1,15 +1,16 @@
 //! TStatusPicture draws the active comparison on Linger.rsrc:4300.
 
-use super::game_shell::GameNavigation;
+use super::game_shell::bind_report_navigation;
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::retail::palette::major_nation_palette;
 use super::retail::{RetailBaseline, RetailTree, RetailUiAssets};
-use super::session::GameSession;
+use super::session::{GameSession, ScreenAction, bind_screen_action};
 use super::widgets::RetailPictureSwap;
 use crate::{AppState, media::RetailAudioAssets};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
+#[cfg(test)]
 use bevy::ui_widgets::Activate;
 use imperialism_core::{MajorNationTable, StatusMetric};
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId, fourcc};
@@ -56,17 +57,12 @@ fn bind(
     let end = view.find(fourcc!("end "));
     commands
         .entity(end)
-        .insert(HoverHelpText(assets.ui_string(0x2730, 0xd)))
-        .observe(close);
+        .insert(HoverHelpText(assets.ui_string(0x2730, 0xd)));
+    let help = view.find(fourcc!("quer"));
     commands
-        .entity(*root)
-        .insert(GameNavigation::Report { end: Some(end) });
-    commands
-        .entity(view.find(fourcc!("quer")))
-        .insert(HoverHelpText(assets.ui_string(0x2730, 3)))
-        .observe(|_: On<Activate>, mut commands: Commands| {
-            super::map_help::spawn(&mut commands, AppState::GameStatus);
-        });
+        .entity(help)
+        .insert(HoverHelpText(assets.ui_string(0x2730, 3)));
+    bind_report_navigation(&mut commands, *root, end, help, close);
     let tags = [
         fourcc!("tab0"),
         fourcc!("tab1"),
@@ -113,8 +109,8 @@ fn bind(
         commands
             .entity(entity)
             .remove::<(InteractionDisabled, RetailPictureSwap)>()
-            .insert((StatusTab(metric), HoverHelpText(caption)))
-            .observe(select_tab);
+            .insert((StatusTab(metric), HoverHelpText(caption)));
+        bind_screen_action(&mut commands, entity, select_tab);
     }
     let rows = spawn_rows(&mut commands, &mut assets, main, &session.game, foreground);
     commands.entity(*root).insert(StatusChart {
@@ -198,7 +194,7 @@ fn row_top(rank: usize) -> i32 {
 }
 
 fn select_tab(
-    activate: On<Activate>,
+    activate: On<ScreenAction>,
     tabs: Query<(&StatusTab, &HoverHelpText)>,
     mut chart: Single<&mut StatusChart>,
     mut images: Query<&mut ImageNode>,
@@ -243,7 +239,7 @@ fn at(x: i32, y: i32) -> Node {
     }
 }
 
-fn close(_: On<Activate>, session: Res<GameSession>, mut next: ResMut<NextState<AppState>>) {
+fn close(_: On<ScreenAction>, session: Res<GameSession>, mut next: ResMut<NextState<AppState>>) {
     next.set(super::session::player_map(&session.game).unwrap_or(AppState::StrategicMap));
 }
 
@@ -270,6 +266,17 @@ mod tests {
         assert_eq!(tabs.len(), StatusMetric::ALL.len());
         let mut charts = app.world_mut().query::<&StatusChart>();
         let rows = charts.single(app.world())?.rows;
+        let selected = charts.single(app.world())?.selected;
+        let other = tabs
+            .iter()
+            .find(|(entity, _)| *entity != selected)
+            .unwrap()
+            .0;
+        let cover = app.world_mut().spawn(ui::window::ModalWindow).id();
+        app.world_mut().trigger(Activate { entity: other });
+        app.update();
+        assert_eq!(charts.single(app.world())?.selected, selected);
+        app.world_mut().despawn(cover);
         for &(entity, metric) in &tabs {
             assert!(app.world().get::<InteractionDisabled>(entity).is_none());
             app.world_mut().trigger(Activate { entity });
