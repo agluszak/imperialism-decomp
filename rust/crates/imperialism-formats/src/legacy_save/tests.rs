@@ -1,10 +1,9 @@
 use super::PROVINCE_COUNT;
 use super::conversions::*;
+use super::layout::Field;
 use super::model::*;
 use super::parse::*;
-use super::write::{
-    write_city_tasks, write_city_transport_requests, write_navy, write_navy_mission,
-};
+use super::write::{write_city_tasks, write_city_transport_requests, write_navy_mission};
 use super::*;
 use crate::legacy_stream::{LegacyStream, LegacyWriter};
 use imperialism_core::*;
@@ -62,11 +61,11 @@ const TECH_UNIVERSITY_AVAILABILITY_ROW_SIZE: usize = 9;
 const TECH_FINAL_REQUIREMENT_LEVELS_OFFSET_V62: usize = 0x636;
 const TECH_REQUIREMENT_LEVELS_ROW_SIZE: usize = RESOURCE_KIND_COUNT * std::mem::size_of::<i16>();
 
-fn game_context() -> LegacyGameStateContext {
-    LegacyGameStateContext {
-        crt_rand_state: 1,
-        map_generation_lcg: 0,
-        zone_status_lcg: 3_916_827_792,
+fn game_context() -> RngState {
+    RngState {
+        crt_rand: RetailCrtRng::from_state(1),
+        map_generation: RetailLcg::from_state(0),
+        zone_status: RetailLcg::from_state(3_916_827_792),
     }
 }
 
@@ -299,8 +298,9 @@ fn v35_import_reads_native_tables_and_reconstructs_missing_state() {
         [0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1]
     );
     assert_eq!(save.animator_idle_frequency, 17);
-    assert_eq!(save.market.rows[16].price, 16);
-    assert_eq!(save.market.rows[16].current_offer_by_nation[0], 321);
+    let arms = &save.market.rows[TradeCommodity::Arms];
+    assert_eq!(arms.price, 16);
+    assert_eq!(arms.current_offer_by_nation[NationId::new(0)], 321);
     assert_eq!(save.diplomacy.relation_turn_stamp_matrix[0], -1);
     assert_eq!(save.technology.priority_slots[0], 73);
     assert_eq!(
@@ -701,7 +701,7 @@ fn navy_missions(save: &LegacySaveV62) -> Vec<&LegacyNavyMission> {
 
 fn encoded_navy_records(save: &LegacySaveV62) -> Vec<u8> {
     let mut writer = LegacyWriter::new();
-    write_navy(&mut writer, &save.navy);
+    save.navy.write(&mut writer);
     for mission in navy_missions(save) {
         write_navy_mission(&mut writer, mission);
     }
@@ -829,13 +829,13 @@ fn decodes_nonzero_item_order_field_sequence() {
     let bytes = nonzero_steel_order_payload();
     let mut stream = LegacyStream::new(&bytes);
 
-    let state = read_item_order(&mut stream);
+    let state = LegacyItemOrder::read(&mut stream);
 
     assert_eq!(state.order.resource_type_index, 11);
     assert_eq!(state.order.quantity, 3);
     assert_eq!(state.order.limiting_constraint, 2);
-    assert_eq!(state.order.tracking_slots[ResourceKind::Coal as usize], 3);
-    assert_eq!(state.order.tracking_slots[ResourceKind::Iron as usize], 3);
+    assert_eq!(state.order.tracking_slots[ResourceKind::Coal], 3);
+    assert_eq!(state.order.tracking_slots[ResourceKind::Iron], 3);
     assert_eq!(state.order.accumulated_value, 27);
     assert_eq!(state.requested_quantity, 5);
 }
@@ -1027,9 +1027,24 @@ fn projects_advanced_production_unlock_from_the_exact_v62_flag() {
 }
 
 #[test]
+fn market_shorts_match_when_projecting_directly_or_through_bytes() {
+    let source = parse_fixture(RETAIL_FIXTURE);
+    let (mut parts, reports) = source.project(game_context()).unwrap();
+    let row = &mut parts.market.rows[TradeCommodity::Arms];
+    row.price = 32_768;
+    row.offer_count = -32_769;
+    let save = export_fixture(&source, &GameState::from_parts(parts), &reports);
+    let game = save.game_state(game_context()).unwrap();
+    let row = &game.market().rows[TradeCommodity::Arms];
+    assert_eq!((row.price, row.offer_count), (-32_768, 32_767));
+    assert_eq!(game.market(), &parse_fixture(&save.to_bytes()).market);
+}
+
+#[test]
 fn trade_current_offer_decoder_keeps_signed_nation_slots() {
     const MARKET_CURRENT_OFFER_OFFSET_V62: usize = 0x14;
     let mut bytes = [0_u8; MARKET_ROW_SERIALIZED_SIZE_V62];
+    bytes[..2].copy_from_slice(&i16::MIN.to_le_bytes());
     bytes[MARKET_CURRENT_OFFER_OFFSET_V62..MARKET_CURRENT_OFFER_OFFSET_V62 + 2]
         .copy_from_slice(&(-3_i16).to_be_bytes());
     bytes[MARKET_CURRENT_OFFER_OFFSET_V62 + 22 * 2..MARKET_CURRENT_OFFER_OFFSET_V62 + 22 * 2 + 2]
@@ -1037,8 +1052,9 @@ fn trade_current_offer_decoder_keeps_signed_nation_slots() {
 
     let mut stream = LegacyStream::new(&bytes);
     let row = read_trade_market_row(&mut stream);
-    assert_eq!(row.current_offer_by_nation[0], -3);
-    assert_eq!(row.current_offer_by_nation[22], 4);
+    assert_eq!(row.previous_price, i32::from(i16::MIN));
+    assert_eq!(row.current_offer_by_nation[NationId::new(0)], -3);
+    assert_eq!(row.current_offer_by_nation[NationId::new(22)], 4);
 }
 
 #[test]
@@ -1051,15 +1067,15 @@ fn trade_maximum_decoder_keeps_all_nation_slots() {
 
     let mut stream = LegacyStream::new(&bytes);
     let row = read_trade_market_row(&mut stream);
-    assert_eq!(row.maximum_offer_by_nation[0], 17);
-    assert_eq!(row.maximum_offer_by_nation[22], 222);
+    assert_eq!(row.maximum_offer_by_nation[NationId::new(0)], 17);
+    assert_eq!(row.maximum_offer_by_nation[NationId::new(22)], 222);
 }
 
 #[test]
 fn reads_the_exact_v62_diplomacy_payload_and_endianness() {
     let bytes = valid_diplomacy_payload();
     let mut stream = LegacyStream::new(&bytes);
-    let diplomacy = read_diplomacy_state(&mut stream);
+    let diplomacy = LegacyDiplomacyState::read(&mut stream);
 
     assert_eq!(diplomacy.relation_standing_scores[0], 0x1234);
     assert_eq!(diplomacy.relation_turn_stamp_matrix[0], 7);
@@ -1125,10 +1141,10 @@ fn relationship_queues_round_trip_in_stable_source_order_without_rng_draws() {
         relationship_record(0x12d, 1),
         relationship_record(0x12e, 5),
     ];
-    let mut context = game_context();
-    context.crt_rand_state = 0x1234_5678;
+    let mut rng = game_context();
+    rng.seed_crt(0x1234_5678);
 
-    let (mut parts, report_text) = save.project(context).unwrap();
+    let (mut parts, report_text) = save.project(rng).unwrap();
     let nation = MajorNationId::new(0);
     let pending = &mut parts.pending.nations[nation];
     assert_eq!(
@@ -1196,7 +1212,7 @@ fn relationship_queues_round_trip_in_stable_source_order_without_rng_draws() {
             relationship_record(0x12e, 5)
         ]
     );
-    assert_eq!(state.rng().crt_rand.state(), 0x1234_5678);
+    assert_eq!(*state.rng(), rng);
 }
 
 #[test]
@@ -1324,6 +1340,48 @@ fn assert_projected_zone(zone: &Zone, saved: &LegacyZone) {
 }
 
 #[test]
+fn interior_order_metrics_keep_retail_slots_and_big_endian_values() {
+    // First interior minister's complete order table in beginning_of_game.imp.
+    let mut bytes = RETAIL_FIXTURE.to_vec();
+    let metrics = (0_i16..61).flat_map(i16::to_be_bytes).collect::<Vec<_>>();
+    let block = 0x4eb78..0x4eb78 + metrics.len();
+    bytes[block.clone()].copy_from_slice(&metrics);
+    let mut save = parse_fixture(&bytes);
+    let raw = first_great_power_mut(&mut save)
+        .ministers
+        .interior
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        (raw.opaque_order_metric_33, raw.opaque_order_metric_52),
+        (33, 52)
+    );
+    assert_eq!(&save.to_bytes()[block], metrics.as_slice());
+
+    let game = save.game_state(game_context()).unwrap();
+    let minister = &game
+        .nations()
+        .major(MajorNationId::new(0))
+        .economy
+        .interior_civilian;
+    let demand = &minister.city_order_demand;
+    assert_eq!(minister.resource_order_metrics[ResourceKind::Gold], 22);
+    assert_eq!(demand.training.into_array(), [23, 24]);
+    assert_eq!(
+        demand.military_recruitment.into_array(),
+        [25, 26, 27, 28, 29, 30, 31, 32]
+    );
+    assert_eq!(
+        demand.civilian_recruitment.into_array(),
+        [34, 35, 36, 37, 38, 39, 40, 41, 42]
+    );
+    assert_eq!(demand.ships.into_array(), [43, 44, 45, 46, 47, 48, 49, 50]);
+    assert_eq!(demand.transport_capacity, 51);
+    assert_eq!(demand.expansions.into_array(), [53, 54, 55, 56, 57, 58, 59]);
+    assert_eq!(demand.population_growth, 60);
+}
+
+#[test]
 fn retail_projection_preserves_minister_identity_and_direct_state() {
     let save = parse_fixture(RETAIL_FIXTURE);
     let state = save.game_state(game_context()).unwrap();
@@ -1361,29 +1419,8 @@ fn retail_projection_preserves_minister_identity_and_direct_state() {
         } else {
             ExpansionOrderTable::default()
         };
-        let expected_interior = InteriorCivilianState::from_parts(
-            None,
-            None,
-            ResourceTable::default(),
-            AiCityOrderDemand::from_parts(
-                TrainingOrderTable::default(),
-                MilitaryRecruitOrderTable::default(),
-                CivilianUnitTable::default(),
-                ShipOrderTable::default(),
-                0,
-                expansions,
-                0,
-            ),
-            0,
-            ProductionTable::default(),
-            0,
-            ResourceTable::default(),
-            ResourceTable::default(),
-            ResourceTable::default(),
-            ResourceTable::default(),
-            0,
-            Vec::new(),
-        );
+        let mut expected_interior = InteriorCivilianState::default();
+        expected_interior.city_order_demand.expansions = expansions;
         nation.economy.development_grant_by_nation == NationTable::<i16>::default()
             && nation.economy.defense_minister_skill_index == 0
             && *nation.economy.interior_civilian == expected_interior
@@ -1415,7 +1452,7 @@ fn projects_mission_holds_and_ordered_pending_development_actions() {
         .interior
         .as_mut()
         .unwrap()
-        .integer_lists[2] = vec![34, 7];
+        .pending_development_actions = vec![34, 7];
 
     let state = save.game_state(game_context()).unwrap();
     let held_mission_indices = state
@@ -1775,7 +1812,7 @@ fn full_width_western_town_name_survives_load_and_resave() {
             opaque_fields: [0; 2],
             created_turn: 1,
             owner_nation: 0,
-            resource_yield_by_type: [0; RESOURCE_KIND_COUNT],
+            resource_yield_by_type: ResourceTable::default(),
             transport_linked: 0,
             enabled: 1,
             has_adjacent_city: 0,
@@ -2161,4 +2198,42 @@ fn management_visits_and_advice_history_survive_a_v62_save() {
             .help_index
             .record_civilian_completion(CivilianCompletion::Rail)
     );
+}
+
+#[test]
+fn list_bounds_follow_the_retail_version_before_allocating_entries() {
+    // One entry with an empty name and no children must fit exactly. One byte
+    // less must reject the count, even before decoding its first field.
+    fn check<T: Field, E>(version: u32, width: usize, count: &[u8])
+    where
+        Vec<T>: Field<E>,
+    {
+        let mut bytes = count.to_vec();
+        bytes.resize(bytes.len() + width, 0);
+        for short in [false, true] {
+            let mut stream = LegacyStream::new(&bytes[..bytes.len() - usize::from(short)]);
+            stream.save_version = version;
+            let entries = <Vec<T> as Field<E>>::read(&mut stream);
+            assert_eq!(stream.is_truncated(), short);
+            assert_eq!(entries.len(), usize::from(!short));
+        }
+    }
+
+    use super::layout::{Native, ShortList};
+    let short = &1_u16.to_le_bytes();
+    let long = &1_u32.to_le_bytes();
+    check::<LegacyZone, ShortList>(62, 13, short);
+    check::<LegacyPortZone, ShortList>(62, 15, short);
+    check::<LegacyAdmiral, ShortList>(62, 7, short);
+    check::<LegacyTaskForce, ShortList>(62, 19, short);
+    check::<LegacyShip, ShortList>(62, 19, short);
+    check::<LegacyTown, Native>(62, 76, long);
+    check::<LegacyMilitaryUnit, Native>(45, 36, long);
+    check::<LegacyMilitaryUnit, Native>(46, 40, long);
+    check::<LegacyCivilianUnit, Native>(45, 17, long);
+    check::<LegacyCivilianUnit, Native>(46, 21, long);
+    check::<LegacyBattleReport, ShortList>(43, 22, short);
+    check::<LegacyBattleReport, ShortList>(44, 588, short);
+    check::<LegacyBattleReportChild, ShortList>(43, 12, short);
+    check::<LegacyBattleReportChild, ShortList>(44, 42, short);
 }

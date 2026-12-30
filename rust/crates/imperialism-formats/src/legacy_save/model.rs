@@ -1,5 +1,40 @@
+use super::layout::*;
 use super::*;
+use crate::legacy_stream::{LegacyStream, LegacyWriter};
 use imperialism_core::*;
+
+// The declaration order is the retail stream order. Scalars default to little
+// endian, strings to MFC CString and vectors to a 32-bit count. Use an explicit
+// encoding for exceptions. Arrays apply the field encoding to every element.
+macro_rules! records {
+    ($(
+        $(#[$attr:meta])*
+        struct $name:ident {
+            $($(#[$doc:meta])* $field:ident: $ty:ty $(=> $encoding:ty)?,)*
+        }
+    )+) => {$(
+        $(#[$attr])*
+        pub(crate) struct $name {
+            $($(#[$doc])* pub $field: $ty,)*
+        }
+
+        impl Field for $name {
+            fn read(stream: &mut LegacyStream<'_>) -> Self {
+                Self {
+                    $($field: <$ty as Field $(<$encoding>)?>::read(stream),)*
+                }
+            }
+
+            fn write(&self, writer: &mut LegacyWriter) {
+                $(<$ty as Field $(<$encoding>)?>::write(&self.$field, writer);)*
+            }
+
+            fn min_bytes(version: u32) -> usize {
+                0 $(+ <$ty as Field $(<$encoding>)?>::min_bytes(version))*
+            }
+        }
+    )+};
+}
 
 pub(crate) struct LegacySaveHeader {
     pub saved_session_slot: i32,
@@ -67,36 +102,20 @@ pub(crate) struct LegacySimulationPrefix {
     pub nation_names: Vec<String>,
 }
 
-pub(crate) struct LegacyTradeMarketRow {
-    pub previous_price: i16,
-    pub price: i16,
-    pub request_count: i16,
-    pub offer_count: i16,
-    pub adjusted_offer_count: f64,
-    pub amount_offered: i16,
-    pub base_price: i16,
-    pub current_offer_by_nation: [i16; NATION_COUNT],
-    pub accumulated_offer_by_nation: [i16; NATION_COUNT],
-    pub maximum_offer_by_nation: [i16; NATION_COUNT],
-}
-
-pub(crate) struct LegacyTradeMarketState {
-    pub rows: [LegacyTradeMarketRow; TRADE_CATEGORY_COUNT],
-    pub history: [LegacyFixedRecordList; TRADE_CATEGORY_COUNT],
-}
-
-pub(crate) struct LegacyDiplomacyState {
-    pub relation_standing_scores: [i16; NATION_COUNT * NATION_COUNT],
-    pub relation_propagation_matrix: [i16; NATION_COUNT * NATION_COUNT],
-    pub relation_turn_stamp_matrix: [i16; NATION_COUNT * NATION_COUNT],
-    pub relation_code_matrix: [i16; super::PROVINCE_COUNT],
-    pub pending_policy_code_matrix: [i8; super::PROVINCE_COUNT],
-    pub last_diplomatic_effort_turn: i16,
-    pub relation_side_effect_matrix: [i16; NATION_COUNT * NATION_COUNT],
-    pub congress_leadership: [i16; 2],
-    pub congress_support: [i16; 3],
-    pub special_relation_source_slots: [i16; MINOR_NATION_COUNT],
-    pub special_relation_target_slots: [i16; MINOR_NATION_COUNT],
+records! {
+    struct LegacyDiplomacyState {
+        relation_standing_scores: [i16; NATION_COUNT * NATION_COUNT] => BigEndian,
+        relation_propagation_matrix: [i16; NATION_COUNT * NATION_COUNT] => BigEndian,
+        relation_turn_stamp_matrix: [i16; NATION_COUNT * NATION_COUNT] => BigEndianSince<0x2f, -1>,
+        relation_code_matrix: [i16; super::PROVINCE_COUNT] => BigEndian,
+        pending_policy_code_matrix: [i8; super::PROVINCE_COUNT],
+        last_diplomatic_effort_turn: i16,
+        relation_side_effect_matrix: [i16; NATION_COUNT * NATION_COUNT] => BigEndian,
+        congress_leadership: [i16; 2] => BigEndian,
+        congress_support: [i16; 3] => BigEndian,
+        special_relation_source_slots: [i16; MINOR_NATION_COUNT] => BigEndian,
+        special_relation_target_slots: [i16; MINOR_NATION_COUNT] => BigEndian,
+    }
 }
 
 pub(crate) struct LegacyTechnologyState {
@@ -120,134 +139,145 @@ pub(crate) struct LegacyTechnologyState {
     pub marker: i16,
 }
 
-pub(crate) struct LegacyZone {
-    pub display_name: String,
-    pub status_code: i16,
-    pub tile_or_terrain_id: i32,
-    pub seed_nation_id: i16,
-    pub active_tile_index: i16,
-    pub context_ordinal: i16,
+records! {
+    struct LegacyZone {
+        display_name: String,
+        status_code: i16,
+        tile_or_terrain_id: i32,
+        seed_nation_id: i16,
+        active_tile_index: i16,
+        context_ordinal: i16,
+    }
+
+    struct LegacyPortZone {
+        zone: LegacyZone,
+        port_tile_index: i16,
+    }
+
+    struct LegacyOceanState {
+        zones: Vec<LegacyZone> => ShortList,
+        port_zones: Vec<LegacyPortZone> => ShortList,
+        route_segments: Vec<[i32; 4]> => ShortList,
+    }
 }
 
-pub(crate) struct LegacyPortZone {
-    pub zone: LegacyZone,
-    pub port_tile_index: i16,
+records! {
+    struct LegacyShip {
+        ship_type: i16,
+        aggression: i32,
+        nation: i16,
+        name: String,
+        strength: i16,
+        selection: i32,
+        experience: i16,
+        zone_ordinal: i16,
+    }
+
+    struct LegacyAdmiral {
+        nation: i16,
+        name: String,
+        experience: i16,
+        ship_index: i16,
+    }
+
+    struct LegacyTaskForce {
+        aggression: i32,
+        order: i32,
+        target_ordinal: i16,
+        location_ordinal: i16,
+        nation: i16,
+        defeated: u8,
+        ingot_tile: i16,
+        ships: Vec<[i16; 2]> => ShortList,
+    }
+
+    struct LegacyNavyState {
+        /// Head-first runtime order, matching canonical snapshot IDs.
+        ships: Vec<LegacyShip> => HeadFirstShips,
+        admirals: Vec<LegacyAdmiral> => ShortList,
+        task_forces: Vec<LegacyTaskForce> => ShortList,
+    }
 }
 
-pub(crate) struct LegacyOceanState {
-    pub zones: Vec<LegacyZone>,
-    pub port_zones: Vec<LegacyPortZone>,
-    pub route_segments: Vec<[i32; 4]>,
+records! {
+    struct LegacyMilitaryUnit {
+        unit_type: i16,
+        stationed_province: i16,
+        order_target: i16,
+        owner_nation: i16,
+        roster_id: i16,
+        registered: u8,
+        order: i32,
+        persistent_id: i32 => Since<0x2e>,
+        name: String,
+        order_target_tiles: [i16; 3] => BigEndian,
+        order_target_mirrors: [i16; 3] => BigEndian,
+        strength: i16,
+        era: i16,
+        experience: i16,
+        battle_flags: i16,
+    }
+
+    struct LegacyCountryBase {
+        identity: String,
+        alternate_identity: String,
+        nation_slot: i16,
+        encoded_country_status: i16,
+        unit_name_ordinal_by_type: MilitaryUnitTable<i16> => BigEndian,
+        unit_name_counter: i16,
+        treasury: i32,
+        home_tile: i32,
+        overlay_anchor_tile: i32,
+        need_level_by_nation: [i16; NATION_COUNT] => BigEndian,
+        military_units: Vec<LegacyMilitaryUnit>,
+        owned_regions: Vec<i32>,
+    }
+
+    struct LegacyGreatPowerPrefix {
+        diplomacy_eligible: u8,
+        capacities: [i16; 4],
+        grant_total_cost: i32 => GrantCost,
+        unfilled_trade_offer_count: i16,
+        diplomacy_policy_by_nation: [i16; NATION_COUNT] => BigEndian,
+        diplomacy_grant_by_nation: [i16; NATION_COUNT] => BigEndian,
+        need_current_by_type: ResourceTable<i16> => BigEndian,
+        need_target_by_type: ResourceTable<i16> => BigEndian,
+        relation_delta_current: ResourceTable<i16> => BigEndian,
+        purchased_items_by_resource: ResourceTable<i16> => BigEndian,
+        item_potentials: ResourceTable<i16> => BigEndian,
+        unfilled_trade_turns_by_resource: ResourceTable<i16> => BigEndian,
+        transported_items_by_resource: ResourceTable<i16> => BigEndian,
+        remembered_trade_offers_by_resource: ResourceTable<i16> => BigEndian,
+        budget_pool_base: i32,
+        budget_pool_delta: i32,
+        aid_allocation_by_minor_nation: [ResourceTable<i32>; MINOR_NATION_COUNT] => BigEndian,
+        pending_action_status: [i8; PENDING_ACTION_COUNT],
+        pending_action_payload_by_action: [i16; PENDING_ACTION_COUNT] => BigEndian,
+        turn_event_queue: LegacyFixedRecordList,
+        proposal_queue: LegacyFixedRecordList,
+        diplomacy_tracked_slots: [LegacyFixedRecordList; TRADE_CATEGORY_COUNT],
+    }
 }
 
-pub(crate) struct LegacyShip {
-    pub ship_type: i16,
-    pub aggression: i32,
-    pub nation: i16,
-    pub name: String,
-    pub strength: i16,
-    pub selection: i32,
-    pub experience: i16,
-    pub zone_ordinal: i16,
-}
-
-pub(crate) struct LegacyAdmiral {
-    pub nation: i16,
-    pub name: String,
-    pub experience: i16,
-    pub ship_index: i16,
-}
-
-pub(crate) struct LegacyTaskForce {
-    pub aggression: i32,
-    pub order: i32,
-    pub target_ordinal: i16,
-    pub location_ordinal: i16,
-    pub nation: i16,
-    pub defeated: u8,
-    pub ingot_tile: i16,
-    pub ships: Vec<[i16; 2]>,
-}
-
-pub(crate) struct LegacyNavyState {
-    /// Head-first runtime order, matching canonical snapshot IDs.
-    pub ships: Vec<LegacyShip>,
-    pub admirals: Vec<LegacyAdmiral>,
-    pub task_forces: Vec<LegacyTaskForce>,
-}
-
-pub(crate) struct LegacyMilitaryUnit {
-    pub unit_type: i16,
-    pub stationed_province: i16,
-    pub order_target: i16,
-    pub owner_nation: i16,
-    pub roster_id: i16,
-    pub registered: u8,
-    pub order: i32,
-    pub persistent_id: i32,
-    pub name: String,
-    pub order_target_tiles: [i16; 3],
-    pub order_target_mirrors: [i16; 3],
-    pub strength: i16,
-    pub era: i16,
-    pub experience: i16,
-    pub battle_flags: i16,
-}
-
-pub(crate) struct LegacyCountryBase {
-    pub identity: String,
-    pub alternate_identity: String,
-    pub nation_slot: i16,
-    pub encoded_country_status: i16,
-    pub unit_name_ordinal_by_type: [i16; 30],
-    pub unit_name_counter: i16,
-    pub treasury: i32,
-    pub home_tile: i32,
-    pub overlay_anchor_tile: i32,
-    pub need_level_by_nation: [i16; NATION_COUNT],
-    pub military_units: Vec<LegacyMilitaryUnit>,
-    pub owned_regions: Vec<i32>,
-}
-pub(crate) struct LegacyGreatPowerPrefix {
-    pub diplomacy_eligible: u8,
-    pub capacities: [i16; 4],
-    pub grant_total_cost: i32,
-    pub unfilled_trade_offer_count: i16,
-    pub diplomacy_policy_by_nation: [i16; NATION_COUNT],
-    pub diplomacy_grant_by_nation: [i16; NATION_COUNT],
-    pub need_current_by_type: [i16; RESOURCE_KIND_COUNT],
-    pub need_target_by_type: [i16; RESOURCE_KIND_COUNT],
-    pub relation_delta_current: [i16; RESOURCE_KIND_COUNT],
-    pub purchased_items_by_resource: [i16; RESOURCE_KIND_COUNT],
-    pub item_potentials: [i16; RESOURCE_KIND_COUNT],
-    pub unfilled_trade_turns_by_resource: [i16; RESOURCE_KIND_COUNT],
-    pub transported_items_by_resource: [i16; RESOURCE_KIND_COUNT],
-    pub remembered_trade_offers_by_resource: [i16; RESOURCE_KIND_COUNT],
-    pub budget_pool_base: i32,
-    pub budget_pool_delta: i32,
-    pub aid_allocation_by_minor_nation: [[i32; RESOURCE_KIND_COUNT]; MINOR_NATION_COUNT],
-    pub pending_action_status: [i8; PENDING_ACTION_COUNT],
-    pub pending_action_payload_by_action: [i16; PENDING_ACTION_COUNT],
-    pub turn_event_queue: LegacyFixedRecordList,
-    pub proposal_queue: LegacyFixedRecordList,
-    pub diplomacy_tracked_slots: [LegacyFixedRecordList; TRADE_CATEGORY_COUNT],
-}
-
+#[derive(Default)]
 pub(crate) struct LegacyFixedRecordList {
     pub record_size: u16,
     pub records: Vec<Vec<u8>>,
 }
 
-pub(crate) struct LegacyPopulationState {
-    pub count: i16,
-    pub strength: i16,
-    pub extra: i16,
-    pub phase_value: i16,
-    pub predicted_need_by_resource: [i16; RESOURCE_KIND_COUNT],
-    pub count_float_bits: u32,
-    pub baseline_labor: [i16; 3],
-    pub production_labor: [i16; 3],
-    pub pending_labor_delta: [i16; 3],
+records! {
+    struct LegacyPopulationState {
+        count: i16,
+        strength: i16,
+        extra: i16,
+        phase_value: i16,
+        // TPopulationMgr saves this block raw, unlike TCity's swapped arrays.
+        predicted_need_by_resource: ResourceTable<i16>,
+        count_float_bits: u32,
+        baseline_labor: [i16; 3],
+        production_labor: [i16; 3],
+        pending_labor_delta: [i16; 3],
+    }
 }
 
 pub(crate) struct LegacyCityTask {
@@ -269,76 +299,83 @@ pub(crate) struct LegacyCityTransportRequest {
 }
 
 pub(crate) struct LegacyCityState {
-    pub power_plant_upgrade_queued: u8,
-    pub low_production: u8,
-    pub low_stock: u8,
-    pub production_flags: [u8; CITY_PRODUCTION_SLOT_COUNT],
-    pub food_substitution_count: i16,
-    pub starvation_population_loss: i16,
-    pub serialized_state: i16,
-    pub phase_counter: i16,
-    pub power_available: i16,
-    pub military_recruit_count_by_kind: [i16; 30],
-    pub civilian_recruit_count_by_kind: [i16; 9],
-    pub order_count_by_type: [i16; 14],
-    pub stockpile: [i16; RESOURCE_KIND_COUNT],
-    pub production_orders: [i16; CITY_PRODUCTION_SLOT_COUNT],
-    pub production_accum: [i16; CITY_PRODUCTION_SLOT_COUNT],
-    pub unmet_resource_retries: [i16; RESOURCE_KIND_COUNT],
-    pub reserved_by_type: [i16; RESOURCE_KIND_COUNT],
-    pub production_current: [i16; CITY_PRODUCTION_SLOT_COUNT],
-    pub production_progress: [i16; CITY_PRODUCTION_SLOT_COUNT],
-    pub consumed_production_input_by_type: [i16; RESOURCE_KIND_COUNT],
-    pub rolling_item_production_score: i32,
-    pub population: LegacyPopulationState,
-    pub orders: LegacyCityOrders,
+    pub production: LegacyCityProduction,
     pub tasks: Vec<LegacyCityTask>,
     pub transport_requests: Vec<LegacyCityTransportRequest>,
 }
 
-pub(crate) struct LegacyProductionOrder {
-    pub resource_type_index: i16,
-    pub quantity: i16,
-    pub limiting_constraint: i16,
-    pub tracking_slots: [i16; RESOURCE_KIND_COUNT],
-    pub accumulated_value: i32,
-}
+records! {
+    struct LegacyCityProduction {
+        power_plant_upgrade_queued: u8,
+        low_production: u8,
+        low_stock: u8,
+        production_flags: [u8; CITY_PRODUCTION_SLOT_COUNT],
+        food_substitution_count: i16,
+        starvation_population_loss: i16,
+        serialized_state: i16,
+        phase_counter: i16,
+        power_available: i16,
+        military_recruit_count_by_kind: MilitaryUnitTable<i16> => BigEndian,
+        civilian_recruit_count_by_kind: CivilianUnitTable<i16> => BigEndian,
+        order_count_by_type: ShipTypeTable<i16> => BigEndian,
+        stockpile: ResourceTable<i16> => BigEndian,
+        production_orders: ProductionTable<i16> => BigEndian,
+        production_accum: ProductionTable<i16> => BigEndian,
+        unmet_resource_retries: ResourceTable<i16> => BigEndian,
+        reserved_by_type: ResourceTable<i16> => BigEndian,
+        production_current: [i16; CITY_PRODUCTION_SLOT_COUNT] => BigEndian,
+        production_progress: [i16; CITY_PRODUCTION_SLOT_COUNT] => BigEndian,
+        consumed_production_input_by_type: ResourceTable<i16> => BigEndian,
+        rolling_item_production_score: i32 => Since<0x28>,
+        population: LegacyPopulationState,
+        orders: LegacyCityOrders,
+    }
 
-pub(crate) struct LegacyItemOrder {
-    pub order: LegacyProductionOrder,
-    pub requested_quantity: i16,
-    pub primary_input_resource_id: i16,
-    pub secondary_input_resource_id: i16,
-    pub production_slot: i16,
-}
+    struct LegacyProductionOrder {
+        quantity: i16 => OrderQuantity,
+        limiting_constraint: i16,
+        resource_type_index: i16,
+        tracking_slots: ResourceTable<i16>,
+        accumulated_value: i32,
+    }
 
-pub(crate) struct LegacyUnitOrder {
-    pub order: LegacyProductionOrder,
-    pub primary_input_resource_id: i16,
-    pub secondary_input_resource_id: i16,
-    pub primary_input_per_unit: i16,
-    pub secondary_input_per_unit: i16,
-    pub cash_cost_per_unit: i16,
-    pub workforce_mode: i16,
-    pub specialist_mode: u8,
-}
+    struct LegacyItemOrder {
+        order: LegacyProductionOrder,
+        requested_quantity: i16,
+        primary_input_resource_id: i16,
+        secondary_input_resource_id: i16,
+        production_slot: i16,
+    }
 
-pub(crate) struct LegacyPowerPlantOrder {
-    pub order: LegacyProductionOrder,
-    pub desired_quantity: i16,
-}
+    struct LegacyUnitOrder {
+        order: LegacyProductionOrder,
+        primary_input_resource_id: i16,
+        secondary_input_resource_id: i16,
+        primary_input_per_unit: i16,
+        secondary_input_per_unit: i16,
+        cash_cost_per_unit: i16,
+        workforce_mode: i16,
+        specialist_mode: u8,
+    }
 
-pub(crate) struct LegacyCityOrders {
-    pub food_processing: LegacyProductionOrder,
-    pub items: [LegacyItemOrder; 9],
-    pub training: [LegacyProductionOrder; 2],
-    pub military_recruitment: [LegacyUnitOrder; 8],
-    pub civilian_recruitment: [LegacyUnitOrder; 9],
-    pub ships: [LegacyProductionOrder; 8],
-    pub transport_capacity: LegacyItemOrder,
-    pub power_plant: LegacyPowerPlantOrder,
-    pub expansions: [LegacyItemOrder; 7],
-    pub population_growth: LegacyProductionOrder,
+    struct LegacyPowerPlantOrder {
+        order: LegacyProductionOrder,
+        desired_quantity: i16,
+    }
+
+    /// ICity constructs 47 concrete orders in this pointer-list order.
+    struct LegacyCityOrders {
+        food_processing: LegacyProductionOrder,
+        items: ItemOrderTable<LegacyItemOrder>,
+        training: TrainingOrderTable<LegacyProductionOrder>,
+        military_recruitment: MilitaryRecruitOrderTable<LegacyUnitOrder>,
+        civilian_recruitment: CivilianUnitTable<LegacyUnitOrder>,
+        ships: ShipOrderTable<LegacyProductionOrder>,
+        transport_capacity: LegacyItemOrder,
+        power_plant: LegacyPowerPlantOrder,
+        expansions: ExpansionOrderTable<LegacyItemOrder>,
+        population_growth: LegacyProductionOrder,
+    }
 }
 
 pub(crate) struct LegacyForeignMinisterState {
@@ -352,26 +389,48 @@ pub(crate) struct LegacyForeignMinisterState {
     pub bill_order_flag: Option<u8>,
 }
 
-pub(crate) struct LegacyInteriorMinisterState {
-    pub skill_index: i16,
-    pub scalar_prefix: [i16; 4],
-    pub trailing_table: [i16; 7],
-    pub order_scalars: [i16; 8],
-    pub order_metrics: [i16; 61],
-    pub deferred_labor_shortfall: i16,
-    pub order_short_table: [i16; 16],
-    pub order_type_tables: [[i16; RESOURCE_KIND_COUNT]; 3],
-    pub temporarily_reserved_ship_arms: i16,
-    pub integer_lists: [Vec<i32>; 3],
-    pub civilian_order_demand_by_resource: [i16; RESOURCE_KIND_COUNT],
-}
+records! {
+    #[derive(Default)]
+    struct LegacyInteriorMinisterState {
+        skill_index: i16,
+        scalar_prefix: [i16; 4],
+        trailing_table: [i16; 7] => BigEndian,
+        opaque_order_scalar_0: i16,
+        pending_ship: i16,
+        opaque_order_scalar_2: i16,
+        pending_recruitment: i16,
+        opaque_order_scalars_4_5: [i16; 2],
+        railhead_target: i16,
+        opaque_order_scalar_7: i16,
+        resource_order_metrics: ResourceTable<i16> => BigEndian,
+        training: TrainingOrderTable<i16> => BigEndian,
+        military_recruitment: MilitaryRecruitOrderTable<i16> => BigEndian,
+        opaque_order_metric_33: i16 => BigEndian,
+        civilian_recruitment: CivilianUnitTable<i16> => BigEndian,
+        ships: ShipOrderTable<i16> => BigEndian,
+        transport_capacity: i16 => BigEndian,
+        opaque_order_metric_52: i16 => BigEndian,
+        expansions: ExpansionOrderTable<i16> => BigEndian,
+        population_growth: i16 => BigEndian,
+        deferred_labor_shortfall: i16,
+        production_deficit_by_slot: ProductionTable<i16> => BigEndian,
+        railhead_priority_by_resource: ResourceTable<i16> => BigEndian,
+        exterior_need_by_resource: ResourceTable<i16> => BigEndian,
+        historical_need_by_resource: ResourceTable<i16> => BigEndian,
+        temporarily_reserved_ship_arms: i16,
+        opaque_list_0: Vec<i32>,
+        opaque_list_1: Vec<i32>,
+        pending_development_actions: Vec<i32>,
+        civilian_order_demand_by_resource: ResourceTable<i16> => BigEndian,
+    }
 
-pub(crate) struct LegacyDefenseMinisterState {
-    pub skill_index: i16,
-    pub scalar_fields: [i16; 2],
-    pub recruit_order_count_by_type: [i16; 30],
-    pub order_weight_by_type: [i16; 30],
-    pub thresholds: [i16; 4],
+    struct LegacyDefenseMinisterState {
+        skill_index: i16,
+        scalar_fields: [i16; 2],
+        recruit_order_count_by_type: [i16; 30] => BigEndian,
+        order_weight_by_type: [i16; 30] => BigEndian,
+        thresholds: [i16; 4],
+    }
 }
 
 #[derive(Default)]
@@ -381,29 +440,31 @@ pub(crate) struct LegacyGreatPowerMinisters {
     pub defense: Option<LegacyDefenseMinisterState>,
 }
 
-pub(crate) struct LegacyTown {
-    pub name: String,
-    pub tile_index: i16,
-    pub opaque_fields: [i16; 2],
-    pub created_turn: i16,
-    pub owner_nation: i16,
-    pub resource_yield_by_type: [i16; RESOURCE_KIND_COUNT],
-    pub transport_linked: u8,
-    pub enabled: u8,
-    pub has_adjacent_city: u8,
-    pub active: u8,
-}
+records! {
+    struct LegacyTown {
+        name: String => TownName,
+        tile_index: i16,
+        opaque_fields: [i16; 2],
+        created_turn: i16,
+        owner_nation: i16,
+        resource_yield_by_type: ResourceTable<i16> => BigEndian,
+        transport_linked: u8,
+        enabled: u8,
+        has_adjacent_city: u8,
+        active: u8,
+    }
 
-pub(crate) struct LegacyCivilianUnit {
-    pub unit_type: i16,
-    pub tile_index: i16,
-    pub order_target: i16,
-    pub owner_nation: i16,
-    pub roster_id: i16,
-    pub registered: u8,
-    pub order: i32,
-    pub persistent_id: i32,
-    pub remaining_turns: i16,
+    struct LegacyCivilianUnit {
+        unit_type: i16,
+        tile_index: i16,
+        order_target: i16,
+        owner_nation: i16,
+        roster_id: i16,
+        registered: u8,
+        order: i32,
+        persistent_id: i32 => Since<0x2e>,
+        remaining_turns: i16,
+    }
 }
 
 pub(crate) struct LegacyGreatPowerPostCity {
@@ -421,10 +482,13 @@ pub(crate) struct LegacyGreatPowerPostCity {
     pub colony_boycott_flags: [u8; NATION_COUNT],
     pub military_expenses: i32,
 }
-pub(crate) struct LegacyAutoGreatPowerPrefix {
-    pub action_metric_by_quarter: [i16; 6],
-    pub map_node_state_flags: [u8; 0x180],
-    pub port_zone_state_flags: [u8; 0x70],
+
+records! {
+    struct LegacyAutoGreatPowerPrefix {
+        action_metric_by_quarter: ProcessedTradeCommodityTable<i16> => BigEndian,
+        map_node_state_flags: [u8; 0x180],
+        port_zone_state_flags: [u8; 0x70],
+    }
 }
 
 pub(crate) struct LegacyGreatPowerState {
@@ -441,15 +505,17 @@ pub(crate) struct LegacyAutoGreatPowerState {
     pub missions: Vec<LegacyMission>,
 }
 
-pub(crate) struct LegacyMinorState {
-    pub country: LegacyCountryBase,
-    pub need_current_by_type: [i16; RESOURCE_KIND_COUNT],
-    pub trade_offers_by_resource: [i16; RESOURCE_KIND_COUNT],
-    pub grant_amounts_by_resource: [i16; RESOURCE_KIND_COUNT],
-    pub diplomacy_thresholds: [i16; 7],
-    pub diplomacy_policy_fields: [i16; 4],
-    pub diplomacy_save_fields: [i16; 4],
-    pub diplomacy_save_extension: [i16; RESOURCE_KIND_COUNT],
+records! {
+    struct LegacyMinorState {
+        country: LegacyCountryBase,
+        need_current_by_type: ResourceTable<i16> => BigEndian,
+        trade_offers_by_resource: ResourceTable<i16> => BigEndian,
+        grant_amounts_by_resource: ResourceTable<i16> => BigEndian,
+        diplomacy_thresholds: [i16; 7],
+        diplomacy_policy_fields: [i16; 4],
+        diplomacy_save_fields: [i16; 4] => BigEndian,
+        diplomacy_save_extension: ResourceTable<i16> => BigEndianSince<0x3a, 0>,
+    }
 }
 
 pub(crate) enum LegacyMajorNationState {
@@ -590,25 +656,27 @@ pub(crate) struct LegacyMapState {
     pub pending_river_mouth_tile: i16,
 }
 
-pub(crate) struct LegacyBattleReportChild {
-    pub resource_type: i16,
-    pub stock_or_required: i16,
-    pub name: String,
-    pub strength_bucket: i16,
-    pub detail_identity: u32,
-}
+records! {
+    struct LegacyBattleReportChild {
+        resource_type: i16,
+        stock_or_required: i16,
+        name: String => ReportText<0x20>,
+        strength_bucket: i16,
+        detail_identity: u32,
+    }
 
-pub(crate) struct LegacyBattleReportSide {
-    pub nation: u8,
-    pub name: String,
-    pub overlay: String,
-    pub children: Vec<LegacyBattleReportChild>,
-}
+    struct LegacyBattleReportSide {
+        nation: u8,
+        name: String => ReportText<0x20>,
+        overlay: String => ReportText<0xff>,
+        children: Vec<LegacyBattleReportChild> => ShortList,
+    }
 
-pub(crate) struct LegacyBattleReport {
-    pub participant_index: u8,
-    pub displayed_participant: u8,
-    pub kind: i32,
-    pub node_id: i16,
-    pub sides: [LegacyBattleReportSide; 2],
+    struct LegacyBattleReport {
+        participant_index: u8,
+        displayed_participant: u8,
+        kind: i32,
+        node_id: i16,
+        sides: [LegacyBattleReportSide; 2],
+    }
 }

@@ -1,8 +1,8 @@
 pub(super) use super::retail::stub_picture;
 use crate::RetailAssetsResource;
 use bevy::prelude::App;
-use imperialism_core::{GameState, GameStateParts, TileId};
-use imperialism_formats::{LegacyGameStateContext, LegacySaveV62, RetailAssets};
+use imperialism_core::{GameState, GameStateParts, RetailCrtRng, RetailLcg, RngState, TileId};
+use imperialism_formats::{LegacySaveV62, RetailAssets};
 use std::sync::LazyLock;
 
 pub const BEGINNING_OF_GAME: &[u8] =
@@ -12,11 +12,11 @@ static BEGINNING_SAVE: LazyLock<LegacySaveV62> = LazyLock::new(|| {
     LegacySaveV62::parse(BEGINNING_OF_GAME).expect("valid beginning-of-game fixture")
 });
 
-pub fn beginning_context() -> LegacyGameStateContext {
-    LegacyGameStateContext {
-        crt_rand_state: 1,
-        map_generation_lcg: 0,
-        zone_status_lcg: 0,
+pub fn beginning_context() -> RngState {
+    RngState {
+        crt_rand: RetailCrtRng::from_state(1),
+        map_generation: RetailLcg::from_state(0),
+        zone_status: RetailLcg::from_state(0),
     }
 }
 
@@ -32,20 +32,19 @@ pub fn beginning_of_game_parts() -> GameStateParts {
     beginning_of_game_parts_with(beginning_context())
 }
 
-pub fn beginning_of_game_with(context: LegacyGameStateContext) -> GameState {
-    BEGINNING_SAVE.game_state(context).unwrap()
+pub fn beginning_of_game_with(rng: RngState) -> GameState {
+    BEGINNING_SAVE.game_state(rng).unwrap()
 }
 
-pub fn beginning_of_game_parts_with(context: LegacyGameStateContext) -> GameStateParts {
-    BEGINNING_SAVE.game_state_parts(context).unwrap()
+pub fn beginning_of_game_parts_with(rng: RngState) -> GameStateParts {
+    BEGINNING_SAVE.game_state_parts(rng).unwrap()
 }
 
 /// Zone-status LCG used by strategic-map presentation tests.
-pub fn strategic_map_beginning_context() -> LegacyGameStateContext {
-    LegacyGameStateContext {
-        crt_rand_state: 1,
-        map_generation_lcg: 0,
-        zone_status_lcg: 3_916_827_792,
+pub fn strategic_map_beginning_context() -> RngState {
+    RngState {
+        zone_status: RetailLcg::from_state(3_916_827_792),
+        ..beginning_context()
     }
 }
 

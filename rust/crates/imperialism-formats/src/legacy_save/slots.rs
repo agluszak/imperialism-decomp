@@ -1,13 +1,12 @@
 use super::parse::read_save_preview;
 use super::{ACTIVE_NATION_NAME_LENGTH, SAVE_LABEL_LENGTH};
-use super::{
-    BattleReportText, CityWindowLayout, HelpIndex, LegacyGameStateContext, LegacySaveV62,
-    LoadedGame,
-};
+use super::{BattleReportText, CityWindowLayout, HelpIndex, LegacySaveV62, LoadedGame};
 use super::{SavePreview, SavedSettings};
 use crate::legacy_stream::LegacyStream;
 use crate::windows_1252::decode_fixed as fixed_text;
-use imperialism_core::{GameState, MajorNationId, PhaseCode, STRATEGIC_TILE_COUNT, TileId};
+use imperialism_core::{
+    GameState, MajorNationId, PhaseCode, RngState, STRATEGIC_TILE_COUNT, TileId,
+};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
@@ -181,12 +180,9 @@ pub fn write_save_file(
     }
 }
 
-pub fn load_game_from_bytes(
-    bytes: &[u8],
-    context: LegacyGameStateContext,
-) -> Result<LoadedGame, LoadGameError> {
+pub fn load_game_from_bytes(bytes: &[u8], rng: RngState) -> Result<LoadedGame, LoadGameError> {
     let save = LegacySaveV62::parse(bytes)?;
-    let (parts, battle_report_text) = save.project(context)?;
+    let (parts, battle_report_text) = save.project(rng)?;
     let mut game = GameState::from_parts(parts);
     match game.turn().phase() {
         PhaseCode::STRATEGIC_MAP | PhaseCode::CAPITAL_SELECTION => {}
@@ -219,10 +215,10 @@ pub fn load_game_from_bytes(
 
 pub fn load_game_from_path(
     path: impl AsRef<Path>,
-    context: LegacyGameStateContext,
+    rng: RngState,
 ) -> Result<LoadedGame, LoadGameError> {
     let bytes = std::fs::read(path)?;
-    load_game_from_bytes(&bytes, context)
+    load_game_from_bytes(&bytes, rng)
 }
 
 pub fn write_game_state(
@@ -334,12 +330,13 @@ mod tests {
 
     #[test]
     fn load_game_from_bytes_rejects_invalid_magic_without_parsing() {
+        use imperialism_core::{RetailCrtRng, RetailLcg};
         let error = load_game_from_bytes(
             &[0; 16],
-            LegacyGameStateContext {
-                crt_rand_state: 0,
-                map_generation_lcg: 0,
-                zone_status_lcg: 0,
+            RngState {
+                crt_rand: RetailCrtRng::from_state(0),
+                map_generation: RetailLcg::from_state(0),
+                zone_status: RetailLcg::from_state(0),
             },
         )
         .unwrap_err();

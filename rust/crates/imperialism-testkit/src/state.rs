@@ -254,17 +254,18 @@ fn project_objects(game: &GameState, state: &mut Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use imperialism_core::{GameData, GameStateParts, NavyMissionSelection, NavyMissionState};
-    use imperialism_formats::{LegacyGameStateContext, LegacySaveV62};
+    use imperialism_core::{
+        GameData, GameStateParts, NavyMissionSelection, NavyMissionState, RetailCrtRng, RetailLcg,
+        RngState,
+    };
+    use imperialism_formats::LegacySaveV62;
 
     fn load(bytes: &[u8]) -> Result<GameStateParts> {
-        Ok(
-            LegacySaveV62::parse(bytes)?.game_state_parts(LegacyGameStateContext {
-                crt_rand_state: 1,
-                map_generation_lcg: 2,
-                zone_status_lcg: 3,
-            })?,
-        )
+        Ok(LegacySaveV62::parse(bytes)?.game_state_parts(RngState {
+            crt_rand: RetailCrtRng::from_state(1),
+            map_generation: RetailLcg::from_state(2),
+            zone_status: RetailLcg::from_state(3),
+        })?)
     }
 
     const START: &[u8] = include_bytes!("../../../../fixtures/retail/beginning_of_game.imp");
