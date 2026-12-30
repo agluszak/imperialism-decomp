@@ -279,24 +279,19 @@ fn country_dto(
 }
 
 fn military_unit_dto(id: MilitaryUnitId, unit: &MilitaryUnitState) -> LegacyMilitaryUnit {
+    let province_id = |province: Option<ProvinceId>| option_i16(province.map(ProvinceId::get));
     LegacyMilitaryUnit {
         unit_type: i16::from(unit.unit_type().retail()),
-        stationed_province: option_i16(unit.stationed_province().map(ProvinceId::get)),
-        order_target: option_i16(unit.order().target().map(ProvinceId::get)),
+        stationed_province: province_id(unit.stationed_province()),
+        order_target: province_id(unit.order().target),
         owner_nation: i16::from(unit.owner_nation().get()),
         roster_id: unit.roster_id(),
         registered: u8::from(unit.registered()),
-        order: unit.order().code().get(),
+        order: i32::from(unit.order().code),
         persistent_id: id.get(),
         name: unit.name().to_owned(),
-        order_target_tiles: unit
-            .order()
-            .targets()
-            .map(|province| option_i16(province.map(ProvinceId::get))),
-        order_target_mirrors: unit
-            .order()
-            .target_mirrors()
-            .map(|province| option_i16(province.map(ProvinceId::get))),
+        order_target_tiles: unit.order().targets.map(province_id),
+        order_target_mirrors: unit.order().target_mirrors.map(province_id),
         strength: unit.strength(),
         era: unit.era().retail(),
         experience: unit.experience(),
@@ -515,23 +510,20 @@ fn city_dto(
 }
 
 fn city_task_dto(task: &CityTaskState) -> LegacyCityTask {
-    match task.operation {
-        CityTaskOperation::ProductionOrder => LegacyCityTask::ProductionOrder {
-            order_slot: task.order_slot,
-            remaining_attempts: task.remaining_attempts,
-            requested_amount: task.requested_amount,
-            already_queued: i16::from(task.already_queued),
-        },
-        CityTaskOperation::ShipConstruction {
-            ship_type,
-            waiting_for_order_advance,
-        } => LegacyCityTask::ShipConstruction {
-            order_slot: task.order_slot,
-            remaining_attempts: task.remaining_attempts,
-            requested_amount: task.requested_amount,
-            already_queued: i16::from(task.already_queued),
-            requested_ship_type: i16::from(ship_type.retail()),
-            waiting_for_order_advance: i16::from(waiting_for_order_advance),
+    LegacyCityTask {
+        order_slot: task.order_slot,
+        remaining_attempts: task.remaining_attempts,
+        requested_amount: task.requested_amount,
+        already_queued: i16::from(task.already_queued),
+        ship: match task.operation {
+            CityTaskOperation::ProductionOrder => None,
+            CityTaskOperation::ShipConstruction {
+                ship_type,
+                waiting_for_order_advance,
+            } => Some(LegacyShipConstruction {
+                requested_ship_type: i16::from(ship_type.retail()),
+                waiting_for_order_advance: i16::from(waiting_for_order_advance),
+            }),
         },
     }
 }
@@ -675,56 +667,41 @@ fn mission_dto(
     military: &[(MilitaryUnitId, &MilitaryUnitState)],
     ship_ordinals: &std::collections::HashMap<ShipId, i16>,
 ) -> LegacyMission {
-    let common = LegacyMissionCommon {
+    use LegacyMissionPayload as Payload;
+
+    let encode_attack = |attack: &AttackMissionState| LegacyAttackMission {
+        army: army_dto(&attack.army, attack.present_province, military),
+        target_province: attack.target_province.get() as i16,
+        amassing_province: option_i16(attack.amassing_province.map(ProvinceId::get)),
+    };
+    let encode_navy = |navy: &NavyMissionState| navy_mission_dto(navy, ship_ordinals);
+    let payload = match &mission.data {
+        MissionData::DefendProvince { province, army } => {
+            Payload::DefendProvince(army_dto(army, Some(*province), military))
+        }
+        MissionData::AttackProvince(attack) => Payload::AttackProvince(encode_attack(attack)),
+        MissionData::Invade { attack, beachhead } => Payload::Invade {
+            attack: encode_attack(attack),
+            // The archive always includes the naval record, even before assignment.
+            beachhead: beachhead.as_ref().map(encode_navy).unwrap_or_default(),
+        },
+        MissionData::ControlSeaZone(navy) => Payload::ControlSeaZone(encode_navy(navy)),
+        MissionData::Escort(navy) => Payload::Escort(encode_navy(navy)),
+        MissionData::ScatteredShips(navy) => Payload::ScatteredShips(encode_navy(navy)),
+        MissionData::Beachhead(navy) => Payload::Beachhead(encode_navy(navy)),
+        MissionData::BlockadePort { navy, port_zone } => Payload::BlockadePort {
+            navy: encode_navy(navy),
+            port_zone: port_zone.get() as i16,
+        },
+    };
+    LegacyMission {
         source_nation: i16::from(mission.nation.get()),
         state: mission.state,
         importance_bits: mission.importance_bits,
         flag: u8::from(mission.held),
         path_marker: option_i16(mission.path_nation.map(|id| u16::from(id.get()))),
         marker: mission.marker,
-    };
-    match &mission.data {
-        MissionData::DefendProvince { province, army } => LegacyMission::DefendProvince {
-            common,
-            army: army_dto(army, Some(*province), military),
-        },
-        MissionData::AttackProvince(attack) => LegacyMission::AttackProvince {
-            common,
-            army: army_dto(&attack.army, attack.present_province, military),
-            target_province: attack.target_province.get() as i16,
-            amassing_province: option_i16(attack.amassing_province.map(ProvinceId::get)),
-        },
-        MissionData::Invade { attack, beachhead } => LegacyMission::Invade {
-            common,
-            army: army_dto(&attack.army, attack.present_province, military),
-            target_province: attack.target_province.get() as i16,
-            amassing_province: option_i16(attack.amassing_province.map(ProvinceId::get)),
-            beachhead: beachhead
-                .as_ref()
-                .map(|navy| navy_mission_dto(navy, ship_ordinals))
-                .unwrap_or_else(empty_navy_mission),
-        },
-        MissionData::ControlSeaZone(navy) => LegacyMission::ControlSeaZone {
-            common,
-            navy: navy_mission_dto(navy, ship_ordinals),
-        },
-        MissionData::Escort(navy) => LegacyMission::Escort {
-            common,
-            navy: navy_mission_dto(navy, ship_ordinals),
-        },
-        MissionData::ScatteredShips(navy) => LegacyMission::ScatteredShips {
-            common,
-            navy: navy_mission_dto(navy, ship_ordinals),
-        },
-        MissionData::Beachhead(navy) => LegacyMission::Beachhead {
-            common,
-            navy: navy_mission_dto(navy, ship_ordinals),
-        },
-        MissionData::BlockadePort { navy, port_zone } => LegacyMission::BlockadePort {
-            common,
-            navy: navy_mission_dto(navy, ship_ordinals),
-            blockade_port_zone: port_zone.get() as i16,
-        },
+        payload,
     }
 }
 
@@ -846,16 +823,6 @@ fn navy_mission_dto(
             })
             .collect(),
         state: navy.state.retail(),
-    }
-}
-
-pub(super) fn empty_navy_mission() -> LegacyNavyMission {
-    LegacyNavyMission {
-        target_zone: -1,
-        resolved_port_zone: -1,
-        required_equipage_bits: [0; 4],
-        ship_ordinals: Vec::new(),
-        state: 0,
     }
 }
 
@@ -1328,53 +1295,41 @@ fn army_reports_from_state(
         .battle_reports()
         .iter()
         .enumerate()
-        .map(|(index, report)| LegacyBattleReport {
-            participant_index: report
-                .participant
-                .map(BattleReportSideSlot::retail)
-                .unwrap_or(u8::MAX),
-            displayed_participant: report.displayed_side.retail(),
-            kind: report.kind.retail(),
-            node_id: match report.location {
-                BattleReportLocation::Province(province) => province.get() as i16,
-                BattleReportLocation::Zone(zone) => zone.get() as i16,
-            },
-            sides: [
-                (
-                    BattleReportSideSlot::Left,
-                    &report.sides[BattleReportSideSlot::Left],
-                ),
-                (
-                    BattleReportSideSlot::Right,
-                    &report.sides[BattleReportSideSlot::Right],
-                ),
-            ]
-            .map(|(slot, side)| LegacyBattleReportSide {
-                nation: side.nation.get(),
-                name: battle_report_text
+        .map(|(index, report)| {
+            let (kind, node_id) = battle_report_kind_to_retail(report.kind);
+            let sides = [BattleReportSideSlot::Left, BattleReportSideSlot::Right].map(|slot| {
+                let side = &report.sides[slot];
+                let text = battle_report_text
                     .get(index)
-                    .map(|text| text[slot].name.clone())
-                    .unwrap_or_default(),
-                overlay: battle_report_text
-                    .get(index)
-                    .map(|text| text[slot].overlay.clone())
-                    .unwrap_or_default(),
-                children: side
-                    .children
-                    .iter()
-                    .map(|child| LegacyBattleReportChild {
-                        resource_type: match child.kind {
-                            BattleReportUnitKind::Military(kind) => i16::from(kind.retail()),
-                            BattleReportUnitKind::Ship(kind) => i16::from(kind.retail()),
-                            BattleReportUnitKind::Resource(kind) => i16::from(kind.retail()),
-                        },
-                        stock_or_required: child.stock_or_required,
-                        name: child.name.clone(),
-                        strength_bucket: child.strength_bucket,
-                        detail_identity: child.detail_identity,
-                    })
-                    .collect(),
-            }),
+                    .map(|text| text[slot].clone())
+                    .unwrap_or_default();
+                LegacyBattleReportSide {
+                    nation: side.nation.get(),
+                    name: text.name,
+                    overlay: text.overlay,
+                    children: side
+                        .children
+                        .iter()
+                        .map(|child| LegacyBattleReportChild {
+                            resource_type: i16::from(child.kind.retail()),
+                            stock_or_required: child.stock_or_required,
+                            name: child.name.clone(),
+                            strength_bucket: child.strength_bucket,
+                            detail_identity: child.detail_identity,
+                        })
+                        .collect(),
+                }
+            });
+            LegacyBattleReport {
+                participant_index: report
+                    .participant
+                    .map(BattleReportSideSlot::retail)
+                    .unwrap_or(u8::MAX),
+                displayed_participant: report.displayed_side.retail(),
+                kind,
+                node_id,
+                sides,
+            }
         })
         .collect()
 }

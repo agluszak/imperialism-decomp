@@ -15,7 +15,7 @@ fn idle_unit(unit: &MilitaryUnitState) -> MilitaryUnitState {
         unit.nation(),
         unit.unit_type(),
         stationed,
-        MilitaryOrder::idle([stationed; 3], [stationed; 3]),
+        MilitaryOrder::at(MilitaryOrderCode::Idle, stationed),
         unit.owner_nation(),
         unit.roster_id(),
         unit.registered(),
@@ -38,12 +38,10 @@ fn redeploy_unit(
         nation,
         kind,
         Some(from),
-        MilitaryOrder::retail(
-            MilitaryOrderCode::Redeploy,
-            Some(to),
-            [Some(to); 3],
-            [Some(to); 3],
-        ),
+        MilitaryOrder {
+            target: Some(to),
+            ..MilitaryOrder::at(MilitaryOrderCode::Redeploy, Some(to))
+        },
         nation,
         0,
         true,
@@ -66,12 +64,7 @@ fn garrison_unit(
         kind,
         Some(province),
         // Sleeping infantry provides layered cover on an unfortified field.
-        MilitaryOrder::retail(
-            MilitaryOrderCode::Sleep,
-            None,
-            [Some(province); 3],
-            [Some(province); 3],
-        ),
+        MilitaryOrder::at(MilitaryOrderCode::Sleep, Some(province)),
         nation,
         0,
         true,
@@ -242,8 +235,7 @@ fn bind_test_visuals(
 fn help_and_unfinished_actions_ignore_prior_sea_reports() {
     for participant in [None, Some(BattleReportSideSlot::Left)] {
         let report = BattleReport {
-            kind: BattleReportKind::SeaBattle,
-            location: BattleReportLocation::Zone(OceanZoneId::new(0)),
+            kind: BattleReportKind::SeaBattle(OceanZoneId::new(0)),
             participant,
             displayed_side: BattleReportSideSlot::Left,
             sides: BattleReportSideTable::from_array([0, 1].map(|index| BattleReportSide {
@@ -1007,12 +999,14 @@ fn finishing_by_keyboard_or_pointer_cues_only_the_completed_encounter() {
     let mut before_finish = deployed_battle();
     let mut expected = before_finish.clone();
     while expected
-        .finish_selected_army_unit_action()
+        .apply_army_control(ArmyBattleControl::Done)
         .unwrap()
         .completion
         .is_none()
     {
-        before_finish.finish_selected_army_unit_action().unwrap();
+        before_finish
+            .apply_army_control(ArmyBattleControl::Done)
+            .unwrap();
     }
     for keyboard in [true, false] {
         let mut app = test_app(before_finish.clone());
@@ -1362,7 +1356,7 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
             .view_origin_x,
         0
     );
-    game.finish_selected_army_unit_action().unwrap();
+    game.apply_army_control(ArmyBattleControl::Done).unwrap();
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::KeyD);

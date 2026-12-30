@@ -1,5 +1,5 @@
 use super::generated;
-use super::retail::RetailTree;
+use super::retail::{RetailTree, absolute_node};
 use super::session::{GameSession, TurnNavigation};
 #[cfg(test)]
 use super::tactical_viewport::{BATTLEFIELD_HEIGHT_PX, BATTLEFIELD_WIDTH_PX};
@@ -22,14 +22,6 @@ use std::collections::HashMap;
 
 #[derive(Component)]
 struct NavalBattleRoot;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum NavalBattleAction {
-    Click(i32),
-    Done,
-    Auto,
-    Retreat,
-}
 
 #[derive(Component)]
 struct NavalBattlefield {
@@ -144,13 +136,7 @@ impl NavalBattleInput<'_, '_> {
             return;
         }
         let game = &mut self.session.game;
-        let result = match action {
-            NavalBattleAction::Click(tile) => game.navy_action_at(tile).ok().flatten(),
-            NavalBattleAction::Done => game.finish_selected_navy_unit_action().ok().flatten(),
-            NavalBattleAction::Retreat => game.retreat_from_navy_battle().ok().flatten(),
-            NavalBattleAction::Auto => game.auto_resolve_navy_battle(),
-        };
-        if let Some(result) = result {
+        if let Ok(Some(result)) = game.apply_navy_action(action) {
             finish_naval_battle(game, result, &mut self.navigation, &mut self.music);
         }
     }
@@ -275,14 +261,7 @@ fn project_naval_battle(
         commands.spawn((
             guide,
             ChildOf(surface),
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(x),
-                top: px(y),
-                width: px(width),
-                height: px(height),
-                ..default()
-            },
+            absolute_node(x, y, width, height),
             BackgroundColor(Color::srgba(1.0, 1.0, 0.2, 0.35)),
             Pickable::IGNORE,
         ));
@@ -317,13 +296,8 @@ fn project_naval_battle(
                 piece,
                 ChildOf(surface),
                 Node {
-                    position_type: PositionType::Absolute,
-                    left: px(x),
-                    top: px(y),
-                    width: px(width),
-                    height: px(height),
                     border,
-                    ..default()
+                    ..absolute_node(x, y, width, height)
                 },
                 BorderColor::all(Color::WHITE),
                 color,

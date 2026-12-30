@@ -4,54 +4,21 @@ use crate::*;
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
 
-/// `MapContextReportKind` (`map_order_battle_snapshot.h`).
+/// A land report always refers to a province, a naval report to an ocean zone.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[repr(i32)]
 #[serde(rename_all = "snake_case")]
 pub enum BattleReportKind {
-    LandBattle = 0,
-    SeaBattle = 1,
-    MerchantInterception = 2,
-    PreemptedLandBattle = 3,
-    UncontestedTakeover = 4,
+    Land(ProvinceId, LandBattleOutcome),
+    SeaBattle(OceanZoneId),
+    MerchantInterception(OceanZoneId),
 }
 
-impl BattleReportKind {
-    pub const fn retail(self) -> i32 {
-        match self {
-            Self::LandBattle => 0,
-            Self::SeaBattle => 1,
-            Self::MerchantInterception => 2,
-            Self::PreemptedLandBattle => 3,
-            Self::UncontestedTakeover => 4,
-        }
-    }
-
-    pub fn from_retail(value: i32) -> Option<Self> {
-        Some(match value {
-            0 => Self::LandBattle,
-            1 => Self::SeaBattle,
-            2 => Self::MerchantInterception,
-            3 => Self::PreemptedLandBattle,
-            4 => Self::UncontestedTakeover,
-            _ => return None,
-        })
-    }
-
-    pub const fn is_land(self) -> bool {
-        matches!(
-            self,
-            Self::LandBattle | Self::PreemptedLandBattle | Self::UncontestedTakeover
-        )
-    }
-}
-
-/// Land reports store a province index; sea/interception reports store a zone.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BattleReportLocation {
-    Province(ProvinceId),
-    Zone(OceanZoneId),
+pub enum LandBattleOutcome {
+    Fought,
+    Preempted,
+    UncontestedTakeover,
 }
 
 /// `MapOrderBattleSideChildRecord` (0x2c). Aliased as the detailed battle-report row.
@@ -72,6 +39,17 @@ pub enum BattleReportUnitKind {
     Military(MilitaryUnitKind),
     Ship(ShipType),
     Resource(ResourceKind),
+}
+
+impl BattleReportUnitKind {
+    /// Index in the military, ship, or resource table selected by this row.
+    pub const fn retail(self) -> u8 {
+        match self {
+            Self::Military(kind) => kind.retail(),
+            Self::Ship(kind) => kind.retail(),
+            Self::Resource(kind) => kind.retail(),
+        }
+    }
 }
 
 /// One participating side of a `BattleRecord`.
@@ -116,7 +94,6 @@ pub struct BattleReport {
     /// Side presented in the report's friendly/left half, independently of the winner.
     pub displayed_side: BattleReportSideSlot,
     pub kind: BattleReportKind,
-    pub location: BattleReportLocation,
     pub sides: BattleReportSideTable<BattleReportSide>,
 }
 
@@ -140,15 +117,11 @@ impl GameState {
             .any(|report| report.sides.values().any(|side| side.nation == nation))
     }
 
-    pub(crate) fn append_battle_report(&mut self, report: BattleReport) {
-        self.battle_reports.push(report);
-    }
-
     /// `BuildArmyContextActionRecordsAndDispatchLabel` (0x004a2900).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn append_land_battle_report(
         &mut self,
-        kind: BattleReportKind,
+        outcome: LandBattleOutcome,
         province: ProvinceId,
         attacker: NationId,
         defender: NationId,
@@ -158,15 +131,14 @@ impl GameState {
     ) {
         let attacker_side = self.land_report_side(attacker, attacker_units);
         let defender_side = self.land_report_side(defender, defender_units);
-        self.append_battle_report(BattleReport {
+        self.battle_reports.push(BattleReport {
             participant: Some(if attacker_won {
                 BattleReportSideSlot::Left
             } else {
                 BattleReportSideSlot::Right
             }),
             displayed_side: BattleReportSideSlot::Left,
-            kind,
-            location: BattleReportLocation::Province(province),
+            kind: BattleReportKind::Land(province, outcome),
             sides: BattleReportSideTable::from_array([attacker_side, defender_side]),
         });
     }
@@ -215,7 +187,7 @@ mod tests {
                 attacker,
                 MilitaryUnitKind::Regulars,
                 Some(province),
-                MilitaryOrder::idle([None; 3], [None; 3]),
+                MilitaryOrder::default(),
                 attacker,
                 0,
                 true,
@@ -227,7 +199,7 @@ mod tests {
             ),
         );
         state.append_land_battle_report(
-            BattleReportKind::LandBattle,
+            LandBattleOutcome::Fought,
             province,
             attacker,
             defender,
@@ -237,7 +209,10 @@ mod tests {
         );
         assert!(state.battle_reports_pending());
         let report = &state.battle_reports[0];
-        assert_eq!(report.kind, BattleReportKind::LandBattle);
+        assert_eq!(
+            report.kind,
+            BattleReportKind::Land(province, LandBattleOutcome::Fought)
+        );
         assert_eq!(report.participant, Some(BattleReportSideSlot::Left));
         assert_eq!(
             report.sides[BattleReportSideSlot::Left].children[0].name,

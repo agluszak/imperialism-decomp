@@ -155,7 +155,7 @@ impl GameState {
             .into_iter()
             .filter_map(|id| {
                 let unit = &self.military_units[&id];
-                let order = unit.order.code();
+                let order = unit.order.code;
                 if order == MilitaryOrderCode::Redeploy {
                     return None;
                 }
@@ -244,24 +244,18 @@ impl GameState {
 
     /// `TArmyUnitView` checkbox: idle ↔ later (`UNIT_ORDER_LATR`). Militia is ignored.
     pub fn toggle_garrison_unit_ready(&mut self, unit: MilitaryUnitId) {
-        let Some(state) = self.military_units.get(&unit) else {
+        let Some(state) = self.military_units.get_mut(&unit) else {
             return;
         };
         if state.unit_type().tactical_category() == ArmyUnitCategory::Garrison {
             return;
         }
-        let next = if state.order.code() == MilitaryOrderCode::Idle {
+        let next = if state.order.code == MilitaryOrderCode::Idle {
             MilitaryOrderCode::Latr
         } else {
             MilitaryOrderCode::Idle
         };
-        crate::combat_moves::set_unit_order(
-            self.military_units
-                .get_mut(&unit)
-                .expect("garrison unit remains live"),
-            next,
-            None,
-        );
+        state.order.set(next, None);
     }
 
     fn friendly_fleet_report(&self, force: TaskForceId) -> Option<FriendlyFleetReport> {
@@ -479,11 +473,7 @@ mod tests {
                 nation,
                 kind,
                 Some(province),
-                if order == MilitaryOrderCode::Idle {
-                    MilitaryOrder::idle([None; 3], [None; 3])
-                } else {
-                    MilitaryOrder::retail(order, None, [None; 3], [None; 3])
-                },
+                MilitaryOrder::at(order, None),
                 nation,
                 0,
                 true,
@@ -611,12 +601,12 @@ mod tests {
         );
         state.toggle_garrison_unit_ready(idle);
         assert_eq!(
-            state.military_unit(idle).map(|unit| unit.order.code()),
+            state.military_unit(idle).map(|unit| unit.order.code),
             Some(MilitaryOrderCode::Latr)
         );
         state.toggle_garrison_unit_ready(militia);
         assert_eq!(
-            state.military_unit(militia).map(|unit| unit.order.code()),
+            state.military_unit(militia).map(|unit| unit.order.code),
             Some(MilitaryOrderCode::Idle)
         );
     }

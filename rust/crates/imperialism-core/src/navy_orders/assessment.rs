@@ -8,7 +8,12 @@ impl GameState {
             | MissionData::Beachhead(_)
             | MissionData::BlockadePort { .. }
             | MissionData::Escort(_) => self.reassess_navy_order_mission(mission),
-            MissionData::Invade { .. } => self.reassess_invade_mission(mission),
+            MissionData::Invade { attack, .. } => {
+                let target = attack.target_province;
+                self.write_control_sea_needs(mission);
+                self.advance_navy_selection_state(mission);
+                self.reassess_attack_mission(mission, target);
+            }
             MissionData::AttackProvince(_) | MissionData::DefendProvince { .. } => {}
         }
     }
@@ -19,21 +24,6 @@ impl GameState {
         let required = navy_required_from_profile(NAVY_CONTROL_PROFILE, 1.0);
         if let Some(navy) = self.missions[&mission].data.navy_mut() {
             navy.required_equipage_bits = required;
-        }
-    }
-
-    fn reassess_invade_mission(&mut self, mission: MissionId) {
-        if self.missions[&mission].data.navy().is_some() {
-            self.write_control_sea_needs(mission);
-            self.advance_navy_selection_state(mission);
-        }
-        self.missions[&mission].state = 2;
-        if let MissionData::Invade { attack, .. } = &self.missions[&mission].data {
-            let attack = attack.clone();
-            self.reassess_attack_mission_fields(mission, &attack);
-        }
-        if self.missions[&mission].data.navy().is_some() {
-            self.write_control_sea_needs(mission);
         }
     }
 
@@ -185,17 +175,11 @@ impl GameState {
             return;
         }
         let nation = self.missions[&mission].nation;
-        let target = navy.target_zone;
-        let port = navy.resolved_port_zone;
-        let required =
-            NavyPriorityTable::from_array(navy.required_equipage_bits.map(f32::from_bits));
-        let ships: Vec<ShipId> = navy.ships.keys().copied().collect();
-        let selection = navy.state;
-        let next = match selection {
+        let next = match navy.state {
             NavyMissionSelection::AssembleAtPort => {
-                let near = self.assigned_navy_readiness(&ships, required, target, 1, port);
+                let near = self.assigned_navy_readiness(navy, 1);
                 if near >= 1.0 {
-                    let at_target = self.assigned_navy_readiness(&ships, required, target, 0, port);
+                    let at_target = self.assigned_navy_readiness(navy, 0);
                     if at_target >= 1.0 {
                         NavyMissionSelection::ExecuteAtTarget
                     } else {
@@ -207,9 +191,9 @@ impl GameState {
             }
             NavyMissionSelection::EvadeAtTarget => NavyMissionSelection::ExecuteAtTarget,
             NavyMissionSelection::ExecuteAtTarget => {
-                let near = self.assigned_navy_readiness(&ships, required, target, 1, port);
+                let near = self.assigned_navy_readiness(navy, 1);
                 if near < 0.8 {
-                    if let Some(target) = target {
+                    if let Some(target) = navy.target_zone {
                         let refreshed = self.safest_nearby_zone(target, nation);
                         if let Some(navy) = self.missions[&mission].data.navy_mut() {
                             navy.resolved_port_zone = refreshed;
@@ -226,15 +210,32 @@ impl GameState {
         }
     }
 
-    fn assigned_navy_readiness(
-        &self,
-        ships: &[ShipId],
-        required: NavyPriorityTable<f32>,
-        near: Option<OceanZoneId>,
-        distance_threshold: i16,
-        far: Option<OceanZoneId>,
-    ) -> f32 {
-        let vector = self.assigned_navy_category_vector(ships, near, distance_threshold, far);
+    fn assigned_navy_readiness(&self, navy: &NavyMissionState, distance_threshold: i16) -> f32 {
+        let near = navy.target_zone;
+        let far = navy.resolved_port_zone.filter(|&zone| Some(zone) != near);
+        let baselines = navy_category_baselines(&self.technology.industry_enabled_by_slot);
+        let near_distances = near.map(|zone| self.zone_hop_distances_from(zone));
+        let far_distances = far.map(|zone| self.zone_hop_distances_from(zone));
+        let mut vector = NavyPriorityTable::default();
+        for &id in navy.ships.keys() {
+            let Some(ship) = self.ship(id) else {
+                continue;
+            };
+            let near_ok = match &near_distances {
+                None => true,
+                Some(distances) => hop_distance(distances, ship.location) <= distance_threshold,
+            };
+            let far_ok = far_distances.as_ref().is_some_and(|distances| {
+                hop_distance(distances, ship.location) <= distance_threshold
+            });
+            let cap = ship_stock_cap(ship.ship_type);
+            if (near_ok || far_ok) && cap != 0 {
+                let scale = f32::from(ship.strength) / f32::from(cap);
+                accumulate_ship_categories(ship, &mut vector, &baselines, scale);
+            }
+        }
+        let required =
+            NavyPriorityTable::from_array(navy.required_equipage_bits.map(f32::from_bits));
         let mut numerator = 0.0;
         let mut denominator = 0.0;
         for component in NavyPriorityComponent::ALL {
@@ -246,39 +247,6 @@ impl GameState {
         } else {
             numerator / denominator
         }
-    }
-
-    fn assigned_navy_category_vector(
-        &self,
-        ships: &[ShipId],
-        near: Option<OceanZoneId>,
-        distance_threshold: i16,
-        far: Option<OceanZoneId>,
-    ) -> NavyPriorityTable<f32> {
-        let far = far.filter(|&zone| Some(zone) != near);
-        let near_distances = near.map(|zone| self.zone_hop_distances_from(zone));
-        let far_distances = far.map(|zone| self.zone_hop_distances_from(zone));
-        let mut vector = NavyPriorityTable::default();
-        for &id in ships {
-            let Some(ship) = self.ship(id) else {
-                continue;
-            };
-            let near_ok = match &near_distances {
-                None => true,
-                Some(distances) => hop_distance(distances, ship.location) <= distance_threshold,
-            };
-            let far_ok = far_distances.as_ref().is_some_and(|distances| {
-                hop_distance(distances, ship.location) <= distance_threshold
-            });
-            if near_ok || far_ok {
-                accumulate_ship_categories(
-                    ship,
-                    &mut vector,
-                    &self.technology.industry_enabled_by_slot,
-                );
-            }
-        }
-        vector
     }
 
     fn hostile_navy_similarity(&self, nation: NationId, zone: OceanZoneId) -> f32 {
@@ -298,20 +266,7 @@ impl GameState {
             } else {
                 f32::from(ship.strength / max_strength)
             };
-            vector[NavyPriorityComponent::Resolve] +=
-                ship_priority_contribution(ship, NavyPriorityComponent::Resolve, &baselines) as f32
-                    * scale;
-            vector[NavyPriorityComponent::Strength] +=
-                ship_priority_contribution(ship, NavyPriorityComponent::Strength, &baselines)
-                    as f32
-                    * scale;
-            vector[NavyPriorityComponent::Descriptor] +=
-                ship_priority_contribution(ship, NavyPriorityComponent::Descriptor, &baselines)
-                    as f32
-                    * scale;
-            vector[NavyPriorityComponent::Industry] +=
-                ship_priority_contribution(ship, NavyPriorityComponent::Industry, &baselines)
-                    as f32;
+            accumulate_ship_categories(ship, &mut vector, &baselines, scale);
         }
         vector
     }

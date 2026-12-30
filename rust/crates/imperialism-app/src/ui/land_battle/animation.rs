@@ -31,14 +31,7 @@ fn spawn_tactical_effect(
             next_tick: now + 32,
         },
         ChildOf(field),
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(x),
-            top: px(y),
-            width: px(width),
-            height: px(height),
-            ..default()
-        },
+        absolute_node(x, y, width, height),
         ImageNode::new(image),
         Pickable::IGNORE,
         ZIndex(6),
@@ -75,14 +68,7 @@ fn spawn_tactical_glide(
             next_tick: now + 32,
         },
         ChildOf(field),
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(x),
-            top: px(y - 4),
-            width: px(width),
-            height: px(height),
-            ..default()
-        },
+        absolute_node(x, y - 4, width, height),
         ImageNode {
             image: atlas,
             rect: Some(Rect::from_corners(

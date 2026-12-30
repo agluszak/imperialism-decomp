@@ -21,6 +21,35 @@ pub(super) fn option_i32(value: Option<u16>) -> i32 {
     value.map(i32::from).unwrap_or(-1)
 }
 
+/// The report ID selects both the meaning of the node and the row identity table.
+pub(super) fn battle_report_kind_from_retail(kind: i32, node_id: i16) -> Option<BattleReportKind> {
+    use BattleReportKind::*;
+    use LandBattleOutcome::*;
+
+    let node = node_id as u16;
+    Some(match kind {
+        0 => Land(ProvinceId::try_new(node)?, Fought),
+        1 => SeaBattle(OceanZoneId::new(node)),
+        2 => MerchantInterception(OceanZoneId::new(node)),
+        3 => Land(ProvinceId::try_new(node)?, Preempted),
+        4 => Land(ProvinceId::try_new(node)?, UncontestedTakeover),
+        _ => return None,
+    })
+}
+
+pub(super) fn battle_report_kind_to_retail(kind: BattleReportKind) -> (i32, i16) {
+    use BattleReportKind::*;
+    use LandBattleOutcome::*;
+
+    match kind {
+        Land(province, Fought) => (0, province.get() as i16),
+        SeaBattle(zone) => (1, zone.get() as i16),
+        MerchantInterception(zone) => (2, zone.get() as i16),
+        Land(province, Preempted) => (3, province.get() as i16),
+        Land(province, UncontestedTakeover) => (4, province.get() as i16),
+    }
+}
+
 pub(super) fn production_constraint_from_retail(value: i16) -> LoadResult<ProductionConstraint> {
     Ok(match value {
         0 => ProductionConstraint::Resources,

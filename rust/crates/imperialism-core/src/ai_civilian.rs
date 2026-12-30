@@ -1,9 +1,9 @@
 //! AI civilian assignment (`TCityInteriorMinister::ProcessUnitOrders`).
 
-use crate::civilian_phase::civilian_sea_scan_neighbor;
 use crate::civilian_work::{
     civilian_gate_qualifies, civilian_resource_always_qualifies, fort_cost, surface_specialist,
 };
+use crate::map_geometry::civilian_sea_scan_neighbor;
 use crate::*;
 use enum_map::Enum;
 

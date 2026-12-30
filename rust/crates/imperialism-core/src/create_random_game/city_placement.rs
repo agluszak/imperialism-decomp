@@ -119,14 +119,13 @@ pub(super) fn bootstrap_minors(
         // RebuildSecondaryNationStateForSlot trailing pair after InitialMilitia.
         let home_province = world[home].province;
         for _ in 0..2 {
-            push_military_unit(
-                military_units,
-                unit_ids,
+            let unit = MilitaryUnitState::spawn(
                 minor_id.nation(),
                 MilitaryUnitKind::Regulars,
                 home_province,
-                2,
+                MilitaryOrderCode::Sleep,
             );
+            military_units.insert(unit_ids.next_military(), unit);
         }
         name_units_for_nation(
             military_units,
@@ -214,111 +213,38 @@ pub(super) fn spawn_initial_militia_for_minor(
     next_roster_id: &mut i16,
 ) {
     let nation = minor_id.nation();
-    let set_garrison_orders = matches!(difficulty, Difficulty::Introductory | Difficulty::Easy);
+    let garrison_order = match difficulty {
+        Difficulty::Introductory | Difficulty::Easy => MilitaryOrderCode::Sleep,
+        _ => MilitaryOrderCode::Idle,
+    };
+    let reinforced = matches!(difficulty, Difficulty::Hard | Difficulty::NighOnImpossible);
+    let militia_count = if reinforced { 4 } else { 3 };
     for &province in owned_provinces {
+        let mut spawn = |kind, order| {
+            let unit = MilitaryUnitState::spawn(nation, kind, Some(province), order);
+            military_units.insert(unit_ids.next_military(), unit);
+        };
         let capital = province_capitals[usize::from(province.get())];
         if let Some(capital) = capital
             && world[capital].flags.has_base_transport()
         {
-            let order = if set_garrison_orders { 2 } else { 0 };
-            push_military_unit(
-                military_units,
-                unit_ids,
-                nation,
-                MilitaryUnitKind::Regulars,
-                Some(province),
-                order,
-            );
-            push_military_unit(
-                military_units,
-                unit_ids,
-                nation,
-                MilitaryUnitKind::Regulars,
-                Some(province),
-                order,
-            );
-            push_military_unit(
-                military_units,
-                unit_ids,
-                nation,
-                MilitaryUnitKind::Artillery,
-                Some(province),
-                order,
-            );
+            spawn(MilitaryUnitKind::Regulars, garrison_order);
+            spawn(MilitaryUnitKind::Regulars, garrison_order);
+            spawn(MilitaryUnitKind::Artillery, garrison_order);
             world[capital]
                 .flags
                 .insert(TileFlags::PROVINCE_CAPITAL_FORTIFICATION);
         }
-        // `AddMilitia` ×3 (minors always spawn type 0 / Minutemen with order 2).
-        for _ in 0..3 {
-            push_military_unit(
-                military_units,
-                unit_ids,
-                nation,
-                MilitaryUnitKind::Minutemen,
-                Some(province),
-                2,
-            );
+        for _ in 0..militia_count {
+            spawn(MilitaryUnitKind::Minutemen, MilitaryOrderCode::Sleep);
         }
-        if matches!(difficulty, Difficulty::Hard | Difficulty::NighOnImpossible) {
-            push_military_unit(
-                military_units,
-                unit_ids,
-                nation,
-                MilitaryUnitKind::Minutemen,
-                Some(province),
-                2,
-            );
-            push_military_unit(
-                military_units,
-                unit_ids,
-                nation,
-                MilitaryUnitKind::Artillery,
-                Some(province),
-                0,
-            );
+        if reinforced {
+            spawn(MilitaryUnitKind::Artillery, MilitaryOrderCode::Idle);
         }
     }
     name_units_for_nation(military_units, nation, name_ordinals, next_roster_id);
 }
-pub(super) fn push_military_unit(
-    military_units: &mut IndexMap<MilitaryUnitId, MilitaryUnitState>,
-    unit_ids: &mut UnitIdAllocator,
-    nation: NationId,
-    unit_type: MilitaryUnitKind,
-    stationed_province: Option<ProvinceId>,
-    order: i32,
-) {
-    let targets = [stationed_province; 3];
-    let order = if order == 0 {
-        MilitaryOrder::idle(targets, targets)
-    } else {
-        MilitaryOrder::retail(
-            MilitaryOrderCode::from_retail(order),
-            None,
-            targets,
-            targets,
-        )
-    };
-    let id = unit_ids.next_military();
-    military_units.insert(
-        id,
-        MilitaryUnitState::new(
-            nation,
-            unit_type,
-            stationed_province,
-            order,
-            nation,
-            0,
-            true,
-            String::new(),
-            500,
-            unit_type.spawn_era(),
-            0,
-            0,
-        ),
-    );
-}
+
 /// `TCountry::NameUnits` for non-general land units (English STR# 0x2717 / 0x275f).
 pub(crate) fn name_units_for_nation(
     military_units: &mut IndexMap<MilitaryUnitId, MilitaryUnitState>,

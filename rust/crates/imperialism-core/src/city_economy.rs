@@ -134,19 +134,10 @@ fn after_reservations(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{city, trading_nation};
 
     fn slot(value: u8) -> CityFacilitySlot {
         CityFacilitySlot::from_index(value).unwrap()
-    }
-
-    fn city() -> CityState {
-        crate::test_support::city()
-    }
-
-    fn nation() -> GreatPowerState {
-        let mut nation = crate::test_support::great_power_state();
-        nation.capacities = crate::NationCapacities::from_array([0, 0, 15, 11]);
-        nation
     }
 
     #[test]
@@ -163,7 +154,7 @@ mod tests {
     #[test]
     fn merchant_marine_requires_three_lumber_and_one_fabric() {
         let mut state = city();
-        let mut owner = nation();
+        let mut owner = trading_nation();
         state.stockpile[ResourceKind::Lumber] = 2;
         state.stockpile[ResourceKind::Fabric] = 1;
         assert!(!state.increase_merchant_marine(&mut owner));

@@ -19,7 +19,7 @@ impl Battle {
     }
 
     pub(super) fn adjacent(&self, from: i32, to: i32) -> bool {
-        self.neighbors(from)
+        LandMovement::neighbors(from)
             .values()
             .any(|&neighbor| neighbor == to)
     }
@@ -35,80 +35,39 @@ impl Battle {
     }
 
     pub(super) fn compute_reachable(&mut self, unit: usize) {
-        let category = self.units[unit].unit_type.tactical_category();
-        let action_points = self.units[unit].action_points;
-        self.clear_move_costs();
-        let start = self.units[unit].tile;
-        if start < 0 || start >= TACTICAL_TILE_COUNT as i32 {
-            return;
-        }
-        let edge_column = if self.units[unit].side == BattleSide::Attacker {
-            self.column_count - 1
-        } else {
-            0
+        let mover = &self.units[unit];
+        let category = mover.unit_type.tactical_category();
+        let edge = match mover.side {
+            BattleSide::Attacker => self.column_count - 1,
+            BattleSide::Defender => 0,
         };
-        self.set_cost(start, 0);
-        let mut cost_level = 0;
-        while cost_level <= action_points {
-            let mut column = 0;
-            for tile in TACTICAL_STRIDE..TACTICAL_TILE_COUNT as i32 {
-                if column < self.column_count
-                    && column != edge_column
-                    && self.cost(tile) >= cost_level as i16
+        let enemy_at = |tile: i32| {
+            tile >= 0
+                && self.tiles[tile as usize]
+                    .occupant
+                    .is_some_and(|id| self.units[id].side != mover.side)
+        };
+        self.movement =
+            LandMovement::calculate(mover.tile, mover.action_points, |from, dir, neighbors| {
+                let to = neighbors[dir];
+                let column = from % TACTICAL_STRIDE;
+                if from < TACTICAL_STRIDE
+                    || column >= self.column_count
+                    || column == edge
+                    || to < TACTICAL_STRIDE
+                    || to % TACTICAL_STRIDE == edge
+                    || self.tiles[to as usize].occupant.is_some()
+                    || !self.can_pass_wall(mover.side, to)
+                    || enemy_at(neighbors[dir.previous_clockwise()])
+                    || enemy_at(neighbors[retail_second_flank_direction(dir)])
                 {
-                    let neighbors = self.neighbors(tile);
-                    for direction in HexDirection::ALL {
-                        let neighbor = neighbors[direction];
-
-                        if neighbor < TACTICAL_STRIDE {
-                            continue;
-                        }
-                        let record = self.tiles[neighbor as usize];
-                        if record.occupant.is_some()
-                            || !self.can_pass_wall(self.units[unit].side, neighbor)
-                        {
-                            continue;
-                        }
-                        let new_cost = MOVE_COST[category][record.terrain] + self.cost(tile);
-                        if i32::from(new_cost) > action_points {
-                            continue;
-                        }
-                        let existing = self.cost(neighbor);
-                        if existing != -1 && existing <= new_cost {
-                            continue;
-                        }
-                        let mut blocked = false;
-                        let prev_neighbor = neighbors[direction.previous_clockwise()];
-                        if prev_neighbor != -1
-                            && let Some(prev) = self.tiles[prev_neighbor as usize].occupant
-                            && self.units[prev].side != self.units[unit].side
-                        {
-                            blocked = true;
-                        }
-                        // The retail code mistakenly checks East for directions 0..4,
-                        // and NorthEast only for direction 5, rather than the next
-                        // clockwise neighbor.
-                        let next_neighbor = neighbors[retail_second_flank_direction(direction)];
-                        if next_neighbor != -1
-                            && let Some(next) = self.tiles[next_neighbor as usize].occupant
-                            && self.units[next].side != self.units[unit].side
-                        {
-                            blocked = true;
-                        }
-                        if blocked || neighbor % TACTICAL_STRIDE == edge_column {
-                            continue;
-                        }
-                        self.set_cost(neighbor, new_cost);
-                    }
+                    return None;
                 }
-                column += 1;
-                if column == TACTICAL_STRIDE {
-                    column = 0;
-                }
-            }
-            cost_level += 10;
+                Some(MOVE_COST[category][self.tiles[to as usize].terrain])
+            });
+        if TacticalHex::from_index(mover.tile).is_some() {
+            self.propagate_threat(unit);
         }
-        self.propagate_threat(unit);
     }
 
     fn propagate_threat(&mut self, unit: usize) {
@@ -126,7 +85,7 @@ impl Battle {
         for level in (1..=0x13).rev() {
             for tile in 0..TACTICAL_TILE_COUNT {
                 if self.threat[tile] == level {
-                    for &neighbor in self.neighbors(tile as i32).values() {
+                    for &neighbor in LandMovement::neighbors(tile as i32).values() {
                         if neighbor != -1 && self.threat[neighbor as usize] < level - 1 {
                             self.threat[neighbor as usize] = level - 1;
                         }
@@ -154,7 +113,7 @@ impl Battle {
                 if self.distance_field[tile] != distance {
                     continue;
                 }
-                for &neighbor in self.neighbors(tile as i32).values() {
+                for &neighbor in LandMovement::neighbors(tile as i32).values() {
                     if neighbor == -1 || self.distance_field[neighbor as usize] != -1 {
                         continue;
                     }
@@ -280,22 +239,14 @@ impl Battle {
     }
 
     fn has_adjacent_reachable(&self, unit: usize) -> bool {
-        for &neighbor in self.neighbors(self.units[unit].tile).values() {
-            if neighbor != -1 {
-                let cost = self.cost(neighbor);
-                if cost != -1 && i32::from(cost) <= self.units[unit].action_points {
-                    return true;
-                }
-            }
-        }
-        false
+        let unit = &self.units[unit];
+        self.movement.can_step(unit.tile, unit.action_points)
     }
 
     fn has_followup(&self, unit: usize) -> bool {
         let category = self.units[unit].unit_type.tactical_category();
         if category == ArmyUnitCategory::Generals {
-            return self
-                .neighbors(self.units[unit].tile)
+            return LandMovement::neighbors(self.units[unit].tile)
                 .values()
                 .any(|&neighbor| {
                     neighbor != -1
@@ -321,106 +272,29 @@ impl Battle {
     }
 
     fn move_toward(&mut self, rng: &mut RetailCrtRng, unit: usize, target: i32) {
-        let mut path = [0; 12];
-        path[0] = target;
-        let mut step_count = self.build_path(target, 0, self.units[unit].tile, &mut path, rng);
-        if step_count == -1 {
+        let Some(path) = self
+            .movement
+            .path(self.units[unit].tile, target, &self.threat, rng)
+        else {
             return;
-        }
-        if step_count != 0 {
-            let mut stopped = false;
-            while step_count != 0 && !stopped {
-                let from = path[step_count as usize];
-                let to = path[(step_count - 1) as usize];
-                self.move_between(unit, from, to);
-                step_count -= 1;
-                stopped = self.reaction_fire(path[step_count as usize]);
-            }
-        }
-        self.units[unit].action_points -= i32::from(self.cost(path[step_count as usize]));
-        let arrived = path[step_count as usize];
-        let exit_column = (((arrived / 29) & 1) + 2 * (arrived % 29)) / 2;
-        let side = self.units[unit].side;
-        if (side == BattleSide::Defender && exit_column >= self.column_count - 1)
-            || (side == BattleSide::Attacker && exit_column == 0)
+        };
+        let arrived = path.follow(|from, to| {
+            self.move_between(unit, from, to);
+            self.reaction_fire(to)
+        });
+        let mover = &mut self.units[unit];
+        mover.action_points -= i32::from(self.movement.cost(arrived));
+        // Retail leaves unitMayLeave uninitialized for unbroken headless units.
+        // Keep them on the field deterministically.
+        if mover.side.at_exit(arrived, self.column_count)
+            && mover.state == TacticalUnitState::MoraleBroken
         {
-            // Headless unbroken-morale path leaves unitMayLeave uninitialized in retail.
-            // Use 0 (do not leave) for determinism.
-            let unit_may_leave = self.units[unit].state == TacticalUnitState::MoraleBroken;
-            if unit_may_leave {
-                self.units[unit].state = TacticalUnitState::Retreated;
-                self.tiles[arrived as usize].occupant = None;
-                self.units[unit].tile = -2;
-                self.evaluate_outcome();
-            }
+            mover.state = TacticalUnitState::Retreated;
+            self.tiles[arrived as usize].occupant = None;
+            mover.tile = -2;
+            self.evaluate_outcome();
         }
         self.compute_reachable(unit);
-    }
-
-    fn build_path(
-        &self,
-        walk: i32,
-        depth: i32,
-        goal: i32,
-        out: &mut [i32; 12],
-        rng: &mut RetailCrtRng,
-    ) -> i32 {
-        // Retail writes a 12-slot path buffer with no depth cap.
-        if depth < 0 || depth >= out.len() as i32 {
-            return -1;
-        }
-        if walk == goal {
-            out[depth as usize] = walk;
-            return depth;
-        }
-        let walk_cost = self.cost(walk);
-        let neighbors = self.neighbors(walk);
-        let mut candidates = [0; 6];
-        let mut count = 0;
-        for &neighbor in neighbors.values() {
-            let neighbor_cost = self.cost(neighbor);
-            if neighbor_cost != -1 && neighbor_cost < walk_cost {
-                candidates[count] = neighbor;
-                count += 1;
-            }
-        }
-        if count == 0 {
-            return -1;
-        }
-        if count > 1 {
-            for outer in 0..count - 1 {
-                for inner in 1..count {
-                    let next_tile = candidates[inner];
-                    let cur_tile = candidates[outer];
-                    let mut swap = self.cost(next_tile) < self.cost(cur_tile);
-                    if !swap && self.cost(next_tile) == self.cost(cur_tile) {
-                        let next_threat = self.threat.get(next_tile as usize).copied().unwrap_or(0);
-                        let cur_threat = self.threat.get(cur_tile as usize).copied().unwrap_or(0);
-                        if next_threat == 0 {
-                            swap = if cur_threat != 0 {
-                                true
-                            } else {
-                                rng.next_rand() & 1 != 0
-                            };
-                        } else if cur_threat != 0 {
-                            swap = rng.next_rand() & 1 != 0;
-                        }
-                    }
-                    if swap {
-                        candidates[outer] = next_tile;
-                        candidates[inner] = cur_tile;
-                    }
-                }
-            }
-        }
-        for &candidate in candidates.iter().take(count) {
-            let found = self.build_path(candidate, depth + 1, goal, out, rng);
-            if found != -1 {
-                out[depth as usize] = walk;
-                return found;
-            }
-        }
-        -1
     }
 
     fn move_between(&mut self, unit: usize, from: i32, to: i32) {
@@ -554,7 +428,7 @@ impl Battle {
         let mut best_distance = 999;
         let mut best_tile = original;
         for tile in 0..TACTICAL_TILE_COUNT as i32 {
-            if self.cost(tile) != -1
+            if self.movement.cost(tile) != -1
                 && self.distance_field[tile as usize] != -1
                 && (self.distance_field[tile as usize] < best_distance
                     || (self.distance_field[tile as usize] == best_distance
@@ -662,7 +536,7 @@ impl Battle {
 
     fn dig_trench(&mut self, unit: usize, target: i32) {
         let from = self.units[unit].tile;
-        let neighbors = self.neighbors(from);
+        let neighbors = LandMovement::neighbors(from);
         let direction = HexDirection::ALL
             .into_iter()
             .find(|&direction| neighbors[direction] == target)

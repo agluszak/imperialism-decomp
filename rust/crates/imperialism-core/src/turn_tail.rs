@@ -539,7 +539,7 @@ mod tests {
         let mut state = game_state();
         assert!(!state.diplomacy_offer_gate());
         state.append_land_battle_report(
-            BattleReportKind::UncontestedTakeover,
+            LandBattleOutcome::UncontestedTakeover,
             ProvinceId::new(0),
             state.turn.active_nation,
             NationId::new(1),
@@ -821,7 +821,7 @@ mod tests {
                     nation,
                     MilitaryUnitKind::Minutemen,
                     Some(province),
-                    MilitaryOrder::idle([None; 3], [None; 3]),
+                    MilitaryOrder::default(),
                     nation,
                     0,
                     true,

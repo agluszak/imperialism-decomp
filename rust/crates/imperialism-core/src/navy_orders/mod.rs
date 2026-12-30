@@ -146,12 +146,8 @@ pub(crate) fn ship_stock_cap(ship_type: ShipType) -> i16 {
     NAVY_DESCRIPTORS[ship_type].stock_cap as i16
 }
 
-fn toolbar_class(ship_type: ShipType) -> Option<NavyToolbarClass> {
-    NAVY_DESCRIPTORS[ship_type].toolbar_class
-}
-
 pub(crate) fn ship_creates_navy_object(ship_type: ShipType) -> bool {
-    toolbar_class(ship_type).is_some()
+    NAVY_DESCRIPTORS[ship_type].toolbar_class.is_some()
 }
 
 pub(crate) fn ship_capabilities(ship_type: ShipType) -> ShipCapabilities {
@@ -242,7 +238,8 @@ mod player;
 pub use execution::{NavyOrdersContinuation, PendingNavalBattle};
 pub use map_action::{NavyMapAction, NavyTileClick};
 pub use naval_battle::{
-    NavyActionRejection, NavyBattle, NavyBattleStage, NavyTargeting, NavyUnitView,
+    NavalBattleAction, NavyActionRejection, NavyBattle, NavyBattleStage, NavyTargeting,
+    NavyUnitView,
 };
 pub use player::{NavyOrder, NavyToolbarCounts};
 
@@ -321,14 +318,15 @@ impl GameState {
     }
 }
 
-fn assigned_navy_ships(missions: &IndexMap<MissionId, MissionState>) -> Vec<ShipId> {
-    let mut assigned = Vec::new();
-    for mission in missions.values() {
-        if let Some(navy) = mission.data.navy() {
-            assigned.extend(navy.ships.keys().copied());
+impl NavyMissionState {
+    pub(crate) fn destination(&self) -> Option<OceanZoneId> {
+        match self.state {
+            NavyMissionSelection::AssembleAtPort => self.resolved_port_zone,
+            NavyMissionSelection::EvadeAtTarget | NavyMissionSelection::ExecuteAtTarget => {
+                self.target_zone
+            }
         }
     }
-    assigned
 }
 
 const NAVY_CONTROL_PROFILE: NavyPriorityTable<i16> = NavyPriorityTable::from_array([40, 40, 20, 0]);
@@ -352,46 +350,15 @@ fn hop_distance(distances: &[i16], zone: OceanZoneId) -> i16 {
 fn accumulate_ship_categories(
     ship: &ShipState,
     vector: &mut NavyPriorityTable<f32>,
-    enabled: &IndustryCapabilityTable<bool>,
+    baselines: &NavyPriorityTable<i32>,
+    strength_scale: f32,
 ) {
-    let max_strength = ship_stock_cap(ship.ship_type);
-    if max_strength == 0 {
-        return;
-    }
-    let baselines = navy_category_baselines(enabled);
-    let scale = f32::from(ship.strength) / f32::from(max_strength);
-    vector[NavyPriorityComponent::Resolve] +=
-        ship_priority_contribution(ship, NavyPriorityComponent::Resolve, &baselines) as f32 * scale;
-    vector[NavyPriorityComponent::Strength] +=
-        ship_priority_contribution(ship, NavyPriorityComponent::Strength, &baselines) as f32
-            * scale;
-    vector[NavyPriorityComponent::Descriptor] +=
-        ship_priority_contribution(ship, NavyPriorityComponent::Descriptor, &baselines) as f32
-            * scale;
-    vector[NavyPriorityComponent::Industry] +=
-        ship_priority_contribution(ship, NavyPriorityComponent::Industry, &baselines) as f32;
-}
-
-#[derive(Clone, Copy)]
-enum NavyActionKind {
-    ControlSeaZone,
-    BlockadePort { port_zone: OceanZoneId },
-    Beachhead { target_province: ProvinceId },
-    Base,
-}
-
-fn navy_action_kind(data: &MissionData) -> NavyActionKind {
-    match data {
-        MissionData::ControlSeaZone(_) => NavyActionKind::ControlSeaZone,
-        MissionData::BlockadePort { port_zone, .. } => NavyActionKind::BlockadePort {
-            port_zone: *port_zone,
-        },
-        MissionData::Beachhead(_) => NavyActionKind::Base,
-        MissionData::Invade { attack, .. } => NavyActionKind::Beachhead {
-            target_province: attack.target_province,
-        },
-        MissionData::Escort(_) | MissionData::ScatteredShips(_) => NavyActionKind::Base,
-        MissionData::AttackProvince(_) | MissionData::DefendProvince { .. } => NavyActionKind::Base,
+    for component in NavyPriorityComponent::ALL {
+        let score = ship_priority_contribution(ship, component, baselines) as f32;
+        vector[component] += match component {
+            NavyPriorityComponent::Industry => score,
+            _ => score * strength_scale,
+        };
     }
 }
 
@@ -400,17 +367,70 @@ pub(super) mod tests {
     use super::*;
     use crate::test_support::game_state;
 
-    pub(super) fn zone(neighbors: Vec<OceanZoneId>) -> Zone {
-        Zone {
-            display_name: String::new(),
-            status_code: None,
-            target_tile: None,
-            seed_owner: None,
-            active_tile: None,
-            primary_neighbors: neighbors,
-            secondary_neighbors: Vec::new(),
+    pub(super) fn frigate(
+        nation: NationId,
+        location: OceanZoneId,
+        aggression: NavalAggression,
+    ) -> ShipState {
+        ShipState {
+            ship_type: ShipType::Frigate,
+            location,
+            aggression,
+            nation,
+            name: String::new(),
+            strength: 900,
+            experience: 0,
+            selection: ShipSelection::Available,
         }
     }
+
+    pub(super) fn opposing_forces(
+        state: &mut GameState,
+        attacker: NationId,
+        defender: NationId,
+        location: OceanZoneId,
+    ) -> [(ShipId, TaskForceId); 2] {
+        [
+            encounter_force(state, attacker, location, TaskForceOrder::Patrol),
+            encounter_force(state, defender, location, TaskForceOrder::Blockade),
+        ]
+    }
+
+    pub(super) fn encounter_force(
+        state: &mut GameState,
+        nation: NationId,
+        location: OceanZoneId,
+        order: TaskForceOrder,
+    ) -> (ShipId, TaskForceId) {
+        let ship = state.object_ids.ship();
+        let force = state.object_ids.task_force();
+        state
+            .ships
+            .insert(ship, frigate(nation, location, NavalAggression::Balanced));
+        state.task_forces.insert(
+            force,
+            TaskForceState {
+                aggression: NavalAggression::Balanced,
+                order,
+                target: TaskForceTarget::None,
+                location,
+                nation,
+                defeated: false,
+                order_marker: None,
+                flagship: Some(ship),
+                ships: [(ship, true)].into_iter().collect(),
+            },
+        );
+        (ship, force)
+    }
+
+    pub(super) fn zone(neighbors: Vec<OceanZoneId>) -> Zone {
+        Zone {
+            primary_neighbors: neighbors,
+            ..Zone::default()
+        }
+    }
+
     #[test]
     fn frigate_contribution_is_nonzero_for_enabled_types() {
         let enabled = IndustryCapabilityTable::from_array([
@@ -418,16 +438,11 @@ pub(super) mod tests {
             false,
         ]);
         let baselines = navy_category_baselines(&enabled);
-        let ship = ShipState {
-            ship_type: ShipType::Frigate,
-            location: OceanZoneId::new(0),
-            aggression: NavalAggression::Cautious,
-            nation: NationId::new(0),
-            name: String::new(),
-            strength: 900,
-            experience: 0,
-            selection: ShipSelection::Available,
-        };
+        let ship = frigate(
+            NationId::new(0),
+            OceanZoneId::new(0),
+            NavalAggression::Cautious,
+        );
         assert!(ship_priority_contribution(&ship, NavyPriorityComponent::Resolve, &baselines) > 0);
         assert!(
             ship_priority_contribution(&ship, NavyPriorityComponent::Descriptor, &baselines) > 0
@@ -449,16 +464,11 @@ pub(super) mod tests {
         assert!(!state.navy_capitol_threatened(MajorNationId::new(0)));
         state.ships.insert(
             ShipId::new(0),
-            ShipState {
-                ship_type: ShipType::Frigate,
-                location: OceanZoneId::new(0),
-                aggression: NavalAggression::Cautious,
-                nation: NationId::new(1),
-                name: String::new(),
-                strength: 900,
-                experience: 0,
-                selection: ShipSelection::Available,
-            },
+            frigate(
+                NationId::new(1),
+                OceanZoneId::new(0),
+                NavalAggression::Cautious,
+            ),
         );
         state.diplomacy.relationships[NationId::new(0)][NationId::new(1)] =
             DiplomaticRelationship::War;

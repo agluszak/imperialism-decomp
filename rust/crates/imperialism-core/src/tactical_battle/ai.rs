@@ -18,7 +18,8 @@ fn category_value(category: ArmyUnitCategory) -> i32 {
 }
 
 impl Battle {
-    pub(super) fn advance_auto_pulse(&mut self, state: &mut GameState, side: BattleSide) {
+    pub(super) fn advance_auto_pulse(&mut self, rng: &mut RetailCrtRng) {
+        let side = self.current_side;
         if self.sides[side].skip_to_engineers {
             let has_engineer = self.sides[side].units.iter().any(|&idx| {
                 self.units[idx].unit_type.tactical_category() == ArmyUnitCategory::Engineers
@@ -42,10 +43,10 @@ impl Battle {
         if AI_CLASS[self.units[unit].unit_type] != TacticalCombatClass::Artillery
             || self.units[unit].side == BattleSide::Defender
         {
-            self.update_stance(state, side);
+            self.update_stance(side);
         }
 
-        self.run_auto_controller(&mut state.rng.crt_rand, side, unit);
+        self.run_auto_controller(rng, side, unit);
     }
 
     fn run_auto_controller(&mut self, rng: &mut RetailCrtRng, side: BattleSide, unit: usize) {
@@ -91,7 +92,7 @@ impl Battle {
         }
         if self.action_in_progress && self.units[unit].state == TacticalUnitState::Ready {
             if category == ArmyUnitCategory::Generals {
-                let neighbors = self.neighbors(self.units[unit].tile);
+                let neighbors = LandMovement::neighbors(self.units[unit].tile);
                 let mut rally = None;
                 for &neighbor in neighbors.values() {
                     if neighbor == -1 {
@@ -196,7 +197,7 @@ impl Battle {
         }
         for tile in 0..TACTICAL_TILE_COUNT as i32 {
             let column = tile % TACTICAL_STRIDE;
-            if self.cost(tile) == -1 {
+            if self.movement.cost(tile) == -1 {
                 continue;
             }
             if !uses_distance && (column == 0 || column == self.column_count - 1) {
@@ -209,7 +210,8 @@ impl Battle {
                     score += self.score_heuristic(rng, unit, side, tile, heuristic) * weight;
                 }
             }
-            let cheaper = best_tile != -1 && self.cost(tile) < self.cost(best_tile);
+            let cheaper =
+                best_tile != -1 && self.movement.cost(tile) < self.movement.cost(best_tile);
             if score > best_score || (score == best_score && (best_tile == -1 || cheaper)) {
                 best_tile = tile;
                 best_score = score;
@@ -317,7 +319,7 @@ impl Battle {
     }
 
     fn score_adjacent_enemy(&self, unit: usize, side: BattleSide, tile: i32) -> i32 {
-        for &neighbor in self.neighbors(tile).values() {
+        for &neighbor in LandMovement::neighbors(tile).values() {
             if neighbor == -1 {
                 continue;
             }
@@ -379,7 +381,7 @@ impl Battle {
     }
 
     fn score_rally(&self, unit: usize, tile: i32) -> i32 {
-        for &neighbor in self.neighbors(tile).values() {
+        for &neighbor in LandMovement::neighbors(tile).values() {
             if neighbor == -1 {
                 continue;
             }
@@ -491,7 +493,7 @@ impl Battle {
         require_reach: bool,
     ) -> i32 {
         let enemy = side.opponent();
-        let neighbors = self.neighbors(self.units[unit].tile);
+        let neighbors = LandMovement::neighbors(self.units[unit].tile);
         let mut best_tile = -1;
         let mut best_score = 0;
         for &idx in &self.sides[enemy].units {

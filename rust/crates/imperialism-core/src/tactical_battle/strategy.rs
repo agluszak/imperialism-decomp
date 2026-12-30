@@ -47,13 +47,6 @@ impl Battle {
         metrics
     }
 
-    fn site_is_home_capital(&self, state: &GameState, side: BattleSide) -> bool {
-        let Some(home) = state.nations.home_tile(self.sides[side].nation) else {
-            return false;
-        };
-        state.map[home].province == Some(self.battle_site)
-    }
-
     pub(super) fn fort_breached(&self) -> bool {
         if self.fort_level == FortLevel::None {
             return true;
@@ -70,10 +63,10 @@ impl Battle {
         })
     }
 
-    pub(super) fn update_stance(&mut self, state: &GameState, side: BattleSide) {
+    pub(super) fn update_stance(&mut self, side: BattleSide) {
         let own = self.side_metrics(side);
         let enemy = self.side_metrics(side.opponent());
-        let stance = self.preferred_stance(state, side, &own, &enemy);
+        let stance = self.preferred_stance(side, &own, &enemy);
         let army = &mut self.sides[side];
         army.allow_broken_targets = !enemy.has_active || stance == TacticalStance::Retreat;
         if army.last_stance == Some(stance) {
@@ -86,7 +79,6 @@ impl Battle {
     #[allow(clippy::neg_cmp_op_on_partial_ord)] // Preserve unordered results of retail ratio tests.
     fn preferred_stance(
         &self,
-        state: &GameState,
         side: BattleSide,
         own: &SideMetrics,
         enemy: &SideMetrics,
@@ -109,7 +101,7 @@ impl Battle {
                     Hold
                 }
             } else if own.baseline_similarity / enemy.composition_similarity < CURSOR_WEAK_RATIO
-                && !self.site_is_home_capital(state, side)
+                && !self.sides[side].at_home_capital
             {
                 Retreat
             } else if own.max_range < enemy.max_range {
@@ -136,7 +128,7 @@ impl Battle {
                 Siege
             } else if !(ratio < CURSOR_ASSAULT_RATIO) {
                 Assault
-            } else if ratio < CURSOR_RETREAT_RATIO && !self.site_is_home_capital(state, side) {
+            } else if ratio < CURSOR_RETREAT_RATIO && !self.sides[side].at_home_capital {
                 Retreat
             } else {
                 Standoff

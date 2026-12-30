@@ -267,6 +267,23 @@ mod tests {
             .advance_by(Duration::from_millis(ms));
     }
 
+    fn hovered_arrow(extra: impl Bundle) -> (App, Entity) {
+        let mut app = test_app();
+        let entity = app.world_mut().spawn((RetailSidewaysArrow, extra)).id();
+        app.update();
+        app.init_resource::<StepCount>();
+        app.world_mut()
+            .add_observer(move |step: On<Step>, mut count: ResMut<StepCount>| {
+                if step.entity == entity {
+                    count.0 += 1;
+                }
+            });
+        set_hovered(&mut app, entity);
+        advance_time(&mut app, 100 * 16);
+        app.update();
+        (app, entity)
+    }
+
     #[test]
     fn poll_matches_retail_begin_and_repeat_gates() {
         assert_eq!(next_deadline(0, 100, true), Some(110));
@@ -330,22 +347,7 @@ mod tests {
 
     #[test]
     fn gated_repress_tracks_and_repeats_while_held() {
-        let mut app = test_app();
-        let entity = app
-            .world_mut()
-            .spawn((RetailSidewaysArrow, RetailSidewaysArrowHilite))
-            .id();
-        app.update();
-        app.init_resource::<StepCount>();
-        app.world_mut()
-            .add_observer(move |step: On<Step>, mut count: ResMut<StepCount>| {
-                if step.entity == entity {
-                    count.0 += 1;
-                }
-            });
-        set_hovered(&mut app, entity);
-        advance_time(&mut app, 100 * 16);
-        app.update();
+        let (mut app, entity) = hovered_arrow(RetailSidewaysArrowHilite);
 
         press(entity, &mut app);
         app.update();
@@ -372,22 +374,7 @@ mod tests {
 
     #[test]
     fn rapid_second_press_respects_persisted_deadline() {
-        let mut app = test_app();
-        let entity = app
-            .world_mut()
-            .spawn((RetailSidewaysArrow, RetailSidewaysArrowHilite))
-            .id();
-        app.update();
-        app.init_resource::<StepCount>();
-        app.world_mut()
-            .add_observer(move |step: On<Step>, mut count: ResMut<StepCount>| {
-                if step.entity == entity {
-                    count.0 += 1;
-                }
-            });
-        set_hovered(&mut app, entity);
-        advance_time(&mut app, 100 * 16);
-        app.update();
+        let (mut app, entity) = hovered_arrow(RetailSidewaysArrowHilite);
 
         press(entity, &mut app);
         app.update();
@@ -414,22 +401,7 @@ mod tests {
 
     #[test]
     fn held_outside_advances_deadline_without_stepping() {
-        let mut app = test_app();
-        let entity = app
-            .world_mut()
-            .spawn((RetailSidewaysArrow, RetailSidewaysArrowHilite))
-            .id();
-        app.update();
-        app.init_resource::<StepCount>();
-        app.world_mut()
-            .add_observer(move |step: On<Step>, mut count: ResMut<StepCount>| {
-                if step.entity == entity {
-                    count.0 += 1;
-                }
-            });
-        set_hovered(&mut app, entity);
-        advance_time(&mut app, 100 * 16);
-        app.update();
+        let (mut app, entity) = hovered_arrow(RetailSidewaysArrowHilite);
 
         press(entity, &mut app);
         app.update();
@@ -451,19 +423,7 @@ mod tests {
 
     #[test]
     fn right_left_view_repeats_without_pressed_hilite() {
-        let mut app = test_app();
-        let entity = app.world_mut().spawn(RetailSidewaysArrow).id();
-        app.update();
-        app.init_resource::<StepCount>();
-        app.world_mut()
-            .add_observer(move |step: On<Step>, mut count: ResMut<StepCount>| {
-                if step.entity == entity {
-                    count.0 += 1;
-                }
-            });
-        set_hovered(&mut app, entity);
-        advance_time(&mut app, 100 * 16);
-        app.update();
+        let (mut app, entity) = hovered_arrow(());
 
         press(entity, &mut app);
         app.update();
@@ -479,22 +439,7 @@ mod tests {
 
     #[test]
     fn press_emits_step_and_release_does_not_emit_another() {
-        let mut app = test_app();
-        let entity = app
-            .world_mut()
-            .spawn((RetailSidewaysArrow, RetailSidewaysArrowHilite))
-            .id();
-        app.update();
-        app.init_resource::<StepCount>();
-        app.world_mut()
-            .add_observer(move |step: On<Step>, mut count: ResMut<StepCount>| {
-                if step.entity == entity {
-                    count.0 += 1;
-                }
-            });
-        set_hovered(&mut app, entity);
-        advance_time(&mut app, 100 * 16);
-        app.update();
+        let (mut app, entity) = hovered_arrow(RetailSidewaysArrowHilite);
 
         press(entity, &mut app);
         app.update();

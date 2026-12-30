@@ -154,18 +154,11 @@ impl LegacyCountryBase {
                     u8::try_from(unit.unit_type).map_err(|_| InvalidRecord("unit type"))?,
                 )
                 .ok_or(InvalidRecord("military unit type"))?;
-                let targets = try_map(unit.order_target_tiles, optional_province_id)?;
-                let target_mirrors = try_map(unit.order_target_mirrors, optional_province_id)?;
-                let target = optional_province_id(unit.order_target)?;
-                let order = if unit.order == 0 && target.is_none() {
-                    MilitaryOrder::idle(targets, target_mirrors)
-                } else {
-                    MilitaryOrder::retail(
-                        MilitaryOrderCode::from_retail(unit.order),
-                        target,
-                        targets,
-                        target_mirrors,
-                    )
+                let order = MilitaryOrder {
+                    targets: try_map(unit.order_target_tiles, optional_province_id)?,
+                    target_mirrors: try_map(unit.order_target_mirrors, optional_province_id)?,
+                    target: optional_province_id(unit.order_target)?,
+                    code: MilitaryOrderCode::try_from(unit.order).map_err(InvalidRecord)?,
                 };
                 let state = MilitaryUnitState::new(
                     nation,
@@ -227,86 +220,42 @@ impl LegacyMission {
         ship_ids: &[ShipId],
         zones: usize,
     ) -> LoadResult<MissionState> {
-        let (common, data) = match self {
-            Self::DefendProvince { common, army } => {
+        use LegacyMissionPayload as Payload;
+
+        let navy_state = |navy| navy_mission_state(navy, ship_ids, zones);
+        let data = match &self.payload {
+            Payload::DefendProvince(army) => {
                 let (province, army) = army_mission_state(army, military_units)?;
-                (
-                    common,
-                    MissionData::DefendProvince {
-                        province: province.ok_or(InvalidRecord("defend mission province"))?,
-                        army,
-                    },
-                )
-            }
-            Self::AttackProvince {
-                common,
-                army,
-                target_province,
-                amassing_province,
-            } => (
-                common,
-                MissionData::AttackProvince(attack_mission_state(
+                MissionData::DefendProvince {
+                    province: province.ok_or(InvalidRecord("defend mission province"))?,
                     army,
-                    *target_province,
-                    *amassing_province,
-                    military_units,
-                )?),
-            ),
-            Self::Invade {
-                common,
-                army,
-                target_province,
-                amassing_province,
-                beachhead,
-            } => (
-                common,
-                MissionData::Invade {
-                    attack: attack_mission_state(
-                        army,
-                        *target_province,
-                        *amassing_province,
-                        military_units,
-                    )?,
-                    beachhead: Some(navy_mission_state(beachhead, ship_ids, zones)?),
-                },
-            ),
-            Self::ControlSeaZone { common, navy } => (
-                common,
-                MissionData::ControlSeaZone(navy_mission_state(navy, ship_ids, zones)?),
-            ),
-            Self::Escort { common, navy } => (
-                common,
-                MissionData::Escort(navy_mission_state(navy, ship_ids, zones)?),
-            ),
-            Self::ScatteredShips { common, navy } => (
-                common,
-                MissionData::ScatteredShips(navy_mission_state(navy, ship_ids, zones)?),
-            ),
-            Self::Beachhead { common, navy } => (
-                common,
-                MissionData::Beachhead(navy_mission_state(navy, ship_ids, zones)?),
-            ),
-            Self::BlockadePort {
-                common,
-                navy,
-                blockade_port_zone,
-            } => (
-                common,
-                MissionData::BlockadePort {
-                    navy: navy_mission_state(navy, ship_ids, zones)?,
-                    port_zone: optional_ocean_zone_id(*blockade_port_zone, zones)?
-                        .ok_or(InvalidRecord("blockade mission port zone"))?,
-                },
-            ),
+                }
+            }
+            Payload::AttackProvince(attack) => {
+                MissionData::AttackProvince(attack_mission_state(attack, military_units)?)
+            }
+            Payload::Invade { attack, beachhead } => MissionData::Invade {
+                attack: attack_mission_state(attack, military_units)?,
+                beachhead: Some(navy_state(beachhead)?),
+            },
+            Payload::ControlSeaZone(navy) => MissionData::ControlSeaZone(navy_state(navy)?),
+            Payload::Escort(navy) => MissionData::Escort(navy_state(navy)?),
+            Payload::ScatteredShips(navy) => MissionData::ScatteredShips(navy_state(navy)?),
+            Payload::Beachhead(navy) => MissionData::Beachhead(navy_state(navy)?),
+            Payload::BlockadePort { navy, port_zone } => MissionData::BlockadePort {
+                navy: navy_state(navy)?,
+                port_zone: optional_ocean_zone_id(*port_zone, zones)?
+                    .ok_or(InvalidRecord("blockade mission port zone"))?,
+            },
         };
         Ok(MissionState {
             nation,
             data,
-            path_nation: optional_nation_id(common.path_marker)?,
-            state: common.state,
-            importance_bits: common.importance_bits,
-            held: common.flag != 0,
-            marker: common.marker,
+            path_nation: optional_nation_id(self.path_marker)?,
+            state: self.state,
+            importance_bits: self.importance_bits,
+            held: self.flag != 0,
+            marker: self.marker,
         })
     }
 }
@@ -338,18 +287,16 @@ fn army_mission_state(
 }
 
 fn attack_mission_state(
-    mission: &LegacyArmyMission,
-    target_province: i16,
-    amassing_province: i16,
+    mission: &LegacyAttackMission,
     military_units: &[LegacyMilitaryUnit],
 ) -> LoadResult<AttackMissionState> {
-    let (present_province, army) = army_mission_state(mission, military_units)?;
+    let (present_province, army) = army_mission_state(&mission.army, military_units)?;
     Ok(AttackMissionState {
         army,
         present_province,
-        target_province: optional_province_id(target_province)?
+        target_province: optional_province_id(mission.target_province)?
             .ok_or(InvalidRecord("attack mission target province"))?,
-        amassing_province: optional_province_id(amassing_province)?,
+        amassing_province: optional_province_id(mission.amassing_province)?,
     })
 }
 
@@ -621,48 +568,21 @@ impl LegacyCityState {
 
 impl LegacyCityTask {
     fn task_state(&self) -> LoadResult<CityTaskState> {
-        let (order_slot, remaining_attempts, requested_amount, already_queued, operation) =
-            match self {
-                Self::ProductionOrder {
-                    order_slot,
-                    remaining_attempts,
-                    requested_amount,
-                    already_queued,
-                } => (
-                    *order_slot,
-                    *remaining_attempts,
-                    *requested_amount,
-                    *already_queued,
-                    CityTaskOperation::ProductionOrder,
-                ),
-                Self::ShipConstruction {
-                    order_slot,
-                    remaining_attempts,
-                    requested_amount,
-                    already_queued,
-                    requested_ship_type,
-                    waiting_for_order_advance,
-                } => (
-                    *order_slot,
-                    *remaining_attempts,
-                    *requested_amount,
-                    *already_queued,
-                    CityTaskOperation::ShipConstruction {
-                        ship_type: ShipType::from_index(
-                            u8::try_from(*requested_ship_type)
-                                .map_err(|_| InvalidRecord("ship task type"))?,
-                        )
-                        .ok_or(InvalidRecord("ship task type"))?,
-                        waiting_for_order_advance: *waiting_for_order_advance != 0,
-                    },
-                ),
-            };
         Ok(CityTaskState {
-            order_slot,
-            remaining_attempts,
-            requested_amount,
-            already_queued: already_queued != 0,
-            operation,
+            order_slot: self.order_slot,
+            remaining_attempts: self.remaining_attempts,
+            requested_amount: self.requested_amount,
+            already_queued: self.already_queued != 0,
+            operation: match &self.ship {
+                None => CityTaskOperation::ProductionOrder,
+                Some(ship) => CityTaskOperation::ShipConstruction {
+                    ship_type: u8::try_from(ship.requested_ship_type)
+                        .ok()
+                        .and_then(ShipType::from_index)
+                        .ok_or(InvalidRecord("ship task type"))?,
+                    waiting_for_order_advance: ship.waiting_for_order_advance != 0,
+                },
+            },
         })
     }
 }
@@ -1685,12 +1605,7 @@ fn country_common(country: &LegacyCountryBase) -> LoadResult<NationCommonState> 
 }
 
 fn battle_report(report: &LegacyBattleReport) -> Option<(BattleReport, BattleReportText)> {
-    let kind = BattleReportKind::from_retail(report.kind)?;
-    let location = if kind.is_land() {
-        BattleReportLocation::Province(ProvinceId::try_new(report.node_id as u16)?)
-    } else {
-        BattleReportLocation::Zone(OceanZoneId::new(report.node_id as u16))
-    };
+    let kind = battle_report_kind_from_retail(report.kind, report.node_id)?;
     let text =
         BattleReportText::from_array(report.sides.each_ref().map(|side| BattleReportSideText {
             name: side.name.clone(),
@@ -1701,7 +1616,6 @@ fn battle_report(report: &LegacyBattleReport) -> Option<(BattleReport, BattleRep
         displayed_side: BattleReportSideSlot::from_retail(report.displayed_participant)
             .unwrap_or(BattleReportSideSlot::Left),
         kind,
-        location,
         sides: BattleReportSideTable::from_array([
             battle_report_side(&report.sides[0], kind)?,
             battle_report_side(&report.sides[1], kind)?,
@@ -1721,15 +1635,13 @@ fn battle_report_side(
             let value = u8::try_from(child.resource_type).ok()?;
             Some(BattleReportUnit {
                 kind: match kind {
-                    BattleReportKind::LandBattle
-                    | BattleReportKind::PreemptedLandBattle
-                    | BattleReportKind::UncontestedTakeover => {
+                    BattleReportKind::Land(..) => {
                         BattleReportUnitKind::Military(MilitaryUnitKind::from_index(value)?)
                     }
-                    BattleReportKind::SeaBattle => {
+                    BattleReportKind::SeaBattle(_) => {
                         BattleReportUnitKind::Ship(ShipType::from_index(value)?)
                     }
-                    BattleReportKind::MerchantInterception => {
+                    BattleReportKind::MerchantInterception(_) => {
                         BattleReportUnitKind::Resource(ResourceKind::from_index(value)?)
                     }
                 },

@@ -74,6 +74,18 @@ pub fn retail_view(name: &'static str) -> impl Scene {
     }
 }
 
+/// Runtime artwork positioned in the parent view's pixel coordinates.
+pub(super) fn absolute_node(left: i32, top: i32, width: i32, height: i32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: px(left),
+        top: px(top),
+        width: px(width),
+        height: px(height),
+        ..default()
+    }
+}
+
 pub fn retail_node(tag: FourCc, x: i32, y: i32, width: i32, height: i32) -> impl Scene {
     bsn! {
         Node {

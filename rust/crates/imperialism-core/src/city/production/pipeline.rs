@@ -34,26 +34,19 @@ impl GameState {
 
             let previous_production_score = city.rolling_item_production_score;
             city.rolling_item_production_score = 0;
+            produce_food_processing(&mut city.orders.food_processing, &mut city.stockpile);
+            for item in ManufacturedItem::ALL {
+                city.produce_item(item);
+            }
             {
                 let CityState {
                     orders,
-                    stockpile,
                     population,
                     production_accum,
                     production_orders,
                     rolling_item_production_score,
                     ..
                 } = city;
-                produce_food_processing(&mut orders.food_processing, stockpile);
-                for output in ManufacturedItem::ALL {
-                    produce_item(
-                        &mut orders.items[output],
-                        stockpile,
-                        production_accum,
-                        rolling_item_production_score,
-                        output,
-                    );
-                }
                 for level in
                     (0..enum_map::enum_len::<TrainingLevel>()).map(TrainingLevel::from_usize)
                 {
@@ -68,23 +61,11 @@ impl GameState {
                     progress.quantity = 0;
                 }
 
-                let (transport_primary, transport_secondary) = TRANSPORT_CAPACITY_INPUTS;
-                produce_transport_capacity(
-                    &mut orders.transport_capacity,
-                    economy,
-                    transport_primary,
-                    transport_secondary,
-                );
+                economy.capacities.transport += orders.transport_capacity.finish_construction();
                 for facility in ExpandableFacility::ALL {
-                    let (primary, secondary) = EXPANSION_INPUTS;
-                    produce_expansion(
-                        &mut orders.expansions[facility],
-                        production_orders,
-                        production_accum,
-                        facility,
-                        primary,
-                        secondary,
-                    );
+                    let quantity = orders.expansions[facility].finish_construction();
+                    production_accum[facility.slot()] += quantity;
+                    production_orders[facility.slot()] += quantity;
                 }
                 produce_population_growth(
                     &mut orders.population_growth,
@@ -109,33 +90,17 @@ impl GameState {
 
             city.power_available = 0;
             city.start_production_phase();
-            {
-                let CityState {
-                    orders,
-                    stockpile,
-                    population,
-                    production_accum,
-                    power_available,
-                    ..
-                } = city;
-                restock_power_plant(
-                    &mut orders.power_plant,
-                    stockpile,
-                    population,
-                    power_available,
-                );
-                for output in ManufacturedItem::ALL {
-                    restock_item(
-                        &mut orders.items[output],
-                        stockpile,
-                        population,
-                        production_accum,
-                        output,
-                    );
-                }
+            restock_power_plant(
+                &mut city.orders.power_plant,
+                &mut city.stockpile,
+                &mut city.population,
+                &mut city.power_available,
+            );
+            for item in ManufacturedItem::ALL {
+                city.restock_item(item);
             }
             city.production_accum[CityFacilitySlot::RegionalPopulation] =
-                retail_region_capacity(economy, owned_region_count);
+                region_capacity(economy, owned_region_count);
             city.production_accum[CityFacilitySlot::Transport] =
                 city.production_orders[CityFacilitySlot::Transport];
         }

@@ -36,6 +36,8 @@ const TRADE_CATEGORY_COUNT: usize = 17;
 const TERRAIN_TILE_SERIALIZED_SIZE: usize = 0x24;
 const PROVINCE_COUNT: usize = 0x180;
 const PROVINCE_FIXED_SERIALIZED_SIZE: usize = 0xa4;
+const SCENARIO_NAME_HEADER_BYTES: usize = 2;
+const SCENARIO_NAME_BYTES: usize = 0x20;
 const AI_ZONE_TARGET_CAPACITY: usize = 0x70;
 
 pub use help::{HelpIndex, HelpSet};

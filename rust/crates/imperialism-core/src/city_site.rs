@@ -1,22 +1,10 @@
 //! Capital-site selection (`TCitySiteView`) and `TMapMgr::PlaceCity` for random-game start.
 
+use crate::map_geometry::civilian_sea_scan_neighbor;
 use crate::{
-    Difficulty, GameState, HexDirection, HexDirectionTable, MajorNationId, MapGeometry, MapMgr,
-    NationId, ResourceKind, ResourceTable, STRATEGIC_MAP_HEIGHT, STRATEGIC_MAP_WIDTH, TerrainKind,
-    TileFlags, TileId, TileOwnerTag, all_resources,
+    Difficulty, GameState, HexDirection, MajorNationId, MapMgr, ResourceKind, ResourceTable,
+    TerrainKind, TileFlags, TileId, TileOwnerTag, all_resources,
 };
-
-const TERRAIN_FLOW_DIRECTIONS: [[HexDirection; 2]; 9] = [
-    [HexDirection::NorthEast, HexDirection::SouthEast],
-    [HexDirection::NorthEast, HexDirection::SouthWest],
-    [HexDirection::NorthEast, HexDirection::West],
-    [HexDirection::East, HexDirection::SouthWest],
-    [HexDirection::East, HexDirection::West],
-    [HexDirection::East, HexDirection::NorthWest],
-    [HexDirection::SouthEast, HexDirection::West],
-    [HexDirection::SouthEast, HexDirection::NorthWest],
-    [HexDirection::SouthWest, HexDirection::NorthWest],
-];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CitySiteError {
@@ -77,72 +65,29 @@ pub const fn supports_city_site_terrain(terrain: TerrainKind) -> bool {
 
 /// Sea-neighbor / river-flow check from `TMapMgr::IsValidSecondaryNationHomeTileCandidate`.
 pub fn is_valid_secondary_nation_home_tile_candidate(world: &MapMgr, tile: TileId) -> bool {
-    let geometry = world.geometry();
-    let tile_state = &world[tile];
-    let home_nation = tile_state.owner_nation;
-    let terrain = tile_state.terrain;
-
-    let mut is_valid = false;
-    if terrain != TerrainKind::Mountain && terrain != TerrainKind::Hills {
+    let home = &world[tile];
+    if !matches!(home.terrain, TerrainKind::Mountain | TerrainKind::Hills) {
         for direction in HexDirection::ALL {
-            let neighbor = home_site_scan_neighbor(tile, direction);
+            let neighbor = civilian_sea_scan_neighbor(tile, direction);
             let sea = &world[neighbor];
-            if sea.terrain != TerrainKind::Water {
+            if sea.terrain != TerrainKind::Water || sea.action.is_some() {
                 continue;
             }
-            is_valid = true;
-            for sea_direction in HexDirection::ALL {
-                let sea_neighbor = home_site_scan_neighbor(neighbor, sea_direction);
-                let around = &world[sea_neighbor];
-                if home_site_neighbor_conflicts(around.owner_nation, home_nation) {
-                    is_valid = false;
-                    break;
-                }
-            }
-            // Retail rejects sea tiles whose action state is not "none" (-1).
-            if sea.action.is_some() {
-                is_valid = false;
-            }
-            if is_valid {
-                break;
+            if HexDirection::ALL.into_iter().all(|sea_direction| {
+                let around = &world[civilian_sea_scan_neighbor(neighbor, sea_direction)];
+                !home_site_neighbor_conflicts(around.owner_nation, home.owner_nation)
+            }) {
+                return true;
             }
         }
     }
-
-    if !is_valid
-        && tile_state.river().is_some()
-        && river_reaches_sea_without_crossing_nation(world, &geometry, tile)
-    {
-        is_valid = true;
-    }
-    is_valid
-}
-
-/// This one retail predicate always uses the 217-wide doubled-column wrap and
-/// vertical clamp, independent of the session map-topology flag.
-fn home_site_scan_neighbor(tile: TileId, direction: HexDirection) -> TileId {
-    const COLUMN_X2_DELTAS: HexDirectionTable<i32> =
-        HexDirectionTable::from_array([1, 2, 1, -1, -2, -1]);
-    const ROW_DELTAS: HexDirectionTable<i32> = HexDirectionTable::from_array([-1, 0, 1, 1, 0, -1]);
-    const RASTER_WIDTH: i32 = STRATEGIC_MAP_WIDTH as i32 * 2;
-
-    let row = i32::from(tile.get() / STRATEGIC_MAP_WIDTH);
-    let column = i32::from(tile.get() % STRATEGIC_MAP_WIDTH);
-    let mut column_x2 = row % 2 + column * 2 + COLUMN_X2_DELTAS[direction];
-    let row = (row + ROW_DELTAS[direction]).clamp(0, i32::from(STRATEGIC_MAP_HEIGHT) - 1);
-    if column_x2 >= RASTER_WIDTH {
-        column_x2 -= RASTER_WIDTH + 1;
-    } else if column_x2 < 0 {
-        column_x2 += RASTER_WIDTH;
-    }
-    let tile = column_x2 / 2 + row * i32::from(STRATEGIC_MAP_WIDTH);
-    TileId::new(u16::try_from(tile).expect("retail home-site scan produced a valid tile"))
+    world.river_reaches_sea_without_crossing_nation(tile)
 }
 
 fn home_site_neighbor_conflicts(owner: Option<TileOwnerTag>, home: Option<TileOwnerTag>) -> bool {
     match owner {
         None => home.is_some(),
-        Some(owner) => owner.get() < NationId::COUNT && Some(owner) != home,
+        Some(owner) => owner.is_claimed_nation() && Some(owner) != home,
     }
 }
 
@@ -261,15 +206,9 @@ impl GameState {
 fn bind_home_city_tile(state: &mut GameState, nation: MajorNationId, tile: TileId) {
     let nation_state = state.nations.major_mut(nation);
     nation_state.common.home_tile = Some(tile);
-    let old_tile = nation_state
-        .towns
-        .keys()
-        .next()
-        .copied()
-        .expect("great power capital placement requires its FrogCity marker");
     let (_, mut home_town) = nation_state
         .towns
-        .shift_remove_entry(&old_tile)
+        .shift_remove_index(0)
         .expect("great power capital placement requires its FrogCity marker");
     home_town.name = "FrogCity".to_owned();
     home_town.owner_nation = nation.nation();
@@ -282,101 +221,10 @@ fn flood_fill_region_marker(world: &mut MapMgr, tile: TileId, owner_nation: Tile
     world[tile].region = Some(marker);
     for neighbor in geometry.neighbors(tile).into_iter().flatten() {
         let neighbor_state = &mut world[neighbor];
-        if neighbor_state.owner_nation != Some(owner_nation) {
-            continue;
-        }
-        if neighbor_state.region.is_some() {
-            continue;
-        }
-        neighbor_state.region = Some(marker);
-    }
-}
-
-/// `EvaluateTerrainFlowCrossNationBoundaryToSea` (0x00563b70): try both ends of the
-/// sprite-defined river chain. A candidate qualifies only when one walk reaches
-/// water or the map edge without crossing into a differently owned tile.
-fn river_reaches_sea_without_crossing_nation(
-    world: &MapMgr,
-    geometry: &MapGeometry,
-    start: TileId,
-) -> bool {
-    let start_owner = world[start].owner_nation;
-    let Some(flow_type) = world[start].river().and_then(|river| river.flow_type()) else {
-        return false;
-    };
-    for (attempt, mut direction) in TERRAIN_FLOW_DIRECTIONS[flow_type].into_iter().enumerate() {
-        let mut crossed_boundary = false;
-        let mut current = start;
-
-        for _ in 0..100 {
-            let Some(next) = geometry.neighbor(current, direction) else {
-                return !crossed_boundary;
-            };
-            current = next;
-            let tile = &world[current];
-            if tile.terrain == TerrainKind::Water {
-                return !crossed_boundary;
-            }
-
-            let Some(next_flow_type) = tile.river().and_then(|river| river.flow_type()) else {
-                break;
-            };
-            if tile.owner_nation != start_owner {
-                if attempt != 0 {
-                    return false;
-                }
-                crossed_boundary = true;
-            }
-
-            let incoming = direction.opposite();
-            let pair = TERRAIN_FLOW_DIRECTIONS[next_flow_type];
-            direction = if pair[0] == incoming {
-                pair[1]
-            } else if pair[1] == incoming {
-                pair[0]
-            } else {
-                break;
-            };
+        if neighbor_state.owner_nation == Some(owner_nation) && neighbor_state.region.is_none() {
+            neighbor_state.region = Some(marker);
         }
     }
-    false
-}
-
-/// `TraceTerrainFlowToNearestSeaTile` for port-zone creation.
-pub(crate) fn trace_terrain_flow_to_nearest_sea_tile(
-    world: &MapMgr,
-    start: TileId,
-) -> Option<TileId> {
-    let geometry = world.geometry();
-    let flow_type = world[start].river().and_then(|river| river.flow_type())?;
-
-    for mut direction in TERRAIN_FLOW_DIRECTIONS[flow_type] {
-        let mut current = start;
-        for _ in 0..100 {
-            let Some(next) = geometry.neighbor(current, direction) else {
-                break;
-            };
-            current = next;
-            let tile = &world[current];
-            if tile.terrain == TerrainKind::Water {
-                return Some(current);
-            }
-
-            let Some(next_flow_type) = tile.river().and_then(|river| river.flow_type()) else {
-                break;
-            };
-            let incoming = direction.opposite();
-            let pair = TERRAIN_FLOW_DIRECTIONS[next_flow_type];
-            direction = if pair[0] == incoming {
-                pair[1]
-            } else if pair[1] == incoming {
-                pair[0]
-            } else {
-                break;
-            };
-        }
-    }
-    None
 }
 
 #[cfg(test)]
@@ -516,7 +364,7 @@ mod tests {
         state.map[sea].owner_nation = Some(TileOwnerTag::new(0x17));
         state.map[sea].action = None;
         for direction in HexDirection::ALL {
-            let around = home_site_scan_neighbor(sea, direction);
+            let around = civilian_sea_scan_neighbor(sea, direction);
             state.map[around].owner_nation = Some(TileOwnerTag::new(6));
         }
 
@@ -750,13 +598,13 @@ mod tests {
         world[south_east].rendering.river_sprite = crate::RiverSprite::canonical_for_connection(6);
         world[water].terrain = TerrainKind::Water;
 
-        assert!(river_reaches_sea_without_crossing_nation(
-            &world, &geometry, start
-        ));
+        assert!(world.river_reaches_sea_without_crossing_nation(start));
 
         world[south_east].owner_nation = Some(TileOwnerTag::new(5));
-        assert!(!river_reaches_sea_without_crossing_nation(
-            &world, &geometry, start
-        ));
+        assert!(!world.river_reaches_sea_without_crossing_nation(start));
+        assert_eq!(
+            world.trace_terrain_flow_to_nearest_sea_tile(start),
+            Some(water)
+        );
     }
 }
