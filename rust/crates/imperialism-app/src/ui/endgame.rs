@@ -3,7 +3,7 @@
 use super::generated;
 use super::retail::{RetailTextAssets, RetailTree};
 use super::session::{GameSession, TurnNavigation};
-use crate::media::{MovieBackend, MusicDirector, rgba_frame_to_image};
+use crate::media::{MovieBackend, MusicDirector};
 use crate::ui::load_save::SaveDirectory;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
@@ -15,12 +15,6 @@ use imperialism_formats::{
     fourcc, insert_high_score, read_scores_dat, write_save_file, write_scores_dat,
 };
 use std::time::Duration;
-
-#[derive(Resource)]
-struct ActiveCinematic {
-    movie: MovieBackend,
-    image: Handle<Image>,
-}
 
 #[derive(Component)]
 struct GameScoreRoot;
@@ -37,10 +31,6 @@ impl Plugin for EndgamePlugin {
                 pump_opening_cinematic.run_if(in_state(AppState::OpeningCinematic)),
             )
             .add_systems(
-                OnExit(AppState::OpeningCinematic),
-                cleanup_opening_cinematic,
-            )
-            .add_systems(
                 OnEnter(AppState::GameScore),
                 (spawn_game_score, bind_game_score).chain(),
             );
@@ -53,8 +43,8 @@ fn spawn_opening_cinematic(
     mut images: ResMut<Assets<Image>>,
     mut music: ResMut<MusicDirector>,
     save_dir: Res<SaveDirectory>,
-    mut session: Option<ResMut<GameSession>>,
-    mut navigation: TurnNavigation,
+    session: Option<ResMut<GameSession>>,
+    navigation: TurnNavigation,
 ) {
     music.stop_all();
     let movie_id = session.as_ref().map_or(MovieId::Open, |session| {
@@ -87,98 +77,71 @@ fn spawn_opening_cinematic(
         Ok(movie) => movie,
         Err(error) => {
             warn!("skipping unavailable retail movie {movie_id}: {error}");
-            finish_opening_cinematic(&mut commands, &mut session, &mut navigation);
+            finish_opening_cinematic(session, navigation);
             return;
         }
     };
     if let Err(error) = movie.play() {
         warn!("skipping unplayable retail movie {movie_id}: {error}");
-        finish_opening_cinematic(&mut commands, &mut session, &mut navigation);
+        finish_opening_cinematic(session, navigation);
         return;
     }
 
-    let image = images.add(Image::default());
-    commands.spawn_scene(opening_cinematic_scene(movie_id, image.clone()));
-    commands.insert_resource(ActiveCinematic { movie, image });
-}
-
-fn opening_cinematic_scene(movie_id: MovieId, image: Handle<Image>) -> impl Scene {
-    bsn! {
-        template(move |_context| Ok(Name::new(format!("Retail movie: {movie_id}"))))
-        template(|_context| Ok(DespawnOnExit(AppState::OpeningCinematic)))
+    commands.spawn((
+        Name::new(format!("Retail movie: {movie_id}")),
+        DespawnOnExit(AppState::OpeningCinematic),
         Node {
             position_type: PositionType::Absolute,
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
+            width: percent(100),
+            height: percent(100),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
-        }
-        BackgroundColor(Color::BLACK)
-        GlobalZIndex(100)
-        Pickable::IGNORE
-        Children [
+            ..default()
+        },
+        BackgroundColor(Color::BLACK),
+        GlobalZIndex(100),
+        Pickable::IGNORE,
+        children![(
             Node {
-                width: Val::Px(640.0),
-                height: Val::Px(480.0),
-            }
-            template(move |_context| Ok(ImageNode::new(image.clone()).with_mode(NodeImageMode::Stretch)))
-            Pickable::IGNORE
-        ]
-    }
+                width: px(640),
+                height: px(480),
+                ..default()
+            },
+            ImageNode::new(images.add(Image::default())).with_mode(NodeImageMode::Stretch),
+            Pickable::IGNORE,
+            movie,
+        )],
+    ));
 }
 
 fn pump_opening_cinematic(
-    active: Option<Res<ActiveCinematic>>,
+    active: Single<(&MovieBackend, &ImageNode)>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut images: ResMut<Assets<Image>>,
-    mut commands: Commands,
-    mut session: Option<ResMut<GameSession>>,
-    mut navigation: TurnNavigation,
+    session: Option<ResMut<GameSession>>,
+    navigation: TurnNavigation,
 ) {
-    let Some(active) = active else {
-        return;
-    };
+    let (movie, node) = active.into_inner();
     let skip = keyboard.just_pressed(KeyCode::Escape)
         || keyboard.just_pressed(KeyCode::Space)
         || keyboard.just_pressed(KeyCode::Enter)
         || keyboard.just_pressed(KeyCode::NumpadEnter)
         || mouse.get_just_pressed().next().is_some();
 
-    let mut finished = skip;
-    if !finished {
-        match active.movie.pull_video_frame(Duration::ZERO) {
-            Ok(Some(frame)) => {
-                if let Some(mut image) = images.get_mut(&active.image) {
-                    *image = rgba_frame_to_image(&frame);
-                }
-            }
-            Ok(None) => {}
-            Err(error) => {
-                warn!("retail movie playback failed: {error}");
-                finished = true;
-            }
+    if !skip {
+        let image = images.get_mut(&node.image).expect("live movie image");
+        match movie.update_image(image, Duration::ZERO) {
+            Ok(_) if !movie.reached_eos() => return,
+            Ok(_) => {}
+            Err(error) => warn!("retail movie playback failed: {error}"),
         }
-        finished |= active.movie.reached_eos();
     }
-
-    if finished {
-        active.movie.stop();
-        finish_opening_cinematic(&mut commands, &mut session, &mut navigation);
-    }
+    finish_opening_cinematic(session, navigation);
 }
 
-fn cleanup_opening_cinematic(mut commands: Commands) {
-    commands.remove_resource::<ActiveCinematic>();
-}
-
-fn finish_opening_cinematic(
-    commands: &mut Commands,
-    session: &mut Option<ResMut<GameSession>>,
-    navigation: &mut TurnNavigation,
-) {
-    commands.remove_resource::<ActiveCinematic>();
-    let Some(session) = session.as_mut() else {
+fn finish_opening_cinematic(session: Option<ResMut<GameSession>>, mut navigation: TurnNavigation) {
+    let Some(mut session) = session else {
         navigation.next.set(AppState::MainMenu);
         return;
     };
