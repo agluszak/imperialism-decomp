@@ -47,7 +47,7 @@ void TLoungeDialog::DoPostCreate(int arg) {
 
   g_pGameFlowState->InstallCohandler(this, true);
 
-  TInfoBarText* lablControl = static_cast<TInfoBarText*>(ResolveControlByTag(kSessionTagLabl));
+  TInfoBarText* lablControl = static_cast<TInfoBarText*>(FindSubView(kSessionTagLabl));
   g_pCursorControlPanel = lablControl;
   lablControl->AssertValid();
   lablControl->SetTextStyle(0, 0xe, 0x2b6b);
@@ -55,48 +55,43 @@ void TLoungeDialog::DoPostCreate(int arg) {
   lablControl->SetJustification(1, false);
 
   for (int i = 0; i < 7; ++i) {
-    LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2742, 6,
-                                                          kSessionTagRad0 + i); // 'rad0'-'rad6'
-    LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2742, 7,
-                                                          kSessionTagPik0 + i); // 'pik0'-'pik6'
-    LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2742, 8,
-                                                          kControlTagNam0 + i); // 'nam0'-'nam6'
-    TStaticText* nameControl = RefreshActiveControlThenApplyThemeStyleAndCaption(
-        kControlTagNam0 + i, 0, 0xe, 0x2b6b, -2, "");
+    SetTaggedStringAndApply(0x2742, 6,
+                            kSessionTagRad0 + i); // 'rad0'-'rad6'
+    SetTaggedStringAndApply(0x2742, 7,
+                            kSessionTagPik0 + i); // 'pik0'-'pik6'
+    SetTaggedStringAndApply(0x2742, 8,
+                            kControlTagNam0 + i); // 'nam0'-'nam6'
+    TStaticText* nameControl = RefreshAndTheme(kControlTagNam0 + i, 0, 0xe, 0x2b6b, -2, "");
     nameControl->AssertValid();
     ApplyUiTextStyleAndThemeFlags((TDropShadowText*)nameControl, 0, 0xe, 0x2b6b, 0x2b6c);
   }
 
-  LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2742, 0xb, kControlTagMapP); // 'map '
-  LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2742, 0xd, kControlTagTnam); // 'tnam'
-  LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2742, 0xe, kControlTagSend); // 'send'
+  SetTaggedStringAndApply(0x2742, 0xb, kControlTagMapP); // 'map '
+  SetTaggedStringAndApply(0x2742, 0xd, kControlTagTnam); // 'tnam'
+  SetTaggedStringAndApply(0x2742, 0xe, kControlTagSend); // 'send'
 
   if (!g_pGameFlowState->IsSpecialNationDialogModeActive()) {
-    LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2742, 9, kControlTagCncl); // 'clnc'
-    g_pGameFlowState->ResetNationStatusSlotsAndInitializeNameControls(this);
+    SetTaggedStringAndApply(0x2742, 9, kControlTagCncl); // 'clnc'
+    g_pGameFlowState->ResetLobbySlots(this);
     if (g_pSimMgr->multiplayerSessionRole == kSessionRoleHost) {
       g_pGameFlowState->SetDialogModeTagInitAndInvokeNoOpHook();
       YouHaveNewGameData();
-      g_pGameFlowState->DispatchTurnEventCode9WithTwoTextTokens(
-          -0xd, 0, g_pLoungeLocalPlayerNameSharedText_0065c160,
-          g_pLoungeLocalPlayerNameSharedText_0065c160);
-      g_pGameFlowState->EmitTurnEventEAnd9SessionContextPackets(nullptr);
+      g_pGameFlowState->SendGpSelection(-0xd, 0, g_pLoungeLocalPlayerNameSharedText,
+                                        g_pLoungeLocalPlayerNameSharedText);
+      g_pGameFlowState->EmitTurnEventEAnd9SessionContextPackets(NULL);
     }
   } else {
-    g_pGameFlowState->RefreshNationStatusLabelsAndCodesForSlotOrAll(-1);
-    LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(
-        0x2742,
-        g_pGameFlowState->GetNationStatusCodeForSlotOrActiveNation(-1) == kSessionTagBusy ? 0x12
-                                                                                          : 0x11,
-        kControlTagCncl);
-    LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2742, 0xc, kSessionTagMess);
+    g_pGameFlowState->RecalcPlayerName(-1);
+    SetTaggedStringAndApply(0x2742,
+                            g_pGameFlowState->GetPlayerStatus(-1) == kSessionTagBusy ? 0x12 : 0x11,
+                            kControlTagCncl);
+    SetTaggedStringAndApply(0x2742, 0xc, kSessionTagMess);
 
-    TPicture* coatControl = static_cast<TPicture*>(ResolveControlByTag(kControlTagCoat)); // 'coat'
+    TPicture* coatControl = static_cast<TPicture*>(FindSubView(kControlTagCoat)); // 'coat'
     coatControl->AssertValid();
-    coatControl->SetPictureRsrcID(
-        static_cast<short>(g_pSimMgr->GetPlayerCountry() + 0x120a), 0);
+    coatControl->SetPictureRsrcID(static_cast<short>(g_pSimMgr->GetPlayerCountry() + 0x120a), 0);
     coatControl->Show(1, 0);
-    if (g_pGameFlowState->GetNationStatusCodeForSlotOrActiveNation(-1) != kSessionTagBusy) {
+    if (g_pGameFlowState->GetPlayerStatus(-1) != kSessionTagBusy) {
       SetPictureRsrcID(0x11f9, 0);
     }
     YouHaveNewGameData();
@@ -107,21 +102,17 @@ void TLoungeDialog::DoPostCreate(int arg) {
 
   short messageStringIndex;
   if (g_pGameFlowState->IsSpecialNationDialogModeActive()) {
-    messageStringIndex =
-        g_pGameFlowState->GetNationStatusCodeForSlotOrActiveNation(-1) == kSessionTagBusy ? 0x24
-                                                                                          : 0x10;
+    messageStringIndex = g_pGameFlowState->GetPlayerStatus(-1) == kSessionTagBusy ? 0x24 : 0x10;
   } else {
     messageStringIndex = static_cast<short>(g_pSimMgr->mode == kGamePhaseStartup ? 0x10 : 0x18);
   }
-  ConfigureUiControlStyleValueAndCaptionFromStringResource(
-      static_cast<TStaticText*>(ResolveControlByTag(kSessionTagMess)), 0, 0xe, 0x2b6c, 1, 0x2742,
-      messageStringIndex);
+  ConfigureControlFromStrings(static_cast<TStaticText*>(FindSubView(kSessionTagMess)), 0, 0xe,
+                              0x2b6c, 1, 0x2742, messageStringIndex);
   TNoHilitePicture::DoPostCreate(arg);
 }
 
 // FUNCTION: IMPERIALISM 0x0054db40
-char TLoungeDialog::DoIdle(int action) {
-  (void)action;
+bool TLoungeDialog::DoIdle(int action) {
   bool anyLocalSeat = false;
   for (int nationSlot = 0; nationSlot < TMultiplayerMgr::kMajorNationSessionSlotCount;
        ++nationSlot) {
@@ -132,7 +123,7 @@ char TLoungeDialog::DoIdle(int action) {
     } else if (sessionId == -2) {
       statusIndex = 3;
     } else {
-      switch (g_pGameFlowState->GetNationStatusCodeForSlotOrActiveNation(nationSlot)) {
+      switch (g_pGameFlowState->GetPlayerStatus(nationSlot)) {
       case kSessionTagBusy: // 'busy'
         statusIndex = 0;
         break;
@@ -154,10 +145,9 @@ char TLoungeDialog::DoIdle(int action) {
       }
     }
 
-    TPicture* statusLamp =
-        static_cast<TPicture*>(ResolveControlByTag(kSessionTagRad0 + nationSlot));
+    TPicture* statusLamp = static_cast<TPicture*>(FindSubView(kSessionTagRad0 + nationSlot));
     statusLamp->AssertValid();
-    if (statusLamp->glyphBase84 != kLoungeStatusGlyphIds[statusIndex]) {
+    if (statusLamp->glyphBase != kLoungeStatusGlyphIds[statusIndex]) {
       statusLamp->SetPictureRsrcID(kLoungeStatusGlyphIds[statusIndex], 1);
     }
 
@@ -169,7 +159,7 @@ char TLoungeDialog::DoIdle(int action) {
     }
 
     TDropShadowText* nameLabel =
-        static_cast<TDropShadowText*>(ResolveControlByTag(kControlTagNam0 + nationSlot));
+        static_cast<TDropShadowText*>(FindSubView(kControlTagNam0 + nationSlot));
     nameLabel->AssertValid();
     CString desiredName;
     CString currentName;
@@ -190,15 +180,15 @@ char TLoungeDialog::DoIdle(int action) {
 
   short messageStringIndex;
   if (g_pGameFlowState->IsSpecialNationDialogModeActive()) {
-    if (g_pGameFlowState->GetNationStatusCodeForSlotOrActiveNation(-1) == kSessionTagBusy &&
-        g_pGameFlowState->fieldF4 != 0) {
+    if (g_pGameFlowState->GetPlayerStatus(-1) == kSessionTagBusy &&
+        g_pGameFlowState->networkSavePending != 0) {
       messageStringIndex = 0x24;
-      if (glyphBase84 != 0x11f8) {
+      if (glyphBase != 0x11f8) {
         SetPictureRsrcID(0x11f8, 1);
       }
     } else {
       messageStringIndex = 0x10;
-      if (glyphBase84 != 0x11f9) {
+      if (glyphBase != 0x11f9) {
         SetPictureRsrcID(0x11f9, 1);
       }
     }
@@ -210,10 +200,10 @@ char TLoungeDialog::DoIdle(int action) {
 
   CString messageText;
   g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&messageText, 0x2742, messageStringIndex);
-  TStaticText* messageControl = static_cast<TStaticText*>(ResolveControlByTag(kSessionTagMess));
+  TStaticText* messageControl = static_cast<TStaticText*>(FindSubView(kSessionTagMess));
   messageControl->AssertValid();
   messageControl->SetTextAndMaybeRefresh(&messageText, true);
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x0054dfc0
@@ -244,15 +234,15 @@ void TLoungeDialog::NationalClick(int nationSlot) {
   scanBracketExpressions(g_pSimMgr, &formattedText, static_cast<LPCSTR>(templateText),
                          static_cast<LPCSTR>(nationName));
   if (g_pViewMgr->ModalMessage(formattedText, g_ptLoungeNationReplacementModalMessage, 0, 1)) {
-    g_pGameFlowState->DispatchTaggedGameStateEvent1F20(kSessionTagAced, nationSlot, -2); // 'deca'
-    g_pGameFlowState->ReplaceNationStateForSlotAndRefreshStatus(nationSlot);
+    g_pGameFlowState->SendGameControl(kSessionTagAced, nationSlot, -2); // 'deca'
+    g_pGameFlowState->DehumanizePlayer(nationSlot);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0054e1f0
 void TLoungeDialog::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (commandId == 0x29a) {
-    TView* okayControl = ResolveControlByTag(kControlTagOkay);
+    TView* okayControl = FindSubView(kControlTagOkay);
     okayControl->AssertValid();
     okayControl->ViewEnable(0, 0);
     okayControl->Show(0, 0);
@@ -267,10 +257,9 @@ void TLoungeDialog::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
     unsigned int controlTag = sourceHandler->controlTag;
     if (controlTag == kControlTagCncl || controlTag == kControlTagCanc) { // 'cncl' / 'canc'
       if (g_pGameFlowState->IsSpecialNationDialogModeActive()) {
-        if (g_pGameFlowState->GetNationStatusCodeForSlotOrActiveNation(-1) == kSessionTagBusy) {
-          g_pSimMgr->StartNextPhase(); // 'busy'
-        } else if (g_pViewMgr->DispatchGameStateEventIfLocalizedPromptAccepted(
-                       kControlTagNewg)) { // 'gwen'
+        if (g_pGameFlowState->GetPlayerStatus(-1) == kSessionTagBusy) {
+          g_pSimMgr->StartNextPhase();                                // 'busy'
+        } else if (g_pViewMgr->ConfirmGameControl(kControlTagNewg)) { // 'gwen'
           g_pAmbitApplication->CreateAndQueueTurnEventPacketTagGWEN();
         }
       } else {
@@ -282,12 +271,11 @@ void TLoungeDialog::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
           }
         }
         if (g_pSimMgr->multiplayerSessionRole != kSessionRoleHost || !hasOtherSession ||
-            g_pViewMgr->DispatchGameStateEventIfLocalizedPromptAccepted(
-                kControlTagCgam)) { // 'magc'
+            g_pViewMgr->ConfirmGameControl(kControlTagCgam)) { // 'magc'
           if (g_pSimMgr->multiplayerSessionRole == kSessionRoleHost) {
-            g_pGameFlowState->DispatchTaggedGameStateEvent1F20(kControlTagCgam, -1, -2);
+            g_pGameFlowState->SendGameControl(kControlTagCgam, -1, -2);
           }
-          g_pGameFlowState->ResetLocalUiStateAndShowMultiplayerSetup();
+          g_pGameFlowState->ResetAndShowMultiplayerSetup();
         }
       }
     } else if (controlTag >= kSessionTagRad0 && controlTag <= kSessionTagRad6) { // 'rad0'..'rad6'
@@ -301,34 +289,32 @@ void TLoungeDialog::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
     } else if (controlTag == kControlTagOkay) { // 'okay'
       g_pGameFlowState->CloseLobbyDialogAndEmitTurnEvent3();
     } else if (controlTag == kSessionTagJedi) { // 'jedi'
-      g_pGameFlowState->EmitTurnEvent10ForFlaggedNationSlots();
+      g_pGameFlowState->SendGoAheadMessage();
     }
   }
 
   TControl::DoEvent(commandId, sourceHandler, event);
 }
 
-namespace {
-
-} // namespace
+namespace {} // namespace
 
 // FUNCTION: IMPERIALISM 0x0054e4c0
 void TLoungeDialog::YouHaveNewGameData() {
   TScopedWaitCursor waitCursor;
-  TStaticText* nameControl = RefreshActiveControlThenApplyThemeStyleAndCaption(
-      kControlTagTnam, 0, 0xe, 0x2b6b, 1,
-      static_cast<const char*>(g_pGameFlowState->gameNameString));
+  TStaticText* nameControl =
+      RefreshAndTheme(kControlTagTnam, 0, 0xe, 0x2b6b, 1,
+                      static_cast<const char*>(g_pGameFlowState->gameNameString));
   nameControl->AssertValid();
   ApplyUiTextStyleAndThemeFlags((TDropShadowText*)nameControl, 0, 0xc, 0x2b6b, 0x2b6c);
-  TMapPreviewView* mapControl = static_cast<TMapPreviewView*>(ResolveControlByTag(kControlTagMapP));
+  TMapPreviewView* mapControl = static_cast<TMapPreviewView*>(FindSubView(kControlTagMapP));
   mapControl->AssertValid();
   mapControl->TakeSatellitePhoto(0);
   mapControl->EnhancePhoto();
   CRect mapBounds;
-  mapControl->QueryBounds(&mapBounds);
+  mapControl->GetFrame(&mapBounds);
   RECT invalidBounds = mapBounds;
   InvalidateCityDialogRectRegion(&invalidBounds, 1);
-  TStaticText* messControl = (TStaticText*)ResolveControlByTag(kSessionTagMess);
+  TStaticText* messControl = (TStaticText*)FindSubView(kSessionTagMess);
   messControl->AssertValid();
   CString messageText;
   g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&messageText, 0x2742, 0x10);

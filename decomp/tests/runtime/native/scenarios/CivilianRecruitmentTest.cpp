@@ -107,7 +107,7 @@ protected:
   }
 
 private:
-  enum { kGlobalMapTileCount = 0x1950 };
+  enum { kGlobalMapTileCount = kStrategicTileCount };
   enum { kProvinceRecordCount = 0x180 };
   // Every turn-event cursor resource, which the classifier indexes into.
   enum { kTurnEventCursorCount = 0x36 };
@@ -146,7 +146,7 @@ private:
       return RuntimeActionResult::Failure("the active nation has no city to recruit from");
     }
     const int previousCount = CivilianProbe::CivilianCount(ActiveNation());
-    const int previousUnitId = g_pSimMgr->field_64;
+    const int previousUnitId = g_pSimMgr->lastPersistentUnitId;
     TUnitOrder recruitOrder;
     recruitOrder.IUnitOrder(nation->city, civilianKind, 0, 0, -1, 0, 0, kLowSkillWorkforceMode, 0);
     recruitOrder.quantity = 1;
@@ -156,11 +156,12 @@ private:
       return RuntimeActionResult::Failure(
           "civilian production did not register exactly one recruit");
     }
-    if (g_pSimMgr->field_64 != previousUnitId + 1) {
+    if (g_pSimMgr->lastPersistentUnitId != previousUnitId + 1) {
       return RuntimeActionResult::Failure(
           "civilian production did not allocate exactly one persistent unit id");
     }
-    *outCivilian = CivilianProbe::CivilianWithPersistentId(ActiveNation(), g_pSimMgr->field_64);
+    *outCivilian =
+        CivilianProbe::CivilianWithPersistentId(ActiveNation(), g_pSimMgr->lastPersistentUnitId);
     if (*outCivilian == 0) {
       return RuntimeActionResult::Failure("the produced civilian is not in the nation's roster");
     }
@@ -173,18 +174,18 @@ private:
     if (!produced.Succeeded()) {
       return produced;
     }
-    if (spawnedCivilian->tileIndex06 < 0 || spawnedCivilian->tileIndex06 >= kGlobalMapTileCount) {
+    if (spawnedCivilian->tileIndex < 0 || spawnedCivilian->tileIndex >= kGlobalMapTileCount) {
       return RuntimeActionResult::Failure(
           "the newly allocated civilian has an invalid strategic-map tile");
     }
     const signed char ownerTag =
-        g_pGlobalMapState->terrainStateTable[spawnedCivilian->tileIndex06].ownerNationTag04;
+        g_pGlobalMapState->terrainStateTable[spawnedCivilian->tileIndex].ownerNationTag;
     if (ownerTag < 0 || ownerTag >= kTerrainTypeDescriptorTableCount ||
         g_apTerrainTypeDescriptorTable[ownerTag] == 0) {
       return RuntimeActionResult::Failure(
           "the recruited civilian's tile has no terrain-owner descriptor");
     }
-    if (spawnedCivilian->ownerNationSlot18 != ActiveNation()) {
+    if (spawnedCivilian->ownerNationSlot != ActiveNation()) {
       return RuntimeActionResult::Failure(
           "the produced civilian is not owned by the active nation");
     }
@@ -208,21 +209,22 @@ private:
   short FindProspectorTarget(StrategicTerrainKind terrainKind, bool mustBeEligible) {
     for (short tile = 0; tile < kGlobalMapTileCount; ++tile) {
       const TTerrainStateRecord& terrain = g_pGlobalMapState->terrainStateTable[tile];
-      if (terrain.GetTerrainKind() != terrainKind || terrain.firstCivilianOrder20 != 0 ||
-          tile == spawnedCivilian->tileIndex06 || tile % 0x6c == 0 || tile % 0x6c == 0x6b) {
+      if (terrain.GetTerrainKind() != terrainKind || terrain.firstCivilianOrder != 0 ||
+          tile == spawnedCivilian->tileIndex || tile % kStrategicMapColumns == 0 ||
+          tile % kStrategicMapColumns == 0x6b) {
         continue;
       }
-      if ((terrain.recruitSearchVisited0e == 0) != mustBeEligible) {
+      if ((terrain.recruitSearchVisited == 0) != mustBeEligible) {
         continue;
       }
-      if (mustBeEligible && g_pGlobalMapState->CheckTileProspectingDiscoveryCandidate(tile) == 0) {
+      if (mustBeEligible && g_pGlobalMapState->AreMineralsPresent(tile) == 0) {
         continue;
       }
       if (mustBeEligible) {
         bool hasUndevelopedResource = false;
         for (int edge = 0; edge < 2; ++edge) {
           if (terrain.resourceTypeByEdge[edge] >= 0 &&
-              g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(tile, edge == 0) == 0) {
+              g_pGlobalMapState->GetDevelopmentLevel(tile, edge == 0) == 0) {
             hasUndevelopedResource = true;
           }
         }
@@ -246,7 +248,7 @@ private:
         short band;
         CPoint candidate(x, y);
         mapDialog->ConvertPoint(candidate, column, row, band);
-        short tile = static_cast<short>(ComputeStridedRecordAddress6C(column, row));
+        short tile = static_cast<short>(TileIndexFromColumnRow(column, row));
         if (tile == targetTile) {
           *outPoint = candidate;
           *outBand = band;
@@ -271,8 +273,7 @@ private:
     }
 
     const unsigned short classifiedToken =
-        g_pSelectedCivilianOrderState->LookupCivilianTileOrderCursorTokenByActionIndex(targetTile,
-                                                                                       band);
+        g_pSelectedCivilianOrderState->GetCivilianTileCursor(targetTile, band);
     if (classifiedToken != expectedToken) {
       CString detail;
       detail.Format("the cursor classifier chose %d for tile %d, not the expected %d",
@@ -281,11 +282,11 @@ private:
       return RuntimeActionResult::Failure(detail);
     }
 
-    mapDialog->cursorId4e = 0xffff;
+    mapDialog->cursorId = 0xffff;
     if (!MapInteractionProbe::HoverAtLocalPoint(mapDialog, *outPoint)) {
       return RuntimeActionResult::Failure("the map dialog has no host window to hover over");
     }
-    if (mapDialog->cursorId4e != expectedToken) {
+    if (mapDialog->cursorId != expectedToken) {
       return RuntimeActionResult::Failure("a native hover did not apply the classified cursor");
     }
 
@@ -327,7 +328,7 @@ private:
       CRect mapBounds(0, 0, mapDialog->frameWidth, mapDialog->frameHeight);
       mapDialog->Draw(&mapBounds);
     }
-    return g_pUiAnimator->FindRegisteredAnimationByTag(PointerAddressLong32(spawnedCivilian));
+    return g_pUiAnimator->FindAni(PointerAddressLong32(spawnedCivilian));
   }
 
   int CollectProspectorLegendTargets(short ownerNation, short profile, short* targetTiles) {
@@ -336,9 +337,9 @@ private:
     for (int provinceOrdinal = 1; provinceOrdinal <= provinces->GetSize(); ++provinceOrdinal) {
       Province* province = &g_pGlobalMapState->cityScoreTable[provinces->At(provinceOrdinal)];
       for (int tileOrdinal = 0; tileOrdinal < province->linkedRegionCount; ++tileOrdinal) {
-        short tileIndex = province->linkedTileIndices42[tileOrdinal];
+        short tileIndex = province->linkedTileIndices[tileOrdinal];
         TTerrainStateRecord* terrain = &g_pGlobalMapState->terrainStateTable[tileIndex];
-        if (terrain->recruitSearchVisited0e != 0 ||
+        if (terrain->recruitSearchVisited != 0 ||
             static_cast<unsigned char>(terrain->gateFlag) != profile) {
           continue;
         }
@@ -376,7 +377,7 @@ private:
     short selectedProfile = -1;
     int candidateCount = 0;
     const int visibleColumnCount =
-        g_pTechMgr->orderCapRows277[ActiveNation()].techStatusByTechId[4] == 2 ? 5 : 2;
+        g_pTechMgr->techStatusRows[ActiveNation()].techStatusByTechId[4] == 2 ? 5 : 2;
     for (int column = 0; column < visibleColumnCount; ++column) {
       short profile = g_anTargetTileProfileByCivilianClassAndSlot[5 + column];
       RECT* legendRect = &description->legendRects[profile];
@@ -459,7 +460,7 @@ private:
     if (mapDialog == 0) {
       return RuntimeActionResult::Failure("the strategic map has no map dialog");
     }
-    if (mapDialog->nativeWindow50 == 0 || mapDialog->nativeWindow50->m_hWnd == 0) {
+    if (mapDialog->nativeWindow == 0 || mapDialog->nativeWindow->m_hWnd == 0) {
       return RuntimeActionResult::Failure("the strategic map has no native mouse-routing host");
     }
 
@@ -484,10 +485,10 @@ private:
     }
 
     if (spawnedCivilian->unitOrder != kUnitOrderIdle ||
-        spawnedCivilian->tileIndex06 == targetHillTile) {
+        spawnedCivilian->tileIndex == targetHillTile) {
       CString detail;
       detail.Format("the prospector was not idle before the click: order=%d tile=%d target=%d",
-                    spawnedCivilian->unitOrder, spawnedCivilian->tileIndex06, targetHillTile);
+                    spawnedCivilian->unitOrder, spawnedCivilian->tileIndex, targetHillTile);
       return RuntimeActionResult::Failure(detail);
     }
     short hillBand = 0;
@@ -498,15 +499,14 @@ private:
     mapDialog->NormalClick(targetHillTile, hillBand);
 
     if (spawnedCivilian->unitOrder != kUnitOrderProspect ||
-        spawnedCivilian->tileIndex06 != targetHillTile) {
+        spawnedCivilian->tileIndex != targetHillTile) {
       CString detail;
       detail.Format("the prospector click did not order the survey: order=%d tile=%d target=%d",
-                    spawnedCivilian->unitOrder, spawnedCivilian->tileIndex06, targetHillTile);
+                    spawnedCivilian->unitOrder, spawnedCivilian->tileIndex, targetHillTile);
       return RuntimeActionResult::Failure(detail);
     }
 
-    TCivUnit* tileCivilian =
-        g_pGlobalMapState->GetTileUnitEntryByOwner(targetHillTile, ActiveNation());
+    TCivUnit* tileCivilian = g_pGlobalMapState->GetMyFirstUnit(targetHillTile, ActiveNation());
     TAnimation* animation = RenderAndResolveOrderedProspectorAnimation();
     const bool isCivilianSprite = CivilianProbe::IsCivilianSpriteAnimation(animation);
     const bool hasFramePixels = animation != 0 && AnimationFrameBufferHasPixels(animation);
@@ -532,11 +532,9 @@ private:
     }
 
     TAnimation* animation = RenderAndResolveOrderedProspectorAnimation();
-    TCivUnit* tileCivilian =
-        g_pGlobalMapState->GetTileUnitEntryByOwner(targetHillTile, ActiveNation());
+    TCivUnit* tileCivilian = g_pGlobalMapState->GetMyFirstUnit(targetHillTile, ActiveNation());
     const unsigned short reportCursor =
-        g_pSelectedCivilianOrderState->ResolveCivilianTileSelectionOrReportActionCode(
-            targetHillTile, 0);
+        g_pSelectedCivilianOrderState->GetCivilianTileAction(targetHillTile, 0);
     const bool animationAdvanced =
         animation != 0 && (animation->frameIndex != initialAnimationFrame ||
                            animation->ticksSinceFrameChange != initialAnimationTick);
@@ -576,14 +574,14 @@ private:
     if (spawnedCivilian->unitOrder != kUnitOrderIdle || spawnedCivilian->remainingTurns > 0 ||
         (terrain.pendingDevelopmentFlag & (1 << activeNation)) == 0 ||
         spawnedCivilian->completionMarker != 0x232f ||
-        g_pGlobalMapState->CheckTileProspectingDiscoveryCandidate(targetHillTile) == 0) {
+        g_pGlobalMapState->AreMineralsPresent(targetHillTile) == 0) {
       CString detail;
       detail.Format("prospector completion mismatch: order=%d remaining=%d survey=%d marker=%d "
                     "candidate=%d",
                     spawnedCivilian->unitOrder, spawnedCivilian->remainingTurns,
                     (terrain.pendingDevelopmentFlag & (1 << activeNation)) != 0,
                     spawnedCivilian->completionMarker,
-                    g_pGlobalMapState->CheckTileProspectingDiscoveryCandidate(targetHillTile));
+                    g_pGlobalMapState->AreMineralsPresent(targetHillTile));
       return RuntimeActionResult::Failure(detail);
     }
 
@@ -592,7 +590,7 @@ private:
     for (int edge = 0; edge < 2; ++edge) {
       const short resourceType = terrain.resourceTypeByEdge[edge];
       const int improvementClass =
-          g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(targetHillTile, edge == 0);
+          g_pGlobalMapState->GetDevelopmentLevel(targetHillTile, edge == 0);
       if (resourceType < 0 || improvementClass != 0) {
         continue;
       }
@@ -637,8 +635,9 @@ private:
     int orderableCount = 0;
     for (short tile = 0; tile < kGlobalMapTileCount; ++tile) {
       const TTerrainStateRecord& terrain = g_pGlobalMapState->terrainStateTable[tile];
-      if (tile == spawnedCivilian->tileIndex06 || tile % 0x6c == 0 || tile % 0x6c == 0x6b ||
-          terrain.firstCivilianOrder20 != 0 || terrain.recruitSearchVisited0e != 0 ||
+      if (tile == spawnedCivilian->tileIndex || tile % kStrategicMapColumns == 0 ||
+          tile % kStrategicMapColumns == 0x6b || terrain.firstCivilianOrder != 0 ||
+          terrain.recruitSearchVisited != 0 ||
           (terrain.pendingDevelopmentFlag & (1 << activeNation)) != 0) {
         continue;
       }
@@ -647,7 +646,7 @@ private:
         continue;
       }
       ++nonMineralCount;
-      if (g_pGlobalMapState->CheckTileProspectingDiscoveryCandidate(tile) != 0) {
+      if (g_pGlobalMapState->AreMineralsPresent(tile) != 0) {
         continue;
       }
       ++undiscoveredCount;
@@ -678,14 +677,14 @@ private:
     CPoint targetPoint;
     short targetBand;
     if (!FindVisiblePointForTile(mapDialog, targetSurveyMissTile, &targetPoint, &targetBand) ||
-        g_pSelectedCivilianOrderState->LookupCivilianTileOrderCursorTokenByActionIndex(
-            targetSurveyMissTile, targetBand) != kProspectableCursor) {
+        g_pSelectedCivilianOrderState->GetCivilianTileCursor(targetSurveyMissTile, targetBand) !=
+            kProspectableCursor) {
       return RuntimeActionResult::Failure(
           "the unsuccessful prospecting tile lost its retail cursor route");
     }
     mapDialog->NormalClick(targetSurveyMissTile, targetBand);
     if (spawnedCivilian->unitOrder != kUnitOrderProspect ||
-        spawnedCivilian->tileIndex06 != targetSurveyMissTile) {
+        spawnedCivilian->tileIndex != targetSurveyMissTile) {
       return RuntimeActionResult::Failure(
           "the non-mineral tile did not receive the retail prospecting order");
     }
@@ -705,7 +704,7 @@ private:
         spawnedCivilian->remainingTurns > 0 ||
         (terrain.pendingDevelopmentFlag & (1 << activeNation)) == 0 ||
         IsProspectableResource(terrain.resourceTypeByEdge[0]) ||
-        g_pGlobalMapState->CheckTileProspectingDiscoveryCandidate(targetSurveyMissTile) != 0) {
+        g_pGlobalMapState->AreMineralsPresent(targetSurveyMissTile) != 0) {
       return RuntimeActionResult::Failure(
           "the unsuccessful survey did not produce the retail surveyed state");
     }
@@ -723,7 +722,7 @@ private:
 
   bool IsRetailFarmerWorkableTile(const TTerrainStateRecord& terrain, short nationSlot,
                                   short orderType) {
-    if (terrain.ownerNationTag04 != nationSlot && terrain.secondaryOwnerNationTag != nationSlot) {
+    if (terrain.ownerNationTag != nationSlot && terrain.secondaryOwnerNationTag != nationSlot) {
       return false;
     }
     if (g_abGateFlagQualifies[terrain.gateFlag] == 0) {
@@ -735,7 +734,7 @@ private:
       const signed char resourceType = terrain.resourceTypeByEdge[edge];
       if (resourceType == -1 || g_anResourceTypeRequiredOrderType[resourceType] != orderType ||
           (g_abResourceTypeAlwaysQualifies[resourceType] == 0 &&
-           terrain.ownerNationTag04 != nationSlot)) {
+           terrain.ownerNationTag != nationSlot)) {
         continue;
       }
       const short capability =
@@ -760,7 +759,7 @@ private:
     }
 
     g_pSelectedCivilianOrderState->SelectUnit(farmer, 0);
-    const short nationSlot = farmer->ownerNationSlot18;
+    const short nationSlot = farmer->ownerNationSlot;
     short workableTile = -1;
     short moveTile = -1;
     short prohibitedTile = -1;
@@ -771,19 +770,19 @@ private:
       const TTerrainStateRecord& terrain = g_pGlobalMapState->terrainStateTable[tileIndex];
       const bool expectedWorkable =
           IsRetailFarmerWorkableTile(terrain, nationSlot, farmer->orderType);
-      if ((terrain.recruitSearchVisited0e == 0) != expectedWorkable) {
+      if ((terrain.recruitSearchVisited == 0) != expectedWorkable) {
         ++predicateMismatches;
       }
 
       const int action =
           g_pSelectedCivilianOrderState->ResolveCivilianTileOrderActionCode(tileIndex, 0);
-      TCivUnit* clickedUnit = g_pGlobalMapState->GetTileUnitEntryByOwner(tileIndex, nationSlot);
+      TCivUnit* clickedUnit = g_pGlobalMapState->GetMyFirstUnit(tileIndex, nationSlot);
       const signed char firstResourceType = terrain.resourceTypeByEdge[0];
       const bool firstResourceCanBeImproved =
           firstResourceType >= 0 &&
           g_anResourceTypeRequiredOrderType[firstResourceType] == farmer->orderType &&
           (g_abResourceTypeAlwaysQualifies[firstResourceType] != 0 ||
-           terrain.ownerNationTag04 == nationSlot) &&
+           terrain.ownerNationTag == nationSlot) &&
           static_cast<signed char>(terrain.developmentClassNibbles & 0xf) <
               g_pTechMgr->capabilityValueByNationAndResource[nationSlot][firstResourceType];
       if (expectedWorkable && firstResourceCanBeImproved && clickedUnit == 0 && action == 9 &&
@@ -797,7 +796,7 @@ private:
     }
 
     const int occupiedAction = g_pSelectedCivilianOrderState->ResolveCivilianTileOrderActionCode(
-        spawnedCivilian->tileIndex06, 0);
+        spawnedCivilian->tileIndex, 0);
     if (predicateMismatches != 0 || workableTile == -1 || moveTile == -1 || prohibitedTile == -1 ||
         occupiedAction != 2) {
       CString detail;
@@ -808,15 +807,15 @@ private:
     }
 
     if (g_pSelectedCivilianOrderState->ResolveCivilianTileOrderActionCode(workableTile, 0) != 9 ||
-        g_pSelectedCivilianOrderState->LookupCivilianTileOrderCursorTokenByActionIndex(
-            workableTile, 0) != g_civilianTileOrderCursorTokenTable[9]) {
+        g_pSelectedCivilianOrderState->GetCivilianTileCursor(workableTile, 0) !=
+            g_civilianTileOrderCursorTokenTable[9]) {
       return RuntimeActionResult::Failure(
           "the workable tile did not retain the retail action and cursor route");
     }
 
     targetFarmerTile = workableTile;
-    initialFarmerImprovementClass = static_cast<short>(
-        g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(targetFarmerTile, 0));
+    initialFarmerImprovementClass =
+        static_cast<short>(g_pGlobalMapState->GetDevelopmentLevel(targetFarmerTile, 0));
 
     TMapDialog* mapDialog = MapDialog();
     if (mapDialog == 0) {
@@ -830,12 +829,12 @@ private:
     CPoint targetPoint;
     short targetBand;
     if (!FindVisiblePointForTile(mapDialog, targetFarmerTile, &targetPoint, &targetBand) ||
-        g_pSelectedCivilianOrderState->LookupCivilianTileOrderCursorTokenByActionIndex(
-            targetFarmerTile, targetBand) != g_civilianTileOrderCursorTokenTable[9]) {
+        g_pSelectedCivilianOrderState->GetCivilianTileCursor(targetFarmerTile, targetBand) !=
+            g_civilianTileOrderCursorTokenTable[9]) {
       return RuntimeActionResult::Failure("the improvement tile lost its retail cursor route");
     }
     mapDialog->NormalClick(targetFarmerTile, targetBand);
-    if (farmer->unitOrder != kUnitOrderDevelopResource || farmer->tileIndex06 != targetFarmerTile) {
+    if (farmer->unitOrder != kUnitOrderDevelopResource || farmer->tileIndex != targetFarmerTile) {
       return RuntimeActionResult::Failure(
           "the farmer click did not queue the retail resource improvement order");
     }
@@ -853,8 +852,8 @@ private:
   RuntimeActionResult VerifyFarmerImprovementVisual() {
     TMapDialog* mapDialog = MapDialog();
     const TTerrainStateRecord& terrain = g_pGlobalMapState->terrainStateTable[targetFarmerTile];
-    const short improvementClass = static_cast<short>(
-        g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(targetFarmerTile, 0));
+    const short improvementClass =
+        static_cast<short>(g_pGlobalMapState->GetDevelopmentLevel(targetFarmerTile, 0));
     const short resourceType = terrain.resourceTypeByEdge[0];
     if (mapDialog == 0 || farmer->unitOrder != kUnitOrderIdle || farmer->remainingTurns > 0 ||
         improvementClass != initialFarmerImprovementClass + 1 || resourceType < 0 ||
@@ -891,12 +890,12 @@ private:
 
     TGreatPower* nation = Player();
     char* connectedTiles = 0;
-    nation->BuildTransportLinkedInfluenceMap(&connectedTiles);
+    nation->TraceSupplyRoutes(&connectedTiles);
     short engineerTile = -1;
     int engineerAction = 0;
     for (short tile = 0; tile < kGlobalMapTileCount; ++tile) {
       const TTerrainStateRecord& terrain = g_pGlobalMapState->terrainStateTable[tile];
-      if (terrain.ownerNationTag04 != engineer->ownerNationSlot18 || connectedTiles[tile] == 0) {
+      if (terrain.ownerNationTag != engineer->ownerNationSlot || connectedTiles[tile] == 0) {
         continue;
       }
       engineer->MoveTo(tile);
@@ -931,29 +930,28 @@ private:
   }
 
   RuntimeActionResult VerifyDepotAndMilitaryChain() {
-    const short depotTile = engineer->tileIndex06;
-    const short ownerNation = engineer->ownerNationSlot18;
+    const short depotTile = engineer->tileIndex;
+    const short ownerNation = engineer->ownerNationSlot;
     TGreatPower* nation = g_apNationStates[ownerNation];
     const int oldTownCount = nation->townMarkerList->GetCount();
     const int expectedTownCount =
-        oldTownCount + ((g_pGlobalMapState->terrainStateTable[depotTile].activeFlags1c & 4) == 0);
+        oldTownCount + ((g_pGlobalMapState->terrainStateTable[depotTile].activeFlags & 4) == 0);
     engineer->SetOrders(kUnitOrderBuildDepot, depotTile);
     while (engineer->remainingTurns > 0) {
       engineer->TickCivWorkOrderCountdownAndComplete();
     }
 
-    TTown* depot = g_pGlobalMapState->FindTownMarkerForTileByOwnerNation(depotTile);
+    TTown* depot = g_pGlobalMapState->GetTown(depotTile);
     if (engineer->unitOrder != kUnitOrderIdle || depot == 0 || depot->activeFlag == 0 ||
         depot->transportLinked == 0 || nation->townMarkerList->GetCount() != expectedTownCount ||
-        (g_pGlobalMapState->terrainStateTable[depotTile].activeFlags1c & 0x10) == 0 ||
+        (g_pGlobalMapState->terrainStateTable[depotTile].activeFlags & 0x10) == 0 ||
         engineer->completionMarker != 0x232a) {
       CString detail;
       detail.Format("connected depot mismatch: order=%d town=%d active=%d linked=%d count=%d/%d "
                     "flags=%d marker=%d",
                     engineer->unitOrder, depot != 0, depot != 0 ? depot->activeFlag : -1,
                     depot != 0 ? depot->transportLinked : -1, nation->townMarkerList->GetCount(),
-                    expectedTownCount,
-                    g_pGlobalMapState->terrainStateTable[depotTile].activeFlags1c,
+                    expectedTownCount, g_pGlobalMapState->terrainStateTable[depotTile].activeFlags,
                     engineer->completionMarker);
       return RuntimeActionResult::Failure(detail);
     }

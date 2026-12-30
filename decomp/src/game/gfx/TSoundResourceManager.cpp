@@ -10,7 +10,6 @@
 
 #include <string.h>
 
-// DSOUND.DLL::DirectSoundCreate — imported from the DX5 SDK dsound.lib (linked in CMake).
 extern "C" int __stdcall DirectSoundCreate(void* pcGuidDevice, IDirectSound** ppDS,
                                            void* pUnkOuter);
 
@@ -67,8 +66,7 @@ int TSoundResourceManager::LoadWaveFileByPathAndBuildBuffer(char* filePath, int 
 }
 
 // FUNCTION: IMPERIALISM 0x0049c430
-int TSoundResourceManager::LoadWaveResourceByNumericIdAndBuildBuffer(unsigned int waveId,
-                                                                     int slot) {
+int TSoundResourceManager::LoadWave(unsigned int waveId, int slot) {
   WaveLoadDescriptor desc;
   int failed;
   {
@@ -118,14 +116,14 @@ int TSoundResourceManager::ReadWaveDataAndFormatViaLoaderWithRetry(WaveLoadDescr
 
   int result = m_channels[slot]->Lock(0, m_channelBufferDesc.dwBufferBytes, &audioPtr1,
                                       &audioBytes1, &audioPtr2, &audioBytes2, 0);
-  if (result == (int)DSERR_BUFFERLOST) {
+  if (result == static_cast<int>(DSERR_BUFFERLOST)) {
     m_channels[slot]->Restore();
     result = m_channels[slot]->Lock(0, m_channelBufferDesc.dwBufferBytes, &audioPtr1, &audioBytes1,
                                     &audioPtr2, &audioBytes2, 0);
   }
   if (result == 0) {
     memcpy(audioPtr1, desc->pbWaveData, desc->cbWaveSize);
-    unsigned int fillIndex = (int)desc->cbWaveSize / 2;
+    unsigned int fillIndex = static_cast<int>(desc->cbWaveSize) / 2;
     while (fillIndex < audioBytes1 / 2) {
       ++fillIndex;
       ((short*)audioPtr1)[fillIndex - 1] = 0;
@@ -177,7 +175,7 @@ int TSoundResourceManager::InitializeDirectSoundDeviceAndChannels() {
     return 1;
   }
   if (m_module == 0) {
-    m_module = LoadLibraryExA(g_pImperialismApp->field_DC, 0, LOAD_LIBRARY_AS_DATAFILE);
+    m_module = LoadLibraryExA(g_pImperialismApp->soundLibraryName, 0, LOAD_LIBRARY_AS_DATAFILE);
   }
   m_field34 = DirectSoundCreate(0, &m_device, 0);
   if (m_field34 != 0) {
@@ -198,11 +196,9 @@ int TSoundResourceManager::InitializeDirectSoundDeviceAndChannels() {
   }
   m_field34 = m_device->SetCooperativeLevel(hwnd, DSSCL_NORMAL);
   IDirectSoundBuffer** ppChannel = m_channels;
-  int i = 6;
-  do {
+  for (int i = 0; i < 6; ++i) {
     CreateChannelBuffer(ppChannel);
     ++ppChannel;
-    --i;
-  } while (i != 0);
+  }
   return 1;
 }

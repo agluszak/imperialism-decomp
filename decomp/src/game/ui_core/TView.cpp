@@ -21,34 +21,29 @@
 #include "RuntimeTestDriver.h"
 #endif
 
-// Shared thunks/hooks whose callers interpret the arguments differently are kept in
-// generic repo form (rule 9) with a typed cast at the callsite.
-
 extern "C" CRuntimeClass PTR_s_TView_006495a0;
 
 // FUNCTION: IMPERIALISM 0x00427200
 unsigned short TView::GetCursorID() {
-  return cursorId4e;
+  return cursorId;
 }
+
 // FUNCTION: IMPERIALISM 0x00427220
 void TView::PostRender() {}
 
 // FUNCTION: IMPERIALISM 0x00427240
-void TView::HandleMouseCommandToSelf(CPoint& point, TToolboxEvent* event, CPoint origin) {
-  (void)point;
-  (void)event;
-  (void)origin;
-}
+void TView::HandleMouseCommandToSelf(CPoint& point, TToolboxEvent* event, CPoint origin) {}
 
 // FUNCTION: IMPERIALISM 0x00427260
-void TView::QueryContentBounds(CRect* boundsOut) {
+void TView::GetExtent(CRect* boundsOut) {
   boundsOut->left = 0;
   boundsOut->top = 0;
   boundsOut->right = frameWidth;
   boundsOut->bottom = frameHeight;
 }
+
 // FUNCTION: IMPERIALISM 0x00427290
-void TView::QueryBounds(CRect* boundsOut) {
+void TView::GetFrame(CRect* boundsOut) {
   int width = frameWidth;
   int left = ownerLocalX;
   int height = frameHeight;
@@ -58,10 +53,11 @@ void TView::QueryBounds(CRect* boundsOut) {
   boundsOut->right = width + left;
   boundsOut->bottom = height + top;
 }
+
 // FUNCTION: IMPERIALISM 0x004272d0
 void TView::TranslateRectToWindow(CRect* rect) {
-  TranslatePointToParentChain4D(&rect->TopLeft());
-  TranslatePointToParentChain4D(&rect->BottomRight());
+  LocalToWindow(&rect->TopLeft());
+  LocalToWindow(&rect->BottomRight());
 }
 
 // FUNCTION: IMPERIALISM 0x00427330
@@ -74,27 +70,17 @@ void TView::SuperToLocal(CPoint* point) {
 void TView::GetDrawableQDRect(CRect* rectOut) {
   GetQDExtent(rectOut);
 }
+
 // FUNCTION: IMPERIALISM 0x00430bd0
 int TView::GetEventNumber() {
   return 0;
 }
 
 // FUNCTION: IMPERIALISM 0x00430bf0
-void TView::Draw(RECT* rectBuffer) {
-  (void)rectBuffer;
-}
-
-// Base TView slot 0x47: orphan RET 0x10 stub (real capture on TControl 0x48e640).
+void TView::Draw(RECT* rectBuffer) {}
 
 // FUNCTION: IMPERIALISM 0x00430c10
-void TView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) {
-  (void)point;
-  (void)event;
-  (void)origin;
-}
-
-// TViewChildList's compiler-emitted CList<TView*,TView*>::Serialize body. The real source is
-// the childList template type in TView, not a TView method or TEventHandler record pool.
+void TView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) {}
 
 // FUNCTION: IMPERIALISM 0x00489f60
 TView* TViewChildList::FindByTag(unsigned int tag) {
@@ -120,7 +106,7 @@ void TViewChildList::RemoveByTag(unsigned int tag) {
     }
   }
   if (g_McAppUiFlag_006A1AE0 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0x152);
+    ReportAssertionFailure(g_szMcAppUiSourcePath, 0x152);
   }
 }
 
@@ -137,14 +123,14 @@ IMPLEMENT_DYNCREATE(TView, TEventHandler)
 
 // FUNCTION: IMPERIALISM 0x0048a8e0
 TView::TView()
-    : TEventHandler(), ownerContext(0), absoluteX(0), absoluteY(0), controlValue3c(0), childList(0),
-      stylePayload48(0), inputGateFlag(1), childHitTestFlag(1), cursorId4e(0xffff),
-      nativeWindow50(0), helpState54(1), hoverHelpText(), hoverHelpEnabled5c(0) {}
+    : ownerContext(0), absoluteX(0), absoluteY(0), controlValue(0), childList(0), stylePayload(0),
+      inputGateFlag(1), childHitTestFlag(1), cursorId(0xffff), nativeWindow(0), helpState(1),
+      hoverHelpEnabled(0) {}
 
 // FUNCTION: IMPERIALISM 0x0048a9d0
 TView::~TView() {
   delete childList;
-  delete stylePayload48;
+  delete stylePayload;
 }
 
 // FUNCTION: IMPERIALISM 0x0048aa60
@@ -152,10 +138,8 @@ void TView::InitializeUiResourceEntryFrameAndParent(TView* resourceContext, TVie
                                                     int* offsetLayout, int* sizeLayout,
                                                     int layoutParam6, int layoutParam7,
                                                     int attachFlag) {
-  (void)layoutParam6;
-  (void)layoutParam7;
   if (panel != 0) {
-    nativeWindow50 = panel->nativeWindow50;
+    nativeWindow = panel->nativeWindow;
   }
   controlTag = kControlTagSpSpSpSp;
   enabled = 1;
@@ -170,6 +154,7 @@ void TView::InitializeUiResourceEntryFrameAndParent(TView* resourceContext, TVie
   }
   this->resourceContext = resourceContext;
 }
+
 // FUNCTION: IMPERIALISM 0x0048aaf0
 void TView::DispatchControlEventToChildrenAndSelf(int eventArg) {
   if (childList != 0) {
@@ -181,16 +166,17 @@ void TView::DispatchControlEventToChildrenAndSelf(int eventArg) {
   }
   DoPostCreate(eventArg);
 }
+
 // FUNCTION: IMPERIALISM 0x0048ab70
-void TView::DoPostCreate(int arg) {
-  (void)arg;
-}
+void TView::DoPostCreate(int arg) {}
+
 // FUNCTION: IMPERIALISM 0x0048ab90
 void TView::ForwardMapViewVirtualC4IfPresent(RgnHandle region) {
   if (ownerContext != 0) {
     ownerContext->ForwardMapViewVirtualC4IfPresent(region);
   }
 }
+
 // FUNCTION: IMPERIALISM 0x0048abc0
 void TView::NoOpUiCallback() {}
 
@@ -199,7 +185,7 @@ void TView::AttachChildControl(class TView* child, int flag) {
   child->ownerContext = this;
   child->nextHandler = this;
 
-  if (childList == nullptr) {
+  if (childList == NULL) {
     childList = new TViewChildList();
   }
 
@@ -216,14 +202,14 @@ void TView::AttachChildControl(class TView* child, int flag) {
 
 // Inlines CList<TView*,TView*>::RemoveAt (frees the list's block chain once empty).
 // FUNCTION: IMPERIALISM 0x0048ae60
-void TView::DetachChildFromOwnerList(class TView* child) {
+void TView::RemoveSubView(class TView* child) {
   TViewChildList* list = childList;
   if (list == 0) {
     child->ownerContext = 0;
     return;
   }
 
-  unsigned int tag = static_cast<unsigned int>(child->controlTag);
+  unsigned int tag = child->controlTag;
   POSITION pos = list->GetHeadPosition();
   int found = 0;
   while (pos != NULL) {
@@ -237,7 +223,7 @@ void TView::DetachChildFromOwnerList(class TView* child) {
   }
 
   if (found == 0 && g_McAppUiFlag_006A1AE0 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0x152);
+    ReportAssertionFailure(g_szMcAppUiSourcePath, 0x152);
   }
 
   if (list->IsEmpty()) {
@@ -246,16 +232,18 @@ void TView::DetachChildFromOwnerList(class TView* child) {
   }
   child->ownerContext = 0;
 }
+
 // FUNCTION: IMPERIALISM 0x0048af80
 void TView::SwitchActiveChildAndNotify(class TView* child) {
   if (childList != 0 && childList->GetTail() != child) {
-    DetachChildFromOwnerList(child);
+    RemoveSubView(child);
     AttachChildControl(child, 1);
     child->RefreshControl();
   }
 }
+
 // FUNCTION: IMPERIALISM 0x0048afd0
-class TView* TView::ResolveControlByTag(unsigned int controlTag) {
+class TView* TView::FindSubView(unsigned int controlTag) {
   if (controlTag == static_cast<unsigned int>(this->controlTag)) {
     return this;
   }
@@ -274,13 +262,14 @@ class TView* TView::ResolveControlByTag(unsigned int controlTag) {
   pos = childList->GetHeadPosition();
   while (pos != NULL) {
     TView* child = static_cast<TView*>(childList->GetNext(pos));
-    TView* match = child->ResolveControlByTag(controlTag);
+    TView* match = child->FindSubView(controlTag);
     if (match != 0) {
       return match;
     }
   }
   return 0;
 }
+
 // FUNCTION: IMPERIALISM 0x0048b070
 void TView::ViewEnable(int enabled, int refreshNow) {
   SetEnable(enabled);
@@ -296,7 +285,7 @@ void TView::Free() {
     child->Free();
   }
   if (ownerContext != 0) {
-    ownerContext->DetachChildFromOwnerList(this);
+    ownerContext->RemoveSubView(this);
     ownerContext = 0;
   }
   if (g_pApplication != 0 &&
@@ -326,6 +315,7 @@ TWindow* TView::GetWindow() {
   }
   return 0;
 }
+
 // FUNCTION: IMPERIALISM 0x0048b1a0
 TView* TView::GetRootView() {
   if (ownerContext != 0) {
@@ -333,6 +323,7 @@ TView* TView::GetRootView() {
   }
   return 0;
 }
+
 // FUNCTION: IMPERIALISM 0x0048b1c0
 void TView::Show(int show, int refreshNow) {
   if (show != viewEnabled) {
@@ -342,11 +333,13 @@ void TView::Show(int show, int refreshNow) {
     }
   }
 }
+
 // FUNCTION: IMPERIALISM 0x0048b200
 bool TView::IsActionable() {
-  return g_McAppUiActiveFlag_006950AC != 0 && nativeWindow50 != 0 && viewEnabled != 0 &&
-         ownerContext != 0 && ownerContext->IsActionable();
+  return g_McAppUiActiveFlag != 0 && nativeWindow != 0 && viewEnabled != 0 && ownerContext != 0 &&
+         ownerContext->IsActionable();
 }
+
 // FUNCTION: IMPERIALISM 0x0048b250
 void TView::Locate(const CPoint& position, bool refresh) {
   if (refresh && IsActionable()) {
@@ -365,8 +358,8 @@ void TView::UpdateCoordinates() {
   TView* owner = ownerContext;
   int oldX = absoluteX;
   int oldY = absoluteY;
-  int newX = g_McAppUiDefaultPosX_006A1A60;
-  int newY = g_McAppUiDefaultPosY_006A1A64;
+  int newX = g_McAppUiDefaultPosX;
+  int newY = g_McAppUiDefaultPosY;
   if (owner != 0) {
     newX = owner->absoluteX + ownerLocalX;
     newY = owner->absoluteY + ownerLocalY;
@@ -384,6 +377,7 @@ void TView::UpdateCoordinates() {
     }
   }
 }
+
 // FUNCTION: IMPERIALISM 0x0048b3f0
 void TView::Resize(const CPoint& size, bool refresh) {
   if (refresh) {
@@ -394,8 +388,8 @@ void TView::Resize(const CPoint& size, bool refresh) {
     CRect newRect;
     GetDrawableQDRect(&newRect);
     UnionRect(&newRect, &newRect, &oldRect);
-    if (g_McAppUiActiveFlag_006950AC != 0) {
-      InvalidateRect(nativeWindow50->m_hWnd, &newRect, 0);
+    if (g_McAppUiActiveFlag != 0) {
+      InvalidateRect(nativeWindow->m_hWnd, &newRect, 0);
     }
   } else {
     frameWidth = size.x;
@@ -404,8 +398,8 @@ void TView::Resize(const CPoint& size, bool refresh) {
 }
 
 // FUNCTION: IMPERIALISM 0x0048b4b0
-void TView::InvalidateOffsetRegionUsingChildClipRect(RgnHandle region) {
-  if (nativeWindow50 == 0) {
+void TView::InvalidateRegion(RgnHandle region) {
+  if (nativeWindow == 0) {
     return;
   }
 
@@ -419,14 +413,14 @@ void TView::InvalidateOffsetRegionUsingChildClipRect(RgnHandle region) {
     sourceRegion = static_cast<HRGN>((*region)->rgn);
   }
   HRGN destRegion = static_cast<HRGN>((*localRegion)->rgn.m_hObject);
-  CombineRgn(destRegion, sourceRegion, nullptr, RGN_COPY);
+  CombineRgn(destRegion, sourceRegion, NULL, RGN_COPY);
 
   CPoint cachedPos;
   GetAbsolutePosition(&cachedPos);
   OffsetRgn(destRegion, -cachedPos.x, -cachedPos.y);
 
-  if (g_McAppUiActiveFlag_006950AC != 0) {
-    InvalidateRgn(nativeWindow50->m_hWnd, destRegion, 0);
+  if (g_McAppUiActiveFlag != 0) {
+    InvalidateRgn(nativeWindow->m_hWnd, destRegion, 0);
 #ifdef IMPERIALISM_RUNTIME_TESTS
     RuntimeTestDriver::ObserveDeferred(kObserveInvalidationRequested);
 #endif
@@ -437,8 +431,7 @@ void TView::InvalidateOffsetRegionUsingChildClipRect(RgnHandle region) {
 
 // FUNCTION: IMPERIALISM 0x0048b5f0
 void TView::InvalidateCityDialogRectRegion(RECT* rect, int flag) {
-  (void)flag;
-  if (nativeWindow50 == 0 || nativeWindow50->m_hWnd == 0) {
+  if (nativeWindow == 0 || nativeWindow->m_hWnd == 0) {
     return;
   }
   CRect localRect;
@@ -448,8 +441,8 @@ void TView::InvalidateCityDialogRectRegion(RECT* rect, int flag) {
     CopyRect(&localRect, rect);
     TranslateRectToWindow(&localRect);
   }
-  if (g_McAppUiActiveFlag_006950AC != 0) {
-    InvalidateRect(nativeWindow50->m_hWnd, &localRect, 0);
+  if (g_McAppUiActiveFlag != 0) {
+    InvalidateRect(nativeWindow->m_hWnd, &localRect, 0);
 #ifdef IMPERIALISM_RUNTIME_TESTS
     RuntimeTestDriver::ObserveDeferred(kObserveInvalidationRequested);
 #endif
@@ -457,14 +450,15 @@ void TView::InvalidateCityDialogRectRegion(RECT* rect, int flag) {
 }
 
 // FUNCTION: IMPERIALISM 0x0048b690
-void TView::ValidateControlRectIfWindowActive(RECT* rect) {
-  if (nativeWindow50 != 0 && g_McAppUiActiveFlag_006950AC != 0) {
-    ValidateRect(nativeWindow50->m_hWnd, rect);
+void TView::ValidateVRect(RECT* rect) {
+  if (nativeWindow != 0 && g_McAppUiActiveFlag != 0) {
+    ValidateRect(nativeWindow->m_hWnd, rect);
   }
 }
+
 // FUNCTION: IMPERIALISM 0x0048b6d0
 void TView::RefreshControl() {
-  if (g_McAppUiActiveFlag_006950AC != 0 && nativeWindow50 != 0) {
+  if (g_McAppUiActiveFlag != 0 && nativeWindow != 0) {
     InvalidateCityDialogRectRegion(0, 1);
   }
 }
@@ -475,22 +469,24 @@ void TView::ForceRedraw() {
     ownerContext->ForceRedraw();
     return;
   }
-  if (g_McAppUiUpdateWindowRecursionGuard_006A1AF0 == 0) {
-    g_McAppUiUpdateWindowRecursionGuard_006A1AF0 = 1;
-    if (nativeWindow50 != 0 && g_McAppUiActiveFlag_006950AC != 0) {
-      UpdateWindow(nativeWindow50->m_hWnd);
+  if (g_McAppUiUpdateWindowRecursionGuard == 0) {
+    g_McAppUiUpdateWindowRecursionGuard = 1;
+    if (nativeWindow != 0 && g_McAppUiActiveFlag != 0) {
+      UpdateWindow(nativeWindow->m_hWnd);
     }
-    g_McAppUiUpdateWindowRecursionGuard_006A1AF0 = 0;
+    g_McAppUiUpdateWindowRecursionGuard = 0;
   }
 }
+
 // FUNCTION: IMPERIALISM 0x0048b770
-char TView::PrepareForDrawing() {
-  if (this != g_McAppUiActiveRenderContext_006A1AF4) {
+bool TView::PrepareForDrawing() {
+  if (this != g_McAppUiActiveRenderContext) {
     SetGlobalQuickDrawOrigin(static_cast<short>(absoluteX), static_cast<short>(absoluteY));
-    g_McAppUiActiveRenderContext_006A1AF4 = this;
+    g_McAppUiActiveRenderContext = this;
   }
-  return 1;
+  return true;
 }
+
 // FUNCTION: IMPERIALISM 0x0048b7b0
 int TView::BindMapQuickDrawDc(CDC* paintDc) {
   return BindScopedMapQuickDrawDcHandle(this, paintDc);
@@ -500,32 +496,33 @@ int TView::BindMapQuickDrawDc(CDC* paintDc) {
 void TView::ReleaseMapQuickDrawDc(CDC* paintDc) {
   ReleaseScopedMapQuickDrawDcHandle(this, paintDc);
 }
-// stylePayload48 is freed in ~TView.
+// stylePayload is freed in ~TView.
 // FUNCTION: IMPERIALISM 0x0048b810
 void TView::EnsureStylePayload() {
-  if (stylePayload48 == 0) {
-    stylePayload48 = new TUiStyleBytes();
+  if (stylePayload == 0) {
+    stylePayload = new TUiStyleBytes();
   }
 }
+
 // FUNCTION: IMPERIALISM 0x0048b860
 void TView::PaintOrInvalidateControl(CDC* paintDc) {
   if (paintDc != 0) {
     CRect rect;
-    QueryContentBounds(&rect);
-    PaintVisibleChildrenIntersectingClipRect(&rect, paintDc);
+    GetExtent(&rect);
+    PaintChildren(&rect, paintDc);
     return;
   }
   InvalidateCityDialogRectRegion(0, 0);
 }
 
 // FUNCTION: IMPERIALISM 0x0048b8d0
-void TView::PaintVisibleChildrenIntersectingClipRect(RECT* clipRect, CDC* paintDc) {
-  if (g_McAppUiActiveFlag_006950AC == 0 || !IsActionable() || PrepareForDrawing() == 0) {
+void TView::PaintChildren(RECT* clipRect, CDC* paintDc) {
+  if (g_McAppUiActiveFlag == 0 || !IsActionable() || !PrepareForDrawing()) {
     return;
   }
 
   CRect clippedRect;
-  QueryContentBounds(&clippedRect);
+  GetExtent(&clippedRect);
   if (IntersectRect(&clippedRect, &clippedRect, clipRect) == 0) {
     return;
   }
@@ -547,7 +544,7 @@ void TView::PaintVisibleChildrenIntersectingClipRect(RECT* clipRect, CDC* paintD
       OffsetRect(&childClip, -child->ownerLocalX, -child->ownerLocalY);
       RECT childPaintRect;
       CopyRect(&childPaintRect, &childClip);
-      child->PaintVisibleChildrenIntersectingClipRect(&childPaintRect, paintDc);
+      child->PaintChildren(&childPaintRect, paintDc);
     }
   }
 }
@@ -558,19 +555,20 @@ void TView::TranslatePointToParentChain4E(CPoint* point) {
   point->x += ownerLocalX;
   ownerContext->TranslatePointToParentChain4E(point);
 }
+
 // FUNCTION: IMPERIALISM 0x0048ba80
-void TView::TranslatePointToParentChain4D(CPoint* point) {
+void TView::LocalToWindow(CPoint* point) {
   int offY = ownerLocalY;
   point->x += ownerLocalX;
   point->y += offY;
-  ownerContext->TranslatePointToParentChain4D(point);
+  ownerContext->LocalToWindow(point);
 }
-// Mirror of TranslatePointToParentChain4D/4E above, but subtracts instead of adding.
+// Mirror of LocalToWindow/4E above, but subtracts instead of adding.
 // FUNCTION: IMPERIALISM 0x0048bac0
 void TView::WindowToLocal(CPoint* point) {
   int offY = ownerLocalY;
-  point->x = point->x - ownerLocalX;
-  point->y = point->y - offY;
+  point->x -= ownerLocalX;
+  point->y -= offY;
   ownerContext->WindowToLocal(point);
 }
 
@@ -608,9 +606,10 @@ CRect TView::ViewToQDRect(CRect* inRect) {
   CPoint mapped = ViewToQDPt(&corner);
   return CRect(mapped.x, mapped.y, mapped.x + width, mapped.y + height);
 }
+
 // FUNCTION: IMPERIALISM 0x0048bc30
 void TView::AddControlPosToPoint(int x, int y, CPoint* outPoint) {
-  x = x + absoluteX;
+  x += absoluteX;
   y = absoluteY + y;
   outPoint->x = x;
   outPoint->y = y;
@@ -648,10 +647,9 @@ TView::TView(const TView& source)
     : TEventHandler(source), ownerContext(0), ownerLocalX(source.ownerLocalX),
       ownerLocalY(source.ownerLocalY), absoluteX(source.absoluteX), absoluteY(source.absoluteY),
       frameWidth(source.frameWidth), frameHeight(source.frameHeight),
-      controlValue3c(source.controlValue3c), childList(0), stylePayload48(0),
+      controlValue(source.controlValue), childList(0), stylePayload(0),
       inputGateFlag(source.inputGateFlag), childHitTestFlag(source.childHitTestFlag),
-      nativeWindow50(source.nativeWindow50), helpState54(source.helpState54), hoverHelpText(),
-      hoverHelpEnabled5c(0) {
+      nativeWindow(source.nativeWindow), helpState(source.helpState), hoverHelpEnabled(0) {
   if (source.childList != 0) {
     POSITION position = source.childList->GetHeadPosition();
     while (position != 0) {
@@ -660,18 +658,16 @@ TView::TView(const TView& source)
     }
   }
 }
+
 // FUNCTION: IMPERIALISM 0x0048bef0
 void TView::CopyViewStateFromSource(TView* source) {
-  enabled = source->enabled;
-  viewEnabled = source->viewEnabled;
-  controlTag = source->controlTag;
-  nextHandler = source->nextHandler;
+  CopyHandlerFieldsFrom(source);
   ownerContext = 0;
-  nativeWindow50 = source->nativeWindow50;
+  nativeWindow = source->nativeWindow;
   childList = 0;
-  stylePayload48 = 0;
-  controlValue3c = source->controlValue3c;
-  helpState54 = source->helpState54;
+  stylePayload = 0;
+  controlValue = source->controlValue;
+  helpState = source->helpState;
   ownerLocalX = source->ownerLocalX;
   ownerLocalY = source->ownerLocalY;
   absoluteX = source->absoluteX;
@@ -698,29 +694,26 @@ TObject* TView::ShallowClone() {
 }
 
 // FUNCTION: IMPERIALISM 0x0048c000
-char TView::EvaluateControlInputGate() {
-  if (hoverHelpEnabled5c == 0) {
-    if ((char)inputGateFlag != 0 && IsEnabled() != 0) {
-      return 1;
+bool TView::EvaluateControlInputGate() {
+  if (hoverHelpEnabled == 0) {
+    if (static_cast<char>(inputGateFlag) != 0 && IsEnabled() != 0) {
+      return true;
     }
-    if (HasRenderableParentAndContent() == 0) {
-      return 0;
+    if (!HasRenderableParentAndContent()) {
+      return false;
     }
   }
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x0048c050
-char TView::HasRenderableParentAndContent() {
-  if (childHitTestFlag && childList != 0 && !childList->IsEmpty()) {
-    return 1;
-  }
-  return 0;
+bool TView::HasRenderableParentAndContent() {
+  return childHitTestFlag && childList != 0 && !childList->IsEmpty();
 }
 
 // FUNCTION: IMPERIALISM 0x0048c080
-void TView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* point, RgnHandle hitArg) {
-  if (HasRenderableParentAndContent() != 0) {
+void TView::AdjustCursor(CPoint* point, RgnHandle hitArg) {
+  if (HasRenderableParentAndContent()) {
     if (childList != 0) {
       POSITION pos = childList->GetHeadPosition();
       while (pos != NULL) {
@@ -729,24 +722,21 @@ void TView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* point, R
         CPoint childPoint = *point;
         child->SuperToLocal(&childPoint);
         if (child->PointInBoundsAndActionable(&childPoint) != 0 &&
-            child->EvaluateControlInputGate() != 0) {
-          child->HandleCursorHoverSelectionByChildHitTestAndFallback(&childPoint, hitArg);
+            child->EvaluateControlInputGate()) {
+          child->AdjustCursor(&childPoint, hitArg);
           return;
         }
       }
     }
   }
 
-  if (EmptyRgn(hitArg) != 0 && PrepareForDrawing() != 0) {
+  if (EmptyRgn(hitArg) != 0 && PrepareForDrawing()) {
     DoSetCursor(point, hitArg);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0048c1c0
-void TView::HandleHelp(const CPoint* point, RgnHandle helpRegion) {
-  (void)point;
-  (void)helpRegion;
-}
+void TView::HandleHelp(const CPoint* point, RgnHandle helpRegion) {}
 
 // FUNCTION: IMPERIALISM 0x0048c1e0
 void TView::GetDrawableRegion(RgnHandle clipRegion) {
@@ -757,19 +747,19 @@ void TView::GetDrawableRegion(RgnHandle clipRegion) {
 
 // FUNCTION: IMPERIALISM 0x0048c220
 void TView::SetHoverHelpText(const CString& sharedString) {
-  hoverHelpEnabled5c = 1;
+  hoverHelpEnabled = 1;
   hoverHelpText = sharedString;
 }
 
 // FUNCTION: IMPERIALISM 0x0048c250
 void TView::DoSetCursor(CPoint* point, RgnHandle hitArg) {
-  if (hoverHelpEnabled5c != 0) {
+  if (hoverHelpEnabled != 0) {
     CRect extentStorage;
     CRect quickDrawExtent(*GetQDExtent(&extentStorage));
     RECT hoverHelpRect;
     CopyRect(&hoverHelpRect, &quickDrawExtent);
-    if (g_pCursorControlPanel != nullptr) {
-      g_pCursorControlPanel->SetTextAndLayoutRect(hoverHelpText, &hoverHelpRect);
+    if (g_pCursorControlPanel != NULL) {
+      g_pCursorControlPanel->HotText(hoverHelpText, &hoverHelpRect);
     }
   }
   short cursorId = GetCursorID();
@@ -781,13 +771,14 @@ void TView::DoSetCursor(CPoint* point, RgnHandle hitArg) {
       return;
     }
   }
-  HCURSOR hCursor = LoadCursorA(nullptr, IDC_ARROW);
+  HCURSOR hCursor = LoadCursorA(NULL, IDC_ARROW);
   SetCursor(hCursor);
 }
+
 // FUNCTION: IMPERIALISM 0x0048c380
-void TView::ApplyBounds(CRect* newBounds, bool modeFlag) {
+void TView::SetFrame(CRect* newBounds, bool modeFlag) {
   CRect current;
-  QueryBounds(&current);
+  GetFrame(&current);
   if (EqualRect(newBounds, &current) == 0) {
     if (modeFlag && IsActionable()) {
       InvalidateCityDialogRectRegion(0, 1);
@@ -804,7 +795,7 @@ void TView::ApplyBounds(CRect* newBounds, bool modeFlag) {
 }
 
 // FUNCTION: IMPERIALISM 0x0048c450
-char TView::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) {
+bool TView::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) {
   if (childList != 0) {
     POSITION pos = childList->GetTailPosition();
     while (pos != NULL) {
@@ -813,18 +804,18 @@ char TView::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint or
       CPoint childPoint = point;
       child->SuperToLocal(&childPoint);
       if (child->PointInBoundsAndActionable(&childPoint) != 0 &&
-          child->HandleMouseDown(childPoint, event, origin) != 0) {
-        return 1;
+          child->HandleMouseDown(childPoint, event, origin)) {
+        return true;
       }
     }
   }
 
-  if (PrepareForDrawing() != 0 && IsEnabled() != 0) {
+  if (PrepareForDrawing() && IsEnabled() != 0) {
     CPoint localPoint = point;
     DoMouseCommand(localPoint, event, origin);
-    return 1;
+    return true;
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x0048c590
@@ -843,7 +834,7 @@ char TView::HandleMouseUp(const CPoint& point, TToolboxEvent* event, CPoint orig
     }
   }
 
-  if (PrepareForDrawing() != 0) {
+  if (PrepareForDrawing()) {
     CPoint localPoint = point;
     if (IsEnabled() != 0) {
       HandleMouseCommandToSelf(localPoint, event, origin);
@@ -856,7 +847,7 @@ char TView::HandleMouseUp(const CPoint& point, TToolboxEvent* event, CPoint orig
 // FUNCTION: IMPERIALISM 0x0048c6d0
 char TView::PointInBoundsAndActionable(CPoint* point) {
   CRect bounds;
-  QueryContentBounds(&bounds);
+  GetExtent(&bounds);
   if (IsActionable()) {
     POINT p;
     p.x = point->x;
@@ -867,26 +858,27 @@ char TView::PointInBoundsAndActionable(CPoint* point) {
   }
   return 0;
 }
+
 // FUNCTION: IMPERIALISM 0x0048c750
 void TView::DrawRectangleInCurrentUiContext(const RECT* rect) {
-  if (g_McAppUiDrawGate_006A1AF8 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0x772);
+  if (g_McAppUiDrawGate == 0) {
+    ReportAssertionFailure(g_szMcAppUiSourcePath, 0x772);
   }
   CDC* context = GetActiveQuickDrawDc();
   Rectangle(context->m_hDC, rect->left, rect->top, rect->right, rect->bottom);
 }
+
 // FUNCTION: IMPERIALISM 0x0048c7a0
 void TView::AssertMcAppUiLine1914(int unusedArg) {
-  (void)unusedArg;
   if (g_McAppUiFlag_006A1AFC == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0x77a);
+    ReportAssertionFailure(g_szMcAppUiSourcePath, 0x77a);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0048c7d0
 void TView::AssertMcAppUiLine1922() {
   if (g_McAppUiFlag_006A1B00 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0x782);
+    ReportAssertionFailure(g_szMcAppUiSourcePath, 0x782);
   }
   CRect rectStorage;
   GetDrawableQDRect(&rectStorage);
@@ -903,6 +895,7 @@ CWnd* TView::Open() {
   }
   return 0;
 }
+
 // FUNCTION: IMPERIALISM 0x0048c890
 void TView::Close() {
   if (childList != 0) {
@@ -916,7 +909,7 @@ void TView::Close() {
 
 // FUNCTION: IMPERIALISM 0x0048c900
 void TView::PropagateUiResourceContextRecursive(CWnd* nativeWindow) {
-  nativeWindow50 = nativeWindow;
+  this->nativeWindow = nativeWindow;
   if (childList != 0) {
     POSITION pos = childList->GetHeadPosition();
     while (pos != NULL) {
@@ -928,32 +921,28 @@ void TView::PropagateUiResourceContextRecursive(CWnd* nativeWindow) {
 
 // FUNCTION: IMPERIALISM 0x0048c970
 unsigned short TView::GetHelpState() {
-  return helpState54;
+  return helpState;
 }
+
 // FUNCTION: IMPERIALISM 0x0048c990
 short TView::ContainsMouse(const CPoint& point) {
   CRect bounds;
-  QueryContentBounds(&bounds);
+  GetExtent(&bounds);
   POINT p;
   p.x = point.x;
   p.y = point.y;
   // Returns 3 (not 1) on hit, unlike PointInBoundsAndActionable's near-identical body above.
-  return static_cast<short>(-static_cast<int>(PtInRect(&bounds, p) != 0) & 3);
+  return PtInRect(&bounds, p) ? 3 : 0;
 }
+
 // FUNCTION: IMPERIALISM 0x0048c9e0
-void TView::GoAwayByUser(const CPoint& point) {
-  (void)point;
-}
+void TView::GoAwayByUser(const CPoint& point) {}
+
 // FUNCTION: IMPERIALISM 0x0048ca00
-void TView::MoveByUser(const CPoint& point) {
-  (void)point;
-}
+void TView::MoveByUser(const CPoint& point) {}
+
 // FUNCTION: IMPERIALISM 0x0048ca20
-void TView::ResizeByUser(const CPoint& point) {
-  (void)point;
-}
+void TView::ResizeByUser(const CPoint& point) {}
+
 // FUNCTION: IMPERIALISM 0x0048ca40
-void TView::ZoomByUser(const CPoint& point, short partCode) {
-  (void)point;
-  (void)partCode;
-}
+void TView::ZoomByUser(const CPoint& point, short partCode) {}

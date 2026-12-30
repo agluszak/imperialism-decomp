@@ -33,24 +33,23 @@ void THostGreatPower::WriteTo(TStream* stream) {
 }
 
 // FUNCTION: IMPERIALISM 0x00541080
-char THostGreatPower::ReplyToTradeOffer(NationSlot targetNationSlot, short amount, short price,
+bool THostGreatPower::ReplyToTradeOffer(NationSlot targetNationSlot, short amount, short price,
                                         ResourceKindStorage resourceKind) {
-  if (TGreatPower::ReplyToTradeOffer(targetNationSlot, amount, price, resourceKind) != 0) {
-    g_pGameFlowState->SendTradeOffer(this->nationSlot, targetNationSlot,
-                                                                 amount, price, resourceKind);
-    return 1;
+  if (TGreatPower::ReplyToTradeOffer(targetNationSlot, amount, price, resourceKind)) {
+    g_pGameFlowState->SendTradeOffer(nationSlot, targetNationSlot, amount, price, resourceKind);
+    return true;
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x005410f0
 void THostGreatPower::ReplyToDiplomacyOffers(void) {
   TGreatPower::ReplyToDiplomacyOffers();
 
-  for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
+  for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
     TGreatPower* nation = g_apNationStates[nationSlot];
     if (nation != 0 && !nation->IsRemote()) {
-      g_pGameFlowState->ClearTurnResumeNationPendingBitAndMaybeFlushTelemetry(nationSlot);
+      g_pGameFlowState->CheckInPlayer(nationSlot);
     }
   }
 
@@ -61,16 +60,15 @@ void THostGreatPower::ReplyToDiplomacyOffers(void) {
 
 // FUNCTION: IMPERIALISM 0x00541170
 void THostGreatPower::SorryYouLose(void) {
-  if (nationLostEventDispatched == 0) {
-    g_pGameFlowState->DispatchTaggedGameStateEvent1F20(kControlTagLost, nationSlot | 0xff00, -3);
-    nationLostEventDispatched = 1;
+  if (!nationLostEventDispatched) {
+    g_pGameFlowState->SendGameControl(kControlTagLost, nationSlot | 0xff00, -3);
+    nationLostEventDispatched = true;
   }
 
   short eligibleOtherNationCount = 0;
-  for (int nationIndex = 0; nationIndex < 7; ++nationIndex) {
+  for (int nationIndex = 0; nationIndex < kMajorNationCount; ++nationIndex) {
     TGreatPower* nation = g_apNationStates[nationIndex];
-    if (nationIndex != nationSlot &&
-        g_pSimMgr->ReallyInTheGame(static_cast<short>(nationIndex)) != 0 &&
+    if (nationIndex != nationSlot && g_pSimMgr->ReallyInTheGame(static_cast<short>(nationIndex)) &&
         nation->diplomacyEligibility != 0) {
       ++eligibleOtherNationCount;
     }

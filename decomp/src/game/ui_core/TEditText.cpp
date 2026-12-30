@@ -13,22 +13,22 @@ IMPLEMENT_DYNCREATE(TEditText, TStaticText)
 
 // FUNCTION: IMPERIALISM 0x004903a0
 TEditText::TEditText() : TStaticText() {
-  this->eventNumber60 = 13;
-  this->editWindow = nullptr;
-  this->editFont = nullptr;
+  this->eventNumber = 13;
+  this->editWindow = NULL;
+  this->editFont = NULL;
   this->maxCharacterCount = 0xff;
   this->childHitTestFlag = false;
 }
 
 // FUNCTION: IMPERIALISM 0x004904d0
 TEditText::~TEditText() {
-  if (this->editWindow != nullptr) {
+  if (this->editWindow != NULL) {
     delete this->editWindow;
-    this->editWindow = nullptr;
+    this->editWindow = NULL;
   }
-  if (this->editFont != nullptr) {
+  if (this->editFont != NULL) {
     delete this->editFont;
-    this->editFont = nullptr;
+    this->editFont = NULL;
   }
 }
 
@@ -43,32 +43,32 @@ void TEditText::IEditText(TView* panel, int* offsetLayout, int* sizeLayout,
 // Releases the live edit CWnd and cached font in that order — shared by Free() below.
 // FUNCTION: IMPERIALISM 0x00490650
 void TEditText::Close() {
-  if (editWindow != nullptr) {
+  if (editWindow != NULL) {
     delete editWindow;
-    editWindow = nullptr;
-    if (editFont != nullptr) {
-      delete editFont;
-    }
-    editFont = nullptr;
+    editWindow = NULL;
+
+    delete editFont;
+
+    editFont = NULL;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004906a0
 void TEditText::Draw(RECT* rectBuffer) {
-  if (TEditText::Open() == nullptr) {
+  if (TEditText::Open() == NULL) {
     TStaticText::Draw(rectBuffer);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004906d0
 char TEditText::IsEnabled() {
-  return static_cast<char>(enabled);
+  return enabled;
 }
 
 // FUNCTION: IMPERIALISM 0x004906f0
 void TEditText::SetEnable(char enabled) {
   this->enabled = enabled;
-  if (editWindow != nullptr) {
+  if (editWindow != NULL) {
     editWindow->EnableWindow(enabled);
     return;
   }
@@ -82,7 +82,7 @@ void TEditText::Show(int enabledState, int refreshFlag) {
     if (refreshFlag != 0) {
       RefreshControl();
     }
-    if (editWindow != nullptr) {
+    if (editWindow != NULL) {
       editWindow->ShowWindow(viewEnabled != 0 ? 5 : 0);
       return;
     }
@@ -92,10 +92,10 @@ void TEditText::Show(int enabledState, int refreshFlag) {
 
 // FUNCTION: IMPERIALISM 0x004907a0
 CWnd* TEditText::Open() {
-  if (editWindow == 0 && viewEnabled != 0 && enabled != 0 && nativeWindow50 != 0) {
+  if (editWindow == 0 && viewEnabled != 0 && enabled != 0 && nativeWindow != 0) {
     editWindow = new CMcEditWindow;
     if (editWindow == 0) {
-      FailNilPointerWithAssert(g_szMcAppUiSourcePath_006950B0, 0xdee);
+      FailNilPointerWithAssert(g_szMcAppUiSourcePath, 0xdee);
     }
 
     // ES_LEFT / ES_CENTER / ES_RIGHT follow the static text's own alignment code.
@@ -114,17 +114,17 @@ CWnd* TEditText::Open() {
     }
 
     CRect editBounds;
-    editWindow->CWnd::Create("EDIT", 0, editStyle, *GetQDExtent(&editBounds), nativeWindow50,
+    editWindow->CWnd::Create("EDIT", 0, editStyle, *GetQDExtent(&editBounds), nativeWindow,
                              static_cast<UINT>(controlTag));
 
-    editFont = CreateFontFromPresetAndAttachRegionHandle(&textStyle78);
+    editFont = CreatePresetFont(&textStyle);
     ::SendMessageA(editWindow->m_hWnd, WM_SETFONT,
                    reinterpret_cast<DWORD>(editFont != 0 ? editFont->m_hObject : 0), 0);
     if (text != 0 && text->GetLength() != 0) {
       editWindow->SetWindowText(*text);
     }
     editWindow->ModifyStyleEx(0, WS_EX_CLIENTEDGE, 0);
-    nativeWindow50->ModifyStyle(WS_CLIPCHILDREN, 0, 0);
+    nativeWindow->ModifyStyle(WS_CLIPCHILDREN, 0, 0);
     ::SetWindowLongA(editWindow->m_hWnd, GWL_USERDATA, PointerAddressLong32(this));
     ::SendMessageA(editWindow->m_hWnd, EM_LIMITTEXT, maxCharacterCount, 0);
   }
@@ -132,62 +132,54 @@ CWnd* TEditText::Open() {
 }
 
 // FUNCTION: IMPERIALISM 0x00490a50
-void TEditText::SetEditSelectionAndScrollCaret(short selStart, short selEnd, int unusedFlag) {
-  (void)unusedFlag;
-  if (editWindow != nullptr) {
+void TEditText::SetSelection(short selStart, short selEnd, int unusedFlag) {
+  if (editWindow != NULL) {
     editWindow->SendMessage(0xb1, selStart, selEnd);
     editWindow->SendMessage(0xb7, 0, 0);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00490aa0
-char TEditText::BecomeTarget() {
-  if (editWindow != nullptr) {
+bool TEditText::BecomeTarget() {
+  if (editWindow != NULL) {
     editWindow->SetFocus();
   }
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x00490ad0
 void TEditText::Free() {
-  if (editWindow != nullptr) {
-    delete editWindow;
-    editWindow = nullptr;
-    if (editFont != nullptr) {
-      delete editFont;
-    }
-    editFont = nullptr;
-  }
+  TEditText::Close();
   TView::Free();
 }
 
 // FUNCTION: IMPERIALISM 0x00490bc0
-char TEditText::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) {
-  if (TView::HandleMouseDown(point, event, origin) == 0) {
-    return 0;
+bool TEditText::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) {
+  if (!TView::HandleMouseDown(point, event, origin)) {
+    return false;
   }
-  HandleEvent(eventNumber60, this, 0);
-  return 1;
+  HandleEvent(eventNumber, this, 0);
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x00490c10
 void TEditText::TargetValidationSucceeded() {
-  if (editWindow != nullptr) {
+  if (editWindow != NULL) {
     editWindow->SetFocus();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00490c30
 void TEditText::SelectOwner(unsigned char select) {
-  if (editWindow != nullptr) {
+  if (editWindow != NULL) {
     editWindow->SetFocus();
   }
-  SetEditSelectionAndScrollCaret(0, 0x7fff, select);
+  SetSelection(0, 0x7fff, select);
 }
 
 // FUNCTION: IMPERIALISM 0x00490c70
 void TEditText::GetCurrentText(CString* out) {
-  if (editWindow != nullptr) {
+  if (editWindow != NULL) {
     editWindow->GetWindowText(*out);
     return;
   }
@@ -196,10 +188,7 @@ void TEditText::GetCurrentText(CString* out) {
 
 // FUNCTION: IMPERIALISM 0x00490cb0
 void TEditText::SetJustification(short alignmentCode, bool refreshFlag) {
-  textAlignmentCode = alignmentCode;
-  if (refreshFlag) {
-    PaintOrInvalidateControl(0);
-  }
+  TStaticText::SetJustification(alignmentCode, refreshFlag);
 }
 
 // FUNCTION: IMPERIALISM 0x00490cf0
@@ -223,7 +212,7 @@ void TEditText::InitDialogWindowAndSyncTitleIfChanged(CString* newText, int refr
 // FUNCTION: IMPERIALISM 0x00490e50
 void TEditText::UpdateCoordinates() {
   TView::UpdateCoordinates();
-  if (editWindow != nullptr) {
+  if (editWindow != NULL) {
     RECT clientRect;
     GetClientRect(editWindow->m_hWnd, &clientRect);
     if (clientRect.left != absoluteX || clientRect.top != absoluteY) {

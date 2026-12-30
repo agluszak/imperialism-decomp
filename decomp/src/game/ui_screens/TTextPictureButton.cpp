@@ -7,8 +7,7 @@
 IMPLEMENT_DYNCREATE(TTextPictureButton, TUpDownPictureButton)
 
 // FUNCTION: IMPERIALISM 0x005725d0
-TTextPictureButton::TTextPictureButton()
-    : TUpDownPictureButton(), pointSize98(0), themeCode9A(0), themeCode9C(0) {}
+TTextPictureButton::TTextPictureButton() : pointSize(0), textThemeCode(0), shadowThemeCode(0) {}
 
 // FUNCTION: IMPERIALISM 0x005726a0
 TTextPictureButton::~TTextPictureButton() {}
@@ -19,22 +18,22 @@ void TTextPictureButton::ITextPictureButton(TView* panel, int* offsetLayout, int
                                             short themeCodeA, short themeCodeC) {
   IPicture(panel, offsetLayout, sizeLayout, 5, 5, pictureId);
   buttonText = *text;
-  pointSize98 = pointSize;
-  themeCode9A = themeCodeA;
-  themeCode9C = themeCodeC;
+  this->pointSize = pointSize;
+  textThemeCode = themeCodeA;
+  shadowThemeCode = themeCodeC;
 }
 
 // FUNCTION: IMPERIALISM 0x00572790
 void TTextPictureButton::Draw(RECT* rectBuffer) {
   TPicture::Draw(rectBuffer);
-  int pressedOffset = (controlState64 != 0) ? 1 : 0;
+  int pressedOffset = (controlState != 0) ? 1 : 0;
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, pointSize98, themeCode9C);
+  ApplyTextStyle(0, pointSize, shadowThemeCode);
   COLORREF shadowColor;
-  ResolveUiThemeColor(themeCode9C, &shadowColor);
+  ResolveUiThemeColor(shadowThemeCode, &shadowColor);
   SetQuickDrawColorAndSyncGlobals(shadowColor);
 
-  short textWidth = MeasureTextExtentWithCachedQuickDrawStyle(&buttonText);
+  short textWidth = MeasureText(&buttonText);
   int halfTextWidth = textWidth / 2;
 
   CDC* activeDc = GetActiveQuickDrawDc();
@@ -48,7 +47,7 @@ void TTextPictureButton::Draw(RECT* rectBuffer) {
   DrawTextWithCachedQuickDrawStyleState(&buttonText);
 
   COLORREF textColor;
-  ResolveUiThemeColor(themeCode9A, &textColor);
+  ResolveUiThemeColor(textThemeCode, &textColor);
   SetQuickDrawColorAndSyncGlobals(textColor);
 
   SetQuickDrawTextOriginWithContextOffset(

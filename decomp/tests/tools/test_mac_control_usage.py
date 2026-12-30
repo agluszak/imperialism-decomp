@@ -1,12 +1,44 @@
 from __future__ import annotations
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from tools.workflow.mac_control_usage import build_index, source_module_hints, tag_hints
+from tools.workflow.mac_control_usage import (
+    _source_module_evidence,
+    build_index,
+    source_module_hints,
+    tag_hints,
+)
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class SourceModuleTests(unittest.TestCase):
+    def test_only_whole_symbol_references_count_as_evidence(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "config").mkdir()
+            (root / "config/original_entities.csv").write_text("address|name\n")
+            source = root / "src/game/test.cpp"
+            source.parent.mkdir(parents=True)
+            source.write_text(
+                r"""// FUNCTION: IMPERIALISM 0x1000
+void Init() { Log(mapPathExtra); }
+const char mapPath[] = "C:\\Ambit\\UMap.cpp";
+// FUNCTION: IMPERIALISM 0x2000
+void Show() {
+  const char cityPath[] = "C:\\Ambit\\UCity.cpp";
+  Log(cityPath);
+  Log(mapPath);
+}
+"""
+            )
+            modules = _source_module_evidence(root)["modules"]
+
+        self.assertEqual(modules["UMap.cpp"]["functions"], ["0x00002000"])
+        self.assertEqual(modules["UCity.cpp"]["functions"], ["0x00002000"])
 
 
 class MacControlUsageTests(unittest.TestCase):

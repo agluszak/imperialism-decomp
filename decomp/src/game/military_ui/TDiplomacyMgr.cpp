@@ -1,3 +1,4 @@
+#include "game/nation_domain_types.h"
 #include "game/diplomacy_domain_types.h"
 #include "game/ui_tags_military.h"
 #include "game/gfx/TAmbitApplication.h"
@@ -30,6 +31,7 @@ namespace {
 const unsigned int kTurnEventTagNext = kControlTagNeXT;
 struct ScratchSharedString {
   CString str;
+  // NOOP: verified empty in original 0x004f0245
   ScratchSharedString() {}
 };
 } // namespace
@@ -48,28 +50,25 @@ struct WarTransitionPair {
   short targetNationSlot;
 };
 
-// MATCH: retail sign-extends the minor slot for the needLevelByNation index
-// (movsx eax, bx) while using the full register for the *23 matrix row — hence the
-// short cast at the index only. The tie-break is the codebase LCG idiom
-// ((seed >> 12) & 0x7fff) % 2 (signed mod: cdq/xor/sub/and 1/xor/sub).
+// MATCH: retail sign-extends only the minor-slot index into tradePolicyByNation.
 // FUNCTION: IMPERIALISM 0x00413250
 int TDiplomacyMgr::GetFavoriteTradePartner(int minorNationSlot) {
   int bestScore = 0;
   int selectedNation = -1;
-  for (int majorNation = 0; majorNation < 7; ++majorNation) {
-    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(majorNation)) == 0) {
+  for (int majorNation = 0; majorNation < kMajorNationCount; ++majorNation) {
+    if (!g_pSimMgr->ReallyInTheGame(static_cast<short>(majorNation))) {
       continue;
     }
 
     int score =
         (200 -
-         g_apNationStates[majorNation]->needLevelByNation[static_cast<short>(minorNationSlot)]) *
-        relationStandingScores[minorNationSlot * kNationSlotCount + majorNation];
+         g_apNationStates[majorNation]->tradePolicyByNation[static_cast<short>(minorNationSlot)]) *
+        GetRelationship(minorNationSlot, majorNation);
     if (score > bestScore) {
       selectedNation = majorNation;
       bestScore = score;
     } else if (score == bestScore) {
-      if (g_apTerrainTypeDescriptorTable[minorNationSlot]->IsColonyOf(majorNation) != 0) {
+      if (g_apTerrainTypeDescriptorTable[minorNationSlot]->IsColonyOf(majorNation)) {
         selectedNation = majorNation;
         bestScore = score;
       } else {
@@ -101,9 +100,9 @@ TDiplomacyMgr::TDiplomacyMgr() : relationMatrixBaselineCopy(0), relationMatrixBa
 TDiplomacyMgr::~TDiplomacyMgr() {}
 
 // FUNCTION: IMPERIALISM 0x004ee7a0
-void TDiplomacyMgr::InitializeTDiplomacyTurnStateManagerDefaults() {
+void TDiplomacyMgr::IDiplomacyMgr() {
   TSortedPtrList* queue = new TSortedPtrList();
-  queue->recordSize14 = 4;
+  queue->recordSize = 4;
   pendingWarTransitionQueue = queue;
 
   register int zero = 0;
@@ -120,8 +119,8 @@ void TDiplomacyMgr::InitializeTDiplomacyTurnStateManagerDefaults() {
     --pairCount;
   } while (pairCount != 0);
 
-  congressLeadership.chairmanNationSlot = static_cast<short>(-1);
-  congressLeadership.counterpartNationSlot = static_cast<short>(-1);
+  congressLeadership.chairmanNationSlot = -1;
+  congressLeadership.counterpartNationSlot = -1;
   congressSupport.chairmanSupportCount = static_cast<short>(zero);
   congressSupport.counterpartSupportCount = static_cast<short>(zero);
   congressSupport.neutralCount = static_cast<short>(zero);
@@ -136,8 +135,8 @@ void TDiplomacyMgr::InitializeTDiplomacyTurnStateManagerDefaults() {
     int columnCount = kNationSlotCount;
 
     do {
-      *linearTurnStamp = static_cast<short>(-1);
-      *transposeTurnStamp = static_cast<short>(-1);
+      *linearTurnStamp = -1;
+      *transposeTurnStamp = -1;
 
       ++linearTurnStamp;
       transposeTurnStamp += kNationSlotCount;
@@ -151,7 +150,7 @@ void TDiplomacyMgr::InitializeTDiplomacyTurnStateManagerDefaults() {
 }
 
 // FUNCTION: IMPERIALISM 0x004ee8c0
-void TDiplomacyMgr::RebuildCivilianOrderCompatibilityMatrices() {
+void TDiplomacyMgr::RebuildRelationMatrices() {
   int sourceNation;
   int targetNation;
 
@@ -163,8 +162,8 @@ void TDiplomacyMgr::RebuildCivilianOrderCompatibilityMatrices() {
       relationSideEffectMatrix[reverseIndex] = 0;
 
       short standingScore = 0x5a;
-      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(sourceNation)) != 0 &&
-          g_pSimMgr->ReallyInTheGame(static_cast<short>(targetNation)) != 0) {
+      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(sourceNation)) &&
+          g_pSimMgr->ReallyInTheGame(static_cast<short>(targetNation))) {
         if (sourceNation < 7 && g_apNationStates[sourceNation]->diplomacyEligibility == 0 &&
             g_pSimMgr->difficultyLevel > kDifficultyNormal) {
           standingScore = static_cast<short>(
@@ -181,10 +180,9 @@ void TDiplomacyMgr::RebuildCivilianOrderCompatibilityMatrices() {
     for (targetNation = 7; targetNation < kNationSlotCount; ++targetNation) {
       int pairIndex = sourceNation * kNationSlotCount + targetNation;
       short standingScore = 0x5a;
-      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(sourceNation)) != 0 &&
-          g_pSimMgr->ReallyInTheGame(static_cast<short>(targetNation)) != 0) {
-        standingScore =
-            sourceMinor->IsInConsortiumWith(static_cast<short>(targetNation)) != 0 ? 0x96 : 0x6e;
+      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(sourceNation)) &&
+          g_pSimMgr->ReallyInTheGame(static_cast<short>(targetNation))) {
+        standingScore = sourceMinor->IsInConsortiumWith(targetNation) ? 0x96 : 0x6e;
       }
       relationStandingScores[pairIndex] = standingScore;
       relationPropagationMatrix[pairIndex] = kDiplomacyRelationshipPeace;
@@ -195,8 +193,8 @@ void TDiplomacyMgr::RebuildCivilianOrderCompatibilityMatrices() {
     relationStandingScores[sourceNation * (kNationSlotCount + 1)] = 0xff;
   }
 
-  for (sourceNation = 0; sourceNation < 7; ++sourceNation) {
-    for (targetNation = 0; targetNation < 7; ++targetNation) {
+  for (sourceNation = 0; sourceNation < kMajorNationCount; ++sourceNation) {
+    for (targetNation = 0; targetNation < kMajorNationCount; ++targetNation) {
       int forwardIndex = sourceNation * kNationSlotCount + targetNation;
       int reverseIndex = targetNation * kNationSlotCount + sourceNation;
       if (sourceNation == targetNation) {
@@ -208,13 +206,13 @@ void TDiplomacyMgr::RebuildCivilianOrderCompatibilityMatrices() {
     }
   }
 
-  for (sourceNation = 0; sourceNation < 0x10; ++sourceNation) {
+  for (sourceNation = 0; sourceNation < 16; ++sourceNation) {
     specialRelationSourceSlots[sourceNation] = -1;
     specialRelationTargetSlots[sourceNation] = -1;
   }
 
   if (g_pSimMgr->difficultyLevel == kDifficultyIntroductory) {
-    for (sourceNation = 0; sourceNation < 7; ++sourceNation) {
+    for (sourceNation = 0; sourceNation < kMajorNationCount; ++sourceNation) {
       TGreatPower* sourcePower = g_apNationStates[sourceNation];
       if (sourcePower != 0 && sourcePower->diplomacyEligibility != 0) {
         int firstMinorNation = (abs(rand()) % 4) * 4 + 7;
@@ -234,9 +232,9 @@ void TDiplomacyMgr::RebuildCivilianOrderCompatibilityMatrices() {
   }
 
   if (g_pSimMgr->difficultyLevel > kDifficultyNormal) {
-    for (sourceNation = 0; sourceNation < 7; ++sourceNation) {
+    for (sourceNation = 0; sourceNation < kMajorNationCount; ++sourceNation) {
       if (g_apNationStates[sourceNation]->diplomacyEligibility == 0) {
-        targetNation = abs(rand()) % 0x10 + 7;
+        targetNation = abs(rand()) % 16 + 7;
         int forwardIndex = sourceNation * kNationSlotCount + targetNation;
         int reverseIndex = targetNation * kNationSlotCount + sourceNation;
         relationSideEffectMatrix[forwardIndex] = 1;
@@ -250,9 +248,9 @@ void TDiplomacyMgr::RebuildCivilianOrderCompatibilityMatrices() {
   }
 
   if (g_pSimMgr->difficultyLevel == kDifficultyNighOnImpossible) {
-    for (sourceNation = 0; sourceNation < 7; ++sourceNation) {
+    for (sourceNation = 0; sourceNation < kMajorNationCount; ++sourceNation) {
       if (g_apNationStates[sourceNation]->diplomacyEligibility == 0) {
-        for (targetNation = 0; targetNation < 7; ++targetNation) {
+        for (targetNation = 0; targetNation < kMajorNationCount; ++targetNation) {
           if (g_apNationStates[targetNation]->diplomacyEligibility == 0) {
             relationStandingScores[sourceNation * kNationSlotCount + targetNation] = 0x6e;
             relationStandingScores[targetNation * kNationSlotCount + sourceNation] = 0x6e;
@@ -264,7 +262,7 @@ void TDiplomacyMgr::RebuildCivilianOrderCompatibilityMatrices() {
 }
 
 // FUNCTION: IMPERIALISM 0x004eee60
-void TDiplomacyMgr::RemoveNationSlotAndNotifyPeers_Impl(NationSlot nationSlot) {
+void TDiplomacyMgr::RemoveNationSlotAndNotifyPeers(NationSlot nationSlot) {
   const int row = nationSlot;
   for (int i = 0; i < 7; ++i) {
     if (relationPropagationMatrix[row * kNationSlotCount + i] != kDiplomacyRelationshipWar ||
@@ -287,7 +285,7 @@ void TDiplomacyMgr::RemoveNationSlotAndNotifyPeers_Impl(NationSlot nationSlot) {
 }
 
 // FUNCTION: IMPERIALISM 0x004eef50
-void TDiplomacyMgr::ResetTerrainAdjacencyMatrixRowAndSymmetricLink(NationSlot nationSlot) {
+void TDiplomacyMgr::ResetRelationsOf(NationSlot nationSlot) {
   int row = nationSlot;
   int remaining = kNationSlotCount;
   short* rowCursor = &relationSideEffectMatrix[row * kNationSlotCount];
@@ -318,7 +316,7 @@ void TDiplomacyMgr::ResetTerrainAdjacencyMatrixRowAndSymmetricLink(NationSlot na
 // FUNCTION: IMPERIALISM 0x004ef040
 void TDiplomacyMgr::Free() {
   if (pendingWarTransitionQueue != 0) {
-    pendingWarTransitionQueue->ReleasePtrList();
+    pendingWarTransitionQueue->FreeList();
   }
   pendingWarTransitionQueue = 0;
   delete this;
@@ -359,10 +357,8 @@ void TDiplomacyMgr::ReadFrom(TStream* stream) {
 
   if (g_nSaveFormatVersion > 0x1a) {
     stream->ReadBytes(specialRelationSourceSlots, sizeof(specialRelationSourceSlots));
-    NationSlot* slot = specialRelationSourceSlots;
-    for (int remaining = 0x10; remaining != 0; --remaining) {
-      ByteSwapShortInPlace(slot);
-      ++slot;
+    for (int i = 0; i < 16; ++i) {
+      ByteSwapShortInPlace(&specialRelationSourceSlots[i]);
     }
   }
 
@@ -387,31 +383,27 @@ void TDiplomacyMgr::WriteTo(TStream* stream) {
   WriteShortArrayElems(stream, &congressLeadership.chairmanNationSlot, 2);
   WriteShortArrayElems(stream, &congressSupport.chairmanSupportCount, 3);
 
-  NationSlot* slot = specialRelationSourceSlots;
-  for (int remaining = 0x10; remaining != 0; --remaining) {
-    short value = *slot;
+  for (int i = 0; i < 16; ++i) {
+    short value = specialRelationSourceSlots[i];
     SwapFirstTwoBytesInBuffer(&value);
     stream->WriteBytes(&value, 2);
-    ++slot;
   }
 
   WriteByteSwappedShortArrayToStream(stream, specialRelationTargetSlots, 0x10);
 }
 
 // FUNCTION: IMPERIALISM 0x004ef540
-bool TDiplomacyMgr::IsNationPairAtWar(NationSlot sourceNationSlot, NationSlot targetNationSlot) {
+bool TDiplomacyMgr::AreAtWar(NationSlot sourceNationSlot, NationSlot targetNationSlot) {
   if ((g_apTerrainTypeDescriptorTable[sourceNationSlot] != 0) &&
       (g_apTerrainTypeDescriptorTable[targetNationSlot] != 0)) {
-    return GetNationPairDiplomacyRelationCode(sourceNationSlot, targetNationSlot) ==
-           kDiplomacyRelationshipWar;
+    return GetTreatyStatus(sourceNationSlot, targetNationSlot) == kDiplomacyRelationshipWar;
   }
   return false;
 }
 
 // FUNCTION: IMPERIALISM 0x004ef590
-bool TDiplomacyMgr::IsNationPairRelationTurnStampOutOfDate(NationSlot sourceNationSlot,
-                                                           NationSlot targetNationSlot) {
-  if (!IsNationPairAtWar(sourceNationSlot, targetNationSlot)) {
+bool TDiplomacyMgr::AreInEstablishedWar(NationSlot sourceNationSlot, NationSlot targetNationSlot) {
+  if (!AreAtWar(sourceNationSlot, targetNationSlot)) {
     return false;
   }
   short currentTurn = g_pSimMgr->GetEconomicTurn();
@@ -420,9 +412,9 @@ bool TDiplomacyMgr::IsNationPairRelationTurnStampOutOfDate(NationSlot sourceNati
 }
 
 // FUNCTION: IMPERIALISM 0x004ef600
-bool TDiplomacyMgr::HasAnyWarRelationForNation(NationSlot sourceNationSlot) {
-  for (int targetNationSlot = 0; targetNationSlot < 0x17; ++targetNationSlot) {
-    if (IsNationPairAtWar(sourceNationSlot, targetNationSlot)) {
+bool TDiplomacyMgr::IsAtWarWithAnybody(NationSlot sourceNationSlot) {
+  for (int targetNationSlot = 0; targetNationSlot < kNationSlotCount; ++targetNationSlot) {
+    if (AreAtWar(sourceNationSlot, targetNationSlot)) {
       return true;
     }
   }
@@ -430,9 +422,9 @@ bool TDiplomacyMgr::HasAnyWarRelationForNation(NationSlot sourceNationSlot) {
 }
 
 // FUNCTION: IMPERIALISM 0x004ef650
-bool TDiplomacyMgr::HasAnyWarRelationTurnStampOutOfDateForNation(NationSlot sourceNationSlot) {
-  for (int targetNationSlot = 0; targetNationSlot < 0x17; ++targetNationSlot) {
-    if (IsNationPairRelationTurnStampOutOfDate(sourceNationSlot, targetNationSlot)) {
+bool TDiplomacyMgr::IsInEstablishedWarWithAnybody(NationSlot sourceNationSlot) {
+  for (int targetNationSlot = 0; targetNationSlot < kNationSlotCount; ++targetNationSlot) {
+    if (AreInEstablishedWar(sourceNationSlot, targetNationSlot)) {
       return true;
     }
   }
@@ -440,20 +432,18 @@ bool TDiplomacyMgr::HasAnyWarRelationTurnStampOutOfDateForNation(NationSlot sour
 }
 
 // FUNCTION: IMPERIALISM 0x004ef6a0
-bool TDiplomacyMgr::IsSpecialRelationSourceForMinorNationSlot(NationSlot nationSlot,
-                                                              NationSlot minorNationSlot) {
+bool TDiplomacyMgr::IsMinorSource(NationSlot nationSlot, NationSlot minorNationSlot) {
   return specialRelationSourceSlots[minorNationSlot - 7] == nationSlot;
 }
 
 // FUNCTION: IMPERIALISM 0x004ef6d0
-bool TDiplomacyMgr::IsSpecialRelationTargetForMinorNationSlot(NationSlot nationSlot,
-                                                              NationSlot minorNationSlot) {
+bool TDiplomacyMgr::IsMinorTarget(NationSlot nationSlot, NationSlot minorNationSlot) {
   return specialRelationTargetSlots[minorNationSlot - 7] == nationSlot;
 }
 
 // FUNCTION: IMPERIALISM 0x004ef700
-bool TDiplomacyMgr::ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-    NationSlot sourceNationSlot, NationSlot targetNationSlot, eDipAction action) {
+bool TDiplomacyMgr::IsActionAllowed(NationSlot sourceNationSlot, NationSlot targetNationSlot,
+                                    eDipAction action) {
   bool isValid = false;
   if (targetNationSlot == sourceNationSlot) {
     ReadGlobalTDiplomacyTurnStateManager()->proposalArrayMode = 0xe;
@@ -478,11 +468,11 @@ bool TDiplomacyMgr::ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
       proposalArrayMode = 1;
       return isValid;
     }
-    if (IsNationPairAtWar(sourceNationSlot, targetNationSlot)) {
+    if (AreAtWar(sourceNationSlot, targetNationSlot)) {
       proposalArrayMode = 2;
       return isValid;
     }
-    if (targetNationSlot < 7) {
+    if (targetNationSlot < kMajorNationCount) {
       proposalArrayMode = 0x12;
       return isValid;
     }
@@ -492,12 +482,11 @@ bool TDiplomacyMgr::ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
       proposalArrayMode = 3;
       return isValid;
     }
-    if (IsNationPairAtWar(sourceNationSlot, targetNationSlot)) {
+    if (AreAtWar(sourceNationSlot, targetNationSlot)) {
       proposalArrayMode = 2;
       return isValid;
     }
-    if (GetNationPairDiplomacyRelationCode(sourceNationSlot, targetNationSlot) ==
-        kDiplomacyRelationshipAlliance) {
+    if (GetTreatyStatus(sourceNationSlot, targetNationSlot) == kDiplomacyRelationshipAlliance) {
       proposalArrayMode = 0x11;
       return isValid;
     }
@@ -507,28 +496,28 @@ bool TDiplomacyMgr::ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
       proposalArrayMode = 1;
       return isValid;
     }
-    if (IsNationPairAtWar(sourceNationSlot, targetNationSlot)) {
+    if (AreAtWar(sourceNationSlot, targetNationSlot)) {
       proposalArrayMode = 2;
       return isValid;
     }
-    if (GetNationPairDiplomacyRelationCode(sourceNationSlot, targetNationSlot) ==
+    if (GetTreatyStatus(sourceNationSlot, targetNationSlot) ==
         kDiplomacyRelationshipNonAggressionPact) {
       proposalArrayMode = 0x10;
       return isValid;
     }
-    if (targetNationSlot < 7) {
+    if (targetNationSlot < kMajorNationCount) {
       proposalArrayMode = 0xf;
       return isValid;
     }
     break;
   case kDipActionPeaceTreaty:
-    if (!IsNationPairRelationTurnStampOutOfDate(sourceNationSlot, targetNationSlot)) {
+    if (!AreInEstablishedWar(sourceNationSlot, targetNationSlot)) {
       proposalArrayMode = 5;
       return isValid;
     }
     break;
   case kDipActionDeclareWar:
-    if (IsNationPairAtWar(sourceNationSlot, targetNationSlot)) {
+    if (AreAtWar(sourceNationSlot, targetNationSlot)) {
       proposalArrayMode = 6;
       return isValid;
     }
@@ -548,8 +537,7 @@ bool TDiplomacyMgr::ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
     }
     break;
   case kDipActionBoycott:
-    if (GetNationPairDiplomacyRelationCode(sourceNationSlot, targetNationSlot) ==
-        kDiplomacyRelationshipAlliance) {
+    if (GetTreatyStatus(sourceNationSlot, targetNationSlot) == kDiplomacyRelationshipAlliance) {
       proposalArrayMode = 8;
       return isValid;
     }
@@ -559,11 +547,11 @@ bool TDiplomacyMgr::ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
       proposalArrayMode = 9;
       return isValid;
     }
-    if (IsNationPairAtWar(sourceNationSlot, targetNationSlot)) {
+    if (AreAtWar(sourceNationSlot, targetNationSlot)) {
       proposalArrayMode = 2;
       return isValid;
     }
-    if (g_apNationStates[sourceNationSlot]->treasuryValue10 < 500) {
+    if (g_apNationStates[sourceNationSlot]->treasuryValue < 500) {
       proposalArrayMode = 0x16;
       return isValid;
     }
@@ -577,11 +565,11 @@ bool TDiplomacyMgr::ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
       proposalArrayMode = 0xb;
       return isValid;
     }
-    if (IsNationPairAtWar(sourceNationSlot, targetNationSlot)) {
+    if (AreAtWar(sourceNationSlot, targetNationSlot)) {
       proposalArrayMode = 2;
       return isValid;
     }
-    if (g_apNationStates[sourceNationSlot]->treasuryValue10 < 5000) {
+    if (g_apNationStates[sourceNationSlot]->treasuryValue < 5000) {
       proposalArrayMode = 0x15;
       return isValid;
     }
@@ -594,18 +582,16 @@ bool TDiplomacyMgr::ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
 // FUNCTION: IMPERIALISM 0x004efc30
 bool TDiplomacyMgr::HasAllianceGuardForNationPair(NationSlot nationSlot,
                                                   NationSlot guardedNationSlot) {
-  if (ReadGlobalTDiplomacyTurnStateManager()->HasAnyWarRelationForNation(nationSlot) == 0) {
+  if (ReadGlobalTDiplomacyTurnStateManager()->IsAtWarWithAnybody(nationSlot) == 0) {
     return false;
   }
 
-  int primaryNationSlot = 0;
-  do {
-    if (IsNationPairAtWar(primaryNationSlot, nationSlot) &&
-        !IsNationPairAtWar(guardedNationSlot, primaryNationSlot)) {
+  for (int primaryNationSlot = 0; primaryNationSlot < kMajorNationCount; ++primaryNationSlot) {
+    if (AreAtWar(primaryNationSlot, nationSlot) &&
+        !AreAtWar(guardedNationSlot, primaryNationSlot)) {
       return true;
     }
-    primaryNationSlot++;
-  } while (primaryNationSlot < 7);
+  }
   return false;
 }
 
@@ -621,7 +607,7 @@ void TDiplomacyMgr::SetRelationship(NationSlot sourceNationSlot, NationSlot targ
     return;
   }
 
-  int clampedScore = requestedScore;
+  short clampedScore = requestedScore;
   if (requestedScore < 0) {
     clampedScore = 0;
   }
@@ -629,26 +615,26 @@ void TDiplomacyMgr::SetRelationship(NationSlot sourceNationSlot, NationSlot targ
     clampedScore = 0xff;
   }
   if (requestedScore <= 0x31) {
-    if (!IsNationPairAtWar(sourceNationSlot, targetNationSlot)) {
+    if (!AreAtWar(sourceNationSlot, targetNationSlot)) {
       clampedScore = 0x32;
     } else {
       clampedScore = requestedScore;
     }
-    if (static_cast<short>(clampedScore) < 0) {
+    if (clampedScore < 0) {
       clampedScore = 0;
     }
   }
 
-  *forwardScore = static_cast<short>(clampedScore);
+  *forwardScore = clampedScore;
   int reverseIndex = target * kNationSlotCount + source;
-  relationStandingScores[reverseIndex] = static_cast<short>(clampedScore);
+  relationStandingScores[reverseIndex] = clampedScore;
 
   if (IsGreatPower(sourceNationSlot)) {
     int minorNationSlot = 7;
-    TCountry** terrainCursor = &g_apTerrainTypeDescriptorTable[7];
+    TCountry** terrainCursor = &g_apTerrainTypeDescriptorTable[kMajorNationCount];
     do {
       TMinor* terrain = static_cast<TMinor*>(*terrainCursor);
-      if (terrain != 0 && terrain->IsColonyOf(sourceNationSlot) != 0) {
+      if (terrain != 0 && terrain->IsColonyOf(sourceNationSlot)) {
         SetRelationshipsToMatch(minorNationSlot, sourceNationSlot);
       }
       terrainCursor++;
@@ -658,10 +644,10 @@ void TDiplomacyMgr::SetRelationship(NationSlot sourceNationSlot, NationSlot targ
 
   if (IsGreatPower(targetNationSlot)) {
     int minorNationSlot = 7;
-    TCountry** terrainCursor = &g_apTerrainTypeDescriptorTable[7];
+    TCountry** terrainCursor = &g_apTerrainTypeDescriptorTable[kMajorNationCount];
     do {
       TMinor* terrain = static_cast<TMinor*>(*terrainCursor);
-      if (terrain != 0 && terrain->IsColonyOf(targetNationSlot) != 0) {
+      if (terrain != 0 && terrain->IsColonyOf(targetNationSlot)) {
         SetRelationshipsToMatch(minorNationSlot, targetNationSlot);
       }
       terrainCursor++;
@@ -691,8 +677,8 @@ void TDiplomacyMgr::SetRelationshipsToMatch(NationSlot destinationNationSlot,
 }
 
 // FUNCTION: IMPERIALISM 0x004efeb0
-void TDiplomacyMgr::TerminateAlliance(
-    NationSlot sourceNationSlot, NationSlot targetNationSlot, unsigned char updateMode) {
+void TDiplomacyMgr::TerminateAlliance(NationSlot sourceNationSlot, NationSlot targetNationSlot,
+                                      unsigned char updateMode) {
   SetNationPairDiplomacyRelationCodeFinal(sourceNationSlot, targetNationSlot,
                                           kDiplomacyRelationshipPeace);
   if (updateMode == 1) {
@@ -712,7 +698,7 @@ void TDiplomacyMgr::InflictWarPenalty(NationSlot sourceNationSlot, NationSlot ta
                                       unsigned char updateMode) {
   int source = sourceNationSlot;
   int target = targetNationSlot;
-  short sourceTargetStanding = relationStandingScores[source * kNationSlotCount + target];
+  short sourceTargetStanding = GetRelationship(source, target);
 
   if (updateMode == 1) {
     if (sourceTargetStanding - 0x32 < 0x31) {
@@ -731,13 +717,13 @@ void TDiplomacyMgr::InflictWarPenalty(NationSlot sourceNationSlot, NationSlot ta
   TCountry** terrainCursor = g_apTerrainTypeDescriptorTable;
   do {
     TMinor* candidateTerrain = static_cast<TMinor*>(*terrainCursor);
-    if (g_pSimMgr->ReallyInTheGame(candidateNationSlot) != 0 &&
+    if (g_pSimMgr->ReallyInTheGame(candidateNationSlot) &&
         candidateNationSlot != sourceNationSlot && candidateNationSlot != targetNationSlot &&
         candidateTerrain->encodedNationSlot == -1) {
       int divisorTier;
       if (!IsGreatPower(targetNationSlot)) {
         if (!IsGreatPower(candidateNationSlot)) {
-          divisorTier = candidateTerrain->IsInConsortiumWith(sourceNationSlot) != 0 ? 2 : 4;
+          divisorTier = candidateTerrain->IsInConsortiumWith(sourceNationSlot) ? 2 : 4;
         } else {
           divisorTier = 8;
         }
@@ -745,17 +731,15 @@ void TDiplomacyMgr::InflictWarPenalty(NationSlot sourceNationSlot, NationSlot ta
         divisorTier = IsGreatPower(candidateNationSlot) ? 4 : 8;
       }
 
-      short currentStanding =
-          relationStandingScores[source * kNationSlotCount + candidateNationSlot];
-      short targetCandidateStanding =
-          relationStandingScores[target * kNationSlotCount + candidateNationSlot];
+      short currentStanding = GetRelationship(source, candidateNationSlot);
+      short targetCandidateStanding = GetRelationship(target, candidateNationSlot);
       int candidateAdjustment =
-          ((0x5a - targetCandidateStanding) * sourceTargetStanding) / (divisorTier * 0x32);
+          ((0x5a - targetCandidateStanding) * sourceTargetStanding) / (divisorTier * 50);
       if (static_cast<char>(sourceNationSlot) == 0) {
         candidateAdjustment = static_cast<short>(candidateAdjustment) / 2;
       }
 
-      short delta = static_cast<short>(candidateAdjustment);
+      short delta = candidateAdjustment;
       int appliedDelta = delta;
       if (currentStanding < 0x32) {
         if (delta > 0 && currentStanding + delta > 0x31) {
@@ -798,21 +782,19 @@ void TDiplomacyMgr::ApplyDiplomacyInterNationStatesForTurn() {
     int remaining = 7;
     do {
       if (*nationCursor != 0) {
-        (*nationCursor)->ResetDiplomacyPolicyAndGrantEntriesPreserveRecurringGrants();
+        (*nationCursor)->ResetPolicies();
       }
       --nationCursor;
       --remaining;
     } while (remaining != 0);
   } else {
     TGreatPower** nationCursor = g_apNationStates;
-    int remaining = 7;
-    do {
+    for (int remaining = 0; remaining < 7; ++remaining) {
       if (*nationCursor != 0) {
         (*nationCursor)->FinishDiplomacyPhase();
       }
       ++nationCursor;
-      --remaining;
-    } while (remaining != 0);
+    }
 
     int row = 0;     // major nation
     int rowBase = 0; // row * kNationSlotCount
@@ -843,8 +825,8 @@ void TDiplomacyMgr::ApplyDiplomacyInterNationStatesForTurn() {
                 relationSideEffectMatrix[row + colBase] = 2;
                 g_pNewsMgr->AddTreatyEvent(kInterNationEventEmbassyEstablished, row, col, false);
               } else if (relationCode == kDiplomacyProposalDeclareWar) {
-                if (!IsNationPairAtWar(row, col)) {
-                  g_apNationStates[row]->QueueWarTransitionAndNotifyThirdPartyIfNeeded(col, 4, -1);
+                if (!AreAtWar(row, col)) {
+                  g_apNationStates[row]->DeclareWarOn(col, 4, -1);
                 }
               } else {
                 g_apTerrainTypeDescriptorTable[col]->AddOfferFrom(
@@ -869,7 +851,7 @@ void TDiplomacyMgr::SetLastDiploEffort() {
 }
 
 // FUNCTION: IMPERIALISM 0x004f05c0
-void TDiplomacyMgr::SelectPriorityNationIndicesForMinorCapabilityRows() {
+void TDiplomacyMgr::PickMinorPriorities() {
   TGreatPower** nationSlot = g_apNationStates;
   for (int remaining = 7; remaining != 0; --remaining, ++nationSlot) {
     if (*nationSlot != NULL) {
@@ -915,8 +897,8 @@ void TDiplomacyMgr::SelectPriorityNationIndicesForMinorCapabilityRows() {
               bestOfferNation = gpSlot;
               bestOfferScore = relationVal;
             } else {
-              unsigned int rnd = (unsigned int)relationVal + 0x31 +
-                                 (unsigned int)g_pSimMgr->GetEconomicTurn() + gpSlot;
+              unsigned int rnd = static_cast<unsigned int>(relationVal) + 0x31 +
+                                 static_cast<unsigned int>(g_pSimMgr->GetEconomicTurn()) + gpSlot;
               if (rnd == 0)
                 rnd = randSeed1;
               randSeed1 = rnd * 0x15a4e35 + 1;
@@ -944,8 +926,8 @@ void TDiplomacyMgr::SelectPriorityNationIndicesForMinorCapabilityRows() {
             bestRelationScore = score;
           } else {
             short relationVal = relationStandingScores[standingIndex];
-            unsigned int rnd = (unsigned int)relationVal + 0x31 +
-                               (unsigned int)g_pSimMgr->GetEconomicTurn() + gpSlot;
+            unsigned int rnd = static_cast<unsigned int>(relationVal) + 0x31 +
+                               static_cast<unsigned int>(g_pSimMgr->GetEconomicTurn()) + gpSlot;
             if (rnd == 0)
               rnd = randSeed2;
             randSeed2 = rnd * 0x15a4e35 + 1;
@@ -962,7 +944,7 @@ void TDiplomacyMgr::SelectPriorityNationIndicesForMinorCapabilityRows() {
       int priorOfferNation = specialRelationSourceSlots[minorSlot - 7];
       if (!isOfferTie && priorOfferNation != bestOfferNation && priorOfferNation != -1 &&
           relationSideEffectMatrix[priorOfferNation * kNationSlotCount + minorSlot] >= 1 &&
-          g_pSimMgr->ReallyInTheGame(priorOfferNation) != 0) {
+          g_pSimMgr->ReallyInTheGame(priorOfferNation)) {
         g_apTerrainTypeDescriptorTable[priorOfferNation]->AddNoticeFrom(minorSlot, 0x13a);
       }
       specialRelationSourceSlots[minorSlot - 7] = static_cast<NationSlot>(bestOfferNation);
@@ -970,7 +952,7 @@ void TDiplomacyMgr::SelectPriorityNationIndicesForMinorCapabilityRows() {
     if (bestRelationNation != -1) {
       int priorRelationNation = specialRelationTargetSlots[minorSlot - 7];
       if (!isRelationTie && priorRelationNation != bestRelationNation &&
-          priorRelationNation != -1 && g_pSimMgr->ReallyInTheGame(priorRelationNation) != 0 &&
+          priorRelationNation != -1 && g_pSimMgr->ReallyInTheGame(priorRelationNation) &&
           relationSideEffectMatrix[priorRelationNation * kNationSlotCount + minorSlot] >= 1 &&
           g_apTerrainTypeDescriptorTable[priorRelationNation] != 0) {
         g_apTerrainTypeDescriptorTable[priorRelationNation]->AddNoticeFrom(minorSlot, 0x13b);
@@ -981,29 +963,25 @@ void TDiplomacyMgr::SelectPriorityNationIndicesForMinorCapabilityRows() {
 }
 
 // FUNCTION: IMPERIALISM 0x004f09c0
-void TDiplomacyMgr::QueueNationPairWarTransition(NationSlot sourceNationSlot,
-                                                 NationSlot targetNationSlot) {
+void TDiplomacyMgr::AddDeclarationOfWar(NationSlot sourceNationSlot, NationSlot targetNationSlot) {
   WarTransitionPair pair;
   pair.sourceNationSlot = sourceNationSlot;
   pair.targetNationSlot = targetNationSlot;
   pendingWarTransitionQueue->InsertCopiedRecordAtFrontOfPtrList(&pair);
-  SetNationPairDiplomacyRelationCode(sourceNationSlot, targetNationSlot, kDiplomacyRelationshipWar,
-                                     1);
+  SetTreatyStatus(sourceNationSlot, targetNationSlot, kDiplomacyRelationshipWar, 1);
 }
 
 // FUNCTION: IMPERIALISM 0x004f0a10
-void TDiplomacyMgr::ProcessQueuedWarTransitions() {
+void TDiplomacyMgr::IssueDeclarationsOfWar() {
   if (pendingWarTransitionQueue->GetSize() != 0) {
     bool propagatedTransition = false;
-    WarTransitionPair* pair =
-        static_cast<WarTransitionPair*>(pendingWarTransitionQueue->PeekFirstPtrListEntry());
+    WarTransitionPair* pair = static_cast<WarTransitionPair*>(pendingWarTransitionQueue->First());
     int targetNationSlot = pair->targetNationSlot;
     int sourceNationSlot = pair->sourceNationSlot;
-    pendingWarTransitionQueue->RemovePtrListEntryByOneBasedIndexAndFree(1);
+    pendingWarTransitionQueue->DeleteAt(1);
 
-    if (!IsNationPairAtWar(sourceNationSlot, targetNationSlot)) {
-      SetNationPairDiplomacyRelationCode(sourceNationSlot, targetNationSlot,
-                                         kDiplomacyRelationshipWar, 0);
+    if (!AreAtWar(sourceNationSlot, targetNationSlot)) {
+      SetTreatyStatus(sourceNationSlot, targetNationSlot, kDiplomacyRelationshipWar, 0);
     }
 
     static_cast<TMinor*>(g_apTerrainTypeDescriptorTable[targetNationSlot])
@@ -1014,7 +992,7 @@ void TDiplomacyMgr::ProcessQueuedWarTransitions() {
     g_pNewsMgr->AddTreatyEvent(kInterNationEventWarDeclaredBySubject, sourceNationSlot,
                                targetNationSlot, false);
 
-    if (targetNationSlot < 7) {
+    if (targetNationSlot < kMajorNationCount) {
       g_apNationStates[sourceNationSlot]->AddNoticeFrom(targetNationSlot, 0xc8);
     }
 
@@ -1033,25 +1011,23 @@ void TDiplomacyMgr::ProcessQueuedWarTransitions() {
       }
     } else {
       int otherNationSlot;
-      for (otherNationSlot = 0; otherNationSlot < 7; ++otherNationSlot) {
+      for (otherNationSlot = 0; otherNationSlot < kMajorNationCount; ++otherNationSlot) {
         if (relationPropagationMatrix[targetNationSlot * kNationSlotCount + otherNationSlot] ==
                 kDiplomacyRelationshipAlliance &&
-            !IsNationPairAtWar(otherNationSlot, sourceNationSlot)) {
-          int transitionResult =
-              g_apNationStates[otherNationSlot]->ConsiderWarOfAlliance(
-                  targetNationSlot, sourceNationSlot, 0);
+            !AreAtWar(otherNationSlot, sourceNationSlot)) {
+          int transitionResult = g_apNationStates[otherNationSlot]->ConsiderWarOfAlliance(
+              targetNationSlot, sourceNationSlot, 0);
           propagatedTransition = (transitionResult == 2);
         }
       }
 
-      for (otherNationSlot = 0; otherNationSlot < 7; ++otherNationSlot) {
+      for (otherNationSlot = 0; otherNationSlot < kMajorNationCount; ++otherNationSlot) {
         if (relationPropagationMatrix[sourceNationSlot * kNationSlotCount + otherNationSlot] ==
                 kDiplomacyRelationshipAlliance &&
-            ReadGlobalTDiplomacyTurnStateManager()->IsNationPairAtWar(otherNationSlot,
-                                                                      targetNationSlot) == 0) {
-          int transitionResult =
-              g_apNationStates[otherNationSlot]->ConsiderWarOfAlliance(
-                  targetNationSlot, sourceNationSlot, 1);
+            ReadGlobalTDiplomacyTurnStateManager()->AreAtWar(otherNationSlot, targetNationSlot) ==
+                0) {
+          int transitionResult = g_apNationStates[otherNationSlot]->ConsiderWarOfAlliance(
+              targetNationSlot, sourceNationSlot, 1);
           propagatedTransition = (transitionResult == 2);
         }
       }
@@ -1081,7 +1057,7 @@ void TDiplomacyMgr::ConveneCouncil(char forceOrMode) {
 
   bool forceFullClear = (forceOrMode == 2);
   if (relationCodeMatrix[0] == 0) {
-    InitializeDiplomacyStandingBaselineRandom();
+    RandomizeStandings();
   }
   if (forceFullClear) {
     memset(relationCodeMatrix, 0, sizeof(relationCodeMatrix));
@@ -1097,7 +1073,7 @@ void TDiplomacyMgr::ConveneCouncil(char forceOrMode) {
   int secondSideScore[kNationSlotCount];
   for (int nationSlot = 0; nationSlot < kNationSlotCount; ++nationSlot) {
     TCountry* descriptor = g_apTerrainTypeDescriptorTable[nationSlot];
-    if (descriptor == nullptr) {
+    if (descriptor == NULL) {
       topSideScore[nationSlot] = rand() % 50 + 50;
       secondSideScore[nationSlot] = rand() % 50 + 50;
       continue;
@@ -1105,16 +1081,12 @@ void TDiplomacyMgr::ConveneCouncil(char forceOrMode) {
     short encodedSlot = descriptor->encodedNationSlot;
     if (encodedSlot < 100 || encodedSlot > 199) {
       topSideScore[nationSlot] =
-          (relationStandingScores[topNationSlot * kNationSlotCount + nationSlot] * 100 / 255 +
-           topPower) /
-          2;
+          (GetRelationship(topNationSlot, nationSlot) * 100 / 255 + topPower) / 2;
       secondSideScore[nationSlot] =
-          (relationStandingScores[secondNationSlot * kNationSlotCount + nationSlot] * 100 / 255 +
-           secondPower) /
-          2;
+          (GetRelationship(secondNationSlot, nationSlot) * 100 / 255 + secondPower) / 2;
     } else {
-      short homeTile = static_cast<short>(descriptor->homeTileIndex);
-      int ownerNation = g_pGlobalMapState->terrainStateTable[homeTile].ownerNationTag04;
+      short homeTile = descriptor->homeTileIndex;
+      int ownerNation = g_pGlobalMapState->terrainStateTable[homeTile].ownerNationTag;
       topSideScore[nationSlot] = (ownerNation == topNationSlot) ? 1 : rand() % 50 + 50;
       secondSideScore[nationSlot] = (ownerNation == secondNationSlot) ? 1 : rand() % 50 + 50;
     }
@@ -1129,14 +1101,14 @@ void TDiplomacyMgr::ConveneCouncil(char forceOrMode) {
   for (int tileIndex = 0; tileIndex < kDiplomacyPairMatrixEntries; ++tileIndex) {
     pendingPolicyTierMatrix[tileIndex] = -1;
     Province* cityRecord = &g_pGlobalMapState->cityScoreTable[tileIndex];
-    int ownerNationCode = cityRecord->ownerNationCode00;
+    int ownerNationCode = cityRecord->ownerNationCode;
     if (ownerNationCode == -1) {
       continue;
     }
 
     int topScore;
     int secondScore;
-    if (cityRecord->formerOwnerNationCode01 < 7) {
+    if (cityRecord->formerOwnerNationCode < kMajorNationCount) {
       topScore =
           (comparativePowerRows[topNationSlot][0] + comparativePowerRows[topNationSlot][3]) / 2;
       secondScore =
@@ -1147,7 +1119,7 @@ void TDiplomacyMgr::ConveneCouncil(char forceOrMode) {
       secondScore = secondSideScore[ownerNationCode];
       if (ownerNationCode > 6 && cityRecord->linkedRegionCount > 0) {
         for (int i = 0; i < cityRecord->linkedRegionCount; ++i) {
-          short linkedTile = cityRecord->linkedTileIndices42[i];
+          short linkedTile = cityRecord->linkedTileIndices[i];
           int secondaryOwner =
               g_pGlobalMapState->terrainStateTable[linkedTile].secondaryOwnerNationTag;
           if (secondaryOwner == topNationSlot) {
@@ -1209,10 +1181,10 @@ void TDiplomacyMgr::ConveneCouncil(char forceOrMode) {
     }
   }
 
-  int neutralCount = totalOwnedCount - topSideCount - secondSideCount;
+  short neutralCount = totalOwnedCount - topSideCount - secondSideCount;
   congressSupport.chairmanSupportCount = static_cast<short>(topSideCount);
   congressSupport.counterpartSupportCount = static_cast<short>(secondSideCount);
-  congressSupport.neutralCount = static_cast<short>(neutralCount);
+  congressSupport.neutralCount = neutralCount;
 
   int winnerNationSlot = -1;
   if (secondSideCount < topSideCount) {
@@ -1242,9 +1214,9 @@ void TDiplomacyMgr::ConveneCouncil(char forceOrMode) {
 }
 
 // FUNCTION: IMPERIALISM 0x004f1570
-void TDiplomacyMgr::InitializeDiplomacyStandingBaselineRandom() {
+void TDiplomacyMgr::RandomizeStandings() {
   for (int cityIndex = 0; cityIndex < kDiplomacyPairMatrixEntries; ++cityIndex) {
-    signed char formerOwner = g_pGlobalMapState->cityScoreTable[cityIndex].formerOwnerNationCode01;
+    signed char formerOwner = g_pGlobalMapState->cityScoreTable[cityIndex].formerOwnerNationCode;
     if (formerOwner == -1) {
       continue;
     }
@@ -1252,12 +1224,12 @@ void TDiplomacyMgr::InitializeDiplomacyStandingBaselineRandom() {
     if (formerOwner < 7) {
       baseline = 14;
       for (int i = 0; i < 3; ++i) {
-        baseline = static_cast<short>(baseline + rand() % 6);
+        baseline += rand() % 6;
       }
     } else {
       baseline = 8;
       for (int i = 0; i < 3; ++i) {
-        baseline = static_cast<short>(baseline + rand() % 4);
+        baseline += rand() % 4;
       }
     }
     relationCodeMatrix[cityIndex] = baseline;
@@ -1265,16 +1237,15 @@ void TDiplomacyMgr::InitializeDiplomacyStandingBaselineRandom() {
 }
 
 // FUNCTION: IMPERIALISM 0x004f1630
-void TDiplomacyMgr::ChooseCandidates(int* topNationSlot,
-                                                             int* secondNationSlot) {
-  RecomputeNationComparativePowerMetrics();
+void TDiplomacyMgr::ChooseCandidates(int* topNationSlot, int* secondNationSlot) {
+  CalculateRatings();
 
-  int nationSlotOrder[7];
+  int nationSlotOrder[kMajorNationCount];
   int powerScore[7];
-  for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
+  for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
     nationSlotOrder[nationSlot] = nationSlot;
     int sum = 0;
-    if (g_apTerrainTypeDescriptorTable[nationSlot] != nullptr) {
+    if (g_apTerrainTypeDescriptorTable[nationSlot] != NULL) {
       for (int metric = 0; metric < 4; ++metric) {
         sum += comparativePowerRows[nationSlot][metric];
       }
@@ -1308,7 +1279,7 @@ void TDiplomacyMgr::ChooseCandidates(int* topNationSlot,
 }
 
 // FUNCTION: IMPERIALISM 0x004f1760
-void TDiplomacyMgr::RecomputeNationComparativePowerMetrics() {
+void TDiplomacyMgr::CalculateRatings() {
   int maxCommodity = 1;
   int maxTerritory = 1;
   int maxTech = 1;
@@ -1318,15 +1289,15 @@ void TDiplomacyMgr::RecomputeNationComparativePowerMetrics() {
   int techScore[7];
   int i;
   for (i = 0; i < 7; i++) {
-    if (g_pSimMgr->ReallyInTheGame(i) == 0) {
+    if (!g_pSimMgr->ReallyInTheGame(i)) {
       continue;
     }
-    int army = g_apNationStates[i]->ComputeNationNavyOrderWeightedMovementScore() + 0x1f4;
+    int army = g_apNationStates[i]->GetNavalMobility() + 0x1f4;
     comparativePowerRows[i][0] = army;
     if (army > maxArmy) {
       maxArmy = army;
     }
-    int relation = g_apNationStates[i]->RecomputeNationComparativePowerMetrics_Impl();
+    int relation = g_apNationStates[i]->GetDiplomacyScore();
     comparativePowerRows[i][1] = relation;
     if (relation > maxRelation) {
       maxRelation = relation;
@@ -1349,7 +1320,7 @@ void TDiplomacyMgr::RecomputeNationComparativePowerMetrics() {
     }
   }
   for (i = 0; i < 7; i++) {
-    if (g_pSimMgr->ReallyInTheGame(i) != 0) {
+    if (g_pSimMgr->ReallyInTheGame(i)) {
       comparativePowerRows[i][0] = comparativePowerRows[i][0] * 100 / maxArmy;
       comparativePowerRows[i][1] = comparativePowerRows[i][1] * 100 / maxRelation;
       comparativePowerRows[i][3] = comparativePowerRows[i][3] * 100 / maxCommodity;
@@ -1368,15 +1339,15 @@ void TDiplomacyMgr::RecomputeNationComparativePowerMetrics() {
 }
 
 // FUNCTION: IMPERIALISM 0x004f1970
-bool TDiplomacyMgr::HasNationPairNeedLevel300(NationSlot sourceNation, NationSlot targetNation) {
+bool TDiplomacyMgr::IsBoycott(NationSlot sourceNation, NationSlot targetNation) {
   int source = sourceNation;
   int target = targetNation;
   TCountry* sourceCountry = g_apTerrainTypeDescriptorTable[source];
-  if (sourceCountry->needLevelByNation[target] == 300) {
+  if (sourceCountry->tradePolicyByNation[target] == kTradePolicyBoycott) {
     return true;
   }
   TCountry* targetCountry = g_apTerrainTypeDescriptorTable[target];
-  return targetCountry->needLevelByNation[source] == 300;
+  return targetCountry->tradePolicyByNation[source] == kTradePolicyBoycott;
 }
 
 // FUNCTION: IMPERIALISM 0x004f19c0
@@ -1384,7 +1355,7 @@ DiplomacyRelationshipNotch TDiplomacyMgr::GetRelationshipNotch(NationSlot source
                                                                NationSlot targetNationSlot) {
   int source = sourceNationSlot;
   int target = targetNationSlot;
-  short standingScore = relationStandingScores[source * kNationSlotCount + target];
+  short standingScore = GetRelationship(source, target);
   if (standingScore <= 0x14) {
     return kDiplomacyRelationshipNotchThrough20;
   }
@@ -1413,9 +1384,8 @@ DiplomacyRelationshipNotch TDiplomacyMgr::GetRelationshipNotch(NationSlot source
 }
 
 // FUNCTION: IMPERIALISM 0x004f1a80
-void TDiplomacyMgr::GetTreatyStatusText(NationSlot sourceNationSlot,
-                                                             NationSlot targetNationSlot,
-                                                             CString* treatyName) {
+void TDiplomacyMgr::GetTreatyStatusText(NationSlot sourceNationSlot, NationSlot targetNationSlot,
+                                        CString* treatyName) {
   DiplomacyRelationship relationship = static_cast<DiplomacyRelationship>(
       relationPropagationMatrix[sourceNationSlot * kNationSlotCount + targetNationSlot]);
   switch (relationship) {
@@ -1429,9 +1399,8 @@ void TDiplomacyMgr::GetTreatyStatusText(NationSlot sourceNationSlot,
 }
 
 // FUNCTION: IMPERIALISM 0x004f1b10
-DiplomacyRelationshipStorage
-TDiplomacyMgr::GetNationPairDiplomacyRelationCode(NationSlot sourceNationSlot,
-                                                  NationSlot targetNationSlot) {
+DiplomacyRelationshipStorage TDiplomacyMgr::GetTreatyStatus(NationSlot sourceNationSlot,
+                                                            NationSlot targetNationSlot) {
   return (&relationPropagationMatrix[sourceNationSlot * kNationSlotCount])[targetNationSlot];
 }
 
@@ -1439,14 +1408,13 @@ TDiplomacyMgr::GetNationPairDiplomacyRelationCode(NationSlot sourceNationSlot,
 void TDiplomacyMgr::SetNationPairDiplomacyRelationCodeFinal(
     NationSlot sourceNationSlot, NationSlot targetNationSlot,
     DiplomacyRelationshipStorage relationship) {
-  SetNationPairDiplomacyRelationCode(sourceNationSlot, targetNationSlot, relationship, 1);
+  SetTreatyStatus(sourceNationSlot, targetNationSlot, relationship, 1);
 }
 
 // FUNCTION: IMPERIALISM 0x004f1b70
-void TDiplomacyMgr::SetNationPairDiplomacyRelationCode(NationSlot sourceNationSlot,
-                                                       NationSlot targetNationSlot,
-                                                       DiplomacyRelationshipStorage relationship,
-                                                       unsigned char updateMode) {
+void TDiplomacyMgr::SetTreatyStatus(NationSlot sourceNationSlot, NationSlot targetNationSlot,
+                                    DiplomacyRelationshipStorage relationship,
+                                    unsigned char updateMode) {
   int source = sourceNationSlot;
   int target = targetNationSlot;
   int forwardIndex = source * kNationSlotCount + target;
@@ -1462,11 +1430,11 @@ void TDiplomacyMgr::SetNationPairDiplomacyRelationCode(NationSlot sourceNationSl
   relationTurnStampMatrix[reverseIndex] = g_pSimMgr->GetEconomicTurn();
 
   if (IsGreatPower(sourceNationSlot)) {
-    g_apNationStates[source]->DispatchNationDiplomacySlotActionByMode(
+    g_apNationStates[source]->TellColoniesAboutNewTreaty(
         target, static_cast<DiplomacyRelationship>(relationship));
   }
   if (IsGreatPower(targetNationSlot)) {
-    g_apNationStates[target]->DispatchNationDiplomacySlotActionByMode(
+    g_apNationStates[target]->TellColoniesAboutNewTreaty(
         source, static_cast<DiplomacyRelationship>(relationship));
   }
 
@@ -1494,10 +1462,10 @@ void TDiplomacyMgr::SetNationPairDiplomacyRelationCode(NationSlot sourceNationSl
     if ((IsGreatPower(sourceNationSlot)) && (IsGreatPower(targetNationSlot))) {
       relationSideEffectMatrix[forwardIndex] = 2;
       relationSideEffectMatrix[reverseIndex] = 2;
-      g_apTerrainTypeDescriptorTable[source]->SetTradePolicyTo(
-          static_cast<NationSlot>(targetNationSlot), 100);
-      g_apTerrainTypeDescriptorTable[target]->SetTradePolicyTo(
-          static_cast<NationSlot>(sourceNationSlot), 100);
+      g_apTerrainTypeDescriptorTable[source]->SetTradePolicyTo(targetNationSlot,
+                                                               kTradePolicyNormal);
+      g_apTerrainTypeDescriptorTable[target]->SetTradePolicyTo(sourceNationSlot,
+                                                               kTradePolicyNormal);
       return;
     }
     break;
@@ -1510,8 +1478,8 @@ void TDiplomacyMgr::SetNationPairDiplomacyRelationCode(NationSlot sourceNationSl
     if ((sourceTerrain->encodedNationSlot == -1) && (targetTerrain->encodedNationSlot < 200)) {
       g_pNewsMgr->AddTreatyEvent(kInterNationEventWarWithIndependentMinor, source, target, false);
     }
-    sourceTerrain->SetTradePolicyTo(static_cast<NationSlot>(targetNationSlot), 300);
-    targetTerrain->SetTradePolicyTo(static_cast<NationSlot>(sourceNationSlot), 300);
+    sourceTerrain->SetTradePolicyTo(targetNationSlot, kTradePolicyBoycott);
+    targetTerrain->SetTradePolicyTo(sourceNationSlot, kTradePolicyBoycott);
     relationSideEffectMatrix[forwardIndex] = 0;
     relationSideEffectMatrix[reverseIndex] = 0;
     if (IsGreatPower(sourceNationSlot)) {
@@ -1529,15 +1497,14 @@ void TDiplomacyMgr::SetNationPairDiplomacyRelationCode(NationSlot sourceNationSl
 }
 
 // FUNCTION: IMPERIALISM 0x004f1f20
-short TDiplomacyMgr::GetEmbassyStatus(int sourceNationSlot,
-                                                         int targetNationSlot) {
+short TDiplomacyMgr::GetEmbassyStatus(int sourceNationSlot, int targetNationSlot) {
   short* row = &relationSideEffectMatrix[sourceNationSlot * kNationSlotCount];
   return row[targetNationSlot];
 }
 
 // FUNCTION: IMPERIALISM 0x004f1f50
 bool TDiplomacyMgr::IsGreatPower(NationSlot nationSlot) {
-  return nationSlot < 7;
+  return nationSlot < kMajorNationCount;
 }
 
 // FUNCTION: IMPERIALISM 0x004f1f70
@@ -1558,7 +1525,7 @@ void TDiplomacyMgr::BuildRelationshipList(NationSlot sourceNationSlot, short pri
     return;
   }
 
-  int candidateIndex = static_cast<short>(candidateNationSlot);
+  int candidateIndex = candidateNationSlot;
   TCountry** terrainCursor = &g_apTerrainTypeDescriptorTable[candidateIndex];
   do {
     TCountry* terrain = *terrainCursor;
@@ -1568,8 +1535,8 @@ void TDiplomacyMgr::BuildRelationshipList(NationSlot sourceNationSlot, short pri
         RelationshipRankEntry entry;
         entry.nationSlot = candidateNationSlot;
         int source = sourceNationSlot;
-        entry.standingScore = relationStandingScores[source * kNationSlotCount + candidateIndex];
-        list->InsertCopiedRecordSortedByComparator(&entry);
+        entry.standingScore = GetRelationship(source, candidateIndex);
+        list->Insert(&entry);
       }
     }
     candidateNationSlot++;
@@ -1583,22 +1550,20 @@ int TDiplomacyMgr::GetNumAllies(int sourceNationSlot) {
   int allianceCount = 0;
   DiplomacyRelationshipStorage* relationCursor =
       &relationPropagationMatrix[sourceNationSlot * kNationSlotCount];
-  int remainingMajorNationSlots = 7;
-  do {
+  for (int i = 0; i < 7; ++i) {
     if (*relationCursor == kDiplomacyRelationshipAlliance) {
       allianceCount++;
     }
     relationCursor++;
-    remainingMajorNationSlots--;
-  } while (remainingMajorNationSlots != 0);
+  }
   return allianceCount;
 }
 
 // FUNCTION: IMPERIALISM 0x004f2090
 int TDiplomacyMgr::GetAllyNumber(int nthAllianceIndex, int sourceNationSlot) {
   int allianceOrdinal = 0;
-  int candidateNationSlot = 0;
-  do {
+  int candidateNationSlot;
+  for (candidateNationSlot = 0; candidateNationSlot < kMajorNationCount; ++candidateNationSlot) {
     if (allianceOrdinal == nthAllianceIndex + 1) {
       return candidateNationSlot - 1;
     }
@@ -1606,15 +1571,14 @@ int TDiplomacyMgr::GetAllyNumber(int nthAllianceIndex, int sourceNationSlot) {
         kDiplomacyRelationshipAlliance) {
       allianceOrdinal++;
     }
-    candidateNationSlot++;
-  } while (candidateNationSlot < 7);
+  }
   return candidateNationSlot - 1;
 }
 
 // FUNCTION: IMPERIALISM 0x004f2100
 int TDiplomacyMgr::GetFavorite(int sourceNationSlot, int primaryOnlyFlag) {
   TSortedByRelationshipList* list = new TSortedByRelationshipList();
-  list->recordSize14 = 4;
+  list->recordSize = 4;
   BuildRelationshipList(sourceNationSlot, static_cast<char>(primaryOnlyFlag), list);
   if (list->GetSize() < 1) {
     return -1;
@@ -1624,19 +1588,19 @@ int TDiplomacyMgr::GetFavorite(int sourceNationSlot, int primaryOnlyFlag) {
       static_cast<RelationshipRankEntry*>(list->GetPtrListEntryByOneBasedIndex(list->GetSize()));
   int nationSlot = entry->nationSlot;
   if (list != 0) {
-    list->ReleasePtrList();
+    list->FreeList();
   }
   return nationSlot;
 }
 
 // FUNCTION: IMPERIALISM 0x004f21f0
-int TDiplomacyMgr::GetFavorite(int sourceNationSlot, int primaryOnlyFlag, int sideEffectCode) {
+int TDiplomacyMgr::GetFavorite(int sourceNationSlot, int primaryOnlyFlag, short sideEffectCode) {
   if (static_cast<short>(sideEffectCode) == 0) {
     return GetFavorite(sourceNationSlot, primaryOnlyFlag);
   }
 
   TSortedByRelationshipList* list = new TSortedByRelationshipList();
-  list->recordSize14 = 4;
+  list->recordSize = 4;
   BuildRelationshipList(sourceNationSlot, static_cast<char>(primaryOnlyFlag), list);
   int entryIndex = list->GetSize();
   if (entryIndex < 1) {
@@ -1657,7 +1621,7 @@ int TDiplomacyMgr::GetFavorite(int sourceNationSlot, int primaryOnlyFlag, int si
   }
 
   if (list != 0) {
-    list->ReleasePtrList();
+    list->FreeList();
   }
   return matchedNationSlot;
 }
@@ -1673,10 +1637,10 @@ void TDiplomacyMgr::UpdateTables(int nationCode) {
 }
 
 // FUNCTION: IMPERIALISM 0x004f24a0
-void TDiplomacyMgr::RebuildMinorNationDispositionLookupTables(NationSlot nationCode) {
+void TDiplomacyMgr::RebuildMinorDispositions(NationSlot nationCode) {
   TMinor** auxSlot = g_apNationAuxRuntimeStateSlots;
   short minorSlot = 7;
-  for (int auxIndex = 0; auxIndex < 16; ++auxIndex, ++auxSlot, ++minorSlot) {
+  for (int auxIndex = 0; auxIndex < kMinorNationCount; ++auxIndex, ++auxSlot, ++minorSlot) {
     TMinor* candidate = *auxSlot;
     if (!candidate->IsColonyOf(nationCode)) {
       continue;
@@ -1685,7 +1649,7 @@ void TDiplomacyMgr::RebuildMinorNationDispositionLookupTables(NationSlot nationC
 
     TCountry* capabilityObject = g_apTerrainTypeDescriptorTable[7 + auxIndex];
 
-    for (int majorSlot = 0; majorSlot < 7; ++majorSlot) {
+    for (int majorSlot = 0; majorSlot < kMajorNationCount; ++majorSlot) {
       if (g_pSimMgr->ReallyInTheGame(majorSlot)) {
         relationStandingScores[majorSlot * kNationSlotCount + minorSlot] = 0x5a;
         relationStandingScores[minorSlot * kNationSlotCount + majorSlot] = 0x5a;
@@ -1706,7 +1670,7 @@ void TDiplomacyMgr::RebuildMinorNationDispositionLookupTables(NationSlot nationC
           int lookupIndex = normalizedSlot * kNationSlotCount + minorSlot;
           standingValue = relationStandingScores[lookupIndex];
           propagationValue = relationPropagationMatrix[lookupIndex];
-        } else if (capabilityObject->IsInConsortiumWith(static_cast<short>(otherMinorSlot))) {
+        } else if (capabilityObject->IsInConsortiumWith(otherMinorSlot)) {
           standingValue = 0x96;
           propagationValue = kDiplomacyRelationshipPeace;
         } else {
@@ -1725,21 +1689,20 @@ void TDiplomacyMgr::RebuildMinorNationDispositionLookupTables(NationSlot nationC
 
     for (int notifySlot = 0; notifySlot < 7; ++notifySlot) {
       if (g_pSimMgr->ReallyInTheGame(notifySlot)) {
-        g_apNationStates[notifySlot]->SetTradePolicyTo(minorSlot, 100);
+        g_apNationStates[notifySlot]->SetTradePolicyTo(minorSlot, kTradePolicyNormal);
       }
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004f2760
-TurnEvent2SyncPacket*
-TDiplomacyMgr::BuildTurnEvent2ArraySyncPacketFromBufferAndRefreshBaselineCopy() {
-  TurnEvent2SyncPacket* packet = BuildTurnEvent2ArraySyncPacketDeltaOrFull(
-      0x89c, relationStandingScores, relationMatrixBaselineCopy);
+TurnEvent2SyncPacket* TDiplomacyMgr::BuildRelationSyncPacket() {
+  TurnEvent2SyncPacket* packet =
+      BuildArraySyncPacket(0x89c, relationStandingScores, relationMatrixBaselineCopy);
   packet->flag20 = false;
   if (relationMatrixBaselineCopy == 0) {
     relationMatrixBaselineSize = 0x1138;
-    relationMatrixBaselineCopy = new short[0x89c];
+    relationMatrixBaselineCopy = new short[2204];
   }
   memcpy(relationMatrixBaselineCopy, relationStandingScores, relationMatrixBaselineSize);
   return packet;
@@ -1751,7 +1714,7 @@ void TDiplomacyMgr::HandleDiplomaticStandingsMsg(TurnEvent2SyncPacket* packet) {
 }
 
 // FUNCTION: IMPERIALISM 0x004f2820
-char TDiplomacyMgr::BuildEmbassy(DiplomaticMissionLevelStorage missionLevel, int sourceNation,
+bool TDiplomacyMgr::BuildEmbassy(DiplomaticMissionLevelStorage missionLevel, int sourceNation,
                                  int targetNation) {
   relationSideEffectMatrix[sourceNation * kNationSlotCount + targetNation] = missionLevel;
   relationSideEffectMatrix[targetNation * kNationSlotCount + sourceNation] = missionLevel;
@@ -1759,12 +1722,8 @@ char TDiplomacyMgr::BuildEmbassy(DiplomaticMissionLevelStorage missionLevel, int
                                        ? kInterNationEventEmbassyEstablished
                                        : kInterNationEventTradeConsulateEstablished;
   g_pNewsMgr->AddTreatyEvent(eventKind, sourceNation, targetNation, false);
-  return 1;
+  return true;
 }
-
-// ByteSwapShortInPlace (0x004f2970) and ReadByteSwappedShortArrayFromStream (0x004f2a60)
-// are shared stream byte-order helpers, not diplomacy code: they live in
-// src/game/core/stream_byteswap.cpp.
 
 // FUNCTION: IMPERIALISM 0x00544840
 TurnEvent2SyncPacket* __cdecl
@@ -1773,7 +1732,7 @@ BuildTurnEvent2ByteArraySyncPacketDeltaOrFull(unsigned int byteCount, unsigned c
   bool sendFull = true;
   int differing = 0;
   if (baseline != 0) {
-    if (0 < static_cast<int>(byteCount)) {
+    if (static_cast<int>(byteCount) > 0) {
       unsigned char* cur = current;
       unsigned int remaining = byteCount;
       do {
@@ -1803,7 +1762,7 @@ BuildTurnEvent2ByteArraySyncPacketDeltaOrFull(unsigned int byteCount, unsigned c
     packet->eventCode = 2;
     packet->toNetworkId = 0;
     memcpy(packet->payload.raw, current, byteCount);
-    packet->deltaKind21 = 0;
+    packet->deltaKind = 0;
     return packet;
   }
   int packetSize = (differing + 0xc) * 3;
@@ -1819,7 +1778,7 @@ BuildTurnEvent2ByteArraySyncPacketDeltaOrFull(unsigned int byteCount, unsigned c
   packet->syncPhase = syncPhase;
   packet->eventCode = 2;
   packet->toNetworkId = 0;
-  packet->deltaKind21 = 1;
+  packet->deltaKind = 1;
   TurnEvent2ByteDeltaEntry* out = reinterpret_cast<TurnEvent2ByteDeltaEntry*>(packet->payload.raw);
   unsigned char* cur = current;
   for (int i = 0; i < static_cast<int>(byteCount); ++i) {
@@ -1834,13 +1793,12 @@ BuildTurnEvent2ByteArraySyncPacketDeltaOrFull(unsigned int byteCount, unsigned c
 }
 
 // FUNCTION: IMPERIALISM 0x005449b0
-TurnEvent2SyncPacket* __cdecl BuildTurnEvent2ArraySyncPacketDeltaOrFull(unsigned int shortCount,
-                                                                        short* current,
-                                                                        short* baseline) {
+TurnEvent2SyncPacket* __cdecl BuildArraySyncPacket(unsigned int shortCount, short* current,
+                                                   short* baseline) {
   bool sendFull = true;
   int differing = 0;
   if (baseline != 0) {
-    if (0 < static_cast<int>(shortCount)) {
+    if (static_cast<int>(shortCount) > 0) {
       short* cur = current;
       unsigned int remaining = shortCount;
       do {
@@ -1869,7 +1827,7 @@ TurnEvent2SyncPacket* __cdecl BuildTurnEvent2ArraySyncPacketDeltaOrFull(unsigned
     packet->eventCode = 2;
     packet->toNetworkId = 0;
     memcpy(packet->payload.raw, current, shortCount * 2);
-    packet->deltaKind21 = 0;
+    packet->deltaKind = 0;
     return packet;
   }
   int packetSize = differing * 4 + 0x24;
@@ -1885,7 +1843,7 @@ TurnEvent2SyncPacket* __cdecl BuildTurnEvent2ArraySyncPacketDeltaOrFull(unsigned
   packet->syncPhase = syncPhase;
   packet->eventCode = 2;
   packet->toNetworkId = 0;
-  packet->deltaKind21 = 2;
+  packet->deltaKind = 2;
   TurnEvent2ShortDeltaEntry* out =
       reinterpret_cast<TurnEvent2ShortDeltaEntry*>(packet->payload.raw);
   short* cur = current;
@@ -1901,12 +1859,11 @@ TurnEvent2SyncPacket* __cdecl BuildTurnEvent2ArraySyncPacketDeltaOrFull(unsigned
 }
 
 // FUNCTION: IMPERIALISM 0x00544b30
-TurnEvent2SyncPacket* __cdecl
-BuildTurnEvent2IntArraySyncPacketDeltaOrFull(int intCount, int* current, int* baseline) {
+TurnEvent2SyncPacket* __cdecl BuildIntArraySyncPacket(int intCount, int* current, int* baseline) {
   bool sendFull = true;
   int differing = 0;
   if (baseline != 0) {
-    if (0 < intCount) {
+    if (intCount > 0) {
       int* cur = baseline;
       int remaining = intCount;
       do {
@@ -1936,7 +1893,7 @@ BuildTurnEvent2IntArraySyncPacketDeltaOrFull(int intCount, int* current, int* ba
     packet->eventCode = 2;
     packet->toNetworkId = 0;
     memcpy(packet->payload.raw, current, intCount * 4);
-    packet->deltaKind21 = 0;
+    packet->deltaKind = 0;
     return packet;
   }
   int packetSize = (differing + 6) * 6;
@@ -1952,7 +1909,7 @@ BuildTurnEvent2IntArraySyncPacketDeltaOrFull(int intCount, int* current, int* ba
   packet->syncPhase = syncPhase;
   packet->eventCode = 2;
   packet->toNetworkId = 0;
-  packet->deltaKind21 = 3;
+  packet->deltaKind = 3;
   TurnEvent2IntDeltaEntry* out = reinterpret_cast<TurnEvent2IntDeltaEntry*>(packet->payload.raw);
   int* cur = current;
   for (int i = 0; i < intCount; ++i) {

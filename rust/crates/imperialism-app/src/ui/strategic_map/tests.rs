@@ -10,6 +10,7 @@ use crate::ui::retail_palette::major_nation_palette;
 use crate::ui::test_support::{
     beginning_map_view_origin, beginning_of_game_parts_with, strategic_map_beginning_context,
 };
+use bevy::picking::pointer::PointerButton;
 use imperialism_core::{
     GameState, GameStateParts, MapMgr, MapTopology, NationId, STRATEGIC_TILE_COUNT, TerrainKind,
     TileId, TileOwnerTag, TileRendering, TileState,
@@ -17,6 +18,68 @@ use imperialism_core::{
 
 fn fixture_parts() -> GameStateParts {
     beginning_of_game_parts_with(strategic_map_beginning_context())
+}
+
+pub(super) fn press_top_left_tile(app: &mut App, button: PointerButton) {
+    use bevy::picking::backend::HitData;
+    use bevy::picking::events::{Pointer, PointerPress};
+    use bevy::picking::pointer::{Location, PointerId};
+    let world = app.world_mut();
+    let entity = world
+        .query_filtered::<Entity, With<StrategicBaseTerrainCanvas>>()
+        .single(world)
+        .unwrap();
+    let position = Vec2::splat(32.0);
+    world.entity_mut(entity).insert(RelativeCursorPosition {
+        cursor_over: true,
+        normalized: Some(position / Vec2::new(512.0, 448.0) - Vec2::splat(0.5)),
+    });
+    let target = bevy::camera::NormalizedRenderTarget::None {
+        width: 512,
+        height: 448,
+    };
+    world.trigger(PointerPress {
+        entity,
+        pointer: Pointer::new(PointerId::Mouse, Location { target, position }),
+        button,
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        count: 1,
+    });
+}
+
+/// The idle engineer can inspect the completed order of the second.
+pub(super) fn two_engineers() -> (GameState, CivilianUnitId, TileId, TileId) {
+    let mut parts = crate::ui::test_support::beginning_of_game_parts();
+    let nation = parts.turn.active_nation;
+    let origin = parts.map.geometry().tile(10, 10).unwrap();
+    let hovered = parts.map.geometry().tile(12, 12).unwrap();
+    parts.map[hovered].action = None;
+    parts.map[hovered].per_tile_visited = 0;
+    parts.civilian_units.clear();
+    let selected = CivilianUnitId::from_serialized(999);
+    for (id, tile, order) in [
+        (selected, origin, CivilianWorkOrder::Idle),
+        (
+            CivilianUnitId::from_serialized(1000),
+            hovered,
+            CivilianWorkOrder::Done,
+        ),
+    ] {
+        parts.civilian_units.insert(
+            id,
+            CivilianUnitState::new(
+                nation,
+                CivilianUnitKind::Engineer,
+                CivilianLocation::OnMap(tile),
+                order,
+                nation,
+                0,
+                false,
+            )
+            .unwrap(),
+        );
+    }
+    (GameState::from_parts(parts), selected, origin, hovered)
 }
 
 fn solid_frame(index: u8) -> IndexedPicture {
@@ -167,7 +230,13 @@ fn engineer_same_tile_hover_frames_the_tile_and_construction_neighbors() {
     );
 
     let mut surface = indexed_picture(VIEWPORT_WIDTH as i32, VIEWPORT_HEIGHT as i32, 0xff);
-    draw_civilian_hover_highlight(&state, view_origin, engineer, hovered, &mut surface);
+    let highlight = CivilianHighlight::for_action(
+        &state,
+        hovered,
+        state.civilian_tile_action(engineer, hovered),
+    )
+    .unwrap();
+    draw_civilian_hover_highlight(&state, view_origin, highlight, &mut surface);
     let viewport = surface.pixels;
 
     let hover_origin = DetailedMapProjection::new(state.map().geometry(), view_origin)
@@ -190,13 +259,8 @@ fn engineer_same_tile_hover_frames_the_tile_and_construction_neighbors() {
         "the hover frame must include the retail construction-neighbor outline"
     );
 
-    let overlay = compose_strategic_selection(
-        &state,
-        view_origin,
-        Some(engineer),
-        Some(hovered),
-        &DibPalette::default(),
-    );
+    let overlay =
+        compose_strategic_selection(&state, view_origin, Some(highlight), &DibPalette::default());
     let pixels = overlay.data.as_ref().expect("selection overlay pixels");
     let frame = (hover_y as usize * VIEWPORT_WIDTH + hover_x as usize) * 4;
     let center = ((hover_y + TILE_SIZE / 2) as usize * VIEWPORT_WIDTH
@@ -780,21 +844,27 @@ fn selected_survey_feedback_precedes_the_order_marker() {
 }
 
 #[test]
-fn strategic_compose_key_tracks_rendered_overlay_facts_not_recruitment_search_state() {
+fn the_map_projection_reflects_live_markers_and_river_outlets() {
+    let (terrain, rivers, improvements, icons, overlays, orders) = synthetic_sprites();
+    let sprites = sprites_from(&terrain, &rivers, &improvements, &icons, &overlays, &orders);
     let mut fixture = MapFixture::new();
     let origin = fixture.origin;
-    let initial = strategic_map_compose_key(&fixture.state(), origin, None, None);
-
-    // Civilian eligibility is a pure predicate, not map tile state, so the
-    // compose key must remain stable.
-    let recruitment = strategic_map_compose_key(&fixture.state(), origin, None, None);
-    assert_eq!(initial, recruitment);
-
-    fixture.edit(|map, origin| map[origin].per_tile_visited = 1);
-    let marker = strategic_map_compose_key(&fixture.state(), origin, None, None);
-    assert_ne!(recruitment, marker);
-
-    fixture.edit(|map, origin| map.pending_river_mouth_tile = Some(origin));
-    let river_mouth = strategic_map_compose_key(&fixture.state(), origin, None, None);
-    assert_ne!(marker, river_mouth);
+    fixture.edit(|map, tile| {
+        map[tile].terrain = TerrainKind::Water;
+        map[tile].per_tile_visited = 0;
+        map.pending_river_mouth_tile = None;
+    });
+    let render = |fixture: &MapFixture| {
+        compose_strategic_map_picture(&fixture.state(), origin, None, sprites).pixels
+    };
+    let initial = render(&fixture);
+    fixture.edit(|map, tile| map[tile].per_tile_visited = 2);
+    let marker = render(&fixture);
+    assert!(marker != initial);
+    fixture.edit(|map, tile| {
+        map[tile].per_tile_visited = 0;
+        map.pending_river_mouth_tile = Some(tile);
+    });
+    let outlet = render(&fixture);
+    assert!(outlet != marker && outlet != initial);
 }

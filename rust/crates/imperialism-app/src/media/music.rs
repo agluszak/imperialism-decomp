@@ -11,12 +11,14 @@ use bevy::audio::{
     AudioPlayer, AudioSink, AudioSinkPlayback, AudioSource, PlaybackSettings, Volume,
 };
 use bevy::prelude::*;
+use imperialism_core::NationId;
 use imperialism_formats::{MusicTrack, RetailAssets};
 use std::collections::HashMap;
 use std::fs;
 
 const MUSIC_VOLUME_SCALE: f32 = 255.0;
 const TICK16_MS: u128 = 16;
+const TURN_FLOW_POOL: &[MusicTrack] = &[MusicTrack::TURN_FLOW_2, MusicTrack::TURN_FLOW_3];
 
 #[derive(Component)]
 struct MusicPlayback {
@@ -29,12 +31,12 @@ struct MusicTrackHandles(HashMap<MusicTrack, Handle<AudioSource>>);
 #[derive(Clone, Copy, Debug)]
 struct MusicFade {
     start_tick16: u32,
+    next: MusicTrack,
 }
 
 #[derive(Resource, Debug)]
 pub(crate) struct MusicDirector {
     active: Option<MusicTrack>,
-    pending: Option<MusicTrack>,
     pool: Vec<MusicTrack>,
     remaining: Vec<MusicTrack>,
     fade: Option<MusicFade>,
@@ -46,7 +48,6 @@ impl Default for MusicDirector {
     fn default() -> Self {
         Self {
             active: None,
-            pending: None,
             pool: Vec::new(),
             remaining: Vec::new(),
             fade: None,
@@ -56,6 +57,17 @@ impl Default for MusicDirector {
 }
 
 impl MusicDirector {
+    /// Tactical results switch immediately, without replacing the current pool.
+    pub(crate) fn cue_tactical_result(&mut self, player: NationId, winner: Option<NationId>) {
+        let Some(winner) = winner else { return };
+        let cue = if winner == player {
+            MusicTrack::BATTLE_VICTORY
+        } else {
+            MusicTrack::BATTLE_DEFEAT
+        };
+        self.request_preset(cue, false, 0);
+    }
+
     pub(crate) fn output_volume(&self, now_tick16: u32, preference: i16) -> i16 {
         if preference <= 0 {
             return 0;
@@ -94,11 +106,10 @@ impl MusicDirector {
     /// Load/save and the player-orders map use the same 2+3 pool. Re-entering the map
     /// while that pool is already playing must not reshuffle (city/trade overlays).
     pub(crate) fn start_turn_flow_pool(&mut self, now_tick16: u32) {
-        const POOL: [MusicTrack; 2] = [MusicTrack::TURN_FLOW_2, MusicTrack::TURN_FLOW_3];
-        if self.pool.as_slice() == POOL.as_slice() && self.active.is_some() {
+        if self.pool.as_slice() == TURN_FLOW_POOL && self.active.is_some() {
             return;
         }
-        self.set_pool(&POOL);
+        self.set_pool(TURN_FLOW_POOL);
         self.schedule_random(now_tick16);
     }
 
@@ -122,7 +133,6 @@ impl MusicDirector {
     /// Retail movies call the immediate CD-audio stop path before opening the AVI.
     pub(crate) fn stop_all(&mut self) {
         self.active = None;
-        self.pending = None;
         self.pool.clear();
         self.remaining.clear();
         self.fade = None;
@@ -130,37 +140,13 @@ impl MusicDirector {
 
     fn queue_cue(&mut self, cue: MusicTrack, fade: bool, now_tick16: u32) {
         if fade && self.active.is_some() {
-            self.pending = Some(cue);
-            if self.fade.is_none() {
-                self.fade = Some(MusicFade {
-                    start_tick16: now_tick16,
-                });
-            }
-            return;
-        }
-        self.pending = None;
-        self.fade = None;
-        self.active = Some(cue);
-    }
-
-    fn advance_fade(&mut self, now_tick16: u32, preference: i16) {
-        let Some(fade) = self.fade else {
-            return;
-        };
-        if fade_remaining(fade.start_tick16, now_tick16, preference) > 0 {
-            return;
-        }
-        self.fade = None;
-        if self.pending.is_none() {
-            self.active = None;
-        }
-    }
-
-    fn apply_pending(&mut self) {
-        if self.fade.is_some() {
-            return;
-        }
-        if let Some(cue) = self.pending.take() {
+            // A second request changes the destination without restarting the fade.
+            self.fade = Some(MusicFade {
+                start_tick16: self.fade.map_or(now_tick16, |fade| fade.start_tick16),
+                next: cue,
+            });
+        } else {
+            self.fade = None;
             self.active = Some(cue);
         }
     }
@@ -185,12 +171,6 @@ fn presentation_rand(state: &mut u32) -> u32 {
     *state >> 16
 }
 
-fn start_main_menu_music(mut music: ResMut<MusicDirector>, time: Option<Res<Time>>) {
-    let now = time.as_ref().map_or(0, |time| tick16(time));
-    music.set_pool(&[MusicTrack::MAIN_MENU]);
-    music.schedule_random(now);
-}
-
 fn start_diplomacy_music(mut music: ResMut<MusicDirector>, time: Option<Res<Time>>) {
     let now = time.as_ref().map_or(0, |time| tick16(time));
     music.set_active_cue(MusicTrack::DIPLOMACY, true, now);
@@ -201,52 +181,55 @@ fn start_offer_sheet_music(mut music: ResMut<MusicDirector>, time: Option<Res<Ti
     music.request_preset(MusicTrack::DIPLOMACY, true, now);
 }
 
-fn start_load_save_music(mut music: ResMut<MusicDirector>, time: Option<Res<Time>>) {
-    let now = time.as_ref().map_or(0, |time| tick16(time));
-    music.set_pool(&[MusicTrack::TURN_FLOW_2, MusicTrack::TURN_FLOW_3]);
-    music.schedule_random(now);
-}
-
 fn start_turn_flow_music(mut music: ResMut<MusicDirector>, time: Option<Res<Time>>) {
     let now = time.as_ref().map_or(0, |time| tick16(time));
     music.start_turn_flow_pool(now);
 }
 
-fn start_battle_report_music(mut music: ResMut<MusicDirector>, time: Option<Res<Time>>) {
-    let now = time.as_ref().map_or(0, |time| tick16(time));
-    music.set_pool(&[MusicTrack::BATTLE_REPORT]);
-    music.schedule_random(now);
-}
-
-fn start_score_music(mut music: ResMut<MusicDirector>, time: Option<Res<Time>>) {
-    let now = time.as_ref().map_or(0, |time| tick16(time));
-    music.set_pool(&[MusicTrack::HIGH_SCORE]);
-    music.schedule_random(now);
-}
-
-fn start_credits_music(mut music: ResMut<MusicDirector>, time: Option<Res<Time>>) {
-    let now = time.as_ref().map_or(0, |time| tick16(time));
-    music.set_pool(&[MusicTrack::CREDITS]);
-    music.schedule_random(now);
-}
-
 pub(crate) fn register(app: &mut App) {
+    for (state, pool) in [
+        (AppState::LoadSave, TURN_FLOW_POOL),
+        (AppState::MainMenu, &[MusicTrack::MAIN_MENU]),
+        (AppState::BattleReport, &[MusicTrack::BATTLE_REPORT]),
+        (AppState::GameScore, &[MusicTrack::HIGH_SCORE]),
+        (AppState::HighScore, &[MusicTrack::HIGH_SCORE]),
+        (AppState::Credits, &[MusicTrack::CREDITS]),
+    ] {
+        app.add_systems(
+            OnEnter(state),
+            move |mut music: ResMut<MusicDirector>, time: Option<Res<Time>>| {
+                music.set_pool(pool);
+                music.schedule_random(time.as_deref().map_or(0, tick16));
+            },
+        );
+    }
     app.init_resource::<MusicDirector>()
         .init_resource::<MusicTrackHandles>()
-        .add_systems(OnEnter(AppState::MainMenu), start_main_menu_music)
         .add_systems(OnEnter(AppState::Diplomacy), start_diplomacy_music)
         .add_systems(OnEnter(AppState::DealBook), start_diplomacy_music)
         .add_systems(OnEnter(AppState::OfferSheet), start_offer_sheet_music)
-        .add_systems(OnEnter(AppState::LoadSave), start_load_save_music)
         .add_systems(OnEnter(AppState::StrategicMap), start_turn_flow_music)
-        .add_systems(OnEnter(AppState::BattleReport), start_battle_report_music)
-        .add_systems(OnEnter(AppState::GameScore), start_score_music)
-        .add_systems(OnEnter(AppState::HighScore), start_score_music)
-        .add_systems(OnEnter(AppState::Credits), start_credits_music)
-        .add_systems(Update, (sync_music, apply_music_volume).chain());
+        .add_systems(Update, sync_music.run_if(playback_needs_update));
 }
 
-#[allow(clippy::too_many_arguments)]
+// PlaybackSettings::REMOVE leaves the cue marker when Bevy finishes a track.
+// An AudioPlayer without a sink is still waiting for its source or audio device.
+type PlaybackChanged = (
+    With<MusicPlayback>,
+    Or<(Without<AudioPlayer>, Added<AudioSink>)>,
+);
+
+fn playback_needs_update(
+    music: Res<MusicDirector>,
+    prefs: Res<GamePreferences>,
+    playback: Query<(), PlaybackChanged>,
+) -> bool {
+    music.is_changed()
+        || prefs.is_changed()
+        || (music.fade.is_some() && prefs.music_volume() > 0)
+        || !playback.is_empty()
+}
+
 fn sync_music(
     mut commands: Commands,
     mut music: ResMut<MusicDirector>,
@@ -254,69 +237,57 @@ fn sync_music(
     prefs: Res<GamePreferences>,
     retail: Option<Res<RetailAssetsResource>>,
     sources: Option<ResMut<Assets<AudioSource>>>,
-    handles: Option<ResMut<MusicTrackHandles>>,
-    playback: Query<(Entity, &MusicPlayback, Option<&AudioSink>)>,
+    mut handles: ResMut<MusicTrackHandles>,
+    mut playback: Query<(
+        Entity,
+        &MusicPlayback,
+        Has<AudioPlayer>,
+        Option<&mut AudioSink>,
+    )>,
 ) {
     let now = time.as_ref().map_or(0, |time| tick16(time));
     let preference = prefs.music_volume();
+    let playing = playback.single_mut().ok();
     if preference > 0 {
-        music.advance_fade(now, preference);
-        music.apply_pending();
-    }
-
-    let playing = playback.iter().next().map(|(entity, current, sink)| {
-        (entity, current.track, sink.is_some_and(|sink| sink.empty()))
-    });
-    let finished = playing.as_ref().is_some_and(|(_, _, empty)| *empty);
-    if preference > 0
-        && (playing.is_none() || finished)
-        && music.pending.is_none()
-        && music.fade.is_none()
-    {
-        if music.active.is_some() && finished {
+        if let Some(fade) = music.fade
+            && music.output_volume(now, preference) == 0
+        {
+            music.active = Some(fade.next);
+            music.fade = None;
+        }
+        // A completed old cue cannot cancel a new one requested this frame.
+        if music.fade.is_none()
+            && playing.as_ref().is_some_and(|(_, current, queued, _)| {
+                !queued && music.active == Some(current.track)
+            })
+        {
             music.active = None;
         }
         if music.active.is_none() && !music.pool.is_empty() {
             music.schedule_random(now);
         }
     }
-
     let desired = if preference <= 0 { None } else { music.active };
-    let volume = music.output_volume(now, preference);
-
-    match (playing, desired) {
-        (Some((_, current, _)), Some(track)) if current == track => {}
-        (playing, desired) => {
-            if let Some((entity, _, _)) = playing {
-                commands.entity(entity).despawn();
-            }
-            if let (Some(track), Some(retail), Some(mut sources), Some(mut handles)) =
-                (desired, retail, sources, handles)
-                && let Some(source) =
-                    music_source(retail.assets(), &mut sources, &mut handles, track)
+    let volume = Volume::Linear(linear_volume(music.output_volume(now, preference)));
+    if let Some((entity, current, queued, sink)) = playing {
+        if desired == Some(current.track) && (queued || music.fade.is_some()) {
+            if let Some(mut sink) = sink
+                && sink.volume() != volume
             {
-                commands.spawn((
-                    MusicPlayback { track },
-                    AudioPlayer::new(source),
-                    PlaybackSettings::ONCE.with_volume(Volume::Linear(linear_volume(volume))),
-                ));
+                sink.set_volume(volume);
             }
+            return;
         }
+        commands.entity(entity).despawn();
     }
-}
-
-fn apply_music_volume(
-    music: Res<MusicDirector>,
-    time: Option<Res<Time>>,
-    prefs: Res<GamePreferences>,
-    mut sinks: Query<&mut AudioSink, With<MusicPlayback>>,
-) {
-    let now = time.as_ref().map_or(0, |time| tick16(time));
-    let volume = Volume::Linear(linear_volume(
-        music.output_volume(now, prefs.music_volume()),
-    ));
-    for mut sink in &mut sinks {
-        sink.set_volume(volume);
+    if let (Some(track), Some(retail), Some(mut sources)) = (desired, retail, sources)
+        && let Some(source) = music_source(retail.assets(), &mut sources, &mut handles, track)
+    {
+        commands.spawn((
+            MusicPlayback { track },
+            AudioPlayer::new(source),
+            PlaybackSettings::REMOVE.with_volume(volume),
+        ));
     }
 }
 
@@ -350,21 +321,70 @@ mod tests {
     }
 
     #[test]
+    fn only_a_decisive_tactical_result_changes_the_cue() {
+        let player = NationId::new(0);
+        let mut music = MusicDirector::default();
+        music.cue_tactical_result(player, Some(player));
+        assert_eq!(music.active, Some(MusicTrack::BATTLE_VICTORY));
+        music.cue_tactical_result(player, None);
+        assert_eq!(music.active, Some(MusicTrack::BATTLE_VICTORY));
+        music.cue_tactical_result(player, Some(NationId::new(1)));
+        assert_eq!(music.active, Some(MusicTrack::BATTLE_DEFEAT));
+    }
+
+    #[test]
     fn set_active_cue_fades_before_switching() {
         let mut music = MusicDirector::default();
         music.set_active_cue(MusicTrack::MAIN_MENU, false, 0);
         music.set_active_cue(MusicTrack::DIPLOMACY, true, 10);
         assert_eq!(music.active, Some(MusicTrack::MAIN_MENU));
-        assert_eq!(music.pending, Some(MusicTrack::DIPLOMACY));
+        assert_eq!(music.fade.unwrap().next, MusicTrack::DIPLOMACY);
         assert!(music.fade.is_some());
         assert_eq!(music.output_volume(10, 255), 255);
         assert_eq!(music.output_volume(10 + 128, 255), 127);
 
-        music.advance_fade(10 + 255, 255);
-        music.apply_pending();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_millis((10 + 255) * 16));
+        let mut app = App::new();
+        app.insert_resource(time)
+            .init_resource::<GamePreferences>()
+            .init_resource::<MusicTrackHandles>()
+            .insert_resource(music)
+            .add_systems(Update, sync_music.run_if(playback_needs_update));
+        app.update();
+        let music = app.world().resource::<MusicDirector>();
         assert!(music.fade.is_none());
         assert_eq!(music.active, Some(MusicTrack::DIPLOMACY));
-        assert!(music.pending.is_none());
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn playback_waits_for_the_device_and_restarts_a_completed_single_track() -> anyhow::Result<()> {
+        let mut app = crate::ui::test_support::retail_app(AppState::MainMenu)?;
+        app.update();
+        let mut playback = app
+            .world_mut()
+            .query_filtered::<Entity, With<MusicPlayback>>();
+        let first = playback.single(app.world())?;
+        let source = app.world().get::<AudioPlayer>(first).unwrap().0.clone();
+        let tick = app.world().resource_ref::<MusicDirector>().last_changed();
+        app.update();
+        assert_eq!(playback.single(app.world())?, first);
+        assert_eq!(
+            app.world().resource_ref::<MusicDirector>().last_changed(),
+            tick
+        );
+
+        // Model the component removal performed by Bevy audio at end of track.
+        app.world_mut()
+            .entity_mut(first)
+            .remove::<(AudioPlayer, PlaybackSettings)>();
+        app.update();
+        let next = playback.single(app.world())?;
+        assert_ne!(first, next);
+        assert_eq!(app.world().get::<AudioPlayer>(next).unwrap().0, source);
+        assert!(app.world().get_entity(first).is_err());
+        Ok(())
     }
 
     #[test]
@@ -400,7 +420,6 @@ mod tests {
         music.request_preset(MusicTrack::DIPLOMACY, true, 1);
         music.stop_all();
         assert!(music.active.is_none());
-        assert!(music.pending.is_none());
         assert!(music.pool.is_empty());
         assert!(music.remaining.is_empty());
         assert!(music.fade.is_none());

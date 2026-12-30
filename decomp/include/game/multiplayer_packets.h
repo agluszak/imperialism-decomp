@@ -1,17 +1,8 @@
 #pragma once
 
-// Shared multiplayer turn-event wire layouts.
-//
-// These packet shapes are read and written from more than one translation unit
-// (TMultiplayerMgr.cpp emit/receive paths, the HandleDiplomacyTurnEventPacketByCode
-// dispatcher TU, and TNetMgr's reachability probe). Each layout is protocol ground
-// truth: it used to be declared once per TU under suffixed names, which is exactly
-// the silent-drift hazard the type-modeling guardrail warns about, so the single
-// definition lives here. Packets used by only one TU stay local to that TU.
-//
-// Wire framing: every packet derives from the 0x10-byte NetMessage header (see
-// NetMessage.h); 'timely' packets prefix the 'time' four-cc tag, the active-nation
-// byte, and the pending-nation slot via TimelyMessageHeader/TimelyNetMessagePrefix.
+#include "game/map_domain_types.h"
+// Multiplayer wire layouts shared by more than one translation unit. Every packet derives
+// from NetMessage; 'timely' packets add the TimelyMessageHeader prefix.
 
 #include "compat.h"
 #include "game/game_phase.h"
@@ -20,8 +11,8 @@
 #include "game/ui_tags_military.h"
 #include "game/ui_tags_widgets.h"
 #include "game/military/NetMessage.h"
-#include "game/nation_domain_types.h" // CongressLeadership / CongressSupportTally
-#include "game/map/TMapMgr.h"         // TTerrainStateRecord (event 0x23 payload)
+#include "game/nation_domain_types.h"
+#include "game/map/TMapMgr.h"
 #include "game/news_domain_types.h"
 
 class TObject;
@@ -37,129 +28,113 @@ struct StreamMessagePayload32 {
 };
 
 struct TurnEvent8NameAnnouncePacket : TimelyMessageHeader {
-  char nationSlot18;        // +0x18
-  char senderName19[0x21];  // +0x19
-  char messageText3a[0x2a]; // +0x3a, total 0x64
+  char nationSlot;
+  char senderName[33];
+  char messageText[42];
 };
 
 // Event-9 lobby chat/seat-state packet.
 struct LobbyChatEvent9Packet : TimelyMessageHeader {
-  unsigned char nationSlot18; // +0x18
+  unsigned char nationSlot;
   unsigned char pad19[3];
-  int field1C;            // +0x1c - zeroed by seat-state messages
-  char senderName[0x21];  // +0x20
-  char messageText[0x23]; // +0x41, total 0x64
+  int sessionId; // zeroed by seat-state messages
+  char senderName[33];
+  char messageText[35];
 };
 
 struct LobbyTextPairEvent8Packet : TimelyMessageHeader {
-  unsigned char sourceNationSlot18;
-  char playerName19[0x21];
-  char playerNameMirror[0x22];
+  unsigned char sourceNationSlot;
+  char playerName[33];
+  char playerNameMirror[34];
 };
 
 // Event-0xE host session-init record.
 struct TurnEventESessionInitPacket : TimelyMessageHeader {
-  char mapSeedText[0x21];        // +0x18 - passed to CreatePlanet
-  unsigned char mapParamByte39;  // +0x39 - third Rebuild arg
-  char hostGameName3A[0x22];     // +0x3a
-  int saveSlotDword5C;           // +0x5c -> queueSyncDword
-  int scenarioTag60;             // +0x60 -> scenarioSelectionTag
-  signed char difficultyLevel64; // +0x64
-  unsigned char nameTableFlag;   // +0x65 -> useLocalizedNameTables
-  unsigned char pad66[2];        // total 0x68
+  char mapSeedText[33];           // passed to CreatePlanet
+  unsigned char wrapHorizontally; // third Rebuild arg
+  char hostGameName[34];
+  int queueSync;   // > queueSyncDword
+  int scenarioTag; // > scenarioSelectionTag
+  signed char difficultyLevel;
+  unsigned char nameTableFlag; // > useLocalizedNameTables
+  unsigned char pad66[2];
 };
 
 // Event-0x13 nine-dword nation-news payload.
 struct TurnEvent13NewsPacket : TimelyMessageHeader {
-  short nationSlot18; // +0x18
+  short nationSlot;
   unsigned char pad1a[2];
-  NewsEvent newsEvent; // +0x1c, total 0x40
+  NewsEvent newsEvent;
 };
 
 // Event-0x26 full diplomacy-matrix snapshot.
 struct TurnEvent26DiplomacyMatrixPacket : TimelyMessageHeader {
-  short relationCodeMatrix[0x180];              // +0x018
-  unsigned char pendingPolicyCodeMatrix[0x180]; // +0x318
-  short pendingPolicyTierMatrix[0x180];         // +0x498
-  CongressLeadership congressLeadership;        // +0x798
-  CongressSupportTally congressSupport;         // +0x79c..+0x7a1
-  unsigned char pad7a2[2];                      // +0x7a2
-  unsigned char relationTailBlock[0x70];        // +0x7a4, total 0x814
+  short relationCodeMatrix[kProvinceCount];
+  unsigned char pendingPolicyCodeMatrix[kProvinceCount];
+  short pendingPolicyTierMatrix[kProvinceCount];
+  CongressLeadership congressLeadership;
+  CongressSupportTally congressSupport;
+  unsigned char pad7a2[2];
+  unsigned char relationTailBlock[112];
 };
 
 // Turn-event-1 payload: the remaining turn-resume pending-nation bitmask.
 struct TurnEvent1PendingMaskPacket : TimelyMessageHeader {
-  int pendingMask; // +0x18, total 0x1c
+  int pendingMask;
 };
 
 // Turn-event-0xA payload: the resuming nation announces its home region and city name.
 struct TurnEventACityAnnouncePacket : TimelyNetMessagePrefix {
-  unsigned char nationId1C; // +0x1c
+  unsigned char nationId;
   unsigned char pad1d;
-  short homeTile1E;      // +0x1e
-  char cityName20[0x24]; // +0x20 (strncpy'd 0x21), total 0x44
+  short homeTile;
+  char cityName[36]; // total 0x44
 };
 
-struct TurnEventBNationDirectoryPacket : NetMessage {
-  int packetTag;                // +0x10 'time'
-  unsigned char activeNationId; // +0x14
-  unsigned char pad15[3];
-  GamePhaseStorage syncPhase; // +0x18
-  unsigned char pad1a[2];
-  short homeTileBySlot[0x17];        // +0x1c
-  char cityNameBySlot[0x17][0x17];   // +0x4a
-  unsigned char pad25b[0xe6];        // reserve to 0x17 * 0x21
-  char nationNameBySlot[0x17][0x17]; // +0x341
-  unsigned char pad552[0xe6];        // reserve to 0x17 * 0x21
-  short portZoneOrdinalBySlot[0x17]; // +0x638
-  unsigned char pad666[2];           // total 0x668
+struct TurnEventBNationDirectoryPacket : TimelyNetMessagePrefix {
+  short homeTileBySlot[kNationSlotCount];
+  char cityNameBySlot[kNationSlotCount][0x17];
+  unsigned char pad25b[230]; // reserve to 0x17 * 0x21
+  char nationNameBySlot[kNationSlotCount][0x17];
+  unsigned char pad552[230]; // reserve to 0x17 * 0x21
+  short portZoneOrdinalBySlot[kNationSlotCount];
+  unsigned char pad666[2];
 };
 
-struct TurnEvent18DiplomacyArraysPacket : NetMessage {
-  int packetTag;                // +0x10 'time'
-  unsigned char activeNationId; // +0x14
-  unsigned char pad15[3];
-  GamePhaseStorage syncPhase; // +0x18
-  unsigned char pad1a[2];
-  short diplomacyPolicyByNation[7][0x17]; // +0x1c
-  short diplomacyGrantByNation[7][0x17];  // +0x15e
-  short needLevelByNation[7][0x17];       // +0x2a0
-  unsigned char pad3e2[2];                // total 0x3e4
+struct TurnEvent18DiplomacyArraysPacket : TimelyNetMessagePrefix {
+  short diplomacyPolicyByNation[kMajorNationCount][kNationSlotCount];
+  short diplomacyGrantByNation[kMajorNationCount][kNationSlotCount];
+  short tradePolicyByNation[kMajorNationCount][kNationSlotCount];
 };
 
 struct TurnEvent1FStatusPacket : TimelyMessageHeader {
-  int statusTag18; // +0x18 - 'aced'/'abdi'/'uhed'/'cgam'/'lose'/'foff'/...
-  int value1C;     // +0x1c, total 0x20
+  int statusTag; // 'aced'/'abdi'/'uhed'/'cgam'/'lose'/'foff'/...
+  int controlValue;
 };
 
 // Turn-event-0x23 payload: one map tile's 0x24-byte terrain state record.
-struct TurnEvent23TileStatePacket : NetMessage {
-  int packetTag;                // +0x10 'time'
-  unsigned char activeNationId; // +0x14
-  unsigned char pad15[3];
-  GamePhaseStorage syncPhase; // +0x18
-  unsigned char pad1a[2];
-  short tileIndex; // +0x1c
+struct TurnEvent23TileStatePacket : TimelyNetMessagePrefix {
+  short tileIndex;
   unsigned char pad1e[2];
-  TTerrainStateRecord record; // +0x20, total 0x44
+  TTerrainStateRecord record;
 };
 
 struct NationStatusEvent25Packet : TimelyMessageHeader {
-  int statusTags[7]; // +0x18 - four-cc per-nation status ('unkn' default)
+  int statusTags[7]; // four-cc per-nation status ('unkn' default)
 
-  void InitializeNationStatusEvent25PayloadDefaults();
+  void SetDefaults();
 };
 
 struct TurnEvent2BPresenceMaskPacket : TimelyMessageHeader {
-  unsigned char replyRequestFlag; // +0x18 - nonzero requests the echo reply
-  signed char nationMask;         // +0x19 - OR'd (signed) into the accumulator
-  unsigned char pad1a[2];         // total 0x1c
+  unsigned char replyRequestFlag; // nonzero requests the echo reply
+  signed char nationMask;         // OR'd (signed) into the accumulator
+  unsigned char pad1a[2];
 };
 
 // Turn-event-0x2D payload: a minor nation's need-level array.
 struct TurnEvent2DMinorNeedPacket : TimelyNetMessagePrefix {
-  short nationSlot;              // +0x1c
-  short needLevelByNation[0x17]; // +0x1e, total 0x4c
+  short nationSlot;
+  short tradePolicyByNation[kNationSlotCount];
 };
 
 ASSERT_SIZE(TaggedSerializablePayload, 0x8);
@@ -179,8 +154,8 @@ ASSERT_SIZE(TurnEvent23TileStatePacket, 0x44);
 ASSERT_SIZE(NationStatusEvent25Packet, 0x34);
 ASSERT_SIZE(TurnEvent2BPresenceMaskPacket, 0x1c);
 ASSERT_SIZE(TurnEvent2DMinorNeedPacket, 0x4c);
-ASSERT_OFFSET(TurnEvent8NameAnnouncePacket, nationSlot18, 0x18);
-ASSERT_OFFSET(TurnEvent8NameAnnouncePacket, messageText3a, 0x3a);
+ASSERT_OFFSET(TurnEvent8NameAnnouncePacket, nationSlot, 0x18);
+ASSERT_OFFSET(TurnEvent8NameAnnouncePacket, messageText, 0x3a);
 ASSERT_OFFSET(TurnEvent26DiplomacyMatrixPacket, congressLeadership, 0x798);
 ASSERT_OFFSET(TurnEventBNationDirectoryPacket, homeTileBySlot, 0x1c);
 ASSERT_OFFSET(TurnEventBNationDirectoryPacket, portZoneOrdinalBySlot, 0x638);

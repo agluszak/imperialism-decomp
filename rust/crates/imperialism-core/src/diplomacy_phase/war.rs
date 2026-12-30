@@ -332,7 +332,7 @@ impl GameState {
         self.set_ai_zone_target(nation, target, AiTargetState::Candidate);
     }
 
-    pub(super) fn stop_being_enemies_with(&mut self, nation: MajorNationId, target: NationId) {
+    pub(crate) fn stop_being_enemies_with(&mut self, nation: MajorNationId, target: NationId) {
         self.nations.majors[&nation].economy.candidate_nation_flags[target] = 0;
         if self
             .nations

@@ -14,6 +14,7 @@ class RuntimeHarness {
 public:
   static bool HandleMessage(MSG* message);
   static void OnIdle();
+  static bool HasPendingTurnEvents();
   static void ObserveBuiltUiTree(int eventCode, TView* root);
   static void ObserveActivatedTurnEvent(int eventCode);
   static void Observe(unsigned int observationKinds);

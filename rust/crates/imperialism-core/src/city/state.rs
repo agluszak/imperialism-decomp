@@ -121,15 +121,22 @@ pub struct CityTransportRequest {
 }
 
 impl CityState {
-    /// Builds the scenario start city. `stockpile` and `production` come from
-    /// the difficulty presets, `labor` is the `SetPopulation` triple, and only
-    /// the human capital gets the Frog City marker at tile 0.
     pub(crate) fn for_random_start(
         stockpile: ResourceTable<i16>,
         production: ProductionTable<i16>,
         labor: LaborPool,
-        _human: bool,
     ) -> Self {
+        Self {
+            stockpile: Stockpile::from_table(stockpile),
+            production_orders: production,
+            production_accum: production,
+            population: PopulationState::from_labor(labor),
+            ..Self::inactive()
+        }
+    }
+
+    /// A protectorate keeps its nation slot but has no productive city.
+    pub fn inactive() -> Self {
         Self {
             orders: CityOrders::default(),
             tasks: Vec::new(),
@@ -147,13 +154,13 @@ impl CityState {
             low_stock: false,
             reserved_by_type: ResourceTable::default(),
             power_available: 0,
-            stockpile: Stockpile::from_table(stockpile),
-            production_orders: production,
-            production_accum: production,
+            stockpile: Stockpile::default(),
+            production_orders: ProductionTable::default(),
+            production_accum: ProductionTable::default(),
             population_growth_penalty_ticks: 0,
             unmet_resource_retries: ResourceTable::default(),
             consumed_production_input_by_type: ResourceTable::default(),
-            population: PopulationState::from_labor(labor),
+            population: PopulationState::from_labor(LaborPool::default()),
         }
     }
 }

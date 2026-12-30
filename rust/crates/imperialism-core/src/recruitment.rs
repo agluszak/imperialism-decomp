@@ -1,19 +1,20 @@
 use crate::{
-    CivilianLocation, CivilianUnitKind, CivilianUnitState, CivilianWorkOrder, Difficulty,
-    GameState, MajorNationId, MilitaryOrderCode, MilitaryUnitKind, MilitaryUnitState, NationId,
-    NavalAggression, OceanZoneId, PendingActionKind, ProvinceId, ShipSelection, ShipState,
-    ShipType, TileFlags, TileId, TileOwnerTag, TurnSummary,
+    CivilianLocation, CivilianUnitKind, CivilianUnitState, Difficulty, GameState, MajorNationId,
+    MilitaryOrderCode, MilitaryUnitKind, MilitaryUnitState, NationId, NavalAggression, OceanZoneId,
+    PendingActionKind, ProducedUnit, ProvinceId, ShipSelection, ShipState, ShipType, TileFlags,
+    TileId, TileOwnerTag,
 };
 #[cfg(test)]
-use crate::{CivilianUnitId, MapMgr, MilitaryUnitId};
+use crate::{CivilianUnitId, MapMgr, MilitaryUnitId, TurnSummary};
 
 impl GameState {
     pub(crate) fn find_reachable_recruit_spawn_tile(
-        &mut self,
+        &self,
         start: TileId,
-        allow_active_flag_2: bool,
+        allow_reserved: bool,
     ) -> Option<TileId> {
         let owner = self.map[start].owner_nation;
+        let nation = owner.and_then(TileOwnerTag::nation);
         let geometry = self.map.geometry();
         let mut visited = vec![false; crate::STRATEGIC_TILE_COUNT];
         let mut pending = vec![start];
@@ -28,15 +29,14 @@ impl GameState {
                 continue;
             }
 
-            let occupied = self.civilian_units.values().any(|civilian| {
-                civilian.location.tile() == Some(tile_id)
-                    && Some(civilian.owner_nation) == owner.and_then(TileOwnerTag::nation)
-            });
+            let occupied = self
+                .civilians_on_tile(tile_id)
+                .any(|(_, civilian)| Some(civilian.owner_nation) == nation);
             if !occupied
                 && (!self.map[tile_id]
                     .flags
                     .contains(TileFlags::RECRUITMENT_RESERVED)
-                    || allow_active_flag_2)
+                    || allow_reserved)
             {
                 return Some(tile_id);
             }
@@ -47,9 +47,7 @@ impl GameState {
         }
         None
     }
-}
 
-impl GameState {
     pub fn selected_military_power_score(&self, nation: NationId) -> i32 {
         self.military_units
             .values()
@@ -90,6 +88,11 @@ impl GameState {
             }
         }
 
+        self.announce_later(
+            nation,
+            ProducedUnit::CivilianRecruit(unit_kind),
+            pending_delta,
+        );
         if unit_kind == CivilianUnitKind::Miner {
             let city = self.nations.city_mut(nation);
             city.serialized_state += 1;
@@ -151,23 +154,14 @@ impl GameState {
         self.insert_idle_civilian(nation_id, kind, location);
     }
 
-    fn insert_idle_civilian(
+    pub(crate) fn insert_idle_civilian(
         &mut self,
         nation_id: NationId,
         kind: CivilianUnitKind,
         location: CivilianLocation,
     ) {
         let id = self.unit_ids.next_civilian();
-        let unit = CivilianUnitState {
-            nation: nation_id,
-            unit_type: kind,
-            location,
-            order: CivilianWorkOrder::Idle,
-            owner_nation: nation_id,
-            roster_id: 0,
-            registered: false,
-        };
-        self.insert_civilian_unit(id, unit);
+        self.insert_civilian_unit(id, CivilianUnitState::idle(nation_id, kind, location));
     }
 
     /// `TCountry::InitialMilitia`.
@@ -248,14 +242,14 @@ impl GameState {
                         garrison_order,
                     );
                     if let Some(home) = self.nations.home_tile(nation)
-                        && let Some(port) = self.port_zone_for_city_tile(home)
+                        && let Some(port) = self.ocean.port_zone_for_tile(home)
                     {
                         self.spawn_opening_frigate(nation, port);
                     }
                 }
                 if introductory_navy
                     && let Some(home) = self.nations.home_tile(nation)
-                    && let Some(port) = self.port_zone_for_city_tile(home)
+                    && let Some(port) = self.ocean.port_zone_for_tile(home)
                     && let Some(&neighbor) = self.ocean.zones[usize::from(port.get())]
                         .zone()
                         .primary_neighbors
@@ -441,37 +435,16 @@ impl GameState {
             }
         }
 
-        insert_turn_summary(
-            &mut self.rng,
-            &mut self.pending.nations[nation].turn_summary,
-            TurnSummary::MilitaryRecruit {
-                turn_tick: self.turn.economic_turn,
-                unit_type: unit_kind,
-                count: pending_delta,
-            },
+        self.announce_later(
+            nation,
+            ProducedUnit::MilitaryRecruit(unit_kind),
+            pending_delta,
         );
         if unit_kind == MilitaryUnitKind::Minutemen {
             let city = self.nations.city_mut(nation);
             city.serialized_state += 1;
         }
     }
-}
-
-pub(crate) fn insert_turn_summary(
-    rng: &mut crate::RngState,
-    queue: &mut Vec<TurnSummary>,
-    record: TurnSummary,
-) {
-    let insert_at = queue.iter().position(|existing| {
-        if existing.order_key() < record.order_key() {
-            false
-        } else if record.order_key() < existing.order_key() {
-            true
-        } else {
-            rng.next_crt_rand() % 2 == 0
-        }
-    });
-    queue.insert(insert_at.unwrap_or(queue.len()), record);
 }
 
 fn pending_military_action_payload(military_power: i32, current_level: i32) -> Option<i16> {
@@ -513,7 +486,7 @@ mod tests {
             province: None,
             gate: 0,
             per_tile_visited: 0,
-            tile_action_ordinal: -1,
+            invasion_force_index: None,
             development: Default::default(),
             edge_resources: [None; 2],
             transport_links: Default::default(),
@@ -524,16 +497,12 @@ mod tests {
         }
     }
 
-    fn civilian(_id: i32, nation: u8, tile: TileId) -> CivilianUnitState {
-        CivilianUnitState {
-            nation: NationId::new(nation),
-            unit_type: CivilianUnitKind::Miner,
-            location: crate::CivilianLocation::OnMap(tile),
-            order: CivilianWorkOrder::Idle,
-            owner_nation: NationId::new(nation),
-            roster_id: 0,
-            registered: false,
-        }
+    fn civilian(nation: u8, tile: TileId) -> CivilianUnitState {
+        CivilianUnitState::idle(
+            NationId::new(nation),
+            CivilianUnitKind::Miner,
+            CivilianLocation::OnMap(tile),
+        )
     }
 
     fn world() -> MapMgr {
@@ -623,7 +592,7 @@ mod tests {
         state.map[first_neighbor].owner_nation = Some(crate::TileOwnerTag::new(0));
         state
             .civilian_units
-            .insert(CivilianUnitId::new(1), civilian(1, 0, start));
+            .insert(CivilianUnitId::new(1), civilian(0, start));
 
         assert_eq!(
             state.find_reachable_recruit_spawn_tile(start, false),
@@ -652,7 +621,7 @@ mod tests {
         state.map[start].owner_nation = Some(crate::TileOwnerTag::new(0));
         state
             .civilian_units
-            .insert(CivilianUnitId::new(1), civilian(1, 1, start));
+            .insert(CivilianUnitId::new(1), civilian(1, start));
 
         assert_eq!(
             state.find_reachable_recruit_spawn_tile(start, false),
@@ -672,10 +641,19 @@ mod tests {
         state.map[first_neighbor].owner_nation = Some(crate::TileOwnerTag::new(0));
         state
             .civilian_units
-            .insert(CivilianUnitId::new(40), civilian(40, 0, start));
+            .insert(CivilianUnitId::new(40), civilian(0, start));
         state.produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Forester, 2);
 
         assert_eq!(state.civilian_units.len(), 2);
+        // The entire order is announced, including a recruit with no open tile.
+        assert_eq!(
+            state.pending.nations[MajorNationId::new(0)].turn_summary,
+            [TurnSummary {
+                turn_tick: 1,
+                count: 2,
+                unit: ProducedUnit::CivilianRecruit(CivilianUnitKind::Forester),
+            },]
+        );
         assert_eq!(
             state.civilian_units[&CivilianUnitId::new(41)]
                 .location
@@ -690,6 +668,45 @@ mod tests {
                 .civilian_recruit_count_by_kind[CivilianUnitKind::Forester],
             2
         );
+    }
+
+    #[test]
+    fn repeated_recruit_announcements_are_newest_first_and_preserve_rng() {
+        let home = TileId::new(200);
+        let mut state = game(home);
+        let nation = MajorNationId::new(0);
+        state.map[home].province = Some(ProvinceId::new(17));
+        let rng = state.rng;
+        state.produce_civilian_recruits(nation, CivilianUnitKind::Farmer, 1);
+        state.produce_military_recruits(nation, MilitaryUnitKind::Hussars, 2);
+        state.produce_military_recruits(nation, MilitaryUnitKind::Skirmishers, 3);
+        assert_eq!(state.rng, rng);
+        assert_eq!(
+            state.pending.nations[nation]
+                .turn_summary
+                .iter()
+                .map(|record| record.unit)
+                .collect::<Vec<_>>(),
+            [
+                ProducedUnit::MilitaryRecruit(MilitaryUnitKind::Skirmishers),
+                ProducedUnit::MilitaryRecruit(MilitaryUnitKind::Hussars),
+                ProducedUnit::CivilianRecruit(CivilianUnitKind::Farmer),
+            ]
+        );
+    }
+
+    #[test]
+    fn automatic_powers_produce_recruits_silently() {
+        let home = TileId::new(200);
+        let mut state = game(home);
+        let nation = MajorNationId::new(0);
+        state.map[home].province = Some(ProvinceId::new(17));
+        state.nations.major_mut(nation).auto = Some(crate::AutoGreatPowerState::default());
+        state.produce_civilian_recruits(nation, CivilianUnitKind::Miner, 1);
+        state.produce_military_recruits(nation, MilitaryUnitKind::Skirmishers, 1);
+        assert_eq!(state.civilian_units.len(), 1);
+        assert_eq!(state.military_units.len(), 1);
+        assert!(state.pending.nations[nation].turn_summary.is_empty());
     }
 
     #[test]
@@ -816,9 +833,9 @@ mod tests {
         );
         assert_eq!(
             state.pending.nations[MajorNationId::new(0)].turn_summary,
-            vec![TurnSummary::MilitaryRecruit {
+            vec![TurnSummary {
                 turn_tick: 1,
-                unit_type: MilitaryUnitKind::Minutemen,
+                unit: ProducedUnit::MilitaryRecruit(MilitaryUnitKind::Minutemen),
                 count: -2,
             }]
         );

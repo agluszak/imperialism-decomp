@@ -259,6 +259,16 @@ impl Default for TradeMarketState {
 }
 
 impl TradeMarketState {
+    /// `TTradeMgr::GetMarketChange` averages all seventeen changes, including
+    /// unchanged commodities, and truncates toward zero after summing.
+    pub fn price_change(&self) -> i32 {
+        self.rows
+            .values()
+            .map(|row| row.price - row.previous_price)
+            .sum::<i32>()
+            / TradeCommodity::LENGTH as i32
+    }
+
     /// The `SetEmpirePolicies` eligibility test for a minor trade partner.
     pub fn has_maximum_offer_from_minor(
         &self,
@@ -326,4 +336,21 @@ fn market_price(row: &TradeMarketRow) -> i32 {
 
 fn truncate_price(value: f64) -> i32 {
     value.trunc() as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn market_watch_averages_price_changes_before_truncating() {
+        let mut market = TradeMarketState::default();
+        market.rows[TradeCommodity::Cotton].price += 16;
+        market.rows[TradeCommodity::Arms].price += 16;
+        assert_eq!(market.price_change(), 1);
+        market.rows[TradeCommodity::Wool].previous_price += 48;
+        assert_eq!(market.price_change(), 0);
+        market.rows[TradeCommodity::Oil].price -= 4;
+        assert_eq!(market.price_change(), -1);
+    }
 }

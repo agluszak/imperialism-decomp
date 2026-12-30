@@ -224,7 +224,7 @@ void ReplaceJson(JSON_Value*& destination, JSON_Value* value) {
 void FillGrid(CoarseMapGridDto& grid, const TMapMaker* mapMaker) {
   for (int row = 0; row < kCoarseHeight; ++row) {
     for (int column = 0; column < kCoarseWidth; ++column) {
-      grid.cells[row][column] = mapMaker->regionClassGrid10[row][column];
+      grid.cells[row][column] = mapMaker->regionClassGrid[row][column];
     }
   }
 }
@@ -247,7 +247,7 @@ int ExpandedProvinceCount(const TMapMaker* mapMaker) {
   int count = 0;
   for (int row = 0; row < kCoarseHeight; ++row) {
     for (int column = 0; column < kCoarseWidth; ++column) {
-      signed char value = mapMaker->regionClassGrid10[row][column];
+      signed char value = mapMaker->regionClassGrid[row][column];
       if (value != -1 && value != 100) {
         ++count;
       }
@@ -258,29 +258,29 @@ int ExpandedProvinceCount(const TMapMaker* mapMaker) {
 
 void FillExpandedTiles(ExpandedTileDto* tiles, const TMapMaker* mapMaker) {
   const TTerrainStateRecord* source =
-      static_cast<const TTerrainStateRecord*>(static_cast<const void*>(mapMaker->mapTileGrid08));
+      static_cast<const TTerrainStateRecord*>(static_cast<const void*>(mapMaker->mapTileGrid));
   for (int index = 0; index < kExpandedTileCount; ++index) {
     tiles[index].terrain_kind = static_cast<signed char>(source[index].GetTerrainKind());
-    tiles[index].owner_nation = source[index].ownerNationTag04;
+    tiles[index].owner_nation = source[index].ownerNationTag;
     tiles[index].province_index = source[index].cityRecordIndex;
   }
 }
 
 void FillExpandedProvinces(ExpandedProvinceDto* provinces, int count, const TMapMaker* mapMaker) {
   for (int index = 0; index < count; ++index) {
-    const Province& province = mapMaker->cityScoreTable0c[index];
-    provinces[index].owner_nation = province.ownerNationCode00;
-    provinces[index].region_class = province.regionClassA3;
+    const Province& province = mapMaker->cityScoreTable[index];
+    provinces[index].owner_nation = province.ownerNationCode;
+    provinces[index].region_class = province.regionClass;
   }
 }
 
 unsigned int HashTerrainTiles(const TMapMaker* mapMaker, bool ignoreWaterOwnership) {
   const TTerrainStateRecord* tiles =
-      static_cast<const TTerrainStateRecord*>(static_cast<const void*>(mapMaker->mapTileGrid08));
+      static_cast<const TTerrainStateRecord*>(static_cast<const void*>(mapMaker->mapTileGrid));
   unsigned int hash = 0x811c9dc5;
   for (int index = 0; index < kExpandedTileCount; ++index) {
     bool water = tiles[index].GetTerrainKind() == kStrategicTerrainWater;
-    signed char owner = ignoreWaterOwnership && water ? -1 : tiles[index].ownerNationTag04;
+    signed char owner = ignoreWaterOwnership && water ? -1 : tiles[index].ownerNationTag;
     short province = ignoreWaterOwnership && water ? -1 : tiles[index].cityRecordIndex;
     const unsigned char bytes[] = {static_cast<unsigned char>(tiles[index].GetTerrainKind()),
                                    static_cast<unsigned char>(tiles[index].riverSpriteCode),
@@ -299,7 +299,7 @@ void FillTerrainStage(TerrainStage& stage, const TMapMaker* mapMaker, unsigned i
                       bool ignoreWaterOwnership) {
   unsigned int counts[8] = {0, 0, 0, 0, 0, 0, 0, 0};
   const TTerrainStateRecord* tiles =
-      static_cast<const TTerrainStateRecord*>(static_cast<const void*>(mapMaker->mapTileGrid08));
+      static_cast<const TTerrainStateRecord*>(static_cast<const void*>(mapMaker->mapTileGrid));
   unsigned int riverTileCount = 0;
   for (int index = 0; index < kExpandedTileCount; ++index) {
     int terrain = static_cast<int>(tiles[index].GetTerrainKind());
@@ -524,7 +524,7 @@ void RuntimeCoarseMapOracleCaptureSeededAttempt(const TMapMaker* mapMaker, unsig
   attempt.draw_count = g_attemptDrawCount;
   attempt.map_lcg_after_seeding = mapLcg;
   FillGrid(attempt.pre_validation_grid, mapMaker);
-  attempt.city_region_next_id = mapMaker->cityRegionNextId1fc;
+  attempt.city_region_next_id = mapMaker->cityRegionNextId;
   FillCityRegionIds(attempt.city_region_ids, mapMaker);
   FillGroupMembers(attempt.group_members, mapMaker);
   attempt.has_continuous_ocean_column = -1;
@@ -556,7 +556,7 @@ void RuntimeCoarseMapOracleFinishAttempt(const TMapMaker* mapMaker, int errorChe
 void RuntimeCoarseMapOracleCaptureExpansion(const TMapMaker* mapMaker, unsigned int mapLcg) {
   g_currentCoarse.accepted_map_lcg = mapLcg;
   FillGrid(g_currentCoarse.accepted_grid, mapMaker);
-  g_currentCoarse.city_region_next_id = mapMaker->cityRegionNextId1fc;
+  g_currentCoarse.city_region_next_id = mapMaker->cityRegionNextId;
   FillCityRegionIds(g_currentCoarse.city_region_ids, mapMaker);
   FillGroupMembers(g_currentCoarse.group_members, mapMaker);
   FillExpandedTiles(g_currentCoarse.expanded_tiles, mapMaker);

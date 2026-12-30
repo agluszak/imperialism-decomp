@@ -1,3 +1,5 @@
+#include "game/nation_domain_types.h"
+#include "game/map_domain_types.h"
 #include <stdlib.h>
 #include "decomp_types.h"
 #include "game/map/map_overlay_geometry.h"
@@ -29,6 +31,12 @@
 #include "RuntimeCoarseMapOracle.h"
 #endif
 
+namespace {
+const int kTileStride = 0x24; // bytes per map-maker tile
+const int kTileGridBytes = kStrategicTileCount * kTileStride;
+const int kRegionIdBias = kNationSlotCount; // tile[4] holds region id + kNationSlotCount
+} // namespace
+
 IMPLEMENT_DYNCREATE(TMapMaker, TControl)
 
 // FUNCTION: IMPERIALISM 0x00525970
@@ -47,19 +55,17 @@ bool TuningKeywordMatches(const char* keyword, const char* text) {
 }
 
 // FUNCTION: IMPERIALISM 0x00525a30
-void TMapMaker::GenerateNewMap(char* tileGrid,
-                                                                     Province* cityTable,
-                                                                     CString* tuningString) {
-  mapTileGrid08 = tileGrid;
-  cityScoreTable0c = cityTable;
-  g_mapGenDesertQuota_006a38bc = 200;
-  g_mapGenMountainQuota_006a3470 = 150;
-  g_mapGenHillsQuota_006a38c0 = 250;
-  g_mapGenForestQuota_006a38f8 = 250;
-  g_mapGenSwampQuota_006a38e0 = 150;
-  g_mapGenRiverCount_006a38e4 = 10;
-  g_regionSeedGridRows_006a38ec = 14;
-  g_regionSeedGridCols_006a38f0 = 8;
+void TMapMaker::GenerateNewMap(char* tileGrid, Province* cityTable, CString* tuningString) {
+  mapTileGrid = tileGrid;
+  cityScoreTable = cityTable;
+  g_mapGenDesertQuota = 200;
+  g_mapGenMountainQuota = 150;
+  g_mapGenHillsQuota = 250;
+  g_mapGenForestQuota = 250;
+  g_mapGenSwampQuota = 150;
+  g_mapGenRiverCount = 10;
+  g_regionSeedGridRows = 14;
+  g_regionSeedGridCols = 8;
 
   // Parse the tuning string: option letters only count after the "@^>" marker.
   int budget = 1000;
@@ -79,34 +85,34 @@ void TMapMaker::GenerateNewMap(char* tileGrid,
     if (armed) {
       switch (c) {
       case 'D':
-        g_mapGenDesertQuota_006a38bc = 300;
+        g_mapGenDesertQuota = 300;
         break;
       case 'd':
-        g_mapGenDesertQuota_006a38bc = 100;
+        g_mapGenDesertQuota = 100;
         break;
       case 'M':
-        g_mapGenMountainQuota_006a3470 = 300;
+        g_mapGenMountainQuota = 300;
         break;
       case 'm':
-        g_mapGenMountainQuota_006a3470 = 100;
+        g_mapGenMountainQuota = 100;
         break;
       case 'H':
-        g_mapGenHillsQuota_006a38c0 = 500;
+        g_mapGenHillsQuota = 500;
         break;
       case 'h':
-        g_mapGenHillsQuota_006a38c0 = 100;
+        g_mapGenHillsQuota = 100;
         break;
       case 'F':
-        g_mapGenForestQuota_006a38f8 = 500;
+        g_mapGenForestQuota = 500;
         break;
       case 'f':
-        g_mapGenForestQuota_006a38f8 = 100;
+        g_mapGenForestQuota = 100;
         break;
       case 'S':
-        g_mapGenSwampQuota_006a38e0 = 300;
+        g_mapGenSwampQuota = 300;
         break;
       case 's':
-        g_mapGenSwampQuota_006a38e0 = 100;
+        g_mapGenSwampQuota = 100;
         break;
       case 'P':
         budget = 750;
@@ -115,18 +121,18 @@ void TMapMaker::GenerateNewMap(char* tileGrid,
         budget = 1500;
         break;
       case 'R':
-        g_mapGenRiverCount_006a38e4 = 20;
+        g_mapGenRiverCount = 20;
         break;
       case 'r':
-        g_mapGenRiverCount_006a38e4 = 5;
+        g_mapGenRiverCount = 5;
         break;
       case 'c':
-        g_regionSeedGridRows_006a38ec = 18;
-        g_regionSeedGridCols_006a38f0 = 10;
+        g_regionSeedGridRows = 18;
+        g_regionSeedGridCols = 10;
         break;
       case 'C':
-        g_regionSeedGridRows_006a38ec = 10;
-        g_regionSeedGridCols_006a38f0 = 6;
+        g_regionSeedGridRows = 10;
+        g_regionSeedGridCols = 6;
         break;
       default:
         break;
@@ -136,15 +142,14 @@ void TMapMaker::GenerateNewMap(char* tileGrid,
   }
 
   // Rescale the five class quotas to the chosen budget.
-  int quotaSum = g_mapGenSwampQuota_006a38e0 + g_mapGenHillsQuota_006a38c0 +
-                 g_mapGenForestQuota_006a38f8 + g_mapGenDesertQuota_006a38bc +
-                 g_mapGenMountainQuota_006a3470;
+  int quotaSum = g_mapGenSwampQuota + g_mapGenHillsQuota + g_mapGenForestQuota +
+                 g_mapGenDesertQuota + g_mapGenMountainQuota;
   if (quotaSum != budget) {
-    g_mapGenDesertQuota_006a38bc = budget * g_mapGenDesertQuota_006a38bc / quotaSum;
-    g_mapGenMountainQuota_006a3470 = budget * g_mapGenMountainQuota_006a3470 / quotaSum;
-    g_mapGenHillsQuota_006a38c0 = budget * g_mapGenHillsQuota_006a38c0 / quotaSum;
-    g_mapGenForestQuota_006a38f8 = budget * g_mapGenForestQuota_006a38f8 / quotaSum;
-    g_mapGenSwampQuota_006a38e0 = budget * g_mapGenSwampQuota_006a38e0 / quotaSum;
+    g_mapGenDesertQuota = budget * g_mapGenDesertQuota / quotaSum;
+    g_mapGenMountainQuota = budget * g_mapGenMountainQuota / quotaSum;
+    g_mapGenHillsQuota = budget * g_mapGenHillsQuota / quotaSum;
+    g_mapGenForestQuota = budget * g_mapGenForestQuota / quotaSum;
+    g_mapGenSwampQuota = budget * g_mapGenSwampQuota / quotaSum;
   }
 
   const char* h = static_cast<LPCSTR>(*tuningString);
@@ -152,42 +157,41 @@ void TMapMaker::GenerateNewMap(char* tileGrid,
   for (char hc = *h; hc != 0; hc = *++h) {
     seed = (seed >> 16) + seed * 2 + hc;
   }
-  g_mapGenLcgState_006a38e8 = seed;
+  g_mapGenLcgState = seed;
   if (seed == 0) {
     // CRT time(); seed is 0 on this path, so the original's pushed arg is NULL.
     seed = ClockDerivedPrngSeed();
   }
   seed = seed * 0x15a4e35 + 1;
-  g_mapGenLcgState_006a38e8 = seed;
-  g_zoneStatusCodePrngSeed_006a5aec = (static_cast<unsigned int>(seed) >> 12) & 0x7fff;
-  if (g_zoneStatusCodePrngSeed_006a5aec == 0) {
-    g_zoneStatusCodePrngSeed_006a5aec = ClockDerivedPrngSeed();
+  g_mapGenLcgState = seed;
+  g_zoneStatusCodePrngSeed = (static_cast<unsigned int>(seed) >> 12) & 0x7fff;
+  if (g_zoneStatusCodePrngSeed == 0) {
+    g_zoneStatusCodePrngSeed = ClockDerivedPrngSeed();
   }
 
 #ifdef IMPERIALISM_RUNTIME_TESTS
-  RuntimeCoarseMapOracleReset(g_mapGenLcgState_006a38e8);
+  RuntimeCoarseMapOracleReset(g_mapGenLcgState);
   RuntimeTerrainMapOracleReset(
-      g_mapGenLcgState_006a38e8, static_cast<int>(g_pGlobalMapState->hexNeighborWrapHorizontally),
-      g_mapGenDesertQuota_006a38bc, g_mapGenMountainQuota_006a3470, g_mapGenHillsQuota_006a38c0,
-      g_mapGenForestQuota_006a38f8, g_mapGenSwampQuota_006a38e0, g_mapGenRiverCount_006a38e4,
-      g_regionSeedGridRows_006a38ec, g_regionSeedGridCols_006a38f0);
+      g_mapGenLcgState, static_cast<int>(g_pGlobalMapState->hexNeighborWrapHorizontally),
+      g_mapGenDesertQuota, g_mapGenMountainQuota, g_mapGenHillsQuota, g_mapGenForestQuota,
+      g_mapGenSwampQuota, g_mapGenRiverCount, g_regionSeedGridRows, g_regionSeedGridCols);
 #endif
 
   for (;;) {
 #ifdef IMPERIALISM_RUNTIME_TESTS
-    RuntimeCoarseMapOracleBeginGenerationAttempt(g_mapGenLcgState_006a38e8);
+    RuntimeCoarseMapOracleBeginGenerationAttempt(g_mapGenLcgState);
 #endif
-    char retryAttempt;
+    bool retryAttempt;
     do {
-      if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-        g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+      if (g_pActiveRandomMapSetupPicture != 0) {
+        g_pActiveRandomMapSetupPicture->SpinYourGlobe();
       }
 #ifdef IMPERIALISM_RUNTIME_TESTS
       RuntimeCoarseMapOracleBeginAttempt();
 #endif
       RunMapGenerationAttempt();
 #ifdef IMPERIALISM_RUNTIME_TESTS
-      RuntimeCoarseMapOracleCaptureSeededAttempt(this, g_mapGenLcgState_006a38e8);
+      RuntimeCoarseMapOracleCaptureSeededAttempt(this, g_mapGenLcgState);
       int errorCheckFailed = ErrorCheck();
       int hasContinuousOceanColumn = -1;
       int frontierMaskComplete = -1;
@@ -195,277 +199,254 @@ void TMapMaker::GenerateNewMap(char* tileGrid,
       if (retryAttempt != 0) {
         retryAttempt = 1;
       } else {
-        hasContinuousOceanColumn = ValidateAllColumnsHaveAssignedRegionClass();
+        hasContinuousOceanColumn = AllColumnsAssigned();
         if (hasContinuousOceanColumn == 0) {
           retryAttempt = 1;
         } else {
-          frontierMaskComplete = ValidateTerrainClassAdjacencyCoverageMask();
+          frontierMaskComplete = AllTerrainAdjacent();
           retryAttempt = (frontierMaskComplete == 0);
         }
       }
       RuntimeCoarseMapOracleFinishAttempt(this, errorCheckFailed, hasContinuousOceanColumn,
                                           frontierMaskComplete, retryAttempt == 0,
-                                          g_mapGenLcgState_006a38e8);
+                                          g_mapGenLcgState);
 #else
       retryAttempt = ErrorCheck();
       if (retryAttempt != 0) {
         retryAttempt = 1;
-      } else if (ValidateAllColumnsHaveAssignedRegionClass() == 0) {
+      } else if (!AllColumnsAssigned()) {
         retryAttempt = 1;
       } else {
-        retryAttempt = (ValidateTerrainClassAdjacencyCoverageMask() == 0);
+        retryAttempt = (!AllTerrainAdjacent());
       }
 #endif
     } while (retryAttempt != 0);
 
     // Backfill the unassigned city-region id slots.
-    if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-      g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+    if (g_pActiveRandomMapSetupPicture != 0) {
+      g_pActiveRandomMapSetupPicture->SpinYourGlobe();
     }
-    int i;
-    for (i = 0x17; i != 0; --i) {
-      if (cityRegionIds[0x17 - i] == -1) {
-        cityRegionIds[0x17 - i] = ++cityRegionNextId1fc;
+    for (int i = 0; i < kNationSlotCount; ++i) {
+      if (cityRegionIds[i] == -1) {
+        cityRegionIds[i] = ++cityRegionNextId;
       }
     }
 
-    if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-      g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+    if (g_pActiveRandomMapSetupPicture != 0) {
+      g_pActiveRandomMapSetupPicture->SpinYourGlobe();
     }
-    ExpandRegionGridIntoTilesAndAllocateCityRecords();
+    ExpandRegionGrid();
 #ifdef IMPERIALISM_RUNTIME_TESTS
-    RuntimeCoarseMapOracleCaptureExpansion(this, g_mapGenLcgState_006a38e8);
-    RuntimeTerrainMapOracleBeginAttempt(this, g_mapGenLcgState_006a38e8);
+    RuntimeCoarseMapOracleCaptureExpansion(this, g_mapGenLcgState);
+    RuntimeTerrainMapOracleBeginAttempt(this, g_mapGenLcgState);
 #endif
-    if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-      g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+    if (g_pActiveRandomMapSetupPicture != 0) {
+      g_pActiveRandomMapSetupPicture->SpinYourGlobe();
     }
-    if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-      g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+    if (g_pActiveRandomMapSetupPicture != 0) {
+      g_pActiveRandomMapSetupPicture->SpinYourGlobe();
     }
-    RandomizeRegionTemplatesAndSmoothOwnership();
+    RandomizeTemplates();
 #ifdef IMPERIALISM_RUNTIME_TESTS
-    RuntimeTerrainMapOracleCaptureStage("after_templates", this, g_mapGenLcgState_006a38e8);
+    RuntimeTerrainMapOracleCaptureStage("after_templates", this, g_mapGenLcgState);
 #endif
-    if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-      g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+    if (g_pActiveRandomMapSetupPicture != 0) {
+      g_pActiveRandomMapSetupPicture->SpinYourGlobe();
     }
     PlaceTerrainFeatureQuotas();
 #ifdef IMPERIALISM_RUNTIME_TESTS
-    RuntimeTerrainMapOracleCaptureStage("after_features", this, g_mapGenLcgState_006a38e8);
+    RuntimeTerrainMapOracleCaptureStage("after_features", this, g_mapGenLcgState);
 #endif
-    if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-      g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+    if (g_pActiveRandomMapSetupPicture != 0) {
+      g_pActiveRandomMapSetupPicture->SpinYourGlobe();
     }
-    RotateMapColumnsByPeakWaterTileDensity();
+    RepositionDateline();
 #ifdef IMPERIALISM_RUNTIME_TESTS
-    RuntimeTerrainMapOracleCaptureStage("after_rotation", this, g_mapGenLcgState_006a38e8);
+    RuntimeTerrainMapOracleCaptureStage("after_rotation", this, g_mapGenLcgState);
 #endif
-    if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-      g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+    if (g_pActiveRandomMapSetupPicture != 0) {
+      g_pActiveRandomMapSetupPicture->SpinYourGlobe();
     }
-    AssignOrCompactCityRegionIdsAndRebuildBorders(0);
+    NumberProvincesAndBuildBorders(0);
 
     const char* text = static_cast<LPCSTR>(*tuningString);
     if (TuningKeywordMatches("Dune", text)) {
-      char* tile = mapTileGrid08;
-      int t;
-      for (t = 0x1950; t != 0; --t) {
+      for (int t = 0; t < kStrategicTileCount; ++t) {
+        char* tile = mapTileGrid + t * kTileStride;
         if (*tile != kStrategicTerrainWater) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12) & 0x7fff) % 10 != 0) {
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          if (static_cast<int>((g_mapGenLcgState >> 12) & 0x7fff) % 10 != 0) {
             *tile = kStrategicTerrainDesert;
           }
         }
-        tile += 0x24;
       }
     }
     text = static_cast<LPCSTR>(*tuningString);
     if (TuningKeywordMatches("Congo", text)) {
-      char* tile = mapTileGrid08;
-      int t;
-      for (t = 0x1950; t != 0; --t) {
+      for (int t = 0; t < kStrategicTileCount; ++t) {
+        char* tile = mapTileGrid + t * kTileStride;
         if (*tile != kStrategicTerrainWater) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12) & 0x7fff) % 10 != 0) {
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          if (static_cast<int>((g_mapGenLcgState >> 12) & 0x7fff) % 10 != 0) {
             *tile = kStrategicTerrainForest;
-            tile[0x13] = 0xd;
+            tile[19] = 0xd;
           }
         }
-        tile += 0x24;
       }
     }
     text = static_cast<LPCSTR>(*tuningString);
     if (TuningKeywordMatches("Mirkwood", text)) {
-      char* tile = mapTileGrid08;
-      int t;
-      for (t = 0x1950; t != 0; --t) {
+      for (int t = 0; t < kStrategicTileCount; ++t) {
+        char* tile = mapTileGrid + t * kTileStride;
         if (*tile != kStrategicTerrainWater) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12) & 0x7fff) % 10 != 0) {
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          if (static_cast<int>((g_mapGenLcgState >> 12) & 0x7fff) % 10 != 0) {
             *tile = kStrategicTerrainForest;
-            g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-            tile[0x13] = static_cast<char>(((~(g_mapGenLcgState_006a38e8 >> 12) & 1) << 1) | 0xd);
+            g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+            tile[19] = static_cast<char>(((~(g_mapGenLcgState >> 12) & 1) << 1) | 0xd);
           }
         }
-        tile += 0x24;
       }
     }
     text = static_cast<LPCSTR>(*tuningString);
     if (TuningKeywordMatches("Yucatan", text) ||
         TuningKeywordMatches("Siberia", static_cast<LPCSTR>(*tuningString))) {
-      char* tile = mapTileGrid08;
-      int t;
-      for (t = 0x1950; t != 0; --t) {
+      for (int t = 0; t < kStrategicTileCount; ++t) {
+        char* tile = mapTileGrid + t * kTileStride;
         if (*tile != kStrategicTerrainWater) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12) & 0x7fff) % 10 != 0) {
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          if (static_cast<int>((g_mapGenLcgState >> 12) & 0x7fff) % 10 != 0) {
             *tile = kStrategicTerrainForest;
-            tile[0x13] = 0xf;
+            tile[19] = 0xf;
           }
         }
-        tile += 0x24;
       }
     }
     text = static_cast<LPCSTR>(*tuningString);
     if (TuningKeywordMatches("Antarctica", text)) {
-      char* tile = mapTileGrid08;
-      int t;
-      for (t = 0x1950; t != 0; --t) {
+      for (int t = 0; t < kStrategicTileCount; ++t) {
+        char* tile = mapTileGrid + t * kTileStride;
         if (*tile != kStrategicTerrainWater) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12) & 0x7fff) % 10 != 0) {
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          if (static_cast<int>((g_mapGenLcgState >> 12) & 0x7fff) % 10 != 0) {
             *tile = kStrategicTerrainDesert;
-            tile[0x13] = 0xc;
+            tile[19] = 0xc;
           }
         }
-        tile += 0x24;
       }
     }
     text = static_cast<LPCSTR>(*tuningString);
     if (TuningKeywordMatches("Kansas", text)) {
-      char* tile = mapTileGrid08;
-      int t;
-      for (t = 0x1950; t != 0; --t) {
+      for (int t = 0; t < kStrategicTileCount; ++t) {
+        char* tile = mapTileGrid + t * kTileStride;
         if (*tile != kStrategicTerrainWater) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12) & 0x7fff) % 10 != 0) {
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          if (static_cast<int>((g_mapGenLcgState >> 12) & 0x7fff) % 10 != 0) {
             *tile = kStrategicTerrainPlains;
           }
         }
-        tile += 0x24;
       }
     }
     text = static_cast<LPCSTR>(*tuningString);
     if (TuningKeywordMatches("Eden", text)) {
-      char* tile = mapTileGrid08;
-      int t;
-      for (t = 0x1950; t != 0; --t) {
+      for (int t = 0; t < kStrategicTileCount; ++t) {
+        char* tile = mapTileGrid + t * kTileStride;
         if (*tile != kStrategicTerrainWater) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12) & 0x7fff) % 10 != 0) {
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          if (static_cast<int>((g_mapGenLcgState >> 12) & 0x7fff) % 10 != 0) {
             *tile = kStrategicTerrainFarmland;
           }
         }
-        tile += 0x24;
       }
     }
     text = static_cast<LPCSTR>(*tuningString);
     if (TuningKeywordMatches("Everglades", text)) {
-      char* tile = mapTileGrid08;
-      int t;
-      for (t = 0x1950; t != 0; --t) {
+      for (int t = 0; t < kStrategicTileCount; ++t) {
+        char* tile = mapTileGrid + t * kTileStride;
         if (*tile != kStrategicTerrainWater) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12) & 0x7fff) % 5 != 0) {
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          if (static_cast<int>((g_mapGenLcgState >> 12) & 0x7fff) % 5 != 0) {
             *tile = kStrategicTerrainSwamp;
           }
         }
-        tile += 0x24;
       }
     }
     text = static_cast<LPCSTR>(*tuningString);
     if (TuningKeywordMatches("Nepal", text)) {
-      char* tile = mapTileGrid08;
-      int t;
-      for (t = 0x1950; t != 0; --t) {
+      for (int t = 0; t < kStrategicTileCount; ++t) {
+        char* tile = mapTileGrid + t * kTileStride;
         if (*tile != kStrategicTerrainWater) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12) & 0x7fff) % 5 != 0) {
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          if (static_cast<int>((g_mapGenLcgState >> 12) & 0x7fff) % 5 != 0) {
             *tile = kStrategicTerrainMountain;
           }
         }
-        tile += 0x24;
       }
     }
     text = static_cast<LPCSTR>(*tuningString);
     if (TuningKeywordMatches("Scotland", text)) {
-      char* tile = mapTileGrid08;
-      int t;
-      for (t = 0x1950; t != 0; --t) {
+      for (int t = 0; t < kStrategicTileCount; ++t) {
+        char* tile = mapTileGrid + t * kTileStride;
         if (*tile != kStrategicTerrainWater) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12) & 0x7fff) % 5 != 0) {
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          if (static_cast<int>((g_mapGenLcgState >> 12) & 0x7fff) % 5 != 0) {
             *tile = kStrategicTerrainHills;
           }
         }
-        tile += 0x24;
       }
     }
     text = static_cast<LPCSTR>(*tuningString);
     if (TuningKeywordMatches("Eclectia", text)) {
-      char* tile = mapTileGrid08;
-      int t;
-      for (t = 0x1950; t != 0; --t) {
+      for (int t = 0; t < kStrategicTileCount; ++t) {
+        char* tile = mapTileGrid + t * kTileStride;
         int bucket = tile[4] % 7;
         if (bucket > 4) {
           ++bucket;
         }
         if (*tile != kStrategicTerrainWater) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12) & 0x7fff) % 5 != 0) {
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          if (static_cast<int>((g_mapGenLcgState >> 12) & 0x7fff) % 5 != 0) {
             *tile = static_cast<char>(bucket);
             if (bucket == kStrategicTerrainForest) {
-              tile[0x13] = 0xf;
+              tile[19] = 0xf;
             }
           }
         }
-        tile += 0x24;
       }
     }
 
-    if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-      g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+    if (g_pActiveRandomMapSetupPicture != 0) {
+      g_pActiveRandomMapSetupPicture->SpinYourGlobe();
     }
 #ifdef IMPERIALISM_RUNTIME_TESTS
-    RuntimeTerrainMapOracleCaptureKeywordStage(this, g_mapGenLcgState_006a38e8);
-    int seedCandidatesAccepted = ValidateSeedCandidateExistsForEachTerrainClass();
-    RuntimeTerrainMapOracleFinishAttempt(seedCandidatesAccepted, g_mapGenLcgState_006a38e8);
+    RuntimeTerrainMapOracleCaptureKeywordStage(this, g_mapGenLcgState);
+    int seedCandidatesAccepted = AllTerrainSeeded();
+    RuntimeTerrainMapOracleFinishAttempt(seedCandidatesAccepted, g_mapGenLcgState);
     if (seedCandidatesAccepted != 0) {
 #else
-    if (ValidateSeedCandidateExistsForEachTerrainClass() != 0) {
+    if (AllTerrainSeeded() != 0) {
 #endif
       break;
     }
-    g_pGlobalMapState->AllocateAndResetTerrainAndCityScoreTables();
-    if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-      g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+    g_pGlobalMapState->InitializeMap();
+    if (g_pActiveRandomMapSetupPicture != 0) {
+      g_pActiveRandomMapSetupPicture->SpinYourGlobe();
     }
   }
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00526620
-char TMapMaker::CheckProvs() {
-  if (ErrorCheck() != 0) {
-    return 1;
+bool TMapMaker::CheckProvs() {
+  if (ErrorCheck()) {
+    return true;
   }
 
   bool foundEmptyColumn = false;
   int column = 0;
-  signed char* columnBase = &regionClassGrid10[0][0];
+  signed char* columnBase = &regionClassGrid[0][0];
   do {
     if (foundEmptyColumn) {
       break;
@@ -487,40 +468,36 @@ char TMapMaker::CheckProvs() {
   } while (column < 0x1b);
 
   if (!foundEmptyColumn) {
-    return 1;
+    return true;
   }
 
   int classMask = 0;
-  int cellIndex = 0x1b;
-  do {
-    signed char regionClass = regionClassGrid10[0][cellIndex];
+  for (int cellIndex = 0x1b; cellIndex < 378; ++cellIndex) {
+    signed char regionClass = regionClassGrid[0][cellIndex];
     if (regionClass != -1) {
-      int direction = 0;
-      do {
-        int neighbor = GetAdjacentRegionGridCell(cellIndex, direction);
-        if (regionClassGrid10[0][neighbor] == -1) {
+      for (int direction = 0; direction < 6; ++direction) {
+        int neighbor = AdjacentZone(cellIndex, direction);
+        if (regionClassGrid[0][neighbor] == -1) {
           classMask |= 1 << regionClass;
           break;
         }
-        ++direction;
-      } while (direction < 6);
+      }
     }
-    ++cellIndex;
-  } while (cellIndex < 0x17a);
+  }
 
   return classMask != 0x7fffff;
 }
 
 // FUNCTION: IMPERIALISM 0x00526710
-char TMapMaker::ValidateAllColumnsHaveAssignedRegionClass() {
+bool TMapMaker::AllColumnsAssigned() {
   bool foundEmptyColumn = false;
-  for (int col = 0; col < 0x1b; ++col) {
+  for (int col = 0; col < 27; ++col) {
     if (foundEmptyColumn) {
       break;
     }
     int row = 0;
     while (row < 0xf) {
-      if (regionClassGrid10[row][col] != -1) {
+      if (regionClassGrid[row][col] != -1) {
         break;
       }
       ++row;
@@ -533,16 +510,16 @@ char TMapMaker::ValidateAllColumnsHaveAssignedRegionClass() {
 }
 
 // FUNCTION: IMPERIALISM 0x00526760
-char TMapMaker::ValidateTerrainClassAdjacencyCoverageMask() {
+bool TMapMaker::AllTerrainAdjacent() {
   int classMask = 0;
   int cell;
   // Flat scan over the 15x27 region-class grid, skipping row 0.
-  for (cell = 0x1b; cell < 0x17a; ++cell) {
-    if (regionClassGrid10[0][cell] != -1) {
+  for (cell = 0x1b; cell < 378; ++cell) {
+    if (regionClassGrid[0][cell] != -1) {
       int dir;
       for (dir = 0; dir < 6; ++dir) {
-        if (regionClassGrid10[0][GetAdjacentRegionGridCell(cell, dir)] == -1) {
-          classMask |= 1 << regionClassGrid10[0][cell];
+        if (regionClassGrid[0][AdjacentZone(cell, dir)] == -1) {
+          classMask |= 1 << regionClassGrid[0][cell];
           break;
         }
       }
@@ -552,7 +529,7 @@ char TMapMaker::ValidateTerrainClassAdjacencyCoverageMask() {
 }
 
 // FUNCTION: IMPERIALISM 0x005267f0
-char TMapMaker::ValidateSeedCandidateExistsForEachTerrainClass() {
+char TMapMaker::AllTerrainSeeded() {
   int seedFound[23];
   int seedCandidate[23];
   int i;
@@ -560,99 +537,84 @@ char TMapMaker::ValidateSeedCandidateExistsForEachTerrainClass() {
   RuntimeTerrainMapOracleResetSeedCandidates();
 #endif
 
-  int* pInit = seedFound;
-  for (i = 0x17; i != 0; i = i + -1) {
-    *pInit = 0;
-    pInit = pInit + 1;
+  for (i = 0; i < kNationSlotCount; ++i) {
+    seedFound[i] = 0;
   }
-  pInit = seedCandidate;
-  for (i = 0x17; i != 0; i = i + -1) {
-    *pInit = 0;
-    pInit = pInit + 1;
+  for (i = 0; i < kNationSlotCount; ++i) {
+    seedCandidate[i] = 0;
   }
 
   int tileIndex = 0;
   int tileOffset = 0;
   do {
-    char* tiles = mapTileGrid08;
-    int cls = (int)tiles[tileOffset + 4];
-    if ((cls < 0x17) && (-1 < cls)) {
+    char* tiles = mapTileGrid;
+    int cls = tiles[tileOffset + 4];
+    if ((cls < kNationSlotCount) && (cls) > -1) {
       if (seedFound[cls] == 0) {
-        int row = tileIndex / 0x6c;
-        int col = tileIndex % 0x6c;
+        int row = tileIndex / kStrategicMapColumns;
+        int col = tileIndex % kStrategicMapColumns;
         char wrapFlag = g_pGlobalMapState->hexNeighborWrapHorizontally;
         bool haveCandidate = false;
-        short dir = 0;
-        do {
-          int idx = (int)dir;
+        for (short dir = 0; dir < 6; ++dir) {
+          int idx = dir;
           int nCol;
           if ((row & 1U) == 0) {
-            nCol = g_hexColOffsetEvenRow_00697450[idx];
+            nCol = g_hexColOffsetEvenRow[idx];
           } else {
-            nCol = g_hexColOffsetOddRow_00697480[idx];
+            nCol = g_hexColOffsetOddRow[idx];
           }
           nCol = col + nCol;
-          int nRow = row + g_hexRowOffset_00697468[idx];
-          short nIdx;
+          int nRow = row + g_hexRowOffset[idx];
           if (wrapFlag == '\0') {
             if (nCol < 0) {
-              nCol = nCol + 0x6c;
-            } else if (0x6b < nCol) {
-              nCol = nCol + -0x6c;
+              nCol += kStrategicMapColumns;
+            } else if (nCol > 0x6b) {
+              nCol -= kStrategicMapColumns;
             }
-          LAB_neighbor_index:
-            if ((nRow < 0) || (0x3b < nRow))
-              goto LAB_neighbor_invalid;
-            nIdx = (short)nCol + (short)nRow * 0x6c;
-          } else {
-            if ((-1 < nCol) && (nCol < 0x6c))
-              goto LAB_neighbor_index;
-          LAB_neighbor_invalid:
-            nIdx = -1;
           }
-          if ((nIdx != -1) && (idx = (int)nIdx, tiles[idx * 0x24] == kStrategicTerrainWater)) {
+          short nIdx = -1;
+          if ((wrapFlag == '\0' || (nCol >= 0 && nCol < kStrategicMapColumns)) && nRow >= 0 &&
+              nRow <= 0x3b) {
+            nIdx = static_cast<short>(nCol) + static_cast<short>(nRow) * kStrategicMapColumns;
+          }
+          if ((nIdx != -1) &&
+              (idx = static_cast<int>(nIdx), tiles[idx * kTileStride] == kStrategicTerrainWater)) {
             haveCandidate = true;
-            int seedRow = idx / 0x6c;
-            int seedCol = idx % 0x6c;
-            int k = 0;
-            do {
+            int seedRow = idx / kStrategicMapColumns;
+            int seedCol = idx % kStrategicMapColumns;
+            for (int k = 0; k < 6; ++k) {
               int sCol;
               if ((seedRow & 1U) == 0) {
-                sCol = g_hexColOffsetEvenRow_00697450[k];
+                sCol = g_hexColOffsetEvenRow[k];
               } else {
-                sCol = g_hexColOffsetOddRow_00697480[k];
+                sCol = g_hexColOffsetOddRow[k];
               }
               sCol = seedCol + sCol;
-              int sRow = seedRow + g_hexRowOffset_00697468[k];
+              int sRow = seedRow + g_hexRowOffset[k];
               if (wrapFlag == '\0') {
                 if (sCol < 0) {
-                  sCol = sCol + 0x6c;
-                } else if (0x6b < sCol) {
-                  sCol = sCol + -0x6c;
+                  sCol += kStrategicMapColumns;
+                } else if (sCol > 0x6b) {
+                  sCol -= kStrategicMapColumns;
                 }
-              LAB_seed_neighbor_index:
-                if ((sRow < 0) || (0x3b < sRow))
-                  goto LAB_seed_neighbor_invalid;
-                sCol = sCol + sRow * 0x6c;
+              }
+              if ((wrapFlag == '\0' || (sCol >= 0 && sCol < kStrategicMapColumns)) && sRow >= 0 &&
+                  sRow <= 0x3b) {
+                sCol = sCol + sRow * kStrategicMapColumns;
               } else {
-                if ((-1 < sCol) && (sCol < 0x6c))
-                  goto LAB_seed_neighbor_index;
-              LAB_seed_neighbor_invalid:
                 sCol = -1;
               }
               char nbCls;
-              if (((sCol != -1) && (nbCls = tiles[4 + sCol * 0x24], nbCls < '\x17')) &&
+              if (((sCol != -1) && (nbCls = tiles[4 + sCol * kTileStride], nbCls < '\x17')) &&
                   (nbCls != cls)) {
                 haveCandidate = false;
                 break;
               }
-              k = k + 1;
-            } while (k < 6);
+            }
             if (haveCandidate) {
-              if ((seedCandidate[cls] == 0) ||
-                  (g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1,
-                   (g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 5 == 3)) {
-                seedCandidate[cls] = (int)nIdx;
+              if ((seedCandidate[cls] == 0) || (g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1,
+                                                (g_mapGenLcgState >> 0xc & 0x7fff) % 5 == 3)) {
+                seedCandidate[cls] = static_cast<int>(nIdx);
 #ifdef IMPERIALISM_RUNTIME_TESTS
                 RuntimeTerrainMapOracleRecordSeedCandidate(cls, static_cast<int>(nIdx));
 #endif
@@ -660,26 +622,25 @@ char TMapMaker::ValidateSeedCandidateExistsForEachTerrainClass() {
               break;
             }
           }
-          dir = dir + 1;
-        } while (dir < 6);
+        }
         char typeByte;
         if (haveCandidate &&
-            (((typeByte = mapTileGrid08[tileOffset], typeByte == kStrategicTerrainPlains) ||
+            (((typeByte = mapTileGrid[tileOffset], typeByte == kStrategicTerrainPlains) ||
               (typeByte == kStrategicTerrainFarmland)) ||
              ((typeByte == kStrategicTerrainForest) || (typeByte == kStrategicTerrainDesert)))) {
           seedFound[cls] = 1;
         }
       }
     }
-    tileOffset = tileOffset + 0x24;
-    tileIndex = tileIndex + 1;
-    if (0x38f3f < tileOffset) {
+    tileOffset += kTileStride;
+    ++tileIndex;
+    if (kTileGridBytes <= tileOffset) {
       int* p = seedFound;
-      for (i = 0; i < 0x17; i = i + 1) {
+      for (i = 0; i < kNationSlotCount; ++i) {
         if (*p == 0) {
           return '\0';
         }
-        p = p + 1;
+        ++p;
       }
       return '\x01';
     }
@@ -687,26 +648,26 @@ char TMapMaker::ValidateSeedCandidateExistsForEachTerrainClass() {
 }
 
 // FUNCTION: IMPERIALISM 0x00526ba0
-void TMapMaker::PickRandomRegionGridCell(unsigned int* outColumn, unsigned int* outRow) {
-  g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-  *outColumn = (g_mapGenLcgState_006a38e8 >> 12 & 0x7fff) % 27;
-  g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-  *outRow = (g_mapGenLcgState_006a38e8 >> 12 & 0x7fff) % 15;
+void TMapMaker::RandomZone(unsigned int* outColumn, unsigned int* outRow) {
+  g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+  *outColumn = (g_mapGenLcgState >> 12 & 0x7fff) % 27;
+  g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+  *outRow = (g_mapGenLcgState >> 12 & 0x7fff) % 15;
 }
 
 // FUNCTION: IMPERIALISM 0x00526c20
 void TMapMaker::RunMapGenerationAttempt() {
-  memset(regionClassGrid10, -1, sizeof(regionClassGrid10));
+  memset(regionClassGrid, -1, sizeof(regionClassGrid));
   memset(groupMemberLists, -1, sizeof(groupMemberLists));
-  cityRegionNextId1fc = -1;
+  cityRegionNextId = -1;
   memset(cityRegionIds, -1, sizeof(cityRegionIds));
-  lastMinorSeedCandidate29c = -1;
+  lastMinorSeedCandidate = -1;
 
-  signed char* regionClassGridFlat = &regionClassGrid10[0][0];
+  signed char* regionClassGridFlat = &regionClassGrid[0][0];
 
   for (int classIndex = 0; classIndex < 7; ++classIndex) {
-    if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-      g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+    if (g_pActiveRandomMapSetupPicture != 0) {
+      g_pActiveRandomMapSetupPicture->SpinYourGlobe();
     }
     int assigned;
     do {
@@ -726,19 +687,19 @@ void TMapMaker::RunMapGenerationAttempt() {
 
       int cellIndex;
       do {
-        g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
+        g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
 #ifdef IMPERIALISM_RUNTIME_TESTS
         RuntimeCoarseMapOracleRecordDraw();
 #endif
-        cellIndex = static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 0x195);
+        cellIndex = static_cast<int>((g_mapGenLcgState >> 0xc & 0x7fff) % 405);
       } while (regionClassGridFlat[cellIndex] != -1);
       assigned = SelectGPZone(cellIndex, 8, classIndex, 5);
     } while (assigned != 8);
   }
 
-  for (int minorClassIndex = 7; minorClassIndex < 0x17; ++minorClassIndex) {
-    if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-      g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  for (int minorClassIndex = 7; minorClassIndex < kNationSlotCount; ++minorClassIndex) {
+    if (g_pActiveRandomMapSetupPicture != 0) {
+      g_pActiveRandomMapSetupPicture->SpinYourGlobe();
     }
     int parity = (minorClassIndex - 7) >> 2;
     int assigned;
@@ -760,18 +721,18 @@ void TMapMaker::RunMapGenerationAttempt() {
       int cellIndex = 0;
       bool hasAssignedNeighbor = false;
       for (int attempt = 0; attempt < 4 && !hasAssignedNeighbor; ++attempt) {
-        unsigned int rngTemp = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-        g_mapGenLcgState_006a38e8 = rngTemp * 0x15a4e35 + 1;
+        unsigned int rngTemp = g_mapGenLcgState * 0x15a4e35 + 1;
+        g_mapGenLcgState = rngTemp * 0x15a4e35 + 1;
 #ifdef IMPERIALISM_RUNTIME_TESTS
         RuntimeCoarseMapOracleRecordDraw();
         RuntimeCoarseMapOracleRecordDraw();
 #endif
-        int roll1 = static_cast<int>((rngTemp >> 0xc & 0x7fff) % 0x1b);
-        int roll2 = static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 0xf);
+        int roll1 = (rngTemp >> 0xc & 0x7fff) % 27;
+        int roll2 = (g_mapGenLcgState >> 0xc & 0x7fff) % 15;
         cellIndex =
-            roll1 / 2 + ((parity & 1) ? 0xd : 0) + (roll2 / 2 + ((parity < 2) ? 0 : 7)) * 0x1b;
+            roll1 / 2 + ((parity & 1) ? 0xd : 0) + (roll2 / 2 + ((parity < 2) ? 0 : 7)) * 27;
         for (int dir = 0; dir < 6; ++dir) {
-          int neighborCell = GetAdjacentRegionGridCell(cellIndex, dir);
+          int neighborCell = AdjacentZone(cellIndex, dir);
           if (neighborCell != -1 && regionClassGridFlat[neighborCell] != -1) {
             hasAssignedNeighbor = true;
           }
@@ -783,14 +744,13 @@ void TMapMaker::RunMapGenerationAttempt() {
 }
 
 // FUNCTION: IMPERIALISM 0x00527040
-int TMapMaker::SelectGPZone(int cellIndex, int mode, int classIndex,
-                                                   int retryBudget) {
+int TMapMaker::SelectGPZone(int cellIndex, int mode, int classIndex, int retryBudget) {
   if (mode == 0 || cellIndex / 27 <= 0 || cellIndex / 27 >= 14 ||
-      regionClassGrid10[cellIndex / 27][cellIndex % 27] != -1) {
+      regionClassGrid[cellIndex / 27][cellIndex % 27] != -1) {
     return 0;
   }
   if (classIndex < 7) {
-    if (!TryMergeRegionGroupWithNeighborsRestrictedToMajors(cellIndex, classIndex)) {
+    if (!MergeMajorRegion(cellIndex, classIndex)) {
       return 0;
     }
   } else if (!TryMergeRegionGroupWithNeighbors(cellIndex, classIndex)) {
@@ -798,12 +758,12 @@ int TMapMaker::SelectGPZone(int cellIndex, int mode, int classIndex,
   }
 
   int remaining = mode - 1;
-  regionClassGrid10[cellIndex / 27][cellIndex % 27] = static_cast<signed char>(classIndex);
+  regionClassGrid[cellIndex / 27][cellIndex % 27] = static_cast<signed char>(classIndex);
 
   bool excluded[6];
   int availableCount = 6;
   for (int dir = 0; dir < 6; ++dir) {
-    int neighborCell = GetAdjacentRegionGridCell(cellIndex, dir);
+    int neighborCell = AdjacentZone(cellIndex, dir);
     if (neighborCell == -1 || dir == retryBudget) {
       excluded[dir] = true;
       --availableCount;
@@ -820,12 +780,12 @@ int TMapMaker::SelectGPZone(int cellIndex, int mode, int classIndex,
       if (excluded[dir]) {
         weights[dir] = 0;
       } else {
-        int neighborCell = GetAdjacentRegionGridCell(lastCell, dir);
+        int neighborCell = AdjacentZone(lastCell, dir);
         int weight = (dir != retryBudget) ? 10 : 2;
         for (int dir2 = 0; dir2 < 6; ++dir2) {
-          int neighborOfNeighbor = GetAdjacentRegionGridCell(neighborCell, dir2);
+          int neighborOfNeighbor = AdjacentZone(neighborCell, dir2);
           if (neighborOfNeighbor != -1 &&
-              regionClassGrid10[neighborOfNeighbor / 27][neighborOfNeighbor % 27] == classIndex) {
+              regionClassGrid[neighborOfNeighbor / 27][neighborOfNeighbor % 27] == classIndex) {
             weight += 10;
           }
         }
@@ -834,11 +794,11 @@ int TMapMaker::SelectGPZone(int cellIndex, int mode, int classIndex,
       totalWeight += weights[dir];
     }
 
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
 #ifdef IMPERIALISM_RUNTIME_TESTS
     RuntimeCoarseMapOracleRecordDraw();
 #endif
-    int roll = static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % totalWeight);
+    int roll = (g_mapGenLcgState >> 0xc & 0x7fff) % totalWeight;
     int selectedDir = 0;
     if (weights[0] < roll) {
       int cumulative = weights[0];
@@ -850,9 +810,8 @@ int TMapMaker::SelectGPZone(int cellIndex, int mode, int classIndex,
       } while (cumulative < roll);
     }
 
-    int neighborCell = GetAdjacentRegionGridCell(lastCell, selectedDir);
-    int assigned =
-        SelectGPZone(neighborCell, remaining, classIndex, selectedDir);
+    int neighborCell = AdjacentZone(lastCell, selectedDir);
+    int assigned = SelectGPZone(neighborCell, remaining, classIndex, selectedDir);
     remaining -= assigned;
     excluded[selectedDir] = true;
     --availableCount;
@@ -864,22 +823,20 @@ int TMapMaker::SelectGPZone(int cellIndex, int mode, int classIndex,
 // FUNCTION: IMPERIALISM 0x005272c0
 void TMapMaker::TranslateZones() {
   int* zone = cityRegionIds;
-  int remaining = 0x17;
-  do {
+  for (int remaining = 0; remaining < kNationSlotCount; ++remaining) {
     if (*zone == -1) {
-      *zone = ++cityRegionNextId1fc;
+      *zone = ++cityRegionNextId;
     }
     ++zone;
-    --remaining;
-  } while (remaining != 0);
+  }
 }
 
 // FUNCTION: IMPERIALISM 0x00527300
-char TMapMaker::TryMergeRegionGroupWithNeighborsRestrictedToMajors(int cellIndex, int classIndex) {
+bool TMapMaker::MergeMajorRegion(int cellIndex, int classIndex) {
   for (int dir = 0; dir < 6; ++dir) {
-    int neighborCell = GetAdjacentRegionGridCell(cellIndex, dir);
+    int neighborCell = AdjacentZone(cellIndex, dir);
     int neighborClass =
-        (neighborCell != -1) ? regionClassGrid10[neighborCell / 27][neighborCell % 27] : -1;
+        (neighborCell != -1) ? regionClassGrid[neighborCell / 27][neighborCell % 27] : -1;
     if (neighborClass == -1 || neighborClass == classIndex) {
       continue;
     }
@@ -887,7 +844,7 @@ char TMapMaker::TryMergeRegionGroupWithNeighborsRestrictedToMajors(int cellIndex
     int neighborGroupId = cityRegionIds[neighborClass];
     if (myGroupId == -1) {
       if (neighborGroupId == -1) {
-        int newGroupId = ++cityRegionNextId1fc;
+        int newGroupId = ++cityRegionNextId;
         groupMemberLists[newGroupId][0] = classIndex;
         groupMemberLists[newGroupId][1] = neighborClass;
         cityRegionIds[classIndex] = newGroupId;
@@ -898,7 +855,7 @@ char TMapMaker::TryMergeRegionGroupWithNeighborsRestrictedToMajors(int cellIndex
           ++slot;
         }
         if (slot == 3) {
-          return 0;
+          return false;
         }
         groupMemberLists[neighborGroupId][slot] = classIndex;
         cityRegionIds[classIndex] = neighborGroupId;
@@ -909,23 +866,23 @@ char TMapMaker::TryMergeRegionGroupWithNeighborsRestrictedToMajors(int cellIndex
         ++slot;
       }
       if (slot == 3) {
-        return 0;
+        return false;
       }
       groupMemberLists[myGroupId][slot] = neighborClass;
       cityRegionIds[neighborClass] = myGroupId;
     } else if (myGroupId != neighborGroupId) {
-      return 0;
+      return false;
     }
   }
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x005274d0
-char TMapMaker::TryMergeRegionGroupWithNeighbors(int cellIndex, int classIndex) {
+bool TMapMaker::TryMergeRegionGroupWithNeighbors(int cellIndex, int classIndex) {
   for (int dir = 0; dir < 6; ++dir) {
-    int neighborCell = GetAdjacentRegionGridCell(cellIndex, dir);
+    int neighborCell = AdjacentZone(cellIndex, dir);
     int neighborClass =
-        (neighborCell != -1) ? regionClassGrid10[neighborCell / 27][neighborCell % 27] : -1;
+        (neighborCell != -1) ? regionClassGrid[neighborCell / 27][neighborCell % 27] : -1;
     if (neighborClass == -1 || neighborClass == classIndex) {
       continue;
     }
@@ -933,25 +890,25 @@ char TMapMaker::TryMergeRegionGroupWithNeighbors(int cellIndex, int classIndex) 
     int neighborGroupId = cityRegionIds[neighborClass];
     if (myGroupId == -1) {
       if (neighborGroupId == -1) {
-        int newGroupId = ++cityRegionNextId1fc;
+        int newGroupId = ++cityRegionNextId;
         cityRegionIds[classIndex] = newGroupId;
         cityRegionIds[neighborClass] = newGroupId;
       } else {
         cityRegionIds[classIndex] = neighborGroupId;
       }
     } else if (myGroupId != neighborGroupId) {
-      return 0;
+      return false;
     }
   }
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x005275a0
-void TMapMaker::ExpandRegionGridIntoTilesAndAllocateCityRecords() {
+void TMapMaker::ExpandRegionGrid() {
   int cityRecordIndex = 0;
   int coarseIndex;
-  for (coarseIndex = 0; coarseIndex < 0x195; ++coarseIndex) {
-    signed char regionClass = regionClassGrid10[coarseIndex / 0x1b][coarseIndex % 0x1b];
+  for (coarseIndex = 0; coarseIndex < 405; ++coarseIndex) {
+    signed char regionClass = regionClassGrid[coarseIndex / 27][coarseIndex % 27];
     signed char ownerNation;
     StrategicTerrainKind terrainKind;
     short linkedCityRecord;
@@ -965,16 +922,15 @@ void TMapMaker::ExpandRegionGridIntoTilesAndAllocateCityRecords() {
       terrainKind = kStrategicTerrainPlains;
       linkedCityRecord = static_cast<short>(cityRecordIndex);
       ++cityRecordIndex;
-      cityScoreTable0c[linkedCityRecord].ownerNationCode00 = ownerNation;
-      cityScoreTable0c[linkedCityRecord].regionClassA3 =
+      cityScoreTable[linkedCityRecord].ownerNationCode = ownerNation;
+      cityScoreTable[linkedCityRecord].regionClass =
           static_cast<signed char>(cityRegionIds[static_cast<short>(ownerNation)]);
     }
 
-    int coarseRow = coarseIndex / 0x1b;
-    int coarseColumn = coarseIndex % 0x1b;
-    TTerrainStateRecord* tile =
-        static_cast<TTerrainStateRecord*>(static_cast<void*>(mapTileGrid08)) +
-        (coarseRow * 4 * 108 + coarseColumn * 4);
+    int coarseRow = coarseIndex / 27;
+    int coarseColumn = coarseIndex % 27;
+    TTerrainStateRecord* tile = static_cast<TTerrainStateRecord*>(static_cast<void*>(mapTileGrid)) +
+                                (coarseRow * 4 * 108 + coarseColumn * 4);
     if ((coarseRow & 1) != 0) {
       tile -= 2;
     }
@@ -985,14 +941,14 @@ void TMapMaker::ExpandRegionGridIntoTilesAndAllocateCityRecords() {
       for (block = 0; block < 4; ++block) {
         int column;
         for (column = 0; column < 2; ++column) {
-          tile->ownerNationTag04 = ownerNation;
+          tile->ownerNationTag = ownerNation;
           tile->SetTerrainKind(terrainKind);
           tile->cityRecordIndex = linkedCityRecord;
           ++tile;
         }
         tile += 104;
         for (column = 0; column < 2; ++column) {
-          tile->ownerNationTag04 = ownerNation;
+          tile->ownerNationTag = ownerNation;
           tile->SetTerrainKind(terrainKind);
           tile->cityRecordIndex = linkedCityRecord;
           ++tile;
@@ -1003,7 +959,7 @@ void TMapMaker::ExpandRegionGridIntoTilesAndAllocateCityRecords() {
       for (row = 0; row < 4; ++row) {
         int column;
         for (column = 0; column < 4; ++column) {
-          tile->ownerNationTag04 = ownerNation;
+          tile->ownerNationTag = ownerNation;
           tile->SetTerrainKind(terrainKind);
           tile->cityRecordIndex = linkedCityRecord;
           ++tile;
@@ -1016,91 +972,93 @@ void TMapMaker::ExpandRegionGridIntoTilesAndAllocateCityRecords() {
 
 // FUNCTION: IMPERIALISM 0x00527730
 void TMapMaker::PlaceTerrainFeatureQuotas() {
-  int forestQuota = g_mapGenForestQuota_006a38f8;
-  int swampQuota = g_mapGenSwampQuota_006a38e0;
-  int hillsQuota = g_mapGenHillsQuota_006a38c0;
+  int forestQuota = g_mapGenForestQuota;
+  int swampQuota = g_mapGenSwampQuota;
+  int hillsQuota = g_mapGenHillsQuota;
 
-  for (int remaining = g_mapGenMountainQuota_006a3470; remaining > 0;) {
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    unsigned int seedHigh = g_mapGenLcgState_006a38e8 >> 0xc;
+  for (int remaining = g_mapGenMountainQuota; remaining > 0;) {
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    unsigned int seedHigh = g_mapGenLcgState >> 0xc;
     int tileIndex;
     do {
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      tileIndex = static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 0x1950);
-    } while (mapTileGrid08[tileIndex * 0x24] != kStrategicTerrainPlains);
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    int retryBudget = static_cast<int>((seedHigh & 0x7fff) % 0xc) + 3;
-    int direction = static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 6);
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      tileIndex = static_cast<int>((g_mapGenLcgState >> 0xc & 0x7fff) % kStrategicTileCount);
+    } while (mapTileGrid[tileIndex * kTileStride] != kStrategicTerrainPlains);
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    int retryBudget = static_cast<int>((seedHigh & 0x7fff) % 12) + 3;
+    int direction = (g_mapGenLcgState >> 0xc & 0x7fff) % 6;
     remaining -= SeedMountainRange(tileIndex, retryBudget, direction);
   }
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
 
-  for (int hillsSrcTile = 0; hillsSrcTile < 0x1950; ++hillsSrcTile) {
-    if (mapTileGrid08[hillsSrcTile * 0x24] != kStrategicTerrainMountain) {
+  for (int hillsSrcTile = 0; hillsSrcTile < kStrategicTileCount; ++hillsSrcTile) {
+    if (mapTileGrid[hillsSrcTile * kTileStride] != kStrategicTerrainMountain) {
       continue;
     }
     for (int hillsDir = 0; hillsDir < 6; ++hillsDir) {
       int neighborTile = GetNeighborTileIndexOnMap108x60(hillsSrcTile, hillsDir);
-      if (neighborTile != -1 && mapTileGrid08[neighborTile * 0x24] == kStrategicTerrainPlains) {
-        g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-        if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 100) < 0x28) {
-          mapTileGrid08[neighborTile * 0x24] = kStrategicTerrainHills;
+      if (neighborTile != -1 &&
+          mapTileGrid[neighborTile * kTileStride] == kStrategicTerrainPlains) {
+        g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+        if (static_cast<int>((g_mapGenLcgState >> 0xc & 0x7fff) % 100) < 0x28) {
+          mapTileGrid[neighborTile * kTileStride] = kStrategicTerrainHills;
           --hillsQuota;
         }
       }
     }
   }
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
 
   while (hillsQuota > 0) {
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    int hillsFallbackTile = static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 0x1950);
-    if (mapTileGrid08[hillsFallbackTile * 0x24] == kStrategicTerrainPlains) {
-      mapTileGrid08[hillsFallbackTile * 0x24] = kStrategicTerrainHills;
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    int hillsFallbackTile =
+        static_cast<int>((g_mapGenLcgState >> 0xc & 0x7fff) % kStrategicTileCount);
+    if (mapTileGrid[hillsFallbackTile * kTileStride] == kStrategicTerrainPlains) {
+      mapTileGrid[hillsFallbackTile * kTileStride] = kStrategicTerrainHills;
       --hillsQuota;
     }
   }
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
 
   CreateDeserts();
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
 
   bool urgentFlag = false;
   while (forestQuota > 0) {
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    int forestTile = static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 0x1950);
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    int forestTile = (g_mapGenLcgState >> 0xc & 0x7fff) % kStrategicTileCount;
     forestQuota -= PlantForestCluster(forestTile, 7, static_cast<char>(urgentFlag));
-    if (forestQuota < g_mapGenForestQuota_006a38f8 * 2 / 3) {
+    if (forestQuota < g_mapGenForestQuota * 2 / 3) {
       urgentFlag = true;
     }
   }
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
 
   for (;;) {
     if (swampQuota < 1) {
-      if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-        g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+      if (g_pActiveRandomMapSetupPicture != 0) {
+        g_pActiveRandomMapSetupPicture->SpinYourGlobe();
       }
-      for (int fillTile = 0; fillTile < 0x1950; ++fillTile) {
-        if (mapTileGrid08[fillTile * 0x24] == kStrategicTerrainPlains) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 100) < 0x2d) {
-            mapTileGrid08[fillTile * 0x24] = kStrategicTerrainFarmland;
+      for (int fillTile = 0; fillTile < kStrategicTileCount; ++fillTile) {
+        if (mapTileGrid[fillTile * kTileStride] == kStrategicTerrainPlains) {
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          if (static_cast<int>((g_mapGenLcgState >> 0xc & 0x7fff) % 100) < 0x2d) {
+            mapTileGrid[fillTile * kTileStride] = kStrategicTerrainFarmland;
           }
         }
       }
-      if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-        g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+      if (g_pActiveRandomMapSetupPicture != 0) {
+        g_pActiveRandomMapSetupPicture->SpinYourGlobe();
       }
       CreateRivers();
       return;
@@ -1108,47 +1066,48 @@ void TMapMaker::PlaceTerrainFeatureQuotas() {
 
     int swampTile;
     do {
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      swampTile = static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 0x1950);
-    } while (mapTileGrid08[swampTile * 0x24] != kStrategicTerrainPlains);
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      swampTile = static_cast<int>((g_mapGenLcgState >> 0xc & 0x7fff) % kStrategicTileCount);
+    } while (mapTileGrid[swampTile * kTileStride] != kStrategicTerrainPlains);
 
     bool allNeighborsClear = true;
     for (int swampDir = 0; swampDir < 6; ++swampDir) {
       int neighborTile = GetNeighborTileIndexOnMap108x60(swampTile, swampDir);
-      if (neighborTile != -1 && mapTileGrid08[neighborTile * 0x24] == kStrategicTerrainDesert) {
+      if (neighborTile != -1 &&
+          mapTileGrid[neighborTile * kTileStride] == kStrategicTerrainDesert) {
         allNeighborsClear = false;
       }
     }
     if (allNeighborsClear) {
       --swampQuota;
-      mapTileGrid08[swampTile * 0x24] = kStrategicTerrainSwamp;
+      mapTileGrid[swampTile * kTileStride] = kStrategicTerrainSwamp;
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00527d00
 void TMapMaker::CreateRivers() {
-  int riversRemaining = g_mapGenRiverCount_006a38e4;
+  int riversRemaining = g_mapGenRiverCount;
   int attemptsRemaining = 5000000;
   while (riversRemaining != 0) {
     int tileIndex;
     do {
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      tileIndex = static_cast<int>((g_mapGenLcgState_006a38e8 >> 12 & 0x7fff) % 0x1950);
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      tileIndex = static_cast<int>((g_mapGenLcgState >> 12 & 0x7fff) % kStrategicTileCount);
       --attemptsRemaining;
       if (attemptsRemaining == 0) {
         return;
       }
-    } while (mapTileGrid08[tileIndex * 0x24] != kStrategicTerrainMountain);
+    } while (mapTileGrid[tileIndex * kTileStride] != kStrategicTerrainMountain);
 
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    int firstDirection = static_cast<int>((g_mapGenLcgState_006a38e8 >> 12 & 0x7fff) % 5);
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    int firstDirection = (g_mapGenLcgState >> 12 & 0x7fff) % 5;
     int direction = firstDirection;
     int neighbor;
     do {
       direction = direction == 5 ? 0 : direction + 1;
       neighbor = GetNeighborTileIndexOnMap108x60(tileIndex, direction);
-    } while (mapTileGrid08[neighbor * 0x24] == kStrategicTerrainMountain &&
+    } while (mapTileGrid[neighbor * kTileStride] == kStrategicTerrainMountain &&
              direction != firstDirection);
 
     if (direction != firstDirection && GrowRiver(tileIndex, direction, 6, 0, true)) {
@@ -1158,21 +1117,21 @@ void TMapMaker::CreateRivers() {
 }
 
 // FUNCTION: IMPERIALISM 0x00527ed0
-char TMapMaker::GrowRiver(long tileIndex, long incomingDirection, long outgoingDirection,
+bool TMapMaker::GrowRiver(long tileIndex, long incomingDirection, long outgoingDirection,
                           long depth, bool startedOnHills) {
-  char* tile = mapTileGrid08 + tileIndex * 0x24;
+  char* tile = mapTileGrid + tileIndex * kTileStride;
   StrategicTerrainKind terrainKind = static_cast<StrategicTerrainKind>(*tile);
   bool beganOnHills = terrainKind == kStrategicTerrainHills;
   if (tile[2] != 0 || (terrainKind == kStrategicTerrainMountain && depth != 0) ||
       (terrainKind == kStrategicTerrainHills && !startedOnHills)) {
-    return 0;
+    return false;
   }
   if (terrainKind == kStrategicTerrainWater) {
     if (depth < 5) {
-      return 0;
+      return false;
     }
     tile[2] = static_cast<char>(outgoingDirection + 0x10);
-    return 1;
+    return true;
   }
 
   long oppositeDirection = outgoingDirection;
@@ -1183,53 +1142,51 @@ char TMapMaker::GrowRiver(long tileIndex, long incomingDirection, long outgoingD
       oppositeDirection -= 6;
     }
     do {
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
       nextDirection =
-          incomingDirection - static_cast<long>((g_mapGenLcgState_006a38e8 >> 12 & 0x7fff) % 3) + 1;
+          incomingDirection - static_cast<long>((g_mapGenLcgState >> 12 & 0x7fff) % 3) + 1;
       if (nextDirection > 5) {
         nextDirection -= 6;
       } else if (nextDirection < 0) {
         nextDirection += 6;
       }
-    } while (g_riverConnectionTypeByDirectionPair_00697568[nextDirection][oppositeDirection] == 0);
+    } while (g_riverConnectionTypeByDirectionPair[nextDirection][oppositeDirection] == 0);
   }
 
   int neighbor =
       GetNeighborTileIndexOnMap108x60(static_cast<int>(tileIndex), static_cast<int>(nextDirection));
   if (!GrowRiver(neighbor, incomingDirection, nextDirection, depth + 1, beganOnHills)) {
-    return 0;
+    return false;
   }
   if (depth == 0) {
     tile[2] = static_cast<char>(nextDirection + 10);
   } else {
-    tile[2] = static_cast<char>(
-        g_riverConnectionTypeByDirectionPair_00697568[nextDirection][oppositeDirection]);
+    tile[2] =
+        static_cast<char>(g_riverConnectionTypeByDirectionPair[nextDirection][oppositeDirection]);
   }
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x00528140
-int TMapMaker::PlantForestCluster(int tileIndex, int retryBudget,
-                                                 bool markerVariant) {
-  if (mapTileGrid08[tileIndex * 0x24] != kStrategicTerrainPlains) {
+int TMapMaker::PlantForestCluster(int tileIndex, int retryBudget, bool markerVariant) {
+  if (mapTileGrid[tileIndex * kTileStride] != kStrategicTerrainPlains) {
     return 0;
   }
   for (int dir = 0; dir < 6; ++dir) {
     int neighborTile = GetNeighborTileIndexOnMap108x60(tileIndex, dir);
-    if (neighborTile != -1 && mapTileGrid08[neighborTile * 0x24] == kStrategicTerrainDesert) {
+    if (neighborTile != -1 && mapTileGrid[neighborTile * kTileStride] == kStrategicTerrainDesert) {
       return 0;
     }
   }
 
-  mapTileGrid08[tileIndex * 0x24] = kStrategicTerrainForest;
-  mapTileGrid08[tileIndex * 0x24 + 0x13] = (!markerVariant) ? 0xd : 0xf;
+  mapTileGrid[tileIndex * kTileStride] = kStrategicTerrainForest;
+  mapTileGrid[tileIndex * kTileStride + 0x13] = (!markerVariant) ? 0xd : 0xf;
 
   int remaining = retryBudget - 1;
   for (int spreadDir = 0; spreadDir < 6; ++spreadDir) {
     int neighborTile = GetNeighborTileIndexOnMap108x60(tileIndex, spreadDir);
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 100) < 0x46 &&
-        remaining != 0) {
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    if (static_cast<int>((g_mapGenLcgState >> 0xc & 0x7fff) % 100) < 0x46 && remaining != 0) {
       remaining -= PlantForestCluster(neighborTile, 1, markerVariant);
     }
   }
@@ -1238,25 +1195,25 @@ int TMapMaker::PlantForestCluster(int tileIndex, int retryBudget,
 
 // FUNCTION: IMPERIALISM 0x005283c0
 int TMapMaker::SeedMountainRange(int tileIndex, int retryBudget, int direction) {
-  if (tileIndex < 0 || tileIndex > 0x1950) {
+  if (tileIndex < 0 || tileIndex > kStrategicTileCount) {
     return 0;
   }
-  if (mapTileGrid08[tileIndex * 0x24] != kStrategicTerrainPlains) {
+  if (mapTileGrid[tileIndex * kTileStride] != kStrategicTerrainPlains) {
     return 0;
   }
   for (int dir = 0; dir < 6; ++dir) {
     int neighborTile = GetNeighborTileIndexOnMap108x60(tileIndex, dir);
-    if (neighborTile != -1 && mapTileGrid08[neighborTile * 0x24] == kStrategicTerrainWater) {
+    if (neighborTile != -1 && mapTileGrid[neighborTile * kTileStride] == kStrategicTerrainWater) {
       return 0;
     }
   }
 
-  mapTileGrid08[tileIndex * 0x24] = kStrategicTerrainMountain;
+  mapTileGrid[tileIndex * kTileStride] = kStrategicTerrainMountain;
 
   int nextDirection = direction;
   if (direction == 1 || direction == 4) {
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    int roll = static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 100);
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    int roll = (g_mapGenLcgState >> 0xc & 0x7fff) % 100;
     if (roll > 0x27) {
       if (roll < 0x46) {
         nextDirection = (direction == 0) ? 5 : direction - 1;
@@ -1267,8 +1224,8 @@ int TMapMaker::SeedMountainRange(int tileIndex, int retryBudget, int direction) 
       }
     }
   } else {
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    int roll = static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 100);
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    int roll = (g_mapGenLcgState >> 0xc & 0x7fff) % 100;
     if (roll > 0x3b) {
       if (roll < 0x50) {
         nextDirection = (direction == 0) ? 5 : direction - 1;
@@ -1283,9 +1240,7 @@ int TMapMaker::SeedMountainRange(int tileIndex, int retryBudget, int direction) 
   int nextTile = GetNeighborTileIndexOnMap108x60(tileIndex, nextDirection);
   int placed = 1;
   if (retryBudget != 1 && nextTile != -1) {
-    // MATCH: the original recurses with the unadjusted direction, not nextDirection;
-    // the random perturbation above only picks which neighbor
-    // to step into this call, not the direction future steps inherit.
+    // MATCH: recurse with the original direction; the perturbation only picks this step.
     placed += SeedMountainRange(nextTile, retryBudget - 1, direction);
   }
   return placed;
@@ -1321,10 +1276,10 @@ void TMapMaker::CreateDeserts() {
 
 // FUNCTION: IMPERIALISM 0x00528780
 int TMapMaker::TundraBand(int row, int percentChance) {
-  char* tile = mapTileGrid08 + row * 0xf30;
+  char* tile = mapTileGrid + row * 3888;
   int column = 0;
-  while (*tile != kStrategicTerrainWater && column < 0x6c) {
-    tile += 0x24;
+  while (*tile != kStrategicTerrainWater && column < kStrategicMapColumns) {
+    tile += kTileStride;
     ++column;
   }
   if (column == 0x6c) {
@@ -1333,10 +1288,9 @@ int TMapMaker::TundraBand(int row, int percentChance) {
 
   int marked = 0;
   int ringState = 0;
-  int remaining = 0x6b;
-  do {
+  for (int remaining = 0; remaining < 107; ++remaining) {
     ++column;
-    tile += 0x24;
+    tile += kTileStride;
     if (column == 0x6c) {
       column = 0;
     }
@@ -1345,10 +1299,10 @@ int TMapMaker::TundraBand(int row, int percentChance) {
     }
     if (ringState == 1) {
       if (*tile == kStrategicTerrainPlains) {
-        g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-        if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12 & 0x7fff) % 100) < percentChance) {
+        g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+        if (static_cast<int>((g_mapGenLcgState >> 12 & 0x7fff) % 100) < percentChance) {
           *tile = kStrategicTerrainDesert;
-          tile[0x13] = 12;
+          tile[19] = 12;
           ++marked;
         }
       } else if (*tile == kStrategicTerrainWater) {
@@ -1357,17 +1311,16 @@ int TMapMaker::TundraBand(int row, int percentChance) {
     } else if (ringState == 2 && *tile == kStrategicTerrainWater) {
       ringState = 0;
     }
-    --remaining;
-  } while (remaining != 0);
+  }
   return marked;
 }
 
 // FUNCTION: IMPERIALISM 0x005288a0
 int TMapMaker::DesertBand(int row, int percentChance) {
-  char* tile = mapTileGrid08 + row * 0xf30;
+  char* tile = mapTileGrid + row * 3888;
   int column = 0;
-  while (*tile != kStrategicTerrainWater && column < 0x6c) {
-    tile += 0x24;
+  while (*tile != kStrategicTerrainWater && column < kStrategicMapColumns) {
+    tile += kTileStride;
     ++column;
   }
   if (column == 0x6c) {
@@ -1376,10 +1329,9 @@ int TMapMaker::DesertBand(int row, int percentChance) {
 
   int marked = 0;
   int ringState = 0;
-  int remaining = 0x6b;
-  do {
+  for (int remaining = 0; remaining < 107; ++remaining) {
     ++column;
-    tile += 0x24;
+    tile += kTileStride;
     if (column == 0x6c) {
       column = 0;
     }
@@ -1388,33 +1340,31 @@ int TMapMaker::DesertBand(int row, int percentChance) {
     }
     if (ringState == 1) {
       if (*tile == kStrategicTerrainPlains) {
-        g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-        if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12 & 0x7fff) % 100) < percentChance) {
-          int tileIndex = column + row * 0x6c;
+        g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+        if (static_cast<int>((g_mapGenLcgState >> 12 & 0x7fff) % 100) < percentChance) {
+          int tileIndex = column + row * kStrategicMapColumns;
           *tile = kStrategicTerrainDesert;
-          tile[0x13] = 11;
+          tile[19] = 11;
           ++marked;
 
           int neighbor = GetNeighborTileIndexOnMap108x60(tileIndex, 5);
-          char* neighborTile = mapTileGrid08 + neighbor * 0x24;
+          char* neighborTile = mapTileGrid + neighbor * kTileStride;
           if (*neighborTile == kStrategicTerrainPlains) {
-            g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-            if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12 & 0x7fff) % 100) <
-                percentChance) {
+            g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+            if (static_cast<int>((g_mapGenLcgState >> 12 & 0x7fff) % 100) < percentChance) {
               *neighborTile = kStrategicTerrainDesert;
-              tile[0x13] = 11;
+              tile[19] = 11;
               ++marked;
             }
           }
 
           neighbor = GetNeighborTileIndexOnMap108x60(tileIndex, 3);
-          neighborTile = mapTileGrid08 + neighbor * 0x24;
+          neighborTile = mapTileGrid + neighbor * kTileStride;
           if (*neighborTile == kStrategicTerrainPlains) {
-            g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-            if (static_cast<int>((g_mapGenLcgState_006a38e8 >> 12 & 0x7fff) % 100) <
-                percentChance) {
+            g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+            if (static_cast<int>((g_mapGenLcgState >> 12 & 0x7fff) % 100) < percentChance) {
               *neighborTile = kStrategicTerrainDesert;
-              tile[0x13] = 11;
+              tile[19] = 11;
               ++marked;
             }
           }
@@ -1425,21 +1375,20 @@ int TMapMaker::DesertBand(int row, int percentChance) {
     } else if (ringState == 2 && *tile == kStrategicTerrainWater) {
       ringState = 0;
     }
-    --remaining;
-  } while (remaining != 0);
+  }
   return marked;
 }
 
 // FUNCTION: IMPERIALISM 0x00528ce0
-int TMapMaker::GetAdjacentRegionGridCell(int cell, int direction) {
-  int column = cell % 0x1b;
-  int row = cell / 0x1b;
+int TMapMaker::AdjacentZone(int cell, int direction) {
+  int column = cell % 27;
+  int row = cell / 27;
   if ((row & 1) == 0) {
-    column += g_coarseHexColOffsetEvenRow_00697498[direction];
+    column += g_coarseHexColOffsetEvenRow[direction];
   } else {
-    column += g_coarseHexColOffsetOddRow_006974c8[direction];
+    column += g_coarseHexColOffsetOddRow[direction];
   }
-  row += g_coarseHexRowOffset_006974b0[direction];
+  row += g_coarseHexRowOffset[direction];
 
   if (column < 0) {
     column += 0x1b;
@@ -1447,10 +1396,10 @@ int TMapMaker::GetAdjacentRegionGridCell(int cell, int direction) {
     column -= 0x1b;
   }
 
-  if (row < 0 || row > 0x3c) {
+  if (row < 0 || row > kStrategicMapRows) {
     return -1;
   }
-  int neighbor = column + row * 0x1b;
+  int neighbor = column + row * 27;
   if (neighbor < 0 || neighbor >= 0x195) {
     return -1;
   }
@@ -1460,35 +1409,36 @@ int TMapMaker::GetAdjacentRegionGridCell(int cell, int direction) {
 // FUNCTION: IMPERIALISM 0x00528d80
 void ComputeHexTilePixelCenter(int tileIndex, int* outX, int* outY, int cellSize) {
   int xOffset;
-  *outY = tileIndex / 0x6c;
-  if ((tileIndex / 0x6c & 1) != 0) {
+  *outY = tileIndex / kStrategicMapColumns;
+  if ((tileIndex / kStrategicMapColumns & 1) != 0) {
     xOffset = cellSize;
   } else {
     xOffset = cellSize / 2;
   }
-  *outX = tileIndex % 0x6c * cellSize + xOffset;
+  *outX = tileIndex % kStrategicMapColumns * cellSize + xOffset;
   *outY = *outY * cellSize + cellSize / 2;
 }
 
 // FUNCTION: IMPERIALISM 0x00528e00
 void TMapMaker::WriteTileGridToFile(const char* path) {
-  FILE* file = fopen(path, g_szLiteralWb_006976E0);
-  fwrite(mapTileGrid08, 0x6540, 1, file);
+  FILE* file = fopen(path, g_szLiteralWb);
+  fwrite(mapTileGrid, 0x6540, 1, file);
   fclose(file);
 }
 
 // FUNCTION: IMPERIALISM 0x00528e50
-void TMapMaker::SmoothCityRegionOwnershipByNeighborSampling() {
+void TMapMaker::SmoothProvinces() {
   short owner;
-  for (int tileIndex = 0x6c; tileIndex < 0x1950 - 0x6c; ++tileIndex) {
+  for (int tileIndex = 0x6c; tileIndex < kStrategicTileCount - 0x6c; ++tileIndex) {
     int sameOwnerCount = 0;
     int differingNeighborDir = -1;
-    owner = static_cast<signed char>(mapTileGrid08[tileIndex * 0x24 + 4]);
+    owner = static_cast<signed char>(mapTileGrid[tileIndex * kTileStride + 4]);
     for (int dir = 0; dir < 6; ++dir) {
       int neighborTile = GetNeighborTileIndexOnMap108x60(tileIndex, dir);
-      short neighborOwner = (neighborTile != -1)
-                                ? static_cast<signed char>(mapTileGrid08[neighborTile * 0x24 + 4])
-                                : -1;
+      short neighborOwner =
+          (neighborTile != -1)
+              ? static_cast<signed char>(mapTileGrid[neighborTile * kTileStride + 4])
+              : -1;
       if (neighborOwner == owner) {
         ++sameOwnerCount;
       } else if (neighborOwner != -1) {
@@ -1499,13 +1449,13 @@ void TMapMaker::SmoothCityRegionOwnershipByNeighborSampling() {
     if (sameOwnerCount == 0) {
       // Always replace an unsupported ownership cell.
     } else if (sameOwnerCount == 1) {
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      if ((g_mapGenLcgState_006a38e8 >> 0xc & 1) == 0) {
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      if ((g_mapGenLcgState >> 0xc & 1) == 0) {
         continue;
       }
     } else if (sameOwnerCount == 2) {
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      if ((g_mapGenLcgState_006a38e8 >> 0xc & 4) != 0) {
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      if ((g_mapGenLcgState >> 0xc & 4) != 0) {
         continue;
       }
     } else {
@@ -1513,75 +1463,72 @@ void TMapMaker::SmoothCityRegionOwnershipByNeighborSampling() {
     }
     if (differingNeighborDir != -1) {
       int neighborTile = GetNeighborTileIndexOnMap108x60(tileIndex, differingNeighborDir);
-      memcpy(&mapTileGrid08[tileIndex * 0x24], &mapTileGrid08[neighborTile * 0x24], 0x24);
+      memcpy(&mapTileGrid[tileIndex * kTileStride], &mapTileGrid[neighborTile * kTileStride],
+             kTileStride);
     }
   }
 
-  for (int isolatedTile = 0x6c; isolatedTile < 0x1950 - 0x6c; ++isolatedTile) {
+  for (int isolatedTile = 0x6c; isolatedTile < kStrategicTileCount - 0x6c; ++isolatedTile) {
     bool hasSameOwnerNeighbor = false;
-    owner = static_cast<signed char>(mapTileGrid08[isolatedTile * 0x24 + 4]);
+    owner = static_cast<signed char>(mapTileGrid[isolatedTile * kTileStride + 4]);
     for (int isoDir = 0; isoDir < 6; ++isoDir) {
       int neighborTile = GetNeighborTileIndexOnMap108x60(isolatedTile, isoDir);
-      short neighborOwner = (neighborTile != -1)
-                                ? static_cast<signed char>(mapTileGrid08[neighborTile * 0x24 + 4])
-                                : -1;
+      short neighborOwner =
+          (neighborTile != -1)
+              ? static_cast<signed char>(mapTileGrid[neighborTile * kTileStride + 4])
+              : -1;
       if (neighborOwner == owner) {
         hasSameOwnerNeighbor = true;
       }
     }
     if (!hasSameOwnerNeighbor) {
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      short randomDir =
-          static_cast<short>(static_cast<int>(g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 6);
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      short randomDir = static_cast<int>(g_mapGenLcgState >> 0xc & 0x7fff) % 6;
       int neighborTile = GetNeighborTileIndexOnMap108x60(isolatedTile, randomDir);
-      memcpy(&mapTileGrid08[isolatedTile * 0x24], &mapTileGrid08[neighborTile * 0x24], 0x24);
+      memcpy(&mapTileGrid[isolatedTile * kTileStride], &mapTileGrid[neighborTile * kTileStride],
+             kTileStride);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005292f0
-void TMapMaker::RandomizeRegionTemplatesAndSmoothOwnership() {
+void TMapMaker::RandomizeTemplates() {
   int coarseIndex;
-  for (coarseIndex = 0; coarseIndex < 0x17a; ++coarseIndex) {
-    unsigned short baseClass =
-        static_cast<unsigned short>(static_cast<signed char>(regionClassGrid10[0][coarseIndex]));
+  for (coarseIndex = 0; coarseIndex < 378; ++coarseIndex) {
+    unsigned short baseClass = static_cast<unsigned short>(regionClassGrid[0][coarseIndex]);
 
-    GetAdjacentRegionGridCell(coarseIndex, 0);
-    GetAdjacentRegionGridCell(coarseIndex, 5);
+    AdjacentZone(coarseIndex, 0);
+    AdjacentZone(coarseIndex, 5);
 
-    int neighbor = GetAdjacentRegionGridCell(coarseIndex, 1);
-    unsigned short class1 =
-        static_cast<unsigned short>(static_cast<signed char>(regionClassGrid10[0][neighbor]));
-    neighbor = GetAdjacentRegionGridCell(coarseIndex, 2);
-    unsigned short class2 =
-        static_cast<unsigned short>(static_cast<signed char>(regionClassGrid10[0][neighbor]));
-    neighbor = GetAdjacentRegionGridCell(coarseIndex, 3);
-    unsigned short class3 =
-        static_cast<unsigned short>(static_cast<signed char>(regionClassGrid10[0][neighbor]));
-    GetAdjacentRegionGridCell(coarseIndex, 4);
+    int neighbor = AdjacentZone(coarseIndex, 1);
+    unsigned short class1 = static_cast<unsigned short>(regionClassGrid[0][neighbor]);
+    neighbor = AdjacentZone(coarseIndex, 2);
+    unsigned short class2 = static_cast<unsigned short>(regionClassGrid[0][neighbor]);
+    neighbor = AdjacentZone(coarseIndex, 3);
+    unsigned short class3 = static_cast<unsigned short>(regionClassGrid[0][neighbor]);
+    AdjacentZone(coarseIndex, 4);
 
-    RandomizeRegionTemplateBanksForMismatchedNeighborClasses(coarseIndex, baseClass, class1, class3,
-                                                             class2);
+    RandomizeTemplateBanks(coarseIndex, baseClass, class1, class3, class2);
   }
 
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
-  SmoothCityRegionOwnershipByNeighborSampling();
+  SmoothProvinces();
 }
 
 // FUNCTION: IMPERIALISM 0x005293d0
-unsigned int TMapMaker::RandomizeRegionTemplateBanksForMismatchedNeighborClasses(
-    int coarseIndex, unsigned short baseClass, unsigned short class3, unsigned short class4,
-    unsigned short class5) {
+unsigned int TMapMaker::RandomizeTemplateBanks(int coarseIndex, unsigned short baseClass,
+                                               unsigned short class3, unsigned short class4,
+                                               unsigned short class5) {
   unsigned int result = class3;
   if (class3 != baseClass) {
-    MapGeneratorTileRecord* cell = GetFineGridCellBasePointerFromCoarseIndex(coarseIndex);
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    MapGeneratorTileRecord* dst = nullptr;
-    MapGeneratorTileRecord* src = nullptr;
+    MapGeneratorTileRecord* cell = GetFineCell(coarseIndex);
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    MapGeneratorTileRecord* dst = NULL;
+    MapGeneratorTileRecord* src = NULL;
     bool copy = true;
-    switch ((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 5) {
+    switch ((g_mapGenLcgState >> 0xc & 0x7fff) % 5) {
     case 1:
     case 5:
       src = &cell[112];
@@ -1599,8 +1546,8 @@ unsigned int TMapMaker::RandomizeRegionTemplateBanksForMismatchedNeighborClasses
       memcpy(dst, src, sizeof(*dst));
     }
     dst = &cell[219];
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    unsigned int r = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    unsigned int r = g_mapGenLcgState >> 0xc & 0x7fff;
     result = r / 5;
     copy = true;
     switch (r % 5) {
@@ -1622,16 +1569,16 @@ unsigned int TMapMaker::RandomizeRegionTemplateBanksForMismatchedNeighborClasses
   }
 
   if (class4 != baseClass) {
-    MapGeneratorTileRecord* cell = GetFineGridCellBasePointerFromCoarseIndex(coarseIndex);
+    MapGeneratorTileRecord* cell = GetFineCell(coarseIndex);
     MapGeneratorTileRecord* dst = &cell[324];
-    unsigned int r = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
+    unsigned int r = g_mapGenLcgState * 0x15a4e35 + 1;
     if ((r >> 0xc & 1) != 0) {
       dst = &cell[325];
     }
-    g_mapGenLcgState_006a38e8 = r * 0x15a4e35 + 1;
-    unsigned int r2 = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+    g_mapGenLcgState = r * 0x15a4e35 + 1;
+    unsigned int r2 = g_mapGenLcgState >> 0xc & 0x7fff;
     result = r2 / 7;
-    MapGeneratorTileRecord* src = nullptr;
+    MapGeneratorTileRecord* src = NULL;
     bool copy = true;
     switch (r2 % 7) {
     case 0:
@@ -1644,7 +1591,7 @@ unsigned int TMapMaker::RandomizeRegionTemplateBanksForMismatchedNeighborClasses
     case 4:
     case 6:
       src = dst;
-      dst = dst + 108;
+      dst += 108;
       break;
     default:
       copy = false;
@@ -1656,14 +1603,14 @@ unsigned int TMapMaker::RandomizeRegionTemplateBanksForMismatchedNeighborClasses
   }
 
   if (class5 != baseClass) {
-    MapGeneratorTileRecord* cell = GetFineGridCellBasePointerFromCoarseIndex(coarseIndex);
+    MapGeneratorTileRecord* cell = GetFineCell(coarseIndex);
     MapGeneratorTileRecord* dst = &cell[326];
-    unsigned int r = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
+    unsigned int r = g_mapGenLcgState * 0x15a4e35 + 1;
     if ((r >> 0xc & 1) != 0) {
       dst = &cell[327];
     }
-    g_mapGenLcgState_006a38e8 = r * 0x15a4e35 + 1;
-    unsigned int r2 = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+    g_mapGenLcgState = r * 0x15a4e35 + 1;
+    unsigned int r2 = g_mapGenLcgState >> 0xc & 0x7fff;
     result = r2 / 7;
     switch (r2 % 7) {
     case 0:
@@ -1700,16 +1647,15 @@ bool LinkIsEmpty(const SeaSegment* rec) {
 void TMapMaker::CopyRegionTemplateBankWithRandomVariant(int coarseIndex, short regionClass,
                                                         short unusedClass, short northClass,
                                                         short southClass) {
-  (void)unusedClass;
-  MapGeneratorTileRecord* cell = GetFineGridCellBasePointerFromCoarseIndex(coarseIndex);
+  MapGeneratorTileRecord* cell = GetFineCell(coarseIndex);
 
   if (northClass == regionClass) {
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    unsigned int randomBits = g_mapGenLcgState_006a38e8 >> 0xc;
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    unsigned int randomBits = g_mapGenLcgState >> 0xc;
     if ((randomBits & 1) != 0) {
       memcpy(cell - 106, cell, sizeof(*cell));
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      randomBits = g_mapGenLcgState_006a38e8 >> 0xc;
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      randomBits = g_mapGenLcgState >> 0xc;
       if ((randomBits & 3) == 0) {
         memcpy(cell - 214, cell, sizeof(*cell));
       }
@@ -1718,12 +1664,12 @@ void TMapMaker::CopyRegionTemplateBankWithRandomVariant(int coarseIndex, short r
     }
   } else {
     memcpy(cell - 108, cell, sizeof(*cell));
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    unsigned int randomBits = g_mapGenLcgState_006a38e8 >> 0xc;
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    unsigned int randomBits = g_mapGenLcgState >> 0xc;
     if ((randomBits & 1) != 0) {
       memcpy(cell - 109, cell, sizeof(*cell));
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      randomBits = g_mapGenLcgState_006a38e8 >> 0xc;
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      randomBits = g_mapGenLcgState >> 0xc;
       if ((randomBits & 1) != 0) {
         memcpy(cell - 216, cell, sizeof(*cell));
       }
@@ -1739,18 +1685,16 @@ void TMapMaker::CopyRegionTemplateBankWithRandomVariant(int coarseIndex, short r
 void TMapMaker::CopyRegionTemplateBankToNeighborCell(int coarseIndex, short regionClass,
                                                      short unusedClass, short northClass,
                                                      short unusedClass2) {
-  (void)unusedClass;
-  (void)unusedClass2;
-  int neighbor = GetAdjacentRegionGridCell(coarseIndex, 2);
-  MapGeneratorTileRecord* cell = GetFineGridCellBasePointerFromCoarseIndex(neighbor);
+  int neighbor = AdjacentZone(coarseIndex, 2);
+  MapGeneratorTileRecord* cell = GetFineCell(neighbor);
   MapGeneratorTileRecord* source = cell - 108;
 
   if (northClass == regionClass) {
     memcpy(cell, source, sizeof(*cell));
   } else if (regionClass != 1) {
     memcpy(cell - 1, source, sizeof(*cell));
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    unsigned int randomBits = g_mapGenLcgState_006a38e8 >> 0xc;
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    unsigned int randomBits = g_mapGenLcgState >> 0xc;
     if ((randomBits & 0x7fff) == 0) {
       memcpy(cell - 2, source, sizeof(*cell));
     }
@@ -1758,12 +1702,12 @@ void TMapMaker::CopyRegionTemplateBankToNeighborCell(int coarseIndex, short regi
 }
 
 // FUNCTION: IMPERIALISM 0x005298a0
-MapGeneratorTileRecord* TMapMaker::GetFineGridCellBasePointerFromCoarseIndex(int coarseIndex) {
-  char* cell =
-      (static_cast<short>(coarseIndex % 0x1b) + static_cast<short>(coarseIndex / 0x1b) * 0x6c) *
-          0x90 +
-      mapTileGrid08;
-  if ((coarseIndex / 0x1b & 1U) != 0) {
+MapGeneratorTileRecord* TMapMaker::GetFineCell(int coarseIndex) {
+  char* cell = (static_cast<short>(coarseIndex % 27) +
+                static_cast<short>(coarseIndex / 27) * kStrategicMapColumns) *
+                   0x90 +
+               mapTileGrid;
+  if ((coarseIndex / 27 & 1U) != 0) {
     cell -= 0x48;
   }
   return static_cast<MapGeneratorTileRecord*>(static_cast<void*>(cell));
@@ -1772,20 +1716,18 @@ MapGeneratorTileRecord* TMapMaker::GetFineGridCellBasePointerFromCoarseIndex(int
 // FUNCTION: IMPERIALISM 0x00529910
 int TMapMaker::CountSeaTilesInColumn(int columnIndex) {
   int count = 0;
-  int rows = 0x3c;
-  char* tile = mapTileGrid08 + columnIndex * 0x24;
-  do {
+  char* tile = mapTileGrid + columnIndex * kTileStride;
+  for (int i = 0; i < 60; ++i) {
     if (*tile == kStrategicTerrainWater) {
       ++count;
     }
     tile += 0xf30;
-    --rows;
-  } while (rows != 0);
+  }
   return count;
 }
 
 // FUNCTION: IMPERIALISM 0x00529960
-void TMapMaker::RotateMapColumnsByPeakWaterTileDensity() {
+void TMapMaker::RepositionDateline() {
   int total = 0;
   int windowPos = 0;
   int bestDensity = -1;
@@ -1795,70 +1737,68 @@ void TMapMaker::RotateMapColumnsByPeakWaterTileDensity() {
   // Prime the 3-column sliding sum with the columns preceding column 0 (wrap-around).
   int* w = window;
   int columnIndex = 104;
-  int prime = 3;
-  do {
+  for (int prime = 0; prime < 3; ++prime) {
     int count = CountSeaTilesInColumn(columnIndex);
     *w = count;
-    total = total + count;
+    total += count;
     ++columnIndex;
-    w = w + 1;
-    prime = prime + -1;
-  } while (prime != 0);
+    ++w;
+  }
 
   // Slide across all 108 columns, tracking the peak 3-column sum.
   int scanCol = 0;
   columnIndex = 0;
   do {
     int count = CountSeaTilesInColumn(columnIndex);
-    total = total + count;
+    total += count;
     if (bestDensity < total) {
       bestColumn = scanCol;
       bestDensity = total;
     }
     int evicted = window[windowPos];
     window[windowPos] = count;
-    total = total - evicted;
-    windowPos = windowPos + 1;
-    if (2 < windowPos) {
+    total -= evicted;
+    ++windowPos;
+    if (windowPos > 2) {
       windowPos = 0;
     }
-    scanCol = scanCol + 1;
+    ++scanCol;
     ++columnIndex;
-  } while (scanCol < 0x6c);
+  } while (scanCol < kStrategicMapColumns);
 
   if (CountSeaTilesInColumn(bestColumn) == 0) {
-    int leftCol = bestColumn + -1;
+    int leftCol = bestColumn - 1;
     if (leftCol < 0) {
       leftCol = bestColumn + 0x6b;
     }
-    bestColumn = bestColumn + 1;
-    if (0x6b < bestColumn) {
+    ++bestColumn;
+    if (bestColumn > 0x6b) {
       bestColumn = 0;
     }
     while (CountSeaTilesInColumn(leftCol) == 0) {
-      leftCol = leftCol + -1;
+      --leftCol;
       if (leftCol < 0) {
         leftCol = 0x6b;
       }
     }
     while (CountSeaTilesInColumn(bestColumn) == 0) {
-      bestColumn = bestColumn + 1;
-      if (0x6b < bestColumn) {
+      ++bestColumn;
+      if (bestColumn > 0x6b) {
         bestColumn = 0;
       }
     }
-    leftCol = leftCol + 1;
-    if (0x6b < leftCol) {
+    ++leftCol;
+    if (leftCol > 0x6b) {
       leftCol = 0;
     }
-    int rightCol = bestColumn + -1;
+    int rightCol = bestColumn - 1;
     if (rightCol < 0) {
       rightCol = bestColumn + 0x6b;
     }
     if (rightCol < leftCol) {
-      bestColumn = (leftCol + 0x6c + rightCol) / 2;
-      if (0x6c < bestColumn) {
-        bestColumn = bestColumn + -0x6c;
+      bestColumn = (leftCol + kStrategicMapColumns + rightCol) / 2;
+      if (bestColumn > 0x6c) {
+        bestColumn -= kStrategicMapColumns;
       }
     } else {
       bestColumn = (rightCol + leftCol) / 2;
@@ -1869,83 +1809,82 @@ void TMapMaker::RotateMapColumnsByPeakWaterTileDensity() {
 #endif
 
   // Copy the whole grid, then write it back rotated so the chosen column band leads.
-  int* scratch = new int[0xe3d0];
-  if (scratch == nullptr) {
+  int* scratch = new int[58320];
+  if (scratch == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UMapper.cpp", 0x904);
   }
 
   int destByte = 0;
   int sourceCol = bestColumn + 0x6b;
-  memcpy(scratch, mapTileGrid08, 0x38f40);
+  memcpy(scratch, mapTileGrid, kTileGridBytes);
   do {
     int rows = 0x3c;
-    int* scratchRow = scratch + (sourceCol % 0x6c) * 9;
+    int* scratchRow = scratch + (sourceCol % kStrategicMapColumns) * 9;
     int rowByte = destByte;
     do {
-      rows = rows + -1;
-      memcpy(mapTileGrid08 + rowByte, scratchRow, 0x24);
-      scratchRow = scratchRow + 0x3cc;
-      rowByte = rowByte + 0xf30;
+      --rows;
+      memcpy(mapTileGrid + rowByte, scratchRow, kTileStride);
+      scratchRow += 0x3cc;
+      rowByte += 0xf30;
     } while (rows != 0);
-    destByte = destByte + 0x24;
-    sourceCol = sourceCol + 1;
+    destByte += kTileStride;
+    ++sourceCol;
   } while (destByte < 0xf30);
 
-  if (scratch != nullptr) {
-    delete[] scratch;
-  }
+  delete[] scratch;
 }
+
 // FUNCTION: IMPERIALISM 0x00529c80
 int TMapMaker::ZoneCorner(long nationCode) {
   int longestRun = 0;
   int selectedRow = 0;
   int currentRun = 0;
   int tileIndex = 0;
-  char* owner = mapTileGrid08 + 4;
+  char* owner = mapTileGrid + 4;
 
   do {
     if (*owner == nationCode) {
-      currentRun = currentRun + 1;
+      ++currentRun;
     } else {
       if (longestRun < currentRun) {
         longestRun = currentRun;
-        selectedRow = tileIndex / 0x6c;
+        selectedRow = tileIndex / kStrategicMapColumns;
       }
       currentRun = 0;
     }
-    tileIndex = tileIndex + 1;
-    owner = owner + 0x24;
-  } while (tileIndex < 0x1950);
+    ++tileIndex;
+    owner += kTileStride;
+  } while (tileIndex < kStrategicTileCount);
 
   int leftEdgeCount = 0;
   int rightEdgeCount = 0;
   int columnSum = 0;
   int matchCount = 0;
   int column = 0;
-  int selectedRowTile = selectedRow * 0x6c;
-  owner = mapTileGrid08 + selectedRowTile * 0x24 + 4;
+  int selectedRowTile = selectedRow * kStrategicMapColumns;
+  owner = mapTileGrid + selectedRowTile * kTileStride + 4;
   do {
     if (*owner == nationCode) {
       if (column < 0x19) {
-        leftEdgeCount = leftEdgeCount + 1;
+        ++leftEdgeCount;
       }
-      if (0x53 < column) {
-        rightEdgeCount = rightEdgeCount + 1;
+      if (column > 0x53) {
+        ++rightEdgeCount;
       }
-      columnSum = columnSum + column;
-      matchCount = matchCount + 1;
+      columnSum += column;
+      ++matchCount;
     }
-    column = column + 1;
-    owner = owner + 0x24;
-  } while (column < 0x6c);
+    ++column;
+    owner += kTileStride;
+  } while (column < kStrategicMapColumns);
 
-  if (0 < leftEdgeCount && 0 < rightEdgeCount) {
-    columnSum = columnSum + leftEdgeCount * 0x6c;
+  if (leftEdgeCount > 0 && rightEdgeCount > 0) {
+    columnSum = columnSum + leftEdgeCount * 108;
   }
   if (matchCount == 0) {
     return -1;
   }
-  return (columnSum / matchCount) % 0x6c + selectedRowTile;
+  return (columnSum / matchCount) % kStrategicMapColumns + selectedRowTile;
 }
 
 // FUNCTION: IMPERIALISM 0x00529d90
@@ -1954,27 +1893,27 @@ int TMapMaker::ComputeOwnedTerritoryCentroidTile(int nationCode, char useWrapOff
   int rowSum = 0;
   int matchCount = 0;
   int tileIndex = 0;
-  char* ownerBase = mapTileGrid08 + 4;
+  char* ownerBase = mapTileGrid + 4;
   char leftEdgeCount = '\0';
   char rightEdgeCount = '\0';
 
   char* owner = ownerBase;
   do {
     if (*owner == nationCode) {
-      int column = tileIndex % 0x6c;
+      int column = tileIndex % kStrategicMapColumns;
       if (column < 0x19) {
         leftEdgeCount = leftEdgeCount + '\x01';
       }
-      if (0x53 < column) {
+      if (column > 0x53) {
         rightEdgeCount = rightEdgeCount + '\x01';
       }
-      columnSum = columnSum + column;
-      rowSum = rowSum + tileIndex / 0x6c;
-      matchCount = matchCount + 1;
+      columnSum += column;
+      rowSum = rowSum + tileIndex / kStrategicMapColumns;
+      ++matchCount;
     }
-    tileIndex = tileIndex + 1;
-    owner = owner + 0x24;
-  } while (tileIndex < 0x1950);
+    ++tileIndex;
+    owner += kTileStride;
+  } while (tileIndex < kStrategicTileCount);
 
   bool wrapsHorizontally;
   if (leftEdgeCount < '\x01' || rightEdgeCount < '\x01') {
@@ -1989,144 +1928,143 @@ int TMapMaker::ComputeOwnedTerritoryCentroidTile(int nationCode, char useWrapOff
       owner = ownerBase;
       do {
         if (*owner == nationCode) {
-          int column = tileIndex % 0x6c;
+          int column = tileIndex % kStrategicMapColumns;
           if (column < 0x36 && leftEdgeCount < rightEdgeCount) {
             column = 0x6b;
           }
-          if (0x36 < column && rightEdgeCount < leftEdgeCount) {
+          if (column > 0x36 && rightEdgeCount < leftEdgeCount) {
             column = 0;
           }
-          columnSum = columnSum + column;
-          rowSum = rowSum + tileIndex / 0x6c;
-          matchCount = matchCount + 1;
+          columnSum += column;
+          rowSum = rowSum + tileIndex / kStrategicMapColumns;
+          ++matchCount;
         }
-        tileIndex = tileIndex + 1;
-        owner = owner + 0x24;
-      } while (tileIndex < 0x1950);
+        ++tileIndex;
+        owner += kTileStride;
+      } while (tileIndex < kStrategicTileCount);
       if (matchCount != 0) {
-        return (columnSum / matchCount) % 0x6c + (rowSum / matchCount) * 0x6c;
+        return (columnSum / matchCount) % kStrategicMapColumns +
+               (rowSum / matchCount) * kStrategicMapColumns;
       }
       return -1;
     }
   }
   if (wrapsHorizontally && useWrapOffset != '\0') {
-    columnSum = columnSum + leftEdgeCount * 0x6c;
+    columnSum = columnSum + leftEdgeCount * 108;
   }
   if (matchCount != 0) {
-    return (columnSum / matchCount) % 0x6c + (rowSum / matchCount) * 0x6c;
+    return (columnSum / matchCount) % kStrategicMapColumns +
+           (rowSum / matchCount) * kStrategicMapColumns;
   }
   return -1;
 }
 
 // FUNCTION: IMPERIALISM 0x00529f60
-void TMapMaker::AssignOrCompactCityRegionIdsAndRebuildBorders(int mode) {
+void TMapMaker::NumberProvincesAndBuildBorders(int mode) {
   if (static_cast<unsigned char>(mode) != 0) {
     int i;
     cityRegionCount = 0;
-    for (i = 0; i < 0x100; ++i) {
-      g_cityRegionIdRemapTable_006a3498[i] = -1;
+    for (i = 0; i < 256; ++i) {
+      g_cityRegionIdRemapTable[i] = -1;
     }
 
     int tileOffset;
-    for (tileOffset = 0; tileOffset < 0x38f40; tileOffset += 0x24) {
-      char* tile = mapTileGrid08 + tileOffset;
+    for (tileOffset = 0; tileOffset < kTileGridBytes; tileOffset += kTileStride) {
+      char* tile = mapTileGrid + tileOffset;
       int oldRegionId = -1;
       if (tileOffset >= 0 && tile[0] == kStrategicTerrainWater) {
-        oldRegionId = static_cast<signed char>(tile[4]) - 0x17;
+        oldRegionId = static_cast<signed char>(tile[4]) - kRegionIdBias;
       }
       if (oldRegionId > -1) {
-        if (g_cityRegionIdRemapTable_006a3498[oldRegionId] == -1) {
-          g_cityRegionIdRemapTable_006a3498[oldRegionId] = cityRegionCount++;
+        if (g_cityRegionIdRemapTable[oldRegionId] == -1) {
+          g_cityRegionIdRemapTable[oldRegionId] = cityRegionCount++;
         }
-        tile[4] = static_cast<char>(g_cityRegionIdRemapTable_006a3498[oldRegionId] + 0x17);
+        tile[4] = static_cast<char>(g_cityRegionIdRemapTable[oldRegionId] + kRegionIdBias);
       }
     }
   } else {
-    GenerateWaterRegionIdsBySeedAndNeighborPropagation();
+    FloodWaterRegions();
   }
 
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
   BuildCityRegionBorderOverlaySegments();
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
-  BuildOverlaySpanRecordsFromQuadBorderLinks();
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  BuildBorderSpans();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
   MergeSmallCityRegionsAndCompactIds();
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
 }
 
-// Mac oracle: IsSeaTile.
 // FUNCTION: IMPERIALISM 0x0052a0a0
 void TMapMaker::CompactCityRegionIds() {
   cityRegionCount = 0;
 
-  int* remapCursor = g_cityRegionIdRemapTable_006a3498;
-  for (int remaining = 0x100; remaining != 0; remaining = remaining - 1) {
-    *remapCursor = -1;
-    remapCursor = remapCursor + 1;
+  for (int i = 0; i < 256; ++i) {
+    g_cityRegionIdRemapTable[i] = -1;
   }
 
   int byteOffset = 0;
   do {
     int regionClass;
-    if (byteOffset < 0 || mapTileGrid08[byteOffset] != '\x05') {
+    if (byteOffset < 0 || mapTileGrid[byteOffset] != '\x05') {
       regionClass = -1;
     } else {
-      regionClass = mapTileGrid08[byteOffset + 4] - 0x17;
+      regionClass = mapTileGrid[byteOffset + 4] - kRegionIdBias;
     }
-    if (-1 < regionClass) {
-      if (g_cityRegionIdRemapTable_006a3498[regionClass] == -1) {
-        g_cityRegionIdRemapTable_006a3498[regionClass] = cityRegionCount;
-        cityRegionCount = cityRegionCount + 1;
+    if (regionClass > -1) {
+      if (g_cityRegionIdRemapTable[regionClass] == -1) {
+        g_cityRegionIdRemapTable[regionClass] = cityRegionCount;
+        ++cityRegionCount;
       }
-      mapTileGrid08[byteOffset + 4] =
-          static_cast<char>(g_cityRegionIdRemapTable_006a3498[regionClass]) + '\x17';
+      mapTileGrid[byteOffset + 4] =
+          static_cast<char>(g_cityRegionIdRemapTable[regionClass]) + '\x17';
     }
-    byteOffset = byteOffset + 0x24;
-  } while (byteOffset < 0x38f40);
+    byteOffset += kTileStride;
+  } while (byteOffset < kTileGridBytes);
 }
 
 // FUNCTION: IMPERIALISM 0x0052a160
-void TMapMaker::GenerateWaterRegionIdsBySeedAndNeighborPropagation() {
-  short* labels = new short[0x1950];
+void TMapMaker::FloodWaterRegions() {
+  short* labels = new short[kStrategicTileCount];
 
   // Phase 1: seed a label per tile: -1 for water tiles, -2 otherwise.
   int i = 0;
   short* p = labels;
   do {
-    short index = static_cast<short>(i);
-    i = i + 1;
+    short index = i;
+    ++i;
     *p = (g_pGlobalMapState->terrainStateTable[index].GetTerrainKind() == kStrategicTerrainWater) -
          2;
-    p = p + 1;
-  } while (i < 0x1950);
+    ++p;
+  } while (i < kStrategicTileCount);
   cityRegionCount = 0;
 
-  if (0 < g_regionSeedGridRows_006a38ec) {
+  if (g_regionSeedGridRows > 0) {
     int rowBase = 0;
-    int cols = g_regionSeedGridCols_006a38f0;
-    int rows = g_regionSeedGridRows_006a38ec;
+    int cols = g_regionSeedGridCols;
+    int rows = g_regionSeedGridRows;
     int rowIdx = 0;
     do {
       int colIdx = 0;
-      if (0 < cols) {
+      if (cols > 0) {
         int colBase = 0;
         do {
-          unsigned int r = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          g_mapGenLcgState_006a38e8 = r * 0x15a4e35 + 1;
+          unsigned int r = g_mapGenLcgState * 0x15a4e35 + 1;
+          g_mapGenLcgState = r * 0x15a4e35 + 1;
           int col = rowBase / rows + 2 + (r >> 0xc & 0x7fff) % 5;
-          int row = colBase / cols + 2 + (g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % 5;
+          int row = colBase / cols + 2 + (g_mapGenLcgState >> 0xc & 0x7fff) % 5;
           if ((colIdx & 1) != 0) {
             col = col + rows / 2;
-            if (0x6b < col) {
-              col = col - 0x6c;
+            if (col > 0x6b) {
+              col -= kStrategicMapColumns;
             }
           }
           int radius = 0;
@@ -2136,36 +2074,36 @@ void TMapMaker::GenerateWaterRegionIdsBySeedAndNeighborPropagation() {
           TMapMgr::StepHexRowColByDirectionWithWrapRules(&row, &col, direction);
           while (ring < 3) {
             int neighbor;
-            if (row < 0 || 0x3b < row || col < 0 || 0x6b < col) {
+            if (row < 0 || row > 0x3b || col < 0 || col > 0x6b) {
               neighbor = -1;
             } else {
-              neighbor = col + row * 0x6c;
+              neighbor = col + row * kStrategicMapColumns;
             }
             if (neighbor != -1 && labels[neighbor] == -1) {
               labels[neighbor] = static_cast<short>(cityRegionCount);
-              cityRegionCount = cityRegionCount + 1;
+              ++cityRegionCount;
               break;
             }
-            radius = radius + 1;
+            ++radius;
             if (ring <= radius) {
               radius = 0;
-              direction = direction + 1;
-              if (5 < direction) {
-                ring = ring + 1;
+              ++direction;
+              if (direction > 5) {
+                ++ring;
                 direction = 0;
                 TMapMgr::StepHexRowColByDirectionWithWrapRules(&row, &col, 4);
               }
             }
             TMapMgr::StepHexRowColByDirectionWithWrapRules(&row, &col, direction);
           }
-          colIdx = colIdx + 1;
-          colBase = colBase + 0x6c;
-          cols = g_regionSeedGridCols_006a38f0;
-          rows = g_regionSeedGridRows_006a38ec;
-        } while (colIdx < g_regionSeedGridCols_006a38f0);
+          ++colIdx;
+          colBase += kStrategicMapColumns;
+          cols = g_regionSeedGridCols;
+          rows = g_regionSeedGridRows;
+        } while (colIdx < g_regionSeedGridCols);
       }
-      rowIdx = rowIdx + 1;
-      rowBase = rowBase + 0x6c;
+      ++rowIdx;
+      rowBase += 0x6c;
     } while (rowIdx < rows);
   }
 
@@ -2179,25 +2117,25 @@ void TMapMaker::GenerateWaterRegionIdsBySeedAndNeighborPropagation() {
           int neighbor = GetNeighborTileIndexOnMap108x60(j, direction);
           if (neighbor != -1) {
             short nl = labels[neighbor];
-            if (-1 < nl && nl < 0x400) {
+            if (nl > -1 && nl < 0x400) {
               *pj = nl + 0x400;
-              changed = changed + 1;
+              ++changed;
             }
           }
         }
       }
-      j = j + 1;
-      pj = pj + 1;
-    } while (j < 0x1950);
+      ++j;
+      ++pj;
+    } while (j < kStrategicTileCount);
 
-    int k = 0x1950;
+    int k = kStrategicTileCount;
     short* pk = labels;
     do {
       if (0x3ff < *pk) {
         *pk = *pk - 0x400;
       }
-      pk = pk + 1;
-      k = k - 1;
+      ++pk;
+      --k;
     } while (k != 0);
 
     if (changed < 1) {
@@ -2205,13 +2143,13 @@ void TMapMaker::GenerateWaterRegionIdsBySeedAndNeighborPropagation() {
       short* pw = labels;
       do {
         if (-1 < *pw) {
-          *(mapTileGrid08 + 4 + off) = static_cast<char>(*pw) + '\x17';
+          *(mapTileGrid + 4 + off) = static_cast<char>(*pw) + '\x17';
         }
-        off = off + 0x24;
-        pw = pw + 1;
-      } while (off < 0x38f40);
+        off += kTileStride;
+        ++pw;
+      } while (off < kTileGridBytes);
 #ifdef IMPERIALISM_RUNTIME_TESTS
-      RuntimeTerrainMapOracleCaptureStage("after_water_regions", this, g_mapGenLcgState_006a38e8);
+      RuntimeTerrainMapOracleCaptureStage("after_water_regions", this, g_mapGenLcgState);
 #endif
       delete[] labels;
       return;
@@ -2220,30 +2158,29 @@ void TMapMaker::GenerateWaterRegionIdsBySeedAndNeighborPropagation() {
 }
 
 // FUNCTION: IMPERIALISM 0x0052a600
-unsigned char TMapMaker::IsSeaTile(int tileIndex) {
-  return mapTileGrid08[tileIndex * 0x24] == kStrategicTerrainWater;
+bool TMapMaker::IsSeaTile(int tileIndex) {
+  return mapTileGrid[tileIndex * kTileStride] == kStrategicTerrainWater;
 }
 
 // FUNCTION: IMPERIALISM 0x0052a630
-unsigned char TMapMaker::IsSeaTile(int column, int row) {
-  return mapTileGrid08[(column + row * 0x6c) * 0x24] == kStrategicTerrainWater;
+bool TMapMaker::IsSeaTile(int column, int row) {
+  return mapTileGrid[(column + row * kStrategicMapColumns) * kTileStride] == kStrategicTerrainWater;
 }
 
 // FUNCTION: IMPERIALISM 0x0052a670
 int TMapMaker::GetCityRegionIdAtTileIndex(int tileIndex) {
   if (tileIndex >= 0) {
-    char* tile = mapTileGrid08 + tileIndex * 0x24;
+    char* tile = mapTileGrid + tileIndex * kTileStride;
     if (*tile == kStrategicTerrainWater) {
-      return tile[4] - 0x17;
+      return tile[4] - kRegionIdBias;
     }
   }
   return -1;
 }
 
-// Mac oracle: SetSeaZoneIndex.
 // FUNCTION: IMPERIALISM 0x0052a6b0
 void TMapMaker::SetSeaZoneIndex(int tileIndex, char zoneIndex) {
-  mapTileGrid08[tileIndex * 0x24 + 4] = static_cast<char>(zoneIndex + 0x17);
+  mapTileGrid[tileIndex * kTileStride + 4] = static_cast<char>(zoneIndex + kRegionIdBias);
 }
 
 namespace {
@@ -2252,48 +2189,48 @@ const char kUMapperPath[] = "D:\\Ambit\\Cross\\UMapper.cpp";
 void AppendBorderQuad(int tileIndex, int regionA, int regionB, int sideCode) {
   Seapoint sp;
   sp.InitSorted(ConvertTileIndexToOverlayCoord216BySide(tileIndex, 1), regionA, regionB, sideCode);
-  stretch<Seapoint>* quad = &g_seapointQuadTable_006a3478;
+  stretch<Seapoint>* quad = &g_seapointQuadTable;
   quad->Add(sp);
 }
 
 } // namespace
 
 // FUNCTION: IMPERIALISM 0x0052b820
-void TMapMaker::AssignRegionIdsToUnclaimedBorderSegmentSides() {
+void TMapMaker::AssignBorderRegions() {
   cityRegionCount = 0;
 
   unsigned int index = 0;
-  unsigned int count = g_regionBorderLinkTable_006a3900.count;
+  unsigned int count = g_regionBorderLinkTable.count;
   if (index < count) {
     do {
-      if (g_regionBorderLinkTable_006a3900.At(index)->attr10 == -1) {
+      if (g_regionBorderLinkTable.At(index)->attrBySide[0] == -1) {
         int regionId = cityRegionCount;
         cityRegionCount = regionId + 1;
         AssignRegionIdAlongBorderSegmentChain(index, '\x01', static_cast<short>(regionId));
-        count = g_regionBorderLinkTable_006a3900.count;
+        count = g_regionBorderLinkTable.count;
       }
-      if (g_regionBorderLinkTable_006a3900.At(index)->attr12 == -1) {
+      if (g_regionBorderLinkTable.At(index)->attrBySide[1] == -1) {
         int regionId = cityRegionCount;
         cityRegionCount = regionId + 1;
         AssignRegionIdAlongBorderSegmentChain(index, '\0', static_cast<short>(regionId));
-        count = g_regionBorderLinkTable_006a3900.count;
+        count = g_regionBorderLinkTable.count;
       }
-      index = index + 1;
+      ++index;
     } while (index < count);
   }
 
   index = 0;
   if (index < count) {
     do {
-      g_regionBorderLinkTable_006a3900[index];
-      index = index + 1;
-    } while (index < static_cast<unsigned int>(g_regionBorderLinkTable_006a3900.count));
+      g_regionBorderLinkTable[index];
+      ++index;
+    } while (index < static_cast<unsigned int>(g_regionBorderLinkTable.count));
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0052b9b0
-void TMapMaker::AssignWaterRegionIdsFromOverlayScanlineIntersections() {
-  SeaSegmentStretch& segments = g_regionBorderLinkTable_006a3900;
+void TMapMaker::AssignWaterRegions() {
+  SeaSegmentStretch& segments = g_regionBorderLinkTable;
 
   int cellX = 0;
   int leftCol = 0;
@@ -2303,7 +2240,7 @@ void TMapMaker::AssignWaterRegionIdsFromOverlayScanlineIntersections() {
   int rowBase = 0;
 
   do {
-    SeaSegment* best = nullptr;
+    SeaSegment* best = NULL;
     unsigned int si = 0;
     if (segments.Count() != 0) {
       int leftEdge = (scanY & 1) + leftCol * 2;
@@ -2324,10 +2261,10 @@ void TMapMaker::AssignWaterRegionIdsFromOverlayScanlineIntersections() {
               dx = seg->x1 - seg->x0;
             } else {
               if (spanLo < 0x6c) {
-                spanLo = spanLo + 0xd8;
+                spanLo += 0xd8;
               }
               if (spanHi < 0x6c) {
-                spanHi = spanHi + 0xd8;
+                spanHi += 0xd8;
               }
               // The wrapped branch measures the crossing across the 0xd8-wide seam.
               dx = -0xd8;
@@ -2344,7 +2281,7 @@ void TMapMaker::AssignWaterRegionIdsFromOverlayScanlineIntersections() {
         }
 
         if (crosses) {
-          if (best == nullptr) {
+          if (best == NULL) {
             best = segments.At(si);
           } else {
             SeaSegment* cur = segments.At(si);
@@ -2353,8 +2290,8 @@ void TMapMaker::AssignWaterRegionIdsFromOverlayScanlineIntersections() {
             MapEdgePoint bestStart = {best->x0, best->y0};
             WrapExtendedMapXCoordinateInPlace(&bestStart.x);
             if (curStart.Equals(&bestStart)) {
-              if (static_cast<unsigned short>(cur->angle14) <
-                  static_cast<unsigned short>(best->angle14)) {
+              if (static_cast<unsigned short>(cur->angle) <
+                  static_cast<unsigned short>(best->angle)) {
                 best = segments.At(si);
               }
             } else {
@@ -2365,20 +2302,20 @@ void TMapMaker::AssignWaterRegionIdsFromOverlayScanlineIntersections() {
               MapEdgePoint bestEnd = {endpoint[0], endpoint[1]};
               if (curEnd.Equals(&bestEnd) == 0) {
                 if (g_bOverlayScanlineFillAssertSuppressed == 0) {
-                  TemporarilyClearAndRestoreUiInvalidationFlag(kUMapperPath, 0xda1);
+                  ReportAssertionFailure(kUMapperPath, 0xda1);
                 }
-              } else if (static_cast<unsigned short>(best->angle14) <
-                         static_cast<unsigned short>(cur->angle14)) {
+              } else if (static_cast<unsigned short>(best->angle) <
+                         static_cast<unsigned short>(cur->angle)) {
                 best = segments.At(si);
               }
             }
           }
         }
-        si = si + 1;
+        ++si;
       } while (si < static_cast<unsigned int>(segments.Count()));
     }
 
-    if (best != nullptr) {
+    if (best != NULL) {
       region = static_cast<short>(best->SelectAttrByAngle());
       if (firstX < 0) {
         firstX = cellX;
@@ -2386,10 +2323,10 @@ void TMapMaker::AssignWaterRegionIdsFromOverlayScanlineIntersections() {
     }
 
     int col = cellX;
-    if (0x6b < cellX) {
-      col = cellX + -0x6c;
+    if (cellX > 0x6b) {
+      col = cellX - 0x6c;
     }
-    char* tile = mapTileGrid08 + (col + rowBase) * 0x24;
+    char* tile = mapTileGrid + (col + rowBase) * kTileStride;
     if (*tile == kStrategicTerrainWater && region != -1) {
       tile[4] = static_cast<char>(region) + '\x17';
     }
@@ -2397,13 +2334,13 @@ void TMapMaker::AssignWaterRegionIdsFromOverlayScanlineIntersections() {
     cellX = col + 1;
     if (firstX == cellX) {
       leftCol = 0;
-      scanY = scanY + 1;
-      rowBase = rowBase + 0x6c;
+      ++scanY;
+      rowBase += 0x6c;
       cellX = 0;
       region = -1;
       firstX = -1;
     }
-    if (0x194f < rowBase) {
+    if (rowBase > 0x194f) {
       return;
     }
   } while (true);
@@ -2413,8 +2350,8 @@ void TMapMaker::AssignWaterRegionIdsFromOverlayScanlineIntersections() {
 void TMapMaker::BuildCityRegionBorderOverlaySegments() {
 
   // Reset the overlay-quad table.
-  if (g_seapointQuadTable_006a3478.Data() != nullptr) {
-    free(g_seapointQuadTable_006a3478.Detach());
+  if (g_seapointQuadTable.Data() != NULL) {
+    free(g_seapointQuadTable.Detach());
   }
 
   // Phase 1: row 0 tiles, direction-4 edges.
@@ -2426,13 +2363,13 @@ void TMapMaker::BuildCityRegionBorderOverlaySegments() {
     if (region1 != region2 && region1 != -1 && region2 != -1) {
       AppendBorderQuad(tileIdx, region1, region2, 2);
     }
-    byteOffset += 0x24;
+    byteOffset += kTileStride;
     tileIdx += 1;
   } while (byteOffset < 0xf30);
 
   // Phase 2: remaining tiles, directions 4 and 5, with triple-junction emission.
-  if (tileIdx < 0x1950) {
-    byteOffset = tileIdx * 0x24;
+  if (tileIdx < kStrategicTileCount) {
+    byteOffset = tileIdx * kTileStride;
     do {
       int thisRegion = GetCityRegionIdAtTileIndex(tileIdx);
       int dir4region = GetCityRegionIdAtTileIndex(GetNeighborTileIndexOnMap108x60(tileIdx, 4));
@@ -2465,9 +2402,9 @@ void TMapMaker::BuildCityRegionBorderOverlaySegments() {
           AppendBorderQuad(tileIdx, dir4region, otherDir5, codeDir45);
         }
       }
-      byteOffset += 0x24;
+      byteOffset += kTileStride;
       tileIdx += 1;
-    } while (byteOffset < 0x38f40);
+    } while (byteOffset < kTileGridBytes);
   }
 
   int t3 = 0;
@@ -2506,9 +2443,9 @@ void TMapMaker::BuildCityRegionBorderOverlaySegments() {
       EmitOverlaySegmentFromTileEdgeSorted(t3, 0, rThis, dir1region, codeMid);
     }
     t3 += 1;
-    off3 += 0x24;
-    if (0x3800f < off3) {
-      for (; t3 < 0x1950; t3 += 1) {
+    off3 += kTileStride;
+    if (off3 > 0x3800f) {
+      for (; t3 < kStrategicTileCount; t3 += 1) {
         int r1 = GetCityRegionIdAtTileIndex(t3);
         int r2 = GetCityRegionIdAtTileIndex(GetNeighborTileIndexOnMap108x60(t3, 1));
         if (r1 != r2 && r1 != -1 && r2 != -1) {
@@ -2522,12 +2459,6 @@ void TMapMaker::BuildCityRegionBorderOverlaySegments() {
 
 namespace {
 
-const int kMapWidth = 0x6c;         // 108 columns
-const int kMapHeight = 0x3c;        // 60 rows
-const int kTileStride = 0x24;       // 36 bytes / tile
-const int kTileGridBytes = 0x38f40; // 6480 * 0x24
-const int kRegionIdBias = 0x17;     // tile[4] region id is biased by +0x17
-
 // region id for the city-region tile at byte offset `off` in the grid (-1 if offset negative).
 int TileRegionId(char* grid, int off) {
   if (off < 0) {
@@ -2539,12 +2470,12 @@ int TileRegionId(char* grid, int off) {
 } // namespace
 
 // FUNCTION: IMPERIALISM 0x0052cae0
-void TMapMaker::BuildOverlaySpanRecordsFromQuadBorderLinks() {
-  SeaSegmentStretch& seg = g_regionBorderLinkTable_006a3900;
-  SeapointStretch& quad = g_seapointQuadTable_006a3478;
+void TMapMaker::BuildBorderSpans() {
+  SeaSegmentStretch& seg = g_regionBorderLinkTable;
+  SeapointStretch& quad = g_seapointQuadTable;
 
   // Reset the output segment table.
-  if (seg.data != nullptr) {
+  if (seg.data != NULL) {
     free(seg.Detach());
   }
 
@@ -2553,9 +2484,9 @@ void TMapMaker::BuildOverlaySpanRecordsFromQuadBorderLinks() {
     return;
   }
   do {
-    bool isInvalid = quad[i].coord00 == -1;
+    bool isInvalid = quad[i].coord == -1;
     if (isInvalid) {
-      i = i + 1;
+      ++i;
       continue;
     }
     quad[i];
@@ -2567,7 +2498,7 @@ void TMapMaker::BuildOverlaySpanRecordsFromQuadBorderLinks() {
       do {
         Seapoint* a = &quad[i];
         Seapoint* b = &quad[j];
-        bool sameEdge = a->lo04 == b->lo04 && a->hi08 == b->hi08;
+        bool sameEdge = a->lo == b->lo && a->hi == b->hi;
         if (sameEdge) {
           int dirDelta = ((b->f0c - a->f0c) + 6) % 6;
           bool isPrimaryDirection = dirDelta >= 2 && dirDelta <= 4;
@@ -2577,12 +2508,12 @@ void TMapMaker::BuildOverlaySpanRecordsFromQuadBorderLinks() {
             } else {
               Seapoint* pa = &quad[i];
               Seapoint* pb = &quad[j];
-              int rowDelta = pa->coord00 / 0xd8 - pb->coord00 / 0xd8;
+              int rowDelta = pa->coord / 216 - pb->coord / 216;
               if (rowDelta < 0) {
                 rowDelta = -rowDelta;
               }
-              int colDelta = ((pa->coord00 % 0xd8 - pb->coord00 % 0xd8) + 0xd8) % 0xd8;
-              if (0x6c < colDelta) {
+              int colDelta = ((pa->coord % 216 - pb->coord % 216) + 0xd8) % 216;
+              if (colDelta > 0x6c) {
                 colDelta = 0xd7 - colDelta;
               }
               float candidateDist = static_cast<float>(
@@ -2602,7 +2533,7 @@ void TMapMaker::BuildOverlaySpanRecordsFromQuadBorderLinks() {
             }
           }
         }
-        j = j + 1;
+        ++j;
       } while (j < static_cast<unsigned int>(quad.count));
     }
     if (bestPrimary == 0xffffffff) {
@@ -2610,32 +2541,32 @@ void TMapMaker::BuildOverlaySpanRecordsFromQuadBorderLinks() {
     }
     if (bestPrimary == 0xffffffff) {
       Seapoint* p = (&quad[i]);
-      p->coord00 = -1;
-      p->hi08 = -1;
-      p->lo04 = -1;
+      p->coord = -1;
+      p->hi = -1;
+      p->lo = -1;
     } else {
       SeaSegment tmp;
       tmp.InitFromPoints((&quad[bestPrimary]), (&quad[i]));
       stretch<SeaSegment>* out = &seg;
       out->Add(tmp);
       Seapoint* pi = (&quad[i]);
-      pi->coord00 = -1;
-      pi->hi08 = -1;
-      pi->lo04 = -1;
+      pi->coord = -1;
+      pi->hi = -1;
+      pi->lo = -1;
       Seapoint* pm = (&quad[bestPrimary]);
-      pm->coord00 = -1;
-      pm->hi08 = -1;
-      pm->lo04 = -1;
+      pm->coord = -1;
+      pm->hi = -1;
+      pm->lo = -1;
     }
   } while (i < static_cast<unsigned int>(quad.count));
 }
 
 // FUNCTION: IMPERIALISM 0x0052d1f0
 void TMapMaker::ReindexContiguousCityRegionIds() {
-  short labels[0x1950];
+  short labels[kStrategicTileCount];
 
   // Phase 1: seed a label per tile.
-  char* tile = mapTileGrid08;
+  char* tile = mapTileGrid;
   unsigned int i = 0;
   short* p = labels;
   do {
@@ -2644,16 +2575,16 @@ void TMapMaker::ReindexContiguousCityRegionIds() {
       if (static_cast<int>(i) < 0) {
         value = -1;
       } else {
-        value = static_cast<short>(-2 - (tile[4] - 0x17));
+        value = static_cast<short>(-2 - (tile[4] - kRegionIdBias));
       }
     } else {
       value = -1;
     }
     *p = value;
-    i = i + 1;
-    tile = tile + 0x24;
-    p = p + 1;
-  } while (i < 0x1950);
+    ++i;
+    tile += kTileStride;
+    ++p;
+  } while (i < kStrategicTileCount);
 
   int newCount = 0;
   do {
@@ -2668,15 +2599,15 @@ void TMapMaker::ReindexContiguousCityRegionIds() {
         do {
           if (label == *pj) {
             labels[j] = static_cast<short>(newCount);
-            newCount = newCount + 1;
-            assigned = assigned + 1;
+            ++newCount;
+            ++assigned;
             break;
           }
-          j = j + 1;
-          pj = pj + 1;
-        } while (j < 0x1950);
-        label = label - 1;
-        remaining = remaining - 1;
+          ++j;
+          ++pj;
+        } while (j < kStrategicTileCount);
+        --label;
+        --remaining;
       } while (remaining != 0);
     }
 
@@ -2685,13 +2616,13 @@ void TMapMaker::ReindexContiguousCityRegionIds() {
       unsigned int off = 0;
       short* pw = labels;
       do {
-        char* t = mapTileGrid08 + off;
+        char* t = mapTileGrid + off;
         if (*t == kStrategicTerrainWater) {
           t[4] = static_cast<char>(*pw) + '\x17';
         }
-        off = off + 0x24;
-        pw = pw + 1;
-      } while (off < 0x38f40);
+        off += kTileStride;
+        ++pw;
+      } while (off < kTileGridBytes);
       cityRegionCount = newCount;
       return;
     }
@@ -2705,18 +2636,18 @@ void TMapMaker::ReindexContiguousCityRegionIds() {
         if (*pj < -1) {
           for (int direction = 0; direction < 6; ++direction) {
             int neighbor = GetNeighborTileIndexOnMap108x60(j, direction);
-            if (-1 < neighbor && -1 < labels[neighbor]) {
+            if (neighbor > -1 && labels[neighbor] > -1) {
               if (GetCityRegionIdAtTileIndex(j) == GetCityRegionIdAtTileIndex(neighbor)) {
                 *pj = labels[neighbor];
-                changed = changed + 1;
+                ++changed;
                 break;
               }
             }
           }
         }
-        j = j + 1;
-        pj = pj + 1;
-      } while (j < 0x1950);
+        ++j;
+        ++pj;
+      } while (j < kStrategicTileCount);
     } while (changed != 0);
   } while (true);
 }
@@ -2730,49 +2661,47 @@ int TMapMaker::RepairOrphanedTileValuesFromNeighbors(short* tileValues) {
 
   do {
     if (*cursor < -1) {
-      int direction = 0;
-      do {
+      for (int direction = 0; direction < 6; ++direction) {
         int neighbor = GetNeighborTileIndexOnMap108x60(tileIndex, direction);
-        if (-1 < neighbor && -1 < tileValues[neighbor]) {
+        if (neighbor > -1 && tileValues[neighbor] > -1) {
           int ownClass;
           char* ownRecord;
-          if (byteOffset < 0 || (ownRecord = mapTileGrid08 + byteOffset, *ownRecord != '\x05')) {
+          if (byteOffset < 0 || (ownRecord = mapTileGrid + byteOffset, *ownRecord != '\x05')) {
             ownClass = -1;
           } else {
-            ownClass = ownRecord[4] - 0x17;
+            ownClass = ownRecord[4] - kRegionIdBias;
           }
 
-          char* neighborRecord = mapTileGrid08 + neighbor * 0x24;
+          char* neighborRecord = mapTileGrid + neighbor * kTileStride;
           int neighborClass;
           if (*neighborRecord == '\x05') {
-            neighborClass = neighborRecord[4] - 0x17;
+            neighborClass = neighborRecord[4] - kRegionIdBias;
           } else {
             neighborClass = -1;
           }
 
           if (ownClass == neighborClass) {
             *cursor = tileValues[neighbor];
-            repairedCount = repairedCount + 1;
+            ++repairedCount;
             break;
           }
         }
-        direction = direction + 1;
-      } while (direction < 6);
+      }
     }
-    byteOffset = byteOffset + 0x24;
-    tileIndex = tileIndex + 1;
-    cursor = cursor + 1;
+    byteOffset += kTileStride;
+    ++tileIndex;
+    ++cursor;
   } while (byteOffset <= 0x38f3f);
 
   return repairedCount;
 }
 
 // FUNCTION: IMPERIALISM 0x0052d6b0
-int TMapMaker::AssignSequentialValuesToRegionPlaceholders(short* tileValues, int* nextValue) {
+int TMapMaker::NumberPlaceholders(short* tileValues, int* nextValue) {
   int regionOrdinal = 0;
   int assignedCount = 0;
 
-  if (0 < cityRegionCount) {
+  if (cityRegionCount > 0) {
     int placeholder = -2;
     do {
       int tileIndex = 0;
@@ -2780,15 +2709,15 @@ int TMapMaker::AssignSequentialValuesToRegionPlaceholders(short* tileValues, int
       do {
         if (placeholder == *cursor) {
           tileValues[tileIndex] = static_cast<short>(*nextValue);
-          assignedCount = assignedCount + 1;
+          ++assignedCount;
           *nextValue = *nextValue + 1;
           break;
         }
-        tileIndex = tileIndex + 1;
-        cursor = cursor + 1;
-      } while (tileIndex < 0x1950);
-      regionOrdinal = regionOrdinal + 1;
-      placeholder = placeholder + -1;
+        ++tileIndex;
+        ++cursor;
+      } while (tileIndex < kStrategicTileCount);
+      ++regionOrdinal;
+      --placeholder;
     } while (regionOrdinal < cityRegionCount);
   }
 
@@ -2798,11 +2727,11 @@ int TMapMaker::AssignSequentialValuesToRegionPlaceholders(short* tileValues, int
 // FUNCTION: IMPERIALISM 0x0052d750
 void TMapMaker::MergeSmallCityRegionsAndCompactIds() {
   int* tileCounts = new int[cityRegionCount];
-  if (tileCounts == nullptr) {
+  if (tileCounts == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UMapper.cpp", 0x11c5);
   }
   char* mergedFlags = new char[cityRegionCount];
-  if (mergedFlags == nullptr) {
+  if (mergedFlags == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UMapper.cpp", 0x11c8);
   }
 
@@ -2813,8 +2742,8 @@ void TMapMaker::MergeSmallCityRegionsAndCompactIds() {
 
   // Phase 1: count city-region tiles per region id.
   for (int off = 0; off < kTileGridBytes; off += kTileStride) {
-    if (mapTileGrid08[off] == kStrategicTerrainWater) {
-      ++tileCounts[TileRegionId(mapTileGrid08, off)];
+    if (mapTileGrid[off] == kStrategicTerrainWater) {
+      ++tileCounts[TileRegionId(mapTileGrid, off)];
     }
   }
 
@@ -2834,9 +2763,9 @@ void TMapMaker::MergeSmallCityRegionsAndCompactIds() {
       int bestScore = -1;
       unsigned int bestLink = 0xffffffff;
 
-      for (unsigned int li = 0;
-           li < static_cast<unsigned int>(g_regionBorderLinkTable_006a3900.Count()); ++li) {
-        SeaSegment* link = &g_regionBorderLinkTable_006a3900[li];
+      for (unsigned int li = 0; li < static_cast<unsigned int>(g_regionBorderLinkTable.Count());
+           ++li) {
+        SeaSegment* link = &g_regionBorderLinkTable[li];
         int other;
         if (link->BorderRegionA() == regionByte) {
           other = link->BorderRegionB();
@@ -2848,7 +2777,7 @@ void TMapMaker::MergeSmallCityRegionsAndCompactIds() {
         if (static_cast<short>(other) < 0) {
           continue;
         }
-        link = &g_regionBorderLinkTable_006a3900[li];
+        link = &g_regionBorderLinkTable[li];
 
         int bias = 0;
         if (tileCounts[other] + tileCounts[region] >= 0x20) {
@@ -2875,27 +2804,29 @@ void TMapMaker::MergeSmallCityRegionsAndCompactIds() {
           int tileIdx = 0;
           for (int off = 0; off < kTileGridBytes && mergeTarget == -1;
                off += kTileStride, ++tileIdx) {
-            char* grid = mapTileGrid08;
+            char* grid = mapTileGrid;
             if (grid[off] != kStrategicTerrainWater || TileRegionId(grid, off) != region) {
               continue;
             }
             for (int dir = 0; dir < 6; ++dir) {
-              int col = tileIdx % kMapWidth + ((tileIdx / kMapWidth & 1)
-                                                   ? g_hexColOffsetOddRow_00697480[dir]
-                                                   : g_hexColOffsetEvenRow_00697450[dir]);
-              int row = tileIdx / kMapWidth + g_hexRowOffset_00697468[dir];
+              int col = tileIdx % kStrategicMapColumns + ((tileIdx / kStrategicMapColumns & 1)
+                                                              ? g_hexColOffsetOddRow[dir]
+                                                              : g_hexColOffsetEvenRow[dir]);
+              int row = tileIdx / kStrategicMapColumns + g_hexRowOffset[dir];
               int neighbor;
               if (g_pGlobalMapState->hexNeighborWrapHorizontally == '\0') {
                 if (col < 0) {
-                  col += kMapWidth;
-                } else if (col >= kMapWidth) {
-                  col -= kMapWidth;
+                  col += kStrategicMapColumns;
+                } else if (col >= kStrategicMapColumns) {
+                  col -= kStrategicMapColumns;
                 }
-                neighbor = (row < 0 || row >= kMapHeight) ? -1 : col + row * kMapWidth;
+                neighbor =
+                    (row < 0 || row >= kStrategicMapRows) ? -1 : col + row * kStrategicMapColumns;
               } else {
-                neighbor = (col >= 0 && col < kMapWidth && row >= 0 && row < kMapHeight)
-                               ? col + row * kMapWidth
-                               : -1;
+                neighbor =
+                    (col >= 0 && col < kStrategicMapColumns && row >= 0 && row < kStrategicMapRows)
+                        ? col + row * kStrategicMapColumns
+                        : -1;
               }
               if (neighbor == -1) {
                 continue;
@@ -2920,13 +2851,13 @@ void TMapMaker::MergeSmallCityRegionsAndCompactIds() {
         tileCounts[region] = 0;
         mergedFlags[mergeTarget] = 1;
         for (int off = 0; off < kTileGridBytes; off += kTileStride) {
-          if (mapTileGrid08[off] == kStrategicTerrainWater &&
-              TileRegionId(mapTileGrid08, off) == region) {
-            mapTileGrid08[off + 4] = static_cast<char>(mergeTarget) + kRegionIdBias;
+          if (mapTileGrid[off] == kStrategicTerrainWater &&
+              TileRegionId(mapTileGrid, off) == region) {
+            mapTileGrid[off + 4] = static_cast<char>(mergeTarget) + kRegionIdBias;
           }
         }
         if (static_cast<int>(bestLink) >= 0) {
-          SeaSegmentStretch& t = g_regionBorderLinkTable_006a3900;
+          SeaSegmentStretch& t = g_regionBorderLinkTable;
           SeaSegment* consumed = &t[bestLink];
           consumed->BorderX0() = 0;
           consumed->BorderY0() = 0;
@@ -2937,16 +2868,16 @@ void TMapMaker::MergeSmallCityRegionsAndCompactIds() {
           consumed->BorderReserved08() = -1;
           consumed->BorderReserved0c() = -1;
         }
-        for (unsigned int li = 0;
-             li < static_cast<unsigned int>(g_regionBorderLinkTable_006a3900.Count()); ++li) {
-          SeaSegment* link = &g_regionBorderLinkTable_006a3900[li];
+        for (unsigned int li = 0; li < static_cast<unsigned int>(g_regionBorderLinkTable.Count());
+             ++li) {
+          SeaSegment* link = &g_regionBorderLinkTable[li];
           if (link->BorderRegionA() == region) {
-            link = &g_regionBorderLinkTable_006a3900[li];
+            link = &g_regionBorderLinkTable[li];
             link->BorderRegionA() = static_cast<short>(mergeTarget);
           }
-          link = &g_regionBorderLinkTable_006a3900[li];
+          link = &g_regionBorderLinkTable[li];
           if (link->BorderRegionB() == region) {
-            link = &g_regionBorderLinkTable_006a3900[li];
+            link = &g_regionBorderLinkTable[li];
             link->BorderRegionB() = static_cast<short>(mergeTarget);
           }
         }
@@ -2960,21 +2891,21 @@ void TMapMaker::MergeSmallCityRegionsAndCompactIds() {
       tileCounts[region] = tileCounts[last];
       mergedFlags[region] = mergedFlags[cityRegionCount];
       for (int off = 0; off < kTileGridBytes; off += kTileStride) {
-        if (mapTileGrid08[off] == kStrategicTerrainWater &&
-            TileRegionId(mapTileGrid08, off) == cityRegionCount) {
-          mapTileGrid08[off + 4] = static_cast<char>(regionByte) + kRegionIdBias;
+        if (mapTileGrid[off] == kStrategicTerrainWater &&
+            TileRegionId(mapTileGrid, off) == cityRegionCount) {
+          mapTileGrid[off + 4] = static_cast<char>(regionByte) + kRegionIdBias;
         }
       }
-      for (unsigned int li = 0;
-           li < static_cast<unsigned int>(g_regionBorderLinkTable_006a3900.Count()); ++li) {
-        SeaSegment* link = &g_regionBorderLinkTable_006a3900[li];
+      for (unsigned int li = 0; li < static_cast<unsigned int>(g_regionBorderLinkTable.Count());
+           ++li) {
+        SeaSegment* link = &g_regionBorderLinkTable[li];
         if (link->BorderRegionA() == cityRegionCount) {
-          link = &g_regionBorderLinkTable_006a3900[li];
+          link = &g_regionBorderLinkTable[li];
           link->BorderRegionA() = static_cast<short>(regionByte);
         }
-        link = &g_regionBorderLinkTable_006a3900[li];
+        link = &g_regionBorderLinkTable[li];
         if (link->BorderRegionB() == cityRegionCount) {
-          link = &g_regionBorderLinkTable_006a3900[li];
+          link = &g_regionBorderLinkTable[li];
           link->BorderRegionB() = static_cast<short>(regionByte);
         }
       }
@@ -2983,38 +2914,38 @@ void TMapMaker::MergeSmallCityRegionsAndCompactIds() {
 }
 
 // FUNCTION: IMPERIALISM 0x0052e350
-void TMapMaker::RebuildUMapperRouteRecordsAndActiveMapRects() {
-  SeaSegmentStretch& links = g_regionBorderLinkTable_006a3900;
+void TMapMaker::BuildRoutes() {
+  SeaSegmentStretch& links = g_regionBorderLinkTable;
 
   // --- Pass 1: collapse degenerate links, count the live ones ---
   int liveCount = 0;
   unsigned int i = 0;
   for (i = 0; i < static_cast<unsigned int>(links.Count()); ++i) {
-    if (links.At(i)->attr10 == links.At(i)->attr12) {
+    if (links.At(i)->attrBySide[0] == links.At(i)->attrBySide[1]) {
       SeaSegment* rec = links.At(i);
-      rec->attr12 = -1;
+      rec->attrBySide[1] = -1;
       rec->y1 = 0;
       rec->y0 = 0;
       rec->x1 = 0;
       rec->x0 = 0;
-      rec->attr10 = -1;
+      rec->attrBySide[0] = -1;
       rec->coord1 = -1;
       rec->coord0 = -1;
     }
     if (!LinkIsEmpty(links.At(i))) {
-      liveCount = liveCount + 1;
+      ++liveCount;
     }
   }
 
-  g_pActiveMapOrderContext->AllocateRouteNodeStateBufferByCount(static_cast<short>(liveCount));
+  g_pActiveMapOrderContext->SetNumSeaZones(static_cast<short>(liveCount));
 
   // --- Pass 2: emit a CRect route record per live link ---
   short routeIndex = 0;
   for (i = 0; i < static_cast<unsigned int>(links.Count()); ++i) {
     if (!LinkIsEmpty(links.At(i))) {
-      if (links.At(i)->attr10 == -1 || links.At(i)->attr12 == -1) {
+      if (links.At(i)->attrBySide[0] == -1 || links.At(i)->attrBySide[1] == -1) {
         if (g_bOverlayRouteRebuildAssertSuppressed == 0) {
-          TemporarilyClearAndRestoreUiInvalidationFlag(kUMapperPath, 0x128f);
+          ReportAssertionFailure(kUMapperPath, 0x128f);
         }
       }
     }
@@ -3022,12 +2953,11 @@ void TMapMaker::RebuildUMapperRouteRecordsAndActiveMapRects() {
       SeaSegment* rec = &links[i];
       CRect rect(rec->x0, rec->y0, rec->x1, rec->y1);
       g_pActiveMapOrderContext->routeSegments[routeIndex] = rect;
-      routeIndex = routeIndex + 1;
+      ++routeIndex;
     }
   }
 
-  g_pActiveMapOrderContext->InitializeMapActionContextsForNationCountUsingCostField(
-      cityRegionCount);
+  g_pActiveMapOrderContext->CreateZones(cityRegionCount);
 
   // --- Pass 3: wire mutual primary-neighbour adjacency between each link's two contexts ---
   int k = 0;
@@ -3036,27 +2966,26 @@ void TMapMaker::RebuildUMapperRouteRecordsAndActiveMapRects() {
       continue;
     }
     SeaSegment* rec = &links[k];
-    TZone* contextHi = g_pActiveMapOrderContext->GetMapActionContextEntryByIndex(rec->attr12);
-    TZone* contextLo = g_pActiveMapOrderContext->GetMapActionContextEntryByIndex(rec->attr10);
-    contextLo->AppendUniquePrimaryNeighbor(contextHi);
-    TZone* backLo = g_pActiveMapOrderContext->GetMapActionContextEntryByIndex(
-        links[static_cast<unsigned int>(k)].attr10);
-    TZone* backHi = g_pActiveMapOrderContext->GetMapActionContextEntryByIndex(
-        links[static_cast<unsigned int>(k)].attr12);
-    backHi->AppendUniquePrimaryNeighbor(backLo);
+    TZone* contextHi = g_pActiveMapOrderContext->Seath(rec->attrBySide[1]);
+    TZone* contextLo = g_pActiveMapOrderContext->Seath(rec->attrBySide[0]);
+    contextLo->AddNeighbor(contextHi);
+    TZone* backLo =
+        g_pActiveMapOrderContext->Seath(links[static_cast<unsigned int>(k)].attrBySide[0]);
+    TZone* backHi =
+        g_pActiveMapOrderContext->Seath(links[static_cast<unsigned int>(k)].attrBySide[1]);
+    backHi->AddNeighbor(backLo);
   }
 
-  PopulatePortZoneAdjacencyToNearbyCityContexts();
-  RegenerateAllMapActionContextStatusCodes();
+  LinkPortZones();
+  RegenerateZoneCodes();
 }
 
 // FUNCTION: IMPERIALISM 0x0052e840
-char TMapMaker::ErrorCheck() {
+bool TMapMaker::ErrorCheck() {
   EraseZones(0);
   bool failed = false;
-  signed char* cell = &regionClassGrid10[0][0];
-  int remaining = 0x195;
-  do {
+  signed char* cell = &regionClassGrid[0][0];
+  for (int remaining = 0; remaining < 405; ++remaining) {
     if (*cell == -1) {
       *cell = 100;
       failed = true;
@@ -3064,18 +2993,17 @@ char TMapMaker::ErrorCheck() {
       *cell = -1;
     }
     ++cell;
-    --remaining;
-  } while (remaining != 0);
+  }
   return failed;
 }
 
 // FUNCTION: IMPERIALISM 0x0052e890
 void TMapMaker::EraseZones(long coarseIndex) {
-  regionClassGrid10[0][coarseIndex] = -9;
+  regionClassGrid[0][coarseIndex] = -9;
   int direction;
   for (direction = 0; direction < 6; ++direction) {
-    int neighbor = GetAdjacentRegionGridCell(coarseIndex, direction);
-    if (neighbor != -1 && regionClassGrid10[0][neighbor] == -1) {
+    int neighbor = AdjacentZone(coarseIndex, direction);
+    if (neighbor != -1 && regionClassGrid[0][neighbor] == -1) {
       EraseZones(neighbor);
     }
   }
@@ -3083,12 +3011,12 @@ void TMapMaker::EraseZones(long coarseIndex) {
 
 // FUNCTION: IMPERIALISM 0x0052e900
 void TMapMaker::TargetValidationSucceeded() {
-  signed char* grid = &regionClassGrid10[0][0];
-  for (int cell = 0; cell < 0x195; ++cell) {
+  signed char* grid = &regionClassGrid[0][0];
+  for (int cell = 0; cell < 405; ++cell) {
     if (grid[cell] == 0x64) {
       int cur = cell;
       for (;;) {
-        int next = GetAdjacentRegionGridCell(cur, 4);
+        int next = AdjacentZone(cur, 4);
         grid[cur] = grid[next];
         if (grid[next] == -1) {
           break;

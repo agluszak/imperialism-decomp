@@ -1,5 +1,3 @@
-// TNavyMission implementations.
-
 #include <math.h>
 
 #include "game/map/TNavyMission.h"
@@ -18,17 +16,15 @@
 
 // FUNCTION: IMPERIALISM 0x00535470
 TNavyMission::TNavyMission(TZone* targetZone)
-    : TMission(), missionTargetZone(targetZone), resolvedPortZone(nullptr),
-      selectedOrder1c(nullptr), taskForce20(nullptr), orderList(nullptr), navyState28(0) {
+    : missionTargetZone(targetZone), resolvedPortZone(NULL), selectedOrder(NULL), taskForce(NULL),
+      orderList(NULL), navyState(0) {
   for (int i = 0; i < 4; ++i) {
     requiredShipEquipageByCategory[i] = 0.0f;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005354c0
-void TNavyMission::GiveActionOrders(TTaskForce* mapOrderEntry) {
-  (void)mapOrderEntry;
-}
+void TNavyMission::GiveActionOrders(TTaskForce* mapOrderEntry) {}
 
 // FUNCTION: IMPERIALISM 0x005354e0
 bool TNavyMission::IsNavyMission() const {
@@ -42,7 +38,7 @@ bool TNavyMission::IsANoBrainer() const {
 
 // FUNCTION: IMPERIALISM 0x00535520
 TMission* TNavyMission::GetArmyMission() {
-  return nullptr;
+  return NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x00535540
@@ -54,17 +50,17 @@ IMPLEMENT_SERIAL(TNavyMission, TMission, 1)
 
 // FUNCTION: IMPERIALISM 0x005364c0
 void TNavyMission::Free() {
-  if (taskForce20 != nullptr) {
-    taskForce20->Free();
+  if (taskForce != NULL) {
+    taskForce->Free();
   }
-  taskForce20 = nullptr;
+  taskForce = NULL;
 
-  while (orderList != nullptr) {
-    orderList->payload->mission = nullptr;
+  while (orderList != NULL) {
+    orderList->payload->mission = NULL;
     orderList = orderList->DeleteMapOrderChildLinkAndReturnNext();
   }
 
-  if (this != nullptr) {
+  if (this != NULL) {
     delete this;
   }
 }
@@ -73,23 +69,22 @@ void TNavyMission::Free() {
 void TNavyMission::WriteTo(TStream* stream) {
   TMission::WriteTo(stream);
 
-  int nodeIdx1 =
-      missionTargetZone != nullptr ? missionTargetZone->GetContextOrdinalOrInvalid() : -1;
+  int nodeIdx1 = missionTargetZone != NULL ? missionTargetZone->GetContextOrdinalOrInvalid() : -1;
   stream->WriteInteger(nodeIdx1);
 
-  int nodeIdx2 = resolvedPortZone != nullptr ? resolvedPortZone->GetContextOrdinalOrInvalid() : -1;
+  int nodeIdx2 = resolvedPortZone != NULL ? resolvedPortZone->GetContextOrdinalOrInvalid() : -1;
   stream->WriteInteger(nodeIdx2);
 
   WriteFloatArrayElems(stream, requiredShipEquipageByCategory, 4);
 
   // orderList payloads are TShip primary-order nodes (serialized by roster index).
-  for (TMapOrderChildLinkNode* node = orderList; node != nullptr; node = node->next) {
+  for (TMapOrderChildLinkNode* node = orderList; node != NULL; node = node->next) {
     int idx = node->payload->GetIndex();
     stream->WriteInteger(idx);
   }
   stream->WriteInteger(-1);
 
-  stream->WriteBytes(&navyState28, 4);
+  stream->WriteBytes(&navyState, 4);
 }
 
 // FUNCTION: IMPERIALISM 0x00536650
@@ -102,7 +97,7 @@ void TNavyMission::ReadFrom(TStream* stream) {
   short secondaryZoneId = stream->ReadInteger();
   resolvedPortZone = FindMapActionContextByNodeId(secondaryZoneId);
 
-  stream->ReadBytes(&requiredShipEquipageByCategory[0], 0x10);
+  stream->ReadBytes(&requiredShipEquipageByCategory[0], 16);
   // In-place four-byte reverse over the array (0x53669e), not a per-element temporary.
   ReverseDwordArrayBytes(requiredShipEquipageByCategory, 4);
 
@@ -115,26 +110,26 @@ void TNavyMission::ReadFrom(TStream* stream) {
     } while (nodeIdx > -1);
   }
 
-  stream->ReadBytes(&navyState28, 4);
-  selectedOrder1c = nullptr;
-  if (taskForce20 != nullptr) {
-    taskForce20->Free();
+  stream->ReadBytes(&navyState, 4);
+  selectedOrder = NULL;
+  if (taskForce != NULL) {
+    taskForce->Free();
   }
-  taskForce20 = nullptr;
+  taskForce = NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x00536740
-char TNavyMission::SmokeEmIfYouGotEm() {
-  while (orderList != nullptr) {
-    orderList->payload->mission = nullptr;
+bool TNavyMission::SmokeEmIfYouGotEm() {
+  while (orderList != NULL) {
+    orderList->payload->mission = NULL;
     orderList = orderList->DeleteMapOrderChildLinkAndReturnNext();
   }
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x00536780
 void TNavyMission::AcceptReenforcement(TShip* item, bool notify) {
-  if (item->mission != nullptr) {
+  if (item->mission != NULL) {
     item->mission->RejectConstituent(item, notify);
   }
   item->mission = this;
@@ -147,49 +142,45 @@ void TNavyMission::AcceptReenforcement(TShip* item, bool notify) {
 
 // FUNCTION: IMPERIALISM 0x005367d0
 void TNavyMission::RejectConstituent(TShip* item, bool notify) {
-  (void)notify;
   orderList = orderList->RemoveLinkedOrderNodeByValueRecursive(item);
-  item->mission = nullptr;
-  if (selectedOrder1c == item) {
-    selectedOrder1c = nullptr;
+  item->mission = NULL;
+  if (selectedOrder == item) {
+    selectedOrder = NULL;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00536810
 void TNavyMission::ForgetTaskForce(TTaskForce* taskForce) {
-  if (taskForce20 == taskForce) {
-    taskForce20 = nullptr;
+  if (this->taskForce == taskForce) {
+    this->taskForce = NULL;
   }
 }
+
 // FUNCTION: IMPERIALISM 0x00536840
 int TNavyMission::AccumulateLack(int* accumulatedLack, bool includeExistingLack) const {
   float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-  for (TMapOrderChildLinkNode* node = orderList; node != nullptr; node = node->next) {
+  for (TMapOrderChildLinkNode* node = orderList; node != NULL; node = node->next) {
     TShip* ship = node->payload;
     short distance = 0;
-    if (GetActiveTargetZoneByState28() != nullptr) {
-      distance = ship->GetTurnDistanceTo(GetActiveTargetZoneByState28());
+    if (GetActiveTargetZone() != NULL) {
+      distance = ship->GetTurnDistanceTo(GetActiveTargetZone());
     }
     if (distance > 5) {
       distance = 5;
     }
-    float scale = g_MissionOrderDistanceDecayWeightTable_006978c8[distance] *
+    float scale = g_MissionOrderDistanceDecayWeightTable[distance] *
                   static_cast<float>(ship->strength / ship->GetMaxStrength());
-    vector[0] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(0)) * scale;
-    vector[1] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(1)) * scale;
-    vector[2] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(2)) * scale;
-    vector[3] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(3)) * scale;
+    vector[0] += static_cast<float>(ship->GetCategoryPercent(0)) * scale;
+    vector[1] += static_cast<float>(ship->GetCategoryPercent(1)) * scale;
+    vector[2] += static_cast<float>(ship->GetCategoryPercent(2)) * scale;
+    vector[3] += static_cast<float>(ship->GetCategoryPercent(3)) * scale;
   }
 
   int total = 0;
   for (int i = 0; i < 4; ++i) {
     float delta = requiredShipEquipageByCategory[i] - vector[i];
     if (includeExistingLack && requiredShipEquipageByCategory[i] < vector[i]) {
-      delta *= g_NavyMissionQueuedWeightDeficitScale_0065A958;
+      delta *= g_NavyMissionQueuedWeightDeficitScale;
     }
     accumulatedLack[i + 5] = static_cast<int>(static_cast<float>(accumulatedLack[i + 5]) + delta);
     total += accumulatedLack[i + 5];
@@ -197,17 +188,16 @@ int TNavyMission::AccumulateLack(int* accumulatedLack, bool includeExistingLack)
   return total;
 }
 
-// Mac oracle: ComputeSeaZoneImportance.
 // FUNCTION: IMPERIALISM 0x00536a40
 float TNavyMission::ComputeSeaZoneImportance(TZone* zone) {
-  float importance = static_cast<float>(zone->ComputeMapActionContextNodeValueAverage());
+  float importance = static_cast<float>(zone->GetStrategicValue());
 
-  for (TZone* port = TZone::GetFirstPortZone(); port != 0; port = port->GetNextPortZone()) {
+  for (TZone* port = TZone::GetFirstPort(); port != 0; port = port->GetNextPort()) {
     if (port->primaryNeighbors[0] == zone) {
-      if (port->GetPortZoneOwnerNationCodeFromMissionField48() == nationId04) {
-        importance = importance * 1.5f;
+      if (port->GetPortOwnerNation() == nationId) {
+        importance *= 1.5f;
       } else {
-        importance = importance * 1.25f;
+        importance *= 1.25f;
       }
     }
   }
@@ -221,21 +211,18 @@ void TNavyMission::Reassess() {
   float numerator = 0.0f;
   float denominator = 0.0f;
 
-  SetStateByte8To2();
-  CalculateImportance();
-  CalculateNeeds();
+  TMission::Reassess();
 
-  missionTargetZone->IsZoneMaskOrArrayEntryPresentForKey(nationId04);
+  missionTargetZone->IsVisibleToCountry(nationId);
 
-  if (orderList == nullptr) {
-    navyState28 = 0;
+  if (orderList == NULL) {
+    navyState = 0;
     return;
   }
 
-  int mode = navyState28;
+  int mode = navyState;
   if (mode == 0) {
-    ProjectEquipage(vector, missionTargetZone, 1,
-                                                       resolvedPortZone);
+    ProjectEquipage(vector, missionTargetZone, 1, resolvedPortZone);
     for (int index = 0; index < 4; ++index) {
       numerator += sqrtf(requiredShipEquipageByCategory[index] * vector[index]);
       denominator += requiredShipEquipageByCategory[index];
@@ -243,48 +230,46 @@ void TNavyMission::Reassess() {
     if (1.0f <= numerator / denominator) {
       numerator = 0.0f;
       denominator = 0.0f;
-      ProjectEquipage(vector, missionTargetZone, 0,
-                                                         resolvedPortZone);
+      ProjectEquipage(vector, missionTargetZone, 0, resolvedPortZone);
       for (int index = 0; index < 4; ++index) {
         numerator += sqrtf(requiredShipEquipageByCategory[index] * vector[index]);
         denominator += requiredShipEquipageByCategory[index];
       }
       if (1.0f <= numerator / denominator) {
-        navyState28 = 2;
+        navyState = 2;
         return;
       }
-      navyState28 = 1;
+      navyState = 1;
     }
   } else if (mode == 1) {
-    navyState28 = 2;
+    navyState = 2;
   } else if (mode == 2) {
-    ProjectEquipage(vector, missionTargetZone, 1,
-                                                       resolvedPortZone);
+    ProjectEquipage(vector, missionTargetZone, 1, resolvedPortZone);
     for (int index = 0; index < 4; ++index) {
       numerator += sqrtf(requiredShipEquipageByCategory[index] * vector[index]);
       denominator += requiredShipEquipageByCategory[index];
     }
     if (numerator / denominator < 0.8f) {
-      navyState28 = 0;
-      resolvedPortZone = RefreshMissionPortZoneContextForNation();
+      navyState = 0;
+      resolvedPortZone = PickAmassingZone();
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00536d60
 void TNavyMission::CombineForce(TZone* location, TTaskForce*& taskForce) {
-  if (taskForce != nullptr && taskForce->location != location) {
+  if (taskForce != NULL && taskForce->location != location) {
     taskForce->Free();
-    taskForce = nullptr;
+    taskForce = NULL;
   }
 
-  for (TMapOrderChildLinkNode* node = orderList; node != nullptr; node = node->next) {
+  for (TMapOrderChildLinkNode* node = orderList; node != NULL; node = node->next) {
     TShip* ship = node->payload;
     if (ship->location != location) {
       continue;
     }
-    if (taskForce == nullptr) {
-      taskForce = new TTaskForce(location, nationId04);
+    if (taskForce == NULL) {
+      taskForce = new TTaskForce(location, nationId);
       taskForce->ITaskForce();
     }
     ship->ReassignToForce(taskForce);
@@ -293,65 +278,65 @@ void TNavyMission::CombineForce(TZone* location, TTaskForce*& taskForce) {
 
 // FUNCTION: IMPERIALISM 0x00536e40
 void TNavyMission::GiveOrders() {
-  if (orderList != nullptr) {
+  if (orderList != NULL) {
     orderList->active = 0;
     orderList->next->SetChainActiveFlag(0);
   }
 
-  if (navyState28 == 2) {
-    ConsolidateMissionOrderEntriesByTargetAndQueue(missionTargetZone);
-    CombineForce(missionTargetZone, taskForce20);
-    if (taskForce20 != nullptr) {
-      GiveActionOrders(taskForce20);
+  if (navyState == 2) {
+    GiveTravelOrders(missionTargetZone);
+    CombineForce(missionTargetZone, taskForce);
+    if (taskForce != NULL) {
+      GiveActionOrders(taskForce);
     }
     return;
   }
 
-  if (navyState28 == 1) {
-    ConsolidateMissionOrderEntriesByTargetAndQueue(missionTargetZone);
-    CombineForce(missionTargetZone, taskForce20);
-    if (taskForce20 != nullptr) {
-      taskForce20->OrderEvade();
+  if (navyState == 1) {
+    GiveTravelOrders(missionTargetZone);
+    CombineForce(missionTargetZone, taskForce);
+    if (taskForce != NULL) {
+      taskForce->OrderEvade();
     }
     return;
   }
 
-  if (navyState28 == 0) {
-    if (resolvedPortZone == nullptr) {
-      resolvedPortZone = RefreshMissionPortZoneContextForNation();
+  if (navyState == 0) {
+    if (resolvedPortZone == NULL) {
+      resolvedPortZone = PickAmassingZone();
     }
-    GiveReconOrders(missionTargetZone, &selectedOrder1c);
-    ConsolidateMissionOrderEntriesByTargetAndQueue(resolvedPortZone);
-    CombineForce(resolvedPortZone, taskForce20);
-    if (taskForce20 != nullptr) {
-      taskForce20->SetAggression(0);
-      taskForce20->OrderPatrol(false);
+    GiveReconOrders(missionTargetZone, &selectedOrder);
+    GiveTravelOrders(resolvedPortZone);
+    CombineForce(resolvedPortZone, taskForce);
+    if (taskForce != NULL) {
+      taskForce->SetAggression(0);
+      taskForce->OrderPatrol(false);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00536fa0
-TZone* TNavyMission::RefreshMissionPortZoneContextForNation() {
-  return missionTargetZone->GetSafestNearbyZoneFor(nationId04);
+TZone* TNavyMission::PickAmassingZone() {
+  return missionTargetZone->GetSafestNearbyZoneFor(nationId);
 }
 
 // FUNCTION: IMPERIALISM 0x00536fc0
 TMission* TNavyMission::GetReplacement() {
-  if (resolvedPortZone != nullptr) {
-    if (resolvedPortZone->QueryPortZoneCapability()) {
-      if (!resolvedPortZone->QueryZoneCapabilityFlagD(nationId04)) {
-        resolvedPortZone = RefreshMissionPortZoneContextForNation();
+  if (resolvedPortZone != NULL) {
+    if (resolvedPortZone->IsPortZone()) {
+      if (!resolvedPortZone->IsFriendlyWith(nationId)) {
+        resolvedPortZone = PickAmassingZone();
       }
     }
   }
-  return (resolvedPortZone != nullptr) ? this : nullptr;
+  return (resolvedPortZone != NULL) ? this : NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x00537010
 TShip* TNavyMission::PickBestShipForMissionType(int missionType) const {
-  TShip* best = nullptr;
+  TShip* best = NULL;
   int bestValue = -1;
-  for (TMapOrderChildLinkNode* node = orderList; node != nullptr; node = node->next) {
+  for (TMapOrderChildLinkNode* node = orderList; node != NULL; node = node->next) {
     // The payload is reloaded rather than cached, as the original does.
     int value = node->payload->ComputeValueForMission(missionType);
     if (value > bestValue) {
@@ -363,8 +348,8 @@ TShip* TNavyMission::PickBestShipForMissionType(int missionType) const {
 }
 
 // FUNCTION: IMPERIALISM 0x00537060
-TZone* TNavyMission::GetActiveTargetZoneByState28() const {
-  int state = navyState28;
+TZone* TNavyMission::GetActiveTargetZone() const {
+  int state = navyState;
   if (state != 0) {
     if (state > 0 && state <= 2) {
       return missionTargetZone;
@@ -376,14 +361,14 @@ TZone* TNavyMission::GetActiveTargetZoneByState28() const {
 
 // FUNCTION: IMPERIALISM 0x00537090
 void TNavyMission::GiveReconOrders(TZone* location, TShip** selectedOrder) {
-  if (*selectedOrder != nullptr && orderList->FindNodeMatching(*selectedOrder) == nullptr) {
-    *selectedOrder = nullptr;
+  if (*selectedOrder != NULL && orderList->FindNodeMatching(*selectedOrder) == NULL) {
+    *selectedOrder = NULL;
   }
 
   int maxScore = -1;
-  TShip* topOrder = nullptr;
+  TShip* topOrder = NULL;
 
-  for (TMapOrderChildLinkNode* node = orderList; node != nullptr; node = node->next) {
+  for (TMapOrderChildLinkNode* node = orderList; node != NULL; node = node->next) {
     int score = node->payload->ComputeValueForMission(3);
     if (maxScore < score) {
       topOrder = node->payload;
@@ -391,25 +376,25 @@ void TNavyMission::GiveReconOrders(TZone* location, TShip** selectedOrder) {
     }
   }
 
-  if (topOrder != nullptr) {
+  if (topOrder != NULL) {
     if (topOrder == *selectedOrder) {
-      topOrder = nullptr;
+      topOrder = NULL;
     } else {
-      if (*selectedOrder != nullptr) {
+      bool keepSelected = false;
+      if (*selectedOrder != NULL) {
         short target1 = (*selectedOrder)->GetTurnDistanceTo(missionTargetZone);
         short target2 = topOrder->GetTurnDistanceTo(missionTargetZone);
-        if (target1 < target2) {
-          goto activateSelectedOrders;
-        }
+        keepSelected = target1 < target2;
       }
-      *selectedOrder = topOrder;
-      topOrder = nullptr;
+      if (!keepSelected) {
+        *selectedOrder = topOrder;
+        topOrder = NULL;
+      }
     }
   }
 
-activateSelectedOrders:
   TShip* startOrder = *selectedOrder;
-  for (TShip* order = startOrder; (order == startOrder || order == topOrder) && order != nullptr;
+  for (TShip* order = startOrder; (order == startOrder || order == topOrder) && order != NULL;
        order += topOrder - startOrder) {
     TMapOrderChildLinkNode* node = orderList->FindNodeMatching(order);
     node->active = 1;
@@ -424,12 +409,12 @@ activateSelectedOrders:
 }
 
 // FUNCTION: IMPERIALISM 0x005371d0
-void TNavyMission::ConsolidateMissionOrderEntriesByTargetAndQueue(TZone* location) {
-  for (TMapOrderChildLinkNode* node = orderList; node != nullptr; node = node->next) {
+void TNavyMission::GiveTravelOrders(TZone* location) {
+  for (TMapOrderChildLinkNode* node = orderList; node != NULL; node = node->next) {
     if (node->active == 0) {
       node->active = 1;
       TTaskForce* entry = node->payload->DemandExclusiveTaskForce();
-      for (TMapOrderChildLinkNode* other = orderList; other != nullptr; other = other->next) {
+      for (TMapOrderChildLinkNode* other = orderList; other != NULL; other = other->next) {
         if (other->active == 0 && other->payload->location == entry->location) {
           other->payload->ReassignToForce(entry);
           other->active = 1;
@@ -440,12 +425,10 @@ void TNavyMission::ConsolidateMissionOrderEntriesByTargetAndQueue(TZone* locatio
   }
 }
 
-// Adds one order node's 4-category priority contribution into `vector`, categories
-
 // FUNCTION: IMPERIALISM 0x00537270
 float TNavyMission::ValueOf(TShip* candidate) {
-  if (flag10 != 0) {
-    return g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  if (onHold != 0) {
+    return 0.0f;
   }
   TShip* orderNode = candidate;
   float profile[4];
@@ -457,48 +440,34 @@ float TNavyMission::ValueOf(TShip* candidate) {
     for (TMapOrderChildLinkNode* node = orderList; node != 0; node = node->next) {
       TShip* entry = node->payload;
       short bucket;
-      if (GetActiveTargetZoneByState28() != 0) {
-        bucket = entry->GetTurnDistanceTo(GetActiveTargetZoneByState28());
+      if (GetActiveTargetZone() != 0) {
+        bucket = entry->GetTurnDistanceTo(GetActiveTargetZone());
       } else {
         bucket = 0;
       }
       if (bucket > 5) {
         bucket = 5;
       }
-      AccumulateNavyOrderCategoryVectorWithScale(
-          entry, profile, g_MissionOrderDistanceDecayWeightTable_006978c8[bucket]);
+      AddShipToCategoryVector(entry, profile, g_MissionOrderDistanceDecayWeightTable[bucket]);
     }
     short bucket;
-    if (GetActiveTargetZoneByState28() != 0) {
-      bucket = orderNode->GetTurnDistanceTo(GetActiveTargetZoneByState28());
+    if (GetActiveTargetZone() != 0) {
+      bucket = orderNode->GetTurnDistanceTo(GetActiveTargetZone());
     } else {
       bucket = 0;
     }
     if (bucket > 5) {
       bucket = 5;
     }
-    float weight = static_cast<float>(g_MissionOrderDistanceDecayWeightTable_006978c8[bucket] *
-                                      g_Recompute_Nation_Order_LookupTable_0065A9E0);
+    float weight = static_cast<float>(g_MissionOrderDistanceDecayWeightTable[bucket] * (-1.0));
     float scaledRatio =
         weight * static_cast<float>(orderNode->strength / orderNode->GetMaxStrength());
-    profile[0] =
-        static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(0)) *
-            scaledRatio +
-        profile[0];
-    profile[1] =
-        static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(1)) *
-            scaledRatio +
-        profile[1];
-    profile[2] =
-        static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(2)) *
-            scaledRatio +
-        profile[2];
-    profile[3] =
-        static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(3)) *
-            weight +
-        profile[3];
-    float sqrtSum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
-    float weightSum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+    profile[0] = static_cast<float>(orderNode->GetCategoryPercent(0)) * scaledRatio + profile[0];
+    profile[1] = static_cast<float>(orderNode->GetCategoryPercent(1)) * scaledRatio + profile[1];
+    profile[2] = static_cast<float>(orderNode->GetCategoryPercent(2)) * scaledRatio + profile[2];
+    profile[3] = static_cast<float>(orderNode->GetCategoryPercent(3)) * weight + profile[3];
+    float sqrtSum = 0.0f;
+    float weightSum = 0.0f;
     for (int componentIndex = 0; componentIndex < 4; ++componentIndex) {
       sqrtSum += static_cast<float>(
           sqrt(requiredShipEquipageByCategory[componentIndex] * profile[componentIndex]));
@@ -513,30 +482,28 @@ float TNavyMission::ValueOf(TShip* candidate) {
   for (TMapOrderChildLinkNode* node = orderList; node != 0; node = node->next) {
     TShip* entry = node->payload;
     short bucket;
-    if (GetActiveTargetZoneByState28() != 0) {
-      bucket = entry->GetTurnDistanceTo(GetActiveTargetZoneByState28());
+    if (GetActiveTargetZone() != 0) {
+      bucket = entry->GetTurnDistanceTo(GetActiveTargetZone());
     } else {
       bucket = 0;
     }
     if (bucket > 5) {
       bucket = 5;
     }
-    AccumulateNavyOrderCategoryVectorWithScale(
-        entry, profile, g_MissionOrderDistanceDecayWeightTable_006978c8[bucket]);
+    AddShipToCategoryVector(entry, profile, g_MissionOrderDistanceDecayWeightTable[bucket]);
   }
   short bucket;
-  if (GetActiveTargetZoneByState28() != 0) {
-    bucket = orderNode->GetTurnDistanceTo(GetActiveTargetZoneByState28());
+  if (GetActiveTargetZone() != 0) {
+    bucket = orderNode->GetTurnDistanceTo(GetActiveTargetZone());
   } else {
     bucket = 0;
   }
   if (bucket > 5) {
     bucket = 5;
   }
-  AccumulateNavyOrderCategoryVectorWithScale(
-      orderNode, profile, g_MissionOrderDistanceDecayWeightTable_006978c8[bucket]);
-  float sqrtSum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
-  float weightSum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  AddShipToCategoryVector(orderNode, profile, g_MissionOrderDistanceDecayWeightTable[bucket]);
+  float sqrtSum = 0.0f;
+  float weightSum = 0.0f;
   for (int componentIndex = 0; componentIndex < 4; ++componentIndex) {
     sqrtSum += static_cast<float>(
         sqrt(requiredShipEquipageByCategory[componentIndex] * profile[componentIndex]));
@@ -549,44 +516,32 @@ float TNavyMission::ValueOf(TShip* candidate) {
 float TNavyMission::FitnessOf(TShip* candidate, float* targetProfile) {
   TShip* orderNode = candidate;
   int stockRatio = orderNode->strength / orderNode->GetMaxStrength();
-  if (static_cast<float>(stockRatio) < g_Recompute_Nation_Order_LookupTable_0065AA20 &&
-      !IsANoBrainer()) {
-    return g_Recompute_Nation_Order_LookupTable_0065A9C4;
+  if (static_cast<float>(stockRatio) < 139069760.0f && !IsANoBrainer()) {
+    return (-1000.0f);
   }
   float profile[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   short distanceBucket;
-  if (GetActiveTargetZoneByState28() != 0) {
-    distanceBucket = orderNode->GetTurnDistanceTo(GetActiveTargetZoneByState28());
+  if (GetActiveTargetZone() != 0) {
+    distanceBucket = orderNode->GetTurnDistanceTo(GetActiveTargetZone());
   } else {
     distanceBucket = 0;
   }
   short clampedBucket = distanceBucket > 5 ? 5 : distanceBucket;
   float bucketWeight =
-      g_ArmyMissionCandidateScoreTable_006978f8[static_cast<char>(state08) * 6 + clampedBucket];
+      g_ArmyMissionCandidateScoreTable[static_cast<char>(priority) * 6 + clampedBucket];
   float scale = static_cast<float>(orderNode->strength / orderNode->GetMaxStrength());
-  profile[0] =
-      static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(0)) *
-          scale +
-      profile[0];
-  profile[1] =
-      static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(1)) *
-          scale +
-      profile[1];
-  profile[2] =
-      static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(2)) *
-          scale +
-      profile[2];
-  profile[3] =
-      static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(3)) +
-      profile[3];
-  float sum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
-  float sumSquares = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  profile[0] = static_cast<float>(orderNode->GetCategoryPercent(0)) * scale + profile[0];
+  profile[1] = static_cast<float>(orderNode->GetCategoryPercent(1)) * scale + profile[1];
+  profile[2] = static_cast<float>(orderNode->GetCategoryPercent(2)) * scale + profile[2];
+  profile[3] = static_cast<float>(orderNode->GetCategoryPercent(3)) + profile[3];
+  float sum = 0.0f;
+  float sumSquares = 0.0f;
   int componentIndex;
   for (componentIndex = 0; componentIndex < 4; ++componentIndex) {
     sum += profile[componentIndex];
   }
-  if (sum == g_Recompute_Nation_Order_LookupTable_0065A9F0) {
-    return g_Recompute_Nation_Order_LookupTable_0065A9C4;
+  if (sum == 0.0) {
+    return (-1000.0f);
   }
   const float* targetVector = targetProfile;
   for (componentIndex = 0; componentIndex < 4; ++componentIndex) {
@@ -595,95 +550,65 @@ float TNavyMission::FitnessOf(TShip* candidate, float* targetProfile) {
   }
   double understockPenalty;
   if (!IsANoBrainer() && orderNode->strength < orderNode->GetMaxStrength()) {
-    understockPenalty = (g_Recompute_Nation_Order_LookupTable_0065AA08 -
-                         static_cast<double>(orderNode->strength / orderNode->GetMaxStrength())) *
-                        g_Recompute_Nation_Order_LookupTable_0065A9BC;
+    understockPenalty =
+        (1.0 - static_cast<double>(orderNode->strength / orderNode->GetMaxStrength())) * 0.05f;
   } else {
-    understockPenalty = g_Recompute_Nation_Order_LookupTable_0065A9F0;
+    understockPenalty = 0.0;
   }
   return -static_cast<float>((sumSquares + bucketWeight) + understockPenalty);
 }
 
 // FUNCTION: IMPERIALISM 0x005378c0
 float TNavyMission::IndustrialCostOfNeeds() {
-  float total = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  float total = 0.0f;
   for (int i = 0; i < 4; ++i) {
-    total += requiredShipEquipageByCategory[i] * g_NavyMissionIndustrialCostWeights_0065A910[i];
+    total += requiredShipEquipageByCategory[i] * g_NavyMissionIndustrialCostWeights[i];
   }
   return total;
 }
+
 // FUNCTION: IMPERIALISM 0x00537900
-void TNavyMission::ProjectEquipage(float* vector,
-                                                                      TZone* nearZone,
-                                                                      short distanceThreshold,
-                                                                      TZone* farZone) {
+void TNavyMission::ProjectEquipage(float* vector, TZone* nearZone, short distanceThreshold,
+                                   TZone* farZone) {
   vector[0] = 0.0f;
   vector[1] = 0.0f;
   vector[2] = 0.0f;
   vector[3] = 0.0f;
   if (farZone == nearZone) {
-    farZone = nullptr;
+    farZone = NULL;
   }
-  for (TMapOrderChildLinkNode* node = orderList; node != nullptr; node = node->next) {
+  for (TMapOrderChildLinkNode* node = orderList; node != NULL; node = node->next) {
     TShip* ship = node->payload;
-    if (nearZone == nullptr || ship->GetTurnDistanceTo(nearZone) <= distanceThreshold) {
-      AccumulateNavyOrderCategoryVectorWithScale(ship, vector, 1.0f);
-    } else if (farZone != nullptr && ship->GetTurnDistanceTo(farZone) <= distanceThreshold) {
-      AccumulateNavyOrderCategoryVectorWithScale(ship, vector, 1.0f);
+    if (nearZone == NULL || ship->GetTurnDistanceTo(nearZone) <= distanceThreshold) {
+      AddShipToCategoryVector(ship, vector, 1.0f);
+    } else if (farZone != NULL && ship->GetTurnDistanceTo(farZone) <= distanceThreshold) {
+      AddShipToCategoryVector(ship, vector, 1.0f);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00537b20
-void TNavyMission::AccumulateWeightedShipEquipage(TShip* ship, float* vector,
-                                                                 char positive) {
+void TNavyMission::AccumulateShipEquipage(TShip* ship, float* vector, char positive) {
   short distanceIndex = 0;
-  if (GetActiveTargetZoneByState28() != 0) {
-    distanceIndex = ship->GetTurnDistanceTo(GetActiveTargetZoneByState28());
+  if (GetActiveTargetZone() != 0) {
+    distanceIndex = ship->GetTurnDistanceTo(GetActiveTargetZone());
   }
   if (distanceIndex > 5) {
     distanceIndex = 5;
   }
-  float weight =
-      static_cast<float>((positive != 0 ? g_Recompute_Nation_Order_LookupTable_0065AA08
-                                        : g_Recompute_Nation_Order_LookupTable_0065A9E0) *
-                         g_MissionOrderDistanceDecayWeightTable_006978c8[distanceIndex]);
-  float ratio = static_cast<float>(ship->strength / ship->GetMaxStrength()) * weight;
-  vector[0] =
-      static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(0)) * ratio +
-      vector[0];
-  vector[1] =
-      static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(1)) * ratio +
-      vector[1];
-  vector[2] =
-      static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(2)) * ratio +
-      vector[2];
-  vector[3] =
-      static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(3)) * weight +
-      vector[3];
+  float weight = static_cast<float>((positive != 0 ? 1.0 : (-1.0)) *
+                                    g_MissionOrderDistanceDecayWeightTable[distanceIndex]);
+  AddShipToCategoryVector(ship, vector, weight);
 }
 
 // 0-2 scaled by (stock/normalization base)*scale and category 3 by scale alone.
 // FUNCTION: IMPERIALISM 0x00537c60
-void __cdecl AccumulateNavyOrderCategoryVectorWithScale(TShip* orderNode, float* vector,
-                                                        float scale) {
+void __cdecl AddShipToCategoryVector(TShip* orderNode, float* vector, float scale) {
   float ratio = static_cast<float>(orderNode->strength / orderNode->GetMaxStrength()) * scale;
-  vector[0] =
-      static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(0)) *
-          ratio +
-      vector[0];
-  vector[1] =
-      static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(1)) *
-          ratio +
-      vector[1];
-  vector[2] =
-      static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(2)) *
-          ratio +
-      vector[2];
-  vector[3] =
-      static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(3)) *
-          scale +
-      vector[3];
+  vector[0] = static_cast<float>(orderNode->GetCategoryPercent(0)) * ratio + vector[0];
+  vector[1] = static_cast<float>(orderNode->GetCategoryPercent(1)) * ratio + vector[1];
+  vector[2] = static_cast<float>(orderNode->GetCategoryPercent(2)) * ratio + vector[2];
+  vector[3] = static_cast<float>(orderNode->GetCategoryPercent(3)) * scale + vector[3];
 }
 
 // FUNCTION: IMPERIALISM 0x00537d40
@@ -692,26 +617,25 @@ void TNavyMission::BuildMissionQueuedOrderCategoryVector(float* vector) {
   vector[1] = 0.0f;
   vector[2] = 0.0f;
   vector[3] = 0.0f;
-  for (TMapOrderChildLinkNode* node = orderList; node != nullptr; node = node->next) {
+  for (TMapOrderChildLinkNode* node = orderList; node != NULL; node = node->next) {
     TShip* ship = node->payload;
-    TZone* targetZone = GetActiveTargetZoneByState28();
+    TZone* targetZone = GetActiveTargetZone();
     short distanceIndex = 0;
-    if (targetZone != nullptr) {
-      distanceIndex = ship->GetTurnDistanceTo(GetActiveTargetZoneByState28());
+    if (targetZone != NULL) {
+      distanceIndex = ship->GetTurnDistanceTo(GetActiveTargetZone());
     }
     if (distanceIndex > 5) {
       distanceIndex = 5;
     }
-    float weight = g_MissionOrderDistanceDecayWeightTable_006978c8[distanceIndex];
-    AccumulateNavyOrderCategoryVectorWithScale(ship, vector, weight);
+    float weight = g_MissionOrderDistanceDecayWeightTable[distanceIndex];
+    AddShipToCategoryVector(ship, vector, weight);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00537eb0
 float TNavyMission::ProjectSatisfaction(short distanceThreshold) {
   float vector[4];
-  ProjectEquipage(vector, missionTargetZone, distanceThreshold,
-                                                     resolvedPortZone);
+  ProjectEquipage(vector, missionTargetZone, distanceThreshold, resolvedPortZone);
   float numerator = 0.0f;
   float denominator = 0.0f;
   for (int i = 0; i < 4; ++i) {
@@ -724,25 +648,21 @@ float TNavyMission::ProjectSatisfaction(short distanceThreshold) {
 // FUNCTION: IMPERIALISM 0x00537f40
 float TNavyMission::GetWeightedSatisfaction() {
   float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-  for (TMapOrderChildLinkNode* node = orderList; node != nullptr; node = node->next) {
+  for (TMapOrderChildLinkNode* node = orderList; node != NULL; node = node->next) {
     TShip* ship = node->payload;
     short distance = 0;
-    if (GetActiveTargetZoneByState28() != nullptr) {
-      distance = ship->GetTurnDistanceTo(GetActiveTargetZoneByState28());
+    if (GetActiveTargetZone() != NULL) {
+      distance = ship->GetTurnDistanceTo(GetActiveTargetZone());
     }
     if (distance > 5) {
       distance = 5;
     }
-    float scale = g_MissionOrderDistanceDecayWeightTable_006978c8[distance] *
+    float scale = g_MissionOrderDistanceDecayWeightTable[distance] *
                   static_cast<float>(ship->strength / ship->GetMaxStrength());
-    vector[0] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(0)) * scale;
-    vector[1] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(1)) * scale;
-    vector[2] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(2)) * scale;
-    vector[3] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(3)) * scale;
+    vector[0] += static_cast<float>(ship->GetCategoryPercent(0)) * scale;
+    vector[1] += static_cast<float>(ship->GetCategoryPercent(1)) * scale;
+    vector[2] += static_cast<float>(ship->GetCategoryPercent(2)) * scale;
+    vector[3] += static_cast<float>(ship->GetCategoryPercent(3)) * scale;
   }
 
   float numerator = 0.0f;
@@ -751,65 +671,52 @@ float TNavyMission::GetWeightedSatisfaction() {
     if (requiredShipEquipageByCategory[scoreIndex] < vector[scoreIndex]) {
       vector[scoreIndex] = requiredShipEquipageByCategory[scoreIndex] +
                            (vector[scoreIndex] - requiredShipEquipageByCategory[scoreIndex]) *
-                               g_NavyMissionSimilarityExcessBlend_0065A960;
+                               g_NavyMissionSimilarityExcessBlend;
     }
     numerator += sqrtf(requiredShipEquipageByCategory[scoreIndex] * vector[scoreIndex]);
     denominator += requiredShipEquipageByCategory[scoreIndex];
   }
   return numerator / denominator;
 }
+
 // FUNCTION: IMPERIALISM 0x00538120
-float TNavyMission::ComputeMissionOrderMatchScoreWithCandidateNavyOrder(TShip* candidateOrder) {
-  float vector[4] = {
-      g_Recompute_Nation_Order_LookupTable_0065A9E8, g_Recompute_Nation_Order_LookupTable_0065A9E8,
-      g_Recompute_Nation_Order_LookupTable_0065A9E8, g_Recompute_Nation_Order_LookupTable_0065A9E8};
-  for (TMapOrderChildLinkNode* node = orderList; node != nullptr; node = node->next) {
+float TNavyMission::GetWeightedSatifactionWith(TShip* candidateOrder) {
+  float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  for (TMapOrderChildLinkNode* node = orderList; node != NULL; node = node->next) {
     TShip* ship = node->payload;
-    TZone* targetZone = GetActiveTargetZoneByState28();
+    TZone* targetZone = GetActiveTargetZone();
     short distanceIndex = 0;
-    if (targetZone != nullptr) {
-      distanceIndex = ship->GetTurnDistanceTo(GetActiveTargetZoneByState28());
+    if (targetZone != NULL) {
+      distanceIndex = ship->GetTurnDistanceTo(GetActiveTargetZone());
     }
     if (distanceIndex > 5) {
       distanceIndex = 5;
     }
-    float scale = g_MissionOrderDistanceDecayWeightTable_006978c8[distanceIndex] *
+    float scale = g_MissionOrderDistanceDecayWeightTable[distanceIndex] *
                   static_cast<float>(ship->strength / ship->GetMaxStrength());
-    vector[0] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(0)) * scale;
-    vector[1] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(1)) * scale;
-    vector[2] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(2)) * scale;
-    vector[3] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(3)) * scale;
+    vector[0] += static_cast<float>(ship->GetCategoryPercent(0)) * scale;
+    vector[1] += static_cast<float>(ship->GetCategoryPercent(1)) * scale;
+    vector[2] += static_cast<float>(ship->GetCategoryPercent(2)) * scale;
+    vector[3] += static_cast<float>(ship->GetCategoryPercent(3)) * scale;
   }
 
-  TZone* targetZone = GetActiveTargetZoneByState28();
+  TZone* targetZone = GetActiveTargetZone();
   short distanceIndex = 0;
-  if (targetZone != nullptr) {
-    distanceIndex = candidateOrder->GetTurnDistanceTo(GetActiveTargetZoneByState28());
+  if (targetZone != NULL) {
+    distanceIndex = candidateOrder->GetTurnDistanceTo(GetActiveTargetZone());
   }
   if (distanceIndex > 5) {
     distanceIndex = 5;
   }
-  float scale = g_MissionOrderDistanceDecayWeightTable_006978c8[distanceIndex] *
+  float scale = g_MissionOrderDistanceDecayWeightTable[distanceIndex] *
                 static_cast<float>(candidateOrder->strength / candidateOrder->GetMaxStrength());
-  vector[0] +=
-      static_cast<float>(candidateOrder->ComputeNavyOrderPriorityContributionPercentByCategory(0)) *
-      scale;
-  vector[1] +=
-      static_cast<float>(candidateOrder->ComputeNavyOrderPriorityContributionPercentByCategory(1)) *
-      scale;
-  vector[2] +=
-      static_cast<float>(candidateOrder->ComputeNavyOrderPriorityContributionPercentByCategory(2)) *
-      scale;
-  vector[3] +=
-      static_cast<float>(candidateOrder->ComputeNavyOrderPriorityContributionPercentByCategory(3)) *
-      scale;
+  vector[0] += static_cast<float>(candidateOrder->GetCategoryPercent(0)) * scale;
+  vector[1] += static_cast<float>(candidateOrder->GetCategoryPercent(1)) * scale;
+  vector[2] += static_cast<float>(candidateOrder->GetCategoryPercent(2)) * scale;
+  vector[3] += static_cast<float>(candidateOrder->GetCategoryPercent(3)) * scale;
 
-  float sumWeights = g_Recompute_Nation_Order_LookupTable_0065A9E8;
-  float coefficient = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  float sumWeights = 0.0f;
+  float coefficient = 0.0f;
   for (int i = 0; i < 4; ++i) {
     sumWeights += requiredShipEquipageByCategory[i];
     coefficient += sqrtf(requiredShipEquipageByCategory[i] * vector[i]);
@@ -818,59 +725,43 @@ float TNavyMission::ComputeMissionOrderMatchScoreWithCandidateNavyOrder(TShip* c
 }
 
 // FUNCTION: IMPERIALISM 0x005383f0
-float TNavyMission::ComputeMissionOrderMatchScoreWithScaledCandidateNavyOrder(
-    TShip* candidateOrder) {
-  float vector[4] = {
-      g_Recompute_Nation_Order_LookupTable_0065A9E8, g_Recompute_Nation_Order_LookupTable_0065A9E8,
-      g_Recompute_Nation_Order_LookupTable_0065A9E8, g_Recompute_Nation_Order_LookupTable_0065A9E8};
-  for (TMapOrderChildLinkNode* node = orderList; node != nullptr; node = node->next) {
+float TNavyMission::GetWeightedSatifactionWithout(TShip* candidateOrder) {
+  float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  for (TMapOrderChildLinkNode* node = orderList; node != NULL; node = node->next) {
     TShip* ship = node->payload;
-    TZone* targetZone = GetActiveTargetZoneByState28();
+    TZone* targetZone = GetActiveTargetZone();
     short distanceIndex = 0;
-    if (targetZone != nullptr) {
-      distanceIndex = ship->GetTurnDistanceTo(GetActiveTargetZoneByState28());
+    if (targetZone != NULL) {
+      distanceIndex = ship->GetTurnDistanceTo(GetActiveTargetZone());
     }
     if (distanceIndex > 5) {
       distanceIndex = 5;
     }
-    float scale = g_MissionOrderDistanceDecayWeightTable_006978c8[distanceIndex] *
+    float scale = g_MissionOrderDistanceDecayWeightTable[distanceIndex] *
                   static_cast<float>(ship->strength / ship->GetMaxStrength());
-    vector[0] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(0)) * scale;
-    vector[1] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(1)) * scale;
-    vector[2] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(2)) * scale;
-    vector[3] +=
-        static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(3)) * scale;
+    vector[0] += static_cast<float>(ship->GetCategoryPercent(0)) * scale;
+    vector[1] += static_cast<float>(ship->GetCategoryPercent(1)) * scale;
+    vector[2] += static_cast<float>(ship->GetCategoryPercent(2)) * scale;
+    vector[3] += static_cast<float>(ship->GetCategoryPercent(3)) * scale;
   }
 
-  TZone* targetZone = GetActiveTargetZoneByState28();
+  TZone* targetZone = GetActiveTargetZone();
   short distanceIndex = 0;
-  if (targetZone != nullptr) {
-    distanceIndex = candidateOrder->GetTurnDistanceTo(GetActiveTargetZoneByState28());
+  if (targetZone != NULL) {
+    distanceIndex = candidateOrder->GetTurnDistanceTo(GetActiveTargetZone());
   }
   if (distanceIndex > 5) {
     distanceIndex = 5;
   }
-  float scale = g_MissionOrderDistanceDecayWeightTable_006978c8[distanceIndex] *
-                static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9E0) *
+  float scale = g_MissionOrderDistanceDecayWeightTable[distanceIndex] * static_cast<float>((-1.0)) *
                 static_cast<float>(candidateOrder->strength / candidateOrder->GetMaxStrength());
-  vector[0] +=
-      static_cast<float>(candidateOrder->ComputeNavyOrderPriorityContributionPercentByCategory(0)) *
-      scale;
-  vector[1] +=
-      static_cast<float>(candidateOrder->ComputeNavyOrderPriorityContributionPercentByCategory(1)) *
-      scale;
-  vector[2] +=
-      static_cast<float>(candidateOrder->ComputeNavyOrderPriorityContributionPercentByCategory(2)) *
-      scale;
-  vector[3] +=
-      static_cast<float>(candidateOrder->ComputeNavyOrderPriorityContributionPercentByCategory(3)) *
-      scale;
+  vector[0] += static_cast<float>(candidateOrder->GetCategoryPercent(0)) * scale;
+  vector[1] += static_cast<float>(candidateOrder->GetCategoryPercent(1)) * scale;
+  vector[2] += static_cast<float>(candidateOrder->GetCategoryPercent(2)) * scale;
+  vector[3] += static_cast<float>(candidateOrder->GetCategoryPercent(3)) * scale;
 
-  float sumWeights = g_Recompute_Nation_Order_LookupTable_0065A9E8;
-  float coefficient = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  float sumWeights = 0.0f;
+  float coefficient = 0.0f;
   for (int i = 0; i < 4; ++i) {
     sumWeights += requiredShipEquipageByCategory[i];
     coefficient += sqrtf(requiredShipEquipageByCategory[i] * vector[i]);
@@ -879,292 +770,234 @@ float TNavyMission::ComputeMissionOrderMatchScoreWithScaledCandidateNavyOrder(
 }
 
 // FUNCTION: IMPERIALISM 0x005389f0
-float TNavyMission::ComputeOrderDistributionSimilarityScoreWithDiplomacyFilter(int sourceNation,
-                                                                               TZone* nodeContext) {
+float TNavyMission::ScoreEnemyMatch(short sourceNation, TZone* nodeContext) {
   float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   for (TShip* orderNode = TShip::GetFirst(); orderNode != 0; orderNode = orderNode->next) {
     if (orderNode->location == nodeContext &&
-        g_pDiplomacyTurnStateManager->IsNationPairAtWar(static_cast<short>(sourceNation),
-                                                        orderNode->nation)) {
+        g_pDiplomacyTurnStateManager->AreAtWar(sourceNation, orderNode->nation)) {
       short normalizationBase = orderNode->GetMaxStrength();
       if (normalizationBase != 0) {
         float scale =
             static_cast<float>(orderNode->strength) / static_cast<float>(normalizationBase);
-        int category = static_cast<int>(orderNode->strength % normalizationBase);
-        int contribution =
-            orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(category);
+        int category = orderNode->strength % normalizationBase;
+        int contribution = orderNode->GetCategoryPercent(category);
         vector[0] += static_cast<float>(contribution) * scale;
         category = contribution;
-        contribution = orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(category);
+        contribution = orderNode->GetCategoryPercent(category);
         vector[1] += static_cast<float>(contribution) * scale;
         category = contribution;
-        contribution = orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(category);
+        contribution = orderNode->GetCategoryPercent(category);
         vector[2] += static_cast<float>(contribution) * scale;
         category = contribution;
-        contribution = orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(category);
+        contribution = orderNode->GetCategoryPercent(category);
         vector[3] += static_cast<float>(contribution);
       }
     }
   }
-  float sum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  float sum = 0.0f;
   for (int componentIndex = 0; componentIndex < 4; ++componentIndex) {
     sum += vector[componentIndex];
   }
-  if (sum == static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
-    return g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  if (sum == static_cast<float>(0.0)) {
+    return 0.0f;
   }
-  float accum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  float accum = 0.0f;
   for (int diffIndex = 0; diffIndex < 4; ++diffIndex) {
     float diff = vector[diffIndex] / sum -
-                 static_cast<float>(static_cast<short>(
-                     g_Populate_Beachhead_Mission_LookupTable_00697958[diffIndex])) *
-                     static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F8);
-    if (diff <= static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
+                 static_cast<float>(g_Populate_Beachhead_Mission_LookupTable[diffIndex]) *
+                     static_cast<float>(0.01);
+    if (diff <= static_cast<float>(0.0)) {
       diff = -diff;
     }
     accum += diff;
   }
-  return sum * (static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA08) -
-                accum * static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA00));
+  return sum * (static_cast<float>(1.0) - accum * static_cast<float>(0.5));
 }
 
 // FUNCTION: IMPERIALISM 0x00538bf0
-float TNavyMission::ComputeOrderDistributionSimilarityScoreForExactSourceNation(
-    int sourceNation, TZone* nodeContext) {
+float TNavyMission::ScoreNationMatch(short sourceNation, TZone* nodeContext) {
   float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   for (TShip* orderNode = TShip::GetFirst(); orderNode != 0; orderNode = orderNode->next) {
-    if (orderNode->location == nodeContext &&
-        static_cast<short>(sourceNation) == orderNode->nation) {
+    if (orderNode->location == nodeContext && sourceNation == orderNode->nation) {
       short normalizationBase = orderNode->GetMaxStrength();
       if (normalizationBase != 0) {
         float scale =
             static_cast<float>(orderNode->strength) / static_cast<float>(normalizationBase);
-        int category = static_cast<int>(orderNode->strength % normalizationBase);
-        int contribution =
-            orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(category);
+        int category = orderNode->strength % normalizationBase;
+        int contribution = orderNode->GetCategoryPercent(category);
         vector[0] += static_cast<float>(contribution) * scale;
         category = contribution;
-        contribution = orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(category);
+        contribution = orderNode->GetCategoryPercent(category);
         vector[1] += static_cast<float>(contribution) * scale;
         category = contribution;
-        contribution = orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(category);
+        contribution = orderNode->GetCategoryPercent(category);
         vector[2] += static_cast<float>(contribution) * scale;
         category = contribution;
-        contribution = orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(category);
+        contribution = orderNode->GetCategoryPercent(category);
         vector[3] += static_cast<float>(contribution);
       }
     }
   }
-  float sum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  float sum = 0.0f;
   for (int componentIndex = 0; componentIndex < 4; ++componentIndex) {
     sum += vector[componentIndex];
   }
-  if (sum == static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
-    return g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  if (sum == static_cast<float>(0.0)) {
+    return 0.0f;
   }
-  float accum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  float accum = 0.0f;
   for (int diffIndex = 0; diffIndex < 4; ++diffIndex) {
     float diff = vector[diffIndex] / sum -
-                 static_cast<float>(static_cast<short>(
-                     g_Populate_Beachhead_Mission_LookupTable_00697958[diffIndex])) *
-                     static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F8);
-    if (diff <= static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
+                 static_cast<float>(g_Populate_Beachhead_Mission_LookupTable[diffIndex]) *
+                     static_cast<float>(0.01);
+    if (diff <= static_cast<float>(0.0)) {
       diff = -diff;
     }
     accum += diff;
   }
-  return sum * (static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA08) -
-                accum * static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA00));
+  return sum * (static_cast<float>(1.0) - accum * static_cast<float>(0.5));
 }
 
 // Scores the accumulated order distribution against target profile [0..3].
 // FUNCTION: IMPERIALISM 0x00538dd0
-float TNavyMission::ComputeOrderDistributionSimilarityScoreForZoneWithBaseProfile(
-    TZone* nodeContext) {
-  float vector[4] = {
-      g_Recompute_Nation_Order_LookupTable_0065A9E8, g_Recompute_Nation_Order_LookupTable_0065A9E8,
-      g_Recompute_Nation_Order_LookupTable_0065A9E8, g_Recompute_Nation_Order_LookupTable_0065A9E8};
+float TNavyMission::ScoreZoneBaseMatch(TZone* nodeContext) {
+  float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   for (TShip* orderNode = TShip::GetFirst(); orderNode != 0; orderNode = orderNode->next) {
     if (orderNode->location == nodeContext &&
-        g_pDiplomacyTurnStateManager->IsNationPairAtWar(nationId04, orderNode->nation)) {
+        g_pDiplomacyTurnStateManager->AreAtWar(nationId, orderNode->nation)) {
       float scale = static_cast<float>(orderNode->strength / orderNode->GetMaxStrength()) *
-                    static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA08);
-      vector[0] +=
-          static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(0)) *
-          scale;
-      vector[1] +=
-          static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(1)) *
-          scale;
-      vector[2] +=
-          static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(2)) *
-          scale;
-      vector[3] +=
-          static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(3));
+                    static_cast<float>(1.0);
+      vector[0] += static_cast<float>(orderNode->GetCategoryPercent(0)) * scale;
+      vector[1] += static_cast<float>(orderNode->GetCategoryPercent(1)) * scale;
+      vector[2] += static_cast<float>(orderNode->GetCategoryPercent(2)) * scale;
+      vector[3] += static_cast<float>(orderNode->GetCategoryPercent(3));
     }
   }
   float total = vector[0] + vector[1] + vector[2] + vector[3];
-  if (total == static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
-    return g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  if (total == static_cast<float>(0.0)) {
+    return 0.0f;
   }
-  float diffSum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  float diffSum = 0.0f;
   for (int i = 0; i < 4; ++i) {
-    float diff = vector[i] / total -
-                 static_cast<float>(
-                     static_cast<short>(g_Populate_Beachhead_Mission_LookupTable_00697958[i])) *
-                     static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F8);
-    if (diff <= static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
+    float diff =
+        vector[i] / total -
+        static_cast<float>(g_Populate_Beachhead_Mission_LookupTable[i]) * static_cast<float>(0.01);
+    if (diff <= static_cast<float>(0.0)) {
       diff = -diff;
     }
     diffSum += diff;
   }
-  return total * (static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA08) -
-                  diffSum * static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA00));
+  return total * (static_cast<float>(1.0) - diffSum * static_cast<float>(0.5));
 }
+
 // FUNCTION: IMPERIALISM 0x00539a90
-float TNavyMission::ComputeOrderDistributionSimilarityScoreForZone(TZone* nodeContext) {
-  float vector[4] = {
-      g_Recompute_Nation_Order_LookupTable_0065A9E8, g_Recompute_Nation_Order_LookupTable_0065A9E8,
-      g_Recompute_Nation_Order_LookupTable_0065A9E8, g_Recompute_Nation_Order_LookupTable_0065A9E8};
+float TNavyMission::ScoreZoneMatch(TZone* nodeContext) {
+  float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   for (TShip* orderNode = TShip::GetFirst(); orderNode != 0; orderNode = orderNode->next) {
     if (orderNode->location == nodeContext &&
-        g_pDiplomacyTurnStateManager->IsNationPairAtWar(nationId04, orderNode->nation)) {
+        g_pDiplomacyTurnStateManager->AreAtWar(nationId, orderNode->nation)) {
       float scale = static_cast<float>(orderNode->strength / orderNode->GetMaxStrength()) *
-                    static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA08);
-      vector[0] +=
-          static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(0)) *
-          scale;
-      vector[1] +=
-          static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(1)) *
-          scale;
-      vector[2] +=
-          static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(2)) *
-          scale;
-      vector[3] +=
-          static_cast<float>(orderNode->ComputeNavyOrderPriorityContributionPercentByCategory(3));
+                    static_cast<float>(1.0);
+      vector[0] += static_cast<float>(orderNode->GetCategoryPercent(0)) * scale;
+      vector[1] += static_cast<float>(orderNode->GetCategoryPercent(1)) * scale;
+      vector[2] += static_cast<float>(orderNode->GetCategoryPercent(2)) * scale;
+      vector[3] += static_cast<float>(orderNode->GetCategoryPercent(3));
     }
   }
   float total = vector[0] + vector[1] + vector[2] + vector[3];
-  if (total == static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
-    return g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  if (total == static_cast<float>(0.0)) {
+    return 0.0f;
   }
-  float diffSum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  float diffSum = 0.0f;
   for (int i = 0; i < 4; ++i) {
-    float diff = vector[i] / total -
-                 static_cast<float>(
-                     static_cast<short>(g_Populate_Beachhead_Mission_LookupTable_00697958[4 + i])) *
-                     static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F8);
-    if (diff <= static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
+    float diff =
+        vector[i] / total - static_cast<float>(g_Populate_Beachhead_Mission_LookupTable[4 + i]) *
+                                static_cast<float>(0.01);
+    if (diff <= static_cast<float>(0.0)) {
       diff = -diff;
     }
     diffSum += diff;
   }
-  return total * (static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA08) -
-                  diffSum * static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA00));
+  return total * (static_cast<float>(1.0) - diffSum * static_cast<float>(0.5));
 }
+
 // FUNCTION: IMPERIALISM 0x0053b350
-float TNavyMission::ComputeMissionNavyOrderDistributionScoreForPortOwnerOrAllies(TZone* portZone) {
-  float best = g_Recompute_Nation_Order_LookupTable_0065A9E8;
-  short ownerNation = portZone->GetPortZoneOwnerNationCodeFromMissionField48();
-  if (ownerNation < 7) {
-    short scoreNation = portZone->GetPortZoneOwnerNationCodeFromMissionField48();
+float TNavyMission::ScorePortDefense(TZone* portZone) {
+  float best = 0.0f;
+  short ownerNation = portZone->GetPortOwnerNation();
+  if (ownerNation < kMajorNationCount) {
+    short scoreNation = portZone->GetPortOwnerNation();
     float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    for (TShip* ship = TShip::GetFirst(); ship != nullptr; ship = ship->next) {
+    for (TShip* ship = TShip::GetFirst(); ship != NULL; ship = ship->next) {
       if (ship->nation == scoreNation && ship->IsInHomePort() &&
           ship->GetMaxStrength() <= ship->strength) {
         float stockRatio = static_cast<float>(ship->strength / ship->GetMaxStrength());
-        vector[0] =
-            static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(0)) *
-                stockRatio +
-            vector[0];
-        vector[1] =
-            static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(1)) *
-                stockRatio +
-            vector[1];
-        vector[2] =
-            static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(2)) *
-                stockRatio +
-            vector[2];
-        vector[3] =
-            static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(3)) +
-            vector[3];
+        vector[0] = static_cast<float>(ship->GetCategoryPercent(0)) * stockRatio + vector[0];
+        vector[1] = static_cast<float>(ship->GetCategoryPercent(1)) * stockRatio + vector[1];
+        vector[2] = static_cast<float>(ship->GetCategoryPercent(2)) * stockRatio + vector[2];
+        vector[3] = static_cast<float>(ship->GetCategoryPercent(3)) + vector[3];
       }
     }
-    float total = g_Recompute_Nation_Order_LookupTable_0065A9E8;
-    float* component = vector;
-    for (int remaining = 4; remaining != 0; --remaining) {
-      total += *component++;
+    float total = 0.0f;
+    for (int category = 0; category < 4; ++category) {
+      total += vector[category];
     }
-    if (total == static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
-      return g_Recompute_Nation_Order_LookupTable_0065A9E8;
+    float* component;
+    if (total == static_cast<float>(0.0)) {
+      return 0.0f;
     }
-    float diffSum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
-    const short* targetWeight = g_NavyOrderDistributionCategoryWeights_00697978;
+    float diffSum = 0.0f;
+    const short* targetWeight = g_NavyOrderDistributionCategoryWeights;
     component = vector;
-    while (targetWeight < g_NavyOrderDistributionCategoryWeights_00697978 + 4) {
-      float diff = *component / total -
-                   static_cast<float>(*targetWeight) *
-                       static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F8);
-      if (diff <= static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
+    while (targetWeight < g_NavyOrderDistributionCategoryWeights + 4) {
+      float diff =
+          *component / total - static_cast<float>(*targetWeight) * static_cast<float>(0.01);
+      if (diff <= static_cast<float>(0.0)) {
         diff = -diff;
       }
       diffSum += diff;
       ++targetWeight;
       ++component;
     }
-    return total * (static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA08) -
-                    diffSum * static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA00));
+    return total * (static_cast<float>(1.0) - diffSum * static_cast<float>(0.5));
   }
 
   for (short allyIdx = 0; allyIdx < 7; ++allyIdx) {
-    if (g_apNationStates[allyIdx] != nullptr &&
-        g_pDiplomacyTurnStateManager->IsNationPairAtWar(nationId04, allyIdx)) {
-      short scoreNation = portZone->GetPortZoneOwnerNationCodeFromMissionField48();
+    if (g_apNationStates[allyIdx] != NULL &&
+        g_pDiplomacyTurnStateManager->AreAtWar(nationId, allyIdx)) {
+      short scoreNation = portZone->GetPortOwnerNation();
       float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-      for (TShip* ship = TShip::GetFirst(); ship != nullptr; ship = ship->next) {
+      for (TShip* ship = TShip::GetFirst(); ship != NULL; ship = ship->next) {
         if (ship->nation == scoreNation && ship->IsInHomePort() &&
             ship->GetMaxStrength() <= ship->strength) {
           float stockRatio = static_cast<float>(ship->strength / ship->GetMaxStrength());
-          vector[0] =
-              static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(0)) *
-                  stockRatio +
-              vector[0];
-          vector[1] =
-              static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(1)) *
-                  stockRatio +
-              vector[1];
-          vector[2] =
-              static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(2)) *
-                  stockRatio +
-              vector[2];
-          vector[3] =
-              static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(3)) +
-              vector[3];
+          vector[0] = static_cast<float>(ship->GetCategoryPercent(0)) * stockRatio + vector[0];
+          vector[1] = static_cast<float>(ship->GetCategoryPercent(1)) * stockRatio + vector[1];
+          vector[2] = static_cast<float>(ship->GetCategoryPercent(2)) * stockRatio + vector[2];
+          vector[3] = static_cast<float>(ship->GetCategoryPercent(3)) + vector[3];
         }
       }
-      float total = g_Recompute_Nation_Order_LookupTable_0065A9E8;
-      float* component = vector;
-      for (int remaining = 4; remaining != 0; --remaining) {
-        total += *component++;
+      float total = 0.0f;
+      for (int category = 0; category < 4; ++category) {
+        total += vector[category];
       }
-      float score = g_Recompute_Nation_Order_LookupTable_0065A9E8;
-      if (total != static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
-        float diffSum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
-        const short* targetWeight = g_NavyOrderDistributionCategoryWeights_00697978;
+      float* component;
+      float score = 0.0f;
+      if (total != static_cast<float>(0.0)) {
+        float diffSum = 0.0f;
+        const short* targetWeight = g_NavyOrderDistributionCategoryWeights;
         component = vector;
-        while (targetWeight < g_NavyOrderDistributionCategoryWeights_00697978 + 4) {
-          float diff = *component / total -
-                       static_cast<float>(*targetWeight) *
-                           static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F8);
-          if (diff <= static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
+        while (targetWeight < g_NavyOrderDistributionCategoryWeights + 4) {
+          float diff =
+              *component / total - static_cast<float>(*targetWeight) * static_cast<float>(0.01);
+          if (diff <= static_cast<float>(0.0)) {
             diff = -diff;
           }
           diffSum += diff;
           ++targetWeight;
           ++component;
         }
-        score =
-            total * (static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA08) -
-                     diffSum * static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA00));
+        score = total * (static_cast<float>(1.0) - diffSum * static_cast<float>(0.5));
       }
       if (score > best) {
         best = score;

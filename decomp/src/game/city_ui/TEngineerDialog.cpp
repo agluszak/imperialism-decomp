@@ -27,9 +27,9 @@ IMPLEMENT_DYNCREATE(TEngineerDialog, TView)
 
 // FUNCTION: IMPERIALISM 0x004d0560
 TEngineerDialog::TEngineerDialog() {
-  this->headerSurface60 = 0;
-  this->footerSurface64 = 0;
-  this->bodyTileSurface68 = 0;
+  this->headerSurface = 0;
+  this->footerSurface = 0;
+  this->bodyTileSurface = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004d05c0
@@ -37,21 +37,21 @@ TEngineerDialog::~TEngineerDialog() {}
 
 // FUNCTION: IMPERIALISM 0x004d05e0
 void TEngineerDialog::Free() {
-  if (this->headerSurface60 != 0) {
-    g_pDisplayMgr->RemoveGWorld(headerSurface60);
+  if (headerSurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(headerSurface);
   }
-  if (this->footerSurface64 != 0) {
-    g_pDisplayMgr->RemoveGWorld(footerSurface64);
+  if (footerSurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(footerSurface);
   }
-  if (this->bodyTileSurface68 != 0) {
-    g_pDisplayMgr->RemoveGWorld(bodyTileSurface68);
+  if (bodyTileSurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(bodyTileSurface);
   }
   TView::Free();
 }
 
 // FUNCTION: IMPERIALISM 0x004d0650
 void TEngineerDialog::Draw(RECT* rectBuffer) {
-  if (this->headerSurface60 == 0) {
+  if (headerSurface == 0) {
     return;
   }
 
@@ -71,75 +71,73 @@ void TEngineerDialog::Draw(RECT* rectBuffer) {
   dstRect.left = 0;
   dstRect.right = 0x148;
 
-  BlitRectWithOptionalTransparency(this->headerSurface60->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(headerSurface->GetBlitSurface(),
                                    g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &headerRect,
                                    &headerRect, 0);
 
   bodyY = 0x38;
-  int bodyRowCount = (static_cast<short>(this->frameHeight) - 0x46) / 0x0e;
+  int bodyRowCount = (static_cast<short>(frameHeight) - 0x46) / 14;
   if (bodyRowCount > 0) {
     do {
       dstRect.top = bodyY;
       dstRect.bottom = bodyY + 0x0e;
-      BlitRectWithOptionalTransparency(this->bodyTileSurface68->GetBlitSurface(),
+      BlitRectWithOptionalTransparency(bodyTileSurface->GetBlitSurface(),
                                        g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                        &bodyTileRect, &dstRect, 0);
-      bodyY = static_cast<short>(bodyY + 0x0e);
-      bodyRowCount = bodyRowCount - 1;
+      bodyY += 0x0e;
+      --bodyRowCount;
     } while (bodyRowCount != 0);
   }
 
   dstRect.top = bodyY;
   dstRect.bottom = bodyY + 0x0e;
-  BlitRectWithOptionalTransparency(this->footerSurface64->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(footerSurface->GetBlitSurface(),
                                    g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                    &bodyTileRect, &dstRect, 0);
-
-  (void)rectBuffer;
 }
 
 // FUNCTION: IMPERIALISM 0x004d0810
 void TEngineerDialog::StuffValues(short nBuildingSlotId) {
   TMapMgr* mapState = g_pGlobalMapState;
   unsigned char homeFlags =
-      static_cast<unsigned char>(mapState->terrainStateTable[nBuildingSlotId].activeFlags1c);
+      static_cast<unsigned char>(mapState->terrainStateTable[nBuildingSlotId].activeFlags);
   bool fortAllowed = static_cast<unsigned char>(((homeFlags >> 4) & 1) == 0);
   bool railAllowed = static_cast<unsigned char>(((homeFlags >> 2) & 1) == 0);
   bool productionAllowed = true;
 
   // Release + reload the three offscreen dialog strip surfaces.
-  if (this->headerSurface60 != 0) {
-    g_pDisplayMgr->RemoveGWorld(this->headerSurface60);
+  if (headerSurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(headerSurface);
   }
-  if (this->footerSurface64 != 0) {
-    g_pDisplayMgr->RemoveGWorld(this->footerSurface64);
+  if (footerSurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(footerSurface);
   }
-  if (this->bodyTileSurface68 != 0) {
-    g_pDisplayMgr->RemoveGWorld(this->bodyTileSurface68);
+  if (bodyTileSurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(bodyTileSurface);
   }
-  this->headerSurface60 = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0x1c30);
-  if (this->headerSurface60 == 0) {
+  headerSurface = LoadBitmapSurface(0x1c30);
+  if (headerSurface == 0) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0xcef);
   }
-  this->footerSurface64 = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0x1c31);
-  if (this->footerSurface64 == 0) {
+  footerSurface = LoadBitmapSurface(0x1c31);
+  if (footerSurface == 0) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0xcf0);
   }
-  this->bodyTileSurface68 = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0x1c32);
-  if (this->bodyTileSurface68 == 0) {
+  bodyTileSurface = LoadBitmapSurface(0x1c32);
+  if (bodyTileSurface == 0) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0xcf1);
   }
 
   // Panel title.
   TextStyle titleStyle;
   BuildUiTextStyleDescriptor(&titleStyle, 0, 0xa, 0x2b6a);
-  TStaticText* title = static_cast<TStaticText*>(this->ResolveControlByTag(kControlTagTitl));
+  TStaticText* title = static_cast<TStaticText*>(FindSubView(kControlTagTitl));
   title->AssertValid();
-  ConfigureUiControlStyleValueAndCaptionFromStringResource(title, 0, 0xe, 0x2b6a, 1, 0x1c20, 6);
+  ConfigureControlFromStrings(title, 0, 0xe, 0x2b6a, 1, 0x1c20, 6);
 
   // Active nation, its city influence map, and the anchor tile's six hex neighbours.
   short activeNation = g_pSimMgr->GetPlayerCountry();
-  char* influenceMap = g_apNationStates[activeNation]->BuildCityInfluenceLevelMap();
+  char* influenceMap = g_apNationStates[activeNation]->MakeConnectionMap();
   StrategicTileIndex neighborTiles[6];
   TMapMgr::GetNeighborTileIDArray(nBuildingSlotId, neighborTiles,
                                   mapState->hexNeighborWrapHorizontally);
@@ -148,7 +146,7 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
   if (fortAllowed && railAllowed) {
     for (int n = 0; n < 6; n++) {
       short nbr = neighborTiles[n];
-      if (nbr != -1 && (mapState->terrainStateTable[nbr].activeFlags1c & 0x14) != 0) {
+      if (nbr != -1 && (mapState->terrainStateTable[nbr].activeFlags & 0x14) != 0) {
         productionAllowed = false;
       }
     }
@@ -170,7 +168,7 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
       if (t->gateFlag == 0) {
         continue;
       }
-      if (t->ownerNationTag04 != g_pSimMgr->GetPlayerCountry()) {
+      if (t->ownerNationTag != g_pSimMgr->GetPlayerCountry()) {
         continue;
       }
       for (int edge = 0; edge < 2; edge++) {
@@ -178,11 +176,11 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
         if (rt == -1) {
           continue;
         }
-        fortAccum[4 + rt] = static_cast<short>(
-            fortAccum[4 + rt] + mapState->FindResourceCapabilityRequirementLevel(tile, edge));
+        fortAccum[4 + rt] =
+            static_cast<short>(fortAccum[4 + rt] + mapState->GetResourceAmtAt(tile, edge));
       }
       Province* p = &mapState->cityScoreTable[t->cityRecordIndex];
-      if (p->cityTileIndex04 == tile) {
+      if (p->cityTileIndex == tile) {
         for (int j = 0; j < 10; j++) {
           fortAccum[7 + j] = static_cast<short>(fortAccum[7 + j] + p->resourceDevelopmentCounts[j]);
         }
@@ -201,7 +199,7 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
         continue;
       }
       TTerrainStateRecord* t = &mapState->terrainStateTable[tile];
-      if (t->ownerNationTag04 == g_pSimMgr->GetPlayerCountry() && t->riverSpriteCode != 0) {
+      if (t->ownerNationTag == g_pSimMgr->GetPlayerCountry() && t->riverSpriteCode != 0) {
         portAccum[19] = static_cast<short>(portAccum[19] + 1);
       } else if (t->gateFlag == 0) {
         portAccum[19] = static_cast<short>(portAccum[19] + 1);
@@ -216,21 +214,21 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
   // Fort up/down button: only when the anchor province can still raise its fort level.
   short homeProvIndex = mapState->terrainStateTable[nBuildingSlotId].cityRecordIndex;
   Province* homeProv = &mapState->cityScoreTable[homeProvIndex];
-  short fortCap = g_pTechMgr->GetNationFortLevelCap(g_pSimMgr->GetPlayerCountry());
-  if (homeProv->fortLevel03 < fortCap && homeProv->cityTileIndex04 == nBuildingSlotId) {
+  short fortCap = g_pTechMgr->GetBestFort(g_pSimMgr->GetPlayerCountry());
+  if (homeProv->fortLevel < fortCap && homeProv->cityTileIndex == nBuildingSlotId) {
     TUpDownPictureButton* fortBtn = new TUpDownPictureButton();
     int fortOff[2] = {0x11, 0x29};
     fortBtn->IPicture(this, fortOff, optionButtonSize, 5, 5, 0x1c2a);
     fortBtn->controlTag = IMPERIALISM_FOURCC('f', 'o', 'r', 't');
     fortBtn->ViewEnable(1, 0);
-    fortBtn->eventNumber60 = 0x22;
+    fortBtn->eventNumber = 0x22;
 
     TDeluxeText* fortLabel = new TDeluxeText();
     int fortLabelOff[2] = {0x54, 0x28};
     RECT fortLabelInset = {0, 0, 0, 0};
     fortLabel->IDeluxeText(this, fortLabelOff, optionLabelSize, &fortLabelInset, &titleStyle, -2);
     fortLabel->BuildCityViewProductionControls_Impl(0x1c20,
-                                                    static_cast<short>(homeProv->fortLevel03 + 3));
+                                                    static_cast<short>(homeProv->fortLevel + 3));
     fortLabel->CenterVertically(false);
     layoutY = 0x52;
   }
@@ -242,7 +240,7 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
     railBtn->IPicture(this, railOff, optionButtonSize, 5, 5, 0x1c2c);
     railBtn->controlTag = IMPERIALISM_FOURCC('r', 'a', 'i', 'l');
     railBtn->ViewEnable(1, 0);
-    railBtn->eventNumber60 = 0x22;
+    railBtn->eventNumber = 0x22;
 
     TDeluxeText* railLabel = new TDeluxeText();
     int railLabelOff[2] = {0x54, layoutY};
@@ -251,7 +249,7 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
     railLabel->BuildCityViewProductionControls_Impl(0x1c20, 1);
     railLabel->CenterVertically(false);
 
-    layoutY = static_cast<short>(layoutY + 0x2a);
+    layoutY += 0x2a;
 
     for (int i = 0; i < 23; i++) {
       if (fortAccum[i] == 0) {
@@ -259,21 +257,20 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
       }
       TIconBar* iconRow = new TIconBar();
       int iconPos[2] = {0x54, layoutY};
-      int iconSize[2] = {this->frameWidth - 0x60, 0x18};
+      int iconSize[2] = {frameWidth - 0x60, 0x18};
       iconRow->IIconBar(this, iconPos, iconSize, 5, 5, static_cast<short>(i + 0x2bc), fortAccum[i]);
-      layoutY = static_cast<short>(layoutY + 0x1c);
+      layoutY += 0x1c;
     }
   }
 
   // Port up/down button plus the accumulated port-availability TIconBar rows.
-  if (railAllowed && g_pGlobalMapState->CanBuildPortAtTile(nBuildingSlotId) != 0 &&
-      productionAllowed) {
+  if (railAllowed && g_pGlobalMapState->CanBuildPortAtTile(nBuildingSlotId) && productionAllowed) {
     TUpDownPictureButton* portBtn = new TUpDownPictureButton();
     int portOff[2] = {0x11, layoutY + 1};
     portBtn->IPicture(this, portOff, optionButtonSize, 5, 5, 0x1c2e);
     portBtn->controlTag = IMPERIALISM_FOURCC('p', 'o', 'r', 't');
     portBtn->ViewEnable(1, 0);
-    portBtn->eventNumber60 = 0x22;
+    portBtn->eventNumber = 0x22;
 
     TDeluxeText* portLabel = new TDeluxeText();
     int portLabelOff[2] = {0x54, layoutY};
@@ -282,7 +279,7 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
     portLabel->BuildCityViewProductionControls_Impl(0x1c20, 2);
     portLabel->CenterVertically(false);
 
-    layoutY = static_cast<short>(layoutY + 0x2a);
+    layoutY += 0x2a;
 
     for (int i = 0; i < 23; i++) {
       if (portAccum[i] == 0) {
@@ -290,9 +287,9 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
       }
       TIconBar* iconRow = new TIconBar();
       int iconPos[2] = {0x54, layoutY};
-      int iconSize[2] = {this->frameWidth - 0x60, 0x18};
+      int iconSize[2] = {frameWidth - 0x60, 0x18};
       iconRow->IIconBar(this, iconPos, iconSize, 5, 5, static_cast<short>(i + 0x2bc), portAccum[i]);
-      layoutY = static_cast<short>(layoutY + 0x1c);
+      layoutY += 0x1c;
     }
   }
 
@@ -302,10 +299,10 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
   int cancelSize[2] = {0x3d, 0x18};
   cancelBtn->IPicture(this, cancelOff, cancelSize, 5, 5, 0x24c4);
   cancelBtn->controlTag = IMPERIALISM_FOURCC('c', 'n', 'c', 'l');
-  cancelBtn->eventNumber60 = 0x22;
+  cancelBtn->eventNumber = 0x22;
   cancelBtn->ViewEnable(1, 0);
 
-  layoutY = static_cast<short>(layoutY + 0x1e);
+  layoutY += 0x1e;
 
   TWindow* window = GetWindow();
   if (window == 0) {
@@ -313,13 +310,13 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
   }
 
   CRect bounds;
-  window->QueryBounds(&bounds);
+  window->GetFrame(&bounds);
   bounds.bottom = bounds.top + layoutY;
-  window->ApplyBounds(&bounds, true);
+  window->SetFrame(&bounds, true);
 
-  QueryBounds(&bounds);
+  GetFrame(&bounds);
   bounds.bottom = bounds.top + layoutY;
-  ApplyBounds(&bounds, true);
+  SetFrame(&bounds, true);
 
   TDialogBehavior* behavior = window->GetDialogBehavior();
   if (behavior != 0) {

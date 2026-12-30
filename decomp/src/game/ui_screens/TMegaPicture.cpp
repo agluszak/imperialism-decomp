@@ -31,7 +31,7 @@ void TMegaPicture::IMegaPicture(TView* panel, int* offsetLayout, int* sizeLayout
 void TMegaPicture::Draw(RECT* rectBuffer) {
   CRect contentRect(*rectBuffer);
   CRect screenRect = ViewToQDRect(&contentRect);
-  if (surfaceContext == nullptr) {
+  if (surfaceContext == NULL) {
     return;
   }
   ResetQuickDrawStrokeState();
@@ -42,7 +42,7 @@ void TMegaPicture::Draw(RECT* rectBuffer) {
   } else {
     if ((modeFlags & 1) == 0) {
       SetQuickDrawFillColor(0xffffff);
-      FillRectWithQuickDrawBrushAndContextOffset(&screenRect);
+      FillContextRect(&screenRect);
     }
     srcRect = contentSubRect;
     screenRect = ViewToQDRect(&contentSubRect);
@@ -68,7 +68,7 @@ void TMegaPicture::SetPictureRsrcID(short nPictureId, unsigned char fRefreshNow)
     g_pDisplayMgr->RemoveGWorld(surfaceContext);
   }
   surfaceContext = 0;
-  ResetPictureResourceEntry();
+  ReleasePicture();
 
   TBitmapResourceLoader** loaderHandle = CreateBitmapResourceLoaderHandle(nPictureId);
   QDLoadResource(loaderHandle);
@@ -91,7 +91,7 @@ void TMegaPicture::SetPictureRsrcID(short nPictureId, unsigned char fRefreshNow)
   QDLoadResource(loaderHandle);
   loader = *loaderHandle;
   if (loader != 0) {
-    loader->EnsureBitmapResourceLoadedAndCopyRectSize();
+    loader->LoadBitmapBounds();
     loader->flags |= 1;
     ResetQuickDrawStrokeState();
     BlitBitmapResourceLoaderToActiveDc(loaderHandle, &resourceBounds);
@@ -126,8 +126,7 @@ void TMegaPicture::SetMode(unsigned short value, bool refreshNow) {
 }
 
 // FUNCTION: IMPERIALISM 0x005736c0
-void TMegaPicture::ClearModeBits(unsigned short mask, char useAndMask,
-                                                         char refreshNow) {
+void TMegaPicture::ClearModeBits(unsigned short mask, char useAndMask, char refreshNow) {
   if (useAndMask) {
     modeFlags &= mask;
   } else {

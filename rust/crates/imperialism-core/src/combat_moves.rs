@@ -1,6 +1,6 @@
 //! Combat-movement phase (`TArmyMgr::DoCombatMoves`) without tactical battle UI.
 
-use crate::military_phase::{strategic_combat_class, tactical_category};
+use crate::military_phase::strategic_combat_class;
 use crate::*;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -29,22 +29,13 @@ pub struct PendingLandBattle {
 ///
 /// Retail keeps `pendingUnitPool0c` and `nextStackOrdinal10` so later stacks
 /// continue without reforming or re-rolling sort keys.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct CombatMovesContinuation {
     stacks: Vec<ArmyStack>,
     next_stack: usize,
     owner_cache: ProvinceTable<Option<NationId>>,
     pub battle: PendingLandBattle,
     pub(crate) army_battle: Option<Box<ArmyBattle>>,
-}
-
-impl PartialEq for CombatMovesContinuation {
-    fn eq(&self, other: &Self) -> bool {
-        self.stacks == other.stacks
-            && self.next_stack == other.next_stack
-            && self.owner_cache == other.owner_cache
-            && self.battle == other.battle
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -56,7 +47,7 @@ struct ArmyStack {
     sort_key: i16,
 }
 
-struct StationedUnits {
+pub(crate) struct StationedUnits {
     by_province: ProvinceTable<Vec<MilitaryUnitId>>,
 }
 
@@ -68,7 +59,7 @@ impl GameState {
     /// for the turn driver to store as [`crate::TurnContinuation::LandBattle`].
     pub fn do_combat_moves(&mut self) -> Option<CombatMovesContinuation> {
         let mut stationed = StationedUnits::from_units(&self.military_units);
-        let stacks = self.form_stacks(&mut stationed);
+        let stacks = self.form_stacks(&stationed);
         let owner_cache = self.normalized_owner_cache();
         self.resolve_next_move(&mut stationed, stacks, 0, owner_cache)
     }
@@ -158,25 +149,28 @@ impl GameState {
         self.continuation = crate::turn_flow::TurnContinuation::LandBattle(continuation);
     }
 
-    /// Continues `DoCombatMoves` after the current land battle has been resolved.
-    pub fn resume_after_land_battle(&mut self) -> crate::TurnStop {
+    pub(crate) fn take_land_battle_continuation(&mut self) -> CombatMovesContinuation {
         let crate::turn_flow::TurnContinuation::LandBattle(continuation) =
             std::mem::take(&mut self.continuation)
         else {
             panic!("land-battle resume requires a combat-moves continuation");
         };
+        continuation
+    }
+
+    /// Continues `DoCombatMoves` after the current land battle has been resolved.
+    pub fn resume_after_land_battle(&mut self) -> crate::TurnStop {
+        let continuation = self.take_land_battle_continuation();
         if let Some(continuation) = self.resume_combat_moves(continuation) {
-            self.continuation = crate::turn_flow::TurnContinuation::LandBattle(continuation);
-            return crate::TurnStop::LandBattle;
+            self.enter_land_battle(continuation);
         }
         self.advance_turn()
     }
 
-    fn form_stacks(&mut self, stationed: &mut StationedUnits) -> Vec<ArmyStack> {
+    fn form_stacks(&mut self, stationed: &StationedUnits) -> Vec<ArmyStack> {
         let mut stacks = IndexMap::<(ProvinceId, NationId), ArmyStack>::new();
         for province in ProvinceId::all() {
-            let unit_ids = stationed.by_province[province].clone();
-            for id in unit_ids {
+            for &id in stationed.in_province(province) {
                 let unit = self
                     .military_units
                     .get(&id)
@@ -295,7 +289,8 @@ impl GameState {
         }
         let our_units = our_units.into_iter().rev().collect::<Vec<_>>();
 
-        let enemy_units = stationed.by_province[stack.dest]
+        let enemy_units = stationed
+            .in_province(stack.dest)
             .iter()
             .rev()
             .copied()
@@ -508,7 +503,8 @@ impl GameState {
         }
         let chosen = candidates[(self.rng.next_crt_rand() % count) as usize];
         for &id in defender_ids {
-            if tactical_category(self.military_units[&id].unit_type) == ArmyUnitCategory::Garrison {
+            if self.military_units[&id].unit_type.tactical_category() == ArmyUnitCategory::Garrison
+            {
                 continue;
             }
             set_unit_order(
@@ -534,16 +530,33 @@ impl GameState {
     }
 }
 
+/// Build just the requested chain for order-sensitive single-province actions.
 pub(crate) fn stationed_chain_ids(
-    units: &indexmap::IndexMap<MilitaryUnitId, MilitaryUnitState>,
+    units: &IndexMap<MilitaryUnitId, MilitaryUnitState>,
     province: ProvinceId,
 ) -> Vec<MilitaryUnitId> {
-    let stationed = StationedUnits::from_units(units);
-    stationed.by_province[province].clone()
+    let mut chain = Vec::new();
+    for (&id, unit) in units {
+        if unit.stationed_province == Some(province) {
+            insert_stationed_unit(&mut chain, units, id);
+        }
+    }
+    chain
+}
+
+fn insert_stationed_unit(
+    chain: &mut Vec<MilitaryUnitId>,
+    units: &IndexMap<MilitaryUnitId, MilitaryUnitState>,
+    id: MilitaryUnitId,
+) {
+    // Retail links a new unit before the first equal category, newest first on ties.
+    let category = units[&id].unit_type.tactical_category();
+    let at = chain.partition_point(|other| units[other].unit_type.tactical_category() < category);
+    chain.insert(at, id);
 }
 
 impl StationedUnits {
-    fn from_units(units: &indexmap::IndexMap<MilitaryUnitId, MilitaryUnitState>) -> Self {
+    pub(crate) fn from_units(units: &IndexMap<MilitaryUnitId, MilitaryUnitState>) -> Self {
         let mut stationed = Self {
             by_province: ProvinceTable::default(),
         };
@@ -551,6 +564,10 @@ impl StationedUnits {
             stationed.link(units, id, unit.stationed_province);
         }
         stationed
+    }
+
+    pub(crate) fn in_province(&self, province: ProvinceId) -> &[MilitaryUnitId] {
+        &self.by_province[province]
     }
 
     fn unlink(&mut self, id: MilitaryUnitId, province: Option<ProvinceId>) {
@@ -562,27 +579,12 @@ impl StationedUnits {
 
     fn link(
         &mut self,
-        units: &indexmap::IndexMap<MilitaryUnitId, MilitaryUnitState>,
+        units: &IndexMap<MilitaryUnitId, MilitaryUnitState>,
         id: MilitaryUnitId,
         province: Option<ProvinceId>,
     ) {
-        let Some(province) = province else {
-            return;
-        };
-        let priority = tactical_category(units[&id].unit_type);
-        let chain = &mut self.by_province[province];
-        let Some(&head) = chain.first() else {
-            chain.push(id);
-            return;
-        };
-        if tactical_category(units[&head].unit_type) < priority {
-            let insertion = chain
-                .iter()
-                .position(|&candidate| tactical_category(units[&candidate].unit_type) >= priority)
-                .unwrap_or(chain.len());
-            chain.insert(insertion, id);
-        } else {
-            chain.insert(0, id);
+        if let Some(province) = province {
+            insert_stationed_unit(&mut self.by_province[province], units, id);
         }
     }
 }

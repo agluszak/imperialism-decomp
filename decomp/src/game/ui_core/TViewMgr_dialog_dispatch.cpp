@@ -16,12 +16,12 @@
 #include "game/ui_widgets/TCivReport.h"
 #include "game/ui_widgets/TCombatReportView.h"
 #include "game/assets/TAssetMgr.h"
-#include "game/ui_widgets/TSoundPlayer.h" // g_pSfxPlaybackSystem
-#include "game/ui_core/TMacViewMgr.h"     // g_pMacViewMgr
-#include "game/ui_core/TIncludeView.h"    // turn-event UI entry packet ('Incl')
-#include "game/ui_core/CWMgrIterator.h"   // window-registry traversal for the full (code-0) refresh
-#include "game/ui_core/quickdraw_rendering.h" // SetQuickDrawFillColor / SetQuickDrawStrokeColor
-#include "game/ui_widgets/TToolBarCluster.h" // pulls TView/TControl/TCluster chain for main-view dispatch
+#include "game/ui_widgets/TSoundPlayer.h"
+#include "game/ui_core/TMacViewMgr.h"
+#include "game/ui_core/TIncludeView.h"
+#include "game/ui_core/CWMgrIterator.h"
+#include "game/ui_core/quickdraw_rendering.h"
+#include "game/ui_widgets/TToolBarCluster.h"
 #include "game/ui_widgets/TWorldView.h"
 #include "game/assets/TMovieView.h"
 
@@ -31,12 +31,12 @@
 #include "game/globals/global_types.h"
 #include "game/globals/shared_globals.h"
 #include "game/globals/ui_core_globals.h"
-#include "game/city_ui/TCountry.h" // FormatOverlayTerrainLabelText (terrain overlay case)
+#include "game/city_ui/TCountry.h"
 #include "game/nation/TGreatPower.h"
 #include "game/military_ui/TSortedByRelationshipList.h"
 #include "game/military/TGarrisonView.h"
 #include "game/map/TMapMgr.h"
-#include "game/gfx/TDisplayMgr.h" // g_pDisplayMgr, g_szUiNilPointerMessage, g_szUiFailureMessage
+#include "game/gfx/TDisplayMgr.h"
 #include "game/ui_core/THelpMgr.h"
 #include "game/ui_core/TWindow.h"
 #include "game/ui_tags_common.h"
@@ -47,7 +47,7 @@
 #include "game/gfx/CTemporaryRegion.h"
 #include "game/ui_screens/TNewspaperView.h"
 #include "game/ui_core/TPicture.h"
-#include "game/ui_screens/turn_flow_cooldown.h" // IsTurnFlowCooldownActiveAndResetExpiredState
+#include "game/ui_screens/turn_flow_cooldown.h"
 #include "game/gfx/ui_invalidation_guard.h"
 #include "game/ui_core/ui_message_pump.h"
 #include "game/net/TMultiplayerMgr.h"
@@ -65,11 +65,11 @@
 #include "RuntimeTestDriver.h"
 #endif
 #include "game/tactical/TTacticalBattleView.h"
-#include "game/ui_screens/TScrollView.h" // nation-info modal overflow scroll wrapper
+#include "game/ui_screens/TScrollView.h"
 #include "game/ui_core/TStaticText.h"
 #include "game/ui_widgets/TDropShadowText.h"
 #include "game/app/TTechStorePage.h"
-#include "game/military/mapped_flavor_text.h" // BuildUiMessageTextFromBracketTemplate / scanBracketExpressions
+#include "game/military/mapped_flavor_text.h"
 #include "game/ui_core/TEditText.h"
 #include "game/ui_screens/TRadioText.h"
 #include "game/ui_screens/TRadioTextCluster.h"
@@ -85,25 +85,19 @@
 
 #include <new>
 
-// TSimMgr global instance @ 0x6a20f8 (a.k.a. g_pSimMgr / turn-state
-// manager). Included via global_data_tables.h.
-
-// The display/GWorld manager (g_pDisplayMgr @ 0x6a2158); its activeDialog (+0x04) field
-// holds the active main TView used as the dispatch root for turn-event UI refreshes.
-
 #include "game/ui_core/CIncludeView.h"
 #include "game/GameAssert.h"
 
 // FUNCTION: IMPERIALISM 0x005dbe50
-void BuildTurnStateStyledTextAndDispatchMainRoutine() {
+void ShowStyledTurnText() {
   TView* activeDialog = g_pDisplayMgr->activeDialog;
   CString text;
 
-  TView* mainControl = activeDialog->ResolveControlByTag(kControlTagMain); // 'main'
+  TView* mainControl = activeDialog->FindSubView(kControlTagMain); // 'main'
   mainControl->AssertValid();
 
-  TStaticText* labelControl = static_cast<TStaticText*>(
-      activeDialog->ResolveControlByTag(IMPERIALISM_FOURCC('l', 'a', 'b', 'l')));
+  TStaticText* labelControl =
+      static_cast<TStaticText*>(activeDialog->FindSubView(IMPERIALISM_FOURCC('l', 'a', 'b', 'l')));
   if (labelControl == 0) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UViewMgr.cpp", 0xeb3);
   }
@@ -116,36 +110,35 @@ void BuildTurnStateStyledTextAndDispatchMainRoutine() {
   g_pSimMgr->GetString(0x2737, 2, &text);
   SetControlHoverHelpText(text, mainControl);
 
-  TView* hostControl = activeDialog->ResolveControlByTag(IMPERIALISM_FOURCC('h', 'o', 's', 't'));
+  TView* hostControl = activeDialog->FindSubView(IMPERIALISM_FOURCC('h', 'o', 's', 't'));
   hostControl->AssertValid();
   g_pSimMgr->GetString(0x2737, 5, &text);
   SetControlHoverHelpText(text, hostControl);
 
-  TView* hostControl2 = activeDialog->ResolveControlByTag(IMPERIALISM_FOURCC('h', 'o', 's', 't'));
+  TView* hostControl2 = activeDialog->FindSubView(IMPERIALISM_FOURCC('h', 'o', 's', 't'));
   g_pSimMgr->GetString(0x2737, 5, &text);
   SetControlHoverHelpText(text, hostControl2);
 
-  TView* joinControl = activeDialog->ResolveControlByTag(IMPERIALISM_FOURCC('j', 'o', 'i', 'n'));
+  TView* joinControl = activeDialog->FindSubView(IMPERIALISM_FOURCC('j', 'o', 'i', 'n'));
   g_pSimMgr->GetString(0x2737, 6, &text);
   SetControlHoverHelpText(text, joinControl);
 
-  TView* nadaControl = activeDialog->ResolveControlByTag(kControlTagNada); // 'nada'
+  TView* nadaControl = activeDialog->FindSubView(kControlTagNada); // 'nada'
   text = CString("These books are for show");
   SetControlHoverHelpText(text, nadaControl);
 }
 
 // FUNCTION: IMPERIALISM 0x005dcdf0
-char TViewMgr::ShowNewCityDialog(TTown* town) {
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventNewCityDialog));
+bool TViewMgr::MakeNewTownDialog(TTown* town) {
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventNewCityDialog);
   if (node == 0) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0xbe);
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0xbe);
   }
   // MapView.rsrc view 953's 'DLOG' pict is a TPlaceCityDialog (Mac resource oracle).
   TPlaceCityDialog* placeCity =
-      static_cast<TPlaceCityDialog*>(node->ResolveControlByTag(kControlTagDialog));
+      static_cast<TPlaceCityDialog*>(node->FindSubView(kControlTagDialog));
   if (placeCity == 0) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0xc0);
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0xc0);
   }
   placeCity->StuffValues(town);
   node->Center(true, true, true);
@@ -160,24 +153,23 @@ char TViewMgr::ShowNewCityDialog(TTown* town) {
 }
 
 // FUNCTION: IMPERIALISM 0x005dcf20
-void TViewMgr::ShowCombatReportDialog(TCombatReportContext* reportContext) {
+void TViewMgr::MakeCombatReport(TCombatReportContext* reportContext) {
   TWorldView* activeMapDialog = static_cast<TWorldView*>(
-      static_cast<TView*>(g_pDisplayMgr->activeDialog->ResolveControlByTag(kControlTagDialog)));
-  if (activeMapDialog == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0xe2);
+      static_cast<TView*>(g_pDisplayMgr->activeDialog->FindSubView(kControlTagDialog)));
+  if (activeMapDialog == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0xe2);
   }
-  activeMapDialog->CenterOn(reportContext->mapTileIndex04);
+  activeMapDialog->CenterOn(reportContext->mapTileIndex);
 
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventCombatReport));
-  if (node == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0xe5);
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventCombatReport);
+  if (node == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0xe5);
   }
   // MapView.rsrc view 1350's 'DLOG' pict is a TCombatReportView (Mac resource oracle).
-  TCombatReportView* report = static_cast<TCombatReportView*>(
-      static_cast<TView*>(node->ResolveControlByTag(kControlTagDialog)));
-  if (report == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0xe6);
+  TCombatReportView* report =
+      static_cast<TCombatReportView*>(static_cast<TView*>(node->FindSubView(kControlTagDialog)));
+  if (report == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0xe6);
   }
   report->StuffValues(reportContext);
 
@@ -191,15 +183,14 @@ void TViewMgr::ShowCombatReportDialog(TCombatReportContext* reportContext) {
 }
 
 // FUNCTION: IMPERIALISM 0x005dd0a0
-int TViewMgr::ShowConstructionOptionsDialog(int dialogValue) {
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventEngineerBuildMenu));
+int TViewMgr::MakeEngineeringDialog(short dialogValue) {
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventEngineerBuildMenu);
   if (node == 0) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x100);
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x100);
   }
   TEngineerDialog* engineerDialog =
-      static_cast<TEngineerDialog*>(node->ResolveControlByTag(kControlTagDialog));
-  engineerDialog->StuffValues(static_cast<short>(dialogValue));
+      static_cast<TEngineerDialog*>(node->FindSubView(kControlTagDialog));
+  engineerDialog->StuffValues(dialogValue);
   CPoint placement;
   GetTopLeftFor(node, &placement);
   node->Locate(placement, false);
@@ -212,54 +203,49 @@ int TViewMgr::ShowConstructionOptionsDialog(int dialogValue) {
 
 // FUNCTION: IMPERIALISM 0x005dd180
 void TViewMgr::HandleGlobalMapNationContextSelection(int nationSlot, int unused) {
-  (void)unused;
   if (static_cast<short>(nationSlot) == g_pGlobalMapState->pendingRiverMouthTile) {
-    TWindow* node = static_cast<TWindow*>(
-        g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventTerrainInfo));
+    TWindow* node = g_pAssetMgr->GetDialog(kTurnEventTerrainInfo);
     if (node == 0) {
-      FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x11e);
+      FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x11e);
     }
     node->PoseModally();
     node->Close();
     node->Free();
     return;
   }
-  g_pHelpMgr->EnsureMapActionContextViewAndBuildDefaultTileMenu(nationSlot);
+  g_pHelpMgr->OpenTerrainHelpWindow(nationSlot);
 }
 
 // FUNCTION: IMPERIALISM 0x005dd220
-void TViewMgr::ShowTownNameDialog(int stringCode) {
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventTownNamesStringList));
-  if (node == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x14a);
+void TViewMgr::ShowTownNameDialog(short stringCode) {
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventTownNamesStringList);
+  if (node == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x14a);
   }
-  TControl* gold = static_cast<TControl*>(node->ResolveControlByTag(kControlTagDialog)); // 'DLOG'
+  TControl* gold = static_cast<TControl*>(node->FindSubView(kControlTagDialog)); // 'DLOG'
   CPoint placement;
-  this->GetTopLeftFor(node, &placement);
+  GetTopLeftFor(node, &placement);
   node->Locate(placement, false);
   node->PoseModally();
   TDeluxeText* nameText =
-      static_cast<TDeluxeText*>(static_cast<TView*>(gold->ResolveControlByTag(kControlTagName)));
-  if (nameText == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x156);
+      static_cast<TDeluxeText*>(static_cast<TView*>(gold->FindSubView(kControlTagName)));
+  if (nameText == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x156);
   }
-  nameText->LoadTextResource(static_cast<short>(stringCode));
+  nameText->LoadTextResource(stringCode);
   node->Close();
   node->Free();
 }
 
 // FUNCTION: IMPERIALISM 0x005dd340
 TNavyRoster* TViewMgr::MakeNavyRosterDialog(TTaskForce* activeMapOrderEntry) {
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventNavyRoster));
-  if (node == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x167);
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventNavyRoster);
+  if (node == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x167);
   }
-  TNavyRoster* page =
-      static_cast<TNavyRoster*>(node->ResolveControlByTag(kControlTagPage)); // 'page'
-  if (page == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x169);
+  TNavyRoster* page = static_cast<TNavyRoster*>(node->FindSubView(kControlTagPage)); // 'page'
+  if (page == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x169);
   }
   page->StuffValues(activeMapOrderEntry);
 
@@ -274,14 +260,13 @@ TNavyRoster* TViewMgr::MakeNavyRosterDialog(TTaskForce* activeMapOrderEntry) {
 
 // FUNCTION: IMPERIALISM 0x005dd450
 void TViewMgr::ShowNavyRosterDialogAndApplySelection() {
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventNavyRoster));
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventNavyRoster);
   if (node == 0) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x183);
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x183);
   }
-  TControl* page = static_cast<TControl*>(node->ResolveControlByTag(kControlTagPage)); // 'page'
+  TControl* page = static_cast<TControl*>(node->FindSubView(kControlTagPage)); // 'page'
   if (page == 0) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x187);
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x187);
   }
   TView* pageOwner = page->ownerContext;
   page->Free();
@@ -289,7 +274,7 @@ void TViewMgr::ShowNavyRosterDialogAndApplySelection() {
   TSuperNavyRoster* roster = ::new TSuperNavyRoster();
   int rosterOffset[2] = {0x1ca, 0x136};
   int rosterSize[2] = {0xd, 0x2e};
-  roster->PopulateNavyOrderPageEntriesByMapContext(pageOwner, rosterOffset, rosterSize);
+  roster->FillNavyPages(pageOwner, rosterOffset, rosterSize);
   roster->controlTag = kControlTagPage; // 'page'
 
   TStaticText* textEntry = ::new TStaticText();
@@ -297,28 +282,28 @@ void TViewMgr::ShowNavyRosterDialogAndApplySelection() {
   int textSize[2] = {0x80, 0x12};
   textEntry->IStaticText(static_cast<TControl*>(pageOwner), textOffset, textSize, 5, 5, 0x2746,
                          0xc);
-  ApplyControlThemeStyleAndOptionalCaption(textEntry, 0, 0xe, 0x2b6a, -2, 0);
+  ApplyControlTheme(textEntry, 0, 0xe, 0x2b6a, -2, 0);
 
   CPoint placement;
   GetTopLeftFor(node, &placement);
   node->Locate(placement, false);
   node->SetModality(true);
   node->PoseModally();
-  TZone* selectedZone = roster->selectedZone84;
-  TTaskForce* selectedTaskForce = roster->selectedTaskForce88;
+  TZone* selectedZone = roster->selectedZone;
+  TTaskForce* selectedTaskForce = roster->selectedTaskForce;
   node->Close();
   node->Free();
 
   if (selectedTaskForce != 0) {
     if (static_cast<short>(selectedTaskForce->shipOrders) == 0) {
-      mapUberPictureF0->SetActiveMapOrderEntry(selectedTaskForce->location);
+      mapUberPicture->FocusOnZone(selectedTaskForce->location);
     } else {
-      mapUberPictureF0->RefreshMapOrderEntryPanel(0);
-      mapUberPictureF0->SetMapInteractionMode(3);
-      mapUberPictureF0->NoticeTile(selectedTaskForce->ingotTileIndex);
+      mapUberPicture->FocusOnForce(0);
+      mapUberPicture->SetMapInteractionMode(3);
+      mapUberPicture->NoticeTile(selectedTaskForce->ingotTileIndex);
     }
   } else if (selectedZone != 0) {
-    mapUberPictureF0->SetActiveMapOrderEntry(selectedZone);
+    mapUberPicture->FocusOnZone(selectedZone);
   }
 }
 
@@ -328,23 +313,22 @@ void TViewMgr::ShowUnreachableCityDialog(void* selection) {
       static_cast<turn_event_dialog::TurnEventMapSelection*>(selection);
 
   TWorldView* activeMapDialog =
-      static_cast<TWorldView*>(g_pDisplayMgr->activeDialog->ResolveControlByTag(kControlTagDialog));
+      static_cast<TWorldView*>(g_pDisplayMgr->activeDialog->FindSubView(kControlTagDialog));
   if (activeMapDialog == 0) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x1c5);
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x1c5);
   }
-  short cityRecordIndex = mapSelection->cityRecordIndex2;
-  activeMapDialog->CenterOn(g_pGlobalMapState->cityScoreTable[cityRecordIndex].cityTileIndex04);
+  short cityRecordIndex = mapSelection->cityRecordIndex;
+  activeMapDialog->CenterOn(g_pGlobalMapState->cityScoreTable[cityRecordIndex].cityTileIndex);
 
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventTacticalMapPictureBase));
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventTacticalMapPictureBase);
   if (node == 0) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x1c9);
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x1c9);
   }
   turn_event_dialog::UnreachableTacticalMapPictureControl* gold =
       static_cast<turn_event_dialog::UnreachableTacticalMapPictureControl*>(
-          node->ResolveControlByTag(kControlTagDialog));
+          node->FindSubView(kControlTagDialog));
   if (gold == 0) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x1ca);
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x1ca);
   }
   gold->ApplySelection(mapSelection);
   CPoint placement;
@@ -357,41 +341,39 @@ void TViewMgr::ShowUnreachableCityDialog(void* selection) {
 }
 
 // FUNCTION: IMPERIALISM 0x005dd900
-void TViewMgr::MakeGarrisonWindow(int tileIndex) {
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventGarrison));
-  if (node == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x1e2);
+void TViewMgr::MakeGarrisonWindow(short tileIndex) {
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventGarrison);
+  if (node == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x1e2);
   }
-  TView* page = node->ResolveControlByTag(kControlTagPage); // 'page'
-  if (page == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x1e3);
+  TView* page = node->FindSubView(kControlTagPage); // 'page'
+  if (page == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x1e3);
   }
-  static_cast<TGarrisonView*>(page)->StuffValues(static_cast<short>(tileIndex));
+  static_cast<TGarrisonView*>(page)->StuffValues(tileIndex);
 
   CPoint placement;
-  this->GetTopLeftFor(node, &placement);
+  GetTopLeftFor(node, &placement);
   node->Locate(placement, false);
   node->SetModality(true);
   node->PoseModally();
   node->Close();
   node->Free();
 
-  TMapUberPicture* mapView = mapUberPictureF0;
+  TMapUberPicture* mapView = mapUberPicture;
   static_cast<TArmyToolbar*>(mapView->categoryPages[mapView->activeUnitCategoryIndex])
-      ->SetProvince(static_cast<short>(tileIndex));
+      ->SetProvince(tileIndex);
 }
 
 // FUNCTION: IMPERIALISM 0x005dda30
-void TViewMgr::ShowArmyRosterDialogAndActivateProvinceSelection() {
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventGarrison));
-  if (node == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x202);
+void TViewMgr::ShowArmyRoster() {
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventGarrison);
+  if (node == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x202);
   }
-  TControl* page = static_cast<TControl*>(node->ResolveControlByTag(kControlTagPage)); // 'page'
-  if (page == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x203);
+  TControl* page = static_cast<TControl*>(node->FindSubView(kControlTagPage)); // 'page'
+  if (page == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x203);
   }
   TView* pageOwner = page->ownerContext;
   page->Free();
@@ -407,10 +389,10 @@ void TViewMgr::ShowArmyRosterDialogAndActivateProvinceSelection() {
   int textSize[2] = {0x80, 0x12};
   textEntry->IStaticText(static_cast<TControl*>(pageOwner), textOffset, textSize, 5, 5, 0x2746,
                          0xb);
-  ApplyControlThemeStyleAndOptionalCaption(textEntry, 0, 0xe, 0x2b6a, -2, 0);
+  ApplyControlTheme(textEntry, 0, 0xe, 0x2b6a, -2, 0);
 
   CPoint placement;
-  this->GetTopLeftFor(node, &placement);
+  GetTopLeftFor(node, &placement);
   node->Locate(placement, false);
   node->SetModality(true);
   node->PoseModally();
@@ -419,22 +401,21 @@ void TViewMgr::ShowArmyRosterDialogAndActivateProvinceSelection() {
   node->Free();
 
   if (selectedIndex != -1) {
-    mapUberPictureF0->SetMapInteractionMode(1);
+    mapUberPicture->SetMapInteractionMode(1);
     g_pMapContextActionManager->SetSelectedProvince(selectedIndex);
-    mapUberPictureF0->NoticeTile(g_pGlobalMapState->cityScoreTable[selectedIndex].cityTileIndex04);
+    mapUberPicture->NoticeTile(g_pGlobalMapState->cityScoreTable[selectedIndex].cityTileIndex);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005ddd20
 void TViewMgr::ShowCivilianLedgerDialogAndSelectUnit() {
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventGarrison));
-  if (node == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x232);
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventGarrison);
+  if (node == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x232);
   }
-  TControl* page = static_cast<TControl*>(node->ResolveControlByTag(kControlTagPage)); // 'page'
-  if (page == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x233);
+  TControl* page = static_cast<TControl*>(node->FindSubView(kControlTagPage)); // 'page'
+  if (page == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x233);
   }
   TView* pageOwner = page->ownerContext;
   page->Free();
@@ -450,10 +431,10 @@ void TViewMgr::ShowCivilianLedgerDialogAndSelectUnit() {
   int textSize[2] = {0x80, 0x12};
   textEntry->IStaticText(static_cast<TControl*>(pageOwner), textOffset, textSize, 5, 5, 0x2746,
                          0xa);
-  ApplyControlThemeStyleAndOptionalCaption(textEntry, 0, 0xe, 0x2b6a, -2, 0);
+  ApplyControlTheme(textEntry, 0, 0xe, 0x2b6a, -2, 0);
 
   CPoint placement;
-  this->GetTopLeftFor(node, &placement);
+  GetTopLeftFor(node, &placement);
   node->Locate(placement, false);
   node->SetModality(true);
   node->PoseModally();
@@ -462,12 +443,12 @@ void TViewMgr::ShowCivilianLedgerDialogAndSelectUnit() {
   node->Free();
 
   if (selectedIndex != -1) {
-    this->mapUberPictureF0->NoticeTile(selectedIndex);
+    mapUberPicture->NoticeTile(selectedIndex);
     UnitOrder orderState =
-        g_pGlobalMapState->terrainStateTable[selectedIndex].firstCivilianOrder20->unitOrder;
+        g_pGlobalMapState->terrainStateTable[selectedIndex].firstCivilianOrder->unitOrder;
     if (orderState == kUnitOrderIdle || orderState == static_cast<UnitOrder>(3) ||
         orderState == static_cast<UnitOrder>(2)) {
-      g_pSelectedCivilianOrderState->HandleCivilianTileSelectionOrReportClick(selectedIndex, 2);
+      g_pSelectedCivilianOrderState->CivilianTileClick(selectedIndex, 2);
     }
   }
 }
@@ -476,10 +457,9 @@ void TViewMgr::ShowCivilianLedgerDialogAndSelectUnit() {
 int TViewMgr::MakePlanetSeedDialog(const char* instruction, CString& planetSeed,
                                    const char* firstChoice, const char* secondChoice,
                                    int initialChoice, bool showCancel) const {
-  TWindow* dialog = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventPlanetSeedDialog));
+  TWindow* dialog = g_pAssetMgr->GetDialog(kTurnEventPlanetSeedDialog);
   if (dialog == 0) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x26a);
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x26a);
   }
 
   dialog->SetModality(true);
@@ -488,8 +468,7 @@ int TViewMgr::MakePlanetSeedDialog(const char* instruction, CString& planetSeed,
     behavior->defaultCommandCode = kControlTagOkay;
   }
 
-  TStaticText* instructionText =
-      static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagInst));
+  TStaticText* instructionText = static_cast<TStaticText*>(dialog->FindSubView(kControlTagInst));
   instructionText->AssertValid();
   TextStyle instructionStyle;
   instructionStyle.textColor = 0;
@@ -498,7 +477,7 @@ int TViewMgr::MakePlanetSeedDialog(const char* instruction, CString& planetSeed,
   CString instructionString(instruction);
   instructionText->SetTextAndMaybeRefresh(&instructionString, false);
 
-  TEditText* planetEdit = static_cast<TEditText*>(dialog->ResolveControlByTag(kControlTagPlan));
+  TEditText* planetEdit = static_cast<TEditText*>(dialog->FindSubView(kControlTagPlan));
   planetEdit->AssertValid();
   CString editText(planetSeed);
   TextStyle editStyle;
@@ -507,7 +486,7 @@ int TViewMgr::MakePlanetSeedDialog(const char* instruction, CString& planetSeed,
   planetEdit->InstallTextStyle(editStyle, 0);
   planetEdit->InitDialogWindowAndSyncTitleIfChanged(&editText, 0);
   planetEdit->BecomeTarget();
-  planetEdit->SetEditSelectionAndScrollCaret(0, static_cast<short>(editText.GetLength()), 1);
+  planetEdit->SetSelection(0, static_cast<short>(editText.GetLength()), 1);
   dialog->SetWindowTarget(planetEdit);
 
   COLORREF mappedThemeValue = 0;
@@ -521,23 +500,21 @@ int TViewMgr::MakePlanetSeedDialog(const char* instruction, CString& planetSeed,
   UpdatePaletteIndexWithDefaultFallback(0x3b);
 
   TRadioTextCluster* choiceCluster =
-      static_cast<TRadioTextCluster*>(dialog->ResolveControlByTag(kControlTag1or2));
+      static_cast<TRadioTextCluster*>(dialog->FindSubView(kControlTag1or2));
   choiceCluster->AssertValid();
   if (firstChoice != 0) {
     choiceCluster->Show(1, 0);
-    choiceCluster->frameThemeCode90 = 0x2b6b;
+    choiceCluster->frameThemeCode = 0x2b6b;
     choiceCluster->itemInset = 2;
 
-    TRadioText* first =
-        static_cast<TRadioText*>(choiceCluster->ResolveControlByTag(kControlTagOne1));
+    TRadioText* first = static_cast<TRadioText*>(choiceCluster->FindSubView(kControlTagOne1));
     first->AssertValid();
     CString firstText(firstChoice);
     first->SetTextAndMaybeRefresh(&firstText, false);
     ApplyUiTextStyleAndThemeFlags(first, 0, 0xc, 0x2b6b, 0x2b6c);
     first->SetJustification(1, false);
 
-    TRadioText* second =
-        static_cast<TRadioText*>(choiceCluster->ResolveControlByTag(kControlTagTwo2));
+    TRadioText* second = static_cast<TRadioText*>(choiceCluster->FindSubView(kControlTagTwo2));
     second->AssertValid();
     CString secondText(secondChoice);
     second->SetTextAndMaybeRefresh(&secondText, false);
@@ -549,7 +526,7 @@ int TViewMgr::MakePlanetSeedDialog(const char* instruction, CString& planetSeed,
   }
 
   if (showCancel) {
-    TControl* cancel = static_cast<TControl*>(dialog->ResolveControlByTag(kControlTagCanc));
+    TControl* cancel = static_cast<TControl*>(dialog->FindSubView(kControlTagCanc));
     cancel->AssertValid();
     cancel->Show(1, 0);
     cancel->ViewEnable(1, 0);
@@ -557,7 +534,7 @@ int TViewMgr::MakePlanetSeedDialog(const char* instruction, CString& planetSeed,
 
   int resultTag = dialog->PoseModally();
   if (firstChoice != 0) {
-    resultTag = choiceCluster->selectedTag88;
+    resultTag = choiceCluster->selectedTag;
   }
 
   planetEdit->GetCurrentText(&editText);
@@ -568,19 +545,18 @@ int TViewMgr::MakePlanetSeedDialog(const char* instruction, CString& planetSeed,
 }
 
 // FUNCTION: IMPERIALISM 0x005de4f0
-bool TViewMgr::ShowCivilianReportDialogAndReturnConfirm(TCivUnit* pCivilianOrderEntry) {
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventCivilianInfo));
-  if (node == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x2c1);
+bool TViewMgr::MakeCivInfoWindow(TCivUnit* pCivilianOrderEntry) {
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventCivilianInfo);
+  if (node == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x2c1);
   }
   node->SetModality(true);
   // MapView.rsrc view 3012's 'DLOG' pict is a TCivReport (Mac resource oracle).
   TCivReport* report =
-      static_cast<TCivReport*>(static_cast<TView*>(node->ResolveControlByTag(kControlTagDialog)));
+      static_cast<TCivReport*>(static_cast<TView*>(node->FindSubView(kControlTagDialog)));
   report->StuffValues(pCivilianOrderEntry);
   CPoint placement;
-  this->GetTopLeftFor(node, &placement);
+  GetTopLeftFor(node, &placement);
   node->Locate(placement, false);
   unsigned int resultTag = node->PoseModally();
   node->Close();
@@ -589,20 +565,18 @@ bool TViewMgr::ShowCivilianReportDialogAndReturnConfirm(TCivUnit* pCivilianOrder
 }
 
 // FUNCTION: IMPERIALISM 0x005de5d0
-bool TViewMgr::DispatchProvinceOrderOverlayConfirmDialog(short cityRecordIndex,
-                                                         int* categoryCounts) {
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventFriendlyArmyReport));
-  if (node == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x2e1);
+bool TViewMgr::MakeArmyInfoWindow(short cityRecordIndex, int* categoryCounts) {
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventFriendlyArmyReport);
+  if (node == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x2e1);
   }
   node->SetModality(true);
   // MapView.rsrc view 3100's 'DLOG' pict is a TArmyInfoView (Mac resource oracle).
-  TArmyInfoView* report = static_cast<TArmyInfoView*>(
-      static_cast<TView*>(node->ResolveControlByTag(kControlTagDialog)));
+  TArmyInfoView* report =
+      static_cast<TArmyInfoView*>(static_cast<TView*>(node->FindSubView(kControlTagDialog)));
   report->StuffValues(cityRecordIndex, categoryCounts);
   CPoint placement;
-  this->GetTopLeftFor(node, &placement);
+  GetTopLeftFor(node, &placement);
   node->Locate(placement, false);
   unsigned int resultTag = node->PoseModally();
   node->Close();
@@ -611,14 +585,13 @@ bool TViewMgr::DispatchProvinceOrderOverlayConfirmDialog(short cityRecordIndex,
 }
 
 // FUNCTION: IMPERIALISM 0x005de8f0
-void TViewMgr::DispatchUiRuntimeMessage101AAndRefreshActiveView() {
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventQueryFloater));
-  if (node == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x33f);
+void TViewMgr::ShowQueryWindow() {
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventQueryFloater);
+  if (node == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x33f);
   }
   CPoint placement;
-  this->GetTopLeftFor(node, &placement);
+  GetTopLeftFor(node, &placement);
   node->Locate(placement, false);
   node->PoseModally();
   node->Close();
@@ -626,7 +599,7 @@ void TViewMgr::DispatchUiRuntimeMessage101AAndRefreshActiveView() {
 }
 
 // FUNCTION: IMPERIALISM 0x005de990
-char TViewMgr::ShowLocalizedUiPromptByGroupAndIndex(int uiStringGroup, int uiStringIndex,
+bool TViewMgr::ShowLocalizedUiPromptByGroupAndIndex(int uiStringGroup, int uiStringIndex,
                                                     int overlayMode, int arg4) {
   CString message;
   g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&message, uiStringGroup, uiStringIndex);
@@ -643,7 +616,7 @@ void TViewMgr::PostModalMessage(CString* message, int payload) {
 }
 
 // FUNCTION: IMPERIALISM 0x005deb40
-char TViewMgr::DispatchGameStateEventIfLocalizedPromptAccepted(int actionTag) {
+char TViewMgr::ConfirmGameControl(int actionTag) {
   CString message;
   MultiplayerSessionRole sessionRole = g_pSimMgr->multiplayerSessionRole;
   bool isClientSession = sessionRole == kSessionRoleClient;
@@ -667,12 +640,11 @@ char TViewMgr::DispatchGameStateEventIfLocalizedPromptAccepted(int actionTag) {
       g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&message, 0x2737, 0x2b);
     }
   }
-  char accepted = g_pViewMgr->ModalMessage(message, g_ptUiPromptModalMessage, 0, 1);
+  bool accepted = g_pViewMgr->ModalMessage(message, g_ptUiPromptModalMessage, 0, 1);
   if (accepted != 0) {
     bool isClientSession = g_pSimMgr->multiplayerSessionRole == kSessionRoleClient;
     if (isClientSession) {
-      g_pGameFlowState->DispatchTaggedGameStateEvent1F20(kControlTagAbdi,
-                                                         g_pSimMgr->GetPlayerCountry(), -2);
+      g_pGameFlowState->SendGameControl(kControlTagAbdi, g_pSimMgr->GetPlayerCountry(), -2);
     }
   }
   return accepted;

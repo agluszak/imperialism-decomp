@@ -2,15 +2,35 @@ use super::*;
 use imperialism_core::*;
 
 pub(crate) struct LegacySaveHeader {
-    pub format_version: u32,
     pub saved_session_slot: i32,
     pub save_label: String,
-    /// Save-browser preview data. The live loader deliberately discards these tags.
-    pub preview_owner_nation_by_tile: Vec<i8>,
-    pub preview_economic_year_offset: i16,
-    pub preview_difficulty: u8,
-    pub preview_active_nation: u8,
-    pub preview_active_nation_name: String,
+    pub preview: SavePreview,
+}
+
+/// The satellite map and summary in a retail header. These fields are
+/// independent of simulation state and are used only by the slot browser.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SavePreview {
+    pub(super) owners: Vec<u8>,
+    pub economic_year_offset: i16,
+    pub(super) difficulty: u8,
+    pub(super) active_nation: u8,
+    pub(super) active_nation_name: String,
+}
+
+impl SavePreview {
+    pub fn owner_at(&self, tile: TileId) -> Option<TileOwnerTag> {
+        let tag = self.owners[usize::from(tile.get())];
+        (tag != u8::MAX).then(|| TileOwnerTag::new(tag))
+    }
+
+    pub fn active_nation(&self) -> Option<NationId> {
+        NationId::try_new(self.active_nation)
+    }
+
+    pub fn difficulty(&self) -> Option<Difficulty> {
+        Difficulty::try_from(self.difficulty).ok()
+    }
 }
 
 pub(crate) struct LegacyGameSetup {
@@ -40,7 +60,7 @@ pub(crate) struct LegacySimulationPrefix {
     pub persistent_unit_id_counter: i32,
     pub nation_availability: [u8; NATION_COUNT],
     pub saved_multiplayer_role: i32,
-    pub preference_slot_10: i16,
+    pub preference_slot_10: Option<i16>,
     pub selected_asset_set: i16,
     pub diplomacy_year_term_raw: i16,
     pub phase_state_by_decade: [u8; 12],
@@ -358,6 +378,7 @@ pub(crate) struct LegacyDefenseMinisterState {
     pub thresholds: [i16; 4],
 }
 
+#[derive(Default)]
 pub(crate) struct LegacyGreatPowerMinisters {
     pub foreign: Option<LegacyForeignMinisterState>,
     pub interior: Option<LegacyInteriorMinisterState>,
@@ -447,12 +468,6 @@ impl LegacyMajorNationState {
             Self::Other(nation) => nation,
         }
     }
-}
-
-pub(crate) struct LegacyHelpState {
-    pub index_records: LegacyFixedRecordList,
-    pub civilian_completion_counters: [i16; 5],
-    pub help_index_ready: i16,
 }
 
 pub(crate) struct LegacyArmyMission {

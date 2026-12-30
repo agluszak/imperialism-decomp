@@ -43,50 +43,51 @@
 #include "game/globals/map_globals.h"
 #include "game/globals/tactical_globals.h"
 #include "game/globals/shared_globals.h"
-#include "game/military/mapped_flavor_text.h" // scanBracketExpressions
-#include "game/navy_order.h" // g_pNavyPrimaryOrderListHead, FindCumulativeWeightBucketIndex
-#include "game/ui_core/quickdraw_rendering.h" // BuildUiTextStyleDescriptor
+#include "game/military/mapped_flavor_text.h"
+#include "game/navy_order.h"
+#include "game/ui_core/quickdraw_rendering.h"
 #include "game/gfx/ui_invalidation_guard.h"
 #include "game/ui_text_label_helpers_decls.h"
+
 // FUNCTION: IMPERIALISM 0x004a13c0
 void MapContextActionRecord::ReadFrom(TStream* stream) {
   stream->ReadBytes(&reportParticipantIndex, 1);
   stream->ReadBytes(&displayedParticipantIndex, 1);
-  stream->ReadBytes(&reportKind04, 4);
+  stream->ReadBytes(&reportKind, 4);
   short nodeId;
   stream->ReadBytes(&nodeId, 2);
-  if (reportKind04 == kMapContextReportLandBattle ||
-      reportKind04 == kMapContextReportPreemptedLandBattle ||
-      reportKind04 == kMapContextReportUncontestedTakeover) {
-    location08 = reinterpret_cast<void*>(static_cast<int>(nodeId));
+  if (reportKind == kMapContextReportLandBattle ||
+      reportKind == kMapContextReportPreemptedLandBattle ||
+      reportKind == kMapContextReportUncontestedTakeover) {
+    location = reinterpret_cast<void*>(static_cast<int>(nodeId));
   } else {
-    location08 = FindMapActionContextByNodeId(nodeId);
+    location = FindMapActionContextByNodeId(nodeId);
   }
 
   for (int side = 0; side < 2; ++side) {
     stream->ReadBytes(&nationIds[side], 1);
     if (g_nSaveFormatVersion < 0x2c) {
-      stream->ReadString(nameBuffer[side].data, 0x20);
-      stream->ReadString(overlayLabel[side].data, 0xff);
+      stream->ReadString(nameBuffer[side].data, 32);
+      stream->ReadString(overlayLabel[side].data, 255);
     } else {
-      stream->ReadBytes(nameBuffer[side].data, 0x20);
-      stream->ReadBytes(overlayLabel[side].data, 0xff);
+      stream->ReadBytes(nameBuffer[side].data, 32);
+      stream->ReadBytes(overlayLabel[side].data, 255);
     }
-    stream->ReadBytes(&childCount24a[side], 2);
+    stream->ReadBytes(&childCount[side], 2);
 
     delete[] sideChildRecords[side];
-    short count = childCount24a[side];
+    short count = childCount[side];
     MapOrderBattleSideChildRecord* newArray = new MapOrderBattleSideChildRecord[count];
     sideChildRecords[side] = newArray;
 
-    for (int j = 0; j < childCount24a[side]; ++j) {
+    for (int j = 0; j < childCount[side]; ++j) {
       MapOrderBattleSideChildRecord& elem = sideChildRecords[side][j];
       stream->ReadBytes(&elem.resourceType, 2);
       stream->ReadBytes(&elem.stockOrRequired, 2);
       if (g_nSaveFormatVersion < 0x2c) {
-        stream->ReadString(&elem.nameBuffer, 0x20);
+        stream->ReadString(&elem.nameBuffer, 32);
       } else {
-        stream->ReadBytes(&elem.nameBuffer, 0x20);
+        stream->ReadBytes(&elem.nameBuffer, 32);
       }
       stream->ReadBytes(&elem.strengthBucket, 2);
       stream->ReadBytes(&elem.detailIdentity, 4);
@@ -98,28 +99,28 @@ void MapContextActionRecord::ReadFrom(TStream* stream) {
 void MapContextActionRecord::WriteTo(TStream* stream) {
   stream->WriteBytes(&reportParticipantIndex, 1);
   stream->WriteBytes(&displayedParticipantIndex, 1);
-  stream->WriteBytes(&reportKind04, 4);
+  stream->WriteBytes(&reportKind, 4);
 
   short nodeId;
-  if (reportKind04 == kMapContextReportLandBattle ||
-      reportKind04 == kMapContextReportPreemptedLandBattle ||
-      reportKind04 == kMapContextReportUncontestedTakeover) {
-    nodeId = static_cast<short>(reinterpret_cast<int>(location08));
+  if (reportKind == kMapContextReportLandBattle ||
+      reportKind == kMapContextReportPreemptedLandBattle ||
+      reportKind == kMapContextReportUncontestedTakeover) {
+    nodeId = static_cast<short>(reinterpret_cast<int>(location));
   } else {
-    nodeId = static_cast<TZone*>(location08)->GetContextOrdinalOrInvalid();
+    nodeId = static_cast<TZone*>(location)->GetContextOrdinalOrInvalid();
   }
   stream->WriteBytes(&nodeId, 2);
 
   for (int side = 0; side < 2; ++side) {
     stream->WriteBytes(&nationIds[side], 1);
-    stream->WriteBytes(nameBuffer[side].data, 0x20);
-    stream->WriteBytes(overlayLabel[side].data, 0xff);
-    stream->WriteBytes(&childCount24a[side], 2);
-    for (int i = 0; i < childCount24a[side]; ++i) {
+    stream->WriteBytes(nameBuffer[side].data, 32);
+    stream->WriteBytes(overlayLabel[side].data, 255);
+    stream->WriteBytes(&childCount[side], 2);
+    for (int i = 0; i < childCount[side]; ++i) {
       MapOrderBattleSideChildRecord& child = sideChildRecords[side][i];
       stream->WriteBytes(&child.resourceType, 2);
       stream->WriteBytes(&child.stockOrRequired, 2);
-      stream->WriteBytes(child.nameBuffer, 0x20);
+      stream->WriteBytes(child.nameBuffer, 32);
       stream->WriteBytes(&child.strengthBucket, 2);
       stream->WriteBytes(&child.detailIdentity, 4);
     }
@@ -129,8 +130,6 @@ void MapContextActionRecord::WriteTo(TStream* stream) {
 IMPLEMENT_DYNCREATE(TArmyMgr, TObject)
 
 static int __stdcall ComputeMapCursorStateIndex(short tileIndex, short mode);
-
-// Reads one action-record from `stream`: the fixed header fields (nationIds[0] and
 
 // FUNCTION: IMPERIALISM 0x004a1870
 TArmyMgr::TArmyMgr() {
@@ -147,36 +146,22 @@ void TArmyMgr::IArmyMgr() {
   staticTable14 = g_MapContextStaticTable_00695448;
   staticTable18 = g_MapContextStaticTable_00695428;
   needsTerrainRefreshFlag = false;
-  ourStackBattle39c = 0;
-  enemyStackBattle3a0 = 0;
+  ourStackBattle = 0;
+  enemyStackBattle = 0;
   activeBattleView = 0;
   mapContextActionRecordList = new TSortedPtrList();
-  mapContextActionRecordList->recordSize14 = sizeof(MapContextActionRecord);
+  mapContextActionRecordList->recordSize = sizeof(MapContextActionRecord);
   battlesToReport = false;
 }
 
 // FUNCTION: IMPERIALISM 0x004a1a00
 void TArmyMgr::Free() {
   if (pendingUnitPool != 0) {
-    pendingUnitPool->FreePayloadsAndDestroy();
+    pendingUnitPool->FreeList();
   }
   pendingUnitPool = 0;
 
-  if (mapContextActionRecordList != 0) {
-    int ordinal = g_pMapContextActionManager->mapContextActionRecordList->GetSize();
-    while (ordinal > 0) {
-      MapContextActionRecord* record = static_cast<MapContextActionRecord*>(
-          g_pMapContextActionManager->mapContextActionRecordList->GetPtrListEntryByOneBasedIndex(
-              ordinal));
-      delete[] record->sideChildRecords[0];
-      delete[] record->sideChildRecords[1];
-      record->sideChildRecords[1] = 0;
-      record->sideChildRecords[0] = 0;
-      --ordinal;
-    }
-    mapContextActionRecordList->ClearAndFreeAllPtrListRecords();
-  }
-  battlesToReport = false;
+  CleanUpStacks();
 
   if (mapContextActionRecordList != 0) {
     int ordinal = g_pMapContextActionManager->mapContextActionRecordList->GetSize();
@@ -190,17 +175,17 @@ void TArmyMgr::Free() {
       record->sideChildRecords[0] = 0;
       --ordinal;
     }
-    mapContextActionRecordList->ReleasePtrList();
+    mapContextActionRecordList->FreeList();
   }
 
-  if (ourStackBattle39c != 0) {
-    ourStackBattle39c->Free();
+  if (ourStackBattle != 0) {
+    ourStackBattle->Free();
   }
-  ourStackBattle39c = 0;
-  if (enemyStackBattle3a0 != 0) {
-    enemyStackBattle3a0->Free();
+  ourStackBattle = 0;
+  if (enemyStackBattle != 0) {
+    enemyStackBattle->Free();
   }
-  enemyStackBattle3a0 = 0;
+  enemyStackBattle = 0;
   if (activeBattleView != 0) {
     activeBattleView->Free();
   }
@@ -211,27 +196,13 @@ void TArmyMgr::Free() {
 // FUNCTION: IMPERIALISM 0x004a1b80
 void TArmyMgr::ReadFrom(TStream* stream) {
   TObject::ReadFrom(stream);
-  if (mapContextActionRecordList != 0) {
-    int ordinal = g_pMapContextActionManager->mapContextActionRecordList->GetSize();
-    while (ordinal > 0) {
-      MapContextActionRecord* record = static_cast<MapContextActionRecord*>(
-          g_pMapContextActionManager->mapContextActionRecordList->GetPtrListEntryByOneBasedIndex(
-              ordinal));
-      delete[] record->sideChildRecords[0];
-      delete[] record->sideChildRecords[1];
-      record->sideChildRecords[1] = 0;
-      record->sideChildRecords[0] = 0;
-      --ordinal;
-    }
-    mapContextActionRecordList->ClearAndFreeAllPtrListRecords();
-  }
-  battlesToReport = false;
+  CleanUpStacks();
   if (g_nSaveFormatVersion >= 0x25) {
     int count = stream->ReadInteger();
     while (count-- != 0) {
       MapContextActionRecord record;
-      record.childCount24a[1] = 0;
-      record.childCount24a[0] = 0;
+      record.childCount[1] = 0;
+      record.childCount[0] = 0;
       record.sideChildRecords[1] = 0;
       record.sideChildRecords[0] = 0;
 
@@ -241,8 +212,8 @@ void TArmyMgr::ReadFrom(TStream* stream) {
 
       record.sideChildRecords[1] = 0;
       record.sideChildRecords[0] = 0;
-      record.childCount24a[1] = 0;
-      record.childCount24a[0] = 0;
+      record.childCount[1] = 0;
+      record.childCount[0] = 0;
     }
   }
 }
@@ -263,60 +234,60 @@ void TArmyMgr::WriteTo(TStream* stream) {
 void TArmyMgr::DoCombatMoves() {
   bool isNetworkClient = (g_pSimMgr->multiplayerSessionRole == kSessionRoleClient);
   if (isNetworkClient) {
-    this->ClearPendingStacksAndFinalizeMilitaryUnits();
+    FinishArmyMoves();
     g_pSimMgr->StartNextPhase();
   } else {
-    this->FormStacks();
-    this->nextStackOrdinal = 1;
-    this->ResolveNextMove();
+    FormStacks();
+    nextStackOrdinal = 1;
+    ResolveNextMove();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004a1eb0
 void TArmyMgr::EndBattlePhase() {
-  if (this->ourStackBattle39c != nullptr) {
-    this->ourStackBattle39c->Free();
+  if (ourStackBattle != NULL) {
+    ourStackBattle->Free();
   }
-  this->ourStackBattle39c = nullptr;
-  if (this->enemyStackBattle3a0 != nullptr) {
-    this->enemyStackBattle3a0->Free();
+  ourStackBattle = NULL;
+  if (enemyStackBattle != NULL) {
+    enemyStackBattle->Free();
   }
-  this->enemyStackBattle3a0 = nullptr;
-  if (this->activeBattleView != nullptr) {
-    this->activeBattleView->Free();
+  enemyStackBattle = NULL;
+  if (activeBattleView != NULL) {
+    activeBattleView->Free();
   }
-  this->activeBattleView = nullptr;
+  activeBattleView = NULL;
 
-  this->ClearPendingStacksAndFinalizeMilitaryUnits();
-  this->DoOwnershipChanges();
+  FinishArmyMoves();
+  DoOwnershipChanges();
 
-  if (this->needsTerrainRefreshFlag) {
+  if (needsTerrainRefreshFlag) {
     g_pMacViewMgr->RegenerateCountryRegions();
     for (int i = 0; i < kTerrainTypeDescriptorTableCount; ++i) {
-      if (g_apTerrainTypeDescriptorTable[i] != nullptr) {
-        g_apTerrainTypeDescriptorTable[i]->SetSerializedField8c(-1);
+      if (g_apTerrainTypeDescriptorTable[i] != NULL) {
+        g_apTerrainTypeDescriptorTable[i]->SetCenterTile(-1);
       }
     }
   }
-  this->needsTerrainRefreshFlag = false;
+  needsTerrainRefreshFlag = false;
   g_pSimMgr->StartNextPhase();
 }
 
 // FUNCTION: IMPERIALISM 0x004a1f80
 void TArmyMgr::FormStacks() {
-  TArmyStack* stack = nullptr;
-  for (int tileIndex = 0; tileIndex < 0x180; ++tileIndex) {
+  TArmyStack* stack = NULL;
+  for (int tileIndex = 0; tileIndex < kProvinceCount; ++tileIndex) {
     TMilitaryUnit* unit = g_pGlobalMapState->cityScoreTable[tileIndex].stationedUnitChain;
     short previousOrderTargetIndex = -1;
     short previousOwnerNationSlot = -1;
-    for (; unit != nullptr; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
+    for (; unit != NULL; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
       short unitOrderTargetIndex = unit->orderTargetIndex;
-      short unitOwnerNationSlot = unit->ownerNationSlot18;
+      short unitOwnerNationSlot = unit->ownerNationSlot;
       if (unitOrderTargetIndex == -1) {
-        if (unit->strength34 < 0x191) {
-          unit->strength34 += 100;
+        if (unit->strength < 0x191) {
+          unit->strength += 100;
         } else {
-          unit->strength34 = 500;
+          unit->strength = 500;
         }
         if (unitOwnerNationSlot < 7 &&
             g_apNationStates[unitOwnerNationSlot]->diplomacyEligibility == 0) {
@@ -326,26 +297,26 @@ void TArmyMgr::FormStacks() {
       }
 
       if (unitOrderTargetIndex != previousOrderTargetIndex ||
-          unitOwnerNationSlot != previousOwnerNationSlot || stack == nullptr) {
+          unitOwnerNationSlot != previousOwnerNationSlot || stack == NULL) {
         bool foundExisting = false;
-        int count = this->pendingUnitPool->GetCount();
+        int count = pendingUnitPool->GetCount();
         if (count != 0) {
           int index = 1;
-          count = this->pendingUnitPool->GetCount();
+          count = pendingUnitPool->GetCount();
           if (index <= count) {
             do {
               if (foundExisting) {
                 break;
               }
-              stack = static_cast<TArmyStack*>(this->pendingUnitPool->GetEntryByOrdinal(index));
+              stack = static_cast<TArmyStack*>(pendingUnitPool->GetEntryByOrdinal(index));
               stack->AssertValid();
-              if (stack->ownerNationCodeE == unitOrderTargetIndex &&
+              if (stack->ownerNationCode == unitOrderTargetIndex &&
                   static_cast<short>(stack->categoryFlag) == unitOwnerNationSlot) {
                 foundExisting = true;
               } else {
                 ++index;
               }
-              count = this->pendingUnitPool->GetCount();
+              count = pendingUnitPool->GetCount();
             } while (index <= count);
           }
         }
@@ -353,97 +324,95 @@ void TArmyMgr::FormStacks() {
           stack = new TArmyStack();
           stack->IArmyStack(static_cast<char>(unitOwnerNationSlot), unitOrderTargetIndex,
                             static_cast<short>(tileIndex));
-          this->pendingUnitPool->listState.AddHead(stack);
+          pendingUnitPool->listState.AddHead(stack);
         }
         previousOrderTargetIndex = unitOrderTargetIndex;
         previousOwnerNationSlot = unitOwnerNationSlot;
-        if (stack == nullptr) {
-          FailNilPointerWithAssert(s_SourcePathUArmyMgr_0069573C, 0x333);
+        if (stack == NULL) {
+          FailNilPointerWithAssert(s_SourcePathUArmyMgr, 0x333);
         }
       }
 
-      stack->AddUnitToChainHead(unit);
+      stack->AddUnit(unit);
     }
   }
 
-  CIterator stackIter(this->pendingUnitPool);
+  CIterator stackIter(pendingUnitPool);
   for (TArmyStack* item = static_cast<TArmyStack*>(stackIter.Reset()); stackIter.More();
        item = static_cast<TArmyStack*>(stackIter.Advance())) {
     item->ComputeStackCompositionClassCode();
   }
 
-  this->pendingUnitPool->Sort();
-  for (int i = 0; i < 0x180; ++i) {
-    this->perTileOwnerNationCodeCache1c[i] =
-        g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(i);
+  pendingUnitPool->Sort();
+  for (int i = 0; i < kProvinceCount; ++i) {
+    perTileOwnerNationCodeCache[i] = g_pGlobalMapState->FindCountry(i);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004a2390
 void TArmyMgr::ResolveNextMove() {
   bool battleViewCreated = false;
-  if (this->ourStackBattle39c != nullptr) {
-    this->ourStackBattle39c->Free();
+  if (ourStackBattle != NULL) {
+    ourStackBattle->Free();
   }
-  this->ourStackBattle39c = nullptr;
-  if (this->enemyStackBattle3a0 != nullptr) {
-    this->enemyStackBattle3a0->Free();
+  ourStackBattle = NULL;
+  if (enemyStackBattle != NULL) {
+    enemyStackBattle->Free();
   }
-  this->enemyStackBattle3a0 = nullptr;
-  if (this->activeBattleView != nullptr) {
-    this->activeBattleView->Free();
+  enemyStackBattle = NULL;
+  if (activeBattleView != NULL) {
+    activeBattleView->Free();
   }
-  this->activeBattleView = nullptr;
+  activeBattleView = NULL;
 
-  int stackCount = this->pendingUnitPool->GetCount();
-  if (this->nextStackOrdinal <= stackCount) {
+  int stackCount = pendingUnitPool->GetCount();
+  if (nextStackOrdinal <= stackCount) {
     while (!battleViewCreated) {
-      int cursor = this->nextStackOrdinal;
-      stackCount = this->pendingUnitPool->GetCount();
+      int cursor = nextStackOrdinal;
+      stackCount = pendingUnitPool->GetCount();
       if (stackCount < cursor) {
         break;
       }
-      this->nextStackOrdinal = cursor + 1;
-      TArmyStack* stack =
-          static_cast<TArmyStack*>(this->pendingUnitPool->GetEntryByOrdinal(cursor));
+      nextStackOrdinal = cursor + 1;
+      TArmyStack* stack = static_cast<TArmyStack*>(pendingUnitPool->GetEntryByOrdinal(cursor));
       stack->AssertValid();
-      if (this->perTileOwnerNationCodeCache1c[stack->ownerNationCodeE] ==
+      if (perTileOwnerNationCodeCache[stack->ownerNationCode] ==
           static_cast<short>(stack->categoryFlag)) {
-        stack->ReseatChainUnitsAndClearOrders();
+        stack->MoveAll();
       } else {
-        battleViewCreated = this->ResolveConflict(stack, stack->ownerNationCodeE);
+        battleViewCreated = ResolveConflict(stack, stack->ownerNationCode);
       }
     }
-    stackCount = this->pendingUnitPool->GetCount();
-    if (this->nextStackOrdinal <= stackCount) {
+    stackCount = pendingUnitPool->GetCount();
+    if (nextStackOrdinal <= stackCount) {
       return;
     }
     if (battleViewCreated) {
       return;
     }
   }
-  this->EndBattlePhase();
+  EndBattlePhase();
 }
 
 // FUNCTION: IMPERIALISM 0x004a2500
-void TArmyMgr::ClearPendingStacksAndFinalizeMilitaryUnits() {
-  this->pendingUnitPool->FreePayloads();
+void TArmyMgr::FinishArmyMoves() {
+  pendingUnitPool->FreePayloads();
   g_pGlobalMapState->DimmingOff();
 
   for (int i = 0; i < kTerrainTypeDescriptorTableCount; ++i) {
     TCountry* nation = g_apTerrainTypeDescriptorTable[i];
-    if (nation == nullptr) {
+    if (nation == NULL) {
       continue;
     }
-    TSortedList* unitList = nation->militaryUnitList44;
-    if (unitList == nullptr) {
-      FailNilPointerWithAssert(s_SourcePathUArmyMgr_0069573C, 0x39b);
+    TSortedList* unitList = nation->militaryUnitList;
+    if (unitList == NULL) {
+      FailNilPointerWithAssert(s_SourcePathUArmyMgr, 0x39b);
     }
 
     CIterator unitIter(unitList);
     for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(unitIter.Reset()); unitIter.More();
          unit = static_cast<TMilitaryUnit*>(unitIter.Advance())) {
-      if (unit->strength34 > 0 && unit->tileIndex06 != -1) {
+      if (unit->strength > 0 && unit->tileIndex != -1) {
         unit->ContinueOrders();
       } else {
         unit->Vaporize();
@@ -483,8 +452,8 @@ static inline void AppendTextIntoFixedBuffer(char* destination, int capacity, co
 
 // Add one localized army-unit count fragment to a fixed-capacity context label.
 // FUNCTION: IMPERIALISM 0x004a2610
-static void BuildArmyActionLabelFromLocalizationAndCounts(CStr255* destination, int count,
-                                                          int activeCount, int unitTypeIndex) {
+static void BuildArmyActionLabel(CStr255* destination, int count, int activeCount,
+                                 int unitTypeIndex) {
   if (count == 0) {
     return;
   }
@@ -516,35 +485,32 @@ static void BuildArmyActionLabelFromLocalizationAndCounts(CStr255* destination, 
     destinationHasText = currentLabel.Compare(g_szEmptyString) != 0;
   }
   if (destinationHasText) {
-    CString separator(g_szListSeparator_00695760);
+    CString separator(g_szListSeparator);
     AppendTextIntoFixedBuffer(destination->data, 0xff, static_cast<LPCSTR>(separator));
   }
   AppendTextIntoFixedBuffer(destination->data, 0xff, static_cast<LPCSTR>(formattedLabel));
 }
 
 // FUNCTION: IMPERIALISM 0x004a2900
-static void BuildArmyContextActionRecordsAndDispatchLabel(TArmyStack* ourStack,
-                                                          TArmyStack* enemyStack,
-                                                          unsigned char sideWonFlag,
-                                                          int ownerNationCodeInt, int unused) {
-  (void)unused;
+static void RecordArmyBattle(TArmyStack* ourStack, TArmyStack* enemyStack,
+                             unsigned char sideWonFlag, int ownerNationCodeInt, int unused) {
 
   MapContextActionRecord record;
-  record.childCount24a[1] = 0;
-  record.childCount24a[0] = 0;
+  record.childCount[1] = 0;
+  record.childCount[0] = 0;
   record.sideChildRecords[1] = 0;
   record.sideChildRecords[0] = 0;
   record.nationIds[1] = enemyStack->categoryFlag;
   record.nationIds[0] = ourStack->categoryFlag;
-  record.location08 = reinterpret_cast<void*>(ownerNationCodeInt);
-  record.reportKind04 = kMapContextReportLandBattle;
+  record.location = reinterpret_cast<void*>(ownerNationCodeInt);
+  record.reportKind = kMapContextReportLandBattle;
   record.displayedParticipantIndex = 0;
 
-  if (!g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(
-          ourStack->categoryFlag, enemyStack->categoryFlag)) {
-    record.reportKind04 = kMapContextReportPreemptedLandBattle;
+  if (!g_pDiplomacyTurnStateManager->AreInEstablishedWar(ourStack->categoryFlag,
+                                                         enemyStack->categoryFlag)) {
+    record.reportKind = kMapContextReportPreemptedLandBattle;
   } else if (enemyStack->ResetCursorAndGetHeadUnit() == 0) {
-    record.reportKind04 = kMapContextReportUncontestedTakeover;
+    record.reportKind = kMapContextReportUncontestedTakeover;
   }
 
   const int kUnitTypeSlotCount = 30;
@@ -555,9 +521,9 @@ static void BuildArmyContextActionRecordsAndDispatchLabel(TArmyStack* ourStack,
   TMilitaryUnit* ourBestUnit = 0;
   for (TMilitaryUnit* unit = ourStack->ResetCursorAndGetHeadUnit(); unit != 0;
        unit = ourStack->AdvanceCursorAndGetUnit()) {
-    ++record.childCount24a[0];
+    ++record.childCount[0];
     ++ourCount[unit->orderType];
-    if (unit->strength34 > 0) {
+    if (unit->strength > 0) {
       ++ourActiveCount[unit->orderType];
     }
     if (unit->orderType == EncodeMilitaryUnitKind(kMilitaryUnitGeneralEra1) &&
@@ -570,9 +536,9 @@ static void BuildArmyContextActionRecordsAndDispatchLabel(TArmyStack* ourStack,
   TMilitaryUnit* enemyBestUnit = 0;
   for (TMilitaryUnit* enemyUnit = enemyStack->ResetCursorAndGetHeadUnit(); enemyUnit != 0;
        enemyUnit = enemyStack->AdvanceCursorAndGetUnit()) {
-    ++record.childCount24a[1];
+    ++record.childCount[1];
     ++enemyCount[enemyUnit->orderType];
-    if (enemyUnit->strength34 > 0) {
+    if (enemyUnit->strength > 0) {
       ++enemyActiveCount[enemyUnit->orderType];
     }
     if (enemyUnit->orderType >= EncodeMilitaryUnitKind(kMilitaryUnitGeneralEra1) &&
@@ -583,21 +549,21 @@ static void BuildArmyContextActionRecordsAndDispatchLabel(TArmyStack* ourStack,
   }
 
   delete[] record.sideChildRecords[0];
-  record.sideChildRecords[0] = new MapOrderBattleSideChildRecord[record.childCount24a[0]];
+  record.sideChildRecords[0] = new MapOrderBattleSideChildRecord[record.childCount[0]];
   delete[] record.sideChildRecords[1];
-  record.sideChildRecords[1] = new MapOrderBattleSideChildRecord[record.childCount24a[1]];
+  record.sideChildRecords[1] = new MapOrderBattleSideChildRecord[record.childCount[1]];
 
   int childIndex = 0;
   for (TMilitaryUnit* ourRecordUnit = ourStack->ResetCursorAndGetHeadUnit(); ourRecordUnit != 0;
        ourRecordUnit = ourStack->AdvanceCursorAndGetUnit()) {
     MapOrderBattleSideChildRecord& child = record.sideChildRecords[0][childIndex];
     child.resourceType = ourRecordUnit->orderType;
-    child.stockOrRequired = ourRecordUnit->strength34;
+    child.stockOrRequired = ourRecordUnit->strength;
     if (child.stockOrRequired == -86) {
       child.stockOrRequired = 0;
     }
     CString unitName;
-    unitName = ourRecordUnit->name24;
+    unitName = ourRecordUnit->name;
     CopyTextIntoFixedBuffer(child.nameBuffer, 0x20, static_cast<LPCSTR>(unitName));
     child.detailIdentity = kControlTagArmy;
     child.strengthBucket = static_cast<short>(ourRecordUnit->experiencePercent / 100);
@@ -609,12 +575,12 @@ static void BuildArmyContextActionRecordsAndDispatchLabel(TArmyStack* ourStack,
        enemyRecordUnit != 0; enemyRecordUnit = enemyStack->AdvanceCursorAndGetUnit()) {
     MapOrderBattleSideChildRecord& child = record.sideChildRecords[1][childIndex];
     child.resourceType = enemyRecordUnit->orderType;
-    child.stockOrRequired = enemyRecordUnit->strength34;
+    child.stockOrRequired = enemyRecordUnit->strength;
     if (child.stockOrRequired == -86) {
       child.stockOrRequired = 0;
     }
     CString unitName;
-    unitName = enemyRecordUnit->name24;
+    unitName = enemyRecordUnit->name;
     CopyTextIntoFixedBuffer(child.nameBuffer, 0x20, static_cast<LPCSTR>(unitName));
     child.detailIdentity = kControlTagArmy;
     child.strengthBucket = static_cast<short>(enemyRecordUnit->experiencePercent / 100);
@@ -643,18 +609,17 @@ static void BuildArmyContextActionRecordsAndDispatchLabel(TArmyStack* ourStack,
   record.reportParticipantIndex = sideWonFlag == 0;
 
   for (int unitTypeIndex = 0; unitTypeIndex < kUnitTypeSlotCount; ++unitTypeIndex) {
-    BuildArmyActionLabelFromLocalizationAndCounts(&record.overlayLabel[0], ourCount[unitTypeIndex],
-                                                  ourActiveCount[unitTypeIndex], unitTypeIndex);
-    BuildArmyActionLabelFromLocalizationAndCounts(&record.overlayLabel[1],
-                                                  enemyCount[unitTypeIndex],
-                                                  enemyActiveCount[unitTypeIndex], unitTypeIndex);
+    BuildArmyActionLabel(&record.overlayLabel[0], ourCount[unitTypeIndex],
+                         ourActiveCount[unitTypeIndex], unitTypeIndex);
+    BuildArmyActionLabel(&record.overlayLabel[1], enemyCount[unitTypeIndex],
+                         enemyActiveCount[unitTypeIndex], unitTypeIndex);
   }
 
   g_pMapContextActionManager->mapContextActionRecordList->AppendCopiedRecordToPtrList(&record);
   record.sideChildRecords[1] = 0;
   record.sideChildRecords[0] = 0;
-  record.childCount24a[1] = 0;
-  record.childCount24a[0] = 0;
+  record.childCount[1] = 0;
+  record.childCount[0] = 0;
   g_pMapContextActionManager->battlesToReport = true;
   if (g_bRandomMapDeveloperCheatFlag) {
     g_pMapContextActionManager->battlesToReport = true;
@@ -670,53 +635,51 @@ bool TArmyMgr::ResolveConflict(TArmyStack* stack, short ownerNationCode) {
   TMilitaryUnit* curUnit = stack->ResetCursorAndGetHeadUnit();
 
   TArmyStack* ourStack = new TArmyStack();
-  ourStack->IArmyStack(static_cast<char>(curUnit->ownerNationSlot18), ownerNationCode,
-                       curUnit->tileIndex06);
+  ourStack->IArmyStack(static_cast<char>(curUnit->ownerNationSlot), ownerNationCode,
+                       curUnit->tileIndex);
 
-  while (curUnit != nullptr) {
+  while (curUnit != NULL) {
     if (curUnit->orderTargetIndex == ownerNationCode) {
-      ourStack->AddUnitToChainHead(curUnit);
+      ourStack->AddUnit(curUnit);
     }
     curUnit = stack->AdvanceCursorAndGetUnit();
   }
 
-  TArmyStack* enemyStack = nullptr;
-  if (ourStack->unitCountA != 0) {
+  TArmyStack* enemyStack = NULL;
+  if (ourStack->unitCount != 0) {
     int ownerNationCodeInt = ownerNationCode;
-    short cachedOwnerAtTile = this->perTileOwnerNationCodeCache1c[ownerNationCodeInt];
+    short cachedOwnerAtTile = perTileOwnerNationCodeCache[ownerNationCodeInt];
 
     enemyStack = new TArmyStack();
     enemyStack->IArmyStack(static_cast<char>(cachedOwnerAtTile), ownerNationCode, ownerNationCode);
 
-    TMilitaryUnit* enemyUnit = nullptr;
-    if (ownerNationCode >= 0 && ownerNationCode < 0x180) {
+    TMilitaryUnit* enemyUnit = NULL;
+    if (ownerNationCode >= 0 && ownerNationCode < kProvinceCount) {
       enemyUnit = g_pGlobalMapState->cityScoreTable[ownerNationCodeInt].stationedUnitChain;
     }
-    for (; enemyUnit != nullptr;
-         enemyUnit = static_cast<TMilitaryUnit*>(enemyUnit->nextAtLocation)) {
-      enemyStack->AddUnitToChainHead(enemyUnit);
+    for (; enemyUnit != NULL; enemyUnit = static_cast<TMilitaryUnit*>(enemyUnit->nextAtLocation)) {
+      enemyStack->AddUnit(enemyUnit);
     }
 
-    if (!g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(
-            ourStack->categoryFlag, cachedOwnerAtTile)) {
-      BuildArmyContextActionRecordsAndDispatchLabel(ourStack, enemyStack, 0, ownerNationCodeInt, 0);
-      this->RetreatAttacker(ourStack);
-    } else if (enemyStack->unitCountA != 0) {
+    if (!g_pDiplomacyTurnStateManager->AreInEstablishedWar(ourStack->categoryFlag,
+                                                           cachedOwnerAtTile)) {
+      RecordArmyBattle(ourStack, enemyStack, 0, ownerNationCodeInt, 0);
+      RetreatAttacker(ourStack);
+    } else if (enemyStack->unitCount != 0) {
       tacticalViewCreated = true;
-      this->CreateTacticalBattleViewAndInitializeBattleSetup(ourStack, enemyStack,
-                                                             ownerNationCodeInt);
+      StartTacticalBattle(ourStack, enemyStack, ownerNationCodeInt);
     } else {
-      BuildArmyContextActionRecordsAndDispatchLabel(ourStack, enemyStack, 1, ownerNationCodeInt, 0);
-      ourStack->ReseatChainUnitsAndClearOrders();
-      this->perTileOwnerNationCodeCache1c[ownerNationCodeInt] = ourStack->categoryFlag;
+      RecordArmyBattle(ourStack, enemyStack, 1, ownerNationCodeInt, 0);
+      ourStack->MoveAll();
+      perTileOwnerNationCodeCache[ownerNationCodeInt] = ourStack->categoryFlag;
     }
   }
 
   if (!tacticalViewCreated) {
-    if (ourStack != nullptr) {
+    if (ourStack != NULL) {
       ourStack->Free();
     }
-    if (enemyStack != nullptr) {
+    if (enemyStack != NULL) {
       enemyStack->Free();
     }
   }
@@ -726,17 +689,17 @@ bool TArmyMgr::ResolveConflict(TArmyStack* stack, short ownerNationCode) {
 // FUNCTION: IMPERIALISM 0x004a35e0
 void TArmyMgr::RetreatDefender(TArmyStack* stack, short tileIndex) {
   TMilitaryUnit* headUnit = stack->ResetCursorAndGetHeadUnit();
-  short headUnitTag = headUnit->ownerNationSlot18;
+  short headUnitTag = headUnit->ownerNationSlot;
 
   const Province& record = g_pGlobalMapState->cityScoreTable[tileIndex];
   short candidateRegions[12];
   int candidateCount = 0;
-  for (int i = 0; i < 0x18; ++i) {
+  for (int i = 0; i < 24; ++i) {
     short regionId = record.adjacentRegionIds[i];
     if (regionId == -1) {
       break;
     }
-    if (this->perTileOwnerNationCodeCache1c[regionId] == headUnitTag) {
+    if (perTileOwnerNationCodeCache[regionId] == headUnitTag) {
       candidateRegions[candidateCount] = regionId;
       ++candidateCount;
     }
@@ -745,7 +708,7 @@ void TArmyMgr::RetreatDefender(TArmyStack* stack, short tileIndex) {
   if (candidateCount == 0) {
     for (TMilitaryUnit* unit = stack->ResetCursorAndGetHeadUnit(); unit != 0;
          unit = stack->AdvanceCursorAndGetUnit()) {
-      if (unit->strength34 != 0) {
+      if (unit->strength != 0) {
         unit->Vaporize();
       }
     }
@@ -762,7 +725,7 @@ void TArmyMgr::RetreatDefender(TArmyStack* stack, short tileIndex) {
     }
   }
 
-  stack->ReseatChainUnitsAndClearOrders();
+  stack->MoveAll();
 }
 
 // FUNCTION: IMPERIALISM 0x004a37b0
@@ -770,8 +733,8 @@ void TArmyMgr::RetreatAttacker(TArmyStack* stack) {
   for (TMilitaryUnit* unit = stack->ResetCursorAndGetHeadUnit(); unit != 0;
        unit = stack->AdvanceCursorAndGetUnit()) {
     unit->SetOrders(kUnitOrderIdle, -1);
-    if (unit->tileIndex06 != stack->tileIndex10) {
-      unit->MoveTo(stack->tileIndex10);
+    if (unit->tileIndex != stack->tileIndex) {
+      unit->MoveTo(stack->tileIndex);
     }
   }
 }
@@ -779,28 +742,28 @@ void TArmyMgr::RetreatAttacker(TArmyStack* stack) {
 // FUNCTION: IMPERIALISM 0x004a3830
 bool TArmyMgr::StrategicCombat(TArmyStack* stack1, TArmyStack* stack2) {
   TMilitaryUnit* unit = stack1->ResetCursorAndGetHeadUnit();
-  while (unit != nullptr) {
-    stack1->fortLevelAttackerPenaltyCache9 = static_cast<unsigned char>(
+  while (unit != NULL) {
+    stack1->fortLevelAttackerPenaltyCache = static_cast<unsigned char>(
         g_anFortLevelAttackerPenaltyPercentByLevel
-            [g_pGlobalMapState->cityScoreTable[unit->tileIndex06].fortLevel03]);
-    if (stack1->fortLevelAttackerPenaltyCache9 == 0) {
+            [g_pGlobalMapState->cityScoreTable[unit->tileIndex].fortLevel]);
+    if (stack1->fortLevelAttackerPenaltyCache == 0) {
       break;
     }
-    unit->strengthSnapshot = unit->strength34;
+    unit->strengthSnapshot = unit->strength;
     unit->SetOrClearBattleStateFlags(1, false);
     unit->SetOrClearBattleStateFlags(2, false);
     unit = stack1->AdvanceCursorAndGetUnit();
   }
 
   unit = stack2->ResetCursorAndGetHeadUnit();
-  while (unit != nullptr) {
-    stack2->fortLevelAttackerPenaltyCache9 = static_cast<unsigned char>(
+  while (unit != NULL) {
+    stack2->fortLevelAttackerPenaltyCache = static_cast<unsigned char>(
         g_anFortLevelAttackerPenaltyPercentByLevel
-            [g_pGlobalMapState->cityScoreTable[unit->tileIndex06].fortLevel03]);
-    if (stack2->fortLevelAttackerPenaltyCache9 == 0) {
+            [g_pGlobalMapState->cityScoreTable[unit->tileIndex].fortLevel]);
+    if (stack2->fortLevelAttackerPenaltyCache == 0) {
       break;
     }
-    unit->strengthSnapshot = unit->strength34;
+    unit->strengthSnapshot = unit->strength;
     bool blinkFlag = g_abUnitTypeBlinkEligibilityFlag[unit->orderType] != 0;
     unit->SetOrClearBattleStateFlags(1, blinkFlag);
     unit->SetOrClearBattleStateFlags(2, false);
@@ -839,21 +802,21 @@ bool TArmyMgr::StrategicCombat(TArmyStack* stack1, TArmyStack* stack2) {
 
 // FUNCTION: IMPERIALISM 0x004a3bc0
 void TArmyMgr::DoOwnershipChanges() {
-  for (int tileIndex = 0; tileIndex < 0x180; ++tileIndex) {
-    short cachedOwner = this->perTileOwnerNationCodeCache1c[tileIndex];
-    signed char currentOwner = g_pGlobalMapState->cityScoreTable[tileIndex].ownerNationCode00;
+  for (int tileIndex = 0; tileIndex < kProvinceCount; ++tileIndex) {
+    short cachedOwner = perTileOwnerNationCodeCache[tileIndex];
+    signed char currentOwner = g_pGlobalMapState->cityScoreTable[tileIndex].ownerNationCode;
     if (currentOwner == -1 || cachedOwner == currentOwner) {
       continue;
     }
-    if (g_apTerrainTypeDescriptorTable[currentOwner]->IsColonyOf(cachedOwner) != 0) {
+    if (g_apTerrainTypeDescriptorTable[currentOwner]->IsColonyOf(cachedOwner)) {
       continue;
     }
 
     bool proceed = true;
     if (cachedOwner < 7 && currentOwner > 6 &&
         g_apTerrainTypeDescriptorTable[currentOwner]->encodedNationSlot == -1) {
-      bool eligible = g_pSimMgr->ReallyInTheGame(cachedOwner) != 0;
-      bool blockedByPeerBand = g_apNationStates[cachedOwner] != nullptr &&
+      bool eligible = g_pSimMgr->ReallyInTheGame(cachedOwner);
+      bool blockedByPeerBand = g_apNationStates[cachedOwner] != NULL &&
                                g_apNationStates[cachedOwner]->encodedNationSlot > 99 &&
                                g_apNationStates[cachedOwner]->encodedNationSlot < 200;
       if (!eligible || blockedByPeerBand) {
@@ -864,33 +827,32 @@ void TArmyMgr::DoOwnershipChanges() {
       continue;
     }
 
-    signed char primaryOwner = g_pGlobalMapState->cityScoreTable[tileIndex].ownerNationCode00;
-    signed char secondaryOwner =
-        g_pGlobalMapState->cityScoreTable[tileIndex].formerOwnerNationCode01;
+    signed char primaryOwner = g_pGlobalMapState->cityScoreTable[tileIndex].ownerNationCode;
+    signed char secondaryOwner = g_pGlobalMapState->cityScoreTable[tileIndex].formerOwnerNationCode;
     if (g_apTerrainTypeDescriptorTable[primaryOwner]->GetCapitolProvince() == tileIndex) {
       g_apTerrainTypeDescriptorTable[primaryOwner]->ChangeMaster(cachedOwner, 0);
-    } else if (g_apTerrainTypeDescriptorTable[secondaryOwner] != nullptr &&
+    } else if (g_apTerrainTypeDescriptorTable[secondaryOwner] != NULL &&
                g_apTerrainTypeDescriptorTable[secondaryOwner]->GetCapitolProvince() == tileIndex) {
       g_apTerrainTypeDescriptorTable[secondaryOwner]->BecomeProtectorateOf(cachedOwner);
     }
     g_pGlobalMapState->ChangeProvinceOwner(static_cast<short>(tileIndex), cachedOwner);
-    this->needsTerrainRefreshFlag = true;
+    needsTerrainRefreshFlag = true;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004a3d90
-void TArmyMgr::DispatchTileActionByKind(int contextArg, short tileActionCode) {
+void TArmyMgr::OrderArmies(int contextArg, short tileActionCode) {
   if (tileActionCode == 1 || tileActionCode == 4) {
-    this->SelectMovableUnitOnCurrentTileAndPlaySfx(contextArg);
+    MoveArmies(contextArg);
   } else if (tileActionCode == 7) {
-    this->CommitCityActionGateCostIfAffordable(contextArg);
+    DeploySelectedArmies(contextArg);
   }
 
-  TMilitaryUnit* unit = nullptr;
-  if (this->pendingMapActionIndex >= 0 && this->pendingMapActionIndex < 0x180) {
-    unit = g_pGlobalMapState->cityScoreTable[this->pendingMapActionIndex].stationedUnitChain;
+  TMilitaryUnit* unit = NULL;
+  if (pendingMapActionIndex >= 0 && pendingMapActionIndex < kProvinceCount) {
+    unit = g_pGlobalMapState->cityScoreTable[pendingMapActionIndex].stationedUnitChain;
   }
-  for (; unit != nullptr; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
+  for (; unit != NULL; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
     if (unit->unitOrder == 4) {
       unit->SetOrders(kUnitOrderIdle, -1);
     }
@@ -898,13 +860,13 @@ void TArmyMgr::DispatchTileActionByKind(int contextArg, short tileActionCode) {
 }
 
 // FUNCTION: IMPERIALISM 0x004a3e50
-bool TArmyMgr::SelectMovableUnitOnCurrentTileAndPlaySfx(int contextArg) {
-  TMilitaryUnit* unit = nullptr;
-  if (this->pendingMapActionIndex >= 0 && this->pendingMapActionIndex < 0x180) {
-    unit = g_pGlobalMapState->cityScoreTable[this->pendingMapActionIndex].stationedUnitChain;
+bool TArmyMgr::MoveArmies(int contextArg) {
+  TMilitaryUnit* unit = NULL;
+  if (pendingMapActionIndex >= 0 && pendingMapActionIndex < kProvinceCount) {
+    unit = g_pGlobalMapState->cityScoreTable[pendingMapActionIndex].stationedUnitChain;
   }
   bool foundMovableUnit = false;
-  for (; unit != nullptr; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
+  for (; unit != NULL; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
     if (unit->unitOrder == 0 &&
         unit->GetCategory() != EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
       unit->SetOrders(kUnitOrderRedeploy, contextArg);
@@ -913,20 +875,19 @@ bool TArmyMgr::SelectMovableUnitOnCurrentTileAndPlaySfx(int contextArg) {
   }
   if (foundMovableUnit) {
     g_pSfxPlaybackSystem->PlaySoundEffect(0x3aa7, 0, 1);
-    g_pGlobalMapState->ActivateMarchingArrow(this->pendingMapActionIndex,
-                                                                  contextArg, false);
+    g_pGlobalMapState->ActivateMarchingArrow(pendingMapActionIndex, contextArg, false);
   }
   return foundMovableUnit;
 }
 
 // FUNCTION: IMPERIALISM 0x004a3f30
-bool TArmyMgr::CommitCityActionGateCostIfAffordable(int contextArg) {
-  TMilitaryUnit* unit = nullptr;
-  if (this->pendingMapActionIndex >= 0 && this->pendingMapActionIndex < 0x180) {
-    unit = g_pGlobalMapState->cityScoreTable[this->pendingMapActionIndex].stationedUnitChain;
+bool TArmyMgr::DeploySelectedArmies(int contextArg) {
+  TMilitaryUnit* unit = NULL;
+  if (pendingMapActionIndex >= 0 && pendingMapActionIndex < kProvinceCount) {
+    unit = g_pGlobalMapState->cityScoreTable[pendingMapActionIndex].stationedUnitChain;
   }
   int totalCost = 0;
-  for (; unit != nullptr; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
+  for (; unit != NULL; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
     if (unit->unitOrder == 0 &&
         unit->GetCategory() != EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
       totalCost += unit->GetArmsCarried();
@@ -939,14 +900,14 @@ bool TArmyMgr::CommitCityActionGateCostIfAffordable(int contextArg) {
   }
 
   TGreatPower* nation = g_apNationStates[nationSlot];
-  if (totalCost <= nation->field900) {
-    this->SelectMovableUnitOnCurrentTileAndPlaySfx(contextArg);
-    nation->field900 -= totalCost;
+  if (totalCost <= nation->armyTransportRemaining) {
+    MoveArmies(contextArg);
+    nation->armyTransportRemaining -= totalCost;
     return true;
   }
 
   CString currentAmountString;
-  currentAmountString.Format("%d", nation->field900);
+  currentAmountString.Format("%d", nation->armyTransportRemaining);
   CString costString;
   costString.Format("%d", totalCost);
   CString templateText;
@@ -960,12 +921,12 @@ bool TArmyMgr::CommitCityActionGateCostIfAffordable(int contextArg) {
 
 // FUNCTION: IMPERIALISM 0x004a41d0
 int TArmyMgr::GetSelectedForceSize() {
-  TMilitaryUnit* unit = nullptr;
-  if (this->pendingMapActionIndex >= 0 && this->pendingMapActionIndex < 0x180) {
-    unit = g_pGlobalMapState->cityScoreTable[this->pendingMapActionIndex].stationedUnitChain;
+  TMilitaryUnit* unit = NULL;
+  if (pendingMapActionIndex >= 0 && pendingMapActionIndex < kProvinceCount) {
+    unit = g_pGlobalMapState->cityScoreTable[pendingMapActionIndex].stationedUnitChain;
   }
   int totalCost = 0;
-  for (; unit != nullptr; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
+  for (; unit != NULL; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
     if (unit->unitOrder == 0 &&
         unit->GetCategory() != EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
       totalCost += unit->GetArmsCarried();
@@ -975,12 +936,12 @@ int TArmyMgr::GetSelectedForceSize() {
 }
 
 // FUNCTION: IMPERIALISM 0x004a4260
-void TArmyMgr::SetOrdersForIdleUnitsOnPendingTile(int mode) {
-  TMilitaryUnit* unit = nullptr;
-  if (this->pendingMapActionIndex >= 0 && this->pendingMapActionIndex < 0x180) {
-    unit = g_pGlobalMapState->cityScoreTable[this->pendingMapActionIndex].stationedUnitChain;
+void TArmyMgr::OrderSelectedArmies(int mode) {
+  TMilitaryUnit* unit = NULL;
+  if (pendingMapActionIndex >= 0 && pendingMapActionIndex < kProvinceCount) {
+    unit = g_pGlobalMapState->cityScoreTable[pendingMapActionIndex].stationedUnitChain;
   }
-  for (; unit != nullptr; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
+  for (; unit != NULL; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
     if (unit->unitOrder == 0) {
       unit->SetOrders(static_cast<UnitOrder>(mode), -1);
     }
@@ -988,37 +949,37 @@ void TArmyMgr::SetOrdersForIdleUnitsOnPendingTile(int mode) {
 }
 
 // FUNCTION: IMPERIALISM 0x004a42e0
-void TArmyMgr::DoTacticalCombat(TArmyStack* ourStack, TArmyStack* enemyStack, int battleContext) {
+void TArmyMgr::DoTacticalCombat(TArmyStack* ourStack, TArmyStack* enemyStack, short battleContext) {
   for (int unitType = 0; unitType < 30; ++unitType) {
-    tacticalCombatUnitCountByType322[1][unitType] = 0;
-    tacticalCombatUnitCountByType322[0][unitType] = 0;
+    tacticalCombatUnitCountByType[1][unitType] = 0;
+    tacticalCombatUnitCountByType[0][unitType] = 0;
   }
 
-  tacticalCombatContext = static_cast<short>(battleContext);
-  tacticalCombatNationCode31e[0] = ourStack->categoryFlag;
-  tacticalCombatNationCode31e[1] = enemyStack->categoryFlag;
+  tacticalCombatContext = battleContext;
+  tacticalCombatNationCode[0] = ourStack->categoryFlag;
+  tacticalCombatNationCode[1] = enemyStack->categoryFlag;
 
   for (TMilitaryUnit* unit = ourStack->ResetCursorAndGetHeadUnit(); unit != 0;
        unit = ourStack->AdvanceCursorAndGetUnit()) {
-    ++tacticalCombatUnitCountByType322[0][unit->orderType];
+    ++tacticalCombatUnitCountByType[0][unit->orderType];
   }
 
   for (TMilitaryUnit* enemyUnit = enemyStack->ResetCursorAndGetHeadUnit(); enemyUnit != 0;
        enemyUnit = enemyStack->AdvanceCursorAndGetUnit()) {
-    ++tacticalCombatUnitCountByType322[1][enemyUnit->orderType];
+    ++tacticalCombatUnitCountByType[1][enemyUnit->orderType];
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004a43f0
-short TArmyMgr::ActivateFirstIdleTacticalUnitByCategoryAtTile(short categoryId, short tileIndex) {
-  TMilitaryUnit* unit = nullptr;
-  if (tileIndex >= 0 && tileIndex < 0x180) {
+short TArmyMgr::SelectUnitType(short categoryId, short tileIndex) {
+  TMilitaryUnit* unit = NULL;
+  if (tileIndex >= 0 && tileIndex < kProvinceCount) {
     unit = g_pGlobalMapState->cityScoreTable[tileIndex].stationedUnitChain;
   }
 
   bool activatedUnit = false;
   short remainingIdleCount = 0;
-  for (; unit != nullptr; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
+  for (; unit != NULL; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
     if (g_awTacticalUnitCategoryCodeBySlot[unit->orderType] == categoryId && unit->unitOrder == 0) {
       if (activatedUnit) {
         ++remainingIdleCount;
@@ -1032,15 +993,15 @@ short TArmyMgr::ActivateFirstIdleTacticalUnitByCategoryAtTile(short categoryId, 
 }
 
 // FUNCTION: IMPERIALISM 0x004a4490
-short TArmyMgr::ActivateFirstActiveTacticalUnitByCategoryAtTile(short categoryId, short tileIndex) {
-  TMilitaryUnit* unit = nullptr;
-  if (tileIndex >= 0 && tileIndex < 0x180) {
+short TArmyMgr::DeSelectUnitType(short categoryId, short tileIndex) {
+  TMilitaryUnit* unit = NULL;
+  if (tileIndex >= 0 && tileIndex < kProvinceCount) {
     unit = g_pGlobalMapState->cityScoreTable[tileIndex].stationedUnitChain;
   }
 
   bool deactivatedUnit = false;
   short idleCount = 0;
-  for (; unit != nullptr; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
+  for (; unit != NULL; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
     if (g_awTacticalUnitCategoryCodeBySlot[unit->orderType] != categoryId) {
       continue;
     }
@@ -1061,11 +1022,11 @@ bool TArmyMgr::AnySelectableUnits(short regionId) {
   if (regionId == -1) {
     return false;
   }
-  TMilitaryUnit* unit = nullptr;
-  if (regionId >= 0 && regionId < 0x180) {
+  TMilitaryUnit* unit = NULL;
+  if (regionId >= 0 && regionId < kProvinceCount) {
     unit = g_pGlobalMapState->cityScoreTable[regionId].stationedUnitChain;
   }
-  for (; unit != nullptr; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
+  for (; unit != NULL; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
     if (unit->unitOrder == 0 &&
         unit->GetCategory() != EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
       return true;
@@ -1076,50 +1037,50 @@ bool TArmyMgr::AnySelectableUnits(short regionId) {
 
 // FUNCTION: IMPERIALISM 0x004a45e0
 void TArmyMgr::SetSelectedProvince(short cityRecordIndex) {
-  this->pendingMapActionIndex = cityRecordIndex;
+  pendingMapActionIndex = cityRecordIndex;
   if (cityRecordIndex != -1) {
     TMilitaryUnit* unit;
-    if (cityRecordIndex >= 0 && cityRecordIndex < 0x180) {
+    if (cityRecordIndex >= 0 && cityRecordIndex < kProvinceCount) {
       unit = g_pGlobalMapState->cityScoreTable[cityRecordIndex].stationedUnitChain;
     } else {
-      unit = nullptr;
+      unit = NULL;
     }
-    for (; unit != nullptr; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
-      int orderState = unit->unitOrder;
-      if ((static_cast<short>(orderState) == 4 || static_cast<short>(orderState) == 3) &&
+    for (; unit != NULL; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
+      short orderState = unit->unitOrder;
+      if ((orderState == 4 || orderState == 3) &&
           g_awTacticalUnitCategoryCodeBySlot[unit->orderType] != 0) {
         unit->SetOrders(kUnitOrderIdle, -1);
       }
     }
-    TMapUberPicture* mapView = g_pViewMgr->mapUberPictureF0;
+    TMapUberPicture* mapView = g_pViewMgr->mapUberPicture;
     static_cast<TArmyToolbar*>(mapView->categoryPages[mapView->activeUnitCategoryIndex])
         ->SetProvince(cityRecordIndex);
   }
-  g_pViewMgr->mapUberPictureF0->InvalidateMap();
+  g_pViewMgr->mapUberPicture->InvalidateMap();
 }
 
 // FUNCTION: IMPERIALISM 0x004a46d0
-void TArmyMgr::ClearProvinceSelectionHighlightsForNation(short nationId) {
-  TSortedList* unitList = g_apNationStates[nationId]->militaryUnitList44;
+void TArmyMgr::ResetCycle(short nationId) {
+  TSortedList* unitList = g_apNationStates[nationId]->militaryUnitList;
   for (short ordinal = 1; ordinal <= unitList->GetCount(); ++ordinal) {
     TUnit* unit = static_cast<TUnit*>(unitList->GetEntryByOrdinal(ordinal));
     if (unit->unitOrder == 3) {
       unit->SetOrders(kUnitOrderIdle, -1);
     }
   }
-  this->pendingMapActionIndex = -1;
+  pendingMapActionIndex = -1;
 }
 
 // FUNCTION: IMPERIALISM 0x004a4760
-short TArmyMgr::FindNextSelectableProvinceForNation(short nationId) {
-  short candidate = this->pendingMapActionIndex;
+short TArmyMgr::Cycle(short nationId) {
+  short candidate = pendingMapActionIndex;
   if (candidate == -1) {
     candidate = 0;
   }
 
-  while (candidate < 0x180) {
+  while (candidate < kProvinceCount) {
     const Province& cityRecord = g_pGlobalMapState->cityScoreTable[candidate];
-    short ownerNation = cityRecord.ownerNationCode00;
+    short ownerNation = cityRecord.ownerNationCode;
     bool ownerPermitsSelection = false;
     if (ownerNation > -1) {
       ownerPermitsSelection = ownerNation == nationId ||
@@ -1128,7 +1089,7 @@ short TArmyMgr::FindNextSelectableProvinceForNation(short nationId) {
 
     if (ownerPermitsSelection) {
       TMilitaryUnit* unit = cityRecord.stationedUnitChain;
-      while (unit != nullptr) {
+      while (unit != NULL) {
         if (unit->unitOrder == 0 &&
             unit->GetCategory() != EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
           return candidate;
@@ -1148,17 +1109,17 @@ bool TArmyMgr::HandleMapClickByComputedCursorState(short tileIndex, short mode) 
   short cityRecordIndex = g_pGlobalMapState->terrainStateTable[tileIndex].cityRecordIndex;
   switch (cursorState) {
   case 2:
-    if (g_pViewMgr->mapUberPictureF0 != nullptr) {
-      g_pViewMgr->mapUberPictureF0->SetMapInteractionMode(1);
-      this->SetSelectedProvince(cityRecordIndex);
+    if (g_pViewMgr->mapUberPicture != NULL) {
+      g_pViewMgr->mapUberPicture->SetMapInteractionMode(1);
+      SetSelectedProvince(cityRecordIndex);
       handled = true;
     }
     break;
   case 6:
-    this->MarchSelectedArmies(tileIndex);
+    MarchSelectedArmies(tileIndex);
     return true;
   case 8:
-    this->ShowSpyReport(cityRecordIndex);
+    ShowSpyReport(cityRecordIndex);
     return true;
   }
   return handled;
@@ -1166,7 +1127,7 @@ bool TArmyMgr::HandleMapClickByComputedCursorState(short tileIndex, short mode) 
 
 // FUNCTION: IMPERIALISM 0x004a4930
 unsigned short TArmyMgr::LookupMapCursorTokenByStateIndex(short tileIndex, short mode) {
-  return g_mapCursorTokenByStateIndex_00695668[ComputeMapCursorStateIndex(tileIndex, mode)];
+  return g_mapCursorTokenByStateIndex[ComputeMapCursorStateIndex(tileIndex, mode)];
 }
 
 // FUNCTION: IMPERIALISM 0x004a4960
@@ -1176,26 +1137,26 @@ static int __stdcall ComputeMapCursorStateIndex(short tileIndex, short mode) {
     return 6;
   }
   if (mode != 2) {
-    if (g_pViewMgr->mapUberPictureF0->HasActiveMapInteractionSelection()) {
+    if (g_pViewMgr->mapUberPicture->IsAUnitSelected()) {
       return 0;
     }
-    if (mode != 2 && rec->firstCivilianOrder20 != nullptr) {
+    if (mode != 2 && rec->firstCivilianOrder != NULL) {
       return 0;
     }
   }
-  if (((rec->activeFlags1c >> 5) & 1) == 0) {
+  if (((rec->activeFlags >> 5) & 1) == 0) {
     return 0;
   }
-  short ownerTag = rec->ownerNationTag04;
+  short ownerTag = rec->ownerNationTag;
   short activeNationId = g_pSimMgr->GetPlayerCountry();
-  if (g_pSimMgr->ReallyInTheGame(activeNationId) == 0) {
+  if (!g_pSimMgr->ReallyInTheGame(activeNationId)) {
     return 8;
   }
   activeNationId = g_pSimMgr->GetPlayerCountry();
   if (ownerTag != activeNationId) {
     TCountry* owner = g_apTerrainTypeDescriptorTable[ownerTag];
     activeNationId = g_pSimMgr->GetPlayerCountry();
-    if (owner->IsColonyOf(activeNationId) == 0) {
+    if (!owner->IsColonyOf(activeNationId)) {
       return 8;
     }
   }
@@ -1203,54 +1164,53 @@ static int __stdcall ComputeMapCursorStateIndex(short tileIndex, short mode) {
 }
 
 // FUNCTION: IMPERIALISM 0x004a4aa0
-unsigned short TArmyMgr::LookupCivilianMapCursorTokenByStateIndex(short tileIndex, short mode) {
-  return g_civilianMapCursorTokenByStateIndex_00695680[this->ComputeCivilianMapCursorStateIndex(
-      tileIndex, mode)];
+unsigned short TArmyMgr::GetCivilianCursor(short tileIndex, short mode) {
+  return g_civilianMapCursorTokenByStateIndex[GetTileSelection(tileIndex, mode)];
 }
 
 // FUNCTION: IMPERIALISM 0x004a4ad0
 bool TArmyMgr::HandleMapClickByCivilianCursorState(short tileIndex, short mode) {
-  int cursorState = this->ComputeCivilianMapCursorStateIndex(tileIndex, mode);
+  int cursorState = GetTileSelection(tileIndex, mode);
   short cityRecordIndex = g_pGlobalMapState->terrainStateTable[tileIndex].cityRecordIndex;
   switch (cursorState) {
   case 2:
-    this->SetSelectedProvince(cityRecordIndex);
+    SetSelectedProvince(cityRecordIndex);
     return false;
   case 3:
   case 4:
     break;
   case 5:
-    return this->ValidateOrderPlacementPrerequisitesForSelectedTile(cityRecordIndex);
+    return CanOrderToTile(cityRecordIndex);
   case 6:
-    this->MarchSelectedArmies(tileIndex);
+    MarchSelectedArmies(tileIndex);
     return false;
   case 7:
-    g_pViewMgr->MakeGarrisonWindow(this->pendingMapActionIndex);
+    g_pViewMgr->MakeGarrisonWindow(pendingMapActionIndex);
     return false;
   case 8:
-    this->ShowSpyReport(cityRecordIndex);
+    ShowSpyReport(cityRecordIndex);
     // fall through
   default:
     return false;
   }
 
-  const Province& selectedTile = g_pGlobalMapState->cityScoreTable[this->pendingMapActionIndex];
+  const Province& selectedTile = g_pGlobalMapState->cityScoreTable[pendingMapActionIndex];
   bool cityIsAdjacent = false;
-  for (short i = 0; i < selectedTile.adjacentRegionCount08; ++i) {
+  for (short i = 0; i < selectedTile.adjacentRegionCount; ++i) {
     if (selectedTile.adjacentRegionIds[i] == cityRecordIndex) {
       cityIsAdjacent = true;
       break;
     }
   }
   if (cityIsAdjacent) {
-    return this->SelectMovableUnitOnCurrentTileAndPlaySfx(cityRecordIndex);
+    return MoveArmies(cityRecordIndex);
   }
-  return this->CommitCityActionGateCostIfAffordable(cityRecordIndex);
+  return DeploySelectedArmies(cityRecordIndex);
 }
 
 // FUNCTION: IMPERIALISM 0x004a4c80
-int TArmyMgr::ComputeCivilianMapCursorStateIndex(short tileIndex, short mode) {
-  if (this->pendingMapActionIndex == -1) {
+int TArmyMgr::GetTileSelection(short tileIndex, short mode) {
+  if (pendingMapActionIndex == -1) {
     return ComputeMapCursorStateIndex(tileIndex, mode);
   }
 
@@ -1263,16 +1223,15 @@ int TArmyMgr::ComputeCivilianMapCursorStateIndex(short tileIndex, short mode) {
     return 1;
   }
 
-  short pendingSlot =
-      g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(this->pendingMapActionIndex);
-  short citySlot = g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(cityRecordIndex);
+  short pendingSlot = g_pGlobalMapState->FindCountry(pendingMapActionIndex);
+  short citySlot = g_pGlobalMapState->FindCountry(cityRecordIndex);
 
-  TMilitaryUnit* unit = nullptr;
-  if (this->pendingMapActionIndex >= 0 && this->pendingMapActionIndex < 0x180) {
-    unit = g_pGlobalMapState->cityScoreTable[this->pendingMapActionIndex].stationedUnitChain;
+  TMilitaryUnit* unit = NULL;
+  if (pendingMapActionIndex >= 0 && pendingMapActionIndex < kProvinceCount) {
+    unit = g_pGlobalMapState->cityScoreTable[pendingMapActionIndex].stationedUnitChain;
   }
   bool hasMovableUnit = false;
-  for (; unit != nullptr; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
+  for (; unit != NULL; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
     if (unit->unitOrder == 0 &&
         unit->GetCategory() != EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
       hasMovableUnit = true;
@@ -1280,38 +1239,36 @@ int TArmyMgr::ComputeCivilianMapCursorStateIndex(short tileIndex, short mode) {
     }
   }
 
-  if (cityRecordIndex == this->pendingMapActionIndex) {
-    return ((rec->activeFlags1c >> 5) & 1) != 0 ? 7 : 0;
+  if (cityRecordIndex == pendingMapActionIndex) {
+    return ((rec->activeFlags >> 5) & 1) != 0 ? 7 : 0;
   }
 
   bool sameOwner = pendingSlot == citySlot;
   if (!sameOwner) {
     TCountry* cityOwnerCountry = g_apTerrainTypeDescriptorTable[citySlot];
-    sameOwner = cityOwnerCountry->IsColonyOf(pendingSlot) != 0;
+    sameOwner = cityOwnerCountry->IsColonyOf(pendingSlot);
   }
 
   if (sameOwner) {
-    if (((rec->activeFlags1c >> 5) & 1) != 0) {
+    if (((rec->activeFlags >> 5) & 1) != 0) {
       return 2;
     }
     if (!hasMovableUnit) {
       return 1;
     }
-    return g_pGlobalMapState->IsProvinceAdjacentTo(this->pendingMapActionIndex, cityRecordIndex)
-               ? 3
-               : 4;
+    return g_pGlobalMapState->IsProvinceAdjacentTo(pendingMapActionIndex, cityRecordIndex) ? 3 : 4;
   }
 
-  if (((rec->activeFlags1c >> 5) & 1) != 0) {
+  if (((rec->activeFlags >> 5) & 1) != 0) {
     return 8;
   }
   if (!hasMovableUnit) {
     return 1;
   }
-  if (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(pendingSlot, citySlot)) {
+  if (!g_pDiplomacyTurnStateManager->AreAtWar(pendingSlot, citySlot)) {
     return 1;
   }
-  if (g_pGlobalMapState->IsProvinceAdjacentTo(this->pendingMapActionIndex, cityRecordIndex)) {
+  if (g_pGlobalMapState->IsProvinceAdjacentTo(pendingMapActionIndex, cityRecordIndex)) {
     return 5;
   }
   if ((g_pGlobalMapState->cityScoreTable[cityRecordIndex].exploredByNationMask >> pendingSlot) &
@@ -1325,9 +1282,9 @@ int TArmyMgr::ComputeCivilianMapCursorStateIndex(short tileIndex, short mode) {
 void TArmyMgr::DispatchMapActionForRegionByAdjacency(int contextArg) {
   bool isAdjacent = false;
   short index = 0;
-  Province* province = &g_pGlobalMapState->cityScoreTable[this->pendingMapActionIndex];
-  short adjacentCount = province->adjacentRegionCount08;
-  if (0 < adjacentCount) {
+  Province* province = &g_pGlobalMapState->cityScoreTable[pendingMapActionIndex];
+  short adjacentCount = province->adjacentRegionCount;
+  if (adjacentCount > 0) {
     do {
       if (isAdjacent) {
         break;
@@ -1335,21 +1292,21 @@ void TArmyMgr::DispatchMapActionForRegionByAdjacency(int contextArg) {
       if (province->adjacentRegionIds[index] == static_cast<short>(contextArg)) {
         isAdjacent = true;
       }
-      index = index + 1;
+      ++index;
     } while (index < adjacentCount);
   }
   if (!isAdjacent) {
-    CommitCityActionGateCostIfAffordable(contextArg);
+    DeploySelectedArmies(contextArg);
     return;
   }
-  SelectMovableUnitOnCurrentTileAndPlaySfx(contextArg);
+  MoveArmies(contextArg);
 }
 
 // FUNCTION: IMPERIALISM 0x004a5080
-bool TArmyMgr::ValidateOrderPlacementPrerequisitesForSelectedTile(short cityRecordIndex) {
-  TMilitaryUnit* unit = g_pGlobalMapState->GetMilitaryMaster(this->pendingMapActionIndex);
+bool TArmyMgr::CanOrderToTile(short cityRecordIndex) {
+  TMilitaryUnit* unit = g_pGlobalMapState->GetMilitaryMaster(pendingMapActionIndex);
   int totalCost = 0;
-  for (; unit != nullptr; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
+  for (; unit != NULL; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
     if (unit->unitOrder == 0 &&
         unit->GetCategory() != EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
       totalCost += unit->GetArmsCarried();
@@ -1359,10 +1316,10 @@ bool TArmyMgr::ValidateOrderPlacementPrerequisitesForSelectedTile(short cityReco
     return false;
   }
 
-  if (!g_pGlobalMapState->IsProvinceAdjacentTo(this->pendingMapActionIndex, cityRecordIndex)) {
+  if (!g_pGlobalMapState->IsProvinceAdjacentTo(pendingMapActionIndex, cityRecordIndex)) {
     CString validationBody;
     CString validationTitle;
-    if (!g_pGlobalMapState->HasPortInProvince(this->pendingMapActionIndex)) {
+    if (!g_pGlobalMapState->HasPortInProvince(pendingMapActionIndex)) {
       g_pSimMgr->GetString(0x2745, 4, &validationBody);
       g_pSimMgr->GetString(0x2745, 5, &validationTitle);
       g_pViewMgr->ModalMessage(5, validationTitle, validationBody, g_ptArmyValidationModalMessage,
@@ -1370,7 +1327,7 @@ bool TArmyMgr::ValidateOrderPlacementPrerequisitesForSelectedTile(short cityReco
       return false;
     }
 
-    if (!g_pGlobalMapState->HasActiveLinkedTileWithReachableSea(this->pendingMapActionIndex)) {
+    if (!g_pGlobalMapState->HasActiveLinkedTileWithReachableSea(pendingMapActionIndex)) {
       g_pSimMgr->GetString(0x2745, 6, &validationBody);
       g_pSimMgr->GetString(0x2745, 7, &validationTitle);
       g_pViewMgr->ModalMessage(5, validationTitle, validationBody, g_ptArmyValidationModalMessage,
@@ -1381,11 +1338,11 @@ bool TArmyMgr::ValidateOrderPlacementPrerequisitesForSelectedTile(short cityReco
     short activeNationId = g_pSimMgr->GetPlayerCountry();
     TCountry* activeCountry = g_apTerrainTypeDescriptorTable[activeNationId];
     int reinforcementCost = 0;
-    CIterator orderIter(activeCountry->militaryUnitList44);
+    CIterator orderIter(activeCountry->militaryUnitList);
     for (TUnit* order = static_cast<TUnit*>(orderIter.Reset()); orderIter.More();
          order = static_cast<TUnit*>(orderIter.Advance())) {
       if (order->unitOrder == 1 && order->orderTargetIndex == cityRecordIndex &&
-          !g_pGlobalMapState->IsProvinceAdjacentTo(order->tileIndex06, cityRecordIndex)) {
+          !g_pGlobalMapState->IsProvinceAdjacentTo(order->tileIndex, cityRecordIndex)) {
         reinforcementCost += static_cast<TMilitaryUnit*>(order)->GetArmsCarried();
       }
     }
@@ -1420,20 +1377,19 @@ bool TArmyMgr::ValidateOrderPlacementPrerequisitesForSelectedTile(short cityReco
     }
   }
 
-  for (unit = g_pGlobalMapState->GetMilitaryMaster(this->pendingMapActionIndex); unit != nullptr;
+  for (unit = g_pGlobalMapState->GetMilitaryMaster(pendingMapActionIndex); unit != NULL;
        unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
     if (unit->unitOrder == 0 &&
         unit->GetCategory() != EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
       unit->SetOrders(kUnitOrderRedeploy, cityRecordIndex);
     }
   }
-  g_pGlobalMapState->ActivateMarchingArrow(this->pendingMapActionIndex,
-                                                                cityRecordIndex, true);
+  g_pGlobalMapState->ActivateMarchingArrow(pendingMapActionIndex, cityRecordIndex, true);
 
-  if (g_pViewMgr->mapUberPictureF0 != nullptr) {
+  if (g_pViewMgr->mapUberPicture != NULL) {
     g_pSfxPlaybackSystem->PlaySoundEffect(0x3aa7, 0, 1);
-    g_pViewMgr->mapUberPictureF0->NoticeTile(
-        g_pGlobalMapState->cityScoreTable[cityRecordIndex].cityTileIndex04);
+    g_pViewMgr->mapUberPicture->NoticeTile(
+        g_pGlobalMapState->cityScoreTable[cityRecordIndex].cityTileIndex);
   }
   return true;
 }
@@ -1448,10 +1404,10 @@ void TArmyMgr::MarchSelectedArmies(short tileIndex) {
   TGreatPower* nationState = g_apNationStates[activeNationId];
   int categoryCounts[10] = {0};
 
-  unsigned char* unitOnTileFlags = new unsigned char[nationState->militaryUnitList44->GetCount()];
-  memset(unitOnTileFlags, 0, nationState->militaryUnitList44->GetCount());
+  unsigned char* unitOnTileFlags = new unsigned char[nationState->militaryUnitList->GetCount()];
+  memset(unitOnTileFlags, 0, nationState->militaryUnitList->GetCount());
 
-  CIterator unitIter(nationState->militaryUnitList44);
+  CIterator unitIter(nationState->militaryUnitList);
   unsigned char* flagCursor = unitOnTileFlags;
   for (TUnit* unit = static_cast<TUnit*>(unitIter.Reset()); unitIter.More();
        unit = static_cast<TUnit*>(unitIter.Advance())) {
@@ -1462,20 +1418,20 @@ void TArmyMgr::MarchSelectedArmies(short tileIndex) {
     ++flagCursor;
   }
 
-  if (!g_pViewMgr->DispatchProvinceOrderOverlayConfirmDialog(cityRecordIndex, categoryCounts)) {
+  if (!g_pViewMgr->MakeArmyInfoWindow(cityRecordIndex, categoryCounts)) {
     short activeNationId2 = g_pSimMgr->GetPlayerCountry();
     bool sameOwner =
-        g_pGlobalMapState->cityScoreTable[cityRecordIndex].ownerNationCode00 == activeNationId2;
+        g_pGlobalMapState->cityScoreTable[cityRecordIndex].ownerNationCode == activeNationId2;
 
     flagCursor = unitOnTileFlags;
     for (TUnit* unit = static_cast<TUnit*>(unitIter.Reset()); unitIter.More();
          unit = static_cast<TUnit*>(unitIter.Advance())) {
       if (*flagCursor != 0) {
         if (sameOwner &&
-            !g_pGlobalMapState->IsProvinceAdjacentTo(unit->tileIndex06, cityRecordIndex)) {
+            !g_pGlobalMapState->IsProvinceAdjacentTo(unit->tileIndex, cityRecordIndex)) {
           short cost = static_cast<TMilitaryUnit*>(unit)->GetArmsCarried();
           short activeNationId3 = g_pSimMgr->GetPlayerCountry();
-          g_apNationStates[activeNationId3]->field900 += cost;
+          g_apNationStates[activeNationId3]->armyTransportRemaining += cost;
         }
         unit->SetOrders(kUnitOrderIdle, -1);
       }
@@ -1498,54 +1454,51 @@ void TArmyMgr::MarchSelectedArmies(short tileIndex) {
         continue;
       }
       g_pGlobalMapState->terrainStateTable[nt].perTileVisitedFlag = 0;
-      if (g_pViewMgr->mapUberPictureF0 != nullptr) {
-        g_pViewMgr->mapUberPictureF0->InvalidateTile(nt);
+      if (g_pViewMgr->mapUberPicture != NULL) {
+        g_pViewMgr->mapUberPicture->InvalidateTile(nt);
       }
     }
 
-    g_pGlobalMapState->MarkDirectionalMapOverlayFlagsForNationOrders();
-    if (this->pendingMapActionIndex != -1) {
-      this->SetSelectedProvince(this->pendingMapActionIndex);
+    g_pGlobalMapState->ConfirmArrows();
+    if (pendingMapActionIndex != -1) {
+      SetSelectedProvince(pendingMapActionIndex);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004a5aa0
-int TArmyMgr::ComputeWeightedNeighborLinkScoreForNodeIndex(int nodeIndexArg) {
-  short nodeIndex = static_cast<short>(nodeIndexArg);
+int TArmyMgr::GetLandForceIn(int nodeIndexArg) {
+  short nodeIndex = nodeIndexArg;
   TMilitaryUnit* chain;
-  if (nodeIndex < 0 || nodeIndex >= 0x180) {
+  if (nodeIndex < 0 || nodeIndex >= kProvinceCount) {
     chain = 0;
   } else {
-    chain = static_cast<TMilitaryUnit*>(
-        g_pGlobalMapState->cityScoreTable[nodeIndex].stationedUnitChain);
+    chain = g_pGlobalMapState->cityScoreTable[nodeIndex].stationedUnitChain;
   }
   int sum = 0;
   for (; chain != 0; chain = static_cast<TMilitaryUnit*>(chain->nextAtLocation)) {
-    sum += g_anWeightedNeighborUnitScoreByType_006955F0[chain->orderType];
+    sum += g_anWeightedNeighborUnitScoreByType[chain->orderType];
   }
   return sum;
 }
 
 // FUNCTION: IMPERIALISM 0x004a5b10
-void TArmyMgr::CreateTacticalBattleViewAndInitializeBattleSetup(TArmyStack* ourStack,
-                                                                TArmyStack* enemyStack,
-                                                                int ownerNationCodeInt) {
+void TArmyMgr::StartTacticalBattle(TArmyStack* ourStack, TArmyStack* enemyStack,
+                                   int ownerNationCodeInt) {
   int compositionClass = g_pGlobalMapState->ClassifyCityGateTerrainComposition(ownerNationCodeInt);
-  short provinceIndex = static_cast<short>(ownerNationCodeInt);
-  int fortLevel = g_pGlobalMapState->cityScoreTable[provinceIndex].fortLevel03;
+  short provinceIndex = ownerNationCodeInt;
+  int fortLevel = g_pGlobalMapState->cityScoreTable[provinceIndex].fortLevel;
   if (fortLevel > 0) {
     fortLevel++;
   }
 
   TArmyBattle* newBattle = new TArmyBattle();
   newBattle->AllocateRecordList();
-  newBattle->InitializeBattleSetupAndMaybeShowTacticalView(
-      ourStack, enemyStack, compositionClass, fortLevel, ownerNationCodeInt);
+  newBattle->SetUpBattle(ourStack, enemyStack, compositionClass, fortLevel, ownerNationCodeInt);
 
-  this->ourStackBattle39c = ourStack;
-  this->enemyStackBattle3a0 = enemyStack;
-  this->activeBattleView = newBattle;
+  ourStackBattle = ourStack;
+  enemyStackBattle = enemyStack;
+  activeBattleView = newBattle;
 
   bool isMultiplayerHost =
       static_cast<unsigned char>(g_pSimMgr->multiplayerSessionRole == kSessionRoleHost);
@@ -1556,25 +1509,22 @@ void TArmyMgr::CreateTacticalBattleViewAndInitializeBattleSetup(TArmyStack* ourS
 }
 
 // FUNCTION: IMPERIALISM 0x004a5ca0
-void TArmyMgr::EndTacticalBattle(TArmyStack* ourStack,
-                                                            TArmyStack* enemyStack,
-                                                            unsigned char sideWonFlag,
-                                                            int battleSiteIndex) {
-  BuildArmyContextActionRecordsAndDispatchLabel(ourStack, enemyStack, sideWonFlag, battleSiteIndex,
-                                                1);
+void TArmyMgr::EndTacticalBattle(TArmyStack* ourStack, TArmyStack* enemyStack,
+                                 unsigned char sideWonFlag, int battleSiteIndex) {
+  RecordArmyBattle(ourStack, enemyStack, sideWonFlag, battleSiteIndex, 1);
 
   if (sideWonFlag != 0) {
-    this->RetreatDefender(enemyStack, static_cast<short>(battleSiteIndex));
-    ourStack->ReseatChainUnitsAndClearOrders();
-    this->perTileOwnerNationCodeCache1c[battleSiteIndex] = ourStack->categoryFlag;
+    RetreatDefender(enemyStack, static_cast<short>(battleSiteIndex));
+    ourStack->MoveAll();
+    perTileOwnerNationCodeCache[battleSiteIndex] = ourStack->categoryFlag;
     ourStack->RaiseExperience(true);
     enemyStack->RaiseExperience(false);
   } else {
-    this->RetreatAttacker(ourStack);
+    RetreatAttacker(ourStack);
     ourStack->RaiseExperience(false);
     enemyStack->RaiseExperience(true);
   }
-  this->ResolveNextMove();
+  ResolveNextMove();
 }
 
 // FUNCTION: IMPERIALISM 0x004a5ec0
@@ -1583,24 +1533,21 @@ bool TArmyMgr::GenerateSpyReport(int cityRecordIndex, CString& outDefenderSummar
   int bestScore = -1;
   CString candidateName;
 
-  int adjacentRegionCount =
-      g_pGlobalMapState->cityScoreTable[cityRecordIndex].adjacentRegionCount08;
+  int adjacentRegionCount = g_pGlobalMapState->cityScoreTable[cityRecordIndex].adjacentRegionCount;
   if (adjacentRegionCount > 0) {
     int i = 0;
     do {
       short regionId = g_pGlobalMapState->cityScoreTable[cityRecordIndex].adjacentRegionIds[i];
-      if (g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(regionId) ==
-          g_pSimMgr->GetPlayerCountry()) {
-        TMilitaryUnit* unit = nullptr;
-        if (regionId >= 0 && regionId < 0x180) {
-          unit = static_cast<TMilitaryUnit*>(
-              g_pGlobalMapState->cityScoreTable[regionId].stationedUnitChain);
+      if (g_pGlobalMapState->FindCountry(regionId) == g_pSimMgr->GetPlayerCountry()) {
+        TMilitaryUnit* unit = NULL;
+        if (regionId >= 0 && regionId < kProvinceCount) {
+          unit = g_pGlobalMapState->cityScoreTable[regionId].stationedUnitChain;
         }
-        for (; unit != nullptr; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
+        for (; unit != NULL; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
           if (unit->orderType >= EncodeMilitaryUnitKind(kMilitaryUnitGeneralEra1)) {
             int score = static_cast<short>(unit->experiencePercent / 100) + 1;
             if (bestScore < score) {
-              candidateName = unit->name24;
+              candidateName = unit->name;
               outDefenderSummary = candidateName;
               bestScore = score;
             }
@@ -1610,37 +1557,36 @@ bool TArmyMgr::GenerateSpyReport(int cityRecordIndex, CString& outDefenderSummar
           bestScore = 0;
           g_pGlobalMapState->AssignCityRecordDisplayName(regionId, &candidateName);
           g_pSimMgr->GetString(0x2744, 1, &outDefenderSummary);
-          outDefenderSummary =
-              CString(outDefenderSummary + s_szSpaceSeparator_00695794 + candidateName);
+          outDefenderSummary = CString(outDefenderSummary + s_szSpaceSeparator + candidateName);
         }
       }
       ++i;
     } while (i < adjacentRegionCount);
   }
 
-  TShip* bestShip = nullptr;
-  for (TShip* ship = TShip::GetFirst(); ship != nullptr; ship = ship->next) {
+  TShip* bestShip = NULL;
+  for (TShip* ship = TShip::GetFirst(); ship != NULL; ship = ship->next) {
     if (ship->nation == g_pSimMgr->GetPlayerCountry() &&
-        ship->location->ContainsCityStatePointerInZoneArrayByCityIndex(cityRecordIndex)) {
+        ship->location->ContainsProvince(cityRecordIndex)) {
       bestShip = ship->Finest(bestShip, false);
     }
   }
-  if (bestShip != nullptr) {
+  if (bestShip != NULL) {
     CString selectedName;
     TAdmiral* admiral = bestShip->admiral;
-    if (admiral == nullptr) {
+    if (admiral == NULL) {
       if (bestScore == -1) {
         selectedName = bestShip->name;
         g_pSimMgr->GetString(0x2744, 3, &outDefenderSummary);
-        outDefenderSummary += s_szSpaceSeparator_00695794 + selectedName;
+        outDefenderSummary += s_szSpaceSeparator + selectedName;
         bestScore = 0;
       }
     } else {
       int admiralScore = static_cast<short>(admiral->experiencePoints / 100) + 1;
       if (bestScore < admiralScore) {
-        selectedName = CString(s_szAdmiralPrefix_0069578c + admiral->displayName);
+        selectedName = CString(s_szAdmiralPrefix + admiral->displayName);
         g_pSimMgr->GetString(0x2744, 2, &outDefenderSummary);
-        outDefenderSummary += s_szSpaceSeparator_00695794 + selectedName;
+        outDefenderSummary += s_szSpaceSeparator + selectedName;
         bestScore = admiralScore;
       }
     }
@@ -1659,27 +1605,24 @@ bool TArmyMgr::GenerateSpyReport(int cityRecordIndex, CString& outDefenderSummar
 
   int resourceBuckets[11];
   memset(resourceBuckets, 0, sizeof(resourceBuckets));
-  short citySlot = static_cast<short>(cityRecordIndex);
-  TMilitaryUnit* unit = nullptr;
-  if (citySlot >= 0 && citySlot < 0x180) {
-    unit =
-        static_cast<TMilitaryUnit*>(g_pGlobalMapState->cityScoreTable[citySlot].stationedUnitChain);
+  short citySlot = cityRecordIndex;
+  TMilitaryUnit* unit = NULL;
+  if (citySlot >= 0 && citySlot < kProvinceCount) {
+    unit = g_pGlobalMapState->cityScoreTable[citySlot].stationedUnitChain;
   }
-  if (unit != nullptr) {
-    const short* pointCostWeights = g_MapOrderResourceRollWeightTable_0064c5d8[bestScore];
-    const short* categoryWeights = g_MapOrderResourceRollWeightTable_0064c5d8[bestScore] + 3;
+  if (unit != NULL) {
+    const short* pointCostWeights = g_MapOrderResourceRollWeightTable[bestScore];
+    const short* categoryWeights = g_MapOrderResourceRollWeightTable[bestScore] + 3;
     do {
       seed = seed * 0x15a4e35 + 1;
       short pointCost = static_cast<short>(FindCumulativeWeightBucketIndex(
           const_cast<short*>(pointCostWeights),
-          static_cast<short>(static_cast<int>(static_cast<unsigned int>(seed) >> 0xc & 0x7fff) %
-                             100)));
+          static_cast<int>(static_cast<unsigned int>(seed) >> 0xc & 0x7fff) % 100));
       seed = seed * 0x15a4e35 + 1;
       short category = static_cast<short>(
           FindCumulativeWeightBucketIndex(
               const_cast<short*>(categoryWeights),
-              static_cast<short>(static_cast<int>(static_cast<unsigned int>(seed) >> 0xc & 0x7fff) %
-                                 100)) +
+              static_cast<int>(static_cast<unsigned int>(seed) >> 0xc & 0x7fff) % 100) +
           3);
       switch (category) {
       default:
@@ -1696,7 +1639,7 @@ bool TArmyMgr::GenerateSpyReport(int cityRecordIndex, CString& outDefenderSummar
       }
       unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation);
       resourceBuckets[category] += pointCost;
-    } while (unit != nullptr);
+    } while (unit != NULL);
   }
 
   {
@@ -1712,12 +1655,12 @@ bool TArmyMgr::GenerateSpyReport(int cityRecordIndex, CString& outDefenderSummar
     int count = *bucketCursor;
     if (count != 0) {
       if (renderedBucketCount != 0) {
-        outGarrisonSummary += g_szListSeparator_00695760;
+        outGarrisonSummary += g_szListSeparator;
       }
       g_pSimMgr->GetString(0x2726, static_cast<short>(count == 1 ? bucket : bucket + 0xb),
                            &resourceTypeName);
       countText.Format(g_szDecimalFormat, count);
-      outGarrisonSummary += countText + s_szSpaceSeparator_00695794 + resourceTypeName;
+      outGarrisonSummary += countText + s_szSpaceSeparator + resourceTypeName;
       ++renderedBucketCount;
     }
     ++bucket;
@@ -1747,33 +1690,29 @@ void TArmyMgr::ShowSpyReport(int cityRecordIndex) {
 
   CString defenderSummary;
   CString garrisonSummary;
-  if (!this->GenerateSpyReport(cityRecordIndex, defenderSummary, garrisonSummary)) {
+  if (!GenerateSpyReport(cityRecordIndex, defenderSummary, garrisonSummary)) {
     CString noSummaryMessage;
     g_pSimMgr->GetString(0x2744, 8, &noSummaryMessage);
     g_pViewMgr->ModalMessage(noSummaryMessage, g_ptArmyValidationModalMessage, 1, 0);
     return;
   }
 
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventEnemyFleetReport));
-  if (node == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUArmyMgr_0069573C, 0xa4d);
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventEnemyFleetReport);
+  if (node == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUArmyMgr, 0xa4d);
   }
   node->SetModality(true);
 
   // MapView.rsrc view 9475's children, in the order the original fills them.
   CString scratchText;
-  TStaticText* ownerLabel =
-      static_cast<TStaticText*>(node->ResolveControlByTag(kControlTagGpee)); // 'gpee'
+  TStaticText* ownerLabel = static_cast<TStaticText*>(node->FindSubView(kControlTagGpee)); // 'gpee'
   ownerLabel->AssertValid();
-  g_apTerrainTypeDescriptorTable[g_pGlobalMapState->cityScoreTable[cityRecordIndex]
-                                     .ownerNationCode00]
+  g_apTerrainTypeDescriptorTable[g_pGlobalMapState->cityScoreTable[cityRecordIndex].ownerNationCode]
       ->FormatOverlayTerrainLabelText(&scratchText);
   ownerLabel->SetTextAndMaybeRefresh(&scratchText, false);
   ownerLabel->InstallTextStyle(styleB, 0);
 
-  TStaticText* zoneLabel =
-      static_cast<TStaticText*>(node->ResolveControlByTag(kControlTagZone)); // 'zone'
+  TStaticText* zoneLabel = static_cast<TStaticText*>(node->FindSubView(kControlTagZone)); // 'zone'
   zoneLabel->AssertValid();
   CString cityDisplayName;
   g_pGlobalMapState->AssignCityRecordDisplayName(static_cast<ProvinceIndex>(cityRecordIndex),
@@ -1783,46 +1722,45 @@ void TArmyMgr::ShowSpyReport(int cityRecordIndex) {
   zoneLabel->InstallTextStyle(styleB, 0);
 
   TStaticText* defenderLabel =
-      static_cast<TStaticText*>(node->ResolveControlByTag(kControlTagAdam)); // 'adam'
+      static_cast<TStaticText*>(node->FindSubView(kControlTagAdam)); // 'adam'
   defenderLabel->AssertValid();
   defenderLabel->SetTextAndMaybeRefresh(&defenderSummary, false);
   defenderLabel->InstallTextStyle(styleC, 0);
 
   TStaticText* garrisonLabel =
-      static_cast<TStaticText*>(node->ResolveControlByTag(kControlTagShip)); // 'ship'
+      static_cast<TStaticText*>(node->FindSubView(kControlTagShip)); // 'ship'
   garrisonLabel->AssertValid();
   CString quotedGarrison = CString(g_szDoubleQuote) + garrisonSummary + g_szDoubleQuote;
   garrisonLabel->SetTextAndMaybeRefresh(&quotedGarrison, false);
   garrisonLabel->InstallTextStyle(styleC, 0);
 
-  TStaticText* titleLabel =
-      static_cast<TStaticText*>(node->ResolveControlByTag(kControlTagTitl)); // 'titl'
+  TStaticText* titleLabel = static_cast<TStaticText*>(node->FindSubView(kControlTagTitl)); // 'titl'
   titleLabel->AssertValid();
   titleLabel->SetTextWithStrListID(0x2744, 5, false);
   titleLabel->InstallTextStyle(styleA, 0);
 
-  TStaticText* label1 = static_cast<TStaticText*>(node->ResolveControlByTag(kControlTagLab1));
+  TStaticText* label1 = static_cast<TStaticText*>(node->FindSubView(kControlTagLab1));
   label1->AssertValid();
   label1->SetTextWithStrListID(0x2744, 6, false);
   label1->InstallTextStyle(styleC, 0);
 
-  TStaticText* label2 = static_cast<TStaticText*>(node->ResolveControlByTag(kControlTagLab2));
+  TStaticText* label2 = static_cast<TStaticText*>(node->FindSubView(kControlTagLab2));
   label2->AssertValid();
   label2->SetTextWithStrListID(0x2744, 7, false);
   label2->InstallTextStyle(styleC, 0);
 
-  TStaticText* label3 = static_cast<TStaticText*>(node->ResolveControlByTag(kControlTagLab3));
+  TStaticText* label3 = static_cast<TStaticText*>(node->FindSubView(kControlTagLab3));
   label3->AssertValid();
   label3->Show(0, 0);
   label3->InstallTextStyle(styleB, 0);
 
-  TStaticText* label4 = static_cast<TStaticText*>(node->ResolveControlByTag(kControlTagLab4));
+  TStaticText* label4 = static_cast<TStaticText*>(node->FindSubView(kControlTagLab4));
   label4->AssertValid();
   label4->SetTextWithStrListID(0x2744, 8, false);
   label4->InstallTextStyle(styleD, 0);
 
   TDialogBehavior* behavior = node->GetDialogBehavior();
-  if (behavior != nullptr) {
+  if (behavior != NULL) {
     behavior->defaultCommandCode = kControlTagOkay; // 'okay'
   }
   node->PoseModally();
@@ -1871,36 +1809,35 @@ void TArmyMgr::CleanUpStacks() {
       record->sideChildRecords[0] = 0;
       --ordinal;
     }
-    mapContextActionRecordList->ClearAndFreeAllPtrListRecords();
+    mapContextActionRecordList->DeleteAll();
   }
   battlesToReport = false;
 }
 
 // FUNCTION: IMPERIALISM 0x004a6e80
 void TArmyMgr::AddBattleRecord(MapOrderBattleSnapshot* record, int unusedArg2) {
-  (void)unusedArg2;
   mapContextActionRecordList->AppendCopiedRecordToPtrList(record);
-  record->childRecords[1] = nullptr; // +0x254
-  record->childRecords[0] = nullptr; // +0x250
-  record->childCount[1] = 0;         // +0x24c
-  record->childCount[0] = 0;         // +0x24a
+  record->childRecords[1] = NULL;
+  record->childRecords[0] = NULL;
+  record->childCount[1] = 0;
+  record->childCount[0] = 0;
   battlesToReport = true;
 }
 
 // FUNCTION: IMPERIALISM 0x004a6ef0
-void TArmyMgr::TrimExcessNavyOrderSupportAndRebuildOrderBuffer(char nationId, int cityIndex,
-                                                               MapOrderBattleSnapshot* snapshot) {
+void TArmyMgr::CheckForDrownedUnits(char nationId, int cityIndex,
+                                    MapOrderBattleSnapshot* snapshot) {
   int side = (nationId != snapshot->nationIds[0]) ? 1 : 0;
 
   TList* scratchList = new TList();
 
   int budget = 0;
   TCountry* nation = g_apNationStates[static_cast<int>(nationId)];
-  CIterator unitIter(nation->militaryUnitList44);
+  CIterator unitIter(nation->militaryUnitList);
   for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(unitIter.Reset()); unitIter.More();
        unit = static_cast<TMilitaryUnit*>(unitIter.Advance())) {
     if (unit->orderTargetIndex == cityIndex &&
-        !g_pGlobalMapState->IsProvinceAdjacentTo(unit->tileIndex06, cityIndex)) {
+        !g_pGlobalMapState->IsProvinceAdjacentTo(unit->tileIndex, cityIndex)) {
       scratchList->AddTail(unit);
       budget += unit->GetArmsCarried();
     }
@@ -1918,12 +1855,12 @@ void TArmyMgr::TrimExcessNavyOrderSupportAndRebuildOrderBuffer(char nationId, in
       int ordinal = rand() % scratchList->GetCount() + 1;
       TMilitaryUnit* evicted = static_cast<TMilitaryUnit*>(scratchList->GetEntryByOrdinal(ordinal));
       POSITION pos = scratchList->listState.Find(evicted);
-      if (pos != nullptr) {
+      if (pos != NULL) {
         scratchList->listState.RemoveAt(pos);
       }
       budget -= evicted->GetArmsCarried();
       ++evictedCount;
-      evicted->strength34 = static_cast<short>(0xffaa);
+      evicted->strength = -86;
     } while (budget > 0);
 
     int oldCount = snapshot->childCount[side];
@@ -1931,7 +1868,7 @@ void TArmyMgr::TrimExcessNavyOrderSupportAndRebuildOrderBuffer(char nationId, in
     int newCount = oldCount + evictedCount;
     snapshot->childCount[side] = static_cast<short>(newCount);
 
-    MapOrderBattleSideChildRecord* newRecords = nullptr;
+    MapOrderBattleSideChildRecord* newRecords = NULL;
     if (newCount > 0) {
       newRecords = new MapOrderBattleSideChildRecord[newCount];
     }
@@ -1941,19 +1878,19 @@ void TArmyMgr::TrimExcessNavyOrderSupportAndRebuildOrderBuffer(char nationId, in
     if (evictedCount != 0) {
       int recordIndex = oldCount;
       for (int pass = 0; pass < evictedCount; ++pass) {
-        CIterator evictedIter(nation->militaryUnitList44);
+        CIterator evictedIter(nation->militaryUnitList);
         for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(evictedIter.Reset());
              evictedIter.More(); unit = static_cast<TMilitaryUnit*>(evictedIter.Advance())) {
-          if (unit->strength34 == static_cast<short>(0xffaa)) {
-            unit->strength34 = 0;
+          if (unit->strength == static_cast<short>(-86)) {
+            unit->strength = 0;
             MapOrderBattleSideChildRecord& rec = newRecords[recordIndex];
             ++recordIndex;
             rec.resourceType = unit->orderType;
-            rec.stockOrRequired = static_cast<short>(0xffaa);
+            rec.stockOrRequired = -86;
             rec.nameBuffer[0] = 0;
-            CString unitName = unit->name24;
+            CString unitName = unit->name;
             LPCSTR unitNameChars = static_cast<LPCSTR>(unitName);
-            for (int c = 0; c < 0x20; ++c) {
+            for (int c = 0; c < 32; ++c) {
               char ch = unitNameChars[c];
               rec.nameBuffer[c] = ch;
               if (ch == '\0') {
@@ -1978,11 +1915,11 @@ void TArmyMgr::TrimExcessNavyOrderSupportAndRebuildOrderBuffer(char nationId, in
 void TArmyMgr::ReassessLanding(int nationSlot, int zone) {
   TGreatPower* nation = g_apNationStates[nationSlot];
   int totalArms = 0;
-  CIterator cursor(nation->militaryUnitList44);
+  CIterator cursor(nation->militaryUnitList);
   for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(cursor.Reset()); cursor.More();
        unit = static_cast<TMilitaryUnit*>(cursor.Advance())) {
     if (unit->orderTargetIndex == zone) {
-      if (g_pGlobalMapState->IsProvinceAdjacentTo(unit->tileIndex06, zone) == 0) {
+      if (!g_pGlobalMapState->IsProvinceAdjacentTo(unit->tileIndex, zone)) {
         totalArms += unit->GetArmsCarried();
       }
     }
@@ -1994,15 +1931,15 @@ void TArmyMgr::ReassessLanding(int nationSlot, int zone) {
     g_pSimMgr->GetString(0x2745, 10, &message);
     g_pViewMgr->ModalMessage(message, g_ptArmyValidationModalMessage);
 
-    CIterator reassessCursor(nation->militaryUnitList44);
+    CIterator reassessCursor(nation->militaryUnitList);
     for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(reassessCursor.Reset());
          reassessCursor.More(); unit = static_cast<TMilitaryUnit*>(reassessCursor.Advance())) {
       if (unit->orderTargetIndex == zone &&
-          g_pGlobalMapState->IsProvinceAdjacentTo(unit->tileIndex06, zone) == 0) {
+          !g_pGlobalMapState->IsProvinceAdjacentTo(unit->tileIndex, zone)) {
         unit->SetOrders(kUnitOrderIdle, -1);
       }
     }
-    g_pGlobalMapState->MarkDirectionalMapOverlayFlagsForNationOrders();
+    g_pGlobalMapState->ConfirmArrows();
   }
 }
 
@@ -2023,8 +1960,8 @@ void TArmyMgr::WakeAll(int nationId) {
     cityIndex = static_cast<short>(regionIterator.NextLong());
   }
 
-  TMapUberPicture* mapView = g_pViewMgr->mapUberPictureF0;
-  if (mapView != 0 && !mapView->HasActiveMapInteractionSelection()) {
-    mapView->CycleMapInteractionSelectionAfterHandledClick();
+  TMapUberPicture* mapView = g_pViewMgr->mapUberPicture;
+  if (mapView != 0 && !mapView->IsAUnitSelected()) {
+    mapView->CycleSelection();
   }
 }

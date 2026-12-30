@@ -11,15 +11,14 @@
 #include <string.h>
 
 // FUNCTION: IMPERIALISM 0x0056d5c0
-CString BuildSharedStringFromMappedFlavorTextIndex(short variantIndex) {
+CString GetFlavorText(short variantIndex) {
   CString result;
-  GenerateMappedFlavorTextUntilValidationPasses(&result, variantIndex);
+  GenerateValidFlavorText(&result, variantIndex);
   return result;
 }
 
 // FUNCTION: IMPERIALISM 0x0057fef0
 void scanBracketExpressions(TSimMgr* ctx, CString* out, const char* input, ...) {
-  (void)ctx;
   CString* result = out;
   const char* const* args = &input;
   *result = CString(g_szEmptyString);
@@ -54,22 +53,20 @@ void scanBracketExpressions(TSimMgr* ctx, CString* out, const char* input, ...) 
       }
       ch = p[idx];
       while (ch != ']' && ch != '\0') {
-        idx = idx + 1;
+        ++idx;
         ch = p[idx];
       }
     } else {
       *result += ch;
     }
     ch = p[idx + 1];
-    idx = idx + 1;
+    ++idx;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00580060
 void __cdecl BuildUiMessageTextFromBracketTemplate(TSimMgr* sim, CString* out, int groupA,
                                                    int indexA, int groupB, int indexB) {
-  (void)groupB;
-  (void)indexB;
   *out = CString(g_szEmptyString);
 
   CString text;
@@ -83,7 +80,7 @@ void __cdecl BuildUiMessageTextFromBracketTemplate(TSimMgr* sim, CString* out, i
           break;
         }
         ch = text[i + 1];
-        i = i + 1;
+        ++i;
         if (ch >= '0' && ch <= '9') {
           CString expansion;
           sim->GetString(static_cast<short>((&groupA)[(ch - '0') * 2]),
@@ -103,7 +100,7 @@ void __cdecl BuildUiMessageTextFromBracketTemplate(TSimMgr* sim, CString* out, i
       if (text[i] != ']') {
         while (i < text.GetLength()) {
           char next = text[i + 1];
-          i = i + 1;
+          ++i;
           if (next == ']') {
             break;
           }
@@ -116,14 +113,9 @@ void __cdecl BuildUiMessageTextFromBracketTemplate(TSimMgr* sim, CString* out, i
 }
 
 // FUNCTION: IMPERIALISM 0x00580280
-char* __cdecl AppendInterNationEventSummaryTextEntry_Impl(TSimMgr* sim, const char* templateText,
-                                                          const char* token1, const char* token2,
-                                                          const char* token3, const char* token4) {
-  (void)sim;
-  (void)token1;
-  (void)token2;
-  (void)token3;
-  (void)token4;
+char* __cdecl AppendInterNationEventSummaryTextEntry(TSimMgr* sim, const char* templateText,
+                                                     const char* token1, const char* token2,
+                                                     const char* token3, const char* token4) {
   stretch<char> sink;
   stretch<char>* out = &sink;
   const char* const* args = &templateText;
@@ -251,7 +243,7 @@ bool ShouldRetryMappedFlavorTextGeneration(CString* dest) {
                                 s_mcflavor_0069b55c, s_mcflavor_0069b554,
                                 s_mcflavor_0069b54c, s_mcflavor_0069b544,
                                 s_mcflavor_0069b53c, 0};
-  for (const char* const* set = bannedSets; *set != 0; set = set + 1) {
+  for (const char* const* set = bannedSets; *set != 0; ++set) {
     if (dest->Find(*set) > -1) {
       return true;
     }
@@ -260,7 +252,7 @@ bool ShouldRetryMappedFlavorTextGeneration(CString* dest) {
 }
 
 // FUNCTION: IMPERIALISM 0x005d4410
-void SetSharedStringFromMappedFlavorTextWithLengthClamp(CString* dest, short tableSlot) {
+void SetFlavorTextClamped(CString* dest, short tableSlot) {
   if (g_pSimMgr->useLocalizedNameTables != '\0') {
     CString localizedName;
     g_pSimMgr->GetString(0x2715, tableSlot, &localizedName);
@@ -268,11 +260,11 @@ void SetSharedStringFromMappedFlavorTextWithLengthClamp(CString* dest, short tab
     return;
   }
 
-  short variantIndex = g_MappedFlavorTextNationVariantTable_0066EF30[tableSlot].variantIndex;
-  GenerateMappedFlavorTextUntilValidationPasses(dest, variantIndex);
+  short variantIndex = g_MappedFlavorTextNationVariantTable[tableSlot].variantIndex;
+  GenerateValidFlavorText(dest, variantIndex);
   if (g_bMultiplayerScenarioSetupActive == '\0') {
     while (dest->GetLength() > 0xc) {
-      GenerateMappedFlavorTextUntilValidationPasses(dest, variantIndex);
+      GenerateValidFlavorText(dest, variantIndex);
     }
   }
 }
@@ -280,43 +272,40 @@ void SetSharedStringFromMappedFlavorTextWithLengthClamp(CString* dest, short tab
 // FUNCTION: IMPERIALISM 0x005d4550
 void __cdecl AssignNextProvinceNameForNationSlot(CString* dest, short nationSlot) {
   if (nationSlot == -1) {
-    memset(g_anProvinceNameOrdinalByNationSlot_006a5af0, 0,
-           sizeof(g_anProvinceNameOrdinalByNationSlot_006a5af0));
+    memset(g_anProvinceNameOrdinalByNationSlot, 0, sizeof(g_anProvinceNameOrdinalByNationSlot));
     return;
   }
 
   if (g_pSimMgr->useLocalizedNameTables != '\0') {
     CString provinceName;
-    short ordinal = ++g_anProvinceNameOrdinalByNationSlot_006a5af0[nationSlot];
+    short ordinal = ++g_anProvinceNameOrdinalByNationSlot[nationSlot];
     g_pSimMgr->GetString(static_cast<short>(nationSlot + 8000), ordinal, &provinceName);
     *dest = CString(provinceName);
     return;
   }
 
-  GenerateMappedFlavorTextUntilValidationPasses(
-      dest, g_MappedFlavorTextNationVariantTable_0066EF30[nationSlot].variantIndex);
+  GenerateValidFlavorText(dest, g_MappedFlavorTextNationVariantTable[nationSlot].variantIndex);
 }
 
 // FUNCTION: IMPERIALISM 0x005d46b0
 void GenerateMappedFlavorTextByTableSlot(CString* dest, short tableSlot) {
-  GenerateMappedFlavorTextUntilValidationPasses(
-      dest, g_MappedFlavorTextNationVariantTable_0066EF30[tableSlot].variantIndex);
+  GenerateValidFlavorText(dest, g_MappedFlavorTextNationVariantTable[tableSlot].variantIndex);
 }
 
 // FUNCTION: IMPERIALISM 0x005d46e0
-void GenerateMappedFlavorTextByCurrentContextNation(CString* dest) {
-  short nationIndex = (g_pLanguageMgr == 0) ? 2 : static_cast<short>(g_pLanguageMgr->field30);
-  GenerateMappedFlavorTextUntilValidationPasses(
-      dest, g_MappedFlavorTextNationVariantTable_0066EF30[nationIndex].variantIndex);
+void GenerateFlavorTextForNation(CString* dest) {
+  short nationIndex =
+      (g_pLanguageMgr == 0) ? 2 : static_cast<short>(g_pLanguageMgr->flavorTextNationIndex);
+  GenerateValidFlavorText(dest, g_MappedFlavorTextNationVariantTable[nationIndex].variantIndex);
 }
 
 // FUNCTION: IMPERIALISM 0x005d4720
-void GenerateMappedFlavorTextUntilValidationPasses(CString* dest, short variantIndex) {
+void GenerateValidFlavorText(CString* dest, short variantIndex) {
   bool retry;
   do {
-    switch (static_cast<int>(variantIndex) % 0x12) {
+    switch (static_cast<int>(variantIndex) % 18) {
     case 0:
-      AppendRandomMapContextStatusSuffixWithProbability(dest);
+      MaybeAppendStatusSuffix(dest);
       break;
     case 1:
       GenerateMappedFlavorTextVariantC(dest);

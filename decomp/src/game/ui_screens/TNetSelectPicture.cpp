@@ -21,18 +21,18 @@ void TNetSelectPicture::DoPostCreate(int arg) {
 
 // FUNCTION: IMPERIALISM 0x005769c0
 void TNetSelectPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
-  if (g_SetupScreensAssertFlag_006A4264 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szSetupScreensSourcePath_00698AB8, 0x2e6);
+  if (g_SetupScreensAssertFlag == 0) {
+    ReportAssertionFailure(g_szSetupScreensSourcePath, 0x2e6);
   }
   if (commandId == 0x14 || commandId == 0xa || commandId == 0x22) {
     if (sourceHandler->controlTag == kControlTagCncl) {
       g_pGameFlowState->ResetGameFlowStateAndShowMainMenu();
     } else if (sourceHandler->controlTag == kControlTagOkay) {
-      TCluster* protControl = static_cast<TCluster*>(ResolveControlByTag(kControlTagProt));
+      TCluster* protControl = static_cast<TCluster*>(FindSubView(kControlTagProt));
       protControl->AssertValid();
-      int selectedProtocolTag = protControl->GetSelectedChildTag();
-      TView* protocolOption = ResolveControlByTag(selectedProtocolTag);
-      g_pGameFlowState->ValidateGameFlowNameAndSelectionContext(protocolOption->controlValue3c, 1);
+      int selectedProtocolTag = protControl->GetCurrentChoice();
+      TView* protocolOption = FindSubView(selectedProtocolTag);
+      g_pGameFlowState->ValidateGameFlowNameAndSelectionContext(protocolOption->controlValue, 1);
     }
   }
   TControl::DoEvent(commandId, sourceHandler, event);

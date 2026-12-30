@@ -22,12 +22,11 @@ IMPLEMENT_DYNCREATE(TDialogBehavior, TBehavior)
 
 // FUNCTION: IMPERIALISM 0x00487370
 TDialogBehavior::TDialogBehavior()
-    : TBehavior(), armed(0), defaultCommandCode(kControlTagSpSpSpSp),
-      cancelCommandCode(kControlTagSpSpSpSp), armedCommandCode(kControlTagSpSpSpSp),
-      dismissPending(1) {}
+    : armed(0), defaultCommandCode(kControlTagSpSpSpSp), cancelCommandCode(kControlTagSpSpSpSp),
+      armedCommandCode(kControlTagSpSpSpSp), dismissPending(1) {}
 
 // FUNCTION: IMPERIALISM 0x00487400
-void TDialogBehavior::SetUiColorDescriptorGoldTriplet(bool flag, int colorA, int colorB) {
+void TDialogBehavior::IDialogBehavior(bool flag, int colorA, int colorB) {
   behaviorTag = kControlTagDlog; // 'gold'
   armed = flag;
   defaultCommandCode = colorA;
@@ -36,17 +35,15 @@ void TDialogBehavior::SetUiColorDescriptorGoldTriplet(bool flag, int colorA, int
 
 // FUNCTION: IMPERIALISM 0x00487430
 void TDialogBehavior::Dismiss(unsigned long commandCode, bool accepted) {
-  (void)accepted;
   if (owner != 0) {
     dismissPending = true;
     armedCommandCode = commandCode;
-    static_cast<TView*>(owner)->nativeWindow50->EndModalLoop(commandCode);
+    static_cast<TView*>(owner)->nativeWindow->EndModalLoop(commandCode);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00487470
 void TDialogBehavior::DoEvent(long commandId, TEventHandler* sourceHandler, TEvent* event) {
-  (void)event;
   if (commandId == 0x22) {
     unsigned long commandCode = sourceHandler->controlTag;
     Dismiss(commandCode, commandCode != cancelCommandCode);
@@ -75,7 +72,7 @@ void TDialogBehavior::DoKeyEvent(TToolboxEvent* event) {
     return;
   }
 
-  TView* control = ownerView->ResolveControlByTag(commandCode);
+  TView* control = ownerView->FindSubView(commandCode);
   if (control == 0) {
     ownerView->HandleEvent(fallbackCommand, ownerView, 0);
   } else if (control->IsEnabled() != 0) {
@@ -91,7 +88,7 @@ void TDialogBehavior::DoCommandKeyEvent(TToolboxEvent* event) {
     return;
   }
 
-  TView* control = ownerView->ResolveControlByTag(cancelCommandCode);
+  TView* control = ownerView->FindSubView(cancelCommandCode);
   if (control == 0) {
     ownerView->HandleEvent(0x15, ownerView, 0);
   } else if (control->IsEnabled() != 0) {
@@ -102,12 +99,12 @@ void TDialogBehavior::DoCommandKeyEvent(TToolboxEvent* event) {
 // FUNCTION: IMPERIALISM 0x00487660
 void TDialogBehavior::PoseModally() {
   CIncludeView* mainView = GetMainViewHostFromActiveThread();
-  int wasInteractive = mainView->SetUiInteractiveFlag90(false);
+  int wasInteractive = mainView->SetUiInteractiveFlag(false);
 
   TView* ownerPanel = owner->GetWindow();
   ownerPanel->Open();
   ownerPanel = owner->GetWindow();
-  CWnd* nativeWindow = ownerPanel->nativeWindow50;
+  CWnd* nativeWindow = ownerPanel->nativeWindow;
   dismissPending = false;
   armedCommandCode = kControlTagSpSpSpSp;
   nativeWindow->EnableWindow(1);
@@ -117,6 +114,6 @@ void TDialogBehavior::PoseModally() {
   nativeWindow->RunModalLoop(0);
 
   if (wasInteractive != 0) {
-    GetMainViewHostFromActiveThread()->SetUiInteractiveFlag90(true);
+    GetMainViewHostFromActiveThread()->SetUiInteractiveFlag(true);
   }
 }

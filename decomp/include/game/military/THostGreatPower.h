@@ -15,7 +15,7 @@ public:
 
   void WriteTo(TStream* stream) override;
   void ReadFrom(TStream* stream) override;
-  char ReplyToTradeOffer(NationSlot targetNationSlot, short amount, short price,
+  bool ReplyToTradeOffer(NationSlot targetNationSlot, short amount, short price,
                          ResourceKindStorage resourceKind) override;
   bool IsHost(void) const override;
   void ReplyToDiplomacyOffers(void) override;
@@ -23,7 +23,7 @@ public:
 
   THostGreatPower() : nationLostEventDispatched(0) {}
 
-  unsigned char nationLostEventDispatched;
+  bool nationLostEventDispatched;
   unsigned char pad965[3];
 };
 ASSERT_SIZE(THostGreatPower, 0x968);

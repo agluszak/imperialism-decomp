@@ -10,24 +10,21 @@ struct MapContextActionRecord;
 class TBattleReportView : public TDiplomacyMapView {
 public:
   DECLARE_DYNCREATE(TBattleReportView)
-  ~TBattleReportView() override; // slot 0x01 scalar deleting dtor
+  ~TBattleReportView() override;
 
-  void Free() override; // slot 0x07 0x4ad560
-  void DoEvent(int commandId, TEventHandler* sourceHandler,
-               TEvent* event) override; // slot 0x0f 0x4ad7a0
-  char DoIdle(int action) override;     // slot 0x13 0x4ad5a0
-  void HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* point,
-                                                           RgnHandle hitArg) override; // slot 0x35
-  void DoPostCreate(int arg) override;                                                 // slot 0x37
-  void Draw(RECT* rectBuffer) override;                                                // slot 0x44
-  void DoMouseCommand(CPoint& point, TToolboxEvent* event,
-                      CPoint origin) override; // slot 0x47 0x4adcb0
+  void Free() override;
+  void DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) override;
+  bool DoIdle(int action) override;
+  void AdjustCursor(CPoint* point, RgnHandle hitArg) override;
+  void DoPostCreate(int arg) override;
+  void Draw(RECT* rectBuffer) override;
+  void DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) override;
 
-  char ShouldDisplay(MapContextActionRecord* record) const;
+  bool ShouldDisplay(MapContextActionRecord* record) const;
   MapContextActionRecord* GetBattleAt(const CPoint& point) const;
-  void RefreshMapContextSelectionPanelAndInfoLabels(MapContextActionRecord* mapContextRecord);
+  void DisplayBattle(MapContextActionRecord* mapContextRecord);
 
-  void RenderMapContextActionMarkers(RECT* rectBuffer);
+  void DrawBattleNuggets(RECT* rectBuffer);
 
   TBattleReportView() : TDiplomacyMapView(), selectedReportIndex(1), transientRegistryObject(0) {}
 

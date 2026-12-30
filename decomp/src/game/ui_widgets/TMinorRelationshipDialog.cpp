@@ -1,3 +1,4 @@
+#include "game/nation_domain_types.h"
 #include "game/ui_widgets/TMinorRelationshipDialog.h"
 
 #include "game/military_ui/TDiplomacyMgr.h"
@@ -18,25 +19,25 @@ IMPLEMENT_DYNCREATE(TMinorRelationshipDialog, TDialogView)
 
 // FUNCTION: IMPERIALISM 0x005b3400
 void TMinorRelationshipDialog::Close() {
-  for (short minorNation = 7; minorNation < 0x17; ++minorNation) {
+  for (short minorNation = 7; minorNation < kNationSlotCount; ++minorNation) {
     int minorIndex = minorNation - 7;
     if (g_apTerrainTypeDescriptorTable[minorNation] == 0) {
       continue;
     }
 
-    TView* nationPanel = ResolveControlByTag(g_minorTreatyPanelTags[minorIndex]);
+    TView* nationPanel = FindSubView(g_minorTreatyPanelTags[minorIndex]);
     if (nationPanel == 0) {
-      FailNilPointerWithAssert(s_SourcePathUTestDialogs_0069A7F8, 0x229);
+      FailNilPointerWithAssert(s_SourcePathUTestDialogs, 0x229);
     }
 
-    for (short majorNation = 0; majorNation < 7; ++majorNation) {
+    for (short majorNation = 0; majorNation < kMajorNationCount; ++majorNation) {
       if (g_apTerrainTypeDescriptorTable[majorNation] == 0) {
         continue;
       }
-      TNumberText* standingControl = static_cast<TNumberText*>(
-          nationPanel->ResolveControlByTag(g_majorTreatyCellTags[majorNation]));
+      TNumberText* standingControl =
+          static_cast<TNumberText*>(nationPanel->FindSubView(g_majorTreatyCellTags[majorNation]));
       if (standingControl == 0) {
-        FailNilPointerWithAssert(s_SourcePathUTestDialogs_0069A7F8, 0x22f);
+        FailNilPointerWithAssert(s_SourcePathUTestDialogs, 0x22f);
       }
       int standing = standingControl->UpdateControlCachedIntFromWindowText();
       g_pDiplomacyTurnStateManager->SetRelationship(majorNation, minorNation, standing);
@@ -51,84 +52,79 @@ void TMinorRelationshipDialog::StuffValues() {
   int nameTags[8] = {kControlTagNam0, kControlTagNam1, kControlTagNam2, kControlTagNam3,
                      kControlTagNam4, kControlTagNam5, kControlTagNam6, kControlTagNam7};
 
-  for (short minorIndex = 0; minorIndex < 16; ++minorIndex) {
+  for (short minorIndex = 0; minorIndex < kMinorNationCount; ++minorIndex) {
     if (g_apTerrainTypeDescriptorTable[minorIndex + 7] == 0) {
       continue;
     }
-    TView* minorPanel = ResolveControlByTag(g_minorTreatyPanelTags[minorIndex]);
+    TView* minorPanel = FindSubView(g_minorTreatyPanelTags[minorIndex]);
     if (minorPanel == 0) {
-      FailNilPointerWithAssert(s_SourcePathUTestDialogs_0069A7F8, 0x252);
+      FailNilPointerWithAssert(s_SourcePathUTestDialogs, 0x252);
     }
-    for (short majorNation = 0; majorNation < 7; ++majorNation) {
+    for (short majorNation = 0; majorNation < kMajorNationCount; ++majorNation) {
       if (g_apTerrainTypeDescriptorTable[majorNation] == 0) {
         continue;
       }
-      TNumberText* cell = static_cast<TNumberText*>(
-          minorPanel->ResolveControlByTag(g_majorTreatyCellTags[majorNation]));
+      TNumberText* cell =
+          static_cast<TNumberText*>(minorPanel->FindSubView(g_majorTreatyCellTags[majorNation]));
       if (cell == 0) {
-        FailNilPointerWithAssert(s_SourcePathUTestDialogs_0069A7F8, 0x258);
+        FailNilPointerWithAssert(s_SourcePathUTestDialogs, 0x258);
       }
       cell->SetControlValue(
-          g_pDiplomacyTurnStateManager
-              ->relationStandingScores[majorNation * kNationSlotCount + (minorIndex + 7)],
-          0);
+          g_pDiplomacyTurnStateManager->GetRelationship(majorNation, (minorIndex + 7)), 0);
       cell->ViewEnable(static_cast<signed char>(g_bRandomMapDeveloperCheatFlag), 0);
     }
   }
 
   // Major-nation name strips.
-  TView* majorNames1 = ResolveControlByTag(kControlTagWor1);
+  TView* majorNames1 = FindSubView(kControlTagWor1);
   if (majorNames1 == 0) {
-    FailNilPointerWithAssert(s_SourcePathUTestDialogs_0069A7F8, 0x261);
+    FailNilPointerWithAssert(s_SourcePathUTestDialogs, 0x261);
   }
-  TView* majorNames2 = ResolveControlByTag(kControlTagWor2);
+  TView* majorNames2 = FindSubView(kControlTagWor2);
   if (majorNames2 == 0) {
-    FailNilPointerWithAssert(s_SourcePathUTestDialogs_0069A7F8, 0x263);
+    FailNilPointerWithAssert(s_SourcePathUTestDialogs, 0x263);
   }
-  for (short majorNation = 0; majorNation < 7; ++majorNation) {
+  for (short majorNation = 0; majorNation < kMajorNationCount; ++majorNation) {
     if (g_apTerrainTypeDescriptorTable[majorNation] == 0) {
       continue;
     }
     g_apTerrainTypeDescriptorTable[majorNation]->FormatOverlayTerrainLabelText(&label);
     TStaticText* nameControl =
-        static_cast<TStaticText*>(majorNames1->ResolveControlByTag(nameTags[majorNation]));
+        static_cast<TStaticText*>(majorNames1->FindSubView(nameTags[majorNation]));
     if (nameControl == 0) {
-      FailNilPointerWithAssert(s_SourcePathUTestDialogs_0069A7F8, 0x26c);
+      FailNilPointerWithAssert(s_SourcePathUTestDialogs, 0x26c);
     }
     nameControl->SetTextAndMaybeRefresh(&label, false);
-    nameControl =
-        static_cast<TStaticText*>(majorNames2->ResolveControlByTag(nameTags[majorNation]));
+    nameControl = static_cast<TStaticText*>(majorNames2->FindSubView(nameTags[majorNation]));
     if (nameControl == 0) {
-      FailNilPointerWithAssert(s_SourcePathUTestDialogs_0069A7F8, 0x26f);
+      FailNilPointerWithAssert(s_SourcePathUTestDialogs, 0x26f);
     }
     nameControl->SetTextAndMaybeRefresh(&label, false);
   }
 
   // Minor-nation name columns: 'col1' lists minors 7..14, 'col2' minors 15..22.
-  TView* minorNames1 = ResolveControlByTag(kControlTagCol1);
+  TView* minorNames1 = FindSubView(kControlTagCol1);
   if (minorNames1 == 0) {
-    FailNilPointerWithAssert(s_SourcePathUTestDialogs_0069A7F8, 0x274);
+    FailNilPointerWithAssert(s_SourcePathUTestDialogs, 0x274);
   }
-  TView* minorNames2 = ResolveControlByTag(kControlTagCol2);
+  TView* minorNames2 = FindSubView(kControlTagCol2);
   if (minorNames2 == 0) {
-    FailNilPointerWithAssert(s_SourcePathUTestDialogs_0069A7F8, 0x276);
+    FailNilPointerWithAssert(s_SourcePathUTestDialogs, 0x276);
   }
   for (short row = 0; row < 8; ++row) {
     if (g_apTerrainTypeDescriptorTable[row + 7] != 0) {
       g_apTerrainTypeDescriptorTable[row + 7]->FormatOverlayTerrainLabelText(&label);
-      TStaticText* rowControl =
-          static_cast<TStaticText*>(minorNames1->ResolveControlByTag(nameTags[row]));
+      TStaticText* rowControl = static_cast<TStaticText*>(minorNames1->FindSubView(nameTags[row]));
       if (rowControl == 0) {
-        FailNilPointerWithAssert(s_SourcePathUTestDialogs_0069A7F8, 0x27f);
+        FailNilPointerWithAssert(s_SourcePathUTestDialogs, 0x27f);
       }
       rowControl->SetTextAndMaybeRefresh(&label, false);
     }
     if (g_apTerrainTypeDescriptorTable[row + 15] != 0) {
       g_apTerrainTypeDescriptorTable[row + 15]->FormatOverlayTerrainLabelText(&label);
-      TStaticText* rowControl =
-          static_cast<TStaticText*>(minorNames2->ResolveControlByTag(nameTags[row]));
+      TStaticText* rowControl = static_cast<TStaticText*>(minorNames2->FindSubView(nameTags[row]));
       if (rowControl == 0) {
-        FailNilPointerWithAssert(s_SourcePathUTestDialogs_0069A7F8, 0x287);
+        FailNilPointerWithAssert(s_SourcePathUTestDialogs, 0x287);
       }
       rowControl->SetTextAndMaybeRefresh(&label, false);
     }

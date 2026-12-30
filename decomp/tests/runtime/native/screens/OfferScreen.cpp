@@ -94,26 +94,39 @@ RuntimeActionResult OfferScreen::PoseOfferToSelf(short nationSlot, short resourc
   return RuntimeActionResult::Success();
 }
 
+CString OfferScreen::OfferText() const {
+  CString text;
+  TView* paragraph = Find(kControlTagOffe);
+  if (paragraph != 0 && paragraph->IsKindOf(RUNTIME_CLASS(TStaticText))) {
+    static_cast<TStaticText*>(paragraph)->CopyTextTo(&text);
+  }
+  return text;
+}
+
+bool OfferScreen::HasOffer() const {
+  // The desk and its enabled buttons can precede the first deal. PoseOfferSheet
+  // fills the paragraph only when there is an offer for a player to answer.
+  return !OfferText().IsEmpty();
+}
+
 bool OfferScreen::OfferTextNamesNation(short nationSlot) const {
-  TView* paragraph = offerDesk != 0 ? offerDesk->ResolveControlByTag(kControlTagOffe) : 0;
-  if (paragraph == 0 || paragraph->IsKindOf(RUNTIME_CLASS(TStaticText)) == 0 || g_pSimMgr == 0) {
+  if (g_pSimMgr == 0) {
     return false;
   }
-  CString displayed;
-  static_cast<TStaticText*>(paragraph)->CopyTextTo(&displayed);
-  CString sellerName = g_pSimMgr->LoadNormalizedCredentialName(nationSlot);
+  CString displayed = OfferText();
+  CString sellerName = g_pSimMgr->GetCountryName(nationSlot);
   return displayed.GetLength() != 0 && sellerName.GetLength() != 0 &&
          displayed.Find(static_cast<LPCSTR>(sellerName)) >= 0;
 }
 
 bool OfferScreen::SeasonLabelIsWhite() const {
-  TView* season = offerDesk != 0 ? offerDesk->ResolveControlByTag(kControlTagSeas) : 0;
+  TView* season = offerDesk != 0 ? offerDesk->FindSubView(kControlTagSeas) : 0;
   return season != 0 && season->IsKindOf(RUNTIME_CLASS(TDropShadowText)) != 0 &&
-         static_cast<TDropShadowText*>(season)->textStyle78.textColor == kSeasonLabelColor;
+         static_cast<TDropShadowText*>(season)->textStyle.textColor == kSeasonLabelColor;
 }
 
 bool OfferScreen::PurchaseDefaultsTo(int amount) const {
-  TView* purchase = offerDesk != 0 ? offerDesk->ResolveControlByTag(kControlTagPurc) : 0;
+  TView* purchase = offerDesk != 0 ? offerDesk->FindSubView(kControlTagPurc) : 0;
   if (purchase == 0 || purchase->IsKindOf(RUNTIME_CLASS(TNumberText)) == 0) {
     return false;
   }
@@ -123,7 +136,7 @@ bool OfferScreen::PurchaseDefaultsTo(int amount) const {
 }
 
 TDealTabControl* OfferScreen::Bookmarks() const {
-  TView* strip = offerDesk != 0 ? offerDesk->ResolveControlByTag(kControlTagTabs) : 0;
+  TView* strip = offerDesk != 0 ? offerDesk->FindSubView(kControlTagTabs) : 0;
   return strip != 0 && strip->IsKindOf(RUNTIME_CLASS(TDealTabControl)) != 0
              ? static_cast<TDealTabControl*>(strip)
              : 0;

@@ -32,52 +32,52 @@ void TShipView::IShipView(TView* panel, int* offsetLayout, int* sizeLayout, int 
                           int sizeDeterminerY, TShip* ship, TTaskForce* taskForce) {
   InitializeUiResourceEntryFrameAndParent(0, panel, offsetLayout, sizeLayout, sizeDeterminerX,
                                           sizeDeterminerY, 0);
-  shipNode60 = ship;
-  field64 = taskForce;
+  shipNode = ship;
+  this->taskForce = taskForce;
 }
 
 // FUNCTION: IMPERIALISM 0x005654e0
 void TShipView::Draw(RECT* rectBuffer) {
   (void)rectBuffer; // dead parameter in this override, like the other Draws
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xa, 0x2b6a);
+  ApplyTextStyle(0, 0xa, 0x2b6a);
 
   CString statusLine;
   CString label;
 
-  InitializeUiTextStyleDescriptorAndApplyQuickDraw(2, 0xc, 0x2b6a, 3);
-  label = shipNode60->name;
+  SetTextStyleAndApply(2, 0xc, 0x2b6a, 3);
+  label = shipNode->name;
 
   CString orderStatusStrings[8];
   for (int i = 0; i < 8; ++i) {
     g_pSimMgr->GetString(0x2760, i, &orderStatusStrings[i]);
   }
-  statusLine =
-      orderStatusStrings[g_ShipOrderStatusStringIndexByResourceType_0065c7f8[shipNode60->type]];
-  statusLine += s_szSpaceSeparator_00695794 + label;
+  statusLine = orderStatusStrings[g_ShipOrderStatusStringIndexByResourceType[shipNode->type]];
+  statusLine += s_szSpaceSeparator + label;
 
   SetQuickDrawTextOriginWithContextOffset(0x50, 0x18);
   SetQuickDrawFillColor(0);
   SetQuickDrawStrokeColor(0xffffff);
   DrawTextWithCachedQuickDrawStyleState(&statusLine);
 
-  if (shipNode60->admiral != 0) {
-    ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 9, 0x2b6a);
-    CString admiralLine = s_szAdmiralPrefix_0069578c + shipNode60->admiral->displayName;
+  if (shipNode->admiral != 0) {
+    ApplyTextStyle(0, 9, 0x2b6a);
+    CString admiralLine = s_szAdmiralPrefix + shipNode->admiral->displayName;
     label = admiralLine;
     SetQuickDrawTextOriginWithContextOffset(0x50, 0xc);
     DrawTextWithCachedQuickDrawStyleState(&label);
   }
 
-  short normBase = shipNode60->GetMaxStrength();
-  short levelBucket = static_cast<short>(shipNode60->strength * 20 / normBase) + 1;
+  short normBase = shipNode->GetMaxStrength();
+  short levelBucket = static_cast<short>(shipNode->strength * 20 / normBase) + 1;
   if (levelBucket > 0x14) {
     levelBucket = 0x14;
   }
   // Level-bucket row within the icon strip: <5 -> row 0x1a, 5-14 -> row 18, >14 -> row 10.
   short rowBucket = (levelBucket < 5) ? 0x1a : ((levelBucket > 0xe) ? 10 : 18);
 
-  TQuickDrawBlitSurface* iconStripSurface = g_pMacViewMgr->atlas694[0]->GetBlitSurface();
+  TQuickDrawBlitSurface* iconStripSurface =
+      g_pMacViewMgr->tileOverlayStripWorlds[0]->GetBlitSurface();
   RECT srcRect = {0, rowBucket, levelBucket * 4 - 1, rowBucket + 7};
   RECT dstRect = {0x52, 0x1e, levelBucket * 4 + 0x51, 0x25};
   UpdatePaletteIndexWithDefaultFallback(0x10);
@@ -94,30 +94,30 @@ void TShipView::Draw(RECT* rectBuffer) {
 // FUNCTION: IMPERIALISM 0x005658d0
 void TShipView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (sourceHandler->controlTag == kControlTagChec) {
-    TMapOrderChildLinkNode* node = field64->shipList->FindNodeMatching(shipNode60);
+    TMapOrderChildLinkNode* node = taskForce->shipList->FindNodeMatching(shipNode);
     int delta;
     if (node->active == 0) {
-      field64->Select(shipNode60, true);
+      taskForce->Select(shipNode, true);
       delta = 1;
     } else {
-      field64->Select(shipNode60, false);
+      taskForce->Select(shipNode, false);
       delta = -1;
     }
 
-    TMapUberPicture* mapUber = g_pViewMgr->mapUberPictureF0;
+    TMapUberPicture* mapUber = g_pViewMgr->mapUberPicture;
     TView* categoryControl = mapUber->categoryPages[mapUber->activeUnitCategoryIndex];
-    if (categoryControl != nullptr) {
-      short resourceType = shipNode60->GetToolbarSlot();
+    if (categoryControl != NULL) {
+      short resourceType = shipNode->GetToolbarSlot();
       TShipFractionCluster* shipFraction = static_cast<TShipFractionCluster*>(
-          categoryControl->ResolveControlByTag(kControlTagCls0 + resourceType));
+          categoryControl->FindSubView(kControlTagCls0 + resourceType));
       if (delta > 0) {
         if (shipFraction->selectedShipCount < shipFraction->availableShipCount) {
-          short newValue = static_cast<short>(shipFraction->selectedShipCount + 1);
+          short newValue = shipFraction->selectedShipCount + 1;
           shipFraction->selectedShipCount = newValue;
           shipFraction->shipCountButton->SetValue(newValue, true);
         }
       } else if (shipFraction->selectedShipCount > 0) {
-        short newValue = static_cast<short>(shipFraction->selectedShipCount - 1);
+        short newValue = shipFraction->selectedShipCount - 1;
         shipFraction->selectedShipCount = newValue;
         shipFraction->shipCountButton->SetValue(newValue, true);
       }
@@ -130,33 +130,32 @@ void TShipView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* eve
 
 // FUNCTION: IMPERIALISM 0x00565a40
 void TShipView::RenameShip() {
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventNameUnit));
-  if (node == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUOceanViews_00698650, 0x203);
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventNameUnit);
+  if (node == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUOceanViews, 0x203);
   }
 
   TextStyle style;
   BuildUiTextStyleDescriptor(&style, 0, 0xc, 0x2b6a);
 
-  TStaticText* titleControl = static_cast<TStaticText*>(node->ResolveControlByTag(kControlTagTitl));
+  TStaticText* titleControl = static_cast<TStaticText*>(node->FindSubView(kControlTagTitl));
   titleControl->AssertValid();
   titleControl->SetTextWithStrListID(0x2746, 5, true);
-  titleControl->textStyle78 = style;
+  titleControl->textStyle = style;
 
-  TEditText* nameControl = static_cast<TEditText*>(node->ResolveControlByTag(kControlTagName));
+  TEditText* nameControl = static_cast<TEditText*>(node->FindSubView(kControlTagName));
   nameControl->AssertValid();
   CString editedName;
-  editedName = shipNode60->name;
+  editedName = shipNode->name;
   nameControl->InitDialogWindowAndSyncTitleIfChanged(&editedName, 1);
-  nameControl->textStyle78 = style;
+  nameControl->textStyle = style;
 
   int modalResult = node->PoseModally();
   nameControl->GetCurrentText(&editedName);
   node->Close();
   node->Free();
   if (modalResult == kControlTagOkay) {
-    shipNode60->name = editedName;
+    shipNode->name = editedName;
   }
   RefreshControl();
 }

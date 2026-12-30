@@ -45,15 +45,15 @@ IMPLEMENT_DYNCREATE(TCity, TObject)
 TCity::TCity() {
   homeTownMarker = 0;
   trackedOrderList = 0;
-  eventQueue274 = 0;
-  for (int productionSlot = 0; productionSlot < 0x10; ++productionSlot) {
-    productionOrderTable1dc[productionSlot] = 0;
+  eventQueue = 0;
+  for (int productionSlot = 0; productionSlot < 16; ++productionSlot) {
+    productionOrderTable[productionSlot] = 0;
     productionAccum[productionSlot] = 0;
     productionFlags[productionSlot] = 0;
   }
   populationGrowthPenaltyTicks = 0;
-  foodSubstitutionCount06 = 0;
-  starvationPopulationLoss08 = 0;
+  foodSubstitutionCount = 0;
+  starvationPopulationLoss = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004b2550
@@ -61,26 +61,24 @@ TCity::~TCity() {}
 
 // FUNCTION: IMPERIALISM 0x004b2570
 void TCity::ICity(TGreatPower* ownerNation) {
-  ownerNationAc = ownerNation;
-  powerPlantUpgradeQueuedFlag = 0;
-  memset(reservedByType7e, 0, sizeof(reservedByType7e));
-  memset(&cityStockCotton, 0, sizeof(short) * 0x17);
+  this->ownerNation = ownerNation;
+  powerPlantUpgradeQueuedFlag = false;
+  memset(reservedByType, 0, sizeof(reservedByType));
+  memset(stockByType, 0, sizeof(stockByType));
   memset(unmetResourceRetryCount, 0,
-         sizeof(unmetResourceRetryCount) + sizeof(consumedProductionInputByType2a6));
+         sizeof(unmetResourceRetryCount) + sizeof(consumedProductionInputByType));
 
-  for (int productionSlot = 0; productionSlot < 0x10; ++productionSlot) {
-    productionAccum[productionSlot] = static_cast<short>(productionAccum[productionSlot] -
-                                                         productionOrderTable1dc[productionSlot]);
-    productionOrderTable1dc[productionSlot] = 0;
-    productionFlags[productionSlot] = 0;
-    production22c[productionSlot] = 0;
-    production24c[productionSlot] = 0;
+  for (int productionSlot = 0; productionSlot < 16; ++productionSlot) {
+    productionAccum[productionSlot] =
+        static_cast<short>(productionAccum[productionSlot] - productionOrderTable[productionSlot]);
+    productionOrderTable[productionSlot] = 0;
+    TCity::SetBuildingWindowState(productionSlot, 0, 0, 0);
   }
 
   int regionCount = ownerNation->ownedRegionList->GetSize();
   int regionsPerCapacity = ownerNation->pendingActionStatus.byAction[9] >= '3' ? 3 : 4;
-  short capacity = static_cast<short>(regionCount / regionsPerCapacity);
-  productionAccum[0x0f] = capacity > 1 ? capacity : 1;
+  short capacity = regionCount / regionsPerCapacity;
+  productionAccum[15] = capacity > 1 ? capacity : 1;
 
   if (g_pSimMgr->difficultyLevel < kDifficultyNormal && ownerNation->diplomacyEligibility != 0) {
     static const short kInitialProductionBySlot[6] = {2, 1, 2, 1, 2, 1};
@@ -88,31 +86,31 @@ void TCity::ICity(TGreatPower* ownerNation) {
       short initialProduction = kInitialProductionBySlot[productionSlot];
       productionAccum[productionSlot] =
           static_cast<short>(productionAccum[productionSlot] +
-                             (initialProduction - productionOrderTable1dc[productionSlot]));
-      productionOrderTable1dc[productionSlot] = initialProduction;
+                             (initialProduction - productionOrderTable[productionSlot]));
+      productionOrderTable[productionSlot] = initialProduction;
     }
   }
 
-  lowProductionFlag = 0;
-  lowStockFlag = 0;
-  serializedState0a = 0;
-  powerAvailableB4 = 0;
+  lowProductionFlag = false;
+  lowStockFlag = false;
+  serializedState = 0;
+  powerAvailable = 0;
 
   productionSummary = new TPopulationMgr();
   productionSummary->IPopulationMgr(this);
-  memset(orderSlots, 0, 0xf4);
+  memset(orderSlots, 0, 244);
 
   TItemOrder* itemOrder = new TItemOrder();
   itemOrder->IItemOrder(this, 0x0b, 4, 3, 2);
-  orderSlots[0x0b] = itemOrder;
+  orderSlots[11] = itemOrder;
 
   itemOrder = new TItemOrder();
   itemOrder->IItemOrder(this, 0x0f, 0x0b, -1, 3);
-  orderSlots[0x0f] = itemOrder;
+  orderSlots[15] = itemOrder;
 
   itemOrder = new TItemOrder();
   itemOrder->IItemOrder(this, 0x10, 0x0b, -1, 3);
-  orderSlots[0x10] = itemOrder;
+  orderSlots[16] = itemOrder;
 
   itemOrder = new TItemOrder();
   itemOrder->IItemOrder(this, 9, 2, -1, 4);
@@ -124,15 +122,15 @@ void TCity::ICity(TGreatPower* ownerNation) {
 
   itemOrder = new TItemOrder();
   itemOrder->IItemOrder(this, 0x0c, 6, -1, 6);
-  orderSlots[0x0c] = itemOrder;
+  orderSlots[12] = itemOrder;
 
   itemOrder = new TItemOrder();
   itemOrder->IItemOrder(this, 0x0d, 8, -1, 1);
-  orderSlots[0x0d] = itemOrder;
+  orderSlots[13] = itemOrder;
 
   itemOrder = new TItemOrder();
   itemOrder->IItemOrder(this, 0x0e, 9, -1, 5);
-  orderSlots[0x0e] = itemOrder;
+  orderSlots[14] = itemOrder;
 
   TOrItemOrder* orItemOrder = new TOrItemOrder();
   orItemOrder->IOrItemOrder(this, 8, 1, 0, 0);
@@ -169,11 +167,11 @@ void TCity::ICity(TGreatPower* ownerNation) {
 
   TTrainingOrder* trainingOrder = new TTrainingOrder();
   trainingOrder->ITrainingOrder(this, 1);
-  orderSlots[0x17] = trainingOrder;
+  orderSlots[23] = trainingOrder;
 
   trainingOrder = new TTrainingOrder();
   trainingOrder->ITrainingOrder(this, 2);
-  orderSlots[0x18] = trainingOrder;
+  orderSlots[24] = trainingOrder;
 
   for (int shipSlot = 0; shipSlot < 8; ++shipSlot) {
     TShipOrder* shipOrder = new TShipOrder();
@@ -201,14 +199,14 @@ void TCity::ICity(TGreatPower* ownerNation) {
 
   trackedOrderList = new TTaskList();
   trackedOrderList->ITaskList();
-  eventQueue274 = new TPtrList();
-  eventQueue274->recordSize14 = 4;
+  eventQueue = new TPtrList();
+  eventQueue->recordSize = 4;
 
   cityPhaseCounter = 0;
   memset(militaryRecruitCountByKind, 0, sizeof(militaryRecruitCountByKind));
   memset(civilianRecruitCountByKind, 0, sizeof(civilianRecruitCountByKind));
-  memset(orderCountByType5c, 0, sizeof(orderCountByType5c));
-  rollingItemProductionScore78 = 0;
+  memset(orderCountByType, 0, sizeof(orderCountByType));
+  rollingItemProductionScore = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004b30a0
@@ -225,38 +223,38 @@ void TCity::ReadFrom(TStream* stream) {
   stream->ReadBytes(&lowProductionFlag, 1);
   stream->ReadBytes(&lowStockFlag, 1);
   stream->ReadBytes(productionFlags, productionSlotCount);
-  stream->ReadBytes(&foodSubstitutionCount06, 2);
-  stream->ReadBytes(&starvationPopulationLoss08, 2);
-  stream->ReadBytes(&serializedState0a, 2);
+  stream->ReadBytes(&foodSubstitutionCount, 2);
+  stream->ReadBytes(&starvationPopulationLoss, 2);
+  stream->ReadBytes(&serializedState, 2);
   stream->ReadBytes(&cityPhaseCounter, 2);
-  stream->ReadBytes(&powerAvailableB4, 2);
+  stream->ReadBytes(&powerAvailable, 2);
   stream->ReadBytes(militaryRecruitCountByKind, sizeof(militaryRecruitCountByKind));
   SwapShortArrayBytes(militaryRecruitCountByKind, kMilitaryUnitKindCount);
   stream->ReadBytes(civilianRecruitCountByKind, sizeof(civilianRecruitCountByKind));
   SwapShortArrayBytes(civilianRecruitCountByKind, kCivilianUnitKindCount);
-  stream->ReadBytes(orderCountByType5c, sizeof(orderCountByType5c));
-  SwapShortArrayBytes(orderCountByType5c, 0x0e);
-  stream->ReadBytes(&cityStockCotton, sizeof(short) * 0x17);
-  SwapShortArrayBytes(&cityStockCotton, 0x17);
-  stream->ReadBytes(productionOrderTable1dc, productionSlotCount * 2);
-  SwapShortArrayBytes(productionOrderTable1dc, productionSlotCount);
+  stream->ReadBytes(orderCountByType, sizeof(orderCountByType));
+  SwapShortArrayBytes(orderCountByType, 14);
+  stream->ReadBytes(stockByType, sizeof(stockByType));
+  SwapShortArrayBytes(stockByType, kResourceKindCount);
+  stream->ReadBytes(productionOrderTable, productionSlotCount * 2);
+  SwapShortArrayBytes(productionOrderTable, productionSlotCount);
   stream->ReadBytes(productionAccum, productionSlotCount * 2);
   SwapShortArrayBytes(productionAccum, productionSlotCount);
   stream->ReadBytes(unmetResourceRetryCount, sizeof(unmetResourceRetryCount));
-  SwapShortArrayBytes(unmetResourceRetryCount, 0x17);
-  stream->ReadBytes(reservedByType7e, sizeof(reservedByType7e));
-  SwapShortArrayBytes(reservedByType7e, 0x17);
-  stream->ReadBytes(production22c, productionSlotCount * 2);
-  SwapShortArrayBytes(production22c, productionSlotCount);
-  stream->ReadBytes(production24c, productionSlotCount * 2);
-  SwapShortArrayBytes(production24c, productionSlotCount);
-  stream->ReadBytes(consumedProductionInputByType2a6, sizeof(consumedProductionInputByType2a6));
-  SwapShortArrayBytes(consumedProductionInputByType2a6, 0x17);
+  SwapShortArrayBytes(unmetResourceRetryCount, 23);
+  stream->ReadBytes(reservedByType, sizeof(reservedByType));
+  SwapShortArrayBytes(reservedByType, 23);
+  stream->ReadBytes(buildingWindowX, productionSlotCount * 2);
+  SwapShortArrayBytes(buildingWindowX, productionSlotCount);
+  stream->ReadBytes(buildingWindowY, productionSlotCount * 2);
+  SwapShortArrayBytes(buildingWindowY, productionSlotCount);
+  stream->ReadBytes(consumedProductionInputByType, sizeof(consumedProductionInputByType));
+  SwapShortArrayBytes(consumedProductionInputByType, 23);
 
   if (g_nSaveFormatVersion > 0x27) {
-    stream->ReadBytes(&rollingItemProductionScore78, 4);
+    stream->ReadBytes(&rollingItemProductionScore, 4);
   } else {
-    rollingItemProductionScore78 = 0;
+    rollingItemProductionScore = 0;
   }
 
   productionSummary->ReadFrom(stream);
@@ -296,7 +294,7 @@ void TCity::ReadFrom(TStream* stream) {
     }
     trackedOrderList->AddTask(task);
   }
-  eventQueue274->ReadFrom(stream);
+  eventQueue->ReadFrom(stream);
 }
 
 // FUNCTION: IMPERIALISM 0x004b35d0
@@ -306,37 +304,37 @@ void TCity::WriteTo(TStream* stream) {
   stream->WriteBytes(&lowProductionFlag, 1);
   stream->WriteBytes(&lowStockFlag, 1);
   stream->WriteBytes(productionFlags, sizeof(productionFlags));
-  stream->WriteBytes(&foodSubstitutionCount06, 2);
-  stream->WriteBytes(&starvationPopulationLoss08, 2);
-  stream->WriteBytes(&serializedState0a, 2);
+  stream->WriteBytes(&foodSubstitutionCount, 2);
+  stream->WriteBytes(&starvationPopulationLoss, 2);
+  stream->WriteBytes(&serializedState, 2);
   stream->WriteBytes(&cityPhaseCounter, 2);
-  stream->WriteBytes(&powerAvailableB4, 2);
+  stream->WriteBytes(&powerAvailable, 2);
   WriteShortArrayElems(stream, militaryRecruitCountByKind, kMilitaryUnitKindCount);
   WriteShortArrayElems(stream, civilianRecruitCountByKind, kCivilianUnitKindCount);
-  WriteShortArrayElems(stream, orderCountByType5c, 0x0e);
-  WriteShortArrayElems(stream, &cityStockCotton, 0x17);
-  WriteShortArrayElems(stream, productionOrderTable1dc, 0x10);
-  WriteShortArrayElems(stream, productionAccum, 0x10);
-  WriteShortArrayElems(stream, unmetResourceRetryCount, 0x17);
-  WriteShortArrayElems(stream, reservedByType7e, 0x17);
+  WriteShortArrayElems(stream, orderCountByType, 14);
+  WriteShortArrayElems(stream, stockByType, kResourceKindCount);
+  WriteShortArrayElems(stream, productionOrderTable, 16);
+  WriteShortArrayElems(stream, productionAccum, 16);
+  WriteShortArrayElems(stream, unmetResourceRetryCount, 23);
+  WriteShortArrayElems(stream, reservedByType, 23);
 
-  for (int productionSlot = 0; productionSlot < 0x10; ++productionSlot) {
-    short value = production22c[productionSlot];
+  for (int productionSlot = 0; productionSlot < 16; ++productionSlot) {
+    short value = buildingWindowX[productionSlot];
     SwapFirstTwoBytesInBuffer(&value);
     stream->WriteBytes(&value, 2);
   }
-  for (int accumulatedProductionSlot = 0; accumulatedProductionSlot < 0x10;
+  for (int accumulatedProductionSlot = 0; accumulatedProductionSlot < 16;
        ++accumulatedProductionSlot) {
-    short value = production24c[accumulatedProductionSlot];
+    short value = buildingWindowY[accumulatedProductionSlot];
     SwapFirstTwoBytesInBuffer(&value);
     stream->WriteBytes(&value, 2);
   }
-  WriteByteSwappedShortArrayToStream(stream, consumedProductionInputByType2a6, 0x17);
+  WriteByteSwappedShortArrayToStream(stream, consumedProductionInputByType, 0x17);
 
-  stream->WriteBytes(&rollingItemProductionScore78, 4);
+  stream->WriteBytes(&rollingItemProductionScore, 4);
   productionSummary->WriteTo(stream);
   TProductionOrder** orderCursor = orderSlots;
-  for (int orderSlot = 0; orderSlot < 0x3d; ++orderSlot) {
+  for (int orderSlot = 0; orderSlot < 61; ++orderSlot) {
     if (*orderCursor != 0) {
       (*orderCursor)->WriteTo(stream);
     }
@@ -350,281 +348,211 @@ void TCity::WriteTo(TStream* stream) {
     TObject* task = static_cast<TObject*>(trackedOrderList->GetEntryByOrdinal(taskOrdinal));
     task->WriteTo(stream);
   }
-  eventQueue274->WriteTo(stream);
+  eventQueue->WriteTo(stream);
 }
 
 // FUNCTION: IMPERIALISM 0x004b3a60
 void TCity::Free() {
-  if (this->productionSummary != 0) {
-    this->productionSummary->Free();
+  if (productionSummary != 0) {
+    productionSummary->Free();
   }
-  this->productionSummary = 0;
-  TProductionOrder** orderSlot = this->orderSlots;
-  int remaining = 0x3d;
-  do {
+  productionSummary = 0;
+  TProductionOrder** orderSlot = orderSlots;
+  for (int remaining = 0; remaining < 61; ++remaining) {
     if (*orderSlot != 0) {
       (*orderSlot)->Free();
     }
     *orderSlot = 0;
     ++orderSlot;
-    --remaining;
-  } while (remaining != 0);
-  if (this->trackedOrderList != 0) {
-    this->trackedOrderList->FreePayloadsAndDestroy();
   }
-  this->trackedOrderList = 0;
-  if (this->eventQueue274 != 0) {
-    this->eventQueue274->ReleasePtrList();
+  if (trackedOrderList != 0) {
+    trackedOrderList->FreeList();
   }
-  this->eventQueue274 = 0;
+  trackedOrderList = 0;
+  if (eventQueue != 0) {
+    eventQueue->FreeList();
+  }
+  eventQueue = 0;
   delete this;
 }
 
 // FUNCTION: IMPERIALISM 0x004b3b20
 void TCity::SetSelectedTownMarker(TTown* townMarker) {
-  this->homeTownMarker = townMarker;
+  homeTownMarker = townMarker;
 }
 
 // FUNCTION: IMPERIALISM 0x004b3b40
 void TCity::EndCityPhase() {
+  int i;
   ++cityPhaseCounter;
   VerifyStocks();
 
-  if (ownerNationAc->diplomacyEligibility == 0) {
-    short* stock = &cityStockCotton;
-    int remaining = 0x17;
-    do {
-      *stock = static_cast<short>(*stock + stock[-0x1c]);
-      ++stock;
-      --remaining;
-    } while (remaining != 0);
+  if (ownerNation->diplomacyEligibility == 0) {
+    for (i = 0; i < kResourceKindCount; ++i) {
+      stockByType[i] = static_cast<short>(stockByType[i] + reservedByType[i]);
+    }
   }
   VerifyStocks();
 
-  short* consumedInput = consumedProductionInputByType2a6;
-  int remaining = 0x17;
-  do {
-    consumedInput[-0xf8] = static_cast<short>(consumedInput[-0xf8] + *consumedInput);
-    *consumedInput = 0;
-    ++consumedInput;
-    --remaining;
-  } while (remaining != 0);
-
-  int previousProductionScore = rollingItemProductionScore78;
-  rollingItemProductionScore78 = 0;
-  TProductionOrder** order = orderSlots;
-  remaining = 0x19;
-  do {
-    if (*order != 0) {
-      (*order)->Produce();
-    }
-    ++order;
-    --remaining;
-  } while (remaining != 0);
-  rollingItemProductionScore78 =
-      (previousProductionScore * 9) / 10 + rollingItemProductionScore78 * 10;
-
-  TUnitOrder** buildOrder = buildOrderSlots + 9;
-  remaining = 9;
-  do {
-    if (*buildOrder != 0) {
-      (*buildOrder)->Produce();
-    }
-    ++buildOrder;
-    --remaining;
-  } while (remaining != 0);
-
-  order = trailingOrderSlots;
-  remaining = 10;
-  do {
-    if (*order != 0) {
-      (*order)->Produce();
-    }
-    ++order;
-    --remaining;
-  } while (remaining != 0);
-
-  if (powerPlantUpgradeQueuedFlag != 0) {
-    powerPlantUpgradeQueuedFlag = 0;
-    productionAccum[0x0b] =
-        static_cast<short>(productionAccum[0x0b] + (999 - productionOrderTable1dc[0x0b]));
-    productionOrderTable1dc[0x0b] = 999;
+  for (i = 0; i < kResourceKindCount; ++i) {
+    stockByType[i] = static_cast<short>(stockByType[i] + consumedProductionInputByType[i]);
+    consumedProductionInputByType[i] = 0;
   }
 
-  short* stock = &cityStockCotton;
-  remaining = 0x17;
-  do {
-    if (*stock > 9999) {
-      *stock = 9999;
+  int previousProductionScore = rollingItemProductionScore;
+  rollingItemProductionScore = 0;
+  for (i = 0; i < 25; ++i) {
+    if (orderSlots[i] != 0) {
+      orderSlots[i]->Produce();
     }
-    ++stock;
-    --remaining;
-  } while (remaining != 0);
+  }
+  rollingItemProductionScore = (previousProductionScore * 9) / 10 + rollingItemProductionScore * 10;
 
-  powerAvailableB4 = 0;
+  for (i = 9; i < 18; ++i) {
+    if (buildOrderSlots[i] != 0) {
+      buildOrderSlots[i]->Produce();
+    }
+  }
+
+  for (i = 0; i < 10; ++i) {
+    if (trailingOrderSlots[i] != 0) {
+      trailingOrderSlots[i]->Produce();
+    }
+  }
+
+  if (powerPlantUpgradeQueuedFlag) {
+    powerPlantUpgradeQueuedFlag = false;
+    productionAccum[11] =
+        static_cast<short>(productionAccum[0x0b] + (999 - productionOrderTable[11]));
+    productionOrderTable[11] = 999;
+  }
+
+  for (i = 0; i < kResourceKindCount; ++i) {
+    if (stockByType[i] > 9999) {
+      stockByType[i] = 9999;
+    }
+  }
+
+  powerAvailable = 0;
   productionSummary->StartProductionPhase();
   trailingOrderSlots[1]->Restock();
 
-  order = orderSlots + 8;
-  remaining = 9;
-  do {
-    (*order)->Restock();
-    ++order;
-    --remaining;
-  } while (remaining != 0);
+  for (i = 8; i < 17; ++i) {
+    orderSlots[i]->Restock();
+  }
 
   short capacity;
-  if (ownerNationAc->pendingActionStatus.byAction[9] >= '3') {
-    int regionCapacity = ownerNationAc->ownedRegionList->GetSize() / 3;
+  if (ownerNation->pendingActionStatus.byAction[9] >= '3') {
+    int regionCapacity = ownerNation->ownedRegionList->GetSize() / 3;
     if (regionCapacity > 1) {
-      capacity = static_cast<short>(ownerNationAc->ownedRegionList->GetSize() / 3);
+      capacity = static_cast<short>(ownerNation->ownedRegionList->GetSize() / 3);
     } else {
       capacity = 1;
     }
   } else {
-    int regionCapacity = ownerNationAc->ownedRegionList->GetSize() / 4;
+    int regionCapacity = ownerNation->ownedRegionList->GetSize() / 4;
     if (regionCapacity > 1) {
-      capacity = static_cast<short>(ownerNationAc->ownedRegionList->GetSize() / 4);
+      capacity = static_cast<short>(ownerNation->ownedRegionList->GetSize() / 4);
     } else {
       capacity = 1;
     }
   }
-  productionAccum[0x0f] = capacity;
-  productionAccum[0x0e] = productionOrderTable1dc[0x0e];
-  g_pViewMgr->RefreshCityProductionUi();
+  productionAccum[15] = capacity;
+  productionAccum[14] = productionOrderTable[14];
+  g_pViewMgr->UpdateCityScreen();
 }
 
 // FUNCTION: IMPERIALISM 0x004b3de0
 void TCity::PredictedNeeds() {
-  if (this->productionSummary->strength < 2) {
-    this->lowStockFlag = 0;
+  if (productionSummary->strength < 2) {
+    lowStockFlag = false;
   } else {
-    this->lowStockFlag = 1;
+    lowStockFlag = true;
   }
   short shortageCount = 3;
-  if (this->productionAccum[4] > 0) {
+  if (productionAccum[4] > 0) {
     shortageCount = 2;
   }
-  if (this->productionAccum[2] > 0) {
-    shortageCount = static_cast<short>(shortageCount - 1);
+  if (productionAccum[2] > 0) {
+    --shortageCount;
   }
-  if (this->productionAccum[0] > 0) {
-    shortageCount = static_cast<short>(shortageCount - 1);
+  if (productionAccum[0] > 0) {
+    --shortageCount;
   }
   if (shortageCount < 2) {
-    this->lowProductionFlag = 1;
+    lowProductionFlag = true;
   } else {
-    this->lowProductionFlag = 0;
+    lowProductionFlag = false;
   }
-  this->ownerNationAc->UpdateCountryStockpile(&this->cityStockCotton);
+  ownerNation->UpdateCountryStockpile(stockByType);
 }
 
 // FUNCTION: IMPERIALISM 0x004b3e70
 void TCity::ProduceUnits() {
-  TShipOrder** shipCursor = this->shipOrderSlots;
-  int remaining = 8;
-  do {
-    if (*shipCursor != 0) {
+  int i;
+  for (i = 0; i < 8; ++i) {
+    if (shipOrderSlots[i] != 0) {
       CString scratch;
-      short pendingCount = (*shipCursor)->quantity;
-      short tileId = (*shipCursor)->resourceTypeIndex;
+      short pendingCount = shipOrderSlots[i]->quantity;
+      short tileId = shipOrderSlots[i]->resourceTypeIndex;
       if (pendingCount != 0) {
-        if (!static_cast<bool>(TShip::GetTypeFirepower(tileId))) {
-          this->ownerNationAc->AnnounceLater(1, tileId, pendingCount);
+        if (TShip::GetTypeFirepower(tileId) == 0) {
+          ownerNation->AnnounceLater(1, tileId, pendingCount);
         } else {
-          this->ownerNationAc->AnnounceLater(0, tileId, pendingCount);
+          ownerNation->AnnounceLater(0, tileId, pendingCount);
         }
       }
     }
-    ++shipCursor;
-    --remaining;
-  } while (remaining != 0);
+  }
 
-  TUnitOrder** buildCursor = this->buildOrderSlots;
-  int buildRemaining = 0x12;
-  do {
-    if (*buildCursor != 0) {
-      (*buildCursor)->Produce();
+  for (i = 0; i < 18; ++i) {
+    if (buildOrderSlots[i] != 0) {
+      buildOrderSlots[i]->Produce();
     }
-    ++buildCursor;
-    --buildRemaining;
-  } while (buildRemaining != 0);
+  }
 
-  shipCursor = this->shipOrderSlots;
-  remaining = 8;
-  do {
-    if (*shipCursor != 0) {
-      (*shipCursor)->Produce();
+  for (i = 0; i < 8; ++i) {
+    if (shipOrderSlots[i] != 0) {
+      shipOrderSlots[i]->Produce();
     }
-    ++shipCursor;
-    --remaining;
-  } while (remaining != 0);
+  }
 }
 
 // FUNCTION: IMPERIALISM 0x004b3fb0
 void TCity::AddPurchasedItems(short* needVector) {
-  short* needCursor = &this->cityStockCotton;
-  int count = 7;
-  short* sourceCursor = needVector;
-  do {
-    *needCursor = static_cast<short>(*needCursor + *sourceCursor);
-    ++sourceCursor;
-    ++needCursor;
-    --count;
-  } while (count != 0);
-  sourceCursor = needVector + 7;
-  needCursor = &this->cityStockCannedFoodC4;
-  count = 6;
-  do {
-    *needCursor = static_cast<short>(*needCursor + *sourceCursor);
-    ++sourceCursor;
-    ++needCursor;
-    --count;
-  } while (count != 0);
-  needCursor = &this->cityStockClothing;
-  sourceCursor = needVector + 0x0d;
-  count = 4;
-  do {
-    *needCursor = static_cast<short>(*needCursor + *sourceCursor);
-    ++sourceCursor;
-    ++needCursor;
-    --count;
-  } while (count != 0);
+  int i;
+  for (i = kResourceCotton; i <= kResourceOil; ++i) {
+    stockByType[i] = static_cast<short>(stockByType[i] + needVector[i]);
+  }
+  for (i = kResourceFood; i < kResourceClothing; ++i) {
+    stockByType[i] = static_cast<short>(stockByType[i] + needVector[i]);
+  }
+  for (i = kResourceClothing; i <= kResourceArms; ++i) {
+    stockByType[i] = static_cast<short>(stockByType[i] + needVector[i]);
+  }
 }
 
 // FUNCTION: IMPERIALISM 0x004b4040
 void TCity::AddTransportedItems(short* amounts) {
-  short* needCursor = &this->cityStockCotton;
-  int count = 0x17;
-  do {
-    short amount = *amounts;
-    ++amounts;
-    *needCursor = static_cast<short>(*needCursor + amount);
-    ++needCursor;
-    --count;
-  } while (count != 0);
-  this->cityStockGoldE2 = 0;
-  this->cityStockGems = 0;
+  for (int i = 0; i < kResourceKindCount; ++i) {
+    stockByType[i] = static_cast<short>(stockByType[i] + amounts[i]);
+  }
+  stockByType[kResourceGold] = 0;
+  stockByType[kResourceGems] = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004b4090
 void TCity::AddTransportedItems() {
-  int count = 0x17;
-  short* needCursor = &this->cityStockCotton;
-  short* targetCursor = this->ownerNationAc->needTargetByType;
-  do {
-    *needCursor = static_cast<short>(*needCursor + *targetCursor);
-    --count;
-    ++needCursor;
-    ++targetCursor;
-  } while (count != 0);
-  this->cityStockGoldE2 = 0;
-  this->cityStockGems = 0;
+  for (int i = 0; i < kResourceKindCount; ++i) {
+    stockByType[i] = static_cast<short>(stockByType[i] + ownerNation->needTargetByType[i]);
+  }
+  stockByType[kResourceGold] = 0;
+  stockByType[kResourceGems] = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004b40e0
 short TCity::DirectTransport(short needIndex, short amount) {
-  TGreatPower* owner = this->ownerNationAc;
+  TGreatPower* owner = ownerNation;
   short surplus =
       static_cast<short>(owner->needCurrentByType[needIndex] - owner->needTargetByType[needIndex]);
   if (surplus < amount) {
@@ -633,52 +561,48 @@ short TCity::DirectTransport(short needIndex, short amount) {
   if (static_cast<short>(owner->transportCapacity - owner->reservedTransportCapacity) < amount) {
     amount = static_cast<short>(owner->transportCapacity - owner->reservedTransportCapacity);
   }
-  this->CityStockByType(needIndex) = static_cast<short>(this->CityStockByType(needIndex) + amount);
-  this->ownerNationAc->UpdateNeedTargetAndAccumulateOverCap(
+  stockByType[needIndex] = static_cast<short>(stockByType[needIndex] + amount);
+  ownerNation->UpdateNeedTargetAndAccumulateOverCap(
       needIndex, static_cast<short>(owner->needTargetByType[needIndex] + amount));
   return amount;
 }
 
 // FUNCTION: IMPERIALISM 0x004b4180
 void TCity::VerifyStocks() {
-  int count = 0x17;
-  short* needCursor = &this->cityStockCotton;
-  do {
-    if (*needCursor < 0) {
-      bool dispatchGate = this->ownerNationAc->IsRemote();
+  for (int i = 0; i < kResourceKindCount; ++i) {
+    if (stockByType[i] < 0) {
+      bool dispatchGate = ownerNation->IsRemote();
       if ((!dispatchGate || g_pSimMgr->multiplayerSessionRole != kSessionRoleClient) &&
-          !g_Sanitize_City_Counter_Value_006A24D4) {
-        TemporarilyClearAndRestoreUiInvalidationFlag("D:\\Ambit\\Cross\\UCity.cpp", 0x47f);
+          !g_Sanitize_City_Counter_Value) {
+        ReportAssertionFailure("D:\\Ambit\\Cross\\UCity.cpp", 0x47f);
       }
-      *needCursor = 0;
+      stockByType[i] = 0;
     }
-    ++needCursor;
-    --count;
-  } while (count != 0);
+  }
 }
 
 // FUNCTION: IMPERIALISM 0x004b4210
 void TCity::MouseTrap() {}
 
 // FUNCTION: IMPERIALISM 0x004b4230
-int TCity::GetOwnerNeedCapA6() {
-  if (this->ownerNationAc != 0) {
-    return this->ownerNationAc->transportCapacity;
+int TCity::GetRollingStock() {
+  if (ownerNation != 0) {
+    return ownerNation->transportCapacity;
   }
   return 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004b4260
-void TCity::SetOwnerNeedCapA6(short value) {
-  this->ownerNationAc->transportCapacity = value;
+void TCity::SetRollingStock(short value) {
+  ownerNation->transportCapacity = value;
 }
 
 // FUNCTION: IMPERIALISM 0x004b4290
-int TCity::ComputeAverageWeightWord1TimesTenFromResourceCounts() {
+int TCity::GetMerchantMarineDeciSpeed() {
   int weightedSum = 0;
   int totalCount = 0;
-  for (int type = 0; type < 0xe; ++type) {
-    short count = orderCountByType5c[type];
+  for (int type = 0; type < 14; ++type) {
+    short count = orderCountByType[type];
     weightedSum += TShip::GetTypeSailingSpeed(type) * count;
     totalCount += count;
   }
@@ -689,11 +613,11 @@ int TCity::ComputeAverageWeightWord1TimesTenFromResourceCounts() {
 }
 
 // FUNCTION: IMPERIALISM 0x004b4310
-int TCity::ComputeAverageWeightWord0TimesTenFromResourceCounts() {
+int TCity::GetMerchantMarineAverageCargoHold() {
   int weightedSum = 0;
   int totalCount = 0;
-  for (int type = 0; type < 0xe; ++type) {
-    short count = orderCountByType5c[type];
+  for (int type = 0; type < 14; ++type) {
+    short count = orderCountByType[type];
     weightedSum += TShip::GetTypeCargoHold(type) * count;
     totalCount += count;
   }
@@ -704,20 +628,20 @@ int TCity::ComputeAverageWeightWord0TimesTenFromResourceCounts() {
 }
 
 // FUNCTION: IMPERIALISM 0x004b4390
-int TCity::AllocateRandomResourceCountsWithinWeightBudget(short maxWeight, short* outCounts) {
+int TCity::PickRandomMerchantVictims(short maxWeight, short* outCounts) {
   int allocatedWeight = 0;
   short remaining = 0;
-  for (int type = 0; type < 0xe; ++type) {
+  for (int type = 0; type < 14; ++type) {
     if (TShip::GetTypeFirepower(static_cast<short>(type)) == 0) {
-      remaining = static_cast<short>(remaining + orderCountByType5c[type]);
+      remaining += orderCountByType[type];
     }
   }
   while (remaining > 0 && static_cast<short>(allocatedWeight) < maxWeight) {
-    int roll = static_cast<int>(rand()) % remaining + 1;
+    int roll = rand() % remaining + 1;
     int type = 0;
     for (;;) {
       if (TShip::GetTypeFirepower(static_cast<short>(type)) == 0) {
-        roll -= orderCountByType5c[type];
+        roll -= orderCountByType[type];
         if (roll < 1) {
           break;
         }
@@ -725,28 +649,28 @@ int TCity::AllocateRandomResourceCountsWithinWeightBudget(short maxWeight, short
       ++type;
     }
     short weight = TShip::GetTypeCargoHold(static_cast<short>(type));
-    if (maxWeight < weight && TShip::GetTypeCargoHold(static_cast<short>(type)) - 1 <
-                                  static_cast<int>(rand()) % maxWeight) {
+    if (maxWeight < weight &&
+        TShip::GetTypeCargoHold(static_cast<short>(type)) - 1 < rand() % maxWeight) {
       break;
     }
     outCounts[type] = static_cast<short>(outCounts[type] + 1);
-    orderCountByType5c[type] = static_cast<short>(orderCountByType5c[type] - 1);
+    orderCountByType[type] = static_cast<short>(orderCountByType[type] - 1);
     allocatedWeight += TShip::GetTypeCargoHold(static_cast<short>(type));
-    remaining = static_cast<short>(remaining - 1);
+    --remaining;
   }
   return (static_cast<short>(allocatedWeight) >= maxWeight) ? maxWeight : allocatedWeight;
 }
 
 // FUNCTION: IMPERIALISM 0x004b44d0
 short* TCity::GetUnmetNeeds() {
-  short* summary = this->productionSummary->PredictedNeeds();
+  short* summary = productionSummary->PredictedNeeds();
   for (short resourceType = 0; resourceType < kResourceKindCount; ++resourceType) {
     short remaining = summary[resourceType];
     if (remaining != 0) {
-      remaining = static_cast<short>(remaining - this->reservedByType7e[resourceType]);
+      remaining -= reservedByType[resourceType];
       summary[resourceType] = remaining;
       if (resourceType == kResourceLivestock) {
-        summary[0x14] = static_cast<short>(remaining - this->reservedByType7e[0x13]);
+        summary[20] = static_cast<short>(remaining - reservedByType[kResourceFish]);
       }
       if (summary[resourceType] < 0) {
         summary[resourceType] = 0;
@@ -759,13 +683,12 @@ short* TCity::GetUnmetNeeds() {
 // FUNCTION: IMPERIALISM 0x004b4540
 void TCity::AddTransportRequest(short low, short high) {
   int packed = (static_cast<unsigned short>(high) << 16) | static_cast<unsigned short>(low);
-  this->eventQueue274->InsertCopiedRecordSortedByComparator(&packed);
+  eventQueue->Insert(&packed);
 }
 
 // FUNCTION: IMPERIALISM 0x004b4580
 void TCity::MakeTown(short selectedResourceType) {
-  (void)selectedResourceType;
-  if (ownerNationAc->townMarkerList == 0) {
+  if (ownerNation->townMarkerList == 0) {
     FailNilPointerWithAssert(kUCityCppPath, 0x53a);
   }
 
@@ -773,31 +696,31 @@ void TCity::MakeTown(short selectedResourceType) {
   if (town == 0) {
     FailNilPointerWithAssert(kUCityCppPath, 0x53c);
   }
-  town->ITown("Altown", 0, false, ownerNationAc->nationSlot);
+  town->ITown("Altown", 0, false, ownerNation->nationSlot);
   town->Free();
-  ownerNationAc->RebuildNationResourceYieldCountersAndDevelopmentTargets();
-  ownerNationAc->treasuryValue10 = ownerNationAc->treasuryValue10;
+  ownerNation->CountResourceYields();
+  ownerNation->treasuryValue = ownerNation->treasuryValue;
 }
 
 // FUNCTION: IMPERIALISM 0x004b46c0
 void TCity::TransferTransportRequests() {
-  this->eventQueue274->InvokePtrListResetHook();
+  eventQueue->InvokePtrListResetHook();
 }
 
 // FUNCTION: IMPERIALISM 0x004b46e0
 short TCity::GetMaxBuildingCapacity(int buildingSlot) {
   if (buildingSlot == 0xf) {
-    TGreatPower* owner = this->ownerNationAc;
+    TGreatPower* owner = ownerNation;
     if (owner->pendingActionStatus.byAction[9] < 0x33) {
       if (owner->ownedRegionList->GetSize() / 4 > 1) {
-        return static_cast<short>(owner->ownedRegionList->GetSize() / 4);
+        return owner->ownedRegionList->GetSize() / 4;
       }
     } else if (owner->ownedRegionList->GetSize() / 3 > 1) {
-      return static_cast<short>(owner->ownedRegionList->GetSize() / 3);
+      return owner->ownedRegionList->GetSize() / 3;
     }
     return 1;
   }
-  short capacity = this->productionOrderTable1dc[buildingSlot];
+  short capacity = productionOrderTable[buildingSlot];
   switch (buildingSlot) {
   case 0:
   case 2:
@@ -812,7 +735,7 @@ short TCity::GetMaxBuildingCapacity(int buildingSlot) {
     if (capacity == 4) {
       return 8;
     }
-    return static_cast<short>(capacity + 8);
+    return capacity + 8;
   case 1:
   case 3:
   case 5:
@@ -825,16 +748,16 @@ short TCity::GetMaxBuildingCapacity(int buildingSlot) {
     if (capacity == 2) {
       return 4;
     }
-    return static_cast<short>(capacity + 4);
+    return capacity + 4;
   default:
-    return static_cast<short>(capacity + 1);
+    return capacity + 1;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004b48a0
 char TCity::GetNextBuildingLevel(int buildingSlot) {
-  short capacity = this->GetMaxBuildingCapacity(buildingSlot);
-  short slot = static_cast<short>(buildingSlot);
+  short capacity = GetMaxBuildingCapacity(buildingSlot);
+  short slot = buildingSlot;
   if (slot == 1 || slot == 3 || slot == 5) {
     if (capacity < 4) {
       return 1;
@@ -842,7 +765,7 @@ char TCity::GetNextBuildingLevel(int buildingSlot) {
     if (capacity < 8) {
       return 2;
     }
-    return static_cast<char>((0x0f < capacity) + 3);
+    return (capacity > 0x0f) + 3;
   }
   if (capacity < 8) {
     return 1;
@@ -850,7 +773,7 @@ char TCity::GetNextBuildingLevel(int buildingSlot) {
   if (capacity < 0x10) {
     return 2;
   }
-  return static_cast<char>((0x1f < capacity) + 3);
+  return (capacity > 0x1f) + 3;
 }
 
 // FUNCTION: IMPERIALISM 0x004b4940
@@ -858,24 +781,24 @@ short TCity::GetNextBuildingType(short buildingSlot) {
   short result = 0;
   short buildingType;
   if (buildingSlot == 0x0f) {
-    bool usesThreeRegionsPerLevel = ownerNationAc->pendingActionStatus.byAction[9] >= '3';
+    bool usesThreeRegionsPerLevel = ownerNation->pendingActionStatus.byAction[9] >= '3';
     if (usesThreeRegionsPerLevel) {
-      int regionCapacity = ownerNationAc->ownedRegionList->GetSize() / 3;
+      int regionCapacity = ownerNation->ownedRegionList->GetSize() / 3;
       if (regionCapacity > 1) {
-        buildingType = static_cast<short>(ownerNationAc->ownedRegionList->GetSize() / 3);
+        buildingType = static_cast<short>(ownerNation->ownedRegionList->GetSize() / 3);
       } else {
         buildingType = 1;
       }
     } else {
-      int regionCapacity = ownerNationAc->ownedRegionList->GetSize() / 4;
+      int regionCapacity = ownerNation->ownedRegionList->GetSize() / 4;
       if (regionCapacity > 1) {
-        buildingType = static_cast<short>(ownerNationAc->ownedRegionList->GetSize() / 4);
+        buildingType = static_cast<short>(ownerNation->ownedRegionList->GetSize() / 4);
       } else {
         buildingType = 1;
       }
     }
   } else {
-    buildingType = productionOrderTable1dc[buildingSlot];
+    buildingType = productionOrderTable[buildingSlot];
   }
 
   switch (buildingSlot) {
@@ -913,20 +836,20 @@ short TCity::GetNextBuildingType(short buildingSlot) {
   case 7: {
     short nationSlot = g_pSimMgr->GetPlayerCountry();
     result = static_cast<short>(
-        (g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[0x0f] == 2) + 1);
+        (g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[15] == 2) + 1);
     return result;
   }
 
   case 8:
-    if (ownerNationAc->pendingActionStatus.byAction[12] == '3') {
+    if (ownerNation->pendingActionStatus.byAction[12] == '3') {
       result = 3;
       return result;
     }
-    result = static_cast<short>((ownerNationAc->pendingActionStatus.byAction[6] == '3') + 1);
+    result = static_cast<short>((ownerNation->pendingActionStatus.byAction[6] == '3') + 1);
     return result;
 
   case 10: {
-    signed char status = ownerNationAc->pendingActionStatus.byAction[7];
+    signed char status = ownerNation->pendingActionStatus.byAction[7];
     if (status < '3') {
       result = 1;
       return result;
@@ -936,13 +859,13 @@ short TCity::GetNextBuildingType(short buildingSlot) {
   }
 
   case 0x0e: {
-    bool thresholdReached = ownerNationAc->pendingActionStatus.byAction[8] >= '3';
+    bool thresholdReached = ownerNation->pendingActionStatus.byAction[8] >= '3';
     result = static_cast<short>(thresholdReached + 1);
     return result;
   }
 
   case 0x0f: {
-    bool thresholdReached = ownerNationAc->pendingActionStatus.byAction[9] >= '3';
+    bool thresholdReached = ownerNation->pendingActionStatus.byAction[9] >= '3';
     result = static_cast<short>(thresholdReached + 1);
     return result;
   }
@@ -955,16 +878,16 @@ short TCity::GetNextBuildingType(short buildingSlot) {
 
 // FUNCTION: IMPERIALISM 0x004b4c80
 void TCity::SetBuildingWindowState(short productionSlot, bool flag, short current, short accum) {
-  this->productionFlags[productionSlot] = flag;
-  this->production22c[productionSlot] = current;
-  this->production24c[productionSlot] = accum;
+  productionFlags[productionSlot] = flag;
+  buildingWindowX[productionSlot] = current;
+  buildingWindowY[productionSlot] = accum;
 }
 
 // FUNCTION: IMPERIALISM 0x004b4cc0
 char TCity::GetBuildingWindowState(short productionSlot, short* outCurrent, short* outAccum) {
-  *outCurrent = this->production22c[productionSlot];
-  *outAccum = this->production24c[productionSlot];
-  return static_cast<char>(this->productionFlags[productionSlot]);
+  *outCurrent = buildingWindowX[productionSlot];
+  *outAccum = buildingWindowY[productionSlot];
+  return productionFlags[productionSlot];
 }
 
 // FUNCTION: IMPERIALISM 0x004b4d00
@@ -978,31 +901,31 @@ short TCity::IsCapacityCenter(short resourceSlot) {
 
 // FUNCTION: IMPERIALISM 0x004b4d50
 void TCity::BuildPowerPlant(bool enableUpgrade) {
-  if (enableUpgrade && this->powerPlantUpgradeQueuedFlag == 0) {
-    this->ownerNationAc->AddToTreasury(-5000);
-    this->powerPlantUpgradeQueuedFlag = 1;
+  if (enableUpgrade && !powerPlantUpgradeQueuedFlag) {
+    ownerNation->AddToTreasury(-5000);
+    powerPlantUpgradeQueuedFlag = true;
     return;
   }
 
-  if (this->powerPlantUpgradeQueuedFlag != 0 && !enableUpgrade) {
-    this->ownerNationAc->AddToTreasury(5000);
-    this->powerPlantUpgradeQueuedFlag = 0;
+  if (powerPlantUpgradeQueuedFlag && !enableUpgrade) {
+    ownerNation->AddToTreasury(5000);
+    powerPlantUpgradeQueuedFlag = false;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004b4dc0
 int TCity::GetBuildingType(short buildingSlot) {
   if (buildingSlot != 0xf) {
-    return this->productionOrderTable1dc[buildingSlot];
+    return productionOrderTable[buildingSlot];
   }
-  TGreatPower* owner = this->ownerNationAc;
+  TGreatPower* owner = ownerNation;
   if (owner->pendingActionStatus.byAction[9] < 0x33) {
     if (owner->ownedRegionList->GetSize() / 4 > 1) {
-      return this->ownerNationAc->ownedRegionList->GetSize() / 4;
+      return ownerNation->ownedRegionList->GetSize() / 4;
     }
   } else {
     if (owner->ownedRegionList->GetSize() / 3 > 1) {
-      return this->ownerNationAc->ownedRegionList->GetSize() / 3;
+      return ownerNation->ownedRegionList->GetSize() / 3;
     }
   }
   return 1;

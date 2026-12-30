@@ -39,13 +39,12 @@ void NormalizeWrappedMapCoord108x60(short* xCoord, short* yCoord);
 short TWorldView::GetCentertile() {
   return -1;
 }
+
 // FUNCTION: IMPERIALISM 0x00519b10
 TWorldView::~TWorldView() {}
 
 // FUNCTION: IMPERIALISM 0x00594fc0
-void TWorldView::CenterOn(int tileIndex) {
-  (void)tileIndex;
-}
+void TWorldView::CenterOn(int tileIndex) {}
 
 IMPLEMENT_DYNCREATE(TWorldView, TView)
 
@@ -79,7 +78,7 @@ void TWorldView::DoKeyEvent(TToolboxEvent* event) {
 
   switch (commandEvent->commandCode) {
   case 0x1b:
-    DispatchUiRuntimeMessage102CAndRefreshActiveView();
+    MakeFlagButtonDialog();
     return;
 
   case 'P':
@@ -89,11 +88,11 @@ void TWorldView::DoKeyEvent(TToolboxEvent* event) {
     g_pSimMgr->GetString(0x2758, 0xb, &prompt);
     g_pViewMgr->MakePlanetSeedDialog(static_cast<LPCSTR>(prompt), searchText, 0, 0, 0, false);
 
-    for (int cityIndex = 0; cityIndex < 0x180; ++cityIndex) {
+    for (int cityIndex = 0; cityIndex < kProvinceCount; ++cityIndex) {
       CString cityName;
       g_pGlobalMapState->AssignCityRecordDisplayName(cityIndex, &cityName);
       if (searchText.Compare(cityName) == 0) {
-        CenterOn(g_pGlobalMapState->cityScoreTable[cityIndex].cityTileIndex04);
+        CenterOn(g_pGlobalMapState->cityScoreTable[cityIndex].cityTileIndex);
         return;
       }
     }
@@ -115,11 +114,11 @@ void TWorldView::DoKeyEvent(TToolboxEvent* event) {
     g_pSimMgr->GetString(0x2758, 0xc, &prompt);
     g_pViewMgr->MakePlanetSeedDialog(static_cast<LPCSTR>(prompt), searchText, 0, 0, 0, false);
 
-    for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prev18) {
+    for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prevZone) {
       CString zoneName;
       zone->AssignZoneDisplayNameToOutputRef(&zoneName);
       if (searchText.Compare(zoneName) == 0) {
-        CenterOn(static_cast<short>(zone->tileOrTerrainId0c));
+        CenterOn(static_cast<short>(zone->tileOrTerrainId));
         return;
       }
     }
@@ -136,8 +135,7 @@ void TWorldView::DoKeyEvent(TToolboxEvent* event) {
 
   case 'W':
   case 'w':
-    g_pSelectedCivilianOrderState->WakeAll(
-        g_pSimMgr->GetPlayerCountry());
+    g_pSelectedCivilianOrderState->WakeAll(g_pSimMgr->GetPlayerCountry());
     return;
 
   case 'N':
@@ -160,7 +158,7 @@ void TWorldView::DoKeyEvent(TToolboxEvent* event) {
   case 'z': {
     TMapUberPicture* mapView = static_cast<TMapUberPicture*>(ownerContext);
     if (mapView->invalidationFlag) {
-      mapView->CommitPendingUiModeChangeAndRefreshViews(0);
+      mapView->CommitModeChange(0);
     } else {
       mapView->EnterMapInteractionOverlayMode(0);
     }
@@ -181,7 +179,7 @@ void TWorldView::DoKeyEvent(TToolboxEvent* event) {
     g_pViewMgr->ShowCivilianLedgerDialogAndSelectUnit();
     break;
   case 'u':
-    g_pViewMgr->ShowArmyRosterDialogAndActivateProvinceSelection();
+    g_pViewMgr->ShowArmyRoster();
     break;
   case 'v':
     g_pViewMgr->ShowNavyRosterDialogAndApplySelection();
@@ -191,7 +189,7 @@ void TWorldView::DoKeyEvent(TToolboxEvent* event) {
 
 // FUNCTION: IMPERIALISM 0x00595810
 void TWorldView::DoSetCursor(CPoint* point, RgnHandle hitArg) {
-  short cursorId = static_cast<short>(GetCursorID());
+  short cursorId = GetCursorID();
   if (cursorId != -1) {
     CPoint mappedPoint = ViewToQDPt(point);
     if (PtInRgn(&mappedPoint, hitArg) != 0) {
@@ -203,9 +201,7 @@ void TWorldView::DoSetCursor(CPoint* point, RgnHandle hitArg) {
 }
 
 // FUNCTION: IMPERIALISM 0x005958b0
-void TWorldView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* point,
-                                                                     RgnHandle hitArg) {
-  (void)hitArg;
+void TWorldView::AdjustCursor(CPoint* point, RgnHandle hitArg) {
 
   short cursorToken = -1;
   short tileRow = 0;
@@ -213,13 +209,13 @@ void TWorldView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* poi
   short* hoverBand = &hoverRegionBand;
   ConvertPoint(*point, tileRow, tileColumn, *hoverBand);
   hoveredTileIndex = static_cast<unsigned short>(
-      ComputeStridedRecordAddress6C(static_cast<int>(tileRow), static_cast<int>(tileColumn)));
+      TileIndexFromColumnRow(static_cast<int>(tileRow), static_cast<int>(tileColumn)));
 
   if (hoveredTileIndex == paintedHoverTileIndex && *hoverBand == activeRegionBand) {
     return;
   }
 
-  short tileIndex = static_cast<short>(hoveredTileIndex);
+  short tileIndex = hoveredTileIndex;
   hoveredTileCityRecordIndex =
       static_cast<unsigned short>(g_pGlobalMapState->terrainStateTable[tileIndex].cityRecordIndex);
   short interactionMode = static_cast<TMapUberPicture*>(ownerContext)->activeUnitCategoryIndex;
@@ -233,8 +229,7 @@ void TWorldView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* poi
     }
     if (cursorToken == 0) {
       cursorToken = static_cast<short>(
-          g_pSelectedCivilianOrderState->LookupCivilianTileOrderCursorTokenByActionIndex(
-              tileIndex, *hoverBand));
+          g_pSelectedCivilianOrderState->GetCivilianTileCursor(tileIndex, *hoverBand));
     }
     break;
 
@@ -243,16 +238,14 @@ void TWorldView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* poi
         g_pMapContextActionManager->LookupMapCursorTokenByStateIndex(tileIndex, *hoverBand));
     if (cursorToken == 0) {
       cursorToken = static_cast<short>(
-          g_pSelectedCivilianOrderState->ResolveCivilianTileSelectionOrReportActionCode(
-              tileIndex, *hoverBand));
+          g_pSelectedCivilianOrderState->GetCivilianTileAction(tileIndex, *hoverBand));
     }
     if (cursorToken == 0) {
       cursorToken = static_cast<short>(g_pNavyOrderManager->ActionCursor(tileIndex, *hoverBand));
     }
     if (cursorToken == 0) {
       cursorToken =
-          static_cast<short>(g_pMapContextActionManager->LookupCivilianMapCursorTokenByStateIndex(
-              tileIndex, *hoverBand));
+          static_cast<short>(g_pMapContextActionManager->GetCivilianCursor(tileIndex, *hoverBand));
     }
     break;
 
@@ -261,8 +254,7 @@ void TWorldView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* poi
         g_pMapContextActionManager->LookupMapCursorTokenByStateIndex(tileIndex, *hoverBand));
     if (cursorToken == 0) {
       cursorToken = static_cast<short>(
-          g_pSelectedCivilianOrderState->ResolveCivilianTileSelectionOrReportActionCode(
-              tileIndex, *hoverBand));
+          g_pSelectedCivilianOrderState->GetCivilianTileAction(tileIndex, *hoverBand));
     }
     if (cursorToken == 0) {
       cursorToken = static_cast<short>(g_pNavyOrderManager->SelectionCursor(tileIndex, *hoverBand));
@@ -270,7 +262,7 @@ void TWorldView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* poi
     break;
 
   case 4:
-    if (g_pGlobalMapState->terrainStateTable[tileIndex].recruitSearchVisited0e == 0) {
+    if (g_pGlobalMapState->terrainStateTable[tileIndex].recruitSearchVisited == 0) {
       cursorToken = 0x3eb;
     }
     break;
@@ -280,8 +272,7 @@ void TWorldView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* poi
         g_pMapContextActionManager->LookupMapCursorTokenByStateIndex(tileIndex, *hoverBand));
     if (cursorToken == 0) {
       cursorToken = static_cast<short>(
-          g_pSelectedCivilianOrderState->ResolveCivilianTileSelectionOrReportActionCode(
-              tileIndex, *hoverBand));
+          g_pSelectedCivilianOrderState->GetCivilianTileAction(tileIndex, *hoverBand));
     }
     if (cursorToken == 0) {
       cursorToken = static_cast<short>(g_pNavyOrderManager->ActionCursor(tileIndex, *hoverBand));
@@ -292,7 +283,7 @@ void TWorldView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* poi
   if (cursorToken == 0x3e7 || cursorToken == 0) {
     cursorToken = -1;
   }
-  cursorId4e = static_cast<unsigned short>(cursorToken);
+  cursorId = static_cast<unsigned short>(cursorToken);
 
   HCURSOR cursor;
   if (cursorToken == -1) {
@@ -315,13 +306,13 @@ void TWorldView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* poi
 }
 
 // FUNCTION: IMPERIALISM 0x00595c40
-void TWorldView::SetMapOverlayModeAndRenderPreview(unsigned char overlayMode) {
-  alternateOverlayEnabled = overlayMode;
-  RenderMapContextOverlayWithScopedClipAndSurface();
+void TWorldView::SetMapOverlayModeAndRenderPreview(bool alternateOverlay) {
+  alternateOverlayEnabled = alternateOverlay;
+  DrawOverlay();
 }
 
 // FUNCTION: IMPERIALISM 0x00595c70
-void TWorldView::RenderMapContextOverlayWithScopedClipAndSurface() {
+void TWorldView::DrawOverlay() {
   CTemporaryRegion reusableSurfaceA;
   CTemporaryRegion reusableSurfaceB;
 
@@ -333,12 +324,12 @@ void TWorldView::RenderMapContextOverlayWithScopedClipAndSurface() {
   if (interactionMode == 0) {
     selectedOrder = g_pSelectedCivilianOrderState->selectedEntry;
     if (selectedOrder != 0) {
-      previewTile = selectedOrder->tileIndex06;
+      previewTile = selectedOrder->tileIndex;
     }
   } else if (interactionMode == 1) {
     short actionIndex = g_pMapContextActionManager->pendingMapActionIndex;
     if (actionIndex != -1) {
-      previewTile = g_pGlobalMapState->cityScoreTable[actionIndex].cityTileIndex04;
+      previewTile = g_pGlobalMapState->cityScoreTable[actionIndex].cityTileIndex;
     }
   } else if (interactionMode == 2) {
     TZone* attachedEntity = 0;
@@ -356,15 +347,14 @@ void TWorldView::RenderMapContextOverlayWithScopedClipAndSurface() {
 
   short outY = 0;
   short outX = 0;
-  ForwardProjectTileIndexToWrappedScreenOffsetByScale(previewTile, &viewportOrigin, &outX, &outY,
-                                                      projectionScale);
+  TileID2TileTopLeft(previewTile, &viewportOrigin, &outX, &outY, projectionScale);
 
   GetClip(reusableSurfaceA.tempRgn);
   SetGlobalQuickDrawOrigin(static_cast<short>(absoluteX), static_cast<short>(absoluteY));
 
   CRect previewRect(outY, outX, outY + previewSquareRadius, outX + previewSquareRadius);
   CRect contentBounds;
-  QueryContentBounds(&contentBounds);
+  GetExtent(&contentBounds);
   SectRect(&previewRect, &contentBounds, &previewRect);
 
   CRect clipRect = previewRect;
@@ -378,13 +368,13 @@ void TWorldView::RenderMapContextOverlayWithScopedClipAndSurface() {
   if (regionPresent == 0) {
     CRect badgeRect;
     if (interactionMode == 0) {
-      RenderMapOrderEntryTilePreview(selectedOrder, outX, outY, 1, previewTile);
+      DrawUnit(selectedOrder, outX, outY, 1, previewTile);
     } else if (interactionMode == 1) {
       badgeRect.SetRect(outY, outX, outY + previewSquareRadius, outX + previewSquareRadius);
-      RenderTacticalStackCountIndicatorAndUnitBadge(previewTile, &badgeRect, 1);
+      DrawGarrison(previewTile, &badgeRect, 1);
     } else if (interactionMode == 2) {
       badgeRect.SetRect(outY, outX, outY + previewSquareRadius, outX + previewSquareRadius);
-      RenderMapDialogTerrainOverlayFrameByTileOwner(previewTile, &badgeRect, true);
+      DrawFleet(previewTile, &badgeRect, true);
     }
   }
 
@@ -392,65 +382,34 @@ void TWorldView::RenderMapContextOverlayWithScopedClipAndSurface() {
 }
 
 // FUNCTION: IMPERIALISM 0x00596020
-void TWorldView::RenderMapOrderEntryTilePreview(TCivUnit* orderEntry, int projectedX,
-                                                int projectedY, int flag, short tileIndex) {
-  (void)orderEntry;
-  (void)projectedX;
-  (void)projectedY;
-  (void)flag;
-  (void)tileIndex;
-}
+void TWorldView::DrawUnit(TCivUnit* orderEntry, int projectedX, int projectedY, int flag,
+                          short tileIndex) {}
 
 // FUNCTION: IMPERIALISM 0x00596040
-void TWorldView::RenderTacticalStackCountIndicatorAndUnitBadge(short tileIndex, CRect* dstRect,
-                                                               int flag) {
-  (void)tileIndex;
-  (void)dstRect;
-  (void)flag;
-}
+void TWorldView::DrawGarrison(short tileIndex, CRect* dstRect, int flag) {}
 
 // FUNCTION: IMPERIALISM 0x00596060
-void TWorldView::RenderMapDialogTerrainOverlayFrameByTileOwner(short tileIndex, CRect* dstRect,
-                                                               bool altOverlay) {
-  (void)tileIndex;
-  (void)dstRect;
-  (void)altOverlay;
-}
+void TWorldView::DrawFleet(short tileIndex, CRect* dstRect, bool altOverlay) {}
 
 // FUNCTION: IMPERIALISM 0x00596080
 void TWorldView::FrameCursorArea() {}
 
 // FUNCTION: IMPERIALISM 0x005960a0
 short TWorldView::PointToTileID(int unusedArg) {
-  (void)unusedArg;
   return -1;
 }
 
 // FUNCTION: IMPERIALISM 0x005960c0
 void TWorldView::ConvertPoint(const CPoint& point, short& outColumn, short& outRow,
-                              short& outRegionBand) {
-  (void)point;
-  (void)outColumn;
-  (void)outRow;
-  (void)outRegionBand;
-}
+                              short& outRegionBand) {}
 
 // FUNCTION: IMPERIALISM 0x005960e0
-void TWorldView::ForwardProjectTileIndexToWrappedScreenOffsetByScale(int tileIndex,
-                                                                     const CPoint* viewportOrigin,
-                                                                     short* outVerticalOffset,
-                                                                     short* outHorizontalOffset,
-                                                                     int projectionScale) {
-  (void)tileIndex;
-  (void)viewportOrigin;
-  (void)outVerticalOffset;
-  (void)outHorizontalOffset;
-  (void)projectionScale;
-}
+void TWorldView::TileID2TileTopLeft(int tileIndex, const CPoint* viewportOrigin,
+                                    short* outVerticalOffset, short* outHorizontalOffset,
+                                    int projectionScale) {}
 
 // FUNCTION: IMPERIALISM 0x00596100
-char TWorldView::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) {
-  (void)origin;
+bool TWorldView::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) {
 
   CTemporaryRegion surface;
 
@@ -460,47 +419,44 @@ char TWorldView::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoi
   ConvertPoint(point, tileRow, tileCol, regionBand);
   NormalizeWrappedMapCoord108x60(&tileRow, &tileCol);
 
-  int stridedRecord = ComputeStridedRecordAddress6C((int)tileRow, (int)tileCol);
+  int stridedRecord = TileIndexFromColumnRow(static_cast<int>(tileRow), static_cast<int>(tileCol));
   if (event->mouseButton == 1) {
     ShiftClick(stridedRecord, regionBand);
-    return 1;
+    return true;
   }
 
-  if (((unsigned short)GetAsyncKeyState(0x11) & 0x8000) != 0) {
+  if ((static_cast<unsigned short>(GetAsyncKeyState(0x11)) & 0x8000) != 0) {
     ControlClick(stridedRecord, regionBand);
-    return 1;
+    return true;
   }
 
-  if (((unsigned short)GetAsyncKeyState(0x10) & 0x8000) != 0) {
+  if ((static_cast<unsigned short>(GetAsyncKeyState(0x10)) & 0x8000) != 0) {
     ShiftClick(stridedRecord, regionBand);
-    return 1;
+    return true;
   }
 
-  if (g_pAmbitApplication->screenModeAt24 < 2) {
+  if (g_pAmbitApplication->screenMode < 2) {
     NormalClick(static_cast<short>(stridedRecord), regionBand);
-    return 1;
+    return true;
   }
 
   CommandOptionClick(stridedRecord, regionBand);
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x00596270
 void TWorldView::ControlClick(int tileIndex, int dispatchContext) {
-  (void)dispatchContext;
   CenterOn(tileIndex);
   RefreshControl();
 }
 
 // FUNCTION: IMPERIALISM 0x005962a0
-void TWorldView::HandleMapTileClickSetOrderContextAndHandleEvent79(int arg1, int arg2) {
-  (void)arg2;
+void TWorldView::NavalTileClick(int tileIndexArg, int inputFlags) {
   TEvent* event = new TEvent();
 
-  int tileIndex = static_cast<short>(arg1);
+  int tileIndex = static_cast<short>(tileIndexArg);
   if (g_pGlobalMapState->terrainStateTable[tileIndex].GetTerrainKind() == kStrategicTerrainWater) {
-    TZone* orderContext =
-        g_pActiveMapOrderContext->GetLinkedZoneForSeaTile(static_cast<short>(tileIndex));
+    TZone* orderContext = g_pActiveMapOrderContext->GetZoneAt(static_cast<short>(tileIndex));
     TMapUberPicture* mapPicture = static_cast<TMapUberPicture*>(ownerContext);
     mapPicture->SetMapInteractionMode(2);
     if (!mapPicture->invalidationFlag) {
@@ -512,13 +468,12 @@ void TWorldView::HandleMapTileClickSetOrderContextAndHandleEvent79(int arg1, int
     }
     TTaskForce* refreshedTaskForce = 0;
     if (orderContext != 0) {
-      refreshedTaskForce =
-          g_pActiveMapOrderContext->EnsureSelectedTaskForceForOrderOwnerAndRefresh(orderContext);
+      refreshedTaskForce = g_pActiveMapOrderContext->AssembleUIForce(orderContext);
     }
-    mapPicture->RefreshMapOrderEntryPanel(refreshedTaskForce);
+    mapPicture->FocusOnForce(refreshedTaskForce);
   }
 
-  g_lastClickedMapTileIndex_006a4608 = tileIndex;
+  g_lastClickedMapTileIndex = tileIndex;
   event->dispatchMessage = 0x79;
   event->commandNumber = 0x79;
   event->sourceHandler = this;
@@ -527,78 +482,74 @@ void TWorldView::HandleMapTileClickSetOrderContextAndHandleEvent79(int arg1, int
 }
 
 // FUNCTION: IMPERIALISM 0x005963d0
-void TWorldView::ShiftClick(int stridedRecord, int dispatchContext) {
-  (void)dispatchContext;
+void TWorldView::ShiftClick(short stridedRecord, int dispatchContext) {
   TEvent* event = new TEvent();
   event->dispatchMessage = 0x78;
   event->commandNumber = 0x78;
   event->sourceHandler = this;
   event->targetHandler = this;
-  stridedCellRecordIndex = static_cast<short>(stridedRecord);
+  stridedCellRecordIndex = stridedRecord;
   DispatchQueuedUiCommandAndRelease(event);
 }
 
 // FUNCTION: IMPERIALISM 0x00596440
-void TWorldView::CommandOptionClick(int stridedRecord,
-                                                                 int dispatchContext) {
-  (void)dispatchContext;
+void TWorldView::CommandOptionClick(short stridedRecord, int dispatchContext) {
   TEvent* event = new TEvent();
   event->dispatchMessage = 0x78;
   event->commandNumber = 0x78;
   event->sourceHandler = this;
   event->targetHandler = this;
-  stridedCellRecordIndex = static_cast<short>(stridedRecord);
+  stridedCellRecordIndex = stridedRecord;
   DispatchQueuedUiCommandAndRelease(event);
 }
 
 // FUNCTION: IMPERIALISM 0x005964b0
 void TWorldView::NormalClick(short nTileIndex, int nInputFlags) {
-  char handled;
-  switch (static_cast<TMapUberPicture*>(ownerContext)->activeUnitCategoryIndex) {
+  TMapUberPicture* mapPicture = static_cast<TMapUberPicture*>(ownerContext);
+  bool refresh = false;
+  bool handled = false;
+  switch (mapPicture->activeUnitCategoryIndex) {
   case 0:
     if (g_pMapContextActionManager->HandleMapClickByComputedCursorState(nTileIndex, nInputFlags) ||
         g_pNavyOrderManager->SelectionClick(nTileIndex, nInputFlags)) {
-      goto refresh;
+      refresh = true;
+    } else {
+      handled =
+          g_pSelectedCivilianOrderState->HandleCivilianTileOrderAction(nTileIndex, nInputFlags);
     }
-    handled = g_pSelectedCivilianOrderState->HandleCivilianTileOrderAction(nTileIndex, nInputFlags);
-    goto cycle;
+    break;
   case 1:
     if (g_pMapContextActionManager->HandleMapClickByComputedCursorState(nTileIndex, nInputFlags) ||
-        g_pSelectedCivilianOrderState->HandleCivilianTileSelectionOrReportClick(nTileIndex,
-                                                                                nInputFlags) ||
+        g_pSelectedCivilianOrderState->CivilianTileClick(nTileIndex, nInputFlags) ||
         g_pNavyOrderManager->SelectionClick(nTileIndex, nInputFlags)) {
-      goto refresh;
+      refresh = true;
+    } else {
+      handled =
+          g_pMapContextActionManager->HandleMapClickByCivilianCursorState(nTileIndex, nInputFlags);
     }
-    handled =
-        g_pMapContextActionManager->HandleMapClickByCivilianCursorState(nTileIndex, nInputFlags);
-    goto cycle;
+    break;
   case 2:
     if (g_pMapContextActionManager->HandleMapClickByComputedCursorState(nTileIndex, nInputFlags) ||
-        g_pSelectedCivilianOrderState->HandleCivilianTileSelectionOrReportClick(nTileIndex,
-                                                                                nInputFlags)) {
-      RefreshControl();
-      goto tail;
+        g_pSelectedCivilianOrderState->CivilianTileClick(nTileIndex, nInputFlags)) {
+      refresh = true;
+    } else {
+      handled = g_pNavyOrderManager->DoTileClick(nTileIndex, nInputFlags) != 0;
     }
-    handled = static_cast<char>(g_pNavyOrderManager->DoTileClick(nTileIndex, nInputFlags));
-    goto cycle;
+    break;
   case 3:
     if (!g_pMapContextActionManager->HandleMapClickByComputedCursorState(nTileIndex, nInputFlags) &&
-        !g_pSelectedCivilianOrderState->HandleCivilianTileSelectionOrReportClick(nTileIndex,
-                                                                                 nInputFlags)) {
+        !g_pSelectedCivilianOrderState->CivilianTileClick(nTileIndex, nInputFlags)) {
       g_pNavyOrderManager->SelectionClick(nTileIndex, nInputFlags);
     }
-    goto tail;
+    break;
   default:
-    goto tail;
+    break;
   }
-refresh:
-  RefreshControl();
-  goto tail;
-cycle:
-  if (handled != 0) {
-    static_cast<TMapUberPicture*>(ownerContext)->CycleMapInteractionSelectionAfterHandledClick();
+  if (refresh) {
+    RefreshControl();
+  } else if (handled) {
+    mapPicture->CycleSelection();
   }
-tail:
   ++activeRegionBand;
   if (activeRegionBand > 4) {
     activeRegionBand = 1;
@@ -606,30 +557,22 @@ tail:
 }
 
 // FUNCTION: IMPERIALISM 0x00596680
-void TWorldView::SetMapViewCellCoordinates(int column, int row) {
-  (void)column;
-  (void)row;
-}
+void TWorldView::SetMapViewCellCoordinates(int column, int row) {}
 
 // FUNCTION: IMPERIALISM 0x005966a0
-void TWorldView::SetMapViewTileIndex(int arg1) {
-  (void)arg1;
-}
+void TWorldView::SetMapViewTileIndex(int tileIndex) {}
 
 // FUNCTION: IMPERIALISM 0x005966c0
-void TWorldView::RefreshMapTile(short tileIndex) {
-  (void)tileIndex;
-}
+void TWorldView::ImmediateDrawTile(short tileIndex) {}
 
 // FUNCTION: IMPERIALISM 0x005966e0
-unsigned char TWorldView::IsTileVisible(short tileIndex) {
-  (void)tileIndex;
-  return 0;
+bool TWorldView::IsTileVisible(short tileIndex) {
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x00596700
 void TWorldView::NoticeTile(int tileIndex) {
-  if (IsTileVisible(static_cast<short>(tileIndex)) == 0) {
+  if (!IsTileVisible(tileIndex)) {
     CenterOn(tileIndex);
   }
   static_cast<TWorldView*>(ownerContext)->CenterOn(tileIndex);

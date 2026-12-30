@@ -1,4 +1,3 @@
-// TCivToolbar wrapper class quad extracted from Ghidra autogen.
 
 #include "decomp_types.h"
 #include "game/ui_tags_common.h"
@@ -25,7 +24,6 @@
 #include "game/gfx/ui_invalidation_guard.h"
 #include "game/globals/ui_widgets_globals.h"
 
-
 IMPLEMENT_DYNCREATE(TCivToolbar, TCluster)
 
 // FUNCTION: IMPERIALISM 0x0058eaa0
@@ -36,9 +34,9 @@ TCivToolbar::~TCivToolbar() {}
 
 // FUNCTION: IMPERIALISM 0x0058eb20
 void TCivToolbar::SetSelectedUnit(TCivUnit* selectedOrder) {
-  this->civilianClassId = selectedOrder ? selectedOrder->orderType : -1;
+  civilianClassId = selectedOrder ? selectedOrder->orderType : -1;
 
-  TControl* unitControl = static_cast<TControl*>(this->ResolveControlByTag(kControlTagUnit));
+  TControl* unitControl = static_cast<TControl*>(FindSubView(kControlTagUnit));
   if (unitControl == 0) {
     return;
   }
@@ -47,12 +45,12 @@ void TCivToolbar::SetSelectedUnit(TCivUnit* selectedOrder) {
     unitControl->Show(0, 1);
   } else {
     static_cast<TPicture*>(unitControl)
-        ->SetPictureRsrcID(static_cast<short>(this->civilianClassId + 0x438), 1);
+        ->SetPictureRsrcID(static_cast<short>(civilianClassId + 0x438), 1);
     unitControl->Show(1, 1);
   }
 
-  TCivDescription* backControl = static_cast<TCivDescription*>(
-      static_cast<TView*>(this->ResolveControlByTag(kControlTagBack)));
+  TCivDescription* backControl =
+      static_cast<TCivDescription*>(static_cast<TView*>(FindSubView(kControlTagBack)));
   if (backControl == 0) {
     return;
   }
@@ -62,10 +60,10 @@ void TCivToolbar::SetSelectedUnit(TCivUnit* selectedOrder) {
     return;
   }
 
-  if (this->civilianClassId != backControl->selectedCivilianClass) {
-    backControl->selectedCivilianClass = this->civilianClassId;
+  if (civilianClassId != backControl->selectedCivilianClass) {
+    backControl->selectedCivilianClass = civilianClassId;
 
-    switch (this->civilianClassId) {
+    switch (civilianClassId) {
     case 0:
     case 1:
     case 2:
@@ -74,7 +72,7 @@ void TCivToolbar::SetSelectedUnit(TCivUnit* selectedOrder) {
     case 7:
     case 8:
       backControl->targetTileCountsBySlot[4] = 0;
-      backControl->UpdateCivilianOrderTargetTileCountsForOwnerNation(selectedOrder);
+      backControl->CountWorkableSpaces(selectedOrder);
       break;
     }
 
@@ -99,15 +97,13 @@ void TCivToolbar::RefreshCivilianStackButtonsForTile(short tileIndex) {
   selectedStackButton = 0;
   selectedCivilianState = g_pSelectedCivilianOrderState;
 
-  for (slotIndex = 0; (selectedTileEntry != 0) && (slotIndex < 6); slotIndex = slotIndex + 1) {
-    stackButton =
-        static_cast<TControl*>(this->ResolveControlByTag(kControlTagStackSlotFirst + slotIndex));
+  for (slotIndex = 0; (selectedTileEntry != 0) && (slotIndex < 6); ++slotIndex) {
+    stackButton = static_cast<TControl*>(FindSubView(kControlTagStackSlotFirst + slotIndex));
     if (stackButton == 0) {
-      FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x15d1);
+      FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x15d1);
     }
-    static_cast<TCivilianButton*>(stackButton)
-        ->SetButton(selectedTileEntry);
-    stackButton->ViewEnable(selectedTileEntry->IsInIdleSelectionState(), 1);
+    static_cast<TCivilianButton*>(stackButton)->SetButton(selectedTileEntry);
+    stackButton->ViewEnable(selectedTileEntry->CanBeOrdered(), 1);
     if ((selectedCivilianState != 0) &&
         (selectedTileEntry == selectedCivilianState->selectedEntry)) {
       selectedStackButton = stackButton;
@@ -115,35 +111,34 @@ void TCivToolbar::RefreshCivilianStackButtonsForTile(short tileIndex) {
     selectedTileEntry = static_cast<TCivUnit*>(selectedTileEntry->nextAtLocation);
   }
   while (slotIndex < 6) {
-    stackButton =
-        static_cast<TControl*>(this->ResolveControlByTag(kControlTagStackSlotFirst + slotIndex));
+    stackButton = static_cast<TControl*>(FindSubView(kControlTagStackSlotFirst + slotIndex));
     if (stackButton == 0) {
-      FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x15df);
+      FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x15df);
     }
     static_cast<TCivilianButton*>(stackButton)->SetButton(0);
-    slotIndex = slotIndex + 1;
+    ++slotIndex;
   }
 
   selectedSlotTag = kControlTagNada;
   if (selectedStackButton != 0) {
     selectedSlotTag = selectedStackButton->controlTag;
   }
-  this->SetSelectedChildTagAndRefresh(selectedSlotTag);
+  SetCurrentChoice(selectedSlotTag);
 
   commandEnabled = (selectedStackButton != 0) ? 1 : 0;
-  stackButton = static_cast<TControl*>(this->ResolveControlByTag(kControlTagDfnd));
+  stackButton = static_cast<TControl*>(FindSubView(kControlTagDfnd));
   if (stackButton == 0) {
-    FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x15eb);
+    FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x15eb);
   }
   stackButton->ViewEnable(commandEnabled, 1);
-  stackButton = static_cast<TControl*>(this->ResolveControlByTag(kControlTagLatr));
+  stackButton = static_cast<TControl*>(FindSubView(kControlTagLatr));
   if (stackButton == 0) {
-    FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x15ed);
+    FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x15ed);
   }
   stackButton->ViewEnable(commandEnabled, 1);
-  stackButton = static_cast<TControl*>(this->ResolveControlByTag(kControlTagDone));
+  stackButton = static_cast<TControl*>(FindSubView(kControlTagDone));
   if (stackButton == 0) {
-    FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x15ef);
+    FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x15ef);
   }
   stackButton->ViewEnable(commandEnabled, 1);
 }
@@ -154,12 +149,12 @@ void TCivToolbar::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* e
 
   TCivMgr* selectedCivilianOrderState = g_pSelectedCivilianOrderState;
   if (commandId == 0xc) {
-    unsigned int controlTag = static_cast<unsigned int>(sourceHandler->controlTag);
+    unsigned int controlTag = sourceHandler->controlTag;
     if ((kControlTagStackSlotFirst <= controlTag) && (controlTag <= kControlTagStackSlotLast)) {
       TCivilianButton* stackButton = static_cast<TCivilianButton*>(sourceHandler);
       TCivUnit* boundStackEntry = stackButton->selectedCivilianOrder;
       selectedCivilianOrderState->SelectUnit(boundStackEntry, false);
-      this->TCluster::DoEvent(0xc, sourceHandler, event);
+      TCluster::DoEvent(0xc, sourceHandler, event);
       return;
     }
   } else if (commandId == 10) {
@@ -167,29 +162,29 @@ void TCivToolbar::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* e
     if (controlTag < kControlTagDono) {
       if (controlTag == kControlTagDone) {
         selectedCivilianOrderState->OrderAndCycle(static_cast<UnitOrder>(4));
-        this->TCluster::DoEvent(10, sourceHandler, event);
+        TCluster::DoEvent(10, sourceHandler, event);
         return;
       }
       if (controlTag == kControlTagDfnd) {
         selectedCivilianOrderState->OrderAndCycle(static_cast<UnitOrder>(2));
-        this->TCluster::DoEvent(10, sourceHandler, event);
+        TCluster::DoEvent(10, sourceHandler, event);
         return;
       }
     } else {
       if (controlTag == kControlTagGarr) {
-        unsigned short ctrlState = (unsigned short)GetAsyncKeyState(0x11);
+        unsigned short ctrlState = GetAsyncKeyState(0x11);
         if ((ctrlState & 0x8000) != 0) {
           g_pViewMgr->ShowCivilianLedgerDialogAndSelectUnit();
-          this->TCluster::DoEvent(10, sourceHandler, event);
+          TCluster::DoEvent(10, sourceHandler, event);
           return;
         }
         selectedCivilianOrderState->DisbandSelected();
       } else if (controlTag == kControlTagLatr) {
         selectedCivilianOrderState->OrderAndCycle(static_cast<UnitOrder>(3));
-        this->TCluster::DoEvent(10, sourceHandler, event);
+        TCluster::DoEvent(10, sourceHandler, event);
         return;
       }
     }
   }
-  this->TCluster::DoEvent(commandId, sourceHandler, event);
+  TCluster::DoEvent(commandId, sourceHandler, event);
 }

@@ -16,14 +16,13 @@ TSuperNavyRoster::~TSuperNavyRoster() {}
 IMPLEMENT_DYNCREATE(TSuperNavyRoster, TPageView)
 
 // FUNCTION: IMPERIALISM 0x005698e0
-void TSuperNavyRoster::PopulateNavyOrderPageEntriesByMapContext(TView* panel, int* offsetLayout,
-                                                                int* sizeLayout) {
+void TSuperNavyRoster::FillNavyPages(TView* panel, int* offsetLayout, int* sizeLayout) {
   InitializeUiResourceEntryFrameAndParent(0, panel, offsetLayout, sizeLayout, 5, 5, 0);
   controlTag = kControlTagPage; // 'page'
   TPageView::DoPostCreate(0);
 
   short activeNation = g_pSimMgr->GetPlayerCountry();
-  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prev18) {
+  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prevZone) {
     for (TShip* ship = TShip::GetFirst(); ship != 0; ship = ship->next) {
       if (ship->location != zone || ship->nation != activeNation) {
         continue;
@@ -31,13 +30,13 @@ void TSuperNavyRoster::PopulateNavyOrderPageEntriesByMapContext(TView* panel, in
       TMiniShipLine* line = new TMiniShipLine;
       int lineBounds[2] = {0xec, 0x12};
       line->ILineData(0, 0, lineBounds);
-      line->field10 = ship;
+      line->ship = ship;
       AddOrderedEntry(line);
     }
   }
 
   visibleColumnCount = 2;
-  BuildPageLayout();
+  CalculatePageStarts();
   ShowPage(1);
   ownerContext->AssertValid();
   static_cast<TBook*>(ownerContext)->ShowPage(currentPage);

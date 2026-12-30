@@ -1,10 +1,12 @@
 mod conversions;
 mod from_game_state;
+mod help;
 mod model;
 mod parse;
 mod project;
 mod scenario_map;
 mod slots;
+mod town_name;
 mod write;
 
 pub(crate) use scenario_map::decode_scenario_map;
@@ -18,10 +20,13 @@ use imperialism_core::{
 };
 use indexmap::IndexMap;
 use model::{
-    LegacyDiplomacyState, LegacyHelpState, LegacyMajorNationState, LegacyMapState,
-    LegacyMinorState, LegacyNavyState, LegacyOceanState, LegacySaveHeader, LegacySimulationPrefix,
+    LegacyDiplomacyState, LegacyMajorNationState, LegacyMapState, LegacyMinorState,
+    LegacyNavyState, LegacyOceanState, LegacySaveHeader, LegacySimulationPrefix,
     LegacyTechnologyState, LegacyTradeMarketState,
 };
+
+/// TAnimator::Install schedules an update every two 16 ms idle ticks.
+pub const ANIMATOR_IDLE_FREQUENCY: u8 = 2;
 
 const SAVE_LABEL_LENGTH: usize = 0x20;
 const ACTIVE_NATION_NAME_LENGTH: usize = 0x20;
@@ -33,12 +38,15 @@ const PROVINCE_COUNT: usize = 0x180;
 const PROVINCE_FIXED_SERIALIZED_SIZE: usize = 0xa4;
 const AI_ZONE_TARGET_CAPACITY: usize = 0x70;
 
+pub use help::{HelpIndex, HelpSet};
+pub use model::SavePreview;
+pub use town_name::{TOWN_NAME_LENGTH, is_town_name_character, normalize_town_name};
+type LoadResult<T> = Result<T, LoadGameError>;
 pub use slots::{
     LoadGameError, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy, SAVE_FORMAT_VERSION,
     SAVE_LABEL_MAX_CHARS, SAVE_MAGIC, SaveDirectoryListing, SaveFileError, SaveHeaderInfo,
     SaveSlot, list_save_slots, load_game_from_bytes, load_game_from_path, normalize_save_label,
-    peek_save_header, peek_save_preview_owners, retail_save_path, write_game_state,
-    write_save_file,
+    peek_save_header, retail_save_path, write_game_state, write_save_file,
 };
 
 pub struct LegacySaveV62 {
@@ -54,7 +62,7 @@ pub struct LegacySaveV62 {
     army_reports: Vec<model::LegacyBattleReport>,
     major_nations: IndexMap<MajorNationId, LegacyMajorNationState>,
     minor_nations: IndexMap<MinorNationId, LegacyMinorState>,
-    help: LegacyHelpState,
+    help: HelpIndex,
 }
 
 /// Runtime-only state that the retail save format does not persist.
@@ -81,12 +89,31 @@ pub struct BattleReportSideText {
 
 pub type BattleReportText = BattleReportSideTable<BattleReportSideText>;
 
+/// Presentation settings stored alongside the simulation prefix.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SavedSettings {
+    pub language_code: u32,
+    /// Version 35 omits this preference, leaving the current setting in effect.
+    pub automatic_help: Option<bool>,
+}
+
+impl Default for SavedSettings {
+    fn default() -> Self {
+        Self {
+            language_code: u32::from_le_bytes(*b"enu\0"),
+            automatic_help: Some(false),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct LoadedGame {
+    pub settings: SavedSettings,
     pub game: GameState,
     pub map_view_origin: TileId,
     pub city_windows: CityWindowLayout,
     pub battle_report_text: Vec<BattleReportText>,
+    pub help_index: HelpIndex,
 }
 
 fn city_windows_from_retail(

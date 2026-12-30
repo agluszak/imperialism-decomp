@@ -31,9 +31,9 @@ void TGameScorePicture::DoPostCreate(int arg) {
   TextStyle scoreStyle = {0, 0, 0, 0};
   COLORREF shadowColor = 0;
 
-  g_pSfxPlaybackSystem->ResetDualAudioCuePools();
+  g_pSfxPlaybackSystem->ResetPlayList();
   g_pSfxPlaybackSystem->AddToPlayList(11);
-  g_pSfxPlaybackSystem->SelectAndScheduleRandomAudioCue();
+  g_pSfxPlaybackSystem->PlayRandomTrack();
 
   BuildUiTextStyleDescriptor(&scoreStyle, 0, 14, 0x2b68);
   ResolveUiThemeColor(0x2b6a, &shadowColor);
@@ -42,13 +42,13 @@ void TGameScorePicture::DoPostCreate(int arg) {
 
   for (int row = 0; row < 12; ++row) {
     TDropShadowText* label =
-        static_cast<TDropShadowText*>(ResolveControlByTag(kControlTagScra + row)); // 'scra'..
+        static_cast<TDropShadowText*>(FindSubView(kControlTagScra + row)); // 'scra'..
     label->AssertValid();
     if (row == 11) {
       BuildUiTextStyleDescriptor(&scoreStyle, 0, 18, 0x2b68);
     }
     label->InstallTextStyle(scoreStyle, 1);
-    label->shadowColor94 = shadowColor;
+    label->shadowColor = shadowColor;
 
     g_pSimMgr->GetString(0x2761, static_cast<short>(row + 2), &displayText);
     if (row == 10) {
@@ -61,17 +61,16 @@ void TGameScorePicture::DoPostCreate(int arg) {
     label->SetTextAndMaybeRefresh(&displayText, true);
 
     TDropShadowText* value =
-        static_cast<TDropShadowText*>(ResolveControlByTag(kControlTagNuma + row)); // 'numa'..
+        static_cast<TDropShadowText*>(FindSubView(kControlTagNuma + row)); // 'numa'..
     value->AssertValid();
     value->InstallTextStyle(scoreStyle, 1);
-    value->shadowColor94 = shadowColor;
+    value->shadowColor = shadowColor;
 
     if (row == 10) {
       int difficultyPercent = g_apNationStates[g_pSimMgr->GetPlayerCountry()]
                                   ->gameScoreRows[TGreatPower::kGameScoreDifficultyPercent];
       if (difficultyPercent % 10 > 0) {
-        FormatNonnegativeFloatToLocalizedSharedString(static_cast<float>(difficultyPercent) * 0.1f,
-                                                      &displayText);
+        FormatFloat(static_cast<float>(difficultyPercent) * 0.1f, &displayText);
       } else {
         displayText.Format(g_szDecimalFormat, difficultyPercent / 10);
       }
@@ -83,8 +82,7 @@ void TGameScorePicture::DoPostCreate(int arg) {
     value->SetTextAndMaybeRefresh(&displayText, true);
   }
 
-  TDropShadowText* victory =
-      static_cast<TDropShadowText*>(ResolveControlByTag(kControlTagVict)); // 'vict'
+  TDropShadowText* victory = static_cast<TDropShadowText*>(FindSubView(kControlTagVict)); // 'vict'
   victory->AssertValid();
   g_pSimMgr->GetString(0x2761, 0, &templateText);
   g_apNationStates[g_pSimMgr->GetPlayerCountry()]->FormatOverlayTerrainLabelText(&argumentText);
@@ -93,22 +91,22 @@ void TGameScorePicture::DoPostCreate(int arg) {
   victory->SetTextAndMaybeRefresh(&displayText, true);
   InitializeUiTextStyleDescriptor(&scoreStyle, 0, 24, 0x2b68, 1);
   victory->InstallTextStyle(scoreStyle, 1);
-  victory->shadowColor94 = shadowColor;
+  victory->shadowColor = shadowColor;
 
   TDropShadowText* pointsFor =
-      static_cast<TDropShadowText*>(ResolveControlByTag(kControlTagPtfr)); // 'ptfr'
+      static_cast<TDropShadowText*>(FindSubView(kControlTagPtfr)); // 'ptfr'
   pointsFor->AssertValid();
   g_pSimMgr->GetString(0x2761, 1, &displayText);
   pointsFor->SetTextAndMaybeRefresh(&displayText, true);
   BuildUiTextStyleDescriptor(&scoreStyle, 0, 14, 0x2b68);
   pointsFor->InstallTextStyle(scoreStyle, 1);
-  pointsFor->shadowColor94 = shadowColor;
+  pointsFor->shadowColor = shadowColor;
 }
 
 // FUNCTION: IMPERIALISM 0x0057b620
 void TGameScorePicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   TControl::DoEvent(commandId, sourceHandler, event);
   if (commandId == 0xa && sourceHandler->controlTag == kControlTagDone) {
-    ReinitializeGameFlowAndPostTurnEventCode(kTurnEventHighScores);
+    RestartGameFlow(kTurnEventHighScores);
   }
 }

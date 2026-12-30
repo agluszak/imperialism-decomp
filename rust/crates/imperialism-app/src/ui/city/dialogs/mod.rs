@@ -15,3 +15,34 @@ pub(in crate::ui::city) use order_row::*;
 pub(in crate::ui::city) use shipyard::*;
 pub(in crate::ui::city) use training_armory::*;
 pub(in crate::ui::city) use university::*;
+
+/// Numeric overlays drawn at recovered baselines over the dialog artwork.
+/// Keep the text entities attached to the dialog for its whole lifetime.
+fn detail_label(
+    commands: &mut Commands,
+    assets: &RetailUiAssets,
+    parent: Entity,
+    left: i32,
+    baseline: i32,
+    text: impl Into<String>,
+) -> Entity {
+    let (font, layout, line_height, _) =
+        assets.text_style(RetailTextStylePreset::explicit(3, 0, 10, -2));
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(left),
+                top: px(baseline - 11),
+                ..default()
+            },
+            Text::new(text),
+            font,
+            layout,
+            line_height,
+            TextColor(assets.palette_color(0xd2)),
+            Pickable::IGNORE,
+            ChildOf(parent),
+        ))
+        .id()
+}

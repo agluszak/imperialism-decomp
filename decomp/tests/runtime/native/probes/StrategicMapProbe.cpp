@@ -19,11 +19,10 @@ namespace {
 
 bool FindVisibleTileCenters(TMapDialog* mapDialog, CPoint* first, CPoint* second) {
   bool foundFirst = false;
-  for (short tile = 0; tile < 0x1950; ++tile) {
+  for (short tile = 0; tile < kStrategicTileCount; ++tile) {
     short projectedY;
     short projectedX;
-    ProjectTileIndexToWrappedScreenOffsetByScale(tile, &mapDialog->viewportOrigin, &projectedY,
-                                                 &projectedX, 1);
+    ProjectTile(tile, &mapDialog->viewportOrigin, &projectedY, &projectedX, 1);
     CPoint center(projectedX + 0x20, projectedY + 0x20);
     if (center.x < 1 || center.y < 1 || center.x >= mapDialog->frameWidth - 1 ||
         center.y >= mapDialog->frameHeight - 1) {
@@ -43,17 +42,17 @@ bool FindVisibleTileCenters(TMapDialog* mapDialog, CPoint* first, CPoint* second
 // The map this probe inspects. Resolved here rather than passed in: every caller is already on the
 // map, and threading the view through the boundary is what these probes exist to avoid.
 TMapUberPicture* MapView() {
-  return g_pViewMgr != 0 ? g_pViewMgr->mapUberPictureF0 : 0;
+  return g_pViewMgr != 0 ? g_pViewMgr->mapUberPicture : 0;
 }
 
 } // namespace
 
 RuntimeActionResult StrategicMapProbe::VerifyRendering() {
   TMapUberPicture* mapView = MapView();
-  if (mapView == 0 || mapView->subview2A8 == 0) {
+  if (mapView == 0 || mapView->mapDialog == 0) {
     return RuntimeActionResult::Failure("the combined map has no map dialog");
   }
-  if (!VerifyRuntimeStrategicCoastCornerComposite(mapView->subview2A8)) {
+  if (!VerifyRuntimeStrategicCoastCornerComposite(mapView->mapDialog)) {
     return RuntimeActionResult::Failure(
         "strategic coast corners do not match the adjacency-selected atlas composite");
   }
@@ -61,7 +60,7 @@ RuntimeActionResult StrategicMapProbe::VerifyRendering() {
     return RuntimeActionResult::Failure(
         "mini-map viewport frame did not alter the rendered thumbnail");
   }
-  if (!MapRenderingProbe::TransportConnectivityChangesTilePixels(mapView->subview2A8)) {
+  if (!MapRenderingProbe::TransportConnectivityChangesTilePixels(mapView->mapDialog)) {
     return RuntimeActionResult::Failure(
         "strategic road or rail connectivity did not change the rendered tile pixels");
   }
@@ -70,7 +69,7 @@ RuntimeActionResult StrategicMapProbe::VerifyRendering() {
 
 RuntimeActionResult StrategicMapProbe::VerifyHoverCache() {
   TMapUberPicture* mapView = MapView();
-  TMapDialog* mapDialog = mapView != 0 ? mapView->subview2A8 : 0;
+  TMapDialog* mapDialog = mapView != 0 ? mapView->mapDialog : 0;
   TQuickDrawBlitSurface* mapCache =
       g_pPrimaryRenderSurfaceContext != 0 ? g_pPrimaryRenderSurfaceContext->GetBlitSurface() : 0;
   if (mapDialog == 0 || mapCache == 0 || mapCache->pixelBits == 0) {
@@ -91,35 +90,33 @@ RuntimeActionResult StrategicMapProbe::VerifyHoverCache() {
   memcpy(beforeHover, mapCache->pixelBits, mapCacheBytes);
   short savedStrategicNeighbors[6];
   short savedCitySiteNeighbors[6];
-  memcpy(savedStrategicNeighbors, g_aStrategicMapNeighborHighlightTiles_00697310,
+  memcpy(savedStrategicNeighbors, g_aStrategicMapNeighborHighlightTiles,
          sizeof(savedStrategicNeighbors));
-  memcpy(savedCitySiteNeighbors, g_aCitySiteNeighborHighlightTiles_00697320,
-         sizeof(savedCitySiteNeighbors));
+  memcpy(savedCitySiteNeighbors, g_aCitySiteNeighborHighlightTiles, sizeof(savedCitySiteNeighbors));
   for (int neighborIndex = 0; neighborIndex < 6; ++neighborIndex) {
-    g_aStrategicMapNeighborHighlightTiles_00697310[neighborIndex] = -1;
-    g_aCitySiteNeighborHighlightTiles_00697320[neighborIndex] = -1;
+    g_aStrategicMapNeighborHighlightTiles[neighborIndex] = -1;
+    g_aCitySiteNeighborHighlightTiles[neighborIndex] = -1;
   }
-  g_aCitySiteNeighborHighlightTiles_00697320[0] = 0;
+  g_aCitySiteNeighborHighlightTiles[0] = 0;
 
   TQuickDrawSurfaceContext* savedSurface;
   int savedSurfaceFlags;
   GetGWorld(&savedSurface, &savedSurfaceFlags);
   short savedInteractionMode = mapView->activeUnitCategoryIndex;
   mapView->activeUnitCategoryIndex = 5;
-  mapDialog->HandleCursorHoverSelectionByChildHitTestAndFallback(&firstHoverPoint, 0);
+  mapDialog->AdjustCursor(&firstHoverPoint, 0);
   bool firstHoverKeptCache = memcmp(beforeHover, mapCache->pixelBits, mapCacheBytes) == 0;
-  mapDialog->HandleCursorHoverSelectionByChildHitTestAndFallback(&secondHoverPoint, 0);
+  mapDialog->AdjustCursor(&secondHoverPoint, 0);
   bool secondHoverKeptCache = memcmp(beforeHover, mapCache->pixelBits, mapCacheBytes) == 0;
-  bool usedStrategicNeighborCache = g_aCitySiteNeighborHighlightTiles_00697320[0] == 0;
+  bool usedStrategicNeighborCache = g_aCitySiteNeighborHighlightTiles[0] == 0;
   for (int checkedNeighborIndex = 0; checkedNeighborIndex < 6; ++checkedNeighborIndex) {
-    if (g_aStrategicMapNeighborHighlightTiles_00697310[checkedNeighborIndex] != -1) {
+    if (g_aStrategicMapNeighborHighlightTiles[checkedNeighborIndex] != -1) {
       usedStrategicNeighborCache = false;
     }
   }
-  memcpy(g_aStrategicMapNeighborHighlightTiles_00697310, savedStrategicNeighbors,
+  memcpy(g_aStrategicMapNeighborHighlightTiles, savedStrategicNeighbors,
          sizeof(savedStrategicNeighbors));
-  memcpy(g_aCitySiteNeighborHighlightTiles_00697320, savedCitySiteNeighbors,
-         sizeof(savedCitySiteNeighbors));
+  memcpy(g_aCitySiteNeighborHighlightTiles, savedCitySiteNeighbors, sizeof(savedCitySiteNeighbors));
   mapView->activeUnitCategoryIndex = savedInteractionMode;
   SetGWorld(savedSurface, savedSurfaceFlags);
   delete[] beforeHover;
@@ -137,11 +134,11 @@ RuntimeActionResult StrategicMapProbe::VerifyHoverCache() {
 
 RuntimeActionResult StrategicMapProbe::VerifyScrolling() {
   TMapUberPicture* mapView = MapView();
-  TMapDialog* mapDialog = mapView != 0 ? mapView->subview2A8 : 0;
+  TMapDialog* mapDialog = mapView != 0 ? mapView->mapDialog : 0;
   if (mapDialog == 0) {
     return RuntimeActionResult::Failure("combined map has no scrollable map dialog");
   }
-  g_MapInteractionPreviewPoint_006a3370 =
+  g_MapInteractionPreviewPoint =
       CPoint(0, 0); // RUNTIME_COORDINATE_EXPLAINED: reset production preview geometry
   if (g_pGlobalMapState->hexNeighborWrapHorizontally == 0) {
     mapDialog->SetMapDialogCellCoordinatesAndRefresh(0x6b, 0, 0);

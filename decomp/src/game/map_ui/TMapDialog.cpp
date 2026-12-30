@@ -1,3 +1,4 @@
+#include "game/map_domain_types.h"
 #include "game/map_ui/TMapDialog.h"
 #include "game/resource_domain_types.h"
 #include "game/ui_tags_common.h"
@@ -136,11 +137,11 @@ static inline bool LandTilesHaveDifferentNationOwners(short firstTile, short sec
   const TTerrainStateRecord& second = g_pGlobalMapState->terrainStateTable[secondTile];
   return first.GetTerrainKind() != kStrategicTerrainWater &&
          second.GetTerrainKind() != kStrategicTerrainWater &&
-         first.ownerNationTag04 != second.ownerNationTag04;
+         first.ownerNationTag != second.ownerNationTag;
 }
 
 static inline void SetMapBorderColorForTileOwner(short tileIndex) {
-  short nation = g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04;
+  short nation = g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag;
   if (!g_pDiplomacyTurnStateManager->IsGreatPower(nation)) {
     nation = 0x35;
   }
@@ -160,23 +161,31 @@ static inline void Blit64x64StrategicMapAtlasTile(TQuickDrawSurfaceContext* atla
   UpdatePaletteIndexWithDefaultFallback(0x13);
 }
 
-double g_mapCellRowScale_006a3360 = DefaultMapCellScale();
-double g_mapCellColumnScale_006a3388 = DefaultMapCellScale();
-double g_mapProjectionColumnScale_006a32f8 = DefaultMapCellScale();
-double g_mapProjectionRowScale_006a3320 = DefaultMapCellScale();
-short g_mapProjectionSeamColumn_006a3348 =
-    static_cast<short>(g_mapProjectionColumnScale_006a32f8 * 512.0 - -1.0);
+// GLOBAL: IMPERIALISM 0x006a3360
+double g_mapCellRowScale = DefaultMapCellScale();
+
+// GLOBAL: IMPERIALISM 0x006a3388
+double g_mapCellColumnScale = DefaultMapCellScale();
+
+// GLOBAL: IMPERIALISM 0x006a32f8
+double g_mapProjectionColumnScale = DefaultMapCellScale();
+
+// GLOBAL: IMPERIALISM 0x006a3320
+double g_mapProjectionRowScale = DefaultMapCellScale();
+
+// GLOBAL: IMPERIALISM 0x006a3348
+short g_mapProjectionSeamColumn = static_cast<short>(g_mapProjectionColumnScale * 512.0 + 1.0);
 
 // FUNCTION: IMPERIALISM 0x00512440
-void ProjectTileIndexToWrappedScreenOffsetByScale(short tileIndex, const CPoint* viewportOrigin,
-                                                  short* outY, short* outX, short scale) {
-  unsigned int row = static_cast<unsigned int>(tileIndex / 0x6c);
-  *outY = static_cast<short>(row) * 0x40 - static_cast<short>(viewportOrigin->y);
-  short projectedX =
-      static_cast<short>((tileIndex % 0x6c) << 6) - static_cast<short>(viewportOrigin->x);
+void ProjectTile(short tileIndex, const CPoint* viewportOrigin, short* outY, short* outX,
+                 short scale) {
+  unsigned int row = tileIndex / kStrategicMapColumns;
+  *outY = static_cast<short>(row) * 64 - static_cast<short>(viewportOrigin->y);
+  short projectedX = static_cast<short>((tileIndex % kStrategicMapColumns) << 6) -
+                     static_cast<short>(viewportOrigin->x);
   *outX = projectedX;
   if ((row & 1U) != 0) {
-    projectedX = static_cast<short>(projectedX + 0x20);
+    projectedX += 0x20;
     *outX = projectedX;
     if (projectedX >= 0x1ae0) {
       *outX = static_cast<short>(projectedX - 0x1b00);
@@ -195,14 +204,14 @@ void ProjectMapPointToScaledScreenOffset(const CPoint* sourcePoint, const CPoint
   const CPoint* reference = rowReference;
   const CPoint* source = sourcePoint;
   int referenceY = reference->y;
-  int projectedY = static_cast<int>(source->y * g_mapProjectionRowScale_006a3320);
+  int projectedY = static_cast<int>(source->y * g_mapProjectionRowScale);
   *outY = static_cast<short>(projectedY);
   int referenceRow = (referenceY + (referenceY >> 31 & 0x3f)) >> 6;
   if (((referenceRow + projectedY) & 1) != 0) {
-    *outX = static_cast<short>((sourcePoint->x + 0x20) * g_mapProjectionColumnScale_006a32f8 - 1.0);
+    *outX = static_cast<short>((sourcePoint->x + 0x20) * g_mapProjectionColumnScale - 1.0);
     return;
   }
-  *outX = static_cast<short>(sourcePoint->x * g_mapProjectionColumnScale_006a32f8);
+  *outX = static_cast<short>(sourcePoint->x * g_mapProjectionColumnScale);
 }
 
 // Projects explicit map column/row coordinates relative to the scaled viewport origin.
@@ -211,60 +220,58 @@ void ProjectMapCoordinatesToScaledViewport(short row, short column, short* outRo
                                            const CPoint* viewportOrigin) {
   *outColumn = column;
   *outRow = row;
-  if (*outColumn >= 0x6c) {
-    *outColumn = static_cast<short>(*outColumn - 0x6c);
+  if (*outColumn >= kStrategicMapColumns) {
+    *outColumn = static_cast<short>(*outColumn - kStrategicMapColumns);
   } else if (*outColumn < 0) {
-    *outColumn = static_cast<short>(*outColumn + 0x6c);
+    *outColumn = static_cast<short>(*outColumn + kStrategicMapColumns);
   }
   if (*outRow < 0) {
     *outRow = 0;
-  } else if (*outRow >= 0x3c) {
+  } else if (*outRow >= kStrategicMapRows) {
     *outRow = 0x3b;
   }
-  if (viewportOrigin->x > (0x6c - g_mapProjectionSeamColumn_006a3348) * 0x40 &&
-      *outColumn < g_mapProjectionSeamColumn_006a3348) {
-    *outColumn = static_cast<short>(*outColumn + 0x6c);
+  if (viewportOrigin->x > (0x6c - g_mapProjectionSeamColumn) * 64 &&
+      *outColumn < g_mapProjectionSeamColumn) {
+    *outColumn = static_cast<short>(*outColumn + kStrategicMapColumns);
   }
-  *outRow = static_cast<short>(*outRow - viewportOrigin->y * g_mapProjectionRowScale_006a3320);
-  *outColumn =
-      static_cast<short>(*outColumn - viewportOrigin->x * g_mapProjectionColumnScale_006a32f8);
+  *outRow = static_cast<short>(*outRow - viewportOrigin->y * g_mapProjectionRowScale);
+  *outColumn = static_cast<short>(*outColumn - viewportOrigin->x * g_mapProjectionColumnScale);
 }
 
 // Projects a tile index through the same scaled-viewport transform.
 // FUNCTION: IMPERIALISM 0x005126d0
 void ProjectTileIndexToScaledViewport(short tileIndex, short* outRow, short* outColumn,
                                       const CPoint* viewportOrigin) {
-  unsigned int row = static_cast<unsigned int>(tileIndex / 0x6c);
-  *outColumn = static_cast<short>(tileIndex % 0x6c);
-  *outRow = static_cast<short>(row);
-  if (*outColumn >= 0x6c) {
-    *outColumn = static_cast<short>(*outColumn - 0x6c);
+  short row = tileIndex / kStrategicMapColumns;
+  *outColumn = static_cast<short>(tileIndex % kStrategicMapColumns);
+  *outRow = row;
+  if (*outColumn >= kStrategicMapColumns) {
+    *outColumn = static_cast<short>(*outColumn - kStrategicMapColumns);
   } else if (*outColumn < 0) {
-    *outColumn = static_cast<short>(*outColumn + 0x6c);
+    *outColumn = static_cast<short>(*outColumn + kStrategicMapColumns);
   }
   if (*outRow < 0) {
     *outRow = 0;
-  } else if (*outRow >= 0x3c) {
+  } else if (*outRow >= kStrategicMapRows) {
     *outRow = 0x3b;
   }
-  if (viewportOrigin->x > (0x6c - g_mapProjectionSeamColumn_006a3348) * 0x40 &&
-      *outColumn < g_mapProjectionSeamColumn_006a3348) {
-    *outColumn = static_cast<short>(*outColumn + 0x6c);
+  if (viewportOrigin->x > (0x6c - g_mapProjectionSeamColumn) * 64 &&
+      *outColumn < g_mapProjectionSeamColumn) {
+    *outColumn = static_cast<short>(*outColumn + kStrategicMapColumns);
   }
-  *outRow = static_cast<short>(*outRow - viewportOrigin->y * g_mapProjectionRowScale_006a3320);
-  *outColumn =
-      static_cast<short>(*outColumn - viewportOrigin->x * g_mapProjectionColumnScale_006a32f8);
+  *outRow = static_cast<short>(*outRow - viewportOrigin->y * g_mapProjectionRowScale);
+  *outColumn = static_cast<short>(*outColumn - viewportOrigin->x * g_mapProjectionColumnScale);
 }
 
 // Returns the column delta for a hex direction after wrapping it into [0, 6).
 // FUNCTION: IMPERIALISM 0x005128b0
 short GetWrappedHexDirectionColumnDelta(short direction) {
   if (direction < 0) {
-    direction = static_cast<short>(direction + 6);
+    direction += 6;
   } else if (direction > 5) {
-    direction = static_cast<short>(direction - 6);
+    direction -= 6;
   }
-  return g_Build_Hex_Area_LookupTable_00696E70[direction];
+  return g_hexColumnStepByDirection[direction];
 }
 
 // Normalizes a projection row and wraps the column across the seam using row parity.
@@ -275,18 +282,18 @@ void NormalizeProjectionColumnForRowParity(short* column, short* row) {
   } else if (*row < 0) {
     *row = 0;
   }
-  if (*column > g_mapProjectionSeamColumn_006a3348) {
+  if (*column > g_mapProjectionSeamColumn) {
     if ((*row & 1) != 0) {
-      *column = static_cast<short>((*column + 1) % g_mapProjectionSeamColumn_006a3348 - 1);
+      *column = static_cast<short>((*column + 1) % g_mapProjectionSeamColumn - 1);
       return;
     }
-    *column = static_cast<short>((*column + 1) % g_mapProjectionSeamColumn_006a3348);
+    *column = static_cast<short>((*column + 1) % g_mapProjectionSeamColumn);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00519970
 void InitializeMapDialogViewportTileSpan() {
-  short viewportTileSpan = static_cast<short>(g_mapCellRowScale_006a3360 * 512.0 - -1.0);
+  short viewportTileSpan = static_cast<short>(g_mapCellRowScale * 512.0 + 1.0);
   memcpy(&g_wMapDialogViewportTileSpan, &viewportTileSpan, sizeof(viewportTileSpan));
 }
 
@@ -302,7 +309,7 @@ TMapDialog::TMapDialog() : TWorldView() {
   suppressMarkerOverlay = false;
   overlayObject = 0;
   viewportOrigin.y = 0;
-  SplitTileIndexToRowAndColumn(g_pGlobalMapState->field6, reinterpret_cast<short*>(&row),
+  SplitTileIndexToRowAndColumn(g_pGlobalMapState->mapViewOriginTile, reinterpret_cast<short*>(&row),
                                reinterpret_cast<short*>(&col));
   SetMapViewCellCoordinates(col, row);
   unresolvedWord354 = 0;
@@ -310,7 +317,7 @@ TMapDialog::TMapDialog() : TWorldView() {
   unresolvedFlag = false;
   projectionScale = 1;
   previewSquareRadius = 0x40;
-  tileDebugOverlayEnabled360 = false;
+  tileDebugOverlayEnabled = false;
 }
 
 // FUNCTION: IMPERIALISM 0x00519c70
@@ -318,9 +325,9 @@ TMapDialog::~TMapDialog() {}
 
 // FUNCTION: IMPERIALISM 0x00519c90
 void TMapDialog::Free() {
-  if (quickDrawSurface350 != 0) {
-    g_pDisplayMgr->RemoveGWorld(quickDrawSurface350);
-    quickDrawSurface350 = 0;
+  if (quickDrawSurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(quickDrawSurface);
+    quickDrawSurface = 0;
   }
   if (g_pCitySiteCachedPrimaryRenderSurfaceContext != 0 &&
       g_pCitySiteCachedPrimaryRenderSurfaceContext != g_pPrimaryRenderSurfaceContext) {
@@ -343,9 +350,9 @@ void TMapDialog::DoPostCreate(int arg) {
   previewSquareRadius = 0x40;
 
   RECT surfaceBounds = {0, 0, 0x1680, 0x40};
-  g_pDisplayMgr->MakeNewGWorld(quickDrawSurface350, 8, surfaceBounds);
+  g_pDisplayMgr->MakeNewGWorld(quickDrawSurface, 8, surfaceBounds);
 
-  ResetAllTileMarkersToSentinel();
+  FlushCache();
 
   g_pCitySiteCachedPrimaryRenderSurfaceContext = g_pPrimaryRenderSurfaceContext;
   ApplySharedStringToGlobalControlTag(CString(g_szEmptyString), kControlTagMain);
@@ -356,15 +363,15 @@ void TMapDialog::DoPostCreate(int arg) {
 void TMapDialog::FrameCursorArea() {
   short neighborTiles[6] = {-1, -1, -1, -1, -1, -1};
   bool updateNeighborHighlights = false;
-  bool frameHoveredTile = cursorId4e != 0xffff && cursorId4e != 0x3f0;
+  bool frameHoveredTile = cursorId != 0xffff && cursorId != 0x3f0;
   short activeUnitCategory = static_cast<TMapUberPicture*>(ownerContext)->activeUnitCategoryIndex;
 
   if (activeUnitCategory != 0 && activeUnitCategory != 3 && activeUnitCategory != 5) {
     return;
   }
 
-  short hoveredTile = static_cast<short>(hoveredTileIndex);
-  if (cursorId4e == 0x3eb) {
+  short hoveredTile = hoveredTileIndex;
+  if (cursorId == 0x3eb) {
     TCivUnit* selectedOrder = g_pSelectedCivilianOrderState->selectedEntry;
     CivilianUnitKindStorage unitKind =
         selectedOrder != 0 ? selectedOrder->orderType : kCivilianUnitKindCount;
@@ -378,7 +385,7 @@ void TMapDialog::FrameCursorArea() {
         short neighbor = neighborTiles[i];
         if (neighbor != -1) {
           const TTerrainStateRecord& neighborState = g_pGlobalMapState->terrainStateTable[neighbor];
-          if ((neighborState.ownerNationTag04 != activeNation &&
+          if ((neighborState.ownerNationTag != activeNation &&
                neighborState.GetTerrainKind() != kStrategicTerrainWater) ||
               neighborState.regionSubtypeTag != -1) {
             neighborTiles[i] = -1;
@@ -388,13 +395,12 @@ void TMapDialog::FrameCursorArea() {
     }
   }
 
-  short paintedTile = static_cast<short>(paintedHoverTileIndex);
+  short paintedTile = paintedHoverTileIndex;
   signed char paintedMarker = g_pGlobalMapState->terrainStateTable[paintedTile].markerSlotIndex;
   if (paintedMarker != -1 && tileMarkers[paintedMarker].flag) {
     short projectedY;
     short projectedX;
-    ProjectTileIndexToWrappedScreenOffsetByScale(paintedTile, &viewportOrigin, &projectedY,
-                                                 &projectedX, 1);
+    ProjectTile(paintedTile, &viewportOrigin, &projectedY, &projectedX, 1);
     CRect sourceRect(projectedX + 0x40, projectedY + 0x40, projectedX + 0x80, projectedY + 0x80);
     CRect destinationRect(projectedX, projectedY, projectedX + 0x40, projectedY + 0x40);
     BlitRectWithOptionalTransparency(g_pCitySiteCachedPrimaryRenderSurfaceContext->GetBlitSurface(),
@@ -403,7 +409,7 @@ void TMapDialog::FrameCursorArea() {
   }
 
   for (int i = 0; i < 6; ++i) {
-    short oldNeighbor = g_aStrategicMapNeighborHighlightTiles_00697310[i];
+    short oldNeighbor = g_aStrategicMapNeighborHighlightTiles[i];
     if (oldNeighbor == -1) {
       continue;
     }
@@ -414,8 +420,7 @@ void TMapDialog::FrameCursorArea() {
 
     short projectedY;
     short projectedX;
-    ProjectTileIndexToWrappedScreenOffsetByScale(oldNeighbor, &viewportOrigin, &projectedY,
-                                                 &projectedX, 1);
+    ProjectTile(oldNeighbor, &viewportOrigin, &projectedY, &projectedX, 1);
     CRect sourceRect(projectedX + 0x40, projectedY + 0x40, projectedX + 0x80, projectedY + 0x80);
     CRect destinationRect(projectedX, projectedY, projectedX + 0x40, projectedY + 0x40);
     BlitRectWithOptionalTransparency(g_pCitySiteCachedPrimaryRenderSurfaceContext->GetBlitSurface(),
@@ -428,8 +433,7 @@ void TMapDialog::FrameCursorArea() {
       activeUnitCategory == 5) {
     short projectedY;
     short projectedX;
-    ProjectTileIndexToWrappedScreenOffsetByScale(hoveredTile, &viewportOrigin, &projectedY,
-                                                 &projectedX, 1);
+    ProjectTile(hoveredTile, &viewportOrigin, &projectedY, &projectedX, 1);
     CRect hoveredRect(projectedX, projectedY, projectedX + 0x40, projectedY + 0x40);
     g_pViewMgr->SetForeColor(0x3f);
     QDFrameRect(&hoveredRect);
@@ -440,7 +444,7 @@ void TMapDialog::FrameCursorArea() {
   }
 
   for (int cacheIndex = 0; cacheIndex < 6; ++cacheIndex) {
-    g_aStrategicMapNeighborHighlightTiles_00697310[cacheIndex] =
+    g_aStrategicMapNeighborHighlightTiles[cacheIndex] =
         updateNeighborHighlights ? neighborTiles[cacheIndex] : -1;
   }
 }
@@ -454,7 +458,7 @@ void TMapDialog::FrameNeighbors(short* neighborTiles) {
   g_pViewMgr->SetForeColor(0x3f);
 
   if (neighborTiles[0] != -1) {
-    ProjectTileIndexToWrappedScreenOffsetByScale(neighborTiles[0], viewOrigin, &outY, &outX, 1);
+    ProjectTile(neighborTiles[0], viewOrigin, &outY, &outX, 1);
     SetQuickDrawTextOriginWithContextOffset(outX, outY);
     DrawCenteredGuideLineOnMapDc(outX + 0x3f, outY);
     DrawCenteredGuideLineOnMapDc(outX + 0x3f, outY + 0x3f);
@@ -468,7 +472,7 @@ void TMapDialog::FrameNeighbors(short* neighborTiles) {
     }
   }
   if (neighborTiles[1] != -1) {
-    ProjectTileIndexToWrappedScreenOffsetByScale(neighborTiles[1], viewOrigin, &outY, &outX, 1);
+    ProjectTile(neighborTiles[1], viewOrigin, &outY, &outX, 1);
     SetQuickDrawTextOriginWithContextOffset(outX + 0x20, outY);
     DrawCenteredGuideLineOnMapDc(outX + 0x3f, outY);
     DrawCenteredGuideLineOnMapDc(outX + 0x3f, outY + 0x3f);
@@ -483,7 +487,7 @@ void TMapDialog::FrameNeighbors(short* neighborTiles) {
     }
   }
   if (neighborTiles[2] != -1) {
-    ProjectTileIndexToWrappedScreenOffsetByScale(neighborTiles[2], viewOrigin, &outY, &outX, 1);
+    ProjectTile(neighborTiles[2], viewOrigin, &outY, &outX, 1);
     SetQuickDrawTextOriginWithContextOffset(outX, outY + 0x3f);
     DrawCenteredGuideLineOnMapDc(outX + 0x3f, outY + 0x3f);
     DrawCenteredGuideLineOnMapDc(outX + 0x3f, outY);
@@ -497,7 +501,7 @@ void TMapDialog::FrameNeighbors(short* neighborTiles) {
     }
   }
   if (neighborTiles[3] != -1) {
-    ProjectTileIndexToWrappedScreenOffsetByScale(neighborTiles[3], viewOrigin, &outY, &outX, 1);
+    ProjectTile(neighborTiles[3], viewOrigin, &outY, &outX, 1);
     SetQuickDrawTextOriginWithContextOffset(outX + 0x3f, outY + 0x3f);
     DrawCenteredGuideLineOnMapDc(outX, outY + 0x3f);
     DrawCenteredGuideLineOnMapDc(outX, outY);
@@ -511,7 +515,7 @@ void TMapDialog::FrameNeighbors(short* neighborTiles) {
     }
   }
   if (neighborTiles[4] != -1) {
-    ProjectTileIndexToWrappedScreenOffsetByScale(neighborTiles[4], viewOrigin, &outY, &outX, 1);
+    ProjectTile(neighborTiles[4], viewOrigin, &outY, &outX, 1);
     SetQuickDrawTextOriginWithContextOffset(outX + 0x20, outY);
     DrawCenteredGuideLineOnMapDc(outX, outY);
     DrawCenteredGuideLineOnMapDc(outX, outY + 0x3f);
@@ -526,7 +530,7 @@ void TMapDialog::FrameNeighbors(short* neighborTiles) {
     }
   }
   if (neighborTiles[5] != -1) {
-    ProjectTileIndexToWrappedScreenOffsetByScale(neighborTiles[5], viewOrigin, &outY, &outX, 1);
+    ProjectTile(neighborTiles[5], viewOrigin, &outY, &outX, 1);
     SetQuickDrawTextOriginWithContextOffset(outX, outY + 0x3f);
     DrawCenteredGuideLineOnMapDc(outX, outY);
     DrawCenteredGuideLineOnMapDc(outX + 0x3f, outY);
@@ -544,43 +548,41 @@ void TMapDialog::FrameNeighbors(short* neighborTiles) {
 
 // FUNCTION: IMPERIALISM 0x0051a900
 void TMapDialog::InvalidateTile(short tileIndex) {
-  int originalTileIndex = tileIndex;
+  short originalTileIndex = tileIndex;
   short projectedY;
-  ProjectTileIndexToWrappedScreenOffsetByScale(static_cast<short>(originalTileIndex),
-                                               &viewportOrigin, &projectedY, &tileIndex, 1);
+  ProjectTile(originalTileIndex, &viewportOrigin, &projectedY, &tileIndex, 1);
 
-  CRect invalidateRect(static_cast<short>(tileIndex), projectedY,
-                       static_cast<short>(tileIndex) + 0x40, projectedY + 0x40);
-  ReleaseTileMarkerForTile(static_cast<short>(originalTileIndex));
+  CRect invalidateRect(tileIndex, projectedY, tileIndex + 0x40, projectedY + 0x40);
+  DeCache(originalTileIndex);
   InvalidateCityDialogRectRegion(&invalidateRect, 1);
 }
 
 // FUNCTION: IMPERIALISM 0x0051a990
 void TMapDialog::ConvertPoint(const CPoint& point, short& outRow, short& outCol, short& outBand) {
-  outCol = static_cast<short>(
-      static_cast<int>((viewportOrigin.y + point.y) * g_mapCellColumnScale_006a3388));
+  outCol =
+      static_cast<short>(static_cast<int>((viewportOrigin.y + point.y) * g_mapCellColumnScale));
   short rowValue;
   if ((outCol & 1) != 0) {
     rowValue = static_cast<short>(
-        static_cast<int>((point.x + viewportOrigin.x + 0x20) * g_mapCellRowScale_006a3360));
+        static_cast<int>((point.x + viewportOrigin.x + 0x20) * g_mapCellRowScale));
     --rowValue;
   } else {
-    rowValue = static_cast<short>(
-        static_cast<int>((point.x + viewportOrigin.x) * g_mapCellRowScale_006a3360));
+    rowValue =
+        static_cast<short>(static_cast<int>((point.x + viewportOrigin.x) * g_mapCellRowScale));
   }
   outRow = rowValue;
   NormalizeWrappedMapCoord108x60(&outRow, &outCol);
 
   int wrappedY = viewportOrigin.y + point.y;
-  short bandRow = static_cast<short>(wrappedY % 0x40);
+  short bandRow = wrappedY % 64;
 
   short bandCol = 0;
   if ((outCol & 1) != 0) {
     int wrappedX = point.x + 0x20 + viewportOrigin.x;
-    bandCol = static_cast<short>(wrappedX % 0x40 - 1);
+    bandCol = static_cast<short>(wrappedX % 64 - 1);
   } else {
     int wrappedX = point.x + viewportOrigin.x;
-    bandCol = static_cast<short>(wrappedX % 0x40);
+    bandCol = static_cast<short>(wrappedX % 64);
   }
 
   if (bandCol < 0x20) {
@@ -591,30 +593,28 @@ void TMapDialog::ConvertPoint(const CPoint& point, short& outRow, short& outCol,
 }
 
 // FUNCTION: IMPERIALISM 0x0051aad0
-void TMapDialog::RefreshMapTile(short tileIndex) {
+void TMapDialog::ImmediateDrawTile(short tileIndex) {
   PrepareForDrawing();
-  ReleaseTileMarkerForTile(tileIndex);
+  DeCache(tileIndex);
 
   short projectedY;
   short projectedX;
-  ProjectTileIndexToWrappedScreenOffsetByScale(tileIndex, &viewportOrigin, &projectedY, &projectedX,
-                                               1);
+  ProjectTile(tileIndex, &viewportOrigin, &projectedY, &projectedX, 1);
   if (projectedY > -0x40 && projectedX > -0x40 && projectedX < 0x200 && projectedY < 0x1c0) {
     InvalidateTile(tileIndex);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0051ab60
-unsigned char TMapDialog::IsTileVisible(short tileIndex) {
+bool TMapDialog::IsTileVisible(short tileIndex) {
   short projectedY;
   short projectedX;
-  ProjectTileIndexToWrappedScreenOffsetByScale(tileIndex, &viewportOrigin, &projectedY, &projectedX,
-                                               1);
+  ProjectTile(tileIndex, &viewportOrigin, &projectedY, &projectedX, 1);
   SetGlobalQuickDrawOrigin(static_cast<short>(absoluteX), static_cast<short>(absoluteY));
 
   CRect tileRect(projectedX, projectedY, projectedX + 0x40, projectedY + 0x40);
   CRect contentBounds;
-  QueryContentBounds(&contentBounds);
+  GetExtent(&contentBounds);
   CRect drawableBounds = ViewToQDRect(&contentBounds);
   SectRect(&tileRect, &drawableBounds, &tileRect);
   return ProbeRectEmptyAfterCopyToLocal(&tileRect) == 0;
@@ -637,18 +637,18 @@ void TMapDialog::CenterOn(int tileIndex) {
 
 // FUNCTION: IMPERIALISM 0x0051ace0
 int TMapDialog::GetCenterTile() const {
-  int col = viewportOrigin.x / 0x40 + static_cast<short>(g_wMapDialogViewportTileSpan) / 2;
-  int row = viewportOrigin.y / 0x40 + 4;
+  int col = viewportOrigin.x / 64 + static_cast<short>(g_wMapDialogViewportTileSpan) / 2;
+  int row = viewportOrigin.y / 64 + 4;
   NormalizeWrappedMapCoord108x60(reinterpret_cast<short*>(&col), reinterpret_cast<short*>(&row));
-  return col + row * 0x6c;
+  return col + row * kStrategicMapColumns;
 }
 
 // FUNCTION: IMPERIALISM 0x0051ad70
-void TMapDialog::SetMapViewTileIndex(int arg1) {
+void TMapDialog::SetMapViewTileIndex(int tileIndex) {
   int tileCol;
-  SplitTileIndexToRowAndColumn(static_cast<short>(arg1), reinterpret_cast<short*>(&arg1),
+  SplitTileIndexToRowAndColumn(static_cast<short>(tileIndex), reinterpret_cast<short*>(&tileIndex),
                                reinterpret_cast<short*>(&tileCol));
-  SetMapViewCellCoordinates(tileCol, arg1);
+  SetMapViewCellCoordinates(tileCol, tileIndex);
 }
 
 // FUNCTION: IMPERIALISM 0x0051adc0
@@ -658,7 +658,6 @@ void TMapDialog::SetMapViewCellCoordinates(int column, int row) {
 
 // FUNCTION: IMPERIALISM 0x0051adf0
 void TMapDialog::SetMapDialogCellCoordinatesAndRefresh(int col, int row, int mode) {
-  (void)mode;
   if (g_pGlobalMapState->hexNeighborWrapHorizontally != 0) {
     int span = g_wMapDialogViewportTileSpan;
     if (static_cast<short>(col) > 0x6e - static_cast<short>(span)) {
@@ -668,9 +667,9 @@ void TMapDialog::SetMapDialogCellCoordinatesAndRefresh(int col, int row, int mod
     }
   }
   if (static_cast<short>(col) < 0) {
-    col = col + 0x6c;
-  } else if (static_cast<short>(col) >= 0x6c) {
-    col = col - 0x6c;
+    col += kStrategicMapColumns;
+  } else if (static_cast<short>(col) >= kStrategicMapColumns) {
+    col -= kStrategicMapColumns;
   }
   if (static_cast<short>(row) < 0) {
     row = 0;
@@ -683,7 +682,7 @@ void TMapDialog::SetMapDialogCellCoordinatesAndRefresh(int col, int row, int mod
   viewportOrigin.y = static_cast<short>(row) << 6;
   viewportOrigin.x = static_cast<short>(col) << 6;
 
-  g_pGlobalMapState->field6 = static_cast<short>(ComputeStridedRecordAddress6C(col, row));
+  g_pGlobalMapState->mapViewOriginTile = static_cast<short>(TileIndexFromColumnRow(col, row));
 
   if (ownerContext != 0) {
     RECT rect;
@@ -701,15 +700,15 @@ void TMapDialog::SetMapDialogCellCoordinatesAndRefresh(int col, int row, int mod
   clip.top = -0x40;
   clip.right = 0x240;
   clip.bottom = 0x200;
-  g_pUiAnimator->TranslateListRectsAndDropNonIntersectingEntries(dx, dy, clip);
+  g_pUiAnimator->UpdateAniLocs(dx, dy, clip);
 }
 
 // FUNCTION: IMPERIALISM 0x0051af60
-void TMapDialog::UpdateMapInteractionPreviewParityAndRenderTransientSprites(int edgeMask) {
+void TMapDialog::ScrollMapPreview(int edgeMask) {
   short col;
   short row;
   short regionBand;
-  ConvertPoint(g_MapInteractionPreviewPoint_006a3370, col, row, regionBand);
+  ConvertPoint(g_MapInteractionPreviewPoint, col, row, regionBand);
 
   if ((row & 1) != 0) {
     ++col;
@@ -722,8 +721,8 @@ void TMapDialog::UpdateMapInteractionPreviewParityAndRenderTransientSprites(int 
   int adjustedRow = row;
   int adjustedCol = col;
   if (useHalfCellCoordinates) {
-    adjustedRow = g_MapInteractionPreviewRowParity_006a33b4 + row * 2;
-    adjustedCol = g_MapInteractionPreviewColumnParity_006a33b8 + col * 2;
+    adjustedRow = g_MapInteractionPreviewRowParity + row * 2;
+    adjustedCol = g_MapInteractionPreviewColumnParity + col * 2;
   }
 
   if ((edgeMask & 1) != 0) {
@@ -738,13 +737,13 @@ void TMapDialog::UpdateMapInteractionPreviewParityAndRenderTransientSprites(int 
   }
 
   if (useHalfCellCoordinates) {
-    g_MapInteractionPreviewRowParity_006a33b4 = adjustedRow & 1;
-    g_MapInteractionPreviewColumnParity_006a33b8 = adjustedCol & 1;
+    g_MapInteractionPreviewRowParity = adjustedRow & 1;
+    g_MapInteractionPreviewColumnParity = adjustedCol & 1;
     adjustedRow >>= 1;
     adjustedCol >>= 1;
   } else {
-    g_MapInteractionPreviewRowParity_006a33b4 = 0;
-    g_MapInteractionPreviewColumnParity_006a33b8 = 0;
+    g_MapInteractionPreviewRowParity = 0;
+    g_MapInteractionPreviewColumnParity = 0;
   }
 
   SetMapDialogCellCoordinatesAndRefresh(adjustedCol, adjustedRow, 1);
@@ -752,34 +751,33 @@ void TMapDialog::UpdateMapInteractionPreviewParityAndRenderTransientSprites(int 
 }
 
 // FUNCTION: IMPERIALISM 0x0051b1c0
-void TMapDialog::PopulateMapContextInfoPanelStringsByTileSelection(short tileIndex, int unusedArg) {
-  (void)unusedArg;
+void TMapDialog::FillInfoPanel(short tileIndex, int unusedArg) {
   CString mainText;
   CString numberText;
   CString nameText;
   CString cityName;
 
-  TView* titleControl = ResolveControlByTag(kControlTagTitl); // 'titl'
+  TView* titleControl = FindSubView(kControlTagTitl); // 'titl'
   if (titleControl == 0) {
-    FailNilPointerWithAssert(s_SourcePathUMapDlog_006973D0, 0x459);
+    FailNilPointerWithAssert(s_SourcePathUMapDlog, 0x459);
   }
   g_pSimMgr->GetString(0x1cb7, g_pGlobalMapState->terrainStateTable[tileIndex].GetTerrainKind(),
                        &mainText);
   numberText.Format(g_szDecimalFormat, tileIndex);
-  mainText += " (#" + numberText + g_szUiCloseParen_006973C8;
+  mainText += " (#" + numberText + g_szUiCloseParen;
   static_cast<TStaticText*>(titleControl)->SetTextAndMaybeRefresh(&mainText, true);
 
-  TView* infoControl = ResolveControlByTag(kControlTagInfo); // 'info'
+  TView* infoControl = FindSubView(kControlTagInfo); // 'info'
   if (infoControl == 0) {
-    FailNilPointerWithAssert(s_SourcePathUMapDlog_006973D0, 0x463);
+    FailNilPointerWithAssert(s_SourcePathUMapDlog, 0x463);
   }
   mainText = CString(g_szEmptyString);
 
   TView* locationControl;
   short cityIndex = g_pGlobalMapState->terrainStateTable[tileIndex].cityRecordIndex;
   if (cityIndex != -1) {
-    if (g_pGlobalMapState->cityScoreTable[cityIndex].cityTileIndex04 == tileIndex) {
-      if (g_pGlobalMapState->terrainStateTable[tileIndex].activeFlags1c & 1) {
+    if (g_pGlobalMapState->cityScoreTable[cityIndex].cityTileIndex == tileIndex) {
+      if (g_pGlobalMapState->terrainStateTable[tileIndex].activeFlags & 1) {
         mainText += "National Capitol\n";
       } else {
         mainText += "Province Capitol\n";
@@ -801,8 +799,7 @@ void TMapDialog::PopulateMapContextInfoPanelStringsByTileSelection(short tileInd
         g_pSimMgr->GetString(0x2711, resourceType, &nameText);
         numberText.Format(
             g_szDecimalFormat,
-            static_cast<signed char>(
-                g_pGlobalMapState->FindResourceCapabilityRequirementLevel(tileIndex, edge)));
+            static_cast<signed char>(g_pGlobalMapState->GetResourceAmtAt(tileIndex, edge)));
         mainText += numberText + " " + nameText + "\n";
       }
     }
@@ -810,9 +807,9 @@ void TMapDialog::PopulateMapContextInfoPanelStringsByTileSelection(short tileInd
 
     g_pGlobalMapState->AssignCityRecordDisplayName(cityIndex, &cityName);
     TCountry* owner = g_apTerrainTypeDescriptorTable[g_pGlobalMapState->terrainStateTable[tileIndex]
-                                                         .ownerNationTag04];
+                                                         .ownerNationTag];
     if (owner != 0 && owner->encodedNationSlot >= 0x64 && owner->encodedNationSlot < 0xc8) {
-      static_cast<TGreatPower*>(owner)->LoadNationDisplayNameSharedRefFromField8(&nameText);
+      static_cast<TGreatPower*>(owner)->GetName(&nameText);
     } else {
       // The original invokes this on the table entry even when it is null.
       owner->FormatOverlayTerrainLabelText(&nameText);
@@ -820,53 +817,52 @@ void TMapDialog::PopulateMapContextInfoPanelStringsByTileSelection(short tileInd
     mainText = cityName + ", " + nameText;
 
     int currentOwner =
-        static_cast<char>(g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04);
+        static_cast<char>(g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag);
     int formerOwner =
         static_cast<char>(g_pGlobalMapState->terrainStateTable[tileIndex].formerOwnerNationTag);
     if (currentOwner != formerOwner) {
       if (formerOwner >= 0 && formerOwner <= 0x17 &&
           g_apTerrainTypeDescriptorTable[formerOwner] != 0) {
-        static_cast<TGreatPower*>(g_apTerrainTypeDescriptorTable[formerOwner])
-            ->LoadNationDisplayNameSharedRefFromField8(&nameText);
+        static_cast<TGreatPower*>(g_apTerrainTypeDescriptorTable[formerOwner])->GetName(&nameText);
       } else {
         nameText.Format(g_szDecimalFormat, formerOwner);
         nameText = "#" + nameText;
       }
-      mainText = mainText + " (formerly of " + nameText + g_szUiCloseParen_006973C8;
+      mainText = mainText + " (formerly of " + nameText + g_szUiCloseParen;
     }
-    locationControl = ResolveControlByTag(kControlTagLoca); // 'loca'
+    locationControl = FindSubView(kControlTagLoca); // 'loca'
     if (locationControl == 0) {
-      FailNilPointerWithAssert(s_SourcePathUMapDlog_006973D0, 0x4a3);
+      FailNilPointerWithAssert(s_SourcePathUMapDlog, 0x4a3);
     }
   } else {
-    TZone* zone = g_pActiveMapOrderContext->GetMapActionContextEntryByNationCodeOffset17(
-        g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04);
+    TZone* zone = g_pActiveMapOrderContext->Sea(
+        g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag);
     zone->AssignZoneDisplayNameToOutputRef(&mainText);
-    locationControl = ResolveControlByTag(kControlTagLoca); // 'loca'
+    locationControl = FindSubView(kControlTagLoca); // 'loca'
     if (locationControl == 0) {
-      FailNilPointerWithAssert(s_SourcePathUMapDlog_006973D0, 0x4ab);
+      FailNilPointerWithAssert(s_SourcePathUMapDlog, 0x4ab);
     }
   }
   static_cast<TStaticText*>(locationControl)->SetTextAndMaybeRefresh(&mainText, true);
 }
 
 // FUNCTION: IMPERIALISM 0x0051e0b0
-void InitializeMapInteractionPreviewScaleXDefault() {
+void DefaultPreviewScaleX() {
   g_MapPreviewScaleX6A3410 = 0.015625;
 }
 
 // FUNCTION: IMPERIALISM 0x0051e0e0
-void InitializeMapInteractionPreviewScaleYDefault() {
+void DefaultPreviewScaleY() {
   g_MapPreviewScaleY6A33D0 = 0.015625;
 }
 
 // FUNCTION: IMPERIALISM 0x0051e110
-void RecomputeMapInteractionPreviewVerticalOffsetFromScale() {
-  g_MapPreviewVerticalOffset6A3448 = static_cast<short>(g_MapPreviewScaleY6A33D0 * 512.0 - -1.0);
+void ComputePreviewOffset() {
+  g_MapPreviewVerticalOffset6A3448 = static_cast<short>(g_MapPreviewScaleY6A33D0 * 512.0 + 1.0);
 }
 
 // FUNCTION: IMPERIALISM 0x0051e1a0
-void TMapDialog::ResetAllTileMarkersToSentinel() {
+void TMapDialog::FlushCache() {
   g_pGlobalMapState->ResetAllTileMarkerSlotIndicesToSentinel();
   for (int i = 0; i < 90; i++) {
     tileMarkers[i].flag = false;
@@ -877,7 +873,7 @@ void TMapDialog::ResetAllTileMarkersToSentinel() {
 }
 
 // FUNCTION: IMPERIALISM 0x0051e1f0
-void TMapDialog::ReleaseTileMarkerForTile(short tileIndex) {
+void TMapDialog::DeCache(short tileIndex) {
   short slot = g_pGlobalMapState->terrainStateTable[tileIndex].markerSlotIndex;
   if (slot != -1) {
     g_pGlobalMapState->terrainStateTable[tileIndex].markerSlotIndex = -1;
@@ -907,9 +903,9 @@ void TMapDialog::Draw(RECT* rectBuffer) {
 
   if (!suppressMarkerOverlay) {
     ResetQuickDrawStrokeState();
-    SetGWorld(quickDrawSurface350, savedSurfaceFlags);
+    SetGWorld(quickDrawSurface, savedSurfaceFlags);
     LockPixels(GetGWorldPixMap(g_pCitySiteCachedPrimaryRenderSurfaceContext));
-    LockPixels(GetGWorldPixMap(quickDrawSurface350));
+    LockPixels(GetGWorldPixMap(quickDrawSurface));
 
     int markerFirstRow = static_cast<int>(viewportOrigin.y * g_MapPreviewScaleX6A3410);
     int markerFirstCol = static_cast<int>(viewportOrigin.x * g_MapPreviewScaleY6A33D0 - 1.0);
@@ -923,17 +919,17 @@ void TMapDialog::Draw(RECT* rectBuffer) {
     }
 
     int firstRowValue = viewportOrigin.y + rectBuffer->top;
-    short firstRow = static_cast<short>(DivideMapPixelOffsetBy64(firstRowValue));
+    short firstRow = DivideMapPixelOffsetBy64(firstRowValue);
     int rowSpan = rectBuffer->bottom - rectBuffer->top;
-    short lastRow = static_cast<short>(firstRow + DivideMapPixelOffsetBy64(rowSpan) + 1);
+    short lastRow = firstRow + DivideMapPixelOffsetBy64(rowSpan) + 1;
     int firstColValue = viewportOrigin.x + rectBuffer->left + 0x20;
-    short firstCol = static_cast<short>(DivideMapPixelOffsetBy64(firstColValue) - 1);
+    short firstCol = DivideMapPixelOffsetBy64(firstColValue) - 1;
     int colSpan = rectBuffer->right - rectBuffer->left;
-    short lastCol = static_cast<short>(firstCol + DivideMapPixelOffsetBy64(colSpan) + 1);
+    short lastCol = firstCol + DivideMapPixelOffsetBy64(colSpan) + 1;
 
-    GetPixBaseAddr(GetGWorldPixMap(quickDrawSurface350));
+    GetPixBaseAddr(GetGWorldPixMap(quickDrawSurface));
     GetPixBaseAddr(GetGWorldPixMap(g_pCitySiteCachedPrimaryRenderSurfaceContext));
-    GetPixBaseAddr(GetGWorldPixMap(g_pMacViewMgr->atlas668));
+    GetPixBaseAddr(GetGWorldPixMap(g_pMacViewMgr->terrainTileWorld));
 
     short cacheSearchIndex = 0;
     for (short row = firstRow; row < lastRow && row < 60; ++row) {
@@ -945,12 +941,10 @@ void TMapDialog::Draw(RECT* rectBuffer) {
           col += 108;
         }
 
-        short tileIndex =
-            static_cast<short>(ComputeStridedRecordAddress6C(static_cast<int>(col), row));
+        short tileIndex = TileIndexFromColumnRow(static_cast<int>(col), row);
         short projectedY;
         short projectedX;
-        ProjectTileIndexToWrappedScreenOffsetByScale(tileIndex, &viewportOrigin, &projectedY,
-                                                     &projectedX, 1);
+        ProjectTile(tileIndex, &viewportOrigin, &projectedY, &projectedX, 1);
         if (projectedX >= rectBuffer->right) {
           continue;
         }
@@ -976,14 +970,13 @@ void TMapDialog::Draw(RECT* rectBuffer) {
           cachedMarkerIndex = static_cast<signed char>(cacheSearchIndex);
         } else {
           TCivUnit* unit =
-              g_pGlobalMapState->GetTileUnitEntryByOwner(tileIndex, g_pSimMgr->GetPlayerCountry());
+              g_pGlobalMapState->GetMyFirstUnit(tileIndex, g_pSimMgr->GetPlayerCountry());
           int animationTag = PointerAddressLong32(unit);
           if (unit != 0 && unit->unitOrder > static_cast<UnitOrder>(4) &&
-              g_pUiAnimator->FindRegisteredAnimationByTag(animationTag) == 0) {
+              g_pUiAnimator->FindAni(animationTag) == 0) {
             short animationY;
             short animationX;
-            ProjectTileIndexToWrappedScreenOffsetByScale(tileIndex, &viewportOrigin, &animationY,
-                                                         &animationX, 1);
+            ProjectTile(tileIndex, &viewportOrigin, &animationY, &animationX, 1);
             RECT animationRect = {animationX, animationY, animationX + 0x40, animationY + 0x40};
             TCivAnimation2* animation =
                 new TCivAnimation2(this, &animationRect, unit->orderType, animationTag);
@@ -1001,16 +994,15 @@ void TMapDialog::Draw(RECT* rectBuffer) {
         destinationRect.top = projectedY + 0x40;
         destinationRect.right = destinationRect.left + 0x40;
         destinationRect.bottom = destinationRect.top + 0x40;
-        quickDrawSurface350->GetBlitSurface()->surfaceDib->BlitSurfaceRectSkippingTransparentColor(
+        quickDrawSurface->GetBlitSurface()->surfaceDib->BlitSurfaceRectSkippingTransparentColor(
             g_pCitySiteCachedPrimaryRenderSurfaceContext->GetBlitSurface()->surfaceDib,
             sourceRect.left, sourceRect.top, sourceRect.right - sourceRect.left,
             sourceRect.bottom - sourceRect.top, destinationRect.left, destinationRect.top, -1);
 
         TCivUnit* firstCivilianOrder =
-            g_pGlobalMapState->terrainStateTable[tileIndex].firstCivilianOrder20;
+            g_pGlobalMapState->terrainStateTable[tileIndex].firstCivilianOrder;
         if (firstCivilianOrder != 0) {
-          TAnimation* animation =
-              g_pUiAnimator->FindRegisteredAnimationByTag(PointerAddressLong32(firstCivilianOrder));
+          TAnimation* animation = g_pUiAnimator->FindAni(PointerAddressLong32(firstCivilianOrder));
           if (animation != 0) {
             SetGWorld(g_pCitySiteCachedPrimaryRenderSurfaceContext, savedSurfaceFlags);
             RECT animationClip = animation->screenRect;
@@ -1018,7 +1010,7 @@ void TMapDialog::Draw(RECT* rectBuffer) {
             ClipRect(&animationClip);
             POINT drawOffset = {0x40, 0x40};
             animation->DrawNextFrame(&drawOffset);
-            SetGWorld(quickDrawSurface350, savedSurfaceFlags);
+            SetGWorld(quickDrawSurface, savedSurfaceFlags);
           }
         }
       }
@@ -1029,42 +1021,42 @@ void TMapDialog::Draw(RECT* rectBuffer) {
     overlayClip.right += 0x80;
     overlayClip.bottom += 0x80;
     ClipRect(&overlayClip);
-    DrawGeneratedMapRouteSegmentsAndResetFillColor();
+    DrawRatLines();
     ResetQuickDrawStrokeState();
     SetGWorld(savedSurface, savedSurfaceFlags);
     SetClip(savedClip.tempRgn);
   }
 
-  OffsetRect(&cacheRect, g_MapInteractionPreviewColumnParity_006a33b8 << 5,
-             g_MapInteractionPreviewRowParity_006a33b4 << 5);
+  OffsetRect(&cacheRect, g_MapInteractionPreviewColumnParity << 5,
+             g_MapInteractionPreviewRowParity << 5);
   BlitRectWithOptionalTransparency(g_pCitySiteCachedPrimaryRenderSurfaceContext->GetBlitSurface(),
                                    g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &cacheRect,
                                    &dirtyRect, 0, 0);
   UnlockPixels(GetGWorldPixMap(g_pCitySiteCachedPrimaryRenderSurfaceContext));
-  UnlockPixels(GetGWorldPixMap(quickDrawSurface350));
+  UnlockPixels(GetGWorldPixMap(quickDrawSurface));
 }
 
 // FUNCTION: IMPERIALISM 0x0051eb40
 void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
   CTemporaryRegion temporaryRegion;
-  TBitmapSurfaceNode** destinationSurfaceObject = GetGWorldPixMap(quickDrawSurface350);
+  TBitmapSurfaceNode** destinationSurfaceObject = GetGWorldPixMap(quickDrawSurface);
   unsigned char* destinationPixels = GetPixBaseAddr(destinationSurfaceObject);
-  short destinationStride = static_cast<short>((*destinationSurfaceObject)->stride & 0x3fff);
+  short destinationStride = (*destinationSurfaceObject)->stride & 0x3fff;
   destinationPixels += static_cast<int>(screenY) * destinationStride + screenX;
 
-  TBitmapSurfaceNode** sourceSurfaceObject = GetGWorldPixMap(g_pMacViewMgr->atlas668);
+  TBitmapSurfaceNode** sourceSurfaceObject = GetGWorldPixMap(g_pMacViewMgr->terrainTileWorld);
   unsigned char* sourcePixels = GetPixBaseAddr(sourceSurfaceObject);
-  short sourceStride = static_cast<short>((*sourceSurfaceObject)->stride & 0x3fff);
+  short sourceStride = (*sourceSurfaceObject)->stride & 0x3fff;
 
   const TTerrainStateRecord& terrain = g_pGlobalMapState->terrainStateTable[tileIndex];
   const bool isOcean = terrain.GetTerrainKind() == kStrategicTerrainWater;
   bool usedWrappedSeamTile = false;
   if (g_pGlobalMapState->hexNeighborWrapHorizontally != 0) {
     int tileColumn = tileIndex % 108;
-    short centerTile = static_cast<short>(GetCenterTile());
+    short centerTile = GetCenterTile();
     int centerColumn = centerTile % 108;
     if ((tileColumn == 0 && centerColumn > 54) || (tileColumn == 107 && centerColumn < 54)) {
-      short seamOffset = g_pGlobalMapState->GetFixedConstant0xc80();
+      short seamOffset = g_pGlobalMapState->GetWrapSeamOffset();
       NewCopy64(sourcePixels + seamOffset, destinationPixels, sourceStride, destinationStride);
       usedWrappedSeamTile = true;
     }
@@ -1073,9 +1065,9 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
   if (!usedWrappedSeamTile) {
     short sourceOffset;
     if (isOcean) {
-      sourceOffset = g_pGlobalMapState->LookupTileSpriteVariantOffsetByAdjacencyMaskB(tileIndex);
+      sourceOffset = g_pGlobalMapState->GetAdjacencySpriteOffset(tileIndex);
     } else {
-      sourceOffset = g_pGlobalMapState->LookupTileSpriteVariantOffsetByTerrainAndGate(tileIndex);
+      sourceOffset = g_pGlobalMapState->GetTerrainSpriteOffset(tileIndex);
     }
 
     NewCopy64(sourcePixels + sourceOffset, destinationPixels, sourceStride, destinationStride);
@@ -1085,41 +1077,31 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
         int directionBit = 1 << direction;
         unsigned char* transitionSource = 0;
         if ((terrain.adjacencyMaskA0a & directionBit) != 0) {
-          transitionSource =
-              sourcePixels +
-              g_pGlobalMapState->LookupTileSpriteVariantOffsetByGateAndVariant(tileIndex);
+          transitionSource = sourcePixels + g_pGlobalMapState->GetGateSpriteOffset(tileIndex);
         } else if ((terrain.adjacencyMaskB0b & directionBit) != 0 &&
                    terrain.GetTerrainKind() != kStrategicTerrainDesert) {
-          transitionSource =
-              sourcePixels +
-              g_pGlobalMapState->LookupTileSpriteVariantOffsetByGateAndVariantAlt(tileIndex);
+          transitionSource = sourcePixels + g_pGlobalMapState->GetAltGateSpriteOffset(tileIndex);
         }
 
         if (transitionSource != 0) {
           switch (direction) {
           case 0:
-            CopyTerrainTransitionMaskDirection0(transitionSource, destinationPixels, sourceStride,
-                                                destinationStride);
+            QuickWedgeNE(transitionSource, destinationPixels, sourceStride, destinationStride);
             break;
           case 1:
-            CopyTerrainTransitionMaskDirection1(transitionSource, destinationPixels, sourceStride,
-                                                destinationStride);
+            QuickWedgeE(transitionSource, destinationPixels, sourceStride, destinationStride);
             break;
           case 2:
-            CopyTerrainTransitionMaskDirection2(transitionSource, destinationPixels, sourceStride,
-                                                destinationStride);
+            QuickWedgeSE(transitionSource, destinationPixels, sourceStride, destinationStride);
             break;
           case 3:
-            CopyTerrainTransitionMaskDirection3(transitionSource, destinationPixels, sourceStride,
-                                                destinationStride);
+            QuickWedgeSW(transitionSource, destinationPixels, sourceStride, destinationStride);
             break;
           case 4:
-            CopyTerrainTransitionMaskDirection4(transitionSource, destinationPixels, sourceStride,
-                                                destinationStride);
+            QuickWedgeW(transitionSource, destinationPixels, sourceStride, destinationStride);
             break;
           case 5:
-            CopyTerrainTransitionMaskDirection5(transitionSource, destinationPixels, sourceStride,
-                                                destinationStride);
+            QuickWedgeNW(transitionSource, destinationPixels, sourceStride, destinationStride);
             break;
           }
         }
@@ -1165,9 +1147,8 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
           coastOffset = g_pGlobalMapState->GetDeltaTileOffset(
               static_cast<char>(adjacencyMask), static_cast<char>(corner + 1), riverSpriteCode);
         } else {
-          coastOffset = g_pGlobalMapState->GetCoastTileOffset(
-              static_cast<char>(adjacencyMask), static_cast<char>(corner + 1),
-              static_cast<char>(variantMask & (1 << corner)));
+          coastOffset = g_pGlobalMapState->GetCoastTileOffset(adjacencyMask, corner + 1,
+                                                              variantMask & (1 << corner));
         }
         if (coastOffset == 0) {
           continue;
@@ -1176,28 +1157,22 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
         unsigned char* coastSource = sourcePixels + coastOffset;
         switch (corner) {
         case 0:
-          CopyCoastCornerMaskBetweenDirections5And0(coastSource, destinationPixels, sourceStride,
-                                                    destinationStride);
+          CoastWedgeN(coastSource, destinationPixels, sourceStride, destinationStride);
           break;
         case 1:
-          CopyCoastCornerMaskBetweenDirections0And1(coastSource, destinationPixels, sourceStride,
-                                                    destinationStride);
+          CoastWedgeNE(coastSource, destinationPixels, sourceStride, destinationStride);
           break;
         case 2:
-          CopyCoastCornerMaskBetweenDirections1And2(coastSource, destinationPixels, sourceStride,
-                                                    destinationStride);
+          CoastWedgeSE(coastSource, destinationPixels, sourceStride, destinationStride);
           break;
         case 3:
-          CopyCoastCornerMaskBetweenDirections2And3(coastSource, destinationPixels, sourceStride,
-                                                    destinationStride);
+          CoastWedgeS(coastSource, destinationPixels, sourceStride, destinationStride);
           break;
         case 4:
-          CopyCoastCornerMaskBetweenDirections3And4(coastSource, destinationPixels, sourceStride,
-                                                    destinationStride);
+          CoastWedgeSW(coastSource, destinationPixels, sourceStride, destinationStride);
           break;
         case 5:
-          CopyCoastCornerMaskBetweenDirections4And5(coastSource, destinationPixels, sourceStride,
-                                                    destinationStride);
+          CoastWedgeNW(coastSource, destinationPixels, sourceStride, destinationStride);
           break;
         }
       }
@@ -1216,7 +1191,7 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
       SetQuickDrawFillColor(0);
       if (!isOcean) {
         SetQuickDrawPenSizeAndMarkDirty(2, 2);
-        DrawNationBorderSegmentsByMask(terrain.ownerBorderMask, screenX, screenY, tileIndex);
+        DrawLandBorders(terrain.ownerBorderMask, screenX, screenY, tileIndex);
       } else {
         SetQuickDrawPenSizeAndMarkDirty(1, 1);
         if (terrain.adjacencyMaskB0b != 0) {
@@ -1229,7 +1204,7 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
     }
     if (!isOcean && terrain.cityBorderMask != 0) {
       SetQuickDrawFillColor(0xffffff);
-      DrawCityBorderSegmentsByMask(terrain.cityBorderMask, screenX, screenY, tileIndex);
+      DrawProvinceBorders(terrain.cityBorderMask, screenX, screenY, tileIndex);
       SetQuickDrawFillColor(0);
     }
   }
@@ -1240,13 +1215,11 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
   tileRect.right = screenX + 0x40;
   tileRect.bottom = screenY + 0x40;
 
-  // LAYOUT: transport connectivity is stored at +0x06/+0x17; +0x0a/+0x0b above
-  // belong to the terrain-transition and coast families.
-  if (terrain.adjacencyBits06 != 0 || terrain.railFlags != 0) {
+  if (terrain.adjacencyBits != 0 || terrain.railFlags != 0) {
     for (int direction = 0; direction < 6; ++direction) {
-      unsigned char directionBit = static_cast<unsigned char>(1 << direction);
+      unsigned char directionBit = 1 << direction;
       StrategicMapCallbackRecord* routeMask = 0;
-      if ((static_cast<unsigned char>(terrain.adjacencyBits06) & directionBit) != 0) {
+      if ((static_cast<unsigned char>(terrain.adjacencyBits) & directionBit) != 0) {
         routeMask = &g_pMacViewMgr->strategicTileMasks[0x18 + direction];
       } else if ((terrain.railFlags & directionBit) != 0) {
         routeMask = &g_pMacViewMgr->strategicTileMasks[0x1e + direction];
@@ -1258,43 +1231,40 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
     }
   }
 
-  const unsigned short activeFlags = terrain.activeFlags1c;
+  const unsigned short activeFlags = terrain.activeFlags;
   TMapUberPicture* mapOwner = static_cast<TMapUberPicture*>(ownerContext);
   const bool cityOverlayVisible = mapOwner->activeUnitCategoryIndex != 4;
 
   if ((activeFlags & 3) != 0 && terrain.gateFlag != 0 && cityOverlayVisible) {
-    int improvementOffset = g_pGlobalMapState->GetMapImprovementOffsetByActiveFlagsAndCityStage(
-        tileIndex, terrain.formerOwnerNationTag);
-    Blit64x64StrategicMapAtlasTile(g_pMacViewMgr->atlas66c, quickDrawSurface350, improvementOffset,
-                                   tileRect);
+    int improvementOffset =
+        g_pGlobalMapState->GetImprovementOffset(tileIndex, terrain.formerOwnerNationTag);
+    Blit64x64StrategicMapAtlasTile(g_pMacViewMgr->improvementTileWorld, quickDrawSurface,
+                                   improvementOffset, tileRect);
   }
 
   if ((activeFlags & 0x14) != 0 && (activeFlags & 1) == 0) {
-    int transportOffset = g_pGlobalMapState->GetTownOffset(
-        tileIndex, terrain.ownerNationTag04);
+    int transportOffset = g_pGlobalMapState->GetTownOffset(tileIndex, terrain.ownerNationTag);
     if (transportOffset != 0) {
-      Blit64x64StrategicMapAtlasTile(g_pMacViewMgr->atlas66c, quickDrawSurface350, transportOffset,
-                                     tileRect);
+      Blit64x64StrategicMapAtlasTile(g_pMacViewMgr->improvementTileWorld, quickDrawSurface,
+                                     transportOffset, tileRect);
     }
   }
 
   if ((activeFlags & 3) != 0 && terrain.gateFlag != 0) {
-    RenderTacticalStackCountIndicatorAndUnitBadge(tileIndex, &tileRect, 0);
-    if (terrain.cityRecordIndex >= 0 && terrain.cityRecordIndex < 0x180) {
-      int fortLevel = g_pGlobalMapState->cityScoreTable[terrain.cityRecordIndex].fortLevel03;
+    DrawGarrison(tileIndex, &tileRect, 0);
+    if (terrain.cityRecordIndex >= 0 && terrain.cityRecordIndex < kProvinceCount) {
+      int fortLevel = g_pGlobalMapState->cityScoreTable[terrain.cityRecordIndex].fortLevel;
       if (fortLevel != 0) {
-        int fortOffset = g_pGlobalMapState->GetMapImprovementBitmapRowOffsetForIndex(fortLevel - 1);
-        Blit64x64StrategicMapAtlasTile(g_pMacViewMgr->atlas66c, quickDrawSurface350, fortOffset,
-                                       tileRect);
+        int fortOffset = g_pGlobalMapState->GetImprovementRowOffset(fortLevel - 1);
+        Blit64x64StrategicMapAtlasTile(g_pMacViewMgr->improvementTileWorld, quickDrawSurface,
+                                       fortOffset, tileRect);
       }
     }
   }
 
   if ((activeFlags & 3) == 0 || terrain.gateFlag == 0) {
-    const char lowImprovementClass = static_cast<char>(
-        g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(tileIndex, false));
-    const char highImprovementClass = static_cast<char>(
-        g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(tileIndex, true));
+    const char lowImprovementClass = g_pGlobalMapState->GetDevelopmentLevel(tileIndex, false);
+    const char highImprovementClass = g_pGlobalMapState->GetDevelopmentLevel(tileIndex, true);
     const signed char firstResourceType = terrain.resourceTypeByEdge[0];
     const bool firstResourceIsProspectable =
         firstResourceType == kResourceCoal || firstResourceType == kResourceIron ||
@@ -1308,7 +1278,7 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
       } else {
         const int activeNation = g_pSimMgr->GetPlayerCountry();
         bool tileVisible = (terrain.pendingDevelopmentFlag & (1 << activeNation)) != 0;
-        if (!tileVisible && g_pGlobalMapState->field24) {
+        if (!tileVisible && g_pGlobalMapState->revealAllTiles) {
           tileVisible = terrain.GetTerrainKind() == kStrategicTerrainHills ||
                         terrain.GetTerrainKind() == kStrategicTerrainMountain ||
                         terrain.GetTerrainKind() == kStrategicTerrainSwamp ||
@@ -1324,14 +1294,14 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
       if (lowImprovementClass != 0) {
         IMPERIALISM_RUNTIME_OBSERVE_STRATEGIC_IMPROVEMENT(tileIndex, firstResourceType,
                                                           lowImprovementClass);
-        g_pMacViewMgr->CopyDevelopmentIcon(
-            destinationSurfaceObject, static_cast<unsigned short>(firstResourceType),
-            lowImprovementClass, static_cast<short>(screenX + 0x1b),
-            static_cast<short>(screenY + 2));
+        g_pMacViewMgr->CopyDevelopmentIcon(destinationSurfaceObject,
+                                           static_cast<unsigned short>(firstResourceType),
+                                           lowImprovementClass, static_cast<short>(screenX + 0x1b),
+                                           static_cast<short>(screenY + 2));
       }
       const int activeNation = g_pSimMgr->GetPlayerCountry();
       bool tileVisible = (terrain.pendingDevelopmentFlag & (1 << activeNation)) != 0;
-      if (!tileVisible && g_pGlobalMapState->field24) {
+      if (!tileVisible && g_pGlobalMapState->revealAllTiles) {
         tileVisible = terrain.GetTerrainKind() == kStrategicTerrainHills ||
                       terrain.GetTerrainKind() == kStrategicTerrainMountain ||
                       terrain.GetTerrainKind() == kStrategicTerrainSwamp ||
@@ -1347,7 +1317,7 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
         CRect sourceRect(0x190, 0, 0x1a4, 0x14);
         CRect destinationRect(screenX + 5, screenY + 0xc, screenX + 0x19, screenY + 0x20);
         IMPERIALISM_RUNTIME_OBSERVE_STRATEGIC_SURVEY_MISS(tileIndex);
-        BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas694[1]->GetBlitSurface(),
+        BlitRectWithOptionalTransparency(g_pMacViewMgr->tileOverlayStripWorlds[1]->GetBlitSurface(),
                                          g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                          &sourceRect, &destinationRect, 0x24, 0);
         SetQuickDrawStrokeColor(0xffffff);
@@ -1361,14 +1331,14 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
         secondResourceType == kResourceGold;
     if (secondResourceIsProspectable) {
       if (highImprovementClass != 0) {
-        g_pMacViewMgr->CopyDevelopmentIcon(
-            destinationSurfaceObject, static_cast<unsigned short>(secondResourceType),
-            highImprovementClass, static_cast<short>(screenX + 2),
-            static_cast<short>(screenY + 0x1c));
+        g_pMacViewMgr->CopyDevelopmentIcon(destinationSurfaceObject,
+                                           static_cast<unsigned short>(secondResourceType),
+                                           highImprovementClass, static_cast<short>(screenX + 2),
+                                           static_cast<short>(screenY + 0x1c));
       } else {
         const int activeNation = g_pSimMgr->GetPlayerCountry();
         bool tileVisible = (terrain.pendingDevelopmentFlag & (1 << activeNation)) != 0;
-        if (!tileVisible && g_pGlobalMapState->field24) {
+        if (!tileVisible && g_pGlobalMapState->revealAllTiles) {
           tileVisible = terrain.GetTerrainKind() == kStrategicTerrainHills ||
                         terrain.GetTerrainKind() == kStrategicTerrainMountain ||
                         terrain.GetTerrainKind() == kStrategicTerrainSwamp ||
@@ -1385,16 +1355,16 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
     if (secondResourceType == kResourceLivestock &&
         (firstResourceType == kResourceCoal || firstResourceType == kResourceIron) &&
         lowImprovementClass != 0) {
-      g_pMacViewMgr->CopyDevelopmentIcon(
-          destinationSurfaceObject, kResourceLivestock, lowImprovementClass,
-          static_cast<short>(screenX + 0x1b), static_cast<short>(screenY + 0x1c));
+      g_pMacViewMgr->CopyDevelopmentIcon(destinationSurfaceObject, kResourceLivestock,
+                                         lowImprovementClass, static_cast<short>(screenX + 0x1b),
+                                         static_cast<short>(screenY + 0x1c));
     }
 
-    if (!g_pDiplomacyTurnStateManager->IsGreatPower(terrain.ownerNationTag04) &&
+    if (!g_pDiplomacyTurnStateManager->IsGreatPower(terrain.ownerNationTag) &&
         terrain.secondaryOwnerNationTag != -1) {
-      g_pMacViewMgr->BlitStrategicMapUnitActivityOverlayFrame(
-          destinationSurfaceObject, terrain.secondaryOwnerNationTag,
-          static_cast<short>(screenX + 0x1e), static_cast<short>(screenY + 0x14));
+      g_pMacViewMgr->BlitActivityFrame(destinationSurfaceObject, terrain.secondaryOwnerNationTag,
+                                       static_cast<short>(screenX + 0x1e),
+                                       static_cast<short>(screenY + 0x14));
     }
   }
 
@@ -1403,7 +1373,7 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
         TMapMgr::GetNeighborTileID(tileIndex, static_cast<StrategicHexDirectionStorage>(5));
     if (neighborTile != -1) {
       const TTerrainStateRecord& neighbor = g_pGlobalMapState->terrainStateTable[neighborTile];
-      if ((neighbor.activeFlags1c & 3) != 0 && neighbor.gateFlag != 0) {
+      if ((neighbor.activeFlags & 3) != 0 && neighbor.gateFlag != 0) {
         CString cityName;
         g_pGlobalMapState->AssignCityRecordDisplayName(neighbor.cityRecordIndex, &cityName);
         CRgn clipRegion;
@@ -1414,8 +1384,8 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
         SetQuickDrawTextFont(4);
         SetQuickDrawTextSize(9);
         SetQuickDrawTextFace(0);
-        int labelX = screenX - MeasureTextExtentWithCachedQuickDrawStyle(&cityName) / 2;
-        if ((neighbor.activeFlags1c & 1) == 0) {
+        int labelX = screenX - MeasureText(&cityName) / 2;
+        if ((neighbor.activeFlags & 1) == 0) {
           labelX -= 10;
         }
         SetQuickDrawTextOriginWithContextOffset(static_cast<short>(labelX + 1), screenY + 10);
@@ -1433,7 +1403,7 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
         TMapMgr::GetNeighborTileID(tileIndex, static_cast<StrategicHexDirectionStorage>(0));
     if (neighborTile != -1) {
       const TTerrainStateRecord& neighbor = g_pGlobalMapState->terrainStateTable[neighborTile];
-      if ((neighbor.activeFlags1c & 3) != 0 && neighbor.gateFlag != 0) {
+      if ((neighbor.activeFlags & 3) != 0 && neighbor.gateFlag != 0) {
         CString cityName;
         g_pGlobalMapState->AssignCityRecordDisplayName(neighbor.cityRecordIndex, &cityName);
         CRgn clipRegion;
@@ -1444,8 +1414,8 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
         SetQuickDrawTextFont(4);
         SetQuickDrawTextSize(9);
         SetQuickDrawTextFace(0);
-        int labelX = screenX + 0x40 - MeasureTextExtentWithCachedQuickDrawStyle(&cityName) / 2;
-        if ((neighbor.activeFlags1c & 1) == 0) {
+        int labelX = screenX + 0x40 - MeasureText(&cityName) / 2;
+        if ((neighbor.activeFlags & 1) == 0) {
           labelX -= 10;
         }
         SetQuickDrawTextOriginWithContextOffset(static_cast<short>(labelX + 1), screenY + 10);
@@ -1462,19 +1432,19 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
 
   if (terrain.perTileVisitedFlag > 0) {
     int markerOffset = (terrain.perTileVisitedFlag - 1) << 6;
-    Blit64x64StrategicMapAtlasTile(g_pMacViewMgr->atlas694[6], quickDrawSurface350, markerOffset,
-                                   tileRect);
+    Blit64x64StrategicMapAtlasTile(g_pMacViewMgr->tileOverlayStripWorlds[6], quickDrawSurface,
+                                   markerOffset, tileRect);
   } else if (tileIndex == g_pGlobalMapState->pendingRiverMouthTile && isOcean) {
     g_pViewMgr->SetForeColor(3);
     CRect selectionRect(screenX + 0x20, screenY + 0x20, screenX + 0x21, screenY + 0x21);
-    FillRectWithQuickDrawBrushAndContextOffset(&selectionRect);
+    FillContextRect(&selectionRect);
   }
 
   if (isOcean) {
-    if (terrain.tileActionState16 >= 0 &&
-        terrain.tileActionState16 < kMapTileActionStateStrategicAtlasFrameCount) {
-      int actionOffset = terrain.tileActionState16 << 6;
-      Blit64x64StrategicMapAtlasTile(g_pMacViewMgr->atlas690, quickDrawSurface350, actionOffset,
+    if (terrain.tileActionState >= 0 &&
+        terrain.tileActionState < kMapTileActionStateStrategicAtlasFrameCount) {
+      int actionOffset = terrain.tileActionState << 6;
+      Blit64x64StrategicMapAtlasTile(g_pMacViewMgr->nationUnitWorld, quickDrawSurface, actionOffset,
                                      tileRect);
     }
     return;
@@ -1482,16 +1452,16 @@ void TMapDialog::DrawOneTile(short tileIndex, short screenY, short screenX) {
 
   const int activeNation = g_pSimMgr->GetPlayerCountry();
   TCivUnit* civilianOrder =
-      g_pGlobalMapState->GetTileUnitEntryByOwner(tileIndex, static_cast<short>(activeNation));
+      g_pGlobalMapState->GetMyFirstUnit(tileIndex, static_cast<short>(activeNation));
   if (civilianOrder == 0) {
-    civilianOrder = terrain.firstCivilianOrder20;
+    civilianOrder = terrain.firstCivilianOrder;
   }
   if (civilianOrder != 0 &&
-      (terrain.ownerNationTag04 == activeNation || terrain.ownerNationTag04 > 6)) {
-    RenderMapOrderEntryTilePreview(civilianOrder, screenY, screenX, 0, tileIndex);
+      (terrain.ownerNationTag == activeNation || terrain.ownerNationTag > 6)) {
+    DrawUnit(civilianOrder, screenY, screenX, 0, tileIndex);
   }
 
-  if (tileDebugOverlayEnabled360) {
+  if (tileDebugOverlayEnabled) {
     CString tileDebugText;
     SetQuickDrawFillColor(0);
     SetQuickDrawTextOriginWithContextOffset(screenX + 0x20, screenY + 0x20);
@@ -1674,7 +1644,7 @@ void TMapDialog::DrawMapDialogGuidePatternSetD(int originX, int originY, short v
   }
   if (variant == 2) {
     SetQuickDrawTextOriginWithContextOffset(originX + 0x2c, originY + 5);
-    DrawCenteredGuideLineOnMapDc(originX + 0x37, originY + -3);
+    DrawCenteredGuideLineOnMapDc(originX + 0x37, originY - 3);
     return;
   }
   SetQuickDrawTextOriginWithContextOffset(originX + 0x2c, originY + 8);
@@ -1710,7 +1680,7 @@ void TMapDialog::DrawMapDialogTileGuidePatternByVariant(int originX, int originY
     DrawCenteredGuideLineOnMapDc(originX + 0x3c, originY + 0x19);
     DrawCenteredGuideLineOnMapDc(originX + 0x3a, originY + 0x20);
     SetQuickDrawTextOriginWithContextOffset(originX + 0x2c, originY + 5);
-    DrawCenteredGuideLineOnMapDc(originX + 0x37, originY + -3);
+    DrawCenteredGuideLineOnMapDc(originX + 0x37, originY - 3);
   }
 }
 
@@ -1850,8 +1820,8 @@ void TMapDialog::DrawMapDialogGuidePatternSetI(int originX, int originY, short v
 }
 
 // FUNCTION: IMPERIALISM 0x00521680
-void TMapDialog::DrawCityBorderSegmentsByMask(unsigned char borderMask, int screenX, int screenY,
-                                              short tileIndex) {
+void TMapDialog::DrawProvinceBorders(unsigned char borderMask, int screenX, int screenY,
+                                     short tileIndex) {
   const bool direction1 = (borderMask & 2) != 0;
   if (direction1) {
     SetQuickDrawPenSizeAndMarkDirty(1, 1);
@@ -1903,8 +1873,7 @@ void TMapDialog::DrawCityBorderSegmentsByMask(unsigned char borderMask, int scre
   }
 
   if (g_pGlobalMapState->terrainStateTable[tileIndex].GetTerrainKind() != kStrategicTerrainWater) {
-    short neighborTile =
-        g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionNorthEast);
+    short neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionNorthEast);
     if (neighborTile != -1 &&
         g_pGlobalMapState->terrainStateTable[neighborTile].GetTerrainKind() ==
             kStrategicTerrainWater &&
@@ -1915,7 +1884,7 @@ void TMapDialog::DrawCityBorderSegmentsByMask(unsigned char borderMask, int scre
       DrawMapDialogGuidePatternSetD(screenX, screenY, 0);
     }
 
-    neighborTile = g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthEast);
+    neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthEast);
     if (neighborTile != -1 &&
         g_pGlobalMapState->terrainStateTable[neighborTile].GetTerrainKind() ==
             kStrategicTerrainWater &&
@@ -1930,112 +1899,101 @@ void TMapDialog::DrawCityBorderSegmentsByMask(unsigned char borderMask, int scre
 }
 
 // FUNCTION: IMPERIALISM 0x00521a40
-void TMapDialog::DrawNationBorderSegmentsByMask(unsigned char borderMask, int screenX, int screenY,
-                                                short tileIndex) {
+void TMapDialog::DrawLandBorders(unsigned char borderMask, int screenX, int screenY,
+                                 short tileIndex) {
   const unsigned char direction1 = borderMask & 2;
   short neighborTile;
 
   if (direction1) {
-    neighborTile = g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionEast);
-    short neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
+    neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionEast);
+    short neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
     if ((borderMask & 1) == 0) {
       DrawBorder(2, screenX, screenY,
-                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04, neighborNation);
+                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag, neighborNation);
     } else {
       DrawBorder(1, screenX, screenY,
-                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04, neighborNation);
+                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag, neighborNation);
       if ((borderMask & 0x40) != 0) {
-        neighborTile =
-            g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionNorthEast);
-        neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
+        neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionNorthEast);
+        neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
         DrawBorder(3, screenX, screenY,
-                   g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04,
-                   neighborNation);
+                   g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag, neighborNation);
       }
     }
 
     if ((borderMask & 4) == 0) {
-      neighborTile = g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionEast);
-      neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
+      neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionEast);
+      neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
       DrawBorder(6, screenX, screenY,
-                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04, neighborNation);
+                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag, neighborNation);
     } else {
-      neighborTile =
-          g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthEast);
-      neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
+      neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthEast);
+      neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
       DrawBorder(7, screenX, screenY,
-                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04, neighborNation);
+                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag, neighborNation);
       if ((borderMask & 0x80) != 0) {
-        neighborTile =
-            g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthEast);
-        neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
+        neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthEast);
+        neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
         DrawBorder(5, screenX, screenY,
-                   g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04,
-                   neighborNation);
+                   g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag, neighborNation);
       }
     }
   }
 
   if ((borderMask & 1) != 0) {
-    neighborTile = g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionNorthEast);
-    short neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
-    DrawBorder(0, screenX, screenY,
-               g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04, neighborNation);
+    neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionNorthEast);
+    short neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
+    DrawBorder(0, screenX, screenY, g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag,
+               neighborNation);
     if (!direction1) {
-      neighborTile =
-          g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionNorthEast);
-      neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
+      neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionNorthEast);
+      neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
       DrawBorder(3, screenX, screenY,
-                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04, neighborNation);
+                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag, neighborNation);
     }
   }
   if ((borderMask & 4) != 0) {
-    neighborTile = g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthEast);
-    short neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
-    DrawBorder(9, screenX, screenY,
-               g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04, neighborNation);
+    neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthEast);
+    short neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
+    DrawBorder(9, screenX, screenY, g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag,
+               neighborNation);
     if (!direction1) {
-      neighborTile =
-          g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthEast);
-      neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
+      neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthEast);
+      neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
       DrawBorder(5, screenX, screenY,
-                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04, neighborNation);
+                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag, neighborNation);
     }
   }
 
   if (g_pGlobalMapState->terrainStateTable[tileIndex].GetTerrainKind() != kStrategicTerrainWater) {
-    neighborTile = g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionNorthEast);
+    neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionNorthEast);
     if (neighborTile != -1 &&
         g_pGlobalMapState->terrainStateTable[neighborTile].GetTerrainKind() ==
             kStrategicTerrainWater &&
         (borderMask & 0x20) != 0 && !direction1) {
-      neighborTile =
-          g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionNorthWest);
-      short neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
+      neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionNorthWest);
+      short neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
       DrawBorder(0, screenX, screenY,
-                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04, neighborNation);
-      neighborTile =
-          g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionNorthWest);
-      neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
+                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag, neighborNation);
+      neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionNorthWest);
+      neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
       DrawBorder(3, screenX, screenY,
-                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04, neighborNation);
+                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag, neighborNation);
     }
 
-    neighborTile = g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthEast);
+    neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthEast);
     if (neighborTile != -1 &&
         g_pGlobalMapState->terrainStateTable[neighborTile].GetTerrainKind() ==
             kStrategicTerrainWater &&
         (borderMask & 8) != 0 && !direction1) {
-      neighborTile =
-          g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthWest);
-      short neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
+      neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthWest);
+      short neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
       DrawBorder(5, screenX, screenY,
-                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04, neighborNation);
-      neighborTile =
-          g_pGlobalMapState->GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthWest);
-      neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
+                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag, neighborNation);
+      neighborTile = TMapMgr::GetNeighborTileID(tileIndex, kStrategicHexDirectionSouthWest);
+      neighborNation = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
       DrawBorder(9, screenX, screenY,
-                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04, neighborNation);
+                 g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag, neighborNation);
     }
   }
 }
@@ -2043,7 +2001,7 @@ void TMapDialog::DrawNationBorderSegmentsByMask(unsigned char borderMask, int sc
 // FUNCTION: IMPERIALISM 0x00522000
 void TMapDialog::DrawSeaZoneBorders(unsigned char edgeMask, int screenX, int screenY,
                                     short tileIndex) {
-  g_pViewMgr->SetForeColor(g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04);
+  g_pViewMgr->SetForeColor(g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag);
   if ((edgeMask & 0x20) != 0) {
     SetQuickDrawTextOriginWithContextOffset(screenX + 8, screenY + 8);
     DrawCenteredGuideLineOnMapDc(screenX + 0xc, screenY + 8);
@@ -2168,12 +2126,12 @@ void TMapDialog::DrawSeaZoneBorders(int screenX, int screenY, short tileIndex) {
 }
 
 // FUNCTION: IMPERIALISM 0x00522c10
-void TMapDialog::DrawWrappedMapRouteSegment(short col1, int row1, short col2, int row2) {
+void TMapDialog::DrawRatLine(short col1, int row1, short col2, int row2) {
   if (abs(static_cast<int>(col1) - static_cast<int>(col2)) > 0x6c) {
-    if (col1 > 0x6c) {
-      col1 = col1 - 0xd8;
-    } else if (col2 > 0x6c) {
-      col2 = col2 - 0xd8;
+    if (col1 > kStrategicMapColumns) {
+      col1 -= 0xd8;
+    } else if (col2 > kStrategicMapColumns) {
+      col2 -= 0xd8;
     }
   }
   if (col1 < 0) {
@@ -2191,10 +2149,10 @@ void TMapDialog::DrawWrappedMapRouteSegment(short col1, int row1, short col2, in
     return;
   }
 
-  const int firstX = (col1 * 0x40) / 2 + 0x40;
-  const int firstY = (row1 + 1) * 0x40;
-  const int secondX = (col2 * 0x40) / 2 + 0x40;
-  const int secondY = (row2 + 1) * 0x40;
+  const int firstX = (col1 * 64) / 2 + 0x40;
+  const int firstY = (row1 + 1) * 64;
+  const int secondX = (col2 * 64) / 2 + 0x40;
+  const int secondY = (row2 + 1) * 64;
   const int dx = secondX - firstX;
   const int dy = secondY - firstY;
   int span = abs(dx);
@@ -2215,9 +2173,9 @@ void TMapDialog::DrawWrappedMapRouteSegment(short col1, int row1, short col2, in
     short row;
     short band;
     ConvertPoint(mapPoint, column, row, band);
-    int tileIndex = static_cast<int>(row) * 0x6c + column;
+    int tileIndex = static_cast<int>(row) * kStrategicMapColumns + column;
     bool isWater =
-        tileIndex >= 0 && tileIndex < 0x1950 &&
+        tileIndex >= 0 && tileIndex < kStrategicTileCount &&
         g_pGlobalMapState->terrainStateTable[tileIndex].GetTerrainKind() == kStrategicTerrainWater;
     if (!isWater) {
       drawingWater = false;
@@ -2259,6 +2217,7 @@ void TMapDialog::DrawHexNeighborConnectionMask(unsigned char connectionMask, int
     }
 
     int bottomY;
+    bool drawBottom = true;
     if ((connectionMask & 4) == 0 ||
         tiles[neighborTiles[0]].GetTerrainKind() != kStrategicTerrainWater) {
       SetQuickDrawTextOriginWithContextOffset(screenX + 0x38, screenY + 0x20);
@@ -2268,17 +2227,19 @@ void TMapDialog::DrawHexNeighborConnectionMask(unsigned char connectionMask, int
       SetQuickDrawTextOriginWithContextOffset(screenX + 0x38, screenY + 0x20);
       DrawCenteredGuideLineOnMapDc(screenX + 0x38, screenY + 0x28);
       DrawCenteredGuideLineOnMapDc(screenX + 0x2c, screenY + 0x38);
-      if ((connectionMask & 0x80) == 0) {
-        goto tail;
+      bottomY = 0;
+      drawBottom = (connectionMask & 0x80) != 0;
+      if (drawBottom) {
+        SetQuickDrawTextOriginWithContextOffset(screenX + 0x38, screenY + 0x28);
+        bottomY = screenY + 0x38;
       }
-      SetQuickDrawTextOriginWithContextOffset(screenX + 0x38, screenY + 0x28);
-      bottomY = screenY + 0x38;
     }
-    DrawCenteredGuideLineOnMapDc(screenX + 0x3c, bottomY);
-    DrawCenteredGuideLineOnMapDc(screenX + 0x38, screenY + 0x40);
+    if (drawBottom) {
+      DrawCenteredGuideLineOnMapDc(screenX + 0x3c, bottomY);
+      DrawCenteredGuideLineOnMapDc(screenX + 0x38, screenY + 0x40);
+    }
   }
 
-tail:
   if ((connectionMask & 1) != 0 &&
       tiles[neighborTiles[2]].GetTerrainKind() == kStrategicTerrainWater) {
     SetQuickDrawTextOriginWithContextOffset(screenX + 0x18, screenY);
@@ -2304,7 +2265,7 @@ tail:
 }
 
 // FUNCTION: IMPERIALISM 0x00523060
-void TMapDialog::DrawGeneratedMapRouteSegmentsAndResetFillColor() {
+void TMapDialog::DrawRatLines() {
   g_pViewMgr->SetForeColor(0x3c);
 
   int viewportRowPixels = viewportOrigin.y;
@@ -2321,13 +2282,13 @@ void TMapDialog::DrawGeneratedMapRouteSegmentsAndResetFillColor() {
 
   for (int i = 0; i < g_pActiveMapOrderContext->routeNodeCount; ++i) {
     const CRect& segment = g_pActiveMapOrderContext->routeSegments[i];
-    short firstColumn = (segment.left - viewportHalfColumn + 0xd8) % 0xd8;
+    short firstColumn = (segment.left - viewportHalfColumn + 0xd8) % 216;
     short firstRow = static_cast<short>(segment.top);
     firstRow -= viewportRow;
-    short secondColumn = (segment.right - viewportHalfColumn + 0xd8) % 0xd8;
+    short secondColumn = (segment.right - viewportHalfColumn + 0xd8) % 216;
     short secondRow = static_cast<short>(segment.bottom);
     secondRow -= viewportRow;
-    DrawWrappedMapRouteSegment(firstColumn, firstRow, secondColumn, secondRow);
+    DrawRatLine(firstColumn, firstRow, secondColumn, secondRow);
   }
 
   SetQuickDrawFillColor(0);
@@ -2339,9 +2300,9 @@ void TMapDialog::DrawTile(short tileIndex, short screenX, short screenY) {
   int savedSurfaceFlags = 0;
   GetGWorld(&savedSurface, &savedSurfaceFlags);
   ResetQuickDrawStrokeState();
-  SetGWorld(quickDrawSurface350, savedSurfaceFlags);
+  SetGWorld(quickDrawSurface, savedSurfaceFlags);
   LockPixels(GetGWorldPixMap(g_pCitySiteCachedPrimaryRenderSurfaceContext));
-  LockPixels(GetGWorldPixMap(quickDrawSurface350));
+  LockPixels(GetGWorldPixMap(quickDrawSurface));
 
   int markerIndex = 0;
   while (markerIndex < 90 && tileMarkers[markerIndex].c != tileIndex) {
@@ -2371,15 +2332,13 @@ void TMapDialog::DrawTile(short tileIndex, short screenX, short screenY) {
 
   RECT sourceRect = {markerIndex << 6, 0, (markerIndex + 1) << 6, 0x40};
   RECT cacheRect = {screenX + 0x40, screenY + 0x40, screenX + 0x80, screenY + 0x80};
-  BlitRectWithOptionalTransparency(quickDrawSurface350->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(quickDrawSurface->GetBlitSurface(),
                                    g_pCitySiteCachedPrimaryRenderSurfaceContext->GetBlitSurface(),
                                    &sourceRect, &cacheRect, 0, 0);
 
-  TCivUnit* firstCivilianOrder =
-      g_pGlobalMapState->terrainStateTable[tileIndex].firstCivilianOrder20;
+  TCivUnit* firstCivilianOrder = g_pGlobalMapState->terrainStateTable[tileIndex].firstCivilianOrder;
   if (firstCivilianOrder != 0) {
-    TAnimation* animation =
-        g_pUiAnimator->FindRegisteredAnimationByTag(PointerAddressLong32(firstCivilianOrder));
+    TAnimation* animation = g_pUiAnimator->FindAni(PointerAddressLong32(firstCivilianOrder));
     if (animation != 0) {
       SetGWorld(g_pCitySiteCachedPrimaryRenderSurfaceContext, savedSurfaceFlags);
       RECT animationClip = animation->screenRect;
@@ -2387,7 +2346,7 @@ void TMapDialog::DrawTile(short tileIndex, short screenX, short screenY) {
       ClipRect(&animationClip);
       POINT drawOffset = {0x40, 0x40};
       animation->DrawNextFrame(&drawOffset);
-      SetGWorld(quickDrawSurface350, savedSurfaceFlags);
+      SetGWorld(quickDrawSurface, savedSurfaceFlags);
     }
   }
 
@@ -2398,20 +2357,19 @@ void TMapDialog::DrawTile(short tileIndex, short screenX, short screenY) {
                                    g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &cacheRect,
                                    &destinationRect, 0, 0);
   UnlockPixels(GetGWorldPixMap(g_pCitySiteCachedPrimaryRenderSurfaceContext));
-  UnlockPixels(GetGWorldPixMap(quickDrawSurface350));
+  UnlockPixels(GetGWorldPixMap(quickDrawSurface));
 }
 
 // FUNCTION: IMPERIALISM 0x00523640
-void TMapDialog::RenderMapOrderEntryTilePreview(TCivUnit* orderEntry, int projectedX,
-                                                int projectedY, int flag, short tileIndex) {
-  bool belongsToActiveNation = orderEntry->ownerNationSlot18 == g_pSimMgr->GetPlayerCountry();
+void TMapDialog::DrawUnit(TCivUnit* orderEntry, int projectedX, int projectedY, int flag,
+                          short tileIndex) {
+  bool belongsToActiveNation = orderEntry->ownerNationSlot == g_pSimMgr->GetPlayerCountry();
   if (orderEntry->unitOrder > static_cast<UnitOrder>(4) && belongsToActiveNation) {
     int animationTag = PointerAddressLong32(orderEntry);
-    if (g_pUiAnimator->FindRegisteredAnimationByTag(animationTag) == 0) {
+    if (g_pUiAnimator->FindAni(animationTag) == 0) {
       short animationY;
       short animationX;
-      ProjectTileIndexToWrappedScreenOffsetByScale(tileIndex, &viewportOrigin, &animationY,
-                                                   &animationX, 1);
+      ProjectTile(tileIndex, &viewportOrigin, &animationY, &animationX, 1);
       CRect animationRect(animationX, animationY, animationX + 0x40, animationY + 0x40);
       TCivAnimation2* animation =
           new TCivAnimation2(this, &animationRect, orderEntry->orderType, animationTag);
@@ -2421,19 +2379,19 @@ void TMapDialog::RenderMapOrderEntryTilePreview(TCivUnit* orderEntry, int projec
   }
 
   TQuickDrawSurfaceContext* destinationSurface =
-      flag == 0 ? quickDrawSurface350 : g_pActiveQuickDrawSurfaceContext;
+      flag == 0 ? quickDrawSurface : g_pActiveQuickDrawSurfaceContext;
   CRect destinationRect(projectedY, projectedX, projectedY + 0x40, projectedX + 0x40);
 
   if (flag != 0 && !alternateOverlayEnabled) {
     signed char markerIndex =
-        g_pGlobalMapState->terrainStateTable[orderEntry->tileIndex06].markerSlotIndex;
+        g_pGlobalMapState->terrainStateTable[orderEntry->tileIndex].markerSlotIndex;
     if (markerIndex != -1) {
       CRect sourceRect(markerIndex << 6, 0, (markerIndex + 1) << 6, 0x40);
-      BlitRectWithOptionalTransparency(quickDrawSurface350->GetBlitSurface(),
+      BlitRectWithOptionalTransparency(quickDrawSurface->GetBlitSurface(),
                                        g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                        &sourceRect, &destinationRect, 0, 0);
     }
-    if (cursorId4e != 0xffff && cursorId4e != 0x3f0) {
+    if (cursorId != 0xffff && cursorId != 0x3f0) {
       CPoint currentMousePoint;
       CopyCurrentMouseCapturePoint(&currentMousePoint);
       if (destinationRect.PtInRect(currentMousePoint)) {
@@ -2445,17 +2403,16 @@ void TMapDialog::RenderMapOrderEntryTilePreview(TCivUnit* orderEntry, int projec
 
   short spriteOffset = g_pGlobalMapState->GetUnitOffset(orderEntry);
   if (flag != 0) {
-    spriteOffset = static_cast<short>(spriteOffset + 0x240);
+    spriteOffset += 0x240;
   }
   CRect spriteSourceRect(spriteOffset, 0, spriteOffset + 0x40, 0x40);
   UpdatePaletteIndexWithDefaultFallback(0x10);
-  BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas66c->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(g_pMacViewMgr->improvementTileWorld->GetBlitSurface(),
                                    destinationSurface->GetBlitSurface(), &spriteSourceRect,
                                    &destinationRect, 0x24, 0);
 
   if (flag == 0 && !belongsToActiveNation) {
-    short ownerBadgeX =
-        g_pGlobalMapState->GetFortFlagOffset(orderEntry->ownerNationSlot18);
+    short ownerBadgeX = g_pGlobalMapState->GetFortFlagOffset(orderEntry->ownerNationSlot);
     CRect ownerSourceRect(ownerBadgeX, 0, ownerBadgeX + 9, 6);
     CRect ownerDestinationRect(destinationRect.left + 0x1c, destinationRect.bottom - 8,
                                destinationRect.left + 0x25, destinationRect.bottom - 2);
@@ -2464,7 +2421,7 @@ void TMapDialog::RenderMapOrderEntryTilePreview(TCivUnit* orderEntry, int projec
       OffsetRect(&ownerDestinationRect, 0,
                  (surfaceHeight - ownerDestinationRect.top) - ownerDestinationRect.bottom);
     }
-    BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas6b8->GetBlitSurface(),
+    BlitRectWithOptionalTransparency(g_pMacViewMgr->mapArtWorld->GetBlitSurface(),
                                      destinationSurface->GetBlitSurface(), &ownerSourceRect,
                                      &ownerDestinationRect, 0x24, 0);
     destinationRect.InflateRect(1, 1);
@@ -2475,12 +2432,11 @@ void TMapDialog::RenderMapOrderEntryTilePreview(TCivUnit* orderEntry, int projec
 }
 
 // FUNCTION: IMPERIALISM 0x00523b70
-void TMapDialog::RenderTacticalStackCountIndicatorAndUnitBadge(short tileIndex, CRect* dstRect,
-                                                               int flag) {
+void TMapDialog::DrawGarrison(short tileIndex, CRect* dstRect, int flag) {
   TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[tileIndex];
   short cityRecordIndex = tile.cityRecordIndex;
   TMilitaryUnit* unit = 0;
-  if (cityRecordIndex >= 0 && cityRecordIndex < 0x180) {
+  if (cityRecordIndex >= 0 && cityRecordIndex < kProvinceCount) {
     unit = g_pGlobalMapState->cityScoreTable[cityRecordIndex].stationedUnitChain;
   }
   if (unit == 0) {
@@ -2493,7 +2449,7 @@ void TMapDialog::RenderTacticalStackCountIndicatorAndUnitBadge(short tileIndex, 
       return;
     }
     CRect sourceRect(markerIndex << 6, 0, (markerIndex + 1) << 6, 0x40);
-    BlitRectWithOptionalTransparency(quickDrawSurface350->GetBlitSurface(),
+    BlitRectWithOptionalTransparency(quickDrawSurface->GetBlitSurface(),
                                      g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                      &sourceRect, dstRect, 0, 0);
     return;
@@ -2518,11 +2474,11 @@ void TMapDialog::RenderTacticalStackCountIndicatorAndUnitBadge(short tileIndex, 
   }
 
   TQuickDrawSurfaceContext* destinationSurface =
-      flag == 0 ? quickDrawSurface350 : g_pActiveQuickDrawSurfaceContext;
+      flag == 0 ? quickDrawSurface : g_pActiveQuickDrawSurfaceContext;
   short countSpriteX =
       static_cast<short>(g_pGlobalMapState->ComputeTerrainRecordByteOffsetForIndex(countBucket));
   if (flag != 0) {
-    countSpriteX = static_cast<short>(countSpriteX + 0x12);
+    countSpriteX += 0x12;
   }
   CRect countSourceRect(countSpriteX, 0, countSpriteX + 0x12, 0x26);
   CRect countDestinationRect;
@@ -2535,11 +2491,11 @@ void TMapDialog::RenderTacticalStackCountIndicatorAndUnitBadge(short tileIndex, 
   }
 
   UpdatePaletteIndexWithDefaultFallback(0x10);
-  BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas6b4->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(g_pMacViewMgr->stackBadgeWorld->GetBlitSurface(),
                                    destinationSurface->GetBlitSurface(), &countSourceRect,
                                    &countDestinationRect, 0x24, 0);
 
-  short ownerBadgeX = g_pGlobalMapState->GetFortFlagOffset(tile.ownerNationTag04);
+  short ownerBadgeX = g_pGlobalMapState->GetFortFlagOffset(tile.ownerNationTag);
   CRect ownerSourceRect(ownerBadgeX, 0, ownerBadgeX + 9, 6);
   CRect ownerDestinationRect;
   if (destinationSurface->blitSurface.surfaceDib != 0) {
@@ -2549,17 +2505,16 @@ void TMapDialog::RenderTacticalStackCountIndicatorAndUnitBadge(short tileIndex, 
     ownerDestinationRect.SetRect(dstRect->left + 7, dstRect->top + 2, dstRect->left + 0x10,
                                  dstRect->top + 8);
   }
-  BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas6b8->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(g_pMacViewMgr->mapArtWorld->GetBlitSurface(),
                                    destinationSurface->GetBlitSurface(), &ownerSourceRect,
                                    &ownerDestinationRect, 0x24, 0);
   UpdatePaletteIndexWithDefaultFallback(0x13);
 }
 
 // FUNCTION: IMPERIALISM 0x00523ff0
-void TMapDialog::RenderMapDialogTerrainOverlayFrameByTileOwner(short tileIndex, CRect* dstRect,
-                                                               bool altOverlay) {
+void TMapDialog::DrawFleet(short tileIndex, CRect* dstRect, bool altOverlay) {
   MapTileActionStateStorage tileActionClass =
-      g_pGlobalMapState->terrainStateTable[tileIndex].tileActionState16;
+      g_pGlobalMapState->terrainStateTable[tileIndex].tileActionState;
   if (tileActionClass < 0 || tileActionClass >= kMapTileActionStateOceanAtlasFrameCount) {
     return;
   }
@@ -2567,9 +2522,9 @@ void TMapDialog::RenderMapDialogTerrainOverlayFrameByTileOwner(short tileIndex, 
   if (!altOverlay) {
     CRect sourceRect(tileActionClass << 6, 0, (tileActionClass + 1) << 6, 0x40);
     UpdatePaletteIndexWithDefaultFallback(0x10);
-    BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas690->GetBlitSurface(),
-                                     quickDrawSurface350->GetBlitSurface(), &sourceRect, dstRect,
-                                     0x24, 0);
+    BlitRectWithOptionalTransparency(g_pMacViewMgr->nationUnitWorld->GetBlitSurface(),
+                                     quickDrawSurface->GetBlitSurface(), &sourceRect, dstRect, 0x24,
+                                     0);
     UpdatePaletteIndexWithDefaultFallback(0x13);
     return;
   }
@@ -2580,7 +2535,7 @@ void TMapDialog::RenderMapDialogTerrainOverlayFrameByTileOwner(short tileIndex, 
       return;
     }
     CRect sourceRect(terrainFrameIndex << 6, 0, (terrainFrameIndex + 1) << 6, 0x40);
-    BlitRectWithOptionalTransparency(quickDrawSurface350->GetBlitSurface(),
+    BlitRectWithOptionalTransparency(quickDrawSurface->GetBlitSurface(),
                                      g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                      &sourceRect, dstRect, 0, 0);
     return;
@@ -2589,7 +2544,7 @@ void TMapDialog::RenderMapDialogTerrainOverlayFrameByTileOwner(short tileIndex, 
   int sourceX = (tileActionClass + 1) << 6;
   CRect sourceRect(sourceX, 0, sourceX + 0x40, 0x40);
   UpdatePaletteIndexWithDefaultFallback(0x10);
-  BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas690->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(g_pMacViewMgr->nationUnitWorld->GetBlitSurface(),
                                    g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &sourceRect,
                                    dstRect, 0x24, 0);
   UpdatePaletteIndexWithDefaultFallback(0x13);
@@ -2607,71 +2562,71 @@ static inline void CopyMapTilePixelSpan(unsigned char* src, unsigned char* dest,
 }
 
 // FUNCTION: IMPERIALISM 0x005241b0
-void TMapDialog::CopyTerrainTransitionMaskDirection2(unsigned char* src, unsigned char* dest,
-                                                     short srcStride, short destStride) {
-  for (int rowDirection2 = 0; rowDirection2 < 0x20; ++rowDirection2) {
+void TMapDialog::QuickWedgeSE(unsigned char* src, unsigned char* dest, short srcStride,
+                              short destStride) {
+  for (int rowDirection2 = 0; rowDirection2 < 32; ++rowDirection2) {
     CopyMapTilePixelSpan(src, dest, srcStride, destStride, rowDirection2, 0x20,
                          0x20 - rowDirection2);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005242f0
-void TMapDialog::CopyTerrainTransitionMaskDirection1(unsigned char* src, unsigned char* dest,
-                                                     short srcStride, short destStride) {
-  for (int upperRowDirection1 = 1; upperRowDirection1 < 0x20; ++upperRowDirection1) {
+void TMapDialog::QuickWedgeE(unsigned char* src, unsigned char* dest, short srcStride,
+                             short destStride) {
+  for (int upperRowDirection1 = 1; upperRowDirection1 < 32; ++upperRowDirection1) {
     CopyMapTilePixelSpan(src, dest, srcStride, destStride, upperRowDirection1,
                          0x40 - upperRowDirection1, upperRowDirection1);
   }
-  for (int lowerRowDirection1 = 0x20; lowerRowDirection1 < 0x3f; ++lowerRowDirection1) {
+  for (int lowerRowDirection1 = 0x20; lowerRowDirection1 < 63; ++lowerRowDirection1) {
     CopyMapTilePixelSpan(src, dest, srcStride, destStride, lowerRowDirection1,
                          lowerRowDirection1 + 1, 0x3f - lowerRowDirection1);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00524540
-void TMapDialog::CopyTerrainTransitionMaskDirection0(unsigned char* src, unsigned char* dest,
-                                                     short srcStride, short destStride) {
-  for (int rowDirection0 = 0x20; rowDirection0 < 0x40; ++rowDirection0) {
+void TMapDialog::QuickWedgeNE(unsigned char* src, unsigned char* dest, short srcStride,
+                              short destStride) {
+  for (int rowDirection0 = 0x20; rowDirection0 < 64; ++rowDirection0) {
     CopyMapTilePixelSpan(src, dest, srcStride, destStride, rowDirection0, 0x20,
                          rowDirection0 - 0x1f);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00524670
-void TMapDialog::CopyTerrainTransitionMaskDirection5(unsigned char* src, unsigned char* dest,
-                                                     short srcStride, short destStride) {
-  for (int rowDirection5 = 0x21; rowDirection5 < 0x40; ++rowDirection5) {
+void TMapDialog::QuickWedgeNW(unsigned char* src, unsigned char* dest, short srcStride,
+                              short destStride) {
+  for (int rowDirection5 = 0x21; rowDirection5 < 64; ++rowDirection5) {
     CopyMapTilePixelSpan(src, dest, srcStride, destStride, rowDirection5, 0x40 - rowDirection5,
                          rowDirection5 - 0x20);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005247a0
-void TMapDialog::CopyTerrainTransitionMaskDirection4(unsigned char* src, unsigned char* dest,
-                                                     short srcStride, short destStride) {
-  for (int upperRowDirection4 = 0; upperRowDirection4 < 0x20; ++upperRowDirection4) {
+void TMapDialog::QuickWedgeW(unsigned char* src, unsigned char* dest, short srcStride,
+                             short destStride) {
+  for (int upperRowDirection4 = 0; upperRowDirection4 < 32; ++upperRowDirection4) {
     CopyMapTilePixelSpan(src, dest, srcStride, destStride, upperRowDirection4, 0,
                          upperRowDirection4 + 1);
   }
-  for (int lowerRowDirection4 = 0x20; lowerRowDirection4 < 0x40; ++lowerRowDirection4) {
+  for (int lowerRowDirection4 = 0x20; lowerRowDirection4 < 64; ++lowerRowDirection4) {
     CopyMapTilePixelSpan(src, dest, srcStride, destStride, lowerRowDirection4, 0,
                          0x40 - lowerRowDirection4);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005249f0
-void TMapDialog::CopyTerrainTransitionMaskDirection3(unsigned char* src, unsigned char* dest,
-                                                     short srcStride, short destStride) {
-  for (int rowDirection3 = 0; rowDirection3 < 0x20; ++rowDirection3) {
+void TMapDialog::QuickWedgeSW(unsigned char* src, unsigned char* dest, short srcStride,
+                              short destStride) {
+  for (int rowDirection3 = 0; rowDirection3 < 32; ++rowDirection3) {
     CopyMapTilePixelSpan(src, dest, srcStride, destStride, rowDirection3, rowDirection3,
                          0x20 - rowDirection3);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00524b30
-void TMapDialog::CopyCoastCornerMaskBetweenDirections1And2(unsigned char* src, unsigned char* dest,
-                                                           short srcStride, short destStride) {
-  for (int rowDirections1And2 = 0; rowDirections1And2 < 0x20; ++rowDirections1And2) {
+void TMapDialog::CoastWedgeSE(unsigned char* src, unsigned char* dest, short srcStride,
+                              short destStride) {
+  for (int rowDirections1And2 = 0; rowDirections1And2 < 32; ++rowDirections1And2) {
     int firstColumn = 0x30 - (rowDirections1And2 / 8) * 4;
     if ((rowDirections1And2 & 2) != 0) {
       --firstColumn;
@@ -2682,9 +2637,9 @@ void TMapDialog::CopyCoastCornerMaskBetweenDirections1And2(unsigned char* src, u
 }
 
 // FUNCTION: IMPERIALISM 0x00524c60
-void TMapDialog::CopyCoastCornerMaskBetweenDirections0And1(unsigned char* src, unsigned char* dest,
-                                                           short srcStride, short destStride) {
-  for (int rowDirections0And1 = 0x20; rowDirections0And1 < 0x40; ++rowDirections0And1) {
+void TMapDialog::CoastWedgeNE(unsigned char* src, unsigned char* dest, short srcStride,
+                              short destStride) {
+  for (int rowDirections0And1 = 0x20; rowDirections0And1 < 64; ++rowDirections0And1) {
     int firstColumn = 0x20 + (rowDirections0And1 - 0x20) / 2;
     CopyMapTilePixelSpan(src, dest, srcStride, destStride, rowDirections0And1, firstColumn,
                          0x40 - firstColumn);
@@ -2692,9 +2647,9 @@ void TMapDialog::CopyCoastCornerMaskBetweenDirections0And1(unsigned char* src, u
 }
 
 // FUNCTION: IMPERIALISM 0x00524e70
-void TMapDialog::CopyCoastCornerMaskBetweenDirections2And3(unsigned char* src, unsigned char* dest,
-                                                           short srcStride, short destStride) {
-  for (int rowDirections2And3 = 0; rowDirections2And3 < 0x20; ++rowDirections2And3) {
+void TMapDialog::CoastWedgeS(unsigned char* src, unsigned char* dest, short srcStride,
+                             short destStride) {
+  for (int rowDirections2And3 = 0; rowDirections2And3 < 32; ++rowDirections2And3) {
     int firstColumn = 0x10 + rowDirections2And3 / 2;
     int pairInGroup = (rowDirections2And3 / 2) & 3;
     int endColumn = 0x30 + ((4 - pairInGroup) & 3);
@@ -2704,9 +2659,9 @@ void TMapDialog::CopyCoastCornerMaskBetweenDirections2And3(unsigned char* src, u
 }
 
 // FUNCTION: IMPERIALISM 0x005250a0
-void TMapDialog::CopyCoastCornerMaskBetweenDirections5And0(unsigned char* src, unsigned char* dest,
-                                                           short srcStride, short destStride) {
-  for (int rowDirections5And0 = 0x20; rowDirections5And0 < 0x40; ++rowDirections5And0) {
+void TMapDialog::CoastWedgeN(unsigned char* src, unsigned char* dest, short srcStride,
+                             short destStride) {
+  for (int rowDirections5And0 = 0x20; rowDirections5And0 < 64; ++rowDirections5And0) {
     int halfRow = (rowDirections5And0 - 0x20) / 2;
     CopyMapTilePixelSpan(src, dest, srcStride, destStride, rowDirections5And0, 0x1f - halfRow,
                          2 + halfRow * 2);
@@ -2714,18 +2669,18 @@ void TMapDialog::CopyCoastCornerMaskBetweenDirections5And0(unsigned char* src, u
 }
 
 // FUNCTION: IMPERIALISM 0x005252d0
-void TMapDialog::CopyCoastCornerMaskBetweenDirections4And5(unsigned char* src, unsigned char* dest,
-                                                           short srcStride, short destStride) {
-  for (int rowDirections4And5 = 0x20; rowDirections4And5 < 0x40; ++rowDirections4And5) {
+void TMapDialog::CoastWedgeNW(unsigned char* src, unsigned char* dest, short srcStride,
+                              short destStride) {
+  for (int rowDirections4And5 = 0x20; rowDirections4And5 < 64; ++rowDirections4And5) {
     CopyMapTilePixelSpan(src, dest, srcStride, destStride, rowDirections4And5, 0,
                          0x20 - (rowDirections4And5 - 0x20) / 2);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005254a0
-void TMapDialog::CopyCoastCornerMaskBetweenDirections3And4(unsigned char* src, unsigned char* dest,
-                                                           short srcStride, short destStride) {
-  for (int rowDirections3And4 = 0; rowDirections3And4 < 0x20; ++rowDirections3And4) {
+void TMapDialog::CoastWedgeSW(unsigned char* src, unsigned char* dest, short srcStride,
+                              short destStride) {
+  for (int rowDirections3And4 = 0; rowDirections3And4 < 32; ++rowDirections3And4) {
     CopyMapTilePixelSpan(src, dest, srcStride, destStride, rowDirections3And4, 0,
                          0x10 + rowDirections3And4 / 2);
   }
@@ -2734,8 +2689,8 @@ void TMapDialog::CopyCoastCornerMaskBetweenDirections3And4(unsigned char* src, u
 // FUNCTION: IMPERIALISM 0x00525670
 void TMapDialog::NewCopy64(unsigned char* src, unsigned char* dest, short srcStride,
                            short destStride) {
-  short srcStrideDwords = static_cast<short>(srcStride / 4);
-  short destStrideDwords = static_cast<short>(destStride / 4);
+  short srcStrideDwords = srcStride / 4;
+  short destStrideDwords = destStride / 4;
   int row = 0x40;
   do {
     int inner = 2;
@@ -2752,33 +2707,31 @@ void TMapDialog::NewCopy64(unsigned char* src, unsigned char* dest, short srcStr
       CopyPixelDword(d + 0x14, s + 0x14);
       CopyPixelDword(d + 0x18, s + 0x18);
       CopyPixelDword(d + 0x1c, s + 0x1c);
-      inner = inner - 1;
+      --inner;
       dest = d + 0x20;
       src = s + 0x20;
     } while (inner != 0);
-    row = row - 1;
+    --row;
     dest = d + destStrideDwords * 4 - 0x20;
     src = s + srcStrideDwords * 4 - 0x20;
   } while (row != 0);
 }
 
 // FUNCTION: IMPERIALISM 0x00525730
-void TMapDialog::ForwardProjectTileIndexToWrappedScreenOffsetByScale(int tileIndex,
-                                                                     const CPoint* viewportOrigin,
-                                                                     short* outVerticalOffset,
-                                                                     short* outHorizontalOffset,
-                                                                     int projectionScale) {
-  ProjectTileIndexToWrappedScreenOffsetByScale(static_cast<short>(tileIndex), viewportOrigin,
-                                               outVerticalOffset, outHorizontalOffset,
-                                               static_cast<short>(projectionScale));
+void TMapDialog::TileID2TileTopLeft(int tileIndex, const CPoint* viewportOrigin,
+                                    short* outVerticalOffset, short* outHorizontalOffset,
+                                    int projectionScale) {
+  ProjectTile(static_cast<short>(tileIndex), viewportOrigin, outVerticalOffset, outHorizontalOffset,
+              static_cast<short>(projectionScale));
 }
 
 // Projects a tile index into a staggered grid point relative to a reference tile.
 // FUNCTION: IMPERIALISM 0x00565c90
 void ProjectTileIndexToMapGridPoint(int tileIndex, int* outX, int* outY, int cellSize,
                                     short referenceColumn, short referenceRow) {
-  *outY = tileIndex / 0x6c;
+  *outY = tileIndex / kStrategicMapColumns;
   int oddRowOffset = ((*outY & 1) != 0) ? cellSize / 2 : 0;
-  *outX = ((tileIndex - referenceColumn + 0x6c) % 0x6c) * cellSize + oddRowOffset;
+  *outX = ((tileIndex - referenceColumn + kStrategicMapColumns) % kStrategicMapColumns) * cellSize +
+          oddRowOffset;
   *outY = (*outY - referenceRow) * cellSize + cellSize / 2;
 }

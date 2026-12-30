@@ -12,6 +12,95 @@ fn initial_seed_one_preview() -> RandomSetupPreview {
 }
 
 #[test]
+fn ocean_fallback_uses_language_pack_grammar_only_for_generated_names() {
+    let game = crate::test_support::game_state();
+    let mut names = crate::test_support::random_game_names();
+    names.name_nation = NationId::new(1);
+    let mut zones = [ZoneKind::Zone(Zone {
+        status_code: Some(0),
+        ..Zone::default()
+    })];
+    let tag = b"Planet";
+    generate_zone_display_names(&mut zones, game.map(), tag, 1, false, &names);
+    let mut rng = RetailLcg::from_state(hash_retail_scenario_tag(tag) as u32);
+    let expected = generate_ethnic_name(&mut rng, names.name_nation);
+    assert_eq!(zones[0].zone().display_name, format!("S0 {expected}"));
+    generate_zone_display_names(&mut zones, game.map(), tag, 1, true, &names);
+    assert!(zones[0].zone().display_name.starts_with("S0 Ocean"));
+}
+
+#[test]
+fn city_yields_count_unique_resources_and_apply_gate_override_only_after_development() {
+    use ResourceKind::*;
+    let mut game = crate::test_support::game_state();
+    let nation = MajorNationId::new(0);
+    let home = TileId::new(300);
+    let owner = Some(TileOwnerTag::from_nation(nation.nation()));
+    let mut university = game.technology.university_by_nation[nation];
+    university.requirement_levels[Coal] = UniversityRequirementLevel::Three;
+    university.requirement_levels[Cotton] = UniversityRequirementLevel::Two;
+
+    let tile = &mut game.map[home];
+    tile.owner_nation = owner;
+    tile.edge_resources = [Some(Cotton), Some(Cotton)];
+    tile.development.surface = DevelopmentLevel::new(1);
+    tile.development.extractive = DevelopmentLevel::new(2);
+    tile.gate = 0;
+    let yields = calculate_city_resources(&game.map, home, nation, &university);
+    assert_eq!(yields[Cotton], 2);
+
+    game.map[home].edge_resources = [Some(Cotton), Some(Coal)];
+    let yields = calculate_city_resources(&game.map, home, nation, &university);
+    assert_eq!(yields[Cotton], 2);
+    assert_eq!(yields[Coal], 4);
+
+    game.map[home].gate = 6;
+    let yields = calculate_city_resources(&game.map, home, nation, &university);
+    assert_eq!(yields[Cotton], 3);
+    assert_eq!(yields[Coal], 6);
+
+    game.map[home].development.extractive = DevelopmentLevel::ZERO;
+    let yields = calculate_city_resources(&game.map, home, nation, &university);
+    assert_eq!(yields[Coal], 0);
+}
+
+#[test]
+fn starting_minor_supply_counts_edges_before_development_and_sets_five_food() {
+    let mut game = crate::test_support::game_state();
+    for minor in MinorNationId::all() {
+        game.nations
+            .minors
+            .insert(minor, minor_nation(minor, String::new()));
+    }
+    for (index, (owner, gate, resource)) in [
+        (22, 0, ResourceKind::Coal),
+        (7, 0, ResourceKind::Cotton),
+        (22, 15, ResourceKind::Gold),
+        (7, 0, ResourceKind::Food),
+        (23, 0, ResourceKind::Gold),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tile = &mut game.map.tiles[index];
+        tile.owner_nation = Some(TileOwnerTag::new(owner));
+        tile.secondary_owner_nation = Some(MajorNationId::new(0));
+        tile.gate = gate;
+        tile.edge_resources = [Some(resource), Some(resource)];
+        tile.development.extractive = DevelopmentLevel::new(3);
+    }
+    initialize_minor_trade_state(&game.map, &mut game.nations);
+    let first = &game.nations.minors[&MinorNationId::new(7)].trade;
+    let last = &game.nations.minors[&MinorNationId::new(22)].trade;
+    assert_eq!(first.current_supply[ResourceKind::Cotton], 2);
+    assert_eq!(first.independent_resource_counts[ResourceKind::Food], 2);
+    assert_eq!(first.current_supply[ResourceKind::Food], 5);
+    assert_eq!(last.current_supply[ResourceKind::Coal], 2);
+    assert_eq!(last.current_supply[ResourceKind::Gold], 0);
+    assert_eq!(last.current_supply[ResourceKind::Food], 5);
+}
+
+#[test]
 fn picture_assignment_consumes_ordered_mountain_and_river_draws_without_rewriting_rivers() {
     let geometry = MapGeometry::new(MapTopology::Bounded);
     let mut tiles = vec![TileState::default(); STRATEGIC_TILE_COUNT];

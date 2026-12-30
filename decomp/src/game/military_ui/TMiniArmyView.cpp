@@ -29,40 +29,41 @@ void TMiniArmyView::InitializeForMilitaryUnit(TView* panel, int* offsetLayout, i
                                               TMilitaryUnit* unit) {
   InitializeUiResourceEntryFrameAndParent(0, panel, offsetLayout, sizeLayout, 5, 5, 0);
   militaryUnit = unit;
-  eventNumber60 = 0x22;
-  SetControlHoverHelpText(g_pMiniCivSharedText_0064cb18, this);
+  eventNumber = 0x22;
+  SetControlHoverHelpText(g_pMiniCivSharedText, this);
 }
 
 // FUNCTION: IMPERIALISM 0x004aaeb0
 void TMiniArmyView::Draw(RECT* rectBuffer) {
   (void)rectBuffer; // dead parameter in this override, like the other Draws
-  CString name = militaryUnit->name24;
+  CString name = militaryUnit->name;
   CString displayName = name;
 
-  InitializeUiTextStyleDescriptorAndApplyQuickDraw(0, 0xc, 0x2b6a, 3);
-  if (MeasureTextExtentWithCachedQuickDrawStyle(&displayName) > 100) {
+  SetTextStyleAndApply(0, 0xc, 0x2b6a, 3);
+  if (MeasureText(&displayName) > 100) {
     CString truncated;
     do {
       truncated = displayName.Mid(0, displayName.GetLength() - 1);
       displayName = truncated;
       truncated += "...";
-    } while (MeasureTextExtentWithCachedQuickDrawStyle(&truncated) > 100);
+    } while (MeasureText(&truncated) > 100);
     displayName = truncated;
   }
   SetQuickDrawTextOriginWithContextOffset(0xa, 0xc);
   DrawTextWithCachedQuickDrawStyleState(&displayName);
 
-  short level = militaryUnit->strength34;
-  short sVar1 = level / 0x19 + 1;
-  if (sVar1 > 0x14) {
-    sVar1 = 0x14;
+  short level = militaryUnit->strength;
+  short barLength = level / 25 + 1;
+  if (barLength > 0x14) {
+    barLength = 0x14;
   }
   // Level-bucket row within the icon strip: <5 -> row 0x1a, 5-14 -> row 18, >14 -> row 10.
-  short sVar2 = (sVar1 < 5) ? 0x1a : ((sVar1 > 0xe) ? 10 : 18);
+  short barSpriteRow = (barLength < 5) ? 0x1a : ((barLength > 0xe) ? 10 : 18);
 
-  TQuickDrawBlitSurface* iconStripSurface = g_pMacViewMgr->atlas694[0]->GetBlitSurface();
-  RECT srcRect = {0, sVar2, sVar1 * 4 - 1, sVar2 + 7};
-  RECT dstRect = {0x8c, 4, sVar1 * 4 + 0x8b, 0xb};
+  TQuickDrawBlitSurface* iconStripSurface =
+      g_pMacViewMgr->tileOverlayStripWorlds[0]->GetBlitSurface();
+  RECT srcRect = {0, barSpriteRow, barLength * 4 - 1, barSpriteRow + 7};
+  RECT dstRect = {0x8c, 4, barLength * 4 + 0x8b, 0xb};
   UpdatePaletteIndexWithDefaultFallback(0x10);
   BlitRectWithOptionalTransparency(iconStripSurface,
                                    g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &srcRect,
@@ -81,12 +82,11 @@ void TMiniArmyView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
     if (militaryUnit->Upgrade()) {
       TView* sourceView = static_cast<TView*>(sourceHandler);
       sourceView->Show(0, 1);
-      SetControlHoverHelpTextAltEntry(CString(g_pMiniCivSharedText_0064cb18), sourceView);
-      TStaticText* tbr1 = static_cast<TStaticText*>(
-          g_pDisplayMgr->activeDialog->ResolveControlByTag(kControlTagTbr1));
+      SetControlHoverHelpTextAltEntry(CString(g_pMiniCivSharedText), sourceView);
+      TStaticText* tbr1 =
+          static_cast<TStaticText*>(g_pDisplayMgr->activeDialog->FindSubView(kControlTagTbr1));
       tbr1->AssertValid();
-      tbr1->SetJustification(static_cast<short>(g_pSimMgr->GetPlayerCountry()),
-                                            false);
+      tbr1->SetJustification(static_cast<short>(g_pSimMgr->GetPlayerCountry()), false);
     } else {
       CString msg;
       g_pSimMgr->GetString(0x2745, 3, &msg);
@@ -95,7 +95,7 @@ void TMiniArmyView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
   } else if (sourceHandler == this) {
     TSuperArmyRoster* roster = static_cast<TSuperArmyRoster*>(ownerContext);
     roster->AssertValid();
-    roster->selectedCityRecordIndex = militaryUnit->tileIndex06;
+    roster->selectedCityRecordIndex = militaryUnit->tileIndex;
   }
   TControl::DoEvent(commandId, sourceHandler, event);
 }

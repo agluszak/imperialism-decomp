@@ -17,13 +17,13 @@ impl GameState {
         self.missions[&mission].state = 3;
         self.missions[&mission].importance_bits = 0.001_f32.to_bits();
         let required = navy_required_from_profile(NAVY_CONTROL_PROFILE, 1.0);
-        if let Some(navy) = navy_state_mut(&mut self.missions[&mission].data) {
+        if let Some(navy) = self.missions[&mission].data.navy_mut() {
             navy.required_equipage_bits = required;
         }
     }
 
     fn reassess_invade_mission(&mut self, mission: MissionId) {
-        if navy_state(&self.missions[&mission].data).is_some() {
+        if self.missions[&mission].data.navy().is_some() {
             self.write_control_sea_needs(mission);
             self.advance_navy_selection_state(mission);
         }
@@ -32,7 +32,7 @@ impl GameState {
             let attack = attack.clone();
             self.reassess_attack_mission_fields(mission, &attack);
         }
-        if navy_state(&self.missions[&mission].data).is_some() {
+        if self.missions[&mission].data.navy().is_some() {
             self.write_control_sea_needs(mission);
         }
     }
@@ -75,7 +75,7 @@ impl GameState {
 
     fn control_sea_lifecycle_state(&self, mission: MissionId) -> u8 {
         let nation = self.missions[&mission].nation;
-        let Some(navy) = navy_state(&self.missions[&mission].data) else {
+        let Some(navy) = self.missions[&mission].data.navy() else {
             return 2;
         };
         let Some(target) = navy.target_zone else {
@@ -118,7 +118,7 @@ impl GameState {
 
     fn write_control_sea_needs(&mut self, mission: MissionId) {
         let nation = self.missions[&mission].nation;
-        let Some(navy) = navy_state(&self.missions[&mission].data) else {
+        let Some(navy) = self.missions[&mission].data.navy() else {
             return;
         };
         let Some(target) = navy.target_zone else {
@@ -128,7 +128,7 @@ impl GameState {
         if total == 0.0 {
             total = 100.0;
         }
-        if let Some(navy) = navy_state_mut(&mut self.missions[&mission].data) {
+        if let Some(navy) = self.missions[&mission].data.navy_mut() {
             navy.required_equipage_bits = navy_required_from_profile(NAVY_CONTROL_PROFILE, total);
         }
     }
@@ -152,7 +152,7 @@ impl GameState {
                 NAVY_ESCORT_PROFILE,
             );
         }
-        if let Some(navy) = navy_state_mut(&mut self.missions[&mission].data) {
+        if let Some(navy) = self.missions[&mission].data.navy_mut() {
             navy.required_equipage_bits = navy_required_from_profile(NAVY_ESCORT_PROFILE, total);
         }
     }
@@ -175,11 +175,11 @@ impl GameState {
     }
 
     fn advance_navy_selection_state(&mut self, mission: MissionId) {
-        let Some(navy) = navy_state(&self.missions[&mission].data) else {
+        let Some(navy) = self.missions[&mission].data.navy() else {
             return;
         };
         if navy.ships.is_empty() {
-            if let Some(navy) = navy_state_mut(&mut self.missions[&mission].data) {
+            if let Some(navy) = self.missions[&mission].data.navy_mut() {
                 navy.state = NavyMissionSelection::AssembleAtPort;
             }
             return;
@@ -211,7 +211,7 @@ impl GameState {
                 if near < 0.8 {
                     if let Some(target) = target {
                         let refreshed = self.safest_nearby_zone(target, nation);
-                        if let Some(navy) = navy_state_mut(&mut self.missions[&mission].data) {
+                        if let Some(navy) = self.missions[&mission].data.navy_mut() {
                             navy.resolved_port_zone = refreshed;
                         }
                     }
@@ -221,7 +221,7 @@ impl GameState {
                 }
             }
         };
-        if let Some(navy) = navy_state_mut(&mut self.missions[&mission].data) {
+        if let Some(navy) = self.missions[&mission].data.navy_mut() {
             navy.state = next;
         }
     }

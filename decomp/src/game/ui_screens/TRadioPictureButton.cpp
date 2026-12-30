@@ -5,10 +5,9 @@ IMPLEMENT_DYNCREATE(TRadioPictureButton, TUpDownPictureButton)
 
 // FUNCTION: IMPERIALISM 0x005717c0
 TRadioPictureButton::TRadioPictureButton() : TUpDownPictureButton() {
-  this->eventNumber60 = 0xc;
+  this->eventNumber = 0xc;
   this->reserved94 = 0;
 }
-
 
 // FUNCTION: IMPERIALISM 0x00571830
 TRadioPictureButton::~TRadioPictureButton() {}
@@ -17,16 +16,16 @@ TRadioPictureButton::~TRadioPictureButton() {}
 void TRadioPictureButton::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   switch (commandId) {
   case 0xc:
-    if (controlState64 == 0) {
-      SetState(true, 0);
+    if (controlState == 0) {
+      SetState(true, false);
     }
     TControl::DoEvent(commandId, sourceHandler, event);
     return;
   case kControlCommandHiliteOn:
-    SetState(true, 0);
+    SetState(true, false);
     return;
   case kControlCommandHiliteOff:
-    SetState(false, 0);
+    SetState(false, false);
     return;
   default:
     TControl::DoEvent(commandId, sourceHandler, event);
@@ -35,7 +34,7 @@ void TRadioPictureButton::DoEvent(int commandId, TEventHandler* sourceHandler, T
 }
 
 // FUNCTION: IMPERIALISM 0x005718f0
-void TRadioPictureButton::SetState(bool state, unsigned char refreshNow) {
+void TRadioPictureButton::SetState(bool state, bool refreshNow) {
   if (IsEnabled()) {
     HiliteState(state, refreshNow);
   }

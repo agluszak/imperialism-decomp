@@ -25,9 +25,6 @@
 #include "game/gfx/ui_invalidation_guard.h"
 #include "game/ui_text_label_helpers_decls.h"
 
-void LoadUiStringAndDispatchSharedMessageCommand(short group, short index, TView* control);
-void SetControlHoverHelpTextAltEntry(CString sharedString, TView* control);
-
 IMPLEMENT_DYNCREATE(TDealBookPicture, TPicture)
 
 // FUNCTION: IMPERIALISM 0x005babc0
@@ -38,82 +35,76 @@ TDealBookPicture::~TDealBookPicture() {}
 
 // FUNCTION: IMPERIALISM 0x005bac50
 void TDealBookPicture::Startup(short startupValue) {
-  TToolBarCluster* toolControl =
-      static_cast<TToolBarCluster*>(this->ResolveControlByTag(kControlTagTool));
+  TToolBarCluster* toolControl = static_cast<TToolBarCluster*>(FindSubView(kControlTagTool));
   toolControl->AssertValid();
   toolControl->AddInfoBehaviors();
-  toolControl->UpdateControlTagTreaTextFromNationAndMapContext(g_pSimMgr->GetPlayerCountry());
+  toolControl->SetReadouts(g_pSimMgr->GetPlayerCountry());
   toolControl->RefreshControl();
 
   // Re-cache the six commodity sub-controls.
-  this->boughtTradesView =
-      static_cast<TTradePageBuyView*>(this->ResolveControlByTag(kControlTagBoug)); // 'boug'
-  this->soldTradesView =
-      static_cast<TTradePageSellView*>(this->ResolveControlByTag(kControlTagSold)); // 'sold'
-  this->buyPageView =
-      static_cast<TTradePageBuyView*>(this->ResolveControlByTag(kControlTagTbou)); // 'tbou'
-  this->sellPageView =
-      static_cast<TTradePageSellView*>(this->ResolveControlByTag(kControlTagTsol)); // 'tsol'
-  this->cachedBuyPageView = this->boughtTradesView;
-  this->cachedSellPageView = this->soldTradesView;
+  boughtTradesView = static_cast<TTradePageBuyView*>(FindSubView(kControlTagBoug)); // 'boug'
+  soldTradesView = static_cast<TTradePageSellView*>(FindSubView(kControlTagSold));  // 'sold'
+  buyPageView = static_cast<TTradePageBuyView*>(FindSubView(kControlTagTbou));      // 'tbou'
+  sellPageView = static_cast<TTradePageSellView*>(FindSubView(kControlTagTsol));    // 'tsol'
+  cachedBuyPageView = boughtTradesView;
+  cachedSellPageView = soldTradesView;
 
   // 'mark' toggle + label reload.
-  TView* markControl = this->ResolveControlByTag(kControlTagMark); // 'mark'
-  if (markControl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUTradeViews_0069AA94, 0x129);
+  TView* markControl = FindSubView(kControlTagMark); // 'mark'
+  if (markControl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUTradeViews, 0x129);
   }
   markControl->ViewEnable(1, 0);
-  LoadUiStringByGroupAndIndexToControlObject(0x2741, 6, this->ResolveControlByTag(kControlTagMark));
+  SetControlString(0x2741, 6, FindSubView(kControlTagMark));
   markControl->ViewEnable(0, 0);
-  TView* tabsControl = this->ResolveControlByTag(kControlTagTabs);
-  LoadUiStringByGroupAndIndexToControlObject(0x2741, 7, tabsControl);
+  TView* tabsControl = FindSubView(kControlTagTabs);
+  SetControlString(0x2741, 7, tabsControl);
 
-  this->alternatePageMode = false;
-  this->ShowPage(0, startupValue);
+  alternatePageMode = false;
+  ShowPage(0, startupValue);
   g_pSfxPlaybackSystem->PlaySoundEffect(0x13ee, 0, 1);
 
   // 'titL' title label.
-  TStaticText* titLControl = static_cast<TStaticText*>(this->ResolveControlByTag(kControlTagTitL));
+  TStaticText* titLControl = static_cast<TStaticText*>(FindSubView(kControlTagTitL));
   titLControl->AssertValid();
   titLControl->SetTextWithStrListID(0x2740, 0x19, false);
   CRect titLBounds;
-  titLControl->QueryBounds(&titLBounds);
+  titLControl->GetFrame(&titLBounds);
   RECT titLInval;
   CopyRect(&titLInval, &titLBounds);
-  this->InvalidateCityDialogRectRegion(&titLInval, 1);
+  InvalidateCityDialogRectRegion(&titLInval, 1);
 
   // 'rtil' subtitle label.
-  TDropShadowText* rtilControl =
-      static_cast<TDropShadowText*>(this->ResolveControlByTag(kControlTagRtil));
+  TDropShadowText* rtilControl = static_cast<TDropShadowText*>(FindSubView(kControlTagRtil));
   rtilControl->AssertValid();
   rtilControl->SetTextWithStrListID(0x2740, 0x1a, false);
   CRect rtilBounds;
-  rtilControl->QueryBounds(&rtilBounds);
+  rtilControl->GetFrame(&rtilBounds);
   RECT rtilInval;
   CopyRect(&rtilInval, &rtilBounds);
-  this->InvalidateCityDialogRectRegion(&rtilInval, 1);
+  InvalidateCityDialogRectRegion(&rtilInval, 1);
   rtilControl->Show(1, 1);
   ApplyUiTextStyleAndThemeFlags(rtilControl, 0, 0x12, 0x2b6b, 0x2b6c);
 
   // 'rocl'/'rocr' resource buttons.
-  LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2730, 0xc, kControlTagLcor); // 'rocl'
-  LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2730, 0xb, kControlTagRcor); // 'rocr'
+  SetTaggedStringAndApply(0x2730, 0xc, kControlTagLcor); // 'rocl'
+  SetTaggedStringAndApply(0x2730, 0xb, kControlTagRcor); // 'rocr'
 }
 
 // FUNCTION: IMPERIALISM 0x005baf70
 void TDealBookPicture::ShowPage(int pageIndex, short nationId) {
   CString label;
 
-  if (nationId != this->selectedNationSlot) {
-    this->selectedNationSlot = nationId;
-    this->CalculatePages();
+  if (nationId != selectedNationSlot) {
+    selectedNationSlot = nationId;
+    CalculatePages();
   }
 
   int idx = pageIndex;
-  this->currentPageIndex = static_cast<short>(idx);
+  currentPageIndex = static_cast<short>(idx);
   ++idx;
 
-  TTradePageBuyView* buyCopy = this->cachedBuyPageView;
+  TTradePageBuyView* buyCopy = cachedBuyPageView;
   if (static_cast<short>(idx) > buyCopy->pageCount) {
     buyCopy->Show(0, 1);
   } else {
@@ -121,7 +112,7 @@ void TDealBookPicture::ShowPage(int pageIndex, short nationId) {
     buyCopy->Show(1, 0);
   }
 
-  TTradePageSellView* sellCopy = this->cachedSellPageView;
+  TTradePageSellView* sellCopy = cachedSellPageView;
   if (static_cast<short>(idx) > sellCopy->pageCount) {
     sellCopy->Show(0, 1);
   } else {
@@ -129,16 +120,16 @@ void TDealBookPicture::ShowPage(int pageIndex, short nationId) {
     sellCopy->Show(1, 0);
   }
 
-  TView* leftCtrl = this->ResolveControlByTag(kControlTagLcor);
-  if (leftCtrl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUTradeViews_0069AA94, 0x16e);
+  TView* leftCtrl = FindSubView(kControlTagLcor);
+  if (leftCtrl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUTradeViews, 0x16e);
   }
-  TView* rightCtrl = this->ResolveControlByTag(kControlTagRcor);
-  if (rightCtrl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUTradeViews_0069AA94, 0x170);
+  TView* rightCtrl = FindSubView(kControlTagRcor);
+  if (rightCtrl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUTradeViews, 0x170);
   }
 
-  if (this->currentPageIndex != 0) {
+  if (currentPageIndex != 0) {
     leftCtrl->Show(1, 1);
     leftCtrl->ViewEnable(1, 1);
     g_pSimMgr->GetString(0x2730, 0xb, &label);
@@ -149,8 +140,8 @@ void TDealBookPicture::ShowPage(int pageIndex, short nationId) {
   }
   SetControlHoverHelpTextAltEntry(label, leftCtrl);
 
-  short refRow = this->lastPageIndex;
-  if (this->currentPageIndex != refRow && refRow != 0) {
+  short refRow = lastPageIndex;
+  if (currentPageIndex != refRow && refRow != 0) {
     rightCtrl->Show(1, 1);
     rightCtrl->ViewEnable(1, 1);
     g_pSimMgr->GetString(0x2730, 0xa, &label);
@@ -173,7 +164,7 @@ void TDealBookPicture::CalculatePages() {
   int buyRow = 0;
   int sellRow = 0;
   for (short commoditySlot = 0; commoditySlot < 17; ++commoditySlot) {
-    short entryCount = nation->GetTrackedSlotEntryCountLow(commoditySlot);
+    short entryCount = nation->GetNumDealsIn(commoditySlot);
     if (entryCount == 0) {
       continue;
     }
@@ -213,7 +204,7 @@ void TDealBookPicture::CalculatePages() {
     }
   }
 
-  if (nation->SumAidAllocationMatrixAllCells() != 0) {
+  if (nation->GetTotalOverseasProfits() != 0) {
     CString aidHeading;
     tradeListEmpty = false;
 
@@ -225,13 +216,12 @@ void TDealBookPicture::CalculatePages() {
 
     TextStyle headingStyle;
     BuildUiTextStyleDescriptor(&headingStyle, 0, 14, 0x2b67);
-    heading->SetTextLineStyleDescriptor(&headingStyle);
+    heading->SetTheTextStyle(&headingStyle);
     heading->SetTheJustification(1);
     soldTradesView->AddOrderedEntry(heading);
 
     for (short targetNation = 0; targetNation < 23; ++targetNation) {
-      if (nation->SumAidAllocationMatrixColumnForTarget(static_cast<NationSlot>(targetNation)) ==
-          0) {
+      if (nation->GetOverseasProfitFrom(static_cast<NationSlot>(targetNation)) == 0) {
         continue;
       }
 
@@ -255,9 +245,9 @@ void TDealBookPicture::CalculatePages() {
         int lineBounds[2] = {200, 30};
         TTextLine* line = new TTextLine();
         line->ITextLine(static_cast<short>(sellRow), 0, lineBounds, -1, 0);
-        nationName = g_pSimMgr->LoadNormalizedCredentialName(minorNation);
+        nationName = g_pSimMgr->GetCountryName(minorNation);
         g_pSimMgr->NumToCurrency(allocation, &allocationText);
-        nationName += s_szTurnHistorySeparator_00699320 + allocationText;
+        nationName += s_szTurnHistorySeparator + allocationText;
         line->SetCaptionText(&nationName);
         soldTradesView->AddOrderedEntry(line);
       }
@@ -270,14 +260,13 @@ void TDealBookPicture::CalculatePages() {
   totals->nationSlot = selectedNationSlot;
   soldTradesView->AddOrderedEntry(totals);
 
-  boughtTradesView->BuildPageLayout();
-  soldTradesView->BuildPageLayout();
+  boughtTradesView->CalculatePageStarts();
+  soldTradesView->CalculatePageStarts();
   lastPageIndex = boughtTradesView->pageCount > soldTradesView->pageCount
                       ? boughtTradesView->pageCount - 1
                       : soldTradesView->pageCount - 1;
 
-  TDealTabControl* tabs =
-      static_cast<TDealTabControl*>(ResolveControlByTag(kControlTagTabs)); // 'tabs'
+  TDealTabControl* tabs = static_cast<TDealTabControl*>(FindSubView(kControlTagTabs)); // 'tabs'
   tabs->AssertValid();
   tabs->Setup(0x2266, g_pTechMgr->perTechUnlockFlag[TTechMgr::kProductionOrderTechId]);
 }
@@ -285,8 +274,8 @@ void TDealBookPicture::CalculatePages() {
 // FUNCTION: IMPERIALISM 0x005bbc30
 void TDealBookPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (commandId >= 0x2af8) {
-    short tabIndex = static_cast<short>(commandId - 0x2af8);
-    short categorySlot = g_tradeBookCategoryByTabAndTechState_0066DB58
+    short tabIndex = commandId - 0x2af8;
+    short categorySlot = g_tradeBookCategoryByTabAndTechState
         [g_pTechMgr->perTechUnlockFlag[TTechMgr::kProductionOrderTechId]][tabIndex];
     if (categorySlot != -1) {
       sellPageView->SetItem(categorySlot);
@@ -294,8 +283,7 @@ void TDealBookPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEve
       if (!alternatePageMode) {
         SwitchPages();
       }
-      TStaticText* titLControl =
-          static_cast<TStaticText*>(ResolveControlByTag(kControlTagTitL)); // 'titL'
+      TStaticText* titLControl = static_cast<TStaticText*>(FindSubView(kControlTagTitL)); // 'titL'
       titLControl->AssertValid();
       CString templateText;
       g_pSimMgr->GetString(0x2741, 3, &templateText);
@@ -307,11 +295,10 @@ void TDealBookPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEve
       titLControl->SetTextAndMaybeRefresh(&composedTitle, false);
 
       CRect titleBounds;
-      titLControl->QueryBounds(&titleBounds);
+      titLControl->GetFrame(&titleBounds);
       InvalidateCityDialogRectRegion(&titleBounds, 1);
 
-      TDropShadowText* rtilControl =
-          static_cast<TDropShadowText*>(ResolveControlByTag(kControlTagRtil));
+      TDropShadowText* rtilControl = static_cast<TDropShadowText*>(FindSubView(kControlTagRtil));
       rtilControl->AssertValid();
       if (!rtilControl->IsActionable()) {
         ApplyUiTextStyleAndThemeFlags(rtilControl, 0, 0x12, 0x2b6b, 0x2b6c);
@@ -320,7 +307,7 @@ void TDealBookPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEve
         CString yearText;
         yearText.Format(g_szDecimalFormat, 0x717 + g_pSimMgr->economicTurn / 4);
         g_pSimMgr->GetSeason(&seasonName);
-        CString headerText = seasonName + s_szSpaceSeparator_00695794 + yearText;
+        CString headerText = seasonName + s_szSpaceSeparator + yearText;
         rtilControl->SetTextAndMaybeRefresh(&headerText, false);
         rtilControl->Show(1, 1);
       }
@@ -354,26 +341,26 @@ void TDealBookPicture::SwitchPages() {
   short pictureResourceId;
 
   if (!alternatePageMode) {
-    TView* markControl = ResolveControlByTag(kControlTagMark);
+    TView* markControl = FindSubView(kControlTagMark);
     markControl->AssertValid();
     markControl->ViewEnable(1, 0);
 
-    TStaticText* rtilControl = static_cast<TStaticText*>(ResolveControlByTag(kControlTagRtil));
+    TStaticText* rtilControl = static_cast<TStaticText*>(FindSubView(kControlTagRtil));
     rtilControl->AssertValid();
 
     CString seasonName;
     CString yearText;
     yearText.Format(g_szDecimalFormat, 0x717 + g_pSimMgr->economicTurn / 4);
     g_pSimMgr->GetSeason(&seasonName);
-    CString headerText = seasonName + s_szSpaceSeparator_00695794 + yearText;
+    CString headerText = seasonName + s_szSpaceSeparator + yearText;
     rtilControl->SetTextAndMaybeRefresh(&headerText, false);
 
     CRect titleBounds;
-    rtilControl->QueryBounds(&titleBounds);
+    rtilControl->GetFrame(&titleBounds);
     InvalidateCityDialogRectRegion(&titleBounds, 1);
 
-    TView* tabsControl = ResolveControlByTag(kControlTagTabs);
-    LoadUiStringAndDispatchSharedMessageCommand(0x2740, 4, tabsControl);
+    TView* tabsControl = FindSubView(kControlTagTabs);
+    SendStringCommand(0x2740, 4, tabsControl);
 
     hiddenPage1 = soldTradesView;
     hiddenPage2 = boughtTradesView;
@@ -384,31 +371,31 @@ void TDealBookPicture::SwitchPages() {
     buyPageView->SetItem(-1);
     sellPageView->SetItem(-1);
 
-    TView* tabsControl = ResolveControlByTag(kControlTagTabs);
-    if (tabsControl == nullptr) {
-      FailNilPointerWithAssert(s_SourcePathUTradeViews_0069AA94, 0x2a2);
+    TView* tabsControl = FindSubView(kControlTagTabs);
+    if (tabsControl == NULL) {
+      FailNilPointerWithAssert(s_SourcePathUTradeViews, 0x2a2);
     }
 
-    TStaticText* titLControl = static_cast<TStaticText*>(ResolveControlByTag(kControlTagTitL));
+    TStaticText* titLControl = static_cast<TStaticText*>(FindSubView(kControlTagTitL));
     titLControl->AssertValid();
     titLControl->SetTextWithStrListID(0x2740, 0x19, false);
     CRect titLBounds;
-    titLControl->QueryBounds(&titLBounds);
+    titLControl->GetFrame(&titLBounds);
     InvalidateCityDialogRectRegion(&titLBounds, 1);
 
-    TStaticText* rtilControl = static_cast<TStaticText*>(ResolveControlByTag(kControlTagRtil));
+    TStaticText* rtilControl = static_cast<TStaticText*>(FindSubView(kControlTagRtil));
     rtilControl->AssertValid();
     rtilControl->SetTextWithStrListID(0x2740, 0x1a, false);
     CRect rtilBounds;
-    rtilControl->QueryBounds(&rtilBounds);
+    rtilControl->GetFrame(&rtilBounds);
     InvalidateCityDialogRectRegion(&rtilBounds, 1);
 
-    TView* markControl = ResolveControlByTag(kControlTagMark);
+    TView* markControl = FindSubView(kControlTagMark);
     markControl->AssertValid();
     markControl->ViewEnable(0, 0);
 
-    TView* tabsControl2 = ResolveControlByTag(kControlTagTabs);
-    LoadUiStringAndDispatchSharedMessageCommand(0x2740, 4, tabsControl2);
+    TView* tabsControl2 = FindSubView(kControlTagTabs);
+    SendStringCommand(0x2740, 4, tabsControl2);
 
     hiddenPage1 = buyPageView;
     hiddenPage2 = sellPageView;

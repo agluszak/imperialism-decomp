@@ -16,37 +16,36 @@ int TTacticalUnit::GetUnitRange() {
 
 // FUNCTION: IMPERIALISM 0x005a5d80
 float TTacticalUnit::GetBaseAttackPower() {
-  return g_fTacticalRetreatQualityWeightDefault_00669EC0;
+  return g_fTacticalRetreatQualityWeightDefault;
 }
 
 // FUNCTION: IMPERIALISM 0x005a5da0
 float TTacticalUnit::GetDamageScale() {
-  return g_fTacticalRetreatQualityWeightDefault_00669EC0;
+  return g_fTacticalRetreatQualityWeightDefault;
 }
 
 IMPLEMENT_DYNCREATE(TTacticalUnit, TObject)
 
 // FUNCTION: IMPERIALISM 0x005a5e30
 void TTacticalUnit::ITacticalUnit() {
-  tileIndex8 = -2;
-  selectedFlag = 0;
-  state1c = 0;
-  actionPoints28 = GetBaseActionPoints();
-  aiStateCode2c = 0;
+  tileIndex = -2;
+  selectedFlag = false;
+  status = 0;
+  actionPoints = GetBaseActionPoints();
+  aiStateCode = 0;
   attackTarget = NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x005a5e70
 void TTacticalUnit::ApplyDamage(int damageA, int damageB) {
-  (void)damageB;
-  strength4 -= damageA;
-  if (strength4 <= 0) {
-    strength4 = 0;
-    state1c = 3;
+  strength -= damageA;
+  if (strength <= 0) {
+    strength = 0;
+    status = 3;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a5eb0
 void TTacticalUnit::FlipUnitSideAffiliation() {
-  side20 = (side20 == 0);
+  side = (side == 0);
 }

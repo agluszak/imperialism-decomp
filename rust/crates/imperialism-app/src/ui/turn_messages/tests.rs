@@ -1,0 +1,462 @@
+use crate::ui::{self, retail::RetailTag, test_support, window::ModalWindow};
+use bevy::ui_widgets::Activate;
+use imperialism_core::{
+    GameStateParts, MajorNationId, ManagementScreen, MinorNationId, Nations, PhaseCode, TileId,
+    TurnStartEvent, TurnState,
+};
+use imperialism_formats::{FourCc, fourcc};
+use indexmap::IndexMap;
+
+use super::*;
+use imperialism_core::{CivilianUnitKind, ShipType};
+
+fn entry(unit: ProducedUnit, count: i16) -> TurnSummary {
+    TurnSummary {
+        turn_tick: 4,
+        count,
+        unit,
+    }
+}
+
+fn lookup(group: u16, offset: u16) -> String {
+    match (group, offset) {
+        (0x2749, 9) => "New units",
+        (0x2716, 3) => "Frigate",
+        (0x271a, 1) => "Traders",
+        (0x2718, 3) => "Forester",
+        (0x2748, 3) => "Foresters",
+        (0x2717, 1) => "Skirmishers",
+        (0x2747, 0) => "regiment of [1:Hussars]",
+        (0x2747, 1) => "regiments of [1:Hussars]",
+        (0x2744, 0) => "General",
+        (0x2744, 2) => "Admiral",
+        (0x2739, 1) => "Merchant capacity [1:]",
+        _ => panic!("unexpected string {group:x}, offset {offset}"),
+    }
+    .into()
+}
+
+#[test]
+fn report_filters_history_without_reordering_and_uses_total_capacity() {
+    let history = [
+        entry(ProducedUnit::Merchant(ShipType::Trader), 2),
+        TurnSummary {
+            turn_tick: 3,
+            ..entry(ProducedUnit::Admiral, 1)
+        },
+        entry(ProducedUnit::Warship(ShipType::Frigate), 1),
+        entry(ProducedUnit::CivilianRecruit(CivilianUnitKind::Forester), 3),
+        entry(
+            ProducedUnit::MilitaryRecruit(MilitaryUnitKind::Skirmishers),
+            2,
+        ),
+        TurnSummary {
+            turn_tick: 5,
+            ..entry(ProducedUnit::Admiral, 1)
+        },
+    ];
+    assert_eq!(
+        production_report(&history, 4, 12, &Default::default(), lookup).as_deref(),
+        Some(
+            "New units\n      2 Traders\n      1 Frigate\n      3 Foresters\n      2 regiments of Skirmishers\n\nMerchant capacity 12"
+        )
+    );
+}
+
+#[test]
+fn generals_and_admirals_have_their_own_titles() {
+    let history = [
+        entry(ProducedUnit::Admiral, 1),
+        entry(
+            ProducedUnit::MilitaryRecruit(MilitaryUnitKind::GeneralEra2),
+            1,
+        ),
+        entry(
+            ProducedUnit::MilitaryRecruit(MilitaryUnitKind::Skirmishers),
+            1,
+        ),
+        entry(ProducedUnit::CivilianRecruit(CivilianUnitKind::Forester), 1),
+    ];
+    assert_eq!(
+        production_report(&history, 4, 8, &Default::default(), lookup).as_deref(),
+        Some(
+            "New units\n      1 Admiral\n      1 General\n      1 regiment of Skirmishers\n      1 Forester"
+        )
+    );
+}
+
+#[test]
+fn no_previous_turn_orders_produce_no_message() {
+    assert_eq!(
+        production_report(
+            &[entry(ProducedUnit::Admiral, 1)],
+            3,
+            0,
+            &Default::default(),
+            lookup
+        ),
+        None
+    );
+    assert_eq!(
+        production_report(&[], 3, 0, &Default::default(), lookup),
+        None
+    );
+}
+
+fn news_parts(tick: i32) -> (GameStateParts, MajorNationId) {
+    let mut parts = test_support::beginning_of_game_parts();
+    let turn = parts.turn;
+    parts.turn = TurnState::new(
+        turn.scenario_map,
+        tick,
+        turn.diplomacy_year_term_raw,
+        turn.selected_asset_set,
+        PhaseCode::RETURN_TO_MAP,
+        turn.turn_flow_status_flags,
+        turn.phase_state_by_decade,
+        turn.difficulty,
+        turn.active_nation,
+    );
+    parts.continuation = imperialism_core::TurnContinuation::Newspaper;
+    let nation = MajorNationId::from_nation(turn.active_nation).unwrap();
+    (parts, nation)
+}
+
+fn control(app: &mut App, tag: FourCc) -> Entity {
+    app.world_mut()
+        .query::<(Entity, &RetailTag)>()
+        .iter(app.world())
+        .find(|(_, id)| id.0 == tag)
+        .unwrap()
+        .0
+}
+
+fn text(app: &mut App, tag: FourCc) -> String {
+    let mut entity = control(app, tag);
+    if tag == fourcc!("info") {
+        assert!(
+            app.world()
+                .get::<bevy::ui_widgets::ScrollArea>(entity)
+                .is_some()
+        );
+        entity = app.world().get::<Children>(entity).unwrap()[0];
+    }
+    app.world().get::<Text>(entity).unwrap().0.clone()
+}
+
+fn activate(app: &mut App, tag: FourCc) {
+    let entity = control(app, tag);
+    app.world_mut().trigger(Activate { entity });
+    app.update();
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn land_sales_cross_the_newspaper_boundary_once_and_center_each_tile() -> anyhow::Result<()> {
+    let (mut parts, player) = news_parts(4);
+    let buyer = MajorNationId::all()
+        .find(|&id| id != player)
+        .unwrap()
+        .nation();
+    let buyer_name = parts.nations.display_name(buyer).unwrap().to_owned();
+    let sales = [3487, 991].map(|tile| LandSale {
+        tile: TileId::new(tile),
+        nation: buyer,
+    });
+    for sale in sales {
+        parts.pending.nations[player]
+            .turn_start_events
+            .push(TurnStartEvent::land_sale(sale));
+    }
+    let mut app = test_support::retail_app(AppState::Newspaper)?;
+    ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    app.add_plugins((ui::NewspaperPlugin, TurnMessagesPlugin));
+    app.update();
+    activate(&mut app, fourcc!("end "));
+    for sale in sales {
+        assert_eq!(
+            app.world().resource::<State<AppState>>().get(),
+            &AppState::StrategicMap
+        );
+        let session = app.world().resource::<GameSession>();
+        assert_eq!(session.game.pending_land_sales().count(), 0);
+        let map = app.world().resource::<StrategicMapSession>();
+        assert_eq!(
+            map.view.detailed_origin(&session.game),
+            session.game.map().viewport_origin_centered_on(sale.tile)
+        );
+        assert!(text(&mut app, fourcc!("info")).contains(&buyer_name));
+        activate(&mut app, fourcc!("okay"));
+    }
+    assert_eq!(
+        app.world_mut().query::<&Notice>().iter(app.world()).count(),
+        0
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn city_visits_show_the_named_rival_once_per_turn() -> anyhow::Result<()> {
+    let mut parts = test_support::beginning_of_game_parts();
+    parts.turn.economic_turn = 10;
+    let player = parts.turn.active_nation;
+    let rival = MajorNationId::all()
+        .find(|id| id.nation() != player)
+        .unwrap();
+    let name = parts
+        .nations
+        .display_name(rival.nation())
+        .unwrap()
+        .to_owned();
+    let majors: IndexMap<_, _> = MajorNationId::all()
+        .map(|id| {
+            let mut power = parts.nations.major(id).clone();
+            power.economy.capacities.transport = if id == rival { 11 } else { 5 };
+            (id, power)
+        })
+        .collect();
+    let minors: IndexMap<_, _> = MinorNationId::all()
+        .filter_map(|id| parts.nations.minor(id).cloned().map(|power| (id, power)))
+        .collect();
+    parts.nations = Nations::new(majors, minors);
+    let mut app = test_support::retail_app(AppState::City)?;
+    ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    app.add_plugins((ui::GameShellPlugin, TurnMessagesPlugin));
+    app.update();
+    assert!(
+        app.world()
+            .resource::<GameSession>()
+            .game
+            .turn()
+            .visited(ManagementScreen::City)
+    );
+    assert!(text(&mut app, fourcc!("info")).contains(&name));
+    let title = text(&mut app, fourcc!("titl"));
+    assert!(
+        title.ends_with(
+            &app.world()
+                .resource::<RetailAssetsResource>()
+                .get_string(0x2753, 0)
+        )
+    );
+    activate(&mut app, fourcc!("okay"));
+    for screen in [AppState::Trade, AppState::City] {
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(screen);
+        app.update();
+    }
+    assert!(
+        app.world()
+            .resource::<GameSession>()
+            .game
+            .turn()
+            .visited(ManagementScreen::Trade)
+    );
+    assert_eq!(
+        app.world_mut().query::<&Notice>().iter(app.world()).count(),
+        0
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn production_waits_for_earlier_modal_then_dismisses_once() -> anyhow::Result<()> {
+    let (mut parts, nation) = news_parts(5);
+    parts.pending.nations[nation]
+        .turn_summary
+        .push(entry(ProducedUnit::Merchant(ShipType::Trader), 2));
+    let game = GameState::from_parts(parts);
+
+    let mut app = test_support::retail_app(AppState::Newspaper)?;
+    ui::insert_game_session_world(app.world_mut(), game.clone());
+    app.add_plugins((ui::NewspaperPlugin, ui::TurnMessagesPlugin));
+    let earlier = app.world_mut().spawn(ModalWindow).id();
+    app.update();
+    let mut notices = app.world_mut().query::<&Notice>();
+    assert!(
+        !notices
+            .iter(app.world())
+            .any(|n| matches!(n, Notice::Production(_)))
+    );
+    app.world_mut().despawn(earlier);
+    app.update();
+    let Notice::Production(body) = notices.single(app.world()).expect("one production summary")
+    else {
+        panic!("expected production report")
+    };
+    let assets = app.world().resource::<RetailAssetsResource>();
+    assert!(body.contains(&format!("2 {}", assets.get_string(0x271a, 1))));
+    let cancel = control(&mut app, fourcc!("cncl"));
+    let okay = control(&mut app, fourcc!("okay"));
+    assert_eq!(
+        app.world().get::<Visibility>(cancel),
+        Some(&Visibility::Hidden)
+    );
+    assert!(app.world().get::<InteractionDisabled>(okay).is_none());
+    app.world_mut().trigger(Activate { entity: okay });
+    app.update();
+    assert!(
+        !notices
+            .iter(app.world())
+            .any(|n| matches!(n, Notice::Production(_)))
+    );
+    assert_eq!(app.world().resource::<GameSession>().game, game);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_once()
+-> anyhow::Result<()> {
+    use imperialism_core::{
+        CivilianLocation, CivilianUnitId, CivilianUnitState, CivilianWorkOrder, RailSegment,
+    };
+    let mut parts = test_support::beginning_of_game_parts();
+    parts.turn.difficulty = Difficulty::Introductory;
+    let active = parts.turn.active_nation;
+    let id = CivilianUnitId::from_serialized(9999);
+    let source = TileId::new(3487);
+    let target = TileId::new(3488);
+    let segment = RailSegment::between(parts.map.topology, source, target).unwrap();
+    parts.civilian_units.clear();
+    parts.civilian_units.insert(
+        id,
+        CivilianUnitState::new(
+            active,
+            CivilianUnitKind::Engineer,
+            CivilianLocation::OnMap(target),
+            CivilianWorkOrder::LayRail { segment, turns: 1 },
+            active,
+            0,
+            false,
+        )
+        .unwrap(),
+    );
+    let mut game = GameState::from_parts(parts);
+    game.advance_civilian_work(id);
+    let mut map = StrategicMapSession::from_origin(source);
+    let mut app = test_support::retail_app(AppState::StrategicMap)?;
+    map.cycle_selection(&mut game, &mut app.world_mut().commands());
+    assert_eq!(game.take_civilian_completion(id), None);
+    ui::insert_game_session_world(app.world_mut(), game);
+    app.insert_resource(map).add_plugins(TurnMessagesPlugin);
+    let mut history = app.world_mut().resource_mut::<Briefings>();
+    assert!(
+        !history
+            .0
+            .record_civilian_completion(CivilianCompletion::Rail)
+    );
+    assert!(
+        !history
+            .0
+            .record_civilian_completion(CivilianCompletion::Rail)
+    );
+    let earlier = app.world_mut().spawn(ModalWindow).id();
+    app.update();
+    assert_eq!(
+        app.world_mut()
+            .query::<&PendingTurnMessages>()
+            .single(app.world())
+            .unwrap()
+            .0
+            .len(),
+        1
+    );
+    app.world_mut().despawn(earlier);
+    app.update();
+    let assets = app.world().resource::<RetailAssetsResource>();
+    let title = assets.get_string(0x2753, 0x2e);
+    let body = assets.get_string(0x2753, 0x2f);
+    assert!(text(&mut app, fourcc!("titl")).ends_with(&title));
+    assert_eq!(text(&mut app, fourcc!("info")), body);
+    activate(&mut app, fourcc!("okay"));
+    queue_completion(&mut app.world_mut().commands(), CivilianCompletion::Rail);
+    app.update();
+    assert!(
+        app.world_mut()
+            .query::<&PendingTurnMessages>()
+            .single(app.world())?
+            .0
+            .is_empty()
+    );
+    assert_eq!(
+        app.world_mut().query::<&Notice>().iter(app.world()).count(),
+        0
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn higher_difficulties_consume_completions_without_advancing_advice() -> anyhow::Result<()> {
+    let mut parts = test_support::beginning_of_game_parts();
+    parts.turn.difficulty = Difficulty::Easy;
+    let mut app = test_support::retail_app(AppState::StrategicMap)?;
+    ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    app.add_plugins(TurnMessagesPlugin);
+    queue_completion(&mut app.world_mut().commands(), CivilianCompletion::Port);
+    app.update();
+    assert!(
+        app.world_mut()
+            .query::<&PendingTurnMessages>()
+            .single(app.world())?
+            .0
+            .is_empty()
+    );
+    assert_eq!(
+        app.world().resource::<Briefings>().0,
+        Briefings::default().0
+    );
+    assert_eq!(
+        app.world_mut().query::<&Notice>().iter(app.world()).count(),
+        0
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn concurrent_map_notices_stay_in_order_without_replacing_each_other() -> anyhow::Result<()> {
+    let mut parts = test_support::beginning_of_game_parts();
+    parts.turn.difficulty = Difficulty::Introductory;
+    let mut app = test_support::retail_app(AppState::StrategicMap)?;
+    ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    app.add_plugins(TurnMessagesPlugin);
+    let mut commands = app.world_mut().commands();
+    queue_land_sales(
+        &mut commands,
+        std::iter::once(LandSale {
+            tile: TileId::new(3487),
+            nation: MajorNationId::new(0).nation(),
+        }),
+    );
+    queue_completion(&mut commands, CivilianCompletion::Depot);
+    queue_completion(&mut commands, CivilianCompletion::Port);
+    app.update();
+    let mut notices = app.world_mut().query::<&Notice>();
+    assert!(matches!(notices.single(app.world())?, Notice::LandSale(_)));
+    for expected in [CivilianCompletion::Depot, CivilianCompletion::Port] {
+        activate(&mut app, fourcc!("okay"));
+        assert!(
+            matches!(notices.single(app.world())?, Notice::Civilian(event) if *event == expected)
+        );
+    }
+    activate(&mut app, fourcc!("okay"));
+    assert_eq!(notices.iter(app.world()).count(), 0);
+
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Trade);
+    app.update();
+    assert_eq!(
+        app.world_mut()
+            .query::<&PendingTurnMessages>()
+            .iter(app.world())
+            .count(),
+        0
+    );
+    Ok(())
+}

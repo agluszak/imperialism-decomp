@@ -36,7 +36,7 @@ TLanguageMgr::TLanguageMgr() : TObject() {
   newsTexPath = kNewsTexPath;
   newsTabPath = kNewsTabPath;
   delimiter = 0x20;
-  field30 = 6;
+  flavorTextNationIndex = 6;
 }
 
 // FUNCTION: IMPERIALISM 0x00507db0
@@ -44,26 +44,25 @@ TLanguageMgr::~TLanguageMgr() {}
 
 // FUNCTION: IMPERIALISM 0x00507e20
 void TLanguageMgr::Free() {
-  FreeTableRows();
+  FlushToilet();
   delete this;
 }
 
 // FUNCTION: IMPERIALISM 0x00507e50
 bool TLanguageMgr::ReadPrepLUT(const char* basePath, unsigned long languageTag) {
-  (void)languageTag;
   CString tablePath(GetDataDirectoryPathLiteral());
   tablePath += basePath;
   newsTabPath = kNewsTabPath;
   newsTexPath = kNewsTexPath;
   delimiter = 0x20;
-  FreeTableRows();
+  FlushToilet();
 
   FILE* stream = fopen(tablePath, kReadTextMode);
   if (stream == 0) {
     return false;
   }
 
-  char line[0x100];
+  char line[256];
   while (fgets(line, 0xff, stream) != 0) {
     char* entry = line;
     if (line[0] == '>') {
@@ -96,7 +95,7 @@ bool TLanguageMgr::ReadPrepLUT(const char* basePath, unsigned long languageTag) 
         break;
       }
       case 'R':
-        field30 = atoi(entry + 2);
+        flavorTextNationIndex = atoi(entry + 2);
         break;
       case '[': {
         char firstExtra = 1;
@@ -148,7 +147,7 @@ void TLanguageMgr::ParseRow(const char* line) {
     while (!IsNewsTableColumnDelimiter(*end)) {
       ++end;
     }
-    const int length = static_cast<int>(end - text);
+    const int length = end - text;
     rowTextTable[rowIndex][column] = new char[length + 1];
     memcpy(rowTextTable[rowIndex][column], text, length);
     rowTextTable[rowIndex][column][length] = '\0';
@@ -163,7 +162,7 @@ CString TLanguageMgr::Localize(const char* data, unsigned char formatChar) const
   }
 
   CString result;
-  const unsigned char dataCode = static_cast<unsigned char>(*data);
+  const unsigned char dataCode = *data;
   const bool columnInRange = formatChar >= firstColumn && formatChar - firstColumn < columnCount;
   const bool primaryRowInRange =
       dataCode >= firstPrimaryRow && dataCode - firstPrimaryRow < primaryRowCount;
@@ -191,17 +190,17 @@ CString TLanguageMgr::Localize(const char* data, unsigned char formatChar) const
 
 // FUNCTION: IMPERIALISM 0x005086a0
 bool TLanguageMgr::SetLanguage(unsigned long languageTag) {
-  FreeTableRows();
+  FlushToilet();
 
   CString preplutPath(kPreplutPath);
-  if (g_pImperialismApp != nullptr) {
+  if (g_pImperialismApp != NULL) {
     preplutPath += g_pImperialismApp->languageCodeString;
   }
   return ReadPrepLUT(preplutPath, languageTag);
 }
 
 // FUNCTION: IMPERIALISM 0x00508760
-void TLanguageMgr::FreeTableRows() {
+void TLanguageMgr::FlushToilet() {
   if (rowTextTable == 0) {
     return;
   }
@@ -225,9 +224,9 @@ void TLanguageMgr::FreeTableRows() {
 
 // FUNCTION: IMPERIALISM 0x00508800
 void TLanguageMgr::Allocate(unsigned char firstColumnArg, unsigned char lastColumn,
-                                 unsigned char firstPrimaryRowArg, unsigned char lastPrimaryRow,
-                                 unsigned char firstExtraRowArg, unsigned char lastExtraRow) {
-  FreeTableRows();
+                            unsigned char firstPrimaryRowArg, unsigned char lastPrimaryRow,
+                            unsigned char firstExtraRowArg, unsigned char lastExtraRow) {
+  FlushToilet();
   firstColumn = firstColumnArg;
   firstPrimaryRow = firstPrimaryRowArg;
   firstExtraRow = firstExtraRowArg;
@@ -252,16 +251,14 @@ char TLanguageMgr::PickGender(const char* name) const {
     return delimiter;
   }
 
-  TWindow* dialog = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventVerbFormDialog));
+  TWindow* dialog = g_pAssetMgr->GetDialog(kTurnEventVerbFormDialog);
   g_pSimMgr->GetString(0x2737, 0x34, &questionText);
-  TStaticText* question = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagQues));
-  ApplyControlThemeStyleAndOptionalCaption(question, 0, 0xc, 0x2b6b, 1, questionText);
+  TStaticText* question = static_cast<TStaticText*>(dialog->FindSubView(kControlTagQues));
+  ApplyControlTheme(question, 0, 0xc, 0x2b6b, 1, questionText);
 
-  TRadioTextCluster* form =
-      static_cast<TRadioTextCluster*>(dialog->ResolveControlByTag(kControlTagForm));
+  TRadioTextCluster* form = static_cast<TRadioTextCluster*>(dialog->FindSubView(kControlTagForm));
   form->AssertValid();
-  form->frameThemeCode90 = 0x2b6b;
+  form->frameThemeCode = 0x2b6b;
   form->itemInset = 2;
 
   unsigned long firstTag = 0;
@@ -297,11 +294,11 @@ char TLanguageMgr::PickGender(const char* name) const {
   }
   dialog->PoseModally();
 
-  unsigned char selectedIndex = static_cast<unsigned char>(form->selectedTag88) - '0';
+  unsigned char selectedIndex = static_cast<unsigned char>(form->selectedTag) - '0';
   char rowBase = selectedIndex < primaryRowCount ? firstPrimaryRow : firstExtraRow;
   dialog->Close();
   dialog->Free();
-  return static_cast<char>(selectedIndex + rowBase);
+  return selectedIndex + rowBase;
 }
 
 // FUNCTION: IMPERIALISM 0x00508c50

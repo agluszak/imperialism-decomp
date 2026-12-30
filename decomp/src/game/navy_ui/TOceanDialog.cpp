@@ -1,3 +1,4 @@
+#include "game/map_domain_types.h"
 #include "game/navy_ui/TOceanDialog.h"
 
 #include "game/ui_core/bitmap_descriptor_helpers.h"
@@ -65,7 +66,6 @@ void TOceanDialog::DoPostCreate(int arg) {
   previewSquareRadius = 0x10;
 }
 
-// Mac oracle: TOceanDialog::InvalidateZone(TZone*).
 // FUNCTION: IMPERIALISM 0x00565f80
 void TOceanDialog::InvalidateZone(TZone* zone) {
   if (zone != 0) {
@@ -80,8 +80,8 @@ void TOceanDialog::InvalidateTile(short tileIndex) {
     return;
   }
 
-  int row = tileIndex / 0x6c;
-  int x = ((tileIndex - scrollColOffset + 0x6c) % 0x6c) << 4;
+  int row = tileIndex / kStrategicMapColumns;
+  int x = ((tileIndex - scrollColOffset + kStrategicMapColumns) % kStrategicMapColumns) << 4;
   if ((row & 1) == 0) {
     x -= 8;
   }
@@ -99,13 +99,12 @@ CRect TOceanDialog::BoundingRect(TZone* zone) {
   int minRowMirror = 1000;
   bounds.left = 1000;
   bounds.top = 1000;
-  int i = 0;
-  do {
+  for (int i = 0; i < kStrategicTileCount; ++i) {
     if (static_cast<short>(
-            g_pGlobalMapState->terrainStateTable[static_cast<short>(i)].ownerNationTag04) ==
-        zone->seedNationId12) {
-      int row = i / 0x6c;
-      int col = (row & 1) + 1 + (i % 0x6c) * 2;
+            g_pGlobalMapState->terrainStateTable[static_cast<short>(i)].ownerNationTag) ==
+        zone->seedNationId) {
+      int row = i / 108;
+      int col = (row & 1) + 1 + (i % 108) * 2;
       if (col < minLeft) {
         minLeft = col;
         bounds.left = col;
@@ -121,8 +120,7 @@ CRect TOceanDialog::BoundingRect(TZone* zone) {
         bounds.bottom = row;
       }
     }
-    ++i;
-  } while (i < 0x1950);
+  }
   CRect result;
   if (minRowMirror == 1000) {
     result.left = 0;
@@ -142,32 +140,28 @@ CRect TOceanDialog::BoundingRect(TZone* zone) {
 // FUNCTION: IMPERIALISM 0x005661d0
 void TOceanDialog::ConvertPoint(const CPoint& point, short& outColumn, short& outRow,
                                 short& outRegionBand) {
-  outRow = static_cast<short>(scrollRowOffset + point.y / 0x10);
+  outRow = static_cast<short>(scrollRowOffset + point.y / 16);
 
   int adjustedX = point.x;
   if ((outRow & 1) == 0) {
     adjustedX += 8;
   }
-  outColumn = static_cast<short>(scrollColOffset + adjustedX / 0x10);
+  outColumn = static_cast<short>(scrollColOffset + adjustedX / 16);
   NormalizeWrappedMapCoord108x60(&outColumn, &outRow);
 
   outRegionBand = 2;
   TMapUberPicture* mapPicture = static_cast<TMapUberPicture*>(ownerContext);
   if (mapPicture->activeUnitCategoryIndex == 0) {
-    int tileIndex = ComputeStridedRecordAddress6C(outColumn, outRow);
+    int tileIndex = TileIndexFromColumnRow(outColumn, outRow);
     TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[tileIndex];
-    if ((tile.activeFlags1c & 1) != 0) {
-      short ownerNation = static_cast<short>(tile.ownerNationTag04);
-      if (ownerNation == g_pSimMgr->GetPlayerCountry() || ownerNation >= 7) {
+    if ((tile.activeFlags & 1) != 0) {
+      short ownerNation = tile.ownerNationTag;
+      if (ownerNation == g_pSimMgr->GetPlayerCountry() || ownerNation >= kMajorNationCount) {
         outRegionBand = 1;
       }
     }
   }
 }
-
-// Draws the guide-line border around a hex map cell: for each edge where the cell's own
-// value differs from the corresponding neighbor value, it moves the pen origin and strokes a
-// centered guide line via the two quickdraw helpers. `neighborValues` holds the adjacent
 
 // FUNCTION: IMPERIALISM 0x005662e0
 void DrawTileClassCornerTick(short colorCode, int x, int y, unsigned int cornerFlags) {
@@ -187,41 +181,29 @@ void DrawTileClassCornerTick(short colorCode, int x, int y, unsigned int cornerF
 // cell values indexed by edge.
 // FUNCTION: IMPERIALISM 0x005663c0
 void DrawHexCellBorderGuideLines(int baseX, int baseY, short cellValue, short* neighborValues) {
-  int iVar1;
-  int iVar2;
-
-  if (cellValue == neighborValues[4]) {
-    goto strokeLower;
-  }
-  iVar2 = baseY + 3;
-  SetQuickDrawTextOriginWithContextOffset(static_cast<short>(baseX), static_cast<short>(iVar2));
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(baseX), static_cast<short>(baseY + 0xc));
-  if (neighborValues[4] == neighborValues[5]) {
-    SetQuickDrawTextOriginWithContextOffset(static_cast<short>(baseX), static_cast<short>(iVar2));
-    iVar1 = baseX + 3;
-    iVar2 = baseY;
-  strokeDiag:
-    DrawCenteredGuideLineOnMapDc(static_cast<short>(iVar1), static_cast<short>(iVar2));
-  } else if (cellValue != neighborValues[5]) {
-    SetQuickDrawTextOriginWithContextOffset(static_cast<short>(baseX), static_cast<short>(baseY));
-    iVar1 = baseX;
-    goto strokeDiag;
-  }
-  if (neighborValues[4] == neighborValues[3]) {
+  if (cellValue != neighborValues[4]) {
     SetQuickDrawTextOriginWithContextOffset(static_cast<short>(baseX),
-                                            static_cast<short>(baseY + 0xd));
-    iVar2 = baseX + 2;
-  } else {
-    if (cellValue == neighborValues[3]) {
-      goto strokeLower;
+                                            static_cast<short>(baseY + 3));
+    DrawCenteredGuideLineOnMapDc(static_cast<short>(baseX), static_cast<short>(baseY + 0xc));
+    if (neighborValues[4] == neighborValues[5]) {
+      SetQuickDrawTextOriginWithContextOffset(static_cast<short>(baseX),
+                                              static_cast<short>(baseY + 3));
+      DrawCenteredGuideLineOnMapDc(static_cast<short>(baseX + 3), static_cast<short>(baseY));
+    } else if (cellValue != neighborValues[5]) {
+      SetQuickDrawTextOriginWithContextOffset(static_cast<short>(baseX), static_cast<short>(baseY));
+      DrawCenteredGuideLineOnMapDc(static_cast<short>(baseX), static_cast<short>(baseY + 3));
     }
-    SetQuickDrawTextOriginWithContextOffset(static_cast<short>(baseX),
-                                            static_cast<short>(baseY + 0xd));
-    iVar2 = baseX;
+    if (neighborValues[4] == neighborValues[3]) {
+      SetQuickDrawTextOriginWithContextOffset(static_cast<short>(baseX),
+                                              static_cast<short>(baseY + 0xd));
+      DrawCenteredGuideLineOnMapDc(static_cast<short>(baseX + 2), static_cast<short>(baseY + 0xf));
+    } else if (cellValue != neighborValues[3]) {
+      SetQuickDrawTextOriginWithContextOffset(static_cast<short>(baseX),
+                                              static_cast<short>(baseY + 0xd));
+      DrawCenteredGuideLineOnMapDc(static_cast<short>(baseX), static_cast<short>(baseY + 0xf));
+    }
   }
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(iVar2), static_cast<short>(baseY + 0xf));
 
-strokeLower:
   if (cellValue != neighborValues[5]) {
     SetQuickDrawTextOriginWithContextOffset(static_cast<short>(baseX + 4),
                                             static_cast<short>(baseY));
@@ -239,16 +221,11 @@ strokeLower:
   if (cellValue != neighborValues[0]) {
     SetQuickDrawTextOriginWithContextOffset(static_cast<short>(baseX + 0xb),
                                             static_cast<short>(baseY));
-    iVar2 = baseX + 0xd;
-    DrawCenteredGuideLineOnMapDc(static_cast<short>(iVar2), static_cast<short>(baseY));
-    if (neighborValues[0] == neighborValues[1]) {
-      SetQuickDrawTextOriginWithContextOffset(static_cast<short>(iVar2), static_cast<short>(baseY));
-      iVar2 = baseY + 2;
-    } else {
-      SetQuickDrawTextOriginWithContextOffset(static_cast<short>(iVar2), static_cast<short>(baseY));
-      iVar2 = baseY;
-    }
-    DrawCenteredGuideLineOnMapDc(static_cast<short>(baseX + 0xf), static_cast<short>(iVar2));
+    DrawCenteredGuideLineOnMapDc(static_cast<short>(baseX + 0xd), static_cast<short>(baseY));
+    SetQuickDrawTextOriginWithContextOffset(static_cast<short>(baseX + 0xd),
+                                            static_cast<short>(baseY));
+    short endY = (neighborValues[0] == neighborValues[1]) ? baseY + 2 : baseY;
+    DrawCenteredGuideLineOnMapDc(static_cast<short>(baseX + 0xf), endY);
   }
   if (cellValue != neighborValues[1] && neighborValues[1] == neighborValues[2]) {
     SetQuickDrawTextOriginWithContextOffset(static_cast<short>(baseX + 0xd),
@@ -264,14 +241,14 @@ void TOceanDialog::FrameCursorArea() {
     return;
   }
 
-  bool frameHoveredTile = cursorId4e != 0xffff && cursorId4e != 0x3f0;
+  bool frameHoveredTile = cursorId != 0xffff && cursorId != 0x3f0;
   SetQuickDrawFillColor(0);
   SetQuickDrawStrokeColor(0xffffff);
 
   short projectedY;
   short projectedX;
-  ForwardProjectTileIndexToWrappedScreenOffsetByScale(paintedHoverTileIndex, &viewportOrigin,
-                                                      &projectedY, &projectedX, projectionScale);
+  TileID2TileTopLeft(paintedHoverTileIndex, &viewportOrigin, &projectedY, &projectedX,
+                     projectionScale);
   CRect tileRect(projectedX, projectedY, projectedX + previewSquareRadius,
                  projectedY + previewSquareRadius);
   BlitRectWithOptionalTransparency(g_pPrimaryRenderSurfaceContext->GetBlitSurface(),
@@ -279,8 +256,8 @@ void TOceanDialog::FrameCursorArea() {
                                    &tileRect, 0, 0);
 
   if (frameHoveredTile) {
-    ForwardProjectTileIndexToWrappedScreenOffsetByScale(hoveredTileIndex, &viewportOrigin,
-                                                        &projectedY, &projectedX, projectionScale);
+    TileID2TileTopLeft(hoveredTileIndex, &viewportOrigin, &projectedY, &projectedX,
+                       projectionScale);
     tileRect.SetRect(projectedX, projectedY, projectedX + previewSquareRadius,
                      projectedY + previewSquareRadius);
     QDFrameRect(&tileRect);
@@ -288,13 +265,13 @@ void TOceanDialog::FrameCursorArea() {
 }
 
 // FUNCTION: IMPERIALISM 0x00566750
-void TOceanDialog::RefreshMapTile(short tileIndex) {
+void TOceanDialog::ImmediateDrawTile(short tileIndex) {
   if (tileIndex < 0) {
     return;
   }
 
-  int row = tileIndex / 0x6c;
-  int screenX = ((tileIndex - scrollColOffset + 0x6c) % 0x6c) << 4;
+  int row = tileIndex / kStrategicMapColumns;
+  int screenX = ((tileIndex - scrollColOffset + kStrategicMapColumns) % kStrategicMapColumns) << 4;
   if ((row & 1) == 0) {
     screenX -= 8;
   }
@@ -313,7 +290,7 @@ void TOceanDialog::Draw(RECT* rectBuffer) {
   register unsigned char currentBorder = 0;
 
   int viewportRowParity = scrollRowOffset & 1;
-  int baseTileIndex = scrollRowOffset * 0x6c;
+  int baseTileIndex = scrollRowOffset * kStrategicMapColumns;
   bool blankWrappedLeftEdge = g_pGlobalMapState->hexNeighborWrapHorizontally != 0 &&
                               (scrollColOffset < 2 || scrollColOffset > 100);
   bool blankWrappedRightEdge = g_pGlobalMapState->hexNeighborWrapHorizontally != 0 &&
@@ -348,14 +325,14 @@ void TOceanDialog::Draw(RECT* rectBuffer) {
   clippedRect.top = rectBuffer->top;
   clippedRect.right = rectBuffer->right;
   clippedRect.bottom = rectBuffer->bottom;
-  FillRectWithQuickDrawBrushAndContextOffset(&clippedRect);
+  FillContextRect(&clippedRect);
 
   int row;
   CRect tileRect;
-  for (row = 0; row < 0x1c; ++row) {
+  for (row = 0; row < 28; ++row) {
     int screenY = row << 4;
     int column;
-    for (column = 0; column <= 0x20; ++column) {
+    for (column = 0; column <= 32; ++column) {
       int screenX = column << 4;
       if (viewportRowParity == 0) {
         screenX -= 8;
@@ -367,21 +344,21 @@ void TOceanDialog::Draw(RECT* rectBuffer) {
 
       int unwrappedColumn = scrollColOffset + column;
       int tileIndex = baseTileIndex + unwrappedColumn;
-      if (unwrappedColumn >= 0x6c) {
+      if (unwrappedColumn >= kStrategicMapColumns) {
         tileIndex -= 0x6c;
         if (blankWrappedRightEdge) {
           g_pViewMgr->SetForeColor(0);
-          FillRectWithQuickDrawBrushAndContextOffset(&tileRect);
+          FillContextRect(&tileRect);
           continue;
         }
       } else if (blankWrappedLeftEdge && unwrappedColumn > 0x3c) {
         g_pViewMgr->SetForeColor(0);
-        FillRectWithQuickDrawBrushAndContextOffset(&tileRect);
+        FillContextRect(&tileRect);
         continue;
       }
 
       unsigned char* tilePixels = topRowPixels + screenY * rowStep + screenX;
-      int ownerTag = g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04;
+      int ownerTag = g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag;
       if (ownerTag > 0x17) {
         ownerTag = 0x17;
       }
@@ -391,7 +368,7 @@ void TOceanDialog::Draw(RECT* rectBuffer) {
                      kStrategicTerrainWater;
       if (!isWater) {
         SetQuickDrawFillColorFromPaletteIndex(g_aOceanMapOwnerPaletteIndexByNationTag[ownerTag]);
-        FillRectWithQuickDrawBrushAndContextOffset(&tileRect);
+        FillContextRect(&tileRect);
       }
 
       if (screenX >= 0) {
@@ -408,8 +385,7 @@ void TOceanDialog::Draw(RECT* rectBuffer) {
             neighborOwners[neighborIndex] = neighborTile;
             neighborCities[neighborIndex] = -1;
           } else {
-            short neighborOwner =
-                g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
+            short neighborOwner = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
             if (neighborOwner > 0x17) {
               neighborOwner = 0x17;
             }
@@ -731,27 +707,27 @@ void TOceanDialog::Draw(RECT* rectBuffer) {
       }
 
       bool hasImprovementSprite =
-          g_pGlobalMapState->terrainStateTable[tileIndex].tileActionState16 > -1 ||
+          g_pGlobalMapState->terrainStateTable[tileIndex].tileActionState > -1 ||
           g_pGlobalMapState->terrainStateTable[tileIndex].perTileVisitedFlag > 0 ||
-          (((g_pGlobalMapState->terrainStateTable[tileIndex].activeFlags1c & 3) != 0) &&
+          (((g_pGlobalMapState->terrainStateTable[tileIndex].activeFlags & 3) != 0) &&
            g_pGlobalMapState->terrainStateTable[tileIndex].gateFlag != 0) ||
-          (g_pGlobalMapState->terrainStateTable[tileIndex].activeFlags1c & 4) != 0;
+          (g_pGlobalMapState->terrainStateTable[tileIndex].activeFlags & 4) != 0;
       if (!hasImprovementSprite) {
         continue;
       }
 
       TQuickDrawSurfaceContext* spriteAtlas;
       short spriteX;
-      if (g_pGlobalMapState->terrainStateTable[tileIndex].tileActionState16 >= 2) {
-        spriteAtlas = g_pMacViewMgr->atlas68c;
-        spriteX = static_cast<short>(
-            g_pGlobalMapState->terrainStateTable[tileIndex].tileActionState16 << 4);
+      if (g_pGlobalMapState->terrainStateTable[tileIndex].tileActionState >= 2) {
+        spriteAtlas = g_pMacViewMgr->nationFleetWorld;
+        spriteX = static_cast<short>(g_pGlobalMapState->terrainStateTable[tileIndex].tileActionState
+                                     << 4);
       } else if (g_pGlobalMapState->terrainStateTable[tileIndex].perTileVisitedFlag > 0) {
-        spriteAtlas = g_pMacViewMgr->atlas694[7];
+        spriteAtlas = g_pMacViewMgr->tileOverlayStripWorlds[7];
         spriteX = static_cast<short>(
             (g_pGlobalMapState->terrainStateTable[tileIndex].perTileVisitedFlag - 1) << 4);
       } else {
-        spriteAtlas = g_pMacViewMgr->atlas688;
+        spriteAtlas = g_pMacViewMgr->gaugeWorld;
         spriteX =
             g_pGlobalMapState->GetMapImprovementTileSpriteOffset(static_cast<short>(tileIndex));
       }
@@ -781,23 +757,23 @@ void TOceanDialog::Draw(RECT* rectBuffer) {
     g_pViewMgr->SetForeColor(0x3c);
     int routeIndex = 0;
     short viewportRow = scrollRowOffset;
-    short viewportColumnX2 = static_cast<short>(scrollColOffset * 2 + 1);
+    short viewportColumnX2 = scrollColOffset * 2 + 1;
     if (g_pActiveMapOrderContext->routeNodeCount > 0) {
       do {
         CRect& route = g_pActiveMapOrderContext->routeSegments[routeIndex];
-        short endX = static_cast<short>((route.right - viewportColumnX2 + 0xd8) % 0xd8);
-        short startX = static_cast<short>((route.left - viewportColumnX2 + 0xd8) % 0xd8);
+        short endX = (route.right - viewportColumnX2 + 0xd8) % 216;
+        short startX = (route.left - viewportColumnX2 + 0xd8) % 216;
         int span = abs(static_cast<int>(startX) - static_cast<int>(endX));
         if (span > 0x6c) {
           if (startX > 0x6c) {
-            startX = static_cast<short>(startX - 0xd8);
+            startX -= 0xd8;
           } else if (endX > 0x6c) {
-            endX = static_cast<short>(endX - 0xd8);
+            endX -= 0xd8;
           }
         }
-        SetQuickDrawTextOriginWithContextOffset(static_cast<short>((startX * 0x10) / 2),
+        SetQuickDrawTextOriginWithContextOffset(static_cast<short>((startX * 16) / 2),
                                                 static_cast<short>((route.top - viewportRow) << 4));
-        DrawCenteredGuideLineOnMapDc(static_cast<short>((endX * 0x10) / 2),
+        DrawCenteredGuideLineOnMapDc(static_cast<short>((endX * 16) / 2),
                                      static_cast<short>((route.bottom - viewportRow) << 4));
         ++routeIndex;
       } while (routeIndex < g_pActiveMapOrderContext->routeNodeCount);
@@ -805,58 +781,58 @@ void TOceanDialog::Draw(RECT* rectBuffer) {
   }
 
   if (g_bDrawOceanZoneLabels) {
-    InitializeUiTextStyleDescriptorAndApplyQuickDraw(2, 0xc, 0x2b68, 3);
-    for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prev18) {
-      int tileIndex = zone->tileOrTerrainId0c;
+    SetTextStyleAndApply(2, 0xc, 0x2b68, 3);
+    for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prevZone) {
+      int tileIndex = zone->tileOrTerrainId;
       if (tileIndex == -1) {
         continue;
       }
       short viewportRow = scrollRowOffset;
       short viewportColumn = scrollColOffset;
-      int tileRow = tileIndex / 0x6c;
-      int labelY = (tileRow - viewportRow) * 0x10 + 8;
-      int labelX = ((tileIndex - viewportColumn + 0x6c) % 0x6c) * 0x10 +
-                   ((static_cast<signed char>(tileRow) & 1) << 3);
+      int tileRow = tileIndex / kStrategicMapColumns;
+      int labelY = (tileRow - viewportRow) * 16 + 8;
+      int labelX =
+          ((tileIndex - viewportColumn + kStrategicMapColumns) % kStrategicMapColumns) * 16 +
+          ((static_cast<signed char>(tileRow) & 1) << 3);
       if (labelX < rectBuffer->left || labelX > rectBuffer->right || labelY < rectBuffer->top ||
           labelY > rectBuffer->bottom) {
         continue;
       }
 
-      SetQuickDrawFillColorFromPaletteIndex(zone->QueryPortZoneCapability() ? 0 : 0x13);
+      SetQuickDrawFillColorFromPaletteIndex(zone->IsPortZone() ? 0 : 0x13);
       CString label;
       zone->AssignZoneDisplayNameToOutputRef(&label);
       SetQuickDrawTextOriginWithContextOffset(
           static_cast<short>(
-              labelX - MeasureTextRangeWithCachedQuickDrawStyle(
-                           static_cast<LPCSTR>(label), 0, static_cast<short>(label.GetLength())) /
-                           2),
+              labelX - MeasureTextRange(static_cast<LPCSTR>(label), 0, label.GetLength()) / 2),
           static_cast<short>(labelY + 0x10));
       DrawTextWithCachedQuickDrawStyleState(&label);
     }
   }
 
   if (g_bDrawOceanNationLabels) {
-    ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0x41, 0xc, 0x2b68);
+    ApplyTextStyle(0x41, 0xc, 0x2b68);
     SetQuickDrawTextFace(0x41);
     TCountry** descriptorSlot = g_apTerrainTypeDescriptorTable;
     do {
       TCountry* descriptor = *descriptorSlot;
       if (descriptor != 0) {
-        int tileIndex = descriptor->GetOrComputeOverlayAnchorTileIndex();
+        int tileIndex = descriptor->GeopoliticalCenter();
         if (tileIndex == -1) {
           break;
         }
         short viewportRow = scrollRowOffset;
         short viewportColumn = scrollColOffset;
-        int tileRow = tileIndex / 0x6c;
-        int labelY = (tileRow - viewportRow) * 0x10 + 8;
-        int labelX = ((tileIndex - viewportColumn + 0x6c) % 0x6c) * 0x10 +
-                     ((static_cast<signed char>(tileRow) & 1) << 3);
+        int tileRow = tileIndex / kStrategicMapColumns;
+        int labelY = (tileRow - viewportRow) * 16 + 8;
+        int labelX =
+            ((tileIndex - viewportColumn + kStrategicMapColumns) % kStrategicMapColumns) * 16 +
+            ((static_cast<signed char>(tileRow) & 1) << 3);
         if (labelX >= rectBuffer->left && labelX <= rectBuffer->right &&
             labelY >= rectBuffer->top && labelY <= rectBuffer->bottom) {
           CString label;
           descriptor->FormatOverlayTerrainLabelText(&label);
-          short labelWidth = MeasureTextExtentWithCachedQuickDrawStyle(&label);
+          short labelWidth = MeasureText(&label);
           labelX -= labelWidth / 2;
           SetQuickDrawFillColorFromPaletteIndex(0x13);
           SetQuickDrawTextOriginWithContextOffset(static_cast<short>(labelX + 1),
@@ -888,23 +864,22 @@ void DrawOceanRouteSegment(short sourceColumn, int sourceRow, short destinationC
   int difference = sourceColumn - destinationColumn;
   if (abs(difference) > 0x6c) {
     if (sourceColumn < 0x6d) {
-      if (destinationColumn > 0x6c) {
-        destinationColumn = static_cast<short>(destinationColumn - 0xd8);
+      if (destinationColumn > kStrategicMapColumns) {
+        destinationColumn -= 0xd8;
       }
     } else {
-      sourceColumn = static_cast<short>(sourceColumn - 0xd8);
+      sourceColumn -= 0xd8;
     }
   }
-  SetQuickDrawTextOriginWithContextOffset(static_cast<short>((sourceColumn * 0x10) / 2),
+  SetQuickDrawTextOriginWithContextOffset(static_cast<short>((sourceColumn * 16) / 2),
                                           static_cast<short>(sourceRow << 4));
-  DrawCenteredGuideLineOnMapDc(static_cast<short>((destinationColumn * 0x10) / 2),
+  DrawCenteredGuideLineOnMapDc(static_cast<short>((destinationColumn * 16) / 2),
                                static_cast<short>(destinationRow << 4));
 }
 
 // FUNCTION: IMPERIALISM 0x00567fa0
-void TOceanDialog::RenderMapOrderEntryTilePreview(TCivUnit* orderEntry, int projectedX,
-                                                  int projectedY, int flag, short tileIndex) {
-  (void)flag;
+void TOceanDialog::DrawUnit(TCivUnit* orderEntry, int projectedX, int projectedY, int flag,
+                            short tileIndex) {
   (void)tileIndex;
 
   CRect destinationRect(projectedY, projectedX, projectedY + 0x10, projectedX + 0x10);
@@ -913,31 +888,29 @@ void TOceanDialog::RenderMapOrderEntryTilePreview(TCivUnit* orderEntry, int proj
     spriteStripOffset = 0xf0;
   } else {
     int ownerNation = static_cast<int>(
-        g_pGlobalMapState->terrainStateTable[orderEntry->tileIndex06].ownerNationTag04);
+        g_pGlobalMapState->terrainStateTable[orderEntry->tileIndex].ownerNationTag);
     if (ownerNation > 0x17) {
       ownerNation = 0x17;
     }
     ScopedOceanMapPaletteSelection paletteSelection;
     SetQuickDrawFillColorFromPaletteIndex(g_aOceanMapOwnerPaletteIndexByNationTag[ownerNation]);
-    FillRectWithQuickDrawBrushAndContextOffset(&destinationRect);
+    FillContextRect(&destinationRect);
   }
 
   CRect sourceRect(spriteStripOffset, 0, spriteStripOffset + 0x10, 0x10);
   UpdatePaletteIndexWithDefaultFallback(0x10);
-  BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas688->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(g_pMacViewMgr->gaugeWorld->GetBlitSurface(),
                                    g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &sourceRect,
                                    &destinationRect, 0x24, 0);
   UpdatePaletteIndexWithDefaultFallback(0x13);
 }
 
 // FUNCTION: IMPERIALISM 0x00568120
-void TOceanDialog::RenderTacticalStackCountIndicatorAndUnitBadge(short tileIndex, CRect* dstRect,
-                                                                 int flag) {
-  (void)flag;
+void TOceanDialog::DrawGarrison(short tileIndex, CRect* dstRect, int flag) {
 
   short cityRecordIndex = g_pGlobalMapState->terrainStateTable[tileIndex].cityRecordIndex;
   TMilitaryUnit* stationedUnit = 0;
-  if (cityRecordIndex >= 0 && cityRecordIndex < 0x180) {
+  if (cityRecordIndex >= 0 && cityRecordIndex < kProvinceCount) {
     stationedUnit = g_pGlobalMapState->cityScoreTable[cityRecordIndex].stationedUnitChain;
   }
   if (stationedUnit == 0) {
@@ -946,48 +919,46 @@ void TOceanDialog::RenderTacticalStackCountIndicatorAndUnitBadge(short tileIndex
 
   short spriteStripOffset = g_pGlobalMapState->GetMapImprovementTileSpriteOffset(tileIndex);
   if (alternateOverlayEnabled) {
-    spriteStripOffset = static_cast<short>(spriteStripOffset + 0x10);
+    spriteStripOffset += 0x10;
   } else {
     int ownerNation =
-        static_cast<int>(g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04);
+        static_cast<int>(g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag);
     if (ownerNation > 0x17) {
       ownerNation = 0x17;
     }
     ScopedOceanMapPaletteSelection paletteSelection;
     SetQuickDrawFillColorFromPaletteIndex(g_aOceanMapOwnerPaletteIndexByNationTag[ownerNation]);
-    FillRectWithQuickDrawBrushAndContextOffset(dstRect);
+    FillContextRect(dstRect);
   }
 
   CRect sourceRect(spriteStripOffset, 0, spriteStripOffset + 0x10, 0x10);
   UpdatePaletteIndexWithDefaultFallback(0x10);
-  BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas688->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(g_pMacViewMgr->gaugeWorld->GetBlitSurface(),
                                    g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &sourceRect,
                                    dstRect, 0x24, 0);
   UpdatePaletteIndexWithDefaultFallback(0x13);
 }
 
 // FUNCTION: IMPERIALISM 0x005682d0
-void TOceanDialog::RenderMapDialogTerrainOverlayFrameByTileOwner(short tileIndex, CRect* dstRect,
-                                                                 bool altOverlay) {
-  (void)altOverlay;
+void TOceanDialog::DrawFleet(short tileIndex, CRect* dstRect, bool altOverlay) {
 
-  signed char tileActionClass = g_pGlobalMapState->terrainStateTable[tileIndex].tileActionState16;
+  signed char tileActionClass = g_pGlobalMapState->terrainStateTable[tileIndex].tileActionState;
   if (tileActionClass < 0 || tileActionClass >= kMapTileActionStateOceanAtlasFrameCount) {
     return;
   }
 
-  short spriteX = static_cast<short>(tileActionClass * 0x10);
+  short spriteX = tileActionClass * 16;
   if (!alternateOverlayEnabled) {
     ScopedOceanMapPaletteSelection paletteSelection;
     g_pViewMgr->SetForeColor(0x32);
-    FillRectWithQuickDrawBrushAndContextOffset(dstRect);
+    FillContextRect(dstRect);
   } else {
-    spriteX = static_cast<short>(spriteX + 0x10);
+    spriteX += 0x10;
   }
 
   CRect sourceRect(spriteX, 0, spriteX + 0x10, 0x10);
   UpdatePaletteIndexWithDefaultFallback(0x10);
-  BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas68c->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(g_pMacViewMgr->nationFleetWorld->GetBlitSurface(),
                                    g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &sourceRect,
                                    dstRect, 0x24, 0);
   UpdatePaletteIndexWithDefaultFallback(0x13);
@@ -1001,12 +972,12 @@ void TOceanDialog::RenderMapDialogTerrainOverlayFrameByTileOwner(short tileIndex
   if (!alternateOverlayEnabled) {
     ScopedOceanMapPaletteSelection paletteSelection;
     g_pViewMgr->SetForeColor(0x32);
-    FillRectWithQuickDrawBrushAndContextOffset(&leftSatelliteRect);
+    FillContextRect(&leftSatelliteRect);
   }
-  spriteX = static_cast<short>(spriteX + 0x20);
+  spriteX += 0x20;
   sourceRect.SetRect(spriteX, 0, spriteX + 0x10, 0x10);
   UpdatePaletteIndexWithDefaultFallback(0x10);
-  BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas68c->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(g_pMacViewMgr->nationFleetWorld->GetBlitSurface(),
                                    g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &sourceRect,
                                    &leftSatelliteRect, 0x24, 0);
   UpdatePaletteIndexWithDefaultFallback(0x13);
@@ -1017,31 +988,28 @@ void TOceanDialog::RenderMapDialogTerrainOverlayFrameByTileOwner(short tileIndex
   if (!alternateOverlayEnabled) {
     ScopedOceanMapPaletteSelection paletteSelection;
     g_pViewMgr->SetForeColor(0x32);
-    FillRectWithQuickDrawBrushAndContextOffset(&rightSatelliteRect);
+    FillContextRect(&rightSatelliteRect);
   }
-  spriteX = static_cast<short>(spriteX + 0x20);
+  spriteX += 0x20;
   sourceRect.SetRect(spriteX, 0, spriteX + 0x10, 0x10);
   UpdatePaletteIndexWithDefaultFallback(0x10);
-  BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas68c->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(g_pMacViewMgr->nationFleetWorld->GetBlitSurface(),
                                    g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &sourceRect,
                                    &rightSatelliteRect, 0x24, 0);
   UpdatePaletteIndexWithDefaultFallback(0x13);
 }
 
 // FUNCTION: IMPERIALISM 0x00568640
-void TOceanDialog::ForwardProjectTileIndexToWrappedScreenOffsetByScale(int tileIndex,
-                                                                       const CPoint* viewportOrigin,
-                                                                       short* outVerticalOffset,
-                                                                       short* outHorizontalOffset,
-                                                                       int projectionScale) {
-  (void)viewportOrigin;
-  (void)projectionScale;
+void TOceanDialog::TileID2TileTopLeft(int tileIndex, const CPoint* viewportOrigin,
+                                      short* outVerticalOffset, short* outHorizontalOffset,
+                                      int projectionScale) {
 
-  short mapTileIndex = static_cast<short>(tileIndex);
-  int row = mapTileIndex / 0x6c;
+  short mapTileIndex = tileIndex;
+  int row = mapTileIndex / kStrategicMapColumns;
   *outVerticalOffset = static_cast<short>((row - scrollRowOffset) << 4);
-  *outHorizontalOffset = static_cast<short>(
-      ((((mapTileIndex - scrollColOffset) + 0x6c) % 0x6c) << 4) - (((~row) & 1) * 8));
+  *outHorizontalOffset =
+      static_cast<short>(((((mapTileIndex - scrollColOffset) + kStrategicMapColumns) % 108) << 4) -
+                         (((~row) & 1) * 8));
 }
 
 // FUNCTION: IMPERIALISM 0x005686d0
@@ -1052,8 +1020,8 @@ void TOceanDialog::BuildTileViewportRect(short tileIndex, CRect* outRect) {
   }
 
   int index = tileIndex;
-  int column = (index - scrollColOffset + 0x6c) % 0x6c;
-  int row = index / 0x6c;
+  int column = (index - scrollColOffset + kStrategicMapColumns) % kStrategicMapColumns;
+  int row = index / kStrategicMapColumns;
   *outRect = CRect(column, row, 0, 0);
   int left = outRect->left;
   unsigned char rowParity = static_cast<unsigned char>(outRect->top);
@@ -1068,34 +1036,34 @@ void TOceanDialog::BuildTileViewportRect(short tileIndex, CRect* outRect) {
 }
 
 // FUNCTION: IMPERIALISM 0x005687b0
-unsigned char TOceanDialog::IsTileVisible(short tileIndex) {
-  short tileRow = static_cast<short>(tileIndex / 0x6c);
-  short tileColumn = static_cast<short>(tileIndex % 0x6c);
+bool TOceanDialog::IsTileVisible(short tileIndex) {
+  short tileRow = tileIndex / kStrategicMapColumns;
+  short tileColumn = tileIndex % kStrategicMapColumns;
   if (tileColumn < scrollColOffset) {
-    tileColumn = static_cast<short>(tileColumn + 0x6c);
+    tileColumn += kStrategicMapColumns;
   }
 
   if (tileRow < scrollRowOffset || tileRow >= scrollRowOffset + 0x1c ||
       tileColumn < scrollColOffset || tileRow >= scrollRowOffset + 0x20) {
-    return 0;
+    return false;
   }
-  return 1;
+  return true;
 }
 
 // Converts a viewport pixel point to a wrapped map tile index.
 // FUNCTION: IMPERIALISM 0x00568840
-int TOceanDialog::ComputeWrappedTileIndexFromViewportPoint(const CPoint* point) {
+int TOceanDialog::TileAtPoint(const CPoint* point) {
   int y = point->y;
   int yQuotient = (y + (y >> 31 & 0xf)) >> 4;
-  short row = static_cast<short>(scrollRowOffset + yQuotient);
+  short row = scrollRowOffset + yQuotient;
   int x = point->x;
   if ((row & 1) == 0) {
     x += 8;
   }
   int xQuotient = (x + (x >> 31 & 0xf)) >> 4;
-  short column = static_cast<short>(scrollColOffset + xQuotient);
+  short column = scrollColOffset + xQuotient;
   NormalizeWrappedMapCoord108x60(&column, &row);
-  return column + row * 0x6c;
+  return column + row * kStrategicMapColumns;
 }
 
 // FUNCTION: IMPERIALISM 0x005688d0
@@ -1110,10 +1078,10 @@ void TOceanDialog::SetMapViewCellCoordinates(int column, int row) {
 
   scrollColOffset = static_cast<short>(column);
   while (scrollColOffset < 0) {
-    scrollColOffset = static_cast<short>(scrollColOffset + 0x6c);
+    scrollColOffset = static_cast<short>(scrollColOffset + kStrategicMapColumns);
   }
-  while (scrollColOffset >= 0x6c) {
-    scrollColOffset = static_cast<short>(scrollColOffset - 0x6c);
+  while (scrollColOffset >= kStrategicMapColumns) {
+    scrollColOffset = static_cast<short>(scrollColOffset - kStrategicMapColumns);
   }
 
   scrollRowOffset = static_cast<short>(row);
@@ -1126,7 +1094,8 @@ void TOceanDialog::SetMapViewCellCoordinates(int column, int row) {
 
   viewportOrigin.y = scrollRowOffset << 4;
   viewportOrigin.x = scrollColOffset << 4;
-  g_pGlobalMapState->field6 = static_cast<short>(scrollColOffset + scrollRowOffset * 0x6c);
+  g_pGlobalMapState->mapViewOriginTile =
+      static_cast<short>(scrollColOffset + scrollRowOffset * kStrategicMapColumns);
 
   CRect invalidateRect(0, 0, 0x1ff, 0x1bf);
   InvalidateCityDialogRectRegion(&invalidateRect, 1);
@@ -1135,9 +1104,9 @@ void TOceanDialog::SetMapViewCellCoordinates(int column, int row) {
 
 // FUNCTION: IMPERIALISM 0x005689f0
 void TOceanDialog::CenterOn(int tileIndex) {
-  short centeredTileIndex = static_cast<short>(tileIndex);
-  int row = centeredTileIndex / 0x6c;
-  int col = centeredTileIndex % 0x6c;
+  short centeredTileIndex = tileIndex;
+  int row = centeredTileIndex / kStrategicMapColumns;
+  int col = centeredTileIndex % kStrategicMapColumns;
   SetMapViewCellCoordinates(col - 0x10, row - 0xe);
 }
 
@@ -1160,9 +1129,9 @@ void TOceanDialog::ApplyDirectionalNudgeAndRefreshDisplay(unsigned char directio
 }
 
 // FUNCTION: IMPERIALISM 0x00568ab0
-int TOceanDialog::ComputeWrappedTileIndexFromObjectOffset7C7E() {
-  short row = static_cast<short>(scrollRowOffset + 0xe);
-  short col = static_cast<short>(scrollColOffset + 0x10);
+int TOceanDialog::GetCenterTile() {
+  short row = scrollRowOffset + 0xe;
+  short col = scrollColOffset + 0x10;
   NormalizeWrappedMapCoord108x60(&col, &row);
-  return col + row * 0x6c;
+  return col + row * kStrategicMapColumns;
 }

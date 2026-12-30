@@ -1,6 +1,3 @@
-// Manual decompilation file.
-// Use tools/workflow/promote_from_autogen.py to seed functions from autogen.
-
 #include "game/ui_core/TControl.h"
 #include "game/ui_tags_common.h"
 #include "game/mfc.h"
@@ -18,51 +15,43 @@
 
 // FUNCTION: IMPERIALISM 0x00429450
 int TControl::GetEventNumber() {
-  return eventNumber60;
+  return eventNumber;
 }
 
 // FUNCTION: IMPERIALISM 0x00429470
-void TControl::AssertCityProductionGlobalStateInitialized(int arg1, int arg2) {
-  (void)arg1;
-  (void)arg2;
+void TControl::AssertCityState(int arg1, int arg2) {
   if (g_McAppUiFlag_006A143C == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiHeaderPath_006943CC, 0x56f);
+    ReportAssertionFailure(g_szMcAppUiHeaderPath, 0x56f);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004294a0
-char TControl::LogUnhandledDialogMethodAndReturnFalse() {
-  TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiHeaderPath_006943CC, 0x58f);
-  return 0;
+bool TControl::LogUnhandledDialogMethodAndReturnFalse() {
+  ReportAssertionFailure(g_szMcAppUiHeaderPath, 0x58f);
+  return false;
 }
 
-// Slot 0x08 override (0x00435760): TControl cannot be cloned. The original asserts via
-// the McAppUI invalidation thunk (file header path, line 0x594) and returns null.
+// TControl cannot be cloned: asserts and returns null.
 
 // FUNCTION: IMPERIALISM 0x00435760
 TObject* TControl::ShallowClone() {
-  TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiHeaderPath_006943CC, 0x594);
+  ReportAssertionFailure(g_szMcAppUiHeaderPath, 0x594);
   return 0;
 }
-// IMPLEMENT_DYNCREATE also emits `TControl::CreateObject`; the original copy at
-// 0x48e430 has the TControl ctor inlined into it.
 
 IMPLEMENT_DYNCREATE(TControl, TView)
 
 // FUNCTION: IMPERIALISM 0x0048e520
 TControl::TControl()
-    : TView(), eventNumber60(1), controlState64(0), contentInsets(0, 0, 0, 0),
-      textStyle78(g_UiResourceEntryDefaultTextStyle) {}
-
+    : eventNumber(1), controlState(0), contentInsets(0, 0, 0, 0),
+      textStyle(g_UiResourceEntryDefaultTextStyle) {}
 
 // FUNCTION: IMPERIALISM 0x0048e640
 void TControl::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) {
-  (void)event;
-  (void)origin;
   int startX = point.x;
   int startY = point.y;
   g_McAppMouseCaptureState.capturedControl = this;
-  CWnd::FromHandle(::SetCapture(nativeWindow50->m_hWnd));
+  CWnd::FromHandle(::SetCapture(nativeWindow->m_hWnd));
   g_McAppMouseCaptureState.startPoint.x = startX;
   g_McAppMouseCaptureState.startPoint.y = startY;
   g_McAppMouseCaptureState.lastPoint.x = startX;
@@ -71,9 +60,8 @@ void TControl::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin
   g_McAppMouseCaptureState.currentPoint.y = startY;
   TrackMouse(kTrackPhaseBegin, g_McAppMouseCaptureState.startPoint,
              g_McAppMouseCaptureState.lastPoint, g_McAppMouseCaptureState.currentPoint, true);
-  if (g_McAppUiMouseCaptureTimerId_006A1ADC == 0) {
-    g_McAppUiMouseCaptureTimerId_006A1ADC = SetTimer(
-        nativeWindow50->m_hWnd, 0xef, 0x11, NotifyGlobalCaptureOwnerState1WithCachedCoords);
+  if (g_McAppUiMouseCaptureTimerId == 0) {
+    g_McAppUiMouseCaptureTimerId = SetTimer(nativeWindow->m_hWnd, 0xef, 0x11, NotifyCaptureOwner);
   }
 }
 
@@ -88,18 +76,15 @@ void TControl::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* even
     return;
   }
   if (commandId == kControlCommandHiliteToggle) {
-    HiliteState(controlState64 == 0, true);
+    HiliteState(controlState == 0, true);
     return;
   }
-  TEventHandler* child = GetNextHandler();
-  if (child != 0) {
-    child->HandleEvent(commandId, sourceHandler, event);
-  }
+  TEventHandler::DoEvent(commandId, sourceHandler, event);
 }
 
 // FUNCTION: IMPERIALISM 0x0048e7a0
 void TControl::SetTextColorAndMaybeRefresh(const COLORREF* textColor, bool refreshNow) {
-  textStyle78.textColor = *textColor;
+  textStyle.textColor = *textColor;
   if (refreshNow) {
     PaintOrInvalidateControl(0);
   }
@@ -107,7 +92,7 @@ void TControl::SetTextColorAndMaybeRefresh(const COLORREF* textColor, bool refre
 
 // FUNCTION: IMPERIALISM 0x0048e7d0
 void TControl::InstallTextStyle(const TextStyle& style, char refreshNow) {
-  textStyle78 = style;
+  textStyle = style;
   if (refreshNow != 0) {
     PaintOrInvalidateControl(0);
   }
@@ -115,8 +100,8 @@ void TControl::InstallTextStyle(const TextStyle& style, char refreshNow) {
 
 // FUNCTION: IMPERIALISM 0x0048e810
 void TControl::HiliteState(unsigned char enabledState, bool refreshNow) {
-  if (controlState64 != static_cast<unsigned char>(enabledState)) {
-    controlState64 = static_cast<unsigned char>(enabledState);
+  if (controlState != enabledState) {
+    controlState = enabledState;
     if (refreshNow) {
       RefreshControl();
     }
@@ -126,9 +111,6 @@ void TControl::HiliteState(unsigned char enabledState, bool refreshNow) {
 // FUNCTION: IMPERIALISM 0x0048e850
 void TControl::TrackMouse(TrackPhase phase, CPoint& startPoint, CPoint& previousPoint,
                           CPoint& currentPoint, bool commandFlag) {
-  (void)startPoint;
-  (void)previousPoint;
-  (void)commandFlag;
   if (phase == kTrackPhaseBegin) {
     HiliteState(1, true);
     return;
@@ -138,25 +120,25 @@ void TControl::TrackMouse(TrackPhase phase, CPoint& startPoint, CPoint& previous
     return;
   }
   if (phase == kTrackPhaseEnd && PointInBoundsAndActionable(&currentPoint) != 0) {
-    if (eventNumber60 == 4) {
+    if (eventNumber == 4) {
       HandleEvent(kControlCommandHiliteToggle, this, 0);
-      HandleEvent(eventNumber60, this, 0);
+      HandleEvent(eventNumber, this, 0);
       return;
     }
-    if (eventNumber60 != 0xc) {
+    if (eventNumber != 0xc) {
       HandleEvent(kControlCommandHiliteOff, this, 0);
-      HandleEvent(eventNumber60, this, 0);
+      HandleEvent(eventNumber, this, 0);
       return;
     }
     HandleEvent(kControlCommandHiliteOn, this, 0);
-    HandleEvent(eventNumber60, this, 0);
+    HandleEvent(eventNumber, this, 0);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0048e940
 char TControl::PointInBoundsAndActionable(CPoint* point) {
   CRect rect;
-  QueryContentBounds(&rect);
+  GetExtent(&rect);
   POINT p;
   p.x = point->x;
   p.y = point->y;
@@ -165,49 +147,37 @@ char TControl::PointInBoundsAndActionable(CPoint* point) {
 
 // FUNCTION: IMPERIALISM 0x0048e980
 void TControl::BuildInsetContentRect(CRect* boundsBuffer) {
-  QueryContentBounds(boundsBuffer);
+  GetExtent(boundsBuffer);
   boundsBuffer->DeflateRect(&contentInsets);
 }
 
 // FUNCTION: IMPERIALISM 0x0048e9c0
-void TControl::NoOpUiViewSlotHandler(int arg1, int arg2) {
-  (void)arg1;
-  (void)arg2;
-}
+void TControl::NoOpUiViewSlotHandler(int arg1, int arg2) {}
 
 // FUNCTION: IMPERIALISM 0x0048e9e0
 void TControl::NoOpControlAction(int) {}
-
-// The template-dialog modal helpers (PrepareAndCreateModalFromTemplate 0x0049d360 and
-// FinalizeModalDialogAndRestoreOwnerFocus 0x0049d450) and the CDialog constructor
-// (0x006050d0) are really MFC-dialog machinery on the CDialog-derived dialog classes, not
-// on the TControl widget hierarchy. They live on TModalDialogBase
-// (src/game/TModalDialogBase.cpp); 0x006050d0 is the LIBRARY CDialog::CDialog constructor.
-
-// KNOWN ILT (retired): 0x004087fb is a 5-byte `jmp TControl::TControl` linker stub — not ported.
 
 // FUNCTION: IMPERIALISM 0x00492e10
 TControl::~TControl() {}
 
 // FUNCTION: IMPERIALISM 0x004fcea0
-void TControl::SetDiplomacyNationSelectionFilterAndRefreshRows(short selectedNation) {
+void TControl::SetNationFilter(short selectedNation) {
   short table[5] = {0, 2, 3, 0, 1};
 
   TMapKey& mapKey = *static_cast<TMapKey*>(this);
-  mapKey.viewMode90 = selectedNation;
+  mapKey.viewMode = selectedNation;
   mapKey.SetPictureRsrcID(
       selectedNation <= 0 ? 0x1393 : static_cast<short>(0x1394 + table[selectedNation]), 1);
 
   bool enabled = selectedNation == 0;
   for (int i = 0; i < 7; i++) {
-    TView* child = mapKey.ResolveControlByTag(kControlTagNam0 + i);
+    TView* child = mapKey.FindSubView(kControlTagNam0 + i);
     child->AssertValid();
     child->Show(enabled, 0);
   }
 }
-// Real ctor: TControl::TControl @ 0x0048e520 (base via : TView()).
 
 // FUNCTION: IMPERIALISM 0x0058e440
 void TControl::SetEventNumber(int value) {
-  eventNumber60 = value;
+  eventNumber = value;
 }

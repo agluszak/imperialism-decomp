@@ -1,14 +1,18 @@
 use super::retail_raster::IndexedRasterExt;
 use crate::{RetailAssetsResource, RetailFont, RetailFonts};
 use bevy::asset::RenderAssetUsages;
+use bevy::ecs::event::EventPattern;
 use bevy::ecs::system::SystemParam;
 use bevy::ecs::template::TemplateContext;
 use bevy::image::{CompressedImageFormats, ImageSampler, ImageType, TextureError};
+use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
 use bevy::reflect::Is;
-use bevy::scene::template_value;
-use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle};
+use bevy::text::{
+    ComputedTextBlock, EditableText, EditableTextFilter, LineHeight, TextCursorStyle,
+};
 use bevy::ui::{Checked, InteractionDisabled, Pressed};
+use bevy::ui_widgets::TextInput;
 use imperialism_formats::*;
 use std::collections::HashMap;
 use std::panic::Location;
@@ -35,7 +39,7 @@ pub struct RetailTag(pub FourCc);
 #[derive(Component, FromTemplate, Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RetailScene(pub &'static str);
 
-/// `TPictureButton::HiliteState` pressed overlay; hidden until `Pressed`.
+/// `TPictureButton::HiliteState` paints the highlight only while pressed.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component)]
 pub struct RetailPictureButtonOverlay;
@@ -149,7 +153,7 @@ pub fn retail_built_text_style(point_size: i32, alignment: i32) -> impl Scene {
 fn retail_text_style_preset(preset: RetailTextStylePreset) -> impl Scene {
     let style =
         resolve_retail_text_style(preset).expect("generated retail text style must resolve");
-    let underline = style.underline.then(|| bsn! { Underline });
+    let underline = style.underline.then_some(bsn! { Underline });
     let line_height = LineHeight::Px(style.logical_pixel_height as f32);
     bsn! {
         template(move |context| {
@@ -157,13 +161,13 @@ fn retail_text_style_preset(preset: RetailTextStylePreset) -> impl Scene {
                 retail_text_components(style, world.resource::<RetailFonts>().get(style.face)).0
             }))
         })
-        template_value(line_height)
+        line_height
         TextLayout::justify(match style.alignment {
             RetailTextAlignment::Left => Justify::Left,
             RetailTextAlignment::Center => Justify::Center,
             RetailTextAlignment::Right => Justify::Right,
         })
-        {underline}
+        @{underline}
     }
 }
 
@@ -190,16 +194,15 @@ pub fn retail_text_shadow(index: u8, x: i32, y: i32) -> impl Scene {
 
 pub fn retail_editable_text(value: &'static str, max_characters: Option<usize>) -> impl Scene {
     bsn! {
-        template(move |_context| {
-            let mut text = EditableText::new(value);
-            text.allow_newlines = false;
-            text.max_characters = max_characters;
-            Ok(text)
-        })
+        TextInput
+        TabIndex(0)
+        template(move |_| Ok(EditableText {
+            max_characters,
+            allow_newlines: false,
+            ..EditableText::new(value)
+        }))
         TextCursorStyle
-        template(move |_context| {
-            Ok(EditableTextFilter::new(|character| !character.is_control()))
-        })
+        EditableTextFilter::new(|character| !character.is_control())
     }
 }
 
@@ -290,12 +293,41 @@ enum RetailImageKey {
 #[derive(Resource, Default)]
 struct RetailPictureHandles(HashMap<RetailImageKey, Handle<Image>>);
 
-#[derive(SystemParam)]
-pub struct RetailUiAssets<'w> {
+/// Swap the third retail picture library before constructing the next scene.
+/// Existing image handles in the outgoing screen remain valid until despawn.
+pub(super) fn select_map_art(world: &mut World, slot: i16) {
+    let Some(mut assets) = world.get_resource_mut::<RetailAssetsResource>() else {
+        return;
+    };
+    match assets.0.select_map_art(slot) {
+        Ok(true) => {
+            // Owner flags and fleet frames are decoded separately from the
+            // picture cache. The next map entry builds them for this session.
+            world.remove_resource::<super::strategic_map::StrategicUnitSprites>();
+            if let Some(mut handles) = world.get_resource_mut::<RetailPictureHandles>() {
+                handles.0.clear();
+            }
+        }
+        Ok(false) => {}
+        Err(error) => warn!("Unable to load retail map art set {slot}: {error}"),
+    }
+}
+
+/// Text binding only needs the immutable retail catalog and loaded fonts.
+#[derive(SystemParam, Deref)]
+pub(crate) struct RetailTextAssets<'w> {
+    #[deref]
     retail_assets: Res<'w, RetailAssetsResource>,
+    retail_fonts: Res<'w, RetailFonts>,
+}
+
+/// Reserve write access to the image store and cache for picture producers.
+#[derive(SystemParam, Deref)]
+pub(crate) struct RetailUiAssets<'w> {
+    #[deref]
+    text: RetailTextAssets<'w>,
     images: ResMut<'w, Assets<Image>>,
     handles: ResMut<'w, RetailPictureHandles>,
-    retail_fonts: Res<'w, RetailFonts>,
 }
 
 pub fn apply_index_transparency(image: &mut Image, indexed: &IndexedPicture, index: u8) -> bool {
@@ -321,15 +353,45 @@ pub fn apply_index_transparency(image: &mut Image, indexed: &IndexedPicture, ind
     true
 }
 
-impl RetailUiAssets<'_> {
-    pub fn assets(&self) -> &RetailAssets {
-        self.retail_assets.assets()
+impl RetailAssetsResource {
+    pub(crate) fn fill_brackets(&self, template: &str, args: &[&str]) -> String {
+        self.assets().language().fill_brackets(template, args)
     }
 
     pub fn default_dib_palette(&self) -> &DibPalette {
         self.assets().default_dib_palette()
     }
 
+    pub fn palette_color(&self, index: u8) -> Color {
+        let [red, green, blue] = self.default_dib_palette()[index].to_array();
+        Color::srgb_u8(red, green, blue)
+    }
+
+    pub fn try_indexed_picture(
+        &self,
+        picture_id: PictureId,
+    ) -> Result<IndexedPicture, RetailAssetError> {
+        self.assets().indexed_picture(picture_id)
+    }
+
+    pub fn indexed_picture(&self, picture_id: PictureId) -> IndexedPicture {
+        self.try_indexed_picture(picture_id)
+            .unwrap_or_else(|error| panic!("retail picture {picture_id} must load: {error}"))
+    }
+}
+
+impl RetailTextAssets<'_> {
+    pub fn text_style(
+        &self,
+        preset: RetailTextStylePreset,
+    ) -> (TextFont, TextLayout, LineHeight, bool) {
+        let style = resolve_retail_text_style(preset)
+            .unwrap_or_else(|error| panic!("retail text style {preset:?} must resolve: {error}"));
+        retail_text_components(style, self.retail_fonts.get(style.face))
+    }
+}
+
+impl RetailUiAssets<'_> {
     pub fn add_image(&mut self, image: Image) -> Handle<Image> {
         self.images.add(image)
     }
@@ -341,30 +403,11 @@ impl RetailUiAssets<'_> {
             .expect("application-owned image handle remains loaded") = image;
     }
 
-    pub fn palette_color(&self, index: u8) -> Color {
-        let [red, green, blue] = self.default_dib_palette()[index].to_array();
-        Color::srgb_u8(red, green, blue)
-    }
-
-    pub fn string(&self, id: StringResourceId) -> String {
-        self.retail_assets.string(id)
-    }
-
-    /// `TSimMgr::GetString`: zero-based offset (adds one before the direct lookup).
-    pub fn get_string(&self, group: u16, offset: u16) -> String {
-        self.retail_assets.get_string(group, offset)
-    }
-
-    /// Direct `LoadUiStringResourceByGroupAndIndex` / `LoadStringA` group/index.
-    pub fn ui_string(&self, group: u16, index: u16) -> String {
-        self.retail_assets.ui_string(group, index)
-    }
-
     /// Soft-fail picture load for cases where retail itself tolerates a missing bitmap.
     fn try_picture(&mut self, picture_id: PictureId) -> Result<Handle<Image>, RetailPictureError> {
         load_retail_image(
             RetailImageKey::Opaque(picture_id),
-            &self.retail_assets,
+            &self.text.retail_assets,
             &mut self.images,
             &mut self.handles,
         )
@@ -397,7 +440,7 @@ impl RetailUiAssets<'_> {
     ) -> Handle<Image> {
         load_retail_image(
             RetailImageKey::Transparent(picture_id, transparent_palette_index),
-            &self.retail_assets,
+            &self.text.retail_assets,
             &mut self.images,
             &mut self.handles,
         )
@@ -407,26 +450,36 @@ impl RetailUiAssets<'_> {
             )
         })
     }
+}
 
-    pub fn try_indexed_picture(
-        &self,
-        picture_id: PictureId,
-    ) -> Result<IndexedPicture, RetailAssetError> {
-        self.retail_assets.assets().indexed_picture(picture_id)
-    }
+#[derive(Component)]
+pub(super) struct RetailBaseline(pub f32);
 
-    pub fn indexed_picture(&self, picture_id: PictureId) -> IndexedPicture {
-        self.try_indexed_picture(picture_id)
-            .unwrap_or_else(|error| panic!("retail picture {picture_id} must load: {error}"))
-    }
+// QuickDraw uses TA_BASELINE. Position the shaped text by its measured ascent.
+type BaselineInputs = Or<(
+    Changed<RetailBaseline>,
+    Changed<ComputedTextBlock>,
+    Changed<ComputedNode>,
+)>;
 
-    pub fn text_style(
-        &self,
-        preset: RetailTextStylePreset,
-    ) -> (TextFont, TextLayout, LineHeight, bool) {
-        let style = resolve_retail_text_style(preset)
-            .unwrap_or_else(|error| panic!("retail text style {preset:?} must resolve: {error}"));
-        retail_text_components(style, self.retail_fonts.get(style.face))
+fn align_baselines(
+    mut cells: Query<
+        (
+            &RetailBaseline,
+            &ComputedTextBlock,
+            &ComputedNode,
+            &mut Node,
+        ),
+        BaselineInputs,
+    >,
+) {
+    for (baseline, text, computed, mut node) in &mut cells {
+        if let Some(line) = text.buffer().lines().next() {
+            let top = px(baseline.0 - line.metrics().baseline * computed.inverse_scale_factor());
+            if node.top != top {
+                node.top = top;
+            }
+        }
     }
 }
 
@@ -434,26 +487,29 @@ pub struct RetailUiPlugin;
 
 impl Plugin for RetailUiPlugin {
     fn build(&self, app: &mut App) {
+        super::linger::register(app);
         app.init_resource::<RetailPictureHandles>()
-            .add_observer(on_retail_picture_button_overlay::<Add>)
-            .add_observer(on_retail_picture_button_overlay::<Remove>)
-            .add_observer(on_retail_picture_swap_state::<Add, RetailPictureSwap>)
-            .add_observer(on_retail_picture_swap_state::<Add, Pressed>)
-            .add_observer(on_retail_picture_swap_state::<Remove, Pressed>)
-            .add_observer(on_retail_picture_swap_state::<Add, Checked>)
-            .add_observer(on_retail_picture_swap_state::<Remove, Checked>)
-            .add_observer(on_retail_madness_picture_state::<Add, RetailMadnessPicture>)
-            .add_observer(on_retail_madness_picture_state::<Add, Pressed>)
-            .add_observer(on_retail_madness_picture_state::<Remove, Pressed>)
-            .add_observer(on_retail_madness_picture_state::<Add, Checked>)
-            .add_observer(on_retail_madness_picture_state::<Remove, Checked>)
-            .add_observer(on_retail_madness_picture_state::<Add, InteractionDisabled>)
-            .add_observer(on_retail_madness_picture_state::<Remove, InteractionDisabled>)
-            .add_observer(on_radio_text_fill_state::<Add, Pressed>)
-            .add_observer(on_radio_text_fill_state::<Remove, Pressed>)
-            .add_observer(on_radio_text_fill_state::<Add, Checked>)
-            .add_observer(on_radio_text_fill_state::<Remove, Checked>)
-            .add_observer(on_radio_text_fill_state::<Add, RetailRadioTextFill>);
+            .add_systems(Update, align_baselines)
+            .add_observer(
+                on_retail_picture_button_overlay::<Add<(RetailPictureButtonOverlay, Pressed)>>,
+            )
+            .add_observer(on_retail_picture_button_overlay::<Remove<Pressed>>)
+            .add_observer(
+                on_retail_picture_swap_state::<Add<(RetailPictureSwap, Pressed, Checked)>>,
+            )
+            .add_observer(on_retail_picture_swap_state::<Remove<Pressed>>)
+            .add_observer(on_retail_picture_swap_state::<Remove<Checked>>)
+            .add_observer(
+                on_retail_madness_picture_state::<
+                    Add<(RetailMadnessPicture, Pressed, Checked, InteractionDisabled)>,
+                >,
+            )
+            .add_observer(on_retail_madness_picture_state::<Remove<Pressed>>)
+            .add_observer(on_retail_madness_picture_state::<Remove<Checked>>)
+            .add_observer(on_retail_madness_picture_state::<Remove<InteractionDisabled>>)
+            .add_observer(on_radio_text_fill_state::<Add<(RetailRadioTextFill, Pressed, Checked)>>)
+            .add_observer(on_radio_text_fill_state::<Remove<Pressed>>)
+            .add_observer(on_radio_text_fill_state::<Remove<Checked>>);
         super::retail_slider::register_slider(app);
         super::retail_numbered_arrow::register_numbered_arrow(app);
         super::retail_sideways_arrow::register_sideways_arrow(app);
@@ -479,17 +535,17 @@ fn madness_frame_index(checked: bool, pressed: bool, disabled: bool) -> usize {
     }
 }
 
-fn on_retail_madness_picture_state<E: EntityEvent, C: Component>(
-    event: On<E, C>,
+fn on_retail_madness_picture_state<E: EventPattern<Event: EntityEvent>>(
+    event: On<E>,
     mut nodes: Query<MadnessPictureQuery>,
 ) {
     let Ok((skin, mut image, pressed, checked, disabled)) = nodes.get_mut(event.event_target())
     else {
         return;
     };
-    let pressed = pressed && !(E::is::<Remove>() && C::is::<Pressed>());
-    let checked = checked && !(E::is::<Remove>() && C::is::<Checked>());
-    let disabled = disabled && !(E::is::<Remove>() && C::is::<InteractionDisabled>());
+    let pressed = pressed && !E::is::<Remove<Pressed>>();
+    let checked = checked && !E::is::<Remove<Checked>>();
+    let disabled = disabled && !E::is::<Remove<InteractionDisabled>>();
     image.image = skin.frames[madness_frame_index(checked, pressed, disabled)].clone();
 }
 
@@ -501,22 +557,20 @@ type MadnessPictureQuery = (
     Has<InteractionDisabled>,
 );
 
-fn on_retail_picture_button_overlay<E: EntityEvent>(
-    event: On<E, Pressed>,
-    mut overlays: Query<&mut Visibility, With<RetailPictureButtonOverlay>>,
+fn on_retail_picture_button_overlay<E: EventPattern<Event: EntityEvent>>(
+    event: On<E>,
+    mut overlays: Query<(&mut ImageNode, Has<Pressed>), With<RetailPictureButtonOverlay>>,
 ) {
-    let Ok(mut visibility) = overlays.get_mut(event.event_target()) else {
+    let Ok((mut image, pressed)) = overlays.get_mut(event.event_target()) else {
         return;
     };
-    *visibility = if E::is::<Add>() {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
-    };
+    // Hiding the button itself would also remove its idle hit area from UI picking.
+    let pressed = pressed && !E::is::<Remove<Pressed>>();
+    image.color.set_alpha(if pressed { 1.0 } else { 0.0 });
 }
 
-fn on_retail_picture_swap_state<E: EntityEvent, C: Component>(
-    event: On<E, C>,
+fn on_retail_picture_swap_state<E: EventPattern<Event: EntityEvent>>(
+    event: On<E>,
     mut nodes: Query<(
         &RetailPictureSwap,
         &mut ImageNode,
@@ -528,8 +582,8 @@ fn on_retail_picture_swap_state<E: EntityEvent, C: Component>(
         return;
     };
     // `Remove` fires before the component is gone, so it still matches `Has<Pressed>`/`Has<Checked>`.
-    let pressed = pressed && !(E::is::<Remove>() && C::is::<Pressed>());
-    let checked = checked && !(E::is::<Remove>() && C::is::<Checked>());
+    let pressed = pressed && !E::is::<Remove<Pressed>>();
+    let checked = checked && !E::is::<Remove<Checked>>();
     image.image = if pressed || checked {
         swap.active.clone()
     } else {
@@ -537,8 +591,8 @@ fn on_retail_picture_swap_state<E: EntityEvent, C: Component>(
     };
 }
 
-fn on_radio_text_fill_state<E: EntityEvent, C: Component>(
-    event: On<E, C>,
+fn on_radio_text_fill_state<E: EventPattern<Event: EntityEvent>>(
+    event: On<E>,
     mut fills: Query<(
         &RetailRadioTextFill,
         &mut BackgroundColor,
@@ -549,8 +603,8 @@ fn on_radio_text_fill_state<E: EntityEvent, C: Component>(
     let Ok((fill, mut background, pressed, checked)) = fills.get_mut(event.event_target()) else {
         return;
     };
-    let pressed = pressed && !(E::is::<Remove>() && C::is::<Pressed>());
-    let checked = checked && !(E::is::<Remove>() && C::is::<Checked>());
+    let pressed = pressed && !E::is::<Remove<Pressed>>();
+    let checked = checked && !E::is::<Remove<Checked>>();
     background.0 = if pressed {
         fill.pressed
     } else if checked {
@@ -665,12 +719,9 @@ pub(super) fn retail_text_components(
 }
 
 fn template_palette_color(context: &TemplateContext, index: u8) -> Color {
-    let [red, green, blue] = context
+    context
         .resource::<RetailAssetsResource>()
-        .assets()
-        .default_dib_palette()[index]
-        .to_array();
-    Color::srgb_u8(red, green, blue)
+        .palette_color(index)
 }
 
 /// Hierarchy lookup for recovered View tags. The same FourCc can appear in
@@ -879,6 +930,33 @@ mod tests {
     use bevy::text::{FontSize, FontSource};
 
     #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn switching_scenarios_refreshes_owner_flags_and_fleet_sprites() -> anyhow::Result<()> {
+        use crate::ui::strategic_map::StrategicUnitSprites;
+        use crate::ui::{insert_game_session_world, test_support};
+        let mut app = test_support::retail_app(crate::AppState::StrategicMap)?;
+        let world = app.world_mut();
+        let mut assets = SystemState::<RetailUiAssets>::new(world);
+        let mut start = |slot| {
+            let mut parts = test_support::beginning_of_game_parts();
+            parts.turn.selected_asset_set = slot;
+            insert_game_session_world(world, imperialism_core::GameState::from_parts(parts));
+            let stale = world.contains_resource::<StrategicUnitSprites>();
+            world.init_resource::<StrategicUnitSprites>();
+            let flags = assets.get_mut(world).unwrap().picture(PictureId::new(580));
+            (flags, stale)
+        };
+        let (original, _) = start(0);
+        let (historical, stale) = start(1);
+        assert!(!stale);
+        assert_ne!(original, historical);
+        assert_eq!(start(1), (historical.clone(), true));
+        let images = world.resource::<Assets<Image>>();
+        assert!(images.get(&original).unwrap().data != images.get(&historical).unwrap().data);
+        Ok(())
+    }
+
+    #[test]
     fn index_transparency_does_not_key_an_equal_rgb_entry() {
         let indexed = IndexedPicture {
             width: 2,
@@ -915,6 +993,45 @@ mod tests {
     }
 
     #[test]
+    fn retail_edit_field_receives_focused_keyboard_input() {
+        use bevy::input::ButtonState;
+        use bevy::input::keyboard::{Key, KeyboardInput};
+        use bevy::input_focus::{FocusedInput, InputFocus};
+        use bevy::text::TextEdit;
+        use bevy::ui_widgets::TextInputPlugin;
+
+        let mut app = scene_app();
+        app.add_plugins(TextInputPlugin)
+            .init_resource::<ButtonInput<Key>>();
+        let world = app.world_mut();
+        let field = world
+            .spawn_scene(retail_editable_text("A", Some(12)))
+            .expect("editable scene")
+            .id();
+        let window = world.spawn(Window::default()).id();
+        world.insert_resource(InputFocus::from_entity(field));
+        world.trigger(FocusedInput::new(
+            field,
+            KeyboardInput {
+                key_code: KeyCode::KeyB,
+                logical_key: Key::Character("b".into()),
+                text: Some("b".into()),
+                state: ButtonState::Pressed,
+                repeat: false,
+                window,
+            },
+            window,
+        ));
+        let text = world.get::<EditableText>(field).unwrap();
+        assert_eq!(text.value(), "A");
+        assert_eq!(text.max_characters, Some(12));
+        assert_eq!(
+            text.pending_edits.last(),
+            Some(&TextEdit::Insert("b".into()))
+        );
+    }
+
+    #[test]
     fn picture_swap_initializes_checked_state_when_spawned_from_scene() {
         let mut app = scene_app();
         let (idle, active) = {
@@ -946,26 +1063,37 @@ mod tests {
     }
 
     #[test]
-    fn picture_button_overlay_follows_pressed_state() {
+    fn picture_button_highlight_changes_only_image_alpha() {
         let mut app = scene_app();
+        let tint = Color::srgb(0.25, 0.5, 0.75);
         let entity = app
             .world_mut()
-            .spawn((RetailPictureButtonOverlay, Visibility::Hidden))
+            .spawn_scene(bsn! {
+                bevy::ui_widgets::Button
+                ImageNode { color: tint }
+                RetailPictureButtonOverlay
+            })
+            .expect("picture button scene")
             .id();
+        let assert_button = |app: &App, visibility: Visibility, alpha: f32| {
+            let button = app.world().entity(entity);
+            assert_eq!(button.get::<Visibility>(), Some(&visibility));
+            assert_eq!(
+                button.get::<ImageNode>().unwrap().color,
+                tint.with_alpha(alpha)
+            );
+        };
+        assert_button(&app, Visibility::Inherited, 0.0);
 
         app.world_mut().entity_mut(entity).insert(Pressed);
-        app.update();
-        assert_eq!(
-            app.world().get::<Visibility>(entity),
-            Some(&Visibility::Visible)
-        );
+        assert_button(&app, Visibility::Inherited, 1.0);
 
+        // A screen may hide a control independently while the pointer is still down.
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(Visibility::Hidden);
         app.world_mut().entity_mut(entity).remove::<Pressed>();
-        app.update();
-        assert_eq!(
-            app.world().get::<Visibility>(entity),
-            Some(&Visibility::Hidden)
-        );
+        assert_button(&app, Visibility::Hidden, 0.0);
     }
 
     #[test]

@@ -9,9 +9,7 @@ class TCountingStream : public TStream {
 public:
   // clang-format off
   // NOOP: verified empty in original 0x00489470
-  virtual ~TCountingStream() override {} // slot 0x01 (scalar deleting destructor)
-  // slots 0x0a..0x0d: position/length accessors below
-  // slot 0x1e WriteBytes owned by the hand declaration below (0x489550)
+  virtual ~TCountingStream() override {}
   // clang-format on
   int positionOrByteCount;
   int maxExtentOrLimit;
@@ -20,10 +18,10 @@ public:
   TCountingStream();
 
   int GetPosition() override;
-  void PrepareForUse();
+  void ICountingStream();
   void SetPosition(int position) override;
   int GetLength() override;
-  void SetLength(int length) override;
+  void SetLength(int position) override;
   // ReadBytes (slot 0x3c) is inherited unchanged from TStream.
   void WriteBytes(const void* data, int length) override;
 };

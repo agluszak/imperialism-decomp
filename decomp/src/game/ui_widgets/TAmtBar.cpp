@@ -17,13 +17,11 @@
 #include "game/mfc.h"
 
 // FUNCTION: IMPERIALISM 0x00586e50
-short TAmtBar::ApplyMoveClamp(int baseValue, short requestedValue) {
-  (void)requestedValue;
+short TAmtBar::AdjustForZero(int baseValue, short requestedValue) {
   return baseValue;
 }
 
 IMPLEMENT_DYNCREATE(TAmtBar, TView)
-
 
 // FUNCTION: IMPERIALISM 0x005885f0
 TAmtBar::~TAmtBar() {}
@@ -34,16 +32,15 @@ void TAmtBar::DoPostCreate(int arg) {
 }
 
 // FUNCTION: IMPERIALISM 0x00588630
-void TAmtBar::UpdateBarValuesAndRefresh(short valueAt60, short valueAt62) {
-  this->rangeOrMaxValue = valueAt60;
-  this->stepOrCurrentValue = valueAt62;
-  this->RefreshControl();
-  this->ForceRedraw();
+void TAmtBar::SetAmt(short valueAt60, short valueAt62) {
+  rangeOrMaxValue = valueAt60;
+  stepOrCurrentValue = valueAt62;
+  RefreshControl();
+  ForceRedraw();
 }
 
 // FUNCTION: IMPERIALISM 0x00588670
 void TAmtBar::Draw(RECT* rectBuffer) {
-  (void)rectBuffer;
   DrawAmt();
 }
 
@@ -62,25 +59,25 @@ void TAmtBar::DrawAmt() {
 
   GetClip(surface.tempRgn);
 
-  if (!this->IsActionable() || this->PrepareForDrawing() == 0) {
+  if (!IsActionable() || !PrepareForDrawing()) {
     return;
   }
 
-  this->QueryContentBounds(&contentBounds);
+  GetExtent(&contentBounds);
   ClipRect(&contentBounds);
 
-  this->QueryBounds(&frameBounds);
+  GetFrame(&frameBounds);
 
   CPoint translatedOrigin(g_nOverlayClipCacheParamX, g_nOverlayClipCacheParamY);
-  this->TranslatePointToParentChain4E(&translatedOrigin);
+  TranslatePointToParentChain4E(&translatedOrigin);
 
-  controlWidth = (short)this->frameWidth;
-  controlHeight = (short)this->frameHeight;
+  controlWidth = static_cast<short>(frameWidth);
+  controlHeight = static_cast<short>(frameHeight);
 
   panelRect.left = translatedOrigin.x;
   panelRect.top = translatedOrigin.y;
-  panelRect.right = translatedOrigin.x + (int)controlWidth;
-  panelRect.bottom = translatedOrigin.y + (int)controlHeight;
+  panelRect.right = translatedOrigin.x + static_cast<int>(controlWidth);
+  panelRect.bottom = translatedOrigin.y + static_cast<int>(controlHeight);
 
   contentRect.left = contentBounds.left;
   contentRect.top = contentBounds.top;
@@ -93,46 +90,42 @@ void TAmtBar::DrawAmt() {
 
   if (barRange > 0) {
     SetQuickDrawTextOriginWithContextOffset(0, 1);
-    g_pViewMgr->SetForeColor(static_cast<short>(auxValueB));
+    g_pViewMgr->SetForeColor(auxValueB);
     SetQuickDrawPenSizeAndMarkDirty(1, 7);
     guideValue = stepOrCurrentValue < barRange ? stepOrCurrentValue : barRange;
-    DrawCenteredGuideLineOnMapDc((short)(guideValue - 1), 1);
+    DrawCenteredGuideLineOnMapDc(static_cast<short>(guideValue - 1), 1);
     ResetQuickDrawStrokeState();
   }
 
-  fillOrigin = guideValue > 0 ? (short)(guideValue + 1) : 0;
+  fillOrigin = guideValue > 0 ? static_cast<short>(guideValue + 1) : 0;
   SetQuickDrawTextOriginWithContextOffset(fillOrigin, 4);
   SetQuickDrawFillColor(0);
   SetQuickDrawPenSizeAndMarkDirty(1, 1);
   DrawCenteredGuideLineOnMapDc(controlWidth, 4);
   SetQuickDrawTextOriginWithContextOffset(stepOrCurrentValue, 0);
   ResetQuickDrawStrokeState();
-  DrawCenteredGuideLineOnMapDc((short)(stepOrCurrentValue - 1), controlHeight);
+  DrawCenteredGuideLineOnMapDc(static_cast<short>(stepOrCurrentValue - 1), controlHeight);
   SetClip(surface.tempRgn);
 }
 
 // FUNCTION: IMPERIALISM 0x00588950
 void TAmtBar::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) {
-  (void)event;
-  (void)origin;
   int baseValue;
-  if (auxValueA <= 0 ||
-      static_cast<int>(frameWidth) / (static_cast<int>(auxValueA) << 1) <= point.x) {
+  if (auxValueA <= 0 || frameWidth / (static_cast<int>(auxValueA) << 1) <= point.x) {
     double ratio = static_cast<double>(point.x) * static_cast<double>(auxValueA) /
-                       static_cast<double>(static_cast<int>(frameWidth)) +
+                       static_cast<double>(frameWidth) +
                    1.0;
     baseValue = static_cast<int>(ratio);
   } else {
     baseValue = 0;
   }
 
-  short appliedValue = ApplyMoveClamp(baseValue, static_cast<short>(point.x));
-  TView* owner = this->ownerContext;
+  short appliedValue = AdjustForZero(baseValue, static_cast<short>(point.x));
+  TView* owner = ownerContext;
   if ((appliedValue == 0) && point.x != 0) {
-    TNumberText* fallbackControl =
-        static_cast<TNumberText*>(owner->ResolveControlByTag(kControlTagMove));
+    TNumberText* fallbackControl = static_cast<TNumberText*>(owner->FindSubView(kControlTagMove));
     if (fallbackControl == 0) {
-      fallbackControl = static_cast<TNumberText*>(owner->ResolveControlByTag(kControlTagSell));
+      fallbackControl = static_cast<TNumberText*>(owner->FindSubView(kControlTagSell));
     }
     if (fallbackControl != 0 &&
         static_cast<short>(fallbackControl->UpdateControlCachedIntFromWindowText()) == 0) {

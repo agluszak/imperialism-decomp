@@ -9,13 +9,13 @@ class TTradeBidNationLine : public TLineData {
 public:
   DECLARE_DYNCREATE(TTradeBidNationLine)
   // FUNCTION: IMPERIALISM 0x005bd930
-  virtual ~TTradeBidNationLine() override {} // slot 0x01 (scalar deleting destructor)
-  virtual void InstallViews(TView* panel, int* offsetLayout) override; // slot 0x0a 0x5bda20
+  virtual ~TTradeBidNationLine() override {}
+  virtual void InstallViews(TView* panel, int* offsetLayout) override;
 
-  short categorySlot; // 0x10
-  short nationSlot;   // 0x12
+  short categorySlot;
+  short nationSlot;
 
-  // NOOP: verified empty in original 0x005bd983 (no standalone TTradeBidNationLine::TTradeBidNationLine body exists: CreateObject 0x005bd950 inlines this default ctor, calling the TLineData base ctor directly at that site)
+  // NOOP: verified empty in original 0x005bd983
   TTradeBidNationLine() {}
 
   void ITradeBidNationLine(short categorySlot, short nationSlot, short rowArg, short colArg,

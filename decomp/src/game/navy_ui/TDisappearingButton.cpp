@@ -10,8 +10,8 @@ TDisappearingButton::~TDisappearingButton() {}
 
 // FUNCTION: IMPERIALISM 0x00568c40
 void TDisappearingButton::HiliteState(unsigned char fEnabledState, bool fRefreshNow) {
-  if (controlState64 != fEnabledState) {
-    controlState64 = fEnabledState;
+  if (controlState != fEnabledState) {
+    controlState = fEnabledState;
     Show(fEnabledState == 0, true);
     if (fRefreshNow) {
       DrawImmediate();
@@ -22,5 +22,5 @@ void TDisappearingButton::HiliteState(unsigned char fEnabledState, bool fRefresh
 // FUNCTION: IMPERIALISM 0x00568c90
 void TDisappearingButton::DrawImmediate() {
   CRect bounds;
-  RedrawWindow(nativeWindow50->m_hWnd, GetQDExtent(&bounds), NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+  RedrawWindow(nativeWindow->m_hWnd, GetQDExtent(&bounds), NULL, RDW_INVALIDATE | RDW_UPDATENOW);
 }

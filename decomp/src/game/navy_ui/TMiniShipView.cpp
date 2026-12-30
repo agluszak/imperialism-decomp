@@ -25,37 +25,38 @@ IMPLEMENT_DYNCREATE(TMiniShipView, TControl)
 // FUNCTION: IMPERIALISM 0x00569e60
 void TMiniShipView::IMiniShipView(TView* panel, int* offsetLayout, int* sizeLayout, TShip* ship) {
   InitializeUiResourceEntryFrameAndParent(0, panel, offsetLayout, sizeLayout, 5, 5, 0);
-  eventNumber60 = 0x22;
-  shipNode84 = ship;
+  eventNumber = 0x22;
+  shipNode = ship;
 }
 
 // FUNCTION: IMPERIALISM 0x00569eb0
 void TMiniShipView::Draw(RECT* rectBuffer) {
   (void)rectBuffer; // dead parameter in this override, like the other Draws
 
-  InitializeUiTextStyleDescriptorAndApplyQuickDraw(2, 0xc, 0x2b6a, 3);
+  SetTextStyleAndApply(2, 0xc, 0x2b6a, 3);
 
   CString statusLine;
   CString label;
-  label = shipNode84->name;
+  label = shipNode->name;
 
-  g_pSimMgr->GetString(
-      0x2760, g_ShipOrderStatusStringIndexByResourceType_0065c7f8[shipNode84->type], &statusLine);
-  statusLine += s_szSpaceSeparator_00695794 + label;
+  g_pSimMgr->GetString(0x2760, g_ShipOrderStatusStringIndexByResourceType[shipNode->type],
+                       &statusLine);
+  statusLine += s_szSpaceSeparator + label;
 
   TruncateTextToFitWidthWithEllipsis(&statusLine, 0x5a);
   SetQuickDrawTextOriginWithContextOffset(0xa, 0xc);
   DrawTextWithCachedQuickDrawStyleState(&statusLine);
 
-  short normBase = shipNode84->GetMaxStrength();
-  short levelBucket = static_cast<short>(shipNode84->strength * 20 / normBase) + 1;
+  short normBase = shipNode->GetMaxStrength();
+  short levelBucket = static_cast<short>(shipNode->strength * 20 / normBase) + 1;
   if (levelBucket > 0x14) {
     levelBucket = 0x14;
   }
   // Level-bucket row within the icon strip: <5 -> row 0x1a, 5-14 -> row 18, >14 -> row 10.
   short rowBucket = (levelBucket < 5) ? 0x1a : ((levelBucket > 0xe) ? 10 : 18);
 
-  TQuickDrawBlitSurface* iconStripSurface = g_pMacViewMgr->atlas694[0]->GetBlitSurface();
+  TQuickDrawBlitSurface* iconStripSurface =
+      g_pMacViewMgr->tileOverlayStripWorlds[0]->GetBlitSurface();
   RECT srcRect = {0, rowBucket, levelBucket * 4 - 1, rowBucket + 7};
   RECT dstRect = {0x8c, 4, levelBucket * 4 + 0x8b, 0xb};
   UpdatePaletteIndexWithDefaultFallback(0x10);
@@ -69,15 +70,12 @@ void TMiniShipView::Draw(RECT* rectBuffer) {
   DrawCenteredGuideLineOnMapDc(0xdd, 0xc);
   DrawCenteredGuideLineOnMapDc(0xdd, 6);
 
-  // A second, per-nation icon strip lives at TMacViewMgr::atlas68c (distinct from the
-  // per-level strip at atlas694 used above).
-  // Re-derived in each branch below rather than cached, matching the original (which
-  // re-reads it separately at each blit site instead of hoisting it).
+  // The per-nation icon strip is re-read at each blit site, as in the original.
 
-  if (shipNode84->admiral != 0) {
-    TQuickDrawBlitSurface* badgeStripSurface = g_pMacViewMgr->atlas68c->GetBlitSurface();
+  if (shipNode->admiral != 0) {
+    TQuickDrawBlitSurface* badgeStripSurface = g_pMacViewMgr->nationFleetWorld->GetBlitSurface();
     short nationId = g_pSimMgr->GetPlayerCountry();
-    short badgeRow = (nationId + 7) * 0x10;
+    short badgeRow = (nationId + 7) * 16;
     RECT badgeSrcRect = {0, badgeRow, 0x10, badgeRow + 0x10};
     RECT badgeDstRect = {0x64, 0, 0x74, 0x10};
     UpdatePaletteIndexWithDefaultFallback(0x10);
@@ -87,13 +85,13 @@ void TMiniShipView::Draw(RECT* rectBuffer) {
     UpdatePaletteIndexWithDefaultFallback(0x13);
   }
 
-  if (shipNode84->taskForce != 0) {
+  if (shipNode->taskForce != 0) {
     short orderTypeBadgeRowTable[10] = {0, 4, 3, 5, 5, 6, 2, 3, 0, 0};
-    short orderKind = static_cast<short>(shipNode84->taskForce->shipOrders);
+    short orderKind = shipNode->taskForce->shipOrders;
     short badgeRow = orderTypeBadgeRowTable[orderKind];
     if (badgeRow != 0) {
-      TQuickDrawBlitSurface* badgeStripSurface = g_pMacViewMgr->atlas68c->GetBlitSurface();
-      short badgeTop = badgeRow * 0x10;
+      TQuickDrawBlitSurface* badgeStripSurface = g_pMacViewMgr->nationFleetWorld->GetBlitSurface();
+      short badgeTop = badgeRow * 16;
       RECT badgeSrcRect = {0, badgeTop, 0x10, badgeTop + 0x10};
       RECT badgeDstRect = {0x78, 0, 0x88, 0x10};
       UpdatePaletteIndexWithDefaultFallback(0x10);
@@ -110,13 +108,13 @@ void TMiniShipView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint o
   TSuperNavyRoster* roster = static_cast<TSuperNavyRoster*>(ownerContext);
   roster->AssertValid();
 
-  TTaskForce* taskForce = shipNode84->taskForce;
+  TTaskForce* taskForce = shipNode->taskForce;
   if (taskForce != 0) {
-    roster->selectedTaskForce88 = taskForce;
-    roster->selectedZone84 = 0;
+    roster->selectedTaskForce = taskForce;
+    roster->selectedZone = 0;
   } else {
-    roster->selectedTaskForce88 = 0;
-    roster->selectedZone84 = shipNode84->location;
+    roster->selectedTaskForce = 0;
+    roster->selectedZone = shipNode->location;
   }
 
   TControl::DoMouseCommand(point, event, origin);

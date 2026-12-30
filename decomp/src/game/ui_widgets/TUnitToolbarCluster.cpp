@@ -30,15 +30,15 @@ TUnitToolbarCluster::~TUnitToolbarCluster() {}
 
 // FUNCTION: IMPERIALISM 0x00586090
 void TUnitToolbarCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
-  this->TCluster::DoEvent(commandId, sourceHandler, event);
+  TCluster::DoEvent(commandId, sourceHandler, event);
 
-  if (!(((g_pApplication->screenModeAt24 == 1) && (commandId == 0x68)) || (commandId == 0x67) ||
-        (commandId == 10) || (commandId == 0x0c))) {
+  if (((g_pApplication->screenMode != 1) || (commandId != 0x68)) && (commandId != 0x67) &&
+      (commandId != 10) && (commandId != 0x0c)) {
     return;
   }
 
   TWindow* ownerPanel = GetWindow();
-  TView* mainControl = ownerPanel->ResolveControlByTag(kControlTagMain);
+  TView* mainControl = ownerPanel->FindSubView(kControlTagMain);
   if (mainControl == 0) {
     GAME_FAIL_NIL_POINTER();
     return;
@@ -48,12 +48,12 @@ void TUnitToolbarCluster::DoEvent(int commandId, TEventHandler* sourceHandler, T
 }
 
 // FUNCTION: IMPERIALISM 0x00586150
-char TUnitToolbarCluster::IsTradeControlAtMinimum() {
-  return 1;
+bool TUnitToolbarCluster::IsTradeControlAtMinimum() {
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x00586170
-void TUnitToolbarCluster::SetSelectedChildTagAndRefresh(int childTag) {
+void TUnitToolbarCluster::SetCurrentChoice(int childTag) {
   CSubViewIterator iterator(this);
   TView* selectedChild = 0;
   TView* child = iterator.FirstSubView();
@@ -69,7 +69,7 @@ void TUnitToolbarCluster::SetSelectedChildTagAndRefresh(int childTag) {
 
   selectedChildTag = childTag;
   if (selectedChild != 0) {
-    TView* dialog = GetWindow()->ResolveControlByTag(kControlTagDialog);
+    TView* dialog = GetWindow()->FindSubView(kControlTagDialog);
     dialog->AssertValid();
     dialog->DoEvent(0xc, selectedChild, 0);
   }

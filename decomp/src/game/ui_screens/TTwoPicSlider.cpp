@@ -21,16 +21,15 @@
 IMPLEMENT_DYNCREATE(TTwoPicSlider, TControl)
 
 // FUNCTION: IMPERIALISM 0x0043d610
-TTwoPicSlider::TTwoPicSlider()
-    : TControl(), lowerSurface(0), upperSurface(0), splitPosition(0), mode(0) {}
+TTwoPicSlider::TTwoPicSlider() : lowerSurface(0), upperSurface(0), splitPosition(0), mode(0) {}
 
 // FUNCTION: IMPERIALISM 0x0043d680
 TTwoPicSlider::~TTwoPicSlider() {}
 
 // FUNCTION: IMPERIALISM 0x0056e200
-void TTwoPicSlider::InitializePictureSurfaces(int baseBitmapId) {
-  lowerSurface = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(baseBitmapId + 1);
-  upperSurface = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(baseBitmapId);
+void TTwoPicSlider::SetPicture(int baseBitmapId) {
+  lowerSurface = LoadBitmapSurface(baseBitmapId + 1);
+  upperSurface = LoadBitmapSurface(baseBitmapId);
   RECT bounds = {0, 0, frameWidth, frameHeight};
   g_pDisplayMgr->MakeNewGWorld(compositeSurface, 8, bounds);
 }
@@ -80,7 +79,6 @@ static int SliderScaledValue(TTwoPicSlider* slider, int scale) {
 
 // FUNCTION: IMPERIALISM 0x0056e370
 void TTwoPicSlider::Draw(RECT* rectBuffer) {
-  (void)rectBuffer;
   TTwoPicSlider* slider = this;
   // ORIG_CALLCONV: __thiscall; Mac CodeWarrior evidence calls this TTwoPicSlider::Draw.
   if ((slider->lowerSurface != 0) && (slider->upperSurface != 0) &&
@@ -118,13 +116,13 @@ void TTwoPicSlider::Draw(RECT* rectBuffer) {
       COLORREF textMainColor = 0;
 
       g_pSimMgr->GetString(0x2743, 0x3b, &statusText);
-      ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xe, 0x2b6c);
+      ApplyTextStyle(0, 0xe, 0x2b6c);
       ResolveUiThemeColor(0x2b6c, &textShadowColor);
       ResolveUiThemeColor(0x2b67, &textMainColor);
 
-      short textCenterY = static_cast<short>(slider->frameHeight / 2);
-      short textWidth = MeasureTextExtentWithCachedQuickDrawStyle(&statusText);
-      short textLeft = static_cast<short>((slider->frameWidth / 2) - (textWidth / 2));
+      short textCenterY = slider->frameHeight / 2;
+      short textWidth = MeasureText(&statusText);
+      short textLeft = (slider->frameWidth / 2) - (textWidth / 2);
 
       SetQuickDrawColorAndSyncGlobals(textMainColor);
       SetQuickDrawTextOriginWithContextOffset(static_cast<short>(textLeft + 1),
@@ -141,11 +139,8 @@ void TTwoPicSlider::Draw(RECT* rectBuffer) {
 // FUNCTION: IMPERIALISM 0x0056e640
 void TTwoPicSlider::TrackMouse(TrackPhase phase, CPoint& startPoint, CPoint& previousPoint,
                                CPoint& currentPoint, bool commandFlag) {
-  (void)commandFlag;
   TTwoPicSlider* slider = this;
   // ORIG_CALLCONV: __thiscall; Mac CodeWarrior evidence calls this TTwoPicSlider::TrackMouse.
-  (void)startPoint;
-  (void)previousPoint;
   if (kTrackPhaseBegin < phase) {
     if (kTrackPhaseEnd < phase) {
       return;
@@ -166,16 +161,16 @@ void TTwoPicSlider::TrackMouse(TrackPhase phase, CPoint& startPoint, CPoint& pre
       slider->Draw(&sliderRect);
 
       if (slider->mode == 1) {
-        int volumeScalar = SliderScaledValue(slider, 0xff);
-        g_pSfxPlaybackSystem->ScaleAndApplyAuxOutputVolume(static_cast<short>(volumeScalar));
-        g_pSimMgr->preferenceValues[3] = static_cast<short>(volumeScalar);
+        short volumeScalar = SliderScaledValue(slider, 0xff);
+        g_pSfxPlaybackSystem->ScaleAndApplyAuxOutputVolume(volumeScalar);
+        g_pSimMgr->preferenceValues[3] = volumeScalar;
       }
     }
   }
 
   if ((phase == kTrackPhaseEnd) && (slider->mode == 2)) {
-    int percent = SliderScaledValue(slider, 100);
-    g_pSfxPlaybackSystem->SetMasterVolumeFromPercent(static_cast<short>(percent));
+    short percent = SliderScaledValue(slider, 100);
+    g_pSfxPlaybackSystem->SetMasterVolumeFromPercent(percent);
     g_pSfxPlaybackSystem->PlaySoundEffect(7000, 0, 1);
   }
 }

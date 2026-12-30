@@ -35,19 +35,19 @@ void TUnitOrder::IUnitOrder(TCity* city, short nEntryId, short nPrimaryInputReso
 short TUnitOrder::MaxOrder() {
   short workforceLimit;
   if (workforceMode == kLowSkillWorkforceMode) {
-    workforceLimit = productionSummary->productionSlots->lowSkillCount04;
+    workforceLimit = productionSummary->productionSlots->lowSkillCount;
     if (productionSummary->strength < workforceLimit) {
       workforceLimit = productionSummary->strength;
     }
   } else if (workforceMode == kMediumSkillWorkforceMode) {
-    workforceLimit = productionSummary->productionSlots->mediumSkillCount06;
-    short strengthLimit = static_cast<short>(productionSummary->strength / 2);
+    workforceLimit = productionSummary->productionSlots->mediumSkillCount;
+    short strengthLimit = productionSummary->strength / 2;
     if (strengthLimit < workforceLimit) {
       workforceLimit = strengthLimit;
     }
   } else if (workforceMode == kHighSkillWorkforceMode) {
-    workforceLimit = productionSummary->productionSlots->highSkillCount08;
-    short strengthLimit = static_cast<short>(productionSummary->strength / 4);
+    workforceLimit = productionSummary->productionSlots->highSkillCount;
+    short strengthLimit = productionSummary->strength / 4;
     if (strengthLimit < workforceLimit) {
       workforceLimit = strengthLimit;
     }
@@ -56,17 +56,17 @@ short TUnitOrder::MaxOrder() {
   }
 
   short primaryLimit =
-      static_cast<short>(ownerCity->CityStockByType(primaryInputResourceId) / primaryInputPerUnit);
+      static_cast<short>(ownerCity->stockByType[primaryInputResourceId] / primaryInputPerUnit);
   short secondaryLimit = primaryLimit;
   if (secondaryInputResourceId >= 0) {
-    secondaryLimit = static_cast<short>(ownerCity->CityStockByType(secondaryInputResourceId) /
+    secondaryLimit = static_cast<short>(ownerCity->stockByType[secondaryInputResourceId] /
                                         secondaryInputPerUnit);
   }
 
-  TGreatPower* owner = ownerCity->ownerNationAc;
+  TGreatPower* owner = ownerCity->ownerNation;
   short cashLimit = primaryLimit;
   if (cashCostPerUnit != 0 && owner->diplomacyEligibility != 0) {
-    int availableCash = owner->treasuryValue10 + owner->diplomacyBudgetBase / 100;
+    int availableCash = owner->treasuryValue + owner->diplomacyBudgetBase / 100;
     if (availableCash <= 0) {
       availableCash = 0;
     }
@@ -90,52 +90,52 @@ short TUnitOrder::MaxOrder() {
     limitingConstraint = kProductionOrderLimitTreasury;
     limit = cashLimit;
   }
-  return static_cast<short>(quantity + limit);
+  return quantity + limit;
 }
 
 // FUNCTION: IMPERIALISM 0x004b7210
 bool TUnitOrder::SetQuantity(short quantity) {
-  short delta = static_cast<short>(quantity - this->quantity);
+  short delta = quantity - this->quantity;
   if (quantity > MaxOrder() || quantity < 0) {
     return false;
   }
   this->quantity = quantity;
 
-  ownerCity->CityStockByType(primaryInputResourceId) = static_cast<short>(
-      ownerCity->CityStockByType(primaryInputResourceId) - primaryInputPerUnit * delta);
+  ownerCity->stockByType[primaryInputResourceId] = static_cast<short>(
+      ownerCity->stockByType[primaryInputResourceId] - primaryInputPerUnit * delta);
   ownerCity->VerifyStocks();
   if (secondaryInputResourceId >= 0) {
-    ownerCity->CityStockByType(secondaryInputResourceId) = static_cast<short>(
-        ownerCity->CityStockByType(secondaryInputResourceId) - secondaryInputPerUnit * delta);
+    ownerCity->stockByType[secondaryInputResourceId] = static_cast<short>(
+        ownerCity->stockByType[secondaryInputResourceId] - secondaryInputPerUnit * delta);
     ownerCity->VerifyStocks();
   }
   if (workforceMode) {
     productionSummary->RemovePopulation(workforceMode, delta);
   }
-  ownerCity->ownerNationAc->treasuryValue10 -=
+  ownerCity->ownerNation->treasuryValue -=
       static_cast<int>(cashCostPerUnit) * static_cast<int>(delta);
-  g_pViewMgr->RefreshCityProductionUi();
+  g_pViewMgr->UpdateCityScreen();
   return true;
 }
 
 // FUNCTION: IMPERIALISM 0x004b7320
 void TUnitOrder::FillOrderSheet(OrderSheet* orderSheet, short quantity) {
-  this->ResetOrderSheet(orderSheet);
-  orderSheet->ForResourceCode(this->primaryInputResourceId) =
-      static_cast<short>(this->primaryInputPerUnit * quantity);
-  if (this->secondaryInputResourceId >= 0) {
-    orderSheet->ForResourceCode(this->secondaryInputResourceId) =
-        static_cast<short>(this->secondaryInputPerUnit * quantity);
+  ResetOrderSheet(orderSheet);
+  orderSheet->ForResourceCode(primaryInputResourceId) =
+      static_cast<short>(primaryInputPerUnit * quantity);
+  if (secondaryInputResourceId >= 0) {
+    orderSheet->ForResourceCode(secondaryInputResourceId) =
+        static_cast<short>(secondaryInputPerUnit * quantity);
   }
-  if (this->workforceMode == kMediumSkillWorkforceMode) {
-    orderSheet->slotByResourceCode[0x17] = quantity;
+  if (workforceMode == kMediumSkillWorkforceMode) {
+    orderSheet->slotByResourceCode[23] = quantity;
     return;
   }
-  if (this->workforceMode == kHighSkillWorkforceMode) {
-    orderSheet->slotByResourceCode[0x18] = quantity;
+  if (workforceMode == kHighSkillWorkforceMode) {
+    orderSheet->slotByResourceCode[24] = quantity;
     return;
   }
-  orderSheet->slotByResourceCode[0x3c] = quantity;
+  orderSheet->slotByResourceCode[60] = quantity;
 }
 
 // FUNCTION: IMPERIALISM 0x004b73b0
@@ -158,7 +158,7 @@ void TUnitOrder::Produce() {
     simMgr->GetString(0x2717, entryId, &sharedRefB);
   }
 
-  TGreatPower* ownerNation = cityContext->ownerNationAc;
+  TGreatPower* ownerNation = cityContext->ownerNation;
   short ownerNationSlot = ownerNation->nationSlot;
 
   if (specialist == 0) {
@@ -167,8 +167,7 @@ void TUnitOrder::Produce() {
     const short recruitSearchOrigin = cityContext->HomeTownTileId();
     const bool allowActiveFlag2 = entryId == 4;
     for (short i = 0; i < pendingDelta; ++i) {
-      short spawnTile = g_pGlobalMapState->FindReachableRecruitSpawnTileWithVisitedReset(
-          recruitSearchOrigin, allowActiveFlag2);
+      short spawnTile = g_pGlobalMapState->FindRecruitTile(recruitSearchOrigin, allowActiveFlag2);
       if (spawnTile == -1) {
         continue;
       }
@@ -188,13 +187,13 @@ void TUnitOrder::Produce() {
         orderObject->experiencePercent = 100;
       }
 
-      ownerNation->ComputeSelectedMilitaryPowerScore();
+      ownerNation->GetArmsInArmy();
       if (ownerNation->pendingActionStatus.byAction[1] != 0x32) {
         int currentLevel = ownerNation->pendingActionStatus.byAction[1];
         if (currentLevel != 0) {
           currentLevel -= 0x33;
         }
-        int militaryPower = ownerNation->ComputeSelectedMilitaryPowerScore();
+        int militaryPower = ownerNation->GetArmsInArmy();
         if (militaryPower >= 0xf && militaryPower < 0x28 && currentLevel == 0) {
           ownerNation->SetNationPendingActionStateAndPayload(1, 1);
         } else if (militaryPower >= 0x28 && militaryPower < 0x46 && currentLevel < 2) {
@@ -215,22 +214,22 @@ void TUnitOrder::Produce() {
   ownerNation->AnnounceLater(specialist == 0 ? 2 : 3, entryId, pendingDelta);
   quantity = 0;
   if (entryId == 0) {
-    cityContext->serializedState0a = static_cast<short>(cityContext->serializedState0a + 1);
+    cityContext->serializedState = static_cast<short>(cityContext->serializedState + 1);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004b77e0
 void TUnitOrder::ReplaceOrder(short resourceTypeIndex, short nPrimaryInputResourceId,
-                                     short nPrimaryInputPerUnit, short nSecondaryInputResourceId,
-                                     short nSecondaryInputPerUnit, short nCashCostPerUnit,
-                                     short nWorkforceMode) {
+                              short nPrimaryInputPerUnit, short nSecondaryInputResourceId,
+                              short nSecondaryInputPerUnit, short nCashCostPerUnit,
+                              short nWorkforceMode) {
   this->resourceTypeIndex = resourceTypeIndex;
-  this->primaryInputResourceId = nPrimaryInputResourceId;
-  this->primaryInputPerUnit = nPrimaryInputPerUnit;
-  this->secondaryInputResourceId = nSecondaryInputResourceId;
-  this->secondaryInputPerUnit = nSecondaryInputPerUnit;
-  this->cashCostPerUnit = nCashCostPerUnit;
-  this->workforceMode = nWorkforceMode;
+  primaryInputResourceId = nPrimaryInputResourceId;
+  primaryInputPerUnit = nPrimaryInputPerUnit;
+  secondaryInputResourceId = nSecondaryInputResourceId;
+  secondaryInputPerUnit = nSecondaryInputPerUnit;
+  cashCostPerUnit = nCashCostPerUnit;
+  workforceMode = nWorkforceMode;
 }
 
 // FUNCTION: IMPERIALISM 0x004b7850

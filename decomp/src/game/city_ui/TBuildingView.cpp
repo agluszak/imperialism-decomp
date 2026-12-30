@@ -13,14 +13,13 @@ IMPLEMENT_DYNCREATE(TBuildingView, TNoHilitePicture)
 TBuildingView::~TBuildingView() {}
 
 // FUNCTION: IMPERIALISM 0x004c6f30
-void TBuildingView::ApplyCityViewSelectionPayloadAndRefreshControls(
-    TCity* city, bool isEmbeddedPage, TCityProductionView* productionView,
-    short embeddedPageIndex) {
-  city94 = city;
-  isEmbeddedPage9C = isEmbeddedPage;
-  productionView98 = productionView;
-  embeddedPageIndex9E = embeddedPageIndex;
-  GetWindow()->controlValue3c = 0x65;
+void TBuildingView::SetCitySelection(TCity* city, bool isEmbeddedPage,
+                                     TCityProductionView* productionView, short embeddedPageIndex) {
+  this->city = city;
+  this->isEmbeddedPage = isEmbeddedPage;
+  this->productionView = productionView;
+  this->embeddedPageIndex = embeddedPageIndex;
+  GetWindow()->controlValue = 0x65;
   DoStartup();
   UpdateFields();
 }
@@ -35,19 +34,17 @@ void TBuildingView::DoStartup() {}
 void TBuildingView::SetUniversityDialogTextAndRefresh(TStaticText* label, CString text) {
   label->SetTextAndMaybeRefresh(&text, false);
   CRect labelBounds;
-  label->QueryBounds(&labelBounds);
+  label->GetFrame(&labelBounds);
   RECT invalidateRect;
   CopyRect(&invalidateRect, &labelBounds);
   InvalidateCityDialogRectRegion(&invalidateRect, 1);
 }
 
 // FUNCTION: IMPERIALISM 0x004c70e0
-void TBuildingView::SetTextBox(TStaticText* label,
-                                                               short stringGroup,
-                                                               short stringIndex) {
+void TBuildingView::SetTextBox(TStaticText* label, short stringGroup, short stringIndex) {
   label->SetTextWithStrListID(stringGroup, stringIndex, false);
   CRect labelBounds;
-  label->QueryBounds(&labelBounds);
+  label->GetFrame(&labelBounds);
   RECT invalidateRect;
   CopyRect(&invalidateRect, &labelBounds);
   InvalidateCityDialogRectRegion(&invalidateRect, 1);
@@ -55,10 +52,10 @@ void TBuildingView::SetTextBox(TStaticText* label,
 
 // FUNCTION: IMPERIALISM 0x004c7180
 void TBuildingView::Close() {
-  if (isEmbeddedPage9C) {
-    productionView98->buildingViews[embeddedPageIndex9E] = 0;
+  if (isEmbeddedPage) {
+    productionView->buildingViews[embeddedPageIndex] = 0;
   } else {
-    g_pViewMgr->CloseBuilding(embeddedPageIndex9E);
+    g_pViewMgr->CloseBuilding(embeddedPageIndex);
   }
   TView::Close();
 }

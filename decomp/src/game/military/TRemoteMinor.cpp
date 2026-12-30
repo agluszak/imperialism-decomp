@@ -14,11 +14,7 @@ bool TRemoteMinor::IsRemote(void) const {
 }
 
 // FUNCTION: IMPERIALISM 0x00541cb0
-void TRemoteMinor::PurchaseItem(short resourceKind, short amount, short price) {
-  (void)resourceKind;
-  (void)amount;
-  (void)price;
-}
+void TRemoteMinor::PurchaseItem(short resourceKind, short amount, short price) {}
 
 // FUNCTION: IMPERIALISM 0x00541d00
 TRemoteMinor::~TRemoteMinor() {}
@@ -29,5 +25,5 @@ void TRemoteMinor::PlopDownCity(short selectedRegion, const char* mapCellLabel) 
   CString label(mapCellLabel);
   short cityRecordIndex =
       g_pGlobalMapState->terrainStateTable[static_cast<short>(homeTileIndex)].cityRecordIndex;
-  g_pGlobalMapState->SetGlobalMapCellSharedLabel(cityRecordIndex, &label);
+  g_pGlobalMapState->SetProvinceName(cityRecordIndex, &label);
 }

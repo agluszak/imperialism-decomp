@@ -34,8 +34,6 @@
 #include "game/military/mapped_flavor_text.h"
 #include "game/map_order_battle_snapshot.h"
 
-Province* __stdcall GetProvinceByTileIndex(short nTileIndex);
-
 namespace {
 
 static inline void CopyCStringIntoFixedBuffer(char* dest, int destSize, const char* src) {
@@ -66,8 +64,8 @@ static inline void AppendCStringIntoFixedBuffer(char* dest, int destSize, const 
 }
 
 static inline int CountMapOrderChildren(TMapOrderChildLinkNode* head);
-static inline int CalculateActiveChildAverageDescriptorWeightX10(TMapOrderChildLinkNode* head);
-static inline int CalculateMapOrderInteractionShipStrength(TShip* ship);
+static inline int GetAverageShipWeight(TMapOrderChildLinkNode* head);
+static inline int GetForceStrength(TShip* ship);
 
 } // namespace
 
@@ -86,17 +84,17 @@ void BuildMapOrderBattleSideSnapshot(MapOrderBattleSnapshot* snapshot, int side,
   CopyCStringIntoFixedBuffer(snapshot->overlayLabel[side].data, 0xff,
                              static_cast<LPCSTR>(overlayLabel));
 
-  short childCount = static_cast<short>(entry->CountShips());
+  short childCount = entry->CountShips();
   snapshot->childCount[side] = childCount;
 
-  MapOrderBattleSideChildRecord* records = nullptr;
+  MapOrderBattleSideChildRecord* records = NULL;
   if (childCount > 0) {
     records = new MapOrderBattleSideChildRecord[childCount];
   }
   snapshot->childRecords[side] = records;
 
   int idx = 0;
-  for (TMapOrderChildLinkNode* node = entry->shipList; node != nullptr; node = node->next) {
+  for (TMapOrderChildLinkNode* node = entry->shipList; node != NULL; node = node->next) {
     TShip* child = node->payload;
     MapOrderBattleSideChildRecord& rec = records[idx];
     rec.resourceType = child->type;
@@ -115,7 +113,7 @@ void RefreshMapOrderBattleSideSnapshot(MapOrderBattleSnapshot* snapshot, int sid
   for (int i = 0; i < count; ++i) {
     MapOrderBattleSideChildRecord& rec = snapshot->childRecords[side][i];
     TShip* child = reinterpret_cast<TShip*>(rec.detailIdentity);
-    bool stillPresent = entry != nullptr && entry->shipList->FindNodeMatching(child) != nullptr;
+    bool stillPresent = entry != NULL && entry->shipList->FindNodeMatching(child) != NULL;
     if (stillPresent) {
       rec.stockOrRequired = child->strength;
       rec.strengthBucket = static_cast<short>(child->experience / 100);
@@ -125,29 +123,28 @@ void RefreshMapOrderBattleSideSnapshot(MapOrderBattleSnapshot* snapshot, int sid
     rec.detailIdentity = kControlTagNavy; // 'navy'
   }
 
-  if (entry != nullptr && entry->shipOrders == 5) {
+  if (entry != NULL && entry->shipOrders == 5) {
     int cityIndex = static_cast<Province*>(entry->target)->GetIndex();
-    g_pMapContextActionManager->TrimExcessNavyOrderSupportAndRebuildOrderBuffer(
-        snapshot->nationIds[side], cityIndex, snapshot);
+    g_pMapContextActionManager->CheckForDrownedUnits(snapshot->nationIds[side], cityIndex,
+                                                     snapshot);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00550c20
-void FormatLocalizedCommodityCountLabelByIndex(CString* out, unsigned int commodityCode,
-                                               short count) {
+void FormatCommodityCount(CString* out, short commodityCode, short count) {
   short codeGroup = (count < 2) ? 0x2716 : 0x271a;
-  g_pSimMgr->GetString(codeGroup, static_cast<short>(commodityCode), out);
+  g_pSimMgr->GetString(codeGroup, commodityCode, out);
   if (count >= 0) {
     CString numberText;
     numberText.Format(g_szDecimalFormat, static_cast<int>(count));
-    *out = numberText + s_szSpaceSeparator_00695794 + *out;
+    *out = numberText + s_szSpaceSeparator + *out;
   }
 }
 
 IMPLEMENT_DYNCREATE(TNavyMgr, TObject)
 
 // FUNCTION: IMPERIALISM 0x00556590
-TNavyMgr::TNavyMgr() : orderQueueHead(0), executionPhase(-1), pendingOrderEntry(nullptr) {}
+TNavyMgr::TNavyMgr() : orderQueueHead(0), executionPhase(-1), pendingOrderEntry(NULL) {}
 
 // FUNCTION: IMPERIALISM 0x005565f0
 TNavyMgr::~TNavyMgr() {}
@@ -278,7 +275,7 @@ void TNavyMgr::ReadFromFilterously(TStream* stream, short nationFilter) {
       orderQueueHead->Free();
     }
   } else {
-    RemoveOrdersByNationFromPrimarySecondaryAndTaskForceLists(nationFilter);
+    FreeShipsOfNation(nationFilter);
   }
 
   int pendingCount;
@@ -286,7 +283,7 @@ void TNavyMgr::ReadFromFilterously(TStream* stream, short nationFilter) {
   while (static_cast<short>(pendingCount--) != 0) {
     TShip* shipNode = new TShip();
     if (shipNode == 0) {
-      FailNilPointerWithAssert(s_SourcePathUNavy_006983C8, 0xd11);
+      FailNilPointerWithAssert(s_SourcePathUNavy, 0xd11);
     }
     shipNode->ReadFrom(stream);
     if (nationFilter != -1 && shipNode->nation != nationFilter) {
@@ -298,7 +295,7 @@ void TNavyMgr::ReadFromFilterously(TStream* stream, short nationFilter) {
   while (static_cast<short>(pendingCount--) != 0) {
     TAdmiral* admiralNode = new TAdmiral();
     if (admiralNode == 0) {
-      FailNilPointerWithAssert(s_SourcePathUNavy_006983C8, 0xd24);
+      FailNilPointerWithAssert(s_SourcePathUNavy, 0xd24);
     }
     admiralNode->ReadFrom(stream);
     if (nationFilter != -1 && admiralNode->nationSlot != nationFilter) {
@@ -311,7 +308,7 @@ void TNavyMgr::ReadFromFilterously(TStream* stream, short nationFilter) {
   while (static_cast<short>(pendingCount--) != 0) {
     TTaskForce* orderEntry = new TTaskForce();
     if (orderEntry == 0) {
-      FailNilPointerWithAssert(s_SourcePathUNavy_006983C8, 0xd37);
+      FailNilPointerWithAssert(s_SourcePathUNavy, 0xd37);
     }
     orderEntry->ReadFrom(stream);
     if (nationFilter != -1 && orderEntry->nation != nationFilter) {
@@ -353,7 +350,6 @@ void TNavyMgr::ReadFromFilterously(TStream* stream, short nationFilter) {
   }
 }
 
-// Mac oracle: TNavyMgr::FreeShipsOf(short).
 // FUNCTION: IMPERIALISM 0x00556f60
 void TNavyMgr::FreeShipsOf(short nation) {
   while (orderQueueHead != 0) {
@@ -376,15 +372,15 @@ void TNavyMgr::FreeShipsOf(short nation) {
 
 // FUNCTION: IMPERIALISM 0x00556fd0
 void TNavyMgr::ScuttleEverything() {
-  for (TShip* ship = g_pNavyPrimaryOrderListHead; ship != nullptr; ship = ship->next) {
+  for (TShip* ship = g_pNavyPrimaryOrderListHead; ship != NULL; ship = ship->next) {
     ship->taskForce = 0;
   }
-  if (orderQueueHead != nullptr) {
+  if (orderQueueHead != NULL) {
     orderQueueHead->nextForce->FreeAll();
     orderQueueHead->Free();
   }
-  orderQueueHead = nullptr;
-  g_pActiveMapOrderContext->EnsureSelectedTaskForceForOrderOwnerAndRefresh(nullptr);
+  orderQueueHead = NULL;
+  g_pActiveMapOrderContext->AssembleUIForce(NULL);
 }
 
 // FUNCTION: IMPERIALISM 0x00557040
@@ -399,15 +395,15 @@ void TNavyMgr::ClearAllTransientOrders() {
 
 // FUNCTION: IMPERIALISM 0x00557080
 bool TNavyMgr::CommitForce(TTaskForce* entry) {
-  for (TTaskForce* node = orderQueueHead; node != nullptr; node = node->nextForce) {
+  for (TTaskForce* node = orderQueueHead; node != NULL; node = node->nextForce) {
     if (node == entry) {
       return true;
     }
   }
 
   int childCount = 0;
-  if (entry != nullptr) {
-    for (TMapOrderChildLinkNode* node = entry->shipList; node != nullptr; node = node->next) {
+  if (entry != NULL) {
+    for (TMapOrderChildLinkNode* node = entry->shipList; node != NULL; node = node->next) {
       ++childCount;
     }
   }
@@ -417,46 +413,45 @@ bool TNavyMgr::CommitForce(TTaskForce* entry) {
     return false;
   }
 
-  if (entry->previousForce != nullptr) {
+  if (entry->previousForce != NULL) {
     entry->previousForce->nextForce = entry->nextForce;
   }
-  if (entry->nextForce != nullptr) {
+  if (entry->nextForce != NULL) {
     entry->nextForce->previousForce = entry->previousForce;
   }
-  entry->previousForce = nullptr;
+  entry->previousForce = NULL;
   entry->nextForce = orderQueueHead;
-  if (orderQueueHead != nullptr) {
+  if (orderQueueHead != NULL) {
     orderQueueHead->previousForce = entry;
   }
   orderQueueHead = entry;
   return true;
 }
 
-// Mac oracle: ForgetForce.
 // FUNCTION: IMPERIALISM 0x00557120
 void TNavyMgr::ForgetForce(TTaskForce* entry) {
-  if (this != nullptr && orderQueueHead == entry) {
+  if (this != NULL && orderQueueHead == entry) {
     orderQueueHead = entry->nextForce;
   }
-  if (entry->previousForce != nullptr) {
+  if (entry->previousForce != NULL) {
     entry->previousForce->nextForce = entry->nextForce;
   }
-  if (entry->nextForce != nullptr) {
+  if (entry->nextForce != NULL) {
     entry->nextForce->previousForce = entry->previousForce;
   }
-  entry->previousForce = nullptr;
-  entry->nextForce = nullptr;
+  entry->previousForce = NULL;
+  entry->nextForce = NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x00557170
 short TNavyMgr::GetInvasionCapacity(short nationSlot, Province* provinceTarget,
                                     TZone* contextFilter) {
   int total = 0;
-  for (TTaskForce* order = orderQueueHead; order != nullptr; order = order->nextForce) {
+  for (TTaskForce* order = orderQueueHead; order != NULL; order = order->nextForce) {
     if (order->nation == nationSlot && order->shipOrders == 5 && order->target == provinceTarget &&
-        (contextFilter == nullptr || order->location == contextFilter)) {
+        (contextFilter == NULL || order->location == contextFilter)) {
       int sum = 0;
-      for (TMapOrderChildLinkNode* item = order->shipList; item != nullptr; item = item->next) {
+      for (TMapOrderChildLinkNode* item = order->shipList; item != NULL; item = item->next) {
         TShip* ship = item->payload;
         short contribution = 0;
         if (ship->strength > 0) {
@@ -467,11 +462,11 @@ short TNavyMgr::GetInvasionCapacity(short nationSlot, Province* provinceTarget,
       total += sum;
     }
   }
-  return static_cast<short>(total);
+  return total;
 }
 
 // FUNCTION: IMPERIALISM 0x00557210
-void TNavyMgr::RemoveOrdersByNationFromPrimarySecondaryAndTaskForceLists(short nationSlot) {
+void TNavyMgr::FreeShipsOfNation(short nationSlot) {
   if (g_pNavyPrimaryOrderListHead != 0) {
     TShip* node = g_pNavyPrimaryOrderListHead;
     for (;;) {
@@ -511,21 +506,21 @@ void TNavyMgr::RemoveOrdersByNationFromPrimarySecondaryAndTaskForceLists(short n
 
 // FUNCTION: IMPERIALISM 0x00557560
 void TNavyMgr::MakeSureAllShipsHaveOrders() {
-  g_pActiveMapOrderContext->EnsureSelectedTaskForceForOrderOwnerAndRefresh(0);
+  g_pActiveMapOrderContext->AssembleUIForce(0);
   TZone* zone = g_pMapActionContextListHead;
   if (zone == 0) {
     return;
   }
   do {
-    for (short nation = 0; nation < 7; ++nation) {
+    for (short nation = 0; nation < kMajorNationCount; ++nation) {
       if (g_apTerrainTypeDescriptorTable[nation] == 0) {
         continue;
       }
-      TTaskForce* entry = zone->CreateTaskForceFromNavyOrdersForNationIfEligible(nation);
+      TTaskForce* entry = zone->AssembleTaskForce(nation);
       if (entry == 0) {
         continue;
       }
-      if (zone->QueryPortZoneCapability()) {
+      if (zone->IsPortZone()) {
         TMapOrderChildLinkNode* node = entry->shipList;
         if (node != 0) {
           do {
@@ -536,7 +531,7 @@ void TNavyMgr::MakeSureAllShipsHaveOrders() {
         }
         entry->shipOrders = 8;
         entry->CommitToOrders();
-        entry = zone->CreateTaskForceFromNavyOrdersForNationIfEligible(nation);
+        entry = zone->AssembleTaskForce(nation);
       }
       if (entry == 0) {
         continue;
@@ -548,12 +543,12 @@ void TNavyMgr::MakeSureAllShipsHaveOrders() {
           node = node->next;
         } while (node != 0);
       }
-      if (entry->location->QueryPortZoneCapability()) {
+      if (entry->location->IsPortZone()) {
         entry->shipOrders = 7;
         entry->FreeAvailables();
         entry->AssertValid();
         if (g_pNavyOrderManager->CommitForce(entry)) {
-          g_pActiveMapOrderContext->FinalizeQueuedMapOrderEntry(entry);
+          g_pActiveMapOrderContext->CommitForce(entry);
         }
       } else {
         node = entry->shipList;
@@ -564,8 +559,8 @@ void TNavyMgr::MakeSureAllShipsHaveOrders() {
             node = node->next;
           } else {
             node->payload->SetTaskForce(0);
-            short bucketIndex = static_cast<short>(
-                g_NavyOrderResourceDescriptorTable[node->payload->type].ToolbarSlot());
+            short bucketIndex =
+                g_NavyOrderResourceDescriptorTable[node->payload->type].ToolbarSlot();
             short* bucketCounter = &entry->shipCountsByToolbarSlot[bucketIndex];
             --*bucketCounter;
             if (node == entry->shipList) {
@@ -580,17 +575,17 @@ void TNavyMgr::MakeSureAllShipsHaveOrders() {
         }
         entry->AssertValid();
         if (g_pNavyOrderManager->CommitForce(entry)) {
-          g_pActiveMapOrderContext->FinalizeQueuedMapOrderEntry(entry);
+          g_pActiveMapOrderContext->CommitForce(entry);
         }
       }
     }
-    zone = zone->prev18;
+    zone = zone->prevZone;
   } while (zone != 0);
 }
 
 // FUNCTION: IMPERIALISM 0x005577b0
 void TNavyMgr::PrepareToCarryOutAllOrders(short phaseId) {
-  for (int provinceIndex = 0; provinceIndex < 0x180; ++provinceIndex) {
+  for (int provinceIndex = 0; provinceIndex < kProvinceCount; ++provinceIndex) {
     Province* record = &g_pGlobalMapState->cityScoreTable[provinceIndex];
     if (record->exploredByNationMask != 0) {
       record->exploredByNationMask = 0;
@@ -606,7 +601,7 @@ void TNavyMgr::PrepareToCarryOutAllOrders(short phaseId) {
   MakeSureAllShipsHaveOrders();
 
   TTaskForce* head = orderQueueHead;
-  if (head != nullptr) {
+  if (head != NULL) {
     TTaskForce* following = head->nextForce;
     head->defeated = 0;
     following->RechargeAll();
@@ -615,23 +610,22 @@ void TNavyMgr::PrepareToCarryOutAllOrders(short phaseId) {
 
 // FUNCTION: IMPERIALISM 0x005578a0
 void TNavyMgr::CarryOutOrders() {
-  if (pendingOrderEntry != nullptr) {
+  if (pendingOrderEntry != NULL) {
     pendingOrderEntry->Free();
-    pendingOrderEntry = nullptr;
+    pendingOrderEntry = NULL;
   }
 
   // Pass A: 3/4-kind entries vs a matching-context 6-kind entry.
   {
-    for (TTaskForce* entry = orderQueueHead; entry != nullptr; entry = entry->nextForce) {
-      if (!(entry->shipOrders == 3 || entry->shipOrders == 4))
+    for (TTaskForce* entry = orderQueueHead; entry != NULL; entry = entry->nextForce) {
+      if (entry->shipOrders != 3 && entry->shipOrders != 4)
         continue;
       if (entry->defeated != 0)
         continue;
-      for (TTaskForce* other = orderQueueHead; other != nullptr; other = other->nextForce) {
+      for (TTaskForce* other = orderQueueHead; other != NULL; other = other->nextForce) {
         if (other->location != entry->location)
           continue;
-        if (!g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(other->nation,
-                                                                                  entry->nation)) {
+        if (!g_pDiplomacyTurnStateManager->AreInEstablishedWar(other->nation, entry->nation)) {
           continue;
         }
         if (other->shipOrders != 6)
@@ -651,14 +645,13 @@ void TNavyMgr::CarryOutOrders() {
 
   // Pass B: 6-kind entries vs a 1-kind entry sharing a location or target zone.
   {
-    for (TTaskForce* entry = orderQueueHead; entry != nullptr; entry = entry->nextForce) {
+    for (TTaskForce* entry = orderQueueHead; entry != NULL; entry = entry->nextForce) {
       if (entry->shipOrders != 6)
         continue;
       if (entry->defeated != 0)
         continue;
-      for (TTaskForce* other = orderQueueHead; other != nullptr; other = other->nextForce) {
-        if (!g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(other->nation,
-                                                                                  entry->nation)) {
+      for (TTaskForce* other = orderQueueHead; other != NULL; other = other->nextForce) {
+        if (!g_pDiplomacyTurnStateManager->AreInEstablishedWar(other->nation, entry->nation)) {
           continue;
         }
         bool ownerMatch =
@@ -681,7 +674,7 @@ void TNavyMgr::CarryOutOrders() {
 
   // Pass C: apply type-1 execution effects directly.
   {
-    for (TTaskForce* entry = orderQueueHead; entry != nullptr; entry = entry->nextForce) {
+    for (TTaskForce* entry = orderQueueHead; entry != NULL; entry = entry->nextForce) {
       if (entry->shipOrders == 1 && entry->defeated == 0) {
         entry->CarryOutOrders();
       }
@@ -689,14 +682,13 @@ void TNavyMgr::CarryOutOrders() {
   }
 
   {
-    for (TTaskForce* entry = orderQueueHead; entry != nullptr; entry = entry->nextForce) {
-      if (!(entry->shipOrders == 3 || entry->shipOrders == 4))
+    for (TTaskForce* entry = orderQueueHead; entry != NULL; entry = entry->nextForce) {
+      if (entry->shipOrders != 3 && entry->shipOrders != 4)
         continue;
       if (entry->defeated != 0)
         continue;
-      for (TTaskForce* other = orderQueueHead; other != nullptr; other = other->nextForce) {
-        if (!g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(other->nation,
-                                                                                  entry->nation)) {
+      for (TTaskForce* other = orderQueueHead; other != NULL; other = other->nextForce) {
+        if (!g_pDiplomacyTurnStateManager->AreInEstablishedWar(other->nation, entry->nation)) {
           continue;
         }
         if (other->location != entry->location)
@@ -717,14 +709,13 @@ void TNavyMgr::CarryOutOrders() {
   }
 
   {
-    for (TTaskForce* entry = orderQueueHead; entry != nullptr; entry = entry->nextForce) {
+    for (TTaskForce* entry = orderQueueHead; entry != NULL; entry = entry->nextForce) {
       if (entry->shipOrders != 1)
         continue;
       if (entry->defeated != 0)
         continue;
-      for (TTaskForce* other = orderQueueHead; other != nullptr; other = other->nextForce) {
-        if (!g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(other->nation,
-                                                                                  entry->nation)) {
+      for (TTaskForce* other = orderQueueHead; other != NULL; other = other->nextForce) {
+        if (!g_pDiplomacyTurnStateManager->AreInEstablishedWar(other->nation, entry->nation)) {
           continue;
         }
         if (other->location != entry->location)
@@ -744,7 +735,7 @@ void TNavyMgr::CarryOutOrders() {
               static_cast<short>(entry->GetDeciSpeed() + 0x32 - other->GetDeciSpeed());
           int totalChildren = other->CountShips() + entry->CountShips();
           if (totalChildren > 10)
-            threshold = static_cast<short>(threshold + (totalChildren - 10));
+            threshold += (totalChildren - 10);
           proceed = (rand() % 100) < threshold;
         }
 
@@ -763,30 +754,30 @@ void TNavyMgr::CarryOutOrders() {
 
   // Pass F: apply type-5/8 execution effects directly.
   {
-    for (TTaskForce* entry = orderQueueHead; entry != nullptr; entry = entry->nextForce) {
+    for (TTaskForce* entry = orderQueueHead; entry != NULL; entry = entry->nextForce) {
       if ((entry->shipOrders == 5 || entry->shipOrders == 8) && entry->defeated == 0) {
         entry->CarryOutOrders();
       }
     }
   }
 
-  ProcessNationMapOrderInteractionsAndApplyOutcomes(1);
-  ProcessNationMapOrderInteractionsAndApplyOutcomes(2);
+  ResolveNavalInteractions(1);
+  ResolveNavalInteractions(2);
   orderQueueHead = orderQueueHead->RemoveStragglers();
 
-  for (TShip* ship = g_pNavyPrimaryOrderListHead; ship != nullptr; ship = ship->next) {
+  for (TShip* ship = g_pNavyPrimaryOrderListHead; ship != NULL; ship = ship->next) {
     if (ship->selection == 1) {
       ship->selection = 0;
     }
   }
 
-  g_pActiveMapOrderContext->RefreshMapActionContextNationOverlaysAndOrderRanks();
+  g_pActiveMapOrderContext->UpdateOccupants();
 }
 
 // FUNCTION: IMPERIALISM 0x00557e10
 TTaskForce* TNavyMgr::AssignEscorts(short requiredCount, short chancePercent) {
   TTaskForce* entry = orderQueueHead;
-  while (entry != nullptr) {
+  while (entry != NULL) {
     if (entry->nation == requiredCount) {
       bool isEscortOrder = entry->shipOrders == 7;
       if (isEscortOrder) {
@@ -796,8 +787,8 @@ TTaskForce* TNavyMgr::AssignEscorts(short requiredCount, short chancePercent) {
     entry = entry->nextForce;
   }
 
-  if (entry != nullptr) {
-    for (TMapOrderChildLinkNode* node = entry->shipList; node != nullptr; node = node->next) {
+  if (entry != NULL) {
+    for (TMapOrderChildLinkNode* node = entry->shipList; node != NULL; node = node->next) {
       TShip* child = node->payload;
       bool active;
       bool isUnderStrength =
@@ -815,11 +806,11 @@ TTaskForce* TNavyMgr::AssignEscorts(short requiredCount, short chancePercent) {
 }
 
 IMPERIALISM_BEGIN_RETAIL_UNINITIALIZED_READ
+
 // FUNCTION: IMPERIALISM 0x00557f10
-char TNavyMgr::TryMerchantInterception(
-    TMapOrderInteractionSelection* outResult, TZone* portZoneContext, short nation,
-    short offerAmount) {
-  short portOwnerNation = portZoneContext->GetPortZoneOwnerNationCodeFromMissionField48();
+bool TNavyMgr::TryMerchantInterception(TMapOrderInteractionSelection* outResult,
+                                       TZone* portZoneContext, short nation, short offerAmount) {
+  short portOwnerNation = portZoneContext->GetPortOwnerNation();
   TGreatPower* nationState = g_apNationStates[nation];
   short remainingTradeCapacity =
       static_cast<short>(nationState->merchantCapacity - nationState->availableMerchantCapacity);
@@ -828,7 +819,7 @@ char TNavyMgr::TryMerchantInterception(
                               : static_cast<short>((offerAmount * 100) / remainingTradeCapacity);
 
   TTaskForce* nationEntry = orderQueueHead;
-  while (nationEntry != nullptr) {
+  while (nationEntry != NULL) {
     if (nationEntry->nation == nation) {
       bool isEscortOrder = nationEntry->shipOrders == 7;
       if (isEscortOrder) {
@@ -837,8 +828,8 @@ char TNavyMgr::TryMerchantInterception(
     }
     nationEntry = nationEntry->nextForce;
   }
-  if (nationEntry != nullptr) {
-    for (TMapOrderChildLinkNode* node = nationEntry->shipList; node != nullptr; node = node->next) {
+  if (nationEntry != NULL) {
+    for (TMapOrderChildLinkNode* node = nationEntry->shipList; node != NULL; node = node->next) {
       TShip* child = node->payload;
       bool active;
       if (child->strength < g_NavyOrderResourceDescriptorTable[child->type].HullPoints() ||
@@ -851,7 +842,7 @@ char TNavyMgr::TryMerchantInterception(
     }
   }
 
-  for (TTaskForce* entry = orderQueueHead; entry != nullptr; entry = entry->nextForce) {
+  for (TTaskForce* entry = orderQueueHead; entry != NULL; entry = entry->nextForce) {
     if (entry->defeated != 0) {
       continue;
     }
@@ -859,7 +850,7 @@ char TNavyMgr::TryMerchantInterception(
       continue;
     }
 
-    short shipOrders = static_cast<short>(entry->shipOrders);
+    short shipOrders = entry->shipOrders;
     bool contextMatch = shipOrders == 6 && entry->target == portZoneContext;
     bool activeContextMatch = false;
     if (shipOrders == 3) {
@@ -867,48 +858,43 @@ char TNavyMgr::TryMerchantInterception(
       activeContextMatch = (entry->location == *slot);
     }
 
-    bool relatedToNation =
-        entry->nation != nation &&
-        g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(entry->nation, nation);
-    bool relatedToPortOwner = portOwnerNation >= 7 && entry->shipOrders == 6 &&
-                              g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(
-                                  entry->nation, portOwnerNation);
+    bool relatedToNation = entry->nation != nation &&
+                           g_pDiplomacyTurnStateManager->AreInEstablishedWar(entry->nation, nation);
+    bool relatedToPortOwner =
+        portOwnerNation >= 7 && entry->shipOrders == 6 &&
+        g_pDiplomacyTurnStateManager->AreInEstablishedWar(entry->nation, portOwnerNation);
 
     if (!(contextMatch || activeContextMatch) || !(relatedToNation || relatedToPortOwner)) {
       continue;
     }
 
     int thresholdBase = shipOrders == 6 ? 0x32 : 0x14;
-    short activeChildRating =
-        static_cast<short>(CalculateActiveChildAverageDescriptorWeightX10(entry->shipList));
-    TCity* nationCity = nationState != nullptr ? nationState->city : nullptr;
-    short cityWeight1 =
-        static_cast<short>(nationCity->ComputeAverageWeightWord1TimesTenFromResourceCounts());
-    short cityWeight0 =
-        static_cast<short>(nationCity->ComputeAverageWeightWord0TimesTenFromResourceCounts());
+    short activeChildRating = static_cast<short>(GetAverageShipWeight(entry->shipList));
+    TCity* nationCity = nationState != NULL ? nationState->city : NULL;
+    short cityWeight1 = nationCity->GetMerchantMarineDeciSpeed();
+    short cityWeight0 = nationCity->GetMerchantMarineAverageCargoHold();
     short offerPerCityWeight = cityWeight0;
     if (offerPerCityWeight > 0) {
       offerPerCityWeight = static_cast<short>(offerAmount / offerPerCityWeight);
     }
 
     int activeNationChildren = 0;
-    if (nationEntry != nullptr) {
-      for (TMapOrderChildLinkNode* node = nationEntry->shipList; node != nullptr;
-           node = node->next) {
+    if (nationEntry != NULL) {
+      for (TMapOrderChildLinkNode* node = nationEntry->shipList; node != NULL; node = node->next) {
         if (node->active != 0) {
           ++activeNationChildren;
         }
       }
     }
     int entryChildren = CountMapOrderChildren(entry->shipList);
-    int threshold = entryChildren + activeNationChildren + thresholdBase +
-                    (activeChildRating - cityWeight1) + offerPerCityWeight - 10;
-    if (rand() % 100 >= static_cast<short>(threshold)) {
+    short threshold = entryChildren + activeNationChildren + thresholdBase +
+                      (activeChildRating - cityWeight1) + offerPerCityWeight - 10;
+    if (rand() % 100 >= threshold) {
       continue;
     }
 
     bool eligible;
-    bool nationEntryUnavailable = nationEntry == nullptr;
+    bool nationEntryUnavailable = nationEntry == NULL;
     if (!nationEntryUnavailable) {
       int queuedShipCount =
           nationEntry->shipCountsByToolbarSlot[0] + nationEntry->shipCountsByToolbarSlot[1] +
@@ -917,32 +903,31 @@ char TNavyMgr::TryMerchantInterception(
     }
     if (!nationEntryUnavailable) {
       TMapOrderChildLinkNode* activeNode = nationEntry->shipList;
-      while (activeNode != nullptr && activeNode->active == 0) {
+      while (activeNode != NULL && activeNode->active == 0) {
         activeNode = activeNode->next;
       }
-      nationEntryUnavailable = activeNode == nullptr;
+      nationEntryUnavailable = activeNode == NULL;
     }
 
     if (nationEntryUnavailable) {
       eligible = true;
-    } else if (g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(
-                   nation, entry->nation)) {
+    } else if (g_pDiplomacyTurnStateManager->AreInEstablishedWar(nation, entry->nation)) {
       int candidateStrength = 0;
-      for (TMapOrderChildLinkNode* candidateNode = entry->shipList; candidateNode != nullptr;
+      for (TMapOrderChildLinkNode* candidateNode = entry->shipList; candidateNode != NULL;
            candidateNode = candidateNode->next) {
         candidateStrength += candidateNode->payload->GetBattleStrengthRating();
       }
       int orderTypePriority[3] = {200, 100, 50};
-      short nationStrength = static_cast<short>(nationEntry->GetBattleStrengthRating());
+      short nationStrength = nationEntry->GetBattleStrengthRating();
       if (static_cast<short>(candidateStrength) * 100 <
           orderTypePriority[entry->aggression] * nationStrength) {
         eligible = false;
         MapOrderBattleSnapshot snapshot;
         snapshot.childCount[0] = 0;
         snapshot.childCount[1] = 0;
-        snapshot.childRecords[0] = nullptr;
-        snapshot.childRecords[1] = nullptr;
-        snapshot.reportKind04 = kMapContextReportSeaBattle;
+        snapshot.childRecords[0] = NULL;
+        snapshot.childRecords[1] = NULL;
+        snapshot.reportKind = kMapContextReportSeaBattle;
         snapshot.targetObject = entry->location;
         snapshot.displayedParticipantIndex = 0;
         snapshot.reportParticipantIndex = 1;
@@ -958,21 +943,20 @@ char TNavyMgr::TryMerchantInterception(
              (g_pSimMgr->GetPlayerCountry() != entry->nation &&
               g_pSimMgr->GetPlayerCountry() != nationEntry->nation))) {
           g_pNavyOrderManager->ResolveStrategicBattle(entry, nationEntry);
-          survivingEntry = nullptr;
+          survivingEntry = NULL;
         }
         eligible = survivingEntry == entry;
       }
     } else {
       int nationStrength = 0;
       for (TMapOrderChildLinkNode* nationStrengthNode = nationEntry->shipList;
-           nationStrengthNode != nullptr; nationStrengthNode = nationStrengthNode->next) {
-        nationStrength += CalculateMapOrderInteractionShipStrength(nationStrengthNode->payload);
+           nationStrengthNode != NULL; nationStrengthNode = nationStrengthNode->next) {
+        nationStrength += GetForceStrength(nationStrengthNode->payload);
       }
       int candidateStrength = 0;
       for (TMapOrderChildLinkNode* candidateStrengthNode = entry->shipList;
-           candidateStrengthNode != nullptr; candidateStrengthNode = candidateStrengthNode->next) {
-        candidateStrength +=
-            CalculateMapOrderInteractionShipStrength(candidateStrengthNode->payload);
+           candidateStrengthNode != NULL; candidateStrengthNode = candidateStrengthNode->next) {
+        candidateStrength += GetForceStrength(candidateStrengthNode->payload);
       }
       eligible = nationStrength * 3 < candidateStrength;
     }
@@ -985,12 +969,11 @@ char TNavyMgr::TryMerchantInterception(
     outResult->offerNationCode = entry->nation;
     outResult->selectedEntry = entry;
     outResult->directionFlags = flags;
-    if (!g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(nation,
-                                                                              entry->nation)) {
-      return 1;
+    if (!g_pDiplomacyTurnStateManager->AreInEstablishedWar(nation, entry->nation)) {
+      return true;
     }
-    short roll = static_cast<short>(rand() % 100);
-    short bias = static_cast<short>(entryChildren + 10);
+    short roll = rand() % 100;
+    short bias = entryChildren + 10;
     if (roll >= bias) {
       if (roll < bias * 2) {
         outResult->directionFlags |= 1;
@@ -998,32 +981,32 @@ char TNavyMgr::TryMerchantInterception(
     } else {
       outResult->directionFlags |= 2;
     }
-    return 1;
+    return true;
   }
-  return 0;
+  return false;
 }
 IMPERIALISM_END_RETAIL_UNINITIALIZED_READ
 
 // FUNCTION: IMPERIALISM 0x00558960
-void TNavyMgr::ProcessNationMapOrderInteractionsAndApplyOutcomes(short mode) {
+void TNavyMgr::ResolveNavalInteractions(short mode) {
   for (short nation = 0; nation <= 6; ++nation) {
-    if (g_apTerrainTypeDescriptorTable[nation] == nullptr) {
+    if (g_apTerrainTypeDescriptorTable[nation] == NULL) {
       continue;
     }
     TGreatPower* state = g_apNationStates[nation];
-    TCity* city = (state != nullptr) ? state->city : nullptr;
-    if (city == nullptr) {
+    TCity* city = (state != NULL) ? state->city : NULL;
+    if (city == NULL) {
       continue;
     }
-    for (short slot = 0; slot < 0x11; ++slot) {
-      short entryCount = state->GetTrackedSlotEntryCountLow(slot);
+    for (short slot = 0; slot < 17; ++slot) {
+      short entryCount = state->GetNumDealsIn(slot);
       for (short ordinal = 1; ordinal <= entryCount; ++ordinal) {
         short entryKind = 0;
         short entryValue = 0;
         short entryTargetNation = 0;
         int entryPayload = 0;
-        state->GetDealInfo(slot, ordinal, &entryKind, &entryValue,
-                                          &entryTargetNation, &entryPayload);
+        state->GetDealInfo(slot, ordinal, &entryKind, &entryValue, &entryTargetNation,
+                           &entryPayload);
         if (entryValue == 0) {
           continue;
         }
@@ -1032,11 +1015,9 @@ void TNavyMgr::ProcessNationMapOrderInteractionsAndApplyOutcomes(short mode) {
         short acceptNation = (entryKind == kTrackedSlotOfferEntry) ? entryTargetNation : nation;
 
         short contextNation = (mode == 1) ? nation : entryTargetNation;
-        TZone* portZoneContext =
-            g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(contextNation);
+        TZone* portZoneContext = g_pActiveMapOrderContext->GetPortZone(contextNation);
         TMapOrderInteractionSelection selection;
-        char eligible = TryMerchantInterception(
-            &selection, portZoneContext, nation, entryValue);
+        bool eligible = TryMerchantInterception(&selection, portZoneContext, nation, entryValue);
         if (eligible == 0) {
           continue;
         }
@@ -1044,13 +1025,13 @@ void TNavyMgr::ProcessNationMapOrderInteractionsAndApplyOutcomes(short mode) {
         MapOrderBattleSnapshot snapshot;
         snapshot.childCount[0] = 0;
         snapshot.childCount[1] = 0;
-        snapshot.childRecords[0] = nullptr;
-        snapshot.childRecords[1] = nullptr;
+        snapshot.childRecords[0] = NULL;
+        snapshot.childRecords[1] = NULL;
         snapshot.nationIds[0] = static_cast<unsigned char>(selection.offerNationCode);
         snapshot.nationIds[1] = static_cast<unsigned char>(nation);
         snapshot.reportParticipantIndex = 0;
         snapshot.displayedParticipantIndex = 0;
-        snapshot.reportKind04 = kMapContextReportMerchantInterception;
+        snapshot.reportKind = kMapContextReportMerchantInterception;
         snapshot.targetObject = selection.selectedEntry->location;
 
         CString labelScratch;
@@ -1097,23 +1078,23 @@ void TNavyMgr::ProcessNationMapOrderInteractionsAndApplyOutcomes(short mode) {
         short transferredWeight = 0;
         int strengthDelta = entryValue;
         if ((directionFlags & 3) != 0) {
-          short drawnCounts[0x0e] = {0};
-          transferredWeight = static_cast<short>(
-              city->AllocateRandomResourceCountsWithinWeightBudget(entryValue, drawnCounts));
+          short drawnCounts[14] = {0};
+          transferredWeight =
+              static_cast<short>(city->PickRandomMerchantVictims(entryValue, drawnCounts));
           if (transferredWeight != 0) {
             strengthDelta = static_cast<int>(transferredWeight) * 3 + entryValue;
 
             if (passMismatch) {
-              if (offerNation < 7) {
+              if (offerNation < kMajorNationCount) {
                 g_apNationStates[offerNation]->AddPurchasedItemAmount(
                     slot, static_cast<short>(-transferredWeight));
               }
               movedTrackedCounter = true;
             }
 
-            short detailCount = static_cast<short>(transferredWeight + 1);
+            short detailCount = transferredWeight + 1;
             if (passMismatch && (directionFlags & 2) != 0) {
-              detailCount = static_cast<short>(detailCount + 1);
+              ++detailCount;
             }
             snapshot.childCount[1] = detailCount;
             snapshot.childRecords[1] = new MapOrderBattleSideChildRecord[detailCount];
@@ -1126,11 +1107,11 @@ void TNavyMgr::ProcessNationMapOrderInteractionsAndApplyOutcomes(short mode) {
                 continue;
               }
               if (resourceList.Compare(g_szEmptyString) != 0) {
-                resourceList += g_szListSeparator_00695760;
+                resourceList += g_szListSeparator;
               }
               CString resourceLabel;
-              FormatLocalizedCommodityCountLabelByIndex(
-                  &resourceLabel, static_cast<unsigned int>(resourceType), resourceCount);
+              FormatCommodityCount(&resourceLabel, static_cast<unsigned int>(resourceType),
+                                   resourceCount);
               resourceList += resourceLabel;
 
               for (int unit = 0; unit < resourceCount; ++unit) {
@@ -1145,8 +1126,8 @@ void TNavyMgr::ProcessNationMapOrderInteractionsAndApplyOutcomes(short mode) {
             CString resourceActionText;
             g_pSimMgr->GetString(0x273c, static_cast<short>(2 - ((directionFlags >> 1) & 1)),
                                  &resourceActionText);
-            CString resourceSummary = s_szLineBreak_00695880 + resourceActionText +
-                                      s_szSpaceSeparator_00695794 + resourceList;
+            CString resourceSummary =
+                s_szLineBreak + resourceActionText + s_szSpaceSeparator + resourceList;
             AppendCStringIntoFixedBuffer(snapshot.overlayLabel[1].data, 0xff,
                                          static_cast<LPCSTR>(resourceSummary));
 
@@ -1158,9 +1139,9 @@ void TNavyMgr::ProcessNationMapOrderInteractionsAndApplyOutcomes(short mode) {
                 g_pSimMgr->GetCommodityName(slot, &transferredCommodityName);
                 CString transferredActionText;
                 g_pSimMgr->GetString(0x273c, 3, &transferredActionText);
-                CString transferredSummary = s_szLineBreak_00695880 + transferredActionText +
-                                             s_szSpaceSeparator_00695794 + transferredText +
-                                             s_szSpaceSeparator_00695794 + transferredCommodityName;
+                CString transferredSummary = s_szLineBreak + transferredActionText +
+                                             s_szSpaceSeparator + transferredText +
+                                             s_szSpaceSeparator + transferredCommodityName;
                 AppendCStringIntoFixedBuffer(snapshot.overlayLabel[1].data, 0xff,
                                              static_cast<LPCSTR>(transferredSummary));
 
@@ -1174,9 +1155,9 @@ void TNavyMgr::ProcessNationMapOrderInteractionsAndApplyOutcomes(short mode) {
                    ++resourceType2) {
                 if (drawnCounts[resourceType2] != 0) {
                   g_apNationStates[selection.offerNationCode]
-                      ->city->orderCountByType5c[resourceType2] =
+                      ->city->orderCountByType[resourceType2] =
                       static_cast<short>(g_apNationStates[selection.offerNationCode]
-                                             ->city->orderCountByType5c[resourceType2] +
+                                             ->city->orderCountByType[resourceType2] +
                                          drawnCounts[resourceType2]);
                 }
               }
@@ -1200,8 +1181,8 @@ void TNavyMgr::ProcessNationMapOrderInteractionsAndApplyOutcomes(short mode) {
         interaction.detailIdentity = kControlTagRupt; // 'rupt'
 
         int selectedChildCount = CountMapOrderChildren(selection.selectedEntry->shipList);
-        if (selection.selectedEntry->flagship != nullptr &&
-            selection.selectedEntry->flagship->admiral != nullptr) {
+        if (selection.selectedEntry->flagship != NULL &&
+            selection.selectedEntry->flagship->admiral != NULL) {
           TAdmiral* admiral = selection.selectedEntry->flagship->admiral;
           admiral->experiencePoints = static_cast<short>(admiral->experiencePoints + strengthDelta);
           if (admiral->experiencePoints >= 500) {
@@ -1209,9 +1190,9 @@ void TNavyMgr::ProcessNationMapOrderInteractionsAndApplyOutcomes(short mode) {
           }
         }
         if (selectedChildCount > 0) {
-          short childStrengthDelta = static_cast<short>((strengthDelta * 3) / selectedChildCount);
+          short childStrengthDelta = (strengthDelta * 3) / selectedChildCount;
           for (TMapOrderChildLinkNode* childNode = selection.selectedEntry->shipList;
-               childNode != nullptr; childNode = childNode->next) {
+               childNode != NULL; childNode = childNode->next) {
             TShip* ship = childNode->payload;
             ship->experience = static_cast<short>(ship->experience + childStrengthDelta);
             if (ship->experience >= 500) {
@@ -1232,7 +1213,7 @@ void TNavyMgr::ProcessNationMapOrderInteractionsAndApplyOutcomes(short mode) {
         }
         int selectedChildIndex = 0;
         for (TMapOrderChildLinkNode* selectedNode = selection.selectedEntry->shipList;
-             selectedNode != nullptr; selectedNode = selectedNode->next) {
+             selectedNode != NULL; selectedNode = selectedNode->next) {
           TShip* selectedShip = selectedNode->payload;
           MapOrderBattleSideChildRecord& detail = snapshot.childRecords[0][selectedChildIndex];
           detail.resourceType = selectedShip->type;
@@ -1250,34 +1231,30 @@ void TNavyMgr::ProcessNationMapOrderInteractionsAndApplyOutcomes(short mode) {
           int treasuryDelta = static_cast<int>(entryValue) * entryPayload;
           g_apTerrainTypeDescriptorTable[acceptNation]->AddToTreasury(-treasuryDelta);
           g_apTerrainTypeDescriptorTable[offerNation]->AddToTreasury(treasuryDelta);
-          if (offerNation < 7) {
+          if (offerNation < kMajorNationCount) {
             g_apNationStates[offerNation]->budgetPoolDelta -= treasuryDelta;
           }
-          if (acceptNation < 7) {
+          if (acceptNation < kMajorNationCount) {
             g_apNationStates[acceptNation]->budgetPoolBase -= treasuryDelta;
           }
         }
 
-        if (matchesOfferPass && acceptNation < 7) {
+        if (matchesOfferPass && acceptNation < kMajorNationCount) {
           g_apNationStates[acceptNation]->AddPurchasedItemAmount(slot, entryValue);
         }
 
-        if (acceptNation < 7) {
+        if (acceptNation < kMajorNationCount) {
           if (movedTrackedCounter) {
-            g_apNationStates[acceptNation]->AssignPayloadToTrackedSlotEntryMatchingField2(
-                slot, offerNation, -123456);
+            g_apNationStates[acceptNation]->DealInterupted(slot, offerNation, -123456);
           } else if (matchesOfferPass) {
-            g_apNationStates[acceptNation]->AssignPayloadToTrackedSlotEntryMatchingField2(
-                slot, offerNation, -123457);
+            g_apNationStates[acceptNation]->DealInterupted(slot, offerNation, -123457);
           }
         }
-        if (offerNation < 7) {
+        if (offerNation < kMajorNationCount) {
           if (movedTrackedCounter) {
-            g_apNationStates[offerNation]->AssignPayloadToTrackedSlotEntryMatchingField2(
-                slot, acceptNation, -123456);
+            g_apNationStates[offerNation]->DealInterupted(slot, acceptNation, -123456);
           } else if (matchesOfferPass) {
-            g_apNationStates[offerNation]->AssignPayloadToTrackedSlotEntryMatchingField2(
-                slot, acceptNation, -123459);
+            g_apNationStates[offerNation]->DealInterupted(slot, acceptNation, -123459);
           }
         }
       }
@@ -1299,16 +1276,16 @@ unsigned short TNavyMgr::SelectionCursor(short nTileIndex, int nInputFlags) {
   }
 
   TTaskForce* entry = GetActiveMapOrderEntry();
-  if (entry == nullptr) {
+  if (entry == NULL) {
     return g_awMapContextActionLabelTokenByCommand[0];
   }
 
   if (g_pGlobalMapState->terrainStateTable[nTileIndex].GetTerrainKind() == kStrategicTerrainWater) {
-    TZone* context = g_pActiveMapOrderContext->GetLinkedZoneForSeaTile(nTileIndex);
+    TZone* context = g_pActiveMapOrderContext->GetZoneAt(nTileIndex);
     bool canResolve = false;
-    if (context != nullptr && !entry->IsEmpty()) {
+    if (context != NULL && !entry->IsEmpty()) {
       bool hasActiveChild = false;
-      for (TMapOrderChildLinkNode* node = entry->shipList; node != nullptr; node = node->next) {
+      for (TMapOrderChildLinkNode* node = entry->shipList; node != NULL; node = node->next) {
         if (node->active != 0) {
           hasActiveChild = true;
           break;
@@ -1316,7 +1293,7 @@ unsigned short TNavyMgr::SelectionCursor(short nTileIndex, int nInputFlags) {
       }
       if (hasActiveChild) {
         unsigned short minimumWeight = 10000;
-        for (TMapOrderChildLinkNode* node = entry->shipList; node != nullptr; node = node->next) {
+        for (TMapOrderChildLinkNode* node = entry->shipList; node != NULL; node = node->next) {
           if (node->active != 0) {
             TShip* ship = node->payload;
             short weight = g_NavyOrderResourceDescriptorTable[ship->type].SailingSpeed();
@@ -1326,7 +1303,7 @@ unsigned short TNavyMgr::SelectionCursor(short nTileIndex, int nInputFlags) {
           }
         }
         short threshold = minimumWeight != 10000 ? static_cast<short>(minimumWeight) : 0;
-        short distance = entry->location->GetCachedMapActionContextDistanceOrRecompute(context);
+        short distance = entry->location->GetDistanceTo(context);
         canResolve = distance <= threshold;
       }
     }
@@ -1337,20 +1314,20 @@ unsigned short TNavyMgr::SelectionCursor(short nTileIndex, int nInputFlags) {
   } else {
     Province* province = GetProvinceByTileIndex(nTileIndex);
     bool canResolve = false;
-    if (province != nullptr) {
+    if (province != NULL) {
       short* queuedCounts = entry->shipCountsByToolbarSlot;
       if (queuedCounts[0] + queuedCounts[1] + queuedCounts[2] + queuedCounts[3] != 0) {
-        for (TMapOrderChildLinkNode* node = entry->shipList; node != nullptr; node = node->next) {
+        for (TMapOrderChildLinkNode* node = entry->shipList; node != NULL; node = node->next) {
           if (node->active != 0) {
-            canResolve = province->navyOrderReachableA0 != 0;
+            canResolve = province->navyOrderReachable != 0;
             break;
           }
         }
       }
     }
     if (canResolve) {
-      bool relationOutOfDate = g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(
-          entry->nation, province->ownerNationCode00);
+      bool relationOutOfDate = g_pDiplomacyTurnStateManager->AreInEstablishedWar(
+          entry->nation, province->ownerNationCode);
       return g_awMapContextActionLabelTokenByCommand[relationOutOfDate ? 16 : 1];
     }
   }
@@ -1364,11 +1341,11 @@ bool TNavyMgr::SelectionClick(short nTileIndex, int nInputFlags) {
   if (actionCode == 0) {
     return false;
   }
-  TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPictureF0;
+  TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPicture;
   switch (actionCode) {
   case 9: {
-    TZone* zone = g_pActiveMapOrderContext->GetLinkedZoneForSeaTile(nTileIndex);
-    mapUberPicture->SetActiveMapOrderEntry(zone);
+    TZone* zone = g_pActiveMapOrderContext->GetZoneAt(nTileIndex);
+    mapUberPicture->FocusOnZone(zone);
     return true;
   }
   case 2:
@@ -1378,13 +1355,13 @@ bool TNavyMgr::SelectionClick(short nTileIndex, int nInputFlags) {
   case 6:
   case 7:
   case 8: {
-    TZone* zone = g_pActiveMapOrderContext->GetLinkedZoneForSeaTile(nTileIndex);
+    TZone* zone = g_pActiveMapOrderContext->GetZoneAt(nTileIndex);
     mapUberPicture->NavalIntelligenceDialog(zone, static_cast<short>(actionCode - 2),
                                             g_pCachedMapActionContext);
     return true;
   }
   case 11: {
-    TTaskForce* entry = this->orderQueueHead;
+    TTaskForce* entry = orderQueueHead;
     while (entry != 0 && entry->ingotTileIndex != nTileIndex) {
       entry = entry->nextForce;
     }
@@ -1408,16 +1385,16 @@ int TNavyMgr::DoTileClick(short nTileIndex, int nInputFlags) {
   }
   TTaskForce* entry = GetActiveMapOrderEntry();
   int commandId;
-  if (entry == nullptr) {
+  if (entry == NULL) {
     commandId = 0;
   } else if (g_pGlobalMapState->terrainStateTable[nTileIndex].GetTerrainKind() ==
              kStrategicTerrainWater) {
-    TZone* ctx = g_pActiveMapOrderContext->GetLinkedZoneForSeaTile(nTileIndex);
+    TZone* ctx = g_pActiveMapOrderContext->GetZoneAt(nTileIndex);
     bool queueable;
-    if (ctx == nullptr) {
+    if (ctx == NULL) {
       queueable = false;
     } else if (!entry->NoSelection()) {
-      short dist = entry->location->GetCachedMapActionContextDistanceOrRecompute(ctx);
+      short dist = entry->location->GetDistanceTo(ctx);
       queueable = dist <= static_cast<short>(entry->GetWorstSpeed());
     } else {
       queueable = false;
@@ -1439,39 +1416,39 @@ int TNavyMgr::DoTileClick(short nTileIndex, int nInputFlags) {
     entry->shipOrders = 3;
     entry->FreeAvailables();
     if (g_pNavyOrderManager->CommitForce(entry)) {
-      g_pActiveMapOrderContext->FinalizeQueuedMapOrderEntry(entry);
+      g_pActiveMapOrderContext->CommitForce(entry);
       return 1;
     }
     break;
   case 0x0d: {
-    TZone* ctx = g_pActiveMapOrderContext->GetLinkedZoneForSeaTile(nTileIndex);
+    TZone* ctx = g_pActiveMapOrderContext->GetZoneAt(nTileIndex);
     entry->shipOrders = 1;
     entry->target = ctx;
     entry->FreeAvailables();
     if (g_pNavyOrderManager->CommitForce(entry)) {
-      g_pActiveMapOrderContext->FinalizeQueuedMapOrderEntry(entry);
+      g_pActiveMapOrderContext->CommitForce(entry);
       return 1;
     }
     break;
   }
   case 0x0e: {
-    TZone* ctx = g_pActiveMapOrderContext->GetLinkedZoneForSeaTile(nTileIndex);
+    TZone* ctx = g_pActiveMapOrderContext->GetZoneAt(nTileIndex);
     entry->shipOrders = 6;
     entry->target = ctx;
     entry->FreeAvailables();
     if (g_pNavyOrderManager->CommitForce(entry)) {
-      g_pActiveMapOrderContext->FinalizeQueuedMapOrderEntry(entry);
+      g_pActiveMapOrderContext->CommitForce(entry);
       return 1;
     }
     break;
   }
   case 0x0f: {
-    TZone* ctx = g_pActiveMapOrderContext->GetLinkedZoneForSeaTile(nTileIndex);
+    TZone* ctx = g_pActiveMapOrderContext->GetZoneAt(nTileIndex);
     entry->shipOrders = 1;
     entry->target = ctx;
     entry->FreeAvailables();
     bool alreadyQueued = false;
-    for (TTaskForce* node = g_pNavyOrderManager->orderQueueHead; node != nullptr;
+    for (TTaskForce* node = g_pNavyOrderManager->orderQueueHead; node != NULL;
          node = node->nextForce) {
       if (node == entry) {
         alreadyQueued = true;
@@ -1485,12 +1462,12 @@ int TNavyMgr::DoTileClick(short nTileIndex, int nInputFlags) {
       entry->Free();
       committed = false;
     } else {
-      entry->LinkTo(nullptr, g_pNavyOrderManager->orderQueueHead);
+      entry->LinkTo(NULL, g_pNavyOrderManager->orderQueueHead);
       g_pNavyOrderManager->orderQueueHead = entry;
       committed = true;
     }
     if (committed) {
-      g_pActiveMapOrderContext->FinalizeQueuedMapOrderEntry(entry);
+      g_pActiveMapOrderContext->CommitForce(entry);
       return 1;
     }
     break;
@@ -1500,7 +1477,7 @@ int TNavyMgr::DoTileClick(short nTileIndex, int nInputFlags) {
     entry->target = GetProvinceByTileIndex(nTileIndex);
     entry->FreeAvailables();
     if (g_pNavyOrderManager->CommitForce(entry)) {
-      g_pActiveMapOrderContext->FinalizeQueuedMapOrderEntry(entry);
+      g_pActiveMapOrderContext->CommitForce(entry);
       return 1;
     }
     break;
@@ -1510,11 +1487,10 @@ int TNavyMgr::DoTileClick(short nTileIndex, int nInputFlags) {
   return 1;
 }
 
-// Mac oracle: WhoseIngotIsAt.
 // FUNCTION: IMPERIALISM 0x0055a4d0
 TTaskForce* TNavyMgr::WhoseIngotIsAt(short tileIndex) {
   TTaskForce* entry = orderQueueHead;
-  while (entry != nullptr && entry->ingotTileIndex != tileIndex) {
+  while (entry != NULL && entry->ingotTileIndex != tileIndex) {
     entry = entry->nextForce;
   }
   return entry;
@@ -1525,7 +1501,7 @@ namespace {
 // FUNCTION: IMPERIALISM 0x0055a520
 static float SumTaskForceChildPowerAtOrAboveTier(TTaskForce* force, int minTier) {
   float total = 0.0f;
-  for (TMapOrderChildLinkNode* node = force->shipList; node != nullptr; node = node->next) {
+  for (TMapOrderChildLinkNode* node = force->shipList; node != NULL; node = node->next) {
     TShip* child = node->payload;
     const TNavyOrderResourceDescriptor& descriptor =
         g_NavyOrderResourceDescriptorTable[child->type];
@@ -1542,7 +1518,7 @@ static float SumTaskForceChildPowerAtOrAboveTier(TTaskForce* force, int minTier)
 // FUNCTION: IMPERIALISM 0x0055a5e0
 static int CountTaskForceChildrenAtOrAboveTier(TTaskForce* force, int minTier) {
   int count = 0;
-  for (TMapOrderChildLinkNode* node = force->shipList; node != nullptr; node = node->next) {
+  for (TMapOrderChildLinkNode* node = force->shipList; node != NULL; node = node->next) {
     if (g_NavyOrderResourceDescriptorTable[node->payload->type].PriorityTier() >= minTier) {
       ++count;
     }
@@ -1553,8 +1529,8 @@ static int CountTaskForceChildrenAtOrAboveTier(TTaskForce* force, int minTier) {
 // FUNCTION: IMPERIALISM 0x0055a630
 static int CountTaskForceChildren(TTaskForce* force) {
   int count = 0;
-  if (force != nullptr) {
-    for (TMapOrderChildLinkNode* node = force->shipList; node != nullptr; node = node->next) {
+  if (force != NULL) {
+    for (TMapOrderChildLinkNode* node = force->shipList; node != NULL; node = node->next) {
       ++count;
     }
   }
@@ -1563,13 +1539,13 @@ static int CountTaskForceChildren(TTaskForce* force) {
 
 static inline int CountMapOrderChildren(TMapOrderChildLinkNode* head) {
   int count = 0;
-  for (TMapOrderChildLinkNode* node = head; node != nullptr; node = node->next) {
+  for (TMapOrderChildLinkNode* node = head; node != NULL; node = node->next) {
     ++count;
   }
   return count;
 }
 
-static inline int CalculateActiveChildAverageDescriptorWeightX10(TMapOrderChildLinkNode* head) {
+static inline int GetAverageShipWeight(TMapOrderChildLinkNode* head) {
   int sum = 0;
   int count = 0;
   for (TMapOrderChildLinkNode* node = head; node != 0; node = node->next) {
@@ -1584,15 +1560,14 @@ static inline int CalculateActiveChildAverageDescriptorWeightX10(TMapOrderChildL
   return (sum * 10) / count;
 }
 
-static inline int CalculateMapOrderInteractionShipStrength(TShip* ship) {
+static inline int GetForceStrength(TShip* ship) {
   const TNavyOrderResourceDescriptor& descriptor = g_NavyOrderResourceDescriptorTable[ship->type];
-  short strengthBucket = static_cast<short>(ship->experience / 100);
+  short strengthBucket = ship->experience / 100;
   short navyPriorityBucket =
       static_cast<short>((strengthBucket + descriptor.BattleSpeedDword() * 10 + 5) / 10);
   short resolveBucket =
       static_cast<short>((strengthBucket + descriptor.FirepowerDword() * 10 + 5) / 10);
-  return ((navyPriorityBucket + descriptor.BattleRange()) * 100 + resolveBucket +
-          ship->strength) /
+  return ((navyPriorityBucket + descriptor.BattleRange()) * 100 + resolveBucket + ship->strength) /
          descriptor.Armor();
 }
 
@@ -1604,15 +1579,15 @@ static void ApplyTaskForceConflictAttrition(TTaskForce* force, float favorRatio,
   }
   int selected = 0;
   do {
-    for (TMapOrderChildLinkNode* node = force->shipList; node != nullptr && selected < target;
+    for (TMapOrderChildLinkNode* node = force->shipList; node != NULL && selected < target;
          node = node->next) {
-      if (currentCount == target || static_cast<int>(rand()) % currentCount < target) {
+      if (currentCount == target || rand() % currentCount < target) {
         ++selected;
-        int roll = static_cast<int>(rand()) % 100 + static_cast<int>(rand()) % 100 + 100;
+        int roll = rand() % 100 + rand() % 100 + 100;
         TShip* child = node->payload;
-        short damage = static_cast<short>(
-            0.5 - g_NavyOrderResourceDescriptorTable[child->type].Armor() *
-                      (roll * 0.005) * favorRatio * -0.01);
+        short damage =
+            static_cast<short>(0.5 - g_NavyOrderResourceDescriptorTable[child->type].Armor() *
+                                         (roll * 0.005) * favorRatio * -0.01);
         child->strength = static_cast<short>(child->strength - damage);
       }
     }
@@ -1621,17 +1596,17 @@ static void ApplyTaskForceConflictAttrition(TTaskForce* force, float favorRatio,
 
 static inline TMapOrderChildLinkNode*
 PruneMapOrderConflictHeadAndTail(TMapOrderChildLinkNode* head) {
-  if (head == nullptr) {
-    return nullptr;
+  if (head == NULL) {
+    return NULL;
   }
   TShip* child = head->payload;
   if (child->strength < 1) {
-    child->SetTaskForce(nullptr);
+    child->SetTaskForce(NULL);
     child->Free();
     head = head->DeleteMapOrderChildLinkAndReturnNext();
-    head = head->PruneDefeatedMapOrderChildrenAndReturnHead();
+    head = head->PruneDefeatedShips();
   } else {
-    head->next->PruneDefeatedMapOrderChildrenAndReturnHead();
+    head->next->PruneDefeatedShips();
   }
   return head;
 }
@@ -1640,7 +1615,7 @@ PruneMapOrderConflictHeadAndTail(TMapOrderChildLinkNode* head) {
 // FUNCTION: IMPERIALISM 0x0055a780
 void TNavyMgr::ResolveStrategicBattle(TTaskForce* leftEntry, TTaskForce* rightEntry) {
   MapOrderBattleSnapshot snapshot;
-  snapshot.reportKind04 = kMapContextReportSeaBattle;
+  snapshot.reportKind = kMapContextReportSeaBattle;
   snapshot.targetObject = leftEntry->location;
   snapshot.displayedParticipantIndex = 0;
   snapshot.childCount[0] = 0;
@@ -1654,13 +1629,13 @@ void TNavyMgr::ResolveStrategicBattle(TTaskForce* leftEntry, TTaskForce* rightEn
   int rightStartCount = CountMapOrderChildren(rightEntry->shipList);
 
   int maxTier = 1;
-  for (TMapOrderChildLinkNode* node = leftEntry->shipList; node != nullptr; node = node->next) {
+  for (TMapOrderChildLinkNode* node = leftEntry->shipList; node != NULL; node = node->next) {
     int tier = g_NavyOrderResourceDescriptorTable[node->payload->type].PriorityTier();
     if (tier > maxTier) {
       maxTier = tier;
     }
   }
-  for (TMapOrderChildLinkNode* rightNode = rightEntry->shipList; rightNode != nullptr;
+  for (TMapOrderChildLinkNode* rightNode = rightEntry->shipList; rightNode != NULL;
        rightNode = rightNode->next) {
     int tier = g_NavyOrderResourceDescriptorTable[rightNode->payload->type].PriorityTier();
     if (tier > maxTier) {
@@ -1725,13 +1700,11 @@ void TNavyMgr::ResolveStrategicBattle(TTaskForce* leftEntry, TTaskForce* rightEn
       rightTierAdjust = 1;
     }
 
-    int leftWeight =
-        (leftBucket + 10) * CalculateActiveChildAverageDescriptorWeightX10(leftEntry->shipList);
-    int rightWeight =
-        (rightBucket + 10) * CalculateActiveChildAverageDescriptorWeightX10(rightEntry->shipList);
+    int leftWeight = (leftBucket + 10) * GetAverageShipWeight(leftEntry->shipList);
+    int rightWeight = (rightBucket + 10) * GetAverageShipWeight(rightEntry->shipList);
     int totalWeight = leftWeight + rightWeight;
 
-    if (static_cast<int>(rand()) % totalWeight < leftWeight) {
+    if (rand() % totalWeight < leftWeight) {
       if (leftTierAdjust == 0) {
         --candidateTier;
       }
@@ -1739,7 +1712,7 @@ void TNavyMgr::ResolveStrategicBattle(TTaskForce* leftEntry, TTaskForce* rightEn
         ++candidateTier;
       }
     }
-    if (static_cast<int>(rand()) % totalWeight < rightWeight) {
+    if (rand() % totalWeight < rightWeight) {
       if (rightTierAdjust == 0) {
         --candidateTier;
       }
@@ -1774,14 +1747,14 @@ void TNavyMgr::ResolveStrategicBattle(TTaskForce* leftEntry, TTaskForce* rightEn
 
     leftEntry->shipList = PruneMapOrderConflictHeadAndTail(leftEntry->shipList);
     leftEntry->ElectFlagship();
-    bool leftEmpty = leftEntry->shipList == nullptr;
+    bool leftEmpty = leftEntry->shipList == NULL;
     if (leftEmpty) {
       leftEntry->defeated = 1;
     }
 
     rightEntry->shipList = PruneMapOrderConflictHeadAndTail(rightEntry->shipList);
     rightEntry->ElectFlagship();
-    bool rightEmpty = rightEntry->shipList == nullptr;
+    bool rightEmpty = rightEntry->shipList == NULL;
     if (rightEmpty) {
       rightEntry->defeated = 1;
     }
@@ -1791,8 +1764,8 @@ void TNavyMgr::ResolveStrategicBattle(TTaskForce* leftEntry, TTaskForce* rightEn
     }
   }
 
-  bool leftEliminated = leftEntry->shipList == nullptr;
-  bool rightEliminated = rightEntry->shipList == nullptr;
+  bool leftEliminated = leftEntry->shipList == NULL;
+  bool rightEliminated = rightEntry->shipList == NULL;
   signed char outcome;
   if (leftEliminated) {
     outcome = static_cast<signed char>(rightEliminated ? -1 : 1);
@@ -1820,16 +1793,14 @@ void TNavyMgr::ResolveStrategicBattle(TTaskForce* leftEntry, TTaskForce* rightEn
           winningAdmiral->experiencePoints = 499;
         }
       }
-      for (TMapOrderChildLinkNode* node = winner->shipList; node != nullptr; node = node->next) {
+      for (TMapOrderChildLinkNode* node = winner->shipList; node != NULL; node = node->next) {
         node->payload->Victory(static_cast<short>((bump * 3) / winnerCount));
       }
     }
     loser->defeated = 1;
   }
 
-  RefreshMapOrderBattleSideSnapshot(&snapshot, 0,
-                                    leftEntry->shipList != nullptr ? leftEntry : nullptr);
-  RefreshMapOrderBattleSideSnapshot(&snapshot, 1,
-                                    rightEntry->shipList != nullptr ? rightEntry : nullptr);
+  RefreshMapOrderBattleSideSnapshot(&snapshot, 0, leftEntry->shipList != NULL ? leftEntry : NULL);
+  RefreshMapOrderBattleSideSnapshot(&snapshot, 1, rightEntry->shipList != NULL ? rightEntry : NULL);
   g_pMapContextActionManager->AddBattleRecord(&snapshot, 0);
 }

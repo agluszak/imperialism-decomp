@@ -19,12 +19,11 @@
 IMPLEMENT_DYNCREATE(TAnimator, TEventHandler)
 
 // FUNCTION: IMPERIALISM 0x004a0aa0
-TAnimator::TAnimator()
-    : TEventHandler(), renderSurfaceContext(0), registryList(0), mapUberPicture2c(0) {}
+TAnimator::TAnimator() : renderSurfaceContext(0), registryList(0), mapUberPicture(0) {}
 
 // FUNCTION: IMPERIALISM 0x004a0b20
 void TAnimator::IAnimator(int idleFrequency) {
-  IEventHandler(nullptr);
+  IEventHandler(NULL);
   idleFrequencyTicks = idleFrequency;
   RECT bounds;
   bounds.left = 0;
@@ -43,12 +42,12 @@ void TAnimator::Install() {
 }
 
 // FUNCTION: IMPERIALISM 0x004a0c30
-char TAnimator::DoIdle(int action) {
+bool TAnimator::DoIdle(int action) {
   if (action == 1) {
-    if (mapUberPicture2c != 0 && mapUberPicture2c->HasActiveMapInteractionSelection()) {
+    if (mapUberPicture != 0 && mapUberPicture->IsAUnitSelected()) {
       ++overlayPhaseTickCount;
       if (overlayPhaseTickCount >= 15) {
-        mapUberPicture2c->PrepareAndRenderMapOverlayMode(g_bStrategicMapSelectionOverlayPhase);
+        mapUberPicture->DisplayInfo(g_bStrategicMapSelectionOverlayPhase);
         g_bStrategicMapSelectionOverlayPhase = !g_bStrategicMapSelectionOverlayPhase;
         overlayPhaseTickCount = 0;
       }
@@ -63,7 +62,7 @@ char TAnimator::DoIdle(int action) {
       animation = static_cast<TAnimation*>(cursor.Advance());
     }
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x004a0d10
@@ -75,7 +74,7 @@ void TAnimator::AddAnimation(TAnimation* animationObject) {
 }
 
 // FUNCTION: IMPERIALISM 0x004a0d30
-TAnimation* TAnimator::FindRegisteredAnimationByTag(int tag) {
+TAnimation* TAnimator::FindAni(int tag) {
   if (this != 0) {
     CIterator cursor(registryList);
     TAnimation* animation = static_cast<TAnimation*>(cursor.Reset());
@@ -93,7 +92,7 @@ TAnimation* TAnimator::FindRegisteredAnimationByTag(int tag) {
 void TAnimator::Free() {
   g_pAmbitApplication->InstallCohandler(this, false);
   if (registryList != 0) {
-    registryList->FreePayloadsAndDestroy();
+    registryList->FreeList();
   }
   g_pDisplayMgr->RemoveGWorld(renderSurfaceContext);
   TEventHandler::Free();
@@ -101,7 +100,7 @@ void TAnimator::Free() {
 
 // FUNCTION: IMPERIALISM 0x004a0e10
 void TAnimator::ReadFrom(TStream* stream) {
-  mapUberPicture2c = 0;
+  mapUberPicture = 0;
   idleFrequencyTicks = 0x7fffffff;
   idleFrequencyTicks = stream->ReadLong();
   TObject::ReadFrom(stream);
@@ -114,7 +113,7 @@ void TAnimator::WriteTo(TStream* stream) {
 }
 
 // FUNCTION: IMPERIALISM 0x004a0e90
-void TAnimator::TranslateListRectsAndDropNonIntersectingEntries(int dx, int dy, RECT clipRect) {
+void TAnimator::UpdateAniLocs(int dx, int dy, RECT clipRect) {
   if (this != 0) {
     CIterator cursor(registryList);
     TAnimation* entry = static_cast<TAnimation*>(cursor.Reset());
@@ -148,8 +147,8 @@ void TAnimator::FreeAllAnis() {
 }
 
 // FUNCTION: IMPERIALISM 0x004a0fa0
-void TAnimator::RemoveUiTransientRegistryObjectByTag(int tag) {
-  TAnimation* animation = FindRegisteredAnimationByTag(tag);
+void TAnimator::FreeAni(int tag) {
+  TAnimation* animation = FindAni(tag);
   if (animation != 0) {
     POSITION pos = registryList->listState.Find(animation, 0);
     if (pos != 0) {

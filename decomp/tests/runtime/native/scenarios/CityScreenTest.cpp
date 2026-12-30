@@ -26,6 +26,7 @@
 #include "game/military_ui/TDiplomacyMgr.h"
 #include "game/nation/TGreatPower.h"
 #include "game/navy/TOcean.h"
+#include "game/navy/TShip.h"
 #include "game/navy_order.h"
 #include "game/turn_event_codes.h"
 #include "game/ui_screens/TSimMgr.h"
@@ -71,8 +72,7 @@ protected:
 
     // The main frame starts offscreen and only gets its real placement when the splash
     // backdrop's timer tears it down. Float-window frame geometry is meaningless until then.
-    RT_AWAIT(g_pActiveBackdropWindow == 0,
-             kObserveUiStateChanged | kObserveApplicationIdle);
+    RT_AWAIT(g_pActiveBackdropWindow == 0, kObserveUiStateChanged | kObserveApplicationIdle);
     RT_REQUIRE_NOT_NULL(PlayerCity());
     RT_OPEN_TO("open the city production screen", StrategicMap().OpenCity(), CityScreen);
     RT_REQUIRE(City().HasProductionControls());
@@ -165,7 +165,7 @@ protected:
     RT_RUN(CloseBuilding(*this));
 
     RT_CLOSE_TO_MAP("leave the city production screen", City().Close());
-    g_pActiveMapOrderContext->RefreshMapActionContextNationOverlaysAndOrderRanks();
+    g_pActiveMapOrderContext->UpdateOccupants();
     RT_REQUIRE(LiveZoneMasksCountOnlyNationsAtWar());
     RT_PASS();
 
@@ -215,12 +215,12 @@ private:
     TPopulationMgr* population = order->productionSummary;
     // One more ordered, its inputs and its cash taken, and one person moved out of the pool.
     return order->quantity == unitBefore.quantity + 1 &&
-           order->ownerCity->CityStockByType(order->primaryInputResourceId) ==
+           order->ownerCity->stockByType[order->primaryInputResourceId] ==
                unitBefore.primaryStock - order->primaryInputPerUnit &&
            (order->secondaryInputResourceId < 0 ||
-            order->ownerCity->CityStockByType(order->secondaryInputResourceId) ==
+            order->ownerCity->stockByType[order->secondaryInputResourceId] ==
                 unitBefore.secondaryStock - order->secondaryInputPerUnit) &&
-           order->ownerCity->ownerNationAc->treasuryValue10 ==
+           order->ownerCity->ownerNation->treasuryValue ==
                unitBefore.treasury - order->cashCostPerUnit &&
            population->populationCount == unitBefore.populationCount - 1 &&
            population->populationCountFloat == unitBefore.populationFloat - 1.0f &&
@@ -231,21 +231,21 @@ private:
     TUnitOrder* order = unitOrder;
     TPopulationMgr* population = order->productionSummary;
     return order->quantity == unitBefore.quantity &&
-           order->ownerCity->CityStockByType(order->primaryInputResourceId) ==
+           order->ownerCity->stockByType[order->primaryInputResourceId] ==
                unitBefore.primaryStock &&
            (order->secondaryInputResourceId < 0 ||
-            order->ownerCity->CityStockByType(order->secondaryInputResourceId) ==
+            order->ownerCity->stockByType[order->secondaryInputResourceId] ==
                 unitBefore.secondaryStock) &&
-           order->ownerCity->ownerNationAc->treasuryValue10 == unitBefore.treasury &&
+           order->ownerCity->ownerNation->treasuryValue == unitBefore.treasury &&
            population->strength == unitBefore.strength &&
            population->populationCount == unitBefore.populationCount &&
            population->populationCountFloat == unitBefore.populationFloat &&
-           population->baselineSlots->lowSkillCount04 == unitBefore.baselineLow &&
-           population->baselineSlots->mediumSkillCount06 == unitBefore.baselineMedium &&
-           population->baselineSlots->highSkillCount08 == unitBefore.baselineHigh &&
-           population->productionSlots->lowSkillCount04 == unitBefore.productionLow &&
-           population->productionSlots->mediumSkillCount06 == unitBefore.productionMedium &&
-           population->productionSlots->highSkillCount08 == unitBefore.productionHigh;
+           population->baselineSlots->lowSkillCount == unitBefore.baselineLow &&
+           population->baselineSlots->mediumSkillCount == unitBefore.baselineMedium &&
+           population->baselineSlots->highSkillCount == unitBefore.baselineHigh &&
+           population->productionSlots->lowSkillCount == unitBefore.productionLow &&
+           population->productionSlots->mediumSkillCount == unitBefore.productionMedium &&
+           population->productionSlots->highSkillCount == unitBefore.productionHigh;
   }
 
   void CaptureShipOrder(TShipOrder* order) {
@@ -259,17 +259,15 @@ private:
   bool CompletedShipOrderUpdatedTheFleet() {
     const short completedQuantity = shipOrder->quantity;
     const short resourceType = shipOrder->resourceTypeIndex;
-    TGreatPower* owner = shipOrder->ownerCity->ownerNationAc;
+    TGreatPower* owner = shipOrder->ownerCity->ownerNation;
     shipOrder->Produce();
-    owner->RecomputeDiplomacyAidBudgetScoreFromResourceWeights();
+    owner->ComputeAidBudget();
     const short expectedCapacity = static_cast<short>(
-        shipBefore.merchantCapacity +
-        TShip::GetTypeCargoHold(resourceType) * completedQuantity);
+        shipBefore.merchantCapacity + TShip::GetTypeCargoHold(resourceType) * completedQuantity);
     const int expectedArms =
-        shipBefore.armsInNavy +
-        GetIndustryActionCostWeightByResourceType(resourceType) * completedQuantity;
+        shipBefore.armsInNavy + GetIndustryCostWeight(resourceType) * completedQuantity;
     return shipOrder->quantity == 0 &&
-           shipOrder->ownerCity->orderCountByType5c[resourceType] ==
+           shipOrder->ownerCity->orderCountByType[resourceType] ==
                shipBefore.shipCount + completedQuantity &&
            owner->merchantCapacity == expectedCapacity && owner->GetArmsInNavy() == expectedArms;
   }
@@ -281,8 +279,8 @@ private:
 
   bool TrainingOrderWasReserved() const {
     return trainingOrder->quantity == trainingBefore.quantity + 1 &&
-           trainingOrder->ownerCity->cityStockPaper == trainingBefore.paperStock - 1 &&
-           trainingOrder->ownerCity->ownerNationAc->treasuryValue10 ==
+           trainingOrder->ownerCity->stockByType[kResourcePaper] == trainingBefore.paperStock - 1 &&
+           trainingOrder->ownerCity->ownerNation->treasuryValue ==
                trainingBefore.treasury - kTrainingCashCost;
   }
 
@@ -294,9 +292,9 @@ private:
       return false;
     }
     return trainingOrder->quantity == 0 &&
-           trainingOrder->productionSummary->baselineSlots->lowSkillCount04 ==
+           trainingOrder->productionSummary->baselineSlots->lowSkillCount ==
                trainingBefore.baselineLow - 1 &&
-           trainingOrder->productionSummary->baselineSlots->mediumSkillCount06 ==
+           trainingOrder->productionSummary->baselineSlots->mediumSkillCount ==
                trainingBefore.baselineMedium + 1;
   }
 
@@ -321,13 +319,13 @@ private:
     // A single-input item consumes two of it; a two-input item takes one of each.
     const short primaryAmount = order->secondaryInputResourceId < 0 ? 2 : 1;
     return order->quantity == itemBefore.quantity + 1 &&
-           order->requestedQuantity4c == order->quantity &&
-           order->ownerCity->CityStockByType(order->primaryInputResourceId) ==
+           order->requestedQuantity == order->quantity &&
+           order->ownerCity->stockByType[order->primaryInputResourceId] ==
                itemBefore.primaryStock - primaryAmount &&
            order->trackingSlots[order->primaryInputResourceId] ==
                itemBefore.primaryTracking + primaryAmount &&
            (order->secondaryInputResourceId < 0 ||
-            (order->ownerCity->CityStockByType(order->secondaryInputResourceId) ==
+            (order->ownerCity->stockByType[order->secondaryInputResourceId] ==
                  itemBefore.secondaryStock - 1 &&
              order->trackingSlots[order->secondaryInputResourceId] ==
                  itemBefore.secondaryTracking + 1)) &&
@@ -340,19 +338,18 @@ private:
   bool ItemOrderWasRestored() const {
     TItemOrder* order = itemOrder;
     return order->quantity == itemBefore.quantity &&
-           order->requestedQuantity4c == itemBefore.requestedQuantity &&
-           order->ownerCity->CityStockByType(order->primaryInputResourceId) ==
+           order->requestedQuantity == itemBefore.requestedQuantity &&
+           order->ownerCity->stockByType[order->primaryInputResourceId] ==
                itemBefore.primaryStock &&
            order->trackingSlots[order->primaryInputResourceId] == itemBefore.primaryTracking &&
            (order->secondaryInputResourceId < 0 ||
-            (order->ownerCity->CityStockByType(order->secondaryInputResourceId) ==
+            (order->ownerCity->stockByType[order->secondaryInputResourceId] ==
                  itemBefore.secondaryStock &&
              order->trackingSlots[order->secondaryInputResourceId] ==
                  itemBefore.secondaryTracking)) &&
            order->productionSummary->strength == itemBefore.strength &&
            order->reservedWorkforce == itemBefore.reservedWorkforce &&
-           order->ownerCity->productionAccum[order->productionSlot] ==
-               itemBefore.productionAccum;
+           order->ownerCity->productionAccum[order->productionSlot] == itemBefore.productionAccum;
   }
 
   // --- Seeding. A fresh Easy game does not always start with enough of everything to place one
@@ -364,7 +361,7 @@ private:
     TCity* city = PlayerCity();
     TUnitOrder* firstOrder = city != 0 ? city->buildOrderSlots[0] : 0;
     if (firstOrder != 0) {
-      city->CityStockByType(firstOrder->primaryInputResourceId) =
+      city->stockByType[firstOrder->primaryInputResourceId] =
           static_cast<short>(firstOrder->primaryInputPerUnit * 2);
     }
   }
@@ -374,11 +371,11 @@ private:
     if (city == 0) {
       return;
     }
-    if (city->cityStockPaper < 1) {
-      city->cityStockPaper = 1;
+    if (city->stockByType[kResourcePaper] < 1) {
+      city->stockByType[kResourcePaper] = 1;
     }
-    if (city->ownerNationAc->ComputeAvailableDiplomacyBudget() < kTrainingCashCost) {
-      city->ownerNationAc->treasuryValue10 += kTrainingCashCost;
+    if (city->ownerNation->ComputeAvailableDiplomacyBudget() < kTrainingCashCost) {
+      city->ownerNation->treasuryValue += kTrainingCashCost;
     }
   }
 
@@ -403,19 +400,19 @@ private:
 
   bool LiveZoneMasksCountOnlyNationsAtWar() const {
     int examinedRelations = 0;
-    for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prev18) {
+    for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prevZone) {
       for (int nation = 0; nation < 7; ++nation) {
         int expected = 0;
         for (int slot = 0; slot < 7; ++slot) {
           if (g_apTerrainTypeDescriptorTable[slot] != 0 &&
               (zone->nationKeyMask & (1 << slot)) != 0) {
             ++examinedRelations;
-            if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(nation, slot)) {
+            if (g_pDiplomacyTurnStateManager->AreAtWar(nation, slot)) {
               ++expected;
             }
           }
         }
-        if (zone->CountDiplomaticallyRelatedNationsInKeyMask(nation) != expected) {
+        if (zone->CountEnemiesPresent(nation) != expected) {
           return false;
         }
       }

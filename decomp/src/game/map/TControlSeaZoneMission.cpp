@@ -1,17 +1,3 @@
-// TControlSeaZoneMission implementations.
-//
-// TBeachheadMission and TBlockadePortMission both derive from this class
-// (confirmed via RTTI CRuntimeClass ancestry), not from TNavyMission directly.
-// Several overrides here (Initialize, SetStateByte8To2, CalculateImportance,
-// GetReplacement, RefreshMissionPortZoneContextForNation) are therefore
-// inherited unchanged by TBeachheadMission and/or TBlockadePortMission rather
-// than being separately overridden there -- this file owns the `//
-// FUNCTION:` marker for each.
-//
-// RefreshMissionPortZoneContextForNation's per-nation owner cache reuses
-// TZone::primaryNeighbors slot 0 (TZone::field_0x28/0x2c/0x30 in the Ghidra
-// decompile), now modeled as a real TZonePrimaryNeighborStretch member.
-
 #include "game/map/TControlSeaZoneMission.h"
 #include "game/nation/TAutoGreatPower.h"
 #include "game/military_ui/TDiplomacyMgr.h"
@@ -40,19 +26,18 @@ bool TControlSeaZoneMission::IsDefensiveSeaZoneMission() const {
 
 // FUNCTION: IMPERIALISM 0x005387f0
 void TControlSeaZoneMission::Initialize() {
-  float score = static_cast<float>(missionTargetZone->ComputeMapActionContextNodeValueAverage());
+  float score = static_cast<float>(missionTargetZone->GetStrategicValue());
 
-  for (TZone* zone = TZone::GetFirstPortZone(); zone != nullptr; zone = zone->GetNextPortZone()) {
+  for (TZone* zone = TZone::GetFirstPort(); zone != NULL; zone = zone->GetNextPort()) {
     TZone** ownerSlot = &zone->primaryNeighbors[0];
     if (*ownerSlot == missionTargetZone) {
-      score *= (zone->GetPortZoneOwnerNationCodeFromMissionField48() == nationId04)
-                   ? g_PortZoneFriendlyMissionScoreMultiplier_0065AA10
-                   : g_PortZoneForeignMissionScoreMultiplier_0065AA18;
+      score *= (zone->GetPortOwnerNation() == nationId) ? g_PortZoneFriendlyMissionScoreMultiplier
+                                                        : g_PortZoneForeignMissionScoreMultiplier;
     }
   }
 
-  marker11 = 0;
-  importanceScore0c = score / g_fMissionScoreNormalizationDivisor;
+  requiredForces = 0;
+  importanceScore = score / g_fMissionScoreNormalizationDivisor;
 }
 
 // FUNCTION: IMPERIALISM 0x00538900
@@ -60,13 +45,13 @@ TMission* TControlSeaZoneMission::GetReplacement() {
   bool foundCoverage = false;
   for (int terrainIndex = 0; terrainIndex < kTerrainTypeDescriptorTableCount; ++terrainIndex) {
     TCountry* nation = g_apTerrainTypeDescriptorTable[terrainIndex];
-    if (nation == nullptr) {
+    if (nation == NULL) {
       continue;
     }
-    if (terrainIndex != nationId04 && !nation->IsColonyOf(nationId04)) {
+    if (terrainIndex != nationId && !nation->IsColonyOf(nationId)) {
       continue;
     }
-    if (missionTargetZone->HasSecondaryNeighborWithNationTag(static_cast<short>(terrainIndex))) {
+    if (missionTargetZone->IsAdjacentToCountry(static_cast<short>(terrainIndex))) {
       foundCoverage = true;
       break;
     }
@@ -74,47 +59,40 @@ TMission* TControlSeaZoneMission::GetReplacement() {
 
   if (!foundCoverage) {
     // See TAttackProvinceMission::Free: the tail AI state block is TAutoGreatPower-only.
-    TAutoGreatPower* nationState = static_cast<TAutoGreatPower*>(g_apNationStates[nationId04]);
+    TAutoGreatPower* nationState = static_cast<TAutoGreatPower*>(g_apNationStates[nationId]);
     nationState->AssertValid();
     short contextOrdinal = missionTargetZone->GetContextOrdinalOrInvalid();
     nationState->SetZoneStatus(contextOrdinal, kMissionDesirabilityUnmarked);
-    return nullptr;
+    return NULL;
   }
 
-  if (resolvedPortZone != nullptr && resolvedPortZone->QueryPortZoneCapability() &&
-      !resolvedPortZone->QueryZoneCapabilityFlagD(nationId04)) {
-    resolvedPortZone = RefreshMissionPortZoneContextForNation();
+  if (resolvedPortZone != NULL && resolvedPortZone->IsPortZone() &&
+      !resolvedPortZone->IsFriendlyWith(nationId)) {
+    resolvedPortZone = PickAmassingZone();
   }
 
-  return (resolvedPortZone != nullptr) ? this : nullptr;
+  return (resolvedPortZone != NULL) ? this : NULL;
 }
 
 // Inherited unchanged by TBeachheadMission (real base class relationship).
 // FUNCTION: IMPERIALISM 0x00538fe0
-void TControlSeaZoneMission::SetStateByte8To2() {
-  TZone* homePort = g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(nationId04);
+void TControlSeaZoneMission::ResetPriority() {
+  TZone* homePort = g_pActiveMapOrderContext->GetPortZone(nationId);
   TZone** ownerSlot = &homePort->primaryNeighbors[0];
   if (*ownerSlot == missionTargetZone) {
     float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    for (TShip* ship = TShip::GetFirst(); ship != nullptr; ship = ship->next) {
+    for (TShip* ship = TShip::GetFirst(); ship != NULL; ship = ship->next) {
       if (ship->location != missionTargetZone ||
-          !g_pDiplomacyTurnStateManager->IsNationPairAtWar(nationId04, ship->nation)) {
+          !g_pDiplomacyTurnStateManager->AreAtWar(nationId, ship->nation)) {
         continue;
       }
 
       short normalizationBase = ship->GetMaxStrength();
       float scale = static_cast<float>(ship->strength / normalizationBase);
-      vector[0] +=
-          static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(0)) *
-          scale;
-      vector[1] +=
-          static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(1)) *
-          scale;
-      vector[2] +=
-          static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(2)) *
-          scale;
-      vector[3] +=
-          static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(3));
+      vector[0] += static_cast<float>(ship->GetCategoryPercent(0)) * scale;
+      vector[1] += static_cast<float>(ship->GetCategoryPercent(1)) * scale;
+      vector[2] += static_cast<float>(ship->GetCategoryPercent(2)) * scale;
+      vector[3] += static_cast<float>(ship->GetCategoryPercent(3));
     }
 
     float total = vector[0] + vector[1] + vector[2] + vector[3];
@@ -123,44 +101,40 @@ void TControlSeaZoneMission::SetStateByte8To2() {
       float divergence = 0.0f;
       for (int i = 0; i < 4; ++i) {
         float delta = vector[i] / total -
-                      static_cast<float>(g_Populate_Beachhead_Mission_LookupTable_00697958[i]) *
-                          g_Recompute_Nation_Order_LookupTable_0065A9F8;
+                      static_cast<float>(g_Populate_Beachhead_Mission_LookupTable[i]) * 0.01;
         if (delta <= 0.0f) {
           delta = -delta;
         }
         divergence += delta;
       }
-      similarity = total * (g_Recompute_Nation_Order_LookupTable_0065AA08 -
-                            divergence * g_Recompute_Nation_Order_LookupTable_0065AA00);
+      similarity = total * (1.0 - divergence * 0.5);
     }
     if (similarity > 0.0f) {
-      state08 = 1;
+      priority = 1;
       return;
     }
   }
-  state08 = 2;
+  priority = 2;
 }
 
 // Inherited unchanged by TBeachheadMission and TBlockadePortMission (real base class relationship).
 // FUNCTION: IMPERIALISM 0x00539290
 void TControlSeaZoneMission::CalculateImportance() {
-  float score = static_cast<float>(missionTargetZone->ComputeMapActionContextNodeValueAverage());
+  float score = static_cast<float>(missionTargetZone->GetStrategicValue());
 
-  for (TZone* zone = TZone::GetFirstPortZone(); zone != nullptr; zone = zone->GetNextPortZone()) {
+  for (TZone* zone = TZone::GetFirstPort(); zone != NULL; zone = zone->GetNextPort()) {
     TZone** ownerSlot = &zone->primaryNeighbors[0];
     if (*ownerSlot == missionTargetZone) {
-      score *= (zone->GetPortZoneOwnerNationCodeFromMissionField48() == nationId04)
-                   ? g_PortZoneFriendlyMissionScoreMultiplier_0065AA10
-                   : g_PortZoneForeignMissionScoreMultiplier_0065AA18;
+      score *= (zone->GetPortOwnerNation() == nationId) ? g_PortZoneFriendlyMissionScoreMultiplier
+                                                        : g_PortZoneForeignMissionScoreMultiplier;
     }
   }
 
-  importanceScore0c = score / g_fMissionScoreNormalizationDivisor;
+  importanceScore = score / g_fMissionScoreNormalizationDivisor;
 }
 
 // FUNCTION: IMPERIALISM 0x00539600
 bool TControlSeaZoneMission::Matches(eMissionType missionType, int key, TZone* zoneContext) const {
-  (void)key;
   return (missionType == kMissionTypeAttackProvince || missionType == kMissionTypeDefendProvince) &&
          zoneContext == missionTargetZone;
 }
@@ -170,22 +144,20 @@ void TControlSeaZoneMission::GiveActionOrders(TTaskForce* mapOrderEntry) {
   mapOrderEntry->SetAggression(1);
 
   int nationBitmask = 0;
-  TZone* firstMatchContext = nullptr;
-  for (int nation = 0; nation < 7; ++nation) {
-    if (g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(nation, nationId04)) {
+  TZone* firstMatchContext = NULL;
+  for (int nation = 0; nation < kMajorNationCount; ++nation) {
+    if (g_pDiplomacyTurnStateManager->AreInEstablishedWar(nation, nationId)) {
       nationBitmask |= 1 << nation;
-      TZone* portZone =
-          g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(static_cast<short>(nation));
+      TZone* portZone = g_pActiveMapOrderContext->GetPortZone(static_cast<short>(nation));
       TZone** cachedOwnerSlot = &portZone->primaryNeighbors[0];
       if (*cachedOwnerSlot == mapOrderEntry->location) {
-        firstMatchContext =
-            g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(static_cast<short>(nation));
+        firstMatchContext = g_pActiveMapOrderContext->GetPortZone(static_cast<short>(nation));
       }
     }
   }
 
   TZone* entryContext = mapOrderEntry->location;
-  if ((entryContext->nationKeyMask & nationBitmask) == 0 && firstMatchContext != nullptr) {
+  if ((entryContext->nationKeyMask & nationBitmask) == 0 && firstMatchContext != NULL) {
     mapOrderEntry->OrderBlockade(firstMatchContext);
     return;
   }
@@ -193,11 +165,11 @@ void TControlSeaZoneMission::GiveActionOrders(TTaskForce* mapOrderEntry) {
 }
 
 // FUNCTION: IMPERIALISM 0x00539780
-TZone* TControlSeaZoneMission::RefreshMissionPortZoneContextForNation() {
-  TZone* firstPortZone = g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(nationId04);
+TZone* TControlSeaZoneMission::PickAmassingZone() {
+  TZone* firstPortZone = g_pActiveMapOrderContext->GetPortZone(nationId);
   TZone** cachedOwnerSlot = &firstPortZone->primaryNeighbors[0];
   if (*cachedOwnerSlot == missionTargetZone) {
-    return g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(nationId04);
+    return g_pActiveMapOrderContext->GetPortZone(nationId);
   }
-  return missionTargetZone->GetSafestNearbyZoneFor(nationId04);
+  return missionTargetZone->GetSafestNearbyZoneFor(nationId);
 }

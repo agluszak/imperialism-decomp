@@ -654,7 +654,12 @@ pub struct CivilianUnitState {
     pub(crate) nation: NationId,
     pub(crate) unit_type: CivilianUnitKind,
     pub(crate) location: CivilianLocation,
+    /// Relative order on this tile, front first. Only comparisons within a tile matter.
+    pub(crate) stack_depth: usize,
     pub(crate) order: CivilianWorkOrder,
+    // TCivUnit::WriteTo omits the pending notification, even during development.
+    #[serde(skip)]
+    pub(crate) completion: Option<CivilianCompletion>,
     pub(crate) owner_nation: NationId,
     pub(crate) roster_id: i16,
     pub(crate) registered: bool,
@@ -675,6 +680,24 @@ impl CivilianLocation {
 }
 
 impl CivilianUnitState {
+    pub(crate) fn idle(
+        nation: NationId,
+        unit_type: CivilianUnitKind,
+        location: CivilianLocation,
+    ) -> Self {
+        Self {
+            nation,
+            unit_type,
+            location,
+            stack_depth: 0,
+            order: CivilianWorkOrder::Idle,
+            completion: None,
+            owner_nation: nation,
+            roster_id: 0,
+            registered: false,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         nation: NationId,
@@ -700,7 +723,9 @@ impl CivilianUnitState {
             nation,
             unit_type,
             location,
+            stack_depth: 0,
             order,
+            completion: None,
             owner_nation,
             roster_id,
             registered,

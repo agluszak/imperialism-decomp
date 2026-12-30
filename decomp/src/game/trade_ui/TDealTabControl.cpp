@@ -20,15 +20,15 @@ void TDealTabControl::Setup(short bitmapResourceId, unsigned char useAlternatePa
   } else {
     tabCount = 15;
   }
-  filledRowStrip = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(bitmapResourceId);
-  emptyRowStrip = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(bitmapResourceId + 4);
+  filledRowStrip = LoadBitmapSurface(bitmapResourceId);
+  emptyRowStrip = LoadBitmapSurface(bitmapResourceId + 4);
   rowHeightPixels = 25;
 }
 
 // FUNCTION: IMPERIALISM 0x005bc7f0
 void TDealTabControl::Draw(RECT* rectBuffer) {
   (void)rectBuffer; // dead parameter in this override, like the other Draws
-  if (filledRowStrip == nullptr) {
+  if (filledRowStrip == NULL) {
     return;
   }
   ResetQuickDrawStrokeState();
@@ -68,9 +68,6 @@ void TDealTabControl::Draw(RECT* rectBuffer) {
 // FUNCTION: IMPERIALISM 0x005bc9f0
 void TDealTabControl::TrackMouse(TrackPhase phase, CPoint& startPoint, CPoint& previousPoint,
                                  CPoint& currentPoint, bool commandFlag) {
-  (void)startPoint;
-  (void)previousPoint;
-  (void)commandFlag;
 
   short hoveredRow = -1;
   if (PointInBoundsAndActionable(&currentPoint) != 0) {
@@ -107,7 +104,7 @@ void TDealTabControl::TrackMouse(TrackPhase phase, CPoint& startPoint, CPoint& p
 
 #ifdef IMPERIALISM_RUNTIME_TESTS
 bool TDealTabControl::ActivateRow(short row) {
-  if (row < 0 || row >= tabCount || IsActionable() == 0 || ownerContext == 0) {
+  if (row < 0 || row >= tabCount || !IsActionable() || ownerContext == 0) {
     return false;
   }
   selectedRow = row;

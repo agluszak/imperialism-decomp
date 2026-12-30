@@ -607,7 +607,7 @@ impl GameState {
         if result == 0.0 {
             result = 1.0;
         }
-        let gps = self.num_great_powers() as f32;
+        let gps = self.nations.independent_major_count() as f32;
         (sum - -6.0) / (gps * result - -6.0)
     }
 
@@ -708,16 +708,8 @@ impl GameState {
         composite
     }
 
-    fn num_great_powers(&self) -> i32 {
-        MajorNationId::all()
-            .filter(|&nation| self.status_of(nation.nation()) == CountryStatus::Independent)
-            .count() as i32
-    }
-
     fn weighted_neighbor_score(&self, province: ProvinceId) -> i32 {
-        self.military_units
-            .values()
-            .filter(|unit| unit.stationed_province() == Some(province))
+        self.stationed_units(province)
             .map(|unit| NEIGHBOR_UNIT_WEIGHT[unit.unit_type])
             .sum()
     }
@@ -908,7 +900,11 @@ impl GameState {
             })
     }
 
-    fn zone_has_secondary_neighbor_owner(&self, zone: OceanZoneId, nation: NationId) -> bool {
+    pub(crate) fn zone_has_secondary_neighbor_owner(
+        &self,
+        zone: OceanZoneId,
+        nation: NationId,
+    ) -> bool {
         self.ocean.zones[usize::from(zone.get())]
             .zone()
             .secondary_neighbors

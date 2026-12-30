@@ -5,20 +5,10 @@
 #include "game/globals/shared_globals.h"
 
 // FUNCTION: IMPERIALISM 0x00487f70
-void TLongintList::NoOpWriteTo(TStream* stream) {
-  (void)stream;
-}
+void TLongintList::NoOpWriteTo(TStream* stream) {}
 
 // FUNCTION: IMPERIALISM 0x00487f90
-void TLongintList::NoOpReadFrom(TStream* stream) {
-  (void)stream;
-}
-
-// Compiler-emitted copies of the CList<long,long> base destructor. The 0x650a50
-// table is this template base, not a standalone linked-block state class.
-
-// The CList<long,long> base's compiler-emitted Serialize instantiation (this class
-// does not override Serialize; the vtable slot points at the template body).
+void TLongintList::NoOpReadFrom(TStream* stream) {}
 
 // FUNCTION: IMPERIALISM 0x004c6740
 void TLongintList::InsertLast(long value) {
@@ -27,8 +17,6 @@ void TLongintList::InsertLast(long value) {
 
 // FUNCTION: IMPERIALISM 0x004c67e0
 void TLongintList::InsertLastEx(long value, int unused1, int unused2) {
-  (void)unused1;
-  (void)unused2;
   AddTail(value);
 }
 
@@ -62,12 +50,12 @@ void TLongintList::Delete(long value) {
 
 // FUNCTION: IMPERIALISM 0x004c6b60
 void TLongintList::Dump(CDumpContext& dc) const {
-  dc << s_szLineBreak_00695880;
+  dc << s_szLineBreak;
   TLongintList* self = const_cast<TLongintList*>(this);
   long ordinal;
   for (ordinal = 1; ordinal <= GetCount(); ++ordinal) {
-    dc << static_cast<unsigned long>(ordinal) << s_szSpaceSeparator_00695794
-       << static_cast<unsigned int>(self->At(ordinal)) << s_szLineBreak_00695880;
+    dc << static_cast<unsigned long>(ordinal) << s_szSpaceSeparator
+       << static_cast<unsigned int>(self->At(ordinal)) << s_szLineBreak;
   }
 }
 

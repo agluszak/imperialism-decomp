@@ -27,7 +27,7 @@ void TTreatiesView::DoPostCreate(int arg) {
   TPanelView::DoPostCreate(arg);
   CString text;
   for (int i = 0; i < 7; ++i) {
-    TView* control = ResolveControlByTag(kControlTagScr0 + i);
+    TView* control = FindSubView(kControlTagScr0 + i);
     g_pSimMgr->GetString(0x2733, static_cast<short>(0x37 + i), &text);
     SetControlHoverHelpText(text, control);
   }
@@ -37,11 +37,10 @@ void TTreatiesView::DoPostCreate(int arg) {
 
 // FUNCTION: IMPERIALISM 0x004f7c00
 void TTreatiesView::Draw(RECT* rectBuffer) {
-  (void)rectBuffer;
   CString labelText;
   CString unusedScratch;
 
-  InitializeUiTextStyleDescriptorAndApplyQuickDraw(0, 0xe, 0x2b68, 1);
+  SetTextStyleAndApply(0, 0xe, 0x2b68, 1);
 
   COLORREF styleShadow = 0;
   COLORREF styleForeground = 0;
@@ -49,8 +48,8 @@ void TTreatiesView::Draw(RECT* rectBuffer) {
   ResolveUiThemeColor(0x2b68, &styleForeground);
 
   g_pSimMgr->GetString(0x2733, 0x20, &labelText);
-  short headerX = static_cast<short>(0x48 - ownerLocalX);
-  short headerY = static_cast<short>(0x16f - ownerLocalY);
+  short headerX = 0x48 - ownerLocalX;
+  short headerY = 0x16f - ownerLocalY;
   SetQuickDrawColorAndSyncGlobals(styleForeground);
   SetQuickDrawTextOriginWithContextOffset(headerX + 1, headerY + 1);
   DrawTextWithCachedQuickDrawStyleState(&labelText);
@@ -59,16 +58,16 @@ void TTreatiesView::Draw(RECT* rectBuffer) {
   DrawTextWithCachedQuickDrawStyleState(&labelText);
 
   // Smaller point size (0xa vs the header's 0xe) for the per-row nation labels.
-  InitializeUiTextStyleDescriptorAndApplyQuickDraw(0, 0xa, 0x2b68, 1);
+  SetTextStyleAndApply(0, 0xa, 0x2b68, 1);
 
   static const short kTreatyRowY[7] = {0x1a1, 0x1d4, 0x1a1, 0x1d4, 0x1d4, 0x1d4, 0x1a1};
   static const short kTreatyRowCenterX[7] = {0x83, 0x83, 0x144, 0x113, 0x17e, 0x1eb, 0x1bb};
 
   for (int i = 0; i < 7; ++i) {
     g_pSimMgr->GetString(0x2733, static_cast<short>(i + 6), &labelText);
-    short y = static_cast<short>(kTreatyRowY[i] - ownerLocalY);
-    short width = MeasureTextExtentWithCachedQuickDrawStyle(&labelText);
-    short x = static_cast<short>(kTreatyRowCenterX[i] - width / 2 - ownerLocalX);
+    short y = kTreatyRowY[i] - ownerLocalY;
+    short width = MeasureText(&labelText);
+    short x = kTreatyRowCenterX[i] - width / 2 - ownerLocalX;
     SetQuickDrawColorAndSyncGlobals(styleForeground);
     SetQuickDrawTextOriginWithContextOffset(x + 1, y + 1);
     DrawTextWithCachedQuickDrawStyleState(&labelText);
@@ -82,10 +81,10 @@ void TTreatiesView::Draw(RECT* rectBuffer) {
 
 // FUNCTION: IMPERIALISM 0x004f7f10
 void TTreatiesView::Setup() {
-  TCluster* scrollCluster = static_cast<TCluster*>(ResolveControlByTag(kControlTagScro)); // 'scro'
-  SetControlHoverHelpText(CString(g_pDiplomacyPanelEmptyText_00654ec8), scrollCluster);
-  scrollCluster->SetSelectedChildTagAndRefresh(kControlTagScr5); // 'scr5'
-  diplomacyMapView->actionCodeBC = kDipActionBuildConsulate;
+  TCluster* scrollCluster = static_cast<TCluster*>(FindSubView(kControlTagScro)); // 'scro'
+  SetControlHoverHelpText(CString(g_pDiplomacyPanelEmptyText), scrollCluster);
+  scrollCluster->SetCurrentChoice(kControlTagScr5); // 'scr5'
+  diplomacyMapView->actionCode = kDipActionBuildConsulate;
 }
 
 // FUNCTION: IMPERIALISM 0x004f7f80
@@ -94,10 +93,9 @@ void TTreatiesView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
     unsigned int tag = sourceHandler->controlTag;
     TDiplomacyMapView* mapView = diplomacyMapView;
     if (tag < kControlTagScr0 + 5) {
-      mapView->actionCodeBC =
-          static_cast<eDipAction>((tag - kControlTagScr0) + kDipActionJoinEmpire);
+      mapView->actionCode = static_cast<eDipAction>((tag - kControlTagScr0) + kDipActionJoinEmpire);
     } else {
-      mapView->actionCodeBC =
+      mapView->actionCode =
           static_cast<eDipAction>((tag - kControlTagScr0) + kDipActionTradeSubsidy);
     }
   }

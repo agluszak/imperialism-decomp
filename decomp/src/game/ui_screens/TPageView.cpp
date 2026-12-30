@@ -11,8 +11,8 @@ IMPLEMENT_DYNCREATE(TPageView, TView)
 
 // FUNCTION: IMPERIALISM 0x0056f9c0
 TPageView::TPageView() {
-  this->orderedEntries = nullptr;
-  this->pageStartIndices = nullptr;
+  this->orderedEntries = NULL;
+  this->pageStartIndices = NULL;
   this->currentPage = -1;
   this->visibleColumnCount = 1;
 }
@@ -23,27 +23,27 @@ TPageView::~TPageView() {}
 // FUNCTION: IMPERIALISM 0x0056fa50
 void TPageView::DoPostCreate(int arg) {
   TView::DoPostCreate(arg);
-  this->orderedEntries = new TList();
-  this->optionEntries = new TList();
-  this->pageStartIndices = new TLongintList();
-  this->pageRect.bottom = this->frameHeight - 1;
-  this->pageRect.top = 0;
-  this->pageRect.left = 0;
-  this->pageRect.right = this->frameWidth - 1;
+  orderedEntries = new TList();
+  optionEntries = new TList();
+  pageStartIndices = new TLongintList();
+  pageRect.bottom = frameHeight - 1;
+  pageRect.top = 0;
+  pageRect.left = 0;
+  pageRect.right = frameWidth - 1;
 }
 
 // FUNCTION: IMPERIALISM 0x0056fbb0
 POSITION TPageView::AddOrderedEntry(TLineData* item) {
-  return this->orderedEntries->AddTail(item);
+  return orderedEntries->AddTail(item);
 }
 
 // FUNCTION: IMPERIALISM 0x0056fbd0
 POSITION TPageView::AddOptionEntry(TLineData* item) {
-  return this->optionEntries->AddTail(item);
+  return optionEntries->AddTail(item);
 }
 
 // FUNCTION: IMPERIALISM 0x0056fbf0
-void TPageView::ResetSelectableOptionEntriesExceptColorAndOkay() {
+void TPageView::ResetOptionEntries() {
   // Skip "rocl"/"rocr" (color) and "yako" (okay) option-entry tags, plus "tond" resource IDs.
   static const unsigned int kColorTagA = kControlTagLcor; // "rocl"
   static const unsigned int kColorTagB = kControlTagRcor; // "rocr"
@@ -55,7 +55,7 @@ void TPageView::ResetSelectableOptionEntriesExceptColorAndOkay() {
   if (iter.MoreSubViews()) {
     do {
       if (child->controlTag != kColorTagA && child->controlTag != kColorTagB &&
-          child->controlTag != kOkayTag && child->controlValue3c != kSkipId) {
+          child->controlTag != kOkayTag && child->controlValue != kSkipId) {
         child->Free();
       }
       child = iter.NextSubView();
@@ -64,7 +64,7 @@ void TPageView::ResetSelectableOptionEntriesExceptColorAndOkay() {
 }
 
 // FUNCTION: IMPERIALISM 0x0056fc80
-void TPageView::BuildPageLayout() {
+void TPageView::CalculatePageStarts() {
   pageStartIndices->RemoveAll();
 
   // ABI: line bounds are ints, but retail pagination keeps signed-short coordinates
@@ -81,7 +81,7 @@ void TPageView::BuildPageLayout() {
       y += static_cast<short>(header->layoutHeight);
     }
 
-    short height = static_cast<short>(entry->layoutHeight);
+    short height = entry->layoutHeight;
     if (y + entry->column + height > pageRect.bottom) {
       ++pages;
       y = static_cast<short>(pageRect.top + height);
@@ -104,7 +104,7 @@ void TPageView::ShowPage(short pageNumber) {
     return;
   }
 
-  ResetSelectableOptionEntriesExceptColorAndOkay();
+  ResetOptionEntries();
 
   short previousHeader = 0;
   for (int column = pageNumber; column < pageNumber + visibleColumnCount; ++column) {
@@ -114,7 +114,7 @@ void TPageView::ShowPage(short pageNumber) {
 
     short y = static_cast<short>(pageRect.top);
     int perColumnWidth = frameWidth / visibleColumnCount;
-    short x = static_cast<short>(pageRect.left + perColumnWidth * (column - pageNumber));
+    short x = pageRect.left + perColumnWidth * (column - pageNumber);
     short currentIndex = static_cast<short>(pageStartIndices->At(column));
 
     while (currentIndex <= orderedEntries->GetCount()) {
@@ -142,25 +142,25 @@ void TPageView::ShowPage(short pageNumber) {
 }
 
 // FUNCTION: IMPERIALISM 0x0056ff90
-void TPageView::ResetPageLayout() {
-  this->ResetSelectableOptionEntriesExceptColorAndOkay();
-  this->optionEntries->RemoveAll();
-  this->orderedEntries->RemoveAll();
-  this->pageStartIndices->RemoveAll();
-  this->currentPage = 0;
-  this->pageCount = 0;
+void TPageView::Clear() {
+  ResetOptionEntries();
+  optionEntries->RemoveAll();
+  orderedEntries->RemoveAll();
+  pageStartIndices->RemoveAll();
+  currentPage = 0;
+  pageCount = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x0056ffe0
 void TPageView::Free() {
-  if (this->optionEntries != nullptr) {
-    this->optionEntries->FreePayloadsAndDestroy();
+  if (optionEntries != NULL) {
+    optionEntries->FreeList();
   }
-  if (this->orderedEntries != nullptr) {
-    this->orderedEntries->FreePayloadsAndDestroy();
+  if (orderedEntries != NULL) {
+    orderedEntries->FreeList();
   }
-  if (this->pageStartIndices != nullptr) {
-    this->pageStartIndices->Free();
+  if (pageStartIndices != NULL) {
+    pageStartIndices->Free();
   }
   TView::Free();
 }

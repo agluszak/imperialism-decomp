@@ -15,26 +15,23 @@
 IMPLEMENT_DYNCREATE(TColorKeyPicture, TNoHilitePicture)
 
 // FUNCTION: IMPERIALISM 0x00572de0
-TColorKeyPicture::TColorKeyPicture() : TNoHilitePicture(), colorKeySurface94(0) {}
+TColorKeyPicture::TColorKeyPicture() : TNoHilitePicture(), colorKeySurface(0) {}
 
 // FUNCTION: IMPERIALISM 0x00572e40
 TColorKeyPicture::~TColorKeyPicture() {}
 
 // FUNCTION: IMPERIALISM 0x00572e60
 void TColorKeyPicture::Draw(RECT* rectBuffer) {
-  (void)rectBuffer;
   delete g_pColorKeyCompositeDib;
   g_pColorKeyCompositeDib = new CDib(*cachedBitmap);
 
   TPicture* background =
-      static_cast<TPicture*>(GetWindow()->ResolveControlByTag(kControlTagMain)); // 'main'
+      static_cast<TPicture*>(GetWindow()->FindSubView(kControlTagMain)); // 'main'
   if (background == 0) {
-    background =
-        static_cast<TPicture*>(GetWindow()->ResolveControlByTag(kControlTagBack)); // 'back'
+    background = static_cast<TPicture*>(GetWindow()->FindSubView(kControlTagBack)); // 'back'
   }
   if (background == 0) {
-    background =
-        static_cast<TPicture*>(GetWindow()->ResolveControlByTag(kControlTagDialog)); // 'GOLD'
+    background = static_cast<TPicture*>(GetWindow()->FindSubView(kControlTagDialog)); // 'GOLD'
   }
 
   CPoint position;
@@ -56,18 +53,18 @@ void TColorKeyPicture::Draw(RECT* rectBuffer) {
 
 // FUNCTION: IMPERIALISM 0x00573040
 void TColorKeyPicture::SetPictureRsrcID(short nPictureId, unsigned char fRefreshNow) {
-  if (colorKeySurface94 != 0) {
-    g_pDisplayMgr->RemoveGWorld(colorKeySurface94);
+  if (colorKeySurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(colorKeySurface);
   }
-  colorKeySurface94 = 0;
+  colorKeySurface = 0;
   TPicture::SetPictureRsrcID(nPictureId, fRefreshNow);
 }
 
 // FUNCTION: IMPERIALISM 0x00573090
 void TColorKeyPicture::Free() {
-  if (colorKeySurface94 != 0) {
-    g_pDisplayMgr->RemoveGWorld(colorKeySurface94);
+  if (colorKeySurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(colorKeySurface);
   }
-  colorKeySurface94 = 0;
+  colorKeySurface = 0;
   TView::Free();
 }

@@ -25,18 +25,17 @@ IMPLEMENT_DYNCREATE(TTradePanelView, TPanelView)
 // FUNCTION: IMPERIALISM 0x004f8780
 void TTradePanelView::DoPostCreate(int arg) {
   CString text;
-  TView::DoPostCreate(arg);
-  diplomacyMapView = static_cast<TDiplomacyMapView*>(ownerContext);
-  TView* cluster = ResolveControlByTag(kControlTagClus);
+  TPanelView::DoPostCreate(arg);
+  TView* cluster = FindSubView(kControlTagClus);
   for (int row = 0; row < 7; ++row) {
-    TView* rowControl = cluster->ResolveControlByTag(kControlTagTraa + row);
+    TView* rowControl = cluster->FindSubView(kControlTagTraa + row);
     g_pSimMgr->GetString(0x2733, static_cast<short>(row + 0x46), &text);
     SetControlHoverHelpText(text, rowControl);
   }
-  TView* linkControl = ResolveControlByTag(kControlTagLink);
+  TView* linkControl = FindSubView(kControlTagLink);
   g_pSimMgr->GetString(0x2733, 0x4d, &text);
   SetControlHoverHelpText(text, linkControl);
-  text += s_szSpaceSeparator_00695794;
+  text += s_szSpaceSeparator;
   SetControlHoverHelpText(text, this);
 }
 
@@ -52,15 +51,15 @@ void TTradePanelView::Draw(RECT* rectBuffer) {
   CString strA;
   CString strB; // constructed/destroyed only in the original; never otherwise touched.
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xe, 0x2b68);
+  ApplyTextStyle(0, 0xe, 0x2b68);
   COLORREF shadowStyle;
   COLORREF foregroundStyle;
   ResolveUiThemeColor(0x2b6b, &shadowStyle);
   ResolveUiThemeColor(0x2b68, &foregroundStyle);
 
   g_pSimMgr->GetString(0x2733, 0x2a, &strA);
-  short baseX = static_cast<short>(0x48 - ownerLocalX);
-  short baseY = static_cast<short>(0x16f - ownerLocalY);
+  short baseX = 0x48 - ownerLocalX;
+  short baseY = 0x16f - ownerLocalY;
   SetQuickDrawColorAndSyncGlobals(foregroundStyle);
   SetQuickDrawTextOriginWithContextOffset(baseX + 1, baseY + 1);
   DrawTextWithCachedQuickDrawStyleState(&strA);
@@ -68,12 +67,12 @@ void TTradePanelView::Draw(RECT* rectBuffer) {
   SetQuickDrawTextOriginWithContextOffset(baseX, baseY);
   DrawTextWithCachedQuickDrawStyleState(&strA);
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xc, 0x2b68);
+  ApplyTextStyle(0, 0xc, 0x2b68);
 
   for (int i = 0; i < 6; ++i) {
     g_pSimMgr->GetString(0x2733, i + 0x2b, &strA);
-    short rowX = static_cast<short>(kTradePanelRowX[i] - ownerLocalX);
-    short rowY = static_cast<short>(kTradePanelRowY[i] - ownerLocalY);
+    short rowX = kTradePanelRowX[i] - ownerLocalX;
+    short rowY = kTradePanelRowY[i] - ownerLocalY;
     SetQuickDrawColorAndSyncGlobals(foregroundStyle);
     SetQuickDrawTextOriginWithContextOffset(rowX + 1, rowY + 1);
     DrawTextWithCachedQuickDrawStyleState(&strA);
@@ -84,9 +83,9 @@ void TTradePanelView::Draw(RECT* rectBuffer) {
 
   for (int j = 0; j < 3; ++j) {
     g_pSimMgr->GetString(0x2733, j + 0x31, &strA);
-    short measuredWidth = MeasureTextExtentWithCachedQuickDrawStyle(&strA);
-    short colY = static_cast<short>(kTradePanelColumnY[j] - ownerLocalY);
-    short colX = static_cast<short>(kTradePanelColumnX[j] - measuredWidth / 2 - ownerLocalX);
+    short measuredWidth = MeasureText(&strA);
+    short colY = kTradePanelColumnY[j] - ownerLocalY;
+    short colX = kTradePanelColumnX[j] - measuredWidth / 2 - ownerLocalX;
     SetQuickDrawColorAndSyncGlobals(foregroundStyle);
     SetQuickDrawTextOriginWithContextOffset(colX + 1, colY + 1);
     DrawTextWithCachedQuickDrawStyleState(&strA);
@@ -100,11 +99,11 @@ void TTradePanelView::Draw(RECT* rectBuffer) {
 
 // FUNCTION: IMPERIALISM 0x004f8d50
 void TTradePanelView::Setup() {
-  TCluster* tradeCluster = static_cast<TCluster*>(ResolveControlByTag(kControlTagClus)); // 'clus'
-  SetControlHoverHelpText(CString(g_pDiplomacyPanelEmptyText_00654ec8), tradeCluster);
-  tradeCluster->SetSelectedChildTagAndRefresh(kControlTagTraa); // 'traa'
+  TCluster* tradeCluster = static_cast<TCluster*>(FindSubView(kControlTagClus)); // 'clus'
+  SetControlHoverHelpText(CString(g_pDiplomacyPanelEmptyText), tradeCluster);
+  tradeCluster->SetCurrentChoice(kControlTagTraa); // 'traa'
   diplomacyMapView->selectedGrantRow = 0;
-  diplomacyMapView->actionCodeBC = kDipActionTradeSubsidy;
+  diplomacyMapView->actionCode = kDipActionTradeSubsidy;
 }
 
 // FUNCTION: IMPERIALISM 0x004f8dd0
@@ -114,15 +113,15 @@ void TTradePanelView::DoEvent(int commandId, TEventHandler* sourceHandler, TEven
       int tradeRow = sourceHandler->controlTag - kControlTagTraa; // 'traa'
       diplomacyMapView->selectedGrantRow = static_cast<short>(tradeRow);
       short threshold = g_awDiplomacyTradePolicyIconValueTable[tradeRow];
-      if (threshold == 300) {
-        diplomacyMapView->actionCodeBC = kDipActionBoycott;
+      if (threshold == kTradePolicyBoycott) {
+        diplomacyMapView->actionCode = kDipActionBoycott;
       } else if (threshold <= 0x5f) {
-        diplomacyMapView->actionCodeBC = kDipActionTradeSubsidy;
+        diplomacyMapView->actionCode = kDipActionTradeSubsidy;
       } else {
-        diplomacyMapView->actionCodeBC = kDipActionTradePolicy;
+        diplomacyMapView->actionCode = kDipActionTradePolicy;
       }
     } else {
-      diplomacyMapView->actionCodeBC = kDipActionLinkTradePolicy;
+      diplomacyMapView->actionCode = kDipActionLinkTradePolicy;
     }
   }
   TEventHandler::DoEvent(commandId, sourceHandler, event);

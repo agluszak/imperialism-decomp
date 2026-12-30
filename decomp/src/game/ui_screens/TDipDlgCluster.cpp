@@ -16,19 +16,19 @@ TDipDlgCluster::TDipDlgCluster() {}
 TDipDlgCluster::~TDipDlgCluster() {}
 
 // FUNCTION: IMPERIALISM 0x00584160
-char TDipDlgCluster::IsTradeControlAtMinimum() {
+bool TDipDlgCluster::IsTradeControlAtMinimum() {
   TToggleButton* subsidyToggle =
-      static_cast<TToggleButton*>(ownerContext->ResolveControlByTag(kManifestTagSubs));
+      static_cast<TToggleButton*>(ownerContext->FindSubView(kManifestTagSubs));
   if (subsidyToggle == 0) {
-    FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x1cd);
+    FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x1cd);
   }
   TToggleButton* sanctionToggle =
-      static_cast<TToggleButton*>(ownerContext->ResolveControlByTag(kControlTagSanc));
+      static_cast<TToggleButton*>(ownerContext->FindSubView(kControlTagSanc));
   if (subsidyToggle->IsSelected()) {
-    return 1;
+    return true;
   }
   if (sanctionToggle != 0) {
     return sanctionToggle->IsSelected();
   }
-  return 0;
+  return false;
 }

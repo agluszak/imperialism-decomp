@@ -1,5 +1,4 @@
-// Windows reimplementation of the Mac QuickDraw region API (original TU:
-// D:\Ambit\QuickDraw.cpp). See quickdraw_regions.h for the Region/RgnHandle model.
+// Windows reimplementation of the Mac QuickDraw region API (see quickdraw_regions.h).
 
 #include "game/gfx/quickdraw_regions.h"
 
@@ -274,7 +273,7 @@ void OffsetRgn(RgnHandle region, int horizontalOffset, int verticalOffset) {
 // FUNCTION: IMPERIALISM 0x00497b70
 void RefreshRgnBoundingBox(RgnHandle region) {
   if (g_QuickDrawRegionBoundsAssertGate == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szQuickDrawSourcePath_00695168, 0x86b);
+    ReportAssertionFailure(g_szQuickDrawSourcePath, 0x86b);
   }
   ::GetRgnBox(static_cast<HRGN>((*region)->rgn.m_hObject), &(*region)->rgnBBox);
 }
@@ -322,7 +321,7 @@ void SectRgn(RgnHandle srcA, RgnHandle srcB, RgnHandle dst) {
 }
 
 // FUNCTION: IMPERIALISM 0x00498070
-void IntersectClipRegionWithRectAndUpdateBounds(RgnHandle clipRgn, RECT* rect) {
+void ClipRegionToRect(RgnHandle clipRgn, RECT* rect) {
   CRgn rectRegion;
   rectRegion.Attach(::CreateRectRgn(rect->left, rect->top, rect->right, rect->bottom));
   ::CombineRgn(static_cast<HRGN>((*clipRgn)->rgn.m_hObject),
@@ -449,7 +448,7 @@ unsigned char EmptyRgn(RgnHandle rgn) {
       ::GetRgnBox(static_cast<HRGN>(region->rgn.m_hObject), &region->rgnBBox);
       RECT box;
       ::CopyRect(&box, &region->rgnBBox);
-      return static_cast<unsigned char>(::IsRectEmpty(&box));
+      return ::IsRectEmpty(&box);
     }
   }
   return 1;
@@ -473,11 +472,9 @@ void SetRectRgn(RgnHandle rgn, short left, short top, short right, short bottom)
 }
 
 // FUNCTION: IMPERIALISM 0x00498c30
-unsigned char EqualRgn(RgnHandle first, RgnHandle second) {
-  (void)first;
-  (void)second;
+bool EqualRgn(RgnHandle first, RgnHandle second) {
   if (g_QuickDrawEqualRgnAssertGate == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szQuickDrawSourcePath_00695168, 0x999);
+    ReportAssertionFailure(g_szQuickDrawSourcePath, 0x999);
   }
-  return 0;
+  return false;
 }

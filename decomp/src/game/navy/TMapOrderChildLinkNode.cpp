@@ -8,7 +8,7 @@
 
 // FUNCTION: IMPERIALISM 0x00536f70
 void TMapOrderChildLinkNode::SetChainActiveFlag(unsigned char flag) {
-  for (TMapOrderChildLinkNode* node = this; node != nullptr; node = node->next) {
+  for (TMapOrderChildLinkNode* node = this; node != NULL; node = node->next) {
     node->active = flag;
   }
 }
@@ -20,10 +20,10 @@ void TMapOrderChildLinkNode::InitAndLinkBetween(TShip* child, TMapOrderChildLink
   next = nextNode;
   prev = prevNode;
   active = 1;
-  if (nextNode != nullptr) {
+  if (nextNode != NULL) {
     nextNode->prev = this;
   }
-  if (prev != nullptr) {
+  if (prev != NULL) {
     prev->next = this;
   }
 }
@@ -46,30 +46,30 @@ TMapOrderChildLinkNode* TMapOrderChildLinkNode::FindNodeMatching(TShip* child_no
 // FUNCTION: IMPERIALISM 0x00552540
 void TMapOrderChildLinkNode::RelinkBetween(TMapOrderChildLinkNode* prevNode,
                                            TMapOrderChildLinkNode* nextNode) {
-  if (prev != nullptr) {
+  if (prev != NULL) {
     prev->next = next;
   }
-  if (next != nullptr) {
+  if (next != NULL) {
     next->prev = prev;
   }
   prev = prevNode;
   next = nextNode;
-  if (prevNode != nullptr) {
+  if (prevNode != NULL) {
     prevNode->next = this;
   }
-  if (next != nullptr) {
+  if (next != NULL) {
     next->prev = this;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00552590
 TMapOrderChildLinkNode* TMapOrderChildLinkNode::DeleteMapOrderChildLinkAndReturnNext() {
-  TMapOrderChildLinkNode* next_node = this->next;
+  TMapOrderChildLinkNode* next_node = next;
   if (next_node != 0) {
-    next_node->prev = this->prev;
+    next_node->prev = prev;
   }
-  if (this->prev != 0) {
-    this->prev->next = this->next;
+  if (prev != 0) {
+    prev->next = next;
   }
 
   delete this;
@@ -95,13 +95,13 @@ TMapOrderChildLinkNode::RemoveLinkedOrderNodeByValueRecursive(TShip* child_node)
 TMapOrderChildLinkNode* TMapOrderChildLinkNode::CreateLinkedOrderNode(TShip* child_node) {
   TMapOrderChildLinkNode* new_node = new TMapOrderChildLinkNode(child_node, this);
   if (new_node == 0) {
-    FailNilPointerWithAssert(s_SourcePathUNavy_006983C8, 0x64e);
+    FailNilPointerWithAssert(s_SourcePathUNavy, 0x64e);
   }
   return new_node;
 }
 
 // FUNCTION: IMPERIALISM 0x005526e0
-TMapOrderChildLinkNode* TMapOrderChildLinkNode::PruneDefeatedMapOrderChildrenAndReturnHead() {
+TMapOrderChildLinkNode* TMapOrderChildLinkNode::PruneDefeatedShips() {
   TMapOrderChildLinkNode* head = this;
   while (head != 0) {
     TShip* child_node = head->payload;
@@ -111,7 +111,7 @@ TMapOrderChildLinkNode* TMapOrderChildLinkNode::PruneDefeatedMapOrderChildrenAnd
       head->payload->Free();
       head = head->DeleteMapOrderChildLinkAndReturnNext();
     } else {
-      head->next->PruneDefeatedMapOrderChildrenAndReturnHead();
+      head->next->PruneDefeatedShips();
       return head;
     }
   }

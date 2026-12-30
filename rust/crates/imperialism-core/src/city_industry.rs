@@ -1,46 +1,22 @@
-use crate::{CityState, RngState, ShipTypeTable};
+use crate::navy_orders::NAVY_DESCRIPTORS;
+use crate::{CityState, RngState, ShipType, ShipTypeTable};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ShipTypeWeights {
-    random_draw_block: i16,
-    allocation: i16,
-    average: i16,
-}
+impl ShipType {
+    /// TShip::GetTypeCargoHold, shared by production reports and merchant allocation.
+    pub fn cargo_hold(self) -> i16 {
+        NAVY_DESCRIPTORS[self].resource_weight as i16
+    }
 
-// Columns 0, 5, and 7 from g_NavyOrderResourceDescriptorTable. These are the
-// only columns read by TCity's weighted ship-order methods.
-const SHIP_TYPE_WEIGHTS: ShipTypeTable<ShipTypeWeights> = ShipTypeTable::from_array([
-    weights(0, 0, 0),
-    weights(0, 2, 1),
-    weights(0, 4, 1),
-    weights(300, 0, 3),
-    weights(600, 0, 2),
-    weights(0, 8, 1),
-    weights(0, 4, 1),
-    weights(300, 0, 5),
-    weights(500, 0, 3),
-    weights(1000, 0, 4),
-    weights(0, 16, 1),
-    weights(600, 0, 6),
-    weights(2000, 0, 5),
-    weights(1800, 0, 6),
-]);
-
-const fn weights(random_draw_block: i16, allocation: i16, average: i16) -> ShipTypeWeights {
-    ShipTypeWeights {
-        random_draw_block,
-        allocation,
-        average,
+    pub(crate) fn firepower(self) -> i16 {
+        NAVY_DESCRIPTORS[self].resolve_weight as i16
     }
 }
 
 impl CityState {
     pub(crate) fn merchant_capacity(&self) -> i16 {
-        SHIP_TYPE_WEIGHTS
+        self.ship_order_count_by_type
             .iter()
-            .map(|(ship_type, weights)| {
-                weights.allocation * self.ship_order_count_by_type[ship_type]
-            })
+            .map(|(ship_type, &count)| ship_type.cargo_hold() * count)
             .sum()
     }
 
@@ -59,26 +35,28 @@ impl CityState {
         rng: &mut RngState,
     ) -> i32 {
         let mut allocated_weight = 0_i32;
-        let mut remaining: i32 = SHIP_TYPE_WEIGHTS
+        let mut remaining: i32 = self
+            .ship_order_count_by_type
             .iter()
-            .filter(|(_, weights)| weights.random_draw_block == 0)
-            .map(|(ship_type, _)| i32::from(self.ship_order_count_by_type[ship_type]))
+            .filter(|(ship_type, _)| ship_type.firepower() == 0)
+            .map(|(_, &count)| i32::from(count))
             .sum();
         let max_weight = i32::from(max_weight);
 
         while remaining > 0 && allocated_weight < max_weight {
             let mut roll = rng.next_crt_rand() % remaining + 1;
-            let selected = SHIP_TYPE_WEIGHTS
+            let selected = self
+                .ship_order_count_by_type
                 .iter()
-                .find_map(|(ship_type, weights)| {
-                    if weights.random_draw_block != 0 {
+                .find_map(|(ship_type, &count)| {
+                    if ship_type.firepower() != 0 {
                         return None;
                     }
-                    roll -= i32::from(self.ship_order_count_by_type[ship_type]);
+                    roll -= i32::from(count);
                     (roll < 1).then_some(ship_type)
                 })
                 .expect("positive unblocked ship order count selects a ship type");
-            let weight = i32::from(SHIP_TYPE_WEIGHTS[selected].allocation);
+            let weight = i32::from(selected.cargo_hold());
             if max_weight < weight && weight - 1 < rng.next_crt_rand() % max_weight {
                 break;
             }
@@ -99,14 +77,13 @@ impl CityState {
     fn weighted_average_times_ten(&self, allocation_column: bool) -> i32 {
         let mut weighted_sum = 0_i32;
         let mut total_count = 0_i32;
-        for (ship_type, weights) in SHIP_TYPE_WEIGHTS.iter() {
-            let count = self.ship_order_count_by_type[ship_type];
+        for (ship_type, &count) in &self.ship_order_count_by_type {
             let weight = if allocation_column {
-                weights.allocation
+                i32::from(ship_type.cargo_hold())
             } else {
-                weights.average
+                NAVY_DESCRIPTORS[ship_type].descriptor_weight
             };
-            weighted_sum += i32::from(weight) * i32::from(count);
+            weighted_sum += weight * i32::from(count);
             total_count += i32::from(count);
         }
 
@@ -125,7 +102,7 @@ impl CityState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RetailCrtRng, RetailLcg, ShipType, ShipTypeTable};
+    use crate::{RetailCrtRng, RetailLcg};
 
     fn city() -> CityState {
         crate::test_support::city()

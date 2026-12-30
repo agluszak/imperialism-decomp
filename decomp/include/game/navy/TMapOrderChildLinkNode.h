@@ -6,12 +6,12 @@ class TShip;
 
 class TMapOrderChildLinkNode {
 public:
-  TShip* payload;               // +0x00
-  TMapOrderChildLinkNode* next; // +0x04
-  TMapOrderChildLinkNode* prev; // +0x08
-  unsigned char active;         // +0x0c
-  unsigned char padding0D[3];
+  TShip* payload;
+  TMapOrderChildLinkNode* next;
+  TMapOrderChildLinkNode* prev;
+  unsigned char active;
 
+  // NOOP: verified empty in original 0x00553c25
   TMapOrderChildLinkNode() {}
 
   void InitAndLinkBetween(TShip* child, TMapOrderChildLinkNode* prevNode,
@@ -31,15 +31,15 @@ public:
     }
   }
 
-  TMapOrderChildLinkNode* FindNodeMatching(TShip* child); // 0x552510
+  TMapOrderChildLinkNode* FindNodeMatching(TShip* child);
 
-  void SetChainActiveFlag(unsigned char flag); // 0x536f70
+  void SetChainActiveFlag(unsigned char flag);
 
   TMapOrderChildLinkNode* DeleteMapOrderChildLinkAndReturnNext();
   TMapOrderChildLinkNode* RemoveLinkedOrderNodeByValueRecursive(TShip* child);
-  // Allocate a new head before this link (which may be null). 0x552650.
+  // Allocate a new head before this link (which may be null).
   TMapOrderChildLinkNode* CreateLinkedOrderNode(TShip* child);
-  TMapOrderChildLinkNode* PruneDefeatedMapOrderChildrenAndReturnHead();
+  TMapOrderChildLinkNode* PruneDefeatedShips();
 };
 
 ASSERT_SIZE(TMapOrderChildLinkNode, 0x10);

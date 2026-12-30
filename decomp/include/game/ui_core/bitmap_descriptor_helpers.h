@@ -10,7 +10,7 @@ struct TBitmapSurfaceNode;
 
 void GetGWorld(TQuickDrawSurfaceContext** outContext, int* outFlags);
 void SetGWorld(TQuickDrawSurfaceContext* context, int flags);
-void DisposeQuickDrawMemoryDC(void); // 0x00496160
+void DisposeQuickDrawMemoryDC(void);
 TBitmapSurfaceNode** GetGWorldPixMap(TQuickDrawSurfaceContext* context);
 unsigned char* GetPixBaseAddr(TBitmapSurfaceNode** pixMap);
 short NewGWorld(TQuickDrawSurfaceContext** outContext, short bitDepth, const RECT* bounds,
@@ -19,5 +19,4 @@ bool LockPixels(TBitmapSurfaceNode** pixMap);
 void UnlockPixels(TBitmapSurfaceNode** pixMap);
 void BlitBitmapResourceLoaderToActiveDc(TBitmapResourceLoader** handle, RECT* bounds);
 int QDLoadResource(TBitmapResourceLoader** handle);
-TQuickDrawSurfaceContext*
-LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(unsigned short resourceId);
+TQuickDrawSurfaceContext* LoadBitmapSurface(unsigned short resourceId);

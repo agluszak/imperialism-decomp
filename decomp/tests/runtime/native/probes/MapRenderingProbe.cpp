@@ -49,7 +49,7 @@ bool CapturedPixels::CaptureFrom(TView* view) {
   width = 0;
   height = 0;
 
-  if (view == 0 || view->nativeWindow50 == 0 || view->nativeWindow50->m_hWnd == 0 ||
+  if (view == 0 || view->nativeWindow == 0 || view->nativeWindow->m_hWnd == 0 ||
       view->frameWidth <= 0 || view->frameHeight <= 0) {
     return false;
   }
@@ -63,7 +63,7 @@ bool CapturedPixels::CaptureFrom(TView* view) {
   bitmapInfo.bmiHeader.biBitCount = 32;
   bitmapInfo.bmiHeader.biCompression = BI_RGB;
 
-  HDC windowDc = GetDC(view->nativeWindow50->m_hWnd);
+  HDC windowDc = GetDC(view->nativeWindow->m_hWnd);
   void* capturedStorage = 0;
   HBITMAP bitmap = CreateDIBSection(windowDc, &bitmapInfo, DIB_RGB_COLORS, &capturedStorage, 0, 0);
   HDC memoryDc = CreateCompatibleDC(windowDc);
@@ -75,7 +75,12 @@ bool CapturedPixels::CaptureFrom(TView* view) {
   const int pixelCount = view->frameWidth * view->frameHeight;
   if (copied != 0 && capturedStorage != 0) {
     pixels = new unsigned long[pixelCount];
-    memcpy(pixels, capturedStorage, pixelCount * sizeof(unsigned long));
+    // A 32-bit BI_RGB DIB reserves its high byte. GDI can change it on a redraw
+    // even when all three color channels stay identical.
+    const DWORD* captured = static_cast<const DWORD*>(capturedStorage);
+    for (int index = 0; index < pixelCount; ++index) {
+      pixels[index] = captured[index] & 0x00ffffff;
+    }
     width = view->frameWidth;
     height = view->frameHeight;
   }
@@ -83,7 +88,7 @@ bool CapturedPixels::CaptureFrom(TView* view) {
   SelectObject(memoryDc, previousBitmap);
   DeleteDC(memoryDc);
   DeleteObject(bitmap);
-  ReleaseDC(view->nativeWindow50->m_hWnd, windowDc);
+  ReleaseDC(view->nativeWindow->m_hWnd, windowDc);
   return pixels != 0;
 }
 
@@ -171,7 +176,7 @@ bool MapRenderingProbe::DevelopmentClassChangesTilePixels(TMapDialog* mapDialog,
   if (mapDialog == 0) {
     return false;
   }
-  TBitmapSurfaceNode** surfaceHandle = GetGWorldPixMap(mapDialog->quickDrawSurface350);
+  TBitmapSurfaceNode** surfaceHandle = GetGWorldPixMap(mapDialog->quickDrawSurface);
   if (surfaceHandle == 0 || *surfaceHandle == 0 || !LockPixels(surfaceHandle)) {
     return false;
   }
@@ -185,7 +190,7 @@ bool MapRenderingProbe::DevelopmentClassChangesTilePixels(TMapDialog* mapDialog,
   TQuickDrawSurfaceContext* savedSurface;
   int savedSurfaceFlags;
   GetGWorld(&savedSurface, &savedSurfaceFlags);
-  SetGWorld(mapDialog->quickDrawSurface350, savedSurfaceFlags);
+  SetGWorld(mapDialog->quickDrawSurface, savedSurfaceFlags);
 
   terrain.developmentClassNibbles =
       static_cast<unsigned char>((savedDevelopmentClasses & 0xf0) | initialClass);
@@ -216,7 +221,7 @@ bool MapRenderingProbe::TransportConnectivityChangesTilePixels(TMapDialog* mapDi
   }
 
   short tileIndex = -1;
-  for (short candidate = 0; candidate < 0x1950; ++candidate) {
+  for (short candidate = 0; candidate < kStrategicTileCount; ++candidate) {
     TTerrainStateRecord& candidateTerrain = g_pGlobalMapState->terrainStateTable[candidate];
     if (candidateTerrain.GetTerrainKind() != kStrategicTerrainWater &&
         candidateTerrain.riverSpriteCode == kRiverSpriteCodeNone) {
@@ -228,7 +233,7 @@ bool MapRenderingProbe::TransportConnectivityChangesTilePixels(TMapDialog* mapDi
     return false;
   }
 
-  TBitmapSurfaceNode** surfaceHandle = GetGWorldPixMap(mapDialog->quickDrawSurface350);
+  TBitmapSurfaceNode** surfaceHandle = GetGWorldPixMap(mapDialog->quickDrawSurface);
   if (surfaceHandle == 0 || *surfaceHandle == 0 || !LockPixels(surfaceHandle)) {
     return false;
   }
@@ -239,34 +244,34 @@ bool MapRenderingProbe::TransportConnectivityChangesTilePixels(TMapDialog* mapDi
   unsigned char road[kTileExtent * kTileExtent];
   unsigned char rail[kTileExtent * kTileExtent];
   TTerrainStateRecord& terrain = g_pGlobalMapState->terrainStateTable[tileIndex];
-  const signed char savedRoadFlags = terrain.adjacencyBits06;
+  const signed char savedRoadFlags = terrain.adjacencyBits;
   const unsigned char savedRailFlags = terrain.railFlags;
   TQuickDrawSurfaceContext* savedSurface;
   int savedSurfaceFlags;
   GetGWorld(&savedSurface, &savedSurfaceFlags);
-  SetGWorld(mapDialog->quickDrawSurface350, savedSurfaceFlags);
+  SetGWorld(mapDialog->quickDrawSurface, savedSurfaceFlags);
 
-  terrain.adjacencyBits06 = 0;
+  terrain.adjacencyBits = 0;
   terrain.railFlags = 0;
   mapDialog->DrawOneTile(tileIndex, 0, 0);
   for (int row = 0; row < kTileExtent; ++row) {
     memcpy(baseline + row * kTileExtent, surface->pixelBits + row * stride, kTileExtent);
   }
 
-  terrain.adjacencyBits06 = 1;
+  terrain.adjacencyBits = 1;
   mapDialog->DrawOneTile(tileIndex, 0, 0);
   for (int roadRow = 0; roadRow < kTileExtent; ++roadRow) {
     memcpy(road + roadRow * kTileExtent, surface->pixelBits + roadRow * stride, kTileExtent);
   }
 
-  terrain.adjacencyBits06 = 0;
+  terrain.adjacencyBits = 0;
   terrain.railFlags = 1;
   mapDialog->DrawOneTile(tileIndex, 0, 0);
   for (int railRow = 0; railRow < kTileExtent; ++railRow) {
     memcpy(rail + railRow * kTileExtent, surface->pixelBits + railRow * stride, kTileExtent);
   }
 
-  terrain.adjacencyBits06 = savedRoadFlags;
+  terrain.adjacencyBits = savedRoadFlags;
   terrain.railFlags = savedRailFlags;
   mapDialog->DrawOneTile(tileIndex, 0, 0);
   SetGWorld(savedSurface, savedSurfaceFlags);
@@ -278,10 +283,10 @@ bool MapRenderingProbe::TransportConnectivityChangesTilePixels(TMapDialog* mapDi
 
 bool MapRenderingProbe::HoverMovementRestoresPreviousTiles(TMapDialog* mapDialog,
                                                            short excludedTile) {
-  if (mapDialog == 0 || mapDialog->nativeWindow50 == 0) {
+  if (mapDialog == 0 || mapDialog->nativeWindow == 0) {
     return false;
   }
-  RedrawWindow(mapDialog->nativeWindow50->m_hWnd, 0, 0, RDW_INVALIDATE | RDW_UPDATENOW);
+  RedrawWindow(mapDialog->nativeWindow->m_hWnd, 0, 0, RDW_INVALIDATE | RDW_UPDATENOW);
 
   CapturedPixels baseline;
   if (!baseline.CaptureFrom(mapDialog)) {
@@ -302,7 +307,7 @@ bool MapRenderingProbe::HoverMovementRestoresPreviousTiles(TMapDialog* mapDialog
       short band;
       CPoint point(x, y);
       mapDialog->ConvertPoint(point, column, row, band);
-      short tile = static_cast<short>(ComputeStridedRecordAddress6C(column, row));
+      short tile = static_cast<short>(TileIndexFromColumnRow(column, row));
       if (tile == excludedTile) {
         continue;
       }
@@ -332,8 +337,7 @@ bool MapRenderingProbe::HoverMovementRestoresPreviousTiles(TMapDialog* mapDialog
 
   short projectedY;
   short projectedX;
-  ProjectTileIndexToWrappedScreenOffsetByScale(secondTile, &mapDialog->viewportOrigin, &projectedY,
-                                               &projectedX, 1);
+  ProjectTile(secondTile, &mapDialog->viewportOrigin, &projectedY, &projectedX, 1);
   const CRect currentHoverRect(projectedX - 1, projectedY - 1, projectedX + 0x42,
                                projectedY + 0x42);
   return baseline.MatchesOutside(afterMovement, currentHoverRect);

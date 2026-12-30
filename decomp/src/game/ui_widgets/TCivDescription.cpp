@@ -1,4 +1,3 @@
-// TCivDescription wrapper class pair extracted from Ghidra autogen.
 
 #include "decomp_types.h"
 #include "game/ui_widgets/TCivDescription.h"
@@ -33,11 +32,11 @@ const unsigned int kAddrCivilianLegendSelectionCountsBySlot = 0x006A4490;
 
 struct CivilianClassCacheContext {
   void* vftable;
-  unsigned char pad_04_to_83[0x80];
+  unsigned char pad_04_to_83[128];
   CivilianUnitKindStorage selectedCivilianClass;
   NationSlot ownerNationId;
   short targetTileCountsBySlot[5];
-  unsigned char pad_6e_to_6f[0x02];
+  unsigned char pad_6e_to_6f[2];
 };
 
 typedef void(__cdecl* LocalizationFormatFn)(int tokenId, int arg, void* outTextRef);
@@ -50,12 +49,6 @@ TCivDescription::TCivDescription() : TView() {
   targetTileCountsBySlot[4] = 0;
 }
 
-// The ordinary destructor and the scalar deleting destructor below are both
-// compiler-generated (implicit) from real inheritance — never hand-written. The real
-// 30-byte body is at 0x0044a7a0; 0x00407f4a is its 5-byte ILT jmp thunk (the vtable slot
-// target), handled markerless via config/function_ownership.csv (name_paired_no_marker)
-// like the other ILT compiler symbols — no explicit hand-marker on the ILT slot.
-
 // FUNCTION: IMPERIALISM 0x0044a7d0
 TCivDescription::~TCivDescription() {}
 
@@ -64,12 +57,12 @@ IMPLEMENT_DYNCREATE(TCivDescription, TView)
 /* Caches civilian class changes and refreshes target tile counts for supported civilian classes. */
 
 // FUNCTION: IMPERIALISM 0x0058f110
-void TCivDescription::UpdateCivilianOrderClassAndRefreshTargetCounts(TCivUnit* orderState) {
+void TCivDescription::SetCivilianClass(TCivUnit* orderState) {
   TCivDescription* context = this;
   // ORIG_CALLCONV: __thiscall
   CivilianUnitKindStorage civilianClassId;
   if (orderState == 0) {
-    context->selectedCivilianClass = (short)-1;
+    context->selectedCivilianClass = static_cast<short>(-1);
     return;
   }
   civilianClassId = orderState->orderType;
@@ -84,7 +77,7 @@ void TCivDescription::UpdateCivilianOrderClassAndRefreshTargetCounts(TCivUnit* o
     case kCivilianUnitDeveloper:
     case kCivilianUnitDriller:
       context->targetTileCountsBySlot[4] = 0;
-      context->UpdateCivilianOrderTargetTileCountsForOwnerNation(orderState);
+      context->CountWorkableSpaces(orderState);
       break;
     }
     context->RefreshControl();
@@ -116,8 +109,6 @@ void TCivDescription::UpdateCivilianOrderClassAndRefreshTargetCounts(TCivUnit* o
 
 // FUNCTION: IMPERIALISM 0x0058f1a0
 void TCivDescription::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) {
-  (void)event;
-  (void)origin;
   int candidateOrdinal = 0;
   int provinceCount;
   int provinceOrdinal;
@@ -125,7 +116,7 @@ void TCivDescription::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint
   int provinceTileCount;
   int provinceTileOrdinal;
   short tileIndex;
-  RECT* legendRect = &this->legendRects[0];
+  RECT* legendRect = &legendRects[0];
   unsigned short* currentLegendSelectionCounter = g_awCivilianLegendSelectionCountsBySlot;
   int slotIndex = 0;
 
@@ -134,52 +125,53 @@ void TCivDescription::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint
       do {
         candidateOrdinal = 0;
         TLongintList* ownerNationProvinceCollection =
-            g_apTerrainTypeDescriptorTable[this->ownerNationId]->ownedRegionList;
+            g_apTerrainTypeDescriptorTable[ownerNationId]->ownedRegionList;
         provinceCount = ownerNationProvinceCollection->GetSize();
-        if (0 < provinceCount) {
+        if (provinceCount > 0) {
           provinceOrdinal = 1;
           do {
             provinceId = ownerNationProvinceCollection->At(provinceOrdinal);
             Province* province = &g_pGlobalMapState->cityScoreTable[provinceId];
             provinceTileCount = province->linkedRegionCount;
-            if (0 < provinceTileCount) {
-              short* provinceTileIndices = province->linkedTileIndices42;
+            if (provinceTileCount > 0) {
+              short* provinceTileIndices = province->linkedTileIndices;
               provinceTileOrdinal = 0;
               while (provinceTileOrdinal < provinceTileCount) {
                 tileIndex = *provinceTileIndices;
                 TTerrainStateRecord* tile = &g_pGlobalMapState->terrainStateTable[tileIndex];
-                if ((tile->recruitSearchVisited0e == 0) &&
-                    ((unsigned short)(unsigned char)tile->gateFlag == (unsigned short)slotIndex)) {
+                if ((tile->recruitSearchVisited == 0) &&
+                    (static_cast<unsigned char>(tile->gateFlag) ==
+                     static_cast<unsigned short>(slotIndex))) {
                   if ((int)(unsigned int)(*currentLegendSelectionCounter) <= candidateOrdinal) {
                     TMapUberPicture* activeMapPicture =
                         static_cast<TMapUberPicture*>(g_pAmbitApplication->edgeScrollTarget);
                     if (activeMapPicture != 0) {
                       activeMapPicture->CenterOn(tileIndex);
                     }
-                    *currentLegendSelectionCounter =
-                        (unsigned short)((unsigned int)(*currentLegendSelectionCounter) + 1);
+                    *currentLegendSelectionCounter = static_cast<unsigned short>(
+                        static_cast<unsigned int>(*currentLegendSelectionCounter) + 1);
                     return;
                   }
-                  candidateOrdinal = candidateOrdinal + 1;
+                  ++candidateOrdinal;
                 }
-                provinceTileOrdinal = provinceTileOrdinal + 1;
-                provinceTileIndices = provinceTileIndices + 1;
+                ++provinceTileOrdinal;
+                ++provinceTileIndices;
               }
             }
-            provinceOrdinal = provinceOrdinal + 1;
+            ++provinceOrdinal;
             provinceCount = ownerNationProvinceCollection->GetSize();
           } while (provinceOrdinal <= provinceCount);
         }
         if (candidateOrdinal > 0) {
-          *currentLegendSelectionCounter =
-              (unsigned short)((unsigned int)(*currentLegendSelectionCounter) % candidateOrdinal);
+          *currentLegendSelectionCounter = static_cast<unsigned short>(
+              static_cast<unsigned int>(*currentLegendSelectionCounter) % candidateOrdinal);
         }
       } while ((candidateOrdinal > 0) &&
                (candidateOrdinal < (int)(unsigned int)(*currentLegendSelectionCounter)));
     }
-    currentLegendSelectionCounter = currentLegendSelectionCounter + 1;
-    slotIndex = slotIndex + 1;
-    legendRect = legendRect + 1;
+    ++currentLegendSelectionCounter;
+    ++slotIndex;
+    ++legendRect;
     if (g_awCivilianLegendSelectionCountsBySlot + 16 <= currentLegendSelectionCounter) {
       return;
     }
@@ -204,7 +196,7 @@ bool TCivDescription::ActivateLegendSlot(short slotIndex) {
 #endif
 
 // FUNCTION: IMPERIALISM 0x0058f3c0
-void TCivDescription::UpdateCivilianOrderTargetTileCountsForOwnerNation(TCivUnit* orderState) {
+void TCivDescription::CountWorkableSpaces(TCivUnit* orderState) {
   TCivDescription* context = this;
   // ORIG_CALLCONV: __thiscall
   NationSlot ownerNationId;
@@ -212,10 +204,9 @@ void TCivDescription::UpdateCivilianOrderTargetTileCountsForOwnerNation(TCivUnit
   Province* provinceRecord;
   short* targetCountSlot;
   int classSlotOrdinal;
-  int remainingSlots;
   int provinceOrdinal;
   short* provinceTileIndices;
-  int provinceTileIndex;
+  short provinceTileIndex;
   TTerrainStateRecord* tileRecord;
   short tileProfileId;
   TLongintList* ownerNationProvinceCollection;
@@ -223,7 +214,7 @@ void TCivDescription::UpdateCivilianOrderTargetTileCountsForOwnerNation(TCivUnit
 
   provinceOrdinal = 1;
   ownerNationId = static_cast<NationSlot>(
-      g_pGlobalMapState->terrainStateTable[orderState->tileIndex06].ownerNationTag04);
+      g_pGlobalMapState->terrainStateTable[orderState->tileIndex].ownerNationTag);
   context->ownerNationId = ownerNationId;
   ownerNationProvinceCollection = g_apTerrainTypeDescriptorTable[ownerNationId]->ownedRegionList;
   context->targetTileCountsBySlot[4] = 0;
@@ -239,32 +230,30 @@ void TCivDescription::UpdateCivilianOrderTargetTileCountsForOwnerNation(TCivUnit
     int provinceRecordId = ownerNationProvinceCollection->At(provinceOrdinal);
     provinceTileOrdinal = 0;
     provinceRecord = &g_pGlobalMapState->cityScoreTable[provinceRecordId];
-    if (0 < provinceRecord->linkedRegionCount) {
-      provinceTileIndices = provinceRecord->linkedTileIndices42;
+    if (provinceRecord->linkedRegionCount > 0) {
+      provinceTileIndices = provinceRecord->linkedTileIndices;
       do {
-        provinceTileIndex = (short)*provinceTileIndices;
-        tileRecord = &g_pGlobalMapState->terrainStateTable[static_cast<short>(provinceTileIndex)];
-        if (tileRecord->recruitSearchVisited0e == 0) {
+        provinceTileIndex = (*provinceTileIndices);
+        tileRecord = &g_pGlobalMapState->terrainStateTable[provinceTileIndex];
+        if (tileRecord->recruitSearchVisited == 0) {
           tileProfileId = static_cast<short>(tileRecord->gateFlag);
           classSlotOrdinal = 0;
-          remainingSlots = 5;
           targetCountSlot = &context->targetTileCountsBySlot[0];
-          do {
+          for (int i = 0; i < 5; ++i) {
             if (tileProfileId ==
                 g_anTargetTileProfileByCivilianClassAndSlot[classSlotOrdinal +
                                                             context->selectedCivilianClass * 5]) {
-              *targetCountSlot = (short)(*targetCountSlot + 1);
+              *targetCountSlot = static_cast<short>(*targetCountSlot + 1);
             }
-            classSlotOrdinal = classSlotOrdinal + 1;
-            targetCountSlot = targetCountSlot + 1;
-            remainingSlots = remainingSlots - 1;
-          } while (remainingSlots != 0);
+            ++classSlotOrdinal;
+            ++targetCountSlot;
+          }
         }
-        provinceTileOrdinal = provinceTileOrdinal + 1;
-        provinceTileIndices = provinceTileIndices + 1;
+        ++provinceTileOrdinal;
+        ++provinceTileIndices;
       } while (provinceTileOrdinal < provinceRecord->linkedRegionCount);
     }
-    provinceOrdinal = provinceOrdinal + 1;
+    ++provinceOrdinal;
     provinceCount = ownerNationProvinceCollection->GetSize();
   } while (provinceOrdinal <= provinceCount);
 }
@@ -281,9 +270,9 @@ void TCivDescription::Draw(RECT* rectBuffer) {
   short textWidth;
   short textOriginX;
 
-  if (this->targetTileCountsBySlot[4] == 0) {
+  if (targetTileCountsBySlot[4] == 0) {
     legendSelectionCountsBySlot = g_awCivilianLegendSelectionCountsBySlot;
-    RECT* legendRect = &this->legendRects[0];
+    RECT* legendRect = &legendRects[0];
     RECT zeroRect = {0, 0, 0, 0};
     do {
       *legendRect = zeroRect;
@@ -291,30 +280,30 @@ void TCivDescription::Draw(RECT* rectBuffer) {
       *legendSelectionCountsBySlot = 0;
       legendSelectionCountsBySlot++;
     } while (legendSelectionCountsBySlot < g_awCivilianLegendSelectionCountsBySlot + 16);
-    this->enabled = 0;
+    enabled = 0;
   }
 
-  selectedClass = this->selectedCivilianClass;
+  selectedClass = selectedCivilianClass;
   if (selectedClass == EncodeCivilianUnitKind(kCivilianUnitProspector)) {
-    this->DrawProspector(rectBuffer);
+    DrawProspector(rectBuffer);
   } else if (selectedClass == EncodeCivilianUnitKind(kCivilianUnitEngineer)) {
-    this->DrawEngineer(rectBuffer);
+    DrawEngineer(rectBuffer);
   } else if (selectedClass != EncodeCivilianUnitKind(kCivilianUnitDeveloper)) {
-    this->DrawDeveloper(rectBuffer);
+    DrawDeveloper(rectBuffer);
   }
 
-  this->targetTileCountsBySlot[4] = 1;
-  if (selectedClass != (short)-1) {
+  targetTileCountsBySlot[4] = 1;
+  if (selectedClass != static_cast<short>(-1)) {
     stylePrimary = 0;
     styleSecondary = 0;
 
-    ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xc, 0x2b68);
+    ApplyTextStyle(0, 0xc, 0x2b68);
     ResolveUiThemeColor(0x2b6c, &stylePrimary);
     ResolveUiThemeColor(0x2b67, &styleSecondary);
     g_pSimMgr->GetString(0x2718, selectedClass, &localizedTextRef);
 
-    textWidth = MeasureTextExtentWithCachedQuickDrawStyle(&localizedTextRef);
-    textOriginX = static_cast<short>((this->frameWidth / 2) - (textWidth / 2));
+    textWidth = MeasureText(&localizedTextRef);
+    textOriginX = static_cast<short>((frameWidth / 2) - (textWidth / 2));
 
     SetQuickDrawColorAndSyncGlobals(styleSecondary);
     SetQuickDrawTextOriginWithContextOffset(static_cast<short>(textOriginX + 1), 0x47);
@@ -327,22 +316,21 @@ void TCivDescription::Draw(RECT* rectBuffer) {
 
 // FUNCTION: IMPERIALISM 0x0058f7b0
 void TCivDescription::DrawEngineer(RECT* boundsBuffer) {
-  (void)boundsBuffer;
 
   CString labelText;
   CString costText;
 
   unsigned char cannotBuildTerrain[4];
   cannotBuildTerrain[0] =
-      g_pTechMgr->orderCapRows277[g_pSimMgr->GetPlayerCountry()].techStatusByTechId[6] != 2;
+      g_pTechMgr->techStatusRows[g_pSimMgr->GetPlayerCountry()].techStatusByTechId[6] != 2;
   cannotBuildTerrain[1] =
-      g_pTechMgr->orderCapRows277[g_pSimMgr->GetPlayerCountry()].techStatusByTechId[12] != 2;
+      g_pTechMgr->techStatusRows[g_pSimMgr->GetPlayerCountry()].techStatusByTechId[12] != 2;
   cannotBuildTerrain[2] =
-      g_pTechMgr->orderCapRows277[g_pSimMgr->GetPlayerCountry()].techStatusByTechId[12] != 2;
+      g_pTechMgr->techStatusRows[g_pSimMgr->GetPlayerCountry()].techStatusByTechId[12] != 2;
   cannotBuildTerrain[3] =
-      g_pTechMgr->orderCapRows277[g_pSimMgr->GetPlayerCountry()].techStatusByTechId[23] != 2;
+      g_pTechMgr->techStatusRows[g_pSimMgr->GetPlayerCountry()].techStatusByTechId[23] != 2;
 
-  InitializeUiTextStyleDescriptorAndApplyQuickDraw(0, 10, 0x2b6c, 3);
+  SetTextStyleAndApply(0, 10, 0x2b6c, 3);
 
   g_pSimMgr->GetString(0x272d, 6, &labelText); // Can Build
   SetQuickDrawTextOriginWithContextOffset(12, 96);
@@ -370,13 +358,12 @@ void TCivDescription::DrawEngineer(RECT* boundsBuffer) {
   DrawTextWithCachedQuickDrawStyleState(&costText);
 
   g_pSimMgr->GetString(0x272d, 10, &labelText); // Cannot Build In
-  short titleWidth = MeasureTextExtentWithCachedQuickDrawStyle(&labelText);
-  SetQuickDrawTextOriginWithContextOffset(static_cast<short>(this->frameWidth / 2 - titleWidth / 2),
-                                          212);
+  short titleWidth = MeasureText(&labelText);
+  SetQuickDrawTextOriginWithContextOffset(static_cast<short>(frameWidth / 2 - titleWidth / 2), 212);
   DrawTextWithCachedQuickDrawStyleState(&labelText);
 
   UpdatePaletteIndexWithDefaultFallback(0x10);
-  TQuickDrawBlitSurface* iconAtlas = g_pMacViewMgr->atlas694[1]->GetBlitSurface();
+  TQuickDrawBlitSurface* iconAtlas = g_pMacViewMgr->tileOverlayStripWorlds[1]->GetBlitSurface();
   TQuickDrawBlitSurface* destination = g_pActiveQuickDrawSurfaceContext->GetBlitSurface();
 
   RECT sourceRect = {347, 0, 374, 20};
@@ -402,8 +389,7 @@ void TCivDescription::DrawEngineer(RECT* boundsBuffer) {
   short terrainIconIndex[4] = {10, 7, 8, 9};
   short iconX = 10;
   short iconY = 216;
-  int slot = 0;
-  do {
+  for (int slot = 0; slot < 4; ++slot) {
     if (cannotBuildTerrain[slot] != 0) {
       sourceRect.left = terrainIconIndex[slot] * 20;
       sourceRect.top = 0;
@@ -418,31 +404,29 @@ void TCivDescription::DrawEngineer(RECT* boundsBuffer) {
       BlitRectWithOptionalTransparency(iconAtlas, destination, &sourceRect, &destinationRect, 0, 0);
 
       if (iconX < 94) {
-        iconX = static_cast<short>(iconX + 28);
+        iconX += 28;
       } else {
         iconX = 10;
-        iconY = static_cast<short>(iconY + 22);
+        iconY += 22;
       }
     }
-    slot++;
-  } while (slot < 4);
+  }
 }
 
 // FUNCTION: IMPERIALISM 0x0058fec0
 void TCivDescription::DrawProspector(RECT* bounds) {
-  (void)bounds;
 
   CString text;
   unsigned long themeColor = 0;
 
   bool oilUnlocked =
-      g_pTechMgr->orderCapRows277[g_pSimMgr->GetPlayerCountry()].techStatusByTechId[4] == 2;
+      g_pTechMgr->techStatusRows[g_pSimMgr->GetPlayerCountry()].techStatusByTechId[4] == 2;
 
   short columnResourceIcons[5][4] = {
       {3, 4, -1, -1}, {3, 4, 0x16, 0x15}, {6, -1, -1, -1}, {6, -1, -1, -1}, {6, -1, -1, -1}};
 
   ResolveUiThemeColor(0x2b6c, &themeColor);
-  InitializeUiTextStyleDescriptorAndApplyQuickDraw(0, 10, 0x2b6c, 3);
+  SetTextStyleAndApply(0, 10, 0x2b6c, 3);
 
   g_pSimMgr->GetString(0x272d, 5, &text); // Can Find
   SetQuickDrawTextOriginWithContextOffset(5, 96);
@@ -462,7 +446,7 @@ void TCivDescription::DrawProspector(RECT* bounds) {
       destinationRect.bottom += 0xc;
     }
     SetQuickDrawFillColor(0);
-    BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas694[1]->GetBlitSurface(),
+    BlitRectWithOptionalTransparency(g_pMacViewMgr->tileOverlayStripWorlds[1]->GetBlitSurface(),
                                      g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                      &sourceRect, &destinationRect, 0, 0);
 
@@ -518,7 +502,6 @@ void TCivDescription::DrawProspector(RECT* bounds) {
 
 // FUNCTION: IMPERIALISM 0x005903c0
 void TCivDescription::DrawDeveloper(RECT* bounds) {
-  (void)bounds;
 
   CPoint origin(0, 0);
   WindowToLocal(&origin);
@@ -534,11 +517,11 @@ void TCivDescription::DrawDeveloper(RECT* bounds) {
   short civilianClass = selectedCivilianClass;
   if (g_anDevelopmentIconStripBaseXByCivilianClass[civilianClass] >= 0) {
     // Centered "Development" title.
-    ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 10, 0x2b6c);
+    ApplyTextStyle(0, 10, 0x2b6c);
     g_pSimMgr->GetString(0x272d, 1, &text);
-    short titleWidth = MeasureTextExtentWithCachedQuickDrawStyle(&text);
-    SetQuickDrawTextOriginWithContextOffset(
-        static_cast<short>(this->frameWidth / 2 - titleWidth / 2), 0x6a);
+    short titleWidth = MeasureText(&text);
+    SetQuickDrawTextOriginWithContextOffset(static_cast<short>(frameWidth / 2 - titleWidth / 2),
+                                            0x6a);
     DrawTextWithCachedQuickDrawStyleState(&text);
 
     short stripBase = g_anDevelopmentIconStripBaseXByCivilianClass[civilianClass];
@@ -558,8 +541,8 @@ void TCivDescription::DrawDeveloper(RECT* bounds) {
     }
 
     RECT sourceRect = {stripBase + level * 38, 0, stripBase + level * 38 + 38, 0x1a};
-    RECT destinationRect = {this->frameWidth / 2 - 0xb, originY + 0x12c,
-                            this->frameWidth / 2 + 0x1b, originY + 0x146};
+    RECT destinationRect = {frameWidth / 2 - 0xb, originY + 0x12c, frameWidth / 2 + 0x1b,
+                            originY + 0x146};
     ResetQuickDrawStrokeState();
     UpdatePaletteIndexWithDefaultFallback(0x10);
     BlitRectWithOptionalTransparency(g_pMacViewMgr->unitOverlayAtlas->GetBlitSurface(),
@@ -568,13 +551,13 @@ void TCivDescription::DrawDeveloper(RECT* bounds) {
     SetQuickDrawStrokeColor(0xffffff);
 
     // Centered "Output" title.
-    ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 10, 0x2b6c);
+    ApplyTextStyle(0, 10, 0x2b6c);
     g_pSimMgr->GetString(0x272d, 2, &text);
-    titleWidth = MeasureTextExtentWithCachedQuickDrawStyle(&text);
-    SetQuickDrawTextOriginWithContextOffset(
-        static_cast<short>(this->frameWidth / 2 - titleWidth / 2), 0xa2);
+    titleWidth = MeasureText(&text);
+    SetQuickDrawTextOriginWithContextOffset(static_cast<short>(frameWidth / 2 - titleWidth / 2),
+                                            0xa2);
     DrawTextWithCachedQuickDrawStyleState(&text);
-    ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 10, 0x2b6c);
+    ApplyTextStyle(0, 10, 0x2b6c);
 
     for (int yieldSlot = 0; yieldSlot < 4; ++yieldSlot) {
       short resourceType =
@@ -634,14 +617,14 @@ void TCivDescription::DrawDeveloper(RECT* bounds) {
         ResetQuickDrawStrokeState();
         SetQuickDrawStrokeColor(0xffffff);
         SetQuickDrawFillColor(0);
-        BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas694[1]->GetBlitSurface(),
+        BlitRectWithOptionalTransparency(g_pMacViewMgr->tileOverlayStripWorlds[1]->GetBlitSurface(),
                                          g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                          &sourceRect, &destinationRect, 0, 0);
         if (targetTileCountsBySlot[4] == 0) {
           legendRects[terrainIcon] = destinationRect;
           enabled = 1;
         }
-        ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 10, 0x2b6c);
+        ApplyTextStyle(0, 10, 0x2b6c);
         SetQuickDrawTextOriginWithContextOffset(static_cast<short>(originX + iconX + 0x18), 0x100);
         text.Format(g_szDecimalFormat, *countPtr);
         DrawTextWithCachedQuickDrawStyleState(&text);

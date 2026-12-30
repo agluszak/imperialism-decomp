@@ -6,8 +6,7 @@
 IMPLEMENT_DYNCREATE(TIconSlider, TIconBar)
 
 // FUNCTION: IMPERIALISM 0x005063c0
-TIconSlider::TIconSlider()
-    : TIconBar(), value(0), knobBitmap(0), minTrackOffset(0), maxTrackOffset(0) {
+TIconSlider::TIconSlider() : value(0), knobBitmap(0), minTrackOffset(0), maxTrackOffset(0) {
   knobBaseRect.left = 0;
   knobBaseRect.top = 0;
   knobBaseRect.right = 0;
@@ -44,21 +43,21 @@ void TIconSlider::SetMax(short maxValue) {
 
 // FUNCTION: IMPERIALISM 0x00506590
 void TIconSlider::SetNumIcons(short numIcons) {
-  numIcons96 = numIcons;
+  this->numIcons = numIcons;
 }
 
 // FUNCTION: IMPERIALISM 0x005065b0
 char TIconSlider::KnobContainsMouse(const CPoint& point) {
   RECT knobRect;
   GetKnobRect(knobRect);
-  return static_cast<char>(PtInRect(&knobRect, point));
+  return PtInRect(&knobRect, point);
 }
 
 // FUNCTION: IMPERIALISM 0x005065f0
-char TIconSlider::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) {
+bool TIconSlider::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) {
   if (KnobContainsMouse(point) != 0) {
     TIconBar::HandleMouseDown(point, event, origin);
-    return 1;
+    return true;
   }
 
   int nextValue = point.x;
@@ -68,7 +67,7 @@ char TIconSlider::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPo
   value = static_cast<short>(nextValue) / iconSpacing;
   RefreshControl();
   ownerContext->HandleEvent(0x6c, this, 0);
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x00506690
@@ -88,14 +87,13 @@ void TIconSlider::DrawKnob() {
 // FUNCTION: IMPERIALISM 0x00506710
 void TIconSlider::GetKnobRect(RECT& knobRect) {
   knobRect = knobBaseRect;
-  short offset = static_cast<short>(value * iconSpacing - knobWidth / 2 + iconSpacing / 2);
+  short offset = value * iconSpacing - knobWidth / 2 + iconSpacing / 2;
   OffsetRect(&knobRect, offset, 0);
 }
 
 // FUNCTION: IMPERIALISM 0x005067a0
 void TIconSlider::TrackMouse(TrackPhase phase, CPoint& startPoint, CPoint& previousPoint,
                              CPoint& currentPoint, bool commandFlag) {
-  (void)commandFlag;
   RECT previousKnobRect;
   GetKnobRect(previousKnobRect);
   RECT currentKnobRect = previousKnobRect;

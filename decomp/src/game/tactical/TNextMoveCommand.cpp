@@ -16,23 +16,23 @@ TNextMoveCommand::~TNextMoveCommand() {}
 // FUNCTION: IMPERIALISM 0x005a65e0
 void TNextMoveCommand::INextMoveCommand(TTacticalBattle* battle) {
   ICommand(0x232a, static_cast<TCommandHandler*>(g_pAmbitApplication), 0, 0, 0);
-  battle18 = battle;
+  this->battle = battle;
 }
 
 // FUNCTION: IMPERIALISM 0x005a6620
 void TNextMoveCommand::DoIt() {
-  TTacticalBattle* battle = battle18;
+  TTacticalBattle* battle = this->battle;
   if (battle != g_pMapContextActionManager->activeBattleView) {
     return;
   }
 
-  if (battle->battleOutcome44 != kTacticalBattleInProgress) {
-    int sideWonFlag = (battle->battleOutcome44 == kTacticalBattleSide0Victory);
+  if (battle->battleOutcome != kTacticalBattleInProgress) {
+    int sideWonFlag = (battle->battleOutcome == kTacticalBattleSide0Victory);
     battle->players[0]->ApplyChanges(static_cast<unsigned char>(sideWonFlag));
     battle->players[1]->ApplyChanges(static_cast<unsigned char>(!sideWonFlag));
     battle->EndBattle(static_cast<unsigned char>(sideWonFlag));
   } else {
-    battle->pendingEndOfActionFlag = 1;
-    battle->AdvanceToNextTacticalUnitTurnStep();
+    battle->pendingEndOfActionFlag = true;
+    battle->Cycle();
   }
 }

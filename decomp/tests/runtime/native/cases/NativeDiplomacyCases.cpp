@@ -40,10 +40,10 @@ int TogglePlayerDiplomacyPolicyResult(TGreatPower* nation, short targetNationSlo
     return 3;
   }
   if (nation->diplomacyPolicyByNation[targetNationSlot] == policyCode) {
-    return nation->ApplyDiplomacyPolicyStateForTargetWithCostChecks(targetNationSlot, -1) ? 1 : 0;
+    return nation->SetDiplomacyPolicyTo(targetNationSlot, -1) ? 1 : 0;
   }
-  if (!g_pDiplomacyTurnStateManager->ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-          nation->nationSlot, targetNationSlot, action)) {
+  if (!g_pDiplomacyTurnStateManager->IsActionAllowed(nation->nationSlot, targetNationSlot,
+                                                     action)) {
     return -g_pDiplomacyTurnStateManager->proposalArrayMode;
   }
   if (!confirmEntanglements && (action == kDipActionJoinEmpire || action == kDipActionAlliance) &&
@@ -51,8 +51,7 @@ int TogglePlayerDiplomacyPolicyResult(TGreatPower* nation, short targetNationSlo
                                                                   nation->nationSlot)) {
     return 2;
   }
-  return nation->ApplyDiplomacyPolicyStateForTargetWithCostChecks(targetNationSlot, policyCode) ? 1
-                                                                                                : 0;
+  return nation->SetDiplomacyPolicyTo(targetNationSlot, policyCode) ? 1 : 0;
 }
 
 RuntimeActionResult RunConfiguredPlayerPolicy(NativeTransition& transition, short targetNationSlot,
@@ -101,13 +100,13 @@ int TogglePlayerTradePolicyResult(TGreatPower* nation, short targetNationSlot, s
   if (nation->nationSlot == targetNationSlot) {
     return 3;
   }
-  if (!g_pDiplomacyTurnStateManager->ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-          nation->nationSlot, targetNationSlot, action)) {
+  if (!g_pDiplomacyTurnStateManager->IsActionAllowed(nation->nationSlot, targetNationSlot,
+                                                     action)) {
     return -g_pDiplomacyTurnStateManager->proposalArrayMode;
   }
   nation->SetTradePolicyTo(
       static_cast<NationSlot>(targetNationSlot),
-      nation->needLevelByNation[targetNationSlot] == policyValue ? 100 : policyValue);
+      nation->tradePolicyByNation[targetNationSlot] == policyValue ? 100 : policyValue);
   return 1;
 }
 
@@ -146,8 +145,8 @@ RuntimeActionResult RunConfiguredPlayerColonyBoycott(NativeTransition& transitio
     controllingNation = targetNation->nationSlot;
   }
   if (controllingNation != nation->nationSlot) {
-    nation->SetDiplomacyColonyBoycottFlagForTargetAndRefreshMinorNations(
-        targetNationSlot, nation->colonyBoycottFlags[targetNationSlot] == 0);
+    nation->TellColoniesToBoycott(targetNationSlot,
+                                  nation->colonyBoycottFlags[targetNationSlot] == 0);
   }
   return transition.Finish(1);
 }
@@ -167,7 +166,7 @@ RuntimeActionResult RunAidAllocation(NativeTransition& transition) {
     return started;
   }
 
-  nation->AddAmountToAidAllocationMatrixCellAndTotal(37, kResourceSteel, kMinorNationFirstSlot);
+  nation->AddOverseasProfitFrom(37, kResourceSteel, kMinorNationFirstSlot);
   return transition.Finish();
 }
 
@@ -186,8 +185,7 @@ RuntimeActionResult RunDiplomacyGrantEntry(NativeTransition& transition) {
     return started;
   }
 
-  const bool accepted =
-      nation->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(targetNationSlot, grantAmount);
+  const bool accepted = nation->SetGrantPolicyTo(targetNationSlot, grantAmount);
   return transition.Finish(accepted);
 }
 
@@ -204,13 +202,12 @@ RuntimeActionResult RunDiplomacyReset(NativeTransition& transition) {
   const short recurringGrantEntry = static_cast<short>(recurringGrant | kRecurringGrantFlag);
 
   for (short targetNation = 0; targetNation < kNationSlotCount; ++targetNation) {
-    nation->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(targetNation, -1);
+    nation->SetGrantPolicyTo(targetNation, -1);
   }
 
   nation->diplomacyPolicyByNation[policyTarget] = kDiplomacyProposalBuildConsulate;
-  nation->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(oneTimeGrantTarget, oneTimeGrant);
-  nation->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(recurringGrantTarget,
-                                                           recurringGrantEntry);
+  nation->SetGrantPolicyTo(oneTimeGrantTarget, oneTimeGrant);
+  nation->SetGrantPolicyTo(recurringGrantTarget, recurringGrantEntry);
 
   JsonObject args;
   args.Set("nation", static_cast<int>(activeNationSlot));
@@ -219,7 +216,7 @@ RuntimeActionResult RunDiplomacyReset(NativeTransition& transition) {
     return started;
   }
 
-  nation->ResetDiplomacyPolicyAndGrantEntriesPreserveRecurringGrants();
+  nation->ResetPolicies();
   return transition.Finish();
 }
 
@@ -243,7 +240,7 @@ RuntimeActionResult RunDiplomacyPhase(NativeTransition& transition) {
     }
   }
 
-  if (!nation->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(grantTarget, 1000)) {
+  if (!nation->SetGrantPolicyTo(grantTarget, 1000)) {
     return RuntimeActionResult::Failure("retail rejected the seeded diplomacy grant");
   }
   nation->diplomacyPolicyByNation[consulateTarget] = kDiplomacyProposalBuildConsulate;
@@ -290,13 +287,13 @@ RuntimeActionResult RunSecondTurnDiplomacyPhase(NativeTransition& transition) {
 bool TogglePlayerDiplomacyPolicy(TGreatPower* nation, short targetNationSlot, short policyCode,
                                  eDipAction action) {
   if (nation->diplomacyPolicyByNation[targetNationSlot] == policyCode) {
-    return nation->ApplyDiplomacyPolicyStateForTargetWithCostChecks(targetNationSlot, -1);
+    return nation->SetDiplomacyPolicyTo(targetNationSlot, -1);
   }
-  if (!g_pDiplomacyTurnStateManager->ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-          nation->nationSlot, targetNationSlot, action)) {
+  if (!g_pDiplomacyTurnStateManager->IsActionAllowed(nation->nationSlot, targetNationSlot,
+                                                     action)) {
     return false;
   }
-  return nation->ApplyDiplomacyPolicyStateForTargetWithCostChecks(targetNationSlot, policyCode);
+  return nation->SetDiplomacyPolicyTo(targetNationSlot, policyCode);
 }
 
 RuntimeActionResult RunPlayerDiplomacyPolicyPostJoinEmpire(NativeTransition& transition) {
@@ -362,7 +359,7 @@ RuntimeActionResult RunPlayerDiplomacyPolicyPostDeclareWar(NativeTransition& tra
   const short source = ActiveNationSlot();
   const short target = OtherMajorNation(source, 1);
   SetRelationshipAndStamp(source, target, kDiplomacyRelationshipAlliance, -1);
-  ActiveNation()->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(target, 1000);
+  ActiveNation()->SetGrantPolicyTo(target, 1000);
   return RunConfiguredPlayerPolicy(transition, target, kDiplomacyProposalDeclareWar,
                                    kDipActionDeclareWar, false);
 }
@@ -390,7 +387,7 @@ RunPlayerDiplomacyPolicyCannotAffordCommittedConsulate(NativeTransition& transit
   TGreatPower* nation = ActiveNation();
   SetMissionLevel(source, target, 0);
   SetRelationshipAndStamp(source, target, kDiplomacyRelationshipPeace, -1);
-  nation->treasuryValue10 = 500;
+  nation->treasuryValue = 500;
   nation->diplomacyBudgetBase = 0;
   nation->grantTotalCost = 1;
   return RunConfiguredPlayerPolicy(transition, target, kDiplomacyProposalBuildConsulate,
@@ -423,13 +420,13 @@ RuntimeActionResult RunPlayerTradePolicyRetractSubsidy(NativeTransition& transit
   const short source = ActiveNationSlot();
   const short target = kMinorNationFirstSlot;
   SetMissionLevel(source, target, 1);
-  ActiveNation()->needLevelByNation[target] = 95;
+  ActiveNation()->tradePolicyByNation[target] = 95;
   return RunConfiguredPlayerTradePolicy(transition, target, 95);
 }
 
 RuntimeActionResult RunPlayerTradePolicyBoycottClearsGrant(NativeTransition& transition) {
   const short target = OtherMajorNation(ActiveNationSlot(), 1);
-  ActiveNation()->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(target, 1000);
+  ActiveNation()->SetGrantPolicyTo(target, 1000);
   return RunConfiguredPlayerTradePolicy(transition, target, 300);
 }
 

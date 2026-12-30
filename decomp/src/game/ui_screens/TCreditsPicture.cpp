@@ -27,11 +27,11 @@ IMPLEMENT_DYNCREATE(TCreditsPicture, TPicture)
 void TCreditsPicture::DoPostCreate(int arg) {
   TPicture::DoPostCreate(arg);
 
-  g_pSfxPlaybackSystem->ResetDualAudioCuePools();
+  g_pSfxPlaybackSystem->ResetPlayList();
   g_pSfxPlaybackSystem->AddToPlayList(0xc);
-  g_pSfxPlaybackSystem->SelectAndScheduleRandomAudioCue();
+  g_pSfxPlaybackSystem->PlayRandomTrack();
 
-  TDeluxeText* line1 = static_cast<TDeluxeText*>(ResolveControlByTag(kControlTagCred));
+  TDeluxeText* line1 = static_cast<TDeluxeText*>(FindSubView(kControlTagCred));
   line1->AssertValid();
   TextStyle style;
   InitializeUiTextStyleDescriptor(&style, 0, 0xc, 0x2b68, 3);
@@ -40,47 +40,47 @@ void TCreditsPicture::DoPostCreate(int arg) {
   line1->LoadTextResource(0xfb0);
   line1->SetTextStyle(style, true);
   line1->shadowTextColor = cursorTheme;
-  line1->dropShadowEnabledA0 = false;
+  line1->dropShadowEnabled = false;
 
-  TDeluxeText* line2 = static_cast<TDeluxeText*>(ResolveControlByTag(kControlTagCre2));
+  TDeluxeText* line2 = static_cast<TDeluxeText*>(FindSubView(kControlTagCre2));
   line2->AssertValid();
   line2->LoadTextResource(0xfb1);
   line2->SetTextStyle(style, true);
   line2->shadowTextColor = cursorTheme;
-  line2->dropShadowEnabledA0 = false;
+  line2->dropShadowEnabled = false;
 }
 
 // FUNCTION: IMPERIALISM 0x0056efc0
 void TCreditsPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (commandId == 0xa && sourceHandler == this) {
-    if (g_creditsPlaybackActive_006a4084 != 0) {
+    if (g_creditsPlaybackActive != 0) {
       g_pSimMgr->StartNextPhase();
-      g_creditsPlaybackActive_006a4084 = 0;
-      g_pSfxPlaybackSystem->ResetDualAudioCuePools();
+      g_creditsPlaybackActive = 0;
+      g_pSfxPlaybackSystem->ResetPlayList();
       g_pSfxPlaybackSystem->AddToPlayList(2);
       g_pSfxPlaybackSystem->AddToPlayList(3);
-      g_pSfxPlaybackSystem->SelectAndScheduleRandomAudioCue();
+      g_pSfxPlaybackSystem->PlayRandomTrack();
     } else {
-      g_creditsPlaybackActive_006a4084 = 1;
+      g_creditsPlaybackActive = 1;
 
       COLORREF cursorTheme;
       ResolveUiThemeColor(0x2b6b, &cursorTheme);
       TextStyle style;
       InitializeUiTextStyleDescriptor(&style, 0, 0xc, 0x2b68, 3);
 
-      TDeluxeText* line1 = static_cast<TDeluxeText*>(ResolveControlByTag(kControlTagCred));
+      TDeluxeText* line1 = static_cast<TDeluxeText*>(FindSubView(kControlTagCred));
       line1->AssertValid();
       line1->LoadTextResource(0xfb2);
       line1->SetTextStyle(style, true);
       line1->shadowTextColor = cursorTheme;
-      line1->dropShadowEnabledA0 = true;
+      line1->dropShadowEnabled = true;
 
-      TDeluxeText* line2 = static_cast<TDeluxeText*>(ResolveControlByTag(kControlTagCre2));
+      TDeluxeText* line2 = static_cast<TDeluxeText*>(FindSubView(kControlTagCre2));
       line2->AssertValid();
       line2->LoadTextResource(0xfb3);
       line2->SetTextStyle(style, true);
       line2->shadowTextColor = cursorTheme;
-      line2->dropShadowEnabledA0 = true;
+      line2->dropShadowEnabled = true;
     }
   }
   TControl::DoEvent(commandId, sourceHandler, event);
@@ -94,7 +94,7 @@ void TCreditsPicture::Draw(RECT* rectBuffer) {
 // FUNCTION: IMPERIALISM 0x0056f1d0
 void __fastcall ReleaseDibOrientationGuard(int* engagedFlag) {
   if (*engagedFlag != 0) {
-    --g_nDibOrientationFlag_006A1890;
+    --g_nDibOrientationFlag;
     *engagedFlag = 0;
   }
 }

@@ -1,3 +1,4 @@
+#include "game/nation_domain_types.h"
 #include "decomp_types.h"
 #include "game/ui_widgets/TTradeMgr.h"
 
@@ -28,11 +29,10 @@ TTradeMgr::~TTradeMgr() {}
 
 // FUNCTION: IMPERIALISM 0x005b7a90
 void TTradeMgr::ITradeMgr() {
-  const short* presetCursor = g_aTradeItemBasePriceByCategory_0069A910;
-  TDealList** rankListCursor = this->categoryRankLists;
-  NationMetricCategoryRow* row = this->categoryRows;
-  int rowCount = 0x11;
-  do {
+  const short* presetCursor = g_aTradeItemBasePriceByCategory;
+  TDealList** rankListCursor = categoryRankLists;
+  NationMetricCategoryRow* row = categoryRows;
+  for (int rowCount = 0; rowCount < 17; ++rowCount) {
     row->numRequests = 0;
     row->numOffers = 0;
     row->amountOffered = 0;
@@ -44,38 +44,33 @@ void TTradeMgr::ITradeMgr() {
     row->basePrice = row->previousPrice;
 
     TDealList* list = new TDealList();
-    list->recordSize14 = 0x10;
+    list->recordSize = 0x10;
     *rankListCursor = list;
 
     short* cellCursor = &row->tradeOfferCells[46];
-    int cellCount = 0x17;
-    do {
+    for (int cellCount = 0; cellCount < 23; ++cellCount) {
       cellCursor[-0x2e] = 0;
       *cellCursor = 0;
       cellCursor[-0x17] = 0;
-      cellCursor = cellCursor + 1;
-      cellCount = cellCount + -1;
-    } while (cellCount != 0);
+      ++cellCursor;
+    }
 
-    rankListCursor = rankListCursor + 1;
-    presetCursor = presetCursor + 1;
-    row = row + 1;
-    rowCount = rowCount + -1;
-  } while (rowCount != 0);
+    ++rankListCursor;
+    ++presetCursor;
+    ++row;
+  }
 }
 
 // FUNCTION: IMPERIALISM 0x005b7bc0
 void TTradeMgr::Free() {
-  TDealList** p = this->categoryRankLists;
-  int i = 0x11;
-  do {
+  TDealList** p = categoryRankLists;
+  for (int i = 0; i < 17; ++i) {
     if (*p != 0) {
-      (*p)->ReleasePtrList();
+      (*p)->FreeList();
     }
     *p = 0;
-    p = p + 1;
-    i = i + -1;
-  } while (i != 0);
+    ++p;
+  }
   delete this;
 }
 
@@ -84,8 +79,7 @@ void TTradeMgr::ReadFrom(TStream* stream) {
   TObject::ReadFrom(stream);
   if (g_nSaveFormatVersion >= 0x27) {
     NationMetricCategoryRow* row = categoryRows;
-    int rows = 0x11;
-    do {
+    for (int rows = 0; rows < 17; ++rows) {
       stream->ReadBytes(&row->previousPrice, 2);
       stream->ReadBytes(&row->price, 2);
       stream->ReadBytes(&row->numRequests, 2);
@@ -93,34 +87,30 @@ void TTradeMgr::ReadFrom(TStream* stream) {
       stream->ReadBytes(&row->adjustedNumOffers, 8);
       stream->ReadBytes(&row->amountOffered, 2);
       stream->ReadBytes(&row->basePrice, 2);
-      stream->ReadBytes(&row->tradeOfferCells[0], 0x2e);
-      SwapShortArrayBytes(&row->tradeOfferCells[0], 0x17);
-      stream->ReadBytes(&row->tradeOfferCells[23], 0x2e);
-      SwapShortArrayBytes(&row->tradeOfferCells[23], 0x17);
-      stream->ReadBytes(&row->tradeOfferCells[46], 0x2e);
-      SwapShortArrayBytes(&row->tradeOfferCells[46], 0x17);
-      row = row + 1;
-      rows = rows + -1;
-    } while (rows != 0);
+      stream->ReadBytes(&row->tradeOfferCells[0], 46);
+      SwapShortArrayBytes(&row->tradeOfferCells[0], 23);
+      stream->ReadBytes(&row->tradeOfferCells[23], 46);
+      SwapShortArrayBytes(&row->tradeOfferCells[23], 23);
+      stream->ReadBytes(&row->tradeOfferCells[46], 46);
+      SwapShortArrayBytes(&row->tradeOfferCells[46], 23);
+      ++row;
+    }
   } else {
-    stream->ReadBytes(&categoryRows[0].previousPrice, 0xaa0);
+    stream->ReadBytes(&categoryRows[0].previousPrice, 2720);
   }
-  TDealList** p = this->categoryRankLists;
-  int i = 0x11;
-  do {
-    (*p)->ClearAndFreeAllPtrListRecords();
+  TDealList** p = categoryRankLists;
+  for (int i = 0; i < 17; ++i) {
+    (*p)->DeleteAll();
     (*p)->ReadFrom(stream);
-    p = p + 1;
-    i = i + -1;
-  } while (i != 0);
+    ++p;
+  }
 }
 
 // FUNCTION: IMPERIALISM 0x005b7d90
 void TTradeMgr::WriteTo(TStream* stream) {
   TObject::WriteTo(stream);
   NationMetricCategoryRow* row = categoryRows;
-  int rows = 0x11;
-  do {
+  for (int rows = 0; rows < 17; ++rows) {
     stream->WriteBytes(&row->previousPrice, 2);
     stream->WriteBytes(&row->price, 2);
     stream->WriteBytes(&row->numRequests, 2);
@@ -128,326 +118,282 @@ void TTradeMgr::WriteTo(TStream* stream) {
     stream->WriteBytes(&row->adjustedNumOffers, 8);
     stream->WriteBytes(&row->amountOffered, 2);
     stream->WriteBytes(&row->basePrice, 2);
-    WriteShortArrayElems(stream, &row->tradeOfferCells[0], 0x17);
-    WriteShortArrayElems(stream, &row->tradeOfferCells[23], 0x17);
-    WriteShortArrayElems(stream, &row->tradeOfferCells[46], 0x17);
-    row = row + 1;
-    rows = rows + -1;
-  } while (rows != 0);
+    WriteShortArrayElems(stream, &row->tradeOfferCells[0], 23);
+    WriteShortArrayElems(stream, &row->tradeOfferCells[23], 23);
+    WriteShortArrayElems(stream, &row->tradeOfferCells[46], 23);
+    ++row;
+  }
 
-  TDealList** p = this->categoryRankLists;
-  int i = 0x11;
-  do {
+  TDealList** p = categoryRankLists;
+  for (int i = 0; i < 17; ++i) {
     (*p)->WriteTo(stream);
-    p = p + 1;
-    i = i + -1;
-  } while (i != 0);
+    ++p;
+  }
 }
 
 // FUNCTION: IMPERIALISM 0x005b7fc0
-void TTradeMgr::ResetNationMetricRowsAndClearCategoryRankLists() {
-  NationMetricCategoryRow* row = categoryRows;
-  int rows = 0x11;
-  do {
+void TTradeMgr::ResetTradeRows() {
+  int i;
+  for (i = 0; i < 17; ++i) {
+    NationMetricCategoryRow* row = &categoryRows[i];
     row->numRequests = 0;
     row->numOffers = 0;
     row->amountOffered = 0;
     row->adjustedNumOffers = 0.0;
-    short* cell = &row->tradeOfferCells[23];
-    int c = 0x17;
-    do {
-      cell[-0x17] = 0;
-      *cell = 0;
-      cell = cell + 1;
-      c = c + -1;
-    } while (c != 0);
-    row = row + 1;
-    rows = rows + -1;
-  } while (rows != 0);
+    for (int c = 0; c < 23; ++c) {
+      row->tradeOfferCells[c] = 0;
+      row->tradeOfferCells[23 + c] = 0;
+    }
+  }
 
-  TDealList** p = &this->categoryRankLists[0xd];
-  int i = 4;
-  do {
-    (*p)->ClearAndFreeAllPtrListRecords();
-    p = p + 1;
-    i = i + -1;
-  } while (i != 0);
-  p = &this->categoryRankLists[7];
-  i = 6;
-  do {
-    (*p)->ClearAndFreeAllPtrListRecords();
-    p = p + 1;
-    i = i + -1;
-  } while (i != 0);
-  p = &this->categoryRankLists[0];
-  i = 7;
-  do {
-    (*p)->ClearAndFreeAllPtrListRecords();
-    p = p + 1;
-    i = i + -1;
-  } while (i != 0);
+  for (i = 0xd; i < 17; ++i) {
+    categoryRankLists[i]->DeleteAll();
+  }
+  for (i = 7; i < 13; ++i) {
+    categoryRankLists[i]->DeleteAll();
+  }
+  for (i = 0; i < 7; ++i) {
+    categoryRankLists[i]->DeleteAll();
+  }
 }
-
-namespace {
-// TDiplomacyMgr relation-standing-score matrix, row stride 0x17 shorts.
-inline short RelationStanding(TDiplomacyMgr* mgr, int source, int target) {
-  return mgr->relationStandingScores[source * kNationSlotCount + target];
-}
-} // namespace
 
 // FUNCTION: IMPERIALISM 0x005b8080
 void TTradeMgr::CalculateDealOrder() {
   short* cells = &categoryRows[0].tradeOfferCells[0];
   short* accum = &categoryRows[0].tradeOfferCells[23];
 
-  int row = 0;
-  do {
-    int target = 0;
-    do {
+  for (int row = 0; row < 7; ++row) {
+    int target;
+    for (target = 0; target < 7; ++target) {
       if (g_apTerrainTypeDescriptorTable[target] != 0) {
-        short cell = cells[row * 0x50 + target];
-        if (0 < cell) {
-          accum[row * 0x50 + target] = static_cast<short>(accum[row * 0x50 + target] + cell);
+        short cell = cells[row * 80 + target];
+        if (cell > 0) {
+          accum[row * 80 + target] = static_cast<short>(accum[row * 80 + target] + cell);
           int source = 0;
           do {
-            if ((g_apTerrainTypeDescriptorTable[source] != 0) && (cells[row * 0x50 + source] < 0) &&
-                (!g_pDiplomacyTurnStateManager->HasNationPairNeedLevel300(source, target)) &&
-                (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(source, target))) {
+            if ((g_apTerrainTypeDescriptorTable[source] != 0) && (cells[row * 80 + source] < 0) &&
+                (!g_pDiplomacyTurnStateManager->IsBoycott(source, target)) &&
+                (!g_pDiplomacyTurnStateManager->AreAtWar(source, target))) {
               TradeDealEntry event;
               event.sourceNationSlot = static_cast<short>(source);
               event.targetNationSlot = static_cast<short>(target);
-              event.relationDelta04 = cell;
+              event.relationDelta = cell;
               event.relationStanding =
-                  RelationStanding(g_pDiplomacyTurnStateManager, source, target);
-              event.dispatchScore08 =
-                  this->GetDealPrice(static_cast<short>(source), static_cast<short>(target),
-                                     categoryRows[row].price, categoryRows[row].basePrice);
-              event.category0c = static_cast<short>(row);
-              this->categoryRankLists[row]->InsertCopiedRecordSortedByComparator(&event);
+                  g_pDiplomacyTurnStateManager->GetRelationship(source, target);
+              event.dispatchScore =
+                  GetDealPrice(static_cast<short>(source), static_cast<short>(target),
+                               categoryRows[row].price, categoryRows[row].basePrice);
+              event.category = static_cast<short>(row);
+              categoryRankLists[row]->Insert(&event);
             }
-            source = source + 1;
+            ++source;
           } while (source < 7);
         }
       }
-      target = target + 1;
-    } while (target < 7);
+    }
 
     // Rows 0..6: secondary-nation targets (slots 7..0x16).
-    int secTarget = 7;
-    do {
+    int secTarget;
+    for (secTarget = 7; secTarget < 23; ++secTarget) {
       if (g_apTerrainTypeDescriptorTable[secTarget] != 0) {
-        short cell = cells[row * 0x50 + secTarget];
-        if (0 < cell) {
-          accum[row * 0x50 + secTarget] = static_cast<short>(accum[row * 0x50 + secTarget] + cell);
+        short cell = cells[row * 80 + secTarget];
+        if (cell > 0) {
+          accum[row * 80 + secTarget] = static_cast<short>(accum[row * 80 + secTarget] + cell);
           int source = 0;
           do {
-            if ((g_apTerrainTypeDescriptorTable[source] != 0) && (cells[row * 0x50 + source] < 0) &&
-                (!g_pDiplomacyTurnStateManager->HasNationPairNeedLevel300(source, secTarget)) &&
-                (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(source, secTarget))) {
+            if ((g_apTerrainTypeDescriptorTable[source] != 0) && (cells[row * 80 + source] < 0) &&
+                (!g_pDiplomacyTurnStateManager->IsBoycott(source, secTarget)) &&
+                (!g_pDiplomacyTurnStateManager->AreAtWar(source, secTarget))) {
               TradeDealEntry event;
               event.sourceNationSlot = static_cast<short>(source);
               event.targetNationSlot = static_cast<short>(secTarget);
-              event.relationDelta04 = cell;
+              event.relationDelta = cell;
               event.relationStanding =
-                  RelationStanding(g_pDiplomacyTurnStateManager, source, secTarget);
-              event.dispatchScore08 =
-                  this->GetDealPrice(static_cast<short>(source), static_cast<short>(secTarget),
-                                     categoryRows[row].price, categoryRows[row].basePrice);
-              event.category0c = static_cast<short>(row);
-              this->categoryRankLists[row]->InsertCopiedRecordSortedByComparator(&event);
+                  g_pDiplomacyTurnStateManager->GetRelationship(source, secTarget);
+              event.dispatchScore =
+                  GetDealPrice(static_cast<short>(source), static_cast<short>(secTarget),
+                               categoryRows[row].price, categoryRows[row].basePrice);
+              event.category = static_cast<short>(row);
+              categoryRankLists[row]->Insert(&event);
             }
-            source = source + 1;
+            ++source;
           } while (source < 7);
         }
       }
-      secTarget = secTarget + 1;
-    } while (secTarget < 0x17);
-
-    row = row + 1;
-  } while (row < 7);
+    }
+  }
 
   // Rows 7..0xc: only the primary target range (0..6) gets generic processing.
-  int midRow = 7;
-  do {
-    int target = 0;
-    do {
+  for (int midRow = 7; midRow < 13; ++midRow) {
+    int target;
+    for (target = 0; target < 7; ++target) {
       if (g_apTerrainTypeDescriptorTable[target] != 0) {
-        short cell = cells[midRow * 0x50 + target];
-        if (0 < cell) {
-          accum[midRow * 0x50 + target] = static_cast<short>(accum[midRow * 0x50 + target] + cell);
+        short cell = cells[midRow * 80 + target];
+        if (cell > 0) {
+          accum[midRow * 80 + target] = static_cast<short>(accum[midRow * 80 + target] + cell);
           int source = 0;
           do {
             if ((g_apTerrainTypeDescriptorTable[source] != 0) &&
-                (cells[midRow * 0x50 + source] < 0) &&
-                (!g_pDiplomacyTurnStateManager->HasNationPairNeedLevel300(source, target)) &&
-                (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(source, target))) {
+                (cells[midRow * 80 + source] < 0) &&
+                (!g_pDiplomacyTurnStateManager->IsBoycott(source, target)) &&
+                (!g_pDiplomacyTurnStateManager->AreAtWar(source, target))) {
               TradeDealEntry event;
               event.sourceNationSlot = static_cast<short>(source);
               event.targetNationSlot = static_cast<short>(target);
-              event.relationDelta04 = cell;
+              event.relationDelta = cell;
               event.relationStanding =
-                  RelationStanding(g_pDiplomacyTurnStateManager, source, target);
-              event.dispatchScore08 =
-                  this->GetDealPrice(static_cast<short>(source), static_cast<short>(target),
-                                     categoryRows[midRow].price, categoryRows[midRow].basePrice);
-              event.category0c = static_cast<short>(midRow);
-              this->categoryRankLists[midRow]->InsertCopiedRecordSortedByComparator(&event);
+                  g_pDiplomacyTurnStateManager->GetRelationship(source, target);
+              event.dispatchScore =
+                  GetDealPrice(static_cast<short>(source), static_cast<short>(target),
+                               categoryRows[midRow].price, categoryRows[midRow].basePrice);
+              event.category = static_cast<short>(midRow);
+              categoryRankLists[midRow]->Insert(&event);
             }
-            source = source + 1;
+            ++source;
           } while (source < 7);
         }
       }
-      target = target + 1;
-    } while (target < 7);
+    }
 
     if (midRow == 7) {
-      int secTarget = 7;
-      do {
+      for (int secTarget = 7; secTarget < 23; ++secTarget) {
         if (g_apTerrainTypeDescriptorTable[secTarget] != 0) {
-          short cell = cells[7 * 0x50 + secTarget];
-          if (0 < cell) {
-            accum[7 * 0x50 + secTarget] = static_cast<short>(accum[7 * 0x50 + secTarget] + cell);
+          short cell = cells[7 * 80 + secTarget];
+          if (cell > 0) {
+            accum[7 * 80 + secTarget] = static_cast<short>(accum[7 * 80 + secTarget] + cell);
             int source = 0;
             do {
-              if ((g_apTerrainTypeDescriptorTable[source] != 0) && (cells[7 * 0x50 + source] < 0) &&
-                  (!g_pDiplomacyTurnStateManager->HasNationPairNeedLevel300(source, secTarget)) &&
-                  (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(source, secTarget))) {
+              if ((g_apTerrainTypeDescriptorTable[source] != 0) && (cells[7 * 80 + source] < 0) &&
+                  (!g_pDiplomacyTurnStateManager->IsBoycott(source, secTarget)) &&
+                  (!g_pDiplomacyTurnStateManager->AreAtWar(source, secTarget))) {
                 TradeDealEntry event;
                 event.sourceNationSlot = static_cast<short>(source);
                 event.targetNationSlot = static_cast<short>(secTarget);
-                event.relationDelta04 = cell;
+                event.relationDelta = cell;
                 event.relationStanding =
-                    RelationStanding(g_pDiplomacyTurnStateManager, source, secTarget);
-                event.dispatchScore08 =
-                    this->GetDealPrice(static_cast<short>(source), static_cast<short>(secTarget),
-                                       categoryRows[7].price, categoryRows[7].basePrice);
-                event.category0c = 7;
-                this->categoryRankLists[7]->InsertCopiedRecordSortedByComparator(&event);
+                    g_pDiplomacyTurnStateManager->GetRelationship(source, secTarget);
+                event.dispatchScore =
+                    GetDealPrice(static_cast<short>(source), static_cast<short>(secTarget),
+                                 categoryRows[7].price, categoryRows[7].basePrice);
+                event.category = 7;
+                categoryRankLists[7]->Insert(&event);
               }
-              source = source + 1;
+              ++source;
             } while (source < 7);
           }
         }
-        secTarget = secTarget + 1;
-      } while (secTarget < 0x17);
+      }
     }
-
-    midRow = midRow + 1;
-  } while (midRow < 0xd);
+  }
 
   // Rows 0xd..0x10 pair each primary target with both primary and secondary sources.
-  int lastRow = 0xd;
-  do {
-    int target = 0;
-    do {
+  for (int lastRow = 0xd; lastRow < 17; ++lastRow) {
+    for (int target = 0; target < 7; ++target) {
       if (g_apTerrainTypeDescriptorTable[target] != 0) {
-        short cell = cells[lastRow * 0x50 + target];
-        if (0 < cell) {
-          accum[lastRow * 0x50 + target] =
-              static_cast<short>(accum[lastRow * 0x50 + target] + cell);
+        short cell = cells[lastRow * 80 + target];
+        if (cell > 0) {
+          accum[lastRow * 80 + target] = static_cast<short>(accum[lastRow * 80 + target] + cell);
           int source = 0;
           do {
             if ((g_apTerrainTypeDescriptorTable[source] != 0) &&
-                (cells[lastRow * 0x50 + source] < 0) &&
-                (!g_pDiplomacyTurnStateManager->HasNationPairNeedLevel300(source, target)) &&
-                (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(source, target))) {
+                (cells[lastRow * 80 + source] < 0) &&
+                (!g_pDiplomacyTurnStateManager->IsBoycott(source, target)) &&
+                (!g_pDiplomacyTurnStateManager->AreAtWar(source, target))) {
               TradeDealEntry event;
               event.sourceNationSlot = static_cast<short>(source);
               event.targetNationSlot = static_cast<short>(target);
-              event.relationDelta04 = cell;
+              event.relationDelta = cell;
               event.relationStanding =
-                  RelationStanding(g_pDiplomacyTurnStateManager, source, target);
-              event.dispatchScore08 =
-                  this->GetDealPrice(static_cast<short>(source), static_cast<short>(target),
-                                     categoryRows[lastRow].price, categoryRows[lastRow].basePrice);
-              event.category0c = static_cast<short>(lastRow);
-              this->categoryRankLists[lastRow]->InsertCopiedRecordSortedByComparator(&event);
+                  g_pDiplomacyTurnStateManager->GetRelationship(source, target);
+              event.dispatchScore =
+                  GetDealPrice(static_cast<short>(source), static_cast<short>(target),
+                               categoryRows[lastRow].price, categoryRows[lastRow].basePrice);
+              event.category = static_cast<short>(lastRow);
+              categoryRankLists[lastRow]->Insert(&event);
             }
-            source = source + 1;
+            ++source;
           } while (source < 7);
 
           int secondarySource = 7;
           do {
             if ((g_apTerrainTypeDescriptorTable[secondarySource] != 0) &&
-                (cells[lastRow * 0x50 + secondarySource] < 0) &&
-                (!g_pDiplomacyTurnStateManager->HasNationPairNeedLevel300(secondarySource,
-                                                                          target)) &&
-                (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(secondarySource, target))) {
+                (cells[lastRow * 80 + secondarySource] < 0) &&
+                (!g_pDiplomacyTurnStateManager->IsBoycott(secondarySource, target)) &&
+                (!g_pDiplomacyTurnStateManager->AreAtWar(secondarySource, target))) {
               TradeDealEntry event;
               event.sourceNationSlot = static_cast<short>(secondarySource);
               event.targetNationSlot = static_cast<short>(target);
-              event.relationDelta04 = cell;
+              event.relationDelta = cell;
               event.relationStanding =
-                  RelationStanding(g_pDiplomacyTurnStateManager, secondarySource, target);
-              event.dispatchScore08 = this->GetDealPrice(
-                  static_cast<short>(secondarySource), static_cast<short>(target),
-                  categoryRows[lastRow].price, categoryRows[lastRow].basePrice);
-              event.category0c = static_cast<short>(lastRow);
-              this->categoryRankLists[lastRow]->InsertCopiedRecordSortedByComparator(&event);
+                  g_pDiplomacyTurnStateManager->GetRelationship(secondarySource, target);
+              event.dispatchScore =
+                  GetDealPrice(static_cast<short>(secondarySource), static_cast<short>(target),
+                               categoryRows[lastRow].price, categoryRows[lastRow].basePrice);
+              event.category = static_cast<short>(lastRow);
+              categoryRankLists[lastRow]->Insert(&event);
             }
-            secondarySource = secondarySource + 1;
+            ++secondarySource;
           } while (secondarySource < 0x17);
         }
       }
-      target = target + 1;
-    } while (target < 7);
-    lastRow = lastRow + 1;
-  } while (lastRow < 0x11);
+    }
+  }
 }
+
 // FUNCTION: IMPERIALISM 0x005b8aa0
 void TTradeMgr::CalculateNewWorldPrices() {
   int slot = 0;
   do {
-    this->CalculateNewItemPrice(static_cast<short>(slot));
-    slot = slot + 1;
+    CalculateNewItemPrice(static_cast<short>(slot));
+    ++slot;
   } while (static_cast<short>(slot) < 0x11);
 }
 
 // FUNCTION: IMPERIALISM 0x005b8ad0
 void TTradeMgr::CalculateNewItemPrice(short item) {
-  NationMetricCategoryRow* row = &this->categoryRows[item];
+  NationMetricCategoryRow* row = &categoryRows[item];
   row->previousPrice = row->price;
 
   int result;
   short via;
   switch (item) {
   case 8:
-    result = (int)this->categoryRows[0].price + (int)this->categoryRows[1].price;
-    via = this->categoryRows[0xd].price;
-    result = ((int)via / 3 + (result / 2) * 3) / 2;
+    result = static_cast<int>(categoryRows[0].price) + static_cast<int>(categoryRows[1].price);
+    via = categoryRows[0xd].price;
+    result = (static_cast<int>(via) / 3 + (result / 2) * 3) / 2;
     break;
   case 9:
-    result = ((int)this->categoryRows[0xe].price / 3 + this->categoryRows[2].price * 3) / 2;
+    result = (static_cast<int>(categoryRows[0xe].price) / 3 + categoryRows[2].price * 3) / 2;
     break;
   case 0xa:
-    result = this->categoryRows[2].price * 3;
+    result = categoryRows[2].price * 3;
     break;
   case 0xb:
-    result = (int)this->categoryRows[4].price + (int)this->categoryRows[3].price;
-    via = this->categoryRows[0xf].price;
-    result = ((int)via / 3 + (result / 2) * 3) / 2;
+    result = static_cast<int>(categoryRows[4].price) + static_cast<int>(categoryRows[3].price);
+    via = categoryRows[0xf].price;
+    result = (static_cast<int>(via) / 3 + (result / 2) * 3) / 2;
     break;
   case 0xc:
-    result = this->categoryRows[6].price * 3;
+    result = categoryRows[6].price * 3;
     break;
   case 0x10:
-    result = ((int)this->categoryRows[0xf].price + this->categoryRows[0xb].price * 3) / 2;
+    result = (static_cast<int>(categoryRows[0xf].price) + categoryRows[0xb].price * 3) / 2;
     break;
   default: {
     double weighted = row->adjustedNumOffers;
-    double diff = (double)(int)row->numRequests - weighted;
-    int pw = (int)row->price;
+    double diff = static_cast<double>(row->numRequests) - weighted;
+    int pw = row->price;
     if (diff < 0.0) {
-      int a = (int)((double)pw + diff);
-      int b = (int)((1.0 + diff * 0.01) * (double)pw);
+      int a = static_cast<int>(static_cast<double>(pw) + diff);
+      int b = static_cast<int>((1.0 + diff * 0.01) * static_cast<double>(pw));
       result = (a <= b) ? a : b;
     } else {
-      int a = (int)((double)pw + diff);
-      int b = (int)((1.0 + diff * 0.01) * (double)pw);
+      int a = static_cast<int>(static_cast<double>(pw) + diff);
+      int b = static_cast<int>((1.0 + diff * 0.01) * static_cast<double>(pw));
       result = (b <= a) ? a : b;
     }
-    if ((double)result < (double)(int)row->basePrice * 0.1) {
-      result = (int)((double)(int)row->basePrice * 0.1);
+    if (static_cast<double>(result) < static_cast<double>(row->basePrice) * 0.1) {
+      result = static_cast<int>((double)(int)row->basePrice * 0.1);
     }
     break;
   }
@@ -455,30 +401,30 @@ void TTradeMgr::CalculateNewItemPrice(short item) {
   if (result >= 32000) {
     result = 32000;
   }
-  row->price = (short)result;
+  row->price = static_cast<short>(result);
 }
 
 // FUNCTION: IMPERIALISM 0x005b8d40
 double TTradeMgr::GetAdjNumOffers(short item) {
-  return this->categoryRows[item].adjustedNumOffers;
+  return categoryRows[item].adjustedNumOffers;
 }
 
 // FUNCTION: IMPERIALISM 0x005b8d70
 short TTradeMgr::GetAmtOffered(short item) {
-  return this->categoryRows[item].amountOffered;
+  return categoryRows[item].amountOffered;
 }
 
 // FUNCTION: IMPERIALISM 0x005b8da0
 int TTradeMgr::GetDealPrice(short sourceSlot, short targetSlot, short scoreA, short scoreB) {
-  if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(sourceSlot, targetSlot)) {
+  if (g_pDiplomacyTurnStateManager->AreAtWar(sourceSlot, targetSlot)) {
     return -1;
   }
 
   short prefTarget = g_apTerrainTypeDescriptorTable[targetSlot]->encodedNationSlot;
   if (prefTarget >= 200) {
-    prefTarget = static_cast<short>(prefTarget - 200);
+    prefTarget -= 200;
   } else if (prefTarget >= 100) {
-    prefTarget = static_cast<short>(prefTarget - 100);
+    prefTarget -= 100;
   } else {
     prefTarget = g_apTerrainTypeDescriptorTable[targetSlot]->nationSlot;
   }
@@ -488,9 +434,9 @@ int TTradeMgr::GetDealPrice(short sourceSlot, short targetSlot, short scoreA, sh
 
   short prefSource = g_apTerrainTypeDescriptorTable[sourceSlot]->encodedNationSlot;
   if (prefSource >= 200) {
-    prefSource = static_cast<short>(prefSource - 200);
+    prefSource -= 200;
   } else if (prefSource >= 100) {
-    prefSource = static_cast<short>(prefSource - 100);
+    prefSource -= 100;
   } else {
     prefSource = g_apTerrainTypeDescriptorTable[sourceSlot]->nationSlot;
   }
@@ -499,20 +445,20 @@ int TTradeMgr::GetDealPrice(short sourceSlot, short targetSlot, short scoreA, sh
   }
 
   if (g_pDiplomacyTurnStateManager->IsGreatPower(targetSlot)) {
-    int relation = g_apNationStates[targetSlot]->needLevelByNation[sourceSlot];
-    if (relation == 100) {
+    int relation = g_apNationStates[targetSlot]->tradePolicyByNation[sourceSlot];
+    if (relation == kTradePolicyNormal) {
       return scoreA;
     }
-    if (relation == 300) {
+    if (relation == kTradePolicyBoycott) {
       return -1;
     }
     return static_cast<int>(static_cast<double>(scoreA * relation) * 0.01);
   }
-  int relation = g_apNationStates[sourceSlot]->needLevelByNation[targetSlot];
-  if (relation == 100) {
+  int relation = g_apNationStates[sourceSlot]->tradePolicyByNation[targetSlot];
+  if (relation == kTradePolicyNormal) {
     return scoreA;
   }
-  if (relation == 300) {
+  if (relation == kTradePolicyBoycott) {
     return -1;
   }
   int inverse = 200 - relation;
@@ -521,12 +467,12 @@ int TTradeMgr::GetDealPrice(short sourceSlot, short targetSlot, short scoreA, sh
 
 // FUNCTION: IMPERIALISM 0x005b8f80
 short TTradeMgr::GetNumOffers(short item) {
-  return this->categoryRows[item].numOffers;
+  return categoryRows[item].numOffers;
 }
 
 // FUNCTION: IMPERIALISM 0x005b8fb0
 short TTradeMgr::GetNumRequests(short item) {
-  return this->categoryRows[item].numRequests;
+  return categoryRows[item].numRequests;
 }
 
 // FUNCTION: IMPERIALISM 0x005b8fe0
@@ -537,17 +483,17 @@ short TTradeMgr::GetPrice(short item) {
   if (item == 0x15) {
     return 500;
   }
-  return this->categoryRows[item].price;
+  return categoryRows[item].price;
 }
 
 // FUNCTION: IMPERIALISM 0x005b9030
 short TTradeMgr::GetBasePrice(short item) {
-  return this->categoryRows[item].basePrice;
+  return categoryRows[item].basePrice;
 }
 
 // FUNCTION: IMPERIALISM 0x005b9060
 void TTradeMgr::OfferItemDeals(short item) {
-  TDealList* list = this->categoryRankLists[item];
+  TDealList* list = categoryRankLists[item];
   short entryOrdinal = 1;
   while (entryOrdinal <= list->GetSize()) {
     TradeDealEntry* entry =
@@ -560,7 +506,7 @@ void TTradeMgr::OfferItemDeals(short item) {
     }
     if (transfer >= 1) {
       g_apTerrainTypeDescriptorTable[entry->sourceNationSlot]->ReplyToTradeOffer(
-          entry->targetNationSlot, transfer, static_cast<short>(entry->dispatchScore08), item);
+          entry->targetNationSlot, transfer, static_cast<short>(entry->dispatchScore), item);
     }
     ++entryOrdinal;
   }
@@ -573,15 +519,15 @@ void TTradeMgr::StartDeals() {
   short next = 0;
   do {
     short i = categoryRows[0].dealCategoryOrderIndex;
-    short idx = g_aTradeDealCategoryOrder_0066D810[i];
-    TDealList* list = this->categoryRankLists[idx];
+    short idx = g_aTradeDealCategoryOrder[i];
+    TDealList* list = categoryRankLists[idx];
     if (list->GetSize() != 0) {
       break;
     }
     next = categoryRows[0].dealCategoryOrderIndex + 1;
     categoryRows[0].dealCategoryOrderIndex = next;
   } while (next < 0x11);
-  this->NextTradeDeal();
+  NextTradeDeal();
 }
 
 // FUNCTION: IMPERIALISM 0x005b91e0
@@ -591,7 +537,7 @@ void TTradeMgr::NextTradeDeal() {
     if (categoryRows[0].dealCategoryOrderIndex > 0x10) {
       break;
     }
-    short dispatchIdx = g_aTradeDealCategoryOrder_0066D810[categoryRows[0].dealCategoryOrderIndex];
+    short dispatchIdx = g_aTradeDealCategoryOrder[categoryRows[0].dealCategoryOrderIndex];
     TDealList* list = categoryRankLists[dispatchIdx];
     TradeDealEntry* entry = static_cast<TradeDealEntry*>(
         list->GetPtrListEntryByOneBasedIndex(categoryRows[0].dealEntryOrdinal));
@@ -610,7 +556,7 @@ void TTradeMgr::NextTradeDeal() {
     if (relationDelta > 0) {
       blocked = g_apTerrainTypeDescriptorTable[entry->sourceNationSlot]->ReplyToTradeOffer(
                     entry->targetNationSlot, relationDelta,
-                    static_cast<short>(entry->dispatchScore08), dispatchIdx) != 0;
+                    static_cast<short>(entry->dispatchScore), dispatchIdx) != 0;
     } else {
       blocked = false;
     }
@@ -622,9 +568,8 @@ void TTradeMgr::NextTradeDeal() {
         if (categoryRows[0].dealCategoryOrderIndex > 0x10) {
           break;
         }
-      } while (categoryRankLists
-                   [g_aTradeDealCategoryOrder_0066D810[categoryRows[0].dealCategoryOrderIndex]]
-                       ->GetSize() == 0);
+      } while (categoryRankLists[g_aTradeDealCategoryOrder[categoryRows[0].dealCategoryOrderIndex]]
+                   ->GetSize() == 0);
       categoryRows[0].dealEntryOrdinal = 1;
     }
   } while (!blocked);
@@ -636,7 +581,7 @@ void TTradeMgr::NextTradeDeal() {
 
 // FUNCTION: IMPERIALISM 0x005b9370
 void TTradeMgr::EndTradeOffers() {
-  for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
+  for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
     TGreatPower* nation = g_apNationStates[nationSlot];
     if (nation != 0) {
       nation->ClearTradeOffers();
@@ -644,21 +589,17 @@ void TTradeMgr::EndTradeOffers() {
   }
 
   short* rowCursor = &categoryRows[0].tradeOfferCells[46];
-  int rowCount = 0x11;
-  do {
+  for (int rowCount = 0; rowCount < 17; ++rowCount) {
     short* cellCursor = rowCursor;
-    int cellCount = 0x17;
-    do {
+    for (int cellCount = 0; cellCount < 23; ++cellCount) {
       short priorValue = cellCursor[-0x17];
       if (priorValue > *cellCursor) {
         *cellCursor = priorValue;
       }
       ++cellCursor;
-      --cellCount;
-    } while (cellCount != 0);
+    }
     rowCursor += 0x50;
-    --rowCount;
-  } while (rowCount != 0);
+  }
 
   bool isHost = g_pSimMgr->multiplayerSessionRole == kSessionRoleHost;
   if (isHost) {
@@ -670,47 +611,36 @@ void TTradeMgr::EndTradeOffers() {
 
 // FUNCTION: IMPERIALISM 0x005b9410
 void TTradeMgr::OfferTradeDeals() {
-  short slot = 0xd;
-  do {
-    this->OfferItemDeals(slot);
-    ++slot;
-  } while (slot <= 0x10);
-  slot = 7;
-  do {
-    this->OfferItemDeals(slot);
-    ++slot;
-  } while (slot <= 0xc);
-  slot = 0;
-  do {
-    this->OfferItemDeals(slot);
-    ++slot;
-  } while (slot <= 6);
+  short slot;
+  for (slot = 0xd; slot <= 16; ++slot) {
+    OfferItemDeals(slot);
+  }
+  for (slot = 7; slot <= 12; ++slot) {
+    OfferItemDeals(slot);
+  }
+  for (slot = 0; slot <= 6; ++slot) {
+    OfferItemDeals(slot);
+  }
 
   TGreatPower** np = g_apNationStates;
-  int i = 7;
-  do {
+  for (int i = 0; i < 7; ++i) {
     if (*np != 0) {
       (*np)->ClearTradeOffers();
     }
-    np = np + 1;
-    i = i + -1;
-  } while (i != 0);
+    ++np;
+  }
 
   short* base = &categoryRows[0].tradeOfferCells[46];
-  int rows = 0x11;
-  do {
+  for (int rows = 0; rows < 17; ++rows) {
     short* q = base;
-    int c = 0x17;
-    do {
+    for (int c = 0; c < 23; ++c) {
       if (q[-0x17] > *q) {
         *q = q[-0x17];
       }
-      q = q + 1;
-      c = c + -1;
-    } while (c != 0);
-    base = base + 0x50;
-    rows = rows + -1;
-  } while (rows != 0);
+      ++q;
+    }
+    base += 0x50;
+  }
 }
 
 // FUNCTION: IMPERIALISM 0x005b94d0
@@ -720,22 +650,22 @@ void TTradeMgr::SetDealResults(NationSlot sourceNation, NationSlot targetNation,
   if (!remoteReplay) {
     bool isClient = g_pSimMgr->multiplayerSessionRole == kSessionRoleClient;
     if (isClient) {
-      g_pGameFlowState->SendDealResults(
-          true, sourceNation, targetNation, amount, maximumAmount, commodityType, shortfallFlag);
+      g_pGameFlowState->SendDealResults(true, sourceNation, targetNation, amount, maximumAmount,
+                                        commodityType, shortfallFlag);
       return;
     }
   }
   bool isHost = g_pSimMgr->multiplayerSessionRole == kSessionRoleHost;
   if (isHost) {
-    g_pGameFlowState->SendDealResults(
-        false, sourceNation, targetNation, amount, maximumAmount, commodityType, shortfallFlag);
+    g_pGameFlowState->SendDealResults(false, sourceNation, targetNation, amount, maximumAmount,
+                                      commodityType, shortfallFlag);
   }
 
   if (shortfallFlag != 0 && g_pDiplomacyTurnStateManager->IsGreatPower(sourceNation)) {
     g_apNationStates[sourceNation]->ClearTradeOfferForResource(commodityType);
   }
   if (amount > 0) {
-    int sourceNationIndex = static_cast<int>(sourceNation);
+    int sourceNationIndex = sourceNation;
     g_apTerrainTypeDescriptorTable[sourceNationIndex]->PurchaseItem(commodityType, amount,
                                                                     maximumAmount);
     g_apTerrainTypeDescriptorTable[targetNation]->PurchaseItem(commodityType, -amount,
@@ -744,8 +674,7 @@ void TTradeMgr::SetDealResults(NationSlot sourceNation, NationSlot targetNation,
         !g_pDiplomacyTurnStateManager->IsGreatPower(sourceNation)) {
       g_apTerrainTypeDescriptorTable[targetNation]->DeliverItem(amount);
     }
-    short relationBump = g_pDiplomacyTurnStateManager->GetEmbassyStatus(
-        sourceNation, targetNation);
+    short relationBump = g_pDiplomacyTurnStateManager->GetEmbassyStatus(sourceNation, targetNation);
     if (relationBump >= 1) {
       int matrixIndex = sourceNationIndex * kNationSlotCount + targetNation;
       short standingScore = g_pDiplomacyTurnStateManager->relationStandingScores[matrixIndex];
@@ -767,39 +696,37 @@ void TTradeMgr::SetDealResults(NationSlot sourceNation, NationSlot targetNation,
 
 // FUNCTION: IMPERIALISM 0x005b9790
 void TTradeMgr::UpdatePrice(short item, short value) {
-  this->categoryRows[item].price = value;
+  categoryRows[item].price = value;
 }
 
 // FUNCTION: IMPERIALISM 0x005b97c0
-void TTradeMgr::RunNationUpdatePassesAndResetTransitionFlags() {
+void TTradeMgr::StartTradePhase() {
   int slot = 0;
   TGreatPower** np = g_apNationStates;
   do {
-    if ((g_pSimMgr->ReallyInTheGame(static_cast<short>(slot)) != 0) && (*np != 0)) {
+    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(slot)) && *np != 0) {
       (*np)->InitializeTradeStatus();
     }
-    slot = slot + 1;
-    np = np + 1;
+    ++slot;
+    ++np;
   } while (static_cast<short>(slot) < 7);
 
   TMinor** mp = g_apNationAuxRuntimeStateSlots;
-  int i = 0x10;
-  do {
+  for (int i = 0; i < 16; ++i) {
     if (*mp != 0) {
       (*mp)->InitializeTradeStatus();
     }
-    mp = mp + 1;
-    i = i + -1;
-  } while (i != 0);
+    ++mp;
+  }
 
   slot = 0;
   np = g_apNationStates;
   do {
-    if ((g_pSimMgr->ReallyInTheGame(static_cast<short>(slot)) != 0) && (*np != 0)) {
+    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(slot)) && *np != 0) {
       (*np)->SetTradeBids();
     }
-    slot = slot + 1;
-    np = np + 1;
+    ++slot;
+    ++np;
   } while (static_cast<short>(slot) < 7);
 
   categoryRows[0].dealCategoryOrderIndex = 0;
@@ -809,22 +736,19 @@ void TTradeMgr::RunNationUpdatePassesAndResetTransitionFlags() {
 // FUNCTION: IMPERIALISM 0x005b9890
 void TTradeMgr::SetMinorsTradeBids() {
   TMinor** p = g_apNationAuxRuntimeStateSlots;
-  int i = 0x10;
-  do {
+  for (int i = 0; i < 16; ++i) {
     if (*p != 0) {
       (*p)->SetTradeBids();
     }
-    p = p + 1;
-    i = i + -1;
-  } while (i != 0);
-  this->TallyMinorsTradeBids();
+    ++p;
+  }
+  TallyMinorsTradeBids();
 }
 
 // FUNCTION: IMPERIALISM 0x005b98d0
 void TTradeMgr::TallyTradeBids() {
   short turnCount = g_pSimMgr->economicTurn;
-  short bucket = static_cast<short>(
-      (static_cast<int>(turnCount) + (static_cast<int>(turnCount) >> 0x1f & 3U)) >> 2);
+  short bucket = static_cast<int>(turnCount) / 4;
   double base;
   if (bucket < 0xb) {
     base = 1.1;
@@ -845,12 +769,12 @@ void TTradeMgr::TallyTradeBids() {
   int nation = 0;
   TGreatPower** np = g_apNationStates;
   do {
-    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(nation)) != 0) {
-      (*np)->AssignFallbackNationsToUnfilledDiplomacyNeedSlots();
+    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(nation))) {
+      (*np)->FillTradePartners();
     }
-    nation = nation + 1;
-    np = np + 1;
-  } while (static_cast<short>(nation) < 7);
+    ++nation;
+    ++np;
+  } while (static_cast<short>(nation) < kMajorNationCount);
 
   int metricRow = 0;
   NationMetricCategoryRow* row = categoryRows;
@@ -860,20 +784,20 @@ void TTradeMgr::TallyTradeBids() {
     np = g_apNationStates;
     int slot = 0;
     do {
-      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(slot)) != 0) {
+      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(slot))) {
         short metric = (*np)->GetTradeOffersFor(static_cast<short>(metricRow));
-        cells[metricRow * 0x50 + col] = metric;
+        cells[metricRow * 80 + col] = metric;
         if (metric < 0) {
-          row->numRequests = row->numRequests + 1;
-        } else if (0 < metric) {
-          row->numOffers = row->numOffers + 1;
-          row->amountOffered = row->amountOffered + metric;
+          ++row->numRequests;
+        } else if (metric > 0) {
+          ++row->numOffers;
+          row->amountOffered += metric;
           double factor;
           if (metric == 1) {
             factor = 1.0;
           } else {
-            int exponent = (metric < 0x19) ? (metric - 1) : 0x17;
-            factor = this->Power(base, static_cast<short>(exponent));
+            short exponent = (metric < 0x19) ? (metric - 1) : 0x17;
+            factor = Power(base, exponent);
             if (2.0 < factor) {
               factor = 2.0;
             }
@@ -881,20 +805,19 @@ void TTradeMgr::TallyTradeBids() {
           row->adjustedNumOffers = factor + row->adjustedNumOffers;
         }
       }
-      np = np + 1;
-      slot = slot + 1;
-      col = col + 1;
+      ++np;
+      ++slot;
+      ++col;
     } while (static_cast<short>(slot) < 7);
-    metricRow = metricRow + 1;
-    row = row + 1;
+    ++metricRow;
+    ++row;
   } while (static_cast<short>(metricRow) < 0x11);
 }
 
 // FUNCTION: IMPERIALISM 0x005b9b30
 void TTradeMgr::TallyMinorsTradeBids() {
   short turnCount = g_pSimMgr->economicTurn;
-  short band = static_cast<short>(
-      (static_cast<int>(turnCount) + (static_cast<int>(turnCount) >> 0x1f & 3U)) >> 2);
+  short band = static_cast<int>(turnCount) / 4;
   double base;
   if (band < 0xb) {
     base = 1.1;
@@ -923,125 +846,118 @@ void TTradeMgr::TallyMinorsTradeBids() {
   do {
     short* cellCursor = &row->tradeOfferCells[7];
     TMinor** mp = g_apNationAuxRuntimeStateSlots;
-    int remaining = 0x10;
-    do {
+    for (int remaining = 0; remaining < 16; ++remaining) {
       short metric = (*mp)->GetTradeOffersFor(static_cast<short>(metricRow));
       *cellCursor = metric;
-      if (0 < metric) {
+      if (metric > 0) {
         int value = metric;
         if ((*mp)->GetStockpile(static_cast<short>(metricRow)) < metric) {
           value = (*mp)->GetStockpile(static_cast<short>(metricRow));
         }
-        row->numOffers = row->numOffers + 1;
-        short sv = static_cast<short>(value);
-        row->amountOffered = row->amountOffered + sv;
+        ++row->numOffers;
+        short sv = value;
+        row->amountOffered += sv;
         double factor;
-        if (this->GetPrice(static_cast<short>(metricRow)) <
-            (*mp)->GetDiplomacyRandomThreshold124()) {
+        if (GetPrice(static_cast<short>(metricRow)) < (*mp)->GetRandomOfferPriceThreshold()) {
           factor = 0.0;
         } else if (sv == 1) {
           factor = 1.0;
         } else {
-          int exponent = (sv < 0x19) ? (value - 1) : 0x17;
-          factor = this->Power(base, static_cast<short>(exponent));
+          short exponent = (sv < 0x19) ? (value - 1) : 0x17;
+          factor = Power(base, exponent);
         }
         row->adjustedNumOffers = factor + row->adjustedNumOffers;
       }
-      cellCursor = cellCursor + 1;
-      mp = mp + 1;
-      remaining = remaining + -1;
-    } while (remaining != 0);
-    row = row + 1;
-    metricRow = metricRow + 1;
+      ++cellCursor;
+      ++mp;
+    }
+    ++row;
+    ++metricRow;
   } while (static_cast<short>(metricRow) < 7);
 
   TMinor** mp = g_apNationAuxRuntimeStateSlots;
-  NationMetricCategoryRow* aggregateRow = &categoryRows[7];
+  NationMetricCategoryRow* aggregateRow = &categoryRows[kMajorNationCount];
   short* aggCursor = &aggregateRow->tradeOfferCells[7];
-  int count = 0x10;
-  do {
+  for (int count = 0; count < 16; ++count) {
     short metric = (*mp)->GetTradeOffersFor(kResourceFood);
     *aggCursor = metric;
-    if (0 < metric) {
-      aggregateRow->numOffers = aggregateRow->numOffers + 1;
+    if (metric > 0) {
+      ++aggregateRow->numOffers;
       aggregateRow->amountOffered = static_cast<short>(aggregateRow->amountOffered + metric);
       double factor;
       if (metric == 1) {
         factor = 1.0;
       } else if (metric > 0x18) {
-        factor = this->Power(base, 0x17);
+        factor = Power(base, 0x17);
       } else {
-        factor = this->Power(base, static_cast<short>(metric - 1));
+        factor = Power(base, static_cast<short>(metric - 1));
       }
       aggregateRow->adjustedNumOffers = factor + aggregateRow->adjustedNumOffers;
     }
-    aggCursor = aggCursor + 1;
-    mp = mp + 1;
-    count = count + -1;
-  } while (count != 0);
+    ++aggCursor;
+    ++mp;
+  }
 
-  row = &categoryRows[0xd];
+  row = &categoryRows[13];
   int metricSlot = 0xd;
   do {
     int col = 7;
     mp = g_apNationAuxRuntimeStateSlots;
-    int rem = 0x10;
-    do {
+    for (int rem = 0; rem < 16; ++rem) {
       if (*mp != 0) {
         short metric = (*mp)->GetTradeOffersFor(static_cast<short>(metricSlot));
         row->tradeOfferCells[col] = metric;
         if (metric < 0) {
-          row->numRequests = row->numRequests + 1;
+          ++row->numRequests;
         }
       }
-      col = col + 1;
-      mp = mp + 1;
-      rem = rem + -1;
-    } while (rem != 0);
-    metricSlot = metricSlot + 1;
-    row = row + 1;
+      ++col;
+      ++mp;
+    }
+    ++metricSlot;
+    ++row;
   } while (static_cast<short>(metricSlot) < 0x11);
 }
 
 // FUNCTION: IMPERIALISM 0x005b9f30
 double TTradeMgr::Power(double base, short exponent) {
-  double result = g_TradePowerIdentity_0066D8E0;
+  double result = g_TradePowerIdentity;
   if (exponent > 0) {
     int remaining = exponent;
     do {
-      result = result * base;
-      remaining = remaining + -1;
+      result *= base;
+      --remaining;
     } while (remaining != 0);
   }
   return result;
 }
 
 // FUNCTION: IMPERIALISM 0x005b9f70
-char TTradeMgr::DidBidOn(int item, int nationSlot) {
-  short* cells = &this->categoryRows[0].tradeOfferCells[0];
-  return cells[item * 0x50 + nationSlot] < 0;
+bool TTradeMgr::DidBidOn(int item, int nationSlot) {
+  short* cells = &categoryRows[0].tradeOfferCells[0];
+  return cells[item * 80 + nationSlot] < 0;
 }
 
 // FUNCTION: IMPERIALISM 0x005b9fa0
-char TTradeMgr::DidOffer(int item, int nationSlot) {
-  short* cells = &this->categoryRows[0].tradeOfferCells[0];
-  return 0 < cells[item * 0x50 + nationSlot];
+bool TTradeMgr::DidOffer(int item, int nationSlot) {
+  short* cells = &categoryRows[0].tradeOfferCells[0];
+  return 0 < cells[item * 80 + nationSlot];
 }
 
 // FUNCTION: IMPERIALISM 0x005b9fd0
 TLongintList* TTradeMgr::GetBidderList(int item, int nationSlot) {
   TLongintList* node = new TLongintList();
   short idx = 1;
-  TDealList* list = this->categoryRankLists[item];
+  TDealList* list = categoryRankLists[item];
   int count = list->GetSize();
-  if (0 < count) {
+  if (count > 0) {
     int i = 1;
     do {
       TradeDealEntry* entry = static_cast<TradeDealEntry*>(list->GetPtrListEntryByOneBasedIndex(i));
       if (entry->targetNationSlot == nationSlot) {
         node->InsertLast(entry->sourceNationSlot);
       }
-      idx = idx + 1;
+      ++idx;
       i = static_cast<int>(idx);
     } while (i <= count);
   }
@@ -1050,7 +966,7 @@ TLongintList* TTradeMgr::GetBidderList(int item, int nationSlot) {
 
 // FUNCTION: IMPERIALISM 0x005ba090
 short TTradeMgr::WhoTradesFirst(short proposalCode, short category) {
-  short* lookupCursor = g_aTradeDealCategoryOrder_0066D810;
+  short* lookupCursor = g_aTradeDealCategoryOrder;
   do {
     short slotValue = *lookupCursor;
     if (slotValue == proposalCode) {
@@ -1059,19 +975,16 @@ short TTradeMgr::WhoTradesFirst(short proposalCode, short category) {
     if (slotValue == category) {
       return category;
     }
-    lookupCursor = lookupCursor + 1;
-  } while (lookupCursor < &g_aTradeDealCategoryOrder_0066D810[0x11]);
+    ++lookupCursor;
+  } while (lookupCursor < &g_aTradeDealCategoryOrder[17]);
   return proposalCode;
 }
 
 // FUNCTION: IMPERIALISM 0x005ba0e0
 int TTradeMgr::GetMarketChange() {
   int sum = 0;
-  NationMetricCategoryRow* row = categoryRows;
-  for (int remaining = 0x11; remaining != 0; --remaining) {
-    short* weights = &row->previousPrice;
-    sum += weights[1] - weights[0];
-    ++row;
+  for (int category = 0; category < 17; ++category) {
+    sum += categoryRows[category].price - categoryRows[category].previousPrice;
   }
-  return sum / 0x11;
+  return sum / 17;
 }

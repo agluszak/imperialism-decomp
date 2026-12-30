@@ -19,13 +19,12 @@ public:
   // FUNCTION: IMPERIALISM 0x004d6880
   ~TCountry() override {}
 
-  // slots 0x05–0x07 — TObject stream lifecycle (Mac: WriteTo / ReadFrom / Free).
-  void WriteTo(TStream* stream) override;  // body 0x004d6e60
-  void ReadFrom(TStream* stream) override; // body 0x004d6bf0
-  void Free() override;                    // body 0x004d6ba0
+  void WriteTo(TStream* stream) override;
+  void ReadFrom(TStream* stream) override;
+  void Free() override;
 
-  virtual void WriteCoreFieldsToStream(TStream* stream);
-  virtual void ReadCoreFieldsFromStream(TStream* stream, int unusedArg);
+  virtual void MultiWriteTo(TStream* stream);
+  virtual void MultiReadFrom(TStream* stream, int unusedArg);
   virtual void InitialMilitia(void);
   virtual void AddMilitia(int nodeContext);
   virtual void AddToTreasury(int amount);
@@ -37,7 +36,7 @@ public:
   virtual void BecomeProtectorateOf(int targetNationSlot);
   virtual void BecomeColonyOf(int targetNationSlot);
   virtual void RegainIndependence(void);
-  virtual char IsColonyOf(int nationCode);
+  virtual bool IsColonyOf(int nationCode);
 
   NationSlot DecodeOwnerNationSlot() const {
     NationSlot ownerNationSlot = encodedNationSlot;
@@ -62,58 +61,50 @@ public:
   virtual short GetTradeOffersFor(short resourceKind);
   virtual void PurchaseItem(short resourceKind, short amount, short price);
   virtual bool StillBuyingItem(ResourceKindStorage resourceKind);
-  virtual char ReplyToTradeOffer(NationSlot targetNationSlot, short amount, short price,
+  virtual bool ReplyToTradeOffer(NationSlot targetNationSlot, short amount, short price,
                                  ResourceKindStorage resourceKind);
-  // ORACLE: Mac names TCountry::AddOfferFrom(short, short).
   virtual void AddOfferFrom(NationSlot sourceNationSlot, DiplomacyProposalCodeStorage proposalCode);
-  virtual char IsInConsortiumWith(short policyCode);
-  // ORACLE: Mac names TCountry::AddNoticeFrom(short, short).
+  virtual bool IsInConsortiumWith(short policyCode);
   virtual void AddNoticeFrom(short sourceNation, short actionCode);
   virtual bool IsClient(void) const;
   virtual bool IsHost(void) const;
   virtual bool IsRemote(void) const;
   virtual void PlopDownCity(short selectedRegion, const char* mapCellLabel);
 
-  int SumWeightedNeighborLinkScoreForLinkedNodes(void);
-  int ComputeWeightedNeighborLinkScoreForNode(int nodeIndex);
+  int GetTotalLandForce(void);
+  int GetLandForceIn(int nodeIndex);
 
-  void InitializeNationStateIdentityAndOwnedRegionList(NationSlot nationSlot);
-  void GenerateEthnicName(CString* out) const; // 0x4d7eb0
+  void InitializeIdentity(NationSlot nationSlot);
+  void GenerateEthnicName(CString* out) const;
   void FormatOverlayTerrainLabelText(CString* out);
-  void LoadNationDisplayNameSharedRefFromField8(CString* destString);
-  void LoadNationDisplayNameRawFromField8(CString* destString);
-  int ComputeSelectedMilitaryPowerScore();
-  void AssignSharedStringFromDescriptorNameOrDefault(CString* out);
+  void GetName(CString* destString);
+  void GetNameWithCode(CString* destString);
+  int GetArmsInArmy();
+  void GetDisplayNameWithCode(CString* out);
 
-  void SetNationDisplayNameAndLocalizationSlotRef(const CString& name);
+  void SetDisplayName(const CString& name);
 
-  void SetSerializedField8c(int value);
+  void SetCenterTile(short value);
 
-  bool IsNationProfileInMinorRange100To199();
+  bool IsProtectorate();
 
-  short GetOrComputeOverlayAnchorTileIndex();
+  short GeopoliticalCenter();
 
   CString identitySharedString0;
   CString identitySharedString1;
   NationSlot nationSlot;
   EncodedNationSlot encodedNationSlot;
-  int treasuryValue10;
-  short needLevelByNation[0x17];
+  int treasuryValue;
+  short tradePolicyByNation[kNationSlotCount];
   short field42;
-  TSortedList* militaryUnitList44;
-  short unitNameOrdinalByType[0x1e];
-  short unitNameCounter; // 0x84 — monotonically increasing name tag (stored at +0x1a)
-  short pad_86;
+  TSortedList* militaryUnitList;
+  short unitNameOrdinalByType[30];
+  short unitNameCounter; // monotonically increasing name tag (stored at +0x1a)
   int homeTileIndex;
-  int overlayAnchorTileCache8c;
+  int overlayAnchorTileCache;
   TLongintList* ownedRegionList;
 
   TCountry();
 };
-
-// g_apTerrainTypeDescriptorTable — see game/global_data_tables.h.
-
-// 0x004a5aa0 moved to TArmyMgr::ComputeWeightedNeighborLinkScoreForNodeIndex — both
-// original callsites load ecx = g_pMapContextActionManager (thiscall, this unused).
 
 ASSERT_SIZE(TCountry, 0x94);

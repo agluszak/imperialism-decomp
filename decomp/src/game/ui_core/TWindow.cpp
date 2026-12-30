@@ -16,10 +16,6 @@
 #include "RuntimeTestDriver.h"
 #endif
 
-// IMPLEMENT_DYNCREATE also emits `TWindow::CreateObject`; the original copy at
-// 0x48d090 has the TWindow ctor (including the inlined g_LiveViewRegistry AddHead
-// CPlex node code on the 0x6a1a44/0x6a1a50/0x6a1a54/0x6a1a58 globals) inlined into it.
-
 IMPLEMENT_DYNCREATE(TWindow, TView)
 
 // FUNCTION: IMPERIALISM 0x0048d670
@@ -35,8 +31,8 @@ TWindow::~TWindow() {
     if (!g_ModalViewStack.IsEmpty()) {
       TWindow* modalTop = g_ModalViewStack.GetHead();
       modalTop->AssertValid();
-      if (modalTop->nativeWindow50 != 0) {
-        modalTop->nativeWindow50->EnableWindow(1);
+      if (modalTop->nativeWindow != 0) {
+        modalTop->nativeWindow->EnableWindow(1);
       }
     }
   }
@@ -44,7 +40,7 @@ TWindow::~TWindow() {
 
 // FUNCTION: IMPERIALISM 0x0048d870
 void __stdcall AssertMcAppUiDialogStateAndReturn(int arg1, int arg2, int arg3, int arg4, int arg5) {
-  TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0x8c9);
+  ReportAssertionFailure(g_szMcAppUiSourcePath, 0x8c9);
 }
 
 // FUNCTION: IMPERIALISM 0x0048d8a0
@@ -56,18 +52,18 @@ void TWindow::SetDialogItems(unsigned long defaultCommandCode, unsigned long can
 // FUNCTION: IMPERIALISM 0x0048d8d0
 void TWindow::Activate(unsigned char) {
   if (g_McAppUiFlag_006A1B04 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0x936);
+    ReportAssertionFailure(g_szMcAppUiSourcePath, 0x936);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0048d900
 void TWindow::Show(unsigned char show, bool refresh) {
-  if (nativeWindow50 != 0 && nativeWindow50->m_hWnd != 0) {
+  if (nativeWindow != 0 && nativeWindow->m_hWnd != 0) {
     WPARAM wParam = show == 0 ? 3 : 2;
-    SendMessageA(nativeWindow50->m_hWnd, 0x468, wParam, controlTag);
+    SendMessageA(nativeWindow->m_hWnd, 0x468, wParam, controlTag);
   }
-  if ((int)show != viewEnabled) {
-    viewEnabled = (int)show;
+  if (static_cast<int>(show) != viewEnabled) {
+    viewEnabled = static_cast<int>(show);
     if (refresh) {
       RefreshControl();
     }
@@ -76,27 +72,26 @@ void TWindow::Show(unsigned char show, bool refresh) {
 
 // FUNCTION: IMPERIALISM 0x0048d980
 bool TWindow::IsActionable() {
-  return busyFlag != 0 && g_McAppUiActiveFlag_006950AC != 0 && nativeWindow50 != 0 &&
-         viewEnabled != 0;
+  return busyFlag != 0 && g_McAppUiActiveFlag != 0 && nativeWindow != 0 && viewEnabled != 0;
 }
 
 // FUNCTION: IMPERIALISM 0x0048d9c0
 void TWindow::SetTitle(const CString* title) {
-  nativeWindow50->SetWindowText(*title);
+  nativeWindow->SetWindowText(*title);
 }
 
 // FUNCTION: IMPERIALISM 0x0048d9f0
 void TWindow::GetTitle(CString* title) {
-  nativeWindow50->GetWindowText(*title);
+  nativeWindow->GetWindowText(*title);
 }
 
 // FUNCTION: IMPERIALISM 0x0048da10
-unsigned char TWindow::IsModal() {
+bool TWindow::IsModal() {
   TDialogBehavior* behavior = GetDialogBehavior();
   if (behavior != 0) {
     return behavior->armed;
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x0048da40
@@ -114,12 +109,12 @@ int TWindow::PoseModally() {
   if (!g_ModalViewStack.IsEmpty()) {
     TWindow* top = g_ModalViewStack.GetHead();
     top->AssertValid();
-    if (top->nativeWindow50 != 0) {
-      top->nativeWindow50->EnableWindow(0);
+    if (top->nativeWindow != 0) {
+      top->nativeWindow->EnableWindow(0);
     }
   }
   g_ModalViewStack.AddHead(this);
-  behavior->PoseModally(); // slot 0x12: run the modal message loop
+  behavior->PoseModally(); // run the modal message loop
   int armedCommand = behavior->armedCommandCode;
   POSITION pos = g_ModalViewStack.Find(this);
   if (pos != NULL) {
@@ -130,8 +125,8 @@ int TWindow::PoseModally() {
     if (!g_ModalViewStack.IsEmpty()) {
       TWindow* top = g_ModalViewStack.GetHead();
       top->AssertValid();
-      if (top->nativeWindow50 != 0) {
-        top->nativeWindow50->EnableWindow(1);
+      if (top->nativeWindow != 0) {
+        top->nativeWindow->EnableWindow(1);
       }
     }
   }
@@ -143,12 +138,12 @@ int TWindow::PoseModally() {
 }
 
 // FUNCTION: IMPERIALISM 0x0048dc60
-unsigned char TWindow::IsDismissed() {
+bool TWindow::IsDismissed() {
   TDialogBehavior* behavior = GetDialogBehavior();
   if (behavior != 0) {
     return behavior->dismissPending;
   }
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x0048dc90
@@ -167,7 +162,7 @@ TDialogBehavior* TWindow::GetDialogBehavior() {
 // FUNCTION: IMPERIALISM 0x0048dce0
 void TWindow::AssertMcAppUILine2554() {
   if (g_McAppUiFlag_006A1B08 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0x9fa);
+    ReportAssertionFailure(g_szMcAppUiSourcePath, 0x9fa);
   }
 }
 
@@ -181,7 +176,7 @@ void TWindow::HandleEvent(int commandId, TEventHandler* sourceHandler, TEvent* e
 void TWindow::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (commandId == 0x1a) {
     if (g_McAppUiFlag_006A1B0C == 0) {
-      TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0xa1a);
+      ReportAssertionFailure(g_szMcAppUiSourcePath, 0xa1a);
     }
     return;
   }
@@ -205,17 +200,17 @@ void TWindow::SetWindowTarget(TEventHandler* target) {
 
 // FUNCTION: IMPERIALISM 0x0048de00
 CWnd* TWindow::Open() {
-  if (nativeWindow50 == 0) {
-    nativeWindow50 = new CMcWindow(this);
+  if (nativeWindow == 0) {
+    nativeWindow = new CMcWindow(this);
     if (childList != 0) {
       POSITION pos = childList->GetHeadPosition();
       while (pos != NULL) {
         TView* child = static_cast<TView*>(childList->GetNext(pos));
-        child->PropagateUiResourceContextRecursive(nativeWindow50);
+        child->PropagateUiResourceContextRecursive(nativeWindow);
       }
     }
   }
-  ::SendMessageA(nativeWindow50->m_hWnd, 0x468, 0, controlTag);
+  ::SendMessageA(nativeWindow->m_hWnd, 0x468, 0, controlTag);
   if (!IsActionable()) {
     busyFlag = 1;
     if (activeLinkedWindow != 0) {
@@ -236,16 +231,10 @@ CWnd* TWindow::Open() {
 // FUNCTION: IMPERIALISM 0x0048e060
 void TWindow::Close() {
   busyFlag = 0;
-  if (nativeWindow50 != 0 && nativeWindow50->m_hWnd != 0) {
-    SendMessageA(nativeWindow50->m_hWnd, 0x468, 1, controlTag);
+  if (nativeWindow != 0 && nativeWindow->m_hWnd != 0) {
+    SendMessageA(nativeWindow->m_hWnd, 0x468, 1, controlTag);
   }
-  if (childList != 0) {
-    POSITION pos = childList->GetHeadPosition();
-    while (pos != NULL) {
-      TView* child = static_cast<TView*>(childList->GetNext(pos));
-      child->Close();
-    }
-  }
+  TView::Close();
   Show(0, true);
 }
 
@@ -257,9 +246,8 @@ void TWindow::CloseAndFree() {
 
 // FUNCTION: IMPERIALISM 0x0048e150
 void TWindow::Center(bool centerX, bool centerY, bool unused) {
-  (void)unused;
-  if (nativeWindow50 != 0) {
-    nativeWindow50->CenterWindow(0);
+  if (nativeWindow != 0) {
+    nativeWindow->CenterWindow(0);
     return;
   }
   if (centerX) {
@@ -272,67 +260,61 @@ void TWindow::Center(bool centerX, bool centerY, bool unused) {
 
 // FUNCTION: IMPERIALISM 0x0048e1c0
 short TWindow::ContainsMouse(const CPoint& point) {
-  (void)point;
   return 3;
 }
 
 // FUNCTION: IMPERIALISM 0x0048e1e0
 void TWindow::GoAwayByUser(const CPoint& point) {
-  (void)point;
   if (g_McAppUiFlag_006A1B10 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0xac4);
+    ReportAssertionFailure(g_szMcAppUiSourcePath, 0xac4);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0048e210
 void TWindow::MoveByUser(const CPoint& point) {
-  (void)point;
   if (g_McAppUiFlag_006A1B14 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0xad9);
+    ReportAssertionFailure(g_szMcAppUiSourcePath, 0xad9);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0048e240
 void TWindow::ResizeByUser(const CPoint& point) {
-  (void)point;
   if (g_McAppUiFlag_006A1B18 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0xaee);
+    ReportAssertionFailure(g_szMcAppUiSourcePath, 0xaee);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0048e270
 void TWindow::ZoomByUser(const CPoint& point, short partCode) {
-  (void)point;
-  (void)partCode;
   if (g_McAppUiFlag_006A1B1C == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0xaff);
+    ReportAssertionFailure(g_szMcAppUiSourcePath, 0xaff);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0048e2a0
 void TWindow::Free() {
-  CWnd* window = nativeWindow50;
+  CWnd* window = nativeWindow;
   if (window != 0) {
     if (window->m_hWnd != 0) {
       ::SendMessageA(window->m_hWnd, 0x4ef, 0, controlTag);
-      ::SendMessageA(nativeWindow50->m_hWnd, 0x468, 4, controlTag);
+      ::SendMessageA(nativeWindow->m_hWnd, 0x468, 4, controlTag);
     } else {
       if (window->IsKindOf(RUNTIME_CLASS(CMcWindow))) {
-        CMcWindow* mcWindow = static_cast<CMcWindow*>(nativeWindow50);
+        CMcWindow* mcWindow = static_cast<CMcWindow*>(nativeWindow);
         mcWindow->AssertValid();
         mcWindow->m_pOwnerWindow = 0;
         delete mcWindow;
       } else {
-        delete nativeWindow50;
+        delete nativeWindow;
       }
-      nativeWindow50 = 0;
+      nativeWindow = 0;
     }
   }
   while (childList != 0) {
     static_cast<TView*>(childList->GetHead())->Free();
   }
   if (ownerContext != 0) {
-    ownerContext->DetachChildFromOwnerList(this);
+    ownerContext->RemoveSubView(this);
     ownerContext = 0;
   }
   if (g_pApplication != 0 &&
@@ -377,18 +359,16 @@ TView* TWindow::GetRootView() {
 void TWindow::TranslatePointToParentChain4E(CPoint* point) {}
 
 // FUNCTION: IMPERIALISM 0x00492d20
-void TWindow::TranslatePointToParentChain4D(CPoint* point) {}
+void TWindow::LocalToWindow(CPoint* point) {}
 
 // FUNCTION: IMPERIALISM 0x00492d40
 void TWindow::TranslateRectToWindow(CRect* rect) {}
 
 // FUNCTION: IMPERIALISM 0x00492d60
-void TWindow::WindowToLocal(CPoint* point) {
-  (void)point;
-}
+void TWindow::WindowToLocal(CPoint* point) {}
 
 // FUNCTION: IMPERIALISM 0x00492d80
 TObject* TWindow::ShallowClone() {
-  TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiHeaderPath_006943CC, 0x51e);
+  ReportAssertionFailure(g_szMcAppUiHeaderPath, 0x51e);
   return 0;
 }

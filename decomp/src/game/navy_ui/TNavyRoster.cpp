@@ -19,7 +19,7 @@ IMPLEMENT_DYNCREATE(TNavyRoster, TMilitaryPageView)
 // FUNCTION: IMPERIALISM 0x00564d20
 TNavyRoster::TNavyRoster() {
   primaryUnitAtlas = 0;
-  taskForce88 = 0;
+  taskForce = 0;
   unresolvedZero = 0;
   classControls[0] = 0;
   classControls[1] = 0;
@@ -33,13 +33,13 @@ TNavyRoster::~TNavyRoster() {}
 // FUNCTION: IMPERIALISM 0x00564dc0
 void TNavyRoster::StuffValues(TTaskForce* taskForce) {
   PrepareUnitCache(0xdba, 0x500, 0x2d);
-  taskForce88 = taskForce;
+  this->taskForce = taskForce;
 
   unsigned int classTag = kControlTagCls0; // 'cls0'
   for (int i = 0; i < 4; ++i, ++classTag) {
-    TView* classControl = g_pDisplayMgr->activeDialog->ResolveControlByTag(classTag);
+    TView* classControl = g_pDisplayMgr->activeDialog->FindSubView(classTag);
     if (classControl == 0) {
-      FailNilPointerWithAssert(s_SourcePathUOceanViews_00698650, 0x114);
+      FailNilPointerWithAssert(s_SourcePathUOceanViews, 0x114);
     }
     classControls[i] = classControl;
   }
@@ -48,9 +48,9 @@ void TNavyRoster::StuffValues(TTaskForce* taskForce) {
     TShipLine* line = new TShipLine();
     int lineBounds[2] = {0xec, 0x31};
     line->ILineData(0, 0, lineBounds);
-    line->shipNode10 = link->payload;
-    line->childLink14 = link;
-    line->taskForce18 = taskForce;
+    line->shipNode = link->payload;
+    line->childLink = link;
+    line->taskForce = taskForce;
     AddOrderedEntry(line);
   }
 
@@ -61,9 +61,9 @@ void TNavyRoster::StuffValues(TTaskForce* taskForce) {
 void TNavyRoster::Close() {
   TView::Close();
 
-  TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPictureF0;
-  TMapDialog* mapDialog = mapUberPicture->subview2A8;
+  TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPicture;
+  TMapDialog* mapDialog = mapUberPicture->mapDialog;
   mapDialog->suppressMarkerOverlay = false;
-  mapDialog->ResetAllTileMarkersToSentinel();
-  mapUberPicture->navyRosterA0 = 0;
+  mapDialog->FlushCache();
+  mapUberPicture->navyRoster = 0;
 }

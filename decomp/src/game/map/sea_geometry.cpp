@@ -1,9 +1,4 @@
-// SeapointStretch / SeaSegmentStretch -- two concrete instantiations of the project-local
-// stretch<T> growable-array family used by the UMapper coastline/region builder.
-//
-// The single vtable slot of each (Add) is the by-value append. The two adjacent
-// single-slot vtables are distinct from TMapMaker's. See sea_geometry.h.
-
+#include "game/map_domain_types.h"
 #include "game/map/sea_geometry.h"
 
 #include <math.h>
@@ -22,14 +17,11 @@ const double kSeaAngleScale = 11733.857334728455;
 
 } // namespace
 
-// Functions are emitted in ascending original-address order (decomplint requirement), so
-// the Seapoint/SeaSegment record methods interleave with the two stretch arrays' methods.
-
 // FUNCTION: IMPERIALISM 0x0052a850
 void LoadRegionBorderLinkTableFromCoordsFile() {
   unsigned int index = 0;
-  if (g_regionBorderLinkTable_006a3900.data != 0) {
-    free(g_regionBorderLinkTable_006a3900.Detach());
+  if (g_regionBorderLinkTable.data != 0) {
+    free(g_regionBorderLinkTable.Detach());
   }
 
   FILE* file = fopen("coords.txt", "r");
@@ -44,41 +36,41 @@ void LoadRegionBorderLinkTableFromCoordsFile() {
     if (clampedRow1 < 0) {
       clampedRow1 = 0;
     }
-    if (clampedRow1 > 0x3c) {
+    if (clampedRow1 > kStrategicMapRows) {
       clampedRow1 = 0x3c;
     }
     int coord1 = (clampedRow1 & 1) + column1 * 2;
     if (coord1 >= 0xd8) {
-      coord1 = coord1 - 0xd8;
+      coord1 -= 0xd8;
     }
-    coord1 = coord1 + clampedRow1 * 0xd8;
+    coord1 = coord1 + clampedRow1 * 216;
 
     int clampedRow0 = row0;
     if (clampedRow0 < 0) {
       clampedRow0 = 0;
     }
-    if (clampedRow0 > 0x3c) {
+    if (clampedRow0 > kStrategicMapRows) {
       clampedRow0 = 0x3c;
     }
     int coord0 = (clampedRow0 & 1) + column0 * 2;
     if (coord0 >= 0xd8) {
-      coord0 = coord0 - 0xd8;
+      coord0 -= 0xd8;
     }
-    coord0 = coord0 + clampedRow0 * 0xd8;
+    coord0 = coord0 + clampedRow0 * 216;
 
     SeaSegment segment;
-    segment.angle14 = 0;
+    segment.angle = 0;
     segment.coord1 = coord1;
     segment.coord0 = coord0;
-    segment.x0 = static_cast<short>(coord0 % 0xd8);
-    segment.y0 = static_cast<short>(coord0 / 0xd8);
-    segment.x1 = static_cast<short>(coord1 % 0xd8);
-    segment.y1 = static_cast<short>(coord1 / 0xd8);
-    segment.attr10 = -1;
-    segment.attr12 = -1;
+    segment.x0 = static_cast<short>(coord0 % 216);
+    segment.y0 = static_cast<short>(coord0 / 216);
+    segment.x1 = static_cast<short>(coord1 % 216);
+    segment.y1 = static_cast<short>(coord1 / 216);
+    segment.attrBySide[0] = -1;
+    segment.attrBySide[1] = -1;
     segment.RecomputeEndpointsAndAngle();
-    g_regionBorderLinkTable_006a3900[index] = segment;
-    index = index + 1;
+    g_regionBorderLinkTable[index] = segment;
+    ++index;
   }
   fclose(file);
 }
@@ -94,8 +86,8 @@ void SeaSegment::RecomputeEndpointsAndAngle() {
     y0 = ny0;
     x1 = nx1;
     y1 = ny1;
-    coord0 = x0 + y0 * 0xd8;
-    coord1 = x1 + y1 * 0xd8;
+    coord0 = x0 + y0 * 216;
+    coord1 = x1 + y1 * 216;
   }
   int adx = x0 - x1;
   wrap = (adx < 0 ? -adx : adx) > 0x6c;
@@ -108,15 +100,15 @@ void SeaSegment::RecomputeEndpointsAndAngle() {
     dx = x1 - x0;
     dy = y1 - y0;
   }
-  angle14 = static_cast<short>(
+  angle = static_cast<short>(
       static_cast<int>(atan2(static_cast<double>(dy), static_cast<double>(dx)) * kSeaAngleScale));
 }
 
 // FUNCTION: IMPERIALISM 0x0052ac40
 void RebuildRegionBorderLinkLattice() {
   unsigned int index = 0;
-  if (g_regionBorderLinkTable_006a3900.Data() != 0) {
-    free(g_regionBorderLinkTable_006a3900.Detach());
+  if (g_regionBorderLinkTable.Data() != 0) {
+    free(g_regionBorderLinkTable.Detach());
   }
 
   int column = 2;
@@ -127,7 +119,7 @@ void RebuildRegionBorderLinkLattice() {
       // Every other lattice row is staggered the other way, in both axes at once.
       int rowStagger;
       int columnStagger;
-      if ((((row + 6) / 0xc) & 1) == 0) {
+      if ((((row + 6) / 12) & 1) == 0) {
         columnStagger = 6;
         rowStagger = 2;
       } else {
@@ -145,9 +137,9 @@ void RebuildRegionBorderLinkLattice() {
       }
       int coordAhead = (clampedAhead & 1) + column * 2 + 0xc;
       if (coordAhead >= 0xd8) {
-        coordAhead = coordAhead - 0xd8;
+        coordAhead -= 0xd8;
       }
-      coordAhead = coordAhead + clampedAhead * 0xd8;
+      coordAhead = coordAhead + clampedAhead * 216;
 
       int rowBehind = row - rowStagger;
       int clampedBehind = rowBehind;
@@ -159,58 +151,58 @@ void RebuildRegionBorderLinkLattice() {
       }
       int coordBehind = (clampedBehind & 1) + column * 2;
       if (coordBehind >= 0xd8) {
-        coordBehind = coordBehind - 0xd8;
+        coordBehind -= 0xd8;
       }
-      coordBehind = coordBehind + clampedBehind * 0xd8;
+      coordBehind = coordBehind + clampedBehind * 216;
 
       SeaSegment cellSegment;
-      cellSegment.angle14 = 0;
+      cellSegment.angle = 0;
       cellSegment.coord1 = coordAhead;
       cellSegment.coord0 = coordBehind;
-      cellSegment.x0 = static_cast<short>(coordBehind % 0xd8);
-      cellSegment.y0 = static_cast<short>(coordBehind / 0xd8);
-      cellSegment.x1 = static_cast<short>(coordAhead % 0xd8);
-      cellSegment.y1 = static_cast<short>(coordAhead / 0xd8);
-      cellSegment.attr10 = -1;
-      cellSegment.attr12 = -1;
+      cellSegment.x0 = static_cast<short>(coordBehind % 216);
+      cellSegment.y0 = static_cast<short>(coordBehind / 216);
+      cellSegment.x1 = static_cast<short>(coordAhead % 216);
+      cellSegment.y1 = static_cast<short>(coordAhead / 216);
+      cellSegment.attrBySide[0] = -1;
+      cellSegment.attrBySide[1] = -1;
       cellSegment.RecomputeEndpointsAndAngle();
-      g_regionBorderLinkTable_006a3900[index] = cellSegment;
-      index = index + 1;
+      g_regionBorderLinkTable[index] = cellSegment;
+      ++index;
 
       int clampedEdgeRow = rowBehind;
       if (clampedEdgeRow < 0) {
         clampedEdgeRow = 0;
       }
-      if (clampedEdgeRow > 0x3c) {
+      if (clampedEdgeRow > kStrategicMapRows) {
         clampedEdgeRow = 0x3c;
       }
       Seapoint edgePoint;
       edgePoint.f0c = 4;
       int edgeCoord = (clampedEdgeRow & 1) + edgeBase;
       if (edgeCoord >= 0xd8) {
-        edgeCoord = edgeCoord - 0xd8;
+        edgeCoord -= 0xd8;
       }
-      edgePoint.coord00 = edgeCoord + clampedEdgeRow * 0xd8;
-      edgePoint.lo04 = -1;
-      edgePoint.hi08 = -1;
+      edgePoint.coord = edgeCoord + clampedEdgeRow * 216;
+      edgePoint.lo = -1;
+      edgePoint.hi = -1;
 
       int clampedSpanRow = rowAhead;
       if (clampedSpanRow < 0) {
         clampedSpanRow = 0;
       }
-      if (clampedSpanRow > 0x3c) {
+      if (clampedSpanRow > kStrategicMapRows) {
         clampedSpanRow = 0x3c;
       }
       int spanCoord = (clampedSpanRow & 1) + column * 2 + 0xc;
       if (spanCoord >= 0xd8) {
-        spanCoord = spanCoord - 0xd8;
+        spanCoord -= 0xd8;
       }
       Seapoint spanPoint;
-      spanPoint.InitSorted(spanCoord + clampedSpanRow * 0xd8, -1, -1, 1);
+      spanPoint.InitSorted(spanCoord + clampedSpanRow * 216, -1, -1, 1);
       SeaSegment spanSegment;
       spanSegment.InitFromPoints(&spanPoint, &edgePoint);
-      g_regionBorderLinkTable_006a3900[index] = spanSegment;
-      index = index + 1;
+      g_regionBorderLinkTable[index] = spanSegment;
+      ++index;
 
       int laneColumn = columnStagger + column;
       Seapoint laneStart;
@@ -221,13 +213,13 @@ void RebuildRegionBorderLinkLattice() {
                          2);
       SeaSegment laneSegment;
       laneSegment.InitFromPoints(&laneEnd, &laneStart);
-      g_regionBorderLinkTable_006a3900[index] = laneSegment;
-      index = index + 1;
+      g_regionBorderLinkTable[index] = laneSegment;
+      ++index;
 
-      row = row + 0xc;
-    } while (row < 0x3c);
-    column = column + 0xc;
-    edgeBase = edgeBase + 0x18;
+      row += 0xc;
+    } while (row < kStrategicMapRows);
+    column += 0xc;
+    edgeBase += 0x18;
   } while (column - 2 < 0x6c);
 
   int edgeColumn = 8;
@@ -239,8 +231,8 @@ void RebuildRegionBorderLinkLattice() {
                            1);
     SeaSegment topSegment;
     topSegment.InitFromPoints(&topNeighbor, &topPoint);
-    g_regionBorderLinkTable_006a3900[index] = topSegment;
-    index = index + 1;
+    g_regionBorderLinkTable[index] = topSegment;
+    ++index;
 
     Seapoint bottomPoint;
     bottomPoint.InitSorted(OverlayCoordFromTileColumnRowAndSide(edgeColumn + 6, 1000, 1), -1, -1,
@@ -249,10 +241,10 @@ void RebuildRegionBorderLinkLattice() {
     bottomNeighbor.InitSorted(OverlayCoordFromTileColumnRowAndSide(edgeColumn, 1000, 1), -1, -1, 1);
     SeaSegment bottomSegment;
     bottomSegment.InitFromPoints(&bottomNeighbor, &bottomPoint);
-    g_regionBorderLinkTable_006a3900[index] = bottomSegment;
-    index = index + 1;
+    g_regionBorderLinkTable[index] = bottomSegment;
+    ++index;
 
-    edgeColumn = edgeColumn + 0xc;
+    edgeColumn += 0xc;
   } while (edgeColumn - 8 < 0x6c);
 }
 
@@ -261,80 +253,56 @@ int OverlayCoordFromTileColumnRowAndSide(int column, int row, char side) {
   if (row < 0) {
     row = 0;
   }
-  if (row > 0x3c) {
+  if (row > kStrategicMapRows) {
     row = 0x3c;
   }
   int overlayX = (row & 1) + column * 2;
   if (side == '\0') {
-    row = row + 1;
-    overlayX = overlayX + 2;
+    ++row;
+    overlayX += 2;
     if (overlayX >= 0xd8) {
-      overlayX = overlayX - 0xd8;
+      overlayX -= 0xd8;
     }
   } else if (overlayX >= 0xd8) {
-    overlayX = overlayX - 0xd8;
+    overlayX -= 0xd8;
   }
-  return overlayX + row * 0xd8;
+  return overlayX + row * 216;
 }
 
 // FUNCTION: IMPERIALISM 0x0052b1e0
 void Seapoint::InitSorted(int value, int a, int b, int extra) {
-  coord00 = value;
+  coord = value;
   f0c = extra;
-  lo04 = a;
-  hi08 = b;
+  lo = a;
+  hi = b;
   if (a > b) {
-    lo04 = b;
-    hi08 = a;
+    lo = b;
+    hi = a;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0052b220
 void SeaSegment::InitFromPoints(const Seapoint* p0, const Seapoint* p1) {
-  angle14 = 0;
-  int c0 = p0->coord00;
+  angle = 0;
+  int c0 = p0->coord;
   coord0 = c0;
-  coord1 = p1->coord00;
+  coord1 = p1->coord;
   int c1 = coord1;
-  x0 = static_cast<short>(c0 % 0xd8);
-  y0 = static_cast<short>(c0 / 0xd8);
-  x1 = static_cast<short>(c1 % 0xd8);
-  y1 = static_cast<short>(c1 / 0xd8);
-  attr10 = static_cast<short>(p0->lo04);
-  attr12 = static_cast<short>(p0->hi08);
-  if (y1 < y0 || (y0 == y1 && x1 < x0)) {
-    short nx0 = x1;
-    short ny0 = y1;
-    short nx1 = x0;
-    short ny1 = y0;
-    x0 = nx0;
-    y0 = ny0;
-    x1 = nx1;
-    y1 = ny1;
-    coord0 = x0 + y0 * 0xd8;
-    coord1 = x1 + y1 * 0xd8;
-  }
-  int adx = x0 - x1;
-  wrap = (adx < 0 ? -adx : adx) > 0x6c;
-  int dx;
-  int dy;
-  if (wrap && x0 < x1) {
-    dx = (x1 - x0) - 0xd8;
-    dy = y1 - y0;
-  } else {
-    dx = x1 - x0;
-    dy = y1 - y0;
-  }
-  angle14 = static_cast<short>(
-      static_cast<int>(atan2(static_cast<double>(dy), static_cast<double>(dx)) * kSeaAngleScale));
+  x0 = static_cast<short>(c0 % 216);
+  y0 = static_cast<short>(c0 / 216);
+  x1 = static_cast<short>(c1 % 216);
+  y1 = static_cast<short>(c1 / 216);
+  attrBySide[0] = static_cast<short>(p0->lo);
+  attrBySide[1] = static_cast<short>(p0->hi);
+  RecomputeEndpointsAndAngle();
 }
 
 // FUNCTION: IMPERIALISM 0x0052b520
 void AssignRegionIdAlongBorderSegmentChain(unsigned int index, char side, short regionId) {
   while (true) {
     int sideIndex = side == '\0';
-    SeaSegment* record = g_regionBorderLinkTable_006a3900.At(index);
-    g_regionBorderLinkTable_006a3900[index];
+    SeaSegment* record = g_regionBorderLinkTable.At(index);
+    g_regionBorderLinkTable[index];
     if (record->AttrBySideIndex(sideIndex) != -1) {
       return;
     }
@@ -346,15 +314,14 @@ void AssignRegionIdAlongBorderSegmentChain(unsigned int index, char side, short 
     short reversedAngle;
     const short* baseAnglePtr;
     if (side != '\0') {
-      baseAnglePtr = &g_regionBorderLinkTable_006a3900.At(index)->angle14;
+      baseAnglePtr = &g_regionBorderLinkTable.At(index)->angle;
     } else {
-      reversedAngle =
-          static_cast<short>(g_regionBorderLinkTable_006a3900.At(index)->angle14 - 0x7001);
+      reversedAngle = static_cast<short>(g_regionBorderLinkTable.At(index)->angle - 0x7001);
       baseAnglePtr = &reversedAngle;
     }
     short baseAngle = *baseAnglePtr;
 
-    SeaSegment* current = g_regionBorderLinkTable_006a3900.At(index);
+    SeaSegment* current = g_regionBorderLinkTable.At(index);
     int endpoint0[2];
     int endpoint1[2];
     int* joint;
@@ -372,17 +339,17 @@ void AssignRegionIdAlongBorderSegmentChain(unsigned int index, char side, short 
     int jointY = joint[1];
 
     unsigned int candidate = 0;
-    if (g_regionBorderLinkTable_006a3900.count != 0) {
+    if (g_regionBorderLinkTable.count != 0) {
       do {
         if (candidate != index) {
-          SeaSegment* other = g_regionBorderLinkTable_006a3900.At(candidate);
+          SeaSegment* other = g_regionBorderLinkTable.At(candidate);
           int otherStart[2];
           otherStart[0] = other->x0;
           otherStart[1] = other->y0;
           int* wrappedStart = WrapExtendedMapXCoordinateInPlace(otherStart);
           if (jointY == wrappedStart[1] && jointX == wrappedStart[0]) {
             unsigned short turn = static_cast<unsigned short>(
-                g_regionBorderLinkTable_006a3900.At(candidate)->angle14 - baseAngle);
+                g_regionBorderLinkTable.At(candidate)->angle - baseAngle);
             if (turn <= bestTurn) {
               bestTurn = turn;
               bestIndex = candidate;
@@ -390,14 +357,14 @@ void AssignRegionIdAlongBorderSegmentChain(unsigned int index, char side, short 
             }
           }
 
-          SeaSegment* otherAgain = g_regionBorderLinkTable_006a3900.At(candidate);
+          SeaSegment* otherAgain = g_regionBorderLinkTable.At(candidate);
           int otherEnd[2];
           otherEnd[0] = otherAgain->x1;
           otherEnd[1] = otherAgain->y1;
           int* wrappedEnd = WrapExtendedMapXCoordinateInPlace(otherEnd);
           if (jointY == wrappedEnd[1] && jointX == wrappedEnd[0]) {
             unsigned short turn = static_cast<unsigned short>(
-                g_regionBorderLinkTable_006a3900.At(candidate)->angle14 - baseAngle - 0x7001);
+                g_regionBorderLinkTable.At(candidate)->angle - baseAngle - 0x7001);
             if (turn <= bestTurn) {
               bestTurn = turn;
               bestIndex = candidate;
@@ -405,8 +372,8 @@ void AssignRegionIdAlongBorderSegmentChain(unsigned int index, char side, short 
             }
           }
         }
-        candidate = candidate + 1;
-      } while (candidate < static_cast<unsigned int>(g_regionBorderLinkTable_006a3900.count));
+        ++candidate;
+      } while (candidate < static_cast<unsigned int>(g_regionBorderLinkTable.count));
     }
     index = bestIndex;
   }
@@ -418,13 +385,13 @@ void SeaSegment::ExtractWrappedEndpoint(int* out, char side) const {
     int cx = x0;
     short cy = y0;
     if (g_pGlobalMapState->hexNeighborWrapHorizontally == '\0') {
-      if (0xd7 < cx) {
+      if (cx > 0xd7) {
         out[0] = cx - 0xd8;
         out[1] = cy;
         return;
       }
       if (cx < 0) {
-        cx = cx + 0xd8;
+        cx += 0xd8;
       }
     }
     out[0] = cx;
@@ -436,10 +403,10 @@ void SeaSegment::ExtractWrappedEndpoint(int* out, char side) const {
   if (g_pGlobalMapState->hexNeighborWrapHorizontally == '\0') {
     if (cx < 0xd8) {
       if (cx < 0) {
-        cx = cx + 0xd8;
+        cx += 0xd8;
       }
     } else {
-      cx = cx - 0xd8;
+      cx -= 0xd8;
     }
   }
   out[0] = cx;
@@ -448,26 +415,24 @@ void SeaSegment::ExtractWrappedEndpoint(int* out, char side) const {
 
 // FUNCTION: IMPERIALISM 0x0052c000
 unsigned short SeaSegment::SelectAttrByAngle() const {
-  if (static_cast<unsigned short>(angle14) < 0x8fff) {
-    return static_cast<unsigned short>(attr12);
+  if (static_cast<unsigned short>(angle) < 0x8fff) {
+    return attrBySide[1];
   }
-  return static_cast<unsigned short>(attr10);
+  return attrBySide[0];
 }
-
-// --- SeapointStretch (0x10-byte elements) ----------------------------------------------
 
 // FUNCTION: IMPERIALISM 0x0052ca20
 void EmitOverlaySegmentFromTileEdgeSorted(int tileIndex, char side, int a, int b, int extra) {
-  unsigned int row = tileIndex / 0x6c;
-  int overlayX = (row & 1) + (tileIndex % 0x6c) * 2;
+  unsigned int row = tileIndex / kStrategicMapColumns;
+  int overlayX = (row & 1) + (tileIndex % kStrategicMapColumns) * 2;
   if (side == '\0') {
-    overlayX = overlayX + 2;
-    row = row + 1;
+    overlayX += 2;
+    ++row;
     if (overlayX >= 0xd8) {
-      overlayX = overlayX - 0xd8;
+      overlayX -= 0xd8;
     }
   }
-  int coord = overlayX + row * 0xd8;
+  int coord = overlayX + row * 216;
   int lo = a;
   int hi = b;
   if (a > b) {
@@ -475,24 +440,24 @@ void EmitOverlaySegmentFromTileEdgeSorted(int tileIndex, char side, int a, int b
     hi = a;
   }
   Seapoint pt;
-  pt.coord00 = coord;
-  pt.lo04 = lo;
-  pt.hi08 = hi;
+  pt.coord = coord;
+  pt.lo = lo;
+  pt.hi = hi;
   pt.f0c = extra;
-  stretch<Seapoint>* table = &g_seapointQuadTable_006a3478;
+  stretch<Seapoint>* table = &g_seapointQuadTable;
   table->Add(pt);
 }
 
 // FUNCTION: IMPERIALISM 0x0052d030
 double Seapoint::WrappedDeltaMetric(const Seapoint* other) const {
-  int thisCoordinate = coord00;
-  int otherCoordinate = other->coord00;
-  int rowDelta = thisCoordinate / 0xd8 - otherCoordinate / 0xd8;
+  int thisCoordinate = coord;
+  int otherCoordinate = other->coord;
+  int rowDelta = thisCoordinate / 216 - otherCoordinate / 216;
   if (rowDelta < 0) {
     rowDelta = -rowDelta;
   }
-  int colDelta = ((thisCoordinate % 0xd8 - otherCoordinate % 0xd8) + 0xd8) % 0xd8;
-  if (0x6c < colDelta) {
+  int colDelta = ((thisCoordinate % 216 - otherCoordinate % 216) + 0xd8) % 216;
+  if (colDelta > 0x6c) {
     colDelta = 0xd7 - colDelta;
   }
   return sqrt(static_cast<double>(colDelta * colDelta * rowDelta * rowDelta));

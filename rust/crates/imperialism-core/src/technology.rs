@@ -1,6 +1,6 @@
 use crate::*;
 use enum_map::{Enum, EnumMap};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 
 const TECH_ITEM_PURCHASE_COST: TechnologyTable<i32> = TechnologyTable::from_array([
     0, 0, 1000, 1000, 1500, 1500, 1500, 1500, 3000, 3000, 3000, 6000, 7000, 10000, 12000, 12000,
@@ -39,7 +39,7 @@ const TECH_ITEM_PREREQUISITES: TechnologyTable<(u8, u8)> = TechnologyTable::from
 ]);
 
 /// Per-nation University capability state used by city production and recruitment.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct UniversityTechnologyState {
     pub available: CivilianUnitTable<bool>,
     /// Highest unlocked requirement column (0..=3) for each resource.
@@ -75,25 +75,6 @@ impl UniversityRequirementLevel {
     }
 }
 
-impl<'de> Deserialize<'de> for UniversityTechnologyState {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        struct SerializedUniversityTechnologyState {
-            available: CivilianUnitTable<bool>,
-            requirement_levels: ResourceTable<UniversityRequirementLevel>,
-        }
-
-        let serialized = SerializedUniversityTechnologyState::deserialize(deserializer)?;
-        Ok(Self {
-            available: serialized.available,
-            requirement_levels: serialized.requirement_levels,
-        })
-    }
-}
-
 impl Default for UniversityTechnologyState {
     fn default() -> Self {
         Self {
@@ -125,32 +106,6 @@ impl Default for UniversityTechnologyState {
                 UniversityRequirementLevel::One,
                 UniversityRequirementLevel::One,
             ]),
-        }
-    }
-}
-
-/// The technology capabilities consumed by one major nation's city and civilian-order rules.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct CityTechnologyCapabilities {
-    pub advanced_iron_working: bool,
-    pub oil_drilling: bool,
-    pub university: UniversityTechnologyState,
-    pub primary_civilian_distance_terrain: CivilianTerrainAccess,
-    pub secondary_civilian_hills: bool,
-    pub secondary_civilian_swamp: bool,
-    pub fort_level_cap: FortLevelCap,
-}
-
-impl Default for CityTechnologyCapabilities {
-    fn default() -> Self {
-        Self {
-            advanced_iron_working: false,
-            oil_drilling: false,
-            university: UniversityTechnologyState::default(),
-            primary_civilian_distance_terrain: CivilianTerrainAccess::default(),
-            secondary_civilian_hills: false,
-            secondary_civilian_swamp: false,
-            fort_level_cap: FortLevelCap::One,
         }
     }
 }
@@ -251,9 +206,18 @@ pub enum TechnologyResearchStatus {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TechnologyResearchToggle {
-    Purchased,
-    Refunded,
+pub enum TechnologyOffer {
+    Researched {
+        year_offset: i16,
+    },
+    Missing {
+        first: Technology,
+        second: Option<Technology>,
+    },
+    Available {
+        cost: i32,
+    },
+    Pending,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -267,8 +231,6 @@ pub enum TechnologyResearchRejection {
 /// Global technology milestones and the city capabilities of every major nation.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TechnologyState {
-    pub advanced_iron_working: bool,
-    pub marine_engineering: bool,
     pub scheduled_unlock_turn_by_technology: TechnologyTable<i16>,
     pub global_unlocks_by_technology: TechnologyTable<bool>,
     /// Retail `marker262`, the most recently applied global capability unlock.
@@ -284,7 +246,8 @@ pub struct TechnologyState {
     /// Retail `TTechMgr::nationCapRows1e8`: the selected ability id in each
     /// tactical group. Generals are spawned by army-growth rewards.
     pub selected_capability_slots: MajorNationTable<ArmyCategoryTable<MilitaryUnitKind>>,
-    pub city_capabilities_by_nation: MajorNationTable<CityTechnologyCapabilities>,
+    /// Recruitment and resource requirements have their own saved rows.
+    pub university_by_nation: MajorNationTable<UniversityTechnologyState>,
     /// Retail `TTechMgr::activeZoneIndex1d4`: the hull spawned by a navy-growth reward.
     pub navy_growth_ship_type: ShipType,
 }
@@ -292,8 +255,6 @@ pub struct TechnologyState {
 impl Default for TechnologyState {
     fn default() -> Self {
         Self {
-            advanced_iron_working: false,
-            marine_engineering: false,
             scheduled_unlock_turn_by_technology: TechnologyTable::from_array(
                 [0; Technology::LENGTH],
             ),
@@ -333,7 +294,7 @@ impl Default for TechnologyState {
             selected_capability_slots: MajorNationTable::from_fn(|_| {
                 default_selected_capability_slots()
             }),
-            city_capabilities_by_nation: MajorNationTable::default(),
+            university_by_nation: MajorNationTable::default(),
             navy_growth_ship_type: ShipType::ShipOfTheLine,
         }
     }
@@ -346,50 +307,17 @@ pub struct CivilianTerrainAccess {
     pub swamp: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-#[repr(i8)]
-pub enum FortLevelCap {
-    #[default]
-    One = 1,
-    Two = 2,
-    Three = 3,
-}
-
-impl FortLevelCap {
-    pub const fn level(self) -> FortLevel {
-        match self {
-            Self::One => FortLevel::One,
-            Self::Two => FortLevel::Two,
-            Self::Three => FortLevel::Three,
-        }
-    }
-
-    pub const fn get(self) -> i8 {
-        self.level().retail()
-    }
-}
-
-impl Serialize for FortLevelCap {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_i8(self.get())
-    }
-}
-
-impl<'de> Deserialize<'de> for FortLevelCap {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        match i8::deserialize(deserializer)? {
-            1 => Ok(Self::One),
-            2 => Ok(Self::Two),
-            3 => Ok(Self::Three),
-            value => Err(serde::de::Error::custom(format!(
-                "fort level cap {value} is outside 1..=3"
-            ))),
+impl CivilianTerrainAccess {
+    pub(crate) fn allows(self, terrain: TerrainKind) -> bool {
+        match terrain {
+            TerrainKind::Plains
+            | TerrainKind::Forest
+            | TerrainKind::Desert
+            | TerrainKind::Farmland => true,
+            TerrainKind::Hills => self.hills,
+            TerrainKind::Mountain => self.mountain,
+            TerrainKind::Swamp => self.swamp,
+            TerrainKind::Water => false,
         }
     }
 }
@@ -417,19 +345,95 @@ impl TechnologyState {
         state
     }
 
+    pub fn researched(&self, nation: MajorNationId, technology: Technology) -> bool {
+        self.research_status_by_nation[nation][technology] == TechnologyResearchStatus::Researched
+    }
+
+    /// The store shows completed research first, then checks prerequisites
+    /// before offering either purchase or cancellation (TTechItemView).
+    pub fn store_offer(
+        &self,
+        nation: MajorNationId,
+        technology: Technology,
+    ) -> Option<TechnologyOffer> {
+        if technology == Technology::ScientistsHaveDiscovered
+            || !self.global_unlocks_by_technology[technology]
+        {
+            return None;
+        }
+        let status = self.research_status_by_nation[nation][technology];
+        if status == TechnologyResearchStatus::Researched {
+            return Some(TechnologyOffer::Researched {
+                year_offset: self.completion_year_by_nation[nation][technology],
+            });
+        }
+        let (primary, secondary) = TECH_ITEM_PREREQUISITES[technology];
+        let mut missing = [primary, secondary]
+            .into_iter()
+            .map(|index| Technology::from_index(index).expect("retail prerequisite id"))
+            .filter(|&required| !self.researched(nation, required));
+        if let Some(first) = missing.next() {
+            return Some(TechnologyOffer::Missing {
+                first,
+                second: missing.next(),
+            });
+        }
+        Some(if status == TechnologyResearchStatus::Pending {
+            TechnologyOffer::Pending
+        } else {
+            TechnologyOffer::Available {
+                cost: TECH_ITEM_PURCHASE_COST[technology],
+            }
+        })
+    }
+
+    /// TTechMgr::GetBestFort counts a purchase immediately, even while pending.
+    pub fn fort_level_cap(&self, nation: MajorNationId) -> FortLevel {
+        let status = &self.research_status_by_nation[nation];
+        if status[Technology::LargeArtillery] != TechnologyResearchStatus::NotStarted {
+            FortLevel::Three
+        } else if status[Technology::BessemerConverter] != TechnologyResearchStatus::NotStarted {
+            FortLevel::Two
+        } else {
+            FortLevel::One
+        }
+    }
+
+    pub(crate) fn primary_civilian_distance_terrain(
+        &self,
+        nation: MajorNationId,
+    ) -> CivilianTerrainAccess {
+        CivilianTerrainAccess {
+            hills: self.researched(nation, Technology::CompoundSteamEngine),
+            mountain: self.researched(nation, Technology::Dynamite),
+            swamp: self.researched(nation, Technology::IronRailroadBridge),
+        }
+    }
+
+    pub(crate) fn secondary_civilian_distance_terrain(
+        &self,
+        nation: MajorNationId,
+    ) -> CivilianTerrainAccess {
+        CivilianTerrainAccess {
+            hills: self.researched(nation, Technology::BessemerConverter),
+            mountain: self.researched(nation, Technology::OilDrilling),
+            swamp: self.researched(nation, Technology::SquareSetTimbering),
+        }
+    }
+
     pub fn advanced_production_unlocked(&self) -> bool {
         self.global_unlocks_by_technology[Technology::OilDrilling]
     }
 
     /// Selects the production-capacity term used by retail's naval-force score.
-    pub const fn naval_production_capacity(
+    pub fn naval_production_capacity(
         &self,
         lumber_mill_capacity: i32,
         steel_mill_capacity: i32,
     ) -> i32 {
-        if self.marine_engineering {
+        if self.industry_enabled_by_slot[IndustryCapabilitySlot::PowerPlant] {
             steel_mill_capacity
-        } else if self.advanced_iron_working {
+        } else if self.industry_enabled_by_slot[IndustryCapabilitySlot::Armory] {
             (lumber_mill_capacity + steel_mill_capacity) / 2
         } else {
             lumber_mill_capacity
@@ -453,80 +457,50 @@ impl GameState {
         }
     }
 
-    pub fn technology_purchase_cost(technology: Technology) -> i32 {
-        TECH_ITEM_PURCHASE_COST[technology]
-    }
-
-    pub fn missing_technology_prerequisites(
-        &self,
-        nation: MajorNationId,
-        technology: Technology,
-    ) -> [Option<Technology>; 2] {
-        let (primary, secondary) = TECH_ITEM_PREREQUISITES[technology];
-        let mut missing = [None, None];
-        for (output, id) in missing.iter_mut().zip([primary, secondary]) {
-            let prerequisite = Technology::from_index(id).expect("retail prerequisite id");
-            if self.technology.research_status_by_nation[nation][prerequisite]
-                != TechnologyResearchStatus::Researched
-            {
-                *output = Some(prerequisite);
-            }
-        }
-        missing
-    }
-
-    pub fn technology_prerequisites_completed(
-        &self,
-        nation: MajorNationId,
-        technology: Technology,
-    ) -> bool {
-        self.missing_technology_prerequisites(nation, technology)
-            .into_iter()
-            .all(|prerequisite| prerequisite.is_none())
-    }
-
-    /// Mirrors `TTechItemView::DoEvent` and the paired `TTechMgr`
-    /// purchase/refund operations used by the technology store.
+    /// Return the new state of the activated offer. Only a successful purchase
+    /// or refund changes the treasury, and neither completes research this turn.
     pub fn toggle_technology_research(
         &mut self,
         nation: MajorNationId,
         technology: Technology,
-    ) -> Result<TechnologyResearchToggle, TechnologyResearchRejection> {
-        if !self.technology.global_unlocks_by_technology[technology] {
-            return Err(TechnologyResearchRejection::Locked);
-        }
-        match self.technology.research_status_by_nation[nation][technology] {
-            TechnologyResearchStatus::Researched => {
-                return Err(TechnologyResearchRejection::AlreadyResearched);
-            }
-            TechnologyResearchStatus::Pending => {
-                self.nations.major_mut(nation).common.treasury +=
-                    TECH_ITEM_PURCHASE_COST[technology];
+    ) -> Result<TechnologyOffer, TechnologyResearchRejection> {
+        use TechnologyResearchRejection as Reject;
+        match self
+            .technology
+            .store_offer(nation, technology)
+            .ok_or(Reject::Locked)?
+        {
+            TechnologyOffer::Researched { .. } => Err(Reject::AlreadyResearched),
+            TechnologyOffer::Missing { .. } => Err(Reject::MissingPrerequisite),
+            TechnologyOffer::Pending => {
+                let cost = TECH_ITEM_PURCHASE_COST[technology];
+                self.nations.major_mut(nation).common.treasury += cost;
                 self.technology.research_status_by_nation[nation][technology] =
                     TechnologyResearchStatus::NotStarted;
                 self.technology.completion_year_by_nation[nation][technology] = 0;
-                return Ok(TechnologyResearchToggle::Refunded);
+                Ok(TechnologyOffer::Available { cost })
             }
-            TechnologyResearchStatus::NotStarted => {}
+            TechnologyOffer::Available { cost } => {
+                let major = self.nations.major(nation);
+                if cost
+                    > major
+                        .economy
+                        .available_diplomacy_budget(major.common.treasury)
+                {
+                    return Err(Reject::InsufficientFunds);
+                }
+                self.purchase_technology(nation, technology);
+                Ok(TechnologyOffer::Pending)
+            }
         }
-        if !self.technology_prerequisites_completed(nation, technology) {
-            return Err(TechnologyResearchRejection::MissingPrerequisite);
-        }
-        let cost = TECH_ITEM_PURCHASE_COST[technology];
-        let major = self.nations.major(nation);
-        if cost
-            > major
-                .economy
-                .available_diplomacy_budget(major.common.treasury)
-        {
-            return Err(TechnologyResearchRejection::InsufficientFunds);
-        }
-        self.nations.major_mut(nation).common.treasury -= cost;
+    }
+
+    fn purchase_technology(&mut self, nation: MajorNationId, technology: Technology) {
+        self.nations.major_mut(nation).common.treasury -= TECH_ITEM_PURCHASE_COST[technology];
         self.technology.research_status_by_nation[nation][technology] =
             TechnologyResearchStatus::Pending;
         self.technology.completion_year_by_nation[nation][technology] =
             (self.turn.economic_turn / 4) as i16;
-        Ok(TechnologyResearchToggle::Purchased)
     }
 
     /// Mirrors `TTechMgr::CheckForAdvances`.
@@ -548,7 +522,7 @@ impl GameState {
             }
 
             for nation in MajorNationId::all() {
-                if !self.nation_slot_eligible_for_event_processing(nation) {
+                if !self.nation_is_eligible_for_optional_phase(nation.nation()) {
                     continue;
                 }
                 if self.nations.major(nation).economy.diplomacy_eligible {
@@ -559,11 +533,7 @@ impl GameState {
                 {
                     continue;
                 }
-                self.nations.major_mut(nation).common.treasury -= TECH_ITEM_PURCHASE_COST[tech_id];
-                self.technology.research_status_by_nation[nation][tech_id] =
-                    TechnologyResearchStatus::Pending;
-                self.technology.completion_year_by_nation[nation][tech_id] =
-                    (economic_turn / 4) as i16;
+                self.purchase_technology(nation, tech_id);
             }
         }
     }
@@ -587,7 +557,7 @@ impl GameState {
         let marker_before = self.technology.latest_global_unlock;
         self.check_technology_advances();
         if self.technology.latest_global_unlock == marker_before {
-            self.turn.turn_flow_status_flags |= 0x40;
+            self.visit_management_screen(ManagementScreen::Technology);
         }
         self.consume_non_interactive_technology_unlocks();
     }
@@ -595,7 +565,7 @@ impl GameState {
     pub(crate) fn consume_interactive_technology_unlock(&mut self) -> Option<Technology> {
         let nation = MajorNationId::from_nation(self.turn.active_nation)?;
         if self.turn.turn_cooldown_defer_counter < 1
-            && self.nation_slot_eligible_for_event_processing(nation)
+            && self.nation_is_eligible_for_optional_phase(nation.nation())
         {
             self.turn.turn_cooldown_defer_counter = 0;
             self.acknowledge_technology_unlock(nation)
@@ -607,21 +577,17 @@ impl GameState {
     pub(crate) fn consume_non_interactive_technology_unlocks(&mut self) {
         let active = MajorNationId::from_nation(self.turn.active_nation);
         for nation in MajorNationId::all() {
+            if !self.nations.major_is_present(nation) {
+                continue;
+            }
             let interactive = active == Some(nation)
                 && self.turn.turn_cooldown_defer_counter < 1
-                && self.nation_slot_eligible_for_event_processing(nation);
+                && self.nation_is_eligible_for_optional_phase(nation.nation());
             if interactive {
                 continue;
             }
             while self.acknowledge_technology_unlock(nation).is_some() {}
         }
-    }
-
-    fn nation_slot_eligible_for_event_processing(&self, nation: MajorNationId) -> bool {
-        !matches!(
-            self.nations.major(nation).common.status(),
-            CountryStatus::ProtectorateOf(_)
-        )
     }
 
     fn apply_ability_unlock(&mut self, tech_id: Technology, nation: MajorNationId) {
@@ -863,7 +829,6 @@ impl GameState {
             _ => {}
         }
         self.upgrade_owned_surface_development(nation);
-        sync_city_capabilities_from_research(&mut self.technology, nation);
     }
 
     /// Retail `TTechMgr::UpdateSelectionAndRecalculateScores`.
@@ -933,9 +898,7 @@ impl GameState {
     }
 
     fn upgrade_owned_surface_development(&mut self, nation: MajorNationId) {
-        let requirements = self.technology.city_capabilities_by_nation[nation]
-            .university
-            .requirement_levels;
+        let requirements = self.technology.university_by_nation[nation].requirement_levels;
         let owner = TileOwnerTag::from_nation(nation.nation());
         for tile in self.map.tiles.iter_mut() {
             if tile.owner_nation != Some(owner) || !tile.flags.contains(TileFlags::BASE_TRANSPORT) {
@@ -945,7 +908,7 @@ impl GameState {
                 .edge_resources
                 .into_iter()
                 .flatten()
-                .filter(|resource| !crate::ai_civilian::extractive_resource(*resource))
+                .filter(|resource| !resource.is_extractive())
                 .map(|resource| requirements[resource])
                 .max()
                 .unwrap_or(UniversityRequirementLevel::None);
@@ -961,9 +924,7 @@ impl GameState {
         resource: ResourceKind,
         level: UniversityRequirementLevel,
     ) {
-        self.technology.city_capabilities_by_nation[nation]
-            .university
-            .requirement_levels[resource] = level;
+        self.technology.university_by_nation[nation].requirement_levels[resource] = level;
     }
 
     fn set_university_available(
@@ -972,9 +933,7 @@ impl GameState {
         kind: CivilianUnitKind,
         available: bool,
     ) {
-        self.technology.city_capabilities_by_nation[nation]
-            .university
-            .available[kind] = available;
+        self.technology.university_by_nation[nation].available[kind] = available;
     }
 
     /// Retail `TTechMgr::ActivateSlotAndUpdateUI`.
@@ -984,7 +943,7 @@ impl GameState {
 
     fn activate_military_ability(&mut self, nation: MajorNationId, kind: MilitaryUnitKind) {
         self.technology.military_unit_ability_active_by_nation[nation][kind] = true;
-        let group = crate::military_phase::tactical_category(kind);
+        let group = kind.tactical_category();
         self.technology.selected_capability_slots[nation][group] = kind;
         if let Some(category) = military_recruitment_category(group) {
             let previous =
@@ -1001,9 +960,7 @@ impl GameState {
     fn upgrade_matching_category_units(&mut self, nation: MajorNationId, group: ArmyUnitCategory) {
         let mut ids = Vec::new();
         for (&id, unit) in &self.military_units {
-            if unit.nation() == nation.nation()
-                && crate::military_phase::tactical_category(unit.unit_type()) == group
-            {
+            if unit.nation() == nation.nation() && unit.unit_type().tactical_category() == group {
                 ids.push(id);
             }
         }
@@ -1012,7 +969,11 @@ impl GameState {
         }
     }
 
-    fn upgrade_military_unit(&mut self, nation: MajorNationId, id: MilitaryUnitId) -> bool {
+    pub(crate) fn upgrade_military_unit(
+        &mut self,
+        nation: MajorNationId,
+        id: MilitaryUnitId,
+    ) -> bool {
         let Some(candidate) = self.upgrade_type(nation, self.military_units[&id].unit_type())
         else {
             return false;
@@ -1104,7 +1065,7 @@ pub(crate) const fn default_selected_capability_slots() -> ArmyCategoryTable<Mil
     ])
 }
 
-fn upgrade_resource_costs(kind: MilitaryUnitKind) -> (i16, i16, i16) {
+pub(crate) fn upgrade_resource_costs(kind: MilitaryUnitKind) -> (i16, i16, i16) {
     match military_recruitment_spec(kind) {
         Some(spec) => {
             let fuel = spec
@@ -1131,7 +1092,6 @@ fn apply_city_order_capability_unlock(technology: &mut TechnologyState, tech_id:
         }
         Technology::AdvancedIronWorking => {
             technology.industry_enabled_by_slot[IndustryCapabilitySlot::Armory] = true;
-            technology.advanced_iron_working = true;
             technology.navy_growth_ship_type = ShipType::Ironclad;
         }
         Technology::SteelArmorPlate => {
@@ -1141,7 +1101,6 @@ fn apply_city_order_capability_unlock(technology: &mut TechnologyState, tech_id:
         Technology::MarineEngineering => {
             technology.industry_enabled_by_slot[IndustryCapabilitySlot::PowerPlant] = true;
             technology.industry_enabled_by_slot[IndustryCapabilitySlot::University] = true;
-            technology.marine_engineering = true;
         }
         Technology::ImprovedRangeFinding => {
             technology.industry_enabled_by_slot[IndustryCapabilitySlot::FoodProcessing] = true;
@@ -1150,29 +1109,6 @@ fn apply_city_order_capability_unlock(technology: &mut TechnologyState, tech_id:
         }
         _ => {}
     }
-}
-
-fn sync_city_capabilities_from_research(technology: &mut TechnologyState, nation: MajorNationId) {
-    let status = &technology.research_status_by_nation[nation];
-    let researched = |tech| status[tech] == TechnologyResearchStatus::Researched;
-    let started = |tech| status[tech] != TechnologyResearchStatus::NotStarted;
-    let capabilities = &mut technology.city_capabilities_by_nation[nation];
-    capabilities.advanced_iron_working = researched(Technology::AdvancedIronWorking);
-    capabilities.oil_drilling = researched(Technology::OilDrilling);
-    capabilities.primary_civilian_distance_terrain = CivilianTerrainAccess {
-        hills: researched(Technology::CompoundSteamEngine),
-        swamp: researched(Technology::IronRailroadBridge),
-        mountain: researched(Technology::Dynamite),
-    };
-    capabilities.secondary_civilian_hills = researched(Technology::BessemerConverter);
-    capabilities.secondary_civilian_swamp = researched(Technology::SquareSetTimbering);
-    capabilities.fort_level_cap = if started(Technology::LargeArtillery) {
-        FortLevelCap::Three
-    } else if started(Technology::BessemerConverter) {
-        FortLevelCap::Two
-    } else {
-        FortLevelCap::One
-    };
 }
 
 #[cfg(test)]
@@ -1198,11 +1134,11 @@ mod tests {
             (false, true, 4),
             (true, true, 4),
         ] {
-            let technology = TechnologyState {
-                advanced_iron_working,
-                marine_engineering,
-                ..Default::default()
-            };
+            let mut technology = TechnologyState::default();
+            technology.industry_enabled_by_slot[IndustryCapabilitySlot::Armory] =
+                advanced_iron_working;
+            technology.industry_enabled_by_slot[IndustryCapabilitySlot::PowerPlant] =
+                marine_engineering;
             assert_eq!(technology.naval_production_capacity(7, 4), expected);
         }
     }
@@ -1250,6 +1186,37 @@ mod tests {
     }
 
     #[test]
+    fn technology_store_offers_and_actions_agree_on_missing_prerequisites() {
+        use Technology::{CottonGin, FeedGrasses, SpinningJenny};
+        let mut state = crate::test_support::game_state();
+        let nation = MajorNationId::new(0);
+        let tech = SpinningJenny;
+        state.technology.global_unlocks_by_technology[tech] = true;
+        state.nations.major_mut(nation).common.treasury = 10_000;
+        for (first, second) in [(FeedGrasses, Some(CottonGin)), (CottonGin, None)] {
+            assert_eq!(
+                state.technology.store_offer(nation, tech),
+                Some(TechnologyOffer::Missing { first, second })
+            );
+            let before = state.clone();
+            assert_eq!(
+                state.toggle_technology_research(nation, tech),
+                Err(TechnologyResearchRejection::MissingPrerequisite)
+            );
+            assert_eq!(state, before);
+            state.technology.research_status_by_nation[nation][first] =
+                TechnologyResearchStatus::Researched;
+        }
+        let before = state.technology.store_offer(nation, tech).unwrap();
+        assert_eq!(before, TechnologyOffer::Available { cost: 3000 });
+        assert_eq!(
+            state.toggle_technology_research(nation, tech),
+            Ok(TechnologyOffer::Pending)
+        );
+        assert_eq!(state.toggle_technology_research(nation, tech), Ok(before));
+    }
+
+    #[test]
     fn technology_store_purchase_and_refund_are_inverse_operations() {
         let mut state = crate::test_support::game_state();
         let nation = MajorNationId::new(0);
@@ -1260,7 +1227,7 @@ mod tests {
 
         assert_eq!(
             state.toggle_technology_research(nation, technology),
-            Ok(TechnologyResearchToggle::Purchased)
+            Ok(TechnologyOffer::Pending)
         );
         assert_eq!(state.nations.major(nation).common.treasury, 9_000);
         assert_eq!(
@@ -1274,7 +1241,7 @@ mod tests {
 
         assert_eq!(
             state.toggle_technology_research(nation, technology),
-            Ok(TechnologyResearchToggle::Refunded)
+            Ok(TechnologyOffer::Available { cost: 1_000 })
         );
         assert_eq!(state.nations.major(nation).common.treasury, 10_000);
         assert_eq!(
@@ -1285,6 +1252,61 @@ mod tests {
             state.technology.completion_year_by_nation[nation][technology],
             0
         );
+    }
+
+    #[test]
+    fn fort_limit_and_hill_access_for_every_research_status_pair() {
+        use FortLevel::{One, Three, Two};
+        use TechnologyResearchStatus::{NotStarted, Pending, Researched};
+
+        let mut tech = TechnologyState::default();
+        let nation = MajorNationId::new(0);
+        let statuses = [NotStarted, Pending, Researched];
+        let caps = [
+            [One, Three, Three],
+            [Two, Three, Three],
+            [Two, Three, Three],
+        ];
+        for (bessemer, row) in statuses.into_iter().zip(caps) {
+            tech.research_status_by_nation[nation][Technology::BessemerConverter] = bessemer;
+            for (artillery, cap) in statuses.into_iter().zip(row) {
+                tech.research_status_by_nation[nation][Technology::LargeArtillery] = artillery;
+                assert_eq!(
+                    tech.fort_level_cap(nation),
+                    cap,
+                    "{bessemer:?}, {artillery:?}"
+                );
+                assert_eq!(
+                    tech.secondary_civilian_distance_terrain(nation).hills,
+                    bessemer == Researched
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn technology_store_changes_fort_limit_on_purchase_and_refund() {
+        use Technology::{BessemerConverter, LargeArtillery, RifledArtillery};
+        use TechnologyOffer::{Available, Pending};
+
+        let mut state = crate::test_support::game_state();
+        let nation = MajorNationId::new(0);
+        state.nations.major_mut(nation).common.treasury = 100_000;
+        state.technology.global_unlocks_by_technology[BessemerConverter] = true;
+        state.technology.global_unlocks_by_technology[LargeArtillery] = true;
+        state.technology.research_status_by_nation[nation][RifledArtillery] =
+            TechnologyResearchStatus::Researched;
+
+        assert_eq!(state.technology.fort_level_cap(nation), FortLevel::One);
+        for (tech, toggle, cap) in [
+            (BessemerConverter, Pending, FortLevel::Two),
+            (LargeArtillery, Pending, FortLevel::Three),
+            (LargeArtillery, Available { cost: 40_000 }, FortLevel::Two),
+            (BessemerConverter, Available { cost: 6_000 }, FortLevel::One),
+        ] {
+            assert_eq!(state.toggle_technology_research(nation, tech), Ok(toggle));
+            assert_eq!(state.technology.fort_level_cap(nation), cap);
+        }
     }
 
     #[test]

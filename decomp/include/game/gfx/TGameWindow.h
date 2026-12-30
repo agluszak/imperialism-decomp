@@ -15,7 +15,7 @@ public:
   virtual void Free() override;
   virtual void DoKeyEvent(TToolboxEvent* event) override;
   virtual CWnd* Open() override;
-  virtual char HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) override;
+  virtual bool HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) override;
   virtual char HandleMouseUp(const CPoint& point, TToolboxEvent* event, CPoint origin) override;
   virtual void UpdateTurnOrderNavigationWindowLayout();
   virtual void NoOpTurnOrderNavigationVtableSlotA();
@@ -27,8 +27,6 @@ public:
   int fieldAtA4;
   int fieldAtA8;
   int fieldAtAc;
-  // RTTI proves TGameWindow is exactly TWindow (0xa0) + these 16 bytes (0xb0 total) --
-  // no further tail block exists.
 
   TGameWindow();
 };

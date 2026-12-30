@@ -11,17 +11,17 @@ IMPLEMENT_DYNCREATE(TPowerPlantOrder, TProductionOrder)
 // FUNCTION: IMPERIALISM 0x004b7ab0
 void TPowerPlantOrder::IPowerPlantOrder(TCity* city) {
   TProductionOrder::IProductionOrder(city, 0);
-  field4c = 0;
+  desiredQuantity = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004b7b00
 short TPowerPlantOrder::MaxOrder() {
-  return static_cast<short>(quantity + ownerCity->cityStockFuel * 6);
+  return quantity + ownerCity->stockByType[kResourceFuel] * 6;
 }
 
 // FUNCTION: IMPERIALISM 0x004b7b30
 bool TPowerPlantOrder::SetQuantity(short quantity) {
-  short delta = static_cast<short>(quantity - this->quantity);
+  short delta = quantity - this->quantity;
   if (quantity > MaxOrder() || quantity < 0) {
     return false;
   }
@@ -32,16 +32,17 @@ bool TPowerPlantOrder::SetQuantity(short quantity) {
     return false;
   }
 
-  field4c = quantity;
-  ownerCity->cityStockFuel = static_cast<short>(ownerCity->cityStockFuel - delta / 6);
+  desiredQuantity = quantity;
+  ownerCity->stockByType[kResourceFuel] =
+      static_cast<short>(ownerCity->stockByType[kResourceFuel] - delta / 6);
   ownerCity->VerifyStocks();
 
-  short previousPower = ownerCity->productionSummary->extraAt1e;
-  ownerCity->powerAvailableB4 = quantity;
-  ownerCity->productionSummary->extraAt1e = quantity;
+  short previousPower = ownerCity->productionSummary->powerPlantOutput;
+  ownerCity->powerAvailable = quantity;
+  ownerCity->productionSummary->powerPlantOutput = quantity;
   ownerCity->productionSummary->strength =
       static_cast<short>(ownerCity->productionSummary->strength + quantity - previousPower);
-  g_pViewMgr->RefreshCityProductionUi();
+  g_pViewMgr->UpdateCityScreen();
   return true;
 }
 
@@ -51,11 +52,11 @@ void TPowerPlantOrder::Produce() {}
 // FUNCTION: IMPERIALISM 0x004b7c40
 void TPowerPlantOrder::Restock() {
   short maxOrder = MaxOrder();
-  short savedDerived = field4c;
+  short savedDerived = desiredQuantity;
   quantity = 0;
   if (maxOrder < savedDerived) {
     SetQuantity(maxOrder);
-    field4c = savedDerived;
+    desiredQuantity = savedDerived;
   } else {
     SetQuantity(savedDerived);
   }
@@ -63,18 +64,18 @@ void TPowerPlantOrder::Restock() {
 
 // FUNCTION: IMPERIALISM 0x004b7c90
 void TPowerPlantOrder::FillOrderSheet(OrderSheet* orderSheet, short quantity) {
-  this->ResetOrderSheet(orderSheet);
-  orderSheet->slotByResourceCode[0x0c] = static_cast<short>(quantity * 6);
+  ResetOrderSheet(orderSheet);
+  orderSheet->slotByResourceCode[12] = static_cast<short>(quantity * 6);
 }
 
 // FUNCTION: IMPERIALISM 0x004b7cc0
 void TPowerPlantOrder::WriteTo(TStream* stream) {
   TProductionOrder::WriteTo(stream);
-  stream->WriteBytes(&field4c, 2);
+  stream->WriteBytes(&desiredQuantity, 2);
 }
 
 // FUNCTION: IMPERIALISM 0x004b7d40
 void TPowerPlantOrder::ReadFrom(TStream* stream) {
   TProductionOrder::ReadFrom(stream);
-  stream->ReadBytes(&field4c, 2);
+  stream->ReadBytes(&desiredQuantity, 2);
 }

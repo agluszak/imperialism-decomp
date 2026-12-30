@@ -11,8 +11,8 @@ bool TRemoteGreatPower::IsRemote(void) const {
 }
 
 // FUNCTION: IMPERIALISM 0x00541860
-char TRemoteGreatPower::UpdateGreatPowerPressureStateAndDispatchEscalationMessage(void) {
-  return 0;
+bool TRemoteGreatPower::CheckBankruptcy(void) {
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x00541880
@@ -34,9 +34,7 @@ void TRemoteGreatPower::SortTrackedOrdersByTypePriority(void) {}
 void TRemoteGreatPower::ClearTradeOffers(void) {}
 
 // FUNCTION: IMPERIALISM 0x00541940
-void TRemoteGreatPower::ClearTradeOfferForResource(short targetSlot) {
-  (void)targetSlot;
-}
+void TRemoteGreatPower::ClearTradeOfferForResource(short targetSlot) {}
 
 // FUNCTION: IMPERIALISM 0x00541960
 void TRemoteGreatPower::SetDiplomacyPolicies(void) {}
@@ -52,26 +50,20 @@ void TRemoteGreatPower::InitializeDiplomacyNotices(void) {}
 
 // FUNCTION: IMPERIALISM 0x005419e0
 void TRemoteGreatPower::ReplyToDiplomacyOffers(void) {
-  ResetDiplomacyPolicyAndGrantEntriesPreserveRecurringGrants();
+  ResetPolicies();
 }
 
 // FUNCTION: IMPERIALISM 0x00541a00
-void TRemoteGreatPower::SetEnemy(int targetNation) {
-  (void)targetNation;
-}
+void TRemoteGreatPower::SetEnemy(int targetNation) {}
 
 // FUNCTION: IMPERIALISM 0x00541a20
-void TRemoteGreatPower::DeclareWarOnTargetForAlignedMinors(int targetNation) {
-  (void)targetNation;
-}
+void TRemoteGreatPower::TellColoniesAboutNewEnemy(int targetNation) {}
 
 // FUNCTION: IMPERIALISM 0x00541a40
-void TRemoteGreatPower::RecomputeAiExpansionAndMissionPressureScores(void) {}
+void TRemoteGreatPower::AssessExpansion(void) {}
 
 // FUNCTION: IMPERIALISM 0x00541a60
-void TRemoteGreatPower::RefreshTrackedEntriesAndReplanAiDevelopment(int unused) {
-  (void)unused;
-}
+void TRemoteGreatPower::ReassessMissions(int unused) {}
 
 // FUNCTION: IMPERIALISM 0x00541ab0
 TRemoteGreatPower::~TRemoteGreatPower() {}
@@ -84,7 +76,7 @@ void TRemoteGreatPower::PlopDownCity(short selectedRegion, const char* mapCellLa
   CString label(mapCellLabel);
   short cityRecordIndex =
       g_pGlobalMapState->terrainStateTable[static_cast<short>(homeTileIndex)].cityRecordIndex;
-  g_pGlobalMapState->SetGlobalMapCellSharedLabel(cityRecordIndex, &label);
+  g_pGlobalMapState->SetProvinceName(cityRecordIndex, &label);
 }
 
 // FUNCTION: IMPERIALISM 0x00541be0

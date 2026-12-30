@@ -5,21 +5,16 @@
 #include "game/globals/shared_globals.h"
 #include "game/gfx/ui_invalidation_guard.h"
 
-TimerSlotCallback g_timerSlotCallbacks[10]; // 0x006a5cf8
-UINT g_timerSlotIds[10];                    // 0x006a5c98
-int g_timerDispatchSuppressAssert;          // 0x006a5d24
+TimerSlotCallback g_timerSlotCallbacks[10];
+UINT g_timerSlotIds[10];
+int g_timerDispatchSuppressAssert;
 
 // FUNCTION: IMPERIALISM 0x005e0460
-void CALLBACK DispatchWAssetMgrPeriodicCallbackAndStopInactiveTimerSlot(HWND hwnd, UINT msg,
-                                                                        UINT idEvent,
-                                                                        DWORD dwTime) {
-  (void)hwnd;
-  (void)msg;
-  (void)dwTime;
+void CALLBACK TimerSlotProc(HWND hwnd, UINT msg, UINT idEvent, DWORD dwTime) {
   int slot = static_cast<int>(idEvent) - 0xa000;
   if (slot < 0 || slot >= 10 || g_timerSlotCallbacks[slot] == NULL) {
     if (g_timerDispatchSuppressAssert == 0) {
-      TemporarilyClearAndRestoreUiInvalidationFlag("D:\\Ambit\\WAssetMgr.cpp", 0x263);
+      ReportAssertionFailure("D:\\Ambit\\WAssetMgr.cpp", 0x263);
     }
     return;
   }

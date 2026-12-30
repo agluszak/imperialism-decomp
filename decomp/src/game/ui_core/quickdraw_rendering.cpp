@@ -42,7 +42,7 @@ TQuickDrawClipStateInitializer::TQuickDrawClipStateInitializer() {
 static TQuickDrawClipStateInitializer g_quickDrawClipStateInitializer;
 
 // FUNCTION: IMPERIALISM 0x00494130
-CFont* __cdecl CreateFontFromPresetAndAttachRegionHandle(TextStyle* preset) {
+CFont* __cdecl CreatePresetFont(TextStyle* preset) {
   int heightBySizeIndex[25];
   heightBySizeIndex[0] = 0;
   heightBySizeIndex[1] = 1;
@@ -102,7 +102,7 @@ CFont* __cdecl CreateFontFromPresetAndAttachRegionHandle(TextStyle* preset) {
 }
 
 // FUNCTION: IMPERIALISM 0x004944e0
-CFont* __cdecl UpdateGlobalFontPresetAndRebuildCachedFontIfDirty(TextStyle* style) {
+CFont* __cdecl UpdateFontPreset(TextStyle* style) {
   if (g_QuickDrawCachedFontPreset.fontFamily != style->fontFamily) {
     g_bQuickDrawCachedFontDirty = true;
     g_QuickDrawCachedFontPreset.fontFamily = style->fontFamily;
@@ -116,11 +116,10 @@ CFont* __cdecl UpdateGlobalFontPresetAndRebuildCachedFontIfDirty(TextStyle* styl
     g_QuickDrawCachedFontPreset.fontSize = style->fontSize;
   }
   if (g_bQuickDrawCachedFontDirty || g_pQuickDrawCachedUiFont == 0) {
-    if (g_pQuickDrawCachedUiFont != 0) {
-      delete g_pQuickDrawCachedUiFont;
-    }
-    g_pQuickDrawCachedUiFont =
-        CreateFontFromPresetAndAttachRegionHandle(&g_QuickDrawCachedFontPreset);
+
+    delete g_pQuickDrawCachedUiFont;
+
+    g_pQuickDrawCachedUiFont = CreatePresetFont(&g_QuickDrawCachedFontPreset);
     g_bQuickDrawCachedFontDirty = false;
   }
   return g_pQuickDrawCachedUiFont;
@@ -135,7 +134,7 @@ unsigned char* __cdecl WriteDwordBytesReversedToScratchBuffer(unsigned long valu
   unsigned char b3 = ((unsigned char*)&value)[3];
   *(unsigned long*)p = value;
   unsigned char t = p[2];
-  p[3] = (unsigned char)value;
+  p[3] = static_cast<unsigned char>(value);
   p[2] = p[1];
   p[0] = b3;
   p[1] = t;
@@ -143,48 +142,47 @@ unsigned char* __cdecl WriteDwordBytesReversedToScratchBuffer(unsigned long valu
 }
 
 // FUNCTION: IMPERIALISM 0x00494950
-void RenderTacticalBattleSelectionAndUnitOverlayPass_Impl(char glyph) {
+void RenderTacticalBattleSelectionAndUnitOverlayPass(char glyph) {
   if (g_bQuickDrawMeasureFontDirty || g_pQuickDrawCachedMeasureFont == 0) {
-    if (g_pQuickDrawCachedMeasureFont != 0) {
-      delete g_pQuickDrawCachedMeasureFont;
-    }
-    g_pQuickDrawCachedMeasureFont =
-        CreateFontFromPresetAndAttachRegionHandle(&g_QuickDrawMeasureFontPreset);
+
+    delete g_pQuickDrawCachedMeasureFont;
+
+    g_pQuickDrawCachedMeasureFont = CreatePresetFont(&g_QuickDrawMeasureFontPreset);
     g_bQuickDrawMeasureFontDirty = false;
   }
   CDC* dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
-  CFont* prevFont = static_cast<CFont*>(dc->SelectObject(g_pQuickDrawCachedMeasureFont));
+  CFont* prevFont = dc->SelectObject(g_pQuickDrawCachedMeasureFont);
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
-  dc->SetTextColor(static_cast<COLORREF>(g_QuickDrawMeasureFontPreset.textColor));
+  dc->SetTextColor(g_QuickDrawMeasureFontPreset.textColor);
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   dc->SetBkMode(TRANSPARENT);
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   UINT prevAlign = dc->SetTextAlign(0x18);
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   char ch = glyph;
   dc->TextOut(g_nQuickDrawResolvedTextOriginX, g_nQuickDrawResolvedTextOriginY, &ch, 1);
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   dc->SetTextAlign(prevAlign);
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   dc->SelectObject(prevFont);
@@ -193,61 +191,60 @@ void RenderTacticalBattleSelectionAndUnitOverlayPass_Impl(char glyph) {
 // FUNCTION: IMPERIALISM 0x00494a90
 void __cdecl DrawTextWithCachedQuickDrawStyleState(const CString* text) {
   if (g_bQuickDrawMeasureFontDirty || g_pQuickDrawCachedMeasureFont == 0) {
-    if (g_pQuickDrawCachedMeasureFont != 0) {
-      delete g_pQuickDrawCachedMeasureFont;
-    }
-    g_pQuickDrawCachedMeasureFont =
-        CreateFontFromPresetAndAttachRegionHandle(&g_QuickDrawMeasureFontPreset);
+
+    delete g_pQuickDrawCachedMeasureFont;
+
+    g_pQuickDrawCachedMeasureFont = CreatePresetFont(&g_QuickDrawMeasureFontPreset);
     g_bQuickDrawMeasureFontDirty = false;
   }
 
   CDC* dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   CFont* oldFont = dc->SelectObject(g_pQuickDrawCachedMeasureFont);
 
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
-  dc->SetTextColor(static_cast<COLORREF>(g_QuickDrawMeasureFontPreset.textColor));
+  dc->SetTextColor(g_QuickDrawMeasureFontPreset.textColor);
 
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   dc->SetBkMode(TRANSPARENT);
 
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   UINT oldTextAlign = dc->SetTextAlign(TA_BASELINE | TA_NOUPDATECP);
 
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   dc->TextOut(g_nQuickDrawResolvedTextOriginX, g_nQuickDrawResolvedTextOriginY, (LPCSTR)*text,
               text->GetLength());
 
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   dc->SetTextAlign(oldTextAlign);
 
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   dc->SelectObject(oldFont);
 }
 
 // FUNCTION: IMPERIALISM 0x00494bf0
-void __cdecl RenderTradeScreenCommoditySummaryRows_Impl(CString* text, RECT* rect, short styleSel,
-                                                        int unused) {
+void __cdecl RenderTradeScreenCommoditySummaryRows(CString* text, RECT* rect, short styleSel,
+                                                   int unused) {
   int sel = styleSel; // compared as a sign-extended int in the original (movsx + cmp eax)
   int drawFormat = 0x920;
   if (sel != -2) {
@@ -259,54 +256,51 @@ void __cdecl RenderTradeScreenCommoditySummaryRows_Impl(CString* text, RECT* rec
   }
 
   if (g_bQuickDrawMeasureFontDirty || g_pQuickDrawCachedMeasureFont == 0) {
-    if (g_pQuickDrawCachedMeasureFont != 0) {
-      delete g_pQuickDrawCachedMeasureFont;
-    }
-    g_pQuickDrawCachedMeasureFont =
-        CreateFontFromPresetAndAttachRegionHandle(&g_QuickDrawMeasureFontPreset);
+
+    delete g_pQuickDrawCachedMeasureFont;
+
+    g_pQuickDrawCachedMeasureFont = CreatePresetFont(&g_QuickDrawMeasureFontPreset);
     g_bQuickDrawMeasureFontDirty = false;
   }
 
   CDC* dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   CFont* oldFont = dc->SelectObject(g_pQuickDrawCachedMeasureFont);
 
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
-  dc->SetTextColor(static_cast<COLORREF>(g_QuickDrawMeasureFontPreset.textColor));
+  dc->SetTextColor(g_QuickDrawMeasureFontPreset.textColor);
 
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   dc->SetBkMode(TRANSPARENT);
 
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   dc->DrawText((LPCSTR)*text, text->GetLength(), rect, drawFormat);
 
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   dc->SelectObject(oldFont);
 }
 
 // FUNCTION: IMPERIALISM 0x00494d20
-short __cdecl MeasureTextRangeWithCachedQuickDrawStyle(const char* text, short offset,
-                                                       short length) {
+short __cdecl MeasureTextRange(const char* text, short offset, short length) {
   if (g_bQuickDrawMeasureFontDirty || g_pQuickDrawCachedMeasureFont == 0) {
-    if (g_pQuickDrawCachedMeasureFont != 0) {
-      delete g_pQuickDrawCachedMeasureFont;
-    }
-    g_pQuickDrawCachedMeasureFont =
-        CreateFontFromPresetAndAttachRegionHandle(&g_QuickDrawMeasureFontPreset);
+
+    delete g_pQuickDrawCachedMeasureFont;
+
+    g_pQuickDrawCachedMeasureFont = CreatePresetFont(&g_QuickDrawMeasureFontPreset);
     g_bQuickDrawMeasureFontDirty = false;
   }
   CDC* dc = g_pQuickDrawMemoryDc;
@@ -325,18 +319,17 @@ short __cdecl MeasureTextRangeWithCachedQuickDrawStyle(const char* text, short o
 }
 
 // FUNCTION: IMPERIALISM 0x00494e00
-short __cdecl MeasureTextExtentWithCachedQuickDrawStyle(const CString* text) {
+short __cdecl MeasureText(const CString* text) {
   CDC* activeDc = g_pQuickDrawMemoryDc;
-  if (activeDc == nullptr) {
+  if (activeDc == NULL) {
     activeDc = g_pScopedMapQuickDrawDcHandleObject;
   }
-  if (activeDc != nullptr) {
+  if (activeDc != NULL) {
     if (g_bQuickDrawMeasureFontDirty || g_pQuickDrawCachedMeasureFont == 0) {
-      if (g_pQuickDrawCachedMeasureFont != 0) {
-        delete g_pQuickDrawCachedMeasureFont;
-      }
-      g_pQuickDrawCachedMeasureFont =
-          CreateFontFromPresetAndAttachRegionHandle(&g_QuickDrawMeasureFontPreset);
+
+      delete g_pQuickDrawCachedMeasureFont;
+
+      g_pQuickDrawCachedMeasureFont = CreatePresetFont(&g_QuickDrawMeasureFontPreset);
       g_bQuickDrawMeasureFontDirty = false;
     }
     CFont* oldFont = activeDc->SelectObject(g_pQuickDrawCachedMeasureFont);
@@ -348,11 +341,10 @@ short __cdecl MeasureTextExtentWithCachedQuickDrawStyle(const CString* text) {
   CDC localDc;
   localDc.Attach(CreateCompatibleDC(static_cast<HDC>(0)));
   if (g_bQuickDrawMeasureFontDirty || g_pQuickDrawCachedMeasureFont == 0) {
-    if (g_pQuickDrawCachedMeasureFont != 0) {
-      delete g_pQuickDrawCachedMeasureFont;
-    }
-    g_pQuickDrawCachedMeasureFont =
-        CreateFontFromPresetAndAttachRegionHandle(&g_QuickDrawMeasureFontPreset);
+
+    delete g_pQuickDrawCachedMeasureFont;
+
+    g_pQuickDrawCachedMeasureFont = CreatePresetFont(&g_QuickDrawMeasureFontPreset);
     g_bQuickDrawMeasureFontDirty = false;
   }
   CFont* oldFont = localDc.SelectObject(g_pQuickDrawCachedMeasureFont);
@@ -374,9 +366,7 @@ void SetQuickDrawFillColor(COLORREF fillColor) {
 // FUNCTION: IMPERIALISM 0x00495030
 void SetQuickDrawColorAndPropagateIfChanged(COLORREF newColor) {
   if (g_QuickDrawForegroundColor != newColor) {
-    g_QuickDrawForegroundColor = newColor;
-    g_pActiveQuickDrawSurfaceContext->blitSurface.foregroundColor = newColor;
-    g_QuickDrawMeasureFontPreset.textColor = newColor;
+    SetQuickDrawColorAndSyncGlobals(newColor);
   }
 }
 
@@ -402,7 +392,7 @@ void SetGlobalBlitTransparentColorRaw(COLORREF transparentColor) {
 
 // FUNCTION: IMPERIALISM 0x004950f0
 void SetQuickDrawFillColorFromPaletteIndex(unsigned short paletteIndex) {
-  if (g_pQuickDrawMemoryDc != nullptr) {
+  if (g_pQuickDrawMemoryDc != NULL) {
     CDibPal* palette = g_pResourceMgr->EnsureDefaultDibPalette();
     PALETTEENTRY entries[2];
     palette->GetPaletteEntries(static_cast<short>(paletteIndex), 1, entries);
@@ -471,24 +461,24 @@ void SetQuickDrawPenSizeAndMarkDirty(short horizontalSize, short verticalSize) {
 // FUNCTION: IMPERIALISM 0x00495340
 short SetQuickDrawStrokeStateAndMarkDirty(short state) {
   g_bQuickDrawStrokePairDirty = 1;
-  g_Reset_Quick_Draw_State_006A1D10 = state;
+  g_Reset_Quick_Draw_State = state;
   return state;
 }
 
 // FUNCTION: IMPERIALISM 0x00495370
 int QuickDrawStateAssertGuard() {
-  int result = g_QuickDrawStateAssertGate_006A1DB8;
-  if (g_QuickDrawStateAssertGate_006A1DB8 == 0) {
-    result = TemporarilyClearAndRestoreUiInvalidationFlag(g_szQuickDrawSourcePath_00695168, 0x35a);
+  int result = g_QuickDrawStateAssertGate;
+  if (g_QuickDrawStateAssertGate == 0) {
+    result = ReportAssertionFailure(g_szQuickDrawSourcePath, 0x35a);
   }
   return result;
 }
 
 // FUNCTION: IMPERIALISM 0x004953a0
 void ResetQuickDrawStrokeState() {
-  g_nQuickDrawPenHorizontalSize = g_Reset_Quick_Draw_Value_0064B8F0;
-  g_nQuickDrawPenVerticalSize = g_Reset_Quick_Draw_Value_0064B8F4;
-  g_Reset_Quick_Draw_State_006A1D10 = g_Reset_Quick_Draw_WordState_0064B8F8;
+  g_nQuickDrawPenHorizontalSize = g_defaultPenWidth;
+  g_nQuickDrawPenVerticalSize = g_defaultPenHeight;
+  g_Reset_Quick_Draw_State = g_Reset_Quick_Draw_WordState;
   g_bQuickDrawStrokePairDirty = 1;
 }
 
@@ -499,8 +489,8 @@ void SetGlobalQuickDrawOrigin(short originX, short originY) {
 }
 
 // FUNCTION: IMPERIALISM 0x00496450
-void TransparentBlitBitmapUsingMaskedRasterOps(HDC destDc, HBITMAP sourceBitmap, short destX,
-                                               short destY, COLORREF colorKey) {
+void TransparentBlit(HDC destDc, HBITMAP sourceBitmap, short destX, short destY,
+                     COLORREF colorKey) {
   HDC hdcSrc = CreateCompatibleDC(destDc);
   SelectObject(hdcSrc, sourceBitmap);
   BITMAP bm;
@@ -515,8 +505,8 @@ void TransparentBlitBitmapUsingMaskedRasterOps(HDC destDc, HBITMAP sourceBitmap,
   HDC hdcResult = CreateCompatibleDC(destDc);
   HDC hdcSave = CreateCompatibleDC(destDc);
 
-  HBITMAP bmpInverse = CreateBitmap(size.x, size.y, 1, 1, nullptr);
-  HBITMAP bmpMask = CreateBitmap(size.x, size.y, 1, 1, nullptr);
+  HBITMAP bmpInverse = CreateBitmap(size.x, size.y, 1, 1, NULL);
+  HBITMAP bmpMask = CreateBitmap(size.x, size.y, 1, 1, NULL);
   HBITMAP bmpResult = CreateCompatibleBitmap(destDc, size.x, size.y);
   HBITMAP bmpSave = CreateCompatibleBitmap(destDc, size.x, size.y);
 
@@ -552,9 +542,8 @@ void TransparentBlitBitmapUsingMaskedRasterOps(HDC destDc, HBITMAP sourceBitmap,
 }
 
 // FUNCTION: IMPERIALISM 0x004967e0
-void TransparentBlitBitmapRegionUsingMaskedRasterOps(HDC destDc, HBITMAP sourceBitmap, short destX,
-                                                     short destY, COLORREF colorKey, short srcX,
-                                                     short srcY, short width, short height) {
+void TransparentBlitRegion(HDC destDc, HBITMAP sourceBitmap, short destX, short destY,
+                           COLORREF colorKey, short srcX, short srcY, short width, short height) {
   HDC hdcSrc = CreateCompatibleDC(destDc);
   SelectObject(hdcSrc, sourceBitmap);
   BITMAP bm;
@@ -569,8 +558,8 @@ void TransparentBlitBitmapRegionUsingMaskedRasterOps(HDC destDc, HBITMAP sourceB
   HDC hdcResult = CreateCompatibleDC(destDc);
   HDC hdcSave = CreateCompatibleDC(destDc);
 
-  HBITMAP bmpInverse = CreateBitmap(size.x, size.y, 1, 1, nullptr);
-  HBITMAP bmpMask = CreateBitmap(size.x, size.y, 1, 1, nullptr);
+  HBITMAP bmpInverse = CreateBitmap(size.x, size.y, 1, 1, NULL);
+  HBITMAP bmpMask = CreateBitmap(size.x, size.y, 1, 1, NULL);
   HBITMAP bmpResult = CreateCompatibleBitmap(destDc, size.x, size.y);
   HBITMAP bmpSave = CreateCompatibleBitmap(destDc, size.x, size.y);
 
@@ -698,7 +687,7 @@ void SetQuickDrawTextOriginWithContextOffset(short x, short y) {
   g_nQuickDrawResolvedTextOriginX = resolvedX;
   g_nQuickDrawResolvedTextOriginY = resolvedY;
   CDC* dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   dc->MoveTo(resolvedX, resolvedY);
@@ -716,13 +705,13 @@ void DrawCenteredGuideLineOnMapDc(short x, short y) {
   CPen pen(PS_SOLID, penWidth, g_QuickDrawForegroundColor);
 
   CDC* dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   CPen* oldPen = dc->SelectObject(&pen);
 
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   dc->MoveTo(g_nQuickDrawPenHorizontalSize / 2 + g_nQuickDrawResolvedTextOriginX,
@@ -738,21 +727,21 @@ void DrawCenteredGuideLineOnMapDc(short x, short y) {
   g_nQuickDrawResolvedTextOriginY = resolvedY;
 
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   dc->LineTo(g_nQuickDrawPenHorizontalSize / 2 + resolvedX,
              g_nQuickDrawPenVerticalSize / 2 + resolvedY);
 
   dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   dc->SelectObject(oldPen);
 }
 
 // FUNCTION: IMPERIALISM 0x00498980
-void FillRectWithQuickDrawBrushAndContextOffset(RECT* rect) {
+void FillContextRect(RECT* rect) {
   CBrush brush(g_QuickDrawForegroundColor);
   TScopedQuickDrawBrush brushBounds(rect);
 
@@ -769,7 +758,7 @@ void FillRectWithQuickDrawBrushAndContextOffset(RECT* rect) {
   }
 
   CDC* dc = g_pQuickDrawMemoryDc;
-  if (dc == nullptr) {
+  if (dc == NULL) {
     dc = g_pScopedMapQuickDrawDcHandleObject;
   }
   FillRect(dc->m_hDC, &brushBounds.paintRect, static_cast<HBRUSH>(brush));
@@ -777,17 +766,15 @@ void FillRectWithQuickDrawBrushAndContextOffset(RECT* rect) {
 
 // FUNCTION: IMPERIALISM 0x00498b50
 void __cdecl SetQuickDrawCursor(const QuickDrawCursor* cursor) {
-  (void)cursor;
   if (g_QuickDrawSetCursorAssertGate == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szQuickDrawSourcePath_00695168, 0x984);
+    ReportAssertionFailure(g_szQuickDrawSourcePath, 0x984);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00498b80
 QuickDrawCursorHandle __cdecl GetQuickDrawCursor(short cursorId) {
-  (void)cursorId;
   if (g_QuickDrawGetCursorAssertGate == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szQuickDrawSourcePath_00695168, 0x988);
+    ReportAssertionFailure(g_szQuickDrawSourcePath, 0x988);
   }
   return 0;
 }
@@ -804,14 +791,13 @@ void __cdecl ConfigureWhiteQuickDrawPen(unsigned char widePen) {
 
 // FUNCTION: IMPERIALISM 0x005d4c60
 void TruncateTextToFitWidthWithEllipsis(CString* text, short maxWidth) {
-  if (MeasureTextExtentWithCachedQuickDrawStyle(text) > maxWidth) {
+  if (MeasureText(text) > maxWidth) {
     CString truncated;
     do {
       truncated = text->Mid(0, text->GetLength() - 1);
       *text = truncated;
       truncated += "...";
-    } while (MeasureTextExtentWithCachedQuickDrawStyle(&truncated) > maxWidth &&
-             text->GetLength() > 4);
+    } while (MeasureText(&truncated) > maxWidth && text->GetLength() > 4);
     if (text->GetLength() < 5) {
       *text = g_szEmptyString;
     }

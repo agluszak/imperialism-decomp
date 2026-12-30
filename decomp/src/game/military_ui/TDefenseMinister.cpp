@@ -1,4 +1,7 @@
+#include "game/nation_domain_types.h"
+#include "game/map_domain_types.h"
 #include "game/military_ui/TDefenseMinister.h"
+#include "game/military_ui/TDefenseMinisterPersonalities.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -26,11 +29,9 @@
 #include "game/gfx/ui_invalidation_guard.h"
 #include "game/ui_screens/TSimMgr.h"
 
-// Slot 24 (0x60) — body 0x4ec0a0; placed first because it is the lowest address.
-
 // FUNCTION: IMPERIALISM 0x004ec0a0
 double TDefenseMinister::GetStategicEscalationMultiplier(bool) {
-  return g_DefenseMinisterWeightZero_006548E0;
+  return g_DefenseMinisterWeightZero;
 }
 
 IMPLEMENT_DYNCREATE(TDefenseMinister, TMinister)
@@ -38,65 +39,58 @@ IMPLEMENT_DYNCREATE(TDefenseMinister, TMinister)
 // FUNCTION: IMPERIALISM 0x004ec0e0
 TDefenseMinister::TDefenseMinister() : TMinister() {}
 
-
 // FUNCTION: IMPERIALISM 0x004ec160
-void TDefenseMinister::InitializeBaseOrderArrayMetrics(TGreatPower* owner) {
-  this->IMinister(owner);
+void TDefenseMinister::IDefenseMinister(TGreatPower* owner) {
+  IMinister(owner);
   field10 = 0;
   field12 = 0;
   thresholdA = 0;
   thresholdB = 0;
   thresholdC = 0;
   thresholdD = 0;
-  for (int i = 0; i < 0x1e; ++i) {
+  for (int i = 0; i < 30; ++i) {
     orderWeightTableB[i] = 0;
     recruitOrderCountByType[i] = 0;
   }
 }
-
-// Slot 5 override (0x4ec1d0): serialize defense-minister order-array metrics.
 
 // FUNCTION: IMPERIALISM 0x004ec1d0
 void TDefenseMinister::WriteTo(TStream* stream) {
   TMinister::WriteTo(stream);
   stream->WriteBytes(&field10, 2);
   stream->WriteBytes(&field12, 2);
-  WriteShortArrayElems(stream, recruitOrderCountByType, 0x1e);
-  WriteShortArrayElems(stream, orderWeightTableB, 0x1e);
+  WriteShortArrayElems(stream, recruitOrderCountByType, 30);
+  WriteShortArrayElems(stream, orderWeightTableB, 30);
   stream->WriteBytes(&thresholdA, 2);
   stream->WriteBytes(&thresholdB, 2);
   stream->WriteBytes(&thresholdC, 2);
   stream->WriteBytes(&thresholdD, 2);
 }
 
-// Slot 6 override (0x4ec2f0): deserialize defense-minister order-array metrics.
-
 // FUNCTION: IMPERIALISM 0x004ec2f0
 void TDefenseMinister::ReadFrom(TStream* stream) {
   TMinister::ReadFrom(stream);
   stream->ReadBytes(&field10, 2);
   stream->ReadBytes(&field12, 2);
-  stream->ReadBytes(recruitOrderCountByType, 0x3c);
-  SwapShortArrayBytes(recruitOrderCountByType, 0x1e);
-  stream->ReadBytes(orderWeightTableB, 0x3c);
-  SwapShortArrayBytes(orderWeightTableB, 0x1e);
+  stream->ReadBytes(recruitOrderCountByType, 60);
+  SwapShortArrayBytes(recruitOrderCountByType, 30);
+  stream->ReadBytes(orderWeightTableB, 60);
+  SwapShortArrayBytes(orderWeightTableB, 30);
   stream->ReadBytes(&thresholdA, 2);
   stream->ReadBytes(&thresholdB, 2);
   stream->ReadBytes(&thresholdC, 2);
   stream->ReadBytes(&thresholdD, 2);
 }
 
-// Slot 10 override (0x4ec3d0).
-
 // FUNCTION: IMPERIALISM 0x004ec3d0
 short TDefenseMinister::GetRankingCriterionForGP(short nationSlot) {
-  TSortedList* units = g_apNationStates[nationSlot]->militaryUnitList44;
-  short unitCount = static_cast<short>(units->GetCount());
+  TSortedList* units = g_apNationStates[nationSlot]->militaryUnitList;
+  short unitCount = units->GetCount();
   int strengthTotal = 0;
   short ranking = 0;
   for (int ordinal = 1; ordinal <= unitCount; ++ordinal) {
     TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(units->GetEntryByOrdinal(ordinal));
-    strengthTotal += unit->strength34 / 100;
+    strengthTotal += unit->strength / 100;
     ranking = static_cast<short>(strengthTotal);
   }
   return ranking;
@@ -122,12 +116,10 @@ void TDefenseMinister::DoArmyMovement() {
   }
 }
 
-// Slot 20 override (0x4ec540).
-
 // FUNCTION: IMPERIALISM 0x004ec540
 void TDefenseMinister::DoPeacetimeDeployment() {
   TGreatPower* owner = greatPower;
-  int totalUnitCount = owner->militaryUnitList44->GetCount();
+  int totalUnitCount = owner->militaryUnitList->GetCount();
 
   TCity* city = owner ? owner->city : 0;
   short homeTileId = city->HomeTownTileId();
@@ -135,30 +127,30 @@ void TDefenseMinister::DoPeacetimeDeployment() {
   short ownNationSlot = owner->nationSlot;
 
   TLongintList* ownedRegionsList = new TLongintList();
-  for (int tile = 0; tile < 0x1950; ++tile) {
-    if (g_pGlobalMapState->terrainStateTable[tile].ownerNationTag04 == ownNationSlot) {
+  for (int tile = 0; tile < kStrategicTileCount; ++tile) {
+    if (g_pGlobalMapState->terrainStateTable[tile].ownerNationTag == ownNationSlot) {
       ownedRegionsList->InsertLast(tile);
     }
   }
 
-  unsigned char* priorityMap = this->CreatePeaceDefenseMap(ownedRegionsList);
+  unsigned char* priorityMap = CreatePeaceDefenseMap(ownedRegionsList);
 
   TList* bucket1 = new TList();
-  if (bucket1 == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUDefenseMinister_00696860, 0x12f);
+  if (bucket1 == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUDefenseMinister, 0x12f);
   }
 
   TList* bucket2 = new TList();
-  if (bucket2 == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUDefenseMinister_00696860, 0x130);
+  if (bucket2 == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUDefenseMinister, 0x130);
   }
 
   TList* bucket3 = new TList();
-  if (bucket3 == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUDefenseMinister_00696860, 0x131);
+  if (bucket3 == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUDefenseMinister, 0x131);
   }
 
-  TSortedList* militaryUnitList = owner->militaryUnitList44;
+  TSortedList* militaryUnitList = owner->militaryUnitList;
   for (int unitOrdinal = 1; unitOrdinal <= totalUnitCount; ++unitOrdinal) {
     TUnit* unit = static_cast<TUnit*>(militaryUnitList->GetEntryByOrdinal(unitOrdinal));
     if (unit->orderType == EncodeMilitaryUnitKind(kMilitaryUnitRegulars)) {
@@ -192,8 +184,8 @@ void TDefenseMinister::DoPeacetimeDeployment() {
   n -= 2;
   if (n > 0) {
     short* scratchBuf = new short[n];
-    if (scratchBuf == nullptr) {
-      FailNilPointerWithAssert(s_SourcePathUDefenseMinister_00696860, 0x15e);
+    if (scratchBuf == NULL) {
+      FailNilPointerWithAssert(s_SourcePathUDefenseMinister, 0x15e);
     }
 
     for (int fillIdx = 1; fillIdx <= n; ++fillIdx) {
@@ -239,18 +231,16 @@ void TDefenseMinister::DoPeacetimeDeployment() {
   ownedRegionsList->Free();
 }
 
-// Slot 21 override (0x4ecbb0).
-
 // FUNCTION: IMPERIALISM 0x004ecbb0
 unsigned char* TDefenseMinister::CreatePeaceDefenseMap(TLongintList* ownedRegions) {
   int ownNationSlot = greatPower->nationSlot;
   int regionCount = ownedRegions->GetSize();
 
-  unsigned char* priorityMap = new unsigned char[0x1950];
-  if (priorityMap == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUDefenseMinister_00696860, 0x1a9);
+  unsigned char* priorityMap = new unsigned char[kStrategicTileCount];
+  if (priorityMap == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUDefenseMinister, 0x1a9);
   }
-  memset(priorityMap, 0, 0x1950);
+  memset(priorityMap, 0, kStrategicTileCount);
 
   short neighbors[6];
   char wrapHorizontally = g_pGlobalMapState->hexNeighborWrapHorizontally;
@@ -261,7 +251,7 @@ unsigned char* TDefenseMinister::CreatePeaceDefenseMap(TLongintList* ownedRegion
     TMapMgr::GetNeighborTileIDArray(regionId, neighbors, wrapHorizontally);
     for (int dir = 0; dir < 6; ++dir) {
       short neighborTile = neighbors[dir];
-      int neighborOwner = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag04;
+      int neighborOwner = g_pGlobalMapState->terrainStateTable[neighborTile].ownerNationTag;
       if (neighborOwner > 0 && neighborOwner != ownNationSlot) {
         priorityMap[regionId] = 4;
       }
@@ -308,7 +298,7 @@ unsigned char* TDefenseMinister::CreatePeaceDefenseMap(TLongintList* ownedRegion
   for (int i5 = 1; i5 <= regionCount; ++i5) {
     short regionId = static_cast<short>(ownedRegions->At(i5));
     TTerrainStateRecord* record = &g_pGlobalMapState->terrainStateTable[regionId];
-    if ((record->activeFlags1c & 3) == 0 || record->resourceTypeByEdge[1] == 0) {
+    if ((record->activeFlags & 3) == 0 || record->resourceTypeByEdge[1] == 0) {
       continue;
     }
     priorityMap[regionId] += 3;
@@ -316,7 +306,7 @@ unsigned char* TDefenseMinister::CreatePeaceDefenseMap(TLongintList* ownedRegion
     TMapMgr::GetNeighborTileIDArray(regionId, neighbors, wrapHorizontally);
     for (int dir = 0; dir < 6; ++dir) {
       short neighborTile = neighbors[dir];
-      if (g_pGlobalMapState->CheckTileProspectingDiscoveryCandidate(neighborTile)) {
+      if (g_pGlobalMapState->AreMineralsPresent(neighborTile)) {
         ++priorityMap[neighborTile];
       }
     }
@@ -329,13 +319,13 @@ unsigned char* TDefenseMinister::CreatePeaceDefenseMap(TLongintList* ownedRegion
 int* TDefenseMinister::CreateHomeValueMap() {
   short ownNationSlot = greatPower->nationSlot;
 
-  int* heatmap = new int[0x1950];
-  memset(heatmap, 0, 0x1950 * sizeof(int));
+  int* heatmap = new int[kStrategicTileCount];
+  memset(heatmap, 0, kStrategicTileCount * sizeof(int));
 
-  for (int tile = 0; tile < 0x1950; ++tile) {
+  for (int tile = 0; tile < kStrategicTileCount; ++tile) {
     TTerrainStateRecord* record = &g_pGlobalMapState->terrainStateTable[tile];
-    if (record->ownerNationTag04 == ownNationSlot) {
-      if ((record->activeFlags1c & 3) != 0 && record->gateFlag != 0) {
+    if (record->ownerNationTag == ownNationSlot) {
+      if ((record->activeFlags & 3) != 0 && record->gateFlag != 0) {
         heatmap[tile] += 300;
 
         short* ring1 = BuildHexAreaTileIndexList(static_cast<short>(tile), 1);
@@ -350,7 +340,7 @@ int* TDefenseMinister::CreateHomeValueMap() {
         }
         delete[] ring2;
       }
-    } else if (record->adjacencyBits06 != 0) {
+    } else if (record->adjacencyBits != 0) {
       heatmap[tile] += 100;
     }
   }
@@ -362,40 +352,39 @@ int* TDefenseMinister::CreateHomeValueMap() {
 int* TDefenseMinister::CreateEnemyPowerMap(unsigned char excludeEnemyTiles) {
   short ownNationSlot = greatPower->nationSlot;
 
-  bool atWarWithNation[0x17];
-  for (int nation = 0; nation < 0x17; ++nation) {
+  bool atWarWithNation[kNationSlotCount];
+  for (int nation = 0; nation < kNationSlotCount; ++nation) {
     atWarWithNation[nation] =
-        g_pDiplomacyTurnStateManager->IsNationPairAtWar(ownNationSlot, static_cast<short>(nation));
+        g_pDiplomacyTurnStateManager->AreAtWar(ownNationSlot, static_cast<short>(nation));
   }
 
-  int* weightSum = new int[0x1950];
-  if (weightSum == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUDefenseMinister_00696860, 0x24a);
+  int* weightSum = new int[kStrategicTileCount];
+  if (weightSum == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUDefenseMinister, 0x24a);
   }
 
-  int* maxWeight = new int[0x1950];
-  if (weightSum == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUDefenseMinister_00696860, 0x24e);
+  int* maxWeight = new int[kStrategicTileCount];
+  if (weightSum == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUDefenseMinister, 0x24e);
   }
 
-  for (int fillIdx = 0; fillIdx < 0x1950; ++fillIdx) {
+  for (int fillIdx = 0; fillIdx < kStrategicTileCount; ++fillIdx) {
     weightSum[fillIdx] = 0;
     maxWeight[fillIdx] = 1;
   }
 
-  for (int tile = 0; tile < 0x1950; ++tile) {
+  for (int tile = 0; tile < kStrategicTileCount; ++tile) {
     TTerrainStateRecord* record = &g_pGlobalMapState->terrainStateTable[tile];
-    short ownerTag = record->ownerNationTag04;
+    short ownerTag = record->ownerNationTag;
     if ((atWarWithNation[ownerTag] && excludeEnemyTiles == 0) || ownerTag == ownNationSlot) {
       TMilitaryUnit* unit;
-      if (tile >= 0 && tile < 0x180) {
-        unit =
-            static_cast<TMilitaryUnit*>(g_pGlobalMapState->cityScoreTable[tile].stationedUnitChain);
+      if (tile >= 0 && tile < kProvinceCount) {
+        unit = g_pGlobalMapState->cityScoreTable[tile].stationedUnitChain;
       } else {
         unit = 0;
       }
 
-      if (unit->ownerNationSlot18 != ownNationSlot) {
+      if (unit->ownerNationSlot != ownNationSlot) {
         int categoryScores[4] = {0, 0, 0, 0};
         int categoryFlags[4] = {1, 1, 1, 1};
 
@@ -410,7 +399,7 @@ int* TDefenseMinister::CreateEnemyPowerMap(unsigned char excludeEnemyTiles) {
             }
           } else {
             int weightedValue =
-                g_anUnitStrengthWeightPercentBySlot[unit->orderType] * unit->strength34 / 100;
+                g_anUnitStrengthWeightPercentBySlot[unit->orderType] * unit->strength / 100;
             if (combatClass >= 0) {
               for (int k = 0; k <= combatClass; ++k) {
                 categoryScores[k] += weightedValue;
@@ -440,7 +429,7 @@ int* TDefenseMinister::CreateEnemyPowerMap(unsigned char excludeEnemyTiles) {
     }
   }
 
-  for (int i = 0; i < 0x1950; ++i) {
+  for (int i = 0; i < kStrategicTileCount; ++i) {
     if (weightSum[0] != 0 && maxWeight[i] > 1) {
       weightSum[0] = maxWeight[i] * weightSum[0];
     }
@@ -450,26 +439,12 @@ int* TDefenseMinister::CreateEnemyPowerMap(unsigned char excludeEnemyTiles) {
   return weightSum;
 }
 
-// Five personality-specific order-array initializers (0x4ed560/0x4ed890/0x4edb80/
-// 0x4ede60/0x4ee150) called from TNapoleonMinister/TBismarckMinister/TPirateMinister/
-// TDefenderMinister/TBullyMinister's own construction. Each duplicates
-// InitializeBaseOrderArrayMetrics's zeroing prefix inline (the original has no shared
-// call between them -- every one of the six addresses inlines its own copy), then
-// seeds its own thresholdA-D quad and orderWeightTableB[2]/[4]/[7] prefix.
+// Personality initialisers: IDefenseMinister, then the personality's own
+// thresholds and order weights.
 
 // FUNCTION: IMPERIALISM 0x004ed560
-void TDefenseMinister::InitializeOrderArrayPreset50_0_10_50(TGreatPower* owner) {
-  this->IMinister(owner);
-  field10 = 0;
-  field12 = 0;
-  thresholdA = 0;
-  thresholdB = 0;
-  thresholdC = 0;
-  thresholdD = 0;
-  for (int i = 0; i < 0x1e; ++i) {
-    orderWeightTableB[i] = 0;
-    recruitOrderCountByType[i] = 0;
-  }
+void TNapoleonMinister::INapoleonMinister(TGreatPower* owner) {
+  IDefenseMinister(owner);
   thresholdC = 10;
   thresholdA = 0x32;
   thresholdB = 0;
@@ -480,18 +455,8 @@ void TDefenseMinister::InitializeOrderArrayPreset50_0_10_50(TGreatPower* owner) 
 }
 
 // FUNCTION: IMPERIALISM 0x004ed890
-void TDefenseMinister::InitializeOrderArrayPreset10_10_10_50(TGreatPower* owner) {
-  this->IMinister(owner);
-  field10 = 0;
-  field12 = 0;
-  thresholdA = 0;
-  thresholdB = 0;
-  thresholdC = 0;
-  thresholdD = 0;
-  for (int i = 0; i < 0x1e; ++i) {
-    orderWeightTableB[i] = 0;
-    recruitOrderCountByType[i] = 0;
-  }
+void TBismarckMinister::IBismarckMinister(TGreatPower* owner) {
+  IDefenseMinister(owner);
   orderWeightTableB[2] = 0x23;
   thresholdA = 10;
   thresholdB = 10;
@@ -502,18 +467,8 @@ void TDefenseMinister::InitializeOrderArrayPreset10_10_10_50(TGreatPower* owner)
 }
 
 // FUNCTION: IMPERIALISM 0x004edb80
-void TDefenseMinister::InitializeOrderArrayPreset15_20_50_75(TGreatPower* owner) {
-  this->IMinister(owner);
-  field10 = 0;
-  field12 = 0;
-  thresholdA = 0;
-  thresholdB = 0;
-  thresholdC = 0;
-  thresholdD = 0;
-  for (int i = 0; i < 0x1e; ++i) {
-    orderWeightTableB[i] = 0;
-    recruitOrderCountByType[i] = 0;
-  }
+void TPirateMinister::IPirateMinister(TGreatPower* owner) {
+  IDefenseMinister(owner);
   thresholdA = 0xf;
   thresholdB = 0x14;
   thresholdC = 0x32;
@@ -524,18 +479,8 @@ void TDefenseMinister::InitializeOrderArrayPreset15_20_50_75(TGreatPower* owner)
 }
 
 // FUNCTION: IMPERIALISM 0x004ede60
-void TDefenseMinister::InitializeOrderArrayPreset20_10_10_50(TGreatPower* owner) {
-  this->IMinister(owner);
-  field10 = 0;
-  field12 = 0;
-  thresholdA = 0;
-  thresholdB = 0;
-  thresholdC = 0;
-  thresholdD = 0;
-  for (int i = 0; i < 0x1e; ++i) {
-    orderWeightTableB[i] = 0;
-    recruitOrderCountByType[i] = 0;
-  }
+void TDefenderMinister::IDefenderMinister(TGreatPower* owner) {
+  IDefenseMinister(owner);
   thresholdA = 0x14;
   thresholdB = 10;
   thresholdC = 10;
@@ -546,18 +491,8 @@ void TDefenseMinister::InitializeOrderArrayPreset20_10_10_50(TGreatPower* owner)
 }
 
 // FUNCTION: IMPERIALISM 0x004ee150
-void TDefenseMinister::InitializeOrderArrayPreset25_10_20_50(TGreatPower* owner) {
-  this->IMinister(owner);
-  field10 = 0;
-  field12 = 0;
-  thresholdA = 0;
-  thresholdB = 0;
-  thresholdC = 0;
-  thresholdD = 0;
-  for (int i = 0; i < 0x1e; ++i) {
-    orderWeightTableB[i] = 0;
-    recruitOrderCountByType[i] = 0;
-  }
+void TBullyMinister::IBullyMinister(TGreatPower* owner) {
+  IDefenseMinister(owner);
   thresholdA = 0x19;
   thresholdB = 10;
   thresholdC = 0x14;

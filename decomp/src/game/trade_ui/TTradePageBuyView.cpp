@@ -1,3 +1,4 @@
+#include "game/nation_domain_types.h"
 #include "game/trade_ui/TTradePageBuyView.h"
 
 #include "game/TList.h"
@@ -7,7 +8,7 @@
 #include "game/ui_widgets/TTradeMgr.h"
 #include "game/globals/global_types.h"
 #include "game/globals/shared_globals.h"
-#include "game/ui_core/quickdraw_rendering.h" // BuildUiTextStyleDescriptor
+#include "game/ui_core/quickdraw_rendering.h"
 #include "game/ui_text_label_helpers_decls.h"
 
 // FUNCTION: IMPERIALISM 0x00435610
@@ -26,7 +27,7 @@ void TTradePageBuyView::SetItem(short categorySlot) {
     return;
   }
   lastBuiltCategorySlot = categorySlot;
-  ResetPageLayout();
+  Clear();
 
   if (categorySlot != -1) {
     if (g_pTradeMgr->DidBidOn(categorySlot, g_pSimMgr->GetPlayerCountry()) ||
@@ -38,10 +39,10 @@ void TTradePageBuyView::SetItem(short categorySlot) {
       headerRow->SetTheJustification(1);
       TextStyle headerStyle;
       BuildUiTextStyleDescriptor(&headerStyle, 4, 0xc, 0x2b6a);
-      headerRow->SetTextLineStyleDescriptor(&headerStyle);
+      headerRow->SetTheTextStyle(&headerStyle);
       orderedEntries->AddTail(headerRow);
 
-      for (short nationSlot = 0; nationSlot < 0x17; ++nationSlot) {
+      for (short nationSlot = 0; nationSlot < kNationSlotCount; ++nationSlot) {
         if (g_pTradeMgr->DidBidOn(nationSlot, categorySlot)) {
           TTradeBidNationLine* row = new TTradeBidNationLine();
           int rowBounds[2];
@@ -53,7 +54,7 @@ void TTradePageBuyView::SetItem(short categorySlot) {
       }
     }
 
-    BuildPageLayout();
+    CalculatePageStarts();
     ShowPage(1);
   }
 

@@ -1,6 +1,5 @@
 //! Retail `TOceanDialog::Draw` indexed-pixel compositor.
 
-use super::map_interaction::{OceanViewport, StrategicSelection};
 use super::map_projection::{OCEAN_CELL_SIZE, OceanCell, OceanProjection, ProjectedTile};
 use super::{VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
 use bevy::prelude::{IRect, IVec2};
@@ -38,13 +37,13 @@ pub(super) struct OceanRenderAssets {
 }
 
 impl OceanRenderAssets {
-    pub(super) fn load(mut picture: impl FnMut(PictureId) -> IndexedPicture) -> Self {
+    pub(super) fn load(assets: &crate::RetailAssetsResource) -> Self {
         Self {
-            base_a: picture(PictureId::new(1422)),
-            base_b: picture(PictureId::new(1423)),
-            visited: picture(PictureId::new(807)),
+            base_a: assets.indexed_picture(PictureId::new(1422)),
+            base_b: assets.indexed_picture(PictureId::new(1423)),
+            visited: assets.indexed_picture(PictureId::new(807)),
             active: (0..21)
-                .map(|offset| picture(PictureId::new(1401).offset(offset)))
+                .map(|offset| assets.indexed_picture(PictureId::new(1401).offset(offset)))
                 .collect(),
         }
     }
@@ -56,18 +55,14 @@ impl OceanRenderAssets {
 
 pub(super) fn compose_ocean_raster(
     state: &GameState,
-    ocean: &OceanViewport,
-    selection: StrategicSelection,
-    hovered: Option<TileId>,
+    projection: &OceanProjection,
     assets: &OceanRenderAssets,
 ) -> IndexedPicture {
-    let projection = OceanProjection::new(state.map().geometry(), ocean);
     let cells = projection.visible_cells();
     let mut picture = draw_base_ownership_and_borders(state, &cells);
     draw_improvements(&mut picture, state, &cells, assets);
-    draw_unit_overlays(&mut picture, state, &projection, assets);
-    draw_routes(&mut picture, state, &projection);
-    draw_selection(&mut picture, state, &projection, selection, hovered);
+    draw_unit_overlays(&mut picture, state, projection, assets);
+    draw_routes(&mut picture, state, projection);
     picture
 }
 
@@ -237,15 +232,15 @@ fn draw_unit_overlays(
         blit_ocean_sprite(picture, &assets.base_a, 0xe0, origin);
     }
 
-    let mut drawn_provinces = Vec::new();
+    let mut drawn_provinces = ProvinceTable::<bool>::default();
     for (_, unit) in state.military_units() {
         let Some(province) = unit.stationed_province() else {
             continue;
         };
-        if drawn_provinces.contains(&province) {
+        if drawn_provinces[province] {
             continue;
         }
-        drawn_provinces.push(province);
+        drawn_provinces[province] = true;
         let Some(tile) = state.map().provinces[province].city_tile() else {
             continue;
         };
@@ -263,60 +258,6 @@ fn draw_unit_overlays(
             blit_ocean_sprite(picture, &assets.base_b, source_x - 1024, origin);
         }
     }
-}
-
-fn draw_selection(
-    picture: &mut IndexedPicture,
-    state: &GameState,
-    projection: &OceanProjection,
-    selection: StrategicSelection,
-    hovered: Option<TileId>,
-) {
-    let StrategicSelection::Civilian(Some(unit)) = selection else {
-        return;
-    };
-    let Some(hovered) = hovered else {
-        return;
-    };
-    let Some(civilian) = state.civilian_unit(unit) else {
-        return;
-    };
-    let action = state.civilian_tile_action(unit, hovered);
-    if matches!(
-        action,
-        CivilianTileAction::None | CivilianTileAction::Blocked | CivilianTileAction::SelectUnit
-    ) {
-        return;
-    }
-    draw_ocean_tile_frame(picture, projection, hovered);
-    if civilian.unit_type() != CivilianUnitKind::Engineer
-        || action != CivilianTileAction::EngineerSameTile
-        || state.map()[hovered].region.is_some()
-    {
-        return;
-    }
-    let owner = TileOwnerTag::from_nation(state.turn().active_nation);
-    for neighbor in state
-        .map()
-        .geometry()
-        .neighbors(hovered)
-        .into_iter()
-        .flatten()
-    {
-        let tile = state.map()[neighbor];
-        if tile.region.is_none()
-            && (tile.terrain == TerrainKind::Water || tile.owner_nation == Some(owner))
-        {
-            draw_ocean_tile_frame(picture, projection, neighbor);
-        }
-    }
-}
-
-fn draw_ocean_tile_frame(picture: &mut IndexedPicture, projection: &OceanProjection, tile: TileId) {
-    let Some(origin) = projection.tile_origin(tile) else {
-        return;
-    };
-    picture.frame_rect(ocean_cell(origin.x, origin.y), 0x20);
 }
 
 fn draw_ocean_borders(
@@ -535,6 +476,7 @@ fn draw_lower_edge(
 
 #[cfg(test)]
 mod tests {
+    use super::super::map_interaction::OceanViewport;
     use super::*;
     use crate::ui::test_support::{beginning_of_game_parts_with, strategic_map_beginning_context};
 

@@ -1,3 +1,4 @@
+#include "game/map_domain_types.h"
 #include "game/gfx/TAmbitApplication.h"
 #include "game/ui_tags_common.h"
 #include "game/ui_screens/TGameSetupPicture.h"
@@ -33,7 +34,7 @@ void TGameSetupPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEv
     return;
   }
 
-  unsigned int controlTag = static_cast<unsigned int>(sourceHandler->controlTag);
+  unsigned int controlTag = sourceHandler->controlTag;
   TurnEventCodeStorage postEventCode = -1;
 
   if (controlTag == kControlTagHigh) {
@@ -47,14 +48,14 @@ void TGameSetupPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEv
     postEventCode = EncodeTurnEventCode(kTurnEventLoadSave);
   } else if (controlTag == kControlTagMult) {
     g_pSfxPlaybackSystem->PlaySoundEffect(0x1b58, 0, 1);
-    g_pGameFlowState->EnsureGameFlowStateAndShowMultiplayerSetup();
+    g_pGameFlowState->ShowMultiplayerSetup();
   } else if (controlTag == kControlTagQuit) {
     g_pAmbitApplication->PostWmCloseToMainThreadWindow();
     // no PostTurnEventCodeMessage on this path (matches the original).
   } else if (controlTag == kControlTagPref) {
     postEventCode = EncodeTurnEventCode(kTurnEventGamePreferences);
   } else if (controlTag == kControlTagRand) {
-    short shiftState = static_cast<short>(GetAsyncKeyState(VK_SHIFT));
+    short shiftState = GetAsyncKeyState(VK_SHIFT);
     if ((shiftState & 0x8000) != 0 && g_bRandomMapDeveloperCheatFlag) {
       g_pSfxPlaybackSystem->PlaySoundEffect(0x232c, 0, 1);
       if (g_pGameFlowState == 0) {
@@ -72,11 +73,11 @@ void TGameSetupPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEv
         g_pGlobalMapState->IMapMgr();
       }
       g_pSimMgr->CreateSimObjects(true);
-      g_pGlobalMapState->AllocateAndResetTerrainAndCityScoreTables();
-      g_pGlobalMapState->LoadPoliticalMapRegionSubtypeTableFromResourceStream();
-      for (short tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
+      g_pGlobalMapState->InitializeMap();
+      g_pGlobalMapState->LoadRegionSubtypes();
+      for (short tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
         g_pGlobalMapState->AssignPictToTile(tileIndex);
-        g_pGlobalMapState->UpdateTileNeighborBorderInfluenceCounters(tileIndex, 0);
+        g_pGlobalMapState->UpdateBorderInfluence(tileIndex, 0);
       }
       postEventCode = EncodeTurnEventCode(kTurnEventMapEditor);
     } else {

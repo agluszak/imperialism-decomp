@@ -8,15 +8,14 @@
 #include "game/globals/global_types.h"
 #include "game/globals/shared_globals.h"
 
-// Slots 0x16-0x1f own bodies (honest stubs; slot ownership drives vtable matching).
 // FUNCTION: IMPERIALISM 0x004be150
-short TInteriorMinister::GetExteriorNeedFor(int arg) {
-  return static_cast<short>(arg);
+short TInteriorMinister::GetExteriorNeedFor(int resourceKind) {
+  return resourceKind;
 }
 
 // FUNCTION: IMPERIALISM 0x004be170
-short TInteriorMinister::GetHistoricalNeedFor(int arg) {
-  return static_cast<short>(arg);
+short TInteriorMinister::GetHistoricalNeedFor(int resourceKind) {
+  return resourceKind;
 }
 
 // FUNCTION: IMPERIALISM 0x004be190
@@ -27,7 +26,7 @@ IMPLEMENT_DYNCREATE(TInteriorMinister, TMinister)
 // FUNCTION: IMPERIALISM 0x004be250
 void TInteriorMinister::IInteriorMinister(TGreatPower* owner) {
   TMinister::IMinister(owner);
-  field10 = 0;
+  needTargetCursor = 0;
   field12 = 0;
   memset(persistedReservedTable, 0, sizeof(persistedReservedTable));
 }
@@ -35,7 +34,7 @@ void TInteriorMinister::IInteriorMinister(TGreatPower* owner) {
 // FUNCTION: IMPERIALISM 0x004be290
 void TInteriorMinister::ReadFrom(TStream* stream) {
   TMinister::ReadFrom(stream);
-  stream->ReadBytes(&field10, 2);
+  stream->ReadBytes(&needTargetCursor, 2);
   stream->ReadBytes(&field12, 2);
   stream->ReadBytes(&capabilityFlag14, 2);
   stream->ReadBytes(&capabilityFlag16, 2);
@@ -51,7 +50,7 @@ void TInteriorMinister::ReadFrom(TStream* stream) {
 // FUNCTION: IMPERIALISM 0x004be320
 void TInteriorMinister::WriteTo(TStream* stream) {
   TMinister::WriteTo(stream);
-  stream->WriteBytes(&field10, 2);
+  stream->WriteBytes(&needTargetCursor, 2);
   stream->WriteBytes(&field12, 2);
   stream->WriteBytes(&capabilityFlag14, 2);
   stream->WriteBytes(&capabilityFlag16, 2);
@@ -79,7 +78,7 @@ void TInteriorMinister::PleaseBuildLandUnit(short) {}
 // FUNCTION: IMPERIALISM 0x004be450
 void TInteriorMinister::SetParameters(short firstParameter, short secondParameter) {
   field12 = firstParameter;
-  field10 = secondParameter;
+  needTargetCursor = secondParameter;
 }
 
 // FUNCTION: IMPERIALISM 0x004be480
@@ -118,7 +117,7 @@ void TInteriorMinister::SetCityPolicies() {
     if (capRemaining == 0) {
       break;
     }
-    short needIndex = g_aInteriorMinisterNeedPriorityOrder_00696408[i];
+    short needIndex = g_aInteriorMinisterNeedPriorityOrder[i];
     ++i;
     short current = greatPower->needCurrentByType[needIndex];
     short value = (current <= capRemaining) ? current : capRemaining;
@@ -160,8 +159,8 @@ void TInteriorMinister::FillOrders() {
 }
 
 // FUNCTION: IMPERIALISM 0x004be650
-char TInteriorMinister::DoIncreasedTransport() {
-  char result = 0;
+bool TInteriorMinister::DoIncreasedTransport() {
+  bool result = 0;
   if (greatPower->GetMerchantCapacity() == 0) {
     result = greatPower->IncreaseMerchantMarine();
   }
@@ -170,14 +169,12 @@ char TInteriorMinister::DoIncreasedTransport() {
 
 // FUNCTION: IMPERIALISM 0x004be690
 void TInteriorMinister::AdvanceNeedTargetRoundRobin() {
-  greatPower->TryIncrementNationResourceNeedTargetTowardCurrent(field10);
-  ++field10;
-  if (field10 > 4) {
-    field10 = 0;
+  greatPower->RaiseNeedTarget(needTargetCursor);
+  ++needTargetCursor;
+  if (needTargetCursor > 4) {
+    needTargetCursor = 0;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004be6d0
-void TInteriorMinister::MakeNewCity(TCity* city) {
-  (void)city;
-}
+void TInteriorMinister::MakeNewCity(TCity* city) {}

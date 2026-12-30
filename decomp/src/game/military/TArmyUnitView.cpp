@@ -47,13 +47,13 @@ void TArmyUnitView::Draw(RECT* rectBuffer) {
   CString unitTypeName;
   CString descriptor;
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xc, 0);
+  ApplyTextStyle(0, 0xc, 0);
   SetQuickDrawColorAndSyncGlobals(0x1c474b);
-  unitTypeName = militaryUnit->name24;
+  unitTypeName = militaryUnit->name;
   SetQuickDrawTextOriginWithContextOffset(0x40, 0x10);
   DrawTextWithCachedQuickDrawStyleState(&unitTypeName);
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(2, 9, 0);
+  ApplyTextStyle(2, 9, 0);
   SetQuickDrawColorAndSyncGlobals(0x1c474b);
   int unitTypeCode = militaryUnit->unitOrder;
   if (unitTypeCode == 0xe) {
@@ -65,19 +65,20 @@ void TArmyUnitView::Draw(RECT* rectBuffer) {
   DrawTextWithCachedQuickDrawStyleState(&descriptor);
   SetQuickDrawFillColor(0);
 
-  short level = militaryUnit->strength34;
-  short sVar1 = level / 0x19 + 1;
-  if (sVar1 > 0x14) {
-    sVar1 = 0x14;
+  short level = militaryUnit->strength;
+  short barLength = level / 25 + 1;
+  if (barLength > 0x14) {
+    barLength = 0x14;
   }
   // Level-bucket row within the icon strip: <5 -> row 0x1a, 5-14 -> row 18, >14 -> row 10.
-  short sVar2 = (sVar1 < 5) ? 0x1a : ((sVar1 > 0xe) ? 10 : 18);
+  short barSpriteRow = (barLength < 5) ? 0x1a : ((barLength > 0xe) ? 10 : 18);
 
-  TQuickDrawBlitSurface* iconStripSurface = g_pMacViewMgr->atlas694[0]->GetBlitSurface();
+  TQuickDrawBlitSurface* iconStripSurface =
+      g_pMacViewMgr->tileOverlayStripWorlds[0]->GetBlitSurface();
 
   {
-    RECT srcRect = {0, sVar2, sVar1 * 4 - 1, sVar2 + 7};
-    RECT dstRect = {0x43, 0x26, sVar1 * 4 + 0x42, 0x2d};
+    RECT srcRect = {0, barSpriteRow, barLength * 4 - 1, barSpriteRow + 7};
+    RECT dstRect = {0x43, 0x26, barLength * 4 + 0x42, 0x2d};
     UpdatePaletteIndexWithDefaultFallback(0x10);
     BlitRectWithOptionalTransparency(iconStripSurface,
                                      g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &srcRect,
@@ -91,7 +92,7 @@ void TArmyUnitView::Draw(RECT* rectBuffer) {
   DrawCenteredGuideLineOnMapDc(0x93, 0x21);
 
   short xpPercent = militaryUnit->experiencePercent;
-  short barWidth = (xpPercent / 100) * 0xb;
+  short barWidth = (xpPercent / 100) * 11;
   if (xpPercent % 100 > 0x31) {
     barWidth += 5;
   }
@@ -129,34 +130,32 @@ void TArmyUnitView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
     RECT invalidateRect = {0x40, 0x18, 0x108, 0x24};
     InvalidateCityDialogRectRegion(&invalidateRect, 1);
 
-    TMapUberPicture* mapPicture = g_pViewMgr->mapUberPictureF0;
+    TMapUberPicture* mapPicture = g_pViewMgr->mapUberPicture;
     TView* activeToolbar = mapPicture->categoryPages[mapPicture->activeUnitCategoryIndex];
-    if (activeToolbar != nullptr) {
+    if (activeToolbar != NULL) {
       unsigned int arrowTag =
           kControlTagArmyRatioFirst + g_awTacticalUnitCategoryCodeBySlot[militaryUnit->orderType];
       TNumberedArrowButton* arrow =
-          static_cast<TNumberedArrowButton*>(activeToolbar->ResolveControlByTag(arrowTag));
-      arrow->SetValue(static_cast<short>(arrow->value84 + availableCountDelta), true);
-      g_pViewMgr->RefreshMainViewNationIndicatorForCurrentTurnEvent();
+          static_cast<TNumberedArrowButton*>(activeToolbar->FindSubView(arrowTag));
+      arrow->SetValue(static_cast<short>(arrow->number + availableCountDelta), true);
+      g_pViewMgr->RefreshNationIndicator();
     }
   } else if (sourceHandler->controlTag == kControlTagUpgr) {
     if (militaryUnit->Upgrade()) {
       TView* sourceView = static_cast<TView*>(sourceHandler);
       sourceView->Show(0, 1);
-      SetControlHoverHelpTextAltEntry(CString(g_pMiniCivSharedText_0064cb18), sourceView);
+      SetControlHoverHelpTextAltEntry(CString(g_pMiniCivSharedText), sourceView);
 
-      TArmyCheckBox* checkControl =
-          static_cast<TArmyCheckBox*>(ResolveControlByTag(kControlTagChec));
+      TArmyCheckBox* checkControl = static_cast<TArmyCheckBox*>(FindSubView(kControlTagChec));
       checkControl->AssertValid();
       checkControl->iconStripHorizontalOffset =
-          (checkControl->checkedFrameOffsetApplied8c + militaryUnit->orderType * 2) << 6;
+          (checkControl->checkedFrameOffsetApplied + militaryUnit->orderType * 2) << 6;
       checkControl->RefreshControl();
 
-      TStaticText* tbr1 = static_cast<TStaticText*>(
-          g_pDisplayMgr->activeDialog->ResolveControlByTag(kControlTagTbr1));
+      TStaticText* tbr1 =
+          static_cast<TStaticText*>(g_pDisplayMgr->activeDialog->FindSubView(kControlTagTbr1));
       tbr1->AssertValid();
-      tbr1->SetJustification(static_cast<short>(g_pSimMgr->GetPlayerCountry()),
-                                            false);
+      tbr1->SetJustification(static_cast<short>(g_pSimMgr->GetPlayerCountry()), false);
     } else {
       CString msg;
       g_pSimMgr->GetString(0x2745, 3, &msg);
@@ -170,37 +169,36 @@ void TArmyUnitView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
 
 // FUNCTION: IMPERIALISM 0x004a9ca0
 void TArmyUnitView::RenameUnit() {
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventNameUnit));
-  if (node == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUArmyViews_00695858, 0x204);
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventNameUnit);
+  if (node == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUArmyViews, 0x204);
   }
 
   TextStyle style;
   BuildUiTextStyleDescriptor(&style, 0, 0xc, 0x2b6a);
 
-  TStaticText* titleControl = static_cast<TStaticText*>(node->ResolveControlByTag(kControlTagTitl));
+  TStaticText* titleControl = static_cast<TStaticText*>(node->FindSubView(kControlTagTitl));
   titleControl->AssertValid();
   titleControl->SetTextWithStrListID(0x2746, 1, true);
-  titleControl->textStyle78 = style;
+  titleControl->textStyle = style;
 
-  TEditText* nameControl = static_cast<TEditText*>(node->ResolveControlByTag(kControlTagName));
+  TEditText* nameControl = static_cast<TEditText*>(node->FindSubView(kControlTagName));
   nameControl->AssertValid();
   nameControl->maxCharacterCount = 0x18;
   CString editedName;
-  editedName = militaryUnit->name24;
+  editedName = militaryUnit->name;
   nameControl->InitDialogWindowAndSyncTitleIfChanged(&editedName, 1);
-  nameControl->textStyle78 = style;
+  nameControl->textStyle = style;
 
   node->SetModality(true);
   TDialogBehavior* behavior = node->GetDialogBehavior();
-  if (behavior != nullptr) {
+  if (behavior != NULL) {
     behavior->defaultCommandCode = kControlTagOkay; // 'okay'
   }
   int modalResult = node->PoseModally();
   nameControl->GetCurrentText(&editedName);
   if (modalResult != kControlTagCncl) {
-    militaryUnit->name24 = editedName;
+    militaryUnit->name = editedName;
   }
   RefreshControl();
 }

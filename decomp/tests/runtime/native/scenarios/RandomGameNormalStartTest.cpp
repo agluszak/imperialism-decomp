@@ -62,12 +62,12 @@ private:
     JsonArray provinces;
     for (int id = 0; id < 0x180; ++id) {
       Province& province = g_pGlobalMapState->cityScoreTable[id];
-      if (province.linkedTileIndices42[0] == -1) {
+      if (province.linkedTileIndices[0] == -1) {
         continue;
       }
       JsonObject row;
       row.Set("id", id);
-      CString hex = HexRetailText(province.cityNameA4);
+      CString hex = HexRetailText(province.cityName);
       row.Set("name_hex", static_cast<LPCSTR>(hex));
       provinces.Add(row.Release());
     }
@@ -80,7 +80,7 @@ private:
         continue;
       }
       CString name;
-      country->LoadNationDisplayNameSharedRefFromField8(&name);
+      country->GetName(&name);
       JsonObject row;
       row.Set("slot", slot);
       CString hex = HexRetailText(name);
@@ -92,10 +92,10 @@ private:
     MarkScriptStep("capture_random_zone_names");
     JsonArray zones;
     TZone* zone = g_pMapActionContextListHead;
-    for (int count = 0; zone != 0 && count < 0x70; ++count, zone = zone->prev18) {
+    for (int count = 0; zone != 0 && count < 0x70; ++count, zone = zone->prevZone) {
       JsonObject row;
-      row.Set("ordinal", static_cast<int>(zone->contextOrdinal14));
-      row.Set("status_code", static_cast<int>(zone->statusCode04));
+      row.Set("ordinal", static_cast<int>(zone->contextOrdinal));
+      row.Set("status_code", static_cast<int>(zone->statusCode));
       CString hex = HexRetailText(zone->displayName);
       row.Set("display_name_hex", static_cast<LPCSTR>(hex));
       zones.Add(row.Release());

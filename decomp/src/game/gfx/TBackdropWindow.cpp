@@ -21,6 +21,7 @@ TBackdropWindow::TBackdropWindow() : CWnd() {}
 TBackdropWindow::~TBackdropWindow() {
   g_pActiveBackdropWindow = NULL;
 }
+
 // FUNCTION: IMPERIALISM 0x0049cc60
 void CreateBackdropWindowIfSplashEnabled(CWnd* parent) {
   if (!g_cachedShowSplashFlag || g_pActiveBackdropWindow != NULL) {
@@ -47,9 +48,9 @@ void CreateBackdropWindowIfSplashEnabled(CWnd* parent) {
   }
 
   if (window->m_hWnd == NULL) {
-    if (g_pActiveBackdropWindow != NULL) {
-      delete g_pActiveBackdropWindow;
-    }
+
+    delete g_pActiveBackdropWindow;
+
     g_pActiveBackdropWindow = NULL;
     return;
   }
@@ -75,7 +76,7 @@ void RefreshBackdropOnInputMessages(MSG* msg) {
 }
 
 // FUNCTION: IMPERIALISM 0x0049ce90
-void TBackdropWindow::InitializeDefaultBackdropWindowFromBmp3B6(CWnd* parent) {
+void TBackdropWindow::InitializeBackdrop(CWnd* parent) {
   m_backdropBmp = g_pResourceMgr->LoadBmpResourceByIdCached(0x3b6);
   if (m_backdropBmp == NULL) {
     return;
@@ -108,7 +109,7 @@ void TBackdropWindow::PostNcDestroy() {
   delete this;
   g_pActiveBackdropWindow = NULL;
 
-  static_cast<CMainFrame*>(AfxGetMainWnd())->ConfigureTopLevelWindowStyleAndPlacement(0x280, 0x1e0);
+  static_cast<CMainFrame*>(AfxGetMainWnd())->ConfigureFrameWindow(0x280, 0x1e0);
   AfxGetMainWnd()->SetWindowPos(NULL, 0, 0, 0, 0, 5);
 
   delete g_pBackdropWaitCursor;
@@ -140,7 +141,6 @@ void TBackdropWindow::OnPaint() {
 
 // FUNCTION: IMPERIALISM 0x0049d240
 void TBackdropWindow::OnTimer(UINT timerId) {
-  (void)timerId;
   DestroyWindow();
   AfxGetMainWnd()->UpdateWindow();
 }

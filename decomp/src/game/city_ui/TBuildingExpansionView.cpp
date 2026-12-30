@@ -39,24 +39,23 @@ void TBuildingExpansionView::StuffValues(short buildingSlotId, TCity* city,
   CString capacityValue;
   CString capacityTemplate;
 
-  this->buildingSlotId90 = buildingSlotId;
-  this->city94 = city;
-  this->productionView98 = productionView;
+  this->buildingSlotId = buildingSlotId;
+  this->city = city;
+  this->productionView = productionView;
 
   // Current capacity, formatted below into the 'capT' label.
   short currentCapacity = city->GetMaxBuildingCapacity(buildingSlotId);
 
   // Building picture = next-level tier + per-slot picture base, refreshed immediately.
-  this->SetPictureRsrcID(
-      static_cast<short>(city94->GetNextBuildingLevel(buildingSlotId) +
-                         (buildingSlotId + 0x73a) * 5),
-      1);
+  SetPictureRsrcID(static_cast<short>(this->city->GetNextBuildingLevel(buildingSlotId) +
+                                      (buildingSlotId + 0x73a) * 5),
+                   1);
 
   // 'name' localized building title (string group 0x2719, indexed by slot).
   BuildUiTextStyleDescriptor(&style.desc, 0, 0xc, 0x2b67);
   TStaticText* nameCtrl =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('n', 'a', 'm', 'e')));
-  if (nameCtrl == nullptr) {
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('n', 'a', 'm', 'e')));
+  if (nameCtrl == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0xa78);
   }
   nameCtrl->InstallTextStyle(style.desc, 0);
@@ -66,8 +65,8 @@ void TBuildingExpansionView::StuffValues(short buildingSlotId, TCity* city,
 
   // 'cost' localized label (string group 0x2738, index 0x14).
   TStaticText* costCtrl =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('c', 'o', 's', 't')));
-  if (costCtrl == nullptr) {
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('c', 'o', 's', 't')));
+  if (costCtrl == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0xa7f);
   }
   costCtrl->InstallTextStyle(style.desc, 0);
@@ -77,7 +76,7 @@ void TBuildingExpansionView::StuffValues(short buildingSlotId, TCity* city,
 
   // 'capT' capacity label: expand the bracket template (0x2738/0x10) with the numeric value.
   TStaticText* capTCtrl =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('c', 'a', 'p', 'T')));
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('c', 'a', 'p', 'T')));
   capacityValue.Format(g_szDecimalFormat, currentCapacity);
   g_pSimMgr->GetString(0x2738, 0x10, &capacityTemplate);
   scanBracketExpressions(g_pSimMgr, &textBuffer, static_cast<LPCSTR>(capacityTemplate),
@@ -88,21 +87,21 @@ void TBuildingExpansionView::StuffValues(short buildingSlotId, TCity* city,
 
   // 'warn' label — configured (or hidden) below depending on the upgrade-queued check.
   TStaticText* warnCtrl =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('w', 'a', 'r', 'n')));
-  if (warnCtrl == nullptr) {
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('w', 'a', 'r', 'n')));
+  if (warnCtrl == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0xa95);
   }
 
-  TProductionOrder* order = city94->trailingOrderSlots[buildingSlotId90 + 2];
-  if (order == nullptr) {
+  TProductionOrder* order = this->city->trailingOrderSlots[this->buildingSlotId + 2];
+  if (order == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0xa97);
   }
 
   // Probe whether the full upgrade quantity is achievable, then restore the order.
   short originalQuantity = order->quantity;
-  short buildingType = static_cast<short>(city94->GetBuildingType(buildingSlotId90));
+  short buildingType = this->city->GetBuildingType(this->buildingSlotId);
   short needed =
-      static_cast<short>(city94->GetMaxBuildingCapacity(buildingSlotId90) - buildingType);
+      static_cast<short>(this->city->GetMaxBuildingCapacity(this->buildingSlotId) - buildingType);
   bool upgradeQueued = order->SetQuantity(needed);
   order->SetQuantity(originalQuantity);
 
@@ -116,8 +115,8 @@ void TBuildingExpansionView::StuffValues(short buildingSlotId, TCity* city,
     warnCtrl->Show(1, 0);
 
     TControl* okayCtrl =
-        static_cast<TControl*>(ResolveControlByTag(IMPERIALISM_FOURCC('o', 'k', 'a', 'y')));
-    if (okayCtrl == nullptr) {
+        static_cast<TControl*>(FindSubView(IMPERIALISM_FOURCC('o', 'k', 'a', 'y')));
+    if (okayCtrl == NULL) {
       FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0xaac);
     }
     okayCtrl->Show(0, 0);
@@ -128,36 +127,34 @@ void TBuildingExpansionView::StuffValues(short buildingSlotId, TCity* city,
   }
 
   // Route the cancel button and OK button through command tag 0x22.
-  TControl* cnclCtrl =
-      static_cast<TControl*>(ResolveControlByTag(IMPERIALISM_FOURCC('c', 'n', 'c', 'l')));
-  if (cnclCtrl == nullptr) {
+  TControl* cnclCtrl = static_cast<TControl*>(FindSubView(IMPERIALISM_FOURCC('c', 'n', 'c', 'l')));
+  if (cnclCtrl == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0xab7);
   }
-  cnclCtrl->eventNumber60 = 0x22;
+  cnclCtrl->eventNumber = 0x22;
 
   TPictureButton* okButton =
-      static_cast<TPictureButton*>(ResolveControlByTag(IMPERIALISM_FOURCC('o', 'k', 'a', 'y')));
+      static_cast<TPictureButton*>(FindSubView(IMPERIALISM_FOURCC('o', 'k', 'a', 'y')));
   okButton->AssertValid();
-  okButton->eventNumber60 = 0x22;
-  okButton->timingWord92 = 0xbc7;
+  okButton->eventNumber = 0x22;
+  okButton->clickSoundId = 0xbc7;
 }
 
 // FUNCTION: IMPERIALISM 0x004cebb0
 void TBuildingExpansionView::DoClosingAction(unsigned long dialogActionTag) {
-  TProductionOrder* order = city94->trailingOrderSlots[buildingSlotId90 + 2];
+  TProductionOrder* order = city->trailingOrderSlots[buildingSlotId + 2];
   if (order == 0) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0xac6);
   }
   if (dialogActionTag == kControlTagOkay) { // 'okay'
-    short previousBuildingType = static_cast<short>(city94->GetBuildingType(buildingSlotId90));
-    order->SetQuantity(static_cast<short>(city94->GetMaxBuildingCapacity(buildingSlotId90) -
-                                          previousBuildingType));
+    short previousBuildingType = city->GetBuildingType(buildingSlotId);
+    order->SetQuantity(
+        static_cast<short>(city->GetMaxBuildingCapacity(buildingSlotId) - previousBuildingType));
   } else if (order->quantity > 0) {
     order->SetQuantity(0);
   }
 
-  productionView98->SetBuildingPicture(
-      buildingSlotId90, static_cast<short>(city94->GetBuildingType(buildingSlotId90)));
-  productionView98->UpdateToolbar();
-  productionView98->RefreshControl();
+  productionView->SetBuildingPicture(buildingSlotId, city->GetBuildingType(buildingSlotId));
+  productionView->UpdateToolbar();
+  productionView->RefreshControl();
 }

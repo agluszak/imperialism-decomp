@@ -53,29 +53,29 @@ enum FortWallEdgeKind {
 // FUNCTION: IMPERIALISM 0x005a9d90
 void TTacArmyView::StuffValues(int compositionClass, TArmyBattle* battle) {
   int savedFlags = 0;
-  tileWidthPx = g_tacticalTileSize_006A5430.cx;
-  tileRowHeightPx = g_tacticalTileSize_006A5430.cy;
-  unitSpriteCellWidth = g_tacticalUnitSpriteCellSize_006A5498.cx;
-  unitSpriteCellHeight = g_tacticalUnitSpriteCellSize_006A5498.cy;
+  tileWidthPx = g_tacticalTileSize.cx;
+  tileRowHeightPx = g_tacticalTileSize.cy;
+  unitSpriteCellWidth = g_tacticalUnitSpriteCellSize.cx;
+  unitSpriteCellHeight = g_tacticalUnitSpriteCellSize.cy;
   tileColumnsPerRow = 0x1d;
   // Release order in the original: +0x64, +0x68, +0xbc, +0x6c, +0x70, +0x74.
-  if (battlefieldSurface64 != 0) {
-    g_pDisplayMgr->RemoveGWorld(battlefieldSurface64);
+  if (battlefieldSurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(battlefieldSurface);
   }
-  if (unitSpriteAtlasSurface68 != 0) {
-    g_pDisplayMgr->RemoveGWorld(unitSpriteAtlasSurface68);
+  if (unitSpriteAtlasSurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(unitSpriteAtlasSurface);
   }
-  if (unitSpriteScratchSurfaceBC != 0) {
-    g_pDisplayMgr->RemoveGWorld(unitSpriteScratchSurfaceBC);
+  if (unitSpriteScratchSurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(unitSpriteScratchSurface);
   }
-  if (fortLevelAtlasSurface6C != 0) {
-    g_pDisplayMgr->RemoveGWorld(fortLevelAtlasSurface6C);
+  if (fortLevelAtlasSurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(fortLevelAtlasSurface);
   }
-  if (tileScratchSurface70 != 0) {
-    g_pDisplayMgr->RemoveGWorld(tileScratchSurface70);
+  if (tileScratchSurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(tileScratchSurface);
   }
-  if (effectAtlasSurface74 != 0) {
-    g_pDisplayMgr->RemoveGWorld(effectAtlasSurface74);
+  if (effectAtlasSurface != 0) {
+    g_pDisplayMgr->RemoveGWorld(effectAtlasSurface);
   }
 
   TQuickDrawSurfaceContext* savedContext;
@@ -83,18 +83,18 @@ void TTacArmyView::StuffValues(int compositionClass, TArmyBattle* battle) {
   RECT bounds;
   RECT overlayBounds;
   bounds.top = 0;
-  bounds.right = g_tacticalBattlefieldSurfaceSize_006A5448.cx;
+  bounds.right = g_tacticalBattlefieldSurfaceSize.cx;
   bounds.left = 0;
-  bounds.bottom = g_tacticalBattlefieldSurfaceSize_006A5448.cy;
-  g_pDisplayMgr->MakeNewGWorld(battlefieldSurface64, 8, bounds);
+  bounds.bottom = g_tacticalBattlefieldSurfaceSize.cy;
+  g_pDisplayMgr->MakeNewGWorld(battlefieldSurface, 8, bounds);
   TBitmapResourceLoader** loaderHandle =
       CreateBitmapResourceLoaderHandle(static_cast<unsigned short>(compositionClass + 0xf0a));
-  SetGWorld(battlefieldSurface64, savedFlags);
-  LockPixels(GetGWorldPixMap(battlefieldSurface64));
+  SetGWorld(battlefieldSurface, savedFlags);
+  LockPixels(GetGWorldPixMap(battlefieldSurface));
   QDLoadResource(loaderHandle);
   TBitmapResourceLoader* loader = *loaderHandle;
   if (loader != 0) {
-    loader->EnsureBitmapResourceLoadedAndCopyRectSize();
+    loader->LoadBitmapBounds();
     loader->flags |= 1;
     ResetQuickDrawStrokeState();
     BlitBitmapResourceLoaderToActiveDc(loaderHandle, &bounds);
@@ -103,43 +103,42 @@ void TTacArmyView::StuffValues(int compositionClass, TArmyBattle* battle) {
     loader->flags &= 0xfe;
     delete loader;
     delete loaderHandle;
-    UnlockPixels(GetGWorldPixMap(battlefieldSurface64));
+    UnlockPixels(GetGWorldPixMap(battlefieldSurface));
     SetGWorld(savedContext, savedFlags);
 
-    if (battle->fortLevel49 != 0) {
-      TQuickDrawSurfaceContext* fortStripSurface =
-          LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0xf0e);
+    if (battle->fortLevel != 0) {
+      TQuickDrawSurfaceContext* fortStripSurface = LoadBitmapSurface(0xf0e);
       bounds.left = 0;
       bounds.top = 0;
       bounds.right = 0x11e;
       bounds.bottom = 0x1c2;
-      overlayBounds.left = g_tacticalBattlefieldSurfaceSize_006A5448.cx - 0x11e;
+      overlayBounds.left = g_tacticalBattlefieldSurfaceSize.cx - 0x11e;
       overlayBounds.top = 0;
-      overlayBounds.right = g_tacticalBattlefieldSurfaceSize_006A5448.cx;
+      overlayBounds.right = g_tacticalBattlefieldSurfaceSize.cx;
       overlayBounds.bottom = 0x1c2;
       ResetQuickDrawStrokeState();
       UpdatePaletteIndexWithDefaultFallback(0x13);
       SetQuickDrawFillColorFromPaletteIndex(0);
       BlitRectWithOptionalTransparency(fortStripSurface->GetBlitSurface(),
-                                       battlefieldSurface64->GetBlitSurface(), &bounds,
+                                       battlefieldSurface->GetBlitSurface(), &bounds,
                                        &overlayBounds, 0);
       g_pDisplayMgr->RemoveGWorld(fortStripSurface);
     }
 
-    unitSpriteAtlasSurface68 = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0xee2);
-    short fortLevel = battle->fortLevel49;
-    fortLevelAtlasSurface6C = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(
-        static_cast<unsigned short>(fortLevel != 0 ? fortLevel + 0xee6 : 0xee7));
-    effectAtlasSurface74 = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0xeeb);
+    unitSpriteAtlasSurface = LoadBitmapSurface(0xee2);
+    short fortLevel = battle->fortLevel;
+    fortLevelAtlasSurface =
+        LoadBitmapSurface(static_cast<unsigned short>(fortLevel != 0 ? fortLevel + 0xee6 : 0xee7));
+    effectAtlasSurface = LoadBitmapSurface(0xeeb);
 
     bounds.right = tileWidthPx;
     bounds.bottom = tileRowHeightPx;
     bounds.left = 0;
     bounds.top = 0;
-    g_pDisplayMgr->MakeNewGWorld(tileScratchSurface70, 8, bounds);
+    g_pDisplayMgr->MakeNewGWorld(tileScratchSurface, 8, bounds);
 
     hoveredTileIndex = -1;
-    tacticalBattle60 = battle;
+    tacticalBattle = battle;
     battlefieldColumnCount = static_cast<short>(battle->battlefieldColumnCount);
     scrollableContentWidth =
         static_cast<short>((battle->battlefieldColumnCount + 1) * static_cast<short>(tileWidthPx));
@@ -147,29 +146,28 @@ void TTacArmyView::StuffValues(int compositionClass, TArmyBattle* battle) {
                                                   static_cast<short>(tileWidthPx));
 
     TTacticalToolbar* toolbar =
-        static_cast<TTacticalToolbar*>(ownerContext->ResolveControlByTag(kControlTagTool));
+        static_cast<TTacticalToolbar*>(ownerContext->FindSubView(kControlTagTool));
     if (toolbar == 0) {
-      FailNilPointerWithAssert(s_SourcePathUTacViews_00699FF4, 0x497);
+      FailNilPointerWithAssert(s_SourcePathUTacViews, 0x497);
     }
-    toolbar->battle88 = battle;
-    toolbar->unitSpriteAtlasSurface94 = unitSpriteAtlasSurface68;
-    toolbar->UpdateTacticalCurrentUnitControlAndDialogLabel(tacticalBattle60->selectedUnit1c);
+    toolbar->battle = battle;
+    toolbar->unitSpriteAtlasSurface = unitSpriteAtlasSurface;
+    toolbar->ShowCurrentUnit(tacticalBattle->selectedUnit);
     toolbar->SetActionMode(0);
-    toolbarD0 = toolbar;
+    this->toolbar = toolbar;
 
-    TPicture* coatControl =
-        static_cast<TPicture*>(ownerContext->ResolveControlByTag(kControlTagCoat));
+    TPicture* coatControl = static_cast<TPicture*>(ownerContext->FindSubView(kControlTagCoat));
     coatControl->AssertValid();
     coatControl->SetPictureRsrcID(
-        static_cast<short>(
-            tacticalBattle60->players[tacticalBattle60->currentSideC]->nationIndex1C + 0xea6),
+        static_cast<short>(tacticalBattle->players[tacticalBattle->currentSide]->nationIndex +
+                           0xea6),
         1);
 
     overlayBounds.left = 0;
     overlayBounds.right = unitSpriteCellWidth * 2;
     overlayBounds.top = 0;
     overlayBounds.bottom = unitSpriteCellHeight * 3;
-    g_pDisplayMgr->MakeNewGWorld(unitSpriteScratchSurfaceBC, 8, overlayBounds);
+    g_pDisplayMgr->MakeNewGWorld(unitSpriteScratchSurface, 8, overlayBounds);
     RefreshControl();
     GetWindow()->ForceRedraw();
   }
@@ -186,9 +184,9 @@ void TTacArmyView::Draw(RECT* rectBuffer) {
   GetGWorld(&savedContext, &savedFlags);
   SetGWorld(g_pPrimaryRenderSurfaceContext, savedFlags);
   LockPixels(GetGWorldPixMap(g_pPrimaryRenderSurfaceContext));
-  LockPixels(GetGWorldPixMap(battlefieldSurface64));
+  LockPixels(GetGWorldPixMap(battlefieldSurface));
 
-  battlefieldOriginOffsetX = static_cast<short>((0x1d - tacticalBattle60->battlefieldColumnCount) *
+  battlefieldOriginOffsetX = static_cast<short>((0x1d - tacticalBattle->battlefieldColumnCount) *
                                                 static_cast<short>(tileWidthPx));
   int sourceOffsetX = battlefieldOriginOffsetX + viewOriginX;
 
@@ -214,9 +212,9 @@ void TTacArmyView::Draw(RECT* rectBuffer) {
   backdropDstRect.bottom = clipRect.bottom;
 
   // Bottom-up DIB flip, same idiom as TFocusAnimation.cpp.
-  if (battlefieldSurface64->blitSurface.surfaceDib != 0) {
+  if (battlefieldSurface->blitSurface.surfaceDib != 0) {
     int backdropHeight =
-        battlefieldSurface64->blitSurface.surfaceDib->m_pInfoHeader->bmiHeader.biHeight;
+        battlefieldSurface->blitSurface.surfaceDib->m_pInfoHeader->bmiHeader.biHeight;
     if (backdropHeight < 1) {
       backdropHeight = -backdropHeight;
     }
@@ -232,16 +230,16 @@ void TTacArmyView::Draw(RECT* rectBuffer) {
     OffsetRect(&backdropDstRect, 0, (primaryHeight - backdropDstRect.top) - backdropDstRect.bottom);
   }
   // Backdrop: battlefield surface -> primary render surface.
-  BlitRectWithOptionalTransparency(battlefieldSurface64->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(battlefieldSurface->GetBlitSurface(),
                                    g_pPrimaryRenderSurfaceContext->GetBlitSurface(),
                                    &backdropSrcRect, &backdropDstRect, 0);
 
-  if (tacticalBattle60 != 0) {
+  if (tacticalBattle != 0) {
     // Save/restore the QuickDraw clip around the per-tile pass.
     CTemporaryRegion savedClip;
     GetClip(savedClip.tempRgn);
     TacticalTileIndex tileIndex;
-    for (tileIndex = 0; tileIndex < 0x1b3; tileIndex++) {
+    for (tileIndex = 0; tileIndex < 435; tileIndex++) {
       DrawTile(tileIndex, &clipRect);
     }
     SetClip(savedClip.tempRgn);
@@ -256,7 +254,7 @@ void TTacArmyView::Draw(RECT* rectBuffer) {
                                    &presentDstRect, 0);
   DoGlideAni();
   UnlockPixels(GetGWorldPixMap(g_pPrimaryRenderSurfaceContext));
-  UnlockPixels(GetGWorldPixMap(battlefieldSurface64));
+  UnlockPixels(GetGWorldPixMap(battlefieldSurface));
 }
 
 // FUNCTION: IMPERIALISM 0x005aa900
@@ -292,11 +290,11 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
   int paintRight = corners->right;
   int paintBottom = corners->bottom;
 
-  int hexRow = tileIndex / 0x1d;
+  int hexRow = tileIndex / 29;
   int rowParity = hexRow & 1;
-  int sideSlot = rowParity + (tileIndex % 0x1d) * 2;
+  int sideSlot = rowParity + (tileIndex % 29) * 2;
 
-  TacticalTileRecord* grid = tacticalBattle60->tileGrid4;
+  TacticalTileRecord* grid = tacticalBattle->tileGrid;
   short edgeKind = kFortWallEdgeNone;
   if (rowParity == 0) {
     if (tileIndex > 0) {
@@ -313,9 +311,9 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
   }
 
   if (((edgeKind == kFortWallEdgeEvenRowRight || edgeKind == kFortWallEdgeOddRow) &&
-       !tacticalBattle60->HasFortWallGarrison(tileIndex)) ||
+       !tacticalBattle->HasFortWallGarrison(tileIndex)) ||
       (edgeKind == kFortWallEdgeEvenRowLeft &&
-       !tacticalBattle60->HasFortWallGarrison(tileIndex - 1))) {
+       !tacticalBattle->HasFortWallGarrison(tileIndex - 1))) {
     wallBreached = true;
   }
   if (edgeKind != kFortWallEdgeNone) {
@@ -327,18 +325,17 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
     } else {
       wallNeighbor = tileIndex;
     }
-    if (tacticalBattle60->IsTacticalTileAtFortWallSectionSlot(wallNeighbor)) {
+    if (tacticalBattle->IsTacticalTileAtFortWallSectionSlot(wallNeighbor)) {
       gunSlotRow = true;
-      if (grid[wallNeighbor].occupant4 != 0) {
+      if (grid[wallNeighbor].occupant != 0) {
         gunSlotOccupied = true;
       }
     }
   }
 
-  if (tacticalBattle60->battleLive10 == 0 && hexRow > 0) {
+  if (tacticalBattle->battleLive == 0 && hexRow > 0) {
     g_pViewMgr->SetForeColor(0x35);
-    if (tacticalBattle60->ApplyGridColumnSelectionGuard(tileIndex) &&
-        grid[tileIndex].occupant4 == 0) {
+    if (tacticalBattle->ApplyGridColumnSelectionGuard(tileIndex) && grid[tileIndex].occupant == 0) {
       const int centerY = tileScreenRect.top + tileRowHeightPx / 2;
       const int centerX = tileScreenRect.left + tileWidthPx / 2;
       SetQuickDrawFillColor(0);
@@ -396,39 +393,39 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
     RECT dstRect = tileScreenRect;
     if ((mask & 0x80) != 0) {
       RECT fullSrc = {0, 0, tileWidthPx, tileRowHeightPx};
-      OffsetRectForSurfaceDibFlip(effectAtlasSurface74, &fullSrc);
+      OffsetRectForSurfaceDibFlip(effectAtlasSurface, &fullSrc);
       OffsetRectForSurfaceDibFlip(g_pActiveQuickDrawSurfaceContext, &dstRect);
-      BlitRectWithOptionalTransparency(&effectAtlasSurface74->blitSurface,
+      BlitRectWithOptionalTransparency(&effectAtlasSurface->blitSurface,
                                        &g_pActiveQuickDrawSurfaceContext->blitSurface, &fullSrc,
                                        &dstRect, 0x24, 0);
       dstRect = tileScreenRect;
     }
     RECT segSrc = {trenchSpriteBase, 0, trenchSpriteBase + tileWidthPx, tileRowHeightPx};
-    OffsetRectForSurfaceDibFlip(effectAtlasSurface74, &segSrc);
+    OffsetRectForSurfaceDibFlip(effectAtlasSurface, &segSrc);
     OffsetRectForSurfaceDibFlip(g_pActiveQuickDrawSurfaceContext, &dstRect);
-    BlitRectWithOptionalTransparency(&effectAtlasSurface74->blitSurface,
+    BlitRectWithOptionalTransparency(&effectAtlasSurface->blitSurface,
                                      &g_pActiveQuickDrawSurfaceContext->blitSurface, &segSrc,
                                      &dstRect, 0x24, 0);
     SetQuickDrawStrokeColor(0xffffff);
   }
 
-  // Adjacency for the trench-link pass below (0x005aaf53).
+  // Adjacency for the trench-link pass below.
   TacticalTileIndex tileNeighbors[6];
-  tacticalBattle60->GetNeighborList(tileIndex, tileNeighbors);
+  tacticalBattle->GetNeighborList(tileIndex, tileNeighbors);
 
   short fortCell = 0;
 
   if (grid[tileIndex].deployMark == 1) {
-    fortCell = ComputeTacticalUnitSpriteOrientationIndexByAdjacentType1Occupancy(tileIndex);
-    short fortSpriteCell = static_cast<short>(fortCell * 3);
+    fortCell = GetUnitFacing(tileIndex);
+    short fortSpriteCell = fortCell * 3;
     short fortSpriteX = fortSpriteCell * static_cast<short>(unitSpriteCellWidth);
     RECT fortSrc = {fortSpriteX, 0, fortSpriteX + unitSpriteCellWidth, tileRowHeightPx};
     RECT fortDst = tileScreenRect;
     ResetQuickDrawStrokeState();
     UpdatePaletteIndexWithDefaultFallback(0x10);
-    OffsetRectForSurfaceDibFlip(fortLevelAtlasSurface6C, &fortSrc);
+    OffsetRectForSurfaceDibFlip(fortLevelAtlasSurface, &fortSrc);
     OffsetRectForSurfaceDibFlip(g_pActiveQuickDrawSurfaceContext, &fortDst);
-    BlitRectWithOptionalTransparency(&fortLevelAtlasSurface6C->blitSurface,
+    BlitRectWithOptionalTransparency(&fortLevelAtlasSurface->blitSurface,
                                      &g_pActiveQuickDrawSurfaceContext->blitSurface, &fortSrc,
                                      &fortDst, 0x24, 0);
     SetQuickDrawStrokeColor(0xffffff);
@@ -436,28 +433,28 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
     TTacticalUnit* edgeUnit = 0;
     if (rowParity != 0) {
       if (fortCell == 1 || fortCell == 5) {
-        edgeUnit = grid[tileNeighbors[5]].occupant4;
+        edgeUnit = grid[tileNeighbors[5]].occupant;
       }
     } else if (fortCell == 2 || fortCell == 4) {
-      edgeUnit = grid[tileNeighbors[0]].occupant4;
+      edgeUnit = grid[tileNeighbors[0]].occupant;
     }
     if (edgeUnit != 0) {
       short edgeSpriteX =
-          static_cast<short>(edgeUnit->unitTypeC) * static_cast<short>(unitSpriteCellWidth);
+          static_cast<short>(edgeUnit->unitType) * static_cast<short>(unitSpriteCellWidth);
       if (rowParity != 0) {
         edgeSpriteX += static_cast<short>(unitSpriteCellWidth / 2);
       }
-      short edgeSpriteY = edgeUnit->side20 == 0 ? 0 : static_cast<short>(unitSpriteCellHeight);
+      short edgeSpriteY = edgeUnit->side == 0 ? 0 : static_cast<short>(unitSpriteCellHeight);
       RECT edgeSrc = {edgeSpriteX, edgeSpriteY, edgeSpriteX + unitSpriteCellWidth,
                       edgeSpriteY + unitSpriteCellHeight};
       RECT edgeDst;
-      ComputeTacticalUnitSpriteDrawRectAndApplyFacingOffset(edgeUnit, &edgeDst);
+      GetUnitSpriteRect(edgeUnit, &edgeDst);
       ResetQuickDrawStrokeState();
       UpdatePaletteIndexWithDefaultFallback(0x10);
       if (ClipSrcRectToBoundsAndOffsetDstRect(corners, &edgeDst, &edgeSrc)) {
-        OffsetRectForSurfaceDibFlip(unitSpriteAtlasSurface68, &edgeSrc);
+        OffsetRectForSurfaceDibFlip(unitSpriteAtlasSurface, &edgeSrc);
         OffsetRectForSurfaceDibFlip(g_pActiveQuickDrawSurfaceContext, &edgeDst);
-        BlitRectWithOptionalTransparency(&unitSpriteAtlasSurface68->blitSurface,
+        BlitRectWithOptionalTransparency(&unitSpriteAtlasSurface->blitSurface,
                                          &g_pActiveQuickDrawSurfaceContext->blitSurface, &edgeSrc,
                                          &edgeDst, 0x24, 0);
       }
@@ -472,9 +469,9 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
     fortDst = tileScreenRect;
     ResetQuickDrawStrokeState();
     UpdatePaletteIndexWithDefaultFallback(0x10);
-    OffsetRectForSurfaceDibFlip(fortLevelAtlasSurface6C, &fortSrc);
+    OffsetRectForSurfaceDibFlip(fortLevelAtlasSurface, &fortSrc);
     OffsetRectForSurfaceDibFlip(g_pActiveQuickDrawSurfaceContext, &fortDst);
-    BlitRectWithOptionalTransparency(&fortLevelAtlasSurface6C->blitSurface,
+    BlitRectWithOptionalTransparency(&fortLevelAtlasSurface->blitSurface,
                                      &g_pActiveQuickDrawSurfaceContext->blitSurface, &fortSrc,
                                      &fortDst, 0x24, 0);
     SetQuickDrawStrokeColor(0xffffff);
@@ -488,11 +485,11 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
     }
     RECT wallSrc = {wallSpriteX, 0, wallSpriteX + tileWidthPx, tileRowHeightPx};
     RECT wallDst = tileScreenRect;
-    OffsetRectForSurfaceDibFlip(fortLevelAtlasSurface6C, &wallSrc);
+    OffsetRectForSurfaceDibFlip(fortLevelAtlasSurface, &wallSrc);
     OffsetRectForSurfaceDibFlip(g_pActiveQuickDrawSurfaceContext, &wallDst);
     ResetQuickDrawStrokeState();
     UpdatePaletteIndexWithDefaultFallback(0x10);
-    BlitRectWithOptionalTransparency(&fortLevelAtlasSurface6C->blitSurface,
+    BlitRectWithOptionalTransparency(&fortLevelAtlasSurface->blitSurface,
                                      &g_pActiveQuickDrawSurfaceContext->blitSurface, &wallSrc,
                                      &wallDst, 0x24, 0);
     SetQuickDrawStrokeColor(0xffffff);
@@ -528,9 +525,9 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
       UpdatePaletteIndexWithDefaultFallback(0x10);
       RECT linkSrc = {segment * tileWidthPx, 0, (segment + 1) * tileWidthPx, tileRowHeightPx};
       RECT linkDst = tileScreenRect;
-      OffsetRectForSurfaceDibFlip(fortLevelAtlasSurface6C, &linkSrc);
+      OffsetRectForSurfaceDibFlip(fortLevelAtlasSurface, &linkSrc);
       OffsetRectForSurfaceDibFlip(g_pActiveQuickDrawSurfaceContext, &linkDst);
-      BlitRectWithOptionalTransparency(&fortLevelAtlasSurface6C->blitSurface,
+      BlitRectWithOptionalTransparency(&fortLevelAtlasSurface->blitSurface,
                                        &g_pActiveQuickDrawSurfaceContext->blitSurface, &linkSrc,
                                        &linkDst, 0x24, 0);
       SetQuickDrawStrokeColor(0xffffff);
@@ -538,11 +535,11 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
   }
 
   // Occupant unit sprite (with hex selection outline for the active unit).
-  TTacticalUnit* occupant = grid[tileIndex].occupant4;
+  TTacticalUnit* occupant = grid[tileIndex].occupant;
   if (occupant != 0) {
-    if (occupant == tacticalBattle60->selectedUnit1c) {
+    if (occupant == tacticalBattle->selectedUnit) {
       short selectionPalette[2] = {0x13, 0};
-      TAnimation* blink = g_pUiAnimator->FindRegisteredAnimationByTag(0x2711);
+      TAnimation* blink = g_pUiAnimator->FindAni(0x2711);
       RECT selectionRect = tileScreenRect;
       SetQuickDrawFillColorFromPaletteIndex(blink == 0 ? 0x13
                                                        : selectionPalette[blink->frameIndex]);
@@ -552,19 +549,19 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
       SetQuickDrawFillColorFromPaletteIndex(0);
       DrawHexSelectionOutlineSegments(&selectionRect);
     }
-    short spriteY = occupant->side20 == 0 ? 0 : static_cast<short>(unitSpriteCellHeight);
+    short spriteY = occupant->side == 0 ? 0 : static_cast<short>(unitSpriteCellHeight);
     short spriteX =
-        static_cast<short>(occupant->unitTypeC) * static_cast<short>(unitSpriteCellWidth);
+        static_cast<short>(occupant->unitType) * static_cast<short>(unitSpriteCellWidth);
     RECT unitSrc = {spriteX, spriteY, spriteX + unitSpriteCellWidth,
                     spriteY + unitSpriteCellHeight};
     RECT unitDst;
-    ComputeTacticalUnitSpriteDrawRectAndApplyFacingOffset(occupant, &unitDst);
+    GetUnitSpriteRect(occupant, &unitDst);
     ResetQuickDrawStrokeState();
     UpdatePaletteIndexWithDefaultFallback(0x10);
     if (ClipSrcRectToBoundsAndOffsetDstRect(corners, &unitDst, &unitSrc)) {
-      OffsetRectForSurfaceDibFlip(unitSpriteAtlasSurface68, &unitSrc);
+      OffsetRectForSurfaceDibFlip(unitSpriteAtlasSurface, &unitSrc);
       OffsetRectForSurfaceDibFlip(g_pActiveQuickDrawSurfaceContext, &unitDst);
-      BlitRectWithOptionalTransparency(&unitSpriteAtlasSurface68->blitSurface,
+      BlitRectWithOptionalTransparency(&unitSpriteAtlasSurface->blitSurface,
                                        &g_pActiveQuickDrawSurfaceContext->blitSurface, &unitSrc,
                                        &unitDst, 0x24, 0);
     }
@@ -594,11 +591,11 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
       deckSrc.left = -paintLeft;
       deckDst.left = 0;
     }
-    OffsetRectForSurfaceDibFlip(fortLevelAtlasSurface6C, &deckSrc);
+    OffsetRectForSurfaceDibFlip(fortLevelAtlasSurface, &deckSrc);
     OffsetRectForSurfaceDibFlip(g_pActiveQuickDrawSurfaceContext, &deckDst);
     ResetQuickDrawStrokeState();
     UpdatePaletteIndexWithDefaultFallback(0x10);
-    BlitRectWithOptionalTransparency(&fortLevelAtlasSurface6C->blitSurface,
+    BlitRectWithOptionalTransparency(&fortLevelAtlasSurface->blitSurface,
                                      &g_pActiveQuickDrawSurfaceContext->blitSurface, &deckSrc,
                                      &deckDst, 0x24, 0);
     SetQuickDrawStrokeColor(0xffffff);
@@ -613,19 +610,19 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
     barRect.top = y - 4;
     barRect.bottom = y - 1;
     SetQuickDrawFillColor(0);
-    FillRectWithQuickDrawBrushAndContextOffset(&barRect);
+    FillContextRect(&barRect);
     g_pViewMgr->SetForeColor(0x33);
     barRect.left -= 1;
     barRect.right -= 1;
     barRect.top -= 1;
     barRect.bottom -= 1;
-    FillRectWithQuickDrawBrushAndContextOffset(&barRect);
+    FillContextRect(&barRect);
     g_pViewMgr->SetForeColor(6);
-    barRect.right = barRect.left + (occupant->strength4 + 0x18) / 0x19;
-    FillRectWithQuickDrawBrushAndContextOffset(&barRect);
+    barRect.right = barRect.left + (occupant->strength + 0x18) / 25;
+    FillContextRect(&barRect);
     g_pViewMgr->SetForeColor(0x34);
-    barRect.right = barRect.left + (static_cast<TArmyTacUnit*>(occupant)->morale34 + 0x18) / 0x19;
-    FillRectWithQuickDrawBrushAndContextOffset(&barRect);
+    barRect.right = barRect.left + (static_cast<TArmyTacUnit*>(occupant)->morale + 0x18) / 25;
+    FillContextRect(&barRect);
 
     short tierOffset = g_pGlobalMapState->GetFortFlagOffset(0);
     RECT flagSrc = {0, tierOffset, 6, tierOffset + 9};
@@ -633,16 +630,16 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
     OffsetRectForSurfaceDibFlip(g_pActiveQuickDrawSurfaceContext, &flagDst);
     SetQuickDrawFillColor(0);
     SetQuickDrawStrokeColor(0xffffff);
-    BlitRectWithOptionalTransparency(&g_pMacViewMgr->atlas6b8->blitSurface,
+    BlitRectWithOptionalTransparency(&g_pMacViewMgr->mapArtWorld->blitSurface,
                                      &g_pActiveQuickDrawSurfaceContext->blitSurface, &flagSrc,
                                      &flagDst, 0, 0);
-    SetQuickDrawFillColor(occupant->selectedFlag != 0 ? 0xffffff : 0);
+    SetQuickDrawFillColor(occupant->selectedFlag ? 0xffffff : 0);
     flagDst.left -= 1;
     flagDst.top -= 1;
     flagDst.right += 1;
     flagDst.bottom += 1;
     QDFrameRect(&flagDst);
-    if (occupant->selectedFlag != 0) {
+    if (occupant->selectedFlag) {
       SetQuickDrawFillColor(0);
       flagDst.left -= 1;
       flagDst.top -= 1;
@@ -650,18 +647,18 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
       flagDst.bottom += 1;
       QDFrameRect(&flagDst);
     }
-    if (g_nForceTacticalBattleViewFlag_006A4758) {
+    if (g_nForceTacticalBattleViewFlag) {
       SetQuickDrawFillColor(0);
       SetQuickDrawTextOriginWithContextOffset(
           static_cast<short>(tileScreenRect.left + tileWidthPx - 8),
           static_cast<short>(tileScreenRect.bottom - 2));
-      RenderTacticalBattleSelectionAndUnitOverlayPass_Impl(
-          static_cast<char>(static_cast<short>(occupant->aiStateCode2c) + 0x61));
+      RenderTacticalBattleSelectionAndUnitOverlayPass(static_cast<short>(occupant->aiStateCode) +
+                                                      0x61);
     }
   }
 
   if (occupant != 0 || edgeKind != kFortWallEdgeNone) {
-    TAnimation* selectionAnim = g_pUiAnimator->FindRegisteredAnimationByTag(tileIndex);
+    TAnimation* selectionAnim = g_pUiAnimator->FindAni(tileIndex);
     if (selectionAnim != 0) {
       POINT offset = {0, 0};
       selectionAnim->DrawNextFrame(&offset);
@@ -674,23 +671,23 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
     if (neighborIdx == -1) {
       continue;
     }
-    TTacticalUnit* neighborUnit = grid[neighborIdx].occupant4;
+    TTacticalUnit* neighborUnit = grid[neighborIdx].occupant;
     if (neighborUnit == 0) {
       continue;
     }
-    short nSpriteY = neighborUnit->side20 == 0 ? 0 : static_cast<short>(unitSpriteCellHeight);
+    short nSpriteY = neighborUnit->side == 0 ? 0 : static_cast<short>(unitSpriteCellHeight);
     short nSpriteX =
-        static_cast<short>(neighborUnit->unitTypeC) * static_cast<short>(unitSpriteCellWidth);
+        static_cast<short>(neighborUnit->unitType) * static_cast<short>(unitSpriteCellWidth);
     RECT nSrc = {nSpriteX, nSpriteY, nSpriteX + unitSpriteCellWidth,
                  nSpriteY + unitSpriteCellHeight};
     RECT nDst;
-    ComputeTacticalUnitSpriteDrawRectAndApplyFacingOffset(neighborUnit, &nDst);
+    GetUnitSpriteRect(neighborUnit, &nDst);
     ResetQuickDrawStrokeState();
     UpdatePaletteIndexWithDefaultFallback(0x10);
     if (ClipSrcRectToBoundsAndOffsetDstRect(corners, &nDst, &nSrc)) {
-      OffsetRectForSurfaceDibFlip(unitSpriteAtlasSurface68, &nSrc);
+      OffsetRectForSurfaceDibFlip(unitSpriteAtlasSurface, &nSrc);
       OffsetRectForSurfaceDibFlip(g_pActiveQuickDrawSurfaceContext, &nDst);
-      BlitRectWithOptionalTransparency(&unitSpriteAtlasSurface68->blitSurface,
+      BlitRectWithOptionalTransparency(&unitSpriteAtlasSurface->blitSurface,
                                        &g_pActiveQuickDrawSurfaceContext->blitSurface, &nSrc, &nDst,
                                        0x24, 0);
     }
@@ -707,17 +704,17 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
       slotSrc.left = -paintLeft;
       slotDst.left = 0;
     }
-    OffsetRectForSurfaceDibFlip(fortLevelAtlasSurface6C, &slotSrc);
+    OffsetRectForSurfaceDibFlip(fortLevelAtlasSurface, &slotSrc);
     OffsetRectForSurfaceDibFlip(g_pActiveQuickDrawSurfaceContext, &slotDst);
     UpdatePaletteIndexWithDefaultFallback(0x10);
-    BlitRectWithOptionalTransparency(&fortLevelAtlasSurface6C->blitSurface,
+    BlitRectWithOptionalTransparency(&fortLevelAtlasSurface->blitSurface,
                                      &g_pActiveQuickDrawSurfaceContext->blitSurface, &slotSrc,
                                      &slotDst, 0x24, 0);
     SetQuickDrawStrokeColor(0xffffff);
   }
 
   // Deployment-zone tick marks along the column midline.
-  if (tacticalBattle60->tileMoveCostArray[sideSlot] > 0) {
+  if (tacticalBattle->tileMoveCostArray[sideSlot] > 0) {
     int tickMidX = tileWidthPx / 2 + paintLeft;
     int tickMidY = tileRowHeightPx / 2 + paintTop;
     SetQuickDrawFillColor(0);
@@ -728,11 +725,11 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
                                             static_cast<short>(tickMidY + 1));
     DrawCenteredGuideLineOnMapDc(static_cast<short>(tickMidX + 1),
                                  static_cast<short>(tickMidY + 1));
-    if ((row < 2 && tacticalBattle60->currentSideC == 0) ||
-        (row / 2 == tacticalBattle60->battlefieldColumnCount - 1 &&
-         tacticalBattle60->currentSideC == 1)) {
+    if ((row < 2 && tacticalBattle->currentSide == 0) ||
+        (row / 2 == tacticalBattle->battlefieldColumnCount - 1 &&
+         tacticalBattle->currentSide == 1)) {
       SetQuickDrawFillColorFromPaletteIndex(0x13);
-    } else if (tacticalBattle60->tileThreatLevelArray[tileIndex] == 0) {
+    } else if (tacticalBattle->tileThreatLevelArray[tileIndex] == 0) {
       g_pViewMgr->SetForeColor(0x34);
     } else {
       g_pViewMgr->SetForeColor(0x33);

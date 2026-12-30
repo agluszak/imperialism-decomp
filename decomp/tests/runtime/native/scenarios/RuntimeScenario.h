@@ -88,7 +88,7 @@ private:
   void Await(unsigned int observationKinds, const char* description);
   // The script layer's form: carries the awaited expression and its source location.
   void AwaitAt(unsigned int observationKinds, const char* expression, const char* file, int line);
-  void ContinueAfterAction();
+  void ContinueAfterAction(unsigned int observation = kObserveRuntimeBarrier);
   void EnterScenarioStep(const char* phaseName, const char* action);
   TView* CurrentMainView() const;
 

@@ -56,9 +56,8 @@ impl GameState {
                     offer_amount: cell,
                     standing: self.diplomacy.standings[buyer][seller],
                     price: self.deal_price(buyer, seller, commodity),
-                    category: commodity,
                 };
-                insert_sorted(&mut phase.deals[commodity], deal, compare_deals);
+                phase.insert_deal(commodity, deal);
             }
         }
     }
@@ -74,10 +73,10 @@ impl GameState {
         }
         let price = self.market.rows[commodity].price;
         let base = self.market.rows[commodity].base_price;
-        if preferred_nation(self.nation_status(seller), seller) == buyer {
+        if preferred_nation(self.status_of(seller), seller) == buyer {
             return price.min(base);
         }
-        if preferred_nation(self.nation_status(buyer), buyer) == seller {
+        if preferred_nation(self.status_of(buyer), buyer) == seller {
             return price.max(base);
         }
 
@@ -298,14 +297,9 @@ impl GameState {
         }
 
         state.trade.grant_deltas[resource] += amount;
-        if phase.recurring_grant[minor][resource] == 0 {
-            return;
-        }
-
         let need_current = state.trade.current_supply[resource];
-        let mut grants = Vec::new();
         for major in MajorNationId::all() {
-            let link = phase.status_by_major[minor][resource][usize::from(major.get())];
+            let link = phase.company_yield[minor][resource][major];
             if link == 0 {
                 continue;
             }
@@ -327,9 +321,6 @@ impl GameState {
             if integer_grant > grant_amount {
                 grant_amount = integer_grant;
             }
-            grants.push((major, grant_amount));
-        }
-        for (major, grant_amount) in grants {
             self.add_aid_allocation(major, minor, resource, grant_amount);
         }
     }
@@ -359,7 +350,9 @@ impl GameState {
 
     pub(super) fn end_trade_offers(&mut self) {
         for nation in MajorNationId::all() {
-            self.clear_trade_offers(nation);
+            if self.nation_is_eligible_for_optional_phase(nation.nation()) {
+                self.clear_trade_offers(nation);
+            }
         }
         for commodity in all_trade_commodities() {
             for nation in NationId::all() {

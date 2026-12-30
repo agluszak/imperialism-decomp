@@ -15,19 +15,14 @@ void TTacticalPlayer::StartBattle() {}
 void TTacticalPlayer::NextMove() {}
 
 // FUNCTION: IMPERIALISM 0x0059adb0
-void TTacticalPlayer::DoClick(int unused) {
-  (void)unused;
-}
+void TTacticalPlayer::DoClick(int unused) {}
 
 // FUNCTION: IMPERIALISM 0x0059add0
-void TTacticalPlayer::ApplyChanges(unsigned char sideWonFlag) {
-  (void)sideWonFlag;
-}
+void TTacticalPlayer::ApplyChanges(unsigned char sideWonFlag) {}
 
 // FUNCTION: IMPERIALISM 0x0059adf0
-unsigned char TTacticalPlayer::AlwaysTrueTacticalPredicate10(TTacticalUnit* unit) {
-  (void)unit;
-  return 1;
+bool TTacticalPlayer::AlwaysTrueTacticalPredicate10(TTacticalUnit* unit) {
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x0059ae10
@@ -40,50 +35,50 @@ IMPLEMENT_DYNCREATE(TTacticalPlayer, TObject)
 void TTacticalPlayer::ITacticalPlayer(unsigned char isOurSide, unsigned char watch,
                                       int nationIndex) {
   isOurSideFlag = isOurSide;
-  watchFlagD = watch;
-  fieldF = false;
+  watchFlag = watch;
+  retreatOrdered = false;
   sideReadyFlag = false;
   cursorIndex = 0;
-  nationIndex1C = nationIndex;
-  field20 = false;
+  this->nationIndex = nationIndex;
+  skipRequested = false;
 }
 
 // FUNCTION: IMPERIALISM 0x0059aee0
 void TTacticalPlayer::Free() {
-  if (unitList4 != 0) {
-    unitList4->FreePayloadsAndDestroy();
+  if (unitList != 0) {
+    unitList->FreeList();
   }
   if (secondaryList != 0) {
-    secondaryList->FreePayloadsAndDestroy();
+    secondaryList->FreeList();
   }
   delete this;
 }
 
 // FUNCTION: IMPERIALISM 0x0059af20
-TTacticalUnit* TTacticalPlayer::SelectNextTacticalUnitForDoneCommand() {
+TTacticalUnit* TTacticalPlayer::GetNextUnit() {
   int startCursor = cursorIndex;
   TTacticalUnit* unit;
   do {
-    cursorIndex = cursorIndex + 1;
-    if (cursorIndex > unitList4->GetCount()) {
-      cursorIndex = 1; // 1-based ordinal wrap
+    ++cursorIndex;
+    if (cursorIndex > unitList->GetCount()) {
+      cursorIndex = 1; // based ordinal wrap
     }
-    unit = static_cast<TTacticalUnit*>(unitList4->GetEntryByOrdinal(cursorIndex));
+    unit = static_cast<TTacticalUnit*>(unitList->GetEntryByOrdinal(cursorIndex));
     if (cursorIndex == startCursor) {
       break; // wrapped all the way around
     }
-  } while (unit->tileIndex8 != -2);
-  // The loop STOPS at tileIndex8 == -2: it seeks the next NOT-YET-PLACED unit.
-  if (unit->tileIndex8 != -2) {
+  } while (unit->tileIndex != -2);
+  // The loop STOPS at tileIndex == -2: it seeks the next NOT-YET-PLACED unit.
+  if (unit->tileIndex != -2) {
     sideReadyFlag = true; // no undeployed unit left -> side ready
   }
   // The original re-fetches the entry; keep the second virtual call.
-  return static_cast<TTacticalUnit*>(unitList4->GetEntryByOrdinal(cursorIndex));
+  return static_cast<TTacticalUnit*>(unitList->GetEntryByOrdinal(cursorIndex));
 }
 
 // FUNCTION: IMPERIALISM 0x0059afa0
-void TTacticalPlayer::RemoveTacticalUnitFromUnitList(TTacticalUnit* unit) {
-  CPtrList* entries = &unitList4->listState;
+void TTacticalPlayer::RemoveCapturedUnit(TTacticalUnit* unit) {
+  CPtrList* entries = &unitList->listState;
   POSITION pos = entries->Find(unit, 0);
   if (pos != 0) {
     entries->RemoveAt(pos);
@@ -91,42 +86,38 @@ void TTacticalPlayer::RemoveTacticalUnitFromUnitList(TTacticalUnit* unit) {
 }
 
 // FUNCTION: IMPERIALISM 0x0059afe0
-void TTacticalPlayer::AddTacticalUnitToUnitListHead(TTacticalUnit* unit) {
-  unitList4->listState.AddHead(unit);
+void TTacticalPlayer::AddCapturedUnit(TTacticalUnit* unit) {
+  unitList->listState.AddHead(unit);
   unit->FlipUnitSideAffiliation();
 }
 
 // FUNCTION: IMPERIALISM 0x0059b010
-bool TTacticalPlayer::IsTacticalControllerOwnedByActiveNation() {
-  return nationIndex1C == g_pSimMgr->GetPlayerCountry();
+bool TTacticalPlayer::IsPlayer() {
+  return nationIndex == g_pSimMgr->GetPlayerCountry();
 }
 
 // FUNCTION: IMPERIALISM 0x0059b040
-void TTacticalPlayer::HandleTacticalCommandTag_skip() {
-  if (g_awTacticalUnitCategoryCodeBySlot[battle14->selectedUnit1c->unitTypeC] != 8) {
-    field20 = true;
-    battle14->FinishTacticalActionAndPostNextMoveCommand();
+void TTacticalPlayer::HandleSkipCommand() {
+  if (g_awTacticalUnitCategoryCodeBySlot[battle->selectedUnit->unitType] != 8) {
+    skipRequested = true;
+    battle->FinishedMove();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0059b740
-void TTacticalPlayer::RetireUndeployedUnitsToReserveList() {
+void TTacticalPlayer::RemoveReserves() {
   int ordinal;
-  for (ordinal = unitList4->GetCount(); ordinal > 0; --ordinal) {
-    TTacticalUnit* unit = static_cast<TTacticalUnit*>(unitList4->GetEntryByOrdinal(ordinal));
-    if (unit->tileIndex8 == -2) {
-      CPtrList* entries = &unitList4->listState;
-      POSITION pos = entries->Find(unit, 0);
-      if (pos != 0) {
-        entries->RemoveAt(pos);
-      }
+  for (ordinal = unitList->GetCount(); ordinal > 0; --ordinal) {
+    TTacticalUnit* unit = static_cast<TTacticalUnit*>(unitList->GetEntryByOrdinal(ordinal));
+    if (unit->tileIndex == -2) {
+      TTacticalPlayer::RemoveCapturedUnit(unit);
       secondaryList->listState.AddHead(unit);
     }
   }
   CIterator reserveIter(secondaryList);
   for (TTacticalUnit* retired = static_cast<TTacticalUnit*>(reserveIter.Reset());
        reserveIter.More(); retired = static_cast<TTacticalUnit*>(reserveIter.Advance())) {
-    CPtrList* recordEntries = &battle14->recordList->listState;
+    CPtrList* recordEntries = &battle->recordList->listState;
     POSITION recordPos = recordEntries->Find(retired, 0);
     if (recordPos != 0) {
       recordEntries->RemoveAt(recordPos);

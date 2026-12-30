@@ -18,19 +18,17 @@ void __cdecl RegisterUiResourceEntry(unsigned int nameTag, unsigned int controlT
                                      int offsetX, int offsetY, int width, int height,
                                      int stateValue, int enabledState, unsigned int ownerTag,
                                      int field3cValue) {
-  (void)nameTag;
-  (void)ownerTag;
 
   TView* parent;
   g_pUiResourceContext = widget;
   if (g_pUiResourceHead != 0) {
-    const CList<TView*, TView*>& buildStack = g_UiWidgetBuildStack006a13e0;
+    const CList<TView*, TView*>& buildStack = g_UiWidgetBuildStack;
     parent = buildStack.GetTail();
   } else {
     g_pUiResourceHead = widget;
     parent = 0;
   }
-  g_UiWidgetBuildStack006a13e0.AddTail(widget);
+  g_UiWidgetBuildStack.AddTail(widget);
 
   int offsetLayout[2];
   int sizeLayout[2];
@@ -40,7 +38,7 @@ void __cdecl RegisterUiResourceEntry(unsigned int nameTag, unsigned int controlT
   sizeLayout[1] = height;
   widget->InitializeUiResourceEntryFrameAndParent(0, parent, offsetLayout, sizeLayout, 0, 0, 1);
   widget->controlTag = static_cast<int>(controlTag);
-  widget->controlValue3c = field3cValue;
+  widget->controlValue = field3cValue;
   widget->Show(enabledState, 0);
   widget->ViewEnable(stateValue, 0);
 }
@@ -53,9 +51,8 @@ void __cdecl SetUiResourceStateFlags(bool inputGateFlag, bool childHitTestFlag) 
 }
 
 // FUNCTION: IMPERIALISM 0x0041b3d0
-void __cdecl SetUiResourceContextPictureId(int nPictureId) {
-  static_cast<TPicture*>(g_pUiResourceContext)
-      ->SetPictureRsrcID(static_cast<short>(nPictureId), 0);
+void __cdecl SetUiResourceContextPictureId(short nPictureId) {
+  static_cast<TPicture*>(g_pUiResourceContext)->SetPictureRsrcID(nPictureId, 0);
 }
 
 // FUNCTION: IMPERIALISM 0x0041b400
@@ -74,7 +71,7 @@ TUiStyleBytes* TUiStyleBytes::Reset() {
 void __cdecl SetUiResourceEventNumberAndInsets(int eventNumber, int rectLeft, int rectTop,
                                                int rectRight, int rectBottom) {
   TControl* context = static_cast<TControl*>(g_pUiResourceContext);
-  context->eventNumber60 = eventNumber;
+  context->eventNumber = eventNumber;
   CRect contentInsets(rectLeft, rectTop, rectRight, rectBottom);
   context->contentInsets = contentInsets;
 }
@@ -83,8 +80,6 @@ void __cdecl SetUiResourceEventNumberAndInsets(int eventNumber, int rectLeft, in
 void __cdecl BindUiResourceTextAndStyle(int nGroupId, int nVariant, const char* szText, short nMode,
                                         short nFlag, short nPointSize, TUiStyleRef styleRef,
                                         short nThemeCode) {
-  (void)nGroupId;
-  (void)nVariant;
 
   TStaticText* context = static_cast<TStaticText*>(g_pUiResourceContext);
   {
@@ -123,20 +118,8 @@ void __cdecl ClearUiResourceContext() {
 
 // FUNCTION: IMPERIALISM 0x0041b610
 void __cdecl PopUiResourcePoolNode(unsigned int nameTag) {
-  (void)nameTag;
-  g_UiWidgetBuildStack006a13e0.RemoveTail();
+  g_UiWidgetBuildStack.RemoveTail();
 }
-
-// 0x479a80 / 0x479b00 ("Pop/PushUiResourcePoolNode") are the out-of-line template COMDATs
-// of CList<TView*,TView*>::RemoveTail / ::AddTail operating on g_UiWidgetBuildStack006a13e0
-// - see global_data_tables.h. The builders call them directly
-// (g_UiWidgetBuildStack006a13e0.RemoveTail()/.AddTail(node)); claimed here as templates.
-
-// The early builders also call the const GetTail specialization to recover the current
-// TView* from the stack's tail node.
-
-// The builder TU emits two identical AddTail COMDATs. 0x426ec0 is reached by the
-// early giant dialog builders; 0x479b00 is the later copy used by the shared stack helpers.
 
 // FUNCTION: IMPERIALISM 0x00426f80
 void __cdecl UiResourceBuildCallback() {}
@@ -150,7 +133,7 @@ void __cdecl SetUiResourceContextFlagsAndMetrics(short nField9C, short nStyleTyp
   window->resourceFlag6e = f6e;
   window->useCaptionedFrameFlag = f6d;
   window->resourceFlag6c = f6c;
-  window->resourceFlag71 = f71;
+  window->resourceFlag = f71;
   window->windowFlags = static_cast<unsigned short>(nField9C);
   window->windowStyleType = nStyleType;
 }
@@ -160,22 +143,23 @@ void __cdecl ApplyUiResourceColorTripletFromContext(bool nFlag0C, bool nTripletF
                                                     int colorB) {
   TWindow* window = static_cast<TWindow*>(g_pUiResourceContext);
   window->GetDialogBehavior()->SetEnabled(nFlag0C);
-  window->GetDialogBehavior()->SetUiColorDescriptorGoldTriplet(nTripletFlag, colorA, colorB);
+  window->GetDialogBehavior()->IDialogBehavior(nTripletFlag, colorA, colorB);
 }
 
 // FUNCTION: IMPERIALISM 0x00427060
 void __cdecl ReplaceUiResourceContextPairBuffer(int styleWord, int packedColor) {
   TView* context = g_pUiResourceContext;
-  delete context->stylePayload48;
-  context->stylePayload48 = new TUiStyleBytes();
-  context->stylePayload48->styleWord = styleWord;
-  context->stylePayload48->packedColor = packedColor;
+  delete context->stylePayload;
+  context->stylePayload = new TUiStyleBytes();
+  context->stylePayload->styleWord = styleWord;
+  context->stylePayload->packedColor = packedColor;
 }
 
 // FUNCTION: IMPERIALISM 0x004270e0
 TUiStyleRef::TUiStyleRef(int value) {
   this->value = value;
 }
+
 // FUNCTION: IMPERIALISM 0x00479e10
 int __stdcall ClearUiResourceEntryDwords(int* destination, int count) {
   while (count != 0) {

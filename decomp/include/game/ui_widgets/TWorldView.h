@@ -19,7 +19,6 @@ public:
   short hoverRegionBand;
   short activeRegionBand;
   bool alternateOverlayEnabled;
-  unsigned char pad75;
   unsigned short projectionScale;
   unsigned short previewSquareRadius;
   short stridedCellRecordIndex;
@@ -31,42 +30,35 @@ public:
   virtual void DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) override;
   virtual void DoKeyEvent(TToolboxEvent* event) override;
   virtual void DoSetCursor(CPoint* point, RgnHandle hitArg) override;
-  virtual void HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* point,
-                                                                   RgnHandle hitArg) override;
+  virtual void AdjustCursor(CPoint* point, RgnHandle hitArg) override;
   virtual void DoPostCreate(int arg) override;
-  virtual char HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) override;
+  virtual bool HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) override;
 
-  virtual void SetMapOverlayModeAndRenderPreview(unsigned char overlayMode);
-  virtual void RenderMapContextOverlayWithScopedClipAndSurface();
-  virtual void RenderMapOrderEntryTilePreview(TCivUnit* orderEntry, int projectedX, int projectedY,
-                                              int flag, short tileIndex);
-  virtual void RenderTacticalStackCountIndicatorAndUnitBadge(short tileIndex, CRect* dstRect,
-                                                             int flag);
-  virtual void RenderMapDialogTerrainOverlayFrameByTileOwner(short tileIndex, CRect* dstRect,
-                                                             bool altOverlay);
+  virtual void SetMapOverlayModeAndRenderPreview(bool alternateOverlay);
+  virtual void DrawOverlay();
+  virtual void DrawUnit(TCivUnit* orderEntry, int projectedX, int projectedY, int flag,
+                        short tileIndex);
+  virtual void DrawGarrison(short tileIndex, CRect* dstRect, int flag);
+  virtual void DrawFleet(short tileIndex, CRect* dstRect, bool altOverlay);
   virtual void FrameCursorArea();
-  virtual void ForwardProjectTileIndexToWrappedScreenOffsetByScale(int tileIndex,
-                                                                   const CPoint* viewportOrigin,
-                                                                   short* outVerticalOffset,
-                                                                   short* outHorizontalOffset,
-                                                                   int projectionScale);
+  virtual void TileID2TileTopLeft(int tileIndex, const CPoint* viewportOrigin,
+                                  short* outVerticalOffset, short* outHorizontalOffset,
+                                  int projectionScale);
   virtual short PointToTileID(int unusedArg);
   virtual void ConvertPoint(const CPoint& point, short& outColumn, short& outRow,
                             short& outRegionBand);
   virtual void ControlClick(int tileIndex, int dispatchContext);
-  virtual void HandleMapTileClickSetOrderContextAndHandleEvent79(int arg1, int arg2);
-  virtual void ShiftClick(int stridedRecord, int dispatchContext);
-  virtual void CommandOptionClick(int stridedRecord,
-                                                               int dispatchContext);
+  virtual void NavalTileClick(int tileIndexArg, int inputFlags);
+  virtual void ShiftClick(short stridedRecord, int dispatchContext);
+  virtual void CommandOptionClick(short stridedRecord, int dispatchContext);
   virtual void NormalClick(short nTileIndex, int nInputFlags);
-  // ORACLE: Mac names this TWorldView::CenterOn(short). The Windows virtual
-  // consumes the promoted stack dword and concrete bodies reuse its upper word.
+  // ABI: overrides reuse the upper word of the promoted stack dword.
   virtual void CenterOn(int tileIndex);
   virtual short GetCentertile();
-  virtual void SetMapViewTileIndex(int arg1);
+  virtual void SetMapViewTileIndex(int tileIndex);
   virtual void SetMapViewCellCoordinates(int column, int row);
-  virtual void RefreshMapTile(short tileIndex);
-  virtual unsigned char IsTileVisible(short tileIndex);
+  virtual void ImmediateDrawTile(short tileIndex);
+  virtual bool IsTileVisible(short tileIndex);
   virtual void NoticeTile(int tileIndex);
 };
 ASSERT_SIZE(TWorldView, 0x7c);

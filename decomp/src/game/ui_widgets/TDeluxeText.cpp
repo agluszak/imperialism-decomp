@@ -8,8 +8,7 @@
 #include "game/ui_text_label_helpers_decls.h"
 
 // FUNCTION: IMPERIALISM 0x00430950
-TDeluxeText::TDeluxeText()
-    : TTEView(), textColor98(0), shadowTextColor(0), dropShadowEnabledA0(false) {}
+TDeluxeText::TDeluxeText() : textColor(0), shadowTextColor(0), dropShadowEnabled(false) {}
 
 // FUNCTION: IMPERIALISM 0x00430a10
 TDeluxeText::~TDeluxeText() {}
@@ -19,8 +18,8 @@ IMPLEMENT_DYNCREATE(TDeluxeText, TTEView)
 // FUNCTION: IMPERIALISM 0x005b5ff0
 void TDeluxeText::IDeluxeText(TView* panel, int* offsetLayout, int* sizeLayout, RECT* insetRect,
                               TextStyle* style, short styleWord90) {
-  ITEView(nullptr, panel, offsetLayout, sizeLayout, 5, 5, insetRect, style, styleWord90, 0, true);
-  textColor98 = style->textColor;
+  ITEView(NULL, panel, offsetLayout, sizeLayout, 5, 5, insetRect, style, styleWord90, 0, true);
+  textColor = style->textColor;
   EnableEditing(0);
 }
 
@@ -32,8 +31,8 @@ void TDeluxeText::DoPostCreate(int arg) {
 }
 
 // FUNCTION: IMPERIALISM 0x005b60a0
-void TDeluxeText::EnableEditing(char enable) {
-  field94 = enable;
+void TDeluxeText::EnableEditing(bool enable) {
+  editingEnabled = enable;
   ViewEnable(enable, 0);
 }
 
@@ -41,15 +40,14 @@ void TDeluxeText::EnableEditing(char enable) {
 void TDeluxeText::LoadTextResource(short stringId) {
   CString text;
   g_pResourceMgr->LoadUiStringResourceById(&text, stringId);
-  this->UpdateTextEntrySharedStringAndMaybeNotify(&text, true);
+  SetEntryText(&text, true);
 }
 
 // FUNCTION: IMPERIALISM 0x005b6170
 void TDeluxeText::Draw(RECT* rectBuffer) {
-  (void)rectBuffer;
   CString textBuffer;
   CopyTextTo(&textBuffer);
-  if (dropShadowEnabledA0) {
+  if (dropShadowEnabled) {
     SetQuickDrawColorAndPropagateIfChanged(shadowTextColor);
     CRect shadowRect;
     BuildInsetContentRect(&shadowRect);
@@ -58,13 +56,13 @@ void TDeluxeText::Draw(RECT* rectBuffer) {
   }
   CRect mainRect;
   BuildInsetContentRect(&mainRect);
-  SetQuickDrawColorAndPropagateIfChanged(textColor98);
+  SetQuickDrawColorAndPropagateIfChanged(textColor);
   ImageText((LPCSTR)textBuffer, textBuffer.GetLength(), &mainRect, textAlignmentCode);
 }
 
 // FUNCTION: IMPERIALISM 0x005b62a0
 void TDeluxeText::SetTextStyle(const TextStyle& style, bool refreshNow) {
-  textColor98 = style.textColor;
+  textColor = style.textColor;
   SetOneStyle(0, GetNumberOfChars(), 0xf, style, refreshNow);
 }
 
@@ -73,12 +71,12 @@ void TDeluxeText::SetTextStyle(int fontStyleFlags, int pointSize, int themeCode)
   TextStyle style;
   style.textColor = 0;
   BuildUiTextStyleDescriptor(&style, fontStyleFlags, pointSize, themeCode);
-  textColor98 = style.textColor;
+  textColor = style.textColor;
   SetOneStyle(0, GetNumberOfChars(), 0xf, style, true);
 }
 
 // FUNCTION: IMPERIALISM 0x005b6360
-void TDeluxeText::SetTextEntryFromChars(const char* textChars, int textLength) {
+void TDeluxeText::StuffBuffer(const char* textChars, int textLength) {
   (void)textLength; // accepted but never read by the original body
   CString text(textChars);
   UpdateTextEntrySharedString(&text);
@@ -111,7 +109,7 @@ void TDeluxeText::UpdateTextEntrySharedString(CString* text) {
 }
 
 // FUNCTION: IMPERIALISM 0x005b64a0
-void TDeluxeText::UpdateTextEntrySharedStringAndMaybeNotify(CString* text, bool notifyFlag) {
+void TDeluxeText::SetEntryText(CString* text, bool notifyFlag) {
   TStaticText::SetText(text);
   if (notifyFlag) {
     RefreshControl();

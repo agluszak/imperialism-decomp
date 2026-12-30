@@ -16,9 +16,9 @@
 // FUNCTION: IMPERIALISM 0x004a3b30
 void TMilitaryUnit::SetOrClearBattleStateFlags(short mask, bool setFlag) {
   if (setFlag) {
-    this->battleStateFlags |= mask;
+    battleStateFlags |= mask;
   } else {
-    this->battleStateFlags &= ~mask;
+    battleStateFlags &= ~mask;
   }
 }
 
@@ -26,13 +26,12 @@ IMPLEMENT_DYNCREATE(TMilitaryUnit, TObject)
 
 // FUNCTION: IMPERIALISM 0x005c2df0
 TMilitaryUnit::TMilitaryUnit()
-    : name24(), experiencePercent(0), battleStateFlags(0), strengthSnapshot(0),
-      ownerMission(nullptr) {
-  militaryRegistrationFlag = 1;
-  strength34 = 0x1f4;
+    : experiencePercent(0), battleStateFlags(0), strengthSnapshot(0), ownerMission(NULL) {
+  militaryRegistrationFlag = true;
+  strength = 0x1f4;
   eraIndex = 0;
-  CString empty(g_szEmptyString); // temp -> 0x00605950, ~ -> 0x006058e2
-  name24 = empty;                 // -> 0x00605a29 CString::operator=
+  CString empty(g_szEmptyString);
+  name = empty;
 }
 
 // FUNCTION: IMPERIALISM 0x005c2f00
@@ -41,13 +40,13 @@ TMilitaryUnit::~TMilitaryUnit() {}
 // FUNCTION: IMPERIALISM 0x005c2f50
 void TMilitaryUnit::IMilitaryUnit(MilitaryUnitKindStorage unitKind, int nodeContext,
                                   short nationSlot, short registerArg3) {
-  militaryRegistrationFlag = 1;
-  tileIndex06 = static_cast<short>(-1);
-  RegisterUnitOrderWithOwnerManager(unitKind, nodeContext, nationSlot, registerArg3);
+  militaryRegistrationFlag = true;
+  tileIndex = -1;
+  IUnit(unitKind, nodeContext, nationSlot, registerArg3);
   eraIndex = static_cast<short>(
       (static_cast<int>(unitKind) + (static_cast<int>(unitKind) >> 31 & 7)) >> 3);
   if (unitKind >= EncodeMilitaryUnitKind(kMilitaryUnitGeneralEra1)) {
-    g_apTerrainTypeDescriptorTable[nationSlot]->GenerateEthnicName(&name24);
+    g_apTerrainTypeDescriptorTable[nationSlot]->GenerateEthnicName(&name);
   }
   ClearPath();
 }
@@ -55,12 +54,12 @@ void TMilitaryUnit::IMilitaryUnit(MilitaryUnitKindStorage unitKind, int nodeCont
 // FUNCTION: IMPERIALISM 0x005c2fd0
 void TMilitaryUnit::ReadFrom(TStream* stream) {
   TUnit::ReadFrom(stream);
-  stream->ReadSharedString(&name24, 0x20);
+  stream->ReadSharedString(&name, 0x20);
   stream->ReadBytes(orderTargetTiles, 6);
   SwapShortArrayBytes(orderTargetTiles, 3);
   stream->ReadBytes(orderTargetTilesMirror, 6);
   SwapShortArrayBytes(orderTargetTilesMirror, 3);
-  stream->ReadBytes(&strength34, 2);
+  stream->ReadBytes(&strength, 2);
   stream->ReadBytes(&eraIndex, 2);
   stream->ReadBytes(&experiencePercent, 2);
   stream->ReadBytes(&battleStateFlags, 2);
@@ -69,10 +68,10 @@ void TMilitaryUnit::ReadFrom(TStream* stream) {
 // FUNCTION: IMPERIALISM 0x005c30a0
 void TMilitaryUnit::WriteTo(TStream* stream) {
   TUnit::WriteTo(stream);
-  stream->WriteSharedString(&name24);
+  stream->WriteSharedString(&name);
   WriteShortArrayElems(stream, orderTargetTiles, 3);
   WriteShortArrayElemsRev(stream, orderTargetTilesMirror, 3);
-  stream->WriteBytes(&strength34, 2);
+  stream->WriteBytes(&strength, 2);
   stream->WriteBytes(&eraIndex, 2);
   stream->WriteBytes(&experiencePercent, 2);
   stream->WriteBytes(&battleStateFlags, 2);
@@ -81,8 +80,8 @@ void TMilitaryUnit::WriteTo(TStream* stream) {
 // FUNCTION: IMPERIALISM 0x005c3190
 void TMilitaryUnit::ClearPath() {
   for (int i = 0; i < 3; ++i) {
-    orderTargetTiles[i] = tileIndex06;
-    orderTargetTilesMirror[i] = tileIndex06;
+    orderTargetTiles[i] = tileIndex;
+    orderTargetTilesMirror[i] = tileIndex;
   }
 }
 
@@ -97,10 +96,10 @@ void TMilitaryUnit::Vaporize() {
 
 // FUNCTION: IMPERIALISM 0x005c3200
 void TMilitaryUnit::MoveTo(short anchorIndex) {
-  if (tileIndex06 != -1) {
+  if (tileIndex != -1) {
     if (previousAtLocation == 0) {
-      if (tileIndex06 >= 0 && tileIndex06 < 0x180) {
-        g_pGlobalMapState->cityScoreTable[tileIndex06].stationedUnitChain =
+      if (tileIndex >= 0 && tileIndex < kProvinceCount) {
+        g_pGlobalMapState->cityScoreTable[tileIndex].stationedUnitChain =
             static_cast<TMilitaryUnit*>(nextAtLocation);
       }
     } else {
@@ -109,7 +108,7 @@ void TMilitaryUnit::MoveTo(short anchorIndex) {
     if (nextAtLocation != 0) {
       nextAtLocation->previousAtLocation = previousAtLocation;
     }
-    tileIndex06 = -1;
+    tileIndex = -1;
     previousAtLocation = 0;
     nextAtLocation = 0;
   }
@@ -118,23 +117,23 @@ void TMilitaryUnit::MoveTo(short anchorIndex) {
   if (newTileIndex == -1) {
     previousAtLocation = 0;
     nextAtLocation = 0;
-    tileIndex06 = newTileIndex;
+    tileIndex = newTileIndex;
     orderTargetIndex = -1;
     return;
   }
 
   TMilitaryUnit* head = 0;
-  if (newTileIndex >= 0 && newTileIndex < 0x180) {
+  if (newTileIndex >= 0 && newTileIndex < kProvinceCount) {
     head = g_pGlobalMapState->cityScoreTable[newTileIndex].stationedUnitChain;
   }
 
   if (head == 0) {
-    if (newTileIndex >= 0 && newTileIndex < 0x180) {
+    if (newTileIndex >= 0 && newTileIndex < kProvinceCount) {
       g_pGlobalMapState->cityScoreTable[newTileIndex].stationedUnitChain = this;
     }
     previousAtLocation = 0;
     nextAtLocation = 0;
-    tileIndex06 = newTileIndex;
+    tileIndex = newTileIndex;
     orderTargetIndex = -1;
     return;
   }
@@ -172,7 +171,7 @@ void TMilitaryUnit::MoveTo(short anchorIndex) {
     nextAtLocation = head;
   }
 
-  tileIndex06 = newTileIndex;
+  tileIndex = newTileIndex;
   orderTargetIndex = -1;
 }
 
@@ -200,7 +199,7 @@ short TMilitaryUnit::GetTypeArmsCarried(int slot) {
 
 // FUNCTION: IMPERIALISM 0x005c3490
 ArmyUnitCategoryStorage TMilitaryUnit::GetCategory() const {
-  return g_awTacticalUnitCategoryCodeBySlot[this->orderType];
+  return g_awTacticalUnitCategoryCodeBySlot[orderType];
 }
 
 // FUNCTION: IMPERIALISM 0x005c34b0
@@ -210,27 +209,27 @@ ArmyUnitCategoryStorage TMilitaryUnit::GetTypeCategory(MilitaryUnitKindStorage s
 
 // FUNCTION: IMPERIALISM 0x005c34d0
 short TMilitaryUnit::GetTurnDistanceTo(short provinceId) const {
-  return tileIndex06 != provinceId;
+  return tileIndex != provinceId;
 }
 
 // FUNCTION: IMPERIALISM 0x005c3500
 bool TMilitaryUnit::IsWithinXTurnsOf(short turnLimit, short targetTile) const {
   if (turnLimit == 0) {
-    return tileIndex06 == targetTile;
+    return tileIndex == targetTile;
   }
   return true;
 }
 
 // FUNCTION: IMPERIALISM 0x005c3530
 short TMilitaryUnit::GetAttribute(short statIndex) const {
-  return static_cast<short>((g_UnitTypeStatTable_0066EB88[orderType][statIndex] * 100) /
-                            g_UnitTypeStatDivisorTable_0066ED30[statIndex]);
+  return static_cast<short>((g_UnitTypeStatTable[orderType][statIndex] * 100) /
+                            g_UnitTypeStatDivisorTable[statIndex]);
 }
 
 // FUNCTION: IMPERIALISM 0x005c3580
 short TMilitaryUnit::GetTypeAttribute(MilitaryUnitKindStorage unitType, short statIndex) {
-  return static_cast<short>((g_UnitTypeStatTable_0066EB88[unitType][statIndex] * 100) /
-                            g_UnitTypeStatDivisorTable_0066ED30[statIndex]);
+  return static_cast<short>((g_UnitTypeStatTable[unitType][statIndex] * 100) /
+                            g_UnitTypeStatDivisorTable[statIndex]);
 }
 
 // FUNCTION: IMPERIALISM 0x005c35c0
@@ -247,8 +246,8 @@ MilitaryUnitKindStorage TMilitaryUnit::UpgradeType() {
   } else {
     return -1;
   }
-  if (g_pTechMgr->abilityActiveRows[ownerNationSlot18].abilityActiveById[candidate] == 0 &&
-      g_pTechMgr->abilityActiveRows[ownerNationSlot18].abilityActiveById[unitType] != 0) {
+  if (g_pTechMgr->abilityActiveRows[ownerNationSlot].abilityActiveById[candidate] == 0 &&
+      g_pTechMgr->abilityActiveRows[ownerNationSlot].abilityActiveById[unitType] != 0) {
     return -1;
   }
   return candidate;
@@ -273,23 +272,22 @@ bool TMilitaryUnit::Upgrade() {
   } else {
     secondaryCost = 0;
   }
-  if (primaryCost > g_apNationStates[ownerNationSlot18]->GetStockpile(kResourceArms)) {
+  if (primaryCost > g_apNationStates[ownerNationSlot]->GetStockpile(kResourceArms)) {
     return false;
   }
-  if (secondaryCost > g_apNationStates[ownerNationSlot18]->GetStockpile(kResourceFuel)) {
+  if (secondaryCost > g_apNationStates[ownerNationSlot]->GetStockpile(kResourceFuel)) {
     return false;
   }
-  TGreatPower* nation = g_apNationStates[ownerNationSlot18];
+  TGreatPower* nation = g_apNationStates[ownerNationSlot];
   if (nation->diplomacyEligibility != 0 &&
       static_cast<int>(cashCost) > nation->ComputeAvailableDiplomacyBudget()) {
     return false;
   }
-  nation->SetCityStockCounterAndRefresh(
-      0x10, static_cast<short>(nation->GetStockpile(kResourceArms) - primaryCost));
-  g_apNationStates[ownerNationSlot18]->SetCityStockCounterAndRefresh(
-      0xc, static_cast<short>(g_apNationStates[ownerNationSlot18]->GetStockpile(kResourceFuel) -
+  nation->SetStockpile(0x10, static_cast<short>(nation->GetStockpile(kResourceArms) - primaryCost));
+  g_apNationStates[ownerNationSlot]->SetStockpile(
+      0xc, static_cast<short>(g_apNationStates[ownerNationSlot]->GetStockpile(kResourceFuel) -
                               secondaryCost));
-  g_apNationStates[ownerNationSlot18]->treasuryValue10 -= cashCost;
+  g_apNationStates[ownerNationSlot]->treasuryValue -= cashCost;
   orderType = candidate;
   return true;
 }
@@ -316,12 +314,12 @@ TMilitaryUnit* TMilitaryUnit::FindUnitByUID(int unitId) {
        cell < g_apTerrainTypeDescriptorTable + kTerrainTypeDescriptorTableCount; ++cell) {
     TCountry* descriptor = *cell;
     if (descriptor != 0) {
-      CIterator unitIter(descriptor->militaryUnitList44);
+      CIterator unitIter(descriptor->militaryUnitList);
       for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(unitIter.Reset()); unitIter.More();
            unit = static_cast<TMilitaryUnit*>(unitIter.Advance())) {
         int candidateId;
         if (unit != 0) {
-          candidateId = unit->persistentUnitId20;
+          candidateId = unit->persistentUnitId;
         } else {
           candidateId = 0;
         }

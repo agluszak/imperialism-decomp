@@ -11,13 +11,13 @@ Province::Province() {}
 
 // FUNCTION: IMPERIALISM 0x0054ae90
 Province& Province::operator=(const Province& source) {
-  ownerNationCode00 = source.ownerNationCode00;
-  formerOwnerNationCode01 = source.formerOwnerNationCode01;
+  ownerNationCode = source.ownerNationCode;
+  formerOwnerNationCode = source.formerOwnerNationCode;
   developmentStage = source.developmentStage;
-  fortLevel03 = source.fortLevel03;
-  cityTileIndex04 = source.cityTileIndex04;
+  fortLevel = source.fortLevel;
+  cityTileIndex = source.cityTileIndex;
   lastTurnTick = source.lastTurnTick;
-  adjacentRegionCount08 = source.adjacentRegionCount08;
+  adjacentRegionCount = source.adjacentRegionCount;
   for (int a = 0; a < 12; ++a) {
     adjacentRegionIds[a] = source.adjacentRegionIds[a];
   }
@@ -29,18 +29,18 @@ Province& Province::operator=(const Province& source) {
   byte3C = source.byte3C;
   secondaryNeighborTileIndex = source.secondaryNeighborTileIndex;
   primaryNeighborTileIndex = source.primaryNeighborTileIndex;
-  for (int c = 0; c < 0x20; ++c) {
-    linkedTileIndices42[c] = source.linkedTileIndices42[c];
+  for (int c = 0; c < 32; ++c) {
+    linkedTileIndices[c] = source.linkedTileIndices[c];
   }
   for (int d = 0; d < 10; ++d) {
     resourceDevelopmentCounts[d] = source.resourceDevelopmentCounts[d];
   }
   stationedUnitChain = source.stationedUnitChain;
   cityScoreValue = source.cityScoreValue;
-  navyOrderReachableA0 = source.navyOrderReachableA0;
+  navyOrderReachable = source.navyOrderReachable;
   exploredByNationMask = source.exploredByNationMask;
   resourcePresenceMask = source.resourcePresenceMask;
-  regionClassA3 = source.regionClassA3;
-  cityNameA4 = source.cityNameA4;
+  regionClass = source.regionClass;
+  cityName = source.cityName;
   return *this;
 }

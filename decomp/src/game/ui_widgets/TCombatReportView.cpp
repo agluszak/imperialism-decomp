@@ -43,7 +43,6 @@ IMPLEMENT_DYNCREATE(TCombatReportView, TPicture)
 // FUNCTION: IMPERIALISM 0x0058c8d0
 TCombatReportView::TCombatReportView() : TPicture() {}
 
-
 // FUNCTION: IMPERIALISM 0x0058c930
 TCombatReportView::~TCombatReportView() {}
 
@@ -55,38 +54,38 @@ void TCombatReportView::StuffValues(TCombatReportContext* reportContext) {
   m_reportContext = reportContext;
 
   short participantAUnitCount = 0;
-  int participantAField18Total = 0;
-  int participantAField1cTotal = 0;
-  while (reportContext->unitsA[participantAUnitCount].statusStringIndex14 != -1) {
-    participantAField18Total += reportContext->unitsA[participantAUnitCount].fieldAt18;
-    participantAField1cTotal += reportContext->unitsA[participantAUnitCount].fieldAt1c;
+  int participantAStrengthTotal = 0;
+  int participantALossTotal = 0;
+  while (reportContext->unitsA[participantAUnitCount].statusStringIndex != -1) {
+    participantAStrengthTotal += reportContext->unitsA[participantAUnitCount].initialStrength;
+    participantALossTotal += reportContext->unitsA[participantAUnitCount].losses;
     participantAUnitCount++;
   }
-  participantAUnitCount98 = participantAUnitCount;
-  participantBFirstPage9C = static_cast<short>((participantAUnitCount + 3) / 4 + 1);
-  int participantAMinimumTotal = participantAField1cTotal;
-  if (participantAField18Total < participantAMinimumTotal) {
-    participantAMinimumTotal = participantAField18Total;
+  this->participantAUnitCount = participantAUnitCount;
+  participantBFirstPage = static_cast<short>((participantAUnitCount + 3) / 4 + 1);
+  int participantAMinimumTotal = participantALossTotal;
+  if (participantAStrengthTotal < participantAMinimumTotal) {
+    participantAMinimumTotal = participantAStrengthTotal;
   }
 
   short participantBUnitCount = 0;
-  int participantBField18Total = 0;
-  int participantBField1cTotal = 0;
-  while (reportContext->unitsB[participantBUnitCount].statusStringIndex14 != -1) {
-    participantBField18Total += reportContext->unitsB[participantBUnitCount].fieldAt18;
-    participantBField1cTotal += reportContext->unitsB[participantBUnitCount].fieldAt1c;
+  int participantBStrengthTotal = 0;
+  int participantBLossTotal = 0;
+  while (reportContext->unitsB[participantBUnitCount].statusStringIndex != -1) {
+    participantBStrengthTotal += reportContext->unitsB[participantBUnitCount].initialStrength;
+    participantBLossTotal += reportContext->unitsB[participantBUnitCount].losses;
     participantBUnitCount++;
   }
-  participantBUnitCount9A = participantBUnitCount;
-  totalPages = static_cast<short>((participantBUnitCount + 2) / 4 + participantBFirstPage9C);
-  int participantBMinimumTotal = participantBField1cTotal;
-  if (participantBField18Total < participantBMinimumTotal) {
-    participantBMinimumTotal = participantBField18Total;
+  this->participantBUnitCount = participantBUnitCount;
+  totalPages = static_cast<short>((participantBUnitCount + 2) / 4 + participantBFirstPage);
+  int participantBMinimumTotal = participantBLossTotal;
+  if (participantBStrengthTotal < participantBMinimumTotal) {
+    participantBMinimumTotal = participantBStrengthTotal;
   }
 
-  int sharedForceTotal = participantBField18Total;
-  if (participantAField18Total < sharedForceTotal) {
-    sharedForceTotal = participantAField18Total;
+  int sharedForceTotal = participantBStrengthTotal;
+  if (participantAStrengthTotal < sharedForceTotal) {
+    sharedForceTotal = participantAStrengthTotal;
   }
   int reportTitleIndex = sharedForceTotal / 2000;
   if (reportTitleIndex > 4) {
@@ -95,10 +94,9 @@ void TCombatReportView::StuffValues(TCombatReportContext* reportContext) {
   g_pSimMgr->GetString(0x271d, static_cast<short>(reportTitleIndex), &reportText);
   reportText += " Report";
 
-  TStaticText* titleControl =
-      static_cast<TStaticText*>(ResolveControlByTag(kControlTagTitl)); // 'titl'
+  TStaticText* titleControl = static_cast<TStaticText*>(FindSubView(kControlTagTitl)); // 'titl'
   if (titleControl == NULL) {
-    FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x1349);
+    FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x1349);
   }
   titleControl->SetTextAndMaybeRefresh(&reportText, true);
 
@@ -109,7 +107,7 @@ void TCombatReportView::StuffValues(TCombatReportContext* reportContext) {
                                               ? 0x2722
                                               : 0x2721),
                        static_cast<short>(rand() % 6), &scratchText);
-  reportText += scratchText + s_szSpaceSeparator_00695794;
+  reportText += scratchText + s_szSpaceSeparator;
   g_pSimMgr->GetString(0x2720, static_cast<short>(rand() % 6), &scratchText);
   reportText += scratchText;
   reportText += '\n';
@@ -137,23 +135,22 @@ void TCombatReportView::StuffValues(TCombatReportContext* reportContext) {
                                               ? 0x2722
                                               : 0x2721),
                        static_cast<short>(rand() % 6), &scratchText);
-  reportText += scratchText + s_szSpaceSeparator_00695794;
+  reportText += scratchText + s_szSpaceSeparator;
   g_pSimMgr->GetString(0x2720, static_cast<short>(rand() % 6), &scratchText);
   reportText += scratchText;
 
-  TStaticText* reportControl =
-      static_cast<TStaticText*>(ResolveControlByTag(kControlTagRepo)); // 'repo'
+  TStaticText* reportControl = static_cast<TStaticText*>(FindSubView(kControlTagRepo)); // 'repo'
   if (reportControl == NULL) {
-    FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x137c);
+    FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x137c);
   }
   reportControl->SetTextAndMaybeRefresh(&reportText, true);
 
-  reportText = CString(s_szCombatLossesHeading_00699324);
+  reportText = CString(s_szCombatLossesHeading);
   g_apTerrainTypeDescriptorTable[reportContext->nationIdA]->FormatOverlayTerrainLabelText(
       &scratchText);
-  reportText += scratchText + s_szTurnHistorySeparator_00699320;
+  reportText += scratchText + s_szTurnHistorySeparator;
 
-  int participantAPercentage = participantAMinimumTotal * 100 / participantAField18Total;
+  int participantAPercentage = participantAMinimumTotal * 100 / participantAStrengthTotal;
   g_pSimMgr->GetString(0x271f, GetCombatLossDescriptionIndex(participantAPercentage), &scratchText);
   scratchText += '\n';
   reportText += scratchText;
@@ -161,21 +158,19 @@ void TCombatReportView::StuffValues(TCombatReportContext* reportContext) {
   g_apTerrainTypeDescriptorTable[reportContext->nationIdB]->FormatOverlayTerrainLabelText(
       &scratchText);
   reportText += scratchText + ": ";
-  int participantBPercentage = participantBMinimumTotal * 100 / participantBField18Total;
+  int participantBPercentage = participantBMinimumTotal * 100 / participantBStrengthTotal;
   g_pSimMgr->GetString(0x271f, GetCombatLossDescriptionIndex(participantBPercentage), &scratchText);
   scratchText += '\n';
   reportText += scratchText;
 
-  TStaticText* lossControl =
-      static_cast<TStaticText*>(ResolveControlByTag(kControlTagLoss)); // 'loss'
+  TStaticText* lossControl = static_cast<TStaticText*>(FindSubView(kControlTagLoss)); // 'loss'
   if (lossControl == NULL) {
-    FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x1394);
+    FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x1394);
   }
   lossControl->SetTextAndMaybeRefresh(&reportText, true);
 
   reportValue = 0;
-  TStaticText* pageControl =
-      static_cast<TStaticText*>(ResolveControlByTag(kControlTagPage)); // 'page'
+  TStaticText* pageControl = static_cast<TStaticText*>(FindSubView(kControlTagPage)); // 'page'
   if (pageControl != NULL) {
     CString pageText;
     CString pageNumber;
@@ -201,16 +196,16 @@ void TCombatReportView::Draw(RECT* rectBuffer) {
 
     short upperBound;
     short rowIndex;
-    if (reportValue < participantBFirstPage9C) {
+    if (reportValue < participantBFirstPage) {
       g_apTerrainTypeDescriptorTable[m_reportContext->nationIdA]->FormatOverlayTerrainLabelText(
           &scratch);
-      upperBound = participantAUnitCount98;
+      upperBound = participantAUnitCount;
       rowIndex = reportValue * 4 - 4;
     } else {
       g_apTerrainTypeDescriptorTable[m_reportContext->nationIdB]->FormatOverlayTerrainLabelText(
           &scratch);
-      upperBound = participantBUnitCount9A;
-      rowIndex = (reportValue - participantBFirstPage9C) * 4;
+      upperBound = participantBUnitCount;
+      rowIndex = (reportValue - participantBFirstPage) * 4;
     }
 
     SetQuickDrawTextOriginWithContextOffset(6, 0xb0);
@@ -226,7 +221,7 @@ void TCombatReportView::Draw(RECT* rectBuffer) {
       }
       SetQuickDrawTextOriginWithContextOffset(6, static_cast<short>(y));
 
-      CombatReportUnitRecord* record = (reportValue < participantBFirstPage9C)
+      CombatReportUnitRecord* record = (reportValue < participantBFirstPage)
                                            ? m_reportContext->unitsA + rowIndex
                                            : m_reportContext->unitsB + rowIndex;
 
@@ -235,7 +230,7 @@ void TCombatReportView::Draw(RECT* rectBuffer) {
         scratch = recordName;
       }
       CString retrieved;
-      g_pSimMgr->GetString(0x2717, record->statusStringIndex14, &retrieved);
+      g_pSimMgr->GetString(0x2717, record->statusStringIndex, &retrieved);
       scratch += CString(" (") + retrieved + ")";
       DrawTextWithCachedQuickDrawStyleState(&scratch);
 
@@ -243,17 +238,17 @@ void TCombatReportView::Draw(RECT* rectBuffer) {
       UpdatePaletteIndexWithDefaultFallback(0x13);
       RECT dividerSrcRect = {0, 0, 0xd9, 6};
       RECT dividerDstRect = {6, y + 2, 0xdf, y + 7};
-      BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas684->GetBlitSurface(),
+      BlitRectWithOptionalTransparency(g_pMacViewMgr->markerWorld->GetBlitSurface(),
                                        g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                        &dividerSrcRect, &dividerDstRect, 0, 0);
 
       SetQuickDrawTextOriginWithContextOffset(7, static_cast<short>(y + 3));
       SetQuickDrawPenSizeAndMarkDirty(1, 4);
       g_pViewMgr->SetForeColor(0x34);
-      int guideX = (record->fieldAt18 * 3) / 7 + 7;
+      int guideX = (record->initialStrength * 3) / 7 + 7;
       DrawCenteredGuideLineOnMapDc(static_cast<short>(guideX), static_cast<short>(y + 3));
       g_pViewMgr->SetForeColor(0x33);
-      DrawCenteredGuideLineOnMapDc(static_cast<short>(guideX - (record->fieldAt1c * 3) / 7),
+      DrawCenteredGuideLineOnMapDc(static_cast<short>(guideX - (record->losses * 3) / 7),
                                    static_cast<short>(y + 3));
       g_pViewMgr->SetForeColor(0);
 
@@ -261,24 +256,24 @@ void TCombatReportView::Draw(RECT* rectBuffer) {
       UpdatePaletteIndexWithDefaultFallback(0x10);
       RECT iconSrcRect = {0, 6, 0xac, 0x10};
       RECT iconDstRect = {6, y + 8, 0xb2, y + 0x12};
-      BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas684->GetBlitSurface(),
+      BlitRectWithOptionalTransparency(g_pMacViewMgr->markerWorld->GetBlitSurface(),
                                        g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                        &iconSrcRect, &iconDstRect, 0x24, 0);
 
       if (record->widthParam != 0) {
-        short overlayWidth = static_cast<short>(record->widthParam * 2 - 0x18);
+        short overlayWidth = record->widthParam * 2 - 0x18;
         int overlayRight = overlayWidth + 0x1f;
         RECT overlaySrcRect = {0, 0x12, overlayWidth, 0x17};
         RECT overlayDstRect = {0x1f, y + 0xb, overlayRight, y + 0x13};
-        BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas684->GetBlitSurface(),
+        BlitRectWithOptionalTransparency(g_pMacViewMgr->markerWorld->GetBlitSurface(),
                                          g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                          &overlaySrcRect, &overlayDstRect, 0x24, 0);
       }
 
-      if (record->flagAt15 != 0) {
+      if (record->showMarker != 0) {
         RECT markerSrcRect = {0, 0x12, 5, 0x17};
         RECT markerDstRect = {0x7c, y + 0xb, 0x81, y + 0x13};
-        BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas684->GetBlitSurface(),
+        BlitRectWithOptionalTransparency(g_pMacViewMgr->markerWorld->GetBlitSurface(),
                                          g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                          &markerSrcRect, &markerDstRect, 0x24, 0);
       }
@@ -298,7 +293,7 @@ void TCombatReportView::Draw(RECT* rectBuffer) {
 // FUNCTION: IMPERIALISM 0x0058d950
 void TCombatReportView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (commandId == 10) {
-    unsigned int controlTag = static_cast<unsigned int>(sourceHandler->controlTag);
+    unsigned int controlTag = sourceHandler->controlTag;
 
     if (controlTag == kControlTagPgup) { // 'pgup'
       if (reportValue < 2) {
@@ -306,27 +301,27 @@ void TCombatReportView::DoEvent(int commandId, TEventHandler* sourceHandler, TEv
         const unsigned int kPageTags[4] = {kControlTagPgup, kControlTagPgdn, kControlTagPage,
                                            kControlTagPict}; // pgup,pgdn,page,pict
         for (int i = 0; i < 4; i++) {
-          TView* widget = ResolveControlByTag(kPageTags[i]);
+          TView* widget = FindSubView(kPageTags[i]);
           if (widget != NULL) {
             widget->Show(1, 1);
           }
         }
-        TView* pgUp = ResolveControlByTag(kControlTagPgup);
+        TView* pgUp = FindSubView(kControlTagPgup);
         if (pgUp == NULL) {
-          FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x145d);
+          FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x145d);
         }
         pgUp->Show(0, 1);
-        TView* pgDown = ResolveControlByTag(kControlTagPgdn);
+        TView* pgDown = FindSubView(kControlTagPgdn);
         if (pgDown == NULL) {
-          FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x1460);
+          FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x1460);
         }
         pgDown->Show(1, 1);
       } else {
         reportValue--;
       }
-      TView* pgDown = ResolveControlByTag(kControlTagPgdn);
+      TView* pgDown = FindSubView(kControlTagPgdn);
       if (pgDown == NULL) {
-        FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x1460);
+        FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x1460);
       }
       pgDown->Show(1, 1);
       RECT rect = {4, 0x9f, 0xe1, 0x149};
@@ -337,28 +332,28 @@ void TCombatReportView::DoEvent(int commandId, TEventHandler* sourceHandler, TEv
         const unsigned int kPageTags[4] = {kControlTagPgup, kControlTagPgdn, kControlTagPage,
                                            kControlTagPict}; // pgup,pgdn,page,pict
         for (int i = 0; i < 4; i++) {
-          TView* widget = ResolveControlByTag(kPageTags[i]);
+          TView* widget = FindSubView(kPageTags[i]);
           if (widget != NULL) {
             widget->Show(1, 1);
           }
         }
-        TView* pgUp = ResolveControlByTag(kControlTagPgup);
+        TView* pgUp = FindSubView(kControlTagPgup);
         if (pgUp == NULL) {
-          FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x1470);
+          FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x1470);
         }
         pgUp->Show(1, 1);
-        TView* pgDown = ResolveControlByTag(kControlTagPgdn);
+        TView* pgDown = FindSubView(kControlTagPgdn);
         if (pgDown == NULL) {
-          FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x1477);
+          FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x1477);
         }
         pgDown->Show(0, 1);
       } else if (reportValue < totalPages) {
         reportValue++;
       }
       if (reportValue == totalPages) {
-        TView* pgDown = ResolveControlByTag(kControlTagPgdn);
+        TView* pgDown = FindSubView(kControlTagPgdn);
         if (pgDown == NULL) {
-          FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, 0x1477);
+          FailNilPointerWithAssert(s_SourcePathUSmallViews, 0x1477);
         }
         pgDown->Show(0, 1);
       }
@@ -366,7 +361,7 @@ void TCombatReportView::DoEvent(int commandId, TEventHandler* sourceHandler, TEv
       InvalidateCityDialogRectRegion(&rect, 1);
     }
 
-    TView* page = ResolveControlByTag(kControlTagPage); // 'page'
+    TView* page = FindSubView(kControlTagPage); // 'page'
     if (page != NULL) {
       CString pageNumber;
       pageNumber.Format(g_szDecimalFormat, reportValue + 1);

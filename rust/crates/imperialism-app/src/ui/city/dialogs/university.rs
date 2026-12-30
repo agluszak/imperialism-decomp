@@ -15,8 +15,9 @@ const UNIVERSITY_ROWS: [(CivilianUnitKind, FourCc, FourCc); 7] = [
     (CivilianUnitKind::Driller, fourcc!("clu8"), fourcc!("civ8")),
 ];
 
+#[derive(Component)]
 pub(in crate::ui::city) struct UniversityUi {
-    pub(in crate::ui::city) selected: CivilianUnitKind,
+    selected: CivilianUnitKind,
     rows: [(CivilianUnitKind, SelectionRow); 7],
     unit: Entity,
     description: Entity,
@@ -24,7 +25,7 @@ pub(in crate::ui::city) struct UniversityUi {
     available: [Entity; 3],
     tier_labels: [Entity; 3],
     details: Entity,
-    details_text_root: Entity,
+    yields: [[Entity; 3]; 4],
 }
 
 pub(in crate::ui::city) fn bind_university(
@@ -33,11 +34,9 @@ pub(in crate::ui::city) fn bind_university(
     root: Entity,
     tree: &RetailTree,
     state: &GameState,
-) -> UniversityUi {
+) {
     let nation = MajorNationId::from_nation(state.turn().active_nation).expect("major nation");
-    let available = state.technology().city_capabilities_by_nation[nation]
-        .university
-        .available;
+    let available = state.technology().university_by_nation[nation].available;
     let rows = std::array::from_fn(|index| {
         let (kind, order_tag, button_tag) = UNIVERSITY_ROWS[index];
         let bound = bind_recruitment_order_row(
@@ -63,11 +62,16 @@ pub(in crate::ui::city) fn bind_university(
                 button_commands.insert(InteractionDisabled);
             }
         }
-        bind_row_selection(commands, tree, root, bound.row, button, move |view| {
-            if let CityDialogView::University(u) = view {
-                u.selected = kind;
-            }
-        });
+        bind_row_selection(
+            commands,
+            tree,
+            root,
+            bound.row,
+            button,
+            move |view: Mut<UniversityUi>| {
+                view.map_unchanged(|v| &mut v.selected).set_if_neq(kind);
+            },
+        );
         commands.entity(bound.quantity).insert(InteractionDisabled);
         (kind, SelectionRow(button, bound.quantity))
     });
@@ -94,28 +98,29 @@ pub(in crate::ui::city) fn bind_university(
         bind_text(fourcc!("trea")),
     ];
     let tier_labels = [
-        tree.find(root, fourcc!("lvl2")),
-        tree.find(root, fourcc!("lvl3")),
-        tree.find(root, fourcc!("lvl4")),
+        tree.find(root, fourcc!("fix2")),
+        tree.find(root, fourcc!("fix3")),
+        tree.find(root, fourcc!("fix4")),
     ];
-    for entity in &tier_labels {
-        commands.entity(*entity).insert(Visibility::Hidden);
+    for (entity, index) in tier_labels.into_iter().zip(0x0e..=0x10) {
+        commands.entity(entity).insert((
+            Text::new(assets.ui_string(0x2723, index)),
+            Visibility::Hidden,
+        ));
     }
-    let details_text_root = commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0),
-                top: px(0),
-                width: percent(100),
-                height: percent(100),
-                ..default()
-            },
-            Pickable::IGNORE,
-            ChildOf(dlog),
-        ))
-        .id();
-    UniversityUi {
+    let yields = std::array::from_fn(|row| {
+        std::array::from_fn(|column| {
+            detail_label(
+                commands,
+                assets,
+                dlog,
+                column as i32 * 40 + 79,
+                row as i32 * 25 + 289,
+                "",
+            )
+        })
+    });
+    commands.entity(root).insert(UniversityUi {
         selected: CivilianUnitKind::Miner,
         rows,
         unit,
@@ -124,22 +129,26 @@ pub(in crate::ui::city) fn bind_university(
         available,
         tier_labels,
         details: dlog,
-        details_text_root,
-    }
+        yields,
+    });
 }
 
 pub(in crate::ui::city) fn render_university(
-    view: &UniversityUi,
-    session: &GameSession,
-    assets: &mut RetailUiAssets,
-    ui: &mut CityUi,
+    view: Single<Ref<UniversityUi>>,
+    session: Res<GameSession>,
+    mut assets: RetailUiAssets,
+    mut ui: CityUi,
 ) {
+    let view = view.into_inner();
+    if !view.is_changed() && !session.is_changed() {
+        return;
+    }
     let normal_color = assets.palette_color(0xd2);
     let warning_color = assets.palette_color(0xcb);
     let nation = session.active_major_nation();
     for &(kind, row) in &view.rows {
         sync_recruitment_row(
-            ui,
+            &mut ui,
             row,
             kind == view.selected,
             session
@@ -154,28 +163,13 @@ pub(in crate::ui::city) fn render_university(
     let spec = civilian_recruitment_spec(kind);
     let production = city.population.production_labor();
     let workforce_available = production.high.min(city.population.strength() / 4);
-    let specialties = CIVILIAN_RESOURCE_SPECIALTIES[kind];
-    let levels = &session.game.technology().city_capabilities_by_nation[nation]
-        .university
-        .requirement_levels;
-    let maximum = specialties
-        .iter()
-        .flatten()
-        .map(|resource| levels[*resource])
-        .max()
-        .unwrap_or(UniversityRequirementLevel::None);
-    ui.text(view.unit, assets.string(kind.name_string()));
-    ui.text(view.description, assets.string(kind.description_string()));
-    let values = [
-        1.to_string(),
-        spec.primary.per_unit().to_string(),
-        format_currency(i32::from(spec.cash_per_unit)),
+    let available = [
         workforce_available.to_string(),
         city.stockpile[spec.primary.resource].to_string(),
         format_currency(major.common.treasury),
     ];
-    for (entity, value) in view.costs.iter().chain(&view.available).zip(&values) {
-        ui.text(*entity, value.clone());
+    for (entity, value) in view.available.into_iter().zip(available) {
+        ui.text(entity, value);
     }
     let insufficiencies = [
         workforce_available < 1,
@@ -192,6 +186,29 @@ pub(in crate::ui::city) fn render_university(
             },
         );
     }
+    // The available labor, paper and cash are live. Technology levels and
+    // recruitment recipes are fixed while managing the city.
+    if !view.is_changed() {
+        return;
+    }
+    let costs = [
+        1.to_string(),
+        spec.primary.per_unit().to_string(),
+        format_currency(i32::from(spec.cash_per_unit)),
+    ];
+    for (entity, value) in view.costs.into_iter().zip(costs) {
+        ui.text(entity, value);
+    }
+    let specialties = CIVILIAN_RESOURCE_SPECIALTIES[kind];
+    let levels = &session.game.technology().university_by_nation[nation].requirement_levels;
+    let maximum = specialties
+        .iter()
+        .flatten()
+        .map(|resource| levels[*resource])
+        .max()
+        .unwrap_or(UniversityRequirementLevel::None);
+    ui.text(view.unit, assets.string(kind.name_string()));
+    ui.text(view.description, assets.string(kind.description_string()));
     for (entity, index) in view.tier_labels.iter().zip(0..3) {
         ui.visible(*entity, (index as u8) < maximum.retail());
     }
@@ -199,16 +216,23 @@ pub(in crate::ui::city) fn render_university(
     let preview = assets.indexed_picture(kind.university_preview_picture());
     picture.blit_keyed_at(&preview, IVec2::new(0x7c, 0x5c), 0x10);
     let icons = assets.indexed_picture(PictureId::new(750));
-    ui.commands
-        .entity(view.details_text_root)
-        .despawn_children();
-    let (font, layout, line_height, _) =
-        assets.text_style(RetailTextStylePreset::explicit(3, 0, 10, -2));
     let mut running_max = UniversityRequirementLevel::None;
     for (row_index, resource) in specialties.into_iter().enumerate() {
-        let Some(resource) = resource else {
-            continue;
-        };
+        if let Some(resource) = resource {
+            running_max = running_max.max(levels[resource]);
+        }
+        for (entity, level) in view.yields[row_index].into_iter().zip(1..=3) {
+            if let Some(resource) = resource.filter(|_| level <= running_max.retail()) {
+                ui.visible(entity, true);
+                ui.text(
+                    entity,
+                    resource_development_yield(resource, level).to_string(),
+                );
+            } else {
+                ui.visible(entity, false);
+            }
+        }
+        let Some(resource) = resource else { continue };
         let source_left = i32::from(resource.retail()) * 20;
         picture.blit_keyed(
             &icons,
@@ -216,25 +240,7 @@ pub(in crate::ui::city) fn render_university(
             IVec2::new(25, 274 + row_index as i32 * 25),
             0x10,
         );
-        running_max = running_max.max(levels[resource]);
-        for level in 1..=running_max.retail() {
-            ui.commands.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(i32::from(level) * 40 + 39),
-                    top: px(row_index as i32 * 25 + 289 - 11),
-                    ..default()
-                },
-                Text::new(resource_development_yield(resource, level).to_string()),
-                font.clone(),
-                layout,
-                line_height,
-                TextColor(normal_color),
-                Pickable::IGNORE,
-                ChildOf(view.details_text_root),
-            ));
-        }
     }
-    let image = ui.images.get_mut(view.details).expect("details");
+    let image = ui.images.get(view.details).expect("details");
     assets.replace_image(&image.image, picture.to_image(assets.default_dib_palette()));
 }

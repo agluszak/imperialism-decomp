@@ -26,31 +26,26 @@ TAssetMgr::~TAssetMgr() {}
 
 // FUNCTION: IMPERIALISM 0x005df3a0
 void TAssetMgr::ForwardEnsurePictWvDataGobLoadedBySlot(int languageTag) {
-  (void)languageTag;
   EnsurePictWvDataGobLoadedBySlot(0);
 }
 
 // FUNCTION: IMPERIALISM 0x005df3c0
-TWindow* TAssetMgr::ResolveTurnEventDialogNodeByMessageContext(TurnEventId messageContext) {
+TWindow* TAssetMgr::GetDialog(TurnEventId messageContext) {
   return static_cast<TWindow*>(
       g_pTurnEventDialogFactoryRegistry->ResolveDialogNodeByMessageContext(messageContext, 0));
 }
 
 // FUNCTION: IMPERIALISM 0x005df3f0
-void TAssetMgr::OpenFilesFor(short fileSet) {
-  (void)fileSet;
-}
+void TAssetMgr::OpenFilesFor(short fileSet) {}
 
 // FUNCTION: IMPERIALISM 0x005df410
-void TAssetMgr::CloseFilesFor(short fileSet) {
-  (void)fileSet;
-}
+void TAssetMgr::CloseFilesFor(short fileSet) {}
 
-int g_resourceStreamOpenSuppressAssert; // 0x6a5d20
+int g_resourceStreamOpenSuppressAssert;
 
 // FUNCTION: IMPERIALISM 0x005df430
 CFile* TAssetMgr::LoadTableResourceStreamByName(CString name) {
-  HMODULE hModule = LoadLibraryA(g_pImperialismApp->field_D4);
+  HMODULE hModule = LoadLibraryA(g_pImperialismApp->assetLibraryName);
   HRSRC hResInfo = FindResourceA(hModule, name, "TABLE");
   if (hResInfo != 0) {
     HGLOBAL hResData = LoadResource(hModule, hResInfo);
@@ -65,16 +60,15 @@ CFile* TAssetMgr::LoadTableResourceStreamByName(CString name) {
   CFileException exception;
   if (file->Open(name, CFile::modeReadWrite, &exception) == 0 &&
       g_resourceStreamOpenSuppressAssert == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag("D:\\Ambit\\WAssetMgr.cpp", 0xce);
+    ReportAssertionFailure("D:\\Ambit\\WAssetMgr.cpp", 0xce);
   }
   return file;
 }
 
 // FUNCTION: IMPERIALISM 0x005df6d0
 void TAssetMgr::ReleaseResourceStreamIfNotNull(CFile* stream) {
-  if (stream != 0) {
-    delete stream;
-  }
+
+  delete stream;
 }
 
 // FUNCTION: IMPERIALISM 0x005df700
@@ -83,6 +77,7 @@ int TAssetMgr::ReadResourceStreamIntoBufferAndAdvance(CFile* stream, void* buffe
   *countInOut = stream->Read(buffer, *countInOut);
   return 0;
 }
+
 // FUNCTION: IMPERIALISM 0x005df730
 void TAssetMgr::SeekResourceStreamFromBeginning(CFile* stream, int offset) {
   stream->Seek(offset, CFile::begin);
@@ -94,31 +89,26 @@ int TAssetMgr::GetResourceStreamSize(CFile* stream) {
 }
 
 // FUNCTION: IMPERIALISM 0x005df780
-void TAssetMgr::OpenFilesForView(short fileSet) {
-  (void)fileSet;
-}
+void TAssetMgr::OpenFilesForView(short fileSet) {}
 
 // FUNCTION: IMPERIALISM 0x005dfc10
-void TAssetMgr::PlayMovieClipAndDispatchTurnStateFollowup(const CString& movieName,
-                                                          TMovieView* movieView, int unused) {
-  (void)unused;
+void TAssetMgr::OpenMovie(const CString& movieName, TMovieView* movieView, int unused) {
   CString moviePath = CString("Movies/") + movieName;
   moviePath = moviePath + ".avi";
 
-  CString prefixedPath =
-      CString(g_pImperialismApp->DetectImperialismInstallDriveAndSetPathPrefix()) + moviePath;
+  CString prefixedPath = CString(g_pImperialismApp->FindInstallDrive()) + moviePath;
 
-  g_pViewMgr->activeMovieViewF4 = movieView;
+  g_pViewMgr->activeMovieView = movieView;
   if (!movieView->OpenMoviePathAndDetachOnSuccess(static_cast<LPCTSTR>(prefixedPath))) {
     if (!movieView->OpenMoviePathAndDetachOnSuccess(static_cast<LPCTSTR>(moviePath))) {
-      g_pViewMgr->HandleTurnStateExitAndPostFollowupEventCode(0);
+      g_pViewMgr->ExitTurnState(0);
       return;
     }
   }
 
-  g_pSfxPlaybackSystem->ClearDirectSoundInitPendingAndResetState();
-  g_pViewMgr->HandleTurnStateExitAndPostFollowupEventCode(2);
-  movieView->PlayMovieIfActive();
+  g_pSfxPlaybackSystem->CancelSoundInit();
+  g_pViewMgr->ExitTurnState(2);
+  movieView->PlayTheMovie();
 }
 
 // FUNCTION: IMPERIALISM 0x005dfd70
@@ -142,51 +132,47 @@ void TAssetMgr::GetScenarioFileName(int scenarioIndex, int mode, CString* outPat
 
 // FUNCTION: IMPERIALISM 0x005dfea0
 void __stdcall AssignScoresDatPathToSharedString(CString* out) {
-  *out = CString(s_Data_scores_dat_0069b7fc);
+  *out = CString(s_Data_scores_dat);
 }
 
-extern "C" const char s_MissingFilePrefix_0069B820[];
-extern "C" const char s_MissingFileSuffix_0069B810[];
+extern "C" char s_MissingFilePrefix[];
+extern "C" char s_MissingFileSuffix[];
 
 // FUNCTION: IMPERIALISM 0x005dff20
 void TAssetMgr::EnsurePictWvDataGobLoadedBySlot(int languageTag) {
   CString path;
-  path.Format(s_PictWvGobPathFormat_00698BF4, languageTag);
+  path.Format(s_PictWvGobPathFormat, languageTag);
 
   if (g_pResourceMgr->LoadModuleLibrarySlotWithErrorDialog(path, 2)) {
     return;
   }
 
-  AfxMessageBox(
-      static_cast<LPCTSTR>(s_MissingFilePrefix_0069B820 + path + s_MissingFileSuffix_0069B810),
-      MB_OK, 0);
+  AfxMessageBox(static_cast<LPCTSTR>(s_MissingFilePrefix + path + s_MissingFileSuffix), MB_OK, 0);
 }
 
-namespace {
-
-} // namespace
+namespace {} // namespace
 
 // FUNCTION: IMPERIALISM 0x005e0030
-unsigned char TAssetMgr::SaveMainDocumentToPathAndMarkSaved(const CString& savePath) {
+unsigned char TAssetMgr::SaveTheGame(const CString& savePath) {
   CString path(savePath);
   CFrameWnd* frame = static_cast<CFrameWnd*>(AfxGetMainWnd());
   frame->AssertValid();
   CAmbitDocument* document = static_cast<CAmbitDocument*>(frame->GetActiveView()->GetDocument());
   TScopedWaitCursor waitCursor;
   document->SetPathName(path, FALSE);
-  unsigned char saved = (unsigned char)document->DoSave(document->GetPathName(), TRUE);
-  document->SetPathName(g_szSavedDocumentMarker_0069B848, FALSE);
+  unsigned char saved = document->DoSave(document->GetPathName(), TRUE);
+  document->SetPathName(g_szSavedDocumentMarker, FALSE);
   return saved;
 }
 
 // FUNCTION: IMPERIALISM 0x005e0150
-unsigned char TAssetMgr::OpenMainDocumentFromPathAndMarkLoaded(const CString& loadPath) {
+bool TAssetMgr::LoadTheGame(const CString& loadPath) {
   CDocument* document = g_pImperialismApp->OpenDocumentFile(loadPath);
   if (document == 0) {
-    return 0;
+    return false;
   }
-  document->SetPathName(g_szLoadedDocumentMarker_0069B854, FALSE);
-  return 1;
+  document->SetPathName(g_szLoadedDocumentMarker, FALSE);
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x005e0260
@@ -195,17 +181,17 @@ void TAssetMgr::SetPreferenceString(CString* value, const char* key) {
 }
 
 // FUNCTION: IMPERIALISM 0x005e0290
-void TAssetMgr::LoadSettingValueByKeyIntoOut(int* out, LPCSTR key, int defaultValue) {
+void TAssetMgr::GetPreferenceInt(int* out, LPCSTR key, int defaultValue) {
   *out = g_pImperialismApp->GetSettingValueFromSettingsSection(key, defaultValue);
 }
 
 // FUNCTION: IMPERIALISM 0x005e02c0
-void TAssetMgr::WriteIntegerSettingByValueAndKey(int value, LPCSTR key) {
+void TAssetMgr::SetPreferenceInt(int value, LPCSTR key) {
   g_pImperialismApp->WriteSettingValueToSettingsSection(key, value);
 }
 
 // FUNCTION: IMPERIALISM 0x005e02f0
-unsigned char TAssetMgr::HasPendingClientSaveFile() {
+bool TAssetMgr::AreThereStrayClientSaves() {
   _finddata_t fileInfo;
   long findHandle = _findfirst("save/cli_*.imp", &fileInfo);
   _findclose(findHandle);
@@ -213,7 +199,7 @@ unsigned char TAssetMgr::HasPendingClientSaveFile() {
 }
 
 // FUNCTION: IMPERIALISM 0x005e0340
-int TAssetMgr::DeleteLegacyCliSaveImpFiles() {
+int TAssetMgr::DeleteStrayClientSaves() {
   int deletedCount = 0;
   _finddata_t fileInfo;
   long findHandle = _findfirst("save/cli_*.imp", &fileInfo);
@@ -238,13 +224,12 @@ void TAssetMgr::ScheduleTimerSlotCallbackWithInterval(TimerSlotCallback callback
   } else {
     mainWnd = AfxGetThread()->GetMainWnd();
   }
-  g_timerSlotIds[slot] = ::SetTimer(mainWnd->m_hWnd, slot + 0xa000, interval,
-                                    &DispatchWAssetMgrPeriodicCallbackAndStopInactiveTimerSlot);
+  g_timerSlotIds[slot] = ::SetTimer(mainWnd->m_hWnd, slot + 0xa000, interval, &TimerSlotProc);
 }
 
 namespace {
 struct LoadedVersionResourceBlock {
-  unsigned char prefix00[0x30];
+  unsigned char prefix00[48];
   VS_FIXEDFILEINFO fixedInfo;
 };
 } // namespace
@@ -252,18 +237,18 @@ struct LoadedVersionResourceBlock {
 // FUNCTION: IMPERIALISM 0x005e0590
 CString TAssetMgr::FormatVersionStringFromVersionResource() {
   CString versionText;
-  HRSRC resourceHandle = FindResourceA(nullptr, MAKEINTRESOURCEA(1), MAKEINTRESOURCEA(16));
-  if (resourceHandle != nullptr) {
-    HGLOBAL loadedResource = LoadResource(nullptr, resourceHandle);
-    if (loadedResource != nullptr) {
+  HRSRC resourceHandle = FindResourceA(NULL, MAKEINTRESOURCEA(1), MAKEINTRESOURCEA(16));
+  if (resourceHandle != NULL) {
+    HGLOBAL loadedResource = LoadResource(NULL, resourceHandle);
+    if (loadedResource != NULL) {
       const LoadedVersionResourceBlock* versionInfo =
           static_cast<const LoadedVersionResourceBlock*>(static_cast<const void*>(loadedResource));
       unsigned int fileVersionMS = versionInfo->fixedInfo.dwFileVersionMS;
       unsigned int fileVersionLS = versionInfo->fixedInfo.dwFileVersionLS;
-      short major = static_cast<short>(fileVersionMS >> 16);
-      short minor = static_cast<short>(fileVersionMS);
-      short build = static_cast<short>(fileVersionLS >> 16);
-      short revision = static_cast<short>(fileVersionLS);
+      short major = fileVersionMS >> 16;
+      short minor = fileVersionMS;
+      short build = fileVersionLS >> 16;
+      short revision = fileVersionLS;
       if (revision != 0) {
         versionText.Format("(v. %d.%d.%d.%d)", major, minor, build, revision);
       } else if (fileVersionLS != 0) {

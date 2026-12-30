@@ -87,6 +87,8 @@ def _prepare_environment(
     )
     if staged_fixture is not None:
         environment["IMPERIALISM_RUNTIME_TEST_FIXTURE"] = translated[3]
+    if config.native_case is not None:
+        environment["IMPERIALISM_NATIVE_CASE"] = config.native_case
     if config.use_gdb:
         environment["IMPERIALISM_RUNTIME_TEST_DEBUGGER"] = "1"
 

@@ -44,8 +44,7 @@
 IMPLEMENT_DYNCREATE(TOfferDeskPicture, TPicture)
 
 // FUNCTION: IMPERIALISM 0x005be570
-TOfferDeskPicture::TOfferDeskPicture()
-    : TPicture(), selectionActive(false), acceptButton(0), rejectButton(0) {}
+TOfferDeskPicture::TOfferDeskPicture() : selectionActive(false), acceptButton(0), rejectButton(0) {}
 
 // FUNCTION: IMPERIALISM 0x005be5e0
 TOfferDeskPicture::~TOfferDeskPicture() {}
@@ -54,51 +53,51 @@ TOfferDeskPicture::~TOfferDeskPicture() {}
 void TOfferDeskPicture::DoPostCreate(int arg) {
   TPicture::DoPostCreate(arg);
 
-  TDropShadowText* treasury = static_cast<TDropShadowText*>(ResolveControlByTag(kControlTagTrea));
+  TDropShadowText* treasury = static_cast<TDropShadowText*>(FindSubView(kControlTagTrea));
   treasury->AssertValid();
   ApplyUiTextStyleAndThemeFlags(treasury, 0, 0xe, 0x2b6c, 0x2b6b);
 
   TDropShadowNumberText* maximum =
-      static_cast<TDropShadowNumberText*>(ResolveControlByTag(kControlTagMCap));
+      static_cast<TDropShadowNumberText*>(FindSubView(kControlTagMCap));
   maximum->AssertValid();
   ApplyUiNumberTextStyleAndThemeColor(maximum, 0, 0xc, 0x2b6c, 0x2b6b);
-  LoadUiStringByGroupAndIndexToControlObject(0x2740, 1, maximum);
+  SetControlString(0x2740, 1, maximum);
   maximum->SetJustification(0, true);
 
-  TDealTabControl* tabs = static_cast<TDealTabControl*>(ResolveControlByTag(kControlTagTabs));
+  TDealTabControl* tabs = static_cast<TDealTabControl*>(FindSubView(kControlTagTabs));
   tabs->AssertValid();
   tabs->Setup(0x2264, g_pTechMgr->perTechUnlockFlag[TTechMgr::kProductionOrderTechId]);
   tabs->RefreshControl();
 
-  TToolBarCluster* toolbar = static_cast<TToolBarCluster*>(ResolveControlByTag(kControlTagTool));
+  TToolBarCluster* toolbar = static_cast<TToolBarCluster*>(FindSubView(kControlTagTool));
   toolbar->AssertValid();
   toolbar->AddInfoBehaviors();
-  toolbar->UpdateControlTagTreaTextFromNationAndMapContext(g_pSimMgr->GetPlayerCountry());
+  toolbar->SetReadouts(g_pSimMgr->GetPlayerCountry());
 
-  TView* miniPicture = ResolveControlByTag(kControlTagMPic);
+  TView* miniPicture = FindSubView(kControlTagMPic);
   miniPicture->AssertValid();
 
-  TView* offerCluster = ResolveControlByTag(kControlTagClus);
+  TView* offerCluster = FindSubView(kControlTagClus);
   offerCluster->AssertValid();
   offerCluster->ViewEnable(0, 1);
   SetControlHoverHelpText(CString(g_szEmptyString), this);
 
-  LoadUiStringByGroupAndIndexToControlObject(0x2740, 2, maximum);
-  LoadUiStringByGroupAndIndexToControlObject(0x2740, 5, ResolveControlByTag(kControlTagDone));
-  LoadUiStringByGroupAndIndexToControlObject(0x2740, 6, ResolveControlByTag(kControlTagReje));
-  LoadUiStringByGroupAndIndexToControlObject(0x2740, 7, ResolveControlByTag(kControlTagAcce));
+  SetControlString(0x2740, 2, maximum);
+  SetControlString(0x2740, 5, FindSubView(kControlTagDone));
+  SetControlString(0x2740, 6, FindSubView(kControlTagReje));
+  SetControlString(0x2740, 7, FindSubView(kControlTagAcce));
 
-  TView* sheet = ResolveControlByTag(kControlTagShee);
+  TView* sheet = FindSubView(kControlTagShee);
   SetControlHoverHelpText(CString(g_szEmptyString), sheet);
-  TView* wait = ResolveControlByTag(kControlTagWait);
+  TView* wait = FindSubView(kControlTagWait);
   SetControlHoverHelpText(CString(g_szEmptyString), wait);
-  TTradeBookView* book = static_cast<TTradeBookView*>(ResolveControlByTag(kControlTagBook));
+  TTradeBookView* book = static_cast<TTradeBookView*>(FindSubView(kControlTagBook));
   SetControlHoverHelpText(CString(g_szEmptyString), book);
-  LoadUiStringByGroupAndIndexToControlObject(0x2740, 1, miniPicture);
-  SetControlHoverHelpText(CString(g_szEmptyString), book->ResolveControlByTag(kControlTagList));
-  LoadUiStringByGroupAndIndexToControlObject(0x2730, 3, ResolveControlByTag(kControlTagQuer));
+  SetControlString(0x2740, 1, miniPicture);
+  SetControlHoverHelpText(CString(g_szEmptyString), book->FindSubView(kControlTagList));
+  SetControlString(0x2730, 3, FindSubView(kControlTagQuer));
 
-  TStaticText* waitText = static_cast<TStaticText*>(wait->ResolveControlByTag(kControlTagText));
+  TStaticText* waitText = static_cast<TStaticText*>(wait->FindSubView(kControlTagText));
   waitText->AssertValid();
   TextStyle waitStyle;
   waitStyle.textColor = 0;
@@ -106,17 +105,17 @@ void TOfferDeskPicture::DoPostCreate(int arg) {
   waitText->InstallTextStyle(waitStyle, 0);
   waitText->SetJustification(1, false);
 
-  acceptButton = static_cast<TPictureButton*>(ResolveControlByTag(kControlTagAcce));
+  acceptButton = static_cast<TPictureButton*>(FindSubView(kControlTagAcce));
   acceptButton->AssertValid();
-  acceptButton->timingWord92 = 0x1388;
-  rejectButton = static_cast<TPictureButton*>(ResolveControlByTag(kControlTagReje));
+  acceptButton->clickSoundId = 0x1388;
+  rejectButton = static_cast<TPictureButton*>(FindSubView(kControlTagReje));
   rejectButton->AssertValid();
-  rejectButton->timingWord92 = 0x1388;
+  rejectButton->clickSoundId = 0x1388;
 
-  TPictureButton* formatButton = static_cast<TPictureButton*>(ResolveControlByTag(kControlTagForM));
+  TPictureButton* formatButton = static_cast<TPictureButton*>(FindSubView(kControlTagForM));
   formatButton->AssertValid();
-  formatButton->timingWord92 = 0x1b58;
-  LoadUiStringByGroupAndIndexToControlObject(0x2764, 0x12, formatButton);
+  formatButton->clickSoundId = 0x1b58;
+  SetControlString(0x2764, 0x12, formatButton);
 }
 
 // FUNCTION: IMPERIALISM 0x005bea00
@@ -129,8 +128,8 @@ void TOfferDeskPicture::PoseOfferSheet(short respondingNation, short offeringNat
     offeringNation = respondingNation;
   }
 
-  TView* sheet = ResolveControlByTag(kControlTagShee);
-  TView* wait = ResolveControlByTag(kControlTagWait);
+  TView* sheet = FindSubView(kControlTagShee);
+  TView* wait = FindSubView(kControlTagWait);
 
   CString commodityName;
   CString offeringNationName;
@@ -145,10 +144,10 @@ void TOfferDeskPicture::PoseOfferSheet(short respondingNation, short offeringNat
   RGBQUAD hiliteColor = {0x7f, 0x7f, 0x7f, 0};
 
   SetControlHoverHelpText(CString(g_szEmptyString), this);
-  g_pCursorControlPanel = static_cast<TInfoBarText*>(ResolveControlByTag(kControlTagCurs));
+  g_pCursorControlPanel = static_cast<TInfoBarText*>(FindSubView(kControlTagCurs));
   g_pCursorControlPanel->AssertValid();
   if (g_pCursorControlPanel == 0) {
-    FailNilPointerWithAssert(s_SourcePathUTradeViews_0069AA94, 0x613);
+    FailNilPointerWithAssert(s_SourcePathUTradeViews, 0x613);
   }
   g_pCursorControlPanel->InitializeMapHintTextStyleAndThemeFlags(0x2b6c, 0x2b67);
 
@@ -160,16 +159,16 @@ void TOfferDeskPicture::PoseOfferSheet(short respondingNation, short offeringNat
   suppressEventFlag = 0;
 
   g_pSimMgr->GetCommodityName(commodityType, &commodityName);
-  offeringNationName = g_pSimMgr->LoadNormalizedCredentialName(offeringNation);
-  respondingNationName = g_pSimMgr->LoadNormalizedCredentialName(respondingNation);
+  offeringNationName = g_pSimMgr->GetCountryName(offeringNation);
+  respondingNationName = g_pSimMgr->GetCountryName(respondingNation);
   g_pSimMgr->NumToCurrency(maxAmount, &maximumAmountText);
   proposedAmountText.Format(g_szDecimalFormat, static_cast<int>(proposedAmount));
 
   if (waitingForLocalReply) {
-    TStaticText* text = static_cast<TStaticText*>(wait->ResolveControlByTag(kControlTagText));
+    TStaticText* text = static_cast<TStaticText*>(wait->FindSubView(kControlTagText));
     text->AssertValid();
     TPicture* commodityIcon =
-        static_cast<TPicture*>(wait->ResolveControlByTag(IMPERIALISM_FOURCC('i', 'c', 'o', 'w')));
+        static_cast<TPicture*>(wait->FindSubView(IMPERIALISM_FOURCC('i', 'c', 'o', 'w')));
     commodityIcon->AssertValid();
 
     CString messageTemplate;
@@ -177,8 +176,7 @@ void TOfferDeskPicture::PoseOfferSheet(short respondingNation, short offeringNat
     if (commodityType == kResourceGold) {
       g_pSimMgr->GetString(0x2740, 0xb, &messageTemplate);
       commodityIcon->Show(0, 1);
-      SetControlHoverHelpTextAltEntry(CString(g_cstrTradeTotalsBalanceSubstitution0066DB50),
-                                      commodityIcon);
+      SetControlHoverHelpTextAltEntry(CString(g_cstrTradeTotalsBalanceSubstitution), commodityIcon);
     } else {
       g_pSimMgr->GetString(0x2740, 0xa, &messageTemplate);
       commodityIcon->SetPictureRsrcID(static_cast<short>(commodityType + 0x2bc), 1);
@@ -188,34 +186,34 @@ void TOfferDeskPicture::PoseOfferSheet(short respondingNation, short offeringNat
                            static_cast<LPCSTR>(commodityName));
     text->SetTextAndMaybeRefresh(&waitingText, true);
 
-    if (wait->ownerLocalX != g_offerDeskOffscreenPosition_006a5a28.x ||
-        wait->ownerLocalY != g_offerDeskOffscreenPosition_006a5a28.y) {
-      wait->Locate(g_offerDeskOffscreenPosition_006a5a28, true);
+    if (wait->ownerLocalX != g_offerDeskOffscreenPosition.x ||
+        wait->ownerLocalY != g_offerDeskOffscreenPosition.y) {
+      wait->Locate(g_offerDeskOffscreenPosition, true);
     }
-    if (!selectionActive && (sheet->ownerLocalX != g_offerDeskSheetPosition_006a5a00.x ||
-                             sheet->ownerLocalY != g_offerDeskSheetPosition_006a5a00.y)) {
-      sheet->Locate(g_offerDeskSheetPosition_006a5a00, true);
+    if (!selectionActive && (sheet->ownerLocalX != g_offerDeskSheetPosition.x ||
+                             sheet->ownerLocalY != g_offerDeskSheetPosition.y)) {
+      sheet->Locate(g_offerDeskSheetPosition, true);
     }
 
-    TView* formatButton = ResolveControlByTag(kControlTagForM);
+    TView* formatButton = FindSubView(kControlTagForM);
     formatButton->AssertValid();
     formatButton->ViewEnable(0, 0);
     GetWindow()->ForceRedraw();
     return;
   }
 
-  SwitchToBook(0);
-  sheet->Locate(g_offerDeskSheetPosition_006a5a00, false);
-  wait->Locate(g_offerDeskOffscreenPosition_006a5a28, false);
+  SwitchToBook(false);
+  sheet->Locate(g_offerDeskSheetPosition, false);
+  wait->Locate(g_offerDeskOffscreenPosition, false);
 
-  TView* acceptButton = ResolveControlByTag(kControlTagAcce);
+  TView* acceptButton = FindSubView(kControlTagAcce);
   acceptButton->AssertValid();
-  TView* rejectButton = ResolveControlByTag(kControlTagReje);
+  TView* rejectButton = FindSubView(kControlTagReje);
   rejectButton->AssertValid();
   acceptButton->ViewEnable(1, 0);
   rejectButton->ViewEnable(1, 0);
 
-  TView* formatButton = ResolveControlByTag(kControlTagForM);
+  TView* formatButton = FindSubView(kControlTagForM);
   formatButton->AssertValid();
   formatButton->ViewEnable(1, 0);
 
@@ -233,7 +231,7 @@ void TOfferDeskPicture::PoseOfferSheet(short respondingNation, short offeringNat
   TextStyle style;
   style.textColor = 0;
   TStaticText* offerText =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('o', 'f', 'f', 'e')));
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('o', 'f', 'f', 'e')));
   offerText->AssertValid();
   BuildUiTextStyleDescriptor(&style, 0, 0xc, 0x2b6b);
   offerText->InstallTextStyle(style, 0);
@@ -241,13 +239,13 @@ void TOfferDeskPicture::PoseOfferSheet(short respondingNation, short offeringNat
   offerText->SetTextAndMaybeRefresh(&displayText, false);
 
   TStaticText* purchaseTitle =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('p', 'u', 'r', 'T')));
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('p', 'u', 'r', 'T')));
   purchaseTitle->AssertValid();
   purchaseTitle->InstallTextStyle(style, 0);
   purchaseTitle->SetJustification(-1, false);
   purchaseTitle->SetTextWithStrListID(0x2740, 0xe, true);
 
-  TStaticText* unitText = static_cast<TStaticText*>(ResolveControlByTag(kControlTagUnit));
+  TStaticText* unitText = static_cast<TStaticText*>(FindSubView(kControlTagUnit));
   unitText->AssertValid();
   unitText->InstallTextStyle(style, 0);
   unitText->SetJustification(-2, false);
@@ -257,7 +255,7 @@ void TOfferDeskPicture::PoseOfferSheet(short respondingNation, short offeringNat
   scanBracketExpressions(g_pSimMgr, &displayText, static_cast<LPCSTR>(offerTemplate),
                          static_cast<LPCSTR>(commodityName));
   TStaticText* numberOfText =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('n', 'o', 'o', 'f')));
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('n', 'o', 'o', 'f')));
   numberOfText->AssertValid();
   numberOfText->InstallTextStyle(style, 0);
   numberOfText->SetJustification(-2, false);
@@ -266,7 +264,7 @@ void TOfferDeskPicture::PoseOfferSheet(short respondingNation, short offeringNat
   short capacity =
       g_apTerrainTypeDescriptorTable[g_pSimMgr->GetPlayerCountry()]->GetMerchantCapacity();
   capacityText.Format(g_szDecimalFormat, static_cast<int>(capacity));
-  TStaticText* maximumText = static_cast<TStaticText*>(ResolveControlByTag(kControlTagMCap));
+  TStaticText* maximumText = static_cast<TStaticText*>(FindSubView(kControlTagMCap));
   maximumText->AssertValid();
   BuildUiTextStyleDescriptor(&style, 0, 0xe, 0x2b67);
   maximumText->InstallTextStyle(style, 0);
@@ -274,11 +272,11 @@ void TOfferDeskPicture::PoseOfferSheet(short respondingNation, short offeringNat
   maximumText->SetTextAndMaybeRefresh(&capacityText, true);
   maximumText->RefreshControl();
 
-  sheet = ResolveControlByTag(kControlTagShee);
+  sheet = FindSubView(kControlTagShee);
   sheet->AssertValid();
   sheet->RefreshControl();
 
-  TNumberText* purchaseControl = static_cast<TNumberText*>(ResolveControlByTag(kControlTagPurc));
+  TNumberText* purchaseControl = static_cast<TNumberText*>(FindSubView(kControlTagPurc));
   purchaseControl->AssertValid();
   detailedErrorFlag = true;
   if (proposedAmount > maxAmount) {
@@ -292,72 +290,69 @@ void TOfferDeskPicture::PoseOfferSheet(short respondingNation, short offeringNat
   purchaseControl->SetControlValue(proposedAmount, 0);
   purchaseControl->BecomeTarget();
   purchaseControl->GetCurrentText(&proposedAmountText);
-  purchaseControl->SetEditSelectionAndScrollCaret(
-      0, static_cast<short>(proposedAmountText.GetLength()), 1);
+  purchaseControl->SetSelection(0, static_cast<short>(proposedAmountText.GetLength()), 1);
 
-  SetGlobalBlitTransparentColorRaw(purchaseControl->stylePayload48->packedColor);
+  SetGlobalBlitTransparentColorRaw(purchaseControl->stylePayload->packedColor);
   g_pDisplayMgr->SetHiliteColor(&hiliteColor);
 
-  TPicture* commodityIcon = static_cast<TPicture*>(ResolveControlByTag(kControlTagIcon));
+  TPicture* commodityIcon = static_cast<TPicture*>(FindSubView(kControlTagIcon));
   commodityIcon->AssertValid();
   commodityIcon->SetPictureRsrcID(static_cast<short>(commodityType + 0x2bc), 0);
 
-  acceptButton = static_cast<TPictureButton*>(ResolveControlByTag(kControlTagAcce));
+  acceptButton = static_cast<TPictureButton*>(FindSubView(kControlTagAcce));
   acceptButton->AssertValid();
   acceptButton->ViewEnable(1, 0);
-  rejectButton = static_cast<TPictureButton*>(ResolveControlByTag(kControlTagReje));
+  rejectButton = static_cast<TPictureButton*>(FindSubView(kControlTagReje));
   rejectButton->AssertValid();
   rejectButton->ViewEnable(1, 0);
 
-  TView* cluster = ResolveControlByTag(kControlTagClus);
+  TView* cluster = FindSubView(kControlTagClus);
   cluster->AssertValid();
-  TToggleButton* noMore =
-      static_cast<TToggleButton*>(cluster->ResolveControlByTag(kControlTagNomo));
+  TToggleButton* noMore = static_cast<TToggleButton*>(cluster->FindSubView(kControlTagNomo));
   noMore->AssertValid();
   noMore->Show(1, 0);
   noMore->Select(false, false);
 
-  TToolBarCluster* toolbar = static_cast<TToolBarCluster*>(ResolveControlByTag(kControlTagTool));
+  TToolBarCluster* toolbar = static_cast<TToolBarCluster*>(FindSubView(kControlTagTool));
   toolbar->AssertValid();
-  toolbar->UpdateControlTagTreaTextFromNationAndMapContext(g_pSimMgr->GetPlayerCountry());
+  toolbar->SetReadouts(g_pSimMgr->GetPlayerCountry());
 
   InvalidateCityDialogRectRegion(&offerInvalidRect, 1);
   InvalidateCityDialogRectRegion(&iconInvalidRect, 1);
 
-  TDropShadowText* info = static_cast<TDropShadowText*>(ResolveControlByTag(kControlTagInfo));
+  TDropShadowText* info = static_cast<TDropShadowText*>(FindSubView(kControlTagInfo));
   info->AssertValid();
   ApplyUiTextStyleAndThemeFlags(info, 0, 0xc, 0x2b6c, 0x2b6b);
   info->SetJustification(-2, false);
 
   selectionActive = false;
   ShowAdvice();
-  g_pSfxPlaybackSystem->RequestAudioPresetChangeWithDeferredApply(4, true);
+  g_pSfxPlaybackSystem->RequestMusicChange(4, true);
 }
 
 // FUNCTION: IMPERIALISM 0x005bf740
 void TOfferDeskPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   int tag = sourceHandler->controlTag;
   if (commandId >= 0x2af8) {
-    short tabIndex = static_cast<short>(commandId - 0x2af8);
-    short selectionIndex = g_tradeBookCategoryByTabAndTechState_0066DB58
+    short tabIndex = commandId - 0x2af8;
+    short selectionIndex = g_tradeBookCategoryByTabAndTechState
         [g_pTechMgr->perTechUnlockFlag[TTechMgr::kProductionOrderTechId]][tabIndex];
     if (!selectionActive) {
-      SwitchToBook(1);
+      SwitchToBook(true);
     } else {
       g_pSfxPlaybackSystem->PlaySoundEffect(0x13f0, 0, 1);
     }
-    TTradeBookView* bookControl =
-        static_cast<TTradeBookView*>(ResolveControlByTag(kControlTagBook));
+    TTradeBookView* bookControl = static_cast<TTradeBookView*>(FindSubView(kControlTagBook));
     bookControl->SetItem(selectionIndex);
   } else if (commandId == 0xa) {
     if (tag == kControlTagAcce || tag == kControlTagReje) {
-      CreateNextTradeCommandAndFormatPrompt(tag);
+      SaveAndDismiss(tag);
     } else if (tag == kControlTagForM) {
       g_pHelpMgr->ToggleTradeAdvice();
       ShowAdvice();
     }
   } else if (commandId == 0x14 && tag == kControlTagDone) {
-    SwitchToBook(0);
+    SwitchToBook(false);
   }
   TControl::DoEvent(commandId, sourceHandler, event);
 }
@@ -366,18 +361,18 @@ void TOfferDeskPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEv
 void TOfferDeskPicture::DoKeyEvent(TToolboxEvent* event) {
   int commandCode = event->commandCode;
   if (commandCode == kUiKeyEnter || commandCode == kUiKeyReturn) {
-    TPictureButton* button = static_cast<TPictureButton*>(ResolveControlByTag(kControlTagAcce));
+    TPictureButton* button = static_cast<TPictureButton*>(FindSubView(kControlTagAcce));
     if (button == 0) {
       return;
     }
-    g_pSfxPlaybackSystem->PlaySoundEffect(button->timingWord92, 0, 1);
+    g_pSfxPlaybackSystem->PlaySoundEffect(button->clickSoundId, 0, 1);
     QueueDeferredUiEventPacket(this, 0xa, button);
   } else if (commandCode == kUiKeyEscape) {
-    TPictureButton* button = static_cast<TPictureButton*>(ResolveControlByTag(kControlTagReje));
+    TPictureButton* button = static_cast<TPictureButton*>(FindSubView(kControlTagReje));
     if (button == 0) {
       return;
     }
-    g_pSfxPlaybackSystem->PlaySoundEffect(button->timingWord92, 0, 1);
+    g_pSfxPlaybackSystem->PlaySoundEffect(button->clickSoundId, 0, 1);
     QueueDeferredUiEventPacket(this, 0xa, button);
   }
 }
@@ -411,46 +406,47 @@ void TOfferDeskPicture::ShowAdvice() {
   CString strTypeClause;
   CString strTemplate;
 
-  TStaticText* info = static_cast<TStaticText*>(ResolveControlByTag(kControlTagInfo));
+  TStaticText* info = static_cast<TStaticText*>(FindSubView(kControlTagInfo));
   info->AssertValid();
   info->SetJustification(-2, false);
 
   {
-    strTargetNation = g_pSimMgr->LoadNormalizedCredentialName(offeringNationSlot);
+    strTargetNation = g_pSimMgr->GetCountryName(offeringNationSlot);
   }
   g_pSimMgr->GetCommodityName(commodityType, &strCommodity);
 
-  short compat = g_pDiplomacyTurnStateManager->GetEmbassyStatus(
-      respondingNationSlot, offeringNationSlot);
+  short compat =
+      g_pDiplomacyTurnStateManager->GetEmbassyStatus(respondingNationSlot, offeringNationSlot);
 
   if (g_pHelpMgr->tradeAdviceDetailLevel == 0) {
     g_pSimMgr->GetString(0x2740, 9, &strFinal);
     info->SetJustification(1, false);
   } else if (g_pHelpMgr->tradeAdviceDetailLevel == 1) {
     if (compat >= 1 &&
-        g_apTerrainTypeDescriptorTable[offeringNationSlot]->IsColonyOf(respondingNationSlot) == 0) {
+        !g_apTerrainTypeDescriptorTable[offeringNationSlot]->IsColonyOf(respondingNationSlot)) {
       notAligned = true;
     }
     if (commodityType != kResourceCotton && commodityType != kResourceWool) {
       avail = static_cast<short>(gp->ComputeProductionMetricForOrderKind(commodityType));
       relDelta = gp->purchasedItemsByResource[commodityType];
       // TCity models the 23 per-commodity stock shorts as named fields; index off the first.
-      stock = (&city->cityStockCotton)[commodityType];
+      stock = city->stockByType[commodityType];
       needTgt = gp->needTargetByType[commodityType];
     } else {
       avail = static_cast<short>(gp->ComputeProductionMetricForOrderKind(0));
       relDelta =
           static_cast<short>(gp->purchasedItemsByResource[1] + gp->purchasedItemsByResource[0]);
-      stock = static_cast<short>(city->cityStockCotton + city->cityStockWool);
-      needTgt = static_cast<short>(gp->needTargetByType[1] + gp->needTargetByType[0]);
+      stock =
+          static_cast<short>(city->stockByType[kResourceCotton] + city->stockByType[kResourceWool]);
+      needTgt = static_cast<short>(gp->needTargetByType[kResourceWool] +
+                                   gp->needTargetByType[kResourceCotton]);
     }
     if (avail > stock + relDelta + needTgt) {
       hasSurplus = true;
     }
 
     if (!notAligned && !hasSurplus) {
-      if (g_apTerrainTypeDescriptorTable[offeringNationSlot]->IsColonyOf(respondingNationSlot) !=
-          0) {
+      if (g_apTerrainTypeDescriptorTable[offeringNationSlot]->IsColonyOf(respondingNationSlot)) {
         g_pSimMgr->GetString(0x2764, 0x10, &strTemplate);
       } else {
         g_pSimMgr->GetString(0x2764, 5, &strPrefix);
@@ -477,27 +473,29 @@ void TOfferDeskPicture::ShowAdvice() {
     if (commodityType != kResourceCotton && commodityType != kResourceWool) {
       avail = static_cast<short>(gp->ComputeProductionMetricForOrderKind(commodityType));
       relDelta = gp->purchasedItemsByResource[commodityType];
-      stock = (&city->cityStockCotton)[commodityType];
+      stock = city->stockByType[commodityType];
       needTgt = gp->needTargetByType[commodityType];
     } else {
       avail = static_cast<short>(gp->ComputeProductionMetricForOrderKind(0));
       relDelta =
           static_cast<short>(gp->purchasedItemsByResource[1] + gp->purchasedItemsByResource[0]);
-      stock = static_cast<short>(city->cityStockCotton + city->cityStockWool);
-      needTgt = static_cast<short>(gp->needTargetByType[1] + gp->needTargetByType[0]);
+      stock =
+          static_cast<short>(city->stockByType[kResourceCotton] + city->stockByType[kResourceWool]);
+      needTgt = static_cast<short>(gp->needTargetByType[kResourceWool] +
+                                   gp->needTargetByType[kResourceCotton]);
     }
     strCityStock.Format(g_szDecimalFormat, static_cast<int>(stock));
     strNeedTarget.Format(g_szDecimalFormat, static_cast<int>(needTgt));
     strRelDelta.Format(g_szDecimalFormat, static_cast<int>(relDelta));
     strAvail.Format(g_szDecimalFormat, static_cast<int>(avail));
-    if (offeringNationSlot < 7) {
+    if (offeringNationSlot < kMajorNationCount) {
       g_pSimMgr->GetString(0x2764, 8, &strTemplate);
       scanBracketExpressions(g_pSimMgr, &strStatsIntro, static_cast<LPCSTR>(strTemplate),
                              static_cast<LPCSTR>(strTargetNation));
     } else {
       short dominant = g_pDiplomacyTurnStateManager->GetFavoriteTradePartner(offeringNationSlot);
       {
-        strDominantName = g_pSimMgr->LoadNormalizedCredentialName(dominant);
+        strDominantName = g_pSimMgr->GetCountryName(dominant);
       }
       if (dominant == respondingNationSlot) {
         g_pSimMgr->GetString(0x2764, 0xe, &strTemplate);
@@ -513,7 +511,7 @@ void TOfferDeskPicture::ShowAdvice() {
     short verdictIndex;
     if (compat == 2) {
       verdictIndex =
-          g_apTerrainTypeDescriptorTable[offeringNationSlot]->IsColonyOf(respondingNationSlot) != 0
+          g_apTerrainTypeDescriptorTable[offeringNationSlot]->IsColonyOf(respondingNationSlot)
               ? 0xf
               : 0xa;
     } else {
@@ -531,9 +529,9 @@ void TOfferDeskPicture::ShowAdvice() {
   }
 
   CRect bounds;
-  info->QueryBounds(&bounds);
-  bounds.left = bounds.left - 1;
-  bounds.top = bounds.top - 1;
+  info->GetFrame(&bounds);
+  --bounds.left;
+  --bounds.top;
   RECT grown = bounds;
   RECT inval;
   ::CopyRect(&inval, &grown);
@@ -542,22 +540,22 @@ void TOfferDeskPicture::ShowAdvice() {
 }
 
 // FUNCTION: IMPERIALISM 0x005c04f0
-void TOfferDeskPicture::CreateNextTradeCommandAndFormatPrompt(int actionCode) {
-  TView* clusterControl = ResolveControlByTag(kControlTagClus);
-  if (clusterControl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUTradeViews_0069AA94, 0x83b);
+void TOfferDeskPicture::SaveAndDismiss(int actionCode) {
+  TView* clusterControl = FindSubView(kControlTagClus);
+  if (clusterControl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUTradeViews, 0x83b);
   }
 
   TAmtBarCluster* noMoreControl =
-      static_cast<TAmtBarCluster*>(clusterControl->ResolveControlByTag(kControlTagNomo));
-  if (noMoreControl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUTradeViews_0069AA94, 0x83d);
+      static_cast<TAmtBarCluster*>(clusterControl->FindSubView(kControlTagNomo));
+  if (noMoreControl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUTradeViews, 0x83d);
   }
   suppressEventFlag = noMoreControl->IsTradeControlAtMinimum();
 
-  TNumberText* purchaseControl = static_cast<TNumberText*>(ResolveControlByTag(kControlTagPurc));
-  if (purchaseControl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUTradeViews_0069AA94, 0x842);
+  TNumberText* purchaseControl = static_cast<TNumberText*>(FindSubView(kControlTagPurc));
+  if (purchaseControl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUTradeViews, 0x842);
   }
   proposedAmount = static_cast<short>(purchaseControl->UpdateControlCachedIntFromWindowText());
 
@@ -572,18 +570,17 @@ void TOfferDeskPicture::CreateNextTradeCommandAndFormatPrompt(int actionCode) {
     g_pTradeMgr->SetDealResults(respondingNationSlot, offeringNationSlot, proposedAmount, maxAmount,
                                 commodityType, static_cast<char>(suppressEventFlag), false);
 
-    TView* acceptButton = ResolveControlByTag(kControlTagAcce);
+    TView* acceptButton = FindSubView(kControlTagAcce);
     acceptButton->AssertValid();
-    TView* rejectButton = ResolveControlByTag(kControlTagReje);
+    TView* rejectButton = FindSubView(kControlTagReje);
     rejectButton->AssertValid();
     acceptButton->ViewEnable(0, 0);
     rejectButton->ViewEnable(0, 0);
 
     if (proposedAmount != 0) {
-      TView* toolbar = g_pDisplayMgr->activeDialog->ResolveControlByTag(kControlTagTool);
-      if (toolbar != nullptr) {
-        static_cast<TAmtBarCluster*>(toolbar)->SetMoveAmount(
-            static_cast<short>(respondingNationSlot));
+      TView* toolbar = g_pDisplayMgr->activeDialog->FindSubView(kControlTagTool);
+      if (toolbar != NULL) {
+        static_cast<TAmtBarCluster*>(toolbar)->SetMoveAmount(respondingNationSlot);
       }
     }
 
@@ -606,8 +603,7 @@ void TOfferDeskPicture::CreateNextTradeCommandAndFormatPrompt(int actionCode) {
     }
     g_pDisplayMgr->ModalMessage(localizedMessage, g_ptControlStringModalMessage);
     purchaseControl->GetCurrentText(&errorMessage);
-    purchaseControl->SetEditSelectionAndScrollCaret(0, static_cast<short>(errorMessage.GetLength()),
-                                                    1);
+    purchaseControl->SetSelection(0, static_cast<short>(errorMessage.GetLength()), 1);
   }
 }
 
@@ -623,48 +619,46 @@ char TOfferDeskPicture::HandleMouseUp(const CPoint& point, TToolboxEvent* event,
 }
 
 // FUNCTION: IMPERIALISM 0x005c09d0
-void TOfferDeskPicture::SwitchToBook(unsigned char activate) {
+void TOfferDeskPicture::SwitchToBook(bool activate) {
   if (activate == selectionActive) {
     return;
   }
-  TView* bookControl = ResolveControlByTag(kControlTagBook);
+  TView* bookControl = FindSubView(kControlTagBook);
   bookControl->AssertValid();
-  TView* sheetControl = ResolveControlByTag(maxAmount == 0 ? kControlTagWait : kControlTagShee);
+  TView* sheetControl = FindSubView(maxAmount == 0 ? kControlTagWait : kControlTagShee);
   if (sheetControl == 0) {
     FailNilPointerInUSmallViews(0x8a2);
   }
-  TView* purchaseControl = ResolveControlByTag(kControlTagPurc);
+  TView* purchaseControl = FindSubView(kControlTagPurc);
   purchaseControl->AssertValid();
   purchaseControl->Show(activate == 0, 0);
   if (activate != 0) {
     CPoint bookLayout(0x3a, 0x2d);
     bookControl->Locate(bookLayout, false);
-    sheetControl->Locate(g_offerDeskOffscreenPosition_006a5a28, false);
+    sheetControl->Locate(g_offerDeskOffscreenPosition, false);
     SetPictureRsrcID(0x226f, 1);
     g_pSfxPlaybackSystem->PlaySoundEffect(0x13ee, 0, 1);
-    TDealTabControl* tabsControl =
-        static_cast<TDealTabControl*>(ResolveControlByTag(kControlTagTabs));
+    TDealTabControl* tabsControl = static_cast<TDealTabControl*>(FindSubView(kControlTagTabs));
     tabsControl->AssertValid();
-    tabsControl->Setup(0x2266, g_pTechMgr->perTechUnlockFlag[0x13]);
+    tabsControl->Setup(0x2266, g_pTechMgr->perTechUnlockFlag[19]);
     tabsControl->RefreshControl();
-    LoadUiStringAndDispatchSharedMessageCommand(0x2740, 4, tabsControl);
-    TView* listControl = ResolveControlByTag(kControlTagList);
+    SendStringCommand(0x2740, 4, tabsControl);
+    TView* listControl = FindSubView(kControlTagList);
     listControl->AssertValid();
-    LoadUiStringAndDispatchSharedMessageCommand(0x2740, 1, listControl);
+    SendStringCommand(0x2740, 1, listControl);
   } else {
-    bookControl->Locate(g_offerDeskOffscreenPosition_006a5a28, false);
-    sheetControl->Locate(g_offerDeskSheetPosition_006a5a00, false);
+    bookControl->Locate(g_offerDeskOffscreenPosition, false);
+    sheetControl->Locate(g_offerDeskSheetPosition, false);
     SetPictureRsrcID(0x2152, 1);
     g_pSfxPlaybackSystem->PlaySoundEffect(0x13ef, 0, 1);
     static_cast<TTradeBookView*>(bookControl)->SetItem(-1);
-    TDealTabControl* tabsControl =
-        static_cast<TDealTabControl*>(ResolveControlByTag(kControlTagTabs));
+    TDealTabControl* tabsControl = static_cast<TDealTabControl*>(FindSubView(kControlTagTabs));
     tabsControl->AssertValid();
-    tabsControl->Setup(0x2264, g_pTechMgr->perTechUnlockFlag[0x13]);
+    tabsControl->Setup(0x2264, g_pTechMgr->perTechUnlockFlag[19]);
     tabsControl->selectedRow = -1;
     tabsControl->RefreshControl();
-    LoadUiStringAndDispatchSharedMessageCommand(0x2740, 2, tabsControl);
-    TView* listControl = ResolveControlByTag(kControlTagList);
+    SendStringCommand(0x2740, 2, tabsControl);
+    TView* listControl = FindSubView(kControlTagList);
     listControl->AssertValid();
     SetControlHoverHelpTextAltEntry(CString(g_szEmptyString), listControl);
   }

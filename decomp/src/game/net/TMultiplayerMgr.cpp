@@ -1,3 +1,4 @@
+#include "game/nation_domain_types.h"
 #include "game/gfx/TAmbitApplication.h"
 #include "game/ui_core/TDialogBehavior.h"
 #include "game/multiplayer_session_tags.h"
@@ -34,78 +35,65 @@
 #include "game/nation/TTurnStartEvent.h"
 #include "game/ImperialismApp.h"
 
-struct TurnEvent2CPacket : NetMessage {
-  int packetTag;                // +0x10 'time'
-  unsigned char activeNationId; // +0x14
-  unsigned char pad15[3];
-  GamePhaseStorage syncPhase; // +0x18
-  unsigned char pad1a[2];
-  short nationSlot; // +0x1c
+struct TurnEvent2CPacket : TimelyNetMessagePrefix {
+  short nationSlot;
   unsigned char pad1e[2];
-  int field910;                                             // +0x20
-  int aidAllocationTotal;                                   // +0x24
-  unsigned char pad28[6];                                   // +0x28
-  short militaryRecruitCountByKind[kMilitaryUnitKindCount]; // +0x2e
-  short civilianRecruitCountByKind[kCivilianUnitKindCount]; // +0x6a
-  short orderCountByType[kIndustryActionSlotCount];         // +0x7c
-  int cityRollingItemProductionScore;                       // +0x98
-  short cityFieldB4;                                        // +0x9c
-  short cityStock[0x17];                                    // +0x9e
-  short productionOrderTable[0x10];                         // +0xcc
-  short productionAccum[0x10];                              // +0xec
-  short populationGrowthPenaltyTicks;                       // +0x10c
+  int specialResourceTradeBalance;
+  int aidAllocationTotal;
+  unsigned char pad28[6];
+  short militaryRecruitCountByKind[kMilitaryUnitKindCount];
+  short civilianRecruitCountByKind[kCivilianUnitKindCount];
+  short orderCountByType[kIndustryActionSlotCount];
+  int cityRollingItemProductionScore;
+  short cityFieldB4;
+  short cityStock[kResourceKindCount];
+  short productionOrderTable[16];
+  short productionAccum[16];
+  short populationGrowthPenaltyTicks;
   unsigned char pad10e[2];
-  int orderAccumulatedValues[0x17]; // +0x110
-  short popFieldAt8;                // +0x16c
+  int orderAccumulatedValues[23];
+  short popFieldAt8;
   unsigned char pad16e[2];
-  float popFieldAtC;       // +0x170 — mirrors TPopulationMgr::populationCountFloat
-  short popStockLevel;     // +0x174
-  short popExtraAt1e;      // +0x176
-  short popFieldAt20;      // +0x178
-  short popBucketWords[9]; // +0x17a - baseline/production/pendingDelta valueAt4/6/8
-}; // total 0x18c
+  float popFieldAtC; // mirrors TPopulationMgr::populationCountFloat
+  short popStockLevel;
+  short popExtraAt1e;
+  short popFieldAt20;
+  short popBucketWords[9]; // baseline/production/pendingDelta valueAt4/6/8
+};
 
-struct TurnEvent19Packet : NetMessage {
-  int packetTag;                // +0x10 'time'
-  unsigned char activeNationId; // +0x14
-  unsigned char pad15[3];
-  GamePhaseStorage syncPhase; // +0x18
-  unsigned char pad1a[2];
-  short nationSlot;                                 // +0x1c
-  short transportCapacity;                          // +0x1e
-  short orderCountByType[kIndustryActionSlotCount]; // +0x20
-  short externalStateByTarget[0x17];                // +0x3c
-  short metricBySlot7C[0x11];                       // +0x6a
-  short diplomacyPolicyByNation[0x17];              // +0x8c
-  short diplomacyGrantByNation[0x17];               // +0xba
-  short needLevelByNation[0x17];                    // +0xe8
-  unsigned char pad116[2];                          // total 0x118
+struct TurnEvent19Packet : TimelyNetMessagePrefix {
+  short nationSlot;
+  short transportCapacity;
+  short orderCountByType[kIndustryActionSlotCount];
+  short externalStateByTarget[23];
+  short metricBySlot7C[17];
+  short diplomacyPolicyByNation[kNationSlotCount];
+  short diplomacyGrantByNation[kNationSlotCount];
+  short tradePolicyByNation[kNationSlotCount];
+  unsigned char pad116[2];
 };
 
 // Turn-event-0x15 payload: the sender nation's full diplomacy need-state block.
-struct TurnEvent15Packet : NetMessage {
-  int packetTag;                // +0x10 'time'
-  unsigned char activeNationId; // +0x14
-  unsigned char pad15[3];
-  short nationSlot; // +0x18
+struct TurnEvent15Packet : TimelyMessageHeader {
+  short nationSlot;
   unsigned char pad1a[2];
-  int treasuryValue;                    // +0x1c
-  int grantTotalCost;                   // +0x20
-  short needCurrentByType[0x17];        // +0x24
-  short needTargetByType[0x17];         // +0x52
-  short relationDeltaCurrent[0x17];     // +0x80
-  short purchasedItemsByResource[0x17]; // +0xae
-  short itemPotentials[0x17];           // +0xdc
+  int treasuryValue;
+  int grantTotalCost;
+  short needCurrentByType[kResourceKindCount];
+  short needTargetByType[kResourceKindCount];
+  short relationDeltaCurrent[23];
+  short purchasedItemsByResource[kResourceKindCount];
+  short itemPotentials[kResourceKindCount];
   unsigned char pad10a[2];
-  int aidAllocationMatrix[0x170]; // +0x10c
-  int budgetPoolBase;             // +0x6cc
-  int budgetPoolDelta;            // +0x6d0
-  int diplomacyBudgetBase;        // +0x6d4
-  signed char escalationCounter;  // +0x6d8
+  int aidAllocationMatrix[368];
+  int budgetPoolBase;
+  int budgetPoolDelta;
+  int diplomacyBudgetBase;
+  signed char escalationCounter;
   unsigned char pad6d9[3];
-  int pendingCommitmentCost;   // +0x6dc
-  signed char pressureCounter; // +0x6e0
-  unsigned char pad6e1[3];     // total 0x6e4
+  int pendingCommitmentCost;
+  signed char pressureCounter;
+  unsigned char pad6e1[3];
 };
 #include "game/nation/TGreatPower.h"
 #include "game/map/TMapMgr.h"
@@ -165,126 +153,120 @@ TMultiplayerSlotHandle::TMultiplayerSlotHandle() : allocatedData(0), tagOrSize(0
 
 // FUNCTION: IMPERIALISM 0x005427c0
 TMultiplayerSlotHandle::~TMultiplayerSlotHandle() {
-  if (allocatedData != 0) {
-    delete allocatedData;
-  }
+
+  delete allocatedData;
 }
 
-struct TurnEvent12Packet : NetMessage {
-  int packetTag;
-  unsigned char activeNationId;
-  unsigned char pad15[3];
+struct TurnEvent12Packet : TimelyMessageHeader {
   short shortA;
   short shortB;
 };
 
 struct TurnEventCKickMessagePacket : TimelyMessageHeader {
-  char messageText18[0x100];         // +0x18
-  unsigned char targetNationBitmask; // +0x118 - 1 << slot per addressed nation
-  signed char kickerNationId119;     // +0x119 - -1 = no specific kicker
-  unsigned char pad11a[2];           // total 0x11c
+  char messageText[256];
+  unsigned char targetNationBitmask; // 1 << slot per addressed nation
+  signed char kickerNationId;        // + 1 = no specific kicker
+  unsigned char pad11a[2];
 };
 
 // Event-0x11 masked byte/word/dword poke into one of the two global map tables.
 struct TurnEvent11MapPokePacket : TimelyMessageHeader {
-  signed char pokeWidthCode18; // +0x18 - 1 byte / 2 word / 4 dword
+  signed char pokeWidthCode; // 1 byte / 2 word / 4 dword
   unsigned char pad19[3];
-  int bufferSelector; // +0x1c - 0 terrainStateTable, 1 cityScoreTable, else null base
-  int byteOffset20;   // +0x20 - raw byte offset into the selected table
-  short valueWord24;  // +0x24
-  short maskWord26;   // +0x26, total 0x28
+  int bufferSelector; // 0 terrainStateTable, 1 cityScoreTable, else null base
+  int byteOffset;     // raw byte offset into the selected table
+  short pokeValue;
+  short pokeMask;
 };
 
-struct TurnEvent20PacketM : TimelyMessageHeader {
-  short eventParam18;    // +0x18
-  signed char nationA1A; // +0x1a
-  signed char nationB1B; // +0x1b, total 0x1c
+struct TurnEvent20TreatyNewsPacket : TimelyMessageHeader {
+  short eventKind; // InterNationEventKind
+  signed char nationA;
+  signed char nationB;
 };
-struct TurnEvent21PacketM : TimelyMessageHeader {
-  signed char byte18;  // +0x18
-  signed char byte19;  // +0x19
-  signed char byte1A;  // +0x1a
-  unsigned char pad1b; // total 0x1c
+ASSERT_SIZE(TurnEvent20TreatyNewsPacket, 0x1c);
+struct TurnEvent21ShortageNewsPacket : TimelyMessageHeader {
+  signed char subjectNation;
+  signed char affectedNation;
+  signed char relatedNation;
+  unsigned char pad1b;
 };
-struct TurnEvent22PacketM : TimelyMessageHeader {
-  signed char byte18; // +0x18
+ASSERT_SIZE(TurnEvent21ShortageNewsPacket, 0x1c);
+struct TurnEvent22MiscNewsPacket : TimelyMessageHeader {
+  signed char nationSlotOrAll;
   unsigned char pad19;
-  short word1A; // +0x1a, total 0x1c
+  short storyCode;
 };
+ASSERT_SIZE(TurnEvent22MiscNewsPacket, 0x1c);
 
 // Event-0x1A nation action + per-nation counterA2 words.
 struct TurnEvent1ANationActionPacket : TimelyNetMessagePrefix {
-  short respondingNation; // +0x1c
-  short offeringNation;   // +0x1e
-  short proposedAmount;   // +0x20
-  short maxAmount;        // +0x22
-  short commodityType;    // +0x24
-  short counterA2BySlot[7]; // +0x26, total 0x34
+  short respondingNation;
+  short offeringNation;
+  short proposedAmount;
+  short maxAmount;
+  short commodityType;
+  short counterA2BySlot[7];
 };
 
 // Event-0x1B one tracked-slot entry.
-struct TurnEvent1BTrackedEntryPacket : TimelyNetMessagePrefix {
-  short nationSlot1C;     // +0x1c
-  short trackedKind1E;    // +0x1e
-  short targetNation20;   // +0x20
-  short trackedValue22;   // +0x22
-  short trackedSlotIndex; // +0x24
+struct TurnEvent1BDealBookEntryPacket : TimelyNetMessagePrefix {
+  short nationSlot;
+  short trackedKind;
+  short targetNation;
+  short trackedValue;
+  short trackedSlotIndex;
   unsigned char pad26[2];
-  int trackedPayload28; // +0x28, total 0x2c
+  int trackedPayload;
 };
 
-// Event-0x1C proposal amount dispatch.
-struct TurnEvent1CProposalAmountPacket : TimelyNetMessagePrefix {
-  short ownerNation1C;         // +0x1c
-  short sourceContext;         // +0x1e
-  short maxAmount20;           // +0x20
-  short targetNation22;        // +0x22
-  short amount24;              // +0x24
-  unsigned char emitEventFlag; // +0x26
-  unsigned char pad27;         // total 0x28
+// Event-0x1C trade deal result.
+struct TurnEvent1CDealResultPacket : TimelyNetMessagePrefix {
+  short sourceNation;
+  short targetNation;
+  short maximumAmount;
+  short commodityType;
+  short amount;
+  short shortfallFlag;
 };
-
-// TurnEvent1DWarTransitionPacket now lives in game/military/NetMessage.h: the proxy
-// great-power emitters (0x540cf0 / 0x540dc0) build the same packet this case decodes.
+ASSERT_SIZE(TurnEvent1CDealResultPacket, 0x28);
 
 // Event-0x1E diplomacy relation action.
 struct TurnEvent1EDiplomacyActionPacket : TimelyNetMessagePrefix {
-  signed char nation1C;   // +0x1c
-  signed char nationA1D;  // +0x1d
-  signed char nationB1E;  // +0x1e
-  char actionCode1F;      // +0x1f - 'a' or 'i'
-  unsigned char flag20;   // +0x20 - role-swap selector
-  unsigned char flag21;   // +0x21 - gate for the slot-0x284 paths
-  unsigned char pad22[2]; // total 0x24
+  signed char nation;
+  signed char nationA1D;
+  signed char nationB1E;
+  char actionCode;      // 'a' or 'i'
+  unsigned char flag20; // role-swap selector
+  unsigned char flag21; // gate for the slot-0x284 paths
+  unsigned char pad22[2];
 };
 
 // Event-0x24 one city-score record (receive side: the 0xa8-byte record is contiguous).
 struct TurnEvent24CityRecordPacket : TimelyNetMessagePrefix {
-  short cityRecordIndex; // +0x1c
+  short cityRecordIndex;
   unsigned char pad1e[2];
-  Province record; // +0x20
+  Province record;
 };
 ASSERT_SIZE(TurnEvent24CityRecordPacket, 0xc8);
 ASSERT_OFFSET(TurnEvent24CityRecordPacket, record, 0x20);
 
 // Event-0x27 join-empire dispatch.
 struct TurnEvent27JoinEmpirePacket : TimelyMessageHeader {
-  int terrainSlot18;      // +0x18 - index into g_apTerrainTypeDescriptorTable
-  int targetNationSlot1C; // +0x1c
-  int mode20;             // +0x20, total 0x24
+  int terrainSlot; // index into g_apTerrainTypeDescriptorTable
+  int targetNationSlot;
+  int mode;
 };
 
 // Events 0x29/0x2A tactical battle commands by fourcc tag.
 struct TacticalCommandPacket : TimelyMessageHeader {
-  int commandTag18; // +0x18 'sele'/'move'/'mine'/'digg'/'depl'/'raly' (0x29), 'fire' (0x2a)
-  int unitId1C;     // +0x1c - resolved via SeekLinkedListCursorByNestedId
-  int arg20;        // +0x20
-  int arg24;        // +0x24
-  int arg28;        // +0x28 ('fire' only)
-  int arg2C;        // +0x2c ('fire' only), total 0x30
+  int commandTag; // 'sele'/'move'/'mine'/'digg'/'depl'/'raly' (0x29), 'fire' (0x2a)
+  int unitId;     // resolved via SeekLinkedListCursorByNestedId
+  int arg20;
+  int arg24;
+  int arg28; // ('fire' only)
+  int arg2C; // total 0x30
 };
-
-void LoadUiStringAndDispatchSharedMessageCommand(short group, short index, TView* control);
 
 // FUNCTION: IMPERIALISM 0x00543280
 void TMultiplayerMgr::HandleTurnResumeStateTelemetry() {
@@ -300,7 +282,7 @@ void TMultiplayerMgr::HandleTurnResumeStateTelemetry() {
     bool stillHosting = g_pSimMgr->multiplayerSessionRole == kSessionRoleHost;
     if (stillHosting) {
       TurnEvent1PendingMaskPacket packet;
-      packet.InitializeEmitEventHeaderWithActiveNation();
+      packet.InitializeTimelyHeader();
       packet.eventCode = 0;
       packet.fromNetworkId = 0;
       packet.eventCode = 1;
@@ -309,7 +291,7 @@ void TMultiplayerMgr::HandleTurnResumeStateTelemetry() {
       packet.messageLength = 0;
       packet.messageLength = 0x1c;
       packet.toNetworkId = 0;
-      g_pNetMgr006a6014->Send(&packet, false);
+      g_pNetMgr->Send(&packet, false);
       if (pendingNationBitmask == 0 && syncPhase != kGamePhaseNone) {
         HandleDiplomacyTurnEventPacketByCode();
       }
@@ -318,8 +300,8 @@ void TMultiplayerMgr::HandleTurnResumeStateTelemetry() {
     switch (syncPhase) {
     case kGamePhaseStartGame: {
       CString cityName;
-      EmitTurnEvent19NationStateArraysForSlot(g_pSimMgr->GetPlayerCountry(), -1);
-      EmitTurnEvent2CNationStateCompositeForSlot(g_pSimMgr->GetPlayerCountry(), -1);
+      SendNationStateMessage(g_pSimMgr->GetPlayerCountry(), -1);
+      SendCityStateMessage(g_pSimMgr->GetPlayerCountry(), -1);
       TurnEventACityAnnouncePacket packet;
       packet.messageTag = kControlTagTime;
       packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
@@ -332,28 +314,27 @@ void TMultiplayerMgr::HandleTurnResumeStateTelemetry() {
       packet.messageLength = 0x44;
       packet.syncPhase = static_cast<GamePhaseStorage>(g_pGameFlowState->syncPhase);
       int nationId = static_cast<char>(g_pSimMgr->GetPlayerCountry());
-      packet.nationId1C = nationId;
-      packet.homeTile1E = (short)g_apTerrainTypeDescriptorTable[nationId]->homeTileIndex;
+      packet.nationId = nationId;
+      packet.homeTile = static_cast<short>(g_apTerrainTypeDescriptorTable[nationId]->homeTileIndex);
       int cityRecordIndex = g_apTerrainTypeDescriptorTable[nationId]->GetCapitolProvince();
       g_pGlobalMapState->AssignCityRecordDisplayName(cityRecordIndex, &cityName);
-      strncpy(packet.cityName20, cityName, 0x21);
-      g_pNetMgr006a6014->Send(&packet, false);
+      strncpy(packet.cityName, cityName, 33);
+      g_pNetMgr->Send(&packet, false);
       break;
     }
     case kGamePhaseEndTurn: {
       SendStreamMessage(0x2e, -1, g_pSimMgr->GetPlayerCountry());
       SendStreamMessage(0x2f, -1, g_pSimMgr->GetPlayerCountry());
       SendStreamMessage(0x30, -1, g_pSimMgr->GetPlayerCountry());
-      for (int slot = 0; slot < 0x17; ++slot) {
+      for (int slot = 0; slot < kNationSlotCount; ++slot) {
         TMinor* minor = g_apSecondaryNationStateSlots[slot];
         if (minor != 0) {
           minor->InitializeTradeStatus();
         }
       }
-      g_apNationStates[g_pSimMgr->GetPlayerCountry()]
-          ->InitializeTradeStatus();
-      EmitTurnEvent19NationStateArraysForSlot(g_pSimMgr->GetPlayerCountry(), -1);
-      EmitTurnEvent2CNationStateCompositeForSlot(g_pSimMgr->GetPlayerCountry(), -1);
+      g_apNationStates[g_pSimMgr->GetPlayerCountry()]->InitializeTradeStatus();
+      SendNationStateMessage(g_pSimMgr->GetPlayerCountry(), -1);
+      SendCityStateMessage(g_pSimMgr->GetPlayerCountry(), -1);
       TurnEventFResumeAckPacket packet;
       packet.messageTag = kControlTagTime;
       packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
@@ -365,12 +346,12 @@ void TMultiplayerMgr::HandleTurnResumeStateTelemetry() {
       packet.messageLength = 0;
       packet.messageLength = 0x20;
       packet.syncPhase = static_cast<GamePhaseStorage>(g_pGameFlowState->syncPhase);
-      packet.nationSlot1C = g_pSimMgr->GetPlayerCountry();
-      g_pNetMgr006a6014->Send(&packet, false);
+      packet.nationSlot = g_pSimMgr->GetPlayerCountry();
+      g_pNetMgr->Send(&packet, false);
       break;
     }
     case kGamePhaseCityAndTransport: {
-      EmitTurnEvent2CNationStateCompositeForSlot(g_pSimMgr->GetPlayerCountry(), -1);
+      SendCityStateMessage(g_pSimMgr->GetPlayerCountry(), -1);
       TurnEventFResumeAckPacket packet;
       packet.messageTag = kControlTagTime;
       packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
@@ -382,8 +363,8 @@ void TMultiplayerMgr::HandleTurnResumeStateTelemetry() {
       packet.messageLength = 0;
       packet.messageLength = 0x20;
       packet.syncPhase = static_cast<GamePhaseStorage>(g_pGameFlowState->syncPhase);
-      packet.nationSlot1C = g_pSimMgr->GetPlayerCountry();
-      g_pNetMgr006a6014->Send(&packet, false);
+      packet.nationSlot = g_pSimMgr->GetPlayerCountry();
+      g_pNetMgr->Send(&packet, false);
       break;
     }
     case kGamePhaseCombat:
@@ -399,8 +380,8 @@ void TMultiplayerMgr::HandleTurnResumeStateTelemetry() {
       packet.messageLength = 0;
       packet.messageLength = 0x20;
       packet.syncPhase = static_cast<GamePhaseStorage>(g_pGameFlowState->syncPhase);
-      packet.nationSlot1C = g_pSimMgr->GetPlayerCountry();
-      g_pNetMgr006a6014->Send(&packet, false);
+      packet.nationSlot = g_pSimMgr->GetPlayerCountry();
+      g_pNetMgr->Send(&packet, false);
       break;
     }
     default:
@@ -427,24 +408,22 @@ void TMultiplayerMgr::HandleTurnResumeStateTelemetry() {
   packet.messageLength = 0x34;
   packet.toNetworkId = 0;
   packet.statusTags[readySlot] = kSessionTagRedy; // 'redy'
-  g_pNetMgr006a6014->Send(&packet, false);
+  g_pNetMgr->Send(&packet, false);
 }
 
 // FUNCTION: IMPERIALISM 0x00543910
 void TMultiplayerMgr::HandleDiplomacyTurnEventPacketByCode() {
   switch (syncPhase) {
   case kGamePhaseStartGame: {
-    TurnEvent2SyncPacket* syncPacket =
-        g_pDiplomacyTurnStateManager
-            ->BuildTurnEvent2ArraySyncPacketFromBufferAndRefreshBaselineCopy();
+    TurnEvent2SyncPacket* syncPacket = g_pDiplomacyTurnStateManager->BuildRelationSyncPacket();
     syncPacket->toNetworkId = 0;
-    g_pNetMgr006a6014->Send(syncPacket, false);
+    g_pNetMgr->Send(syncPacket, false);
     delete[] static_cast<unsigned char*>(static_cast<void*>(syncPacket));
-    RefreshNationStatusLabelsAndCodesForSlotOrAll(-1);
+    RecalcPlayerName(-1);
 
     {
       TurnEventBNationDirectoryPacket packet;
-      packet.packetTag = kControlTagTime;
+      packet.messageTag = kControlTagTime;
       packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
       packet.eventCode = 0;
       packet.fromNetworkId = 0;
@@ -454,34 +433,33 @@ void TMultiplayerMgr::HandleDiplomacyTurnEventPacketByCode() {
       packet.messageLength = 0;
       packet.messageLength = 0x668;
       packet.syncPhase = static_cast<GamePhaseStorage>(g_pGameFlowState->syncPhase);
-      for (int slot = 0; slot < 0x17; ++slot) {
-        packet.homeTileBySlot[slot] = (short)g_apTerrainTypeDescriptorTable[slot]->homeTileIndex;
+      for (int slot = 0; slot < kNationSlotCount; ++slot) {
+        packet.homeTileBySlot[slot] =
+            static_cast<short>(g_apTerrainTypeDescriptorTable[slot]->homeTileIndex);
         int cityRecordIndex = g_apTerrainTypeDescriptorTable[slot]->GetCapitolProvince();
         CString cityName;
         g_pGlobalMapState->AssignCityRecordDisplayName(cityRecordIndex, &cityName);
-        strncpy(packet.cityNameBySlot[slot], cityName, 0x21);
+        strncpy(packet.cityNameBySlot[slot], cityName, 33);
         CString nationName;
-        g_apTerrainTypeDescriptorTable[slot]->AssignSharedStringFromDescriptorNameOrDefault(
-            &nationName);
-        strncpy(packet.nationNameBySlot[slot], nationName, 0x21);
-        TZone* portZone =
-            g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(static_cast<short>(slot));
+        g_apTerrainTypeDescriptorTable[slot]->GetDisplayNameWithCode(&nationName);
+        strncpy(packet.nationNameBySlot[slot], nationName, 33);
+        TZone* portZone = g_pActiveMapOrderContext->GetPortZone(static_cast<short>(slot));
         packet.portZoneOrdinalBySlot[slot] = portZone->GetContextOrdinalOrInvalid();
       }
-      g_pNetMgr006a6014->Send(&packet, false);
+      g_pNetMgr->Send(&packet, false);
     }
 
     for (int capitalSlot = 0; capitalSlot < 7; ++capitalSlot) {
-      int homeTile = g_apTerrainTypeDescriptorTable[capitalSlot]->homeTileIndex;
+      short homeTile = g_apTerrainTypeDescriptorTable[capitalSlot]->homeTileIndex;
       short neighborTiles[7];
-      TMapMgr::GetNeighborTileIDArray(static_cast<short>(homeTile), neighborTiles,
+      TMapMgr::GetNeighborTileIDArray(homeTile, neighborTiles,
                                       g_pGlobalMapState->hexNeighborWrapHorizontally);
-      neighborTiles[6] = static_cast<short>(homeTile);
+      neighborTiles[6] = homeTile;
       for (int k = 0; k < 7; ++k) {
         short tileIndex = neighborTiles[k];
         if (tileIndex != -1) {
           TurnEvent23TileStatePacket packet;
-          packet.packetTag = kControlTagTime;
+          packet.messageTag = kControlTagTime;
           packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
           packet.eventCode = 0;
           packet.fromNetworkId = 0;
@@ -493,13 +471,13 @@ void TMultiplayerMgr::HandleDiplomacyTurnEventPacketByCode() {
           packet.syncPhase = static_cast<GamePhaseStorage>(g_pGameFlowState->syncPhase);
           packet.tileIndex = tileIndex;
           packet.record = g_pGlobalMapState->terrainStateTable[tileIndex];
-          g_pNetMgr006a6014->Send(&packet, false);
+          g_pNetMgr->Send(&packet, false);
         }
       }
       short cityRecordIndex =
           static_cast<short>(g_apTerrainTypeDescriptorTable[capitalSlot]->GetCapitolProvince());
       TurnEvent24CityRecordPacket packet;
-      packet.InitializeEmitEventHeaderWithActiveNation();
+      packet.InitializeTimelyHeader();
       packet.eventCode = 0;
       packet.eventCode = 0x24;
       packet.fromNetworkId = 0;
@@ -510,11 +488,11 @@ void TMultiplayerMgr::HandleDiplomacyTurnEventPacketByCode() {
       packet.syncPhase = static_cast<GamePhaseStorage>(g_pGameFlowState->syncPhase);
       packet.cityRecordIndex = cityRecordIndex;
       packet.record = g_pGlobalMapState->cityScoreTable[cityRecordIndex];
-      g_pNetMgr006a6014->Send(&packet, false);
+      g_pNetMgr->Send(&packet, false);
     }
 
     SendStreamMessage(0x2e, -2, -1);
-    for (int descriptorSlot = 0; descriptorSlot < 0x17; ++descriptorSlot) {
+    for (int descriptorSlot = 0; descriptorSlot < kNationSlotCount; ++descriptorSlot) {
       if (g_apTerrainTypeDescriptorTable[descriptorSlot] != 0) {
         SendStreamMessage(0x2f, -2, descriptorSlot);
       }
@@ -522,15 +500,15 @@ void TMultiplayerMgr::HandleDiplomacyTurnEventPacketByCode() {
     SendStreamMessage(0x30, -2, -1);
 
     for (int stateSlot = 0; stateSlot < 7; ++stateSlot) {
-      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(stateSlot)) != 0) {
-        EmitTurnEvent19NationStateArraysForSlot(static_cast<short>(stateSlot), -2);
-        EmitTurnEvent2CNationStateCompositeForSlot(stateSlot, -2);
+      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(stateSlot))) {
+        SendNationStateMessage(static_cast<short>(stateSlot), -2);
+        SendCityStateMessage(stateSlot, -2);
       }
     }
-    for (short minorSlot = 7; minorSlot < 0x17; ++minorSlot) {
-      if (g_pSimMgr->ReallyInTheGame(minorSlot) != 0) {
+    for (short minorSlot = 7; minorSlot < kNationSlotCount; ++minorSlot) {
+      if (g_pSimMgr->ReallyInTheGame(minorSlot)) {
         TurnEvent2DMinorNeedPacket packet;
-        packet.InitializeEmitEventHeaderWithActiveNation();
+        packet.InitializeTimelyHeader();
         packet.eventCode = 0;
         packet.eventCode = 0x2d;
         packet.fromNetworkId = 0;
@@ -541,26 +519,26 @@ void TMultiplayerMgr::HandleDiplomacyTurnEventPacketByCode() {
         packet.syncPhase = static_cast<GamePhaseStorage>(g_pGameFlowState->syncPhase);
         packet.DestinateTo(-2);
         packet.nationSlot = minorSlot;
-        for (short j = 0; j < 0x17; ++j) {
-          packet.needLevelByNation[j] =
-              g_apSecondaryNationStateSlots[minorSlot]->needLevelByNation[j];
+        for (short j = 0; j < 23; ++j) {
+          packet.tradePolicyByNation[j] =
+              g_apSecondaryNationStateSlots[minorSlot]->tradePolicyByNation[j];
         }
-        g_pNetMgr006a6014->Send(&packet, false);
+        g_pNetMgr->Send(&packet, false);
       }
     }
 
-    RefreshNationStatusLabelsAndCodesForSlotOrAll(-1);
+    RecalcPlayerName(-1);
     EmitTurnEvent3Mode18WithActiveNation();
     break;
   }
 
   case kGamePhaseEndTurn: {
-    bool allReachable = g_pNetMgr006a6014->ProbeNationReachabilityAndMarkAwolBitmask() == 0;
+    bool allReachable = g_pNetMgr->Ping() == 0;
     if (allReachable) {
       SaveGameWithModeAndOptionalLabel(0xa2, 0);
     }
     TurnEvent18DiplomacyArraysPacket packet;
-    packet.packetTag = kControlTagTime;
+    packet.messageTag = kControlTagTime;
     packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
     packet.eventCode = 0;
     packet.eventCode = 0x18;
@@ -573,14 +551,14 @@ void TMultiplayerMgr::HandleDiplomacyTurnEventPacketByCode() {
     for (int slot = 0; slot < 7; ++slot) {
       TGreatPower* nation = g_apNationStates[slot];
       if (nation != 0) {
-        for (int j = 0; j < 0x17; ++j) {
+        for (int j = 0; j < 23; ++j) {
           packet.diplomacyPolicyByNation[slot][j] = nation->diplomacyPolicyByNation[j];
           packet.diplomacyGrantByNation[slot][j] = nation->diplomacyGrantByNation[j];
-          packet.needLevelByNation[slot][j] = nation->needLevelByNation[j];
+          packet.tradePolicyByNation[slot][j] = nation->tradePolicyByNation[j];
         }
       }
     }
-    g_pNetMgr006a6014->Send(&packet, false);
+    g_pNetMgr->Send(&packet, false);
     g_pDiplomacyTurnStateManager->ApplyDiplomacyInterNationStatesForTurn();
     EmitTurnEvent3Mode18WithActiveNation();
     break;
@@ -594,15 +572,15 @@ void TMultiplayerMgr::HandleDiplomacyTurnEventPacketByCode() {
 
   case kGamePhaseCityAndTransport: {
     for (int stateSlot = 0; stateSlot < 7; ++stateSlot) {
-      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(stateSlot)) != 0) {
-        EmitTurnEvent19NationStateArraysForSlot(static_cast<short>(stateSlot), -2);
-        EmitTurnEvent2CNationStateCompositeForSlot(stateSlot, -2);
+      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(stateSlot))) {
+        SendNationStateMessage(static_cast<short>(stateSlot), -2);
+        SendCityStateMessage(stateSlot, -2);
       }
     }
-    for (short minorSlot = 7; minorSlot < 0x17; ++minorSlot) {
-      if (g_pSimMgr->ReallyInTheGame(minorSlot) != 0) {
+    for (short minorSlot = 7; minorSlot < kNationSlotCount; ++minorSlot) {
+      if (g_pSimMgr->ReallyInTheGame(minorSlot)) {
         TurnEvent2DMinorNeedPacket packet;
-        packet.InitializeEmitEventHeaderWithActiveNation();
+        packet.InitializeTimelyHeader();
         packet.eventCode = 0;
         packet.eventCode = 0x2d;
         packet.fromNetworkId = 0;
@@ -613,11 +591,11 @@ void TMultiplayerMgr::HandleDiplomacyTurnEventPacketByCode() {
         packet.syncPhase = static_cast<GamePhaseStorage>(g_pGameFlowState->syncPhase);
         packet.toNetworkId = 0;
         packet.nationSlot = minorSlot;
-        for (short j = 0; j < 0x17; ++j) {
-          packet.needLevelByNation[j] =
-              g_apSecondaryNationStateSlots[minorSlot]->needLevelByNation[j];
+        for (short j = 0; j < 23; ++j) {
+          packet.tradePolicyByNation[j] =
+              g_apSecondaryNationStateSlots[minorSlot]->tradePolicyByNation[j];
         }
-        g_pNetMgr006a6014->Send(&packet, false);
+        g_pNetMgr->Send(&packet, false);
       }
     }
     EmitTurnEvent3Mode18WithActiveNation();
@@ -630,18 +608,16 @@ void TMultiplayerMgr::HandleDiplomacyTurnEventPacketByCode() {
 
   case kGamePhaseProduction: {
     SendStreamMessage(0x2e, -2, -1);
-    for (int descriptorSlot = 0; descriptorSlot < 0x17; ++descriptorSlot) {
+    for (int descriptorSlot = 0; descriptorSlot < kNationSlotCount; ++descriptorSlot) {
       if (g_apTerrainTypeDescriptorTable[descriptorSlot] != 0) {
         SendStreamMessage(0x2f, -2, descriptorSlot);
       }
     }
     SendStreamMessage(0x30, -2, -1);
 
-    TurnEvent2SyncPacket* syncPacket =
-        g_pDiplomacyTurnStateManager
-            ->BuildTurnEvent2ArraySyncPacketFromBufferAndRefreshBaselineCopy();
+    TurnEvent2SyncPacket* syncPacket = g_pDiplomacyTurnStateManager->BuildRelationSyncPacket();
     syncPacket->toNetworkId = 0;
-    g_pNetMgr006a6014->Send(syncPacket, false);
+    g_pNetMgr->Send(syncPacket, false);
     delete[] static_cast<unsigned char*>(static_cast<void*>(syncPacket));
 
     SendStreamObject(kControlTagArmy, static_cast<TObject*>(g_pMapContextActionManager), -2);
@@ -649,7 +625,7 @@ void TMultiplayerMgr::HandleDiplomacyTurnEventPacketByCode() {
     for (int snapshotSlot = 0; snapshotSlot < 7; ++snapshotSlot) {
       TGreatPower* nation = g_apNationStates[snapshotSlot];
       if (nation != 0 && nation->IsRemote()) {
-        EmitNationDiplomacyNeedStateSnapshotEvent15(false, snapshotSlot);
+        SendBankStatement(false, snapshotSlot);
       }
     }
     EmitTurnEvent3Mode18WithActiveNation();
@@ -663,18 +639,19 @@ void TMultiplayerMgr::HandleDiplomacyTurnEventPacketByCode() {
 }
 
 IMPERIALISM_BEGIN_RETAIL_POLYMORPHIC_BYTE_COPY
+
 // FUNCTION: IMPERIALISM 0x00545940
-unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMessage* packet) {
+bool TMultiplayerMgr::ReadMessage(NetMessage* packet) {
   TurnEvent1PendingMaskPacket pendingMaskPacket;
   switch (packet->eventCode) {
   case 0xf: {
     TurnEventFResumeAckPacket* ack = static_cast<TurnEventFResumeAckPacket*>(packet);
-    pendingNationBitmask &= ~(1 << (char)ack->nationSlot1C);
+    pendingNationBitmask &= ~(1 << static_cast<char>(ack->nationSlot));
     bool hosting = g_pSimMgr->multiplayerSessionRole == kSessionRoleHost;
     if (!hosting) {
-      return 1;
+      return true;
     }
-    pendingMaskPacket.InitializeEmitEventHeaderWithActiveNation();
+    pendingMaskPacket.InitializeTimelyHeader();
     pendingMaskPacket.eventCode = 0;
     pendingMaskPacket.fromNetworkId = 0;
     pendingMaskPacket.eventCode = 1;
@@ -683,23 +660,27 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     pendingMaskPacket.messageLength = 0;
     pendingMaskPacket.messageLength = 0x1c;
     pendingMaskPacket.toNetworkId = 0;
-    goto sendPendingMask;
+    g_pNetMgr->Send(&pendingMaskPacket, false);
+    if (pendingNationBitmask == 0 && syncPhase != kGamePhaseNone) {
+      HandleDiplomacyTurnEventPacketByCode();
+      return true;
+    }
+    break;
   }
   case 0xa: {
     // A resuming nation announces its home region and city name.
     TurnEventACityAnnouncePacket* announce = static_cast<TurnEventACityAnnouncePacket*>(packet);
     if (g_pSimMgr->scenarioMapIndexPlusOne == 0) {
-      int announcedNation = static_cast<char>(announce->nationId1C);
-      g_pGlobalMapState->PlaceCity(announce->homeTile1E, (char)announcedNation);
-      g_apNationStates[announcedNation]->PlaceCity(announce->homeTile1E,
-                                                                       announce->cityName20);
+      int announcedNation = static_cast<char>(announce->nationId);
+      g_pGlobalMapState->PlaceCity(announce->homeTile, static_cast<char>(announcedNation));
+      g_apNationStates[announcedNation]->PlaceCity(announce->homeTile, announce->cityName);
     }
-    pendingNationBitmask &= ~(1 << (char)announce->nationId1C);
+    pendingNationBitmask &= ~(1 << static_cast<char>(announce->nationId));
     bool hostingA = g_pSimMgr->multiplayerSessionRole == kSessionRoleHost;
     if (!hostingA) {
-      return 1;
+      return true;
     }
-    pendingMaskPacket.InitializeEmitEventHeaderWithActiveNation();
+    pendingMaskPacket.InitializeTimelyHeader();
     pendingMaskPacket.eventCode = 0;
     pendingMaskPacket.fromNetworkId = 0;
     pendingMaskPacket.eventCode = 1;
@@ -708,54 +689,52 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     pendingMaskPacket.messageLength = 0;
     pendingMaskPacket.messageLength = 0x1c;
     pendingMaskPacket.toNetworkId = 0;
-  }
-  sendPendingMask:
-    g_pNetMgr006a6014->Send(&pendingMaskPacket, false);
+    g_pNetMgr->Send(&pendingMaskPacket, false);
     if (pendingNationBitmask == 0 && syncPhase != kGamePhaseNone) {
       HandleDiplomacyTurnEventPacketByCode();
-      return 1;
+      return true;
     }
     break;
+  }
   case 0xb: {
     TurnEventBNationDirectoryPacket* directory =
         static_cast<TurnEventBNationDirectoryPacket*>(packet);
-    for (int dirSlot = 0; dirSlot < 0x17; ++dirSlot) {
+    for (int dirSlot = 0; dirSlot < kNationSlotCount; ++dirSlot) {
       if (dirSlot != g_pSimMgr->GetPlayerCountry() &&
           g_apTerrainTypeDescriptorTable[dirSlot]->IsRemote()) {
         g_apTerrainTypeDescriptorTable[dirSlot]->PlopDownCity(directory->homeTileBySlot[dirSlot],
                                                               directory->cityNameBySlot[dirSlot]);
         {
           CString nationName(directory->nationNameBySlot[dirSlot]);
-          g_apTerrainTypeDescriptorTable[dirSlot]->SetNationDisplayNameAndLocalizationSlotRef(
-              nationName);
+          g_apTerrainTypeDescriptorTable[dirSlot]->SetDisplayName(nationName);
         }
         {
           CString nationName2(directory->nationNameBySlot[dirSlot]);
           g_apTerrainTypeDescriptorTable[dirSlot]->identitySharedString1 = nationName2;
         }
         if (g_pSimMgr->scenarioMapIndexPlusOne == 0) {
-          g_pGlobalMapState->PlaceCity(directory->homeTileBySlot[dirSlot], (short)dirSlot);
+          g_pGlobalMapState->PlaceCity(directory->homeTileBySlot[dirSlot],
+                                       static_cast<short>(dirSlot));
         }
       }
-      TZone* portZone =
-          g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(static_cast<short>(dirSlot));
-      portZone->contextOrdinal14 = directory->portZoneOrdinalBySlot[dirSlot];
+      TZone* portZone = g_pActiveMapOrderContext->GetPortZone(static_cast<short>(dirSlot));
+      portZone->contextOrdinal = directory->portZoneOrdinalBySlot[dirSlot];
     }
-    RefreshNationStatusLabelsAndCodesForSlotOrAll(-1);
+    RecalcPlayerName(-1);
     break;
   }
   case 8: {
     TurnEvent8NameAnnouncePacket* announce8 = static_cast<TurnEvent8NameAnnouncePacket*>(packet);
-    int announceSlot = announce8->nationSlot18;
+    int announceSlot = announce8->nationSlot;
     if (announceSlot == -1) {
       // Faithful out-of-bounds quirk: slot -1 reads the dword before nationSessionIds.
-      g_pNetMgr006a6014->NotifyIfNationMatchesSessionActiveNation(nationSessionIds[announceSlot]);
+      g_pNetMgr->DestroyPlayerIfLocal(nationSessionIds[announceSlot]);
     } else if (nationSessionIds[announceSlot] != 0) {
       int fromId = announce8->fromNetworkId;
       if (nationSessionIds[announceSlot] == fromId) {
         LobbyChatEvent9Packet echo;
-        echo.InitializeEmitEventHeaderWithActiveNation();
-        echo.field1C = fromId;
+        echo.InitializeTimelyHeader();
+        echo.sessionId = fromId;
         echo.eventCode = 0;
         echo.fromNetworkId = 0;
         echo.toNetworkId = 0;
@@ -763,17 +742,17 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
         echo.toNetworkId = 0;
         echo.messageLength = 0x64;
         echo.eventCode = 9;
-        echo.nationSlot18 = (unsigned char)announceSlot;
-        strcpy(echo.senderName, announce8->senderName19);
-        strcpy(echo.messageText, announce8->messageText3a);
-        g_pNetMgr006a6014->Send(&echo, true);
-        return 1;
+        echo.nationSlot = static_cast<unsigned char>(announceSlot);
+        strcpy(echo.senderName, announce8->senderName);
+        strcpy(echo.messageText, announce8->messageText);
+        g_pNetMgr->Send(&echo, true);
+        return true;
       } else {
         TurnEventCKickMessagePacket kick;
         kick.messageTag = kControlTagTime; // 'time'
         short activeNation8 = g_pSimMgr->GetPlayerCountry();
         kick.eventCode = 0;
-        kick.activeNationId = (unsigned char)activeNation8;
+        kick.activeNationId = static_cast<unsigned char>(activeNation8);
         kick.fromNetworkId = 0;
         kick.eventCode = 0xc;
         kick.toNetworkId = 0;
@@ -782,12 +761,12 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
         kick.messageLength = 0x11c;
         g_pSimMgr->GetPlayerCountry();
         kick.toNetworkId = announce8->fromNetworkId;
-        kick.kickerNationId119 = -1;
+        kick.kickerNationId = -1;
         CString kickText;
         g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&kickText, 0x2759, 2);
-        strcpy(kick.messageText18, kickText);
-        g_pNetMgr006a6014->Send(&kick, false);
-        return 1;
+        strcpy(kick.messageText, kickText);
+        g_pNetMgr->Send(&kick, false);
+        return true;
       }
     }
     for (int scanSlot = 0; scanSlot < 7; ++scanSlot) {
@@ -796,45 +775,45 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
         nationStatusTags[scanSlot] = kSessionTagUnas; // 'suna'
         const char* emptyName = g_szEmptyString;
         LobbyChatEvent9Packet vacate;
-        vacate.InitializeEmitEventHeaderWithActiveNation();
+        vacate.InitializeTimelyHeader();
         vacate.eventCode = 0;
         vacate.fromNetworkId = 0;
-        vacate.nationSlot18 = (unsigned char)scanSlot;
+        vacate.nationSlot = static_cast<unsigned char>(scanSlot);
         vacate.toNetworkId = 0;
         vacate.toNetworkId = 0;
         vacate.messageLength = 0;
-        vacate.field1C = 0;
+        vacate.sessionId = 0;
         vacate.messageLength = 0x64;
         vacate.eventCode = 9;
         strcpy(vacate.senderName, emptyName);
         strcpy(vacate.messageText, emptyName);
-        g_pNetMgr006a6014->Send(&vacate, true);
+        g_pNetMgr->Send(&vacate, true);
       }
     }
     if (announceSlot != -1) {
       LobbyChatEvent9Packet claim;
-      claim.InitializeEmitEventHeaderWithActiveNation();
+      claim.InitializeTimelyHeader();
       claim.eventCode = 0;
-      claim.field1C = announce8->fromNetworkId;
+      claim.sessionId = announce8->fromNetworkId;
       claim.fromNetworkId = 0;
       claim.eventCode = 9;
       claim.toNetworkId = 0;
       claim.messageLength = 0;
       claim.toNetworkId = 0;
       claim.messageLength = 0x64;
-      claim.nationSlot18 = (unsigned char)announceSlot;
-      strcpy(claim.senderName, announce8->senderName19);
-      strcpy(claim.messageText, announce8->messageText3a);
-      g_pNetMgr006a6014->Send(&claim, true);
-      return 1;
+      claim.nationSlot = static_cast<unsigned char>(announceSlot);
+      strcpy(claim.senderName, announce8->senderName);
+      strcpy(claim.messageText, announce8->messageText);
+      g_pNetMgr->Send(&claim, true);
+      return true;
     }
     break;
   }
   case 9: {
     LobbyChatEvent9Packet* chat = static_cast<LobbyChatEvent9Packet*>(packet);
-    if (chat->nationSlot18 != 0xf3) {
-      int slot9 = static_cast<char>(chat->nationSlot18);
-      int sessionId = chat->field1C;
+    if (chat->nationSlot != 0xf3) {
+      int slot9 = static_cast<char>(chat->nationSlot);
+      int sessionId = chat->sessionId;
       {
         CString senderName(chat->senderName);
         defaultNationTextSlots[slot9] = senderName;
@@ -846,9 +825,9 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
       int oldSessionId = nationSessionIds[slot9];
       nationSessionIds[slot9] = sessionId;
       bool isLocal;
-      if (sessionId == g_pNetMgr006a6014->GetSessionActiveNationId() && sessionId != 0) {
+      if (sessionId == g_pNetMgr->GetPlayerID() && sessionId != 0) {
         isLocal = true;
-        activeNationTagIndex = (unsigned char)slot9;
+        activeNationTagIndex = static_cast<unsigned char>(slot9);
       } else {
         isLocal = false;
       }
@@ -864,8 +843,7 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
         } else {
           sessionBusy = 0;
         }
-        nationStatusTags[slot9] =
-            (-(unsigned int)sessionBusy & 0xf0100f00) + kSessionTagRedy; // 'busy' : 'redy'
+        nationStatusTags[slot9] = sessionBusy ? kSessionTagBusy : kSessionTagRedy;
       }
       nationDisplayNameSlots[slot9] = statusText;
       defaultNationTextSlots[slot9] = nationDisplayNameSlots[slot9];
@@ -876,34 +854,32 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
         lounge = 0;
       }
       if (lounge != 0) {
-        TStaticText* nameLabel = (TStaticText*)lounge->ResolveControlByTag(kControlTagNam0 + slot9);
+        TStaticText* nameLabel = (TStaticText*)lounge->FindSubView(kControlTagNam0 + slot9);
         nameLabel->AssertValid();
         CString normalizedName = g_pLanguageMgr->StripCodeStr(statusText);
         nameLabel->SetTextAndMaybeRefresh(&normalizedName, true);
         ApplyUiTextStyleAndThemeFlags((TDropShadowText*)nameLabel, 0, 0xe,
                                       isLocal ? 0x2b6c : 0x2b6b, isLocal ? 0x2b6b : 0x2b6c);
-        if (oldSessionId == g_pNetMgr006a6014->GetSessionActiveNationId() ||
-            sessionId == g_pNetMgr006a6014->GetSessionActiveNationId()) {
+        if (oldSessionId == g_pNetMgr->GetPlayerID() || sessionId == g_pNetMgr->GetPlayerID()) {
           int mySlot = 6;
-          while (mySlot >= 0 &&
-                 nationSessionIds[mySlot] != g_pNetMgr006a6014->GetSessionActiveNationId()) {
+          while (mySlot >= 0 && nationSessionIds[mySlot] != g_pNetMgr->GetPlayerID()) {
             --mySlot;
           }
           TMapPreviewView* mapControl =
-              static_cast<TMapPreviewView*>(lounge->ResolveControlByTag(kControlTagMapP));
+              static_cast<TMapPreviewView*>(lounge->FindSubView(kControlTagMapP));
           mapControl->AssertValid();
-          mapControl->selectedNation68 = mySlot;
+          mapControl->selectedNation = mySlot;
           mapControl->EnhancePhoto();
           CRect mapRect;
-          mapControl->QueryContentBounds(&mapRect);
+          mapControl->GetExtent(&mapRect);
           {
             ScopedMapQuickDrawContext quickDraw(mapControl);
             mapControl->Draw(&mapRect);
           }
-          TPicture* coatControl = (TPicture*)lounge->ResolveControlByTag(kControlTagCoat);
+          TPicture* coatControl = (TPicture*)lounge->FindSubView(kControlTagCoat);
           coatControl->AssertValid();
           if (mySlot >= 0) {
-            coatControl->SetPictureRsrcID((short)(mySlot + 0x120a), 1);
+            coatControl->SetPictureRsrcID(static_cast<short>(mySlot + 0x120a), 1);
           }
           coatControl->Show(mySlot >= 0, 1);
         }
@@ -913,7 +889,7 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
           for (int liveSlot = 0; liveSlot < 7; ++liveSlot) {
             if (nationSessionIds[liveSlot] != 0) {
               ++liveCount;
-              if (nationSessionIds[liveSlot] == g_pNetMgr006a6014->GetSessionActiveNationId()) {
+              if (nationSessionIds[liveSlot] == g_pNetMgr->GetPlayerID()) {
                 localPresent = true;
               }
             }
@@ -925,7 +901,7 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
             canStart = true;
           }
           TTextPictureButton* okayButton =
-              (TTextPictureButton*)lounge->ResolveControlByTag(kControlTagOkay);
+              (TTextPictureButton*)lounge->FindSubView(kControlTagOkay);
           okayButton->AssertValid();
           CString startText;
           g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&startText, 0x2759, 3);
@@ -935,26 +911,26 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
           }
           okayButton->ViewEnable(canStart, 0);
           okayButton->Show(canStart, 1);
-          okayButton->themeCode9A = 0x2b6c;
-          okayButton->themeCode9C = 0x2b6b;
-          okayButton->pointSize98 = 0xc;
-          TView* messControl = lounge->ResolveControlByTag(kSessionTagMess);
+          okayButton->textThemeCode = 0x2b6c;
+          okayButton->shadowThemeCode = 0x2b6b;
+          okayButton->pointSize = 0xc;
+          TView* messControl = lounge->FindSubView(kSessionTagMess);
           messControl->AssertValid();
           messControl->Show(!canStart, 1);
-          LoadUiStringAndDispatchSharedMessageCommand(0x2742, canStart ? 0xa : 0xc, messControl);
+          SendStringCommand(0x2742, canStart ? 0xa : 0xc, messControl);
           lounge->AssertValid();
           lounge->SetPictureRsrcID(canStart ? 0x11f9 : 0x11f8, 1);
         }
       }
-      return 1;
+      return true;
     }
     if (g_pSimMgr->multiplayerSessionRole == kSessionRoleHost) {
-      int sessionId2 = g_pNetMgr006a6014->GetSessionActiveNationId();
-      short mySlot2 = (char)activeNationTagIndex;
+      int sessionId2 = g_pNetMgr->GetPlayerID();
+      short mySlot2 = static_cast<char>(activeNationTagIndex);
       LobbyChatEvent9Packet claim2;
-      claim2.InitializeEmitEventHeaderWithActiveNation();
-      claim2.nationSlot18 = (unsigned char)mySlot2;
-      claim2.field1C = sessionId2;
+      claim2.InitializeTimelyHeader();
+      claim2.nationSlot = static_cast<unsigned char>(mySlot2);
+      claim2.sessionId = sessionId2;
       claim2.eventCode = 0;
       claim2.eventCode = 9;
       claim2.fromNetworkId = 0;
@@ -964,8 +940,8 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
       claim2.messageLength = 0x64;
       strcpy(claim2.senderName, playerNameString);
       strcpy(claim2.messageText, playerNameMirror);
-      g_pNetMgr006a6014->Send(&claim2, true);
-      return 1;
+      g_pNetMgr->Send(&claim2, true);
+      return true;
     }
     break;
   }
@@ -973,7 +949,7 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     TurnEventCKickMessagePacket* kickView = static_cast<TurnEventCKickMessagePacket*>(packet);
     int localSlot = g_pSimMgr->GetPlayerCountry();
     if (localSlot == -1) {
-      int sessionIdC = g_pNetMgr006a6014->GetSessionActiveNationId();
+      int sessionIdC = g_pNetMgr->GetPlayerID();
       int probe;
       for (probe = 0; probe < 7; ++probe) {
         if (g_pGameFlowState->nationSessionIds[probe] == sessionIdC) {
@@ -983,10 +959,10 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
       localSlot = probe < 7 ? probe : -1;
     }
     if (localSlot != -1 && (kickView->targetNationBitmask & (1 << localSlot)) == 0) {
-      return 1;
+      return true;
     }
-    int kickerNation = kickView->kickerNationId119;
-    CString messageTextC(kickView->messageText18);
+    int kickerNation = kickView->kickerNationId;
+    CString messageTextC(kickView->messageText);
     CString templateTextC;
     CString titleText;
     if (kickerNation != -1 && kickerNation != localSlot) {
@@ -999,10 +975,9 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     TextStyle styleDescriptor;
     styleDescriptor.textColor = 0;
     BuildUiTextStyleDescriptor(&styleDescriptor, 0, 0xc, 0x2b67);
-    TWindow* dialog = static_cast<TWindow*>(
-        g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventMinisterMessage));
+    TWindow* dialog = g_pAssetMgr->GetDialog(kTurnEventMinisterMessage);
     if (dialog == 0) {
-      FailNilPointerWithAssert(s_SourcePathUMultiplayerMgr_00698040, 0x7ef);
+      FailNilPointerWithAssert(s_SourcePathUMultiplayerMgr, 0x7ef);
     }
     dialog->SetModality(true);
     TDialogBehavior* content = dialog->GetDialogBehavior();
@@ -1012,37 +987,34 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     CPoint placement;
     g_pViewMgr->GetTopLeftFor(dialog, &placement);
     dialog->Locate(placement, false);
-    TPicture* goldPicture = static_cast<TPicture*>(dialog->ResolveControlByTag(kControlTagDialog));
+    TPicture* goldPicture = static_cast<TPicture*>(dialog->FindSubView(kControlTagDialog));
     goldPicture->AssertValid();
     if (goldPicture == 0) {
-      FailNilPointerWithAssert(s_SourcePathUMultiplayerMgr_00698040, 0x7fd);
+      FailNilPointerWithAssert(s_SourcePathUMultiplayerMgr, 0x7fd);
     }
     goldPicture->SetPictureRsrcID(0x24cd, 0);
-    TPicture* coatPicture = static_cast<TPicture*>(dialog->ResolveControlByTag(kControlTagCoat));
+    TPicture* coatPicture = static_cast<TPicture*>(dialog->FindSubView(kControlTagCoat));
     coatPicture->AssertValid();
     if (coatPicture == 0) {
-      FailNilPointerWithAssert(s_SourcePathUMultiplayerMgr_00698040, 0x802);
+      FailNilPointerWithAssert(s_SourcePathUMultiplayerMgr, 0x802);
     }
     coatPicture->SetPictureRsrcID(static_cast<short>(kickerNation + 0x251c), 0);
-    TStaticText* titleControl =
-        static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagTitl));
+    TStaticText* titleControl = static_cast<TStaticText*>(dialog->FindSubView(kControlTagTitl));
     titleControl->AssertValid();
     if (titleControl == 0) {
-      FailNilPointerWithAssert(s_SourcePathUMultiplayerMgr_00698040, 0x807);
+      FailNilPointerWithAssert(s_SourcePathUMultiplayerMgr, 0x807);
     }
     titleControl->InstallTextStyle(styleDescriptor, 0);
     titleControl->SetJustification(1, false);
     titleControl->SetTextAndMaybeRefresh(&titleText, false);
-    TDeluxeText* infoControl =
-        static_cast<TDeluxeText*>(dialog->ResolveControlByTag(kControlTagInfo));
+    TDeluxeText* infoControl = static_cast<TDeluxeText*>(dialog->FindSubView(kControlTagInfo));
     infoControl->AssertValid();
-    infoControl->SetTextEntryFromChars(static_cast<const char*>(messageTextC),
-                                       messageTextC.GetLength());
+    infoControl->StuffBuffer(static_cast<const char*>(messageTextC), messageTextC.GetLength());
     infoControl->SetTextStyle(styleDescriptor, false);
     unsigned char savedProcessPrimary = g_pGameFlowState->processPrimaryEventQueue;
     g_pGameFlowState->processPrimaryEventQueue = 0;
     if (kickerNation != -1 || localSlot != -1) {
-      TPicture* cancelButton = static_cast<TPicture*>(dialog->ResolveControlByTag(kControlTagCncl));
+      TPicture* cancelButton = static_cast<TPicture*>(dialog->FindSubView(kControlTagCncl));
       cancelButton->AssertValid();
       cancelButton->controlTag = kSessionTagRsvp; // 'rsvp'
       cancelButton->Show(1, 0);
@@ -1070,7 +1042,7 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     // Apply the relation-matrix sync payload unless the baseline-refresh flag is set.
     TurnEvent2SyncPacket* syncPacket = static_cast<TurnEvent2SyncPacket*>(packet);
     if (syncPacket->flag20) {
-      return 1;
+      return true;
     }
     g_pDiplomacyTurnStateManager->HandleDiplomaticStandingsMsg(syncPacket);
     break;
@@ -1081,18 +1053,17 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     break;
   case 0xe: {
     TurnEventESessionInitPacket* sessionInit = static_cast<TurnEventESessionInitPacket*>(packet);
-    g_pSimMgr->SetDifficultyLevel(static_cast<eDifficulty>(sessionInit->difficultyLevel64));
+    g_pSimMgr->SetDifficultyLevel(static_cast<eDifficulty>(sessionInit->difficultyLevel));
     g_pSimMgr->useLocalizedNameTables = sessionInit->nameTableFlag;
     {
-      CString hostGameName(sessionInit->hostGameName3A);
+      CString hostGameName(sessionInit->hostGameName);
       gameNameString = hostGameName;
     }
-    scenarioSelectionTag = sessionInit->scenarioTag60;
-    queueSyncDword = sessionInit->saveSlotDword5C;
+    scenarioSelectionTag = sessionInit->scenarioTag;
+    queueSyncDword = sessionInit->queueSync;
     sessionPhaseTag = kSessionTagInit; // 'init'
     if (scenarioSelectionTag == kControlTagLoad) {
-      unsigned char probed =
-          BuildSaveSlotPathAndProbeMetadata(queueSyncDword, g_pszClientSavePrefix_0065BF5C);
+      bool probed = BuildSaveSlotPathAndProbeMetadata(queueSyncDword, g_pszClientSavePrefix);
       if (probed == 0) {
         CString messageTextE;
         g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&messageTextE, 0x2742, 0x14);
@@ -1100,15 +1071,15 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
         TCancelGameOptionsCommand* cancelCommand = new TCancelGameOptionsCommand();
         cancelCommand->ICommand(kSessionTagCgop, g_pAmbitApplication, 0, 0, 0);
         g_pAmbitApplication->DispatchUiSelectionToHandler(cancelCommand);
-        return 1;
+        return true;
       }
       g_pGameFlowState->lobbyDialogView = 0;
       g_pGameFlowState->sessionPhaseTag = kSessionTagGoin; // 'goin'
-      g_pGameFlowState->RefreshNationStatusLabelsAndCodesForSlotOrAll(-1);
-      return 1;
+      g_pGameFlowState->RecalcPlayerName(-1);
+      return true;
     } else if (scenarioSelectionTag == kControlTagRand) {
       g_pSimMgr->CreateSimObjects(true);
-      g_pSimMgr->CreatePlanet(1, sessionInit->mapSeedText, sessionInit->mapParamByte39);
+      g_pSimMgr->CreatePlanet(1, sessionInit->mapSeedText, sessionInit->wrapHorizontally);
     } else if (scenarioSelectionTag >= kControlTagScn0 && scenarioSelectionTag <= kSessionTagScz9) {
       g_pSimMgr->CreateSimObjects(true);
       unsigned char rebuilt = g_pSimMgr->LoadScenario(scenarioSelectionTag - kControlTagScn0);
@@ -1119,10 +1090,10 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
         TCancelGameOptionsCommand* cancelCommand2 = new TCancelGameOptionsCommand();
         cancelCommand2->ICommand(kSessionTagCgop, g_pAmbitApplication, 0, 0, 0);
         g_pAmbitApplication->DispatchUiSelectionToHandler(cancelCommand2);
-        return 1;
+        return true;
       }
     } else {
-      return 1;
+      return true;
     }
     TLoungeDialog* loungeE;
     if (lobbyDialogView != 0 && lobbyDialogView->IsKindOf(RUNTIME_CLASS(TLoungeDialog)) != 0) {
@@ -1137,7 +1108,7 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     sessionPhaseTag = kSessionTagGoin; // 'goin'
     resumePhase = kGamePhaseNone;
     syncPhase = kGamePhaseNone;
-    int sessionId3 = g_pNetMgr006a6014->GetSessionActiveNationId();
+    int sessionId3 = g_pNetMgr->GetPlayerID();
     int matchSlot = 0;
     int* sessionIdCursor = nationSessionIds;
     do {
@@ -1154,11 +1125,11 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
       TCancelGameOptionsCommand* cancelCommand3 = new TCancelGameOptionsCommand();
       cancelCommand3->ICommand(kSessionTagCgop, g_pAmbitApplication, 0, 0, 0);
       g_pAmbitApplication->DispatchUiSelectionToHandler(cancelCommand3);
-      return 1;
+      return true;
     }
     int tagSlot = g_pSimMgr->GetPlayerCountry();
     if (tagSlot == -1) {
-      tagSlot = (char)activeNationTagIndex;
+      tagSlot = static_cast<char>(activeNationTagIndex);
     }
     nationStatusTags[tagSlot] = kSessionTagBusy; // 'busy'
     NationStatusEvent25Packet statusPacket;
@@ -1174,7 +1145,7 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     }
     statusPacket.toNetworkId = 0;
     statusPacket.statusTags[tagSlot] = kSessionTagBusy; // 'busy'
-    g_pNetMgr006a6014->Send(&statusPacket, false);
+    g_pNetMgr->Send(&statusPacket, false);
     g_pSimMgr->StartNextPhase();
     break;
   }
@@ -1184,7 +1155,7 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
   case 0x11: {
     // Masked byte/word/dword poke into a global map table; the host rebroadcasts.
     TurnEvent11MapPokePacket* poke = static_cast<TurnEvent11MapPokePacket*>(packet);
-    switch (poke->pokeWidthCode18) {
+    switch (poke->pokeWidthCode) {
     case 1: {
       unsigned char* bufferBase1 = 0;
       if (poke->bufferSelector == 0) {
@@ -1192,11 +1163,11 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
       } else if (poke->bufferSelector == 1) {
         bufferBase1 = reinterpret_cast<unsigned char*>(g_pGlobalMapState->cityScoreTable);
       }
-      unsigned char maskByte = static_cast<unsigned char>(poke->maskWord26);
-      unsigned char* target1 = bufferBase1 + poke->byteOffset20;
+      unsigned char maskByte = static_cast<unsigned char>(poke->pokeMask);
+      unsigned char* target1 = bufferBase1 + poke->byteOffset;
       *target1 =
           static_cast<unsigned char>((*target1 & static_cast<unsigned char>(~maskByte)) |
-                                     (static_cast<unsigned char>(poke->valueWord24) & maskByte));
+                                     (static_cast<unsigned char>(poke->pokeValue) & maskByte));
       break;
     }
     case 2: {
@@ -1206,9 +1177,9 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
       } else if (poke->bufferSelector == 1) {
         bufferBase2 = reinterpret_cast<unsigned char*>(g_pGlobalMapState->cityScoreTable);
       }
-      short* target2 = reinterpret_cast<short*>(bufferBase2 + poke->byteOffset20);
-      *target2 = static_cast<short>((*target2 & ~poke->maskWord26) |
-                                    (poke->valueWord24 & poke->maskWord26));
+      short* target2 = reinterpret_cast<short*>(bufferBase2 + poke->byteOffset);
+      *target2 =
+          static_cast<short>((*target2 & ~poke->pokeMask) | (poke->pokeValue & poke->pokeMask));
       break;
     }
     case 4: {
@@ -1218,9 +1189,9 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
       } else if (poke->bufferSelector == 1) {
         bufferBase4 = reinterpret_cast<unsigned char*>(g_pGlobalMapState->cityScoreTable);
       }
-      int maskBits = poke->maskWord26;
-      int* target4 = reinterpret_cast<int*>(bufferBase4 + poke->byteOffset20);
-      *target4 = (poke->valueWord24 & maskBits) | (*target4 & ~maskBits);
+      int maskBits = poke->pokeMask;
+      int* target4 = reinterpret_cast<int*>(bufferBase4 + poke->byteOffset);
+      *target4 = (poke->pokeValue & maskBits) | (*target4 & ~maskBits);
       break;
     }
     default:
@@ -1228,7 +1199,7 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     }
     bool hosting11 = g_pSimMgr->multiplayerSessionRole == kSessionRoleHost;
     if (!hosting11) {
-      return 1;
+      return true;
     }
     TurnEvent11MapPokePacket rebroadcast = *poke;
     rebroadcast.eventCode = 0;
@@ -1238,7 +1209,7 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     rebroadcast.messageLength = 0;
     rebroadcast.messageLength = 0x28;
     rebroadcast.toNetworkId = 0;
-    g_pNetMgr006a6014->Send(&rebroadcast, false);
+    g_pNetMgr->Send(&rebroadcast, false);
     break;
   }
   case 0x12: {
@@ -1250,24 +1221,25 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
   case 0x13: {
     // Queue the nine-dword payload into the nation's event bucket.
     TurnEvent13NewsPacket* nationPayload = static_cast<TurnEvent13NewsPacket*>(packet);
-    g_pNewsMgr->AddEvent(nationPayload->nationSlot18, &nationPayload->newsEvent, true);
+    g_pNewsMgr->AddEvent(nationPayload->nationSlot, &nationPayload->newsEvent, true);
     break;
   }
   case 0x20: {
-    TurnEvent20PacketM* dedupedEvent = static_cast<TurnEvent20PacketM*>(packet);
-    g_pNewsMgr->AddTreatyEvent(static_cast<InterNationEventKind>(dedupedEvent->eventParam18),
-                               dedupedEvent->nationA1A, dedupedEvent->nationB1B, true);
+    TurnEvent20TreatyNewsPacket* treatyNews = static_cast<TurnEvent20TreatyNewsPacket*>(packet);
+    g_pNewsMgr->AddTreatyEvent(static_cast<InterNationEventKind>(treatyNews->eventKind),
+                               treatyNews->nationA, treatyNews->nationB, true);
     break;
   }
   case 0x21: {
-    TurnEvent21PacketM* mergedEvent = static_cast<TurnEvent21PacketM*>(packet);
-    g_pNewsMgr->AddShortageEvent(mergedEvent->byte18, mergedEvent->byte19, mergedEvent->byte1A,
-                                 true);
+    TurnEvent21ShortageNewsPacket* shortageNews =
+        static_cast<TurnEvent21ShortageNewsPacket*>(packet);
+    g_pNewsMgr->AddShortageEvent(shortageNews->subjectNation, shortageNews->affectedNation,
+                                 shortageNews->relatedNation, true);
     break;
   }
   case 0x22: {
-    TurnEvent22PacketM* type11Event = static_cast<TurnEvent22PacketM*>(packet);
-    g_pNewsMgr->AddMiscEvent(type11Event->byte18, type11Event->word1A, true);
+    TurnEvent22MiscNewsPacket* miscNews = static_cast<TurnEvent22MiscNewsPacket*>(packet);
+    g_pNewsMgr->AddMiscEvent(miscNews->nationSlotOrAll, miscNews->storyCode, true);
     break;
   }
   case 0x1d: {
@@ -1275,26 +1247,24 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     TurnEvent1DWarTransitionPacket* warTransition =
         static_cast<TurnEvent1DWarTransitionPacket*>(packet);
     TGreatPower* nation1D = g_apNationStates[g_pSimMgr->GetPlayerCountry()];
-    if (warTransition->actionCode1C == 'i') {
+    if (warTransition->actionCode == 'i') {
       nation1D->ConsiderWarOfIntervention(warTransition->nationA1D, warTransition->nationB1E);
     } else {
-      nation1D->ConsiderWarOfAlliance(
-          warTransition->nationA1D, warTransition->nationB1E, warTransition->mode1F);
+      nation1D->ConsiderWarOfAlliance(warTransition->nationA1D, warTransition->nationB1E,
+                                      warTransition->swapRoles);
     }
     break;
   }
   case 0x1e: {
     TurnEvent1EDiplomacyActionPacket* action =
         static_cast<TurnEvent1EDiplomacyActionPacket*>(packet);
-    if (action->actionCode1F == 'a') {
+    if (action->actionCode == 'a') {
       if (action->flag21 != 0) {
-        TGreatPower* nation1E = g_apNationStates[action->nation1C];
+        TGreatPower* nation1E = g_apNationStates[action->nation];
         if (action->flag20 == 0) {
-          nation1E->QueueWarTransitionAndNotifyThirdPartyIfNeeded(action->nationB1E, 2,
-                                                                  action->nationA1D);
+          nation1E->DeclareWarOn(action->nationB1E, 2, action->nationA1D);
         } else {
-          nation1E->QueueWarTransitionAndNotifyThirdPartyIfNeeded(action->nationA1D, 2,
-                                                                  action->nationB1E);
+          nation1E->DeclareWarOn(action->nationA1D, 2, action->nationB1E);
         }
       } else {
         char targetNation;
@@ -1306,17 +1276,15 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
           targetNation = action->nationB1E;
           relationMode = false;
         }
-        g_pDiplomacyTurnStateManager->TerminateAlliance(
-            action->nation1C, targetNation, relationMode);
+        g_pDiplomacyTurnStateManager->TerminateAlliance(action->nation, targetNation, relationMode);
       }
-    } else if (action->actionCode1F == 'i' && action->flag21 != 0) {
-      if (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(action->nation1C, action->nationB1E)) {
-        g_apNationStates[action->nation1C]->QueueWarTransitionAndNotifyThirdPartyIfNeeded(
-            action->nationB1E, 1, action->nationA1D);
+    } else if (action->actionCode == 'i' && action->flag21 != 0) {
+      if (!g_pDiplomacyTurnStateManager->AreAtWar(action->nation, action->nationB1E)) {
+        g_apNationStates[action->nation]->DeclareWarOn(action->nationB1E, 1, action->nationA1D);
       } else {
         TMinor* minor1E = g_apSecondaryNationStateSlots[action->nationA1D];
-        if (minor1E->DecodeOwnerNationSlot() != static_cast<short>(action->nation1C)) {
-          minor1E->ChangeMaster(action->nation1C, 1);
+        if (minor1E->DecodeOwnerNationSlot() != static_cast<short>(action->nation)) {
+          minor1E->ChangeMaster(action->nation, 1);
         }
       }
     }
@@ -1339,11 +1307,11 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     short sourceNation = nationAction->respondingNation;
     if (sourceNation != g_pSimMgr->GetPlayerCountry()) {
       g_pViewMgr->ShowOfferSheet(sourceNation, nationAction->offeringNation, 0, 0, 0);
-      return 1;
+      return true;
     }
     bool stillClientSession = g_pSimMgr->multiplayerSessionRole == kSessionRoleClient;
     if (!stillClientSession) {
-      return 1;
+      return true;
     }
     g_pViewMgr->ShowOfferSheet(sourceNation, nationAction->offeringNation,
                                nationAction->proposedAmount, nationAction->maxAmount, 0);
@@ -1351,23 +1319,22 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
   }
   case 0x1b: {
     // Append one tracked-slot entry to the nation.
-    TurnEvent1BTrackedEntryPacket* trackedEntry =
-        static_cast<TurnEvent1BTrackedEntryPacket*>(packet);
-    g_apNationStates[trackedEntry->nationSlot1C]->AddToDealBook(
-        trackedEntry->trackedKind1E, trackedEntry->targetNation20, trackedEntry->trackedValue22,
-        trackedEntry->trackedSlotIndex, trackedEntry->trackedPayload28);
+    TurnEvent1BDealBookEntryPacket* trackedEntry =
+        static_cast<TurnEvent1BDealBookEntryPacket*>(packet);
+    g_apNationStates[trackedEntry->nationSlot]->AddToDealBook(
+        trackedEntry->trackedKind, trackedEntry->targetNation, trackedEntry->trackedValue,
+        trackedEntry->trackedSlotIndex, trackedEntry->trackedPayload);
     break;
   }
   case 0x1c: {
-    TurnEvent1CProposalAmountPacket* proposalAmount =
-        static_cast<TurnEvent1CProposalAmountPacket*>(packet);
-    g_pTradeMgr->SetDealResults(proposalAmount->ownerNation1C, proposalAmount->sourceContext,
-                                proposalAmount->amount24, proposalAmount->maxAmount20,
-                                proposalAmount->targetNation22, proposalAmount->emitEventFlag,
-                                true);
+    TurnEvent1CDealResultPacket* dealResult = static_cast<TurnEvent1CDealResultPacket*>(packet);
+    g_pTradeMgr->SetDealResults(dealResult->sourceNation, dealResult->targetNation,
+                                dealResult->amount, dealResult->maximumAmount,
+                                dealResult->commodityType,
+                                static_cast<unsigned char>(dealResult->shortfallFlag), true);
     bool hosting1C = g_pSimMgr->multiplayerSessionRole == kSessionRoleHost;
     if (!hosting1C) {
-      return 1;
+      return true;
     }
     TNextTradeCommand* tradeCommand = new TNextTradeCommand();
     tradeCommand->INextTradeCommand();
@@ -1378,13 +1345,13 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     // Add the amount to the terrain-slot nation's field-0x10 metric.
     TurnEvent14NationMetricPacket* metricDelta =
         static_cast<TurnEvent14NationMetricPacket*>(packet);
-    g_apTerrainTypeDescriptorTable[metricDelta->nationSlot18]->AddToTreasury(metricDelta->amount1C);
+    g_apTerrainTypeDescriptorTable[metricDelta->nationSlot]->AddToTreasury(metricDelta->amount);
     break;
   }
   case 0x15: {
     TurnEvent15Packet* needState = static_cast<TurnEvent15Packet*>(packet);
     TGreatPower* nation15 = g_apNationStates[needState->nationSlot];
-    nation15->treasuryValue10 = needState->treasuryValue;
+    nation15->treasuryValue = needState->treasuryValue;
     nation15->grantTotalCost = needState->grantTotalCost;
     for (int needType = 0; needType < kResourceKindCount; ++needType) {
       nation15->needCurrentByType[needType] = needState->needCurrentByType[needType];
@@ -1392,9 +1359,9 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
       nation15->relationDeltaCurrent[needType] = needState->relationDeltaCurrent[needType];
       nation15->purchasedItemsByResource[needType] = needState->purchasedItemsByResource[needType];
       nation15->itemPotentials[needType] = needState->itemPotentials[needType];
-      for (int aidRow = 0; aidRow < 0x10; ++aidRow) {
-        nation15->aidAllocationMatrix[aidRow * 0x17 + needType] =
-            needState->aidAllocationMatrix[aidRow * 0x17 + needType];
+      for (int aidRow = 0; aidRow < 16; ++aidRow) {
+        nation15->aidAllocationMatrix[aidRow * 23 + needType] =
+            needState->aidAllocationMatrix[aidRow * 23 + needType];
       }
     }
     nation15->budgetPoolBase = needState->budgetPoolBase;
@@ -1406,45 +1373,46 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     break;
   }
   case 0x19: {
-    // Receive side of EmitTurnEvent19NationStateArraysForSlot.
+    // Receive side of SendNationStateMessage.
     TurnEvent19Packet* stateArrays = static_cast<TurnEvent19Packet*>(packet);
     short nationSlot19 = stateArrays->nationSlot;
     if (nationSlot19 == g_pSimMgr->GetPlayerCountry()) {
-      return 1;
+      return true;
     }
     TGreatPower* nation19 = g_apNationStates[nationSlot19];
     nation19->transportCapacity = stateArrays->transportCapacity;
     for (int industryActionSlot19 = 0; industryActionSlot19 < kIndustryActionSlotCount;
          ++industryActionSlot19) {
-      nation19->city->orderCountByType5c[industryActionSlot19] =
+      nation19->city->orderCountByType[industryActionSlot19] =
           stateArrays->orderCountByType[industryActionSlot19];
     }
-    nation19->RecomputeDiplomacyAidBudgetScoreFromResourceWeights();
-    for (int stockSlot19 = 0; stockSlot19 < 0x17; ++stockSlot19) {
-      nation19->SetCityStockCounterAndRefresh(static_cast<short>(stockSlot19),
-                                              stateArrays->externalStateByTarget[stockSlot19]);
+    nation19->ComputeAidBudget();
+    for (int stockSlot19 = 0; stockSlot19 < 23; ++stockSlot19) {
+      nation19->SetStockpile(static_cast<short>(stockSlot19),
+                             stateArrays->externalStateByTarget[stockSlot19]);
     }
     nation19->InitializeTradeStatus();
-    for (int metricSlot19 = 0; metricSlot19 < 0x11; ++metricSlot19) {
+    for (int metricSlot19 = 0; metricSlot19 < 17; ++metricSlot19) {
       nation19->SetItemPotentials(static_cast<short>(metricSlot19),
                                   stateArrays->metricBySlot7C[metricSlot19]);
     }
     nation19->RememberTradeBids();
-    for (int target19 = 0; target19 < 0x17; ++target19) {
+    for (int target19 = 0; target19 < 23; ++target19) {
       nation19->diplomacyPolicyByNation[target19] = stateArrays->diplomacyPolicyByNation[target19];
       nation19->diplomacyGrantByNation[target19] = stateArrays->diplomacyGrantByNation[target19];
-      nation19->needLevelByNation[target19] = stateArrays->needLevelByNation[target19];
+      nation19->tradePolicyByNation[target19] = stateArrays->tradePolicyByNation[target19];
     }
     break;
   }
   case 0x2c: {
-    // Receive side of EmitTurnEvent2CNationStateCompositeForSlot.
+    // Receive side of SendCityStateMessage.
     TurnEvent2CPacket* composite = static_cast<TurnEvent2CPacket*>(packet);
     int nationSlot2C = composite->nationSlot;
     if (nationSlot2C == g_pSimMgr->GetPlayerCountry()) {
-      return 1;
+      return true;
     }
-    g_apNationStates[nationSlot2C]->field910 = composite->field910;
+    g_apNationStates[nationSlot2C]->specialResourceTradeBalance =
+        composite->specialResourceTradeBalance;
     g_apNationStates[nationSlot2C]->aidAllocationTotal = composite->aidAllocationTotal;
     TCity* city2C;
     if (g_apNationStates[nationSlot2C] == 0) {
@@ -1462,20 +1430,20 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     }
     for (int industryActionSlot2C = 0; industryActionSlot2C < kIndustryActionSlotCount;
          ++industryActionSlot2C) {
-      city2C->orderCountByType5c[industryActionSlot2C] =
+      city2C->orderCountByType[industryActionSlot2C] =
           composite->orderCountByType[industryActionSlot2C];
     }
-    g_apNationStates[nationSlot2C]->RecomputeDiplomacyAidBudgetScoreFromResourceWeights();
-    city2C->rollingItemProductionScore78 = composite->cityRollingItemProductionScore;
-    city2C->powerAvailableB4 = composite->cityFieldB4;
-    short* stock2C = &city2C->cityStockCotton;
+    g_apNationStates[nationSlot2C]->ComputeAidBudget();
+    city2C->rollingItemProductionScore = composite->cityRollingItemProductionScore;
+    city2C->powerAvailable = composite->cityFieldB4;
+    short* stock2C = city2C->stockByType;
     for (int stockType = 0; stockType < kResourceKindCount; ++stockType) {
       stock2C[stockType] = composite->cityStock[stockType];
     }
-    for (int orderSlot2C = 0; orderSlot2C < 0x10; ++orderSlot2C) {
-      city2C->productionOrderTable1dc[orderSlot2C] = composite->productionOrderTable[orderSlot2C];
+    for (int orderSlot2C = 0; orderSlot2C < 16; ++orderSlot2C) {
+      city2C->productionOrderTable[orderSlot2C] = composite->productionOrderTable[orderSlot2C];
     }
-    for (int accumSlot = 0; accumSlot < 0x10; ++accumSlot) {
+    for (int accumSlot = 0; accumSlot < 16; ++accumSlot) {
       city2C->productionAccum[accumSlot] = composite->productionAccum[accumSlot];
     }
     city2C->populationGrowthPenaltyTicks = composite->populationGrowthPenaltyTicks;
@@ -1483,7 +1451,7 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     for (int stockType2 = 0; stockType2 < kResourceKindCount; ++stockType2) {
       stock2C[stockType2] = composite->cityStock[stockType2];
     }
-    for (int record2C = 0; record2C < 0x17; ++record2C) {
+    for (int record2C = 0; record2C < 23; ++record2C) {
       TProductionOrder* order2C = city2C->orderSlots[record2C];
       if (order2C != 0) {
         order2C->accumulatedValue = composite->orderAccumulatedValues[record2C];
@@ -1493,25 +1461,25 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     summary2C->populationCount = composite->popFieldAt8;
     summary2C->populationCountFloat = composite->popFieldAtC;
     summary2C->strength = composite->popStockLevel;
-    summary2C->extraAt1e = composite->popExtraAt1e;
-    summary2C->fieldAt20 = composite->popFieldAt20;
-    summary2C->baselineSlots->lowSkillCount04 = composite->popBucketWords[0];
-    summary2C->baselineSlots->mediumSkillCount06 = composite->popBucketWords[1];
-    summary2C->baselineSlots->highSkillCount08 = composite->popBucketWords[2];
-    summary2C->productionSlots->lowSkillCount04 = composite->popBucketWords[3];
-    summary2C->productionSlots->mediumSkillCount06 = composite->popBucketWords[4];
-    summary2C->productionSlots->highSkillCount08 = composite->popBucketWords[5];
-    summary2C->pendingDeltaSlots->lowSkillCount04 = composite->popBucketWords[6];
-    summary2C->pendingDeltaSlots->mediumSkillCount06 = composite->popBucketWords[7];
-    summary2C->pendingDeltaSlots->highSkillCount08 = composite->popBucketWords[8];
+    summary2C->powerPlantOutput = composite->popExtraAt1e;
+    summary2C->consumptionRotation = composite->popFieldAt20;
+    summary2C->baselineSlots->lowSkillCount = composite->popBucketWords[0];
+    summary2C->baselineSlots->mediumSkillCount = composite->popBucketWords[1];
+    summary2C->baselineSlots->highSkillCount = composite->popBucketWords[2];
+    summary2C->productionSlots->lowSkillCount = composite->popBucketWords[3];
+    summary2C->productionSlots->mediumSkillCount = composite->popBucketWords[4];
+    summary2C->productionSlots->highSkillCount = composite->popBucketWords[5];
+    summary2C->pendingDeltaSlots->lowSkillCount = composite->popBucketWords[6];
+    summary2C->pendingDeltaSlots->mediumSkillCount = composite->popBucketWords[7];
+    summary2C->pendingDeltaSlots->highSkillCount = composite->popBucketWords[8];
     break;
   }
   case 0x2d: {
     // Minor-nation need snapshot.
     TurnEvent2DMinorNeedPacket* minorNeed = static_cast<TurnEvent2DMinorNeedPacket*>(packet);
     TMinor* minor2D = g_apSecondaryNationStateSlots[minorNeed->nationSlot];
-    for (int needSlot2D = 0; needSlot2D < 0x17; ++needSlot2D) {
-      minor2D->needLevelByNation[needSlot2D] = minorNeed->needLevelByNation[needSlot2D];
+    for (int needSlot2D = 0; needSlot2D < kNationSlotCount; ++needSlot2D) {
+      minor2D->tradePolicyByNation[needSlot2D] = minorNeed->tradePolicyByNation[needSlot2D];
     }
     break;
   }
@@ -1519,18 +1487,18 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     // Queue a diplomacy proposal code on the addressed nation.
     TurnEvent16DiplomacyProposalPacket* proposal =
         static_cast<TurnEvent16DiplomacyProposalPacket*>(packet);
-    g_apNationStates[proposal->nationSlot18]->AddOfferFrom(proposal->sourceNationSlot1A,
-                                                           proposal->proposalCode1C);
+    g_apNationStates[proposal->nationSlot]->AddOfferFrom(proposal->sourceNationSlot,
+                                                         proposal->proposalCode);
     break;
   }
   case 0x17: {
     // Resolve a pending diplomacy proposal.
     TurnEvent17ProposalResolutionPacket* resolution =
         static_cast<TurnEvent17ProposalResolutionPacket*>(packet);
-    if (resolution->acceptedFlag1A) {
-      g_apNationStates[resolution->nationSlot18]->AcceptOffer(resolution->proposalIndex1C);
+    if (resolution->acceptedFlag) {
+      g_apNationStates[resolution->nationSlot]->AcceptOffer(resolution->proposalIndex);
     } else {
-      g_apNationStates[resolution->nationSlot18]->RejectOffer(resolution->proposalIndex1C);
+      g_apNationStates[resolution->nationSlot]->RejectOffer(resolution->proposalIndex);
     }
     break;
   }
@@ -1541,13 +1509,13 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     for (int arraySlot = 0; arraySlot < 7; ++arraySlot) {
       TGreatPower* arrayNation = g_apNationStates[arraySlot];
       if (arrayNation != 0) {
-        for (int arrayTarget = 0; arrayTarget < 0x17; ++arrayTarget) {
+        for (int arrayTarget = 0; arrayTarget < 23; ++arrayTarget) {
           arrayNation->diplomacyPolicyByNation[arrayTarget] =
               arrays->diplomacyPolicyByNation[arraySlot][arrayTarget];
           arrayNation->diplomacyGrantByNation[arrayTarget] =
               arrays->diplomacyGrantByNation[arraySlot][arrayTarget];
-          arrayNation->needLevelByNation[arrayTarget] =
-              arrays->needLevelByNation[arraySlot][arrayTarget];
+          arrayNation->tradePolicyByNation[arrayTarget] =
+              arrays->tradePolicyByNation[arraySlot][arrayTarget];
         }
       }
     }
@@ -1566,8 +1534,8 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     memmove(streamBuffer, packet, packetBytes);
     GlobalUnlock(packetMemory);
     THandleStream* reader = new THandleStream();
-    reader->AttachGlobalMemoryHandleAndResetPosition(packetMemory, 0x10);
-    HandleTurnEventCodes28_2E_2F_30_31_32(reader);
+    reader->IHandleStream(packetMemory, 0x10);
+    ReadMessageFrom(reader);
     reader->Free();
     g_nSaveFormatVersion = -1;
     break;
@@ -1575,31 +1543,31 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
   case 0x1f: {
     // Session/game-flow four-cc status dispatcher.
     TurnEvent1FStatusPacket* gameState = static_cast<TurnEvent1FStatusPacket*>(packet);
-    switch (gameState->statusTag18) {
+    switch (gameState->statusTag) {
     case kControlTagAbdi: { // 'abdi' - nation abdicated: notice; host replaces the slot with an AI
       CString templateTextAbdi;
       CString formattedAbdi;
       CString nationNameAbdi;
       g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&templateTextAbdi, 0x2737, 0x32);
-      g_apTerrainTypeDescriptorTable[gameState->value1C]->FormatOverlayTerrainLabelText(
+      g_apTerrainTypeDescriptorTable[gameState->controlValue]->FormatOverlayTerrainLabelText(
           &nationNameAbdi);
       scanBracketExpressions(g_pSimMgr, &formattedAbdi, static_cast<const char*>(templateTextAbdi),
                              static_cast<const char*>(nationNameAbdi));
       g_pViewMgr->PostModalMessage(&formattedAbdi, 0);
       bool hostingAbdi = g_pSimMgr->multiplayerSessionRole == kSessionRoleHost;
       if (hostingAbdi) {
-        ReplaceNationStateForSlotAndRefreshStatus(gameState->value1C);
+        DehumanizePlayer(gameState->controlValue);
       }
-      return 1;
+      return true;
     }
     case kSessionTagAced: { // 'aced' - accession notice; the affected local player posts 'gwen'
-      bool isLocalNationAced = g_pSimMgr->GetPlayerCountry() == gameState->value1C;
+      bool isLocalNationAced = g_pSimMgr->GetPlayerCountry() == gameState->controlValue;
       CString templateTextAced;
       CString formattedAced;
       CString nationNameAced;
       g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&templateTextAced, 0x2742,
                                                           isLocalNationAced ? 0x23 : 0x1c);
-      g_apTerrainTypeDescriptorTable[gameState->value1C]->FormatOverlayTerrainLabelText(
+      g_apTerrainTypeDescriptorTable[gameState->controlValue]->FormatOverlayTerrainLabelText(
           &nationNameAced);
       scanBracketExpressions(g_pSimMgr, &formattedAced, static_cast<const char*>(templateTextAced),
                              static_cast<const char*>(nationNameAced));
@@ -1607,11 +1575,11 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
       if (isLocalNationAced) {
         g_pAmbitApplication->CreateAndQueueTurnEventPacketTagGWEN();
       }
-      return 1;
+      return true;
     }
     case kSessionTagUhed: // 'uhed' - nation left unheaded: replace with AI locally
-      ReplaceNationStateForSlotAndRefreshStatus(gameState->value1C);
-      return 1;
+      DehumanizePlayer(gameState->controlValue);
+      return true;
     case kControlTagCgam: { // 'cgam' - cancel game
       TCancelGameOptionsCommand* cancelCommandCgam = new TCancelGameOptionsCommand();
       cancelCommandCgam->ICommand(kSessionTagCgop, g_pAmbitApplication, 0, 0, 0);
@@ -1619,25 +1587,26 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
       CString messageCgam;
       g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&messageCgam, 0x2742, 0x27);
       g_pViewMgr->PostModalMessage(&messageCgam, 0);
-      return 1;
+      return true;
     }
     case kControlTagLose: // 'lose' - the named nation lost
-      g_apNationStates[gameState->value1C]->SorryYouLose();
-      return 1;
+      g_apNationStates[gameState->controlValue]->SorryYouLose();
+      return true;
     case kSessionTagFoff: { // 'foff' - seat refused: show string[value1C], post the cancel command
       CString messageFoff;
-      g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&messageFoff, 0x2742, gameState->value1C);
+      g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&messageFoff, 0x2742,
+                                                          gameState->controlValue);
       g_pViewMgr->PostModalMessage(&messageFoff, 0);
       TCancelGameOptionsCommand* cancelCommandFoff = new TCancelGameOptionsCommand();
       cancelCommandFoff->ICommand(kSessionTagCgop, g_pAmbitApplication, 0, 0, 0);
       g_pAmbitApplication->DispatchUiSelectionToHandler(cancelCommandFoff);
-      return 1;
+      return true;
     }
     case kControlTagName: // 'name' - refresh the status board row (global manager receiver)
-      g_pGameFlowState->RefreshNationStatusLabelsAndCodesForSlotOrAll(gameState->value1C);
-      return 1;
+      g_pGameFlowState->RecalcPlayerName(gameState->controlValue);
+      return true;
     case kControlTagLost: { // 'lost' - connection to a nation lost
-      int lostCode = gameState->value1C;
+      int lostCode = gameState->controlValue;
       bool droppedFlag = (lostCode & 0xff00) != 0;
       int lostNationSlot = lostCode & 0xff;
       bool isLocalNationLost = lostNationSlot == g_pSimMgr->GetPlayerCountry();
@@ -1657,11 +1626,11 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
           g_pAmbitApplication->CreateAndQueueTurnEventPacketTagGWEN();
         }
       }
-      return 1;
+      return true;
     }
     case kControlTagQuit:   // 'quit'
     case kControlTagNewg: { // 'newg' - session ending: optional notice, then close or restart
-      unsigned char restartFlag = static_cast<unsigned char>(gameState->value1C);
+      unsigned char restartFlag = gameState->controlValue;
       bool clientSessionQuit = g_pSimMgr->multiplayerSessionRole == kSessionRoleClient;
       if (clientSessionQuit) {
         CString messageQuit;
@@ -1673,48 +1642,46 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
         g_pViewMgr->PostModalMessage(&messageQuit, 0);
       }
       bool stillClientSessionQuit = g_pSimMgr->multiplayerSessionRole == kSessionRoleClient;
-      if (!stillClientSessionQuit && gameState->statusTag18 != kControlTagNewg) {
+      if (!stillClientSessionQuit && gameState->statusTag != kControlTagNewg) {
         g_pAmbitApplication->PostWmCloseToMainThreadWindow();
-        return 1;
+        return true;
       }
       g_pAmbitApplication->CreateAndQueueTurnEventPacketTagGWEN();
-      return 1;
+      return true;
     }
     case kControlTagRege: { // 'rege' - regenerate client map clip regions
       bool clientSessionRege = g_pSimMgr->multiplayerSessionRole == kSessionRoleClient;
       if (clientSessionRege) {
         g_pMacViewMgr->RegenerateCountryRegions();
       }
-      return 1;
+      return true;
     }
     case kControlTagRepo: { // 'repo' - a session reports for a nation slot: seat it or refuse
-      int repoSlot = gameState->value1C & 7;
+      int repoSlot = gameState->controlValue & 7;
       bool hostCanSeatEmptySlot = false;
-      if (g_apNationStates[repoSlot] == 0 &&
-          packet->fromNetworkId == g_pNetMgr006a6014->GetSessionActiveNationId() &&
+      if (g_apNationStates[repoSlot] == 0 && packet->fromNetworkId == g_pNetMgr->GetPlayerID() &&
           g_pSimMgr->multiplayerSessionRole == kSessionRoleHost) {
         hostCanSeatEmptySlot = true;
       }
       if (repoSlot >= 0 && repoSlot < 7 &&
           (hostCanSeatEmptySlot ||
-           (g_apNationStates[repoSlot] != 0 &&
-            (packet->fromNetworkId == g_pNetMgr006a6014->GetSessionActiveNationId() ||
-             g_apNationStates[repoSlot]->IsRemote())))) {
+           (g_apNationStates[repoSlot] != 0 && (packet->fromNetworkId == g_pNetMgr->GetPlayerID() ||
+                                                g_apNationStates[repoSlot]->IsRemote())))) {
         LobbyChatEvent9Packet seatAnnounce;
         seatAnnounce.messageTag = kControlTagTime; // 'time'
         seatAnnounce.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
         seatAnnounce.eventCode = 0;
-        seatAnnounce.field1C = packet->fromNetworkId;
+        seatAnnounce.sessionId = packet->fromNetworkId;
         seatAnnounce.fromNetworkId = 0;
         seatAnnounce.eventCode = 9;
         seatAnnounce.toNetworkId = 0;
         seatAnnounce.messageLength = 0;
         seatAnnounce.toNetworkId = 0;
         seatAnnounce.messageLength = 0x64;
-        seatAnnounce.nationSlot18 = static_cast<unsigned char>(repoSlot);
+        seatAnnounce.nationSlot = static_cast<unsigned char>(repoSlot);
         strcpy(seatAnnounce.senderName, defaultNationTextSlots[repoSlot]);
         strcpy(seatAnnounce.messageText, nationDisplayNameSlots[repoSlot]);
-        g_pNetMgr006a6014->Send(&seatAnnounce, true);
+        g_pNetMgr->Send(&seatAnnounce, true);
         CString formattedRepo;
         CString templateTextRepo;
         g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&templateTextRepo, 0x2759, 0xa);
@@ -1732,13 +1699,13 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
         joinBroadcast.messageLength = 0;
         joinBroadcast.messageLength = 0x11c;
         joinBroadcast.targetNationBitmask = 0xff;
-        joinBroadcast.kickerNationId119 = static_cast<signed char>(g_pSimMgr->GetPlayerCountry());
-        strcpy(joinBroadcast.messageText18, formattedRepo);
+        joinBroadcast.kickerNationId = static_cast<signed char>(g_pSimMgr->GetPlayerCountry());
+        strcpy(joinBroadcast.messageText, formattedRepo);
         joinBroadcast.eventCode = 0xc;
-        joinBroadcast.kickerNationId119 = -1; // double-write over the active id - original
+        joinBroadcast.kickerNationId = -1; // double-write over the active id - original
         joinBroadcast.toNetworkId = 0;
         joinBroadcast.targetNationBitmask = static_cast<unsigned char>(0xff - (1 << repoSlot));
-        g_pNetMgr006a6014->Send(&joinBroadcast, true);
+        g_pNetMgr->Send(&joinBroadcast, true);
       } else {
         TurnEvent1FStatusPacket refuse;
         refuse.messageTag = kControlTagTime; // 'time'
@@ -1750,61 +1717,59 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
         refuse.messageLength = 0;
         refuse.messageLength = 0x20;
         refuse.toNetworkId = packet->fromNetworkId;
-        refuse.statusTag18 = kSessionTagFoff; // 'foff'
-        refuse.value1C = 0x29;
-        g_pNetMgr006a6014->Send(&refuse, false);
+        refuse.statusTag = kSessionTagFoff; // 'foff'
+        refuse.controlValue = 0x29;
+        g_pNetMgr->Send(&refuse, false);
       }
-      return 1;
+      return true;
     }
     case kControlTagSave: // 'save' - latch the save flag and save with the network label
-      fieldF4 = static_cast<unsigned char>(gameState->value1C);
-      SaveGameWithModeAndOptionalLabel(queueSyncDword, (char*)g_pszClientSavePrefix_0065BF5C);
-      return 1;
+      networkSavePending = static_cast<unsigned char>(gameState->controlValue);
+      SaveGameWithModeAndOptionalLabel(queueSyncDword, (char*)g_pszClientSavePrefix);
+      return true;
     case kControlTagTrad: { // 'trad' - reset diplomacy level: packed (nationSlot << 16 | level)
-      int tradeCode = gameState->value1C;
+      int tradeCode = gameState->controlValue;
       g_apNationStates[g_pSimMgr->GetPlayerCountry()]->SetTradePolicyTo(
           static_cast<short>(static_cast<unsigned int>(tradeCode) >> 0x10),
           static_cast<short>(tradeCode));
-      return 1;
+      return true;
     }
     case kSessionTagTras: // 'tras' - rebuild + discard the transport-influence map
-      g_apNationStates[g_pSimMgr->GetPlayerCountry()]->BuildTransportLinkedInfluenceMap(0);
-      return 1;
+      g_apNationStates[g_pSimMgr->GetPlayerCountry()]->TraceSupplyRoutes(0);
+      return true;
     default:
-      return 1;
+      return true;
     }
   }
   case 0x23: { // patch selected fields of one map tile's terrain-state record
     TurnEvent23TileStatePacket* tileState = static_cast<TurnEvent23TileStatePacket*>(packet);
     TTerrainStateRecord* tile = &g_pGlobalMapState->terrainStateTable[tileState->tileIndex];
-    tile->ownerNationTag04 = tileState->record.ownerNationTag04;
+    tile->ownerNationTag = tileState->record.ownerNationTag;
     tile->regionSubtypeTag = tileState->record.regionSubtypeTag;
-    tile->adjacencyBits06 = tileState->record.adjacencyBits06;
+    tile->adjacencyBits = tileState->record.adjacencyBits;
     tile->developmentClassNibbles = tileState->record.developmentClassNibbles;
-    tile->pendingDevelopmentFlag =
-        (unsigned char)(tile->pendingDevelopmentFlag | tileState->record.pendingDevelopmentFlag);
+    tile->pendingDevelopmentFlag = static_cast<unsigned char>(
+        tile->pendingDevelopmentFlag | tileState->record.pendingDevelopmentFlag);
     tile->secondaryOwnerNationTag = tileState->record.secondaryOwnerNationTag;
-    tile->activeFlags1c = tileState->record.activeFlags1c;
+    tile->activeFlags = tileState->record.activeFlags;
     break;
   }
   case 0x24: { // patch selected fields of one city-score record
     TurnEvent24CityRecordPacket* cityRecord = static_cast<TurnEvent24CityRecordPacket*>(packet);
     Province* city24 = &g_pGlobalMapState->cityScoreTable[cityRecord->cityRecordIndex];
-    city24->ownerNationCode00 = cityRecord->record.ownerNationCode00;
+    city24->ownerNationCode = cityRecord->record.ownerNationCode;
     city24->developmentStage = cityRecord->record.developmentStage;
-    city24->fortLevel03 = cityRecord->record.fortLevel03;
+    city24->fortLevel = cityRecord->record.fortLevel;
     city24->lastTurnTick = cityRecord->record.lastTurnTick;
     {
       // 10-short copy 0x82..0x95 (explicit word loop in the original, not rep movs).
       short* cityWordCursor = &city24->resourceDevelopmentCounts[0];
       short* recordWordCursor = cityRecord->record.resourceDevelopmentCounts;
-      int wordCountdown = 10;
-      do {
+      for (int wordCountdown = 0; wordCountdown < 10; ++wordCountdown) {
         *cityWordCursor = *recordWordCursor;
         ++recordWordCursor;
         ++cityWordCursor;
-        --wordCountdown;
-      } while (wordCountdown != 0);
+      }
     }
     city24->exploredByNationMask = cityRecord->record.exploredByNationMask;
     city24->resourcePresenceMask = cityRecord->record.resourcePresenceMask;
@@ -1817,8 +1782,7 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     {
       int* incomingTagCursor = statusBoard->statusTags;
       int* ownTagCursor = nationStatusTags;
-      int tagCountdown = 7;
-      do {
+      for (int tagCountdown = 0; tagCountdown < 7; ++tagCountdown) {
         if (*incomingTagCursor != kSessionTagUnkn) {
           *ownTagCursor = *incomingTagCursor;
         }
@@ -1829,28 +1793,25 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
         }
         ++incomingTagCursor;
         ++ownTagCursor;
-        --tagCountdown;
-      } while (tagCountdown != 0);
+      }
     }
-    if (0 < readyCount && busyCount == 1) {
+    if (readyCount > 0 && busyCount == 1) {
       int busySlot = g_pSimMgr->GetPlayerCountry();
       if (busySlot == -1) {
-        int sessionId25 = g_pNetMgr006a6014->GetSessionActiveNationId();
+        int sessionId25 = g_pNetMgr->GetPlayerID();
         int* sessionCursor25 = g_pGameFlowState->nationSessionIds;
-        busySlot = 0;
-        do {
+        for (busySlot = 0; busySlot < 7; ++busySlot) {
           if (*sessionCursor25 == sessionId25) {
             break;
           }
-          ++busySlot;
           ++sessionCursor25;
-        } while (busySlot < 7);
+        }
         if (busySlot == 7) {
           busySlot = -1; // a -1 here indexes nationStatusTags[-1] below - original
                          // out-of-bounds behavior, kept as-is
         }
       }
-      if (nationStatusTags[busySlot] == kSessionTagBusy && fieldF4 != 0) {
+      if (nationStatusTags[busySlot] == kSessionTagBusy && networkSavePending != 0) {
         g_pSfxPlaybackSystem->PlaySoundEffect(0x13f2, 0, 1);
       }
     }
@@ -1873,50 +1834,49 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
   }
   case 0x27: { // dispatch join-empire mode on one terrain-slot nation
     TurnEvent27JoinEmpirePacket* joinEmpire = static_cast<TurnEvent27JoinEmpirePacket*>(packet);
-    g_apTerrainTypeDescriptorTable[joinEmpire->terrainSlot18]->ChangeMaster(
-        joinEmpire->targetNationSlot1C, joinEmpire->mode20);
+    g_apTerrainTypeDescriptorTable[joinEmpire->terrainSlot]->ChangeMaster(
+        joinEmpire->targetNationSlot, joinEmpire->mode);
     break;
   }
   case 0x29: { // route a tagged tactical command to the live battle
     TacticalCommandPacket* tactical = static_cast<TacticalCommandPacket*>(packet);
     TTacticalBattle* battle = g_pActiveTacticalBattle;
     battle->AssertValid();
-    TArmyTacUnit* unit = battle->SeekLinkedListCursorByNestedId(tactical->unitId1C);
-    switch (tactical->commandTag18) {
+    TArmyTacUnit* unit = battle->SeekLinkedListCursorByNestedId(tactical->unitId);
+    switch (tactical->commandTag) {
     case kControlTagDepl: // 'depl'
-      battle->HandleTacticalCommandTag_depl(unit, tactical->arg20, true);
-      return 1;
+      battle->LaDeploy(unit, tactical->arg20, true);
+      return true;
     case kControlTagDigg: // 'digg'
-      battle->HandleTacticalCommandTag_digg(unit, tactical->arg20, true);
-      return 1;
+      battle->LaDig(unit, tactical->arg20, true);
+      return true;
     case kControlTagMine: // 'mine' - the resolved unit cursor is NOT passed here
-      battle->HandleTacticalCommandTag_mine(tactical->arg20, tactical->arg24, true);
-      return 1;
+      battle->LaMine(tactical->arg20, tactical->arg24, true);
+      return true;
     case kControlTagMove: // 'move'
-      battle->MoveTacticalUnitBetweenTiles(unit, tactical->arg20, tactical->arg24, true);
-      return 1;
+      battle->LaMove(unit, tactical->arg20, tactical->arg24, true);
+      return true;
     case kControlTagRaly: // 'raly'
-      battle->HandleTacticalCommandTag_raly(unit, tactical->arg20, tactical->arg24, true);
-      return 1;
+      battle->LaRally(unit, tactical->arg20, tactical->arg24, true);
+      return true;
     case kControlTagSele: // 'sele'
       battle->LaSelect(unit, true);
-      return 1;
+      return true;
     default:
-      return 1;
+      return true;
     }
   }
   case 0x2a: { // resolve a 'fire' action between two units of the live battle
     TacticalCommandPacket* fireCommand = static_cast<TacticalCommandPacket*>(packet);
     TTacticalBattle* fireBattle = g_pActiveTacticalBattle;
     fireBattle->AssertValid();
-    TArmyTacUnit* attacker = fireBattle->SeekLinkedListCursorByNestedId(fireCommand->unitId1C);
+    TArmyTacUnit* attacker = fireBattle->SeekLinkedListCursorByNestedId(fireCommand->unitId);
     TArmyTacUnit* target = fireBattle->SeekLinkedListCursorByNestedId(fireCommand->arg20);
-    if (fireCommand->commandTag18 != kControlTagFire) {
-      return 1;
+    if (fireCommand->commandTag != kControlTagFire) {
+      return true;
     }
-    fireBattle->LaFireOn(
-        attacker, target, target->tileIndex8, fireCommand->arg24, fireCommand->arg28,
-        static_cast<char>(fireCommand->arg2C), true);
+    fireBattle->LaFireOn(attacker, target, target->tileIndex, fireCommand->arg24,
+                         fireCommand->arg28, static_cast<char>(fireCommand->arg2C), true);
     break;
   }
   case 0x2b: { // accumulate the presence mask; optionally echo a 0x2b ack
@@ -1926,7 +1886,7 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
     if (presence->replyRequestFlag != 0) {
       TurnEvent2BPresenceMaskPacket reply;
       reply.messageTag = kControlTagTime; // 'time'
-      reply.activeNationId = (unsigned char)g_pSimMgr->GetPlayerCountry();
+      reply.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
       reply.eventCode = 0;
       reply.eventCode = 0x2b;
       reply.fromNetworkId = 0;
@@ -1934,29 +1894,17 @@ unsigned char TMultiplayerMgr::ProcessDiplomacyTurnStateEventStateMachine(NetMes
       reply.messageLength = 0;
       reply.replyRequestFlag = 0;
       reply.messageLength = 0x1c;
-      reply.nationMask = (signed char)g_pSimMgr->GetPlayerCountry();
+      reply.nationMask = static_cast<signed char>(g_pSimMgr->GetPlayerCountry());
       reply.toNetworkId = presence->fromNetworkId;
-      g_pNetMgr006a6014->Send(&reply, false);
+      g_pNetMgr->Send(&reply, false);
     }
     break;
   }
   default:
-    return 0;
+    return false;
   }
-  return 1;
+  return true;
 }
-
-struct TurnEvent11Packet : NetMessage {
-  int packetTag;
-  unsigned char activeNationId;
-  unsigned char flagByte;
-  short pad16; // alignment gap before mapOffsetSelector
-  int mapOffsetSelector;
-  int mapOffset;
-  short shortA;
-  short shortB;
-  unsigned char pad24[4]; // original frame/messageLength is 0x28
-};
 
 // FUNCTION: IMPERIALISM 0x00549260
 TurnEventQueuePacket* TMultiplayerMgr::PopTimelyMessage() {
@@ -1968,7 +1916,7 @@ TurnEventQueuePacket* TMultiplayerMgr::PopTimelyMessage() {
 }
 
 // FUNCTION: IMPERIALISM 0x00549280
-void TMultiplayerMgr::AppendNodeToTurnEventLinkedListAt6C(TurnEventQueuePacket* node) {
+void TMultiplayerMgr::QueueTimelyMessage(TurnEventQueuePacket* node) {
   node->nextQueuePacket = 0;
   TurnEventQueuePacket** tail = &primaryTurnEventQueueHead;
   for (TurnEventQueuePacket* queued = primaryTurnEventQueueHead; queued != 0;
@@ -2019,28 +1967,27 @@ bool TMultiplayerMgr::IsTimelyMessage(NetMessage* packet) {
 }
 
 // FUNCTION: IMPERIALISM 0x005493c0
-void TMultiplayerMgr::CreateAndSendTurnEvent11_MapOffsetAndFlags(
-    unsigned char flagByte, TurnEvent11MapOffsetBase mapOffsetBase, const void* mapEntry,
-    short shortA, short shortB) {
-  TurnEvent11Packet packet;
+void TMultiplayerMgr::SendMapPoke(signed char pokeWidthCode, TurnEvent11MapOffsetBase mapOffsetBase,
+                                  const void* mapEntry, short pokeValue, short pokeMask) {
+  TurnEvent11MapPokePacket packet;
   packet.eventCode = 0x11;
   packet.fromNetworkId = 0;
   packet.toNetworkId = (g_pSimMgr->multiplayerSessionRole == kSessionRoleHost) ? 0 : -1;
-  packet.messageLength = 0x28;
-  packet.packetTag = kControlTagTime;
+  packet.messageLength = sizeof(packet);
+  packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
-  packet.flagByte = flagByte;
-  packet.mapOffsetSelector = mapOffsetBase;
+  packet.pokeWidthCode = pokeWidthCode;
+  packet.bufferSelector = mapOffsetBase;
   const void* mapBase = 0;
   if (mapOffsetBase == kTurnEvent11TerrainStateBase) {
     mapBase = g_pGlobalMapState->terrainStateTable;
   } else if (mapOffsetBase == kTurnEvent11CityScoreBase) {
     mapBase = g_pGlobalMapState->cityScoreTable;
   }
-  packet.mapOffset = static_cast<const char*>(mapEntry) - static_cast<const char*>(mapBase);
-  packet.shortA = shortA;
-  packet.shortB = shortB;
-  g_pNetMgr006a6014->Send(&packet, false);
+  packet.byteOffset = static_cast<const char*>(mapEntry) - static_cast<const char*>(mapBase);
+  packet.pokeValue = pokeValue;
+  packet.pokeMask = pokeMask;
+  g_pNetMgr->Send(&packet, false);
 }
 
 // FUNCTION: IMPERIALISM 0x005494b0
@@ -2050,11 +1997,11 @@ void TMultiplayerMgr::SendChangeProvinceOwner(short provinceIndex, short nationT
   packet.fromNetworkId = 0;
   packet.toNetworkId = 0;
   packet.messageLength = 0x1c;
-  packet.packetTag = kControlTagTime;
+  packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
   packet.shortA = provinceIndex;
   packet.shortB = nationTag;
-  g_pNetMgr006a6014->Send(&packet, false);
+  g_pNetMgr->Send(&packet, false);
 }
 
 // FUNCTION: IMPERIALISM 0x00549540
@@ -2066,89 +2013,61 @@ void TMultiplayerMgr::SendNewsEvent(int nationSlot, NewsEvent* event) {
   packet.messageLength = 0x40;
   packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
-  packet.nationSlot18 = static_cast<short>(nationSlot);
+  packet.nationSlot = static_cast<short>(nationSlot);
   packet.newsEvent = *event;
-  g_pNetMgr006a6014->Send(&packet, false);
+  g_pNetMgr->Send(&packet, false);
 }
 
-struct TurnEvent20Packet : NetMessage {
-  int packetTag;
-  unsigned char activeNationId;
-  unsigned char pad15[3];
-  short eventParam18;
-  unsigned char byteA;
-  unsigned char byteB;
-};
-
 // FUNCTION: IMPERIALISM 0x005495e0
-void TMultiplayerMgr::CreateAndSendTurnEvent20_ShortAndTwoBytes(short eventParam,
-                                                                unsigned char byteA,
-                                                                unsigned char byteB) {
-  TurnEvent20Packet packet;
+void TMultiplayerMgr::SendNewsTreatyEvent(short eventKind, unsigned char nationA,
+                                          unsigned char nationB) {
+  TurnEvent20TreatyNewsPacket packet;
   packet.eventCode = 0x20;
   packet.fromNetworkId = 0;
   packet.toNetworkId = 0;
-  packet.messageLength = 0x1c;
-  packet.packetTag = kControlTagTime;
+  packet.messageLength = sizeof(packet);
+  packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
-  packet.eventParam18 = eventParam;
-  packet.byteA = byteA;
-  packet.byteB = byteB;
-  g_pNetMgr006a6014->Send(&packet, true);
+  packet.eventKind = eventKind;
+  packet.nationA = nationA;
+  packet.nationB = nationB;
+  g_pNetMgr->Send(&packet, true);
 }
 
-struct TurnEvent21Packet : NetMessage {
-  int packetTag;
-  unsigned char activeNationId;
-  unsigned char byte0;
-  unsigned char byte1;
-  unsigned char byte2;
-  unsigned char pad18[4]; // original frame/messageLength is 0x1c
-};
-
 // FUNCTION: IMPERIALISM 0x00549680
-void TMultiplayerMgr::CreateAndSendTurnEvent21_ThreeBytes(unsigned char byte0, unsigned char byte1,
-                                                          unsigned char byte2) {
-  TurnEvent21Packet packet;
+void TMultiplayerMgr::SendNewsShortageEvent(unsigned char subjectNation,
+                                            unsigned char affectedNation,
+                                            unsigned char relatedNation) {
+  TurnEvent21ShortageNewsPacket packet;
   packet.eventCode = 0x21;
   packet.fromNetworkId = 0;
   packet.toNetworkId = 0;
-  packet.messageLength = 0x1c;
-  packet.packetTag = kControlTagTime;
+  packet.messageLength = sizeof(packet);
+  packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
-  packet.byte0 = byte0;
-  packet.byte1 = byte1;
-  packet.byte2 = byte2;
-  g_pNetMgr006a6014->Send(&packet, true);
+  packet.subjectNation = subjectNation;
+  packet.affectedNation = affectedNation;
+  packet.relatedNation = relatedNation;
+  g_pNetMgr->Send(&packet, true);
 }
 
-struct TurnEvent22Packet : NetMessage {
-  int packetTag;
-  unsigned char activeNationId;
-  unsigned char pad15[3];
-  unsigned char byteVal;
-  unsigned char pad19;
-  short shortVal;
-};
-
 // FUNCTION: IMPERIALISM 0x00549720
-void TMultiplayerMgr::CreateAndSendTurnEvent22_ByteAndShort(unsigned char byteVal, short shortVal) {
-  TurnEvent22Packet packet;
+void TMultiplayerMgr::SendNewsMiscEvent(unsigned char nationSlotOrAll, short storyCode) {
+  TurnEvent22MiscNewsPacket packet;
   packet.eventCode = 0x22;
   packet.fromNetworkId = 0;
   packet.toNetworkId = 0;
-  packet.messageLength = 0x1c;
-  packet.packetTag = kControlTagTime;
+  packet.messageLength = sizeof(packet);
+  packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
-  packet.byteVal = byteVal;
-  packet.shortVal = shortVal;
-  g_pNetMgr006a6014->Send(&packet, true);
+  packet.nationSlotOrAll = nationSlotOrAll;
+  packet.storyCode = storyCode;
+  g_pNetMgr->Send(&packet, true);
 }
 
 // FUNCTION: IMPERIALISM 0x005497b0
 void TMultiplayerMgr::SendTradeOffer(short respondingNation, short offeringNation,
-                                     short proposedAmount, short maxAmount,
-                                     short commodityType) {
+                                     short proposedAmount, short maxAmount, short commodityType) {
   TurnEvent1ANationActionPacket packet;
   packet.eventCode = 0x1a;
   packet.fromNetworkId = 0;
@@ -2162,7 +2081,7 @@ void TMultiplayerMgr::SendTradeOffer(short respondingNation, short offeringNatio
   packet.proposedAmount = proposedAmount;
   packet.maxAmount = maxAmount;
   packet.commodityType = commodityType;
-  for (int nationIndex = 0; nationIndex < 7; ++nationIndex) {
+  for (int nationIndex = 0; nationIndex < kMajorNationCount; ++nationIndex) {
     TGreatPower* nationState = g_apNationStates[nationIndex];
     if (nationState != 0) {
       packet.counterA2BySlot[nationIndex] = nationState->GetMerchantCapacity();
@@ -2170,30 +2089,15 @@ void TMultiplayerMgr::SendTradeOffer(short respondingNation, short offeringNatio
       packet.counterA2BySlot[nationIndex] = 0;
     }
   }
-  g_pNetMgr006a6014->Send(&packet, true);
+  g_pNetMgr->Send(&packet, true);
 }
 
-struct TurnEvent1BPacket : NetMessage {
-  int packetTag;
-  unsigned char activeNationId;
-  unsigned char pad15[3];
-  GamePhaseStorage syncPhase;
-  unsigned char pad1a[2];
-  short shortA;
-  short shortB;
-  short shortC;
-  short shortD;
-  short shortE;
-  unsigned char pad26[2];
-  int trailingValue;
-};
-
 // FUNCTION: IMPERIALISM 0x005498d0
-void TMultiplayerMgr::CreateAndSendTurnEvent1B_FiveShortsAndDword(short shortA, short shortB,
-                                                                  short shortC, short shortD,
-                                                                  short shortE, int trailingValue) {
-  TurnEvent1BPacket packet;
-  packet.packetTag = kControlTagTime;
+void TMultiplayerMgr::SendDealBookEntry(short nationSlot, short trackedKind, short targetNation,
+                                        short trackedValue, short trackedSlotIndex,
+                                        int trackedPayload) {
+  TurnEvent1BDealBookEntryPacket packet;
+  packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
   packet.eventCode = 0;
   packet.fromNetworkId = 0;
@@ -2203,74 +2107,60 @@ void TMultiplayerMgr::CreateAndSendTurnEvent1B_FiveShortsAndDword(short shortA, 
   packet.messageLength = 0x2c;
   packet.toNetworkId = 0;
   packet.syncPhase = static_cast<GamePhaseStorage>(g_pGameFlowState->syncPhase);
-  packet.shortA = shortA;
-  packet.shortB = shortB;
-  packet.shortC = shortC;
-  packet.shortD = shortD;
-  packet.shortE = shortE;
-  packet.trailingValue = trailingValue;
-  g_pNetMgr006a6014->Send(&packet, false);
+  packet.nationSlot = nationSlot;
+  packet.trackedKind = trackedKind;
+  packet.targetNation = targetNation;
+  packet.trackedValue = trackedValue;
+  packet.trackedSlotIndex = trackedSlotIndex;
+  packet.trackedPayload = trackedPayload;
+  g_pNetMgr->Send(&packet, false);
 }
 
-struct TurnEvent1CPacket : NetMessage {
-  int packetTag;
-  unsigned char activeNationId;
-  unsigned char pad15[3];
-  GamePhaseStorage syncPhase;
-  short shortA;
-  short shortB;
-  short shortD;
-  short shortE;
-  short shortC;
-  short shortF;
-};
-
 // FUNCTION: IMPERIALISM 0x005499b0
-void TMultiplayerMgr::SendDealResults(bool broadcastFlag, short shortA,
-                                                                short shortB, short shortC,
-                                                                short shortD, short shortE,
-                                                                short shortF) {
-  TurnEvent1CPacket packet;
+void TMultiplayerMgr::SendDealResults(bool broadcast, short sourceNation, short targetNation,
+                                      short amount, short maximumAmount, short commodityType,
+                                      short shortfallFlag) {
+  TurnEvent1CDealResultPacket packet;
   packet.eventCode = 0x1c;
   packet.fromNetworkId = 0;
-  packet.toNetworkId = broadcastFlag ? -1 : 0;
-  packet.messageLength = 0x28;
-  packet.packetTag = kControlTagTime;
+  packet.toNetworkId = broadcast ? -1 : 0;
+  packet.messageLength = sizeof(packet);
+  packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
   packet.syncPhase = static_cast<GamePhaseStorage>(g_pGameFlowState->syncPhase);
-  packet.shortA = shortA;
-  packet.shortB = shortB;
-  packet.shortD = shortD;
-  packet.shortE = shortE;
-  packet.shortC = shortC;
-  packet.shortF = shortF;
-  g_pNetMgr006a6014->Send(&packet, false);
+  packet.sourceNation = sourceNation;
+  packet.targetNation = targetNation;
+  packet.maximumAmount = maximumAmount;
+  packet.commodityType = commodityType;
+  packet.amount = amount;
+  packet.shortfallFlag = shortfallFlag;
+  g_pNetMgr->Send(&packet, false);
 }
 
 // FUNCTION: IMPERIALISM 0x00549a90
 void TMultiplayerMgr::SendStreamObject(unsigned long payloadTag, TObject* payloadObject,
-                                       int destinationSlot) {
+                                       short destinationSlot) {
   TaggedSerializablePayload payload;
   payload.tag = payloadTag;
   payload.object = payloadObject;
-  SendStreamMessage(0x31, static_cast<short>(destinationSlot), reinterpret_cast<long>(&payload));
+  SendStreamMessage(0x31, destinationSlot, reinterpret_cast<long>(&payload));
 }
 
 // FUNCTION: IMPERIALISM 0x00549ad0
 void TMultiplayerMgr::SendStreamMessage(short eventTag, short destinationSlot, long payload) {
   TCountingStream* counter = new TCountingStream();
-  counter->PrepareForUse();
+  counter->ICountingStream();
   WriteMessageTo(counter, eventTag, destinationSlot, payload);
   int packetBytes = counter->GetPosition();
   counter->Free();
   HGLOBAL packetMemory = GlobalAlloc(GMEM_MOVEABLE, packetBytes);
   THandleStream* writer = new THandleStream();
-  writer->AttachGlobalMemoryHandleAndResetPosition(packetMemory, 0x10);
+  writer->IHandleStream(packetMemory, 0x10);
   WriteMessageTo(writer, eventTag, destinationSlot, payload);
   NetMessage* packet = static_cast<NetMessage*>(GlobalLock(packetMemory));
   packet->messageLength = writer->GetPosition();
   writer->Free();
-  g_pNetMgr006a6014->Send(packet, destinationSlot == -3);
+  g_pNetMgr->Send(packet, destinationSlot == -3);
   GlobalFree(packetMemory);
 }
 
@@ -2294,7 +2184,7 @@ void TMultiplayerMgr::WriteMessageTo(TStream* stream, short eventTag, short dest
   } else {
     header.toNetworkId = g_pGameFlowState->nationSessionIds[dest];
   }
-  stream->WriteBytes(&header, 0x1c);
+  stream->WriteBytes(&header, 28);
   StreamMessagePayload32 payloadValue;
   payloadValue.scalarValue = payload;
   switch (tag) {
@@ -2302,10 +2192,10 @@ void TMultiplayerMgr::WriteMessageTo(TStream* stream, short eventTag, short dest
     g_pNavyOrderManager->WriteToFilterously(stream, static_cast<short>(payloadValue.scalarValue));
     return;
   case 0x2f:
-    PublishTerrainDescriptorAndNotifyOrderListeners(stream, payloadValue.scalarValue);
+    WriteArmyUnitsTo(stream, payloadValue.scalarValue);
     return;
   case 0x30:
-    PublishNationDescriptorAndNotifyOrderListeners(stream, payloadValue.scalarValue);
+    WriteCiviliansTo(stream, payloadValue.scalarValue);
     return;
   case 0x31: {
     TaggedSerializablePayload* record = reinterpret_cast<TaggedSerializablePayload*>(payload);
@@ -2316,12 +2206,12 @@ void TMultiplayerMgr::WriteMessageTo(TStream* stream, short eventTag, short dest
     }
     TTurnStartEvent* event = static_cast<TTurnStartEvent*>(record->object);
     event->AssertValid();
-    stream->WriteLong(event->eventTag04);
-    if (event->eventTag04 == kControlTagLand) { // 'land'
+    stream->WriteLong(event->eventTag);
+    if (event->eventTag == kControlTagLand) { // 'land'
       TLandSaleEvent* landSale = static_cast<TLandSaleEvent*>(event);
       landSale->AssertValid();
-      stream->WriteInteger(landSale->tileIndex08);
-      stream->WriteInteger(landSale->nationCode0a);
+      stream->WriteInteger(landSale->tileIndex);
+      stream->WriteInteger(landSale->nationCode);
       return;
     }
   } break;
@@ -2333,40 +2223,30 @@ void TMultiplayerMgr::WriteMessageTo(TStream* stream, short eventTag, short dest
   }
 }
 
-struct TaggedGameStateTurnEventPacket : NetMessage {
-  int packetTag;
-  unsigned char activeNationId;
-  unsigned char pad15[3];
-  int resolvedNationId;
-  int tagParam;
-  int value;
-};
-
-// Mac oracle: ReceiveStreamMessage.
 // FUNCTION: IMPERIALISM 0x00549f10
 void TMultiplayerMgr::ReceiveStreamMessage(NetMessage* packet) {
   g_nSaveFormatVersion = kSessionTagNetX;
 
-  unsigned long packetBytes = static_cast<unsigned long>(packet->messageLength);
+  unsigned long packetBytes = packet->messageLength;
   HGLOBAL packetBlock = ::GlobalAlloc(GMEM_MOVEABLE, packetBytes);
   void* blockBytes = ::GlobalLock(packetBlock);
   memmove(blockBytes, packet, packetBytes);
   ::GlobalUnlock(packetBlock);
 
   THandleStream* stream = new THandleStream();
-  stream->AttachGlobalMemoryHandleAndResetPosition(packetBlock, 0x10);
-  HandleTurnEventCodes28_2E_2F_30_31_32(stream);
+  stream->IHandleStream(packetBlock, 0x10);
+  ReadMessageFrom(stream);
   stream->Free();
 
   g_nSaveFormatVersion = -1;
 }
 
 // FUNCTION: IMPERIALISM 0x00549ff0
-void TMultiplayerMgr::HandleTurnEventCodes28_2E_2F_30_31_32(TStream* stream) {
+void TMultiplayerMgr::ReadMessageFrom(TStream* stream) {
   TimelyNetMessagePrefix header;
   header.messageTag = kControlTagTime;
   header.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
-  stream->ReadBytes(&header, 0x1c);
+  stream->ReadBytes(&header, 28);
   bool isClientSession = g_pSimMgr->multiplayerSessionRole == kSessionRoleClient;
   short nation;
   if (isClientSession) {
@@ -2377,13 +2257,13 @@ void TMultiplayerMgr::HandleTurnEventCodes28_2E_2F_30_31_32(TStream* stream) {
   switch (header.eventCode) {
   case 0x2e:
     g_pNavyOrderManager->ReadFromFilterously(stream, nation);
-    g_pActiveMapOrderContext->RefreshMapActionContextNationOverlaysAndOrderRanks();
+    g_pActiveMapOrderContext->UpdateOccupants();
     break;
   case 0x2f:
-    CreateMilitaryRecruitOrdersForSelectedTerrain(stream, nation);
+    ReadArmyUnitsFrom(stream, nation);
     break;
   case 0x30:
-    CreateCivilianWorkOrdersForSelectedNations(stream, nation);
+    ReadCiviliansFrom(stream, nation);
     break;
   case 0x31: {
     int payloadTag = stream->ReadLong();
@@ -2393,7 +2273,7 @@ void TMultiplayerMgr::HandleTurnEventCodes28_2E_2F_30_31_32(TStream* stream) {
           TTown* town = new TTown();
           town->ITown(g_szEmptyString, 0, false, g_pSimMgr->GetPlayerCountry());
           town->ReadFrom(stream);
-          TTown* existing = g_pGlobalMapState->FindTownMarkerForTileByOwnerNation(town->tileIndex);
+          TTown* existing = g_pGlobalMapState->GetTown(town->tileIndex);
           if (existing != 0) {
             memcpy(existing, town, sizeof(TTown));
             town->Free();
@@ -2433,25 +2313,24 @@ void TMultiplayerMgr::HandleTurnEventCodes28_2E_2F_30_31_32(TStream* stream) {
 IMPERIALISM_END_RETAIL_POLYMORPHIC_BYTE_COPY
 
 // FUNCTION: IMPERIALISM 0x0054a340
-void TMultiplayerMgr::DispatchTaggedGameStateEvent1F20(int packetTag, int value,
-                                                       int nationSlotOrMode) {
-  TaggedGameStateTurnEventPacket packet;
+void TMultiplayerMgr::SendGameControl(int statusTag, int value, int nationSlotOrMode) {
+  TurnEvent1FStatusPacket packet;
   packet.eventCode = 0x1f;
   packet.fromNetworkId = 0;
   packet.toNetworkId = 0;
-  packet.messageLength = 0x20;
-  packet.packetTag = kControlTagTime;
+  packet.messageLength = sizeof(packet);
+  packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
-  packet.tagParam = packetTag;
-  packet.value = value;
+  packet.statusTag = statusTag;
+  packet.controlValue = value;
   if ((nationSlotOrMode == -2) || (nationSlotOrMode == -3)) {
-    packet.resolvedNationId = 0;
+    packet.toNetworkId = 0;
   } else if (nationSlotOrMode == -1) {
-    packet.resolvedNationId = -1;
+    packet.toNetworkId = -1;
   } else {
-    packet.resolvedNationId = g_pGameFlowState->nationSessionIds[nationSlotOrMode];
+    packet.toNetworkId = g_pGameFlowState->nationSessionIds[nationSlotOrMode];
   }
-  g_pNetMgr006a6014->Send(&packet, nationSlotOrMode == -3 ? 1 : 0);
+  g_pNetMgr->Send(&packet, nationSlotOrMode == -3);
 }
 
 // FUNCTION: IMPERIALISM 0x0054a410
@@ -2466,58 +2345,21 @@ void TMultiplayerMgr::DispatchLobbyTextPairEvent8(unsigned char sourceNationSlot
   packet.messageLength = 0;
   packet.messageLength = 0x5c;
   packet.toNetworkId = -1;
-  packet.sourceNationSlot18 = sourceNationSlot;
-  strcpy(packet.playerName19, static_cast<LPCSTR>(playerNameString));
+  packet.sourceNationSlot = sourceNationSlot;
+  strcpy(packet.playerName, static_cast<LPCSTR>(playerNameString));
   strcpy(packet.playerNameMirror, static_cast<LPCSTR>(playerNameMirror));
-  g_pNetMgr006a6014->Send(&packet, false);
+  g_pNetMgr->Send(&packet, false);
 }
 
-#pragma pack(push, 1)
-struct CityRedrawInvalidateTurnEventPacket : NetMessage {
-  int packetTag;
-  unsigned char activeNationId;
-  unsigned char pad15;
-  GamePhaseStorage syncPhase;
-  short cityId;
-  unsigned char cityHeader00[4];
-  short cityWord04;
-  short cityWord06;
-  unsigned char cityByte08;
-  short adjacentRegionIds[12];
-  short adjacentRegionIds22[12];
-  unsigned char cityBytes3A[3];
-  short cityWord3E;
-  short cityWord40;
-  short linkedRegionIds42[32];
-  short linkedRegionIds82[10];
-  TMilitaryUnit* stationedUnitChain;
-  int cityScoreValue9C;
-  unsigned char cityBytesA0[4];
-  CString cityNameA4;
-};
-#pragma pack(pop)
-
-#pragma pack(push, 1)
-struct TileRedrawInvalidateTurnEventPacket : NetMessage {
-  int packetTag;
-  unsigned char activeNationId;
-  unsigned char pad15;
-  GamePhaseStorage syncPhase;
-  short tileIndex;
-  TTerrainStateRecord tileSnapshot;
-};
-#pragma pack(pop)
-
 // FUNCTION: IMPERIALISM 0x0054a500
-void TMultiplayerMgr::PublishTerrainDescriptorAndNotifyOrderListeners(TStream* stream,
-                                                                      int terrainSlot) {
+void TMultiplayerMgr::WriteArmyUnitsTo(TStream* stream, int terrainSlot) {
   stream->WriteByte(static_cast<unsigned char>(terrainSlot + 'a'));
   TCountry* descriptor = g_apTerrainTypeDescriptorTable[terrainSlot];
   if (descriptor == 0) {
     stream->WriteInteger(0);
   } else {
-    stream->WriteInteger(descriptor->militaryUnitList44->GetCount());
-    CIterator unitIter(descriptor->militaryUnitList44);
+    stream->WriteInteger(descriptor->militaryUnitList->GetCount());
+    CIterator unitIter(descriptor->militaryUnitList);
     for (TObject* unit = static_cast<TObject*>(unitIter.Reset()); unitIter.More();
          unit = static_cast<TObject*>(unitIter.Advance())) {
       unit->WriteTo(stream);
@@ -2527,8 +2369,7 @@ void TMultiplayerMgr::PublishTerrainDescriptorAndNotifyOrderListeners(TStream* s
 }
 
 // FUNCTION: IMPERIALISM 0x0054a5e0
-void TMultiplayerMgr::PublishNationDescriptorAndNotifyOrderListeners(TStream* stream,
-                                                                     int nationFilter) {
+void TMultiplayerMgr::WriteCiviliansTo(TStream* stream, int nationFilter) {
   for (int slot = 0; slot < 7; ++slot) {
     bool matches;
     if (nationFilter == -1 || nationFilter == slot) {
@@ -2551,18 +2392,17 @@ void TMultiplayerMgr::PublishNationDescriptorAndNotifyOrderListeners(TStream* st
 }
 
 // FUNCTION: IMPERIALISM 0x0054a6d0
-void TMultiplayerMgr::CreateMilitaryRecruitOrdersForSelectedTerrain(TStream* stream,
-                                                                    short nationSlot) {
+void TMultiplayerMgr::ReadArmyUnitsFrom(TStream* stream, short nationSlot) {
   int terrainSlot = stream->ReadByte() - 0x61; // - 'a'
   const bool terrainSelected = nationSlot == -1 || nationSlot == terrainSlot;
   if (terrainSelected) {
     if (g_apTerrainTypeDescriptorTable[terrainSlot] != 0) {
-      CIterator recruitIter(g_apTerrainTypeDescriptorTable[terrainSlot]->militaryUnitList44);
+      CIterator recruitIter(g_apTerrainTypeDescriptorTable[terrainSlot]->militaryUnitList);
       for (TUnit* pendingRecruit = static_cast<TUnit*>(recruitIter.Reset()); recruitIter.More();
            pendingRecruit = static_cast<TUnit*>(recruitIter.Advance())) {
         pendingRecruit->Vaporize();
       }
-      g_apTerrainTypeDescriptorTable[terrainSlot]->militaryUnitList44->FreePayloads();
+      g_apTerrainTypeDescriptorTable[terrainSlot]->militaryUnitList->FreePayloads();
     }
     short recruitOrderCount = stream->ReadInteger();
     for (int recruitOrderIdx = recruitOrderCount; recruitOrderIdx != 0; --recruitOrderIdx) {
@@ -2575,9 +2415,8 @@ void TMultiplayerMgr::CreateMilitaryRecruitOrdersForSelectedTerrain(TStream* str
 }
 
 // FUNCTION: IMPERIALISM 0x0054a840
-void TMultiplayerMgr::CreateCivilianWorkOrdersForSelectedNations(TStream* stream,
-                                                                 short nationSlot) {
-  for (int nationIdx = 0; nationIdx < 7; ++nationIdx) {
+void TMultiplayerMgr::ReadCiviliansFrom(TStream* stream, short nationSlot) {
+  for (int nationIdx = 0; nationIdx < kMajorNationCount; ++nationIdx) {
     const bool nationSelected = nationSlot == -1 || nationSlot == nationIdx;
     if (g_apNationStates[nationIdx] != 0 && nationSelected) {
       CIterator workOrderIter(g_apNationStates[nationIdx]->trackedObjectList);
@@ -2611,121 +2450,60 @@ int TMultiplayerMgr::IsSpecialNationDialogModeActive() {
   return 0;
 }
 
-struct TurnEvent0CTextPacket : TimelyMessageHeader {
-  char text[0x100];
-  unsigned char firstFlag;
-  unsigned char secondFlag;
-  unsigned char pad11a[2];
-};
-
 // FUNCTION: IMPERIALISM 0x0054aa10
-void TMultiplayerMgr::CreateAndSendTurnEvent0C_Text256AndTwoFlags(CString* text,
-                                                                  unsigned char firstFlag,
-                                                                  unsigned char secondFlag) {
-  TurnEvent0CTextPacket packet;
+void TMultiplayerMgr::SendVerbalMessage(CString* text, unsigned char firstFlag,
+                                        unsigned char secondFlag) {
+  TurnEventCKickMessagePacket packet;
   packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
   packet.eventCode = 0;
   packet.fromNetworkId = 0;
   packet.eventCode = 0xc;
   packet.toNetworkId = 0;
-  packet.firstFlag = 0xff;
+  packet.targetNationBitmask = 0xff;
   packet.messageLength = 0;
   packet.messageLength = 0x11c;
-  packet.secondFlag = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
-  strcpy(packet.text, static_cast<LPCSTR>(*text));
+  packet.kickerNationId = static_cast<signed char>(g_pSimMgr->GetPlayerCountry());
+  strcpy(packet.messageText, static_cast<LPCSTR>(*text));
   packet.eventCode = 0xc;
-  packet.firstFlag = firstFlag;
-  packet.secondFlag = secondFlag;
+  packet.targetNationBitmask = firstFlag;
+  packet.kickerNationId = secondFlag;
   packet.toNetworkId = 0;
-  g_pNetMgr006a6014->Send(&packet, true);
+  g_pNetMgr->Send(&packet, true);
 }
 
 // FUNCTION: IMPERIALISM 0x0054ab20
-extern "C" void __stdcall DispatchTileRedrawInvalidateEvent(short tileIndex) {
-  TileRedrawInvalidateTurnEventPacket packet;
+extern "C" void __stdcall SendTileNews(short tileIndex) {
+  TurnEvent23TileStatePacket packet;
+  packet.messageTag = kControlTagTime;
+  packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
   packet.eventCode = 0x23;
   packet.fromNetworkId = 0;
   packet.toNetworkId = 0;
-  packet.messageLength = 0x44;
-  packet.packetTag = kControlTagTime;
-  packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
+  packet.messageLength = sizeof(packet);
   packet.syncPhase = static_cast<GamePhaseStorage>(g_pGameFlowState->syncPhase);
   packet.tileIndex = tileIndex;
-  packet.tileSnapshot = g_pGlobalMapState->terrainStateTable[tileIndex];
-
-  g_pNetMgr006a6014->Send(&packet, false);
+  packet.record = g_pGlobalMapState->terrainStateTable[tileIndex];
+  g_pNetMgr->Send(&packet, false);
 }
-
-struct TJoinEmpireTurnEventPacket : NetMessage {
-  int packetTag;
-  unsigned char activeNationId;
-  unsigned char pad15[3];
-  int sourceNationSlot;
-  int targetNationSlot;
-  int modeValue;
-};
 
 // FUNCTION: IMPERIALISM 0x0054abf0
 void TMultiplayerMgr::DispatchCityRedrawInvalidateEvent(short cityId) {
-  CityRedrawInvalidateTurnEventPacket packet;
+  TurnEvent24CityRecordPacket packet;
+  packet.messageTag = kControlTagTime;
+  packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
   packet.eventCode = 0x24;
   packet.fromNetworkId = 0;
   packet.toNetworkId = 0;
-  packet.messageLength = 200;
-  packet.packetTag = kControlTagTime;
-  packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
+  packet.messageLength = sizeof(packet);
   packet.syncPhase = static_cast<GamePhaseStorage>(g_pGameFlowState->syncPhase);
-  packet.cityId = cityId;
-
-  const Province* src = &g_pGlobalMapState->cityScoreTable[cityId];
-  packet.cityHeader00[0] = src->ownerNationCode00;
-  packet.cityHeader00[1] = src->formerOwnerNationCode01;
-  packet.cityHeader00[2] = src->developmentStage;
-  packet.cityHeader00[3] = src->fortLevel03;
-  packet.cityWord04 = src->cityTileIndex04;
-  packet.cityWord06 = src->lastTurnTick;
-  packet.cityByte08 = src->adjacentRegionCount08;
-
-  for (int wordIndex = 0; wordIndex < 12; ++wordIndex) {
-    packet.adjacentRegionIds[wordIndex] = src->adjacentRegionIds[wordIndex];
-    packet.adjacentRegionIds22[wordIndex] = src->adjacentRegionAnchorTiles[wordIndex];
-  }
-
-  packet.cityBytes3A[0] = src->linkedRegionCount;
-  packet.cityBytes3A[1] = src->byte3B;
-  packet.cityBytes3A[2] = src->byte3C;
-  packet.cityWord3E = src->secondaryNeighborTileIndex;
-  packet.cityWord40 = src->primaryNeighborTileIndex;
-
-  for (int linkedIndex = 0; linkedIndex < 32; ++linkedIndex) {
-    packet.linkedRegionIds42[linkedIndex] = src->linkedTileIndices42[linkedIndex];
-  }
-  packet.linkedRegionIds82[0] = src->resourceDevelopmentCounts[0];
-  packet.linkedRegionIds82[1] = src->resourceDevelopmentCounts[1];
-  packet.linkedRegionIds82[2] = src->resourceDevelopmentCounts[2];
-  packet.linkedRegionIds82[3] = src->resourceDevelopmentCounts[3];
-  packet.linkedRegionIds82[4] = src->resourceDevelopmentCounts[4];
-  packet.linkedRegionIds82[5] = src->resourceDevelopmentCounts[5];
-  packet.linkedRegionIds82[6] = src->resourceDevelopmentCounts[6];
-  packet.linkedRegionIds82[7] = src->resourceDevelopmentCounts[7];
-  packet.linkedRegionIds82[8] = src->resourceDevelopmentCounts[8];
-  packet.linkedRegionIds82[9] = src->resourceDevelopmentCounts[9];
-
-  packet.stationedUnitChain = src->stationedUnitChain;
-  packet.cityScoreValue9C = src->cityScoreValue;
-  packet.cityBytesA0[0] = src->navyOrderReachableA0;
-  packet.cityBytesA0[1] = src->exploredByNationMask;
-  packet.cityBytesA0[2] = src->resourcePresenceMask;
-  packet.cityBytesA0[3] = src->regionClassA3;
-  packet.cityNameA4 = src->cityNameA4;
-
-  g_pNetMgr006a6014->Send(&packet, false);
+  packet.cityRecordIndex = cityId;
+  packet.record = g_pGlobalMapState->cityScoreTable[cityId];
+  g_pNetMgr->Send(&packet, false);
 }
 
 // FUNCTION: IMPERIALISM 0x0054b1b0
-void TMultiplayerMgr::RefreshPoseMessageDialogNationSelectionControls(int unused) {
-  (void)unused;
+void TMultiplayerMgr::PoseMessageDialog(int unused) {
   FindActiveNationSlotIndexInGameFlowList();
   int mySlotIndex = FindActiveNationSlotIndexInGameFlowList();
   if (mySlotIndex == -1) {
@@ -2735,20 +2513,18 @@ void TMultiplayerMgr::RefreshPoseMessageDialogNationSelectionControls(int unused
     return;
   }
 
-  TView* dialog =
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventJoinSelectorMessage);
+  TView* dialog = g_pAssetMgr->GetDialog(kTurnEventJoinSelectorMessage);
   if (dialog == 0) {
-    FailNilPointerWithAssert(s_SourcePathUMultiplayerMgr_00698040, 0x1061);
+    FailNilPointerWithAssert(s_SourcePathUMultiplayerMgr, 0x1061);
   }
 
   for (int i = 0; i < 7; ++i) {
     TMadnessButton* boxControl =
-        static_cast<TMadnessButton*>(dialog->ResolveControlByTag(kSessionTagBox0 + i));
+        static_cast<TMadnessButton*>(dialog->FindSubView(kSessionTagBox0 + i));
     boxControl->AssertValid();
     int sessionId = g_pGameFlowState->nationSessionIds[i];
     bool occupied = sessionId != 0 && sessionId != -2;
-    bool isMine =
-        g_pNetMgr006a6014->GetSessionActiveNationId() == g_pGameFlowState->nationSessionIds[i];
+    bool isMine = g_pNetMgr->GetPlayerID() == g_pGameFlowState->nationSessionIds[i];
     bool occupiedByOther = occupied && !isMine;
     static_cast<TView*>(boxControl)->ViewEnable(static_cast<int>(occupiedByOther), 0);
     if (mySlotIndex != -1) {
@@ -2764,7 +2540,7 @@ void TMultiplayerMgr::RefreshPoseMessageDialogNationSelectionControls(int unused
   TextStyle messageStyle;
   BuildUiTextStyleDescriptor(&messageStyle, 0, 0xc, 0);
   TStaticText* messageControl =
-      static_cast<TStaticText*>(dialog->ResolveControlByTag(kSessionTagMesg)); // 'mesg'
+      static_cast<TStaticText*>(dialog->FindSubView(kSessionTagMesg)); // 'mesg'
   messageControl->AssertValid();
   messageControl->InstallTextStyle(messageStyle, 0);
   messageControl->BecomeTarget();
@@ -2772,20 +2548,19 @@ void TMultiplayerMgr::RefreshPoseMessageDialogNationSelectionControls(int unused
 }
 
 // FUNCTION: IMPERIALISM 0x0054b4c0
-void TMultiplayerMgr::DispatchTurnEventCode9WithTwoTextTokens(int reasonCode, int field1CValue,
-                                                              const char* senderText,
-                                                              const char* messageText) {
+void TMultiplayerMgr::SendGpSelection(int reasonCode, int field1CValue, const char* senderText,
+                                      const char* messageText) {
   LobbyChatEvent9Packet packet;
   packet.eventCode = 9;
   packet.fromNetworkId = 0;
   packet.toNetworkId = 0;
   packet.messageLength = sizeof(packet);
-  packet.InitializeEmitEventHeaderWithActiveNation();
-  packet.nationSlot18 = static_cast<unsigned char>(reasonCode);
-  packet.field1C = field1CValue;
+  packet.InitializeTimelyHeader();
+  packet.nationSlot = static_cast<unsigned char>(reasonCode);
+  packet.sessionId = field1CValue;
   strcpy(packet.senderName, senderText);
   strcpy(packet.messageText, messageText);
-  g_pNetMgr006a6014->Send(&packet, false);
+  g_pNetMgr->Send(&packet, false);
 }
 
 // FUNCTION: IMPERIALISM 0x0054b5b0
@@ -2794,10 +2569,9 @@ void TMultiplayerMgr::SendTradeBook() {
 }
 
 // FUNCTION: IMPERIALISM 0x0054b5d0
-void TMultiplayerMgr::EmitNationDiplomacyNeedStateSnapshotEvent15(bool broadcastFlag,
-                                                                  int nationSlot) {
+void TMultiplayerMgr::SendBankStatement(bool broadcastFlag, int nationSlot) {
   TurnEvent15Packet packet;
-  packet.packetTag = kControlTagTime;
+  packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
   packet.eventCode = 0;
   packet.eventCode = 0x15;
@@ -2812,16 +2586,16 @@ void TMultiplayerMgr::EmitNationDiplomacyNeedStateSnapshotEvent15(bool broadcast
   }
   packet.nationSlot = static_cast<short>(nationSlot);
   TGreatPower* nation = g_apNationStates[nationSlot];
-  packet.treasuryValue = nation->treasuryValue10;
+  packet.treasuryValue = nation->treasuryValue;
   packet.grantTotalCost = nation->grantTotalCost;
-  for (int i = 0; i < 0x17; ++i) {
+  for (int i = 0; i < 23; ++i) {
     packet.needCurrentByType[i] = nation->needCurrentByType[i];
     packet.needTargetByType[i] = nation->needTargetByType[i];
     packet.relationDeltaCurrent[i] = nation->relationDeltaCurrent[i];
     packet.purchasedItemsByResource[i] = nation->purchasedItemsByResource[i];
     packet.itemPotentials[i] = nation->itemPotentials[i];
-    for (int j = 0; j < 0x10; ++j) {
-      packet.aidAllocationMatrix[j * 0x17 + i] = nation->aidAllocationMatrix[j * 0x17 + i];
+    for (int j = 0; j < 16; ++j) {
+      packet.aidAllocationMatrix[j * 23 + i] = nation->aidAllocationMatrix[j * 23 + i];
     }
   }
   packet.budgetPoolBase = nation->budgetPoolBase;
@@ -2830,11 +2604,11 @@ void TMultiplayerMgr::EmitNationDiplomacyNeedStateSnapshotEvent15(bool broadcast
   packet.escalationCounter = nation->escalationCounter;
   packet.pendingCommitmentCost = nation->pendingCommitmentCost;
   packet.pressureCounter = nation->pressureCounter;
-  g_pNetMgr006a6014->Send(&packet, false);
+  g_pNetMgr->Send(&packet, false);
 }
 
 // FUNCTION: IMPERIALISM 0x0054b7e0
-void TMultiplayerMgr::SetNationStatusCodeAndEmitEvent25(int statusTag, int nationSlot) {
+void TMultiplayerMgr::SetPlayerStatus(int statusTag, int nationSlot) {
   if (nationSlot == -1) {
     nationSlot = g_pSimMgr->GetPlayerCountry();
     if (nationSlot == -1) {
@@ -2857,33 +2631,31 @@ void TMultiplayerMgr::SetNationStatusCodeAndEmitEvent25(int statusTag, int natio
   }
   packet.toNetworkId = 0;
   packet.statusTags[nationSlot] = statusTag;
-  g_pNetMgr006a6014->Send(&packet, false);
+  g_pNetMgr->Send(&packet, false);
 }
 
 // FUNCTION: IMPERIALISM 0x0054b8c0
-int TMultiplayerMgr::GetNationStatusCodeForSlotOrActiveNation(int slot) {
+int TMultiplayerMgr::GetPlayerStatus(int slot) {
   if (slot == -1) {
     slot = g_pSimMgr->GetPlayerCountry();
     if (slot == -1) {
-      int sessionActive = g_pNetMgr006a6014->GetSessionActiveNationId();
+      int sessionActive = g_pNetMgr->GetPlayerID();
       slot = 0;
       int* sessionId = g_pGameFlowState->nationSessionIds;
-      do {
-        if (*sessionId == sessionActive) {
-          goto resolved;
-        }
+      while (slot < 7 && *sessionId != sessionActive) {
         ++slot;
         ++sessionId;
-      } while (slot < 7);
-      slot = -1;
+      }
+      if (slot == 7) {
+        slot = -1;
+      }
     }
   }
-resolved:
   return nationStatusTags[slot];
 }
 
 // FUNCTION: IMPERIALISM 0x0054b930
-void TMultiplayerMgr::SetNationStatusAwolByNationIdAndDispatchNotices(int networkId) {
+void TMultiplayerMgr::WeLostAClient(int networkId) {
   for (int slot = 0; slot < 7; ++slot) {
     if (nationSessionIds[slot] == networkId) {
       int tagSlot = slot;
@@ -2895,28 +2667,28 @@ void TMultiplayerMgr::SetNationStatusAwolByNationIdAndDispatchNotices(int networ
       }
       nationStatusTags[tagSlot] = kSessionTagAwol; // 'awol'
       NationStatusEvent25Packet statusPacket;
-      statusPacket.InitializeEmitEventHeaderWithActiveNation();
-      statusPacket.InitializeNationStatusEvent25PayloadDefaults();
+      statusPacket.InitializeTimelyHeader();
+      statusPacket.SetDefaults();
       statusPacket.toNetworkId = 0;
       statusPacket.statusTags[tagSlot] = kSessionTagAwol;
-      g_pNetMgr006a6014->Send(&statusPacket, false);
+      g_pNetMgr->Send(&statusPacket, false);
       nationSessionIds[slot] = -2;
       pendingNationBitmask |= 1 << slot;
       if (sessionPhaseTag == kSessionTagInit &&
           g_pSimMgr->multiplayerSessionRole == kSessionRoleHost) { // 'init'
         LobbyChatEvent9Packet chat;
-        chat.InitializeEmitEventHeaderWithActiveNation();
+        chat.InitializeTimelyHeader();
         chat.eventCode = 0;
-        chat.field1C = 0;
+        chat.sessionId = 0;
         chat.fromNetworkId = 0;
         chat.eventCode = 9;
         chat.toNetworkId = 0;
         chat.messageLength = 0;
         chat.messageLength = 0x64;
-        chat.nationSlot18 = static_cast<unsigned char>(slot);
+        chat.nationSlot = static_cast<unsigned char>(slot);
         strcpy(chat.senderName, g_szEmptyString);
         strcpy(chat.messageText, g_szEmptyString);
-        g_pNetMgr006a6014->Send(&chat, true);
+        g_pNetMgr->Send(&chat, true);
       } else {
         CString formatted;
         CString nationName;
@@ -2926,7 +2698,7 @@ void TMultiplayerMgr::SetNationStatusAwolByNationIdAndDispatchNotices(int networ
         scanBracketExpressions(g_pSimMgr, &formatted, static_cast<LPCSTR>(templateText),
                                static_cast<LPCSTR>(nationName));
         g_pViewMgr->ModalMessage(formatted, g_ptNationAwolModalMessage, 0, 0);
-        if (g_pGameFlowState != this || fieldF4 == 0) {
+        if (g_pGameFlowState != this || networkSavePending == 0) {
           TCancelGameOptionsCommand* cancelCommand = new TCancelGameOptionsCommand();
           cancelCommand->ICommand(kSessionTagCgop, g_pAmbitApplication, 0, 0,
                                   0); // 'pogc'
@@ -2938,7 +2710,7 @@ void TMultiplayerMgr::SetNationStatusAwolByNationIdAndDispatchNotices(int networ
 }
 
 // FUNCTION: IMPERIALISM 0x0054bce0
-void NationStatusEvent25Packet::InitializeNationStatusEvent25PayloadDefaults() {
+void NationStatusEvent25Packet::SetDefaults() {
   NetMessage* header = this;
   header->eventCode = 0;
   header->fromNetworkId = 0;
@@ -2952,7 +2724,7 @@ void NationStatusEvent25Packet::InitializeNationStatusEvent25PayloadDefaults() {
 }
 
 // FUNCTION: IMPERIALISM 0x0054bd20
-void TMultiplayerMgr::ReplaceNationStateForSlotAndRefreshStatus(int nationSlot) {
+void TMultiplayerMgr::DehumanizePlayer(int nationSlot) {
   bool isLocalNation = nationSlot == g_pSimMgr->GetPlayerCountry();
   MultiplayerSessionRole sessionRole = g_pSimMgr->multiplayerSessionRole;
   bool isClientSession = sessionRole == kSessionRoleClient;
@@ -2969,34 +2741,33 @@ void TMultiplayerMgr::ReplaceNationStateForSlotAndRefreshStatus(int nationSlot) 
       packet.messageLength = 0;
       packet.messageLength = 0x20;
       packet.DestinateTo(-2);
-      packet.statusTag18 = kSessionTagDehu; // 'uhed'
-      packet.value1C = nationSlot;
-      g_pNetMgr006a6014->Send(&packet, false);
+      packet.statusTag = kSessionTagDehu; // 'uhed'
+      packet.controlValue = nationSlot;
+      g_pNetMgr->Send(&packet, false);
     }
     TGreatPower* oldNation = g_apNationStates[nationSlot];
     if (oldNation != 0 && oldNation->diplomacyEligibility != 0 && !isLocalNation) {
-      int policyDice5 = rand() % 5;
-      int policyDice6 = rand() % 6;
-      int policyDice4 = rand() % 4;
+      short policyDice5 = rand() % 5;
+      short policyDice6 = rand() % 6;
+      short policyDice4 = rand() % 4;
       TAutoGreatPower* newNation = new TAutoGreatPower();
-      newNation->IAutoGreatPower(nationSlot, 2, static_cast<short>(policyDice4),
-                                 static_cast<short>(policyDice6), static_cast<short>(policyDice5));
+      newNation->IAutoGreatPower(nationSlot, 2, policyDice4, policyDice6, policyDice5);
 
       newNation->identitySharedString0 = oldNation->identitySharedString0;
       newNation->identitySharedString1 = oldNation->identitySharedString1;
       newNation->nationSlot = oldNation->nationSlot;
       newNation->encodedNationSlot = oldNation->encodedNationSlot;
-      newNation->treasuryValue10 = oldNation->treasuryValue10;
-      memcpy(newNation->needLevelByNation, oldNation->needLevelByNation,
-             sizeof(newNation->needLevelByNation));
-      TSortedList* militaryUnits = newNation->militaryUnitList44;
-      newNation->militaryUnitList44 = oldNation->militaryUnitList44;
-      oldNation->militaryUnitList44 = militaryUnits;
+      newNation->treasuryValue = oldNation->treasuryValue;
+      memcpy(newNation->tradePolicyByNation, oldNation->tradePolicyByNation,
+             sizeof(newNation->tradePolicyByNation));
+      TSortedList* militaryUnits = newNation->militaryUnitList;
+      newNation->militaryUnitList = oldNation->militaryUnitList;
+      oldNation->militaryUnitList = militaryUnits;
       memcpy(newNation->unitNameOrdinalByType, oldNation->unitNameOrdinalByType,
              sizeof(newNation->unitNameOrdinalByType));
       newNation->unitNameCounter = oldNation->unitNameCounter;
       newNation->homeTileIndex = oldNation->homeTileIndex;
-      newNation->overlayAnchorTileCache8c = oldNation->overlayAnchorTileCache8c;
+      newNation->overlayAnchorTileCache = oldNation->overlayAnchorTileCache;
       TLongintList* ownedRegions = newNation->ownedRegionList;
       newNation->ownedRegionList = oldNation->ownedRegionList;
       oldNation->ownedRegionList = ownedRegions;
@@ -3037,7 +2808,7 @@ void TMultiplayerMgr::ReplaceNationStateForSlotAndRefreshStatus(int nationSlot) 
       TPtrList* proposals = newNation->proposalQueue;
       newNation->proposalQueue = oldNation->proposalQueue;
       oldNation->proposalQueue = proposals;
-      for (int trackedSlot = 0; trackedSlot < 0x11; ++trackedSlot) {
+      for (int trackedSlot = 0; trackedSlot < 17; ++trackedSlot) {
         TPtrList* tracked = newNation->diplomacyTrackedSlots[trackedSlot];
         newNation->diplomacyTrackedSlots[trackedSlot] =
             oldNation->diplomacyTrackedSlots[trackedSlot];
@@ -3047,7 +2818,7 @@ void TMultiplayerMgr::ReplaceNationStateForSlotAndRefreshStatus(int nationSlot) 
       oldNation->city = newNation->city;
       newNation->city = city;
       if (city != 0) {
-        city->ownerNationAc = newNation;
+        city->ownerNation = newNation;
       }
       TSortedList* townMarkers = newNation->townMarkerList;
       newNation->townMarkerList = oldNation->townMarkerList;
@@ -3055,19 +2826,19 @@ void TMultiplayerMgr::ReplaceNationStateForSlotAndRefreshStatus(int nationSlot) 
       TSortedList* trackedObjects = newNation->trackedObjectList;
       newNation->trackedObjectList = oldNation->trackedObjectList;
       oldNation->trackedObjectList = trackedObjects;
-      memcpy(newNation->enemyFlags, oldNation->enemyFlags,
-             sizeof(newNation->enemyFlags));
+      memcpy(newNation->enemyFlags, oldNation->enemyFlags, sizeof(newNation->enemyFlags));
       memcpy(&newNation->pendingActionStatus, &oldNation->pendingActionStatus,
              sizeof(newNation->pendingActionStatus));
-      memcpy(newNation->field8d6, oldNation->field8d6, sizeof(newNation->field8d6));
-      newNation->field900 = oldNation->field900;
-      newNation->field904 = oldNation->field904;
+      memcpy(newNation->pendingActionPayload, oldNation->pendingActionPayload,
+             sizeof(newNation->pendingActionPayload));
+      newNation->armyTransportRemaining = oldNation->armyTransportRemaining;
+      newNation->turnFinished = oldNation->turnFinished;
 
       g_apNationStates[nationSlot] = newNation;
       g_apTerrainTypeDescriptorTable[nationSlot] = newNation;
       newNation->CreateInitialMissions();
-      for (int targetSlot = 0; targetSlot < 0x17; ++targetSlot) {
-        if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(nationSlot, targetSlot)) {
+      for (int targetSlot = 0; targetSlot < kNationSlotCount; ++targetSlot) {
+        if (g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, targetSlot)) {
           newNation->enemyFlags[targetSlot] = 1;
         }
       }
@@ -3076,7 +2847,7 @@ void TMultiplayerMgr::ReplaceNationStateForSlotAndRefreshStatus(int nationSlot) 
     }
     bool stillHosting = g_pSimMgr->multiplayerSessionRole == kSessionRoleHost;
     if (stillHosting && !isLocalNation) {
-      g_pNetMgr006a6014->NotifyIfNationMatchesSessionActiveNation(nationSessionIds[nationSlot]);
+      g_pNetMgr->DestroyPlayerIfLocal(nationSessionIds[nationSlot]);
     }
   }
   bool tornDownNow = g_pSimMgr->multiplayerSessionRole == kSessionRoleClient;
@@ -3088,7 +2859,7 @@ void TMultiplayerMgr::ReplaceNationStateForSlotAndRefreshStatus(int nationSlot) 
   }
   nationSessionIds[nationSlot] = 0;
   nationStatusTags[nationSlot] = kSessionTagUnas; // 'suna'
-  RefreshNationStatusLabelsAndCodesForSlotOrAll(nationSlot);
+  RecalcPlayerName(nationSlot);
   bool hostingMask = g_pSimMgr->multiplayerSessionRole == kSessionRoleHost;
   if (hostingMask) {
     pendingNationBitmask &= ~(1 << nationSlot);
@@ -3105,13 +2876,14 @@ void TMultiplayerMgr::ReplaceNationStateForSlotAndRefreshStatus(int nationSlot) 
       packet.messageLength = 0x1c;
       packet.toNetworkId = 0;
       packet.pendingMask = pendingNationBitmask;
-      g_pNetMgr006a6014->Send(&packet, false);
+      g_pNetMgr->Send(&packet, false);
       if (pendingNationBitmask == 0 && syncPhase != kGamePhaseNone) {
         HandleDiplomacyTurnEventPacketByCode();
       }
     }
   }
 }
+
 // FUNCTION: IMPERIALISM 0x0054c480
 void TMultiplayerMgr::EmitTurnEvent26DiplomacyMatrixSnapshot() {
   TurnEvent26DiplomacyMatrixPacket packet;
@@ -3138,58 +2910,42 @@ void TMultiplayerMgr::EmitTurnEvent26DiplomacyMatrixSnapshot() {
   packet.congressSupport.neutralCount = g_pDiplomacyTurnStateManager->congressSupport.neutralCount;
   memcpy(packet.relationTailBlock, g_pDiplomacyTurnStateManager->comparativePowerRows,
          sizeof(packet.relationTailBlock));
-  g_pNetMgr006a6014->Send(&packet, false);
+  g_pNetMgr->Send(&packet, false);
 }
 
 // FUNCTION: IMPERIALISM 0x0054c5a0
-void TMultiplayerMgr::DispatchJoinEmpireModeEventPacket24_27(int sourceNation, int targetNation,
-                                                             int mode) {
-  TJoinEmpireTurnEventPacket packet;
-  packet.packetTag = kControlTagTime;
+void TMultiplayerMgr::SendChangeMaster(int sourceNation, int targetNation, int mode) {
+  TurnEvent27JoinEmpirePacket packet;
+  packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
   packet.eventCode = 0;
   packet.fromNetworkId = 0;
   packet.toNetworkId = 0;
   packet.messageLength = 0;
-  packet.sourceNationSlot = sourceNation;
+  packet.terrainSlot = sourceNation;
   packet.targetNationSlot = targetNation;
-  packet.modeValue = mode;
+  packet.mode = mode;
   packet.messageLength = 0x24;
   packet.eventCode = 0x27;
-  g_pNetMgr006a6014->Send(&packet, false);
+  g_pNetMgr->Send(&packet, false);
 }
 
 // FUNCTION: IMPERIALISM 0x0054c630
 void TMultiplayerMgr::SetDialogModeTagInitAndInvokeNoOpHook() {
   sessionPhaseTag = kSessionTagInit; // 'init'
-  g_pNetMgr006a6014->NoOpDialogModeTagChangedHook(1);
+  g_pNetMgr->NoOpDialogModeTagChangedHook(1);
 }
 
 // FUNCTION: IMPERIALISM 0x0054c660
-void TMultiplayerMgr::NoOpCallbackRet4(void* param) {
-  (void)param;
-}
+void TMultiplayerMgr::NoOpCallbackRet4(void* param) {}
 
 // FUNCTION: IMPERIALISM 0x0054c680
-void TMultiplayerMgr::EmitTacticalCommandPacket(int commandTag, TTacticalUnit* unit, int arg3,
-                                                int arg4) {
-  (void)commandTag;
-  (void)unit;
-  (void)arg3;
-  (void)arg4;
-}
+void TMultiplayerMgr::SendTacLa(int commandTag, TTacticalUnit* unit, int arg3, int arg4) {}
 
 // FUNCTION: IMPERIALISM 0x0054c6a0
-void TMultiplayerMgr::EmitTacticalFireCommandPacket(int commandTag, TTacticalUnit* attackerUnit,
-                                                    TTacticalUnit* targetUnit, int damageA,
-                                                    int damageB, int effectCode) {
-  (void)commandTag;
-  (void)attackerUnit;
-  (void)targetUnit;
-  (void)damageA;
-  (void)damageB;
-  (void)effectCode;
-}
+void TMultiplayerMgr::SendTacLaEx(int commandTag, TTacticalUnit* attackerUnit,
+                                  TTacticalUnit* targetUnit, int damageA, int damageB,
+                                  int effectCode) {}
 
 // FUNCTION: IMPERIALISM 0x0054c6c0
 void TMultiplayerMgr::SendTacticalBattle(TTacticalBattle* battle) {
@@ -3197,7 +2953,7 @@ void TMultiplayerMgr::SendTacticalBattle(TTacticalBattle* battle) {
 }
 
 // FUNCTION: IMPERIALISM 0x0054c6e0
-void TMultiplayerMgr::ResetNationStatusArraysAndTurnEventContext() {
+void TMultiplayerMgr::ResetNationStatus() {
   CString statusText;
   g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&statusText, 0x2759, 1);
   for (int nationSlot = 0; nationSlot < kMajorNationSessionSlotCount; ++nationSlot) {
@@ -3209,33 +2965,33 @@ void TMultiplayerMgr::ResetNationStatusArraysAndTurnEventContext() {
   resumePhase = kGamePhaseNone;
   syncPhase = kGamePhaseNone;
   queueSyncDword = 0;
-  g_pNetMgr006a6014->ResetTurnEventQueueRuntimeRecordBuffer();
+  g_pNetMgr->ResetTurnEventQueueRuntimeRecordBuffer();
 }
 
 // FUNCTION: IMPERIALISM 0x0054c7d0
 void TMultiplayerMgr::DiscardPlayer(int nationId) {
-  g_pNetMgr006a6014->NotifyIfNationMatchesSessionActiveNation(nationId);
+  g_pNetMgr->DestroyPlayerIfLocal(nationId);
 }
 
 // FUNCTION: IMPERIALISM 0x0054c800
-unsigned char TMultiplayerMgr::HandleActiveNationAwolTransitionOrRecovery() {
+bool TMultiplayerMgr::HandleAwolPlayer() {
   int activeNation = g_pSimMgr->GetPlayerCountry();
   nationSessionIds[activeNation] = -2;
-  if (g_pNetMgr006a6014->CheckConnectivityOrShowLocalizedWarningAndReturnReady() != 0) {
-    int sessionNation = g_pNetMgr006a6014->GetSessionActiveNationId();
+  if (g_pNetMgr->CheckConnection()) {
+    int sessionNation = g_pNetMgr->GetPlayerID();
     activeNation = g_pSimMgr->GetPlayerCountry();
     nationSessionIds[activeNation] = sessionNation;
-    return 1;
+    return true;
   }
 
   activeNation = g_pSimMgr->GetPlayerCountry();
   nationStatusTags[activeNation] = kSessionTagAwol;                                // 'awol'
   if (sessionPhaseTag == kSessionTagGoin && g_pSimMgr->GetPlayerCountry() != -1) { // 'goin'
     g_pAmbitApplication->CreateAndQueueTurnEventPacketTagGWEN();
-    return 0;
+    return false;
   }
   CreateAndQueueTurnEventPacketTagPOGC();
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x0054c8e0
@@ -3258,7 +3014,7 @@ void TMultiplayerMgr::EmitTurnEventEAnd9SessionContextPackets(NetMessage* packet
     } else {
       sessionInit.toNetworkId = 0;
     }
-    sessionInit.scenarioTag60 = scenarioSelectionTag;
+    sessionInit.scenarioTag = scenarioSelectionTag;
     bool resumingSavedGame;
     if (sessionPhaseTag == kSessionTagGoin && g_pSimMgr->GetPlayerCountry() != -1) {
       resumingSavedGame = true;
@@ -3266,15 +3022,15 @@ void TMultiplayerMgr::EmitTurnEventEAnd9SessionContextPackets(NetMessage* packet
       resumingSavedGame = false;
     }
     if (resumingSavedGame) {
-      sessionInit.scenarioTag60 = kControlTagLoad; // 'load'
+      sessionInit.scenarioTag = kControlTagLoad; // 'load'
     }
-    strcpy(sessionInit.hostGameName3A, gameNameString);
+    strcpy(sessionInit.hostGameName, gameNameString);
     strcpy(sessionInit.mapSeedText, g_pGlobalMapState->scenarioTagText);
-    sessionInit.mapParamByte39 = g_pGlobalMapState->hexNeighborWrapHorizontally;
-    sessionInit.saveSlotDword5C = queueSyncDword;
-    sessionInit.difficultyLevel64 = static_cast<signed char>(g_pSimMgr->difficultyLevel);
+    sessionInit.wrapHorizontally = g_pGlobalMapState->hexNeighborWrapHorizontally;
+    sessionInit.queueSync = queueSyncDword;
+    sessionInit.difficultyLevel = static_cast<signed char>(g_pSimMgr->difficultyLevel);
     sessionInit.nameTableFlag = g_pSimMgr->useLocalizedNameTables;
-    g_pNetMgr006a6014->Send(&sessionInit, false);
+    g_pNetMgr->Send(&sessionInit, false);
   }
   {
     LobbyChatEvent9Packet seatClaim;
@@ -3292,36 +3048,36 @@ void TMultiplayerMgr::EmitTurnEventEAnd9SessionContextPackets(NetMessage* packet
       seatClaim.toNetworkId = 0;
     }
     for (int emitSlot = 0; emitSlot < 7; ++emitSlot) {
-      seatClaim.field1C = nationSessionIds[emitSlot];
-      seatClaim.nationSlot18 = static_cast<unsigned char>(emitSlot);
+      seatClaim.sessionId = nationSessionIds[emitSlot];
+      seatClaim.nationSlot = static_cast<unsigned char>(emitSlot);
       strcpy(seatClaim.senderName, defaultNationTextSlots[emitSlot]);
       strcpy(seatClaim.messageText, nationDisplayNameSlots[emitSlot]);
-      g_pNetMgr006a6014->Send(&seatClaim, false);
+      g_pNetMgr->Send(&seatClaim, false);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0054cb80
 bool TMultiplayerMgr::WaitForClients() {
-  return g_pNetMgr006a6014->ProbeNationReachabilityAndMarkAwolBitmask() == 0;
+  return g_pNetMgr->Ping() == 0;
 }
 
 // FUNCTION: IMPERIALISM 0x0054cbb0
-char TMultiplayerMgr::AreAllSessionSlotsOwnedByActiveNation() {
+bool TMultiplayerMgr::AreAllSessionSlotsOwnedByActiveNation() {
   for (int slot = 0; slot < kMajorNationSessionSlotCount; ++slot) {
     if (nationSessionIds[slot] != 0 && nationSessionIds[slot] != -2 &&
-        nationSessionIds[slot] != g_pNetMgr006a6014->GetSessionActiveNationId()) {
-      return 0;
+        nationSessionIds[slot] != g_pNetMgr->GetPlayerID()) {
+      return false;
     }
   }
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x0054cc00
-void TMultiplayerMgr::RefreshNationStatusLabelsAndCodesForSlotOrAll(int nationSlot) {
+void TMultiplayerMgr::RecalcPlayerName(int nationSlot) {
   if (nationSlot == -1) {
     for (int slot = 0; slot < 7; ++slot) {
-      RefreshNationStatusLabelsAndCodesForSlotOrAll(slot);
+      RecalcPlayerName(slot);
     }
   } else if (g_apNationStates[nationSlot] == 0) {
     {
@@ -3332,27 +3088,27 @@ void TMultiplayerMgr::RefreshNationStatusLabelsAndCodesForSlotOrAll(int nationSl
   } else {
     bool wrapInParens;
     if (g_apNationStates[nationSlot]->diplomacyEligibility == 0 ||
-        g_pSimMgr->ReallyInTheGame(static_cast<short>(nationSlot)) == 0) {
+        !g_pSimMgr->ReallyInTheGame(static_cast<short>(nationSlot))) {
       wrapInParens = true;
     } else {
       wrapInParens = false;
     }
     CString nationName;
     g_apNationStates[nationSlot]->FormatOverlayTerrainLabelText(&nationName);
-    const char* prefix = g_szUiOpenParen_0069806C;
+    const char* prefix = g_szUiOpenParen;
     if (!wrapInParens) {
       prefix = g_szEmptyString;
     }
     CString prefixText(prefix);
     defaultNationTextSlots[nationSlot] = prefixText;
     defaultNationTextSlots[nationSlot] += nationName;
-    const char* suffix = g_szUiCloseParen_006973C8;
+    const char* suffix = g_szUiCloseParen;
     if (!wrapInParens) {
       suffix = g_szEmptyString;
     }
     defaultNationTextSlots[nationSlot] += suffix;
     nationDisplayNameSlots[nationSlot] = defaultNationTextSlots[nationSlot];
-    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(nationSlot)) == 0) {
+    if (!g_pSimMgr->ReallyInTheGame(static_cast<short>(nationSlot))) {
       nationStatusTags[nationSlot] = kSessionTagDeca; // 'deca'
     }
   }
@@ -3366,10 +3122,9 @@ void TMultiplayerMgr::CreateAndQueueTurnEventPacketTagPOGC() {
 }
 
 // FUNCTION: IMPERIALISM 0x0054ce80
-void TMultiplayerMgr::EmitTurnEvent2CNationStateCompositeForSlot(int nationSlot,
-                                                                 int destinationSlot) {
+void TMultiplayerMgr::SendCityStateMessage(int nationSlot, int destinationSlot) {
   TurnEvent2CPacket packet;
-  packet.packetTag = kControlTagTime;
+  packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
   packet.fromNetworkId = 0;
   packet.messageLength = 0x18c;
@@ -3384,7 +3139,7 @@ void TMultiplayerMgr::EmitTurnEvent2CNationStateCompositeForSlot(int nationSlot,
   }
   packet.nationSlot = static_cast<short>(nationSlot);
   TGreatPower* nation = g_apNationStates[nationSlot];
-  packet.field910 = nation->field910;
+  packet.specialResourceTradeBalance = nation->specialResourceTradeBalance;
   packet.aidAllocationTotal = nation->aidAllocationTotal;
   TCity* city;
   if (nation == 0) {
@@ -3401,22 +3156,22 @@ void TMultiplayerMgr::EmitTurnEvent2CNationStateCompositeForSlot(int nationSlot,
     }
     for (int industryActionSlot = 0; industryActionSlot < kIndustryActionSlotCount;
          ++industryActionSlot) {
-      packet.orderCountByType[industryActionSlot] = city->orderCountByType5c[industryActionSlot];
+      packet.orderCountByType[industryActionSlot] = city->orderCountByType[industryActionSlot];
     }
-    packet.cityRollingItemProductionScore = city->rollingItemProductionScore78;
-    packet.cityFieldB4 = city->powerAvailableB4;
-    short* stock = &city->cityStockCotton;
+    packet.cityRollingItemProductionScore = city->rollingItemProductionScore;
+    packet.cityFieldB4 = city->powerAvailable;
+    short* stock = city->stockByType;
     for (int stockType = 0; stockType < kResourceKindCount; ++stockType) {
       packet.cityStock[stockType] = stock[stockType];
     }
-    for (int slot = 0; slot < 0x10; ++slot) {
-      packet.productionOrderTable[slot] = city->productionOrderTable1dc[slot];
+    for (int slot = 0; slot < 16; ++slot) {
+      packet.productionOrderTable[slot] = city->productionOrderTable[slot];
     }
-    for (int slot2 = 0; slot2 < 0x10; ++slot2) {
+    for (int slot2 = 0; slot2 < 16; ++slot2) {
       packet.productionAccum[slot2] = city->productionAccum[slot2];
     }
     packet.populationGrowthPenaltyTicks = city->populationGrowthPenaltyTicks;
-    for (int record = 0; record < 0x17; ++record) {
+    for (int record = 0; record < 23; ++record) {
       TProductionOrder* order = city->orderSlots[record];
       if (order == 0) {
         packet.orderAccumulatedValues[record] = 0;
@@ -3428,26 +3183,25 @@ void TMultiplayerMgr::EmitTurnEvent2CNationStateCompositeForSlot(int nationSlot,
     packet.popFieldAt8 = summary->populationCount;
     packet.popFieldAtC = summary->populationCountFloat;
     packet.popStockLevel = summary->strength;
-    packet.popExtraAt1e = summary->extraAt1e;
-    packet.popFieldAt20 = summary->fieldAt20;
-    packet.popBucketWords[0] = summary->baselineSlots->lowSkillCount04;
-    packet.popBucketWords[1] = summary->baselineSlots->mediumSkillCount06;
-    packet.popBucketWords[2] = summary->baselineSlots->highSkillCount08;
-    packet.popBucketWords[3] = summary->productionSlots->lowSkillCount04;
-    packet.popBucketWords[4] = summary->productionSlots->mediumSkillCount06;
-    packet.popBucketWords[5] = summary->productionSlots->highSkillCount08;
-    packet.popBucketWords[6] = summary->pendingDeltaSlots->lowSkillCount04;
-    packet.popBucketWords[7] = summary->pendingDeltaSlots->mediumSkillCount06;
-    packet.popBucketWords[8] = summary->pendingDeltaSlots->highSkillCount08;
-    g_pNetMgr006a6014->Send(&packet, destinationSlot == -3);
+    packet.popExtraAt1e = summary->powerPlantOutput;
+    packet.popFieldAt20 = summary->consumptionRotation;
+    packet.popBucketWords[0] = summary->baselineSlots->lowSkillCount;
+    packet.popBucketWords[1] = summary->baselineSlots->mediumSkillCount;
+    packet.popBucketWords[2] = summary->baselineSlots->highSkillCount;
+    packet.popBucketWords[3] = summary->productionSlots->lowSkillCount;
+    packet.popBucketWords[4] = summary->productionSlots->mediumSkillCount;
+    packet.popBucketWords[5] = summary->productionSlots->highSkillCount;
+    packet.popBucketWords[6] = summary->pendingDeltaSlots->lowSkillCount;
+    packet.popBucketWords[7] = summary->pendingDeltaSlots->mediumSkillCount;
+    packet.popBucketWords[8] = summary->pendingDeltaSlots->highSkillCount;
+    g_pNetMgr->Send(&packet, destinationSlot == -3);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0054d1f0
-void TMultiplayerMgr::EmitTurnEvent19NationStateArraysForSlot(short nationSlot,
-                                                              int destinationSlot) {
+void TMultiplayerMgr::SendNationStateMessage(short nationSlot, int destinationSlot) {
   TurnEvent19Packet packet;
-  packet.packetTag = kControlTagTime;
+  packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
   packet.eventCode = 0;
   packet.eventCode = 0x19;
@@ -3466,30 +3220,29 @@ void TMultiplayerMgr::EmitTurnEvent19NationStateArraysForSlot(short nationSlot,
   }
   TGreatPower* nation = g_apNationStates[nationSlot];
   packet.nationSlot = nationSlot;
-  EmitNationDiplomacyNeedStateSnapshotEvent15(true, nationSlot);
+  SendBankStatement(true, nationSlot);
   packet.transportCapacity = nation->transportCapacity;
   for (int industryActionSlot = 0; industryActionSlot < kIndustryActionSlotCount;
        ++industryActionSlot) {
     packet.orderCountByType[industryActionSlot] =
-        nation->city->orderCountByType5c[industryActionSlot];
+        nation->city->orderCountByType[industryActionSlot];
   }
-  for (int i = 0; i < 0x17; ++i) {
+  for (int i = 0; i < 23; ++i) {
     packet.externalStateByTarget[i] = nation->GetStockpile(static_cast<short>(i));
   }
-  for (int metricSlot = 0; metricSlot < 0x11; ++metricSlot) {
+  for (int metricSlot = 0; metricSlot < 17; ++metricSlot) {
     packet.metricBySlot7C[metricSlot] = nation->GetTradeOffersFor(static_cast<short>(metricSlot));
   }
-  for (short target = 0; target < 0x17; ++target) {
+  for (short target = 0; target < 23; ++target) {
     packet.diplomacyPolicyByNation[target] = nation->diplomacyPolicyByNation[target];
     packet.diplomacyGrantByNation[target] = nation->diplomacyGrantByNation[target];
-    packet.needLevelByNation[target] = nation->needLevelByNation[target];
+    packet.tradePolicyByNation[target] = nation->tradePolicyByNation[target];
   }
-  g_pNetMgr006a6014->Send(&packet, destinationSlot == -3);
+  g_pNetMgr->Send(&packet, destinationSlot == -3);
 }
 
 // FUNCTION: IMPERIALISM 0x0054d3d0
-void TMultiplayerMgr::CreateAndSendTurnEvent2D_TableRowShortArray(short nationSlot,
-                                                                  int destinationSlot) {
+void TMultiplayerMgr::SendMinorStateMessage(short nationSlot, int destinationSlot) {
   TurnEvent2DMinorNeedPacket packet;
   packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
@@ -3509,16 +3262,15 @@ void TMultiplayerMgr::CreateAndSendTurnEvent2D_TableRowShortArray(short nationSl
   }
   packet.nationSlot = nationSlot;
   TMinor* nation = g_apSecondaryNationStateSlots[nationSlot];
-  for (short targetNation = 0; targetNation < 0x17; ++targetNation) {
-    packet.needLevelByNation[targetNation] = nation->needLevelByNation[targetNation];
+  for (short targetNation = 0; targetNation < kNationSlotCount; ++targetNation) {
+    packet.tradePolicyByNation[targetNation] = nation->tradePolicyByNation[targetNation];
   }
-  g_pNetMgr006a6014->Send(&packet, destinationSlot == -3);
+  g_pNetMgr->Send(&packet, destinationSlot == -3);
 }
 
 // FUNCTION: IMPERIALISM 0x0054d4e0
-unsigned char TMultiplayerMgr::AttemptSave(int mode, char* label,
-                                                                    bool showFailureDialog) {
-  bool allReachable = g_pNetMgr006a6014->ProbeNationReachabilityAndMarkAwolBitmask() == 0;
+bool TMultiplayerMgr::AttemptSave(int mode, char* label, bool showFailureDialog) {
+  bool allReachable = g_pNetMgr->Ping() == 0;
   if (allReachable) {
     SaveGameWithModeAndOptionalLabel(mode, label);
   }
@@ -3535,10 +3287,5 @@ bool ReturnTrueRuntimeCredentialInitStub() {
   return true;
 }
 
-// Turn-resume telemetry pass. Hosting: drop pending bits for absent/ineligible nations
-// and the local nation, broadcast the remaining mask (event 1), and flush the latched
-// event code once the mask drains. Client: acknowledge the pending event code (2 =
-// announce home city, event 0xA; 5 = rebuild diplomacy pressure and re-emit state
-// arrays; 8 = re-emit the composite; 0x14/0x15 = plain event-0xF ack). All paths then
-// mark the local nation 'redy' and broadcast the event-0x25 status board ('unkn'
-// defaults).
+// Turn-resume pass: the host drops absent nations from the pending mask and broadcasts it,
+// clients acknowledge the pending event, then both mark the local nation ready.

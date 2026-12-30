@@ -1,9 +1,7 @@
 #include "decomp_types.h"
 
-// Four unreferenced QuickDraw.cpp compatibility leaves survive immediately before the
-// application-command classes. Their ABIs are only as strong as the raw instructions:
-// none has a code/data caller, so the names intentionally describe code shape rather than
-// assigning an unsupported Mac Toolbox identity.
+// Four unreferenced QuickDraw.cpp compatibility leaves; without callers, their names only
+// describe code shape.
 
 // FUNCTION: IMPERIALISM 0x0049dcc0
 short QuickDrawCompatibilityStatus() {
@@ -14,8 +12,7 @@ short QuickDrawCompatibilityStatus() {
 void QuickDrawCompatibilityNoOp() {}
 
 // FUNCTION: IMPERIALISM 0x0049dd00
-int QuickDrawCompatibilityReturnSecondArgument(int unused, int value) {
-  (void)unused;
+int ReturnSecondArgument(int unused, int value) {
   return value;
 }
 

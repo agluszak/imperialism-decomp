@@ -23,137 +23,139 @@ IMPLEMENT_SERIAL(TMission, TObject, 1)
 bool TMission::IsANoBrainer() const {
   return false;
 }
+
 // FUNCTION: IMPERIALISM 0x00534c20
 int TMission::AccumulateLack(int* accumulatedLack, bool includeExistingLack) const {
-  (void)accumulatedLack;
-  (void)includeExistingLack;
   return 0;
 }
+
 // FUNCTION: IMPERIALISM 0x00534c40
 void TMission::Initialize() {}
 
 // FUNCTION: IMPERIALISM 0x00534c60
-void TMission::SetStateByte8To2() {
-  state08 = 2;
+void TMission::ResetPriority() {
+  priority = 2;
 }
+
 // FUNCTION: IMPERIALISM 0x00534c80
 void TMission::CalculateImportance() {
-  importanceScore0c = 0.0f;
+  importanceScore = 0.0f;
 }
+
 // FUNCTION: IMPERIALISM 0x00534ca0
 void TMission::CalculateNeeds() {}
+
 // FUNCTION: IMPERIALISM 0x00534cc0
 void TMission::Reassess() {
-  SetStateByte8To2();
+  ResetPriority();
   CalculateImportance();
   CalculateNeeds();
 }
+
 // FUNCTION: IMPERIALISM 0x00534cf0
 void TMission::GiveOrders() {}
+
 // FUNCTION: IMPERIALISM 0x00534d10
 TMission* TMission::GetReplacement() {
   return this;
 }
+
 // FUNCTION: IMPERIALISM 0x00534d30
 bool TMission::Matches(eMissionType missionType, int key, TZone* zoneContext) const {
-  (void)missionType;
-  (void)key;
-  (void)zoneContext;
   return false;
 }
+
 // FUNCTION: IMPERIALISM 0x00534d50
 bool TMission::IsArmyMission() const {
   return false;
 }
+
 // FUNCTION: IMPERIALISM 0x00534d70
 bool TMission::IsNavyMission() const {
   return false;
 }
+
 // FUNCTION: IMPERIALISM 0x00534d90
 TMission* TMission::GetArmyMission() {
-  return nullptr;
+  return NULL;
 }
+
 // FUNCTION: IMPERIALISM 0x00534db0
 TMission* TMission::GetNavyMission() {
-  return nullptr;
+  return NULL;
 }
+
 // FUNCTION: IMPERIALISM 0x00534dd0
 bool TMission::IsDefensiveSeaZoneMission() const {
   return false;
 }
+
 // FUNCTION: IMPERIALISM 0x00534df0
 bool TMission::IsHospitalMission() const {
   return false;
 }
+
 // FUNCTION: IMPERIALISM 0x00534e10
 float TMission::GetWeightedSatisfaction() {
-  return g_MissionDefaultScore_0065a468;
+  return 0.0f;
 }
+
 // FUNCTION: IMPERIALISM 0x00534e30
 float TMission::IndustrialCostOfNeeds() {
-  return g_MissionDefaultScore_0065a468;
+  return 0.0f;
 }
+
 // FUNCTION: IMPERIALISM 0x00534e50
 float TMission::ValueOf(TShip* candidate) {
-  (void)candidate;
-  return g_MissionDefaultScore_0065a468;
+  return 0.0f;
 }
+
 // FUNCTION: IMPERIALISM 0x00534e70
 float TMission::ValueOf(TMilitaryUnit* candidateUnit) {
-  (void)candidateUnit;
-  return g_MissionDefaultScore_0065a468;
+  return 0.0f;
 }
+
 // FUNCTION: IMPERIALISM 0x00534e90
 float TMission::FitnessOf(TShip* candidate, float* targetProfile) {
-  (void)candidate;
-  (void)targetProfile;
-  return g_MissionDefaultScore_0065a468;
+  return 0.0f;
 }
+
 // FUNCTION: IMPERIALISM 0x00534eb0
 float TMission::FitnessOf(TMilitaryUnit* candidateUnit, float* referenceVector) {
-  (void)candidateUnit;
-  (void)referenceVector;
-  return g_MissionDefaultScore_0065a468;
+  return 0.0f;
 }
+
 // FUNCTION: IMPERIALISM 0x00534ed0
-void TMission::AcceptReenforcement(TShip* ship, bool notify) {
-  (void)ship;
-  (void)notify;
-}
+void TMission::AcceptReenforcement(TShip* ship, bool notify) {}
+
 // FUNCTION: IMPERIALISM 0x00534ef0
-void TMission::AcceptReenforcement(TMilitaryUnit* unit, bool notify) {
-  (void)unit;
-  (void)notify;
-}
+void TMission::AcceptReenforcement(TMilitaryUnit* unit, bool notify) {}
+
 // FUNCTION: IMPERIALISM 0x00534f10
-void TMission::RejectConstituent(TShip* ship, bool notify) {
-  (void)ship;
-  (void)notify;
-}
+void TMission::RejectConstituent(TShip* ship, bool notify) {}
+
 // FUNCTION: IMPERIALISM 0x00534f30
-void TMission::RejectConstituent(TMilitaryUnit* unit, bool notify) {
-  (void)unit;
-  (void)notify;
-}
+void TMission::RejectConstituent(TMilitaryUnit* unit, bool notify) {}
+
 // FUNCTION: IMPERIALISM 0x00534f50
-void TMission::ForgetTaskForce(TTaskForce* taskForce) {
-  (void)taskForce;
-}
+void TMission::ForgetTaskForce(TTaskForce* taskForce) {}
+
 // FUNCTION: IMPERIALISM 0x00534f70
 void TMission::Hold(bool value) {
-  flag10 = value;
+  onHold = value;
 }
+
 // FUNCTION: IMPERIALISM 0x00534f90
-char TMission::SmokeEmIfYouGotEm() {
-  return 0;
+bool TMission::SmokeEmIfYouGotEm() {
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x00535020
-TMission::TMission() : state08(2), importanceScore0c(0.0f), marker11(0xff) {}
+TMission::TMission() : priority(2), importanceScore(0.0f), requiredForces(-1) {}
 
 // FUNCTION: IMPERIALISM 0x005350a0
-void TMission::InitializeMissionWithNationIdAndResetPathMarker(NationSlot nationSlot) {
-  nationId04 = nationSlot;
+void TMission::IMission(NationSlot nationSlot) {
+  nationId = nationSlot;
   pathMarker = -1;
   Initialize();
 }
@@ -161,7 +163,7 @@ void TMission::InitializeMissionWithNationIdAndResetPathMarker(NationSlot nation
 // FUNCTION: IMPERIALISM 0x005350d0
 TMission* TMission::CreateMission(NationSlot sourceNation, eMissionType missionKind, int nodeKey,
                                   TZone* zoneContext, int relatedNodeKey) {
-  TMission* mission = nullptr;
+  TMission* mission = NULL;
   switch (missionKind) {
   case kMissionTypeAttackProvince:
     if (zoneContext == 0) {
@@ -184,8 +186,7 @@ TMission* TMission::CreateMission(NationSlot sourceNation, eMissionType missionK
   case kMissionTypeDefendProvince:
     if (zoneContext == 0) {
       mission = new TDefendProvinceMission(nodeKey);
-    } else if (zoneContext ==
-               g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(sourceNation)) {
+    } else if (zoneContext == g_pActiveMapOrderContext->GetPortZone(sourceNation)) {
       mission = new TEscortMission(zoneContext);
     } else {
       mission = new TControlSeaZoneMission(zoneContext);
@@ -198,33 +199,32 @@ TMission* TMission::CreateMission(NationSlot sourceNation, eMissionType missionK
     mission = new TScatteredShipsMission();
     break;
   }
-  mission->nationId04 = sourceNation;
+  mission->nationId = sourceNation;
   mission->pathMarker = -1;
   mission->Initialize();
   return mission;
 }
 
-// --- slot 0x05/0x06 serializers (TStream* fast-path; same vtable offsets as WriteTo/ReadFrom) ---
 // FUNCTION: IMPERIALISM 0x00535820
 void TMission::WriteTo(TStream* stream) {
   TObject::WriteTo(stream);
-  stream->WriteBytes(&nationId04, 2);
-  stream->WriteBytes(&state08, 1);
-  stream->WriteBytes(&importanceScore0c, 4);
-  stream->WriteBytes(&flag10, 1);
+  stream->WriteBytes(&nationId, 2);
+  stream->WriteBytes(&priority, 1);
+  stream->WriteBytes(&importanceScore, 4);
+  stream->WriteBytes(&onHold, 1);
   stream->WriteBytes(&pathMarker, 2);
-  stream->WriteBytes(&marker11, 1);
+  stream->WriteBytes(&requiredForces, 1);
 }
 
 // FUNCTION: IMPERIALISM 0x005358a0
 void TMission::ReadFrom(TStream* stream) {
   TObject::ReadFrom(stream);
-  stream->ReadBytes(&nationId04, 2);
-  stream->ReadBytes(&state08, 1);
-  stream->ReadBytes(&importanceScore0c, 4);
-  stream->ReadBytes(&flag10, 1);
+  stream->ReadBytes(&nationId, 2);
+  stream->ReadBytes(&priority, 1);
+  stream->ReadBytes(&importanceScore, 4);
+  stream->ReadBytes(&onHold, 1);
   if (g_nSaveFormatVersion < 0x10) {
-    pathMarker = static_cast<short>(0xffff);
+    pathMarker = -1;
   } else {
     stream->ReadBytes(&pathMarker, 2);
   }
@@ -232,7 +232,7 @@ void TMission::ReadFrom(TStream* stream) {
     Initialize();
     return;
   }
-  stream->ReadBytes(&marker11, 1);
+  stream->ReadBytes(&requiredForces, 1);
 }
 
 // FUNCTION: IMPERIALISM 0x00535940
@@ -246,28 +246,27 @@ TMission* TMission::Find(TSortedList* missions, eMissionType missionType, short 
       return entry;
     }
   }
-  return nullptr;
+  return NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x00535f80
-short __cdecl CompareMissionOrderEntriesByMovementClassThenEfficiency(void* a, void* b,
-                                                                      void* reverseOrder) {
+short __cdecl CompareByMovementThenEfficiency(void* a, void* b, void* reverseOrder) {
   TMission* missionA = static_cast<TMission*>(a);
   TMission* missionB = static_cast<TMission*>(b);
   missionA->AssertValid();
   missionB->AssertValid();
 
-  short greaterResult = (reverseOrder != nullptr) ? 1 : -1;
-  short lesserResult = (reverseOrder != nullptr) ? -1 : 1;
-  if (static_cast<char>(missionB->state08) < static_cast<char>(missionA->state08)) {
+  short greaterResult = (reverseOrder != NULL) ? 1 : -1;
+  short lesserResult = (reverseOrder != NULL) ? -1 : 1;
+  if (missionB->priority < missionA->priority) {
     return greaterResult;
   }
-  if (static_cast<char>(missionA->state08) < static_cast<char>(missionB->state08)) {
+  if (missionA->priority < missionB->priority) {
     return lesserResult;
   }
 
-  float ratioA = missionA->importanceScore0c / missionA->IndustrialCostOfNeeds();
-  float ratioB = missionB->importanceScore0c / missionB->IndustrialCostOfNeeds();
+  float ratioA = missionA->importanceScore / missionA->IndustrialCostOfNeeds();
+  float ratioB = missionB->importanceScore / missionB->IndustrialCostOfNeeds();
   if (ratioA < ratioB) {
     return greaterResult;
   }
@@ -278,19 +277,15 @@ short __cdecl CompareMissionOrderEntriesByMovementClassThenEfficiency(void* a, v
 }
 
 // FUNCTION: IMPERIALISM 0x00536090
-short __cdecl CompareMissionOrderEntriesByPriorityScore(TMission* a, TMission* b) {
+short __cdecl CompareByPriority(TMission* a, TMission* b) {
   a->AssertValid();
   b->AssertValid();
 
-  float diffA =
-      static_cast<float>(g_MissionScoreOneConstant_0065a470) - a->GetWeightedSatisfaction();
-  float weightedA = (diffA >= g_MissionDefaultScore_0065a468) ? diffA * a->importanceScore0c
-                                                              : diffA / a->importanceScore0c;
+  float diffA = static_cast<float>(1.0) - a->GetWeightedSatisfaction();
+  float weightedA = (diffA >= 0.0f) ? diffA * a->importanceScore : diffA / a->importanceScore;
 
-  float diffB =
-      static_cast<float>(g_MissionScoreOneConstant_0065a470) - b->GetWeightedSatisfaction();
-  float weightedB = (diffB >= g_MissionDefaultScore_0065a468) ? diffB * b->importanceScore0c
-                                                              : diffB / b->importanceScore0c;
+  float diffB = static_cast<float>(1.0) - b->GetWeightedSatisfaction();
+  float weightedB = (diffB >= 0.0f) ? diffB * b->importanceScore : diffB / b->importanceScore;
 
   if (weightedB < weightedA) {
     return -1;

@@ -1,3 +1,4 @@
+#include "game/map_domain_types.h"
 #include "game/map_ui/TCitySiteView.h"
 #include "game/ui_tags_common.h"
 
@@ -26,19 +27,7 @@ TCitySiteView::~TCitySiteView() {}
 
 // FUNCTION: IMPERIALISM 0x0051bff0
 void TCitySiteView::DoPostCreate(int arg) {
-  TWorldView::DoPostCreate(arg);
-
-  projectionScale = 1;
-  previewSquareRadius = 0x40;
-
-  RECT surfaceBounds = {0, 0, 0x1680, 0x40};
-  g_pDisplayMgr->MakeNewGWorld(quickDrawSurface350, 8, surfaceBounds);
-
-  ResetAllTileMarkersToSentinel();
-
-  g_pCitySiteCachedPrimaryRenderSurfaceContext = g_pPrimaryRenderSurfaceContext;
-  ApplySharedStringToGlobalControlTag(CString(g_szEmptyString), kControlTagMain);
-  ApplySharedStringToGlobalControlTag(CString(g_szEmptyString), kControlTagDialog);
+  TMapDialog::DoPostCreate(arg);
 
   static_cast<TMapUberPicture*>(ownerContext)->SetMapInteractionMode(4);
 
@@ -48,8 +37,8 @@ void TCitySiteView::DoPostCreate(int arg) {
   maxRow = -1000;
 
   short activeNationId = g_pSimMgr->GetPlayerCountry();
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
-    if (activeNationId != g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04) {
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
+    if (activeNationId != g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag) {
       continue;
     }
     short tileRow;
@@ -61,8 +50,8 @@ void TCitySiteView::DoPostCreate(int arg) {
     if (tileColumn < minColumn) {
       minColumn = tileColumn;
     }
-    tileRow = static_cast<short>(tileRow - 5);
-    tileColumn = static_cast<short>(tileColumn + (3 - g_wMapDialogViewportTileSpan));
+    tileRow -= 5;
+    tileColumn += (3 - g_wMapDialogViewportTileSpan);
     if (tileRow > maxRow) {
       maxRow = tileRow;
     }
@@ -74,12 +63,12 @@ void TCitySiteView::DoPostCreate(int arg) {
   minRow -= 1;
 
   g_pCursorControlPanel = static_cast<TInfoBarText*>(
-      static_cast<TView*>(g_pDisplayMgr->activeDialog->ResolveControlByTag(kControlTagCurs)));
+      static_cast<TView*>(g_pDisplayMgr->activeDialog->FindSubView(kControlTagCurs)));
   g_pCursorControlPanel->AssertValid();
   g_pCursorControlPanel->InitializeMapHintTextStyleAndThemeFlags(0x2b6c, 0x2b67);
 
-  LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x273f, 9, kControlTagCanc);
-  LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2730, 3, kControlTagQuer);
+  SetTaggedStringAndApply(0x273f, 9, kControlTagCanc);
+  SetTaggedStringAndApply(0x2730, 3, kControlTagQuer);
   ApplySharedStringToGlobalControlTag(CString(g_szEmptyString), kControlTagMain);
   ApplySharedStringToGlobalControlTag(CString(g_szEmptyString), kControlTagDialog);
 }
@@ -100,8 +89,8 @@ void TCitySiteView::SetMapViewCellCoordinates(int column, int row) {
 
 // FUNCTION: IMPERIALISM 0x0051c320
 void TCitySiteView::SetMapDialogCellCoordinatesAndRefresh(int col, int row, int mode) {
-  short c = static_cast<short>(col);
-  short r = static_cast<short>(row);
+  short c = col;
+  short r = row;
   if (c < minColumn) {
     c = static_cast<short>(minColumn);
   }
@@ -121,9 +110,9 @@ void TCitySiteView::SetMapDialogCellCoordinatesAndRefresh(int col, int row, int 
 void TCitySiteView::FrameCursorArea() {
   short neighborTiles[6] = {-1, -1, -1, -1, -1, -1};
   bool updateNeighborHighlights = false;
-  short currentTile = static_cast<short>(hoveredTileIndex);
+  short currentTile = hoveredTileIndex;
 
-  if (g_pGlobalMapState->terrainStateTable[currentTile].recruitSearchVisited0e == 0) {
+  if (g_pGlobalMapState->terrainStateTable[currentTile].recruitSearchVisited == 0) {
     updateNeighborHighlights = true;
     TMapMgr::GetNeighborTileIDArray(currentTile, neighborTiles,
                                     g_pGlobalMapState->hexNeighborWrapHorizontally);
@@ -131,7 +120,7 @@ void TCitySiteView::FrameCursorArea() {
     for (int i = 0; i < 6; ++i) {
       short neighbor = neighborTiles[i];
       if (neighbor != -1 &&
-          g_pGlobalMapState->terrainStateTable[neighbor].ownerNationTag04 != activeNation &&
+          g_pGlobalMapState->terrainStateTable[neighbor].ownerNationTag != activeNation &&
           g_pGlobalMapState->terrainStateTable[neighbor].GetTerrainKind() !=
               kStrategicTerrainWater) {
         neighborTiles[i] = -1;
@@ -139,13 +128,12 @@ void TCitySiteView::FrameCursorArea() {
     }
   }
 
-  short previousTile = static_cast<short>(paintedHoverTileIndex);
+  short previousTile = paintedHoverTileIndex;
   signed char previousMarker = g_pGlobalMapState->terrainStateTable[previousTile].markerSlotIndex;
   if (previousMarker != -1 && tileMarkers[previousMarker].flag) {
     short projectedY;
     short projectedX;
-    ProjectTileIndexToWrappedScreenOffsetByScale(previousTile, &viewportOrigin, &projectedY,
-                                                 &projectedX, 1);
+    ProjectTile(previousTile, &viewportOrigin, &projectedY, &projectedX, 1);
     RECT sourceRect = {projectedX + 0x40, projectedY + 0x40, projectedX + 0x80, projectedY + 0x80};
     RECT destinationRect = {projectedX, projectedY, projectedX + 0x40, projectedY + 0x40};
     BlitRectWithOptionalTransparency(g_pCitySiteCachedPrimaryRenderSurfaceContext->GetBlitSurface(),
@@ -154,7 +142,7 @@ void TCitySiteView::FrameCursorArea() {
   }
 
   for (int oldIndex = 0; oldIndex < 6; ++oldIndex) {
-    short oldNeighbor = g_aCitySiteNeighborHighlightTiles_00697320[oldIndex];
+    short oldNeighbor = g_aCitySiteNeighborHighlightTiles[oldIndex];
     if (oldNeighbor == -1) {
       continue;
     }
@@ -165,8 +153,7 @@ void TCitySiteView::FrameCursorArea() {
 
     short projectedY;
     short projectedX;
-    ProjectTileIndexToWrappedScreenOffsetByScale(oldNeighbor, &viewportOrigin, &projectedY,
-                                                 &projectedX, 1);
+    ProjectTile(oldNeighbor, &viewportOrigin, &projectedY, &projectedX, 1);
     RECT sourceRect = {projectedX + 0x40, projectedY + 0x40, projectedX + 0x80, projectedY + 0x80};
     RECT destinationRect = {projectedX, projectedY, projectedX + 0x40, projectedY + 0x40};
     BlitRectWithOptionalTransparency(g_pCitySiteCachedPrimaryRenderSurfaceContext->GetBlitSurface(),
@@ -177,33 +164,31 @@ void TCitySiteView::FrameCursorArea() {
   if (updateNeighborHighlights) {
     short projectedY;
     short projectedX;
-    ProjectTileIndexToWrappedScreenOffsetByScale(currentTile, &viewportOrigin, &projectedY,
-                                                 &projectedX, 1);
+    ProjectTile(currentTile, &viewportOrigin, &projectedY, &projectedX, 1);
     RECT currentTileRect = {projectedX, projectedY, projectedX + 0x40, projectedY + 0x40};
     QDFrameRect(&currentTileRect);
     FrameNeighbors(neighborTiles);
   }
 
   for (int newIndex = 0; newIndex < 6; ++newIndex) {
-    g_aCitySiteNeighborHighlightTiles_00697320[newIndex] =
+    g_aCitySiteNeighborHighlightTiles[newIndex] =
         updateNeighborHighlights ? neighborTiles[newIndex] : -1;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0051c760
 void TCitySiteView::NormalClick(short nTileIndex, int nInputFlags) {
-  (void)nInputFlags;
 
   TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[nTileIndex];
   StrategicTerrainKind terrainKind = tile.GetTerrainKind();
-  signed char ownerNation = tile.ownerNationTag04;
+  signed char ownerNation = tile.ownerNationTag;
   short activeNation = g_pSimMgr->GetPlayerCountry();
 
   if (ownerNation != activeNation) {
     PlayDefaultMessageBeep(1);
     CString message;
     g_pSimMgr->GetString(0x273b, terrainKind == kStrategicTerrainWater ? 3 : 0, &message);
-    g_pDisplayMgr->ModalMessage(message, g_MapInteractionPreviewPoint_006a3370);
+    g_pDisplayMgr->ModalMessage(message, g_MapInteractionPreviewPoint);
     return;
   }
 
@@ -219,7 +204,7 @@ void TCitySiteView::NormalClick(short nTileIndex, int nInputFlags) {
     } else {
       g_pSimMgr->GetString(0x273b, 1, &message);
     }
-    g_pDisplayMgr->ModalMessage(message, g_MapInteractionPreviewPoint_006a3370);
+    g_pDisplayMgr->ModalMessage(message, g_MapInteractionPreviewPoint);
     return;
   }
 
@@ -227,7 +212,7 @@ void TCitySiteView::NormalClick(short nTileIndex, int nInputFlags) {
   CString cityName;
   g_pGlobalMapState->AssignCityRecordDisplayName(tile.cityRecordIndex, &cityName);
   pendingTown->SetName(cityName);
-  if (!g_pViewMgr->ShowNewCityDialog(pendingTown)) {
+  if (!g_pViewMgr->MakeNewTownDialog(pendingTown)) {
     pendingTown->tileIndex = 0;
     return;
   }

@@ -3,18 +3,18 @@ name: ui-recovery
 description: Carry retail UI evidence through the existing generator into Bevy.
 ---
 
-# UI recovery
+# Recover UI into Bevy
 
-Use committed recovery evidence and the existing generator; do not hand-edit generated Rust or C++.
-
-From `decomp/`:
+From `decomp/`, inspect the target resource with `just ui-resource-show FILE:VIEW_ID`, for example
+`just ui-resource-show Startup.rsrc:1500`. Update the committed Mac View IR or the Windows inputs in
+`config/ui_factory_windows_views.yml` and `config/ui_platform_deltas.yml`. Leave gaps in the evidence
+explicit. Regenerate and check the output from the same directory.
 
 ```sh
-just ui-resource-show FILE:VIEW_ID
 uv run python -m tools.ui_rust_codegen --write
 just ui-codegen-check
 ```
 
-Wire generated output in `imperialism-app` using the existing screen route and semantic core operations.
-Use focused tests for generator or interaction changes, and runtime differential scenarios for claims
-about live retail behavior. Leave unsupported details explicit rather than guessing them.
+Wire the generated Bevy scene into the existing screen route in `imperialism-app` and bind interactions
+to typed core operations. Test the affected generator or interaction. Use a runtime comparison with
+the original executable for claims about live retail behavior.

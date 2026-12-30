@@ -14,8 +14,7 @@
 #include "game/globals/ui_widgets_globals.h"
 #include <new>
 
-// TTradeCluster (VTABLE 0x665a70): the trade-screen sell/bid/offer cluster.
-// Owns the Sell/Bar/Bid/Offer child-control state machine for one trade row.
+// TTradeCluster: one trade row's sell/bid/offer cluster.
 
 #include "decomp_types.h"
 
@@ -85,7 +84,7 @@ TTradeCluster::TTradeCluster() : TAmtBarCluster() {}
 
 // FUNCTION: IMPERIALISM 0x00587130
 void TTradeCluster::DoPostCreate(int styleSeed) {
-  TNumberText* sellControl = static_cast<TNumberText*>(this->ResolveControlByTag(kControlTagSell));
+  TNumberText* sellControl = static_cast<TNumberText*>(FindSubView(kControlTagSell));
   if (sellControl != 0) {
     TextStyle style;
     InitializeUiTextStyleDescriptor(&style, 0, 0xe, 0x2b68, 2);
@@ -94,22 +93,22 @@ void TTradeCluster::DoPostCreate(int styleSeed) {
     CRect boundsBuffer;
     boundsBuffer.left = 0;
     boundsBuffer.top = 0;
-    sellControl->QueryBounds(&boundsBuffer);
-    boundsBuffer.top = boundsBuffer.top - 2;
-    sellControl->ApplyBounds(&boundsBuffer, true);
+    sellControl->GetFrame(&boundsBuffer);
+    boundsBuffer.top -= 2;
+    sellControl->SetFrame(&boundsBuffer, true);
   }
 
-  TAmtBar* barControl = static_cast<TAmtBar*>(this->ResolveControlByTag(kControlTagBar));
+  TAmtBar* barControl = static_cast<TAmtBar*>(FindSubView(kControlTagBar));
   if (barControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineInitBar);
   }
   barControl->ViewEnable(0, 0);
 
-  TView* leftControl = this->ResolveControlByTag(kControlTagLeft);
+  TView* leftControl = FindSubView(kControlTagLeft);
   if (leftControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineInitLeft);
   }
-  TView* rightControl = this->ResolveControlByTag(kControlTagRght);
+  TView* rightControl = FindSubView(kControlTagRght);
   if (rightControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineInitRight);
   }
@@ -122,7 +121,7 @@ void TTradeCluster::DoPostCreate(int styleSeed) {
     leftControl->Show(0, 0);
     rightControl->Show(0, 0);
     barControl->Show(0, 0);
-    TView* greenControl = this->ResolveControlByTag(kControlTagGree);
+    TView* greenControl = FindSubView(kControlTagGree);
     if (greenControl == 0) {
       FailNilPointerInUSmallViews(kAssertLineInitGree);
     }
@@ -136,13 +135,12 @@ void TTradeCluster::DoPostCreate(int styleSeed) {
 
 // FUNCTION: IMPERIALISM 0x005873e0
 void TTradeCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
-  TView* ownerPanel = this->GetWindow();
+  TView* ownerPanel = GetWindow();
 
   switch (commandId) {
   case 100: {
-    if (this->IsSellOffer() != '\0') {
-      TNumberText* sellControl =
-          static_cast<TNumberText*>(this->ResolveControlByTag(kControlTagSell));
+    if (IsSellOffer() != '\0') {
+      TNumberText* sellControl = static_cast<TNumberText*>(FindSubView(kControlTagSell));
       if (sellControl == 0) {
         FailNilPointerInUSmallViews(kAssertLineTradeSellIncSell);
       }
@@ -153,16 +151,16 @@ void TTradeCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
       short maxByNationMetric = activeNationState->GetStockpile(tradeMetricSlot);
 
       TNumberText* capacityControl =
-          static_cast<TNumberText*>(ownerPanel->ResolveControlByTag(kControlTagMCap));
+          static_cast<TNumberText*>(ownerPanel->FindSubView(kControlTagMCap));
       if (capacityControl == 0) {
         FailNilPointerInUSmallViews(kAssertLineTradeSellIncCap);
       }
 
-      if (sellValue < (int)maxByNationMetric) {
+      if (sellValue < static_cast<int>(maxByNationMetric)) {
         int capacityValue = capacityControl->UpdateControlCachedIntFromWindowText();
         if (sellValue < capacityValue) {
           sellControl->Show(sellValue + 1 != 0, 1);
-          this->SetMoveAmount(static_cast<short>(sellValue + 1));
+          SetMoveAmount(static_cast<short>(sellValue + 1));
           return;
         }
       }
@@ -170,14 +168,13 @@ void TTradeCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
     break;
   }
   case 0x65: {
-    TNumberText* sellControl =
-        static_cast<TNumberText*>(this->ResolveControlByTag(kControlTagSell));
+    TNumberText* sellControl = static_cast<TNumberText*>(FindSubView(kControlTagSell));
     if (sellControl == 0) {
       FailNilPointerInUSmallViews(kAssertLineTradeSellDecSell);
     }
     int sellValue = sellControl->UpdateControlCachedIntFromWindowText();
-    if (1 < sellValue) {
-      this->SetMoveAmount(static_cast<short>(sellValue - 1));
+    if (sellValue > 1) {
+      SetMoveAmount(static_cast<short>(sellValue - 1));
       return;
     }
     return;
@@ -187,11 +184,11 @@ void TTradeCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
   case 0x67:
     g_pViewMgr->AddPendingTurnOverlayCode(-1);
     if (g_pViewMgr->GetPendingTurnOverlayCode() == 3) {
-      for (int i = 0;
-           i < (int)(sizeof(kTradeSellPropagationTags) / sizeof(kTradeSellPropagationTags[0]));
+      for (int i = 0; i < static_cast<int>(sizeof(kTradeSellPropagationTags) /
+                                           sizeof(kTradeSellPropagationTags[0]));
            ++i) {
-        TTradeCluster* rowControl = static_cast<TTradeCluster*>(
-            ownerPanel->ResolveControlByTag(kTradeSellPropagationTags[i]));
+        TTradeCluster* rowControl =
+            static_cast<TTradeCluster*>(ownerPanel->FindSubView(kTradeSellPropagationTags[i]));
         if (rowControl != 0 && rowControl->IsSelectionAllowed() == '\0') {
           rowControl->DoControlAction();
         }
@@ -202,11 +199,11 @@ void TTradeCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
   case 0x68:
     g_pViewMgr->AddPendingTurnOverlayCode(1);
     if (g_pViewMgr->GetPendingTurnOverlayCode() == 4) {
-      for (int i = 0;
-           i < (int)(sizeof(kTradeSellPropagationTags) / sizeof(kTradeSellPropagationTags[0]));
+      for (int i = 0; i < static_cast<int>(sizeof(kTradeSellPropagationTags) /
+                                           sizeof(kTradeSellPropagationTags[0]));
            ++i) {
-        TTradeCluster* rowControl = static_cast<TTradeCluster*>(
-            ownerPanel->ResolveControlByTag(kTradeSellPropagationTags[i]));
+        TTradeCluster* rowControl =
+            static_cast<TTradeCluster*>(ownerPanel->FindSubView(kTradeSellPropagationTags[i]));
         if (rowControl != 0 && rowControl->IsSelectionAllowed() == '\0') {
           rowControl->DoControlAction();
         }
@@ -220,37 +217,37 @@ void TTradeCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
     short maxByNationMetric = activeNationState->GetStockpile(tradeMetricSlot);
 
     TNumberText* capacityControl =
-        static_cast<TNumberText*>(ownerPanel->ResolveControlByTag(kControlTagMCap));
+        static_cast<TNumberText*>(ownerPanel->FindSubView(kControlTagMCap));
     if (capacityControl == 0) {
       FailNilPointerInUSmallViews(kAssertLineTradeSellMoveSell);
     }
-    short cappedValue = (short)capacityControl->UpdateControlCachedIntFromWindowText();
-    int applyValue = (int)maxByNationMetric;
-    if ((int)cappedValue <= (int)maxByNationMetric) {
-      applyValue = (int)cappedValue;
+    short cappedValue = capacityControl->UpdateControlCachedIntFromWindowText();
+    short applyValue = maxByNationMetric;
+    if (static_cast<int>(cappedValue) <= static_cast<int>(maxByNationMetric)) {
+      applyValue = static_cast<int>(cappedValue);
     }
 
-    TControl* sellControl = static_cast<TControl*>(this->ResolveControlByTag(kControlTagSell));
+    TControl* sellControl = static_cast<TControl*>(FindSubView(kControlTagSell));
     sellControl->Show(1, 1);
 
-    TControl* barControl = static_cast<TControl*>(this->ResolveControlByTag(kControlTagBar));
+    TControl* barControl = static_cast<TControl*>(FindSubView(kControlTagBar));
     if (barControl == 0) {
       FailNilPointerInUSmallViews(kAssertLineTradeSellMoveBar);
     }
     barControl->ViewEnable(1, 0);
-    this->SetMoveAmount(static_cast<short>(applyValue));
+    SetMoveAmount(applyValue);
     return;
   }
   case 0x6a: {
-    TControl* sellControl = static_cast<TControl*>(this->ResolveControlByTag(kControlTagSell));
+    TControl* sellControl = static_cast<TControl*>(FindSubView(kControlTagSell));
     sellControl->Show(0, 1);
 
-    TControl* barControl = static_cast<TControl*>(this->ResolveControlByTag(kControlTagBar));
+    TControl* barControl = static_cast<TControl*>(FindSubView(kControlTagBar));
     if (barControl == 0) {
       FailNilPointerInUSmallViews(kAssertLineTradeSellZeroBar);
     }
     barControl->ViewEnable(0, 1);
-    this->SetMoveAmount(0);
+    SetMoveAmount(0);
     return;
   }
   default:
@@ -260,48 +257,45 @@ void TTradeCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
 }
 
 // FUNCTION: IMPERIALISM 0x00587900
-char TTradeCluster::IsTradeControlAtMinimum() {
+bool TTradeCluster::IsTradeControlAtMinimum() {
   if (g_pViewMgr->GetPendingTurnOverlayCode() > 3) {
-    return 0;
+    return false;
   }
-  TNumberText* sellControl = static_cast<TNumberText*>(this->ResolveControlByTag(kControlTagSell));
+  TNumberText* sellControl = static_cast<TNumberText*>(FindSubView(kControlTagSell));
   return sellControl->UpdateControlCachedIntFromWindowText() <= 0 ? 1 : 0;
 }
 
 // FUNCTION: IMPERIALISM 0x00587950
 int TTradeCluster::GetTradeSellControlValue() {
-  TNumberText* sellControl = static_cast<TNumberText*>(this->ResolveControlByTag(kControlTagSell));
+  TNumberText* sellControl = static_cast<TNumberText*>(FindSubView(kControlTagSell));
   return sellControl->UpdateControlCachedIntFromWindowText();
 }
 
 // FUNCTION: IMPERIALISM 0x00587980
-unsigned char TTradeCluster::IsSelectionAllowed() {
-  TPicture* bidControl = static_cast<TPicture*>(this->ResolveControlByTag(kControlTagCard));
+bool TTradeCluster::IsSelectionAllowed() {
+  TPicture* bidControl = static_cast<TPicture*>(FindSubView(kControlTagCard));
   if (bidControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineBidActionable);
   }
 
-  if (bidControl->glyphBase84 != kTradeBitmapBidStateA &&
-      bidControl->glyphBase84 != kTradeBitmapBidStateB) {
-    return 0;
+  if (bidControl->glyphBase != kTradeBitmapBidStateA &&
+      bidControl->glyphBase != kTradeBitmapBidStateB) {
+    return false;
   }
 
   bool actionable = bidControl->IsActionable();
-  if (!actionable) {
-    return 0;
-  }
-  return 1;
+  return actionable;
 }
 
 // FUNCTION: IMPERIALISM 0x00587a10
 int TTradeCluster::IsSellOffer() {
-  TPicture* offerControl = static_cast<TPicture*>(this->ResolveControlByTag(kControlTagOffr));
+  TPicture* offerControl = static_cast<TPicture*>(FindSubView(kControlTagOffr));
   if (offerControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineOfferActionable);
   }
 
-  if (offerControl->glyphBase84 != kTradeBitmapOfferStateA &&
-      offerControl->glyphBase84 != kTradeBitmapOfferStateB) {
+  if (offerControl->glyphBase != kTradeBitmapOfferStateA &&
+      offerControl->glyphBase != kTradeBitmapOfferStateB) {
     return 0;
   }
 
@@ -314,7 +308,7 @@ int TTradeCluster::IsSellOffer() {
 
 // FUNCTION: IMPERIALISM 0x00587aa0
 void TTradeCluster::DoControlAction() {
-  TPicture* bidControl = static_cast<TPicture*>(this->ResolveControlByTag(kControlTagCard));
+  TPicture* bidControl = static_cast<TPicture*>(FindSubView(kControlTagCard));
   if (bidControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineBidSecondary);
   }
@@ -338,8 +332,8 @@ void TTradeCluster::DoControlAction() {
 }
 
 // FUNCTION: IMPERIALISM 0x00587bb0
-void TTradeCluster::SetTradeBidControlBitmap() {
-  TPicture* bidControl = static_cast<TPicture*>(this->ResolveControlByTag(kControlTagCard));
+void TTradeCluster::ShowBidCard() {
+  TPicture* bidControl = static_cast<TPicture*>(FindSubView(kControlTagCard));
   if (bidControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineBidControl);
   }
@@ -354,15 +348,15 @@ void TTradeCluster::SetTradeBidControlBitmap() {
   CPoint size(0x41, 0x14);
   bidControl->Resize(size, true);
 
-  TView* greenControl = this->ResolveControlByTag(kControlTagGree);
+  TView* greenControl = FindSubView(kControlTagGree);
   if (greenControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineBidGree);
   }
-  TView* leftControl = this->ResolveControlByTag(kControlTagLeft);
+  TView* leftControl = FindSubView(kControlTagLeft);
   if (leftControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineBidLeft);
   }
-  TView* rightControl = this->ResolveControlByTag(kControlTagRght);
+  TView* rightControl = FindSubView(kControlTagRght);
   if (rightControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineBidRight);
   }
@@ -379,8 +373,8 @@ void TTradeCluster::SetTradeBidControlBitmap() {
 }
 
 // FUNCTION: IMPERIALISM 0x00587dd0
-void TTradeCluster::SetTradeOfferControlBitmap() {
-  TPicture* offerControl = static_cast<TPicture*>(this->ResolveControlByTag(kControlTagOffr));
+void TTradeCluster::ShowOfferCard() {
+  TPicture* offerControl = static_cast<TPicture*>(FindSubView(kControlTagOffr));
   if (offerControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineOfferControl);
   }
@@ -397,15 +391,15 @@ void TTradeCluster::SetTradeOfferControlBitmap() {
   CPoint layoutCaptureF0(0x73, 0);
   offerControl->Locate(layoutCaptureF0, true);
 
-  TView* greenControl = this->ResolveControlByTag(kControlTagGree);
+  TView* greenControl = FindSubView(kControlTagGree);
   if (greenControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineOfferGree);
   }
-  TView* leftControl = this->ResolveControlByTag(kControlTagLeft);
+  TView* leftControl = FindSubView(kControlTagLeft);
   if (leftControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineOfferLeft);
   }
-  TView* rightControl = this->ResolveControlByTag(kControlTagRght);
+  TView* rightControl = FindSubView(kControlTagRght);
   if (rightControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineOfferRight);
   }
@@ -422,8 +416,8 @@ void TTradeCluster::SetTradeOfferControlBitmap() {
 }
 
 // FUNCTION: IMPERIALISM 0x00588030
-void TTradeCluster::SetTradeOfferSecondaryBitmap() {
-  TPicture* offerControl = static_cast<TPicture*>(this->ResolveControlByTag(kControlTagOffr));
+void TTradeCluster::ShowOfferHandle() {
+  TPicture* offerControl = static_cast<TPicture*>(FindSubView(kControlTagOffr));
   if (offerControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineOfferSecondaryOffr);
   }
@@ -454,15 +448,15 @@ void TTradeCluster::SetTradeOfferSecondaryBitmap() {
     offerControl->Show(0, 1);
   }
 
-  TView* greenControl = this->ResolveControlByTag(kControlTagGree);
+  TView* greenControl = FindSubView(kControlTagGree);
   if (greenControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineOfferSecondaryGree);
   }
-  TView* leftControl = this->ResolveControlByTag(kControlTagLeft);
+  TView* leftControl = FindSubView(kControlTagLeft);
   if (leftControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineOfferSecondaryLeft);
   }
-  TView* rightControl = this->ResolveControlByTag(kControlTagRght);
+  TView* rightControl = FindSubView(kControlTagRght);
   if (rightControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineOfferSecondaryRight);
   }
@@ -482,22 +476,22 @@ void TTradeCluster::SetTradeOfferSecondaryBitmap() {
 void TTradeCluster::SetMoveAmount(short metricClampMax) {
   short activeNationSlot = g_pSimMgr->GetPlayerCountry();
   TGreatPower* activeNationState = g_apNationStates[activeNationSlot];
-  int tradeMetricValue = (int)activeNationState->GetStockpile(tradeMetricSlot);
+  int tradeMetricValue = activeNationState->GetStockpile(tradeMetricSlot);
   if (tradeMetricValue > metricClampMax) {
     tradeMetricValue = metricClampMax;
   }
 
-  TNumberText* sellControl = static_cast<TNumberText*>(this->ResolveControlByTag(kControlTagSell));
+  TNumberText* sellControl = static_cast<TNumberText*>(FindSubView(kControlTagSell));
   if (sellControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineUpdateSell);
   }
   sellControl->SetControlValue(tradeMetricValue, 1);
 
-  TAmtBar* barControl = static_cast<TAmtBar*>(this->ResolveControlByTag(kControlTagBar));
+  TAmtBar* barControl = static_cast<TAmtBar*>(FindSubView(kControlTagBar));
   if (barControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineUpdateBar);
   }
-  TView* greenControl = this->ResolveControlByTag(kControlTagGree);
+  TView* greenControl = FindSubView(kControlTagGree);
   if (greenControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineUpdateGree);
   }
@@ -507,14 +501,13 @@ void TTradeCluster::SetMoveAmount(short metricClampMax) {
     int barSteps = barControl->auxValueA;
     float barScale = 9999.0f;
     if (barSteps != 0) {
-      barScale = (float)barRange / (float)barSteps;
+      barScale = static_cast<float>(barRange) / static_cast<float>(barSteps);
     }
-    int scaledMetricValue = (int)((float)tradeMetricValue * barScale);
-    barControl->UpdateBarValuesAndRefresh(static_cast<short>(scaledMetricValue),
-                                          static_cast<short>(barRange));
+    short scaledMetricValue = static_cast<int>(static_cast<float>(tradeMetricValue) * barScale);
+    barControl->SetAmt(scaledMetricValue, static_cast<short>(barRange));
     return;
   }
 
-  barControl->UpdateBarValuesAndRefresh(0, static_cast<short>(barRange));
+  barControl->SetAmt(0, static_cast<short>(barRange));
   greenControl->Show(0, 1);
 }

@@ -147,6 +147,22 @@ impl GameState {
 
     /// Resolves the Armory and Shipyard orders after potential calculation.
     pub fn produce_city_units(&mut self, nation: MajorNationId) {
+        // TCity::ProduceUnits announces the ships before the build slots,
+        // but only launches them once those slots have finished.
+        let ship_slots = (0..enum_map::enum_len::<ShipOrderSlot>()).map(ShipOrderSlot::from_usize);
+        for slot in ship_slots.clone() {
+            let order = &self.nations.city(nation).orders.ships[slot];
+            if order.progress.quantity == 0 || order.ship_type == ShipType::NoShip {
+                continue;
+            }
+            let unit = if order.ship_type.firepower() == 0 {
+                ProducedUnit::Merchant(order.ship_type)
+            } else {
+                ProducedUnit::Warship(order.ship_type)
+            };
+            self.announce_later(nation, unit, order.progress.quantity);
+        }
+
         let mut civilian_qty = CivilianUnitTable::default();
         let military = {
             let city = self.nations.city_mut(nation);
@@ -170,7 +186,7 @@ impl GameState {
         for (unit_kind, quantity) in civilian_qty {
             self.produce_civilian_recruits(nation, unit_kind, quantity);
         }
-        for slot in (0..enum_map::enum_len::<ShipOrderSlot>()).map(ShipOrderSlot::from_usize) {
+        for slot in ship_slots {
             self.produce_ship_order(nation, slot);
         }
     }
@@ -225,19 +241,10 @@ impl GameState {
             .common
             .home_tile
             .expect("a city that launches a warship has a home tile");
+        // A newly built ship takes the first port in ordinal order.
         self.ocean
-            .zones
-            .iter()
-            .enumerate()
-            .find_map(|(index, kind)| {
-                let ZoneKind::PortZone(port) = kind else {
-                    return None;
-                };
-                (port.port_tile == home
-                    || port.zone.active_tile == Some(home)
-                    || port.zone.target_tile == Some(home))
-                .then(|| OceanZoneId::new(index as u16))
-            })
+            .port_zones()
+            .find_map(|(id, port)| port.contains_tile(home).then_some(id))
             .expect("a city that launches a warship has a port zone for its home tile")
     }
 
@@ -294,29 +301,28 @@ pub(crate) fn set_pending_action(
 mod tests {
     use super::*;
 
-    fn empty_zone() -> Zone {
-        Zone {
-            display_name: String::new(),
-            status_code: None,
-            target_tile: None,
-            seed_owner: None,
-            active_tile: None,
-            primary_neighbors: Vec::new(),
-            secondary_neighbors: Vec::new(),
-        }
-    }
-
     #[test]
-    fn launched_warship_uses_the_home_port_zone_not_zone_zero() {
+    fn launched_warship_uses_the_first_port_matching_home() {
         let mut state = crate::test_support::game_state();
         let home = TileId::new(1);
         state.ocean.zones = vec![
-            ZoneKind::Zone(empty_zone()),
+            ZoneKind::Zone(Zone::default()),
             ZoneKind::PortZone(PortZone {
-                zone: empty_zone(),
+                zone: Zone::default(),
                 port_tile: home,
             }),
+            ZoneKind::PortZone(PortZone {
+                zone: Zone {
+                    active_tile: Some(home),
+                    ..Zone::default()
+                },
+                port_tile: TileId::new(2),
+            }),
         ];
+        assert_eq!(
+            state.ocean.port_zone_for_tile(home),
+            Some(OceanZoneId::new(2))
+        );
         let nation = MajorNationId::new(0);
         state.nations.city_mut(nation).orders.ships[ShipOrderSlot::WarshipEarlyPrimary]
             .progress
@@ -328,6 +334,44 @@ mod tests {
         let (_, ship) = state.ships.first().expect("frigate was launched");
         assert_eq!(ship.ship_type, ShipType::Frigate);
         assert_eq!(ship.location, OceanZoneId::new(1));
+        assert_eq!(
+            state.pending.nations[nation].turn_summary,
+            [TurnSummary {
+                turn_tick: 1,
+                count: 1,
+                unit: ProducedUnit::Warship(ShipType::Frigate)
+            },]
+        );
+    }
+
+    #[test]
+    fn merchant_announcements_precede_recruitment_and_are_issued_once() {
+        let mut state = crate::test_support::game_state();
+        let nation = MajorNationId::new(0);
+        let orders = &mut state.nations.city_mut(nation).orders;
+        let merchant = &mut orders.ships[ShipOrderSlot::MerchantEarlyPrimary];
+        merchant.ship_type = ShipType::Trader;
+        merchant.progress.quantity = 3;
+        orders.civilian_recruitment[CivilianUnitKind::Miner].quantity = 1;
+
+        state.produce_city_units(nation);
+        state.produce_city_units(nation);
+
+        assert_eq!(
+            state.pending.nations[nation].turn_summary,
+            [
+                TurnSummary {
+                    turn_tick: 1,
+                    count: 1,
+                    unit: ProducedUnit::CivilianRecruit(CivilianUnitKind::Miner)
+                },
+                TurnSummary {
+                    turn_tick: 1,
+                    count: 3,
+                    unit: ProducedUnit::Merchant(ShipType::Trader)
+                },
+            ]
+        );
     }
 
     fn test_frigate(nation: MajorNationId) -> ShipState {

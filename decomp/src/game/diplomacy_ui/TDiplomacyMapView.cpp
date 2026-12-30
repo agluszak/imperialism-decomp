@@ -1,5 +1,5 @@
-// TDiplomacyMapView QuickDraw legend rendering slice.
-
+#include "game/nation_domain_types.h"
+#include "game/map_domain_types.h"
 #include "decomp_types.h"
 #include "game/ui_tags_common.h"
 #include "game/ui_tags_diplomacy.h"
@@ -74,8 +74,6 @@ DiplomacyMaskBufferRun::~DiplomacyMaskBufferRun() {
   delete[] maskBytes;
 }
 
-// Clamps `rect` inside `bounds`, preserving the rect's width/height.
-
 // FUNCTION: IMPERIALISM 0x004d5a90
 bool IsMaskPixelSetAndOnRegionEdge(int x, int y, DiplomacyMaskBufferRun* run, char edgeOnly) {
   bool isSet = run->IsMaskPixelSet(x, y);
@@ -95,10 +93,11 @@ bool IsMaskPixelSetAndOnRegionEdge(int x, int y, DiplomacyMaskBufferRun* run, ch
 }
 
 static inline void AssertActionButtonResolved(void* button) {
-  if (button == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUDiplomacyViews_00696AE0, 0x3a7);
+  if (button == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUDiplomacyViews, 0x3a7);
   }
 }
+
 // FUNCTION: IMPERIALISM 0x004f3a50
 void __cdecl ClampRectWithinBoundsPreservingSize(RECT* rect, RECT* bounds) {
   short width = static_cast<short>(rect->right) - static_cast<short>(rect->left);
@@ -129,10 +128,10 @@ IMPLEMENT_DYNCREATE(TDiplomacyMapView, TPicture)
 
 // FUNCTION: IMPERIALISM 0x004f3b80
 TDiplomacyMapView::TDiplomacyMapView() : TPicture() {
-  interactionModeAt94 = 0;
+  interactionMode = 0;
   frameRegionSelector = 0;
   selectedTerrainIndex = 0;
-  regionAt9c = 0;
+  region = 0;
   legendSurfaceMode = 6;
   stateFlag = 0;
   g_pAmbitApplication->cursorRegionInvalid = TRUE;
@@ -146,21 +145,21 @@ DiplomacyMaskBufferRun::DiplomacyMaskBufferRun() {
 // FUNCTION: IMPERIALISM 0x004f3d60
 void TDiplomacyMapView::DoPostCreate(int arg) {
   TView::DoPostCreate(arg);
-  BuildDiplomacyNationOverlayGeometryAndHitMasks();
-  InitializeDiplomacyMinisterActionControlsAndLabels();
+  CreateDrawGeometries();
+  PrepVariousSubviews();
   SetControlHoverHelpText(CString(g_szEmptyString), this);
 
   if (g_pSimMgr->mode == kGamePhaseDiplomacy) {
-    TView* endControl = ResolveControlByTag(kControlTagEnd);
-    if (endControl != nullptr) {
+    TView* endControl = FindSubView(kControlTagEnd);
+    if (endControl != NULL) {
       endControl->Free();
     }
-    TView* querControl = ResolveControlByTag(kControlTagQuer);
-    if (querControl != nullptr) {
+    TView* querControl = FindSubView(kControlTagQuer);
+    if (querControl != NULL) {
       querControl->Free();
     }
-    TView* topBControl = ResolveControlByTag(kControlTagTopB);
-    if (topBControl != nullptr) {
+    TView* topBControl = FindSubView(kControlTagTopB);
+    if (topBControl != NULL) {
       topBControl->Free();
     }
     SetPictureRsrcID(0x20d0, 1);
@@ -175,15 +174,15 @@ void TDiplomacyMapView::Close() {
 
 // FUNCTION: IMPERIALISM 0x004f3e60
 void TDiplomacyMapView::Free() {
-  if (regionAt9c != 0) {
-    DisposeRgn(regionAt9c);
+  if (region != 0) {
+    DisposeRgn(region);
   }
-  regionAt9c = 0;
+  region = 0;
   TView::Free();
 }
 
 // FUNCTION: IMPERIALISM 0x004f3ea0
-void TDiplomacyMapView::BuildDiplomacyNationOverlayGeometryAndHitMasks() {
+void TDiplomacyMapView::CreateDrawGeometries() {
   short labelWidths[23];
   short labelXs[23];
   short labelYs[23];
@@ -191,10 +190,10 @@ void TDiplomacyMapView::BuildDiplomacyNationOverlayGeometryAndHitMasks() {
   memset(labelXs, 0, sizeof(labelXs));
   memset(labelYs, 0, sizeof(labelYs));
 
-  regionAt9c = NewRgn();
-  for (short terrain = 0; terrain < 0x17; ++terrain) {
+  region = NewRgn();
+  for (short terrain = 0; terrain < 23; ++terrain) {
     if (g_apTerrainTypeDescriptorTable[terrain] != 0) {
-      UnionRgn(regionAt9c, g_pMacViewMgr->GetCountryRegion(terrain), regionAt9c);
+      UnionRgn(region, g_pMacViewMgr->GetCountryRegion(terrain), region);
     }
   }
 
@@ -203,23 +202,22 @@ void TDiplomacyMapView::BuildDiplomacyNationOverlayGeometryAndHitMasks() {
   mapViewportRect.right = 0x24d;
   mapViewportRect.bottom = 0x159;
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 10, 0x2b68);
+  ApplyTextStyle(0, 10, 0x2b68);
 
-  for (short nationIndex = 0; nationIndex < 0x17; ++nationIndex) {
+  for (short nationIndex = 0; nationIndex < kNationSlotCount; ++nationIndex) {
     DiplomacyMaskBufferRun* run = &maskRuns[nationIndex];
     RgnHandle nationRgn = g_pMacViewMgr->GetCountryRegion(nationIndex);
     (*nationRgn)->RefreshBoundingBox();
-    CopyRect(&run->boundsAt04, &(*nationRgn)->rgnBBox);
-    run->boundsAt04.right =
-        run->boundsAt04.left + (((run->boundsAt04.right - run->boundsAt04.left) + 7) >> 3) * 8;
+    CopyRect(&run->bounds, &(*nationRgn)->rgnBBox);
+    run->bounds.right = run->bounds.left + (((run->bounds.right - run->bounds.left) + 7) >> 3) * 8;
     delete[] run->maskBytes;
-    run->maskBytes = new unsigned char[(run->boundsAt04.right - run->boundsAt04.left) *
-                                       (run->boundsAt04.bottom - run->boundsAt04.top)];
+    run->maskBytes = new unsigned char[(run->bounds.right - run->bounds.left) *
+                                       (run->bounds.bottom - run->bounds.top)];
     unsigned char* mask = run->maskBytes;
-    for (int y = run->boundsAt04.top; y < run->boundsAt04.bottom; ++y) {
-      for (int x = run->boundsAt04.left; x < run->boundsAt04.right;) {
+    for (int y = run->bounds.top; y < run->bounds.bottom; ++y) {
+      for (int x = run->bounds.left; x < run->bounds.right;) {
         *mask = 0;
-        for (int bit = 1; bit < 0x100; bit *= 2) {
+        for (int bit = 1; bit < 256; bit *= 2) {
           CPoint probe;
           probe.x = x;
           probe.y = y;
@@ -238,11 +236,11 @@ void TDiplomacyMapView::BuildDiplomacyNationOverlayGeometryAndHitMasks() {
     TCountry* nation = g_apTerrainTypeDescriptorTable[nationIndex];
     if (nation != 0) {
       if (EmptyRgn(g_pMacViewMgr->GetCountryRegion(nationIndex)) == 0) {
-        short anchorTile = nation->GetOrComputeOverlayAnchorTileIndex();
-        int labelCenterX = (anchorTile % 0x6c) * 5 + 0x31;
-        int labelY = (anchorTile / 0x6c + 9) * 5;
-        nation->LoadNationDisplayNameSharedRefFromField8(&nationName);
-        short textWidth = MeasureTextExtentWithCachedQuickDrawStyle(&nationName);
+        short anchorTile = nation->GeopoliticalCenter();
+        int labelCenterX = (anchorTile % kStrategicMapColumns) * 5 + 0x31;
+        int labelY = (anchorTile / kStrategicMapColumns + 9) * 5;
+        nation->GetName(&nationName);
+        short textWidth = MeasureText(&nationName);
         labelY -= 6;
         labelWidths[nationIndex] = textWidth;
         short labelX = static_cast<short>(labelCenterX) - textWidth / 2;
@@ -287,7 +285,7 @@ void TDiplomacyMapView::BuildDiplomacyNationOverlayGeometryAndHitMasks() {
         labelRect->bottom = labelY + 0xc;
         ClampRectWithinBoundsPreservingSize(labelRect, &mapViewportRect);
 
-        CPoint labelProbe(labelCenterX, (anchorTile / 0x6c + 9) * 5 + 8);
+        CPoint labelProbe(labelCenterX, (anchorTile / kStrategicMapColumns + 9) * 5 + 8);
         RECT* hitRect = &nationTextHitRects[nationIndex];
         hitRect->left = labelCenterX - 8;
         hitRect->right = labelCenterX + 8;
@@ -300,8 +298,8 @@ void TDiplomacyMapView::BuildDiplomacyNationOverlayGeometryAndHitMasks() {
         }
         ClampRectWithinBoundsPreservingSize(hitRect, &mapViewportRect);
 
-        int markerX = (static_cast<short>(nation->homeTileIndex) % 0x6c) * 5;
-        int markerY = (static_cast<short>(nation->homeTileIndex) / 0x6c + 9) * 5;
+        int markerX = (static_cast<short>(nation->homeTileIndex) % kStrategicMapColumns) * 5;
+        int markerY = (static_cast<short>(nation->homeTileIndex) / kStrategicMapColumns + 9) * 5;
         RECT* anchorRect = &nationAnchorRects[nationIndex];
         anchorRect->left = markerX + 0x29;
         anchorRect->top = markerY - 8;
@@ -322,11 +320,11 @@ void TDiplomacyMapView::BuildDiplomacyNationOverlayGeometryAndHitMasks() {
     hitRect->bottom = 0;
   }
 
-  for (int tile = 0; tile < 0x180; ++tile) {
+  for (int tile = 0; tile < kProvinceCount; ++tile) {
     tileHasOwnerFlags[tile] = g_pDiplomacyTurnStateManager->pendingPolicyCodeMatrix[tile] != -1;
     short colX2;
     unsigned short row;
-    SplitTileIndexToHexRasterColumnX2AndRow(g_pGlobalMapState->cityScoreTable[tile].cityTileIndex04,
+    SplitTileIndexToHexRasterColumnX2AndRow(g_pGlobalMapState->cityScoreTable[tile].cityTileIndex,
                                             &colX2, &row);
     RECT* tileRect = &tileMarkerRects[tile];
     tileRect->left = (colX2 * 5) / 2 - 4 + mapViewportRect.left;
@@ -338,44 +336,44 @@ void TDiplomacyMapView::BuildDiplomacyNationOverlayGeometryAndHitMasks() {
   short activeNation = g_pSimMgr->GetPlayerCountry();
   selectedTerrainIndex = activeNation;
   frameRegionSelector = activeNation;
-  activeNationC2 = activeNation;
-  actionCodeBC = kDipActionInspectNation;
+  this->activeNation = activeNation;
+  actionCode = kDipActionInspectNation;
 }
 
 // FUNCTION: IMPERIALISM 0x004f4620
-void TDiplomacyMapView::InitializeDiplomacyMinisterActionControlsAndLabels() {
+void TDiplomacyMapView::PrepVariousSubviews() {
   CString text;
 
   for (int buttonIndex = 0; buttonIndex < 6; ++buttonIndex) {
-    TView* button = ResolveControlByTag(g_diplomacyActionButtonTagTable_00696960[buttonIndex]);
+    TView* button = FindSubView(g_diplomacyActionButtonTagTable[buttonIndex]);
     actionButtons[buttonIndex] = button;
     AssertActionButtonResolved(button);
   }
 
   TInfoPanelView* infoActionButton = static_cast<TInfoPanelView*>(actionButtons[0]);
-  infoActionButton->SetInfoCountry(activeNationC2);
+  infoActionButton->SetInfoCountry(activeNation);
   infoActionButton->Setup();
 
   for (short i = 0; i < 6; ++i) {
-    TView* hoverControl = ResolveControlByTag(g_aDiplomacyActionTopicTabTags[i]);
+    TView* hoverControl = FindSubView(g_aDiplomacyActionTopicTabTags[i]);
     g_pSimMgr->GetString(0x2733, static_cast<short>(i + 0x52), &text);
     SetControlHoverHelpText(text, hoverControl);
   }
 
   if (g_pSimMgr->mode == kGamePhaseDiplomacy) {
-    TView* trtyHover = ResolveControlByTag(g_aDiplomacyActionTopicTabTags[1]);
+    TView* trtyHover = FindSubView(g_aDiplomacyActionTopicTabTags[1]);
     g_pSimMgr->GetString(0x274a, 5, &text);
     SetControlHoverHelpTextAltEntry(text, trtyHover);
 
-    TView* granHover = ResolveControlByTag(g_aDiplomacyActionTopicTabTags[2]);
+    TView* granHover = FindSubView(g_aDiplomacyActionTopicTabTags[2]);
     SetControlHoverHelpTextAltEntry(CString(g_szEmptyString), granHover);
 
-    TView* tradHover = ResolveControlByTag(g_aDiplomacyActionTopicTabTags[3]);
+    TView* tradHover = FindSubView(g_aDiplomacyActionTopicTabTags[3]);
     SetControlHoverHelpTextAltEntry(CString(g_szEmptyString), tradHover);
   } else {
-    TView* offrControl = ResolveControlByTag(g_aDiplomacyActionTopicTabTags[5]);
+    TView* offrControl = FindSubView(g_aDiplomacyActionTopicTabTags[5]);
     SetControlHoverHelpText(CString(g_szEmptyString), offrControl);
-    offrControl->Locate(g_diplomacyPopupOffscreenPosition_006a3020, false);
+    offrControl->Locate(g_diplomacyPopupOffscreenPosition, false);
   }
 }
 
@@ -383,23 +381,22 @@ void TDiplomacyMapView::InitializeDiplomacyMinisterActionControlsAndLabels() {
 void TDiplomacyMapView::Draw(RECT* rectBuffer) {
   CString unusedScratch;
 
-  if (interactionModeAt94 == 1) {
-    RebuildDiplomacyLegendPaletteMode1AndBlit(frameRegionSelector, rectBuffer);
-  } else if (interactionModeAt94 == 2) {
-    RenderDiplomacyLegendSurfaceAndPresent(rectBuffer);
-  } else if (interactionModeAt94 == 4) {
-    RebuildDiplomacyLegendPaletteMode4AndBlit(frameRegionSelector, rectBuffer);
+  if (interactionMode == 1) {
+    ShowRelations(frameRegionSelector, rectBuffer);
+  } else if (interactionMode == 2) {
+    DrawCountries(rectBuffer);
+  } else if (interactionMode == 4) {
+    ShowTreaties(frameRegionSelector, rectBuffer);
   } else {
-    RenderDiplomacyLegendSurfaceAndPresent(rectBuffer);
+    DrawCountries(rectBuffer);
   }
 
   SetQuickDrawFillColor(0xffffff);
-  RgnHandle frameRegion =
-      g_pMacViewMgr->GetCountryRegion(static_cast<short>(frameRegionSelector));
+  RgnHandle frameRegion = g_pMacViewMgr->GetCountryRegion(frameRegionSelector);
   QDFrameRgn(frameRegion);
   SetQuickDrawFillColor(0);
 
-  if (interactionModeAt94 == 5) {
+  if (interactionMode == 5) {
     DrawVoteNuggets();
   }
   DrawIcons(rectBuffer);
@@ -410,13 +407,13 @@ void TDiplomacyMapView::DrawNames(const RECT* presentRect) {
   (void)presentRect; // ignored stack arg threaded through by the caller
   COLORREF styleForeground = 0;
   COLORREF styleShadow = 0;
-  InitializeUiTextStyleDescriptorAndApplyQuickDraw(0, 10, 0x2b68, 1);
+  SetTextStyleAndApply(0, 10, 0x2b68, 1);
   ResolveUiThemeColor(0x2b68, &styleForeground);
   ResolveUiThemeColor(0x2b6b, &styleShadow);
 
   for (int gp = 0; gp < 7; ++gp) {
     TCountry* terrain = g_apTerrainTypeDescriptorTable[gp];
-    if (terrain == nullptr) {
+    if (terrain == NULL) {
       continue;
     }
     RECT* labelRect = &nationLabelRects[gp];
@@ -430,7 +427,7 @@ void TDiplomacyMapView::DrawNames(const RECT* presentRect) {
       ResolveUiThemeColor(0x2b68, &styleForeground);
       ResolveUiThemeColor(0x2b6b, &styleShadow);
     } else {
-      terrain->LoadNationDisplayNameSharedRefFromField8(&label);
+      terrain->GetName(&label);
       ResolveUiThemeColor(0x2b67, &styleForeground);
       ResolveUiThemeColor(0x2b6f, &styleShadow);
     }
@@ -449,7 +446,7 @@ void TDiplomacyMapView::DrawNames(const RECT* presentRect) {
                                              0x2b72, 0x2b73, 0x2b74};
   for (int mn = 7; mn < 23; ++mn) {
     TCountry* terrain = g_apTerrainTypeDescriptorTable[mn];
-    if (terrain == nullptr) {
+    if (terrain == NULL) {
       continue;
     }
     RECT* labelRect = &nationLabelRects[mn];
@@ -463,7 +460,7 @@ void TDiplomacyMapView::DrawNames(const RECT* presentRect) {
       ResolveUiThemeColor(0x2b6b, &styleForeground);
       ResolveUiThemeColor(0x2b68, &styleShadow);
     } else if (code >= 100 && code < 200) {
-      terrain->LoadNationDisplayNameSharedRefFromField8(&label);
+      terrain->GetName(&label);
       ResolveUiThemeColor(0x2b67, &styleForeground);
       ResolveUiThemeColor(0x2b6f, &styleShadow);
     } else {
@@ -496,12 +493,12 @@ void TDiplomacyMapView::DrawNames(const RECT* presentRect) {
 void TDiplomacyMapView::DrawIcons(RECT* presentRect) {
   const short policyIconColumns[5] = {4, 3, 2, 0, 1};
 
-  if (interactionModeAt94 != 1 && interactionModeAt94 != 4 && interactionModeAt94 != 2) {
+  if (interactionMode != 1 && interactionMode != 4 && interactionMode != 2) {
     return;
   }
 
   RECT presentRectCopy = *presentRect;
-  for (short terrainIndex = 0; terrainIndex < 0x17; ++terrainIndex) {
+  for (short terrainIndex = 0; terrainIndex < 23; ++terrainIndex) {
     if (g_apTerrainTypeDescriptorTable[terrainIndex] == 0) {
       continue;
     }
@@ -512,24 +509,24 @@ void TDiplomacyMapView::DrawIcons(RECT* presentRect) {
       continue;
     }
 
-    bool boycottFlag = false;    // bVar3
-    bool offsetOverlayX = false; // bVar4
-    short iconOffset = -1;       // sVar9
+    bool boycottFlag = false;
+    bool offsetOverlayX = false;
+    short iconOffset = -1;
 
-    short compatValue = g_pDiplomacyTurnStateManager->GetEmbassyStatus(
-        frameRegionSelector, terrainIndex);
+    short compatValue =
+        g_pDiplomacyTurnStateManager->GetEmbassyStatus(frameRegionSelector, terrainIndex);
     if (compatValue != 0) {
-      short compatIconX = static_cast<short>((compatValue + 0x16) * 0x10);
+      short compatIconX = (compatValue + 0x16) * 16;
       RECT compatSrcRect = {compatIconX, 0, static_cast<int>(compatIconX + 0x10), 0x10};
       UpdatePaletteIndexWithDefaultFallback(0x10);
       SetQuickDrawFillColor(0);
-      BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas694[2]->GetBlitSurface(),
+      BlitRectWithOptionalTransparency(g_pMacViewMgr->tileOverlayStripWorlds[2]->GetBlitSurface(),
                                        g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                        &compatSrcRect, &nationAnchorRects[terrainIndex], 0x24, 0);
       UpdatePaletteIndexWithDefaultFallback(0x13);
     }
 
-    if (interactionModeAt94 == 4) {
+    if (interactionMode == 4) {
       if (g_pDiplomacyTurnStateManager->IsGreatPower(frameRegionSelector)) {
         short need = g_apNationStates[frameRegionSelector]->diplomacyPolicyByNation[terrainIndex];
         if (need == 0x133) {
@@ -541,19 +538,19 @@ void TDiplomacyMapView::DrawIcons(RECT* presentRect) {
               static_cast<short>(policyIconColumns[need - kDiplomacyProposalJoinEmpire] << 4);
         }
       }
-    } else if (interactionModeAt94 == 2) {
+    } else if (interactionMode == 2) {
       short relation =
-          g_apTerrainTypeDescriptorTable[frameRegionSelector]->needLevelByNation[terrainIndex];
+          g_apTerrainTypeDescriptorTable[frameRegionSelector]->tradePolicyByNation[terrainIndex];
       boycottFlag = (frameRegionSelector < 7) &&
                     (g_apNationStates[frameRegionSelector]->colonyBoycottFlags[terrainIndex] != 0);
       if (relation != 100) {
         for (short tier = 0; tier < 7; ++tier) {
           if (g_awDiplomacyTradePolicyIconValueTable[tier] == relation) {
-            iconOffset = static_cast<short>((tier + 5) * 0x10);
+            iconOffset = static_cast<short>((tier + 5) * 16);
           }
         }
         if (boycottFlag) {
-          if (relation == 300) {
+          if (relation == kTradePolicyBoycott) {
             iconOffset = 0x190;
             boycottFlag = false;
           } else {
@@ -561,7 +558,7 @@ void TDiplomacyMapView::DrawIcons(RECT* presentRect) {
           }
         }
       }
-    } else { // interactionModeAt94 == 1
+    } else { // interactionMode == 1
       if (g_pDiplomacyTurnStateManager->IsGreatPower(frameRegionSelector)) {
         short need = g_apNationStates[frameRegionSelector]->diplomacyGrantByNation[terrainIndex];
         if (need == 1000) {
@@ -592,7 +589,7 @@ void TDiplomacyMapView::DrawIcons(RECT* presentRect) {
       RECT iconSrcRect = {iconOffset, 0, static_cast<int>(iconOffset + 0x10), 0x10};
       UpdatePaletteIndexWithDefaultFallback(0x10);
       SetQuickDrawFillColor(0);
-      BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas694[2]->GetBlitSurface(),
+      BlitRectWithOptionalTransparency(g_pMacViewMgr->tileOverlayStripWorlds[2]->GetBlitSurface(),
                                        g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                        &iconSrcRect, hitRect, 0x24, 0);
       UpdatePaletteIndexWithDefaultFallback(0x13);
@@ -606,7 +603,7 @@ void TDiplomacyMapView::DrawIcons(RECT* presentRect) {
       }
       UpdatePaletteIndexWithDefaultFallback(0x10);
       SetQuickDrawFillColor(0);
-      BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas694[2]->GetBlitSurface(),
+      BlitRectWithOptionalTransparency(g_pMacViewMgr->tileOverlayStripWorlds[2]->GetBlitSurface(),
                                        g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                        &boycottSrcRect, &boycottDstRect, 0x24, 0);
       UpdatePaletteIndexWithDefaultFallback(0x13);
@@ -616,124 +613,118 @@ void TDiplomacyMapView::DrawIcons(RECT* presentRect) {
 
 // FUNCTION: IMPERIALISM 0x004f5410
 void TDiplomacyMapView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) {
-  (void)event;
-  (void)origin;
 
   CRect invalidRect;
   CRect recurringGrantRect;
   bool grantUpdated;
   bool policyUpdated;
-  eDipAction action = ResolveDiplomacyActionFromClickAndUpdateTarget(&point);
+  bool rejectAction = false;
+  bool clearAction = false;
+  bool refreshToolbar = false;
+  eDipAction action = GetAction(&point);
 
   switch (action) {
   case kDipActionJoinEmpire: {
-    if (g_apNationStates[selectedTerrainIndex]->diplomacyPolicyByNation[activeNationC2] ==
+    if (g_apNationStates[selectedTerrainIndex]->diplomacyPolicyByNation[activeNation] ==
         kDiplomacyProposalJoinEmpire) {
-      g_apNationStates[selectedTerrainIndex]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-          activeNationC2, -1);
+      g_apNationStates[selectedTerrainIndex]->SetDiplomacyPolicyTo(activeNation, -1);
       break;
     }
-    if (!g_pDiplomacyTurnStateManager->ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-            selectedTerrainIndex, activeNationC2, action)) {
-      goto reject_action;
+    if (!g_pDiplomacyTurnStateManager->IsActionAllowed(selectedTerrainIndex, activeNation,
+                                                       action)) {
+      rejectAction = true;
+      break;
     }
-    if (!CheckEntanglements(activeNationC2, action)) {
-      goto clear_action;
+    if (!CheckEntanglements(activeNation, action)) {
+      clearAction = true;
+      break;
     }
-    g_apNationStates[selectedTerrainIndex]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-        activeNationC2, kDiplomacyProposalJoinEmpire);
+    g_apNationStates[selectedTerrainIndex]->SetDiplomacyPolicyTo(activeNation,
+                                                                 kDiplomacyProposalJoinEmpire);
     break;
   }
   case kDipActionAlliance: {
-    if (g_apNationStates[selectedTerrainIndex]->diplomacyPolicyByNation[activeNationC2] ==
+    if (g_apNationStates[selectedTerrainIndex]->diplomacyPolicyByNation[activeNation] ==
         kDiplomacyProposalAlliance) {
-      g_apNationStates[selectedTerrainIndex]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-          activeNationC2, -1);
+      g_apNationStates[selectedTerrainIndex]->SetDiplomacyPolicyTo(activeNation, -1);
       break;
     }
-    if (!g_pDiplomacyTurnStateManager->ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-            selectedTerrainIndex, activeNationC2, action)) {
-      goto reject_action;
+    if (!g_pDiplomacyTurnStateManager->IsActionAllowed(selectedTerrainIndex, activeNation,
+                                                       action)) {
+      rejectAction = true;
+      break;
     }
-    if (!CheckEntanglements(activeNationC2, action)) {
-      goto clear_action;
+    if (!CheckEntanglements(activeNation, action)) {
+      clearAction = true;
+      break;
     }
-    g_apNationStates[selectedTerrainIndex]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-        activeNationC2, kDiplomacyProposalAlliance);
+    g_apNationStates[selectedTerrainIndex]->SetDiplomacyPolicyTo(activeNation,
+                                                                 kDiplomacyProposalAlliance);
     break;
   }
   case kDipActionNonAggressionPact: {
-    if (g_apNationStates[selectedTerrainIndex]->diplomacyPolicyByNation[activeNationC2] ==
+    if (g_apNationStates[selectedTerrainIndex]->diplomacyPolicyByNation[activeNation] ==
         kDiplomacyProposalNonAggressionPact) {
-      g_apNationStates[selectedTerrainIndex]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-          activeNationC2, -1);
+      g_apNationStates[selectedTerrainIndex]->SetDiplomacyPolicyTo(activeNation, -1);
       break;
     }
-    if (!g_pDiplomacyTurnStateManager->ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-            selectedTerrainIndex, activeNationC2, action)) {
-      goto reject_action;
+    if (!g_pDiplomacyTurnStateManager->IsActionAllowed(selectedTerrainIndex, activeNation,
+                                                       action)) {
+      rejectAction = true;
+      break;
     }
-    g_apNationStates[selectedTerrainIndex]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-        activeNationC2, kDiplomacyProposalNonAggressionPact);
+    g_apNationStates[selectedTerrainIndex]->SetDiplomacyPolicyTo(
+        activeNation, kDiplomacyProposalNonAggressionPact);
     break;
   }
   case kDipActionPeaceTreaty: {
-    if (g_apNationStates[selectedTerrainIndex]->diplomacyPolicyByNation[activeNationC2] ==
+    if (g_apNationStates[selectedTerrainIndex]->diplomacyPolicyByNation[activeNation] ==
         kDiplomacyProposalPeaceTreaty) {
-      g_apNationStates[selectedTerrainIndex]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-          activeNationC2, -1);
+      g_apNationStates[selectedTerrainIndex]->SetDiplomacyPolicyTo(activeNation, -1);
       break;
     }
-    if (!g_pDiplomacyTurnStateManager->ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-            selectedTerrainIndex, activeNationC2, action)) {
-      goto reject_action;
+    if (!g_pDiplomacyTurnStateManager->IsActionAllowed(selectedTerrainIndex, activeNation,
+                                                       action)) {
+      rejectAction = true;
+      break;
     }
-    g_apNationStates[selectedTerrainIndex]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-        activeNationC2, kDiplomacyProposalPeaceTreaty);
+    g_apNationStates[selectedTerrainIndex]->SetDiplomacyPolicyTo(activeNation,
+                                                                 kDiplomacyProposalPeaceTreaty);
     break;
   }
   case kDipActionDeclareWar: {
-    if (g_apNationStates[selectedTerrainIndex]->diplomacyPolicyByNation[activeNationC2] ==
+    if (g_apNationStates[selectedTerrainIndex]->diplomacyPolicyByNation[activeNation] ==
         kDiplomacyProposalDeclareWar) {
-      g_apNationStates[selectedTerrainIndex]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-          activeNationC2, -1);
+      g_apNationStates[selectedTerrainIndex]->SetDiplomacyPolicyTo(activeNation, -1);
       break;
     }
-    if (!g_pDiplomacyTurnStateManager->ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-            selectedTerrainIndex, activeNationC2, action)) {
-      goto reject_action;
+    if (!g_pDiplomacyTurnStateManager->IsActionAllowed(selectedTerrainIndex, activeNation,
+                                                       action)) {
+      rejectAction = true;
+      break;
     }
-    g_apNationStates[selectedTerrainIndex]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-        activeNationC2, kDiplomacyProposalDeclareWar);
+    g_apNationStates[selectedTerrainIndex]->SetDiplomacyPolicyTo(activeNation,
+                                                                 kDiplomacyProposalDeclareWar);
     break;
   }
   case kDipActionOneTimeGrant: {
-    if (g_apNationStates[selectedTerrainIndex]->diplomacyGrantByNation[activeNationC2] ==
+    if (g_apNationStates[selectedTerrainIndex]->diplomacyGrantByNation[activeNation] ==
         g_awDiplomacyGrantValueTable[selectedGrantRow]) {
-      grantUpdated =
-          g_apNationStates[selectedTerrainIndex]->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(
-              activeNationC2, -1);
+      grantUpdated = g_apNationStates[selectedTerrainIndex]->SetGrantPolicyTo(activeNation, -1);
     } else {
-      if (!g_pDiplomacyTurnStateManager->ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-              selectedTerrainIndex, activeNationC2, action)) {
-        goto reject_one_time_validation;
+      if (!g_pDiplomacyTurnStateManager->IsActionAllowed(selectedTerrainIndex, activeNation,
+                                                         action)) {
+        rejectAction = true;
+        break;
       }
-      grantUpdated =
-          g_apNationStates[selectedTerrainIndex]->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(
-              activeNationC2, g_awDiplomacyGrantValueTable[selectedGrantRow]);
+      grantUpdated = g_apNationStates[selectedTerrainIndex]->SetGrantPolicyTo(
+          activeNation, g_awDiplomacyGrantValueTable[selectedGrantRow]);
       if (!grantUpdated) {
         g_pDiplomacyTurnStateManager->proposalArrayMode = 0x17;
-        ShowDiplomacyActionRejectedNotice();
-        action = kDipActionNone;
-        goto finish_one_time_grant;
+        rejectAction = true;
+        break;
       }
     }
-    goto finish_one_time_grant;
-  reject_one_time_validation:
-    ShowDiplomacyActionRejectedNotice();
-    action = kDipActionNone;
-    grantUpdated = false;
-  finish_one_time_grant:
     if (!grantUpdated) {
       break;
     }
@@ -742,36 +733,28 @@ void TDiplomacyMapView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoi
     invalidRect.right = 0xe6;
     invalidRect.bottom = 0x190;
     InvalidateCityDialogRectRegion(&invalidRect, 1);
-    goto refresh_toolbar;
+    refreshToolbar = true;
+    break;
   }
   case kDipActionRecurringGrant: {
-    short grantValue = static_cast<short>(g_awDiplomacyGrantValueTable[selectedGrantRow] | 0x4000);
-    if (g_apNationStates[selectedTerrainIndex]->diplomacyGrantByNation[activeNationC2] ==
+    short grantValue = g_awDiplomacyGrantValueTable[selectedGrantRow] | 0x4000;
+    if (g_apNationStates[selectedTerrainIndex]->diplomacyGrantByNation[activeNation] ==
         grantValue) {
-      grantUpdated =
-          g_apNationStates[selectedTerrainIndex]->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(
-              activeNationC2, -1);
+      grantUpdated = g_apNationStates[selectedTerrainIndex]->SetGrantPolicyTo(activeNation, -1);
     } else {
-      if (!g_pDiplomacyTurnStateManager->ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-              selectedTerrainIndex, activeNationC2, action)) {
-        goto reject_recurring_validation;
+      if (!g_pDiplomacyTurnStateManager->IsActionAllowed(selectedTerrainIndex, activeNation,
+                                                         action)) {
+        rejectAction = true;
+        break;
       }
       grantUpdated =
-          g_apNationStates[selectedTerrainIndex]->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(
-              activeNationC2, grantValue);
+          g_apNationStates[selectedTerrainIndex]->SetGrantPolicyTo(activeNation, grantValue);
       if (!grantUpdated) {
         g_pDiplomacyTurnStateManager->proposalArrayMode = 0x17;
-        ShowDiplomacyActionRejectedNotice();
-        action = kDipActionNone;
-        goto finish_recurring_grant;
+        rejectAction = true;
+        break;
       }
     }
-    goto finish_recurring_grant;
-  reject_recurring_validation:
-    ShowDiplomacyActionRejectedNotice();
-    action = kDipActionNone;
-    grantUpdated = false;
-  finish_recurring_grant:
     if (!grantUpdated) {
       break;
     }
@@ -780,46 +763,43 @@ void TDiplomacyMapView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoi
     recurringGrantRect.right = 0xe6;
     recurringGrantRect.bottom = 0x190;
     InvalidateCityDialogRectRegion(&recurringGrantRect, 1);
-    goto refresh_toolbar;
+    refreshToolbar = true;
+    break;
   }
   case kDipActionTradeSubsidy:
   case kDipActionTradePolicy:
   case kDipActionBoycott: {
-    if (!g_pDiplomacyTurnStateManager->ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-            selectedTerrainIndex, activeNationC2, action)) {
-      goto reject_action;
+    if (!g_pDiplomacyTurnStateManager->IsActionAllowed(selectedTerrainIndex, activeNation,
+                                                       action)) {
+      rejectAction = true;
+      break;
     }
 
-    if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0 || activeNationC2 < 7) {
+    if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0 || activeNation < kMajorNationCount) {
       short policyValue = g_awDiplomacyTradePolicyIconValueTable[selectedGrantRow];
-      if (g_apNationStates[selectedTerrainIndex]->needLevelByNation[activeNationC2] ==
+      if (g_apNationStates[selectedTerrainIndex]->tradePolicyByNation[activeNation] ==
           policyValue) {
-        g_apNationStates[selectedTerrainIndex]->SetTradePolicyTo(activeNationC2, 100);
+        g_apNationStates[selectedTerrainIndex]->SetTradePolicyTo(activeNation, kTradePolicyNormal);
       } else {
-        g_apNationStates[selectedTerrainIndex]->SetTradePolicyTo(activeNationC2, policyValue);
+        g_apNationStates[selectedTerrainIndex]->SetTradePolicyTo(activeNation, policyValue);
       }
     } else {
-      g_apNationStates[selectedTerrainIndex]->SetTradePolicyTo(activeNationC2, 100);
+      g_apNationStates[selectedTerrainIndex]->SetTradePolicyTo(activeNation, kTradePolicyNormal);
       for (int policyIndex = 0; policyIndex < 6; ++policyIndex) {
-        if (g_pDiplomacyTurnStateManager->GetFavoriteTradePartner(activeNationC2) ==
+        if (g_pDiplomacyTurnStateManager->GetFavoriteTradePartner(activeNation) ==
             selectedTerrainIndex) {
           break;
         }
         g_apNationStates[selectedTerrainIndex]->SetTradePolicyTo(
-            activeNationC2, g_awDiplomacyTradePolicyIconValueTable[policyIndex]);
+            activeNation, g_awDiplomacyTradePolicyIconValueTable[policyIndex]);
       }
     }
     break;
   }
-  reject_action:
-    ShowDiplomacyActionRejectedNotice();
-  clear_action:
-    action = kDipActionNone;
-    break;
   case kDipActionInspectNation: {
-    if (frameRegionSelector != activeNationC2) {
-      frameRegionSelector = activeNationC2;
-      static_cast<TInfoPanelView*>(actionButtons[0])->SetInfoCountry(activeNationC2);
+    if (frameRegionSelector != activeNation) {
+      frameRegionSelector = activeNation;
+      static_cast<TInfoPanelView*>(actionButtons[0])->SetInfoCountry(activeNation);
       static_cast<TInfoPanelView*>(actionButtons[0])->Setup();
       legendSurfaceMode = 6;
       InvalidateCityDialogRectRegion(&mapViewportRect, 1);
@@ -827,79 +807,73 @@ void TDiplomacyMapView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoi
     break;
   }
   case kDipActionBuildEmbassy: {
-    if (g_apNationStates[selectedTerrainIndex]->diplomacyPolicyByNation[activeNationC2] ==
+    if (g_apNationStates[selectedTerrainIndex]->diplomacyPolicyByNation[activeNation] ==
         kDiplomacyProposalBuildEmbassy) {
       policyUpdated =
-          g_apNationStates[selectedTerrainIndex]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-              activeNationC2, -1);
+          g_apNationStates[selectedTerrainIndex]->SetDiplomacyPolicyTo(activeNation, -1);
     } else {
-      if (!g_pDiplomacyTurnStateManager->ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-              selectedTerrainIndex, activeNationC2, action)) {
-        goto reject_policy_action;
+      if (!g_pDiplomacyTurnStateManager->IsActionAllowed(selectedTerrainIndex, activeNation,
+                                                         action)) {
+        rejectAction = true;
+        break;
       }
-      policyUpdated =
-          g_apNationStates[selectedTerrainIndex]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-              activeNationC2, kDiplomacyProposalBuildEmbassy);
+      policyUpdated = g_apNationStates[selectedTerrainIndex]->SetDiplomacyPolicyTo(
+          activeNation, kDiplomacyProposalBuildEmbassy);
     }
-    goto finish_policy_update;
+    refreshToolbar = policyUpdated;
+    break;
   }
   case kDipActionBuildConsulate: {
-    if (g_apNationStates[selectedTerrainIndex]->diplomacyPolicyByNation[activeNationC2] ==
+    if (g_apNationStates[selectedTerrainIndex]->diplomacyPolicyByNation[activeNation] ==
         kDiplomacyProposalBuildConsulate) {
       policyUpdated =
-          g_apNationStates[selectedTerrainIndex]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-              activeNationC2, -1);
+          g_apNationStates[selectedTerrainIndex]->SetDiplomacyPolicyTo(activeNation, -1);
     } else {
-      if (!g_pDiplomacyTurnStateManager->ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-              selectedTerrainIndex, activeNationC2, action)) {
-        goto reject_policy_action;
+      if (!g_pDiplomacyTurnStateManager->IsActionAllowed(selectedTerrainIndex, activeNation,
+                                                         action)) {
+        rejectAction = true;
+        break;
       }
-      policyUpdated =
-          g_apNationStates[selectedTerrainIndex]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-              activeNationC2, kDiplomacyProposalBuildConsulate);
+      policyUpdated = g_apNationStates[selectedTerrainIndex]->SetDiplomacyPolicyTo(
+          activeNation, kDiplomacyProposalBuildConsulate);
     }
-    goto finish_policy_update;
-  }
-  reject_policy_action:
-    ShowDiplomacyActionRejectedNotice();
-    action = kDipActionNone;
-    policyUpdated = false;
-  finish_policy_update:
-    if (policyUpdated) {
-      goto refresh_toolbar;
-    }
+    refreshToolbar = policyUpdated;
     break;
+  }
   case kDipActionLinkTradePolicy: {
-    TCountry* targetNation = g_apTerrainTypeDescriptorTable[activeNationC2];
+    TCountry* targetNation = g_apTerrainTypeDescriptorTable[activeNation];
     short controllingNation = targetNation->encodedNationSlot;
     if (controllingNation >= 200) {
-      controllingNation = static_cast<short>(controllingNation - 200);
+      controllingNation -= 200;
     } else if (controllingNation >= 100) {
-      controllingNation = static_cast<short>(controllingNation - 100);
+      controllingNation -= 100;
     } else {
       controllingNation = targetNation->nationSlot;
     }
     if (controllingNation != selectedTerrainIndex) {
       TGreatPower* sourceNation = g_apNationStates[selectedTerrainIndex];
-      sourceNation->SetDiplomacyColonyBoycottFlagForTargetAndRefreshMinorNations(
-          activeNationC2, sourceNation->colonyBoycottFlags[activeNationC2] == 0);
+      sourceNation->TellColoniesToBoycott(activeNation,
+                                          sourceNation->colonyBoycottFlags[activeNation] == 0);
     }
     break;
   }
   default:
     break;
   }
-  goto finalize_action;
 
-refresh_toolbar: {
-  TToolBarCluster* toolbar = static_cast<TToolBarCluster*>(ResolveControlByTag(kControlTagTool));
-  toolbar->AssertValid();
-  toolbar->UpdateControlTagTreaTextFromNationAndMapContext(g_pSimMgr->GetPlayerCountry());
-}
-
-finalize_action:
-  if (action != kDipActionNone && activeNationC2 != -1) {
-    invalidRect = nationTextHitRects[activeNationC2];
+  if (rejectAction) {
+    ShowDiplomacyActionRejectedNotice();
+  }
+  if (rejectAction || clearAction) {
+    action = kDipActionNone;
+  }
+  if (refreshToolbar) {
+    TToolBarCluster* toolbar = static_cast<TToolBarCluster*>(FindSubView(kControlTagTool));
+    toolbar->AssertValid();
+    toolbar->SetReadouts(g_pSimMgr->GetPlayerCountry());
+  }
+  if (action != kDipActionNone && activeNation != -1) {
+    invalidRect = nationTextHitRects[activeNation];
     invalidRect.right += 0x10;
     g_pSfxPlaybackSystem->PlaySoundEffect(4000, 0, 1);
     InvalidateCityDialogRectRegion(&invalidRect, 1);
@@ -907,15 +881,15 @@ finalize_action:
 }
 
 // FUNCTION: IMPERIALISM 0x004f5e00
-eDipAction TDiplomacyMapView::ResolveDiplomacyActionFromClickAndUpdateTarget(CPoint* clickPoint) {
+eDipAction TDiplomacyMapView::GetAction(CPoint* clickPoint) {
 #ifdef IMPERIALISM_RUNTIME_TESTS
   if (g_runtimeSemanticDiplomacyNation >= 0) {
     int terrainIndex = g_runtimeSemanticDiplomacyNation;
-    activeNationC2 = static_cast<short>(terrainIndex);
-    if (actionCodeBC != kDipActionInspectNation && terrainIndex == selectedTerrainIndex) {
+    activeNation = static_cast<short>(terrainIndex);
+    if (actionCode != kDipActionInspectNation && terrainIndex == selectedTerrainIndex) {
       return kDipActionSelectedNation;
     }
-    return actionCodeBC;
+    return actionCode;
   }
 #endif
   static CRect diplomacyHitBounds;
@@ -929,46 +903,40 @@ eDipAction TDiplomacyMapView::ResolveDiplomacyActionFromClickAndUpdateTarget(CPo
   if (PtInRect(&diplomacyHitBounds, *clickPoint) == 0) {
     return kDipActionNone;
   }
-  if (interactionModeAt94 == 5) {
+  if (interactionMode == 5) {
     return kDipActionNone;
   }
 
-  CPoint localPoint = this->ViewToQDPt(clickPoint);
+  CPoint localPoint = ViewToQDPt(clickPoint);
 
-  int terrainIndex = 0;
-  do {
+  int terrainIndex;
+  for (terrainIndex = 0; terrainIndex < kNationSlotCount; ++terrainIndex) {
     if (g_apTerrainTypeDescriptorTable[terrainIndex] != 0) {
-      char hit =
-          g_pMacViewMgr->PtInCountry(&localPoint, static_cast<short>(terrainIndex));
+      char hit = g_pMacViewMgr->PtInCountry(&localPoint, static_cast<short>(terrainIndex));
       if (hit != 0) {
         break;
       }
     }
-    terrainIndex += 1;
-  } while (terrainIndex < kNationSlotCount);
+  }
 
   eDipAction action = kDipActionNone;
   if (terrainIndex < kNationSlotCount) {
-    action = actionCodeBC;
-    activeNationC2 = static_cast<short>(terrainIndex);
+    action = actionCode;
+    activeNation = static_cast<short>(terrainIndex);
     if (action != kDipActionInspectNation && terrainIndex == selectedTerrainIndex) {
       return kDipActionSelectedNation;
     }
   } else {
-    activeNationC2 = -1;
+    activeNation = -1;
   }
   return action;
 }
 
 // FUNCTION: IMPERIALISM 0x004f5f90
-void TDiplomacyMapView::DoSetCursor(CPoint* point, RgnHandle hitArg) {
-  (void)point;
-  (void)hitArg;
-}
+void TDiplomacyMapView::DoSetCursor(CPoint* point, RgnHandle hitArg) {}
 
 // FUNCTION: IMPERIALISM 0x004f5fb0
-void TDiplomacyMapView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* clickPoint,
-                                                                            RgnHandle dispatchArg) {
+void TDiplomacyMapView::AdjustCursor(CPoint* clickPoint, RgnHandle dispatchArg) {
   CPoint localPoint;
   localPoint.x = clickPoint->x;
   localPoint.y = clickPoint->y;
@@ -995,8 +963,7 @@ void TDiplomacyMapView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoi
   bool hit = false;
   do {
     if (g_apTerrainTypeDescriptorTable[static_cast<short>(hitIndex)] != 0) {
-      char regionHit =
-          g_pMacViewMgr->PtInCountry(&localPoint, static_cast<short>(hitIndex));
+      char regionHit = g_pMacViewMgr->PtInCountry(&localPoint, static_cast<short>(hitIndex));
       if (regionHit != 0) {
         hit = true;
         break;
@@ -1008,10 +975,9 @@ void TDiplomacyMapView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoi
   HCURSOR hCursor;
   bool applyCursor = false;
   if (hit) {
-    eDipAction action = ResolveDiplomacyActionFromClickAndUpdateTarget(clickPoint);
+    eDipAction action = GetAction(clickPoint);
     bool valid =
-        g_pDiplomacyTurnStateManager->ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode(
-            selectedTerrainIndex, activeNationC2, action);
+        g_pDiplomacyTurnStateManager->IsActionAllowed(selectedTerrainIndex, activeNation, action);
 
     short cursorId;
     if (!valid) {
@@ -1020,14 +986,14 @@ void TDiplomacyMapView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoi
       cursorId = cursorIdsByAction[action];
       if (action == kDipActionTradeSubsidy || action == kDipActionOneTimeGrant ||
           action == kDipActionRecurringGrant) {
-        cursorId = static_cast<short>(cursorId + selectedGrantRow);
+        cursorId += selectedGrantRow;
       }
     }
-    currentCursorResourceId52A = cursorId;
+    currentCursorResourceId = cursorId;
     hCursor = g_pViewMgr->turnEventCursors[cursorId - TViewMgr::kCursorResourceIdBase];
     applyCursor = true;
-  } else if (currentCursorResourceId52A != 0x41b) {
-    currentCursorResourceId52A = 0x41b;
+  } else if (currentCursorResourceId != 0x41b) {
+    currentCursorResourceId = 0x41b;
     hCursor = g_pViewMgr->turnEventCursors[0x41b - TViewMgr::kCursorResourceIdBase];
     applyCursor = true;
   }
@@ -1036,14 +1002,14 @@ void TDiplomacyMapView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoi
     SetCursor(hCursor);
   }
 
-  TControl::HandleCursorHoverSelectionByChildHitTestAndFallback(clickPoint, dispatchArg);
+  TControl::AdjustCursor(clickPoint, dispatchArg);
 }
 
 // FUNCTION: IMPERIALISM 0x004f6170
-void TDiplomacyMapView::RenderDiplomacyLegendSurfaceAndPresent(RECT* presentRect) {
+void TDiplomacyMapView::DrawCountries(RECT* presentRect) {
   CTemporaryRegion surface;
   CRect bounds;
-  QueryBounds(&bounds);
+  GetFrame(&bounds);
 
   if (legendSurfaceMode != 0) {
     COLORREF savedBackgroundColor = g_pActiveQuickDrawSurfaceContext->blitSurface.backgroundColor;
@@ -1061,14 +1027,13 @@ void TDiplomacyMapView::RenderDiplomacyLegendSurfaceAndPresent(RECT* presentRect
     TPicture::Draw(presentRect);
 
     TCountry** terrainDescriptors = g_apTerrainTypeDescriptorTable;
-    short terrainIndex = 0;
-    do {
+    short terrainIndex;
+    for (terrainIndex = 0; terrainIndex < 7; ++terrainIndex) {
       if (*terrainDescriptors != 0) {
-        this->BlitDiplomacyMapEventPaletteMaskToSurface(terrainIndex, terrainIndex + 0x258);
+        FillRegionWithPict(terrainIndex, terrainIndex + 0x258);
       }
-      terrainIndex = static_cast<short>(terrainIndex + 1);
-      terrainDescriptors = terrainDescriptors + 1;
-    } while (terrainIndex < 7);
+      ++terrainDescriptors;
+    }
 
     g_pViewMgr->SetForeColor(0x3f);
 
@@ -1076,10 +1041,10 @@ void TDiplomacyMapView::RenderDiplomacyLegendSurfaceAndPresent(RECT* presentRect
     terrainDescriptors = g_apTerrainTypeDescriptorTable + 7;
     do {
       if (*terrainDescriptors != 0) {
-        this->BlitDiplomacyMapEventPaletteMaskToSurface(terrainIndex, 0x2bb);
+        FillRegionWithPict(terrainIndex, 0x2bb);
       }
-      terrainIndex = static_cast<short>(terrainIndex + 1);
-      terrainDescriptors = terrainDescriptors + 1;
+      ++terrainIndex;
+      ++terrainDescriptors;
     } while (terrainIndex < 0x17);
 
     SetQuickDrawFillColor(0);
@@ -1105,26 +1070,24 @@ void TDiplomacyMapView::RenderDiplomacyLegendSurfaceAndPresent(RECT* presentRect
   }
 
   SetQuickDrawFillColor(0xffffff);
-  RgnHandle frameRegion =
-      g_pMacViewMgr->GetCountryRegion(static_cast<short>(frameRegionSelector));
+  RgnHandle frameRegion = g_pMacViewMgr->GetCountryRegion(frameRegionSelector);
   QDFrameRgn(frameRegion);
   SetQuickDrawFillColor(0);
 }
 
 // FUNCTION: IMPERIALISM 0x004f6440
-void TDiplomacyMapView::BuildCombinedTerrainTypeRegionMaskAndDispatch() {
+void TDiplomacyMapView::InvalidateCountries() {
   RgnHandle region = NewRgn();
 
   short terrainIndex = 0;
   TCountry** terrainDescriptors = g_apTerrainTypeDescriptorTable;
   do {
     if (*terrainDescriptors != 0) {
-      RgnHandle frameRegion =
-          g_pMacViewMgr->GetCountryRegion(static_cast<short>(terrainIndex));
+      RgnHandle frameRegion = g_pMacViewMgr->GetCountryRegion(terrainIndex);
       UnionRgn(region, frameRegion, region);
     }
-    terrainIndex = static_cast<short>(terrainIndex + 1);
-    terrainDescriptors = terrainDescriptors + 1;
+    ++terrainIndex;
+    ++terrainDescriptors;
   } while (terrainIndex < 0x17);
 
   ForwardMapViewVirtualC4IfPresent(region);
@@ -1132,8 +1095,7 @@ void TDiplomacyMapView::BuildCombinedTerrainTypeRegionMaskAndDispatch() {
 }
 
 // FUNCTION: IMPERIALISM 0x004f64c0
-void TDiplomacyMapView::RebuildDiplomacyLegendPaletteMode4AndBlit(int activeNationSlot,
-                                                                  const RECT* presentRect) {
+void TDiplomacyMapView::ShowTreaties(int activeNationSlot, const RECT* presentRect) {
   TQuickDrawSurfaceContext* previousSurface = 0;
   CPoint maskOrigin;
   int contextFlags = 0;
@@ -1148,21 +1110,19 @@ void TDiplomacyMapView::RebuildDiplomacyLegendPaletteMode4AndBlit(int activeNati
     SetGWorld(g_pPrimaryRenderSurfaceContext, contextFlags);
     LockPixels(GetGWorldPixMap(g_pPrimaryRenderSurfaceContext));
 
-    short nationIndex = 0;
-    do {
-      int eventCode;
+    for (short nationIndex = 0; nationIndex < kNationSlotCount; ++nationIndex) {
+      short eventCode;
       if (nationIndex == static_cast<short>(activeNationSlot)) {
         eventCode = 0x40;
       } else {
         DiplomacyRelationshipStorage relationship =
-            g_pDiplomacyTurnStateManager->GetNationPairDiplomacyRelationCode(activeNationSlot,
-                                                                             nationIndex);
+            g_pDiplomacyTurnStateManager->GetTreatyStatus(activeNationSlot, nationIndex);
         eventCode = g_aDiplomacyRelationPaletteColorCodes[relationship];
       }
 
       maskOrigin.x = 0;
       maskOrigin.y = 0;
-      QuickDrawPaletteIndex paletteIndex = g_pViewMgr->GetColor(static_cast<short>(eventCode));
+      QuickDrawPaletteIndex paletteIndex = g_pViewMgr->GetColor(eventCode);
       maskRuns[nationIndex].BlitMonochromeMaskBytePatternToSurface(
           &g_pActiveQuickDrawSurfaceContext->blitSurface, static_cast<short>(paletteIndex),
           &maskOrigin, true);
@@ -1170,9 +1130,7 @@ void TDiplomacyMapView::RebuildDiplomacyLegendPaletteMode4AndBlit(int activeNati
       int packedColor = g_pViewMgr->GetColor(0x3f);
       packedColorRuns[nationIndex].AppendPackedColorDword(
           g_pActiveQuickDrawSurfaceContext->blitSurface.pixelBits, packedColor);
-
-      nationIndex = static_cast<short>(nationIndex + 1);
-    } while (nationIndex < 0x17);
+    }
 
     DrawNames(presentRect);
     legendSurfaceMode = 4;
@@ -1196,27 +1154,27 @@ void DiplomacyMaskBufferRun::BlitMonochromeMaskBytePatternToSurface(TQuickDrawBl
   }
 
   int rowStride = surface->stride;
-  unsigned int row = boundsAt04.top;
+  unsigned int row = bounds.top;
   unsigned char* destCursor;
   int rowAdvance;
   if (!flipVertical) {
-    destCursor = surface->pixelBits + (origin->y + row) * rowStride + origin->x + boundsAt04.left;
-    rowAdvance = boundsAt04.left + (rowStride - boundsAt04.right);
+    destCursor = surface->pixelBits + (origin->y + row) * rowStride + origin->x + bounds.left;
+    rowAdvance = bounds.left + (rowStride - bounds.right);
   } else {
     int surfaceHeight = surface->surfaceDib->m_pInfoHeader->bmiHeader.biHeight;
     if (surfaceHeight < 1) {
       surfaceHeight = -surfaceHeight;
     }
     destCursor = surface->pixelBits + (((surfaceHeight - origin->y) - row) - 1) * rowStride +
-                 origin->x + boundsAt04.left;
-    rowAdvance = boundsAt04.left + (-rowStride - boundsAt04.right);
+                 origin->x + bounds.left;
+    rowAdvance = bounds.left + (-rowStride - bounds.right);
   }
 
-  if (static_cast<int>(row) < boundsAt04.bottom) {
+  if (static_cast<int>(row) < bounds.bottom) {
     do {
-      int x = boundsAt04.left;
+      int x = bounds.left;
       unsigned char* rowCursor = destCursor;
-      if (x < boundsAt04.right) {
+      if (x < bounds.right) {
         do {
           if (*maskCursor == 0) {
             x += 8;
@@ -1236,37 +1194,34 @@ void DiplomacyMaskBufferRun::BlitMonochromeMaskBytePatternToSurface(TQuickDrawBl
               if ((*maskCursor & static_cast<unsigned char>(bit)) != 0) {
                 *destCursor = static_cast<unsigned char>(paletteColor.value);
               }
-              bit = bit * 2;
+              bit *= 2;
               x += 1;
               destCursor += 1;
             } while (bit < 0x100);
           }
           maskCursor += 1;
           rowCursor = destCursor;
-        } while (x < boundsAt04.right);
+        } while (x < bounds.right);
       }
       row += 1;
       destCursor += rowAdvance;
-    } while (static_cast<int>(row) < boundsAt04.bottom);
+    } while (static_cast<int>(row) < bounds.bottom);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004f6820
 void TDiplomacyMapView::VisitNationSlotsForOverlay(int unusedMode) {
-  short nationSlot = 0;
-  do {
-    ++nationSlot;
-  } while (nationSlot < 23);
+  for (short nationSlot = 0; nationSlot < 23; ++nationSlot) {
+  }
 }
 
 // FUNCTION: IMPERIALISM 0x004f6840
-void TDiplomacyMapView::RebuildDiplomacyLegendPaletteMode1AndBlit(int activeNationSlot,
-                                                                  const RECT* presentRect) {
+void TDiplomacyMapView::ShowRelations(int activeNationSlot, const RECT* presentRect) {
   CString str1;
   CString str2;
   CString str3;
   CTemporaryRegion surface;
-  frameRegionSelector = (short)activeNationSlot;
+  frameRegionSelector = static_cast<short>(activeNationSlot);
 
   TQuickDrawSurfaceContext* previousSurface = 0;
   CPoint maskOrigin;
@@ -1319,11 +1274,11 @@ void TDiplomacyMapView::RebuildDiplomacyLegendPaletteMode1AndBlit(int activeNati
 }
 
 // FUNCTION: IMPERIALISM 0x004f6b10
-void TDiplomacyMapView::BuildTurnEventMonochromeMaskBuffers(int maskIndex, int eventCode) {
+void TDiplomacyMapView::PaintRegion(int maskIndex, short eventCode) {
   CPoint maskOrigin;
   maskOrigin.x = 0;
   maskOrigin.y = 0;
-  QuickDrawPaletteIndex paletteIndex = g_pViewMgr->GetColor(static_cast<short>(eventCode));
+  QuickDrawPaletteIndex paletteIndex = g_pViewMgr->GetColor(eventCode);
   DiplomacyMaskBufferRun* maskRun = &maskRuns[maskIndex];
   maskRun->BlitMonochromeMaskBytePatternToSurface(&g_pActiveQuickDrawSurfaceContext->blitSurface,
                                                   static_cast<short>(paletteIndex), &maskOrigin,
@@ -1336,64 +1291,62 @@ void TDiplomacyMapView::BuildTurnEventMonochromeMaskBuffers(int maskIndex, int e
 }
 
 // FUNCTION: IMPERIALISM 0x004f6bd0
-void TDiplomacyMapView::BlitDiplomacyMapEventPaletteMaskToSurface(short maskIndex, int bmpId) {
+void TDiplomacyMapView::FillRegionWithPict(short maskIndex, unsigned short bmpId) {
   TQuickDrawSurfaceContext* surface = g_pActiveQuickDrawSurfaceContext;
   DiplomacyMaskBufferRun* maskRun = &maskRuns[maskIndex];
-  CDib* bmpHandle = g_pResourceMgr->LoadBmpResourceByIdCached(static_cast<unsigned short>(bmpId));
+  CDib* bmpHandle = g_pResourceMgr->LoadBmpResourceByIdCached(bmpId);
 
   unsigned char* maskCursor = maskRun->maskBytes;
   if (maskCursor != 0) {
     int srcRowWidth = bmpHandle->m_pInfoHeader->bmiHeader.biWidth;
     int srcRowAdvance =
-        (((srcRowWidth + 3) & 0xfffffffc) - maskRun->boundsAt04.right) + maskRun->boundsAt04.left;
+        (((srcRowWidth + 3) & 0xfffffffc) - maskRun->bounds.right) + maskRun->bounds.left;
     int surfaceHeight = surface->blitSurface.surfaceDib->m_pInfoHeader->bmiHeader.biHeight;
     if (surfaceHeight < 1) {
       surfaceHeight = -surfaceHeight;
     }
-    int row = maskRun->boundsAt04.top;
+    int row = maskRun->bounds.top;
     int rowStride = surface->blitSurface.stride;
     unsigned char* destCursor = surface->blitSurface.pixelBits +
-                                ((surfaceHeight - row) - 1) * rowStride + maskRun->boundsAt04.left;
-    int destRowAdvance = (maskRun->boundsAt04.left - maskRun->boundsAt04.right) - rowStride;
+                                ((surfaceHeight - row) - 1) * rowStride + maskRun->bounds.left;
+    int destRowAdvance = (maskRun->bounds.left - maskRun->bounds.right) - rowStride;
     unsigned char* srcCursor = static_cast<unsigned char*>(bmpHandle->m_dibBits);
 
-    if (row < maskRun->boundsAt04.bottom) {
+    if (row < maskRun->bounds.bottom) {
       do {
-        int x = maskRun->boundsAt04.left;
-        if (x < maskRun->boundsAt04.right) {
+        int x = maskRun->bounds.left;
+        if (x < maskRun->bounds.right) {
           do {
             if (*maskCursor == 0) {
               x += 8;
               destCursor += 8;
               srcCursor += 8;
             } else if (*maskCursor == 0xff) {
-              int remaining = 8;
               x += 8;
-              do {
+              for (int i = 0; i < 8; ++i) {
                 *destCursor = *srcCursor;
                 destCursor += 1;
                 srcCursor += 1;
-                remaining -= 1;
-              } while (remaining != 0);
+              }
             } else {
               int bit = 1;
               do {
                 if ((*maskCursor & static_cast<unsigned char>(bit)) != 0) {
                   *destCursor = *srcCursor;
                 }
-                bit = bit * 2;
+                bit *= 2;
                 x += 1;
                 destCursor += 1;
                 srcCursor += 1;
               } while (bit < 0x100);
             }
             maskCursor += 1;
-          } while (x < maskRun->boundsAt04.right);
+          } while (x < maskRun->bounds.right);
         }
         row += 1;
         srcCursor += srcRowAdvance;
         destCursor += destRowAdvance;
-      } while (row < maskRun->boundsAt04.bottom);
+      } while (row < maskRun->bounds.bottom);
     }
   }
 
@@ -1404,7 +1357,7 @@ void TDiplomacyMapView::BlitDiplomacyMapEventPaletteMaskToSurface(short maskInde
 }
 
 // FUNCTION: IMPERIALISM 0x004f6d90
-void TDiplomacyMapView::ChangeSelectedActionTopic(int topicIndex) {
+void TDiplomacyMapView::SwitchToPanel(int topicIndex) {
   int newTopic = topicIndex;
   if (g_pSimMgr->mode == kGamePhaseDiplomacy) {
     if (newTopic == 2 || newTopic == 3) {
@@ -1424,9 +1377,9 @@ void TDiplomacyMapView::ChangeSelectedActionTopic(int topicIndex) {
   layoutPosition.y = 0x162;
   actionButtons[newTopic]->Locate(layoutPosition, true);
 
-  TPicture* ltabControl = static_cast<TPicture*>(this->ResolveControlByTag(kControlTagLtab));
+  TPicture* ltabControl = static_cast<TPicture*>(FindSubView(kControlTagLtab));
   ltabControl->AssertValid();
-  TPicture* rtabControl = static_cast<TPicture*>(this->ResolveControlByTag(kControlTagRtab));
+  TPicture* rtabControl = static_cast<TPicture*>(FindSubView(kControlTagRtab));
   rtabControl->AssertValid();
 
   if (newTopic == 0 || newTopic == 4) {
@@ -1447,27 +1400,27 @@ void TDiplomacyMapView::ChangeSelectedActionTopic(int topicIndex) {
     }
   }
 
-  this->ForceRedraw();
+  ForceRedraw();
   stateFlag = newTopic;
 
   switch (newTopic) {
   case 0:
-    interactionModeAt94 = 0;
+    interactionMode = 0;
     break;
   case 1:
-    interactionModeAt94 = 4;
+    interactionMode = 4;
     break;
   case 2:
-    interactionModeAt94 = 1;
+    interactionMode = 1;
     break;
   case 3:
-    interactionModeAt94 = 2;
+    interactionMode = 2;
     break;
   case 4:
-    interactionModeAt94 = 5;
+    interactionMode = 5;
     break;
   case 5:
-    interactionModeAt94 = 0;
+    interactionMode = 0;
     break;
   }
 
@@ -1484,36 +1437,36 @@ void TDiplomacyMapView::ChangeSelectedActionTopic(int topicIndex) {
 // FUNCTION: IMPERIALISM 0x004f7040
 char TDiplomacyMapView::PoseWarOffer(short sourceNationSlot, int minorNationSlot,
                                      int enemyNationSlot, int promptCode) {
-  ChangeSelectedActionTopic(5);
+  SwitchToPanel(5);
   return static_cast<TOffersPanelView*>(actionButtons[5])
       ->PoseWarOffer(sourceNationSlot, minorNationSlot, enemyNationSlot, promptCode);
 }
 
 // FUNCTION: IMPERIALISM 0x004f7080
 void TDiplomacyMapView::PoseOffer(short sourceNation, short targetNation, short offerType) {
-  ChangeSelectedActionTopic(5);
+  SwitchToPanel(5);
   static_cast<TOffersPanelView*>(actionButtons[5])
       ->PoseOffer(sourceNation, targetNation, offerType);
 }
 
 // FUNCTION: IMPERIALISM 0x004f70c0
-void TDiplomacyMapView::DoEvent(int commandId, TEventHandler* panelEvent, TEvent* extra) {
+void TDiplomacyMapView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (commandId == 0x14) {
     int tabIndex = 0;
     const unsigned int* tagTable = g_aDiplomacyActionTopicTabTags;
     do {
-      if (static_cast<unsigned int>(panelEvent->controlTag) == *tagTable) {
+      if (static_cast<unsigned int>(sourceHandler->controlTag) == *tagTable) {
         break;
       }
       tagTable += 1;
       tabIndex += 1;
     } while (tagTable < g_aDiplomacyActionTopicTabTags + 6);
     if (tabIndex < 6) {
-      ChangeSelectedActionTopic(tabIndex);
+      SwitchToPanel(tabIndex);
       return;
     }
   } else {
-    TControl::DoEvent(commandId, panelEvent, extra);
+    TControl::DoEvent(commandId, sourceHandler, event);
   }
 }
 
@@ -1528,7 +1481,7 @@ void TDiplomacyMapView::DoKeyEvent(TToolboxEvent* event) {
 
 // FUNCTION: IMPERIALISM 0x004f7170
 void TDiplomacyMapView::SetOverlay(int overlay) {
-  interactionModeAt94 = overlay;
+  interactionMode = overlay;
   InvalidateCityDialogRectRegion(&mapViewportRect, 1);
 }
 
@@ -1538,8 +1491,7 @@ void TDiplomacyMapView::DrawVoteNuggets() {
   UpdatePaletteIndexWithDefaultFallback(0x10);
 
   short selectedTier = visibleVoteTier;
-  int policyIndex = 0;
-  do {
+  for (int policyIndex = 0; policyIndex < kProvinceCount; ++policyIndex) {
     short tierValue = g_pDiplomacyTurnStateManager->pendingPolicyTierMatrix[policyIndex];
     int iconCode = g_pDiplomacyTurnStateManager->pendingPolicyCodeMatrix[policyIndex];
     if (tileHasOwnerFlags[policyIndex] && iconCode != -1 && tierValue <= selectedTier) {
@@ -1567,7 +1519,7 @@ void TDiplomacyMapView::DrawVoteNuggets() {
         OffsetRect(&destRect, 0, (surfaceHeight - destRect.top) - destRect.bottom);
       }
 
-      BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas6b8->GetBlitSurface(),
+      BlitRectWithOptionalTransparency(g_pMacViewMgr->mapArtWorld->GetBlitSurface(),
                                        g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &srcRect,
                                        &destRect, 0x24);
 
@@ -1589,8 +1541,7 @@ void TDiplomacyMapView::DrawVoteNuggets() {
       DrawCenteredGuideLineOnMapDc(static_cast<short>(destRect.left),
                                    static_cast<short>(destRect.bottom));
     }
-    policyIndex += 1;
-  } while (policyIndex < 0x180);
+  }
 
   UpdatePaletteIndexWithDefaultFallback(0x13);
 }
@@ -1604,7 +1555,7 @@ void ShowDiplomacyActionRejectedNotice() {
 }
 
 // FUNCTION: IMPERIALISM 0x004f74f0
-char TDiplomacyMapView::CheckEntanglements(int targetNationSlot, eDipAction action) {
+bool TDiplomacyMapView::CheckEntanglements(int targetNationSlot, eDipAction action) {
   if (g_pDiplomacyTurnStateManager->HasAllianceGuardForNationPair(targetNationSlot,
                                                                   selectedTerrainIndex)) {
     CString formattedIntro;
@@ -1623,10 +1574,10 @@ char TDiplomacyMapView::CheckEntanglements(int targetNationSlot, eDipAction acti
     scanBracketExpressions(g_pSimMgr, &formattedIntro, static_cast<LPCSTR>(templateText),
                            static_cast<LPCSTR>(targetName));
 
-    entangledNations = CString(g_pDiplomacyPanelEmptyText_00654ec8);
-    for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
-      if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(static_cast<short>(targetNationSlot),
-                                                          static_cast<short>(nationSlot))) {
+    entangledNations = CString(g_pDiplomacyPanelEmptyText);
+    for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
+      if (g_pDiplomacyTurnStateManager->AreAtWar(static_cast<short>(targetNationSlot),
+                                                 static_cast<short>(nationSlot))) {
         CString nationName;
         g_apTerrainTypeDescriptorTable[nationSlot]->FormatOverlayTerrainLabelText(&nationName);
         entangledNations += "   " + nationName + "\n";
@@ -1637,7 +1588,7 @@ char TDiplomacyMapView::CheckEntanglements(int targetNationSlot, eDipAction acti
     g_pSimMgr->GetString(0x275d, 5, &title);
     return g_pViewMgr->ModalMessage(3, title, templateText, g_ptDiplomacyNoticeModalMessage, 0, 0);
   }
-  return 1;
+  return true;
 }
 
 #ifdef IMPERIALISM_RUNTIME_TESTS
@@ -1654,11 +1605,11 @@ void TDiplomacyMapView::ActivateNation(short nationSlot) {
 }
 
 short TDiplomacyMapView::RuntimeActiveNation() const {
-  return activeNationC2;
+  return activeNation;
 }
 
 short TDiplomacyMapView::RuntimeRelationshipOverlaySourceNation() const {
-  if (interactionModeAt94 != 1) {
+  if (interactionMode != 1) {
     return -1;
   }
   return frameRegionSelector;
@@ -1684,10 +1635,3 @@ short TDiplomacyMapView::RuntimeDrawPolicyIconForNation(short nationSlot) {
   return g_runtimePolicyIconOffsetByNation[nationSlot];
 }
 #endif
-
-// 0x005DA040 and 0x005DA180 moved to TViewMgr::RefreshMainDialogAndCursorHelp
-// / ShowDealBookScreen (src/game/ui_core/TViewMgr.cpp): the vtable
-// evidence (`just vtable TViewMgr`) shows both are TViewMgr's own vtable slots 0x60/0x64, not
-// TDiplomacyMapView methods -- neither body ever reads `this`, and this class's prior
-// attribution called TView::SetHoverHelpText with an implicit (wrong) `this` receiver
-// instead of the real disassembly's explicitly-resolved 'main' control.

@@ -31,7 +31,7 @@ void TimelyNetMessagePrefix::SetTimeEmitPacketGameFlowTurnId() {
 }
 
 // FUNCTION: IMPERIALISM 0x005438e0
-TimelyMessageHeader* TimelyMessageHeader::InitializeEmitEventHeaderWithActiveNation() {
+TimelyMessageHeader* TimelyMessageHeader::InitializeTimelyHeader() {
   messageTag = kControlTagTime; // 'time'
   activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
   return this;
@@ -44,7 +44,7 @@ void TurnEvent2SyncPacket::Free() {
 
 // FUNCTION: IMPERIALISM 0x00544cd0
 void TurnEvent2SyncPacket::ApplyEncodedDeltaPayloadToBufferByMode(void* buffer) {
-  switch (deltaKind21) {
+  switch (deltaKind) {
   case 0:
     memcpy(buffer, payload.raw, messageLength - 0x24);
     break;

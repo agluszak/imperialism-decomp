@@ -1,3 +1,4 @@
+#include "game/map_domain_types.h"
 #include "game/ui_screens/TMapPreviewView.h"
 #include "game/ui_tags_common.h"
 #include "game/gfx/TDisplayMgr.h"
@@ -16,7 +17,7 @@
 
 // FUNCTION: IMPERIALISM 0x0043d590
 TMapPreviewView::TMapPreviewView() : TView() {
-  selectedRegion64 = -1;
+  selectedRegion = -1;
 }
 
 // FUNCTION: IMPERIALISM 0x0043d5f0
@@ -27,41 +28,39 @@ IMPLEMENT_DYNCREATE(TMapPreviewView, TView)
 // FUNCTION: IMPERIALISM 0x00578850
 void TMapPreviewView::DoPostCreate(int arg) {
   TView::DoPostCreate(arg);
-  selectedNation68 = -1;
+  selectedNation = -1;
   enabled = 1;
 
   CRect contentBounds;
-  QueryContentBounds(&contentBounds);
+  GetExtent(&contentBounds);
   RECT surfaceBounds = contentBounds;
 
-  ++g_nDibOrientationFlag_006A1890;
-  g_pDisplayMgr->MakeNewGWorld(previewSurface60, 8, surfaceBounds);
+  ++g_nDibOrientationFlag;
+  g_pDisplayMgr->MakeNewGWorld(previewSurface, 8, surfaceBounds);
 
-  TBitmapSurfaceNode** surfaceObject = GetGWorldPixMap(previewSurface60);
+  TBitmapSurfaceNode** surfaceObject = GetGWorldPixMap(previewSurface);
   unsigned char* pixels = GetPixBaseAddr(surfaceObject);
-  int stride = static_cast<unsigned short>((*GetGWorldPixMap(previewSurface60))->stride) & 0x3fff;
+  int stride = static_cast<unsigned short>((*GetGWorldPixMap(previewSurface))->stride) & 0x3fff;
   int height = surfaceBounds.bottom - surfaceBounds.top;
   memset(pixels, 0x10, height * stride);
-  --g_nDibOrientationFlag_006A1890;
+  --g_nDibOrientationFlag;
 }
 
 // FUNCTION: IMPERIALISM 0x005789b0
 void TMapPreviewView::Free() {
-  g_pDisplayMgr->RemoveGWorld(previewSurface60);
+  g_pDisplayMgr->RemoveGWorld(previewSurface);
   TView::Free();
 }
 
 // FUNCTION: IMPERIALISM 0x005789e0
 void TMapPreviewView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) {
-  (void)event;
-  (void)origin;
 
-  TBitmapSurfaceNode** surfaceObject = GetGWorldPixMap(previewSurface60);
+  TBitmapSurfaceNode** surfaceObject = GetGWorldPixMap(previewSurface);
   unsigned char* pixels = GetPixBaseAddr(surfaceObject);
-  int stride = static_cast<unsigned short>((*GetGWorldPixMap(previewSurface60))->stride) & 0x3fff;
+  int stride = static_cast<unsigned short>((*GetGWorldPixMap(previewSurface))->stride) & 0x3fff;
   unsigned short clickedPalette = pixels[point.y * stride + point.x];
 
-  for (int nation = 0; nation < 7; ++nation) {
+  for (int nation = 0; nation < kMajorNationCount; ++nation) {
     unsigned short nationPalette =
         static_cast<unsigned short>(g_pViewMgr->GetColor(static_cast<short>(nation)));
     if (nationPalette == clickedPalette) {
@@ -73,18 +72,17 @@ void TMapPreviewView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint
 
 // FUNCTION: IMPERIALISM 0x00578a80
 void TMapPreviewView::Draw(RECT* rectBuffer) {
-  (void)rectBuffer;
 
   RECT previewRect = {0, 0, frameWidth, frameHeight};
   UpdatePaletteIndexWithDefaultFallback(0x10);
-  BlitRectWithOptionalTransparency(previewSurface60->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(previewSurface->GetBlitSurface(),
                                    g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &previewRect,
                                    &previewRect, 0x24);
 
-  if (selectedRegion64 != -1) {
+  if (selectedRegion != -1) {
     short columnX2;
     unsigned short row;
-    short tileIndex = g_pGlobalMapState->cityScoreTable[selectedRegion64].cityTileIndex04;
+    short tileIndex = g_pGlobalMapState->cityScoreTable[selectedRegion].cityTileIndex;
     SplitTileIndexToHexRasterColumnX2AndRow(tileIndex, &columnX2, &row);
 
     RECT markerSource = {0x48, 0, 0x5a, 0x12};
@@ -93,7 +91,7 @@ void TMapPreviewView::Draw(RECT* rectBuffer) {
     markerDest.top = (static_cast<int>(row) - 3) * 3;
     markerDest.right = markerDest.left + 0x12;
     markerDest.bottom = markerDest.top + 0x12;
-    BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas694[3]->GetBlitSurface(),
+    BlitRectWithOptionalTransparency(g_pMacViewMgr->tileOverlayStripWorlds[3]->GetBlitSurface(),
                                      g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                      &markerSource, &markerDest, 0x24);
   }
@@ -120,17 +118,17 @@ static unsigned char ResolvePreviewMapOwnerTagPaletteByte(int ownerTag) {
 
 // FUNCTION: IMPERIALISM 0x00578c10
 void TMapPreviewView::TakeSatellitePhoto(char* tileOwnerTagTable) {
-  unsigned char* tileBuffer = GetPixBaseAddr(GetGWorldPixMap(previewSurface60));
-  TBitmapSurfaceNode** surfaceObject = GetGWorldPixMap(previewSurface60);
+  unsigned char* tileBuffer = GetPixBaseAddr(GetGWorldPixMap(previewSurface));
+  TBitmapSurfaceNode** surfaceObject = GetGWorldPixMap(previewSurface);
   int strideBytes = static_cast<unsigned short>((*surfaceObject)->stride) & 0x3fff;
 
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     short px;
     unsigned short py;
     short hexTags[7];
     SplitTileIndexToHexRasterColumnX2AndRow(static_cast<short>(tileIndex), &px, &py);
     unsigned char oddRow = static_cast<unsigned char>(py) & 1;
-    py = static_cast<short>(py * 3);
+    py *= 3;
     px = static_cast<short>((px * 3) / 2);
     TMapMgr::GetNeighborTileIDArray(static_cast<short>(tileIndex), hexTags, 1);
     hexTags[6] = static_cast<short>(tileIndex);
@@ -143,7 +141,7 @@ void TMapPreviewView::TakeSatellitePhoto(char* tileOwnerTagTable) {
       for (int j = 0; j < 7; ++j) {
         hexTags[j] = (hexTags[j] == -1)
                          ? -1
-                         : g_pGlobalMapState->terrainStateTable[hexTags[j]].ownerNationTag04;
+                         : g_pGlobalMapState->terrainStateTable[hexTags[j]].ownerNationTag;
       }
     }
     for (int k = 0; k < 7; ++k) {
@@ -201,21 +199,21 @@ void TMapPreviewView::EnhancePhoto() {
   maskColors[5] = 5;
   maskColors[6] = 0xca;
 
-  bool hasSelection = selectedNation68 != -1;
+  bool hasSelection = selectedNation != -1;
   unsigned char selectedPalette = 0;
   if (hasSelection) {
     selectedPalette =
-        static_cast<unsigned char>(g_pViewMgr->GetColor(static_cast<short>(selectedNation68)));
+        static_cast<unsigned char>(g_pViewMgr->GetColor(static_cast<short>(selectedNation)));
   }
 
-  TBitmapSurfaceNode** surfaceObject = GetGWorldPixMap(previewSurface60);
+  TBitmapSurfaceNode** surfaceObject = GetGWorldPixMap(previewSurface);
   unsigned char* pixels = GetPixBaseAddr(surfaceObject);
-  int stride = static_cast<unsigned short>((*GetGWorldPixMap(previewSurface60))->stride) & 0x3fff;
+  int stride = static_cast<unsigned short>((*GetGWorldPixMap(previewSurface))->stride) & 0x3fff;
 
   unsigned char* rowStart = pixels + stride + 1;
-  for (int row = 0; row < 0xb2; ++row) {
+  for (int row = 0; row < 178; ++row) {
     unsigned char* pixel = rowStart;
-    for (int column = 0; column < 0x142; ++column, ++pixel) {
+    for (int column = 0; column < 322; ++column, ++pixel) {
       unsigned char value = *pixel;
       bool maskable = value == 0 || value == 0x13;
       for (int i = 0; i < 7 && !maskable; ++i) {

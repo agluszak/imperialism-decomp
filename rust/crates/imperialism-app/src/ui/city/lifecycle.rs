@@ -8,41 +8,28 @@ pub(in crate::ui::city) struct CityBuildingDialog {
 }
 
 pub(in crate::ui::city) fn on_city_canvas_click(
-    click: On<Pointer<Click>>,
+    click: On<PointerClick>,
     canvases: Query<(&RelativeCursorPosition, &CityCanvas)>,
     dialogs: Query<&CityBuildingDialog>,
     mut session: ResMut<GameSession>,
     mut commands: Commands,
-    mut assets: RetailUiAssets,
 ) {
     let Ok((cursor, canvas)) = canvases.get(click.entity) else {
         return;
     };
-    let Some(normalized) = cursor.normalized.filter(|_| cursor.cursor_over()) else {
-        return;
-    };
-    let point = IVec2::new(
-        ((normalized.x + 0.5) * CITY_WIDTH).floor() as i32,
-        ((normalized.y + 0.5) * CITY_HEIGHT).floor() as i32,
-    );
-    let Some(building) = canvas
-        .buildings
-        .iter()
-        .rev()
-        .find(|building| building.mask.contains(point - building.origin))
-    else {
+    let Some(slot) = canvas.building_at(cursor) else {
         return;
     };
     let nation = session.active_major_nation();
-    if dialogs.iter().any(|dialog| dialog.slot == building.slot) {
+    if dialogs.iter().any(|dialog| dialog.slot == slot) {
         return;
     }
-    match city_building_click(&session.game, nation, building.slot) {
+    match city_building_click(&session.game, nation, slot) {
         Some(CityBuildingClick::Construction) => {
-            open_city_construction_dialog(&mut commands, &mut assets, &mut session, building.slot);
+            open_city_construction_dialog(&mut commands, &mut session, slot);
         }
         Some(CityBuildingClick::Production) => {
-            open_city_dialog(&mut commands, building.slot, None);
+            open_city_dialog(&mut commands, slot, None);
         }
         None => {}
     }
@@ -83,80 +70,47 @@ pub(in crate::ui::city) fn bind_city_dialogs(
                 .and_modify(move |mut node| set_window_position(&mut node, position));
         }
 
-        let view = if ExpandableFacility::try_from_slot(dialog.slot).is_some() {
-            CityDialogView::Industry(bind_industry(
+        if let Some(facility) = ExpandableFacility::try_from_slot(dialog.slot) {
+            bind_industry(
                 &mut commands,
                 &mut assets,
                 root,
                 &tree,
                 &amount_bars,
-                dialog.slot,
-            ))
+                facility,
+            )
         } else {
             match dialog.slot {
-                CityFacilitySlot::TradeSchool => CityDialogView::Training(bind_training(
-                    &mut commands,
-                    &assets,
-                    root,
-                    &tree,
-                    &amount_bars,
-                )),
-                CityFacilitySlot::Armory => CityDialogView::Armory(bind_armory(
-                    &mut commands,
-                    &mut assets,
-                    root,
-                    &tree,
-                    &session.game,
-                )),
-                CityFacilitySlot::University => CityDialogView::University(bind_university(
-                    &mut commands,
-                    &mut assets,
-                    root,
-                    &tree,
-                    &session.game,
-                )),
-                CityFacilitySlot::Shipyard => CityDialogView::Shipyard(bind_shipyard(
-                    &mut commands,
-                    &mut assets,
-                    root,
-                    &tree,
-                    &session.game,
-                )),
-                CityFacilitySlot::Warehouse => CityDialogView::Warehouse(bind_warehouse(
-                    &mut commands,
-                    &mut assets,
-                    root,
-                    &tree,
-                    &session.game,
-                )),
-                CityFacilitySlot::FoodProcessing => CityDialogView::Food(bind_food(
-                    &mut commands,
-                    &mut assets,
-                    root,
-                    &tree,
-                    &amount_bars,
-                )),
-                CityFacilitySlot::PowerPlant => CityDialogView::Power(bind_power(
-                    &mut commands,
-                    &mut assets,
-                    root,
-                    &tree,
-                    &amount_bars,
-                )),
-                CityFacilitySlot::Transport => CityDialogView::Transport(bind_transport(
-                    &mut commands,
-                    &mut assets,
-                    root,
-                    &tree,
-                    &amount_bars,
-                )),
-                CityFacilitySlot::RegionalPopulation => CityDialogView::Population(
-                    bind_population(&mut commands, &mut assets, root, &tree, &amount_bars),
-                ),
+                CityFacilitySlot::TradeSchool => {
+                    bind_training(&mut commands, &assets, root, &tree, &amount_bars)
+                }
+                CityFacilitySlot::Armory => {
+                    bind_armory(&mut commands, &mut assets, root, &tree, &session.game)
+                }
+                CityFacilitySlot::University => {
+                    bind_university(&mut commands, &mut assets, root, &tree, &session.game)
+                }
+                CityFacilitySlot::Shipyard => {
+                    bind_shipyard(&mut commands, &mut assets, root, &tree, &session.game)
+                }
+                CityFacilitySlot::Warehouse => {
+                    bind_warehouse(&mut commands, &mut assets, root, &tree, &session.game)
+                }
+                CityFacilitySlot::FoodProcessing => {
+                    bind_food(&mut commands, &mut assets, root, &tree, &amount_bars)
+                }
+                CityFacilitySlot::PowerPlant => {
+                    bind_power(&mut commands, &mut assets, root, &tree, &amount_bars)
+                }
+                CityFacilitySlot::Transport => {
+                    bind_transport(&mut commands, &mut assets, root, &tree, &amount_bars)
+                }
+                CityFacilitySlot::RegionalPopulation => {
+                    bind_population(&mut commands, &mut assets, root, &tree, &amount_bars)
+                }
                 _ => unreachable!("ordinary industry is classified by ExpandableFacility"),
             }
-        };
-        commands.entity(root).insert(view);
+        }
     }
 }
 

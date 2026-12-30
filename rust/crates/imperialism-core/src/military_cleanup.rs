@@ -5,7 +5,7 @@ use crate::military::{
 };
 use crate::navy_orders::{
     NAVY_DESCRIPTORS, NavyPriorityComponent, NavyPriorityTable, navy_category_baselines,
-    navy_state, ship_priority_contribution, ship_stock_cap,
+    ship_priority_contribution, ship_stock_cap,
 };
 use crate::*;
 
@@ -162,17 +162,9 @@ impl GameState {
                 self.reassess_missions_with_metrics(nation.nation(), Some(&metrics));
                 self.prune_invalid_missions(nation.nation());
                 self.update_mission_eligibility_for_ai_assignment(nation.nation());
-                // SmokeEmIfYouGotEm releases mobile constituents before the retail
-                // list is rebuilt. Keep its prior grouping only to reproduce the
-                // linked-list order of otherwise interchangeable units.
-                let previous_army_assignments = self.army_assignment_groups(nation.nation());
                 self.release_reassignable_mission_constituents(nation.nation());
                 self.assign_unassigned_ships_to_navy_missions(nation.nation());
-                self.assign_unassigned_units_to_army_missions(
-                    nation.nation(),
-                    &metrics,
-                    &previous_army_assignments,
-                );
+                self.assign_unassigned_units_to_army_missions(nation.nation(), &metrics);
                 self.plan_ai_military_development(nation);
             }
         }
@@ -181,11 +173,8 @@ impl GameState {
                 self.commit_purchased_items(nation);
             }
         }
-        if self.turn.economic_turn % 40 == 0
-            && Decade::for_economic_turn(self.turn.economic_turn)
-                .is_some_and(|decade| self.turn.phase_state_by_decade[decade as usize] != 0)
-        {
-            self.rebuild_council_ballot(false);
+        if let Some(kind) = self.turn.council_this_turn() {
+            self.rebuild_council_ballot(kind);
         }
     }
 
@@ -236,13 +225,11 @@ impl GameState {
             }
             metrics.combined_divergence[slot] =
                 unit_vector.similarity(TACTICAL_COMPOSITION.baseline);
-            let military_power = self.army_unit_power(nation.nation());
-            let navy_arms = self.navy_arms(nation.nation());
-            let mut power_ratio = 1.0_f32;
-            if (military_power as f32) < navy_arms as f32 && navy_arms != 0 {
-                power_ratio = military_power as f32 / navy_arms as f32;
-            }
-            metrics.weighted_military[slot] = metrics.mobile_score[slot] * power_ratio;
+            metrics.weighted_military[slot] = weighted_mobile_score(
+                metrics.mobile_score[slot],
+                self.army_unit_power(nation.nation()),
+                self.navy_arms(nation.nation()),
+            );
         }
         for nation in MajorNationId::all() {
             if !self.nation_is_eligible_for_optional_phase(nation.nation()) || !self.is_auto(nation)
@@ -295,7 +282,7 @@ impl GameState {
         let mut maximum_raw_military = 0.0_f32;
         let mut minimum_peer_combined = PRESSURE_UNSET;
         for peer in MajorNationId::all() {
-            if peer == nation {
+            if peer == nation || !self.nations.major_is_present(peer) {
                 continue;
             }
             let peer_slot = usize::from(peer.get());
@@ -481,7 +468,7 @@ impl GameState {
         let pressure = defend_pressure_scale(nation, compatible, metrics);
         if !compatible {
             let kind = self.latest_militia_kind(nation);
-            let costs = kind.class_costs();
+            let costs = kind.class_weights().components();
             let sum: i32 = costs.iter().map(|&cost| i32::from(cost)).sum();
             if sum == 0 {
                 return [0; 5];
@@ -510,10 +497,7 @@ impl GameState {
     }
 
     fn attack_required_equipage(&self, target: ProvinceId) -> [u32; 5] {
-        let mut scores = ActionClassScores::default();
-        for unit in self.units_stationed_in(target) {
-            accumulate_unit_priority(unit, &mut scores, 1.0, PROVINCE_UNIT_ORDER_WEIGHT);
-        }
+        let scores = self.stationed_unit_scores(target);
         let fort_level = self.map.provinces[target].fort_level();
         let fort = fort_level != FortLevel::None;
         let mut similarity = scores.similarity(if fort {
@@ -648,7 +632,7 @@ impl GameState {
             }
         }
         for id in remove {
-            self.missions.shift_remove(&id);
+            self.remove_mission(id);
         }
     }
 
@@ -694,7 +678,7 @@ impl GameState {
             let mission = &self.missions[&id];
             let mut eligible =
                 marker == 0 || marker & available_class_mask == marker || mission.state == 0;
-            if eligible && marker & 1 != 0 && army_state(&mission.data).is_none() {
+            if eligible && marker & 1 != 0 && mission.data.army().is_none() {
                 eligible = false;
             }
             if eligible && marker != 0 {
@@ -712,15 +696,6 @@ impl GameState {
             }
             self.missions[&id].held = !eligible;
         }
-    }
-
-    fn army_assignment_groups(&self, nation: NationId) -> Vec<Vec<MilitaryUnitId>> {
-        self.missions
-            .values()
-            .filter(|mission| mission.nation == nation)
-            .filter_map(|mission| army_state(&mission.data))
-            .map(|army| army.units.iter().copied().collect())
-            .collect()
     }
 
     fn release_reassignable_mission_constituents(&mut self, nation: NationId) {
@@ -758,16 +733,12 @@ impl GameState {
         &mut self,
         nation: NationId,
         metrics: &NationOrderPriorityMetrics,
-        previous_assignments: &[Vec<MilitaryUnitId>],
     ) {
         loop {
             let mut best_mission = None;
             let mut eligible_runner_up = None;
             for (&id, candidate) in &self.missions {
-                if candidate.nation != nation
-                    || candidate.held
-                    || army_state(&candidate.data).is_none()
-                {
+                if candidate.nation != nation || candidate.held || candidate.data.army().is_none() {
                     continue;
                 }
                 let candidate_score = army_remaining_priority(self, candidate);
@@ -816,33 +787,17 @@ impl GameState {
                     continue;
                 }
                 let score = army_unit_fitness(unit, target, reference);
-                let equivalent_to_best = best_unit.is_some_and(|best_id| {
-                    let best = &self.military_units[&best_id];
-                    best.unit_type() == unit.unit_type()
-                        && best.strength() == unit.strength()
-                        && best.experience() == unit.experience()
-                });
-                let shared_previous_mission = best_unit.is_some_and(|best_id| {
-                    previous_assignments
-                        .iter()
-                        .any(|group| group.contains(&best_id) && group.contains(&id))
-                });
-                if best_unit.is_none()
-                    || best_score < score
-                    // Equal interchangeable constituents follow the retail linked-list
-                    // rebuild order; unrelated rounded score ties keep the first unit.
-                    || (best_score == score
-                        && equivalent_to_best
-                        && (unit.stationed_province() != target || shared_previous_mission))
-                {
+                // VC5 compares the returned x87 value with the previous winner
+                // stored as a float, rounding only when the winner changes.
+                if best_unit.is_none() || f64::from(best_score) < score {
                     best_unit = Some(id);
-                    best_score = score;
+                    best_score = score as f32;
                 }
             }
             let Some(unit_id) = best_unit else {
                 return;
             };
-            let Some(army) = army_state_mut(&mut self.missions[&mission_id].data) else {
+            let Some(army) = self.missions[&mission_id].data.army_mut() else {
                 return;
             };
             army.units.insert(unit_id);
@@ -893,7 +848,8 @@ impl GameState {
                     continue;
                 }
                 let weighted = kind
-                    .class_costs()
+                    .class_weights()
+                    .components()
                     .into_iter()
                     .zip(pools)
                     .filter(|(_, pool)| *pool > 0)
@@ -928,9 +884,10 @@ impl GameState {
                     continue;
                 };
                 let weighted = upgrade
-                    .class_costs()
+                    .class_weights()
+                    .components()
                     .into_iter()
-                    .zip(original.class_costs())
+                    .zip(original.class_weights().components())
                     .zip(pools)
                     .filter(|(_, pool)| *pool > 0)
                     .fold(0_i32, |weighted, ((upgrade, original), pool)| {
@@ -1074,20 +1031,16 @@ impl GameState {
 }
 
 fn accumulate_development_lack(state: &GameState, mission: &MissionState, pools: &mut [i32; 9]) {
-    if let Some(army) = army_state(&mission.data) {
+    if let Some(army) = mission.data.army() {
         let actual = army_vector(state, mission).components();
         let required = army.required_equipage_bits.map(f32::from_bits);
         for index in 0..5 {
-            let value = if required[index] <= actual[index] {
-                required[index] - actual[index]
-            } else {
-                required[index] - actual[index] + pools[index] as f32
-            };
-            pools[index] = value as i32;
+            // A supplied class cannot cancel demand from earlier missions.
+            pools[index] += (required[index] - actual[index]).max(0.0) as i32;
         }
     }
 
-    let Some(navy) = navy_state(&mission.data) else {
+    let Some(navy) = mission.data.navy() else {
         return;
     };
     let active_target = match navy.state {
@@ -1129,7 +1082,7 @@ fn accumulate_development_lack(state: &GameState, mission: &MissionState, pools:
 }
 
 fn subtract_unit_costs(pools: &mut [i32; 9], kind: MilitaryUnitKind) {
-    for (pool, cost) in pools.iter_mut().zip(kind.class_costs()) {
+    for (pool, cost) in pools.iter_mut().zip(kind.class_weights().components()) {
         *pool = pool.wrapping_sub(i32::from(cost));
     }
 }
@@ -1293,34 +1246,6 @@ fn mission_efficiency(mission: &MissionState) -> f32 {
     f32::from_bits(mission.importance_bits) / cost
 }
 
-fn army_state(data: &MissionData) -> Option<&ArmyMissionState> {
-    match data {
-        MissionData::AttackProvince(attack) | MissionData::Invade { attack, .. } => {
-            Some(&attack.army)
-        }
-        MissionData::DefendProvince { army, .. } => Some(army),
-        MissionData::ControlSeaZone(_)
-        | MissionData::Escort(_)
-        | MissionData::ScatteredShips(_)
-        | MissionData::BlockadePort { .. }
-        | MissionData::Beachhead(_) => None,
-    }
-}
-
-fn army_state_mut(data: &mut MissionData) -> Option<&mut ArmyMissionState> {
-    match data {
-        MissionData::AttackProvince(attack) | MissionData::Invade { attack, .. } => {
-            Some(&mut attack.army)
-        }
-        MissionData::DefendProvince { army, .. } => Some(army),
-        MissionData::ControlSeaZone(_)
-        | MissionData::Escort(_)
-        | MissionData::ScatteredShips(_)
-        | MissionData::BlockadePort { .. }
-        | MissionData::Beachhead(_) => None,
-    }
-}
-
 fn army_target(data: &MissionData) -> Option<ProvinceId> {
     match data {
         MissionData::AttackProvince(attack) | MissionData::Invade { attack, .. } => {
@@ -1333,7 +1258,7 @@ fn army_target(data: &MissionData) -> Option<ProvinceId> {
 
 fn army_vector(state: &GameState, mission: &MissionState) -> ActionClassScores {
     let mut scores = ActionClassScores::default();
-    let Some(army) = army_state(&mission.data) else {
+    let Some(army) = mission.data.army() else {
         return scores;
     };
     let target = army_target(&mission.data);
@@ -1350,7 +1275,7 @@ fn army_vector(state: &GameState, mission: &MissionState) -> ActionClassScores {
 }
 
 fn army_satisfaction(state: &GameState, mission: &MissionState) -> f32 {
-    let Some(army) = army_state(&mission.data) else {
+    let Some(army) = mission.data.army() else {
         return 0.0;
     };
     let actual = army_vector(state, mission).components();
@@ -1380,7 +1305,7 @@ fn army_remaining_priority(state: &GameState, mission: &MissionState) -> f32 {
 }
 
 fn army_lack_profile(state: &GameState, mission: &MissionState) -> [f32; 5] {
-    let army = army_state(&mission.data).expect("army mission has army state");
+    let army = mission.data.army().expect("army mission has army state");
     let actual = army_vector(state, mission).components();
     let required = army.required_equipage_bits.map(f32::from_bits);
     let mut lack = [0.0; 5];
@@ -1399,19 +1324,19 @@ fn army_unit_fitness(
     unit: &MilitaryUnitState,
     target: Option<ProvinceId>,
     reference: [f32; 5],
-) -> f32 {
+) -> f64 {
     let mut scores = ActionClassScores::default();
     accumulate_unit_priority(unit, &mut scores, 1.0, PROVINCE_UNIT_ORDER_WEIGHT);
     let vector = scores.components();
-    let total: f32 = vector.iter().sum();
+    let total: f64 = vector.into_iter().map(f64::from).sum();
     if total == 0.0 {
         return -1000.0;
     }
-    let squared: f32 = vector
+    let squared: f64 = vector
         .iter()
         .zip(reference)
         .map(|(&value, target)| {
-            let difference = value / total - target;
+            let difference = f64::from(value) / total - f64::from(target);
             difference * difference
         })
         .sum();
@@ -1420,7 +1345,7 @@ fn army_unit_fitness(
     } else {
         0.01
     };
-    -(squared + distance_penalty)
+    -(squared + f64::from(distance_penalty))
 }
 
 fn queue_divergence(category: NavyPriorityTable<f32>) -> f32 {
@@ -1435,6 +1360,15 @@ fn queue_divergence(category: NavyPriorityTable<f32>) -> f32 {
         })
         .sum::<f32>();
     sum * (1.0 - accum * 0.5)
+}
+
+/// For rivals that share no region class, naval capacity limits the army's reach.
+fn weighted_mobile_score(mobile: f32, army_arms: i32, navy_arms: i32) -> f32 {
+    if navy_arms < army_arms {
+        (f64::from(mobile) * (f64::from(navy_arms) / f64::from(army_arms))) as f32
+    } else {
+        mobile
+    }
 }
 
 fn defend_pressure_scale(
@@ -1463,7 +1397,7 @@ fn defend_pressure_scale(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::game_state;
+    use crate::test_support::{defend_mission, game_state};
 
     fn ship(_id: usize, selection: ShipSelection) -> ShipState {
         ShipState {
@@ -1499,24 +1433,6 @@ mod tests {
             0,
             String::new(),
         );
-    }
-
-    fn defend_mission(nation: NationId, province: ProvinceId) -> MissionState {
-        MissionState {
-            nation,
-            data: MissionData::DefendProvince {
-                province,
-                army: ArmyMissionState {
-                    required_equipage_bits: [0; 5],
-                    units: Default::default(),
-                },
-            },
-            path_nation: None,
-            state: 2,
-            importance_bits: 0,
-            held: false,
-            marker: 0,
-        }
     }
 
     #[test]
@@ -1597,18 +1513,36 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_adopts_unassigned_militia_into_the_defend_mission() {
-        let mut state = game_state();
-        let nation = MajorNationId::new(0);
-        state.nations.majors[&nation].auto = Some(AutoGreatPowerState::default());
-        let province = ProvinceId::new(3);
-        seed_owned_province(&mut state, province, nation.nation());
+    fn overseas_military_score_is_capped_by_naval_capacity() {
+        assert_eq!(weighted_mobile_score(200.0, 80, 0), 0.0);
+        assert_eq!(weighted_mobile_score(200.0, 80, 20), 50.0);
+        assert_eq!(weighted_mobile_score(200.0, 80, 100), 200.0);
+        assert_eq!(weighted_mobile_score(200.0, 0, 0), 200.0);
+    }
+
+    #[test]
+    fn supplied_classes_preserve_other_missions_development_needs() {
+        let state = game_state();
+        let mut mission = defend_mission(NationId::new(0), ProvinceId::new(3));
+        mission.data.army_mut().unwrap().required_equipage_bits =
+            [0.0, 3.75, 0.0, 2.0, 0.0].map(f32::to_bits);
+        let mut pools = [5, 6, 7, 8, 9, 0, 0, 0, 0];
+        accumulate_development_lack(&state, &mission, &mut pools);
+        assert_eq!(pools, [5, 9, 7, 10, 9, 0, 0, 0, 0]);
+    }
+
+    fn station_unit(
+        state: &mut GameState,
+        nation: MajorNationId,
+        province: ProvinceId,
+        kind: MilitaryUnitKind,
+    ) -> MilitaryUnitId {
         let id = state.unit_ids.next_military();
         state.military_units.insert(
             id,
             MilitaryUnitState::new(
                 nation.nation(),
-                MilitaryUnitKind::Minutemen,
+                kind,
                 Some(province),
                 MilitaryOrder::idle([Some(province); 3], [Some(province); 3]),
                 nation.nation(),
@@ -1621,6 +1555,49 @@ mod tests {
                 0,
             ),
         );
+        id
+    }
+
+    #[test]
+    fn reinforcement_compares_new_fitness_with_the_stored_winner() {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        let target = ProvinceId::new(3);
+        seed_owned_province(&mut state, target, nation.nation());
+        let [first, second] = std::array::from_fn(|_| {
+            station_unit(
+                &mut state,
+                nation,
+                ProvinceId::new(4),
+                MilitaryUnitKind::Regulars,
+            )
+        });
+        let mission = state.object_ids.mission();
+        state
+            .missions
+            .insert(mission, defend_mission(nation.nation(), target));
+
+        state.assign_unassigned_units_to_army_missions(
+            nation.nation(),
+            &NationOrderPriorityMetrics::default(),
+        );
+
+        // Both score -0.45646043999. The first score stored as f32 is slightly lower.
+        let army = state.missions[&mission].data.army().unwrap();
+        assert_eq!(
+            army.units.iter().copied().collect::<Vec<_>>(),
+            [second, first]
+        );
+    }
+
+    #[test]
+    fn cleanup_adopts_unassigned_militia_into_the_defend_mission() {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        state.nations.majors[&nation].auto = Some(AutoGreatPowerState::default());
+        let province = ProvinceId::new(3);
+        seed_owned_province(&mut state, province, nation.nation());
+        let id = station_unit(&mut state, nation, province, MilitaryUnitKind::Minutemen);
         let mission = state.object_ids.mission();
         state
             .missions
@@ -1669,7 +1646,7 @@ mod tests {
                 location: OceanZoneId::new(0),
                 nation: NationId::new(0),
                 defeated: false,
-                ingot_tile: -1,
+                order_marker: None,
                 flagship: Some(ShipId::new(0)),
                 ships: [(ShipId::new(0), true)].into_iter().collect(),
             },
@@ -1683,7 +1660,7 @@ mod tests {
                 location: OceanZoneId::new(0),
                 nation: NationId::new(0),
                 defeated: false,
-                ingot_tile: -1,
+                order_marker: None,
                 flagship: Some(ShipId::new(1)),
                 ships: [(ShipId::new(1), true)].into_iter().collect(),
             },

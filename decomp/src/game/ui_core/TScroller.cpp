@@ -4,6 +4,7 @@
 #include "game/mfc.h"
 
 IMPLEMENT_DYNCREATE(TScroller, TView)
+
 // FUNCTION: IMPERIALISM 0x0048cb00
 TScroller::~TScroller() {}
 
@@ -13,7 +14,7 @@ void TScroller::InitializeScrollerPlacement(TView* owner, int* offsetLayout, int
   if (owner != 0) {
     inheritedResourceContext = owner->resourceContext;
     if (owner != 0) {
-      nativeWindow50 = owner->nativeWindow50;
+      nativeWindow = owner->nativeWindow;
     }
   }
   controlTag = kControlTagSpSpSpSp; // '    '

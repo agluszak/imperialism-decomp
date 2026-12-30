@@ -37,18 +37,17 @@ void CaptureRandomGameSetup(RuntimeRun& run, TSetupRandomMapPicture* setup) {
     return;
   }
 
-  TEditText* country = static_cast<TEditText*>(setup->ResolveControlByTag(kControlTagCoun));
+  TEditText* country = static_cast<TEditText*>(setup->FindSubView(kControlTagCoun));
   TRadioTextCluster* difficulty =
-      static_cast<TRadioTextCluster*>(setup->ResolveControlByTag(kControlTagDiff));
-  TRadioTextCluster* names =
-      static_cast<TRadioTextCluster*>(setup->ResolveControlByTag(kControlTagName));
+      static_cast<TRadioTextCluster*>(setup->FindSubView(kControlTagDiff));
+  TRadioTextCluster* names = static_cast<TRadioTextCluster*>(setup->FindSubView(kControlTagName));
   if (country == 0 || difficulty == 0 || names == 0) {
     run.RecordAssertion("capture.random_game_setup", "a random-game setup control is unavailable",
                         true);
     return;
   }
   TControl* selectedDifficulty =
-      static_cast<TControl*>(setup->ResolveControlByTag(difficulty->selectedTag88));
+      static_cast<TControl*>(setup->FindSubView(difficulty->selectedTag));
   if (selectedDifficulty == 0) {
     run.RecordAssertion("capture.random_game_setup",
                         "the selected random-game difficulty is unavailable", true);
@@ -65,12 +64,12 @@ void CaptureRandomGameSetup(RuntimeRun& run, TSetupRandomMapPicture* setup) {
                         "could not allocate the random-game setup capture", true);
     return;
   }
-  json_object_set_string(object, "planet_seed", static_cast<LPCSTR>(setup->planetSeed94));
-  json_object_set_number(object, "topology", static_cast<unsigned int>(setup->wrapHorizontally98));
-  json_object_set_number(object, "nation", static_cast<int>(setup->selectedNationSlot9A));
+  json_object_set_string(object, "planet_seed", static_cast<LPCSTR>(setup->planetSeed));
+  json_object_set_number(object, "topology", static_cast<unsigned int>(setup->wrapHorizontally));
+  json_object_set_number(object, "nation", static_cast<int>(setup->selectedNationSlot));
   json_object_set_string(object, "country_name", static_cast<LPCSTR>(countryName));
-  json_object_set_string(object, "difficulty", DifficultyName(selectedDifficulty->controlValue3c));
-  json_object_set_boolean(object, "localized_names", names->selectedTag88 != kControlTagRand);
+  json_object_set_string(object, "difficulty", DifficultyName(selectedDifficulty->controlValue));
+  json_object_set_boolean(object, "localized_names", names->selectedTag != kControlTagRand);
   run.SetCapture("random_game_setup", value);
 }
 
@@ -125,6 +124,8 @@ RuntimeFlowStatus RandomSetupFlow::Advance(RuntimeScenario& scenario) {
     scenario.ContinueAfterAction();
     return kRuntimeFlowRunning;
   }
+  // The game updates its idle handlers between player inputs. This includes
+  // the sound player, which uses the same random stream as nation setup.
   if (phase == kSettingCountryName) {
     RuntimeActionResult named = RandomSetup().SetCountryName("Testland");
     if (!named.Succeeded()) {
@@ -133,7 +134,7 @@ RuntimeFlowStatus RandomSetupFlow::Advance(RuntimeScenario& scenario) {
     }
     phase = kSelectingDifficulty;
     scenario.EnterFlowPhase("selecting_difficulty", "set_text_coun");
-    scenario.ContinueAfterAction();
+    scenario.ContinueAfterAction(kObserveApplicationIdle);
     return kRuntimeFlowRunning;
   }
   if (phase == kSelectingDifficulty) {
@@ -143,8 +144,8 @@ RuntimeFlowStatus RandomSetupFlow::Advance(RuntimeScenario& scenario) {
       return kRuntimeFlowRunning;
     }
     phase = kSelectingNames;
-    scenario.EnterFlowPhase("selecting_names", "select_requested_name_mode");
-    scenario.ContinueAfterAction();
+    scenario.EnterFlowPhase("selecting_names", "select_difficulty");
+    scenario.ContinueAfterAction(kObserveApplicationIdle);
     return kRuntimeFlowRunning;
   }
   if (phase == kSelectingNames) {
@@ -156,7 +157,7 @@ RuntimeFlowStatus RandomSetupFlow::Advance(RuntimeScenario& scenario) {
     }
     phase = kActivatingOkay;
     scenario.EnterFlowPhase("activating_okay", "select_requested_name_mode");
-    scenario.ContinueAfterAction();
+    scenario.ContinueAfterAction(kObserveApplicationIdle);
     return kRuntimeFlowRunning;
   }
   if (phase == kActivatingOkay) {

@@ -10,6 +10,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+import tempfile
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -132,55 +133,63 @@ def prefix_environment(prefix: Path) -> dict[str, str]:
     return environment
 
 
-def populate_wine_prefix(prefix: Path, virtual_desktop: bool = False) -> None:
+def populate_wine_prefix(prefix: Path, environment: dict[str, str]) -> None:
     prefix.mkdir(parents=True, exist_ok=True)
-    environment = prefix_environment(prefix)
+    # wineboot can open windows too. Keep the selected display and retarget
+    # only the prefix while constructing the template.
+    environment = {**environment, "WINEPREFIX": str(prefix)}
     subprocess.run(["wineboot", "--init"], env=environment, check=True, capture_output=True, timeout=180)
-    seed_runtime_registry(environment, virtual_desktop)
+    seed_runtime_registry(environment)
     subprocess.run(["wineserver", "--wait"], env=environment, check=False, capture_output=True, timeout=180)
 
 
-def seed_runtime_registry(
-    environment: dict[str, str], virtual_desktop: bool = False
-) -> None:
+def seed_runtime_registry(environment: dict[str, str]) -> None:
     """Reset runtime-owned registry policy before every attempt.
 
-    The prefix and wineserver stay warm, so replacing hive files on disk cannot reset
-    live registry state. Deleting and recreating the game key through Wine is both
-    deterministic and visible to the already-running server.
+    A warm wineserver owns the live registry. Import the deletion and all seed
+    values together so each attempt needs only one Wine process for the reset.
     """
-    subprocess.run(
-        ["wine", "reg", "delete", SETTINGS_KEY, "/f"],
-        env=environment,
-        check=False,
-        capture_output=True,
-        timeout=60,
-    )
+    settings = SETTINGS_KEY.replace("HKCU", "HKEY_CURRENT_USER", 1)
+    lines = [
+        "Windows Registry Editor Version 5.00",
+        "",
+        f"[-{settings}]",
+        "",
+        f"[{settings}]",
+    ]
     for name, value_type, value in SEEDED_REGISTRY_VALUES:
-        value_args = ["/v", name]
-        if value_type is not None:
-            value_args.extend(["/t", value_type])
-        value_args.extend(["/d", value])
-        subprocess.run(
-            ["wine", "reg", "add", SETTINGS_KEY, *value_args, "/f"],
-            env=environment,
-            check=True,
-            capture_output=True,
-            timeout=60,
-        )
-    if virtual_desktop:
-        _seed_virtual_desktop(environment)
+        data = f"dword:{int(value):08x}" if value_type == "REG_DWORD" else f'"{value}"'
+        lines.append(f'"{name}"={data}')
+    if environment.get("IMPERIALISM_WINE_VIRTUAL_DESKTOP"):
+        for key, name, value in VIRTUAL_DISPLAY_REGISTRY:
+            driver = key.replace("HKCU", "HKEY_CURRENT_USER", 1)
+            lines.extend(["", f"[{driver}]", f'"{name}"="{value}"'])
 
-
-def _seed_virtual_desktop(environment: dict[str, str]) -> None:
-    for key, name, value in VIRTUAL_DISPLAY_REGISTRY:
-        subprocess.run(
-            ["wine", "reg", "add", key, "/v", name, "/d", value, "/f"],
-            env=environment,
-            check=False,
-            capture_output=True,
-            timeout=60,
-        )
+    # Calling reg.exe directly avoids Wine's start.exe shell. A cold Wine
+    # service can inherit output pipes and keep them open after reg.exe exits.
+    with (
+        tempfile.NamedTemporaryFile(
+            mode="w", suffix=".reg", encoding="utf-16", newline="\r\n"
+        ) as seed,
+        tempfile.TemporaryFile() as log,
+    ):
+        seed.write("\n".join(lines) + "\n")
+        seed.flush()
+        path = windows_path(Path(seed.name), environment)
+        try:
+            subprocess.run(
+                ["wine", r"C:\windows\system32\reg.exe", "import", path],
+                env=environment,
+                check=True,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=60,
+            )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            log.seek(0)
+            if detail := log.read().decode(errors="replace").strip():
+                error.add_note(detail)
+            raise
 
 
 def template_identity(wine_version: str, virtual_desktop: bool = False) -> str:
@@ -193,9 +202,10 @@ def template_identity(wine_version: str, virtual_desktop: bool = False) -> str:
     return hashlib.sha256(serialized.encode()).hexdigest()[:16]
 
 
-def ensure_template_prefix(virtual_desktop: bool = False) -> Path:
+def ensure_template_prefix(environment: dict[str, str]) -> Path:
+    virtual_desktop = bool(environment.get("IMPERIALISM_WINE_VIRTUAL_DESKTOP"))
     wine_version = subprocess.run(
-        ["wine", "--version"], capture_output=True, text=True, check=True
+        ["wine", "--version"], env=environment, capture_output=True, text=True, check=True
     ).stdout.strip()
     identity = template_identity(wine_version, virtual_desktop)
     template = BUILD_DIR / f"wineprefix-template-{identity}"
@@ -204,25 +214,26 @@ def ensure_template_prefix(virtual_desktop: bool = False) -> Path:
         {"identity": identity, "wine": wine_version},
         sort_keys=True,
     )
-    BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    lock_path = BUILD_DIR / "wineprefix-template.lock"
-    with lock_path.open("a+b") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    with worktree_lock("wineprefix-template.lock"):
         try:
-            if stamp.read_text(encoding="utf-8").strip() == expected_stamp:
+            if (
+                (template / "system.reg").is_file()
+                and stamp.read_bytes().strip() == expected_stamp.encode()
+            ):
                 return template
-        except OSError:
+        except FileNotFoundError:
             pass
-        staging = BUILD_DIR / f".{template.name}.build-{os.getpid()}"
-        shutil.rmtree(staging, ignore_errors=True)
-        populate_wine_prefix(staging, virtual_desktop)
-        (staging / stamp.name).write_text(expected_stamp + "\n", encoding="utf-8")
-        try:
+        # The lock covers publication. A stale nonempty destination cannot
+        # be replaced by rename, so move it aside only once the new copy is ready.
+        with tempfile.TemporaryDirectory(dir=BUILD_DIR) as temporary:
+            staging = Path(temporary) / "prefix"
+            populate_wine_prefix(staging, environment)
+            if not (staging / "system.reg").is_file():
+                raise RuntimeError(f"Wine failed to initialize its registry in {staging}")
+            (staging / stamp.name).write_text(expected_stamp + "\n", encoding="utf-8")
+            if template.exists():
+                template.rename(Path(temporary) / "stale")
             staging.rename(template)
-        except FileExistsError:
-            shutil.rmtree(staging, ignore_errors=True)
-        if not stamp.is_file():
-            raise RuntimeError(f"Wine-prefix template publication failed: {template}")
         return template
 
 
@@ -243,12 +254,16 @@ def worktree_prefix() -> Path:
 
 
 @contextmanager
-def wine_run_lock():
-    """Serialize Wine launches that share this worktree's prefix."""
+def worktree_lock(name: str):
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    with (BUILD_DIR / "wine-run.lock").open("a+b") as lock:
+    with (BUILD_DIR / name).open("a+b") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         yield
+
+
+def wine_run_lock():
+    """Serialize Wine launches that share this worktree's prefix."""
+    return worktree_lock("wine-run.lock")
 
 
 def _clone_tree(source: Path, destination: Path) -> None:
@@ -286,15 +301,39 @@ def initialize_wine_prefix(prefix: Path, environment: dict[str, str]) -> None:
     already provides -- each agent works in its own worktree, so nobody shares a
     wineserver with anybody else.
     """
-    virtual_desktop = bool(environment.get("IMPERIALISM_WINE_VIRTUAL_DESKTOP"))
-    template = ensure_template_prefix(virtual_desktop)
-    if not (prefix / "system.reg").is_file():
-        shutil.rmtree(prefix, ignore_errors=True)
-        prefix.parent.mkdir(parents=True, exist_ok=True)
-        _clone_tree(template, prefix)
-    else:
+    template = ensure_template_prefix(environment)
+    # The copied stamp identifies both the Wine build and the desktop policy.
+    # A virtual prefix has Managed=N and must not be reused on the desktop.
+    stamp = prefix / ".imperialism-template"
+    if (
+        (prefix / "system.reg").is_file()
+        and stamp.is_file()
+        and stamp.read_bytes().strip() == (template / stamp.name).read_bytes().strip()
+    ):
         _restore_mutable_state(prefix, template)
-    seed_runtime_registry(environment, virtual_desktop)
+    else:
+        if prefix.is_dir():
+            shut_down_wine_prefix(environment)
+            shutil.rmtree(prefix)
+        prefix.parent.mkdir(parents=True, exist_ok=True)
+        # An interrupted full copy must never pass the stamp check on retry.
+        with tempfile.TemporaryDirectory(dir=prefix.parent) as staging:
+            clone = Path(staging) / "prefix"
+            _clone_tree(template, clone)
+            clone.rename(prefix)
+    # Rust reads and compares two saves between launches. Wine's default idle
+    # period can expire during that work, forcing the next test to boot again.
+    # Disposable debugger prefixes have no next test.
+    if prefix == worktree_prefix():
+        subprocess.run(
+            ["wineserver", "-p60"],
+            env=environment,
+            check=False,  # Already running is normal.
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=60,
+        )
+    seed_runtime_registry(environment)
 
 
 _GAME_ASSET_EXCLUDED_NAMES = {
@@ -314,19 +353,39 @@ def _is_game_asset(relative: Path) -> bool:
 
 
 def _game_asset_manifest(source: Path) -> tuple[str, list[dict[str, object]]]:
+    """Keep content-addressed templates without hashing the whole install per launch.
+
+    The asset lock protects this disposable index. Always enumerate the source
+    directory so additions, removals and renames still change the manifest.
+    """
+    index = BUILD_DIR / "game-asset-digests.json"
+    try:
+        cached = json.loads(index.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cached = {}
+    digests = {}
     rows = []
     for path in sorted(candidate for candidate in source.rglob("*") if candidate.is_file()):
         relative = path.relative_to(source)
         if not _is_game_asset(relative):
             continue
-        identity = file_identity(path)
+        stat = path.stat()
+        # ctime covers in-place edits with a restored modification time. The
+        # device and inode also distinguish replacements with matching dates.
+        key = f"{stat.st_dev}:{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}"
+        digest = cached.get(key) if isinstance(cached, dict) else None
+        if not isinstance(digest, str) or len(digest) != 64:
+            digest = file_identity(path)["sha256"]
+        digests[key] = digest
         rows.append(
             {
                 "path": relative.as_posix(),
-                "size": identity["size"],
-                "sha256": identity["sha256"],
+                "size": stat.st_size,
+                "sha256": digest,
             }
         )
+    if cached != digests:
+        index.write_text(json.dumps(digests), encoding="utf-8")
     serialized = json.dumps(rows, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(serialized.encode()).hexdigest(), rows
 
@@ -350,12 +409,10 @@ def _remove_tree(root: Path) -> None:
 
 def ensure_game_asset_template() -> tuple[Path, str]:
     source = retail_game_dir()
-    manifest_hash, rows = _game_asset_manifest(source)
-    template = BUILD_DIR / f"game-assets-{manifest_hash[:16]}"
-    stamp = template / GAME_ASSET_STAMP_NAME
-    BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    with (BUILD_DIR / "game-assets.lock").open("a+b") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    with worktree_lock("game-assets.lock"):
+        manifest_hash, rows = _game_asset_manifest(source)
+        template = BUILD_DIR / f"game-assets-{manifest_hash[:16]}"
+        stamp = template / GAME_ASSET_STAMP_NAME
         try:
             metadata = json.loads(stamp.read_text(encoding="utf-8"))
             if metadata.get("manifest_sha256") == manifest_hash:

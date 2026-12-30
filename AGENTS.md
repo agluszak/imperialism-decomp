@@ -1,28 +1,24 @@
-# Imperialism repository
+# Imperialism (1997)
 
-This repository contains two implementations of **Imperialism (1997)**:
+- [decomp/](decomp/AGENTS.md) reconstructs the Windows retail executable.
+- [rust/](rust/AGENTS.md) is an independent Rust implementation.
 
-- `decomp/` reconstructs the Windows retail executable.
-- `rust/` is an independent Rust implementation.
-
-Retail `Imperialism.exe`, its observable behavior, and its real data, file, and network formats are
-ground truth. Follow the nearest scoped `AGENTS.md`.
+Retail `Imperialism.exe`, its observable behavior and its data, file and network formats are ground
+truth. Follow the nearest scoped `AGENTS.md` and run commands from that subproject.
 
 ## Rules
 
-- Implement the smallest clear solution required by current retail behavior.
-- Keep one path and one authoritative representation for each thing. Prefer changing an existing path
-  over adding a parallel one.
-- Do not add abstractions, generators, protocols, configuration modes, compatibility shims, migrations,
-  or infrastructure for hypothetical future needs.
-- Repository-owned APIs and formats have no compatibility contract. Update current users together.
-- Delete superseded code, tests, documentation, and tooling instead of preserving old pathways.
-- Production correctness and completeness matter more than coverage, tooling, or metric completeness.
-- Do not weaken checks or rewrite baselines merely to make them green.
-- Preserve unrelated working-tree changes and keep diffs scoped.
+- Implement the smallest clear solution that reproduces retail behavior. Connect it to the
+  production caller and keep one authoritative representation of each fact.
+- Prefer changing an existing path. Add abstractions or infrastructure only for a concrete need.
+- Repository-owned APIs and formats have no compatibility contract. Update producers, consumers,
+  fixtures and tests together without compatibility shims. Remove superseded code and tooling.
+- Validate changes in proportion to their impact. Do not weaken checks or rewrite baselines to
+  make them pass.
+- Preserve unrelated work, keep diffs scoped and publish only when requested.
 
-## Knowledge placement
+## Project knowledge
 
-Keep durable architectural invariants in `AGENTS.md`, repeatable procedures in skills, recovered evidence
-in focused docs or Ghidra, and history in Git. Do not check in agent worklogs, plans, or review-specific
-rules.
+Keep durable invariants in the nearest `AGENTS.md`, repeatable procedures in skills, recovered
+evidence in focused docs or Ghidra, and history in Git. Keep worklogs, plans and review-specific
+rules out of agent guidance.

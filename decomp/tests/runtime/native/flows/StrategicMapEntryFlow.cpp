@@ -32,13 +32,13 @@ bool NationModesMatchSelectedNation(const RuntimeRun& run) {
 }
 
 short FindCapitalSite(short nationSlot) {
-  for (short tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
+  for (short tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     const TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[tileIndex];
     StrategicTerrainKind terrainKind = tile.GetTerrainKind();
     bool supportsCity =
         terrainKind == kStrategicTerrainPlains || terrainKind == kStrategicTerrainFarmland ||
         terrainKind == kStrategicTerrainForest || terrainKind == kStrategicTerrainDesert;
-    if (supportsCity && tile.ownerNationTag04 == nationSlot && tile.recruitSearchVisited0e == 0) {
+    if (supportsCity && tile.ownerNationTag == nationSlot && tile.recruitSearchVisited == 0) {
       return tileIndex;
     }
   }
@@ -89,7 +89,8 @@ RuntimeFlowStatus StrategicMapEntryFlow::Advance(RuntimeScenario& scenario) {
     }
     if (!g_ModalViewStack.IsEmpty() || g_pGlobalMapState == 0 ||
         g_pSimMgr->difficultyLevel != scenario.DifficultyLevel() ||
-        g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone || !NationModesMatchSelectedNation(run)) {
+        g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone ||
+        !NationModesMatchSelectedNation(run)) {
       scenario.FailScenario("direct strategic-map navigation prerequisites are invalid");
       return kRuntimeFlowRunning;
     }
@@ -106,7 +107,7 @@ RuntimeFlowStatus StrategicMapEntryFlow::Advance(RuntimeScenario& scenario) {
     }
     TWindow* modal = g_ModalViewStack.GetHead();
     TDialogBehavior* behavior = modal->GetDialogBehavior();
-    TControl* okay = static_cast<TControl*>(modal->ResolveControlByTag(kControlTagOkay));
+    TControl* okay = static_cast<TControl*>(modal->FindSubView(kControlTagOkay));
     if (behavior == 0 || behavior->defaultCommandCode != kControlTagOkay || okay == 0) {
       scenario.FailScenario("unexpected modal while entering capital selection");
       return kRuntimeFlowRunning;
@@ -131,9 +132,8 @@ RuntimeFlowStatus StrategicMapEntryFlow::Advance(RuntimeScenario& scenario) {
                                    ? static_cast<TMapUberPicture*>(mainView)
                                    : 0;
     if (g_pViewMgr->currentTurnEventCode != 0x3b8 || mapView == 0 || g_pGlobalMapState == 0 ||
-        mapView->subview2A8 == 0 || mapView->miniMapView == 0 ||
-        mapView->ResolveControlByTag(kControlTagCanc) == 0 ||
-        mapView->ResolveControlByTag(kControlTagQuer) == 0) {
+        mapView->mapDialog == 0 || mapView->miniMapView == 0 ||
+        mapView->FindSubView(kControlTagCanc) == 0 || mapView->FindSubView(kControlTagQuer) == 0) {
       scenario.FailScenario("capital-selection map is missing navigation prerequisites");
       return kRuntimeFlowRunning;
     }
@@ -146,7 +146,7 @@ RuntimeFlowStatus StrategicMapEntryFlow::Advance(RuntimeScenario& scenario) {
 
   if (phase == kSelectingCapitalSite) {
     TMapUberPicture* mapView = static_cast<TMapUberPicture*>(mainView);
-    TMapDialog* mapDialog = mapView != 0 ? mapView->subview2A8 : 0;
+    TMapDialog* mapDialog = mapView != 0 ? mapView->mapDialog : 0;
     if (mapDialog == 0 || !RuntimeIsViewKindOf(mapDialog, RUNTIME_CLASS(TCitySiteView))) {
       scenario.FailScenario("capital-selection map has no TCitySiteView");
       return kRuntimeFlowRunning;
@@ -178,10 +178,10 @@ RuntimeFlowStatus StrategicMapEntryFlow::Advance(RuntimeScenario& scenario) {
       return kRuntimeFlowRunning;
     }
     TWindow* modal = g_ModalViewStack.GetHead();
-    TView* dialog = modal->ResolveControlByTag(kControlTagDialog);
-    TControl* okay = static_cast<TControl*>(modal->ResolveControlByTag(kControlTagOkay));
-    if (dialog == 0 || okay == 0 || modal->IsActionable() == 0 || okay->IsActionable() == 0 ||
-        modal->nativeWindow50 == 0 || okay->nativeWindow50 != modal->nativeWindow50) {
+    TView* dialog = modal->FindSubView(kControlTagDialog);
+    TControl* okay = static_cast<TControl*>(modal->FindSubView(kControlTagOkay));
+    if (dialog == 0 || okay == 0 || !modal->IsActionable() || !okay->IsActionable() ||
+        modal->nativeWindow == 0 || okay->nativeWindow != modal->nativeWindow) {
       scenario.FailScenario("capital-site confirmation tree is incomplete or detached");
       return kRuntimeFlowRunning;
     }
@@ -208,8 +208,8 @@ RuntimeFlowStatus StrategicMapEntryFlow::Advance(RuntimeScenario& scenario) {
       scenario.AwaitUiChange("accepted capital site did not reach the combined map");
       return kRuntimeFlowRunning;
     }
-    if (mapView->subview2A8 == 0 ||
-        RuntimeIsViewKindOf(mapView->subview2A8, RUNTIME_CLASS(TCitySiteView))) {
+    if (mapView->mapDialog == 0 ||
+        RuntimeIsViewKindOf(mapView->mapDialog, RUNTIME_CLASS(TCitySiteView))) {
       scenario.FailScenario("combined map retained the capital-selection map view");
       return kRuntimeFlowRunning;
     }
@@ -221,12 +221,6 @@ RuntimeFlowStatus StrategicMapEntryFlow::Advance(RuntimeScenario& scenario) {
     return kRuntimeFlowCheckpoint;
   }
   return kRuntimeFlowComplete;
-}
-
-void StrategicMapEntryFlow::ObserveTurnEvent(RuntimeScenario& scenario, int eventCode) {
-  if (phase == kWaitingForCombinedMap && eventCode == 0x7dd) {
-    scenario.ContinueAfterAction();
-  }
 }
 
 RuntimeFlowCheckpoint StrategicMapEntryFlow::Checkpoint() const {

@@ -1,29 +1,34 @@
 # Imperialism C++ reconstruction
 
-This directory reconstructs the Windows retail executable as period-correct Visual C++ 5.0 source.
-Follow `../AGENTS.md` plus these invariants.
+Follow [the repository rules](../AGENTS.md). Reconstruct the Windows program as plausible
+Visual C++ 5.0 source.
 
-## Invariants
+## Evidence and fidelity
 
-- The Windows retail binary, resources, control flow, and live behavior win over decompiler output,
-  existing source, names, signatures, and comparison scores.
-- Behavior and source model come before code generation. Treat reccmp as a diagnostic, not an
-  optimization target. Do not tune source for register allocation, instruction ordering, loop shape,
-  temporary placement, inlining, or other compiler noise.
-- Preserve observable ABI and representation: calling conventions, field order and widths, padding,
-  construction/destruction order, virtual slot order, serialization, and ownership.
-- Recover normal typed C++ that plausibly represents the original source. Remove decompiler scaffolding
-  once the model is known; do not encode compiler accidents as source constructs.
-- Use only Visual C++ 5.0-compatible syntax. Do not use inline assembly or per-function compiler tricks
-  to force a match.
-- Mac CodeWarrior evidence may establish source-era names and signatures, but not Windows addresses,
-  calling conventions, vtables, inheritance, or implementation behavior.
-- MFC and other Windows-library code is not gameplay source. Resolve import thunks to their library
-  targets rather than reconstructing them as game functions.
-- Keep one manual implementation per retail address. Put `// FUNCTION: IMPERIALISM 0x...` immediately
-  before recovered declarations. Change generators or source metadata rather than hand-editing
-  generated outputs.
-- Do not hide gaps with approximations, fake bridges, mismatch ignores, or allowlists. Fix the source,
-  ABI, ownership, data, resources, or control flow that actually diverges.
+- Windows code, resources and observed behavior take precedence over decompiler output, recovered
+  names and comparison scores. Mac CodeWarrior evidence can establish period names and UI facts.
+  Verify Windows layout, addresses, virtual slots and calling conventions independently.
+- Preserve demonstrated retail quirks, bugs and undefined behavior. Investigate differences in
+  control flow, state, RNG, serialization and resource indexing.
+- Use reccmp to diagnose mismatches. Never force a match with inline assembly, compiler pragmas,
+  dummy locals, manual inlining, raw vtable calls or instruction-order tricks.
+- Resolve ILT thunks to their targets. Keep MFC, CRT and other library code separate from game
+  source. Record compiler emissions in `config/compiler_emissions.csv`.
 
-Use the `ghidra`, `runtime`, and `verify` skills when needed.
+## Source model
+
+- Use VC5-compatible syntax and source-level types. Verify the receiver, field widths and padding,
+  inheritance, virtual dispatch, and construction and destruction order against the retail ABI.
+- Give each function and global one owner. Put methods on their owning classes and include their
+  headers. An offset or coincident storage alone cannot establish a name, field, union or base class.
+- Place `// FUNCTION: IMPERIALISM 0x...` immediately before the recovered declaration.
+- Treat `include/game/` and `src/game/` as handwritten unless a generated-file banner says otherwise.
+  Change generated code through its inputs.
+
+## Tools and checks
+
+Keep reviewed binary analysis in [Ghidra](docs/ghidra-db.md) and the reconstructed model in source
+declarations and the source index. Use reccmp and Ghidriff for pairing and diffs.
+
+Find commands with `just --list`. Build and compare affected code, run focused checks and run
+`just precommit` for substantial changes. Fix failures at their source instead of adding waivers.

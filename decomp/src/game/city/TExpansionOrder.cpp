@@ -26,33 +26,33 @@ void TExpansionOrder::Produce() {
   TCity* city = ownerCity;
   short newValue;
   if (resourceTypeIndex == 0x0f) {
-    TGreatPower* owner = city->ownerNationAc;
+    TGreatPower* owner = city->ownerNation;
     signed char usesThreeRegionsPerLevel = owner->pendingActionStatus.byAction[9] >= '3';
     if (usesThreeRegionsPerLevel != zero) {
       int regionCount = owner->ownedRegionList->GetSize();
       if (regionCount / 3 > 1) {
-        newValue = static_cast<short>(city->ownerNationAc->ownedRegionList->GetSize() / 3);
+        newValue = static_cast<short>(city->ownerNation->ownedRegionList->GetSize() / 3);
       } else {
         newValue = 1;
       }
     } else {
       int regionCount = owner->ownedRegionList->GetSize();
       if (regionCount / 4 > 1) {
-        newValue = static_cast<short>(city->ownerNationAc->ownedRegionList->GetSize() / 4);
+        newValue = static_cast<short>(city->ownerNation->ownedRegionList->GetSize() / 4);
       } else {
         newValue = 1;
       }
     }
   } else {
-    newValue = city->productionOrderTable1dc[resourceTypeIndex];
+    newValue = city->productionOrderTable[resourceTypeIndex];
   }
 
-  newValue = static_cast<short>(newValue + quantity);
-  short delta = static_cast<short>(newValue - city->productionOrderTable1dc[resourceTypeIndex]);
+  newValue += quantity;
+  short delta = newValue - city->productionOrderTable[resourceTypeIndex];
   city->productionAccum[resourceTypeIndex] =
       static_cast<short>(city->productionAccum[resourceTypeIndex] + delta);
-  city->productionOrderTable1dc[resourceTypeIndex] = newValue;
-  requestedQuantity4c = zero;
+  city->productionOrderTable[resourceTypeIndex] = newValue;
+  requestedQuantity = zero;
   quantity = zero;
   trackingSlots[primaryInputResourceId] = zero;
   trackingSlots[secondaryInputResourceId] = zero;
@@ -61,12 +61,12 @@ void TExpansionOrder::Produce() {
 // FUNCTION: IMPERIALISM 0x004b91f0
 short TExpansionOrder::MaxOrder() {
   short limit = static_cast<short>(trackingSlots[primaryInputResourceId] +
-                                   ownerCity->CityStockByType(primaryInputResourceId));
+                                   ownerCity->stockByType[primaryInputResourceId]);
   if (secondaryInputResourceId < 0) {
-    limit = static_cast<short>(limit / 2);
+    limit /= 2;
   } else {
     short secondaryLimit = static_cast<short>(trackingSlots[secondaryInputResourceId] +
-                                              ownerCity->CityStockByType(secondaryInputResourceId));
+                                              ownerCity->stockByType[secondaryInputResourceId]);
     if (secondaryLimit < limit) {
       limit = secondaryLimit;
     }
@@ -76,39 +76,36 @@ short TExpansionOrder::MaxOrder() {
 
 // FUNCTION: IMPERIALISM 0x004b9260
 bool TExpansionOrder::SetQuantity(short quantity) {
-  short delta = static_cast<short>(quantity - this->quantity);
+  short delta = quantity - this->quantity;
   if (quantity > MaxOrder() || quantity < 0) {
     return false;
   }
   this->quantity = quantity;
-  requestedQuantity4c = quantity;
+  requestedQuantity = quantity;
 
-  ownerCity->CityStockByType(primaryInputResourceId) =
-      static_cast<short>(ownerCity->CityStockByType(primaryInputResourceId) - delta);
+  ownerCity->stockByType[primaryInputResourceId] =
+      static_cast<short>(ownerCity->stockByType[primaryInputResourceId] - delta);
   ownerCity->VerifyStocks();
   trackingSlots[primaryInputResourceId] =
       static_cast<short>(trackingSlots[primaryInputResourceId] + delta);
-  ownerCity->CityStockByType(secondaryInputResourceId) =
-      static_cast<short>(ownerCity->CityStockByType(secondaryInputResourceId) - delta);
+  ownerCity->stockByType[secondaryInputResourceId] =
+      static_cast<short>(ownerCity->stockByType[secondaryInputResourceId] - delta);
   ownerCity->VerifyStocks();
   trackingSlots[secondaryInputResourceId] =
       static_cast<short>(trackingSlots[secondaryInputResourceId] + delta);
-  g_pViewMgr->RefreshCityProductionUi();
+  g_pViewMgr->UpdateCityScreen();
   return true;
 }
 
 // FUNCTION: IMPERIALISM 0x004b9360
 void TExpansionOrder::FillOrderSheet(OrderSheet* orderSheet, short quantity) {
-  this->ResetOrderSheet(orderSheet);
-  orderSheet->ForResourceCode(this->primaryInputResourceId) = quantity;
-  if (orderSheet->ForResourceCode(this->primaryInputResourceId) < 0) {
-    orderSheet->ForResourceCode(this->primaryInputResourceId) = 0;
+  ResetOrderSheet(orderSheet);
+  orderSheet->ForResourceCode(primaryInputResourceId) = quantity;
+  if (orderSheet->ForResourceCode(primaryInputResourceId) < 0) {
+    orderSheet->ForResourceCode(primaryInputResourceId) = 0;
   }
-  orderSheet->ForResourceCode(this->secondaryInputResourceId) = quantity;
-  if (orderSheet->ForResourceCode(this->secondaryInputResourceId) < 0) {
-    orderSheet->ForResourceCode(this->secondaryInputResourceId) = 0;
+  orderSheet->ForResourceCode(secondaryInputResourceId) = quantity;
+  if (orderSheet->ForResourceCode(secondaryInputResourceId) < 0) {
+    orderSheet->ForResourceCode(secondaryInputResourceId) = 0;
   }
 }
-
-// WriteByteSwappedShortArrayToStream (0x004b94a0) moved to
-// src/game/core/stream_byteswap.cpp alongside its read-side counterpart.

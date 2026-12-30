@@ -32,31 +32,30 @@ TCityBarCluster::~TCityBarCluster() {}
 
 // FUNCTION: IMPERIALISM 0x005866b0
 void TCityBarCluster::StuffValues(TCity* city) {
-  TGreatPower* nation = city->ownerNationAc;
+  TGreatPower* nation = city->ownerNation;
   TPopulationMgr* population = city->productionSummary;
 
-  TNumberText* areaControl = static_cast<TNumberText*>(this->ResolveControlByTag(kControlTagTrea));
+  TNumberText* areaControl = static_cast<TNumberText*>(FindSubView(kControlTagTrea));
   if (areaControl != 0) {
-    areaControl->SetControlValue(nation->treasuryValue10, 1);
+    areaControl->SetControlValue(nation->treasuryValue, 1);
     areaControl->Show(0, 1);
   }
 
-  TNumberText* returnControl =
-      static_cast<TNumberText*>(this->ResolveControlByTag(kControlTagUntr));
+  TNumberText* returnControl = static_cast<TNumberText*>(FindSubView(kControlTagUntr));
   if (returnControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineTradeSummaryRtnu);
   }
-  returnControl->SetControlValue(population->baselineSlots->lowSkillCount04, 1);
+  returnControl->SetControlValue(population->baselineSlots->lowSkillCount, 1);
 
-  TNumberText* airControl = static_cast<TNumberText*>(this->ResolveControlByTag(kSummaryTagTrai));
+  TNumberText* airControl = static_cast<TNumberText*>(FindSubView(kSummaryTagTrai));
   if (airControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineTradeSummaryIart);
   }
-  airControl->SetControlValue(population->baselineSlots->mediumSkillCount06, 1);
+  airControl->SetControlValue(population->baselineSlots->mediumSkillCount, 1);
 
-  TNumberText* profControl = static_cast<TNumberText*>(this->ResolveControlByTag(kSummaryTagProf));
+  TNumberText* profControl = static_cast<TNumberText*>(FindSubView(kSummaryTagProf));
   if (profControl == 0) {
     FailNilPointerInUSmallViews(kAssertLineTradeSummaryProf);
   }
-  profControl->SetControlValue(population->baselineSlots->highSkillCount08, 1);
+  profControl->SetControlValue(population->baselineSlots->highSkillCount, 1);
 }

@@ -5,9 +5,9 @@
 //! then merge recovered sibling controls through [`SceneList`] composition.
 
 use super::retail::retail_background_color;
-use bevy::ecs::template::{EntityTemplate, OptionTemplate};
+use bevy::ecs::template::OptionTemplate;
 use bevy::prelude::*;
-use bevy::scene::{PatchFromTemplate, SceneList};
+use bevy::scene::SceneList;
 
 const TRACK_WIDTH: f32 = 113.0;
 const TRACK_TOP: f32 = 13.0;
@@ -33,45 +33,35 @@ pub struct TransportGaugeParts {
     pub limit: Option<Entity>,
 }
 
-fn transport_gauge_limit(limit: EntityTemplate) -> impl Scene {
-    // FIXME: Inline `OptionTemplate::Some(#Limit)` once Bevy BSN handles named entity
-    // references inside enum fields; bevy_scene_macros 0.19.1 panics on that form.
-    TransportGaugeParts::patch(move |parts, _| {
-        parts.limit = OptionTemplate::Some(limit);
-    })
-}
-
 /// Capacity (`tota`) gauge row: parts, private track/fill, then recovered siblings.
 pub fn transport_capacity_gauge(owner_left: i32, recovered: impl SceneList) -> impl Scene {
     let track_left = transport_gauge_track_left(owner_left);
     bsn! {
         TransportGaugeParts { track: #Track, fill: #Fill }
         Children [
-            (
-                #Track
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(track_left),
-                    top: px(TRACK_TOP),
-                    width: px(TRACK_WIDTH),
-                    height: px(TRACK_HEIGHT),
-                }
-                retail_background_color(TRACK_BG_PALETTE)
-                Pickable::IGNORE
-            ),
-            (
-                #Fill
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(track_left),
-                    top: px(TRACK_TOP),
-                    width: px(0.0),
-                    height: px(TRACK_HEIGHT),
-                }
-                retail_background_color(CAPACITY_FILL_PALETTE)
-                Pickable::IGNORE
-            ),
-            {recovered},
+            #Track
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(track_left),
+                top: px(TRACK_TOP),
+                width: px(TRACK_WIDTH),
+                height: px(TRACK_HEIGHT),
+            }
+            @retail_background_color(TRACK_BG_PALETTE)
+            Pickable::IGNORE
+            --
+            #Fill
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(track_left),
+                top: px(TRACK_TOP),
+                width: px(0.0),
+                height: px(TRACK_HEIGHT),
+            }
+            @retail_background_color(CAPACITY_FILL_PALETTE)
+            Pickable::IGNORE
+            --
+            {recovered}
         ]
     }
 }
@@ -80,47 +70,43 @@ pub fn transport_capacity_gauge(owner_left: i32, recovered: impl SceneList) -> i
 pub fn transport_allocation_gauge(owner_left: i32, recovered: impl SceneList) -> impl Scene {
     let track_left = transport_gauge_track_left(owner_left);
     bsn! {
-        TransportGaugeParts { track: #Track, fill: #Fill }
-        transport_gauge_limit(#Limit)
+        TransportGaugeParts { track: #Track, fill: #Fill, limit: OptionTemplate::Some(#Limit) }
         Children [
-            (
-                #Track
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(track_left),
-                    top: px(TRACK_TOP),
-                    width: px(TRACK_WIDTH),
-                    height: px(TRACK_HEIGHT),
-                }
-                retail_background_color(TRACK_BG_PALETTE)
-                Pickable::IGNORE
-            ),
-            (
-                #Fill
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(track_left),
-                    top: px(TRACK_TOP),
-                    width: px(0.0),
-                    height: px(TRACK_HEIGHT),
-                }
-                retail_background_color(ALLOCATION_FILL_PALETTE)
-                Pickable::IGNORE
-            ),
-            (
-                #Limit
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(track_left - 1.0),
-                    top: px(LIMIT_TOP),
-                    width: px(LIMIT_WIDTH),
-                    height: px(LIMIT_HEIGHT),
-                }
-                retail_background_color(LIMIT_PALETTE)
-                Visibility::Hidden
-                Pickable::IGNORE
-            ),
-            {recovered},
+            #Track
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(track_left),
+                top: px(TRACK_TOP),
+                width: px(TRACK_WIDTH),
+                height: px(TRACK_HEIGHT),
+            }
+            @retail_background_color(TRACK_BG_PALETTE)
+            Pickable::IGNORE
+            --
+            #Fill
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(track_left),
+                top: px(TRACK_TOP),
+                width: px(0.0),
+                height: px(TRACK_HEIGHT),
+            }
+            @retail_background_color(ALLOCATION_FILL_PALETTE)
+            Pickable::IGNORE
+            --
+            #Limit
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(track_left - 1.0),
+                top: px(LIMIT_TOP),
+                width: px(LIMIT_WIDTH),
+                height: px(LIMIT_HEIGHT),
+            }
+            @retail_background_color(LIMIT_PALETTE)
+            Visibility::Hidden
+            Pickable::IGNORE
+            --
+            {recovered}
         ]
     }
 }
@@ -177,16 +163,15 @@ mod tests {
             .world_mut()
             .spawn_scene(bsn! {
                 TransportGaugeParts { track: #Track, fill: #Fill }
-                Children [(#Track), (#Fill)]
+                Children [#Track -- #Fill]
             })
             .expect("capacity gauge scene")
             .id();
         let allocation = app
             .world_mut()
             .spawn_scene(bsn! {
-                TransportGaugeParts { track: #Track, fill: #Fill }
-                transport_gauge_limit(#Limit)
-                Children [(#Track), (#Fill), (#Limit)]
+                TransportGaugeParts { track: #Track, fill: #Fill, limit: OptionTemplate::Some(#Limit) }
+                Children [#Track -- #Fill -- #Limit]
             })
             .expect("allocation gauge scene")
             .id();

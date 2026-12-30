@@ -38,96 +38,91 @@
 #include "game/gfx/ui_invalidation_guard.h"
 #include "game/ui_text_label_helpers_decls.h"
 
-void ComposeAndDispatchTurnSummaryLocalizedMessage();
+void ShowTurnSummary();
 
 IMPLEMENT_DYNCREATE(TMapUberPicture, TMapUberUberPicture)
 
 // FUNCTION: IMPERIALISM 0x005969e0
 TMapUberPicture::TMapUberPicture()
-    : invalidationFlag(1), activeUnitCategoryIndex(3), orderEntryContext(nullptr), deadStore9C(0),
-      navyRosterA0(0), goodGoldTagControl(nullptr), miniMapView(nullptr) {}
+    : invalidationFlag(1), activeUnitCategoryIndex(3), orderEntryContext(NULL), deadStore9C(0),
+      navyRoster(0), goodGoldTagControl(NULL), miniMapView(NULL) {}
 
 // FUNCTION: IMPERIALISM 0x00596a60
 TMapUberPicture::~TMapUberPicture() {}
 
 // FUNCTION: IMPERIALISM 0x00596a80
 void TMapUberPicture::DoPostCreate(int arg) {
-  TOffLimitsPicture::DoPostCreate(arg);
+  TMapUberUberPicture::DoPostCreate(arg);
 
-  g_pAmbitApplication->edgeScrollTarget = this;
-
-  subview2A8 = static_cast<TMapDialog*>(ResolveControlByTag(kControlTagDialog));
-  subview2A8->AssertValid();
+  mapDialog = static_cast<TMapDialog*>(FindSubView(kControlTagDialog));
+  mapDialog->AssertValid();
 
   TOceanDialog* alternateMapDialog =
-      static_cast<TOceanDialog*>(ResolveControlByTag(kControlTagDOOG)); // 'DOOG'
-  if (alternateMapDialog != nullptr) {
+      static_cast<TOceanDialog*>(FindSubView(kControlTagDOOG)); // 'DOOG'
+  if (alternateMapDialog != NULL) {
     goodGoldTagControl = alternateMapDialog;
     alternateMapDialog->AssertValid();
   }
 
-  subview = subview2A8;
-  categoryPages[0] = ResolveControlByTag(kControlTagUciv); // 'uciv'
-  categoryPages[1] = ResolveControlByTag(kControlTagUarm); // 'uarm'
-  categoryPages[2] = ResolveControlByTag(kControlTagUnav); // 'unav'
-  categoryPages[3] = nullptr;
+  subview = mapDialog;
+  categoryPages[0] = FindSubView(kControlTagUciv); // 'uciv'
+  categoryPages[1] = FindSubView(kControlTagUarm); // 'uarm'
+  categoryPages[2] = FindSubView(kControlTagUnav); // 'unav'
+  categoryPages[3] = NULL;
 
   CRect mapBounds;
-  subview2A8->QueryBounds(&mapBounds);
+  mapDialog->GetFrame(&mapBounds);
   RECT mapRegionBounds = mapBounds;
   RgnHandle mapRegion = NewRgn();
   RectRgn(mapRegion, &mapRegionBounds);
-  ForwardCopyRgn(mapRegion);
+  SetRgn(mapRegion);
   DisposeRgn(mapRegion);
 
-  g_pViewMgr->mapUberPictureF0 = this;
-  g_pUiAnimator->mapUberPicture2c = this;
-  g_pActiveMapOrderContext->EnsureSelectedTaskForceForOrderOwnerAndRefresh(nullptr);
-  g_pActiveMapOrderContext->RefreshMapActionContextNationOverlaysAndOrderRanks();
+  g_pViewMgr->mapUberPicture = this;
+  g_pUiAnimator->mapUberPicture = this;
+  g_pActiveMapOrderContext->AssembleUIForce(NULL);
+  g_pActiveMapOrderContext->UpdateOccupants();
 
   bool multiplayerSessionActive = g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone;
   if (multiplayerSessionActive) {
-    TView* sendControl = ResolveControlByTag(kControlTagSend); // 'send'
+    TView* sendControl = FindSubView(kControlTagSend); // 'send'
     sendControl->AssertValid();
     sendControl->ViewEnable(1, 0);
     sendControl->Show(1, 0);
-    LoadUiStringByGroupAndIndexToControlObject(0x2742, 0xe, sendControl);
+    SetControlString(0x2742, 0xe, sendControl);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00596c60
 void TMapUberPicture::Free() {
   if (g_pViewMgr != 0) {
-    g_pViewMgr->mapUberPictureF0 = 0;
+    g_pViewMgr->mapUberPicture = 0;
   }
   if (g_pUiAnimator != 0) {
-    g_pUiAnimator->mapUberPicture2c = 0;
+    g_pUiAnimator->mapUberPicture = 0;
   }
-  g_pAmbitApplication->edgeScrollTarget = 0;
-  g_pAmbitApplication->cursorRegionInvalid = FALSE;
-  TOffLimitsPicture::Free();
+  TMapUberUberPicture::Free();
 }
 
-static CPoint g_MapUberModeSecondaryLayoutScratch_006a45b8(5, 0x1b);
-static CPoint g_MapUberModeLayoutTable_006a4590[4] = {CPoint(0, 0x8f), CPoint(0, 0x92),
-                                                      CPoint(0, 0x90)};
-static CPoint g_MapUberModeLayoutScratch_006a45e8(-1000, -1000);
+static CPoint g_MapUberModeSecondaryLayoutScratch(5, 0x1b);
+static CPoint g_MapUberModeLayoutTable[4] = {CPoint(0, 0x8f), CPoint(0, 0x92), CPoint(0, 0x90)};
+static CPoint g_MapUberModeLayoutScratch(-1000, -1000);
 
 // FUNCTION: IMPERIALISM 0x00596cb0
 void TMapUberPicture::SetMapInteractionMode(short nMode) {
-  short previousMode = this->activeUnitCategoryIndex;
+  short previousMode = activeUnitCategoryIndex;
   if (previousMode != nMode) {
     if (previousMode == 0) {
-      g_pSelectedCivilianOrderState->SelectUnit(nullptr, false);
+      g_pSelectedCivilianOrderState->SelectUnit(NULL, false);
     } else if (previousMode == 1) {
       g_pMapContextActionManager->SetSelectedProvince(-1);
     }
 
     TToolBarCluster* toolbar =
-        static_cast<TToolBarCluster*>(GetWindow()->ResolveControlByTag(kControlTagTbr1)); // 'tbr1'
-    if (toolbar != nullptr) {
+        static_cast<TToolBarCluster*>(GetWindow()->FindSubView(kControlTagTbr1)); // 'tbr1'
+    if (toolbar != NULL) {
       if (previousMode == 1) {
-        TView* caption = toolbar->ResolveControlByTag(kControlTagForc); // 'forc'
+        TView* caption = toolbar->FindSubView(kControlTagForc); // 'forc'
         caption->AssertValid();
         caption->controlTag = kControlTagSeas; // 'seas'
 
@@ -135,36 +130,36 @@ void TMapUberPicture::SetMapInteractionMode(short nMode) {
         CString yearCaption;
         g_pSimMgr->GetString(0x2730, 0x12, &seasonCaption);
         g_pSimMgr->GetString(0x2730, 8, &yearCaption);
-        CString hoverHelp = seasonCaption + g_szListSeparator_00695760 + yearCaption;
+        CString hoverHelp = seasonCaption + g_szListSeparator + yearCaption;
         SetControlHoverHelpTextAltEntry(hoverHelp, caption);
       } else if (nMode == 1) {
         CString hoverHelp;
-        TView* caption = toolbar->ResolveControlByTag(kControlTagSeas); // 'seas'
+        TView* caption = toolbar->FindSubView(kControlTagSeas); // 'seas'
         caption->AssertValid();
         caption->controlTag = kControlTagForc; // 'forc'
         g_pSimMgr->GetString(0x2732, 0x11, &hoverHelp);
         SetControlHoverHelpTextAltEntry(hoverHelp, caption);
       }
 
-      toolbar->UpdateControlTagTreaTextFromNationAndMapContext(g_pSimMgr->GetPlayerCountry());
+      toolbar->SetReadouts(g_pSimMgr->GetPlayerCountry());
     }
 
     if (nMode == 0) {
-      this->EnterMapInteractionOverlayMode(nullptr);
+      EnterMapInteractionOverlayMode(NULL);
     }
   }
 
   if (previousMode < 3) {
-    categoryPages[previousMode]->Locate(g_MapUberModeLayoutScratch_006a45e8, true);
+    categoryPages[previousMode]->Locate(g_MapUberModeLayoutScratch, true);
   }
-  this->activeUnitCategoryIndex = nMode;
+  activeUnitCategoryIndex = nMode;
   if (nMode < 3) {
-    categoryPages[nMode]->Locate(g_MapUberModeLayoutTable_006a4590[nMode], true);
+    categoryPages[nMode]->Locate(g_MapUberModeLayoutTable[nMode], true);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00597020
-void ComposeAndDispatchTurnSummaryLocalizedMessage() {
+void ShowTurnSummary() {
   CString summary;
   CString tempMsg;
 
@@ -186,7 +181,7 @@ void ComposeAndDispatchTurnSummaryLocalizedMessage() {
 
   if (strcmp(g_szEmptyString, static_cast<LPCSTR>(versionText)) != 0) {
     if (strcmp(g_szEmptyString, static_cast<LPCSTR>(summary)) != 0) {
-      summary = summary + s_szDoubleNewline_00699438;
+      summary += s_szDoubleNewline;
     }
     summary += versionText;
   }
@@ -202,11 +197,11 @@ void TMapUberPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEven
     bool ctrlHeld = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
     unsigned int tag = sourceHandler->controlTag;
     if (ctrlHeld && (tag == kControlTagZmIn || tag == kControlTagZmOt)) {
-      ComposeAndDispatchTurnSummaryLocalizedMessage();
+      ShowTurnSummary();
       return;
     }
     if (tag == kControlTagZmOt) {
-      CommitPendingUiModeChangeAndRefreshViews(static_cast<TView*>(sourceHandler));
+      CommitModeChange(static_cast<TView*>(sourceHandler));
       return;
     } else if (tag == kControlTagZmIn) {
       EnterMapInteractionOverlayMode(static_cast<TView*>(sourceHandler));
@@ -217,25 +212,25 @@ void TMapUberPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEven
         g_pSimMgr->GetString(0x2742, 0x25, &msg);
         g_pViewMgr->ModalMessage(msg, g_ptMapModeModalMessage, 0, 0);
       } else {
-        ReinitializeGameFlowAndPostTurnEventCode(kTurnEventRandomGameSetup);
+        RestartGameFlow(kTurnEventRandomGameSetup);
       }
       return;
     } else if (tag == kControlTagSend) {
       if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) {
-        if (g_pGameFlowState->fieldF4 != 0) {
+        if (g_pGameFlowState->networkSavePending != 0) {
           g_pSimMgr->EnterOptionalPhase(kGamePhaseOptionalNetworkGameOptions);
         }
         // else: falls through with no further action in the original.
         return;
       }
-      g_pGameFlowState->RefreshPoseMessageDialogNationSelectionControls(-1);
+      g_pGameFlowState->PoseMessageDialog(-1);
       return;
     }
   } else if (commandId == 0xc) {
     unsigned int tag = sourceHandler->controlTag;
     if (tag >= kControlTagAgr0 && tag <= kControlTagAgr2) {
-      TTaskForce* taskForce = g_pActiveMapOrderContext->selectedTaskForce14;
-      if (taskForce != nullptr) {
+      TTaskForce* taskForce = g_pActiveMapOrderContext->selectedTaskForce;
+      if (taskForce != NULL) {
         taskForce->SetAggression(static_cast<int>(tag - kControlTagAgr0));
       }
     }
@@ -252,20 +247,20 @@ void TMapUberPicture::DoMenuCommand(int command) {
   switch (activeUnitCategoryIndex) {
   case 0:
     if (g_pSelectedCivilianOrderState->selectedEntry != 0) {
-      CenterOn(g_pSelectedCivilianOrderState->selectedEntry->tileIndex06);
+      CenterOn(g_pSelectedCivilianOrderState->selectedEntry->tileIndex);
     }
     return;
 
   case 1:
     if (g_pMapContextActionManager->pendingMapActionIndex != -1) {
       CenterOn(g_pGlobalMapState->cityScoreTable[g_pMapContextActionManager->pendingMapActionIndex]
-                   .cityTileIndex04);
+                   .cityTileIndex);
     }
     return;
 
   case 2:
     if (orderEntryContext != 0) {
-      CenterOn(orderEntryContext->tileOrTerrainId0c);
+      CenterOn(orderEntryContext->tileOrTerrainId);
     }
     return;
 
@@ -286,25 +281,25 @@ void TMapUberPicture::DoKeyEvent(TToolboxEvent* event) {
 // FUNCTION: IMPERIALISM 0x005977a0
 void TMapUberPicture::Scroll(MapScrollEdgeMaskStorage edgeMask) {
   if (invalidationFlag) {
-    subview2A8->UpdateMapInteractionPreviewParityAndRenderTransientSprites(edgeMask);
+    mapDialog->ScrollMapPreview(edgeMask);
   } else {
     goodGoldTagControl->ApplyDirectionalNudgeAndRefreshDisplay(
         static_cast<unsigned char>(edgeMask));
   }
-  if (miniMapView != nullptr) {
+  if (miniMapView != NULL) {
     miniMapView->RefreshControl();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00597810
-void TMapUberPicture::RefreshMapOrderEntryPanel(TTaskForce* pMapOrderEntry) {
-  this->SetMapInteractionMode(2);
-  ResetMapActionContextActivityAndNationFlags();
+void TMapUberPicture::FocusOnForce(TTaskForce* pMapOrderEntry) {
+  SetMapInteractionMode(2);
+  ResetZoneActivity();
 
-  if (pMapOrderEntry == nullptr) {
+  if (pMapOrderEntry == NULL) {
     for (int i = 0; i < 4; ++i) {
-      TShipFractionCluster* shipClass = static_cast<TShipFractionCluster*>(
-          ResolveControlByTag(kControlTagCls0 + i)); // 'cls0'..'cls3'
+      TShipFractionCluster* shipClass =
+          static_cast<TShipFractionCluster*>(FindSubView(kControlTagCls0 + i)); // 'cls0'..'cls3'
       shipClass->AssertValid();
       shipClass->Set(0, -1);
     }
@@ -312,56 +307,52 @@ void TMapUberPicture::RefreshMapOrderEntryPanel(TTaskForce* pMapOrderEntry) {
   }
 
   TZone* context = pMapOrderEntry->location;
-  context->ExpandTaskForceTraversalDepthAndMarkDeferredNodes(pMapOrderEntry->GetWorstSpeed(), true);
-  CenterOn(static_cast<short>(context->tileOrTerrainId0c));
+  context->LightUp(pMapOrderEntry->GetWorstSpeed(), true);
+  CenterOn(static_cast<short>(context->tileOrTerrainId));
 
   for (int i = 0; i < 4; ++i) {
-    TShipFractionCluster* shipClass = static_cast<TShipFractionCluster*>(
-        ResolveControlByTag(kControlTagCls0 + i)); // 'cls0'..'cls3'
+    TShipFractionCluster* shipClass =
+        static_cast<TShipFractionCluster*>(FindSubView(kControlTagCls0 + i)); // 'cls0'..'cls3'
     shipClass->AssertValid();
-    shipClass->Set(
-        pMapOrderEntry->shipCountsByToolbarSlot[i],
-        pMapOrderEntry->GetSelected(static_cast<short>(i)));
+    shipClass->Set(pMapOrderEntry->shipCountsByToolbarSlot[i], pMapOrderEntry->GetSelected(i));
   }
 
   TNavyToolbarCluster* navyToolbar =
-      static_cast<TNavyToolbarCluster*>(ResolveControlByTag(kControlTagUnav)); // 'unav'
+      static_cast<TNavyToolbarCluster*>(FindSubView(kControlTagUnav)); // 'unav'
   navyToolbar->AssertValid();
-  navyToolbar->SetSelectedChildTagAndRefresh(kControlTagAgr0 + pMapOrderEntry->aggression);
+  navyToolbar->SetCurrentChoice(kControlTagAgr0 + pMapOrderEntry->aggression);
 }
 
 // FUNCTION: IMPERIALISM 0x00597950
-void TMapUberPicture::SetActiveMapOrderEntry(TZone* pMapOrderContextZone) {
-  this->SetMapInteractionMode(2);
+void TMapUberPicture::FocusOnZone(TZone* pMapOrderContextZone) {
+  SetMapInteractionMode(2);
   goodGoldTagControl->InvalidateZone(orderEntryContext);
-  this->orderEntryContext = pMapOrderContextZone;
+  orderEntryContext = pMapOrderContextZone;
   goodGoldTagControl->InvalidateZone(pMapOrderContextZone);
-  if (pMapOrderContextZone == nullptr) {
-    this->RefreshMapOrderEntryPanel(nullptr);
+  if (pMapOrderContextZone == NULL) {
+    FocusOnForce(NULL);
     return;
   }
-  TTaskForce* refreshedTaskForce =
-      g_pActiveMapOrderContext->EnsureSelectedTaskForceForOrderOwnerAndRefresh(
-          pMapOrderContextZone);
-  this->RefreshMapOrderEntryPanel(refreshedTaskForce);
+  TTaskForce* refreshedTaskForce = g_pActiveMapOrderContext->AssembleUIForce(pMapOrderContextZone);
+  FocusOnForce(refreshedTaskForce);
 }
 
 // FUNCTION: IMPERIALISM 0x00597a10
-bool TMapUberPicture::HasActiveMapInteractionSelection() {
-  switch (this->activeUnitCategoryIndex) {
+bool TMapUberPicture::IsAUnitSelected() {
+  switch (activeUnitCategoryIndex) {
   case 0:
-    return g_pSelectedCivilianOrderState->selectedEntry != nullptr;
+    return g_pSelectedCivilianOrderState->selectedEntry != NULL;
   case 1:
     return g_pMapContextActionManager->pendingMapActionIndex != -1;
   case 2:
-    return g_pActiveMapOrderContext->selectedTaskForce14 != nullptr;
+    return g_pActiveMapOrderContext->selectedTaskForce != NULL;
   default:
     return false;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00597a80
-void TMapUberPicture::CycleMapInteractionSelectionAfterHandledClick() {
+void TMapUberPicture::CycleSelection() {
   unsigned char modeCursor = static_cast<unsigned char>(activeUnitCategoryIndex);
   unsigned char visitedModes = 0;
   bool selectionResolved = false;
@@ -376,21 +367,19 @@ void TMapUberPicture::CycleMapInteractionSelectionAfterHandledClick() {
     switch (modeCursor) {
     case 0: {
       if (previousMode != 0) {
-        g_pSelectedCivilianOrderState->ClearCivilianSelectionHighlightsForNation(
-            g_pSimMgr->GetPlayerCountry());
+        g_pSelectedCivilianOrderState->ResetCycle(g_pSimMgr->GetPlayerCountry());
         visitedModes |= 1;
       }
 
-      TCivUnit* civilian = g_pSelectedCivilianOrderState->SelectFirstAvailableCivilianForNation(
-          g_pSimMgr->GetPlayerCountry());
-      if (civilian != nullptr) {
+      TCivUnit* civilian = g_pSelectedCivilianOrderState->Cycle(g_pSimMgr->GetPlayerCountry());
+      if (civilian != NULL) {
         selectionResolved = true;
         if (activeUnitCategoryIndex != 0) {
-          EnterMapInteractionOverlayMode(nullptr);
+          EnterMapInteractionOverlayMode(NULL);
           SetMapInteractionMode(0);
         }
         g_pSelectedCivilianOrderState->SelectUnit(civilian, true);
-        CenterOn(civilian->tileIndex06);
+        CenterOn(civilian->tileIndex);
         ForceRedraw();
       } else {
         modeCursor = 1;
@@ -404,19 +393,17 @@ void TMapUberPicture::CycleMapInteractionSelectionAfterHandledClick() {
 
     case 1: {
       if (previousMode != 1) {
-        g_pMapContextActionManager->ClearProvinceSelectionHighlightsForNation(
-            g_pSimMgr->GetPlayerCountry());
+        g_pMapContextActionManager->ResetCycle(g_pSimMgr->GetPlayerCountry());
         visitedModes |= 2;
       }
 
-      short province = g_pMapContextActionManager->FindNextSelectableProvinceForNation(
-          g_pSimMgr->GetPlayerCountry());
+      short province = g_pMapContextActionManager->Cycle(g_pSimMgr->GetPlayerCountry());
       if (province != -1) {
         if (activeUnitCategoryIndex != 1) {
           SetMapInteractionMode(1);
         }
         g_pMapContextActionManager->SetSelectedProvince(province);
-        CenterOn(g_pGlobalMapState->cityScoreTable[province].cityTileIndex04);
+        CenterOn(g_pGlobalMapState->cityScoreTable[province].cityTileIndex);
         selectionResolved = true;
       } else {
         modeCursor = 2;
@@ -433,7 +420,7 @@ void TMapUberPicture::CycleMapInteractionSelectionAfterHandledClick() {
         selectionResolved = true;
       } else {
         modeCursor = 0;
-        orderEntryContext = nullptr;
+        orderEntryContext = NULL;
         previousMode = 2;
         visitedModes |= 4;
       }
@@ -455,7 +442,7 @@ void TMapUberPicture::CycleMapInteractionSelectionAfterHandledClick() {
 
   switch (activeUnitCategoryIndex) {
   case 0:
-    g_pSelectedCivilianOrderState->selectedEntry = nullptr;
+    g_pSelectedCivilianOrderState->selectedEntry = NULL;
     break;
   case 1:
     g_pMapContextActionManager->SetSelectedProvince(-1);
@@ -464,9 +451,9 @@ void TMapUberPicture::CycleMapInteractionSelectionAfterHandledClick() {
   case 2:
     SetMapInteractionMode(2);
     InvalidateMapRegionForEntryIfUiPassive(orderEntryContext);
-    orderEntryContext = nullptr;
-    InvalidateMapRegionForEntryIfUiPassive(nullptr);
-    RefreshMapOrderEntryPanel(nullptr);
+    orderEntryContext = NULL;
+    InvalidateMapRegionForEntryIfUiPassive(NULL);
+    FocusOnForce(NULL);
     SetMapInteractionMode(3);
     return;
   }
@@ -484,25 +471,23 @@ void TMapUberPicture::InspectTaskForceDialog(TTaskForce* taskForce) {
   InitializeUiTextStyleDescriptor(&detailStyle, 0, 10, 0x2b67, 3);
   InitializeUiTextStyleDescriptor(&attributionStyle, 2, 10, 0x2b67, 3);
 
-  // Mac resource oracle: MapView.rsrc:9474, event 0x2502, "Friendly Fleet Report".
-  TWindow* dialog = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventFriendlyFleetReport));
+  // ORACLE: Mac MapView.rsrc:9474, event 0x2502, "Friendly Fleet Report".
+  TWindow* dialog = g_pAssetMgr->GetDialog(kTurnEventFriendlyFleetReport);
   if (dialog == 0) {
-    FailNilPointerWithAssert(s_SourcePathUSuperMap_0069943C, 0x728);
+    FailNilPointerWithAssert(s_SourcePathUSuperMap, 0x728);
   }
   dialog->SetModality(true);
 
   CString text;
   CString value;
   CString reportTemplate;
-  TStaticText* control =
-      static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagZone)); // zone
+  TStaticText* control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagZone)); // zone
   control->AssertValid();
   taskForce->location->AssignZoneDisplayNameToOutputRef(&text);
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(bodyStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagAdam)); // adam
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagAdam)); // adam
   control->AssertValid();
   taskForce->GetAuthority(&value);
   g_pSimMgr->GetString(0x2762, 0, &reportTemplate);
@@ -511,13 +496,13 @@ void TMapUberPicture::InspectTaskForceDialog(TTaskForce* taskForce) {
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(detailStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagWhom)); // whom
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagWhom)); // whom
   control->AssertValid();
   taskForce->GetCompositionDescription(&text);
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(detailStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagOrds)); // ords
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagOrds)); // ords
   control->AssertValid();
   switch (taskForce->shipOrders) {
   case 1:
@@ -548,31 +533,31 @@ void TMapUberPicture::InspectTaskForceDialog(TTaskForce* taskForce) {
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(detailStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagAgro)); // agro
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagAgro)); // agro
   control->AssertValid();
   g_pSimMgr->GetString(0x2762, static_cast<short>(taskForce->aggression + 4), &text);
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(attributionStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagTitl)); // titl
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagTitl)); // titl
   control->AssertValid();
   g_pSimMgr->GetString(0x2762, 7, &text);
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(titleStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagLab1)); // lab1
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagLab1)); // lab1
   control->AssertValid();
   g_pSimMgr->GetString(0x2762, 8, &text);
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(detailStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagLab2)); // lab2
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagLab2)); // lab2
   control->AssertValid();
   g_pSimMgr->GetString(0x2762, 9, &text);
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(bodyStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagLab3)); // lab3
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagLab3)); // lab3
   control->AssertValid();
   g_pSimMgr->GetString(0x2762, 0xa, &text);
   control->SetTextAndMaybeRefresh(&text, false);
@@ -594,11 +579,8 @@ void TMapUberPicture::InspectTaskForceDialog(TTaskForce* taskForce) {
     orderEntryContext = previousContext;
     goodGoldTagControl->InvalidateZone(previousContext);
     TTaskForce* refreshed =
-        previousContext != 0
-            ? g_pActiveMapOrderContext->EnsureSelectedTaskForceForOrderOwnerAndRefresh(
-                  previousContext)
-            : 0;
-    RefreshMapOrderEntryPanel(refreshed);
+        previousContext != 0 ? g_pActiveMapOrderContext->AssembleUIForce(previousContext) : 0;
+    FocusOnForce(refreshed);
   }
 }
 
@@ -612,7 +594,7 @@ void TMapUberPicture::InvalidateMapRegionForEntryIfUiPassive(TZone* zone) {
 // FUNCTION: IMPERIALISM 0x00598870
 void TMapUberPicture::InvalidateTile(short tileIndex) {
   if (invalidationFlag) {
-    subview2A8->InvalidateTile(tileIndex);
+    mapDialog->InvalidateTile(tileIndex);
   } else {
     goodGoldTagControl->InvalidateTile(tileIndex);
   }
@@ -620,22 +602,22 @@ void TMapUberPicture::InvalidateTile(short tileIndex) {
 
 // FUNCTION: IMPERIALISM 0x005988c0
 void TMapUberPicture::RedrawTile(short tileIndex) {
-  this->subview->RefreshMapTile(tileIndex);
-  if (!this->invalidationFlag) {
-    this->subview2A8->ReleaseTileMarkerForTile(tileIndex);
+  subview->ImmediateDrawTile(tileIndex);
+  if (!invalidationFlag) {
+    mapDialog->DeCache(tileIndex);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00598910
-void TMapUberPicture::PrepareAndRenderMapOverlayMode(unsigned char overlayMode) {
-  this->PrepareForDrawing();
-  subview->SetMapOverlayModeAndRenderPreview(overlayMode);
+void TMapUberPicture::DisplayInfo(bool showInfo) {
+  PrepareForDrawing();
+  subview->SetMapOverlayModeAndRenderPreview(showInfo);
 }
 
 // FUNCTION: IMPERIALISM 0x00598950
 void TMapUberPicture::InvalidateMap() {
   if (invalidationFlag) {
-    subview2A8->RefreshControl();
+    mapDialog->RefreshControl();
   } else {
     goodGoldTagControl->RefreshControl();
   }
@@ -643,27 +625,27 @@ void TMapUberPicture::InvalidateMap() {
 
 // FUNCTION: IMPERIALISM 0x00598990
 void TMapUberPicture::CenterOn(int tileIndex) {
-  this->subview->CenterOn(tileIndex);
-  if (this->miniMapView != nullptr) {
-    this->miniMapView->RefreshControl();
+  subview->CenterOn(tileIndex);
+  if (miniMapView != NULL) {
+    miniMapView->RefreshControl();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005989d0
 void TMapUberPicture::SetUpperLeft(int tileX, int tileY) {
-  this->subview->SetMapViewCellCoordinates(tileX, tileY);
-  if (this->miniMapView != nullptr) {
-    this->miniMapView->RefreshControl();
+  subview->SetMapViewCellCoordinates(tileX, tileY);
+  if (miniMapView != NULL) {
+    miniMapView->RefreshControl();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00598a20
 void TMapUberPicture::NoticeTile(int tileIndex) {
-  this->subview->NoticeTile(tileIndex);
+  subview->NoticeTile(tileIndex);
 }
 
 // FUNCTION: IMPERIALISM 0x00598a50
-void TMapUberPicture::PromptAndQueueMilitaryProvincePurgeOrders(short provinceIndex) {
+void TMapUberPicture::ArmyCheatClick(short provinceIndex) {
   short cityRecordIndex = g_pGlobalMapState->terrainStateTable[provinceIndex].cityRecordIndex;
   if (cityRecordIndex == -1) {
     return;
@@ -675,28 +657,27 @@ void TMapUberPicture::PromptAndQueueMilitaryProvincePurgeOrders(short provinceIn
   hiliteColor.rgbReserved = 0;
   g_pDisplayMgr->SetHiliteColor(&hiliteColor);
 
-  TWindow* dialog = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(static_cast<TurnEventId>(0x24f4)));
+  TWindow* dialog = g_pAssetMgr->GetDialog(static_cast<TurnEventId>(0x24f4));
   if (dialog == 0) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\USuperMap.cpp", 0x846);
   }
   dialog->SetModality(true);
 
-  short ownerNation = g_pGlobalMapState->cityScoreTable[cityRecordIndex].ownerNationCode00;
+  short ownerNation = g_pGlobalMapState->cityScoreTable[cityRecordIndex].ownerNationCode;
 
   // Label the 30 army-name slots from the localized army-name string group.
-  for (int slot = 0; slot < 0x1e; ++slot) {
+  for (int slot = 0; slot < 30; ++slot) {
     TStaticText* nameLabel = static_cast<TStaticText*>(
-        dialog->ResolveControlByTag(IMPERIALISM_FOURCC('n', 'a', 'm', 'a') + slot));
+        dialog->FindSubView(IMPERIALISM_FOURCC('n', 'a', 'm', 'a') + slot));
     nameLabel->AssertValid();
     nameLabel->SetTextWithStrListID(0x2717, static_cast<short>(slot + 1), true);
   }
   dialog->PoseModally();
 
   // Read the per-slot unit counts the player entered and spawn that many units each.
-  for (int countSlot = 0; countSlot < 0x1e; ++countSlot) {
+  for (int countSlot = 0; countSlot < 30; ++countSlot) {
     TNumberText* countField = static_cast<TNumberText*>(
-        dialog->ResolveControlByTag(IMPERIALISM_FOURCC('n', 'u', 'm', 'a') + countSlot));
+        dialog->FindSubView(IMPERIALISM_FOURCC('n', 'u', 'm', 'a') + countSlot));
     countField->AssertValid();
     int unitCount = countField->UpdateControlCachedIntFromWindowText();
     for (int made = 0; made < unitCount; ++made) {
@@ -712,32 +693,31 @@ void TMapUberPicture::PromptAndQueueMilitaryProvincePurgeOrders(short provinceIn
 }
 
 // FUNCTION: IMPERIALISM 0x00598d70
-void TMapUberPicture::CreateCivilianWorkOrderAndRegisterSelection(int orderContext) {
+void TMapUberPicture::CivilianCheatClick(int orderContext) {
   TCivUnit* unit = new TCivUnit();
   unit->ICivUnit(kCivilianUnitProspector, orderContext, 0);
   InvalidateTile(static_cast<short>(orderContext));
 }
 
 // FUNCTION: IMPERIALISM 0x00598e10
-void TMapUberPicture::RunNavyPrimaryOrderCreationDialogAndApplyResults(TZone* portZone) {
+void TMapUberPicture::NavyCheatClick(TZone* portZone) {
   if (portZone == 0) {
-    FailNilPointerWithAssert(s_SourcePathUSuperMap_0069943C, 0x8bf);
+    FailNilPointerWithAssert(s_SourcePathUSuperMap, 0x8bf);
   }
 
   RGBQUAD highlightColor = {0xff, 0xff, 0xff, 0};
   g_pDisplayMgr->SetHiliteColor(&highlightColor);
 
-  TWindow* dialog = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventNavyMaker));
+  TWindow* dialog = g_pAssetMgr->GetDialog(kTurnEventNavyMaker);
   if (dialog == 0) {
-    FailNilPointerWithAssert(s_SourcePathUSuperMap_0069943C, 0x8cc);
+    FailNilPointerWithAssert(s_SourcePathUSuperMap, 0x8cc);
   }
   dialog->SetModality(true);
 
   short index;
   for (index = 0; index < 29; ++index) {
     TStaticText* nameControl =
-        static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagNama + index)); // 'nama'
+        static_cast<TStaticText*>(dialog->FindSubView(kControlTagNama + index)); // 'nama'
     if (nameControl != 0) {
       nameControl->SetTextWithStrListID(0x2716, static_cast<short>(index + 1), true);
     }
@@ -746,20 +726,19 @@ void TMapUberPicture::RunNavyPrimaryOrderCreationDialogAndApplyResults(TZone* po
   dialog->PoseModally();
 
   TNumberText* ownerControl =
-      static_cast<TNumberText*>(dialog->ResolveControlByTag(kControlTagOwne)); // 'owne'
+      static_cast<TNumberText*>(dialog->FindSubView(kControlTagOwne)); // 'owne'
   ownerControl->AssertValid();
   int ownerNation = ownerControl->UpdateControlCachedIntFromWindowText();
 
   bool createdOrders = false;
   for (index = 0; index < 14; ++index) {
     TNumberText* countControl =
-        static_cast<TNumberText*>(dialog->ResolveControlByTag(kControlTagNuma + index)); // 'numa'
+        static_cast<TNumberText*>(dialog->FindSubView(kControlTagNuma + index)); // 'numa'
     if (countControl != 0) {
-      short count = static_cast<short>(countControl->UpdateControlCachedIntFromWindowText());
+      short count = countControl->UpdateControlCachedIntFromWindowText();
       if (count != 0) {
         while (count > 0) {
-          CreateNavyPrimaryOrderNodeAndAssignDisplayName(static_cast<short>(index), portZone,
-                                                         ownerNation, 0);
+          CreateAdmiral(index, portZone, ownerNation, 0);
           --count;
         }
         createdOrders = true;
@@ -771,7 +750,7 @@ void TMapUberPicture::RunNavyPrimaryOrderCreationDialogAndApplyResults(TZone* po
   dialog->Free();
 
   if (createdOrders) {
-    g_pActiveMapOrderContext->RefreshMapActionContextNationOverlaysAndOrderRanks();
+    g_pActiveMapOrderContext->UpdateOccupants();
   }
 
   SetMapInteractionMode(2);
@@ -784,12 +763,11 @@ void TMapUberPicture::RunNavyPrimaryOrderCreationDialogAndApplyResults(TZone* po
   }
 
   if (portZone == 0) {
-    RefreshMapOrderEntryPanel(0);
+    FocusOnForce(0);
     return;
   }
-  TTaskForce* taskForce =
-      g_pActiveMapOrderContext->EnsureSelectedTaskForceForOrderOwnerAndRefresh(portZone);
-  RefreshMapOrderEntryPanel(taskForce);
+  TTaskForce* taskForce = g_pActiveMapOrderContext->AssembleUIForce(portZone);
+  FocusOnForce(taskForce);
 }
 
 // FUNCTION: IMPERIALISM 0x00599090
@@ -804,79 +782,77 @@ void TMapUberPicture::NavalIntelligenceDialog(TZone* zone, short nation,
   InitializeUiTextStyleDescriptor(&detailStyle, 0, 10, 0x2b67, 3);
   InitializeUiTextStyleDescriptor(&attributionStyle, 2, 10, 0x2b67, 3);
 
-  // Mac resource oracle: MapView.rsrc:9475, event 0x2503, "Enemy Fleet Report".
-  TWindow* dialog = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventEnemyFleetReport));
+  // ORACLE: Mac MapView.rsrc:9475, event 0x2503, "Enemy Fleet Report".
+  TWindow* dialog = g_pAssetMgr->GetDialog(kTurnEventEnemyFleetReport);
   if (dialog == 0) {
-    FailNilPointerWithAssert(s_SourcePathUSuperMap_0069943C, 0x923);
+    FailNilPointerWithAssert(s_SourcePathUSuperMap, 0x923);
   }
   dialog->SetModality(true);
 
   CString text;
   CString reportTemplate;
-  TStaticText* control =
-      static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagGpee)); // gpee
+  TStaticText* control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagGpee)); // gpee
   control->AssertValid();
   g_apTerrainTypeDescriptorTable[nation]->FormatOverlayTerrainLabelText(&text);
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(bodyStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagZone)); // zone
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagZone)); // zone
   control->AssertValid();
   zone->AssignZoneDisplayNameToOutputRef(&text);
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(bodyStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagAdam)); // adam
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagAdam)); // adam
   control->AssertValid();
   if (cachedTaskForce != 0) {
     g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&reportTemplate, 0x2762, 0x34);
     scanBracketExpressions(
         g_pSimMgr, &text, static_cast<LPCSTR>(reportTemplate),
-        static_cast<LPCSTR>(static_cast<Province*>(cachedTaskForce->target)->cityNameA4));
+        static_cast<LPCSTR>(static_cast<Province*>(cachedTaskForce->target)->cityName));
   } else {
     zone->GetNavalAuthority(&text, g_pSimMgr->GetPlayerCountry());
   }
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(attributionStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagShip)); // ship
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagShip)); // ship
   control->AssertValid();
   if (cachedTaskForce != 0) {
     cachedTaskForce->GetCompositionDescription(&text);
   } else {
-    TAdmiral* observer = zone->FindReportingAdmiralForNation(g_pSimMgr->GetPlayerCountry());
+    TAdmiral* observer = zone->GetSeniorOfficerOf(g_pSimMgr->GetPlayerCountry());
     observer->GetFleetReport(&text, zone, nation);
   }
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(detailStyle, 0);
 
   int stringIndex = cachedTaskForce != 0 ? 0x2e : 0x29;
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagTitl)); // titl
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagTitl)); // titl
   control->AssertValid();
   g_pSimMgr->GetString(0x2762, static_cast<short>(stringIndex++), &text);
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(titleStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagLab1)); // lab1
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagLab1)); // lab1
   control->AssertValid();
   g_pSimMgr->GetString(0x2762, static_cast<short>(stringIndex++), &text);
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(detailStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagLab2)); // lab2
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagLab2)); // lab2
   control->AssertValid();
   g_pSimMgr->GetString(0x2762, static_cast<short>(stringIndex++), &text);
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(detailStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagLab3)); // lab3
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagLab3)); // lab3
   control->AssertValid();
   g_pSimMgr->GetString(0x2762, static_cast<short>(stringIndex++), &text);
   control->SetTextAndMaybeRefresh(&text, false);
   control->InstallTextStyle(bodyStyle, 0);
 
-  control = static_cast<TStaticText*>(dialog->ResolveControlByTag(kControlTagLab4)); // lab4
+  control = static_cast<TStaticText*>(dialog->FindSubView(kControlTagLab4)); // lab4
   control->AssertValid();
   g_pSimMgr->GetString(0x2762, static_cast<short>(stringIndex), &text);
   control->SetTextAndMaybeRefresh(&text, false);
@@ -892,71 +868,69 @@ void TMapUberPicture::NavalIntelligenceDialog(TZone* zone, short nation,
 }
 
 // FUNCTION: IMPERIALISM 0x00599770
-void TMapUberPicture::SelectNextValidMapOrderEntryFromCursor(char includeCurrent) {
+void TMapUberPicture::NextSeaZonePlease(char includeCurrent) {
   if (activeUnitCategoryIndex != 2) {
     return;
   }
 
-  g_pActiveMapOrderContext->EnsureSelectedTaskForceForOrderOwnerAndRefresh(nullptr);
+  g_pActiveMapOrderContext->AssembleUIForce(NULL);
   TZone* candidate = orderEntryContext;
-  if (candidate != nullptr && includeCurrent == 0) {
-    candidate = candidate->prev18;
+  if (candidate != NULL && includeCurrent == 0) {
+    candidate = candidate->prevZone;
   }
-  if (candidate == nullptr) {
+  if (candidate == NULL) {
     candidate = g_pMapActionContextListHead;
   }
 
-  while (candidate != nullptr) {
-    if (candidate->CanDisplayMapOrderEntryInCurrentContext(-1, false)) {
+  while (candidate != NULL) {
+    if (candidate->HasFreeShipsOfPlayer(-1, false)) {
       SetMapInteractionMode(2);
       InvalidateMapRegionForEntryIfUiPassive(orderEntryContext);
       orderEntryContext = candidate;
       InvalidateMapRegionForEntryIfUiPassive(candidate);
-      if (candidate == nullptr) {
-        RefreshMapOrderEntryPanel(nullptr);
+      if (candidate == NULL) {
+        FocusOnForce(NULL);
         return;
       }
-      TTaskForce* taskForce =
-          g_pActiveMapOrderContext->EnsureSelectedTaskForceForOrderOwnerAndRefresh(candidate);
-      RefreshMapOrderEntryPanel(taskForce);
+      TTaskForce* taskForce = g_pActiveMapOrderContext->AssembleUIForce(candidate);
+      FocusOnForce(taskForce);
       return;
     }
-    candidate = candidate->prev18;
+    candidate = candidate->prevZone;
   }
-  orderEntryContext = nullptr;
+  orderEntryContext = NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x005998a0
 bool TMapUberPicture::TrySelectNextValidMapOrderEntry(bool includeCurrent) {
-  g_pActiveMapOrderContext->EnsureSelectedTaskForceForOrderOwnerAndRefresh(nullptr);
+  g_pActiveMapOrderContext->AssembleUIForce(NULL);
 
   TZone* candidate = orderEntryContext;
-  if (candidate != nullptr && !includeCurrent) {
-    candidate = candidate->prev18;
+  if (candidate != NULL && !includeCurrent) {
+    candidate = candidate->prevZone;
   }
-  if (candidate == nullptr) {
+  if (candidate == NULL) {
     candidate = g_pMapActionContextListHead;
   }
 
-  while (candidate != nullptr) {
-    if (candidate->CanDisplayMapOrderEntryInCurrentContext(-1, false)) {
+  while (candidate != NULL) {
+    if (candidate->HasFreeShipsOfPlayer(-1, false)) {
       SetMapInteractionMode(2);
       InvalidateMapRegionForEntryIfUiPassive(orderEntryContext);
       orderEntryContext = candidate;
       InvalidateMapRegionForEntryIfUiPassive(candidate);
-      if (candidate == nullptr) {
-        RefreshMapOrderEntryPanel(nullptr);
+      if (candidate == NULL) {
+        FocusOnForce(NULL);
         return true;
       }
-      TTaskForce* taskForce =
-          g_pActiveMapOrderContext->EnsureSelectedTaskForceForOrderOwnerAndRefresh(candidate);
-      RefreshMapOrderEntryPanel(taskForce);
+      TTaskForce* taskForce = g_pActiveMapOrderContext->AssembleUIForce(candidate);
+      FocusOnForce(taskForce);
       return true;
     }
-    candidate = candidate->prev18;
+    candidate = candidate->prevZone;
   }
 
-  orderEntryContext = nullptr;
+  orderEntryContext = NULL;
   return false;
 }
 
@@ -970,66 +944,62 @@ void TMapUberPicture::GrandCycle() {
 }
 
 // FUNCTION: IMPERIALISM 0x005999f0
-void TMapUberPicture::ResetMapInteractionToCivilianMode() {
-  EnterMapInteractionOverlayMode(nullptr);
+void TMapUberPicture::SwitchToCivilianMode() {
+  EnterMapInteractionOverlayMode(NULL);
   SetMapInteractionMode(0);
 }
 
 // FUNCTION: IMPERIALISM 0x00599a20
 void TMapUberPicture::UpdateRoster() {
-  if (navyRosterA0 != 0) {
-    navyRosterA0->ShowPage(navyRosterA0->currentPage);
+  if (navyRoster != 0) {
+    navyRoster->ShowPage(navyRoster->currentPage);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00599a50
 void TMapUberPicture::EnterMapInteractionOverlayMode(TView* controlOverride) {
-  if (this->invalidationFlag) {
+  if (invalidationFlag) {
     return;
   }
-  TView* zoomControl =
-      (controlOverride != nullptr) ? controlOverride : this->ResolveControlByTag(kControlTagZmIn);
+  TView* zoomControl = (controlOverride != NULL) ? controlOverride : FindSubView(kControlTagZmIn);
   zoomControl->AssertValid();
-  if (zoomControl != nullptr) {
+  if (zoomControl != NULL) {
     zoomControl->controlTag = kControlTagZmOt; // "ZmOt" ("Zoom Out")
   }
-  this->invalidationFlag = true;
+  invalidationFlag = true;
 
-  subview2A8->CenterOn(goodGoldTagControl->ComputeWrappedTileIndexFromObjectOffset7C7E());
+  mapDialog->CenterOn(goodGoldTagControl->GetCenterTile());
 
-  this->goodGoldTagControl->Locate(g_MapUberModeLayoutScratch_006a45e8, false);
-  this->subview2A8->Locate(g_MapUberModeSecondaryLayoutScratch_006a45b8, true);
-  this->subview = this->subview2A8;
+  goodGoldTagControl->Locate(g_MapUberModeLayoutScratch, false);
+  mapDialog->Locate(g_MapUberModeSecondaryLayoutScratch, true);
+  subview = mapDialog;
 
-  if (this->miniMapView != nullptr) {
-    this->miniMapView->markerBoxWidth = g_defaultMarkerBoxWidth_006a460c;
-    this->miniMapView->markerBoxHeight = 8;
-    this->miniMapView->markerBoxX =
-        this->miniMapView->frameWidth / 2 - this->miniMapView->markerBoxWidth - 2;
-    this->miniMapView->markerBoxY =
-        this->miniMapView->frameHeight / 2 - this->miniMapView->markerBoxHeight - 2;
-    this->miniMapView->RefreshControl();
+  if (miniMapView != NULL) {
+    miniMapView->markerBoxWidth = g_defaultMarkerBoxWidth;
+    miniMapView->markerBoxHeight = 8;
+    miniMapView->markerBoxX = miniMapView->frameWidth / 2 - miniMapView->markerBoxWidth - 2;
+    miniMapView->markerBoxY = miniMapView->frameHeight / 2 - miniMapView->markerBoxHeight - 2;
+    miniMapView->RefreshControl();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00599b90
-void TMapUberPicture::CommitPendingUiModeChangeAndRefreshViews(TView* controlOverride) {
+void TMapUberPicture::CommitModeChange(TView* controlOverride) {
   if (invalidationFlag) {
     g_pUiAnimator->FreeAllAnis();
-    TView* zoomControl =
-        (controlOverride != nullptr) ? controlOverride : ResolveControlByTag(kControlTagZmOt);
+    TView* zoomControl = (controlOverride != NULL) ? controlOverride : FindSubView(kControlTagZmOt);
     zoomControl->AssertValid();
-    if (zoomControl != nullptr) {
+    if (zoomControl != NULL) {
       zoomControl->controlTag = kControlTagZmIn;
     }
     invalidationFlag = false;
-    goodGoldTagControl->CenterOn(subview2A8->GetCentertile());
-    subview2A8->Locate(g_MapUberModeLayoutScratch_006a45e8, false);
-    goodGoldTagControl->Locate(g_MapUberModeSecondaryLayoutScratch_006a45b8, true);
+    goodGoldTagControl->CenterOn(mapDialog->GetCenterTile());
+    mapDialog->Locate(g_MapUberModeLayoutScratch, false);
+    goodGoldTagControl->Locate(g_MapUberModeSecondaryLayoutScratch, true);
     TMiniMapView* miniMap = miniMapView;
     subview = goodGoldTagControl;
 
-    if (miniMap != nullptr) {
+    if (miniMap != NULL) {
       miniMap->markerBoxWidth = 0x20;
       miniMap->markerBoxHeight = 0x1c;
       miniMap->markerBoxX = miniMap->frameWidth / 2 - miniMap->markerBoxWidth - 2;
@@ -1041,23 +1011,23 @@ void TMapUberPicture::CommitPendingUiModeChangeAndRefreshViews(TView* controlOve
 
 // FUNCTION: IMPERIALISM 0x00599cf0
 void TMapUberPicture::DisplayMiniMap() {
-  TView* toolControl = this->ResolveControlByTag(kControlTagTool); // "tool"
-  if (toolControl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUSuperMap_0069943C, 0xa56);
+  TView* toolControl = FindSubView(kControlTagTool); // "tool"
+  if (toolControl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUSuperMap, 0xa56);
   }
 
   const int kToolWindowMargin = 4;
   TMiniMapView* miniMap = new TMiniMapView();
   int offsetLayout[2] = {kToolWindowMargin, 0x31};
   int sizeLayout[2] = {0x71, 0x41};
-  miniMap->InitializeUiResourceEntryFrameAndParent(nullptr, toolControl, offsetLayout, sizeLayout,
+  miniMap->InitializeUiResourceEntryFrameAndParent(NULL, toolControl, offsetLayout, sizeLayout,
                                                    kToolWindowMargin, kToolWindowMargin, 0);
   miniMap->markerBoxX = miniMap->frameWidth / 2 - miniMap->markerBoxWidth;
-  miniMap->ownerPicture84 = this;
+  miniMap->ownerPicture = this;
   miniMap->markerBoxY = miniMap->frameHeight / 2 - miniMap->markerBoxHeight;
   miniMap->RefreshControl();
   miniMap->ViewEnable(1, 0);
-  this->miniMapView = miniMap;
+  miniMapView = miniMap;
 
   RECT toolRect;
   toolRect.left = toolControl->ownerLocalX + offsetLayout[0];
@@ -1066,20 +1036,18 @@ void TMapUberPicture::DisplayMiniMap() {
   toolRect.bottom = toolRect.top + 0x41;
   RgnHandle region = NewRgn();
   RectRgn(region, &toolRect);
-  UnionRgn(this->ownClipRegion, region, this->ownClipRegion);
+  UnionRgn(ownClipRegion, region, ownClipRegion);
   DisposeRgn(region);
 
-  if (!this->invalidationFlag) {
-    this->miniMapView->markerBoxWidth = 0x20;
-    this->miniMapView->markerBoxHeight = 0x1c;
-    this->miniMapView->markerBoxX =
-        this->miniMapView->frameWidth / 2 - this->miniMapView->markerBoxWidth - 2;
-    this->miniMapView->markerBoxY =
-        this->miniMapView->frameHeight / 2 - this->miniMapView->markerBoxHeight - 2;
-    this->miniMapView->RefreshControl();
+  if (!invalidationFlag) {
+    miniMapView->markerBoxWidth = 0x20;
+    miniMapView->markerBoxHeight = 0x1c;
+    miniMapView->markerBoxX = miniMapView->frameWidth / 2 - miniMapView->markerBoxWidth - 2;
+    miniMapView->markerBoxY = miniMapView->frameHeight / 2 - miniMapView->markerBoxHeight - 2;
+    miniMapView->RefreshControl();
   }
 
-  this->SetTradeToolSubcontrolEnabledStateByFlag(false);
+  EnableTradeTools(false);
 }
 
 // FUNCTION: IMPERIALISM 0x00599fa0
@@ -1091,16 +1059,16 @@ void TMapUberPicture::InvalidateMiniMap() {
 
 // FUNCTION: IMPERIALISM 0x00599fd0
 void TMapUberPicture::RemoveMiniMap() {
-  TView* toolControl = ResolveControlByTag(kControlTagTool); // 'tool'
-  if (toolControl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUSuperMap_0069943C, 0xa97);
+  TView* toolControl = FindSubView(kControlTagTool); // 'tool'
+  if (toolControl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUSuperMap, 0xa97);
   }
 
   CRect mapBounds;
-  subview->QueryBounds(&mapBounds);
+  subview->GetFrame(&mapBounds);
   RgnHandle mapRegion = NewRgn();
   RectRgn(mapRegion, &mapBounds);
-  ForwardCopyRgn(mapRegion);
+  SetRgn(mapRegion);
   DisposeRgn(mapRegion);
 
   RECT toolRect;
@@ -1110,42 +1078,42 @@ void TMapUberPicture::RemoveMiniMap() {
   toolRect.bottom = toolControl->ownerLocalY + 0x78;
   InvalidateCityDialogRectRegion(&toolRect, 1);
 
-  if (miniMapView != nullptr) {
+  if (miniMapView != NULL) {
     miniMapView->Free();
   }
-  miniMapView = nullptr;
+  miniMapView = NULL;
 
   TPicture* miniMapButton =
-      static_cast<TPicture*>(toolControl->ResolveControlByTag(kControlTagInfo)); // 'info'
-  if (miniMapButton == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUSuperMap_0069943C, 0xab4);
+      static_cast<TPicture*>(toolControl->FindSubView(kControlTagInfo)); // 'info'
+  if (miniMapButton == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUSuperMap, 0xab4);
   }
   miniMapButton->SetPictureRsrcID(0x41a, true);
   miniMapButton->controlTag = kControlTagMmap; // 'mmap'
-  SetTradeToolSubcontrolEnabledStateByFlag(true);
+  EnableTradeTools(true);
 }
 
 // FUNCTION: IMPERIALISM 0x0059a180
-void TMapUberPicture::SetTradeToolSubcontrolEnabledStateByFlag(bool enabledState) {
-  TView* toolControl = this->ResolveControlByTag(kControlTagTool); // "tool"
-  if (toolControl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUSuperMap_0069943C, 0xac7);
+void TMapUberPicture::EnableTradeTools(bool enabledState) {
+  TView* toolControl = FindSubView(kControlTagTool); // "tool"
+  if (toolControl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUSuperMap, 0xac7);
   }
 
-  TView* seasControl = toolControl->ResolveControlByTag(kControlTagSeas); // "seas"
-  if (seasControl != nullptr) {
+  TView* seasControl = toolControl->FindSubView(kControlTagSeas); // "seas"
+  if (seasControl != NULL) {
     seasControl->Show(enabledState, 1);
   }
-  TView* yearControl = toolControl->ResolveControlByTag(kControlTagYear); // "year"
-  if (yearControl != nullptr) {
+  TView* yearControl = toolControl->FindSubView(kControlTagYear); // "year"
+  if (yearControl != NULL) {
     yearControl->Show(enabledState, 1);
   }
-  TView* treaControl = toolControl->ResolveControlByTag(kControlTagTrea); // "trea"
-  if (treaControl != nullptr) {
+  TView* treaControl = toolControl->FindSubView(kControlTagTrea); // "trea"
+  if (treaControl != NULL) {
     treaControl->Show(enabledState, 1);
   }
-  TView* treeControl = toolControl->ResolveControlByTag(kControlTagTree); // "tree"
-  if (treeControl != nullptr) {
+  TView* treeControl = toolControl->FindSubView(kControlTagTree); // "tree"
+  if (treeControl != NULL) {
     treeControl->Show(enabledState, 1);
   }
 }

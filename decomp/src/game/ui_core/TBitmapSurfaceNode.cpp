@@ -8,20 +8,20 @@
 
 // FUNCTION: IMPERIALISM 0x00495cc0
 TBitmapSurfaceNode::TBitmapSurfaceNode()
-    : pixelBits(0), stride(0), bounds(0, 0, 0, 0), bitDepth18(0), dib(0) {}
+    : pixelBits(0), stride(0), bounds(0, 0, 0, 0), bitDepth(0), dib(0) {}
 
 // FUNCTION: IMPERIALISM 0x00495d00
 TBitmapSurfaceNode::TBitmapSurfaceNode(int width, int height, int bitDepth) {
   dib = new CDib(width, height, bitDepth);
   dib->CopyRgbQuadTableFrom(g_pResourceMgr->ResolveDefaultLogPalette());
   dib->BuildPaletteFromRgbQuadBuffer();
-  dib->EnsureDibSectionCreated(nullptr);
+  dib->EnsureDibSectionCreated(NULL);
   pixelBits = static_cast<unsigned char*>(dib->m_dibBits);
   stride = static_cast<short>((dib->m_pInfoHeader->bmiHeader.biWidth + 3) & ~3);
   CPoint dims;
   CPoint* d = dib->CopyBitmapDimensionsToPoint(&dims);
   bounds.left = 0;
-  bitDepth18 = static_cast<short>(bitDepth);
+  this->bitDepth = static_cast<short>(bitDepth);
   bounds.top = 0;
   bounds.right = d->x;
   bounds.bottom = d->y;

@@ -1,5 +1,3 @@
-// TScatteredShipsMission implementations.
-
 #include "game/map/TScatteredShipsMission.h"
 #include "game/nation/TAutoGreatPower.h"
 #include "game/ui_screens/TSimMgr.h"
@@ -34,13 +32,13 @@ TScatteredShipsMission::~TScatteredShipsMission() {}
 
 // FUNCTION: IMPERIALISM 0x0053bb90
 void TScatteredShipsMission::Initialize() {
-  marker11 = 0;
-  importanceScore0c = g_fScatteredShipsMissionDefaultScore;
+  requiredForces = 0;
+  importanceScore = g_fScatteredShipsMissionDefaultScore;
 }
 
 // FUNCTION: IMPERIALISM 0x0053bbb0
 void TScatteredShipsMission::Reassess() {
-  SetStateByte8To2();
+  ResetPriority();
   CalculateImportance();
   CalculateNeeds();
 }
@@ -51,40 +49,39 @@ TMission* TScatteredShipsMission::GetReplacement() {
 }
 
 // FUNCTION: IMPERIALISM 0x0053bc00
-void TScatteredShipsMission::SetStateByte8To2() {
-  state08 = 3;
+void TScatteredShipsMission::ResetPriority() {
+  priority = 3;
 }
 
 // FUNCTION: IMPERIALISM 0x0053bc20
 void TScatteredShipsMission::CalculateImportance() {
-  importanceScore0c = g_fScatteredShipsMissionDefaultScore;
+  importanceScore = g_fScatteredShipsMissionDefaultScore;
 }
 
 // FUNCTION: IMPERIALISM 0x0053bc40
 void TScatteredShipsMission::CalculateNeeds() {
-  TAutoGreatPower* nation = static_cast<TAutoGreatPower*>(g_apNationStates[nationId04]);
+  TAutoGreatPower* nation = static_cast<TAutoGreatPower*>(g_apNationStates[nationId]);
   nation->AssertValid();
-  float navyPressure = nation->activeMissionPressureAverageB6c;
-  float pressureScale = navyPressure + g_MissionPositiveFallback_0065A9B8;
+  float navyPressure = nation->activeMissionPressureAverage;
+  float pressureScale = navyPressure + g_MissionPositiveFallback;
 
-  const short* lookupTable = g_Populate_Beachhead_Mission_LookupTable_00697958;
+  const short* lookupTable = g_Populate_Beachhead_Mission_LookupTable;
   for (int i = 0; i < 4; ++i) {
-    requiredShipEquipageByCategory[i] = static_cast<float>(static_cast<short>(lookupTable[i])) *
-                                        pressureScale *
-                                        g_Recompute_Nation_Order_LookupTable_0065A9F8;
+    requiredShipEquipageByCategory[i] =
+        static_cast<float>(static_cast<short>(lookupTable[i])) * pressureScale * 0.01;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0053bcc0
 bool TScatteredShipsMission::Matches(eMissionType missionType, int key, TZone* zoneContext) const {
-  return missionType == kMissionTypeScatteredShips && zoneContext == nullptr && key == -1;
+  return missionType == kMissionTypeScatteredShips && zoneContext == NULL && key == -1;
 }
 
 // FUNCTION: IMPERIALISM 0x0053bd00
 TZone* AdvanceZoneCursorToPrevOrWrapToHead(TZone** cursor) {
-  TZone* next = (*cursor)->prev18;
+  TZone* next = (*cursor)->prevZone;
   *cursor = next;
-  if (next == nullptr) {
+  if (next == NULL) {
     *cursor = g_pMapActionContextListHead;
   }
   return next;
@@ -93,22 +90,20 @@ TZone* AdvanceZoneCursorToPrevOrWrapToHead(TZone** cursor) {
 // FUNCTION: IMPERIALISM 0x0053bd30
 TShip* SelectNearestInactiveShipToZone(TZone** targetZone, TMapOrderChildLinkNode* head) {
   TMapOrderChildLinkNode* best = head;
-  while (best != nullptr && best->active != 0) {
+  while (best != NULL && best->active != 0) {
     best = best->next;
   }
-  if (best == nullptr) {
-    return nullptr;
+  if (best == NULL) {
+    return NULL;
   }
 
-  for (TMapOrderChildLinkNode* candidate = best->next; candidate != nullptr;
+  for (TMapOrderChildLinkNode* candidate = best->next; candidate != NULL;
        candidate = candidate->next) {
     if (candidate->active == 0) {
       TShip* bestShip = best->payload;
       TShip* candidateShip = candidate->payload;
-      short bestDistance =
-          bestShip->location->GetCachedMapActionContextDistanceOrRecompute(*targetZone);
-      short candidateDistance =
-          candidateShip->location->GetCachedMapActionContextDistanceOrRecompute(*targetZone);
+      short bestDistance = bestShip->location->GetDistanceTo(*targetZone);
+      short candidateDistance = candidateShip->location->GetDistanceTo(*targetZone);
       if (candidateDistance < bestDistance) {
         best = candidate;
       }
@@ -121,7 +116,7 @@ TShip* SelectNearestInactiveShipToZone(TZone** targetZone, TMapOrderChildLinkNod
 
 // FUNCTION: IMPERIALISM 0x0053bdd0
 void TScatteredShipsMission::GiveOrders() {
-  if (orderList != nullptr) {
+  if (orderList != NULL) {
     orderList->active = 0;
     orderList->next->SetChainActiveFlag(0);
   }
@@ -129,41 +124,39 @@ void TScatteredShipsMission::GiveOrders() {
   int stepCount = static_cast<int>(g_pSimMgr->GetEconomicTurn()) % 50;
 
   TZone* zone = g_pMapActionContextListHead;
-  while (zone != nullptr) {
-    if (!zone->QueryPortZoneCapability() && zone->HasSecondaryNeighborWithNationTag(nationId04)) {
+  while (zone != NULL) {
+    if (!zone->IsPortZone() && zone->IsAdjacentToCountry(nationId)) {
       break;
     }
-    zone = zone->prev18;
+    zone = zone->prevZone;
   }
-  if (zone == nullptr) {
+  if (zone == NULL) {
     return;
   }
 
   TZone* current = g_pMapActionContextListHead;
   while (stepCount-- != 0) {
-    TZone* nextZone = current->prev18;
-    current = (nextZone != nullptr) ? nextZone : g_pMapActionContextListHead;
+    TZone* nextZone = current->prevZone;
+    current = (nextZone != NULL) ? nextZone : g_pMapActionContextListHead;
   }
 
   while (true) {
-    if (!current->QueryPortZoneCapability() &&
-        current->HasSecondaryNeighborWithNationTag(nationId04)) {
+    if (!current->IsPortZone() && current->IsAdjacentToCountry(nationId)) {
       TMapOrderChildLinkNode* best = orderList;
-      while (best != nullptr && best->active != 0) {
+      while (best != NULL && best->active != 0) {
         best = best->next;
       }
-      if (best == nullptr) {
+      if (best == NULL) {
         return;
       }
 
-      for (TMapOrderChildLinkNode* candidate = best->next; candidate != nullptr;
+      for (TMapOrderChildLinkNode* candidate = best->next; candidate != NULL;
            candidate = candidate->next) {
         if (candidate->active == 0) {
           TZone* candidateZone = candidate->payload->location;
           TZone* bestZone = best->payload->location;
-          short candidateDistance =
-              candidateZone->GetCachedMapActionContextDistanceOrRecompute(current);
-          short bestDistance = bestZone->GetCachedMapActionContextDistanceOrRecompute(current);
+          short candidateDistance = candidateZone->GetDistanceTo(current);
+          short bestDistance = bestZone->GetDistanceTo(current);
           if (candidateDistance < bestDistance) {
             best = candidate;
           }
@@ -172,7 +165,7 @@ void TScatteredShipsMission::GiveOrders() {
 
       best->active = 1;
       TShip* target = best->payload;
-      if (target == nullptr) {
+      if (target == NULL) {
         return;
       }
       if (target->location != current) {
@@ -180,12 +173,12 @@ void TScatteredShipsMission::GiveOrders() {
       }
     }
 
-    TZone* nextZone = current->prev18;
-    current = (nextZone != nullptr) ? nextZone : g_pMapActionContextListHead;
+    TZone* nextZone = current->prevZone;
+    current = (nextZone != NULL) ? nextZone : g_pMapActionContextListHead;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0053bf90
-TZone* TScatteredShipsMission::RefreshMissionPortZoneContextForNation() {
-  return nullptr;
+TZone* TScatteredShipsMission::PickAmassingZone() {
+  return NULL;
 }

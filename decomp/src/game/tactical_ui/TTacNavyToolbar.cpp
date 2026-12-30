@@ -9,14 +9,10 @@
 #include "game/globals/shared_globals.h"
 
 // FUNCTION: IMPERIALISM 0x005ad0d0
-void TTacNavyToolbar::UpdateTacticalCurrentUnitControlAndDialogLabel(TTacticalUnit* unit) {
-  (void)unit;
-}
+void TTacNavyToolbar::ShowCurrentUnit(TTacticalUnit* unit) {}
 
 // FUNCTION: IMPERIALISM 0x005ad0f0
-void TTacNavyToolbar::UpdateTacticalOtherSideUnitControl(TArmyTacUnit* unit) {
-  (void)unit;
-}
+void TTacNavyToolbar::UpdateTacticalOtherSideUnitControl(TArmyTacUnit* unit) {}
 
 // FUNCTION: IMPERIALISM 0x005ad140
 TTacNavyToolbar::~TTacNavyToolbar() {}
@@ -26,7 +22,7 @@ IMPLEMENT_DYNCREATE(TTacNavyToolbar, TTacticalToolbar)
 // FUNCTION: IMPERIALISM 0x005ad180
 void TTacNavyToolbar::DoPostCreate(int arg) {
   TTacticalToolbar::DoPostCreate(arg);
-  SetSelectedChildTagAndRefresh(kControlTagHull); // 'hull'
+  SetCurrentChoice(kControlTagHull); // 'hull'
 }
 
 // FUNCTION: IMPERIALISM 0x005ad1b0
@@ -35,34 +31,17 @@ void TTacNavyToolbar::DoEvent(int commandId, TEventHandler* sourceHandler, TEven
     unsigned int tag = sourceHandler->controlTag;
     switch (tag) {
     case kControlTagCrew:
-      static_cast<TNavyBattle*>(battle88)->SetTargeting(kNavyTargetingCrew);
+      static_cast<TNavyBattle*>(battle)->SetTargeting(kNavyTargetingCrew);
       break;
     case kControlTagHull:
-      static_cast<TNavyBattle*>(battle88)->SetTargeting(kNavyTargetingHull);
+      static_cast<TNavyBattle*>(battle)->SetTargeting(kNavyTargetingHull);
       break;
     case kControlTagSail:
-      static_cast<TNavyBattle*>(battle88)->SetTargeting(kNavyTargetingSail);
+      static_cast<TNavyBattle*>(battle)->SetTargeting(kNavyTargetingSail);
       break;
     default:
       break;
     }
   }
-  if (commandId == 0xa) {
-    unsigned int tag = sourceHandler->controlTag;
-    switch (tag) {
-    case kControlTagDone:
-    case kControlTagAuto:
-    case kControlTagRetr:
-    case kControlTagTarg:
-      battle88->HandleTacticalBattleCommandTag(tag);
-      break;
-    case kControlTagHelp:
-      g_pHelpMgr->SelectAndActivatePendingEventForCurrentView();
-      break;
-    default:
-      break;
-    }
-  }
-  TCluster::DoEvent(commandId, sourceHandler, event);
-  g_pAmbitApplication->SetTarget(ownerContext);
+  TTacticalToolbar::DoEvent(commandId, sourceHandler, event);
 }

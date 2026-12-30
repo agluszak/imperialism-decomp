@@ -1,3 +1,5 @@
+#include "game/nation_domain_types.h"
+#include "game/map_domain_types.h"
 #include "game/ui_text_label_helpers_decls.h"
 #include "game/ui_widgets/TInfoBarText.h"
 #include "game/ui_widgets/TDropShadowText.h"
@@ -24,7 +26,7 @@
 #include "game/globals/shared_globals.h"
 #include "game/globals/ui_screens_globals.h"
 
-void ReadLineFromBufferedStreamUntilTerminator(char* destination, int maxLength, FILE* stream);
+void ReadLine(char* destination, int maxLength, FILE* stream);
 
 // FUNCTION: IMPERIALISM 0x0045ae60
 TScenarioChooser::TScenarioChooser() {}
@@ -40,25 +42,24 @@ void TScenarioChooser::DoPostCreate(int arg) {
   g_bMultiplayerScenarioSetupActive = false;
   scenarioListRowCount = 0;
 
-  TTextList* scenarioList = static_cast<TTextList*>(ResolveControlByTag(kControlTagList));
+  TTextList* scenarioList = static_cast<TTextList*>(FindSubView(kControlTagList));
   scenarioList->AssertValid();
 
   // Scenario slots 9..15 are single-player only, so a multiplayer session skips them.
-  for (int scenarioIndex = 0; scenarioIndex < 0x40; ++scenarioIndex) {
+  for (int scenarioIndex = 0; scenarioIndex < 64; ++scenarioIndex) {
     CString unusedScratch;
     CString scenarioPath;
     if (scenarioIndex > 8 && scenarioIndex < 0x10 &&
         g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone) {
       continue;
     }
-    g_pAssetMgr->GetScenarioFileName(static_cast<short>(scenarioIndex), 0,
-                                                  &scenarioPath);
+    g_pAssetMgr->GetScenarioFileName(static_cast<short>(scenarioIndex), 0, &scenarioPath);
     if (TryGetFileMetadataForPath(&scenarioPath) == 0) {
       continue;
     }
     FILE* metadataStream = fopen(scenarioPath, "r");
-    char titleLine[0x40];
-    ReadLineFromBufferedStreamUntilTerminator(titleLine, 0x40, metadataStream);
+    char titleLine[64];
+    ReadLine(titleLine, 0x40, metadataStream);
     fclose(metadataStream);
 
     if (scenarioList->totalItems < 0x40) {
@@ -92,43 +93,42 @@ void TScenarioChooser::DoPostCreate(int arg) {
   ResolveUiThemeColor(0x2b6c, &shadowColor);
 
   TDropShadowText* moreLabel =
-      static_cast<TDropShadowText*>(ResolveControlByTag(kControlTagMore)); // 'more'
+      static_cast<TDropShadowText*>(FindSubView(kControlTagMore)); // 'more'
   moreLabel->AssertValid();
   g_pSimMgr->GetString(0x2758, 0x20, &headingText);
   moreLabel->SetTextAndMaybeRefresh(&headingText, false);
   moreLabel->InstallTextStyle(headingStyle, 1);
-  moreLabel->shadowColor94 = shadowColor;
+  moreLabel->shadowColor = shadowColor;
   moreLabel->ViewEnable(1, 0);
 
   TextStyle bodyStyle;
   BuildUiTextStyleDescriptor(&bodyStyle, 0, 0xc, 0x2b6a);
   TDeluxeText* scenarioDescription =
-      static_cast<TDeluxeText*>(ResolveControlByTag(kControlTagScenarioDescription));
+      static_cast<TDeluxeText*>(FindSubView(kControlTagScenarioDescription));
   scenarioDescription->AssertValid();
   scenarioDescription->SetTextStyle(bodyStyle, false);
   TDeluxeText* nationDescription =
-      static_cast<TDeluxeText*>(ResolveControlByTag(kControlTagCountryDescription));
+      static_cast<TDeluxeText*>(FindSubView(kControlTagCountryDescription));
   nationDescription->AssertValid();
   nationDescription->SetTextStyle(bodyStyle, false);
 
   for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
-    nationDescriptionTextByNation[nationSlot] = new char[0x400];
+    nationDescriptionTextByNation[nationSlot] = new char[1024];
   }
   selectedScenarioIndex = -1;
 
-  TInfoBarText* cursorPanel = static_cast<TInfoBarText*>(ResolveControlByTag(kControlTagCurs));
+  TInfoBarText* cursorPanel = static_cast<TInfoBarText*>(FindSubView(kControlTagCurs));
   g_pCursorControlPanel = cursorPanel;
   cursorPanel->AssertValid();
   cursorPanel->InitializeMapHintTextStyleAndThemeFlags(0x2b6b, 0x2b6c);
   cursorPanel->SetJustification(1, true);
 
-  LoadUiStringByGroupAndIndexToControlObject(0x2758, 0x18, this);
-  LoadUiStringByGroupAndIndexToControlObject(0x2737, 0x14, ResolveControlByTag(kControlTagExit));
-  LoadUiStringByGroupAndIndexToControlObject(0x2737, 0x16,
-                                             ResolveControlByTag(kControlTagPreviewMap));
-  LoadUiStringByGroupAndIndexToControlObject(0x2758, 0x19, ResolveControlByTag(kControlTagStar));
-  LoadUiStringByGroupAndIndexToControlObject(0x2758, 0x1a, ResolveControlByTag(kControlTagList));
-  LoadUiStringByGroupAndIndexToControlObject(0x2758, 0x1c, ResolveControlByTag(kControlTagMore));
+  SetControlString(0x2758, 0x18, this);
+  SetControlString(0x2737, 0x14, FindSubView(kControlTagExit));
+  SetControlString(0x2737, 0x16, FindSubView(kControlTagPreviewMap));
+  SetControlString(0x2758, 0x19, FindSubView(kControlTagStar));
+  SetControlString(0x2758, 0x1a, FindSubView(kControlTagList));
+  SetControlString(0x2758, 0x1c, FindSubView(kControlTagMore));
 }
 
 // FUNCTION: IMPERIALISM 0x0057a050
@@ -139,23 +139,22 @@ void TScenarioChooser::DoEvent(int commandId, TEventHandler* sourceHandler, TEve
     SetCursor(g_pViewMgr->turnEventCursors[26]);
     TTextList* scenarioList = static_cast<TTextList*>(sourceHandler);
     ShowInfo(scenarioIndexByListRow[scenarioList->selectedIndex]);
-    SetCursor(LoadCursorA(nullptr, IDC_ARROW));
+    SetCursor(LoadCursorA(NULL, IDC_ARROW));
   } else if (commandId == kControlTagPick) { // 'pick'
     TMapPreviewView* mapPreview =
-        static_cast<TMapPreviewView*>(ResolveControlByTag(kControlTagPreviewMap)); // 'pmap'
+        static_cast<TMapPreviewView*>(FindSubView(kControlTagPreviewMap)); // 'pmap'
     mapPreview->AssertValid();
     if (difficultyLevelByNation[mapPreview->pendingNation] != -1 &&
-        mapPreview->pendingNation != mapPreview->selectedNation68) {
+        mapPreview->pendingNation != mapPreview->selectedNation) {
       g_pSfxPlaybackSystem->PlaySoundEffect(0x1b58, 0, 1);
-      mapPreview->selectedNation68 = mapPreview->pendingNation;
+      mapPreview->selectedNation = mapPreview->pendingNation;
       mapPreview->EnhancePhoto();
       mapPreview->RefreshControl();
       TDeluxeText* descControl =
-          static_cast<TDeluxeText*>(ResolveControlByTag(kControlTagCountryDescription));
+          static_cast<TDeluxeText*>(FindSubView(kControlTagCountryDescription));
       descControl->AssertValid();
-      descControl->SetTextEntryFromChars(
-          nationDescriptionTextByNation[mapPreview->pendingNation],
-          nationDescriptionLengthByNation[mapPreview->pendingNation]);
+      descControl->StuffBuffer(nationDescriptionTextByNation[mapPreview->pendingNation],
+                               nationDescriptionLengthByNation[mapPreview->pendingNation]);
       descControl->Show(1, 0);
       descControl->RefreshControl();
     }
@@ -164,8 +163,8 @@ void TScenarioChooser::DoEvent(int commandId, TEventHandler* sourceHandler, TEve
       StartGame();
     }
   } else if (commandId == 0xd) {
-    if (sourceHandler->controlTag == kControlTagMore) {                                // 'more'
-      TTextList* list = static_cast<TTextList*>(ResolveControlByTag(kControlTagList)); // 'list'
+    if (sourceHandler->controlTag == kControlTagMore) {                        // 'more'
+      TTextList* list = static_cast<TTextList*>(FindSubView(kControlTagList)); // 'list'
       list->AssertValid();
       int newOffset = list->frameHeight / list->itemHeight + list->scrollOffset;
       list->scrollOffset = (newOffset > list->totalItems) ? 0 : newOffset;
@@ -182,7 +181,7 @@ void TScenarioChooser::DoEvent(int commandId, TEventHandler* sourceHandler, TEve
 // FUNCTION: IMPERIALISM 0x0057a2d0
 void TScenarioChooser::ExitScreen() {
   if (g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone) {
-    g_pGameFlowState->ResetLocalUiStateAndShowMultiplayerSetup();
+    g_pGameFlowState->ResetAndShowMultiplayerSetup();
   } else {
     g_pAmbitApplication->PostTurnEventCodeMessage(EncodeTurnEventCode(kTurnEventMainMenu));
   }
@@ -213,39 +212,36 @@ void TScenarioChooser::StartGame() {
   }
   g_pAssetMgr->EnsurePictWvDataGobLoadedBySlot(languageTag);
 
-  TMapPreviewView* mapControl =
-      static_cast<TMapPreviewView*>(ResolveControlByTag(kControlTagPreviewMap));
+  TMapPreviewView* mapControl = static_cast<TMapPreviewView*>(FindSubView(kControlTagPreviewMap));
   mapControl->AssertValid();
   g_pSimMgr->CreateSimObjects(true);
   g_pSimMgr->LoadScenario(selectedScenarioIndex);
   g_pSimMgr->SetDifficultyLevel(
-      static_cast<eDifficulty>(difficultyLevelByNation[mapControl->selectedNation68]));
+      static_cast<eDifficulty>(difficultyLevelByNation[mapControl->selectedNation]));
 
   if (g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone) {
     do {
-      g_cstrCountryNameSettingValue006A4220 =
+      g_cstrCountryNameSettingValue =
           g_pLanguageMgr->StripCodeStr(g_pGameFlowState->playerNameString);
       CString promptText;
       g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&promptText, 0x2742, 3);
-      g_pViewMgr->MakePlanetSeedDialog(promptText, g_cstrCountryNameSettingValue006A4220, 0, 0, 0,
-                                       false);
-    } while (g_cstrCountryNameSettingValue006A4220.Compare(g_szEmptyString) == 0);
+      g_pViewMgr->MakePlanetSeedDialog(promptText, g_cstrCountryNameSettingValue, 0, 0, 0, false);
+    } while (g_cstrCountryNameSettingValue.Compare(g_szEmptyString) == 0);
 
-    CString qualifiedName = g_pLanguageMgr->PickGender(g_cstrCountryNameSettingValue006A4220);
-    qualifiedName += g_cstrCountryNameSettingValue006A4220;
-    g_cstrCountryNameSettingValue006A4220 = qualifiedName;
-    g_pGameFlowState->playerNameMirror = g_cstrCountryNameSettingValue006A4220;
-    g_pGameFlowState->playerNameString = g_cstrCountryNameSettingValue006A4220;
-    g_pGameFlowState->activeNationTagIndex =
-        static_cast<unsigned char>(mapControl->selectedNation68);
+    CString qualifiedName = g_pLanguageMgr->PickGender(g_cstrCountryNameSettingValue);
+    qualifiedName += g_cstrCountryNameSettingValue;
+    g_cstrCountryNameSettingValue = qualifiedName;
+    g_pGameFlowState->playerNameMirror = g_cstrCountryNameSettingValue;
+    g_pGameFlowState->playerNameString = g_cstrCountryNameSettingValue;
+    g_pGameFlowState->activeNationTagIndex = static_cast<unsigned char>(mapControl->selectedNation);
     g_pGameFlowState->scenarioSelectionTag = kControlTagScn0 + selectedScenarioIndex;
     g_pAmbitApplication->PostTurnEventCodeMessage(kTurnEventNetworkGameOptions);
   } else {
-    g_pSimMgr->SetPlayerCountry(mapControl->selectedNation68);
+    g_pSimMgr->SetPlayerCountry(mapControl->selectedNation);
     for (int i = 0; i < kMajorNationCount; ++i) {
       g_pSimMgr->nationControlModes[i] = 2;
     }
-    g_pSimMgr->nationControlModes[mapControl->selectedNation68] = 1;
+    g_pSimMgr->nationControlModes[mapControl->selectedNation] = 1;
     g_pSimMgr->StartNextPhase();
   }
 }
@@ -256,7 +252,7 @@ void TScenarioChooser::ShowInfo(int scenarioIndex) {
   selectedScenarioIndex = static_cast<short>(scenarioIndex);
   g_pAssetMgr->GetScenarioFileName(scenarioIndex, 0, &path);
 
-  char* fieldBuffer = new char[0x1950];
+  char* fieldBuffer = new char[kStrategicTileCount];
   FILE* metadataStream = fopen(path, "rb");
 
   // Skip everything before the first field separator.
@@ -285,10 +281,10 @@ void TScenarioChooser::ShowInfo(int scenarioIndex) {
   }
   *scenarioDescriptionEnd++ = 0;
   TDeluxeText* scenarioDescription =
-      static_cast<TDeluxeText*>(ResolveControlByTag(kControlTagScenarioDescription));
+      static_cast<TDeluxeText*>(FindSubView(kControlTagScenarioDescription));
   scenarioDescription->AssertValid();
-  scenarioDescription->SetTextEntryFromChars(
-      fieldBuffer, static_cast<short>(scenarioDescriptionEnd - fieldBuffer));
+  scenarioDescription->StuffBuffer(fieldBuffer,
+                                   static_cast<short>(scenarioDescriptionEnd - fieldBuffer));
   scenarioDescription->Show(1, 0);
   scenarioDescription->RefreshControl();
 
@@ -324,34 +320,33 @@ void TScenarioChooser::ShowInfo(int scenarioIndex) {
   fclose(metadataStream);
 
   TDeluxeText* nationDescription =
-      static_cast<TDeluxeText*>(ResolveControlByTag(kControlTagCountryDescription));
+      static_cast<TDeluxeText*>(FindSubView(kControlTagCountryDescription));
   nationDescription->AssertValid();
-  nationDescription->SetTextEntryFromChars(nationDescriptionTextByNation[previewNationSlot],
-                                           nationDescriptionLengthByNation[previewNationSlot]);
+  nationDescription->StuffBuffer(nationDescriptionTextByNation[previewNationSlot],
+                                 nationDescriptionLengthByNation[previewNationSlot]);
   nationDescription->Show(1, 0);
   nationDescription->RefreshControl();
 
-  ScenarioTileDiskRecord* tileRecords = new ScenarioTileDiskRecord[0x1950];
+  ScenarioTileDiskRecord* tileRecords = new ScenarioTileDiskRecord[kStrategicTileCount];
   g_pAssetMgr->GetScenarioFileName(scenarioIndex, 1, &path);
   FILE* mapStream = fopen(path, "rb");
-  fread(tileRecords, sizeof(ScenarioTileDiskRecord), 0x1950, mapStream);
+  fread(tileRecords, sizeof(ScenarioTileDiskRecord), kStrategicTileCount, mapStream);
   ByteSwapScenarioTileRecordWords(tileRecords);
   fclose(mapStream);
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
-    fieldBuffer[tileIndex] = tileRecords[tileIndex].ownerNationTag04;
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
+    fieldBuffer[tileIndex] = tileRecords[tileIndex].ownerNationTag;
   }
 
-  TMapPreviewView* mapPreview =
-      static_cast<TMapPreviewView*>(ResolveControlByTag(kControlTagPreviewMap));
+  TMapPreviewView* mapPreview = static_cast<TMapPreviewView*>(FindSubView(kControlTagPreviewMap));
   mapPreview->AssertValid();
   mapPreview->TakeSatellitePhoto(fieldBuffer);
-  mapPreview->selectedNation68 = previewNationSlot;
+  mapPreview->selectedNation = previewNationSlot;
   mapPreview->EnhancePhoto();
   mapPreview->Show(1, 0);
   mapPreview->ViewEnable(1, 0);
   mapPreview->RefreshControl();
 
-  TView* startButton = ResolveControlByTag(kControlTagStar); // 'star'
+  TView* startButton = FindSubView(kControlTagStar); // 'star'
   startButton->AssertValid();
   startButton->ViewEnable(1, 1);
   startButton->Show(1, 0);
@@ -359,7 +354,7 @@ void TScenarioChooser::ShowInfo(int scenarioIndex) {
   delete[] fieldBuffer;
   delete[] tileRecords;
 
-  if (glyphBase84 != 0x1198) {
+  if (glyphBase != 0x1198) {
     SetPictureRsrcID(0x1198, 1);
   }
 }
@@ -375,14 +370,14 @@ void TScenarioChooser::Free() {
 }
 
 // FUNCTION: IMPERIALISM 0x005d4ba0
-void ReadLineFromBufferedStreamUntilTerminator(char* destination, int maxLength, FILE* stream) {
+void ReadLine(char* destination, int maxLength, FILE* stream) {
   int count = 0;
   if (maxLength <= 0) {
     return;
   }
 
   while ((stream->_flag & _IOEOF) == 0) {
-    char value = static_cast<char>(fgetc(stream));
+    char value = fgetc(stream);
     *destination = value;
     if (value == '\n' || value == '\r' || value == '\0') {
       *destination = '\0';

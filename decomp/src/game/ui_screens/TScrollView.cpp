@@ -19,7 +19,7 @@ void TScrollView::IScrollView(TView* panel, int* offsetLayout, int* sizeLayout) 
 // FUNCTION: IMPERIALISM 0x00573ce0
 void TScrollView::DoPostCreate(int arg) {
   TView::DoPostCreate(arg);
-  contentView = ResolveControlByTag(kControlTagScro); // 'scro'
+  contentView = FindSubView(kControlTagScro); // 'scro'
   TScrollBarView* bar = new TScrollBarView();
   int barOffset[2];
   int barSize[2];
@@ -67,7 +67,7 @@ void TScrollView::ScrollPage(int direction) {
 
 // FUNCTION: IMPERIALISM 0x00573f60
 void TScrollView::ScrollRelative(short horizontalDelta, short verticalDelta) {
-  if (contentView == nullptr) {
+  if (contentView == NULL) {
     return;
   }
   short heightDiff = static_cast<short>(contentView->frameHeight) - static_cast<short>(frameHeight);
@@ -94,19 +94,19 @@ void TScrollView::ScrollRelative(short horizontalDelta, short verticalDelta) {
 
   contentView->Locate(origin, true);
 
-  short trackRange = scrollBar->word8a - scrollBar->word88;
+  short trackRange = scrollBar->maxValue - scrollBar->minValue;
   short newValue =
-      static_cast<short>(scrollBar->word88 - origin.y * 1024 / heightDiff * trackRange / 1024);
-  if (newValue < scrollBar->word88) {
-    scrollBar->word8c = scrollBar->word88;
-    scrollBar->RefreshCityDialogScrollableViewportWithQuickDrawContext();
+      static_cast<short>(scrollBar->minValue - origin.y * 1024 / heightDiff * trackRange / 1024);
+  if (newValue < scrollBar->minValue) {
+    scrollBar->currentValue = scrollBar->minValue;
+    scrollBar->RefreshCityViewport();
     return;
   }
-  if (newValue > scrollBar->word8a) {
-    newValue = scrollBar->word8a;
+  if (newValue > scrollBar->maxValue) {
+    newValue = scrollBar->maxValue;
   }
-  scrollBar->word8c = newValue;
-  scrollBar->RefreshCityDialogScrollableViewportWithQuickDrawContext();
+  scrollBar->currentValue = newValue;
+  scrollBar->RefreshCityViewport();
 }
 
 // FUNCTION: IMPERIALISM 0x00574160
@@ -131,9 +131,9 @@ void TScrollView::Reset() {
   contentView->Locate(contentOrigin, true);
 
   TScrollBarView* bar = scrollBar;
-  bar->word8c = bar->word88;
-  if (bar->word88 > bar->word8a) {
-    bar->word8c = bar->word8a;
+  bar->currentValue = bar->minValue;
+  if (bar->minValue > bar->maxValue) {
+    bar->currentValue = bar->maxValue;
   }
 
   if (contentView->frameHeight - frameHeight > 0) {
@@ -146,8 +146,8 @@ void TScrollView::Reset() {
 }
 
 // FUNCTION: IMPERIALISM 0x005742b0
-void TScrollView::PaintVisibleChildrenIntersectingClipRect(RECT* clipRect, CDC* paintDc) {
-  if (GetMcAppUiActiveFlag() == 0 || !IsActionable() || PrepareForDrawing() == 0) {
+void TScrollView::PaintChildren(RECT* clipRect, CDC* paintDc) {
+  if (GetMcAppUiActiveFlag() == 0 || !IsActionable() || !PrepareForDrawing()) {
     return;
   }
   CRect bounds;
@@ -158,6 +158,6 @@ void TScrollView::PaintVisibleChildrenIntersectingClipRect(RECT* clipRect, CDC* 
     paintDc->SelectClipRgn(&clipRgn);
     clipRgn.DeleteObject();
   }
-  TView::PaintVisibleChildrenIntersectingClipRect(clipRect, paintDc);
+  TView::PaintChildren(clipRect, paintDc);
   paintDc->SelectClipRgn(0);
 }

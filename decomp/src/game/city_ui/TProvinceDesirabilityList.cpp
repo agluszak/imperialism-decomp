@@ -8,10 +8,9 @@ IMPLEMENT_DYNCREATE(TProvinceDesirabilityList, TSortedPtrList)
 // FUNCTION: IMPERIALISM 0x004d6590
 TProvinceDesirabilityList::TProvinceDesirabilityList() {}
 
-
 // FUNCTION: IMPERIALISM 0x004d6610
 void TProvinceDesirabilityList::IProvinceDesirabilityList() {
-  recordSize14 = 4;
+  recordSize = 4;
 }
 
 // FUNCTION: IMPERIALISM 0x004d6630
@@ -24,5 +23,5 @@ short TProvinceDesirabilityList::Compare(void* a, void* b) {
   if (aKey < bKey) {
     return -1;
   }
-  return static_cast<short>(rand() % 2 != 0 ? 1 : -1);
+  return rand() % 2 != 0 ? 1 : -1;
 }

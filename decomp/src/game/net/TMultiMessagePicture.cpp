@@ -10,6 +10,7 @@
 #include "game/ui_core/TWindow.h"
 #include "game/globals/global_types.h"
 #include "game/globals/shared_globals.h"
+
 // FUNCTION: IMPERIALISM 0x0044fa80
 TMultiMessagePicture::TMultiMessagePicture() {}
 
@@ -17,9 +18,6 @@ TMultiMessagePicture::TMultiMessagePicture() {}
 TMultiMessagePicture::~TMultiMessagePicture() {}
 
 IMPLEMENT_DYNCREATE(TMultiMessagePicture, TPicture)
-
-// Base ctor call + vptr store only; the original body is 18 bytes ending in
-// `mov eax,esi` return-this.
 
 // FUNCTION: IMPERIALISM 0x0054ecc0
 void TMultiMessagePicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
@@ -34,24 +32,22 @@ void TMultiMessagePicture::DoEvent(int commandId, TEventHandler* sourceHandler, 
       return;
     }
 
-    TEditText* messageControl =
-        static_cast<TEditText*>(ResolveControlByTag(kSessionTagMesg)); // 'mesg'
+    TEditText* messageControl = static_cast<TEditText*>(FindSubView(kSessionTagMesg)); // 'mesg'
     messageControl->AssertValid();
     CString message;
     messageControl->GetCurrentText(&message);
 
     unsigned int recipientMask = 0;
-    for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
+    for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
       TCzechBox* nationBox =
-          static_cast<TCzechBox*>(ResolveControlByTag(kSessionTagBox0 + nationSlot)); // 'box0'..
+          static_cast<TCzechBox*>(FindSubView(kSessionTagBox0 + nationSlot)); // 'box0'..
       nationBox->AssertValid();
       if (nationBox->IsEnabled() != 0 && nationBox->IsOn() != 0) {
         recipientMask |= 1 << nationSlot;
       }
     }
-    g_pGameFlowState->CreateAndSendTurnEvent0C_Text256AndTwoFlags(
-        &message, static_cast<unsigned char>(recipientMask),
-        static_cast<unsigned char>(FindActiveNationSlotIndexInGameFlowList()));
+    g_pGameFlowState->SendVerbalMessage(&message, recipientMask,
+                                        FindActiveNationSlotIndexInGameFlowList());
   }
 
   g_pAmbitApplication->CloseAndFreeWindow(GetWindow());

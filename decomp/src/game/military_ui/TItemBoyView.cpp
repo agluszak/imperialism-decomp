@@ -39,7 +39,7 @@ void TItemBoyView::Draw(RECT* rectBuffer) {
 
 // FUNCTION: IMPERIALISM 0x004afb60
 void TItemBoyView::ActuallyDraw(CString* header) {
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xa, 0x2b6a);
+  ApplyTextStyle(0, 0xa, 0x2b6a);
   SetQuickDrawTextOriginWithContextOffset(0x1a, 0x14);
   DrawTextWithCachedQuickDrawStyleState(header);
 
@@ -53,10 +53,10 @@ void TItemBoyView::ActuallyDraw(CString* header) {
   if (battleDetail->stockOrRequired > 0) {
     do {
       short kindIdx = battleDetail->resourceType;
-      RECT srcRect = {kindIdx * 0x20, 0, (kindIdx + 1) * 0x20, 0x17};
+      RECT srcRect = {kindIdx * 32, 0, (kindIdx + 1) * 32, 0x17};
       RECT dstRect = {y - 0x20, 0x19, y, 0x30};
       UpdatePaletteIndexWithDefaultFallback(0x10);
-      TQuickDrawBlitSurface* iconStripSurface = g_pMacViewMgr->atlas674->GetBlitSurface();
+      TQuickDrawBlitSurface* iconStripSurface = g_pMacViewMgr->commodityIconWorld->GetBlitSurface();
       BlitRectWithOptionalTransparency(iconStripSurface,
                                        g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &srcRect,
                                        &dstRect, 0x24, 0);

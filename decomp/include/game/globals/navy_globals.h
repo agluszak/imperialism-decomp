@@ -1,10 +1,8 @@
 #pragma once
 #include "game/globals/global_types.h"
 
-// LAYOUT: fourteen per-resource navy-order descriptors at 0x00698108 with stride 0x24.
-// The shipyard indexes all nine dword columns dynamically. Gameplay readers give the low
-// signed word of each column its domain meaning; the ranking code reads columns 0, 1, and 4
-// as full dwords. Keep one physical array model rather than overlapping named and indexed views.
+// LAYOUT: fourteen per-resource navy-order descriptors, stride 0x24. Columns are read both as
+// signed words and as dwords, so they stay one indexed array.
 struct TNavyOrderResourceDescriptor {
   enum Column {
     kFirepower = 0,
@@ -64,28 +62,27 @@ struct TNavyOrderResourceDescriptor {
 ASSERT_SIZE(TNavyOrderResourceDescriptor, 0x24);
 
 void RecomputeGlobalCapabilityAverages(void);
-void FormatLocalizedCommodityCountLabelByIndex(CString* out, unsigned int commodityCode,
-                                               short count);
+void FormatCommodityCount(CString* out, short commodityCode, short count);
 int GetNavyOrderCategoryBaseline(int category);
 
 extern short g_awMapContextActionLabelTokenByCommand[17];
 
 // Naval combat damage-split and gunnery hit-chance constants.
-extern double g_dNavyDamageSplitRatioA_00669f10;
-extern double g_dNavyDamageSplitRatioB_00669f18;
-extern double g_dNavyHitChanceRangeScale_00669ef8;
-extern float g_fNavyHitChanceCubeOffset_00669f00;
-extern float g_fNavyHitChanceNumerator_00669f04;
+extern double g_dNavyDamageSplitRatioA;
+extern double g_dNavyDamageSplitRatioB;
+extern double g_dNavyHitChanceRangeScale;
+extern float g_fNavyHitChanceCubeOffset;
+extern float g_fNavyHitChanceNumerator;
 extern int g_anNavyTacticalMoveCostsByDirection[6];
 
 extern "C" {
 extern TNavyMgr* g_pNavyOrderManager;
 extern unsigned char g_aOceanMapOwnerPaletteIndexByNationTag[24];
 extern unsigned char g_aOceanMapBorderPaletteIndexByNationTag[24];
-extern const bool g_bDrawOceanRouteOverlay;
-extern const bool g_bTransferOceanViewportToActiveSurface;
-extern const bool g_bDrawOceanZoneLabels;
-extern const bool g_bDrawOceanNationLabels;
+extern bool g_bDrawOceanRouteOverlay;
+extern bool g_bTransferOceanViewportToActiveSurface;
+extern bool g_bDrawOceanZoneLabels;
+extern bool g_bDrawOceanNationLabels;
 extern TShip* g_pNavyPrimaryOrderListHead;
 
 extern "C" TNavyOrderResourceDescriptor g_NavyOrderResourceDescriptorTable[14];
@@ -98,18 +95,18 @@ extern "C" bool g_bPerfectNavalIntelligenceCheat;
 
 extern "C" TAdmiral* g_pNavySecondaryOrderListHead;
 
-extern int g_UnknownMapOrderExecutionGuard_006a3ee0;
+extern int g_UnknownMapOrderExecutionGuard;
 
-extern "C" const char s_SourcePathUNewspaper_00698470[];
+extern "C" char s_SourcePathUNewspaper[];
 
-extern "C" const char s_SourcePathUNavy_006983C8[];
+extern "C" char s_SourcePathUNavy[];
 
-extern "C" const char s_SourcePathUOcean_006984CC[];
+extern "C" char s_SourcePathUOcean[];
 
-extern short g_Populate_Beachhead_Mission_LookupTable_00697958[];
-extern const int g_NavyMissionIndustrialCostTrailingLookup_0065A920[14];
+extern short g_Populate_Beachhead_Mission_LookupTable[];
+extern const int g_NavyMissionIndustrialCostTrailingLookup[14];
 
-extern const short g_NavyOrderDistributionCategoryWeights_00697978[4];
+extern const short g_NavyOrderDistributionCategoryWeights[4];
 
 extern short g_NavyResolveOrderRanking[14];
 
@@ -117,7 +114,7 @@ extern short g_NavyMissionOrderRanking[14];
 
 extern short g_NavyPriorityOrderRanking[14];
 
-extern "C" const char s_szLineBreak_00695880[8];
+extern "C" char s_szLineBreak[8];
 
 extern float g_fMissionScoreNormalizationDivisor;
 extern float g_fScatteredShipsMissionDefaultScore;

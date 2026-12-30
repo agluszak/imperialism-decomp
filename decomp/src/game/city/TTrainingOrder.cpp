@@ -21,26 +21,26 @@ short TTrainingOrder::MaxOrder() {
   if (resourceTypeIndex == 1) {
     paperPerUnit = 1;
     cashPerUnit = 100;
-    workforceLimit = productionSummary->productionSlots->lowSkillCount04;
+    workforceLimit = productionSummary->productionSlots->lowSkillCount;
     if (productionSummary->strength < workforceLimit) {
       workforceLimit = productionSummary->strength;
     }
   } else {
     paperPerUnit = 2;
     cashPerUnit = 1000;
-    workforceLimit = productionSummary->productionSlots->mediumSkillCount06;
-    short strengthLimit = static_cast<short>(productionSummary->strength / 2);
+    workforceLimit = productionSummary->productionSlots->mediumSkillCount;
+    short strengthLimit = productionSummary->strength / 2;
     if (strengthLimit < workforceLimit) {
       workforceLimit = strengthLimit;
     }
   }
 
-  TGreatPower* owner = ownerCity->ownerNationAc;
+  TGreatPower* owner = ownerCity->ownerNation;
   short cashLimit;
   if (owner->diplomacyEligibility == 0) {
     cashLimit = workforceLimit;
   } else {
-    int availableCash = owner->treasuryValue10 + owner->diplomacyBudgetBase / 100;
+    int availableCash = owner->treasuryValue + owner->diplomacyBudgetBase / 100;
     if (availableCash <= 0) {
       availableCash = 0;
     }
@@ -50,7 +50,7 @@ short TTrainingOrder::MaxOrder() {
     }
   }
 
-  short paperLimit = static_cast<short>(ownerCity->cityStockPaper / paperPerUnit);
+  short paperLimit = ownerCity->stockByType[kResourcePaper] / paperPerUnit;
   limitingConstraint = kProductionOrderLimitWorkforce;
   short limit = workforceLimit;
   if (cashLimit < limit) {
@@ -65,40 +65,42 @@ short TTrainingOrder::MaxOrder() {
   if (quantity + limit > 99) {
     limit = static_cast<short>(99 - quantity);
   }
-  return static_cast<short>(quantity + limit);
+  return quantity + limit;
 }
 
 // FUNCTION: IMPERIALISM 0x004b6cd0
 bool TTrainingOrder::SetQuantity(short quantity) {
-  short delta = static_cast<short>(quantity - this->quantity);
+  short delta = quantity - this->quantity;
   if (!TProductionOrder::SetQuantity(quantity)) {
     return false;
   }
 
-  TGreatPower* owner = ownerCity->ownerNationAc;
+  TGreatPower* owner = ownerCity->ownerNation;
   if (resourceTypeIndex == 1) {
-    ownerCity->cityStockPaper = static_cast<short>(ownerCity->cityStockPaper - delta);
+    ownerCity->stockByType[kResourcePaper] =
+        static_cast<short>(ownerCity->stockByType[kResourcePaper] - delta);
     ownerCity->VerifyStocks();
-    owner->treasuryValue10 -= static_cast<int>(delta) * 100;
+    owner->treasuryValue -= static_cast<int>(delta) * 100;
   } else {
-    ownerCity->cityStockPaper = static_cast<short>(ownerCity->cityStockPaper - delta * 2);
+    ownerCity->stockByType[kResourcePaper] =
+        static_cast<short>(ownerCity->stockByType[kResourcePaper] - delta * 2);
     ownerCity->VerifyStocks();
-    owner->treasuryValue10 -= static_cast<int>(delta) * 1000;
+    owner->treasuryValue -= static_cast<int>(delta) * 1000;
   }
   productionSummary->MakeUnavailable(resourceTypeIndex, delta);
-  g_pViewMgr->RefreshCityProductionUi();
+  g_pViewMgr->UpdateCityScreen();
   return true;
 }
 
 // FUNCTION: IMPERIALISM 0x004b6de0
 void TTrainingOrder::FillOrderSheet(OrderSheet* orderSheet, short quantity) {
-  this->ResetOrderSheet(orderSheet);
-  if (this->resourceTypeIndex == 1) {
-    orderSheet->slotByResourceCode[0x0a] = quantity;
+  ResetOrderSheet(orderSheet);
+  if (resourceTypeIndex == 1) {
+    orderSheet->slotByResourceCode[10] = quantity;
     return;
   }
-  orderSheet->slotByResourceCode[0x17] = quantity;
-  orderSheet->slotByResourceCode[0x0a] = static_cast<short>(quantity * 2);
+  orderSheet->slotByResourceCode[23] = quantity;
+  orderSheet->slotByResourceCode[10] = static_cast<short>(quantity * 2);
 }
 
 // FUNCTION: IMPERIALISM 0x004b6e30
@@ -110,21 +112,21 @@ void TTrainingOrder::Produce() {
 
   TLaborPool* population = productionSummary->baselineSlots;
   if (resourceTypeIndex == 1) {
-    population->lowSkillCount04 -= quantity;
-    population->mediumSkillCount06 += quantity;
+    population->lowSkillCount -= quantity;
+    population->mediumSkillCount += quantity;
     this->quantity = 0;
     return;
   }
 
-  int newLevel = static_cast<int>(population->highSkillCount08) + quantity;
-  TGreatPower* owner = ownerCity->ownerNationAc;
+  int newLevel = static_cast<int>(population->highSkillCount) + quantity;
+  TGreatPower* owner = ownerCity->ownerNation;
   if (newLevel >= 10 && owner->pendingActionStatus.byAction[7] < '2') {
     owner->SetNationPendingActionStateAndPayload(7, 2);
   } else if (newLevel >= 30 && owner->pendingActionStatus.byAction[7] <= '3') {
     owner->SetNationPendingActionStateAndPayload(7, 3);
   }
-  population->mediumSkillCount06 -= quantity;
-  population->highSkillCount08 += quantity;
+  population->mediumSkillCount -= quantity;
+  population->highSkillCount += quantity;
   this->quantity = 0;
 }
 

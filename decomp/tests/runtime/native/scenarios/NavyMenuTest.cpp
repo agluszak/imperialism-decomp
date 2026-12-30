@@ -18,7 +18,7 @@ namespace {
 // screen queues the okay dismiss before activating bomb.
 //
 // Starting games have no player fleet. Spawning through TShip::IShip is the same model path
-// NativeNavyOrderCases uses; SetActiveMapOrderEntry then builds the task force.
+// NativeNavyOrderCases uses; FocusOnZone then builds the task force.
 class NavyMenuTestCase : public EasyMapScriptScenario {
 public:
   NavyMenuTestCase() : portZone(0), initialSelected(0) {}
@@ -66,7 +66,7 @@ private:
     if (g_pActiveMapOrderContext == 0 || g_pSimMgr == 0) {
       return 0;
     }
-    return g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(g_pSimMgr->GetPlayerCountry());
+    return g_pActiveMapOrderContext->GetPortZone(g_pSimMgr->GetPlayerCountry());
   }
 
   void SpawnTwoFrigates(TZone* zone) {
@@ -78,10 +78,10 @@ private:
   }
 
   short SelectedForceAggression() const {
-    if (g_pActiveMapOrderContext == 0 || g_pActiveMapOrderContext->selectedTaskForce14 == 0) {
+    if (g_pActiveMapOrderContext == 0 || g_pActiveMapOrderContext->selectedTaskForce == 0) {
       return -1;
     }
-    return static_cast<short>(g_pActiveMapOrderContext->selectedTaskForce14->aggression);
+    return static_cast<short>(g_pActiveMapOrderContext->selectedTaskForce->aggression);
   }
 
   TZone* portZone;

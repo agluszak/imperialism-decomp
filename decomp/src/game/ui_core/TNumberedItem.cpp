@@ -19,8 +19,8 @@ TNumberedItem::TNumberedItem() : TMegaPicture() {
 TNumberedItem::~TNumberedItem() {}
 
 // FUNCTION: IMPERIALISM 0x00507850
-void TNumberedItem::INumberedItem(TView* panel, int* position, int* size,
-                                                   short resourceIconIndex, short count) {
+void TNumberedItem::INumberedItem(TView* panel, int* position, int* size, short resourceIconIndex,
+                                  short count) {
   InitializeUiResourceEntryFrameAndParent(panel->resourceContext, panel, position, size, 5, 5, 0);
   iconRowIndex = resourceIconIndex;
   badgeCount = count;
@@ -29,16 +29,16 @@ void TNumberedItem::INumberedItem(TView* panel, int* position, int* size,
 // FUNCTION: IMPERIALISM 0x005078a0
 void TNumberedItem::Draw(RECT* rectBuffer) {
   (void)rectBuffer; // dead parameter in this override, like the other Draws
-  RECT srcRect = {iconRowIndex * 0x20, 0, iconRowIndex * 0x20 + 0x1f, 0x17};
+  RECT srcRect = {iconRowIndex * 32, 0, iconRowIndex * 32 + 0x1f, 0x17};
   RECT dstRect = {0, 0, 0x1f, 0x17};
   ResetQuickDrawStrokeState();
   UpdatePaletteIndexWithDefaultFallback(0x10);
-  BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas674->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(g_pMacViewMgr->commodityIconWorld->GetBlitSurface(),
                                    g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &srcRect,
                                    &dstRect, 0x24, 0);
 
   UpdatePaletteIndexWithDefaultFallback(0x13);
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 9, 0x2b67);
+  ApplyTextStyle(0, 9, 0x2b67);
   short x;
   short y = static_cast<short>(frameHeight) - 5;
   if (badgeCount < 10) {

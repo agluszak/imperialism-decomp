@@ -40,19 +40,18 @@ TTraderAmtBar::TTraderAmtBar() : TAmtBar() {}
 
 IMPLEMENT_DYNCREATE(TTraderAmtBar, TAmtBar)
 
-
 // FUNCTION: IMPERIALISM 0x0058af80
 void TTraderAmtBar::DoPostCreate(int arg) {
   (void)arg;
   TGreatPower* nationState = g_apNationStates[g_pSimMgr->GetPlayerCountry()];
-  int scenarioTag = this->ownerContext->controlTag;
+  int scenarioTag = ownerContext->controlTag;
 
   short recordIndex = 0;
   while (recordIndex < 0x11) {
     if (kScenarioRecordTags[recordIndex] == scenarioTag) {
       break;
     }
-    recordIndex = (short)(recordIndex + 1);
+    ++recordIndex;
   }
 
   short merchantCapacity = nationState != 0 ? nationState->merchantCapacity : 0;
@@ -60,8 +59,10 @@ void TTraderAmtBar::DoPostCreate(int arg) {
     stepOrCurrentValue = 0;
   } else {
     short currentValue = nationState->GetStockpile(recordIndex);
-    stepOrCurrentValue = (short)((((int)merchantCapacity - (int)currentValue) * this->frameWidth) /
-                                 (int)merchantCapacity);
+    stepOrCurrentValue =
+        (short)(((static_cast<int>(merchantCapacity) - static_cast<int>(currentValue)) *
+                 frameWidth) /
+                static_cast<int>(merchantCapacity));
   }
 
   short gaugeValue = 0;
@@ -71,7 +72,8 @@ void TTraderAmtBar::DoPostCreate(int arg) {
   if (merchantCapacity == 0) {
     rangeOrMaxValue = 0;
   } else {
-    rangeOrMaxValue = (short)((this->frameHeight * (int)gaugeValue) / (int)merchantCapacity);
+    rangeOrMaxValue =
+        (short)((frameHeight * static_cast<int>(gaugeValue)) / static_cast<int>(merchantCapacity));
   }
 
   auxValueA = merchantCapacity;
@@ -80,13 +82,13 @@ void TTraderAmtBar::DoPostCreate(int arg) {
 }
 
 // FUNCTION: IMPERIALISM 0x0058b070
-short TTraderAmtBar::ApplyMoveClamp(int baseValue, short requestedValue) {
-  short result = static_cast<short>(baseValue);
+short TTraderAmtBar::AdjustForZero(int baseValue, short requestedValue) {
+  short result = baseValue;
   if (requestedValue > 0) {
     TGreatPower* nationState = g_apNationStates[g_pSimMgr->GetPlayerCountry()];
     short merchantCapacity = nationState->merchantCapacity;
-    if ((int)requestedValue < (static_cast<int>(this->frameWidth) / (int)merchantCapacity)) {
-      if (this->ownerContext->ResolveControlByTag(kControlTagSell) != 0) {
+    if (static_cast<int>(requestedValue) < (frameWidth / static_cast<int>(merchantCapacity))) {
+      if (ownerContext->FindSubView(kControlTagSell) != 0) {
         result = 1;
       }
     }
@@ -104,9 +106,9 @@ void TTraderAmtBar::DrawAmt() {
     control->PrepareForDrawing();
     if (control->IsActionable()) {
       CRect boundsRect(0, 0, 0, 0);
-      control->QueryBounds(&boundsRect);
-      control->ApplyBounds(&boundsRect, true);
-      control->QueryBounds(&boundsRect);
+      control->GetFrame(&boundsRect);
+      control->SetFrame(&boundsRect, true);
+      control->GetFrame(&boundsRect);
       CPoint translatedOrigin(g_nOverlayClipCacheParamX, g_nOverlayClipCacheParamY);
       control->TranslatePointToParentChain4E(&translatedOrigin);
 
@@ -114,9 +116,9 @@ void TTraderAmtBar::DrawAmt() {
       if (styleValueAt60 > 0) {
         short styleValueAt66 = auxValueB;
         SetQuickDrawTextOriginWithContextOffset(0, 0);
-        g_pViewMgr->SetForeColor(static_cast<short>(styleValueAt66));
+        g_pViewMgr->SetForeColor(styleValueAt66);
         SetQuickDrawPenSizeAndMarkDirty(1, 5);
-        DrawCenteredGuideLineOnMapDc((short)(styleValueAt60 - 1), 0);
+        DrawCenteredGuideLineOnMapDc(static_cast<short>(styleValueAt60 - 1), 0);
         ResetQuickDrawStrokeState();
       }
 

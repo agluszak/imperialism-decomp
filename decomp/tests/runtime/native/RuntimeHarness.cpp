@@ -46,14 +46,19 @@ void RuntimeHarness::EnsureSelected() {
   g_testCase->Start(g_context);
 }
 
+bool RuntimeHarness::HasPendingTurnEvents() {
+  return g_pendingTurnEvents.Count() != 0;
+}
+
 void RuntimeHarness::OnIdle() {
   EnsureSelected();
+  unsigned int observations = kObserveApplicationIdle;
   int eventCode;
   while (g_pendingTurnEvents.Pop(eventCode)) {
     g_testCase->ObserveTurnEvent(g_context, eventCode);
-    g_testCase->Observe(g_context, kObserveTurnEventActivated);
+    observations |= kObserveTurnEventActivated;
   }
-  g_testCase->Observe(g_context, kObserveApplicationIdle);
+  g_testCase->Observe(g_context, observations);
 }
 
 void RuntimeHarness::ObserveBuiltUiTree(int eventCode, TView* root) {

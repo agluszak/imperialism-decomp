@@ -39,12 +39,9 @@
 #include "game/globals/shared_globals.h"
 #include "game/ui_text_label_helpers_decls.h"
 
-// Non-virtual action helpers dispatched above.
-
 // Turn-order comparator (see the header note on the AX/short return).
 // FUNCTION: IMPERIALISM 0x0059f610
 short __cdecl CompareTacticalUnitsForTurnOrder(void* a, void* b, void* context) {
-  (void)context;
   TTacticalUnit* unitA = static_cast<TTacticalUnit*>(a);
   TTacticalUnit* unitB = static_cast<TTacticalUnit*>(b);
   unitA->AssertValid();
@@ -60,34 +57,31 @@ short __cdecl CompareTacticalUnitsForTurnOrder(void* a, void* b, void* context) 
   if (actionPointsB > actionPointsA) {
     return 1;
   }
-  if (unitB->qualityLevel10 < unitA->qualityLevel10) {
+  if (unitB->qualityLevel < unitA->qualityLevel) {
     return -1;
   }
-  if (unitB->qualityLevel10 > unitA->qualityLevel10) {
+  if (unitB->qualityLevel > unitA->qualityLevel) {
     return 1;
   }
   return (unitA->field24 <= unitB->field24) ? 1 : -1;
 }
 
 // FUNCTION: IMPERIALISM 0x0059f710
-void TTacticalBattle::DeployUnit(TTacticalUnit* unit, TacticalTileIndex tileIndex) {
-  (void)unit;
-  (void)tileIndex;
-}
+void TTacticalBattle::DeployUnit(TTacticalUnit* unit, TacticalTileIndex tileIndex) {}
 
 // FUNCTION: IMPERIALISM 0x0059f730
 void TTacticalBattle::EndBattle(unsigned char) {
-  battleOutcome44 = kTacticalBattleSide0Victory;
+  battleOutcome = kTacticalBattleSide0Victory;
 }
 
 IMPLEMENT_DYNCREATE(TTacticalBattle, TObject)
 
 // FUNCTION: IMPERIALISM 0x0059f770
 TTacticalBattle::TTacticalBattle() {
-  tileGrid4 = 0;
-  battleView8 = 0;
+  tileGrid = 0;
+  battleView = 0;
   tileMoveCostArray = 0;
-  selectedUnit1c = 0;
+  selectedUnit = 0;
   battlefieldColumnCount = 0;
   roundCounter = 0;
   recordList = 0;
@@ -97,32 +91,32 @@ TTacticalBattle::TTacticalBattle() {
 void TTacticalBattle::InitTacticalBattle(TTacticalPlayer* ourPlayer, TTacticalPlayer* enemyPlayer) {
   players[0] = ourPlayer;
   players[1] = enemyPlayer;
-  ourPlayer->battle14 = this;
-  enemyPlayer->battle14 = this;
+  ourPlayer->battle = this;
+  enemyPlayer->battle = this;
 
   {
-    CIterator ourIter(ourPlayer->unitList4);
+    CIterator ourIter(ourPlayer->unitList);
     for (TTacticalUnit* ourUnit = static_cast<TTacticalUnit*>(ourIter.Reset()); ourIter.More();
          ourUnit = static_cast<TTacticalUnit*>(ourIter.Advance())) {
-      ourUnit->side20 = 0;
+      ourUnit->side = 0;
       ourUnit->field24 = static_cast<short>(rand());
       recordList->AddTail(ourUnit);
     }
   }
   {
-    CIterator enemyIter(enemyPlayer->unitList4);
+    CIterator enemyIter(enemyPlayer->unitList);
     for (TTacticalUnit* enemyUnit = static_cast<TTacticalUnit*>(enemyIter.Reset());
          enemyIter.More(); enemyUnit = static_cast<TTacticalUnit*>(enemyIter.Advance())) {
-      enemyUnit->side20 = 1;
+      enemyUnit->side = 1;
       enemyUnit->field24 = static_cast<short>(rand());
       recordList->AddTail(enemyUnit);
     }
   }
 
-  battleLive10 = 0;
-  currentSideC = 1;
-  battleOutcome44 = kTacticalBattleInProgress;
-  selectedUnit1c = enemyPlayer->SelectNextTacticalUnitForDoneCommand();
+  battleLive = 0;
+  currentSide = 1;
+  battleOutcome = kTacticalBattleInProgress;
+  selectedUnit = enemyPlayer->GetNextUnit();
 
   int maxUnitRange = 0;
   {
@@ -144,25 +138,24 @@ void TTacticalBattle::InitTacticalBattle(TTacticalPlayer* ourPlayer, TTacticalPl
   for (int threatIdx = 0; threatIdx < tacticalTileCount; ++threatIdx) {
     tileThreatLevelArray[threatIdx] = 0;
   }
-  tileCandidateScorePlane2c = new int[tacticalTileCount];
+  tileCandidateScorePlane = new int[tacticalTileCount];
   for (int workIdxA = 0; workIdxA < tacticalTileCount; ++workIdxA) {
-    tileCandidateScorePlane2c[workIdxA] = 0;
+    tileCandidateScorePlane[workIdxA] = 0;
   }
   tileIntArray = new int[tacticalTileCount];
   for (int workIdxB = 0; workIdxB < tacticalTileCount; ++workIdxB) {
     tileIntArray[workIdxB] = 0;
   }
 
-  if (tileGrid4 != 0) {
-    delete[] tileGrid4;
-  }
-  tileGrid4 = new TacticalTileRecord[tacticalTileCount];
-  TacticalTileRecord* record = tileGrid4;
+  delete[] tileGrid;
+
+  tileGrid = new TacticalTileRecord[tacticalTileCount];
+  TacticalTileRecord* record = tileGrid;
   for (int tile = 0; tile < tacticalTileCount; ++tile, ++record) {
-    record->terrainType0 = 0;
-    record->occupant4 = 0;
+    record->terrainType = 0;
+    record->occupant = 0;
     record->deployMark = 0;
-    record->mineRunStateC = -1;
+    record->mineRunState = -1;
     record->trenchMask = 0;
   }
 
@@ -171,9 +164,9 @@ void TTacticalBattle::InitTacticalBattle(TTacticalPlayer* ourPlayer, TTacticalPl
 
 // FUNCTION: IMPERIALISM 0x0059fb50
 void TTacticalBattle::Free() {
-  if (tileMoveCostArray != 0) {
-    delete[] tileMoveCostArray;
-  }
+
+  delete[] tileMoveCostArray;
+
   recordList->RemoveAll();
   if (recordList != 0) {
     recordList->Free();
@@ -184,18 +177,15 @@ void TTacticalBattle::Free() {
   if (players[1] != 0) {
     players[1]->Free();
   }
-  if (tileGrid4 != 0) {
-    delete[] tileGrid4;
-  }
-  if (tileThreatLevelArray != 0) {
-    delete[] tileThreatLevelArray;
-  }
-  if (tileCandidateScorePlane2c != 0) {
-    delete[] tileCandidateScorePlane2c;
-  }
-  if (tileIntArray != 0) {
-    delete[] tileIntArray;
-  }
+
+  delete[] tileGrid;
+
+  delete[] tileThreatLevelArray;
+
+  delete[] tileCandidateScorePlane;
+
+  delete[] tileIntArray;
+
   g_pActiveTacticalBattle = 0;
   delete this;
 }
@@ -206,7 +196,7 @@ void TTacticalBattle::StartBattle() {
 }
 
 // FUNCTION: IMPERIALISM 0x0059fcd0
-void TTacticalBattle::StartTacticalPlayersThatAreNotReady() {
+void TTacticalBattle::BeginFighting() {
   if (!players[0]->sideReadyFlag) {
     players[0]->StartBattle();
   }
@@ -216,80 +206,77 @@ void TTacticalBattle::StartTacticalPlayersThatAreNotReady() {
 }
 
 // FUNCTION: IMPERIALISM 0x0059fd10
-void TTacticalBattle::HandleTacticalCommandTag_retr() {
-  currentSideC = (currentSideC == 0);
-  selectedUnit1c = players[currentSideC]->SelectNextTacticalUnitForDoneCommand();
-  if (battleView8 != 0) {
-    TTacticalToolbar* toolbar = static_cast<TTacticalToolbar*>(
-        battleView8->ownerContext->ResolveControlByTag(kControlTagTool));
+void TTacticalBattle::HandleRetreatCommand() {
+  currentSide = (currentSide == 0);
+  selectedUnit = players[currentSide]->GetNextUnit();
+  if (battleView != 0) {
+    TTacticalToolbar* toolbar =
+        static_cast<TTacticalToolbar*>(battleView->ownerContext->FindSubView(kControlTagTool));
     toolbar->AssertValid();
-    toolbar->UpdateTacticalCurrentUnitControlAndDialogLabel(selectedUnit1c);
+    toolbar->ShowCurrentUnit(selectedUnit);
     toolbar->ForceRedraw();
   }
-  TTacticalPlayer* incomingPlayer = players[currentSideC];
+  TTacticalPlayer* incomingPlayer = players[currentSide];
   if (incomingPlayer->sideReadyFlag) {
-    FinalizeTacticalTurnStateAndQueueEvent232A();
+    FinishedDeploying();
     return;
   }
   incomingPlayer->StartBattle();
 }
 
 // FUNCTION: IMPERIALISM 0x0059fdb0
-void TTacticalBattle::FinalizeTacticalTurnStateAndQueueEvent232A() {
-  players[0]->RetireUndeployedUnitsToReserveList();
-  players[1]->RetireUndeployedUnitsToReserveList();
+void TTacticalBattle::FinishedDeploying() {
+  players[0]->RemoveReserves();
+  players[1]->RemoveReserves();
   recordList->SortBy(&CompareTacticalUnitsForTurnOrder, this);
-  battleLive10 = 1;
-  if (battleView8 != 0) {
-    TTacticalToolbar* toolbar = static_cast<TTacticalToolbar*>(
-        battleView8->ownerContext->ResolveControlByTag(kControlTagTool));
+  battleLive = 1;
+  if (battleView != 0) {
+    TTacticalToolbar* toolbar =
+        static_cast<TTacticalToolbar*>(battleView->ownerContext->FindSubView(kControlTagTool));
     toolbar->AssertValid();
     toolbar->SetActionMode(1);
   }
   // TSortedList ordinals are 1-based, so GetEntryByOrdinal(GetCount()) is the tail.
-  selectedUnit1c =
-      static_cast<TTacticalUnit*>(recordList->GetEntryByOrdinal(recordList->GetCount()));
-  FinishTacticalActionAndPostNextMoveCommand();
+  selectedUnit = static_cast<TTacticalUnit*>(recordList->GetEntryByOrdinal(recordList->GetCount()));
+  FinishedMove();
 }
-
-// Selection/UI helpers dispatched by the tactical command family.
 
 // FUNCTION: IMPERIALISM 0x0059fe40
 void TTacticalBattle::ApplyTacticalDoneSelectionAndRefreshUi(TTacticalUnit* unit) {
-  selectedUnit1c = unit;
+  selectedUnit = unit;
   CalculateMoveMap(unit);
-  if (battleView8 != 0) {
-    TTacticalToolbar* toolbar = static_cast<TTacticalToolbar*>(
-        battleView8->ownerContext->ResolveControlByTag(kControlTagTool));
+  if (battleView != 0) {
+    TTacticalToolbar* toolbar =
+        static_cast<TTacticalToolbar*>(battleView->ownerContext->FindSubView(kControlTagTool));
     toolbar->AssertValid();
-    toolbar->UpdateTacticalCurrentUnitControlAndDialogLabel(selectedUnit1c);
-    TacticalTileIndex tileIndex = unit->tileIndex8;
+    toolbar->ShowCurrentUnit(selectedUnit);
+    TacticalTileIndex tileIndex = unit->tileIndex;
     int row = tileIndex / 29;
     int column = ((row & 1) + tileIndex % 29 * 2) / 2;
     if (tileIndex >= 0 && row >= 0 && row < 15 && column >= 0 && column < battlefieldColumnCount) {
-      battleView8->MakeTileVisible(tileIndex);
+      battleView->MakeTileVisible(tileIndex);
     }
-    battleView8->RefreshControl();
-    battleView8->UpdateSelectionBlink();
+    battleView->RefreshControl();
+    battleView->UpdateSelectionBlink();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0059ff20
 void TTacticalBattle::CalculateMoveMap(TTacticalUnit* unit) {
   TacticalTileIndex neighborTiles[6];
-  int categoryCode = g_awTacticalUnitCategoryCodeBySlot[unit->unitTypeC];
+  int categoryCode = g_awTacticalUnitCategoryCodeBySlot[unit->unitType];
   short* moveCosts = tileMoveCostArray;
-  int actionPoints = unit->actionPoints28;
+  int actionPoints = unit->actionPoints;
   int fillIndex;
   for (fillIndex = 0; fillIndex < tacticalTileCount; ++fillIndex) {
     moveCosts[fillIndex] = -1;
   }
-  TacticalTileIndex startTile = unit->tileIndex8;
+  TacticalTileIndex startTile = unit->tileIndex;
   if (startTile < 0 || startTile >= tacticalTileCount) {
     return;
   }
   int edgeColumn;
-  if (unit->side20 == 0) {
+  if (unit->side == 0) {
     edgeColumn = battlefieldColumnCount - 1;
   } else {
     edgeColumn = 0;
@@ -298,40 +285,40 @@ void TTacticalBattle::CalculateMoveMap(TTacticalUnit* unit) {
   int costLevel;
   for (costLevel = 0; costLevel <= actionPoints; costLevel += 10) {
     int column = 0;
-    short* costCursor = moveCosts + tacticalTileStride40;
+    short* costCursor = moveCosts + tacticalTileStride;
     int tile;
-    for (tile = tacticalTileStride40; tile < tacticalTileCount; ++tile) {
+    for (tile = tacticalTileStride; tile < tacticalTileCount; ++tile) {
       if (column < battlefieldColumnCount && column != edgeColumn && *costCursor >= costLevel) {
         GetNeighborList(tile, neighborTiles);
         int direction;
         TacticalTileIndex* neighborCursor = neighborTiles;
         for (direction = 0; direction < 6; ++direction, ++neighborCursor) {
-          short neighborIndex = static_cast<short>(*neighborCursor);
+          short neighborIndex = *neighborCursor;
           if (neighborIndex == -1) {
             continue;
           }
-          TacticalTileRecord* record = &tileGrid4[neighborIndex];
-          if (record->occupant4 != 0) {
+          TacticalTileRecord* record = &tileGrid[neighborIndex];
+          if (record->occupant != 0) {
             continue;
           }
-          if (neighborIndex < tacticalTileStride40) {
+          if (neighborIndex < tacticalTileStride) {
             continue;
           }
-          if (record->deployMark > 1 && fortStrengthPoints[neighborIndex / 0x1d / 2] > 0) {
-            int wallRow = neighborIndex / 0x1d;
-            int wallColumn = neighborIndex % 0x1d;
+          if (record->deployMark > 1 && fortStrengthPoints[neighborIndex / 29 / 2] > 0) {
+            int wallRow = neighborIndex / 29;
+            int wallColumn = neighborIndex % 29;
             if (wallRow != 5 && wallRow != 7 && wallRow != 9) {
               continue;
             }
             if (((wallRow & 1) + wallColumn * 2) / 2 != battlefieldColumnCount - 6) {
               continue;
             }
-            if (unit->side20 != 1) {
+            if (unit->side != 1) {
               continue;
             }
           }
           short newCost = static_cast<short>(
-              g_awTacticalMoveCostByCategoryAndTerrain[categoryCode * 5 + record->terrainType0] +
+              g_awTacticalMoveCostByCategoryAndTerrain[categoryCode * 5 + record->terrainType] +
               *costCursor);
           if (newCost > actionPoints) {
             continue;
@@ -341,27 +328,27 @@ void TTacticalBattle::CalculateMoveMap(TTacticalUnit* unit) {
             continue;
           }
           bool blockedByAdjacentEnemy = false;
-          short prevDirection = static_cast<short>((direction > 0) ? direction - 1 : 5);
+          short prevDirection = (direction > 0) ? direction - 1 : 5;
           int prevNeighbor = neighborTiles[prevDirection];
           if (prevNeighbor != -1) {
-            TTacticalUnit* prevOccupant = tileGrid4[prevNeighbor].occupant4;
-            if (prevOccupant != 0 && prevOccupant->side20 != unit->side20) {
+            TTacticalUnit* prevOccupant = tileGrid[prevNeighbor].occupant;
+            if (prevOccupant != 0 && prevOccupant->side != unit->side) {
               blockedByAdjacentEnemy = true;
             }
           }
           // ORACLE: retail uses neighbor index 1 for directions 0..4 and 0 otherwise.
-          short nextDirection = static_cast<short>((direction >= 5) ? 0 : 1);
+          short nextDirection = (direction >= 5) ? 0 : 1;
           int nextNeighbor = neighborTiles[nextDirection];
           if (nextNeighbor != -1) {
-            TTacticalUnit* nextOccupant = tileGrid4[nextNeighbor].occupant4;
-            if (nextOccupant != 0 && nextOccupant->side20 != unit->side20) {
+            TTacticalUnit* nextOccupant = tileGrid[nextNeighbor].occupant;
+            if (nextOccupant != 0 && nextOccupant->side != unit->side) {
               blockedByAdjacentEnemy = true;
             }
           }
           if (blockedByAdjacentEnemy) {
             continue;
           }
-          if (neighborIndex % 0x1d == edgeColumn) {
+          if (neighborIndex % 29 == edgeColumn) {
             continue;
           }
           moveCosts[neighborIndex] = newCost;
@@ -374,18 +361,18 @@ void TTacticalBattle::CalculateMoveMap(TTacticalUnit* unit) {
       ++costCursor;
     }
   }
-  PropagateTileAccessibilityStrengthLevels(unit);
+  CalculateDangerMap(unit);
 }
 
 // FUNCTION: IMPERIALISM 0x005a02e0
-void TTacticalBattle::PropagateTileAccessibilityStrengthLevels(TTacticalUnit* unit) {
+void TTacticalBattle::CalculateDangerMap(TTacticalUnit* unit) {
   TacticalTileIndex neighborTiles[6];
-  char unitSide = static_cast<char>(unit->side20);
+  char unitSide = unit->side;
   char* threatLevels = tileThreatLevelArray;
   TacticalTileIndex seedTile;
   for (seedTile = 0; seedTile < tacticalTileCount; ++seedTile) {
-    TTacticalUnit* occupant = tileGrid4[seedTile].occupant4;
-    if (occupant != 0 && occupant->side20 != unitSide && occupant->state1c == 0) {
+    TTacticalUnit* occupant = tileGrid[seedTile].occupant;
+    if (occupant != 0 && occupant->side != unitSide && occupant->status == 0) {
       occupant->AssertValid();
       threatLevels[seedTile] = static_cast<char>(occupant->GetUnitRange() + 1);
     } else {
@@ -414,48 +401,46 @@ void TTacticalBattle::PropagateTileAccessibilityStrengthLevels(TTacticalUnit* un
   }
 }
 
-// Whether either of the two neighbor tiles flanking hex direction `hexDirection`
-// around `tileIndex` (direction+1 and direction-1, wrapping 0..5) is occupied by a
-// unit of the other side. `side` is the friendly side code (0/1).
+// Whether a unit of the other side occupies either tile flanking hexDirection.
 
 // FUNCTION: IMPERIALISM 0x005a0420
 void TTacticalBattle::GetNeighborList(TacticalTileIndex tileIndex,
                                       TacticalTileIndex* outNeighborTiles6) {
-  if ((tileIndex / tacticalTileStride40) & 1) {
-    outNeighborTiles6[0] = tileIndex - tacticalTileStride40 + 1;
+  if ((tileIndex / tacticalTileStride) & 1) {
+    outNeighborTiles6[0] = tileIndex - tacticalTileStride + 1;
     outNeighborTiles6[1] = tileIndex + 1;
-    outNeighborTiles6[2] = tileIndex + tacticalTileStride40 + 1;
-    outNeighborTiles6[3] = tileIndex + tacticalTileStride40;
+    outNeighborTiles6[2] = tileIndex + tacticalTileStride + 1;
+    outNeighborTiles6[3] = tileIndex + tacticalTileStride;
     outNeighborTiles6[4] = tileIndex - 1;
-    outNeighborTiles6[5] = tileIndex - tacticalTileStride40;
+    outNeighborTiles6[5] = tileIndex - tacticalTileStride;
   } else {
-    outNeighborTiles6[0] = tileIndex - tacticalTileStride40;
+    outNeighborTiles6[0] = tileIndex - tacticalTileStride;
     outNeighborTiles6[1] = tileIndex + 1;
-    outNeighborTiles6[2] = tileIndex + tacticalTileStride40;
-    outNeighborTiles6[3] = tileIndex + tacticalTileStride40 - 1;
+    outNeighborTiles6[2] = tileIndex + tacticalTileStride;
+    outNeighborTiles6[3] = tileIndex + tacticalTileStride - 1;
     outNeighborTiles6[4] = tileIndex - 1;
-    outNeighborTiles6[5] = tileIndex - tacticalTileStride40 - 1;
+    outNeighborTiles6[5] = tileIndex - tacticalTileStride - 1;
   }
-  if ((tileIndex + 1) % tacticalTileStride40 == 0) {
+  if ((tileIndex + 1) % tacticalTileStride == 0) {
     // Right edge: no east neighbor; odd rows also lose both +1-column diagonals.
     outNeighborTiles6[1] = -1;
-    if ((tileIndex / tacticalTileStride40) & 1) {
+    if ((tileIndex / tacticalTileStride) & 1) {
       outNeighborTiles6[0] = -1;
       outNeighborTiles6[2] = -1;
     }
-  } else if (tileIndex % tacticalTileStride40 == 0) {
+  } else if (tileIndex % tacticalTileStride == 0) {
     // Left edge: no west neighbor; even rows also lose both -1-column diagonals.
     outNeighborTiles6[4] = -1;
-    if (!((tileIndex / tacticalTileStride40) & 1)) {
+    if (!((tileIndex / tacticalTileStride) & 1)) {
       outNeighborTiles6[3] = -1;
       outNeighborTiles6[5] = -1;
     }
   }
-  if (tileIndex >= tacticalTileCount - tacticalTileStride40) {
+  if (tileIndex >= tacticalTileCount - tacticalTileStride) {
     // Bottom row: no southern neighbors.
     outNeighborTiles6[2] = -1;
     outNeighborTiles6[3] = -1;
-  } else if (tileIndex < tacticalTileStride40) {
+  } else if (tileIndex < tacticalTileStride) {
     // Top row: no northern neighbors.
     outNeighborTiles6[0] = -1;
     outNeighborTiles6[5] = -1;
@@ -463,36 +448,36 @@ void TTacticalBattle::GetNeighborList(TacticalTileIndex tileIndex,
 }
 
 // FUNCTION: IMPERIALISM 0x005a0550
-unsigned char TTacticalBattle::AreNeighbors(TacticalTileIndex tileIndex,
-                                            TacticalTileIndex candidateTileIndex) {
+bool TTacticalBattle::AreNeighbors(TacticalTileIndex tileIndex,
+                                   TacticalTileIndex candidateTileIndex) {
   TacticalTileIndex neighbors[6];
   GetNeighborList(tileIndex, neighbors);
   int direction;
   for (direction = 0; direction < 6; ++direction) {
     if (neighbors[direction] == candidateTileIndex) {
-      return 1;
+      return true;
     }
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x005a05a0
-int TTacticalBattle::ComputeTacticalHoverCursorStateIndex(TacticalTileIndex tileIndex) {
-  TTacticalPlayer* currentSidePlayer = players[currentSideC];
-  if (!currentSidePlayer->IsTacticalControllerOwnedByActiveNation()) {
+int TTacticalBattle::GetTileCursor(TacticalTileIndex tileIndex) {
+  TTacticalPlayer* currentSidePlayer = players[currentSide];
+  if (!currentSidePlayer->IsPlayer()) {
     return 1;
   }
 
-  if (battleLive10 == 0) {
-    TacticalTileRecord* tile = &tileGrid4[tileIndex];
-    TTacticalUnit* occupant = tile->occupant4;
-    if (occupant != 0 && occupant->side20 == currentSideC) {
+  if (battleLive == 0) {
+    TacticalTileRecord* tile = &tileGrid[tileIndex];
+    TTacticalUnit* occupant = tile->occupant;
+    if (occupant != 0 && occupant->side == currentSide) {
       return 0xc;
     }
 
-    int column = tileIndex % 0x1d;
-    if (tileIndex >= 0x1d && tile->terrainType0 != 4 && occupant == 0) {
-      if (currentSideC == 0) {
+    int column = tileIndex % 29;
+    if (tileIndex >= 0x1d && tile->terrainType != 4 && occupant == 0) {
+      if (currentSide == 0) {
         if (column > 2 && column < 6) {
           return 3;
         }
@@ -503,12 +488,12 @@ int TTacticalBattle::ComputeTacticalHoverCursorStateIndex(TacticalTileIndex tile
     return 2;
   }
 
-  short unitCategoryCode0 = g_awTacticalUnitCategoryCodeBySlot[selectedUnit1c->unitTypeC];
+  short unitCategoryCode0 = g_awTacticalUnitCategoryCodeBySlot[selectedUnit->unitType];
   int state = 0;
 
   if (unitCategoryCode0 == 8) {
     TacticalTileIndex neighbors[6];
-    GetNeighborList(selectedUnit1c->tileIndex8, neighbors);
+    GetNeighborList(selectedUnit->tileIndex, neighbors);
     bool tileIsNeighbor = false;
     for (int i = 0; i < 6; ++i) {
       if (neighbors[i] == tileIndex) {
@@ -517,21 +502,20 @@ int TTacticalBattle::ComputeTacticalHoverCursorStateIndex(TacticalTileIndex tile
       }
     }
     if (tileIsNeighbor) {
-      TacticalTileRecord* tile = &tileGrid4[tileIndex];
+      TacticalTileRecord* tile = &tileGrid[tileIndex];
       if (tile->deployMark > 1 && fortStrengthPoints[tileIndex / 58] > 0) {
         state = 9;
-      } else if (selectedUnit1c->actionPoints28 >=
-                     g_awUnitTypeBaseActionPointTable[selectedUnit1c->unitTypeC] / 2 &&
+      } else if (selectedUnit->actionPoints >=
+                     g_awUnitTypeBaseActionPointTable[selectedUnit->unitType] / 2 &&
                  (tile->trenchMask & 0x40) == 0 &&
-                 (tileGrid4[selectedUnit1c->tileIndex8].trenchMask & 0x40) == 0 &&
-                 (tile->trenchMask & 0x80) == 0 && tile->occupant4 == 0 &&
-                 tile->terrainType0 != 4) {
+                 (tileGrid[selectedUnit->tileIndex].trenchMask & 0x40) == 0 &&
+                 (tile->trenchMask & 0x80) == 0 && tile->occupant == 0 && tile->terrainType != 4) {
         state = 7;
       }
     }
   } else if (unitCategoryCode0 == 9) {
     TacticalTileIndex neighbors[6];
-    GetNeighborList(selectedUnit1c->tileIndex8, neighbors);
+    GetNeighborList(selectedUnit->tileIndex, neighbors);
     bool tileIsNeighbor = false;
     for (int i = 0; i < 6; ++i) {
       if (neighbors[i] == tileIndex) {
@@ -540,51 +524,51 @@ int TTacticalBattle::ComputeTacticalHoverCursorStateIndex(TacticalTileIndex tile
       }
     }
     if (tileIsNeighbor) {
-      TTacticalUnit* occupant = tileGrid4[tileIndex].occupant4;
-      if (occupant != 0 && occupant->side20 == selectedUnit1c->side20) {
+      TTacticalUnit* occupant = tileGrid[tileIndex].occupant;
+      if (occupant != 0 && occupant->side == selectedUnit->side) {
         state = 8;
       }
     }
   }
 
   if (state == 0) {
-    TacticalTileRecord* tile = &tileGrid4[tileIndex];
+    TacticalTileRecord* tile = &tileGrid[tileIndex];
     if (tile->deployMark > 1 && fortStrengthPoints[tileIndex / 58] > 0) {
-      short unitCategoryCode = g_awTacticalUnitCategoryCodeBySlot[selectedUnit1c->unitTypeC];
+      short unitCategoryCode = g_awTacticalUnitCategoryCodeBySlot[selectedUnit->unitType];
       if (g_afTacticalDirectFireFlagByCategory[unitCategoryCode] ==
-          g_fTacticalRetreatQualityWeightDefault_00669EC0) {
+          g_fTacticalRetreatQualityWeightDefault) {
         char reachable =
-            selectedUnit1c->selectedFlag == 0
+            !selectedUnit->selectedFlag
                 ? 0
                 : IsTacticalTargetTileReachableForAction(
-                      selectedUnit1c->tileIndex8, tileIndex,
+                      selectedUnit->tileIndex, tileIndex,
                       static_cast<char>(g_afTacticalDirectFireFlagByCategory[unitCategoryCode]),
-                      selectedUnit1c->GetUnitRange());
+                      selectedUnit->GetUnitRange());
         if (reachable != 0) {
           return 5;
         }
       }
-      if (tileMoveCostArray[tileIndex] > 0 && tile->occupant4 == 0) {
+      if (tileMoveCostArray[tileIndex] > 0 && tile->occupant == 0) {
         return 4;
       }
     } else {
-      if (tileMoveCostArray[tileIndex] > 0 && tile->occupant4 == 0) {
+      if (tileMoveCostArray[tileIndex] > 0 && tile->occupant == 0) {
         return 4;
       }
-      TTacticalUnit* occupant = tile->occupant4;
-      if (occupant != 0 && occupant->side20 != currentSideC && unitCategoryCode0 != 8) {
+      TTacticalUnit* occupant = tile->occupant;
+      if (occupant != 0 && occupant->side != currentSide && unitCategoryCode0 != 8) {
         char reachable =
-            selectedUnit1c->selectedFlag == 0
+            !selectedUnit->selectedFlag
                 ? 0
                 : IsTacticalTargetTileReachableForAction(
-                      selectedUnit1c->tileIndex8, tileIndex,
+                      selectedUnit->tileIndex, tileIndex,
                       static_cast<char>(
                           g_afTacticalDirectFireFlagByCategory
-                              [g_awTacticalUnitCategoryCodeBySlot[selectedUnit1c->unitTypeC]]),
-                      selectedUnit1c->GetUnitRange());
+                              [g_awTacticalUnitCategoryCodeBySlot[selectedUnit->unitType]]),
+                      selectedUnit->GetUnitRange());
         if (reachable != 0) {
           TacticalTileIndex neighbors[6];
-          GetNeighborList(selectedUnit1c->tileIndex8, neighbors);
+          GetNeighborList(selectedUnit->tileIndex, neighbors);
           bool tileIsNeighbor = false;
           for (int i = 0; i < 6; ++i) {
             if (neighbors[i] == tileIndex) {
@@ -594,7 +578,7 @@ int TTacticalBattle::ComputeTacticalHoverCursorStateIndex(TacticalTileIndex tile
           }
           return tileIsNeighbor ? 0xa : 5;
         }
-      } else if (occupant == selectedUnit1c) {
+      } else if (occupant == selectedUnit) {
         return 6;
       }
     }
@@ -606,25 +590,24 @@ int TTacticalBattle::ComputeTacticalHoverCursorStateIndex(TacticalTileIndex tile
 short TTacticalBattle::ResolveTacticalHoverCursorResourceId(TacticalTileIndex tileIndex) {
   short cursorsByHoverState[13] = {0,     0x402, 0x3f0, 0x3ec, 0x3ed, 0x3fc, 0x3f0,
                                    0x3ff, 0x41d, 0x3fe, 0x3fd, 0x403, 0x41c};
-  int hoverState = ComputeTacticalHoverCursorStateIndex(tileIndex);
-  TTacticalPlayer* player = players[currentSideC];
+  int hoverState = GetTileCursor(tileIndex);
+  TTacticalPlayer* player = players[currentSide];
   if (player->notWatchedFlag) {
     return 0x402;
   }
 
-  if (selectedUnit1c != 0 && hoverState == 0) {
-    TacticalTileRecord* tile = &tileGrid4[tileIndex];
-    TTacticalUnit* occupant = tile->occupant4;
-    short category = g_awTacticalUnitCategoryCodeBySlot[selectedUnit1c->unitTypeC];
-    bool enemyTarget = occupant != 0 && occupant->side20 != currentSideC;
-    bool intactFortSection = g_afTacticalDirectFireFlagByCategory[category] ==
-                                 g_fTacticalRetreatQualityWeightDefault_00669EC0 &&
-                             tile->deployMark > 1 && fortStrengthPoints[tileIndex / 58] > 0 &&
-                             selectedUnit1c->side20 == 0;
+  if (selectedUnit != 0 && hoverState == 0) {
+    TacticalTileRecord* tile = &tileGrid[tileIndex];
+    TTacticalUnit* occupant = tile->occupant;
+    short category = g_awTacticalUnitCategoryCodeBySlot[selectedUnit->unitType];
+    bool enemyTarget = occupant != 0 && occupant->side != currentSide;
+    bool intactFortSection =
+        g_afTacticalDirectFireFlagByCategory[category] == g_fTacticalRetreatQualityWeightDefault &&
+        tile->deployMark > 1 && fortStrengthPoints[tileIndex / 58] > 0 && selectedUnit->side == 0;
     if (enemyTarget || intactFortSection) {
       char directFire = static_cast<char>(g_afTacticalDirectFireFlagByCategory[category]);
-      return IsTacticalTargetTileReachableForAction(selectedUnit1c->tileIndex8, tileIndex,
-                                                    directFire, selectedUnit1c->GetUnitRange())
+      return IsTacticalTargetTileReachableForAction(selectedUnit->tileIndex, tileIndex, directFire,
+                                                    selectedUnit->GetUnitRange())
                  ? 0x403
                  : 0x400;
     }
@@ -634,67 +617,67 @@ short TTacticalBattle::ResolveTacticalHoverCursorResourceId(TacticalTileIndex ti
 
 // FUNCTION: IMPERIALISM 0x005a0c50
 void TTacticalBattle::HandleTacticalBattleCommandTag(int commandTag) {
-  TTacticalPlayer* player = players[currentSideC];
-  if (player->watchFlagD == 0) {
+  TTacticalPlayer* player = players[currentSide];
+  if (player->watchFlag == 0) {
     return;
   }
   switch (commandTag) {
   case kControlTagDone: // 'done'
-    if (battleLive10 == 1) {
-      FinishTacticalActionAndPostNextMoveCommand();
+    if (battleLive == 1) {
+      FinishedMove();
       return;
     }
-    ApplyTacticalDoneSelectionAndRefreshUi(player->SelectNextTacticalUnitForDoneCommand());
+    ApplyTacticalDoneSelectionAndRefreshUi(player->GetNextUnit());
     return;
   case kControlTagAuto: // 'auto'
     player->ProceedAfterBattleIntroAccepted();
     return;
   case kControlTagRetr: // 'retr'
-    if (battleLive10 == 0) {
-      HandleTacticalCommandTag_retr();
+    if (battleLive == 0) {
+      HandleRetreatCommand();
       return;
     }
     if (g_pViewMgr->ShowLocalizedUiPromptByGroupAndIndex(0x273d, 0x32, 1, 1)) {
-      player = players[currentSideC];
-      player->fieldF = true;
+      player = players[currentSide];
+      player->retreatOrdered = true;
       player->ProceedAfterBattleIntroAccepted();
     }
     return;
   case kControlTagSkip: // 'skip'
-    player->HandleTacticalCommandTag_skip();
+    player->HandleSkipCommand();
     return;
   case kControlTagTarg: // 'targ'
-    HandleTacticalCommandTag_targ();
+    CycleTarget();
     return;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a0d60
-void TTacticalBattle::FinishTacticalActionAndPostNextMoveCommand() {
-  pendingEndOfActionFlag = 0;
+void TTacticalBattle::FinishedMove() {
+  pendingEndOfActionFlag = false;
   TNextMoveCommand* command = new TNextMoveCommand();
   command->ICommand(0x232a, g_pAmbitApplication, 0, 0, 0);
-  command->battle18 = this;
+  command->battle = this;
   g_pAmbitApplication->DispatchUiSelectionToHandler(command);
 }
 
 // FUNCTION: IMPERIALISM 0x005a0e20
 void TTacticalBattle::NextMove() {
-  if (battleOutcome44 != kTacticalBattleInProgress) {
-    bool sideWonFlag = battleOutcome44 == kTacticalBattleSide0Victory;
+  if (battleOutcome != kTacticalBattleInProgress) {
+    bool sideWonFlag = battleOutcome == kTacticalBattleSide0Victory;
     players[0]->ApplyChanges(sideWonFlag);
     players[1]->ApplyChanges(!sideWonFlag);
     EndBattle(sideWonFlag);
     return;
   }
-  pendingEndOfActionFlag = 1;
-  AdvanceToNextTacticalUnitTurnStep();
+  pendingEndOfActionFlag = true;
+  Cycle();
 }
 
 // FUNCTION: IMPERIALISM 0x005a0ea0
-void TTacticalBattle::AdvanceToNextTacticalUnitTurnStep() {
+void TTacticalBattle::Cycle() {
   int position;
-  if (selectedUnit1c == 0) {
+  if (selectedUnit == 0) {
     position = 1;
   } else {
     position = 1;
@@ -702,7 +685,7 @@ void TTacticalBattle::AdvanceToNextTacticalUnitTurnStep() {
     for (TTacticalUnit* unit = static_cast<TTacticalUnit*>(cursor.Reset()); cursor.More();
          unit = static_cast<TTacticalUnit*>(cursor.Advance())) {
       unit->AssertValid();
-      if (unit == selectedUnit1c) {
+      if (unit == selectedUnit) {
         break;
       }
       ++position;
@@ -715,8 +698,8 @@ void TTacticalBattle::AdvanceToNextTacticalUnitTurnStep() {
     if (position == totalCount) {
       ++roundCounter;
       if (roundCounter >= 0x23) {
-        EvaluateTacticalSideStateAndShowBattleSummaryDialog();
-        FinishTacticalActionAndPostNextMoveCommand();
+        CheckForVictory();
+        FinishedMove();
         return;
       }
       position = 1;
@@ -725,60 +708,58 @@ void TTacticalBattle::AdvanceToNextTacticalUnitTurnStep() {
     }
     candidateUnit = static_cast<TTacticalUnit*>(recordList->GetEntryByOrdinal(position));
     candidateUnit->AssertValid();
-    if (candidateUnit->state1c != 3) {
+    if (candidateUnit->status != 3) {
       break;
     }
   }
 
   candidateUnit->AssertValid();
   LaSelect(candidateUnit, false);
-  if (candidateUnit->state1c == 1) {
+  if (candidateUnit->status == 1) {
     ProcessTacticalUnitState1TurnStep(candidateUnit);
     return;
   }
-  if (g_awTacticalUnitCategoryCodeBySlot[candidateUnit->unitTypeC] == 8 &&
+  if (g_awTacticalUnitCategoryCodeBySlot[candidateUnit->unitType] == 8 &&
       static_cast<TArmyTacUnit*>(candidateUnit)->sapTargetTileIndex != -1) {
-    AdvanceOrResetTacticalTileStateRunAndMaybeDispatchPacket(
-        static_cast<TArmyTacUnit*>(candidateUnit));
+    ContinueDig(static_cast<TArmyTacUnit*>(candidateUnit));
     return;
   }
-  players[currentSideC]->NextMove();
+  players[currentSide]->NextMove();
 }
 
-// Tactical command family: each handler echoes the command to multiplayer when it
-// originates locally (remoteFlag == 0), then applies it to the battle state. The
-// 0x545940 turn-event dispatcher re-enters these with remoteFlag = 1.
+// La* commands echo locally originated actions to multiplayer (remoteFlag == 0) before
+// applying them; the turn-event dispatcher replays them with remoteFlag = 1.
 
 // FUNCTION: IMPERIALISM 0x005a1010
 void TTacticalBattle::LaSelect(TTacticalUnit* unit, bool remoteFlag) {
   if (!remoteFlag) {
     bool multiplayerActive = g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone;
     if (multiplayerActive) {
-      g_pGameFlowState->EmitTacticalCommandPacket(kControlTagSele, unit, 0, 0);
+      g_pGameFlowState->SendTacLa(kControlTagSele, unit, 0, 0);
     }
   }
-  if (unit->side20 != currentSideC) {
-    currentSideC = currentSideC == 0;
+  if (unit->side != currentSide) {
+    currentSide = currentSide == 0;
   }
-  if (battleView8 != 0) {
-    battleView8->SetCurrentPlayer(static_cast<unsigned char>(unit->side20));
+  if (battleView != 0) {
+    battleView->SetCurrentPlayer(static_cast<unsigned char>(unit->side));
   }
-  if (battleView8 != 0) {
-    battleView8->InvalidateUnit(selectedUnit1c);
+  if (battleView != 0) {
+    battleView->InvalidateUnit(selectedUnit);
   }
-  if (battleView8 != 0) {
-    battleView8->InvalidateUnit(unit);
+  if (battleView != 0) {
+    battleView->InvalidateUnit(unit);
   }
-  unit->actionPoints28 = unit->GetBaseActionPoints();
-  unit->selectedFlag = 1;
+  unit->actionPoints = unit->GetBaseActionPoints();
+  unit->selectedFlag = true;
   ApplyTacticalDoneSelectionAndRefreshUi(unit);
 }
 
 // FUNCTION: IMPERIALISM 0x005a10e0
 void TTacticalBattle::ProcessTacticalUnitState1TurnStep(TTacticalUnit* unit) {
   int bestDistance = 999;
-  TacticalTileIndex originalTile = unit->tileIndex8;
-  MakeRetreatMap(unit->side20 == 0);
+  TacticalTileIndex originalTile = unit->tileIndex;
+  MakeRetreatMap(unit->side == 0);
 
   TacticalTileIndex bestTile = originalTile;
   for (int i = 0; i < tacticalTileCount; ++i) {
@@ -789,62 +770,62 @@ void TTacticalBattle::ProcessTacticalUnitState1TurnStep(TTacticalUnit* unit) {
       bestTile = i;
     }
   }
-  if (bestTile != unit->tileIndex8) {
+  if (bestTile != unit->tileIndex) {
     MoveTacticalUnitTowardTile(unit, bestTile);
   }
 
-  if (unit->state1c == 1) {
-    TList* sideUnitList = (unit->side20 == 0) ? players[1]->unitList4 : players[0]->unitList4;
+  if (unit->status == 1) {
+    TList* sideUnitList = (unit->side == 0) ? players[1]->unitList : players[0]->unitList;
 
     int nearbyThreshold = 0;
     CIterator cursor(sideUnitList);
     for (TTacticalUnit* candidate = static_cast<TTacticalUnit*>(cursor.Reset()); cursor.More();
          candidate = static_cast<TTacticalUnit*>(cursor.Advance())) {
-      if (candidate->state1c != 0) {
+      if (candidate->status != 0) {
         continue;
       }
-      int distance = ComputeHexTileDistanceFromIndices(unit->tileIndex8, candidate->tileIndex8);
+      int distance = ComputeHexTileDistanceFromIndices(unit->tileIndex, candidate->tileIndex);
       if (distance < 3) {
-        nearbyThreshold = static_cast<int>(candidate->GetBaseAttackPower() * candidate->strength4 +
+        nearbyThreshold = static_cast<int>(candidate->GetBaseAttackPower() * candidate->strength +
                                            nearbyThreshold);
       }
     }
 
-    int ownThreshold = static_cast<int>(unit->GetBaseAttackPower() * (unit->strength4 * 3));
+    int ownThreshold = static_cast<int>(unit->GetBaseAttackPower() * (unit->strength * 3));
     if (nearbyThreshold > ownThreshold) {
       nearbyThreshold = ownThreshold;
     }
 
     bool shouldDestroy = true;
-    if (unit->tileIndex8 != originalTile) {
+    if (unit->tileIndex != originalTile) {
       shouldDestroy = false;
       if (nearbyThreshold > 0) {
         int remainder = rand() % nearbyThreshold;
-        if (unit->GetBaseAttackPower() * unit->strength4 < static_cast<float>(remainder)) {
+        if (unit->GetBaseAttackPower() * unit->strength < static_cast<float>(remainder)) {
           shouldDestroy = true;
         }
       }
     }
 
     if (shouldDestroy) {
-      if (battleView8 != 0) {
-        battleView8->PlayAni(unit->tileIndex8, 0xf8c, 10);
+      if (battleView != 0) {
+        battleView->PlayAni(unit->tileIndex, 0xf8c, 10);
       }
-      unit->ApplyDamage(unit->strength4, 0);
-      tileGrid4[unit->tileIndex8].occupant4 = 0;
-      unit->tileIndex8 = -1;
-      if (battleView8 != 0) {
-        battleView8->InvalidateUnit(unit);
+      unit->ApplyDamage(unit->strength, 0);
+      tileGrid[unit->tileIndex].occupant = 0;
+      unit->tileIndex = -1;
+      if (battleView != 0) {
+        battleView->InvalidateUnit(unit);
       }
     }
   }
-  EvaluateTacticalSideStateAndShowBattleSummaryDialog();
-  FinishTacticalActionAndPostNextMoveCommand();
+  CheckForVictory();
+  FinishedMove();
 }
 
 // FUNCTION: IMPERIALISM 0x005a1400
-unsigned char TTacticalBattle::HasEnemyUnitOnTilesFlankingHexDirection(
-    TacticalTileIndex tileIndex, TacticalHexDirection hexDirection, char side) {
+bool TTacticalBattle::InZOC(TacticalTileIndex tileIndex, TacticalHexDirection hexDirection,
+                            char side) {
   TacticalTileIndex neighborTiles[6];
   bool foundEnemy = false;
   GetNeighborList(tileIndex, neighborTiles);
@@ -856,16 +837,16 @@ unsigned char TTacticalBattle::HasEnemyUnitOnTilesFlankingHexDirection(
                              : hexDirection - 1;
   TacticalTileIndex clockwiseTile = neighborTiles[clockwiseDirection];
   if (clockwiseTile != -1) {
-    TTacticalUnit* clockwiseOccupant = tileGrid4[clockwiseTile].occupant4;
-    if (clockwiseOccupant != 0 && clockwiseOccupant->side20 != side) {
+    TTacticalUnit* clockwiseOccupant = tileGrid[clockwiseTile].occupant;
+    if (clockwiseOccupant != 0 && clockwiseOccupant->side != side) {
       foundEnemy = true;
     }
   }
   if (!foundEnemy) {
     TacticalTileIndex counterTile = neighborTiles[counterDirection];
     if (counterTile != -1) {
-      TTacticalUnit* counterOccupant = tileGrid4[counterTile].occupant4;
-      if (counterOccupant != 0 && counterOccupant->side20 != side) {
+      TTacticalUnit* counterOccupant = tileGrid[counterTile].occupant;
+      if (counterOccupant != 0 && counterOccupant->side != side) {
         foundEnemy = true;
       }
     }
@@ -875,27 +856,28 @@ unsigned char TTacticalBattle::HasEnemyUnitOnTilesFlankingHexDirection(
 
 // FUNCTION: IMPERIALISM 0x005a14d0
 void TTacticalBattle::UndeployUnit(TacticalTileIndex tileIndex) {
-  TTacticalUnit* unit = tileGrid4[tileIndex].occupant4;
-  if (battleView8 != 0) {
-    battleView8->InvalidateUnit(unit);
+  TTacticalUnit* unit = tileGrid[tileIndex].occupant;
+  if (battleView != 0) {
+    battleView->InvalidateUnit(unit);
   }
-  unit->tileIndex8 = -2;
-  tileGrid4[tileIndex].occupant4 = 0;
+  unit->tileIndex = -2;
+  tileGrid[tileIndex].occupant = 0;
 }
 
 IMPERIALISM_BEGIN_RETAIL_UNINITIALIZED_READ
+
 // FUNCTION: IMPERIALISM 0x005a1520
 void TTacticalBattle::MoveTacticalUnitTowardTile(TTacticalUnit* unit,
                                                  TacticalTileIndex targetTileIndex) {
   TacticalTileIndex pathTiles[12];
   pathTiles[0] = targetTileIndex;
-  int stepCount = SeekPath(targetTileIndex, 0, unit->tileIndex8, pathTiles);
+  int stepCount = SeekPath(targetTileIndex, 0, unit->tileIndex, pathTiles);
   if (stepCount == -1) {
     return;
   }
 
   // pathTiles[stepCount] is the unit's own tile; walk down to pathTiles[0] = target.
-  unsigned char stopped = 0;
+  bool stopped = 0;
   if (stepCount != 0) {
     int* pathCursor = &pathTiles[stepCount];
     do {
@@ -903,54 +885,52 @@ void TTacticalBattle::MoveTacticalUnitTowardTile(TTacticalUnit* unit,
         break;
       }
       unit->AssertValid();
-      MoveTacticalUnitBetweenTiles(unit, pathCursor[0], pathCursor[-1], false);
+      LaMove(unit, pathCursor[0], pathCursor[-1], false);
       --pathCursor;
       --stepCount;
-      stopped = ResolveTacticalReactionChecksForTile(*pathCursor);
+      stopped = CheckOpportunityFire(*pathCursor);
     } while (stepCount != 0);
   }
 
-  unit->actionPoints28 -= tileMoveCostArray[pathTiles[stepCount]];
-  if (battleView8 != 0) {
-    battleView8->InvalidateUnit(unit);
+  unit->actionPoints -= tileMoveCostArray[pathTiles[stepCount]];
+  if (battleView != 0) {
+    battleView->InvalidateUnit(unit);
   }
-  if (battleView8 != 0) {
-    battleView8->ForceRedraw();
+  if (battleView != 0) {
+    battleView->ForceRedraw();
   }
 
   // Logical column on the doubled-x hex grid (odd rows are staggered half a tile).
   TacticalTileIndex arrivedTile = pathTiles[stepCount];
   int exitColumn = (((arrivedTile / 29) & 1) + 2 * (arrivedTile % 29)) / 2;
-  int side = unit->side20;
+  int side = unit->side;
   if ((side == 1 && exitColumn >= battlefieldColumnCount - 1) || (side == 0 && exitColumn == 0)) {
-    unsigned char unitMayLeave;
-    if (unit->state1c == 1) {
+    bool unitMayLeave;
+    if (unit->status == 1) {
       unitMayLeave = 1;
-    } else if (battleView8 != 0) {
+    } else if (battleView != 0) {
       TTacticalPlayer* sidePlayer = (side == 0) ? players[0] : players[1];
       unitMayLeave = sidePlayer->AlwaysTrueTacticalPredicate10(unit);
     }
     if (unitMayLeave != 0) {
       TacticalTileIndex exitTile = pathTiles[stepCount];
-      unit->state1c = 2;
-      unit->tileIndex8 = -2;
-      tileGrid4[exitTile].occupant4 = 0;
-      EvaluateTacticalSideStateAndShowBattleSummaryDialog();
+      unit->status = 2;
+      unit->tileIndex = -2;
+      tileGrid[exitTile].occupant = 0;
+      CheckForVictory();
     }
   }
 
   CalculateMoveMap(unit);
-  if (battleView8 != 0) {
-    battleView8->RefreshControl();
+  if (battleView != 0) {
+    battleView->RefreshControl();
   }
 }
 IMPERIALISM_END_RETAIL_UNINITIALIZED_READ
 
 // FUNCTION: IMPERIALISM 0x005a16e0
-int TTacticalBattle::SeekPath(TacticalTileIndex walkTileIndex,
-                                                      int pathDepth,
-                                                      TacticalTileIndex goalTileIndex,
-                                                      TacticalTileIndex* outPathTiles) {
+int TTacticalBattle::SeekPath(TacticalTileIndex walkTileIndex, int pathDepth,
+                              TacticalTileIndex goalTileIndex, TacticalTileIndex* outPathTiles) {
   if (walkTileIndex == goalTileIndex) {
     outPathTiles[pathDepth] = walkTileIndex;
     return pathDepth;
@@ -962,8 +942,7 @@ int TTacticalBattle::SeekPath(TacticalTileIndex walkTileIndex,
   GetNeighborList(walkTileIndex, neighborTiles);
   TacticalTileIndex* neighborCursor = neighborTiles;
   int* candidateCursor = candidateTiles;
-  int remainingDirections = 6;
-  do {
+  for (int remainingDirections = 0; remainingDirections < 6; ++remainingDirections) {
     TacticalTileIndex neighborTile = *neighborCursor;
     int neighborCost = tileMoveCostArray[neighborTile];
     if (neighborCost != -1 && neighborCost < walkCost) {
@@ -972,8 +951,7 @@ int TTacticalBattle::SeekPath(TacticalTileIndex walkTileIndex,
       ++candidateCursor;
     }
     ++neighborCursor;
-    --remainingDirections;
-  } while (remainingDirections != 0);
+  }
   if (candidateCount == 0) {
     return -1;
   }
@@ -1011,8 +989,7 @@ int TTacticalBattle::SeekPath(TacticalTileIndex walkTileIndex,
     int candidateSlot = 0;
     int* walkCursor = candidateTiles;
     while (candidateSlot < candidateCount) {
-      int foundDepth =
-          SeekPath(*walkCursor, pathDepth + 1, goalTileIndex, outPathTiles);
+      int foundDepth = SeekPath(*walkCursor, pathDepth + 1, goalTileIndex, outPathTiles);
       if (foundDepth != -1) {
         outPathTiles[pathDepth] = walkTileIndex;
         return foundDepth;
@@ -1025,62 +1002,60 @@ int TTacticalBattle::SeekPath(TacticalTileIndex walkTileIndex,
 }
 
 // FUNCTION: IMPERIALISM 0x005a1910
-void TTacticalBattle::MoveTacticalUnitBetweenTiles(TTacticalUnit* unit,
-                                                   TacticalTileIndex fromTileIndex,
-                                                   TacticalTileIndex toTileIndex, bool remoteFlag) {
+void TTacticalBattle::LaMove(TTacticalUnit* unit, TacticalTileIndex fromTileIndex,
+                             TacticalTileIndex toTileIndex, bool remoteFlag) {
   if (!remoteFlag) {
     bool multiplayerActive = g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone;
     if (multiplayerActive) {
-      g_pGameFlowState->EmitTacticalCommandPacket(kControlTagMove, unit, fromTileIndex,
-                                                  toTileIndex);
+      g_pGameFlowState->SendTacLa(kControlTagMove, unit, fromTileIndex, toTileIndex);
     }
   }
-  if (battleView8 != 0) {
-    battleView8->InvalidateUnit(unit);
+  if (battleView != 0) {
+    battleView->InvalidateUnit(unit);
   }
-  tileGrid4[fromTileIndex].occupant4 = 0;
-  if (battleView8 != 0) {
-    battleView8->KillSelectionBlink();
+  tileGrid[fromTileIndex].occupant = 0;
+  if (battleView != 0) {
+    battleView->KillSelectionBlink();
   }
-  if (currentTacticalActionCode4c != 7) {
-    if (battleView8 != 0) {
-      battleView8->GlideUnit(unit, fromTileIndex, toTileIndex);
+  if (currentTacticalActionCode != 7) {
+    if (battleView != 0) {
+      battleView->GlideUnit(unit, fromTileIndex, toTileIndex);
     }
   }
-  unit->tileIndex8 = toTileIndex;
-  tileGrid4[toTileIndex].occupant4 = unit;
-  if (battleView8 != 0) {
-    battleView8->InvalidateUnit(unit);
+  unit->tileIndex = toTileIndex;
+  tileGrid[toTileIndex].occupant = unit;
+  if (battleView != 0) {
+    battleView->InvalidateUnit(unit);
   }
-  if (battleView8 != 0) {
-    battleView8->InvalidateTile(toTileIndex);
+  if (battleView != 0) {
+    battleView->InvalidateTile(toTileIndex);
   }
-  if (battleView8 != 0) {
-    battleView8->UpdateSelectionBlink();
+  if (battleView != 0) {
+    battleView->UpdateSelectionBlink();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a1a20
-unsigned char TTacticalBattle::ResolveTacticalReactionChecksForTile(TacticalTileIndex tileIndex) {
+bool TTacticalBattle::CheckOpportunityFire(TacticalTileIndex tileIndex) {
   bool reactionFired = false;
-  TTacticalUnit* occupant = tileGrid4[tileIndex].occupant4;
-  TTacticalPlayer* reactingPlayer = (occupant->side20 == 0) ? players[1] : players[0];
-  CIterator reactorIter(reactingPlayer->unitList4);
+  TTacticalUnit* occupant = tileGrid[tileIndex].occupant;
+  TTacticalPlayer* reactingPlayer = (occupant->side == 0) ? players[1] : players[0];
+  CIterator reactorIter(reactingPlayer->unitList);
   TTacticalUnit* reactor = static_cast<TTacticalUnit*>(reactorIter.Reset());
   // The original asserts the first record once before entering the loop.
   reactor->AssertValid();
   do {
     reactor->AssertValid();
-    if (reactor->state1c == 0 && reactor->selectedFlag != 0) {
-      TacticalTileIndex reactorTileIndex = reactor->tileIndex8;
-      short categoryCode = g_awTacticalUnitCategoryCodeBySlot[reactor->unitTypeC];
+    if (reactor->status == 0 && reactor->selectedFlag) {
+      TacticalTileIndex reactorTileIndex = reactor->tileIndex;
+      short categoryCode = g_awTacticalUnitCategoryCodeBySlot[reactor->unitType];
       if (IsTacticalTargetTileReachableForAction(
               reactorTileIndex, tileIndex,
               static_cast<char>(g_afTacticalDirectFireFlagByCategory[categoryCode]),
               reactor->GetUnitRange()) != 0) {
-        EvaluateAndResolveTacticalActionAgainstTileOccupant(reactor, tileIndex);
-        if (battleView8 != 0) {
-          battleView8->InvalidateUnit(reactor);
+        FireOn(reactor, tileIndex);
+        if (battleView != 0) {
+          battleView->InvalidateUnit(reactor);
         }
         reactionFired = true;
       }
@@ -1090,141 +1065,138 @@ unsigned char TTacticalBattle::ResolveTacticalReactionChecksForTile(TacticalTile
     } else {
       reactor = 0;
     }
-  } while (reactor != 0 && occupant->strength4 != 0);
+  } while (reactor != 0 && occupant->strength != 0);
   return reactionFired;
 }
 
 // FUNCTION: IMPERIALISM 0x005a1b50
-unsigned char TTacticalBattle::HasAdjacentReachableTileForSelectedUnit() {
+bool TTacticalBattle::ValidMove() {
   TacticalTileIndex neighborTiles[6];
-  GetNeighborList(selectedUnit1c->tileIndex8, neighborTiles);
+  GetNeighborList(selectedUnit->tileIndex, neighborTiles);
   for (int direction = 0; direction < 6; ++direction) {
     TacticalTileIndex neighborTile = neighborTiles[direction];
     if (neighborTile != -1) {
       short moveCost = tileMoveCostArray[neighborTile];
-      if (moveCost != -1 && moveCost <= selectedUnit1c->actionPoints28) {
-        return 1;
+      if (moveCost != -1 && moveCost <= selectedUnit->actionPoints) {
+        return true;
       }
     }
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x005a1bd0
-void TTacticalBattle::MoveTacticalUnitAndQueueEvent232AIfNoAdjacentReachableTarget(
-    TTacticalUnit* unit, TacticalTileIndex targetTileIndex) {
+void TTacticalBattle::MoveAndCycle(TTacticalUnit* unit, TacticalTileIndex targetTileIndex) {
   MoveTacticalUnitTowardTile(unit, targetTileIndex);
-  if (g_awTacticalUnitCategoryCodeBySlot[unit->unitTypeC] == 7) {
-    unit->selectedFlag = 0;
+  if (g_awTacticalUnitCategoryCodeBySlot[unit->unitType] == 7) {
+    unit->selectedFlag = false;
   }
-  if (unit->state1c == 0 && battleOutcome44 == kTacticalBattleInProgress) {
-    if (unit->selectedFlag != 0) {
-      if (HasValidTacticalFollowupTargetForCurrentAction() != 0) {
+  if (unit->status == 0 && battleOutcome == kTacticalBattleInProgress) {
+    if (unit->selectedFlag) {
+      if (ValidTargets()) {
         return;
       }
     }
     TacticalTileIndex neighborTiles[6];
-    GetNeighborList(selectedUnit1c->tileIndex8, neighborTiles);
+    GetNeighborList(selectedUnit->tileIndex, neighborTiles);
     int direction = 0;
     TacticalTileIndex* neighborCursor = neighborTiles;
     for (; direction < 6; ++direction, ++neighborCursor) {
       TacticalTileIndex neighborTile = *neighborCursor;
       if (neighborTile != -1) {
         short moveCost = tileMoveCostArray[neighborTile];
-        if (moveCost != -1 && moveCost <= selectedUnit1c->actionPoints28) {
+        if (moveCost != -1 && moveCost <= selectedUnit->actionPoints) {
           return; // the selected unit can still reach an adjacent tile
         }
       }
     }
   }
-  FinishTacticalActionAndPostNextMoveCommand();
+  FinishedMove();
 }
 
 // FUNCTION: IMPERIALISM 0x005a1ca0
-void TTacticalBattle::ExecuteTacticalActionAndQueueEventIfNoAdjacentValidTarget(
-    TTacticalUnit* unit, TacticalTileIndex targetTileIndex) {
-  EvaluateAndResolveTacticalActionAgainstTileOccupant(unit, targetTileIndex);
-  short categoryCode = g_awTacticalUnitCategoryCodeBySlot[unit->unitTypeC];
+void TTacticalBattle::FireAndCycle(TTacticalUnit* unit, TacticalTileIndex targetTileIndex) {
+  FireOn(unit, targetTileIndex);
+  short categoryCode = g_awTacticalUnitCategoryCodeBySlot[unit->unitType];
   if (categoryCode == 4 || categoryCode == 5) {
     TacticalTileIndex neighborTiles[6];
-    GetNeighborList(selectedUnit1c->tileIndex8, neighborTiles);
+    GetNeighborList(selectedUnit->tileIndex, neighborTiles);
     int direction = 0;
     TacticalTileIndex* neighborCursor = neighborTiles;
     for (; direction < 6; ++direction, ++neighborCursor) {
       TacticalTileIndex neighborTile = *neighborCursor;
       if (neighborTile != -1) {
         short moveCost = tileMoveCostArray[neighborTile];
-        if (moveCost != -1 && moveCost <= selectedUnit1c->actionPoints28) {
-          if (battleOutcome44 != kTacticalBattleInProgress) {
-            FinishTacticalActionAndPostNextMoveCommand();
+        if (moveCost != -1 && moveCost <= selectedUnit->actionPoints) {
+          if (battleOutcome != kTacticalBattleInProgress) {
+            FinishedMove();
           }
           return;
         }
       }
     }
-    FinishTacticalActionAndPostNextMoveCommand();
+    FinishedMove();
     return;
   }
-  FinishTacticalActionAndPostNextMoveCommand();
+  FinishedMove();
 }
 
 // FUNCTION: IMPERIALISM 0x005a1d70
-unsigned char TTacticalBattle::HasValidTacticalFollowupTargetForCurrentAction() {
-  TTacticalUnit* selectedUnit = selectedUnit1c;
-  short categoryCode = g_awTacticalUnitCategoryCodeBySlot[selectedUnit->unitTypeC];
+bool TTacticalBattle::ValidTargets() {
+  TTacticalUnit* selectedUnit = this->selectedUnit;
+  short categoryCode = g_awTacticalUnitCategoryCodeBySlot[selectedUnit->unitType];
   if (categoryCode == 9) {
     TacticalTileIndex neighborTiles[6];
-    GetNeighborList(selectedUnit->tileIndex8, neighborTiles);
+    GetNeighborList(selectedUnit->tileIndex, neighborTiles);
     int direction = 0;
     TacticalTileIndex* neighborCursor = neighborTiles;
     for (; direction < 6; ++direction, ++neighborCursor) {
       TacticalTileIndex neighborTile = *neighborCursor;
       if (neighborTile != -1) {
-        TTacticalUnit* occupant = tileGrid4[neighborTile].occupant4;
-        if (occupant != 0 && occupant->side20 == selectedUnit1c->side20) {
-          return 1;
+        TTacticalUnit* occupant = tileGrid[neighborTile].occupant;
+        if (occupant != 0 && occupant->side == this->selectedUnit->side) {
+          return true;
         }
       }
     }
-    return 0;
+    return false;
   }
   if (categoryCode == 8) {
-    return 0;
+    return false;
   }
-  TTacticalPlayer* opposingPlayer = (selectedUnit->side20 == 0) ? players[1] : players[0];
-  CIterator enemyIter(opposingPlayer->unitList4);
+  TTacticalPlayer* opposingPlayer = (selectedUnit->side == 0) ? players[1] : players[0];
+  CIterator enemyIter(opposingPlayer->unitList);
   for (TTacticalUnit* enemyUnit = static_cast<TTacticalUnit*>(enemyIter.Reset()); enemyIter.More();
        enemyUnit = static_cast<TTacticalUnit*>(enemyIter.Advance())) {
-    TacticalTileIndex enemyTile = enemyUnit->tileIndex8;
+    TacticalTileIndex enemyTile = enemyUnit->tileIndex;
     if (enemyTile >= 0) {
       unsigned char targetReachable;
-      if (selectedUnit1c->selectedFlag != 0) {
-        short attackerCategory = g_awTacticalUnitCategoryCodeBySlot[selectedUnit1c->unitTypeC];
+      if (this->selectedUnit->selectedFlag) {
+        short attackerCategory = g_awTacticalUnitCategoryCodeBySlot[this->selectedUnit->unitType];
         targetReachable = IsTacticalTargetTileReachableForAction(
-            selectedUnit1c->tileIndex8, enemyTile,
+            this->selectedUnit->tileIndex, enemyTile,
             static_cast<char>(g_afTacticalDirectFireFlagByCategory[attackerCategory]),
-            selectedUnit1c->GetUnitRange());
+            this->selectedUnit->GetUnitRange());
       } else {
         targetReachable = 0;
       }
       if (targetReachable != 0) {
-        return 1;
+        return true;
       }
     }
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x005a1ee0
-void TTacticalBattle::EvaluateAndResolveTacticalActionAgainstTileOccupant(
-    TTacticalUnit* attackerUnit, TacticalTileIndex targetTileIndex) {
-  TTacticalUnit* defenderUnit = tileGrid4[targetTileIndex].occupant4;
+void TTacticalBattle::FireOn(TTacticalUnit* attackerUnit, TacticalTileIndex targetTileIndex) {
+  TTacticalUnit* defenderUnit = tileGrid[targetTileIndex].occupant;
   if (defenderUnit != 0) {
     defenderUnit->AssertValid();
   }
 
   bool fortWallTargeted;
-  if (tileGrid4[targetTileIndex].deployMark > 1 &&
+  if (tileGrid[targetTileIndex].deployMark > 1 &&
       fortStrengthPoints[targetTileIndex / 29 / 2] > 0 && defenderUnit == 0) {
     fortWallTargeted = true;
   } else {
@@ -1232,12 +1204,12 @@ void TTacticalBattle::EvaluateAndResolveTacticalActionAgainstTileOccupant(
   }
 
   int fortWallTileOnLine =
-      FindFortWallTileCrossedByFiringLine(targetTileIndex, attackerUnit->tileIndex8);
+      FindFortWallTileCrossedByFiringLine(targetTileIndex, attackerUnit->tileIndex);
 
   bool meleeAdjacent = false;
   {
     TacticalTileIndex neighborTiles[6];
-    GetNeighborList(attackerUnit->tileIndex8, neighborTiles);
+    GetNeighborList(attackerUnit->tileIndex, neighborTiles);
     int direction = 0;
     TacticalTileIndex* neighborCursor = neighborTiles;
     for (; direction < 6; ++direction, ++neighborCursor) {
@@ -1247,7 +1219,7 @@ void TTacticalBattle::EvaluateAndResolveTacticalActionAgainstTileOccupant(
       }
     }
   }
-  if (fortWallTileOnLine != 0 && tileGrid4[fortWallTileOnLine].deployMark > 1 &&
+  if (fortWallTileOnLine != 0 && tileGrid[fortWallTileOnLine].deployMark > 1 &&
       fortStrengthPoints[fortWallTileOnLine / 29 / 2] > 0) {
     meleeAdjacent = false; // an intact wall section between the tiles blocks melee contact
   }
@@ -1255,58 +1227,55 @@ void TTacticalBattle::EvaluateAndResolveTacticalActionAgainstTileOccupant(
   short attackerCategory;
   float attackPower;
   {
-    double strengthFactor = 1.0 - attackerUnit->qualityLevel10 * -0.1; // = 1 + 0.1*quality
-    strengthFactor =
-        strengthFactor * g_afTacticalBaseAttackPowerByUnitType[attackerUnit->unitTypeC];
+    double strengthFactor = 1.0 - attackerUnit->qualityLevel * -0.1; // = 1 + 0.1*quality
+    strengthFactor *= g_afTacticalBaseAttackPowerByUnitType[attackerUnit->unitType];
     if (meleeAdjacent) {
       strengthFactor = strengthFactor *
                        g_afTacticalMeleeMultiplierByCategory
-                           [g_awTacticalUnitCategoryCodeBySlot[attackerUnit->unitTypeC]];
+                           [g_awTacticalUnitCategoryCodeBySlot[attackerUnit->unitType]];
     }
-    attackerCategory = g_awTacticalUnitCategoryCodeBySlot[attackerUnit->unitTypeC];
+    attackerCategory = g_awTacticalUnitCategoryCodeBySlot[attackerUnit->unitType];
     attackPower =
-        (float)(attackerUnit->strength4 * strengthFactor *
+        (float)(attackerUnit->strength * strengthFactor *
                 g_afTacticalAttackTerrainModifierByCategory
-                    [attackerCategory * 5 + tileGrid4[attackerUnit->tileIndex8].terrainType0]);
+                    [attackerCategory * 5 + tileGrid[attackerUnit->tileIndex].terrainType]);
   }
 
   if (fortWallTargeted) {
     // Wall attack: erode the wall's strength pool and play the hit effect.
-    ConsumeFortStrengthPointsAndInvalidateIfDepleted(fortWallTileOnLine,
-                                                     (int)(0.001f * attackPower));
-    if (battleView8 != 0) {
-      battleView8->MakeTileVisible(targetTileIndex);
+    DamageFort(fortWallTileOnLine, static_cast<int>(0.001f * attackPower));
+    if (battleView != 0) {
+      battleView->MakeTileVisible(targetTileIndex);
       g_pSfxPlaybackSystem->PlaySoundEffect(
-          g_awTacticalFireSfxTokenByUnitType[attackerUnit->unitTypeC], 0, 1);
+          g_awTacticalFireSfxTokenByUnitType[attackerUnit->unitType], 0, 1);
       RECT effectRect;
-      battleView8->ComputeTacticalHexTileScreenRect(&effectRect, targetTileIndex);
+      battleView->Tile2Rect(&effectRect, targetTileIndex);
       effectRect.top -= 0x14;
-      battleView8->PlayAni(&effectRect, 0xf98, 6, targetTileIndex, 2);
+      battleView->PlayAni(&effectRect, 0xf98, 6, targetTileIndex, 2);
     }
     return;
   }
 
-  short defenderCategory = g_awTacticalUnitCategoryCodeBySlot[defenderUnit->unitTypeC];
+  short defenderCategory = g_awTacticalUnitCategoryCodeBySlot[defenderUnit->unitType];
   float damage =
       g_afTacticalDefenseTerrainModifierByCategory[defenderCategory * 5 +
-                                                   tileGrid4[targetTileIndex].terrainType0] *
-      g_afTacticalDamageScaleByUnitType[defenderUnit->unitTypeC] * attackPower;
+                                                   tileGrid[targetTileIndex].terrainType] *
+      g_afTacticalDamageScaleByUnitType[defenderUnit->unitType] * attackPower;
 
-  if (fortWallTileOnLine != 0 && tileGrid4[fortWallTileOnLine].deployMark > 1 &&
+  if (fortWallTileOnLine != 0 && tileGrid[fortWallTileOnLine].deployMark > 1 &&
       fortStrengthPoints[fortWallTileOnLine / 29 / 2] > 0) {
     if (g_afTacticalDirectFireFlagByCategory[attackerCategory] == 0.0f) {
-      ConsumeFortStrengthPointsAndInvalidateIfDepleted(fortWallTileOnLine,
-                                                       (int)(0.001f * attackPower));
+      DamageFort(fortWallTileOnLine, static_cast<int>(0.001f * attackPower));
     }
-    defenderCategory = g_awTacticalUnitCategoryCodeBySlot[defenderUnit->unitTypeC];
-    damage = damage *
-             g_afTacticalCoverDamageModifierByCategory[defenderCategory * 5 +
-                                                       tileGrid4[fortWallTileOnLine].deployMark];
+    defenderCategory = g_awTacticalUnitCategoryCodeBySlot[defenderUnit->unitType];
+    damage =
+        damage * g_afTacticalCoverDamageModifierByCategory[defenderCategory * 5 +
+                                                           tileGrid[fortWallTileOnLine].deployMark];
   }
 
-  if (tileGrid4[targetTileIndex].deployMark == 1) {
-    int attackerRow = attackerUnit->tileIndex8 / 29;
-    int attackerX = (attackerRow & 1) + attackerUnit->tileIndex8 % 29 * 2;
+  if (tileGrid[targetTileIndex].deployMark == 1) {
+    int attackerRow = attackerUnit->tileIndex / 29;
+    int attackerX = (attackerRow & 1) + attackerUnit->tileIndex % 29 * 2;
     int targetRow = targetTileIndex / 29;
     int targetX = (targetRow & 1) + targetTileIndex % 29 * 2;
     if (targetX < attackerX) {
@@ -1325,14 +1294,14 @@ void TTacticalBattle::EvaluateAndResolveTacticalActionAgainstTileOccupant(
 
   float leaderMoraleMultiplier = 2.0f;
   {
-    TTacticalPlayer* defenderPlayer = (defenderUnit->side20 == 0) ? players[0] : players[1];
-    CIterator leaderIter(defenderPlayer->unitList4);
+    TTacticalPlayer* defenderPlayer = (defenderUnit->side == 0) ? players[0] : players[1];
+    CIterator leaderIter(defenderPlayer->unitList);
     for (TTacticalUnit* leaderUnit = static_cast<TTacticalUnit*>(leaderIter.Reset());
          leaderIter.More(); leaderUnit = static_cast<TTacticalUnit*>(leaderIter.Advance())) {
-      if (leaderUnit->unitTypeC >= 0x1b && leaderUnit->state1c == 0) {
-        double leaderValue = 2.0 - leaderUnit->qualityLevel10 * 0.2 - 0.2;
+      if (leaderUnit->unitType >= 0x1b && leaderUnit->status == 0) {
+        double leaderValue = 2.0 - leaderUnit->qualityLevel * 0.2 - 0.2;
         if (leaderValue < leaderMoraleMultiplier) {
-          leaderMoraleMultiplier = (float)leaderValue;
+          leaderMoraleMultiplier = static_cast<float>(leaderValue);
         }
       }
     }
@@ -1340,76 +1309,75 @@ void TTacticalBattle::EvaluateAndResolveTacticalActionAgainstTileOccupant(
   float moraleDamage = leaderMoraleMultiplier * damage;
 
   bool captureEffectCode;
-  short overrunDefenderCategory = g_awTacticalUnitCategoryCodeBySlot[defenderUnit->unitTypeC];
+  short overrunDefenderCategory = g_awTacticalUnitCategoryCodeBySlot[defenderUnit->unitType];
   if (meleeAdjacent && (overrunDefenderCategory == 6 || overrunDefenderCategory == 7) &&
-      g_awTacticalUnitCategoryCodeBySlot[attackerUnit->unitTypeC] < 4 &&
-      static_cast<TArmyTacUnit*>(defenderUnit)->morale34 < moraleDamage) {
+      g_awTacticalUnitCategoryCodeBySlot[attackerUnit->unitType] < 4 &&
+      static_cast<TArmyTacUnit*>(defenderUnit)->morale < moraleDamage) {
     captureEffectCode = true;
   } else {
     captureEffectCode = false;
   }
 
   attackerUnit->AssertValid();
-  LaFireOn(attackerUnit, defenderUnit, targetTileIndex,
-                                               (int)damage, (int)moraleDamage, captureEffectCode,
-                                               false);
-  TTacticalPlayer* postActionPlayer = (defenderUnit->side20 == 0) ? players[0] : players[1];
-  postActionPlayer->field20 = false;
+  LaFireOn(attackerUnit, defenderUnit, targetTileIndex, static_cast<int>(damage),
+           static_cast<int>(moraleDamage), captureEffectCode, false);
+  TTacticalPlayer* postActionPlayer = (defenderUnit->side == 0) ? players[0] : players[1];
+  postActionPlayer->skipRequested = false;
 }
 
 // FUNCTION: IMPERIALISM 0x005a24a0
-void TTacticalBattle::LaFireOn(
-    TTacticalUnit* attackerUnit, TTacticalUnit* targetUnit, TacticalTileIndex targetTileIndex,
-    int damageA, int damageB, char effectCode2C, bool remoteFlag) {
+void TTacticalBattle::LaFireOn(TTacticalUnit* attackerUnit, TTacticalUnit* targetUnit,
+                               TacticalTileIndex targetTileIndex, int damageA, int damageB,
+                               char effectCode2C, bool remoteFlag) {
   if (!remoteFlag) {
     bool multiplayerActive = g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone;
     if (multiplayerActive) {
-      g_pGameFlowState->EmitTacticalFireCommandPacket(kControlTagFire, attackerUnit, targetUnit,
-                                                      damageA, damageB, effectCode2C);
+      g_pGameFlowState->SendTacLaEx(kControlTagFire, attackerUnit, targetUnit, damageA, damageB,
+                                    effectCode2C);
     }
   }
   targetUnit->ApplyDamage(damageA, damageB);
-  if (battleView8 != 0) {
-    battleView8->MakeTileVisible(targetTileIndex);
-    short sfxToken = g_awTacticalFireSfxTokenByUnitType[attackerUnit->unitTypeC];
+  if (battleView != 0) {
+    battleView->MakeTileVisible(targetTileIndex);
+    short sfxToken = g_awTacticalFireSfxTokenByUnitType[attackerUnit->unitType];
     g_pSfxPlaybackSystem->PlaySoundEffect(sfxToken, 0, 1);
-    short categoryCode = g_awTacticalUnitCategoryCodeBySlot[attackerUnit->unitTypeC];
-    if (categoryCode == 6 || categoryCode == 7 || attackerUnit->unitTypeC == 0x15) {
-      if (battleView8 != 0) {
-        // effect-id + frame-count pair: 0xf6e/6 here, 0xf78/3 in the else branch (verified).
-        battleView8->PlayAni(targetTileIndex, 0xf6e, 6);
+    short categoryCode = g_awTacticalUnitCategoryCodeBySlot[attackerUnit->unitType];
+    if (categoryCode == 6 || categoryCode == 7 || attackerUnit->unitType == 0x15) {
+      if (battleView != 0) {
+        // effect-id + frame-count pair: 0xf6e/6 here, 0xf78/3 in the else branch.
+        battleView->PlayAni(targetTileIndex, 0xf6e, 6);
       }
     } else {
-      if (battleView8 != 0) {
-        battleView8->PlayAni(targetTileIndex, 0xf78, 3);
+      if (battleView != 0) {
+        battleView->PlayAni(targetTileIndex, 0xf78, 3);
       }
     }
-    if (battleView8 != 0) {
-      battleView8->InvalidateTile(targetTileIndex);
+    if (battleView != 0) {
+      battleView->InvalidateTile(targetTileIndex);
     }
   }
-  if (targetUnit->state1c == 3) {
-    if (battleView8 != 0) {
-      battleView8->InvalidateTile(targetUnit->tileIndex8);
+  if (targetUnit->status == 3) {
+    if (battleView != 0) {
+      battleView->InvalidateTile(targetUnit->tileIndex);
     }
-    if (battleView8 != 0) {
-      battleView8->InvalidateUnit(targetUnit);
+    if (battleView != 0) {
+      battleView->InvalidateUnit(targetUnit);
     }
-    tileGrid4[targetUnit->tileIndex8].occupant4 = 0;
-    targetUnit->tileIndex8 = -1;
+    tileGrid[targetUnit->tileIndex].occupant = 0;
+    targetUnit->tileIndex = -1;
   }
-  attackerUnit->selectedFlag = 0;
-  EvaluateTacticalSideStateAndShowBattleSummaryDialog();
+  attackerUnit->selectedFlag = false;
+  CheckForVictory();
 }
 
 // FUNCTION: IMPERIALISM 0x005a2630
 float TTacticalBattle::FindMoraleBonus(unsigned char side) {
   float moraleBonus = 2.0f;
-  CIterator unitIter((side == 0) ? players[0]->unitList4 : players[1]->unitList4);
+  CIterator unitIter((side == 0) ? players[0]->unitList : players[1]->unitList);
   for (TTacticalUnit* unit = static_cast<TTacticalUnit*>(unitIter.Reset()); unitIter.More();
        unit = static_cast<TTacticalUnit*>(unitIter.Advance())) {
-    if (unit->unitTypeC >= 0x1b && unit->state1c == 0) {
-      float unitBonus = static_cast<float>(2.0 - unit->qualityLevel10 * 0.2 - 0.2);
+    if (unit->unitType >= 0x1b && unit->status == 0) {
+      float unitBonus = static_cast<float>(2.0 - unit->qualityLevel * 0.2 - 0.2);
       if (unitBonus < moraleBonus) {
         moraleBonus = unitBonus;
       }
@@ -1420,19 +1388,19 @@ float TTacticalBattle::FindMoraleBonus(unsigned char side) {
 
 // FUNCTION: IMPERIALISM 0x005a2700
 void TTacticalBattle::TransferTacticalUnitToOpposingSide(TTacticalUnit* unit) {
-  if (unit->side20 == 0) {
+  if (unit->side == 0) {
     TTacticalPlayer* receivingPlayer = players[1];
-    players[0]->RemoveTacticalUnitFromUnitList(unit);
-    receivingPlayer->AddTacticalUnitToUnitListHead(unit);
+    players[0]->RemoveCapturedUnit(unit);
+    receivingPlayer->AddCapturedUnit(unit);
   } else {
     TTacticalPlayer* receivingPlayer = players[0];
-    players[1]->RemoveTacticalUnitFromUnitList(unit);
-    receivingPlayer->AddTacticalUnitToUnitListHead(unit);
+    players[1]->RemoveCapturedUnit(unit);
+    receivingPlayer->AddCapturedUnit(unit);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a2750
-void TTacticalBattle::EvaluateTacticalSideStateAndShowBattleSummaryDialog() {
+void TTacticalBattle::CheckForVictory() {
   unsigned char sideHasLiveUnit[2];
   sideHasLiveUnit[0] = 0;
   sideHasLiveUnit[1] = 0;
@@ -1441,8 +1409,8 @@ void TTacticalBattle::EvaluateTacticalSideStateAndShowBattleSummaryDialog() {
        unitIter.More() && (sideHasLiveUnit[0] == 0 || sideHasLiveUnit[1] == 0);
        unit = static_cast<TTacticalUnit*>(unitIter.Advance())) {
     unit->AssertValid();
-    if (unit->state1c == 0 || unit->state1c == 1) {
-      sideHasLiveUnit[unit->side20] = 1;
+    if (unit->status == 0 || unit->status == 1) {
+      sideHasLiveUnit[unit->side] = 1;
     }
   }
 
@@ -1452,40 +1420,37 @@ void TTacticalBattle::EvaluateTacticalSideStateAndShowBattleSummaryDialog() {
     }
   }
   if (sideHasLiveUnit[0] != 0 && roundCounter < 0x23) {
-    battleOutcome44 = kTacticalBattleSide0Victory;
+    battleOutcome = kTacticalBattleSide0Victory;
   } else {
-    battleOutcome44 = kTacticalBattleSide1Victory;
+    battleOutcome = kTacticalBattleSide1Victory;
   }
 
-  if (battleView8 == 0) {
+  if (battleView == 0) {
     return; // headless battle: outcome recorded, no summary dialog
   }
 
-  bool localIsSide0Player = players[0]->IsTacticalControllerOwnedByActiveNation();
+  bool localIsSide0Player = players[0]->IsPlayer();
   bool localSideWon;
-  if ((battleOutcome44 == kTacticalBattleSide0Victory &&
-       players[0]->IsTacticalControllerOwnedByActiveNation()) ||
-      (battleOutcome44 == kTacticalBattleSide1Victory &&
-       players[1]->IsTacticalControllerOwnedByActiveNation())) {
+  if ((battleOutcome == kTacticalBattleSide0Victory && players[0]->IsPlayer()) ||
+      (battleOutcome == kTacticalBattleSide1Victory && players[1]->IsPlayer())) {
     localSideWon = true;
   } else {
     localSideWon = false;
   }
 
-  g_pSfxPlaybackSystem->RequestAudioPresetChangeWithDeferredApply(localSideWon ? 9 : 10, false);
+  g_pSfxPlaybackSystem->RequestMusicChange(localSideWon ? 9 : 10, false);
 
   TextStyle styleDescriptor;
   styleDescriptor.textColor = 0;
-  TWindow* dialog = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventTacticalBattleResult));
+  TWindow* dialog = g_pAssetMgr->GetDialog(kTurnEventTacticalBattleResult);
 
-  TPicture* headerPicture = static_cast<TPicture*>(dialog->ResolveControlByTag(kControlTagDialog));
+  TPicture* headerPicture = static_cast<TPicture*>(dialog->FindSubView(kControlTagDialog));
   headerPicture->AssertValid();
-  headerPicture->SetPictureRsrcID(
-      g_pSimMgr->GetPlayerCountry() + (localSideWon ? 0xeed : 0xefb), 0);
+  headerPicture->SetPictureRsrcID(g_pSimMgr->GetPlayerCountry() + (localSideWon ? 0xeed : 0xefb),
+                                  0);
 
   TStaticText* titleControl =
-      static_cast<TStaticText*>(headerPicture->ResolveControlByTag(kControlTagTitl));
+      static_cast<TStaticText*>(headerPicture->FindSubView(kControlTagTitl));
   titleControl->AssertValid();
   {
     int titleMessageIndex;
@@ -1502,14 +1467,14 @@ void TTacticalBattle::EvaluateTacticalSideStateAndShowBattleSummaryDialog() {
   }
 
   TStaticText* locationControl =
-      static_cast<TStaticText*>(headerPicture->ResolveControlByTag(kControlTagLoca));
+      static_cast<TStaticText*>(headerPicture->FindSubView(kControlTagLoca));
   locationControl->AssertValid();
   {
     CString cityName;
     CString siteOwnerLabel;
-    g_pGlobalMapState->AssignCityRecordDisplayName(battleSiteIndex38, &cityName);
-    g_apTerrainTypeDescriptorTable[g_pGlobalMapState->cityScoreTable[battleSiteIndex38]
-                                       .ownerNationCode00]
+    g_pGlobalMapState->AssignCityRecordDisplayName(battleSiteIndex, &cityName);
+    g_apTerrainTypeDescriptorTable[g_pGlobalMapState->cityScoreTable[battleSiteIndex]
+                                       .ownerNationCode]
         ->FormatOverlayTerrainLabelText(&siteOwnerLabel);
     CString locationTemplate;
     CString locationText;
@@ -1522,15 +1487,14 @@ void TTacticalBattle::EvaluateTacticalSideStateAndShowBattleSummaryDialog() {
     locationControl->SetTextAndMaybeRefresh(&locationText, true);
   }
 
-  TDeluxeText* infoControl =
-      static_cast<TDeluxeText*>(headerPicture->ResolveControlByTag(kControlTagInfo));
+  TDeluxeText* infoControl = static_cast<TDeluxeText*>(headerPicture->FindSubView(kControlTagInfo));
   infoControl->AssertValid();
   {
     CString infoText;
     CString unusedTextA;
     CString casualtyTemplate;
     CString unusedTextB;
-    infoText = CString(g_pszEmptyTextRef_00669db8);
+    infoText = CString(g_pszEmptyTextRef);
     BuildUiTextStyleDescriptor(&styleDescriptor, 0, 0xa, 0x2b67);
 
     int destroyedCountBySide[2];
@@ -1540,8 +1504,8 @@ void TTacticalBattle::EvaluateTacticalSideStateAndShowBattleSummaryDialog() {
     for (TTacticalUnit* lossUnit = static_cast<TTacticalUnit*>(lossIter.Reset()); lossIter.More();
          lossUnit = static_cast<TTacticalUnit*>(lossIter.Advance())) {
       lossUnit->AssertValid();
-      if (lossUnit->state1c == 3) {
-        ++destroyedCountBySide[lossUnit->side20];
+      if (lossUnit->status == 3) {
+        ++destroyedCountBySide[lossUnit->side];
       }
     }
 
@@ -1553,7 +1517,7 @@ void TTacticalBattle::EvaluateTacticalSideStateAndShowBattleSummaryDialog() {
     CString side1CasualtyLine;
     CString combinedCasualtyText;
 
-    g_apTerrainTypeDescriptorTable[players[0]->nationIndex1C]->FormatOverlayTerrainLabelText(
+    g_apTerrainTypeDescriptorTable[players[0]->nationIndex]->FormatOverlayTerrainLabelText(
         &side0NationLabel);
     if (destroyedCountBySide[0] > 1) {
       g_pSimMgr->GetString(0x273d, 0x24, &casualtyTemplate);
@@ -1568,7 +1532,7 @@ void TTacticalBattle::EvaluateTacticalSideStateAndShowBattleSummaryDialog() {
                              static_cast<const char*>(side0NationLabel));
     }
 
-    g_apTerrainTypeDescriptorTable[players[1]->nationIndex1C]->FormatOverlayTerrainLabelText(
+    g_apTerrainTypeDescriptorTable[players[1]->nationIndex]->FormatOverlayTerrainLabelText(
         &side1NationLabel);
     if (destroyedCountBySide[1] > 1) {
       g_pSimMgr->GetString(0x273d, 0x24, &casualtyTemplate);
@@ -1583,10 +1547,9 @@ void TTacticalBattle::EvaluateTacticalSideStateAndShowBattleSummaryDialog() {
                              static_cast<const char*>(side1NationLabel));
     }
 
-    combinedCasualtyText =
-        CString(side0CasualtyLine + s_szDoubleNewline_00699438 + side1CasualtyLine);
+    combinedCasualtyText = CString(side0CasualtyLine + s_szDoubleNewline + side1CasualtyLine);
     infoControl->SetTextStyle(styleDescriptor, false);
-    infoControl->UpdateTextEntrySharedStringAndMaybeNotify(&combinedCasualtyText, false);
+    infoControl->SetEntryText(&combinedCasualtyText, false);
     infoControl->CenterVertically(false);
   }
 
@@ -1598,180 +1561,174 @@ void TTacticalBattle::EvaluateTacticalSideStateAndShowBattleSummaryDialog() {
   dialog->PoseModally();
   dialog->Close();
   dialog->Free();
-  battleView8->ForceRedraw();
+  battleView->ForceRedraw();
 }
 
 // FUNCTION: IMPERIALISM 0x005a3190
-void TTacticalBattle::MarkTacticalTileStateQueuedAndMaybeDispatchPacket(
-    TArmyTacUnit* unit, TacticalTileIndex targetTileIndex) {
-  TacticalTileIndex unitTileIndex = unit->tileIndex8;
-  tileGrid4[unitTileIndex].mineRunStateC = 2;
+void TTacticalBattle::BeginDig(TArmyTacUnit* unit, TacticalTileIndex targetTileIndex) {
+  TacticalTileIndex unitTileIndex = unit->tileIndex;
+  tileGrid[unitTileIndex].mineRunState = 2;
   unit->AssertValid();
   unit->sapTargetTileIndex = targetTileIndex;
-  if (battleView8 != 0) {
-    battleView8->InvalidateTile(unitTileIndex);
+  if (battleView != 0) {
+    battleView->InvalidateTile(unitTileIndex);
   }
-  if (unit->actionPoints28 != 0) {
-    unit->actionPoints28 = 0;
+  if (unit->actionPoints != 0) {
+    unit->actionPoints = 0;
     return;
   }
-  FinishTacticalActionAndPostNextMoveCommand();
+  FinishedMove();
 }
 
 // FUNCTION: IMPERIALISM 0x005a3210
-void TTacticalBattle::AdvanceOrResetTacticalTileStateRunAndMaybeDispatchPacket(TArmyTacUnit* unit) {
+void TTacticalBattle::ContinueDig(TArmyTacUnit* unit) {
   TacticalTileIndex targetTileIndex = unit->sapTargetTileIndex;
-  if (tileGrid4[targetTileIndex].deployMark <= 1) {
+  if (tileGrid[targetTileIndex].deployMark <= 1) {
     unit->sapTargetTileIndex = -1;
     return;
   }
-  TacticalTileIndex runTileIndex = unit->tileIndex8;
+  TacticalTileIndex runTileIndex = unit->tileIndex;
   if (runTileIndex != targetTileIndex) {
     do {
-      if (tileGrid4[runTileIndex].mineRunStateC == -1) {
+      if (tileGrid[runTileIndex].mineRunState == -1) {
         break;
       }
-      runTileIndex -= tacticalTileStride40;
+      runTileIndex -= tacticalTileStride;
     } while (runTileIndex != targetTileIndex);
   }
   if (runTileIndex == targetTileIndex) {
-    if (battleView8 != 0) {
-      battleView8->PlayAni(runTileIndex, 0xf6e, 6);
+    if (battleView != 0) {
+      battleView->PlayAni(runTileIndex, 0xf6e, 6);
     }
-    tileGrid4[unit->sapTargetTileIndex].deployMark = 0;
-    if (battleView8 != 0) {
-      battleView8->InvalidateTile(unit->sapTargetTileIndex);
+    tileGrid[unit->sapTargetTileIndex].deployMark = 0;
+    if (battleView != 0) {
+      battleView->InvalidateTile(unit->sapTargetTileIndex);
     }
     unit->sapTargetTileIndex = -1;
-  } else if (((runTileIndex / tacticalTileStride40) & 1) != 0) {
-    tileGrid4[runTileIndex].mineRunStateC = 0;
+  } else if (((runTileIndex / tacticalTileStride) & 1) != 0) {
+    tileGrid[runTileIndex].mineRunState = 0;
   } else {
-    tileGrid4[runTileIndex].mineRunStateC = 1;
+    tileGrid[runTileIndex].mineRunState = 1;
   }
-  if (unit->actionPoints28 == 0) {
-    FinishTacticalActionAndPostNextMoveCommand();
+  if (unit->actionPoints == 0) {
+    FinishedMove();
     return;
   }
-  unit->actionPoints28 = 0;
+  unit->actionPoints = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x005a3320
-void TTacticalBattle::ClearTacticalTileStateRunByStride(TacticalTileIndex tileIndex) {
+void TTacticalBattle::ClearTunnel(TacticalTileIndex tileIndex) {
   TacticalTileIndex runTileIndex;
-  for (runTileIndex = tileIndex; runTileIndex >= 0; runTileIndex -= tacticalTileStride40) {
-    int* runState = &tileGrid4[runTileIndex].mineRunStateC;
+  for (runTileIndex = tileIndex; runTileIndex >= 0; runTileIndex -= tacticalTileStride) {
+    int* runState = &tileGrid[runTileIndex].mineRunState;
     if (*runState == -1) {
       break;
     }
     *runState = -1;
-    if (battleView8 != 0) {
-      battleView8->InvalidateTile(runTileIndex);
+    if (battleView != 0) {
+      battleView->InvalidateTile(runTileIndex);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a3370
 void TTacticalBattle::DispatchTacticalActionByHoverStateIndex(TacticalTileIndex tileIndex) {
-  currentTacticalActionCode4c = ComputeTacticalHoverCursorStateIndex(tileIndex);
-  switch (currentTacticalActionCode4c) {
+  currentTacticalActionCode = GetTileCursor(tileIndex);
+  switch (currentTacticalActionCode) {
   case 3:
-    DeployUnit(selectedUnit1c, tileIndex);
+    DeployUnit(selectedUnit, tileIndex);
     break;
   case 4:
-    MoveTacticalUnitAndQueueEvent232AIfNoAdjacentReachableTarget(selectedUnit1c, tileIndex);
+    MoveAndCycle(selectedUnit, tileIndex);
     break;
   case 5:
   case 0xa:
-    ExecuteTacticalActionAndQueueEventIfNoAdjacentValidTarget(selectedUnit1c, tileIndex);
+    FireAndCycle(selectedUnit, tileIndex);
     break;
   case 6:
-    FinishTacticalActionAndPostNextMoveCommand();
+    FinishedMove();
     break;
   case 7:
-    ExecuteTacticalDigActionAndConsumeUnitActionPoints(selectedUnit1c, tileIndex);
+    DigTunnel(selectedUnit, tileIndex);
     break;
   case 8: {
-    TTacticalUnit* occupant = tileGrid4[tileIndex].occupant4;
+    TTacticalUnit* occupant = tileGrid[tileIndex].occupant;
     occupant->AssertValid();
-    RallyUnit(selectedUnit1c,
-                                                     static_cast<TArmyTacUnit*>(occupant));
+    RallyUnit(selectedUnit, static_cast<TArmyTacUnit*>(occupant));
     break;
   }
   case 9:
-    ExecuteTacticalMineActionAndQueuePacket(selectedUnit1c, tileIndex);
+    MineWall(selectedUnit, tileIndex);
     break;
   case 0xc: {
-    TTacticalUnit* occupant = tileGrid4[tileIndex].occupant4;
-    if (battleView8 != 0) {
-      battleView8->InvalidateUnit(occupant);
+    TTacticalUnit* occupant = tileGrid[tileIndex].occupant;
+    if (battleView != 0) {
+      battleView->InvalidateUnit(occupant);
     }
-    occupant->tileIndex8 = -2;
-    tileGrid4[tileIndex].occupant4 = 0;
+    occupant->tileIndex = -2;
+    tileGrid[tileIndex].occupant = 0;
     break;
   }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a34d0
-void TTacticalBattle::ExecuteTacticalMineActionAndQueuePacket(TTacticalUnit* unit,
-                                                              TacticalTileIndex tileIndex) {
-  int unitType = unit->unitTypeC;
-  int amount = static_cast<int>(rand()) % 400 + unitType * 250 - 5600;
+void TTacticalBattle::MineWall(TTacticalUnit* unit, TacticalTileIndex tileIndex) {
+  int unitType = unit->unitType;
+  int amount = rand() % 400 + unitType * 250 - 5600;
   bool multiplayerActive = g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone;
   if (multiplayerActive) {
-    g_pGameFlowState->EmitTacticalCommandPacket(kControlTagMine, 0, tileIndex, amount);
+    g_pGameFlowState->SendTacLa(kControlTagMine, 0, tileIndex, amount);
   }
-  ConsumeFortStrengthPointsAndInvalidateIfDepleted(tileIndex, amount);
-  if (battleView8 != 0) {
+  DamageFort(tileIndex, amount);
+  if (battleView != 0) {
     g_pSfxPlaybackSystem->PlaySoundEffect(0x3a9d, 0, 1);
-    battleView8->PlayAni(tileIndex, 0xf98, 6);
+    battleView->PlayAni(tileIndex, 0xf98, 6);
   }
-  FinishTacticalActionAndPostNextMoveCommand();
+  FinishedMove();
 }
 
 // FUNCTION: IMPERIALISM 0x005a35a0
-void TTacticalBattle::HandleTacticalCommandTag_mine(TacticalTileIndex tileIndex, int amount,
-                                                    bool remoteFlag) {
+void TTacticalBattle::LaMine(TacticalTileIndex tileIndex, int amount, bool remoteFlag) {
   if (!remoteFlag) {
     bool multiplayerActive = g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone;
     if (multiplayerActive) {
-      g_pGameFlowState->EmitTacticalCommandPacket(kControlTagMine, 0, tileIndex, amount);
+      g_pGameFlowState->SendTacLa(kControlTagMine, 0, tileIndex, amount);
     }
   }
-  ConsumeFortStrengthPointsAndInvalidateIfDepleted(tileIndex, amount);
-  if (battleView8 != 0) {
+  DamageFort(tileIndex, amount);
+  if (battleView != 0) {
     g_pSfxPlaybackSystem->PlaySoundEffect(0x3a9d, 0, 1);
-    battleView8->PlayAni(tileIndex, 0xf98, 6);
+    battleView->PlayAni(tileIndex, 0xf98, 6);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a3640
-void TTacticalBattle::ExecuteTacticalDigActionAndConsumeUnitActionPoints(
-    TTacticalUnit* unit, TacticalTileIndex tileIndex) {
+void TTacticalBattle::DigTunnel(TTacticalUnit* unit, TacticalTileIndex tileIndex) {
   unit->AssertValid();
   // Captured as a word before the dig/move mutate the unit.
-  short actionPointsBefore = static_cast<short>(unit->actionPoints28);
-  HandleTacticalCommandTag_digg(unit, tileIndex, false);
+  short actionPointsBefore = unit->actionPoints;
+  LaDig(unit, tileIndex, false);
   MoveTacticalUnitTowardTile(unit, tileIndex);
-  unit->actionPoints28 = actionPointsBefore - g_awUnitTypeBaseActionPointTable[unit->unitTypeC] / 2;
+  unit->actionPoints = actionPointsBefore - g_awUnitTypeBaseActionPointTable[unit->unitType] / 2;
   CalculateMoveMap(unit);
-  if (unit->actionPoints28 == 0) {
-    FinishTacticalActionAndPostNextMoveCommand();
+  if (unit->actionPoints == 0) {
+    FinishedMove();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a36d0
-void TTacticalBattle::HandleTacticalCommandTag_digg(TTacticalUnit* unit,
-                                                    TacticalTileIndex targetTileIndex,
-                                                    bool remoteFlag) {
+void TTacticalBattle::LaDig(TTacticalUnit* unit, TacticalTileIndex targetTileIndex,
+                            bool remoteFlag) {
   TacticalTileIndex neighborTiles[6];
   if (!remoteFlag) {
     bool multiplayerActive = g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone;
     if (multiplayerActive) {
-      g_pGameFlowState->EmitTacticalCommandPacket(kControlTagDigg, unit, targetTileIndex, 0);
+      g_pGameFlowState->SendTacLa(kControlTagDigg, unit, targetTileIndex, 0);
     }
   }
-  TacticalTileIndex unitTileIndex = unit->tileIndex8;
+  TacticalTileIndex unitTileIndex = unit->tileIndex;
   GetNeighborList(unitTileIndex, neighborTiles);
   int direction = 0;
   TacticalTileIndex* neighborCursor = neighborTiles;
@@ -1782,64 +1739,62 @@ void TTacticalBattle::HandleTacticalCommandTag_digg(TTacticalUnit* unit,
     ++direction;
     ++neighborCursor;
   } while (direction < 6);
-  unsigned char srcMask = tileGrid4[unitTileIndex].trenchMask;
+  unsigned char srcMask = tileGrid[unitTileIndex].trenchMask;
   if (srcMask == 0) {
-    tileGrid4[unitTileIndex].trenchMask = 0x80;
+    tileGrid[unitTileIndex].trenchMask = 0x80;
   } else {
-    tileGrid4[unitTileIndex].trenchMask = srcMask & 0x7f;
-    tileGrid4[unitTileIndex].trenchMask |= 0x40;
+    tileGrid[unitTileIndex].trenchMask = srcMask & 0x7f;
+    tileGrid[unitTileIndex].trenchMask |= 0x40;
   }
-  tileGrid4[unitTileIndex].trenchMask |= static_cast<unsigned char>(1 << direction);
+  tileGrid[unitTileIndex].trenchMask |= static_cast<unsigned char>(1 << direction);
   direction += 3;
   if (direction > 5) {
     direction -= 6;
   }
-  unsigned char dstMask = tileGrid4[targetTileIndex].trenchMask;
+  unsigned char dstMask = tileGrid[targetTileIndex].trenchMask;
   if (dstMask != 0) {
-    tileGrid4[targetTileIndex].trenchMask = dstMask & 0x7f;
-    tileGrid4[targetTileIndex].trenchMask |= 0x40;
+    tileGrid[targetTileIndex].trenchMask = dstMask & 0x7f;
+    tileGrid[targetTileIndex].trenchMask |= 0x40;
   }
-  tileGrid4[targetTileIndex].trenchMask |= static_cast<unsigned char>(1 << direction);
+  tileGrid[targetTileIndex].trenchMask |= static_cast<unsigned char>(1 << direction);
 }
 
 // FUNCTION: IMPERIALISM 0x005a3810
-void TTacticalBattle::RallyUnit(TTacticalUnit* rallyingUnit,
-                                                                       TArmyTacUnit* rallyTarget) {
-  int newState = rallyTarget->state1c;
-  int newMorale = rallyTarget->morale34;
+void TTacticalBattle::RallyUnit(TTacticalUnit* rallyingUnit, TArmyTacUnit* rallyTarget) {
+  int newState = rallyTarget->status;
+  int newMorale = rallyTarget->morale;
   if (newState == 0) {
-    newMorale += rallyTarget->strength4 / 10 * (rallyingUnit->qualityLevel10 + 3);
+    newMorale += rallyTarget->strength / 10 * (rallyingUnit->qualityLevel + 3);
   } else if (newState == 1) {
-    int qualityLevel = rallyingUnit->qualityLevel10;
-    if (static_cast<int>(rand()) % 100 < (qualityLevel + 5) * 10) {
-      newMorale = rallyTarget->strength4 / 10 + 20;
+    int qualityLevel = rallyingUnit->qualityLevel;
+    if (rand() % 100 < (qualityLevel + 5) * 10) {
+      newMorale = rallyTarget->strength / 10 + 20;
       newState = 0;
     }
   }
-  HandleTacticalCommandTag_raly(rallyTarget, newMorale, newState, false);
-  FinishTacticalActionAndPostNextMoveCommand();
+  LaRally(rallyTarget, newMorale, newState, false);
+  FinishedMove();
 }
 
 // FUNCTION: IMPERIALISM 0x005a38e0
-void TTacticalBattle::HandleTacticalCommandTag_raly(TArmyTacUnit* unit, int newMorale, int newState,
-                                                    bool remoteFlag) {
+void TTacticalBattle::LaRally(TArmyTacUnit* unit, int newMorale, int newState, bool remoteFlag) {
   if (!remoteFlag) {
     bool multiplayerActive = g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone;
     if (multiplayerActive) {
-      g_pGameFlowState->EmitTacticalCommandPacket(kControlTagRaly, unit, newMorale, newState);
+      g_pGameFlowState->SendTacLa(kControlTagRaly, unit, newMorale, newState);
     }
   }
-  int strength = unit->strength4;
-  unit->state1c = newState;
+  int strength = unit->strength;
+  unit->status = newState;
   if (newMorale > strength) {
-    unit->morale34 = strength;
+    unit->morale = strength;
   } else {
-    unit->morale34 = newMorale;
+    unit->morale = newMorale;
   }
-  if (battleView8 != 0) {
-    battleView8->InvalidateUnit(unit);
+  if (battleView != 0) {
+    battleView->InvalidateUnit(unit);
   }
-  if (battleView8 != 0) {
+  if (battleView != 0) {
     g_pSfxPlaybackSystem->PlaySoundEffect(0x3aae, 0, 1);
   }
 }
@@ -1848,7 +1803,7 @@ void TTacticalBattle::HandleTacticalCommandTag_raly(TArmyTacUnit* unit, int newM
 TacticalTileIndex
 TTacticalBattle::FindFortWallTileCrossedByFiringLine(TacticalTileIndex targetTileIndex,
                                                      TacticalTileIndex attackerTileIndex) {
-  float wallX = (float)(2 * battlefieldColumnCount - 12);
+  float wallX = static_cast<float>(2 * battlefieldColumnCount - 12);
   int lineX1 = 2 * (targetTileIndex % 29) + ((targetTileIndex / 29) & 1);
   int lineY1 = 2 * (targetTileIndex / 29);
   int lineX2 = 2 * (attackerTileIndex % 29) + ((attackerTileIndex / 29) & 1);
@@ -1865,52 +1820,52 @@ TTacticalBattle::FindFortWallTileCrossedByFiringLine(TacticalTileIndex targetTil
     lineY2 = lineY1;
     lineY1 = swapTemp;
   }
-  float leftXF = (float)lineX2;
+  float leftXF = static_cast<float>(lineX2);
   if (leftXF > wallX) {
     return 0;
   }
-  if ((float)lineX1 < wallX) {
+  if (static_cast<float>(lineX1) < wallX) {
     return 0;
   }
   if (lineY1 == lineY2) {
-    return tacticalTileStride40 * lineY1 / 2 + battlefieldColumnCount - 6;
+    return tacticalTileStride * lineY1 / 2 + battlefieldColumnCount - 6;
   }
   return battlefieldColumnCount -
-         (int)(((float)lineY2 +
-                (wallX - leftXF) * ((float)(lineY1 - lineY2) / (float)(lineX1 - lineX2))) *
+         (int)((static_cast<float>(lineY2) +
+                (wallX - leftXF) *
+                    (static_cast<float>(lineY1 - lineY2) / static_cast<float>(lineX1 - lineX2))) *
                -0.5f) *
-             tacticalTileStride40 -
+             tacticalTileStride -
          6;
 }
 
 // FUNCTION: IMPERIALISM 0x005a3c20
-void TTacticalBattle::ConsumeFortStrengthPointsAndInvalidateIfDepleted(TacticalTileIndex tileIndex,
-                                                                       int consumeAmount) {
+void TTacticalBattle::DamageFort(TacticalTileIndex tileIndex, int consumeAmount) {
   int poolIndex = tileIndex / 29 / 2;
   int remaining = fortStrengthPoints[poolIndex] - consumeAmount;
   fortStrengthPoints[poolIndex] = remaining;
   if (remaining < 0) {
     fortStrengthPoints[poolIndex] = 0;
     TacticalTileIndex poolTileIndex = battlefieldColumnCount + poolIndex * 58 - 6;
-    if (battleView8 != 0) {
-      battleView8->InvalidateTile(poolTileIndex);
+    if (battleView != 0) {
+      battleView->InvalidateTile(poolTileIndex);
     }
-    if (battleView8 != 0) {
-      battleView8->InvalidateTile(poolTileIndex + 1);
+    if (battleView != 0) {
+      battleView->InvalidateTile(poolTileIndex + 1);
     }
-    if (battleView8 != 0) {
-      battleView8->InvalidateTile(poolTileIndex + 29);
+    if (battleView != 0) {
+      battleView->InvalidateTile(poolTileIndex + 29);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a3cc0
 unsigned char TTacticalBattle::CanFireOn(TTacticalUnit* unit, TacticalTileIndex targetTileIndex) {
-  TacticalTileIndex attackerTileIndex = unit->tileIndex8;
-  if (unit->selectedFlag == 0) {
+  TacticalTileIndex attackerTileIndex = unit->tileIndex;
+  if (!unit->selectedFlag) {
     return 0;
   }
-  int category = g_awTacticalUnitCategoryCodeBySlot[unit->unitTypeC];
+  int category = g_awTacticalUnitCategoryCodeBySlot[unit->unitType];
   int range = unit->GetUnitRange();
   int directFireFlag = static_cast<int>(g_afTacticalDirectFireFlagByCategory[category]);
   return IsTacticalTargetTileReachableForAction(attackerTileIndex, targetTileIndex,
@@ -1945,9 +1900,9 @@ TTacticalBattle::IsTacticalTargetTileReachableForAction(TacticalTileIndex attack
   if (hexDistance > range) {
     return 0;
   }
-  TacticalTileRecord* targetRecord = &tileGrid4[targetTileIndex];
-  TTacticalUnit* targetOccupant = targetRecord->occupant4;
-  if (targetOccupant != 0 && g_awTacticalUnitCategoryCodeBySlot[targetOccupant->unitTypeC] == 8 &&
+  TacticalTileRecord* targetRecord = &tileGrid[targetTileIndex];
+  TTacticalUnit* targetOccupant = targetRecord->occupant;
+  if (targetOccupant != 0 && g_awTacticalUnitCategoryCodeBySlot[targetOccupant->unitType] == 8 &&
       targetRecord->trenchMask != 0) {
     TacticalTileIndex neighborTiles[6];
     GetNeighborList(attackerTileIndex, neighborTiles);
@@ -1969,7 +1924,7 @@ TTacticalBattle::IsTacticalTargetTileReachableForAction(TacticalTileIndex attack
   if (wallTileIndex == 0) {
     return 1;
   }
-  if (tileGrid4[wallTileIndex].deployMark <= 1) {
+  if (tileGrid[wallTileIndex].deployMark <= 1) {
     return 1;
   }
   if (fortStrengthPoints[wallTileIndex / 29 / 2] <= 0) {
@@ -1985,14 +1940,14 @@ TTacticalBattle::IsTacticalTargetTileReachableForAction(TacticalTileIndex attack
 }
 
 // FUNCTION: IMPERIALISM 0x005a3f10
-void TTacticalBattle::HandleTacticalCommandTag_targ() {
-  TTacticalUnit* selected = selectedUnit1c;
+void TTacticalBattle::CycleTarget() {
+  TTacticalUnit* selected = selectedUnit;
   TTacticalUnit* result = NULL;
-  if (selected == NULL || battleView8 == NULL) {
+  if (selected == NULL || battleView == NULL) {
     return;
   }
   TTacticalUnit* marker = selected->attackTarget;
-  TList* list = players[selected->side20 == 0]->unitList4;
+  TList* list = players[selected->side == 0]->unitList;
 
   // Locate the current target's ordinal in the opposing list (0 if it is gone).
   int position = 0;
@@ -2010,19 +1965,19 @@ void TTacticalBattle::HandleTacticalCommandTag_targ() {
   }
 
   // If the current target is still valid and reachable, recenter the view on it.
-  if (marker != NULL && marker->state1c == 0) {
+  if (marker != NULL && marker->status == 0) {
     char reachable;
-    if (selectedUnit1c->selectedFlag == 0) {
+    if (!selectedUnit->selectedFlag) {
       reachable = 0;
     } else {
       reachable = IsTacticalTargetTileReachableForAction(
-          selectedUnit1c->tileIndex8, marker->tileIndex8,
+          selectedUnit->tileIndex, marker->tileIndex,
           static_cast<char>(g_afTacticalDirectFireFlagByCategory
-                                [g_awTacticalUnitCategoryCodeBySlot[selectedUnit1c->unitTypeC]]),
-          selectedUnit1c->GetUnitRange());
+                                [g_awTacticalUnitCategoryCodeBySlot[selectedUnit->unitType]]),
+          selectedUnit->GetUnitRange());
     }
     if (reachable != 0) {
-      battleView8->MakeTileVisible(marker->tileIndex8);
+      battleView->MakeTileVisible(marker->tileIndex);
     }
   }
 
@@ -2038,20 +1993,20 @@ void TTacticalBattle::HandleTacticalCommandTag_targ() {
     }
     TTacticalUnit* candidate = static_cast<TTacticalUnit*>(list->GetEntryByOrdinal(next));
     candidate->AssertValid();
-    if (candidate->state1c == 0) {
+    if (candidate->status == 0) {
       char reachable;
-      if (selectedUnit1c->selectedFlag == 0) {
+      if (!selectedUnit->selectedFlag) {
         reachable = 0;
       } else {
         reachable = IsTacticalTargetTileReachableForAction(
-            selectedUnit1c->tileIndex8, candidate->tileIndex8,
+            selectedUnit->tileIndex, candidate->tileIndex,
             static_cast<char>(g_afTacticalDirectFireFlagByCategory
-                                  [g_awTacticalUnitCategoryCodeBySlot[selectedUnit1c->unitTypeC]]),
-            selectedUnit1c->GetUnitRange());
+                                  [g_awTacticalUnitCategoryCodeBySlot[selectedUnit->unitType]]),
+            selectedUnit->GetUnitRange());
       }
       if (reachable != 0) {
         if (marker == NULL) {
-          battleView8->MakeTileVisible(candidate->tileIndex8);
+          battleView->MakeTileVisible(candidate->tileIndex);
           marker = candidate;
         } else {
           result = candidate;
@@ -2061,45 +2016,39 @@ void TTacticalBattle::HandleTacticalCommandTag_targ() {
     cursor = next;
   } while (cursor != position && result == NULL);
 
-  selectedUnit1c->attackTarget = result;
+  selectedUnit->attackTarget = result;
   if (result == NULL) {
     g_pSfxPlaybackSystem->PlaySoundEffect(0x1b5a, 0, 1);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a41c0
-unsigned char TTacticalBattle::ApplyGridColumnSelectionGuard(TacticalTileIndex tileIndex) {
+bool TTacticalBattle::ApplyGridColumnSelectionGuard(TacticalTileIndex tileIndex) {
   int column = tileIndex % 29;
   if (tileIndex < 29) {
-    return 0;
+    return false;
   }
-  TacticalTileRecord* record = &tileGrid4[tileIndex];
-  if (record->terrainType0 == 4) {
-    return 0;
+  TacticalTileRecord* record = &tileGrid[tileIndex];
+  if (record->terrainType == 4) {
+    return false;
   }
-  if (record->occupant4 != 0) {
-    return 0;
+  if (record->occupant != 0) {
+    return false;
   }
-  if (currentSideC == 0) {
+  if (currentSide == 0) {
     if (column < 3) {
-      return 0;
+      return false;
     }
-    if (column > 5) {
-      return 0;
-    }
-    return 1;
+    return column <= 5;
   }
   if (column > battlefieldColumnCount - 3) {
-    return 0;
+    return false;
   }
-  if (column < battlefieldColumnCount - 5) {
-    return 0;
-  }
-  return 1;
+  return column >= battlefieldColumnCount - 5;
 }
 
 // FUNCTION: IMPERIALISM 0x005a4240
-int TTacticalBattle::CountFreeDeploymentZoneTilesForCurrentSide() {
+int TTacticalBattle::CountDeploymentTiles() {
   int freeTileCount = 0;
   int tileCount = tacticalTileCount;
   if (tileCount > 0) {
@@ -2107,9 +2056,9 @@ int TTacticalBattle::CountFreeDeploymentZoneTilesForCurrentSide() {
       int column = tileIndex % 29;
       bool tileFree = false;
       if (tileIndex >= 29) {
-        TacticalTileRecord* record = &tileGrid4[tileIndex];
-        if (record->terrainType0 != 4 && record->occupant4 == 0) {
-          if (currentSideC == 0) {
+        TacticalTileRecord* record = &tileGrid[tileIndex];
+        if (record->terrainType != 4 && record->occupant == 0) {
+          if (currentSide == 0) {
             if (column >= 3 && column <= 5) {
               tileFree = true;
             }
@@ -2128,51 +2077,48 @@ int TTacticalBattle::CountFreeDeploymentZoneTilesForCurrentSide() {
 
 // FUNCTION: IMPERIALISM 0x005a42e0
 bool TTacticalBattle::HasFortWallGarrison(TacticalTileIndex tileIndex) {
-  return tileGrid4[tileIndex].deployMark > 1 && fortStrengthPoints[tileIndex / 0x3a] > 0;
+  return tileGrid[tileIndex].deployMark > 1 && fortStrengthPoints[tileIndex / 58] > 0;
 }
 
 // FUNCTION: IMPERIALISM 0x005a4330
-unsigned char TTacticalBattle::IsTacticalSideCategoryCoverageIncompleteOrFlagOff() {
-  if (fortLevel49 == 0) {
-    return 1;
+bool TTacticalBattle::IsFortBreachedOrMissing() {
+  if (fortLevel == 0) {
+    return true;
   }
   for (int poolIndex = 0; poolIndex < 8; ++poolIndex) {
     if (fortStrengthPoints[poolIndex] <= 0) {
-      return 1;
+      return true;
     }
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x005a4370
-void TTacticalBattle::HandleTacticalCommandTag_depl(TArmyTacUnit* unit, TacticalTileIndex tileIndex,
-                                                    bool remoteFlag) {
+void TTacticalBattle::LaDeploy(TArmyTacUnit* unit, TacticalTileIndex tileIndex, bool remoteFlag) {
   TacticalTileIndex neighborTiles[6];
   if (!remoteFlag) {
     bool multiplayerActive = g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone;
     if (multiplayerActive) {
-      g_pGameFlowState->EmitTacticalCommandPacket(kControlTagDepl, unit, tileIndex, 0);
+      g_pGameFlowState->SendTacLa(kControlTagDepl, unit, tileIndex, 0);
     }
   }
-  unit->tileIndex8 = tileIndex;
-  tileGrid4[tileIndex].occupant4 = unit;
-  if (unit->flag3c != 0 && fortLevel49 == 0) {
-    tileGrid4[tileIndex].deployMark = 1;
-    if (battleView8 != 0) {
+  unit->tileIndex = tileIndex;
+  tileGrid[tileIndex].occupant = unit;
+  if (unit->flag3c != 0 && fortLevel == 0) {
+    tileGrid[tileIndex].deployMark = 1;
+    if (battleView != 0) {
       GetNeighborList(tileIndex, neighborTiles);
       TacticalTileIndex* neighborCursor = neighborTiles;
-      int remaining = 6;
-      do {
+      for (int remaining = 0; remaining < 6; ++remaining) {
         if (*neighborCursor != -1) {
-          battleView8->InvalidateTile(*neighborCursor);
+          battleView->InvalidateTile(*neighborCursor);
         }
         ++neighborCursor;
-        --remaining;
-      } while (remaining != 0);
+      }
     }
   }
-  if (battleView8 != 0) {
-    battleView8->InvalidateUnit(unit);
+  if (battleView != 0) {
+    battleView->InvalidateUnit(unit);
   }
 }
 
@@ -2185,17 +2131,17 @@ void TTacticalBattle::MakeRetreatMap(char ourSideFlag) {
   if (ourSideFlag != 0) {
     // Seed column 0 of each of the 15 grid rows.
     int rowStartA;
-    for (rowStartA = 0; rowStartA < 0x1b3; rowStartA += 0x1d) {
-      if (tileGrid4[rowStartA].terrainType0 != 4) {
+    for (rowStartA = 0; rowStartA < 435; rowStartA += 0x1d) {
+      if (tileGrid[rowStartA].terrainType != 4) {
         tileIntArray[rowStartA] = 0;
       }
     }
   } else {
     // Seed the last playable column (battlefieldColumnCount - 1) of each row.
     int rowStartB;
-    for (rowStartB = 0; rowStartB < 0x1b3; rowStartB += 0x1d) {
+    for (rowStartB = 0; rowStartB < 435; rowStartB += 0x1d) {
       TacticalTileIndex edgeTile = battlefieldColumnCount + rowStartB;
-      if (tileGrid4[edgeTile - 1].terrainType0 != 4) {
+      if (tileGrid[edgeTile - 1].terrainType != 4) {
         tileIntArray[edgeTile - 1] = 0;
       }
     }
@@ -2222,14 +2168,14 @@ void TTacticalBattle::MakeRetreatMap(char ourSideFlag) {
         if (*distanceCell != -1) {
           continue;
         }
-        TacticalTileRecord* record = &tileGrid4[neighborTile];
-        if (record->occupant4 != 0) {
+        TacticalTileRecord* record = &tileGrid[neighborTile];
+        if (record->occupant != 0) {
           continue;
         }
         if (record->deployMark >= 2 && record->deployMark > 1) {
-          int wallRow = neighborTile / 0x1d;
+          int wallRow = neighborTile / 29;
           if (fortStrengthPoints[wallRow / 2] > 0) {
-            int doubledColumn = (wallRow & 1) + (neighborTile % 0x1d) * 2;
+            int doubledColumn = (wallRow & 1) + (neighborTile % 29) * 2;
             if (wallRow != 5 && wallRow != 7 && wallRow != 9) {
               continue;
             }
@@ -2242,7 +2188,7 @@ void TTacticalBattle::MakeRetreatMap(char ourSideFlag) {
             // Gun-slot gate: stays passable for the attacking side.
           }
         }
-        if (record->terrainType0 != 4) {
+        if (record->terrainType != 4) {
           anyTileExpanded = true;
           *distanceCell = distance + 1;
         }
@@ -2253,15 +2199,15 @@ void TTacticalBattle::MakeRetreatMap(char ourSideFlag) {
 }
 
 // FUNCTION: IMPERIALISM 0x005a4690
-unsigned char TTacticalBattle::IsTacticalTileAtFortWallSectionSlot(TacticalTileIndex tileIndex) {
-  int row = tileIndex / 0x1d;
-  int doubledColumn = (row & 1) + (tileIndex % 0x1d) * 2;
+bool TTacticalBattle::IsTacticalTileAtFortWallSectionSlot(TacticalTileIndex tileIndex) {
+  int row = tileIndex / 29;
+  int doubledColumn = (row & 1) + (tileIndex % 29) * 2;
   if (row == 5 || row == 7 || row == 9) {
     if (doubledColumn / 2 == battlefieldColumnCount - 6) {
-      return 1;
+      return true;
     }
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x005a53e0
@@ -2273,8 +2219,8 @@ TArmyTacUnit* TTacticalBattle::SeekLinkedListCursorByNestedId(int nestedId) {
   for (TArmyTacUnit* unit = static_cast<TArmyTacUnit*>(unitIter.Reset()); unitIter.More();
        unit = static_cast<TArmyTacUnit*>(unitIter.Advance())) {
     int foundId;
-    if (unit != 0 && unit->sourceUnit38 != 0) {
-      foundId = unit->sourceUnit38->persistentUnitId20;
+    if (unit != 0 && unit->sourceUnit != 0) {
+      foundId = unit->sourceUnit->persistentUnitId;
     } else {
       foundId = 0;
     }

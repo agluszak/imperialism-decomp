@@ -7,8 +7,8 @@
 IMPLEMENT_DYNCREATE(TAdorner, TObject)
 
 static void PulseUiInvalidationFlag() {
-  int previous = SetGlobalUiInvalidationFlagAndReturnPrevious(0);
-  SetGlobalUiInvalidationFlagAndReturnPrevious(previous);
+  int previous = SetInvalidationFlag(0);
+  SetInvalidationFlag(previous);
 }
 
 // FUNCTION: IMPERIALISM 0x0049d900
@@ -52,7 +52,7 @@ void TAdorner::DrawLine(signed char, short, short, short) {
 }
 
 // FUNCTION: IMPERIALISM 0x0049da80
-unsigned char TAdorner::DoesAdorn(TView*) {
+bool TAdorner::DoesAdorn(TView*) {
   PulseUiInvalidationFlag();
-  return 0;
+  return false;
 }

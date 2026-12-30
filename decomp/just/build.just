@@ -156,9 +156,16 @@ ui-codegen *args:
 lint-warning-gate-test:
   #!/usr/bin/env bash
   set -euo pipefail
-  if just _lint-in "{{lint_warning_test_build_dir}}" \
-      "-DIMPERIALISM_LINT_WARNING_GATE_TEST=ON"; then
+  # A failed Docker launch or CMake configure says nothing about -Werror.
+  if output=$(just _lint-in "{{lint_warning_test_build_dir}}" \
+      "-DIMPERIALISM_LINT_WARNING_GATE_TEST=ON" 2>&1); then
+    printf '%s\n' "$output"
     echo "lint warning gate unexpectedly accepted the intentional warning fixture"
+    exit 1
+  fi
+  if ! grep -Eq 'intentional_warning\.cpp.*error: .*\[-Werror,-Wchar-subscripts\]' <<<"$output"; then
+    printf '%s\n' "$output" >&2
+    echo "lint failed without the expected -Wchar-subscripts error" >&2
     exit 1
   fi
   echo "lint warning gate regression fixture rejected as expected"

@@ -2,6 +2,7 @@ use super::*;
 use crate::ui::retail::AmountBarParts;
 use crate::ui::retail::RetailPictureSwap;
 
+#[derive(Component)]
 pub(in crate::ui::city) struct TrainingUi {
     orders: TrainingOrderTable<AmountBarView>,
     paper_one: Entity,
@@ -12,8 +13,9 @@ pub(in crate::ui::city) struct TrainingUi {
     trained_available: Entity,
 }
 
+#[derive(Component)]
 pub(in crate::ui::city) struct ArmoryUi {
-    pub(in crate::ui::city) selected: MilitaryRecruitmentCategory,
+    selected: MilitaryRecruitmentCategory,
     rows: MilitaryRecruitOrderTable<SelectionRow>,
     unit: Entity,
     costs: [Entity; 4],
@@ -78,7 +80,7 @@ pub(in crate::ui::city) fn bind_training(
     root: Entity,
     tree: &RetailTree,
     amount_bars: &Query<&AmountBarParts>,
-) -> TrainingUi {
+) {
     let building_name = city_building_name(assets, CityFacilitySlot::TradeSchool);
     let name = tree.find(root, fourcc!("name"));
     commands.entity(name).insert(Text::new(building_name));
@@ -99,7 +101,7 @@ pub(in crate::ui::city) fn bind_training(
         .bar
         .expect("training amount bar")
     });
-    TrainingUi {
+    commands.entity(root).insert(TrainingUi {
         orders,
         paper_one: tree.find(root, fourcc!("pap1")),
         paper_two: tree.find(root, fourcc!("pap2")),
@@ -107,7 +109,7 @@ pub(in crate::ui::city) fn bind_training(
         money_two: tree.find(root, fourcc!("mon2")),
         untrained_available: tree.find(root, fourcc!("untV")),
         trained_available: tree.find(root, fourcc!("traV")),
-    }
+    });
 }
 
 pub(in crate::ui::city) fn bind_armory(
@@ -116,7 +118,7 @@ pub(in crate::ui::city) fn bind_armory(
     root: Entity,
     tree: &RetailTree,
     state: &GameState,
-) -> ArmoryUi {
+) {
     let nation = MajorNationId::from_nation(state.turn().active_nation).expect("major nation");
     let city = &state.nations().major(nation).city;
     let normal_color = assets.palette_color(0xd2);
@@ -151,11 +153,16 @@ pub(in crate::ui::city) fn bind_armory(
                     active: selected,
                 },
             ));
-            bind_row_selection(commands, tree, root, bound.row, button, move |view| {
-                if let CityDialogView::Armory(a) = view {
-                    a.selected = category;
-                }
-            });
+            bind_row_selection(
+                commands,
+                tree,
+                root,
+                bound.row,
+                button,
+                move |view: Mut<ArmoryUi>| {
+                    view.map_unchanged(|v| &mut v.selected).set_if_neq(category);
+                },
+            );
             commands.entity(bound.quantity).insert(InteractionDisabled);
             SelectionRow(button, bound.quantity)
         },
@@ -207,7 +214,7 @@ pub(in crate::ui::city) fn bind_armory(
             TextColor(normal_color),
         ));
     }
-    ArmoryUi {
+    commands.entity(root).insert(ArmoryUi {
         selected: MilitaryRecruitmentCategory::LightInfantry,
         rows,
         unit,
@@ -216,15 +223,19 @@ pub(in crate::ui::city) fn bind_armory(
         stats,
         description,
         placard,
-    }
+    });
 }
 
 pub(in crate::ui::city) fn render_training(
-    view: &TrainingUi,
-    session: &GameSession,
-    nation: MajorNationId,
-    ui: &mut CityUi,
+    view: Single<Ref<TrainingUi>>,
+    session: Res<GameSession>,
+    mut ui: CityUi,
 ) {
+    let view = view.into_inner();
+    if !view.is_changed() && !session.is_changed() {
+        return;
+    }
+    let nation = session.active_major_nation();
     let major = session.game.nations().major(nation);
     let city = &major.city;
     let production = city.population.production_labor();
@@ -253,17 +264,21 @@ pub(in crate::ui::city) fn render_training(
 }
 
 pub(in crate::ui::city) fn render_armory(
-    view: &ArmoryUi,
-    session: &GameSession,
-    assets: &mut RetailUiAssets,
-    ui: &mut CityUi,
+    view: Single<Ref<ArmoryUi>>,
+    session: Res<GameSession>,
+    mut assets: RetailUiAssets,
+    mut ui: CityUi,
 ) {
+    let view = view.into_inner();
+    if !view.is_changed() && !session.is_changed() {
+        return;
+    }
     let normal_color = assets.palette_color(0xd2);
     let warning_color = assets.palette_color(0xcb);
     let nation = session.active_major_nation();
     for (category, row) in &view.rows {
         sync_recruitment_row(
-            ui,
+            &mut ui,
             *row,
             category == view.selected,
             session
@@ -284,6 +299,31 @@ pub(in crate::ui::city) fn render_armory(
         SkillBand::High => (production.high, 4),
     };
     let secondary = spec.secondary;
+    let workforce_available = workforce.min(strength / strength_divisor);
+    let primary_available = city.stockpile[spec.primary.resource];
+    let secondary_available = secondary.map(|item| city.stockpile[item.resource]);
+    let available = [
+        workforce_available.to_string(),
+        primary_available.to_string(),
+        secondary_available
+            .map(|v| v.to_string())
+            .unwrap_or_default(),
+        format_currency(major.common.treasury),
+    ];
+    // TArmoryView::UpdateFields compares both stock counts to the primary cost.
+    let warnings = [
+        workforce_available == 0,
+        primary_available < spec.primary.per_unit(),
+        secondary_available.is_some_and(|available| available < spec.primary.per_unit()),
+        major.common.treasury < i32::from(spec.cash_per_unit),
+    ];
+    for ((entity, value), warning) in view.available.into_iter().zip(available).zip(warnings) {
+        ui.text(entity, value);
+        ui.color(entity, if warning { warning_color } else { normal_color });
+    }
+    if !view.is_changed() {
+        return;
+    }
     let unit_index = usize::from(order.unit_kind.retail());
     let unit_name = assets.string(order.unit_kind.name_string());
     let description = assets.string(order.unit_kind.description_string());
@@ -295,55 +335,27 @@ pub(in crate::ui::city) fn render_armory(
             0x21
         },
     );
-    let workforce_available = workforce.min(strength / strength_divisor);
-    let primary_available = city.stockpile[spec.primary.resource];
-    let secondary_available = secondary.map(|item| city.stockpile[item.resource]);
-    let values = [
-        unit_name,
+    ui.text(view.unit, unit_name);
+    ui.text(view.description, description);
+    let costs = [
         1.to_string(),
         spec.primary.per_unit().to_string(),
         secondary
             .map(|item| item.per_unit().to_string())
             .unwrap_or_default(),
         format_currency(i32::from(spec.cash_per_unit)),
-        workforce_available.to_string(),
-        primary_available.to_string(),
-        secondary_available
-            .map(|v| v.to_string())
-            .unwrap_or_default(),
-        format_currency(major.common.treasury),
+    ];
+    for (entity, cost) in view.costs.into_iter().zip(costs) {
+        ui.text(entity, cost);
+    }
+    let stats = [
         ARMORY_FIREPOWER[unit_index].to_string(),
         ARMORY_ACTION_POINTS[unit_index].to_string(),
         ARMORY_RANGE[unit_index].to_string(),
         static_text,
-        description,
     ];
-    ui.text(view.unit, values[0].clone());
-    for (entity, value) in view
-        .costs
-        .iter()
-        .chain(&view.available)
-        .chain(&view.stats)
-        .zip(&values[1..])
-    {
-        ui.text(*entity, value.clone());
-    }
-    ui.text(view.description, values[13].clone());
-    let warnings = [
-        workforce_available == 0,
-        primary_available < spec.primary.per_unit(),
-        secondary_available.is_some_and(|available| available < spec.primary.per_unit()),
-        major.common.treasury < i32::from(spec.cash_per_unit),
-    ];
-    for (entity, warning) in view.available.iter().zip(&warnings) {
-        ui.color(
-            *entity,
-            if *warning {
-                warning_color
-            } else {
-                normal_color
-            },
-        );
+    for (entity, value) in view.stats.into_iter().zip(stats) {
+        ui.text(entity, value);
     }
     ui.image(
         view.placard,

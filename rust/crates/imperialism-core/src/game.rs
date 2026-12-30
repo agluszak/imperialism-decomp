@@ -8,12 +8,22 @@ use serde::{Deserialize, Serialize};
 /// written to `.imp` saves; restore from retail data after load.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GameData {
-    news_story_ids: Vec<i32>,
+    news_story_ids: std::sync::Arc<[i32]>,
+    pub(crate) capital_name_affixes: Option<(String, String)>,
 }
 
 impl GameData {
     pub fn from_news_story_ids(news_story_ids: Vec<i32>) -> Self {
-        Self { news_story_ids }
+        Self {
+            news_story_ids: news_story_ids.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Localized text surrounding the country's name in a random capital name.
+    pub fn with_capital_name_affixes(mut self, prefix: &str, suffix: &str) -> Self {
+        self.capital_name_affixes = Some((prefix.to_owned(), suffix.to_owned()));
+        self
     }
 
     pub fn news_story_ids(&self) -> &[i32] {
@@ -34,8 +44,6 @@ pub struct GameState {
     pub(crate) nations: Nations,
     pub(crate) military_units: IndexMap<MilitaryUnitId, MilitaryUnitState>,
     pub(crate) civilian_units: IndexMap<CivilianUnitId, CivilianUnitState>,
-    #[serde(default)]
-    pub(crate) civilian_stack_order: Vec<CivilianUnitId>,
     pub(crate) object_ids: ObjectIdAllocator,
     pub(crate) ships: IndexMap<ShipId, ShipState>,
     pub(crate) admirals: IndexMap<AdmiralId, AdmiralState>,
@@ -84,7 +92,17 @@ pub struct GameStateParts {
 
 impl GameState {
     /// Assembles authoritative state from loader-built parts.
-    pub fn from_parts(parts: GameStateParts) -> Self {
+    pub fn from_parts(mut parts: GameStateParts) -> Self {
+        // Loading places each civilian at the front of its tile in file order.
+        // Subsequent movement changes tile order independently of the roster.
+        let mut depths = std::collections::HashMap::new();
+        for unit in parts.civilian_units.values_mut().rev() {
+            if let Some(tile) = unit.location.tile() {
+                let depth = depths.entry(tile).or_insert(0);
+                unit.stack_depth = *depth;
+                *depth += 1;
+            }
+        }
         let mut state = Self {
             turn: parts.turn,
             unit_ids: parts.unit_ids,
@@ -97,7 +115,6 @@ impl GameState {
             nations: parts.nations,
             military_units: parts.military_units,
             civilian_units: parts.civilian_units,
-            civilian_stack_order: Vec::new(),
             object_ids: parts.object_ids,
             ships: parts.ships,
             admirals: parts.admirals,
@@ -114,7 +131,6 @@ impl GameState {
                 state.elect_task_force_flagship(force);
             }
         }
-        state.rebuild_civilian_stack_order();
         state
     }
 
@@ -266,18 +282,6 @@ impl GameState {
             common.overlay_anchor_tile = computed;
         }
         computed
-    }
-
-    /// Sets whether a civilian unit kind is unlocked in the nation's University.
-    pub fn set_university_civilian_available(
-        &mut self,
-        nation: MajorNationId,
-        kind: crate::CivilianUnitKind,
-        available: bool,
-    ) {
-        self.technology.city_capabilities_by_nation[nation]
-            .university
-            .available[kind] = available;
     }
 
     /// First idle civilian for `nation` that is on the map, if any.

@@ -14,28 +14,28 @@ struct TBitmapResourceLoaderState {
   short pad1e;
 
   explicit TBitmapResourceLoaderState(unsigned short resourceId)
-      : flags(0), bitmapResource(nullptr), bitmapResourceId(static_cast<short>(resourceId)) {}
+      : flags(0), bitmapResource(NULL), bitmapResourceId(static_cast<short>(resourceId)) {}
 };
 
 IMPERIALISM_BEGIN_INTENTIONAL_NON_VIRTUAL_DTOR
+
 // VTABLE: IMPERIALISM 0x0064c340
 class TBitmapResourceLoader : public TBitmapResourceLoaderState {
 public:
   explicit TBitmapResourceLoader(unsigned short resourceId)
       : TBitmapResourceLoaderState(resourceId) {
-    EnsureBitmapResourceLoadedAndCopyRectSize();
+    LoadBitmapBounds();
   }
 
   ~TBitmapResourceLoader() {
     ReleaseBitmapResource();
   }
 
-  virtual void EnsureBitmapResourceLoadedAndCopyRectSize(); // slot 0x00 0x495b70
-  virtual void ReleaseBitmapResource();                     // slot 0x01 0x495c00
-  // slot 0x02 0x4a1100 -- asserts (QuickDraw.h:417) and returns 0.
-  virtual int ReportUnimplementedResourceVirtualSlot02();
-  unsigned char GetLoaderFlags() const;        // 0x00495440
-  void SetLoaderFlags(unsigned char newFlags); // 0x00495460
+  virtual void LoadBitmapBounds();
+  virtual void ReleaseBitmapResource();
+  virtual int ReportUnimplemented();
+  unsigned char GetLoaderFlags() const;
+  void SetLoaderFlags(unsigned char newFlags);
 };
 IMPERIALISM_END_INTENTIONAL_NON_VIRTUAL_DTOR
 

@@ -182,7 +182,9 @@ impl GameState {
         }
     }
 
-    pub(crate) fn nation_is_eligible_for_optional_phase(&self, nation: NationId) -> bool {
+    /// Retail optional screens require a present nation. Only great-power
+    /// protectorates are excluded; the same status on a minor is allowed.
+    pub fn nation_is_eligible_for_optional_phase(&self, nation: NationId) -> bool {
         let Some(common) = self.nations.common(nation) else {
             return false;
         };
@@ -199,8 +201,9 @@ impl GameState {
                 .expect("manufactured heatmap weights use trade commodities");
             resource_weights[commodity.resource()] = self.market.rows[commodity].base_price;
         }
-        resource_weights[ResourceKind::Gems] = 500;
-        resource_weights[ResourceKind::Gold] = 200;
+        for (resource, value) in ResourceKind::PRECIOUS_METALS {
+            resource_weights[resource] = value;
+        }
         let advanced_production_unlocked = self.technology.advanced_production_unlocked();
 
         let mut region_scores = ProvinceTable::from_fn(|_| 200);
@@ -273,12 +276,8 @@ impl GameState {
             .to_vec();
         for province in owned {
             let garrison = self
-                .military_units
-                .values()
-                .filter(|unit| {
-                    unit.stationed_province == Some(province)
-                        && tactical_category(unit.unit_type) == ArmyUnitCategory::Garrison
-                })
+                .stationed_units(province)
+                .filter(|unit| unit.unit_type.tactical_category() == ArmyUnitCategory::Garrison)
                 .count();
             if garrison < threshold {
                 self.add_militia(nation, province);
@@ -354,10 +353,6 @@ pub(crate) fn is_recruit_quarter_tick_gate(tick: i32) -> bool {
     mod4 ^= sign;
     mod4 -= sign;
     mod4 == 2
-}
-
-pub(crate) fn tactical_category(kind: MilitaryUnitKind) -> ArmyUnitCategory {
-    kind.tactical_category()
 }
 
 pub(crate) fn strategic_combat_class(kind: MilitaryUnitKind) -> StrategicCombatClass {

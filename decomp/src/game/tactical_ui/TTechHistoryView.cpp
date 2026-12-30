@@ -23,17 +23,16 @@ void TTechHistoryView::StuffValues(short techId) {
   TextStyle style;
   BuildUiTextStyleDescriptor(&style, 0, 0xc, 0x2b6a);
 
-  TDropShadowText* titleControl =
-      static_cast<TDropShadowText*>(ResolveControlByTag(kControlTagTitl));
+  TDropShadowText* titleControl = static_cast<TDropShadowText*>(FindSubView(kControlTagTitl));
   titleControl->AssertValid();
   titleControl->SetTextWithStrListID(0x2712, static_cast<short>(techId + 1), true);
   ApplyUiTextStyleAndThemeFlags(titleControl, 0, 0x12, 0x2b6a, 0x2b68);
 
-  TPicture* pictControl = static_cast<TPicture*>(ResolveControlByTag(kControlTagPict));
+  TPicture* pictControl = static_cast<TPicture*>(FindSubView(kControlTagPict));
   pictControl->AssertValid();
   pictControl->SetPictureRsrcID(static_cast<short>(techId + 0x944), 1);
 
-  TScrollView* scrollView = static_cast<TScrollView*>(ResolveControlByTag(kControlTagScvw));
+  TScrollView* scrollView = static_cast<TScrollView*>(FindSubView(kControlTagScvw));
   scrollView->AssertValid();
 
   TDeluxeText* descText = new TDeluxeText();
@@ -41,14 +40,14 @@ void TTechHistoryView::StuffValues(short techId) {
   int size[2] = {scrollView->frameWidth - 0x19, frameHeight};
   CRect zeroRect(0, 0, 0, 0);
   descText->IDeluxeText(scrollView, offset, size, &zeroRect, &style, -2);
-  descText->textColor98 = mainStyle;
+  descText->textColor = mainStyle;
   descText->LoadTextResource(static_cast<short>(techId + 0x8fc));
 
-  int measuredHeight = descText->MeasureCurrentTextHeightInLayoutRect();
+  short measuredHeight = descText->MeasureCurrentTextHeightInLayoutRect();
   CRect descBounds;
-  descText->QueryBounds(&descBounds);
-  descBounds.bottom = descBounds.top + static_cast<short>(measuredHeight);
-  descText->ApplyBounds(&descBounds, true);
+  descText->GetFrame(&descBounds);
+  descBounds.bottom = descBounds.top + measuredHeight;
+  descText->SetFrame(&descBounds, true);
 
   scrollView->contentView = descText;
   scrollView->Reset();

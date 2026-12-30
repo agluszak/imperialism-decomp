@@ -11,9 +11,6 @@
 #include "game/globals/global_types.h"
 #include "game/globals/shared_globals.h"
 
-void SetControlHoverHelpText(CString sharedString, TView* control);
-void SetControlHoverHelpTextAltEntry(CString sharedString, TView* control);
-
 // FUNCTION: IMPERIALISM 0x005c3d20
 void ResolveUiThemeColor(short themeCode, COLORREF* outColor) {
   switch (themeCode) {
@@ -66,34 +63,32 @@ void ResolveUiThemeColor(short themeCode, COLORREF* outColor) {
 }
 
 // FUNCTION: IMPERIALISM 0x005c3e80
-void BuildUiTextStyleDescriptor(TextStyle* styleDescriptor, int unused, int arg2, int themeCode) {
-  (void)unused;
+void BuildUiTextStyleDescriptor(TextStyle* styleDescriptor, int unused, int fontSize,
+                                short themeCode) {
   CString deadLocal;
   styleDescriptor->fontStyleFlags = 0;
   COLORREF textColor = 0;
-  ResolveUiThemeColor(static_cast<short>(themeCode), &textColor);
+  ResolveUiThemeColor(themeCode, &textColor);
   styleDescriptor->textColor = textColor;
-  styleDescriptor->fontSize = static_cast<short>(arg2);
-  styleDescriptor->fontFamily = (arg2 >= 0xc) ? 1 : 3;
+  styleDescriptor->fontSize = static_cast<short>(fontSize);
+  styleDescriptor->fontFamily = (fontSize >= 0xc) ? 1 : 3;
 }
 
 // FUNCTION: IMPERIALISM 0x005c3f50
 void InitializeUiTextStyleDescriptor(TextStyle* styleDescriptor, short face, short pointSize,
-                                     int themeCode, short font) {
+                                     short themeCode, short font) {
   CString deadLocal;
   COLORREF textColor = 0;
   styleDescriptor->fontStyleFlags = face;
-  ResolveUiThemeColor(static_cast<short>(themeCode), &textColor);
+  ResolveUiThemeColor(themeCode, &textColor);
   styleDescriptor->fontSize = pointSize;
   styleDescriptor->textColor = textColor;
   styleDescriptor->fontFamily = font;
 }
 
 // FUNCTION: IMPERIALISM 0x005c4020
-TStaticText* ApplyControlThemeStyleAndOptionalCaption(TStaticText* control, int unused2,
-                                                      int pointSize, int themeCode, int themeCode2,
-                                                      const char* caption) {
-  (void)unused2;
+TStaticText* ApplyControlTheme(TStaticText* control, int unused2, int pointSize, int themeCode,
+                               short themeCode2, const char* caption) {
   control->AssertValid();
   TextStyle styleDescriptor;
   styleDescriptor.fontFamily = 0;
@@ -102,7 +97,7 @@ TStaticText* ApplyControlThemeStyleAndOptionalCaption(TStaticText* control, int 
   styleDescriptor.textColor = 0;
   BuildUiTextStyleDescriptor(&styleDescriptor, 0, pointSize, themeCode);
   control->InstallTextStyle(styleDescriptor, 0);
-  control->SetJustification(static_cast<short>(themeCode2), false);
+  control->SetJustification(themeCode2, false);
   if (caption != 0) {
     CString captionString(caption);
     control->SetTextAndMaybeRefresh(&captionString, false);
@@ -111,12 +106,9 @@ TStaticText* ApplyControlThemeStyleAndOptionalCaption(TStaticText* control, int 
 }
 
 // FUNCTION: IMPERIALISM 0x005c4180
-TStaticText* ConfigureUiControlStyleValueAndCaptionFromStringResource(TStaticText* control,
-                                                                      int unused2, int pointSize,
-                                                                      int themeCode, int themeCode2,
-                                                                      int stringResourceGroup,
-                                                                      short stringResourceIndex) {
-  (void)unused2;
+TStaticText* ConfigureControlFromStrings(TStaticText* control, int unused2, int pointSize,
+                                         int themeCode, short themeCode2, int stringResourceGroup,
+                                         short stringResourceIndex) {
   CString caption;
   g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&caption, stringResourceGroup,
                                                       stringResourceIndex);
@@ -128,7 +120,7 @@ TStaticText* ConfigureUiControlStyleValueAndCaptionFromStringResource(TStaticTex
   styleDescriptor.textColor = 0;
   BuildUiTextStyleDescriptor(&styleDescriptor, 0, pointSize, themeCode);
   control->InstallTextStyle(styleDescriptor, 0);
-  control->SetJustification(static_cast<short>(themeCode2), false);
+  control->SetJustification(themeCode2, false);
   if (static_cast<LPCSTR>(caption) != 0) {
     control->SetTextAndMaybeRefresh(&caption, false);
   }
@@ -136,21 +128,18 @@ TStaticText* ConfigureUiControlStyleValueAndCaptionFromStringResource(TStaticTex
 }
 
 // FUNCTION: IMPERIALISM 0x005c4310
-TStaticText* __cdecl RefreshActiveControlThenApplyThemeStyleAndCaption(unsigned int controlTag,
-                                                                       int unused2, int pointSize,
-                                                                       int themeCode,
-                                                                       int themeCode2,
-                                                                       const char* caption) {
-  TView* control = g_pDisplayMgr->activeDialog->ResolveControlByTag(controlTag);
+TStaticText* __cdecl RefreshAndTheme(unsigned int controlTag, int unused2, int pointSize,
+                                     int themeCode, int themeCode2, const char* caption) {
+  TView* control = g_pDisplayMgr->activeDialog->FindSubView(controlTag);
   control->AssertValid();
-  return ApplyControlThemeStyleAndOptionalCaption(static_cast<TStaticText*>(control), unused2,
-                                                  pointSize, themeCode, themeCode2, caption);
+  return ApplyControlTheme(static_cast<TStaticText*>(control), unused2, pointSize, themeCode,
+                           themeCode2, caption);
 }
 
 // Dead helper (no live callers): the bare tag-resolve form the siblings above wrap.
 // FUNCTION: IMPERIALISM 0x005c4380
 TView* __cdecl ResolveControlByTagInActiveDialog(unsigned int controlTag) {
-  return g_pDisplayMgr->activeDialog->ResolveControlByTag(controlTag);
+  return g_pDisplayMgr->activeDialog->FindSubView(controlTag);
 }
 
 // FUNCTION: IMPERIALISM 0x005c43b0
@@ -170,7 +159,7 @@ void __cdecl DispatchToSelectableTextOptionEntries(TView* view, TextStyle* state
 }
 
 // FUNCTION: IMPERIALISM 0x005c4470
-void ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(int unused, int styleWidth, int themeCode) {
+void ApplyTextStyle(int unused, int styleWidth, int themeCode) {
   TextStyle styleDescriptor;
   styleDescriptor.textColor = 0;
   BuildUiTextStyleDescriptor(&styleDescriptor, unused, styleWidth, themeCode);
@@ -181,8 +170,7 @@ void ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(int unused, int styleWidt
 }
 
 // FUNCTION: IMPERIALISM 0x005c4500
-void InitializeUiTextStyleDescriptorAndApplyQuickDraw(short face, short pointSize, int themeCode,
-                                                      short font) {
+void SetTextStyleAndApply(short face, short pointSize, int themeCode, short font) {
   TextStyle styleDescriptor;
   styleDescriptor.textColor = 0;
   InitializeUiTextStyleDescriptor(&styleDescriptor, face, pointSize, themeCode, font);
@@ -194,52 +182,50 @@ void InitializeUiTextStyleDescriptorAndApplyQuickDraw(short face, short pointSiz
 
 // FUNCTION: IMPERIALISM 0x005c4590
 void __cdecl ApplyUiTextStyleAndThemeFlags(TDropShadowText* control, int unused, int pointSize,
-                                           int shadowThemeCode, int textThemeCode) {
+                                           short shadowThemeCode, int textThemeCode) {
   TextStyle styleDescriptor;
   styleDescriptor.textColor = 0;
   BuildUiTextStyleDescriptor(&styleDescriptor, unused, pointSize, textThemeCode);
   control->InstallTextStyle(styleDescriptor, 0);
-  ResolveUiThemeColor(static_cast<short>(shadowThemeCode), &control->shadowColor94);
+  ResolveUiThemeColor(shadowThemeCode, &control->shadowColor);
 }
 
 // FUNCTION: IMPERIALISM 0x005c4620
 void __cdecl ApplyUiNumberTextStyleAndThemeColor(TDropShadowNumberText* control, int unused,
-                                                 int pointSize, int shadowThemeCode,
+                                                 int pointSize, short shadowThemeCode,
                                                  int textThemeCode) {
   TextStyle styleDescriptor;
   styleDescriptor.textColor = 0;
   BuildUiTextStyleDescriptor(&styleDescriptor, unused, pointSize, textThemeCode);
   control->InstallTextStyle(styleDescriptor, 0);
-  ResolveUiThemeColor(static_cast<short>(shadowThemeCode), &control->shadowColorAc);
+  ResolveUiThemeColor(shadowThemeCode, &control->shadowColor);
 }
 
 // FUNCTION: IMPERIALISM 0x005c46b0
-void LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(short group, short index,
-                                                           unsigned int controlTag) {
+void SetTaggedStringAndApply(short group, short index, unsigned int controlTag) {
   CString text;
   g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&text, group, index);
-  TView* control = g_pDisplayMgr->activeDialog->ResolveControlByTag(controlTag);
+  TView* control = g_pDisplayMgr->activeDialog->FindSubView(controlTag);
   SetControlHoverHelpText(text, control);
 }
 
 // FUNCTION: IMPERIALISM 0x005c4780
-void LoadUiStringByGroupAndIndexToGlobalControlTag(short group, short index,
-                                                   unsigned int controlTag) {
+void SetTaggedString(short group, short index, unsigned int controlTag) {
   CString text;
   g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&text, group, index);
-  TView* control = g_pDisplayMgr->activeDialog->ResolveControlByTag(controlTag);
+  TView* control = g_pDisplayMgr->activeDialog->FindSubView(controlTag);
   SetControlHoverHelpTextAltEntry(text, control);
 }
 
 // FUNCTION: IMPERIALISM 0x005c4850
-void LoadUiStringByGroupAndIndexToControlObject(short group, short index, TView* control) {
+void SetControlString(short group, short index, TView* control) {
   CString text;
   g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&text, group, index);
   SetControlHoverHelpText(text, control);
 }
 
 // FUNCTION: IMPERIALISM 0x005c4910
-void LoadUiStringAndDispatchSharedMessageCommand(short group, short index, TView* control) {
+void SendStringCommand(short group, short index, TView* control) {
   CString text;
   g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&text, group, index);
   SetControlHoverHelpTextAltEntry(text, control);
@@ -257,17 +243,16 @@ void SetControlHoverHelpTextAltEntry(CString sharedString, TView* control) {
 
 // FUNCTION: IMPERIALISM 0x005c4ab0
 TView* __cdecl ApplySharedStringToGlobalControlTag(CString sharedString, unsigned int controlTag) {
-  TView* control = g_pDisplayMgr->activeDialog->ResolveControlByTag(controlTag);
+  TView* control = g_pDisplayMgr->activeDialog->FindSubView(controlTag);
   control->AssertValid();
   SetControlHoverHelpText(sharedString, control);
   return control;
 }
 
 // FUNCTION: IMPERIALISM 0x005c4b70
-TView* __cdecl AssignSharedStringToTaggedControlAndProcessState(const char* text,
-                                                                unsigned int controlTag) {
+TView* __cdecl SetTaggedControlText(const char* text, unsigned int controlTag) {
   CString sharedString(text);
-  TView* control = g_pDisplayMgr->activeDialog->ResolveControlByTag(controlTag);
+  TView* control = g_pDisplayMgr->activeDialog->FindSubView(controlTag);
   control->AssertValid();
   SetControlHoverHelpTextAltEntry(sharedString, control);
   return control;

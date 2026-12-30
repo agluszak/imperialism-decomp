@@ -1,3 +1,4 @@
+#include "game/map_domain_types.h"
 #include "game/gfx/TAmbitFileBasedDocument.h"
 #include "game/ui_tags_widgets.h"
 
@@ -41,17 +42,16 @@ void TAmbitFileBasedDocument::DoMakeViews(unsigned char) {}
 
 // FUNCTION: IMPERIALISM 0x0049e6a0
 void TAmbitFileBasedDocument::DoRead(ArchiveStreamAdapter* file, unsigned char flags) {
-  (void)flags;
 
   TFileStream* stream = new TFileStream();
-  stream->SetBackingArchive(file);
+  stream->IFileStream(file);
 
   int fileMagic;
   int savedSessionSlot;
   stream->ReadBytes(&fileMagic, 4);
   stream->ReadBytes(&g_nSaveFormatVersion, 4);
   stream->ReadBytes(&savedSessionSlot, 4);
-  stream->ReadBytes(g_ScenarioSaveNameBuffer_006A2178, 0x20);
+  stream->ReadBytes(g_ScenarioSaveNameBuffer, 32);
 
   bool invalidSaveFile = false;
   if (fileMagic != kControlTagAMBI) {
@@ -75,12 +75,12 @@ void TAmbitFileBasedDocument::DoRead(ArchiveStreamAdapter* file, unsigned char f
   }
 
   if (!invalidSaveFile) {
-    unsigned char* discardedMapMetadata = new unsigned char[0x1950];
+    unsigned char* discardedMapMetadata = new unsigned char[kStrategicTileCount];
     if (discardedMapMetadata == 0) {
       FailNilPointerWithAssert(g_szUAmbitSourcePath, 0x482);
     }
-    stream->ReadBytes(discardedMapMetadata, 0x1950);
-    stream->ReadBytes(discardedMapMetadata, 0x24);
+    stream->ReadBytes(discardedMapMetadata, kStrategicTileCount);
+    stream->ReadBytes(discardedMapMetadata, 36);
     delete[] discardedMapMetadata;
 
     g_pAmbitApplication->ReadFrom(stream);
@@ -107,10 +107,10 @@ void TAmbitFileBasedDocument::DoRead(ArchiveStreamAdapter* file, unsigned char f
 
   stream->Free();
 
-  for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
-    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(nationSlot)) != 0 &&
+  for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
+    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(nationSlot)) &&
         !g_apNationStates[nationSlot]->IsRemote()) {
-      g_apNationStates[nationSlot]->BuildTransportLinkedInfluenceMap(0);
+      g_apNationStates[nationSlot]->TraceSupplyRoutes(0);
     }
   }
   g_nSaveFormatVersion = -1;
@@ -118,31 +118,30 @@ void TAmbitFileBasedDocument::DoRead(ArchiveStreamAdapter* file, unsigned char f
 
 // FUNCTION: IMPERIALISM 0x0049eb30
 void TAmbitFileBasedDocument::DoWrite(ArchiveStreamAdapter* file, unsigned char flags) {
-  (void)flags;
 
   TFileStream* stream = new TFileStream();
-  stream->SetBackingArchive(file);
+  stream->IFileStream(file);
 
   stream->WriteBytes(const_cast<int*>(&g_nAmbitSaveFileMagic), 4);
   stream->WriteBytes(const_cast<int*>(&g_nCurrentAmbitSaveFormatVersion), 4);
   int savedSessionSlot = g_pGameFlowState->queueSyncDword;
   stream->WriteBytes(&savedSessionSlot, 4);
-  stream->WriteBytes(g_ScenarioSaveNameBuffer_006A2178, 0x20);
+  stream->WriteBytes(g_ScenarioSaveNameBuffer, 32);
 
-  char* tileOwnerTags = new char[0x1950];
+  char* tileOwnerTags = new char[kStrategicTileCount];
   if (tileOwnerTags == 0) {
     FailNilPointerWithAssert(g_szUAmbitSourcePath, 0x4e7);
   }
   char* nextTileOwnerTag = tileOwnerTags;
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
-    *nextTileOwnerTag++ = g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04;
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
+    *nextTileOwnerTag++ = g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag;
   }
-  stream->WriteBytes(tileOwnerTags, 0x1950);
+  stream->WriteBytes(tileOwnerTags, kStrategicTileCount);
   delete[] tileOwnerTags;
 
   int economicQuarter = g_pSimMgr->economicTurn / 4;
   stream->WriteBytes(&economicQuarter, 2);
-  unsigned char difficultyLevel = static_cast<unsigned char>(g_pSimMgr->difficultyLevel);
+  unsigned char difficultyLevel = g_pSimMgr->difficultyLevel;
   stream->WriteBytes(&difficultyLevel, 1);
   unsigned char activeNationSlot = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
   stream->WriteBytes(&activeNationSlot, 1);
@@ -151,7 +150,7 @@ void TAmbitFileBasedDocument::DoWrite(ArchiveStreamAdapter* file, unsigned char 
   g_apTerrainTypeDescriptorTable[static_cast<signed char>(activeNationSlot)]
       ->FormatOverlayTerrainLabelText(&activeNationName);
   char* activeNationNameBuffer = activeNationName.GetBuffer(0x21);
-  stream->WriteBytes(activeNationNameBuffer, 0x20);
+  stream->WriteBytes(activeNationNameBuffer, 32);
   activeNationName.ReleaseBuffer(-1);
 
   g_pAmbitApplication->WriteTo(stream);
@@ -183,8 +182,7 @@ void TAmbitFileBasedDocument::DoWrite(ArchiveStreamAdapter* file, unsigned char 
 
 // FUNCTION: IMPERIALISM 0x0049ee70
 void TAmbitFileBasedDocument::SaveDocument(long saveMode) {
-  (void)saveMode;
   if (g_saveDocumentAssertGuard == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szUAmbitSourcePath, 0x537);
+    ReportAssertionFailure(g_szUAmbitSourcePath, 0x537);
   }
 }

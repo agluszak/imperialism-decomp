@@ -188,47 +188,40 @@ pub fn deal_book_tab_index(
         .and_then(|index| u8::try_from(index).ok())
 }
 
+/// The two sides turn together, even when one side runs out of rows first.
+pub struct DealBookPages<Row> {
+    pub sold: Vec<Vec<Row>>,
+    pub bought: Vec<Vec<Row>>,
+}
+
+impl<Row> DealBookPages<Row> {
+    pub fn last_page_index(&self) -> usize {
+        self.sold.len().max(self.bought.len()).saturating_sub(1)
+    }
+}
+
 impl DealBookHistory {
-    pub fn bought_pages(&self) -> Vec<Vec<DealBookHistoryRow>> {
-        paginate_history(&self.bought, None)
-    }
-
-    pub fn sold_pages(&self) -> Vec<Vec<DealBookHistoryRow>> {
-        paginate_history(&self.sold, Some(self.totals))
-    }
-
-    pub fn last_page_index(&self) -> u16 {
-        let bought = self.bought_pages().len() as u16;
-        let sold = self.sold_pages().len() as u16;
-        bought.max(sold).saturating_sub(1)
+    pub fn into_pages(self) -> DealBookPages<DealBookHistoryRow> {
+        DealBookPages {
+            sold: paginate_history(&self.sold, Some(self.totals)),
+            bought: paginate_history(&self.bought, None),
+        }
     }
 }
 
 impl DealBookCategory {
-    pub fn sell_pages(&self) -> Vec<Vec<DealBookCategoryRow>> {
-        let mut rows = Vec::new();
-        if self.player_participated {
-            rows.push(DealBookCategoryRow::Header);
-            rows.extend(self.offers.iter().cloned().map(DealBookCategoryRow::Offer));
-        } else {
-            rows.push(DealBookCategoryRow::FallbackHeader);
-        }
-        paginate_category(rows)
-    }
-
-    pub fn buy_pages(&self) -> Vec<Vec<DealBookCategoryRow>> {
+    pub fn into_pages(self) -> DealBookPages<DealBookCategoryRow> {
+        use DealBookCategoryRow::*;
         if !self.player_participated {
-            return vec![Vec::new()];
+            return DealBookPages {
+                sold: vec![vec![FallbackHeader]],
+                bought: vec![Vec::new()],
+            };
         }
-        let mut rows = vec![DealBookCategoryRow::Header];
-        rows.extend(self.bids.iter().copied().map(DealBookCategoryRow::Bid));
-        paginate_category(rows)
-    }
-
-    pub fn last_page_index(&self) -> u16 {
-        let bought = self.buy_pages().len() as u16;
-        let sold = self.sell_pages().len() as u16;
-        bought.max(sold).saturating_sub(1)
+        DealBookPages {
+            sold: paginate_category(self.offers.into_iter().map(Offer)),
+            bought: paginate_category(self.bids.into_iter().map(Bid)),
+        }
     }
 }
 
@@ -322,23 +315,36 @@ impl GameState {
         let current = &self.market.rows[commodity].current_offer_by_nation;
         let player = current[nation.nation()];
         let player_participated = player != 0;
-        let mut offers = Vec::new();
-        for other in NationId::all().rev() {
-            if current[other] <= 0 {
-                continue;
-            }
-            offers.push(DealBookOfferRow {
-                nation: other,
-                amount: current[other],
-                bidder_nations: bidders_for(self, commodity, other),
-            });
-        }
-        let mut bids = Vec::new();
-        for other in NationId::all() {
-            if current[other] < 0 {
-                bids.push(DealBookBidRow { nation: other });
+        // A sale can appear in both ledgers. Merge the records once, visiting
+        // only existing powers, then display unique bidder flags in slot order.
+        let mut bidders = NationTable::<NationTable<bool>>::default();
+        for (&owner, major) in &self.nations.majors {
+            for entry in &major.economy.deal_book[commodity] {
+                let (seller, buyer) = match entry.kind {
+                    DealBookEntryKind::Accept => (owner.nation(), entry.nation),
+                    DealBookEntryKind::Offer => (entry.nation, owner.nation()),
+                };
+                if seller != buyer {
+                    bidders[seller][buyer] = true;
+                }
             }
         }
+        let offers = NationId::all()
+            .rev()
+            .filter(|&seller| current[seller] > 0)
+            .map(|seller| DealBookOfferRow {
+                nation: seller,
+                amount: current[seller],
+                bidder_nations: NationId::all()
+                    .filter(|&buyer| bidders[seller][buyer])
+                    .take(MAX_BIDDER_FLAGS)
+                    .collect(),
+            })
+            .collect();
+        let bids = NationId::all()
+            .filter(|&buyer| current[buyer] < 0)
+            .map(|nation| DealBookBidRow { nation })
+            .collect();
         DealBookCategory {
             player_participated,
             offers,
@@ -371,29 +377,6 @@ fn aid_allocation_total(economy: &GreatPowerState) -> i32 {
     all_resources()
         .map(|resource| aid_column_total(economy, resource))
         .sum()
-}
-
-fn bidders_for(state: &GameState, commodity: TradeCommodity, seller: NationId) -> Vec<NationId> {
-    let mut bidders = Vec::new();
-    for buyer in NationId::all() {
-        if buyer == seller || bidders.len() == MAX_BIDDER_FLAGS {
-            continue;
-        }
-        let from_seller = MajorNationId::from_nation(seller).is_some_and(|seller| {
-            state.nations.major(seller).economy.deal_book[commodity]
-                .iter()
-                .any(|entry| entry.kind == DealBookEntryKind::Accept && entry.nation == buyer)
-        });
-        let from_buyer = MajorNationId::from_nation(buyer).is_some_and(|buyer| {
-            state.nations.major(buyer).economy.deal_book[commodity]
-                .iter()
-                .any(|entry| entry.kind == DealBookEntryKind::Offer && entry.nation == seller)
-        });
-        if from_seller || from_buyer {
-            bidders.push(buyer);
-        }
-    }
-    bidders
 }
 
 fn paginate_history(
@@ -490,12 +473,11 @@ fn paginate_history(
     pages
 }
 
-fn paginate_category(rows: Vec<DealBookCategoryRow>) -> Vec<Vec<DealBookCategoryRow>> {
-    if rows.is_empty() {
-        return vec![Vec::new()];
-    }
-    let mut pages = vec![Vec::new()];
-    let mut y = 0;
+fn paginate_category(
+    rows: impl Iterator<Item = DealBookCategoryRow>,
+) -> Vec<Vec<DealBookCategoryRow>> {
+    let mut pages = vec![vec![DealBookCategoryRow::Header]];
+    let mut y = LINE_HEIGHT;
     for row in rows {
         start_new_page_if_needed(&mut pages, &mut y, LINE_HEIGHT);
         pages.last_mut().expect("category has a page").push(row);
@@ -584,14 +566,15 @@ mod tests {
         let state = game_state();
         let history = state.deal_book_history(major(0));
         assert!(history.bought.is_empty());
-        assert_eq!(history.bought_pages().len(), 1);
-        assert!(history.bought_pages()[0].is_empty());
-        assert_eq!(history.sold_pages().len(), 1);
+        let pages = history.into_pages();
+        assert_eq!(pages.bought.len(), 1);
+        assert!(pages.bought[0].is_empty());
+        assert_eq!(pages.sold.len(), 1);
         assert!(matches!(
-            history.sold_pages()[0].last(),
+            pages.sold[0].last(),
             Some(DealBookHistoryRow::Totals(_))
         ));
-        assert_eq!(history.last_page_index(), 0);
+        assert_eq!(pages.last_page_index(), 0);
     }
 
     #[test]
@@ -658,8 +641,10 @@ mod tests {
         economy.deal_book[TradeCommodity::Cotton] = (0..12)
             .map(|index| entry(DealBookEntryKind::Accept, 1, index + 1, 100))
             .collect();
-        let pages = state.deal_book_history(major(0)).sold_pages();
-        assert!(pages.len() >= 2);
+        let history = state.deal_book_history(major(0)).into_pages();
+        assert_eq!(history.last_page_index(), 1);
+        assert_eq!(history.bought.len(), 1);
+        let pages = history.sold;
         assert!(matches!(
             pages[0][0],
             DealBookHistoryRow::CommodityHeader {
@@ -733,9 +718,56 @@ mod tests {
             vec![0, 5]
         );
         assert!(matches!(
-            category.sell_pages()[0][0],
+            category.into_pages().sold[0][0],
             DealBookCategoryRow::Header
         ));
+    }
+
+    #[test]
+    fn bidder_flags_merge_both_ledgers_in_nation_order_after_an_elimination() {
+        use DealBookEntryKind::{Accept, Offer};
+        let mut game = game_state();
+        let commodity = TradeCommodity::Cotton;
+        game.nations.remove_major(major(2));
+        game.market.rows[commodity].current_offer_by_nation[nation(3)] = 9;
+        game.market.rows[commodity].current_offer_by_nation[nation(12)] = 2;
+        game.nations.major_mut(major(3)).economy.deal_book[commodity] = [11, 10, 9, 8, 7, 5, 4, 3]
+            .map(|id| entry(Accept, id, 1, 100))
+            .into();
+        game.nations.major_mut(major(4)).economy.deal_book[commodity] =
+            vec![entry(Offer, 3, 1, 100), entry(Offer, 12, 0, 100)];
+        game.nations.major_mut(major(1)).economy.deal_book[commodity] =
+            vec![entry(Offer, 3, 0, 100)];
+
+        let category = game.deal_book_category(major(0), commodity);
+        assert_eq!(category.offers[0].nation, nation(12));
+        assert_eq!(category.offers[0].bidder_nations, [nation(4)]);
+        assert_eq!(category.offers[1].nation, nation(3));
+        assert_eq!(
+            category.offers[1].bidder_nations,
+            [1, 4, 5, 7, 8, 9, 10].map(nation)
+        );
+    }
+
+    #[test]
+    fn longer_buy_side_sets_the_last_category_page_without_repeating_the_header() {
+        let mut state = game_state();
+        let offers = &mut state.market.rows[TradeCommodity::Wool].current_offer_by_nation;
+        for bidder in NationId::all().take(11) {
+            offers[bidder] = -1;
+        }
+        let pages = state
+            .deal_book_category(major(0), TradeCommodity::Wool)
+            .into_pages();
+        assert_eq!(pages.last_page_index(), 1);
+        assert_eq!(pages.sold, [vec![DealBookCategoryRow::Header]]);
+        assert_eq!(pages.bought[0].len(), 11);
+        assert_eq!(
+            pages.bought[1],
+            [DealBookCategoryRow::Bid(DealBookBidRow {
+                nation: nation(10)
+            })]
+        );
     }
 
     #[test]
@@ -744,10 +776,12 @@ mod tests {
         state.market.rows[TradeCommodity::Wool].current_offer_by_nation[nation(3)] = 2;
         let category = state.deal_book_category(major(0), TradeCommodity::Wool);
         assert!(!category.player_participated);
+        let pages = category.into_pages();
         assert!(matches!(
-            category.sell_pages()[0][..],
+            pages.sold[0][..],
             [DealBookCategoryRow::FallbackHeader]
         ));
-        assert!(category.buy_pages()[0].is_empty());
+        assert!(pages.bought[0].is_empty());
+        assert_eq!(pages.last_page_index(), 0);
     }
 }

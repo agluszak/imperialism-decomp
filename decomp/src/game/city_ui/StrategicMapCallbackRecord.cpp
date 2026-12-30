@@ -18,12 +18,10 @@ StrategicMapCallbackRecord::~StrategicMapCallbackRecord() {}
 // FUNCTION: IMPERIALISM 0x004d4b90
 StrategicMapCallbackRecord::StrategicMapCallbackRecord()
     : opcodeAppendCursor(0), opcodeAlignmentOffset(0), hadTrailingPadding(0),
-      destinationRowStride2c(0) {}
+      destinationRowStride(0) {}
 
 // FUNCTION: IMPERIALISM 0x004d4bd0
-void StrategicMapCallbackRecord::SetDestinationHeightNoOp(int unusedHeight) {
-  (void)unusedHeight;
-}
+void StrategicMapCallbackRecord::SetDestinationHeightNoOp(int unusedHeight) {}
 
 // Patches the generated packed-color write program and applies it to the destination pixels.
 // FUNCTION: IMPERIALISM 0x004d4bf0
@@ -64,21 +62,21 @@ void StrategicMapCallbackRecord::ApplyBitmapMaskToPixelBuffer(unsigned char* des
       continue;
     }
     if (opcode == 0xc6 && end - instruction >= 3 && instruction[0] == 0x40) {
-      signed char displacement = static_cast<signed char>(instruction[1]);
+      signed char displacement = instruction[1];
       destinationBase[displacement] = instruction[2];
       instruction += 3;
       continue;
     }
     if (opcode == 0x66 && end - instruction >= 5 && instruction[0] == 0xc7 &&
         instruction[1] == 0x40) {
-      signed char displacement = static_cast<signed char>(instruction[2]);
+      signed char displacement = instruction[2];
       destinationBase[displacement] = instruction[3];
       destinationBase[displacement + 1] = instruction[4];
       instruction += 5;
       continue;
     }
     if (opcode == 0xc7 && end - instruction >= 6 && instruction[0] == 0x40) {
-      signed char displacement = static_cast<signed char>(instruction[1]);
+      signed char displacement = instruction[1];
       memcpy(destinationBase + displacement, instruction + 2, 4);
       instruction += 6;
       continue;
@@ -88,10 +86,10 @@ void StrategicMapCallbackRecord::ApplyBitmapMaskToPixelBuffer(unsigned char* des
 }
 
 // FUNCTION: IMPERIALISM 0x004d5090
-void StrategicMapCallbackRecord::BuildBitmapMaskOpcodeBufferFromResourceRows(
-    int resourceId, short width, short height, int destinationRowStride,
-    unsigned char transparentPixel) {
-  destinationRowStride2c = destinationRowStride;
+void StrategicMapCallbackRecord::BuildMaskOpcodes(int resourceId, short width, short height,
+                                                  int destinationRowStride,
+                                                  unsigned char transparentPixel) {
+  this->destinationRowStride = destinationRowStride;
 
   CDib* dib = g_pResourceMgr->LoadBmpResourceByIdCached(static_cast<unsigned short>(resourceId));
   unsigned char* row = static_cast<unsigned char*>(dib->m_dibBits);
@@ -110,10 +108,10 @@ void StrategicMapCallbackRecord::BuildBitmapMaskOpcodeBufferFromResourceRows(
         int displacement = x - generatedBaseOffset + rowDestinationOffset;
         while (displacement > 0x7f) {
           int advance = displacement + 0x80;
-          displacement = displacement - advance;
-          generatedBaseOffset = generatedBaseOffset + advance;
+          displacement -= advance;
+          generatedBaseOffset += advance;
 
-          unsigned int opcodeIndex = static_cast<unsigned int>(opcodeAppendCursor);
+          unsigned int opcodeIndex = opcodeAppendCursor;
           opcodeAppendCursor = static_cast<int>(opcodeIndex) + 1;
           opcodeBytes[opcodeIndex] = 0x05;
 
@@ -145,9 +143,9 @@ void StrategicMapCallbackRecord::BuildBitmapMaskOpcodeBufferFromResourceRows(
             AppendOpcodeByte(displacement);
             AppendOpcodeBytePair(byteSwappedPixels >> 16);
             AppendOpcodeBytePair(byteSwappedPixels);
-            x = x + 3;
-            xPlusOne = xPlusOne + 3;
-            xPlusThree = xPlusThree + 3;
+            x += 3;
+            xPlusOne += 3;
+            xPlusThree += 3;
           } else {
             AppendOpcodeByte(0x66);
             AppendOpcodeByte(0xc7);
@@ -155,23 +153,23 @@ void StrategicMapCallbackRecord::BuildBitmapMaskOpcodeBufferFromResourceRows(
             AppendOpcodeByte(displacement);
             AppendOpcodeByte(pixel);
             AppendOpcodeByte(row[xPlusOne]);
-            x = x + 1;
-            xPlusOne = xPlusOne + 1;
-            xPlusThree = xPlusThree + 1;
+            ++x;
+            ++xPlusOne;
+            ++xPlusThree;
           }
         }
       }
-      x = x + 1;
-      xPlusOne = xPlusOne + 1;
-      xPlusThree = xPlusThree + 1;
+      ++x;
+      ++xPlusOne;
+      ++xPlusThree;
     }
-    row = row + sourceRowStride;
-    rowDestinationOffset = rowDestinationOffset + destinationRowStride;
-    remainingHeight = remainingHeight - 1;
+    row += sourceRowStride;
+    rowDestinationOffset += destinationRowStride;
+    --remainingHeight;
   }
 
   g_pResourceMgr->ReleaseRecordById(static_cast<short>(resourceId));
-  unsigned int opcodeIndex = static_cast<unsigned int>(opcodeAppendCursor);
+  unsigned int opcodeIndex = opcodeAppendCursor;
   opcodeAppendCursor = static_cast<int>(opcodeIndex) + 1;
   opcodeBytes[opcodeIndex] = 0xc3;
   opcodeBytes.Compact();
@@ -202,7 +200,7 @@ void StrategicMapCallbackRecord::BuildBitmapMaskOpcodeBufferFromResourceRows(
 
 // FUNCTION: IMPERIALISM 0x004d5580
 StrategicMapCallbackRecord* StrategicMapCallbackRecord::AppendOpcodeByte(int value) {
-  unsigned int index = static_cast<unsigned int>(opcodeAppendCursor);
+  unsigned int index = opcodeAppendCursor;
   opcodeAppendCursor = static_cast<int>(index) + 1;
   opcodeBytes[index] = static_cast<unsigned char>(value);
   return this;
@@ -288,15 +286,16 @@ void StrategicMapCallbackRecord::StreamOverlayHitMaskToSurfaceDib(DiplomacyMaskB
   if (height <= 0) {
     height = -height;
   }
-  BuildDiplomacyOverlayHitMaskOpcodeStream(
-      run, surface->blitSurface.surfaceDib->m_pInfoHeader->bmiHeader.biWidth, outlineOnly, height);
+  BuildOverlayHitMask(run, surface->blitSurface.surfaceDib->m_pInfoHeader->bmiHeader.biWidth,
+                      outlineOnly, height);
 }
 
 // FUNCTION: IMPERIALISM 0x004d5d30
-void StrategicMapCallbackRecord::BuildDiplomacyOverlayHitMaskOpcodeStream(
-    DiplomacyMaskBufferRun* run, int destinationRowStride, int outlineOnly, int surfaceHeight) {
+void StrategicMapCallbackRecord::BuildOverlayHitMask(DiplomacyMaskBufferRun* run,
+                                                     int destinationRowStride, int outlineOnly,
+                                                     int surfaceHeight) {
   opcodeBytes.SetCapacity(0x400);
-  destinationRowStride2c = destinationRowStride;
+  this->destinationRowStride = destinationRowStride;
 
   AppendOpcodeByte(0xb9);
   packedColorCursor.Add(opcodeAppendCursor);
@@ -306,10 +305,10 @@ void StrategicMapCallbackRecord::BuildDiplomacyOverlayHitMaskOpcodeStream(
   AppendOpcodeByte(0xcd);
 
   int generatedBaseOffset = 0;
-  int destinationRow = surfaceHeight - run->boundsAt04.bottom;
-  for (int y = run->boundsAt04.bottom - 1; y >= run->boundsAt04.top; --y, ++destinationRow) {
-    int x = run->boundsAt04.left;
-    while (x < run->boundsAt04.right) {
+  int destinationRow = surfaceHeight - run->bounds.bottom;
+  for (int y = run->bounds.bottom - 1; y >= run->bounds.top; --y, ++destinationRow) {
+    int x = run->bounds.left;
+    while (x < run->bounds.right) {
       bool emitPixel = run->IsMaskPixelSet(x, y);
       if (emitPixel && outlineOnly != 0 && run->IsMaskPixelSet(x + 1, y) &&
           run->IsMaskPixelSet(x - 1, y) && run->IsMaskPixelSet(x, y + 1) &&

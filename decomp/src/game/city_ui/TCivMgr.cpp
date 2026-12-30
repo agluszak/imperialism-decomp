@@ -1,3 +1,5 @@
+#include "game/nation_domain_types.h"
+#include "game/map_domain_types.h"
 #include "game/city_ui/TCivMgr.h"
 #include "game/ui_tags_city.h"
 #include "game/ui_tags_common.h"
@@ -39,14 +41,11 @@ TCivMgr::TCivMgr() {}
 // FUNCTION: IMPERIALISM 0x004d20a0
 TCivMgr::~TCivMgr() {}
 
-// Applies the world-state mutation for a completed civilian work order (order->unitOrder, an
-// inherited UnitOrder distinct from TUnit's own `orderType` short, holds this
-
 // FUNCTION: IMPERIALISM 0x004d20c0
 void TCivMgr::ICivMgr() {}
 
 // FUNCTION: IMPERIALISM 0x004d20e0
-void TCivMgr::ClearCivilianSelectionHighlightsForNation(short nationId) {
+void TCivMgr::ResetCycle(short nationId) {
   TSortedList* civilianList = g_apNationStates[nationId]->trackedObjectList;
   for (short ordinal = 1; ordinal <= civilianList->GetCount(); ++ordinal) {
     TCivUnit* civilian = static_cast<TCivUnit*>(civilianList->GetEntryByOrdinal(ordinal));
@@ -57,24 +56,24 @@ void TCivMgr::ClearCivilianSelectionHighlightsForNation(short nationId) {
 }
 
 // FUNCTION: IMPERIALISM 0x004d2160
-TCivUnit* TCivMgr::SelectFirstAvailableCivilianForNation(short nationId) {
+TCivUnit* TCivMgr::Cycle(short nationId) {
   TSortedList* civilianList = g_apNationStates[nationId]->trackedObjectList;
   int civilianCount = civilianList->GetCount();
-  TCivUnit* candidate = nullptr;
+  TCivUnit* candidate = NULL;
   for (short ordinal = 1; ordinal <= civilianCount; ++ordinal) {
     candidate = static_cast<TCivUnit*>(civilianList->GetEntryByOrdinal(ordinal));
     if (candidate->unitOrder == kUnitOrderIdle) {
       break;
     }
-    candidate = nullptr;
+    candidate = NULL;
   }
 
-  if (candidate != nullptr) {
-    this->DispatchSelectedUnitToGlobalMapStateHandler(candidate);
+  if (candidate != NULL) {
+    SetDimming(candidate);
   }
-  this->selectedEntry = candidate;
+  selectedEntry = candidate;
 
-  if (candidate != nullptr && candidate->completionMarker != -1) {
+  if (candidate != NULL && candidate->completionMarker != -1) {
     g_pSfxPlaybackSystem->PlaySoundEffect(candidate->completionMarker, 0, 1);
     if (g_pSimMgr->difficultyLevel == kDifficultyIntroductory) {
       g_pHelpMgr->CheckUnitAdvice(candidate);
@@ -85,8 +84,8 @@ TCivUnit* TCivMgr::SelectFirstAvailableCivilianForNation(short nationId) {
 }
 
 // FUNCTION: IMPERIALISM 0x004d2270
-void TCivMgr::DispatchSelectedUnitToGlobalMapStateHandler(TCivUnit* pUnitOrderEntry) {
-  if (pUnitOrderEntry != nullptr) {
+void TCivMgr::SetDimming(TCivUnit* pUnitOrderEntry) {
+  if (pUnitOrderEntry != NULL) {
     switch (pUnitOrderEntry->orderType) {
     case 1:
       g_pGlobalMapState->DimByProspecting(pUnitOrderEntry);
@@ -118,16 +117,15 @@ void TCivMgr::DispatchSelectedUnitToGlobalMapStateHandler(TCivUnit* pUnitOrderEn
 }
 
 // FUNCTION: IMPERIALISM 0x004d2380
-bool TCivMgr::HandleCivilianTileSelectionOrReportClick(short nTileIndex, short nClickMode) {
+bool TCivMgr::CivilianTileClick(short nTileIndex, short nClickMode) {
   int actionCode = 0;
   short nationId = g_pSimMgr->GetPlayerCountry();
-  TCivUnit* clickedEntry = g_pGlobalMapState->GetTileUnitEntryByOwner(nTileIndex, nationId);
-  if (clickedEntry != nullptr) {
-    clickedEntry =
-        g_pGlobalMapState->GetTileUnitEntryByOwner(nTileIndex, g_pSimMgr->GetPlayerCountry());
-    if (clickedEntry->IsInIdleSelectionState()) {
+  TCivUnit* clickedEntry = g_pGlobalMapState->GetMyFirstUnit(nTileIndex, nationId);
+  if (clickedEntry != NULL) {
+    clickedEntry = g_pGlobalMapState->GetMyFirstUnit(nTileIndex, g_pSimMgr->GetPlayerCountry());
+    if (clickedEntry->CanBeOrdered()) {
       if (nClickMode == 2 ||
-          (g_pGlobalMapState->terrainStateTable[nTileIndex].activeFlags1c & 0x20) == 0) {
+          (g_pGlobalMapState->terrainStateTable[nTileIndex].activeFlags & 0x20) == 0) {
         actionCode = 2;
       }
     } else {
@@ -135,23 +133,23 @@ bool TCivMgr::HandleCivilianTileSelectionOrReportClick(short nTileIndex, short n
     }
   }
 
-  TCivUnit* tileEntry = g_pGlobalMapState->terrainStateTable[nTileIndex].firstCivilianOrder20;
+  TCivUnit* tileEntry = g_pGlobalMapState->terrainStateTable[nTileIndex].firstCivilianOrder;
   if (actionCode == 2) {
-    TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPictureF0;
-    if (mapUberPicture == nullptr) {
+    TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPicture;
+    if (mapUberPicture == NULL) {
       return false;
     }
 
     mapUberPicture->SetMapInteractionMode(0);
     selectedEntry = tileEntry;
-    DispatchSelectedUnitToGlobalMapStateHandler(tileEntry);
-    if (tileEntry != nullptr) {
-      tileEntry->MoveTo(tileEntry->tileIndex06);
-      if (g_pViewMgr->mapUberPictureF0 != nullptr) {
-        g_pViewMgr->mapUberPictureF0->InvalidateTile(tileEntry->tileIndex06);
+    SetDimming(tileEntry);
+    if (tileEntry != NULL) {
+      tileEntry->MoveTo(tileEntry->tileIndex);
+      if (g_pViewMgr->mapUberPicture != NULL) {
+        g_pViewMgr->mapUberPicture->InvalidateTile(tileEntry->tileIndex);
       }
-      mapUberPicture = g_pViewMgr->mapUberPictureF0;
-      if (mapUberPicture != nullptr) {
+      mapUberPicture = g_pViewMgr->mapUberPicture;
+      if (mapUberPicture != NULL) {
         static_cast<TCivToolbar*>(
             mapUberPicture->categoryPages[mapUberPicture->activeUnitCategoryIndex])
             ->SetSelectedUnit(tileEntry);
@@ -161,24 +159,22 @@ bool TCivMgr::HandleCivilianTileSelectionOrReportClick(short nTileIndex, short n
     return true;
   }
   if (actionCode == 10) {
-    HandleCivilianReportDecision(tileEntry);
+    InfoBox(tileEntry);
     return true;
   }
   return false;
 }
 
 // FUNCTION: IMPERIALISM 0x004d2540
-unsigned short TCivMgr::ResolveCivilianTileSelectionOrReportActionCode(short nTileIndex,
-                                                                       short nClickMode) {
+unsigned short TCivMgr::GetCivilianTileAction(short nTileIndex, short nClickMode) {
   CivilianTileActionCodeStorage actionCode = kCivilianTileActionNone;
-  TCivUnit* entry =
-      g_pGlobalMapState->GetTileUnitEntryByOwner(nTileIndex, g_pSimMgr->GetPlayerCountry());
-  if (entry != nullptr) {
-    entry = g_pGlobalMapState->GetTileUnitEntryByOwner(nTileIndex, g_pSimMgr->GetPlayerCountry());
-    if (entry->IsInIdleSelectionState() == 0) {
+  TCivUnit* entry = g_pGlobalMapState->GetMyFirstUnit(nTileIndex, g_pSimMgr->GetPlayerCountry());
+  if (entry != NULL) {
+    entry = g_pGlobalMapState->GetMyFirstUnit(nTileIndex, g_pSimMgr->GetPlayerCountry());
+    if (!entry->CanBeOrdered()) {
       actionCode = kCivilianTileActionShowOrderReport;
     } else if (nClickMode == 2 ||
-               (g_pGlobalMapState->terrainStateTable[nTileIndex].activeFlags1c >> 5 & 1) == 0) {
+               (g_pGlobalMapState->terrainStateTable[nTileIndex].activeFlags >> 5 & 1) == 0) {
       actionCode = kCivilianTileActionSelectUnit;
     }
   }
@@ -188,18 +184,16 @@ unsigned short TCivMgr::ResolveCivilianTileSelectionOrReportActionCode(short nTi
   return (actionCode != kCivilianTileActionShowOrderReport) - 1 & 0x3f3;
 }
 
-// Mac oracle: GetTileAction.
 // FUNCTION: IMPERIALISM 0x004d2610
 CivilianTileActionCodeStorage TCivMgr::GetTileAction(short tileIndex, short mode) {
   CivilianTileActionCodeStorage actionCode = kCivilianTileActionNone;
-  if (g_pGlobalMapState->GetTileUnitEntryByOwner(tileIndex, g_pSimMgr->GetPlayerCountry()) != 0) {
+  if (g_pGlobalMapState->GetMyFirstUnit(tileIndex, g_pSimMgr->GetPlayerCountry()) != 0) {
     // The original looks the unit up a second time rather than reusing the first result.
-    TCivUnit* unit =
-        g_pGlobalMapState->GetTileUnitEntryByOwner(tileIndex, g_pSimMgr->GetPlayerCountry());
-    if (unit->IsInIdleSelectionState() == 0) {
+    TCivUnit* unit = g_pGlobalMapState->GetMyFirstUnit(tileIndex, g_pSimMgr->GetPlayerCountry());
+    if (!unit->CanBeOrdered()) {
       actionCode = kCivilianTileActionShowOrderReport;
     } else if (mode == 2 ||
-               ((g_pGlobalMapState->terrainStateTable[tileIndex].activeFlags1c >> 5) & 1) == 0) {
+               ((g_pGlobalMapState->terrainStateTable[tileIndex].activeFlags >> 5) & 1) == 0) {
       return kCivilianTileActionSelectUnit;
     }
   }
@@ -213,17 +207,17 @@ bool TCivMgr::HandleCivilianTileOrderAction(short nTileIndex, short nInputHint) 
       ResolveCivilianTileOrderActionCode(nTileIndex, nInputHint);
   switch (actionCode) {
   case kCivilianTileActionSelectUnit: {
-    TCivUnit* tileEntry = g_pGlobalMapState->terrainStateTable[nTileIndex].firstCivilianOrder20;
+    TCivUnit* tileEntry = g_pGlobalMapState->terrainStateTable[nTileIndex].firstCivilianOrder;
     selectedEntry = tileEntry;
-    DispatchSelectedUnitToGlobalMapStateHandler(tileEntry);
-    if (tileEntry != nullptr) {
-      tileEntry->MoveTo(tileEntry->tileIndex06);
-      TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPictureF0;
-      if (mapUberPicture != nullptr) {
-        mapUberPicture->InvalidateTile(tileEntry->tileIndex06);
+    SetDimming(tileEntry);
+    if (tileEntry != NULL) {
+      tileEntry->MoveTo(tileEntry->tileIndex);
+      TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPicture;
+      if (mapUberPicture != NULL) {
+        mapUberPicture->InvalidateTile(tileEntry->tileIndex);
       }
-      mapUberPicture = g_pViewMgr->mapUberPictureF0;
-      if (mapUberPicture != nullptr) {
+      mapUberPicture = g_pViewMgr->mapUberPicture;
+      if (mapUberPicture != NULL) {
         static_cast<TCivToolbar*>(
             mapUberPicture->categoryPages[mapUberPicture->activeUnitCategoryIndex])
             ->SetSelectedUnit(tileEntry);
@@ -233,9 +227,9 @@ bool TCivMgr::HandleCivilianTileOrderAction(short nTileIndex, short nInputHint) 
     return false;
   }
   case kCivilianTileActionMoveUnit:
-    handled = CanAssignCivilianOrderToTile(nTileIndex);
+    handled = CanDeployUnit(nTileIndex);
     if (handled) {
-      selectedEntry->SetOrders(kUnitOrderRedeploy, selectedEntry->tileIndex06);
+      selectedEntry->SetOrders(kUnitOrderRedeploy, selectedEntry->tileIndex);
       g_pSfxPlaybackSystem->PlaySoundEffect(0x2328, 0, 1);
       MoveAndRedrawUnit(nTileIndex, selectedEntry);
     }
@@ -244,9 +238,9 @@ bool TCivMgr::HandleCivilianTileOrderAction(short nTileIndex, short nInputHint) 
   case kCivilianTileActionEngineerDirection14:
   case kCivilianTileActionEngineerDirection03:
   case kCivilianTileActionEngineerDirection25:
-    return HandleEngineerConstructionAction(nTileIndex);
+    return EngineerClick(nTileIndex);
   case kCivilianTileActionProspect:
-    selectedEntry->SetOrders(kUnitOrderProspect, selectedEntry->tileIndex06);
+    selectedEntry->SetOrders(kUnitOrderProspect, selectedEntry->tileIndex);
     MoveAndRedrawUnit(nTileIndex, selectedEntry);
     g_pSfxPlaybackSystem->PlaySoundEffect(0x232e, 0, 1);
     {
@@ -262,23 +256,21 @@ bool TCivMgr::HandleCivilianTileOrderAction(short nTileIndex, short nInputHint) 
     }
     return true;
   case kCivilianTileActionDevelopResource:
-    return QueueCivilianWorkOrderWithCostCheck(nTileIndex);
+    return ImprovementClick(nTileIndex);
   case kCivilianTileActionShowOrderReport:
-    HandleCivilianReportDecision(
-        g_pGlobalMapState->terrainStateTable[nTileIndex].firstCivilianOrder20);
+    InfoBox(g_pGlobalMapState->terrainStateTable[nTileIndex].firstCivilianOrder);
     return false;
   case kCivilianTileActionPurchaseLand:
-    handled = PromptAndQueueDeveloperTilePurchaseOrder(nTileIndex);
+    handled = PurchaseClick(nTileIndex);
     break;
   }
   return handled;
 }
 
 // FUNCTION: IMPERIALISM 0x004d2930
-unsigned short TCivMgr::LookupCivilianTileOrderCursorTokenByActionIndex(short nTileIndex,
-                                                                        short nInputHint) {
+unsigned short TCivMgr::GetCivilianTileCursor(short nTileIndex, short nInputHint) {
   CivilianTileActionCodeStorage actionCode =
-      this->ResolveCivilianTileOrderActionCode(nTileIndex, nInputHint);
+      ResolveCivilianTileOrderActionCode(nTileIndex, nInputHint);
   return g_civilianTileOrderCursorTokenTable[actionCode];
 }
 
@@ -286,52 +278,51 @@ unsigned short TCivMgr::LookupCivilianTileOrderCursorTokenByActionIndex(short nT
 CivilianTileActionCodeStorage TCivMgr::ResolveCivilianTileOrderActionCode(short nTileIndex,
                                                                           short nInputHint) {
   short nationId = g_pSimMgr->GetPlayerCountry();
-  TCivUnit* pClickedTileUnit = g_pGlobalMapState->GetTileUnitEntryByOwner(nTileIndex, nationId);
+  TCivUnit* pClickedTileUnit = g_pGlobalMapState->GetMyFirstUnit(nTileIndex, nationId);
 
   if ((g_pGlobalMapState->hexNeighborWrapHorizontally != 0) &&
-      ((nTileIndex % 0x6c == 0) || (nTileIndex % 0x6c == 0x6b))) {
+      ((nTileIndex % kStrategicMapColumns == 0) || (nTileIndex % kStrategicMapColumns == 0x6b))) {
     return kCivilianTileActionBlocked;
   }
 
   TCivUnit* selectedEntry = this->selectedEntry;
-  if (selectedEntry == nullptr) {
+  if (selectedEntry == NULL) {
     nationId = g_pSimMgr->GetPlayerCountry();
-    TCivUnit* pOwnedCivilianEntry =
-        g_pGlobalMapState->GetTileUnitEntryByOwner(nTileIndex, nationId);
-    if (pOwnedCivilianEntry == nullptr) {
+    TCivUnit* pOwnedCivilianEntry = g_pGlobalMapState->GetMyFirstUnit(nTileIndex, nationId);
+    if (pOwnedCivilianEntry == NULL) {
       return kCivilianTileActionNone;
     }
-    if (!g_pGlobalMapState->GetTileUnitEntryByOwner(nTileIndex, g_pSimMgr->GetPlayerCountry())
-             ->IsInIdleSelectionState()) {
+    if (!g_pGlobalMapState->GetMyFirstUnit(nTileIndex, g_pSimMgr->GetPlayerCountry())
+             ->CanBeOrdered()) {
       return kCivilianTileActionShowOrderReport;
     }
     if ((nInputHint != 2) &&
-        (((g_pGlobalMapState->terrainStateTable[nTileIndex].activeFlags1c >> 5) & 1) != 0)) {
+        (((g_pGlobalMapState->terrainStateTable[nTileIndex].activeFlags >> 5) & 1) != 0)) {
       return kCivilianTileActionNone;
     }
     return kCivilianTileActionSelectUnit;
   }
 
-  if ((pClickedTileUnit != nullptr) && (pClickedTileUnit != selectedEntry)) {
+  if ((pClickedTileUnit != NULL) && (pClickedTileUnit != selectedEntry)) {
     return (pClickedTileUnit->unitOrder != kUnitOrderIdle) ? kCivilianTileActionShowOrderReport
                                                            : kCivilianTileActionSelectUnit;
   }
 
   if (IsMappedShortcutKeyPressed(2)) {
-    if (this->CanAssignCivilianOrderToTile(nTileIndex)) {
+    if (CanDeployUnit(nTileIndex)) {
       return kCivilianTileActionMoveUnit;
     }
     return kCivilianTileActionBlocked;
   }
 
   TTerrainStateRecord* tile = &g_pGlobalMapState->terrainStateTable[nTileIndex];
-  if (tile->recruitSearchVisited0e == 0) {
+  if (tile->recruitSearchVisited == 0) {
     CivilianUnitKind unitKind = selectedEntry->GetCivilianUnitKind();
     if (unitKind == kCivilianUnitProspector) {
       return kCivilianTileActionProspect;
     }
     if (unitKind == kCivilianUnitEngineer) {
-      short homeTile = selectedEntry->tileIndex06;
+      short homeTile = selectedEntry->tileIndex;
       if (nTileIndex == homeTile) {
         return kCivilianTileActionEngineerSameTile;
       }
@@ -350,41 +341,38 @@ CivilianTileActionCodeStorage TCivMgr::ResolveCivilianTileOrderActionCode(short 
     return kCivilianTileActionDevelopResource;
   }
 
-  TCivUnit* orderAtTile = tile->firstCivilianOrder20;
-  if (orderAtTile != nullptr) {
+  TCivUnit* orderAtTile = tile->firstCivilianOrder;
+  if (orderAtTile != NULL) {
     nationId = g_pSimMgr->GetPlayerCountry();
-    if (orderAtTile->ownerNationSlot18 == nationId) {
-      return orderAtTile->IsInIdleSelectionState() ? kCivilianTileActionSelectUnit
-                                                   : kCivilianTileActionShowOrderReport;
+    if (orderAtTile->ownerNationSlot == nationId) {
+      return orderAtTile->CanBeOrdered() ? kCivilianTileActionSelectUnit
+                                         : kCivilianTileActionShowOrderReport;
     }
   }
-  if (this->CanAssignCivilianOrderToTile(nTileIndex)) {
+  if (CanDeployUnit(nTileIndex)) {
     return kCivilianTileActionMoveUnit;
   }
   return kCivilianTileActionBlocked;
 }
 
-// Selection helpers. The global g_pSelectedCivilianOrderState @0x6a43dc is this
-// TCivMgr instance.
-
 // FUNCTION: IMPERIALISM 0x004d2c60
 void TCivMgr::SelectUnit(TCivUnit* entryContext, bool refreshCommandPanel) {
-  this->selectedEntry = entryContext;
-  this->DispatchSelectedUnitToGlobalMapStateHandler(entryContext);
-  if (entryContext == nullptr) {
+  selectedEntry = entryContext;
+  SetDimming(entryContext);
+  if (entryContext == NULL) {
     return;
   }
 
-  entryContext->MoveTo(entryContext->tileIndex06);
+  entryContext->MoveTo(entryContext->tileIndex);
 
-  TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPictureF0;
-  if (mapUberPicture != nullptr) {
-    mapUberPicture->InvalidateTile(entryContext->tileIndex06);
+  TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPicture;
+  if (mapUberPicture != NULL) {
+    mapUberPicture->InvalidateTile(entryContext->tileIndex);
   }
 
   if (refreshCommandPanel) {
-    mapUberPicture = g_pViewMgr->mapUberPictureF0;
-    if (mapUberPicture != nullptr) {
+    mapUberPicture = g_pViewMgr->mapUberPicture;
+    if (mapUberPicture != NULL) {
       static_cast<TCivToolbar*>(
           mapUberPicture->categoryPages[mapUberPicture->activeUnitCategoryIndex])
           ->SetSelectedUnit(entryContext);
@@ -394,21 +382,21 @@ void TCivMgr::SelectUnit(TCivUnit* entryContext, bool refreshCommandPanel) {
 
 // FUNCTION: IMPERIALISM 0x004d2cf0
 void TCivMgr::OrderAndCycle(UnitOrder order) {
-  TCivUnit* entry = this->selectedEntry;
-  if (entry != nullptr) {
+  TCivUnit* entry = selectedEntry;
+  if (entry != NULL) {
     entry->SetOrders(order, 0);
   }
 
-  TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPictureF0;
-  if (mapUberPicture != nullptr) {
-    mapUberPicture->CycleMapInteractionSelectionAfterHandledClick();
+  TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPicture;
+  if (mapUberPicture != NULL) {
+    mapUberPicture->CycleSelection();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004d2d30
 void TCivMgr::DisbandSelected() {
-  TCivUnit* entry = this->selectedEntry;
-  if (entry == nullptr) {
+  TCivUnit* entry = selectedEntry;
+  if (entry == NULL) {
     return;
   }
 
@@ -421,60 +409,60 @@ void TCivMgr::DisbandSelected() {
   }
   g_pSimMgr->GetString(0x274d, confirmStringOffset, &confirmText);
 
-  char confirmed =
+  bool confirmed =
       g_pViewMgr->ModalMessage(4, titleText, confirmText, g_ptCivilianOrderModalMessage, 2, 1);
   if (confirmed == 0) {
     return;
   }
 
-  short tileIndex = entry->tileIndex06;
+  short tileIndex = entry->tileIndex;
   if (entry->orderType == EncodeCivilianUnitKind(kCivilianUnitDeveloper)) {
     g_pNewsMgr->AddMiscEvent(g_pSimMgr->GetPlayerCountry(), 0, false);
   }
-  entry->ResetCivWorkOrderAndRefreshCounters();
+  entry->ClearOrders();
 
-  TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPictureF0;
-  if (mapUberPicture != nullptr) {
+  TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPicture;
+  if (mapUberPicture != NULL) {
     mapUberPicture->RedrawTile(tileIndex);
   }
-  mapUberPicture = g_pViewMgr->mapUberPictureF0;
-  if (mapUberPicture != nullptr) {
-    mapUberPicture->CycleMapInteractionSelectionAfterHandledClick();
+  mapUberPicture = g_pViewMgr->mapUberPicture;
+  if (mapUberPicture != NULL) {
+    mapUberPicture->CycleSelection();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004d2ef0
 bool TCivMgr::TryQueueCivilianMoveOrderToTile(short nTileIndex) {
-  bool canAssign = this->CanAssignCivilianOrderToTile(nTileIndex);
+  bool canAssign = CanDeployUnit(nTileIndex);
   if (canAssign) {
-    TCivUnit* entry = this->selectedEntry;
-    entry->SetOrders(kUnitOrderRedeploy, entry->tileIndex06);
+    TCivUnit* entry = selectedEntry;
+    entry->SetOrders(kUnitOrderRedeploy, entry->tileIndex);
     g_pSfxPlaybackSystem->PlaySoundEffect(9000, 0, 1);
-    this->MoveAndRedrawUnit(nTileIndex, entry);
+    MoveAndRedrawUnit(nTileIndex, entry);
   }
   return canAssign;
 }
 
 // FUNCTION: IMPERIALISM 0x004d2f60
-bool TCivMgr::CanAssignCivilianOrderToTile(short nTileIndex) {
+bool TCivMgr::CanDeployUnit(short nTileIndex) {
   TTerrainStateRecord* tile = &g_pGlobalMapState->terrainStateTable[nTileIndex];
-  short tileTerrainClass = tile->ownerNationTag04;
-  TCivUnit* entry = this->selectedEntry;
-  if ((entry->tileIndex06 != nTileIndex) && (tile->gateFlag != 0) &&
-      (((tile->activeFlags1c & 1) == 0) ||
+  short tileTerrainClass = tile->ownerNationTag;
+  TCivUnit* entry = selectedEntry;
+  if ((entry->tileIndex != nTileIndex) && (tile->gateFlag != 0) &&
+      (((tile->activeFlags & 1) == 0) ||
        (entry->orderType == EncodeCivilianUnitKind(kCivilianUnitEngineer)))) {
     if (tileTerrainClass < 7) {
-      return tileTerrainClass == entry->ownerNationSlot18;
+      return tileTerrainClass == entry->ownerNationSlot;
     }
     if (g_apTerrainTypeDescriptorTable[tileTerrainClass]->encodedNationSlot == -1) {
-      short compatibility = g_pDiplomacyTurnStateManager->GetEmbassyStatus(
-          entry->ownerNationSlot18, tileTerrainClass);
+      short compatibility =
+          g_pDiplomacyTurnStateManager->GetEmbassyStatus(entry->ownerNationSlot, tileTerrainClass);
       if ((compatibility == 2) &&
           (entry->orderType != EncodeCivilianUnitKind(kCivilianUnitEngineer))) {
         return true;
       }
     } else if (g_apTerrainTypeDescriptorTable[tileTerrainClass]->IsColonyOf(
-                   entry->ownerNationSlot18) &&
+                   entry->ownerNationSlot) &&
                (entry->orderType != EncodeCivilianUnitKind(kCivilianUnitEngineer))) {
       return true;
     }
@@ -483,23 +471,23 @@ bool TCivMgr::CanAssignCivilianOrderToTile(short nTileIndex) {
 }
 
 // FUNCTION: IMPERIALISM 0x004d3070
-void TCivMgr::HandleCivilianReportDecision(TCivUnit* pCivilianOrderEntry) {
-  if (g_pViewMgr->ShowCivilianReportDialogAndReturnConfirm(pCivilianOrderEntry)) {
+void TCivMgr::InfoBox(TCivUnit* pCivilianOrderEntry) {
+  if (g_pViewMgr->MakeCivInfoWindow(pCivilianOrderEntry)) {
     return;
   }
 
-  short targetTileIndex = pCivilianOrderEntry->tileIndex06;
+  short targetTileIndex = pCivilianOrderEntry->tileIndex;
   short subtypeOrTargetProvince = pCivilianOrderEntry->orderTargetIndex;
   int refundAmount = 0;
-  TGreatPower* ownerNationState = g_apNationStates[pCivilianOrderEntry->ownerNationSlot18];
+  TGreatPower* ownerNationState = g_apNationStates[pCivilianOrderEntry->ownerNationSlot];
 
   switch (pCivilianOrderEntry->unitOrder) {
   case kUnitOrderLayRail: {
     StrategicTerrainKind terrainKind =
         g_pGlobalMapState->terrainStateTable[targetTileIndex].GetTerrainKind();
     refundAmount = g_adwEngineerRailBuildCostByTerrainType[terrainKind];
-    g_pGlobalMapState->ApplyEngineerRailCostDeltaForConnectedTiles(
-        targetTileIndex, subtypeOrTargetProvince, pCivilianOrderEntry->ownerNationSlot18);
+    g_pGlobalMapState->AddGhostRail(targetTileIndex, subtypeOrTargetProvince,
+                                    pCivilianOrderEntry->ownerNationSlot);
     break;
   }
   case kUnitOrderBuildDepot:
@@ -511,63 +499,62 @@ void TCivMgr::HandleCivilianReportDecision(TCivUnit* pCivilianOrderEntry) {
   case kUnitOrderDevelopResource: {
     bool useHighNibble = ((subtypeOrTargetProvince == 0) || (subtypeOrTargetProvince == 8)) ? 1 : 0;
     unsigned char costClass =
-        g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(targetTileIndex, useHighNibble);
+        g_pGlobalMapState->GetDevelopmentLevel(targetTileIndex, useHighNibble);
     refundAmount = g_adwCivilianWorkOrderCostByClass[costClass];
     break;
   }
   case kUnitOrderBuildFort: {
     short cityIndex = g_pGlobalMapState->terrainStateTable[targetTileIndex].cityRecordIndex;
-    signed char fortLevel = g_pGlobalMapState->cityScoreTable[cityIndex].fortLevel03;
+    signed char fortLevel = g_pGlobalMapState->cityScoreTable[cityIndex].fortLevel;
     refundAmount = g_awEngineerFortBuildCostByLevel[fortLevel];
     break;
   }
   case kUnitOrderPurchaseLand:
-    refundAmount = g_pGlobalMapState->CalculateDeveloperTilePurchaseCost(targetTileIndex);
+    refundAmount = g_pGlobalMapState->LandPrice(targetTileIndex);
     break;
   }
 
-  ownerNationState->treasuryValue10 += refundAmount;
-  g_pUiAnimator->RemoveUiTransientRegistryObjectByTag(PointerAddressLong32(pCivilianOrderEntry));
+  ownerNationState->treasuryValue += refundAmount;
+  g_pUiAnimator->FreeAni(PointerAddressLong32(pCivilianOrderEntry));
 
   pCivilianOrderEntry->SetOrders(kUnitOrderIdle, subtypeOrTargetProvince);
   if ((subtypeOrTargetProvince != 0) && (subtypeOrTargetProvince != -1)) {
-    this->MoveAndRedrawUnit(subtypeOrTargetProvince,
-                                                       pCivilianOrderEntry);
+    MoveAndRedrawUnit(subtypeOrTargetProvince, pCivilianOrderEntry);
   }
 
-  TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPictureF0;
-  if (mapUberPicture != nullptr) {
+  TMapUberPicture* mapUberPicture = g_pViewMgr->mapUberPicture;
+  if (mapUberPicture != NULL) {
     mapUberPicture->SetMapInteractionMode(0);
   }
-  g_pViewMgr->RefreshMainViewNationIndicatorForCurrentTurnEvent();
+  g_pViewMgr->RefreshNationIndicator();
 
-  this->selectedEntry = pCivilianOrderEntry;
-  this->DispatchSelectedUnitToGlobalMapStateHandler(pCivilianOrderEntry);
-  if (pCivilianOrderEntry != nullptr) {
-    pCivilianOrderEntry->MoveTo(pCivilianOrderEntry->tileIndex06);
+  selectedEntry = pCivilianOrderEntry;
+  SetDimming(pCivilianOrderEntry);
+  if (pCivilianOrderEntry != NULL) {
+    pCivilianOrderEntry->MoveTo(pCivilianOrderEntry->tileIndex);
 
-    TMapUberPicture* invalidateTarget = g_pViewMgr->mapUberPictureF0;
-    if (invalidateTarget != nullptr) {
-      invalidateTarget->InvalidateTile(pCivilianOrderEntry->tileIndex06);
+    TMapUberPicture* invalidateTarget = g_pViewMgr->mapUberPicture;
+    if (invalidateTarget != NULL) {
+      invalidateTarget->InvalidateTile(pCivilianOrderEntry->tileIndex);
     }
 
-    TMapUberPicture* refreshTarget = g_pViewMgr->mapUberPictureF0;
-    if (refreshTarget != nullptr) {
+    TMapUberPicture* refreshTarget = g_pViewMgr->mapUberPicture;
+    if (refreshTarget != NULL) {
       static_cast<TCivToolbar*>(
           refreshTarget->categoryPages[refreshTarget->activeUnitCategoryIndex])
           ->SetSelectedUnit(pCivilianOrderEntry);
     }
   }
 
-  if (mapUberPicture != nullptr) {
-    mapUberPicture->NoticeTile(pCivilianOrderEntry->tileIndex06);
+  if (mapUberPicture != NULL) {
+    mapUberPicture->NoticeTile(pCivilianOrderEntry->tileIndex);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004d3310
-bool TCivMgr::QueueCivilianWorkOrderWithCostCheck(short nTileIndex) {
+bool TCivMgr::ImprovementClick(short nTileIndex) {
   TGreatPower* activeNation = g_apNationStates[g_pSimMgr->GetPlayerCountry()];
-  int budget = activeNation->diplomacyBudgetBase / 10 + activeNation->treasuryValue10;
+  int budget = activeNation->diplomacyBudgetBase / 10 + activeNation->treasuryValue;
   if (budget < 0) {
     budget = 0;
   }
@@ -576,8 +563,7 @@ bool TCivMgr::QueueCivilianWorkOrderWithCostCheck(short nTileIndex) {
                         selectedEntry->orderType == EncodeCivilianUnitKind(kCivilianUnitDriller))
                            ? 1
                            : 0;
-  unsigned char costClass =
-      g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(nTileIndex, useHighNibble);
+  unsigned char costClass = g_pGlobalMapState->GetDevelopmentLevel(nTileIndex, useHighNibble);
   int cost = g_adwCivilianWorkOrderCostByClass[costClass];
 
   if (budget < cost) {
@@ -592,9 +578,8 @@ bool TCivMgr::QueueCivilianWorkOrderWithCostCheck(short nTileIndex) {
     return false;
   }
 
-  selectedEntry->SetOrders(kUnitOrderDevelopResource, selectedEntry->tileIndex06);
-  this->MoveAndRedrawUnit(nTileIndex,
-                                                     g_pSelectedCivilianOrderState->selectedEntry);
+  selectedEntry->SetOrders(kUnitOrderDevelopResource, selectedEntry->tileIndex);
+  MoveAndRedrawUnit(nTileIndex, g_pSelectedCivilianOrderState->selectedEntry);
 
   static const short kOrderQueuedSfxByOrderType[9] = {0x232d, 0, 0x2332, 0x2331, 0,
                                                       0x2333, 0, 0x2335, 0x2339};
@@ -617,18 +602,18 @@ bool TCivMgr::QueueCivilianWorkOrderWithCostCheck(short nTileIndex) {
 
   selectedEntry->completionMarker = sfxCode;
   g_apNationStates[g_pSimMgr->GetPlayerCountry()]->AddToTreasury(-cost);
-  g_pViewMgr->RefreshMainViewNationIndicatorForCurrentTurnEvent();
+  g_pViewMgr->RefreshNationIndicator();
   return true;
 }
 
 // FUNCTION: IMPERIALISM 0x004d3610
-bool TCivMgr::PromptAndQueueDeveloperTilePurchaseOrder(short nTileIndex) {
+bool TCivMgr::PurchaseClick(short nTileIndex) {
   TGreatPower* activeNation = g_apNationStates[g_pSimMgr->GetPlayerCountry()];
-  int availableCash = activeNation->diplomacyBudgetBase / 100 + activeNation->treasuryValue10;
+  int availableCash = activeNation->diplomacyBudgetBase / 100 + activeNation->treasuryValue;
   if (availableCash < 0) {
     availableCash = 0;
   }
-  int purchaseCost = g_pGlobalMapState->CalculateDeveloperTilePurchaseCost(nTileIndex);
+  int purchaseCost = g_pGlobalMapState->LandPrice(nTileIndex);
 
   CString titleText;
   CString templateText;
@@ -641,18 +626,17 @@ bool TCivMgr::PromptAndQueueDeveloperTilePurchaseOrder(short nTileIndex) {
   g_pSimMgr->NumToCurrency(purchaseCost, &costText);
 
   if (availableCash >= purchaseCost) {
-    // Mac Strings.rsrc: "the governor of [1] will sell us this land for [2]".
+    // ORACLE: Mac Strings.rsrc: "the governor of [1] will sell us this land for [2]".
     g_pSimMgr->GetString(0x274d, 1, &templateText);
     scanBracketExpressions(g_pSimMgr, &formattedText, static_cast<LPCSTR>(templateText),
                            static_cast<LPCSTR>(cityName), static_cast<LPCSTR>(costText));
     if (g_pViewMgr->ModalMessage(4, titleText, formattedText, g_ptCivilianOrderModalMessage, 0,
-                                 1) != 0) {
-      selectedEntry->SetOrders(kUnitOrderPurchaseLand, selectedEntry->tileIndex06);
-      this->MoveAndRedrawUnit(
-          nTileIndex, g_pSelectedCivilianOrderState->selectedEntry);
+                                 1)) {
+      selectedEntry->SetOrders(kUnitOrderPurchaseLand, selectedEntry->tileIndex);
+      MoveAndRedrawUnit(nTileIndex, g_pSelectedCivilianOrderState->selectedEntry);
       g_pSfxPlaybackSystem->PlaySoundEffect(0x2335, 0, 1);
       g_apNationStates[g_pSimMgr->GetPlayerCountry()]->AddToTreasury(-purchaseCost);
-      g_pViewMgr->RefreshMainViewNationIndicatorForCurrentTurnEvent();
+      g_pViewMgr->RefreshNationIndicator();
 
       unsigned int feedbackStartTick = GetTickCountDiv16();
       while (true) {
@@ -665,7 +649,7 @@ bool TCivMgr::PromptAndQueueDeveloperTilePurchaseOrder(short nTileIndex) {
       return true;
     }
   } else {
-    // Mac Strings.rsrc: "the governor of [1] has set the price ... we cannot afford".
+    // ORACLE: Mac Strings.rsrc: "the governor of [1] has set the price ... we cannot afford".
     g_pSimMgr->GetString(0x274d, 2, &templateText);
     scanBracketExpressions(g_pSimMgr, &formattedText, static_cast<LPCSTR>(templateText),
                            static_cast<LPCSTR>(cityName), static_cast<LPCSTR>(costText));
@@ -675,8 +659,8 @@ bool TCivMgr::PromptAndQueueDeveloperTilePurchaseOrder(short nTileIndex) {
 }
 
 // FUNCTION: IMPERIALISM 0x004d39d0
-char TCivMgr::QueueProspectingOrderAndPlayFeedback(short nTileIndex) {
-  selectedEntry->SetOrders(static_cast<UnitOrder>(8), selectedEntry->tileIndex06);
+bool TCivMgr::ProspectorClick(short nTileIndex) {
+  selectedEntry->SetOrders(static_cast<UnitOrder>(8), selectedEntry->tileIndex);
   MoveAndRedrawUnit(nTileIndex, selectedEntry);
   g_pSfxPlaybackSystem->PlaySoundEffect(0x232e, 0, 1);
   unsigned int startTick = GetTickCountDiv16();
@@ -685,32 +669,32 @@ char TCivMgr::QueueProspectingOrderAndPlayFeedback(short nTileIndex) {
     PumpUiMessagesAndBackgroundTasks(1);
     nowTick = GetTickCountDiv16();
     if (nowTick < startTick) {
-      return 1;
+      return true;
     }
   } while (nowTick - startTick < 0x1e);
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x004d3a60
-bool TCivMgr::HandleEngineerConstructionAction(short nTileIndex) {
-  TCivUnit* pCiv = this->selectedEntry;
-  if (pCiv == nullptr) {
+bool TCivMgr::EngineerClick(short nTileIndex) {
+  TCivUnit* pCiv = selectedEntry;
+  if (pCiv == NULL) {
     return false;
   }
 
   bool actionFinalized = false;
   bool refreshPanel = false;
 
-  if (nTileIndex == pCiv->tileIndex06) {
-    int choice = g_pViewMgr->ShowConstructionOptionsDialog();
+  if (nTileIndex == pCiv->tileIndex) {
+    int choice = g_pViewMgr->MakeEngineeringDialog();
     if (choice == kControlTagFort) { // 'fort'
       short cityIndex = g_pGlobalMapState->terrainStateTable[nTileIndex].cityRecordIndex;
-      int fortLevel = g_pGlobalMapState->cityScoreTable[cityIndex].fortLevel03;
+      int fortLevel = g_pGlobalMapState->cityScoreTable[cityIndex].fortLevel;
       short cost = g_awEngineerFortBuildCostByLevel[fortLevel];
 
       short nationId = g_pSimMgr->GetPlayerCountry();
       int cash = g_apNationStates[nationId]->diplomacyBudgetBase / 100 +
-                 g_apNationStates[nationId]->treasuryValue10;
+                 g_apNationStates[nationId]->treasuryValue;
       int availableCash = (cash < 0) ? 0 : cash;
 
       if (availableCash < cost) {
@@ -726,15 +710,15 @@ bool TCivMgr::HandleEngineerConstructionAction(short nTileIndex) {
         g_pViewMgr->ModalMessage(pszFormattedText, g_ptCivilianOrderModalMessage, 2, 0);
       } else {
         short nationId = g_pSimMgr->GetPlayerCountry();
-        g_apNationStates[nationId]->treasuryValue10 -= cost;
-        pCiv->SetOrders(kUnitOrderBuildDepot, pCiv->tileIndex06);
+        g_apNationStates[nationId]->treasuryValue -= cost;
+        pCiv->SetOrders(kUnitOrderBuildDepot, pCiv->tileIndex);
         g_pSfxPlaybackSystem->PlaySoundEffect(0x232c, 0, 1);
         actionFinalized = true;
       }
     } else if (choice == kControlTagPort) { // 'port'
       short nationId = g_pSimMgr->GetPlayerCountry();
       int cash = g_apNationStates[nationId]->diplomacyBudgetBase / 100 +
-                 g_apNationStates[nationId]->treasuryValue10;
+                 g_apNationStates[nationId]->treasuryValue;
       int availableCash = (cash < 0) ? 0 : cash;
 
       if (availableCash < 3000) {
@@ -750,10 +734,10 @@ bool TCivMgr::HandleEngineerConstructionAction(short nTileIndex) {
         g_pViewMgr->ModalMessage(pszFormattedText, g_ptCivilianOrderModalMessage, 2, 0);
       } else {
         short nationId = g_pSimMgr->GetPlayerCountry();
-        g_apNationStates[nationId]->treasuryValue10 -= 3000;
-        pCiv->SetOrders(kUnitOrderBuildPort, pCiv->tileIndex06);
-        if (g_pViewMgr->mapUberPictureF0 != nullptr) {
-          g_pViewMgr->mapUberPictureF0->InvalidateTile(nTileIndex);
+        g_apNationStates[nationId]->treasuryValue -= 3000;
+        pCiv->SetOrders(kUnitOrderBuildPort, pCiv->tileIndex);
+        if (g_pViewMgr->mapUberPicture != NULL) {
+          g_pViewMgr->mapUberPicture->InvalidateTile(nTileIndex);
         }
         g_pSfxPlaybackSystem->PlaySoundEffect(0x232b, 0, 1);
         actionFinalized = true;
@@ -761,7 +745,7 @@ bool TCivMgr::HandleEngineerConstructionAction(short nTileIndex) {
     } else if (choice == kSummaryTagRail) { // 'rail'
       short nationId = g_pSimMgr->GetPlayerCountry();
       int cash = g_apNationStates[nationId]->diplomacyBudgetBase / 100 +
-                 g_apNationStates[nationId]->treasuryValue10;
+                 g_apNationStates[nationId]->treasuryValue;
       int availableCash = (cash < 0) ? 0 : cash;
 
       if (availableCash < 2000) {
@@ -777,10 +761,10 @@ bool TCivMgr::HandleEngineerConstructionAction(short nTileIndex) {
         g_pViewMgr->ModalMessage(pszFormattedText, g_ptCivilianOrderModalMessage, 2, 0);
       } else {
         short nationId = g_pSimMgr->GetPlayerCountry();
-        g_apNationStates[nationId]->treasuryValue10 -= 2000;
-        pCiv->SetOrders(kUnitOrderBuildFort, pCiv->tileIndex06);
-        if (g_pViewMgr->mapUberPictureF0 != nullptr) {
-          g_pViewMgr->mapUberPictureF0->InvalidateTile(nTileIndex);
+        g_apNationStates[nationId]->treasuryValue -= 2000;
+        pCiv->SetOrders(kUnitOrderBuildFort, pCiv->tileIndex);
+        if (g_pViewMgr->mapUberPicture != NULL) {
+          g_pViewMgr->mapUberPicture->InvalidateTile(nTileIndex);
         }
         g_pSfxPlaybackSystem->PlaySoundEffect(0x232a, 0, 1);
         actionFinalized = true;
@@ -793,7 +777,7 @@ bool TCivMgr::HandleEngineerConstructionAction(short nTileIndex) {
 
     short nationId = g_pSimMgr->GetPlayerCountry();
     int cash = g_apNationStates[nationId]->diplomacyBudgetBase / 100 +
-               g_apNationStates[nationId]->treasuryValue10;
+               g_apNationStates[nationId]->treasuryValue;
     int availableCash = (cash < 0) ? 0 : cash;
 
     if (availableCash < cost) {
@@ -809,10 +793,9 @@ bool TCivMgr::HandleEngineerConstructionAction(short nTileIndex) {
       g_pViewMgr->ModalMessage(pszFormattedText, g_ptCivilianOrderModalMessage, 2, 0);
     } else {
       short nationId = g_pSimMgr->GetPlayerCountry();
-      g_apNationStates[nationId]->treasuryValue10 -= cost;
-      g_pGlobalMapState->ApplyRailSectionEndpointDirectionFlags(pCiv->tileIndex06, nTileIndex,
-                                                                pCiv->ownerNationSlot18);
-      pCiv->SetOrders(kUnitOrderLayRail, pCiv->tileIndex06);
+      g_apNationStates[nationId]->treasuryValue -= cost;
+      g_pGlobalMapState->AddRailSegment(pCiv->tileIndex, nTileIndex, pCiv->ownerNationSlot);
+      pCiv->SetOrders(kUnitOrderLayRail, pCiv->tileIndex);
       g_pSfxPlaybackSystem->PlaySoundEffect(0x2329, 0, 1);
       actionFinalized = true;
       refreshPanel = true;
@@ -820,7 +803,7 @@ bool TCivMgr::HandleEngineerConstructionAction(short nTileIndex) {
   }
 
   if (actionFinalized) {
-    this->MoveAndRedrawUnit(nTileIndex, pCiv);
+    MoveAndRedrawUnit(nTileIndex, pCiv);
 
     int startTick = GetTickCountDiv16();
     while (true) {
@@ -836,67 +819,66 @@ bool TCivMgr::HandleEngineerConstructionAction(short nTileIndex) {
   }
 
   if (refreshPanel) {
-    g_pViewMgr->RefreshMainViewNationIndicatorForCurrentTurnEvent();
+    g_pViewMgr->RefreshNationIndicator();
   }
 
   return actionFinalized;
 }
 
 // FUNCTION: IMPERIALISM 0x004d4310
-void TCivMgr::MoveAndRedrawUnit(short nNewTileIndex,
-                                                           TCivUnit* pCivOrderEntry) {
-  short previousTile = pCivOrderEntry->tileIndex06;
+void TCivMgr::MoveAndRedrawUnit(short nNewTileIndex, TCivUnit* pCivOrderEntry) {
+  short previousTile = pCivOrderEntry->tileIndex;
   pCivOrderEntry->MoveTo(nNewTileIndex);
-  if (previousTile != -1 && g_pViewMgr->mapUberPictureF0 != nullptr) {
-    g_pViewMgr->mapUberPictureF0->RedrawTile(previousTile);
+  if (previousTile != -1 && g_pViewMgr->mapUberPicture != NULL) {
+    g_pViewMgr->mapUberPicture->RedrawTile(previousTile);
   }
-  if (nNewTileIndex != -1 && g_pViewMgr->mapUberPictureF0 != nullptr) {
-    g_pViewMgr->mapUberPictureF0->RedrawTile(nNewTileIndex);
+  if (nNewTileIndex != -1 && g_pViewMgr->mapUberPicture != NULL) {
+    g_pViewMgr->mapUberPicture->RedrawTile(nNewTileIndex);
   }
 }
+
 // FUNCTION: IMPERIALISM 0x004d4390
-void TCivMgr::ApplyCompletedCivWorkOrderToMapState(TCivUnit* order) {
+void TCivMgr::CompletedOrders(TCivUnit* order) {
   switch (order->unitOrder - kUnitOrderLayRail) {
   case 5: {
     bool selectHighNibble = order->orderType == EncodeCivilianUnitKind(kCivilianUnitMiner) ||
                             order->orderType == EncodeCivilianUnitKind(kCivilianUnitDriller);
-    byte result = g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(order->tileIndex06,
-                                                                             selectHighNibble);
-    g_pGlobalMapState->SetDevelopmentLevel(order->tileIndex06, selectHighNibble,
-                                                         static_cast<byte>(result + 1), true);
+    byte result = g_pGlobalMapState->GetDevelopmentLevel(order->tileIndex, selectHighNibble);
+    g_pGlobalMapState->SetDevelopmentLevel(order->tileIndex, selectHighNibble,
+                                           static_cast<byte>(result + 1), true);
     break;
   }
   case 8:
-    g_pGlobalMapState->terrainStateTable[order->tileIndex06].secondaryOwnerNationTag =
-        static_cast<signed char>(order->ownerNationSlot18);
+    g_pGlobalMapState->terrainStateTable[order->tileIndex].secondaryOwnerNationTag =
+        static_cast<signed char>(order->ownerNationSlot);
     break;
   case 3: {
-    TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[order->tileIndex06];
-    tile.pendingDevelopmentFlag |= static_cast<unsigned char>(1 << order->ownerNationSlot18);
-    if (g_apNationStates[order->ownerNationSlot18]->diplomacyEligibility != 0 &&
-        g_pGlobalMapState->CheckTileProspectingDiscoveryCandidate(order->tileIndex06) != 0) {
+    TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[order->tileIndex];
+    tile.pendingDevelopmentFlag |= static_cast<unsigned char>(1 << order->ownerNationSlot);
+    if (g_apNationStates[order->ownerNationSlot]->diplomacyEligibility != 0 &&
+        g_pGlobalMapState->AreMineralsPresent(order->tileIndex) != 0) {
       order->completionMarker = 0x232f;
     }
     break;
   }
   case 1:
-    g_pGlobalMapState->QueueDepotConstructionOrder(order->tileIndex06, order->ownerNationSlot18);
-    g_apNationStates[order->ownerNationSlot18]->BuildTransportLinkedInfluenceMap(nullptr);
+    g_pGlobalMapState->BuildRailhead(order->tileIndex, order->ownerNationSlot);
+    g_apNationStates[order->ownerNationSlot]->TraceSupplyRoutes(NULL);
     order->completionMarker = 0x232a;
     break;
   case 2:
-    g_pGlobalMapState->QueuePortConstructionOrder(order->tileIndex06, order->ownerNationSlot18);
-    g_apNationStates[order->ownerNationSlot18]->BuildTransportLinkedInfluenceMap(nullptr);
+    g_pGlobalMapState->BuildPort(order->tileIndex, order->ownerNationSlot);
+    g_apNationStates[order->ownerNationSlot]->TraceSupplyRoutes(NULL);
     order->completionMarker = 0x232b;
     break;
   case 0:
-    g_pGlobalMapState->SetHexAdjacencyDirectionFlagsForTilePair(
-        order->orderTargetIndex, order->tileIndex06, order->ownerNationSlot18);
+    g_pGlobalMapState->RemoveGhostRail(order->orderTargetIndex, order->tileIndex,
+                                       order->ownerNationSlot);
     order->completionMarker = 0x2329;
     break;
   case 7:
-    g_pGlobalMapState->SetProvinceCapitalTileFlagBit08(
-        g_pGlobalMapState->terrainStateTable[order->tileIndex06].cityRecordIndex);
+    g_pGlobalMapState->BuildFort(
+        g_pGlobalMapState->terrainStateTable[order->tileIndex].cityRecordIndex);
     break;
   default:
     break;
@@ -908,36 +890,36 @@ void TCivMgr::ApplyCompletedCivWorkOrderToMapState(TCivUnit* order) {
 
   switch (order->unitOrder - kUnitOrderLayRail) {
   case 0:
-    DispatchTileRedrawInvalidateEvent(order->orderTargetIndex);
+    SendTileNews(order->orderTargetIndex);
   case 3:
   case 5:
   case 8:
-    DispatchTileRedrawInvalidateEvent(order->tileIndex06);
+    SendTileNews(order->tileIndex);
     return;
   case 1:
   case 2: {
     short neighborBuf[7];
-    TMapMgr::GetNeighborTileIDArray(order->tileIndex06, neighborBuf,
+    TMapMgr::GetNeighborTileIDArray(order->tileIndex, neighborBuf,
                                     g_pGlobalMapState->hexNeighborWrapHorizontally);
-    neighborBuf[6] = order->tileIndex06;
-    TTerrainStateRecord& centerTile = g_pGlobalMapState->terrainStateTable[order->tileIndex06];
+    neighborBuf[6] = order->tileIndex;
+    TTerrainStateRecord& centerTile = g_pGlobalMapState->terrainStateTable[order->tileIndex];
     for (int i = 0; i < 7; ++i) {
       short t = neighborBuf[i];
       if (t == -1) {
         continue;
       }
-      DispatchTileRedrawInvalidateEvent(t);
+      SendTileNews(t);
       short cityIdx = g_pGlobalMapState->terrainStateTable[t].cityRecordIndex;
-      if ((centerTile.activeFlags1c & 3) != 0 && centerTile.gateFlag != 0 && cityIdx != -1) {
+      if ((centerTile.activeFlags & 3) != 0 && centerTile.gateFlag != 0 && cityIdx != -1) {
         g_pGameFlowState->DispatchCityRedrawInvalidateEvent(cityIdx);
       }
     }
     return;
   }
   case 7: {
-    short cityIdx = g_pGlobalMapState->terrainStateTable[order->tileIndex06].cityRecordIndex;
+    short cityIdx = g_pGlobalMapState->terrainStateTable[order->tileIndex].cityRecordIndex;
     g_pGameFlowState->DispatchCityRedrawInvalidateEvent(cityIdx);
-    DispatchTileRedrawInvalidateEvent(g_pGlobalMapState->cityScoreTable[cityIdx].cityTileIndex04);
+    SendTileNews(g_pGlobalMapState->cityScoreTable[cityIdx].cityTileIndex);
     return;
   }
   default:
@@ -947,9 +929,9 @@ void TCivMgr::ApplyCompletedCivWorkOrderToMapState(TCivUnit* order) {
 
 // FUNCTION: IMPERIALISM 0x004d4740
 void TCivMgr::ResolveCivilianDisputes() {
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[tileIndex];
-    TCivUnit* order = tile.firstCivilianOrder20;
+    TCivUnit* order = tile.firstCivilianOrder;
     if (order == 0 || order->nextAtLocation == 0) {
       continue;
     }
@@ -967,18 +949,14 @@ void TCivMgr::ResolveCivilianDisputes() {
       continue;
     }
 
-    int ownerNationSlot = static_cast<signed char>(tile.ownerNationTag04);
+    int ownerNationSlot = tile.ownerNationTag;
     TCivUnit* winningOrder = competingOrders[0];
-    short winningStanding =
-        g_pDiplomacyTurnStateManager
-            ->relationStandingScores[winningOrder->ownerNationSlot18 * kNationSlotCount +
-                                     ownerNationSlot];
+    short winningStanding = g_pDiplomacyTurnStateManager->GetRelationship(
+        winningOrder->ownerNationSlot, ownerNationSlot);
     for (int candidateIndex = 1; candidateIndex < competingCount; ++candidateIndex) {
       TCivUnit* candidate = competingOrders[candidateIndex];
-      short candidateStanding =
-          g_pDiplomacyTurnStateManager
-              ->relationStandingScores[candidate->ownerNationSlot18 * kNationSlotCount +
-                                       ownerNationSlot];
+      short candidateStanding = g_pDiplomacyTurnStateManager->GetRelationship(
+          candidate->ownerNationSlot, ownerNationSlot);
       if (candidateStanding > winningStanding ||
           (candidateStanding == winningStanding && (rand() & 1) != 0)) {
         winningOrder = candidate;
@@ -992,14 +970,14 @@ void TCivMgr::ResolveCivilianDisputes() {
         continue;
       }
 
-      short losingNationSlot = losingOrder->ownerNationSlot18;
+      short losingNationSlot = losingOrder->ownerNationSlot;
       losingOrder->SetOrders(kUnitOrderIdle, -1);
-      g_apNationStates[losingNationSlot]->treasuryValue10 +=
-          g_pGlobalMapState->CalculateDeveloperTilePurchaseCost(static_cast<short>(tileIndex));
+      g_apNationStates[losingNationSlot]->treasuryValue +=
+          g_pGlobalMapState->LandPrice(static_cast<short>(tileIndex));
 
       if (g_apNationStates[losingNationSlot]->diplomacyEligibility != 0) {
         TLandSaleEvent* event = new TLandSaleEvent();
-        event->ILandSaleEvent(static_cast<short>(tileIndex), winningOrder->ownerNationSlot18);
+        event->ILandSaleEvent(static_cast<short>(tileIndex), winningOrder->ownerNationSlot);
         g_apNationStates[losingNationSlot]->AddTurnStartEvent(event);
       }
     }
@@ -1019,8 +997,8 @@ void TCivMgr::WakeAll(int nationId) {
     civilian = static_cast<TCivUnit*>(cursor.Advance());
   }
 
-  TMapUberPicture* mapView = g_pViewMgr->mapUberPictureF0;
-  if (mapView != 0 && !mapView->HasActiveMapInteractionSelection()) {
-    mapView->CycleMapInteractionSelectionAfterHandledClick();
+  TMapUberPicture* mapView = g_pViewMgr->mapUberPicture;
+  if (mapView != 0 && !mapView->IsAUnitSelected()) {
+    mapView->CycleSelection();
   }
 }

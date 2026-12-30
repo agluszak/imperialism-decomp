@@ -11,50 +11,50 @@
 
 // FUNCTION: IMPERIALISM 0x00491960
 CSubViewIterator::CSubViewIterator(const TView* owner, char forward) {
-  ownerView04 = owner;
-  direction08 = forward;
+  ownerView = owner;
+  direction = forward;
   identTag = kControlTagSpSpSpSp;
-  currentChild10 = nullptr;
+  currentChild = NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x004919a0
 CSubViewIterator::CSubViewIterator(const TView* owner) {
-  ownerView04 = owner;
-  direction08 = 1;
+  ownerView = owner;
+  direction = 1;
   identTag = kControlTagSpSpSpSp;
-  currentChild10 = nullptr;
+  currentChild = NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x00491a00
 TView* CSubViewIterator::FirstSubView() {
-  TViewChildList* list = ownerView04->childList;
-  if (list == nullptr) {
-    position00 = nullptr;
+  TViewChildList* list = ownerView->childList;
+  if (list == NULL) {
+    position = NULL;
   } else {
-    position00 = (direction08 != 0) ? list->GetHeadPosition() : list->GetTailPosition();
+    position = (direction != 0) ? list->GetHeadPosition() : list->GetTailPosition();
   }
-  if (position00 == nullptr) {
-    currentChild10 = nullptr;
-    return currentChild10;
+  if (position == NULL) {
+    currentChild = NULL;
+    return currentChild;
   }
-  currentChild10 = (direction08 != 0) ? list->GetNext(position00) : list->GetPrev(position00);
-  return currentChild10;
+  currentChild = (direction != 0) ? list->GetNext(position) : list->GetPrev(position);
+  return currentChild;
 }
 
 // FUNCTION: IMPERIALISM 0x00491a70
 TView* CSubViewIterator::NextSubView() {
-  if (position00 == nullptr) {
-    currentChild10 = nullptr;
-    return currentChild10;
+  if (position == NULL) {
+    currentChild = NULL;
+    return currentChild;
   }
-  TViewChildList* list = ownerView04->childList;
-  currentChild10 = (direction08 != 0) ? list->GetNext(position00) : list->GetPrev(position00);
-  return currentChild10;
+  TViewChildList* list = ownerView->childList;
+  currentChild = (direction != 0) ? list->GetNext(position) : list->GetPrev(position);
+  return currentChild;
 }
 
 // FUNCTION: IMPERIALISM 0x00491ab0
 int CSubViewIterator::MoreSubViews() {
-  return currentChild10 != nullptr;
+  return currentChild != NULL;
 }
 
 void RegisterStartupDialogFactoryCallbacks(TTurnEventDialogFactoryRegistry* registry) {
@@ -87,10 +87,6 @@ void RegisterStartupDialogFactoryCallbacks(TTurnEventDialogFactoryRegistry* regi
 // FUNCTION: IMPERIALISM 0x00491ad0
 TTurnEventDialogFactoryRegistry::TTurnEventDialogFactoryRegistry() : TObject(), factories(10) {}
 
-// The `factories` CList<TurnEventDialogFactoryProc,TurnEventDialogFactoryProc> member's own
-// compiler-emitted serializer/destructor, called through the member's CList vtable and from
-// the complete-object destructor above.
-
 // FUNCTION: IMPERIALISM 0x00491b40
 TTurnEventDialogFactoryRegistry::~TTurnEventDialogFactoryRegistry() {}
 
@@ -105,25 +101,24 @@ TView*
 TTurnEventDialogFactoryRegistry::ResolveDialogNodeByMessageContext(TurnEventId messageContext,
                                                                    int contextSlot) {
   CPoint anchor(0, 0);
-  return InvokeDialogFactoryFromPacket(contextSlot, nullptr, messageContext, anchor);
+  return InvokeDialogFactoryFromPacket(contextSlot, NULL, messageContext, anchor);
 }
 
 // FUNCTION: IMPERIALISM 0x00491cc0
 TView* TTurnEventDialogFactoryRegistry::RunRegisteredDialogFactoriesByEventCode(
     int nContextId, TView* pEventPacket, TurnEventId nEventCode, const CPoint& anchorPoint) {
-  (void)nContextId;
-  TView* result = nullptr;
+  TView* result = NULL;
   POSITION pos = factories.GetHeadPosition();
   while (pos != 0) {
     TurnEventDialogFactoryProc factory = factories.GetNext(pos);
     result = factory(0, static_cast<int>(nEventCode));
-    if (result != nullptr) {
+    if (result != NULL) {
       break;
     }
   }
 
-  if (result != nullptr) {
-    if (pEventPacket != nullptr) {
+  if (result != NULL) {
+    if (pEventPacket != NULL) {
       pEventPacket->AttachChildControl(result, 0);
     }
     if (anchorPoint.y != 0 || anchorPoint.x != 0) {
@@ -142,14 +137,14 @@ TView* TTurnEventDialogFactoryRegistry::InvokeDialogFactoryFromPacket(int nConte
                                                                       TView* pEventPacket,
                                                                       TurnEventId nEventCode,
                                                                       const CPoint& anchorPoint) {
-  const int savedFlag = g_McAppUiActiveFlag_006950AC;
-  g_McAppUiActiveFlag_006950AC = 0;
+  const int savedFlag = g_McAppUiActiveFlag;
+  g_McAppUiActiveFlag = 0;
   TView* result =
       RunRegisteredDialogFactoriesByEventCode(nContextId, pEventPacket, nEventCode, anchorPoint);
-  if (result != nullptr) {
+  if (result != NULL) {
     result->DispatchControlEventToChildrenAndSelf(nContextId);
     result->NoOpUiCallback();
   }
-  g_McAppUiActiveFlag_006950AC = savedFlag;
+  g_McAppUiActiveFlag = savedFlag;
   return result;
 }

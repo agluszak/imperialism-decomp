@@ -231,16 +231,27 @@ fn descriptor_weight(ship_type: ShipType) -> i32 {
 
 mod assessment;
 mod execution;
+mod map_action;
 mod naval_battle;
 mod player;
 
 pub use execution::{NavyOrdersContinuation, PendingNavalBattle};
+pub use map_action::{NavyMapAction, NavyTileClick};
 pub use naval_battle::{
-    NavyActionRejection, NavyBattle, NavyBattleStage, NavyMoveResult, NavyTargeting, NavyUnitView,
+    NavyActionRejection, NavyBattle, NavyBattleStage, NavyTargeting, NavyUnitView,
 };
-pub use player::{NavyOrder, NavySelectionClick, NavyTileClick, NavyToolbarCounts};
+pub use player::{NavyOrder, NavyToolbarCounts};
 
 impl GameState {
+    /// The slowest selected ship sets the range for map orders, movement and escape.
+    fn slowest_selected_speed(&self, force: &TaskForceState) -> Option<i32> {
+        force
+            .ships()
+            .filter(|&(_, selected)| selected)
+            .map(|(id, _)| descriptor_weight(self.ships[&id].ship_type))
+            .min()
+    }
+
     pub(crate) fn zone_hop_distances_from(&self, origin: OceanZoneId) -> Vec<i16> {
         let mut distances = vec![UNREACHED; self.ocean.zones.len()];
         let start = usize::from(origin.get());
@@ -309,35 +320,11 @@ impl GameState {
 fn assigned_navy_ships(missions: &IndexMap<MissionId, MissionState>) -> Vec<ShipId> {
     let mut assigned = Vec::new();
     for mission in missions.values() {
-        if let Some(navy) = navy_state(&mission.data) {
+        if let Some(navy) = mission.data.navy() {
             assigned.extend(navy.ships.keys().copied());
         }
     }
     assigned
-}
-
-pub(crate) fn navy_state(data: &MissionData) -> Option<&NavyMissionState> {
-    match data {
-        MissionData::ControlSeaZone(navy)
-        | MissionData::Escort(navy)
-        | MissionData::ScatteredShips(navy)
-        | MissionData::Beachhead(navy) => Some(navy),
-        MissionData::BlockadePort { navy, .. } => Some(navy),
-        MissionData::Invade { beachhead, .. } => beachhead.as_ref(),
-        MissionData::AttackProvince(_) | MissionData::DefendProvince { .. } => None,
-    }
-}
-
-fn navy_state_mut(data: &mut MissionData) -> Option<&mut NavyMissionState> {
-    match data {
-        MissionData::ControlSeaZone(navy)
-        | MissionData::Escort(navy)
-        | MissionData::ScatteredShips(navy)
-        | MissionData::Beachhead(navy) => Some(navy),
-        MissionData::BlockadePort { navy, .. } => Some(navy),
-        MissionData::Invade { beachhead, .. } => beachhead.as_mut(),
-        MissionData::AttackProvince(_) | MissionData::DefendProvince { .. } => None,
-    }
 }
 
 const NAVY_CONTROL_PROFILE: NavyPriorityTable<i16> = NavyPriorityTable::from_array([40, 40, 20, 0]);

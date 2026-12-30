@@ -41,14 +41,14 @@ bool TCityTask::Execute(TTaskList* taskList) {
     }
   }
 
-  TProductionOrder* order = static_cast<TProductionOrder*>(ownerCity->orderSlots[citySlotIndex]);
+  TProductionOrder* order = ownerCity->orderSlots[citySlotIndex];
   if (order != 0) {
     short maxOrder = order->MaxOrder();
-    short headroom = static_cast<short>(maxOrder - order->quantity);
+    short headroom = maxOrder - order->quantity;
     if (headroom < requestedAmount && order->limitingConstraint == kProductionOrderLimitResources) {
       OrderSheet sheet;
       order->FillOrderSheet(&sheet, requestedAmount);
-      for (short i = 0; i < 0x17; ++i) {
+      for (short i = 0; i < 23; ++i) {
         short amount = sheet.slotByResourceCode[i];
         if (amount != 0) {
           ownerCity->DirectTransport(i, amount);
@@ -89,7 +89,7 @@ bool TCityTask::Execute(TTaskList* taskList) {
 
 // FUNCTION: IMPERIALISM 0x005ae010
 void TCityTask::IncompleteTraining(TTaskList* taskList) {
-  TProductionOrder* order = static_cast<TProductionOrder*>(ownerCity->orderSlots[citySlotIndex]);
+  TProductionOrder* order = ownerCity->orderSlots[citySlotIndex];
   order->MaxOrder();
   if (order->limitingConstraint == kProductionOrderLimitResources) {
     short amount = requestedAmount;
@@ -107,17 +107,18 @@ void TCityTask::IncompleteTraining(TTaskList* taskList) {
     alreadyQueuedFlag = 1;
   }
   if (order->limitingConstraint == kProductionOrderLimitTreasury) {
-    ownerCity->ownerNationAc->foreignMinister->PriceCheck();
+    ownerCity->ownerNation->foreignMinister->PriceCheck();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005ae0e0
 void TCityTask::IncompleteCapacity(TTaskList* taskList) {
-  TProductionOrder* order = static_cast<TProductionOrder*>(ownerCity->orderSlots[citySlotIndex]);
+  TProductionOrder* order = ownerCity->orderSlots[citySlotIndex];
   order->MaxOrder();
   bool queuedAny = false;
   if (order->limitingConstraint == kProductionOrderLimitResources && alreadyQueuedFlag == 0) {
-    short lumberDeficit = static_cast<short>(ownerCity->cityStockLumber - requestedAmount);
+    short lumberDeficit =
+        static_cast<short>(ownerCity->stockByType[kResourceLumber] - requestedAmount);
     if (lumberDeficit < 0) {
       TCityTask* newTask = new TCityTask();
       newTask->ownerCity = ownerCity;
@@ -130,7 +131,8 @@ void TCityTask::IncompleteCapacity(TTaskList* taskList) {
       queuedAny = true;
     }
 
-    short steelDeficit = static_cast<short>(ownerCity->cityStockSteel - requestedAmount);
+    short steelDeficit =
+        static_cast<short>(ownerCity->stockByType[kResourceSteel] - requestedAmount);
     if (steelDeficit < 0) {
       TCityTask* newTask = new TCityTask();
       newTask->ownerCity = ownerCity;
@@ -158,10 +160,10 @@ void TCityTask::IncompleteLandUnit(TTaskList* taskList) {
     return;
   }
 
-  short primaryStock = ownerCity->CityStockByType(order->primaryInputResourceId);
+  short primaryStock = ownerCity->stockByType[order->primaryInputResourceId];
   short secondaryStock = 0;
   if (order->secondaryInputResourceId != -1) {
-    secondaryStock = ownerCity->CityStockByType(order->secondaryInputResourceId);
+    secondaryStock = ownerCity->stockByType[order->secondaryInputResourceId];
   }
 
   bool queuedAny = false;
@@ -207,13 +209,13 @@ void TCityTask::IncompleteLandUnit(TTaskList* taskList) {
 
 // FUNCTION: IMPERIALISM 0x005ae420
 void TCityTask::IncompleteMaterials() {
-  TProductionOrder* order = static_cast<TProductionOrder*>(ownerCity->orderSlots[citySlotIndex]);
-  TForeignMinister* foreignMinister = ownerCity->ownerNationAc->foreignMinister;
+  TProductionOrder* order = ownerCity->orderSlots[citySlotIndex];
+  TForeignMinister* foreignMinister = ownerCity->ownerNation->foreignMinister;
 
   OrderSheet sheet;
   order->FillOrderSheet(&sheet, requestedAmount);
 
-  for (short i = 0; i < 0x17; ++i) {
+  for (short i = 0; i < 23; ++i) {
     short amount = sheet.slotByResourceCode[i];
     if (amount != 0) {
       foreignMinister->PleaseBuy(i, amount);
@@ -245,9 +247,7 @@ void TCityTask::IncompleteGoods(TTaskList* taskList) {
 // FUNCTION: IMPERIALISM 0x005ae570
 void TCityTask::WriteTo(TStream* stream) {
   stream->WriteBytes(&serializedTaskKind, 1);
-  TObject::WriteTo(stream);
-  stream->WriteBytes(&citySlotIndex, 2);
-  stream->WriteBytes(&remainingAttempts, 2);
+  TTask::WriteTo(stream);
   stream->WriteBytes(&requestedAmount, 2);
   stream->WriteBytes(&alreadyQueuedFlag, 2);
 }

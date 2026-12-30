@@ -14,7 +14,7 @@ namespace {
 const int kControlTagDead = IMPERIALISM_FOURCC('d', 'e', 'a', 'd');
 
 TPlacard* PlacardAt(TView* root, int tag) {
-  TView* placard = root != 0 ? root->ResolveControlByTag(tag) : 0;
+  TView* placard = root != 0 ? root->FindSubView(tag) : 0;
   return placard != 0 && placard->IsKindOf(RUNTIME_CLASS(TPlacard)) != 0
              ? static_cast<TPlacard*>(placard)
              : 0;
@@ -52,14 +52,14 @@ bool CityScreen::SicknessPlacardsAreCleared() const {
   TPlacard* dead = PlacardAt(Root(), kControlTagDead);
   // Both have to exist -- an absent placard is a different defect from a cleared one -- and both
   // have to be drawing nothing and taking no input.
-  return sick != 0 && dead != 0 && sick->glyph90 == 0 && sick->enabled == 0 && dead->glyph90 == 0 &&
+  return sick != 0 && dead != 0 && sick->glyph == 0 && sick->enabled == 0 && dead->glyph == 0 &&
          dead->enabled == 0;
 }
 
 namespace {
 
 HWND CityHostWindow(TView* view) {
-  return view != 0 && view->nativeWindow50 != 0 ? view->nativeWindow50->m_hWnd : 0;
+  return view != 0 && view->nativeWindow != 0 ? view->nativeWindow->m_hWnd : 0;
 }
 
 } // namespace

@@ -22,7 +22,7 @@
 
 namespace {
 
-enum { kGlobalMapTileCount = 0x1950 };
+enum { kGlobalMapTileCount = kStrategicTileCount };
 
 short FirstOwnedProvince() {
   TGreatPower* nation = ActiveNation();
@@ -40,10 +40,10 @@ short FirstOwnedProvince() {
 short AdjacentOwnedProvince(short province) {
   const Province& record = g_pGlobalMapState->cityScoreTable[province];
   short adj;
-  for (adj = 0; adj < record.adjacentRegionCount08; ++adj) {
+  for (adj = 0; adj < record.adjacentRegionCount; ++adj) {
     const short dest = record.adjacentRegionIds[adj];
     if (dest >= 0 && dest < 0x180 &&
-        g_pGlobalMapState->cityScoreTable[dest].ownerNationCode00 == record.ownerNationCode00) {
+        g_pGlobalMapState->cityScoreTable[dest].ownerNationCode == record.ownerNationCode) {
       return dest;
     }
   }
@@ -53,11 +53,11 @@ short AdjacentOwnedProvince(short province) {
 short AdjacentForeignProvince(short province) {
   const Province& record = g_pGlobalMapState->cityScoreTable[province];
   short adj;
-  for (adj = 0; adj < record.adjacentRegionCount08; ++adj) {
+  for (adj = 0; adj < record.adjacentRegionCount; ++adj) {
     const short dest = record.adjacentRegionIds[adj];
     if (dest >= 0 && dest < 0x180 &&
-        g_pGlobalMapState->cityScoreTable[dest].ownerNationCode00 != record.ownerNationCode00 &&
-        g_pGlobalMapState->cityScoreTable[dest].ownerNationCode00 != -1) {
+        g_pGlobalMapState->cityScoreTable[dest].ownerNationCode != record.ownerNationCode &&
+        g_pGlobalMapState->cityScoreTable[dest].ownerNationCode != -1) {
       return dest;
     }
   }
@@ -67,7 +67,7 @@ short AdjacentForeignProvince(short province) {
 bool FindOwnedForeignProvincePair(short* source, short* target) {
   short province;
   for (province = 0; province < 0x180; ++province) {
-    if (g_pGlobalMapState->cityScoreTable[province].ownerNationCode00 != ActiveNationSlot()) {
+    if (g_pGlobalMapState->cityScoreTable[province].ownerNationCode != ActiveNationSlot()) {
       continue;
     }
     short adjacent = AdjacentForeignProvince(province);
@@ -163,8 +163,7 @@ RuntimeActionResult RunArmyToolbarCounts(NativeTransition& transition) {
     return started;
   }
   JsonObject toolbar(ToolbarCountJson(province));
-  toolbar.Set("pending_index",
-              static_cast<int>(g_pMapContextActionManager->pendingMapActionIndex));
+  toolbar.Set("pending_index", static_cast<int>(g_pMapContextActionManager->pendingMapActionIndex));
   return transition.Finish(toolbar.Release());
 }
 
@@ -184,7 +183,7 @@ RuntimeActionResult RunArmySelectCategory(NativeTransition& transition) {
   if (!started.Succeeded()) {
     return started;
   }
-  remaining = g_pMapContextActionManager->ActivateFirstIdleTacticalUnitByCategoryAtTile(2, province);
+  remaining = g_pMapContextActionManager->SelectUnitType(2, province);
   JsonObject selectResult;
   selectResult.Set("remaining", static_cast<int>(remaining));
   selectResult.Set("pending_index",
@@ -208,7 +207,7 @@ RuntimeActionResult RunArmySetOrderMode(NativeTransition& transition) {
   if (!started.Succeeded()) {
     return started;
   }
-  g_pMapContextActionManager->SetOrdersForIdleUnitsOnPendingTile(3);
+  g_pMapContextActionManager->OrderSelectedArmies(3);
   JsonObject modeResult;
   modeResult.Set("pending_index",
                  static_cast<int>(g_pMapContextActionManager->pendingMapActionIndex));
@@ -230,7 +229,7 @@ RuntimeActionResult RunArmySelectProvince(NativeTransition& transition) {
   latr->SetOrders(static_cast<UnitOrder>(3), -1);
   done->SetOrders(static_cast<UnitOrder>(4), -1);
   militia->SetOrders(static_cast<UnitOrder>(4), -1);
-  g_pViewMgr->mapUberPictureF0->SetMapInteractionMode(1);
+  g_pViewMgr->mapUberPicture->SetMapInteractionMode(1);
 
   args.Set("province", static_cast<int>(province));
   RuntimeActionResult started = transition.Begin(args.Release());
@@ -239,9 +238,8 @@ RuntimeActionResult RunArmySelectProvince(NativeTransition& transition) {
   }
   g_pMapContextActionManager->SetSelectedProvince(province);
   JsonObject provinceResult;
-  provinceResult.Set(
-      "pending_index",
-      static_cast<int>(g_pMapContextActionManager->pendingMapActionIndex));
+  provinceResult.Set("pending_index",
+                     static_cast<int>(g_pMapContextActionManager->pendingMapActionIndex));
   return transition.Finish(provinceResult.Release());
 }
 
@@ -262,7 +260,7 @@ RuntimeActionResult RunArmyClickBlocked(NativeTransition& transition) {
   if (!started.Succeeded()) {
     return started;
   }
-  cursor = g_pMapContextActionManager->ComputeCivilianMapCursorStateIndex(tile, 0);
+  cursor = g_pMapContextActionManager->GetTileSelection(tile, 0);
   JsonObject cursorResult;
   cursorResult.Set("cursor", cursor);
   cursorResult.Set("pending_index",
@@ -287,11 +285,10 @@ RuntimeActionResult RunArmyClickFriendly(NativeTransition& transition) {
   if (!started.Succeeded()) {
     return started;
   }
-  g_pMapContextActionManager->SelectMovableUnitOnCurrentTileAndPlaySfx(dest);
+  g_pMapContextActionManager->MoveArmies(dest);
   JsonObject friendlyResult;
-  friendlyResult.Set(
-      "pending_index",
-      static_cast<int>(g_pMapContextActionManager->pendingMapActionIndex));
+  friendlyResult.Set("pending_index",
+                     static_cast<int>(g_pMapContextActionManager->pendingMapActionIndex));
   return transition.Finish(friendlyResult.Release());
 }
 
@@ -304,12 +301,14 @@ RuntimeActionResult RunArmyClickHostile(NativeTransition& transition) {
   }
   SpawnStationed(kMilitaryUnitRegulars, province);
   g_pMapContextActionManager->pendingMapActionIndex = province;
-  g_pDiplomacyTurnStateManager->relationPropagationMatrix
-      [ActiveNationSlot() * kNationSlotCount +
-       g_pGlobalMapState->cityScoreTable[dest].ownerNationCode00] = kDiplomacyRelationshipWar;
-  g_pDiplomacyTurnStateManager->relationPropagationMatrix
-      [g_pGlobalMapState->cityScoreTable[dest].ownerNationCode00 * kNationSlotCount +
-       ActiveNationSlot()] = kDiplomacyRelationshipWar;
+  g_pDiplomacyTurnStateManager
+      ->relationPropagationMatrix[ActiveNationSlot() * kNationSlotCount +
+                                  g_pGlobalMapState->cityScoreTable[dest].ownerNationCode] =
+      kDiplomacyRelationshipWar;
+  g_pDiplomacyTurnStateManager
+      ->relationPropagationMatrix[g_pGlobalMapState->cityScoreTable[dest].ownerNationCode *
+                                      kNationSlotCount +
+                                  ActiveNationSlot()] = kDiplomacyRelationshipWar;
 
   args.Set("province", static_cast<int>(province));
   args.Set("target", static_cast<int>(dest));
@@ -317,15 +316,14 @@ RuntimeActionResult RunArmyClickHostile(NativeTransition& transition) {
   if (!started.Succeeded()) {
     return started;
   }
-  short mapViewOrigin = g_pGlobalMapState->field6;
-  g_pMapContextActionManager->ValidateOrderPlacementPrerequisitesForSelectedTile(dest);
+  short mapViewOrigin = g_pGlobalMapState->mapViewOriginTile;
+  g_pMapContextActionManager->CanOrderToTile(dest);
   // NoticeTile recenters the retail view after a successful order. Camera position is
   // presentation state; keep the differential focused on the validated order transition.
-  g_pGlobalMapState->field6 = mapViewOrigin;
+  g_pGlobalMapState->mapViewOriginTile = mapViewOrigin;
   JsonObject hostileResult;
-  hostileResult.Set(
-      "pending_index",
-      static_cast<int>(g_pMapContextActionManager->pendingMapActionIndex));
+  hostileResult.Set("pending_index",
+                    static_cast<int>(g_pMapContextActionManager->pendingMapActionIndex));
   return transition.Finish(hostileResult.Release());
 }
 
@@ -338,15 +336,14 @@ RuntimeActionResult RunArmySelectionCycling(NativeTransition& transition) {
   }
   SpawnStationed(kMilitaryUnitRegulars, province);
   g_pMapContextActionManager->pendingMapActionIndex = province;
-  g_pMapContextActionManager->SetOrdersForIdleUnitsOnPendingTile(2);
+  g_pMapContextActionManager->OrderSelectedArmies(2);
 
   args.Set("province", static_cast<int>(province));
   RuntimeActionResult started = transition.Begin(args.Release());
   if (!started.Succeeded()) {
     return started;
   }
-  nextProvince =
-      g_pMapContextActionManager->FindNextSelectableProvinceForNation(ActiveNationSlot());
+  nextProvince = g_pMapContextActionManager->Cycle(ActiveNationSlot());
   JsonObject cycleResult;
   cycleResult.Set("next", static_cast<int>(nextProvince));
   cycleResult.Set("pending_index",

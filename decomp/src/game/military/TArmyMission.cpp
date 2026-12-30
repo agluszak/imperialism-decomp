@@ -1,5 +1,3 @@
-// TArmyMission implementations.
-
 #include <math.h>
 
 #include "game/military/TArmyMission.h"
@@ -28,7 +26,7 @@ TMission* TArmyMission::GetArmyMission() {
 
 // FUNCTION: IMPERIALISM 0x00535730
 TMission* TArmyMission::GetNavyMission() {
-  return nullptr;
+  return NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x00535750
@@ -39,12 +37,12 @@ short TArmyMission::GetPresentLocation() const {
 IMPLEMENT_SERIAL(TArmyMission, TMission, 1)
 
 // FUNCTION: IMPERIALISM 0x0053c0a0
-TArmyMission::TArmyMission(int nodeKey) : TMission() {
-  presentLocation = static_cast<short>(nodeKey);
+TArmyMission::TArmyMission(int nodeKey) {
+  presentLocation = nodeKey;
 
   TList* list = new TList;
   orderList = list;
-  if (list == nullptr) {
+  if (list == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UMissionSubs.cpp", 0x842);
   }
 
@@ -67,28 +65,28 @@ void TArmyMission::AccumulateOrderPriorityVector(float* vector) const {
     if (weightIndex > 5) {
       weightIndex = 5;
     }
-    AccumulateUnitOrderPriorityVectorContribution(
-        unit, vector, g_MissionOrderDistanceDecayWeightTable_006978c8[weightIndex],
+    AddUnitToPriorityVector(
+        unit, vector, g_MissionOrderDistanceDecayWeightTable[weightIndex],
         static_cast<float>(g_pGlobalMapState->GetProvinceUnitOrderWeight(GetPresentLocation())));
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0053c220
 void TArmyMission::Free() {
-  if (orderList != nullptr) {
+  if (orderList != NULL) {
     CIterator iter(orderList);
     void* current = iter.Reset();
     while (iter.More()) {
-      static_cast<TMilitaryUnit*>(current)->ownerMission = nullptr;
+      static_cast<TMilitaryUnit*>(current)->ownerMission = NULL;
       current = iter.Advance();
     }
 
     orderList->RemoveAll();
-    orderList->FreePayloadsAndDestroy();
-    orderList = nullptr;
+    orderList->FreeList();
+    orderList = NULL;
   }
 
-  if (this != nullptr) {
+  if (this != NULL) {
     delete this;
   }
 }
@@ -106,7 +104,7 @@ void TArmyMission::WriteTo(TStream* stream) {
   void* currentUnit = iter.Reset();
   while (iter.More()) {
     stream->WriteInteger(
-        g_apNationStates[nationId04]->militaryUnitList44->FindOneBasedOrdinalOf(currentUnit));
+        g_apNationStates[nationId]->militaryUnitList->GetIdentityItemNo(currentUnit));
     currentUnit = iter.Advance();
   }
 }
@@ -116,16 +114,16 @@ void TArmyMission::ReadFrom(TStream* stream) {
   TMission::ReadFrom(stream);
   stream->ReadBytes(&presentLocation, 2);
   if (g_nSaveFormatVersion < 0xb) {
-    stream->ReadBytes(&requiredEquipageByClass[0], 0x10);
+    stream->ReadBytes(&requiredEquipageByClass[0], 16);
     requiredEquipageByClass[4] = 0.0f;
   } else {
-    stream->ReadBytes(&requiredEquipageByClass[0], 0x14);
+    stream->ReadBytes(&requiredEquipageByClass[0], 20);
     ReverseDwordArrayBytes(requiredEquipageByClass, 5);
   }
 
   int count = stream->ReadInteger();
   while (count-- != 0) {
-    TSortedList* unitList = g_apNationStates[nationId04]->militaryUnitList44;
+    TSortedList* unitList = g_apNationStates[nationId]->militaryUnitList;
     TMilitaryUnit* unit =
         static_cast<TMilitaryUnit*>(unitList->GetEntryByOrdinal(stream->ReadInteger()));
     AcceptReenforcement(unit, false);
@@ -133,8 +131,8 @@ void TArmyMission::ReadFrom(TStream* stream) {
 }
 
 // FUNCTION: IMPERIALISM 0x0053c4f0
-char TArmyMission::SmokeEmIfYouGotEm() {
-  if (orderList != nullptr) {
+bool TArmyMission::SmokeEmIfYouGotEm() {
+  if (orderList != NULL) {
     CIterator iter(orderList);
     void* item = iter.Reset();
     while (iter.More()) {
@@ -146,14 +144,14 @@ char TArmyMission::SmokeEmIfYouGotEm() {
       item = iter.Advance();
     }
   }
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x0053c570
 void TArmyMission::AcceptReenforcement(TMilitaryUnit* unit, bool notify) {
   unit->AssertValid();
   TMission* owner = unit->ownerMission;
-  if (owner != nullptr) {
+  if (owner != NULL) {
     owner->RejectConstituent(unit, notify);
   }
   unit->ownerMission = this;
@@ -165,14 +163,13 @@ void TArmyMission::AcceptReenforcement(TMilitaryUnit* unit, bool notify) {
 
 // FUNCTION: IMPERIALISM 0x0053c5e0
 void TArmyMission::RejectConstituent(TMilitaryUnit* unit, bool notify) {
-  (void)notify;
-  if (orderList != nullptr) {
+  if (orderList != NULL) {
     POSITION pos = orderList->listState.Find(unit);
-    if (pos != nullptr) {
+    if (pos != NULL) {
       orderList->listState.RemoveAt(pos);
     }
   }
-  unit->ownerMission = nullptr;
+  unit->ownerMission = NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x0053c620
@@ -186,8 +183,8 @@ int TArmyMission::AccumulateLack(int* accumulatedLack, bool includeExistingLack)
     if (weightIndex > 5) {
       weightIndex = 5;
     }
-    float distanceWeight = g_MissionOrderDistanceDecayWeightTable_006978c8[weightIndex];
-    AccumulateUnitOrderPriorityVectorContribution(
+    float distanceWeight = g_MissionOrderDistanceDecayWeightTable[weightIndex];
+    AddUnitToPriorityVector(
         unit, vector, distanceWeight,
         static_cast<float>(g_pGlobalMapState->GetProvinceUnitOrderWeight(GetPresentLocation())));
   }
@@ -197,7 +194,7 @@ int TArmyMission::AccumulateLack(int* accumulatedLack, bool includeExistingLack)
     float value;
     if (includeExistingLack && requiredEquipageByClass[i] <= vector[i]) {
       float difference = requiredEquipageByClass[i] - vector[i];
-      value = difference * g_InvadeMissionSuppressedPriorContributionScale_0065A95C +
+      value = difference * g_InvadeMissionSuppressedPriorContributionScale +
               static_cast<float>(accumulatedLack[i]);
     } else {
       value = requiredEquipageByClass[i] - vector[i] + static_cast<float>(accumulatedLack[i]);
@@ -209,28 +206,26 @@ int TArmyMission::AccumulateLack(int* accumulatedLack, bool includeExistingLack)
   return total;
 }
 
-// Mac oracle: ComputeProvinceImportance.
 // FUNCTION: IMPERIALISM 0x0053c7a0
 float TArmyMission::ComputeProvinceImportance(short provinceIndex) {
-  short missionNation = nationId04;
+  short missionNation = nationId;
   Province& province = g_pGlobalMapState->cityScoreTable[provinceIndex];
   float importance = static_cast<float>(province.cityScoreValue);
 
   int ownedNeighbors = 0;
-  if (province.adjacentRegionCount08 > 0) {
+  if (province.adjacentRegionCount > 0) {
     int index = 0;
     do {
-      if (missionNation == g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(
-                               province.adjacentRegionIds[index])) {
+      if (missionNation == g_pGlobalMapState->FindCountry(province.adjacentRegionIds[index])) {
         ++ownedNeighbors;
       }
       ++index;
-    } while (index < province.adjacentRegionCount08);
+    } while (index < province.adjacentRegionCount);
   }
 
-  if (province.adjacentRegionCount08 > 0) {
+  if (province.adjacentRegionCount > 0) {
     importance =
-        (static_cast<float>(ownedNeighbors) / static_cast<float>(province.adjacentRegionCount08) +
+        (static_cast<float>(ownedNeighbors) / static_cast<float>(province.adjacentRegionCount) +
          1.0f) *
         importance;
   }
@@ -244,21 +239,20 @@ float ComputeProvinceImportanceForNation(short provinceIndex, short nation) {
   int targetNation = nation;
 
   int ownedNeighbors = 0;
-  if (province.adjacentRegionCount08 > 0) {
+  if (province.adjacentRegionCount > 0) {
     int index = 0;
     do {
-      int neighborOwner = g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(
-          province.adjacentRegionIds[index]);
+      int neighborOwner = g_pGlobalMapState->FindCountry(province.adjacentRegionIds[index]);
       if (targetNation == neighborOwner) {
         ++ownedNeighbors;
       }
       ++index;
-    } while (index < province.adjacentRegionCount08);
+    } while (index < province.adjacentRegionCount);
   }
 
-  if (province.adjacentRegionCount08 > 0) {
+  if (province.adjacentRegionCount > 0) {
     importance =
-        (static_cast<float>(ownedNeighbors) / static_cast<float>(province.adjacentRegionCount08) -
+        (static_cast<float>(ownedNeighbors) / static_cast<float>(province.adjacentRegionCount) -
          -1.0) *
         importance;
   }
@@ -275,7 +269,7 @@ void TArmyMission::ProjectEquipage(float* vector, short targetTile, short bypass
     TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(item);
     unit->AssertValid();
     if (targetTile == -1 || unit->IsWithinXTurnsOf(bypassTileFilter, targetTile)) {
-      AccumulateUnitOrderPriorityVectorContribution(
+      AddUnitToPriorityVector(
           unit, vector, 1.0f,
           static_cast<float>(g_pGlobalMapState->GetProvinceUnitOrderWeight(GetPresentLocation())));
     }
@@ -297,32 +291,28 @@ float TArmyMission::ProjectSatisfaction(short bypassTileFilter) const {
 }
 
 // FUNCTION: IMPERIALISM 0x0053cb50
-void TArmyMission::AccumulateWeightedUnitEquipage(TMilitaryUnit* unit,
-                                                                          float* vector,
-                                                                          bool scaleMode) {
+void TArmyMission::AccumulateWeightedUnitEquipage(TMilitaryUnit* unit, float* vector,
+                                                  bool scaleMode) {
   short weightIndex = unit->GetTurnDistanceTo(GetPresentLocation());
   if (weightIndex > 5) {
     weightIndex = 5;
   }
-  float sign = scaleMode ? static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA08)
-                         : static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9E0);
-  float scale = g_MissionOrderDistanceDecayWeightTable_006978c8[weightIndex] * sign;
+  float sign = scaleMode ? static_cast<float>(1.0) : static_cast<float>((-1.0));
+  float scale = g_MissionOrderDistanceDecayWeightTable[weightIndex] * sign;
   float weight =
       static_cast<float>(g_pGlobalMapState->GetProvinceUnitOrderWeight(GetPresentLocation()));
-  AccumulateUnitOrderPriorityVectorContribution(unit, vector, scale, weight);
+  AddUnitToPriorityVector(unit, vector, scale, weight);
 }
 
 // FUNCTION: IMPERIALISM 0x0053cc10
-void AccumulateUnitOrderPriorityVectorContribution(TMilitaryUnit* unit, float* vector, float scale,
-                                                   float weight) {
+void AddUnitToPriorityVector(TMilitaryUnit* unit, float* vector, float scale, float weight) {
   short quality = unit->experiencePercent;
   short stat5 = unit->GetAttribute(5);
-  short strength = unit->strength34;
-  float dampen = 1.0f - static_cast<float>(stat5) * weight * -0.0001f;
-  scale = static_cast<float>(strength) * 0.002f *
-          (1.0f - static_cast<float>(static_cast<short>(quality / 100)) * -0.1f) * scale;
-  vector[0] = vector[0] - static_cast<float>(strength) * -0.002f *
-                              static_cast<float>(unit->GetAttribute(0)) * scale * dampen;
+  short strength = unit->strength;
+  float dampen = static_cast<float>(1.0 + stat5 * weight * 0.0001);
+  scale = static_cast<float>(strength * 0.002 * (1.0 + (quality / 100) * 0.1) * scale);
+  vector[0] =
+      static_cast<float>(vector[0] + strength * 0.002 * unit->GetAttribute(0) * scale * dampen);
   vector[1] = static_cast<float>(unit->GetAttribute(1)) * scale * dampen + vector[1];
   vector[2] = static_cast<float>(unit->GetAttribute(2)) * scale + vector[2];
   vector[3] = static_cast<float>(unit->GetAttribute(3)) * scale + vector[3];
@@ -343,8 +333,8 @@ void TArmyMission::GetWeightedEquipage(float* vector) const {
     if (weightIndex > 5) {
       weightIndex = 5;
     }
-    AccumulateUnitOrderPriorityVectorContribution(
-        unit, vector, g_MissionOrderDistanceDecayWeightTable_006978c8[weightIndex],
+    AddUnitToPriorityVector(
+        unit, vector, g_MissionOrderDistanceDecayWeightTable[weightIndex],
         static_cast<float>(g_pGlobalMapState->GetProvinceUnitOrderWeight(GetPresentLocation())));
   }
 }
@@ -369,7 +359,7 @@ float TArmyMission::GetWeightedSatisfaction() {
 }
 
 // FUNCTION: IMPERIALISM 0x0053d020
-float TArmyMission::ComputeArmyMissionScoreDeltaWithCandidateUnit(TMilitaryUnit* candidateUnit) {
+float TArmyMission::GetWeightedSatifactionWith(TMilitaryUnit* candidateUnit) {
   float vector[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
   AccumulateOrderPriorityVector(vector);
 
@@ -377,8 +367,8 @@ float TArmyMission::ComputeArmyMissionScoreDeltaWithCandidateUnit(TMilitaryUnit*
   if (weightIndex > 5) {
     weightIndex = 5;
   }
-  AccumulateUnitOrderPriorityVectorContribution(
-      candidateUnit, vector, g_MissionOrderDistanceDecayWeightTable_006978c8[weightIndex],
+  AddUnitToPriorityVector(
+      candidateUnit, vector, g_MissionOrderDistanceDecayWeightTable[weightIndex],
       static_cast<float>(g_pGlobalMapState->GetProvinceUnitOrderWeight(GetPresentLocation())));
 
   double numerator = 0.0;
@@ -396,8 +386,7 @@ float TArmyMission::ComputeArmyMissionScoreDeltaWithCandidateUnit(TMilitaryUnit*
 }
 
 // FUNCTION: IMPERIALISM 0x0053d200
-float TArmyMission::ComputeArmyMissionScoreDeltaWithScaledCandidateUnit(
-    TMilitaryUnit* candidateUnit) {
+float TArmyMission::GetWeightedSatifactionWithout(TMilitaryUnit* candidateUnit) {
   float vector[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
   AccumulateOrderPriorityVector(vector);
 
@@ -405,8 +394,8 @@ float TArmyMission::ComputeArmyMissionScoreDeltaWithScaledCandidateUnit(
   if (weightIndex > 5) {
     weightIndex = 5;
   }
-  AccumulateUnitOrderPriorityVectorContribution(
-      candidateUnit, vector, g_MissionOrderDistanceDecayWeightTable_006978c8[weightIndex] * -1.0f,
+  AddUnitToPriorityVector(
+      candidateUnit, vector, g_MissionOrderDistanceDecayWeightTable[weightIndex] * -1.0f,
       static_cast<float>(g_pGlobalMapState->GetProvinceUnitOrderWeight(GetPresentLocation())));
 
   double numerator = 0.0;
@@ -425,32 +414,32 @@ float TArmyMission::ComputeArmyMissionScoreDeltaWithScaledCandidateUnit(
 
 // FUNCTION: IMPERIALISM 0x0053d3e0
 float TArmyMission::IndustrialCostOfNeeds() {
-  float total = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  float total = 0.0f;
   for (int i = 0; i < 5; ++i) {
-    total += requiredEquipageByClass[i] * g_ArmyMissionDotProductWeights_00697980[i];
+    total += requiredEquipageByClass[i] * g_ArmyMissionDotProductWeights[i];
   }
   return total;
 }
 
 // FUNCTION: IMPERIALISM 0x0053d420
 float TArmyMission::ValueOf(TMilitaryUnit* candidateUnit) {
-  if (flag10 != 0) {
-    return g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  if (onHold != 0) {
+    return 0.0f;
   }
 
   if (candidateUnit->ownerMission == this) {
     float ownScore = GetWeightedSatisfaction();
-    return ownScore - ComputeArmyMissionScoreDeltaWithScaledCandidateUnit(candidateUnit);
+    return ownScore - GetWeightedSatifactionWithout(candidateUnit);
   }
-  float withCandidate = ComputeArmyMissionScoreDeltaWithCandidateUnit(candidateUnit);
+  float withCandidate = GetWeightedSatifactionWith(candidateUnit);
   return withCandidate - GetWeightedSatisfaction();
 }
 
 // FUNCTION: IMPERIALISM 0x0053d4a0
 float TArmyMission::FitnessOf(TMilitaryUnit* candidateUnit, float* referenceVector) {
-  float scaledStrength = static_cast<float>(static_cast<double>(candidateUnit->strength34) *
-                                            g_ArmyMissionEligibleUnitStrengthScale_0065AA48);
-  if (scaledStrength < g_Recompute_Nation_Order_LookupTable_0065AA20) {
+  float scaledStrength = static_cast<float>(static_cast<double>(candidateUnit->strength) *
+                                            g_ArmyMissionEligibleUnitStrengthScale);
+  if (scaledStrength < 139069760.0f) {
     if (!IsANoBrainer()) {
       return -1000.0f;
     }
@@ -460,10 +449,10 @@ float TArmyMission::FitnessOf(TMilitaryUnit* candidateUnit, float* referenceVect
   if (weightIndex > 5) {
     weightIndex = 5;
   }
-  float baseline = g_ArmyMissionCandidateScoreTable_006978f8[weightIndex + state08 * 6];
+  float baseline = g_ArmyMissionCandidateScoreTable[weightIndex + priority * 6];
 
   float vector[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-  AccumulateUnitOrderPriorityVectorContribution(
+  AddUnitToPriorityVector(
       candidateUnit, vector, 1.0f,
       static_cast<float>(g_pGlobalMapState->GetProvinceUnitOrderWeight(GetPresentLocation())));
 
@@ -485,7 +474,6 @@ float TArmyMission::FitnessOf(TMilitaryUnit* candidateUnit, float* referenceVect
 
 // FUNCTION: IMPERIALISM 0x0053d630
 TMission* TArmyMission::GetReplacement() {
-  short tileOwnerNationCode =
-      g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(presentLocation);
-  return (tileOwnerNationCode == nationId04) ? this : nullptr;
+  short tileOwnerNationCode = g_pGlobalMapState->FindCountry(presentLocation);
+  return (tileOwnerNationCode == nationId) ? this : NULL;
 }

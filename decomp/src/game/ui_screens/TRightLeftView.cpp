@@ -5,7 +5,7 @@
 IMPLEMENT_DYNCREATE(TRightLeftView, TControl)
 
 // FUNCTION: IMPERIALISM 0x00583f30
-TRightLeftView::TRightLeftView() : TControl(), timingDword84(0) {}
+TRightLeftView::TRightLeftView() : TControl(), repeatTick(0) {}
 
 // FUNCTION: IMPERIALISM 0x00583f90
 TRightLeftView::~TRightLeftView() {}
@@ -15,32 +15,29 @@ TRightLeftView::~TRightLeftView() {}
 // FUNCTION: IMPERIALISM 0x00583fb0
 void TRightLeftView::TrackMouse(TrackPhase phase, CPoint& startPoint, CPoint& previousPoint,
                                 CPoint& currentPoint, bool commandFlag) {
-  (void)startPoint;
-  (void)previousPoint;
-  (void)commandFlag;
   if (phase == kTrackPhaseEnd) {
     return;
   }
 
   unsigned int ticks = GetTickCountDiv16();
-  if (ticks < (unsigned int)(this->timingDword84 + 5)) {
+  if (ticks < static_cast<unsigned int>(repeatTick + 5)) {
     return;
   }
 
   unsigned int now = GetTickCountDiv16();
-  this->timingDword84 = now;
+  repeatTick = now;
   if (phase == kTrackPhaseBegin) {
-    this->timingDword84 = now + 10;
+    repeatTick = now + 10;
   }
 
   CPoint* point = &currentPoint;
-  if (!this->PointInBoundsAndActionable(point)) {
+  if (!PointInBoundsAndActionable(point)) {
     return;
   }
 
-  if (this->controlTag == kControlTagRght) {
-    this->HandleEvent(100, this, nullptr);
+  if (controlTag == kControlTagRght) {
+    HandleEvent(100, this, NULL);
   } else {
-    this->HandleEvent(101, this, nullptr);
+    HandleEvent(101, this, NULL);
   }
 }

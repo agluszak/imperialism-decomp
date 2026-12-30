@@ -1,3 +1,6 @@
+#include "game/nation_domain_types.h"
+#include "game/resource_domain_types.h"
+#include "game/map_domain_types.h"
 #include "game/ui_core/TMacViewMgr.h"
 #include "game/ui_core/TWindow.h"
 #include "game/ui_tags_common.h"
@@ -50,23 +53,22 @@
 #include "decomp_types.h"
 #include <string.h>
 
-// Genuine __cdecl(void*, int) heap-block reallocator; cast at call sites (same pattern
-// as TAutoGreatPower.cpp/TCountry.cpp). Returns the new block, or 0 on failure.
+// ABI: __cdecl(void*, int) heap reallocator; returns the new block or 0.
 
 namespace {
 
 static TTransportPicture* ResolveTaggedPanelOrFail(TView* hostView, unsigned int tag, int line) {
-  TTransportPicture* panel = static_cast<TTransportPicture*>(hostView->ResolveControlByTag(tag));
+  TTransportPicture* panel = static_cast<TTransportPicture*>(hostView->FindSubView(tag));
   if (panel == 0) {
-    FailNilPointerWithAssert(s_SourcePathUMacViewMgr_00696D68, line);
+    FailNilPointerWithAssert(s_SourcePathUMacViewMgr, line);
   }
   return panel;
 }
 
 static TControl* ResolveTaggedChildOrFail(TControl* panel, unsigned int tag, int line) {
-  TControl* child = static_cast<TControl*>(panel->ResolveControlByTag(tag));
+  TControl* child = static_cast<TControl*>(panel->FindSubView(tag));
   if (child == 0) {
-    FailNilPointerWithAssert(s_SourcePathUMacViewMgr_00696D68, line);
+    FailNilPointerWithAssert(s_SourcePathUMacViewMgr, line);
   }
   return child;
 }
@@ -87,18 +89,10 @@ static void ScanBracketExpressionsInto(CString* dest, const CString& templateTex
                          static_cast<LPCSTR>(token3));
 }
 
-static unsigned char QueryPointInsideHitRegion(CPoint* point, RgnHandle region) {
-  return PtInRgn(point, region);
-}
-
-static void InvokeBuildHexNeighborHighlightPolygonForTile(short tileId, int tileIndex) {
-  BuildHexNeighborHighlightPolygonForTile(tileId, tileIndex);
-}
-
 // The loader's original vtable has no destructor slot; every caller owns this exact type.
 IMPERIALISM_BEGIN_EXACT_TYPE_NON_VIRTUAL_DTOR_DELETE
 static void ReleaseBitmapLoaderHandle(TBitmapResourceLoader** loaderHandle) {
-  if (loaderHandle == nullptr) {
+  if (loaderHandle == NULL) {
     return;
   }
   delete *loaderHandle;
@@ -106,11 +100,11 @@ static void ReleaseBitmapLoaderHandle(TBitmapResourceLoader** loaderHandle) {
 }
 IMPERIALISM_END_EXACT_TYPE_NON_VIRTUAL_DTOR_DELETE
 
-static void ResolveAndBlitBitmapResourceToActiveAtlas(int resourceId, RECT* dstRect) {
+static void BlitToAtlas(int resourceId, RECT* dstRect) {
   TBitmapResourceLoader** loaderHandle = CreateBitmapResourceLoaderHandle(resourceId);
   TBitmapResourceLoader* loader = loaderHandle != 0 ? *loaderHandle : 0;
   if (loader != 0) {
-    loader->EnsureBitmapResourceLoadedAndCopyRectSize();
+    loader->LoadBitmapBounds();
     loader->flags |= 1;
     BlitBitmapResourceLoaderToActiveDc(loaderHandle, dstRect);
     loader->ReleaseBitmapResource();
@@ -132,28 +126,28 @@ TMacViewMgr::TMacViewMgr() : TObject() {
     ++index;
   }
   index = 0;
-  while (index < 0x180) {
+  while (index < kProvinceCount) {
     tileStateSlots[index] = 0;
     ++index;
   }
   fieldD7c = 0;
   fieldD80 = 0;
-  atlas668 = 0;
-  atlas674 = 0;
+  terrainTileWorld = 0;
+  commodityIconWorld = 0;
   unitIconAtlas = 0;
   unitOverlayAtlas = 0;
-  atlas670 = 0;
-  atlas66c = 0;
-  atlas680 = 0;
-  atlas684 = 0;
-  atlas6b4 = 0;
-  atlas6b8 = 0;
-  atlas688 = 0;
-  atlas68c = 0;
-  atlas690 = 0;
+  miniMapWorld = 0;
+  improvementTileWorld = 0;
+  flagWorld = 0;
+  markerWorld = 0;
+  stackBadgeWorld = 0;
+  mapArtWorld = 0;
+  gaugeWorld = 0;
+  nationFleetWorld = 0;
+  nationUnitWorld = 0;
   index = 0;
   while (index < 8) {
-    atlas694[index] = 0;
+    tileOverlayStripWorlds[index] = 0;
     ++index;
   }
 }
@@ -172,10 +166,10 @@ void TMacViewMgr::IMacViewMgr() {
   CreateCommodityIconsGWorld();
   LoadStrategicMapUnitIconAtlas750();
   LoadStrategicMapUnitOverlayAtlas751();
-  LoadStrategicMapOverlayAtlas8699();
-  BuildStrategicMapGaugeAtlasFrom1422And1423();
-  RefreshCityCapabilityUiHandlesForActiveNation();
-  BuildStrategicMapTileOverlayStripSurfaces800To807();
+  CreateMiniFlagsGWorld();
+  CreateIngotsGWorlds();
+  ReloadCityArt();
+  CreateIndexedGWorlds();
 }
 
 // FUNCTION: IMPERIALISM 0x00509f70
@@ -189,7 +183,7 @@ void TMacViewMgr::Free() {
     ++index;
   }
   index = 0;
-  while (index < 0x180) {
+  while (index < kProvinceCount) {
     if (tileStateSlots[index] != 0) {
       DisposeRgn(tileStateSlots[index]);
       tileStateSlots[index] = 0;
@@ -198,20 +192,20 @@ void TMacViewMgr::Free() {
   }
   g_pDisplayMgr->RemoveGWorld(unitIconAtlas);
   g_pDisplayMgr->RemoveGWorld(unitOverlayAtlas);
-  g_pDisplayMgr->RemoveGWorld(atlas674);
-  g_pDisplayMgr->RemoveGWorld(atlas668);
-  g_pDisplayMgr->RemoveGWorld(atlas66c);
-  g_pDisplayMgr->RemoveGWorld(atlas670);
-  g_pDisplayMgr->RemoveGWorld(atlas680);
-  g_pDisplayMgr->RemoveGWorld(atlas688);
-  g_pDisplayMgr->RemoveGWorld(atlas68c);
-  g_pDisplayMgr->RemoveGWorld(atlas690);
-  g_pDisplayMgr->RemoveGWorld(atlas684);
-  g_pDisplayMgr->RemoveGWorld(atlas6b4);
-  g_pDisplayMgr->RemoveGWorld(atlas6b8);
+  g_pDisplayMgr->RemoveGWorld(commodityIconWorld);
+  g_pDisplayMgr->RemoveGWorld(terrainTileWorld);
+  g_pDisplayMgr->RemoveGWorld(improvementTileWorld);
+  g_pDisplayMgr->RemoveGWorld(miniMapWorld);
+  g_pDisplayMgr->RemoveGWorld(flagWorld);
+  g_pDisplayMgr->RemoveGWorld(gaugeWorld);
+  g_pDisplayMgr->RemoveGWorld(nationFleetWorld);
+  g_pDisplayMgr->RemoveGWorld(nationUnitWorld);
+  g_pDisplayMgr->RemoveGWorld(markerWorld);
+  g_pDisplayMgr->RemoveGWorld(stackBadgeWorld);
+  g_pDisplayMgr->RemoveGWorld(mapArtWorld);
   index = 0;
   while (index < 8) {
-    g_pDisplayMgr->RemoveGWorld(atlas694[index]);
+    g_pDisplayMgr->RemoveGWorld(tileOverlayStripWorlds[index]);
     ++index;
   }
   g_pMacViewMgr = 0;
@@ -222,9 +216,9 @@ void TMacViewMgr::Free() {
 void TMacViewMgr::ReadFrom(TStream* stream) {
   activeCityProductionView = 0;
   TObject::ReadFrom(stream);
-  RebuildMapTileNeighborHighlightPolygonsForAllTiles();
-  RenderTurnEventPalettePreviewSurfaceAndProgress();
-  RefreshCityCapabilityUiHandlesForActiveNation();
+  GenerateRegions();
+  GenerateMiniMap();
+  ReloadCityArt();
 }
 
 // FUNCTION: IMPERIALISM 0x0050a180
@@ -241,16 +235,16 @@ void TMacViewMgr::CreateCommodityIconsGWorld() {
   unsigned char* pixelBuffer;
   unsigned int pixelCount;
   int commodityIndex;
-  int stridePixels;
+  short stridePixels;
   unsigned char* dstCursor;
   atlasBounds.left = 0;
   atlasBounds.top = 0;
   atlasBounds.right = 0x2e0;
   atlasBounds.bottom = 0x18;
-  g_pDisplayMgr->MakeNewGWorld(atlas674, 8, atlasBounds);
+  g_pDisplayMgr->MakeNewGWorld(commodityIconWorld, 8, atlasBounds);
   GetGWorld(&savedContext, &savedFlags);
-  SetGWorld(atlas674, savedFlags);
-  atlasSurface = static_cast<TBitmapSurfaceNode**>(GetGWorldPixMap(atlas674));
+  SetGWorld(commodityIconWorld, savedFlags);
+  atlasSurface = GetGWorldPixMap(commodityIconWorld);
   LockPixels(atlasSurface);
   ResetQuickDrawStrokeState();
   pixelBuffer = GetPixBaseAddr(atlasSurface);
@@ -259,48 +253,48 @@ void TMacViewMgr::CreateCommodityIconsGWorld() {
   stridePixels = static_cast<short>(static_cast<ushort>((*atlasSurface)->stride) & 0x3fff);
   dstCursor = pixelBuffer - 0x20;
   commodityIndex = 0;
-  while (commodityIndex < 0x17) {
+  while (commodityIndex < kResourceKindCount) {
     TBitmapResourceLoader** loaderHandle = CreateBitmapResourceLoaderHandle(commodityIndex + 700);
-    if (loaderHandle != nullptr && *loaderHandle != 0) {
+    if (loaderHandle != NULL && *loaderHandle != 0) {
       TBitmapResourceLoader* loader = *loaderHandle;
-      loader->EnsureBitmapResourceLoadedAndCopyRectSize();
+      loader->LoadBitmapBounds();
       loader->flags |= 1;
       dstCursor += 0x20;
-      FastDrawPicture(loaderHandle, dstCursor, static_cast<short>(stridePixels));
+      FastDrawPicture(loaderHandle, dstCursor, stridePixels);
       loader->ReleaseBitmapResource();
       loader->flags &= static_cast<unsigned char>(~1);
     }
     ReleaseBitmapLoaderHandle(loaderHandle);
-    commodityIndex = commodityIndex + 1;
+    ++commodityIndex;
   }
-  UnlockPixels(GetGWorldPixMap(atlas674));
+  UnlockPixels(GetGWorldPixMap(commodityIconWorld));
   SetGWorld(savedContext, savedFlags);
 }
 
 // FUNCTION: IMPERIALISM 0x0050a3b0
 void TMacViewMgr::LoadStrategicMapUnitIconAtlas750() {
-  unitIconAtlas = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0x2ee);
+  unitIconAtlas = LoadBitmapSurface(0x2ee);
 }
 
 // FUNCTION: IMPERIALISM 0x0050a3e0
 void TMacViewMgr::LoadStrategicMapUnitOverlayAtlas751() {
-  unitOverlayAtlas = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0x2ef);
+  unitOverlayAtlas = LoadBitmapSurface(0x2ef);
 }
 
 // FUNCTION: IMPERIALISM 0x0050a410
-void TMacViewMgr::LoadStrategicMapOverlayAtlas8699() {
-  atlas680 = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0x21fb);
+void TMacViewMgr::CreateMiniFlagsGWorld() {
+  flagWorld = LoadBitmapSurface(0x21fb);
 }
 
 // FUNCTION: IMPERIALISM 0x0050a440
 void TMacViewMgr::LoadStrategicMapMarkerAtlas1372() {
-  atlas684 = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0x55c);
+  markerWorld = LoadBitmapSurface(0x55c);
 }
 
-// Listing 0x0050a470 inlines the loaders' exact-type non-virtual destructors.
 IMPERIALISM_BEGIN_EXACT_TYPE_NON_VIRTUAL_DTOR_DELETE
+
 // FUNCTION: IMPERIALISM 0x0050a470
-void TMacViewMgr::BuildStrategicMapGaugeAtlasFrom1422And1423() {
+void TMacViewMgr::CreateIngotsGWorlds() {
   RECT atlasBounds;
   RECT blitRect;
   TQuickDrawSurfaceContext* savedContext;
@@ -309,16 +303,16 @@ void TMacViewMgr::BuildStrategicMapGaugeAtlasFrom1422And1423() {
   atlasBounds.top = 0;
   atlasBounds.right = 0x500;
   atlasBounds.bottom = 0x10;
-  g_pDisplayMgr->MakeNewGWorld(atlas688, 8, atlasBounds);
+  g_pDisplayMgr->MakeNewGWorld(gaugeWorld, 8, atlasBounds);
   GetGWorld(&savedContext, &savedFlags);
-  SetGWorld(atlas688, savedFlags);
-  LockPixels(GetGWorldPixMap(atlas688));
+  SetGWorld(gaugeWorld, savedFlags);
+  LockPixels(GetGWorldPixMap(gaugeWorld));
   ResetQuickDrawStrokeState();
 
   TBitmapResourceLoader** firstLoaderHandle = CreateBitmapResourceLoaderHandle(0x58e);
   TBitmapResourceLoader* firstLoader = *firstLoaderHandle;
   if (firstLoader != 0) {
-    firstLoader->EnsureBitmapResourceLoadedAndCopyRectSize();
+    firstLoader->LoadBitmapBounds();
     firstLoader->flags |= 1;
     CopyRect(&blitRect, &firstLoader->bitmapRect);
     BlitBitmapResourceLoaderToActiveDc(firstLoaderHandle, &blitRect);
@@ -331,7 +325,7 @@ void TMacViewMgr::BuildStrategicMapGaugeAtlasFrom1422And1423() {
   TBitmapResourceLoader** secondLoaderHandle = CreateBitmapResourceLoaderHandle(0x58f);
   TBitmapResourceLoader* secondLoader = *secondLoaderHandle;
   if (secondLoader != 0) {
-    secondLoader->EnsureBitmapResourceLoadedAndCopyRectSize();
+    secondLoader->LoadBitmapBounds();
     secondLoader->flags |= 1;
     CopyRect(&blitRect, &secondLoader->bitmapRect);
     OffsetRect(&blitRect, 0x400, 0);
@@ -342,26 +336,26 @@ void TMacViewMgr::BuildStrategicMapGaugeAtlasFrom1422And1423() {
   delete *secondLoaderHandle;
   delete secondLoaderHandle;
 
-  UnlockPixels(GetGWorldPixMap(atlas688));
+  UnlockPixels(GetGWorldPixMap(gaugeWorld));
   SetGWorld(savedContext, savedFlags);
 }
 IMPERIALISM_END_EXACT_TYPE_NON_VIRTUAL_DTOR_DELETE
 
 // FUNCTION: IMPERIALISM 0x0050a6a0
-void TMacViewMgr::RefreshCityCapabilityUiHandlesForActiveNation() {
+void TMacViewMgr::ReloadCityArt() {
   short nationId;
   unsigned int variant;
-  if (IsTurnFlowCooldownActiveAndResetExpiredState()) {
+  if (IsCooldownActive()) {
     return;
   }
   if (this == 0 || g_pTechMgr == 0) {
     return;
   }
-  if (atlas68c != 0) {
-    g_pDisplayMgr->RemoveGWorld(atlas68c);
+  if (nationFleetWorld != 0) {
+    g_pDisplayMgr->RemoveGWorld(nationFleetWorld);
   }
-  if (atlas690 != 0) {
-    g_pDisplayMgr->RemoveGWorld(atlas690);
+  if (nationUnitWorld != 0) {
+    g_pDisplayMgr->RemoveGWorld(nationUnitWorld);
   }
   nationId = g_pSimMgr->GetPlayerCountry();
   if (nationId < 0) {
@@ -369,21 +363,21 @@ void TMacViewMgr::RefreshCityCapabilityUiHandlesForActiveNation() {
   }
   g_pAssetMgr->OpenFilesFor(3);
   nationId = g_pSimMgr->GetPlayerCountry();
-  variant = g_pTechMgr->orderCapRows277[nationId].techStatusByTechId[0x0f] != 0;
+  variant = g_pTechMgr->techStatusRows[nationId].techStatusByTechId[0x0f] != 0;
   nationId = g_pSimMgr->GetPlayerCountry();
-  if (g_pTechMgr->orderCapRows277[nationId].techStatusByTechId[0x18] != 0) {
+  if (g_pTechMgr->techStatusRows[nationId].techStatusByTechId[0x18] != 0) {
     variant = 2;
   }
   nationId = g_pSimMgr->GetPlayerCountry();
-  atlas68c = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(nationId + 0x579 + variant * 7);
+  nationFleetWorld = LoadBitmapSurface(nationId + 0x579 + variant * 7);
   nationId = g_pSimMgr->GetPlayerCountry();
-  atlas690 = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(nationId + 0x564 + variant * 7);
+  nationUnitWorld = LoadBitmapSurface(nationId + 0x564 + variant * 7);
 }
 
-// Listing 0x0050a820 inlines the loader's exact-type non-virtual destructor.
 IMPERIALISM_BEGIN_EXACT_TYPE_NON_VIRTUAL_DTOR_DELETE
+
 // FUNCTION: IMPERIALISM 0x0050a820
-void TMacViewMgr::BuildStrategicMapTileOverlayStripSurfaces800To807() {
+void TMacViewMgr::CreateIndexedGWorlds() {
   TQuickDrawSurfaceContext* savedContext;
   int savedFlags;
   int stripIndex;
@@ -397,18 +391,18 @@ void TMacViewMgr::BuildStrategicMapTileOverlayStripSurfaces800To807() {
     TBitmapResourceLoader* loader = *loaderHandle;
     RECT resourceBounds;
     CopyRect(&resourceBounds, &loader->bitmapRect);
-    g_pDisplayMgr->MakeNewGWorld(atlas694[stripIndex], 8, resourceBounds);
-    SetGWorld(atlas694[stripIndex], savedFlags);
-    LockPixels(GetGWorldPixMap(atlas694[stripIndex]));
+    g_pDisplayMgr->MakeNewGWorld(tileOverlayStripWorlds[stripIndex], 8, resourceBounds);
+    SetGWorld(tileOverlayStripWorlds[stripIndex], savedFlags);
+    LockPixels(GetGWorldPixMap(tileOverlayStripWorlds[stripIndex]));
     QDLoadResource(loaderHandle);
     if (*loaderHandle != 0) {
       loader = *loaderHandle;
-      loader->EnsureBitmapResourceLoadedAndCopyRectSize();
+      loader->LoadBitmapBounds();
       loader->flags |= 1;
       ResetQuickDrawStrokeState();
       BlitBitmapResourceLoaderToActiveDc(loaderHandle, &resourceBounds);
       if (stripIndex == 0) {
-        (*GetGWorldPixMap(atlas694[stripIndex]))->dib->FlipScanlineOrder();
+        (*GetGWorldPixMap(tileOverlayStripWorlds[stripIndex]))->dib->FlipScanlineOrder();
       }
       loader = *loaderHandle;
       loader->ReleaseBitmapResource();
@@ -416,15 +410,15 @@ void TMacViewMgr::BuildStrategicMapTileOverlayStripSurfaces800To807() {
       delete loader;
       delete loaderHandle;
     }
-    UnlockPixels(GetGWorldPixMap(atlas694[stripIndex]));
-    stripIndex = stripIndex + 1;
+    UnlockPixels(GetGWorldPixMap(tileOverlayStripWorlds[stripIndex]));
+    ++stripIndex;
   }
   SetGWorld(savedContext, savedFlags);
 }
 IMPERIALISM_END_EXACT_TYPE_NON_VIRTUAL_DTOR_DELETE
 
 // FUNCTION: IMPERIALISM 0x0050a9f0
-void TMacViewMgr::BuildStrategicMapRenderAtlasesAndTileMaskCaches() {
+void TMacViewMgr::CreateMapArtStorage() {
   RECT atlasBounds;
   TQuickDrawSurfaceContext* savedContext;
   int savedFlags;
@@ -435,10 +429,10 @@ void TMacViewMgr::BuildStrategicMapRenderAtlasesAndTileMaskCaches() {
   atlasBounds.top = 0;
   atlasBounds.right = 0xcc0;
   atlasBounds.bottom = 0x40;
-  g_pDisplayMgr->MakeNewGWorld(atlas668, 8, atlasBounds);
+  g_pDisplayMgr->MakeNewGWorld(terrainTileWorld, 8, atlasBounds);
   GetGWorld(&savedContext, &savedFlags);
-  SetGWorld(atlas668, savedFlags);
-  LockPixels(GetGWorldPixMap(atlas668));
+  SetGWorld(terrainTileWorld, savedFlags);
+  LockPixels(GetGWorldPixMap(terrainTileWorld));
   ResetQuickDrawStrokeState();
   dstX = 0;
   index = 0;
@@ -448,9 +442,9 @@ void TMacViewMgr::BuildStrategicMapRenderAtlasesAndTileMaskCaches() {
     blitRect.top = 0;
     blitRect.right = dstX + 0x40;
     blitRect.bottom = 0x40;
-    ResolveAndBlitBitmapResourceToActiveAtlas(10000 + index, &blitRect);
-    dstX = dstX + 0x40;
-    index = index + 1;
+    BlitToAtlas(10000 + index, &blitRect);
+    dstX += 0x40;
+    ++index;
   }
   index = 0;
   while (index < 4) {
@@ -459,9 +453,9 @@ void TMacViewMgr::BuildStrategicMapRenderAtlasesAndTileMaskCaches() {
     blitRect.top = 0;
     blitRect.right = dstX + 0x40;
     blitRect.bottom = 0x40;
-    ResolveAndBlitBitmapResourceToActiveAtlas(0x276e + index, &blitRect);
-    dstX = dstX + 0x40;
-    index = index + 1;
+    BlitToAtlas(0x276e + index, &blitRect);
+    dstX += 0x40;
+    ++index;
   }
   index = 0;
   while (index < 4) {
@@ -470,9 +464,9 @@ void TMacViewMgr::BuildStrategicMapRenderAtlasesAndTileMaskCaches() {
     blitRect.top = 0;
     blitRect.right = dstX + 0x40;
     blitRect.bottom = 0x40;
-    ResolveAndBlitBitmapResourceToActiveAtlas(0x2774 + index, &blitRect);
-    dstX = dstX + 0x40;
-    index = index + 1;
+    BlitToAtlas(0x2774 + index, &blitRect);
+    dstX += 0x40;
+    ++index;
   }
   {
     RECT blitRect;
@@ -480,16 +474,16 @@ void TMacViewMgr::BuildStrategicMapRenderAtlasesAndTileMaskCaches() {
     blitRect.top = 0;
     blitRect.right = dstX + 0x40;
     blitRect.bottom = 0x40;
-    ResolveAndBlitBitmapResourceToActiveAtlas(0x277e, &blitRect);
+    BlitToAtlas(0x277e, &blitRect);
   }
-  UnlockPixels(GetGWorldPixMap(atlas668));
+  UnlockPixels(GetGWorldPixMap(terrainTileWorld));
   SetGWorld(savedContext, savedFlags);
 
   atlasBounds.right = 0xa80;
-  g_pDisplayMgr->MakeNewGWorld(atlas66c, 8, atlasBounds);
+  g_pDisplayMgr->MakeNewGWorld(improvementTileWorld, 8, atlasBounds);
   GetGWorld(&savedContext, &savedFlags);
-  SetGWorld(atlas66c, savedFlags);
-  LockPixels(GetGWorldPixMap(atlas66c));
+  SetGWorld(improvementTileWorld, savedFlags);
+  LockPixels(GetGWorldPixMap(improvementTileWorld));
   ResetQuickDrawStrokeState();
   dstX = 0;
   resourceId = 0x190;
@@ -500,10 +494,10 @@ void TMacViewMgr::BuildStrategicMapRenderAtlasesAndTileMaskCaches() {
       blitRect.top = 0;
       blitRect.right = dstX + 0x40;
       blitRect.bottom = 0x40;
-      ResolveAndBlitBitmapResourceToActiveAtlas(resourceId, &blitRect);
+      BlitToAtlas(resourceId, &blitRect);
     }
-    dstX = dstX + 0x40;
-    resourceId = resourceId + 1;
+    dstX += 0x40;
+    ++resourceId;
   }
   resourceId = 0x226;
   while (resourceId < 0x22e) {
@@ -512,9 +506,9 @@ void TMacViewMgr::BuildStrategicMapRenderAtlasesAndTileMaskCaches() {
     blitRect.top = 0;
     blitRect.right = dstX + 0x40;
     blitRect.bottom = 0x40;
-    ResolveAndBlitBitmapResourceToActiveAtlas(resourceId, &blitRect);
-    dstX = dstX + 0x40;
-    resourceId = resourceId + 1;
+    BlitToAtlas(resourceId, &blitRect);
+    dstX += 0x40;
+    ++resourceId;
   }
   resourceId = 0x230;
   while (resourceId < 0x233) {
@@ -523,9 +517,9 @@ void TMacViewMgr::BuildStrategicMapRenderAtlasesAndTileMaskCaches() {
     blitRect.top = 0;
     blitRect.right = dstX + 0x40;
     blitRect.bottom = 0x40;
-    ResolveAndBlitBitmapResourceToActiveAtlas(resourceId, &blitRect);
-    dstX = dstX + 0x40;
-    resourceId = resourceId + 1;
+    BlitToAtlas(resourceId, &blitRect);
+    dstX += 0x40;
+    ++resourceId;
   }
   index = 0;
   while (index < 2) {
@@ -534,9 +528,9 @@ void TMacViewMgr::BuildStrategicMapRenderAtlasesAndTileMaskCaches() {
     blitRect.top = 0;
     blitRect.right = dstX + 0x40;
     blitRect.bottom = 0x40;
-    ResolveAndBlitBitmapResourceToActiveAtlas(0x2778 + index, &blitRect);
-    dstX = dstX + 0x40;
-    index = index + 1;
+    BlitToAtlas(0x2778 + index, &blitRect);
+    dstX += 0x40;
+    ++index;
   }
   index = 0;
   while (index < 2) {
@@ -545,22 +539,22 @@ void TMacViewMgr::BuildStrategicMapRenderAtlasesAndTileMaskCaches() {
     blitRect.top = 0;
     blitRect.right = dstX + 0x40;
     blitRect.bottom = 0x40;
-    ResolveAndBlitBitmapResourceToActiveAtlas(0x242 + index, &blitRect);
-    dstX = dstX + 0x40;
-    index = index + 1;
+    BlitToAtlas(0x242 + index, &blitRect);
+    dstX += 0x40;
+    ++index;
   }
-  UnlockPixels(GetGWorldPixMap(atlas66c));
+  UnlockPixels(GetGWorldPixMap(improvementTileWorld));
   SetGWorld(savedContext, savedFlags);
 
   atlasBounds.right = 0xd7;
   atlasBounds.bottom = 0x78;
-  g_pDisplayMgr->MakeNewGWorld(atlas670, 8, atlasBounds);
+  g_pDisplayMgr->MakeNewGWorld(miniMapWorld, 8, atlasBounds);
   atlasBounds.right = 0x90;
   atlasBounds.bottom = 0x26;
-  g_pDisplayMgr->MakeNewGWorld(atlas6b4, 8, atlasBounds);
+  g_pDisplayMgr->MakeNewGWorld(stackBadgeWorld, 8, atlasBounds);
   GetGWorld(&savedContext, &savedFlags);
-  SetGWorld(atlas6b4, savedFlags);
-  LockPixels(GetGWorldPixMap(atlas6b4));
+  SetGWorld(stackBadgeWorld, savedFlags);
+  LockPixels(GetGWorldPixMap(stackBadgeWorld));
   ResetQuickDrawStrokeState();
   dstX = 0;
   resourceId = 0x23a;
@@ -570,66 +564,64 @@ void TMacViewMgr::BuildStrategicMapRenderAtlasesAndTileMaskCaches() {
     blitRect.top = 0;
     blitRect.right = dstX + 0x12;
     blitRect.bottom = 0x26;
-    ResolveAndBlitBitmapResourceToActiveAtlas(resourceId, &blitRect);
-    dstX = dstX + 0x12;
-    resourceId = resourceId + 1;
+    BlitToAtlas(resourceId, &blitRect);
+    dstX += 0x12;
+    ++resourceId;
   }
-  UnlockPixels(GetGWorldPixMap(atlas6b4));
+  UnlockPixels(GetGWorldPixMap(stackBadgeWorld));
   SetGWorld(savedContext, savedFlags);
 
-  if (atlas6b8 != 0) {
-    g_pDisplayMgr->RemoveGWorld(atlas6b8);
+  if (mapArtWorld != 0) {
+    g_pDisplayMgr->RemoveGWorld(mapArtWorld);
   }
   atlasBounds.left = 0;
   atlasBounds.top = 0;
   atlasBounds.right = 0x48;
   atlasBounds.bottom = 6;
-  g_pDisplayMgr->MakeNewGWorld(atlas6b8, 8, atlasBounds);
+  g_pDisplayMgr->MakeNewGWorld(mapArtWorld, 8, atlasBounds);
   GetGWorld(&savedContext, &savedFlags);
-  SetGWorld(atlas6b8, savedFlags);
-  LockPixels(GetGWorldPixMap(atlas6b8));
+  SetGWorld(mapArtWorld, savedFlags);
+  LockPixels(GetGWorldPixMap(mapArtWorld));
   ResetQuickDrawStrokeState();
-  ResolveAndBlitBitmapResourceToActiveAtlas(0x244, &atlasBounds);
-  UnlockPixels(GetGWorldPixMap(atlas6b8));
+  BlitToAtlas(0x244, &atlasBounds);
+  UnlockPixels(GetGWorldPixMap(mapArtWorld));
   SetGWorld(savedContext, savedFlags);
 
   index = 0;
   while (index < 0x10) {
-    strategicTileMasks[index].BuildBitmapMaskOpcodeBufferFromResourceRows(index + 0x2740, 0x40,
-                                                                          0x40, 0x1680, 0x10);
-    index = index + 1;
+    strategicTileMasks[index].BuildMaskOpcodes(index + 0x2740, 0x40, 0x40, 0x1680, 0x10);
+    ++index;
   }
   resourceId = 0x2760;
   while (resourceId < 0x2766) {
-    strategicTileMasks[0x18 + resourceId - 0x2760].BuildBitmapMaskOpcodeBufferFromResourceRows(
-        resourceId - 0x26, 0x40, 0x40, 0x1680, 0x10);
-    strategicTileMasks[0x1e + resourceId - 0x2760].BuildBitmapMaskOpcodeBufferFromResourceRows(
-        resourceId, 0x40, 0x40, 0x1680, 0x10);
-    resourceId = resourceId + 1;
+    strategicTileMasks[0x18 + resourceId - 0x2760].BuildMaskOpcodes(resourceId - 0x26, 0x40, 0x40,
+                                                                    0x1680, 0x10);
+    strategicTileMasks[0x1e + resourceId - 0x2760].BuildMaskOpcodes(resourceId, 0x40, 0x40, 0x1680,
+                                                                    0x10);
+    ++resourceId;
   }
   index = 0x10;
   while (index < 0x18) {
-    strategicTileMasks[index].BuildBitmapMaskOpcodeBufferFromResourceRows(index + 0x2756, 0x40,
-                                                                          0x40, 0x1680, 0x10);
-    index = index + 1;
+    strategicTileMasks[index].BuildMaskOpcodes(index + 0x2756, 0x40, 0x40, 0x1680, 0x10);
+    ++index;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0050b5b0
 void TMacViewMgr::ReloadMapArtAtlases() {
   g_pAssetMgr->OpenFilesFor(3);
-  if (atlas6b8 != 0) {
-    g_pDisplayMgr->RemoveGWorld(atlas6b8);
+  if (mapArtWorld != 0) {
+    g_pDisplayMgr->RemoveGWorld(mapArtWorld);
   }
-  atlas6b8 = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0x244);
-  if (atlas688 != 0) {
-    g_pDisplayMgr->RemoveGWorld(atlas688);
+  mapArtWorld = LoadBitmapSurface(0x244);
+  if (gaugeWorld != 0) {
+    g_pDisplayMgr->RemoveGWorld(gaugeWorld);
   }
-  LoadStrategicMapOverlayAtlas8699();
+  CreateMiniFlagsGWorld();
 }
 
 // FUNCTION: IMPERIALISM 0x0050b640
-void TMacViewMgr::RenderTurnEventPalettePreviewSurfaceAndProgress() {
+void TMacViewMgr::GenerateMiniMap() {
   RECT fillRect;
   TQuickDrawSurfaceContext* savedContext;
   int savedFlags;
@@ -646,42 +638,41 @@ void TMacViewMgr::RenderTurnEventPalettePreviewSurfaceAndProgress() {
   fillRect.right = 0xd7;
   fillRect.bottom = 0x78;
   GetGWorld(&savedContext, &savedFlags);
-  SetGWorld(atlas670, savedFlags);
-  surfaceObject = static_cast<TBitmapSurfaceNode**>(GetGWorldPixMap(atlas670));
+  SetGWorld(miniMapWorld, savedFlags);
+  surfaceObject = GetGWorldPixMap(miniMapWorld);
   LockPixels(surfaceObject);
   ResetQuickDrawStrokeState();
   pixelBase = GetPixBaseAddr(surfaceObject);
   strideBytes = static_cast<ushort>((*surfaceObject)->stride) & 0x3fff;
   SetQuickDrawStrokeColor(0xffffff);
   g_pViewMgr->SetForeColor(0x32);
-  FillRectWithQuickDrawBrushAndContextOffset(&fillRect);
+  FillContextRect(&fillRect);
   colOffset = 0;
   tileIndex = 0;
-  while (tileIndex < 0x1950) {
-    terrainCode = g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04;
+  while (tileIndex < kStrategicTileCount) {
+    terrainCode = g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag;
     if (terrainCode < 0x17) {
       if (terrainCode == 0) {
         terrainCode = 0x3e;
       }
-      paletteByte =
-          static_cast<unsigned char>(g_pViewMgr->GetColor(static_cast<short>(terrainCode)));
+      paletteByte = static_cast<unsigned char>(g_pViewMgr->GetColor(terrainCode));
       pixelBase[colOffset] = paletteByte;
       pixelBase[colOffset + 1] = paletteByte;
       pixelBase[strideBytes + colOffset] = paletteByte;
       pixelBase[strideBytes + colOffset + 1] = paletteByte;
     }
-    colOffset = colOffset + 2;
+    colOffset += 2;
     if (colOffset == 0xd8) {
       colOffset = 0;
       pixelBase = pixelBase + strideBytes * 2;
     }
-    tileIndex = tileIndex + 1;
+    ++tileIndex;
   }
   unsigned char* surfaceBase = GetPixBaseAddr(surfaceObject);
   unsigned char* smoothingBase = surfaceBase + strideBytes * 2;
-  scratchBuffer = new unsigned char[0x6540];
+  scratchBuffer = new unsigned char[25920];
   if (scratchBuffer == 0) {
-    FailNilPointerWithAssert(s_SourcePathUMacViewMgr_00696D68, 0x7e3);
+    FailNilPointerWithAssert(s_SourcePathUMacViewMgr, 0x7e3);
   }
   {
     int copyRow = 0;
@@ -691,10 +682,10 @@ void TMacViewMgr::RenderTurnEventPalettePreviewSurfaceAndProgress() {
       int copyCol = 0;
       while (copyCol < 0xd8) {
         *scratchCursor = srcCursor[copyCol];
-        scratchCursor = scratchCursor + 1;
-        copyCol = copyCol + 1;
+        ++scratchCursor;
+        ++copyCol;
       }
-      copyRow = copyRow + 1;
+      ++copyRow;
     }
   }
   {
@@ -717,13 +708,13 @@ void TMacViewMgr::RenderTurnEventPalettePreviewSurfaceAndProgress() {
              (neighborPixel = compareRow[1], neighborPixel != centerPixel))) {
           scratchRow[0] = neighborPixel;
         }
-        compareRow = compareRow + 1;
-        scratchRow = scratchRow + 1;
-        edgeCol = edgeCol - 1;
+        ++compareRow;
+        ++scratchRow;
+        --edgeCol;
       }
-      rowStart = rowStart + strideBytes;
-      scratchRow = scratchRow + 2;
-      edgeRow = edgeRow - 1;
+      rowStart += strideBytes;
+      scratchRow += 2;
+      --edgeRow;
     }
   }
   {
@@ -734,30 +725,30 @@ void TMacViewMgr::RenderTurnEventPalettePreviewSurfaceAndProgress() {
       int copyCol = 0;
       while (copyCol < 0xd8) {
         dstCursor[copyCol] = scratchCursor[0];
-        scratchCursor = scratchCursor + 1;
-        copyCol = copyCol + 1;
+        ++scratchCursor;
+        ++copyCol;
       }
-      copyRow = copyRow + 1;
+      ++copyRow;
     }
   }
   delete[] scratchBuffer;
   SetQuickDrawFillColor(0);
-  UnlockPixels(GetGWorldPixMap(atlas670));
+  UnlockPixels(GetGWorldPixMap(miniMapWorld));
   SetGWorld(savedContext, savedFlags);
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
-  (*GetGWorldPixMap(atlas670))->dib->FlipScanlineOrder();
+  (*GetGWorldPixMap(miniMapWorld))->dib->FlipScanlineOrder();
   g_pGlobalMapState->strategicMapPalettePreviewReady = true;
 }
 
 // FUNCTION: IMPERIALISM 0x0050b9e0
-void TMacViewMgr::RebuildMapTileNeighborHighlightPolygonsForAllTiles() {
+void TMacViewMgr::GenerateRegions() {
   int cityRecordIndex = 0;
   RgnHandle* tileSlot = tileStateSlots;
-  while (cityRecordIndex < 0x180) {
+  while (cityRecordIndex < kProvinceCount) {
     Province& cityRecord = g_pGlobalMapState->cityScoreTable[cityRecordIndex];
-    if (cityRecord.ownerNationCode00 != -1) {
+    if (cityRecord.ownerNationCode != -1) {
       if (*tileSlot != 0) {
         DisposeRgn(*tileSlot);
         *tileSlot = 0;
@@ -767,17 +758,17 @@ void TMacViewMgr::RebuildMapTileNeighborHighlightPolygonsForAllTiles() {
       char neighborCount = cityRecord.linkedRegionCount;
       int neighborIndex = 0;
       if (neighborCount > 0) {
-        StrategicTileIndex* neighborCursor = cityRecord.linkedTileIndices42;
+        StrategicTileIndex* neighborCursor = cityRecord.linkedTileIndices;
         while (neighborIndex < neighborCount) {
-          InvokeBuildHexNeighborHighlightPolygonForTile(neighborCursor[0], cityRecordIndex);
-          neighborIndex = neighborIndex + 1;
-          neighborCursor = neighborCursor + 1;
+          BuildHexNeighborHighlightPolygonForTile(neighborCursor[0], cityRecordIndex);
+          ++neighborIndex;
+          ++neighborCursor;
         }
       }
       CloseRgn(*tileSlot);
     }
-    cityRecordIndex = cityRecordIndex + 1;
-    tileSlot = tileSlot + 1;
+    ++cityRecordIndex;
+    ++tileSlot;
   }
   RegenerateCountryRegions();
 }
@@ -785,45 +776,42 @@ void TMacViewMgr::RebuildMapTileNeighborHighlightPolygonsForAllTiles() {
 // FUNCTION: IMPERIALISM 0x0050bad0
 void TMacViewMgr::RegenerateCountryRegions() {
   if (g_pSimMgr->numGreatPowers == 1) {
-    g_pGameFlowState->DispatchTaggedGameStateEvent1F20(kControlTagRege, 0, 0xfffffffd);
+    g_pGameFlowState->SendGameControl(kControlTagRege, 0, 0xfffffffd);
   }
   if (tileStateSlots[0] != 0) {
     RgnHandle regionWrapper = NewRgn();
     int nationIndex = 0;
-    while (nationIndex < 0x17) {
+    while (nationIndex < kNationSlotCount) {
       SetEmptyRgn(regionWrapper);
       int cityRecordIndex = 0;
       RgnHandle* tileSlot = tileStateSlots;
-      while (cityRecordIndex < 0x180) {
-        if (g_pGlobalMapState->cityScoreTable[cityRecordIndex].ownerNationCode00 == nationIndex) {
+      while (cityRecordIndex < kProvinceCount) {
+        if (g_pGlobalMapState->cityScoreTable[cityRecordIndex].ownerNationCode == nationIndex) {
           UnionRgn(regionWrapper, *tileSlot, regionWrapper);
         }
-        cityRecordIndex = cityRecordIndex + 1;
-        tileSlot = tileSlot + 1;
+        ++cityRecordIndex;
+        ++tileSlot;
       }
-      SetCountryRgn(regionWrapper,
-                                                        static_cast<short>(nationIndex));
-      nationIndex = nationIndex + 1;
+      SetCountryRgn(regionWrapper, static_cast<short>(nationIndex));
+      ++nationIndex;
     }
     DisposeRgn(regionWrapper);
-    RenderTurnEventPalettePreviewSurfaceAndProgress();
+    GenerateMiniMap();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0050bbc0
-void TMacViewMgr::ApplySellOrderRowToNationState(TTradeCluster* orderSource, int orderSlot,
-                                                 short nationSlot) {
-  if (orderSource->IsSelectionAllowed() != 0) {
-    g_apNationStates[nationSlot]->SetItemPotentials(static_cast<short>(orderSlot), -1);
+void TMacViewMgr::GetTradeCluster(TTradeCluster* orderSource, short orderSlot, short nationSlot) {
+  if (orderSource->IsSelectionAllowed()) {
+    g_apNationStates[nationSlot]->SetItemPotentials(orderSlot, -1);
     return;
   }
   g_apNationStates[nationSlot]->SetItemPotentials(
-      static_cast<short>(orderSlot), static_cast<short>(orderSource->GetTradeSellControlValue()));
+      orderSlot, static_cast<short>(orderSource->GetTradeSellControlValue()));
 }
 
 // FUNCTION: IMPERIALISM 0x0050bc50
-void TMacViewMgr::SyncSellTaggedChildControlWithNationState(TView* view, short orderSlot,
-                                                            short nationIndex) {
+void TMacViewMgr::ShowTradeCluster(TView* view, short orderSlot, short nationIndex) {
   TTradeCluster* row = static_cast<TTradeCluster*>(view);
   view->DoPostCreate(0);
   row->tradeMetricSlot = orderSlot;
@@ -838,25 +826,25 @@ void TMacViewMgr::SyncSellTaggedChildControlWithNationState(TView* view, short o
     sellCount = 0;
     effectiveNationIndex = 0;
   }
-  TNumberText* sellControl = static_cast<TNumberText*>(view->ResolveControlByTag(kControlTagSell));
+  TNumberText* sellControl = static_cast<TNumberText*>(view->FindSubView(kControlTagSell));
   if (sellControl == 0) {
-    FailNilPointerWithAssert(s_SourcePathUMacViewMgr_00696D68, 0x8e4);
+    FailNilPointerWithAssert(s_SourcePathUMacViewMgr, 0x8e4);
   }
   if (sellCount < 0) {
-    row->SetTradeBidControlBitmap();
+    row->ShowBidCard();
     sellControl->SetControlValue(0, 0);
     sellControl->Show(0, 1);
   } else {
     row->DoControlAction();
   }
   if (sellCount > 0) {
-    row->SetTradeOfferControlBitmap();
+    row->ShowOfferCard();
     sellControl->SetControlValue(sellCount, 0);
     sellControl->Show(1, 1);
     return;
   }
   if (g_apNationStates[effectiveNationIndex]->merchantCapacity != 0) {
-    row->SetTradeOfferSecondaryBitmap();
+    row->ShowOfferHandle();
   }
   sellControl->SetControlValue(0, 0);
   sellControl->Show(0, 1);
@@ -874,9 +862,7 @@ TView* TMacViewMgr::MakeBookDialog(int dialogId) {
 }
 
 // FUNCTION: IMPERIALISM 0x0050bea0
-void TMacViewMgr::ShowTransportEntry(short resourceSlot,
-                                                                  short nationIndex,
-                                                                  TView* hostView) {
+void TMacViewMgr::ShowTransportEntry(short resourceSlot, short nationIndex, TView* hostView) {
   TGreatPower* nation = g_apNationStates[nationIndex];
   CString scratch38;
 
@@ -901,9 +887,9 @@ void TMacViewMgr::ShowTransportEntry(short resourceSlot,
     SetControlHoverHelpText(scratch38, textEntry);
 
     short needCap = nation != 0 ? nation->transportCapacity : 0;
-    panel->splitValue94 = nation != 0 ? nation->reservedTransportCapacity : 0;
-    panel->splitValue96 = needCap;
-    panel->splitLimit = static_cast<short>(-1);
+    panel->targetAmount = nation != 0 ? nation->reservedTransportCapacity : 0;
+    panel->capacity = needCap;
+    panel->splitLimit = -1;
     return;
   }
 
@@ -936,30 +922,33 @@ void TMacViewMgr::ShowTransportEntry(short resourceSlot,
 
   switch (resourceSlot) {
   case 0:
-    needTarget = static_cast<short>(nation->needTargetByType[0] + nation->needTargetByType[1]);
-    needCurrent = static_cast<short>(nation->needCurrentByType[0] + nation->needCurrentByType[1]);
+    needTarget = static_cast<short>(nation->needTargetByType[kResourceCotton] +
+                                    nation->needTargetByType[kResourceWool]);
+    needCurrent = static_cast<short>(nation->needCurrentByType[kResourceCotton] +
+                                     nation->needCurrentByType[kResourceWool]);
     g_pSimMgr->GetString(0x2735, 2, &itemName);
     {
       int production = city->GetBuildingType(0);
-      deficitCount =
-          static_cast<short>(production * 2 - city->cityStockCotton - city->cityStockWool);
-      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->cityStockCotton) +
-                                                  static_cast<int>(city->cityStockWool));
+      deficitCount = static_cast<short>(production * 2 - city->stockByType[kResourceCotton] -
+                                        city->stockByType[kResourceWool]);
+      formatCurrent.Format(g_szDecimalFormat,
+                           static_cast<int>(city->stockByType[kResourceCotton]) +
+                               static_cast<int>(city->stockByType[kResourceWool]));
       formatProduction.Format(g_szDecimalFormat, production * 2);
       g_pSimMgr->GetString(0x2719, 0, &displayText);
     }
     break;
   case 2:
-    needTarget = nation->needTargetByType[2];
-    needCurrent = nation->needCurrentByType[2];
+    needTarget = nation->needTargetByType[kResourceTimber];
+    needCurrent = nation->needCurrentByType[kResourceTimber];
     g_pSimMgr->GetCommodityName(resourceSlot, &itemName);
     {
       int production = city->GetBuildingType(4);
-      deficitCount = static_cast<short>(production * 2 - city->cityStockTimber);
-      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->cityStockTimber));
+      deficitCount = static_cast<short>(production * 2 - city->stockByType[kResourceTimber]);
+      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->stockByType[kResourceTimber]));
       formatTarget.Format(g_szDecimalFormat, production * 2);
       g_pSimMgr->GetString(0x2719, 4, &displayText);
-      formatFieldValue = city->cityStockTimber;
+      formatFieldValue = city->stockByType[kResourceTimber];
       showArrowWidgets = 1;
       useProductionTailPath = true;
     }
@@ -971,19 +960,18 @@ void TMacViewMgr::ShowTransportEntry(short resourceSlot,
     g_pSimMgr->GetCommodityName(resourceSlot, &itemName);
     {
       int production = city->GetBuildingType(2);
-      deficitCount = static_cast<short>(production - (&city->cityStockCotton)[resourceSlot]);
-      formatCurrent.Format(g_szDecimalFormat,
-                           static_cast<int>((&city->cityStockCotton)[resourceSlot]));
+      deficitCount = static_cast<short>(production - city->stockByType[resourceSlot]);
+      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->stockByType[resourceSlot]));
       formatTarget.Format(g_szDecimalFormat, production);
       g_pSimMgr->GetString(0x2719, 2, &displayText);
-      formatFieldValue = (&city->cityStockCotton)[resourceSlot];
+      formatFieldValue = city->stockByType[resourceSlot];
       showArrowWidgets = 1;
       useProductionTailPath = true;
     }
     break;
   case 5:
-    needTarget = nation->needTargetByType[5];
-    needCurrent = nation->needCurrentByType[5];
+    needTarget = nation->needTargetByType[kResourceHorses];
+    needCurrent = nation->needCurrentByType[kResourceHorses];
     g_pSimMgr->GetCommodityName(resourceSlot, &itemName);
     formatCurrent.Format(g_szDecimalFormat, static_cast<int>(needCurrent));
     formatTarget.Format(g_szDecimalFormat, static_cast<int>(needTarget));
@@ -991,76 +979,76 @@ void TMacViewMgr::ShowTransportEntry(short resourceSlot,
     useBracketOnlyPath = true;
     break;
   case 6:
-    needTarget = nation->needTargetByType[6];
-    needCurrent = nation->needCurrentByType[6];
+    needTarget = nation->needTargetByType[kResourceOil];
+    needCurrent = nation->needCurrentByType[kResourceOil];
     g_pSimMgr->GetCommodityName(resourceSlot, &itemName);
     {
       int production = city->GetBuildingType(6);
-      deficitCount = static_cast<short>(production * 2 - city->cityStockOil);
-      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->cityStockOil));
+      deficitCount = static_cast<short>(production * 2 - city->stockByType[kResourceOil]);
+      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->stockByType[kResourceOil]));
       formatTarget.Format(g_szDecimalFormat, production * 2);
       g_pSimMgr->GetString(0x2719, 6, &displayText);
-      formatFieldValue = city->cityStockOil;
+      formatFieldValue = city->stockByType[kResourceOil];
       showArrowWidgets = 1;
       useProductionTailPath = true;
     }
     break;
   case 8:
-    needTarget = nation->needTargetByType[8];
-    needCurrent = nation->needCurrentByType[8];
+    needTarget = nation->needTargetByType[kResourceFabric];
+    needCurrent = nation->needCurrentByType[kResourceFabric];
     g_pSimMgr->GetCommodityName(resourceSlot, &itemName);
     {
       int production = city->GetBuildingType(1);
-      deficitCount = static_cast<short>(production * 2 - city->cityStockFabricC6);
-      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->cityStockFabricC6));
+      deficitCount = static_cast<short>(production * 2 - city->stockByType[kResourceFabric]);
+      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->stockByType[kResourceFabric]));
       formatTarget.Format(g_szDecimalFormat, production * 2);
       g_pSimMgr->GetString(0x2719, 1, &displayText);
-      formatFieldValue = city->cityStockFabricC6;
+      formatFieldValue = city->stockByType[kResourceFabric];
       showArrowWidgets = 1;
       useProductionTailPath = true;
     }
     break;
   case 9:
-    needTarget = nation->needTargetByType[9];
-    needCurrent = nation->needCurrentByType[9];
+    needTarget = nation->needTargetByType[kResourceLumber];
+    needCurrent = nation->needCurrentByType[kResourceLumber];
     g_pSimMgr->GetCommodityName(resourceSlot, &itemName);
     {
       int production = city->GetBuildingType(5);
-      deficitCount = static_cast<short>(production * 2 - city->cityStockLumber);
-      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->cityStockLumber));
+      deficitCount = static_cast<short>(production * 2 - city->stockByType[kResourceLumber]);
+      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->stockByType[kResourceLumber]));
       formatTarget.Format(g_szDecimalFormat, production * 2);
       g_pSimMgr->GetString(0x2719, 5, &displayText);
-      formatFieldValue = city->cityStockLumber;
+      formatFieldValue = city->stockByType[kResourceLumber];
       showArrowWidgets = 1;
       useProductionTailPath = true;
     }
     break;
   case 0xb:
-    needTarget = nation->needTargetByType[0xb];
-    needCurrent = nation->needCurrentByType[0xb];
+    needTarget = nation->needTargetByType[kResourceSteel];
+    needCurrent = nation->needCurrentByType[kResourceSteel];
     g_pSimMgr->GetCommodityName(resourceSlot, &itemName);
     {
       int production = city->GetBuildingType(3);
-      deficitCount = static_cast<short>(production * 2 - city->cityStockSteel);
-      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->cityStockSteel));
+      deficitCount = static_cast<short>(production * 2 - city->stockByType[kResourceSteel]);
+      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->stockByType[kResourceSteel]));
       formatTarget.Format(g_szDecimalFormat, production * 2);
       g_pSimMgr->GetString(0x2719, 3, &displayText);
-      formatFieldValue = city->cityStockSteel;
+      formatFieldValue = city->stockByType[kResourceSteel];
       showArrowWidgets = 1;
       useProductionTailPath = true;
     }
     break;
   case 0xc:
-    needTarget = nation->needTargetByType[0xc];
-    needCurrent = nation->needCurrentByType[0xc];
+    needTarget = nation->needTargetByType[kResourceFuel];
+    needCurrent = nation->needCurrentByType[kResourceFuel];
     g_pSimMgr->GetCommodityName(resourceSlot, &itemName);
     {
       int production = city->GetBuildingType(0xb);
-      deficitCount = static_cast<short>(production * 2 - city->cityStockFuel);
-      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->cityStockFuel));
+      deficitCount = static_cast<short>(production * 2 - city->stockByType[kResourceFuel]);
+      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->stockByType[kResourceFuel]));
       formatTarget.Format(g_szDecimalFormat, production * 2);
       g_pSimMgr->GetString(0x2719, 0xb, &displayText);
-      formatFieldValue = city->cityStockFuel;
+      formatFieldValue = city->stockByType[kResourceFuel];
       showArrowWidgets = 1;
       useProductionTailPath = true;
     }
@@ -1085,50 +1073,50 @@ void TMacViewMgr::ShowTransportEntry(short resourceSlot,
       short* summary = city->GetUnmetNeeds();
       short summaryValue = summary[resourceSlot];
       formatTarget.Format(g_szDecimalFormat, static_cast<int>(summaryValue));
-      deficitCount = static_cast<short>(summaryValue - (&city->cityStockCotton)[resourceSlot]);
-      formatCurrent.Format(g_szDecimalFormat,
-                           static_cast<int>((&city->cityStockCotton)[resourceSlot]));
+      deficitCount = static_cast<short>(summaryValue - city->stockByType[resourceSlot]);
+      formatCurrent.Format(g_szDecimalFormat, static_cast<int>(city->stockByType[resourceSlot]));
       g_pSimMgr->GetString(0x2735, 7, &displayText);
       showArrowWidgets = 1;
     }
     break;
   case 0x13:
-    needTarget =
-        static_cast<short>(nation->needTargetByType[0x13] + nation->needTargetByType[0x14]);
-    needCurrent =
-        static_cast<short>(nation->needCurrentByType[0x13] + nation->needCurrentByType[0x14]);
+    needTarget = static_cast<short>(nation->needTargetByType[kResourceFish] +
+                                    nation->needTargetByType[kResourceLivestock]);
+    needCurrent = static_cast<short>(nation->needCurrentByType[kResourceFish] +
+                                     nation->needCurrentByType[kResourceLivestock]);
     g_pSimMgr->GetString(0x2735, 3, &itemName);
     {
       short* summary = city->GetUnmetNeeds();
-      short summaryValue = summary[0x14];
+      short summaryValue = summary[20];
       formatTarget.Format(g_szDecimalFormat, static_cast<int>(summaryValue));
-      deficitCount =
-          static_cast<short>(summaryValue - city->cityStockFish - city->cityStockLivestock);
-      formatFieldValue = static_cast<short>(city->cityStockFish + city->cityStockLivestock);
+      deficitCount = static_cast<short>(summaryValue - city->stockByType[kResourceFish] -
+                                        city->stockByType[kResourceLivestock]);
+      formatFieldValue = static_cast<short>(city->stockByType[kResourceFish] +
+                                            city->stockByType[kResourceLivestock]);
       formatCurrent.Format(g_szDecimalFormat, static_cast<int>(formatFieldValue));
       showArrowWidgets = 1;
       useProductionTailPath = true;
     }
     break;
   case 0x15:
-    needTarget = nation->needTargetByType[0x15];
-    needCurrent = nation->needCurrentByType[0x15];
+    needTarget = nation->needTargetByType[kResourceGems];
+    needCurrent = nation->needCurrentByType[kResourceGems];
     g_pSimMgr->GetCommodityName(resourceSlot, &itemName);
     g_pSimMgr->NumToCurrency(500, &formatCurrent);
     useBracketOnlyPath = true;
     break;
   case 0x16:
-    needTarget = nation->needTargetByType[0x16];
-    needCurrent = nation->needCurrentByType[0x16];
+    needTarget = nation->needTargetByType[kResourceGold];
+    needCurrent = nation->needCurrentByType[kResourceGold];
     g_pSimMgr->GetCommodityName(resourceSlot, &itemName);
     g_pSimMgr->NumToCurrency(200, &formatCurrent);
     useBracketOnlyPath = true;
     break;
   default:
-    needTarget = static_cast<short>(resourceSlot);
-    needCurrent = static_cast<short>(resourceSlot);
-    showArrowWidgets = static_cast<short>(resourceSlot);
-    deficitCount = static_cast<short>(resourceSlot);
+    needTarget = resourceSlot;
+    needCurrent = resourceSlot;
+    showArrowWidgets = resourceSlot;
+    deficitCount = resourceSlot;
     break;
   }
 
@@ -1154,7 +1142,7 @@ void TMacViewMgr::ShowTransportEntry(short resourceSlot,
   }
 
   if (showArrowWidgets == 0) {
-    panel->splitLimit = static_cast<short>(-1);
+    panel->splitLimit = -1;
   } else if (deficitCount < 1) {
     panel->splitLimit = 0;
   } else {
@@ -1218,16 +1206,16 @@ void TMacViewMgr::ShowTransportEntry(short resourceSlot,
     valueEntry->controlTag = kControlTagValu;
   }
 
-  panel->resourceMetricSlot = static_cast<short>(resourceSlot);
-  panel->splitValue94 = needTarget;
-  panel->splitValue96 = needCurrent;
+  panel->resourceMetricSlot = resourceSlot;
+  panel->targetAmount = needTarget;
+  panel->capacity = needCurrent;
 }
 
 // FUNCTION: IMPERIALISM 0x0050d310
-void TMacViewMgr::ShowCitySiteSelectorAndWaitForFlag(int unusedArg1, int unusedArg2) {
+void TMacViewMgr::SelectCitySite(int unusedArg1, int unusedArg2) {
   TView* dialog = activeCityProductionView;
   g_pViewMgr->DispatchTurnEvent(EncodeTurnEventCode(kTurnEventCitySiteSelector), 0);
-  short completionFlag = static_cast<short>(dialog->lastIdleTick);
+  short completionFlag = dialog->lastIdleTick;
   while (completionFlag == 0) {
     PumpUiMessagesAndBackgroundTasks(1);
     completionFlag = static_cast<short>(dialog->lastIdleTick);
@@ -1238,16 +1226,14 @@ void TMacViewMgr::ShowCitySiteSelectorAndWaitForFlag(int unusedArg1, int unusedA
 TBuildingView* TMacViewMgr::OpenBuildingWindow(short buildingSlot, TCity* city, bool closeAfterOpen,
                                                bool isEmbeddedPage,
                                                TCityProductionView* productionView) {
-  TWindow* dialog = g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(
-      static_cast<TurnEventId>(buildingSlot + kTurnEventTextileMill));
-  TBuildingView* buildingView =
-      static_cast<TBuildingView*>(dialog->ResolveControlByTag(kControlTagDialog));
+  TWindow* dialog =
+      g_pAssetMgr->GetDialog(static_cast<TurnEventId>(buildingSlot + kTurnEventTextileMill));
+  TBuildingView* buildingView = static_cast<TBuildingView*>(dialog->FindSubView(kControlTagDialog));
   if (buildingView == 0) {
-    FailNilPointerWithAssert(s_SourcePathUMacViewMgr_00696D68, 0xb4f);
+    FailNilPointerWithAssert(s_SourcePathUMacViewMgr, 0xb4f);
   }
-  buildingView->ApplyCityViewSelectionPayloadAndRefreshControls(city, isEmbeddedPage,
-                                                                productionView, buildingSlot);
-  dialog->controlValue3c = 0x65;
+  buildingView->SetCitySelection(city, isEmbeddedPage, productionView, buildingSlot);
+  dialog->controlValue = 0x65;
   if (closeAfterOpen) {
     dialog->SetModality(true);
     dialog->PoseModally();
@@ -1263,16 +1249,14 @@ TBuildingView* TMacViewMgr::OpenBuildingWindow(short buildingSlot, TCity* city, 
 TBuildingView* TMacViewMgr::RestoreBuildingWindowAtSavedPosition(
     short buildingSlot, TCity* city, bool closeAfterOpen, bool isEmbeddedPage,
     TCityProductionView* productionView, short savedX, short savedY) {
-  TWindow* dialog = g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(
-      static_cast<TurnEventId>(buildingSlot + kTurnEventTextileMill));
-  TBuildingView* buildingView =
-      static_cast<TBuildingView*>(dialog->ResolveControlByTag(kControlTagDialog));
+  TWindow* dialog =
+      g_pAssetMgr->GetDialog(static_cast<TurnEventId>(buildingSlot + kTurnEventTextileMill));
+  TBuildingView* buildingView = static_cast<TBuildingView*>(dialog->FindSubView(kControlTagDialog));
   if (buildingView == 0) {
-    FailNilPointerWithAssert(s_SourcePathUMacViewMgr_00696D68, 0xb62);
+    FailNilPointerWithAssert(s_SourcePathUMacViewMgr, 0xb62);
   }
-  buildingView->ApplyCityViewSelectionPayloadAndRefreshControls(city, isEmbeddedPage,
-                                                                productionView, buildingSlot);
-  dialog->controlValue3c = 0x65;
+  buildingView->SetCitySelection(city, isEmbeddedPage, productionView, buildingSlot);
+  dialog->controlValue = 0x65;
   CPoint placement(savedX, savedY);
   dialog->Locate(placement, false);
   if (closeAfterOpen) {
@@ -1289,12 +1273,11 @@ TBuildingView* TMacViewMgr::RestoreBuildingWindowAtSavedPosition(
 // FUNCTION: IMPERIALISM 0x0050d5b0
 void TMacViewMgr::OpenConstructionWindow(short buildingSlot, TCity* city,
                                          TCityProductionView* productionView) {
-  TWindow* dialog =
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventGenericCreator);
+  TWindow* dialog = g_pAssetMgr->GetDialog(kTurnEventGenericCreator);
   TBuildingConstructionView* constructionView =
-      static_cast<TBuildingConstructionView*>(dialog->ResolveControlByTag(kControlTagDialog));
+      static_cast<TBuildingConstructionView*>(dialog->FindSubView(kControlTagDialog));
   if (constructionView == 0) {
-    FailNilPointerWithAssert(s_SourcePathUMacViewMgr_00696D68, 0xb98);
+    FailNilPointerWithAssert(s_SourcePathUMacViewMgr, 0xb98);
   }
   constructionView->StuffValues(buildingSlot, city, productionView);
   dialog->SetModality(true);
@@ -1305,8 +1288,7 @@ void TMacViewMgr::OpenConstructionWindow(short buildingSlot, TCity* city,
 }
 
 // FUNCTION: IMPERIALISM 0x0050d680
-void TMacViewMgr::SetCountryRgn(RgnHandle sourceRegion,
-                                                                    short slotIndex) {
+void TMacViewMgr::SetCountryRgn(RgnHandle sourceRegion, short slotIndex) {
   if (countryRegions[slotIndex] == 0) {
     countryRegions[slotIndex] = NewRgn();
   }
@@ -1316,7 +1298,7 @@ void TMacViewMgr::SetCountryRgn(RgnHandle sourceRegion,
 // FUNCTION: IMPERIALISM 0x0050d6c0
 unsigned char TMacViewMgr::PtInCountry(CPoint* point, short regionIndex) {
   if (countryRegions[regionIndex] != 0) {
-    return QueryPointInsideHitRegion(point, countryRegions[regionIndex]);
+    return PtInRgn(point, countryRegions[regionIndex]);
   }
   return false;
 }
@@ -1337,14 +1319,13 @@ void TMacViewMgr::MakeCountryRegion(int country) {
   QDLoadResource(loaderHandle);
   TBitmapResourceLoader* loader = *loaderHandle;
   if (loader != 0) {
-    loader->EnsureBitmapResourceLoadedAndCopyRectSize();
+    loader->LoadBitmapBounds();
     loader->flags |= 1;
     ResetQuickDrawStrokeState();
     BlitBitmapResourceLoaderToActiveDc(loaderHandle, &resourceBounds);
   }
   ReleaseBitmapLoaderHandle(loaderHandle);
-  TBitmapSurfaceNode** surfaceHandle =
-      static_cast<TBitmapSurfaceNode**>(GetGWorldPixMap(tileSurface));
+  TBitmapSurfaceNode** surfaceHandle = GetGWorldPixMap(tileSurface);
   // The region rebuild consumes the node itself (it reads node->dib at +0x1c).
   if (BitMapToRegion(countryRegions[country], *surfaceHandle) != 0) {
     BitMapToRegion(countryRegions[country], *surfaceHandle);
@@ -1356,7 +1337,7 @@ void TMacViewMgr::MakeCountryRegion(int country) {
 }
 
 // FUNCTION: IMPERIALISM 0x0050d8d0
-void TMacViewMgr::RefreshActiveCityBuildingActionAvailabilityIndicators() {
+void TMacViewMgr::UpdateCityScreen() {
   if (activeCityProductionView != 0) {
     activeCityProductionView->UpdateToolbar();
   }
@@ -1370,7 +1351,7 @@ void TMacViewMgr::CloseBuilding(short buildingSlot) {
 }
 
 // FUNCTION: IMPERIALISM 0x0050d920
-void TMacViewMgr::ClearActiveCityProductionViewAndDiscardRegion() {
+void TMacViewMgr::CloseCityView() {
   if (activeCityProductionView != 0) {
     activeCityProductionView->CloseAndSaveWindows();
   }
@@ -1378,25 +1359,24 @@ void TMacViewMgr::ClearActiveCityProductionViewAndDiscardRegion() {
 }
 
 // FUNCTION: IMPERIALISM 0x0050d950
-void TMacViewMgr::RefreshActiveGoldControlAndUiRuntimeState() {
+void TMacViewMgr::RefreshGoldControl() {
   TView* hostView = g_pDisplayMgr->activeDialog;
-  TPicture* goldControl = static_cast<TPicture*>(hostView->ResolveControlByTag(kControlTagDialog));
+  TPicture* goldControl = static_cast<TPicture*>(hostView->FindSubView(kControlTagDialog));
   if (goldControl == 0) {
-    FailNilPointerWithAssert(s_SourcePathUMacViewMgr_00696D68, 0xc27);
+    FailNilPointerWithAssert(s_SourcePathUMacViewMgr, 0xc27);
   }
-  goldControl->ResetPictureResourceEntry();
+  goldControl->ReleasePicture();
   goldControl->SetPictureRsrcID(0, 0);
   g_pUiAnimator->FreeAllAnis();
 }
 
 // FUNCTION: IMPERIALISM 0x0050d9e0
 void TMacViewMgr::FastDrawPicture(TBitmapResourceLoader** loaderHandle,
-                                                  unsigned char* destinationBits,
-                                                  short destinationStride) {
+                                  unsigned char* destinationBits, short destinationStride) {
   CDib* dib = (*loaderHandle)->bitmapResource;
   unsigned char* sourceRow = static_cast<unsigned char*>(dib->m_dibBits);
   unsigned int rowWidth = dib->m_pInfoHeader->bmiHeader.biWidth;
-  short sourceStride = static_cast<short>((rowWidth + 3) & ~3);
+  short sourceStride = (rowWidth + 3) & ~3;
   int rowCount = dib->m_pInfoHeader->bmiHeader.biHeight;
   if (rowCount < 1) {
     rowCount = -rowCount;
@@ -1410,16 +1390,15 @@ void TMacViewMgr::FastDrawPicture(TBitmapResourceLoader** loaderHandle,
 }
 
 // FUNCTION: IMPERIALISM 0x0050da80
-void TMacViewMgr::CopyMapIcon(TBitmapSurfaceNode** dstSurface, short iconIndex, short x,
-                              short y) {
+void TMacViewMgr::CopyMapIcon(TBitmapSurfaceNode** dstSurface, short iconIndex, short x, short y) {
   TBitmapSurfaceNode** atlasSurface;
   short srcRowOffset;
   if (iconIndex < 100) {
-    atlasSurface = static_cast<TBitmapSurfaceNode**>(GetGWorldPixMap(atlas674));
+    atlasSurface = GetGWorldPixMap(commodityIconWorld);
     srcRowOffset = static_cast<short>(iconIndex << 5);
   } else {
-    atlasSurface = static_cast<TBitmapSurfaceNode**>(GetGWorldPixMap(atlas680));
-    srcRowOffset = static_cast<short>((iconIndex - 100) * 0x20);
+    atlasSurface = GetGWorldPixMap(flagWorld);
+    srcRowOffset = static_cast<short>((iconIndex - 100) * 32);
   }
   ushort dstStrideRaw = static_cast<ushort>((*dstSurface)->stride);
   LockPixels(atlasSurface);
@@ -1454,49 +1433,49 @@ void TMacViewMgr::CopyMapIcon(TBitmapSurfaceNode** dstSurface, short iconIndex, 
     if (srcRow[10] != '\x10')
       dstRow[10] = srcRow[10];
     if (srcRow[0x0b] != '\x10')
-      dstRow[0x0b] = srcRow[0x0b];
+      dstRow[11] = srcRow[11];
     if (srcRow[0x0c] != '\x10')
-      dstRow[0x0c] = srcRow[0x0c];
+      dstRow[12] = srcRow[12];
     if (srcRow[0x0d] != '\x10')
-      dstRow[0x0d] = srcRow[0x0d];
+      dstRow[13] = srcRow[13];
     if (srcRow[0x0e] != '\x10')
-      dstRow[0x0e] = srcRow[0x0e];
+      dstRow[14] = srcRow[14];
     if (srcRow[0x0f] != '\x10')
-      dstRow[0x0f] = srcRow[0x0f];
+      dstRow[15] = srcRow[15];
     if (srcRow[0x10] != '\x10')
-      dstRow[0x10] = srcRow[0x10];
+      dstRow[16] = srcRow[16];
     if (srcRow[0x11] != '\x10')
-      dstRow[0x11] = srcRow[0x11];
+      dstRow[17] = srcRow[17];
     if (srcRow[0x12] != '\x10')
-      dstRow[0x12] = srcRow[0x12];
+      dstRow[18] = srcRow[18];
     if (srcRow[0x13] != '\x10')
-      dstRow[0x13] = srcRow[0x13];
+      dstRow[19] = srcRow[19];
     if (srcRow[0x14] != '\x10')
-      dstRow[0x14] = srcRow[0x14];
+      dstRow[20] = srcRow[20];
     if (srcRow[0x15] != '\x10')
-      dstRow[0x15] = srcRow[0x15];
+      dstRow[21] = srcRow[21];
     if (srcRow[0x16] != '\x10')
-      dstRow[0x16] = srcRow[0x16];
+      dstRow[22] = srcRow[22];
     if (srcRow[0x17] != '\x10')
-      dstRow[0x17] = srcRow[0x17];
+      dstRow[23] = srcRow[23];
     if (srcRow[0x18] != '\x10')
-      dstRow[0x18] = srcRow[0x18];
+      dstRow[24] = srcRow[24];
     if (srcRow[0x19] != '\x10')
-      dstRow[0x19] = srcRow[0x19];
+      dstRow[25] = srcRow[25];
     if (srcRow[0x1a] != '\x10')
-      dstRow[0x1a] = srcRow[0x1a];
+      dstRow[26] = srcRow[26];
     if (srcRow[0x1b] != '\x10')
-      dstRow[0x1b] = srcRow[0x1b];
+      dstRow[27] = srcRow[27];
     if (srcRow[0x1c] != '\x10')
-      dstRow[0x1c] = srcRow[0x1c];
+      dstRow[28] = srcRow[28];
     if (srcRow[0x1d] != '\x10')
-      dstRow[0x1d] = srcRow[0x1d];
+      dstRow[29] = srcRow[29];
     if (srcRow[0x1e] != '\x10')
-      dstRow[0x1e] = srcRow[0x1e];
+      dstRow[30] = srcRow[30];
     if (srcRow[0x1f] != '\x10')
-      dstRow[0x1f] = srcRow[0x1f];
-    rowsRemaining = rowsRemaining - 1;
-    dstRow = dstRow + dstStrideBytes;
+      dstRow[31] = srcRow[31];
+    --rowsRemaining;
+    dstRow += dstStrideBytes;
     srcRow = srcRow + static_cast<short>(srcStrideRaw & 0x3fff);
   } while (rowsRemaining != 0);
   UnlockPixels(atlasSurface);
@@ -1505,14 +1484,13 @@ void TMacViewMgr::CopyMapIcon(TBitmapSurfaceNode** dstSurface, short iconIndex, 
 // FUNCTION: IMPERIALISM 0x0050dd40
 void TMacViewMgr::DrawStrategicMapUnitIcon(TBitmapSurfaceNode** pDstSurface, short nIconVariant,
                                            short nDstX, short nYShift) {
-  TBitmapSurfaceNode** atlasSurface =
-      static_cast<TBitmapSurfaceNode**>(GetGWorldPixMap(unitIconAtlas));
+  TBitmapSurfaceNode** atlasSurface = GetGWorldPixMap(unitIconAtlas);
   LockPixels(atlasSurface);
   unsigned char* srcPixels = GetPixBaseAddr(atlasSurface);
   ushort srcStrideRaw = static_cast<ushort>((*atlasSurface)->stride);
   unsigned char* dstPixels = GetPixBaseAddr(pDstSurface);
   int dstStrideBytes = static_cast<short>(static_cast<ushort>((*pDstSurface)->stride) & 0x3fff);
-  unsigned char* srcRow = srcPixels + static_cast<short>(nIconVariant * 0x14);
+  unsigned char* srcRow = srcPixels + static_cast<short>(nIconVariant * 20);
   unsigned char* dstRow = dstPixels + (0x28 - nYShift) * dstStrideBytes + static_cast<int>(nDstX);
   int rowsRemaining = 0x18;
   do {
@@ -1537,36 +1515,35 @@ void TMacViewMgr::DrawStrategicMapUnitIcon(TBitmapSurfaceNode** pDstSurface, sho
     if (srcRow[9] != '\x10')
       dstRow[9] = srcRow[9];
     if (srcRow[0x0a] != '\x10')
-      dstRow[0x0a] = srcRow[0x0a];
+      dstRow[10] = srcRow[10];
     if (srcRow[0x0b] != '\x10')
-      dstRow[0x0b] = srcRow[0x0b];
+      dstRow[11] = srcRow[11];
     if (srcRow[0x0c] != '\x10')
-      dstRow[0x0c] = srcRow[0x0c];
+      dstRow[12] = srcRow[12];
     if (srcRow[0x0d] != '\x10')
-      dstRow[0x0d] = srcRow[0x0d];
+      dstRow[13] = srcRow[13];
     if (srcRow[0x0e] != '\x10')
-      dstRow[0x0e] = srcRow[0x0e];
+      dstRow[14] = srcRow[14];
     if (srcRow[0x0f] != '\x10')
-      dstRow[0x0f] = srcRow[0x0f];
+      dstRow[15] = srcRow[15];
     if (srcRow[0x10] != '\x10')
-      dstRow[0x10] = srcRow[0x10];
+      dstRow[16] = srcRow[16];
     if (srcRow[0x11] != '\x10')
-      dstRow[0x11] = srcRow[0x11];
+      dstRow[17] = srcRow[17];
     if (srcRow[0x12] != '\x10')
-      dstRow[0x12] = srcRow[0x12];
+      dstRow[18] = srcRow[18];
     if (srcRow[0x13] != '\x10')
-      dstRow[0x13] = srcRow[0x13];
-    rowsRemaining = rowsRemaining - 1;
-    dstRow = dstRow + dstStrideBytes;
+      dstRow[19] = srcRow[19];
+    --rowsRemaining;
+    dstRow += dstStrideBytes;
     srcRow = srcRow + static_cast<short>(srcStrideRaw & 0x3fff);
   } while (rowsRemaining != 0);
   UnlockPixels(atlasSurface);
 }
 
 // FUNCTION: IMPERIALISM 0x0050df40
-void TMacViewMgr::CopyDevelopmentIcon(TBitmapSurfaceNode** pDstSurface,
-                                                  ushort wOverlayIconId, short nVariantRow,
-                                                  short nDstX, short nYShift) {
+void TMacViewMgr::CopyDevelopmentIcon(TBitmapSurfaceNode** pDstSurface, ushort wOverlayIconId,
+                                      short nVariantRow, short nDstX, short nYShift) {
   TBitmapSurfaceNode** atlasSurface = GetGWorldPixMap(unitOverlayAtlas);
   if (nVariantRow <= 0) {
     return;
@@ -1581,33 +1558,30 @@ void TMacViewMgr::CopyDevelopmentIcon(TBitmapSurfaceNode** pDstSurface,
   unsigned char* dstPixels = GetPixBaseAddr(pDstSurface);
   int dstStrideBytes = static_cast<short>(static_cast<ushort>((*pDstSurface)->stride) & 0x3fff);
   unsigned char* srcRow =
-      srcPixels + static_cast<short>(overlaySourceOffset - 0x26 + nVariantRow * 0x26);
+      srcPixels + static_cast<short>(overlaySourceOffset - 0x26 + nVariantRow * 38);
   unsigned char* dstRow = dstPixels + (0x26 - nYShift) * dstStrideBytes + static_cast<int>(nDstX);
   int rowsRemaining = 0x1a;
   do {
-    int colsRemaining = 0x26;
     unsigned char* dstPixel = dstRow;
     unsigned char* srcPixel = srcRow;
-    do {
+    for (int i = 0; i < 38; ++i) {
       if (*srcPixel != '\x10') {
         *dstPixel = *srcPixel;
       }
       ++srcPixel;
       ++dstPixel;
-      colsRemaining = colsRemaining - 1;
-    } while (colsRemaining != 0);
-    rowsRemaining = rowsRemaining - 1;
-    dstRow = dstRow + dstStrideBytes;
+    }
+    --rowsRemaining;
+    dstRow += dstStrideBytes;
     srcRow = srcRow + static_cast<short>(srcStrideRaw & 0x3fff);
   } while (rowsRemaining != 0);
   UnlockPixels(atlasSurface);
 }
 
 // FUNCTION: IMPERIALISM 0x0050e070
-void TMacViewMgr::BlitStrategicMapUnitActivityOverlayFrame(TBitmapSurfaceNode** destinationSurface,
-                                                           short overlayFrameIndex,
-                                                           short destinationX,
-                                                           short destinationYFromBottom) {
+void TMacViewMgr::BlitActivityFrame(TBitmapSurfaceNode** destinationSurface,
+                                    short overlayFrameIndex, short destinationX,
+                                    short destinationYFromBottom) {
   TBitmapSurfaceNode** atlasSurface = GetGWorldPixMap(unitOverlayAtlas);
   unsigned short destinationStride =
       static_cast<unsigned short>((*destinationSurface)->stride) & 0x3fff;
@@ -1616,23 +1590,19 @@ void TMacViewMgr::BlitStrategicMapUnitActivityOverlayFrame(TBitmapSurfaceNode** 
   unsigned short sourceStride = static_cast<unsigned short>((*atlasSurface)->stride) & 0x3fff;
   unsigned char* destinationPixels = GetPixBaseAddr(destinationSurface);
 
-  unsigned char* sourceRow = sourcePixels + static_cast<short>((overlayFrameIndex + 0x1b) * 0x26);
+  unsigned char* sourceRow = sourcePixels + static_cast<short>((overlayFrameIndex + 0x1b) * 38);
   unsigned char* destinationRow =
       destinationPixels + (0x26 - destinationYFromBottom) * destinationStride + destinationX;
-  int rowsRemaining = 0x1a;
-  do {
-    int columnsRemaining = 0x26;
-    do {
+  for (int rowsRemaining = 0; rowsRemaining < 26; ++rowsRemaining) {
+    for (int columnsRemaining = 0; columnsRemaining < 38; ++columnsRemaining) {
       if (*sourceRow != 0x10) {
         *destinationRow = *sourceRow;
       }
       ++sourceRow;
       ++destinationRow;
-      --columnsRemaining;
-    } while (columnsRemaining != 0);
+    }
     destinationRow += destinationStride - 0x26;
     sourceRow += sourceStride - 0x26;
-    --rowsRemaining;
-  } while (rowsRemaining != 0);
+  }
   UnlockPixels(atlasSurface);
 }

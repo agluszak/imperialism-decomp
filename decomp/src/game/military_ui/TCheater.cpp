@@ -14,8 +14,9 @@ void TCheater::ApplyCheats() {}
 TCheater::~TCheater() {}
 
 IMPLEMENT_DYNCREATE(TCheater, TView)
+
 // FUNCTION: IMPERIALISM 0x004b14a0
-void TCheater::ConstructTCheaterBaseState(TView* panel, int unusedArg) {
+void TCheater::ICheater(TView* panel, int unusedArg) {
   int frameOffset[2] = {0, 0};
   int frameSize[2] = {0x280, 0x1e0};
   int captionSize[2] = {0x80, 0x20};
@@ -26,10 +27,10 @@ void TCheater::ConstructTCheaterBaseState(TView* panel, int unusedArg) {
 
   TButton* doneButton = new TButton();
   CString doneLabel("Done");
-  if (g_nMcAppUiAssertGate_006A2480 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiHeaderPath_006943CC, 0x5b7);
+  if (g_nMcAppUiAssertGate == 0) {
+    ReportAssertionFailure(g_szMcAppUiHeaderPath, 0x5b7);
   }
-  doneButton->eventNumber60 = 0x22;
+  doneButton->eventNumber = 0x22;
   captionStringResourceGroup = 0x80;
 }
 
@@ -37,10 +38,10 @@ void TCheater::ConstructTCheaterBaseState(TView* panel, int unusedArg) {
 void TCheater::ResizeWindow(const CPoint* size) {
   TWindow* window = GetWindow();
   CRect bounds;
-  window->QueryBounds(&bounds);
+  window->GetFrame(&bounds);
   bounds.top = 0xf0 - size->y / 2;
   bounds.left = 0x140 - size->x / 2;
   bounds.bottom = bounds.top + size->y;
   bounds.right = bounds.left + size->x;
-  window->ApplyBounds(&bounds, true);
+  window->SetFrame(&bounds, true);
 }

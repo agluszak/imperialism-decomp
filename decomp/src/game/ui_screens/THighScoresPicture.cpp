@@ -24,9 +24,9 @@ IMPLEMENT_DYNCREATE(THighScoresPicture, TNoHilitePicture)
 void THighScoresPicture::DoPostCreate(int arg) {
   TNoHilitePicture::DoPostCreate(arg);
 
-  g_pSfxPlaybackSystem->ResetDualAudioCuePools();
+  g_pSfxPlaybackSystem->ResetPlayList();
   g_pSfxPlaybackSystem->AddToPlayList(0xb);
-  g_pSfxPlaybackSystem->SelectAndScheduleRandomAudioCue();
+  g_pSfxPlaybackSystem->PlayRandomTrack();
 
   CString path;
   AssignScoresDatPathToSharedString(&path);
@@ -53,7 +53,7 @@ void THighScoresPicture::Draw(RECT* rectBuffer) {
   ResolveUiThemeColor(0x2b68, &foregroundColor);
   COLORREF secondaryColor = 0;
   ResolveUiThemeColor(0x2b67, &secondaryColor);
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0x18, 0x2b68);
+  ApplyTextStyle(0, 0x18, 0x2b68);
 
   int rank = 0;
   int y = 100;
@@ -65,7 +65,7 @@ void THighScoresPicture::Draw(RECT* rectBuffer) {
     }
     ++rank;
     lineText.Format(g_szDecimalFormat, rank);
-    lineText += s_szRankDotSeparator_00698ab4;
+    lineText += s_szRankDotSeparator;
     SetQuickDrawColorAndSyncGlobals(0);
     SetQuickDrawTextOriginWithContextOffset(0x97, static_cast<short>(y + 1));
     DrawTextWithCachedQuickDrawStyleState(&lineText);
@@ -99,12 +99,10 @@ void THighScoresPicture::Draw(RECT* rectBuffer) {
 
 // FUNCTION: IMPERIALISM 0x00575770
 void THighScoresPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
-  (void)sourceHandler;
-  (void)event;
   if (commandId == 0xa) {
     g_pAmbitApplication->PostTurnEventCodeMessage(EncodeTurnEventCode(kTurnEventMainMenu));
-    g_pSfxPlaybackSystem->ResetDualAudioCuePools();
+    g_pSfxPlaybackSystem->ResetPlayList();
     g_pSfxPlaybackSystem->AddToPlayList(0xb);
-    g_pSfxPlaybackSystem->SelectAndScheduleRandomAudioCue();
+    g_pSfxPlaybackSystem->PlayRandomTrack();
   }
 }

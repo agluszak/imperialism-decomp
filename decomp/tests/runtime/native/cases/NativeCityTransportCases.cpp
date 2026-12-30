@@ -3,6 +3,9 @@
 #include "JsonObject.h"
 
 #include "game/city/TCity.h"
+#include "game/city/TShipOrder.h"
+#include "game/city/TUnitOrder.h"
+#include "game/civilian_domain_types.h"
 #include "game/city_ui/TCountry.h"
 #include "game/city_ui/TLongintList.h"
 #include "game/globals/navy_globals.h"
@@ -43,7 +46,7 @@ short SeedNonCapitalOwnedRegionDevelopment(TGreatPower* nation) {
     const short regionId = static_cast<short>(regions->At(ordinal));
     Province& record = g_pGlobalMapState->cityScoreTable[regionId];
     record.lastTurnTick = economicTurn;
-    if (chosenId == -1 && record.cityTileIndex04 != homeTile && record.linkedRegionCount > 0) {
+    if (chosenId == -1 && record.cityTileIndex != homeTile && record.linkedRegionCount > 0) {
       chosenId = regionId;
     }
   }
@@ -56,13 +59,13 @@ short SeedNonCapitalOwnedRegionDevelopment(TGreatPower* nation) {
   chosen.developmentStage = 0;
   memset(chosen.resourceDevelopmentCounts, 0, sizeof(chosen.resourceDevelopmentCounts));
 
-  const StrategicTileIndex linked = chosen.linkedTileIndices42[0];
+  const StrategicTileIndex linked = chosen.linkedTileIndices[0];
   TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[linked];
   tile.resourceTypeByEdge[0] = static_cast<signed char>(kResourceCotton);
   tile.resourceTypeByEdge[1] = static_cast<signed char>(kResourceKindNone);
   tile.developmentClassNibbles = 3;
 
-  nation->city->productionOrderTable1dc[1] = 4;
+  nation->city->productionOrderTable[1] = 4;
   return chosenId;
 }
 
@@ -83,11 +86,11 @@ RuntimeActionResult RunOwnedRegionDevelopment(NativeTransition& transition) {
     return started;
   }
 
-  nation->AdvanceOwnedRegionDevelopmentCountersAndHandleEvents();
+  nation->AdvanceRegionDevelopment();
   const Province& record = g_pGlobalMapState->cityScoreTable[regionId];
   JsonObject province;
   province.Set("province", static_cast<int>(regionId));
-  province.Set("owner", static_cast<int>(record.ownerNationCode00));
+  province.Set("owner", static_cast<int>(record.ownerNationCode));
   province.Set("dev_stage", static_cast<int>(record.developmentStage));
   province.Set("last_turn", static_cast<int>(record.lastTurnTick));
   JsonArray devCounts;
@@ -106,6 +109,11 @@ RuntimeActionResult RunCityAndTransportPhase(NativeTransition& transition) {
     return RuntimeActionResult::Failure(
         "the loaded fixture has no non-capital owned province with linked tiles");
   }
+  // Exercise an early civilian order, two shipyard rows and the merchant
+  // award together, so both summary order and RNG consumption are observable.
+  nation->city->buildOrderSlots[9 + kCivilianUnitForester]->quantity = 1;
+  nation->city->shipOrderSlots[0]->quantity = 2;
+  nation->city->shipOrderSlots[1]->quantity = 1;
   nation->pendingActionStatus.byAction[10] = 0x32;
 
   JsonObject args;
@@ -130,8 +138,9 @@ RuntimeActionResult RunNavyGrowthPending(NativeTransition& transition) {
     return RuntimeActionResult::Failure("the loaded fixture already has navy objects");
   }
   if (g_pActiveMapOrderContext == 0 ||
-      g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(ActiveNationSlot()) == 0) {
-    return RuntimeActionResult::Failure("the loaded fixture has no port zone for the active nation");
+      g_pActiveMapOrderContext->GetPortZone(ActiveNationSlot()) == 0) {
+    return RuntimeActionResult::Failure(
+        "the loaded fixture has no port zone for the active nation");
   }
 
   nation->pendingActionStatus.byAction[0] = 0x32;
@@ -160,7 +169,7 @@ RuntimeActionResult RunArmyGrowthSelectedGeneral(NativeTransition& transition) {
     return started;
   }
 
-  g_pTechMgr->ActivateSlotAndUpdateUI(kMilitaryUnitGeneralEra2, ActiveNationSlot());
+  g_pTechMgr->ActivateLandUnit(kMilitaryUnitGeneralEra2, ActiveNationSlot());
   g_pSimMgr->DoCityAndTransport();
   return transition.Finish();
 }

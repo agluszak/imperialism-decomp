@@ -142,10 +142,12 @@ if(IMPERIALISM_AUTOGEN_UI_SOURCES)
     list(REMOVE_ITEM IMPERIALISM_AUTOGEN_UI_SOURCES
         ${IMPERIALISM_AMBIT_FACTORY_SOURCES}
         "${IMPERIALISM_AMBIT_RESOURCE_BUILDER_SOURCE}")
+    # Windows CMake and the Linux indexer share this generated file. Keep its
+    # bytes stable and readable by the host even when the template is mode 0600.
     configure_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/AmbitResourceBuilder.cpp.in"
         "${IMPERIALISM_AMBIT_RESOURCE_BUILDER_SOURCE}"
-        @ONLY)
+        NO_SOURCE_PERMISSIONS @ONLY NEWLINE_STYLE CRLF)
     target_sources(Imperialism PRIVATE ${IMPERIALISM_AUTOGEN_UI_SOURCES})
     target_sources(Imperialism PRIVATE
         "${IMPERIALISM_AMBIT_RESOURCE_BUILDER_SOURCE}")

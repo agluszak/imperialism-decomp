@@ -26,40 +26,40 @@ struct HelpSetRecord {
 ASSERT_SIZE(HelpSetRecord, 0xe);
 
 #pragma pack(push, 2)
+
 // VTABLE: IMPERIALISM 0x00657040
 class THelpMgr : public TObject {
 public:
   DECLARE_DYNCREATE(THelpMgr)
-  virtual ~THelpMgr() override;                    // slot 0x01 (scalar deleting destructor)
-  virtual void WriteTo(TStream* stream) override;  // slot 0x05 0x500fe0
-  virtual void ReadFrom(TStream* stream) override; // slot 0x06 0x500f50
-  virtual void Free() override;                    // slot 0x07 0x501070
-  virtual void IHelpMgr();                         // slot 0x0a 0x500680
+  virtual ~THelpMgr() override;
+  virtual void WriteTo(TStream* stream) override;
+  virtual void ReadFrom(TStream* stream) override;
+  virtual void Free() override;
+  virtual void IHelpMgr();
   // Clears the per-help-set rank and pending flag at the start of a new game/turn flow.
-  virtual void ResetHelpSetRanksAndFlags(); // slot 0x0b 0x500f10
+  virtual void ResetHelpSetRanksAndFlags();
 
-  void NoOpDiplomacyPolicyStateChangedHook(int policyOrGrant, int targetNation,
-                                           int acceptedFlag); // 0x5033e0
+  void DiplomacyMsg(int policyOrGrant, int targetNation, int acceptedFlag);
 
   void HandlePostDispatchTurnStateEventUpdates();
 
-  short DispatchTurnStateSpecialAdvisoriesAndReturnCount();
+  short CheckOtherTurnStartWarnings();
 
   void ShowPeriodicCapabilityReminderIfNeeded();
 
   void CheckUnitAdvice(TCivUnit* civilianOrderEntry);
 
-  char ShowPeriodicNationComparisonAdvisoryIfNeeded();
-  char HandlePendingEventActivationByCode(TurnEventCodeStorage eventCode);
+  bool CheckDireTurnStartWarnings();
+  bool CheckHelp(TurnEventCodeStorage eventCode);
   void HandlePostPendingEventActivationNoOp(TurnEventCodeStorage eventCode);
   void ShowHelpSet(HelpSetRecord* pendingEntry);
-  HelpSetRecord* FindHelpSetRecordByResourceBase(short helpResourceBaseId);
+  HelpSetRecord* GetHelpSetPtr(short helpResourceBaseId);
   char GetHelpSetRecordFlagByResourceBase(short helpResourceBaseId);
-  char IncrementCivilianCompletionCounterAndCheckThreshold(unsigned int index);
-  void SelectAndActivatePendingEventForCurrentView();
-  void SelectAndActivatePendingEventTypeOffsetFrom1A0B(int idx);
+  bool NeedAdvice(unsigned int index);
+  void ShowLatestHelp();
+  void ShowPendingHelpFrom(int idx);
   void SelectAndActivatePendingEventType1A0A();
-  void EnsureMapActionContextViewAndBuildDefaultTileMenu(int mapContextIndex);
+  void OpenTerrainHelpWindow(short mapContextIndex);
 
   TPtrList* indexList;
   TWindow* pendingDialogView8;

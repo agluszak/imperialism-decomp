@@ -1,3 +1,4 @@
+#include "game/map_domain_types.h"
 #include "game/tactical_ui/TTechMgr.h"
 
 #include "decomp_types.h"
@@ -37,7 +38,7 @@ TTechMgr* g_pTechMgr = 0;
 short GetEnabledIndustryCapabilitySlotByClass(short classId) {
   short slot = 13;
   const IndustryCapabilityClassSlotEntry* entry = &g_aIndustryCapabilityClassSlotTable[13];
-  while (entry->classId != classId || g_pTechMgr->resourceTypeEnabled19d[slot] == 0) {
+  while (entry->classId != classId || g_pTechMgr->resourceTypeEnabled[slot] == 0) {
     entry--;
     slot--;
     if (entry == g_aIndustryCapabilityClassSlotTable) {
@@ -56,17 +57,17 @@ TTechMgr::TTechMgr() {}
 TTechMgr::~TTechMgr() {}
 
 // FUNCTION: IMPERIALISM 0x005aeff0
-void TTechMgr::InitializeCityOrderCapabilityStateDefaults(void) {
+void TTechMgr::ITechMgr(void) {
   // Scalar capability defaults (0x180..0x262).
   perTechUnlockFlag[0] = 1;
   perTechUnlockFlag[1] = 1;
   perTechUnlockFlag[2] = 1;
   // One flat 0x1a-byte clear covering perTechUnlockFlag[3..0x1c].
-  memset(&perTechUnlockFlag[3], 0, 0x1a);
-  memset(resourceTypeEnabled19d, 1, 4);
-  resourceTypeEnabled19d[4] = 1;
-  memset(&resourceTypeEnabled19d[5], 0, 8);
-  resourceTypeEnabled19d[0xd] = 0;
+  memset(&perTechUnlockFlag[3], 0, 26);
+  memset(resourceTypeEnabled, 1, 4);
+  resourceTypeEnabled[4] = 1;
+  memset(&resourceTypeEnabled[5], 0, 8);
+  resourceTypeEnabled[13] = 0;
   techSelectorShort = 3;
   activeZoneIndex = 4;
   memset(initFlags1c9, 0, sizeof(initFlags1c9));
@@ -78,16 +79,16 @@ void TTechMgr::InitializeCityOrderCapabilityStateDefaults(void) {
   memset(initFlags1ab, 1, sizeof(initFlags1ab));
   memset(initFlags1af, 1, sizeof(initFlags1af));
   flag1c3 = true;
-  marker262 = 2;
+  lastResearchedTech = 2;
 
   // Per-nation capability tables, in the original's two separate 7-nation passes.
   int n;
   for (n = 0; n < 7; ++n) {
-    // orderCapRows: first three tech statuses = 2, rest cleared.
-    orderCapRows277[n].techStatusByTechId[0] = 2;
-    orderCapRows277[n].techStatusByTechId[1] = 2;
-    orderCapRows277[n].techStatusByTechId[2] = 2;
-    memset(&orderCapRows277[n].techStatusByTechId[3], 0, 0x1a);
+    // The first three techs start known.
+    techStatusRows[n].techStatusByTechId[0] = 2;
+    techStatusRows[n].techStatusByTechId[1] = 2;
+    techStatusRows[n].techStatusByTechId[2] = 2;
+    memset(&techStatusRows[n].techStatusByTechId[3], 0, 26);
     memset(&capRowsE4a6[n], 0, sizeof(CapRowE));
     memset(&capRowsB333[n], 0, sizeof(CapRowB));
     memset(&abilityActiveRows[n], 0, sizeof(MilitaryCapRow));
@@ -97,7 +98,7 @@ void TTechMgr::InitializeCityOrderCapabilityStateDefaults(void) {
     universityRecruitmentAvailabilityByNation[n].availableByCategory[1] = 1;
     universityRecruitmentAvailabilityByNation[n].availableByCategory[4] = 1;
     universityRecruitmentAvailabilityByNation[n].availableByCategory[2] = 1;
-    universityRecruitmentAvailabilityByNation[n].availableByCategory[7] = 1;
+    universityRecruitmentAvailabilityByNation[n].availableByCategory[kMajorNationCount] = 1;
   }
   for (n = 0; n < 7; ++n) {
     // capabilityValueByNationAndResource: clear the row, set the default-unlocked columns.
@@ -115,11 +116,11 @@ void TTechMgr::InitializeCityOrderCapabilityStateDefaults(void) {
     universityRecruitmentAvailabilityByNation[n].availableByCategory[1] = 1;
     universityRecruitmentAvailabilityByNation[n].availableByCategory[4] = 1;
     universityRecruitmentAvailabilityByNation[n].availableByCategory[2] = 1;
-    universityRecruitmentAvailabilityByNation[n].availableByCategory[7] = 1;
+    universityRecruitmentAvailabilityByNation[n].availableByCategory[kMajorNationCount] = 1;
 
     memset(abilityActiveRows[n].abilityActiveById, 1, 8);
-    abilityActiveRows[n].abilityActiveById[0x18] = 1;
-    abilityActiveRows[n].abilityActiveById[0x1b] = 1;
+    abilityActiveRows[n].abilityActiveById[24] = 1;
+    abilityActiveRows[n].abilityActiveById[27] = 1;
 
     // capRowsB: first five resource types selected by default, rest cleared.
     memset(capRowsB333[n].selectedByResourceType, 1, 5);
@@ -128,10 +129,10 @@ void TTechMgr::InitializeCityOrderCapabilityStateDefaults(void) {
     // nationCapRows: slots[0..7] = 0..7, slots[8] = 0x18, slots[9] = 0x1b.
     int j;
     for (j = 0; j < 8; ++j) {
-      nationCapRows1e8[n].slots[j] = static_cast<short>(j);
+      nationCapabilityRows[n].slots[j] = static_cast<short>(j);
     }
-    nationCapRows1e8[n].slots[8] = 0x18;
-    nationCapRows1e8[n].slots[9] = 0x1b;
+    nationCapabilityRows[n].slots[8] = 0x18;
+    nationCapabilityRows[n].slots[9] = 0x1b;
   }
 
   activePrerequisitePair = g_aTechItemPrerequisitePairs[30];
@@ -139,7 +140,7 @@ void TTechMgr::InitializeCityOrderCapabilityStateDefaults(void) {
 }
 
 // FUNCTION: IMPERIALISM 0x005af330
-void TTechMgr::GenerateRandomCapabilityPrioritySlots() {
+void TTechMgr::GenerateTables() {
   prioritySlots[1] = 0;
   prioritySlots[2] = 0;
   prioritySlots[0] = 0;
@@ -152,8 +153,8 @@ void TTechMgr::GenerateRandomCapabilityPrioritySlots() {
 
   short* pnOutputSlotCursor = &prioritySlots[3];
   int nSelectedSlotCount = 3;
-  for (short* pnRangePairCursor = &g_anCapabilityPriorityRangeData_0066ABA4[1];
-       pnRangePairCursor < &g_anCapabilityPriorityRangeData_0066ABA4[53]; pnRangePairCursor += 2) {
+  for (short* pnRangePairCursor = &g_anCapabilityPriorityRangeData[1];
+       pnRangePairCursor < &g_anCapabilityPriorityRangeData[53]; pnRangePairCursor += 2) {
     short nRangeStartGroup = pnRangePairCursor[-1];
     short nRangeEndGroup = *pnRangePairCursor;
     int nRangeSpan =
@@ -186,50 +187,50 @@ void TTechMgr::ReadFrom(TStream* stream) {
 
   if (g_nSaveFormatVersion >= 0x27) {
     stream->ReadBytes(prioritySlots, sizeof(prioritySlots));
-    SwapShortArrayBytes(prioritySlots, 0x1d);
+    SwapShortArrayBytes(prioritySlots, 29);
     stream->ReadBytes(capabilityValueByNationAndResource,
                       sizeof(capabilityValueByNationAndResource));
-    SwapShortArrayBytes(capabilityValueByNationAndResource, 0xa1);
+    SwapShortArrayBytes(capabilityValueByNationAndResource, 161);
     stream->ReadBytes(&techSelectorShort, 2);
     stream->ReadBytes(&activeZoneIndex, 2);
-    stream->ReadBytes(perTechUnlockFlag, 0x1d);
-    stream->ReadBytes(resourceTypeEnabled19d, sizeof(resourceTypeEnabled19d));
-    stream->ReadBytes(initFlags1ab, 0x1e);
+    stream->ReadBytes(perTechUnlockFlag, 29);
+    stream->ReadBytes(resourceTypeEnabled, sizeof(resourceTypeEnabled));
+    stream->ReadBytes(initFlags1ab, 30);
     stream->ReadBytes(initFlags1c9, sizeof(initFlags1c9));
     if (g_nSaveFormatVersion > 0x34) {
       stream->ReadBytes(&activePrerequisitePair, sizeof(activePrerequisitePair));
     }
   } else {
     stream->ReadBytes(prioritySlots, sizeof(prioritySlots));
-    stream->ReadBytes(capabilityValueByNationAndResource, 0x2e);
+    stream->ReadBytes(capabilityValueByNationAndResource, 46);
     stream->ReadBytes(&techSelectorShort, 2);
     stream->ReadBytes(&activeZoneIndex, 2);
-    stream->ReadBytes(perTechUnlockFlag, 0x1d);
-    stream->ReadBytes(resourceTypeEnabled19d, sizeof(resourceTypeEnabled19d));
-    stream->ReadBytes(initFlags1ab, 0x1e);
+    stream->ReadBytes(perTechUnlockFlag, 29);
+    stream->ReadBytes(resourceTypeEnabled, sizeof(resourceTypeEnabled));
+    stream->ReadBytes(initFlags1ab, 30);
     stream->ReadBytes(initFlags1c9, sizeof(initFlags1c9));
   }
 
   if (g_nSaveFormatVersion > 0xf) {
-    stream->ReadBytes(nationCapRows1e8, sizeof(nationCapRows1e8));
-    SwapShortArrayBytes(nationCapRows1e8, 0x46);
+    stream->ReadBytes(nationCapabilityRows, sizeof(nationCapabilityRows));
+    SwapShortArrayBytes(nationCapabilityRows, 70);
   }
   if (g_nSaveFormatVersion > 0x17) {
-    stream->ReadBytes(orderCapRows277, sizeof(orderCapRows277));
+    stream->ReadBytes(techStatusRows, sizeof(techStatusRows));
     stream->ReadBytes(capRowsB333, sizeof(capRowsB333));
     stream->ReadBytes(abilityActiveRows, sizeof(abilityActiveRows));
     stream->ReadBytes(universityRecruitmentAvailabilityByNation,
                       sizeof(universityRecruitmentAvailabilityByNation));
     stream->ReadBytes(capRowsE4a6, sizeof(capRowsE4a6));
-    SwapShortArrayBytes(capRowsE4a6, 0xcb);
+    SwapShortArrayBytes(capRowsE4a6, 203);
   }
   if (g_nSaveFormatVersion > 0x18) {
     stream->ReadBytes(capabilityValueByNationAndResource,
                       sizeof(capabilityValueByNationAndResource));
-    SwapShortArrayBytes(capabilityValueByNationAndResource, 0xa1);
+    SwapShortArrayBytes(capabilityValueByNationAndResource, 161);
   }
   if (g_nSaveFormatVersion > 0x1e) {
-    stream->ReadBytes(&marker262, sizeof(marker262));
+    stream->ReadBytes(&lastResearchedTech, sizeof(lastResearchedTech));
   }
   RecomputeGlobalCapabilityAverages();
 }
@@ -237,45 +238,45 @@ void TTechMgr::ReadFrom(TStream* stream) {
 // FUNCTION: IMPERIALISM 0x005af710
 void TTechMgr::WriteTo(TStream* stream) {
   TObject::WriteTo(stream);
-  WriteShortArrayElems(stream, prioritySlots, 0x1d);
-  WriteShortArrayElems(stream, &capabilityValueByNationAndResource[0][0], 0xa1);
+  WriteShortArrayElems(stream, prioritySlots, 29);
+  WriteShortArrayElems(stream, &capabilityValueByNationAndResource[0][0], 161);
   stream->WriteBytes(&techSelectorShort, 2);
   stream->WriteBytes(&activeZoneIndex, 2);
-  stream->WriteBytes(perTechUnlockFlag, 0x1d);
-  stream->WriteBytes(resourceTypeEnabled19d, sizeof(resourceTypeEnabled19d));
-  stream->WriteBytes(initFlags1ab, 0x1e);
+  stream->WriteBytes(perTechUnlockFlag, 29);
+  stream->WriteBytes(resourceTypeEnabled, sizeof(resourceTypeEnabled));
+  stream->WriteBytes(initFlags1ab, 30);
   stream->WriteBytes(initFlags1c9, sizeof(initFlags1c9));
   stream->WriteBytes(&activePrerequisitePair, sizeof(activePrerequisitePair));
-  WriteShortArrayElems(stream, nationCapRows1e8[0].slots, 0x46);
-  stream->WriteBytes(orderCapRows277, sizeof(orderCapRows277));
+  WriteShortArrayElems(stream, nationCapabilityRows[0].slots, 70);
+  stream->WriteBytes(techStatusRows, sizeof(techStatusRows));
   stream->WriteBytes(capRowsB333, sizeof(capRowsB333));
   stream->WriteBytes(abilityActiveRows, sizeof(abilityActiveRows));
   stream->WriteBytes(universityRecruitmentAvailabilityByNation,
                      sizeof(universityRecruitmentAvailabilityByNation));
-  WriteShortArrayElems(stream, capRowsE4a6[0].completionYearOffsetByTechId, 0xcb);
-  WriteShortArrayElems(stream, &capabilityValueByNationAndResource[0][0], 0xa1);
-  stream->WriteBytes(&marker262, sizeof(marker262));
+  WriteShortArrayElems(stream, capRowsE4a6[0].completionYearOffsetByTechId, 203);
+  WriteShortArrayElems(stream, &capabilityValueByNationAndResource[0][0], 161);
+  stream->WriteBytes(&lastResearchedTech, sizeof(lastResearchedTech));
 }
 
 // FUNCTION: IMPERIALISM 0x005af980
 void TTechMgr::CheckForAdvances() {
   const short economicTurn = g_pSimMgr->GetEconomicTurn();
-  for (int techId = 3; techId < 0x1d; ++techId) {
+  for (int techId = 3; techId < 29; ++techId) {
     if (perTechUnlockFlag[techId] == 0) {
       if (prioritySlots[techId] == economicTurn) {
-        ApplyCityOrderCapabilityUnlockByTechId(techId);
+        UniversalActivation(techId);
         g_pNewsMgr->AddMiscEvent(999, techId, true);
       }
       continue;
     }
 
-    for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
+    for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
       TGreatPower* nation = g_apNationStates[nationSlot];
-      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(nationSlot)) != 0 &&
+      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(nationSlot)) &&
           nation->diplomacyEligibility == 0 &&
-          orderCapRows277[nationSlot].techStatusByTechId[techId] != 2) {
-        nation->AddToTreasury(-g_anTechItemPurchaseCostBySlot_0066aae8[techId]);
-        orderCapRows277[nationSlot].techStatusByTechId[techId] = 1;
+          techStatusRows[nationSlot].techStatusByTechId[techId] != 2) {
+        nation->AddToTreasury(-g_anTechItemPurchaseCostBySlot[techId]);
+        techStatusRows[nationSlot].techStatusByTechId[techId] = 1;
         capRowsE4a6[nationSlot].completionYearOffsetByTechId[techId] =
             static_cast<short>(g_pSimMgr->economicTurn / 4);
       }
@@ -284,51 +285,51 @@ void TTechMgr::CheckForAdvances() {
 }
 
 // FUNCTION: IMPERIALISM 0x005afb10
-void TTechMgr::ApplyTechUnlockAndQueueNationAbilityNotices(int techId, int forcedNationSlot) {
-  this->ApplyCityOrderCapabilityUnlockByTechId(techId);
-  for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
+void TTechMgr::ActivateAdvance(int techId, int forcedNationSlot) {
+  UniversalActivation(techId);
+  for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
     TGreatPower* nation = g_apNationStates[nationSlot];
     if (nation->diplomacyEligibility == 0 || nationSlot == forcedNationSlot) {
-      this->capRowsE4a6[nationSlot].completionYearOffsetByTechId[techId] =
+      capRowsE4a6[nationSlot].completionYearOffsetByTechId[techId] =
           static_cast<short>(g_pSimMgr->economicTurn / 4);
-      this->HandleAbilityUnlock(techId, nationSlot);
+      GeneralActivation(techId, nationSlot);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005afba0
-void TTechMgr::ApplyCityOrderCapabilityUnlockByTechId(int nTechId) {
-  marker262 = static_cast<short>(nTechId);
+void TTechMgr::UniversalActivation(int nTechId) {
+  lastResearchedTech = static_cast<short>(nTechId);
   perTechUnlockFlag[nTechId] = 1;
   switch (nTechId) {
   case 9:
-    resourceTypeEnabled19d[7] = 1;
+    resourceTypeEnabled[7] = 1;
     techSelectorShort = 7;
-    resourceTypeEnabled19d[5] = 1;
+    resourceTypeEnabled[5] = 1;
     return;
   case 4:
-    resourceTypeEnabled19d[6] = 1;
+    resourceTypeEnabled[6] = 1;
     return;
   case 0xf:
-    resourceTypeEnabled19d[8] = 1;
+    resourceTypeEnabled[8] = 1;
     activeZoneIndex = 8;
     return;
   case 0xb:
     activePrerequisitePair = g_aTechItemPrerequisitePairs[31];
     return;
   case 0x15:
-    resourceTypeEnabled19d[9] = 1;
+    resourceTypeEnabled[9] = 1;
     activeZoneIndex = 9;
     return;
   case 0x18:
-    resourceTypeEnabled19d[0xb] = 1;
+    resourceTypeEnabled[11] = 1;
     techSelectorShort = 0xb;
-    resourceTypeEnabled19d[0xa] = 1;
+    resourceTypeEnabled[10] = 1;
     return;
   case 0x1b:
-    resourceTypeEnabled19d[0xc] = 1;
+    resourceTypeEnabled[12] = 1;
     activeZoneIndex = 0xc;
-    resourceTypeEnabled19d[0xd] = 1;
+    resourceTypeEnabled[13] = 1;
     techSelectorShort = 0xd;
     return;
   case 0x16:
@@ -338,11 +339,11 @@ void TTechMgr::ApplyCityOrderCapabilityUnlockByTechId(int nTechId) {
 }
 
 // FUNCTION: IMPERIALISM 0x005afd00
-void TTechMgr::HandleAbilityUnlock(int techId, int nationSlot) {
-  if (orderCapRows277[nationSlot].techStatusByTechId[techId] == 2) {
+void TTechMgr::GeneralActivation(int techId, int nationSlot) {
+  if (techStatusRows[nationSlot].techStatusByTechId[techId] == 2) {
     return;
   }
-  orderCapRows277[nationSlot].techStatusByTechId[techId] = 2;
+  techStatusRows[nationSlot].techStatusByTechId[techId] = 2;
 
   // Late-era arms bonus scale: only for AI-eligible nations once the sim level passes 2.
   short eraOffset = 0;
@@ -359,8 +360,8 @@ void TTechMgr::HandleAbilityUnlock(int techId, int nationSlot) {
     capabilityValueByNationAndResource[nationSlot][0x11] = 1;
     break;
   case 9:
-    UpdateSelectionAndRecalculateScores(7, nationSlot);
-    UpdateSelectionAndRecalculateScores(5, nationSlot);
+    ActivateShip(7, nationSlot);
+    ActivateShip(5, nationSlot);
     break;
   case 5:
     capabilityValueByNationAndResource[nationSlot][3] = 2;
@@ -373,7 +374,7 @@ void TTechMgr::HandleAbilityUnlock(int techId, int nationSlot) {
     universityRecruitmentAvailabilityByNation[nationSlot].availableByCategory[3] = 1;
     break;
   case 4:
-    UpdateSelectionAndRecalculateScores(6, nationSlot);
+    ActivateShip(6, nationSlot);
     break;
   case 0xa:
     capabilityValueByNationAndResource[nationSlot][0x12] = 2;
@@ -389,9 +390,9 @@ void TTechMgr::HandleAbilityUnlock(int techId, int nationSlot) {
     capabilityValueByNationAndResource[nationSlot][1] = 2;
     break;
   case 0xf:
-    UpdateSelectionAndRecalculateScores(8, nationSlot);
+    ActivateShip(8, nationSlot);
     if (g_pSimMgr->GetPlayerCountry() == nationSlot) {
-      g_pMacViewMgr->RefreshCityCapabilityUiHandlesForActiveNation();
+      g_pMacViewMgr->ReloadCityArt();
     }
     break;
   case 0xc:
@@ -407,24 +408,25 @@ void TTechMgr::HandleAbilityUnlock(int techId, int nationSlot) {
     capabilityValueByNationAndResource[nationSlot][0x14] = 2;
     break;
   case 0xb:
-    ActivateSlotAndUpdateUI(0xc, nationSlot);
-    ActivateSlotAndUpdateUI(9, nationSlot);
-    ActivateSlotAndUpdateUI(0x19, nationSlot);
-    ActivateSlotAndUpdateUI(0x1c, nationSlot);
+    ActivateLandUnit(0xc, nationSlot);
+    ActivateLandUnit(9, nationSlot);
+    ActivateLandUnit(0x19, nationSlot);
+    ActivateLandUnit(0x1c, nationSlot);
     break;
   case 0x10:
     capabilityValueByNationAndResource[nationSlot][0] = 3;
     capabilityValueByNationAndResource[nationSlot][1] = 3;
     break;
   case 0x15:
-    UpdateSelectionAndRecalculateScores(9, nationSlot);
+    ActivateShip(9, nationSlot);
     break;
   case 0xd:
-    ActivateSlotAndUpdateUI(0xe, nationSlot);
-    ActivateSlotAndUpdateUI(0xf, nationSlot);
+    ActivateLandUnit(0xe, nationSlot);
+    ActivateLandUnit(0xf, nationSlot);
     if (eraOffset != 0) {
       TCity* city = (g_apNationStates[nationSlot] != 0) ? g_apNationStates[nationSlot]->city : 0;
-      city->cityStockArms = static_cast<short>(city->cityStockArms + eraOffset * 10);
+      city->stockByType[kResourceArms] =
+          static_cast<short>(city->stockByType[kResourceArms] + eraOffset * 10);
       city->VerifyStocks();
     }
     break;
@@ -434,28 +436,29 @@ void TTechMgr::HandleAbilityUnlock(int techId, int nationSlot) {
     capabilityValueByNationAndResource[nationSlot][0x16] = 3;
     capabilityValueByNationAndResource[nationSlot][0x15] = 3;
     capabilityValueByNationAndResource[nationSlot][2] = 3;
-    ActivateSlotAndUpdateUI(0x1a, nationSlot);
+    ActivateLandUnit(0x1a, nationSlot);
     break;
   case 0x13:
     capabilityValueByNationAndResource[nationSlot][6] = 1;
     universityRecruitmentAvailabilityByNation[nationSlot].availableByCategory[8] = 1;
     break;
   case 0xe:
-    ActivateSlotAndUpdateUI(8, nationSlot);
-    ActivateSlotAndUpdateUI(0xd, nationSlot);
-    ActivateSlotAndUpdateUI(0xa, nationSlot);
-    ActivateSlotAndUpdateUI(0xb, nationSlot);
+    ActivateLandUnit(8, nationSlot);
+    ActivateLandUnit(0xd, nationSlot);
+    ActivateLandUnit(0xa, nationSlot);
+    ActivateLandUnit(0xb, nationSlot);
     if (eraOffset != 0) {
       TCity* city = (g_apNationStates[nationSlot] != 0) ? g_apNationStates[nationSlot]->city : 0;
-      city->cityStockArms = static_cast<short>(city->cityStockArms + eraOffset * 10);
+      city->stockByType[kResourceArms] =
+          static_cast<short>(city->stockByType[kResourceArms] + eraOffset * 10);
       city->VerifyStocks();
     }
     break;
   case 0x18:
-    UpdateSelectionAndRecalculateScores(0xb, nationSlot);
-    UpdateSelectionAndRecalculateScores(0xa, nationSlot);
+    ActivateShip(0xb, nationSlot);
+    ActivateShip(0xa, nationSlot);
     if (g_pSimMgr->GetPlayerCountry() == nationSlot) {
-      g_pMacViewMgr->RefreshCityCapabilityUiHandlesForActiveNation();
+      g_pMacViewMgr->ReloadCityArt();
     }
     break;
   case 0x1a:
@@ -463,33 +466,35 @@ void TTechMgr::HandleAbilityUnlock(int techId, int nationSlot) {
     capabilityValueByNationAndResource[nationSlot][0x14] = 3;
     break;
   case 0x1b:
-    UpdateSelectionAndRecalculateScores(0xc, nationSlot);
-    UpdateSelectionAndRecalculateScores(0xd, nationSlot);
+    ActivateShip(0xc, nationSlot);
+    ActivateShip(0xd, nationSlot);
     break;
   case 0x16:
-    ActivateSlotAndUpdateUI(0x16, nationSlot);
-    ActivateSlotAndUpdateUI(0x17, nationSlot);
+    ActivateLandUnit(0x16, nationSlot);
+    ActivateLandUnit(0x17, nationSlot);
     activePrerequisitePair = g_aTechItemPrerequisitePairs[32];
     if (eraOffset != 0) {
       TCity* city = (g_apNationStates[nationSlot] != 0) ? g_apNationStates[nationSlot]->city : 0;
-      city->cityStockArms = static_cast<short>(city->cityStockArms + eraOffset * 20);
+      city->stockByType[kResourceArms] =
+          static_cast<short>(city->stockByType[kResourceArms] + eraOffset * 20);
       city->VerifyStocks();
     }
     break;
   case 0x1c:
     capabilityValueByNationAndResource[nationSlot][6] = 3;
-    ActivateSlotAndUpdateUI(0x14, nationSlot);
-    ActivateSlotAndUpdateUI(0x15, nationSlot);
+    ActivateLandUnit(0x14, nationSlot);
+    ActivateLandUnit(0x15, nationSlot);
     break;
   case 0x19:
-    ActivateSlotAndUpdateUI(0x10, nationSlot);
-    ActivateSlotAndUpdateUI(0x11, nationSlot);
-    ActivateSlotAndUpdateUI(0x12, nationSlot);
-    ActivateSlotAndUpdateUI(0x13, nationSlot);
-    ActivateSlotAndUpdateUI(0x1d, nationSlot);
+    ActivateLandUnit(0x10, nationSlot);
+    ActivateLandUnit(0x11, nationSlot);
+    ActivateLandUnit(0x12, nationSlot);
+    ActivateLandUnit(0x13, nationSlot);
+    ActivateLandUnit(0x1d, nationSlot);
     if (eraOffset != 0) {
       TCity* city = (g_apNationStates[nationSlot] != 0) ? g_apNationStates[nationSlot]->city : 0;
-      city->cityStockArms = static_cast<short>(city->cityStockArms + eraOffset * 20);
+      city->stockByType[kResourceArms] =
+          static_cast<short>(city->stockByType[kResourceArms] + eraOffset * 20);
       city->VerifyStocks();
     }
     break;
@@ -499,25 +504,24 @@ void TTechMgr::HandleAbilityUnlock(int techId, int nationSlot) {
 
   // Upgrade every owned, developed tile whose capability ceiling rose.
   short tileIndex;
-  for (tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
+  for (tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     TTerrainStateRecord* record = &g_pGlobalMapState->terrainStateTable[tileIndex];
-    if (record->ownerNationTag04 == nationSlot && (record->activeFlags1c & 1) != 0) {
-      short maxCap = static_cast<char>(
-          g_pGlobalMapState->GetMaxDevelopmentLevel(tileIndex, 0, nationSlot));
-      if (static_cast<char>(g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(
-              tileIndex, false)) < maxCap) {
-        g_pGlobalMapState->SetDevelopmentLevel(
-            tileIndex, false, static_cast<unsigned char>(maxCap), true);
+    if (record->ownerNationTag == nationSlot && (record->activeFlags & 1) != 0) {
+      short maxCap =
+          static_cast<char>(g_pGlobalMapState->GetMaxDevelopmentLevel(tileIndex, 0, nationSlot));
+      if (g_pGlobalMapState->GetDevelopmentLevel(tileIndex, false) < maxCap) {
+        g_pGlobalMapState->SetDevelopmentLevel(tileIndex, false, static_cast<unsigned char>(maxCap),
+                                               true);
       }
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005b0340
-void TTechMgr::ActivateSlotAndUpdateUI(int abilityId, int nationSlot) {
+void TTechMgr::ActivateLandUnit(int abilityId, int nationSlot) {
   short group = g_awTacticalUnitCategoryCodeBySlot[abilityId];
   abilityActiveRows[nationSlot].abilityActiveById[abilityId] = 1;
-  nationCapRows1e8[nationSlot].slots[group] = static_cast<short>(abilityId);
+  nationCapabilityRows[nationSlot].slots[group] = static_cast<short>(abilityId);
   if (group > 0 && group < 9) {
     TGreatPower* nation = g_apNationStates[nationSlot];
     if (nation != 0 && nation->city != 0) {
@@ -525,16 +529,16 @@ void TTechMgr::ActivateSlotAndUpdateUI(int abilityId, int nationSlot) {
       order->AssertValid();
       abilityActiveRows[nationSlot].abilityActiveById[order->resourceTypeIndex] = 0;
       order->ReplaceOrder(g_aUnitOrderCostProfileByAbilityId[abilityId][0],
-                                 g_aUnitOrderCostProfileByAbilityId[abilityId][1],
-                                 g_aUnitOrderCostProfileByAbilityId[abilityId][2],
-                                 g_aUnitOrderCostProfileByAbilityId[abilityId][3],
-                                 g_aUnitOrderCostProfileByAbilityId[abilityId][4],
-                                 g_aUnitOrderCostProfileByAbilityId[abilityId][5],
-                                 g_aUnitOrderCostProfileByAbilityId[abilityId][6]);
+                          g_aUnitOrderCostProfileByAbilityId[abilityId][1],
+                          g_aUnitOrderCostProfileByAbilityId[abilityId][2],
+                          g_aUnitOrderCostProfileByAbilityId[abilityId][3],
+                          g_aUnitOrderCostProfileByAbilityId[abilityId][4],
+                          g_aUnitOrderCostProfileByAbilityId[abilityId][5],
+                          g_aUnitOrderCostProfileByAbilityId[abilityId][6]);
     }
   } else {
-    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(nationSlot)) != 0) {
-      CIterator cursor(g_apTerrainTypeDescriptorTable[nationSlot]->militaryUnitList44);
+    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(nationSlot))) {
+      CIterator cursor(g_apTerrainTypeDescriptorTable[nationSlot]->militaryUnitList);
       TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(cursor.Reset());
       while (cursor.More()) {
         if (unit->GetCategory() == group) {
@@ -547,7 +551,7 @@ void TTechMgr::ActivateSlotAndUpdateUI(int abilityId, int nationSlot) {
 }
 
 // FUNCTION: IMPERIALISM 0x005b0500
-void TTechMgr::UpdateSelectionAndRecalculateScores(int resourceType, int nationSlot) {
+void TTechMgr::ActivateShip(int resourceType, int nationSlot) {
   int slotMap[14];
   slotMap[0] = 0;
   slotMap[1] = 0;
@@ -567,9 +571,8 @@ void TTechMgr::UpdateSelectionAndRecalculateScores(int resourceType, int nationS
 
   int selectedGroup = TShip::GetTypeToolbarSlot(static_cast<short>(resourceType));
   int i;
-  for (i = 0; i < 0xe; ++i) {
-    if (TShip::GetTypeToolbarSlot(static_cast<short>(i)) == selectedGroup &&
-        i != resourceType) {
+  for (i = 0; i < 14; ++i) {
+    if (TShip::GetTypeToolbarSlot(static_cast<short>(i)) == selectedGroup && i != resourceType) {
       capRowsB333[nationSlot].selectedByResourceType[i] = 0;
     }
   }
@@ -653,14 +656,14 @@ void TTechMgr::UpdateSelectionAndRecalculateScores(int resourceType, int nationS
 }
 
 // FUNCTION: IMPERIALISM 0x005b0a20
-bool TTechMgr::AreTechItemPrerequisitePairCompleted(int techId, int nationSlot) {
+bool TTechMgr::HavePreReqs(int techId, int nationSlot) {
   short primaryPrerequisiteTechId = g_aTechItemPrerequisitePairs[techId].primaryTechId;
   unsigned char* primaryStatusByNation =
-      &orderCapRows277[0].techStatusByTechId[primaryPrerequisiteTechId];
+      &techStatusRows[0].techStatusByTechId[primaryPrerequisiteTechId];
   if (primaryStatusByNation[nationSlot * sizeof(OrderCapRow)] == 2) {
     short secondaryPrerequisiteTechId = g_aTechItemPrerequisitePairs[techId].secondaryTechId;
     unsigned char* secondaryStatusByNation =
-        &orderCapRows277[0].techStatusByTechId[secondaryPrerequisiteTechId];
+        &techStatusRows[0].techStatusByTechId[secondaryPrerequisiteTechId];
     if (secondaryStatusByNation[nationSlot * sizeof(OrderCapRow)] == 2) {
       return true;
     }
@@ -669,58 +672,57 @@ bool TTechMgr::AreTechItemPrerequisitePairCompleted(int techId, int nationSlot) 
 }
 
 // FUNCTION: IMPERIALISM 0x005b0a90
-void TTechMgr::GetPreReqs(int techId, int nationSlot,
-                                                          int* missingPrimaryTechId,
-                                                          int* missingSecondaryTechId) {
+void TTechMgr::GetPreReqs(int techId, int nationSlot, int* missingPrimaryTechId,
+                          int* missingSecondaryTechId) {
   short primaryPrerequisiteTechId = g_aTechItemPrerequisitePairs[techId].primaryTechId;
-  if (orderCapRows277[nationSlot].techStatusByTechId[primaryPrerequisiteTechId] == 2) {
+  if (techStatusRows[nationSlot].techStatusByTechId[primaryPrerequisiteTechId] == 2) {
     *missingPrimaryTechId = g_aTechItemPrerequisitePairs[techId].secondaryTechId;
     *missingSecondaryTechId = 0;
   } else {
     *missingPrimaryTechId = primaryPrerequisiteTechId;
     short secondaryPrerequisiteTechId = g_aTechItemPrerequisitePairs[techId].secondaryTechId;
     *missingSecondaryTechId =
-        (orderCapRows277[nationSlot].techStatusByTechId[secondaryPrerequisiteTechId] != 2)
+        (techStatusRows[nationSlot].techStatusByTechId[secondaryPrerequisiteTechId] != 2)
             ? secondaryPrerequisiteTechId
             : 0;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005b0b30
-void TTechMgr::ApplyTechItemPurchaseCostAndState(int slot, int nationIndex) {
-  g_apNationStates[nationIndex]->AddToTreasury(-g_anTechItemPurchaseCostBySlot_0066aae8[slot]);
-  orderCapRows277[nationIndex].techStatusByTechId[slot] = 1;
+void TTechMgr::PurchaseTech(int slot, int nationIndex) {
+  g_apNationStates[nationIndex]->AddToTreasury(-g_anTechItemPurchaseCostBySlot[slot]);
+  techStatusRows[nationIndex].techStatusByTechId[slot] = 1;
   capRowsE4a6[nationIndex].completionYearOffsetByTechId[slot] =
       static_cast<short>(g_pSimMgr->economicTurn / 4);
 }
 
 // FUNCTION: IMPERIALISM 0x005b0bb0
-void TTechMgr::RefundTechItemPurchaseCostAndClearState(int slot, int nationIndex) {
-  g_apNationStates[nationIndex]->AddToTreasury(g_anTechItemPurchaseCostBySlot_0066aae8[slot]);
-  orderCapRows277[nationIndex].techStatusByTechId[slot] = 0;
+void TTechMgr::CancelPurchase(int slot, int nationIndex) {
+  g_apNationStates[nationIndex]->AddToTreasury(g_anTechItemPurchaseCostBySlot[slot]);
+  techStatusRows[nationIndex].techStatusByTechId[slot] = 0;
   capRowsE4a6[nationIndex].completionYearOffsetByTechId[slot] = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x005b0c20
 short TTechMgr::GetNextNewAdvance(short nationSlot) {
-  for (int techId = 0; techId < 0x1d; ++techId) {
-    if (orderCapRows277[nationSlot].techStatusByTechId[techId] == 1) {
-      HandleAbilityUnlock(techId, nationSlot);
-      return static_cast<short>(techId);
+  for (int techId = 0; techId < 29; ++techId) {
+    if (techStatusRows[nationSlot].techStatusByTechId[techId] == 1) {
+      GeneralActivation(techId, nationSlot);
+      return techId;
     }
   }
   return -1;
 }
 
 // FUNCTION: IMPERIALISM 0x005b0c70
-void TTechMgr::SetCityOrderCapabilityTierScaledValueByIndex(int index, int value) {
+void TTechMgr::SetAdvanceDate(int index, int value) {
   prioritySlots[index] = static_cast<short>(value * 4);
 }
 
 // FUNCTION: IMPERIALISM 0x005b0ca0
-int TTechMgr::GetNationFortLevelCap(int nNationId) {
-  if (orderCapRows277[nNationId].techStatusByTechId[0x16] != 0) {
+int TTechMgr::GetBestFort(int nNationId) {
+  if (techStatusRows[nNationId].techStatusByTechId[0x16] != 0) {
     return 3;
   }
-  return (orderCapRows277[nNationId].techStatusByTechId[0x0b] != 0) + 1;
+  return (techStatusRows[nNationId].techStatusByTechId[0x0b] != 0) + 1;
 }

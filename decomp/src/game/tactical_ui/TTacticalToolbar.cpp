@@ -17,8 +17,6 @@
 #include "game/ui_core/quickdraw_rendering.h"
 #include "game/ui_text_label_helpers_decls.h"
 
-void LoadUiStringAndDispatchSharedMessageCommand(short group, short index, TView* control);
-
 // FUNCTION: IMPERIALISM 0x0045d390
 TTacticalToolbar::~TTacticalToolbar() {}
 
@@ -28,16 +26,16 @@ IMPLEMENT_DYNCREATE(TTacticalToolbar, TCluster)
 void TTacticalToolbar::DoPostCreate(int arg) {
   TView::DoPostCreate(arg);
 
-  TView* helpControl = ResolveControlByTag(kControlTagHelp);
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x20, helpControl);
-  TView* targControl = ResolveControlByTag(kControlTagTarg);
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x21, targControl);
-  TView* doneControl = ResolveControlByTag(kControlTagDone);
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x22, doneControl);
-  TView* retrControl = ResolveControlByTag(kControlTagRetr);
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x23, retrControl);
-  TView* autoControl = ResolveControlByTag(kControlTagAuto);
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x24, autoControl);
+  TView* helpControl = FindSubView(kControlTagHelp);
+  SetControlString(0x273d, 0x20, helpControl);
+  TView* targControl = FindSubView(kControlTagTarg);
+  SetControlString(0x273d, 0x21, targControl);
+  TView* doneControl = FindSubView(kControlTagDone);
+  SetControlString(0x273d, 0x22, doneControl);
+  TView* retrControl = FindSubView(kControlTagRetr);
+  SetControlString(0x273d, 0x23, retrControl);
+  TView* autoControl = FindSubView(kControlTagAuto);
+  SetControlString(0x273d, 0x24, autoControl);
 
   CString empty1(g_szEmptyString);
   SetControlHoverHelpText(empty1, ownerContext);
@@ -48,12 +46,13 @@ void TTacticalToolbar::DoPostCreate(int arg) {
 // FUNCTION: IMPERIALISM 0x005ac950
 void TTacticalToolbar::Draw(RECT* rectBuffer) {
   (void)rectBuffer; // dead parameter in this override, like the other Draws
-  TQuickDrawBlitSurface* iconStripSurface = g_pMacViewMgr->atlas694[0]->GetBlitSurface();
+  TQuickDrawBlitSurface* iconStripSurface =
+      g_pMacViewMgr->tileOverlayStripWorlds[0]->GetBlitSurface();
 
-  TArmyTacUnit* sideAUnit = static_cast<TArmyTacUnit*>(currentUnit8C);
-  if (sideAUnit != nullptr) {
-    int qualityPercent = sideAUnit->sourceUnit38->experiencePercent;
-    short barWidth = static_cast<short>(sideAUnit->qualityLevel10) * 0xb;
+  TArmyTacUnit* sideAUnit = static_cast<TArmyTacUnit*>(currentUnit);
+  if (sideAUnit != NULL) {
+    int qualityPercent = sideAUnit->sourceUnit->experiencePercent;
+    short barWidth = static_cast<short>(sideAUnit->qualityLevel) * 11;
     if (qualityPercent % 100 > 0x31) {
       barWidth += 5;
     }
@@ -69,9 +68,9 @@ void TTacticalToolbar::Draw(RECT* rectBuffer) {
   }
 
   TArmyTacUnit* sideBUnit = otherSideCurrentUnit;
-  if (sideBUnit != nullptr) {
-    short barWidth = static_cast<short>(sideBUnit->qualityLevel10) * 0xb;
-    int qualityPercent = sideBUnit->sourceUnit38->experiencePercent;
+  if (sideBUnit != NULL) {
+    short barWidth = static_cast<short>(sideBUnit->qualityLevel) * 11;
+    int qualityPercent = sideBUnit->sourceUnit->experiencePercent;
     if (qualityPercent % 100 > 0x31) {
       barWidth += 5;
     }
@@ -88,13 +87,12 @@ void TTacticalToolbar::Draw(RECT* rectBuffer) {
 }
 
 // FUNCTION: IMPERIALISM 0x005acb50
-void TTacticalToolbar::UpdateTacticalCurrentUnitControlAndDialogLabel(TTacticalUnit* unit) {
-  currentUnit8C = unit;
-  TPicture* currControl = static_cast<TPicture*>(ResolveControlByTag(kControlTagCurr));
+void TTacticalToolbar::ShowCurrentUnit(TTacticalUnit* unit) {
+  currentUnit = unit;
+  TPicture* currControl = static_cast<TPicture*>(FindSubView(kControlTagCurr));
   currControl->AssertValid();
   if (unit != 0) {
-    currControl->SetPictureRsrcID(
-        static_cast<short>(unit->unitTypeC * 2 + 0xf1e + unit->side20), 1);
+    currControl->SetPictureRsrcID(static_cast<short>(unit->unitType * 2 + 0xf1e + unit->side), 1);
     currControl->Show(1, 1);
   } else {
     currControl->Show(0, 1);
@@ -108,20 +106,18 @@ void TTacticalToolbar::UpdateTacticalCurrentUnitControlAndDialogLabel(TTacticalU
   CString unitName;
   if (unit != 0) {
     unit->AssertValid();
-    unitName = static_cast<TArmyTacUnit*>(unit)->sourceUnit38->name24;
+    unitName = static_cast<TArmyTacUnit*>(unit)->sourceUnit->name;
   }
-  AssignSharedStringToTaggedControlAndProcessState(static_cast<const char*>(unitName),
-                                                   kControlTagDialog);
+  SetTaggedControlText(static_cast<const char*>(unitName), kControlTagDialog);
 }
 
 // FUNCTION: IMPERIALISM 0x005acc90
 void TTacticalToolbar::UpdateTacticalOtherSideUnitControl(TArmyTacUnit* unit) {
   otherSideCurrentUnit = unit;
-  TPicture* tpicControl = static_cast<TPicture*>(ResolveControlByTag(kControlTagTpic));
+  TPicture* tpicControl = static_cast<TPicture*>(FindSubView(kControlTagTpic));
   tpicControl->AssertValid();
   if (unit != 0) {
-    tpicControl->SetPictureRsrcID(
-        static_cast<short>(unit->unitTypeC * 2 + 0xf1e + unit->side20), 1);
+    tpicControl->SetPictureRsrcID(static_cast<short>(unit->unitType * 2 + 0xf1e + unit->side), 1);
     tpicControl->Show(1, 1);
   } else {
     tpicControl->Show(0, 1);
@@ -137,39 +133,39 @@ void TTacticalToolbar::UpdateTacticalOtherSideUnitControl(TArmyTacUnit* unit) {
 // FUNCTION: IMPERIALISM 0x005acd60
 void TTacticalToolbar::SetActionMode(int mode) {
   if (mode == 0) {
-    TView* targControl = ResolveControlByTag(kControlTagTarg);
+    TView* targControl = FindSubView(kControlTagTarg);
     targControl->AssertValid();
     targControl->Show(0, 1);
     targControl->ViewEnable(0, 1);
-    TPicture* doneControl = static_cast<TPicture*>(ResolveControlByTag(kControlTagDone));
+    TPicture* doneControl = static_cast<TPicture*>(FindSubView(kControlTagDone));
     doneControl->AssertValid();
     doneControl->SetPictureRsrcID(0xed4, 1);
-    TPicture* retrControl = static_cast<TPicture*>(ResolveControlByTag(kControlTagRetr));
+    TPicture* retrControl = static_cast<TPicture*>(FindSubView(kControlTagRetr));
     retrControl->AssertValid();
     retrControl->SetPictureRsrcID(0xed2, 1);
-    TView* autoControl = ResolveControlByTag(kControlTagAuto);
+    TView* autoControl = FindSubView(kControlTagAuto);
     autoControl->AssertValid();
     autoControl->Show(0, 1);
     autoControl->ViewEnable(0, 1);
-    LoadUiStringAndDispatchSharedMessageCommand(0x273d, 0x2e, ResolveControlByTag(kControlTagDone));
-    LoadUiStringAndDispatchSharedMessageCommand(0x273d, 0x2f, ResolveControlByTag(kControlTagRetr));
+    SendStringCommand(0x273d, 0x2e, FindSubView(kControlTagDone));
+    SendStringCommand(0x273d, 0x2f, FindSubView(kControlTagRetr));
   } else {
-    TView* targControl = ResolveControlByTag(kControlTagTarg);
+    TView* targControl = FindSubView(kControlTagTarg);
     targControl->AssertValid();
     targControl->Show(1, 1);
     targControl->ViewEnable(1, 1);
-    TPicture* doneControl = static_cast<TPicture*>(ResolveControlByTag(kControlTagDone));
+    TPicture* doneControl = static_cast<TPicture*>(FindSubView(kControlTagDone));
     doneControl->AssertValid();
     doneControl->SetPictureRsrcID(0xece, 1);
-    TPicture* retrControl = static_cast<TPicture*>(ResolveControlByTag(kControlTagRetr));
+    TPicture* retrControl = static_cast<TPicture*>(FindSubView(kControlTagRetr));
     retrControl->AssertValid();
     retrControl->SetPictureRsrcID(0xed0, 1);
-    TView* autoControl = ResolveControlByTag(kControlTagAuto);
+    TView* autoControl = FindSubView(kControlTagAuto);
     autoControl->AssertValid();
     autoControl->Show(1, 1);
     autoControl->ViewEnable(1, 1);
-    LoadUiStringAndDispatchSharedMessageCommand(0x273d, 0x22, ResolveControlByTag(kControlTagDone));
-    LoadUiStringAndDispatchSharedMessageCommand(0x273d, 0x23, ResolveControlByTag(kControlTagRetr));
+    SendStringCommand(0x273d, 0x22, FindSubView(kControlTagDone));
+    SendStringCommand(0x273d, 0x23, FindSubView(kControlTagRetr));
   }
 }
 
@@ -182,10 +178,10 @@ void TTacticalToolbar::DoEvent(int commandId, TEventHandler* sourceHandler, TEve
     case kControlTagAuto:
     case kControlTagRetr:
     case kControlTagTarg:
-      battle88->HandleTacticalBattleCommandTag(tag);
+      battle->HandleTacticalBattleCommandTag(tag);
       break;
     case kControlTagHelp:
-      g_pHelpMgr->SelectAndActivatePendingEventForCurrentView();
+      g_pHelpMgr->ShowLatestHelp();
       break;
     default:
       break;

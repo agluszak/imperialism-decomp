@@ -4,7 +4,9 @@ mod buildings;
 mod production;
 mod state;
 
-pub use buildings::{CityFacilitySlot, IndustryCapabilitySlot, IndustryCapabilityTable};
+pub use buildings::{
+    CityFacilitySlot, FacilityExpansion, IndustryCapabilitySlot, IndustryCapabilityTable,
+};
 pub use production::{
     CIVILIAN_RESOURCE_SPECIALTIES, CityOrderId, CityOrderUpdate, CityOrders, ExpandableFacility,
     ExpansionOrderTable, ItemInputs, ItemOrderTable, ManufacturedItem, MilitaryRecruitOrderState,

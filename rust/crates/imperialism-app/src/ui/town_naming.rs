@@ -1,16 +1,16 @@
 use crate::ui::generated;
 use crate::ui::retail::{RetailTree, retail_text_color, retail_text_style};
 use crate::ui::retail_resources::ResourceKindRetailResources;
-use crate::ui::session::apply_turn_stop;
+use crate::ui::session::TurnNavigation;
 use crate::ui::window::{bind_modal_keys, spawn_modal_window};
 use crate::ui::{GameSession, RetailUiAssets};
 use crate::{AppState, RetailAssetsResource};
 use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
-use bevy::text::EditableText;
+use bevy::text::{EditableText, EditableTextFilter};
 use bevy::ui_widgets::{Activate, SelectAllOnFocus};
 use imperialism_core::ResourceTable;
-use imperialism_formats::fourcc;
+use imperialism_formats::{TOWN_NAME_LENGTH, fourcc, is_town_name_character, normalize_town_name};
 
 const ROW_HEIGHT: i32 = 0x20;
 
@@ -86,10 +86,11 @@ fn bind_town_naming(
         TownNameField,
         AutoFocus,
         SelectAllOnFocus,
+        EditableTextFilter::new(is_town_name_character),
         EditableText {
-            max_characters: Some(16),
+            max_characters: Some(TOWN_NAME_LENGTH),
             allow_newlines: false,
-            ..EditableText::new(suggestion)
+            ..EditableText::new(normalize_town_name(&suggestion))
         },
     ));
     spawn_resource_rows(
@@ -127,24 +128,21 @@ fn town_resource_row(row: i32, icon: Handle<Image>, amount: i16) -> impl Scene {
             width: px(0xdc), height: px(0x10),
         }
         Children [
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0), top: px(0), width: px(31), height: px(23),
-                }
-                template(move |_context| Ok(ImageNode::new(icon.clone())))
-                Pickable::IGNORE
-            ),
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0x28), top: px(0), width: px(0xb0), height: px(0x10),
-                }
-                template(move |_context| Ok(Text::new(amount.to_string())))
-                retail_text_style(3, 0, 10, -2)
-                retail_text_color(0)
-                Pickable::IGNORE
-            )
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0), top: px(0), width: px(31), height: px(23),
+            }
+            template(move |_context| Ok(ImageNode::new(icon.clone())))
+            Pickable::IGNORE
+            --
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0x28), top: px(0), width: px(0xb0), height: px(0x10),
+            }
+            template(move |_context| Ok(Text::new(amount.to_string())))
+            @retail_text_style(3, 0, 10, -2)
+            @retail_text_color(0)
+            Pickable::IGNORE
         ]
     }
 }
@@ -153,9 +151,15 @@ fn commit_town_name(
     _activate: On<Activate>,
     field: Single<&EditableText, With<TownNameField>>,
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
-    session.game.name_pending_town(field.value().to_string());
+    if navigation.is_leaving_screen() {
+        return;
+    }
+    let name = normalize_town_name(&field.value().to_string());
+    if !session.game.name_pending_town(name) {
+        return;
+    }
     let stop = session.game.advance_turn();
-    apply_turn_stop(stop, &mut next_state);
+    navigation.apply(&mut session.game, stop);
 }

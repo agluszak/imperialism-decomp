@@ -86,13 +86,12 @@ impl GameState {
         };
         if let Some(continuation) = self.resume_navy_orders(continuation) {
             self.continuation = crate::turn_flow::TurnContinuation::NavalBattle(continuation);
-            return crate::TurnStop::NavalBattle;
         }
         self.advance_turn()
     }
 
     pub(crate) fn give_navy_mission_orders(&mut self, mission: MissionId) {
-        let Some(navy) = navy_state(&self.missions[&mission].data) else {
+        let Some(navy) = self.missions[&mission].data.navy() else {
             return;
         };
         let nation = self.missions[&mission].nation;
@@ -101,7 +100,7 @@ impl GameState {
         let mut port = navy.resolved_port_zone;
         let ships: Vec<ShipId> = navy.ships.keys().copied().collect();
         let kind = navy_action_kind(&self.missions[&mission].data);
-        if let Some(navy) = navy_state_mut(&mut self.missions[&mission].data) {
+        if let Some(navy) = self.missions[&mission].data.navy_mut() {
             for selected in navy.ships.values_mut() {
                 *selected = false;
             }
@@ -115,7 +114,7 @@ impl GameState {
             } else {
                 self.safest_nearby_zone(target, nation)
             };
-            if let Some(navy) = navy_state_mut(&mut self.missions[&mission].data) {
+            if let Some(navy) = self.missions[&mission].data.navy_mut() {
                 navy.resolved_port_zone = port;
             }
         }
@@ -173,7 +172,7 @@ impl GameState {
 
     pub(crate) fn assign_unassigned_ships_to_navy_missions(&mut self, nation: NationId) {
         while let Some(mission_id) = self.missions.iter().find_map(|(&id, mission)| {
-            (mission.nation == nation && !mission.held && navy_state(&mission.data).is_some())
+            (mission.nation == nation && !mission.held && mission.data.navy().is_some())
                 .then_some(id)
         }) {
             let assigned = assigned_navy_ships(&self.missions);
@@ -185,7 +184,7 @@ impl GameState {
             if let Some(navy) = self
                 .missions
                 .get_mut(&mission_id)
-                .and_then(|mission| navy_state_mut(&mut mission.data))
+                .and_then(|mission| mission.data.navy_mut())
             {
                 navy.ships.insert(ship, false);
             } else {
@@ -497,6 +496,72 @@ impl GameState {
 
     fn finish_carry_out_navy_orders(&mut self) {
         self.clear_all_transient_navy_orders();
+        self.update_naval_occupants();
+    }
+
+    /// `TOcean::UpdateOccupants` rebuilds fleet markers after movement and losses.
+    fn update_naval_occupants(&mut self) {
+        let player = self.turn.active_nation;
+        let mut occupants = vec![0_u32; self.ocean.zones.len()];
+        for ship in self.ships.values() {
+            if let Some(mask) = occupants.get_mut(usize::from(ship.location.get())) {
+                *mask |= 1 << ship.nation.get();
+            }
+        }
+        for tile in &mut self.map.tiles[..] {
+            match tile.action.map(TileAction::retail) {
+                // Indexed invasion markers refer to individual orders, independent of zone visibility.
+                Some(7..=13) if tile.invasion_force_index.is_none() => tile.action = None,
+                Some(marker @ 14..=21) => tile.action = TileAction::try_from_retail(-marker),
+                _ => {}
+            }
+        }
+        for (index, mask) in occupants.into_iter().enumerate().rev() {
+            let zone = OceanZoneId::new(index as u16);
+            let area = self.zone(zone);
+            if mask & (1 << player.get()) == 0
+                && !area
+                    .secondary_neighbors
+                    .iter()
+                    .any(|&province| self.map.provinces[province].owner() == Some(player))
+            {
+                continue;
+            }
+            let center = area.target_tile;
+            self.refresh_zone_focus(zone, player);
+            let Some(center) = center else {
+                continue;
+            };
+            for offset in 1..MajorNationId::COUNT {
+                let slot = (player.get() + offset) % MajorNationId::COUNT;
+                if mask & (1 << slot) != 0
+                    && let Some(tile) = self.fleet_marker_tile(center)
+                {
+                    self.map[tile].action = TileAction::try_from_retail(7 + i16::from(slot));
+                    self.map[tile].invasion_force_index = None;
+                }
+            }
+        }
+    }
+
+    /// `TZone::PickIngotTile` visits the center, then +1, -1, +2, -2, ...
+    fn fleet_marker_tile(&self, center: TileId) -> Option<TileId> {
+        (0..TileId::COUNT)
+            .flat_map(|offset| {
+                [
+                    center.get().checked_sub(offset),
+                    center.get().checked_add(offset + 1),
+                ]
+            })
+            .flatten()
+            .filter_map(TileId::try_new)
+            .find(|&tile| {
+                self.map[tile].action.is_none()
+                    && self.map[tile]
+                        .owner_nation
+                        .and_then(TileOwnerTag::ocean_zone)
+                        .is_some()
+            })
     }
 
     fn navy_outer_matches(&self, pass: NavyPass, force: TaskForceId) -> bool {
@@ -626,15 +691,7 @@ impl GameState {
             if other * 100 < weight[inner_force.aggression] * this || inner_force.defeated {
                 return false;
             }
-            let worst = outer_force
-                .ships
-                .iter()
-                .filter_map(|(&child, &selected)| selected.then_some(child))
-                .map(|child| {
-                    descriptor_weight(self.ship(child).expect("task-force ship exists").ship_type)
-                })
-                .min()
-                .unwrap_or(0);
+            let worst = self.slowest_selected_speed(outer_force).unwrap_or(0);
             if self.rng.next_crt_rand() % 100 < (worst + 5) * 10 - self.task_force_deci_speed(inner)
             {
                 self.task_forces
@@ -646,15 +703,7 @@ impl GameState {
             return true;
         }
         if other * 100 < weight[inner_force.aggression] * this {
-            let worst = inner_force
-                .ships
-                .iter()
-                .filter_map(|(&child, &selected)| selected.then_some(child))
-                .map(|child| {
-                    descriptor_weight(self.ship(child).expect("task-force ship exists").ship_type)
-                })
-                .min()
-                .unwrap_or(0);
+            let worst = self.slowest_selected_speed(inner_force).unwrap_or(0);
             if self.rng.next_crt_rand() % 100 < (worst + 5) * 10 - self.task_force_deci_speed(outer)
             {
                 self.task_forces
@@ -667,8 +716,7 @@ impl GameState {
         true
     }
 
-    /// Retail `TNavyMgr::ResolveStrategicBattle`, used when neither force belongs
-    /// to the active nation. The tactical view is only a player-facing boundary.
+    /// Retail `TNavyMgr::ResolveStrategicBattle` resolves AI and unattended player battles.
     fn resolve_strategic_naval_battle(&mut self, left_id: TaskForceId, right_id: TaskForceId) {
         let (Some(left), Some(right)) = (self.task_force(left_id), self.task_force(right_id))
         else {
@@ -709,17 +757,17 @@ impl GameState {
         let left_threshold = thresholds[left.aggression];
         let right_threshold = thresholds[right.aggression];
         let mut tier = max_tier;
-        let mut unreachable = false;
-
-        loop {
+        let (left_lost, right_lost) = loop {
             let left_bucket = self.task_force_admiral_experience_bucket(left_id);
             let right_bucket = self.task_force_admiral_experience_bucket(right_id);
             let (left_best_tier, left_ratio) =
                 self.best_naval_tier_ratio(left_id, right_id, max_tier, left_bucket, right_bucket);
             let (right_best_tier, right_ratio) =
                 self.best_naval_tier_ratio(right_id, left_id, max_tier, right_bucket, left_bucket);
-            let left_adjust = tier_adjust(left_best_tier, left_ratio, tier, left_threshold);
-            let right_adjust = tier_adjust(right_best_tier, right_ratio, tier, right_threshold);
+            let left_withdraws = left_ratio < left_threshold;
+            let right_withdraws = right_ratio < right_threshold;
+            let left_adjust = tier_adjust(left_best_tier, tier, left_withdraws);
+            let right_adjust = tier_adjust(right_best_tier, tier, right_withdraws);
             let left_weight =
                 (left_bucket + 10) * self.task_force_active_average_weight_x10(left_id);
             let right_weight =
@@ -733,50 +781,36 @@ impl GameState {
             }
             tier = tier.max(1);
             if tier > max_tier {
-                unreachable = true;
-                break;
+                break (left_withdraws, right_withdraws);
             }
 
             let left_eligible = self.task_force_count_at_or_above_tier(left_id, tier);
             let right_eligible = self.task_force_count_at_or_above_tier(right_id, tier);
             let left_count = self.task_forces[&left_id].ships.len();
             let right_count = self.task_forces[&right_id].ships.len();
-            self.apply_naval_attrition(
-                left_id,
-                left_ratio,
-                right_eligible.min(left_count),
-                left_count,
-            );
-            self.apply_naval_attrition(
-                right_id,
-                right_ratio,
-                left_eligible.min(right_count),
-                right_count,
-            );
+            // Both volleys use the opposing firepower at the chosen tier before losses.
+            let left_power = self.task_force_firepower(left_id, tier, left_bucket);
+            let right_power = self.task_force_firepower(right_id, tier, right_bucket);
+            self.apply_naval_attrition(left_id, right_power, right_eligible.min(left_count));
+            self.apply_naval_attrition(right_id, left_power, left_eligible.min(right_count));
             self.prune_sunk_force_ships(left_id);
             self.prune_sunk_force_ships(right_id);
             self.elect_task_force_flagship(left_id);
             self.elect_task_force_flagship(right_id);
-            if self.task_forces[&left_id].ships.is_empty()
-                || self.task_forces[&right_id].ships.is_empty()
-            {
-                break;
+            let left_empty = self.task_forces[&left_id].ships.is_empty();
+            let right_empty = self.task_forces[&right_id].ships.is_empty();
+            if left_empty || right_empty {
+                break (left_empty, right_empty);
             }
-        }
-
-        let left_empty = self.task_forces[&left_id].ships.is_empty();
-        let right_empty = self.task_forces[&right_id].ships.is_empty();
-        report.participant = if !unreachable && left_empty != right_empty {
-            Some(if left_empty {
-                BattleReportSideSlot::Right
-            } else {
-                BattleReportSideSlot::Left
-            })
-        } else {
-            None
         };
-        if !unreachable && left_empty != right_empty {
-            let (loser, winner, loser_start) = if left_empty {
+
+        report.participant = match (left_lost, right_lost) {
+            (true, false) => Some(BattleReportSideSlot::Right),
+            (false, true) => Some(BattleReportSideSlot::Left),
+            _ => None,
+        };
+        if let Some(winning_side) = report.participant {
+            let (loser, winner, loser_start) = if winning_side == BattleReportSideSlot::Right {
                 (left_id, right_id, left_start)
             } else {
                 (right_id, left_id, right_start)
@@ -877,8 +911,9 @@ impl GameState {
             .map_or(0, |admiral| i32::from(admiral.experience / 100))
     }
 
-    fn task_force_power_at_or_above_tier(&self, force: TaskForceId, tier: i32) -> f32 {
-        self.task_force(force)
+    fn task_force_firepower(&self, force: TaskForceId, tier: i32, admiral_bucket: i32) -> f32 {
+        let power = self
+            .task_force(force)
             .expect("battle task force exists")
             .ships
             .iter()
@@ -889,7 +924,8 @@ impl GameState {
                     (i32::from(ship.experience / 100) + descriptor.resolve_weight * 10 + 5) / 10,
                 )
             })
-            .sum::<i32>() as f32
+            .sum::<i32>();
+        power as f32 * (1.0 + admiral_bucket as f32 * 0.1)
     }
 
     fn best_naval_tier_ratio(
@@ -903,10 +939,8 @@ impl GameState {
         let mut best_tier = 0;
         let mut best_ratio = 0.0_f32;
         for tier in 1..=max_tier {
-            let power =
-                self.task_force_power_at_or_above_tier(force, tier) * (1.0 + bucket as f32 * 0.1);
-            let other_power = self.task_force_power_at_or_above_tier(other, tier)
-                * (1.0 + other_bucket as f32 * 0.1);
+            let power = self.task_force_firepower(force, tier, bucket);
+            let other_power = self.task_force_firepower(other, tier, other_bucket);
             let ratio = power / other_power;
             if ratio > best_ratio {
                 best_tier = tier;
@@ -950,13 +984,7 @@ impl GameState {
             .count()
     }
 
-    fn apply_naval_attrition(
-        &mut self,
-        force: TaskForceId,
-        favor_ratio: f32,
-        target: usize,
-        current_count: usize,
-    ) {
+    fn apply_naval_attrition(&mut self, force: TaskForceId, incoming_power: f32, target: usize) {
         if target == 0 {
             return;
         }
@@ -965,6 +993,8 @@ impl GameState {
             .expect("battle task force exists")
             .ships
             .clone();
+        let current_count = ships.len();
+        let power_per_ship = incoming_power / target as f32;
         let mut selected = 0;
         while selected < target {
             for (&child, _) in &ships {
@@ -978,11 +1008,12 @@ impl GameState {
                     let roll =
                         self.rng.next_crt_rand() % 100 + self.rng.next_crt_rand() % 100 + 100;
                     let ship = self.ship_mut(child).expect("task-force ship exists");
+                    let armor = NAVY_DESCRIPTORS[ship.ship_type].task_force_weight;
                     let damage = (0.5
-                        - NAVY_DESCRIPTORS[ship.ship_type].task_force_weight as f32
-                            * (roll as f32 * 0.005)
-                            * favor_ratio
-                            * -0.01) as i16;
+                        + f64::from(armor)
+                            * (f64::from(roll) * 0.005)
+                            * f64::from(power_per_ship)
+                            * 0.01) as i16;
                     ship.strength -= damage;
                 }
             }
@@ -1092,18 +1123,20 @@ impl GameState {
         ships: &[ShipId],
         location: OceanZoneId,
     ) -> Option<TaskForceId> {
-        if let Some(existing) =
-            navy_state(&self.missions[&mission].data).and_then(|navy| navy.task_force)
+        if let Some(existing) = self.missions[&mission]
+            .data
+            .navy()
+            .and_then(|navy| navy.task_force)
             && self
                 .task_force(existing)
                 .is_some_and(|force| force.location != location)
         {
             self.free_task_force(existing);
-            if let Some(navy) = navy_state_mut(&mut self.missions[&mission].data) {
-                navy.task_force = None;
-            }
         }
-        let mut force = navy_state(&self.missions[&mission].data).and_then(|navy| navy.task_force);
+        let mut force = self.missions[&mission]
+            .data
+            .navy()
+            .and_then(|navy| navy.task_force);
         for &ship in ships {
             if !self
                 .ship(ship)
@@ -1117,7 +1150,7 @@ impl GameState {
                 self.reassign_ship_to_force(ship, force);
             }
         }
-        if let Some(navy) = navy_state_mut(&mut self.missions[&mission].data) {
+        if let Some(navy) = self.missions[&mission].data.navy_mut() {
             navy.task_force = force;
         }
         force
@@ -1225,16 +1258,7 @@ impl GameState {
             return;
         };
         let location = force_state.location;
-        let mut min_weight = 10_000;
-        for (&ship, &selected) in &force_state.ships {
-            if !selected {
-                continue;
-            }
-            if let Some(ship) = self.ship(ship) {
-                min_weight = min_weight.min(descriptor_weight(ship.ship_type));
-            }
-        }
-        let hops = if min_weight < 10_000 { min_weight } else { 0 };
+        let hops = self.slowest_selected_speed(force_state).unwrap_or(0);
         let distances = self.zone_hop_distances_from(destination);
         let mut current = location;
         for _ in 0..hops {
@@ -1315,7 +1339,7 @@ impl GameState {
                 location,
                 nation,
                 defeated: false,
-                ingot_tile: -1,
+                order_marker: None,
                 flagship: Some(ship),
                 ships: [(ship, true)].into_iter().collect(),
             },
@@ -1434,25 +1458,31 @@ impl GameState {
         }
     }
 
-    pub(super) fn free_task_force(&mut self, force: TaskForceId) {
-        if !self.task_forces.contains_key(&force) {
+    pub(crate) fn free_task_force(&mut self, force: TaskForceId) {
+        let Some(removed) = self.task_forces.shift_remove(&force) else {
             return;
+        };
+        // `TTaskForce::Free` calls `TOcean::ForgetForce` after detaching the ships.
+        if removed.nation == self.turn.active_nation {
+            if let Some(tile) = removed.order_marker {
+                self.map[tile].action = None;
+            }
+            self.refresh_zone_focus(removed.location, removed.nation);
         }
         for mission in self.missions.values_mut() {
-            if let Some(navy) = navy_state_mut(&mut mission.data)
+            if let Some(navy) = mission.data.navy_mut()
                 && navy.task_force == Some(force)
             {
                 navy.task_force = None;
             }
         }
-        self.task_forces.shift_remove(&force);
     }
 }
 
-fn tier_adjust(best_tier: i32, ratio: f32, candidate: i32, threshold: f32) -> i32 {
+fn tier_adjust(best_tier: i32, candidate: i32, withdraws: bool) -> i32 {
     if best_tier < candidate {
         -1
-    } else if ratio >= threshold || best_tier > candidate {
+    } else if withdraws || best_tier > candidate {
         1
     } else {
         0
@@ -1460,7 +1490,7 @@ fn tier_adjust(best_tier: i32, ratio: f32, candidate: i32, threshold: f32) -> i3
 }
 
 fn remove_mission_ship_id(data: &mut MissionData, removed: ShipId) {
-    let Some(navy) = navy_state_mut(data) else {
+    let Some(navy) = data.navy_mut() else {
         return;
     };
     if navy.selected_ship == Some(removed) {
@@ -1505,12 +1535,50 @@ mod tests {
                 location,
                 nation,
                 defeated: false,
-                ingot_tile: -1,
+                order_marker: None,
                 flagship: Some(ship),
                 ships: [(ship, true)].into_iter().collect(),
             },
         );
         (ship, force)
+    }
+
+    #[test]
+    fn fleet_markers_follow_visible_survivors_and_retire_with_their_orders() {
+        let mut state = game_state();
+        let sea = OceanZoneId::new(0);
+        let center = TileId::new(300);
+        let nearby = TileId::new(301);
+        let invasion = TileId::new(302);
+        state.map[invasion].action = TileAction::try_from_retail(10);
+        state.map[invasion].invasion_force_index = Some(0);
+        state.ocean.zones.push(ZoneKind::Zone(Zone {
+            target_tile: Some(center),
+            ..Zone::default()
+        }));
+        for tile in [center, nearby] {
+            state.map[tile].owner_nation = Some(TileOwnerTag::from_ocean_zone(sea));
+        }
+        let player = state.turn.active_nation;
+        let (ship, force) = encounter_force(&mut state, player, sea, TaskForceOrder::Patrol);
+        state.task_forces[&force].order_marker = Some(center);
+        state.map[center].action = TileAction::try_from_retail(5);
+        let foreign = NationId::new(2);
+        encounter_force(&mut state, foreign, sea, TaskForceOrder::Blockade);
+
+        state.finish_carry_out_navy_orders();
+        assert_eq!(state.map[center].action, TileAction::try_from_retail(5));
+        assert_eq!(
+            state.navy_map_action(nearby, None, None),
+            NavyMapAction::Intelligence(foreign)
+        );
+
+        state.remove_ship_completely(ship);
+        state.finish_carry_out_navy_orders();
+        assert_eq!(state.map[center].action, None);
+        assert_eq!(state.map[nearby].action, None);
+        assert_eq!(state.map[invasion].action, TileAction::try_from_retail(10));
+        assert_eq!(state.map[invasion].invasion_force_index, Some(0));
     }
 
     #[test]
@@ -1612,7 +1680,9 @@ mod tests {
         assert!(state.task_forces.contains_key(&survivor));
         assert_eq!(state.task_force_of_ship(survivor_ship), Some(survivor));
         assert_eq!(
-            navy_state(&state.missions[&mission].data)
+            state.missions[&mission]
+                .data
+                .navy()
                 .expect("navy mission")
                 .task_force,
             Some(survivor)
@@ -1634,6 +1704,12 @@ mod tests {
         );
         let replacement = state.create_task_force(OceanZoneId::new(2), nation, ship);
         assert_ne!(replacement, removed);
+
+        state.remove_mission(mission);
+        assert!(state.ship(survivor_ship).is_some());
+        assert_eq!(state.task_force_of_ship(survivor_ship), None);
+        assert!(!state.task_forces.contains_key(&survivor));
+        assert!(state.task_forces.contains_key(&replacement));
     }
 
     #[test]
@@ -1921,7 +1997,7 @@ mod tests {
             state.admirals.values().nth(3).map(|admiral| admiral.ship),
             Some(None)
         );
-        let navy = navy_state(&state.missions[&mission].data).expect("navy mission");
+        let navy = state.missions[&mission].data.navy().expect("navy mission");
         assert_eq!(navy.selected_ship, Some(ships[2]));
         assert_eq!(
             navy.ships.keys().copied().collect::<Vec<_>>(),

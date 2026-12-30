@@ -19,7 +19,7 @@
 
 // FUNCTION: IMPERIALISM 0x0043d840
 TStatusPicture::TStatusPicture() {
-  comparisonMode90 = -1;
+  comparisonMode = -1;
 }
 
 // FUNCTION: IMPERIALISM 0x0043d8a0
@@ -33,8 +33,8 @@ void TStatusPicture::DoPostCreate(int arg) {
 
   unsigned int pictureTag = kControlTagArmyPlacardFirst; // 'pic0'
   int rowY = 0x50;
-  for (unsigned int nationSlot = 0; nationSlot < 7; ++nationSlot) {
-    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(nationSlot)) != 0) {
+  for (unsigned int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
+    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(nationSlot))) {
       TPicture* picture = new TPicture();
       int offsetLayout[2] = {0x71, rowY};
       int sizeLayout[2] = {0x23, 0x34};
@@ -47,19 +47,18 @@ void TStatusPicture::DoPostCreate(int arg) {
   }
 
   for (unsigned int tabIndex = 0; tabIndex < 10; ++tabIndex) {
-    TView* tabControl = ResolveControlByTag(kControlTagTab0 + tabIndex); // 'tab0'-'tab9'
-    LoadUiStringByGroupAndIndexToControlObject(0x2757, static_cast<short>(tabIndex + 9),
-                                               tabControl);
+    TView* tabControl = FindSubView(kControlTagTab0 + tabIndex); // 'tab0'-'tab9'
+    SetControlString(0x2757, static_cast<short>(tabIndex + 9), tabControl);
   }
-  ApplySharedStringToGlobalControlTag(g_pStatusPictureMainSharedText_00668b88, kControlTagMain);
-  LoadUiStringByGroupAndIndexToControlObject(0x2730, 0xd, ResolveControlByTag(kControlTagEnd));
-  LoadUiStringByGroupAndIndexToControlObject(0x2730, 3, ResolveControlByTag(kControlTagQuer));
+  ApplySharedStringToGlobalControlTag(g_pStatusPictureMainSharedText, kControlTagMain);
+  SetControlString(0x2730, 0xd, FindSubView(kControlTagEnd));
+  SetControlString(0x2730, 3, FindSubView(kControlTagQuer));
 
-  comparisonMode90 = 0;
+  comparisonMode = 0;
   RefreshControl();
   CalcStandardGraph();
 
-  TInfoBarText* cursControl = static_cast<TInfoBarText*>(ResolveControlByTag(kControlTagCurs));
+  TInfoBarText* cursControl = static_cast<TInfoBarText*>(FindSubView(kControlTagCurs));
   g_pCursorControlPanel = cursControl;
   cursControl->AssertValid();
   cursControl->InitializeMapHintTextStyleAndThemeFlags(0x2b6c, 0x2b67);
@@ -67,13 +66,13 @@ void TStatusPicture::DoPostCreate(int arg) {
 
 // FUNCTION: IMPERIALISM 0x005941e0
 void TStatusPicture::SwitchStatusMode(int comparisonMode) {
-  comparisonMode90 = comparisonMode;
+  this->comparisonMode = comparisonMode;
   RefreshControl();
   if (comparisonMode == 0) {
     CalcStandardGraph();
     return;
   }
-  RecomputeNationComparisonValuesAndNormalizeScale();
+  CalcCouncilGraph();
 }
 
 // FUNCTION: IMPERIALISM 0x005942f0
@@ -81,19 +80,19 @@ void TStatusPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent
   if (commandId == 10) {
     unsigned int tag = sourceHandler->controlTag;
     if (tag >= kControlTagTab0 && tag <= kControlTagTab9) {
-      int newIndex = static_cast<int>(tag - kControlTagTab0);
-      if (newIndex != comparisonMode90) {
-        TView* newTab = ResolveControlByTag(kControlTagTab0 + newIndex);
+      int newIndex = tag - kControlTagTab0;
+      if (newIndex != comparisonMode) {
+        TView* newTab = FindSubView(kControlTagTab0 + newIndex);
         newTab->AssertValid();
         newTab->Show(0, 1);
         static_cast<TView*>(sourceHandler)->AssertValid();
         static_cast<TView*>(sourceHandler)->Show(1, 1);
         g_pSfxPlaybackSystem->PlaySoundEffect(0x13f0, 0, 1);
-        comparisonMode90 = newIndex;
+        comparisonMode = newIndex;
         if (newIndex == 0) {
           CalcStandardGraph();
         } else {
-          RecomputeNationComparisonValuesAndNormalizeScale();
+          CalcCouncilGraph();
         }
       } else if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) {
         // Already-selected tab, shift-held: a debug shortcut into the help-index records.
@@ -109,7 +108,7 @@ void TStatusPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent
           idx = -1;
         }
         if (idx != -1) {
-          g_pHelpMgr->SelectAndActivatePendingEventTypeOffsetFrom1A0B(idx);
+          g_pHelpMgr->ShowPendingHelpFrom(idx);
         }
       }
     }
@@ -122,9 +121,9 @@ void TStatusPicture::Draw(RECT* rectBuffer) {
   TPicture::Draw(rectBuffer);
 
   CString title;
-  g_pSimMgr->GetString(0x2757, static_cast<short>(comparisonMode90) + 8, &title);
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xe, 0x2b6a);
-  short titleWidth = MeasureTextExtentWithCachedQuickDrawStyle(&title);
+  g_pSimMgr->GetString(0x2757, static_cast<short>(comparisonMode) + 8, &title);
+  ApplyTextStyle(0, 0xe, 0x2b6a);
+  short titleWidth = MeasureText(&title);
   SetQuickDrawTextOriginWithContextOffset(0x140 - titleWidth / 2, 0x3c);
   DrawTextWithCachedQuickDrawStyleState(&title);
 
@@ -135,16 +134,16 @@ void TStatusPicture::Draw(RECT* rectBuffer) {
     }
     CString label;
     g_apNationStates[pictureIds[i]]->FormatOverlayTerrainLabelText(&label);
-    ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xc, 0x2b6a);
+    ApplyTextStyle(0, 0xc, 0x2b6a);
     SetQuickDrawTextOriginWithContextOffset(0x9a, rowY - 8);
     DrawTextWithCachedQuickDrawStyleState(&label);
 
-    RECT swatch = {0x98, rowY + 1, static_cast<short>(values94[i]) + 0x98, rowY + 13};
+    RECT swatch = {0x98, rowY + 1, static_cast<short>(values[i]) + 0x98, rowY + 13};
     SetQuickDrawFillColor(0);
-    FillRectWithQuickDrawBrushAndContextOffset(&swatch);
+    FillContextRect(&swatch);
     OffsetRect(&swatch, -1, -1);
-    g_pViewMgr->SetForeColor(static_cast<short>(pictureIds[i]));
-    FillRectWithQuickDrawBrushAndContextOffset(&swatch);
+    g_pViewMgr->SetForeColor(pictureIds[i]);
+    FillContextRect(&swatch);
   }
 }
 
@@ -152,53 +151,52 @@ void TStatusPicture::Draw(RECT* rectBuffer) {
 void TStatusPicture::DrawBar(short rowY, short width, short nationSlot) {
   RECT swatch = {0x98, rowY + 1, width + 0x98, rowY + 13};
   SetQuickDrawFillColor(0);
-  FillRectWithQuickDrawBrushAndContextOffset(&swatch);
+  FillContextRect(&swatch);
   OffsetRect(&swatch, -1, -1);
   g_pViewMgr->SetForeColor(nationSlot);
-  FillRectWithQuickDrawBrushAndContextOffset(&swatch);
+  FillContextRect(&swatch);
 }
 
 // FUNCTION: IMPERIALISM 0x00594900
-void TStatusPicture::RecomputeNationComparisonValuesAndNormalizeScale() {
+void TStatusPicture::CalcCouncilGraph() {
   for (int i = 0; i < 7; ++i) {
-    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(i)) != '\0') {
+    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(i))) {
       TGreatPower* nation = g_apNationStates[i];
-      switch (comparisonMode90) {
+      switch (comparisonMode) {
       case 1:
-        values94[i] = g_pDiplomacyTurnStateManager->comparativePowerRows[i][3] * 3;
+        values[i] = g_pDiplomacyTurnStateManager->comparativePowerRows[i][3] * 3;
         break;
       case 2:
-        values94[i] = g_pDiplomacyTurnStateManager->comparativePowerRows[i][1] * 3;
+        values[i] = g_pDiplomacyTurnStateManager->comparativePowerRows[i][1] * 3;
         break;
       case 3:
-        values94[i] = g_pDiplomacyTurnStateManager->comparativePowerRows[i][0] * 3;
+        values[i] = g_pDiplomacyTurnStateManager->comparativePowerRows[i][0] * 3;
         break;
       case 4:
-        values94[i] = static_cast<int>(nation->merchantCapacity) << 2;
+        values[i] = static_cast<int>(nation->merchantCapacity) << 2;
         break;
       case 5:
-        values94[i] = nation->field910 << 2;
+        values[i] = nation->specialResourceTradeBalance << 2;
         break;
       case 6: {
-        TCity* city = (nation == nullptr) ? nullptr : nation->city;
-        values94[i] = city->rollingItemProductionScore78;
+        TCity* city = (nation == NULL) ? NULL : nation->city;
+        values[i] = city->rollingItemProductionScore;
         break;
       }
       case 7: {
-        TCity* city = (nation == nullptr) ? nullptr : nation->city;
+        TCity* city = (nation == NULL) ? NULL : nation->city;
         TPopulationMgr* stats = city->productionSummary;
         TLaborPool* units = stats->productionSlots;
-        values94[i] =
-            static_cast<short>((units->highSkillCount08 * 2 + units->mediumSkillCount06) * 2 +
-                               stats->extraAt1e + units->lowSkillCount04)
-            << 2;
+        values[i] = static_cast<short>((units->highSkillCount * 2 + units->mediumSkillCount) * 2 +
+                                       stats->powerPlantOutput + units->lowSkillCount)
+                    << 2;
         break;
       }
       case 8:
-        values94[i] = nation->aidAllocationTotal / 10;
+        values[i] = nation->aidAllocationTotal / 10;
         break;
       case 9:
-        values94[i] = (nation == nullptr) ? 0 : static_cast<int>(nation->transportCapacity) << 1;
+        values[i] = (nation == NULL) ? 0 : static_cast<int>(nation->transportCapacity) << 1;
         break;
       default:
         break;
@@ -209,17 +207,16 @@ void TStatusPicture::RecomputeNationComparisonValuesAndNormalizeScale() {
     }
   }
 
-  SortSevenEntriesAndUpdatePictureWidgets();
+  SortByBarLength();
 
   NormalizeAsNeeded();
 }
 
 // FUNCTION: IMPERIALISM 0x00594c00
-void TStatusPicture::SortSevenEntriesAndUpdatePictureWidgets() {
-  int* valOuter = values94;
+void TStatusPicture::SortByBarLength() {
+  int* valOuter = values;
   short* idOuter = pictureIds;
-  int outer = 1;
-  do {
+  for (int outer = 1; outer < 7; ++outer) {
     if (outer < 7) {
       int* valInner = valOuter + 1;
       short* idInner = idOuter + 1;
@@ -235,27 +232,23 @@ void TStatusPicture::SortSevenEntriesAndUpdatePictureWidgets() {
             *valInner = outerVal;
           }
         }
-        idInner = idInner + 1;
-        valInner = valInner + 1;
-        remaining = remaining - 1;
+        ++idInner;
+        ++valInner;
+        --remaining;
       } while (remaining != 0);
     }
-    idOuter = idOuter + 1;
-    valOuter = valOuter + 1;
-    outer = outer + 1;
-  } while (outer < 7);
+    ++idOuter;
+    ++valOuter;
+  }
 
   // Push each sorted entry's picture id into its child picture widget.
   short* idPtr = pictureIds;
-  int index = 0;
-  do {
+  for (int index = 0; index < 7; ++index) {
     if (*idPtr != -1) {
-      TPicture* widget =
-          static_cast<TPicture*>(ResolveControlByTag(index + kControlTagArmyPlacardFirst));
+      TPicture* widget = static_cast<TPicture*>(FindSubView(index + kControlTagArmyPlacardFirst));
       widget->AssertValid();
       widget->SetPictureRsrcID(static_cast<short>(*idPtr + 0x10d7), true);
     }
-    index = index + 1;
-    idPtr = idPtr + 1;
-  } while (index < 7);
+    ++idPtr;
+  }
 }

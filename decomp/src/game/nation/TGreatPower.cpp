@@ -1,6 +1,7 @@
-// TGreatPower — nation-state object for the seven playable great powers
-// Mac source: UCountry.cpp / UCountryAuto.cpp.
+// TGreatPower: the nation object for the seven great powers (Mac UCountry.cpp).
 
+#include "game/nation_domain_types.h"
+#include "game/map_domain_types.h"
 #include <math.h>
 #include "game/ui_tags_common.h"
 #include "game/resource_domain_types.h"
@@ -65,7 +66,6 @@
 
 char __stdcall IsSpecialNationInteractionResource(short resourceIndex);
 
-static const int kMapNodeCount = 0x180;
 static const int kAidAllocationRowCount = 0x10;
 static const int kAidAllocationColumnCount = kNationSlotCount;
 static const int kDiplomacyTrackedSlotCount = 0x11;
@@ -128,45 +128,37 @@ struct TrackedSlotEntryPacket {
   int payload;
 };
 
-#define TG_LAYOUT_ASSERT(name, expr) typedef char name[(expr) ? 1 : -1]
-TG_LAYOUT_ASSERT(TGreatPower_Offset_nationSlot_0x0C, offsetof(TGreatPower, nationSlot) == 0x0C);
-TG_LAYOUT_ASSERT(TGreatPower_Offset_homeTileIndex_0x88,
-                 offsetof(TGreatPower, homeTileIndex) == 0x88);
-TG_LAYOUT_ASSERT(TGreatPower_Offset_ownedRegionList_0x90,
-                 offsetof(TGreatPower, ownedRegionList) == 0x90);
-TG_LAYOUT_ASSERT(TGreatPower_Offset_diplomacyPolicyByNation_0xB2,
-                 offsetof(TGreatPower, diplomacyPolicyByNation) == 0xB2);
-TG_LAYOUT_ASSERT(TGreatPower_Offset_aidAllocationMatrix_0x280,
-                 offsetof(TGreatPower, aidAllocationMatrix) == 0x280);
-TG_LAYOUT_ASSERT(TGreatPower_Offset_city_0x894, offsetof(TGreatPower, city) == 0x894);
-TG_LAYOUT_ASSERT(TGreatPower_Offset_gameScoreRows930_0x930,
-                 offsetof(TGreatPower, gameScoreRows) == 0x930);
-TG_LAYOUT_ASSERT(TGreatPower_Offset_gameScoreTotal_0x95c,
-                 offsetof(TGreatPower, gameScoreRows) +
-                         TGreatPower::kGameScoreTotal * sizeof(int) ==
-                     0x95c);
-TG_LAYOUT_ASSERT(TGreatPower_Size_Exactly_0x964, sizeof(TGreatPower) == 0x964);
-#undef TG_LAYOUT_ASSERT
+ASSERT_OFFSET(TGreatPower, nationSlot, 0x0c);
+ASSERT_OFFSET(TGreatPower, homeTileIndex, 0x88);
+ASSERT_OFFSET(TGreatPower, ownedRegionList, 0x90);
+ASSERT_OFFSET(TGreatPower, diplomacyPolicyByNation, 0xb2);
+ASSERT_OFFSET(TGreatPower, aidAllocationMatrix, 0x280);
+ASSERT_OFFSET(TGreatPower, city, 0x894);
+ASSERT_OFFSET(TGreatPower, gameScoreRows, 0x930);
+static_assert(offsetof(TGreatPower, gameScoreRows) + TGreatPower::kGameScoreTotal * sizeof(int) ==
+                  0x95c,
+              "TGreatPower game score total has wrong offset");
+ASSERT_SIZE(TGreatPower, 0x964);
 
 // FUNCTION: IMPERIALISM 0x004db7d0
-void TGreatPower::BuildTransportLinkedInfluenceMap(char** outInfluenceMap) {
-  if (this->city == 0) {
+void TGreatPower::TraceSupplyRoutes(char** outInfluenceMap) {
+  if (city == 0) {
     return;
   }
-  char* influenceMap = new char[0x1950];
+  char* influenceMap = new char[kStrategicTileCount];
   if (influenceMap == 0) {
-    FailNilPointerWithAssert(g_szUCountrySourcePath_00696728, 0xa0e);
+    FailNilPointerWithAssert(g_szUCountrySourcePath, 0xa0e);
   }
-  memset(influenceMap, 0, 0x1950);
+  memset(influenceMap, 0, kStrategicTileCount);
 
-  CIterator markerCursor(this->townMarkerList);
+  CIterator markerCursor(townMarkerList);
   TTown* marker = static_cast<TTown*>(markerCursor.Reset());
-  while (markerCursor.More() != 0 && static_cast<int>(marker->tileIndex) != this->homeTileIndex) {
+  while (markerCursor.More() != 0 && static_cast<int>(marker->tileIndex) != homeTileIndex) {
     marker = static_cast<TTown*>(markerCursor.Advance());
   }
   int homeLinked = marker->IsUnblockedPort();
   if (homeLinked == 0) {
-    this->TraceRail(influenceMap, marker->tileIndex);
+    TraceRail(influenceMap, marker->tileIndex);
     marker = static_cast<TTown*>(markerCursor.Reset());
     while (markerCursor.More() != 0 && homeLinked == 0) {
       if (influenceMap[marker->tileIndex] != 0 && marker->IsUnblockedPort() != 0) {
@@ -179,7 +171,7 @@ void TGreatPower::BuildTransportLinkedInfluenceMap(char** outInfluenceMap) {
   while (markerCursor.More() != 0) {
     if (marker->IsUnblockedPort() != 0 && homeLinked != 0 && marker->activeFlag &&
         influenceMap[marker->tileIndex] == 0) {
-      this->TraceRail(influenceMap, marker->tileIndex);
+      TraceRail(influenceMap, marker->tileIndex);
     }
     marker = static_cast<TTown*>(markerCursor.Advance());
   }
@@ -207,23 +199,21 @@ void TGreatPower::BuildTransportLinkedInfluenceMap(char** outInfluenceMap) {
   delete[] influenceMap;
 }
 
-// --- Slots 0x35/0x37/0x50/0x51/0x55-0x57 ---
-
 // FUNCTION: IMPERIALISM 0x004dbac0
 void TGreatPower::TraceRail(char* regionMap, short regionId) {
   short nextRegion;
   do {
     regionMap[regionId] = 1;
     nextRegion = 0;
-    char adjacencyBits = g_pGlobalMapState->terrainStateTable[regionId].adjacencyBits06;
+    char adjacencyBits = g_pGlobalMapState->terrainStateTable[regionId].adjacencyBits;
     for (short direction = 0; direction < 6; ++direction) {
       if ((adjacencyBits & (1 << direction)) != 0) {
         short neighbor = TMapMgr::GetNeighborTileID(regionId, direction);
-        if (static_cast<short>(g_pGlobalMapState->terrainStateTable[neighbor].ownerNationTag04) ==
-                this->nationSlot &&
+        if (static_cast<short>(g_pGlobalMapState->terrainStateTable[neighbor].ownerNationTag) ==
+                nationSlot &&
             regionMap[neighbor] == 0) {
           if (nextRegion != 0) {
-            this->TraceRail(regionMap, neighbor);
+            TraceRail(regionMap, neighbor);
           } else {
             nextRegion = neighbor;
           }
@@ -235,17 +225,17 @@ void TGreatPower::TraceRail(char* regionMap, short regionId) {
 }
 
 // FUNCTION: IMPERIALISM 0x004dbbb0
-char* TGreatPower::BuildCityInfluenceLevelMap() {
-  BuildTransportLinkedInfluenceMap(nullptr);
+char* TGreatPower::MakeConnectionMap() {
+  TraceSupplyRoutes(NULL);
 
-  char* influenceByTile = new char[0x1950];
-  memset(influenceByTile, 0, 0x1950);
+  char* influenceByTile = new char[kStrategicTileCount];
+  memset(influenceByTile, 0, kStrategicTileCount);
 
   CIterator townIter(townMarkerList);
   for (TTown* town = static_cast<TTown*>(townIter.Reset()); townIter.More();
        town = static_cast<TTown*>(townIter.Advance())) {
-    if (town != nullptr && town->transportLinked) {
-      char influence = static_cast<char>((town->enabledFlag != 0) + 1);
+    if (town != NULL && town->transportLinked) {
+      char influence = (town->enabledFlag != 0) + 1;
       influenceByTile[town->tileIndex] = influence;
 
       short neighbors[6];
@@ -255,7 +245,7 @@ char* TGreatPower::BuildCityInfluenceLevelMap() {
         short neighbor = neighbors[direction];
         if (neighbor != -1) {
           TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[neighbor];
-          if ((static_cast<short>(tile.ownerNationTag04) == nationSlot || tile.gateFlag == 0) &&
+          if ((static_cast<short>(tile.ownerNationTag) == nationSlot || tile.gateFlag == 0) &&
               influenceByTile[neighbor] < influence) {
             influenceByTile[neighbor] = influence;
           }
@@ -267,19 +257,18 @@ char* TGreatPower::BuildCityInfluenceLevelMap() {
 }
 
 // FUNCTION: IMPERIALISM 0x004dbd20
-void TGreatPower::RebuildNationResourceYieldCountersAndDevelopmentTargets(void) {
-  const int kMapRegionSlotCount = 0x1950;
+void TGreatPower::CountResourceYields(void) {
+  const int kMapRegionSlotCount = kStrategicTileCount;
 
-  short* currentNeedByType = this->needCurrentByType;
-  short* developmentByType = &this->needCurrentByType[7]; // +0x11c overlays this runtime array.
-  short* targetNeedByType = this->needTargetByType;
-  short& controlledRegionCount = this->needCurrentByType[0x13]; // +0x134
-
-  for (int i = 0; i < kNationSlotCount; ++i) {
+  short* currentNeedByType = needCurrentByType;
+  short* developmentByType = &needCurrentByType[kResourceFood];
+  short* targetNeedByType = needTargetByType;
+  short& fishYield = needCurrentByType[kResourceFish];
+  for (int i = 0; i < kResourceKindCount; ++i) {
     currentNeedByType[i] = 0;
   }
 
-  char* influenceByRegion = BuildCityInfluenceLevelMap();
+  char* influenceByRegion = MakeConnectionMap();
   char* influenceBuffer = influenceByRegion;
   TMapMgr* globalMapState = g_pGlobalMapState;
   TTerrainStateRecord* terrainTable = globalMapState->terrainStateTable;
@@ -291,26 +280,25 @@ void TGreatPower::RebuildNationResourceYieldCountersAndDevelopmentTargets(void) 
       TTerrainStateRecord* terrainRecord = &terrainTable[regionIndex];
       if (terrainRecord->gateFlag == 0) {
         if (influence == 2) {
-          ++controlledRegionCount;
+          ++fishYield;
         }
       } else {
         for (int edgeIndex = 0; edgeIndex < 2; ++edgeIndex) {
-          short resourceType = static_cast<short>(terrainRecord->resourceTypeByEdge[edgeIndex]);
+          short resourceType = terrainRecord->resourceTypeByEdge[edgeIndex];
           if (resourceType != -1) {
-            char contribution =
-                globalMapState->FindResourceCapabilityRequirementLevel(regionIndex, edgeIndex);
+            char contribution = globalMapState->GetResourceAmtAt(regionIndex, edgeIndex);
             currentNeedByType[resourceType] = static_cast<short>(currentNeedByType[resourceType] +
                                                                  static_cast<short>(contribution));
           }
         }
 
         if (terrainRecord->riverSpriteCode != kRiverSpriteCodeNone && influence == 2) {
-          ++controlledRegionCount;
+          ++fishYield;
         }
 
-        int cityIndex = static_cast<int>(terrainRecord->cityRecordIndex);
+        int cityIndex = terrainRecord->cityRecordIndex;
         Province* cityRecord = &cityTable[cityIndex];
-        if (cityRecord->cityTileIndex04 == static_cast<short>(regionIndex)) {
+        if (cityRecord->cityTileIndex == static_cast<short>(regionIndex)) {
           for (int devIdx = 0; devIdx < 10; ++devIdx) {
             developmentByType[devIdx] = static_cast<short>(
                 developmentByType[devIdx] + cityRecord->resourceDevelopmentCounts[devIdx]);
@@ -327,16 +315,14 @@ void TGreatPower::RebuildNationResourceYieldCountersAndDevelopmentTargets(void) 
 
   for (int typeIndex = 0; typeIndex < kNationSlotCount; ++typeIndex) {
     if (currentNeedByType[typeIndex] < targetNeedByType[typeIndex]) {
-      this->UpdateNeedTargetAndAccumulateOverCap(typeIndex, currentNeedByType[typeIndex]);
+      UpdateNeedTargetAndAccumulateOverCap(typeIndex, currentNeedByType[typeIndex]);
     }
   }
 }
 
-// Advances per-region development counters and emits diplomacy/map events when stage changes.
-
 // FUNCTION: IMPERIALISM 0x004dbf00
-void TGreatPower::AdvanceOwnedRegionDevelopmentCountersAndHandleEvents(void) {
-  TLongintList* regionList = this->ownedRegionList;
+void TGreatPower::AdvanceRegionDevelopment(void) {
+  TLongintList* regionList = ownedRegionList;
   int totalRegions = regionList->GetSize();
   int regionOrdinal = 1;
   while (regionOrdinal <= totalRegions) {
@@ -349,8 +335,8 @@ void TGreatPower::AdvanceOwnedRegionDevelopmentCountersAndHandleEvents(void) {
     Province* cityTable = globalMapState->cityScoreTable;
     TTerrainStateRecord* terrainTable = globalMapState->terrainStateTable;
     Province* cityRecord = cityTable + regionId;
-    short homeTileIndex = static_cast<short>(this->homeTileIndex);
-    if (cityRecord->cityTileIndex04 != homeTileIndex) {
+    short homeTileIndex = this->homeTileIndex;
+    if (cityRecord->cityTileIndex != homeTileIndex) {
       unsigned int turnDelta = static_cast<unsigned int>(
           static_cast<int>(simMgr->GetEconomicTurn()) - static_cast<int>(cityRecord->lastTurnTick));
 
@@ -365,13 +351,13 @@ void TGreatPower::AdvanceOwnedRegionDevelopmentCountersAndHandleEvents(void) {
         int linkedCount = cityRecord->linkedRegionCount;
         int linkedIndex = 0;
         while (linkedIndex < linkedCount) {
-          short linkedRegion = cityRecord->linkedTileIndices42[linkedIndex];
+          short linkedRegion = cityRecord->linkedTileIndices[linkedIndex];
           int edge = 0;
           while (edge < 2) {
             signed char resourceType = terrainTable[linkedRegion].resourceTypeByEdge[edge];
             if (resourceType != -1) {
-              resourceSums[resourceType] += static_cast<int>(
-                  globalMapState->FindResourceCapabilityRequirementLevel(linkedRegion, edge));
+              resourceSums[resourceType] +=
+                  static_cast<int>(globalMapState->GetResourceAmtAt(linkedRegion, edge));
             }
             ++edge;
           }
@@ -389,8 +375,8 @@ void TGreatPower::AdvanceOwnedRegionDevelopmentCountersAndHandleEvents(void) {
         if ((turnDelta & 1U) == 0) {
           int sum01 = resourceSums[0] + resourceSums[1];
           if (sum01 != 0) {
-            int prod = this->city->GetBuildingType(1);
-            int prodLimit = (prod + ((prod >> 0x1f) & 3U)) >> 2;
+            int prod = city->GetBuildingType(1);
+            int prodLimit = prod / 4;
             if (static_cast<int>(*stage1CounterA) < prodLimit &&
                 static_cast<int>(*stage1CounterA) < sum01 / 2) {
               pendingStage = 1;
@@ -400,8 +386,8 @@ void TGreatPower::AdvanceOwnedRegionDevelopmentCountersAndHandleEvents(void) {
           }
 
           if (resourceSums[2] != 0) {
-            int prod = this->city->GetBuildingType(5);
-            int prodLimit = (prod + ((prod >> 0x1f) & 3U)) >> 2;
+            int prod = city->GetBuildingType(5);
+            int prodLimit = prod / 4;
             if (static_cast<int>(*stage1CounterB) < prodLimit &&
                 static_cast<int>(*stage1CounterB) < resourceSums[2] / 2) {
               pendingStage = 1;
@@ -411,8 +397,8 @@ void TGreatPower::AdvanceOwnedRegionDevelopmentCountersAndHandleEvents(void) {
           }
 
           if (resourceSums[3] != 0) {
-            int prod = this->city->GetBuildingType(3);
-            int prodLimit = (prod + ((prod >> 0x1f) & 3U)) >> 2;
+            int prod = city->GetBuildingType(3);
+            int prodLimit = prod / 4;
             if (static_cast<int>(*stage1CounterC) < prodLimit &&
                 static_cast<int>(*stage1CounterC) < resourceSums[3] / 2) {
               pendingStage = 1;
@@ -434,7 +420,7 @@ void TGreatPower::AdvanceOwnedRegionDevelopmentCountersAndHandleEvents(void) {
         }
 
         if (turnDelta > 9 && (turnDelta & 1U) != 0) {
-          this->GetMerchantCapacity();
+          GetMerchantCapacity();
 
           if (*stage1CounterA != 0 &&
               static_cast<int>(*stage2CounterA) < static_cast<int>(*stage1CounterA) / 2) {
@@ -457,13 +443,13 @@ void TGreatPower::AdvanceOwnedRegionDevelopmentCountersAndHandleEvents(void) {
         }
 
         if (cityRecord->developmentStage < pendingStage) {
-          g_pGlobalMapState->SetRegionDevelopmentStageByte(regionId, pendingStage);
+          g_pGlobalMapState->SetTownSize(regionId, pendingStage);
           if (pendingStage == 2) {
-            this->SetNationPendingActionStateAndPayload(4, regionId);
+            SetNationPendingActionStateAndPayload(4, regionId);
           } else {
-            this->SetNationPendingActionStateAndPayload(3, regionId);
-            if (this->pendingActionStatus.byAction[8] < 0x33) {
-              this->SetNationPendingActionStateAndPayload(8, -1);
+            SetNationPendingActionStateAndPayload(3, regionId);
+            if (pendingActionStatus.byAction[8] < 0x33) {
+              SetNationPendingActionStateAndPayload(8, -1);
             }
           }
         }
@@ -479,11 +465,11 @@ void TGreatPower::AdvanceOwnedRegionDevelopmentCountersAndHandleEvents(void) {
 }
 
 // FUNCTION: IMPERIALISM 0x004dc3f0
-char TGreatPower::AnyNeedCurrentExceedsTargetWhenCapMismatch(void) {
+bool TGreatPower::HasExcessNeeds(void) {
   bool result = false;
-  if (this->transportCapacity != this->reservedTransportCapacity) {
+  if (transportCapacity != reservedTransportCapacity) {
     short needIndex = 0;
-    while (this->needCurrentByType[needIndex] <= this->needTargetByType[needIndex]) {
+    while (needCurrentByType[needIndex] <= needTargetByType[needIndex]) {
       ++needIndex;
       if (needIndex > 0x16) {
         return result;
@@ -495,19 +481,19 @@ char TGreatPower::AnyNeedCurrentExceedsTargetWhenCapMismatch(void) {
 }
 
 // FUNCTION: IMPERIALISM 0x004dc440
-char TGreatPower::HasAnyCommodityRecordBelowStepValue(void) {
-  TCity* tradeCity = this->city;
+bool TGreatPower::HasAnyCommodityRecordBelowStepValue(void) {
+  TCity* tradeCity = city;
   if (tradeCity->productionSummary->strength <= 1) {
-    return 0;
+    return false;
   }
-  for (int recordIndex = 8; recordIndex < 0xd; ++recordIndex) {
-    TProductionOrder* record = this->city->orderSlots[static_cast<short>(recordIndex)];
+  for (int recordIndex = 8; recordIndex < 13; ++recordIndex) {
+    TProductionOrder* record = city->orderSlots[static_cast<short>(recordIndex)];
     short controlValue = record->quantity;
     if (record->MaxOrder() > controlValue) {
-      return 1;
+      return true;
     }
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x004dc4c0
@@ -519,50 +505,39 @@ short TGreatPower::ComputeTreasuryStatusPromptCode(void) {
     promptCode = 0x25;
     return promptCode;
   }
-  if (dispatchCounter - turnTick > 4 && this->treasuryValue10 >= 10000) {
+  if (dispatchCounter - turnTick > 4 && treasuryValue >= 10000) {
     promptCode = 0x27;
   }
   return promptCode;
 }
 
 // FUNCTION: IMPERIALISM 0x004dc540
-char TGreatPower::IsCapitolThreatened(int mode) {
+bool TGreatPower::IsCapitolThreatened(int mode) {
   if (mode == 0) {
-    int nodeContext = this->GetCapitolProvince();
+    int nodeContext = GetCapitolProvince();
     float localScore = TDefendProvinceMission::ComputeLocalSupportVectorScore(nodeContext);
     float crossNationScore =
         TDefendProvinceMission::ComputeCrossNationSupportVectorScore(nodeContext);
-    if (localScore < crossNationScore) {
-      return 1;
-    }
-    return 0;
+    return localScore < crossNationScore;
   } else {
-    TZone* portZoneContext =
-        g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(this->nationSlot);
+    TZone* portZoneContext = g_pActiveMapOrderContext->GetPortZone(nationSlot);
 
     TZone* firstEntry = portZoneContext->primaryNeighbors[0];
 
-    float exactSourceScore =
-        TNavyMission::ComputeOrderDistributionSimilarityScoreForExactSourceNation(this->nationSlot,
-                                                                                  firstEntry);
-    float diplomacyFilteredScore =
-        TNavyMission::ComputeOrderDistributionSimilarityScoreWithDiplomacyFilter(this->nationSlot,
-                                                                                 firstEntry);
-    if (exactSourceScore < diplomacyFilteredScore) {
-      return 1;
-    }
-    return 0;
+    float exactSourceScore = TNavyMission::ScoreNationMatch(nationSlot, firstEntry);
+    float diplomacyFilteredScore = TNavyMission::ScoreEnemyMatch(nationSlot, firstEntry);
+    return exactSourceScore < diplomacyFilteredScore;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004dc660
-char TGreatPower::BuildGreatPowerMapContextTriggeredNationEventMessages(CString* outMessageText) {
+bool TGreatPower::BuildZoneEventMessages(CString* outMessageText) {
   bool anyMessage = false;
   bool found = false;
   int nationSlot;
-  for (nationSlot = 0; nationSlot < 7; ++nationSlot) {
-    if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(nationSlot, this->nationSlot) &&
-        g_pSimMgr->ReallyInTheGame(nationSlot) != 0) {
+  for (nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
+    if (g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, this->nationSlot) &&
+        g_pSimMgr->ReallyInTheGame(nationSlot)) {
       found = true;
     }
     if (found) {
@@ -574,14 +549,14 @@ char TGreatPower::BuildGreatPowerMapContextTriggeredNationEventMessages(CString*
     while (contextEntry != 0) {
       contextEntry->GetContextOrdinalOrInvalid();
       found = false;
-      if (contextEntry->HasSecondaryNeighborWithNationTag(this->nationSlot) != 0) {
+      if (contextEntry->IsAdjacentToCountry(this->nationSlot)) {
         short candidate;
         for (candidate = 0; candidate < 7; ++candidate) {
           if (candidate != this->nationSlot &&
-              g_pDiplomacyTurnStateManager->IsNationPairAtWar(this->nationSlot, candidate)) {
-            unsigned char candidateMask = static_cast<unsigned char>(1 << candidate);
+              g_pDiplomacyTurnStateManager->AreAtWar(this->nationSlot, candidate)) {
+            unsigned char candidateMask = 1 << candidate;
             if ((contextEntry->nationKeyMask & candidateMask) != 0) {
-              unsigned char selfMask = static_cast<unsigned char>(1 << this->nationSlot);
+              unsigned char selfMask = 1 << this->nationSlot;
               if ((contextEntry->nationKeyMask & selfMask) == 0) {
                 CString zoneName;
                 contextEntry->AssignZoneDisplayNameToOutputRef(&zoneName);
@@ -596,21 +571,20 @@ char TGreatPower::BuildGreatPowerMapContextTriggeredNationEventMessages(CString*
           }
         }
       }
-      contextEntry = contextEntry->prev18;
+      contextEntry = contextEntry->prevZone;
     }
   }
   return anyMessage;
 }
 
 // FUNCTION: IMPERIALISM 0x004dc840
-char TGreatPower::BuildGreatPowerEligibleNationEventMessagesFromLinkedList(
-    CString* outMessageText) {
+bool TGreatPower::BuildCityEventMessages(CString* outMessageText) {
   bool found = false;
   bool anyMessage = false;
   int nationSlot;
-  for (nationSlot = 0; nationSlot < 7; ++nationSlot) {
-    if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(nationSlot, this->nationSlot) &&
-        g_pSimMgr->ReallyInTheGame(nationSlot) != 0) {
+  for (nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
+    if (g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, this->nationSlot) &&
+        g_pSimMgr->ReallyInTheGame(nationSlot)) {
       found = true;
     }
     if (found) {
@@ -636,77 +610,74 @@ char TGreatPower::BuildGreatPowerEligibleNationEventMessagesFromLinkedList(
 
 // FUNCTION: IMPERIALISM 0x004dc9f0
 void TGreatPower::FinishCityPhase(void) {
-  if (this->city == 0) {
+  if (city == 0) {
     return;
   }
 
-  this->RebuildNationResourceYieldCountersAndDevelopmentTargets();
-  this->AdvanceOwnedRegionDevelopmentCountersAndHandleEvents();
-  this->AddCreatedItems();
-  this->CompileGreatPowerRelationshipDeltaLinesAndDispatchMessage();
-  this->city->EndCityPhase();
-  this->NoOpNationPendingActionHook();
+  CountResourceYields();
+  AdvanceRegionDevelopment();
+  AddCreatedItems();
+  SellStockToCoverDebt();
+  city->EndCityPhase();
+  NoOpNationPendingActionHook();
 }
 
 // FUNCTION: IMPERIALISM 0x004dca60
 void TGreatPower::CalculatePotentials(void) {
-  TCity* cityPtr = this->city;
+  TCity* cityPtr = city;
   if (cityPtr != 0) {
     cityPtr->PredictedNeeds();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004dca80
-void TGreatPower::UpdateCountryStockpile(short* needVector) {
-  (void)needVector;
-}
+void TGreatPower::UpdateCountryStockpile(short* needVector) {}
 
 // FUNCTION: IMPERIALISM 0x004dcaa0
-unsigned int TGreatPower::GetMerchantCapacityForProposal(int proposalCode) {
-  if (this->foreignMinister->purchasePriorityByResource1e[4] != 0) {
+unsigned int TGreatPower::GetUnreservedMerchantCapacity(int proposalCode) {
+  if (foreignMinister->purchasePriorityByResource[4] != 0) {
     if (g_pTradeMgr->GetAmtOffered(4) != 0) {
       if (static_cast<short>(proposalCode) == 4) {
-        return static_cast<unsigned short>(this->availableMerchantCapacity);
+        return static_cast<unsigned short>(availableMerchantCapacity);
       }
       short resolvedCode = g_pTradeMgr->WhoTradesFirst(proposalCode, 4);
       if (resolvedCode == static_cast<short>(proposalCode)) {
-        int reducedCounter = static_cast<int>(this->availableMerchantCapacity) - 2;
+        int reducedCounter = static_cast<int>(availableMerchantCapacity) - 2;
         return reducedCounter & (static_cast<int>(reducedCounter < 1) - 1);
       }
-      return static_cast<unsigned short>(this->availableMerchantCapacity);
+      return static_cast<unsigned short>(availableMerchantCapacity);
     }
   }
-  if (this->foreignMinister->purchasePriorityByResource1e[5] != 0) {
+  if (foreignMinister->purchasePriorityByResource[5] != 0) {
     if (g_pTradeMgr->GetAmtOffered(5) != 0) {
       if (static_cast<short>(proposalCode) == 5) {
-        return static_cast<unsigned short>(this->availableMerchantCapacity);
+        return static_cast<unsigned short>(availableMerchantCapacity);
       }
       short resolvedCode = g_pTradeMgr->WhoTradesFirst(proposalCode, 5);
       if (resolvedCode == static_cast<short>(proposalCode)) {
-        int reducedCounter = static_cast<int>(this->availableMerchantCapacity) - 2;
+        int reducedCounter = static_cast<int>(availableMerchantCapacity) - 2;
         return reducedCounter & (static_cast<int>(reducedCounter < 1) - 1);
       }
-      return static_cast<unsigned short>(this->availableMerchantCapacity);
+      return static_cast<unsigned short>(availableMerchantCapacity);
     }
   }
-  if (this->foreignMinister->purchasePriorityByResource1e[3] != 0 &&
-      g_pTradeMgr->GetAmtOffered(3) != 0) {
+  if (foreignMinister->purchasePriorityByResource[3] != 0 && g_pTradeMgr->GetAmtOffered(3) != 0) {
     if (static_cast<short>(proposalCode) != 3) {
       short resolvedCode = g_pTradeMgr->WhoTradesFirst(proposalCode, 3);
       if (resolvedCode == static_cast<short>(proposalCode)) {
-        int reducedCounter = static_cast<int>(this->availableMerchantCapacity) - 2;
+        int reducedCounter = static_cast<int>(availableMerchantCapacity) - 2;
         return reducedCounter & (static_cast<int>(reducedCounter < 1) - 1);
       }
       if (static_cast<short>(proposalCode) != 3) {
-        return static_cast<unsigned short>(this->availableMerchantCapacity);
+        return static_cast<unsigned short>(availableMerchantCapacity);
       }
     }
-    if (this->foreignMinister->purchasePriorityByResource1e[4] != 0) {
-      int reducedCounter = static_cast<int>(this->availableMerchantCapacity) - 1;
+    if (foreignMinister->purchasePriorityByResource[4] != 0) {
+      int reducedCounter = static_cast<int>(availableMerchantCapacity) - 1;
       return reducedCounter & (static_cast<int>(reducedCounter < 1) - 1);
     }
   }
-  return static_cast<unsigned short>(this->availableMerchantCapacity);
+  return static_cast<unsigned short>(availableMerchantCapacity);
 }
 
 // FUNCTION: IMPERIALISM 0x004dcc30
@@ -715,65 +686,58 @@ void TGreatPower::FillInteriorMinisterOrders(void) {}
 // FUNCTION: IMPERIALISM 0x004dcc50
 void TGreatPower::AddTransportedItems(void) {
   for (short resourceKind = 0; resourceKind < kResourceKindCount; ++resourceKind) {
-    this->AddToCityStockCounterAndRefresh(resourceKind,
-                                          this->transportedItemsByResource[resourceKind]);
-    this->transportedItemsByResource[resourceKind] = 0;
+    AddToStockpile(resourceKind, transportedItemsByResource[resourceKind]);
+    transportedItemsByResource[resourceKind] = 0;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004dcca0
 void TGreatPower::AddPurchasedItems(void) {
   for (short resourceKind = 0; resourceKind < kResourceKindCount; ++resourceKind) {
-    this->AddToCityStockCounterAndRefresh(resourceKind,
-                                          this->purchasedItemsByResource[resourceKind]);
-    if (this->rememberedTradeOffersByResource[resourceKind] == -1 &&
-        this->purchasedItemsByResource[resourceKind] == 0) {
-      this->unfilledTradeTurnCountsByResource[resourceKind] =
-          static_cast<short>(this->unfilledTradeTurnCountsByResource[resourceKind] + 1);
+    AddToStockpile(resourceKind, purchasedItemsByResource[resourceKind]);
+    if (rememberedTradeOffersByResource[resourceKind] == -1 &&
+        purchasedItemsByResource[resourceKind] == 0) {
+      unfilledTradeTurnCountsByResource[resourceKind] =
+          static_cast<short>(unfilledTradeTurnCountsByResource[resourceKind] + 1);
     } else {
-      this->unfilledTradeTurnCountsByResource[resourceKind] = 0;
+      unfilledTradeTurnCountsByResource[resourceKind] = 0;
     }
-    this->purchasedItemsByResource[resourceKind] = 0;
+    purchasedItemsByResource[resourceKind] = 0;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004dcd10
 void TGreatPower::AddCreatedItems(void) {
-  this->AddToTreasury(static_cast<int>(this->needTargetByType[0x15]) * 500);
+  AddToTreasury(static_cast<int>(needTargetByType[kResourceGems]) * 500);
 
-  TCity* cityPtr = this->city;
-  cityPtr->cityStockGems = 0;
-  cityPtr->VerifyStocks();
+  TGreatPower::SetStockpile(kResourceGems, 0);
 
-  this->AddToTreasury(static_cast<int>(this->needTargetByType[0x16]) * 200);
+  AddToTreasury(static_cast<int>(needTargetByType[kResourceGold]) * 200);
 
-  cityPtr->cityStockGoldE2 = 0;
-  cityPtr->VerifyStocks();
+  TGreatPower::SetStockpile(kResourceGold, 0);
 
-  for (int needIndex = 0; static_cast<short>(needIndex) < kNationSlotCount; ++needIndex) {
-    this->AddToCityStockCounterAndRefresh(static_cast<short>(needIndex),
-                                          this->needTargetByType[needIndex]);
+  for (short resource = 0; resource < kResourceKindCount; ++resource) {
+    AddToStockpile(resource, needTargetByType[resource]);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004dcdd0
 void TGreatPower::UpdateNeedTargetAndAccumulateOverCap(short needIndex, short value) {
-  short* target = &this->needTargetByType[needIndex];
-  this->reservedTransportCapacity =
-      static_cast<short>(this->reservedTransportCapacity + (value - *target));
+  short* target = &needTargetByType[needIndex];
+  reservedTransportCapacity = static_cast<short>(reservedTransportCapacity + (value - *target));
   *target = value;
 }
 
 // FUNCTION: IMPERIALISM 0x004dce10
-void TGreatPower::SetNationResourceNeedCurrentByType(int needType, int currentValue) {
-  short needIndex = static_cast<short>(needType);
-  this->needCurrentByType[needIndex] = static_cast<short>(currentValue);
+void TGreatPower::SetNationResourceNeedCurrentByType(int needType, short currentValue) {
+  short needIndex = needType;
+  needCurrentByType[needIndex] = currentValue;
 }
 
 // FUNCTION: IMPERIALISM 0x004dce40
 bool TGreatPower::IsNeedTargetEqualCurrent(short needIndex) {
   bool result = false;
-  if (this->needTargetByType[needIndex] == this->needCurrentByType[needIndex]) {
+  if (needTargetByType[needIndex] == needCurrentByType[needIndex]) {
     result = true;
   }
   return result;
@@ -781,16 +745,16 @@ bool TGreatPower::IsNeedTargetEqualCurrent(short needIndex) {
 
 // FUNCTION: IMPERIALISM 0x004dce70
 short TGreatPower::GetNeedTargetByType(short needIndex) {
-  return this->needTargetByType[needIndex];
+  return needTargetByType[needIndex];
 }
 
 // FUNCTION: IMPERIALISM 0x004dce90
-void TGreatPower::TryIncrementNationResourceNeedTargetTowardCurrent(int needType) {
-  short needIndex = static_cast<short>(needType);
-  short targetValue = this->needTargetByType[needIndex];
-  short currentValue = this->needCurrentByType[needIndex];
+void TGreatPower::RaiseNeedTarget(int needType) {
+  short needIndex = needType;
+  short targetValue = needTargetByType[needIndex];
+  short currentValue = needCurrentByType[needIndex];
   if (targetValue < currentValue) {
-    this->UpdateNeedTargetAndAccumulateOverCap(needType, static_cast<int>(targetValue) + 1);
+    UpdateNeedTargetAndAccumulateOverCap(needType, static_cast<int>(targetValue) + 1);
   }
 }
 
@@ -798,123 +762,105 @@ void TGreatPower::TryIncrementNationResourceNeedTargetTowardCurrent(int needType
 bool TGreatPower::IsTransportCapacityExceeded(void) {
   int sumCurrentNeeds = 0;
   for (int needIndex = 0; needIndex < kNationSlotCount; ++needIndex) {
-    sumCurrentNeeds += static_cast<int>(this->needCurrentByType[needIndex]);
+    sumCurrentNeeds += static_cast<int>(needCurrentByType[needIndex]);
   }
 
-  return sumCurrentNeeds > static_cast<int>(this->transportCapacity);
+  return sumCurrentNeeds > static_cast<int>(transportCapacity);
 }
 
 // FUNCTION: IMPERIALISM 0x004dcf60
-char TGreatPower::IncreaseRollingStock(void) {
-  if (this->GetStockpile(kResourceLumber) != 0) {
-    if (this->GetStockpile(kResourceSteel) != 0) {
-      this->AddToCityStockCounterAndRefresh(9, -1);
-      this->AddToCityStockCounterAndRefresh(0xb, -1);
-      this->transportCapacity = static_cast<short>(this->transportCapacity + 1);
-      return 1;
+bool TGreatPower::IncreaseRollingStock(void) {
+  if (GetStockpile(kResourceLumber) != 0) {
+    if (GetStockpile(kResourceSteel) != 0) {
+      AddToStockpile(9, -1);
+      AddToStockpile(0xb, -1);
+      transportCapacity = static_cast<short>(transportCapacity + 1);
+      return true;
     }
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x004dcfd0
-char TGreatPower::IncreaseMerchantMarine(void) {
-  if (this->GetStockpile(kResourceLumber) > 2) {
-    if (this->GetStockpile(kResourceFabric) != 0) {
-      this->AddToCityStockCounterAndRefresh(9, -3);
-      this->AddToCityStockCounterAndRefresh(8, -1);
-      this->merchantCapacity = static_cast<short>(this->merchantCapacity + 1);
-      return 1;
+bool TGreatPower::IncreaseMerchantMarine(void) {
+  if (GetStockpile(kResourceLumber) > 2) {
+    if (GetStockpile(kResourceFabric) != 0) {
+      AddToStockpile(9, -3);
+      AddToStockpile(8, -1);
+      merchantCapacity = static_cast<short>(merchantCapacity + 1);
+      return true;
     }
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x004dd040
 void TGreatPower::SetTradePolicyTo(NationSlot targetNationSlot, short tradePolicy) {
-  short nation = static_cast<short>(targetNationSlot);
-  if (nation != this->nationSlot && tradePolicy != this->needLevelByNation[nation]) {
-    this->needLevelByNation[nation] = tradePolicy;
+  short nation = targetNationSlot;
+  if (nation != nationSlot && tradePolicy != tradePolicyByNation[nation]) {
+    tradePolicyByNation[nation] = tradePolicy;
   }
-  if (this->diplomacyEligibility != 0) {
-    g_pHelpMgr->NoOpDiplomacyPolicyStateChangedHook(-1, targetNationSlot, 1);
+  if (diplomacyEligibility != 0) {
+    g_pHelpMgr->DiplomacyMsg(-1, targetNationSlot, 1);
   }
   if (tradePolicy == 300) {
-    this->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(targetNationSlot, -1);
+    SetGrantPolicyTo(targetNationSlot, -1);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004dd0c0
-void TGreatPower::SetDiplomacyColonyBoycottFlagForTargetAndRefreshMinorNations(
-    int targetNationSlot, int isBoycottEnabled) {
-  unsigned char boycottFlag = static_cast<unsigned char>(isBoycottEnabled);
-  int policyValue = ((-(int)(boycottFlag != 0)) & 0xC8) + 0x64;
-  this->colonyBoycottFlags[targetNationSlot] = boycottFlag;
+void TGreatPower::TellColoniesToBoycott(int targetNationSlot, int isBoycottEnabled) {
+  unsigned char boycottFlag = isBoycottEnabled;
+  short policyValue = boycottFlag ? kTradePolicyBoycott : kTradePolicyNormal;
+  colonyBoycottFlags[targetNationSlot] = boycottFlag;
 
   for (int secondarySlot = kMajorNationCount; secondarySlot < kNationSlotCount; ++secondarySlot) {
     TMinor* secondaryState = g_apSecondaryNationStateSlots[secondarySlot];
-    char hasNationFlag = secondaryState->IsColonyOf(this->nationSlot);
+    bool hasNationFlag = secondaryState->IsColonyOf(nationSlot);
     if (hasNationFlag != 0) {
-      secondaryState->SetTradePolicyTo(static_cast<NationSlot>(targetNationSlot),
-                                       static_cast<short>(policyValue));
+      secondaryState->SetTradePolicyTo(static_cast<NationSlot>(targetNationSlot), policyValue);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004dd140
-void TGreatPower::RecomputeDiplomacyAidBudgetScoreFromResourceWeights(void) {
+void TGreatPower::ComputeAidBudget(void) {
   int total = 0;
   for (int resourceType = 0; resourceType < kIndustryActionSlotCount; ++resourceType) {
-    total += TShip::GetTypeCargoHold(resourceType) *
-             this->city->orderCountByType5c[resourceType];
+    total += TShip::GetTypeCargoHold(resourceType) * city->orderCountByType[resourceType];
   }
 
-  this->merchantCapacity = static_cast<short>(total);
-  this->availableMerchantCapacity = static_cast<short>(total);
+  merchantCapacity = static_cast<short>(total);
+  availableMerchantCapacity = static_cast<short>(total);
 }
 
 // FUNCTION: IMPERIALISM 0x004dd1b0
 void TGreatPower::InitializeTradeStatus(void) {
-  this->RecomputeDiplomacyAidBudgetScoreFromResourceWeights();
+  ComputeAidBudget();
 
-  this->unfilledTradeOfferCount = 0;
-  this->budgetPoolDelta = 0;
-  this->budgetPoolBase = 0;
+  unfilledTradeOfferCount = 0;
+  budgetPoolDelta = 0;
+  budgetPoolBase = 0;
 
-  for (int nationIndex = 0; nationIndex < kNationSlotCount; ++nationIndex) {
-    short snapshotValue = this->rememberedTradeOffersByResource[nationIndex];
-    if (snapshotValue == -1) {
-      ++this->unfilledTradeOfferCount;
-    }
-    this->itemPotentials[nationIndex] = snapshotValue;
-
-    short needScore = this->GetStockpile(nationIndex);
-    if (needScore < this->itemPotentials[nationIndex]) {
-      this->itemPotentials[nationIndex] = this->GetStockpile(nationIndex);
-    }
-
-    for (int rowIndex = 0; rowIndex < kAidAllocationRowCount; ++rowIndex) {
-      this->aidAllocationMatrix[rowIndex * kAidAllocationColumnCount + nationIndex] = 0;
-    }
-  }
+  TGreatPower::RecallTradeBids();
 }
 
 // FUNCTION: IMPERIALISM 0x004dd270
 void TGreatPower::RecallTradeBids(void) {
   for (int nationIndex = 0; nationIndex < kNationSlotCount; ++nationIndex) {
-    short snapshotValue = this->rememberedTradeOffersByResource[nationIndex];
+    short snapshotValue = rememberedTradeOffersByResource[nationIndex];
     if (snapshotValue == -1) {
-      ++this->unfilledTradeOfferCount;
+      ++unfilledTradeOfferCount;
     }
-    this->itemPotentials[nationIndex] = snapshotValue;
+    itemPotentials[nationIndex] = snapshotValue;
 
-    short needScore = this->GetStockpile(nationIndex);
-    if (needScore < this->itemPotentials[nationIndex]) {
-      this->itemPotentials[nationIndex] = this->GetStockpile(nationIndex);
+    short needScore = GetStockpile(nationIndex);
+    if (needScore < itemPotentials[nationIndex]) {
+      itemPotentials[nationIndex] = GetStockpile(nationIndex);
     }
 
     for (int rowIndex = 0; rowIndex < kAidAllocationRowCount; ++rowIndex) {
-      this->aidAllocationMatrix[rowIndex * kAidAllocationColumnCount + nationIndex] = 0;
+      aidAllocationMatrix[rowIndex * kAidAllocationColumnCount + nationIndex] = 0;
     }
   }
 }
@@ -922,40 +868,39 @@ void TGreatPower::RecallTradeBids(void) {
 // FUNCTION: IMPERIALISM 0x004dd310
 void TGreatPower::InitializeDealBook(void) {
   for (int listIndex = 0; listIndex < kDiplomacyTrackedSlotCount; ++listIndex) {
-    this->diplomacyTrackedSlots[listIndex]->ClearAndFreeAllPtrListRecords();
+    diplomacyTrackedSlots[listIndex]->DeleteAll();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004dd340
-void TGreatPower::AddAmountToAidAllocationMatrixCellAndTotal(int amount, short columnIndex,
-                                                             short rowIndex) {
-  this->AddToTreasury(amount);
-  this->aidAllocationMatrix[rowIndex * kAidAllocationColumnCount + columnIndex -
-                            7 * kAidAllocationColumnCount] += amount;
-  this->aidAllocationTotal += amount;
+void TGreatPower::AddOverseasProfitFrom(int amount, short columnIndex, short rowIndex) {
+  AddToTreasury(amount);
+  aidAllocationMatrix[rowIndex * kAidAllocationColumnCount + columnIndex -
+                      7 * kAidAllocationColumnCount] += amount;
+  aidAllocationTotal += amount;
 }
 
 // FUNCTION: IMPERIALISM 0x004dd3b0
-int TGreatPower::SumAidAllocationMatrixColumnForTarget(NationSlot targetNationSlot) {
+int TGreatPower::GetOverseasProfitFrom(NationSlot targetNationSlot) {
   int total = 0;
   int rowIndex = 0;
   while (rowIndex < kAidAllocationRowCount) {
     int matrixIndex = rowIndex * kAidAllocationColumnCount + static_cast<int>(targetNationSlot);
-    total += this->aidAllocationMatrix[matrixIndex];
+    total += aidAllocationMatrix[matrixIndex];
     ++rowIndex;
   }
   return total;
 }
 
 // FUNCTION: IMPERIALISM 0x004dd3f0
-int TGreatPower::SumAidAllocationMatrixAllCells(void) {
+int TGreatPower::GetTotalOverseasProfits(void) {
   int total = 0;
   int rowIndex = 0;
   while (rowIndex < kAidAllocationRowCount) {
     int columnIndex = 0;
     while (columnIndex < kAidAllocationColumnCount) {
       int matrixIndex = rowIndex * kAidAllocationColumnCount + columnIndex;
-      total += this->aidAllocationMatrix[matrixIndex];
+      total += aidAllocationMatrix[matrixIndex];
       ++columnIndex;
     }
     ++rowIndex;
@@ -965,11 +910,10 @@ int TGreatPower::SumAidAllocationMatrixAllCells(void) {
 
 // FUNCTION: IMPERIALISM 0x004dd430
 int TGreatPower::ComputeRemainingDiplomacyAidBudget(void) {
-  int outstandingCommitments = this->pendingCommitmentCost;
-  int militaryExpenses = this->militaryExpenses960;
-  int baseBudget = this->SumAidAllocationMatrixAllCells();
-  return baseBudget + this->budgetPoolBase + this->budgetPoolDelta - militaryExpenses -
-         outstandingCommitments;
+  int outstandingCommitments = pendingCommitmentCost;
+  int militaryExpenses = this->militaryExpenses;
+  int baseBudget = GetTotalOverseasProfits();
+  return baseBudget + budgetPoolBase + budgetPoolDelta - militaryExpenses - outstandingCommitments;
 }
 
 // FUNCTION: IMPERIALISM 0x004dd470
@@ -979,40 +923,40 @@ void TGreatPower::SetTradeBids(void) {
     return;
   }
 
-  this->SetItemPotentials(kResourceFood, -1);
-  this->SetItemPotentials(kResourceCotton, -1);
-  this->SetItemPotentials(kResourceWool, -1);
-  this->SetItemPotentials(kResourceTimber, -1);
-  this->RememberTradeBids();
+  SetItemPotentials(kResourceFood, -1);
+  SetItemPotentials(kResourceCotton, -1);
+  SetItemPotentials(kResourceWool, -1);
+  SetItemPotentials(kResourceTimber, -1);
+  RememberTradeBids();
 }
 
 // FUNCTION: IMPERIALISM 0x004dd4e0
-void TGreatPower::AssignFallbackNationsToUnfilledDiplomacyNeedSlots(void) {
+void TGreatPower::FillTradePartners(void) {
   const int kNeedSlotStart = 7;
   const int kNeedSlotEndExclusive = 12;
   const int kNeedSlotFallback = 5;
 
-  if (this->diplomacyEligibility == 0) {
-    this->foreignMinister->ArrangeMaterialsOffers();
+  if (diplomacyEligibility == 0) {
+    foreignMinister->ArrangeMaterialsOffers();
     return;
   }
 
   TDiplomacyMgr* diplomacyManager = g_pDiplomacyTurnStateManager;
   bool hasUnfilledNeedSlot = false;
   for (int needSlot = kNeedSlotStart; needSlot < kNeedSlotEndExclusive; ++needSlot) {
-    if (this->GetTradeOffersFor(needSlot) < 0) {
+    if (GetTradeOffersFor(needSlot) < 0) {
       hasUnfilledNeedSlot = true;
     }
   }
 
   if (hasUnfilledNeedSlot) {
-    short selectedNation = static_cast<short>(-1);
+    short selectedNation = -1;
     TSortedByRelationshipList* relationshipList = new TSortedByRelationshipList;
     relationshipList->ISortedByRelationshipList();
-    diplomacyManager->BuildRelationshipList(this->nationSlot, 1, relationshipList);
+    diplomacyManager->BuildRelationshipList(nationSlot, 1, relationshipList);
 
     for (int needSlot = kNeedSlotStart; needSlot < kNeedSlotEndExclusive; ++needSlot) {
-      if (this->GetTradeOffersFor(needSlot) < 0) {
+      if (GetTradeOffersFor(needSlot) < 0) {
         int listIndex = relationshipList->GetSize();
         if (selectedNation < 0) {
           while (listIndex >= 1) {
@@ -1022,7 +966,7 @@ void TGreatPower::AssignFallbackNationsToUnfilledDiplomacyNeedSlots(void) {
             --listIndex;
             TGreatPower* candidateState = g_apNationStates[selectedNation];
             if (candidateState->diplomacyEligibility != 0) {
-              selectedNation = static_cast<short>(-1);
+              selectedNation = -1;
             }
             if (selectedNation >= 0) {
               break;
@@ -1032,54 +976,53 @@ void TGreatPower::AssignFallbackNationsToUnfilledDiplomacyNeedSlots(void) {
 
         if (selectedNation >= 0) {
           TGreatPower* selectedNationState = g_apNationStates[selectedNation];
-          selectedNationState->SetTradeOffersFor(needSlot, this->nationSlot);
+          selectedNationState->SetTradeOffersFor(needSlot, nationSlot);
         }
       }
     }
 
     if (relationshipList != 0) {
-      relationshipList->ReleasePtrList();
+      relationshipList->FreeList();
     }
   }
 
-  if (this->GetTradeOffersFor(kNeedSlotFallback) == -1) {
+  if (GetTradeOffersFor(kNeedSlotFallback) == -1) {
     bool foundFallbackNation = false;
     int fallbackNationSlot = -1;
     while (!foundFallbackNation) {
       fallbackNationSlot = rand() % 7;
-      if (g_pSimMgr->ReallyInTheGame(fallbackNationSlot) != 0 &&
-          !g_pDiplomacyTurnStateManager->IsNationPairAtWar(fallbackNationSlot, this->nationSlot) &&
-          fallbackNationSlot != this->nationSlot) {
+      if (g_pSimMgr->ReallyInTheGame(fallbackNationSlot) &&
+          !g_pDiplomacyTurnStateManager->AreAtWar(fallbackNationSlot, nationSlot) &&
+          fallbackNationSlot != nationSlot) {
         foundFallbackNation = true;
       }
     }
 
     TGreatPower* fallbackNationState = g_apNationStates[fallbackNationSlot];
-    fallbackNationState->SetTradeOffersFor(kNeedSlotFallback, this->nationSlot);
+    fallbackNationState->SetTradeOffersFor(kNeedSlotFallback, nationSlot);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004dd740
 short TGreatPower::GetStockpile(short resourceKind) {
-  TCity* cityPtr = this->city;
+  TCity* cityPtr = city;
   if (cityPtr == 0) {
     return 0;
   }
-  return (&cityPtr->cityStockCotton)[resourceKind];
+  return cityPtr->stockByType[resourceKind];
 }
 
 // FUNCTION: IMPERIALISM 0x004dd770
-void TGreatPower::SetCityStockCounterAndRefresh(short targetSlot, short value) {
-  TCity* cityPtr = this->city;
-  (&cityPtr->cityStockCotton)[targetSlot] = value;
+void TGreatPower::SetStockpile(short targetSlot, short value) {
+  TCity* cityPtr = city;
+  cityPtr->stockByType[targetSlot] = value;
   cityPtr->VerifyStocks();
 }
 
 // FUNCTION: IMPERIALISM 0x004dd7b0
-void TGreatPower::AddToCityStockCounterAndRefresh(short targetSlot, short value) {
-  TCity* cityPtr = this->city;
-  (&cityPtr->cityStockCotton)[targetSlot] =
-      static_cast<short>((&cityPtr->cityStockCotton)[targetSlot] + value);
+void TGreatPower::AddToStockpile(short targetSlot, short value) {
+  TCity* cityPtr = city;
+  cityPtr->stockByType[targetSlot] = static_cast<short>(cityPtr->stockByType[targetSlot] + value);
   cityPtr->VerifyStocks();
 }
 
@@ -1123,10 +1066,10 @@ unsigned int TGreatPower::ComputeProductionMetricForOrderKind(short orderKind) {
     short* summary = this->city->GetUnmetNeeds();
     TCity* city = this->city;
     short available = static_cast<short>(
-        ((((summary[0x14] + summary[0x12] + summary[0x11]) - city->cityStockCannedFoodC4) -
-          city->cityStockLivestock) -
-         city->cityStockGrain) -
-        city->cityStockFruit);
+        ((((summary[0x14] + summary[0x12] + summary[17]) - city->stockByType[kResourceFood]) -
+          city->stockByType[kResourceLivestock]) -
+         city->stockByType[kResourceGrain]) -
+        city->stockByType[kResourceFruit]);
     if (available >= 0) {
       return static_cast<unsigned short>(available);
     }
@@ -1145,36 +1088,34 @@ unsigned int TGreatPower::ComputeProductionMetricForOrderKind(short orderKind) {
 
 // FUNCTION: IMPERIALISM 0x004dda20
 void TGreatPower::DeliverItem(short amount) {
-  this->availableMerchantCapacity = static_cast<short>(this->availableMerchantCapacity - amount);
+  availableMerchantCapacity = static_cast<short>(availableMerchantCapacity - amount);
 }
 
 // FUNCTION: IMPERIALISM 0x004dda40
-void TGreatPower::ConsumeMerchantCapacityForPurchase(int delta) {
-  this->availableMerchantCapacity =
-      static_cast<short>(this->availableMerchantCapacity - static_cast<short>(delta));
+void TGreatPower::ConsumeMerchantCapacityForPurchase(short delta) {
+  availableMerchantCapacity = static_cast<short>(availableMerchantCapacity - delta);
 }
 
 // FUNCTION: IMPERIALISM 0x004dda60
 short TGreatPower::GetAmtUnsold(short resourceKind) {
-  return static_cast<short>(this->itemPotentials[resourceKind] +
-                            this->purchasedItemsByResource[resourceKind]);
+  return static_cast<short>(itemPotentials[resourceKind] + purchasedItemsByResource[resourceKind]);
 }
 
 // FUNCTION: IMPERIALISM 0x004dda90
 void TGreatPower::SetTradeOffersFor(short resourceKind, short offerContext) {
-  g_pNewsMgr->AddShortageEvent(this->nationSlot, offerContext, resourceKind, false);
+  g_pNewsMgr->AddShortageEvent(nationSlot, offerContext, resourceKind, false);
 }
 
 // FUNCTION: IMPERIALISM 0x004ddad0
-char TGreatPower::AreAdvancedManufacturedTradeOffersExhausted(void) {
+bool TGreatPower::WereAllOfferedGoodsSold(void) {
   bool result = true;
   short nationSlot = 0xd;
   do {
     if (nationSlot > 0x10) {
       return result;
     }
-    short state = this->itemPotentials[nationSlot];
-    if (state > 0 && this->purchasedItemsByResource[nationSlot] + state > 0) {
+    short state = itemPotentials[nationSlot];
+    if (state > 0 && purchasedItemsByResource[nationSlot] + state > 0) {
       result = false;
     }
     ++nationSlot;
@@ -1184,80 +1125,77 @@ char TGreatPower::AreAdvancedManufacturedTradeOffersExhausted(void) {
 
 // FUNCTION: IMPERIALISM 0x004ddb20
 short TGreatPower::GetTradeOffersFor(short resourceKind) {
-  return this->itemPotentials[resourceKind];
+  return itemPotentials[resourceKind];
 }
 
 // FUNCTION: IMPERIALISM 0x004ddb40
 void TGreatPower::SetItemPotentials(short resourceKind, short value) {
   if (resourceKind != -10) {
-    short clamped = this->merchantCapacity;
-    if (value <= this->merchantCapacity) {
+    short clamped = merchantCapacity;
+    if (value <= merchantCapacity) {
       clamped = value;
     }
-    this->itemPotentials[resourceKind] = clamped;
+    itemPotentials[resourceKind] = clamped;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004ddb80
 void TGreatPower::RememberTradeBids(void) {
   for (int nationSlot = 0; nationSlot < kNationSlotCount; ++nationSlot) {
-    this->rememberedTradeOffersByResource[nationSlot] = this->itemPotentials[nationSlot];
+    rememberedTradeOffersByResource[nationSlot] = itemPotentials[nationSlot];
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004ddbb0
-char TGreatPower::ReplyToTradeOffer(NationSlot targetNationSlot, short amount, short price,
+bool TGreatPower::ReplyToTradeOffer(NationSlot targetNationSlot, short amount, short price,
                                     ResourceKindStorage resourceKind) {
-  if (this->StillBuyingItem(resourceKind)) {
+  if (StillBuyingItem(resourceKind)) {
     TViewMgr* uiRuntimeContext = g_pViewMgr;
-    uiRuntimeContext->ShowOfferSheet(this->nationSlot, targetNationSlot, amount, price,
-                                     resourceKind);
-    return 1;
+    uiRuntimeContext->ShowOfferSheet(nationSlot, targetNationSlot, amount, price, resourceKind);
+    return true;
   }
 
-  this->AddToDealBook(1, targetNationSlot, 0, resourceKind, 0);
-  return 0;
+  AddToDealBook(1, targetNationSlot, 0, resourceKind, 0);
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x004ddc30
 void TGreatPower::PurchaseItem(short resourceKind, short amount, short price) {
   short index = resourceKind;
   short deltaWord = amount;
-  this->purchasedItemsByResource[index] =
-      static_cast<short>(this->purchasedItemsByResource[index] + deltaWord);
+  purchasedItemsByResource[index] = static_cast<short>(purchasedItemsByResource[index] + deltaWord);
 
-  int deltaInt = static_cast<int>(deltaWord);
+  int deltaInt = deltaWord;
   short multiplierWord = price;
   int scaledDelta = static_cast<int>(multiplierWord) * deltaInt;
-  this->AddToTreasury(-scaledDelta);
+  AddToTreasury(-scaledDelta);
 
   if (deltaWord > 0) {
-    this->ConsumeMerchantCapacityForPurchase(amount);
-    this->budgetPoolDelta -= scaledDelta;
+    ConsumeMerchantCapacityForPurchase(amount);
+    budgetPoolDelta -= scaledDelta;
     return;
   }
 
-  this->budgetPoolBase -= scaledDelta;
+  budgetPoolBase -= scaledDelta;
   if (IsSpecialNationInteractionResource(index) != 0) {
-    this->field910 -= deltaInt;
+    specialResourceTradeBalance -= deltaInt;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004ddcf0
 void TGreatPower::AddPurchasedItemAmount(short index, short delta) {
-  this->purchasedItemsByResource[index] =
-      static_cast<short>(this->purchasedItemsByResource[index] + delta);
+  purchasedItemsByResource[index] = static_cast<short>(purchasedItemsByResource[index] + delta);
 }
 
 // FUNCTION: IMPERIALISM 0x004ddd20
 void TGreatPower::ClearTradeOfferForResource(short targetSlot) {
-  this->itemPotentials[targetSlot] = 0;
+  itemPotentials[targetSlot] = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004ddd50
 bool TGreatPower::StillBuyingItem(ResourceKindStorage resourceKind) {
   bool result = true;
-  if (this->GetMerchantCapacity() <= 0 || this->itemPotentials[resourceKind] >= 0) {
+  if (GetMerchantCapacity() <= 0 || itemPotentials[resourceKind] >= 0) {
     result = false;
   }
   return result;
@@ -1278,14 +1216,14 @@ void TGreatPower::AddToDealBook(short kind, NationSlot targetNation, short value
   } else {
     packet.eligibility = 0;
   }
-  this->diplomacyTrackedSlots[slotIndex]->InsertCopiedRecordSortedByComparator(&packet);
+  diplomacyTrackedSlots[slotIndex]->Insert(&packet);
 }
 
 // FUNCTION: IMPERIALISM 0x004dde30
-char TGreatPower::AnyTrackedSlotEntryHasZeroField4(short targetSlot) {
+bool TGreatPower::WasItemDeclined(short targetSlot) {
   bool found = false;
   for (short entryIndex = 1; !found; ++entryIndex) {
-    TPtrList* trackedSlot = this->diplomacyTrackedSlots[targetSlot];
+    TPtrList* trackedSlot = diplomacyTrackedSlots[targetSlot];
     if (entryIndex > trackedSlot->GetSize()) {
       return found;
     }
@@ -1299,16 +1237,15 @@ char TGreatPower::AnyTrackedSlotEntryHasZeroField4(short targetSlot) {
 }
 
 // FUNCTION: IMPERIALISM 0x004dde80
-short TGreatPower::GetTrackedSlotEntryCountLow(short targetSlot) {
-  return static_cast<short>(this->diplomacyTrackedSlots[targetSlot]->GetSize());
+short TGreatPower::GetNumDealsIn(short targetSlot) {
+  return diplomacyTrackedSlots[targetSlot]->GetSize();
 }
 
 // FUNCTION: IMPERIALISM 0x004ddeb0
-void TGreatPower::GetDealInfo(short slotIndex, short ordinal, short* outKind,
-                                             short* outValue, short* outTargetNation,
-                                             int* outPayload) {
+void TGreatPower::GetDealInfo(short slotIndex, short ordinal, short* outKind, short* outValue,
+                              short* outTargetNation, int* outPayload) {
   TrackedSlotEntryPacket* entry = static_cast<TrackedSlotEntryPacket*>(
-      this->diplomacyTrackedSlots[slotIndex]->GetPtrListEntryByOneBasedIndex(ordinal));
+      diplomacyTrackedSlots[slotIndex]->GetPtrListEntryByOneBasedIndex(ordinal));
   *outKind = entry->kind;
   *outTargetNation = entry->targetNation;
   *outValue = entry->value;
@@ -1316,11 +1253,10 @@ void TGreatPower::GetDealInfo(short slotIndex, short ordinal, short* outKind,
 }
 
 // FUNCTION: IMPERIALISM 0x004ddf20
-void TGreatPower::AssignPayloadToTrackedSlotEntryMatchingField2(int targetSlot, int matchKey,
-                                                                int payload) {
+void TGreatPower::DealInterupted(int targetSlot, int matchKey, int payload) {
   bool matched = false;
   for (int entryIndex = 1; !matched; ++entryIndex) {
-    TPtrList* trackedSlot = this->diplomacyTrackedSlots[targetSlot];
+    TPtrList* trackedSlot = diplomacyTrackedSlots[targetSlot];
     if (entryIndex > trackedSlot->GetSize()) {
       return;
     }
@@ -1336,12 +1272,11 @@ void TGreatPower::AssignPayloadToTrackedSlotEntryMatchingField2(int targetSlot, 
 
 // FUNCTION: IMPERIALISM 0x004ddf90
 void TGreatPower::ClearTradeOffers(void) {
-  memset(this->itemPotentials, 0, sizeof(this->itemPotentials));
+  memset(itemPotentials, 0, sizeof(itemPotentials));
 }
 
 // FUNCTION: IMPERIALISM 0x004ddfc0
-bool TGreatPower::ApplyDiplomacyPolicyStateForTargetWithCostChecks(short targetClass,
-                                                                   short policyCode) {
+bool TGreatPower::SetDiplomacyPolicyTo(short targetClass, short policyCode) {
   const short kPolicyClear = -1;
   const short kPolicyRequiresCompatibilityStart = kDiplomacyProposalJoinEmpire;
   const short kPolicyTreasurySmall = 0x133;
@@ -1349,65 +1284,46 @@ bool TGreatPower::ApplyDiplomacyPolicyStateForTargetWithCostChecks(short targetC
 
   bool shouldApply = true;
 
-  if (policyCode <= kPolicyRequiresCompatibilityStart) {
-    if (policyCode != kPolicyRequiresCompatibilityStart) {
-      if (policyCode == kPolicyClear) {
-        short previousPolicy = this->diplomacyPolicyByNation[targetClass];
-        if (previousPolicy == kPolicyTreasurySmall) {
-          this->AddToTreasury(500);
-        } else if (previousPolicy == kPolicyTreasuryLarge) {
-          this->AddToTreasury(5000);
-        }
+  if (policyCode < kPolicyRequiresCompatibilityStart) {
+    if (policyCode == kPolicyClear) {
+      short previousPolicy = diplomacyPolicyByNation[targetClass];
+      if (previousPolicy == kPolicyTreasurySmall) {
+        AddToTreasury(500);
+      } else if (previousPolicy == kPolicyTreasuryLarge) {
+        AddToTreasury(5000);
       }
-      goto APPLY_POLICY_IF_ALLOWED;
     }
-    if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(this->nationSlot,
-                                                                          targetClass) != 2) {
+  } else if (policyCode == kPolicyRequiresCompatibilityStart) {
+    if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(nationSlot, targetClass) != 2) {
       shouldApply = false;
     }
-    goto APPLY_POLICY_IF_ALLOWED;
-  }
+  } else
+    switch (policyCode - (kPolicyRequiresCompatibilityStart + 1)) {
+    case 0:
+    case 1:
+      if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(nationSlot, targetClass) != 2) {
+        shouldApply = false;
+      }
+      break;
 
-  switch (policyCode - (kPolicyRequiresCompatibilityStart + 1)) {
-  case 0:
-  case 1:
-    if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(this->nationSlot,
-                                                                          targetClass) != 2) {
-      shouldApply = false;
-    }
-    break;
-
-  case 3: {
-    TSimMgr* simMgr = g_pSimMgr;
-    if (simMgr != 0 && simMgr->mode == kGamePhaseDiplomacy) {
-      this->QueueWarTransitionAndNotifyThirdPartyIfNeeded(targetClass, 4, -1);
-    }
-
-    TDiplomacyMgr* diplomacyManager = g_pDiplomacyTurnStateManager;
-    DiplomacyRelationshipStorage relationship =
-        g_pDiplomacyTurnStateManager->GetNationPairDiplomacyRelationCode(targetClass,
-                                                                         this->nationSlot);
-    if (relationship == kDiplomacyRelationshipAlliance) {
-      g_pDiplomacyTurnStateManager->TerminateAlliance(
-          this->nationSlot, targetClass, 1);
-    }
-
-    TCountry* terrainDescriptor = g_apTerrainTypeDescriptorTable[targetClass];
-    bool isClientNation = terrainDescriptor->encodedNationSlot >= 200;
-    if (isClientNation) {
-      short encodedNationSlot = terrainDescriptor->encodedNationSlot;
-      short resolvedNationSlot;
-      if (encodedNationSlot >= 200) {
-        resolvedNationSlot = static_cast<short>(encodedNationSlot - 200);
-      } else if (encodedNationSlot >= 100) {
-        resolvedNationSlot = static_cast<short>(encodedNationSlot - 100);
-      } else {
-        resolvedNationSlot = terrainDescriptor->nationSlot;
+    case 3: {
+      TSimMgr* simMgr = g_pSimMgr;
+      if (simMgr != 0 && simMgr->mode == kGamePhaseDiplomacy) {
+        DeclareWarOn(targetClass, 4, -1);
       }
 
-      if (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(this->nationSlot, resolvedNationSlot)) {
-        terrainDescriptor = g_apTerrainTypeDescriptorTable[targetClass];
-        encodedNationSlot = terrainDescriptor->encodedNationSlot;
+      TDiplomacyMgr* diplomacyManager = g_pDiplomacyTurnStateManager;
+      DiplomacyRelationshipStorage relationship =
+          g_pDiplomacyTurnStateManager->GetTreatyStatus(targetClass, nationSlot);
+      if (relationship == kDiplomacyRelationshipAlliance) {
+        g_pDiplomacyTurnStateManager->TerminateAlliance(nationSlot, targetClass, 1);
+      }
+
+      TCountry* terrainDescriptor = g_apTerrainTypeDescriptorTable[targetClass];
+      bool isClientNation = terrainDescriptor->encodedNationSlot >= 200;
+      if (isClientNation) {
+        short encodedNationSlot = terrainDescriptor->encodedNationSlot;
+        short resolvedNationSlot;
         if (encodedNationSlot >= 200) {
           resolvedNationSlot = static_cast<short>(encodedNationSlot - 200);
         } else if (encodedNationSlot >= 100) {
@@ -1415,44 +1331,53 @@ bool TGreatPower::ApplyDiplomacyPolicyStateForTargetWithCostChecks(short targetC
         } else {
           resolvedNationSlot = terrainDescriptor->nationSlot;
         }
-        this->ApplyDiplomacyPolicyStateForTargetWithCostChecks(resolvedNationSlot,
-                                                               kDiplomacyProposalDeclareWar);
+
+        if (!g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, resolvedNationSlot)) {
+          terrainDescriptor = g_apTerrainTypeDescriptorTable[targetClass];
+          encodedNationSlot = terrainDescriptor->encodedNationSlot;
+          if (encodedNationSlot >= 200) {
+            resolvedNationSlot = static_cast<short>(encodedNationSlot - 200);
+          } else if (encodedNationSlot >= 100) {
+            resolvedNationSlot = static_cast<short>(encodedNationSlot - 100);
+          } else {
+            resolvedNationSlot = terrainDescriptor->nationSlot;
+          }
+          SetDiplomacyPolicyTo(resolvedNationSlot, kDiplomacyProposalDeclareWar);
+        }
       }
+
+      if (diplomacyEligibility != 0) {
+        SetGrantPolicyTo(targetClass, -1);
+      }
+      break;
     }
 
-    if (this->diplomacyEligibility != 0) {
-      this->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(targetClass, -1);
+    case 5:
+      if (CanAfford(500)) {
+        AddToTreasury(0xFFFFFE0C);
+      } else {
+        shouldApply = false;
+      }
+      break;
+
+    case 6:
+      if (CanAfford(5000)) {
+        AddToTreasury(0xFFFFEC78);
+      } else {
+        shouldApply = false;
+      }
+      break;
+
+    default:
+      break;
     }
-    break;
-  }
 
-  case 5:
-    if (this->CanAffordAdditionalDiplomacyCostAfterCommitments(500) != 0) {
-      this->AddToTreasury(0xFFFFFE0C);
-    } else {
-      shouldApply = false;
-    }
-    break;
-
-  case 6:
-    if (this->CanAffordAdditionalDiplomacyCostAfterCommitments(5000) != 0) {
-      this->AddToTreasury(0xFFFFEC78);
-    } else {
-      shouldApply = false;
-    }
-    break;
-
-  default:
-    break;
-  }
-
-APPLY_POLICY_IF_ALLOWED:
   if (shouldApply) {
-    this->diplomacyPolicyByNation[targetClass] = policyCode;
+    diplomacyPolicyByNation[targetClass] = policyCode;
   }
-  if (this->diplomacyEligibility != 0) {
-    g_pHelpMgr->NoOpDiplomacyPolicyStateChangedHook(static_cast<int>(policyCode),
-                                                    static_cast<int>(targetClass), shouldApply);
+  if (diplomacyEligibility != 0) {
+    g_pHelpMgr->DiplomacyMsg(static_cast<int>(policyCode), static_cast<int>(targetClass),
+                             shouldApply);
   }
   return shouldApply;
 }
@@ -1461,19 +1386,18 @@ APPLY_POLICY_IF_ALLOWED:
 void TGreatPower::SetDiplomacyPolicies() {}
 
 // FUNCTION: IMPERIALISM 0x004de2d0
-void TGreatPower::ResetDiplomacyPolicyAndGrantEntriesPreserveRecurringGrants(void) {
+void TGreatPower::ResetPolicies(void) {
   const unsigned short kResetValue = 0xFFFF;
   const unsigned short kRecurringGrantMask = 0x4000;
 
   int targetNation = 0;
-  while (static_cast<short>(targetNation) < 0x17) {
-    this->diplomacyPolicyByNation[targetNation] = static_cast<short>(kResetValue);
+  while (static_cast<short>(targetNation) < kNationSlotCount) {
+    diplomacyPolicyByNation[targetNation] = static_cast<short>(kResetValue);
 
-    unsigned short grantEntry =
-        static_cast<unsigned short>(this->diplomacyGrantByNation[targetNation]);
-    this->diplomacyGrantByNation[targetNation] = static_cast<short>(kResetValue);
+    unsigned short grantEntry = static_cast<unsigned short>(diplomacyGrantByNation[targetNation]);
+    diplomacyGrantByNation[targetNation] = static_cast<short>(kResetValue);
     if (grantEntry != kResetValue && (grantEntry & kRecurringGrantMask) != 0) {
-      this->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(targetNation, grantEntry);
+      SetGrantPolicyTo(targetNation, grantEntry);
     }
 
     ++targetNation;
@@ -1481,51 +1405,48 @@ void TGreatPower::ResetDiplomacyPolicyAndGrantEntriesPreserveRecurringGrants(voi
 }
 
 // FUNCTION: IMPERIALISM 0x004de340
-bool TGreatPower::SetDiplomacyGrantEntryForTargetAndUpdateTreasury(int arg1, int arg2) {
+bool TGreatPower::SetGrantPolicyTo(int targetNationArg, int grantValue) {
   const unsigned short kGrantClear = 0xFFFF;
   const unsigned short kGrantMask = 0x3FFF;
   const short kInfluenceAlertThreshold = 0x00FA;
 
-  short targetNation = static_cast<short>(arg1);
-  int targetIndex = static_cast<int>(targetNation);
-  unsigned short oldGrantRaw =
-      static_cast<unsigned short>(this->diplomacyGrantByNation[targetIndex]);
-  unsigned short newGrantRaw = static_cast<unsigned short>(arg2);
+  short targetNation = targetNationArg;
+  int targetIndex = targetNation;
+  unsigned short oldGrantRaw = static_cast<unsigned short>(diplomacyGrantByNation[targetIndex]);
+  unsigned short newGrantRaw = grantValue;
   bool accepted = true;
 
   if (newGrantRaw != oldGrantRaw) {
-    if (newGrantRaw != kGrantClear &&
-        this->CanAffordDiplomacyGrantEntryForTarget(targetNation, newGrantRaw) == 0) {
+    if (newGrantRaw != kGrantClear && !CanAffordGrantTo(targetNation, newGrantRaw)) {
       accepted = false;
     } else {
       if (oldGrantRaw != kGrantClear) {
         int oldGrantValue = static_cast<short>(oldGrantRaw & kGrantMask);
-        this->grantTotalCost -= oldGrantValue;
-        this->AddToTreasury(oldGrantValue);
+        grantTotalCost -= oldGrantValue;
+        AddToTreasury(oldGrantValue);
       }
 
       if (newGrantRaw != kGrantClear) {
         int newGrantValue = static_cast<short>(newGrantRaw & kGrantMask);
-        this->grantTotalCost += newGrantValue;
-        this->AddToTreasury(-newGrantValue);
+        grantTotalCost += newGrantValue;
+        AddToTreasury(-newGrantValue);
       }
 
-      this->diplomacyGrantByNation[targetIndex] = static_cast<short>(newGrantRaw);
+      diplomacyGrantByNation[targetIndex] = static_cast<short>(newGrantRaw);
     }
   }
 
-  if (this->diplomacyEligibility != 0) {
-    g_pHelpMgr->NoOpDiplomacyPolicyStateChangedHook(
-        static_cast<short>(newGrantRaw), static_cast<int>(targetNation), accepted ? 1 : 0);
+  if (diplomacyEligibility != 0) {
+    g_pHelpMgr->DiplomacyMsg(static_cast<short>(newGrantRaw), static_cast<int>(targetNation),
+                             accepted ? 1 : 0);
 
     if (accepted && newGrantRaw != kGrantClear && targetNation > 6) {
       bool shouldDispatchAlert = false;
       int majorNation = 0;
-      while (majorNation < 7) {
-        if (majorNation != this->nationSlot) {
+      while (majorNation < kMajorNationCount) {
+        if (majorNation != nationSlot) {
           short relationValue =
-              g_pDiplomacyTurnStateManager
-                  ->relationStandingScores[majorNation * kNationSlotCount + targetIndex];
+              g_pDiplomacyTurnStateManager->GetRelationship(majorNation, targetIndex);
           if (relationValue >= kInfluenceAlertThreshold) {
             shouldDispatchAlert = true;
             break;
@@ -1547,27 +1468,25 @@ bool TGreatPower::SetDiplomacyGrantEntryForTargetAndUpdateTreasury(int arg1, int
 }
 
 // FUNCTION: IMPERIALISM 0x004de5e0
-void TGreatPower::GiveGrantTo(int arg1) {
-  short targetNation = static_cast<short>(arg1);
+void TGreatPower::GiveGrantTo(int targetNationSlot) {
+  short targetNation = targetNationSlot;
   short grantValue = static_cast<short>(
-      static_cast<unsigned short>(this->diplomacyGrantByNation[targetNation]) & 0x3FFF);
+      static_cast<unsigned short>(diplomacyGrantByNation[targetNation]) & 0x3FFF);
   if (grantValue <= 0) {
     return;
   }
 
   g_apTerrainTypeDescriptorTable[targetNation]->AddToTreasury(grantValue);
 
-  this->grantTotalCost -= grantValue;
+  grantTotalCost -= grantValue;
 
-  if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(targetNation,
-                                                                        this->nationSlot) != 2) {
+  if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(targetNation, nationSlot) != 2) {
     return;
   }
 
-  int sourceNation = this->nationSlot;
+  int sourceNation = nationSlot;
   int relationCode = static_cast<int>(
-      g_pDiplomacyTurnStateManager
-          ->relationStandingScores[(sourceNation)*kNationSlotCount + (targetNation)]);
+      g_pDiplomacyTurnStateManager->GetRelationship((sourceNation), (targetNation)));
   int relationDelta;
   switch (grantValue) {
   case 1000:
@@ -1591,46 +1510,45 @@ void TGreatPower::GiveGrantTo(int arg1) {
 }
 
 // FUNCTION: IMPERIALISM 0x004de700
-char TGreatPower::CanAffordDiplomacyGrantEntryForTarget(NationSlot targetNationSlot,
-                                                        unsigned short proposedGrantEntry) {
+bool TGreatPower::CanAffordGrantTo(NationSlot targetNationSlot, unsigned short proposedGrantEntry) {
   int proposedGrantValue = static_cast<short>(proposedGrantEntry & 0x3FFF);
   if (proposedGrantValue < 0) {
-    return 1;
+    return true;
   }
 
-  short currentGrantEntry = this->diplomacyGrantByNation[targetNationSlot];
+  short currentGrantEntry = diplomacyGrantByNation[targetNationSlot];
   int currentGrant = 0;
   if (currentGrantEntry > 0) {
     currentGrant = static_cast<short>(currentGrantEntry & 0x3FFF);
   }
 
-  int availableBudget = this->ComputeAvailableDiplomacyBudget();
+  int availableBudget = ComputeAvailableDiplomacyBudget();
   int remainingBudget = currentGrant - proposedGrantValue + availableBudget;
   bool canAfford = static_cast<char>(remainingBudget >= 0);
   return canAfford;
 }
 
 // FUNCTION: IMPERIALISM 0x004de790
-char TGreatPower::CanAffordAdditionalDiplomacyCostAfterCommitments(short additionalCost) {
-  int availableBudget = this->ComputeAvailableDiplomacyBudget();
-  int remainingBudget = availableBudget - this->grantTotalCost - static_cast<int>(additionalCost);
+bool TGreatPower::CanAfford(short additionalCost) {
+  int availableBudget = ComputeAvailableDiplomacyBudget();
+  int remainingBudget = availableBudget - grantTotalCost - static_cast<int>(additionalCost);
   bool canAfford = static_cast<char>(remainingBudget >= 0);
   return canAfford;
 }
 
 // FUNCTION: IMPERIALISM 0x004de7e0
 void TGreatPower::FinishDiplomacyPhase(void) {
-  if (this->city != 0 && this->foreignMinister != 0) {
-    this->foreignMinister->FinishDiplomacyPhase();
+  if (city != 0 && foreignMinister != 0) {
+    foreignMinister->FinishDiplomacyPhase();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004de810
 void TGreatPower::ClearCivilianOrders(void) {
-  int remaining = this->trackedObjectList->GetCount();
+  int remaining = trackedObjectList->GetCount();
   if (remaining != 0) {
     do {
-      TUnit* order = static_cast<TUnit*>(this->trackedObjectList->GetEntryByOrdinal(remaining));
+      TUnit* order = static_cast<TUnit*>(trackedObjectList->GetEntryByOrdinal(remaining));
       order->Vaporize();
       order->Free();
       --remaining;
@@ -1639,107 +1557,107 @@ void TGreatPower::ClearCivilianOrders(void) {
 }
 
 // FUNCTION: IMPERIALISM 0x004de860
-void TGreatPower::BecomeProtectorateOf(int arg1) {
+void TGreatPower::BecomeProtectorateOf(int targetNationSlot) {
   const int kResetDiplomacyLevel = 100;
   const int kResetPolicyCode = -1;
   const DiplomacyRelationship kResetRelationship = kDiplomacyRelationshipWar;
   const int kDipFlagPolicy = 0x31;
 
   g_pNewsMgr->AddTreatyEvent(kInterNationEventNationTransferred, this->nationSlot, 7, false);
-  g_pDiplomacyTurnStateManager->RebuildMinorNationDispositionLookupTables(this->nationSlot);
+  g_pDiplomacyTurnStateManager->RebuildMinorDispositions(this->nationSlot);
 
-  this->encodedNationSlot = static_cast<short>(arg1 + 100);
+  encodedNationSlot = static_cast<short>(targetNationSlot + 100);
 
   int nationSlot;
   for (nationSlot = 0; nationSlot < kNationSlotCount; ++nationSlot) {
-    if (g_pSimMgr->ReallyInTheGame(nationSlot) != 0 && nationSlot != this->nationSlot &&
-        nationSlot != arg1) {
+    if (g_pSimMgr->ReallyInTheGame(nationSlot) && nationSlot != this->nationSlot &&
+        nationSlot != targetNationSlot) {
       g_apTerrainTypeDescriptorTable[nationSlot]->NewStatusFor(this->nationSlot,
                                                                kResetDiplomacyLevel);
     }
   }
 
-  g_pDiplomacyTurnStateManager->ResetTerrainAdjacencyMatrixRowAndSymmetricLink(this->nationSlot);
+  g_pDiplomacyTurnStateManager->ResetRelationsOf(this->nationSlot);
 
-  this->treasuryValue10 = 0;
+  treasuryValue = 0;
 
-  if (this->foreignMinister != 0) {
-    this->foreignMinister->Free();
-    this->foreignMinister = 0;
+  if (foreignMinister != 0) {
+    foreignMinister->Free();
+    foreignMinister = 0;
   }
-  if (this->interiorMinister != 0) {
-    this->interiorMinister->Free();
-    this->interiorMinister = 0;
+  if (interiorMinister != 0) {
+    interiorMinister->Free();
+    interiorMinister = 0;
   }
-  if (this->defenseMinister != 0) {
-    this->defenseMinister->Free();
-    this->defenseMinister = 0;
+  if (defenseMinister != 0) {
+    defenseMinister->Free();
+    defenseMinister = 0;
   }
 
-  this->availableMerchantCapacity = 0;
-  this->merchantCapacity = 0;
-  this->transportCapacity = 0;
-  this->reservedTransportCapacity = 0;
-  this->grantTotalCost = 0;
-  this->unfilledTradeOfferCount = 0;
+  availableMerchantCapacity = 0;
+  merchantCapacity = 0;
+  transportCapacity = 0;
+  reservedTransportCapacity = 0;
+  grantTotalCost = 0;
+  unfilledTradeOfferCount = 0;
 
   unsigned char* enemyFlags = this->enemyFlags;
-  short* needLevelByNation = this->needLevelByNation;
+  short* tradePolicyByNation = this->tradePolicyByNation;
 
   int idx;
   for (idx = 0; idx < kNationSlotCount; ++idx) {
-    this->diplomacyPolicyByNation[idx] = static_cast<short>(-1);
-    this->diplomacyGrantByNation[idx] = static_cast<short>(-1);
+    diplomacyPolicyByNation[idx] = -1;
+    diplomacyGrantByNation[idx] = -1;
     enemyFlags[idx] = 0;
-    needLevelByNation[idx] = 100;
+    tradePolicyByNation[idx] = 100;
   }
 
   for (idx = 0; idx < kNationSlotCount; ++idx) {
-    this->needCurrentByType[idx] = 0;
-    this->needTargetByType[idx] = 0;
-    this->relationDeltaCurrent[idx] = 0;
-    this->purchasedItemsByResource[idx] = 0;
-    this->itemPotentials[idx] = 0;
-    this->unfilledTradeTurnCountsByResource[idx] = 0;
-    this->transportedItemsByResource[idx] = 0;
-    this->rememberedTradeOffersByResource[idx] = 0;
+    needCurrentByType[idx] = 0;
+    needTargetByType[idx] = 0;
+    relationDeltaCurrent[idx] = 0;
+    purchasedItemsByResource[idx] = 0;
+    itemPotentials[idx] = 0;
+    unfilledTradeTurnCountsByResource[idx] = 0;
+    transportedItemsByResource[idx] = 0;
+    rememberedTradeOffersByResource[idx] = 0;
     int col;
     for (col = 0; col < kAidAllocationRowCount; ++col) {
       int matrixIndex = col * kAidAllocationColumnCount + idx;
-      this->aidAllocationMatrix[matrixIndex] = 0;
+      aidAllocationMatrix[matrixIndex] = 0;
     }
   }
 
-  this->budgetPoolBase = 0;
-  this->budgetPoolDelta = 0;
+  budgetPoolBase = 0;
+  budgetPoolDelta = 0;
 
-  if (this->proposalQueue != 0) {
-    this->proposalQueue->ClearAndFreeAllPtrListRecords();
+  if (proposalQueue != 0) {
+    proposalQueue->DeleteAll();
   }
-  if (this->turnEventQueue != 0) {
-    this->turnEventQueue->ClearAndFreeAllPtrListRecords();
+  if (turnEventQueue != 0) {
+    turnEventQueue->DeleteAll();
   }
 
-  this->InitializeDealBook();
+  InitializeDealBook();
 
-  if (this->city != 0) {
-    this->city->Free();
+  if (city != 0) {
+    city->Free();
   }
-  this->city = 0;
+  city = 0;
 
-  this->ClearCivilianOrders();
+  ClearCivilianOrders();
 
   for (nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
-    if (nationSlot != this->nationSlot && g_pSimMgr->ReallyInTheGame(nationSlot) != 0) {
-      g_pDiplomacyTurnStateManager->SetNationPairDiplomacyRelationCode(this->nationSlot, nationSlot,
-                                                                       kResetRelationship, 0);
+    if (nationSlot != this->nationSlot && g_pSimMgr->ReallyInTheGame(nationSlot)) {
+      g_pDiplomacyTurnStateManager->SetTreatyStatus(this->nationSlot, nationSlot,
+                                                    kResetRelationship, 0);
       g_pDiplomacyTurnStateManager->SetRelationship(this->nationSlot, nationSlot, kDipFlagPolicy);
       TGreatPower* nationState = g_apNationStates[nationSlot];
       if (nationState->diplomacyEligibility == 0) {
         nationState->AddNoticeFrom(this->nationSlot, kDiplomacyProposalDeclareWar);
       }
-      this->SetTradePolicyTo(static_cast<NationSlot>(nationSlot), kResetDiplomacyLevel);
-      this->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(nationSlot, kResetPolicyCode);
+      SetTradePolicyTo(static_cast<NationSlot>(nationSlot), kResetDiplomacyLevel);
+      SetGrantPolicyTo(nationSlot, kResetPolicyCode);
     }
   }
 
@@ -1754,8 +1672,8 @@ void TGreatPower::BecomeProtectorateOf(int arg1) {
     }
 
     if (!directReset) {
-      g_pDiplomacyTurnStateManager->SetNationPairDiplomacyRelationCode(
-          this->nationSlot, secondarySlot, kResetRelationship, 0);
+      g_pDiplomacyTurnStateManager->SetTreatyStatus(this->nationSlot, secondarySlot,
+                                                    kResetRelationship, 0);
       g_pDiplomacyTurnStateManager->SetRelationship(this->nationSlot, secondarySlot,
                                                     kDipFlagPolicy);
     } else {
@@ -1764,60 +1682,59 @@ void TGreatPower::BecomeProtectorateOf(int arg1) {
           this->nationSlot, secondarySlot, kDiplomacyRelationshipPeace);
     }
 
-    this->SetTradePolicyTo(static_cast<NationSlot>(secondarySlot), kResetDiplomacyLevel);
-    this->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(secondarySlot, kResetPolicyCode);
+    SetTradePolicyTo(static_cast<NationSlot>(secondarySlot), kResetDiplomacyLevel);
+    SetGrantPolicyTo(secondarySlot, kResetPolicyCode);
 
     if (g_apTerrainTypeDescriptorTable[secondarySlot] != 0) {
       secondaryState->SetTradePolicyTo(this->nationSlot, kResetDiplomacyLevel);
     }
   }
 
-  g_pNavyOrderManager->RemoveOrdersByNationFromPrimarySecondaryAndTaskForceLists(this->nationSlot);
-  g_pGlobalMapState->ApplyJoinEmpireMode0GlobalDiplomacyReset(this->nationSlot);
+  g_pNavyOrderManager->FreeShipsOfNation(this->nationSlot);
+  g_pGlobalMapState->ResetDiplomacyOnJoin(this->nationSlot);
 
   if (g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone) {
-    g_pGameFlowState->DispatchTaggedGameStateEvent1F20(kControlTagName, this->nationSlot,
-                                                       0xfffffffd);
+    g_pGameFlowState->SendGameControl(kControlTagName, this->nationSlot, 0xfffffffd);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004deca0
-void TGreatPower::DecrementNeedLevelByNationStep(NationSlot nationSlot) {
-  short* needLevel = &this->needLevelByNation[nationSlot];
-  switch (*needLevel) {
+void TGreatPower::ImproveTradePolicyTo(NationSlot nationSlot) {
+  short* tradePolicy = &tradePolicyByNation[nationSlot];
+  switch (*tradePolicy) {
   case 0x4b:
-    if (this->treasuryValue10 > 10000) {
-      *needLevel = 0x32;
+    if (treasuryValue > 10000) {
+      *tradePolicy = 0x32;
     }
     break;
   case 0x5a:
-    *needLevel = 0x4b;
+    *tradePolicy = 0x4b;
     return;
   case 0x5f:
-    *needLevel = 0x5a;
+    *tradePolicy = 0x5a;
     return;
   case 100:
-    *needLevel = 0x5f;
+    *tradePolicy = 0x5f;
     return;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004dedf0
-void TGreatPower::AddNoticeFrom(short arg1, short arg2) {
-  DiplomacyProposalCodeStorage proposalCode = static_cast<DiplomacyProposalCodeStorage>(arg2);
+void TGreatPower::AddNoticeFrom(short sourceNation, short actionCode) {
+  DiplomacyProposalCodeStorage proposalCode = static_cast<DiplomacyProposalCodeStorage>(actionCode);
 
-  if (this->diplomacyEligibility != 0) {
-    int packedCode = (static_cast<int>(static_cast<unsigned short>(arg1)) << 16) |
-                     static_cast<unsigned short>(arg2);
-    this->turnEventQueue->InsertCopiedRecordSortedByComparator(&packedCode);
+  if (diplomacyEligibility != 0) {
+    int packedCode = (static_cast<int>(static_cast<unsigned short>(sourceNation)) << 16) |
+                     static_cast<unsigned short>(actionCode);
+    turnEventQueue->Insert(&packedCode);
 
     NewsEvent payload;
     payload.marker0 = 1;
     payload.subjectNationMask = 1 << (static_cast<unsigned char>(this->nationSlot) & 0x1F);
     payload.marker8 = 1;
-    payload.targetNationMask = 1 << (static_cast<unsigned char>(arg1) & 0x1F);
+    payload.targetNationMask = 1 << (static_cast<unsigned char>(sourceNation) & 0x1F);
 
-    bool immediateDispatch = this->IsRemote();
+    bool immediateDispatch = IsRemote();
     if (!immediateDispatch) {
       g_pNewsMgr->AddEvent(static_cast<int>(this->nationSlot), &payload, false);
     } else {
@@ -1826,24 +1743,23 @@ void TGreatPower::AddNoticeFrom(short arg1, short arg2) {
   }
 
   TDiplomacyMgr* diplomacyState = g_pDiplomacyTurnStateManager;
-  int nationSlot = static_cast<int>(this->nationSlot);
+  int nationSlot = this->nationSlot;
 
   if (proposalCode == kDiplomacyProposalPeaceTreaty &&
-      g_pDiplomacyTurnStateManager->IsGreatPower(arg1)) {
+      g_pDiplomacyTurnStateManager->IsGreatPower(sourceNation)) {
     for (int slot = 0; slot < kMajorNationCount; ++slot) {
-      if (g_pSimMgr->ReallyInTheGame(slot) == 0) {
+      if (!g_pSimMgr->ReallyInTheGame(slot)) {
         continue;
       }
 
       DiplomacyRelationshipStorage relationship =
-          g_pDiplomacyTurnStateManager->GetNationPairDiplomacyRelationCode(nationSlot, slot);
+          g_pDiplomacyTurnStateManager->GetTreatyStatus(nationSlot, slot);
       if (relationship != kDiplomacyRelationshipAlliance) {
         continue;
       }
 
-      if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(slot, arg1)) {
-        g_pDiplomacyTurnStateManager->TerminateAlliance(
-            nationSlot, slot, 1);
+      if (g_pDiplomacyTurnStateManager->AreAtWar(slot, sourceNation)) {
+        g_pDiplomacyTurnStateManager->TerminateAlliance(nationSlot, slot, 1);
       }
     }
   }
@@ -1853,16 +1769,16 @@ void TGreatPower::AddNoticeFrom(short arg1, short arg2) {
   }
 
   for (int slot = 0; slot < kMajorNationCount; ++slot) {
-    if (g_pSimMgr->ReallyInTheGame(slot) == 0) {
+    if (!g_pSimMgr->ReallyInTheGame(slot)) {
       continue;
     }
 
-    if (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(slot, arg1)) {
+    if (!g_pDiplomacyTurnStateManager->AreAtWar(slot, sourceNation)) {
       continue;
     }
 
-    if (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(slot, nationSlot)) {
-      this->QueueWarTransitionAndNotifyThirdPartyIfNeeded(slot, 2, static_cast<short>(arg1));
+    if (!g_pDiplomacyTurnStateManager->AreAtWar(slot, nationSlot)) {
+      DeclareWarOn(slot, 2, sourceNation);
     }
   }
 }
@@ -1879,7 +1795,7 @@ void TGreatPower::AddOfferFrom(NationSlot sourceNationSlot,
   proposalRecord.proposalCode = proposalCode;
   proposalRecord.sourceNationSlot = sourceNationSlot;
 
-  this->proposalQueue->InsertCopiedRecordSortedByComparator(&proposalRecord);
+  proposalQueue->Insert(&proposalRecord);
 }
 
 // FUNCTION: IMPERIALISM 0x004df010
@@ -1894,11 +1810,11 @@ void TGreatPower::AcceptOffer(short proposalIndex) {
   CString tmp2;
 
   DiplomacyProposalRecord* proposal = static_cast<DiplomacyProposalRecord*>(
-      this->proposalQueue->GetPtrListEntryByOneBasedIndex(proposalIndex));
+      proposalQueue->GetPtrListEntryByOneBasedIndex(proposalIndex));
 
   switch (proposal->proposalCode) {
   case kDiplomacyProposalJoinEmpire:
-    this->ChangeMaster(static_cast<int>(proposal->sourceNationSlot), 1);
+    ChangeMaster(static_cast<int>(proposal->sourceNationSlot), 1);
     g_pNewsMgr->AddTreatyEvent(kInterNationEventJoinEmpireAccepted, this->nationSlot,
                                static_cast<int>(proposal->sourceNationSlot), false);
     break;
@@ -1909,12 +1825,11 @@ void TGreatPower::AcceptOffer(short proposalIndex) {
     g_pNewsMgr->AddTreatyEvent(kInterNationEventAllianceAccepted, this->nationSlot,
                                static_cast<int>(proposal->sourceNationSlot), false);
     for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
-      if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(
-              nationSlot, static_cast<int>(proposal->sourceNationSlot)) &&
-          !g_pDiplomacyTurnStateManager->IsNationPairAtWar(this->nationSlot, nationSlot)) {
-        this->QueueWarTransitionAndNotifyThirdPartyIfNeeded(
-            nationSlot, kDiplomacyRelationshipAlliance,
-            static_cast<int>(proposal->sourceNationSlot));
+      if (g_pDiplomacyTurnStateManager->AreAtWar(nationSlot,
+                                                 static_cast<int>(proposal->sourceNationSlot)) &&
+          !g_pDiplomacyTurnStateManager->AreAtWar(this->nationSlot, nationSlot)) {
+        DeclareWarOn(nationSlot, kDiplomacyRelationshipAlliance,
+                     static_cast<int>(proposal->sourceNationSlot));
       }
     }
     break;
@@ -1934,13 +1849,12 @@ void TGreatPower::AcceptOffer(short proposalIndex) {
                                static_cast<int>(proposal->sourceNationSlot), false);
     if (g_pDiplomacyTurnStateManager->IsGreatPower(proposal->sourceNationSlot)) {
       for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
-        if (g_pSimMgr->ReallyInTheGame(nationSlot) != 0 &&
-            g_pDiplomacyTurnStateManager->GetNationPairDiplomacyRelationCode(
-                this->nationSlot, nationSlot) == kDiplomacyRelationshipAlliance &&
-            g_pDiplomacyTurnStateManager->IsNationPairAtWar(
-                nationSlot, static_cast<int>(proposal->sourceNationSlot))) {
-          g_pDiplomacyTurnStateManager->TerminateAlliance(
-              this->nationSlot, nationSlot, 1);
+        if (g_pSimMgr->ReallyInTheGame(nationSlot) &&
+            g_pDiplomacyTurnStateManager->GetTreatyStatus(this->nationSlot, nationSlot) ==
+                kDiplomacyRelationshipAlliance &&
+            g_pDiplomacyTurnStateManager->AreAtWar(nationSlot,
+                                                   static_cast<int>(proposal->sourceNationSlot))) {
+          g_pDiplomacyTurnStateManager->TerminateAlliance(this->nationSlot, nationSlot, 1);
         }
       }
     }
@@ -1961,7 +1875,7 @@ void TGreatPower::AcceptOffer(short proposalIndex) {
   }
 
   if (g_pDiplomacyTurnStateManager->IsGreatPower(proposal->sourceNationSlot) &&
-      g_pSimMgr->ReallyInTheGame(static_cast<int>(proposal->sourceNationSlot)) != 0) {
+      g_pSimMgr->ReallyInTheGame(static_cast<int>(proposal->sourceNationSlot))) {
     g_apNationStates[static_cast<int>(proposal->sourceNationSlot)]->AddNoticeFrom(
         this->nationSlot, proposal->proposalCode);
   }
@@ -1969,7 +1883,7 @@ void TGreatPower::AcceptOffer(short proposalIndex) {
 
 // FUNCTION: IMPERIALISM 0x004df370
 void TGreatPower::RejectOffer(short proposalQueueIndex) {
-  TPtrList* queue = this->proposalQueue;
+  TPtrList* queue = proposalQueue;
   int queueOrdinal = proposalQueueIndex;
   if (queueOrdinal > queue->GetSize()) {
     return;
@@ -1983,25 +1897,24 @@ void TGreatPower::RejectOffer(short proposalQueueIndex) {
   if (diplomacyManager->IsGreatPower(targetNation)) {
     TGreatPower* nationState = g_apNationStates[targetNation];
     if (nationState != 0) {
-      nationState->AddNoticeFrom(this->nationSlot, -proposalCode);
+      nationState->AddNoticeFrom(nationSlot, -proposalCode);
     }
   }
 
   switch (proposalCode) {
   case kDiplomacyProposalJoinEmpire:
-    g_pNewsMgr->AddTreatyEvent(kInterNationEventJoinEmpireRejected, targetNation, this->nationSlot,
+    g_pNewsMgr->AddTreatyEvent(kInterNationEventJoinEmpireRejected, targetNation, nationSlot,
                                false);
     return;
   case kDiplomacyProposalAlliance:
-    g_pNewsMgr->AddTreatyEvent(kInterNationEventAllianceRejected, targetNation, this->nationSlot,
-                               false);
+    g_pNewsMgr->AddTreatyEvent(kInterNationEventAllianceRejected, targetNation, nationSlot, false);
     return;
   case kDiplomacyProposalNonAggressionPact:
-    g_pNewsMgr->AddTreatyEvent(kInterNationEventNonAggressionPactRejected, targetNation,
-                               this->nationSlot, false);
+    g_pNewsMgr->AddTreatyEvent(kInterNationEventNonAggressionPactRejected, targetNation, nationSlot,
+                               false);
     return;
   case kDiplomacyProposalPeaceTreaty:
-    g_pNewsMgr->AddTreatyEvent(kInterNationEventPeaceTreatyRejected, targetNation, this->nationSlot,
+    g_pNewsMgr->AddTreatyEvent(kInterNationEventPeaceTreatyRejected, targetNation, nationSlot,
                                false);
     return;
   default:
@@ -2010,29 +1923,27 @@ void TGreatPower::RejectOffer(short proposalQueueIndex) {
 }
 
 // FUNCTION: IMPERIALISM 0x004df4b0
-char TGreatPower::IsDiplomacyProposalAllowedForRelationship(
-    DiplomacyProposalCodeStorage proposalCode, int targetNation) {
+bool TGreatPower::IsProposalAllowed(DiplomacyProposalCodeStorage proposalCode, int targetNation) {
   bool allowed = false;
   DiplomacyRelationshipStorage relationship =
-      g_pDiplomacyTurnStateManager->GetNationPairDiplomacyRelationCode(this->nationSlot,
-                                                                       targetNation);
+      g_pDiplomacyTurnStateManager->GetTreatyStatus(nationSlot, targetNation);
   switch (relationship) {
   case kDiplomacyRelationshipAlliance:
     if (proposalCode != kDiplomacyProposalPeaceTreaty &&
         proposalCode != kDiplomacyProposalNonAggressionPact &&
         proposalCode != kDiplomacyProposalAlliance) {
-      return 1;
+      return true;
     }
     break;
   case kDiplomacyRelationshipNonAggressionPact:
     if (proposalCode != kDiplomacyProposalPeaceTreaty &&
         proposalCode != kDiplomacyProposalNonAggressionPact) {
-      return 1;
+      return true;
     }
     break;
   case kDiplomacyRelationshipPeace:
     if (proposalCode != kDiplomacyProposalPeaceTreaty) {
-      return 1;
+      return true;
     }
     break;
   case kDiplomacyRelationshipWar:
@@ -2046,19 +1957,18 @@ char TGreatPower::IsDiplomacyProposalAllowedForRelationship(
 
 // FUNCTION: IMPERIALISM 0x004df580
 void TGreatPower::InitializeDiplomacyOffers(void) {
-  this->proposalQueue->ClearAndFreeAllPtrListRecords();
+  proposalQueue->DeleteAll();
 }
 
 // FUNCTION: IMPERIALISM 0x004df5a0
 void TGreatPower::InitializeDiplomacyNotices(void) {
-  this->turnEventQueue->ClearAndFreeAllPtrListRecords();
+  turnEventQueue->DeleteAll();
 }
 
 // FUNCTION: IMPERIALISM 0x004df5c0
 void TGreatPower::ShowNewspaperForRecordNation(void) {
   TViewMgr* uiRuntimeContext = g_pViewMgr;
-  uiRuntimeContext->DispatchTurnEvent(EncodeTurnEventCode(kTurnEventNewspaperStatus),
-                                      this->nationSlot);
+  uiRuntimeContext->DispatchTurnEvent(EncodeTurnEventCode(kTurnEventNewspaperStatus), nationSlot);
 }
 
 // FUNCTION: IMPERIALISM 0x004df5f0
@@ -2068,8 +1978,8 @@ void TGreatPower::ReplyToDiplomacyOffers(void) {
   int proposalIndex = 0;
   int queueIndex = 0;
 
-  TPtrList* queue = this->proposalQueue;
-  short proposalCount = static_cast<short>(queue->GetSize());
+  TPtrList* queue = proposalQueue;
+  short proposalCount = queue->GetSize();
   if (proposalCount != 0 && proposalCount > 0) {
     proposalIndex = 1;
     queueIndex = 1;
@@ -2080,41 +1990,39 @@ void TGreatPower::ReplyToDiplomacyOffers(void) {
       short* proposalEntry = static_cast<short*>(queue->GetPtrListEntryByOneBasedIndex(queueIndex));
       DiplomacyProposalCodeStorage proposalCode = proposalEntry[0];
       short targetNation = proposalEntry[1];
-      char shouldApplyProposal;
+      bool shouldApplyProposal;
 
-      if (!IsTurnFlowCooldownActiveAndResetExpiredState()) {
-        if (this->diplomacyPolicyByNation[targetNation] == proposalCode) {
+      if (!IsCooldownActive()) {
+        if (diplomacyPolicyByNation[targetNation] == proposalCode) {
           shouldApplyProposal = 1;
         } else if (proposalCode == kDiplomacyProposalAlliance) {
-          if (g_pDiplomacyTurnStateManager->GetNationPairDiplomacyRelationCode(
-                  this->nationSlot, targetNation) != kDiplomacyRelationshipPeace) {
+          if (g_pDiplomacyTurnStateManager->GetTreatyStatus(nationSlot, targetNation) !=
+              kDiplomacyRelationshipPeace) {
             shouldApplyProposal = 0;
           } else {
             shouldApplyProposal = uiRuntimeContext->MakeDiplomacyOfferDialog(
-                this->nationSlot, targetNation, kDiplomacyProposalAlliance);
+                nationSlot, targetNation, kDiplomacyProposalAlliance);
           }
         } else {
-          shouldApplyProposal = uiRuntimeContext->MakeDiplomacyOfferDialog(
-              this->nationSlot, targetNation, proposalCode);
+          shouldApplyProposal =
+              uiRuntimeContext->MakeDiplomacyOfferDialog(nationSlot, targetNation, proposalCode);
         }
 
         if (shouldApplyProposal == 0) {
-          this->RejectOffer(proposalIndex);
+          RejectOffer(proposalIndex);
         } else if (proposalCode == kDiplomacyProposalJoinEmpireWithWarEntanglements) {
-          int checkNation = 0;
-          do {
-            if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(targetNation, checkNation) &&
-                !g_pDiplomacyTurnStateManager->IsNationPairAtWar(this->nationSlot, checkNation)) {
-              this->QueueWarTransitionAndNotifyThirdPartyIfNeeded(
-                  checkNation, kDiplomacyProposalJoinEmpireWithWarEntanglements, targetNation);
+          for (int checkNation = 0; checkNation < kMajorNationCount; ++checkNation) {
+            if (g_pDiplomacyTurnStateManager->AreAtWar(targetNation, checkNation) &&
+                !g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, checkNation)) {
+              DeclareWarOn(checkNation, kDiplomacyProposalJoinEmpireWithWarEntanglements,
+                           targetNation);
             }
-            ++checkNation;
-          } while (checkNation < kMajorNationCount);
+          }
         } else {
-          this->AcceptOffer(proposalIndex);
+          AcceptOffer(proposalIndex);
         }
       } else {
-        this->RejectOffer(proposalIndex);
+        RejectOffer(proposalIndex);
       }
 
       ++proposalIndex;
@@ -2122,58 +2030,58 @@ void TGreatPower::ReplyToDiplomacyOffers(void) {
     } while (static_cast<short>(proposalIndex) <= proposalCount);
   }
 
-  this->ResetDiplomacyPolicyAndGrantEntriesPreserveRecurringGrants();
+  ResetPolicies();
 }
 
 // FUNCTION: IMPERIALISM 0x004df810
-void TGreatPower::ApplyScenarioRelationPresetAndSpawnFrogCity(TCity* mgr) {
+void TGreatPower::PlaceScenarioCapital(TCity* mgr) {
   TPopulationMgr* notifySink = mgr->productionSummary;
   int presetLevel;
-  if (this->diplomacyEligibility == 0) {
+  if (diplomacyEligibility == 0) {
     presetLevel = 2;
   } else {
     presetLevel = g_pSimMgr->difficultyLevel;
   }
-  const short* presetRow = g_Rebuild_Primary_Nation_Value_00653570[presetLevel];
-  for (int needIndex = 0; needIndex < 0x17; ++needIndex) {
-    (&mgr->cityStockCotton)[static_cast<short>(needIndex)] = presetRow[needIndex];
+  const short* presetRow = g_Rebuild_Primary_Nation_Value[presetLevel];
+  for (int needIndex = 0; needIndex < 23; ++needIndex) {
+    mgr->stockByType[static_cast<short>(needIndex)] = presetRow[needIndex];
     mgr->VerifyStocks();
   }
-  mgr->productionAccum[8] += 999 - mgr->productionOrderTable1dc[8];
-  mgr->productionOrderTable1dc[8] = 999;
-  mgr->productionAccum[10] += 999 - mgr->productionOrderTable1dc[10];
-  mgr->productionOrderTable1dc[10] = 999;
-  mgr->productionAccum[9] += 999 - mgr->productionOrderTable1dc[9];
-  mgr->productionOrderTable1dc[9] = 999;
-  mgr->productionAccum[7] += 999 - mgr->productionOrderTable1dc[7];
-  mgr->productionOrderTable1dc[7] = 999;
-  mgr->productionAccum[14] += 999 - mgr->productionOrderTable1dc[14];
-  mgr->productionOrderTable1dc[14] = 999;
-  mgr->productionAccum[13] += 999 - mgr->productionOrderTable1dc[13];
-  mgr->productionOrderTable1dc[13] = 999;
+  mgr->productionAccum[8] += 999 - mgr->productionOrderTable[8];
+  mgr->productionOrderTable[8] = 999;
+  mgr->productionAccum[10] += 999 - mgr->productionOrderTable[10];
+  mgr->productionOrderTable[10] = 999;
+  mgr->productionAccum[9] += 999 - mgr->productionOrderTable[9];
+  mgr->productionOrderTable[9] = 999;
+  mgr->productionAccum[7] += 999 - mgr->productionOrderTable[7];
+  mgr->productionOrderTable[7] = 999;
+  mgr->productionAccum[14] += 999 - mgr->productionOrderTable[14];
+  mgr->productionOrderTable[14] = 999;
+  mgr->productionAccum[13] += 999 - mgr->productionOrderTable[13];
+  mgr->productionOrderTable[13] = 999;
   if (presetLevel == 0) {
     notifySink->SetPopulation(2, 3, 2);
   } else {
     notifySink->SetPopulation(4, 2, 1);
   }
   TSimMgr* simMgr = g_pSimMgr;
-  if (this->diplomacyEligibility == 0 || simMgr->difficultyLevel < kDifficultyNormal ||
+  if (diplomacyEligibility == 0 || simMgr->difficultyLevel < kDifficultyNormal ||
       simMgr->scenarioMapIndexPlusOne != 0) {
-    if (!this->IsRemote() || simMgr->scenarioMapIndexPlusOne != 0) {
-      this->CreateFrogCityAtHomeRegionAndAttach(mgr);
+    if (!IsRemote() || simMgr->scenarioMapIndexPlusOne != 0) {
+      CreateFrogCityAtHomeRegionAndAttach(mgr);
       return;
     }
   }
-  this->CreateFrogCityTownMarkerAndAttach(mgr);
+  CreateFrogCityTownMarkerAndAttach(mgr);
 }
 
 // FUNCTION: IMPERIALISM 0x004dfa20
 void TGreatPower::CreateFrogCityTownMarkerAndAttach(void* receiver) {
   TTown* marker = new TTown();
-  marker->ITown("Frog City", 0, true, this->nationSlot);
+  marker->ITown("Frog City", 0, true, nationSlot);
   static_cast<TCity*>(receiver)->SetSelectedTownMarker(marker);
   marker->activeFlag = true;
-  this->townMarkerList->AddTail(marker);
+  townMarkerList->AddTail(marker);
 }
 
 // FUNCTION: IMPERIALISM 0x004dfae0
@@ -2181,13 +2089,13 @@ void TGreatPower::CreateFrogCityAtHomeRegionAndAttach(void* receiver) {
   TSimMgr* simMgr = g_pSimMgr;
   int homeTileIndex = -1;
   if (simMgr->scenarioMapIndexPlusOne == 0) {
-    homeTileIndex = this->interiorMinister->SelectBestSecondaryHomeTileByFrogCityScore();
+    homeTileIndex = interiorMinister->SelectCitySite();
   } else {
     TTerrainStateRecord* terrainTable = g_pGlobalMapState->terrainStateTable;
-    for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
-      if (static_cast<short>(terrainTable[static_cast<short>(tileIndex)].ownerNationTag04) ==
-              this->nationSlot &&
-          (terrainTable[static_cast<short>(tileIndex)].activeFlags1c & 1) != 0) {
+    for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
+      if (static_cast<short>(terrainTable[static_cast<short>(tileIndex)].ownerNationTag) ==
+              nationSlot &&
+          (terrainTable[static_cast<short>(tileIndex)].activeFlags & 1) != 0) {
         homeTileIndex = tileIndex;
       }
     }
@@ -2197,25 +2105,26 @@ void TGreatPower::CreateFrogCityAtHomeRegionAndAttach(void* receiver) {
         CString prefix("GP#");
         message = prefix;
       }
-      message += static_cast<char>('0' + static_cast<char>(this->nationSlot));
+      message += static_cast<char>('0' + static_cast<char>(nationSlot));
       message += " is missing capitol site";
       g_pViewMgr->ModalMessage(message, g_ptGreatPowerModalMessage);
     }
   }
   this->homeTileIndex = static_cast<short>(homeTileIndex);
   TTown* marker = new TTown();
-  marker->ITown("FrogCity", homeTileIndex, true, this->nationSlot);
+  marker->ITown("FrogCity", homeTileIndex, true, nationSlot);
   static_cast<TCity*>(receiver)->SetSelectedTownMarker(marker);
   marker->activeFlag = true;
-  this->townMarkerList->AddTail(marker);
-  g_pGlobalMapState->PlaceCity(marker->tileIndex, this->nationSlot);
-  if (this->diplomacyEligibility == 0 && this->interiorMinister != 0) {
-    this->interiorMinister->MakeNewCity(static_cast<TCity*>(receiver));
+  townMarkerList->AddTail(marker);
+  g_pGlobalMapState->PlaceCity(marker->tileIndex, nationSlot);
+  if (diplomacyEligibility == 0 && interiorMinister != 0) {
+    interiorMinister->MakeNewCity(static_cast<TCity*>(receiver));
   }
 }
 
-// Listing 0x004dfd30 begins with TEST ESI,ESI and preserves this retail null-this path.
+// Retail begins with TEST ESI,ESI and preserves this retail null-this path.
 IMPERIALISM_BEGIN_RETAIL_NULL_THIS_CHECK
+
 // FUNCTION: IMPERIALISM 0x004dfd30
 void TGreatPower::PlaceCity(short homeTileIndex, char* cityName) {
   TCity* city = this ? this->city : 0;
@@ -2236,58 +2145,53 @@ void TGreatPower::PlaceCity(short homeTileIndex, char* cityName) {
   if (cityName) {
     CString nameStr(cityName);
     short cityRecordIndex = g_pGlobalMapState->terrainStateTable[regionIndex].cityRecordIndex;
-    g_pGlobalMapState->SetGlobalMapCellSharedLabel(cityRecordIndex, &nameStr);
+    g_pGlobalMapState->SetProvinceName(cityRecordIndex, &nameStr);
     homeTown->SetName(nameStr);
   }
 
-  this->RebuildNationResourceYieldCountersAndDevelopmentTargets();
+  CountResourceYields();
 
-  if (this->interiorMinister) {
-    this->interiorMinister->SetCityPolicies();
+  if (interiorMinister) {
+    interiorMinister->SetCityPolicies();
   }
 
   if (g_pSimMgr->scenarioMapIndexPlusOne == 0) {
-    short result1 = g_pGlobalMapState->FindReachableRecruitSpawnTileWithVisitedReset(
-        this->homeTileIndex, false);
+    short result1 = g_pGlobalMapState->FindRecruitTile(this->homeTileIndex, false);
     TCivUnit* civ1 = new TCivUnit();
-    civ1->ICivUnit(kCivilianUnitProspector, result1, this->nationSlot);
+    civ1->ICivUnit(kCivilianUnitProspector, result1, nationSlot);
 
-    short result2 =
-        g_pGlobalMapState->FindReachableRecruitSpawnTileWithVisitedReset(this->homeTileIndex, true);
+    short result2 = g_pGlobalMapState->FindRecruitTile(this->homeTileIndex, true);
     TCivUnit* civ2 = new TCivUnit();
-    civ2->ICivUnit(kCivilianUnitEngineer, result2, this->nationSlot);
+    civ2->ICivUnit(kCivilianUnitEngineer, result2, nationSlot);
 
-    city->orderCountByType5c[1] += 2;
+    city->orderCountByType[1] += 2;
 
-    if (g_pSimMgr->difficultyLevel == kDifficultyIntroductory && this->diplomacyEligibility) {
-      city->orderCountByType5c[1] += 6;
+    if (g_pSimMgr->difficultyLevel == kDifficultyIntroductory && diplomacyEligibility) {
+      city->orderCountByType[1] += 6;
 
-      short result3 = g_pGlobalMapState->FindReachableRecruitSpawnTileWithVisitedReset(
-          this->homeTileIndex, false);
+      short result3 = g_pGlobalMapState->FindRecruitTile(this->homeTileIndex, false);
       TCivUnit* civ3 = new TCivUnit();
-      civ3->ICivUnit(kCivilianUnitProspector, result3, this->nationSlot);
+      civ3->ICivUnit(kCivilianUnitProspector, result3, nationSlot);
 
-      short result4 = g_pGlobalMapState->FindReachableRecruitSpawnTileWithVisitedReset(
-          this->homeTileIndex, false);
+      short result4 = g_pGlobalMapState->FindRecruitTile(this->homeTileIndex, false);
       TCivUnit* civ4 = new TCivUnit();
-      civ4->ICivUnit(kCivilianUnitMiner, result4, this->nationSlot);
+      civ4->ICivUnit(kCivilianUnitMiner, result4, nationSlot);
 
-      short result5 = g_pGlobalMapState->FindReachableRecruitSpawnTileWithVisitedReset(
-          this->homeTileIndex, false);
+      short result5 = g_pGlobalMapState->FindRecruitTile(this->homeTileIndex, false);
       TCivUnit* civ5 = new TCivUnit();
-      civ5->ICivUnit(kCivilianUnitFarmer, result5, this->nationSlot);
+      civ5->ICivUnit(kCivilianUnitFarmer, result5, nationSlot);
     }
   }
 
-  g_pDiplomacyTurnStateManager->SetRelationship(this->nationSlot, this->nationSlot, 0x100);
+  g_pDiplomacyTurnStateManager->SetRelationship(nationSlot, nationSlot, 0x100);
 
-  this->InitialMilitia();
+  InitialMilitia();
 }
 IMPERIALISM_END_RETAIL_NULL_THIS_CHECK
 
 // FUNCTION: IMPERIALISM 0x004e00d0
-void TGreatPower::DispatchGreatPowerQuarterlyStatusMessageLevel2(CString* message) {
-  int quarterTick = static_cast<int>(g_pSimMgr->economicTurn);
+void TGreatPower::ShowStatusMessage2(CString* message) {
+  int quarterTick = g_pSimMgr->economicTurn;
   if (static_cast<short>(quarterTick / 4) == 0) {
     return;
   }
@@ -2295,8 +2199,8 @@ void TGreatPower::DispatchGreatPowerQuarterlyStatusMessageLevel2(CString* messag
 }
 
 // FUNCTION: IMPERIALISM 0x004e0140
-void TGreatPower::DispatchGreatPowerQuarterlyStatusMessageLevel1(CString* message) {
-  int quarterTick = static_cast<int>(g_pSimMgr->economicTurn);
+void TGreatPower::ShowStatusMessage1(CString* message) {
+  int quarterTick = g_pSimMgr->economicTurn;
   if (static_cast<short>(quarterTick / 4) == 0) {
     return;
   }
@@ -2304,19 +2208,17 @@ void TGreatPower::DispatchGreatPowerQuarterlyStatusMessageLevel1(CString* messag
 }
 
 // FUNCTION: IMPERIALISM 0x004e01b0
-void TGreatPower::DispatchGreatPowerQuarterlyStatusMessageLevel0(CString* message) {
-  int quarterTick = static_cast<int>(g_pSimMgr->economicTurn);
+void TGreatPower::ShowStatusMessage0(CString* message) {
+  int quarterTick = g_pSimMgr->economicTurn;
   if (static_cast<short>(quarterTick / 4) == 0) {
     return;
   }
   g_pViewMgr->ModalMessage(*message, g_ptGreatPowerModalMessage, 0, 0);
 }
 
-// --- Slots 0x4c/0x65/0x6c/0x6f/0x78/0x7d/0x7f/0xac and trivial tail slots ---
-
 // FUNCTION: IMPERIALISM 0x004e0220
 void TGreatPower::ContinueCivilianOrders(void) {
-  CIterator orderIter(this->trackedObjectList);
+  CIterator orderIter(trackedObjectList);
   for (TUnit* order = static_cast<TUnit*>(orderIter.Reset()); orderIter.More();
        order = static_cast<TUnit*>(orderIter.Advance())) {
     order->ContinueOrders();
@@ -2325,18 +2227,19 @@ void TGreatPower::ContinueCivilianOrders(void) {
 
 // FUNCTION: IMPERIALISM 0x004e0290
 void TGreatPower::SortTrackedOrdersByTypePriority(void) {
-  short orderCount = static_cast<short>(this->trackedObjectList->GetCount());
+  short orderCount = trackedObjectList->GetCount();
   int total = orderCount;
   for (int outer = 1; outer < total; ++outer) {
-    void* entryOuter = this->trackedObjectList->GetEntryByOrdinal(outer);
-    short outerPriority = g_DAT_006966d0_Value_006966D0[static_cast<TUnit*>(entryOuter)->orderType];
+    void* entryOuter = trackedObjectList->GetEntryByOrdinal(outer);
+    short outerPriority =
+        g_anTrackedOrderSortPriorityByType[static_cast<TUnit*>(entryOuter)->orderType];
     for (int inner = outer + 1; inner <= total; ++inner) {
-      void* entryInner = this->trackedObjectList->GetEntryByOrdinal(inner);
+      void* entryInner = trackedObjectList->GetEntryByOrdinal(inner);
       short innerPriority =
-          g_DAT_006966d0_Value_006966D0[static_cast<TUnit*>(entryInner)->orderType];
+          g_anTrackedOrderSortPriorityByType[static_cast<TUnit*>(entryInner)->orderType];
       if (innerPriority < outerPriority) {
-        this->trackedObjectList->SetAtOrdinal(outer, &entryInner, 1);
-        this->trackedObjectList->SetAtOrdinal(inner, &entryOuter, 1);
+        trackedObjectList->SetAtOrdinal(outer, &entryInner, 1);
+        trackedObjectList->SetAtOrdinal(inner, &entryOuter, 1);
         entryOuter = entryInner;
         outerPriority = innerPriority;
       }
@@ -2346,35 +2249,31 @@ void TGreatPower::SortTrackedOrdersByTypePriority(void) {
 
 // FUNCTION: IMPERIALISM 0x004e03a0
 void TGreatPower::MoveCivilians(void) {
-  this->ContinueCivilianOrders();
-  this->SortTrackedOrdersByTypePriority();
+  ContinueCivilianOrders();
+  SortTrackedOrdersByTypePriority();
 }
 
 // FUNCTION: IMPERIALISM 0x004e03d0
 void TGreatPower::MoveArmy(void) {
-  this->field900 = this->transportCapacity / 5;
+  armyTransportRemaining = transportCapacity / 5;
 }
 
 // FUNCTION: IMPERIALISM 0x004e0400
-char TGreatPower::HasEnemy() {
-  return 0;
+bool TGreatPower::HasEnemy() {
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x004e0420
-void TGreatPower::SetEnemy(int targetNation) {
-  (void)targetNation;
-}
+void TGreatPower::SetEnemy(int targetNation) {}
 
 // FUNCTION: IMPERIALISM 0x004e0440
-void TGreatPower::StopBeingEnemiesWith(int targetNation) {
-  (void)targetNation;
-}
+void TGreatPower::StopBeingEnemiesWith(int targetNation) {}
 
 // FUNCTION: IMPERIALISM 0x004e0460
-int TGreatPower::SumNavyOrderPriorityForNationAndNodeType(TZone* zone) {
+int TGreatPower::GetNavalForceIn(TZone* zone) {
   int sum = 0;
   for (TShip* node = TShip::GetFirst(); node != 0; node = node->next) {
-    if (node->nation == this->nationSlot && node->location == zone) {
+    if (node->nation == nationSlot && node->location == zone) {
       sum += node->GetStudliness();
     }
   }
@@ -2385,7 +2284,7 @@ int TGreatPower::SumNavyOrderPriorityForNationAndNodeType(TZone* zone) {
 int TGreatPower::SumNavyOrderPriorityForNation() {
   int sum = 0;
   for (TShip* node = TShip::GetFirst(); node != 0; node = node->next) {
-    if (node->nation == this->nationSlot) {
+    if (node->nation == nationSlot) {
       sum += node->GetStudliness();
     }
   }
@@ -2396,8 +2295,8 @@ int TGreatPower::SumNavyOrderPriorityForNation() {
 int TGreatPower::GetArmsInNavy(void) {
   int prioritySum = 0;
   for (TShip* node = TShip::GetFirst(); node != 0; node = node->next) {
-    if (node->nation == this->nationSlot) {
-      prioritySum += GetIndustryActionCostWeightByResourceType(node->type);
+    if (node->nation == nationSlot) {
+      prioritySum += GetIndustryCostWeight(node->type);
     }
   }
   return prioritySum;
@@ -2415,7 +2314,7 @@ int TGreatPower::CountMapActionContextNodesWithNationBit(void) {
       if ((static_cast<unsigned char>(node->nationKeyMask) & nationBit) != 0) {
         ++count;
       }
-      node = node->prev18;
+      node = node->prevZone;
     } while (node != 0);
   }
   return count;
@@ -2423,37 +2322,37 @@ int TGreatPower::CountMapActionContextNodesWithNationBit(void) {
 
 // FUNCTION: IMPERIALISM 0x004e0590
 double TGreatPower::GetWarNumber(void) {
-  return g_DAT_Value_00653308[this->foreignMinister->skillIndex] +
-         g_DAT_Value_00653328[this->defenseMinister->skillIndex];
+  return g_afWarNumberByForeignMinister[foreignMinister->skillIndex] +
+         g_afWarNumberByDefenseMinister[defenseMinister->skillIndex];
 }
 
 // FUNCTION: IMPERIALISM 0x004e05d0
 double TGreatPower::GetSeekAllianceNumber(void) {
-  return g_DAT_Value_00653360[this->defenseMinister->skillIndex] +
-         g_DAT_Value_00653340[this->foreignMinister->skillIndex];
+  return g_afSeekAllianceByDefenseMinister[defenseMinister->skillIndex] +
+         g_afSeekAllianceByForeignMinister[foreignMinister->skillIndex];
 }
 
 // FUNCTION: IMPERIALISM 0x004e0610
 double TGreatPower::GetAcceptAllianceNumber(void) {
-  return g_DAT_Value_00653398[this->defenseMinister->skillIndex] +
-         g_DAT_Value_00653378[this->foreignMinister->skillIndex];
+  return g_afAcceptAllianceByDefenseMinister[defenseMinister->skillIndex] +
+         g_afAcceptAllianceByForeignMinister[foreignMinister->skillIndex];
 }
 
 // FUNCTION: IMPERIALISM 0x004e0650
 double TGreatPower::GetSeekPeaceNumber(void) {
-  return g_DAT_006533b0_Value_006533B0[this->foreignMinister->skillIndex] +
-         g_DAT_006533d0_Value_006533D0[this->defenseMinister->skillIndex];
+  return g_afSeekPeaceByForeignMinister[foreignMinister->skillIndex] +
+         g_afSeekPeaceByDefenseMinister[defenseMinister->skillIndex];
 }
 
 // FUNCTION: IMPERIALISM 0x004e0690
 double TGreatPower::GetAcceptPeaceNumber(void) {
-  return g_DAT_006533e8_Value_006533E8[this->foreignMinister->skillIndex] +
-         g_DAT_Value_00653408[this->defenseMinister->skillIndex];
+  return g_afAcceptPeaceByForeignMinister[foreignMinister->skillIndex] +
+         g_afAcceptPeaceByDefenseMinister[defenseMinister->skillIndex];
 }
 
 // FUNCTION: IMPERIALISM 0x004e06d0
 int TGreatPower::SumCommodityRecordAccumulatedValues(void) {
-  TCity* province = this->city;
+  TCity* province = city;
   int total = 0;
   if (province != 0) {
     total = province->orderSlots[12]->accumulatedValue +
@@ -2465,42 +2364,42 @@ int TGreatPower::SumCommodityRecordAccumulatedValues(void) {
 
 // FUNCTION: IMPERIALISM 0x004e0740
 int TGreatPower::GetBuildingCapacity(short buildingSlot) {
-  if (this->city != 0) {
-    return static_cast<short>(this->city->GetBuildingType(buildingSlot));
+  if (city != 0) {
+    return static_cast<short>(city->GetBuildingType(buildingSlot));
   }
   return 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004e0770
 short TGreatPower::ComputeNationRuntimeAdvisoryMetricCase6() {
-  TCity* nationCity = this->city;
+  TCity* nationCity = city;
   if (nationCity != 0) {
     TPopulationMgr* summary = nationCity->productionSummary;
     TLaborPool* bucket = summary->productionSlots;
-    short folded = static_cast<short>(bucket->highSkillCount08 * 2 + bucket->mediumSkillCount06);
-    folded = static_cast<short>(folded * 2 + bucket->lowSkillCount04);
-    return static_cast<short>(folded + summary->extraAt1e);
+    short folded = bucket->highSkillCount * 2 + bucket->mediumSkillCount;
+    folded = folded * 2 + bucket->lowSkillCount;
+    return folded + summary->powerPlantOutput;
   }
   return 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004e07b0
 int TGreatPower::GetReinforcementPotential(void) {
-  if (this->city == 0) {
+  if (city == 0) {
     return 0;
   }
-  TPopulationMgr* scenario = this->city->productionSummary;
+  TPopulationMgr* scenario = city->productionSummary;
   short scenarioCap = scenario->strength;
-  short productionCap = scenario->productionSlots->lowSkillCount04;
+  short productionCap = scenario->productionSlots->lowSkillCount;
   if (scenarioCap < productionCap) {
     productionCap = scenarioCap;
   }
   int budget = productionCap;
-  short metricCap = this->GetStockpile(kResourceArms);
+  short metricCap = GetStockpile(kResourceArms);
   if (static_cast<int>(metricCap) <= budget) {
     budget = metricCap;
   }
-  int armyPower = SumMilitaryUnitPowerWeightsForScore(this->militaryUnitList44);
+  int armyPower = SumMilitaryUnitPowerWeightsForScore(militaryUnitList);
   if (armyPower / 2 <= budget) {
     budget = armyPower / 2;
   }
@@ -2509,11 +2408,11 @@ int TGreatPower::GetReinforcementPotential(void) {
 
 // FUNCTION: IMPERIALISM 0x004e0890
 float TGreatPower::GetMilitaryPower(void) {
-  int armyPower = SumMilitaryUnitPowerWeightsForScore(this->militaryUnitList44);
+  int armyPower = SumMilitaryUnitPowerWeightsForScore(militaryUnitList);
   float armyPowerF = static_cast<float>(armyPower);
-  float commitBudgetF = static_cast<float>(this->GetReinforcementPotential());
-  int production = this->GetBuildingCapacity(3);
-  int poweredCap = static_cast<int>(armyPowerF * g_Iterate_Linked_List_Value_00653718);
+  float commitBudgetF = static_cast<float>(GetReinforcementPotential());
+  int production = GetBuildingCapacity(3);
+  int poweredCap = static_cast<int>(armyPowerF * g_Iterate_Linked_List_Value);
   int productionTerm = static_cast<int>(static_cast<float>(production));
   if (productionTerm >= poweredCap) {
     productionTerm = poweredCap;
@@ -2525,23 +2424,23 @@ float TGreatPower::GetMilitaryPower(void) {
 float TGreatPower::GetTotalNavalForce(void) {
   TTechMgr* capabilityState = g_pTechMgr;
   int shipProduction;
-  if (capabilityState->resourceTypeEnabled19d[0xb] != 0) {
-    shipProduction = this->GetBuildingCapacity(2);
-  } else if (capabilityState->resourceTypeEnabled19d[8] != 0) {
-    shipProduction = (this->GetBuildingCapacity(4) + this->GetBuildingCapacity(2)) / 2;
+  if (capabilityState->resourceTypeEnabled[0xb] != 0) {
+    shipProduction = GetBuildingCapacity(2);
+  } else if (capabilityState->resourceTypeEnabled[8] != 0) {
+    shipProduction = (GetBuildingCapacity(4) + GetBuildingCapacity(2)) / 2;
   } else {
-    shipProduction = this->GetBuildingCapacity(4);
+    shipProduction = GetBuildingCapacity(4);
   }
   float shipProductionF = static_cast<float>(shipProduction);
-  float navyPriorityF = static_cast<float>(this->GetArmsInNavy());
+  float navyPriorityF = static_cast<float>(GetArmsInNavy());
   int navyPriorityInt = static_cast<int>(navyPriorityF);
   int productionTerm = static_cast<int>(shipProductionF);
   if (productionTerm >= navyPriorityInt) {
     productionTerm = navyPriorityInt;
   }
   float productionTermF = static_cast<float>(productionTerm);
-  int fleetPower = SumMilitaryUnitPowerWeightsForScore(this->militaryUnitList44);
-  int priorityCap = static_cast<int>(navyPriorityF * g_Compute_City_Order_Value_0065371C);
+  int fleetPower = SumMilitaryUnitPowerWeightsForScore(militaryUnitList);
+  int priorityCap = static_cast<int>(navyPriorityF * g_Compute_City_Order_Value);
   if (priorityCap >= fleetPower) {
     priorityCap = fleetPower;
   }
@@ -2550,11 +2449,11 @@ float TGreatPower::GetTotalNavalForce(void) {
 
 // FUNCTION: IMPERIALISM 0x004e0b20
 float TGreatPower::ComputeArmyScoreRatioVsNation(int targetNation) {
-  float selfScore = this->GetMilitaryPower();
+  float selfScore = GetMilitaryPower();
   float targetScore = g_apNationStates[targetNation]->GetMilitaryPower();
   float allySum = SumAlliedArmyScoreFactorsForScore(targetNation);
-  float denominator = targetScore - allySum * g_Compute_Advisory_Handler_LookupTable_00653714;
-  if (denominator == g_Compute_Advisory_Handler_LookupTable_00653700) {
+  float denominator = targetScore - allySum * (-0.25f);
+  if (denominator == 0.0f) {
     return selfScore;
   }
   return selfScore / denominator;
@@ -2562,17 +2461,16 @@ float TGreatPower::ComputeArmyScoreRatioVsNation(int targetNation) {
 
 // FUNCTION: IMPERIALISM 0x004e0c10
 float TGreatPower::ComputeArmyScoreStandingRatioVsNation(int targetNation) {
-  float selfScore = this->GetMilitaryPower();
+  float selfScore = GetMilitaryPower();
   float targetScore = g_apNationStates[targetNation]->GetMilitaryPower();
   float allySum = SumAlliedArmyScoreFactorsForScore(targetNation);
   int yearTerm = GetClampedQuarterYearTermForScore();
-  short* standingRow = GetRelationStandingRowForScore(this->nationSlot);
-  float denominator = (static_cast<float>(standingRow[static_cast<short>(targetNation)]) -
-                       allySum * g_Compute_Advisory_Handler_LookupTable_00653714) +
-                      targetScore;
-  float numerator =
-      (static_cast<float>(yearTerm) + selfScore) - g_Compute_Advisory_Handler_LookupTable_00653720;
-  if (denominator == g_Compute_Advisory_Handler_LookupTable_00653700) {
+  short* standingRow = GetRelationStandingRowForScore(nationSlot);
+  float denominator =
+      (static_cast<float>(standingRow[static_cast<short>(targetNation)]) - allySum * (-0.25f)) +
+      targetScore;
+  float numerator = (static_cast<float>(yearTerm) + selfScore) - (-90.0f);
+  if (denominator == 0.0f) {
     return numerator;
   }
   return numerator / denominator;
@@ -2580,11 +2478,11 @@ float TGreatPower::ComputeArmyScoreStandingRatioVsNation(int targetNation) {
 
 // FUNCTION: IMPERIALISM 0x004e0d80
 float TGreatPower::ComputeNavyScoreRatioVsNation(int targetNation) {
-  float selfScore = this->GetTotalNavalForce();
+  float selfScore = GetTotalNavalForce();
   float targetScore = g_apNationStates[targetNation]->GetTotalNavalForce();
   float allySum = SumAlliedNavyScoreFactorsForScore(targetNation);
-  float denominator = targetScore - allySum * g_Compute_Advisory_Handler_LookupTable_00653714;
-  if (denominator == g_Compute_Advisory_Handler_LookupTable_00653700) {
+  float denominator = targetScore - allySum * (-0.25f);
+  if (denominator == 0.0f) {
     return selfScore;
   }
   return selfScore / denominator;
@@ -2592,29 +2490,28 @@ float TGreatPower::ComputeNavyScoreRatioVsNation(int targetNation) {
 
 // FUNCTION: IMPERIALISM 0x004e0e70
 float TGreatPower::ComputeNavyScoreStandingRatioVsNation(int targetNation) {
-  float selfScore = this->GetTotalNavalForce();
+  float selfScore = GetTotalNavalForce();
   float targetScore = g_apNationStates[targetNation]->GetTotalNavalForce();
   float allySum = SumAlliedNavyScoreFactorsForScore(targetNation);
   int yearTerm = GetClampedQuarterYearTermForScore();
-  short* standingRow = GetRelationStandingRowForScore(this->nationSlot);
-  float denominator = (static_cast<float>(standingRow[static_cast<short>(targetNation)]) -
-                       allySum * g_Compute_Advisory_Handler_LookupTable_00653714) +
-                      targetScore;
-  float numerator =
-      (static_cast<float>(yearTerm) + selfScore) - g_Compute_Advisory_Handler_LookupTable_00653720;
-  if (denominator == g_Compute_Advisory_Handler_LookupTable_00653700) {
+  short* standingRow = GetRelationStandingRowForScore(nationSlot);
+  float denominator =
+      (static_cast<float>(standingRow[static_cast<short>(targetNation)]) - allySum * (-0.25f)) +
+      targetScore;
+  float numerator = (static_cast<float>(yearTerm) + selfScore) - (-90.0f);
+  if (denominator == 0.0f) {
     return numerator;
   }
   return numerator / denominator;
 }
 
 // FUNCTION: IMPERIALISM 0x004e0fe0
-float TGreatPower::ComputeArmyScoreRatioVsNationWithSecondary(int targetNation, int secondarySlot) {
-  float selfScore = this->GetMilitaryPower();
+float TGreatPower::GetArmyRatioWithAlly(int targetNation, int secondarySlot) {
+  float selfScore = GetMilitaryPower();
   int secondaryPower = SumMilitaryUnitPowerWeightsForScore(
-      g_apSecondaryNationStateSlots[secondarySlot]->militaryUnitList44);
+      g_apSecondaryNationStateSlots[secondarySlot]->militaryUnitList);
   float combinedScore = static_cast<float>(secondaryPower) + selfScore;
-  char borderLinked = g_pGlobalMapState->AreNationsBorderLinked(targetNation, secondarySlot);
+  bool borderLinked = g_pGlobalMapState->AreNationsBorderLinked(targetNation, secondarySlot);
   float targetScore;
   if (borderLinked != 0) {
     targetScore = g_apNationStates[targetNation]->GetMilitaryPower();
@@ -2622,17 +2519,17 @@ float TGreatPower::ComputeArmyScoreRatioVsNationWithSecondary(int targetNation, 
     targetScore = g_apNationStates[targetNation]->GetTotalNavalForce();
   }
   float allySum = SumAlliedArmyScoreFactorsForScore(targetNation);
-  float denominator = targetScore - allySum * g_Compute_Advisory_Handler_LookupTable_00653714;
-  if (denominator == g_Compute_Advisory_Handler_LookupTable_00653700) {
+  float denominator = targetScore - allySum * (-0.25f);
+  if (denominator == 0.0f) {
     return selfScore;
   }
   return selfScore / denominator;
 }
 
 // FUNCTION: IMPERIALISM 0x004e1170
-float TGreatPower::ComputeArmyScoreStandingRatioVsNationPair(int targetNation, int partnerNation) {
-  float selfScore = this->GetMilitaryPower();
-  char borderLinked = g_pGlobalMapState->AreNationsBorderLinked(targetNation, partnerNation);
+float TGreatPower::GetArmyStandingRatioVsPair(int targetNation, int partnerNation) {
+  float selfScore = GetMilitaryPower();
+  bool borderLinked = g_pGlobalMapState->AreNationsBorderLinked(targetNation, partnerNation);
   float targetScore;
   if (borderLinked != 0) {
     targetScore = g_apNationStates[targetNation]->GetMilitaryPower();
@@ -2640,11 +2537,11 @@ float TGreatPower::ComputeArmyScoreStandingRatioVsNationPair(int targetNation, i
     targetScore = g_apNationStates[targetNation]->GetTotalNavalForce();
   }
   float allySum = SumAlliedArmyScoreFactorsForScore(targetNation);
-  short* standingRow = GetRelationStandingRowForScore(this->nationSlot);
-  float denominator = (static_cast<float>(standingRow[static_cast<short>(targetNation)]) -
-                       allySum * g_Compute_Advisory_Handler_LookupTable_00653714) +
-                      targetScore;
-  if (denominator == g_Compute_Advisory_Handler_LookupTable_00653700) {
+  short* standingRow = GetRelationStandingRowForScore(nationSlot);
+  float denominator =
+      (static_cast<float>(standingRow[static_cast<short>(targetNation)]) - allySum * (-0.25f)) +
+      targetScore;
+  if (denominator == 0.0f) {
     return static_cast<float>(standingRow[static_cast<short>(partnerNation)]) + selfScore;
   }
   return (static_cast<float>(standingRow[static_cast<short>(partnerNation)]) + selfScore) /
@@ -2652,12 +2549,12 @@ float TGreatPower::ComputeArmyScoreStandingRatioVsNationPair(int targetNation, i
 }
 
 // FUNCTION: IMPERIALISM 0x004e1300
-float TGreatPower::ComputeNavyScoreRatioVsNationWithSecondary(int targetNation, int secondarySlot) {
-  float selfScore = this->GetTotalNavalForce();
+float TGreatPower::GetNavyRatioWithAlly(int targetNation, int secondarySlot) {
+  float selfScore = GetTotalNavalForce();
   int secondaryPower = SumMilitaryUnitPowerWeightsForScore(
-      g_apSecondaryNationStateSlots[secondarySlot]->militaryUnitList44);
+      g_apSecondaryNationStateSlots[secondarySlot]->militaryUnitList);
   float combinedScore = static_cast<float>(secondaryPower) + selfScore;
-  char borderLinked = g_pGlobalMapState->AreNationsBorderLinked(targetNation, secondarySlot);
+  bool borderLinked = g_pGlobalMapState->AreNationsBorderLinked(targetNation, secondarySlot);
   float targetScore;
   if (borderLinked != 0) {
     targetScore = g_apNationStates[targetNation]->GetMilitaryPower();
@@ -2665,17 +2562,17 @@ float TGreatPower::ComputeNavyScoreRatioVsNationWithSecondary(int targetNation, 
     targetScore = g_apNationStates[targetNation]->GetTotalNavalForce();
   }
   float allySum = SumAlliedNavyScoreFactorsForScore(targetNation);
-  float denominator = targetScore - allySum * g_Compute_Advisory_Handler_LookupTable_00653714;
-  if (denominator == g_Compute_Advisory_Handler_LookupTable_00653700) {
+  float denominator = targetScore - allySum * (-0.25f);
+  if (denominator == 0.0f) {
     return selfScore;
   }
   return selfScore / denominator;
 }
 
 // FUNCTION: IMPERIALISM 0x004e1490
-float TGreatPower::ComputeNavyScoreStandingRatioVsNationPair(int targetNation, int partnerNation) {
-  float selfScore = this->GetTotalNavalForce();
-  char borderLinked = g_pGlobalMapState->AreNationsBorderLinked(targetNation, partnerNation);
+float TGreatPower::GetNavyStandingRatioVsPair(int targetNation, int partnerNation) {
+  float selfScore = GetTotalNavalForce();
+  bool borderLinked = g_pGlobalMapState->AreNationsBorderLinked(targetNation, partnerNation);
   float targetScore;
   if (borderLinked != 0) {
     targetScore = g_apNationStates[targetNation]->GetMilitaryPower();
@@ -2683,11 +2580,11 @@ float TGreatPower::ComputeNavyScoreStandingRatioVsNationPair(int targetNation, i
     targetScore = g_apNationStates[targetNation]->GetTotalNavalForce();
   }
   float allySum = SumAlliedNavyScoreFactorsForScore(targetNation);
-  short* standingRow = GetRelationStandingRowForScore(this->nationSlot);
-  float denominator = (static_cast<float>(standingRow[static_cast<short>(targetNation)]) -
-                       allySum * g_Compute_Advisory_Handler_LookupTable_00653714) +
-                      targetScore;
-  if (denominator == g_Compute_Advisory_Handler_LookupTable_00653700) {
+  short* standingRow = GetRelationStandingRowForScore(nationSlot);
+  float denominator =
+      (static_cast<float>(standingRow[static_cast<short>(targetNation)]) - allySum * (-0.25f)) +
+      targetScore;
+  if (denominator == 0.0f) {
     return static_cast<float>(standingRow[static_cast<short>(partnerNation)]) + selfScore;
   }
   return (static_cast<float>(standingRow[static_cast<short>(partnerNation)]) + selfScore) /
@@ -2702,51 +2599,50 @@ float TGreatPower::ComputeArmyScoreRatioForNationPair(int nationA, int nationB, 
     opponentNation = nationB;
     partnerNation = nationA;
   }
-  float selfScore = this->GetMilitaryPower();
+  float selfScore = GetMilitaryPower();
   float opponentScore = g_apNationStates[opponentNation]->GetMilitaryPower();
   float partnerScore = g_apNationStates[partnerNation]->GetMilitaryPower();
   float allySum = SumAlliedArmyScoreFactorsForScore(opponentNation);
-  float denominator = opponentScore - allySum * g_Compute_Advisory_Handler_LookupTable_00653714;
+  float denominator = opponentScore - allySum * (-0.25f);
   float numerator;
   if (swapRoles == 0) {
-    numerator = selfScore - partnerScore * g_Compute_Advisory_Peer_LookupTable_00653724;
+    numerator = selfScore - partnerScore * g_Compute_Advisory_Peer_LookupTable;
   } else {
-    numerator = selfScore - partnerScore * g_Compute_Advisory_Handler_LookupTable_00653714;
+    numerator = selfScore - partnerScore * (-0.25f);
   }
-  if (denominator != g_Compute_Advisory_Handler_LookupTable_00653700) {
+  if (denominator != 0.0f) {
     numerator = numerator / denominator;
   }
   return numerator;
 }
 
 // FUNCTION: IMPERIALISM 0x004e1750
-float TGreatPower::ComputeArmyScoreStandingRatioForNationPair(int nationA, int nationB,
-                                                              char swapRoles) {
+float TGreatPower::GetArmyStandingRatioForPair(int nationA, int nationB, char swapRoles) {
   int opponentNation = nationA;
   int partnerNation = nationB;
   if (swapRoles != 0) {
     opponentNation = nationB;
     partnerNation = nationA;
   }
-  float selfScore = this->GetMilitaryPower();
+  float selfScore = GetMilitaryPower();
   float opponentScore = g_apNationStates[opponentNation]->GetMilitaryPower();
   float partnerScore = g_apNationStates[partnerNation]->GetMilitaryPower();
   float allySum = SumAlliedArmyScoreFactorsForScore(opponentNation);
-  short* standingRow = GetRelationStandingRowForScore(this->nationSlot);
-  float denominator = (static_cast<float>(standingRow[static_cast<short>(opponentNation)]) -
-                       allySum * g_Compute_Advisory_Handler_LookupTable_00653714) +
-                      opponentScore;
+  short* standingRow = GetRelationStandingRowForScore(nationSlot);
+  float denominator =
+      (static_cast<float>(standingRow[static_cast<short>(opponentNation)]) - allySum * (-0.25f)) +
+      opponentScore;
   float numerator;
   if (swapRoles == 0) {
     numerator = (static_cast<float>(standingRow[static_cast<short>(partnerNation)]) -
-                 partnerScore * g_Compute_Advisory_Peer_LookupTable_00653724) +
+                 partnerScore * g_Compute_Advisory_Peer_LookupTable) +
                 selfScore;
   } else {
     numerator = (static_cast<float>(standingRow[static_cast<short>(partnerNation)]) -
-                 partnerScore * g_Compute_Advisory_Handler_LookupTable_00653714) +
+                 partnerScore * (-0.25f)) +
                 selfScore;
   }
-  if (denominator != g_Compute_Advisory_Handler_LookupTable_00653700) {
+  if (denominator != 0.0f) {
     numerator = numerator / denominator;
   }
   return numerator;
@@ -2760,86 +2656,82 @@ float TGreatPower::ComputeNavyScoreRatioForNationPair(int nationA, int nationB, 
     opponentNation = nationB;
     partnerNation = nationA;
   }
-  float selfScore = this->GetTotalNavalForce();
+  float selfScore = GetTotalNavalForce();
   float opponentScore = g_apNationStates[opponentNation]->GetTotalNavalForce();
   float partnerScore = g_apNationStates[partnerNation]->GetTotalNavalForce();
   float allySum = SumAlliedNavyScoreFactorsForScore(opponentNation);
-  float denominator = opponentScore - allySum * g_Compute_Advisory_Handler_LookupTable_00653714;
+  float denominator = opponentScore - allySum * (-0.25f);
   float numerator;
   if (swapRoles == 0) {
-    numerator = selfScore - partnerScore * g_Compute_Advisory_Peer_LookupTable_00653724;
+    numerator = selfScore - partnerScore * g_Compute_Advisory_Peer_LookupTable;
   } else {
-    numerator = selfScore - partnerScore * g_Compute_Advisory_Handler_LookupTable_00653714;
+    numerator = selfScore - partnerScore * (-0.25f);
   }
-  if (denominator != g_Compute_Advisory_Handler_LookupTable_00653700) {
+  if (denominator != 0.0f) {
     numerator = numerator / denominator;
   }
   return numerator;
 }
 
 // FUNCTION: IMPERIALISM 0x004e1a40
-float TGreatPower::ComputeNavyScoreStandingRatioForNationPair(int nationA, int nationB,
-                                                              char swapRoles) {
+float TGreatPower::GetNavyStandingRatioForPair(int nationA, int nationB, char swapRoles) {
   int opponentNation = nationA;
   int partnerNation = nationB;
   if (swapRoles != 0) {
     opponentNation = nationB;
     partnerNation = nationA;
   }
-  float selfScore = this->GetTotalNavalForce();
+  float selfScore = GetTotalNavalForce();
   float opponentScore = g_apNationStates[opponentNation]->GetTotalNavalForce();
   float partnerScore = g_apNationStates[partnerNation]->GetTotalNavalForce();
   float allySum = SumAlliedNavyScoreFactorsForScore(opponentNation);
-  short* standingRow = GetRelationStandingRowForScore(this->nationSlot);
-  float denominator = (static_cast<float>(standingRow[static_cast<short>(opponentNation)]) -
-                       allySum * g_Compute_Advisory_Handler_LookupTable_00653714) +
-                      opponentScore;
+  short* standingRow = GetRelationStandingRowForScore(nationSlot);
+  float denominator =
+      (static_cast<float>(standingRow[static_cast<short>(opponentNation)]) - allySum * (-0.25f)) +
+      opponentScore;
   float numerator;
   if (swapRoles == 0) {
     numerator = (static_cast<float>(standingRow[static_cast<short>(partnerNation)]) -
-                 partnerScore * g_Compute_Advisory_Peer_LookupTable_00653724) +
+                 partnerScore * g_Compute_Advisory_Peer_LookupTable) +
                 selfScore;
   } else {
     numerator = (static_cast<float>(standingRow[static_cast<short>(partnerNation)]) -
-                 partnerScore * g_Compute_Advisory_Handler_LookupTable_00653714) +
+                 partnerScore * (-0.25f)) +
                 selfScore;
   }
-  if (denominator != g_Compute_Advisory_Handler_LookupTable_00653700) {
+  if (denominator != 0.0f) {
     numerator = numerator / denominator;
   }
   return numerator;
 }
 
 // FUNCTION: IMPERIALISM 0x004e1c00
-char TGreatPower::PassesDiplomacyStrengthThresholdForTarget(int targetNation) {
-  (void)targetNation;
-  return 0;
+bool TGreatPower::IsStrongEnoughFor(int targetNation) {
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x004e1c20
-char TGreatPower::EvaluateJoinWarAgainstNationAndQueueEvent(int targetNation) {
+bool TGreatPower::ConsiderJoiningWar(int targetNation) {
   // Result intentionally ignored in the original; keep the call for its side effects.
-  g_pDiplomacyTurnStateManager->IsNationPairAtWar(this->nationSlot, targetNation);
+  g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, targetNation);
   bool joinsWar = false;
   TGreatPower* targetState = g_apNationStates[targetNation];
-  if (targetState->IsCapitolThreatened(0) == 0 && targetState->IsCapitolThreatened(1) == 0) {
-    float warThreshold = this->GetPeaceThreat(targetNation);
-    if (this->GetAcceptPeaceNumber() < warThreshold) {
+  if (!targetState->IsCapitolThreatened(0) && !targetState->IsCapitolThreatened(1)) {
+    float warThreshold = GetPeaceThreat(targetNation);
+    if (GetAcceptPeaceNumber() < warThreshold) {
       joinsWar = true;
-      for (int otherNation = 0; otherNation < 7; ++otherNation) {
-        if (g_pSimMgr->ReallyInTheGame(otherNation) != 0 &&
-            g_pDiplomacyTurnStateManager->GetNationPairDiplomacyRelationCode(
-                this->nationSlot, otherNation) == kDiplomacyRelationshipAlliance &&
-            g_pDiplomacyTurnStateManager->IsNationPairAtWar(otherNation, targetNation)) {
-          g_pDiplomacyTurnStateManager->TerminateAlliance(
-              this->nationSlot, otherNation, 1);
+      for (int otherNation = 0; otherNation < kMajorNationCount; ++otherNation) {
+        if (g_pSimMgr->ReallyInTheGame(otherNation) &&
+            g_pDiplomacyTurnStateManager->GetTreatyStatus(nationSlot, otherNation) ==
+                kDiplomacyRelationshipAlliance &&
+            g_pDiplomacyTurnStateManager->AreAtWar(otherNation, targetNation)) {
+          g_pDiplomacyTurnStateManager->TerminateAlliance(nationSlot, otherNation, 1);
         }
       }
     }
   }
   if (joinsWar) {
-    g_pNewsMgr->AddTreatyEvent(kInterNationEventNationJoinedWar, targetNation, this->nationSlot,
-                               false);
+    g_pNewsMgr->AddTreatyEvent(kInterNationEventNationJoinedWar, targetNation, nationSlot, false);
   }
   return joinsWar;
 }
@@ -2849,24 +2741,22 @@ int TGreatPower::ConsiderWarOfIntervention(int targetNation, int sourceNation) {
   char result = 0;
   TViewMgr* uiRuntimeContext = g_pViewMgr;
 
-  result = g_pDiplomacyTurnStateManager->IsNationPairAtWar(this->nationSlot, sourceNation);
+  result = g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, sourceNation);
 
   if (result == 0) {
-    result = uiRuntimeContext->PoseWarOfferIfTurnFlowReady(this->nationSlot, targetNation,
-                                                           sourceNation, 0x0A);
+    result = uiRuntimeContext->MakeWarOfferDialog(nationSlot, targetNation, sourceNation, 0x0A);
     if (result != 0) {
-      this->QueueWarTransitionAndNotifyThirdPartyIfNeeded(sourceNation, 1, targetNation);
+      DeclareWarOn(sourceNation, 1, targetNation);
       return true;
     }
   } else {
-    result = uiRuntimeContext->PoseWarOfferIfTurnFlowReady(this->nationSlot, targetNation,
-                                                           sourceNation, 0x0B);
+    result = uiRuntimeContext->MakeWarOfferDialog(nationSlot, targetNation, sourceNation, 0x0B);
     if (result != 0) {
       TMinor* secondaryNationState = g_apSecondaryNationStateSlots[targetNation];
       if (secondaryNationState != 0) {
         short stateValue = secondaryNationState->DecodeOwnerNationSlot();
-        if (stateValue != this->nationSlot) {
-          secondaryNationState->ChangeMaster(this->nationSlot, 1);
+        if (stateValue != nationSlot) {
+          secondaryNationState->ChangeMaster(nationSlot, 1);
         }
       }
     }
@@ -2875,20 +2765,18 @@ int TGreatPower::ConsiderWarOfIntervention(int targetNation, int sourceNation) {
 }
 
 // FUNCTION: IMPERIALISM 0x004e1e40
-int TGreatPower::ConsiderWarOfAlliance(int targetNation, int sourceNation,
-                                                        char swapRoles) {
-  char accepted = g_pViewMgr->PoseWarOfferIfTurnFlowReady(
-      this->nationSlot, targetNation, sourceNation, static_cast<int>(swapRoles) + 0x14);
+int TGreatPower::ConsiderWarOfAlliance(int targetNation, int sourceNation, char swapRoles) {
+  char accepted = g_pViewMgr->MakeWarOfferDialog(nationSlot, targetNation, sourceNation,
+                                                 static_cast<int>(swapRoles) + 0x14);
   if (accepted == 0) {
     if (swapRoles == 0) {
       sourceNation = targetNation;
     }
-    g_pDiplomacyTurnStateManager->TerminateAlliance(
-        this->nationSlot, sourceNation, swapRoles == 0);
+    g_pDiplomacyTurnStateManager->TerminateAlliance(nationSlot, sourceNation, swapRoles == 0);
   } else if (swapRoles != 0) {
-    this->QueueWarTransitionAndNotifyThirdPartyIfNeeded(targetNation, 2, sourceNation);
+    DeclareWarOn(targetNation, 2, sourceNation);
   } else {
-    this->QueueWarTransitionAndNotifyThirdPartyIfNeeded(sourceNation, 2, targetNation);
+    DeclareWarOn(sourceNation, 2, targetNation);
   }
   return accepted != 0;
 }
@@ -2903,13 +2791,13 @@ float TGreatPower::GetPeaceThreat(int targetNation) {
   float alliedArmyForTarget = 0.0f;
   float alliedNavyForTarget = 0.0f;
 
-  int selfArmyScoreValue = static_cast<int>(this->GetMilitaryPower());
+  int selfArmyScoreValue = static_cast<int>(GetMilitaryPower());
   if (selfArmyScoreValue <= 1) {
     selfArmyScoreValue = 1;
   }
   float selfArmyScore = static_cast<float>(selfArmyScoreValue);
 
-  int selfNavyScoreValue = static_cast<int>(this->GetTotalNavalForce());
+  int selfNavyScoreValue = static_cast<int>(GetTotalNavalForce());
   if (selfNavyScoreValue <= 1) {
     selfNavyScoreValue = 1;
   }
@@ -2917,8 +2805,8 @@ float TGreatPower::GetPeaceThreat(int targetNation) {
 
   int nationIndex = 0;
   while (nationIndex < kMajorNationCount) {
-    if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(nationIndex, this->nationSlot) &&
-        g_pSimMgr->ReallyInTheGame(nationIndex) != 0 && nationIndex != targetNation) {
+    if (g_pDiplomacyTurnStateManager->AreAtWar(nationIndex, nationSlot) &&
+        g_pSimMgr->ReallyInTheGame(nationIndex) && nationIndex != targetNation) {
       TGreatPower* allyState = g_apNationStates[nationIndex];
       alliedArmyForSelf += allyState->GetMilitaryPower();
       alliedNavyForSelf += allyState->GetTotalNavalForce();
@@ -2928,8 +2816,8 @@ float TGreatPower::GetPeaceThreat(int targetNation) {
 
   nationIndex = 0;
   while (nationIndex < kMajorNationCount) {
-    if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(nationIndex, targetNation) &&
-        g_pSimMgr->ReallyInTheGame(nationIndex) != 0 && nationIndex != this->nationSlot) {
+    if (g_pDiplomacyTurnStateManager->AreAtWar(nationIndex, targetNation) &&
+        g_pSimMgr->ReallyInTheGame(nationIndex) && nationIndex != nationSlot) {
       TGreatPower* allyState = g_apNationStates[nationIndex];
       alliedArmyForTarget += allyState->GetMilitaryPower();
       alliedNavyForTarget += allyState->GetTotalNavalForce();
@@ -2937,24 +2825,22 @@ float TGreatPower::GetPeaceThreat(int targetNation) {
     ++nationIndex;
   }
 
-  char borderLinked =
-      g_pGlobalMapState->AreNationsBorderLinked(targetNation, static_cast<int>(this->nationSlot));
+  bool borderLinked =
+      g_pGlobalMapState->AreNationsBorderLinked(targetNation, static_cast<int>(nationSlot));
 
   TGreatPower* targetState = g_apNationStates[targetNation];
   if (borderLinked != 0) {
     float targetArmyScore = targetState->GetMilitaryPower();
-    float numerator =
-        selfArmyScore + alliedArmyForSelf * (-g_Compute_Advisory_Peer_LookupTable_00653724);
+    float numerator = selfArmyScore + alliedArmyForSelf * (-g_Compute_Advisory_Peer_LookupTable);
     float denominator =
-        targetArmyScore + alliedArmyForTarget * (-g_Compute_Advisory_Peer_LookupTable_00653724);
+        targetArmyScore + alliedArmyForTarget * (-g_Compute_Advisory_Peer_LookupTable);
     return numerator / denominator;
   }
 
   float targetNavyScore = targetState->GetTotalNavalForce();
-  float numerator =
-      selfNavyScore + alliedNavyForSelf * (-g_Compute_Advisory_Peer_LookupTable_00653724);
+  float numerator = selfNavyScore + alliedNavyForSelf * (-g_Compute_Advisory_Peer_LookupTable);
   float denominator =
-      targetNavyScore + alliedNavyForTarget * (-g_Compute_Advisory_Peer_LookupTable_00653724);
+      targetNavyScore + alliedNavyForTarget * (-g_Compute_Advisory_Peer_LookupTable);
   return numerator / denominator;
 }
 
@@ -2969,27 +2855,27 @@ void TGreatPower::ChangeMaster(int targetNationSlot, int mode) {
 
   TGreatPower* targetNation = g_apNationStates[targetNationSlot];
   if (targetNation->pendingActionStatus.byAction[9] < '3') {
-    targetNation->SetNationPendingActionStateAndPayload(9, this->nationSlot);
+    targetNation->SetNationPendingActionStateAndPayload(9, nationSlot);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004e2270
 void TGreatPower::LoseProvince(int regionId) {
-  this->ownedRegionList->Delete(regionId);
-  this->KillUnitsIn(regionId);
+  ownedRegionList->Delete(regionId);
+  KillUnitsIn(regionId);
 }
 
 // FUNCTION: IMPERIALISM 0x004e22b0
 void TGreatPower::AddProvince(int regionId) {
-  this->ownedRegionList->InsertLast(regionId);
-  if (this->ownedRegionList->GetSize() >= 9) {
-    signed char pressureHigh = this->pendingActionStatus.byAction[6];
+  ownedRegionList->InsertLast(regionId);
+  if (ownedRegionList->GetSize() >= 9) {
+    signed char pressureHigh = pendingActionStatus.byAction[6];
     pressureHigh = pressureHigh >= 0x33;
     if (pressureHigh != 0) {
-      signed char gateHigh = this->pendingActionStatus.byAction[12];
+      signed char gateHigh = pendingActionStatus.byAction[12];
       gateHigh = gateHigh >= 0x33;
       if (gateHigh == 0) {
-        this->SetNationPendingActionStateAndPayload(0x0C, -1);
+        SetNationPendingActionStateAndPayload(0x0C, -1);
       }
     }
   }
@@ -3000,9 +2886,9 @@ void TGreatPower::NewStatusFor(int targetNationSlot, int policyCode) {
   const int kPolicyDefensivePact = 500;
   const int kPolicyTradeAgreement = 200;
 
-  short targetNation = static_cast<short>(targetNationSlot);
+  short targetNation = targetNationSlot;
   if (policyCode == kPolicyDefensivePact || policyCode != kPolicyTradeAgreement) {
-    this->needLevelByNation[targetNation] = 100;
+    tradePolicyByNation[targetNation] = 100;
   } else {
     TCountry* terrainDescriptor = g_apTerrainTypeDescriptorTable[targetNation];
     short encodedNationSlot = terrainDescriptor->encodedNationSlot;
@@ -3014,26 +2900,26 @@ void TGreatPower::NewStatusFor(int targetNationSlot, int policyCode) {
     } else {
       resolvedNation = terrainDescriptor->nationSlot;
     }
-    this->needLevelByNation[targetNation] = this->needLevelByNation[resolvedNation];
+    tradePolicyByNation[targetNation] = tradePolicyByNation[resolvedNation];
   }
 
-  this->diplomacyGrantByNation[targetNation] = -1;
+  diplomacyGrantByNation[targetNation] = -1;
 
   if (policyCode == kPolicyDefensivePact) {
     TDiplomacyMgr* diplomacyManager = g_pDiplomacyTurnStateManager;
-    this->diplomacyPolicyByNation[targetNation] = -1;
+    diplomacyPolicyByNation[targetNation] = -1;
     g_pDiplomacyTurnStateManager->SetNationPairDiplomacyRelationCodeFinal(
-        this->nationSlot, targetNation, kDiplomacyRelationshipPeace);
-    this->StopBeingEnemiesWith(targetNation);
+        nationSlot, targetNation, kDiplomacyRelationshipPeace);
+    StopBeingEnemiesWith(targetNation);
     return;
   }
 
   if (policyCode != kPolicyTradeAgreement) {
-    this->SetEnemy(targetNation);
+    SetEnemy(targetNation);
     return;
   }
 
-  if (this->enemyFlags[targetNation] == 0) {
+  if (enemyFlags[targetNation] == 0) {
     TCountry* terrainDescriptor = g_apTerrainTypeDescriptorTable[targetNation];
     short encodedNationSlot = terrainDescriptor->encodedNationSlot;
     short resolvedNation;
@@ -3044,35 +2930,35 @@ void TGreatPower::NewStatusFor(int targetNationSlot, int policyCode) {
     } else {
       resolvedNation = terrainDescriptor->nationSlot;
     }
-    if (this->enemyFlags[resolvedNation] == 0) {
+    if (enemyFlags[resolvedNation] == 0) {
       TDiplomacyMgr* diplomacyManager = g_pDiplomacyTurnStateManager;
-      if (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(this->nationSlot, resolvedNation)) {
-        this->StopBeingEnemiesWith(targetNation);
+      if (!g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, resolvedNation)) {
+        StopBeingEnemiesWith(targetNation);
         return;
       }
     }
   }
 
-  this->SetEnemy(targetNation);
+  SetEnemy(targetNation);
 }
 
 // FUNCTION: IMPERIALISM 0x004e2500
 void TGreatPower::KillUnitsIn(int ownerClass) {
   TMapMgr* globalMapState = g_pGlobalMapState;
-  TSortedList* trackedList = this->trackedObjectList;
+  TSortedList* trackedList = trackedObjectList;
   for (int index = trackedList->GetCount(); index != 0; --index) {
     TUnit* order = static_cast<TUnit*>(trackedList->GetEntryByOrdinal(index));
-    short orderCityRecord = globalMapState->terrainStateTable[order->tileIndex06].cityRecordIndex;
+    short orderCityRecord = globalMapState->terrainStateTable[order->tileIndex].cityRecordIndex;
     if (orderCityRecord == ownerClass) {
       order->Vaporize();
       order->Free();
     }
   }
 
-  TSortedList* unitList = this->militaryUnitList44;
+  TSortedList* unitList = militaryUnitList;
   for (int unitIndex = unitList->GetCount(); unitIndex != 0; --unitIndex) {
     TUnit* unit = static_cast<TUnit*>(unitList->GetEntryByOrdinal(unitIndex));
-    if (unit->tileIndex06 == -1) {
+    if (unit->tileIndex == -1) {
       unit->Free();
     }
   }
@@ -3080,28 +2966,27 @@ void TGreatPower::KillUnitsIn(int ownerClass) {
 
 // FUNCTION: IMPERIALISM 0x004e25c0
 void TGreatPower::AddColony(int targetNation) {
-  this->SetTradePolicyTo(static_cast<NationSlot>(targetNation), 100);
-  this->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(targetNation, -1);
-  for (int nation = 0; nation < 0x17; ++nation) {
-    if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(this->nationSlot, nation)) {
-      this->DeclareWarOnTargetForAlignedMinors(nation);
+  SetTradePolicyTo(static_cast<NationSlot>(targetNation), kTradePolicyNormal);
+  SetGrantPolicyTo(targetNation, -1);
+  for (int nation = 0; nation < kNationSlotCount; ++nation) {
+    if (g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, nation)) {
+      TellColoniesAboutNewEnemy(nation);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004e2630
-void TGreatPower::DeclareWarOnTargetForAlignedMinors(int targetNationSlot) {
+void TGreatPower::TellColoniesAboutNewEnemy(int targetNationSlot) {
   int minorNationSlot = kMajorNationCount; // minors occupy slots 7..22
   int tableIndex = 0;
   while (tableIndex < 16) {
     if (g_apTerrainTypeDescriptorTable[7 + tableIndex] != 0) {
       TMinor* auxRuntimeState = g_apNationAuxRuntimeStateSlots[tableIndex];
-      if (auxRuntimeState->IsColonyOf(this->nationSlot) != 0 &&
-          !g_pDiplomacyTurnStateManager->IsNationPairAtWar(minorNationSlot, targetNationSlot)) {
-        g_pDiplomacyTurnStateManager->SetNationPairDiplomacyRelationCode(
-            minorNationSlot, targetNationSlot, kDiplomacyRelationshipWar, 0);
-        if (targetNationSlot < kMajorNationCount &&
-            g_pSimMgr->ReallyInTheGame(targetNationSlot) != 0) {
+      if (auxRuntimeState->IsColonyOf(nationSlot) &&
+          !g_pDiplomacyTurnStateManager->AreAtWar(minorNationSlot, targetNationSlot)) {
+        g_pDiplomacyTurnStateManager->SetTreatyStatus(minorNationSlot, targetNationSlot,
+                                                      kDiplomacyRelationshipWar, 0);
+        if (targetNationSlot < kMajorNationCount && g_pSimMgr->ReallyInTheGame(targetNationSlot)) {
           TGreatPower* targetState = g_apNationStates[targetNationSlot];
           if (targetState->diplomacyEligibility == 0) {
             targetState->AddNoticeFrom(minorNationSlot, kDiplomacyProposalDeclareWar);
@@ -3117,17 +3002,18 @@ void TGreatPower::DeclareWarOnTargetForAlignedMinors(int targetNationSlot) {
 }
 
 // FUNCTION: IMPERIALISM 0x004e2720
-void TGreatPower::MakePeaceWithTargetForAlignedMinors(int targetNationSlot) {
+void TGreatPower::TellColoniesAboutNewPeace(int targetNationSlot) {
   int minorNationSlot = kMajorNationCount; // minors occupy slots 7..22
   int tableIndex = 0;
   while (tableIndex < 16) {
     if (g_apTerrainTypeDescriptorTable[7 + tableIndex] != 0) {
       TMinor* auxRuntimeState = g_apNationAuxRuntimeStateSlots[tableIndex];
-      if (auxRuntimeState->IsColonyOf(this->nationSlot) != 0) {
+      if (auxRuntimeState->IsColonyOf(nationSlot)) {
         g_pDiplomacyTurnStateManager->SetNationPairDiplomacyRelationCodeFinal(
             minorNationSlot, targetNationSlot, kDiplomacyRelationshipPeace);
-        if (this->colonyBoycottFlags[targetNationSlot] == 0) {
-          auxRuntimeState->SetTradePolicyTo(static_cast<NationSlot>(targetNationSlot), 100);
+        if (colonyBoycottFlags[targetNationSlot] == 0) {
+          auxRuntimeState->SetTradePolicyTo(static_cast<NationSlot>(targetNationSlot),
+                                            kTradePolicyNormal);
         }
       }
     }
@@ -3137,23 +3023,21 @@ void TGreatPower::MakePeaceWithTargetForAlignedMinors(int targetNationSlot) {
 }
 
 // FUNCTION: IMPERIALISM 0x004e27b0
-void TGreatPower::DispatchNationDiplomacySlotActionByMode(int targetNationSlot,
-                                                          DiplomacyRelationship relationship) {
+void TGreatPower::TellColoniesAboutNewTreaty(int targetNationSlot,
+                                             DiplomacyRelationship relationship) {
   if (static_cast<DiplomacyRelationshipStorage>(relationship) == kDiplomacyRelationshipWar) {
-    this->DeclareWarOnTargetForAlignedMinors(targetNationSlot);
+    TellColoniesAboutNewEnemy(targetNationSlot);
     return;
   }
 
-  this->MakePeaceWithTargetForAlignedMinors(targetNationSlot);
+  TellColoniesAboutNewPeace(targetNationSlot);
 }
 
 // FUNCTION: IMPERIALISM 0x004e27f0
-void TGreatPower::QueueWarTransitionAndNotifyThirdPartyIfNeeded(int targetNationSlot,
-                                                                int transitionMode,
-                                                                int sourceNationSlot) {
-  g_pDiplomacyTurnStateManager->QueueNationPairWarTransition(this->nationSlot, targetNationSlot);
+void TGreatPower::DeclareWarOn(int targetNationSlot, int transitionMode, int sourceNationSlot) {
+  g_pDiplomacyTurnStateManager->AddDeclarationOfWar(nationSlot, targetNationSlot);
 
-  short proposalCode = static_cast<short>(transitionMode);
+  short proposalCode = transitionMode;
   if ((proposalCode != 1) && (proposalCode != kDiplomacyProposalJoinEmpireWithWarEntanglements)) {
     return;
   }
@@ -3165,16 +3049,16 @@ void TGreatPower::QueueWarTransitionAndNotifyThirdPartyIfNeeded(int targetNation
 
   short selectedSlot = secondaryNationState->DecodeOwnerNationSlot();
 
-  if (selectedSlot == this->nationSlot) {
+  if (selectedSlot == nationSlot) {
     return;
   }
 
-  secondaryNationState->ChangeMaster(this->nationSlot, 1);
+  secondaryNationState->ChangeMaster(nationSlot, 1);
 }
 
 // FUNCTION: IMPERIALISM 0x004e2880
 int TGreatPower::ClassifyNationProductionTierVsPeers(void) {
-  if (this->city == 0) {
+  if (city == 0) {
     return 0;
   }
   float sampleCount = 0.0f;
@@ -3183,7 +3067,7 @@ int TGreatPower::ClassifyNationProductionTierVsPeers(void) {
   int slot = 0;
   TGreatPower** nationCursor = g_apNationStates;
   do {
-    if (g_pSimMgr->ReallyInTheGame(slot) != 0) {
+    if (g_pSimMgr->ReallyInTheGame(slot)) {
       TCity* peerMgr = (*nationCursor != 0) ? (*nationCursor)->city : 0;
       if (peerMgr != 0) {
         int production = 4;
@@ -3192,7 +3076,7 @@ int TGreatPower::ClassifyNationProductionTierVsPeers(void) {
           production +=
               static_cast<short>(peerMgr->GetBuildingType(static_cast<short>(buildingSlot)));
         }
-        sampleCount = sampleCount - g_Classify_Nation_Military_Value_00653704;
+        sampleCount -= (-1.0f);
         productionSum = static_cast<float>(production) + productionSum;
         productionSquares = static_cast<float>(production * production) + productionSquares;
       }
@@ -3200,21 +3084,20 @@ int TGreatPower::ClassifyNationProductionTierVsPeers(void) {
     ++nationCursor;
     ++slot;
   } while (nationCursor < g_apNationStates + kMajorNationCount);
-  if (sampleCount < g_Classify_Nation_Military_Value_00653708) {
+  if (sampleCount < 2.0f) {
     return 2;
   }
   float mean = productionSum / sampleCount;
   float deviation = static_cast<float>(
       sqrt(((mean * mean * sampleCount - (mean * productionSum + mean * productionSum)) +
             productionSquares) /
-           (sampleCount - g_Classify_Nation_Military_Value_0065370C)));
+           (sampleCount - 1.0f)));
   int ownProduction = 4;
   for (int buildingSlot = 0; buildingSlot < 7; ++buildingSlot) {
-    ownProduction +=
-        static_cast<short>(this->city->GetBuildingType(static_cast<short>(buildingSlot)));
+    ownProduction += static_cast<short>(city->GetBuildingType(static_cast<short>(buildingSlot)));
   }
   float ownScore = static_cast<float>(ownProduction);
-  if (mean - deviation * g_Classify_Nation_Military_Value_00653710 < ownScore) {
+  if (mean - deviation * (-2.0f) < ownScore) {
     return 4;
   }
   if (deviation + mean < ownScore) {
@@ -3245,12 +3128,12 @@ void TGreatPower::AnnounceLater(short orderKind, short payload, short flags) {
 
   TPtrList* turnSummaryQueue = this->turnSummaryQueue;
   if (turnSummaryQueue != 0) {
-    turnSummaryQueue->InsertCopiedRecordSortedByComparator(&packet);
+    turnSummaryQueue->Insert(&packet);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004e2b70
-void TGreatPower::BuildGreatPowerTurnMessageSummaryAndDispatch(void) {
+void TGreatPower::ShowTurnMessages(void) {
   CString countText;
   CString messageText;
   CString entryText;
@@ -3258,17 +3141,17 @@ void TGreatPower::BuildGreatPowerTurnMessageSummaryAndDispatch(void) {
   bool anyPreviousTurnEntry = false;
   short previousTurn = g_pSimMgr->GetEconomicTurn() - 1;
 
-  if (this->turnSummaryQueue->GetSize() > 0) {
+  if (turnSummaryQueue->GetSize() > 0) {
     g_pSimMgr->GetString(0x2749, 9, &messageText);
-    for (int index = 1; index <= this->turnSummaryQueue->GetSize(); ++index) {
+    for (int index = 1; index <= turnSummaryQueue->GetSize(); ++index) {
       TurnOrderDispatchPacket* entry = static_cast<TurnOrderDispatchPacket*>(
-          this->turnSummaryQueue->GetPtrListEntryByOneBasedIndex(index));
+          turnSummaryQueue->GetPtrListEntryByOneBasedIndex(index));
       if (entry->turnTick != previousTurn) {
         continue;
       }
       anyPreviousTurnEntry = true;
       messageText += '\r';
-      messageText += s_szTurnSummaryIndent_00696790;
+      messageText += s_szTurnSummaryIndent;
       countText.Format(g_szDecimalFormat, entry->flags);
       switch (entry->orderKind) {
       case 1: {
@@ -3312,14 +3195,14 @@ void TGreatPower::BuildGreatPowerTurnMessageSummaryAndDispatch(void) {
         }
         break;
       }
-      messageText += countText + s_szSpaceSeparator_00695794 + entryText;
+      messageText += countText + s_szSpaceSeparator + entryText;
     }
 
     if (totalGrantValue != 0) {
       CString aidText;
       CString capacityText;
       CString aidTemplate;
-      capacityText.Format(g_szDecimalFormat, this->merchantCapacity);
+      capacityText.Format(g_szDecimalFormat, merchantCapacity);
       g_pSimMgr->GetString(0x2739, 1, &aidTemplate);
       scanBracketExpressions(g_pSimMgr, &aidText, static_cast<LPCSTR>(aidTemplate),
                              static_cast<LPCSTR>(capacityText));
@@ -3336,7 +3219,7 @@ void TGreatPower::BuildGreatPowerTurnMessageSummaryAndDispatch(void) {
 }
 
 // FUNCTION: IMPERIALISM 0x004e3060
-int TGreatPower::ComputeNationNavyOrderWeightedMovementScore() {
+int TGreatPower::GetNavalMobility() {
   int navyWeightByType[14];
   navyWeightByType[0] = 0;
   navyWeightByType[1] = 0;
@@ -3353,11 +3236,11 @@ int TGreatPower::ComputeNationNavyOrderWeightedMovementScore() {
   navyWeightByType[12] = 0x5dc;
   navyWeightByType[13] = 0x4b0;
   int score = 0;
-  CIterator iter(militaryUnitList44);
+  CIterator iter(militaryUnitList);
   for (void* item = iter.Reset(); iter.More(); item = iter.Advance()) {
     TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(item);
     if (unit->GetCategory() > EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
-      score += g_anWeightedNeighborUnitScoreByType_006955F0[unit->orderType] *
+      score += g_anWeightedNeighborUnitScoreByType[unit->orderType] *
                (static_cast<short>(unit->experiencePercent / 100) + 10) / 10;
     }
   }
@@ -3372,7 +3255,7 @@ int TGreatPower::ComputeNationNavyOrderWeightedMovementScore() {
 
 // Average bilateral relation-standing score against every other live descriptor slot.
 // FUNCTION: IMPERIALISM 0x004e3220
-int TGreatPower::RecomputeNationComparativePowerMetrics_Impl() {
+int TGreatPower::GetDiplomacyScore() {
   TDiplomacyMgr* diplomacy = g_pDiplomacyTurnStateManager;
   int sum = 0;
   int count = 0;
@@ -3383,7 +3266,7 @@ int TGreatPower::RecomputeNationComparativePowerMetrics_Impl() {
     if (i == nationSlot) {
       continue;
     }
-    sum += diplomacy->relationStandingScores[nationSlot * kNationSlotCount + static_cast<short>(i)];
+    sum += diplomacy->GetRelationship(nationSlot, static_cast<short>(i));
     count++;
   }
   return sum / count;
@@ -3395,8 +3278,7 @@ void TGreatPower::GenerateGameScore() {
 
   TLaborPool* baseline = city->productionSummary->baselineSlots;
   gameScoreRows[kGameScoreLabor] =
-      baseline->lowSkillCount04 +
-      (baseline->mediumSkillCount06 + baseline->highSkillCount08 * 2) * 2;
+      baseline->lowSkillCount + (baseline->mediumSkillCount + baseline->highSkillCount * 2) * 2;
   gameScoreRows[kGameScoreTransport] = transportCapacity;
 
   gameScoreRows[kGameScoreIndustry] = 0;
@@ -3405,7 +3287,7 @@ void TGreatPower::GenerateGameScore() {
   }
 
   gameScoreRows[kGameScoreProvinces] = ownedRegionList->GetSize();
-  for (int minorSlot = 0; minorSlot < 16; ++minorSlot) {
+  for (int minorSlot = 0; minorSlot < kMinorNationCount; ++minorSlot) {
     TMinor* candidate = g_apNationAuxRuntimeStateSlots[minorSlot];
     if (candidate->IsColonyOf(nationSlot)) {
       gameScoreRows[kGameScoreProvinces] += candidate->ownedRegionList->GetSize();
@@ -3414,7 +3296,7 @@ void TGreatPower::GenerateGameScore() {
   gameScoreRows[kGameScoreProvinces] *= 10;
 
   int militaryOrderCostSum = 0;
-  CIterator unitIter(militaryUnitList44);
+  CIterator unitIter(militaryUnitList);
   for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(unitIter.Reset()); unitIter.More();
        unit = static_cast<TMilitaryUnit*>(unitIter.Advance())) {
     militaryOrderCostSum += g_aUnitOrderCostProfileByAbilityId[unit->orderType][2];
@@ -3433,9 +3315,7 @@ void TGreatPower::GenerateGameScore() {
     if (otherSlot == nationSlot) {
       continue;
     }
-    relationSum +=
-        diplomacy
-            ->relationStandingScores[nationSlot * kNationSlotCount + static_cast<short>(otherSlot)];
+    relationSum += diplomacy->GetRelationship(nationSlot, static_cast<short>(otherSlot));
     relationCount++;
   }
   gameScoreRows[kGameScoreDiplomacy] = relationSum / relationCount;
@@ -3463,22 +3343,22 @@ void TGreatPower::PayForMilitary() {
            static_cast<unsigned short>(g_pTechMgr->activePrerequisitePair.secondaryTechId))
        << 16);
   int militaryUnitCost = 0;
-  CIterator unitIter(militaryUnitList44);
+  CIterator unitIter(militaryUnitList);
   for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(unitIter.Reset()); unitIter.More();
        unit = static_cast<TMilitaryUnit*>(unitIter.Advance())) {
     militaryUnitCost += g_aUnitOrderCostProfileByAbilityId[unit->orderType][2];
   }
 
   int charge = (militaryUnitCost + GetArmsInNavy()) * maintenanceMultiplier;
-  militaryExpenses960 = charge;
-  treasuryValue10 -= charge;
+  militaryExpenses = charge;
+  treasuryValue -= charge;
 }
 
 // FUNCTION: IMPERIALISM 0x004e3620
-int TGreatPower::SumDiplomacyGrantEntriesMaskedToValueBits() {
+int TGreatPower::GetTotalGrants() {
   int total = 0;
-  for (int i = 0; i < 0x17; ++i) {
-    unsigned short entry = static_cast<unsigned short>(diplomacyGrantByNation[i]);
+  for (int i = 0; i < 23; ++i) {
+    unsigned short entry = diplomacyGrantByNation[i];
     if (entry != 0xffff) {
       total += entry & 0x3fff;
     }
@@ -3487,174 +3367,159 @@ int TGreatPower::SumDiplomacyGrantEntriesMaskedToValueBits() {
 }
 
 // FUNCTION: IMPERIALISM 0x004e8750
-float TGreatPower::ComputeAdvisoryMapNodeScoreFactorByCaseMetric(int metricCase, int cityIndex,
-                                                                 TZone* zone,
-                                                                 int selectedNationSlot) {
+float TGreatPower::ScoreProvinceFactor(int metricCase, int cityIndex, TZone* zone,
+                                       int selectedNationSlot) {
   float result;
   switch (metricCase) {
   case 1: {
     float sum = 0.0f;
     int slot;
     for (slot = 0; slot < kMajorNationCount; ++slot) {
-      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(slot)) != 0) {
+      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(slot))) {
         sum += g_apNationStates[slot]->GetMilitaryPower();
         if (slot == selectedNationSlot) {
           result = g_apNationStates[slot]->GetMilitaryPower();
         }
       }
     }
-    if (result == g_Compute_Advisory_Zero_00653FD0) {
+    if (result == g_Compute_Advisory_Zero) {
       result = 1.0f;
     }
-    result =
-        static_cast<float>(g_pSimMgr->GetNumGPs() * result - g_Compute_Advisory_MinusSix_00653FE8);
-    return (sum - g_Compute_Advisory_MinusSix_00653FE8) / result;
+    result = static_cast<float>(g_pSimMgr->GetNumGPs() * result - g_Compute_Advisory_MinusSix);
+    return (sum - g_Compute_Advisory_MinusSix) / result;
   }
   case 2: {
     float sum = 0.0f;
     int slot;
     for (slot = 0; slot < kMajorNationCount; ++slot) {
-      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(slot)) != 0) {
+      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(slot))) {
         sum += g_apNationStates[slot]->GetTotalNavalForce();
         if (slot == selectedNationSlot) {
           result = g_apNationStates[slot]->GetTotalNavalForce();
         }
       }
     }
-    if (result == g_Compute_Advisory_Zero_00653FD0) {
+    if (result == g_Compute_Advisory_Zero) {
       result = 1.0f;
     }
-    result =
-        static_cast<float>(g_pSimMgr->GetNumGPs() * result - g_Compute_Advisory_MinusSix_00653FE8);
-    return (sum - g_Compute_Advisory_MinusSix_00653FE8) / result;
+    result = static_cast<float>(g_pSimMgr->GetNumGPs() * result - g_Compute_Advisory_MinusSix);
+    return (sum - g_Compute_Advisory_MinusSix) / result;
   }
   case 3: {
     int ownedRegionCount =
         g_apTerrainTypeDescriptorTable[selectedNationSlot]->ownedRegionList->GetSize();
     result = static_cast<float>(
-        g_apTerrainTypeDescriptorTable[selectedNationSlot]->ComputeWeightedNeighborLinkScoreForNode(
-            cityIndex) *
+        g_apTerrainTypeDescriptorTable[selectedNationSlot]->GetLandForceIn(cityIndex) *
         ownedRegionCount);
-    return (g_apTerrainTypeDescriptorTable[selectedNationSlot]
-                ->SumWeightedNeighborLinkScoreForLinkedNodes() -
-            g_Compute_Advisory_MinusHundred_00653FF0) /
-           (result - g_Compute_Advisory_Map_Value_00653FD4);
+    return (g_apTerrainTypeDescriptorTable[selectedNationSlot]->GetTotalLandForce() -
+            g_Compute_Advisory_MinusHundred) /
+           (result - g_Compute_Advisory_Map_Value);
   }
   case 4: {
-    if (selectedNationSlot >= 7) {
-      return g_Compute_Advisory_Zero_00653FD0;
+    if (selectedNationSlot >= kMajorNationCount) {
+      return g_Compute_Advisory_Zero;
     }
     TGreatPower* nation = g_apNationStates[selectedNationSlot];
-    result = static_cast<float>(nation->SumNavyOrderPriorityForNationAndNodeType(zone) *
+    result = static_cast<float>(nation->GetNavalForceIn(zone) *
                                 nation->CountMapActionContextNodesWithNationBit());
     return (g_apNationStates[selectedNationSlot]->SumNavyOrderPriorityForNation() -
-            g_Compute_Advisory_MinusSix_00653FE8) /
-           (result - g_Compute_Advisory_MinusSixFloat_00653FF8);
+            g_Compute_Advisory_MinusSix) /
+           (result - g_Compute_Advisory_MinusSixFloat);
   }
   case 5:
-    return g_Compute_Advisory_Hundred_00654000 /
-           g_pDiplomacyTurnStateManager
-               ->relationStandingScores[nationSlot * kNationSlotCount +
-                                        static_cast<short>(selectedNationSlot)];
+    return g_Compute_Advisory_Hundred / g_pDiplomacyTurnStateManager->GetRelationship(
+                                            nationSlot, static_cast<short>(selectedNationSlot));
   case 6: {
     const Province* record = &g_pGlobalMapState->cityScoreTable[cityIndex];
     result = static_cast<float>(record->cityScoreValue) / g_pGlobalMapState->cityScoreTotal;
     short claimantTag =
-        g_pGlobalMapState->cityScoreTable[static_cast<short>(cityIndex)].formerOwnerNationCode01;
+        g_pGlobalMapState->cityScoreTable[static_cast<short>(cityIndex)].formerOwnerNationCode;
     if (claimantTag == nationSlot) {
-      short ownerTag = record->ownerNationCode00;
-      if (ownerTag != nationSlot &&
-          g_pDiplomacyTurnStateManager->IsNationPairAtWar(nationSlot, ownerTag)) {
-        return result * g_Compute_Advisory_OnePointFive_00654008;
+      short ownerTag = record->ownerNationCode;
+      if (ownerTag != nationSlot && g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, ownerTag)) {
+        return result * g_Compute_Advisory_OnePointFive;
       }
     }
     break;
   }
   case 7:
-    return static_cast<float>(zone->ComputeMapActionContextNodeValueAverage()) /
-           g_pActiveMapOrderContext->ComputeGlobalMapActionContextNodeValueAverage();
+    return static_cast<float>(zone->GetStrategicValue()) /
+           g_pActiveMapOrderContext->GetAverageSeaZoneValue();
   }
   return result;
 }
+
 // FUNCTION: IMPERIALISM 0x004e8c20
 float TGreatPower::ComputeAdvisoryMapNodeCompositeScore(int cityRecordIndex, int mode) {
-  return ComputeAdvisoryMapNodeCompositeScoreByMode(cityRecordIndex, mode, -1);
+  return ScoreProvinceByMode(cityRecordIndex, mode, -1);
 }
 
 // FUNCTION: IMPERIALISM 0x004e8c50
-float TGreatPower::ComputeAdvisoryMapNodeCompositeScoreByMode(int cityRecordIndex, int mode,
-                                                              int linkCityRecordIndex) {
-  int ownerTag = g_pGlobalMapState->cityScoreTable[cityRecordIndex].ownerNationCode00;
+float TGreatPower::ScoreProvinceByMode(int cityRecordIndex, int mode, int linkCityRecordIndex) {
+  int ownerTag = g_pGlobalMapState->cityScoreTable[cityRecordIndex].ownerNationCode;
   if (g_pDiplomacyTurnStateManager->IsGreatPower(ownerTag)) {
     if (mode == 0) {
-      float f1 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(1, cityRecordIndex, 0, ownerTag);
-      float f3 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(3, cityRecordIndex, 0, ownerTag);
-      float f5 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(5, cityRecordIndex, 0, ownerTag);
-      float score = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(6, cityRecordIndex, 0, ownerTag) *
-                    f5 * f3 * f1 * f1;
+      float f1 = ScoreProvinceFactor(1, cityRecordIndex, 0, ownerTag);
+      float f3 = ScoreProvinceFactor(3, cityRecordIndex, 0, ownerTag);
+      float f5 = ScoreProvinceFactor(5, cityRecordIndex, 0, ownerTag);
+      float score = ScoreProvinceFactor(6, cityRecordIndex, 0, ownerTag) * f5 * f3 * f1 * f1;
       return score * score;
     }
     if (mode == 1) {
-      int linkOwnerTag = g_pGlobalMapState->cityScoreTable[linkCityRecordIndex].ownerNationCode00;
+      int linkOwnerTag = g_pGlobalMapState->cityScoreTable[linkCityRecordIndex].ownerNationCode;
       if (linkOwnerTag != ownerTag) {
-        return g_Compute_Advisory_Zero_00653FD0;
+        return g_Compute_Advisory_Zero;
       }
-      float f1 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(1, cityRecordIndex, 0, ownerTag);
-      float f3 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(3, cityRecordIndex, 0, ownerTag);
-      float f5 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(5, cityRecordIndex, 0, ownerTag);
-      float f6 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(6, cityRecordIndex, 0, ownerTag);
+      float f1 = ScoreProvinceFactor(1, cityRecordIndex, 0, ownerTag);
+      float f3 = ScoreProvinceFactor(3, cityRecordIndex, 0, ownerTag);
+      float f5 = ScoreProvinceFactor(5, cityRecordIndex, 0, ownerTag);
+      float f6 = ScoreProvinceFactor(6, cityRecordIndex, 0, ownerTag);
       float score =
-          ComputeAdvisoryMapNodeScoreFactorByCaseMetric(3, linkCityRecordIndex, 0, linkOwnerTag) *
-          f6 * f5 * f3 * f1;
+          ScoreProvinceFactor(3, linkCityRecordIndex, 0, linkOwnerTag) * f6 * f5 * f3 * f1;
       return score * score;
     }
-    TZone* zone =
-        g_pActiveMapOrderContext->FindMapActionContextContainingNodeByIndex(cityRecordIndex);
-    float f1 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(1, cityRecordIndex, 0, ownerTag);
-    float f2 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(2, cityRecordIndex, 0, ownerTag);
-    float f3 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(3, cityRecordIndex, 0, ownerTag);
-    float f4 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(4, cityRecordIndex, zone, ownerTag);
-    float f5 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(5, cityRecordIndex, 0, ownerTag);
-    float f6 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(6, cityRecordIndex, 0, ownerTag);
-    return ComputeAdvisoryMapNodeScoreFactorByCaseMetric(7, cityRecordIndex, zone, ownerTag) * f6 *
-           f4 * f5 * f2 * f3 * f1;
+    TZone* zone = g_pActiveMapOrderContext->GetSeaZoneAdjacentTo(cityRecordIndex);
+    float f1 = ScoreProvinceFactor(1, cityRecordIndex, 0, ownerTag);
+    float f2 = ScoreProvinceFactor(2, cityRecordIndex, 0, ownerTag);
+    float f3 = ScoreProvinceFactor(3, cityRecordIndex, 0, ownerTag);
+    float f4 = ScoreProvinceFactor(4, cityRecordIndex, zone, ownerTag);
+    float f5 = ScoreProvinceFactor(5, cityRecordIndex, 0, ownerTag);
+    float f6 = ScoreProvinceFactor(6, cityRecordIndex, 0, ownerTag);
+    return ScoreProvinceFactor(7, cityRecordIndex, zone, ownerTag) * f6 * f4 * f5 * f2 * f3 * f1;
   }
   if (mode == 0) {
-    float f3 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(3, cityRecordIndex, 0, ownerTag);
-    float f5 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(5, cityRecordIndex, 0, ownerTag);
-    return ComputeAdvisoryMapNodeScoreFactorByCaseMetric(6, cityRecordIndex, 0, ownerTag) * f5 * f3;
+    float f3 = ScoreProvinceFactor(3, cityRecordIndex, 0, ownerTag);
+    float f5 = ScoreProvinceFactor(5, cityRecordIndex, 0, ownerTag);
+    return ScoreProvinceFactor(6, cityRecordIndex, 0, ownerTag) * f5 * f3;
   }
   if (mode == 1) {
-    int linkOwnerTag = g_pGlobalMapState->cityScoreTable[linkCityRecordIndex].ownerNationCode00;
+    int linkOwnerTag = g_pGlobalMapState->cityScoreTable[linkCityRecordIndex].ownerNationCode;
     if (linkOwnerTag != ownerTag) {
-      return g_Compute_Advisory_Zero_00653FD0;
+      return g_Compute_Advisory_Zero;
     }
-    float f1 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(1, cityRecordIndex, 0, ownerTag);
-    float f3 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(3, cityRecordIndex, 0, ownerTag);
-    float f5 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(5, cityRecordIndex, 0, ownerTag);
-    float f6 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(6, cityRecordIndex, 0, ownerTag);
-    return ComputeAdvisoryMapNodeScoreFactorByCaseMetric(3, linkCityRecordIndex, 0, linkOwnerTag) *
-           f6 * f5 * f3 * f1;
+    float f1 = ScoreProvinceFactor(1, cityRecordIndex, 0, ownerTag);
+    float f3 = ScoreProvinceFactor(3, cityRecordIndex, 0, ownerTag);
+    float f5 = ScoreProvinceFactor(5, cityRecordIndex, 0, ownerTag);
+    float f6 = ScoreProvinceFactor(6, cityRecordIndex, 0, ownerTag);
+    return ScoreProvinceFactor(3, linkCityRecordIndex, 0, linkOwnerTag) * f6 * f5 * f3 * f1;
   }
-  TZone* zone =
-      g_pActiveMapOrderContext->FindMapActionContextContainingNodeByIndex(cityRecordIndex);
-  float f1 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(1, cityRecordIndex, 0, ownerTag);
-  float f3 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(3, cityRecordIndex, 0, ownerTag);
-  float f5 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(5, cityRecordIndex, 0, ownerTag);
-  float f6 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(6, cityRecordIndex, 0, ownerTag);
-  return ComputeAdvisoryMapNodeScoreFactorByCaseMetric(7, cityRecordIndex, zone, ownerTag) * f6 *
-         f5 * f3 * f1;
+  TZone* zone = g_pActiveMapOrderContext->GetSeaZoneAdjacentTo(cityRecordIndex);
+  float f1 = ScoreProvinceFactor(1, cityRecordIndex, 0, ownerTag);
+  float f3 = ScoreProvinceFactor(3, cityRecordIndex, 0, ownerTag);
+  float f5 = ScoreProvinceFactor(5, cityRecordIndex, 0, ownerTag);
+  float f6 = ScoreProvinceFactor(6, cityRecordIndex, 0, ownerTag);
+  return ScoreProvinceFactor(7, cityRecordIndex, zone, ownerTag) * f6 * f5 * f3 * f1;
 }
 
 // FUNCTION: IMPERIALISM 0x004e9060
-float TGreatPower::ComputeMapActionContextCompositeScoreForNation(TZone* zone) {
-  unsigned char* candidateFlags = this->enemyFlags;
+float TGreatPower::ScoreZone(TZone* zone) {
+  unsigned char* candidateFlags = enemyFlags;
   int activeCandidateCount = 0;
   int selectedCandidateIndex = 0;
   float compositeScore = 0.0f;
   int i;
 
-  for (i = 0; i < 0x17; ++i) {
+  for (i = 0; i < 23; ++i) {
     if (candidateFlags[i] != 0) {
       ++activeCandidateCount;
     }
@@ -3663,11 +3528,11 @@ float TGreatPower::ComputeMapActionContextCompositeScoreForNation(TZone* zone) {
   if (activeCandidateCount == 0) {
     TSortedByRelationshipList* relationshipList = new TSortedByRelationshipList();
     relationshipList->ISortedByRelationshipList();
-    g_pDiplomacyTurnStateManager->BuildRelationshipList(this->nationSlot, 1, relationshipList);
+    g_pDiplomacyTurnStateManager->BuildRelationshipList(nationSlot, 1, relationshipList);
     selectedCandidateIndex =
         *static_cast<short*>(relationshipList->GetPtrListEntryByOneBasedIndex(1));
     if (relationshipList != 0) {
-      relationshipList->ReleasePtrList();
+      relationshipList->FreeList();
     }
   } else if (activeCandidateCount == 1) {
     // The count guarantees that this scan finds a candidate before reaching the bound.
@@ -3681,8 +3546,7 @@ float TGreatPower::ComputeMapActionContextCompositeScoreForNation(TZone* zone) {
     short navyPriorities[7] = {0, 0, 0, 0, 0, 0, 0};
     for (i = 0; i < kMajorNationCount; ++i) {
       if (candidateFlags[i] != 0) {
-        navyPriorities[i] =
-            static_cast<short>(g_apNationStates[i]->SumNavyOrderPriorityForNationAndNodeType(zone));
+        navyPriorities[i] = static_cast<short>(g_apNationStates[i]->GetNavalForceIn(zone));
       }
     }
 
@@ -3698,11 +3562,11 @@ float TGreatPower::ComputeMapActionContextCompositeScoreForNation(TZone* zone) {
     }
   }
 
-  if (compositeScore == g_Compute_Advisory_Zero_00653FD0) {
-    float f2 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(2, -1, zone, selectedCandidateIndex);
-    float f4 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(4, -1, zone, selectedCandidateIndex);
-    float f5 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(5, -1, zone, selectedCandidateIndex);
-    float f7 = ComputeAdvisoryMapNodeScoreFactorByCaseMetric(7, -1, zone, selectedCandidateIndex);
+  if (compositeScore == g_Compute_Advisory_Zero) {
+    float f2 = ScoreProvinceFactor(2, -1, zone, selectedCandidateIndex);
+    float f4 = ScoreProvinceFactor(4, -1, zone, selectedCandidateIndex);
+    float f5 = ScoreProvinceFactor(5, -1, zone, selectedCandidateIndex);
+    float f7 = ScoreProvinceFactor(7, -1, zone, selectedCandidateIndex);
     compositeScore = f5 * f7 * f2 * f4;
   }
 

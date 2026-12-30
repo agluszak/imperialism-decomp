@@ -5,7 +5,7 @@ use super::retail::{
 };
 use crate::RetailAssetsResource;
 use bevy::ecs::template::TemplateContext;
-use bevy::picking::events::{Pointer, Press};
+use bevy::picking::events::PointerPress;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use bevy::ui_widgets::{
@@ -41,37 +41,32 @@ pub fn retail_two_pic_slider(
             Ok(ImageNode::new(load_template_picture(context, PictureId::new(picture_base))?))
         })
         Children [
-            (
-                #Input
-                Node { position_type: PositionType::Absolute, left: px(0), top: px(0), right: px(0), bottom: px(TWO_PIC_SLIDER_SPLIT_PAD as f32) }
-                Slider { track_click: TrackClick::Snap, orientation: SliderOrientation::Vertical }
-                SliderValue(0.0)
-                SliderRange::new(0.0, scale as f32)
-                SliderPrecision(0)
-            ),
-            (
-                #Zero
-                Node { position_type: PositionType::Absolute, left: px(0), right: px(0), bottom: px(0), height: px(TWO_PIC_SLIDER_SPLIT_PAD as f32) }
-                TwoPicSliderZeroStrip { input: #Input }
-            ),
-            (
-                #Lower
-                Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: percent(100), height: px(0), overflow: Overflow::clip() }
-                template(move |context| {
-                    Ok(ImageNode::new(load_template_picture(context, PictureId::new(picture_base + 1))?))
-                })
-                Pickable::IGNORE
-            ),
-            (
-                #Off
-                Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: percent(100), height: percent(100), justify_content: JustifyContent::Center, align_items: AlignItems::Center }
-                template(move |context| Ok(Text(load_off_string(context, off_group, off_index))))
-                retail_text_style(1, 0, 14, 1)
-                retail_text_color(0x28)
-                retail_text_shadow(0, 1, 1)
-                Visibility::Visible
-                Pickable::IGNORE
-            ),
+            #Input
+            Node { position_type: PositionType::Absolute, left: px(0), top: px(0), right: px(0), bottom: px(TWO_PIC_SLIDER_SPLIT_PAD as f32) }
+            Slider { track_click: TrackClick::Snap, orientation: SliderOrientation::Vertical }
+            SliderValue(0.0)
+            SliderRange::new(0.0, scale as f32)
+            SliderPrecision(0)
+            --
+            #Zero
+            Node { position_type: PositionType::Absolute, left: px(0), right: px(0), bottom: px(0), height: px(TWO_PIC_SLIDER_SPLIT_PAD as f32) }
+            TwoPicSliderZeroStrip { input: #Input }
+            --
+            #Lower
+            Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: percent(100), height: px(0), overflow: Overflow::clip() }
+            template(move |context| {
+                Ok(ImageNode::new(load_template_picture(context, PictureId::new(picture_base + 1))?))
+            })
+            Pickable::IGNORE
+            --
+            #Off
+            Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: percent(100), height: percent(100), justify_content: JustifyContent::Center, align_items: AlignItems::Center }
+            template(move |context| Ok(Text(load_off_string(context, off_group, off_index))))
+            @retail_text_style(1, 0, 14, 1)
+            @retail_text_color(0x28)
+            @retail_text_shadow(0, 1, 1)
+            Visibility::Visible
+            Pickable::IGNORE
         ]
     }
 }
@@ -90,7 +85,7 @@ pub(super) fn register_slider(app: &mut App) {
 }
 
 fn on_two_pic_zero_strip_press(
-    mut press: On<Pointer<Press>>,
+    mut press: On<PointerPress>,
     strips: Query<&TwoPicSliderZeroStrip>,
     mut commands: Commands,
 ) {
@@ -117,8 +112,8 @@ fn two_pic_slider_split(value: i16, height: i16, scale: i16) -> i16 {
 }
 
 fn sync_two_pic_slider_visuals(
-    roots: Query<(&RetailTwoPicSliderParts, &Node)>,
-    values: Query<(&SliderValue, &SliderRange), Changed<SliderValue>>,
+    roots: Query<(Ref<RetailTwoPicSliderParts>, Ref<Node>)>,
+    values: Query<(Ref<SliderValue>, Ref<SliderRange>)>,
     mut nodes: Query<&mut Node, Without<RetailTwoPicSliderParts>>,
     mut images: Query<&mut ImageNode, Without<RetailTwoPicSliderParts>>,
     mut visibilities: Query<&mut Visibility>,
@@ -127,6 +122,9 @@ fn sync_two_pic_slider_visuals(
         let Ok((value, range)) = values.get(parts.input) else {
             continue;
         };
+        if !parts.is_changed() && !root.is_changed() && !value.is_changed() && !range.is_changed() {
+            continue;
+        }
         let (Val::Px(height), Val::Px(width)) = (root.height, root.width) else {
             continue;
         };
@@ -137,22 +135,25 @@ fn sync_two_pic_slider_visuals(
         } else {
             split
         };
-        if let Ok(mut n) = nodes.get_mut(parts.lower) {
-            n.height = Val::Px(f32::from(fill));
+        if let Ok(n) = nodes.get_mut(parts.lower) {
+            n.map_unchanged(|node| &mut node.height)
+                .set_if_neq(px(fill as f32));
         }
-        if let Ok(mut image) = images.get_mut(parts.lower) {
+        if let Ok(image) = images.get_mut(parts.lower) {
             let top = f32::from(height - fill);
-            image.rect = Some(Rect {
-                min: Vec2::new(0.0, top),
-                max: Vec2::new(width.max(1.0), f32::from(height).max(top)),
-            });
+            image
+                .map_unchanged(|node| &mut node.rect)
+                .set_if_neq(Some(Rect {
+                    min: Vec2::new(0.0, top),
+                    max: Vec2::new(width.max(1.0), f32::from(height).max(top)),
+                }));
         }
         if let Ok(mut off) = visibilities.get_mut(parts.off) {
-            *off = if split < TWO_PIC_SLIDER_SPLIT_PAD {
+            off.set_if_neq(if split < TWO_PIC_SLIDER_SPLIT_PAD {
                 Visibility::Visible
             } else {
                 Visibility::Hidden
-            };
+            });
         }
     }
 }
@@ -160,6 +161,65 @@ fn sync_two_pic_slider_visuals(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn slider_follows_range_and_size_changes_without_rewriting_identical_fills()
+    -> anyhow::Result<()> {
+        let mut app = crate::ui::test_support::retail_app(crate::AppState::Preferences)?;
+        app.add_plugins(crate::ui::PreferencesPlugin);
+        app.update();
+        let (root, parts) = app
+            .world_mut()
+            .query::<(Entity, &RetailTwoPicSliderParts)>()
+            .iter(app.world())
+            .next()
+            .map(|(root, parts)| (root, *parts))
+            .unwrap();
+        app.world_mut().get_mut::<Node>(root).unwrap().height = px(92);
+        app.world_mut()
+            .entity_mut(parts.input)
+            .insert((SliderValue(50.0), SliderRange::new(0.0, 100.0)));
+        app.update();
+        let fill = |app: &App| app.world().get::<Node>(parts.lower).unwrap().height;
+        assert_eq!(fill(&app), px(52));
+        app.world_mut()
+            .entity_mut(parts.input)
+            .insert(SliderRange::new(0.0, 200.0));
+        app.update();
+        assert_eq!(fill(&app), px(32));
+        app.world_mut().get_mut::<Node>(root).unwrap().height = px(132);
+        app.update();
+        assert_eq!(fill(&app), px(42));
+        let tick = app
+            .world()
+            .entity(parts.lower)
+            .get_ref::<ImageNode>()
+            .unwrap()
+            .last_changed();
+        app.world_mut()
+            .entity_mut(parts.input)
+            .insert(SliderValue(50.0));
+        app.update();
+        assert_eq!(
+            app.world()
+                .entity(parts.lower)
+                .get_ref::<ImageNode>()
+                .unwrap()
+                .last_changed(),
+            tick
+        );
+        app.world_mut()
+            .entity_mut(parts.input)
+            .insert(SliderValue(0.0));
+        app.update();
+        assert_eq!(fill(&app), px(0));
+        assert_eq!(
+            app.world().get::<Visibility>(parts.off),
+            Some(&Visibility::Visible)
+        );
+        Ok(())
+    }
 
     #[test]
     fn slider_split_matches_retail_padding() {

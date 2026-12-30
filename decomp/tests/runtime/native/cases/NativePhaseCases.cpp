@@ -35,7 +35,7 @@ short FindNonCapitalOwnedProvince(TGreatPower* nation) {
   for (int ordinal = 1; ordinal <= totalRegions; ++ordinal) {
     const short regionId = static_cast<short>(regions->At(ordinal));
     Province& record = g_pGlobalMapState->cityScoreTable[regionId];
-    if (record.cityTileIndex04 != homeTile && record.linkedRegionCount > 0) {
+    if (record.cityTileIndex != homeTile && record.linkedRegionCount > 0) {
       return regionId;
     }
   }
@@ -66,8 +66,7 @@ RuntimeActionResult RunProvinceLossWithStationedUnit(NativeTransition& transitio
   }
 
   const NationSlot nationSlot = ActiveNationSlot();
-  const StrategicTileIndex tile =
-      g_pGlobalMapState->cityScoreTable[province].linkedTileIndices42[0];
+  const StrategicTileIndex tile = g_pGlobalMapState->cityScoreTable[province].linkedTileIndices[0];
   TCivUnit* civilian = new TCivUnit();
   civilian->ICivUnit(kCivilianUnitMiner, tile, nationSlot);
 
@@ -105,7 +104,7 @@ RuntimeActionResult RunProvinceOwnerOceanContext(NativeTransition& transition) {
   }
 
   Province& record = g_pGlobalMapState->cityScoreTable[province];
-  record.adjacentRegionCount08 = 0;
+  record.adjacentRegionCount = 0;
   zone->secondaryNeighbors.Add(&record);
 
   JsonObject args;
@@ -126,7 +125,7 @@ RuntimeActionResult RunProvinceOwnerOceanContext(NativeTransition& transition) {
   for (TMission* mission = static_cast<TMission*>(missionIter.Reset()); missionIter.More();
        mission = static_cast<TMission*>(missionIter.Advance())) {
     if (mission->Matches(kMissionTypeDefendProvince, province, 0)) {
-      // TMission's retail constructor leaves flag10 uninitialized. This case captures the
+      // TMission's retail constructor leaves onHold uninitialized. This case captures the
       // newly-created mission before normal AI planning calls Hold, so choose the Rust default.
       mission->Hold(0);
       return transition.Finish();

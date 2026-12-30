@@ -89,7 +89,7 @@ impl MinorNationId {
         Self(value)
     }
 
-    const fn try_new(value: u8) -> Option<Self> {
+    pub(crate) const fn try_new(value: u8) -> Option<Self> {
         if value >= Self::FIRST && value < NationId::COUNT {
             Some(Self(value))
         } else {
@@ -151,6 +151,18 @@ impl TileOwnerTag {
 
     pub const fn nation(self) -> Option<NationId> {
         NationId::try_new(self.0)
+    }
+
+    /// Sea tiles number their base zone after the fixed nation slots.
+    pub(crate) fn ocean_zone(self) -> Option<OceanZoneId> {
+        self.0
+            .checked_sub(NationId::COUNT)
+            .map(|zone| OceanZoneId::new(u16::from(zone)))
+    }
+
+    pub(crate) fn from_ocean_zone(zone: OceanZoneId) -> Self {
+        let tag = u16::from(NationId::COUNT) + zone.get();
+        Self(u8::try_from(tag).expect("ocean zone fits a tile owner tag"))
     }
 
     pub const fn is_claimed_nation(self) -> bool {

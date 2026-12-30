@@ -1,3 +1,4 @@
+#include "game/map_domain_types.h"
 #include "game/map_ui/TMapEditView.h"
 #include "game/ui_tags_common.h"
 #include "game/ui_tags_map.h"
@@ -20,17 +21,13 @@
 #include "game/globals/shared_globals.h"
 #include "game/ui_text_label_helpers_decls.h"
 
-namespace {
-
-const int kMapTileCount = 0x1950;
-const int kCityRecordCount = 0x180;
-
-} // namespace
+namespace {} // namespace
 
 // FUNCTION: IMPERIALISM 0x0051cc20
 TMapEditView::~TMapEditView() {}
 
 IMPLEMENT_DYNCREATE(TMapEditView, TMapDialog)
+
 // FUNCTION: IMPERIALISM 0x0051cc60
 void TMapEditView::DoPostCreate(int arg) {
   TWorldView::DoPostCreate(arg);
@@ -39,8 +36,8 @@ void TMapEditView::DoPostCreate(int arg) {
   projectionScale = 1;
 
   RECT surfaceBounds = {0, 0, 0x1680, 0x40};
-  g_pDisplayMgr->MakeNewGWorld(quickDrawSurface350, 8, surfaceBounds);
-  ResetAllTileMarkersToSentinel();
+  g_pDisplayMgr->MakeNewGWorld(quickDrawSurface, 8, surfaceBounds);
+  FlushCache();
 
   g_pCitySiteCachedPrimaryRenderSurfaceContext = g_pPrimaryRenderSurfaceContext;
   ApplySharedStringToGlobalControlTag(CString(g_szEmptyString), kControlTagMain);
@@ -48,13 +45,13 @@ void TMapEditView::DoPostCreate(int arg) {
 
   TMapUberPicture* mapOwner = static_cast<TMapUberPicture*>(ownerContext);
   mapOwner->SetMapInteractionMode(5);
-  g_pGlobalMapState->field24 = true;
-  g_pViewMgr->RenderTurnEventPalettePreviewSurfaceAndProgress();
+  g_pGlobalMapState->revealAllTiles = true;
+  g_pViewMgr->GenerateMiniMap();
   mapOwner->DisplayMiniMap();
 
   const short defaultResourceByProfile[15] = {-1, -1, 0,  20, 5,  17, 18, 1,
                                               -1, -1, -1, -1, -1, 2,  -1};
-  for (int tileIndex = 0; tileIndex < kMapTileCount; ++tileIndex) {
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[tileIndex];
     if (tile.GetTerrainKind() != kStrategicTerrainWater) {
       tile.resourceTypeByEdge[0] = defaultResourceByProfile[tile.gateFlag];
@@ -63,22 +60,21 @@ void TMapEditView::DoPostCreate(int arg) {
   }
 
   TNumberText* provinceNumber =
-      static_cast<TNumberText*>(ownerContext->ResolveControlByTag(kControlTagPrnu));
+      static_cast<TNumberText*>(ownerContext->FindSubView(kControlTagPrnu));
   provinceNumber->AssertValid();
   provinceNumber->maximumValue = 0x17f;
 }
 
 // FUNCTION: IMPERIALISM 0x0051ce60
 void TMapEditView::NormalClick(short tileIndex, int inputFlags) {
-  (void)inputFlags;
-  ownerContext->ResolveControlByTag(kControlTagEcon)->AssertValid();
+  ownerContext->FindSubView(kControlTagEcon)->AssertValid();
 
   TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[tileIndex];
-  if (tile.GetTerrainKind() == kStrategicTerrainWater && editorActionMode368 != 5) {
+  if (tile.GetTerrainKind() == kStrategicTerrainWater && editorActionMode != 5) {
     return;
   }
 
-  switch (editorActionMode368) {
+  switch (editorActionMode) {
   case 0:
     DefaultResources(tileIndex);
     break;
@@ -90,7 +86,7 @@ void TMapEditView::NormalClick(short tileIndex, int inputFlags) {
     break;
   case 3:
     g_pSfxPlaybackSystem->PlaySoundEffect(4000);
-    tile.adjacencyBits06 = static_cast<signed char>(editorActionValue36c);
+    tile.adjacencyBits = static_cast<signed char>(editorActionValue);
     InvalidateTile(tileIndex);
     break;
   case 4:
@@ -104,7 +100,7 @@ void TMapEditView::NormalClick(short tileIndex, int inputFlags) {
 
 // FUNCTION: IMPERIALISM 0x0051cfa0
 void TMapEditView::ControlClick(int tileIndex, int dispatchContext) {
-  if (editorActionMode368 != 1) {
+  if (editorActionMode != 1) {
     TWorldView::ControlClick(tileIndex, dispatchContext);
     return;
   }
@@ -117,19 +113,17 @@ void TMapEditView::ControlClick(int tileIndex, int dispatchContext) {
 
   g_pSfxPlaybackSystem->PlaySoundEffect(0x13f2);
   TNumberText* provinceNumber =
-      static_cast<TNumberText*>(ownerContext->ResolveControlByTag(kControlTagPrnu));
+      static_cast<TNumberText*>(ownerContext->FindSubView(kControlTagPrnu));
   provinceNumber->AssertValid();
   provinceNumber->SetControlValue(provinceId, 1);
-  editorActionValue36c = provinceId;
+  editorActionValue = provinceId;
 }
 
 // FUNCTION: IMPERIALISM 0x0051d060
-void TMapEditView::ShiftClick(int tileIndex, int dispatchContext) {
-  (void)dispatchContext;
-  short provinceId =
-      g_pGlobalMapState->terrainStateTable[static_cast<short>(tileIndex)].cityRecordIndex;
+void TMapEditView::ShiftClick(short tileIndex, int dispatchContext) {
+  short provinceId = g_pGlobalMapState->terrainStateTable[tileIndex].cityRecordIndex;
   TNumberText* provinceNumber =
-      static_cast<TNumberText*>(ownerContext->ResolveControlByTag(kControlTagPrnu));
+      static_cast<TNumberText*>(ownerContext->FindSubView(kControlTagPrnu));
   provinceNumber->AssertValid();
   int nationTag = provinceNumber->UpdateControlCachedIntFromWindowText();
   if (nationTag < 0 || nationTag > 0x17) {
@@ -138,62 +132,60 @@ void TMapEditView::ShiftClick(int tileIndex, int dispatchContext) {
   }
 
   int index;
-  for (index = 0; index < kMapTileCount; ++index) {
+  for (index = 0; index < kStrategicTileCount; ++index) {
     TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[index];
     if (tile.cityRecordIndex == provinceId) {
       tile.formerOwnerNationTag = static_cast<signed char>(nationTag);
-      tile.ownerNationTag04 = static_cast<signed char>(nationTag);
+      tile.ownerNationTag = static_cast<signed char>(nationTag);
     }
   }
 
-  for (index = 0; index < kMapTileCount; ++index) {
+  for (index = 0; index < kStrategicTileCount; ++index) {
     TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[index];
     if (tile.cityRecordIndex != provinceId) {
       continue;
     }
 
     tile.ownerBorderMask = 0;
-    g_pGlobalMapState->UpdateTileNeighborBorderInfluenceCounters(static_cast<short>(index), 2);
+    g_pGlobalMapState->UpdateBorderInfluence(static_cast<short>(index), 2);
     InvalidateTile(static_cast<short>(index));
     for (int direction = 0; direction < 6; ++direction) {
       short neighbor =
           TMapMgr::GetNeighborTileID(static_cast<short>(index), static_cast<short>(direction));
       g_pGlobalMapState->terrainStateTable[neighbor].ownerBorderMask = 0;
-      g_pGlobalMapState->UpdateTileNeighborBorderInfluenceCounters(neighbor, 2);
+      g_pGlobalMapState->UpdateBorderInfluence(neighbor, 2);
       InvalidateTile(neighbor);
     }
   }
-  g_pViewMgr->RenderTurnEventPalettePreviewSurfaceAndProgress();
+  g_pViewMgr->GenerateMiniMap();
 }
 
 // FUNCTION: IMPERIALISM 0x0051d210
-void TMapEditView::HandleMapTileClickSetOrderContextAndHandleEvent79(int arg1, int arg2) {
-  (void)arg1;
-  (void)arg2;
+void TMapEditView::NavalTileClick(int tileIndexArg, int inputFlags) {
 
   int index;
-  for (index = 0; index < kMapTileCount; ++index) {
-    g_pGlobalMapState->terrainStateTable[index].tileActionState16 = kMapTileActionStateNone;
+  for (index = 0; index < kStrategicTileCount; ++index) {
+    g_pGlobalMapState->terrainStateTable[index].tileActionState = kMapTileActionStateNone;
   }
 
-  for (index = 0; index < kCityRecordCount; ++index) {
+  for (index = 0; index < kProvinceCount; ++index) {
     Province& city = g_pGlobalMapState->cityScoreTable[index];
-    city.adjacentRegionCount08 = 0;
+    city.adjacentRegionCount = 0;
     city.stationedUnitChain = 0;
     city.linkedRegionCount = 0;
     int entry;
-    for (entry = 0; entry < 0x20; ++entry) {
-      city.linkedTileIndices42[entry] = -1;
+    for (entry = 0; entry < 32; ++entry) {
+      city.linkedTileIndices[entry] = -1;
     }
-    for (entry = 0; entry < 0x0c; ++entry) {
+    for (entry = 0; entry < 12; ++entry) {
       city.adjacentRegionIds[entry] = -1;
       city.adjacentRegionAnchorTiles[entry] = -1;
     }
   }
 
-  for (index = 0; index < kMapTileCount; ++index) {
+  for (index = 0; index < kStrategicTileCount; ++index) {
     TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[index];
-    if (tile.GetTerrainKind() != kStrategicTerrainWater || tile.ownerNationTag04 >= 0x17) {
+    if (tile.GetTerrainKind() != kStrategicTerrainWater || tile.ownerNationTag >= 0x17) {
       continue;
     }
 
@@ -202,9 +194,8 @@ void TMapEditView::HandleMapTileClickSetOrderContextAndHandleEvent79(int arg1, i
                                     g_pGlobalMapState->hexNeighborWrapHorizontally);
     for (int direction = 0; direction < 6; ++direction) {
       TTerrainStateRecord& neighbor = g_pGlobalMapState->terrainStateTable[neighbors[direction]];
-      if (neighbor.GetTerrainKind() == kStrategicTerrainWater &&
-          neighbor.ownerNationTag04 >= 0x17) {
-        tile.ownerNationTag04 = neighbor.ownerNationTag04;
+      if (neighbor.GetTerrainKind() == kStrategicTerrainWater && neighbor.ownerNationTag >= 0x17) {
+        tile.ownerNationTag = neighbor.ownerNationTag;
       }
     }
   }
@@ -213,7 +204,7 @@ void TMapEditView::HandleMapTileClickSetOrderContextAndHandleEvent79(int arg1, i
 // FUNCTION: IMPERIALISM 0x0051d380
 void TMapEditView::PlaceTerrain(short tileIndex) {
   TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[tileIndex];
-  tile.SetTerrainKind(static_cast<StrategicTerrainKind>(editorActionValue36c));
+  tile.SetTerrainKind(static_cast<StrategicTerrainKind>(editorActionValue));
   tile.adjacencyMaskA0a = 0;
   tile.adjacencyMaskB0b = 0;
   tile.riverSpriteCode |= kRiverSpriteCodeNeedsResolution;
@@ -240,7 +231,7 @@ void TMapEditView::PlaceTerrain(short tileIndex) {
 void TMapEditView::DefaultResources(short tileIndex) {
   const short terrainByProfile[15] = {5, 0, 0, 0, 0, 7, 7, 2, 2, 3, 4, 6, 6, 1, 0};
   const short resourceByProfile[15] = {-1, -1, 0, 20, 5, 17, 18, 1, -1, -1, -1, -1, -1, 2, -1};
-  if (editorActionValue36c == 0) {
+  if (editorActionValue == 0) {
     return;
   }
 
@@ -250,8 +241,8 @@ void TMapEditView::DefaultResources(short tileIndex) {
   }
 
   g_pSfxPlaybackSystem->PlaySoundEffect(4000);
-  tile.gateFlag = static_cast<signed char>(editorActionValue36c);
-  tile.SetTerrainKind(static_cast<StrategicTerrainKind>(terrainByProfile[editorActionValue36c]));
+  tile.gateFlag = static_cast<signed char>(editorActionValue);
+  tile.SetTerrainKind(static_cast<StrategicTerrainKind>(terrainByProfile[editorActionValue]));
   tile.adjacencyMaskA0a = 0;
   tile.adjacencyMaskB0b = 0;
   tile.riverSpriteCode |= kRiverSpriteCodeNeedsResolution;
@@ -283,14 +274,14 @@ void TMapEditView::PlaceProvince(short tileIndex) {
 
   TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[tileIndex];
   TNumberText* provinceNumber =
-      static_cast<TNumberText*>(ownerContext->ResolveControlByTag(kControlTagPrnu));
+      static_cast<TNumberText*>(ownerContext->FindSubView(kControlTagPrnu));
   provinceNumber->AssertValid();
   tile.cityRecordIndex = static_cast<short>(provinceNumber->UpdateControlCachedIntFromWindowText());
   tile.ownerBorderMask = 0;
   tile.cityBorderMask = 0;
   tile.waterAdjacencyMask = 0;
   g_pSfxPlaybackSystem->PlaySoundEffect(4000);
-  g_pGlobalMapState->UpdateTileNeighborBorderInfluenceCounters(tileIndex, 0);
+  g_pGlobalMapState->UpdateBorderInfluence(tileIndex, 0);
   InvalidateTile(tileIndex);
   InvalidateTile(tileIndex);
 
@@ -301,7 +292,7 @@ void TMapEditView::PlaceProvince(short tileIndex) {
       neighbor.ownerBorderMask = 0;
       neighbor.cityBorderMask = 0;
       neighbor.waterAdjacencyMask = 0;
-      g_pGlobalMapState->UpdateTileNeighborBorderInfluenceCounters(neighborIndex, 0);
+      g_pGlobalMapState->UpdateBorderInfluence(neighborIndex, 0);
       InvalidateTile(neighborIndex);
     }
   }
@@ -321,25 +312,23 @@ void TMapEditView::PlaceResource(short tileIndex) {
   }
 
   g_pSfxPlaybackSystem->PlaySoundEffect(4000);
-  tile.resourceTypeByEdge[slot] =
-      static_cast<signed char>(resourceBySelection[editorActionValue36c]);
+  tile.resourceTypeByEdge[slot] = static_cast<signed char>(resourceBySelection[editorActionValue]);
   InvalidateTile(tileIndex);
 }
 
 // FUNCTION: IMPERIALISM 0x0051db30
 void TMapEditView::PlaceRail(short tileIndex) {
   g_pSfxPlaybackSystem->PlaySoundEffect(4000);
-  g_pGlobalMapState->terrainStateTable[tileIndex].adjacencyBits06 =
-      static_cast<signed char>(editorActionValue36c);
+  g_pGlobalMapState->terrainStateTable[tileIndex].adjacencyBits =
+      static_cast<signed char>(editorActionValue);
   InvalidateTile(tileIndex);
 }
 
 // FUNCTION: IMPERIALISM 0x0051dba0
 void TMapEditView::PlaceRiver(short tileIndex) {
   TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[tileIndex];
-  short variant =
-      ResolveRiverSpriteVariantForConnectionMask(static_cast<unsigned char>(editorActionValue36c),
-                                                 tile.GetTerrainKind() == kStrategicTerrainWater);
+  short variant = GetRiverSprite(static_cast<unsigned char>(editorActionValue),
+                                 tile.GetTerrainKind() == kStrategicTerrainWater);
   if (variant == -1) {
     g_pSfxPlaybackSystem->PlaySoundEffect(0x1b5a);
     return;
@@ -359,22 +348,21 @@ void TMapEditView::PlaceCountySeat(short tileIndex) {
   CString cityName("Chumpto");
   TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[tileIndex];
   short provinceId = tile.cityRecordIndex;
-  short previousCountySeat = g_pGlobalMapState->cityScoreTable[provinceId].cityTileIndex04;
-  g_pGlobalMapState->SetRegionTileSubtypeAndRefreshNeighborFlags(provinceId, tileIndex);
+  short previousCountySeat = g_pGlobalMapState->cityScoreTable[provinceId].cityTileIndex;
+  g_pGlobalMapState->SetTileSubtype(provinceId, tileIndex);
 
-  TWindow* dialog = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventProvinceEditor));
-  TEditText* nameControl = static_cast<TEditText*>(dialog->ResolveControlByTag(kControlTagName));
+  TWindow* dialog = g_pAssetMgr->GetDialog(kTurnEventProvinceEditor);
+  TEditText* nameControl = static_cast<TEditText*>(dialog->FindSubView(kControlTagName));
   nameControl->AssertValid();
   nameControl->InitDialogWindowAndSyncTitleIfChanged(&cityName, 0);
   dialog->PoseModally();
   nameControl->GetCurrentText(&cityName);
-  g_pGlobalMapState->cityScoreTable[provinceId].cityNameA4 = cityName;
+  g_pGlobalMapState->cityScoreTable[provinceId].cityName = cityName;
 
-  TCluster* typeControl = static_cast<TCluster*>(dialog->ResolveControlByTag(kControlTagType));
+  TCluster* typeControl = static_cast<TCluster*>(dialog->FindSubView(kControlTagType));
   typeControl->AssertValid();
-  if (typeControl->GetSelectedChildTag() == static_cast<int>(kControlTagCity)) {
-    tile.activeFlags1c |= 1;
+  if (typeControl->GetCurrentChoice() == static_cast<int>(kControlTagCity)) {
+    tile.activeFlags |= 1;
   }
   dialog->Close();
   dialog->Free();
@@ -395,7 +383,7 @@ void TMapEditView::DoKeyEvent(TToolboxEvent* event) {
   case 0x3c: {
     g_pSfxPlaybackSystem->PlaySoundEffect(7000);
     TNumberText* provinceNumber =
-        static_cast<TNumberText*>(ownerContext->ResolveControlByTag(kControlTagPrnu));
+        static_cast<TNumberText*>(ownerContext->FindSubView(kControlTagPrnu));
     provinceNumber->AssertValid();
     provinceNumber->SetControlValue(provinceNumber->UpdateControlCachedIntFromWindowText() - 1, 1);
     return;
@@ -404,7 +392,7 @@ void TMapEditView::DoKeyEvent(TToolboxEvent* event) {
   case 0x3e: {
     g_pSfxPlaybackSystem->PlaySoundEffect(7000);
     TNumberText* provinceNumber =
-        static_cast<TNumberText*>(ownerContext->ResolveControlByTag(kControlTagPrnu));
+        static_cast<TNumberText*>(ownerContext->FindSubView(kControlTagPrnu));
     provinceNumber->AssertValid();
     provinceNumber->SetControlValue(provinceNumber->UpdateControlCachedIntFromWindowText() + 1, 1);
     return;

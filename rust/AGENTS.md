@@ -1,40 +1,28 @@
 # Imperialism Rust workspace
 
-This is an independent Rust implementation. Follow `../AGENTS.md` plus these invariants.
+Follow [the repository rules](../AGENTS.md). Port observable retail behavior. Use C++ classes,
+ABI layout and compiler control flow as evidence when designing semantic Rust types.
 
-## Architecture
+## Ownership
 
-- `imperialism-core` owns deterministic gameplay state, rules, sequencing, and mutation. It has no
-  Bevy dependency.
-- `imperialism-formats` owns retail file decoding and representation quirks.
-- `imperialism-app` owns Bevy presentation, input, media, screen routing, and lifecycle. ECS projects
-  core state; it is not a second gameplay database.
-- `imperialism-testkit` owns process-isolated access to the C++ oracle and semantic comparison.
-- Keep one authoritative representation for each semantic fact. Do not add parallel snapshots,
-  sidecars, ECS authority, duplicated rule state, or generic indirection without a concrete current
-  need.
+- `imperialism-core` owns deterministic gameplay state, rules, sequencing and mutation. Keep it
+  independent of Bevy. Load immutable simulation catalogs once on `GameState` and exclude them
+  from saves.
+- `imperialism-formats` owns retail file decoding and representation quirks. Keep opaque values
+  there until their gameplay meaning is known.
+- `imperialism-app` owns Bevy presentation, input, media, screen routing and lifecycle. Project
+  `GameState` into ECS without duplicating gameplay state or sequencing. Map semantic actions to
+  retail resource IDs here.
+- `imperialism-testkit` owns access to the C++ oracle in a separate process and compares semantic
+  results.
 
-## Retail fidelity
+## Fidelity
 
-- Port observable retail behavior, not the recovered C++ implementation structure. C++ classes, MFC
-  ownership, ABI layout, offsets, storage types, and compiler-shaped control flow are evidence, not
-  Rust architecture.
-- Use semantic Rust types. Keep retail representation quirks at format, import, export, or oracle
-  boundaries unless the quirk is itself observable gameplay semantics.
-- Preserve observable iteration order, stable identity, RNG state and consumption, operation results,
-  ordered effects, rejection behavior, and relevant state.
-- Production code must implement the supported retail game generally, not a fixture, scenario, turn,
-  nation, or test harness. Recovered behavior is complete only when used by the intended production
-  path.
+- Use direct typed core operations in production. Preserve stable identity, iteration order, RNG
+  state and consumption, ordered effects, results and rejection behavior across supported games.
+- For uncertain rules or fidelity claims, follow [port-behavior](.agents/skills/port-behavior/SKILL.md).
+  Reserve `retail_differential` for comparisons with the original executable.
+- Follow the [UI architecture](docs/ui-architecture.md) and [ui-recovery](.agents/skills/ui-recovery/SKILL.md).
+  Generate scene hierarchies from committed evidence. Keep presentation state separate from gameplay.
 
-## UI and evidence
-
-Follow `docs/ui-architecture.md` for recovered UI architecture. Change committed recovery evidence or
-the existing generator rather than maintaining parallel handwritten screen trees.
-
-Use recovered C++ and the existing external-process oracle when retail semantics are uncertain.
-`retail_fixture_oracle` proves agreement with reconstructed C++ initialized from retail-derived data;
-it is not direct retail differential evidence.
-
-Use the `port-behavior` and `ui-recovery` skills for their respective procedures. Verification
-commands and task runbooks belong in skills, not this file.
+Run the [Rust CI checks](../.github/workflows/rust.yml) before completing a Rust change.

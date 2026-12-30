@@ -10,13 +10,6 @@
 // FUNCTION: IMPERIALISM 0x004600c0
 TTechStorePage::TTechStorePage() {}
 
-// TTechStorePage's vtable (0x645ca8) is a TPageView clone: only slot 0x00
-// (GetRuntimeClass, via IMPLEMENT_DYNCREATE) and the scalar deleting destructor
-// differ; every other slot is inherited unchanged from TPageView. The functions
-// that the auto-recovery previously attributed here (0x479440/0x4796xx and the
-// 0x606xxx/0x610xxx/0x611xxx MFC addresses) belong to the adjacent TScroller
-// vtable / MFC library, not to TTechStorePage.
-
 // FUNCTION: IMPERIALISM 0x00460120
 TTechStorePage::~TTechStorePage() {}
 
@@ -29,12 +22,12 @@ void TTechStorePage::StuffValues(int nationSlot) {
       TTechItemLine* line = new TTechItemLine();
       int lineBounds[2] = {0x232, 0x3f};
       line->ILineData(0, 0, lineBounds);
-      line->nationSlot10 = nationSlot;
-      line->techId14 = techId;
+      line->nationSlot = nationSlot;
+      line->techId = techId;
       AddOrderedEntry(line);
     }
   }
-  BuildPageLayout();
+  CalculatePageStarts();
   ShowPage(1);
   static_cast<TBook*>(ownerContext)->ShowPage(currentPage);
   ApplySharedStringToGlobalControlTag(CString(g_szEmptyString), controlTag);

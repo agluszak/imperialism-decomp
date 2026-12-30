@@ -1,6 +1,4 @@
-// Free geometry helpers for the UMapper overlay grid (a 0xd8=216-wide doubled-column grid laid
-// over the 0x6c=108-wide hex tile map).
-
+#include "game/map_domain_types.h"
 #include "game/map/map_overlay_geometry.h"
 
 #include "game/map/TMapMgr.h"
@@ -23,13 +21,13 @@ void BuildHexNeighborHighlightPolygonForTile(short tileId, int compareValue) {
   TMapMgr::GetNeighborTileIDArray(tileId, neighborTiles,
                                   g_pGlobalMapState->hexNeighborWrapHorizontally);
   int screenXY[2];
-  ComputeWrappedIsometricScreenOffsetFromTile(tileId, screenXY, 0x10, 0, 0);
+  GetTileScreenOffset(tileId, screenXY, 0x10, 0, 0);
   int baseX = static_cast<short>(
       0x31 - static_cast<int>(static_cast<float>(static_cast<short>(screenXY[0])) *
-                              g_HexHighlightScreenScale_00658640));
+                              g_HexHighlightScreenScale));
   int baseY = static_cast<short>(
       0x2d - static_cast<int>(static_cast<float>(static_cast<short>(screenXY[1])) *
-                              g_HexHighlightScreenScale_00658640));
+                              g_HexHighlightScreenScale));
   int rightX = baseX + 5;
   int bottomY = baseY + 5;
 
@@ -96,20 +94,20 @@ void DrawHexNeighborBorderGuidePathForTile(short tileId, int compareValue, short
   TMapMgr::GetNeighborTileIDArray(tileId, neighborTiles,
                                   g_pGlobalMapState->hexNeighborWrapHorizontally);
   int screenXY[2];
-  ComputeWrappedIsometricScreenOffsetFromTile(tileId, screenXY, 0x10, 0, 0);
+  GetTileScreenOffset(tileId, screenXY, 0x10, 0, 0);
 
   int x0;
   int y0;
-  int x1;
+  short x1;
   int x2;
-  int x3;
-  int x4;
-  int y1;
-  int y2;
-  int y3;
+  short x3;
+  short x4;
+  short y1;
+  short y2;
+  short y3;
   int y4;
   int y5;
-  int yUp;
+  short yUp;
   if (tileScale == 0x10) {
     x0 = static_cast<short>(screenXY[0]);
     y0 = static_cast<short>(screenXY[1]);
@@ -126,10 +124,10 @@ void DrawHexNeighborBorderGuidePathForTile(short tileId, int compareValue, short
   } else {
     y0 = static_cast<short>(0x2d -
                             static_cast<int>(static_cast<float>(static_cast<short>(screenXY[1])) *
-                                             g_HexHighlightScreenScale_00658640));
+                                             g_HexHighlightScreenScale));
     x0 = static_cast<short>(0x31 -
                             static_cast<int>(static_cast<float>(static_cast<short>(screenXY[0])) *
-                                             g_HexHighlightScreenScale_00658640));
+                                             g_HexHighlightScreenScale));
     x1 = x0 + 1;
     x2 = x0 + 2;
     x3 = x0 + 4;
@@ -149,31 +147,31 @@ void DrawHexNeighborBorderGuidePathForTile(short tileId, int compareValue, short
   if (neighborTiles[5] != -1 && neighborTiles[0] != -1 &&
       terrain[neighborTiles[5]].cityRecordIndex == compareValue &&
       terrain[neighborTiles[0]].cityRecordIndex != compareValue) {
-    DrawCenteredGuideLineOnMapDc(static_cast<short>(x2), static_cast<short>(yUp));
+    DrawCenteredGuideLineOnMapDc(static_cast<short>(x2), yUp);
   }
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(x3), static_cast<short>(y0));
+  DrawCenteredGuideLineOnMapDc(x3, static_cast<short>(y0));
 
   if (neighborTiles[0] == -1 || neighborTiles[1] == -1 ||
       terrain[neighborTiles[0]].cityRecordIndex == compareValue ||
       terrain[neighborTiles[1]].cityRecordIndex == compareValue ||
       terrain[neighborTiles[0]].cityRecordIndex != terrain[neighborTiles[1]].cityRecordIndex) {
-    DrawCenteredGuideLineOnMapDc(static_cast<short>(x4), static_cast<short>(y0));
+    DrawCenteredGuideLineOnMapDc(x4, static_cast<short>(y0));
   }
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(x4), static_cast<short>(y1));
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(x4), static_cast<short>(y2));
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(x4), static_cast<short>(y3));
+  DrawCenteredGuideLineOnMapDc(x4, y1);
+  DrawCenteredGuideLineOnMapDc(x4, y2);
+  DrawCenteredGuideLineOnMapDc(x4, y3);
 
   if (neighborTiles[1] == -1 || neighborTiles[2] == -1 ||
       terrain[neighborTiles[1]].cityRecordIndex == compareValue ||
       terrain[neighborTiles[2]].cityRecordIndex == compareValue ||
       terrain[neighborTiles[1]].cityRecordIndex != terrain[neighborTiles[2]].cityRecordIndex) {
-    DrawCenteredGuideLineOnMapDc(static_cast<short>(x4), static_cast<short>(y4));
+    DrawCenteredGuideLineOnMapDc(x4, static_cast<short>(y4));
   }
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(x3), static_cast<short>(y4));
+  DrawCenteredGuideLineOnMapDc(x3, static_cast<short>(y4));
 
   // The bottom-centre pair is emitted in whichever order puts the in-region side first.
-  int pendingX = x2;
-  int pendingY = y4;
+  short pendingX = x2;
+  short pendingY = y4;
   if (neighborTiles[2] != -1 && neighborTiles[3] != -1) {
     if (terrain[neighborTiles[2]].cityRecordIndex == compareValue) {
       if (terrain[neighborTiles[3]].cityRecordIndex != compareValue) {
@@ -187,8 +185,8 @@ void DrawHexNeighborBorderGuidePathForTile(short tileId, int compareValue, short
       pendingY = y4;
     }
   }
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(pendingX), static_cast<short>(pendingY));
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(x1), static_cast<short>(y4));
+  DrawCenteredGuideLineOnMapDc(pendingX, pendingY);
+  DrawCenteredGuideLineOnMapDc(x1, static_cast<short>(y4));
 
   if (neighborTiles[3] == -1 || neighborTiles[4] == -1 ||
       terrain[neighborTiles[3]].cityRecordIndex == compareValue ||
@@ -196,9 +194,9 @@ void DrawHexNeighborBorderGuidePathForTile(short tileId, int compareValue, short
       terrain[neighborTiles[3]].cityRecordIndex != terrain[neighborTiles[4]].cityRecordIndex) {
     DrawCenteredGuideLineOnMapDc(static_cast<short>(x0), static_cast<short>(y4));
   }
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(x0), static_cast<short>(y3));
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(x0), static_cast<short>(y2));
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(x0), static_cast<short>(y1));
+  DrawCenteredGuideLineOnMapDc(static_cast<short>(x0), y3);
+  DrawCenteredGuideLineOnMapDc(static_cast<short>(x0), y2);
+  DrawCenteredGuideLineOnMapDc(static_cast<short>(x0), y1);
 
   if (neighborTiles[4] == -1 || neighborTiles[5] == -1 ||
       terrain[neighborTiles[4]].cityRecordIndex == compareValue ||
@@ -206,12 +204,12 @@ void DrawHexNeighborBorderGuidePathForTile(short tileId, int compareValue, short
       terrain[neighborTiles[4]].cityRecordIndex != terrain[neighborTiles[5]].cityRecordIndex) {
     DrawCenteredGuideLineOnMapDc(static_cast<short>(x0), static_cast<short>(y0));
   }
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(x1), static_cast<short>(y0));
+  DrawCenteredGuideLineOnMapDc(x1, static_cast<short>(y0));
 
   if (neighborTiles[5] != -1 && neighborTiles[0] != -1 &&
       terrain[neighborTiles[5]].cityRecordIndex != compareValue &&
       terrain[neighborTiles[0]].cityRecordIndex == compareValue) {
-    DrawCenteredGuideLineOnMapDc(static_cast<short>(x2), static_cast<short>(yUp));
+    DrawCenteredGuideLineOnMapDc(static_cast<short>(x2), yUp);
   }
   DrawCenteredGuideLineOnMapDc(static_cast<short>(x2), static_cast<short>(y0));
 }
@@ -219,29 +217,29 @@ void DrawHexNeighborBorderGuidePathForTile(short tileId, int compareValue, short
 // FUNCTION: IMPERIALISM 0x00528c10
 int GetNeighborTileIndexOnMap108x60(int tileIndex, int direction) {
   int col;
-  if ((tileIndex / 0x6c & 1U) == 0) {
-    col = g_hexColOffsetEvenRow_00697450[direction];
+  if ((tileIndex / kStrategicMapColumns & 1U) == 0) {
+    col = g_hexColOffsetEvenRow[direction];
   } else {
-    col = g_hexColOffsetOddRow_00697480[direction];
+    col = g_hexColOffsetOddRow[direction];
   }
-  col = tileIndex % 0x6c + col;
-  int row = tileIndex / 0x6c + g_hexRowOffset_00697468[direction];
+  col = tileIndex % kStrategicMapColumns + col;
+  int row = tileIndex / kStrategicMapColumns + g_hexRowOffset[direction];
   if (g_pGlobalMapState->hexNeighborWrapHorizontally == '\0') {
     if (col < 0) {
-      col = col + 0x6c;
-    } else if (0x6b < col) {
-      col = col - 0x6c;
+      col += kStrategicMapColumns;
+    } else if (col > 0x6b) {
+      col -= kStrategicMapColumns;
     }
   } else {
     if (col < 0) {
       return -1;
     }
-    if (0x6b < col) {
+    if (col > 0x6b) {
       return -1;
     }
   }
-  if (-1 < row && row < 0x3c) {
-    return col + row * 0x6c;
+  if (row > -1 && row < kStrategicMapRows) {
+    return col + row * kStrategicMapColumns;
   }
   return -1;
 }
@@ -263,17 +261,17 @@ int* WrapExtendedMapXCoordinateInPlace(int* x) {
 
 // FUNCTION: IMPERIALISM 0x0052c990
 int ConvertTileIndexToOverlayCoord216BySide(int tileIndex, char side) {
-  unsigned int row = tileIndex / 0x6c;
-  int column = (row & 1) + (tileIndex % 0x6c) * 2;
+  unsigned int row = tileIndex / kStrategicMapColumns;
+  int column = (row & 1) + (tileIndex % kStrategicMapColumns) * 2;
   int result = column;
   if (side == '\0') {
     result = column + 2;
-    row = row + 1;
+    ++row;
     if (result >= 0xd8) {
       result -= 0xd8;
     }
   }
-  return result + row * 0xd8;
+  return result + row * 216;
 }
 
 // FUNCTION: IMPERIALISM 0x0052e990
@@ -286,9 +284,8 @@ unsigned int MapEdgePoint::Equals(const MapEdgePoint* other) const {
 
 // FUNCTION: IMPERIALISM 0x00559a70
 int __stdcall GetMapContextActionCode(short nTileIndex, int dwInputFlags) {
-  (void)dwInputFlags;
   TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[nTileIndex];
-  short actionClass = tile.tileActionState16;
+  short actionClass = tile.tileActionState;
   if (actionClass == kMapTileActionStateNone) {
     return 0;
   }
@@ -319,10 +316,10 @@ int __stdcall GetMapContextActionCode(short nTileIndex, int dwInputFlags) {
   if (actionClass >= kMapTileActionStateLinkedZoneFirst &&
       actionClass <= kMapTileActionStateLinkedZoneLast) {
     TZone* activeOrderContext = 0;
-    if (g_pViewMgr->mapUberPictureF0->activeUnitCategoryIndex == 2) {
-      activeOrderContext = g_pViewMgr->mapUberPictureF0->orderEntryContext;
+    if (g_pViewMgr->mapUberPicture->activeUnitCategoryIndex == 2) {
+      activeOrderContext = g_pViewMgr->mapUberPicture->orderEntryContext;
     }
-    TZone* resolvedZone = g_pActiveMapOrderContext->GetLinkedZoneForSeaTile(nTileIndex);
+    TZone* resolvedZone = g_pActiveMapOrderContext->GetZoneAt(nTileIndex);
     return resolvedZone == activeOrderContext ? 10 : 9;
   }
   return 0;
@@ -330,14 +327,13 @@ int __stdcall GetMapContextActionCode(short nTileIndex, int dwInputFlags) {
 
 // FUNCTION: IMPERIALISM 0x00559bd0
 int __stdcall GetActiveMapOrderEntryActionCode(short nTileIndex, int dwInputFlags) {
-  (void)dwInputFlags;
   TTaskForce* entry = GetActiveMapOrderEntry();
   if (entry == 0) {
     return 0;
   }
-  if (g_pGlobalMapState->terrainStateTable[nTileIndex].terrainKindStorage00 ==
+  if (g_pGlobalMapState->terrainStateTable[nTileIndex].terrainKindStorage ==
       kStrategicTerrainWater) {
-    TZone* zone = g_pActiveMapOrderContext->GetLinkedZoneForSeaTile(nTileIndex);
+    TZone* zone = g_pActiveMapOrderContext->GetZoneAt(nTileIndex);
     bool reachable = false;
     if (zone != 0 && entry->shipCountsByToolbarSlot[0] + entry->shipCountsByToolbarSlot[1] +
                              entry->shipCountsByToolbarSlot[2] +
@@ -357,7 +353,7 @@ int __stdcall GetActiveMapOrderEntryActionCode(short nTileIndex, int dwInputFlag
             }
           }
         }
-        short distance = entry->location->GetCachedMapActionContextDistanceOrRecompute(zone);
+        short distance = entry->location->GetDistanceTo(zone);
         reachable = distance <= (minWeight == 10000 ? static_cast<short>(0) : minWeight);
       }
     }
@@ -376,12 +372,12 @@ int __stdcall GetActiveMapOrderEntryActionCode(short nTileIndex, int dwInputFlag
         scan = scan->next;
       }
       if (scan != 0) {
-        eligible = province->navyOrderReachableA0;
+        eligible = province->navyOrderReachable;
       }
     }
     if (eligible != 0) {
-      return g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(
-                 entry->nation, province->ownerNationCode00)
+      return g_pDiplomacyTurnStateManager->AreInEstablishedWar(entry->nation,
+                                                               province->ownerNationCode)
                  ? 0x10
                  : 1;
     }
@@ -390,11 +386,12 @@ int __stdcall GetActiveMapOrderEntryActionCode(short nTileIndex, int dwInputFlag
 }
 
 // FUNCTION: IMPERIALISM 0x00565d20
-void ComputeWrappedIsometricScreenOffsetFromTile(int tileIndex, int* outScreenXY, int tileScale,
-                                                 short originCol, short originRow) {
-  int row = tileIndex / 0x6c;
+void GetTileScreenOffset(int tileIndex, int* outScreenXY, int tileScale, short originCol,
+                         short originRow) {
+  int row = tileIndex / kStrategicMapColumns;
   outScreenXY[1] = row;
   int halfTileXOffset = (row & 1) == 0 ? tileScale / 2 : 0;
   outScreenXY[1] = (row - originRow) * tileScale;
-  outScreenXY[0] = (((tileIndex - originCol) + 0x6c) % 0x6c) * tileScale - halfTileXOffset;
+  outScreenXY[0] =
+      (((tileIndex - originCol) + kStrategicMapColumns) % 108) * tileScale - halfTileXOffset;
 }

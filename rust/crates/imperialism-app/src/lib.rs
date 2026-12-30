@@ -7,7 +7,7 @@ mod ui;
 use bevy::input_focus::tab_navigation::TabNavigationPlugin;
 use bevy::prelude::*;
 use bevy::window::WindowPlugin;
-use imperialism_core::{GameData, RandomGameNames};
+use imperialism_core::RandomGameNames;
 use imperialism_formats::{LoadedGame, RetailAssets};
 use std::path::PathBuf;
 
@@ -37,6 +37,7 @@ pub(crate) enum AppState {
     OpeningCinematic,
     CouncilOfGovernors,
     BattleReport,
+    GameStatus,
     GameScore,
     HighScore,
     Credits,
@@ -44,11 +45,11 @@ pub(crate) enum AppState {
 }
 
 /// Screen restored when leaving an overlay such as Credits, Preferences,
-/// Load/Save, or Deal Book.
+/// Load/Save.
 #[derive(Resource, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ReturnTo(pub(crate) AppState);
 
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub(crate) struct RetailAssetsResource(RetailAssets);
 
 impl RetailAssetsResource {
@@ -56,7 +57,7 @@ impl RetailAssetsResource {
         Self(assets)
     }
 
-    pub(crate) const fn assets(&self) -> &RetailAssets {
+    pub(crate) fn assets(&self) -> &RetailAssets {
         &self.0
     }
 
@@ -69,6 +70,13 @@ impl RetailAssetsResource {
     /// `TSimMgr::GetString`: zero-based offset (adds one before the direct lookup).
     pub(crate) fn get_string(&self, group: u16, offset: u16) -> String {
         self.string(imperialism_formats::StringGroup::new(group).offset(offset))
+    }
+
+    /// TSimMgr::GetSeason uses a zero-based offset. The Deal Book omits
+    /// the comma used by the toolbar and the newspaper.
+    pub(crate) fn turn_date(&self, turn: i32, separator: &str) -> String {
+        let season = self.get_string(10_000, (turn % 4) as u16);
+        format!("{season}{separator}{}", 1815 + turn / 4)
     }
 
     /// Direct `LoadUiStringResourceByGroupAndIndex` / `LoadStringA` group/index.
@@ -114,6 +122,7 @@ fn add_game_plugins(app: &mut App) {
             ui::TechnologyAdvancePlugin,
             ui::TechnologyStorePlugin,
             ui::NewspaperPlugin,
+            ui::TurnMessagesPlugin,
             ui::LandBattlePlugin,
             ui::NavalBattlePlugin,
             ui::EndgamePlugin,
@@ -124,12 +133,22 @@ fn add_game_plugins(app: &mut App) {
         ));
 }
 
+fn initialize_app_state(app: &mut App, initial_game: Option<LoadedGame>) {
+    let screen = if let Some(loaded) = initial_game {
+        let destination = ui::load_save::loaded_game_destination(&loaded.game);
+        ui::restore_game(app.world_mut(), loaded);
+        destination
+    } else {
+        AppState::OpeningCinematic
+    };
+    app.insert_state(screen);
+}
+
 pub fn run(
     retail_assets: RetailAssets,
     initial_game: Option<LoadedGame>,
     save_directory: PathBuf,
 ) -> anyhow::Result<()> {
-    let random_game_names = retail_assets.random_game_names()?;
     let logical_resolution = ui::generated::LOGICAL_RESOLUTION;
     let mut app = App::new();
     app.insert_resource(ClearColor(Color::BLACK)).add_plugins(
@@ -145,35 +164,49 @@ pub fn run(
                 ..default()
             }),
     );
-    if let Some(mut loaded) = initial_game {
-        assert_eq!(
-            loaded.game.turn().phase(),
-            imperialism_core::PhaseCode::STRATEGIC_MAP,
-            "Bevy may only start from a strategic-map core phase"
-        );
-        loaded.game.set_game_data(GameData::from_news_story_ids(
-            retail_assets.news_table().story_ids().to_vec(),
-        ));
-        ui::insert_loaded_game_world(app.world_mut(), loaded);
-        app.insert_state(AppState::StrategicMap);
-    } else {
-        app.insert_state(AppState::OpeningCinematic);
-    }
-    app.insert_resource(RetailAssetsResource::new(retail_assets))
-        .insert_resource(RandomGameNamesResource(random_game_names))
-        .insert_resource(ui::SaveDirectory(save_directory));
-    add_game_plugins(&mut app);
-    let retail_fonts =
-        app.world_mut()
-            .resource_scope(|world, mut font_assets: Mut<Assets<Font>>| {
-                RetailFonts::load(
-                    world.resource::<RetailAssetsResource>().assets(),
-                    &mut font_assets,
-                )
-            })?;
-    app.insert_resource(retail_fonts);
+    configure_game(
+        &mut app,
+        RetailAssetsResource::new(retail_assets),
+        initial_game,
+        save_directory,
+    )?;
     app.world_mut()
         .spawn((Camera2d, Msaa::Off, UiAntiAlias::Off));
     app.run();
     Ok(())
+}
+
+fn configure_game(
+    app: &mut App,
+    retail_assets: RetailAssetsResource,
+    initial_game: Option<LoadedGame>,
+    save_directory: PathBuf,
+) -> anyhow::Result<()> {
+    let assets = retail_assets.assets();
+    let random_game_names = assets.random_game_names()?;
+    let retail_fonts =
+        RetailFonts::load(assets, &mut app.world_mut().resource_mut::<Assets<Font>>())?;
+    app.insert_resource(ui::GameCatalog(assets.game_data()?));
+    app.insert_resource(retail_assets)
+        .insert_resource(retail_fonts)
+        .insert_resource(RandomGameNamesResource(random_game_names))
+        .insert_resource(ui::GamePreferences::load(&save_directory))
+        .insert_resource(ui::SaveDirectory(save_directory));
+    initialize_app_state(app, initial_game);
+    add_game_plugins(app);
+    Ok(())
+}
+
+#[test]
+fn gameplay_conditions_can_run_before_a_session_exists() {
+    // Inactive screen sets still evaluate nested run conditions.
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+        .insert_state(AppState::MainMenu)
+        .add_plugins((
+            ui::StrategicMapPlugin,
+            ui::CitySitePlugin,
+            ui::DiplomacyPlugin,
+        ));
+    app.update();
 }

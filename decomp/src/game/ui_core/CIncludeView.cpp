@@ -29,9 +29,6 @@
 
 // FUNCTION: IMPERIALISM 0x00482760
 static void CALLBACK UiCursorTickTimerProc(HWND hWnd, UINT uMsg, UINT idEvent, DWORD dwTime) {
-  (void)uMsg;
-  (void)idEvent;
-  (void)dwTime;
   POINT cursorPos;
   GetCursorPos(&cursorPos);
   ScreenToClient(hWnd, &cursorPos);
@@ -61,20 +58,10 @@ static CWnd* GetLiveRegistryHeadHostView();
 
 IMPLEMENT_DYNCREATE(CIncludeView, CView)
 
-// Original AFX_MSGMAP_ENTRY order (entries @ 0x6489e8).
-//
-// clang-cl's lint build rejects the MFC message-map macros' unqualified `&OnPaint`-style
-// ?Serialize@?$CList@UIncludeViewOverlayRectRecord@@AAU1@@@UAEXAAVCArchive@@@Z
-
 // FUNCTION: IMPERIALISM 0x00482950
 CIncludeView::CIncludeView()
-    : CView(), m_activeDialogContext(0), m_pMainPaneDib(0), m_pOffscreenDib(0), m_tickTimerId(0),
+    : m_activeDialogContext(0), m_pMainPaneDib(0), m_pOffscreenDib(0), m_tickTimerId(0),
       m_unused70(0), m_capturedControl(0), m_uiInteractiveFlag(1) {}
-
-// Compiler-emitted bodies of the m_overlayRectQueue CList<IncludeViewOverlayRectRecord,
-// IncludeViewOverlayRectRecord&> instantiation. The original emitted the set twice (one
-// copy per TU): vtable 0x648560 + these two in the ctor's TU, vtable 0x648578 + the
-// 0x4847xx copies and the single Serialize body in the other.
 
 // FUNCTION: IMPERIALISM 0x00482ab0
 CIncludeView::~CIncludeView() {
@@ -83,17 +70,16 @@ CIncludeView::~CIncludeView() {
   }
   m_pMainPaneDib = 0;
   if (m_activeDialogContext != 0) {
-    int previousUiActive = ClearGlobalUiInvalidationFlagAndReturnPrevious();
-    m_activeDialogContext->nativeWindow50 = 0;
+    int previousUiActive = ClearInvalidationFlag();
+    m_activeDialogContext->nativeWindow = 0;
     if (m_activeDialogContext != 0) {
       m_activeDialogContext->Free();
     }
     m_activeDialogContext = 0;
-    SetGlobalUiInvalidationFlagAndReturnPrevious(previousUiActive);
+    SetInvalidationFlag(previousUiActive);
   }
-  if (m_pOffscreenDib != 0) {
-    delete m_pOffscreenDib;
-  }
+
+  delete m_pOffscreenDib;
 }
 #ifndef IMPERIALISM_LINT
 BEGIN_MESSAGE_MAP(CIncludeView, CView)
@@ -134,21 +120,20 @@ LRESULT CIncludeView::OnRuntimeAction(WPARAM wParam, LPARAM lParam) {
 
 // FUNCTION: IMPERIALISM 0x00482bf0
 LRESULT CIncludeView::OnDialogTreeHostMsg4EF(WPARAM wParam, LPARAM lParam) {
-  (void)lParam;
   switch (wParam & 0xff) {
   case 0:
-    if (g_nIncludeViewAssertGate_006A17B0 == 0) {
-      TemporarilyClearAndRestoreUiInvalidationFlag(g_szIncludeViewSourcePath_00694D10, 0x77);
+    if (g_nIncludeViewAssertGate == 0) {
+      ReportAssertionFailure(g_szIncludeViewSourcePath, 0x77);
     }
     m_activeDialogContext = 0;
     m_pMainPaneDib = 0;
     break;
   case 1:
     m_activeDialogContext->PropagateUiResourceContextRecursive(this);
-    m_activeDialogContext->ResolveControlByTag(kControlTagMain); // 'main'
+    m_activeDialogContext->FindSubView(kControlTagMain); // 'main'
     break;
   default:
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szIncludeViewSourcePath_00694D10, 0x84);
+    ReportAssertionFailure(g_szIncludeViewSourcePath, 0x84);
     break;
   }
   return 0;
@@ -162,7 +147,7 @@ void CIncludeView::OnDraw(CDC* pDC) {
     if (GetMcAppUiActiveFlag() != 0) {
       RECT paintRect;
       CopyRect(&paintRect, &clipBox);
-      m_activeDialogContext->PaintVisibleChildrenIntersectingClipRect(&paintRect, pDC);
+      m_activeDialogContext->PaintChildren(&paintRect, pDC);
     }
   }
 #ifdef IMPERIALISM_RUNTIME_TESTS
@@ -243,8 +228,8 @@ void CIncludeView::UpdateAndRenderMapTileHintOverlayQueue(CDC* dc, RECT* clipRec
   while (m_overlayRectQueue.cursor != 0) {
     IncludeViewOverlayRectRecord& rec =
         m_overlayRectQueue.records.GetNext(m_overlayRectQueue.cursor);
-    if (rec.processedFlag10 == 0) {
-      rec.processedFlag10 = 1;
+    if (rec.processedFlag == 0) {
+      rec.processedFlag = 1;
       CPoint dimensions;
       m_pMainPaneDib->CopyBitmapDimensionsToPoint(&dimensions);
       IncludeViewOverlayRectRecord surfaceRect;
@@ -266,11 +251,11 @@ void CIncludeView::UpdateAndRenderMapTileHintOverlayQueue(CDC* dc, RECT* clipRec
   while (m_overlayRectQueue.cursor != 0) {
     IncludeViewOverlayRectRecord& rec =
         m_overlayRectQueue.records.GetNext(m_overlayRectQueue.cursor);
-    if (rec.processedFlag10 == 0) {
-      rec.processedFlag10 = 1;
+    if (rec.processedFlag == 0) {
+      rec.processedFlag = 1;
       RECT paintRect;
       CopyRect(&paintRect, &rec.rect);
-      m_activeDialogContext->PaintVisibleChildrenIntersectingClipRect(&paintRect, 0);
+      m_activeDialogContext->PaintChildren(&paintRect, 0);
     }
   }
   // Pass 3: flush every finished (flag 2) rect to the screen DC and remove it.
@@ -284,7 +269,7 @@ void CIncludeView::UpdateAndRenderMapTileHintOverlayQueue(CDC* dc, RECT* clipRec
     POSITION current = m_overlayRectQueue.cursor;
     IncludeViewOverlayRectRecord& rec =
         m_overlayRectQueue.records.GetNext(m_overlayRectQueue.cursor);
-    if (rec.processedFlag10 == 2) {
+    if (rec.processedFlag == 2) {
       RECT flushRect = rec.rect;
       m_overlayRectQueue.records.RemoveAt(current);
       BlitMapDialogSurfaceToHdcWithClipBounds(targetDc, &flushRect);
@@ -302,15 +287,15 @@ CPoint IncludeViewOverlayRectRecord::ComputeSpan() const {
 
 // FUNCTION: IMPERIALISM 0x00483250
 void CIncludeView::AssertOverlayQueueGate() {
-  if (g_nIncludeViewQueueAssertGate_006A17B4 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szIncludeViewSourcePath_00694D10, 0x166);
+  if (g_nIncludeViewQueueAssertGate == 0) {
+    ReportAssertionFailure(g_szIncludeViewSourcePath, 0x166);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00483280
 void CIncludeView::BeginTracking(CPoint* startPoint, TControl* tracker) {
-  if (g_nIncludeViewCaptureAssertGate_006A17B8 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szIncludeViewSourcePath_00694D10, 0x16e);
+  if (g_nIncludeViewCaptureAssertGate == 0) {
+    ReportAssertionFailure(g_szIncludeViewSourcePath, 0x16e);
   }
   m_capturedControl = tracker;
   CWnd::FromHandle(::SetCapture(m_hWnd));
@@ -328,35 +313,23 @@ void CIncludeView::BeginTracking(CPoint* startPoint, TControl* tracker) {
 void CIncludeView::SetUiRuntimeContextAndActivateMain(TView* activeDialog) {
   m_activeDialogContext = activeDialog;
   m_activeDialogContext->PropagateUiResourceContextRecursive(this);
-  m_activeDialogContext->ResolveControlByTag(kControlTagMain); // 'main'
+  m_activeDialogContext->FindSubView(kControlTagMain); // 'main'
 }
 
 // FUNCTION: IMPERIALISM 0x00483380
 void CIncludeView::RefreshActiveDialogHost(int unusedArg) {
-  (void)unusedArg;
   m_activeDialogContext->PropagateUiResourceContextRecursive(this);
-  m_activeDialogContext->ResolveControlByTag(kControlTagMain);
+  m_activeDialogContext->FindSubView(kControlTagMain);
 }
 
 // FUNCTION: IMPERIALISM 0x004833b0
-TView* CIncludeView::ReinitializeIncludeViewMainPaneAndRedrawWindow(int unusedArg) {
-  (void)unusedArg;
-  m_pMainPaneDib = 0;
-  if (m_activeDialogContext != 0) {
-    int previousFlag = ClearGlobalUiInvalidationFlagAndReturnPrevious();
-    m_activeDialogContext->nativeWindow50 = 0;
-    if (m_activeDialogContext != 0) {
-      m_activeDialogContext->Free();
-    }
-    m_activeDialogContext = 0;
-    SetGlobalUiInvalidationFlagAndReturnPrevious(previousFlag);
-  }
-  if (g_nIncludeViewReinitAssertGate_006A17BC == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szIncludeViewSourcePath_00694D10, 0x1d2);
+TView* CIncludeView::ResetMainPane(int unusedArg) {
+  TearDownActiveDialogContext();
+  if (g_nIncludeViewReinitAssertGate == 0) {
+    ReportAssertionFailure(g_szIncludeViewSourcePath, 0x1d2);
   }
 
-  TPicture* mainPane =
-      static_cast<TPicture*>(m_activeDialogContext->ResolveControlByTag(kControlTagMain));
+  TPicture* mainPane = static_cast<TPicture*>(m_activeDialogContext->FindSubView(kControlTagMain));
   m_pMainPaneDib = mainPane->cachedBitmap;
 
   CPoint bitmapSize;
@@ -376,8 +349,8 @@ TView* CIncludeView::ReinitializeIncludeViewMainPaneAndRedrawWindow(int unusedAr
   ::InvalidateRect(m_hWnd, 0, TRUE);
   ::RedrawWindow(m_hWnd, 0, 0, RDW_INVALIDATE);
 
-  if (g_nIncludeViewReinitThreadOnceGate_006A17C0 == 0) {
-    g_nIncludeViewReinitThreadOnceGate_006A17C0 = 1;
+  if (g_nIncludeViewReinitThreadOnceGate == 0) {
+    g_nIncludeViewReinitThreadOnceGate = 1;
   }
   return m_activeDialogContext;
 }
@@ -386,13 +359,13 @@ TView* CIncludeView::ReinitializeIncludeViewMainPaneAndRedrawWindow(int unusedAr
 void CIncludeView::TearDownActiveDialogContext() {
   m_pMainPaneDib = 0;
   if (m_activeDialogContext != 0) {
-    int previousFlag = ClearGlobalUiInvalidationFlagAndReturnPrevious();
-    m_activeDialogContext->nativeWindow50 = 0;
+    int previousFlag = ClearInvalidationFlag();
+    m_activeDialogContext->nativeWindow = 0;
     if (m_activeDialogContext != 0) {
       m_activeDialogContext->Free();
     }
     m_activeDialogContext = 0;
-    SetGlobalUiInvalidationFlagAndReturnPrevious(previousFlag);
+    SetInvalidationFlag(previousFlag);
   }
 }
 
@@ -428,9 +401,9 @@ HBRUSH CIncludeView::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor) {
       g_pResourceMgr->EnsureDefaultDibPalette()->SelectIntoDcAndRealize(pDC, FALSE);
       pDC->SetBkColor(0x0000ff00);
       unsigned int packedTextColor =
-          control->stylePayload48 != NULL
-              ? static_cast<unsigned int>(control->stylePayload48->styleWord)
-              : static_cast<unsigned int>(control->textStyle78.textColor);
+          control->stylePayload != NULL
+              ? static_cast<unsigned int>(control->stylePayload->styleWord)
+              : static_cast<unsigned int>(control->textStyle.textColor);
       pDC->SetTextColor(g_pResourceMgr->ResolvePaletteIndexColor(packedTextColor));
     }
   }
@@ -446,9 +419,9 @@ void CIncludeView::OnActivateView(BOOL bActivate, CView* pActivateView, CView* p
 
 // FUNCTION: IMPERIALISM 0x00483750
 void CIncludeView::OnInitialUpdate() {
-  if (m_pOffscreenDib != 0) {
-    delete m_pOffscreenDib;
-  }
+
+  delete m_pOffscreenDib;
+
   m_pOffscreenDib = new CDib(0x280, 0x1e0, 8);
   HDC hdc = ::GetDC(m_hWnd);
   CDC* dc = CDC::FromHandle(hdc);
@@ -468,10 +441,10 @@ void CIncludeView::OnMouseMove(UINT nFlags, CPoint point) {
   if (m_uiInteractiveFlag == 0) {
     return;
   }
-  g_McAppMouseCaptureState.NotifyCaptureOwnerState1AndMaybeUpdateCoords(nFlags, point.x, point.y);
+  g_McAppMouseCaptureState.NotifyTracking(nFlags, point.x, point.y);
   if (m_capturedControl != 0) {
-    if (g_nIncludeViewPointerAssertGate_006A17C4 == 0) {
-      TemporarilyClearAndRestoreUiInvalidationFlag(g_szIncludeViewSourcePath_00694D10, 0x2b7);
+    if (g_nIncludeViewPointerAssertGate == 0) {
+      ReportAssertionFailure(g_szIncludeViewSourcePath, 0x2b7);
     }
     CPoint controlRelativePoint(point);
     m_capturedControl->WindowToLocal(&controlRelativePoint);
@@ -483,13 +456,12 @@ void CIncludeView::OnMouseMove(UINT nFlags, CPoint point) {
   g_pAmbitApplication->HandleCursor(point.x, point.y, 0);
   if (m_activeDialogContext != 0 && GetMcAppUiActiveFlag() != 0) {
     CPoint pt(point);
-    m_activeDialogContext->HandleCursorHoverSelectionByChildHitTestAndFallback(&pt, 0);
+    m_activeDialogContext->AdjustCursor(&pt, 0);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004839e0
 void CIncludeView::OnLButtonDown(UINT nFlags, CPoint point) {
-  (void)nFlags;
   if (m_uiInteractiveFlag != 0 && m_activeDialogContext != 0) {
     TToolboxEvent event;
     event.mouseX = point.x;
@@ -514,8 +486,6 @@ void CIncludeView::OnLButtonUp(UINT nFlags, CPoint point) {
 
 // FUNCTION: IMPERIALISM 0x00483b70
 void CIncludeView::OnLButtonDblClk(UINT nFlags, CPoint point) {
-  (void)nFlags;
-  (void)point;
   if (m_uiInteractiveFlag != 0) {
     Default();
   }
@@ -527,10 +497,10 @@ void CIncludeViewOverlayRectQueue::AddHead(RECT* rect, int processedFlag, int fi
   if (headPosition != 0) {
     IncludeViewOverlayRectRecord& head = records.GetAt(headPosition);
     RECT intersection;
-    if (head.processedFlag10 != 2 && IntersectRect(&intersection, &head.rect, rect)) {
+    if (head.processedFlag != 2 && IntersectRect(&intersection, &head.rect, rect)) {
       UnionRect(&head.rect, &head.rect, rect);
-      if (processedFlag != 0 && head.processedFlag10 != 0) {
-        head.processedFlag10 = 0;
+      if (processedFlag != 0 && head.processedFlag != 0) {
+        head.processedFlag = 0;
       }
       return;
     }
@@ -538,7 +508,7 @@ void CIncludeViewOverlayRectQueue::AddHead(RECT* rect, int processedFlag, int fi
 
   IncludeViewOverlayRectRecord record;
   record.rect = *rect;
-  record.processedFlag10 = processedFlag != 0;
+  record.processedFlag = processedFlag != 0;
   record.field14 = field14;
   records.AddHead(record);
 }
@@ -548,8 +518,8 @@ IncludeViewOverlayRectRecord*
 CIncludeViewOverlayRectQueue::UpdateNextRecordProcessedFlagFromCursor(int matchFlag, int newFlag) {
   while (cursor != 0) {
     IncludeViewOverlayRectRecord& rec = records.GetNext(cursor);
-    if (rec.processedFlag10 == matchFlag) {
-      rec.processedFlag10 = newFlag;
+    if (rec.processedFlag == matchFlag) {
+      rec.processedFlag = newFlag;
       return &rec;
     }
   }
@@ -603,15 +573,11 @@ BOOL CIncludeView::OnCommand(WPARAM wParam, LPARAM lParam) {
 // Keep cursor selection in the standard MFC/default-window path.
 // FUNCTION: IMPERIALISM 0x00483ef0
 BOOL CIncludeView::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message) {
-  (void)pWnd;
-  (void)nHitTest;
-  (void)message;
   return static_cast<BOOL>(Default());
 }
 
 // FUNCTION: IMPERIALISM 0x00483f10
 void CIncludeView::OnRButtonDown(UINT nFlags, CPoint point) {
-  (void)nFlags;
   if (m_uiInteractiveFlag != 0 && m_activeDialogContext != 0) {
     TToolboxEvent event;
     event.mouseX = point.x;
@@ -635,12 +601,12 @@ void CIncludeView::OnRButtonUp(UINT nFlags, CPoint point) {
 }
 
 // FUNCTION: IMPERIALISM 0x00484060
-int CIncludeView::GetUiInteractiveFlag90() {
+int CIncludeView::GetUiInteractiveFlag() {
   return m_uiInteractiveFlag;
 }
 
 // FUNCTION: IMPERIALISM 0x00484080
-int CIncludeView::SetUiInteractiveFlag90(bool interactive) {
+int CIncludeView::SetUiInteractiveFlag(bool interactive) {
   int previous = m_uiInteractiveFlag;
   m_uiInteractiveFlag = interactive;
   return previous;
@@ -649,15 +615,11 @@ int CIncludeView::SetUiInteractiveFlag90(bool interactive) {
 // WM_CHAR: no game handling; defers to DefWindowProc (matches the original).
 // FUNCTION: IMPERIALISM 0x004840b0
 void CIncludeView::OnChar(UINT nChar, UINT nRepCnt, UINT nFlags) {
-  (void)nChar;
-  (void)nRepCnt;
-  (void)nFlags;
   Default();
 }
 
 // FUNCTION: IMPERIALISM 0x004840d0
 void CIncludeView::CalcWindowRect(LPRECT lpClientRect, UINT nAdjustType) {
-  (void)nAdjustType;
   RECT proposedRect;
   CopyRect(&proposedRect, lpClientRect);
   lpClientRect->left = ((proposedRect.right - proposedRect.left) - 0x280) / 2;
@@ -679,21 +641,14 @@ void CIncludeView::OnParentNotify(UINT message, LPARAM lParam) {
   CPoint point(static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)));
   if (static_cast<unsigned short>(message) == WM_LBUTTONDOWN) {
     OnLButtonDown(0, point);
-    if (m_uiInteractiveFlag != 0) {
-      if (m_activeDialogContext != 0) {
-        CPoint pt(point);
-        m_activeDialogContext->HandleMouseUp(pt, 0, CPoint(0, 0));
-      }
-      g_McAppMouseCaptureState.EndMouseCaptureAndStopRepeatTimer(0, point.x, point.y);
-    }
+    OnLButtonUp(0, point);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00484230
 LRESULT CIncludeView::OnMciNotifyMode(WPARAM wParam, LPARAM mciMode) {
-  (void)wParam;
   if (mciMode == MCI_MODE_STOP) {
-    g_pViewMgr->HandleTurnStateExitAndPostFollowupEventCode(0);
+    g_pViewMgr->ExitTurnState(0);
   }
   return 0;
 }
@@ -732,31 +687,31 @@ void CIncludeView::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags) {
 
 // FUNCTION: IMPERIALISM 0x00484ea0
 LPCSTR RegisterAmbitCadreEgoutWindowClass() {
-  if (g_AmbitCadreEgoutWndClassAtom_006A1834 == 0) {
+  if (g_AmbitCadreEgoutWndClassAtom == 0) {
     WNDCLASS wndClass;
     memset(&wndClass, 0, sizeof(wndClass));
     wndClass.lpfnWndProc = ::DefWindowProc;
     wndClass.hInstance = AfxGetInstanceHandle();
     wndClass.hCursor = ::LoadCursor(NULL, IDC_ARROW);
     wndClass.style = 0x2000200;
-    wndClass.lpszClassName = g_szAmbitCadreEgoutClassName_00694D40;
+    wndClass.lpszClassName = g_szAmbitCadreEgoutClassName;
     wndClass.hIcon = ::LoadIcon(AfxGetResourceHandle(), MAKEINTRESOURCE(0x7a01));
     if (wndClass.hIcon == NULL) {
       wndClass.hIcon = ::LoadIcon(NULL, IDI_APPLICATION);
     }
-    g_AmbitCadreEgoutWndClassAtom_006A1834 = AfxRegisterClass(&wndClass);
+    g_AmbitCadreEgoutWndClassAtom = AfxRegisterClass(&wndClass);
   }
-  return g_AmbitCadreEgoutWndClassAtom_006A1834 != 0 ? g_szAmbitCadreEgoutClassName_00694D40 : NULL;
+  return g_AmbitCadreEgoutWndClassAtom != 0 ? g_szAmbitCadreEgoutClassName : NULL;
 }
 
-// Native host view (TView::nativeWindow50) of the top window on the modal stack.
+// Native host view (TView::nativeWindow) of the top window on the modal stack.
 // FUNCTION: IMPERIALISM 0x0048d290
 static CWnd* GetModalStackTopHostView() {
   if (g_ModalViewStack.GetHeadPosition() != NULL) {
     TView* window = g_ModalViewStack.GetHead();
     window->AssertValid();
-    if (window->nativeWindow50 != 0) {
-      return window->nativeWindow50;
+    if (window->nativeWindow != 0) {
+      return window->nativeWindow;
     }
   }
   return 0;
@@ -768,8 +723,8 @@ static CWnd* GetLiveRegistryHeadHostView() {
   if (g_LiveViewRegistry.GetHeadPosition() != NULL) {
     TView* window = g_LiveViewRegistry.GetHead();
     window->AssertValid();
-    if (window->nativeWindow50 != 0) {
-      return window->nativeWindow50;
+    if (window->nativeWindow != 0) {
+      return window->nativeWindow;
     }
   }
   return 0;

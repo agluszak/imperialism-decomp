@@ -32,7 +32,7 @@ void TGarrisonView::StuffValues(short tileIndex) {
   selectedTileIndex = tileIndex;
 
   TMilitaryUnit* unit = 0;
-  if (tileIndex >= 0 && tileIndex < 0x180) {
+  if (tileIndex >= 0 && tileIndex < kProvinceCount) {
     unit = g_pGlobalMapState->cityScoreTable[tileIndex].stationedUnitChain;
   }
 
@@ -56,9 +56,9 @@ void TGarrisonView::Close() {
 
   short tileIndex = selectedTileIndex;
   if (tileIndex != -1) {
-    unsigned char hasDismissibleOrder = 0;
+    bool hasDismissibleOrder = 0;
     TMilitaryUnit* unit = 0;
-    if (tileIndex >= 0 && tileIndex < 0x180) {
+    if (tileIndex >= 0 && tileIndex < kProvinceCount) {
       unit = g_pGlobalMapState->cityScoreTable[tileIndex].stationedUnitChain;
     }
     while (unit != 0 && hasDismissibleOrder == 0) {
@@ -75,14 +75,14 @@ void TGarrisonView::Close() {
       if (hasDismissibleOrder != 0) {
         tileIndex = selectedTileIndex;
         unit = 0;
-        if (tileIndex >= 0 && tileIndex < 0x180) {
+        if (tileIndex >= 0 && tileIndex < kProvinceCount) {
           unit = g_pGlobalMapState->cityScoreTable[tileIndex].stationedUnitChain;
         }
         while (unit != 0) {
           if (unit->unitOrder == static_cast<UnitOrder>(kDismissOnCloseOrderState)) {
             TMilitaryUnit* nextUnit = static_cast<TMilitaryUnit*>(unit->nextAtLocation);
             CString unitName;
-            unitName = unit->name24;
+            unitName = unit->name;
             bool isSecretUnit = unitName.Compare(g_szGarrisonSecretUnitNameSnidely) == 0;
             if (isSecretUnit) {
               CString activeNationName;
@@ -94,7 +94,7 @@ void TGarrisonView::Close() {
                 activeNation = g_pSimMgr->GetPlayerCountry();
                 if (g_apTerrainTypeDescriptorTable[activeNation]->GetCapitolProvince() ==
                     selectedTileIndex) {
-                  g_nationInfoGoldResourceOverride_006a5bac = 0x24d0;
+                  g_nationInfoGoldResourceOverride = 0x24d0;
                 }
               }
             }

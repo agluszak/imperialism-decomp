@@ -1,3 +1,4 @@
+#include "game/map_domain_types.h"
 #include "game/ui_text_label_helpers_decls.h"
 #include "game/ui_screens/TLoadSavePicture.h"
 #include "game/ui_tags_common.h"
@@ -30,8 +31,8 @@
 
 // FUNCTION: IMPERIALISM 0x0043d8f0
 TLoadSavePicture::TLoadSavePicture() {
-  styleAt94.textColor = 0;
-  styleAt9e.textColor = 0;
+  newSlotStyle.textColor = 0;
+  slotStyle.textColor = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x0043db20
@@ -42,12 +43,12 @@ IMPLEMENT_DYNCREATE(TLoadSavePicture, TPicture)
 // FUNCTION: IMPERIALISM 0x0056bcc0
 void TLoadSavePicture::DoPostCreate(int arg) {
   loadModeFlag = static_cast<unsigned char>(g_nSaveFormatVersion == -2);
-  selectedSlot92 = -1;
+  selectedSlot = -1;
   TPicture::DoPostCreate(arg);
-  BuildUiTextStyleDescriptor(&styleAt94, 1, 0xc, 0x2b68);
-  BuildUiTextStyleDescriptor(&styleAt9e, 0, 0xc, 0x2b6c);
+  BuildUiTextStyleDescriptor(&newSlotStyle, 1, 0xc, 0x2b68);
+  BuildUiTextStyleDescriptor(&slotStyle, 0, 0xc, 0x2b6c);
 
-  TInfoBarText* cursorPanel = static_cast<TInfoBarText*>(ResolveControlByTag(kControlTagCurs));
+  TInfoBarText* cursorPanel = static_cast<TInfoBarText*>(FindSubView(kControlTagCurs));
   g_pCursorControlPanel = cursorPanel;
   cursorPanel->AssertValid();
   cursorPanel->InitializeMapHintTextStyleAndThemeFlags(0x2b6c, 0x2b6b);
@@ -57,15 +58,15 @@ void TLoadSavePicture::DoPostCreate(int arg) {
   CString slotCaption;
   for (int slot = 0; slot < 8; ++slot) {
     TStaticText* slotControl =
-        static_cast<TStaticText*>(ResolveControlByTag(kControlTagSlt0 + slot)); // 'slt0'
+        static_cast<TStaticText*>(FindSubView(kControlTagSlt0 + slot)); // 'slt0'
     slotControl->AssertValid();
     const char* savePrefix = (g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone)
-                                 ? g_pszMultiplayerSavePrefix_0065DDD4
-                                 : g_pszSingleSlotSavePrefix_0065DDD0;
+                                 ? g_pszMultiplayerSavePrefix
+                                 : g_pszSingleSlotSavePrefix;
     CString slotNumberText;
     slotNumberText.Format(g_szDecimalFormat, slot);
-    slotPath = CString(g_szSaveDirectoryPrefix_00698724) + savePrefix + slotNumberText +
-               g_pszImpSaveExtension_0065DDD8;
+    slotPath =
+        CString(g_szSaveDirectoryPrefix) + savePrefix + slotNumberText + g_pszImpSaveExtension;
 
     if (TryGetFileMetadataForPath(&slotPath) == 0) {
       // Empty slot: the save picture offers it, the load picture greys it out.
@@ -76,96 +77,94 @@ void TLoadSavePicture::DoPostCreate(int arg) {
         slotControl->SetTextWithStrListID(0x2737, 0xd, true);
       }
     } else {
-      char saveHeader[0x2c];
-      FILE* slotFile = fopen(slotPath, g_szLiteralRb_00698720);
+      char saveHeader[44];
+      FILE* slotFile = fopen(slotPath, g_szLiteralRb);
       fread(saveHeader, 1, sizeof(saveHeader), slotFile);
       fclose(slotFile);
       slotCaption = saveHeader + 0xc;
       slotControl->SetTextAndMaybeRefresh(&slotCaption, true);
     }
-    slotControl->InstallTextStyle(styleAt9e, 0);
+    slotControl->InstallTextStyle(slotStyle, 0);
   }
 
   if (loadModeFlag) {
-    TPicture* okayControl = static_cast<TPicture*>(ResolveControlByTag(kControlTagOkay));
+    TPicture* okayControl = static_cast<TPicture*>(FindSubView(kControlTagOkay));
     okayControl->AssertValid();
-    okayControl->SetPictureRsrcID(static_cast<short>(okayControl->glyphBase84 + 2),
-                                                0);
+    okayControl->SetPictureRsrcID(static_cast<short>(okayControl->glyphBase + 2), 0);
   } else {
-    TView* plateControl = ResolveControlByTag(0x706c6174); // 'plat'
+    TView* plateControl = FindSubView(0x706c6174); // 'plat'
     plateControl->AssertValid();
     plateControl->Show(1, 1);
     TMapPreviewView* preview =
-        static_cast<TMapPreviewView*>(plateControl->ResolveControlByTag(kControlTagMapP));
+        static_cast<TMapPreviewView*>(plateControl->FindSubView(kControlTagMapP));
     preview->AssertValid();
     preview->TakeSatellitePhoto(0);
-    preview->selectedNation68 = g_pSimMgr->GetPlayerCountry();
+    preview->selectedNation = g_pSimMgr->GetPlayerCountry();
     preview->EnhancePhoto();
   }
 
-  RefreshActiveControlThenApplyThemeStyleAndCaption(kControlTagInfo, 0, 0xc, 0x2b6a, 0, 0);
+  RefreshAndTheme(kControlTagInfo, 0, 0xc, 0x2b6a, 0, 0);
 
   // Hover-help strings differ between the load and the save picture.
   if (loadModeFlag) {
-    LoadUiStringByGroupAndIndexToControlObject(0x2737, 0xc, this);
-    LoadUiStringByGroupAndIndexToControlObject(0x2758, 0x11, ResolveControlByTag(kControlTagOtto));
-    LoadUiStringByGroupAndIndexToControlObject(0x2737, 0x14, ResolveControlByTag(kControlTagCncl));
-    LoadUiStringByGroupAndIndexToControlObject(0x2737, 0x16, ResolveControlByTag(kControlTagMapP));
-    LoadUiStringByGroupAndIndexToControlObject(0x2758, 0x14, ResolveControlByTag(kControlTagOkay));
+    SetControlString(0x2737, 0xc, this);
+    SetControlString(0x2758, 0x11, FindSubView(kControlTagOtto));
+    SetControlString(0x2737, 0x14, FindSubView(kControlTagCncl));
+    SetControlString(0x2737, 0x16, FindSubView(kControlTagMapP));
+    SetControlString(0x2758, 0x14, FindSubView(kControlTagOkay));
     for (int slot = 0; slot < 8; ++slot) {
-      TView* slotControl = ResolveControlByTag(kControlTagSlt0 + slot);
+      TView* slotControl = FindSubView(kControlTagSlt0 + slot);
       slotControl->AssertValid();
-      LoadUiStringByGroupAndIndexToControlObject(0x2758, 0x12, slotControl);
+      SetControlString(0x2758, 0x12, slotControl);
     }
   } else {
-    LoadUiStringByGroupAndIndexToControlObject(0x2737, 0xb, this);
-    LoadUiStringByGroupAndIndexToControlObject(0x2737, 0xb, ResolveControlByTag(kControlTagOtto));
-    LoadUiStringByGroupAndIndexToControlObject(0x2758, 0x15, ResolveControlByTag(kControlTagCncl));
-    LoadUiStringByGroupAndIndexToControlObject(0x2737, 0x16, ResolveControlByTag(kControlTagMapP));
-    LoadUiStringByGroupAndIndexToControlObject(0x2743, 2, ResolveControlByTag(kControlTagOkay));
+    SetControlString(0x2737, 0xb, this);
+    SetControlString(0x2737, 0xb, FindSubView(kControlTagOtto));
+    SetControlString(0x2758, 0x15, FindSubView(kControlTagCncl));
+    SetControlString(0x2737, 0x16, FindSubView(kControlTagMapP));
+    SetControlString(0x2743, 2, FindSubView(kControlTagOkay));
     for (int slot = 0; slot < 8; ++slot) {
-      TView* slotControl = ResolveControlByTag(kControlTagSlt0 + slot);
+      TView* slotControl = FindSubView(kControlTagSlt0 + slot);
       slotControl->AssertValid();
-      LoadUiStringByGroupAndIndexToControlObject(0x2758, 0x16, slotControl);
+      SetControlString(0x2758, 0x16, slotControl);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0056c740
-void TLoadSavePicture::RefreshSlotPreviewFromSaveFile(short slotMode) {
+void TLoadSavePicture::LoadHeader(short slotMode) {
   CString path;
   BuildSavePathStringForMode(&path, slotMode, 0);
   if (!TryGetFileMetadataForPath(&path)) {
     return;
   }
 
-  char* tileOwnerTagTable = new char[0x1950];
-  FILE* file = fopen(path, g_szLiteralRb_00698720);
-  char headerSkip[0xc];
+  char* tileOwnerTagTable = new char[kStrategicTileCount];
+  FILE* file = fopen(path, g_szLiteralRb);
+  char headerSkip[12];
   fread(headerSkip, 1, 0xc, file);
-  unsigned char slotMetadata[0x20];
+  unsigned char slotMetadata[32];
   fread(slotMetadata, 1, 0x20, file);
-  fread(tileOwnerTagTable, 1, 0x1950, file);
+  fread(tileOwnerTagTable, 1, kStrategicTileCount, file);
   short turnNumber;
   fread(&turnNumber, 1, 2, file);
   unsigned char oneByteFieldA;
   fread(&oneByteFieldA, 1, 1, file);
   unsigned char pendingNationByte;
   fread(&pendingNationByte, 1, 1, file);
-  unsigned char trailingRecord[0x20];
+  unsigned char trailingRecord[32];
   fread(trailingRecord, 1, 0x20, file);
   fclose(file);
 
-  TMapPreviewView* mapControl = static_cast<TMapPreviewView*>(ResolveControlByTag(kControlTagMapP));
+  TMapPreviewView* mapControl = static_cast<TMapPreviewView*>(FindSubView(kControlTagMapP));
   mapControl->AssertValid();
   mapControl->Show(1, 1);
   mapControl->TakeSatellitePhoto(tileOwnerTagTable);
-  mapControl->selectedNation68 = pendingNationByte;
+  mapControl->selectedNation = pendingNationByte;
   mapControl->EnhancePhoto();
   mapControl->RefreshControl();
 
-  TStaticText* infoControl =
-      static_cast<TStaticText*>(ResolveControlByTag(kControlTagInfo)); // 'info'
+  TStaticText* infoControl = static_cast<TStaticText*>(FindSubView(kControlTagInfo)); // 'info'
   infoControl->AssertValid();
 
   CString yearText;
@@ -176,7 +175,7 @@ void TLoadSavePicture::RefreshSlotPreviewFromSaveFile(short slotMode) {
   infoControl->SetTextAndMaybeRefresh(&infoText, false);
 
   CRect infoBounds;
-  infoControl->QueryBounds(&infoBounds);
+  infoControl->GetFrame(&infoBounds);
   InvalidateCityDialogRectRegion(&infoBounds, 1);
 }
 
@@ -184,7 +183,7 @@ namespace {
 
 struct SaveFileHeader {
   unsigned char pad0[8];
-  int scenarioIndex; // +0x08
+  int scenarioIndex;
   unsigned char pad0C[0x40 - 0xc];
 };
 
@@ -193,48 +192,48 @@ struct SaveFileHeader {
 // FUNCTION: IMPERIALISM 0x0056cd10
 void TLoadSavePicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (commandId == 0xd) {
-    short newSlot = static_cast<short>(sourceHandler->controlTag - kControlTagSlt0);
-    if (newSlot != selectedSlot92) {
+    short newSlot = sourceHandler->controlTag - kControlTagSlt0;
+    if (newSlot != selectedSlot) {
       if (loadModeFlag) {
-        if (selectedSlot92 != -1 && selectedSlot92 != 0xa1) {
+        if (selectedSlot != -1 && selectedSlot != 0xa1) {
           TControl* oldSlotControl =
-              static_cast<TControl*>(ResolveControlByTag(kControlTagSlt0 + selectedSlot92));
+              static_cast<TControl*>(FindSubView(kControlTagSlt0 + selectedSlot));
           oldSlotControl->AssertValid();
-          oldSlotControl->InstallTextStyle(styleAt9e, 0);
+          oldSlotControl->InstallTextStyle(slotStyle, 0);
           CRect oldBounds;
-          oldSlotControl->QueryBounds(&oldBounds);
+          oldSlotControl->GetFrame(&oldBounds);
           InvalidateCityDialogRectRegion(&oldBounds, 1);
         }
         // sourceHandler is the newly-clicked slot control itself.
         TControl* newSlotControl = static_cast<TControl*>(sourceHandler);
-        newSlotControl->InstallTextStyle(styleAt94, 0);
+        newSlotControl->InstallTextStyle(newSlotStyle, 0);
         CRect newBounds;
-        newSlotControl->QueryBounds(&newBounds);
+        newSlotControl->GetFrame(&newBounds);
         InvalidateCityDialogRectRegion(&newBounds, 1);
-        selectedSlot92 = newSlot;
-        RefreshSlotPreviewFromSaveFile(newSlot);
-      } else if (selectedSlot92 == -1) {
+        selectedSlot = newSlot;
+        LoadHeader(newSlot);
+      } else if (selectedSlot == -1) {
         CString slotText;
         TStaticText* slotControl = static_cast<TStaticText*>(sourceHandler);
         slotControl->AssertValid();
         TEditText* editControl = new TEditText();
         editControl->IEditText(this, &slotControl->ownerLocalX, &slotControl->frameWidth, 0x1f);
-        selectedSlot92 = newSlot;
+        selectedSlot = newSlot;
         slotControl->Show(0, 1);
         slotControl->CopyTextTo(&slotText);
 
-        editControl->InstallTextStyle(styleAt9e, 0);
+        editControl->InstallTextStyle(slotStyle, 0);
         editControl->InitDialogWindowAndSyncTitleIfChanged(&slotText, 0);
         editControl->PrepareForDrawing();
         editControl->BecomeTarget();
-        editControl->SetEditSelectionAndScrollCaret(0, static_cast<short>(slotText.GetLength()), 0);
+        editControl->SetSelection(0, static_cast<short>(slotText.GetLength()), 0);
         editControl->controlTag = kControlTagSlot; // 'slot'
         g_pViewMgr->SetBackColor(0x10);
       }
     }
-    if (g_pApplication->screenModeAt24 > 1) {
-      TView* okayControl = ResolveControlByTag(kControlTagOkay);
-      if (okayControl != nullptr) {
+    if (g_pApplication->screenMode > 1) {
+      TView* okayControl = FindSubView(kControlTagOkay);
+      if (okayControl != NULL) {
         QueueDeferredUiEventPacket(this, 0xa, okayControl);
       }
     }
@@ -246,20 +245,20 @@ void TLoadSavePicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEve
       HandleTurnFlowStateTickOrShowMainMenu();
     }
     if (loadModeFlag && sourceHandler->controlTag == kControlTagOtto) {
-      if (selectedSlot92 != -1 && selectedSlot92 != 0xa1) {
+      if (selectedSlot != -1 && selectedSlot != 0xa1) {
         TControl* oldSlotControl =
-            static_cast<TControl*>(ResolveControlByTag(kControlTagSlt0 + selectedSlot92));
+            static_cast<TControl*>(FindSubView(kControlTagSlt0 + selectedSlot));
         oldSlotControl->AssertValid();
-        oldSlotControl->InstallTextStyle(styleAt9e, 0);
+        oldSlotControl->InstallTextStyle(slotStyle, 0);
         CRect oldBounds;
-        oldSlotControl->QueryBounds(&oldBounds);
+        oldSlotControl->GetFrame(&oldBounds);
         InvalidateCityDialogRectRegion(&oldBounds, 1);
       }
-      selectedSlot92 = 0xa1;
-      RefreshSlotPreviewFromSaveFile(0xa1);
+      selectedSlot = 0xa1;
+      LoadHeader(0xa1);
     }
   } else if (commandId == 0xa && sourceHandler->controlTag == kControlTagOkay) {
-    HandleSaveGameSlotSelectionAndPromptFlow();
+    SaveSelectedSlot();
   }
 }
 
@@ -270,7 +269,7 @@ void TLoadSavePicture::HandleTurnFlowStateTickOrShowMainMenu() {
     return;
   }
   if (g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone) {
-    g_pGameFlowState->ResetLocalUiStateAndShowMultiplayerSetup();
+    g_pGameFlowState->ResetAndShowMultiplayerSetup();
     return;
   }
   g_pAmbitApplication->PostTurnEventCodeMessage(kTurnEventMainMenu);
@@ -280,13 +279,13 @@ void TLoadSavePicture::HandleTurnFlowStateTickOrShowMainMenu() {
 void TLoadSavePicture::DoKeyEvent(TToolboxEvent* event) {
   int commandCode = event->commandCode;
   if (commandCode == kUiKeyEnter || commandCode == kUiKeyReturn) {
-    TPictureButton* okayButton = static_cast<TPictureButton*>(ResolveControlByTag(kControlTagOkay));
+    TPictureButton* okayButton = static_cast<TPictureButton*>(FindSubView(kControlTagOkay));
     if (okayButton != 0) {
-      g_pSfxPlaybackSystem->PlaySoundEffect(okayButton->timingWord92, 0, 1);
+      g_pSfxPlaybackSystem->PlaySoundEffect(okayButton->clickSoundId, 0, 1);
       QueueDeferredUiEventPacket(this, 0xa, okayButton);
     }
-  } else if (commandCode == kUiKeyEscape && ResolveControlByTag(kControlTagCncl) != 0) {
-    QueueDeferredUiEventPacket(this, 0x14, ResolveControlByTag(kControlTagCncl));
+  } else if (commandCode == kUiKeyEscape && FindSubView(kControlTagCncl) != 0) {
+    QueueDeferredUiEventPacket(this, 0x14, FindSubView(kControlTagCncl));
   }
 }
 
@@ -303,8 +302,8 @@ static bool IsMultiplayerFlowActive() {
 } // namespace
 
 // FUNCTION: IMPERIALISM 0x0056d2a0
-void TLoadSavePicture::HandleSaveGameSlotSelectionAndPromptFlow() {
-  if (selectedSlot92 == -1) {
+void TLoadSavePicture::SaveSelectedSlot() {
+  if (selectedSlot == -1) {
     if (!loadModeFlag) {
       g_pViewMgr->ShowLocalizedUiPromptByGroupAndIndex(0x2758, 0x17, 1, 0);
       return;
@@ -313,74 +312,73 @@ void TLoadSavePicture::HandleSaveGameSlotSelectionAndPromptFlow() {
   }
   if (loadModeFlag) {
     if (g_pSimMgr->mode == kGamePhaseStartup ||
-        g_pViewMgr->DispatchGameStateEventIfLocalizedPromptAccepted(kControlTagLoad) != 0) {
+        g_pViewMgr->ConfirmGameControl(kControlTagLoad) != 0) {
       GetWindow()->ForceRedraw();
-      char* prefix = (char*)g_pszMultiplayerSavePrefix_0065DDD4;
+      char* prefix = (char*)g_pszMultiplayerSavePrefix;
       if (!IsMultiplayerFlowActive()) {
-        prefix = (char*)g_pszSingleSlotSavePrefix_0065DDD0;
+        prefix = (char*)g_pszSingleSlotSavePrefix;
       }
-      short slot = selectedSlot92;
+      short slot = selectedSlot;
       CString path;
       BuildSavePathStringForMode(&path, slot, prefix);
       if (TryGetFileMetadataForPath(&path) != 0) {
-        g_pAssetMgr->OpenMainDocumentFromPathAndMarkLoaded(path);
+        g_pAssetMgr->LoadTheGame(path);
       }
     }
   } else {
     CString enteredName;
-    TEditText* slotNameControl = static_cast<TEditText*>(ResolveControlByTag(kControlTagSlot));
+    TEditText* slotNameControl = static_cast<TEditText*>(FindSubView(kControlTagSlot));
     slotNameControl->AssertValid();
     slotNameControl->GetCurrentText(&enteredName);
     if (enteredName.Compare(g_szEmptyString) == 0) {
-      enteredName = BuildSharedStringFromMappedFlavorTextIndex(0xd);
+      enteredName = GetFlavorText(0xd);
       slotNameControl->InitDialogWindowAndSyncTitleIfChanged(&enteredName, 1);
       slotNameControl->ForceRedraw();
     }
-    strcpy(g_ScenarioSaveNameBuffer_006A2178, enteredName);
+    strcpy(g_ScenarioSaveNameBuffer, enteredName);
     if (IsMultiplayerFlowActive()) {
-      g_pGameFlowState->AttemptSave(
-          selectedSlot92, (char*)g_pszMultiplayerSavePrefix_0065DDD4, true);
+      g_pGameFlowState->AttemptSave(selectedSlot, (char*)g_pszMultiplayerSavePrefix, true);
     } else {
-      SaveGameWithModeAndOptionalLabel(selectedSlot92, (char*)g_pszSingleSlotSavePrefix_0065DDD0);
+      SaveGameWithModeAndOptionalLabel(selectedSlot, (char*)g_pszSingleSlotSavePrefix);
     }
     g_pSimMgr->StartNextPhase();
   }
-  g_pSfxPlaybackSystem->ResetDualAudioCuePools();
+  g_pSfxPlaybackSystem->ResetPlayList();
   g_pSfxPlaybackSystem->AddToPlayList(2);
   g_pSfxPlaybackSystem->AddToPlayList(3);
-  g_pSfxPlaybackSystem->SelectAndScheduleRandomAudioCue();
+  g_pSfxPlaybackSystem->PlayRandomTrack();
 }
 
 // FUNCTION: IMPERIALISM 0x0056d660
 void __cdecl BuildSavePathStringForMode(CString* out, int saveMode, char* label) {
   const char* prefix = label;
   if (label == 0) {
-    prefix = g_pszMultiplayerSavePrefix_0065DDD4;
+    prefix = g_pszMultiplayerSavePrefix;
     if (!IsMultiplayerFlowActive()) {
-      prefix = g_pszSingleSlotSavePrefix_0065DDD0;
+      prefix = g_pszSingleSlotSavePrefix;
     }
   }
   CString slotText;
   if (saveMode == 0xa1) {
-    CString autosaveLabel(g_szLiteralA_0069872C);
+    CString autosaveLabel(g_szLiteralA);
     slotText = autosaveLabel;
   } else {
     slotText.Format(g_szDecimalFormat, saveMode);
   }
   {
-    CString directoryPrefix(g_szSaveDirectoryPrefix_00698724);
+    CString directoryPrefix(g_szSaveDirectoryPrefix);
     *out = directoryPrefix;
   }
   *out += prefix;
   *out += slotText;
-  *out += g_pszImpSaveExtension_0065DDD8;
+  *out += g_pszImpSaveExtension;
 }
 
 // FUNCTION: IMPERIALISM 0x0056d7d0
 int __cdecl ReadScenarioIndexFromSaveHeader(const char* path) {
   SaveFileHeader header;
   int result = -3;
-  FILE* file = fopen(path, g_szLiteralRb_00698720);
+  FILE* file = fopen(path, g_szLiteralRb);
   if (fread(&header, 1, 0xc, file) == 0xc) {
     result = header.scenarioIndex;
   }
@@ -389,20 +387,20 @@ int __cdecl ReadScenarioIndexFromSaveHeader(const char* path) {
 }
 
 // FUNCTION: IMPERIALISM 0x0056d840
-void LoadAndFormatMappedFlavorTextRecordsFromStream(int* outSlot, int targetGameId) {
+void LoadFlavorText(int* outSlot, int targetGameId) {
   CString scratch;
   for (int slot = 0; slot < 8; ++slot) {
     const char* prefix = (g_pSimMgr->multiplayerSessionRole == kSessionRoleStandalone)
-                             ? g_szSingleSlotSavePrefix_00698718
-                             : g_szMultiplayerSavePrefix_00698710;
+                             ? g_szSingleSlotSavePrefix
+                             : g_szMultiplayerSavePrefix;
     CString slotStr;
     slotStr.Format(g_szDecimalFormat, slot);
-    CString path(g_szSaveDirectoryPrefix_00698724);
+    CString path(g_szSaveDirectoryPrefix);
     path += prefix;
     path += slotStr;
-    path += g_szImpSaveExtension_00698708;
+    path += g_szImpSaveExtension;
     if (TryGetFileMetadataForPath(&path)) {
-      FILE* file = fopen(static_cast<const char*>(path), g_szLiteralRb_00698720);
+      FILE* file = fopen(static_cast<const char*>(path), g_szLiteralRb);
       int header[3];
       int gameId = -3;
       if (fread(header, 1, 0xc, file) == 0xc) {
@@ -439,61 +437,61 @@ void __cdecl SaveGameWithModeAndOptionalLabel(int mode, char* label) {
   if (mode == 0xa1) {
     CString scenarioName;
     g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&scenarioName, 0x2758, 9);
-    strcpy(g_ScenarioSaveNameBuffer_006A2178, scenarioName);
+    strcpy(g_ScenarioSaveNameBuffer, scenarioName);
   }
 
   CString savePath;
   if (label == 0) {
-    label = (char*)g_pszMultiplayerSavePrefix_0065DDD4;
+    label = (char*)g_pszMultiplayerSavePrefix;
     if (!IsMultiplayerFlowActive()) {
-      label = (char*)g_pszSingleSlotSavePrefix_0065DDD0;
+      label = (char*)g_pszSingleSlotSavePrefix;
     }
   }
   {
     CString slotText;
     if (mode == 0xa1) {
-      CString autosaveLabel(g_szLiteralA_0069872C);
+      CString autosaveLabel(g_szLiteralA);
       slotText = autosaveLabel;
     } else {
       slotText.Format(g_szDecimalFormat, mode);
     }
     {
-      CString directoryPrefix(g_szSaveDirectoryPrefix_00698724);
+      CString directoryPrefix(g_szSaveDirectoryPrefix);
       savePath = directoryPrefix;
     }
     savePath += label;
     savePath += slotText;
-    savePath += g_pszImpSaveExtension_0065DDD8;
+    savePath += g_pszImpSaveExtension;
   }
 
-  if (g_pAssetMgr->SaveMainDocumentToPathAndMarkSaved(savePath)) {
+  if (g_pAssetMgr->SaveTheGame(savePath)) {
     if (IsMultiplayerFlowHosting()) {
-      g_pGameFlowState->fieldF4 = markSaved;
-      g_pGameFlowState->DispatchTaggedGameStateEvent1F20(kControlTagSave, markSaved, -2);
+      g_pGameFlowState->networkSavePending = markSaved;
+      g_pGameFlowState->SendGameControl(kControlTagSave, markSaved, -2);
     }
     if (IsMultiplayerFlowHosting() && mode != 0xa1) {
-      const char* autosavePrefix = g_pszMultiplayerSavePrefix_0065DDD4;
+      const char* autosavePrefix = g_pszMultiplayerSavePrefix;
       if (!IsMultiplayerFlowActive()) {
-        autosavePrefix = g_pszSingleSlotSavePrefix_0065DDD0;
+        autosavePrefix = g_pszSingleSlotSavePrefix;
       }
       {
         CString autosaveSlotText;
         {
-          CString autosaveLabel(g_szLiteralA_0069872C);
+          CString autosaveLabel(g_szLiteralA);
           autosaveSlotText = autosaveLabel;
         }
         {
-          CString directoryPrefix(g_szSaveDirectoryPrefix_00698724);
+          CString directoryPrefix(g_szSaveDirectoryPrefix);
           savePath = directoryPrefix;
         }
         savePath += autosavePrefix;
         savePath += autosaveSlotText;
-        savePath += g_pszImpSaveExtension_0065DDD8;
+        savePath += g_pszImpSaveExtension;
       }
       if (TryGetFileMetadataForPath(&savePath)) {
         SaveFileHeader header;
         int scenarioIndex = -3;
-        FILE* file = fopen(savePath, g_szLiteralRb_00698720);
+        FILE* file = fopen(savePath, g_szLiteralRb);
         if (fread(&header, 1, 0xc, file) == 0xc) {
           scenarioIndex = header.scenarioIndex;
         }
@@ -505,7 +503,7 @@ void __cdecl SaveGameWithModeAndOptionalLabel(int mode, char* label) {
     }
   } else {
     if (IsMultiplayerFlowHosting()) {
-      g_pGameFlowState->fieldF4 = 0;
+      g_pGameFlowState->networkSavePending = 0;
     }
   }
 }
@@ -515,29 +513,29 @@ unsigned char __cdecl BuildSaveSlotPathAndProbeMetadata(int slot, const char* la
   CString path;
   const char* prefix = label;
   if (label == 0) {
-    prefix = g_pszMultiplayerSavePrefix_0065DDD4;
+    prefix = g_pszMultiplayerSavePrefix;
     if (!IsMultiplayerFlowActive()) {
-      prefix = g_pszSingleSlotSavePrefix_0065DDD0;
+      prefix = g_pszSingleSlotSavePrefix;
     }
   }
   {
     CString slotText;
     if (slot == 0xa1) {
-      CString autosaveLabel(g_szLiteralA_0069872C);
+      CString autosaveLabel(g_szLiteralA);
       slotText = autosaveLabel;
     } else {
       slotText.Format(g_szDecimalFormat, slot);
     }
     {
-      CString directoryPrefix(g_szSaveDirectoryPrefix_00698724);
+      CString directoryPrefix(g_szSaveDirectoryPrefix);
       path = directoryPrefix;
     }
     path += prefix;
     path += slotText;
-    path += g_pszImpSaveExtension_0065DDD8;
+    path += g_pszImpSaveExtension;
   }
   if (TryGetFileMetadataForPath(&path) == 0) {
     return 0;
   }
-  return g_pAssetMgr->OpenMainDocumentFromPathAndMarkLoaded(path);
+  return g_pAssetMgr->LoadTheGame(path);
 }

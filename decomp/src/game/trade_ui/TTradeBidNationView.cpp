@@ -26,23 +26,23 @@ void TTradeBidNationView::ITradeBidNationView(TView* panel, int* offsetLayout, i
 // FUNCTION: IMPERIALISM 0x005bdc20
 void TTradeBidNationView::Draw(RECT* rectBuffer) {
   UpdatePaletteIndexWithDefaultFallback(0x10);
-  short iconLeft = static_cast<short>(nationSlot << 5);
+  short iconLeft = nationSlot << 5;
   RECT srcRect = {iconLeft, 0, iconLeft + 0x20, 0x18};
   RECT dstRect = {0, 0, 0x20, 0x18};
-  BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas680->GetBlitSurface(),
+  BlitRectWithOptionalTransparency(g_pMacViewMgr->flagWorld->GetBlitSurface(),
                                    g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &srcRect,
                                    &dstRect, 0x24, 0);
   SetQuickDrawStrokeColor(0xffffff);
 
-  CString label = g_pSimMgr->LoadNormalizedCredentialName(nationSlot);
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xc, 0x2b6a);
+  CString label = g_pSimMgr->GetCountryName(nationSlot);
+  ApplyTextStyle(0, 0xc, 0x2b6a);
   SetQuickDrawTextOriginWithContextOffset(0x28, 0xc);
   DrawTextWithCachedQuickDrawStyleState(&label);
 
   if (nationSlot < 7 && g_pSimMgr->mode == kGamePhaseTrade) {
     short counter = g_apNationStates[nationSlot]->GetMerchantCapacity();
     label.Format(g_szDecimalFormat, static_cast<int>(counter));
-    short measuredWidth = MeasureTextExtentWithCachedQuickDrawStyle(&label);
+    short measuredWidth = MeasureText(&label);
     SetQuickDrawTextOriginWithContextOffset(static_cast<short>(frameWidth - measuredWidth - 4),
                                             0xc);
     DrawTextWithCachedQuickDrawStyleState(&label);

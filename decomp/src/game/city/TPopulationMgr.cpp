@@ -15,57 +15,57 @@ TPopulationMgr::~TPopulationMgr() {}
 
 // FUNCTION: IMPERIALISM 0x004b5c00
 void TPopulationMgr::IPopulationMgr(TCity* city) {
-  city04 = city;
+  this->city = city;
   baselineSlots = new TLaborPool();
   productionSlots = new TLaborPool();
   pendingDeltaSlots = new TLaborPool();
   populationCount = 0;
   populationCountFloat = 0.0f;
-  extraAt1e = 0;
-  memset(predictedNeedByResource22, 0, sizeof(predictedNeedByResource22));
+  powerPlantOutput = 0;
+  memset(predictedNeedByResource, 0, sizeof(predictedNeedByResource));
 }
 
 // FUNCTION: IMPERIALISM 0x004b5d10
 void TPopulationMgr::Copy(TLaborPool* source, TLaborPool* destination) {
-  destination->lowSkillCount04 = source->lowSkillCount04;
-  destination->mediumSkillCount06 = source->mediumSkillCount06;
-  destination->highSkillCount08 = source->highSkillCount08;
+  destination->lowSkillCount = source->lowSkillCount;
+  destination->mediumSkillCount = source->mediumSkillCount;
+  destination->highSkillCount = source->highSkillCount;
 }
 
 // FUNCTION: IMPERIALISM 0x004b5d50
 void TPopulationMgr::SetPopulation(short lowSkillCount) {
-  baselineSlots->lowSkillCount04 = lowSkillCount;
-  productionSlots->lowSkillCount04 = lowSkillCount;
+  baselineSlots->lowSkillCount = lowSkillCount;
+  productionSlots->lowSkillCount = lowSkillCount;
   strength = lowSkillCount;
   populationCount = lowSkillCount;
   populationCountFloat = static_cast<float>(lowSkillCount);
-  pendingDeltaSlots->highSkillCount08 = 0;
-  pendingDeltaSlots->mediumSkillCount06 = 0;
-  pendingDeltaSlots->lowSkillCount04 = 0;
-  fieldAt20 = 0;
+  pendingDeltaSlots->highSkillCount = 0;
+  pendingDeltaSlots->mediumSkillCount = 0;
+  pendingDeltaSlots->lowSkillCount = 0;
+  consumptionRotation = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004b5dc0
 void TPopulationMgr::SetPopulation(short lowSkillCount, short mediumSkillCount,
                                    short highSkillCount) {
-  baselineSlots->lowSkillCount04 = lowSkillCount;
-  productionSlots->lowSkillCount04 = lowSkillCount;
-  baselineSlots->mediumSkillCount06 = mediumSkillCount;
-  productionSlots->mediumSkillCount06 = mediumSkillCount;
-  baselineSlots->highSkillCount08 = highSkillCount;
-  productionSlots->highSkillCount08 = highSkillCount;
+  baselineSlots->lowSkillCount = lowSkillCount;
+  productionSlots->lowSkillCount = lowSkillCount;
+  baselineSlots->mediumSkillCount = mediumSkillCount;
+  productionSlots->mediumSkillCount = mediumSkillCount;
+  baselineSlots->highSkillCount = highSkillCount;
+  productionSlots->highSkillCount = highSkillCount;
 
   strength = static_cast<short>(
-      productionSlots->lowSkillCount04 +
-      (productionSlots->mediumSkillCount06 + productionSlots->highSkillCount08 * 2) * 2);
-  short total = static_cast<short>(mediumSkillCount + highSkillCount + lowSkillCount);
+      productionSlots->lowSkillCount +
+      (productionSlots->mediumSkillCount + productionSlots->highSkillCount * 2) * 2);
+  short total = mediumSkillCount + highSkillCount + lowSkillCount;
   populationCount = total;
   populationCountFloat = static_cast<float>(total);
 
-  pendingDeltaSlots->highSkillCount08 = 0;
-  pendingDeltaSlots->mediumSkillCount06 = 0;
-  pendingDeltaSlots->lowSkillCount04 = 0;
-  fieldAt20 = 0;
+  pendingDeltaSlots->highSkillCount = 0;
+  pendingDeltaSlots->mediumSkillCount = 0;
+  pendingDeltaSlots->lowSkillCount = 0;
+  consumptionRotation = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004b5e80
@@ -73,97 +73,97 @@ void TPopulationMgr::StartProductionPhase() {
   Copy(baselineSlots, productionSlots);
   Eat();
   strength = static_cast<short>(
-      productionSlots->lowSkillCount04 +
-      (productionSlots->mediumSkillCount06 + productionSlots->highSkillCount08 * 2) * 2);
-  extraAt1e = 0;
+      productionSlots->lowSkillCount +
+      (productionSlots->mediumSkillCount + productionSlots->highSkillCount * 2) * 2);
+  powerPlantOutput = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004b5ed0
 void TPopulationMgr::Eat() {
   int substitutedFoodCount = 0;
-  int starvationLoss = 0;
+  short starvationLoss = 0;
 
-  productionSlots->lowSkillCount04 =
-      static_cast<short>(productionSlots->lowSkillCount04 + pendingDeltaSlots->lowSkillCount04);
-  productionSlots->mediumSkillCount06 = static_cast<short>(productionSlots->mediumSkillCount06 +
-                                                           pendingDeltaSlots->mediumSkillCount06);
-  productionSlots->highSkillCount08 =
-      static_cast<short>(productionSlots->highSkillCount08 + pendingDeltaSlots->highSkillCount08);
+  productionSlots->lowSkillCount =
+      static_cast<short>(productionSlots->lowSkillCount + pendingDeltaSlots->lowSkillCount);
+  productionSlots->mediumSkillCount =
+      static_cast<short>(productionSlots->mediumSkillCount + pendingDeltaSlots->mediumSkillCount);
+  productionSlots->highSkillCount =
+      static_cast<short>(productionSlots->highSkillCount + pendingDeltaSlots->highSkillCount);
 
   int population = populationCount;
-  short grainRemaining = city04->cityStockGrain;
-  short fruitRemaining = city04->cityStockFruit;
+  short grainRemaining = city->stockByType[kResourceGrain];
+  short fruitRemaining = city->stockByType[kResourceFruit];
   short animalFoodRemaining =
-      static_cast<short>(city04->cityStockFish + city04->cityStockLivestock);
+      static_cast<short>(city->stockByType[kResourceFish] + city->stockByType[kResourceLivestock]);
   short unmetFoodNeed = 0;
 
-  short grainNeed = static_cast<short>((population + 1) / 2);
+  short grainNeed = (population + 1) / 2;
   if (grainRemaining < grainNeed) {
     unmetFoodNeed = static_cast<short>(grainNeed - grainRemaining);
     grainRemaining = 0;
   } else {
-    grainRemaining = static_cast<short>(grainRemaining - grainNeed);
+    grainRemaining -= grainNeed;
   }
 
-  short fruitNeed = static_cast<short>((population + 2) / 4);
+  short fruitNeed = (population + 2) / 4;
   if (fruitRemaining < fruitNeed) {
-    unmetFoodNeed = static_cast<short>(unmetFoodNeed + fruitNeed - fruitRemaining);
+    unmetFoodNeed += fruitNeed - fruitRemaining;
     fruitRemaining = 0;
   } else {
-    fruitRemaining = static_cast<short>(fruitRemaining - fruitNeed);
+    fruitRemaining -= fruitNeed;
   }
 
-  short animalFoodNeed = static_cast<short>(population / 4);
+  short animalFoodNeed = population / 4;
   if (animalFoodRemaining < animalFoodNeed) {
-    unmetFoodNeed = static_cast<short>(unmetFoodNeed + animalFoodNeed - animalFoodRemaining);
+    unmetFoodNeed += animalFoodNeed - animalFoodRemaining;
     animalFoodRemaining = 0;
   } else {
-    animalFoodRemaining = static_cast<short>(animalFoodRemaining - animalFoodNeed);
+    animalFoodRemaining -= animalFoodNeed;
   }
 
   if (unmetFoodNeed != 0) {
-    if (unmetFoodNeed < city04->cityStockCannedFoodC4) {
-      city04->cityStockCannedFoodC4 =
-          static_cast<short>(city04->cityStockCannedFoodC4 - unmetFoodNeed);
-      city04->VerifyStocks();
+    if (unmetFoodNeed < city->stockByType[kResourceFood]) {
+      city->stockByType[kResourceFood] =
+          static_cast<short>(city->stockByType[kResourceFood] - unmetFoodNeed);
+      city->VerifyStocks();
       unmetFoodNeed = 0;
     } else {
-      unmetFoodNeed = static_cast<short>(unmetFoodNeed - city04->cityStockCannedFoodC4);
-      city04->cityStockCannedFoodC4 = 0;
-      city04->VerifyStocks();
+      unmetFoodNeed -= city->stockByType[kResourceFood];
+      city->stockByType[kResourceFood] = 0;
+      city->VerifyStocks();
     }
 
     if (unmetFoodNeed != 0) {
       short deficitBeforeSubstitution = unmetFoodNeed;
       if (grainRemaining < unmetFoodNeed) {
-        unmetFoodNeed = static_cast<short>(unmetFoodNeed - grainRemaining);
+        unmetFoodNeed -= grainRemaining;
         grainRemaining = 0;
         if (fruitRemaining < unmetFoodNeed) {
-          unmetFoodNeed = static_cast<short>(unmetFoodNeed - fruitRemaining);
+          unmetFoodNeed -= fruitRemaining;
           fruitRemaining = 0;
           if (animalFoodRemaining < unmetFoodNeed) {
-            unmetFoodNeed = static_cast<short>(unmetFoodNeed - animalFoodRemaining);
+            unmetFoodNeed -= animalFoodRemaining;
             animalFoodRemaining = 0;
           } else {
-            animalFoodRemaining = static_cast<short>(animalFoodRemaining - unmetFoodNeed);
+            animalFoodRemaining -= unmetFoodNeed;
             unmetFoodNeed = 0;
           }
         } else {
-          fruitRemaining = static_cast<short>(fruitRemaining - unmetFoodNeed);
+          fruitRemaining -= unmetFoodNeed;
           unmetFoodNeed = 0;
         }
       } else {
-        grainRemaining = static_cast<short>(grainRemaining - unmetFoodNeed);
+        grainRemaining -= unmetFoodNeed;
         unmetFoodNeed = 0;
       }
       substitutedFoodCount = deficitBeforeSubstitution - unmetFoodNeed;
     }
   }
 
-  city04->cityStockGrain = grainRemaining;
-  city04->VerifyStocks();
-  city04->cityStockFruit = fruitRemaining;
-  city04->VerifyStocks();
+  city->stockByType[kResourceGrain] = grainRemaining;
+  city->VerifyStocks();
+  city->stockByType[kResourceFruit] = fruitRemaining;
+  city->VerifyStocks();
 
   if (animalFoodRemaining != 0) {
     short livestockRemaining;
@@ -176,32 +176,32 @@ void TPopulationMgr::Eat() {
       fishRemaining = livestockRemaining;
     }
 
-    if (city04->cityStockLivestock < livestockRemaining) {
-      short shift = static_cast<short>(livestockRemaining - city04->cityStockLivestock);
-      livestockRemaining = static_cast<short>(livestockRemaining - shift);
-      fishRemaining = static_cast<short>(fishRemaining + shift);
-    } else if (city04->cityStockFish < fishRemaining) {
-      short shift = static_cast<short>(fishRemaining - city04->cityStockFish);
-      fishRemaining = static_cast<short>(fishRemaining - shift);
-      livestockRemaining = static_cast<short>(livestockRemaining + shift);
+    if (city->stockByType[kResourceLivestock] < livestockRemaining) {
+      short shift = livestockRemaining - city->stockByType[kResourceLivestock];
+      livestockRemaining -= shift;
+      fishRemaining += shift;
+    } else if (city->stockByType[kResourceFish] < fishRemaining) {
+      short shift = fishRemaining - city->stockByType[kResourceFish];
+      fishRemaining -= shift;
+      livestockRemaining += shift;
     }
-    city04->cityStockLivestock = livestockRemaining;
-    city04->VerifyStocks();
-    city04->cityStockFish = fishRemaining;
-    city04->VerifyStocks();
+    city->stockByType[kResourceLivestock] = livestockRemaining;
+    city->VerifyStocks();
+    city->stockByType[kResourceFish] = fishRemaining;
+    city->VerifyStocks();
   } else {
-    city04->cityStockLivestock = 0;
-    city04->VerifyStocks();
-    city04->cityStockFish = 0;
-    city04->VerifyStocks();
+    city->stockByType[kResourceLivestock] = 0;
+    city->VerifyStocks();
+    city->stockByType[kResourceFish] = 0;
+    city->VerifyStocks();
   }
 
   if (unmetFoodNeed != 0) {
     TLaborPool* lostPopulation = new TLaborPool();
-    lostPopulation->mediumSkillCount06 = 0;
-    lostPopulation->lowSkillCount04 = 0;
-    lostPopulation->highSkillCount08 = 0;
-    baselineSlots->TransferToLowSkillFirst(lostPopulation, unmetFoodNeed);
+    lostPopulation->mediumSkillCount = 0;
+    lostPopulation->lowSkillCount = 0;
+    lostPopulation->highSkillCount = 0;
+    baselineSlots->TransferWorst(lostPopulation, unmetFoodNeed);
     lostPopulation->Free();
     populationCount = static_cast<short>(populationCount - unmetFoodNeed);
     populationCountFloat -= static_cast<float>(unmetFoodNeed);
@@ -210,11 +210,10 @@ void TPopulationMgr::Eat() {
 
   Copy(baselineSlots, productionSlots);
   if (substitutedFoodCount != 0) {
-    productionSlots->TransferToLowSkillFirst(pendingDeltaSlots,
-                                             static_cast<short>(substitutedFoodCount));
+    productionSlots->TransferWorst(pendingDeltaSlots, static_cast<short>(substitutedFoodCount));
   }
-  city04->foodSubstitutionCount06 = static_cast<short>(substitutedFoodCount);
-  city04->starvationPopulationLoss08 = static_cast<short>(starvationLoss);
+  city->foodSubstitutionCount = static_cast<short>(substitutedFoodCount);
+  city->starvationPopulationLoss = starvationLoss;
 }
 
 // FUNCTION: IMPERIALISM 0x004b6260
@@ -223,52 +222,52 @@ void TPopulationMgr::PretendToEat(short& substitutionCount, short& starvationCou
   substitutionCount = 0;
   starvationCount = 0;
 
-  TGreatPower* owner = city04->ownerNationAc;
-  short grainRemaining = owner->needTargetByType[0x11];
-  short fruitRemaining = owner->needTargetByType[0x12];
-  short animalFoodRemaining =
-      static_cast<short>(owner->needTargetByType[0x13] + owner->needTargetByType[0x14]);
+  TGreatPower* owner = city->ownerNation;
+  short grainRemaining = owner->needTargetByType[kResourceGrain];
+  short fruitRemaining = owner->needTargetByType[kResourceFruit];
+  short animalFoodRemaining = static_cast<short>(owner->needTargetByType[kResourceFish] +
+                                                 owner->needTargetByType[kResourceLivestock]);
   short unmetFoodNeed = 0;
 
-  short grainNeed = static_cast<short>((population + 1) / 2);
+  short grainNeed = (population + 1) / 2;
   if (grainRemaining < grainNeed) {
     unmetFoodNeed = static_cast<short>(grainNeed - grainRemaining);
     grainRemaining = 0;
   } else {
-    grainRemaining = static_cast<short>(grainRemaining - grainNeed);
+    grainRemaining -= grainNeed;
   }
 
-  short fruitNeed = static_cast<short>((population + 2) / 4);
+  short fruitNeed = (population + 2) / 4;
   if (fruitRemaining < fruitNeed) {
-    unmetFoodNeed = static_cast<short>(unmetFoodNeed + fruitNeed - fruitRemaining);
+    unmetFoodNeed += fruitNeed - fruitRemaining;
     fruitRemaining = 0;
   } else {
-    fruitRemaining = static_cast<short>(fruitRemaining - fruitNeed);
+    fruitRemaining -= fruitNeed;
   }
 
-  short animalFoodNeed = static_cast<short>(population / 4);
+  short animalFoodNeed = population / 4;
   if (animalFoodRemaining < animalFoodNeed) {
-    unmetFoodNeed = static_cast<short>(unmetFoodNeed + animalFoodNeed - animalFoodRemaining);
+    unmetFoodNeed += animalFoodNeed - animalFoodRemaining;
     animalFoodRemaining = 0;
   } else {
-    animalFoodRemaining = static_cast<short>(animalFoodRemaining - animalFoodNeed);
+    animalFoodRemaining -= animalFoodNeed;
   }
 
   if (unmetFoodNeed != 0) {
-    if (unmetFoodNeed < city04->cityStockCannedFoodC4) {
+    if (unmetFoodNeed < city->stockByType[kResourceFood]) {
       unmetFoodNeed = 0;
     } else {
-      unmetFoodNeed = static_cast<short>(unmetFoodNeed - city04->cityStockCannedFoodC4);
+      unmetFoodNeed -= city->stockByType[kResourceFood];
     }
 
     if (unmetFoodNeed != 0) {
       short deficitBeforeSubstitution = unmetFoodNeed;
       if (grainRemaining < unmetFoodNeed) {
-        unmetFoodNeed = static_cast<short>(unmetFoodNeed - grainRemaining);
+        unmetFoodNeed -= grainRemaining;
         if (fruitRemaining < unmetFoodNeed) {
-          unmetFoodNeed = static_cast<short>(unmetFoodNeed - fruitRemaining);
+          unmetFoodNeed -= fruitRemaining;
           if (animalFoodRemaining < unmetFoodNeed) {
-            unmetFoodNeed = static_cast<short>(unmetFoodNeed - animalFoodRemaining);
+            unmetFoodNeed -= animalFoodRemaining;
           } else {
             unmetFoodNeed = 0;
           }
@@ -313,8 +312,8 @@ float TPopulationMgr::GrowthRate() {
     return g_PopulationGrowthRateAtOrAbove400;
   }
 
-  if (city04->populationGrowthPenaltyTicks < 20) {
-    return static_cast<float>(rate - city04->populationGrowthPenaltyTicks *
+  if (city->populationGrowthPenaltyTicks < 20) {
+    return static_cast<float>(rate - city->populationGrowthPenaltyTicks *
                                          g_PopulationGrowthPenaltyPerRetry);
   }
   return static_cast<float>(rate - g_PopulationGrowthMaximumRetryPenalty);
@@ -322,14 +321,14 @@ float TPopulationMgr::GrowthRate() {
 
 // FUNCTION: IMPERIALISM 0x004b64c0
 short* TPopulationMgr::PredictedNeeds() {
-  int skilledPopulation = baselineSlots->mediumSkillCount06 + baselineSlots->highSkillCount08;
+  int skilledPopulation = baselineSlots->mediumSkillCount + baselineSlots->highSkillCount;
   short rotationCounts[4];
   rotationCounts[0] = 0;
   rotationCounts[1] = 0;
   rotationCounts[2] = 0;
 
-  short cycles = static_cast<short>(skilledPopulation / 10);
-  short rotation = fieldAt20;
+  short cycles = skilledPopulation / 10;
+  short rotation = consumptionRotation;
   while (cycles != 0) {
     ++rotationCounts[rotation];
     rotation = rotation == 3 ? 0 : static_cast<short>(rotation + 1);
@@ -337,30 +336,31 @@ short* TPopulationMgr::PredictedNeeds() {
   }
 
   for (int i = 0; i < 3; ++i) {
-    predictedNeedByResource22[g_cityPredictedNeedResetResourceIds[i]] = 0;
+    predictedNeedByResource[g_cityPredictedNeedResetResourceIds[i]] = 0;
   }
 
   short supportedPopulation =
-      static_cast<short>(populationCount + city04->trailingOrderSlots[9]->quantity);
-  predictedNeedByResource22[17] = static_cast<short>((supportedPopulation + 1) / 2);
-  predictedNeedByResource22[18] = static_cast<short>((supportedPopulation + 2) / 4);
-  predictedNeedByResource22[20] = static_cast<short>(supportedPopulation / 4);
-  return predictedNeedByResource22;
+      static_cast<short>(populationCount + city->trailingOrderSlots[9]->quantity);
+  predictedNeedByResource[17] = static_cast<short>((supportedPopulation + 1) / 2);
+  predictedNeedByResource[18] = static_cast<short>((supportedPopulation + 2) / 4);
+  predictedNeedByResource[20] = static_cast<short>(supportedPopulation / 4);
+  return predictedNeedByResource;
 }
 
 // FUNCTION: IMPERIALISM 0x004b65b0
-char TPopulationMgr::Strike() {
+bool TPopulationMgr::Strike() {
   bool shortage = false;
-  int skilledPopulation = baselineSlots->mediumSkillCount06 + baselineSlots->highSkillCount08;
+  int skilledPopulation = baselineSlots->mediumSkillCount + baselineSlots->highSkillCount;
   short consumptionByResource[4];
   consumptionByResource[0] = 0;
   consumptionByResource[1] = 0;
   consumptionByResource[2] = 0;
 
-  short cycles = static_cast<short>(skilledPopulation / 10);
+  short cycles = skilledPopulation / 10;
   while (cycles != 0) {
-    ++consumptionByResource[fieldAt20];
-    fieldAt20 = fieldAt20 == 3 ? 0 : static_cast<short>(fieldAt20 + 1);
+    ++consumptionByResource[consumptionRotation];
+    consumptionRotation =
+        consumptionRotation == 3 ? 0 : static_cast<short>(consumptionRotation + 1);
     --cycles;
   }
 
@@ -368,14 +368,14 @@ char TPopulationMgr::Strike() {
   for (resourceIndex = 0; resourceIndex < 3; ++resourceIndex) {
     short resourceType = g_cityPredictedNeedResetResourceIds[resourceIndex];
     short amount = consumptionByResource[resourceIndex];
-    if (city04->CityStockByType(resourceType) < amount) {
-      city04->CityStockByType(resourceType) = 0;
-      city04->VerifyStocks();
+    if (city->stockByType[resourceType] < amount) {
+      city->stockByType[resourceType] = 0;
+      city->VerifyStocks();
       shortage = true;
     } else {
-      city04->CityStockByType(resourceType) =
-          static_cast<short>(city04->CityStockByType(resourceType) - amount);
-      city04->VerifyStocks();
+      city->stockByType[resourceType] =
+          static_cast<short>(city->stockByType[resourceType] - amount);
+      city->VerifyStocks();
     }
   }
   return shortage;
@@ -386,56 +386,56 @@ void TPopulationMgr::RemovePopulation(short startingSkillBand, short amount) {
   short remaining = amount;
 
   if (startingSkillBand == 1) {
-    short available = baselineSlots->lowSkillCount04;
+    short available = baselineSlots->lowSkillCount;
     if (remaining <= available) {
-      baselineSlots->lowSkillCount04 = static_cast<short>(available - remaining);
-      productionSlots->lowSkillCount04 =
-          static_cast<short>(productionSlots->lowSkillCount04 - remaining);
+      baselineSlots->lowSkillCount = static_cast<short>(available - remaining);
+      productionSlots->lowSkillCount =
+          static_cast<short>(productionSlots->lowSkillCount - remaining);
       strength = static_cast<short>(strength - remaining);
       remaining = 0;
     } else {
-      remaining = static_cast<short>(remaining - available);
-      baselineSlots->lowSkillCount04 = 0;
-      productionSlots->lowSkillCount04 = 0;
+      remaining -= available;
+      baselineSlots->lowSkillCount = 0;
+      productionSlots->lowSkillCount = 0;
       startingSkillBand = 2;
       strength = static_cast<short>(strength - remaining);
     }
   }
 
   if (startingSkillBand == 2) {
-    short available = baselineSlots->mediumSkillCount06;
+    short available = baselineSlots->mediumSkillCount;
     if (remaining <= available) {
-      baselineSlots->mediumSkillCount06 = static_cast<short>(available - remaining);
-      productionSlots->mediumSkillCount06 =
-          static_cast<short>(productionSlots->mediumSkillCount06 - remaining);
+      baselineSlots->mediumSkillCount = static_cast<short>(available - remaining);
+      productionSlots->mediumSkillCount =
+          static_cast<short>(productionSlots->mediumSkillCount - remaining);
       strength = static_cast<short>(strength - remaining * 2);
       remaining = 0;
     } else {
-      remaining = static_cast<short>(remaining - available);
-      baselineSlots->mediumSkillCount06 = 0;
-      productionSlots->mediumSkillCount06 = 0;
+      remaining -= available;
+      baselineSlots->mediumSkillCount = 0;
+      productionSlots->mediumSkillCount = 0;
       startingSkillBand = 4;
       strength = static_cast<short>(strength - remaining * 2);
     }
   }
 
   if (startingSkillBand == 4) {
-    short available = baselineSlots->highSkillCount08;
+    short available = baselineSlots->highSkillCount;
     if (remaining <= available) {
-      baselineSlots->highSkillCount08 = static_cast<short>(available - remaining);
-      productionSlots->highSkillCount08 =
-          static_cast<short>(productionSlots->highSkillCount08 - remaining);
+      baselineSlots->highSkillCount = static_cast<short>(available - remaining);
+      productionSlots->highSkillCount =
+          static_cast<short>(productionSlots->highSkillCount - remaining);
       strength = static_cast<short>(strength - remaining * 4);
       remaining = 0;
     } else {
-      remaining = static_cast<short>(remaining - available);
-      baselineSlots->highSkillCount08 = 0;
-      productionSlots->highSkillCount08 = 0;
+      remaining -= available;
+      baselineSlots->highSkillCount = 0;
+      productionSlots->highSkillCount = 0;
       strength = static_cast<short>(strength - remaining * 4);
     }
   }
 
-  short removed = static_cast<short>(amount - remaining);
+  short removed = amount - remaining;
   populationCount = static_cast<short>(populationCount - removed);
   populationCountFloat -= static_cast<float>(removed);
 }
@@ -444,18 +444,16 @@ void TPopulationMgr::RemovePopulation(short startingSkillBand, short amount) {
 void TPopulationMgr::MakeUnavailable(short skillBand, short amount) {
   switch (skillBand) {
   case 1:
-    productionSlots->lowSkillCount04 =
-        static_cast<short>(productionSlots->lowSkillCount04 - amount);
+    productionSlots->lowSkillCount = static_cast<short>(productionSlots->lowSkillCount - amount);
     strength = static_cast<short>(strength - amount);
     break;
   case 2:
-    productionSlots->mediumSkillCount06 =
-        static_cast<short>(productionSlots->mediumSkillCount06 - amount);
+    productionSlots->mediumSkillCount =
+        static_cast<short>(productionSlots->mediumSkillCount - amount);
     strength = static_cast<short>(strength - amount * 2);
     break;
   case 4:
-    productionSlots->highSkillCount08 =
-        static_cast<short>(productionSlots->highSkillCount08 - amount);
+    productionSlots->highSkillCount = static_cast<short>(productionSlots->highSkillCount - amount);
     strength = static_cast<short>(strength - amount * 4);
     break;
   }
@@ -466,9 +464,9 @@ void TPopulationMgr::WriteTo(TStream* stream) {
   TObject::WriteTo(stream);
   stream->WriteBytes(&populationCount, 2);
   stream->WriteBytes(&strength, 2);
-  stream->WriteBytes(&extraAt1e, 2);
-  stream->WriteBytes(&fieldAt20, 2);
-  stream->WriteBytes(predictedNeedByResource22, sizeof(predictedNeedByResource22));
+  stream->WriteBytes(&powerPlantOutput, 2);
+  stream->WriteBytes(&consumptionRotation, 2);
+  stream->WriteBytes(predictedNeedByResource, sizeof(predictedNeedByResource));
   stream->WriteBytes(&populationCountFloat, 4);
   baselineSlots->WriteTo(stream);
   productionSlots->WriteTo(stream);
@@ -480,9 +478,9 @@ void TPopulationMgr::ReadFrom(TStream* stream) {
   TObject::ReadFrom(stream);
   stream->ReadBytes(&populationCount, 2);
   stream->ReadBytes(&strength, 2);
-  stream->ReadBytes(&extraAt1e, 2);
-  stream->ReadBytes(&fieldAt20, 2);
-  stream->ReadBytes(predictedNeedByResource22, sizeof(predictedNeedByResource22));
+  stream->ReadBytes(&powerPlantOutput, 2);
+  stream->ReadBytes(&consumptionRotation, 2);
+  stream->ReadBytes(predictedNeedByResource, sizeof(predictedNeedByResource));
   stream->ReadBytes(&populationCountFloat, 4);
   baselineSlots->ReadFrom(stream);
   productionSlots->ReadFrom(stream);
@@ -508,15 +506,15 @@ void TPopulationMgr::Free() {
 
 // FUNCTION: IMPERIALISM 0x004b6a00
 void TPopulationMgr::AddUntrained(short count) {
-  baselineSlots->lowSkillCount04 = baselineSlots->lowSkillCount04 + count;
-  productionSlots->lowSkillCount04 = productionSlots->lowSkillCount04 + count;
-  populationCount = populationCount + count;
+  baselineSlots->lowSkillCount += count;
+  productionSlots->lowSkillCount += count;
+  populationCount += count;
 }
 
 // FUNCTION: IMPERIALISM 0x004b6a30
 void TPopulationMgr::AddExpert(short count) {
-  baselineSlots->highSkillCount08 = baselineSlots->highSkillCount08 + count;
-  productionSlots->highSkillCount08 = productionSlots->highSkillCount08 + count;
-  populationCount = populationCount + count;
+  baselineSlots->highSkillCount += count;
+  productionSlots->highSkillCount += count;
+  populationCount += count;
   strength = static_cast<short>(strength + count * 4);
 }

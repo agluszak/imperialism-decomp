@@ -8,14 +8,15 @@
 #include "game/gfx/ui_invalidation_guard.h"
 
 IMPLEMENT_DYNCREATE(TStream, TObject)
+
 // FUNCTION: IMPERIALISM 0x00488a80
-char TStream::IsAtEnd() {
+bool TStream::AtEnd() {
   int position = GetPosition();
   return position >= GetLength();
 }
 
 // FUNCTION: IMPERIALISM 0x00488ab0
-void TStream::Free() { // slot 0x1c override
+void TStream::Free() {
   delete this;
 }
 
@@ -32,7 +33,7 @@ int TStream::GetLength() {
 // FUNCTION: IMPERIALISM 0x00488b10
 int TStream::AssertMcAppStreamLine304(int) {
   if (g_streamLine304AssertGuard == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag("D:\\Ambit\\McAppStream.cpp", 0x130);
+    ReportAssertionFailure("D:\\Ambit\\McAppStream.cpp", 0x130);
   }
   return 0;
 }
@@ -78,19 +79,17 @@ int TStream::ReadLong() {
 
 // FUNCTION: IMPERIALISM 0x00488c50
 void TStream::ReadSharedString(CString* dest, int maxLen) {
-  (void)maxLen;
-  int length = this->ReadInteger();
+  int length = ReadInteger();
   char* buffer = dest->GetBuffer(length + 1);
-  this->ReadBytes(buffer, length);
+  ReadBytes(buffer, length);
   buffer[length] = 0;
   dest->ReleaseBuffer(-1);
 }
 
 // FUNCTION: IMPERIALISM 0x00488ca0
 void TStream::ReadString(void* buffer, int maxLen) {
-  (void)maxLen;
-  int length = this->ReadInteger();
-  this->ReadBytes(buffer, length);
+  int length = ReadInteger();
+  ReadBytes(buffer, length);
   static_cast<char*>(buffer)[length] = 0;
 }
 
@@ -108,12 +107,12 @@ void TStream::ReadRect(void* out) {
 
 // FUNCTION: IMPERIALISM 0x00488d40
 void TStream::ReadVRect(void* out) {
-  ReadBytes(out, 0x10);
+  ReadBytes(out, 16);
 }
 
 // FUNCTION: IMPERIALISM 0x00488d60
 void TStream::ReadUnclassified16ByteRecord(void* out) {
-  ReadBytes(out, 0x10);
+  ReadBytes(out, 16);
 }
 
 // FUNCTION: IMPERIALISM 0x00488d80
@@ -140,7 +139,7 @@ void TStream::ReadWordAlign() {
 // FUNCTION: IMPERIALISM 0x00488e00
 void TStream::AssertMcAppStreamLine596(int, int) {
   if (g_streamLine596AssertGuard == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag("D:\\Ambit\\McAppStream.cpp", 0x254);
+    ReportAssertionFailure("D:\\Ambit\\McAppStream.cpp", 0x254);
   }
 }
 
@@ -170,11 +169,7 @@ void TStream::WriteCharacter(short value) {
   WriteBytes(characterBytes + 1, 1);
 }
 
-// ---------------------------------------------------------------------------
-// Typed read/write accessors: each delegates to a primitive vtable slot
-// (ReadBytes @0x3c / WriteBytes @0x78). Default implementations on the
-// base, inherited by every concrete stream.
-// ---------------------------------------------------------------------------
+// Typed accessors built on ReadBytes/WriteBytes.
 
 // FUNCTION: IMPERIALISM 0x00488ef0
 void TStream::WriteInteger(short count) {
@@ -198,12 +193,12 @@ void TStream::WriteRect(void* data) {
 
 // FUNCTION: IMPERIALISM 0x00488f70
 void TStream::WriteVRect(void* data) {
-  WriteBytes(data, 0x10);
+  WriteBytes(data, 16);
 }
 
 // FUNCTION: IMPERIALISM 0x00488f90
 void TStream::WriteUnclassified16ByteRecord(void* data) {
-  WriteBytes(data, 0x10);
+  WriteBytes(data, 16);
 }
 
 // FUNCTION: IMPERIALISM 0x00488fb0
@@ -227,20 +222,20 @@ void TStream::WriteWordAlign() {
 // FUNCTION: IMPERIALISM 0x00489030
 void TStream::WriteSharedString(CString* sharedString) {
   int length = sharedString->GetLength();
-  this->WriteInteger(length);
-  this->WriteBytes(static_cast<LPCSTR>(*sharedString), length);
+  WriteInteger(length);
+  WriteBytes(static_cast<LPCSTR>(*sharedString), length);
 }
 
 // FUNCTION: IMPERIALISM 0x00489070
 void TStream::WriteString(char* text) {
   unsigned int length = strlen(text);
-  this->WriteInteger(length);
-  this->WriteBytes(text, length);
+  WriteInteger(length);
+  WriteBytes(text, length);
 }
 
 // FUNCTION: IMPERIALISM 0x00489980
-char TStream::ReadObject(void*) {
-  return 0;
+bool TStream::ReadObject(void*) {
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x004899a0

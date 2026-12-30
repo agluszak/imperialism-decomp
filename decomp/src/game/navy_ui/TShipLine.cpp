@@ -20,28 +20,28 @@ IMPLEMENT_DYNCREATE(TShipLine, TLineData)
 void TShipLine::IShipLine(short rowArg, short colArg, int* bounds,
                           TMapOrderChildLinkNode* childLink, TTaskForce* force) {
   ILineData(rowArg, colArg, bounds);
-  childLink14 = childLink;
+  this->childLink = childLink;
   TShip* ship = childLink->payload;
-  taskForce18 = force;
-  shipNode10 = ship;
+  taskForce = force;
+  shipNode = ship;
 }
 
 // FUNCTION: IMPERIALISM 0x00565100
 void TShipLine::InstallViews(TView* panel, int* offsetLayout) {
   TShipView* shipView = new TShipView();
   shipView->InitializeUiResourceEntryFrameAndParent(0, panel, offsetLayout, &layoutWidth, 5, 5, 0);
-  shipView->shipNode60 = shipNode10;
-  shipView->field64 = taskForce18;
+  shipView->shipNode = shipNode;
+  shipView->taskForce = taskForce;
 
   int checkboxOffset[2] = {0, 0};
   int checkboxSize[2] = {0x50, 0x2d};
-  int atlasOffset = g_ShipRosterAtlasHorizontalOffsetByResourceType_006985E8[shipNode10->type];
+  int atlasOffset = g_ShipRosterAtlasHorizontalOffsetByResourceType[shipNode->type];
   TArmyCheckBox* checkbox =
       new TArmyCheckBox(shipView, checkboxOffset, checkboxSize, 5, 5,
                         static_cast<TMilitaryPageView*>(panel)->primaryUnitAtlas, atlasOffset);
   checkbox->controlTag = kControlTagChec; // 'chec'
-  checkbox->eventNumber60 = 4;
-  checkbox->SetState(childLink14->active, static_cast<unsigned char>(0));
+  checkbox->eventNumber = 4;
+  checkbox->SetState(childLink->active, static_cast<unsigned char>(0));
 
   int nameOffset[2] = {0x40, 0};
   int nameSize[2] = {0x80, 0x18};

@@ -34,8 +34,8 @@ void PlayDefaultMessageBeep(...) {
 }
 
 // FUNCTION: IMPERIALISM 0x00497230
-GlobalViewportRectDefaultsRecord** InitializeGlobalRectDefaultsIfUninitialized() {
-  if (g_pGlobalViewportRectDefaultsRecord == nullptr) {
+GlobalViewportRectDefaultsRecord** InitializeDefaultRects() {
+  if (g_pGlobalViewportRectDefaultsRecord == NULL) {
     register int viewportHeight = 0x1e0;
     register int zero = 0;
     register int viewportWidth = 0x280;
@@ -50,8 +50,7 @@ GlobalViewportRectDefaultsRecord** InitializeGlobalRectDefaultsIfUninitialized()
 }
 
 // FUNCTION: IMPERIALISM 0x004972a0
-int InitializeTurnOrderNavigationDialogByViewportSize_Impl(int arg) {
-  (void)arg;
+int InitializeTurnOrderDialog(int arg) {
   return 0;
 }
 
@@ -59,8 +58,8 @@ IMPLEMENT_DYNCREATE(TDisplayMgr, TObject)
 
 // FUNCTION: IMPERIALISM 0x004fe7a0
 TDisplayMgr::TDisplayMgr()
-    : TObject(), activeDialog(0), viewportMetric(8), dialogActiveFlag(0), field0c(0),
-      eventCode0e(0), field18(0), clipSnapshotEvent(0), field1e(0), turnOrderList(0) {
+    : activeDialog(0), viewportMetric(8), dialogActiveFlag(0), field0c(0), eventCode(0),
+      gworldFlags(0), clipSnapshotEvent(0), field1e(0), turnOrderList(0) {
   hiliteColor.rgbBlue = 0;
   hiliteColor.rgbGreen = 0;
   hiliteColor.rgbRed = 0;
@@ -81,7 +80,7 @@ void TDisplayMgr::IDisplayMgr() {
     turnOrderList = 0;
   } else {
     turnOrderList = list;
-    list->recordSize14 = 4;
+    list->recordSize = 4;
   }
 
   dialogActiveFlag = 0;
@@ -93,28 +92,26 @@ void TDisplayMgr::IDisplayMgr() {
   fontName = g_szUiFontLiteralPalatino;
   g_cstrUiFontPalatino = fontName;
 
-  GlobalViewportRectDefaultsRecord** rectDefaultsHandle =
-      InitializeGlobalRectDefaultsIfUninitialized();
+  GlobalViewportRectDefaultsRecord** rectDefaultsHandle = InitializeDefaultRects();
   GlobalViewportRectDefaultsRecord* rectRecord = *rectDefaultsHandle;
   RECT viewportRect;
   CopyRect(&viewportRect, &rectRecord->viewportBounds);
   int width = rectRecord->viewportBounds.right - rectRecord->viewportBounds.left;
   int height = rectRecord->viewportBounds.bottom - rectRecord->viewportBounds.top;
   if (width < 0x281 && height < 0x1e1) {
-    eventCode0e = kTurnEventSphereWindow;
+    eventCode = kTurnEventSphereWindow;
   } else {
-    eventCode0e = kTurnEventMoveableMainWindow;
+    eventCode = kTurnEventMoveableMainWindow;
   }
 
   SetMenuHeight(0);
 
-  TView* dialogRoot =
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(DecodeTurnEventCode(eventCode0e));
+  TView* dialogRoot = g_pAssetMgr->GetDialog(DecodeTurnEventCode(eventCode));
   if (dialogRoot == 0) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UDisplayMgr.cpp", 0xb0);
   }
   activeDialog = dialogRoot;
-  field18 = InitializeTurnOrderNavigationDialogByViewportSize_Impl(0x80);
+  gworldFlags = InitializeTurnOrderDialog(0x80);
   ExamineGWorld();
 }
 
@@ -129,10 +126,10 @@ void TDisplayMgr::Free() {
 // FUNCTION: IMPERIALISM 0x004feab0
 void TDisplayMgr::MakeNewGWorld(TQuickDrawSurfaceContext*& outContext, short bitDepth,
                                 const RECT& bounds) {
-  short result = NewGWorld(&outContext, bitDepth, &bounds, field18, 0, 0);
+  short result = NewGWorld(&outContext, bitDepth, &bounds, gworldFlags, 0, 0);
   if (result != 0) {
-    NewGWorld(&outContext, bitDepth, &bounds, field18, 0, 0);
-    NewGWorld(&outContext, bitDepth, &bounds, field18, 0, 0);
+    NewGWorld(&outContext, bitDepth, &bounds, gworldFlags, 0, 0);
+    NewGWorld(&outContext, bitDepth, &bounds, gworldFlags, 0, 0);
   }
 }
 
@@ -162,14 +159,14 @@ void TDisplayMgr::AboutToLoseControl(unsigned char) {
 // FUNCTION: IMPERIALISM 0x004fec20
 void TDisplayMgr::CloseBooks() {
   if (g_nUiInvalidationAssertFlagLine471 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag("D:\\Ambit\\Cross\\UDisplayMgr.cpp", 0x1d7);
+    ReportAssertionFailure("D:\\Ambit\\Cross\\UDisplayMgr.cpp", 0x1d7);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004fec50
 void TDisplayMgr::DismissTouchyFloaters(TToolboxEvent*) {
   if (g_nUiInvalidationAssertFlagLine495 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag("D:\\Ambit\\Cross\\UDisplayMgr.cpp", 0x1ef);
+    ReportAssertionFailure("D:\\Ambit\\Cross\\UDisplayMgr.cpp", 0x1ef);
   }
 }
 
@@ -195,9 +192,9 @@ void TDisplayMgr::SetMenuHeight(unsigned char) {}
 void TDisplayMgr::SetBitDepth(unsigned char bitDepth) {
   if (dialogActiveFlag != 0) {
     if (bitDepth != 0) {
-      TemporarilyClearAndRestoreUiInvalidationFlag("D:\\Ambit\\Cross\\UDisplayMgr.cpp", 0x266);
+      ReportAssertionFailure("D:\\Ambit\\Cross\\UDisplayMgr.cpp", 0x266);
     } else {
-      TemporarilyClearAndRestoreUiInvalidationFlag("D:\\Ambit\\Cross\\UDisplayMgr.cpp", 0x268);
+      ReportAssertionFailure("D:\\Ambit\\Cross\\UDisplayMgr.cpp", 0x268);
     }
   }
 }
@@ -216,7 +213,7 @@ void TDisplayMgr::UpdateTheGWorld(short eventCode) {
   SetGWorld(g_pPrimaryRenderSurfaceContext, savedFlags);
   LockPixels(GetGWorldPixMap(g_pPrimaryRenderSurfaceContext));
 
-  TView* mainControl = activeDialog->ResolveControlByTag(kControlTagMain);
+  TView* mainControl = activeDialog->FindSubView(kControlTagMain);
   if (mainControl == 0) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UDisplayMgr.cpp", 0x28a);
     return;
@@ -224,7 +221,7 @@ void TDisplayMgr::UpdateTheGWorld(short eventCode) {
 
   TView* mainView = mainControl;
   CRect queryBounds;
-  mainView->QueryBounds(&queryBounds);
+  mainView->GetFrame(&queryBounds);
 
   RECT clipRect;
   clipRect.left = queryBounds.left;
@@ -258,8 +255,8 @@ void TDisplayMgr::CloseFloaters() {
   TWindow* window = static_cast<TWindow*>(cursor.FirstWindow());
   while (cursor.More() != 0) {
     if (window != 0) {
-      if (window->IsActionable() && window->controlValue3c == kClass99WindowId) {
-        if (window->IsModal() != 0) {
+      if (window->IsActionable() && window->controlValue == kClass99WindowId) {
+        if (window->IsModal()) {
           window->Dismiss(kControlTagOkok, true);
         } else {
           window->CloseAndFree();

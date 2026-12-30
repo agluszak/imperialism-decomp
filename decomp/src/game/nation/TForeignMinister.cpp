@@ -1,3 +1,4 @@
+#include "game/nation_domain_types.h"
 #include "game/diplomacy_domain_types.h"
 #include "game/resource_domain_types.h"
 #include "game/nation/TForeignMinister.h"
@@ -22,7 +23,7 @@
 
 #include <stdlib.h>
 
-static const short kNoInteriorBidResource = static_cast<short>(0xfff6);
+static const short kNoInteriorBidResource = -10;
 
 namespace {
 
@@ -48,22 +49,22 @@ IMPLEMENT_DYNCREATE(TForeignMinister, TMinister)
 
 // FUNCTION: IMPERIALISM 0x0052f070
 TForeignMinister::TForeignMinister() : TMinister() {
-  memset(tradePartnerEnabled49, 1, sizeof(tradePartnerEnabled49));
+  memset(tradePartnerEnabled, 1, sizeof(tradePartnerEnabled));
   memset(developmentGrantByNation, 0, sizeof(developmentGrantByNation));
-  capabilityFlag16 = 0;
+  specialOfferQuota = 0;
   field48 = 0;
   tradeBidRefreshInterval = 5;
-  interiorOrderKind1c = 2;
+  interiorOrderKind = 2;
 }
 
 // FUNCTION: IMPERIALISM 0x0052f130
 void TForeignMinister::IForeignMinister(TGreatPower* owner) {
-  this->IMinister(owner);
-  interiorBidResource10 = kNoInteriorBidResource;
+  IMinister(owner);
+  interiorBidResource = kNoInteriorBidResource;
   interiorBidAmount = 0;
-  capabilityFlag14 = 0;
+  priceCheckPending = 0;
   diplomacyPhaseCounter = 0;
-  memset(purchasePriorityByResource1e, 0, sizeof(purchasePriorityByResource1e));
+  memset(purchasePriorityByResource, 0, sizeof(purchasePriorityByResource));
   for (int i = 0; i < 4; ++i) {
     preferredResourceSlots[i] = kNoInteriorBidResource;
   }
@@ -71,24 +72,23 @@ void TForeignMinister::IForeignMinister(TGreatPower* owner) {
 
 // FUNCTION: IMPERIALISM 0x0052f180
 void TForeignMinister::ReadFrom(TStream* stream) {
-  TObject::ReadFrom(stream);
-  stream->ReadBytes(&skillIndex, 2);
-  stream->ReadBytes(&interiorBidResource10, 2);
+  TMinister::ReadFrom(stream);
+  stream->ReadBytes(&interiorBidResource, 2);
   stream->ReadBytes(&interiorBidAmount, 2);
-  stream->ReadBytes(&capabilityFlag14, 2);
-  stream->ReadBytes(&capabilityFlag16, 2);
+  stream->ReadBytes(&priceCheckPending, 2);
+  stream->ReadBytes(&specialOfferQuota, 2);
   stream->ReadBytes(&diplomacyPhaseCounter, 2);
   stream->ReadBytes(&tradeBidRefreshInterval, 2);
-  stream->ReadBytes(&interiorOrderKind1c, 2);
-  stream->ReadBytes(purchasePriorityByResource1e, sizeof(purchasePriorityByResource1e));
-  SwapShortArrayBytes(purchasePriorityByResource1e, 0x11);
+  stream->ReadBytes(&interiorOrderKind, 2);
+  stream->ReadBytes(purchasePriorityByResource, sizeof(purchasePriorityByResource));
+  SwapShortArrayBytes(purchasePriorityByResource, 17);
   stream->ReadBytes(preferredResourceSlots, sizeof(preferredResourceSlots));
   SwapShortArrayBytes(preferredResourceSlots, 4);
   stream->ReadBytes(&field48, 1);
-  stream->ReadBytes(tradePartnerEnabled49, sizeof(tradePartnerEnabled49));
+  stream->ReadBytes(tradePartnerEnabled, sizeof(tradePartnerEnabled));
   if (g_nSaveFormatVersion >= 0x15) {
     stream->ReadBytes(developmentGrantByNation, sizeof(developmentGrantByNation));
-    SwapShortArrayBytes(developmentGrantByNation, 0x17);
+    SwapShortArrayBytes(developmentGrantByNation, 23);
   }
 }
 
@@ -96,72 +96,69 @@ void TForeignMinister::ReadFrom(TStream* stream) {
 void TForeignMinister::WriteTo(TStream* stream) {
   TObject::WriteTo(stream);
   stream->WriteBytes(&skillIndex, 2);
-  stream->WriteBytes(&interiorBidResource10, 2);
+  stream->WriteBytes(&interiorBidResource, 2);
   stream->WriteBytes(&interiorBidAmount, 2);
-  stream->WriteBytes(&capabilityFlag14, 2);
-  stream->WriteBytes(&capabilityFlag16, 2);
+  stream->WriteBytes(&priceCheckPending, 2);
+  stream->WriteBytes(&specialOfferQuota, 2);
   stream->WriteBytes(&diplomacyPhaseCounter, 2);
   stream->WriteBytes(&tradeBidRefreshInterval, 2);
-  stream->WriteBytes(&interiorOrderKind1c, 2);
-  WriteShortArrayElems(stream, purchasePriorityByResource1e, 0x11);
+  stream->WriteBytes(&interiorOrderKind, 2);
+  WriteShortArrayElems(stream, purchasePriorityByResource, 17);
   WriteShortArrayElems(stream, preferredResourceSlots, 4);
   stream->WriteBytes(&field48, 1);
-  stream->WriteBytes(tradePartnerEnabled49, sizeof(tradePartnerEnabled49));
-  WriteShortArrayElems(stream, developmentGrantByNation, 0x17);
+  stream->WriteBytes(tradePartnerEnabled, sizeof(tradePartnerEnabled));
+  WriteShortArrayElems(stream, developmentGrantByNation, 23);
 }
 
 // FUNCTION: IMPERIALISM 0x0052f430
 short TForeignMinister::GetRankingCriterionForGP(short nationSlot) {
   short relationTotal = 0;
-  for (short otherNation = 0; otherNation < 0x17; ++otherNation) {
+  for (short otherNation = 0; otherNation < kNationSlotCount; ++otherNation) {
     if (otherNation != nationSlot && g_apTerrainTypeDescriptorTable[otherNation] != 0) {
       relationTotal = static_cast<short>(
-          relationTotal +
-          g_pDiplomacyTurnStateManager
-              ->relationStandingScores[nationSlot * kNationSlotCount + otherNation]);
+          relationTotal + g_pDiplomacyTurnStateManager->GetRelationship(nationSlot, otherNation));
     }
   }
-  return static_cast<short>(relationTotal / (g_pSimMgr->GetNumCountries() - 1));
+  return relationTotal / (g_pSimMgr->GetNumCountries() - 1);
 }
 
 // FUNCTION: IMPERIALISM 0x0052f4b0
 void TForeignMinister::InitializeTradeStatus() {
-  memset(this->tradePartnerEnabled49, 1, 7);
-  TGreatPower* ownerGP = this->greatPower;
-  this->capabilityFlag16 = 0;
-  if (ownerGP->treasuryValue10 < 0) {
-    this->capabilityFlag14 = 1;
+  memset(tradePartnerEnabled, 1, 7);
+  TGreatPower* ownerGP = greatPower;
+  specialOfferQuota = 0;
+  if (ownerGP->treasuryValue < 0) {
+    priceCheckPending = 1;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0052f4f0
 void TForeignMinister::PleaseBuy(short index, short delta) {
-  purchasePriorityByResource1e[index] =
-      static_cast<short>(purchasePriorityByResource1e[index] + delta);
+  purchasePriorityByResource[index] = static_cast<short>(purchasePriorityByResource[index] + delta);
 }
 
 // FUNCTION: IMPERIALISM 0x0052f520
 void TForeignMinister::PriceCheck() {
-  this->capabilityFlag14 = 1;
+  priceCheckPending = 1;
 }
 
 // FUNCTION: IMPERIALISM 0x0052f540
 void TForeignMinister::SetInteriorMinisterBid(short primary, short secondary) {
-  this->interiorBidResource10 = primary;
-  this->interiorBidAmount = secondary;
+  interiorBidResource = primary;
+  interiorBidAmount = secondary;
 }
 
 // FUNCTION: IMPERIALISM 0x0052f570
 void TForeignMinister::SetBuyPriorities() {
   TIndexAndRankList* priorities = new TIndexAndRankList();
-  priorities->recordSize14 = sizeof(MinisterPriorityEntry);
+  priorities->recordSize = sizeof(MinisterPriorityEntry);
 
   for (short resourceCode = 0; resourceCode < kResourceManufacturedEnd; ++resourceCode) {
-    if (purchasePriorityByResource1e[resourceCode] != 0) {
+    if (purchasePriorityByResource[resourceCode] != 0) {
       MinisterPriorityEntry entry;
       entry.resourceCode = resourceCode;
-      entry.priority = static_cast<short>(purchasePriorityByResource1e[resourceCode] + 1);
-      priorities->InsertCopiedRecordSortedByComparator(&entry);
+      entry.priority = static_cast<short>(purchasePriorityByResource[resourceCode] + 1);
+      priorities->Insert(&entry);
     }
   }
 
@@ -179,7 +176,7 @@ void TForeignMinister::SetBuyPriorities() {
       MinisterPriorityEntry entry;
       entry.resourceCode = preferredResourceSlots[preferenceIndex];
       entry.priority = 1;
-      priorities->InsertCopiedRecordSortedByComparator(&entry);
+      priorities->Insert(&entry);
     }
   }
 
@@ -188,19 +185,19 @@ void TForeignMinister::SetBuyPriorities() {
         priorities->GetPtrListEntryByOneBasedIndex(selectedIndex + 1));
     preferredResourceSlots[selectedIndex] = entry->resourceCode;
   }
-  priorities->ReleasePtrList();
+  priorities->FreeList();
 }
 
 // FUNCTION: IMPERIALISM 0x0052f730
 int TForeignMinister::WeNeedMoney() {
   // The original reloads the owner (this->greatPower) once per comparison.
-  TGreatPower* gp = this->greatPower;
+  TGreatPower* gp = greatPower;
   short cap = gp->merchantCapacity;
   if (gp->GetStockpile(kResourceClothing) < cap) {
-    gp = this->greatPower;
+    gp = greatPower;
     cap = gp->merchantCapacity;
     if (gp->GetStockpile(kResourceFurniture) < cap) {
-      gp = this->greatPower;
+      gp = greatPower;
       cap = gp->merchantCapacity;
       if (gp->GetStockpile(kResourceHardware) < cap) {
         return 0;
@@ -212,21 +209,21 @@ int TForeignMinister::WeNeedMoney() {
 
 // FUNCTION: IMPERIALISM 0x0052f7b0
 void TForeignMinister::ArrangeMaterialsOffers() {
-  TGreatPower* owner = this->greatPower;
+  TGreatPower* owner = greatPower;
 
-  if (interiorBidResource10 != kNoInteriorBidResource) {
+  if (interiorBidResource != kNoInteriorBidResource) {
     TSortedByRelationshipList* relationshipList = new TSortedByRelationshipList();
     relationshipList->ISortedByRelationshipList();
     g_pDiplomacyTurnStateManager->BuildRelationshipList(owner->nationSlot, 1, relationshipList);
     short* nationSlotPtr = static_cast<short*>(
         relationshipList->GetPtrListEntryByOneBasedIndex(relationshipList->GetSize()));
-    g_apNationStates[*nationSlotPtr]->SetTradeOffersFor(interiorBidResource10, owner->nationSlot);
+    g_apNationStates[*nationSlotPtr]->SetTradeOffersFor(interiorBidResource, owner->nationSlot);
     if (relationshipList != 0) {
-      relationshipList->ReleasePtrList();
+      relationshipList->FreeList();
     }
   }
 
-  if (purchasePriorityByResource1e[5] > 0) {
+  if (purchasePriorityByResource[5] > 0) {
     bool foundFallbackNation = false;
     int trialIndex = 1;
     int fallbackNationSlot = 0;
@@ -235,9 +232,8 @@ void TForeignMinister::ArrangeMaterialsOffers() {
         break;
       }
       fallbackNationSlot = rand() % 7;
-      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(fallbackNationSlot)) != 0) {
-        if (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(fallbackNationSlot,
-                                                             owner->nationSlot) &&
+      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(fallbackNationSlot))) {
+        if (!g_pDiplomacyTurnStateManager->AreAtWar(fallbackNationSlot, owner->nationSlot) &&
             fallbackNationSlot != owner->nationSlot) {
           foundFallbackNation = true;
         }
@@ -251,32 +247,32 @@ void TForeignMinister::ArrangeMaterialsOffers() {
 
 // FUNCTION: IMPERIALISM 0x0052f940
 void TForeignMinister::SetTradeBids() {
-  this->InitializeTradeStatus();
-  TGreatPower* owner = this->greatPower;
+  InitializeTradeStatus();
+  TGreatPower* owner = greatPower;
   int skipMissionSlot1A = 0;
   if (diplomacyPhaseCounter < tradeBidRefreshInterval) {
-    if (this->WeNeedMoney() == 0) {
+    if (WeNeedMoney() == 0) {
       skipMissionSlot1A = 1;
     }
   }
   if (skipMissionSlot1A == 0) {
-    owner->interiorMinister->PleaseBuildShip(interiorOrderKind1c);
+    owner->interiorMinister->PleaseBuildShip(interiorOrderKind);
     diplomacyPhaseCounter = 0;
   }
-  this->SetBuyPriorities();
-  if (interiorBidResource10 != kNoInteriorBidResource) {
-    short idx = interiorBidResource10;
-    purchasePriorityByResource1e[idx] = interiorBidAmount;
+  SetBuyPriorities();
+  if (interiorBidResource != kNoInteriorBidResource) {
+    short idx = interiorBidResource;
+    purchasePriorityByResource[idx] = interiorBidAmount;
     owner->SetItemPotentials(idx, static_cast<short>(-1));
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0052f9d0
 void TForeignMinister::DoUsualSubsidyRule() {
-  TGreatPower* owner = this->greatPower;
+  TGreatPower* owner = greatPower;
   short nationSlot = owner->nationSlot;
   const short kOrderKinds[] = {0, 1, 2, 3, 4, 5, 6};
-  int loopCount = (g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[0x13] == 2) + 5;
+  int loopCount = (g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[19] == 2) + 5;
   if (loopCount != 0) {
     const short* orderKindCursor = kOrderKinds;
     do {
@@ -295,8 +291,8 @@ void TForeignMinister::DoUsualSubsidyRule() {
           owner->SetItemPotentials(orderKind, static_cast<short>(assignAmount));
         }
       }
-      orderKindCursor = orderKindCursor + 1;
-      loopCount = loopCount + -1;
+      ++orderKindCursor;
+      --loopCount;
     } while (loopCount != 0);
   }
 
@@ -317,65 +313,65 @@ void TForeignMinister::DoUsualSubsidyRule() {
 }
 
 // FUNCTION: IMPERIALISM 0x0052fba0
-void TForeignMinister::ReplyToTradeOffer(short arg1, short arg2, short arg3, short resourceCode) {
-  TGreatPower* owner = this->greatPower;
-  unsigned int dispatchAmount = static_cast<unsigned int>(arg2);
-  if (resourceCode == interiorBidResource10) {
+void TForeignMinister::ReplyToTradeOffer(short targetNation, short amount, short maximumAmount,
+                                         short resourceCode) {
+  TGreatPower* owner = greatPower;
+  unsigned int dispatchAmount = amount;
+  if (resourceCode == interiorBidResource) {
     if (interiorBidAmount < static_cast<short>(dispatchAmount)) {
       dispatchAmount = static_cast<unsigned short>(interiorBidAmount);
     }
-    short availableAmount = static_cast<short>(owner->GetMerchantCapacityForProposal(resourceCode));
+    short availableAmount = owner->GetUnreservedMerchantCapacity(resourceCode);
     if (availableAmount < static_cast<short>(dispatchAmount)) {
       g_pTradeMgr->SetDealResults(
-          owner->nationSlot, arg1,
-          static_cast<int>(owner->GetMerchantCapacityForProposal(resourceCode)), arg3, resourceCode,
-          0, false);
+          owner->nationSlot, targetNation,
+          static_cast<int>(owner->GetUnreservedMerchantCapacity(resourceCode)), maximumAmount,
+          resourceCode, 0, false);
       return;
     }
   } else {
     unsigned short ledgerAmount =
-        static_cast<unsigned short>(purchasePriorityByResource1e[resourceCode]);
-    short* ledgerEntry = &purchasePriorityByResource1e[resourceCode];
+        static_cast<unsigned short>(purchasePriorityByResource[resourceCode]);
+    short* ledgerEntry = &purchasePriorityByResource[resourceCode];
     if (static_cast<short>(ledgerAmount) < 1) {
       dispatchAmount = 0;
     } else if (static_cast<short>(ledgerAmount) < static_cast<short>(dispatchAmount)) {
       dispatchAmount = ledgerAmount;
     }
-    short availableAmount = static_cast<short>(owner->GetMerchantCapacityForProposal(resourceCode));
+    short availableAmount = owner->GetUnreservedMerchantCapacity(resourceCode);
     if (availableAmount < static_cast<short>(dispatchAmount)) {
-      dispatchAmount =
-          static_cast<unsigned int>(owner->GetMerchantCapacityForProposal(resourceCode));
+      dispatchAmount = owner->GetUnreservedMerchantCapacity(resourceCode);
     }
     *ledgerEntry = static_cast<short>(*ledgerEntry - static_cast<short>(dispatchAmount));
   }
-  g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, static_cast<int>(dispatchAmount), arg3,
-                              resourceCode, 0, false);
+  g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, static_cast<int>(dispatchAmount),
+                              maximumAmount, resourceCode, 0, false);
 }
 
 // FUNCTION: IMPERIALISM 0x0052fcc0
 void TForeignMinister::EndTradePhase() {
   interiorBidAmount = 0;
-  capabilityFlag14 = 0;
-  interiorBidResource10 = kNoInteriorBidResource;
-  TGreatPower* owner = this->greatPower;
+  priceCheckPending = 0;
+  interiorBidResource = kNoInteriorBidResource;
+  TGreatPower* owner = greatPower;
   if (owner->GetMerchantCapacity() == 0) {
     diplomacyPhaseCounter = static_cast<short>(diplomacyPhaseCounter + 1);
   }
-  memset(purchasePriorityByResource1e, 0, sizeof(purchasePriorityByResource1e));
+  memset(purchasePriorityByResource, 0, sizeof(purchasePriorityByResource));
 }
 
 // FUNCTION: IMPERIALISM 0x0052fd10
 void TForeignMinister::SetDiplomacyPolicies() {
   if (g_pSimMgr->GetEconomicTurn() == 1) {
-    this->DoFirstTurnDiplomacy();
+    DoFirstTurnDiplomacy();
   }
   if (g_pSimMgr->GetEconomicTurn() == 2) {
-    this->DoSecondTurnDiplomacy();
+    DoSecondTurnDiplomacy();
   }
-  this->SetEmpirePolicies();
-  this->DoProposeTreaties();
-  this->GoodsMatchShipping();
-  this->DoDevelopmentGrants();
+  SetEmpirePolicies();
+  DoProposeTreaties();
+  GoodsMatchShipping();
+  DoDevelopmentGrants();
 }
 
 // FUNCTION: IMPERIALISM 0x0052fd80
@@ -386,14 +382,14 @@ void TForeignMinister::DoSecondTurnDiplomacy() {}
 
 // FUNCTION: IMPERIALISM 0x0052fdc0
 void TForeignMinister::GoodsMatchShipping() {
-  TGreatPower* owner = this->greatPower;
+  TGreatPower* owner = greatPower;
   bool matched = false;
   short terrainSlot = 7;
   do {
-    if (terrainSlot >= 0x17) {
+    if (terrainSlot >= kNationSlotCount) {
       break;
     }
-    if (g_apTerrainTypeDescriptorTable[terrainSlot]->IsColonyOf(owner->nationSlot) != 0) {
+    if (g_apTerrainTypeDescriptorTable[terrainSlot]->IsColonyOf(owner->nationSlot)) {
       matched = true;
     }
     ++terrainSlot;
@@ -402,25 +398,23 @@ void TForeignMinister::GoodsMatchShipping() {
   int nation = 0;
   do {
     if (static_cast<short>(nation) != owner->nationSlot) {
-      if (g_pSimMgr->ReallyInTheGame(nation) != 0) {
+      if (g_pSimMgr->ReallyInTheGame(nation)) {
         if (matched &&
-            g_pDiplomacyTurnStateManager
-                    ->relationStandingScores[owner->nationSlot * kNationSlotCount + nation] <
-                0x96) {
-          owner->SetDiplomacyColonyBoycottFlagForTargetAndRefreshMinorNations(nation, 1);
+            g_pDiplomacyTurnStateManager->GetRelationship(owner->nationSlot, nation) < 0x96) {
+          owner->TellColoniesToBoycott(nation, 1);
         } else {
-          owner->SetDiplomacyColonyBoycottFlagForTargetAndRefreshMinorNations(nation, 0);
+          owner->TellColoniesToBoycott(nation, 0);
         }
       }
     }
     ++nation;
-  } while (static_cast<short>(nation) < 7);
+  } while (static_cast<short>(nation) < kMajorNationCount);
 }
 
 // FUNCTION: IMPERIALISM 0x0052fe90
 void TForeignMinister::DoDevelopmentGrants() {
   TGreatPower* owner = greatPower;
-  int availableBudget = static_cast<int>((owner->treasuryValue10 - 10000) * 0.5);
+  int availableBudget = static_cast<int>((owner->treasuryValue - 10000) * 0.5);
   if (availableBudget <= 1000) {
     return;
   }
@@ -429,17 +423,16 @@ void TForeignMinister::DoDevelopmentGrants() {
   relationshipList->ISortedByRelationshipList();
   g_pDiplomacyTurnStateManager->BuildRelationshipList(owner->nationSlot, 0, relationshipList);
 
-  short entryIndex = static_cast<short>(relationshipList->GetSize());
+  short entryIndex = relationshipList->GetSize();
   while (entryIndex >= 1 && availableBudget > 1000) {
     RelationshipRankEntry* entry = static_cast<RelationshipRankEntry*>(
         relationshipList->GetPtrListEntryByOneBasedIndex(entryIndex));
     short nationSlot = entry->nationSlot;
     if (entry->standingScore < 0xff &&
-        g_pDiplomacyTurnStateManager->GetEmbassyStatus(owner->nationSlot,
-                                                                          nationSlot) == 2) {
+        g_pDiplomacyTurnStateManager->GetEmbassyStatus(owner->nationSlot, nationSlot) == 2) {
       int grantAmount = SelectDevelopmentGrantAmount(availableBudget);
       availableBudget -= static_cast<short>(grantAmount);
-      owner->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(nationSlot, grantAmount);
+      owner->SetGrantPolicyTo(nationSlot, grantAmount);
       developmentGrantByNation[nationSlot] =
           static_cast<short>(developmentGrantByNation[nationSlot] + grantAmount);
     }
@@ -452,11 +445,10 @@ void TForeignMinister::DoDevelopmentGrants() {
       RelationshipRankEntry* entry = static_cast<RelationshipRankEntry*>(
           relationshipList->GetPtrListEntryByOneBasedIndex(entryIndex));
       short nationSlot = entry->nationSlot;
-      if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(owner->nationSlot,
-                                                                            nationSlot) == 1) {
+      if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(owner->nationSlot, nationSlot) == 1) {
         int grantAmount = SelectDevelopmentGrantAmount(availableBudget);
         availableBudget -= static_cast<short>(grantAmount);
-        owner->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(nationSlot, grantAmount);
+        owner->SetGrantPolicyTo(nationSlot, grantAmount);
         developmentGrantByNation[nationSlot] =
             static_cast<short>(developmentGrantByNation[nationSlot] + grantAmount);
         if (developmentGrantByNation[nationSlot] >= 5000) {
@@ -473,41 +465,38 @@ void TForeignMinister::DoDevelopmentGrants() {
     while (entryIndex >= 1 && availableBudget > 1000) {
       RelationshipRankEntry* entry = static_cast<RelationshipRankEntry*>(
           relationshipList->GetPtrListEntryByOneBasedIndex(entryIndex));
-      if (entry->standingScore < 0xff &&
-          g_pDiplomacyTurnStateManager->GetEmbassyStatus(
-              owner->nationSlot, entry->nationSlot) == 0) {
-        owner->ApplyDiplomacyPolicyStateForTargetWithCostChecks(entry->nationSlot, 0x133);
+      if (entry->standingScore < 0xff && g_pDiplomacyTurnStateManager->GetEmbassyStatus(
+                                             owner->nationSlot, entry->nationSlot) == 0) {
+        owner->SetDiplomacyPolicyTo(entry->nationSlot, 0x133);
         availableBudget = 0;
       }
       --entryIndex;
     }
   }
 
-  relationshipList->ReleasePtrList();
+  relationshipList->FreeList();
 }
 
 // FUNCTION: IMPERIALISM 0x00530200
 void TForeignMinister::DoProposeTreaties() {
-  for (short minorNation = 7; minorNation < 0x17; ++minorNation) {
+  for (short minorNation = 7; minorNation < kNationSlotCount; ++minorNation) {
     TMinor* minor = g_apSecondaryNationStateSlots[minorNation];
-    if (minor == 0 || g_pDiplomacyTurnStateManager->GetEmbassyStatus(
-                          greatPower->nationSlot, minorNation) != 2) {
+    if (minor == 0 ||
+        g_pDiplomacyTurnStateManager->GetEmbassyStatus(greatPower->nationSlot, minorNation) != 2) {
       continue;
     }
-    if (minor->WouldAcceptOffer(greatPower->nationSlot, kDiplomacyProposalJoinEmpire) != 0) {
+    if (minor->WouldAcceptOffer(greatPower->nationSlot, kDiplomacyProposalJoinEmpire)) {
       if (!g_pDiplomacyTurnStateManager->HasAllianceGuardForNationPair(minorNation,
                                                                        greatPower->nationSlot)) {
-        greatPower->ApplyDiplomacyPolicyStateForTargetWithCostChecks(minorNation,
-                                                                     kDiplomacyProposalJoinEmpire);
+        greatPower->SetDiplomacyPolicyTo(minorNation, kDiplomacyProposalJoinEmpire);
       }
-    } else if (g_pDiplomacyTurnStateManager->GetNationPairDiplomacyRelationCode(
-                   greatPower->nationSlot, minorNation) == kDiplomacyRelationshipPeace) {
-      greatPower->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-          minorNation, kDiplomacyProposalNonAggressionPact);
+    } else if (g_pDiplomacyTurnStateManager->GetTreatyStatus(greatPower->nationSlot, minorNation) ==
+               kDiplomacyRelationshipPeace) {
+      greatPower->SetDiplomacyPolicyTo(minorNation, kDiplomacyProposalNonAggressionPact);
     }
   }
 
-  if (greatPower->HasEnemy() == 0) {
+  if (!greatPower->HasEnemy()) {
     DoSelectEnemy();
   }
 
@@ -540,14 +529,14 @@ void TForeignMinister::DoProposeTreaties() {
 
   bool strongerTargetExists = false;
   float targetStrengthRatio[7];
-  for (int targetNation = 0; targetNation < 7; ++targetNation) {
+  for (int targetNation = 0; targetNation < kMajorNationCount; ++targetNation) {
     targetStrengthRatio[targetNation] = 0.0f;
     if (targetNation == greatPower->nationSlot ||
-        g_pSimMgr->ReallyInTheGame(static_cast<short>(targetNation)) == 0) {
+        !g_pSimMgr->ReallyInTheGame(static_cast<short>(targetNation))) {
       continue;
     }
 
-    if (g_pGlobalMapState->AreNationsBorderLinked(greatPower->nationSlot, targetNation) != 0) {
+    if (g_pGlobalMapState->AreNationsBorderLinked(greatPower->nationSlot, targetNation)) {
       targetStrengthRatio[targetNation] = g_apNationStates[targetNation]->GetMilitaryPower() /
                                           (armyStrength + alliedArmyStrength * 0.25f);
     } else {
@@ -570,8 +559,8 @@ void TForeignMinister::DoProposeTreaties() {
       RelationshipRankEntry* entry = static_cast<RelationshipRankEntry*>(
           relationshipList->GetPtrListEntryByOneBasedIndex(entryIndex));
       int candidateNation = entry->nationSlot;
-      if (g_pDiplomacyTurnStateManager->GetNationPairDiplomacyRelationCode(
-              greatPower->nationSlot, static_cast<short>(candidateNation)) !=
+      if (g_pDiplomacyTurnStateManager->GetTreatyStatus(greatPower->nationSlot,
+                                                        static_cast<short>(candidateNation)) !=
               kDiplomacyRelationshipAlliance &&
           !g_pDiplomacyTurnStateManager->HasAllianceGuardForNationPair(candidateNation,
                                                                        greatPower->nationSlot)) {
@@ -579,27 +568,27 @@ void TForeignMinister::DoProposeTreaties() {
       }
     }
     if (selectedNation != -1) {
-      greatPower->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-          static_cast<short>(selectedNation), kDiplomacyProposalAlliance);
+      greatPower->SetDiplomacyPolicyTo(static_cast<short>(selectedNation),
+                                       kDiplomacyProposalAlliance);
     }
-    relationshipList->ReleasePtrList();
+    relationshipList->FreeList();
   }
 
-  for (int policyTargetNation = 0; policyTargetNation < 7; ++policyTargetNation) {
+  for (int policyTargetNation = 0; policyTargetNation < kMajorNationCount; ++policyTargetNation) {
     if (policyTargetNation == greatPower->nationSlot ||
-        g_pSimMgr->ReallyInTheGame(static_cast<short>(policyTargetNation)) == 0 ||
-        !g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(
-            greatPower->nationSlot, policyTargetNation)) {
+        !g_pSimMgr->ReallyInTheGame(static_cast<short>(policyTargetNation)) ||
+        !g_pDiplomacyTurnStateManager->AreInEstablishedWar(greatPower->nationSlot,
+                                                           policyTargetNation)) {
       continue;
     }
 
     float warThreshold = greatPower->GetPeaceThreat(policyTargetNation);
     if (greatPower->GetSeekPeaceNumber() < warThreshold) {
-      greatPower->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-          static_cast<short>(policyTargetNation), kDiplomacyProposalPeaceTreaty);
+      greatPower->SetDiplomacyPolicyTo(static_cast<short>(policyTargetNation),
+                                       kDiplomacyProposalPeaceTreaty);
       continue;
     }
-    if (g_pSimMgr->economicTurn / 4 >= 0x46 || DeservesToBeEnemy(policyTargetNation) != 0) {
+    if (g_pSimMgr->economicTurn / 4 >= 0x46 || DeservesToBeEnemy(policyTargetNation)) {
       continue;
     }
 
@@ -608,7 +597,7 @@ void TForeignMinister::DoProposeTreaties() {
     for (int regionIndex = 1; regionIndex < targetRegions->GetSize() && !targetOwnsFormerProvince;
          ++regionIndex) {
       int regionId = targetRegions->At(regionIndex);
-      if (g_pGlobalMapState->cityScoreTable[regionId].formerOwnerNationCode01 ==
+      if (g_pGlobalMapState->cityScoreTable[regionId].formerOwnerNationCode ==
           greatPower->nationSlot) {
         targetOwnsFormerProvince = true;
       }
@@ -621,21 +610,20 @@ void TForeignMinister::DoProposeTreaties() {
     TLongintList* ownerRegions = greatPower->ownedRegionList;
     for (int ownerRegionIndex = 1; ownerRegionIndex < ownerRegions->GetSize(); ++ownerRegionIndex) {
       int regionId = ownerRegions->At(ownerRegionIndex);
-      if (g_pGlobalMapState->cityScoreTable[regionId].formerOwnerNationCode01 ==
-          policyTargetNation) {
+      if (g_pGlobalMapState->cityScoreTable[regionId].formerOwnerNationCode == policyTargetNation) {
         ++recoveredProvinceCount;
       }
     }
     int requiredProvinceCount = (g_pSimMgr->economicTurn / 4 + 10) / 10;
     if (recoveredProvinceCount >= requiredProvinceCount) {
-      greatPower->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-          static_cast<short>(policyTargetNation), kDiplomacyProposalPeaceTreaty);
+      greatPower->SetDiplomacyPolicyTo(static_cast<short>(policyTargetNation),
+                                       kDiplomacyProposalPeaceTreaty);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005308b0
-char TForeignMinister::DeservesToBeEnemy(int nationCode) {
+bool TForeignMinister::DeservesToBeEnemy(int nationCode) {
   // Two difficulty-indexed threshold rows (A = [difficulty], B = [difficulty + 5]).
   int thresholds[10] = {0x15, 0x12, 0xf, 0xd, 0xb, 0x1b, 0x17, 0x13, 0x10, 0xe};
   int difficulty = g_pSimMgr->difficultyLevel; // [g_pSimMgr + 0x40] scenario/difficulty index
@@ -643,8 +631,8 @@ char TForeignMinister::DeservesToBeEnemy(int nationCode) {
   int thresholdB = thresholds[difficulty + 5];
   bool result = false;
 
-  TGreatPower* ownerGP = this->greatPower;
-  char linked = g_pGlobalMapState->AreNationsBorderLinked(ownerGP->nationSlot, nationCode);
+  TGreatPower* ownerGP = greatPower;
+  bool linked = g_pGlobalMapState->AreNationsBorderLinked(ownerGP->nationSlot, nationCode);
   if (linked == 0) {
     if (thresholdB < ownerGP->GetArmsInNavy()) {
       int scoreA = static_cast<int>(ownerGP->ComputeNavyScoreRatioVsNation(nationCode));
@@ -655,7 +643,7 @@ char TForeignMinister::DeservesToBeEnemy(int nationCode) {
       }
     }
   } else {
-    if (thresholdA < ownerGP->ComputeSelectedMilitaryPowerScore()) {
+    if (thresholdA < ownerGP->GetArmsInArmy()) {
       int scoreA = static_cast<int>(ownerGP->ComputeArmyScoreRatioVsNation(nationCode));
       int scoreB = static_cast<int>(ownerGP->ComputeArmyScoreStandingRatioVsNation(nationCode));
       int calendarYear = g_pSimMgr->finalCouncilYear;
@@ -666,7 +654,7 @@ char TForeignMinister::DeservesToBeEnemy(int nationCode) {
       float average = static_cast<float>(static_cast<int>(
           static_cast<float>(campaignProgress) * static_cast<float>((scoreA + scoreB) / 2)));
       if (ownerGP->GetWarNumber() <= average) {
-        return 1;
+        return true;
       }
     }
   }
@@ -675,13 +663,13 @@ char TForeignMinister::DeservesToBeEnemy(int nationCode) {
 
 // FUNCTION: IMPERIALISM 0x00530b30
 void TForeignMinister::DoSelectEnemy() {
-  for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
-    if (this->greatPower->HasEnemy() != 0) {
+  for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
+    if (greatPower->HasEnemy()) {
       return;
     }
-    if (nationSlot != this->greatPower->nationSlot && g_pSimMgr->ReallyInTheGame(nationSlot) != 0 &&
-        this->DeservesToBeEnemy(nationSlot) != 0) {
-      this->greatPower->SetEnemy(nationSlot);
+    if (nationSlot != greatPower->nationSlot && g_pSimMgr->ReallyInTheGame(nationSlot) &&
+        DeservesToBeEnemy(nationSlot)) {
+      greatPower->SetEnemy(nationSlot);
     }
   }
 }
@@ -690,25 +678,24 @@ void TForeignMinister::DoSelectEnemy() {
 void TForeignMinister::SetEmpirePolicies() {
   TGreatPower* owner = greatPower;
 
-  if (abs(g_pSimMgr->economicTurn) % 4 == 0 &&
-      owner->AreAdvancedManufacturedTradeOffersExhausted() == 0) {
+  if (abs(g_pSimMgr->economicTurn) % 4 == 0 && !owner->WereAllOfferedGoodsSold()) {
     bool keepSearching = true;
     TSortedByRelationshipList* relationshipList = new TSortedByRelationshipList();
     relationshipList->ISortedByRelationshipList();
     g_pDiplomacyTurnStateManager->BuildRelationshipList(owner->nationSlot, 0, relationshipList);
-    short entryIndex = static_cast<short>(relationshipList->GetSize());
+    short entryIndex = relationshipList->GetSize();
     while (entryIndex >= 1 && keepSearching) {
       RelationshipRankEntry* entry = static_cast<RelationshipRankEntry*>(
           relationshipList->GetPtrListEntryByOneBasedIndex(entryIndex));
       int selectedMajor = g_pDiplomacyTurnStateManager->GetFavoriteTradePartner(entry->nationSlot);
       if (selectedMajor != owner->nationSlot && entry->standingScore > 0x31 &&
-          owner->needLevelByNation[entry->nationSlot] != 300) {
-        owner->DecrementNeedLevelByNationStep(entry->nationSlot);
+          owner->tradePolicyByNation[entry->nationSlot] != 300) {
+        owner->ImproveTradePolicyTo(entry->nationSlot);
         keepSearching = false;
       }
       --entryIndex;
     }
-    relationshipList->ReleasePtrList();
+    relationshipList->FreeList();
   }
 
   if (owner->GetMerchantCapacity() > 0) {
@@ -731,39 +718,37 @@ void TForeignMinister::SetEmpirePolicies() {
             relationshipList->GetPtrListEntryByOneBasedIndex(entryIndex));
         short minorNation = entry->nationSlot;
         if (g_pTradeMgr->categoryRows[policyCategory].tradeOfferCells[minorNation + 0x2e] != 0 &&
-            owner->needLevelByNation[minorNation] != 300) {
+            owner->tradePolicyByNation[minorNation] != 300) {
           selectedMinor = minorNation;
         }
         --entryIndex;
       }
-      relationshipList->ReleasePtrList();
+      relationshipList->FreeList();
 
       if (selectedMinor != -1) {
-        short compatibility = g_pDiplomacyTurnStateManager->GetEmbassyStatus(
-            owner->nationSlot, selectedMinor);
+        short compatibility =
+            g_pDiplomacyTurnStateManager->GetEmbassyStatus(owner->nationSlot, selectedMinor);
         if (compatibility < 1) {
-          owner->ApplyDiplomacyPolicyStateForTargetWithCostChecks(static_cast<short>(selectedMinor),
-                                                                  0x133);
+          owner->SetDiplomacyPolicyTo(static_cast<short>(selectedMinor), 0x133);
         } else {
-          owner->DecrementNeedLevelByNationStep(static_cast<short>(selectedMinor));
+          owner->ImproveTradePolicyTo(static_cast<short>(selectedMinor));
         }
       }
     }
   }
 
-  for (short minorNation = 7; minorNation < 0x17; ++minorNation) {
-    if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(owner->nationSlot,
-                                                                          minorNation) >= 1 &&
-        owner->needLevelByNation[minorNation] > 0x5f &&
-        owner->needLevelByNation[minorNation] < 300 &&
+  for (short minorNation = 7; minorNation < kNationSlotCount; ++minorNation) {
+    if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(owner->nationSlot, minorNation) >= 1 &&
+        owner->tradePolicyByNation[minorNation] > 0x5f &&
+        owner->tradePolicyByNation[minorNation] < 300 &&
         g_apTerrainTypeDescriptorTable[minorNation]->encodedNationSlot == -1) {
       owner->SetTradePolicyTo(static_cast<NationSlot>(minorNation), 0x5f);
     }
   }
 
-  if (owner->treasuryValue10 < 0) {
-    for (short minorNation = 7; minorNation < 0x17; ++minorNation) {
-      if (owner->needLevelByNation[minorNation] < 0x4b) {
+  if (owner->treasuryValue < 0) {
+    for (short minorNation = 7; minorNation < kNationSlotCount; ++minorNation) {
+      if (owner->tradePolicyByNation[minorNation] < 0x4b) {
         owner->SetTradePolicyTo(static_cast<NationSlot>(minorNation), 0x4b);
       }
     }
@@ -777,8 +762,8 @@ void TForeignMinister::ReplyToDiplomacyOffers(short queueIndex) {
     NationSlot targetNation;
   };
 
-  TGreatPower* gp = this->greatPower;
-  char valid = 0;
+  TGreatPower* gp = greatPower;
+  bool valid = 0;
   DiplomacyProposalRecord* record = static_cast<DiplomacyProposalRecord*>(
       gp->proposalQueue->GetPtrListEntryByOneBasedIndex(queueIndex));
   NationSlot targetNation = record->targetNation;
@@ -790,18 +775,18 @@ void TForeignMinister::ReplyToDiplomacyOffers(short queueIndex) {
       valid = 0;
       break;
     case kDiplomacyProposalAlliance:
-      if (g_pDiplomacyTurnStateManager->GetNationPairDiplomacyRelationCode(
-              gp->nationSlot, targetNation) != kDiplomacyRelationshipPeace) {
+      if (g_pDiplomacyTurnStateManager->GetTreatyStatus(gp->nationSlot, targetNation) !=
+          kDiplomacyRelationshipPeace) {
         valid = 0;
       } else {
-        valid = gp->PassesDiplomacyStrengthThresholdForTarget(targetNation);
+        valid = gp->IsStrongEnoughFor(targetNation);
       }
       break;
     case kDiplomacyProposalNonAggressionPact:
       valid = 1;
       break;
     case kDiplomacyProposalPeaceTreaty:
-      valid = gp->EvaluateJoinWarAgainstNationAndQueueEvent(targetNation);
+      valid = gp->ConsiderJoiningWar(targetNation);
       if (valid == 0) {
         break;
       }

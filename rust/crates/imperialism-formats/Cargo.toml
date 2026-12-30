@@ -15,9 +15,8 @@ pelite.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 ttf-parser = "0.25.1"
+tempfile = "3"
 
 [dev-dependencies]
 anyhow.workspace = true
-imperialism-testkit = { path = "../imperialism-testkit" }
 serde_json.workspace = true
-tempfile = "3"

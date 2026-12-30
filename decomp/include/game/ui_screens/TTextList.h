@@ -20,11 +20,10 @@ public:
   int scrollOffset;
   int selectedIndex;
   short itemHeight;
-  char padding_106e[2];
 
   TTextList();
 
-  void AddEntry(char* entryText); // 0x57ac50
+  void AddEntry(char* entryText);
 
   void Draw(RECT* rectBuffer) override;
   void DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) override;

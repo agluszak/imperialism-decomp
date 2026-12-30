@@ -25,14 +25,14 @@ void TUnitsView::DoStartup() {
 
   short y = 0;
   for (short unitType = 0; unitType < 14; ++unitType) {
-    short unitCount = city94->orderCountByType5c[unitType];
+    short unitCount = city->orderCountByType[unitType];
     for (short unit = 0; unit < unitCount; ++unit) {
       TColorKeyPicture* icon = new TColorKeyPicture;
       int offsetLayout[2] = {0x20, y};
       int sizeLayout[2] = {0x20, 0x18};
       icon->IPicture(this, offsetLayout, sizeLayout, 5, 5, 0x222e);
       icon->controlTag = kControlTagIcon; // 'icon'
-      y = static_cast<short>(y + 0x18);
+      y += 0x18;
     }
   }
 }

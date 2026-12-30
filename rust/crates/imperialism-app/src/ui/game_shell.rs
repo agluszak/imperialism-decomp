@@ -1,4 +1,4 @@
-use super::linger::{bind_linger_dialog, spawn_linger_dialog};
+use super::linger::bind_linger_dialog;
 use crate::AppState;
 use crate::RetailAssetsResource;
 use crate::ui::GameSession;
@@ -7,14 +7,16 @@ use crate::ui::format_currency;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::map_help;
 use crate::ui::query_floater::bind_query_floater_control;
-use crate::ui::retail::RetailTree;
+use crate::ui::retail::{RetailTextAssets, RetailTree};
 use crate::ui::strategic_map::{StrategicMapSession, StrategicSelection};
+use bevy::input::{ButtonState, keyboard::KeyboardInput};
+use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled};
 use bevy::ui_widgets::Activate;
-use imperialism_core::TurnAlert;
-use imperialism_formats::{FourCc, TRADE, fourcc};
-use std::collections::VecDeque;
+use bevy::window::PrimaryWindow;
+use imperialism_core::ManagementScreen;
+use imperialism_formats::{FourCc, SoundId, TRADE, fourcc};
 
 #[derive(Component)]
 pub(crate) struct GameStatusView {
@@ -27,18 +29,34 @@ pub(crate) struct GameShellPlugin;
 impl Plugin for GameShellPlugin {
     fn build(&self, app: &mut App) {
         map_help::register(app);
+        // All navigation routes (map controls, keyboard and screen-to-screen
+        // transitions) record the same visit once the destination is entered.
+        for (state, screen) in [
+            (AppState::City, ManagementScreen::City),
+            (AppState::Diplomacy, ManagementScreen::Diplomacy),
+            (AppState::Trade, ManagementScreen::Trade),
+            (AppState::Transport, ManagementScreen::Transport),
+            (AppState::TechnologyStore, ManagementScreen::Technology),
+        ] {
+            app.add_systems(
+                OnEnter(state),
+                (move |mut session: ResMut<GameSession>| {
+                    session.game.visit_management_screen(screen);
+                })
+                .run_if(resource_exists::<GameSession>),
+            );
+        }
+        app.add_observer(
+            game_window_key
+                .run_if(super::window::no_modal.and_then(resource_exists::<GameSession>)),
+        );
         app.add_systems(
             Update,
             render_game_status.run_if(resource_exists::<GameSession>),
         )
         .add_systems(
             Update,
-            (
-                sync_status_date_hover,
-                spawn_turn_alerts_if_pending,
-                bind_turn_alert_notice,
-                bind_turn_summary_notice,
-            )
+            (sync_status_date_hover, bind_turn_summary_notice)
                 .chain()
                 .run_if(in_state(AppState::StrategicMap)),
         );
@@ -47,42 +65,32 @@ impl Plugin for GameShellPlugin {
 
 pub(crate) fn bind_game_status_display(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     root: Entity,
     tree: &RetailTree,
 ) {
-    let (season_font, season_layout, season_line_height, _) = assets.text_style(
-        imperialism_formats::RetailTextStylePreset::explicit(1, 0, 12, -2),
-    );
-    let (treasury_font, treasury_layout, treasury_line_height, _) = assets.text_style(
-        imperialism_formats::RetailTextStylePreset::explicit(1, 0, 12, 1),
-    );
     // Retail draws the nominal text first, then its offset "shadow" copy over it.
     // Bevy draws shadows behind text, so use the retail shadow as the visible face.
-    let text_color = assets.palette_color(0x28);
-    let shadow_color = assets.palette_color(0);
-    let date = bind_status_text(
-        commands,
-        root,
-        tree,
-        fourcc!("seas"),
-        season_font,
-        season_layout,
-        season_line_height,
-        text_color,
-        shadow_color,
-    );
-    let treasury = bind_status_text(
-        commands,
-        root,
-        tree,
-        fourcc!("trea"),
-        treasury_font,
-        treasury_layout,
-        treasury_line_height,
-        text_color,
-        shadow_color,
-    );
+    let mut bind = |tag, alignment| {
+        let entity = tree.find(root, tag);
+        let (font, layout, line_height, _) = assets.text_style(
+            imperialism_formats::RetailTextStylePreset::explicit(1, 0, 12, alignment),
+        );
+        commands.entity(entity).insert((
+            Text::default(),
+            font,
+            layout,
+            line_height,
+            TextColor(assets.palette_color(0x28)),
+            TextShadow {
+                offset: Vec2::ONE,
+                color: assets.palette_color(0),
+            },
+        ));
+        entity
+    };
+    let date = bind(fourcc!("seas"), -2);
+    let treasury = bind(fourcc!("trea"), 1);
     commands
         .entity(root)
         .insert(GameStatusView { date, treasury });
@@ -95,65 +103,38 @@ fn render_game_status(
     mut texts: Query<&mut Text>,
 ) {
     let session_changed = session.is_changed();
-    let date = {
-        let season = retail.ui_string(10_000, (session.game.turn().economic_turn % 4) as u16);
-        format!("{season}, {}", 1815 + session.game.turn().economic_turn / 4)
-    };
+    if views.is_empty() || (!session_changed && !views.iter().any(|view| view.is_added())) {
+        return;
+    }
+    let date = retail.turn_date(session.game.turn().economic_turn, ", ");
     let nation = session.active_major_nation();
     let treasury = format_currency(session.game.nations().major(nation).common.treasury);
     for view in &views {
         if !session_changed && !view.is_added() {
             continue;
         }
-        texts
-            .get_mut(view.date)
-            .expect("bound status date text")
-            .0
-            .clone_from(&date);
-        texts
-            .get_mut(view.treasury)
-            .expect("bound status treasury text")
-            .0 = treasury.clone();
+        for (entity, value) in [(view.date, &date), (view.treasury, &treasury)] {
+            let mut caption = texts.get_mut(entity).expect("bound status text");
+            if caption.0 != *value {
+                caption.0.clone_from(value);
+            }
+        }
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn bind_status_text(
-    commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
-    tag: FourCc,
-    font: TextFont,
-    layout: TextLayout,
-    line_height: bevy::text::LineHeight,
-    text_color: Color,
-    shadow_color: Color,
-) -> Entity {
-    let entity = tree.find(root, tag);
-    commands.entity(entity).insert((
-        Text::default(),
-        font,
-        layout,
-        line_height,
-        TextColor(text_color),
-        TextShadow {
-            offset: Vec2::ONE,
-            color: shadow_color,
-        },
-    ));
-    entity
 }
 
 fn sync_status_date_hover(
     map: Res<StrategicMapSession>,
-    assets: RetailUiAssets,
-    mut views: Query<&GameStatusView>,
-    mut texts: Query<&mut HoverHelpText>,
+    assets: Res<RetailAssetsResource>,
+    view: Single<Ref<GameStatusView>>,
+    mut commands: Commands,
+    mut last_army: Local<bool>,
 ) {
-    if !map.is_changed() {
+    let army = matches!(map.selection, StrategicSelection::Army(_));
+    if !view.is_added() && army == *last_army {
         return;
     }
-    let help = if matches!(map.selection, StrategicSelection::Army(_)) {
+    *last_army = army;
+    let help = if army {
         assets.get_string(0x2732, 0x11)
     } else {
         format!(
@@ -162,12 +143,92 @@ fn sync_status_date_hover(
             assets.get_string(0x2730, 8)
         )
     };
-    for view in &mut views {
-        texts
-            .get_mut(view.date)
-            .expect("bound status date text")
-            .0
-            .clone_from(&help);
+    commands.entity(view.date).insert(HoverHelpText(help));
+}
+
+/// Bound once to controls on the active game screen. Mandatory diplomacy
+/// prompts have their own input and never install this component.
+#[derive(Component)]
+pub(super) enum GameNavigation {
+    Map { flag: Entity, query: Entity },
+    Management { end: Entity },
+    Report { end: Option<Entity> },
+}
+
+impl GameNavigation {
+    fn control(&self, key: KeyCode) -> Option<Entity> {
+        match (self, key) {
+            (Self::Map { flag, .. }, KeyCode::Escape) => Some(*flag),
+            (Self::Map { query, .. }, KeyCode::KeyH) => Some(*query),
+            (
+                Self::Management { end } | Self::Report { end: Some(end) },
+                KeyCode::Escape | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space,
+            ) => Some(*end),
+            _ => None,
+        }
+    }
+}
+
+fn management_destination(key: KeyCode, current: AppState) -> Option<AppState> {
+    let destination = match key {
+        KeyCode::Digit1 => AppState::Transport,
+        KeyCode::Digit2 => AppState::City,
+        KeyCode::Digit3 => AppState::Trade,
+        KeyCode::Digit4 => AppState::Diplomacy,
+        KeyCode::Digit5 => AppState::TechnologyStore,
+        _ => return None,
+    };
+    (current != destination).then_some(destination)
+}
+
+/// TGameWindow::DoKeyEvent and TWorldView::DoKeyEvent. Only handle keys that
+/// reached the window after focused controls had a chance to consume them.
+fn game_window_key(
+    input: On<FocusedInput<KeyboardInput>>,
+    windows: Query<(), With<PrimaryWindow>>,
+    navigation: Query<&GameNavigation>,
+    enabled: Query<(), Without<InteractionDisabled>>,
+    state: Res<State<AppState>>,
+    session: Res<GameSession>,
+    mut audio: crate::media::RetailAudioAssets,
+    mut commands: Commands,
+    mut next_state: ResMut<NextState<AppState>>,
+) {
+    if !windows.contains(input.focused_entity)
+        || input.input.state != ButtonState::Pressed
+        || input.input.repeat
+    {
+        return;
+    }
+    let Ok(nav) = navigation.single() else { return };
+    let key = input.input.key_code;
+    if let Some(entity) = nav.control(key) {
+        if enabled.contains(entity) {
+            commands.trigger(Activate { entity });
+        }
+        return;
+    }
+    if key == KeyCode::KeyH {
+        audio.play(&mut commands, SoundId::UI_CLICK);
+        map_help::spawn(&mut commands, *state.get());
+    } else if !matches!(nav, GameNavigation::Report { .. })
+        && let Some(destination) = management_destination(key, *state.get())
+    {
+        audio.play(&mut commands, SoundId::UI_CLICK);
+        open_management_screen(&session, destination, &mut next_state);
+    }
+}
+
+pub(super) fn open_management_screen(
+    session: &GameSession,
+    destination: AppState,
+    next_state: &mut NextState<AppState>,
+) {
+    if session
+        .game
+        .nation_is_eligible_for_optional_phase(session.game.turn().active_nation)
+    {
+        next_state.set(destination);
     }
 }
 
@@ -180,9 +241,7 @@ pub(crate) fn bind_native_game_screen_nav(
     query_floater: bool,
     current: AppState,
 ) {
-    if query_floater {
-        bind_query_floater_control(commands, root, tree);
-    }
+    let query = query_floater.then(|| bind_query_floater_control(commands, root, tree));
     let toolbar = tree.find(root, toolbar_tag);
     let trade = tree.find(toolbar, TRADE);
     let transport = tree.find(toolbar, fourcc!("tran"));
@@ -205,8 +264,10 @@ pub(crate) fn bind_native_game_screen_nav(
             .remove::<Checked>()
             .remove::<InteractionDisabled>()
             .observe(
-                move |_: On<Activate>, mut next_state: ResMut<NextState<AppState>>| {
-                    next_state.set(destination);
+                move |_: On<Activate>,
+                      session: Res<GameSession>,
+                      mut next_state: ResMut<NextState<AppState>>| {
+                    open_management_screen(&session, destination, &mut next_state);
                 },
             );
     }
@@ -214,83 +275,28 @@ pub(crate) fn bind_native_game_screen_nav(
         let toolbar = tree.find(root, leave_toolbar_tag);
         let leave = tree.find(toolbar, fourcc!("end "));
         commands
+            .entity(root)
+            .insert(GameNavigation::Management { end: leave });
+        commands
             .entity(leave)
             .remove::<InteractionDisabled>()
             .observe(
-                move |_: On<Activate>,
-                      state: Res<State<AppState>>,
-                      mut next_state: ResMut<NextState<AppState>>| {
-                    if AppState::StrategicMap != *state.get() {
-                        next_state.set(AppState::StrategicMap);
-                    }
+                |_: On<Activate>, mut next_state: ResMut<NextState<AppState>>| {
+                    next_state.set(AppState::StrategicMap);
                 },
             );
+    } else if current == AppState::StrategicMap {
+        let flag = tree.find(root, fourcc!("Flag"));
+        super::load_save::bind_open_flag_menu(commands, flag);
+        commands.entity(root).insert(GameNavigation::Map {
+            flag,
+            query: query.expect("the strategic map has a query floater"),
+        });
     }
 }
-
-#[derive(Component)]
-struct TurnAlertNotice(TurnAlert);
-
-#[derive(Resource)]
-pub(crate) struct TurnAlertQueue(pub(crate) VecDeque<TurnAlert>);
 
 #[derive(Component)]
 pub(crate) struct TurnSummaryNotice(pub(crate) String);
-
-fn spawn_turn_alerts_if_pending(
-    mut commands: Commands,
-    queue: Option<Res<TurnAlertQueue>>,
-    existing: Query<(), With<TurnAlertNotice>>,
-) {
-    let Some(alert) = queue.as_deref().and_then(|queue| queue.0.front()).copied() else {
-        return;
-    };
-    if !existing.is_empty() {
-        return;
-    }
-    spawn_linger_dialog(
-        &mut commands,
-        TurnAlertNotice(alert),
-        AppState::StrategicMap,
-    );
-}
-
-fn bind_turn_alert_notice(
-    mut commands: Commands,
-    notice: Option<Single<(Entity, &TurnAlertNotice), Added<TurnAlertNotice>>>,
-    tree: RetailTree,
-    mut assets: RetailUiAssets,
-) {
-    let Some(root) = notice else {
-        return;
-    };
-    let (root, notice) = root.into_inner();
-    let linger = bind_linger_dialog(&mut commands, root, &tree);
-    let [title_id, body_id] = turn_alert_strings(notice.0);
-    let title = assets.string(title_id);
-    let body = assets.string(body_id);
-    linger.set_title(&mut commands, &mut assets, title);
-    linger.set_body(&mut commands, &mut assets, body);
-    commands
-        .entity(linger.okay)
-        .remove::<InteractionDisabled>()
-        .observe(on_turn_alert_dismiss);
-    commands.entity(linger.cancel).insert(Visibility::Hidden);
-}
-
-fn turn_alert_strings(alert: TurnAlert) -> [imperialism_formats::StringResourceId; 2] {
-    use imperialism_formats::StringGroup;
-    const TURN_ALERTS: StringGroup = StringGroup::new(0x2753);
-    let (title, body) = match alert {
-        TurnAlert::LandCapitolThreatened => (0x28, 0x29),
-        TurnAlert::NavalCapitolThreatened => (0x2a, 0x2b),
-        TurnAlert::Treasury { prompt_code } => ((prompt_code - 1) as u16, prompt_code as u16),
-        TurnAlert::CommodityShortage => (0x46, 0x47),
-        TurnAlert::TransportShortage => (0x22, 0x23),
-        TurnAlert::Starvation => (0x20, 0x21),
-    };
-    [TURN_ALERTS.entry(title), TURN_ALERTS.entry(body)]
-}
 
 fn bind_turn_summary_notice(
     mut commands: Commands,
@@ -309,17 +315,53 @@ fn bind_turn_summary_notice(
     commands.entity(linger.cancel).insert(Visibility::Hidden);
 }
 
-fn on_turn_alert_dismiss(_activate: On<Activate>, mut queue: ResMut<TurnAlertQueue>) {
-    queue
-        .0
-        .pop_front()
-        .expect("turn-alert dismissal requires a pending alert");
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ui::retail::RetailTag;
+
+    #[test]
+    fn numeric_shortcuts_skip_the_current_management_screen() {
+        for (key, destination) in [
+            (KeyCode::Digit1, AppState::Transport),
+            (KeyCode::Digit2, AppState::City),
+            (KeyCode::Digit3, AppState::Trade),
+            (KeyCode::Digit4, AppState::Diplomacy),
+            (KeyCode::Digit5, AppState::TechnologyStore),
+        ] {
+            assert_eq!(
+                management_destination(key, AppState::StrategicMap),
+                Some(destination)
+            );
+            assert_eq!(management_destination(key, destination), None);
+        }
+        assert_eq!(
+            management_destination(KeyCode::Digit6, AppState::City),
+            None
+        );
+    }
+
+    #[test]
+    fn management_exit_keys_leave_orders_untouched_on_the_map() {
+        let mut world = World::new();
+        let flag = world.spawn_empty().id();
+        let query = world.spawn_empty().id();
+        let end = world.spawn_empty().id();
+        let map = GameNavigation::Map { flag, query };
+        let management = GameNavigation::Management { end };
+        for key in [KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space] {
+            assert_eq!(map.control(key), None);
+            assert_eq!(management.control(key), Some(end));
+            assert_eq!(
+                GameNavigation::Report { end: Some(end) }.control(key),
+                Some(end)
+            );
+            assert_eq!(GameNavigation::Report { end: None }.control(key), None);
+        }
+        assert_eq!(management.control(KeyCode::Escape), Some(end));
+        assert_eq!(map.control(KeyCode::Escape), Some(flag));
+        assert_eq!(map.control(KeyCode::KeyH), Some(query));
+    }
 
     #[test]
     fn management_nav_marks_only_the_current_screen_checked() {

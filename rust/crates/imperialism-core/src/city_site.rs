@@ -169,7 +169,7 @@ pub fn validate_capital_site_selection(
 
 /// `TTown::CalculateCityResources` plus the New City dialog's food-sustain math.
 pub fn capital_site_report(state: &GameState, site: CapitalSite) -> CapitalSiteReport {
-    let university = &state.technology.city_capabilities_by_nation[site.nation()].university;
+    let university = &state.technology.university_by_nation[site.nation()];
     let yields = crate::create_random_game::calculate_city_resources(
         &state.map,
         site.tile(),
@@ -240,6 +240,22 @@ pub fn enter_strategic_map_without_capital_selection(
         .expect("generated Introductory/Easy game has a home town tile");
     bind_home_city_tile(state, nation, home);
     state.advance_turn()
+}
+
+impl GameState {
+    /// `TSimMgr::NameCapitals` (0x581c00) renames the province at each country's
+    /// home tile. The great power's separate FrogCity town keeps its own name.
+    pub(crate) fn name_capitals(&mut self) {
+        let Some((prefix, suffix)) = &self.data.capital_name_affixes else {
+            return;
+        };
+        for (nation, country) in self.nations.common_states() {
+            if let Some(province) = self.capitol_province(nation) {
+                self.map.provinces[province].name =
+                    format!("{prefix}{}{suffix}", country.display_name);
+            }
+        }
+    }
 }
 
 fn bind_home_city_tile(state: &mut GameState, nation: MajorNationId, tile: TileId) {
@@ -423,6 +439,53 @@ mod tests {
     }
 
     #[test]
+    fn name_capitals_targets_home_provinces_for_present_majors_and_minors() {
+        let mut state = normal_start();
+        state.set_game_data(GameData::default().with_capital_name_affixes("", " City"));
+        state
+            .nations
+            .majors
+            .retain(|id, _| matches!(id.get(), 0 | 6));
+        state
+            .nations
+            .minors
+            .retain(|id, _| matches!(id.get(), 7 | 22));
+        for (slot, home, province, name) in [
+            (0, 6, 3, "Zimm"),
+            (6, 4, 1, "Testland"),
+            (7, 3, 5, "Idolon"),
+            (22, 1, 2, "Sindel"),
+        ] {
+            let country = state.nations.common_mut(NationId::new(slot)).unwrap();
+            country.display_name = name.to_owned();
+            country.home_tile = Some(TileId::new(home));
+            state.map[TileId::new(home)].province = Some(ProvinceId::new(province));
+        }
+        for province in ProvinceId::all().take(7) {
+            state.map.provinces[province].name = "Kept".to_owned();
+        }
+        let rng = state.rng;
+        state.name_capitals();
+        let names = ProvinceId::all()
+            .take(7)
+            .map(|id| state.map.provinces[id].name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            [
+                "Kept",
+                "Testland City",
+                "Sindel City",
+                "Zimm City",
+                "Kept",
+                "Idolon City",
+                "Kept"
+            ]
+        );
+        assert_eq!(state.rng, rng);
+    }
+
+    #[test]
     fn confirm_capital_site_places_city_and_enters_technology_advances_phase() {
         let mut state = normal_start();
         assert_eq!(state.turn.phase, crate::PhaseCode::CAPITAL_SELECTION);
@@ -460,8 +523,12 @@ mod tests {
         let site = validate_capital_site_selection(&state, MajorNationId::new(6), tile).unwrap();
         let mut story_ids = vec![1; 360];
         story_ids[0] = -1003;
-        state.set_game_data(crate::GameData::from_news_story_ids(story_ids));
+        state.set_game_data(
+            GameData::from_news_story_ids(story_ids).with_capital_name_affixes("Capital of ", "!"),
+        );
         let stop = confirm_capital_site(&mut state, site);
+        let province = state.map[tile].province.unwrap();
+        assert_eq!(state.map.provinces[province].name, "Capital of Testland!");
 
         assert!(matches!(
             (stop, state.turn.phase),
@@ -564,8 +631,12 @@ mod tests {
         assert!(state.map[home].flags.is_city());
         let mut story_ids = vec![1; 360];
         story_ids[0] = -1003;
-        state.set_game_data(crate::GameData::from_news_story_ids(story_ids));
+        state.set_game_data(
+            GameData::from_news_story_ids(story_ids).with_capital_name_affixes("", " City"),
+        );
         let stop = enter_strategic_map_without_capital_selection(&mut state, MajorNationId::new(6));
+        let province = state.map[home].province.unwrap();
+        assert_eq!(state.map.provinces[province].name, "Testland City");
         assert!(matches!(
             (stop, state.turn.phase),
             (

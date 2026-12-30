@@ -5,11 +5,12 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
+from typing import TYPE_CHECKING
 import xml.etree.ElementTree as ET
 
 from tools.runtime.artifacts import (
@@ -24,7 +25,9 @@ from tools.runtime.catalog import (
     suite_names,
     tests_in_suite,
 )
-from tools.runtime.runner import format_console_summary
+
+if TYPE_CHECKING:
+    from tools.runtime.runner import RunnerDependencies
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -60,7 +63,9 @@ def add_run_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def run_one(args: argparse.Namespace) -> int:
+def run_one(
+    args: argparse.Namespace, dependencies: RunnerDependencies | None = None
+) -> int:
     test = find_test(args.name)
     if test is None:
         raise SystemExit(f"unknown runtime test {args.name!r}; run `just runtime-test-list`")
@@ -71,10 +76,10 @@ def run_one(args: argparse.Namespace) -> int:
     if test.execution == "harness":
         from tools.runtime.harness_selftest import run_harness_selftest
 
-        return run_harness_selftest(test, args.seed, REPO_ROOT / "build-runtime-tests", RESULT_DIR)
+        return run_harness_selftest(test, args.seed, args.timeout, RESULT_DIR)
     from tools.runtime.runtime_tests import run_test
 
-    return run_test(args)
+    return run_test(args, dependencies)
 
 
 def add_native_oracle_arguments(parser: argparse.ArgumentParser) -> None:
@@ -103,31 +108,15 @@ def list_tests(_: argparse.Namespace) -> int:
     return 0
 
 
-def _suite_command(test_name: str, args: argparse.Namespace) -> list[str]:
-    test = find_test(test_name)
-    if test is None:
-        raise ValueError(f"suite contains unknown runtime test {test_name!r}")
-    timeout = test.default_timeout if args.timeout is None else args.timeout
-    command = [
-        sys.executable,
-        "-m",
-        "tools.runtime.cli",
-        "run",
-        test_name,
-        "--seed",
-        str(args.seed),
-        "--timeout",
-        str(timeout),
-    ]
-    if args.rerun_seh:
-        command.append("--rerun-seh")
-    if getattr(args, "gdb", False):
-        command.append("--gdb")
-    if args.no_gdb:
-        command.append("--no-gdb")
-    if args.require_fixtures:
-        command.append("--require-fixtures")
-    return command
+def _suite_dependencies() -> RunnerDependencies:
+    from tools.runtime.oracles.ui import suite_ui_oracle
+    from tools.runtime.runner import RunnerDependencies
+
+    return RunnerDependencies(
+        ui_oracle=suite_ui_oracle(),
+        # Repeated cases now share the host PID, including determinism checks.
+        utc_stamp=lambda: datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ"),
+    )
 
 
 @dataclass(frozen=True)
@@ -138,45 +127,51 @@ class SuiteCaseResult:
     result: dict
 
 
-def _read_suite_case(name: str, returncode: int) -> SuiteCaseResult:
+def _run_suite_case(
+    name: str, args: argparse.Namespace, dependencies: RunnerDependencies
+) -> SuiteCaseResult:
     result_path = RESULT_DIR / f"{name}.json"
+    case_args = argparse.Namespace(**vars(args))
+    case_args.name = name
     try:
+        result_path.unlink(missing_ok=True)
+        returncode = run_one(case_args, dependencies)
         parsed = json.loads(result_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        parsed = {"status": "failed", "failure": f"missing or invalid canonical result: {error}"}
+        if not isinstance(parsed, dict):
+            raise ValueError(f"invalid canonical result: {result_path}")
+    except (Exception, SystemExit) as error:
+        from traceback import format_exception_only
+
+        # One launcher failure must still leave the other cases and JUnit intact.
+        failure = "".join(format_exception_only(error)).strip()
+        parsed = {
+            "name": name,
+            "status": "failed",
+            "failure": failure,
+            "summary": {"primary_failure": failure},
+        }
+        returncode = 1
     reported_status = parsed.get("status")
-    if returncode == 0 and reported_status in {"passed", "skipped", "expected_failure"}:
+    if returncode == 0 and reported_status in ("passed", "skipped", "expected_failure"):
         status = reported_status
     else:
         status = "failed"
     return SuiteCaseResult(name, returncode, status, parsed)
 
 
-def _suite_execution_order(tests: tuple) -> tuple:
-    """Run host-only checks before starting the shared Wine game prefix.
-
-    The worktree wineserver exits after a few client-free seconds. Interleaving the
-    native harness between game cases therefore makes the following game pay a second
-    server startup. Harness cases have no game-state relationship to Wine scenarios,
-    so grouping them first preserves the relative order of both groups.
-    """
-    return tuple(test for test in tests if test.execution == "harness") + tuple(
-        test for test in tests if test.execution != "harness"
-    )
-
-
 def run_suite(args: argparse.Namespace) -> int:
-    tests = _suite_execution_order(tests_in_suite(args.suite))
+    from tools.runtime.runner import format_console_summary
+
+    tests = tests_in_suite(args.suite)
     if not tests:
         raise SystemExit(f"unknown or empty suite {args.suite!r}; choices: {', '.join(suite_names())}")
 
-    def invoke(name: str) -> SuiteCaseResult:
-        (RESULT_DIR / f"{name}.json").unlink(missing_ok=True)
-        completed = subprocess.run(_suite_command(name, args), cwd=REPO_ROOT, check=False)
-        return _read_suite_case(name, completed.returncode)
+    dependencies = _suite_dependencies()
 
     with ThreadPoolExecutor(max_workers=args.jobs) as executor:
-        results = list(executor.map(lambda test: invoke(test.name), tests))
+        results = list(
+            executor.map(lambda test: _run_suite_case(test.name, args, dependencies), tests)
+        )
     failed = [result for result in results if result.status == "failed"]
     skipped = [result for result in results if result.status == "skipped"]
     expected_failures = [
@@ -251,24 +246,27 @@ def run_determinism(args: argparse.Namespace) -> int:
     tests = tests_in_suite(args.suite)
     if not tests:
         raise SystemExit(f"unknown or empty suite {args.suite!r}")
+    dependencies = _suite_dependencies()
+    findings: list[dict] = []
 
     def run_order(label: str, ordered_tests: tuple, use_gdb: bool) -> dict[str, dict]:
         observations: dict[str, dict] = {}
+        run_args = argparse.Namespace(**vars(args))
+        run_args.gdb = use_gdb
+        run_args.no_gdb = not use_gdb
+        run_args.rerun_seh = False
         for test in ordered_tests:
-            run_args = argparse.Namespace(
-                seed=args.seed,
-                timeout=args.timeout,
-                rerun_seh=False,
-                gdb=use_gdb,
-                no_gdb=not use_gdb,
-                require_fixtures=args.require_fixtures,
-            )
-            (RESULT_DIR / f"{test.name}.json").unlink(missing_ok=True)
-            completed = subprocess.run(
-                _suite_command(test.name, run_args), cwd=REPO_ROOT, check=False
-            )
-            case = _read_suite_case(test.name, completed.returncode)
+            case = _run_suite_case(test.name, run_args, dependencies)
             observations[test.name] = case.result
+            if case.status == "failed":
+                findings.append(
+                    {
+                        "kind": "case_failure",
+                        "order": label,
+                        "test": case.name,
+                        "failure": case.result.get("failure") or f"exit {case.returncode}",
+                    }
+                )
         print(f"determinism {label}: captured {len(observations)} tests")
         return observations
 
@@ -279,11 +277,8 @@ def run_determinism(args: argparse.Namespace) -> int:
     ]
     if args.gdb:
         comparisons.append(("gdb", run_order("gdb", tests, True)))
-    findings = [
-        finding
-        for label, observations in comparisons
-        for finding in classify_leaks(baseline, observations, label)
-    ]
+    for label, observations in comparisons:
+        findings.extend(classify_leaks(baseline, observations, label))
     report = {
         "suite": args.suite,
         "seed": args.seed,
@@ -292,6 +287,7 @@ def run_determinism(args: argparse.Namespace) -> int:
         "status": "failed" if findings else "passed",
     }
     report_path = RESULT_DIR / f"determinism-{args.suite}.json"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2, sort_keys=True))
     return 1 if findings else 0
@@ -381,28 +377,18 @@ def clean_worktree_runtime(_: argparse.Namespace) -> int:
     The runtime session deliberately leaves both running between tests; this is how a
     worktree gives them back when it is done, or recovers if one wedges.
     """
-    import json
-    import os
     import shutil
-    import subprocess
 
-    from tools.runtime.wine import BUILD_DIR, prefix_environment, worktree_prefix
+    from tools.runtime.display import stop_worktree_display
+    from tools.runtime import wine
 
-    prefix = worktree_prefix()
-    if prefix.is_dir():
-        subprocess.run(
-            ["wineserver", "-k"], env=prefix_environment(prefix), check=False, capture_output=True
-        )
-        shutil.rmtree(prefix, ignore_errors=True)
-        print(f"removed {prefix}")
-    display_state = BUILD_DIR / "xvfb-display.json"
-    try:
-        state = json.loads(display_state.read_text(encoding="utf-8"))
-        os.kill(int(state["pid"]), 15)
-        print(f"stopped Xvfb {state['display']} (pid {state['pid']})")
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    display_state.unlink(missing_ok=True)
+    with wine.wine_run_lock():
+        prefix = wine.worktree_prefix()
+        if prefix.is_dir():
+            wine.shut_down_wine_prefix(wine.prefix_environment(prefix))
+            shutil.rmtree(prefix)
+            print(f"removed {prefix}")
+        stop_worktree_display()
     return 0
 
 

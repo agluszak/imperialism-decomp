@@ -14,13 +14,6 @@ reconstruction in `../decomp/`. Run Rust commands from this directory.
 - `imperialism-testkit` reads named semantic captures and runs process-isolated differential
   checks.
 
-Native semantic transitions capture save-backed `before`/`after` (`.imp` plus ephemeral session
-fields), with JSON `case`/`result`, through the C++ `native_transition_oracle` scenario. Domain
-integration tests call `compare_native(case, apply)`, which launches `just native-oracle` into a
-unique output directory and compares against that run's native `result.json` / `captures.json`.
-Retail fixtures live in `../fixtures/retail/`. The Rust game state does not depend on C++ layouts or
-Bevy ECS entities.
-
 Evidence classifications are retained: `retail_fixture_oracle` means Rust agrees with the current C++
 reconstruction from a retail-derived fixture; it is not direct original-executable equivalence.
 `retail_differential` is the classification for behavior checked against the original executable.
@@ -34,30 +27,87 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 ```
 
 Movie decode needs the GStreamer 1.24 development packages (`libgstreamer1.0-dev`,
-`libgstreamer-plugins-base1.0-dev`) plus `gstreamer1.0-libav` for Cinepak. GOG movie/music
-inventory tests stay ignored unless `IMPERIALISM_RETAIL_DIR` points at an English install:
+`libgstreamer-plugins-base1.0-dev`) plus `gstreamer1.0-libav` for Cinepak. To check the media
+inventory, decode the cinematics and test the council dialog, point the asset tests at an
+English GOG installation.
 
 ```sh
 IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-formats inventories_gog -- --ignored
-IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-app decodes_untouched -- --ignored
+IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-app --lib -- --ignored
+IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-formats --test scenario_turns -- --ignored
 ```
 
-Native-oracle differential tests are ignored by default (they need Wine/`just native-oracle`):
+## C++ parity tests
+
+The testkit owns one Cargo integration target, with domain modules under
+`crates/imperialism-testkit/tests/native/`. Every case has its own libtest name, game process
+and temporary directory. The regular workspace tests exercise the harness on checked-in
+saves without launching Wine.
+
+For live comparisons, configure the retail installation as described in
+[the reconstruction setup](../decomp/README.md) and build the instrumented executable.
+Rebuild it after changing C++ cases. From here, run the suite, a domain or one case by name.
 
 ```sh
-cargo test -p imperialism-core -- --ignored
+(cd ../decomp && just runtime-test-build)
+cargo test -p imperialism-testkit --test native -- --ignored
+cargo test -p imperialism-testkit --test native -- --ignored diplomacy::
+cargo test -p imperialism-testkit --test native -- --ignored --exact city::city_item_order_increase
 ```
+
+Use the C++ case identifier once. For example, these two fixtures apply the same Rust
+operation. Each is still reported and filtered independently.
+
+```rust
+native!(
+    [rolling_stock, rolling_stock_insufficient_resources],
+    |state, case: NationCase| state.increase_rolling_stock(case.nation)
+);
+```
+
+`native!` calls `compare_native` with that identifier. The testkit runs `just native-oracle`,
+restores the captured `before` save and runtime-only fields, applies the operation and checks
+both its typed result and the complete semantic post-state, including ordered effects and
+RNG streams. Use `()` for JSON null and `EmptyCase` for an empty argument object. Derive
+`Deserialize` for case inputs and `Deserialize, Serialize, PartialEq` for result types.
+Serialization provides paths to mismatches.
+
+For inputs selected during play, see the interactive army battles in `battle.rs`.
+They use `run_native` to read the selected targets and finish with the same
+`NativeTransition::compare` checks. The map and save tests use `oracle!` to run catalogued
+scenarios through `just runtime-run`. To inspect a transition's files outside Cargo, run
+`just native-oracle city_item_order_increase` from `../decomp` and open the printed directory.
 
 ## Normal retail launch
 
-Normal launch requires an explicit English GOG installation. The app validates the files it uses
-and reads them directly before Bevy constructs a window; the retail path is not persisted.
+Pass the installation directory on each launch. The app reads the first `Data/*.irg` language
+pack to locate its string, picture, table and sound libraries. Installations without a selector
+use the English library names. An optional `Data/preplut.<language>` selects newspaper
+resources, name generation and grammatical forms for country names and messages.
+Western scenario text, names and save labels use Windows-1252.
+The English GOG release is the tested installation.
 
 ```sh
 cargo run -p imperialism-app -- --retail-dir /path/to/Imperialism
 ```
 
-Saves are read and written as retail `slot0.imp`…`slot7.imp` / `slotA.imp` files in `Save/` under the installation, matching the recovered game. Override that directory with `--save-dir` when developing:
+The scenario chooser scans installed scenarios in slots 0 through 63. Use **More** to page
+through the list and click a playable country on the preview to change the starting nation.
+Each game selects its own map artwork. Accepted preferences and random-game setup choices
+are stored in `settings.ini` in the save directory.
+
+The game reads single-player save versions 35 through 62. Saving an imported game writes
+version 62. The loader still rejects unsupported turn phases and nonempty polymorphic
+turn-start event queues.
+
+The game writes manual slots `slot0.imp` through `slot7.imp` and the autosave `slotA.imp`
+in the installation’s `Save/` directory. A new newspaper triggers the autosave after the
+turn’s rewards are applied. During the initial cooldown it only saves on turns where the
+low four bits equal 10. Opening a back issue leaves the autosave untouched. A failed
+write leaves the previous file in place.
+
+High scores use the installation’s `Data/scores.dat`. A separate `--save-dir` keeps
+`scores.dat` alongside the test saves and leaves the installed leaderboard untouched.
 
 ```sh
 cargo run -p imperialism-app -- \
@@ -77,11 +127,30 @@ To start from a retail save, also provide the runtime state that the `.imp` file
 cargo run -p imperialism-app -- \
   --retail-dir /path/to/Imperialism \
   --load-save ../fixtures/retail/beginning_of_game.imp \
-  --game-state CRT_RAND MAP_LCG ZONE_LCG SELECTED_NATION
+  --game-state CRT_RAND MAP_LCG ZONE_LCG
 ```
 
-Use all four values from the same native capture. In particular, the zone-status RNG state is
+Use all three RNG values from the same native capture. In particular, the zone-status RNG state is
 process-derived and must not be replaced with a fixture-wide default.
+
+## Game shortcuts
+
+On the strategic map, press **P** to locate a province or **O** to locate a sea zone.
+Enter the exact name, including capitalization, then press **Enter**.
+**Escape** opens the flag menu. In the save and load windows, **Enter** confirms the
+selected slot and **Escape** cancels.
+
+Press **H** on the map to open the query window. **Status** compares the major powers on ten
+tabs, starting with the council projection. **Newspaper**, **Deal Book** and **Battle Report**
+reopen available reports without advancing the turn. The current issue stays in memory
+until you leave the session. Loading a save restores the story catalog and the next
+issue becomes available when the turn ends. Scroll over a newspaper column to read
+stories that extend past the page.
+
+From the map or an optional management screen, use **1** for transport, **2** for city
+production, **3** for trade, **4** for diplomacy and **5** for technology.
+On a management screen, **H** opens the minister's briefing. **Enter**, **Space** or
+**Escape** returns to the map. A modal dialog takes priority over these shortcuts.
 
 ## Recovered native UI
 

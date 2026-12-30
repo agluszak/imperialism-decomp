@@ -12,7 +12,7 @@ void SetGlobalBlitTransparentColorRaw(COLORREF transparentColor);
 void SetGlobalQuickDrawOrigin(short originX, short originY);
 void SetQuickDrawPenSizeAndMarkDirty(short horizontalSize, short verticalSize);
 void ResetQuickDrawStrokeState();
-void FillRectWithQuickDrawBrushAndContextOffset(RECT* rect);
+void FillContextRect(RECT* rect);
 
 struct QuickDrawCursor;
 typedef QuickDrawCursor** QuickDrawCursorHandle;
@@ -25,44 +25,34 @@ void DrawCenteredGuideLineOnMapDc(short x, short y);
 
 struct TextStyle;
 
-CFont* __cdecl CreateFontFromPresetAndAttachRegionHandle(TextStyle* preset);
+CFont* __cdecl CreatePresetFont(TextStyle* preset);
 
-CFont* __cdecl UpdateGlobalFontPresetAndRebuildCachedFontIfDirty(TextStyle* style);
-
-// The TextStyle text-style / control-theme helpers (BuildUiTextStyleDescriptor,
-// InitializeUiTextStyleDescriptor, ApplyControlThemeStyleAndOptionalCaption,
-// ConfigureUiControlStyleValueAndCaptionFromStringResource,
-// ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor, InitializeUiTextStyleDescriptorAndApplyQuickDraw,
-// ResolveUiThemeColor) live in game/ui_text_label_helpers_decls.h -- they belong to the
-// ui_text_label_helpers.cpp unit, not the QuickDraw surface/font engine.
+CFont* __cdecl UpdateFontPreset(TextStyle* style);
 
 void UpdatePaletteIndexWithDefaultFallback(QuickDrawPaletteIndex paletteIndex);
 
-short __cdecl MeasureTextExtentWithCachedQuickDrawStyle(const CString* text);
-short __cdecl MeasureTextRangeWithCachedQuickDrawStyle(const char* text, short offset,
-                                                       short length); // 0x00494d20
+short __cdecl MeasureText(const CString* text);
+short __cdecl MeasureTextRange(const char* text, short offset, short length);
 
 void TruncateTextToFitWidthWithEllipsis(CString* text, short maxWidth);
 
 void __cdecl DrawTextWithCachedQuickDrawStyleState(const CString* text);
 
-void __cdecl RenderTradeScreenCommoditySummaryRows_Impl(CString* text, RECT* rect, short styleSel,
-                                                        int unused);
+void __cdecl RenderTradeScreenCommoditySummaryRows(CString* text, RECT* rect, short styleSel,
+                                                   int unused);
 
-void SetQuickDrawTextFont(short value); // 0x00495230 (txFont)
-void SetQuickDrawTextFace(short value); // 0x00495290 (txFace)
-void SetQuickDrawTextSize(short value); // 0x00495260 (txSize)
+void SetQuickDrawTextFont(short value); // (txFont)
+void SetQuickDrawTextFace(short value); // (txFace)
+void SetQuickDrawTextSize(short value); // (txSize)
 
 void SetQuickDrawFillColorFromPaletteIndex(unsigned short paletteIndex);
-void __cdecl ConfigureWhiteQuickDrawPen(unsigned char widePen); // 0x0051e160
+void __cdecl ConfigureWhiteQuickDrawPen(unsigned char widePen);
 
 void HiliteColor(const RGBQUAD* color);
 
-void RenderTacticalBattleSelectionAndUnitOverlayPass_Impl(char glyph);
+void RenderTacticalBattleSelectionAndUnitOverlayPass(char glyph);
 
-void TransparentBlitBitmapUsingMaskedRasterOps(HDC destDc, HBITMAP sourceBitmap, short destX,
-                                               short destY, COLORREF colorKey);
+void TransparentBlit(HDC destDc, HBITMAP sourceBitmap, short destX, short destY, COLORREF colorKey);
 
-void TransparentBlitBitmapRegionUsingMaskedRasterOps(HDC destDc, HBITMAP sourceBitmap, short destX,
-                                                     short destY, COLORREF colorKey, short srcX,
-                                                     short srcY, short width, short height);
+void TransparentBlitRegion(HDC destDc, HBITMAP sourceBitmap, short destX, short destY,
+                           COLORREF colorKey, short srcX, short srcY, short width, short height);

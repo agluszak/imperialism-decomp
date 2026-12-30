@@ -1,8 +1,8 @@
 //! Retail cinematics, Council of Governors, Game Score, and high-score screens.
 
 use super::generated;
-use super::retail::RetailTree;
-use super::session::{GameSession, apply_turn_stop, remove_game_session};
+use super::retail::{RetailTextAssets, RetailTree};
+use super::session::{GameSession, TurnNavigation};
 use crate::media::{MovieBackend, MusicDirector, rgba_frame_to_image};
 use crate::ui::load_save::SaveDirectory;
 use crate::{AppState, RetailAssetsResource};
@@ -11,7 +11,8 @@ use bevy::ui::widget::NodeImageMode;
 use bevy::ui_widgets::Activate;
 use imperialism_core::*;
 use imperialism_formats::{
-    MovieId, empty_high_score_table, fourcc, insert_high_score, read_scores_dat, write_scores_dat,
+    FourCc, MovieId, OverwritePolicy, RetailTextStylePreset, SaveFileError, empty_high_score_table,
+    fourcc, insert_high_score, read_scores_dat, write_save_file, write_scores_dat,
 };
 use std::time::Duration;
 
@@ -22,18 +23,14 @@ struct ActiveCinematic {
 }
 
 #[derive(Component)]
-struct CouncilRoot;
-
-#[derive(Component)]
 struct GameScoreRoot;
-
-#[derive(Component)]
-struct HighScoreRoot;
 
 pub(crate) struct EndgamePlugin;
 
 impl Plugin for EndgamePlugin {
     fn build(&self, app: &mut App) {
+        super::council::register(app);
+        super::high_scores::register(app);
         app.add_systems(OnEnter(AppState::OpeningCinematic), spawn_opening_cinematic)
             .add_systems(
                 Update,
@@ -44,16 +41,8 @@ impl Plugin for EndgamePlugin {
                 cleanup_opening_cinematic,
             )
             .add_systems(
-                OnEnter(AppState::CouncilOfGovernors),
-                (spawn_council, bind_council).chain(),
-            )
-            .add_systems(
                 OnEnter(AppState::GameScore),
                 (spawn_game_score, bind_game_score).chain(),
-            )
-            .add_systems(
-                OnEnter(AppState::HighScore),
-                (spawn_high_score, bind_high_score).chain(),
             );
     }
 }
@@ -63,8 +52,9 @@ fn spawn_opening_cinematic(
     retail: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
     mut music: ResMut<MusicDirector>,
+    save_dir: Res<SaveDirectory>,
     mut session: Option<ResMut<GameSession>>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     music.stop_all();
     let movie_id = session.as_ref().map_or(MovieId::Open, |session| {
@@ -74,18 +64,36 @@ fn spawn_opening_cinematic(
             CinematicKind::Lose => MovieId::Lose,
         }
     });
+    // TSimMgr::StartNextPhase records either kind of victory before the movie,
+    // even if playback fails or the player quits before the score screen.
+    if movie_id == MovieId::Win
+        && let Some(session) = session.as_deref()
+        && let Some(nation) = MajorNationId::from_nation(session.game.turn().active_nation)
+    {
+        let game = &session.game;
+        let name = game
+            .nations()
+            .display_name(nation.nation())
+            .unwrap_or_default();
+        let name = retail.assets().language().plain_country_name(name);
+        let path = save_dir.scores_path(retail.assets().root());
+        if let Err(error) = persist_high_score(&path, game.generate_game_score(nation).total, name)
+        {
+            warn!("could not save high score in {}: {error}", path.display());
+        }
+    }
     let path = retail.assets().movie_path(movie_id);
     let movie = match MovieBackend::open(&path) {
         Ok(movie) => movie,
         Err(error) => {
             warn!("skipping unavailable retail movie {movie_id}: {error}");
-            finish_opening_cinematic(&mut commands, &mut session, &mut next_state);
+            finish_opening_cinematic(&mut commands, &mut session, &mut navigation);
             return;
         }
     };
     if let Err(error) = movie.play() {
         warn!("skipping unplayable retail movie {movie_id}: {error}");
-        finish_opening_cinematic(&mut commands, &mut session, &mut next_state);
+        finish_opening_cinematic(&mut commands, &mut session, &mut navigation);
         return;
     }
 
@@ -109,14 +117,12 @@ fn opening_cinematic_scene(movie_id: MovieId, image: Handle<Image>) -> impl Scen
         GlobalZIndex(100)
         Pickable::IGNORE
         Children [
-            (
-                Node {
-                    width: Val::Px(640.0),
-                    height: Val::Px(480.0),
-                }
-                template(move |_context| Ok(ImageNode::new(image.clone()).with_mode(NodeImageMode::Stretch)))
-                Pickable::IGNORE
-            )
+            Node {
+                width: Val::Px(640.0),
+                height: Val::Px(480.0),
+            }
+            template(move |_context| Ok(ImageNode::new(image.clone()).with_mode(NodeImageMode::Stretch)))
+            Pickable::IGNORE
         ]
     }
 }
@@ -128,7 +134,7 @@ fn pump_opening_cinematic(
     mut images: ResMut<Assets<Image>>,
     mut commands: Commands,
     mut session: Option<ResMut<GameSession>>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     let Some(active) = active else {
         return;
@@ -158,7 +164,7 @@ fn pump_opening_cinematic(
 
     if finished {
         active.movie.stop();
-        finish_opening_cinematic(&mut commands, &mut session, &mut next_state);
+        finish_opening_cinematic(&mut commands, &mut session, &mut navigation);
     }
 }
 
@@ -169,68 +175,15 @@ fn cleanup_opening_cinematic(mut commands: Commands) {
 fn finish_opening_cinematic(
     commands: &mut Commands,
     session: &mut Option<ResMut<GameSession>>,
-    next_state: &mut NextState<AppState>,
+    navigation: &mut TurnNavigation,
 ) {
     commands.remove_resource::<ActiveCinematic>();
     let Some(session) = session.as_mut() else {
-        next_state.set(AppState::MainMenu);
+        navigation.next.set(AppState::MainMenu);
         return;
     };
     let stop = session.game.close_opening_cinematic();
-    if stop == TurnStop::SessionEnded {
-        remove_game_session(commands);
-        next_state.set(AppState::MainMenu);
-    } else {
-        apply_turn_stop(stop, next_state);
-    }
-}
-
-fn spawn_council(mut commands: Commands) {
-    let root = commands.spawn_scene(generated::diplo_2016()).id();
-    commands
-        .entity(root)
-        .insert((CouncilRoot, DespawnOnExit(AppState::CouncilOfGovernors)));
-}
-
-fn bind_council(
-    mut commands: Commands,
-    root: Single<Entity, Added<CouncilRoot>>,
-    tree: RetailTree,
-    session: Res<GameSession>,
-) {
-    commands
-        .entity(tree.find(*root, fourcc!("end ")))
-        .observe(on_council_close);
-    let congress = &session.game.diplomacy().congress;
-    let chairman = congress
-        .chairman
-        .and_then(|id| session.game.nations().display_name(id.nation()))
-        .unwrap_or("")
-        .to_owned();
-    let counterpart = congress
-        .counterpart
-        .and_then(|id| session.game.nations().display_name(id.nation()))
-        .unwrap_or("")
-        .to_owned();
-    for (tag, value) in [
-        (fourcc!("can0"), chairman),
-        (fourcc!("can1"), counterpart),
-        (fourcc!("num0"), congress.chairman_support.to_string()),
-        (fourcc!("num1"), congress.counterpart_support.to_string()),
-        (fourcc!("num2"), congress.neutral_support.to_string()),
-    ] {
-        commands
-            .entity(tree.find(*root, tag))
-            .insert(Text::new(value));
-    }
-}
-
-fn on_council_close(
-    _activate: On<Activate>,
-    mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
-) {
-    apply_turn_stop(session.game.close_council_of_governors(), &mut next_state);
+    navigation.apply(&mut session.game, stop);
 }
 
 fn spawn_game_score(mut commands: Commands) {
@@ -245,102 +198,130 @@ fn bind_game_score(
     root: Single<Entity, Added<GameScoreRoot>>,
     tree: RetailTree,
     session: Res<GameSession>,
+    assets: RetailTextAssets,
 ) {
+    let view = tree.view(*root);
     commands
-        .entity(tree.find(*root, fourcc!("done")))
+        .entity(view.find(fourcc!("done")))
         .observe(on_game_score_close);
-    let Some(nation) = MajorNationId::from_nation(session.game.turn().active_nation) else {
+    let game = &session.game;
+    let Some(nation) = MajorNationId::from_nation(game.turn().active_nation) else {
         return;
     };
-    let rows = session.game.generate_game_score(nation).rows();
-    for (index, tag) in NUMS.iter().enumerate() {
-        commands
-            .entity(tree.find(*root, *tag))
-            .insert(Text::new(rows[index].to_string()));
+    let name = game
+        .nations()
+        .display_name(nation.nation())
+        .unwrap_or_default();
+    let mut set_text = |tag, text: String, size| {
+        // TDropShadowText draws the brown copy last, one pixel up and left.
+        // Keep the picture's per-control alignment (labels left, values right).
+        let (font, _, height, _) = assets.text_style(RetailTextStylePreset::built(size, 0));
+        commands.entity(view.find(tag)).insert((
+            Text::new(text),
+            font,
+            height,
+            TextColor(assets.palette_color(0x5c)),
+            TextShadow {
+                offset: Vec2::ONE,
+                color: assets.palette_color(0x13),
+            },
+        ));
+    };
+    set_text(
+        fourcc!("vict"),
+        assets.fill_brackets(&assets.get_string(0x2761, 0), &[name]),
+        24,
+    );
+    set_text(fourcc!("ptfr"), assets.get_string(0x2761, 1), 14);
+    let rows = game.generate_game_score(nation).rows();
+    for (index, ((label_tag, value_tag), value)) in SCORE_ROWS.into_iter().zip(rows).enumerate() {
+        let mut label = assets.get_string(0x2761, index as u16 + 2);
+        let value = if index == 10 {
+            let difficulty =
+                assets.get_string(0x2737, 13 + u16::from(game.turn().difficulty.retail()));
+            label = assets.fill_brackets(&label, &[&difficulty]);
+            difficulty_multiplier(value)
+        } else {
+            value.to_string()
+        };
+        let size = if index == 11 { 18 } else { 14 };
+        set_text(label_tag, label, size);
+        set_text(value_tag, value, size);
     }
+    // The difficulty name can extend into the gap before the multiplier.
+    // Avoid wrapping "Nigh-on Impossible" across the rule above the total.
+    commands
+        .entity(view.find(fourcc!("scrk")))
+        .insert(TextLayout::default().with_no_wrap());
 }
 
-const NUMS: [imperialism_formats::FourCc; 12] = [
-    fourcc!("numa"),
-    fourcc!("numb"),
-    fourcc!("numc"),
-    fourcc!("numd"),
-    fourcc!("nume"),
-    fourcc!("numf"),
-    fourcc!("numg"),
-    fourcc!("numh"),
-    fourcc!("numi"),
-    fourcc!("numj"),
-    fourcc!("numk"),
-    fourcc!("numl"),
+fn difficulty_multiplier(tenths: i32) -> String {
+    format!("x{}", f64::from(tenths) / 10.0)
+}
+
+const SCORE_ROWS: [(FourCc, FourCc); 12] = [
+    (fourcc!("scra"), fourcc!("numa")),
+    (fourcc!("scrb"), fourcc!("numb")),
+    (fourcc!("scrc"), fourcc!("numc")),
+    (fourcc!("scrd"), fourcc!("numd")),
+    (fourcc!("scre"), fourcc!("nume")),
+    (fourcc!("scrf"), fourcc!("numf")),
+    (fourcc!("scrg"), fourcc!("numg")),
+    (fourcc!("scrh"), fourcc!("numh")),
+    (fourcc!("scri"), fourcc!("numi")),
+    (fourcc!("scrj"), fourcc!("numj")),
+    (fourcc!("scrk"), fourcc!("numk")),
+    (fourcc!("scrl"), fourcc!("numl")),
 ];
 
 fn on_game_score_close(
     _activate: On<Activate>,
     mut session: ResMut<GameSession>,
-    save_dir: Res<SaveDirectory>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
-    if let Some(nation) = MajorNationId::from_nation(session.game.turn().active_nation) {
-        persist_high_score(&session.game, nation, &save_dir.0);
+    if navigation.is_leaving_screen() {
+        return;
     }
-    apply_turn_stop(session.game.close_game_score(), &mut next_state);
+    let stop = session.game.close_game_score();
+    navigation.apply(&mut session.game, stop);
 }
 
-fn persist_high_score(state: &GameState, nation: MajorNationId, directory: &std::path::Path) {
-    let path = directory.join("scores.dat");
-    let mut table = std::fs::read(&path)
-        .map(|bytes| read_scores_dat(&bytes))
-        .unwrap_or_else(|_| empty_high_score_table());
-    let score = state.generate_game_score(nation);
-    let name = state.nations().display_name(nation.nation()).unwrap_or("");
-    insert_high_score(&mut table, score.total, name);
-    let _ = std::fs::write(&path, write_scores_dat(&table));
-}
-
-fn spawn_high_score(mut commands: Commands) {
-    let root = commands.spawn_scene(generated::startup_1504()).id();
-    commands
-        .entity(root)
-        .insert((HighScoreRoot, DespawnOnExit(AppState::HighScore)));
-}
-
-fn bind_high_score(
-    mut commands: Commands,
-    root: Single<Entity, Added<HighScoreRoot>>,
-    tree: RetailTree,
-    save_dir: Option<Res<SaveDirectory>>,
-) {
-    let label = tree.find(*root, fourcc!("labl"));
-    commands.entity(label).observe(on_high_score_close);
-    let table = save_dir
-        .and_then(|dir| std::fs::read(dir.0.join("scores.dat")).ok())
-        .map(|bytes| read_scores_dat(&bytes))
-        .unwrap_or_else(empty_high_score_table);
-    let mut listing = String::new();
-    for (rank, entry) in table.iter().enumerate() {
-        if !listing.is_empty() {
-            listing.push('\n');
-        }
-        listing.push_str(&format!(
-            "{:>2}. {:>6}  {}",
-            rank + 1,
-            entry.score,
-            entry.name
-        ));
+fn persist_high_score(path: &std::path::Path, score: i32, name: &str) -> Result<(), SaveFileError> {
+    let mut table = match std::fs::read(path) {
+        Ok(bytes) => read_scores_dat(&bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => empty_high_score_table(),
+        Err(error) => return Err(error.into()),
+    };
+    if insert_high_score(&mut table, score, name).is_some() {
+        write_save_file(path, &write_scores_dat(&table), OverwritePolicy::Replace)?;
     }
-    commands.entity(label).insert(Text::new(listing));
+    Ok(())
 }
 
-fn on_high_score_close(
-    _activate: On<Activate>,
-    mut commands: Commands,
-    mut session: Option<ResMut<GameSession>>,
-    mut next_state: ResMut<NextState<AppState>>,
-) {
-    if let Some(session) = session.as_mut() {
-        let _ = session.game.close_high_scores();
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn score_multipliers_omit_trailing_zero() {
+        assert_eq!(
+            [10, 15, 20, 25, 30].map(difficulty_multiplier),
+            ["x1", "x1.5", "x2", "x2.5", "x3"]
+        );
     }
-    remove_game_session(&mut commands);
-    next_state.set(AppState::MainMenu);
+
+    #[test]
+    fn first_win_creates_score_directory_and_ties_preserve_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join("saves");
+        let path = directory.join("scores.dat");
+        persist_high_score(&path, 0, "Empty").unwrap();
+        assert!(!directory.exists());
+        persist_high_score(&path, 110, "First").unwrap();
+        persist_high_score(&path, 110, "Second").unwrap();
+        let table = read_scores_dat(&std::fs::read(path).unwrap());
+        assert_eq!(table[0].name, "First");
+        assert_eq!(table[1].name, "Second");
+        assert_eq!(table[2].score, 0);
+    }
 }

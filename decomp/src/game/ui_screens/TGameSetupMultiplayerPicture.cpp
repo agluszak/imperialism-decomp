@@ -32,13 +32,12 @@ TGameSetupMultiplayerPicture::~TGameSetupMultiplayerPicture() {}
 void TGameSetupMultiplayerPicture::DoPostCreate(int arg) {
   TView::DoPostCreate(arg);
 
-  TRadioTextCluster* protControl =
-      static_cast<TRadioTextCluster*>(ResolveControlByTag(kControlTagProt));
+  TRadioTextCluster* protControl = static_cast<TRadioTextCluster*>(FindSubView(kControlTagProt));
   protControl->AssertValid();
-  protControl->word8C = 0x4c;
-  protControl->word8E = 0x4d;
+  protControl->selectedColorCode = 0x4c;
+  protControl->unselectedColorCode = 0x4d;
 
-  if (g_pGameFlowState->InitializeProtocolOptionControlFromProvider(this)) {
+  if (g_pGameFlowState->InitializeProtocolList(this)) {
     CSubViewIterator iter(protControl);
     TView* child = iter.FirstSubView();
     if (iter.MoreSubViews()) {
@@ -49,10 +48,10 @@ void TGameSetupMultiplayerPicture::DoPostCreate(int arg) {
       } while (iter.MoreSubViews());
     }
   } else {
-    g_pGameFlowState->ResetDiplomacyRuntimeSelectionAndSetModeNada();
+    g_pGameFlowState->CancelProtocolSelect();
   }
 
-  TInfoBarText* cursControl = static_cast<TInfoBarText*>(ResolveControlByTag(kControlTagCurs));
+  TInfoBarText* cursControl = static_cast<TInfoBarText*>(FindSubView(kControlTagCurs));
   cursControl->AssertValid();
   TextStyle styleDescriptor;
   styleDescriptor.fontFamily = 0;
@@ -65,18 +64,18 @@ void TGameSetupMultiplayerPicture::DoPostCreate(int arg) {
   cursControl->SetJustification(1, false);
 
   ApplySharedStringToGlobalControlTag(CString(g_szEmptyString), kControlTagMain);
-  LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2737, 0x1f, kControlTagRand);
-  LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2737, 0x20, kControlTagScen);
-  LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2737, 0x21, kControlTagLoad);
-  LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2737, 0x22, kControlTagMult);
-  LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2737, 0x23, kControlTagJoin);
-  LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2737, 0x24, kControlTagProt);
+  SetTaggedStringAndApply(0x2737, 0x1f, kControlTagRand);
+  SetTaggedStringAndApply(0x2737, 0x20, kControlTagScen);
+  SetTaggedStringAndApply(0x2737, 0x21, kControlTagLoad);
+  SetTaggedStringAndApply(0x2737, 0x22, kControlTagMult);
+  SetTaggedStringAndApply(0x2737, 0x23, kControlTagJoin);
+  SetTaggedStringAndApply(0x2737, 0x24, kControlTagProt);
 
-  if (g_pAssetMgr->HasPendingClientSaveFile()) {
-    TControl* spitControl = static_cast<TControl*>(ResolveControlByTag(kControlTagSpit));
+  if (g_pAssetMgr->AreThereStrayClientSaves()) {
+    TControl* spitControl = static_cast<TControl*>(FindSubView(kControlTagSpit));
     spitControl->AssertValid();
     spitControl->ViewEnable(1, 0);
-    LoadUiStringByGroupAndIndexToControlObject(0x2759, 7, spitControl);
+    SetControlString(0x2759, 7, spitControl);
   }
 }
 
@@ -84,19 +83,19 @@ void TGameSetupMultiplayerPicture::DoPostCreate(int arg) {
 void TGameSetupMultiplayerPicture::DoEvent(int commandId, TEventHandler* sourceHandler,
                                            TEvent* event) {
   if (commandId == 0x14 || commandId == 0xa || commandId == 0x22 || commandId == 0xd) {
-    unsigned int tag = static_cast<unsigned int>(sourceHandler->controlTag);
+    unsigned int tag = sourceHandler->controlTag;
 
     if (tag == kControlTagLoad || tag == kControlTagJoin || tag == kControlTagRand ||
         tag == kControlTagScen) {
       TRadioTextCluster* protControl =
-          static_cast<TRadioTextCluster*>(ResolveControlByTag(kControlTagProt));
+          static_cast<TRadioTextCluster*>(FindSubView(kControlTagProt));
       protControl->AssertValid();
-      TView* selectedProtocolControl = protControl->ResolveControlByTag(protControl->selectedTag88);
+      TView* selectedProtocolControl = protControl->FindSubView(protControl->selectedTag);
       selectedProtocolControl->AssertValid();
 
       bool isNotJoin = (tag != kControlTagJoin);
-      int protocolValue = selectedProtocolControl->controlValue3c;
-      unsigned char accepted =
+      int protocolValue = selectedProtocolControl->controlValue;
+      bool accepted =
           g_pGameFlowState->ValidateGameFlowNameAndSelectionContext(protocolValue, isNotJoin);
       if (!accepted) {
         CString errorMsg;
@@ -111,10 +110,10 @@ void TGameSetupMultiplayerPicture::DoEvent(int commandId, TEventHandler* sourceH
     }
 
     // Second dispatch: the actual per-tag action.
-    unsigned int actionTag = static_cast<unsigned int>(sourceHandler->controlTag);
+    unsigned int actionTag = sourceHandler->controlTag;
     if (actionTag == kControlTagLoad) {
       g_pGameFlowState->scenarioSelectionTag = kControlTagLoad;
-      if (g_pGameFlowState->ValidateAndPrepareGameFlowNameForDispatch()) {
+      if (g_pGameFlowState->PrepareGameName()) {
         g_pSimMgr->multiplayerSessionRole = kSessionRoleHost;
         g_nSaveFormatVersion = -2;
         g_pAmbitApplication->PostTurnEventCodeMessage(EncodeTurnEventCode(kTurnEventLoadSave));
@@ -122,10 +121,10 @@ void TGameSetupMultiplayerPicture::DoEvent(int commandId, TEventHandler* sourceH
     } else if (actionTag == kControlTagJoin) {
       g_bMultiplayerScenarioSetupActive = false;
       g_pSimMgr->multiplayerSessionRole = kSessionRoleClient;
-      g_pGameFlowState->ApplyJoinGameSelectionAndShowNetworkGameOptions(0);
+      g_pGameFlowState->SelectGameAndShowOptions(0);
     } else if (actionTag == kControlTagRand) {
       g_pGameFlowState->scenarioSelectionTag = kControlTagRand;
-      if (g_pGameFlowState->ValidateAndPrepareGameFlowNameForDispatch()) {
+      if (g_pGameFlowState->PrepareGameName()) {
         g_pSimMgr->multiplayerSessionRole = kSessionRoleHost;
         g_pAmbitApplication->PostTurnEventCodeMessage(
             EncodeTurnEventCode(kTurnEventRandomGameSetup));
@@ -134,15 +133,15 @@ void TGameSetupMultiplayerPicture::DoEvent(int commandId, TEventHandler* sourceH
       g_pGameFlowState->ResetGameFlowStateAndShowMainMenu();
     } else if (actionTag == kControlTagScen) {
       g_pGameFlowState->scenarioSelectionTag = kControlTagScn0; // 'scn0'
-      if (g_pGameFlowState->ValidateAndPrepareGameFlowNameForDispatch()) {
+      if (g_pGameFlowState->PrepareGameName()) {
         g_pSimMgr->multiplayerSessionRole = kSessionRoleHost;
         g_pAmbitApplication->PostTurnEventCodeMessage(
             EncodeTurnEventCode(kTurnEventScenarioGameSetup));
       }
     } else if (actionTag == kControlTagSpit) {
-      if (g_pAssetMgr->HasPendingClientSaveFile() &&
+      if (g_pAssetMgr->AreThereStrayClientSaves() &&
           g_pViewMgr->ShowLocalizedUiPromptByGroupAndIndex(0x2759, 8, 0, 1)) {
-        int deletedCount = g_pAssetMgr->DeleteLegacyCliSaveImpFiles();
+        int deletedCount = g_pAssetMgr->DeleteStrayClientSaves();
 
         CString message;
         g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&message, 0x2759, 9);
@@ -151,7 +150,7 @@ void TGameSetupMultiplayerPicture::DoEvent(int commandId, TEventHandler* sourceH
                                deletedCount);
         g_pViewMgr->ModalMessage(formattedMessage, g_ptGameSetupModalMessage, 0, 0);
 
-        TView* spitControl = ResolveControlByTag(kControlTagSpit);
+        TView* spitControl = FindSubView(kControlTagSpit);
         spitControl->AssertValid();
         spitControl->ViewEnable(0, 0);
         SetControlHoverHelpText(CString(g_szEmptyString), spitControl);

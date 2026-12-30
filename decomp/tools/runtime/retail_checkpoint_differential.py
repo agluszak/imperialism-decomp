@@ -3311,7 +3311,7 @@ def _drive_reassess_missions_damaged(
 # interior-minister order table, pin mission flag10, append a navyState=2
 # TControlSeaZoneMission with 1000 equipment demand in slot 3, optionally
 # reinforce it with a max-strength transport at a neighboring zone, then call
-# TAutoGreatPower::PlanAiDevelopmentActionsFromResourcePools.
+# TAutoGreatPower::PlanDevelopment.
 
 _PLAN_AI_DEVELOPMENT = 0x004EB190
 _TSHIP_GET_MAX_STRENGTH = 0x005505A0
@@ -4278,7 +4278,7 @@ def _drive_turn_stop_technology(
 
 _DISPLAY_MGR = 0x006A2158
 _CONTROL_TAG_MAIN = 0x6D61696E  # 'main'
-# TView::ResolveControlByTag -- vtable index 0x25 -> byte offset 0x94.
+# TView::FindSubView -- vtable index 0x25 -> byte offset 0x94.
 _VT_RESOLVE_CONTROL_BY_TAG = 0x25 * 4
 
 
@@ -4398,10 +4398,10 @@ _TERRAIN_ENCODED_SLOT = 0x0E      # TCountry::encodedNationSlot
 
 # Direct body addresses -- the active nation is always a human TGreatPower, so
 # the TGreatPower override is the correct target for the Apply/Grant virtuals.
-_FN_VALIDATE_DIPLO_ACTION = 0x004EF700  # ValidateDiplomacyActionTypeAgainstTargetAndSetRejectCode
+_FN_VALIDATE_DIPLO_ACTION = 0x004EF700  # IsActionAllowed
 _FN_HAS_ALLIANCE_GUARD = 0x004EFC30     # HasAllianceGuardForNationPair
-_FN_APPLY_DIPLO_POLICY = 0x004DDFC0     # ApplyDiplomacyPolicyStateForTargetWithCostChecks
-_FN_SET_DIPLO_GRANT = 0x004DE340        # SetDiplomacyGrantEntryForTargetAndUpdateTreasury
+_FN_APPLY_DIPLO_POLICY = 0x004DDFC0     # SetDiplomacyPolicyTo
+_FN_SET_DIPLO_GRANT = 0x004DE340        # SetGrantPolicyTo
 
 # Relationship codes (DiplomacyRelationshipStorage).
 _REL_ALLIANCE = 2
@@ -4539,7 +4539,7 @@ def _toggle_player_policy(
 # Setup ops use symbolic slots resolved against the active nation:
 #   ("mission", a, b, level)        -> symmetric side-effect matrix write
 #   ("rel", a, b, relation[, stamp])-> symmetric propagation + turn-stamp write
-#   ("grant", target, amount)       -> SetDiplomacyGrantEntryForTargetAndUpdateTreasury
+#   ("grant", target, amount)       -> SetGrantPolicyTo
 #   ("treasury", value)             -> treasuryValue10
 #   ("budget", value)               -> diplomacyBudgetBase
 #   ("grant_total", value)          -> grantTotalCost
@@ -4675,7 +4675,7 @@ _PLAYER_TRADE_POLICY_SPECS: dict[str, tuple] = {
 
 # Colony-boycott tails mirror RunConfiguredPlayerColonyBoycott: decode the
 # target's controlling nation and toggle the boycott flag through the real
-# SetDiplomacyColonyBoycottFlagForTargetAndRefreshMinorNations.
+# TellColoniesToBoycott.
 _PLAYER_COLONY_BOYCOTT_SPECS: dict[str, tuple] = {
     "player_colony_boycott_posts_and_propagates": (
         "m1",
@@ -4701,10 +4701,10 @@ _PLAYER_TRADE_BOYCOTT_SCENARIOS = tuple(_PLAYER_TRADE_POLICY_SPECS) + tuple(
 
 # TCountry::SetTradePolicyTo -- vtable index 0x12 -> byte offset 0x48.
 _VT_SET_TRADE_POLICY = 0x12 * 4
-_GNATION_NEED_LEVELS = 0x14       # TCountry::needLevelByNation[23]
+_GNATION_NEED_LEVELS = 0x14       # TCountry::tradePolicyByNation[23]
 _GNATION_BOYCOTT_FLAGS = 0x918    # colonyBoycottFlags[23]
 _FN_SET_TRADE_POLICY_GP = 0x004DD040  # TGreatPower::SetTradePolicyTo
-_FN_COLONY_BOYCOTT = 0x004DD0C0  # SetDiplomacyColonyBoycottFlagForTargetAndRefreshMinorNations
+_FN_COLONY_BOYCOTT = 0x004DD0C0  # TellColoniesToBoycott
 
 _PLAYER_POLICY_ALL_SCENARIOS = (
     _PLAYER_DIPLOMACY_POLICY_SCENARIOS + _PLAYER_TRADE_BOYCOTT_SCENARIOS
@@ -4901,15 +4901,15 @@ def _drive_player_diplomacy_policy(
 # virtual through the retail vtable, "vtai" on the first TAutoGreatPower.
 
 _VT_PURCHASE_ITEM = 0x20 * 4              # TCountry::PurchaseItem index 0x20
-_VT_RECOMPUTE_AID_BUDGET = 0x59 * 4       # RecomputeDiplomacyAidBudgetScoreFromResourceWeights
+_VT_RECOMPUTE_AID_BUDGET = 0x59 * 4       # ComputeAidBudget
 _VT_RESET_NEED_SCORES = 0x5A * 4          # ResetDiplomacyNeedScoresAndClearAidAllocationMatrix
 _VT_RECALL_TRADE_BIDS = 0x5B * 4          # RecallTradeBids
-_VT_ADD_AID_CELL = 0x5D * 4               # AddAmountToAidAllocationMatrixCellAndTotal
+_VT_ADD_AID_CELL = 0x5D * 4               # AddOverseasProfitFrom
 _VT_RESET_NEED_SLOTS = 0x61 * 4           # ResetDiplomacyNeedSlots7012AndRefreshIfModeGateMatches
 _VT_SET_ITEM_POTENTIALS = 0x69 * 4        # SetItemPotentials
 _VT_REMEMBER_TRADE_BIDS = 0x6A * 4        # RememberTradeBids
-_VT_RESET_POLICY_GRANTS = 0x73 * 4        # ResetDiplomacyPolicyAndGrantEntriesPreserveRecurringGrants
-_VT_DECREMENT_NEED = 0x79 * 4             # DecrementNeedLevelByNationStep index 121
+_VT_RESET_POLICY_GRANTS = 0x73 * 4        # ResetPolicies
+_VT_DECREMENT_NEED = 0x79 * 4             # ImproveTradePolicyTo index 121
 
 _GNATION_REMEMBERED_OFFERS = 0x250
 _GNATION_ITEM_POTENTIALS = 0x1C6
@@ -6306,8 +6306,8 @@ def _drive_completed_resource_development(
 
 # --- nation yield-rebuild retail drives ----------------------------------------
 # Mirror RunNationResourceYieldRebuild* and RunOwnedRegionDevelopment: the real
-# RebuildNationResourceYieldCountersAndDevelopmentTargets /
-# AdvanceOwnedRegionDevelopmentCountersAndHandleEvents virtuals.
+# CountResourceYields /
+# AdvanceRegionDevelopment virtuals.
 
 _VT_REBUILD_YIELD = 0x4D * 4
 _VT_ADVANCE_REGION_DEV = 0x4E * 4
@@ -6600,7 +6600,7 @@ def _drive_owned_region_development(
 # city (operator new + ctor vptr store + IUnitOrder + quantity + Produce).
 # RunNavyGrowthPending / RunArmyGrowthSelectedGeneral set a pending-action byte
 # and run TSimMgr::DoCityAndTransport, the latter after
-# TTechMgr::ActivateSlotAndUpdateUI(kMilitaryUnitGeneralEra2).
+# TTechMgr::ActivateLandUnit(kMilitaryUnitGeneralEra2).
 
 _UNIT_ORDER_SIZE = 0x5C
 _UNIT_ORDER_CTOR = 0x004B6F70
@@ -6961,7 +6961,7 @@ def _drive_turn_alerts_later(
 
 # --- great_power_pressure_* retail drives --------------------------------------
 # Mirrors RunGreatPowerPressureHumanDebt / RunGreatPowerPressureAiNoop:
-# UpdateGreatPowerPressureStateAndDispatchEscalationMessage is vtable slot 0xaf
+# CheckBankruptcy is vtable slot 0xaf
 # (byte offset 0x2bc); TAutoGreatPower's override is a hard-coded 0.
 
 _PRESSURE_UPDATE_VTABLE = 0x2BC
@@ -8267,7 +8267,7 @@ def _drive_second_turn_diplomacy_phase(
 
 
 def _resolved_tile_owner(session: GdbSession, owner_code: int) -> int:
-    """Mirror TMapMgr::ResolveTileOwnerNationCodeNormalized (0x514120)."""
+    """Mirror TMapMgr::FindCountry (0x514120)."""
     if owner_code < 0:
         return owner_code
     nation = _u32(session, _TERRAIN_TABLE + 4 * owner_code)
@@ -8700,7 +8700,7 @@ def _drive_military_phase_land_combat(
 
     With interactive=True the attacker is made the active nation and the
     battle is pumped to the active nation's input, "Done" is posted via
-    FinishTacticalActionAndPostNextMoveCommand (0x5a0d60), then the rest
+    FinishedMove (0x5a0d60), then the rest
     auto-resolves -- mirroring RunMilitaryPhaseLandInteractive."""
     sim_mgr = _u32(session, _SIM_MGR)
     _invoke_thiscall(
@@ -10676,7 +10676,7 @@ def _drive_navy_ui(
         created = create_force()
         if created == 0:
             raise RuntimeError(
-                "CreateTaskForceFromNavyOrdersForNationIfEligible returned null"
+                "AssembleTaskForce returned null"
             )
         session.assign(f"*(char*)0x{created + 0x26:08x}", 0)
         _invoke_thiscall(
@@ -10722,7 +10722,7 @@ def _drive_navy_ui(
         created = create_force()
         if created == 0:
             raise RuntimeError(
-                "CreateTaskForceFromNavyOrdersForNationIfEligible returned null"
+                "AssembleTaskForce returned null"
             )
         session.assign(f"*(char*)0x{created + 0x26:08x}", 0)
         _invoke_thiscall(

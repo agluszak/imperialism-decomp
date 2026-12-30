@@ -11,7 +11,7 @@
 
 namespace {
 
-enum { kProvinceRecordCount = 0x180, kMapTileCount = 0x1950 };
+enum { kProvinceRecordCount = 0x180, kMapTileCount = kStrategicTileCount };
 
 // No unit chain in a real game is anywhere near this long; a longer walk means a cycle.
 enum { kMaxChainLength = 4096 };
@@ -69,7 +69,7 @@ RuntimeActionResult UnitChainProbe::VerifyChainsAreWalkable(const char* stage) {
     }
   }
   for (int tile = 0; tile < kMapTileCount; ++tile) {
-    if (!ChainIsWalkable(g_pGlobalMapState->terrainStateTable[tile].firstCivilianOrder20,
+    if (!ChainIsWalkable(g_pGlobalMapState->terrainStateTable[tile].firstCivilianOrder,
                          &detail)) {
       CString message;
       message.Format("%s left tile %d's civilian-order chain unwalkable: %s", stage, tile,
@@ -83,7 +83,7 @@ RuntimeActionResult UnitChainProbe::VerifyChainsAreWalkable(const char* stage) {
 void UnitChainProbe::DetachLiveMilitaryUnitsFromMap() {
   for (short slot = 0; slot < kTerrainTypeDescriptorTableCount; ++slot) {
     TCountry* country = g_apTerrainTypeDescriptorTable[slot];
-    TSortedList* units = country != 0 ? country->militaryUnitList44 : 0;
+    TSortedList* units = country != 0 ? country->militaryUnitList : 0;
     if (units == 0) {
       continue;
     }

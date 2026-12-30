@@ -1,8 +1,3 @@
-// Shared base of TView and TApplication. Holds the vtable slots 0x00-0x24
-// and fields through +0x1c that both branches inherit (see game/ui_core/TEventHandler.h).
-// Bodies here are the original shared implementations referenced by both derived vtables;
-// TView/AppRoot override only the few slots where their vtable bodies differ.
-
 #include "game/ui_core/TEventHandler.h"
 #include "game/ui_tags_common.h"
 #include "game/ui_core/TWindow.h"
@@ -38,9 +33,6 @@ IMPLEMENT_DYNCREATE(TEventHandler, TObject)
 TEventHandler::TEventHandler()
     : nextHandler(0), idleFrequencyTicks(0x7fffffff), lastIdleTick(0), firstBehavior(0) {}
 
-// Destructor is compiler-generated (implicit virtual dtor); the scalar deleting
-// destructor at 0x0048a130 is emitted by the compiler from real inheritance.
-
 // FUNCTION: IMPERIALISM 0x0048a180
 void TEventHandler::IEventHandler(TEventHandler* nextHandler) {
   enabled = 1;
@@ -48,7 +40,7 @@ void TEventHandler::IEventHandler(TEventHandler* nextHandler) {
   this->nextHandler = nextHandler;
   controlTag = kControlTagSpSpSpSp;
 }
-// Slot 0x07/0x08: base implementations (overridden by TView and AppRoot).
+
 // FUNCTION: IMPERIALISM 0x0048a1b0
 void TEventHandler::Free() {
   if (g_pApplication != 0 && g_pApplication != this) {
@@ -72,7 +64,7 @@ void TEventHandler::Free() {
 
 // FUNCTION: IMPERIALISM 0x0048a240
 char TEventHandler::IsEnabled() {
-  return (char)enabled;
+  return enabled;
 }
 
 // FUNCTION: IMPERIALISM 0x0048a260
@@ -101,10 +93,10 @@ void TEventHandler::HandleEvent(int commandId, TEventHandler* sourceHandler, TEv
 }
 
 // FUNCTION: IMPERIALISM 0x0048a310
-void TEventHandler::DoMenuCommand(int param) {
+void TEventHandler::DoMenuCommand(int commandId) {
   TEventHandler* child = GetNextHandler();
   if (child != 0) {
-    child->DoMenuCommand(param);
+    child->DoMenuCommand(commandId);
   }
 }
 
@@ -160,9 +152,8 @@ void TEventHandler::HandleIdle(int idlePhase) {
 }
 
 // FUNCTION: IMPERIALISM 0x0048a480
-char TEventHandler::DoIdle(int action) {
-  (void)action;
-  return 0;
+bool TEventHandler::DoIdle(int action) {
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x0048a4a0
@@ -184,50 +175,50 @@ void TEventHandler::AddBehavior(TBehavior* behavior) {
 
 // True iff this view is the root controller's current target.
 // FUNCTION: IMPERIALISM 0x0048a500
-char TEventHandler::IsTarget() {
+bool TEventHandler::IsTarget() {
   return this == g_pApplication->GetTarget();
 }
 
 // FUNCTION: IMPERIALISM 0x0048a530
-char TEventHandler::WantsToBeTarget() {
-  return 0;
+bool TEventHandler::WantsToBeTarget() {
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x0048a550
-char TEventHandler::WillingToResignTarget() {
-  return 0;
+bool TEventHandler::WillingToResignTarget() {
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x0048a570
-char TEventHandler::BecomeTarget() {
+bool TEventHandler::BecomeTarget() {
   TEventHandler* active = g_pApplication->GetTarget();
   if (this == active) {
-    return 1;
+    return true;
   }
-  if (active != 0 && active->ResignTarget() != 0) {
+  if (active != 0 && active->ResignTarget()) {
     g_pApplication->SetTarget(this);
-    return 1;
+    return true;
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x0048a5e0
-char TEventHandler::ResignTarget() {
+bool TEventHandler::ResignTarget() {
   if (g_pApplication == 0) {
-    return 0;
+    return false;
   }
   TEventHandler* currentTarget = g_pApplication->GetTarget();
   if (currentTarget == 0) {
-    return 0;
+    return false;
   }
-  char gate = currentTarget->WillingToResignTarget();
+  bool gate = currentTarget->WillingToResignTarget();
   if (gate == 0) {
     currentTarget->ResignedTarget();
     g_pApplication->SetTarget(g_pApplication);
-    return 1;
+    return true;
   }
   currentTarget->TargetValidationFailed(gate);
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x0048a650
@@ -242,9 +233,7 @@ void TEventHandler::ResignedWindowTarget() {
 void TEventHandler::ResignedTarget() {}
 
 // FUNCTION: IMPERIALISM 0x0048a6b0
-void TEventHandler::TargetValidationFailed(int gate) {
-  (void)gate;
-}
+void TEventHandler::TargetValidationFailed(int gate) {}
 
 // FUNCTION: IMPERIALISM 0x0048a6d0
 void TEventHandler::BecameWindowTarget() {
@@ -260,7 +249,6 @@ void TEventHandler::BecameTarget() {
 // FUNCTION: IMPERIALISM 0x0048a710
 void TEventHandler::SelectOwner(unsigned char) {}
 
-// Slot 0x16: base implementation (TView overrides with the owner-chain walk).
 // FUNCTION: IMPERIALISM 0x0048a730
 TWindow* TEventHandler::GetWindow() {
   return 0;
@@ -277,7 +265,7 @@ void TEventHandler::CopyHandlerFieldsFrom(const TEventHandler* source) {
 // FUNCTION: IMPERIALISM 0x0048a7c0
 TObject* TEventHandler::ShallowClone() {
   if (g_McAppUiFlag_006A1AE4 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0x2ef);
+    ReportAssertionFailure(g_szMcAppUiSourcePath, 0x2ef);
   }
   TEventHandler* header = new TEventHandler();
   if (header == 0) {

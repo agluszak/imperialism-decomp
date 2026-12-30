@@ -20,7 +20,7 @@ void ClearTileYieldSources(StrategicTileIndex tileIndex) {
 
   const ProvinceIndex cityRecordIndex = tile.cityRecordIndex;
   if (cityRecordIndex >= 0 && cityRecordIndex < 0x180 &&
-      g_pGlobalMapState->cityScoreTable[cityRecordIndex].cityTileIndex04 == tileIndex) {
+      g_pGlobalMapState->cityScoreTable[cityRecordIndex].cityTileIndex == tileIndex) {
     memset(g_pGlobalMapState->cityScoreTable[cityRecordIndex].resourceDevelopmentCounts, 0,
            sizeof(g_pGlobalMapState->cityScoreTable[cityRecordIndex].resourceDevelopmentCounts));
   }
@@ -38,7 +38,7 @@ RuntimeActionResult RunNationResourceYieldRebuild(NativeTransition& transition) 
     return started;
   }
 
-  nation->RebuildNationResourceYieldCountersAndDevelopmentTargets();
+  nation->CountResourceYields();
   return transition.Finish();
 }
 
@@ -83,7 +83,7 @@ RuntimeActionResult RunAiNationResourceYieldRebuildClampsTargets(NativeTransitio
     return started;
   }
 
-  nation->RebuildNationResourceYieldCountersAndDevelopmentTargets();
+  nation->CountResourceYields();
   if (nation->needCurrentByType[kResourceCotton] != 4 ||
       nation->needCurrentByType[kResourceFish] != 0 ||
       nation->needCurrentByType[kResourceLivestock] != 4 ||
@@ -105,14 +105,14 @@ RuntimeActionResult RunNationResourceYieldRebuildMultipleTowns(NativeTransition&
   homeTown->transportLinked = false;
 
   char* linkedTiles = 0;
-  nation->BuildTransportLinkedInfluenceMap(&linkedTiles);
+  nation->TraceSupplyRoutes(&linkedTiles);
   if (linkedTiles == 0) {
     return RuntimeActionResult::Failure("the transport influence map was not returned");
   }
   StrategicTileIndex outpostTile = -1;
-  for (int tile = 0; tile < 0x1950; ++tile) {
+  for (int tile = 0; tile < kStrategicTileCount; ++tile) {
     if (linkedTiles[tile] == 0 &&
-        static_cast<short>(g_pGlobalMapState->terrainStateTable[tile].ownerNationTag04) ==
+        static_cast<short>(g_pGlobalMapState->terrainStateTable[tile].ownerNationTag) ==
             nationSlot) {
       outpostTile = static_cast<StrategicTileIndex>(tile);
       break;
@@ -137,7 +137,7 @@ RuntimeActionResult RunNationResourceYieldRebuildMultipleTowns(NativeTransition&
     return started;
   }
 
-  nation->RebuildNationResourceYieldCountersAndDevelopmentTargets();
+  nation->CountResourceYields();
   if (nation->townMarkerList->GetCount() != 2 ||
       nation->townMarkerList->GetEntryByOrdinal(1) != homeTown ||
       nation->townMarkerList->GetEntryByOrdinal(2) != outpost || !homeTown->transportLinked ||

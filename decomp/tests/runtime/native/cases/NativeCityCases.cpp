@@ -13,8 +13,8 @@ TItemOrder* ClothingOrder(TGreatPower* nation) {
 }
 
 void SeedClothingInputs(TCity* city) {
-  city->CityStockByType(kResourceFabric) = 2;
-  city->productionOrderTable1dc[1] = 1;
+  city->stockByType[kResourceFabric] = 2;
+  city->productionOrderTable[1] = 1;
   city->productionAccum[1] = 1;
 }
 
@@ -37,9 +37,8 @@ RuntimeActionResult RunCityItemOrderIncrease(NativeTransition& transition) {
   JsonObject result;
   result.Set("applied", applied ? 1 : 0);
   result.Set("quantity", static_cast<int>(order->quantity));
-  result.Set("requested", static_cast<int>(order->requestedQuantity4c));
-  result.Set("fabric_tracking",
-             static_cast<int>(order->trackingSlots[kResourceFabric]));
+  result.Set("requested", static_cast<int>(order->requestedQuantity));
+  result.Set("fabric_tracking", static_cast<int>(order->trackingSlots[kResourceFabric]));
   return transition.Finish(result.Release());
 }
 
@@ -61,17 +60,16 @@ RuntimeActionResult RunCityItemOrderDecrease(NativeTransition& transition) {
   JsonObject result;
   result.Set("applied", applied ? 1 : 0);
   result.Set("quantity", static_cast<int>(order->quantity));
-  result.Set("requested", static_cast<int>(order->requestedQuantity4c));
-  result.Set("fabric_tracking",
-             static_cast<int>(order->trackingSlots[kResourceFabric]));
+  result.Set("requested", static_cast<int>(order->requestedQuantity));
+  result.Set("fabric_tracking", static_cast<int>(order->trackingSlots[kResourceFabric]));
   return transition.Finish(result.Release());
 }
 
 RuntimeActionResult RunPowerPlantUpgrade(NativeTransition& transition) {
   TGreatPower* nation = ActiveNation();
   TCity* city = nation->city;
-  city->powerPlantUpgradeQueuedFlag = 0;
-  nation->treasuryValue10 = 10000;
+  city->powerPlantUpgradeQueuedFlag = false;
+  nation->treasuryValue = 10000;
 
   JsonObject args;
   args.Set("nation", static_cast<int>(ActiveNationSlot()));

@@ -18,6 +18,7 @@
 #include "game/ui_text_label_helpers_decls.h"
 
 #include <string.h>
+
 // FUNCTION: IMPERIALISM 0x004356e0
 TNewspaperView::TNewspaperView() {}
 
@@ -25,9 +26,6 @@ TNewspaperView::TNewspaperView() {}
 TNewspaperView::~TNewspaperView() {}
 
 IMPLEMENT_DYNCREATE(TNewspaperView, TPicture)
-
-// Base ctor call + vptr store only; the original body is 18 bytes ending in
-// `mov eax,esi` return-this.
 
 // FUNCTION: IMPERIALISM 0x0055d200
 void TNewspaperView::StuffValues(int pageNation) {
@@ -48,17 +46,15 @@ void TNewspaperView::StuffValues(int pageNation) {
   InitializeUiTextStyleDescriptor(&featureStyle, 1, 0xe, 0x2b67, 2);
   InitializeUiTextStyleDescriptor(&plainStyle, 0, 0xe, 0x2b67, 2);
 
-  TStaticText* dateControl =
-      static_cast<TStaticText*>(ResolveControlByTag(kControlTagDate)); // 'date'
+  TStaticText* dateControl = static_cast<TStaticText*>(FindSubView(kControlTagDate)); // 'date'
   dateControl->AssertValid();
   g_pSimMgr->GetSeason(&dateText);
   formatText.Format(g_szDecimalFormat, static_cast<short>(g_pSimMgr->economicTurn / 4) + 0x717);
-  panelText = dateText + g_szListSeparator_00695760 + formatText;
+  panelText = dateText + g_szListSeparator + formatText;
   dateControl->SetTextAndMaybeRefresh(&panelText, true);
   dateControl->InstallTextStyle(titleStyle, 1);
 
-  TStaticText* specialControl =
-      static_cast<TStaticText*>(ResolveControlByTag(kControlTagSpec)); // 'spec'
+  TStaticText* specialControl = static_cast<TStaticText*>(FindSubView(kControlTagSpec)); // 'spec'
   specialControl->AssertValid();
   if (g_apNationStates[g_pSimMgr->GetPlayerCountry()] == 0) {
     panelText = CString(g_szEmptyString);
@@ -75,7 +71,7 @@ void TNewspaperView::StuffValues(int pageNation) {
       int tradeDelta = g_pTradeMgr->GetMarketChange();
       dateText.Format(g_szDecimalFormat, tradeDelta);
       if (tradeDelta > 0) {
-        dateText = g_szPlusPrefix_00698494 + dateText;
+        dateText = g_szPlusPrefix + dateText;
       }
       g_pSimMgr->GetString(0x275e, 1, &formatText);
       scanBracketExpressions(g_pSimMgr, &panelText, static_cast<LPCSTR>(formatText),
@@ -83,7 +79,7 @@ void TNewspaperView::StuffValues(int pageNation) {
       break;
     }
     case 2:
-      g_pDiplomacyTurnStateManager->RecomputeNationComparativePowerMetrics();
+      g_pDiplomacyTurnStateManager->CalculateRatings();
       dateText.Format(
           g_szDecimalFormat,
           g_pDiplomacyTurnStateManager->comparativePowerRows[g_pSimMgr->GetPlayerCountry()][3]);
@@ -92,7 +88,7 @@ void TNewspaperView::StuffValues(int pageNation) {
                              static_cast<LPCSTR>(dateText));
       break;
     case 3:
-      g_pDiplomacyTurnStateManager->RecomputeNationComparativePowerMetrics();
+      g_pDiplomacyTurnStateManager->CalculateRatings();
       dateText.Format(
           g_szDecimalFormat,
           g_pDiplomacyTurnStateManager->comparativePowerRows[g_pSimMgr->GetPlayerCountry()][0]);
@@ -113,34 +109,30 @@ void TNewspaperView::StuffValues(int pageNation) {
         continue;
       }
       CreateVariables(story, tokens);
-      if (story->feature38) {
-        y += AppendInterNationEventSummaryTextEntry(col, y, story->entry.headlineTextOffset,
-                                                    story->entry.headlineTextLength, &plainStyle, 1,
-                                                    tokens);
+      if (story->feature) {
+        y += AddTextView(col, y, story->entry.headlineTextOffset, story->entry.headlineTextLength,
+                         &plainStyle, 1, tokens);
       } else {
-        y += AppendInterNationEventSummaryTextEntry(col, y, story->entry.headlineTextOffset,
-                                                    story->entry.headlineTextLength, &featureStyle,
-                                                    1, tokens);
+        y += AddTextView(col, y, story->entry.headlineTextOffset, story->entry.headlineTextLength,
+                         &featureStyle, 1, tokens);
       }
-      y += AppendInterNationEventSummaryTextEntry(col, y, story->entry.storyTextOffset,
-                                                  story->entry.storyTextLength, &titleStyle, -2,
-                                                  tokens);
+      y += AddTextView(col, y, story->entry.storyTextOffset, story->entry.storyTextLength,
+                       &titleStyle, -2, tokens);
     }
   }
   g_pAssetMgr->ReleaseResourceStreamIfNotNull(newsTexStream);
 }
 
 // FUNCTION: IMPERIALISM 0x0055d910
-void TNewspaperView::CreateVariables(newsStory* story,
-                                                                    CString* tokens) {
+void TNewspaperView::CreateVariables(newsStory* story, CString* tokens) {
   for (int k = 0; k < 4; k++) {
     int kind = story->parmKind[k];
     switch (kind) {
     case 1:
-      BuildLocalizedTokenListFromBitmaskWithConjunction(&tokens[k], story->parmValue[k]);
+      ItemParmList(&tokens[k], story->parmValue[k]);
       break;
     case 2:
-      BuildLocalizedNationListFromBitmaskWithConjunction(&tokens[k], story->parmValue[k]);
+      CountryParmList(&tokens[k], story->parmValue[k]);
       break;
     case 3: {
       CString cityName;
@@ -163,13 +155,13 @@ void TNewspaperView::CreateVariables(newsStory* story,
 }
 
 // FUNCTION: IMPERIALISM 0x0055da80
-void TNewspaperView::BuildLocalizedTokenListFromBitmaskWithConjunction(CString* out, int bitmask) {
+void TNewspaperView::ItemParmList(CString* out, int bitmask) {
   CString itemText;
   int emitted = 0;
   *out = CString(g_szEmptyString);
-  char flags[0x17];
+  char flags[23];
   int setCount = 0;
-  for (int c = 0; c < 0x17; c++) {
+  for (int c = 0; c < 23; c++) {
     if (bitmask & (1 << c)) {
       flags[c] = 1;
       setCount++;
@@ -177,14 +169,14 @@ void TNewspaperView::BuildLocalizedTokenListFromBitmaskWithConjunction(CString* 
       flags[c] = 0;
     }
   }
-  for (int i = 0; i < 0x17; i++) {
+  for (int i = 0; i < 23; i++) {
     if (flags[i] == 0) {
       continue;
     }
     if (emitted == 0) {
-      itemText = g_pSimMgr->GetSharedText(i);
+      itemText = g_pSimMgr->GetCountryNameWithCode(i);
     } else {
-      itemText = g_pSimMgr->LoadNormalizedCredentialName(i);
+      itemText = g_pSimMgr->GetCountryName(i);
     }
     if (emitted == setCount - 2) {
       CString conjunctionText;
@@ -193,20 +185,20 @@ void TNewspaperView::BuildLocalizedTokenListFromBitmaskWithConjunction(CString* 
     } else if (emitted == setCount - 1) {
       *out += itemText;
     } else {
-      *out += itemText + g_szListSeparator_00695760;
+      *out += itemText + g_szListSeparator;
     }
     emitted++;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0055dcd0
-void TNewspaperView::BuildLocalizedNationListFromBitmaskWithConjunction(CString* out, int bitmask) {
+void TNewspaperView::CountryParmList(CString* out, int bitmask) {
   CString itemText;
   int emitted = 0;
   *out = CString(g_szEmptyString);
-  char flags[0x17];
+  char flags[23];
   int setCount = 0;
-  for (int c = 0; c < 0x17; c++) {
+  for (int c = 0; c < 23; c++) {
     if (bitmask & (1 << c)) {
       flags[c] = 1;
       setCount++;
@@ -214,17 +206,17 @@ void TNewspaperView::BuildLocalizedNationListFromBitmaskWithConjunction(CString*
       flags[c] = 0;
     }
   }
-  for (int i = 0; i < 0x17; i++) {
+  for (int i = 0; i < 23; i++) {
     if (flags[i] == 0) {
       continue;
     }
     g_pSimMgr->GetString(0x2711, i, &itemText);
     if (emitted == setCount - 2) {
-      *out += itemText + g_szListConjunction_00698498;
+      *out += itemText + g_szListConjunction;
     } else if (emitted == setCount - 1) {
       *out += itemText;
     } else {
-      *out += itemText + g_szListSeparator_00695760;
+      *out += itemText + g_szListSeparator;
     }
     emitted++;
   }
@@ -243,9 +235,8 @@ void __stdcall LookupZoneDisplayNameByNodeId(CString* out, short nodeId) {
 }
 
 // FUNCTION: IMPERIALISM 0x0055df50
-int TNewspaperView::AppendInterNationEventSummaryTextEntry(int column, int y, int recordOffset,
-                                                           int recordLength, TextStyle* style,
-                                                           int styleWord, CString* tokens) {
+int TNewspaperView::AddTextView(int column, int y, int recordOffset, int recordLength,
+                                TextStyle* style, short styleWord, CString* tokens) {
   TDeluxeText* text;
   int offsetPair[2];
   int sizePair[2];
@@ -266,13 +257,13 @@ int TNewspaperView::AppendInterNationEventSummaryTextEntry(int column, int y, in
     inset.bottom = 4;
     sizePair[0] = 0xbc;
     sizePair[1] = 0x18c;
-    text->IDeluxeText(this, offsetPair, sizePair, &inset, style, static_cast<short>(styleWord));
+    text->IDeluxeText(this, offsetPair, sizePair, &inset, style, styleWord);
   }
 
   char* recordBuffer = new char[recordLength];
   g_pAssetMgr->SeekResourceStreamFromBeginning(newsTexStream, recordOffset);
   g_pAssetMgr->ReadResourceStreamIntoBufferAndAdvance(newsTexStream, recordBuffer, &recordLength);
-  char* formatted = AppendInterNationEventSummaryTextEntry_Impl(
+  char* formatted = AppendInterNationEventSummaryTextEntry(
       g_pSimMgr, recordBuffer, static_cast<LPCSTR>(tokens[0]), static_cast<LPCSTR>(tokens[1]),
       static_cast<LPCSTR>(tokens[2]), static_cast<LPCSTR>(tokens[3]));
   delete[] recordBuffer;
@@ -290,8 +281,8 @@ int TNewspaperView::AppendInterNationEventSummaryTextEntry(int column, int y, in
 
   int consumedHeight = text->MeasureCurrentTextHeightInLayoutRect() + 8;
   CRect bounds;
-  text->QueryBounds(&bounds);
+  text->GetFrame(&bounds);
   bounds.bottom = consumedHeight + bounds.top;
-  text->ApplyBounds(&bounds, false);
+  text->SetFrame(&bounds, false);
   return consumedHeight;
 }

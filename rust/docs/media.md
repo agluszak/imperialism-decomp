@@ -14,8 +14,8 @@ dispatcher; `TViewMgr::HandleTurnEventDialogFactorySlotF4` picks the stem from `
 | --- | --- | --- |
 | 1 | `open` | Startup opening |
 | `0x0e` | `vote` | Decade / quarter-gate |
-| `0x16` | `win` | Top-ten / victory |
-| `0x17` | `lose` | Defeat cinematic mode |
+| `0x16` | `win` | Council victory |
+| `0x17` | `lose` | Council defeat |
 | `0x19` | `win` or `lose` | Elimination, from nation eligibility |
 
 Natural EOS and skip share `HandleTurnStateExitAndPostFollowupEventCode(0)`. Mouse down on
@@ -28,10 +28,15 @@ paints the host frame black (`PALETTEINDEX(0)`). Destruction restores the tiled 
 surround and DirectSound. Rust stops `MusicDirector`, despawns in-flight WAVE one-shots, and
 skips new SFX while `AppState::OpeningCinematic` is active.
 
-This checkout's GStreamer 1.24 stack decodes Cinepak (`cvid`) plus PCM via `playbin` /
-`avdec_cinepak`. Untouched GOG `Movies/*.avi` codecs still need a machine with
-`IMPERIALISM_RETAIL_DIR`; the ignored `decodes_untouched_retail_cinematics` test
-opens `open`, `vote`, `win`, and `lose` and checks sound, 4:3 frames, skip/stop, and EOS.
+On case-sensitive filesystems, the reader checks the GOG path (`MOVIES/OPEN.AVI`, for
+example) before trying the spelling used by the executable. With `IMPERIALISM_RETAIL_DIR`
+set, the ignored `decodes_untouched_gog_cinematics` test opens all four clips and converts
+the first decoded RGBA frame of each to a Bevy image.
+
+After the vote clip, the council reveals flags in ballot order. The simulation computes
+the reveal tiers while drawing the original random numbers. Reopening the tally after
+the victory or defeat clip displays all flags immediately. Winning a regular election
+offers the player a choice to keep playing. The final election has a binding result.
 
 ## Music
 
@@ -75,10 +80,3 @@ sound slider's track-end (`TTwoPicSlider` mode 2). Missing WAVE resources contin
 `CMainFrame::OnEraseBkgnd` tiles `Imperialism.exe` BITMAP `0x119` in 128×128 chunks when the
 background color is the tiled sentinel. Confirmed on the GOG exe: 128×128, 8 bpp, 17448-byte
 DIB. Movie construction replaces that with black.
-
-## Follow-up order
-
-Remaining host-frame work is captionless maximize (done: `decorations: false`) vs. focus-loss
-minimize and the initial splash bitmap `0x3b6`. DirectSound's six-voice steal, the millibel
-SFX curve, and wiring additional `PlaySoundEffect` call sites for already-ported actions stay
-evidence-driven. Untouched GOG AVI playback still needs `IMPERIALISM_RETAIL_DIR`.

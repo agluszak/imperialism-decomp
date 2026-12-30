@@ -21,14 +21,13 @@ IMPLEMENT_DYNCREATE(TCouncilPanelView, TPanelView)
 
 // FUNCTION: IMPERIALISM 0x004fb030
 void TCouncilPanelView::Draw(RECT* rectBuffer) {
-  (void)rectBuffer;
   CString titleTemplate;
   CString scratchText;
   CString rowText;
 
-  short centerX = static_cast<short>(this->frameWidth / 2);
+  short centerX = frameWidth / 2;
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0x12, 0x2b68);
+  ApplyTextStyle(0, 0x12, 0x2b68);
 
   COLORREF styleShadow = 0;
   COLORREF styleForeground = 0;
@@ -37,8 +36,8 @@ void TCouncilPanelView::Draw(RECT* rectBuffer) {
 
   if (g_pDiplomacyTurnStateManager->congressLeadership.chairmanNationSlot == -1) {
     g_pSimMgr->GetString(0x2733, 0x34, &rowText);
-    short width = MeasureTextExtentWithCachedQuickDrawStyle(&rowText);
-    short x = static_cast<short>(centerX - width / 2);
+    short width = MeasureText(&rowText);
+    short x = centerX - width / 2;
     SetQuickDrawColorAndSyncGlobals(styleForeground);
     SetQuickDrawTextOriginWithContextOffset(x + 1, 0x25);
     DrawTextWithCachedQuickDrawStyleState(&rowText);
@@ -53,8 +52,8 @@ void TCouncilPanelView::Draw(RECT* rectBuffer) {
   scratchText.Format(g_szDecimalFormat, decadeYear);
   scanBracketExpressions(g_pSimMgr, &rowText, static_cast<LPCSTR>(titleTemplate),
                          static_cast<LPCSTR>(scratchText));
-  short titleWidth = MeasureTextExtentWithCachedQuickDrawStyle(&rowText);
-  short titleX = static_cast<short>(centerX - titleWidth / 2);
+  short titleWidth = MeasureText(&rowText);
+  short titleX = centerX - titleWidth / 2;
   SetQuickDrawColorAndSyncGlobals(styleForeground);
   SetQuickDrawTextOriginWithContextOffset(titleX + 1, 0x25);
   DrawTextWithCachedQuickDrawStyleState(&rowText);
@@ -62,15 +61,15 @@ void TCouncilPanelView::Draw(RECT* rectBuffer) {
   SetQuickDrawTextOriginWithContextOffset(titleX, 0x24);
   DrawTextWithCachedQuickDrawStyleState(&rowText);
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xe, 0x2b68);
+  ApplyTextStyle(0, 0xe, 0x2b68);
 
   // Row A: the chairman nation and its support count.
   g_apTerrainTypeDescriptorTable[g_pDiplomacyTurnStateManager->congressLeadership
                                      .chairmanNationSlot]
       ->FormatOverlayTerrainLabelText(&rowText);
-  rowText += s_szColonSeparator_00696b10;
-  short rowAWidth = MeasureTextExtentWithCachedQuickDrawStyle(&rowText);
-  short rowALabelX = static_cast<short>(centerX - rowAWidth);
+  rowText += s_szColonSeparator;
+  short rowAWidth = MeasureText(&rowText);
+  short rowALabelX = centerX - rowAWidth;
   SetQuickDrawColorAndSyncGlobals(styleForeground);
   SetQuickDrawTextOriginWithContextOffset(rowALabelX + 1, 0x3d);
   DrawTextWithCachedQuickDrawStyleState(&rowText);
@@ -91,9 +90,9 @@ void TCouncilPanelView::Draw(RECT* rectBuffer) {
   g_apTerrainTypeDescriptorTable[g_pDiplomacyTurnStateManager->congressLeadership
                                      .counterpartNationSlot]
       ->FormatOverlayTerrainLabelText(&rowText);
-  rowText += s_szColonSeparator_00696b10;
-  short rowBWidth = MeasureTextExtentWithCachedQuickDrawStyle(&rowText);
-  short rowBLabelX = static_cast<short>(centerX - rowBWidth);
+  rowText += s_szColonSeparator;
+  short rowBWidth = MeasureText(&rowText);
+  short rowBLabelX = centerX - rowBWidth;
   SetQuickDrawColorAndSyncGlobals(styleForeground);
   SetQuickDrawTextOriginWithContextOffset(rowBLabelX + 1, 0x4d);
   DrawTextWithCachedQuickDrawStyleState(&rowText);
@@ -112,8 +111,8 @@ void TCouncilPanelView::Draw(RECT* rectBuffer) {
 
   // Row C: a generic label (GetString 0x2733/0x36) and the neutral count.
   g_pSimMgr->GetString(0x2733, 0x36, &rowText);
-  short rowCWidth = MeasureTextExtentWithCachedQuickDrawStyle(&rowText);
-  short rowCLabelX = static_cast<short>(centerX - rowCWidth);
+  short rowCWidth = MeasureText(&rowText);
+  short rowCLabelX = centerX - rowCWidth;
   SetQuickDrawColorAndSyncGlobals(styleForeground);
   SetQuickDrawTextOriginWithContextOffset(rowCLabelX + 1, 0x5d);
   DrawTextWithCachedQuickDrawStyleState(&rowText);

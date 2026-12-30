@@ -38,7 +38,7 @@ void TArmyBattle::AllocateRecordList() {
 }
 
 // FUNCTION: IMPERIALISM 0x0059fc40
-void TArmyBattle::ComputeBattlefieldColumnCountFromUnitRanges() {
+void TArmyBattle::GetBattlefieldColumns() {
   int maxRange = 0;
   CIterator rangeIter(recordList);
   for (TArmyTacUnit* record = static_cast<TArmyTacUnit*>(rangeIter.Reset()); rangeIter.More();
@@ -51,14 +51,11 @@ void TArmyBattle::ComputeBattlefieldColumnCountFromUnitRanges() {
 }
 
 // FUNCTION: IMPERIALISM 0x005a4790
-void TArmyBattle::InitializeBattleSetupAndMaybeShowTacticalView(TArmyStack* ourStack,
-                                                                    TArmyStack* enemyStack,
-                                                                    int compositionClass,
-                                                                    int fortLevel,
-                                                                    int battleSiteIndex) {
+void TArmyBattle::SetUpBattle(TArmyStack* ourStack, TArmyStack* enemyStack, int compositionClass,
+                              int fortLevel, int battleSiteIndex) {
   // Fixed tactical battle grid: 435 tiles (0x1b3), stride 29 (0x1d).
   tacticalTileCount = 0x1b3;
-  tacticalTileStride40 = 0x1d;
+  tacticalTileStride = 0x1d;
   unsigned char ourSideWatchFlag = 0;
   unsigned char enemySideWatchFlag = 0;
   if (g_pSimMgr->preferenceValues[0] != 0) {
@@ -79,29 +76,29 @@ void TArmyBattle::InitializeBattleSetupAndMaybeShowTacticalView(TArmyStack* ourS
   enemyPlayer->IArmyPlayer(enemyStack, false, enemySideWatchFlag, enemyStack->categoryFlag);
   InitTacticalBattle(ourPlayer, enemyPlayer);
 
-  battleSiteIndex38 = battleSiteIndex;
+  this->battleSiteIndex = battleSiteIndex;
   LoadMap(compositionClass, fortLevel);
-  compositionClass50 = compositionClass;
-  fortLevel49 = static_cast<char>(fortLevel);
+  this->compositionClass = compositionClass;
+  this->fortLevel = static_cast<char>(fortLevel);
 
   // Show the live tactical-battle view when forced globally or either side is watched.
-  if (g_nForceTacticalBattleViewFlag_006A4758 || enemySideWatchFlag != 0 || ourSideWatchFlag != 0) {
-    g_nTurnCooldownDeferCounter006A43C4 = 0;
-    g_pSfxPlaybackSystem->RequestAudioPresetChangeWithDeferredApply(
-        static_cast<int>(rand()) % 3 + 6, false); // battle cue 6..8
+  if (g_nForceTacticalBattleViewFlag || enemySideWatchFlag != 0 || ourSideWatchFlag != 0) {
+    g_nTurnCooldownDeferCounter = 0;
+    g_pSfxPlaybackSystem->RequestMusicChange(rand() % 3 + 6,
+                                             false); // battle cue 6..8
     g_pViewMgr->DispatchTurnEvent(EncodeTurnEventCode(kTurnEventTacticalView), 0);
-    TTacArmyView* battleView = static_cast<TTacArmyView*>(
-        g_pDisplayMgr->activeDialog->ResolveControlByTag(kControlTagDialog));
+    TTacArmyView* battleView =
+        static_cast<TTacArmyView*>(g_pDisplayMgr->activeDialog->FindSubView(kControlTagDialog));
     battleView->AssertValid();
-    battleView8 = battleView;
+    this->battleView = battleView;
     battleView->StuffValues(compositionClass, this);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a4990
 void TArmyBattle::ReadFrom(TStream* stream) {
-  stream->ReadBytes(&currentSideC, 4);
-  stream->ReadBytes(&battleLive10, 4);
+  stream->ReadBytes(&currentSide, 4);
+  stream->ReadBytes(&battleLive, 4);
   int ourNationIndex;
   int ourNationCode;
   int ourTileIndex;
@@ -123,7 +120,7 @@ void TArmyBattle::ReadFrom(TStream* stream) {
     TMilitaryUnit* sourceUnit = TMilitaryUnit::FindUnitByUID(unitId);
     TArmyTacUnit* record = new TArmyTacUnit();
     record->IArmyTacUnit(sourceUnit);
-    stream->ReadBytes(&record->side20, 4);
+    stream->ReadBytes(&record->side, 4);
     stream->ReadBytes(&record->field24, 2);
     recordList->AddTail(record);
   }
@@ -143,13 +140,13 @@ void TArmyBattle::ReadFrom(TStream* stream) {
       }
     }
   }
-  selectedUnit1c = linkedRecord;
+  selectedUnit = linkedRecord;
 
-  stream->ReadBytes(&battleSiteIndex38, 4);
-  stream->ReadBytes(&battleOutcome44, 4);
-  stream->ReadBytes(&fortLevel49, 1);
-  stream->ReadBytes(&currentTacticalActionCode4c, 4);
-  stream->ReadBytes(&compositionClass50, 4);
+  stream->ReadBytes(&battleSiteIndex, 4);
+  stream->ReadBytes(&battleOutcome, 4);
+  stream->ReadBytes(&fortLevel, 1);
+  stream->ReadBytes(&currentTacticalActionCode, 4);
+  stream->ReadBytes(&compositionClass, 4);
 
   // Rebuild the two combatant stacks and re-add every source unit to its side.
   TArmyStack* ourBattleStack = new TArmyStack();
@@ -163,68 +160,67 @@ void TArmyBattle::ReadFrom(TStream* stream) {
   for (TArmyTacUnit* deployRecord = static_cast<TArmyTacUnit*>(recordIter.Reset());
        recordIter.More(); deployRecord = static_cast<TArmyTacUnit*>(recordIter.Advance())) {
     TArmyStack* targetStack;
-    if (deployRecord->ownerNationIndex14 == ourNationIndex) {
+    if (deployRecord->ownerNationIndex == ourNationIndex) {
       targetStack = ourBattleStack;
     } else {
       targetStack = enemyBattleStack;
     }
-    targetStack->AddUnitToChainHead(deployRecord->sourceUnit38);
+    targetStack->AddUnit(deployRecord->sourceUnit);
   }
 
-  InitializeBattleSetupAndMaybeShowTacticalView(
-      ourBattleStack, enemyBattleStack, compositionClass50, fortLevel49, battleSiteIndex38);
+  SetUpBattle(ourBattleStack, enemyBattleStack, compositionClass, fortLevel, battleSiteIndex);
 }
 
 // FUNCTION: IMPERIALISM 0x005a4da0
 void TArmyBattle::WriteTo(TStream* stream) {
-  stream->WriteBytes(&currentSideC, 4);
-  stream->WriteBytes(&battleLive10, 4);
+  stream->WriteBytes(&currentSide, 4);
+  stream->WriteBytes(&battleLive, 4);
 
   TArmyPlayer* ourPlayer = static_cast<TArmyPlayer*>(players[0]);
   ourPlayer->AssertValid();
   int ourNationIndex = ourPlayer->armyStack->categoryFlag;
   stream->WriteBytes(&ourNationIndex, 4);
-  int ourNationCode = ourPlayer->armyStack->ownerNationCodeE;
+  int ourNationCode = ourPlayer->armyStack->ownerNationCode;
   stream->WriteBytes(&ourNationCode, 4);
-  int ourTileIndex = ourPlayer->armyStack->tileIndex10;
+  int ourTileIndex = ourPlayer->armyStack->tileIndex;
   stream->WriteBytes(&ourTileIndex, 4);
 
   TArmyPlayer* enemyPlayer = static_cast<TArmyPlayer*>(players[1]);
   enemyPlayer->AssertValid();
   int enemyNationIndex = enemyPlayer->armyStack->categoryFlag;
   stream->WriteBytes(&enemyNationIndex, 4);
-  int enemyNationCode = enemyPlayer->armyStack->ownerNationCodeE;
+  int enemyNationCode = enemyPlayer->armyStack->ownerNationCode;
   stream->WriteBytes(&enemyNationCode, 4);
-  int enemyTileIndex = enemyPlayer->armyStack->tileIndex10;
+  int enemyTileIndex = enemyPlayer->armyStack->tileIndex;
   stream->WriteBytes(&enemyTileIndex, 4);
 
-  unsigned short unitRecordCount = static_cast<unsigned short>(recordList->GetCount());
+  unsigned short unitRecordCount = recordList->GetCount();
   stream->WriteBytes(&unitRecordCount, sizeof(unitRecordCount));
   CIterator recordIter(recordList);
   for (TArmyTacUnit* record = static_cast<TArmyTacUnit*>(recordIter.Reset()); recordIter.More();
        record = static_cast<TArmyTacUnit*>(recordIter.Advance())) {
     int recordUnitId = record != 0 ? record->GetUID() : 0;
     stream->WriteBytes(&recordUnitId, 4);
-    stream->WriteBytes(&record->side20, 4);
+    stream->WriteBytes(&record->side, 4);
     stream->WriteBytes(&record->field24, 2);
   }
 
-  TArmyTacUnit* linked = static_cast<TArmyTacUnit*>(selectedUnit1c);
+  TArmyTacUnit* linked = static_cast<TArmyTacUnit*>(selectedUnit);
   int linkedUnitId = linked != 0 ? linked->GetUID() : 0;
   stream->WriteBytes(&linkedUnitId, 4);
 
-  stream->WriteBytes(&battleSiteIndex38, 4);
-  stream->WriteBytes(&battleOutcome44, 4);
-  stream->WriteBytes(&fortLevel49, 1);
-  stream->WriteBytes(&currentTacticalActionCode4c, 4);
-  stream->WriteBytes(&compositionClass50, 4);
+  stream->WriteBytes(&battleSiteIndex, 4);
+  stream->WriteBytes(&battleOutcome, 4);
+  stream->WriteBytes(&fortLevel, 1);
+  stream->WriteBytes(&currentTacticalActionCode, 4);
+  stream->WriteBytes(&compositionClass, 4);
 }
 
 // FUNCTION: IMPERIALISM 0x005a4fc0
 void TArmyBattle::LoadMap(int compositionClass, int fortLevel) {
   CString tabFileName;
   char nameBuf[64];
-  int byteCount = tacticalTileCount + 0xf; // 0x1b3 tiles + 15 row-terminator bytes
+  int byteCount = tacticalTileCount + 0xf; // tiles + 15 row-terminator bytes
   sprintf(nameBuf, g_szBattleSetupTabPathFormat, compositionClass + 1);
   tabFileName = CString(nameBuf);
 
@@ -233,23 +229,23 @@ void TArmyBattle::LoadMap(int compositionClass, int fortLevel) {
   g_pAssetMgr->ReadResourceStreamIntoBufferAndAdvance(stream, tabData, &byteCount);
   g_pAssetMgr->ReleaseResourceStreamIfNotNull(stream);
 
-  TacticalTileRecord* record = tileGrid4;
+  TacticalTileRecord* record = tileGrid;
   char* src = tabData;
-  for (int rowsLeft = 0xf; rowsLeft != 0; --rowsLeft) {
-    for (int col = 0; col < 0x1d; ++col) {
+  for (int row = 0; row < 15; ++row) {
+    for (int col = 0; col < 29; ++col) {
       if (col < 0x1d - battlefieldColumnCount) {
         ++src; // margin char: no grid cell consumed
         continue;
       }
       if (fortLevel > 1 && col > 0x17) {
-        record->terrainType0 = 0; // fort present (level >= 2): blank the last 5 columns
+        record->terrainType = 0; // fort present (level >= 2): blank the last 5 columns
       } else {
-        record->terrainType0 = *src; // movsx: signed char -> int
+        record->terrainType = *src; // movsx: signed char -> int
       }
       ++src;
-      record->occupant4 = 0;
+      record->occupant = 0;
       record->deployMark = 0;
-      record->mineRunStateC = -1;
+      record->mineRunState = -1;
       record->trenchMask = 0;
       ++record;
     }
@@ -260,8 +256,8 @@ void TArmyBattle::LoadMap(int compositionClass, int fortLevel) {
   delete[] tabData;
 
   if (fortLevel != 0) {
-    for (int tile = battlefieldColumnCount - 6; tile < 0x1b3; tile += 0x1d) {
-      tileGrid4[tile].deployMark = fortLevel;
+    for (int tile = battlefieldColumnCount - 6; tile < 435; tile += 0x1d) {
+      tileGrid[tile].deployMark = fortLevel;
     }
     for (int slot = 0; slot < 8; ++slot) {
       fortStrengthPoints[slot] = g_anFortStrengthPointsByFortLevel[fortLevel];
@@ -276,14 +272,14 @@ void TArmyBattle::DeployUnit(TTacticalUnit* unit, TacticalTileIndex tileIndex) {
   if (tileIndex < 29) {
     return;
   }
-  TacticalTileRecord* record = &tileGrid4[tileIndex];
-  if (record->terrainType0 == 4) {
+  TacticalTileRecord* record = &tileGrid[tileIndex];
+  if (record->terrainType == 4) {
     return;
   }
-  if (record->occupant4 != 0) {
+  if (record->occupant != 0) {
     return;
   }
-  if (currentSideC == 0) {
+  if (currentSide == 0) {
     if (column < 3) {
       return;
     }
@@ -298,41 +294,41 @@ void TArmyBattle::DeployUnit(TTacticalUnit* unit, TacticalTileIndex tileIndex) {
       return;
     }
   }
-  HandleTacticalCommandTag_depl(static_cast<TArmyTacUnit*>(unit), tileIndex, false);
-  TTacticalPlayer* sidePlayer = (currentSideC == 0) ? players[0] : players[1];
-  ApplyTacticalDoneSelectionAndRefreshUi(sidePlayer->SelectNextTacticalUnitForDoneCommand());
+  LaDeploy(static_cast<TArmyTacUnit*>(unit), tileIndex, false);
+  TTacticalPlayer* sidePlayer = (currentSide == 0) ? players[0] : players[1];
+  ApplyTacticalDoneSelectionAndRefreshUi(sidePlayer->GetNextUnit());
   for (int planeIndex = 0; planeIndex < tacticalTileCount; ++planeIndex) {
     tileMoveCostArray[planeIndex] = -1;
   }
-  TTacticalPlayer* readyPlayer = (currentSideC == 0) ? players[0] : players[1];
+  TTacticalPlayer* readyPlayer = (currentSide == 0) ? players[0] : players[1];
   if (readyPlayer->sideReadyFlag) {
-    HandleTacticalCommandTag_retr(); // side fully deployed -> hand the round over
+    HandleRetreatCommand(); // side fully deployed -> hand the round over
     return;
   }
-  if (battleView8 != 0) {
-    TTacticalToolbar* toolbar = static_cast<TTacticalToolbar*>(
-        battleView8->ownerContext->ResolveControlByTag(kControlTagTool));
+  if (battleView != 0) {
+    TTacticalToolbar* toolbar =
+        static_cast<TTacticalToolbar*>(battleView->ownerContext->FindSubView(kControlTagTool));
     toolbar->AssertValid();
-    toolbar->UpdateTacticalCurrentUnitControlAndDialogLabel(selectedUnit1c);
+    toolbar->ShowCurrentUnit(selectedUnit);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a5320
 void TArmyBattle::EndBattle(unsigned char sideWonFlag) {
-  battleOutcome44 = kTacticalBattleSide0Victory;
+  battleOutcome = kTacticalBattleSide0Victory;
   players[0]->AssertValid();
   players[1]->AssertValid();
   g_pSfxPlaybackSystem->StopMusic(false);
 
-  if (battleView8 != 0) {
-    TTacticalToolbar* toolbar = static_cast<TTacticalToolbar*>(
-        battleView8->ownerContext->ResolveControlByTag(kControlTagTool));
+  if (battleView != 0) {
+    TTacticalToolbar* toolbar =
+        static_cast<TTacticalToolbar*>(battleView->ownerContext->FindSubView(kControlTagTool));
     toolbar->AssertValid();
     toolbar->UpdateTacticalOtherSideUnitControl(0);
-    toolbar->UpdateTacticalCurrentUnitControlAndDialogLabel(0);
+    toolbar->ShowCurrentUnit(0);
   }
 
-  g_pMapContextActionManager->EndTacticalBattle(
-      static_cast<TArmyPlayer*>(players[0])->armyStack,
-      static_cast<TArmyPlayer*>(players[1])->armyStack, sideWonFlag, battleSiteIndex38);
+  g_pMapContextActionManager->EndTacticalBattle(static_cast<TArmyPlayer*>(players[0])->armyStack,
+                                                static_cast<TArmyPlayer*>(players[1])->armyStack,
+                                                sideWonFlag, battleSiteIndex);
 }

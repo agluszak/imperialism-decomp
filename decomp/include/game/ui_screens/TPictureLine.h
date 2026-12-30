@@ -10,16 +10,16 @@ class TPictureLine : public TLineData {
 public:
   DECLARE_DYNCREATE(TPictureLine)
   // FUNCTION: IMPERIALISM 0x005700d0
-  virtual ~TPictureLine() override {} // slot 0x01 (scalar deleting destructor)
-  virtual void InstallViews(TView* panel, int* offsetLayout) override; // slot 0x0a 0x570130
+  virtual ~TPictureLine() override {}
+  virtual void InstallViews(TView* panel, int* offsetLayout) override;
 
-  // NOOP: verified empty in original 0x00570032 (no standalone TPictureLine::TPictureLine body exists: construction is fully inlined into CreateObject 0x00570030; that address is its operator-new call site)
+  // NOOP: verified empty in original 0x00570032
   TPictureLine() {}
 
   void SetPictureLineRowBoundsAndResource(short rowArg, short colArg, int* bounds,
-                                          short pictureResourceId); // 0x5700f0
+                                          short pictureResourceId);
 
-  short pictureResourceId10;
+  short pictureResourceId;
   short reserved12;
 };
 ASSERT_SIZE(TPictureLine, 0x14);

@@ -16,20 +16,20 @@ TIconBar::~TIconBar() {}
 
 // FUNCTION: IMPERIALISM 0x00506070
 void TIconBar::IIconBar(TView* panel, int* position, int* size, int layoutParam4, int layoutParam5,
-                        short pictureId, int numIcons) {
+                        short pictureId, short numIcons) {
   IPicture(panel, position, size, layoutParam4, layoutParam5, pictureId);
-  SetNumIcons(static_cast<short>(numIcons));
+  SetNumIcons(numIcons);
 }
 
 // FUNCTION: IMPERIALISM 0x005060c0
 void TIconBar::SetPictureRsrcID(short nPictureId, unsigned char fRefreshNow) {
-  iconAtlasFrame94 = nPictureId - 700;
+  iconAtlasFrame = nPictureId - 700;
   TPicture::SetPictureRsrcID(nPictureId, fRefreshNow);
 }
 
 // FUNCTION: IMPERIALISM 0x005060f0
 void TIconBar::SetNumIcons(short numIcons) {
-  numIcons96 = numIcons;
+  this->numIcons = numIcons;
 }
 
 // FUNCTION: IMPERIALISM 0x00506110
@@ -46,20 +46,20 @@ void TIconBar::Draw(RECT* rectBuffer) {
   CRect contentRect;
   BuildInsetContentRect(&contentRect);
 
-  short slotWidth = static_cast<short>(contentRect.right - contentRect.left) / (numIcons96 + 1);
+  short slotWidth = static_cast<short>(contentRect.right - contentRect.left) / (numIcons + 1);
   if (slotWidth > 0x20) {
     slotWidth = 0x20;
   }
   iconSpacing = slotWidth;
 
-  RECT srcRect = {iconAtlasFrame94 * 0x20, 0, iconAtlasFrame94 * 0x20 + 0x20, 0x18};
+  RECT srcRect = {iconAtlasFrame * 32, 0, iconAtlasFrame * 32 + 0x20, 0x18};
   RECT dstRect = {contentRect.left, contentRect.top, contentRect.left + 0x20,
                   contentRect.top + 0x18};
 
   ResetQuickDrawStrokeState();
   UpdatePaletteIndexWithDefaultFallback(0x10);
-  for (short i = 0; i < numIcons96; ++i) {
-    BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas674->GetBlitSurface(),
+  for (short i = 0; i < numIcons; ++i) {
+    BlitRectWithOptionalTransparency(g_pMacViewMgr->commodityIconWorld->GetBlitSurface(),
                                      g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &srcRect,
                                      &dstRect, 0x24, 0);
     dstRect.left += slotWidth;

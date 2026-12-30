@@ -17,36 +17,35 @@ TCivUnit::TCivUnit() {
 }
 
 // FUNCTION: IMPERIALISM 0x005c2940
-void TCivUnit::ICivUnit(CivilianUnitKind unitKind, int anchorIndex, int nOrderOwnerNationId) {
-  this->RegisterUnitOrderWithOwnerManager(EncodeCivilianUnitKind(unitKind), anchorIndex,
-                                          static_cast<short>(nOrderOwnerNationId), 0);
-  this->remainingTurns = 0;
-  this->completionMarker = static_cast<short>(-1);
+void TCivUnit::ICivUnit(CivilianUnitKind unitKind, int anchorIndex, short nOrderOwnerNationId) {
+  IUnit(EncodeCivilianUnitKind(unitKind), anchorIndex, nOrderOwnerNationId, 0);
+  remainingTurns = 0;
+  completionMarker = -1;
 }
 
 // FUNCTION: IMPERIALISM 0x005c2980
-char TCivUnit::IsInIdleSelectionState() {
-  if (this->unitOrder != kUnitOrderIdle && (this->unitOrder < static_cast<UnitOrder>(2) ||
-                                            this->unitOrder > static_cast<UnitOrder>(3))) {
-    return 0;
+bool TCivUnit::CanBeOrdered() {
+  if (unitOrder != kUnitOrderIdle &&
+      (unitOrder < static_cast<UnitOrder>(2) || unitOrder > static_cast<UnitOrder>(3))) {
+    return false;
   }
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x005c29b0
 void TCivUnit::TickCivWorkOrderCountdownAndComplete() {
   --remainingTurns;
   if (remainingTurns < 1) {
-    g_pSelectedCivilianOrderState->ApplyCompletedCivWorkOrderToMapState(this);
+    g_pSelectedCivilianOrderState->CompletedOrders(this);
     unitOrder = kUnitOrderIdle;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005c29f0
-void TCivUnit::SetOrders(UnitOrder order, int payload) {
+void TCivUnit::SetOrders(UnitOrder order, short payload) {
   const short kRemainingTurnsByMode[14] = {0, 0, 0, 0, 0, 1, 3, 3, 1, 0, 3, 3, 4, 1};
   unitOrder = order;
-  orderTargetIndex = static_cast<short>(payload);
+  orderTargetIndex = payload;
   remainingTurns = kRemainingTurnsByMode[order];
 }
 
@@ -67,7 +66,7 @@ void TCivUnit::ContinueOrders() {
     if (remainingTurns >= 1) {
       return;
     }
-    g_pSelectedCivilianOrderState->ApplyCompletedCivWorkOrderToMapState(this);
+    g_pSelectedCivilianOrderState->CompletedOrders(this);
   }
   unitOrder = kUnitOrderIdle;
 }
@@ -87,9 +86,9 @@ void TCivUnit::WriteTo(TStream* stream) {
 // FUNCTION: IMPERIALISM 0x005c2b70
 void TCivUnit::MoveTo(short newTileIndex) {
 
-  if (tileIndex06 != -1) {
+  if (tileIndex != -1) {
     if (previousAtLocation == 0) {
-      g_pGlobalMapState->terrainStateTable[tileIndex06].firstCivilianOrder20 =
+      g_pGlobalMapState->terrainStateTable[tileIndex].firstCivilianOrder =
           static_cast<TCivUnit*>(nextAtLocation);
     } else {
       previousAtLocation->nextAtLocation = nextAtLocation;
@@ -100,10 +99,10 @@ void TCivUnit::MoveTo(short newTileIndex) {
   }
 
   if (newTileIndex != -1) {
-    TCivUnit* oldHead = g_pGlobalMapState->terrainStateTable[newTileIndex].firstCivilianOrder20;
+    TCivUnit* oldHead = g_pGlobalMapState->terrainStateTable[newTileIndex].firstCivilianOrder;
     previousAtLocation = 0;
     nextAtLocation = oldHead;
-    g_pGlobalMapState->terrainStateTable[newTileIndex].firstCivilianOrder20 = this;
+    g_pGlobalMapState->terrainStateTable[newTileIndex].firstCivilianOrder = this;
     if (nextAtLocation != 0) {
       nextAtLocation->previousAtLocation = this;
     }
@@ -112,7 +111,7 @@ void TCivUnit::MoveTo(short newTileIndex) {
     nextAtLocation = 0;
   }
 
-  tileIndex06 = newTileIndex;
+  tileIndex = newTileIndex;
 }
 
 // FUNCTION: IMPERIALISM 0x005c2c40
@@ -121,10 +120,10 @@ void TCivUnit::Vaporize() {
 }
 
 // FUNCTION: IMPERIALISM 0x005c2c60
-void TCivUnit::ResetCivWorkOrderAndRefreshCounters() {
+void TCivUnit::ClearOrders() {
   Vaporize();
   if (orderType != kCivilianUnitDeveloper) {
-    TGreatPower* nation = g_apNationStates[ownerNationSlot18];
+    TGreatPower* nation = g_apNationStates[ownerNationSlot];
     TCity* city = (nation != 0) ? nation->city : 0;
     // The original reads city unconditionally here (no null check), so keep the shape.
     city->productionSummary->AddExpert(1);

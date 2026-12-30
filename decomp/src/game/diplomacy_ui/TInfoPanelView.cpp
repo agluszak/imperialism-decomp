@@ -31,15 +31,14 @@ IMPLEMENT_DYNCREATE(TInfoPanelView, TPanelView)
 
 // FUNCTION: IMPERIALISM 0x004fa010
 void TInfoPanelView::DoPostCreate(int arg) {
-  TView::DoPostCreate(arg);
-  diplomacyMapView = static_cast<TDiplomacyMapView*>(ownerContext);
+  TPanelView::DoPostCreate(arg);
 
   const short kOvrTagOffsets[4] = {0, 4, 1, 2};
   for (int i = 0; i < 4; i++) {
-    TView* child = ResolveControlByTag(kControlTagOvr0 + kOvrTagOffsets[i]);
+    TView* child = FindSubView(kControlTagOvr0 + kOvrTagOffsets[i]);
     child->AssertValid();
     CString text;
-    g_pSimMgr->GetString(0x2733, (short)(0x4e + i), &text);
+    g_pSimMgr->GetString(0x2733, static_cast<short>(0x4e + i), &text);
     SetControlHoverHelpText(text, child);
   }
 
@@ -49,25 +48,24 @@ void TInfoPanelView::DoPostCreate(int arg) {
 
 // FUNCTION: IMPERIALISM 0x004fa190
 void TInfoPanelView::Draw(RECT* rectBuffer) {
-  (void)rectBuffer;
   CString text;
   CString unusedText;
   short selectedNation;
   CString ownerName;
   CString templateText;
 
-  short ownerY = static_cast<short>(ownerLocalY);
-  short ownerX = static_cast<short>(ownerLocalX);
+  short ownerY = ownerLocalY;
+  short ownerX = ownerLocalX;
   COLORREF shadowColor = 0;
   COLORREF foregroundColor = 0;
   selectedNation = diplomacyMapView->frameRegionSelector;
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xe, 0x2b68);
+  ApplyTextStyle(0, 0xe, 0x2b68);
   ResolveUiThemeColor(0x2b6b, &shadowColor);
   ResolveUiThemeColor(0x2b68, &foregroundColor);
 
-  short baseY = static_cast<short>(0x16f - ownerY);
-  short baseX = static_cast<short>(0x48 - ownerX);
+  short baseY = 0x16f - ownerY;
+  short baseX = 0x48 - ownerX;
   g_pSimMgr->GetString(0x2733, 0, &text); // "Information:"
   SetQuickDrawColorAndSyncGlobals(foregroundColor);
   SetQuickDrawTextOriginWithContextOffset(baseX + 1, baseY + 1);
@@ -76,10 +74,10 @@ void TInfoPanelView::Draw(RECT* rectBuffer) {
   SetQuickDrawTextOriginWithContextOffset(baseX, baseY);
   DrawTextWithCachedQuickDrawStyleState(&text);
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xc, 0x2b68);
+  ApplyTextStyle(0, 0xc, 0x2b68);
   g_pSimMgr->GetString(0x2733, 1, &text); // "Provinces:"
-  short labelY = static_cast<short>(g_infoPanelLabelYByRow_006969c0[0] - ownerY);
-  short labelX = static_cast<short>(g_infoPanelLabelXByRow_006969b0[0] - ownerX);
+  short labelY = g_infoPanelLabelYByRow[0] - ownerY;
+  short labelX = g_infoPanelLabelXByRow[0] - ownerX;
   SetQuickDrawColorAndSyncGlobals(foregroundColor);
   SetQuickDrawTextOriginWithContextOffset(labelX + 1, labelY + 1);
   DrawTextWithCachedQuickDrawStyleState(&text);
@@ -87,11 +85,11 @@ void TInfoPanelView::Draw(RECT* rectBuffer) {
   SetQuickDrawTextOriginWithContextOffset(labelX, labelY);
   DrawTextWithCachedQuickDrawStyleState(&text);
 
-  if (selectedNation < 7) {
+  if (selectedNation < kMajorNationCount) {
     for (int row = 1; row < 3; ++row) {
       g_pSimMgr->GetString(0x2733, static_cast<short>(row + 1), &text);
-      labelY = static_cast<short>(g_infoPanelLabelYByRow_006969c0[row] - ownerY);
-      labelX = static_cast<short>(g_infoPanelLabelXByRow_006969b0[row] - ownerX);
+      labelY = static_cast<short>(g_infoPanelLabelYByRow[row] - ownerY);
+      labelX = static_cast<short>(g_infoPanelLabelXByRow[row] - ownerX);
       SetQuickDrawColorAndSyncGlobals(foregroundColor);
       SetQuickDrawTextOriginWithContextOffset(labelX + 1, labelY + 1);
       DrawTextWithCachedQuickDrawStyleState(&text);
@@ -104,8 +102,8 @@ void TInfoPanelView::Draw(RECT* rectBuffer) {
     if (selectedCountry == 0 || selectedCountry->encodedNationSlot < 100 ||
         selectedCountry->encodedNationSlot >= 200) {
       g_pSimMgr->GetString(0x2733, 0x61, &text); // "Most Favored"
-      labelY = static_cast<short>(g_infoPanelLabelYByRow_006969c0[1] - ownerY);
-      labelX = static_cast<short>(g_infoPanelLabelXByRow_006969b0[1] - ownerX);
+      labelY = static_cast<short>(g_infoPanelLabelYByRow[1] - ownerY);
+      labelX = static_cast<short>(g_infoPanelLabelXByRow[1] - ownerX);
       SetQuickDrawColorAndSyncGlobals(foregroundColor);
       SetQuickDrawTextOriginWithContextOffset(labelX + 1, labelY + 1);
       DrawTextWithCachedQuickDrawStyleState(&text);
@@ -114,8 +112,8 @@ void TInfoPanelView::Draw(RECT* rectBuffer) {
       DrawTextWithCachedQuickDrawStyleState(&text);
 
       g_pSimMgr->GetString(0x2733, 0x62, &text); // "Trading Nation:"
-      labelY = static_cast<short>(g_infoPanelLabelYByRow_006969c0[2] - ownerY);
-      labelX = static_cast<short>(g_infoPanelLabelXByRow_006969b0[2] - ownerX);
+      labelY = static_cast<short>(g_infoPanelLabelYByRow[2] - ownerY);
+      labelX = static_cast<short>(g_infoPanelLabelXByRow[2] - ownerX);
       SetQuickDrawColorAndSyncGlobals(foregroundColor);
       SetQuickDrawTextOriginWithContextOffset(labelX + 1, labelY + 1);
       DrawTextWithCachedQuickDrawStyleState(&text);
@@ -125,10 +123,10 @@ void TInfoPanelView::Draw(RECT* rectBuffer) {
     }
   }
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xe, 0x2b68);
+  ApplyTextStyle(0, 0xe, 0x2b68);
   TCountry* selectedCountry = g_apTerrainTypeDescriptorTable[selectedNation];
-  selectedCountry->LoadNationDisplayNameSharedRefFromField8(&text);
-  short valueX = static_cast<short>(0xa7 - ownerX);
+  selectedCountry->GetName(&text);
+  short valueX = 0xa7 - ownerX;
   SetQuickDrawColorAndSyncGlobals(foregroundColor);
   SetQuickDrawTextOriginWithContextOffset(valueX + 1, baseY + 1);
   DrawTextWithCachedQuickDrawStyleState(&text);
@@ -136,14 +134,14 @@ void TInfoPanelView::Draw(RECT* rectBuffer) {
   SetQuickDrawTextOriginWithContextOffset(valueX, baseY);
   DrawTextWithCachedQuickDrawStyleState(&text);
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xc, 0x2b68);
+  ApplyTextStyle(0, 0xc, 0x2b68);
   if (selectedCountry->encodedNationSlot >= 200) {
     short ownerNation = selectedCountry->DecodeOwnerNationSlot();
     g_apTerrainTypeDescriptorTable[ownerNation]->FormatOverlayTerrainLabelText(&ownerName);
     g_pSimMgr->GetString(0x2733, 0x16, &templateText); // "Colony of [1:Zimm]"
     scanBracketExpressions(g_pSimMgr, &text, static_cast<LPCSTR>(templateText),
                            static_cast<LPCSTR>(ownerName));
-    labelX = static_cast<short>(g_infoPanelLabelXByRow_006969b0[1] - ownerX);
+    labelX = static_cast<short>(g_infoPanelLabelXByRow[1] - ownerX);
     SetQuickDrawColorAndSyncGlobals(foregroundColor);
     SetQuickDrawTextOriginWithContextOffset(labelX + 1, 0x25);
     DrawTextWithCachedQuickDrawStyleState(&text);
@@ -166,7 +164,7 @@ void TInfoPanelView::Draw(RECT* rectBuffer) {
   }
 
   text.Format(g_szDecimalFormat, selectedCountry->ownedRegionList->GetSize());
-  labelY = static_cast<short>(g_infoPanelLabelYByRow_006969c0[0] - ownerY);
+  labelY = static_cast<short>(g_infoPanelLabelYByRow[0] - ownerY);
   SetQuickDrawColorAndSyncGlobals(foregroundColor);
   SetQuickDrawTextOriginWithContextOffset(valueX + 1, labelY + 1);
   DrawTextWithCachedQuickDrawStyleState(&text);
@@ -174,11 +172,10 @@ void TInfoPanelView::Draw(RECT* rectBuffer) {
   SetQuickDrawTextOriginWithContextOffset(valueX, labelY);
   DrawTextWithCachedQuickDrawStyleState(&text);
 
-  if (selectedNation < 7) {
-    int militaryTier = static_cast<TGreatPower*>(selectedCountry)
-                           ->ClassifyNationMilitaryPowerBandAgainstGlobalMean();
+  if (selectedNation < kMajorNationCount) {
+    int militaryTier = static_cast<TGreatPower*>(selectedCountry)->GetMilitaryRank();
     g_pSimMgr->GetString(0x2733, static_cast<short>(militaryTier + 0x19), &text);
-    labelY = static_cast<short>(g_infoPanelLabelYByRow_006969c0[1] - ownerY);
+    labelY = static_cast<short>(g_infoPanelLabelYByRow[1] - ownerY);
     SetQuickDrawColorAndSyncGlobals(foregroundColor);
     SetQuickDrawTextOriginWithContextOffset(valueX + 1, labelY + 1);
     DrawTextWithCachedQuickDrawStyleState(&text);
@@ -187,12 +184,12 @@ void TInfoPanelView::Draw(RECT* rectBuffer) {
     DrawTextWithCachedQuickDrawStyleState(&text);
   }
 
-  if (selectedNation < 7) {
+  if (selectedNation < kMajorNationCount) {
     if (selectedCountry == 0 || selectedCountry->encodedNationSlot < 100 ||
         selectedCountry->encodedNationSlot >= 200) {
       int productionTier = g_apNationStates[selectedNation]->ClassifyNationProductionTierVsPeers();
       g_pSimMgr->GetString(0x2733, static_cast<short>(productionTier + 0x19), &text);
-      labelY = static_cast<short>(g_infoPanelLabelYByRow_006969c0[2] - ownerY);
+      labelY = static_cast<short>(g_infoPanelLabelYByRow[2] - ownerY);
       SetQuickDrawColorAndSyncGlobals(foregroundColor);
       SetQuickDrawTextOriginWithContextOffset(valueX + 1, labelY + 1);
       DrawTextWithCachedQuickDrawStyleState(&text);
@@ -209,7 +206,7 @@ void TInfoPanelView::Draw(RECT* rectBuffer) {
     } else {
       g_apTerrainTypeDescriptorTable[favoredNation]->FormatOverlayTerrainLabelText(&text);
     }
-    labelY = static_cast<short>(g_infoPanelLabelYByRow_006969c0[2] - ownerY);
+    labelY = static_cast<short>(g_infoPanelLabelYByRow[2] - ownerY);
     SetQuickDrawColorAndSyncGlobals(foregroundColor);
     SetQuickDrawTextOriginWithContextOffset(valueX + 1, labelY + 1);
     DrawTextWithCachedQuickDrawStyleState(&text);
@@ -221,29 +218,29 @@ void TInfoPanelView::Draw(RECT* rectBuffer) {
 
 // FUNCTION: IMPERIALISM 0x004facc0
 void TInfoPanelView::Setup() {
-  TCluster* overlayCluster = static_cast<TCluster*>(ResolveControlByTag(kControlTagClus)); // 'clus'
+  TCluster* overlayCluster = static_cast<TCluster*>(FindSubView(kControlTagClus)); // 'clus'
   overlayCluster->AssertValid();
-  SetControlHoverHelpText(CString(g_pDiplomacyPanelEmptyText_00654ec8), overlayCluster);
-  overlayCluster->SetSelectedChildTagAndRefresh(kControlTagOvr0); // 'ovr0'
+  SetControlHoverHelpText(CString(g_pDiplomacyPanelEmptyText), overlayCluster);
+  overlayCluster->SetCurrentChoice(kControlTagOvr0); // 'ovr0'
 
-  diplomacyMapView->actionCodeBC = kDipActionInspectNation;
-  selectedOverlayMode6C = 0;
+  diplomacyMapView->actionCode = kDipActionInspectNation;
+  selectedOverlayMode = 0;
 
-  TControl* mapKey = static_cast<TControl*>(ResolveControlByTag(kControlTagMkey)); // 'mkey'
+  TControl* mapKey = static_cast<TControl*>(FindSubView(kControlTagMkey)); // 'mkey'
   mapKey->AssertValid();
-  mapKey->SetDiplomacyNationSelectionFilterAndRefreshRows(0);
+  mapKey->SetNationFilter(0);
 }
 
 // FUNCTION: IMPERIALISM 0x004fad60
 void TInfoPanelView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (commandId == 0xc) {
-    short selectedOverlayMode = (short)sourceHandler->controlTag - 0x7230;
-    diplomacyMapView->interactionModeAt94 = selectedOverlayMode;
+    short selectedOverlayMode = static_cast<short>(sourceHandler->controlTag) - 0x7230;
+    diplomacyMapView->interactionMode = selectedOverlayMode;
     diplomacyMapView->InvalidateCityDialogRectRegion(&diplomacyMapView->mapViewportRect, 1);
-    selectedOverlayMode6C = selectedOverlayMode;
-    TControl* mkey = static_cast<TControl*>(ResolveControlByTag(kControlTagMkey));
+    this->selectedOverlayMode = selectedOverlayMode;
+    TControl* mkey = static_cast<TControl*>(FindSubView(kControlTagMkey));
     mkey->AssertValid();
-    mkey->SetDiplomacyNationSelectionFilterAndRefreshRows(selectedOverlayMode);
+    mkey->SetNationFilter(selectedOverlayMode);
   }
   TEventHandler::DoEvent(commandId, sourceHandler, event);
 }
@@ -252,7 +249,7 @@ void TInfoPanelView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent
 void TInfoPanelView::SetInfoCountry(short countryId) {
   memset(countryInfoCategoryIndices, 0xff, sizeof(countryInfoCategoryIndices));
 
-  if (countryId < 7) {
+  if (countryId < kMajorNationCount) {
     short categoryIndex = 13;
     short categoryCount = 0;
     do {
@@ -267,18 +264,15 @@ void TInfoPanelView::SetInfoCountry(short countryId) {
   TMinor* secondary = g_apSecondaryNationStateSlots[countryId];
   short values[7];
   short indices[7];
-  short valueIndex = 0;
-  do {
+  for (short valueIndex = 0; valueIndex < 7; ++valueIndex) {
     values[valueIndex] = secondary->independentResourceCountByType[valueIndex];
     if (valueIndex == 6 && g_pTechMgr->perTechUnlockFlag[TTechMgr::kProductionOrderTechId] == 0) {
       values[6] = 0;
     }
     indices[valueIndex] = valueIndex;
-    ++valueIndex;
-  } while (valueIndex < 7);
+  }
 
-  short outer = 0;
-  do {
+  for (short outer = 0; outer < 6; ++outer) {
     short inner = outer;
     do {
       if (values[inner] > values[outer]) {
@@ -291,14 +285,11 @@ void TInfoPanelView::SetInfoCountry(short countryId) {
       }
       ++inner;
     } while (inner < 7);
-    ++outer;
-  } while (outer < 6);
+  }
 
-  short copyIndex = 0;
-  do {
+  for (short copyIndex = 0; copyIndex < 4; ++copyIndex) {
     if (values[copyIndex] > 0) {
       countryInfoCategoryIndices[copyIndex] = indices[copyIndex];
     }
-    ++copyIndex;
-  } while (copyIndex < 4);
+  }
 }

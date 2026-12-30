@@ -22,17 +22,16 @@ TShipAmtBar::TShipAmtBar() : TAmtBar() {
   auxValueB = 0;
 }
 
-
 // FUNCTION: IMPERIALISM 0x0058abf0
 void TShipAmtBar::DoPostCreate(int arg) {
   TGreatPower* nationState = g_apNationStates[g_pSimMgr->GetPlayerCountry()];
   TCity* province = nationState != 0 ? nationState->GetCityState() : 0;
   selectedMetricRecord = province->shipOrderSlots[0];
   short productionCap = province->productionSummary->strength;
-  stepOrCurrentValue = (short)this->frameWidth;
+  stepOrCurrentValue = static_cast<short>(frameWidth);
   auxValueA = productionCap;
   auxValueB = 0x3a;
-  rangeOrMaxValue = (short)(0 / (int)productionCap);
+  rangeOrMaxValue = static_cast<short>(0 / static_cast<int>(productionCap));
   TView::DoPostCreate(arg);
 }
 
@@ -46,24 +45,24 @@ void TShipAmtBar::DrawAmt() {
     control->PrepareForDrawing();
     if (control->IsActionable()) {
       CRect boundsRect(0, 0, 0, 0);
-      control->QueryBounds(&boundsRect);
+      control->GetFrame(&boundsRect);
       ClipRect(&boundsRect);
-      control->QueryBounds(&boundsRect);
+      control->GetFrame(&boundsRect);
       CPoint translatedOrigin(g_nOverlayClipCacheParamX, g_nOverlayClipCacheParamY);
       control->TranslatePointToParentChain4E(&translatedOrigin);
 
       if (rangeOrMaxValue > 0) {
         SetQuickDrawTextOriginWithContextOffset(0, 1);
-        g_pViewMgr->SetForeColor(static_cast<short>(auxValueB));
+        g_pViewMgr->SetForeColor(auxValueB);
         SetQuickDrawPenSizeAndMarkDirty(1, 4);
-        DrawCenteredGuideLineOnMapDc((short)(rangeOrMaxValue - 1), 1);
+        DrawCenteredGuideLineOnMapDc(static_cast<short>(rangeOrMaxValue - 1), 1);
         ResetQuickDrawStrokeState();
       }
 
       SetQuickDrawTextOriginWithContextOffset(stepOrCurrentValue, 0);
       SetQuickDrawFillColor(0);
       ResetQuickDrawStrokeState();
-      DrawCenteredGuideLineOnMapDc(stepOrCurrentValue, (short)(frameHeight - 2));
+      DrawCenteredGuideLineOnMapDc(stepOrCurrentValue, static_cast<short>(frameHeight - 2));
 
       SetClip(surface.tempRgn);
       TView* owner = control->GetWindow();

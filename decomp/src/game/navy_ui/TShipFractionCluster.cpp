@@ -25,25 +25,23 @@ IMPLEMENT_DYNCREATE(TShipFractionCluster, TCluster)
 void TShipFractionCluster::DoPostCreate(int arg) {
   TCluster::DoPostCreate(arg);
 
-  mainSelectionView =
-      static_cast<TMapUberPicture*>(GetWindow()->ResolveControlByTag(kControlTagMain));
+  mainSelectionView = static_cast<TMapUberPicture*>(GetWindow()->FindSubView(kControlTagMain));
   mainSelectionView->AssertValid();
 
-  TPicture* shipControl = static_cast<TPicture*>(ResolveControlByTag(kControlTagShip));
+  TPicture* shipControl = static_cast<TPicture*>(FindSubView(kControlTagShip));
   shipControl->AssertValid();
 
   short slot = GetEnabledIndustryCapabilitySlotByClass(static_cast<short>(controlTag - 0x7330));
   if (slot != 0) {
     shipControl->SetPictureRsrcID(static_cast<short>(slot + 0x5e6), 0);
-    LoadUiStringByGroupAndIndexToGlobalControlTagAndApply(0x2716, static_cast<short>(slot + 1),
-                                                          controlTag);
+    SetTaggedStringAndApply(0x2716, static_cast<short>(slot + 1), controlTag);
     Show(1, 1);
   } else {
     Show(0, 1);
-    SetControlHoverHelpText(CString(g_pShipFractionSharedText_0065c830), this);
+    SetControlHoverHelpText(CString(g_pShipFractionSharedText), this);
   }
 
-  shipCountButton = static_cast<TNumberedArrowButton*>(ResolveControlByTag(kControlTagArro));
+  shipCountButton = static_cast<TNumberedArrowButton*>(FindSubView(kControlTagArro));
   availableShipCount = 1;
   Set(0, -1);
 }
@@ -54,16 +52,16 @@ void TShipFractionCluster::DoEvent(int commandId, TEventHandler* sourceHandler, 
     if (selectedShipCount < availableShipCount) {
       selectedShipCount = static_cast<short>(selectedShipCount + 1);
       shipCountButton->SetValue(selectedShipCount, true);
-      g_pActiveMapOrderContext->selectedTaskForce14->Select(static_cast<short>(controlTag - 0x7330),
-                                                            1);
+      g_pActiveMapOrderContext->selectedTaskForce->Select(static_cast<short>(controlTag - 0x7330),
+                                                          1);
       mainSelectionView->UpdateRoster();
     }
   } else if (commandId == 0x65) {
     if (selectedShipCount > 0) {
       selectedShipCount = static_cast<short>(selectedShipCount - 1);
       shipCountButton->SetValue(selectedShipCount, true);
-      g_pActiveMapOrderContext->selectedTaskForce14->Select(static_cast<short>(controlTag - 0x7330),
-                                                            0);
+      g_pActiveMapOrderContext->selectedTaskForce->Select(static_cast<short>(controlTag - 0x7330),
+                                                          0);
       mainSelectionView->UpdateRoster();
     }
   } else {
@@ -72,21 +70,19 @@ void TShipFractionCluster::DoEvent(int commandId, TEventHandler* sourceHandler, 
 }
 
 // FUNCTION: IMPERIALISM 0x00568f90
-void TShipFractionCluster::Set(int availableCount,
-                                                             int selectedCount) {
-  TView* shipControl = ResolveControlByTag(kControlTagShip);
+void TShipFractionCluster::Set(int availableCount, int selectedCount) {
+  TView* shipControl = FindSubView(kControlTagShip);
   if (availableCount != 0) {
     if (availableShipCount == 0) {
       short slot = GetEnabledIndustryCapabilitySlotByClass(static_cast<short>(controlTag - 0x7330));
       shipControl->Show(1, 1);
       shipCountButton->Show(1, 1);
-      LoadUiStringByGroupAndIndexToGlobalControlTag(0x2716, static_cast<short>(slot + 1),
-                                                    controlTag);
+      SetTaggedString(0x2716, static_cast<short>(slot + 1), controlTag);
     }
   } else if (availableShipCount != 0) {
     shipControl->Show(0, 1);
     shipCountButton->Show(0, 1);
-    SetControlHoverHelpTextAltEntry(CString(g_pShipFractionSharedText_0065c830), this);
+    SetControlHoverHelpTextAltEntry(CString(g_pShipFractionSharedText), this);
   }
 
   RefreshControl();
@@ -106,21 +102,21 @@ void TShipFractionCluster::IncrementSelectedShipCount(unsigned char displayOnly)
     selectedShipCount = static_cast<short>(selectedShipCount + 1);
     shipCountButton->SetValue(selectedShipCount, true);
     if (displayOnly == 0) {
-      g_pActiveMapOrderContext->selectedTaskForce14->Select(static_cast<short>(controlTag - 0x7330),
-                                                            1);
+      g_pActiveMapOrderContext->selectedTaskForce->Select(static_cast<short>(controlTag - 0x7330),
+                                                          1);
       mainSelectionView->UpdateRoster();
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00569150
-void TShipFractionCluster::DecrementSelectedShipCount(unsigned char displayOnly) {
+void TShipFractionCluster::Less(unsigned char displayOnly) {
   if (selectedShipCount > 0) {
     selectedShipCount = static_cast<short>(selectedShipCount - 1);
     shipCountButton->SetValue(selectedShipCount, true);
     if (displayOnly == 0) {
-      g_pActiveMapOrderContext->selectedTaskForce14->Select(static_cast<short>(controlTag - 0x7330),
-                                                            0);
+      g_pActiveMapOrderContext->selectedTaskForce->Select(static_cast<short>(controlTag - 0x7330),
+                                                          0);
       mainSelectionView->UpdateRoster();
     }
   }

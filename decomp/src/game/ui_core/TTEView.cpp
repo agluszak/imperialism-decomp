@@ -4,6 +4,7 @@
 
 // FUNCTION: IMPERIALISM 0x0045ad20
 TTEView::TTEView() {}
+
 // FUNCTION: IMPERIALISM 0x0045ad50
 TTEView::~TTEView() {}
 
@@ -13,15 +14,12 @@ IMPLEMENT_DYNCREATE(TTEView, TStaticText)
 void TTEView::ITEView(TDocument* document, TView* panel, int* offsetLayout, int* sizeLayout,
                       int layoutParam5, int layoutParam6, RECT* insetRect, TextStyle* style,
                       short styleWord90, unsigned char unusedB, bool unusedC) {
-  (void)document;
-  (void)unusedB;
-  (void)unusedC;
   IStaticText(panel, offsetLayout, sizeLayout, layoutParam5, layoutParam6, -1, 0);
   contentInsets.left = insetRect->left;
   contentInsets.top = insetRect->top;
   contentInsets.right = insetRect->right;
   contentInsets.bottom = insetRect->bottom;
-  textStyle78 = *style;
+  textStyle = *style;
   textAlignmentCode = styleWord90;
 }
 
@@ -29,7 +27,7 @@ void TTEView::ITEView(TDocument* document, TView* panel, int* offsetLayout, int*
 int TTEView::MeasureCurrentTextHeightInLayoutRect() {
   CDC dc;
   dc.Attach(CreateCompatibleDC(static_cast<HDC>(0)));
-  CFont* font = UpdateGlobalFontPresetAndRebuildCachedFontIfDirty(&textStyle78);
+  CFont* font = UpdateFontPreset(&textStyle);
   CFont* oldFont = dc.SelectObject(font);
   CRect bounds;
   GetQDExtent(&bounds);
@@ -54,13 +52,8 @@ short TTEView::GetNumberOfChars() {
 // FUNCTION: IMPERIALISM 0x004862d0
 void TTEView::SetOneStyle(short start, short end, short styleMask, const TextStyle& style,
                           bool refreshNow) {
-  (void)start;
-  (void)end;
-  (void)styleMask;
   InstallTextStyle(style, refreshNow);
 }
 
 // FUNCTION: IMPERIALISM 0x00486300
-void TTEView::StuffTERects(const CRect& textRect) {
-  (void)textRect;
-}
+void TTEView::StuffTERects(const CRect& textRect) {}

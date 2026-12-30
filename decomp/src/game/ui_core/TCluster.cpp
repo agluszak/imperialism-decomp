@@ -21,7 +21,7 @@ IMPLEMENT_DYNCREATE(TCluster, TControl)
 
 // FUNCTION: IMPERIALISM 0x00491400
 TCluster::TCluster() {
-  this->eventNumber60 = 5;
+  this->eventNumber = 5;
   this->selectedChildTag = kControlTagSpSpSpSp;
 }
 
@@ -37,12 +37,8 @@ TCluster::TCluster(const TCluster& source)
 void TCluster::InitializeClusterFrameAndAttachToParent(TView* parent, POINT* offset, POINT* size,
                                                        int layoutParam4, int layoutParam5,
                                                        int layoutParam6, int layoutParam7) {
-  (void)layoutParam4;
-  (void)layoutParam5;
-  (void)layoutParam6;
-  (void)layoutParam7;
-  if (parent != nullptr) {
-    nativeWindow50 = parent->nativeWindow50;
+  if (parent != NULL) {
+    nativeWindow = parent->nativeWindow;
   }
   controlTag = kControlTagSpSpSpSp;
   enabled = 1;
@@ -52,10 +48,10 @@ void TCluster::InitializeClusterFrameAndAttachToParent(TView* parent, POINT* off
   ownerLocalY = offset->y;
   frameWidth = size->x;
   frameHeight = size->y;
-  if (parent != nullptr) {
+  if (parent != NULL) {
     parent->AttachChildControl(this, 0);
   }
-  resourceContext = nullptr;
+  resourceContext = NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x00491650
@@ -83,7 +79,7 @@ void TCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* even
     return;
   }
   if (commandId == kControlCommandHiliteToggle) {
-    HiliteState(controlState64 == 0, true);
+    HiliteState(controlState == 0, true);
     return;
   }
   TView* child = static_cast<TView*>(GetNextHandler());
@@ -93,12 +89,12 @@ void TCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* even
 }
 
 // FUNCTION: IMPERIALISM 0x00491770
-int TCluster::GetSelectedChildTag() {
-  return this->selectedChildTag;
+int TCluster::GetCurrentChoice() {
+  return selectedChildTag;
 }
 
 // FUNCTION: IMPERIALISM 0x00491790
-void TCluster::SetSelectedChildTagAndRefresh(int childTag) {
+void TCluster::SetCurrentChoice(int childTag) {
   selectedChildTag = childTag;
   if (childList == 0) {
     return;
@@ -120,6 +116,6 @@ void TCluster::SetSelectedChildTagAndRefresh(int childTag) {
 TObject* TCluster::ShallowClone() {
   TCluster* clone = static_cast<TCluster*>(ShallowFree());
   clone->CopyViewStateFromSource(this);
-  clone->selectedChildTag = this->selectedChildTag;
+  clone->selectedChildTag = selectedChildTag;
   return clone;
 }

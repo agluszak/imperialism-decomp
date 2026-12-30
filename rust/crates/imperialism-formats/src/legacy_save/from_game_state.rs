@@ -10,12 +10,11 @@ impl LegacySaveV62 {
         map_view_origin: TileId,
         city_windows: &CityWindowLayout,
         battle_report_text: &[BattleReportText],
+        help_index: &HelpIndex,
+        settings: SavedSettings,
         label: &str,
-        session_slot: i32,
     ) -> Self {
         let turn = state.turn();
-        let loaded_unit_count =
-            (state.military_units().len() + state.civilian_units().len()) as i32;
         let mut nation_availability = [0_u8; NATION_COUNT];
         let mut nation_control_modes = [0_i16; MAJOR_NATION_COUNT];
         let mut foreign_minister_policy_ids = [0_i16; MAJOR_NATION_COUNT];
@@ -33,13 +32,24 @@ impl LegacySaveV62 {
             })
             .collect();
 
+        // A mission refers to units by ordinal within its country's saved list.
+        // Partition in game iteration order so the records and ordinals always agree.
+        let mut military = NationTable::<Vec<_>>::default();
+        for (id, unit) in state.military_units() {
+            military[unit.nation()].push((id, unit));
+        }
+        let mut civilians = NationTable::<Vec<_>>::default();
+        for (id, unit) in state.civilian_units() {
+            civilians[unit.nation()].push((id, unit));
+        }
+        let mut missions = NationTable::<Vec<_>>::default();
+        for (_, mission) in state.missions() {
+            missions[mission.nation].push(mission);
+        }
+
         for slot in 0..MAJOR_NATION_COUNT {
             let major_id = MajorNationId::new(slot as u8);
-            let Some(nation) = state
-                .nations()
-                .major_is_present(major_id)
-                .then(|| state.nations().major(major_id))
-            else {
+            let Some(nation) = state.nations().try_major(major_id) else {
                 continue;
             };
             nation_availability[slot] = 1;
@@ -47,30 +57,15 @@ impl LegacySaveV62 {
             nation_control_modes[slot] = if nation.auto.is_some() { 2 } else { 0 };
             foreign_minister_policy_ids[slot] =
                 foreign_minister_personality_to_retail(nation.economy.foreign_minister_personality);
-            let military = state
-                .military_units()
-                .filter(|(_, unit)| unit.nation() == major_id.nation())
-                .map(|(id, unit)| (id, unit.clone()))
-                .collect::<Vec<_>>();
-            let civilians = state
-                .civilian_units()
-                .filter(|(_, unit)| unit.nation() == major_id.nation())
-                .map(|(id, unit)| (id, unit.clone()))
-                .collect::<Vec<_>>();
-            let missions = state
-                .missions()
-                .filter(|(_, mission)| mission.nation == major_id.nation())
-                .map(|(_, mission)| mission.clone())
-                .collect::<Vec<_>>();
             let pending = &state.pending().nations[major_id];
             major_nations.insert(
                 major_id,
                 major_nation_dto(
                     nation,
                     major_id,
-                    &military,
-                    &civilians,
-                    &missions,
+                    &military[major_id.nation()],
+                    &civilians[major_id.nation()],
+                    &missions[major_id.nation()],
                     pending,
                     state.map().topology,
                     &city_windows[major_id],
@@ -87,12 +82,10 @@ impl LegacySaveV62 {
             let slot = usize::from(minor_id.get());
             nation_availability[slot] = 1;
             nation_names[slot] = minor.common.display_name.clone();
-            let military = state
-                .military_units()
-                .filter(|(_, unit)| unit.nation() == minor_id.nation())
-                .map(|(id, unit)| (id, unit.clone()))
-                .collect::<Vec<_>>();
-            minor_nations.insert(minor_id, minor_nation_dto(minor, minor_id, &military));
+            minor_nations.insert(
+                minor_id,
+                minor_nation_dto(minor, minor_id, &military[minor_id.nation()]),
+            );
         }
 
         let active_name = state
@@ -101,36 +94,35 @@ impl LegacySaveV62 {
             .unwrap_or("")
             .to_owned();
         let header = LegacySaveHeader {
-            format_version: super::slots::SAVE_FORMAT_VERSION,
-            saved_session_slot: session_slot,
+            // DoWrite stores the multiplayer synchronization word, independent
+            // of which numbered or automatic file the player is writing.
+            saved_session_slot: 0,
             save_label: super::slots::normalize_save_label(label),
-            preview_owner_nation_by_tile: state
-                .map()
-                .tiles
-                .iter()
-                .map(|tile| option_i8(tile.owner_nation.map(TileOwnerTag::get)))
-                .collect(),
-            preview_economic_year_offset: turn.economic_turn as i16,
-            preview_difficulty: turn.difficulty.retail(),
-            preview_active_nation: turn.active_nation.get(),
-            preview_active_nation_name: active_name,
+            preview: SavePreview {
+                owners: state
+                    .map()
+                    .tiles
+                    .iter()
+                    .map(|tile| tile.owner_nation.map_or(u8::MAX, TileOwnerTag::get))
+                    .collect(),
+                economic_year_offset: (turn.economic_turn / 4) as i16,
+                difficulty: turn.difficulty.retail(),
+                active_nation: turn.active_nation.get(),
+                active_nation_name: active_name,
+            },
         };
 
         let phase_state_by_decade = turn.phase_state_by_decade;
 
         let simulation = LegacySimulationPrefix {
-            language_code: 0,
+            language_code: settings.language_code,
             economic_turn: turn.economic_turn as i16,
             active_nation: i16::from(turn.active_nation.get()),
             turn_state_code: turn.phase().retail() as i16,
             mode: 0,
             previous_turn_state_code: 0,
             previous_mode: 0,
-            nation_count: state
-                .nations()
-                .majors()
-                .filter(|major| matches!(major.common.status(), CountryStatus::Independent))
-                .count() as i32,
+            nation_count: state.nations().independent_major_count() as i32,
             minor_nation_count: MINOR_NATION_COUNT as i32,
             turn_flow_status_flags: turn.turn_flow_status_flags,
             difficulty: turn.difficulty.retail(),
@@ -146,10 +138,11 @@ impl LegacySaveV62 {
                     .map(|id| id.index() as i16 + 1)
                     .unwrap_or(0),
             },
-            persistent_unit_id_counter: state.unit_ids().current() - loaded_unit_count,
+            // TSimMgr::WriteTo writes the live counter. Only loading advances it.
+            persistent_unit_id_counter: state.unit_ids().current(),
             nation_availability,
             saved_multiplayer_role: 0,
-            preference_slot_10: 0,
+            preference_slot_10: settings.automatic_help.map(i16::from),
             selected_asset_set: turn.selected_asset_set,
             diplomacy_year_term_raw: turn.diplomacy_year_term_raw,
             phase_state_by_decade,
@@ -159,21 +152,17 @@ impl LegacySaveV62 {
         Self {
             header,
             simulation,
-            animator_idle_frequency: 0,
+            animator_idle_frequency: i32::from(ANIMATOR_IDLE_FREQUENCY),
             market: market_dto(state.market()),
             diplomacy: diplomacy_dto(state.diplomacy()),
             technology: technology_dto(state.technology()),
             map: map_dto(state.map(), map_view_origin),
             ocean: ocean_dto(state.ocean()),
-            navy: navy_dto(state),
+            navy: navy_dto(state, &ship_ordinals),
             army_reports: army_reports_from_state(state, battle_report_text),
             major_nations,
             minor_nations,
-            help: LegacyHelpState {
-                index_records: empty_records(),
-                civilian_completion_counters: [0; 5],
-                help_index_ready: 0,
-            },
+            help: help_index.clone(),
         }
     }
 }
@@ -181,14 +170,23 @@ impl LegacySaveV62 {
 fn major_nation_dto(
     nation: &MajorNation,
     major_id: MajorNationId,
-    military: &[(MilitaryUnitId, MilitaryUnitState)],
-    civilians: &[(CivilianUnitId, CivilianUnitState)],
-    missions: &[MissionState],
+    military: &[(MilitaryUnitId, &MilitaryUnitState)],
+    civilians: &[(CivilianUnitId, &CivilianUnitState)],
+    missions: &[&MissionState],
     pending: &NationPendingWork,
     topology: MapTopology,
     city_windows: &ProductionTable<Option<CityWindowPosition>>,
     ship_ordinals: &std::collections::HashMap<ShipId, i16>,
 ) -> LegacyMajorNationState {
+    // BecomeProtectorateOf frees all four objects. The country, towns and
+    // remaining great-power fields still occupy their original nation slot.
+    let (ministers, city) = match nation.common.status() {
+        CountryStatus::ProtectorateOf(_) => (LegacyGreatPowerMinisters::default(), None),
+        _ => (
+            ministers_dto(&nation.economy),
+            Some(city_dto(&nation.city, city_windows)),
+        ),
+    };
     let power = LegacyGreatPowerState {
         country: country_dto(
             &nation.common,
@@ -197,8 +195,8 @@ fn major_nation_dto(
             i16::from(major_id.get()),
         ),
         prefix: great_power_prefix_dto(&nation.economy, pending),
-        ministers: ministers_dto(&nation.economy),
-        city: Some(city_dto(&nation.city, city_windows)),
+        ministers,
+        city,
         post_city: post_city_dto(&nation.economy, &nation.towns, civilians, topology),
     };
     match &nation.auto {
@@ -217,7 +215,7 @@ fn major_nation_dto(
 fn minor_nation_dto(
     nation: &MinorNation,
     minor_id: MinorNationId,
-    military: &[(MilitaryUnitId, MilitaryUnitState)],
+    military: &[(MilitaryUnitId, &MilitaryUnitState)],
 ) -> LegacyMinorState {
     LegacyMinorState {
         country: country_dto(
@@ -251,7 +249,7 @@ fn minor_nation_dto(
 
 fn country_dto(
     common: &NationCommonState,
-    military: &[(MilitaryUnitId, MilitaryUnitState)],
+    military: &[(MilitaryUnitId, &MilitaryUnitState)],
     identity: String,
     nation_slot: i16,
 ) -> LegacyCountryBase {
@@ -577,7 +575,7 @@ fn city_orders_dto(orders: &CityOrders) -> LegacyCityOrders {
 fn post_city_dto(
     economy: &GreatPowerState,
     towns: &indexmap::IndexMap<TileId, TownState>,
-    civilians: &[(CivilianUnitId, CivilianUnitState)],
+    civilians: &[(CivilianUnitId, &CivilianUnitState)],
     topology: MapTopology,
 ) -> LegacyGreatPowerPostCity {
     LegacyGreatPowerPostCity {
@@ -674,7 +672,7 @@ fn auto_prefix_dto(auto: &AutoGreatPowerState) -> LegacyAutoGreatPowerPrefix {
 
 fn mission_dto(
     mission: &MissionState,
-    military: &[(MilitaryUnitId, MilitaryUnitState)],
+    military: &[(MilitaryUnitId, &MilitaryUnitState)],
     ship_ordinals: &std::collections::HashMap<ShipId, i16>,
 ) -> LegacyMission {
     let common = LegacyMissionCommon {
@@ -733,7 +731,7 @@ fn mission_dto(
 fn army_dto(
     army: &ArmyMissionState,
     present: Option<ProvinceId>,
-    military: &[(MilitaryUnitId, MilitaryUnitState)],
+    military: &[(MilitaryUnitId, &MilitaryUnitState)],
 ) -> LegacyArmyMission {
     let unit_ordinals = army
         .units
@@ -754,7 +752,10 @@ fn army_dto(
     }
 }
 
-fn navy_dto(state: &GameState) -> LegacyNavyState {
+fn navy_dto(
+    state: &GameState,
+    ship_ordinals: &std::collections::HashMap<ShipId, i16>,
+) -> LegacyNavyState {
     let ships: Vec<LegacyShip> = state
         .ships_in_retail_order()
         .map(|(_, ship)| LegacyShip {
@@ -770,16 +771,6 @@ fn navy_dto(state: &GameState) -> LegacyNavyState {
         })
         .collect();
     let ship_count = i16::try_from(ships.len()).expect("ship count fits a save short");
-    let ship_ordinals: std::collections::HashMap<ShipId, i16> = state
-        .ships_in_retail_order()
-        .enumerate()
-        .map(|(ordinal, (id, _))| {
-            (
-                id,
-                i16::try_from(ordinal).expect("ship ordinal fits a save short"),
-            )
-        })
-        .collect();
     let admirals = state
         .admirals_in_retail_order()
         .map(|(_, admiral)| LegacyAdmiral {
@@ -809,13 +800,13 @@ fn navy_dto(state: &GameState) -> LegacyNavyState {
             };
             LegacyTaskForce {
                 aggression: force.aggression.retail(),
-                order: force.order.get(),
+                order: i32::from(force.order),
                 target_ordinal,
                 location_ordinal: i16::try_from(force.location.get())
                     .expect("task-force location ordinal fits a save short"),
                 nation: i16::from(force.nation.get()),
                 defeated: u8::from(force.defeated),
-                ingot_tile: force.ingot_tile,
+                ingot_tile: option_i16(force.order_marker.map(TileId::get)),
                 ships: force
                     .ships()
                     .map(|(ship, selected)| {
@@ -858,7 +849,7 @@ fn navy_mission_dto(
     }
 }
 
-fn empty_navy_mission() -> LegacyNavyMission {
+pub(super) fn empty_navy_mission() -> LegacyNavyMission {
     LegacyNavyMission {
         target_zone: -1,
         resolved_port_zone: -1,
@@ -940,11 +931,11 @@ fn technology_dto(technology: &TechnologyState) -> LegacyTechnologyState {
         .map(technology_research_status_to_retail);
         ability_active_by_nation[slot] =
             enum_u8(&technology.military_unit_ability_active_by_nation[nation]);
-        let capabilities = &technology.city_capabilities_by_nation[nation];
-        university_recruitment_availability[slot] = enum_u8(&capabilities.university.available);
+        let university = &technology.university_by_nation[nation];
+        university_recruitment_availability[slot] = enum_u8(&university.available);
         capability_value_by_nation_and_resource[slot] = std::array::from_fn(|index| {
             i16::from(
-                capabilities.university.requirement_levels
+                university.requirement_levels
                     [ResourceKind::from_index(index as u8).expect("resource index")]
                 .retail(),
             )
@@ -1041,7 +1032,7 @@ fn tile_dto(tile: &TileState) -> LegacyTerrainTile {
             .action
             .map(|action| action.retail() as i8)
             .unwrap_or(-1),
-        tile_action_ordinal: tile.tile_action_ordinal,
+        tile_action_ordinal: option_i16(tile.invasion_force_index),
         active_flags: tile.flags.bits(),
     }
 }

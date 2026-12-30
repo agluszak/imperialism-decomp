@@ -7,23 +7,17 @@ impl LegacySaveV62 {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut writer = LegacyWriter::new();
         writer.write_le_u32(super::slots::SAVE_MAGIC);
-        writer.write_le_u32(self.header.format_version);
+        // Imports are upgraded to the current layout on the next save.
+        writer.write_le_u32(SAVE_FORMAT_VERSION);
         writer.write_le_i32(self.header.saved_session_slot);
         writer.write_fixed_text(&self.header.save_label, SAVE_LABEL_LENGTH);
-        assert_eq!(
-            self.header.preview_owner_nation_by_tile.len(),
-            STRATEGIC_TILE_COUNT
-        );
-        for tag in &self.header.preview_owner_nation_by_tile {
-            writer.write_i8(*tag);
-        }
-        writer.write_le_i16(self.header.preview_economic_year_offset);
-        writer.write_u8(self.header.preview_difficulty);
-        writer.write_u8(self.header.preview_active_nation);
-        writer.write_fixed_text(
-            &self.header.preview_active_nation_name,
-            ACTIVE_NATION_NAME_LENGTH,
-        );
+        let preview = &self.header.preview;
+        assert_eq!(preview.owners.len(), STRATEGIC_TILE_COUNT);
+        writer.write_bytes(&preview.owners);
+        writer.write_le_i16(preview.economic_year_offset);
+        writer.write_u8(preview.difficulty);
+        writer.write_u8(preview.active_nation);
+        writer.write_fixed_text(&preview.active_nation_name, ACTIVE_NATION_NAME_LENGTH);
 
         writer.write_le_u32(self.simulation.language_code);
         writer.write_le_i16(self.simulation.economic_turn);
@@ -41,7 +35,9 @@ impl LegacySaveV62 {
         writer.write_le_i32(self.simulation.persistent_unit_id_counter);
         writer.write_bytes(&self.simulation.nation_availability);
         writer.write_le_i32(self.simulation.saved_multiplayer_role);
-        writer.write_le_i16(self.simulation.preference_slot_10);
+        // A raw v35 upgrade has no live preferences. The app supplies the
+        // current value on every save, including after loading a v35 game.
+        writer.write_le_i16(self.simulation.preference_slot_10.unwrap_or_default());
         writer.write_le_i16(self.simulation.selected_asset_set);
         writer.write_le_i16(self.simulation.diplomacy_year_term_raw);
         writer.write_bytes(&self.simulation.phase_state_by_decade);
@@ -625,7 +621,7 @@ fn write_unit_order(writer: &mut LegacyWriter, order: &LegacyUnitOrder) {
 fn write_great_power_post_city(writer: &mut LegacyWriter, post: &LegacyGreatPowerPostCity) {
     writer.write_le_u32(post.towns.len() as u32);
     for town in &post.towns {
-        writer.write_fixed_text(&town.name, 0x10);
+        writer.write_bytes(&super::town_name::encode(&town.name));
         writer.write_le_i16(town.tile_index);
         write_le_short_array(writer, &town.opaque_fields);
         writer.write_le_i16(town.created_turn);
@@ -684,10 +680,10 @@ fn write_minor(writer: &mut LegacyWriter, nation: &LegacyMinorState) {
     write_be_short_array(writer, &nation.diplomacy_save_extension);
 }
 
-fn write_help(writer: &mut LegacyWriter, help: &LegacyHelpState) {
-    write_fixed_record_list(writer, &help.index_records);
+fn write_help(writer: &mut LegacyWriter, help: &HelpIndex) {
+    write_fixed_record_list(writer, &help.records());
     write_be_short_array(writer, &help.civilian_completion_counters);
-    writer.write_le_i16(help.help_index_ready);
+    writer.write_le_i16(help.trade_advice_detail_level);
 }
 
 fn write_fixed_record_list(writer: &mut LegacyWriter, list: &LegacyFixedRecordList) {

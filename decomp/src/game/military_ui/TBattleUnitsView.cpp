@@ -18,36 +18,36 @@ IMPLEMENT_DYNCREATE(TBattleUnitsView, TMilitaryPageView)
 
 // FUNCTION: IMPERIALISM 0x004b06f0
 void TBattleUnitsView::StuffValues(BattleRecord& battleRecord, int participantIndex) {
-  switch (battleRecord.reportKind04) {
+  switch (battleRecord.reportKind) {
   case kMapContextReportLandBattle:
   case kMapContextReportPreemptedLandBattle:
   case kMapContextReportUncontestedTakeover:
-    primaryUnitAtlas = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0xdb8);
+    primaryUnitAtlas = LoadBitmapSurface(0xdb8);
     break;
   case kMapContextReportSeaBattle:
-    primaryUnitAtlas = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0xdb8);
-    secondaryUnitAtlas = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0xdba);
+    primaryUnitAtlas = LoadBitmapSurface(0xdb8);
+    secondaryUnitAtlas = LoadBitmapSurface(0xdba);
     break;
   case kMapContextReportMerchantInterception:
-    primaryUnitAtlas = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0xdbb);
-    secondaryUnitAtlas = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0xdba);
+    primaryUnitAtlas = LoadBitmapSurface(0xdbb);
+    secondaryUnitAtlas = LoadBitmapSurface(0xdba);
     break;
   }
 
   CString unusedTextA;
   CString unusedTextB;
-  int detailCount = battleRecord.childCount24a[participantIndex];
+  int detailCount = battleRecord.childCount[participantIndex];
   for (int detailIndex = 0; detailIndex < detailCount; ++detailIndex) {
     TBatRepDetLine* line = new TBatRepDetLine;
     int lineBounds[2] = {0xec, 0x31};
     line->ILineData(0, 0, lineBounds);
-    line->battleRecord10 = &battleRecord;
+    line->battleRecord = &battleRecord;
     line->battleDetail = &battleRecord.sideChildRecords[participantIndex][detailIndex];
     AddOrderedEntry(line);
   }
 
   visibleColumnCount = 1;
-  BuildPageLayout();
+  CalculatePageStarts();
   ShowPage(1);
 }
 

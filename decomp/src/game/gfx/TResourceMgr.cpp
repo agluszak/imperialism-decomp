@@ -8,8 +8,8 @@
 #include "game/globals/shared_globals.h"
 #include "game/gfx/ui_invalidation_guard.h"
 
-extern "C" const char s_BmpResourceNameFormat_006951C4[];
-extern "C" const char s_MissingRequiredFileFormat_00695188[];
+extern "C" char s_BmpResourceNameFormat[];
+extern "C" char s_MissingRequiredFileFormat[];
 
 struct LockedPaletteResourceHeader {
   WORD version;
@@ -34,9 +34,8 @@ TResourceMgr::~TResourceMgr() {
     CacheRecord* record;
     m_recordsByResourceId.GetNextAssoc(pos, key, record);
 
-    if (record->pObject != NULL) {
-      delete record->pObject;
-    }
+    delete record->pObject;
+
     m_recordsByObject.RemoveKey(record->pObject);
     m_recordsByResourceId.RemoveKey(key);
     delete record;
@@ -54,7 +53,6 @@ TResourceMgr::~TResourceMgr() {
     m_primaryModule = NULL;
   }
 }
-// ??1?$CMap@PAXPAXPAUCacheRecord@@PAU1@@@UAE@XZ
 
 // FUNCTION: IMPERIALISM 0x00499280
 void TResourceMgr::NoOpRetailCacheHook() {}
@@ -68,7 +66,7 @@ BOOL TResourceMgr::LoadModuleLibrarySlotWithErrorDialog(LPCSTR path, int slot) {
   m_slots[slot] = LoadLibraryExA(path, NULL, LOAD_LIBRARY_AS_DATAFILE);
   if (m_slots[slot] == NULL) {
     CString message;
-    message.Format(s_MissingRequiredFileFormat_00695188, static_cast<LPCTSTR>(path));
+    message.Format(s_MissingRequiredFileFormat, static_cast<LPCTSTR>(path));
     AfxMessageBox(static_cast<LPCTSTR>(message), MB_OK, 0);
   }
   return m_slots[slot] != NULL;
@@ -79,7 +77,7 @@ BOOL TResourceMgr::LoadPrimaryDataLibraryWithErrorDialog(const CString& path) {
   m_primaryModule = LoadLibraryExA(path, NULL, LOAD_LIBRARY_AS_DATAFILE);
   if (m_primaryModule == NULL) {
     CString message;
-    message.Format(s_MissingRequiredFileFormat_00695188, static_cast<LPCTSTR>(path));
+    message.Format(s_MissingRequiredFileFormat, static_cast<LPCTSTR>(path));
     AfxMessageBox(static_cast<LPCTSTR>(message), MB_OK, 0);
   }
   return m_primaryModule != NULL;
@@ -139,7 +137,7 @@ CDib* TResourceMgr::LoadBmpResourceByIdCached(short bmpId) {
   }
 
   CString resourceName;
-  resourceName.Format(s_BmpResourceNameFormat_006951C4, bmpId);
+  resourceName.Format(s_BmpResourceNameFormat, bmpId);
   CDib* dib = new CDib();
   if (dib == NULL) {
     return NULL;
@@ -152,7 +150,7 @@ CDib* TResourceMgr::LoadBmpResourceByIdCached(short bmpId) {
     }
     if (dib->LoadBitmapResourceAndInitializeSurfaceState(resourceName, module)) {
       record = new CacheRecord;
-      record->id = static_cast<short>(bmpId);
+      record->id = bmpId;
       record->pObject = dib;
       record->refCount = 1;
       m_recordsByResourceId.SetAt(bmpId, record);
@@ -168,7 +166,7 @@ CDib* TResourceMgr::LoadBmpResourceByIdCached(short bmpId) {
     }
     if (dib->LoadBitmapResourceAndInitializeSurfaceState(MAKEINTRESOURCE(bmpId), module)) {
       record = new CacheRecord;
-      record->id = static_cast<short>(bmpId);
+      record->id = bmpId;
       record->pObject = dib;
       record->refCount = 1;
       m_recordsByResourceId.SetAt(bmpId, record);
@@ -205,7 +203,7 @@ CDib* TResourceMgr::BuildIndexedBmpResourceById(short bmpId, int width, int heig
   }
   dib->EnsureDibSectionCreated(NULL);
 
-  unsigned int remaining = static_cast<unsigned int>(dib->m_pixelBytes);
+  unsigned int remaining = dib->m_pixelBytes;
   unsigned char* dest = static_cast<unsigned char*>(dib->m_dibBits);
   unsigned char value = 0;
   if (patternMode == 0) {
@@ -275,9 +273,8 @@ void TResourceMgr::ReleaseRecordById(short id) {
 
   record->refCount--;
   if (record->refCount <= 0) {
-    if (record->pObject != NULL) {
-      delete record->pObject;
-    }
+
+    delete record->pObject;
 
     m_recordsByObject.RemoveKey(record->pObject);
     m_recordsByResourceId.RemoveKey(record->id);
@@ -296,9 +293,8 @@ void TResourceMgr::ReleaseRecordByHandle(void* handle) {
 
   record->refCount--;
   if (record->refCount <= 0) {
-    if (record->pObject != NULL) {
-      delete record->pObject;
-    }
+
+    delete record->pObject;
 
     m_recordsByObject.RemoveKey(record->pObject);
     m_recordsByResourceId.RemoveKey(record->id);
@@ -307,7 +303,7 @@ void TResourceMgr::ReleaseRecordByHandle(void* handle) {
 }
 
 // FUNCTION: IMPERIALISM 0x0049a590
-CString TResourceMgr::LoadLocalizedStringByPackedGroupAndIndex(unsigned int packedGroupAndIndex) {
+CString TResourceMgr::LoadPackedString(unsigned int packedGroupAndIndex) {
   CString result;
   char* buffer = result.GetBuffer(0x100);
   int group = packedGroupAndIndex >> 8;
@@ -338,7 +334,7 @@ CString TResourceMgr::LoadLocalizedStringByGroupAndIndex(int group, int index) {
 CString* renderTemplateOrExpandTokens(TResourceMgr* cache, CString* out, unsigned int templateId,
                                       ...) {
   CString result;
-  CString templateText = cache->LoadLocalizedStringByPackedGroupAndIndex(templateId);
+  CString templateText = cache->LoadPackedString(templateId);
   char* t = (char*)(LPCSTR)templateText;
   int i = 0;
   char c;
@@ -350,7 +346,7 @@ CString* renderTemplateOrExpandTokens(TResourceMgr* cache, CString* out, unsigne
           int d = t[i + 1];
           i++;
           if (isdigit(d)) {
-            result += cache->LoadLocalizedStringByPackedGroupAndIndex((&templateId)[t[i] - '0']);
+            result += cache->LoadPackedString((&templateId)[t[i] - '0']);
             break;
           }
           c = t[i];
@@ -377,7 +373,7 @@ CString* renderTemplateOrExpandTokens(TResourceMgr* cache, CString* out, unsigne
 // FUNCTION: IMPERIALISM 0x0049aac0
 BOOL TResourceMgr::LoadPaletteResourceByName(CPalette* palette, LPCSTR resourceName) {
   if (g_paletteResourceNameAssertGate == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szResourceMgrSourcePath, 0x22f);
+    ReportAssertionFailure(g_szResourceMgrSourcePath, 0x22f);
   }
 
   LockedPaletteResourceHeader* descriptor = new LockedPaletteResourceHeader;
@@ -418,7 +414,7 @@ BOOL TResourceMgr::LoadPaletteResourceByName(CPalette* palette, LPCSTR resourceN
 // FUNCTION: IMPERIALISM 0x0049abd0
 BOOL TResourceMgr::LoadPaletteResource(CPalette* palette, unsigned long resourceId) {
   if (g_paletteResourceIdAssertGate == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag(g_szResourceMgrSourcePath, 0x252);
+    ReportAssertionFailure(g_szResourceMgrSourcePath, 0x252);
   }
 
   if (resourceId == (resourceId & 0xffff)) {
@@ -444,25 +440,3 @@ COLORREF TResourceMgr::ResolvePaletteIndexColor(unsigned int packedColor) {
   }
   return packedColor;
 }
-
-// Compiler-emitted destructors for the two embedded CMap<> members above (m_recordsByResourceId,
-// m_recordsByObject); MSVC500 instantiates and calls these automatically as part of
-// ~TResourceMgr(), so there is no source body to write.
-
-// VC5 emits afxtempl.h's archive loop for the short-key cache specialization. The body
-// serializes each two-byte key and four-byte CacheRecord pointer, and rebuilds the map
-// through CMap::SetAt while loading.
-
-// VC5 afxtempl.h body for the pointer-key m_recordsByObject member.
-
-// The pointer-key cache uses the same VC5 afxtempl.h archive loop, with four-byte key
-// and value elements.
-
-// VC5 afxtempl.h CPlex teardown for the short-key m_recordsByResourceId member.
-
-// VC5 emits afxtempl.h's InitHashTable body for each embedded CMap specialization.
-// These are MFC template code, not game-owned resize helpers.
-
-// The remaining bodies are likewise emitted from the two real CMap<> members. Their
-// protected node-management methods are MFC template implementation details, not source
-// APIs to recreate in game code.

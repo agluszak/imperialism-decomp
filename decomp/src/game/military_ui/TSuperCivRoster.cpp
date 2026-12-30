@@ -17,8 +17,7 @@ IMPLEMENT_DYNCREATE(TSuperCivRoster, TPageView)
 // FUNCTION: IMPERIALISM 0x004ab470
 void TSuperCivRoster::InitializeLedgerRosterPages(TView* pOwnerContext, int* pOffsetLayout,
                                                   int* pSizeLayout) {
-  InitializeUiResourceEntryFrameAndParent(nullptr, pOwnerContext, pOffsetLayout, pSizeLayout, 5, 5,
-                                          0);
+  InitializeUiResourceEntryFrameAndParent(NULL, pOwnerContext, pOffsetLayout, pSizeLayout, 5, 5, 0);
   controlTag = kControlTagPage; // 'page'
   TPageView::DoPostCreate(0);
 
@@ -29,13 +28,13 @@ void TSuperCivRoster::InitializeLedgerRosterPages(TView* pOwnerContext, int* pOf
     TMiniCivLine* line = new TMiniCivLine();
     int lineBounds[2] = {0xec, 0x40};
     line->ILineData(0, 0, lineBounds);
-    line->civUnit10 = static_cast<TCivUnit*>(current);
+    line->civUnit = static_cast<TCivUnit*>(current);
     AddOrderedEntry(line);
     current = cursor.Advance();
   }
 
   visibleColumnCount = 2;
-  BuildPageLayout();
+  CalculatePageStarts();
   ShowPage(1);
   TBook* ownerBook = static_cast<TBook*>(ownerContext);
   ownerBook->AssertValid();

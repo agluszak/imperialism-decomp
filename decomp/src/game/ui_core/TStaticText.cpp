@@ -1,4 +1,3 @@
-// Manual decompilation file.
 
 #include "game/ui_core/TStaticText.h"
 
@@ -16,14 +15,11 @@
 #include "game/ui_core/quickdraw_rendering.h"
 #include "game/mfc.h"
 #include <new>
+
 // FUNCTION: IMPERIALISM 0x004294d0
 void TStaticText::CopyTextTo(CString* out) {
   *out = *text;
 }
-
-// MFC RTTI slot 0x00 override: return this class's CRuntimeClass descriptor (0x649678).
-// 0x48f710 is the IMPLEMENT_DYNCREATE-generated CreateObject (was previously modeled as
-// a banned free-function factory; retired in favor of the macro's real static).
 
 IMPLEMENT_DYNCREATE(TStaticText, TControl)
 
@@ -34,9 +30,9 @@ void TStaticText::SetText(CString* text) {
 
 // FUNCTION: IMPERIALISM 0x0048f890
 TStaticText::TStaticText()
-    : TControl(), text(new CString()), stringResourceGroupId(-1), stringResourceIndex(0),
-      textAlignmentCode(0), textOptionFlags(0) {
-  eventNumber60 = 13;
+    : text(new CString()), stringResourceGroupId(-1), stringResourceIndex(0), textAlignmentCode(0),
+      textOptionFlags(0) {
+  eventNumber = 13;
 }
 
 // FUNCTION: IMPERIALISM 0x0048f9d0
@@ -47,13 +43,6 @@ TStaticText::TStaticText(const TStaticText& source)
   *text = *source.text;
 }
 
-// Destructors are compiler-generated (implicit) from real inheritance; the
-// `text` CString member's real destructor makes this non-trivial, so MSVC
-// emits it as its own out-of-line complete-object destructor (0x48fc30, 146
-// bytes) in addition to the vtable-slot scalar deleting destructor (0x48f9a0)
-// — same pattern as heuristic #39 (TFuzzySet/TFuzzyVar dtor split). It was
-// still being served by a dummy autogen stub before this claim.
-
 TStaticText::~TStaticText() {
   delete text;
 }
@@ -62,17 +51,17 @@ TStaticText::~TStaticText() {
 void TStaticText::CopyViewStateFromSource(TView* source) {
   TView::CopyViewStateFromSource(source);
   TStaticText* src = static_cast<TStaticText*>(source);
-  this->eventNumber60 = src->eventNumber60;
-  this->controlState64 = src->controlState64;
-  this->contentInsets = src->contentInsets;
-  this->textStyle78 = src->textStyle78;
-  this->text = new CString();
-  *this->text = *src->text;
+  eventNumber = src->eventNumber;
+  controlState = src->controlState;
+  contentInsets = src->contentInsets;
+  textStyle = src->textStyle;
+  text = new CString();
+  *text = *src->text;
 }
 
 // FUNCTION: IMPERIALISM 0x0048fc00
 TObject* TStaticText::ShallowClone() {
-  TObject* cloned = this->ShallowFree();
+  TObject* cloned = ShallowFree();
   if (cloned != 0) {
     static_cast<TStaticText*>(cloned)->CopyViewStateFromSource(this);
   }
@@ -83,10 +72,8 @@ TObject* TStaticText::ShallowClone() {
 void TStaticText::IStaticText(TView* panel, int* offsetLayout, int* sizeLayout, int layoutParam6,
                               int layoutParam7, short stringResourceGroup,
                               short stringResourceIndex) {
-  (void)layoutParam6;
-  (void)layoutParam7;
   if (panel != 0) {
-    nativeWindow50 = panel->nativeWindow50;
+    nativeWindow = panel->nativeWindow;
   }
   controlTag = kControlTagSpSpSpSp;
   enabled = 1;
@@ -101,13 +88,10 @@ void TStaticText::IStaticText(TView* panel, int* offsetLayout, int* sizeLayout, 
   }
   resourceContext = 0;
   InstallTextStyle(g_UiResourceEntryDefaultTextStyle, 0);
-  this->stringResourceGroupId = stringResourceGroup;
+  stringResourceGroupId = stringResourceGroup;
   this->stringResourceIndex = stringResourceIndex;
   if (stringResourceGroup != -1) {
-    CString loadedString;
-    g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&loadedString, stringResourceGroup,
-                                                        stringResourceIndex);
-    SetTextAndMaybeRefresh(&loadedString, false);
+    TStaticText::SetTextWithStrListID(stringResourceGroup, stringResourceIndex, false);
   }
   DoSetCursor(0, 0);
 }
@@ -124,7 +108,7 @@ void TStaticText::SetTextAndMaybeRefresh(CString* sharedString, bool refreshNow)
 
 // FUNCTION: IMPERIALISM 0x0048fed0
 void TStaticText::SetTextWithStrListID(short stringResourceGroup, short stringResourceIndex,
-                                            bool refreshNow) {
+                                       bool refreshNow) {
   CString loadedString;
   g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&loadedString, stringResourceGroup,
                                                       stringResourceIndex);
@@ -141,19 +125,18 @@ void TStaticText::SetJustification(short alignmentCode, bool refreshFlag) {
 
 // FUNCTION: IMPERIALISM 0x0048ffb0
 void TStaticText::Draw(RECT* rectBuffer) {
-  (void)rectBuffer;
   CDC* dc = GetActiveQuickDrawDc();
   dc->SetBkMode(TRANSPARENT);
   CRect bounds;
   GetQDExtent(&bounds);
   bounds.DeflateRect(&contentInsets);
-  CFont* font = UpdateGlobalFontPresetAndRebuildCachedFontIfDirty(&textStyle78);
+  CFont* font = UpdateFontPreset(&textStyle);
   CFont* oldFont = dc->SelectObject(font);
   COLORREF textColor;
-  if (stylePayload48 == 0) {
-    textColor = textStyle78.textColor;
+  if (stylePayload == 0) {
+    textColor = textStyle.textColor;
   } else {
-    textColor = stylePayload48->styleWord;
+    textColor = stylePayload->styleWord;
   }
   dc->SetTextColor(textColor);
   UINT format = 0x910;
@@ -170,11 +153,10 @@ void TStaticText::Draw(RECT* rectBuffer) {
 
 // FUNCTION: IMPERIALISM 0x004900a0
 void TStaticText::ImageText(const char* textChars, int textLength, RECT* rect,
-                                  short alignmentCode) {
-  (void)textLength;
+                            short alignmentCode) {
   CDC* dc = GetActiveQuickDrawDc();
   dc->SetBkMode(TRANSPARENT);
-  CFont* font = UpdateGlobalFontPresetAndRebuildCachedFontIfDirty(&textStyle78);
+  CFont* font = UpdateFontPreset(&textStyle);
   CFont* oldFont = dc->SelectObject(font);
   dc->SetTextColor(g_QuickDrawForegroundColor);
   UINT format = 0x910;

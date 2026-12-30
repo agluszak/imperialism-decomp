@@ -35,8 +35,8 @@ IMPLEMENT_DYNCREATE(TShipyardView, TBuildingView)
 
 // FUNCTION: IMPERIALISM 0x004c82c0
 TShipyardView::TShipyardView() {
-  city94 = 0;
-  productionView98 = 0;
+  city = 0;
+  productionView = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004c8320
@@ -44,7 +44,7 @@ TShipyardView::~TShipyardView() {}
 
 // FUNCTION: IMPERIALISM 0x004c8340
 void TShipyardView::Free() {
-  g_pDisplayMgr->RemoveGWorld(iconSurfaceB8);
+  g_pDisplayMgr->RemoveGWorld(iconSurface);
   TView::Free();
   if (g_nSaveFormatVersion != kControlTagMoil) { // 'Moil'
     g_pAssetMgr->CloseFilesFor(0x23f7);
@@ -62,45 +62,45 @@ void TShipyardView::DoStartup() {
   style.tail[2] = 0;
   style.tail[3] = 0;
 
-  productionView98 = g_pMacViewMgr->activeCityProductionView;
+  productionView = g_pMacViewMgr->activeCityProductionView;
   unresolvedZero = 0;
-  iconSurfaceB8 = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0x264f);
+  iconSurface = LoadBitmapSurface(0x264f);
 
   for (int slotIndex = 0; slotIndex < 8; ++slotIndex) {
     TControl* slotButton =
-        static_cast<TControl*>(ResolveControlByTag(kControlTagBut0 + slotIndex)); // 'but0'-'but7'
+        static_cast<TControl*>(FindSubView(kControlTagBut0 + slotIndex)); // 'but0'-'but7'
     slotButton->Show(0, 1);
     slotButton->ViewEnable(0, 1);
     buildQueueSlotValues[slotIndex] = 0;
 
     TControl* queueSlot =
-        static_cast<TControl*>(ResolveControlByTag(kControlTagClu0 + slotIndex)); // 'clu0'-'clu7'
+        static_cast<TControl*>(FindSubView(kControlTagClu0 + slotIndex)); // 'clu0'-'clu7'
     queueSlot->Show(0, 1);
     queueSlot->ViewEnable(0, 1);
 
     TControl* plusButton =
-        static_cast<TControl*>(queueSlot->ResolveControlByTag(kControlTagPlus)); // 'plus'
+        static_cast<TControl*>(queueSlot->FindSubView(kControlTagPlus)); // 'plus'
     plusButton->AssertValid();
     plusButton->ViewEnable(0, 0);
 
     TControl* minusButton =
-        static_cast<TControl*>(queueSlot->ResolveControlByTag(kControlTagMinu)); // 'minu'
+        static_cast<TControl*>(queueSlot->FindSubView(kControlTagMinu)); // 'minu'
     minusButton->AssertValid();
     minusButton->ViewEnable(0, 0);
   }
 
   BuildUiTextStyleDescriptor(&style.desc, 0, 0xa, 0x2b6b);
   for (short queueIndex = 0; queueIndex < 8; ++queueIndex) {
-    TShipOrder* order = city94->shipOrderSlots[queueIndex];
+    TShipOrder* order = city->shipOrderSlots[queueIndex];
     if (order->resourceTypeIndex != 0) {
       TOverlayRadioButton* slotButton = static_cast<TOverlayRadioButton*>(
-          ResolveControlByTag(kControlTagBut0 + queueIndex)); // 'but0'-'but7'
+          FindSubView(kControlTagBut0 + queueIndex)); // 'but0'-'but7'
       slotButton->Show(1, 1);
       slotButton->ViewEnable(1, 1);
 
       short shipType = order->resourceTypeIndex;
       buildQueueSlotValues[queueIndex] = shipType;
-      slotButton->overlaySurfaceContext = iconSurfaceB8;
+      slotButton->overlaySurfaceContext = iconSurface;
       short sourceLeft = shipType;
       sourceLeft *= 0x50;
       sourceLeft -= 0x50;
@@ -113,22 +113,22 @@ void TShipyardView::DoStartup() {
       slotButton->overlayDstRect.right = slotButton->overlayDstRect.left + 0x50;
       slotButton->overlayDstRect.bottom = 0x39;
 
-      TControl* queueSlot = static_cast<TControl*>(
-          ResolveControlByTag(kControlTagClu0 + queueIndex)); // 'clu0'-'clu7'
+      TControl* queueSlot =
+          static_cast<TControl*>(FindSubView(kControlTagClu0 + queueIndex)); // 'clu0'-'clu7'
       queueSlot->Show(1, 1);
 
       TControl* plusButton =
-          static_cast<TControl*>(queueSlot->ResolveControlByTag(kControlTagPlus)); // 'plus'
+          static_cast<TControl*>(queueSlot->FindSubView(kControlTagPlus)); // 'plus'
       plusButton->AssertValid();
       plusButton->ViewEnable(1, 0);
 
       TControl* minusButton =
-          static_cast<TControl*>(queueSlot->ResolveControlByTag(kControlTagMinu)); // 'minu'
+          static_cast<TControl*>(queueSlot->FindSubView(kControlTagMinu)); // 'minu'
       minusButton->AssertValid();
       minusButton->ViewEnable(1, 0);
 
       TNumberText* quantity =
-          static_cast<TNumberText*>(queueSlot->ResolveControlByTag(kControlTagNumb)); // 'numb'
+          static_cast<TNumberText*>(queueSlot->FindSubView(kControlTagNumb)); // 'numb'
       quantity->ViewEnable(0, 0);
       quantity->SetControlValue(order->quantity, 1);
       quantity->InstallTextStyle(style.desc, 1);
@@ -136,7 +136,7 @@ void TShipyardView::DoStartup() {
   }
 
   BuildUiTextStyleDescriptor(&style.desc, 0, 0x18, 0x2b6b);
-  TStaticText* title = static_cast<TStaticText*>(ResolveControlByTag(kControlTagTitl)); // 'titl'
+  TStaticText* title = static_cast<TStaticText*>(FindSubView(kControlTagTitl)); // 'titl'
   title->AssertValid();
   title->InstallTextStyle(style.desc, 1);
   title->SetTextWithStrListID(0x2736, 0xe, true);
@@ -144,19 +144,19 @@ void TShipyardView::DoStartup() {
   BuildUiTextStyleDescriptor(&style.desc, 0, 0xa, 0x2b6b);
   for (int i = 0; i < 2; ++i) {
     TStaticText* fixedLabel =
-        static_cast<TStaticText*>(ResolveControlByTag(kControlTagFix0 + i)); // 'fix0'/'fix1'
+        static_cast<TStaticText*>(FindSubView(kControlTagFix0 + i)); // 'fix0'/'fix1'
     fixedLabel->AssertValid();
     fixedLabel->InstallTextStyle(style.desc, 1);
     fixedLabel->SetTextWithStrListID(0x2736, static_cast<short>(i + 0xf), true);
   }
 
   BuildUiTextStyleDescriptor(&style.desc, 0, 0xc, 0x2b6b);
-  TControl* shipName = static_cast<TControl*>(ResolveControlByTag(kControlTagSnam)); // 'snam'
+  TControl* shipName = static_cast<TControl*>(FindSubView(kControlTagSnam)); // 'snam'
   shipName->AssertValid();
   shipName->InstallTextStyle(style.desc, 1);
 
   BuildUiTextStyleDescriptor(&style.desc, 0, 0xa, 0x2b6b);
-  TControl* description = static_cast<TControl*>(ResolveControlByTag(kControlTagDesc)); // 'desc'
+  TControl* description = static_cast<TControl*>(FindSubView(kControlTagDesc)); // 'desc'
   description->AssertValid();
   description->InstallTextStyle(style.desc, 1);
 
@@ -165,20 +165,20 @@ void TShipyardView::DoStartup() {
   SetShip(buildQueueSlotValues[0]);
 
   BuildUiTextStyleDescriptor(&style.desc, 0, 0xa, 0x2b6b);
-  TCluster* sele = static_cast<TCluster*>(ResolveControlByTag(kControlTagSele)); // 'sele'
+  TCluster* sele = static_cast<TCluster*>(FindSubView(kControlTagSele)); // 'sele'
   sele->AssertValid();
-  sele->SetSelectedChildTagAndRefresh(kControlTagBut0); // 'but0'
+  sele->SetCurrentChoice(kControlTagBut0); // 'but0'
   UpdateFields();
 }
 
 // FUNCTION: IMPERIALISM 0x004c8a20
 void TShipyardView::LoadShipGWorld() {
-  iconSurfaceB8 = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(0x264f);
+  iconSurface = LoadBitmapSurface(0x264f);
 }
 
 // FUNCTION: IMPERIALISM 0x004c8a50
 void TShipyardView::UpdateFields() {
-  productionView98->UpdateUnits();
+  productionView->UpdateUnits();
   RECT refreshRect = {0x16, 0xb4, 0x124, 0xf0};
   InvalidateCityDialogRectRegion(&refreshRect, 1);
 }
@@ -198,11 +198,11 @@ void TShipyardView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
       selectedRequirementRow = index;
       SetShip(buildQueueSlotValues[index]);
 
-      TCluster* selection = static_cast<TCluster*>(ResolveControlByTag(kControlTagSele)); // 'sele'
+      TCluster* selection = static_cast<TCluster*>(FindSubView(kControlTagSele)); // 'sele'
       selection->AssertValid();
-      selection->SetSelectedChildTagAndRefresh(kControlTagBut0 + index); // 'but0'+index
+      selection->SetCurrentChoice(kControlTagBut0 + index); // 'but0'+index
 
-      TShipOrder* order = city94->shipOrderSlots[index];
+      TShipOrder* order = city->shipOrderSlots[index];
       short quantity = order->quantity;
       if (sourceHandler->controlTag == kControlTagPlus) { // 'plus'
         ++quantity;
@@ -210,19 +210,19 @@ void TShipyardView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
         --quantity;
       }
       if (order->SetQuantity(quantity)) {
-        TView* queueSlot = ResolveControlByTag(kControlTagClu0 + index); // 'clu0'+index
+        TView* queueSlot = FindSubView(kControlTagClu0 + index); // 'clu0'+index
         queueSlot->AssertValid();
         TNumberText* quantityText =
-            static_cast<TNumberText*>(queueSlot->ResolveControlByTag(kControlTagNumb)); // 'numb'
+            static_cast<TNumberText*>(queueSlot->FindSubView(kControlTagNumb)); // 'numb'
         quantityText->AssertValid();
         quantityText->SetControlValue(order->quantity, 0);
 
         CRect invalidRect;
-        quantityText->QueryBounds(&invalidRect);
+        quantityText->GetFrame(&invalidRect);
         OffsetRect(&invalidRect, queueSlot->ownerLocalX, queueSlot->ownerLocalY);
         queueSlot->InvalidateCityDialogRectRegion(&invalidRect, 1);
 
-        TView* queueButton = ResolveControlByTag(kControlTagBut0 + index); // 'but0'+index
+        TView* queueButton = FindSubView(kControlTagBut0 + index); // 'but0'+index
         queueButton->AssertValid();
         queueButton->RefreshControl();
         SetShip(buildQueueSlotValues[selectedRequirementRow]);
@@ -240,25 +240,24 @@ void TShipyardView::SetShip(short shipType) {
 
   COLORREF savedBackgroundColor = g_pActiveQuickDrawSurfaceContext->blitSurface.backgroundColor;
 
-  TPicture* shipPicture = static_cast<TPicture*>(ResolveControlByTag(kControlTagSpic)); // 'spic'
+  TPicture* shipPicture = static_cast<TPicture*>(FindSubView(kControlTagSpic)); // 'spic'
   shipPicture->AssertValid();
   shipPicture->SetPictureRsrcID(static_cast<short>(shipType + 0x266a), 1);
   g_pViewMgr->SetBackColor(0x38);
 
   CRect invalidRect;
-  TStaticText* shipName = static_cast<TStaticText*>(ResolveControlByTag(kControlTagSnam)); // 'snam'
-  if (shipName == nullptr) {
+  TStaticText* shipName = static_cast<TStaticText*>(FindSubView(kControlTagSnam)); // 'snam'
+  if (shipName == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0x408);
   }
   shipName->SetTextWithStrListID(0x2716, static_cast<short>(shipType + 1), false);
-  shipName->QueryBounds(&invalidRect);
+  shipName->GetFrame(&invalidRect);
   InvalidateCityDialogRectRegion(&invalidRect, 1);
 
-  TStaticText* description =
-      static_cast<TStaticText*>(ResolveControlByTag(kControlTagDesc)); // 'desc'
+  TStaticText* description = static_cast<TStaticText*>(FindSubView(kControlTagDesc)); // 'desc'
   description->AssertValid();
   description->SetTextWithStrListID(0x2752, shipType, false);
-  description->QueryBounds(&invalidRect);
+  description->GetFrame(&invalidRect);
   InvalidateCityDialogRectRegion(&invalidRect, 1);
 
   static const short kCommodityTypes[6] = {8, 9, 0x10, 0xb, 3, 0xc};
@@ -318,25 +317,25 @@ void TShipyardView::Draw(RECT* rectBuffer) {
   drawRect.right = 0xe5;
   drawRect.bottom = 0xc4;
   if (SectRect(&drawRect, &paintRect, &intersectionRect)) {
-    ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xa, 0x2b6b);
+    ApplyTextStyle(0, 0xa, 0x2b6b);
     int x = 0x3a;
     for (int slot = 0; slot < 4; ++slot) {
       short spriteId = commoditySpriteIds[slot];
       if (spriteId != -1) {
-        sourceRect.left = spriteId * 0x20;
+        sourceRect.left = spriteId * 32;
         sourceRect.top = 0;
-        sourceRect.right = (spriteId + 1) * 0x20;
+        sourceRect.right = (spriteId + 1) * 32;
         sourceRect.bottom = 0x18;
         drawRect.left = x - 0x20;
         drawRect.top = 0x98;
         drawRect.right = x;
         drawRect.bottom = 0xb0;
-        BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas674->GetBlitSurface(),
+        BlitRectWithOptionalTransparency(g_pMacViewMgr->commodityIconWorld->GetBlitSurface(),
                                          g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                          &sourceRect, &drawRect, 0x24, 0);
         drawRect.top = 0xcc;
         drawRect.bottom = 0xe4;
-        BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas674->GetBlitSurface(),
+        BlitRectWithOptionalTransparency(g_pMacViewMgr->commodityIconWorld->GetBlitSurface(),
                                          g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                          &sourceRect, &drawRect, 0x24, 0);
 
@@ -344,15 +343,15 @@ void TShipyardView::Draw(RECT* rectBuffer) {
         text.Format(g_szDecimalFormat, static_cast<int>(commodityRequiredAmounts[slot]));
         DrawTextWithCachedQuickDrawStyleState(&text);
 
-        short haveAmount = city94->CityStockByType(spriteId);
+        short haveAmount = city->stockByType[spriteId];
         text.Format(g_szDecimalFormat, static_cast<int>(haveAmount));
         if (haveAmount < commodityRequiredAmounts[slot]) {
-          ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xa, 0x2b69);
+          ApplyTextStyle(0, 0xa, 0x2b69);
           SetQuickDrawTextOriginWithContextOffset(static_cast<short>(x), 0xe6);
           DrawTextWithCachedQuickDrawStyleState(&text);
-          ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xa, 0x2b6b);
+          ApplyTextStyle(0, 0xa, 0x2b6b);
         } else {
-          ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xa, 0x2b6b);
+          ApplyTextStyle(0, 0xa, 0x2b6b);
           SetQuickDrawTextOriginWithContextOffset(static_cast<short>(x), 0xe6);
           DrawTextWithCachedQuickDrawStyleState(&text);
         }
@@ -367,7 +366,7 @@ void TShipyardView::Draw(RECT* rectBuffer) {
   drawRect.bottom = 0x80;
   if (SectRect(&drawRect, &paintRect, &intersectionRect)) {
     short nCommoditySpriteId = buildQueueSlotValues[selectedRequirementRow];
-    ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xa, 0x2b6b);
+    ApplyTextStyle(0, 0xa, 0x2b6b);
 
     for (int column = 0; column < 6; ++column) {
       g_pSimMgr->GetString(0x2736, static_cast<short>(column + 0x10), &text);
@@ -440,36 +439,36 @@ void TShipyardView::SetStats(short shipType) {
   CString shipNameText;
   CRect invalidRect;
 
-  TStaticText* shipName = static_cast<TStaticText*>(ResolveControlByTag(kControlTagSnam)); // 'snam'
+  TStaticText* shipName = static_cast<TStaticText*>(FindSubView(kControlTagSnam)); // 'snam'
   shipName->AssertValid();
   g_pSimMgr->GetString(0x2716, shipType, &shipNameText);
   shipName->SetTextAndMaybeRefresh(&shipNameText, false);
-  shipName->QueryBounds(&invalidRect);
+  shipName->GetFrame(&invalidRect);
   InvalidateCityDialogRectRegion(&invalidRect, 1);
 
-  TStaticText* history = static_cast<TStaticText*>(ResolveControlByTag(kControlTagHist)); // 'hist'
-  if (history == nullptr) {
+  TStaticText* history = static_cast<TStaticText*>(FindSubView(kControlTagHist)); // 'hist'
+  if (history == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0x410);
   }
   history->SetTextWithStrListID(0x23f7, shipType, false);
-  history->QueryBounds(&invalidRect);
+  history->GetFrame(&invalidRect);
   InvalidateCityDialogRectRegion(&invalidRect, 1);
 
   for (short statIndex = 0; statIndex < 6; ++statIndex) {
     TNumberText* stat =
-        static_cast<TNumberText*>(ResolveControlByTag(kControlTagSta0 + statIndex)); // 'sta0'+index
-    if (stat == nullptr) {
+        static_cast<TNumberText*>(FindSubView(kControlTagSta0 + statIndex)); // 'sta0'+index
+    if (stat == NULL) {
       FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0x418);
     }
     stat->SetControlValue(TShip::GetTypeStat(shipType, statIndex), 0);
-    stat->QueryBounds(&invalidRect);
+    stat->GetFrame(&invalidRect);
     InvalidateCityDialogRectRegion(&invalidRect, 1);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004c9d20
 void TShipyardView::SetStats(TView* sourceControl) {
-  short row = static_cast<short>(sourceControl->controlTag & 0xf);
+  short row = sourceControl->controlTag & 0xf;
   if (row != selectedStatsRow && buildQueueSlotValues[row] != 0) {
     selectedStatsRow = row;
     SetStats(buildQueueSlotValues[row]);

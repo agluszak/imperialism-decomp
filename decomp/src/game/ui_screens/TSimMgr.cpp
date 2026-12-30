@@ -1,3 +1,4 @@
+#include "game/nation_domain_types.h"
 #include "game/ui_screens/TLoadSavePicture.h"
 #include "game/assets/TCdAudioDevice.h"
 #include "game/military_ui/TNextDiplomationCommand.h"
@@ -58,18 +59,11 @@
 #include "game/military/mapped_flavor_text.h"
 
 // LAYOUT: The turn and active-nation fields are words; the following counters are dwords.
-#define TSIMMGR_LAYOUT_ASSERT(name, expr) typedef char name[(expr) ? 1 : -1]
-TSIMMGR_LAYOUT_ASSERT(TSimMgr_Offset_economicTurn_0x2C, offsetof(TSimMgr, economicTurn) == 0x2C);
-TSIMMGR_LAYOUT_ASSERT(TSimMgr_Offset_activeNationSlot_0x2E,
-                      offsetof(TSimMgr, activeNationSlot) == 0x2E);
-TSIMMGR_LAYOUT_ASSERT(TSimMgr_Offset_numGreatPowers_0x30,
-                      offsetof(TSimMgr, numGreatPowers) == 0x30);
-TSIMMGR_LAYOUT_ASSERT(TSimMgr_Offset_numMinorCountries_0x34,
-                      offsetof(TSimMgr, numMinorCountries) == 0x34);
-TSIMMGR_LAYOUT_ASSERT(TSimMgr_Offset_turnFlowStatusFlags_0x3C,
-                      offsetof(TSimMgr, turnFlowStatusFlags) == 0x3C);
-
-void RegenerateAllMapActionContextStatusCodes();
+ASSERT_OFFSET(TSimMgr, economicTurn, 0x2c);
+ASSERT_OFFSET(TSimMgr, activeNationSlot, 0x2e);
+ASSERT_OFFSET(TSimMgr, numGreatPowers, 0x30);
+ASSERT_OFFSET(TSimMgr, numMinorCountries, 0x34);
+ASSERT_OFFSET(TSimMgr, turnFlowStatusFlags, 0x3c);
 
 #define DECODE_SCENARIO_DWORD_TOKEN(token)                                                         \
   unsigned char* token##Bytes = static_cast<unsigned char*>(static_cast<void*>(&token));           \
@@ -90,10 +84,10 @@ static bool IsNationEligibleForOptionalPhase(short nationSlot) {
     return false;
   }
   TCountry* country = g_apTerrainTypeDescriptorTable[nationSlot];
-  if (country == nullptr) {
+  if (country == NULL) {
     return false;
   }
-  if (nationSlot >= 7) {
+  if (nationSlot >= kMajorNationCount) {
     return true;
   }
   const short profileCode = country->encodedNationSlot;
@@ -123,7 +117,7 @@ CString& __stdcall GetProfileStringFromSettingsSection(CString* result, LPCTSTR 
 
 // FUNCTION: IMPERIALISM 0x00549240
 int __cdecl TouchSessionActiveNationId(void) {
-  return g_pNetMgr006a6014->GetSessionActiveNationId();
+  return g_pNetMgr->GetPlayerID();
 }
 
 // FUNCTION: IMPERIALISM 0x005621b0
@@ -142,10 +136,10 @@ TSimMgr::TSimMgr() : sharedTextSlots() {
   previousMode = kGamePhaseStartup;
   field14 = 0;
 
-  for (int i = 0; i < 0x17; ++i) {
-    field15[i] = 1;
-    CString empty(g_szEmptyString); // temp -> 0x00605950, ~ -> 0x006058e2
-    sharedTextSlots[i] = empty;     // -> 0x00605a29 CString::operator=
+  for (int i = 0; i < 23; ++i) {
+    countryAvailable[i] = true;
+    CString empty(g_szEmptyString);
+    sharedTextSlots[i] = empty;
   }
 
   economicTurn = 0;
@@ -172,25 +166,12 @@ TSimMgr::~TSimMgr() {}
 
 // FUNCTION: IMPERIALISM 0x0057bbf0
 void TSimMgr::ISimMgr() {
-  economicTurn = 0;
-  activeNationSlot = -1;
-  field14 = 0;
-  turnStateCode = kGamePhaseStartup;
-  turnFlowStatusFlags = 0;
-  field_64 = 0;
-  councilByDecade[0] = 0;
-  memset(&councilByDecade[1], 0x01, sizeof(councilByDecade));
-  field79 = true;
-  field78 = 2;
-  CFileStatus conanFileStatus;
-  CFile::GetStatus(g_szConanCheatFileName_00698BEC, conanFileStatus);
-  g_bRandomMapDeveloperCheatFlag = false;
-  ReinitializeRandomSeed();
+  ResetTurnFlowStateAndRandomSeed();
   difficultyLevel = kDifficultyIntroductory;
   UpdatePreferences(false);
-  field6a = 0;
+  mapArtSet = 0;
   finalCouncilYear = 0x77a;
-  gateFlag7a = false;
+  newsEventsSuppressed = false;
 }
 
 // FUNCTION: IMPERIALISM 0x0057bc90
@@ -200,22 +181,13 @@ void TSimMgr::ResetTurnFlowStateAndRandomSeed() {
   field14 = 0;
   turnStateCode = kGamePhaseStartup;
   turnFlowStatusFlags = 0;
-  field_64 = 0;
+  lastPersistentUnitId = 0;
   councilByDecade[0] = 0;
-  councilByDecade[1] = 1;
-  councilByDecade[2] = 1;
-  councilByDecade[3] = 1;
-  councilByDecade[4] = 1;
-  councilByDecade[5] = 1;
-  councilByDecade[6] = 1;
-  councilByDecade[7] = 1;
-  councilByDecade[8] = 1;
-  councilByDecade[9] = 1;
-  field79 = true;
-  field78 = 2;
+  memset(&councilByDecade[1], 0x01, sizeof(councilByDecade) - 1);
+  councilByDecade[10] = 2;
 
   CFileStatus conanFileStatus;
-  CFile::GetStatus(g_szConanCheatFileName_00698BEC, conanFileStatus);
+  CFile::GetStatus(g_szConanCheatFileName, conanFileStatus);
   g_bRandomMapDeveloperCheatFlag = false;
   ReinitializeRandomSeed();
 }
@@ -223,67 +195,63 @@ void TSimMgr::ResetTurnFlowStateAndRandomSeed() {
 // FUNCTION: IMPERIALISM 0x0057bd20
 void TSimMgr::Free() {
   int i;
-  if (g_pTradeMgr != nullptr) {
+  if (g_pTradeMgr != NULL) {
     g_pTradeMgr->Free();
-    g_pTradeMgr = nullptr;
+    g_pTradeMgr = NULL;
   }
-  if (g_pDiplomacyTurnStateManager != nullptr) {
+  if (g_pDiplomacyTurnStateManager != NULL) {
     g_pDiplomacyTurnStateManager->Free();
-    g_pDiplomacyTurnStateManager = nullptr;
+    g_pDiplomacyTurnStateManager = NULL;
   }
-  if (g_pMapContextActionManager != nullptr) {
+  if (g_pMapContextActionManager != NULL) {
     g_pMapContextActionManager->Free();
-    g_pMapContextActionManager = nullptr;
+    g_pMapContextActionManager = NULL;
   }
-  if (g_pActiveMapOrderContext != nullptr) {
+  if (g_pActiveMapOrderContext != NULL) {
     g_pActiveMapOrderContext->Free();
-    g_pActiveMapOrderContext = nullptr;
+    g_pActiveMapOrderContext = NULL;
   }
-  if (g_pGlobalMapState != nullptr) {
+  if (g_pGlobalMapState != NULL) {
     g_pGlobalMapState->Free();
-    g_pGlobalMapState = nullptr;
+    g_pGlobalMapState = NULL;
   }
-  if (g_pTechMgr != nullptr) {
+  if (g_pTechMgr != NULL) {
     g_pTechMgr->Free();
-    g_pTechMgr = nullptr;
+    g_pTechMgr = NULL;
   }
-  if (g_pNewsMgr != nullptr) {
+  if (g_pNewsMgr != NULL) {
     g_pNewsMgr->Free();
-    g_pNewsMgr = nullptr;
+    g_pNewsMgr = NULL;
   }
-  if (g_pSelectedCivilianOrderState != nullptr) {
+  if (g_pSelectedCivilianOrderState != NULL) {
     g_pSelectedCivilianOrderState->Free();
-    g_pSelectedCivilianOrderState = nullptr;
+    g_pSelectedCivilianOrderState = NULL;
   }
-  if (g_pUiAnimator != nullptr) {
+  if (g_pUiAnimator != NULL) {
     g_pUiAnimator->Free();
-    g_pUiAnimator = nullptr;
+    g_pUiAnimator = NULL;
   }
-  if (g_pNavyOrderManager != nullptr) {
+  if (g_pNavyOrderManager != NULL) {
     g_pNavyOrderManager->Free();
-    g_pNavyOrderManager = nullptr;
+    g_pNavyOrderManager = NULL;
   }
 
-  TCountry** descriptorCursor = g_apTerrainTypeDescriptorTable;
-  for (i = 0x17; i != 0; --i) {
-    TCountry* descriptor = *descriptorCursor;
-    if (descriptor != nullptr) {
-      descriptor->Free();
-      descriptor = nullptr;
+  for (i = 0; i < 23; ++i) {
+    if (g_apTerrainTypeDescriptorTable[i] != NULL) {
+      g_apTerrainTypeDescriptorTable[i]->Free();
+      g_apTerrainTypeDescriptorTable[i] = NULL;
     }
-    *descriptorCursor = descriptor;
-    ++descriptorCursor;
   }
 
   for (i = 0; i < 7; ++i) {
-    g_apNationStates[i] = nullptr;
+    g_apNationStates[i] = NULL;
   }
 
-  for (i = 0; i < 0x10; ++i) {
-    g_apNationAuxRuntimeStateSlots[i] = nullptr;
+  for (i = 0; i < 16; ++i) {
+    g_apNationAuxRuntimeStateSlots[i] = NULL;
   }
 
-  if (this != nullptr) {
+  if (this != NULL) {
     delete this;
   }
 }
@@ -318,19 +286,19 @@ void TSimMgr::ReadFrom(TStream* stream) {
   }
 
   if (g_nSaveFormatVersion < 0x2d) {
-    stream->ReadBytes(&multiplayerGameActive, 0x3c);
+    stream->ReadBytes(&multiplayerGameActive, 60);
     scenarioMapIndexPlusOne = 0;
   } else {
-    stream->ReadBytes(&multiplayerGameActive, 0x3e);
+    stream->ReadBytes(&multiplayerGameActive, 62);
   }
 
   if (g_nSaveFormatVersion < 0x2e) {
-    field_64 = 0x2711;
+    lastPersistentUnitId = 0x2711;
   } else {
-    stream->ReadBytes(&field_64, 4);
+    stream->ReadBytes(&lastPersistentUnitId, 4);
   }
 
-  stream->ReadBytes(&field15, 0x17);
+  stream->ReadBytes(countryAvailable, sizeof(countryAvailable));
 
   int savedSessionRole;
   stream->ReadBytes(&savedSessionRole, 4);
@@ -347,11 +315,11 @@ void TSimMgr::ReadFrom(TStream* stream) {
   if (g_nSaveFormatVersion > 0x33) {
     short selectedIndex;
     stream->ReadBytes(&selectedIndex, 2);
-    field6a = selectedIndex;
+    mapArtSet = selectedIndex;
     g_pAssetMgr->EnsurePictWvDataGobLoadedBySlot(selectedIndex);
   } else {
-    field6a = (scenarioMapIndexPlusOne != 0) ? 1 : 0;
-    g_pAssetMgr->EnsurePictWvDataGobLoadedBySlot(field6a);
+    mapArtSet = (scenarioMapIndexPlusOne != 0) ? 1 : 0;
+    g_pAssetMgr->EnsurePictWvDataGobLoadedBySlot(mapArtSet);
   }
 
   g_pMacViewMgr->ReloadMapArtAtlases();
@@ -361,28 +329,27 @@ void TSimMgr::ReadFrom(TStream* stream) {
   }
 
   if (g_nSaveFormatVersion < 0x3b) {
-    memset(councilByDecade, 0x01, sizeof(councilByDecade));
-    field79 = true;
+    memset(&councilByDecade[1], 0x01, sizeof(councilByDecade) - 1);
     councilByDecade[0] = 0;
     councilByDecade[(finalCouncilYear - 0x717) / 10] = 2;
   } else {
-    stream->ReadBytes(councilByDecade, 0xc);
+    stream->ReadBytes(councilByDecade, sizeof(councilByDecade));
   }
 
-  for (i = 0; i < 0x17; ++i) {
+  for (i = 0; i < 23; ++i) {
     CString emptyString(g_szEmptyString);
     sharedTextSlots[i] = emptyString;
   }
 
   if (g_nSaveFormatVersion >= 0x3c) {
-    for (i = 0; i < 0x17; ++i) {
+    for (i = 0; i < 23; ++i) {
       stream->ReadSharedString(&sharedTextSlots[i], 0x20);
     }
   }
 
   g_pAssetMgr->OpenFilesFor(1);
   CreateSimObjects(false);
-  CreatePlanet(0, nullptr, 0);
+  CreatePlanet(0, NULL, 0);
   CreateCountries(0);
 
   turnStateCode = kGamePhaseShowMap;
@@ -405,9 +372,9 @@ void TSimMgr::WriteTo(TStream* stream) {
   stream->WriteBytes(&numMinorCountries, 4);
   stream->WriteBytes(&turnFlowStatusFlags, 4);
   stream->WriteByte(static_cast<unsigned char>(difficultyLevel));
-  stream->WriteBytes(&multiplayerGameActive, 0x3e);
-  stream->WriteBytes(&field_64, 4);
-  stream->WriteBytes(&field15, 0x17);
+  stream->WriteBytes(&multiplayerGameActive, 62);
+  stream->WriteBytes(&lastPersistentUnitId, 4);
+  stream->WriteBytes(countryAvailable, sizeof(countryAvailable));
   stream->WriteBytes(&multiplayerSessionRole, 4);
 
   bool hasGameFlowState = multiplayerSessionRole != kSessionRoleStandalone;
@@ -416,11 +383,11 @@ void TSimMgr::WriteTo(TStream* stream) {
   }
 
   stream->WriteBytes(&preferenceValues[10], 2);
-  stream->WriteBytes(&field6a, 2);
+  stream->WriteBytes(&mapArtSet, 2);
   stream->WriteBytes(&finalCouncilYear, 2);
-  stream->WriteBytes(councilByDecade, 0xc);
+  stream->WriteBytes(councilByDecade, sizeof(councilByDecade));
 
-  for (i = 0; i < 0x17; ++i) {
+  for (i = 0; i < 23; ++i) {
     stream->WriteSharedString(&sharedTextSlots[i]);
   }
 }
@@ -447,78 +414,78 @@ void TSimMgr::CreateSimObjects(bool flag) {
     numGreatPowers = 0;
     multiplayerGameActive = (multiplayerSessionRole != kSessionRoleStandalone) ? 1 : 0;
     for (i = 0; i < 7; ++i) {
-      if (field15[i] != 0) {
+      if (countryAvailable[i]) {
         numGreatPowers++;
       }
     }
 
     numMinorCountries = 0;
-    for (i = 7; i < 0x17; ++i) {
-      if (field15[i] != 0) {
+    for (i = 7; i < 23; ++i) {
+      if (countryAvailable[i]) {
         numMinorCountries++;
       }
     }
 
-    if (g_pUiAnimator != nullptr) {
+    if (g_pUiAnimator != NULL) {
       g_pUiAnimator->Free();
-      g_pUiAnimator = nullptr;
+      g_pUiAnimator = NULL;
     }
     TAnimator* animator = new TAnimator();
     animator->IAnimator(0x7fffffff);
     animator->Install();
     g_pUiAnimator = animator;
 
-    if (g_pDiplomacyTurnStateManager != nullptr) {
+    if (g_pDiplomacyTurnStateManager != NULL) {
       g_pDiplomacyTurnStateManager->Free();
-      g_pDiplomacyTurnStateManager = nullptr;
+      g_pDiplomacyTurnStateManager = NULL;
     }
     TDiplomacyMgr* diplomacyManager = new TDiplomacyMgr();
-    diplomacyManager->InitializeTDiplomacyTurnStateManagerDefaults();
+    diplomacyManager->IDiplomacyMgr();
     g_pDiplomacyTurnStateManager = diplomacyManager;
 
-    if (g_pTradeMgr != nullptr) {
+    if (g_pTradeMgr != NULL) {
       g_pTradeMgr->Free();
-      g_pTradeMgr = nullptr;
+      g_pTradeMgr = NULL;
     }
     TTradeMgr* tradeManager = new TTradeMgr();
     tradeManager->ITradeMgr();
     g_pTradeMgr = tradeManager;
 
-    if (g_pNewsMgr != nullptr) {
+    if (g_pNewsMgr != NULL) {
       g_pNewsMgr->Free();
-      g_pNewsMgr = nullptr;
+      g_pNewsMgr = NULL;
     }
     TNewsMgr* newsManager = new TNewsMgr();
     newsManager->INewsMgr();
     g_pNewsMgr = newsManager;
 
-    if (g_pMapContextActionManager != nullptr) {
+    if (g_pMapContextActionManager != NULL) {
       g_pMapContextActionManager->Free();
-      g_pMapContextActionManager = nullptr;
+      g_pMapContextActionManager = NULL;
     }
     TArmyMgr* armyManager = new TArmyMgr();
     armyManager->IArmyMgr();
     g_pMapContextActionManager = armyManager;
 
-    if (g_pSelectedCivilianOrderState != nullptr) {
+    if (g_pSelectedCivilianOrderState != NULL) {
       g_pSelectedCivilianOrderState->Free();
-      g_pSelectedCivilianOrderState = nullptr;
+      g_pSelectedCivilianOrderState = NULL;
     }
     TCivMgr* civilianManager = new TCivMgr();
     civilianManager->ICivMgr();
     g_pSelectedCivilianOrderState = civilianManager;
 
-    if (g_pNavyOrderManager != nullptr) {
+    if (g_pNavyOrderManager != NULL) {
       g_pNavyOrderManager->Free();
     }
     g_pNavyOrderManager = new TNavyMgr();
     g_pNavyOrderManager->INavyMgr();
 
-    if (g_pTechMgr != nullptr) {
+    if (g_pTechMgr != NULL) {
       g_pTechMgr->Free();
     }
     g_pTechMgr = new TTechMgr();
-    g_pTechMgr->InitializeCityOrderCapabilityStateDefaults();
+    g_pTechMgr->ITechMgr();
   }
 }
 
@@ -526,28 +493,28 @@ void TSimMgr::CreateSimObjects(bool flag) {
 void TSimMgr::CreatePlanet(int rebuild, const char* mapName, int wrapHorizontally) {
   int i;
   if (!g_bMultiplayerScenarioSetupActive) {
-    CString local_10;
-    for (i = 0; i < 0x17; ++i) {
-      SetSharedStringFromMappedFlavorTextWithLengthClamp(&local_10, i);
-      sharedTextSlots[i] = local_10;
+    CString flavorName;
+    for (i = 0; i < 23; ++i) {
+      SetFlavorTextClamped(&flavorName, i);
+      sharedTextSlots[i] = flavorName;
     }
   }
 
-  char rebuildFlag = static_cast<char>(rebuild);
+  char rebuildFlag = rebuild;
   if (((rebuildFlag != 0) && (!g_bMultiplayerScenarioSetupActive)) ||
       ((rebuildFlag == 0) && (g_bMultiplayerScenarioSetupActive))) {
-    if (g_pActiveMapOrderContext != nullptr) {
+    if (g_pActiveMapOrderContext != NULL) {
       g_pActiveMapOrderContext->Free();
-      g_pActiveMapOrderContext = nullptr;
+      g_pActiveMapOrderContext = NULL;
     }
 
     g_pActiveMapOrderContext = new TOcean();
 
     ResetPortZoneGlobalContextCounters();
 
-    if (g_pGlobalMapState != nullptr) {
+    if (g_pGlobalMapState != NULL) {
       g_pGlobalMapState->Free();
-      g_pGlobalMapState = nullptr;
+      g_pGlobalMapState = NULL;
     }
 
     g_pGlobalMapState = new TMapMgr();
@@ -555,9 +522,9 @@ void TSimMgr::CreatePlanet(int rebuild, const char* mapName, int wrapHorizontall
 
     if (!g_bMultiplayerScenarioSetupActive) {
       g_pGlobalMapState->hexNeighborWrapHorizontally = static_cast<char>(wrapHorizontally);
-      g_pGlobalMapState->BuildOrLoadGlobalMapStateForSession(nullptr, const_cast<char*>(mapName));
+      g_pGlobalMapState->GenerateMap(NULL, const_cast<char*>(mapName));
     } else {
-      g_pGlobalMapState->AllocateAndResetTerrainAndCityScoreTables();
+      g_pGlobalMapState->InitializeMap();
     }
   }
 }
@@ -566,22 +533,22 @@ void TSimMgr::CreatePlanet(int rebuild, const char* mapName, int wrapHorizontall
 unsigned char TSimMgr::LoadScenario(int scenarioIndex) {
   scenarioMapIndexPlusOne = static_cast<short>(scenarioIndex + 1);
 
-  if (g_pActiveMapOrderContext != nullptr) {
+  if (g_pActiveMapOrderContext != NULL) {
     g_pActiveMapOrderContext->Free();
-    g_pActiveMapOrderContext = nullptr;
+    g_pActiveMapOrderContext = NULL;
   }
   g_pActiveMapOrderContext = new TOcean();
   ResetPortZoneGlobalContextCounters();
 
-  if (g_pGlobalMapState != nullptr) {
+  if (g_pGlobalMapState != NULL) {
     g_pGlobalMapState->Free();
-    g_pGlobalMapState = nullptr;
+    g_pGlobalMapState = NULL;
   }
   g_pGlobalMapState = new TMapMgr();
   g_pGlobalMapState->IMapMgr();
   g_pGlobalMapState->hexNeighborWrapHorizontally = 1;
   return static_cast<unsigned char>(
-      g_pGlobalMapState->BuildOrLoadGlobalMapStateForSession(g_szEmptyString, g_szEmptyString));
+      g_pGlobalMapState->GenerateMap(g_szEmptyString, g_szEmptyString));
 }
 
 // FUNCTION: IMPERIALISM 0x0057cad0
@@ -614,36 +581,36 @@ void TSimMgr::CreateCountries(int activate) {
   }
 
   for (i = 6; i >= 0; --i) {
-    if (field15[i] == 0) {
-      g_apNationStates[i] = nullptr;
-      g_apTerrainTypeDescriptorTable[i] = nullptr;
+    if (!countryAvailable[i]) {
+      g_apNationStates[i] = NULL;
+      g_apTerrainTypeDescriptorTable[i] = NULL;
     } else {
-      RebuildPrimaryNationStateForSlot(i, activate);
+      CreateGreatPower(i, activate);
     }
   }
 
-  for (i = 0; i < 0x17; ++i) {
-    if (field15[i] == 0) {
-      g_apSecondaryNationStateSlots[i] = nullptr;
-      g_apTerrainTypeDescriptorTable[i] = nullptr;
+  for (i = 0; i < 23; ++i) {
+    if (!countryAvailable[i]) {
+      g_apSecondaryNationStateSlots[i] = NULL;
+      g_apTerrainTypeDescriptorTable[i] = NULL;
     } else {
-      RebuildSecondaryNationStateForSlot(i);
+      CreateMinor(i);
     }
   }
 
   if (!g_bMultiplayerScenarioSetupActive) {
-    g_pDiplomacyTurnStateManager->RebuildCivilianOrderCompatibilityMatrices();
-    g_pViewMgr->RebuildMapTileNeighborHighlightPolygonsForAllTiles();
-    g_pTechMgr->GenerateRandomCapabilityPrioritySlots();
+    g_pDiplomacyTurnStateManager->RebuildRelationMatrices();
+    g_pViewMgr->GenerateRegions();
+    g_pTechMgr->GenerateTables();
     g_pGlobalMapState->GenerateProvinceNames();
-    RegenerateAllMapActionContextStatusCodes();
+    RegenerateZoneCodes();
     g_pNewsMgr->AddMiscEvent(999, 1, true);
     g_pNewsMgr->AddMiscEvent(999, 2, true);
 
     const char* tagText = g_pGlobalMapState->scenarioTagText;
     if (tagText[0] == '.') {
       CString path;
-      path.Format(s_PictWvGobPathFormat_00698BF4, tagText[1] - '0');
+      path.Format(s_PictWvGobPathFormat, tagText[1] - '0');
       if (TryGetFileMetadataForPath(&path)) {
         g_pAssetMgr->EnsurePictWvDataGobLoadedBySlot(tagText[1] - '0');
       }
@@ -652,15 +619,15 @@ void TSimMgr::CreateCountries(int activate) {
 }
 
 // FUNCTION: IMPERIALISM 0x0057cda0
-void TSimMgr::RebuildPrimaryNationStateForSlot(int slotIndex, char activate) {
-  short nationSlot = static_cast<short>(slotIndex);
+void TSimMgr::CreateGreatPower(int slotIndex, char activate) {
+  short nationSlot = slotIndex;
   int nationIndex = nationSlot;
 
-  if (g_apNationStates[nationIndex] != nullptr) {
+  if (g_apNationStates[nationIndex] != NULL) {
     g_apNationStates[nationIndex]->Free();
   }
-  g_apNationStates[nationIndex] = nullptr;
-  g_apTerrainTypeDescriptorTable[nationIndex] = nullptr;
+  g_apNationStates[nationIndex] = NULL;
+  g_apTerrainTypeDescriptorTable[nationIndex] = NULL;
 
   short setupMode = nationControlModes[nationIndex];
   if (setupMode == 1) {
@@ -682,7 +649,7 @@ void TSimMgr::RebuildPrimaryNationStateForSlot(int slotIndex, char activate) {
     g_apTerrainTypeDescriptorTable[nationIndex] = g_apNationStates[nationIndex];
     if (!g_bMultiplayerScenarioSetupActive) {
       activeNationSlot = nationSlot;
-      g_pMacViewMgr->RefreshCityCapabilityUiHandlesForActiveNation();
+      g_pMacViewMgr->ReloadCityArt();
     }
     if (!g_bMultiplayerScenarioSetupActive) {
       bool suspendPrimaryEventQueue = multiplayerSessionRole != kSessionRoleStandalone;
@@ -691,8 +658,8 @@ void TSimMgr::RebuildPrimaryNationStateForSlot(int slotIndex, char activate) {
       }
       if (activate != 0) {
         TGreatPower* nationState = g_apNationStates[nationIndex];
-        TCity* city = nationState != nullptr ? nationState->city : nullptr;
-        nationState->ApplyScenarioRelationPresetAndSpawnFrogCity(city);
+        TCity* city = nationState != NULL ? nationState->city : NULL;
+        nationState->PlaceScenarioCapital(city);
       }
       bool resumePrimaryEventQueue = multiplayerSessionRole != kSessionRoleStandalone;
       if (resumePrimaryEventQueue) {
@@ -707,8 +674,7 @@ void TSimMgr::RebuildPrimaryNationStateForSlot(int slotIndex, char activate) {
 
     {
       CString nationName(g_pGameFlowState->nationDisplayNameSlots[nationIndex]);
-      g_apTerrainTypeDescriptorTable[nationIndex]->SetNationDisplayNameAndLocalizationSlotRef(
-          nationName);
+      g_apTerrainTypeDescriptorTable[nationIndex]->SetDisplayName(nationName);
     }
     {
       CString nationName(g_pGameFlowState->nationDisplayNameSlots[nationIndex]);
@@ -716,8 +682,8 @@ void TSimMgr::RebuildPrimaryNationStateForSlot(int slotIndex, char activate) {
     }
 
     if (activate != 0 && scenarioMapIndexPlusOne != 0) {
-      TCity* city = pTVar5 != nullptr ? pTVar5->city : nullptr;
-      pTVar5->ApplyScenarioRelationPresetAndSpawnFrogCity(city);
+      TCity* city = pTVar5 != NULL ? pTVar5->city : NULL;
+      pTVar5->PlaceScenarioCapital(city);
     }
   } else if (setupMode == 3) {
     TGreatPower* pTVar5 = (TGreatPower*)new TProxyGreatPower();
@@ -727,15 +693,14 @@ void TSimMgr::RebuildPrimaryNationStateForSlot(int slotIndex, char activate) {
 
     if (!g_bMultiplayerScenarioSetupActive) {
       if (activate != 0) {
-        TCity* city = pTVar5 != nullptr ? pTVar5->city : nullptr;
-        pTVar5->ApplyScenarioRelationPresetAndSpawnFrogCity(city);
+        TCity* city = pTVar5 != NULL ? pTVar5->city : NULL;
+        pTVar5->PlaceScenarioCapital(city);
       }
       g_pDiplomacyTurnStateManager->SetRelationship(slotIndex, slotIndex, 0x100);
     }
     {
       CString nationName(g_pGameFlowState->nationDisplayNameSlots[nationIndex]);
-      g_apTerrainTypeDescriptorTable[nationIndex]->SetNationDisplayNameAndLocalizationSlotRef(
-          nationName);
+      g_apTerrainTypeDescriptorTable[nationIndex]->SetDisplayName(nationName);
     }
     {
       CString nationName(g_pGameFlowState->nationDisplayNameSlots[nationIndex]);
@@ -751,15 +716,15 @@ void TSimMgr::RebuildPrimaryNationStateForSlot(int slotIndex, char activate) {
 
     if (!g_bMultiplayerScenarioSetupActive) {
       if (activate != 0) {
-        TCity* city = pTVar5 != nullptr ? pTVar5->city : nullptr;
-        pTVar5->ApplyScenarioRelationPresetAndSpawnFrogCity(city);
+        TCity* city = pTVar5 != NULL ? pTVar5->city : NULL;
+        pTVar5->PlaceScenarioCapital(city);
       }
       pTVar5->CreateInitialMissions();
       pTVar5->NameUnits();
     }
   } else {
-    g_apNationStates[nationIndex] = nullptr;
-    g_apTerrainTypeDescriptorTable[nationIndex] = nullptr;
+    g_apNationStates[nationIndex] = NULL;
+    g_apTerrainTypeDescriptorTable[nationIndex] = NULL;
   }
 
   if (nationSlot == activeNationSlot) {
@@ -767,8 +732,7 @@ void TSimMgr::RebuildPrimaryNationStateForSlot(int slotIndex, char activate) {
     if (useSessionDisplayName) {
       {
         CString nationName(g_pGameFlowState->nationDisplayNameSlots[nationIndex]);
-        g_apTerrainTypeDescriptorTable[nationIndex]->SetNationDisplayNameAndLocalizationSlotRef(
-            nationName);
+        g_apTerrainTypeDescriptorTable[nationIndex]->SetDisplayName(nationName);
       }
       {
         CString nationName(g_pGameFlowState->nationDisplayNameSlots[nationIndex]);
@@ -776,12 +740,11 @@ void TSimMgr::RebuildPrimaryNationStateForSlot(int slotIndex, char activate) {
       }
     } else {
       {
-        CString nationName(g_cstrCountryNameSettingValue006A4220);
-        g_apTerrainTypeDescriptorTable[nationIndex]->SetNationDisplayNameAndLocalizationSlotRef(
-            nationName);
+        CString nationName(g_cstrCountryNameSettingValue);
+        g_apTerrainTypeDescriptorTable[nationIndex]->SetDisplayName(nationName);
       }
       {
-        CString nationName(g_cstrCountryNameSettingValue006A4220);
+        CString nationName(g_cstrCountryNameSettingValue);
         g_apTerrainTypeDescriptorTable[nationIndex]->identitySharedString1 = nationName;
       }
     }
@@ -789,29 +752,29 @@ void TSimMgr::RebuildPrimaryNationStateForSlot(int slotIndex, char activate) {
 }
 
 // FUNCTION: IMPERIALISM 0x0057d520
-void TSimMgr::RebuildSecondaryNationStateForSlot(int slotIndex) {
-  short nationSlot = static_cast<short>(slotIndex);
-  if (nationSlot < 7) {
-    g_apSecondaryNationStateSlots[nationSlot] = nullptr;
+void TSimMgr::CreateMinor(int slotIndex) {
+  short nationSlot = slotIndex;
+  if (nationSlot < kMajorNationCount) {
+    g_apSecondaryNationStateSlots[nationSlot] = NULL;
     return;
   }
 
   int nationIndex = nationSlot;
-  TMinor* minor = nullptr;
+  TMinor* minor = NULL;
   if (nationIndex < numMinorCountries + 7 && multiplayerSessionRole == kSessionRoleClient) {
-    if (g_apSecondaryNationStateSlots[nationIndex] != nullptr) {
+    if (g_apSecondaryNationStateSlots[nationIndex] != NULL) {
       g_apSecondaryNationStateSlots[nationIndex]->Free();
     }
-    g_apSecondaryNationStateSlots[nationIndex] = nullptr;
-    g_apTerrainTypeDescriptorTable[nationIndex] = nullptr;
+    g_apSecondaryNationStateSlots[nationIndex] = NULL;
+    g_apTerrainTypeDescriptorTable[nationIndex] = NULL;
     minor = new TRemoteMinor();
     minor->IMinor(static_cast<NationSlot>(slotIndex));
   } else if (nationIndex < numMinorCountries + 7) {
-    if (g_apSecondaryNationStateSlots[nationIndex] != nullptr) {
+    if (g_apSecondaryNationStateSlots[nationIndex] != NULL) {
       g_apSecondaryNationStateSlots[nationIndex]->Free();
     }
-    g_apSecondaryNationStateSlots[nationIndex] = nullptr;
-    g_apTerrainTypeDescriptorTable[nationIndex] = nullptr;
+    g_apSecondaryNationStateSlots[nationIndex] = NULL;
+    g_apTerrainTypeDescriptorTable[nationIndex] = NULL;
 
     minor = new TMinor();
     minor->IMinor(static_cast<NationSlot>(slotIndex));
@@ -825,19 +788,17 @@ void TSimMgr::RebuildSecondaryNationStateForSlot(int slotIndex) {
       short cityRecordIndex =
           g_pGlobalMapState->terrainStateTable[static_cast<short>(minor->homeTileIndex)]
               .cityRecordIndex;
-      int remainingOrders = 2;
-      do {
+      for (int remainingOrders = 0; remainingOrders < 2; ++remainingOrders) {
         TMilitaryUnit* order = new TMilitaryUnit();
         order->IMilitaryUnit(2, cityRecordIndex, slotIndex, 0);
         order->SetOrders(static_cast<UnitOrder>(2), -1);
-        --remainingOrders;
-      } while (remainingOrders != 0);
+      }
 
       minor->NameUnits();
     }
     return;
   } else {
-    if (g_apSecondaryNationStateSlots[nationIndex] != nullptr) {
+    if (g_apSecondaryNationStateSlots[nationIndex] != NULL) {
       g_apSecondaryNationStateSlots[nationIndex]->Free();
     }
   }
@@ -856,14 +817,14 @@ void TSimMgr::DoPerTurnMissionAIStuff(int replanMode) {
   do {
     if (nationSlot != -1) {
       TCountry* country = g_apTerrainTypeDescriptorTable[nationSlot];
-      if (country != nullptr && (nationSlot >= 7 || country->encodedNationSlot < 100 ||
-                                 country->encodedNationSlot >= 200)) {
-        (*nation)->RefreshTrackedEntriesAndReplanAiDevelopment(replanMode);
+      if (country != NULL && (nationSlot >= 7 || country->encodedNationSlot < 100 ||
+                              country->encodedNationSlot >= 200)) {
+        (*nation)->ReassessMissions(replanMode);
       }
     }
     ++nation;
     ++nationSlot;
-  } while (nation < &g_apNationStates[7]);
+  } while (nation < &g_apNationStates[kMajorNationCount]);
 }
 
 // FUNCTION: IMPERIALISM 0x0057d830
@@ -878,13 +839,13 @@ void TSimMgr::SetDifficultyLevel(eDifficulty difficulty) {
   difficultyLevel = difficulty;
   if (difficulty != kDifficultyIntroductory) {
     if (difficulty > kDifficultyIntroductory && difficulty <= kDifficultyNighOnImpossible) {
-      this->preferenceValues[10] = zeroFlag;
+      preferenceValues[10] = zeroFlag;
       return;
     }
   } else {
     zeroFlag = true;
   }
-  this->preferenceValues[10] = zeroFlag;
+  preferenceValues[10] = zeroFlag;
 }
 
 // FUNCTION: IMPERIALISM 0x0057d8b0
@@ -932,9 +893,9 @@ void TSimMgr::EnterOptionalPhase(eGamePhaseNewStyle gamePhase) {
     }
   }
 
-  eGamePhaseNewStyle oldPhase = this->turnStateCode;
-  this->turnStateCode = gamePhase;
-  this->previousMode = mode;
+  eGamePhaseNewStyle oldPhase = turnStateCode;
+  turnStateCode = gamePhase;
+  previousMode = mode;
   previousTurnStateCode = oldPhase;
   StartNextPhase();
 }
@@ -944,8 +905,8 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
   // Source evidence: retail constructs this CString before the defer check.
   CString emptyString;
 
-  if (turnStateCode == kGamePhaseAdvanceSeason && g_nTurnCooldownDeferCounter006A43C4 > 0) {
-    --g_nTurnCooldownDeferCounter006A43C4;
+  if (turnStateCode == kGamePhaseAdvanceSeason && g_nTurnCooldownDeferCounter > 0) {
+    --g_nTurnCooldownDeferCounter;
   }
   mode = turnStateCode;
 
@@ -961,7 +922,7 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
 
   case kGamePhaseStartGame: {
     turnStateCode = kGamePhaseAdvanceSeason;
-    for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
+    for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
       TGreatPower* nation = g_apNationStates[nationSlot];
       nation->AssertValid();
       if (!nation->IsRemote() && !g_bMultiplayerScenarioSetupActive) {
@@ -995,7 +956,7 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
     turnStateCode = kGamePhaseStartGame;
     if (reloadPoliticalMapState) {
       g_pSimMgr->CreateSimObjects(true);
-      g_pSimMgr->CreatePlanet(1, s_Chunk_00698C0C, 1);
+      g_pSimMgr->CreatePlanet(1, s_Chunk, 1);
     }
     if (g_bMultiplayerScenarioSetupActive) {
       break;
@@ -1014,7 +975,7 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
     g_pViewMgr->DispatchTurnEvent(EncodeTurnEventCode(kTurnEventStrategicMap),
                                   g_pSimMgr->activeNationSlot);
     if (multiplayerSessionRole != kSessionRoleStandalone) {
-      if (activeNationSlot == -1 || g_apTerrainTypeDescriptorTable[activeNationSlot] == nullptr ||
+      if (activeNationSlot == -1 || g_apTerrainTypeDescriptorTable[activeNationSlot] == NULL ||
           (activeNationSlot <= 6 &&
            g_apTerrainTypeDescriptorTable[activeNationSlot]->encodedNationSlot >= 100 &&
            g_apTerrainTypeDescriptorTable[activeNationSlot]->encodedNationSlot <= 199)) {
@@ -1033,7 +994,7 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
     while (multiplayerSessionRole != kSessionRoleClient && ReturnTrueStub() == 0) {
       CString message;
       g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&message, 0x2745, 10);
-      if (g_pViewMgr->ModalMessage(message, g_ptTurnTransitionModalMessage, 1, 1) == 0) {
+      if (!g_pViewMgr->ModalMessage(message, g_ptTurnTransitionModalMessage, 1, 1)) {
         continueTurn = false;
         break;
       }
@@ -1059,9 +1020,9 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
       g_pDiplomacyTurnStateManager->ApplyDiplomacyInterNationStatesForTurn();
     }
     if (multiplayerSessionRole == kSessionRoleStandalone) {
-      for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
+      for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
         TGreatPower* nation = g_apNationStates[nationSlot];
-        if (nation != nullptr && nation->diplomacyEligibility != 0 &&
+        if (nation != NULL && nation->diplomacyEligibility != 0 &&
             nation->proposalQueue->GetSize() > 0) {
           g_pSfxPlaybackSystem->SetActiveAudioCueAndResetQueue(4, true);
           g_pViewMgr->DispatchTurnEvent(EncodeTurnEventCode(kTurnEventDiplomacyMap),
@@ -1072,9 +1033,9 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
     } else if (IsNationEligibleForOptionalPhase(activeNationSlot)) {
       g_pViewMgr->DispatchTurnEvent(EncodeTurnEventCode(kTurnEventDiplomacyMap), activeNationSlot);
     }
-    for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
+    for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
       TGreatPower* nation = g_apNationStates[nationSlot];
-      if (nation != nullptr) {
+      if (nation != NULL) {
         nation->ReplyToDiplomacyOffers();
       }
     }
@@ -1089,7 +1050,7 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
 
   case kGamePhaseTrade: {
     turnStateCode = kGamePhaseCivilians;
-    g_pDiplomacyTurnStateManager->SelectPriorityNationIndicesForMinorCapabilityRows();
+    g_pDiplomacyTurnStateManager->PickMinorPriorities();
     if (multiplayerSessionRole != kSessionRoleStandalone) {
       g_pGameFlowState->SetSyncPhases(mode, turnStateCode);
       g_pSfxPlaybackSystem->SetActiveAudioCueAndResetQueue(4, true);
@@ -1138,10 +1099,10 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
     bool actionNeeded = false;
     for (int nationSlot = 6; nationSlot >= 0; --nationSlot) {
       TGreatPower* nation = g_apNationStates[nationSlot];
-      if (nation == nullptr) {
+      if (nation == NULL) {
         continue;
       }
-      if (nation->UpdateGreatPowerPressureStateAndDispatchEscalationMessage() == 0) {
+      if (!nation->CheckBankruptcy()) {
         continue;
       }
       TGreatPower* activeNation = g_apNationStates[activeNationSlot];
@@ -1187,7 +1148,7 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
     }
     const short tickA = GetEconomicTurn();
     const short tickB = GetEconomicTurn();
-    if (tickB % 0x28 != 0 || councilByDecade[tickA / 0x28] == 0) {
+    if (tickB % 40 != 0 || councilByDecade[tickA / 40] == 0) {
       StartNextPhase();
     } else {
       g_pViewMgr->DispatchTurnEvent(EncodeTurnEventCode(kTurnEventOpeningCinematic),
@@ -1201,16 +1162,16 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
     g_pAssetMgr->OpenFilesFor(0xa);
     g_pNewsMgr->StartNewsPhase();
     g_pViewMgr->DispatchTurnEvent(EncodeTurnEventCode(kTurnEventNewspaperStatus), activeNationSlot);
-    for (short nationSlot = 0; nationSlot < 7; ++nationSlot) {
+    for (short nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
       if (!IsNationEligibleForOptionalPhase(nationSlot)) {
         continue;
       }
       g_apNationStates[nationSlot]->MarkAllPendingStatusFlagsHandled();
     }
     bool saveTurn = false;
-    if (g_nTurnCooldownDeferCounter006A43C4 < 1) {
-      g_nTurnCooldownDeferCounter006A43C4 = 0;
-      g_nTurnCooldownSideFlag00698B10 = 1;
+    if (g_nTurnCooldownDeferCounter < 1) {
+      g_nTurnCooldownDeferCounter = 0;
+      g_nTurnCooldownSideFlag = 1;
       saveTurn = true;
     } else {
       const int phaseFlags = GetEconomicTurn();
@@ -1245,18 +1206,17 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
   case kGamePhaseTechnology: {
     turnStateCode = kGamePhaseNews;
     bool actionNeeded = true;
-    const short capabilityBefore = g_pTechMgr != nullptr ? g_pTechMgr->marker262 : 0;
+    const short capabilityBefore = g_pTechMgr != NULL ? g_pTechMgr->lastResearchedTech : 0;
     g_pTechMgr->CheckForAdvances();
-    if (capabilityBefore == (g_pTechMgr != nullptr ? g_pTechMgr->marker262 : 0)) {
+    if (capabilityBefore == (g_pTechMgr != NULL ? g_pTechMgr->lastResearchedTech : 0)) {
       turnFlowStatusFlags |= 0x40;
     }
-    for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
-      if (g_pSimMgr->activeNationSlot == nationSlot && g_nTurnCooldownDeferCounter006A43C4 < 1) {
-        g_nTurnCooldownDeferCounter006A43C4 = 0;
-        g_nTurnCooldownSideFlag00698B10 = 1;
+    for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
+      if (g_pSimMgr->activeNationSlot == nationSlot && g_nTurnCooldownDeferCounter < 1) {
+        g_nTurnCooldownDeferCounter = 0;
+        g_nTurnCooldownSideFlag = 1;
         if (IsNationEligibleForOptionalPhase(activeNationSlot)) {
-          short unlockSlot =
-              g_pTechMgr->GetNextNewAdvance(static_cast<short>(nationSlot));
+          short unlockSlot = g_pTechMgr->GetNextNewAdvance(static_cast<short>(nationSlot));
           if (unlockSlot != -1) {
             g_pViewMgr->DispatchTurnEvent(EncodeTurnEventCode(kTurnEventTechnologyAdvance),
                                           unlockSlot);
@@ -1265,8 +1225,7 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
           continue;
         }
       }
-      short unlockSlot =
-          g_pTechMgr->GetNextNewAdvance(static_cast<short>(nationSlot));
+      short unlockSlot = g_pTechMgr->GetNextNewAdvance(static_cast<short>(nationSlot));
       while (unlockSlot != -1) {
         unlockSlot = g_pTechMgr->GetNextNewAdvance(static_cast<short>(nationSlot));
       }
@@ -1280,11 +1239,11 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
   case kGamePhaseTurnStart: {
     turnStateCode = kGamePhaseEndTurn;
     g_pAssetMgr->OpenFilesFor(0x13);
-    g_pGlobalMapState->ShowStrategicMapForPlayer();
-    g_pViewMgr->RefreshMainViewNationIndicatorForCurrentTurnEvent();
-    for (short nationSlot = 0; nationSlot < 7; ++nationSlot) {
+    g_pGlobalMapState->ShowMap();
+    g_pViewMgr->RefreshNationIndicator();
+    for (short nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
       TGreatPower* nation = g_apNationStates[nationSlot];
-      if (nation == nullptr || nationSlot == -1) {
+      if (nation == NULL || nationSlot == -1) {
         continue;
       }
       if (!IsNationEligibleForOptionalPhase(nationSlot)) {
@@ -1293,10 +1252,10 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
       nation->InitializeDiplomacyNotices();
       nation->DisplayTurnStartEvents();
     }
-    g_pSfxPlaybackSystem->ResetDualAudioCuePools();
+    g_pSfxPlaybackSystem->ResetPlayList();
     g_pSfxPlaybackSystem->AddToPlayList(2);
     g_pSfxPlaybackSystem->AddToPlayList(3);
-    g_pSfxPlaybackSystem->SelectAndScheduleRandomAudioCue();
+    g_pSfxPlaybackSystem->PlayRandomTrack();
     if (!IsNationEligibleForOptionalPhase(activeNationSlot)) {
       StartNextPhase();
     }
@@ -1327,21 +1286,20 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
     if (multiplayerSessionRole != kSessionRoleClient) {
       g_pGlobalMapState->RecomputeTileStrategicScoreHeatmap();
       RecomputeNationOrderPriorityMetrics();
-      for (short nationSlot = 0; nationSlot < 7; ++nationSlot) {
-        if (nationSlot == -1 || g_apTerrainTypeDescriptorTable[nationSlot] == nullptr) {
+      for (short nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
+        if (nationSlot == -1 || g_apTerrainTypeDescriptorTable[nationSlot] == NULL) {
           continue;
         }
-        if (nationSlot < 7 &&
-            g_apTerrainTypeDescriptorTable[nationSlot]->IsNationProfileInMinorRange100To199()) {
+        if (nationSlot < 7 && g_apTerrainTypeDescriptorTable[nationSlot]->IsProtectorate()) {
           continue;
         }
         TGreatPower* nation = g_apNationStates[nationSlot];
-        if (nation != nullptr) {
-          nation->RefreshTrackedEntriesAndReplanAiDevelopment(0);
+        if (nation != NULL) {
+          nation->ReassessMissions(0);
         }
       }
     }
-    for (short nationSlot = 0; nationSlot < 7; ++nationSlot) {
+    for (short nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
       if (!IsNationEligibleForOptionalPhase(nationSlot)) {
         continue;
       }
@@ -1349,10 +1307,9 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
     }
     const short tickA = GetEconomicTurn();
     const short tickB = GetEconomicTurn();
-    if (((tickB % 0x28) == 0) && (councilByDecade[tickA / 0x28] != 0) &&
+    if (((tickB % 40) == 0) && (councilByDecade[tickA / 40] != 0) &&
         multiplayerSessionRole != kSessionRoleClient) {
-      g_pDiplomacyTurnStateManager->ConveneCouncil(
-          councilByDecade[tickA / 0x28]);
+      g_pDiplomacyTurnStateManager->ConveneCouncil(councilByDecade[tickA / 40]);
     }
     if (multiplayerSessionRole != kSessionRoleStandalone) {
       g_pGameFlowState->SetSyncPhases(mode, turnStateCode);
@@ -1372,7 +1329,7 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
     {
       const short localizationNation = g_pSimMgr->activeNationSlot;
       TGreatPower* localizationNationState = g_apNationStates[localizationNation];
-      if (localizationNationState != nullptr) {
+      if (localizationNationState != NULL) {
         const short encoded = localizationNationState->encodedNationSlot;
         if (encoded > 99 && encoded < 200) {
           TGreatPower* activeNation = g_apNationStates[activeNationSlot];
@@ -1381,19 +1338,20 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
         }
       }
     }
-    for (int removeNationSlot = 0; removeNationSlot < 7; ++removeNationSlot) {
-      if (g_apTerrainTypeDescriptorTable[removeNationSlot] == nullptr ||
-          g_apNationStates[removeNationSlot] == nullptr) {
+    for (int removeNationSlot = 0; removeNationSlot < kMajorNationCount; ++removeNationSlot) {
+      if (g_apTerrainTypeDescriptorTable[removeNationSlot] == NULL ||
+          g_apNationStates[removeNationSlot] == NULL) {
         continue;
       }
       if (g_apNationStates[removeNationSlot]->ownedRegionList->GetSize() == 0) {
         EliminateGP(static_cast<short>(removeNationSlot));
       }
     }
-    for (int secondaryIndex = 7; secondaryIndex < 0x17; ++secondaryIndex) {
+    for (int secondaryIndex = 7; secondaryIndex < 23; ++secondaryIndex) {
       TMinor* secondaryNation = g_apSecondaryNationStateSlots[secondaryIndex];
-      if (secondaryNation != nullptr && secondaryNation->ownedRegionList->GetSize() == 0) {
-        for (short percentNationSlot = 0; percentNationSlot < 7; ++percentNationSlot) {
+      if (secondaryNation != NULL && secondaryNation->ownedRegionList->GetSize() == 0) {
+        for (short percentNationSlot = 0; percentNationSlot < kMajorNationCount;
+             ++percentNationSlot) {
           if (!IsNationEligibleForOptionalPhase(percentNationSlot)) {
             continue;
           }
@@ -1405,7 +1363,7 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
       break;
     }
     int eligibleMinorCount = 0;
-    for (int countNationSlot = 0; countNationSlot < 7; ++countNationSlot) {
+    for (int countNationSlot = 0; countNationSlot < kMajorNationCount; ++countNationSlot) {
       if (IsNationEligibleForOptionalPhase(static_cast<short>(countNationSlot))) {
         ++eligibleMinorCount;
       }
@@ -1470,7 +1428,7 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
 
   case kGamePhaseOptionalTransport:
     turnStateCode = kGamePhaseShowMap;
-    g_apNationStates[activeNationSlot]->RebuildNationResourceYieldCountersAndDevelopmentTargets();
+    g_apNationStates[activeNationSlot]->CountResourceYields();
     g_pViewMgr->DispatchTurnEvent(EncodeTurnEventCode(kTurnEventTransport), activeNationSlot);
     break;
 
@@ -1481,8 +1439,7 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
 
   case kGamePhaseOptionalGamePreferences:
     turnStateCode = kGamePhaseShowMap;
-    g_pAmbitApplication->PostTurnEventCodeMessage(
-        EncodeTurnEventCode(kTurnEventGamePreferences));
+    g_pAmbitApplication->PostTurnEventCodeMessage(EncodeTurnEventCode(kTurnEventGamePreferences));
     break;
 
   case kGamePhaseOptionalUnitHistory:
@@ -1519,10 +1476,9 @@ void TSimMgr::AdvanceGlobalTurnStateMachine() {
 }
 
 // FUNCTION: IMPERIALISM 0x0057f110
-char TSimMgr::InLinearPhase() {
+bool TSimMgr::InLinearPhase() {
   eGamePhaseNewStyle phase = turnStateCode;
-  bool linear = (phase < kGamePhaseShowMap) || (phase > kGamePhaseEndTurn);
-  return linear;
+  return phase < kGamePhaseShowMap || phase > kGamePhaseEndTurn;
 }
 
 // FUNCTION: IMPERIALISM 0x0057f140
@@ -1541,7 +1497,7 @@ void TSimMgr::DoCityAndTransport() {
       (*nation)->CalculatePotentials();
       (*nation)->ExecuteNationPendingActionStateMachine();
       (*nation)->FinishCityPhase();
-      (*nation)->RecomputeDiplomacyAidBudgetScoreFromResourceWeights();
+      (*nation)->ComputeAidBudget();
     }
     --nation;
     --nationSlot;
@@ -1551,7 +1507,7 @@ void TSimMgr::DoCityAndTransport() {
 // FUNCTION: IMPERIALISM 0x0057f200
 void TSimMgr::DoCivilians() {
   g_pSelectedCivilianOrderState->ResolveCivilianDisputes();
-  for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
+  for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
     if (IsNationEligibleForOptionalPhase(static_cast<short>(nationSlot))) {
       g_apNationStates[nationSlot]->MoveCivilians();
     }
@@ -1571,7 +1527,7 @@ void TSimMgr::DoMilitary() {
     }
   }
 
-  for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
+  for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
     if (!IsNationEligibleForOptionalPhase(static_cast<short>(nationSlot))) {
       continue;
     }
@@ -1599,14 +1555,14 @@ void TSimMgr::DoTrade() {
     }
   }
 
-  g_pTradeMgr->ResetNationMetricRowsAndClearCategoryRankLists();
-  g_pTradeMgr->RunNationUpdatePassesAndResetTransitionFlags();
+  g_pTradeMgr->ResetTradeRows();
+  g_pTradeMgr->StartTradePhase();
   g_pTradeMgr->SetMinorsTradeBids();
   g_pTradeMgr->TallyTradeBids();
   g_pTradeMgr->CalculateNewWorldPrices();
   g_pTradeMgr->CalculateDealOrder();
 
-  int shouldSendTradeBook = multiplayerSessionRole != kSessionRoleStandalone;
+  bool shouldSendTradeBook = multiplayerSessionRole != kSessionRoleStandalone;
   if (shouldSendTradeBook) {
     g_pGameFlowState->SendTradeBook();
   }
@@ -1624,20 +1580,15 @@ void TSimMgr::SetFlags(unsigned int flags) {
 }
 
 // FUNCTION: IMPERIALISM 0x0057f4d0
-unsigned char TSimMgr::TestTurnFlowStatusFlagMask(unsigned int mask) {
-  if (mask & turnFlowStatusFlags) {
-    return 1;
-  }
-  return 0;
+bool TSimMgr::TestTurnFlowStatusFlagMask(unsigned int mask) {
+  return (mask & turnFlowStatusFlags) != 0;
 }
 
-// MATCH: retail leaves upper EAX dirty (char return); residual is VC5's signed
-// pointer-compare (jl) on the array-end bound, same as DoPerTurnMissionAIStuff.
 // FUNCTION: IMPERIALISM 0x0057f4f0
-char TSimMgr::AllHumansFinished() {
+bool TSimMgr::AllHumansFinished() {
   bool finished = true;
   for (TGreatPower** nation = g_apNationStates; nation < g_apNationStates + 7; ++nation) {
-    if ((*nation)->field904 == 0) {
+    if ((*nation)->turnFinished == 0) {
       finished = false;
       break;
     }
@@ -1647,16 +1598,16 @@ char TSimMgr::AllHumansFinished() {
 
 // FUNCTION: IMPERIALISM 0x0057f530
 void TSimMgr::ResetTurnFlags() {
-  for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
+  for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
     TGreatPower* nation = g_apNationStates[nationSlot];
     if (nation->diplomacyEligibility != 0) {
-      nation->field904 = 0;
+      nation->turnFinished = 0;
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0057f570
-void TSimMgr::PrepareMultiplayerTurnResume() {
+void TSimMgr::MultiSync() {
   bool hasMultiplayerSession = multiplayerSessionRole != kSessionRoleStandalone;
   if (hasMultiplayerSession) {
     g_pGameFlowState->SetSyncPhases(mode, turnStateCode);
@@ -1858,27 +1809,27 @@ NationSlot TSimMgr::GetPlayerCountry() {
 }
 
 // FUNCTION: IMPERIALISM 0x00581280
-char TSimMgr::ReallyInTheGame(NationSlot nationSlot) {
+bool TSimMgr::ReallyInTheGame(NationSlot nationSlot) {
   if (nationSlot == -1) {
-    return 0;
+    return false;
   }
 
   TCountry* terrainDescriptor = g_apTerrainTypeDescriptorTable[nationSlot];
   if (terrainDescriptor == 0) {
-    return 0;
+    return false;
   }
 
-  if (nationSlot < 7) {
+  if (nationSlot < kMajorNationCount) {
     if (terrainDescriptor != 0) {
       short profileType = terrainDescriptor->encodedNationSlot;
       bool inReservedProfileBand = profileType >= 100 && profileType < 200;
       if (inReservedProfileBand) {
-        return 0;
+        return false;
       }
     }
   }
 
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x00581300
@@ -1900,9 +1851,9 @@ void TSimMgr::EliminateGP(NationSlot nationSlot) {
   }
   g_apNationStates[nationSlot] = 0;
   g_apTerrainTypeDescriptorTable[nationSlot] = 0;
-  field15[nationSlot] = 0;
+  countryAvailable[nationSlot] = false;
   --numGreatPowers;
-  g_pDiplomacyTurnStateManager->RemoveNationSlotAndNotifyPeers_Impl(nationSlot);
+  g_pDiplomacyTurnStateManager->RemoveNationSlotAndNotifyPeers(nationSlot);
 }
 
 // FUNCTION: IMPERIALISM 0x005813d0
@@ -1958,7 +1909,7 @@ void TSimMgr::AddHighScore() {
   GetString(0x2737, 0xd, &ownNationName);
 
   AssignScoresDatPathToSharedString(&path);
-  FILE* file = fopen(path, g_szLiteralRb_00698720);
+  FILE* file = fopen(path, g_szLiteralRb);
 
   int scoreValues[10];
   char scoreRecords[10][0x20];
@@ -1993,7 +1944,7 @@ void TSimMgr::AddHighScore() {
     g_apNationStates[activeNationSlot]->FormatOverlayTerrainLabelText(&recordName);
     strcpy(scoreRecords[insertIndex], recordName);
 
-    FILE* writeFile = fopen(path, g_szLiteralWb_006976E0);
+    FILE* writeFile = fopen(path, g_szLiteralWb);
     for (int i = 0; i < 10; ++i) {
       fwrite(&scoreValues[i], 4, 1, writeFile);
       fwrite(scoreRecords[i], 0x20, 1, writeFile);
@@ -2004,9 +1955,9 @@ void TSimMgr::AddHighScore() {
 
 // Random-game setup resets the existing manager; other events replace it.
 // FUNCTION: IMPERIALISM 0x00581870
-void ReinitializeGameFlowAndPostTurnEventCode(TurnEventId eventCode) {
+void RestartGameFlow(TurnEventId eventCode) {
   if (g_pHelpMgr != 0) {
-    g_pHelpMgr->HandlePendingEventActivationByCode(kTurnEventMainMenu);
+    g_pHelpMgr->CheckHelp(kTurnEventMainMenu);
   }
   if (g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone) {
     g_pGameFlowState->Free();
@@ -2020,13 +1971,12 @@ void ReinitializeGameFlowAndPostTurnEventCode(TurnEventId eventCode) {
     simMgr->field14 = 0;
     simMgr->turnStateCode = kGamePhaseStartup;
     simMgr->turnFlowStatusFlags = 0;
-    simMgr->field_64 = 0;
+    simMgr->lastPersistentUnitId = 0;
     simMgr->councilByDecade[0] = 0;
-    memset(&simMgr->councilByDecade[1], 0x01, sizeof(simMgr->councilByDecade));
-    simMgr->field79 = true;
-    simMgr->field78 = 2;
+    memset(&simMgr->councilByDecade[1], 0x01, sizeof(simMgr->councilByDecade) - 1);
+    simMgr->councilByDecade[10] = 2;
     CFileStatus conanFileStatus;
-    CFile::GetStatus(g_szConanCheatFileName_00698BEC, conanFileStatus);
+    CFile::GetStatus(g_szConanCheatFileName, conanFileStatus);
     g_bRandomMapDeveloperCheatFlag = false;
     simMgr->ReinitializeRandomSeed();
     g_pSimMgr->turnStateCode = kGamePhaseSetUpMap;
@@ -2045,19 +1995,19 @@ void ReinitializeGameFlowAndPostTurnEventCode(TurnEventId eventCode) {
 
 // FUNCTION: IMPERIALISM 0x00581ae0
 void TSimMgr::SelectMapArtSet(short index) {
-  field6a = index;
+  mapArtSet = index;
   g_pAssetMgr->EnsurePictWvDataGobLoadedBySlot(index);
   g_pMacViewMgr->ReloadMapArtAtlases();
 }
 
 // FUNCTION: IMPERIALISM 0x00581b20
-CString TSimMgr::LoadNormalizedCredentialName(short slot) {
+CString TSimMgr::GetCountryName(short slot) {
   CString name = g_pLanguageMgr->StripCodeStr(sharedTextSlots[slot]);
   return name;
 }
 
 // FUNCTION: IMPERIALISM 0x00581bc0
-CString TSimMgr::GetSharedText(short slot) {
+CString TSimMgr::GetCountryNameWithCode(short slot) {
   return sharedTextSlots[slot];
 }
 
@@ -2069,29 +2019,28 @@ void TSimMgr::NameCapitals() {
       continue;
     }
 
-    const short cityRecordIndex = static_cast<short>(country->GetCapitolProvince());
+    const short cityRecordIndex = country->GetCapitolProvince();
     CString capitalNameTemplate;
-    CString countryName = LoadNormalizedCredentialName(nationSlot);
+    CString countryName = GetCountryName(nationSlot);
     CString capitalName;
     GetString(0x272a, 0, &capitalNameTemplate);
     scanBracketExpressions(this, &capitalName, static_cast<LPCSTR>(capitalNameTemplate),
                            static_cast<LPCSTR>(countryName));
-    g_pGlobalMapState->SetGlobalMapCellSharedLabel(cityRecordIndex, &capitalName);
+    g_pGlobalMapState->SetProvinceName(cityRecordIndex, &capitalName);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00581e60
 void TSimMgr::ProcessScenarioScript() {
   CString scenarioPath;
-  gateFlag7a = true;
+  newsEventsSuppressed = true;
   g_nSaveFormatVersion = -3;
   g_bScenarioScriptTerminationRequested = false;
   g_nScenarioScriptInstructionCount = 0;
 
-  g_pAssetMgr->GetScenarioFileName(static_cast<short>(scenarioMapIndexPlusOne) - 1, 2,
-                                                &scenarioPath);
+  g_pAssetMgr->GetScenarioFileName(scenarioMapIndexPlusOne - 1, 2, &scenarioPath);
 
-  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prev18) {
+  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prevZone) {
     CString ordinalText;
     ordinalText.Format(g_szDecimalFormat, zone->GetContextOrdinalOrInvalid());
     zone->displayName = ordinalText;
@@ -2112,7 +2061,7 @@ void TSimMgr::ProcessScenarioScript() {
     instructionTag = *instruction.tokenCursor;
     int instructionCount = g_nScenarioScriptInstructionCount;
     DECODE_SCENARIO_DWORD_TOKEN(instructionTag);
-    instruction.tokenCursor = instruction.tokenCursor + 1;
+    ++instruction.tokenCursor;
     ++instructionCount;
     g_nScenarioScriptInstructionCount = instructionCount;
 
@@ -2131,13 +2080,13 @@ void TSimMgr::ProcessScenarioScript() {
     g_pAmbitApplication->PostWmCloseToMainThreadWindow();
   }
 
-  for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
+  for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
     TGreatPower* nation = g_apNationStates[nationSlot];
     nation->NameUnits();
-    nation->MarkStatusFlag5HandledIfCapabilityActive();
+    nation->MarkStatus5Handled();
   }
 
-  gateFlag7a = false;
+  newsEventsSuppressed = false;
   g_nSaveFormatVersion = -1;
 }
 
@@ -2146,32 +2095,32 @@ void TSimMgr::ScSetLabor(STurnInstructionCursor* instruction) {
 
   unsigned int ownerToken;
   ownerToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(ownerToken);
 
   unsigned int tierAToken;
   tierAToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_SHORT_TOKEN(tierAToken);
 
   unsigned int tierBToken;
   tierBToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_SHORT_TOKEN(tierBToken);
 
   unsigned int tierCToken;
   tierCToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_SHORT_TOKEN(tierCToken);
 
   TGreatPower* nation = g_apNationStates[ownerToken];
-  TCity* city = (nation != nullptr) ? nation->city : nullptr;
+  TCity* city = (nation != NULL) ? nation->city : NULL;
   city->productionSummary->SetPopulation(static_cast<int>(tierAToken), static_cast<int>(tierBToken),
                                          static_cast<int>(tierCToken));
 
-  g_apNationStates[ownerToken]->RebuildNationResourceYieldCountersAndDevelopmentTargets();
+  g_apNationStates[ownerToken]->CountResourceYields();
 
-  if (g_apNationStates[ownerToken]->interiorMinister != nullptr) {
+  if (g_apNationStates[ownerToken]->interiorMinister != NULL) {
     g_apNationStates[ownerToken]->interiorMinister->SetCityPolicies();
   }
 }
@@ -2182,33 +2131,33 @@ void TSimMgr::ScSetCapacity(STurnInstructionCursor* instruction) {
 
   unsigned int nationToken;
   nationToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_DWORD_TOKEN(nationToken);
 
   unsigned int indexToken;
   indexToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_SHORT_TOKEN(indexToken);
 
   unsigned int valueToken;
   valueToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_SHORT_TOKEN(valueToken);
 
   TCity* city;
-  if (g_apNationStates[static_cast<int>(nationToken)] == nullptr) {
-    city = nullptr;
+  if (g_apNationStates[static_cast<int>(nationToken)] == NULL) {
+    city = NULL;
   } else {
     city = g_apNationStates[static_cast<int>(nationToken)]->city;
   }
   int index = static_cast<short>(indexToken);
-  short value = static_cast<short>(valueToken);
+  short value = valueToken;
   short* accum = &city->productionAccum[index];
-  *accum = static_cast<short>(*accum + (value - city->productionOrderTable1dc[index]));
-  city->productionOrderTable1dc[index] = value;
+  *accum = static_cast<short>(*accum + (value - city->productionOrderTable[index]));
+  city->productionOrderTable[index] = value;
 }
 
 // FUNCTION: IMPERIALISM 0x005823e0
@@ -2217,29 +2166,29 @@ void TSimMgr::ScSetWarehouse(STurnInstructionCursor* instruction) {
 
   unsigned int nationToken;
   nationToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_DWORD_TOKEN(nationToken);
 
   unsigned int indexToken;
   indexToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_SHORT_TOKEN(indexToken);
 
   unsigned int valueToken;
   valueToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_SHORT_TOKEN(valueToken);
 
   TCity* city;
-  if (g_apNationStates[static_cast<int>(nationToken)] == nullptr) {
-    city = nullptr;
+  if (g_apNationStates[static_cast<int>(nationToken)] == NULL) {
+    city = NULL;
   } else {
     city = g_apNationStates[static_cast<int>(nationToken)]->city;
   }
-  (&city->cityStockCotton)[static_cast<short>(indexToken)] = static_cast<short>(valueToken);
+  city->stockByType[static_cast<short>(indexToken)] = static_cast<short>(valueToken);
   city->VerifyStocks();
 }
 
@@ -2248,22 +2197,22 @@ void TSimMgr::ScAddArmy(STurnInstructionCursor* instruction) {
 
   unsigned int regionToken;
   regionToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(regionToken);
 
   unsigned int orderTypeToken;
   orderTypeToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_SHORT_TOKEN(orderTypeToken);
 
   unsigned int countToken;
   countToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(countToken);
 
-  int remaining = static_cast<int>(countToken);
+  int remaining = countToken;
   int ownerNationCode =
-      g_pGlobalMapState->cityScoreTable[static_cast<int>(regionToken)].ownerNationCode00;
+      g_pGlobalMapState->cityScoreTable[static_cast<int>(regionToken)].ownerNationCode;
   while (remaining > 0) {
     TMilitaryUnit* order = new TMilitaryUnit();
     order->IMilitaryUnit(static_cast<short>(orderTypeToken), static_cast<int>(regionToken),
@@ -2278,16 +2227,16 @@ void TSimMgr::ScAddCivilian(STurnInstructionCursor* instruction) {
 
   unsigned int orderTypeToken;
   orderTypeToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_SHORT_TOKEN(orderTypeToken);
 
   unsigned int terrainToken;
   terrainToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_SHORT_TOKEN(terrainToken);
 
   int ownerNationTag =
-      g_pGlobalMapState->terrainStateTable[static_cast<short>(terrainToken)].ownerNationTag04;
+      g_pGlobalMapState->terrainStateTable[static_cast<short>(terrainToken)].ownerNationTag;
   TCivUnit* order = new TCivUnit();
   order->ICivUnit(static_cast<CivilianUnitKind>(orderTypeToken), terrainToken, ownerNationTag);
 }
@@ -2297,26 +2246,26 @@ void TSimMgr::ScAddShip(STurnInstructionCursor* instruction) {
 
   unsigned int nationToken;
   nationToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(nationToken);
 
   unsigned int orderTypeToken;
   orderTypeToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_SHORT_TOKEN(orderTypeToken);
 
   unsigned int contextToken;
   contextToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_SHORT_TOKEN(contextToken);
 
   unsigned int countToken;
   countToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(countToken);
 
-  short orderType = static_cast<short>(orderTypeToken);
-  int nationSlot = static_cast<int>(nationToken);
+  short orderType = orderTypeToken;
+  int nationSlot = nationToken;
   TZone* context = FindMapActionContextByNodeId(static_cast<short>(contextToken));
   TCity* city;
   if (g_apNationStates[nationSlot] == 0) {
@@ -2324,12 +2273,12 @@ void TSimMgr::ScAddShip(STurnInstructionCursor* instruction) {
   } else {
     city = g_apNationStates[nationSlot]->city;
   }
-  city->orderCountByType5c[orderType] =
-      static_cast<short>(city->orderCountByType5c[orderType] + static_cast<short>(countToken));
+  city->orderCountByType[orderType] =
+      static_cast<short>(city->orderCountByType[orderType] + static_cast<short>(countToken));
 
-  int remaining = static_cast<int>(countToken);
+  int remaining = countToken;
   while (remaining != 0) {
-    CreateNavyPrimaryOrderNodeAndAssignDisplayName(orderType, context, nationSlot, 0);
+    CreateAdmiral(orderType, context, nationSlot, 0);
     --remaining;
   }
 }
@@ -2340,13 +2289,13 @@ void TSimMgr::ScSetTransport(STurnInstructionCursor* instruction) {
 
   unsigned int nationToken;
   nationToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_DWORD_TOKEN(nationToken);
 
   unsigned int valueToken;
   valueToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_SHORT_TOKEN(valueToken);
 
@@ -2360,14 +2309,14 @@ void TSimMgr::ScSetDevLevel(STurnInstructionCursor* instruction) {
 
   unsigned int tileToken;
   tileToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_SHORT_TOKEN(tileToken);
-  short tileIndex = static_cast<short>(tileToken);
+  short tileIndex = tileToken;
 
   unsigned int valueToken;
   valueToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
 
   int tileResourceKind = g_pGlobalMapState->terrainStateTable[tileIndex].resourceTypeByEdge[0];
@@ -2389,11 +2338,11 @@ void TSimMgr::ScAddRailhead(STurnInstructionCursor* instruction) {
   token = *cursor;
   instruction->tokenCursor = cursor + 1;
   DECODE_SCENARIO_SHORT_TOKEN(token);
-  short tileIndex = static_cast<short>(token);
-  int nationTag = g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04;
-  g_pGlobalMapState->QueueDepotConstructionOrder(tileIndex, static_cast<short>(nationTag));
+  short tileIndex = token;
+  int nationTag = g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag;
+  g_pGlobalMapState->BuildRailhead(tileIndex, static_cast<short>(nationTag));
   if (g_apNationStates[nationTag]->diplomacyEligibility == 0) {
-    g_apNationStates[nationTag]->treasuryValue10 += 2000;
+    g_apNationStates[nationTag]->treasuryValue += 2000;
   }
 }
 
@@ -2404,11 +2353,11 @@ void TSimMgr::ScAddPort(STurnInstructionCursor* instruction) {
   token = *cursor;
   instruction->tokenCursor = cursor + 1;
   DECODE_SCENARIO_SHORT_TOKEN(token);
-  short tileIndex = static_cast<short>(token);
-  int nationTag = g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag04;
-  g_pGlobalMapState->QueuePortConstructionOrder(tileIndex, static_cast<short>(nationTag));
+  short tileIndex = token;
+  int nationTag = g_pGlobalMapState->terrainStateTable[tileIndex].ownerNationTag;
+  g_pGlobalMapState->BuildPort(tileIndex, static_cast<short>(nationTag));
   if (g_apNationStates[nationTag]->diplomacyEligibility == 0) {
-    g_apNationStates[nationTag]->treasuryValue10 += 3000;
+    g_apNationStates[nationTag]->treasuryValue += 3000;
   }
 }
 
@@ -2418,18 +2367,17 @@ void TSimMgr::ScAddTech(STurnInstructionCursor* instruction) {
 
   unsigned int nationToken;
   nationToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_DWORD_TOKEN(nationToken);
 
   unsigned int techToken;
   techToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_DWORD_TOKEN(techToken);
 
-  g_pTechMgr->ApplyTechUnlockAndQueueNationAbilityNotices(static_cast<int>(techToken),
-                                                          static_cast<int>(nationToken));
+  g_pTechMgr->ActivateAdvance(static_cast<int>(techToken), static_cast<int>(nationToken));
 }
 
 // FUNCTION: IMPERIALISM 0x00582b70
@@ -2438,13 +2386,13 @@ void TSimMgr::ScSetPrice(STurnInstructionCursor* instruction) {
 
   unsigned int categoryToken;
   categoryToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_SHORT_TOKEN(categoryToken);
 
   unsigned int valueToken;
   valueToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_SHORT_TOKEN(valueToken);
 
@@ -2457,28 +2405,28 @@ void TSimMgr::ScSetEmbassy(STurnInstructionCursor* instruction) {
 
   unsigned int nationAToken;
   nationAToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_DWORD_TOKEN(nationAToken);
 
   unsigned int nationBToken;
   nationBToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_DWORD_TOKEN(nationBToken);
 
   unsigned int valueToken;
   valueToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_SHORT_TOKEN(valueToken);
 
-  int nationA = static_cast<int>(nationAToken);
-  int nationB = static_cast<int>(nationBToken);
-  short value = static_cast<short>(valueToken);
+  int nationA = nationAToken;
+  int nationB = nationBToken;
+  short value = valueToken;
   TDiplomacyMgr* diplomacy = g_pDiplomacyTurnStateManager;
-  diplomacy->relationSideEffectMatrix[nationA * 0x17 + nationB] = value;
-  diplomacy->relationSideEffectMatrix[nationB * 0x17 + nationA] = value;
+  diplomacy->relationSideEffectMatrix[nationA * 23 + nationB] = value;
+  diplomacy->relationSideEffectMatrix[nationB * 23 + nationA] = value;
 }
 
 // FUNCTION: IMPERIALISM 0x00582ce0
@@ -2486,17 +2434,17 @@ void TSimMgr::ScSetSubsidy(STurnInstructionCursor* instruction) {
 
   unsigned int ownerToken;
   ownerToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(ownerToken);
 
   unsigned int targetToken;
   targetToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_SHORT_TOKEN(targetToken);
 
   unsigned int levelToken;
   levelToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_SHORT_TOKEN(levelToken);
 
   g_apNationStates[ownerToken]->SetTradePolicyTo(static_cast<NationSlot>(targetToken),
@@ -2508,21 +2456,21 @@ void TSimMgr::ScSetTreaty(STurnInstructionCursor* instruction) {
 
   unsigned int sourceToken;
   sourceToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(sourceToken);
 
   unsigned int targetToken;
   targetToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(targetToken);
 
   unsigned int relationToken;
   relationToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(relationToken);
 
-  int sourceNation = static_cast<int>(sourceToken);
-  int targetNation = static_cast<int>(targetToken);
+  int sourceNation = sourceToken;
+  int targetNation = targetToken;
   DiplomacyRelationship relationship = static_cast<DiplomacyRelationship>(relationToken);
   g_pDiplomacyTurnStateManager->SetNationPairDiplomacyRelationCodeFinal(sourceNation, targetNation,
                                                                         relationship);
@@ -2553,13 +2501,13 @@ void TSimMgr::ScSetProvince(STurnInstructionCursor* instruction) {
 
   unsigned int cityToken;
   cityToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_SHORT_TOKEN(cityToken);
 
   unsigned int nationToken;
   nationToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_SHORT_TOKEN(nationToken);
 
@@ -2574,12 +2522,12 @@ void TSimMgr::ScSetSeazoneName(STurnInstructionCursor* instruction) {
   contextToken = *instruction->tokenCursor;
   const char* rawName =
       reinterpret_cast<const char*>(instruction->tokenCursor) + sizeof(unsigned int);
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_SHORT_TOKEN(contextToken);
 
   CString contextName(rawName);
   instruction->tokenCursor += 0x10;
-  short contextId = static_cast<short>(contextToken);
+  short contextId = contextToken;
   if (FindMapActionContextByNodeId(contextId) != 0) {
     TZone* context = FindMapActionContextByNodeId(contextId);
     context->displayName = contextName;
@@ -2594,7 +2542,7 @@ void TSimMgr::ScSetCountryName(STurnInstructionCursor* instruction) {
   countryToken = *instruction->tokenCursor;
   const char* rawName =
       reinterpret_cast<const char*>(instruction->tokenCursor) + sizeof(unsigned int);
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(countryToken);
 
   CString countryName(rawName);
@@ -2603,9 +2551,8 @@ void TSimMgr::ScSetCountryName(STurnInstructionCursor* instruction) {
   CString unusedNamePartB;
   CString unusedNamePartC;
 
-  int countryIndex = static_cast<int>(countryToken);
-  g_apTerrainTypeDescriptorTable[countryIndex]->SetNationDisplayNameAndLocalizationSlotRef(
-      countryName);
+  int countryIndex = countryToken;
+  g_apTerrainTypeDescriptorTable[countryIndex]->SetDisplayName(countryName);
   g_apTerrainTypeDescriptorTable[countryIndex]->identitySharedString1 = countryName;
 }
 
@@ -2614,17 +2561,17 @@ void TSimMgr::ScSetRelationship(STurnInstructionCursor* instruction) {
 
   unsigned int sourceToken;
   sourceToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_SHORT_TOKEN(sourceToken);
 
   unsigned int targetToken;
   targetToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_SHORT_TOKEN(targetToken);
 
   unsigned int scoreToken;
   scoreToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_SHORT_TOKEN(scoreToken);
 
   g_pDiplomacyTurnStateManager->SetRelationship(sourceToken, targetToken, scoreToken);
@@ -2637,13 +2584,13 @@ void TSimMgr::ScSetProvinceName(STurnInstructionCursor* instruction) {
   tileToken = *instruction->tokenCursor;
   const char* rawName =
       reinterpret_cast<const char*>(instruction->tokenCursor) + sizeof(unsigned int);
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(tileToken);
 
   CString rawText(rawName);
   instruction->tokenCursor += 0x10;
   CString name(rawText);
-  g_pGlobalMapState->SetGlobalMapCellSharedLabel(static_cast<int>(tileToken), &name);
+  g_pGlobalMapState->SetProvinceName(static_cast<int>(tileToken), &name);
 }
 
 // FUNCTION: IMPERIALISM 0x00583360
@@ -2652,17 +2599,17 @@ void TSimMgr::ScSetTreasury(STurnInstructionCursor* instruction) {
 
   unsigned int nationToken;
   nationToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_DWORD_TOKEN(nationToken);
 
   unsigned int cashToken;
   cashToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_DWORD_TOKEN(cashToken);
 
-  g_apNationStates[static_cast<int>(nationToken)]->treasuryValue10 = static_cast<int>(cashToken);
+  g_apNationStates[static_cast<int>(nationToken)]->treasuryValue = static_cast<int>(cashToken);
 }
 
 // FUNCTION: IMPERIALISM 0x00583400
@@ -2672,10 +2619,8 @@ void TSimMgr::ScSetFlags(STurnInstructionCursor* instruction) {
   token = *cursor;
   instruction->tokenCursor = cursor + 1;
   DECODE_SCENARIO_SHORT_TOKEN(token);
-  short index = static_cast<short>(token);
-  field6a = index;
-  g_pAssetMgr->EnsurePictWvDataGobLoadedBySlot(index);
-  g_pMacViewMgr->ReloadMapArtAtlases();
+  short index = token;
+  SelectMapArtSet(index);
 }
 
 // FUNCTION: IMPERIALISM 0x00583470
@@ -2683,16 +2628,15 @@ void TSimMgr::ScSetTechDate(STurnInstructionCursor* instruction) {
 
   unsigned int indexToken;
   indexToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(indexToken);
 
   unsigned int valueToken;
   valueToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(valueToken);
 
-  g_pTechMgr->SetCityOrderCapabilityTierScaledValueByIndex(static_cast<int>(indexToken),
-                                                           static_cast<int>(valueToken + 1));
+  g_pTechMgr->SetAdvanceDate(static_cast<int>(indexToken), static_cast<int>(valueToken + 1));
 }
 
 // FUNCTION: IMPERIALISM 0x00583510
@@ -2700,24 +2644,24 @@ void TSimMgr::ScSetTransportBar(STurnInstructionCursor* instruction) {
 
   unsigned int ownerToken;
   ownerToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(ownerToken);
 
   unsigned int typeToken;
   typeToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(typeToken);
 
   unsigned int valueToken;
   valueToken = *instruction->tokenCursor;
-  instruction->tokenCursor = instruction->tokenCursor + 1;
+  ++instruction->tokenCursor;
   DECODE_SCENARIO_DWORD_TOKEN(valueToken);
 
-  short needIndex = static_cast<short>(typeToken);
-  int value = static_cast<int>(valueToken);
+  short needIndex = typeToken;
+  int value = valueToken;
 
   if (g_apNationStates[ownerToken]->needCurrentByType[needIndex] < value) {
-    g_apNationStates[ownerToken]->RebuildNationResourceYieldCountersAndDevelopmentTargets();
+    g_apNationStates[ownerToken]->CountResourceYields();
   }
 
   if (typeToken == 0 || typeToken == 0x14) {
@@ -2741,15 +2685,13 @@ void TSimMgr::ScClearTransport(STurnInstructionCursor* instruction) {
   nationToken = *cursor;
   instruction->tokenCursor = cursor + 1;
   DECODE_SCENARIO_DWORD_TOKEN(nationToken);
-  int nation = static_cast<int>(nationToken);
+  int nation = nationToken;
 
-  g_apNationStates[nation]->RebuildNationResourceYieldCountersAndDevelopmentTargets();
-  int needIndex = 0;
-  do {
+  g_apNationStates[nation]->CountResourceYields();
+  for (int needIndex = 0; needIndex < 23; ++needIndex) {
     g_apNationStates[nation]->UpdateNeedTargetAndAccumulateOverCap(static_cast<short>(needIndex),
                                                                    0);
-    ++needIndex;
-  } while (needIndex < 0x17);
+  }
 }
 
 // FUNCTION: IMPERIALISM 0x00583700
@@ -2758,17 +2700,17 @@ void TSimMgr::ScSetCouncilMeeting(STurnInstructionCursor* instruction) {
 
   unsigned int slotToken;
   slotToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_DWORD_TOKEN(slotToken);
 
   unsigned int stateToken;
   stateToken = *cursor;
-  cursor = cursor + 1;
+  ++cursor;
   instruction->tokenCursor = cursor;
   DECODE_SCENARIO_DWORD_TOKEN(stateToken);
 
-  int slot = static_cast<int>(slotToken);
+  int slot = slotToken;
   councilByDecade[slot] = static_cast<unsigned char>(stateToken);
   if (stateToken == 2) {
     finalCouncilYear = static_cast<short>(static_cast<short>(slotToken) * 10 + 0x717);
@@ -2781,14 +2723,14 @@ void TSimMgr::ScSetCouncilMeeting(STurnInstructionCursor* instruction) {
 // FUNCTION: IMPERIALISM 0x005837c0
 void TSimMgr::SetPlayerCountry(NationSlot nationSlot) {
   activeNationSlot = nationSlot;
-  g_pMacViewMgr->RefreshCityCapabilityUiHandlesForActiveNation();
+  g_pMacViewMgr->ReloadCityArt();
 }
 
 // FUNCTION: IMPERIALISM 0x005d4c10
 unsigned char __cdecl TryGetFileMetadataForPath(CString* path) {
   CFileStatus status;
   // Callers branch on AL: the original returns a Mac-style byte Boolean, not BOOL.
-  return (unsigned char)CFile::GetStatus(*path, status);
+  return static_cast<unsigned char>(CFile::GetStatus(*path, status));
 }
 
 // FUNCTION: IMPERIALISM 0x005d4c40

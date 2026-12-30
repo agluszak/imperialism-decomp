@@ -24,6 +24,7 @@ pub mod differential;
 mod difficulty;
 mod diplomacy;
 mod diplomacy_phase;
+pub use diplomacy_phase::StatusMetric;
 mod game;
 mod game_score;
 mod ids;
@@ -58,6 +59,8 @@ mod territory;
 pub(crate) mod test_support;
 mod trade;
 mod trade_phase;
+mod transport;
+mod turn_advice;
 mod turn_flow;
 mod turn_tail;
 mod units;
@@ -67,7 +70,8 @@ pub use ai::{
     InteriorCivilianState, PendingDevelopmentAction,
 };
 pub use army_orders::{
-    ArmyIdleOrderMode, ArmyMapClickOutcome, ArmyMapCursorState, ArmyOrderIssue, ArmyToolbarCounts,
+    ArmyAvailabilityChange, ArmyIdleOrderMode, ArmyMapClickOutcome, ArmyMapCursorState,
+    ArmyOrderIssue, ArmyToolbarCounts,
 };
 pub use battle_report::{
     BATTLE_REPORT_ARMY_IDENTITY, BATTLE_REPORT_NAVY_IDENTITY, BattleReport, BattleReportKind,
@@ -78,12 +82,12 @@ pub(crate) use city::EXPANSION_INPUTS;
 pub use city::{
     CIVILIAN_RESOURCE_SPECIALTIES, CityFacilitySlot, CityOrderId, CityOrderUpdate, CityOrders,
     CityState, CityTaskOperation, CityTaskState, CityTransportRequest, ExpandableFacility,
-    ExpansionOrderTable, IndustryCapabilitySlot, IndustryCapabilityTable, ItemInputs,
-    ItemOrderTable, ManufacturedItem, MilitaryRecruitOrderState, MilitaryRecruitOrderTable,
-    MilitaryRecruitmentCategory, OrderLimit, PowerPlantOrderState, ProductionConstraint,
-    ProductionProgress, RecruitmentOrderSpec, RequestedCityOrderState, ResourceCost,
-    ShipCapabilities, ShipMaterials, ShipOrderSlot, ShipOrderState, ShipOrderTable, Stockpile,
-    TownState, TrainingLevel, TrainingOrderTable, civilian_recruitment_spec,
+    ExpansionOrderTable, FacilityExpansion, IndustryCapabilitySlot, IndustryCapabilityTable,
+    ItemInputs, ItemOrderTable, ManufacturedItem, MilitaryRecruitOrderState,
+    MilitaryRecruitOrderTable, MilitaryRecruitmentCategory, OrderLimit, PowerPlantOrderState,
+    ProductionConstraint, ProductionProgress, RecruitmentOrderSpec, RequestedCityOrderState,
+    ResourceCost, ShipCapabilities, ShipMaterials, ShipOrderSlot, ShipOrderState, ShipOrderTable,
+    Stockpile, TownState, TrainingLevel, TrainingOrderTable, civilian_recruitment_spec,
     military_recruitment_spec, resource_development_yield, ship_capabilities, ship_order_costs,
 };
 pub use city_site::{
@@ -93,8 +97,9 @@ pub use city_site::{
     validate_capital_site_selection,
 };
 pub use civilian_work::{
-    CivilianIdleOrderMode, CivilianOrderRejection, CivilianTileAction, CivilianWorkOrder,
-    EngineerConstructionChoice, EngineerConstructionOption, RailOrderRejection, RailSegment,
+    CivilianCompletion, CivilianIdleOrderMode, CivilianOrderRejection, CivilianTileAction,
+    CivilianWorkOrder, EngineerConstructionChoice, EngineerConstructionOption, RailOrderRejection,
+    RailSegment,
 };
 pub use combat_moves::{CombatMovesContinuation, PendingLandBattle};
 pub use create_random_game::{
@@ -102,8 +107,8 @@ pub use create_random_game::{
 };
 pub use deal_book::{
     DealBookAidLine, DealBookBidRow, DealBookCategory, DealBookCategoryRow, DealBookDealLine,
-    DealBookHistory, DealBookHistoryGroup, DealBookHistoryRow, DealBookOfferRow, DealBookTotals,
-    deal_book_tab_commodity, deal_book_tab_count, deal_book_tab_index,
+    DealBookHistory, DealBookHistoryGroup, DealBookHistoryRow, DealBookOfferRow, DealBookPages,
+    DealBookTotals, deal_book_tab_commodity, deal_book_tab_count, deal_book_tab_index,
 };
 pub use difficulty::{Difficulty, DifficultyTable};
 pub use diplomacy::{
@@ -137,28 +142,28 @@ pub use military::{
     TaskForceOrder, TaskForceState, TaskForceTarget,
 };
 pub use military_reports::{
-    ArmyReportModel, ArmyRosterModel, ArmyRosterRow, EnemyFleetReport, FleetAuthority,
-    FleetReportKind, FleetReportModel, FriendlyFleetReport, GarrisonModel, GarrisonRow,
-    NavyRosterKind, NavyRosterModel, NavyRosterRow,
+    ArmyReportModel, ArmyRosterModel, ArmyRosterRow, EnemyFleetReport, EnemyFleetSource,
+    FleetAuthority, FleetReportKind, FleetReportModel, FriendlyFleetReport, GarrisonModel,
+    GarrisonRow, NavyRosterKind, NavyRosterRow,
 };
 pub use nation_economy::{
     ForeignTradeBid, ForeignTradeState, GreatPowerState, MinorTradeState, MinorTradeThresholds,
 };
 pub use nations::{AutoGreatPowerState, MajorNation, MinorNation, NationCommonState, Nations};
 pub use navy_orders::{
-    NavyActionRejection, NavyBattle, NavyBattleStage, NavyMoveResult, NavyTargeting, NavyUnitView,
+    NavyActionRejection, NavyBattle, NavyBattleStage, NavyTargeting, NavyUnitView,
 };
 pub use navy_orders::{
-    NavyOrder, NavySelectionClick, NavyTileClick, NavyToolbarClass, NavyToolbarCounts,
+    NavyMapAction, NavyOrder, NavyTileClick, NavyToolbarClass, NavyToolbarCounts,
 };
 pub use navy_orders::{NavyOrdersContinuation, PendingNavalBattle};
 pub use news::{
     DiplomacyNotice, DiplomacyProposal, InterNationNewsKind, LandSale, NEWS_TEMPLATE_COUNT,
     NationPendingWork, NewsArgument, NewsPage, NewsState, NewsStory, PendingNewspaperEvent,
-    PendingWorkState, TurnStartEvent, TurnSummary, WarTransition,
+    PendingWorkState, ProducedUnit, TurnStartEvent, TurnSummary, WarTransition,
 };
 pub use ocean::{Ocean, OceanRoute, PortZone, Zone, ZoneKind};
-pub use pending::{PendingActionState, PendingActionStatus};
+pub use pending::{PendingActionState, PendingActionStatus, TurnReward};
 pub use population::{
     FoodOutcome, LaborPool, PopulationAccumulator, PopulationState, SkillBand, StrikePhase,
 };
@@ -172,7 +177,7 @@ pub use random_map_terrain::{
     generate_random_setup_preview_with_clock_seed,
 };
 
-pub use mapped_flavor_text::generate_english_name;
+pub use mapped_flavor_text::generate_ethnic_name;
 pub(crate) use resources::all_resources;
 pub use resources::{ResourceKind, ResourceTable};
 pub use rng::{RetailCrtRng, RetailLcg, RngState, hash_retail_scenario_tag};
@@ -184,22 +189,24 @@ pub use tables::{
 };
 pub use tactical_battle::{
     ArmyAction, ArmyActionRejection, ArmyBattle, ArmyBattleEvent, ArmyBattleProgress,
-    ArmyBattleStage, ArmyTargetCycle, ArmyTileView, ArmyUnitId, ArmyUnitView, BattleSide,
-    HoverAction, MoveResult, TacticalHex,
+    ArmyBattleStage, ArmyBattleSummary, ArmyTargetCycle, ArmyTileView, ArmyUnitId, ArmyUnitView,
+    BattleSide, HoverAction, MoveResult, TacticalHex, TacticalResult,
 };
 pub use technology::{
-    CityTechnologyCapabilities, CivilianTerrainAccess, FortLevelCap, Technology,
-    TechnologyResearchRejection, TechnologyResearchStatus, TechnologyResearchToggle,
-    TechnologyState, TechnologyTable, UniversityRequirementLevel, UniversityTechnologyState,
+    CivilianTerrainAccess, Technology, TechnologyOffer, TechnologyResearchRejection,
+    TechnologyResearchStatus, TechnologyState, TechnologyTable, UniversityRequirementLevel,
+    UniversityTechnologyState,
 };
 pub use territory::{
     CountryStatus, FortLevel, FortLevelTable, ProvinceDevelopmentStage, ProvinceState,
 };
-pub use trade::{PlayerTradeOrder, TransportAllocation, TransportRowStatus};
-pub use trade_phase::{PendingTradeOffer, TradeProgress, TradeSession};
+pub use trade::PlayerTradeOrder;
+pub use trade_phase::{PendingTradeOffer, TradeAdvice, TradeProgress, TradeSession};
+pub use transport::{TransportAllocation, TransportRowStatus};
+pub use turn_advice::{CityGap, ManagementScreen, TurnAdvice};
 pub use turn_flow::{
-    CinematicKind, Decade, DecadeTable, PhaseCode, ScenarioMapId, TurnContinuation, TurnState,
-    TurnStop,
+    CinematicKind, CouncilDecision, CouncilStage, Decade, DecadeTable, PhaseCode, ScenarioMapId,
+    TurnContinuation, TurnState, TurnStop,
 };
 pub use turn_tail::{EliminationOutcome, QuarterGateResult, TurnAlert};
 pub use units::{

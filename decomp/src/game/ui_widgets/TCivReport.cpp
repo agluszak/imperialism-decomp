@@ -20,7 +20,6 @@ IMPLEMENT_DYNCREATE(TCivReport, TPicture)
 // FUNCTION: IMPERIALISM 0x00590c30
 TCivReport::TCivReport() : TPicture() {}
 
-
 // FUNCTION: IMPERIALISM 0x00590c90
 TCivReport::~TCivReport() {}
 
@@ -37,7 +36,7 @@ void TCivReport::StuffValues(TCivUnit* civilianOrderEntry) {
   bool appendTurnCount = true;
   g_pSimMgr->GetString(0x2724, 0, &templateText);
   g_pSimMgr->GetString(0x2718, civilianOrderEntry->orderType, &valueText);
-  short tileIndex = civilianOrderEntry->tileIndex06;
+  short tileIndex = civilianOrderEntry->tileIndex;
   g_pGlobalMapState->AssignCityRecordDisplayName(
       g_pGlobalMapState->terrainStateTable[tileIndex].cityRecordIndex, &cityName);
   scanBracketExpressions(g_pSimMgr, &reportText, static_cast<LPCSTR>(templateText),
@@ -47,27 +46,27 @@ void TCivReport::StuffValues(TCivUnit* civilianOrderEntry) {
   switch (civilianOrderEntry->unitOrder) {
   case kUnitOrderLayRail:
     g_pSimMgr->GetString(0x2724, 1, &valueText);
-    reportText += valueText + s_szLineBreak_00695880;
+    reportText += valueText + s_szLineBreak;
     break;
 
   case kUnitOrderBuildDepot:
     g_pSimMgr->GetString(0x2724, 2, &valueText);
-    reportText += valueText + s_szLineBreak_00695880;
+    reportText += valueText + s_szLineBreak;
     break;
 
   case kUnitOrderBuildPort:
     g_pSimMgr->GetString(0x2724, 3, &valueText);
-    reportText += valueText + s_szLineBreak_00695880;
+    reportText += valueText + s_szLineBreak;
     break;
 
   case kUnitOrderProspect:
     g_pSimMgr->GetString(0x2724, 4, &valueText);
-    reportText += valueText + s_szLineBreak_00695880;
+    reportText += valueText + s_szLineBreak;
     break;
 
   case kUnitOrderDevelopResource:
     if (civilianOrderEntry->orderType == kCivilianUnitMiner &&
-        g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(tileIndex, true) == 0) {
+        g_pGlobalMapState->GetDevelopmentLevel(tileIndex, true) == 0) {
       resourceCount = 0;
       for (short edgeIndex = 0; edgeIndex < 2; ++edgeIndex) {
         short resourceType =
@@ -93,7 +92,7 @@ void TCivReport::StuffValues(TCivUnit* civilianOrderEntry) {
         scanBracketExpressions(g_pSimMgr, &expandedText, static_cast<LPCSTR>(templateText),
                                static_cast<LPCSTR>(valueText));
       }
-      reportText += expandedText + s_szLineBreak_00695880;
+      reportText += expandedText + s_szLineBreak;
       break;
     }
 
@@ -102,13 +101,13 @@ void TCivReport::StuffValues(TCivUnit* civilianOrderEntry) {
       g_pSimMgr->GetString(0x2725, civilianOrderEntry->orderType, &valueText);
       scanBracketExpressions(g_pSimMgr, &expandedText, static_cast<LPCSTR>(templateText),
                              static_cast<LPCSTR>(valueText));
-      reportText += expandedText + s_szLineBreak_00695880;
+      reportText += expandedText + s_szLineBreak;
     } else {
       g_pSimMgr->GetString(0x2724, 7, &templateText);
       g_pSimMgr->GetString(0x2725, civilianOrderEntry->orderType, &valueText);
       scanBracketExpressions(g_pSimMgr, &expandedText, static_cast<LPCSTR>(templateText),
                              static_cast<LPCSTR>(valueText));
-      reportText += expandedText + s_szLineBreak_00695880;
+      reportText += expandedText + s_szLineBreak;
     }
     break;
 
@@ -127,9 +126,9 @@ void TCivReport::StuffValues(TCivUnit* civilianOrderEntry) {
     reportText += expandedText;
   }
 
-  TDeluxeText* infoControl = static_cast<TDeluxeText*>(ResolveControlByTag(kControlTagInfo));
+  TDeluxeText* infoControl = static_cast<TDeluxeText*>(FindSubView(kControlTagInfo));
   infoControl->AssertValid();
-  infoControl->UpdateTextEntrySharedStringAndMaybeNotify(&reportText, false);
+  infoControl->SetEntryText(&reportText, false);
   infoControl->SetTextStyle(0, 12, 0x2b6a);
   infoControl->SetJustification(1, false);
   infoControl->CenterVertically(true);
@@ -142,8 +141,8 @@ void TCivReport::StuffValues(TCivUnit* civilianOrderEntry) {
     } else {
       BuildUiTextStyleDescriptor(&titleStyle, 0, 14, 0x2b6a);
     }
-    TStaticText* titleControl = static_cast<TStaticText*>(
-        ResolveControlByTag(IMPERIALISM_FOURCC('t', 't', 'l', '0') + titleIndex));
+    TStaticText* titleControl =
+        static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('t', 't', 'l', '0') + titleIndex));
     titleControl->AssertValid();
     titleControl->SetTextWithStrListID(0x2724, static_cast<short>(titleIndex + 12), true);
     titleControl->InstallTextStyle(titleStyle, 0);

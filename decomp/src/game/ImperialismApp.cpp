@@ -1,3 +1,4 @@
+#include "game/resource_domain_types.h"
 #include "game/menu_commands.h"
 #include "game/ImperialismApp.h"
 
@@ -13,7 +14,7 @@
 #include "game/ui_screens/TSimMgr.h"
 #include "game/gfx/TResourceMgr.h"
 #include "game/gfx/TAmbitApplication.h"
-#include "game/gfx/TBackdropWindow.h" // RefreshBackdropOnInputMessages
+#include "game/gfx/TBackdropWindow.h"
 #include "game/ui_widgets/TSoundPlayer.h"
 #include "game/gfx/TDisplayMgr.h"
 #include "game/app/CAmbitDocument.h"
@@ -39,8 +40,8 @@
 #include "game/gfx/quickdraw_regions.h"
 #include "game/ui_text_label_helpers_decls.h"
 
-#include <io.h>  // CRT _findfirst/_findnext/_findclose (LIBRARY 0x5e7ae0/0x5e7c10/0x5e7d30)
-#include <new.h> // CRT _set_new_handler (LIBRARY 0x5e7a80)
+#include <io.h>
+#include <new.h>
 #include <string.h>
 
 namespace {
@@ -59,21 +60,21 @@ __inline void CloseCrtFindHandleIfOpen(long& findHandle) {
 
 // FUNCTION: IMPERIALISM 0x00412640
 HKEY OpenOrCreateCompanyProductRegistryKey(LPCSTR company, LPCSTR product) {
-  HKEY hSoftware = nullptr;
-  HKEY hCompany = nullptr;
-  HKEY hProduct = nullptr;
+  HKEY hSoftware = NULL;
+  HKEY hCompany = NULL;
+  HKEY hProduct = NULL;
   DWORD disposition = 0;
 
   if (RegOpenKeyExA(HKEY_CURRENT_USER, "Software", 0, 0x2001f, &hSoftware) == ERROR_SUCCESS) {
-    if (RegCreateKeyExA(hSoftware, company, 0, nullptr, 0, 0x2001f, nullptr, &hCompany,
-                        &disposition) == ERROR_SUCCESS) {
-      RegCreateKeyExA(hCompany, product, 0, nullptr, 0, 0x2001f, nullptr, &hProduct, &disposition);
+    if (RegCreateKeyExA(hSoftware, company, 0, NULL, 0, 0x2001f, NULL, &hCompany, &disposition) ==
+        ERROR_SUCCESS) {
+      RegCreateKeyExA(hCompany, product, 0, NULL, 0, 0x2001f, NULL, &hProduct, &disposition);
     }
   }
-  if (hSoftware != nullptr) {
+  if (hSoftware != NULL) {
     RegCloseKey(hSoftware);
   }
-  if (hCompany != nullptr) {
+  if (hCompany != NULL) {
     RegCloseKey(hCompany);
   }
   return hProduct;
@@ -81,73 +82,73 @@ HKEY OpenOrCreateCompanyProductRegistryKey(LPCSTR company, LPCSTR product) {
 
 // FUNCTION: IMPERIALISM 0x00412720
 HKEY OpenOrCreateProfileSectionKey(LPCSTR company, LPCSTR product, LPCSTR section) {
-  HKEY hSoftware = nullptr;
-  HKEY hCompany = nullptr;
-  HKEY hProduct = nullptr;
-  HKEY hSection = nullptr;
+  HKEY hSoftware = NULL;
+  HKEY hCompany = NULL;
+  HKEY hProduct = NULL;
+  HKEY hSection = NULL;
   DWORD disposition = 0;
 
   if (RegOpenKeyExA(HKEY_CURRENT_USER, "Software", 0, 0x2001f, &hSoftware) == ERROR_SUCCESS) {
-    if (RegCreateKeyExA(hSoftware, company, 0, nullptr, 0, 0x2001f, nullptr, &hCompany,
-                        &disposition) == ERROR_SUCCESS) {
-      RegCreateKeyExA(hCompany, product, 0, nullptr, 0, 0x2001f, nullptr, &hProduct, &disposition);
+    if (RegCreateKeyExA(hSoftware, company, 0, NULL, 0, 0x2001f, NULL, &hCompany, &disposition) ==
+        ERROR_SUCCESS) {
+      RegCreateKeyExA(hCompany, product, 0, NULL, 0, 0x2001f, NULL, &hProduct, &disposition);
     }
   }
-  if (hSoftware != nullptr) {
+  if (hSoftware != NULL) {
     RegCloseKey(hSoftware);
   }
-  if (hCompany != nullptr) {
+  if (hCompany != NULL) {
     RegCloseKey(hCompany);
   }
-  if (hProduct == nullptr) {
-    return nullptr;
+  if (hProduct == NULL) {
+    return NULL;
   }
-  RegCreateKeyExA(hProduct, section, 0, nullptr, 0, 0x2001f, nullptr, &hSection, &disposition);
+  RegCreateKeyExA(hProduct, section, 0, NULL, 0, 0x2001f, NULL, &hSection, &disposition);
   RegCloseKey(hProduct);
   return hSection;
 }
 
 // FUNCTION: IMPERIALISM 0x00412840
-CString ReadOrCreateRegistryStringValueWithFallback(LPCSTR company, LPCSTR product, LPCSTR section,
-                                                    LPCSTR valueName, LPCSTR defaultValue) {
-  HKEY hSoftware = nullptr;
-  HKEY hCompany = nullptr;
-  HKEY hProduct = nullptr;
-  HKEY hSection = nullptr;
+CString ReadRegistryString(LPCSTR company, LPCSTR product, LPCSTR section, LPCSTR valueName,
+                           LPCSTR defaultValue) {
+  HKEY hSoftware = NULL;
+  HKEY hCompany = NULL;
+  HKEY hProduct = NULL;
+  HKEY hSection = NULL;
   DWORD disposition = 0;
 
   if (RegOpenKeyExA(HKEY_CURRENT_USER, "Software", 0, 0x2001f, &hSoftware) == ERROR_SUCCESS &&
-      RegCreateKeyExA(hSoftware, company, 0, nullptr, 0, 0x2001f, nullptr, &hCompany,
-                      &disposition) == ERROR_SUCCESS) {
-    RegCreateKeyExA(hCompany, product, 0, nullptr, 0, 0x2001f, nullptr, &hProduct, &disposition);
+      RegCreateKeyExA(hSoftware, company, 0, NULL, 0, 0x2001f, NULL, &hCompany, &disposition) ==
+          ERROR_SUCCESS) {
+    RegCreateKeyExA(hCompany, product, 0, NULL, 0, 0x2001f, NULL, &hProduct, &disposition);
   }
-  if (hSoftware != nullptr) {
+  if (hSoftware != NULL) {
     RegCloseKey(hSoftware);
   }
-  if (hCompany != nullptr) {
+  if (hCompany != NULL) {
     RegCloseKey(hCompany);
   }
 
   HKEY hFinal = hProduct;
-  if (hProduct == nullptr) {
-    hFinal = nullptr;
+  if (hProduct == NULL) {
+    hFinal = NULL;
   } else {
-    RegCreateKeyExA(hProduct, section, 0, nullptr, 0, 0x2001f, nullptr, &hSection, &disposition);
+    RegCreateKeyExA(hProduct, section, 0, NULL, 0, 0x2001f, NULL, &hSection, &disposition);
     RegCloseKey(hProduct);
     hFinal = hSection;
   }
 
-  if (hFinal == nullptr) {
+  if (hFinal == NULL) {
     return CString(defaultValue);
   }
 
   CString value;
   DWORD dataType = 0;
   DWORD dataSize = 0;
-  LONG status = RegQueryValueExA(hFinal, valueName, nullptr, &dataType, nullptr, &dataSize);
+  LONG status = RegQueryValueExA(hFinal, valueName, NULL, &dataType, NULL, &dataSize);
   if (status == ERROR_SUCCESS) {
     LPBYTE buffer = static_cast<LPBYTE>(static_cast<void*>(value.GetBuffer(dataSize)));
-    status = RegQueryValueExA(hFinal, valueName, nullptr, &dataType, buffer, &dataSize);
+    status = RegQueryValueExA(hFinal, valueName, NULL, &dataType, buffer, &dataSize);
     value.ReleaseBuffer(-1);
   }
   RegCloseKey(hFinal);
@@ -160,10 +161,10 @@ CString ReadOrCreateRegistryStringValueWithFallback(LPCSTR company, LPCSTR produ
 // FUNCTION: IMPERIALISM 0x00412a70
 CIncludeView* GetMainViewHostFromActiveThread() {
   CFrameWnd* mainFrame;
-  if (AfxGetThread() != nullptr) {
+  if (AfxGetThread() != NULL) {
     mainFrame = static_cast<CFrameWnd*>(AfxGetThread()->GetMainWnd());
   } else {
-    mainFrame = nullptr;
+    mainFrame = NULL;
   }
   return static_cast<CIncludeView*>(mainFrame->GetActiveView());
 }
@@ -189,10 +190,7 @@ END_MESSAGE_MAP()
 #endif
 
 // FUNCTION: IMPERIALISM 0x00412ac0
-ImperialismApp::ImperialismApp()
-    : CWinApp(), waitCursorAnchorC0(0), field_C4(), appliedAutoResModeC8(0), languageLabelCC(),
-      localizedPictGobNameD0(), field_D4(), primaryDataLibNameD8(), field_DC(),
-      languageCodeString(), languagePackIdE4(0) {}
+ImperialismApp::ImperialismApp() : waitCursorAnchor(0), appliedAutoResMode(0), languagePackId(0) {}
 
 // FUNCTION: IMPERIALISM 0x00412c60
 ImperialismApp::~ImperialismApp() {}
@@ -201,8 +199,7 @@ ImperialismApp theApp;
 
 // FUNCTION: IMPERIALISM 0x00412d90
 int __cdecl ShowOutOfMemoryErrorNewHandler(size_t allocationSize) {
-  (void)allocationSize;
-  MessageBoxA(NULL, s_OutOfMemoryText_006941F0, s_ErrorCaption_00694204, MB_ICONEXCLAMATION);
+  MessageBoxA(NULL, s_OutOfMemoryText, s_ErrorCaption, MB_ICONEXCLAMATION);
   return 0;
 }
 
@@ -210,7 +207,7 @@ int __cdecl ShowOutOfMemoryErrorNewHandler(size_t allocationSize) {
 BOOL ImperialismApp::InitInstance() {
   g_pfnPreviousNewHandler = _set_new_handler(ShowOutOfMemoryErrorNewHandler);
 
-  SetRegistryKey(g_pRegistryCompanyKey_0063E038);
+  SetRegistryKey(g_pRegistryCompanyKey);
 
   CString languageOverride;
   ImperialismCommandLineInfo cmdInfo(&languageOverride);
@@ -224,14 +221,14 @@ BOOL ImperialismApp::InitInstance() {
       return FALSE;
     }
 
-    if (!g_pResourceMgr->LoadPrimaryDataLibraryWithErrorDialog(primaryDataLibNameD8)) {
+    if (!g_pResourceMgr->LoadPrimaryDataLibraryWithErrorDialog(primaryDataLibName)) {
       return FALSE;
     }
 
     g_nStartupAutoResolutionMode = ShowAutoResolutionDialogIfNeeded();
     ApplyAutoResolutionModeAndPersist(g_nStartupAutoResolutionMode);
 
-    if (!g_pResourceMgr->LoadModuleLibrarySlotWithErrorDialog(localizedPictGobNameD0, 0)) {
+    if (!g_pResourceMgr->LoadModuleLibrarySlotWithErrorDialog(localizedPictGobName, 0)) {
       return FALSE;
     }
     if (!g_pResourceMgr->LoadModuleLibrarySlotWithErrorDialog("Data/PictPaid.gob", 1)) {
@@ -242,8 +239,8 @@ BOOL ImperialismApp::InitInstance() {
     }
 
     LPCSTR* ppFontFiles = g_apFontFiles;
-    if (ppFontFiles != nullptr && *ppFontFiles != nullptr) {
-      while (*ppFontFiles != nullptr) {
+    if (ppFontFiles != NULL && *ppFontFiles != NULL) {
+      while (*ppFontFiles != NULL) {
         AddFontResourceA(*ppFontFiles);
         ppFontFiles++;
       }
@@ -276,10 +273,10 @@ BOOL ImperialismApp::InitInstance() {
     CIncludeView* mainView = GetMainViewHostFromActiveThread();
     mainView->SetUiRuntimeContextAndActivateMain(g_pDisplayMgr->activeDialog);
 
-    if (cmdInfo.m_strMainWindowTitle38.Compare(g_szEmptyString) != 0) {
+    if (cmdInfo.m_strMainWindowTitle.Compare(g_szEmptyString) != 0) {
       CIncludeView* uiWindow = GetMainViewHostFromActiveThread();
-      if (uiWindow != nullptr) {
-        uiWindow->SetWindowText(static_cast<LPCSTR>(cmdInfo.m_strMainWindowTitle38));
+      if (uiWindow != NULL) {
+        uiWindow->SetWindowText(static_cast<LPCSTR>(cmdInfo.m_strMainWindowTitle));
       }
     }
 
@@ -290,12 +287,10 @@ BOOL ImperialismApp::InitInstance() {
   HKEY hKeySoftware = NULL;
   if (RegOpenKeyExA(HKEY_CURRENT_USER, "Software", 0, KEY_ALL_ACCESS, &hKeySoftware) == 0) {
     HKEY hKeyCompany = NULL;
-    if (RegOpenKeyExA(hKeySoftware, g_pRegistryCompanyKey_0063E038, 0, KEY_ALL_ACCESS,
-                      &hKeyCompany) == 0) {
+    if (RegOpenKeyExA(hKeySoftware, g_pRegistryCompanyKey, 0, KEY_ALL_ACCESS, &hKeyCompany) == 0) {
       HKEY hKeyApp = NULL;
-      if (RegOpenKeyExA(hKeyCompany, g_pRegistryAppKey_0063E03C, 0, KEY_ALL_ACCESS, &hKeyApp) ==
-          0) {
-        RegDeleteKeyA(hKeyApp, g_pRegistrySettingsSection_0063E040);
+      if (RegOpenKeyExA(hKeyCompany, g_pRegistryAppKey, 0, KEY_ALL_ACCESS, &hKeyApp) == 0) {
+        RegDeleteKeyA(hKeyApp, g_pRegistrySettingsSection);
         RegCloseKey(hKeyApp);
       }
       RegCloseKey(hKeyCompany);
@@ -308,39 +303,39 @@ BOOL ImperialismApp::InitInstance() {
 
 // FUNCTION: IMPERIALISM 0x00413780
 int ImperialismApp::ExitInstance() {
-  if (appliedAutoResModeC8) {
-    ChangeDisplaySettingsA(nullptr, 0);
+  if (appliedAutoResMode) {
+    ChangeDisplaySettingsA(NULL, 0);
   }
 
-  if (g_pDisplayMgr != nullptr) {
+  if (g_pDisplayMgr != NULL) {
     g_pDisplayMgr->Free();
-    g_pDisplayMgr = nullptr;
+    g_pDisplayMgr = NULL;
   }
-  if (g_pResourceMgr != nullptr) {
+  if (g_pResourceMgr != NULL) {
     delete g_pResourceMgr;
-    g_pResourceMgr = nullptr;
+    g_pResourceMgr = NULL;
   }
-  if (g_pMacViewMgr != nullptr) {
+  if (g_pMacViewMgr != NULL) {
     g_pMacViewMgr->Free();
-    g_pMacViewMgr = nullptr;
+    g_pMacViewMgr = NULL;
   }
-  if (g_pAssetMgr != nullptr) {
+  if (g_pAssetMgr != NULL) {
     g_pAssetMgr->Free();
-    g_pAssetMgr = nullptr;
+    g_pAssetMgr = NULL;
   }
-  if (g_pSfxPlaybackSystem != nullptr) {
+  if (g_pSfxPlaybackSystem != NULL) {
     g_pSfxPlaybackSystem->Free();
-    g_pSfxPlaybackSystem = nullptr;
+    g_pSfxPlaybackSystem = NULL;
   }
-  if (g_pAmbitApplication != nullptr) {
+  if (g_pAmbitApplication != NULL) {
     g_pAmbitApplication->Free();
-    g_pAmbitApplication = nullptr;
+    g_pAmbitApplication = NULL;
   }
   DisposeTemporaryRegionCache();
 
   LPCSTR* ppFontFiles = g_apFontFiles;
-  if (ppFontFiles != nullptr && *ppFontFiles != nullptr) {
-    while (*ppFontFiles != nullptr) {
+  if (ppFontFiles != NULL && *ppFontFiles != NULL) {
+    while (*ppFontFiles != NULL) {
       RemoveFontResourceA(*ppFontFiles);
       ppFontFiles++;
     }
@@ -359,17 +354,17 @@ void ImperialismApp::PostStartupCommand100() {
 void ImperialismApp::HandleStartupCommand100() {
   int waitCursorAnchor;
   AfxGetApp()->BeginWaitCursor();
-  waitCursorAnchorC0 = &waitCursorAnchor;
-  if (g_pSimMgr != nullptr) {
+  this->waitCursorAnchor = &waitCursorAnchor;
+  if (g_pSimMgr != NULL) {
     g_pSimMgr->AdvanceGlobalTurnStateMachine();
   }
-  waitCursorAnchorC0 = 0;
+  this->waitCursorAnchor = 0;
   AfxGetApp()->EndWaitCursor();
 }
 
 // FUNCTION: IMPERIALISM 0x004139f0
 void ImperialismApp::RestoreWaitCursorIfStartupBusy() {
-  if (waitCursorAnchorC0 != 0) {
+  if (waitCursorAnchor != 0) {
     AfxGetApp()->RestoreWaitCursor();
   }
 }
@@ -398,11 +393,10 @@ void ImperialismApp::OnSwitchGreatPower() {
   dialog.slider.SetPos(g_pSimMgr->GetPlayerCountry());
 
   if (dialog.DoModal() == IDOK) {
-    short nationSlot = static_cast<short>(dialog.slider.GetPos());
+    short nationSlot = dialog.slider.GetPos();
     g_pSimMgr->SetPlayerCountry(nationSlot);
     if (g_pSimMgr->mode == kGamePhaseTechnology) {
-      g_apNationStates[g_pSimMgr->GetPlayerCountry()]
-          ->RebuildNationResourceYieldCountersAndDevelopmentTargets();
+      g_apNationStates[g_pSimMgr->GetPlayerCountry()]->CountResourceYields();
     }
     g_pViewMgr->DispatchTurnEvent(g_pViewMgr->currentTurnEventCode, g_pSimMgr->GetPlayerCountry());
   }
@@ -412,11 +406,11 @@ void ImperialismApp::OnSwitchGreatPower() {
 void ImperialismApp::OnRunOffTurns() {
   TRunOffTurnsDialog dialog(0);
   dialog.PrepareAndCreateModalFromTemplate();
-  short savedCooldown = g_nTurnCooldownDeferCounter006A43C4;
+  short savedCooldown = g_nTurnCooldownDeferCounter;
 
   if (dialog.DoModal() == IDOK) {
-    g_nTurnCooldownDeferCounter006A43C4 = savedCooldown;
-    g_nTurnCooldownSideFlag00698B10 = static_cast<short>(g_pSimMgr->mode);
+    g_nTurnCooldownDeferCounter = savedCooldown;
+    g_nTurnCooldownSideFlag = static_cast<short>(g_pSimMgr->mode);
     PostMessageA(m_pMainWnd->m_hWnd, WM_COMMAND, 100, 0);
   }
 }
@@ -431,13 +425,13 @@ void ImperialismApp::OnBequeathGoodies() {
   if (dialog.DoModal() == IDOK) {
     int nationSlot = dialog.slider.GetPos();
     TCity* city = g_apNationStates[nationSlot] != 0 ? g_apNationStates[nationSlot]->city : 0;
-    for (short commodity = 0; commodity < 0x17; ++commodity) {
-      city->CityStockByType(commodity) = static_cast<short>(
-          city->CityStockByType(commodity) + static_cast<short>(dialog.commodityAdjustment));
+    for (short commodity = 0; commodity < kResourceKindCount; ++commodity) {
+      city->stockByType[commodity] = static_cast<short>(
+          city->stockByType[commodity] + static_cast<short>(dialog.commodityAdjustment));
       city->VerifyStocks();
     }
 
-    short populationDelta = static_cast<short>(-static_cast<int>(dialog.populationAdjustment));
+    short populationDelta = -static_cast<int>(dialog.populationAdjustment);
     city->productionSummary->RemovePopulation(1, populationDelta);
     city->productionSummary->RemovePopulation(2, populationDelta);
     city->productionSummary->RemovePopulation(4, populationDelta);
@@ -451,7 +445,7 @@ void ImperialismApp::OnPeekAtDib() {
     return;
   }
 
-  int inputValue = inputDialog.editValue5c;
+  int inputValue = inputDialog.editValue;
   CDib* dib;
   if (inputValue < 20000) {
     dib = g_pResourceMgr->LoadBmpResourceByIdCached(static_cast<unsigned short>(inputValue));
@@ -462,13 +456,13 @@ void ImperialismApp::OnPeekAtDib() {
   if (dib != 0 && AfxIsValidAddress(dib, sizeof(CDib), FALSE) &&
       dib->IsKindOf(RUNTIME_CLASS(CDib))) {
     TDibPreviewDialog previewDialog(0);
-    if (inputDialog.checkFlag60 != 0) {
+    if (inputDialog.buildOutlineMask != 0) {
       dib->BuildMonochromeOutlineMaskInPlace();
     }
     previewDialog.picture = dib;
-    previewDialog.drawOutline = inputDialog.checkFlag64;
-    previewDialog.fillPolygon = inputDialog.checkFlag68;
-    previewDialog.renderMode = inputDialog.checkFlag6c;
+    previewDialog.drawOutline = inputDialog.drawOutline;
+    previewDialog.fillPolygon = inputDialog.fillPolygon;
+    previewDialog.renderMode = inputDialog.renderMode;
     previewDialog.windowTitle = "The DIB you requested";
     previewDialog.DoModal();
   } else {
@@ -497,8 +491,8 @@ BOOL ImperialismApp::OnIdle(LONG lCount) {
 
 // FUNCTION: IMPERIALISM 0x00414640
 void ImperialismApp::OnHuman() {
-  if (g_pAmbitDeveloperAssertProbe_006A1358 == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag("D:\\Ambit\\Ambit.cpp", 0x3b6);
+  if (g_pAmbitDeveloperAssertProbe == 0) {
+    ReportAssertionFailure("D:\\Ambit\\Ambit.cpp", 0x3b6);
   }
 }
 
@@ -514,65 +508,60 @@ bool QueryDriveTypeByDriveIndex(char driveIndex);
 void ImperialismApp::OnSlowMemoryChecking() {}
 
 // FUNCTION: IMPERIALISM 0x004147d0
-void ImperialismApp::OnUpdateSlowMemoryChecking(CCmdUI* commandUi) {
-  (void)commandUi;
-}
+void ImperialismApp::OnUpdateSlowMemoryChecking(CCmdUI* commandUi) {}
 
 // FUNCTION: IMPERIALISM 0x004147f0
 void ImperialismApp::OnTraceEnabled() {}
 
 // FUNCTION: IMPERIALISM 0x00414810
-void ImperialismApp::OnUpdateTraceEnabled(CCmdUI* commandUi) {
-  (void)commandUi;
-}
+void ImperialismApp::OnUpdateTraceEnabled(CCmdUI* commandUi) {}
 
 // FUNCTION: IMPERIALISM 0x00414830
 void ImperialismApp::OnPeekAtGWorld() {}
 
 // FUNCTION: IMPERIALISM 0x00414850
 const char* GetDataDirectoryPathLiteral() {
-  return s_DataDirectoryPath_006942A8;
+  return s_DataDirectoryPath;
 }
 
 // FUNCTION: IMPERIALISM 0x00414870
-LPCTSTR ImperialismApp::DetectImperialismInstallDriveAndSetPathPrefix() {
-  if (field_C4.IsEmpty()) {
+LPCTSTR ImperialismApp::FindInstallDrive() {
+  if (installDrivePrefix.IsEmpty()) {
     char driveIndex = 2;
     while (driveIndex < 0x1a) {
       if (QueryDriveTypeByDriveIndex(driveIndex)) {
         CString volumeName;
         DWORD serial = 0;
         if (QueryVolumeInformationForDriveIndex(driveIndex, &volumeName, &serial) &&
-            strcmp(static_cast<LPCTSTR>(volumeName), g_pRegistryProfileAppName_0063E050) == 0) {
+            strcmp(static_cast<LPCTSTR>(volumeName), g_pRegistryProfileAppName) == 0) {
           char prefix[4];
           prefix[0] = static_cast<char>('A' + driveIndex);
           prefix[1] = ':';
           prefix[2] = '/';
           prefix[3] = '\0';
-          field_C4 = CString(prefix);
+          installDrivePrefix = CString(prefix);
           break;
         }
       }
-      driveIndex = static_cast<char>(driveIndex + 1);
+      ++driveIndex;
     }
   }
-  return static_cast<LPCTSTR>(field_C4);
+  return static_cast<LPCTSTR>(installDrivePrefix);
 }
 
 // FUNCTION: IMPERIALISM 0x004149a0
 BOOL ImperialismApp::LoadLanguageResourcesFromIrgFiles() {
-  CString savedLanguage =
-      GetProfileString(g_pRegistrySettingsSection_0063E040, g_pRegistryLanguageKey_0063E04C, 0);
+  CString savedLanguage = GetProfileString(g_pRegistrySettingsSection, g_pRegistryLanguageKey, 0);
 
   ImperialismCommandLineInfo cmdInfo(&savedLanguage);
   ParseCommandLine(cmdInfo);
 
   long findHandle = -1;
   BOOL haveAnyIrgFile = FALSE;
-  CString dataDir(s_DataDirectoryPath_006942A8);
+  CString dataDir(s_DataDirectoryPath);
   _finddata_t findData;
   {
-    CString searchPattern = dataDir + s_IrgGlobPattern_006942FC;
+    CString searchPattern = dataDir + s_IrgGlobPattern;
     CloseCrtFindHandleIfOpen(findHandle);
     findHandle = _findfirst(searchPattern, &findData);
   }
@@ -589,7 +578,7 @@ BOOL ImperialismApp::LoadLanguageResourcesFromIrgFiles() {
   }
 
   if (!haveAnyIrgFile) {
-    AfxMessageBox(s_NoLanguageFilesMessage_006942B4, 0, 0);
+    AfxMessageBox(s_NoLanguageFilesMessage, 0, 0);
     CloseCrtFindHandleIfOpen(findHandle);
     return FALSE;
   }
@@ -597,7 +586,7 @@ BOOL ImperialismApp::LoadLanguageResourcesFromIrgFiles() {
   // Labels are compared upper-cased (case-insensitive language match).
   savedLanguage.MakeUpper();
   {
-    CString searchPattern = dataDir + s_IrgGlobPattern_006942FC;
+    CString searchPattern = dataDir + s_IrgGlobPattern;
     CloseCrtFindHandleIfOpen(findHandle);
     findHandle = _findfirst(searchPattern, &findData);
   }
@@ -611,29 +600,28 @@ BOOL ImperialismApp::LoadLanguageResourcesFromIrgFiles() {
     languageLabel.MakeUpper();
 
     if (savedLanguage.Compare(languageLabel) == 0) {
-      WriteProfileString(g_pRegistrySettingsSection_0063E040, g_pRegistryLanguageKey_0063E04C,
-                         savedLanguage);
+      WriteProfileString(g_pRegistrySettingsSection, g_pRegistryLanguageKey, savedLanguage);
 
-      LoadStringA(irgModule, 0x1e36, languageLabelCC.GetBufferSetLength(0x21), 0x20);
-      languageLabelCC.ReleaseBuffer(-1);
-      LoadStringA(irgModule, 0x2c6, localizedPictGobNameD0.GetBufferSetLength(0x21), 0x20);
-      localizedPictGobNameD0.ReleaseBuffer(-1);
-      LoadStringA(irgModule, 0x840, field_D4.GetBufferSetLength(0x21), 0x20);
-      field_D4.ReleaseBuffer(-1);
-      LoadStringA(irgModule, 0x297, primaryDataLibNameD8.GetBufferSetLength(0x21), 0x20);
-      primaryDataLibNameD8.ReleaseBuffer(-1);
-      LoadStringA(irgModule, 0x80, field_DC.GetBufferSetLength(0x21), 0x20);
-      field_DC.ReleaseBuffer(-1);
+      LoadStringA(irgModule, 0x1e36, this->languageLabel.GetBufferSetLength(0x21), 0x20);
+      this->languageLabel.ReleaseBuffer(-1);
+      LoadStringA(irgModule, 0x2c6, localizedPictGobName.GetBufferSetLength(0x21), 0x20);
+      localizedPictGobName.ReleaseBuffer(-1);
+      LoadStringA(irgModule, 0x840, assetLibraryName.GetBufferSetLength(0x21), 0x20);
+      assetLibraryName.ReleaseBuffer(-1);
+      LoadStringA(irgModule, 0x297, primaryDataLibName.GetBufferSetLength(0x21), 0x20);
+      primaryDataLibName.ReleaseBuffer(-1);
+      LoadStringA(irgModule, 0x80, soundLibraryName.GetBufferSetLength(0x21), 0x20);
+      soundLibraryName.ReleaseBuffer(-1);
       LoadStringA(irgModule, 0x323, languageCodeString.GetBufferSetLength(0x21), 0x20);
       languageCodeString.ReleaseBuffer(-1);
 
       unsigned char languageCodeByte0 = languageCodeString[0];
       unsigned char languageCodeByte1 = languageCodeString[1];
       unsigned char languageCodeByte2 = languageCodeString[2];
-      languagePackIdE4 = (static_cast<unsigned int>(languageCodeByte2) * 0x100U +
-                          static_cast<unsigned int>(languageCodeByte1)) *
-                             0x100U +
-                         static_cast<unsigned int>(languageCodeByte0);
+      languagePackId = (static_cast<unsigned int>(languageCodeByte2) * 0x100U +
+                        static_cast<unsigned int>(languageCodeByte1)) *
+                           0x100U +
+                       static_cast<unsigned int>(languageCodeByte0);
     }
     FreeLibrary(irgModule);
 
@@ -650,14 +638,14 @@ BOOL ImperialismApp::LoadLanguageResourcesFromIrgFiles() {
 
 // FUNCTION: IMPERIALISM 0x00415090
 int ImperialismApp::ShowAutoResolutionDialogIfNeeded() {
-  int autoResMode = GetProfileInt(g_pRegistrySettingsSection_0063E040,
-                                  g_pRegistryAutoResKey_0063E048, kAutoResPromptSentinel);
+  int autoResMode =
+      GetProfileInt(g_pRegistrySettingsSection, g_pRegistryAutoResKey, kAutoResPromptSentinel);
 
   CString languageOverride;
   ImperialismCommandLineInfo cmdInfo(&languageOverride);
   ParseCommandLine(cmdInfo);
 
-  if (cmdInfo.m_bForceAutoResOff40) {
+  if (cmdInfo.m_bForceAutoResOff) {
     autoResMode = 0;
   }
   if (cmdInfo.m_bForceAutoResOn) {
@@ -665,7 +653,7 @@ int ImperialismApp::ShowAutoResolutionDialogIfNeeded() {
   }
 
   if (cmdInfo.m_bShowSetupDialog || autoResMode == kAutoResPromptSentinel) {
-    TAutoResolutionDialog dialog(nullptr);
+    TAutoResolutionDialog dialog(NULL);
     dialog.PrepareAndCreateModalFromTemplate();
     dialog.autoResolutionCheckState = autoResMode;
     dialog.UpdateData(FALSE);
@@ -673,31 +661,31 @@ int ImperialismApp::ShowAutoResolutionDialogIfNeeded() {
     autoResMode = dialog.autoResolutionCheckState;
   }
 
-  WriteProfileInt(g_pRegistrySettingsSection_0063E040, g_pRegistryAutoResKey_0063E048, autoResMode);
+  WriteProfileInt(g_pRegistrySettingsSection, g_pRegistryAutoResKey, autoResMode);
   return autoResMode;
 }
 
 // FUNCTION: IMPERIALISM 0x004154e0
 UINT ImperialismApp::GetSettingValueFromSettingsSection(LPCTSTR key, int defaultValue) {
-  return GetProfileInt(g_pRegistrySettingsSectionAlt_0063E044, key, defaultValue);
+  return GetProfileInt(g_pRegistrySettingsSectionAlt, key, defaultValue);
 }
 
 // FUNCTION: IMPERIALISM 0x00415510
 BOOL ImperialismApp::WriteSettingValueToSettingsSection(LPCTSTR key, int value) {
-  return WriteProfileInt(g_pRegistrySettingsSectionAlt_0063E044, key, value);
+  return WriteProfileInt(g_pRegistrySettingsSectionAlt, key, value);
 }
 
 // FUNCTION: IMPERIALISM 0x00415580
 BOOL ImperialismApp::SetSettingValueInSettingsSection(LPCTSTR key, LPCTSTR value) {
-  return WriteProfileString(g_pRegistrySettingsSectionAlt_0063E044, key, value);
+  return WriteProfileString(g_pRegistrySettingsSectionAlt, key, value);
 }
 
 // FUNCTION: IMPERIALISM 0x004155b0
 BOOL ImperialismApp::ApplyAutoResolutionModeAndPersist(int mode) {
-  if (appliedAutoResModeC8 != mode) {
-    appliedAutoResModeC8 = mode;
+  if (appliedAutoResMode != mode) {
+    appliedAutoResMode = mode;
     if (mode == 0) {
-      ChangeDisplaySettingsA(nullptr, 0);
+      ChangeDisplaySettingsA(NULL, 0);
     } else {
       DEVMODEA devMode;
       memset(&devMode, 0, sizeof(devMode));
@@ -708,7 +696,7 @@ BOOL ImperialismApp::ApplyAutoResolutionModeAndPersist(int mode) {
       devMode.dmPelsHeight = 0x1e0;
       devMode.dmFields = 0x180000;
 
-      if (EnumDisplaySettingsA(nullptr, modeIndex, &devMode)) {
+      if (EnumDisplaySettingsA(NULL, modeIndex, &devMode)) {
         do {
           if (devMode.dmPelsWidth == 0x280 && devMode.dmBitsPerPel > 7 &&
               devMode.dmPelsHeight == 0x1e0) {
@@ -717,17 +705,16 @@ BOOL ImperialismApp::ApplyAutoResolutionModeAndPersist(int mode) {
             break;
           }
           ++modeIndex;
-        } while (EnumDisplaySettingsA(nullptr, modeIndex, &devMode));
+        } while (EnumDisplaySettingsA(NULL, modeIndex, &devMode));
       }
 
       if (changeResult != 0) {
-        appliedAutoResModeC8 = 0;
+        appliedAutoResMode = 0;
       }
     }
 
-    if (appliedAutoResModeC8 == mode) {
-      WriteProfileInt(g_pRegistrySettingsSection_0063E040, g_pRegistryAutoResKey_0063E048,
-                      appliedAutoResModeC8);
+    if (appliedAutoResMode == mode) {
+      WriteProfileInt(g_pRegistrySettingsSection, g_pRegistryAutoResKey, appliedAutoResMode);
       return TRUE;
     }
     return FALSE;
@@ -737,7 +724,7 @@ BOOL ImperialismApp::ApplyAutoResolutionModeAndPersist(int mode) {
 
 // FUNCTION: IMPERIALISM 0x00415760
 BOOL WarnLowDiskSpaceAndConfirmContinue() {
-  const UINT dirSize = GetWindowsDirectoryA(nullptr, 0);
+  const UINT dirSize = GetWindowsDirectoryA(NULL, 0);
   if (dirSize == 0) {
     return TRUE;
   }
@@ -767,7 +754,7 @@ BOOL WarnLowDiskSpaceAndConfirmContinue() {
   }
   if (getDiskFreeSpaceEx != 0 &&
       getDiskFreeSpaceEx(windowsDirectory, &freeBytesAvailable, &totalBytes, &totalFreeBytes)) {
-    freeMegabytes = (int)(freeBytesAvailable.QuadPart / (1024UL * 1024UL));
+    freeMegabytes = static_cast<int>(freeBytesAvailable.QuadPart / (1024UL * 1024UL));
   } else {
     DWORD sectorsPerCluster = 0;
     DWORD bytesPerSector = 0;
@@ -776,7 +763,7 @@ BOOL WarnLowDiskSpaceAndConfirmContinue() {
     if (GetDiskFreeSpaceA(windowsDirectory, &sectorsPerCluster, &bytesPerSector,
                           &numberOfFreeClusters, &totalClusters)) {
       const DWORD freeBytes = sectorsPerCluster * bytesPerSector * numberOfFreeClusters;
-      freeMegabytes = (int)(freeBytes / (1024UL * 1024UL));
+      freeMegabytes = static_cast<int>(freeBytes / (1024UL * 1024UL));
     }
   }
   if (kernel32 != 0) {
@@ -789,14 +776,14 @@ BOOL WarnLowDiskSpaceAndConfirmContinue() {
   CString templateText;
   CString formattedText;
   CString scratch;
-  if (g_pResourceMgr != nullptr) {
+  if (g_pResourceMgr != NULL) {
     g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&templateText, 0x2763, 0x19);
   }
   scratch.Format(g_szDecimalFormat, freeMegabytes);
   scanBracketExpressions(g_pSimMgr, &formattedText, static_cast<LPCSTR>(templateText),
                          static_cast<LPCSTR>(scratch));
 
-  TLowDiskWarningDialog dialog(nullptr);
+  TLowDiskWarningDialog dialog(NULL);
   dialog.promptText = formattedText;
   if (!dialog.PrepareAndCreateModalFromTemplate()) {
     return FALSE;
@@ -807,10 +794,9 @@ BOOL WarnLowDiskSpaceAndConfirmContinue() {
 
 // FUNCTION: IMPERIALISM 0x005de830
 void ImperialismApp::OnMissionSnooper() {
-  TWindow* window =
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(static_cast<TurnEventId>(0x3a99));
-  if (window == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgrMore_0069B740, 0x327);
+  TWindow* window = g_pAssetMgr->GetDialog(static_cast<TurnEventId>(0x3a99));
+  if (window == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgrMore, 0x327);
   }
 
   TextStyle style;

@@ -1,3 +1,5 @@
+#include "game/nation_domain_types.h"
+#include "game/map_domain_types.h"
 #include "game/ui_screens/TPortZone.h"
 
 #include <new.h>
@@ -13,108 +15,78 @@
 #include "game/military/mapped_flavor_text.h"
 #include "game/mfc.h"
 
-// slot 0x0d — TZone::QueryZoneCapabilityFlagA override.
 // FUNCTION: IMPERIALISM 0x00561660
-bool TPortZone::QueryZoneCapabilityFlagA() {
+bool TPortZone::IsSeaZone() {
   return true;
 }
 
-// slot 0x0e — TZone::QueryPortZoneCapability override.
 // FUNCTION: IMPERIALISM 0x00561680
-bool TPortZone::QueryPortZoneCapability() {
+bool TPortZone::IsPortZone() {
   return true;
 }
 
-// slot 0x0f — TZone::QueryZoneCapabilityFlagC override.
 // FUNCTION: IMPERIALISM 0x005616a0
-bool TPortZone::QueryZoneCapabilityFlagC() {
+bool TPortZone::IsProvincial() {
   return false;
 }
 
 // FUNCTION: IMPERIALISM 0x005616f0
 TPortZone::~TPortZone() {}
 
-// slot 0x00 — GetRuntimeClass override.
-
 IMPLEMENT_DYNCREATE(TPortZone, TZone)
 
-// slot 0x06 — TZone::ReadFrom override.
 // FUNCTION: IMPERIALISM 0x005617f0
 void TPortZone::ReadFrom(TStream* stream) {
   TZone::ReadFrom(stream);
   stream->ReadBytes(&portTileIndex, 2);
 }
 
-// slot 0x05 — TZone::WriteTo override.
 // FUNCTION: IMPERIALISM 0x00561820
 void TPortZone::WriteTo(TStream* stream) {
-  TObject::WriteTo(stream);
-  stream->WriteSharedString(&displayName);
-  stream->WriteBytes(&statusCode04, 2);
-  stream->WriteBytes(&tileOrTerrainId0c, 4);
-  stream->WriteBytes(&seedNationId12, 2);
-  stream->WriteBytes(&activeTileIndex, 2);
-  stream->WriteBytes(&contextOrdinal14, 2);
+  TZone::WriteTo(stream);
   stream->WriteBytes(&portTileIndex, 2);
 }
 
-// slot 0x0a — TZone::NameThyself override.
 // FUNCTION: IMPERIALISM 0x005618b0
-void TPortZone::NameThyself(unsigned char* usedCityFlags,
-                                                               const char* overrideName) {
-  (void)usedCityFlags;
-  (void)overrideName;
+void TPortZone::NameThyself(unsigned char* usedCityFlags, const char* overrideName) {
   short cityIndex = g_pGlobalMapState->terrainStateTable[portTileIndex].cityRecordIndex;
   Province* city = cityIndex == -1 ? 0 : &g_pGlobalMapState->cityScoreTable[cityIndex];
   CString headlineTemplate;
   CString expandedHeadline;
-  g_pSimMgr->GetString(0x275a, statusCode04, &headlineTemplate);
+  g_pSimMgr->GetString(0x275a, statusCode, &headlineTemplate);
   scanBracketExpressions(g_pSimMgr, &expandedHeadline, static_cast<LPCSTR>(headlineTemplate),
-                         static_cast<LPCSTR>(city->cityNameA4));
+                         static_cast<LPCSTR>(city->cityName));
   displayName = expandedHeadline;
 }
 
-// slot 0x07 — TZone::Free override.
 // FUNCTION: IMPERIALISM 0x00561a70
 void TPortZone::Free() {
   if (g_pGlobalMapState != 0) {
     if (activeTileIndex != -1) {
       g_pGlobalMapState->SetMapTileStateByteAndNotifyObserver(activeTileIndex, -1);
     }
-    if (tileOrTerrainId0c != -1) {
-      g_pGlobalMapState->SetMapTileStateByteAndNotifyObserver(static_cast<short>(tileOrTerrainId0c),
+    if (tileOrTerrainId != -1) {
+      g_pGlobalMapState->SetMapTileStateByteAndNotifyObserver(static_cast<short>(tileOrTerrainId),
                                                               -1);
     }
   }
-  if (g_pMapActionContextListHead == this) {
-    g_pMapActionContextListHead = prev18;
-  }
-  if (prev18 != 0) {
-    prev18->next1c = next1c;
-  }
-  if (next1c != 0) {
-    next1c->prev18 = prev18;
-  }
-  next1c = 0;
-  prev18 = 0;
-  delete this;
+  TZone::Free();
 }
 
 // FUNCTION: IMPERIALISM 0x00561b10
-bool TPortZone::QueryZoneCapabilityFlagD(NationSlot nationSlot) {
-  return g_pGlobalMapState->terrainStateTable[portTileIndex].ownerNationTag04 == nationSlot;
+bool TPortZone::IsFriendlyWith(NationSlot nationSlot) {
+  return g_pGlobalMapState->terrainStateTable[portTileIndex].ownerNationTag == nationSlot;
 }
 
 // FUNCTION: IMPERIALISM 0x00561b50
-bool TPortZone::QueryZoneCapabilityFlagE(NationSlot nationSlot) {
-  short ownerNation = g_pGlobalMapState->terrainStateTable[portTileIndex].ownerNationTag04;
-  return g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(ownerNation,
-                                                                              nationSlot);
+bool TPortZone::IsEnemyOf(NationSlot nationSlot) {
+  short ownerNation = g_pGlobalMapState->terrainStateTable[portTileIndex].ownerNationTag;
+  return g_pDiplomacyTurnStateManager->AreInEstablishedWar(ownerNation, nationSlot);
 }
 
 // Returns the signed owner-nation tag for this port's coastal tile.
 // FUNCTION: IMPERIALISM 0x00561bc0
-short TPortZone::GetPortTileFormerOwnerNationSlot() {
+short TPortZone::GetOriginalOwner() {
   return static_cast<short>(
       g_pGlobalMapState->terrainStateTable[portTileIndex].formerOwnerNationTag);
 }
@@ -123,7 +95,7 @@ short TPortZone::GetPortTileFormerOwnerNationSlot() {
 // FUNCTION: IMPERIALISM 0x00561cc0
 TPortZone* FindLastPortZoneInMapActionContextList() {
   TPortZone* lastPort = 0;
-  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prev18) {
+  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prevZone) {
     if (zone->IsKindOf(RUNTIME_CLASS(TPortZone))) {
       lastPort = static_cast<TPortZone*>(zone);
     }
@@ -133,10 +105,10 @@ TPortZone* FindLastPortZoneInMapActionContextList() {
 
 // Finds the preceding port-zone node in the map-action-context chain.
 // FUNCTION: IMPERIALISM 0x00561d80
-TPortZone* TPortZone::FindPreviousPortZone() {
-  TZone* zone = prev18;
+TPortZone* TPortZone::GetPrevPort() {
+  TZone* zone = prevZone;
   while (zone != 0 && !zone->IsKindOf(RUNTIME_CLASS(TPortZone))) {
-    zone = zone->prev18;
+    zone = zone->prevZone;
   }
   return static_cast<TPortZone*>(zone);
 }
@@ -145,59 +117,57 @@ TPortZone* TPortZone::FindPreviousPortZone() {
 bool TPortZone::CanBeTargetOf(TTaskForce* force) {
   bool zoneActive = distanceLevel > 0;
   if (zoneActive && force->location != this) {
-    short ownerNation = g_pGlobalMapState->terrainStateTable[portTileIndex].ownerNationTag04;
+    short ownerNation = g_pGlobalMapState->terrainStateTable[portTileIndex].ownerNationTag;
     if (force->nation == ownerNation ||
-        g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(ownerNation,
-                                                                             force->nation)) {
+        g_pDiplomacyTurnStateManager->AreInEstablishedWar(ownerNation, force->nation)) {
       return true;
     }
   }
   return false;
 }
 
-// slot 0x13 — TZone::FindNearestActiveSeaContextTileFromOffset216 override.
 // FUNCTION: IMPERIALISM 0x00561e40
-short TPortZone::FindNearestActiveSeaContextTileFromOffset216() {
-  short originTile = static_cast<short>(tileOrTerrainId0c);
+short TPortZone::PickPennantIngotTile() {
+  short originTile = tileOrTerrainId;
   HexSpiralSearchState spiral;
-  spiral.row = originTile / 0x6c;
-  spiral.col = originTile % 0x6c;
+  spiral.row = originTile / kStrategicMapColumns;
+  spiral.col = originTile % kStrategicMapColumns;
   spiral.ring = 0;
   spiral.direction = 5;
   spiral.stepInRing = 1;
-  TMapMgr::AdvanceSpiralSearchStateAndStepHexCoordinates(&spiral);
+  TMapMgr::StepSpiral(&spiral);
 
   while (spiral.ring < 10) {
     short candidateTile = -1;
     if (spiral.row >= 0 && spiral.row < 60 && spiral.col >= 0 && spiral.col < 108) {
       candidateTile = static_cast<short>(spiral.col + spiral.row * 108);
     }
-    if (candidateTile >= 0 && candidateTile < 0x1950) {
+    if (candidateTile >= 0 && candidateTile < kStrategicTileCount) {
       TTerrainStateRecord& candidateRecord = g_pGlobalMapState->terrainStateTable[candidateTile];
       TZone* candidateContext = 0;
-      if (candidateRecord.tileActionState16 == kMapTileActionStateAnchor ||
-          candidateRecord.tileActionState16 == kMapTileActionStateDockedFleet) {
-        candidateContext = TZone::GetFirstPortZone();
+      if (candidateRecord.tileActionState == kMapTileActionStateAnchor ||
+          candidateRecord.tileActionState == kMapTileActionStateDockedFleet) {
+        candidateContext = TZone::GetFirstPort();
         while (candidateContext != 0 &&
-               static_cast<short>(candidateContext->tileOrTerrainId0c) != candidateTile &&
+               static_cast<short>(candidateContext->tileOrTerrainId) != candidateTile &&
                candidateContext->activeTileIndex != candidateTile &&
                static_cast<TPortZone*>(candidateContext)->portTileIndex != candidateTile) {
-          candidateContext = candidateContext->GetNextPortZone();
+          candidateContext = candidateContext->GetNextPort();
         }
       } else {
-        short nationCode = static_cast<short>(candidateRecord.ownerNationTag04);
-        if (nationCode >= 0x17) {
+        short nationCode = candidateRecord.ownerNationTag;
+        if (nationCode >= kNationSlotCount) {
           candidateContext = &g_pActiveMapOrderContext->contextArray[nationCode - 0x17];
         }
       }
 
       TZone* expectedContext = primaryNeighbors[0];
-      if (candidateContext == expectedContext && candidateRecord.tileActionState16 == -1) {
+      if (candidateContext == expectedContext && candidateRecord.tileActionState == -1) {
         return candidateTile;
       }
     }
 
-    TMapMgr::AdvanceSpiralSearchStateAndStepHexCoordinates(&spiral);
+    TMapMgr::StepSpiral(&spiral);
   }
 
   return -1;

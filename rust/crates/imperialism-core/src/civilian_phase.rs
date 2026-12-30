@@ -54,19 +54,8 @@ impl GameState {
             }
 
             for resource in tile.edge_resources.into_iter().flatten() {
-                let development = if matches!(
-                    resource,
-                    ResourceKind::Coal
-                        | ResourceKind::Iron
-                        | ResourceKind::Oil
-                        | ResourceKind::Gems
-                        | ResourceKind::Gold
-                ) {
-                    tile.development.extractive.get()
-                } else {
-                    tile.development.surface.get()
-                };
-                let contribution = resource_development_yield(resource, development);
+                let contribution =
+                    resource_development_yield(resource, tile.development.level_for(resource));
                 current[resource] = current[resource].wrapping_add(contribution);
             }
 
@@ -252,17 +241,10 @@ impl GameState {
 
     /// `TZone::HasDiplomaticallyRelatedNationInActiveType3Or4OrderMask`.
     fn sea_zone_allows_port_access(&self, sea_tile: TileId, origin_nation: NationId) -> bool {
-        const SEA_OWNER_BIAS: u8 = 0x17;
-
-        let owner = self.map[sea_tile]
+        let zone = self.map[sea_tile]
             .owner_nation
-            .expect("reachable sea tile must name its ocean context")
-            .get();
-        let zone = OceanZoneId::new(u16::from(
-            owner
-                .checked_sub(SEA_OWNER_BIAS)
-                .expect("sea owner tag must name a base ocean zone"),
-        ));
+            .and_then(TileOwnerTag::ocean_zone)
+            .expect("reachable sea tile must name a base ocean zone");
         let mut active_nations = 0_u32;
         for (&ship_id, ship) in &self.ships {
             if ship.location != zone {
@@ -508,7 +490,7 @@ mod tests {
                 location: OceanZoneId::new(0),
                 nation: hostile,
                 defeated: false,
-                ingot_tile: -1,
+                order_marker: None,
                 flagship: None,
                 ships: [(ShipId::new(0), true)].into_iter().collect(),
             },

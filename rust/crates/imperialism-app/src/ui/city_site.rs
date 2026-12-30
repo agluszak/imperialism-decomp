@@ -1,20 +1,21 @@
 use crate::ui::RetailUiAssets;
-use crate::ui::fill_brackets;
 use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::{RetailTree, retail_text_color, retail_text_style};
+use crate::ui::retail_raster::IndexedRasterExt;
 use crate::ui::retail_resources::ResourceKindRetailResources;
-use crate::ui::session::apply_turn_stop;
+use crate::ui::session::TurnNavigation;
 use crate::ui::strategic_map::{
-    StrategicBaseTerrainCanvas, bind_minimap, bind_strategic_base_terrain,
-    compose_city_site_terrain, strategic_base_terrain_tile_at_cursor, sync_minimap,
+    MapHover, StrategicBaseTerrainCanvas, StrategicTerrainArt, StrategicUnitSprites, bind_minimap,
+    bind_strategic_base_terrain, compose_city_site_terrain, draw_city_site_selection,
+    empty_selection, strategic_base_terrain_tile_at_cursor, sync_minimap,
 };
 use crate::ui::window::{bind_modal_keys, dismiss_on_activate, no_modal, spawn_modal_window};
 use crate::ui::{GameSession, StrategicMapSession};
 use crate::{AppState, RetailAssetsResource};
-use bevy::picking::events::{Click, Pointer};
+use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 use bevy::ui_widgets::Activate;
@@ -83,14 +84,14 @@ impl Plugin for CitySitePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(AppState::CitySite),
-            (enter_city_site, bind_city_site).chain(),
+            (enter_city_site, bind_city_site, bind_site_overlay).chain(),
         )
         .add_systems(
             Update,
             (
-                bind_city_site_intro,
-                bind_new_city_dialog,
-                bind_city_site_notice,
+                bind_city_site_intro.run_if(any_match_filter::<Added<CitySiteIntro>>),
+                bind_new_city_dialog.run_if(any_match_filter::<Added<NewCityDialogRoot>>),
+                bind_city_site_notice.run_if(any_match_filter::<Added<CitySiteNotice>>),
                 sync_city_site_hover.run_if(no_modal),
                 sync_minimap,
             )
@@ -100,6 +101,8 @@ impl Plugin for CitySitePlugin {
 }
 
 fn enter_city_site(mut commands: Commands) {
+    commands.init_resource::<StrategicTerrainArt>();
+    commands.init_resource::<StrategicUnitSprites>();
     let root = commands.spawn_scene(generated::startup_952()).id();
     commands
         .entity(root)
@@ -113,25 +116,35 @@ fn bind_city_site(
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
+    art: Res<StrategicTerrainArt>,
+    mut sprites: ResMut<StrategicUnitSprites>,
 ) {
     let root = *root;
-    bind_city_site_controls(&mut commands, root, &tree, &mut assets);
+    bind_city_site_controls(&mut commands, root, &tree, &assets);
     let origin = map.view.detailed_origin(&session.game);
-    let map_entity =
-        bind_strategic_base_terrain(&mut commands, root, &tree, &mut assets, &session, origin);
+    let map_entity = bind_strategic_base_terrain(
+        &mut commands,
+        root,
+        &tree,
+        &mut assets,
+        &session,
+        &map,
+        &art,
+        &mut sprites,
+    );
     bind_minimap(&mut commands, root, &tree, &mut assets, &session, origin);
     commands
         .entity(map_entity)
         .insert(CitySiteHover::default())
         .observe(on_city_site_map_click);
-    open_city_site_intro(&mut commands);
+    spawn_linger_dialog(&mut commands, CitySiteIntro, AppState::CitySite);
 }
 
 fn bind_city_site_controls(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
-    assets: &mut RetailUiAssets,
+    assets: &RetailAssetsResource,
 ) {
     bind_query_floater_control(commands, root, tree);
     let cancel = tree.find(root, fourcc!("canc"));
@@ -157,23 +170,18 @@ fn bind_city_site_controls(
     );
 }
 
-fn open_city_site_intro(commands: &mut Commands) {
-    spawn_linger_dialog(commands, CitySiteIntro, AppState::CitySite);
-}
-
 fn bind_city_site_intro(
     mut commands: Commands,
-    roots: Query<Entity, Added<CitySiteIntro>>,
+    root: Single<Entity, Added<CitySiteIntro>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    let Ok(root) = roots.single() else {
-        return;
-    };
+    let root = *root;
     let nation = session.active_major_nation();
     let minister = assets.get_string(MINISTER_STRING_GROUP, 2);
-    let mut title = fill_brackets(&assets.get_string(MINISTER_STRING_GROUP, 4), &[&minister]);
+    let mut title =
+        assets.fill_brackets(&assets.get_string(MINISTER_STRING_GROUP, 4), &[&minister]);
     title.push_str("\n\n");
     title.push_str(&assets.get_string(PLACE_CITY_STRING_GROUP, 3));
     let body = assets.get_string(PLACE_CITY_STRING_GROUP, 4);
@@ -185,13 +193,14 @@ fn bind_city_site_intro(
         &title,
         &body,
         Some(CITY_SITE_INTRO_GOLD_PICTURE),
-        Some(city_site_coat_picture(nation)),
-        true,
+        nation,
     );
-    let okay = tree.find(root, OKAY);
-    commands
-        .entity(okay)
-        .remove::<bevy::ui::InteractionDisabled>();
+}
+
+fn bind_site_overlay(mut overlay: Single<(&mut ZIndex, &mut Visibility), With<MapHover>>) {
+    // Retail paints the site outline over terrain and under the unit sprites.
+    *overlay.0 = ZIndex(-1);
+    *overlay.1 = Visibility::Hidden;
 }
 
 fn sync_city_site_hover(
@@ -199,36 +208,40 @@ fn sync_city_site_hover(
     map: Res<StrategicMapSession>,
     retail_assets: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
-    mut maps: Query<(
-        &StrategicBaseTerrainCanvas,
-        &RelativeCursorPosition,
-        &ImageNode,
-        &mut CitySiteHover,
-    )>,
+    art: Res<StrategicTerrainArt>,
+    canvas: Single<(Ref<RelativeCursorPosition>, &ImageNode, &mut CitySiteHover)>,
+    overlay: Single<(&ImageNode, &mut Visibility), With<MapHover>>,
 ) {
+    let (cursor, terrain, mut hover) = canvas.into_inner();
+    let redraw_terrain = hover.is_added() || session.is_changed() || map.is_changed();
+    if !redraw_terrain && !cursor.is_changed() {
+        return;
+    }
+    let (outline, mut visibility) = overlay.into_inner();
     let nation = session.active_major_nation();
     let origin = map.view.detailed_origin(&session.game);
-    for (canvas, cursor, image_node, mut hover) in &mut maps {
-        let tile = strategic_base_terrain_tile_at_cursor(&session.game, origin, cursor);
-        if hover.0 == tile && !session.is_changed() && !map.is_changed() {
-            continue;
-        }
-        hover.0 = tile;
-        let highlighted =
-            tile.filter(|&tile| highlights_city_site_candidate(&session.game, nation, tile));
-        let image = compose_city_site_terrain(
-            &session.game,
-            origin,
-            canvas,
-            nation,
-            highlighted,
-            retail_assets.assets().default_dib_palette(),
-        );
-        let Some(mut existing) = images.get_mut(&image_node.image) else {
-            continue;
-        };
-        *existing = image;
+    let palette = retail_assets.default_dib_palette();
+    if redraw_terrain {
+        *images.get_mut(&terrain.image).expect("bound city terrain") =
+            compose_city_site_terrain(&session.game, origin, &art, palette);
     }
+
+    let highlighted = strategic_base_terrain_tile_at_cursor(&session.game, origin, &cursor)
+        .filter(|&tile| highlights_city_site_candidate(&session.game, nation, tile));
+    if hover.0 == highlighted && !redraw_terrain {
+        return;
+    }
+    hover.0 = highlighted;
+    let Some(tile) = highlighted else {
+        visibility.set_if_neq(Visibility::Hidden);
+        return;
+    };
+
+    let mut surface = empty_selection();
+    draw_city_site_selection(&session.game, origin, nation, tile, &mut surface);
+    *images.get_mut(&outline.image).expect("bound city outline") =
+        surface.to_keyed_image(palette, 0);
+    visibility.set_if_neq(Visibility::Inherited);
 }
 
 fn highlights_city_site_candidate(state: &GameState, nation: MajorNationId, tile: TileId) -> bool {
@@ -242,12 +255,12 @@ fn highlights_city_site_candidate(state: &GameState, nation: MajorNationId, tile
 }
 
 fn on_city_site_map_click(
-    click: On<Pointer<Click>>,
+    click: On<PointerClick>,
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     maps: Query<&RelativeCursorPosition, With<StrategicBaseTerrainCanvas>>,
     mut commands: Commands,
-    assets: RetailUiAssets,
+    assets: Res<RetailAssetsResource>,
 ) {
     let cursor = maps
         .get(click.entity)
@@ -279,16 +292,14 @@ fn open_city_site_notice(commands: &mut Commands, body: String) {
 
 fn bind_new_city_dialog(
     mut commands: Commands,
-    dialogs: Query<(Entity, &NewCityDialogRoot), Added<NewCityDialogRoot>>,
+    dialog: Single<(Entity, &NewCityDialogRoot), Added<NewCityDialogRoot>>,
     tree: RetailTree,
     mut nodes: Query<&mut Node>,
     mut pictures: Query<&mut ImageNode>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    let Ok((root, dialog)) = dialogs.single() else {
-        return;
-    };
+    let (root, dialog) = dialog.into_inner();
     let report = capital_site_report(&session.game, dialog.0);
     stuff_new_city_dialog(
         &mut commands,
@@ -360,7 +371,7 @@ fn stuff_new_city_dialog(
         title,
         0x5c,
     );
-    let summary = fill_brackets(
+    let summary = assets.fill_brackets(
         &assets.get_string(PLACE_CITY_STRING_GROUP, 5),
         &[
             &report.sustainable_population.to_string(),
@@ -421,25 +432,22 @@ fn numbered_resource_item_scene(x: i32, y: i32, icon: Handle<Image>, count: i16)
             height: px(RESOURCE_ITEM_HEIGHT),
         }
         Children [
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0), top: px(0), width: px(31), height: px(23),
-                }
-                template(move |_context| Ok(ImageNode::new(icon.clone())))
-                Pickable::IGNORE
-            ),
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0), top: px(RESOURCE_ITEM_HEIGHT - 12),
-                    width: px(RESOURCE_ITEM_WIDTH), height: px(12),
-                }
-                template(move |_context| Ok(Text::new(count.to_string())))
-                retail_text_style(3, 0, 9, -1)
-                retail_text_color(0)
-                Pickable::IGNORE
-            )
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0), top: px(0), width: px(31), height: px(23),
+            }
+            template(move |_context| Ok(ImageNode::new(icon.clone())))
+            Pickable::IGNORE
+            --
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0), top: px(RESOURCE_ITEM_HEIGHT - 12),
+                width: px(RESOURCE_ITEM_WIDTH), height: px(12),
+            }
+            template(move |_context| Ok(Text::new(count.to_string())))
+            @retail_text_style(3, 0, 9, -1)
+            @retail_text_color(0)
+            Pickable::IGNORE
         ]
     }
 }
@@ -451,14 +459,12 @@ fn new_city_extra_height(visible: i16) -> i32 {
 
 fn bind_city_site_notice(
     mut commands: Commands,
-    notices: Query<(Entity, &CitySiteNotice), Added<CitySiteNotice>>,
+    notice: Single<(Entity, &CitySiteNotice), Added<CitySiteNotice>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    let Ok((root, notice)) = notices.single() else {
-        return;
-    };
+    let (root, notice) = notice.into_inner();
     let nation = session.active_major_nation();
     stuff_minister_dialog(
         &mut commands,
@@ -468,23 +474,21 @@ fn bind_city_site_notice(
         "",
         &notice.0,
         None,
-        Some(city_site_coat_picture(nation)),
-        true,
+        nation,
     );
-    let okay = tree.find(root, OKAY);
-    commands
-        .entity(okay)
-        .remove::<bevy::ui::InteractionDisabled>();
 }
 
 fn on_new_city_activate(
     _activate: On<Activate>,
     dialog: Single<&NewCityDialogRoot>,
     mut session: ResMut<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
+    if navigation.is_leaving_screen() {
+        return;
+    }
     let stop = confirm_capital_site(&mut session.game, dialog.0);
-    apply_turn_stop(stop, &mut next_state);
+    navigation.apply(&mut session.game, stop);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -496,8 +500,7 @@ fn stuff_minister_dialog(
     title: &str,
     body: &str,
     gold_picture: Option<PictureId>,
-    coat_picture: Option<PictureId>,
-    hide_cancel: bool,
+    nation: MajorNationId,
 ) {
     let linger = bind_linger_dialog(commands, root, tree);
     if let Some(picture) = gold_picture {
@@ -506,18 +509,15 @@ fn stuff_minister_dialog(
             .entity(tree.find(root, fourcc!("DLOG")))
             .insert(ImageNode::new(gold));
     }
-    if let Some(picture) = coat_picture {
-        commands
-            .entity(linger.coat)
-            .insert(ImageNode::new(assets.picture(picture)));
-    } else {
-        commands.entity(linger.coat).insert(Visibility::Hidden);
-    }
+    commands.entity(linger.coat).insert(ImageNode::new(
+        assets.picture(city_site_coat_picture(nation)),
+    ));
     linger.set_title(commands, assets, retail_lines(title));
     linger.set_body(commands, assets, retail_lines(body));
-    if hide_cancel {
-        commands.entity(linger.cancel).insert(Visibility::Hidden);
-    }
+    commands.entity(linger.cancel).insert(Visibility::Hidden);
+    commands
+        .entity(linger.okay)
+        .remove::<bevy::ui::InteractionDisabled>();
 }
 
 fn set_text(
@@ -559,4 +559,94 @@ fn commodity_icon(assets: &mut RetailUiAssets, resource: ResourceKind) -> Handle
 
 fn retail_lines(text: &str) -> String {
     text.replace('\r', "\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::test_support;
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn city_hover_paints_the_bound_outline_and_leaves_terrain_intact() -> anyhow::Result<()> {
+        let mut app = test_support::retail_app(AppState::CitySite)?;
+        let game = test_support::beginning_of_game();
+        let nation = MajorNationId::from_nation(game.turn().active_nation).unwrap();
+        let origin = TileId::all()
+            .find(|&tile| highlights_city_site_candidate(&game, nation, tile))
+            .expect("fixture contains a valid coastal site");
+        crate::ui::insert_game_session_world(app.world_mut(), game);
+        app.insert_resource(StrategicMapSession::from_origin(origin))
+            .add_plugins(CitySitePlugin);
+        app.update();
+        let intro = app
+            .world_mut()
+            .query_filtered::<Entity, With<CitySiteIntro>>()
+            .single(app.world())?;
+        app.world_mut().despawn(intro);
+        app.update();
+
+        let canvas = app
+            .world_mut()
+            .query_filtered::<Entity, With<CitySiteHover>>()
+            .single(app.world())?;
+        let overlay = app
+            .world_mut()
+            .query_filtered::<Entity, With<MapHover>>()
+            .single(app.world())?;
+        let pixels = |world: &World, entity: Entity| {
+            let node = world.get::<ImageNode>(entity).unwrap();
+            world
+                .resource::<Assets<Image>>()
+                .get(&node.image)
+                .unwrap()
+                .data
+                .clone()
+                .unwrap()
+        };
+        let terrain = pixels(app.world(), canvas);
+        assert_eq!(
+            app.world().get::<Visibility>(overlay),
+            Some(&Visibility::Hidden)
+        );
+
+        // This position is in the origin tile on both even and staggered rows.
+        *app.world_mut()
+            .get_mut::<RelativeCursorPosition>(canvas)
+            .unwrap() = RelativeCursorPosition {
+            cursor_over: true,
+            normalized: Some(Vec2::new(-0.41, -0.43)),
+        };
+        app.update();
+        assert_eq!(
+            app.world().get::<CitySiteHover>(canvas).unwrap().0,
+            Some(origin)
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(overlay),
+            Some(&Visibility::Inherited)
+        );
+        assert!(
+            pixels(app.world(), overlay)
+                .chunks_exact(4)
+                .any(|pixel| pixel[3] != 0)
+        );
+        assert_eq!(pixels(app.world(), canvas), terrain);
+
+        let last_draw = app.world().resource_ref::<Assets<Image>>().last_changed();
+        app.world_mut()
+            .get_mut::<RelativeCursorPosition>(canvas)
+            .unwrap()
+            .cursor_over = false;
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(overlay),
+            Some(&Visibility::Hidden)
+        );
+        assert_eq!(
+            app.world().resource_ref::<Assets<Image>>().last_changed(),
+            last_draw
+        );
+        Ok(())
+    }
 }

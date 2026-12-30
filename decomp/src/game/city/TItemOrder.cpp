@@ -12,7 +12,7 @@ IMPLEMENT_DYNCREATE(TItemOrder, TProductionOrder)
 void TItemOrder::IItemOrder(TCity* city, short outputResourceType, short primaryInputResource,
                             short secondaryInputResource, short productionSlotIndex) {
   TProductionOrder::IProductionOrder(city, outputResourceType);
-  requestedQuantity4c = 0;
+  requestedQuantity = 0;
   primaryInputResourceId = primaryInputResource;
   secondaryInputResourceId = secondaryInputResource;
   productionSlot = productionSlotIndex;
@@ -21,17 +21,17 @@ void TItemOrder::IItemOrder(TCity* city, short outputResourceType, short primary
 // FUNCTION: IMPERIALISM 0x004b5310
 short TItemOrder::MaxOrder() {
   short currentQuantity = quantity;
-  short workforceLimit = static_cast<short>(productionSummary->strength / 2 + currentQuantity);
+  short workforceLimit = productionSummary->strength / 2 + currentQuantity;
   short productionLimit =
       static_cast<short>(ownerCity->productionAccum[productionSlot] + currentQuantity);
   short resourceLimit = static_cast<short>(trackingSlots[primaryInputResourceId] +
-                                           ownerCity->CityStockByType(primaryInputResourceId));
+                                           ownerCity->stockByType[primaryInputResourceId]);
 
   if (secondaryInputResourceId < 0) {
-    resourceLimit = static_cast<short>(resourceLimit / 2);
+    resourceLimit /= 2;
   } else {
     short secondaryLimit = static_cast<short>(trackingSlots[secondaryInputResourceId] +
-                                              ownerCity->CityStockByType(secondaryInputResourceId));
+                                              ownerCity->stockByType[secondaryInputResourceId]);
     if (secondaryLimit < resourceLimit) {
       resourceLimit = secondaryLimit;
     }
@@ -52,54 +52,54 @@ short TItemOrder::MaxOrder() {
 
 // FUNCTION: IMPERIALISM 0x004b53d0
 bool TItemOrder::SetQuantity(short quantity) {
-  short delta = static_cast<short>(quantity - this->quantity);
+  short delta = quantity - this->quantity;
   if (quantity > MaxOrder() || quantity < 0) {
     return false;
   }
   this->quantity = quantity;
-  requestedQuantity4c = quantity;
+  requestedQuantity = quantity;
 
   short primaryChange;
   if (secondaryInputResourceId < 0) {
     primaryChange = static_cast<short>(delta * 2);
-    ownerCity->CityStockByType(primaryInputResourceId) =
-        static_cast<short>(ownerCity->CityStockByType(primaryInputResourceId) - primaryChange);
+    ownerCity->stockByType[primaryInputResourceId] =
+        static_cast<short>(ownerCity->stockByType[primaryInputResourceId] - primaryChange);
     ownerCity->VerifyStocks();
     trackingSlots[primaryInputResourceId] =
         static_cast<short>(trackingSlots[primaryInputResourceId] + primaryChange);
   } else {
-    ownerCity->CityStockByType(primaryInputResourceId) =
-        static_cast<short>(ownerCity->CityStockByType(primaryInputResourceId) - delta);
+    ownerCity->stockByType[primaryInputResourceId] =
+        static_cast<short>(ownerCity->stockByType[primaryInputResourceId] - delta);
     ownerCity->VerifyStocks();
     trackingSlots[primaryInputResourceId] =
         static_cast<short>(trackingSlots[primaryInputResourceId] + delta);
 
-    ownerCity->CityStockByType(secondaryInputResourceId) =
-        static_cast<short>(ownerCity->CityStockByType(secondaryInputResourceId) - delta);
+    ownerCity->stockByType[secondaryInputResourceId] =
+        static_cast<short>(ownerCity->stockByType[secondaryInputResourceId] - delta);
     ownerCity->VerifyStocks();
     trackingSlots[secondaryInputResourceId] =
         static_cast<short>(trackingSlots[secondaryInputResourceId] + delta);
   }
 
-  short workforceChange = static_cast<short>(delta * 2);
+  short workforceChange = delta * 2;
   productionSummary->strength = static_cast<short>(productionSummary->strength - workforceChange);
   reservedWorkforce = static_cast<short>(reservedWorkforce + workforceChange);
   ownerCity->productionAccum[productionSlot] =
       static_cast<short>(ownerCity->productionAccum[productionSlot] - delta);
-  g_pViewMgr->RefreshCityProductionUi();
+  g_pViewMgr->UpdateCityScreen();
   return true;
 }
 
 // FUNCTION: IMPERIALISM 0x004b5510
 void TItemOrder::FillOrderSheet(OrderSheet* orderSheet, short quantity) {
-  this->ResetOrderSheet(orderSheet);
-  if (this->secondaryInputResourceId >= 0) {
-    orderSheet->ForResourceCode(this->primaryInputResourceId) = quantity;
-    orderSheet->ForResourceCode(this->secondaryInputResourceId) = quantity;
-    orderSheet->slotByResourceCode[0x3d] = static_cast<short>(quantity * 2);
+  ResetOrderSheet(orderSheet);
+  if (secondaryInputResourceId >= 0) {
+    orderSheet->ForResourceCode(primaryInputResourceId) = quantity;
+    orderSheet->ForResourceCode(secondaryInputResourceId) = quantity;
+    orderSheet->slotByResourceCode[61] = static_cast<short>(quantity * 2);
   } else {
-    orderSheet->ForResourceCode(this->primaryInputResourceId) = static_cast<short>(quantity * 2);
-    orderSheet->slotByResourceCode[0x3d] = static_cast<short>(quantity * 2);
+    orderSheet->ForResourceCode(primaryInputResourceId) = static_cast<short>(quantity * 2);
+    orderSheet->slotByResourceCode[61] = static_cast<short>(quantity * 2);
   }
 }
 
@@ -107,10 +107,10 @@ void TItemOrder::FillOrderSheet(OrderSheet* orderSheet, short quantity) {
 void TItemOrder::Produce() {
   ownerCity->productionAccum[productionSlot] =
       static_cast<short>(ownerCity->productionAccum[productionSlot] + quantity);
-  ownerCity->CityStockByType(resourceTypeIndex) =
-      static_cast<short>(ownerCity->CityStockByType(resourceTypeIndex) + quantity);
+  ownerCity->stockByType[resourceTypeIndex] =
+      static_cast<short>(ownerCity->stockByType[resourceTypeIndex] + quantity);
   ownerCity->VerifyStocks();
-  ownerCity->rollingItemProductionScore78 += quantity;
+  ownerCity->rollingItemProductionScore += quantity;
   trackingSlots[primaryInputResourceId] = 0;
   if (secondaryInputResourceId >= 0) {
     trackingSlots[secondaryInputResourceId] = 0;
@@ -122,11 +122,11 @@ void TItemOrder::Produce() {
 // FUNCTION: IMPERIALISM 0x004b5620
 void TItemOrder::Restock() {
   short maxOrder = MaxOrder();
-  short savedRequestedQuantity = requestedQuantity4c;
+  short savedRequestedQuantity = requestedQuantity;
   quantity = 0;
   if (maxOrder < savedRequestedQuantity && limitingConstraint == kProductionOrderLimitResources) {
     SetQuantity(maxOrder);
-    requestedQuantity4c = savedRequestedQuantity;
+    requestedQuantity = savedRequestedQuantity;
   } else {
     SetQuantity(savedRequestedQuantity);
   }
@@ -135,7 +135,7 @@ void TItemOrder::Restock() {
 // FUNCTION: IMPERIALISM 0x004b5670
 void TItemOrder::WriteTo(TStream* stream) {
   TProductionOrder::WriteTo(stream);
-  stream->WriteBytes(&requestedQuantity4c, 2);
+  stream->WriteBytes(&requestedQuantity, 2);
   stream->WriteBytes(&primaryInputResourceId, 2);
   stream->WriteBytes(&secondaryInputResourceId, 2);
   stream->WriteBytes(&productionSlot, 2);
@@ -144,7 +144,7 @@ void TItemOrder::WriteTo(TStream* stream) {
 // FUNCTION: IMPERIALISM 0x004b5710
 void TItemOrder::ReadFrom(TStream* stream) {
   TProductionOrder::ReadFrom(stream);
-  stream->ReadBytes(&requestedQuantity4c, 2);
+  stream->ReadBytes(&requestedQuantity, 2);
   stream->ReadBytes(&primaryInputResourceId, 2);
   stream->ReadBytes(&secondaryInputResourceId, 2);
   stream->ReadBytes(&productionSlot, 2);

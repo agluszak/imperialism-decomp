@@ -19,12 +19,7 @@
 IMPLEMENT_DYNCREATE(TBuildingConstructionView, TPicture)
 
 // FUNCTION: IMPERIALISM 0x004c9e30
-TBuildingConstructionView::TBuildingConstructionView()
-    : TPicture(), city90(0), productionView98(0) {}
-
-// No own destructor: the original's 0x004c9e90 is an ILT thunk to the base's
-// ~TPicture (0x0048f250), so this class inherits it. The scalar deleting destructor above is what
-// the vtable slot holds.
+TBuildingConstructionView::TBuildingConstructionView() : TPicture(), city(0), productionView(0) {}
 
 // FUNCTION: IMPERIALISM 0x004c9eb0
 void TBuildingConstructionView::StuffValues(short buildingSlotId, TCity* city,
@@ -43,43 +38,43 @@ void TBuildingConstructionView::StuffValues(short buildingSlotId, TCity* city,
   CString capTemplate;
   CString scratch;
 
-  this->city90 = city;
-  this->buildingSlotId94 = buildingSlotId;
-  this->productionView98 = productionView;
+  this->city = city;
+  this->buildingSlotId = buildingSlotId;
+  this->productionView = productionView;
 
   city->GetMaxBuildingCapacity(buildingSlotId);
-  this->SetPictureRsrcID(static_cast<short>((buildingSlotId + 0x73a) * 5), 1);
+  SetPictureRsrcID(static_cast<short>((buildingSlotId + 0x73a) * 5), 1);
 
   if (buildingSlotId == 0xb) {
     city->BuildPowerPlant(false);
   } else {
-    city->cityStockLumber =
-        static_cast<short>(city->cityStockLumber + city->GetBuildingType(buildingSlotId));
+    city->stockByType[kResourceLumber] = static_cast<short>(city->stockByType[kResourceLumber] +
+                                                            city->GetBuildingType(buildingSlotId));
     city->VerifyStocks();
-    city->cityStockSteel =
-        static_cast<short>(city->cityStockSteel + city->GetBuildingType(buildingSlotId));
+    city->stockByType[kResourceSteel] = static_cast<short>(city->stockByType[kResourceSteel] +
+                                                           city->GetBuildingType(buildingSlotId));
     city->VerifyStocks();
   }
 
-  switch (this->buildingSlotId94) {
+  switch (this->buildingSlotId) {
   case 0:
   case 2:
   case 4:
   case 6:
-    this->formatMode96 = 2;
+    formatMode = 2;
     break;
   case 1:
   case 3:
   case 5:
-    this->formatMode96 = 1;
+    formatMode = 1;
     break;
   }
 
   // 'tex1' — headline text (string group buildingSlotId + 0x2422).
   BuildUiTextStyleDescriptor(&style.desc, 0, 0xa, 0x2b67);
   TStaticText* tex1 =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('t', 'e', 'x', '1')));
-  if (tex1 == nullptr) {
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('t', 'e', 'x', '1')));
+  if (tex1 == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0x47b);
   }
   tex1->InstallTextStyle(style.desc, 0);
@@ -88,27 +83,27 @@ void TBuildingConstructionView::StuffValues(short buildingSlotId, TCity* city,
 
   // 'tex2' — sub text. Retail passes the low word of the third argument as the group.
   TStaticText* tex2 =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('t', 'e', 'x', '2')));
-  if (tex2 == nullptr) {
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('t', 'e', 'x', '2')));
+  if (tex2 == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0x481);
   }
   tex2->InstallTextStyle(style.desc, 0);
   tex2->SetJustification(-2, false);
-  tex2->SetTextWithStrListID(static_cast<short>(reinterpret_cast<int>(productionView98)), 2,
-                                  true);
+  tex2->SetTextWithStrListID(static_cast<short>(reinterpret_cast<int>(this->productionView)), 2,
+                             true);
   if (buildingSlotId == 0xb) {
     CRect tex2Bounds;
-    tex2->QueryBounds(&tex2Bounds);
-    tex2Bounds.top = tex2Bounds.top + 5;
-    tex2Bounds.bottom = tex2Bounds.bottom + 5;
-    tex2->ApplyBounds(&tex2Bounds, true);
+    tex2->GetFrame(&tex2Bounds);
+    tex2Bounds.top += 5;
+    tex2Bounds.bottom += 5;
+    tex2->SetFrame(&tex2Bounds, true);
   }
 
   // 'name' — localized building title (string group 0x2719, indexed by slot).
   BuildUiTextStyleDescriptor(&style.desc, 0, 0xc, 0x2b67);
   TStaticText* nameCtrl =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('n', 'a', 'm', 'e')));
-  if (nameCtrl == nullptr) {
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('n', 'a', 'm', 'e')));
+  if (nameCtrl == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0x493);
   }
   nameCtrl->InstallTextStyle(style.desc, 0);
@@ -118,8 +113,8 @@ void TBuildingConstructionView::StuffValues(short buildingSlotId, TCity* city,
 
   // 'cost' — localized cost label (string group 0x2738, index 0x14).
   TStaticText* costCtrl =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('c', 'o', 's', 't')));
-  if (costCtrl == nullptr) {
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('c', 'o', 's', 't')));
+  if (costCtrl == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0x49a);
   }
   costCtrl->InstallTextStyle(style.desc, 0);
@@ -128,8 +123,8 @@ void TBuildingConstructionView::StuffValues(short buildingSlotId, TCity* city,
   costCtrl->SetTextAndMaybeRefresh(&textBuffer, false);
 
   TStaticText* capTCtrl =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('c', 'a', 'p', 'T')));
-  short slot = this->buildingSlotId94;
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('c', 'a', 'p', 'T')));
+  short slot = this->buildingSlotId;
   if (slot == 0 || slot == 2 || slot == 4 || slot == 6) {
     capValue.Format(g_szDecimalFormat, 2);
   } else if (slot == 0xb) {
@@ -146,8 +141,8 @@ void TBuildingConstructionView::StuffValues(short buildingSlotId, TCity* city,
 
   // 'or  ' — connective label, hidden except for slots 0/3/4 where it is repositioned.
   TStaticText* orCtrl =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('o', 'r', ' ', ' ')));
-  if (orCtrl == nullptr) {
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('o', 'r', ' ', ' ')));
+  if (orCtrl == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0x4b7);
   }
   if (slot != 0 && slot != 4 && slot != 3) {
@@ -159,7 +154,7 @@ void TBuildingConstructionView::StuffValues(short buildingSlotId, TCity* city,
     orCtrl->SetTextAndMaybeRefresh(&textBuffer, false);
 
     CRect orBounds;
-    orCtrl->QueryBounds(&orBounds);
+    orCtrl->GetFrame(&orBounds);
     short width = static_cast<short>(orBounds.right - orBounds.left);
     short height = static_cast<short>(orBounds.bottom - orBounds.top);
     short offset = 0;
@@ -173,14 +168,14 @@ void TBuildingConstructionView::StuffValues(short buildingSlotId, TCity* city,
     orBounds.left = offset;
     orBounds.right = offset + width;
     orBounds.bottom = orBounds.top + height;
-    orCtrl->ApplyBounds(&orBounds, false);
+    orCtrl->SetFrame(&orBounds, false);
     orCtrl->Show(1, 0);
   }
 
   // 'warn' — warning text, filled in by the eligibility branch below.
   TStaticText* warnCtrl =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('w', 'a', 'r', 'n')));
-  if (warnCtrl == nullptr) {
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('w', 'a', 'r', 'n')));
+  if (warnCtrl == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0x4d6);
   }
 
@@ -188,14 +183,14 @@ void TBuildingConstructionView::StuffValues(short buildingSlotId, TCity* city,
   if (slot == 0xb) {
     // Power-plant slot: eligible if the owner can afford the 5000 cost; show it in 'buck'.
     CString buckCost;
-    TGreatPower* owner = city->ownerNationAc;
-    int availableBudget = owner->treasuryValue10 + owner->diplomacyBudgetBase / 100;
+    TGreatPower* owner = city->ownerNation;
+    int availableBudget = owner->treasuryValue + owner->diplomacyBudgetBase / 100;
     if (availableBudget < 0) {
       availableBudget = 0;
     }
     eligible = availableBudget >= 0x1388;
     TStaticText* buckCtrl =
-        static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('b', 'u', 'c', 'k')));
+        static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('b', 'u', 'c', 'k')));
     buckCtrl->AssertValid();
     buckCtrl->Show(1, 0);
     buckCtrl->InstallTextStyle(style.desc, 0);
@@ -205,19 +200,19 @@ void TBuildingConstructionView::StuffValues(short buildingSlotId, TCity* city,
   } else {
     // Other slots: eligible if the pending order can be raised to the missing capacity.
     TProductionOrder* order = city->trailingOrderSlots[slot + 2];
-    if (order == nullptr) {
+    if (order == NULL) {
       FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0x4e8);
     }
     short originalQuantity = order->quantity;
-    short buildingType = static_cast<short>(city->GetBuildingType(slot));
-    short needed = static_cast<short>(city->GetMaxBuildingCapacity(slot) - buildingType);
+    short buildingType = city->GetBuildingType(slot);
+    short needed = city->GetMaxBuildingCapacity(slot) - buildingType;
     eligible = order->SetQuantity(needed);
     order->SetQuantity(originalQuantity);
   }
 
   // 'okay' — enabled only when eligible; otherwise show the warning + expansion prompt.
   TPictureButton* okButton =
-      static_cast<TPictureButton*>(ResolveControlByTag(IMPERIALISM_FOURCC('o', 'k', 'a', 'y')));
+      static_cast<TPictureButton*>(FindSubView(IMPERIALISM_FOURCC('o', 'k', 'a', 'y')));
   okButton->AssertValid();
   if (!eligible) {
     BuildUiTextStyleDescriptor(&style.desc, 0, 0xc, 0x2b69);
@@ -230,30 +225,29 @@ void TBuildingConstructionView::StuffValues(short buildingSlotId, TCity* city,
     okButton->ViewEnable(0, 0);
   } else {
     warnCtrl->Show(0, 0);
-    okButton->timingWord92 = 0xbc7;
+    okButton->clickSoundId = 0xbc7;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004ca8f0
 void TBuildingConstructionView::DoClosingAction(unsigned long dialogActionTag) {
-  if (buildingSlotId94 != 0xb) {
-    TProductionOrder* order = city90->trailingOrderSlots[buildingSlotId94 + 2];
+  if (buildingSlotId != 0xb) {
+    TProductionOrder* order = city->trailingOrderSlots[buildingSlotId + 2];
     if (order == 0) {
       FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", 0x519);
     }
     if (dialogActionTag == kControlTagOkay) { // 'okay'
-      short previousBuildingType = static_cast<short>(city90->GetBuildingType(buildingSlotId94));
-      order->SetQuantity(static_cast<short>(city90->GetMaxBuildingCapacity(buildingSlotId94) -
-                                            previousBuildingType));
+      short previousBuildingType = city->GetBuildingType(buildingSlotId);
+      order->SetQuantity(
+          static_cast<short>(city->GetMaxBuildingCapacity(buildingSlotId) - previousBuildingType));
     } else if (order->quantity > 0) {
       order->SetQuantity(0);
     }
   } else if (dialogActionTag == kControlTagOkay) { // 'okay'
-    city90->BuildPowerPlant(true);
+    city->BuildPowerPlant(true);
   }
 
-  productionView98->SetBuildingPicture(
-      buildingSlotId94, static_cast<short>(city90->GetBuildingType(buildingSlotId94)));
-  productionView98->UpdateToolbar();
-  productionView98->RefreshControl();
+  productionView->SetBuildingPicture(buildingSlotId, city->GetBuildingType(buildingSlotId));
+  productionView->UpdateToolbar();
+  productionView->RefreshControl();
 }

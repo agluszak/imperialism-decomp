@@ -34,14 +34,13 @@ void TTextList::AddEntry(char* entryText) {
 
 // FUNCTION: IMPERIALISM 0x0057acc0
 void TTextList::Draw(RECT* rectBuffer) {
-  (void)rectBuffer;
 
   COLORREF styleFlags1 = 0;
   COLORREF styleFlags2 = 0;
   ResolveUiThemeColor(0x2b6c, &styleFlags1);
   ResolveUiThemeColor(0x2b6a, &styleFlags2);
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xe, 0x2b6c);
+  ApplyTextStyle(0, 0xe, 0x2b6c);
 
   short currentY = 0;
   if (itemHeight + currentY < frameHeight) {
@@ -61,10 +60,10 @@ void TTextList::Draw(RECT* rectBuffer) {
         rect.right = frameWidth;
         rect.bottom = currentY + itemHeight;
 
-        FillRectWithQuickDrawBrushAndContextOffset(&rect);
+        FillContextRect(&rect);
       }
 
-      short textWidth = MeasureTextExtentWithCachedQuickDrawStyle(&tempString);
+      short textWidth = MeasureText(&tempString);
       short textX = static_cast<short>(frameWidth / 2) - static_cast<short>(textWidth / 2);
 
       SetQuickDrawColorAndSyncGlobals(styleFlags2);
@@ -89,8 +88,6 @@ void TTextList::Draw(RECT* rectBuffer) {
 
 // FUNCTION: IMPERIALISM 0x0057af20
 void TTextList::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) {
-  (void)event;
-  (void)origin;
 
   int index = (point.y / itemHeight) + scrollOffset;
   if (index < totalItems) {
@@ -99,7 +96,7 @@ void TTextList::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origi
     RefreshControl(); // slot 0x39 (was facade OnSelectionChangeSlotE4)
 
     CRect rect;
-    QueryBounds(&rect); // slot 0x4b (was facade GetRectSlot12C)
+    GetFrame(&rect); // slot 0x4b (was facade GetRectSlot12C)
 
     RECT localRect;
     CopyRect(&localRect, &rect);

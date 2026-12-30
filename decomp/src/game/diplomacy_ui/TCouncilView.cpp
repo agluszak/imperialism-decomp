@@ -46,9 +46,9 @@ IMPLEMENT_DYNCREATE(TCouncilView, TDiplomacyMapView)
 
 // FUNCTION: IMPERIALISM 0x004fba70
 void TCouncilView::DoPostCreate(int arg) {
-  this->TView::DoPostCreate(arg);
+  TView::DoPostCreate(arg);
 
-  interactionModeAt94 = 5;
+  interactionMode = 5;
   tickerSlots[0] = 0;
   tickerSlots[1] = 0;
   tickerSlots[2] = 0;
@@ -60,10 +60,9 @@ void TCouncilView::DoPostCreate(int arg) {
   tickerSlots[8] = 0;
   tickerSlots[9] = 0;
 
-  this->BuildDiplomacyNationOverlayGeometryAndHitMasks();
+  CreateDrawGeometries();
 
-  TDropShadowText* titleControl =
-      static_cast<TDropShadowText*>(this->ResolveControlByTag(kControlTagTitl));
+  TDropShadowText* titleControl = static_cast<TDropShadowText*>(FindSubView(kControlTagTitl));
   titleControl->AssertValid();
   ApplyUiTextStyleAndThemeFlags(titleControl, 0, 0x10, 0x2b6c, 0x2b67);
   titleControl->SetJustification(-2, false);
@@ -92,11 +91,11 @@ void TCouncilView::DoPostCreate(int arg) {
 
     ApplySharedStringToGlobalControlTag(CString(g_szEmptyString), kControlTagMain);
 
-    TView* endControl = this->ResolveControlByTag(kControlTagEnd);
-    LoadUiStringByGroupAndIndexToControlObject(0x2746, 6, endControl);
+    TView* endControl = FindSubView(kControlTagEnd);
+    SetControlString(0x2746, 6, endControl);
 
-    TView* querControl = this->ResolveControlByTag(kControlTagQuer);
-    LoadUiStringByGroupAndIndexToControlObject(0x2730, 3, querControl);
+    TView* querControl = FindSubView(kControlTagQuer);
+    SetControlString(0x2730, 3, querControl);
   }
 }
 
@@ -104,7 +103,7 @@ void TCouncilView::DoPostCreate(int arg) {
 void TCouncilView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (commandId == 10) {
     if (sourceHandler->controlTag == kControlTagStar) { // "star"
-      this->StartVoting();
+      StartVoting();
       return;
     }
   } else if (commandId == 0x14) {
@@ -119,7 +118,7 @@ void TCouncilView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* 
       tagIndex += 1;
     } while (tagTable < g_aDiplomacyActionTopicTabTags + 6);
     if (tagIndex < 6) {
-      this->ChangeSelectedActionTopic(tagIndex);
+      SwitchToPanel(tagIndex);
       return;
     }
   } else {
@@ -139,11 +138,11 @@ void TCouncilView::DisplayStats() {
   for (int i = 0; i < 8; ++i) {
     categoryCounts[i] = 0;
   }
-  for (int record = 0; record < 0x180; ++record) {
+  for (int record = 0; record < kProvinceCount; ++record) {
     if (g_pDiplomacyTurnStateManager->pendingPolicyCodeMatrix[record] == -1) {
       continue;
     }
-    short ownerCode = g_pGlobalMapState->cityScoreTable[record].ownerNationCode00;
+    short ownerCode = g_pGlobalMapState->cityScoreTable[record].ownerNationCode;
     int category;
     if (ownerCode >= 7) {
       TCountry* country = g_apTerrainTypeDescriptorTable[ownerCode];
@@ -166,16 +165,16 @@ void TCouncilView::DisplayStats() {
   }
 
   for (int row = 0; row < 4; ++row) {
-    TStaticText* titleLabel = static_cast<TStaticText*>(
-        this->ResolveControlByTag(IMPERIALISM_FOURCC('t', 't', 'l', '0') + row));
+    TStaticText* titleLabel =
+        static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('t', 't', 'l', '0') + row));
     titleLabel->AssertValid();
     titleLabel->SetTextWithStrListID(0x2733, static_cast<short>(0x5a + row), true);
     titleLabel->InstallTextStyle(style, 0);
     titleLabel->SetJustification(1, false);
     titleLabel->Show(1, 0);
 
-    TStaticText* majorField = static_cast<TStaticText*>(
-        this->ResolveControlByTag(IMPERIALISM_FOURCC('n', 'u', 'm', '0') + row));
+    TStaticText* majorField =
+        static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('n', 'u', 'm', '0') + row));
     majorField->AssertValid();
     text.Format(g_szDecimalFormat, categoryCounts[row]);
     majorField->SetTextAndMaybeRefresh(&text, true);
@@ -183,8 +182,8 @@ void TCouncilView::DisplayStats() {
     majorField->SetJustification(-1, false);
     majorField->Show(1, 1);
 
-    TStaticText* minorField = static_cast<TStaticText*>(
-        this->ResolveControlByTag(IMPERIALISM_FOURCC('n', 'u', 'm', '4') + row));
+    TStaticText* minorField =
+        static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('n', 'u', 'm', '4') + row));
     minorField->AssertValid();
     text.Format(g_szDecimalFormat, categoryCounts[row + 4]);
     minorField->SetTextAndMaybeRefresh(&text, true);
@@ -199,23 +198,23 @@ void TCouncilView::DisplayStats() {
   ResolveUiThemeColor(0x2b6a, &scoreShadowColor);
 
   TDropShadowText* sourceScore =
-      static_cast<TDropShadowText*>(ResolveControlByTag(IMPERIALISM_FOURCC('s', 'c', 'o', '0')));
+      static_cast<TDropShadowText*>(FindSubView(IMPERIALISM_FOURCC('s', 'c', 'o', '0')));
   sourceScore->AssertValid();
   scoreText.Format(g_szDecimalFormat,
                    g_pDiplomacyTurnStateManager->congressSupport.chairmanSupportCount);
   sourceScore->SetTextAndMaybeRefresh(&scoreText, true);
   sourceScore->InstallTextStyle(style, 0);
-  sourceScore->shadowColor94 = scoreShadowColor;
+  sourceScore->shadowColor = scoreShadowColor;
   sourceScore->Show(1, 1);
 
   TDropShadowText* targetScore =
-      static_cast<TDropShadowText*>(ResolveControlByTag(IMPERIALISM_FOURCC('s', 'c', 'o', '1')));
+      static_cast<TDropShadowText*>(FindSubView(IMPERIALISM_FOURCC('s', 'c', 'o', '1')));
   targetScore->AssertValid();
   scoreText.Format(g_szDecimalFormat,
                    g_pDiplomacyTurnStateManager->congressSupport.counterpartSupportCount);
   targetScore->SetTextAndMaybeRefresh(&scoreText, true);
   targetScore->InstallTextStyle(style, 0);
-  targetScore->shadowColor94 = scoreShadowColor;
+  targetScore->shadowColor = scoreShadowColor;
   targetScore->Show(1, 1);
 }
 
@@ -229,44 +228,44 @@ void TCouncilView::StartVoting() {
 
   councilNationCount = 0;
 
-  TStaticText* can0 = static_cast<TStaticText*>(ResolveControlByTag(kControlTagCan0));
+  TStaticText* can0 = static_cast<TStaticText*>(FindSubView(kControlTagCan0));
   can0->AssertValid();
-  g_apNationStates[g_pDiplomacyTurnStateManager->congressLeadership.chairmanNationSlot]
-      ->LoadNationDisplayNameSharedRefFromField8(&candidateName);
+  g_apNationStates[g_pDiplomacyTurnStateManager->congressLeadership.chairmanNationSlot]->GetName(
+      &candidateName);
   can0->SetTextAndMaybeRefresh(&candidateName, true);
   can0->InstallTextStyle(councilTextStyle, 0);
 
-  TStaticText* can1 = static_cast<TStaticText*>(ResolveControlByTag(kControlTagCan1));
+  TStaticText* can1 = static_cast<TStaticText*>(FindSubView(kControlTagCan1));
   can1->AssertValid();
-  g_apNationStates[g_pDiplomacyTurnStateManager->congressLeadership.counterpartNationSlot]
-      ->LoadNationDisplayNameSharedRefFromField8(&candidateName);
+  g_apNationStates[g_pDiplomacyTurnStateManager->congressLeadership.counterpartNationSlot]->GetName(
+      &candidateName);
   can1->SetTextAndMaybeRefresh(&candidateName, true);
   can1->InstallTextStyle(councilTextStyle, 0);
 
-  TPicture* coat0 = static_cast<TPicture*>(ResolveControlByTag(kControlTagCoa0));
+  TPicture* coat0 = static_cast<TPicture*>(FindSubView(kControlTagCoa0));
   coat0->AssertValid();
   coat0->SetPictureRsrcID(
       static_cast<short>(g_pDiplomacyTurnStateManager->congressLeadership.chairmanNationSlot +
                          kCouncilCoatOfArmsPictureBase),
       1);
-  TPicture* coat1 = static_cast<TPicture*>(ResolveControlByTag(kControlTagCoa1));
+  TPicture* coat1 = static_cast<TPicture*>(FindSubView(kControlTagCoa1));
   coat1->AssertValid();
   coat1->SetPictureRsrcID(
       static_cast<short>(g_pDiplomacyTurnStateManager->congressLeadership.counterpartNationSlot +
                          kCouncilCoatOfArmsPictureBase),
       1);
 
-  const short phase = static_cast<short>(g_pSimMgr->mode);
+  const short phase = g_pSimMgr->mode;
   if (phase == kGamePhaseCouncilVictory || phase == kGamePhaseCouncilDefeat) {
-    for (int provinceIndex = 0; provinceIndex < 0x180; ++provinceIndex) {
-      if (g_pGlobalMapState->cityScoreTable[provinceIndex].ownerNationCode00 != -1) {
+    for (int provinceIndex = 0; provinceIndex < kProvinceCount; ++provinceIndex) {
+      if (g_pGlobalMapState->cityScoreTable[provinceIndex].ownerNationCode != -1) {
         tileHasOwnerFlags[provinceIndex] = true;
       }
     }
     visibleVoteTier = kCouncilTickerIntervalMapMode;
 
-    TControl* endControl = static_cast<TControl*>(ResolveControlByTag(kControlTagEnd));
-    if (endControl != nullptr) {
+    TControl* endControl = static_cast<TControl*>(FindSubView(kControlTagEnd));
+    if (endControl != NULL) {
       endControl->AssertValid();
       endControl->controlTag =
           (phase == kGamePhaseCouncilDefeat) ? kEndControlTagReselect : kEndControlTagReselectAlt;
@@ -285,17 +284,17 @@ void TCouncilView::StartVoting() {
   visibleVoteTier = 0;
 
   TCouncilTickerAnimation* tickerAnimation = new TCouncilTickerAnimation();
-  if (tickerAnimation != nullptr) {
+  if (tickerAnimation != NULL) {
     tickerAnimation->InitializeCouncilTicker(this, 2);
-    if (g_pUiAnimator != nullptr) {
+    if (g_pUiAnimator != NULL) {
       g_pUiAnimator->AddAnimation(tickerAnimation);
     }
   }
 
   SetCursor(g_pViewMgr->turnEventCursors[26]);
 
-  TControl* endControl = static_cast<TControl*>(ResolveControlByTag(kControlTagEnd));
-  if (endControl != nullptr) {
+  TControl* endControl = static_cast<TControl*>(FindSubView(kControlTagEnd));
+  if (endControl != NULL) {
     endControl->AssertValid();
     endControl->ViewEnable(0, 0);
   }
@@ -321,7 +320,7 @@ void TCouncilView::NextTick() {
     PrepareForDrawing();
     DrawVoteNuggets();
     RECT rect = {0, 0, frameWidth, 300};
-    ValidateControlRectIfWindowActive(&rect);
+    ValidateVRect(&rect);
   }
 
   bool unusedFlag = false; // never set true in the observed binary
@@ -330,8 +329,8 @@ void TCouncilView::NextTick() {
   }
 
   if (visibleVoteTier == councilNationCount + 2) {
-    SetCursor(LoadCursorA(nullptr, IDC_ARROW));
-    TView* endControlTarget = ResolveControlByTag(kControlTagEnd);
+    SetCursor(LoadCursorA(NULL, IDC_ARROW));
+    TView* endControlTarget = FindSubView(kControlTagEnd);
     endControlTarget->AssertValid();
     endControlTarget->ViewEnable(1, 0);
 
@@ -345,7 +344,7 @@ void TCouncilView::NextTick() {
         short tick = g_pSimMgr->GetEconomicTurn();
         unsigned char* phaseTable = g_pSimMgr->councilByDecade;
         if (phaseTable[tick / 40] != 2) {
-          allowAdvance = g_pViewMgr->ShowLocalizedUiPromptByGroupAndIndex(0x275d, 7, 0, 1) == 0;
+          allowAdvance = !g_pViewMgr->ShowLocalizedUiPromptByGroupAndIndex(0x275d, 7, 0, 1);
         }
       }
       if (!allowAdvance) {
@@ -361,10 +360,9 @@ void TCouncilView::NextTick() {
 }
 
 // FUNCTION: IMPERIALISM 0x004fc950
-void TCouncilView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* point,
-                                                                       RgnHandle hitArg) {
-  TView::HandleCursorHoverSelectionByChildHitTestAndFallback(point, hitArg);
-  if ((int)visibleVoteTier < councilNationCount + 2) {
+void TCouncilView::AdjustCursor(CPoint* point, RgnHandle hitArg) {
+  TView::AdjustCursor(point, hitArg);
+  if (static_cast<int>(visibleVoteTier) < councilNationCount + 2) {
     SetCursor(g_pViewMgr->turnEventCursors[26]);
   }
 }

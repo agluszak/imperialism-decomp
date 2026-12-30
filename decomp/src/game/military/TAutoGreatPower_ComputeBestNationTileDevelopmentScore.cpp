@@ -21,7 +21,7 @@ int ComputeBestNationTileDevelopmentScore(NationSlot nationSlot) {
 
   float averageUnitDivergence = nation->averageUnitDivergencePerOwnedRegion;
   if (!(averageUnitDivergence > 0.0)) {
-    averageUnitDivergence = g_MissionPositiveFallback_0065A9B8;
+    averageUnitDivergence = g_MissionPositiveFallback;
   }
 
   int bestRegionId = -1;
@@ -33,32 +33,32 @@ int ComputeBestNationTileDevelopmentScore(NationSlot nationSlot) {
     short regionId = static_cast<short>(ownedRegions->At(regionOrdinal));
     Province* region = &g_pGlobalMapState->cityScoreTable[regionId];
 
-    if (region->fortLevel03 < g_pTechMgr->GetNationFortLevelCap(nationSlot)) {
+    if (region->fortLevel < g_pTechMgr->GetBestFort(nationSlot)) {
       float developmentPressure = averageUnitDivergence;
-      if (IsMapTileCompatibleWithCurrentTerrainOrActionContext(regionId)) {
+      if (IsTileCompatible(regionId)) {
         developmentPressure = nation->expansionPressurePerCompatibleRegion + averageUnitDivergence;
-        if (g_pDiplomacyTurnStateManager->HasAnyWarRelationForNation(nationSlot)) {
+        if (g_pDiplomacyTurnStateManager->IsAtWarWithAnybody(nationSlot)) {
           developmentPressure +=
               TDefendProvinceMission::ComputeCrossNationSupportVectorScore(regionId) *
-              g_DefendProvinceMissionCrossSupportFloorScale_0065A8F8;
+              g_DefendProvinceMissionCrossSupportFloorScale;
         }
       }
 
       float cityScore = static_cast<float>(region->cityScoreValue);
-      if (region->adjacentRegionCount08 > 0) {
+      if (region->adjacentRegionCount > 0) {
         int sameOwnerAdjacentRegionCount = 0;
         int adjacentOrdinal = 0;
-        while (adjacentOrdinal < region->adjacentRegionCount08) {
-          if (g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(
-                  region->adjacentRegionIds[adjacentOrdinal]) == nationSlot) {
+        while (adjacentOrdinal < region->adjacentRegionCount) {
+          if (g_pGlobalMapState->FindCountry(region->adjacentRegionIds[adjacentOrdinal]) ==
+              nationSlot) {
             ++sameOwnerAdjacentRegionCount;
           }
           ++adjacentOrdinal;
         }
 
         cityScore *= static_cast<float>(sameOwnerAdjacentRegionCount) /
-                         static_cast<float>(region->adjacentRegionCount08) -
-                     static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9E0);
+                         static_cast<float>(region->adjacentRegionCount) -
+                     static_cast<float>((-1.0));
       }
 
       float score = cityScore / g_fMissionScoreNormalizationDivisor * developmentPressure;

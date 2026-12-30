@@ -26,7 +26,7 @@ void TAnimation::IAnimation(TView* ownerViewArg, RECT* rect, short frameCountArg
 
 // FUNCTION: IMPERIALISM 0x0049f140
 void TAnimation::Tick() {
-  ticksSinceFrameChange = ticksSinceFrameChange + 1;
+  ++ticksSinceFrameChange;
   if (ticksSinceFrameChange == ticksPerFrame) {
     ownerView->InvalidateCityDialogRectRegion(&screenRect, 1);
     ticksSinceFrameChange = 0;
@@ -69,6 +69,7 @@ void TAnimation::DrawNextFrame(POINT* offset) {
 }
 
 IMPERIALISM_BEGIN_EXACT_TYPE_NON_VIRTUAL_DTOR_DELETE
+
 // FUNCTION: IMPERIALISM 0x0049f2d0
 void TAnimation::LoadFrameIntoBuffer() {
   TQuickDrawSurfaceContext* savedContext = 0;
@@ -85,7 +86,7 @@ void TAnimation::LoadFrameIntoBuffer() {
     TBitmapSurfaceNode** pixMap = GetGWorldPixMap(frameBuffer);
     LockPixels(pixMap);
 
-    loader->EnsureBitmapResourceLoadedAndCopyRectSize();
+    loader->LoadBitmapBounds();
     loader->flags |= 1;
     RECT resourceBounds = loader->bitmapRect;
     ResetQuickDrawStrokeState();

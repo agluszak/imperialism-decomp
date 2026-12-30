@@ -14,7 +14,7 @@
 
 // FUNCTION: IMPERIALISM 0x004308d0
 TMapKey::TMapKey() {
-  viewMode90 = 0;
+  viewMode = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x00430930
@@ -31,8 +31,8 @@ void TMapKey::DoPostCreate(int arg) {
   short legendY[8] = {0x187, 0x1a0, 0x1b8, 0x1d1, 0x187, 0x1a0, 0x1b8, 0x1d1};
 
   TView* anchor = ownerContext;
-  short baseX = static_cast<short>(ownerLocalX + anchor->ownerLocalX);
-  short baseY = static_cast<short>(ownerLocalY + anchor->ownerLocalY);
+  short baseX = ownerLocalX + anchor->ownerLocalX;
+  short baseY = ownerLocalY + anchor->ownerLocalY;
 
   int sizeXY[2] = {0x46, 0x19};
   CString label;
@@ -44,7 +44,7 @@ void TMapKey::DoPostCreate(int arg) {
 
   for (int i = 0; i < 7; ++i) {
     TCountry* descriptor = g_apTerrainTypeDescriptorTable[i];
-    if (descriptor == nullptr) {
+    if (descriptor == NULL) {
       g_pSimMgr->GetString(0x275d, 2, &label);
     } else {
       descriptor->FormatOverlayTerrainLabelText(&label);
@@ -55,12 +55,12 @@ void TMapKey::DoPostCreate(int arg) {
     CRect zeroRect(&emptyRect);
     int offsetXY[2] = {legendX[i] - baseX, static_cast<short>(legendY[i] - baseY - 0xf)};
     legendText->IDeluxeText(this, offsetXY, sizeXY, &zeroRect, &style, -2);
-    legendText->UpdateTextEntrySharedStringAndMaybeNotify(&label, false);
+    legendText->SetEntryText(&label, false);
     legendText->Show(0, 0);
     legendText->controlTag = kControlTagNam0 + i; // 'nam0'-'nam6'
     legendText->CenterVertically(false);
     legendText->shadowTextColor = shadowStyleFlags;
-    legendText->dropShadowEnabledA0 = true;
+    legendText->dropShadowEnabled = true;
     legendText->SetTextStyle(style, true);
   }
 }
@@ -68,7 +68,7 @@ void TMapKey::DoPostCreate(int arg) {
 // FUNCTION: IMPERIALISM 0x004fcf80
 void TMapKey::Draw(RECT* rectBuffer) {
   TPicture::Draw(rectBuffer);
-  switch (this->viewMode90) {
+  switch (viewMode) {
   case 0:
     RenderMapHintOverlayMode0();
     break;
@@ -79,22 +79,22 @@ void TMapKey::Draw(RECT* rectBuffer) {
     RenderMapHintOverlayMode2();
     break;
   case 4:
-    RenderMapHintOverlayMode4();
+    DrawTreatyPanel();
     break;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004fd000
 void TMapKey::RenderMapHintOverlayMode0() {
-  TView* anchor = this->ownerContext;
-  short baseX = (short)this->ownerLocalX + (short)anchor->ownerLocalX;
-  short baseY = (short)this->ownerLocalY + (short)anchor->ownerLocalY;
+  TView* anchor = ownerContext;
+  short baseX = static_cast<short>(ownerLocalX) + static_cast<short>(anchor->ownerLocalX);
+  short baseY = static_cast<short>(ownerLocalY) + static_cast<short>(anchor->ownerLocalY);
 
   CString label;
   COLORREF shadowStyle = 0;
   COLORREF mainStyle = 0;
 
-  InitializeUiTextStyleDescriptorAndApplyQuickDraw(0, 0xa, 0x2b68, 3);
+  SetTextStyleAndApply(0, 0xa, 0x2b68, 3);
   ResolveUiThemeColor(0x2b6b, &mainStyle);
   ResolveUiThemeColor(0x2b68, &shadowStyle);
 
@@ -120,10 +120,10 @@ void TMapKey::RenderMapHintOverlayMode0() {
 }
 
 // FUNCTION: IMPERIALISM 0x004fd220
-void TMapKey::RenderMapHintOverlayMode4() {
-  TView* anchor = this->ownerContext;
-  short baseX = (short)this->ownerLocalX + (short)anchor->ownerLocalX;
-  short baseY = (short)this->ownerLocalY + (short)anchor->ownerLocalY;
+void TMapKey::DrawTreatyPanel() {
+  TView* anchor = ownerContext;
+  short baseX = static_cast<short>(ownerLocalX) + static_cast<short>(anchor->ownerLocalX);
+  short baseY = static_cast<short>(ownerLocalY) + static_cast<short>(anchor->ownerLocalY);
   short descriptorIndex = *(short*)((char*)anchor->ownerContext + 0x98);
 
   short xTable[7] = {0x169, 0x169, 0, 0x1e5, 0x1e5, 0x1e5, 0x1e5};
@@ -136,12 +136,12 @@ void TMapKey::RenderMapHintOverlayMode4() {
   COLORREF shadowStyle = 0;
   COLORREF mainStyle = 0;
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xc, 0x2b68);
+  ApplyTextStyle(0, 0xc, 0x2b68);
   ResolveUiThemeColor(0x2b6b, &mainStyle);
   ResolveUiThemeColor(0x2b68, &shadowStyle);
 
   for (int k = 0; k < 7; ++k) {
-    g_pSimMgr->GetString(0x2733, (short)(6 + k), &label);
+    g_pSimMgr->GetString(0x2733, static_cast<short>(6 + k), &label);
     short x = xTable[k] - baseX;
     short y = yTable[k] - baseY;
     SetQuickDrawColorAndSyncGlobals(shadowStyle);
@@ -157,7 +157,7 @@ void TMapKey::RenderMapHintOverlayMode4() {
   scanBracketExpressions(g_pSimMgr, &expanded, static_cast<const char*>(label),
                          static_cast<const char*>(terrainName));
   short cy = 0x172 - baseY;
-  short width = MeasureTextExtentWithCachedQuickDrawStyle(&expanded);
+  short width = MeasureText(&expanded);
   short cx = 0x1bd - width / 2 - baseX;
   SetQuickDrawColorAndSyncGlobals(shadowStyle);
   SetQuickDrawTextOriginWithContextOffset(cx + 1, cy + 1);
@@ -169,9 +169,9 @@ void TMapKey::RenderMapHintOverlayMode4() {
 
 // FUNCTION: IMPERIALISM 0x004fd5c0
 void TMapKey::RenderMapHintOverlayMode1() {
-  TView* anchor = this->ownerContext;
-  short baseX = (short)this->ownerLocalX + (short)anchor->ownerLocalX;
-  short baseY = (short)this->ownerLocalY + (short)anchor->ownerLocalY;
+  TView* anchor = ownerContext;
+  short baseX = static_cast<short>(ownerLocalX) + static_cast<short>(anchor->ownerLocalX);
+  short baseY = static_cast<short>(ownerLocalY) + static_cast<short>(anchor->ownerLocalY);
   short descriptorIndex = *(short*)((char*)anchor->ownerContext + 0x98);
 
   short xTable[3] = {0, 0x1f2, 0x16b};
@@ -184,12 +184,12 @@ void TMapKey::RenderMapHintOverlayMode1() {
   COLORREF shadowStyle = 0;
   COLORREF mainStyle = 0;
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xc, 0x2b68);
+  ApplyTextStyle(0, 0xc, 0x2b68);
   ResolveUiThemeColor(0x2b6b, &mainStyle);
   ResolveUiThemeColor(0x2b68, &shadowStyle);
 
   for (int k = 0; k < 3; ++k) {
-    g_pSimMgr->GetString(0x2733, (short)(0xe + k), &label);
+    g_pSimMgr->GetString(0x2733, static_cast<short>(0xe + k), &label);
     short x = xTable[k] - baseX;
     short y = yTable[k] - baseY;
     SetQuickDrawColorAndSyncGlobals(shadowStyle);
@@ -205,7 +205,7 @@ void TMapKey::RenderMapHintOverlayMode1() {
   scanBracketExpressions(g_pSimMgr, &expanded, static_cast<const char*>(label),
                          static_cast<const char*>(terrainName));
   short cy = 0x172 - baseY;
-  short width = MeasureTextExtentWithCachedQuickDrawStyle(&expanded);
+  short width = MeasureText(&expanded);
   short cx = 0x1bd - width / 2 - baseX;
   SetQuickDrawColorAndSyncGlobals(shadowStyle);
   SetQuickDrawTextOriginWithContextOffset(cx + 1, cy + 1);
@@ -217,9 +217,9 @@ void TMapKey::RenderMapHintOverlayMode1() {
 
 // FUNCTION: IMPERIALISM 0x004fd910
 void TMapKey::RenderMapHintOverlayMode2() {
-  TView* anchor = this->ownerContext;
-  short baseX = (short)this->ownerLocalX + (short)anchor->ownerLocalX;
-  short baseY = (short)this->ownerLocalY + (short)anchor->ownerLocalY;
+  TView* anchor = ownerContext;
+  short baseX = static_cast<short>(ownerLocalX) + static_cast<short>(anchor->ownerLocalX);
+  short baseY = static_cast<short>(ownerLocalY) + static_cast<short>(anchor->ownerLocalY);
   short descriptorIndex = *(short*)((char*)anchor->ownerContext + 0x98);
 
   short xTable[3] = {0x153, 0x90, 0x198};
@@ -231,7 +231,7 @@ void TMapKey::RenderMapHintOverlayMode2() {
   COLORREF shadowStyle = 0;
   COLORREF mainStyle = 0;
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xc, 0x2b68);
+  ApplyTextStyle(0, 0xc, 0x2b68);
   ResolveUiThemeColor(0x2b6b, &mainStyle);
   ResolveUiThemeColor(0x2b68, &shadowStyle);
 
@@ -246,7 +246,7 @@ void TMapKey::RenderMapHintOverlayMode2() {
   DrawTextWithCachedQuickDrawStyleState(&label);
 
   for (int k = 0; k < 3; ++k) {
-    g_pSimMgr->GetString(0x2733, (short)(0x13 + k), &label);
+    g_pSimMgr->GetString(0x2733, static_cast<short>(0x13 + k), &label);
     short x = xTable[k];
     short y = yTable[k];
     SetQuickDrawColorAndSyncGlobals(shadowStyle);
@@ -270,7 +270,7 @@ void TMapKey::RenderMapHintOverlayMode2() {
   scanBracketExpressions(g_pSimMgr, &expanded, static_cast<const char*>(label),
                          static_cast<const char*>(terrainName));
   short cy = 0x172 - baseY;
-  short width = MeasureTextExtentWithCachedQuickDrawStyle(&expanded);
+  short width = MeasureText(&expanded);
   short cx = 0x1bd - width / 2 - baseX;
   SetQuickDrawColorAndSyncGlobals(shadowStyle);
   SetQuickDrawTextOriginWithContextOffset(cx + 1, cy + 1);

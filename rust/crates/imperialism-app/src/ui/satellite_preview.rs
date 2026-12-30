@@ -132,6 +132,8 @@ impl SatellitePreview {
         }
     }
 
+    /// Repaint only the border mask. Neither border color belongs to a major
+    /// nation, so another selection can reuse the same pixels for hit tests.
     pub(crate) fn enhance(&mut self, selected_nation: NationId) {
         let selected_palette = view_mgr_color(i16::from(selected_nation.get()));
         for row in 1..OWNER_MAP_HEIGHT - 1 {
@@ -236,6 +238,23 @@ mod tests {
         map.enhance(MajorNationId::new(4).nation());
 
         assert_eq!(map.picture.pixels[index], SELECTED_EDGE_PALETTE);
+    }
+
+    #[test]
+    fn changing_the_outline_reuses_the_owner_surface_without_leaving_stale_edges() {
+        let owners = |tile: TileId| {
+            let column = usize::from(tile.get()) % STRATEGIC_MAP_WIDTH as usize;
+            Some(TileOwnerTag::new((column % 7) as u8))
+        };
+        let mut retained = SatellitePreview::compose(owners);
+        let buffer = retained.picture.pixels.as_ptr();
+        for nation in MajorNationId::all().chain([MajorNationId::new(0)]) {
+            retained.enhance(nation.nation());
+            let mut fresh = SatellitePreview::compose(owners);
+            fresh.enhance(nation.nation());
+            assert_eq!(retained.picture.pixels.as_ptr(), buffer);
+            assert_eq!(retained.picture.pixels, fresh.picture.pixels);
+        }
     }
 
     #[test]

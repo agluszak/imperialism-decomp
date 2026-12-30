@@ -1,3 +1,4 @@
+#include "game/resource_domain_types.h"
 #include "game/city/TTown.h"
 
 #include "game/map/TMapMgr.h"
@@ -14,9 +15,6 @@
 #include "game/globals/shared_globals.h"
 #include "game/mfc.h"
 
-// MFC-style GetRuntimeClass (slot 0): returns the class descriptor that precedes
-// the vtable at 0x0066d7c8.
-
 IMPLEMENT_DYNCREATE(TTown, TObject)
 
 enum { kTownHarvestTileCount = kStrategicHexDirectionCount + 1 };
@@ -30,16 +28,16 @@ TTown::~TTown() {}
 
 // FUNCTION: IMPERIALISM 0x005b6cd0
 void TTown::ITown(const char* markerName, short tileIndex, bool enabledFlag, short ownerNation) {
-  strcpy(this->name, markerName);
+  strcpy(name, markerName);
   this->ownerNation = ownerNation;
   this->tileIndex = tileIndex;
   this->enabledFlag = enabledFlag;
-  this->activeFlag = !enabledFlag;
-  this->field16 = 0;
-  this->field18 = 0;
-  this->createdTurnTick = g_pSimMgr->GetEconomicTurn();
-  this->transportLinked = false;
-  memset(this->resourceYieldByType, 0, sizeof(this->resourceYieldByType));
+  activeFlag = !enabledFlag;
+  field16 = 0;
+  field18 = 0;
+  createdTurnTick = g_pSimMgr->GetEconomicTurn();
+  transportLinked = false;
+  memset(resourceYieldByType, 0, sizeof(resourceYieldByType));
 }
 
 // FUNCTION: IMPERIALISM 0x005b6d70
@@ -89,7 +87,7 @@ static short TownNeighborTile(TTown* town, int direction) {
 static void AddAdjacentCityDevelopment(TTown* town, short tileIndex) {
   short cityRecordIndex = g_pGlobalMapState->terrainStateTable[tileIndex].cityRecordIndex;
   if (cityRecordIndex == -1 ||
-      g_pGlobalMapState->cityScoreTable[cityRecordIndex].cityTileIndex04 != tileIndex) {
+      g_pGlobalMapState->cityScoreTable[cityRecordIndex].cityTileIndex != tileIndex) {
     return;
   }
 
@@ -114,15 +112,14 @@ void TTown::CalculateRawResources() {
     }
 
     TTerrainStateRecord* tile = &g_pGlobalMapState->terrainStateTable[tileIndex];
-    if (!((tile->ownerNationTag04 == ownerNation && tile->regionSubtypeTag == townRegionClass) ||
-          tile->GetTerrainKind() == kStrategicTerrainWater)) {
+    if ((tile->ownerNationTag != ownerNation || tile->regionSubtypeTag != townRegionClass) &&
+        tile->GetTerrainKind() != kStrategicTerrainWater) {
       continue;
     }
 
     for (short resource = 0; resource < kResourceKindCount; ++resource) {
-      short amount =
-          static_cast<short>(g_pGlobalMapState->FindResourceCapabilityRequirementLevelByType(
-              tileIndex, static_cast<char>(resource)));
+      short amount = static_cast<short>(
+          g_pGlobalMapState->GetAmountOf(tileIndex, static_cast<char>(resource)));
       if (resource != kResourceFish || enabledFlag) {
         resourceYieldByType[resource] = static_cast<short>(resourceYieldByType[resource] + amount);
       }
@@ -147,7 +144,7 @@ void TTown::CalculateResources() {
     }
 
     TTerrainStateRecord* tile = &g_pGlobalMapState->terrainStateTable[tileIndex];
-    if (tile->ownerNationTag04 != ownerNation ||
+    if (tile->ownerNationTag != ownerNation ||
         (tile->regionSubtypeTag != townRegionClass && tile->regionSubtypeTag != -1)) {
       continue;
     }
@@ -161,21 +158,18 @@ void TTown::CalculateResources() {
       bool temporarilyRaisedDevelopment = false;
       if (resource == kResourceCoal || resource == kResourceIron || resource == kResourceOil ||
           resource == kResourceGems || resource == kResourceGold) {
-        temporarilyRaisedDevelopment =
-            g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(tileIndex, true) == 0;
+        temporarilyRaisedDevelopment = g_pGlobalMapState->GetDevelopmentLevel(tileIndex, true) == 0;
         if (temporarilyRaisedDevelopment) {
           g_pGlobalMapState->SetDevelopmentLevel(tileIndex, true, 1, false);
         }
         resourceYieldByType[resource] = static_cast<short>(
-            resourceYieldByType[resource] +
-            g_pGlobalMapState->FindResourceCapabilityRequirementLevel(tileIndex, edge));
+            resourceYieldByType[resource] + g_pGlobalMapState->GetResourceAmtAt(tileIndex, edge));
         if (temporarilyRaisedDevelopment) {
           g_pGlobalMapState->SetDevelopmentLevel(tileIndex, true, 0, false);
         }
       } else {
         resourceYieldByType[resource] = static_cast<short>(
-            resourceYieldByType[resource] +
-            g_pGlobalMapState->FindResourceCapabilityRequirementLevel(tileIndex, edge));
+            resourceYieldByType[resource] + g_pGlobalMapState->GetResourceAmtAt(tileIndex, edge));
       }
     }
     AddAdjacentCityDevelopment(this, tileIndex);
@@ -193,14 +187,13 @@ void TTown::CalculateCityResources() {
     }
 
     TTerrainStateRecord* tile = &g_pGlobalMapState->terrainStateTable[tileIndex];
-    if (tile->ownerNationTag04 != ownerNation && tile->GetTerrainKind() != kStrategicTerrainWater) {
+    if (tile->ownerNationTag != ownerNation && tile->GetTerrainKind() != kStrategicTerrainWater) {
       continue;
     }
 
     for (short resource = 0; resource < kResourceKindCount; ++resource) {
-      short amount =
-          static_cast<short>(g_pGlobalMapState->FindResourceCapabilityRequirementLevelByType(
-              tileIndex, static_cast<char>(resource)));
+      short amount = static_cast<short>(
+          g_pGlobalMapState->GetAmountOf(tileIndex, static_cast<char>(resource)));
       if (amount != 0 && g_abResourceTypeUsesHighNibbleFlag[tile->gateFlag] != 0) {
         short capability = g_pTechMgr->capabilityValueByNationAndResource[ownerNation][resource];
         amount = static_cast<short>(g_abUniversityRequirementLevelById[resource][capability]);
@@ -218,14 +211,14 @@ void TTown::CalculateCityResources() {
 void TTown::Grow() {
   TGreatPower* owner = g_apNationStates[ownerNation];
   TCity* city = owner != 0 ? owner->city : 0;
-  short age = static_cast<short>(g_pSimMgr->GetEconomicTurn() - createdTurnTick);
+  short age = g_pSimMgr->GetEconomicTurn() - createdTurnTick;
 
   if (age > 4 && (age & 1) == 0) {
     short rawTextile = static_cast<short>(resourceYieldByType[kResourceCotton] +
                                           resourceYieldByType[kResourceWool]);
     if (rawTextile != 0) {
       short& fabric = resourceYieldByType[kResourceFabric];
-      short capacity = static_cast<short>(city->GetBuildingType(1) / 4);
+      short capacity = city->GetBuildingType(1) / 4;
       if (fabric < capacity && fabric < rawTextile / 2) {
         ++fabric;
       }
@@ -233,7 +226,7 @@ void TTown::Grow() {
 
     if (resourceYieldByType[kResourceTimber] != 0) {
       short& lumber = resourceYieldByType[kResourceLumber];
-      short capacity = static_cast<short>(city->GetBuildingType(5) / 4);
+      short capacity = city->GetBuildingType(5) / 4;
       if (lumber < capacity && lumber < resourceYieldByType[kResourceTimber] / 2) {
         ++lumber;
       }
@@ -244,14 +237,14 @@ void TTown::Grow() {
                         ? resourceYieldByType[kResourceCoal]
                         : resourceYieldByType[kResourceIron];
       short& steel = resourceYieldByType[kResourceSteel];
-      short capacity = static_cast<short>(city->GetBuildingType(3) / 4);
+      short capacity = city->GetBuildingType(3) / 4;
       if (steel < capacity && steel < input / 2) {
         ++steel;
       }
     }
 
     if (resourceYieldByType[kResourceOil] != 0 &&
-        g_pTechMgr->orderCapRows277[ownerNation].techStatusByTechId[0x14] == 2) {
+        g_pTechMgr->techStatusRows[ownerNation].techStatusByTechId[20] == 2) {
       short& fuel = resourceYieldByType[kResourceFuel];
       if (fuel < resourceYieldByType[kResourceOil] / 2) {
         ++fuel;
@@ -261,8 +254,7 @@ void TTown::Grow() {
 
   if (age > 9 && (age & 1) != 0) {
     short* citySummary = city->GetUnmetNeeds();
-    short finishedGoods =
-        static_cast<short>(citySummary[0xd] + citySummary[0xe] + citySummary[0xf]);
+    short finishedGoods = static_cast<short>(citySummary[0xd] + citySummary[0xe] + citySummary[15]);
     const short sourceResources[3] = {kResourceFabric, kResourceLumber, kResourceSteel};
     const short finishedResources[3] = {kResourceClothing, kResourceFurniture, kResourceHardware};
     for (int index = 0; index < 3; ++index) {
@@ -285,9 +277,8 @@ void TTown::SetName(const char* townName) {
 
 // FUNCTION: IMPERIALISM 0x005b7830
 int TTown::IsUnblockedPort(void) const {
-  if (this->enabledFlag != 0) {
-    if (g_pGlobalMapState->HasReachableSeaTileOutsideActiveType3Or4DiplomaticMask(
-            this->tileIndex) != 0) {
+  if (enabledFlag != 0) {
+    if (g_pGlobalMapState->HasFreeSeaAccess(tileIndex)) {
       return 1;
     }
   }

@@ -10,7 +10,6 @@ IMPLEMENT_DYNCREATE(TToggleButton, TPicture)
 // FUNCTION: IMPERIALISM 0x005710f0
 TToggleButton::TToggleButton() : TPicture() {}
 
-
 // FUNCTION: IMPERIALISM 0x00571150
 TToggleButton::~TToggleButton() {}
 
@@ -24,8 +23,8 @@ void TToggleButton::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
     return;
   }
 
-  if (this->IsSelected()) {
-    unsigned int tag = this->controlTag;
+  if (IsSelected()) {
+    unsigned int tag = controlTag;
     bool match = false;
     if (tag < kControlTagEmpj) {
       if (tag == kControlTagEmpi || tag == kControlTagAlli) {
@@ -41,14 +40,14 @@ void TToggleButton::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
       }
     }
     if (match) {
-      this->ownerContext->HandleEvent(kControlCommandHiliteOff, nullptr, nullptr);
+      ownerContext->HandleEvent(kControlCommandHiliteOff, NULL, NULL);
     }
   }
 
-  this->Select(false, true);
+  Select(false, true);
 
-  if (this->ownerContext != nullptr && this->ownerContext->controlTag == kControlTagUClu) {
-    unsigned int tag = this->controlTag;
+  if (ownerContext != NULL && ownerContext->controlTag == kControlTagUClu) {
+    unsigned int tag = controlTag;
     bool match2 = false;
     if (tag < kControlTagDonf) {
       if (tag == kControlTagDone || tag == kControlTagDfnd) {
@@ -64,44 +63,41 @@ void TToggleButton::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
       }
     }
     if (match2) {
-      this->Show(0, 1);
+      Show(0, 1);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005712a0
-char TToggleButton::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) {
-  (void)point;
-  (void)event;
-  (void)origin;
-  if (!this->IsEnabled()) {
-    return 0;
+bool TToggleButton::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) {
+  if (!IsEnabled()) {
+    return false;
   }
-  bool isFieldWithinLimit = this->IsSelected();
-  if (!isFieldWithinLimit && !static_cast<TToggleButton*>(this->ownerContext)->IsSelected()) {
-    return 1;
+  bool isFieldWithinLimit = IsSelected();
+  if (!isFieldWithinLimit && !static_cast<TToggleButton*>(ownerContext)->IsSelected()) {
+    return true;
   }
-  this->Select(!isFieldWithinLimit, true);
+  Select(!isFieldWithinLimit, true);
   if (isFieldWithinLimit) {
-    this->ownerContext->HandleEvent(0x67, this, nullptr);
+    ownerContext->HandleEvent(0x67, this, NULL);
   } else {
-    this->ownerContext->HandleEvent(0x68, this, nullptr);
+    ownerContext->HandleEvent(0x68, this, NULL);
   }
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x00571330
 bool TToggleButton::IsSelected() {
-  return this->IsActionable();
+  return IsActionable();
 }
 
 // FUNCTION: IMPERIALISM 0x00571350
 void TToggleButton::Select(bool isPressed, bool notifyParent) {
-  this->Show(static_cast<char>(isPressed), static_cast<char>(notifyParent));
+  Show(static_cast<char>(isPressed), static_cast<char>(notifyParent));
   if (static_cast<char>(isPressed) != '\0') {
     // The owner panel is a TCluster; notify it which child tag is now active (slot 0x72).
-    static_cast<TCluster*>(this->ownerContext)->SetSelectedChildTagAndRefresh(this->controlTag);
+    static_cast<TCluster*>(ownerContext)->SetCurrentChoice(controlTag);
   }
-  this->PrepareForDrawing();
-  this->PaintOrInvalidateControl(0);
+  PrepareForDrawing();
+  PaintOrInvalidateControl(0);
 }

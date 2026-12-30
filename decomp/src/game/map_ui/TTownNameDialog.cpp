@@ -26,29 +26,29 @@ void TTownNameDialog::DoPostCreate(int arg) {
 
   TView::DoPostCreate(arg);
 
-  TEditText* nameControl = static_cast<TEditText*>(ResolveControlByTag(kControlTagName));
-  if (nameControl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUMapDlog_006973D0, 0x4d3);
+  TEditText* nameControl = static_cast<TEditText*>(FindSubView(kControlTagName));
+  if (nameControl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUMapDlog, 0x4d3);
   }
 
   // LIBRARY: rand (0x005e83f0)
-  short suggestedNameIndex = static_cast<short>(rand() % 8 + 1);
+  short suggestedNameIndex = rand() % 8 + 1;
   nameControl->SetTextWithStrListID(0x1c52, suggestedNameIndex, true);
   UpdatePaletteIndexWithDefaultFallback(0x50);
   nameControl->BecomeTarget();
   nameControl->GetCurrentText(&text);
-  nameControl->SetEditSelectionAndScrollCaret(0, static_cast<short>(text.GetLength()), 1);
+  nameControl->SetSelection(0, static_cast<short>(text.GetLength()), 1);
 }
 
 // FUNCTION: IMPERIALISM 0x0051bcc0
 void TTownNameDialog::Draw(RECT* rectBuffer) {
   TPicture::Draw(rectBuffer);
-  TView* nameControl = ResolveControlByTag(kControlTagName);
-  if (nameControl != nullptr) {
+  TView* nameControl = FindSubView(kControlTagName);
+  if (nameControl != NULL) {
     CRect bounds;
-    nameControl->QueryBounds(&bounds);
+    nameControl->GetFrame(&bounds);
     g_pViewMgr->SetForeColor(0xf);
-    FillRectWithQuickDrawBrushAndContextOffset(&bounds);
+    FillContextRect(&bounds);
   }
   UpdatePaletteIndexWithDefaultFallback(0x50);
 }

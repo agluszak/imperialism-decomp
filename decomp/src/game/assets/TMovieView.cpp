@@ -11,7 +11,7 @@ IMPLEMENT_DYNCREATE(TMovieView, TPicture)
 
 // FUNCTION: IMPERIALISM 0x005e2230
 TMovieView::TMovieView() : TPicture() {
-  g_pSfxPlaybackSystem->ClearDirectSoundInitPendingAndResetState();
+  g_pSfxPlaybackSystem->CancelSoundInit();
   g_pSfxPlaybackSystem->StopMusic(true);
 
   CMainFrame* mainFrame;
@@ -22,10 +22,6 @@ TMovieView::TMovieView() : TPicture() {
   }
   mainFrame->SetBackgroundColorAndInvalidate(PALETTEINDEX(0));
 }
-
-// The scalar deleting destructor is compiler-generated from the virtual dtor; it is a
-// thin wrapper that calls the real destructor body below (verified at 0x5e22f0: a
-// 30-byte thunk that calls 0x4058df -> 0x5e2320) then conditionally frees.
 
 // FUNCTION: IMPERIALISM 0x005e2320
 TMovieView::~TMovieView() {
@@ -51,7 +47,7 @@ void TMovieView::DoPostCreate(int arg) {
   TPicture::DoPostCreate(arg);
 
   TView* owner = GetWindow();
-  CWnd* nativeWindow = owner->nativeWindow50;
+  CWnd* nativeWindow = owner->nativeWindow;
   HWND parentHwnd = 0;
   if (nativeWindow != 0) {
     parentHwnd = nativeWindow->m_hWnd;
@@ -61,9 +57,7 @@ void TMovieView::DoPostCreate(int arg) {
 }
 
 // FUNCTION: IMPERIALISM 0x005e2490
-void TMovieView::Draw(RECT* rectBuffer) {
-  (void)rectBuffer;
-}
+void TMovieView::Draw(RECT* rectBuffer) {}
 
 // FUNCTION: IMPERIALISM 0x005e24b0
 bool TMovieView::OpenMoviePathAndDetachOnSuccess(LPCSTR moviePath) {
@@ -74,21 +68,21 @@ bool TMovieView::OpenMoviePathAndDetachOnSuccess(LPCSTR moviePath) {
 }
 
 // FUNCTION: IMPERIALISM 0x005e24e0
-void TMovieView::PlayMovieIfActive() {
+void TMovieView::PlayTheMovie() {
   if (movieWindowState != 0) {
     movieWindowState->Play();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005e2500
-void TMovieView::StopMovieIfActive() {
+void TMovieView::StopMovie() {
   if (movieWindowState != 0) {
     movieWindowState->Stop();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005e2520
-char TMovieView::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) {
+bool TMovieView::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) {
   if (movieWindowState != 0) {
     movieWindowState->Stop();
   }

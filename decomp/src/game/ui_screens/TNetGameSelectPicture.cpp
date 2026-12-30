@@ -16,7 +16,7 @@ IMPLEMENT_DYNCREATE(TNetGameSelectPicture, TNoHilitePicture)
 // FUNCTION: IMPERIALISM 0x00576b90
 void TNetGameSelectPicture::DoPostCreate(int arg) {
   TView::DoPostCreate(arg);
-  g_pGameFlowState->InitializeRuntimeSelectionCredentialsFromProviderAndConnect(this);
+  g_pGameFlowState->ConnectToSession(this);
 }
 
 // FUNCTION: IMPERIALISM 0x00576bc0
@@ -27,12 +27,11 @@ void TNetGameSelectPicture::DoEvent(int commandId, TEventHandler* sourceHandler,
     } else if (sourceHandler->controlTag == kControlTagHost) {
       g_pGameFlowState->Host();
     } else if (sourceHandler->controlTag == kControlTagJoin) {
-      TCluster* gameControl = static_cast<TCluster*>(ResolveControlByTag(kControlTagGame));
+      TCluster* gameControl = static_cast<TCluster*>(FindSubView(kControlTagGame));
       gameControl->AssertValid();
-      int selectedGameTag = gameControl->GetSelectedChildTag();
-      TView* selectedGameOption = ResolveControlByTag(selectedGameTag);
-      g_pGameFlowState->ApplyJoinGameSelectionAndShowNetworkGameOptions(
-          selectedGameOption->controlValue3c);
+      int selectedGameTag = gameControl->GetCurrentChoice();
+      TView* selectedGameOption = FindSubView(selectedGameTag);
+      g_pGameFlowState->SelectGameAndShowOptions(selectedGameOption->controlValue);
     }
   }
   TControl::DoEvent(commandId, sourceHandler, event);

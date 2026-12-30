@@ -3,6 +3,7 @@
 
 mod change_master;
 mod council;
+pub use council::StatusMetric;
 mod offers;
 mod planner;
 mod relationships;
@@ -124,11 +125,7 @@ impl GameState {
                     .diplomacy_grants_by_nation[target];
                 if let Some(grant) = grant {
                     if let Some(major) = MajorNationId::from_nation(target) {
-                        self.add_diplomacy_notice(
-                            major,
-                            NationId::new(0),
-                            grant_notice_code(grant),
-                        );
+                        self.add_diplomacy_notice(major, source.nation(), grant_notice_code(grant));
                     }
                     self.give_grant_to(source, target);
                 }
@@ -212,16 +209,6 @@ impl GameState {
                     + potential
                     > 0
         })
-    }
-
-    pub(crate) fn can_afford_diplomacy(&self, nation: MajorNationId, cost: i32) -> bool {
-        let major = &self.nations.majors[&nation];
-        major
-            .economy
-            .available_diplomacy_budget(major.common.treasury)
-            - major.economy.grant_total_cost
-            - cost
-            >= 0
     }
 
     pub(crate) fn war_stamp_stale(&self, source: NationId, target: NationId) -> bool {
@@ -373,10 +360,7 @@ impl GameState {
     }
 
     pub(crate) fn event_eligible(&self, nation: NationId) -> bool {
-        if !self.nation_is_present(nation) {
-            return false;
-        }
-        MajorNationId::from_nation(nation).is_none_or(|major| self.major_is_event_eligible(major))
+        self.nation_is_eligible_for_optional_phase(nation)
     }
 
     pub(crate) fn select_priority_nations_for_minor_relations(&mut self) {

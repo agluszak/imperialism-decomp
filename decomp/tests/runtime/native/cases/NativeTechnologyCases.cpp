@@ -1,6 +1,5 @@
 #include "NativeTransition.h"
 #include "JsonObject.h"
-#include "RuntimeRun.h"
 
 #include "game/globals/shared_globals.h"
 #include "game/globals/navy_globals.h"
@@ -84,12 +83,12 @@ RuntimeActionResult RunCheckTechnologyAdvancesAiPurchase(NativeTransition& trans
   for (int techId = 3; techId < 0x1d; ++techId) {
     g_pTechMgr->perTechUnlockFlag[techId] = 0;
     g_pTechMgr->prioritySlots[techId] = 0;
-    g_pTechMgr->orderCapRows277[aiNationSlot].techStatusByTechId[techId] = 2;
+    g_pTechMgr->techStatusRows[aiNationSlot].techStatusByTechId[techId] = 2;
   }
   g_pTechMgr->perTechUnlockFlag[3] = 1;
-  g_pTechMgr->orderCapRows277[aiNationSlot].techStatusByTechId[3] = 0;
+  g_pTechMgr->techStatusRows[aiNationSlot].techStatusByTechId[3] = 0;
   aiNation->diplomacyEligibility = 0;
-  aiNation->treasuryValue10 = 50000;
+  aiNation->treasuryValue = 50000;
 
   RuntimeActionResult started = transition.Begin(JsonNullValue());
   if (!started.Succeeded()) {
@@ -131,7 +130,7 @@ RuntimeActionResult RunTechnologyNavalCapabilityUpgrade(NativeTransition& transi
   admiral->AssignToShip(obsolete);
 
   const int technologyId = 9;
-  g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[technologyId] = 1;
+  g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[technologyId] = 1;
   g_pTechMgr->capRowsE4a6[nationSlot].completionYearOffsetByTechId[technologyId] = 77;
 
   JsonObject args;
@@ -140,7 +139,7 @@ RuntimeActionResult RunTechnologyNavalCapabilityUpgrade(NativeTransition& transi
   if (!started.Succeeded()) {
     return started;
   }
-  g_pTechMgr->HandleAbilityUnlock(technologyId, nationSlot);
+  g_pTechMgr->GeneralActivation(technologyId, nationSlot);
   return transition.Finish();
 }
 
@@ -163,7 +162,7 @@ RuntimeActionResult RunTechnologyNavalCapabilitySequence(NativeTransition& trans
   const int technologyIds[] = {4, 9, 15, 21, 24, 27};
   for (int index = 0; index < 6; ++index) {
     const int technologyId = technologyIds[index];
-    g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[technologyId] = 1;
+    g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[technologyId] = 1;
     g_pTechMgr->capRowsE4a6[nationSlot].completionYearOffsetByTechId[technologyId] =
         static_cast<short>(70 + index);
   }
@@ -175,7 +174,7 @@ RuntimeActionResult RunTechnologyNavalCapabilitySequence(NativeTransition& trans
     return started;
   }
   for (int unlockIndex = 0; unlockIndex < 6; ++unlockIndex) {
-    g_pTechMgr->HandleAbilityUnlock(technologyIds[unlockIndex], nationSlot);
+    g_pTechMgr->GeneralActivation(technologyIds[unlockIndex], nationSlot);
   }
   return transition.Finish();
 }
@@ -188,7 +187,7 @@ RuntimeActionResult RunTechnologyTurnStop(NativeTransition& transition) {
   const int technologyId = 3;
   ClearScheduledUnlocksExcept(-1, 1);
   const short activeNationSlot = g_pSimMgr->GetPlayerCountry();
-  g_pTechMgr->orderCapRows277[activeNationSlot].techStatusByTechId[technologyId] = 1;
+  g_pTechMgr->techStatusRows[activeNationSlot].techStatusByTechId[technologyId] = 1;
   g_pSimMgr->turnStateCode = kGamePhaseTechnology;
 
   RuntimeActionResult started = transition.Begin(JsonNullValue());
@@ -196,17 +195,7 @@ RuntimeActionResult RunTechnologyTurnStop(NativeTransition& transition) {
     return started;
   }
   g_pSimMgr->AdvanceGlobalTurnStateMachine();
-  RuntimeActionResult finished =
-      transition.Finish(json_value_init_string("technology_advance"));
-  if (!finished.Succeeded()) {
-    return finished;
-  }
-
   JsonObject continuation;
   continuation.Set("TechnologyReport", technologyId);
-  if (json_object_dotset_value(transition.Run().Captures(), "after.ephemeral.continuation",
-                               continuation.Release()) != JSONSuccess) {
-    return RuntimeActionResult::Failure("technology continuation capture failed");
-  }
-  return finished;
+  return transition.FinishTurnStop("technology_advance", continuation.Release());
 }

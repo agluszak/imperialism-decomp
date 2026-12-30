@@ -1,5 +1,3 @@
-// TCityProductionView temporary QuickDraw render-context slice.
-
 #include "game/city_ui/TCityProductionView.h"
 #include "game/ui_tags_city.h"
 #include "game/ui_tags_common.h"
@@ -45,30 +43,33 @@
 #include "RuntimeTestDriver.h"
 #endif
 
-extern "C" short g_Render_Nation_Header_Value_006961E0[12] = {0, 1,  2,  2,  2,  1,
-                                                              0, -2, -2, -2, -2, -1};
-extern "C" short g_Render_Nation_Header_Value_006961F8[12] = {-2, -2, -1, 1,  2,  2,
-                                                              2,  2,  0,  -1, -2, -2};
-extern "C" short g_Render_Nation_Header_Value_00696210[12] = {0, 2,  3,  3,  2,  2,
-                                                              0, -2, -3, -3, -2, -1};
-extern "C" short g_Render_Nation_Header_Value_00696228[12] = {-3, -2, 0, 2,  3,  4,
-                                                              3,  3,  0, -1, -3, -3};
+// GLOBAL: IMPERIALISM 0x006961e0
+extern "C" short g_clockHourHandOffsetX[12] = {0, 1, 2, 2, 2, 1, 0, -2, -2, -2, -2, -1};
+
+// GLOBAL: IMPERIALISM 0x006961f8
+extern "C" short g_clockHourHandOffsetY[12] = {-2, -2, -1, 1, 2, 2, 2, 2, 0, -1, -2, -2};
+
+// GLOBAL: IMPERIALISM 0x00696210
+extern "C" short g_clockMinuteHandOffsetX[12] = {0, 2, 3, 3, 2, 2, 0, -2, -3, -3, -2, -1};
+
+// GLOBAL: IMPERIALISM 0x00696228
+extern "C" short g_clockMinuteHandOffsetY[12] = {-3, -2, 0, 2, 3, 4, 3, 3, 0, -1, -3, -3};
 
 IMPLEMENT_DYNCREATE(TCityProductionView, TNoHilitePicture)
 
 // FUNCTION: IMPERIALISM 0x004ba2e0
 TCityProductionView::TCityProductionView() {
-  selectedBuildingSlotA4 = -1;
+  selectedBuildingSlot = -1;
   needsRefresh = false;
-  for (int i = 0; i < 16; i = i + 1) {
+  for (int i = 0; i < 16; ++i) {
     buildingClipRegions[i] = 0;
   }
-  for (int viewSlot = 0; viewSlot < 16; viewSlot = viewSlot + 1) {
+  for (int viewSlot = 0; viewSlot < 16; ++viewSlot) {
     buildingViews[viewSlot] = 0;
   }
-  currentMonth = -1;
-  for (int group = 0; group < 8; group = group + 1) {
-    for (int slot = 0; slot < 3; slot = slot + 1) {
+  clockHour = -1;
+  for (int group = 0; group < 8; ++group) {
+    for (int slot = 0; slot < 3; ++slot) {
       buildingActionAnimations[group][slot] = 0;
     }
   }
@@ -92,7 +93,7 @@ void TCityProductionView::DoPostCreate(int arg) {
     TCity* city = (nation != 0) ? nation->city : 0;
     short level = city->GetNextBuildingType(slot);
     CDib* bitmap = g_pResourceMgr->LoadBmpResourceByIdCached(
-        static_cast<unsigned short>(level * 0x10 + 0x1bbc + slot));
+        static_cast<unsigned short>(level * 16 + 0x1bbc + slot));
     POINT* outlinePolygon = bitmap->BuildNonTransparentOutlinePolygon(0xffffffff);
     (*buildingClipRegions[slot])->rgn.DeleteObject();
     HRGN polygonRegion = ::CreatePolygonRgn(outlinePolygon + 1, outlinePolygon[0].x, WINDING);
@@ -106,11 +107,11 @@ void TCityProductionView::DoPostCreate(int arg) {
   }
 
   TWindow* window = GetWindow();
-  window->nativeWindow50->ModifyStyle(0, 0x02000000, 0);
+  window->nativeWindow->ModifyStyle(0, 0x02000000, 0);
 
   // Build eight groups of three action-focus animations from the layout/resource tables.
   int tableOffset = 0;
-  for (int buildingSlot = 0; tableOffset < 0x18; ++buildingSlot, tableOffset += 3) {
+  for (int buildingSlot = 0; tableOffset < 24; ++buildingSlot, tableOffset += 3) {
     short actionCount;
     if (tableOffset < 0x15) {
       actionCount = actionCity->GetNextBuildingType(static_cast<short>(buildingSlot));
@@ -129,9 +130,9 @@ void TCityProductionView::DoPostCreate(int arg) {
       }
       OffsetRect(&bounds, 0x32, 0x23);
       short resourceId = g_awCityBuildingActionResourceIds[row * 3 + action];
-      int animationId = (actionCount - 1) * 3 + action + (buildingSlot + 0x5dc) * 10;
+      short animationId = (actionCount - 1) * 3 + action + (buildingSlot + 0x5dc) * 10;
       TTransFocusAnimation* animation = new TTransFocusAnimation;
-      animation->ITransFocusAnimation(this, &bounds, resourceId, static_cast<short>(animationId),
+      animation->ITransFocusAnimation(this, &bounds, resourceId, animationId,
                                       (buildingSlot != 7 ? 2 : 0) + 5, 0);
       g_pUiAnimator->AddAnimation(animation);
       buildingActionAnimations[buildingSlot][action] = animation;
@@ -152,10 +153,11 @@ void TCityProductionView::Free() {
 }
 
 IMPERIALISM_BEGIN_EXACT_TYPE_NON_VIRTUAL_DTOR_DELETE
+
 // FUNCTION: IMPERIALISM 0x004ba7b0
 void TCityProductionView::Draw(RECT* rectBuffer) {
   // Turn-event snapshot mode: blit the cached surface straight through and finish.
-  if (g_pDisplayMgr->clipSnapshotEvent == 0x7db && !this->needsRefresh) {
+  if (g_pDisplayMgr->clipSnapshotEvent == 0x7db && !needsRefresh) {
     RECT snapshot = *rectBuffer;
     BlitRectWithOptionalTransparency(g_pPrimaryRenderSurfaceContext->GetBlitSurface(),
                                      g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &snapshot,
@@ -163,7 +165,7 @@ void TCityProductionView::Draw(RECT* rectBuffer) {
     DrawTopLevel();
     return;
   }
-  this->needsRefresh = false;
+  needsRefresh = false;
   TPicture::Draw(rectBuffer);
 #ifdef IMPERIALISM_RUNTIME_TESTS
   RuntimeTestDriver::Pulse();
@@ -198,7 +200,7 @@ void TCityProductionView::Draw(RECT* rectBuffer) {
     bool shouldDraw = level >= 1;
     if (!shouldDraw) {
       if (slot < 0 || slot > 6) {
-        if (slot == 0xb && city->powerPlantUpgradeQueuedFlag != 0) {
+        if (slot == 0xb && city->powerPlantUpgradeQueuedFlag) {
           shouldDraw = true;
         }
       } else if (city->trailingOrderSlots[slot + 2]->quantity > 0) {
@@ -211,31 +213,28 @@ void TCityProductionView::Draw(RECT* rectBuffer) {
 
     short pictureId;
     if (slot == 0xb) {
-      pictureId = static_cast<short>((city->powerPlantUpgradeQueuedFlag != 0 ? 0x1b63 : 0x1b73));
+      pictureId = static_cast<short>((city->powerPlantUpgradeQueuedFlag ? 0x1b63 : 0x1b73));
     } else if (level == 0 || slot < 0 || slot > 5 ||
                city->trailingOrderSlots[slot + 2]->quantity < 1 ||
                city->IsCapacityCenter(slot) == 0) {
-      pictureId = static_cast<short>(slot + level * 0x10 + 0x1b58);
+      pictureId = static_cast<short>(slot + level * 16 + 0x1b58);
     } else {
-      pictureId = static_cast<short>(slot + level * 0x10 + 0x1c84);
+      pictureId = static_cast<short>(slot + level * 16 + 0x1c84);
     }
 
     short drawX = g_anCityBuildingSlotCoords[g_nCityBuildingDrawXOffsetIndex + slot * 2];
     short drawY = g_anCityBuildingSlotCoords[g_nCityBuildingDrawYOffsetIndex + slot * 2];
-    BlitBitmapResourceRectWithScreenOffsetAndPalette(&scratchBounds, scratchContext, drawX, drawY,
-                                                     pictureId, savedContext, savedFlags);
+    DrawToGWorld(&scratchBounds, scratchContext, drawX, drawY, pictureId, savedContext, savedFlags);
 #ifdef IMPERIALISM_RUNTIME_TESTS
     RuntimeTestDriver::Pulse();
 #endif
 
-    if (slot == 0xf && city->ownerNationAc->pendingActionStatus.byAction[10] > '2') {
+    if (slot == 0xf && city->ownerNation->pendingActionStatus.byAction[10] > '2') {
       SetGWorld(scratchContext, savedFlags);
-      BlitBitmapResourceRectWithScreenOffsetAndPalette(&scratchBounds, scratchContext, 0xa6, 0x3c,
-                                                       0x1b9e, savedContext, savedFlags);
-    } else if (slot == 0xe && city->ownerNationAc->pendingActionStatus.byAction[11] >= '3') {
+      DrawToGWorld(&scratchBounds, scratchContext, 0xa6, 0x3c, 0x1b9e, savedContext, savedFlags);
+    } else if (slot == 0xe && city->ownerNation->pendingActionStatus.byAction[11] >= '3') {
       SetGWorld(scratchContext, savedFlags);
-      BlitBitmapResourceRectWithScreenOffsetAndPalette(&scratchBounds, scratchContext, 0x6d, 0x143,
-                                                       0x1b9f, savedContext, savedFlags);
+      DrawToGWorld(&scratchBounds, scratchContext, 0x6d, 0x143, 0x1b9f, savedContext, savedFlags);
     }
   }
 
@@ -256,15 +255,16 @@ void TCityProductionView::Draw(RECT* rectBuffer) {
 IMPERIALISM_END_EXACT_TYPE_NON_VIRTUAL_DTOR_DELETE
 
 IMPERIALISM_BEGIN_EXACT_TYPE_NON_VIRTUAL_DTOR_DELETE
+
 // FUNCTION: IMPERIALISM 0x004bac50
-void TCityProductionView::BlitBitmapResourceRectWithScreenOffsetAndPalette(
-    RECT* destRect, TQuickDrawSurfaceContext* destContext, short offsetY, short offsetX,
-    short resourceId, TQuickDrawSurfaceContext* restoreContext, int restoreFlags) {
+void TCityProductionView::DrawToGWorld(RECT* destRect, TQuickDrawSurfaceContext* destContext,
+                                       short offsetY, short offsetX, short resourceId,
+                                       TQuickDrawSurfaceContext* restoreContext, int restoreFlags) {
   TBitmapResourceLoader** loaderHandle =
       CreateBitmapResourceLoaderHandle(static_cast<unsigned short>(resourceId));
   TBitmapResourceLoader* loader = *loaderHandle;
-  if (loader != nullptr) {
-    loader->EnsureBitmapResourceLoadedAndCopyRectSize();
+  if (loader != NULL) {
+    loader->LoadBitmapBounds();
     loader->flags |= 1;
     ResetQuickDrawStrokeState();
     BlitBitmapResourceLoaderToActiveDc(loaderHandle, destRect);
@@ -283,7 +283,7 @@ void TCityProductionView::BlitBitmapResourceRectWithScreenOffsetAndPalette(
   OffsetRect(&dest, offsetX, offsetY);
   SetGWorld(restoreContext, restoreFlags);
   UpdatePaletteIndexWithDefaultFallback(0x10);
-  if (g_pPrimaryRenderSurfaceContext->blitSurface.surfaceDib != nullptr) {
+  if (g_pPrimaryRenderSurfaceContext->blitSurface.surfaceDib != NULL) {
     int surfaceHeight =
         g_pPrimaryRenderSurfaceContext->blitSurface.surfaceDib->m_pInfoHeader->bmiHeader.biHeight;
     if (surfaceHeight <= 0) {
@@ -303,58 +303,48 @@ void TCityProductionView::DrawTopLevel() {
   TGreatPower* nationState = g_apNationStates[g_pSimMgr->GetPlayerCountry()];
   TCity* subObject = 0;
   if (nationState != 0) {
-    subObject = nationState->city; // +0x894
+    subObject = nationState->city;
   }
   short nextBuildingType = subObject->GetNextBuildingType(0xe);
 
-  int mask1 = -static_cast<int>(nextBuildingType == 2);
-  int mask2 = -static_cast<int>(nextBuildingType == 2);
-  short originX = (mask1 & 0xffe9) + 0x213;
-  short sVar2 = (mask2 & 0x14) + 0x6b;
+  // The clock face moves left and down when the next building level is 2.
+  short clockX = (nextBuildingType == 2) ? 0x1fc : 0x213;
+  short clockY = (nextBuildingType == 2) ? 0x7f : 0x6b;
 
-  if (currentMonth < 0) {
+  if (clockHour < 0) {
     time_t epochSeconds;
     time(&epochSeconds);
-    struct tm* tm = localtime(&epochSeconds);
+    struct tm* now = localtime(&epochSeconds);
 
-    int iVar4 = tm->tm_min;
-    short sVar6 = static_cast<short>(iVar4 / 5);
-    currentWeek = sVar6;
-
-    short sVar1 = static_cast<short>(tm->tm_hour);
-    currentMonth = sVar1;
-    if (6 < sVar6) {
-      currentMonth = sVar1 + 1;
+    short minuteMark = now->tm_min / 5;
+    clockMinuteMark = minuteMark;
+    clockHour = static_cast<short>(now->tm_hour);
+    if (minuteMark > 6) {
+      clockHour = static_cast<short>(now->tm_hour + 1);
     }
-    if (11 < currentMonth) {
-      currentMonth -= 12;
+    if (clockHour > 11) {
+      clockHour -= 12;
     }
-    if (11 < currentMonth) {
-      currentMonth -= 12;
+    if (clockHour > 11) {
+      clockHour -= 12;
     }
   }
 
   ResetQuickDrawStrokeState();
   g_pViewMgr->SetForeColor(1);
-  SetQuickDrawTextOriginWithContextOffset(originX, sVar2);
-
-  short offset_x1 = g_Render_Nation_Header_Value_006961E0[currentMonth];
-  short offset_y1 = g_Render_Nation_Header_Value_006961F8[currentMonth];
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(offset_x1 + originX),
-                               static_cast<short>(offset_y1 + sVar2));
+  SetQuickDrawTextOriginWithContextOffset(clockX, clockY);
+  DrawCenteredGuideLineOnMapDc(static_cast<short>(g_clockHourHandOffsetX[clockHour] + clockX),
+                               static_cast<short>(g_clockHourHandOffsetY[clockHour] + clockY));
 
   SetQuickDrawFillColor(0);
-  SetQuickDrawTextOriginWithContextOffset(originX, sVar2);
-
-  short offset_x2 = g_Render_Nation_Header_Value_00696210[currentWeek];
-  short offset_y2 = g_Render_Nation_Header_Value_00696228[currentWeek];
-  DrawCenteredGuideLineOnMapDc(static_cast<short>(offset_x2 + originX),
-                               static_cast<short>(offset_y2 + sVar2));
+  SetQuickDrawTextOriginWithContextOffset(clockX, clockY);
+  DrawCenteredGuideLineOnMapDc(
+      static_cast<short>(g_clockMinuteHandOffsetX[clockMinuteMark] + clockX),
+      static_cast<short>(g_clockMinuteHandOffsetY[clockMinuteMark] + clockY));
 }
 
 // FUNCTION: IMPERIALISM 0x004bafa0
-void TCityProductionView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* point,
-                                                                              RgnHandle hitArg) {
+void TCityProductionView::AdjustCursor(CPoint* point, RgnHandle hitArg) {
   CTemporaryRegion scopedRegion;
   CPoint hitPoint = *point;
   CString firstQuantityText;
@@ -362,7 +352,7 @@ void TCityProductionView::HandleCursorHoverSelectionByChildHitTestAndFallback(CP
 
   // Outside the city-backdrop hit area: fall back to the base child hit-test.
   if (point->y < 0x24 || point->y > 0x1e2 || point->x < 0x33 || point->x > 0x24d) {
-    TView::HandleCursorHoverSelectionByChildHitTestAndFallback(point, hitArg);
+    TView::AdjustCursor(point, hitArg);
     return;
   }
 
@@ -391,7 +381,7 @@ void TCityProductionView::HandleCursorHoverSelectionByChildHitTestAndFallback(CP
     bool technologyAvailable = true;
     if (restrictedSlot) {
       short activeNation = g_pSimMgr->GetPlayerCountry();
-      if (g_pTechMgr->orderCapRows277[activeNation].techStatusByTechId[0x13] != 2) {
+      if (g_pTechMgr->techStatusRows[activeNation].techStatusByTechId[0x13] != 2) {
         technologyAvailable = false;
         available = false;
       }
@@ -402,7 +392,7 @@ void TCityProductionView::HandleCursorHoverSelectionByChildHitTestAndFallback(CP
       if (available) {
         if (slot == 0xb) {
           if (nextBuildingType == 0) {
-            g_pSimMgr->GetString(0x2734, city->powerPlantUpgradeQueuedFlag != 0 ? 0x19 : 0x1a,
+            g_pSimMgr->GetString(0x2734, city->powerPlantUpgradeQueuedFlag ? 0x19 : 0x1a,
                                  &templateText);
             scanBracketExpressions(g_pSimMgr, &assembledText, static_cast<LPCSTR>(templateText),
                                    static_cast<LPCSTR>(hoverText));
@@ -421,7 +411,7 @@ void TCityProductionView::HandleCursorHoverSelectionByChildHitTestAndFallback(CP
                                  static_cast<LPCSTR>(hoverText));
         } else {
           TProductionOrder* order = city->trailingOrderSlots[slot + 2];
-          short buildingType = static_cast<short>(city->GetBuildingType(slot));
+          short buildingType = city->GetBuildingType(slot);
           firstQuantityText.Format(g_szDecimalFormat, buildingType - city->productionAccum[slot]);
           secondQuantityText.Format(g_szDecimalFormat, buildingType);
           g_pSimMgr->GetString(0x2734, 0x18, &qualifierText);
@@ -433,18 +423,17 @@ void TCityProductionView::HandleCursorHoverSelectionByChildHitTestAndFallback(CP
         }
         hoverText = assembledText;
       }
-      g_pCursorControlPanel->SetTextAndLayoutRect(hoverText,
-                                                  &g_aCityBuildingHoverSelectionRects[slot]);
+      g_pCursorControlPanel->HotText(hoverText, &g_aCityBuildingHoverSelectionRects[slot]);
     }
 
     if (restrictedSlot && technologyAvailable) {
-      g_pCursorControlPanel->SetTextAndLayoutRect(CString(g_pCityBuildingHoverEmptyText_0064faa8),
-                                                  &g_aCityBuildingHoverSelectionRects[slot]);
+      g_pCursorControlPanel->HotText(CString(g_pCityBuildingHoverEmptyText),
+                                     &g_aCityBuildingHoverSelectionRects[slot]);
     }
 
     if (available) {
-      if (selectedBuildingSlotA4 != slot && selectedBuildingSlotA4 != -1) {
-        InvalidateOffsetRegionUsingChildClipRect(buildingClipRegions[selectedBuildingSlotA4]);
+      if (selectedBuildingSlot != slot && selectedBuildingSlot != -1) {
+        InvalidateRegion(buildingClipRegions[selectedBuildingSlot]);
       }
       if (city->GetNextBuildingType(slot) == 0) {
         ScopedMapQuickDrawContext drawContext(this);
@@ -455,17 +444,17 @@ void TCityProductionView::HandleCursorHoverSelectionByChildHitTestAndFallback(CP
         QDFrameRgn(buildingClipRegions[slot]);
         SetClip(scopedRegion.tempRgn);
       }
-      selectedBuildingSlotA4 = slot;
+      selectedBuildingSlot = slot;
     }
     handled = true;
   }
 
   if (!handled) {
-    g_pCursorControlPanel->SetTextAndLayoutRect(CString(g_pCityBuildingHoverEmptyText_0064faa8),
-                                                &g_cityBuildingHoverFallbackRect_006a2980);
-    if (selectedBuildingSlotA4 != -1) {
-      InvalidateOffsetRegionUsingChildClipRect(buildingClipRegions[selectedBuildingSlotA4]);
-      selectedBuildingSlotA4 = -1;
+    g_pCursorControlPanel->HotText(CString(g_pCityBuildingHoverEmptyText),
+                                   &g_cityBuildingHoverFallbackRect);
+    if (selectedBuildingSlot != -1) {
+      InvalidateRegion(buildingClipRegions[selectedBuildingSlot]);
+      selectedBuildingSlot = -1;
     }
   }
 }
@@ -479,11 +468,11 @@ void TCityProductionView::InitializeCityProductionDialog(TCity* city, TView* dia
   CString value2;
   CString value1;
 
-  int starvationPopulationLoss = city->starvationPopulationLoss08;
-  int foodSubstitutionCount = city->foodSubstitutionCount06;
+  int starvationPopulationLoss = city->starvationPopulationLoss;
+  int foodSubstitutionCount = city->foodSubstitutionCount;
 
-  this->city94 = city;
-  this->dialogRoot98 = dialogRoot;
+  this->city = city;
+  this->dialogRoot = dialogRoot;
   UpdateToolbar();
 
   // Restore any building windows that were open when this city view was last active.
@@ -498,14 +487,14 @@ void TCityProductionView::InitializeCityProductionDialog(TCity* city, TView* dia
 
   short* summary = city->GetUnmetNeeds();
 
-  TStaticText* control = static_cast<TStaticText*>(
-      dialogRoot->ResolveControlByTag(IMPERIALISM_FOURCC('m', 'e', 'a', 't')));
-  if (control == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x440);
+  TStaticText* control =
+      static_cast<TStaticText*>(dialogRoot->FindSubView(IMPERIALISM_FOURCC('m', 'e', 'a', 't')));
+  if (control == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x440);
   }
   g_pSimMgr->GetString(0x2734, 0x1e, &templateText);
   g_pSimMgr->GetString(0x2734, 0x1f, &value3);
-  value1.Format(g_szDecimalFormat, summary[0x14]);
+  value1.Format(g_szDecimalFormat, summary[20]);
   int needTotal = nation->GetNeedTargetByType(0x14);
   needTotal += nation->GetNeedTargetByType(0x13);
   value2.Format(g_szDecimalFormat, needTotal);
@@ -514,12 +503,12 @@ void TCityProductionView::InitializeCityProductionDialog(TCity* city, TView* dia
                          static_cast<LPCSTR>(value3));
   SetControlHoverHelpText(assembled, control);
 
-  control = static_cast<TStaticText*>(
-      dialogRoot->ResolveControlByTag(IMPERIALISM_FOURCC('p', 'r', 'o', 'd')));
-  if (control == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x44e);
+  control =
+      static_cast<TStaticText*>(dialogRoot->FindSubView(IMPERIALISM_FOURCC('p', 'r', 'o', 'd')));
+  if (control == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x44e);
   }
-  value1.Format(g_szDecimalFormat, summary[0x12]);
+  value1.Format(g_szDecimalFormat, summary[18]);
   value2.Format(g_szDecimalFormat, nation->GetNeedTargetByType(0x12));
   g_pSimMgr->GetCommodityName(0x12, &value3);
   scanBracketExpressions(g_pSimMgr, &assembled, static_cast<LPCSTR>(templateText),
@@ -527,12 +516,12 @@ void TCityProductionView::InitializeCityProductionDialog(TCity* city, TView* dia
                          static_cast<LPCSTR>(value3));
   SetControlHoverHelpText(assembled, control);
 
-  control = static_cast<TStaticText*>(
-      dialogRoot->ResolveControlByTag(IMPERIALISM_FOURCC('g', 'r', 'a', 'i')));
-  if (control == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x459);
+  control =
+      static_cast<TStaticText*>(dialogRoot->FindSubView(IMPERIALISM_FOURCC('g', 'r', 'a', 'i')));
+  if (control == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x459);
   }
-  value1.Format(g_szDecimalFormat, summary[0x11]);
+  value1.Format(g_szDecimalFormat, summary[17]);
   value2.Format(g_szDecimalFormat, nation->GetNeedTargetByType(0x11));
   g_pSimMgr->GetCommodityName(0x11, &value3);
   scanBracketExpressions(g_pSimMgr, &assembled, static_cast<LPCSTR>(templateText),
@@ -540,55 +529,54 @@ void TCityProductionView::InitializeCityProductionDialog(TCity* city, TView* dia
                          static_cast<LPCSTR>(value3));
   SetControlHoverHelpText(assembled, control);
 
-  TView* flagControl = dialogRoot->ResolveControlByTag(IMPERIALISM_FOURCC('u', 'n', 't', 'r'));
-  if (flagControl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x465);
+  TView* flagControl = dialogRoot->FindSubView(IMPERIALISM_FOURCC('u', 'n', 't', 'r'));
+  if (flagControl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x465);
   }
   g_pSimMgr->GetString(0x2734, flagControl->IsActionable() ? 0xd : 0xe, &assembled);
   SetControlHoverHelpText(assembled, flagControl);
 
-  flagControl = dialogRoot->ResolveControlByTag(IMPERIALISM_FOURCC('t', 'r', 'a', 'i'));
-  if (flagControl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x46d);
+  flagControl = dialogRoot->FindSubView(IMPERIALISM_FOURCC('t', 'r', 'a', 'i'));
+  if (flagControl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x46d);
   }
   g_pSimMgr->GetString(0x2734, flagControl->IsActionable() ? 0xf : 0x10, &assembled);
   SetControlHoverHelpText(assembled, flagControl);
 
-  flagControl = dialogRoot->ResolveControlByTag(IMPERIALISM_FOURCC('p', 'r', 'o', 'f'));
-  if (flagControl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x475);
+  flagControl = dialogRoot->FindSubView(IMPERIALISM_FOURCC('p', 'r', 'o', 'f'));
+  if (flagControl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x475);
   }
   g_pSimMgr->GetString(0x2734, flagControl->IsActionable() ? 0x11 : 0x12, &assembled);
   SetControlHoverHelpText(assembled, flagControl);
 
-  flagControl = dialogRoot->ResolveControlByTag(IMPERIALISM_FOURCC('p', 'o', 'w', 'e'));
-  if (flagControl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x47d);
+  flagControl = dialogRoot->FindSubView(IMPERIALISM_FOURCC('p', 'o', 'w', 'e'));
+  if (flagControl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x47d);
   }
   g_pSimMgr->GetString(0x2734, flagControl->IsActionable() ? 0x13 : 0x14, &assembled);
   SetControlHoverHelpText(assembled, flagControl);
 
-  TPlacard* placard = static_cast<TPlacard*>(
-      dialogRoot->ResolveControlByTag(IMPERIALISM_FOURCC('s', 'i', 'c', 'k')));
-  if (placard == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x489);
+  TPlacard* placard =
+      static_cast<TPlacard*>(dialogRoot->FindSubView(IMPERIALISM_FOURCC('s', 'i', 'c', 'k')));
+  if (placard == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x489);
   }
   placard->SetValue(static_cast<short>(foodSubstitutionCount), true);
   g_pSimMgr->GetString(0x2734, foodSubstitutionCount != 0 ? 1 : 2, &assembled);
   SetControlHoverHelpText(assembled, placard);
 
-  placard = static_cast<TPlacard*>(
-      dialogRoot->ResolveControlByTag(IMPERIALISM_FOURCC('d', 'e', 'a', 'd')));
-  if (placard == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x492);
+  placard = static_cast<TPlacard*>(dialogRoot->FindSubView(IMPERIALISM_FOURCC('d', 'e', 'a', 'd')));
+  if (placard == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x492);
   }
   placard->SetValue(static_cast<short>(starvationPopulationLoss), true);
   g_pSimMgr->GetString(0x2734, starvationPopulationLoss != 0 ? 3 : 4, &assembled);
   SetControlHoverHelpText(assembled, placard);
 
-  flagControl = dialogRoot->ResolveControlByTag(IMPERIALISM_FOURCC('l', 'a', 'b', 'P'));
-  if (flagControl == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x49e);
+  flagControl = dialogRoot->FindSubView(IMPERIALISM_FOURCC('l', 'a', 'b', 'P'));
+  if (flagControl == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x49e);
   }
   g_pSimMgr->GetString(0x2734, 0xb, &assembled);
   SetControlHoverHelpText(assembled, flagControl);
@@ -596,32 +584,32 @@ void TCityProductionView::InitializeCityProductionDialog(TCity* city, TView* dia
 
 // FUNCTION: IMPERIALISM 0x004bc0b0
 void TCityProductionView::UpdateUnits() {
-  g_pViewMgr->RefreshMainViewNationIndicatorForCurrentTurnEvent();
-  TPopulationMgr* population = city94->productionSummary;
+  g_pViewMgr->RefreshNationIndicator();
+  TPopulationMgr* population = city->productionSummary;
 
-  TPlacard* placard = static_cast<TPlacard*>(ResolveControlByTag(kControlTagUntr)); // 'rtnu'
+  TPlacard* placard = static_cast<TPlacard*>(FindSubView(kControlTagUntr)); // 'rtnu'
   if (placard == 0) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x4b9);
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x4b9);
   }
-  placard->SetValue(population->baselineSlots->lowSkillCount04, true);
+  placard->SetValue(population->baselineSlots->lowSkillCount, true);
 
-  placard = static_cast<TPlacard*>(ResolveControlByTag(kSummaryTagTrai)); // 'iart'
+  placard = static_cast<TPlacard*>(FindSubView(kSummaryTagTrai)); // 'iart'
   if (placard == 0) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x4bc);
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x4bc);
   }
-  placard->SetValue(population->baselineSlots->mediumSkillCount06, true);
+  placard->SetValue(population->baselineSlots->mediumSkillCount, true);
 
-  placard = static_cast<TPlacard*>(ResolveControlByTag(kSummaryTagProf)); // 'forp'
+  placard = static_cast<TPlacard*>(FindSubView(kSummaryTagProf)); // 'forp'
   if (placard == 0) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x4bf);
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x4bf);
   }
-  placard->SetValue(population->baselineSlots->highSkillCount08, true);
+  placard->SetValue(population->baselineSlots->highSkillCount, true);
 
-  placard = static_cast<TPlacard*>(ResolveControlByTag(kSummaryTagPowe)); // 'ewop'
+  placard = static_cast<TPlacard*>(FindSubView(kSummaryTagPowe)); // 'ewop'
   if (placard == 0) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x4c2);
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x4c2);
   }
-  placard->SetValue(city94->powerAvailableB4, true);
+  placard->SetValue(city->powerAvailable, true);
 
   short* predictedNeeds = population->PredictedNeeds();
   const unsigned int tags[6] = {kControlTagGrai, kControlTagProd, kControlTagMeat,
@@ -629,18 +617,17 @@ void TCityProductionView::UpdateUnits() {
   const short resourceIds[6] = {17, 18, 20, 15, 13, 14};
   const int assertionLines[6] = {0x4c8, 0x4cc, 0x4d0, 0x4d5, 0x4d8, 0x4db};
   for (int i = 0; i < 6; ++i) {
-    placard = static_cast<TPlacard*>(ResolveControlByTag(tags[i]));
+    placard = static_cast<TPlacard*>(FindSubView(tags[i]));
     if (placard == 0) {
       MessageBoxA(0, g_szUiNilPointerMessage, g_szUiFailureMessage, 0x30);
-      TemporarilyClearAndRestoreUiInvalidationFlag(s_SourcePathUCityDialogs_006962E8,
-                                                   assertionLines[i]);
+      ReportAssertionFailure(s_SourcePathUCityDialogs, assertionLines[i]);
     }
     placard->SetValue(predictedNeeds[resourceIds[i]], true);
   }
 
-  placard = static_cast<TPlacard*>(ResolveControlByTag(kControlTagLabP)); // 'Pbal'
+  placard = static_cast<TPlacard*>(FindSubView(kControlTagLabP)); // 'Pbal'
   if (placard == 0) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x4e0);
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x4e0);
   }
   placard->SetValue(population->strength, true);
 }
@@ -655,15 +642,14 @@ void TCityProductionView::UpdateToolbar() {
   }
 
   for (int group = 0; group < 8; ++group) {
-    short buildingSlot = static_cast<short>(group < 7 ? group : 11);
+    short buildingSlot = group < 7 ? group : 11;
     bool enabled;
     if (buildingSlot == 11) {
-      enabled =
-          city94->powerPlantUpgradeQueuedFlag == 0 && city94->trailingOrderSlots[1]->quantity > 0;
-    } else if (city94->trailingOrderSlots[buildingSlot + 2]->quantity > 0) {
+      enabled = !city->powerPlantUpgradeQueuedFlag && city->trailingOrderSlots[1]->quantity > 0;
+    } else if (city->trailingOrderSlots[buildingSlot + 2]->quantity > 0) {
       enabled = false;
     } else {
-      enabled = city94->productionAccum[buildingSlot] < city94->GetBuildingType(buildingSlot);
+      enabled = city->productionAccum[buildingSlot] < city->GetBuildingType(buildingSlot);
     }
     for (int animation = 0; animation < 3; ++animation) {
       if (buildingActionAnimations[group][animation] != 0) {
@@ -676,7 +662,7 @@ void TCityProductionView::UpdateToolbar() {
 // FUNCTION: IMPERIALISM 0x004bc610
 void TCityProductionView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (commandId >= 10000) {
-    g_pMacViewMgr->OpenConstructionWindow(static_cast<short>(commandId - 10000), city94, this);
+    g_pMacViewMgr->OpenConstructionWindow(static_cast<short>(commandId - 10000), city, this);
     return;
   }
   TControl::DoEvent(commandId, sourceHandler, event);
@@ -724,8 +710,6 @@ TCityProductionView::BuildingActionAnimationForRuntimeTest(short buildingSlot) {
 
 // FUNCTION: IMPERIALISM 0x004bc660
 void TCityProductionView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) {
-  (void)event;
-  (void)origin;
   short buildingSlot = -1;
   CPoint localPoint(point);
   for (int priority = 15; priority >= 0; --priority) {
@@ -741,17 +725,17 @@ void TCityProductionView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CP
 
   if (buildingSlot == 15 && buildingViews[15] == 0) {
     g_pSfxPlaybackSystem->PlaySoundEffect(0xbdb, 0, 1);
-    buildingViews[15] = g_pMacViewMgr->OpenBuildingWindow(15, city94, false, false, 0);
+    buildingViews[15] = g_pMacViewMgr->OpenBuildingWindow(15, city, false, false, 0);
     UpdateToolbar();
     return;
   }
 
   if (buildingViews[buildingSlot] == 0) {
-    if (city94->GetBuildingType(buildingSlot) == 0 && city94->IsCapacityCenter(buildingSlot)) {
+    if (city->GetBuildingType(buildingSlot) == 0 && city->IsCapacityCenter(buildingSlot)) {
       bool available = true;
       if (buildingSlot == 6 || buildingSlot == 11) {
         short nationId = g_pSimMgr->GetPlayerCountry();
-        available = g_pTechMgr->orderCapRows277[nationId].techStatusByTechId[19] == 2;
+        available = g_pTechMgr->techStatusRows[nationId].techStatusByTechId[19] == 2;
       }
       if (available) {
         TrackMouse(kTrackPhaseEnd, localPoint, localPoint, localPoint, false);
@@ -763,7 +747,7 @@ void TCityProductionView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CP
       g_pSfxPlaybackSystem->PlaySoundEffect(
           static_cast<short>(g_cityBuildingSoundCueOffsets[buildingSlot] + 3000), 0, 1);
       buildingViews[buildingSlot] =
-          g_pMacViewMgr->OpenBuildingWindow(buildingSlot, city94, false, false, 0);
+          g_pMacViewMgr->OpenBuildingWindow(buildingSlot, city, false, false, 0);
     }
   }
   UpdateToolbar();
@@ -772,9 +756,6 @@ void TCityProductionView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CP
 // FUNCTION: IMPERIALISM 0x004bc870
 void TCityProductionView::TrackMouse(TrackPhase phase, CPoint& startPoint, CPoint& previousPoint,
                                      CPoint& currentPoint, bool commandFlag) {
-  (void)commandFlag;
-  (void)startPoint;
-  (void)previousPoint;
   if (phase != kTrackPhaseEnd) {
     return;
   }
@@ -795,25 +776,23 @@ void TCityProductionView::CloseAndSaveWindows() {
     TBuildingView* buildingView = buildingViews[buildingSlot];
     if (buildingView != 0) {
       TWindow* window = buildingView->GetWindow();
-      city94->SetBuildingWindowState(buildingSlot, true, static_cast<short>(window->ownerLocalX),
-                                     static_cast<short>(window->ownerLocalY));
+      city->SetBuildingWindowState(buildingSlot, true, static_cast<short>(window->ownerLocalX),
+                                   static_cast<short>(window->ownerLocalY));
       window->Close();
       window->Free();
       buildingViews[buildingSlot] = 0;
     } else {
-      city94->SetBuildingWindowState(buildingSlot, false, 0, 0);
+      city->SetBuildingWindowState(buildingSlot, false, 0, 0);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004bc9b0
 void TCityProductionView::SetBuildingPicture(short buildingSlot, short buildingType) {
-  (void)buildingSlot;
-  (void)buildingType;
   CTemporaryRegion surface;
 
   CRect boundsRecord;
-  this->QueryBounds(&boundsRecord);
+  GetFrame(&boundsRecord);
 
   RECT clipRect;
   clipRect.left = boundsRecord.left;
@@ -831,7 +810,7 @@ void TCityProductionView::SetBuildingPicture(short buildingSlot, short buildingT
   ClipRect(&clipRect);
 
   needsRefresh = true;
-  this->Draw(&boundsRecord);
+  Draw(&boundsRecord);
 
   SetGWorld(previousSurface, contextFlags);
   SetClip(surface.tempRgn);
@@ -845,46 +824,46 @@ void TCityProductionView::UpdateFields() {
 
   short total = 0;
   for (i = 0; i < 14; ++i) {
-    total = static_cast<short>(total + city94->orderCountByType5c[i]);
+    total += city->orderCountByType[i];
   }
   numberText.Format(g_szDecimalFormat, total);
   summaryText = g_szCityProductionShipyardPrefix + numberText;
   TStaticText* summary =
-      static_cast<TStaticText*>(ResolveControlByTag(kControlTagUshi)); // shipyard summary
+      static_cast<TStaticText*>(FindSubView(kControlTagUshi)); // shipyard summary
   if (summary == 0) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x5ea);
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x5ea);
   }
   summary->SetTextAndMaybeRefresh(&summaryText, true);
 
   total = 0;
   for (i = 25; i < 29; ++i) {
-    TProductionOrder* order = static_cast<TProductionOrder*>(city94->orderSlots[i]);
+    TProductionOrder* order = city->orderSlots[i];
     if (order == 0) {
-      FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x5f2);
+      FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x5f2);
     }
-    total = static_cast<short>(total + order->quantity);
+    total += order->quantity;
   }
   numberText.Format(g_szDecimalFormat, total);
   summaryText = g_szCityProductionArmoryPrefix + numberText;
-  summary = static_cast<TStaticText*>(ResolveControlByTag(kControlTagUarm)); // armory summary
+  summary = static_cast<TStaticText*>(FindSubView(kControlTagUarm)); // armory summary
   if (summary == 0) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x5f8);
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x5f8);
   }
   summary->SetTextAndMaybeRefresh(&summaryText, true);
 
   total = 0;
   for (i = 34; i < 39; ++i) {
-    TProductionOrder* order = static_cast<TProductionOrder*>(city94->orderSlots[i]);
+    TProductionOrder* order = city->orderSlots[i];
     if (order == 0) {
-      FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x600);
+      FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x600);
     }
-    total = static_cast<short>(total + order->quantity);
+    total += order->quantity;
   }
   numberText.Format(g_szDecimalFormat, total);
   summaryText = g_szCityProductionUniversityPrefix + numberText;
-  summary = static_cast<TStaticText*>(ResolveControlByTag(kControlTagUuni)); // university summary
+  summary = static_cast<TStaticText*>(FindSubView(kControlTagUuni)); // university summary
   if (summary == 0) {
-    FailNilPointerWithAssert(s_SourcePathUCityDialogs_006962E8, 0x606);
+    FailNilPointerWithAssert(s_SourcePathUCityDialogs, 0x606);
   }
   summary->SetTextAndMaybeRefresh(&summaryText, true);
   UpdateToolbar();

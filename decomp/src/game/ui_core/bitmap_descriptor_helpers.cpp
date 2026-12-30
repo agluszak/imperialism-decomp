@@ -45,27 +45,27 @@ void BlitBitmapResourceLoaderToActiveDc(TBitmapResourceLoader** handle, RECT* bo
 
 // FUNCTION: IMPERIALISM 0x00496090
 void BindGWorldSurfaceToMemoryDC(CDib* dibSurface, HDC referenceDc) {
-  if (g_pQuickDrawMemoryDc != nullptr) {
+  if (g_pQuickDrawMemoryDc != NULL) {
     delete g_pQuickDrawMemoryDc;
-    g_pQuickDrawMemoryDc = nullptr;
+    g_pQuickDrawMemoryDc = NULL;
   }
 
   g_pQuickDrawMemoryDc = new CDC();
   HDC memoryDc = CreateCompatibleDC(referenceDc);
   g_pQuickDrawMemoryDc->Attach(memoryDc);
-  if (dibSurface != nullptr && dibSurface->m_hBitmap != nullptr) {
+  if (dibSurface != NULL && dibSurface->m_hBitmap != NULL) {
     SelectObject(memoryDc, dibSurface->m_hBitmap);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00496160
 void DisposeQuickDrawMemoryDC(void) {
-  if (g_hQuickDrawSavedBitmap != nullptr) {
+  if (g_hQuickDrawSavedBitmap != NULL) {
     ::SelectObject(g_pQuickDrawMemoryDc->m_hDC, g_hQuickDrawSavedBitmap);
   }
-  g_hQuickDrawSavedBitmap = nullptr;
+  g_hQuickDrawSavedBitmap = NULL;
   delete g_pQuickDrawMemoryDc;
-  g_pQuickDrawMemoryDc = nullptr;
+  g_pQuickDrawMemoryDc = NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x004961b0
@@ -74,15 +74,15 @@ void SetGWorld(TQuickDrawSurfaceContext* contextPtr, int flags) {
     return;
   }
 
-  if (g_pActiveQuickDrawSurfaceContextHead != nullptr &&
+  if (g_pActiveQuickDrawSurfaceContextHead != NULL &&
       g_pActiveQuickDrawSurfaceContextHead != &g_defaultQuickDrawSurfaceSentinel) {
-    if (g_hQuickDrawSavedBitmap != nullptr && g_pQuickDrawMemoryDc != nullptr) {
+    if (g_hQuickDrawSavedBitmap != NULL && g_pQuickDrawMemoryDc != NULL) {
       SelectObject(g_pQuickDrawMemoryDc->GetSafeHdc(), g_hQuickDrawSavedBitmap);
     }
-    g_hQuickDrawSavedBitmap = nullptr;
-    if (g_pQuickDrawMemoryDc != nullptr) {
+    g_hQuickDrawSavedBitmap = NULL;
+    if (g_pQuickDrawMemoryDc != NULL) {
       delete g_pQuickDrawMemoryDc;
-      g_pQuickDrawMemoryDc = nullptr;
+      g_pQuickDrawMemoryDc = NULL;
     }
   }
 
@@ -90,7 +90,7 @@ void SetGWorld(TQuickDrawSurfaceContext* contextPtr, int flags) {
     TBitmapSurfaceContextDescriptor* descriptor =
         static_cast<TBitmapSurfaceContextDescriptor*>(contextPtr);
     TBitmapSurfaceNode* node = descriptor->GetPixMap();
-    BindGWorldSurfaceToMemoryDC(node != nullptr ? node->dib : nullptr, nullptr);
+    BindGWorldSurfaceToMemoryDC(node != NULL ? node->dib : NULL, NULL);
   }
 
   g_pActiveQuickDrawSurfaceContextHead = contextPtr;
@@ -112,9 +112,6 @@ TBitmapSurfaceNode** GetGWorldPixMap(TQuickDrawSurfaceContext* context) {
 // FUNCTION: IMPERIALISM 0x004962c0
 short NewGWorld(TQuickDrawSurfaceContext** outContext, short bitDepth, const RECT* bounds,
                 int unusedHint, int unusedArg4, int unusedArg5) {
-  (void)unusedHint;
-  (void)unusedArg4;
-  (void)unusedArg5;
 
   TBitmapSurfaceContextDescriptor* descriptor = new TBitmapSurfaceContextDescriptor;
   *outContext = descriptor;
@@ -128,14 +125,11 @@ short NewGWorld(TQuickDrawSurfaceContext** outContext, short bitDepth, const REC
 
 // FUNCTION: IMPERIALISM 0x004972c0
 bool LockPixels(TBitmapSurfaceNode** pixMap) {
-  (void)pixMap;
   return true;
 }
 
 // FUNCTION: IMPERIALISM 0x004972e0
-void UnlockPixels(TBitmapSurfaceNode** pixMap) {
-  (void)pixMap;
-}
+void UnlockPixels(TBitmapSurfaceNode** pixMap) {}
 
 // FUNCTION: IMPERIALISM 0x00497300
 unsigned char* GetPixBaseAddr(TBitmapSurfaceNode** pixMap) {
@@ -144,21 +138,19 @@ unsigned char* GetPixBaseAddr(TBitmapSurfaceNode** pixMap) {
 
 // FUNCTION: IMPERIALISM 0x00497c00
 int QDLoadResource(TBitmapResourceLoader** handle) {
-  (void)handle;
   return 0;
 }
 
 // FUNCTION: IMPERIALISM 0x005c3b70
-TQuickDrawSurfaceContext*
-LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(unsigned short resourceId) {
+TQuickDrawSurfaceContext* LoadBitmapSurface(unsigned short resourceId) {
   TQuickDrawSurfaceContext* savedContext = 0;
   int savedFlags = 0;
   GetGWorld(&savedContext, &savedFlags);
 
   TBitmapResourceLoader** loaderHandle = CreateBitmapResourceLoaderHandle(resourceId);
   QDLoadResource(loaderHandle);
-  TBitmapResourceLoader* loader = loaderHandle != nullptr ? *loaderHandle : nullptr;
-  if (loader == nullptr) {
+  TBitmapResourceLoader* loader = loaderHandle != NULL ? *loaderHandle : NULL;
+  if (loader == NULL) {
     delete loaderHandle;
     return 0;
   }
@@ -166,7 +158,7 @@ LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(unsigned short resourceId) {
   RECT bitmapRect;
   CopyRect(&bitmapRect, &loader->bitmapRect);
   TQuickDrawSurfaceContext* outContext = 0;
-  if (g_pDisplayMgr != nullptr) {
+  if (g_pDisplayMgr != NULL) {
     g_pDisplayMgr->MakeNewGWorld(outContext, 8, bitmapRect);
   }
   if (outContext == 0) {
@@ -179,7 +171,7 @@ LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(unsigned short resourceId) {
 
   QDLoadResource(loaderHandle);
   loader = *loaderHandle;
-  loader->EnsureBitmapResourceLoadedAndCopyRectSize();
+  loader->LoadBitmapBounds();
   loader->flags |= 1;
   ResetQuickDrawStrokeState();
   BlitBitmapResourceLoaderToActiveDc(loaderHandle, &bitmapRect);

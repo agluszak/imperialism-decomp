@@ -12,14 +12,14 @@ class TMiniShipLine : public TLineData {
 public:
   DECLARE_DYNCREATE(TMiniShipLine)
   // FUNCTION: IMPERIALISM 0x00569b90
-  virtual ~TMiniShipLine() override {} // slot 0x01 (scalar deleting destructor)
-  virtual void InstallViews(TView* panel, int* offsetLayout) override; // slot 0x0a 0x569c80
+  virtual ~TMiniShipLine() override {}
+  virtual void InstallViews(TView* panel, int* offsetLayout) override;
 
-  // NOOP: verified empty in original 0x00569be3 (no standalone TMiniShipLine::TMiniShipLine body exists: CreateObject 0x00569bb0 inlines this default ctor, calling the TLineData base ctor directly at that site)
+  // NOOP: verified empty in original 0x00569be3
   TMiniShipLine() {}
 
   void IMiniShipLine(short rowArg, short colArg, int* bounds, TShip* item);
 
-  TShip* field10;
+  TShip* ship;
 };
 ASSERT_SIZE(TMiniShipLine, 0x14);

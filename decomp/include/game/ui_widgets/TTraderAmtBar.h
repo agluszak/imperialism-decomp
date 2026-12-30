@@ -5,6 +5,7 @@
 #include "game/ui_widgets/TAmtBar.h"
 
 struct CRuntimeClass;
+
 // VTABLE: IMPERIALISM 0x666ba0
 class TTraderAmtBar : public TAmtBar {
 public:
@@ -14,7 +15,7 @@ public:
   // ~TTraderAmtBar is compiler-generated (implicit virtual dtor).
   DECLARE_DYNCREATE(TTraderAmtBar)
   void DoPostCreate(int arg) override;
-  short ApplyMoveClamp(int baseValue, short requestedValue) override;
+  short AdjustForZero(int baseValue, short requestedValue) override;
   void DrawAmt() override;
 };
 ASSERT_SIZE(TTraderAmtBar, 0x68);

@@ -1,3 +1,5 @@
+#include "game/nation_domain_types.h"
+#include "game/map_domain_types.h"
 #include <time.h>
 #include "game/resource_domain_types.h"
 #include "game/ui_tags_common.h"
@@ -48,31 +50,29 @@
 #include "game/net/TMultiplayerMgr.h"
 #include "game/gfx/ui_invalidation_guard.h"
 
-StrategicTileIndex TraceTerrainFlowToNearestSeaTile(StrategicTileIndex tileIndex);
-char __stdcall EvaluateTerrainFlowCrossNationBoundaryToSea(StrategicTileIndex tileIndex);
+char __stdcall RiverReachesSeaAcrossBorder(StrategicTileIndex tileIndex);
 void NormalizeWrappedMapCoord217x60(short* xCoord, short* yCoord);
 
 // FUNCTION: IMPERIALISM 0x004a4190
 TMilitaryUnit* TMapMgr::GetMilitaryMaster(short provinceIndex) {
-  if (provinceIndex < 0 || provinceIndex >= 0x180) {
-    return nullptr;
+  if (provinceIndex < 0 || provinceIndex >= kProvinceCount) {
+    return NULL;
   }
   return cityScoreTable[provinceIndex].stationedUnitChain;
 }
 
-// Hex direction (0-6) from sourceTile to destTile on the 0x6c(108)-wide map, via each tile's
-// doubled-hex-coordinate ("diagonal") position: diag = (row % 2) + col*2. Keep the signed
-// remainder: the retail arithmetic preserves a negative parity for negative/sentinel tile values.
+// Hex direction (0-6) from sourceTile to destTile via doubled-hex columns (row % 2 + col * 2).
+// The signed remainder is kept: retail preserves a negative parity for sentinel tiles.
 
 IMPLEMENT_DYNCREATE(TMapMgr, TObject)
 
 // FUNCTION: IMPERIALISM 0x0050e3d0
-TMapMgr::TMapMgr() : TObject(), cityScoreTable(0), scenarioTagText() {
-  field8 = 0;
+TMapMgr::TMapMgr() : TObject(), cityScoreTable(0) {
+  mapDataReady = 0;
   strategicMapPalettePreviewReady = false;
   terrainStateTable = 0;
-  field9 = 1;
-  field24 = false;
+  recruitSearchActive = 1;
+  revealAllTiles = false;
   pendingRiverMouthTile = -1;
 }
 
@@ -81,9 +81,9 @@ TMapMgr::~TMapMgr() {}
 
 // FUNCTION: IMPERIALISM 0x0050e4e0
 void TMapMgr::IMapMgr() {
-  field6 = 1;
-  if (g_pMacViewMgr->atlas668 == 0) {
-    g_pMacViewMgr->BuildStrategicMapRenderAtlasesAndTileMaskCaches();
+  mapViewOriginTile = 1;
+  if (g_pMacViewMgr->terrainTileWorld == 0) {
+    g_pMacViewMgr->CreateMapArtStorage();
   }
 }
 
@@ -97,28 +97,28 @@ void TMapMgr::Free() {
 // FUNCTION: IMPERIALISM 0x0050e620
 void TMapMgr::ReadFrom(TStream* stream) {
   TObject::ReadFrom(stream);
-  stream->ReadBytes(&field6, 2);
-  stream->ReadBytes(&field8, 1);
-  stream->ReadBytes(&field9, 1);
+  stream->ReadBytes(&mapViewOriginTile, 2);
+  stream->ReadBytes(&mapDataReady, 1);
+  stream->ReadBytes(&recruitSearchActive, 1);
   stream->ReadBytes(&cityScoreTotal, 4);
   stream->ReadSharedString(&scenarioTagText, 0x20);
   hexNeighborWrapHorizontally = stream->ReadBoolean();
   stream->ReadBytes(terrainStateTable, 0x38f40);
   int i;
   Province* record = cityScoreTable;
-  for (i = 0; i < 0x180; ++i, ++record) {
-    stream->ReadBytes(record, 0xa4);
-    stream->ReadSharedString(&record->cityNameA4, 0x20);
+  for (i = 0; i < kProvinceCount; ++i, ++record) {
+    stream->ReadBytes(record, 164);
+    stream->ReadSharedString(&record->cityName, 0x20);
   }
-  for (i = 0; i < 0x1950; ++i) {
-    terrainStateTable[i].firstCivilianOrder20 = nullptr;
+  for (i = 0; i < kStrategicTileCount; ++i) {
+    terrainStateTable[i].firstCivilianOrder = NULL;
   }
-  for (i = 0; i < 0x180; ++i) {
-    cityScoreTable[i].stationedUnitChain = nullptr;
+  for (i = 0; i < kProvinceCount; ++i) {
+    cityScoreTable[i].stationedUnitChain = NULL;
   }
   strategicMapPalettePreviewReady = false;
   if (g_nSaveFormatVersion < 0x32) {
-    for (i = 0; i < 0x1950; ++i) {
+    for (i = 0; i < kStrategicTileCount; ++i) {
       terrainStateTable[i].perTileVisitedFlag = 0;
     }
   }
@@ -132,39 +132,39 @@ void TMapMgr::ReadFrom(TStream* stream) {
 // FUNCTION: IMPERIALISM 0x0050e7a0
 void TMapMgr::WriteTo(TStream* stream) {
   TObject::WriteTo(stream);
-  stream->WriteBytes(&field6, 2);
-  stream->WriteBytes(&field8, 1);
-  stream->WriteBytes(&field9, 1);
+  stream->WriteBytes(&mapViewOriginTile, 2);
+  stream->WriteBytes(&mapDataReady, 1);
+  stream->WriteBytes(&recruitSearchActive, 1);
   stream->WriteBytes(&cityScoreTotal, 4);
   stream->WriteSharedString(&scenarioTagText);
   stream->WriteBoolean(hexNeighborWrapHorizontally);
   stream->WriteBytes(terrainStateTable, 0x38f40);
   Province* record = cityScoreTable;
-  for (int i = 0; i < 0x180; ++i, ++record) {
-    stream->WriteBytes(record, 0xa4);
-    stream->WriteSharedString(&record->cityNameA4);
+  for (int i = 0; i < kProvinceCount; ++i, ++record) {
+    stream->WriteBytes(record, 164);
+    stream->WriteSharedString(&record->cityName);
   }
   stream->WriteBytes(&pendingRiverMouthTile, 2);
 }
 
 // FUNCTION: IMPERIALISM 0x0050e8b0
-void TMapMgr::AllocateAndResetTerrainAndCityScoreTables() {
+void TMapMgr::InitializeMap() {
   if (terrainStateTable == 0) {
-    terrainStateTable = new TTerrainStateRecord[0x1950];
+    terrainStateTable = new TTerrainStateRecord[kStrategicTileCount];
     if (terrainStateTable == 0) {
       FailNilPointerWithAssert("D:\\Ambit\\Cross\\UMap.cpp", 0x198);
     }
   }
   int i;
-  for (i = 0; i < 0x1950; ++i) {
+  for (i = 0; i < kStrategicTileCount; ++i) {
     TTerrainStateRecord* tile = &terrainStateTable[i];
     tile->SetTerrainKind(kStrategicTerrainUnassigned);
     tile->spriteVariantIndex = 0;
     tile->riverSpriteCode = kRiverSpriteCodeNone;
     tile->formerOwnerNationTag = -1;
-    tile->ownerNationTag04 = -1;
+    tile->ownerNationTag = -1;
     tile->regionSubtypeTag = -1;
-    tile->adjacencyBits06 = 0;
+    tile->adjacencyBits = 0;
     tile->ownerBorderMask = 0;
     tile->cityBorderMask = 0;
     tile->waterAdjacencyMask = 0;
@@ -177,34 +177,34 @@ void TMapMgr::AllocateAndResetTerrainAndCityScoreTables() {
     tile->resourceTypeByEdge[1] = -1;
     tile->gateFlag = -1;
     tile->cityRecordIndex = -1;
-    tile->tileActionState16 = kMapTileActionStateNone;
+    tile->tileActionState = kMapTileActionStateNone;
     tile->railFlags = 0;
     tile->secondaryOwnerNationTag = -1;
     tile->tileActionOrdinal = -1;
-    tile->activeFlags1c = 0;
-    tile->firstCivilianOrder20 = 0;
+    tile->activeFlags = 0;
+    tile->firstCivilianOrder = 0;
   }
 
   if (cityScoreTable == 0) {
-    cityScoreTable = new Province[0x180];
+    cityScoreTable = new Province[kProvinceCount];
     if (cityScoreTable == 0) {
       FailNilPointerWithAssert("D:\\Ambit\\Cross\\UMap.cpp", 0x1c7);
     }
   }
   int j;
-  for (i = 0; i < 0x180; ++i) {
+  for (i = 0; i < kProvinceCount; ++i) {
     Province* record = &cityScoreTable[i];
-    record->ownerNationCode00 = -1;
-    record->formerOwnerNationCode01 = -1;
+    record->ownerNationCode = -1;
+    record->formerOwnerNationCode = -1;
     record->developmentStage = 0;
-    record->fortLevel03 = 0;
-    record->cityTileIndex04 = -1;
+    record->fortLevel = 0;
+    record->cityTileIndex = -1;
     record->lastTurnTick = 999;
-    record->adjacentRegionCount08 = 0;
-    for (j = 0; j < 0xc; ++j) {
+    record->adjacentRegionCount = 0;
+    for (j = 0; j < 12; ++j) {
       record->adjacentRegionIds[j] = -1;
     }
-    for (j = 0; j < 0xc; ++j) {
+    for (j = 0; j < 12; ++j) {
       record->adjacentRegionAnchorTiles[j] = -1;
     }
     record->linkedRegionCount = 0;
@@ -212,8 +212,8 @@ void TMapMgr::AllocateAndResetTerrainAndCityScoreTables() {
     record->byte3C = 0;
     record->secondaryNeighborTileIndex = -1;
     record->primaryNeighborTileIndex = -1;
-    for (j = 0; j < 0x20; ++j) {
-      record->linkedTileIndices42[j] = -1;
+    for (j = 0; j < 32; ++j) {
+      record->linkedTileIndices[j] = -1;
     }
     record->resourceDevelopmentCounts[0] = 0;
     record->resourceDevelopmentCounts[1] = 0;
@@ -227,19 +227,19 @@ void TMapMgr::AllocateAndResetTerrainAndCityScoreTables() {
     record->resourceDevelopmentCounts[9] = 0;
     record->stationedUnitChain = 0;
     record->resourcePresenceMask = 0;
-    record->regionClassA3 = -1;
-    record->cityNameA4 = g_szEmptyString;
+    record->regionClass = -1;
+    record->cityName = g_szEmptyString;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0050ec90
-char TMapMgr::BuildOrLoadGlobalMapStateForSession(const char* mapStreamName, char* tuningOverride) {
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+bool TMapMgr::GenerateMap(const char* mapStreamName, char* tuningOverride) {
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
-  AllocateAndResetTerrainAndCityScoreTables();
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  InitializeMap();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
   TMapMaker* mapMaker = new TMapMaker();
 
@@ -249,119 +249,116 @@ char TMapMgr::BuildOrLoadGlobalMapStateForSession(const char* mapStreamName, cha
   } else {
     sessionActive = false;
   }
-  mapMaker->modeByte2a1 = hexNeighborWrapHorizontally;
+  mapMaker->wrapHorizontally = hexNeighborWrapHorizontally;
 
   if (sessionActive) {
     if (g_pSimMgr->reloadPoliticalMapState) {
       // Replay path: reload the political tables and refresh every tile in place.
-      LoadPoliticalMapRegionSubtypeTableFromResourceStream();
+      LoadRegionSubtypes();
       short tile;
-      for (tile = 0; tile < 0x1950; ++tile) {
+      for (tile = 0; tile < kStrategicTileCount; ++tile) {
         AssignPictToTile(tile);
-        UpdateTileNeighborBorderInfluenceCounters(tile, 0);
+        UpdateBorderInfluence(tile, 0);
       }
       g_pViewMgr->DispatchTurnEvent(EncodeTurnEventCode(kTurnEventMapEditor), 0);
     } else {
       // Scenario path: load the fixed map; bail out entirely when that fails.
-      if (LoadScenarioMapStateFromTableResource(g_pSimMgr->scenarioMapIndexPlusOne - 1) == 0) {
+      if (!LoadScenarioMapStateFromTableResource(g_pSimMgr->scenarioMapIndexPlusOne - 1)) {
         if (mapMaker != 0) {
           mapMaker->Free();
         }
         Free();
         g_pGlobalMapState = 0;
-        return 0;
+        return false;
       }
     }
-    mapMaker->mapTileGrid08 = static_cast<char*>(static_cast<void*>(terrainStateTable));
-    mapMaker->AssignOrCompactCityRegionIdsAndRebuildBorders(1);
+    mapMaker->mapTileGrid = static_cast<char*>(static_cast<void*>(terrainStateTable));
+    mapMaker->NumberProvincesAndBuildBorders(1);
   } else if (mapStreamName == 0) {
 #ifdef IMPERIALISM_RUNTIME_TESTS
-    g_zoneStatusCodePrngSeed_006a5aec = ClockDerivedPrngSeed();
+    g_zoneStatusCodePrngSeed = ClockDerivedPrngSeed();
 #endif
     if (tuningOverride != 0) {
       CString overrideText(tuningOverride);
       scenarioTagText = overrideText;
     } else {
-      GenerateMappedFlavorTextByCurrentContextNation(&scenarioTagText);
+      GenerateFlavorTextForNation(&scenarioTagText);
     }
-    mapMaker->GenerateNewMap(
-        static_cast<char*>(static_cast<void*>(terrainStateTable)), cityScoreTable,
-        &scenarioTagText);
+    mapMaker->GenerateNewMap(static_cast<char*>(static_cast<void*>(terrainStateTable)),
+                             cityScoreTable, &scenarioTagText);
   }
 
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
   if (!sessionActive) {
     short tile;
-    for (tile = 0; tile < 0x1950; ++tile) {
+    for (tile = 0; tile < kStrategicTileCount; ++tile) {
       UpdateStrategicMapTileIconVariantState(tile);
       TTerrainStateRecord& tileRecord = terrainStateTable[tile];
-      tileRecord.formerOwnerNationTag = tileRecord.ownerNationTag04;
+      tileRecord.formerOwnerNationTag = tileRecord.ownerNationTag;
     }
   }
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
-  RebuildTileOwnerNeighborCachesAndFallbackAssignments();
+  RebuildTileOwnerLinks();
   if (sessionActive) {
     // Loaded map: assign contiguous region-class codes across the linked city records.
     int nextClassCode = 0;
     int rec;
-    for (rec = 0; rec < 0x180; ++rec) {
+    for (rec = 0; rec < kProvinceCount; ++rec) {
       Province* record = cityScoreTable + rec;
-      if (record->linkedTileIndices42[0] != -1 && record->regionClassA3 == -1) {
+      if (record->linkedTileIndices[0] != -1 && record->regionClass == -1) {
         int classCode = nextClassCode;
         ++nextClassCode;
-        if (cityScoreTable[rec].regionClassA3 != classCode) {
-          record->regionClassA3 = static_cast<char>(classCode);
+        if (cityScoreTable[rec].regionClass != classCode) {
+          record->regionClass = static_cast<char>(classCode);
           int i;
-          for (i = 0; i < cityScoreTable[rec].adjacentRegionCount08; ++i) {
-            FloodRegionClass(cityScoreTable[rec].adjacentRegionIds[i],
-                                                     classCode);
+          for (i = 0; i < cityScoreTable[rec].adjacentRegionCount; ++i) {
+            FloodContinent(cityScoreTable[rec].adjacentRegionIds[i], classCode);
           }
         }
       }
     }
   }
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
   if (!sessionActive) {
     GuaranteeResources();
   }
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
-  mapMaker->RebuildUMapperRouteRecordsAndActiveMapRects();
+  mapMaker->BuildRoutes();
   g_pSimMgr->ReinitializeRandomSeed();
-  g_zoneStatusCodePrngSeed_006a5aec = 0;
-  g_zoneStatusCodePrngSeed_006a5aec = ClockDerivedPrngSeed();
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  g_zoneStatusCodePrngSeed = 0;
+  g_zoneStatusCodePrngSeed = ClockDerivedPrngSeed();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
   if (!sessionActive) {
     short tile;
-    for (tile = 0; tile < 0x1950; ++tile) {
+    for (tile = 0; tile < kStrategicTileCount; ++tile) {
       AssignPictToTile(tile);
-      UpdateTileNeighborBorderInfluenceCounters(tile, 0);
+      UpdateBorderInfluence(tile, 0);
     }
   }
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
-  g_pViewMgr->RenderTurnEventPalettePreviewSurfaceAndProgress();
-  if (g_pActiveRandomMapSetupPicture006A4268 != 0) {
-    g_pActiveRandomMapSetupPicture006A4268->SpinYourGlobe();
+  g_pViewMgr->GenerateMiniMap();
+  if (g_pActiveRandomMapSetupPicture != 0) {
+    g_pActiveRandomMapSetupPicture->SpinYourGlobe();
   }
-  field8 = 1;
+  mapDataReady = 1;
   if (mapMaker != 0) {
     mapMaker->Free();
   }
-  return 1;
+  return true;
 }
 
-// Mac oracle: ReadInRGBMap.
 // FUNCTION: IMPERIALISM 0x0050f0e0
 void TMapMgr::ReadInRGBMap(const MapPixelSourceView* source) {
   const short* packed = source->packedTiles;
@@ -375,10 +372,10 @@ void TMapMgr::ReadInRGBMap(const MapPixelSourceView* source) {
     short ownerAndProvince = packed[1];
     TTerrainStateRecord& record = terrainStateTable[tileIndex];
 
-    record.ownerNationTag04 = static_cast<signed char>(ownerAndProvince);
+    record.ownerNationTag = static_cast<signed char>(ownerAndProvince);
     packed += 2;
-    record.formerOwnerNationTag = record.ownerNationTag04;
-    record.terrainKindStorage00 = static_cast<StrategicTerrainKindStorage>(kindAndRiver);
+    record.formerOwnerNationTag = record.ownerNationTag;
+    record.terrainKindStorage = static_cast<StrategicTerrainKindStorage>(kindAndRiver);
     record.riverSpriteCode = static_cast<RiverSpriteCodeStorage>(kindAndRiver >> 8);
 
     // Water carries no province; everything else takes the source's high byte.
@@ -388,22 +385,22 @@ void TMapMgr::ReadInRGBMap(const MapPixelSourceView* source) {
       record.cityRecordIndex = static_cast<ProvinceIndexStorage>(ownerAndProvince >> 8);
     }
     record.tileActionOrdinal = -1;
-    record.activeFlags1c = 0;
+    record.activeFlags = 0;
 
     UpdateStrategicMapTileIconVariantState(static_cast<StrategicTileIndex>(tileIndex));
     ++tileIndex;
   }
 
-  RebuildTileOwnerNeighborCachesAndFallbackAssignments();
+  RebuildTileOwnerLinks();
 }
 
 // FUNCTION: IMPERIALISM 0x0050f200
-void TMapMgr::LoadPoliticalMapRegionSubtypeTableFromResourceStream() {
+void TMapMgr::LoadRegionSubtypes() {
   CString streamName;
   streamName = "political.map";
   CFile* stream = g_pAssetMgr->LoadTableResourceStreamByName(streamName);
-  unsigned char* politicalCodes = new unsigned char[0x1950];
-  int byteCount = 0x1950;
+  unsigned char* politicalCodes = new unsigned char[kStrategicTileCount];
+  int byteCount = kStrategicTileCount;
   g_pAssetMgr->ReadResourceStreamIntoBufferAndAdvance(stream, politicalCodes, &byteCount);
   g_pAssetMgr->ReleaseResourceStreamIfNotNull(stream);
 
@@ -411,15 +408,14 @@ void TMapMgr::LoadPoliticalMapRegionSubtypeTableFromResourceStream() {
   for (int recordOffset = 0; recordOffset < 0x38f40; recordOffset += 0x24) {
     short politicalCode = politicalCodes[tileIndex];
     if (politicalCode >= 0x17) {
-      terrainStateTable[tileIndex].ownerNationTag04 = static_cast<signed char>(politicalCode);
+      terrainStateTable[tileIndex].ownerNationTag = static_cast<signed char>(politicalCode);
       terrainStateTable[tileIndex].formerOwnerNationTag = static_cast<signed char>(politicalCode);
       terrainStateTable[tileIndex].SetTerrainKind(kStrategicTerrainWater);
     } else {
       terrainStateTable[tileIndex].SetTerrainKind(kStrategicTerrainPlains);
-      terrainStateTable[tileIndex].gateFlag =
-          static_cast<signed char>(ResolveRegionTileSubtypeCodeForTileIndex(tileIndex));
+      terrainStateTable[tileIndex].gateFlag = static_cast<signed char>(GetTileSubtype(tileIndex));
       terrainStateTable[tileIndex].formerOwnerNationTag = static_cast<signed char>(politicalCode);
-      terrainStateTable[tileIndex].ownerNationTag04 = static_cast<signed char>(politicalCode);
+      terrainStateTable[tileIndex].ownerNationTag = static_cast<signed char>(politicalCode);
       if (politicalCode < 7) {
         terrainStateTable[tileIndex].cityRecordIndex = static_cast<short>(politicalCode << 5);
       } else {
@@ -432,9 +428,9 @@ void TMapMgr::LoadPoliticalMapRegionSubtypeTableFromResourceStream() {
 
 // FUNCTION: IMPERIALISM 0x0050f3c0
 void TMapMgr::VerifyMapDataAndWriteReport() {
-  SetCursor(g_pViewMgr->turnEventCursors[0x1a]);
+  SetCursor(g_pViewMgr->turnEventCursors[26]);
 
-  short* provinceTileCounts = new short[0x180];
+  short* provinceTileCounts = new short[kProvinceCount];
   short* pCount = provinceTileCounts;
   for (int i = 0xc0; i != 0; i--) {
     pCount[0] = 0;
@@ -448,14 +444,13 @@ void TMapMgr::VerifyMapDataAndWriteReport() {
   }
 
   fprintf(report, "Map verfication check\n\n");
-  int tileIndex = 0;
-  do {
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     TTerrainStateRecord* tile = &terrainStateTable[tileIndex];
-    signed char terrain = tile->terrainKindStorage00;
+    signed char terrain = tile->terrainKindStorage;
     if (terrain < 0 || terrain > 7) {
       fprintf(report, "Tile %d bad terrain: %d \n", tileIndex, terrain);
     }
-    signed char code = tile->ownerNationTag04;
+    signed char code = tile->ownerNationTag;
     if (tile->GetTerrainKind() == kStrategicTerrainWater) {
       if (code < 0x17) {
         fprintf(report, "Tile %d bad seazone ID: %d \n", tileIndex, code);
@@ -473,10 +468,9 @@ void TMapMgr::VerifyMapDataAndWriteReport() {
       }
       provinceTileCounts[tile->cityRecordIndex]++;
     }
-    ++tileIndex;
-  } while (tileIndex < 0x1950);
+  }
 
-  for (int p = 0; p < 0x180; ++p) {
+  for (int p = 0; p < kProvinceCount; ++p) {
     if (provinceTileCounts[p] > 0x20) {
       fprintf(report, "Province %d has too many tiles: %d\n", p, provinceTileCounts[p]);
     }
@@ -490,16 +484,16 @@ void TMapMgr::VerifyMapDataAndWriteReport() {
 }
 
 // FUNCTION: IMPERIALISM 0x0050f5f0
-void TMapMgr::AssignSequentialClassesToPopulatedRegions() {
+void TMapMgr::AssignContinents() {
   int classCode = 0;
-  for (int recordIndex = 0; recordIndex < 0x180; ++recordIndex) {
+  for (int recordIndex = 0; recordIndex < kProvinceCount; ++recordIndex) {
     Province& record = cityScoreTable[recordIndex];
-    if (record.linkedTileIndices42[0] != -1 && record.regionClassA3 == -1) {
+    if (record.linkedTileIndices[0] != -1 && record.regionClass == -1) {
       int assignedClass = classCode++;
-      if (record.regionClassA3 != assignedClass) {
-        record.regionClassA3 = static_cast<char>(assignedClass);
-        for (int child = 0; child < record.adjacentRegionCount08; ++child) {
-          FloodRegionClass(record.adjacentRegionIds[child], assignedClass);
+      if (record.regionClass != assignedClass) {
+        record.regionClass = static_cast<char>(assignedClass);
+        for (int child = 0; child < record.adjacentRegionCount; ++child) {
+          FloodContinent(record.adjacentRegionIds[child], assignedClass);
         }
       }
     }
@@ -507,13 +501,12 @@ void TMapMgr::AssignSequentialClassesToPopulatedRegions() {
 }
 
 // FUNCTION: IMPERIALISM 0x0050f6b0
-void TMapMgr::FloodRegionClass(int recordIndex, int classCode) {
-  if (cityScoreTable[recordIndex].regionClassA3 != classCode) {
-    cityScoreTable[recordIndex].regionClassA3 = static_cast<char>(classCode);
+void TMapMgr::FloodContinent(int recordIndex, int classCode) {
+  if (cityScoreTable[recordIndex].regionClass != classCode) {
+    cityScoreTable[recordIndex].regionClass = static_cast<char>(classCode);
     int i;
-    for (i = 0; i < cityScoreTable[recordIndex].adjacentRegionCount08; ++i) {
-      FloodRegionClass(cityScoreTable[recordIndex].adjacentRegionIds[i],
-                                               classCode);
+    for (i = 0; i < cityScoreTable[recordIndex].adjacentRegionCount; ++i) {
+      FloodContinent(cityScoreTable[recordIndex].adjacentRegionIds[i], classCode);
     }
   }
 }
@@ -527,61 +520,59 @@ void TMapMgr::GenerateProvinceNames() {
     seed = (seed >> 16) + seed * 2 + static_cast<int>(*tag);
     tag++;
   }
-  g_zoneStatusCodePrngSeed_006a5aec = seed;
+  g_zoneStatusCodePrngSeed = seed;
   if (seed == 0) {
-    g_zoneStatusCodePrngSeed_006a5aec = ClockDerivedPrngSeed();
+    g_zoneStatusCodePrngSeed = ClockDerivedPrngSeed();
   }
 
-  CString local_10;
-  AssignNextProvinceNameForNationSlot(&local_10, -1);
+  CString provinceName;
+  AssignNextProvinceNameForNationSlot(&provinceName, -1);
 
-  for (int i = 0; i < 0x180; i++) {
+  for (int i = 0; i < kProvinceCount; i++) {
     Province* record = &cityScoreTable[i];
-    if (record->linkedTileIndices42[0] != -1) {
-      AssignNextProvinceNameForNationSlot(&record->cityNameA4, record->ownerNationCode00);
+    if (record->linkedTileIndices[0] != -1) {
+      AssignNextProvinceNameForNationSlot(&record->cityName, record->ownerNationCode);
     }
   }
 
-  g_zoneStatusCodePrngSeed_006a5aec = 0;
-  g_zoneStatusCodePrngSeed_006a5aec = ClockDerivedPrngSeed();
+  g_zoneStatusCodePrngSeed = 0;
+  g_zoneStatusCodePrngSeed = ClockDerivedPrngSeed();
 }
 
 // FUNCTION: IMPERIALISM 0x0050f860
-void TMapMgr::RebuildTileOwnerNeighborCachesAndFallbackAssignments() {
+void TMapMgr::RebuildTileOwnerLinks() {
   short tile;
-  for (tile = 0; tile < 0x1950; ++tile) {
+  for (tile = 0; tile < kStrategicTileCount; ++tile) {
     if (terrainStateTable[tile].GetTerrainKind() != kStrategicTerrainWater) {
       StrategicTileIndex tileIndex = tile;
       short cityRec = g_pGlobalMapState->terrainStateTable[tileIndex].cityRecordIndex;
-      cityScoreTable[cityRec].linkedTileIndices42[cityScoreTable[cityRec].linkedRegionCount] =
+      cityScoreTable[cityRec].linkedTileIndices[cityScoreTable[cityRec].linkedRegionCount] =
           tileIndex;
       ++cityScoreTable[cityRec].linkedRegionCount;
     }
   }
 
   int recIndex;
-  for (recIndex = 0; recIndex < 0x180; ++recIndex) {
+  for (recIndex = 0; recIndex < kProvinceCount; ++recIndex) {
     Province* record = &cityScoreTable[recIndex];
-    if (record->linkedTileIndices42[0] != -1) {
+    if (record->linkedTileIndices[0] != -1) {
       signed char owner =
-          g_pGlobalMapState->terrainStateTable[record->linkedTileIndices42[0]].ownerNationTag04;
-      record->formerOwnerNationCode01 = owner;
-      record->ownerNationCode00 = owner;
+          g_pGlobalMapState->terrainStateTable[record->linkedTileIndices[0]].ownerNationTag;
+      record->formerOwnerNationCode = owner;
+      record->ownerNationCode = owner;
 
-      short interiorTiles[0x20];
+      short interiorTiles[32];
       short interiorCount = 0;
       if (record->linkedRegionCount > 0) {
         int i = 0;
-        const StrategicTileIndex* linkedTile = record->linkedTileIndices42;
+        const StrategicTileIndex* linkedTile = record->linkedTileIndices;
         for (i = 0; i < record->linkedRegionCount; ++i) {
           bool hasForeignNeighbor = false;
           short neighbors[6];
           GetNeighborTileIDArray(*linkedTile, neighbors, hexNeighborWrapHorizontally);
 
-          int d;
-          const short* neighborWalker = neighbors;
-          for (d = 6; d != 0; --d) {
-            StrategicTileIndex neighborTile = *neighborWalker;
+          for (int d = 0; d < 6; ++d) {
+            StrategicTileIndex neighborTile = neighbors[d];
             if (neighborTile != -1) {
               short neighborRec = terrainStateTable[neighborTile].cityRecordIndex;
               if (neighborRec != recIndex && neighborRec != -1) {
@@ -593,7 +584,7 @@ void TMapMgr::RebuildTileOwnerNeighborCachesAndFallbackAssignments() {
                   if (*slot == -1) {
                     *slot = neighborRec;
                     inserted = true;
-                    slot[0xc] = neighborTile;
+                    slot[12] = neighborTile;
                   } else if (*slot == neighborRec) {
                     inserted = true;
                   }
@@ -605,7 +596,6 @@ void TMapMgr::RebuildTileOwnerNeighborCachesAndFallbackAssignments() {
                 }
               }
             }
-            ++neighborWalker;
           }
 
           if (!hasForeignNeighbor) {
@@ -625,17 +615,15 @@ void TMapMgr::RebuildTileOwnerNeighborCachesAndFallbackAssignments() {
         }
       }
 
-      if (record->cityTileIndex04 == -1) {
+      if (record->cityTileIndex == -1) {
         short chosenTile;
         if (interiorCount == 0) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          chosenTile =
-              record
-                  ->linkedTileIndices42[static_cast<int>(g_mapGenLcgState_006a38e8 >> 12 & 0x7fff) %
-                                        record->linkedRegionCount];
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          chosenTile = record->linkedTileIndices[static_cast<int>(g_mapGenLcgState >> 12 & 0x7fff) %
+                                                 record->linkedRegionCount];
         } else {
           // Prefer plains and farmland among the interior tiles.
-          short flatTiles[0x18];
+          short flatTiles[24];
           short flatCount = 0;
           int j = interiorCount;
           if (j > 0) {
@@ -654,32 +642,31 @@ void TMapMgr::RebuildTileOwnerNeighborCachesAndFallbackAssignments() {
             } while (j != 0);
           }
           if (flatCount != 0) {
-            g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-            chosenTile =
-                flatTiles[static_cast<int>(g_mapGenLcgState_006a38e8 >> 12 & 0x7fff) % flatCount];
+            g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+            chosenTile = flatTiles[static_cast<int>(g_mapGenLcgState >> 12 & 0x7fff) % flatCount];
           } else {
-            g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-            chosenTile = interiorTiles[static_cast<int>(g_mapGenLcgState_006a38e8 >> 12 & 0x7fff) %
-                                       interiorCount];
+            g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+            chosenTile =
+                interiorTiles[static_cast<int>(g_mapGenLcgState >> 12 & 0x7fff) % interiorCount];
           }
         }
-        InitializeTileNeighborConnectionMaskIfNeeded(chosenTile);
-        cityScoreTable[recIndex].cityTileIndex04 = chosenTile;
-        terrainStateTable[chosenTile].activeFlags1c = 2;
-        terrainStateTable[chosenTile].activeFlags1c |= 0x20;
+        InitializeTileLinks(chosenTile);
+        cityScoreTable[recIndex].cityTileIndex = chosenTile;
+        terrainStateTable[chosenTile].activeFlags = 2;
+        terrainStateTable[chosenTile].activeFlags |= 0x20;
       }
 
-      UpdateTilePrimaryAndSecondaryNeighborLinksByPriority(recIndex);
+      UpdateTileLinks(recIndex);
 
-      record->adjacentRegionCount08 = 0;
+      record->adjacentRegionCount = 0;
       if (record->adjacentRegionIds[0] != -1) {
         for (;;) {
-          signed char count = record->adjacentRegionCount08;
+          signed char count = record->adjacentRegionCount;
           if (count >= 0xc) {
             break;
           }
           ++count;
-          record->adjacentRegionCount08 = count;
+          record->adjacentRegionCount = count;
           if (record->adjacentRegionIds[count] == -1) {
             break;
           }
@@ -690,9 +677,9 @@ void TMapMgr::RebuildTileOwnerNeighborCachesAndFallbackAssignments() {
 }
 
 // FUNCTION: IMPERIALISM 0x0050fca0
-void TMapMgr::UpdateTilePrimaryAndSecondaryNeighborLinksByPriority(ProvinceIndex cityRecordIndex) {
+void TMapMgr::UpdateTileLinks(ProvinceIndex cityRecordIndex) {
   short neighbors[6];
-  GetNeighborTileIDArray(cityScoreTable[cityRecordIndex].cityTileIndex04, neighbors,
+  GetNeighborTileIDArray(cityScoreTable[cityRecordIndex].cityTileIndex, neighbors,
                          hexNeighborWrapHorizontally);
 
   bool consumed[6] = {false, false, false, false, false, false};
@@ -738,7 +725,7 @@ static const short kHexDirectionBitMask[6] = {1, 2, 4, 8, 16, 32};
 static const short kNextHexDirection[6] = {1, 2, 3, 4, 5, 0};
 
 // FUNCTION: IMPERIALISM 0x0050fe10
-void TMapMgr::UpdateTileNeighborBorderInfluenceCounters(StrategicTileIndex tileIndex, short mode) {
+void TMapMgr::UpdateBorderInfluence(StrategicTileIndex tileIndex, short mode) {
   short neighbors[6];
   GetNeighborTileIDArray(tileIndex, neighbors, hexNeighborWrapHorizontally);
 
@@ -751,15 +738,15 @@ void TMapMgr::UpdateTileNeighborBorderInfluenceCounters(StrategicTileIndex tileI
     }
     if (terrainStateTable[tileIndex].GetTerrainKind() == kStrategicTerrainWater) {
       if (mode == 0 && terrainStateTable[neighborTile].GetTerrainKind() == kStrategicTerrainWater &&
-          terrainStateTable[neighborTile].ownerNationTag04 !=
-              terrainStateTable[tileIndex].ownerNationTag04) {
+          terrainStateTable[neighborTile].ownerNationTag !=
+              terrainStateTable[tileIndex].ownerNationTag) {
         terrainStateTable[tileIndex].ownerBorderMask += kHexDirectionBitMask[d];
       }
     } else if (terrainStateTable[neighborTile].GetTerrainKind() == kStrategicTerrainWater) {
       terrainStateTable[tileIndex].waterAdjacencyMask += kHexDirectionBitMask[d];
     } else {
-      if (terrainStateTable[neighborTile].ownerNationTag04 !=
-          terrainStateTable[tileIndex].ownerNationTag04) {
+      if (terrainStateTable[neighborTile].ownerNationTag !=
+          terrainStateTable[tileIndex].ownerNationTag) {
         terrainStateTable[tileIndex].ownerBorderMask += kHexDirectionBitMask[d];
       }
       if (mode != 2 && terrainStateTable[neighborTile].cityRecordIndex !=
@@ -781,8 +768,8 @@ void TMapMgr::UpdateTileNeighborBorderInfluenceCounters(StrategicTileIndex tileI
           terrainStateTable[neighborB].GetTerrainKind() == kStrategicTerrainWater) {
         continue;
       }
-      if (terrainStateTable[neighborA].ownerNationTag04 !=
-          terrainStateTable[neighborB].ownerNationTag04) {
+      if (terrainStateTable[neighborA].ownerNationTag !=
+          terrainStateTable[neighborB].ownerNationTag) {
         terrainStateTable[tileIndex].ownerBorderMask += kHexDirectionBitMask[d];
       }
       if (mode != 2 && terrainStateTable[neighborA].cityRecordIndex !=
@@ -809,14 +796,14 @@ void TMapMgr::UpdateTileNeighborBorderInfluenceCounters(StrategicTileIndex tileI
 
   unsigned char ownerMask = terrainStateTable[tileIndex].ownerBorderMask;
   if ((ownerMask & 2) && (ownerMask & 1) && neighbors[1] != -1 && neighbors[0] != -1 &&
-      terrainStateTable[neighbors[1]].ownerNationTag04 !=
-          terrainStateTable[neighbors[0]].ownerNationTag04) {
+      terrainStateTable[neighbors[1]].ownerNationTag !=
+          terrainStateTable[neighbors[0]].ownerNationTag) {
     terrainStateTable[tileIndex].ownerBorderMask = ownerMask + 0x40;
   }
   ownerMask = terrainStateTable[tileIndex].ownerBorderMask;
   if ((ownerMask & 2) && (ownerMask & 4) && neighbors[1] != -1 && neighbors[2] != -1 &&
-      terrainStateTable[neighbors[1]].ownerNationTag04 !=
-          terrainStateTable[neighbors[2]].ownerNationTag04) {
+      terrainStateTable[neighbors[1]].ownerNationTag !=
+          terrainStateTable[neighbors[2]].ownerNationTag) {
     terrainStateTable[tileIndex].ownerBorderMask = ownerMask + 0x80;
   }
 }
@@ -841,7 +828,7 @@ void TMapMgr::AssignPictToTile(StrategicTileIndex tileIndex) {
       if (neighbors[d] != -1 &&
           terrainStateTable[neighbors[d]].gateFlag == terrainStateTable[tileIndex].gateFlag) {
         terrainStateTable[tileIndex].adjacencyMaskA0a |=
-            (unsigned char)g_hexDirectionBitMasks_00696e40[d];
+            static_cast<unsigned char>(g_hexDirectionBitMasks[d]);
       }
     }
     if (terrainStateTable[tileIndex].GetTerrainKind() == kStrategicTerrainHills) {
@@ -849,11 +836,11 @@ void TMapMgr::AssignPictToTile(StrategicTileIndex tileIndex) {
         if (neighbors[d] != -1) {
           if (terrainStateTable[neighbors[d]].GetTerrainKind() == kStrategicTerrainMountain) {
             terrainStateTable[tileIndex].adjacencyMaskB0b |=
-                (unsigned char)g_hexDirectionBitMasks_00696e40[d];
+                static_cast<unsigned char>(g_hexDirectionBitMasks[d]);
           }
           if (terrainStateTable[neighbors[d]].GetTerrainKind() == kStrategicTerrainHills) {
             terrainStateTable[tileIndex].adjacencyMaskA0a |=
-                (unsigned char)g_hexDirectionBitMasks_00696e40[d];
+                static_cast<unsigned char>(g_hexDirectionBitMasks[d]);
           }
         }
       }
@@ -863,13 +850,13 @@ void TMapMgr::AssignPictToTile(StrategicTileIndex tileIndex) {
         if (neighbors[d] != -1 &&
             terrainStateTable[neighbors[d]].GetTerrainKind() == kStrategicTerrainHills) {
           terrainStateTable[tileIndex].adjacencyMaskB0b |=
-              (unsigned char)g_hexDirectionBitMasks_00696e40[d];
+              static_cast<unsigned char>(g_hexDirectionBitMasks[d]);
         }
       }
     }
     if (terrainStateTable[tileIndex].GetTerrainKind() == kStrategicTerrainMountain) {
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      if ((g_mapGenLcgState_006a38e8 >> 0xc & 1) != 0) {
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      if ((g_mapGenLcgState >> 0xc & 1) != 0) {
         terrainStateTable[tileIndex].spriteVariantIndex = 1;
       }
     }
@@ -878,49 +865,25 @@ void TMapMgr::AssignPictToTile(StrategicTileIndex tileIndex) {
         if (terrainStateTable[neighbors[d]].gateFlag != 0xb) {
           continue;
         }
-        short next = (d == 5) ? 0 : (short)(d + 1);
-        short prev = (d != 0) ? (short)(d - 1) : 5;
-        unsigned char prevTag = terrainStateTable[neighbors[prev]].gateFlag;
-        if (prevTag == 0xb) {
-          goto check_prevb;
+        short next = (d == 5) ? 0 : static_cast<short>(d + 1);
+        short prev = (d != 0) ? static_cast<short>(d - 1) : 5;
+        bool prevLinked = terrainStateTable[neighbors[prev]].gateFlag == 0xb;
+        bool nextLinked = terrainStateTable[neighbors[next]].gateFlag == 0xb;
+        if (prevLinked && nextLinked) {
+          terrainStateTable[tileIndex].spriteVariantIndex = 1;
+        } else if (prevLinked) {
+          terrainStateTable[tileIndex].spriteVariantIndex = 2;
+        } else if (nextLinked) {
+          terrainStateTable[tileIndex].spriteVariantIndex = 3;
+        } else {
+          terrainStateTable[tileIndex].spriteVariantIndex = 0;
         }
-        if (terrainStateTable[neighbors[next]].gateFlag == 0xb) {
-          goto check_pb_nb;
-        }
-        terrainStateTable[tileIndex].spriteVariantIndex = 0;
-        continue;
-      check_pb_nb:
-        if (prevTag != 0xb) {
-          goto check_next3;
-        }
-      check_prevb:
-        if (terrainStateTable[neighbors[next]].gateFlag != 0xb) {
-          goto check_pb2;
-        }
-        terrainStateTable[tileIndex].spriteVariantIndex = 1;
-        continue;
-      check_pb2:
-        if (prevTag != 0xb) {
-          goto check_next3;
-        }
-        if (terrainStateTable[neighbors[next]].gateFlag == prevTag) {
-          if (prevTag == 0xb) {
-            continue;
-          }
-        }
-        terrainStateTable[tileIndex].spriteVariantIndex = 2;
-        continue;
-      check_next3:
-        if (terrainStateTable[neighbors[next]].gateFlag != 0xb) {
-          continue;
-        }
-        terrainStateTable[tileIndex].spriteVariantIndex = 3;
       }
     }
     RiverSpriteCodeStorage variant = terrainStateTable[tileIndex].riverSpriteCode;
     if (variant != 0) {
       if ((variant & 0x80) == 0) {
-        int resolved = ResolveMapTileVariantSpriteFromAdjacencyState(tileIndex);
+        int resolved = GetTileSprite(tileIndex);
         terrainStateTable[tileIndex].riverSpriteCode =
             static_cast<RiverSpriteCodeStorage>(resolved);
       } else {
@@ -929,24 +892,24 @@ void TMapMgr::AssignPictToTile(StrategicTileIndex tileIndex) {
       }
     }
     RiverSpriteCodeStorage finalVariant = terrainStateTable[tileIndex].riverSpriteCode;
-    if (0x1a < finalVariant && finalVariant < 0x2b) {
+    if (finalVariant > 0x1a && finalVariant < 0x2b) {
       terrainStateTable[tileIndex].riverSpriteCode = finalVariant - 0x10;
       return;
     }
   } else {
     GetNeighborTileIDArray(tileIndex, neighbors, hexNeighborWrapHorizontally);
-    unsigned int lcg = g_mapGenLcgState_006a38e8;
+    unsigned int lcg = g_mapGenLcgState;
     for (int d = 0; d < 6; ++d) {
       if (neighbors[d] != -1 &&
           terrainStateTable[neighbors[d]].GetTerrainKind() != kStrategicTerrainWater) {
         terrainStateTable[tileIndex].adjacencyMaskB0b |=
-            (unsigned char)g_hexDirectionBitMasks_00696e40[d];
-        g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-        lcg = g_mapGenLcgState_006a38e8;
-        if ((g_mapGenLcgState_006a38e8 >> 0xc & 1) != 0) {
+            static_cast<unsigned char>(g_hexDirectionBitMasks[d]);
+        g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+        lcg = g_mapGenLcgState;
+        if ((g_mapGenLcgState >> 0xc & 1) != 0) {
           terrainStateTable[tileIndex].spriteVariantIndex |=
-              (unsigned char)g_hexDirectionBitMasks_00696e40[d];
-          lcg = g_mapGenLcgState_006a38e8;
+              static_cast<unsigned char>(g_hexDirectionBitMasks[d]);
+          lcg = g_mapGenLcgState;
         }
       }
     }
@@ -956,7 +919,7 @@ void TMapMgr::AssignPictToTile(StrategicTileIndex tileIndex) {
         return;
       }
       if ((variant & 0x80) == 0) {
-        int resolved = ResolveMapTileVariantSpriteFromAdjacencyState(tileIndex);
+        int resolved = GetTileSprite(tileIndex);
         terrainStateTable[tileIndex].riverSpriteCode =
             static_cast<RiverSpriteCodeStorage>(resolved);
         return;
@@ -972,22 +935,22 @@ void TMapMgr::AssignPictToTile(StrategicTileIndex tileIndex) {
     }
     if (((neighbors[5] == -1) || (terrainStateTable[neighbors[5]].spriteVariantIndex == 0)) &&
         ((neighbors[0] == -1) || (terrainStateTable[neighbors[0]].spriteVariantIndex == 0))) {
-      g_mapGenLcgState_006a38e8 = lcg * 0x15a4e35 + 1;
-      unsigned int roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+      g_mapGenLcgState = lcg * 0x15a4e35 + 1;
+      unsigned int roll = g_mapGenLcgState >> 0xc & 0x7fff;
       if (3 < roll % 100) {
         return;
       }
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
       terrainStateTable[tileIndex].spriteVariantIndex =
-          (unsigned char)((g_mapGenLcgState_006a38e8 >> 0xc) & 3) + 1;
+          static_cast<unsigned char>((g_mapGenLcgState >> 0xc) & 3) + 1;
       if (pendingRiverMouthTile != -1) {
         return;
       }
       pendingRiverMouthTile = tileIndex;
       return;
     }
-    g_mapGenLcgState_006a38e8 = lcg * 0x15a4e35 + 1;
-    unsigned int roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+    g_mapGenLcgState = lcg * 0x15a4e35 + 1;
+    unsigned int roll = g_mapGenLcgState >> 0xc & 0x7fff;
     if (7 < roll % 100) {
       return;
     }
@@ -997,22 +960,17 @@ void TMapMgr::AssignPictToTile(StrategicTileIndex tileIndex) {
       if (v != 0) {
         terrainStateTable[tileIndex].spriteVariantIndex = v + 1;
         v = terrainStateTable[tileIndex].spriteVariantIndex;
-        if (v != 0) {
-          if (v < 5) {
-            return;
-          }
+        if ((v == 0) || (v) > 4) {
           terrainStateTable[tileIndex].spriteVariantIndex = 1;
-          return;
         }
-        goto assign_river_mouth_one;
+        return;
       }
     }
     if (neighbors[0] != -1) {
       terrainStateTable[tileIndex].spriteVariantIndex =
           terrainStateTable[neighbors[0]].spriteVariantIndex + 1;
       v = terrainStateTable[tileIndex].spriteVariantIndex;
-      if ((v == 0) || (4 < v)) {
-      assign_river_mouth_one:
+      if ((v == 0) || (v) > 4) {
         terrainStateTable[tileIndex].spriteVariantIndex = 1;
         return;
       }
@@ -1021,7 +979,7 @@ void TMapMgr::AssignPictToTile(StrategicTileIndex tileIndex) {
 }
 
 // FUNCTION: IMPERIALISM 0x005107e0
-void TMapMgr::InitializeTileNeighborConnectionMaskIfNeeded(int tileIndex) {
+void TMapMgr::InitializeTileLinks(int tileIndex) {
   TTerrainStateRecord* tile = &terrainStateTable[tileIndex];
   if (tile->gateFlag == 1) {
     return;
@@ -1031,7 +989,7 @@ void TMapMgr::InitializeTileNeighborConnectionMaskIfNeeded(int tileIndex) {
   tile->resourceTypeByEdge[0] = -1;
   tile->resourceTypeByEdge[1] = -1;
   tile->resourceTypeByEdge[0] = 0x11;
-  tile->gateFlag = static_cast<signed char>(ResolveRegionTileSubtypeCodeForTileIndex(tileIndex));
+  tile->gateFlag = static_cast<signed char>(GetTileSubtype(tileIndex));
 
   short neighbors[6];
   GetNeighborTileIDArray(tileIndex, neighbors, hexNeighborWrapHorizontally);
@@ -1048,9 +1006,9 @@ void TMapMgr::InitializeTileNeighborConnectionMaskIfNeeded(int tileIndex) {
 }
 
 // FUNCTION: IMPERIALISM 0x005108d0
-int TMapMgr::ResolveMapTileVariantSpriteFromAdjacencyState(int nTileIndex) {
-  short sTileIndex = (short)nTileIndex;
-  int iTileIndex = (int)sTileIndex;
+int TMapMgr::GetTileSprite(int nTileIndex) {
+  short sTileIndex = nTileIndex;
+  int iTileIndex = sTileIndex;
   int result = 0;
   TTerrainStateRecord* tiles = terrainStateTable;
   TTerrainStateRecord* cur = &tiles[iTileIndex];
@@ -1062,96 +1020,86 @@ int TMapMgr::ResolveMapTileVariantSpriteFromAdjacencyState(int nTileIndex) {
     case 2:
       return 0xc;
     case 3:
-      code = tiles[(short)(sTileIndex - 1)].riverSpriteCode;
+      code = tiles[static_cast<short>(sTileIndex - 1)].riverSpriteCode;
       if (code == 0xf || code == 0x1f || code == 0x11 || code == 0x21 || code == 0x13 ||
           code == 0x23 || code == 0x15 || code == 0x25 || code == 0x2c || code == 0x34) {
         return 0xd;
       }
-      code = tiles[(short)(sTileIndex - 1)].riverSpriteCode;
+      code = tiles[static_cast<short>(sTileIndex - 1)].riverSpriteCode;
       if (code != 0x10 && code != 0x20 && code != 0x12 && code != 0x22 && code != 0x14 &&
           code != 0x24 && code != 0x16 && code != 0x26 && code != 0x2d && code != 0x35) {
-        g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-        return (g_mapGenLcgState_006a38e8 >> 0xc & 1) + 0xd;
+        g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+        return (g_mapGenLcgState >> 0xc & 1) + 0xd;
       }
       return 0xe;
     case 4:
-      if (iTileIndex % 0x6c != 0x6b) {
-        g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-        return 0x10 - (unsigned int)((g_mapGenLcgState_006a38e8 >> 0xc & 1) != 0);
+      if (iTileIndex % kStrategicMapColumns != 0x6b) {
+        g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+        return 0x10 - static_cast<unsigned int>((g_mapGenLcgState >> 0xc & 1) != 0);
       }
-      code = tiles[(short)(sTileIndex - 0x6b)].riverSpriteCode;
+      code = tiles[static_cast<short>(sTileIndex - 0x6b)].riverSpriteCode;
       if (code == 0xd || code == 0x1d || code == 0x11 || code == 0x21 || code == 0x12 ||
           code == 0x22 || code == 0x17 || code == 0x27 || code == 0x30 || code == 0x38) {
         return 0xf;
       }
-      code = tiles[(short)(sTileIndex - 0x6b)].riverSpriteCode;
+      code = tiles[static_cast<short>(sTileIndex - 0x6b)].riverSpriteCode;
       if (code == 0xe || code == 0x1e || code == 0x13 || code == 0x23 || code == 0x14 ||
           code == 0x24 || code == 0x18 || code == 0x28 || code == 0x31 || code == 0x39) {
         return 0x10;
       }
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      return (g_mapGenLcgState_006a38e8 >> 0xc & 1) + 0xf;
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      return (g_mapGenLcgState >> 0xc & 1) + 0xf;
     case 5:
-      code = tiles[(short)(sTileIndex - 1)].riverSpriteCode;
+      code = tiles[static_cast<short>(sTileIndex - 1)].riverSpriteCode;
       if (code == 0xf || code == 0x1f || code == 0x11 || code == 0x21 || code == 0x13 ||
           code == 0x23 || code == 0x15 || code == 0x25 || code == 0x2c || code == 0x34) {
-        if (iTileIndex % 0x6c != 0x6b) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          return 0x12 - (unsigned int)((g_mapGenLcgState_006a38e8 >> 0xc & 1) != 0);
+        if (iTileIndex % kStrategicMapColumns != 0x6b) {
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          return 0x12 - static_cast<unsigned int>((g_mapGenLcgState >> 0xc & 1) != 0);
         }
-        code = tiles[(short)(sTileIndex - 0x6b)].riverSpriteCode;
+        code = tiles[static_cast<short>(sTileIndex - 0x6b)].riverSpriteCode;
         if (code != 0xd && code != 0x1d && code != 0x11 && code != 0x21 && code != 0x12 &&
             code != 0x22 && code != 0x17 && code != 0x27 && code != 0x30 && code != 0x38) {
           return 0x12;
         }
         return 0x11;
       }
-      code = tiles[(short)(sTileIndex - 1)].riverSpriteCode;
-      if (code == 0x10 || code == 0x20 || code == 0x12 || code == 0x22 || code == 0x14 ||
-          code == 0x24 || code == 0x16 || code == 0x26 || code == 0x2d || code == 0x35) {
-        if (iTileIndex % 0x6c != 0x6b) {
-        lcg_variant_0x14:
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          return 0x14 - (unsigned int)((g_mapGenLcgState_006a38e8 >> 0xc & 1) != 0);
-        }
-        code = tiles[(short)(sTileIndex - 0x6b)].riverSpriteCode;
-      } else {
-        if (iTileIndex % 0x6c != 0x6b) {
-          goto lcg_variant_0x14;
-        }
-        code = tiles[(short)(sTileIndex - 0x6b)].riverSpriteCode;
+      if (iTileIndex % kStrategicMapColumns != 0x6b) {
+        g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+        return 0x14 - static_cast<unsigned int>((g_mapGenLcgState >> 0xc & 1) != 0);
       }
+      code = tiles[static_cast<short>(sTileIndex - 0x6b)].riverSpriteCode;
       if (code != 0xd && code != 0x1d && code != 0x11 && code != 0x21 && code != 0x12 &&
           code != 0x22 && code != 0x17 && code != 0x27 && code != 0x30 && code != 0x38) {
         return 0x14;
       }
       return 0x13;
     case 6:
-      if (iTileIndex % 0x6c != 0x6b) {
-        g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-        return 0x16 - (unsigned int)((g_mapGenLcgState_006a38e8 >> 0xc & 1) != 0);
+      if (iTileIndex % kStrategicMapColumns != 0x6b) {
+        g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+        return 0x16 - static_cast<unsigned int>((g_mapGenLcgState >> 0xc & 1) != 0);
       }
-      code = tiles[(short)(sTileIndex - 0x6b)].riverSpriteCode;
+      code = tiles[static_cast<short>(sTileIndex - 0x6b)].riverSpriteCode;
       if (code == 0xd || code == 0x1d || code == 0x11 || code == 0x21 || code == 0x12 ||
           code == 0x22 || code == 0x17 || code == 0x27 || code == 0x30 || code == 0x38) {
         return 0x15;
       }
-      code = tiles[(short)(sTileIndex - 0x6b)].riverSpriteCode;
+      code = tiles[static_cast<short>(sTileIndex - 0x6b)].riverSpriteCode;
       if (code == 0xe || code == 0x1e || code == 0x13 || code == 0x23 || code == 0x14 ||
           code == 0x24 || code == 0x18 || code == 0x28 || code == 0x31 || code == 0x39) {
         return 0x16;
       }
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      return (g_mapGenLcgState_006a38e8 >> 0xc & 1) + 0x15;
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      return (g_mapGenLcgState >> 0xc & 1) + 0x15;
     case 7:
-      code = tiles[(short)(nTileIndex - 1)].riverSpriteCode;
+      code = tiles[static_cast<short>(nTileIndex - 1)].riverSpriteCode;
       if (code == 0xf || code == 0x1f || code == 0x11 || code == 0x21 || code == 0x13 ||
           code == 0x23 || code == 0x15 || code == 0x25 || code == 0x2c || code == 0x34) {
         return 0x17;
       }
       if (!CheckTileVariantCodeMembershipSetB(nTileIndex - 1)) {
-        g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-        return (g_mapGenLcgState_006a38e8 >> 0xc & 1) + 0x17;
+        g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+        return (g_mapGenLcgState >> 0xc & 1) + 0x17;
       }
       return 0x18;
     case 8:
@@ -1161,14 +1109,14 @@ int TMapMgr::ResolveMapTileVariantSpriteFromAdjacencyState(int nTileIndex) {
     case 10:
       return 0x2b;
     case 0xb:
-      if (iTileIndex % 0x6c != 0x6b) {
-        g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-        return 0x2d - (unsigned int)((g_mapGenLcgState_006a38e8 >> 0xc & 1) != 0);
+      if (iTileIndex % kStrategicMapColumns != 0x6b) {
+        g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+        return 0x2d - static_cast<unsigned int>((g_mapGenLcgState >> 0xc & 1) != 0);
       }
       if (!CheckTileVariantCodeMembershipSetC(nTileIndex - 0x6b)) {
         if (!CheckTileVariantCodeMembershipSetD(nTileIndex - 0x6b)) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          return (g_mapGenLcgState_006a38e8 >> 0xc & 1) + 0x2c;
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          return (g_mapGenLcgState >> 0xc & 1) + 0x2c;
         }
         return 0x2d;
       }
@@ -1182,8 +1130,8 @@ int TMapMgr::ResolveMapTileVariantSpriteFromAdjacencyState(int nTileIndex) {
         return 0x30;
       }
       if (!CheckTileVariantCodeMembershipSetB(nTileIndex - 1)) {
-        g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-        return (g_mapGenLcgState_006a38e8 >> 0xc & 1) + 0x30;
+        g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+        return (g_mapGenLcgState >> 0xc & 1) + 0x30;
       }
       return 0x31;
     case 0xf:
@@ -1200,8 +1148,8 @@ int TMapMgr::ResolveMapTileVariantSpriteFromAdjacencyState(int nTileIndex) {
           return 0x38;
         }
         if (!CheckTileVariantCodeMembershipSetB(nTileIndex - 1)) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          return (g_mapGenLcgState_006a38e8 >> 0xc & 1) + 0x38;
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          return (g_mapGenLcgState >> 0xc & 1) + 0x38;
         }
         return 0x39;
       case 0x12:
@@ -1210,14 +1158,14 @@ int TMapMgr::ResolveMapTileVariantSpriteFromAdjacencyState(int nTileIndex) {
       case 0x13:
         return 0x33;
       case 0x14:
-        if (iTileIndex % 0x6c != 0x6b) {
-          g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-          return 0x35 - (unsigned int)((g_mapGenLcgState_006a38e8 >> 0xc & 1) != 0);
+        if (iTileIndex % kStrategicMapColumns != 0x6b) {
+          g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+          return 0x35 - static_cast<unsigned int>((g_mapGenLcgState >> 0xc & 1) != 0);
         }
         if (!CheckTileVariantCodeMembershipSetC(nTileIndex - 0x6b)) {
           if (!CheckTileVariantCodeMembershipSetD(nTileIndex - 0x6b)) {
-            g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-            return (g_mapGenLcgState_006a38e8 >> 0xc & 1) + 0x34;
+            g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+            return (g_mapGenLcgState >> 0xc & 1) + 0x34;
           }
           return 0x35;
         }
@@ -1271,8 +1219,7 @@ bool TMapMgr::CheckTileVariantCodeMembershipSetD(StrategicTileIndex tileIndex) {
 }
 
 // FUNCTION: IMPERIALISM 0x005114b0
-short __stdcall ResolveRiverSpriteVariantForConnectionMask(unsigned char connectionMask,
-                                                           bool waterTerrain) {
+short __stdcall GetRiverSprite(unsigned char connectionMask, bool waterTerrain) {
   const unsigned char singleDirectionVariants[8] = {7, 0, 1, 2, 3, 4, 6, 5};
   const unsigned char pairedDirectionMasks[16] = {0x12, 0x22, 0x82, 0x42, 0x24, 0x28, 0x84, 0x88,
                                                   0x44, 0x48, 0x05, 0x09, 0x90, 0x50, 0x11, 0x21};
@@ -1318,20 +1265,20 @@ short TMapMgr::UpdateStrategicMapTileIconVariantState(StrategicTileIndex tileInd
     break;
   }
   case kStrategicTerrainPlains: {
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    unsigned int roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    unsigned int roll = g_mapGenLcgState >> 0xc & 0x7fff;
     if (roll % 100 < 10) {
       tile->resourceTypeByEdge[0] = 0;
       break;
     }
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
-    if (roll % 100 < 5 && tile->ownerNationTag04 < 7) {
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    roll = g_mapGenLcgState >> 0xc & 0x7fff;
+    if (roll % 100 < 5 && tile->ownerNationTag < kMajorNationCount) {
       tile->resourceTypeByEdge[0] = 5;
       break;
     }
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    roll = g_mapGenLcgState >> 0xc & 0x7fff;
     if (roll % 100 < 0x24) {
       tile->resourceTypeByEdge[0] = 0x14;
     } else {
@@ -1340,8 +1287,8 @@ short TMapMgr::UpdateStrategicMapTileIconVariantState(StrategicTileIndex tileInd
     break;
   }
   case kStrategicTerrainFarmland: {
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    unsigned int roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    unsigned int roll = g_mapGenLcgState >> 0xc & 0x7fff;
     if (roll % 100 < 0x37) {
       tile->resourceTypeByEdge[0] = 0x11;
     } else {
@@ -1354,25 +1301,25 @@ short TMapMgr::UpdateStrategicMapTileIconVariantState(StrategicTileIndex tileInd
     break;
   case kStrategicTerrainSwamp:
   case kStrategicTerrainDesert: {
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    unsigned int roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    unsigned int roll = g_mapGenLcgState >> 0xc & 0x7fff;
     if (roll % 100 < 0xf) {
       tile->resourceTypeByEdge[0] = 6;
     }
     break;
   }
   case kStrategicTerrainHills: {
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    unsigned int roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    unsigned int roll = g_mapGenLcgState >> 0xc & 0x7fff;
     if (roll % 100 < 0xc) {
       tile->resourceTypeByEdge[0] = 1;
       break;
     }
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    roll = g_mapGenLcgState >> 0xc & 0x7fff;
     if (roll % 100 < 0x14) {
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      roll = g_mapGenLcgState >> 0xc & 0x7fff;
       if (roll % 100 < 0x32) {
         tile->resourceTypeByEdge[0] = 3;
       } else {
@@ -1383,11 +1330,11 @@ short TMapMgr::UpdateStrategicMapTileIconVariantState(StrategicTileIndex tileInd
   }
   case kStrategicTerrainMountain: {
     int edgeIndex = 0;
-    g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-    unsigned int roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+    g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+    unsigned int roll = g_mapGenLcgState >> 0xc & 0x7fff;
     if (roll % 100 < 0x14) {
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      roll = g_mapGenLcgState >> 0xc & 0x7fff;
       if (roll % 100 < 0x32) {
         tile->resourceTypeByEdge[0] = 3;
       } else {
@@ -1395,20 +1342,20 @@ short TMapMgr::UpdateStrategicMapTileIconVariantState(StrategicTileIndex tileInd
       }
       edgeIndex = 1;
     }
-    if (tile->ownerNationTag04 < 7) {
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+    if (tile->ownerNationTag < kMajorNationCount) {
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      roll = g_mapGenLcgState >> 0xc & 0x7fff;
       if (roll % 100 < 0xf) {
         tile->resourceTypeByEdge[edgeIndex] = 0x16;
       }
     } else {
-      g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-      roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+      g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+      roll = g_mapGenLcgState >> 0xc & 0x7fff;
       if (roll % 100 < 0xa) {
         tile->resourceTypeByEdge[edgeIndex] = 0x15;
       } else {
-        g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-        roll = g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff;
+        g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+        roll = g_mapGenLcgState >> 0xc & 0x7fff;
         if (roll % 100 < 0xf) {
           tile->resourceTypeByEdge[edgeIndex] = 0x16;
         }
@@ -1417,7 +1364,7 @@ short TMapMgr::UpdateStrategicMapTileIconVariantState(StrategicTileIndex tileInd
     break;
   }
   }
-  short code = ResolveRegionTileSubtypeCodeForTileIndex(tileIndex);
+  short code = GetTileSubtype(tileIndex);
   tile->gateFlag = static_cast<signed char>(code);
   return code;
 }
@@ -1427,18 +1374,18 @@ void TMapMgr::GuaranteeResources() {
   for (int nationTag = 0; nationTag <= 6; ++nationTag) {
     int i;
     int linkedRegionTotal = 0;
-    for (i = 0; i < 0x180; ++i) {
-      if (cityScoreTable[i].ownerNationCode00 == nationTag) {
+    for (i = 0; i < kProvinceCount; ++i) {
+      if (cityScoreTable[i].ownerNationCode == nationTag) {
         linkedRegionTotal += cityScoreTable[i].linkedRegionCount;
       }
     }
 
     StrategicTileIndex* linkedTileIndices = new StrategicTileIndex[linkedRegionTotal];
     short* cursor = linkedTileIndices;
-    for (i = 0; i < 0x180; ++i) {
-      if (cityScoreTable[i].ownerNationCode00 == nationTag) {
+    for (i = 0; i < kProvinceCount; ++i) {
+      if (cityScoreTable[i].ownerNationCode == nationTag) {
         for (int j = 0; j < cityScoreTable[i].linkedRegionCount; ++j) {
-          *cursor = cityScoreTable[i].linkedTileIndices42[j];
+          *cursor = cityScoreTable[i].linkedTileIndices[j];
           ++cursor;
         }
       }
@@ -1473,9 +1420,8 @@ void TMapMgr::GuaranteeResources() {
         signed char gateFlag;
         do {
           do {
-            g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-            targetIndex =
-                static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % linkedRegionTotal);
+            g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+            targetIndex = static_cast<int>((g_mapGenLcgState >> 0xc & 0x7fff) % linkedRegionTotal);
             gateFlag = terrainStateTable[linkedTileIndices[targetIndex]].gateFlag;
           } while (gateFlag == 8);
         } while (gateFlag == 9);
@@ -1485,7 +1431,7 @@ void TMapMgr::GuaranteeResources() {
       short targetRegion = linkedTileIndices[targetIndex];
       terrainStateTable[targetRegion].resourceTypeByEdge[1] = -1;
       terrainStateTable[targetRegion].gateFlag =
-          static_cast<signed char>(ResolveRegionTileSubtypeCodeForTileIndex(targetRegion));
+          static_cast<signed char>(GetTileSubtype(targetRegion));
     }
     if (resourceTally[4] == 0) {
       int targetIndex = -1;
@@ -1504,8 +1450,7 @@ void TMapMgr::GuaranteeResources() {
         terrainStateTable[linkedTileIndices[targetIndex]].resourceTypeByEdge[0] = 4;
         if (gateFlag == 9) {
           terrainStateTable[linkedTileIndices[targetIndex]].resourceTypeByEdge[1] = -1;
-          int resolvedSubtype =
-              ResolveRegionTileSubtypeCodeForTileIndex(linkedTileIndices[targetIndex]);
+          int resolvedSubtype = GetTileSubtype(linkedTileIndices[targetIndex]);
           terrainStateTable[linkedTileIndices[targetIndex]].gateFlag =
               static_cast<signed char>(resolvedSubtype);
           delete[] linkedTileIndices;
@@ -1514,9 +1459,8 @@ void TMapMgr::GuaranteeResources() {
       } else {
         do {
           do {
-            g_mapGenLcgState_006a38e8 = g_mapGenLcgState_006a38e8 * 0x15a4e35 + 1;
-            targetIndex =
-                static_cast<int>((g_mapGenLcgState_006a38e8 >> 0xc & 0x7fff) % linkedRegionTotal);
+            g_mapGenLcgState = g_mapGenLcgState * 0x15a4e35 + 1;
+            targetIndex = static_cast<int>((g_mapGenLcgState >> 0xc & 0x7fff) % linkedRegionTotal);
             gateFlag = terrainStateTable[linkedTileIndices[targetIndex]].gateFlag;
           } while (gateFlag == 8);
         } while (gateFlag == 9);
@@ -1526,7 +1470,7 @@ void TMapMgr::GuaranteeResources() {
       short targetRegion = linkedTileIndices[targetIndex];
       terrainStateTable[targetRegion].resourceTypeByEdge[1] = -1;
       terrainStateTable[targetRegion].gateFlag =
-          static_cast<signed char>(ResolveRegionTileSubtypeCodeForTileIndex(targetRegion));
+          static_cast<signed char>(GetTileSubtype(targetRegion));
     }
 
     delete[] linkedTileIndices;
@@ -1534,26 +1478,26 @@ void TMapMgr::GuaranteeResources() {
 }
 
 // FUNCTION: IMPERIALISM 0x00511e80
-void TMapMgr::TMapMaker_EnsureMapDataStreamOpenedAndMaybeTickUiProgress() {
-  if (field8 == 0) {
+void TMapMgr::PrepareMap() {
+  if (mapDataReady == 0) {
     hexNeighborWrapHorizontally = 1;
-    BuildOrLoadGlobalMapStateForSession("mapdata", nullptr);
+    GenerateMap("mapdata", NULL);
   }
   if (!strategicMapPalettePreviewReady) {
-    g_pViewMgr->RenderTurnEventPalettePreviewSurfaceAndProgress();
+    g_pViewMgr->GenerateMiniMap();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00511ed0
-void TMapMgr::ShowStrategicMapForPlayer() {
-  TMapMaker_EnsureMapDataStreamOpenedAndMaybeTickUiProgress();
+void TMapMgr::ShowMap() {
+  PrepareMap();
   short nationId = g_pSimMgr->GetPlayerCountry();
   g_pViewMgr->DispatchTurnEvent(EncodeTurnEventCode(kTurnEventStrategicMap), nationId);
 }
 
 // FUNCTION: IMPERIALISM 0x00511f10
-short TMapMgr::ComputeRepresentativeTileIndexForNation(int nationSlot) {
-  return ComputeRepresentativeTileIndexForNationWithWrapBias(static_cast<short>(nationSlot), true);
+short TMapMgr::ComputeRepresentativeTileIndexForNation(short nationSlot) {
+  return GetNationCenterTile(nationSlot, true);
 }
 
 inline void TMapMgr::MarkOwnedRegionClasses(TLongintList* regionList, bool* regionClassSeen) {
@@ -1561,7 +1505,7 @@ inline void TMapMgr::MarkOwnedRegionClasses(TLongintList* regionList, bool* regi
   int count = regionList->GetSize();
   while (ordinal <= count) {
     int regionId = regionList->At(ordinal);
-    regionClassSeen[cityScoreTable[regionId].regionClassA3] = true;
+    regionClassSeen[cityScoreTable[regionId].regionClass] = true;
     ++ordinal;
     count = regionList->GetSize();
   }
@@ -1573,7 +1517,7 @@ inline bool TMapMgr::AnyOwnedRegionClassSeen(TLongintList* regionList,
   int count = regionList->GetSize();
   while (ordinal <= count) {
     int regionId = regionList->At(ordinal);
-    if (regionClassSeen[cityScoreTable[regionId].regionClassA3]) {
+    if (regionClassSeen[cityScoreTable[regionId].regionClass]) {
       return true;
     }
     ++ordinal;
@@ -1583,7 +1527,7 @@ inline bool TMapMgr::AnyOwnedRegionClassSeen(TLongintList* regionList,
 }
 
 // FUNCTION: IMPERIALISM 0x00511f30
-bool TMapMgr::DoNationTerritoriesShareRegionClass(short nationA, short nationB) {
+bool TMapMgr::IsSameContinent(short nationA, short nationB) {
   bool regionClassSeen[24] = {false};
 
   int i;
@@ -1617,12 +1561,11 @@ bool TMapMgr::DoNationTerritoriesShareRegionClass(short nationA, short nationB) 
 }
 
 // FUNCTION: IMPERIALISM 0x005121d0
-bool TMapMgr::IsNodeTypeLinkUnavailableAndNoActiveMapActionContext(ProvinceIndex cityRecordIndex,
-                                                                   short nationTag) {
+bool TMapMgr::IsProvinceIsolated(ProvinceIndex cityRecordIndex, short nationTag) {
   bool linkFound = false;
-  for (int i = 0; i < cityScoreTable[cityRecordIndex].adjacentRegionCount08; ++i) {
+  for (int i = 0; i < cityScoreTable[cityRecordIndex].adjacentRegionCount; ++i) {
     short adjacentRegion = cityScoreTable[cityRecordIndex].adjacentRegionIds[i];
-    if (cityScoreTable[adjacentRegion].ownerNationCode00 == nationTag) {
+    if (cityScoreTable[adjacentRegion].ownerNationCode == nationTag) {
       linkFound = true;
       break;
     }
@@ -1632,12 +1575,10 @@ bool TMapMgr::IsNodeTypeLinkUnavailableAndNoActiveMapActionContext(ProvinceIndex
   }
 
   int secondDegreeLinks[12];
-  if (CollectSecondDegreeLinksMatchingNodeType(cityRecordIndex, nationTag, secondDegreeLinks) !=
-      0) {
+  if (CollectSecondaryLinks(cityRecordIndex, nationTag, secondDegreeLinks) != 0) {
     return false;
   }
-  return g_pActiveMapOrderContext->FindMapActionContextContainingNodeByIndex(cityRecordIndex) ==
-         nullptr;
+  return g_pActiveMapOrderContext->GetSeaZoneAdjacentTo(cityRecordIndex) == NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x005122b0
@@ -1656,10 +1597,10 @@ int ComputeStrategicHexTileDistance(StrategicTileIndex tileA, StrategicTileIndex
     return 0;
   }
 
-  short rowA = tileA / 0x6c;
-  short rasterColumnA = static_cast<short>((rowA % 2) + (tileA % 0x6c) * 2);
-  short rowB = tileB / 0x6c;
-  short rasterColumnB = static_cast<short>((rowB % 2) + (tileB % 0x6c) * 2);
+  short rowA = tileA / kStrategicMapColumns;
+  short rasterColumnA = (rowA % 2) + (tileA % kStrategicMapColumns) * 2;
+  short rowB = tileB / kStrategicMapColumns;
+  short rasterColumnB = (rowB % 2) + (tileB % kStrategicMapColumns) * 2;
 
   if (rasterColumnB < rasterColumnA) {
     rasterColumnB = static_cast<short>(rasterColumnA * 2 - rasterColumnB);
@@ -1672,8 +1613,8 @@ int ComputeStrategicHexTileDistance(StrategicTileIndex tileA, StrategicTileIndex
 }
 
 // FUNCTION: IMPERIALISM 0x005123e0
-int ComputeStridedRecordAddress6C(int recordBase, int recordIndex) {
-  return recordBase + recordIndex * 0x6c;
+int TileIndexFromColumnRow(int recordBase, int recordIndex) {
+  return recordBase + recordIndex * kStrategicMapColumns;
 }
 
 // FUNCTION: IMPERIALISM 0x00512410
@@ -1685,21 +1626,21 @@ short* ScaleOffsetsToTilePixelUnits(short a, short b, short* outB, short* outA) 
 
 // FUNCTION: IMPERIALISM 0x005125a0
 void SplitTileIndexToRowAndColumn(StrategicTileIndex tileIndex, short* outRow, short* outCol) {
-  *outRow = tileIndex / 0x6c;
-  *outCol = tileIndex % 0x6c;
+  *outRow = tileIndex / kStrategicMapColumns;
+  *outCol = tileIndex % kStrategicMapColumns;
 }
 
 // FUNCTION: IMPERIALISM 0x005127e0
 void SplitTileIndexToHexRasterColumnX2AndRow(StrategicTileIndex tileIndex, short* outColX2,
                                              unsigned short* outRow) {
-  short row = tileIndex / 0x6c;
-  *outColX2 = static_cast<short>(row % 2 + (tileIndex % 0x6c) * 2);
+  short row = tileIndex / kStrategicMapColumns;
+  *outColX2 = static_cast<short>(row % 2 + (tileIndex % kStrategicMapColumns) * 2);
   *outRow = row;
 }
 
 // FUNCTION: IMPERIALISM 0x00512850
 int ComputeTileIndexFromHexColumnX2AndRow(short columnX2, int row) {
-  return columnX2 / 2 + row * 0x6c;
+  return columnX2 / 2 + row * kStrategicMapColumns;
 }
 
 // Dead coordinate helper: copies `b` to `outCopy` and stores/returns `a` halved.
@@ -1713,35 +1654,35 @@ int CopyOffsetAndHalve(short a, short b, short* outHalf, short* outCopy) {
 // FUNCTION: IMPERIALISM 0x005128f0
 short LookupHexNeighborRowDeltaByDirection(short direction) {
   if (direction < 0) {
-    return g_Build_Hex_Area_LookupTable_00696E80[static_cast<short>(direction + 6)];
+    return g_hexRowStepByDirection[static_cast<short>(direction + 6)];
   }
   if (direction > 5) {
-    direction = static_cast<short>(direction - 6);
+    direction -= 6;
   }
-  return g_Build_Hex_Area_LookupTable_00696E80[direction];
+  return g_hexRowStepByDirection[direction];
 }
 
 // FUNCTION: IMPERIALISM 0x00512930
 extern "C" StrategicTileIndex* __cdecl BuildHexAreaTileIndexList(StrategicTileIndex centerTileIndex,
                                                                  short radius) {
   short* buffer = new short[static_cast<short>(radius * 6)];
-  if (buffer == nullptr) {
+  if (buffer == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UMap.cpp", 0xb85);
   }
 
-  int row = static_cast<int>(centerTileIndex) / 0x6c;
+  int row = static_cast<int>(centerTileIndex) / kStrategicMapColumns;
   int rowParity = row % 2;
-  int colBase = (static_cast<int>(centerTileIndex) % 0x6c) * 2;
+  int colBase = (static_cast<int>(centerTileIndex) % kStrategicMapColumns) * 2;
 
   short* out = buffer;
   for (short direction = 0; direction < 6; ++direction) {
-    int dir = static_cast<int>(direction);
+    int dir = direction;
     if (dir < 0) {
       dir += 6;
     } else if (dir > 5) {
       dir -= 6;
     }
-    int colAccum = g_Build_Hex_Area_LookupTable_00696E70[dir] * radius + rowParity + colBase;
+    int colAccum = g_hexColumnStepByDirection[dir] * radius + rowParity + colBase;
 
     dir = static_cast<int>(direction);
     if (dir < 0) {
@@ -1749,10 +1690,9 @@ extern "C" StrategicTileIndex* __cdecl BuildHexAreaTileIndexList(StrategicTileIn
     } else if (dir > 5) {
       dir -= 6;
     }
-    int rowAccum = g_Build_Hex_Area_LookupTable_00696E80[dir] * radius + row;
+    int rowAccum = g_hexRowStepByDirection[dir] * radius + row;
 
-    int colHalfSign = colAccum >> 0x1f;
-    *out = static_cast<short>(((colAccum - colHalfSign) >> 1) + rowAccum * 0x6c);
+    *out = static_cast<short>(colAccum / 2 + rowAccum * kStrategicMapColumns);
     ++out;
 
     int innerDir = static_cast<int>(direction) + 2;
@@ -1760,10 +1700,9 @@ extern "C" StrategicTileIndex* __cdecl BuildHexAreaTileIndexList(StrategicTileIn
       innerDir -= 6;
     }
     for (short step = 0; step < radius - 1; ++step) {
-      colAccum += g_Build_Hex_Area_LookupTable_00696E70[innerDir];
-      rowAccum += g_Build_Hex_Area_LookupTable_00696E80[innerDir];
-      colHalfSign = colAccum >> 0x1f;
-      *out = static_cast<short>(((colAccum - colHalfSign) >> 1) + rowAccum * 0x6c);
+      colAccum += g_hexColumnStepByDirection[innerDir];
+      rowAccum += g_hexRowStepByDirection[innerDir];
+      *out = static_cast<short>(colAccum / 2 + rowAccum * kStrategicMapColumns);
       ++out;
     }
   }
@@ -1774,32 +1713,32 @@ extern "C" StrategicTileIndex* __cdecl BuildHexAreaTileIndexList(StrategicTileIn
 void TMapMgr::GetNeighborTileIDArray(StrategicTileIndex tileIndex,
                                      StrategicTileIndex* neighborTiles,
                                      unsigned char wrapHorizontally) {
-  unsigned int row = static_cast<unsigned int>(tileIndex / 0x6c);
-  int col = tileIndex % 0x6c;
+  unsigned int row = tileIndex / kStrategicMapColumns;
+  int col = tileIndex % kStrategicMapColumns;
   unsigned int rowParity = row & 1U;
-  short sVar4;
+  short northWestTile;
   if (rowParity == 0) {
-    sVar4 = static_cast<short>(tileIndex + -0x6d);
+    northWestTile = static_cast<short>(tileIndex - 0x6d);
     neighborTiles[kStrategicHexDirectionSouthEast] = static_cast<short>(tileIndex + 0x6c);
-    neighborTiles[kStrategicHexDirectionNorthEast] = static_cast<short>(tileIndex + -0x6c);
+    neighborTiles[kStrategicHexDirectionNorthEast] = static_cast<short>(tileIndex - 0x6c);
     neighborTiles[kStrategicHexDirectionSouthWest] = static_cast<short>(tileIndex + 0x6b);
     neighborTiles[kStrategicHexDirectionEast] = static_cast<short>(tileIndex + 1);
-    neighborTiles[kStrategicHexDirectionWest] = static_cast<short>(tileIndex + -1);
+    neighborTiles[kStrategicHexDirectionWest] = static_cast<short>(tileIndex - 1);
   } else {
-    sVar4 = static_cast<short>(tileIndex + -0x6c);
+    northWestTile = static_cast<short>(tileIndex - 0x6c);
     neighborTiles[kStrategicHexDirectionSouthEast] = static_cast<short>(tileIndex + 0x6d);
-    neighborTiles[kStrategicHexDirectionNorthEast] = static_cast<short>(tileIndex + -0x6b);
+    neighborTiles[kStrategicHexDirectionNorthEast] = static_cast<short>(tileIndex - 0x6b);
     neighborTiles[kStrategicHexDirectionSouthWest] = static_cast<short>(tileIndex + 0x6c);
     neighborTiles[kStrategicHexDirectionEast] = static_cast<short>(tileIndex + 1);
-    neighborTiles[kStrategicHexDirectionWest] = static_cast<short>(tileIndex + -1);
+    neighborTiles[kStrategicHexDirectionWest] = static_cast<short>(tileIndex - 1);
   }
-  neighborTiles[kStrategicHexDirectionNorthWest] = sVar4;
+  neighborTiles[kStrategicHexDirectionNorthWest] = northWestTile;
   if (col < 0x6b) {
     if (col == 0) {
       if (wrapHorizontally == '\0') {
         neighborTiles[kStrategicHexDirectionWest] = static_cast<short>(tileIndex + 0x6b);
         if (rowParity == 0) {
-          neighborTiles[kStrategicHexDirectionNorthWest] = static_cast<short>(tileIndex + -1);
+          neighborTiles[kStrategicHexDirectionNorthWest] = static_cast<short>(tileIndex - 1);
           neighborTiles[kStrategicHexDirectionSouthWest] = static_cast<short>(tileIndex + 0xd7);
         }
       } else {
@@ -1809,17 +1748,17 @@ void TMapMgr::GetNeighborTileIDArray(StrategicTileIndex tileIndex,
       }
     }
   } else if (wrapHorizontally == '\0') {
-    neighborTiles[kStrategicHexDirectionEast] = static_cast<short>(tileIndex + -0x6b);
+    neighborTiles[kStrategicHexDirectionEast] = static_cast<short>(tileIndex - 0x6b);
     if (rowParity != 0) {
       neighborTiles[kStrategicHexDirectionSouthEast] = static_cast<short>(tileIndex + 1);
-      neighborTiles[kStrategicHexDirectionNorthEast] = static_cast<short>(tileIndex + -0xd7);
+      neighborTiles[kStrategicHexDirectionNorthEast] = static_cast<short>(tileIndex - 0xd7);
     }
   } else {
     neighborTiles[kStrategicHexDirectionEast] = -1;
     neighborTiles[kStrategicHexDirectionNorthEast] = -1;
     neighborTiles[kStrategicHexDirectionSouthEast] = -1;
   }
-  if (0x3a < static_cast<int>(row)) {
+  if (static_cast<int>(row) > 0x3a) {
     neighborTiles[kStrategicHexDirectionSouthEast] = -1;
     neighborTiles[kStrategicHexDirectionSouthWest] = -1;
     return;
@@ -1833,20 +1772,20 @@ void TMapMgr::GetNeighborTileIDArray(StrategicTileIndex tileIndex,
 // FUNCTION: IMPERIALISM 0x00512cc0
 StrategicTileIndex TMapMgr::GetNeighborTileID(StrategicTileIndex tileIndex,
                                               StrategicHexDirectionStorage direction) {
-  int tile = static_cast<int>(tileIndex);
-  int row = tile / 0x6c;
-  int col = tile % 0x6c;
+  int tile = tileIndex;
+  int row = tile / kStrategicMapColumns;
+  int col = tile % kStrategicMapColumns;
   int rowParity = row % 2;
   int scaledCol = rowParity + col * 2;
 
-  int dir = static_cast<int>(direction);
+  int dir = direction;
   if (dir < 0) {
     dir += 6;
   } else if (dir > 5) {
     dir -= 6;
   }
 
-  scaledCol += static_cast<int>(g_Build_Hex_Area_LookupTable_00696E70[dir]);
+  scaledCol += static_cast<int>(g_hexColumnStepByDirection[dir]);
 
   if (static_cast<short>(direction) < 0) {
     dir = static_cast<short>(direction) + 6;
@@ -1854,8 +1793,8 @@ StrategicTileIndex TMapMgr::GetNeighborTileID(StrategicTileIndex tileIndex,
     dir = static_cast<short>(direction) - 6;
   }
 
-  short wrappedRow = static_cast<short>(row);
-  wrappedRow = static_cast<short>(wrappedRow + g_Build_Hex_Area_LookupTable_00696E80[dir]);
+  short wrappedRow = row;
+  wrappedRow += g_hexRowStepByDirection[dir];
 
   if (scaledCol > 0xd7) {
     scaledCol -= 0xd9;
@@ -1869,25 +1808,22 @@ StrategicTileIndex TMapMgr::GetNeighborTileID(StrategicTileIndex tileIndex,
     wrappedRow = 0x3b;
   }
 
-  int halfCol = scaledCol;
-  int halfColSign = halfCol >> 0x1f;
-  halfCol = (halfCol - halfColSign) >> 1;
-  int result = halfCol + static_cast<int>(wrappedRow) * 0x6c;
-  if (result < 0 || result >= 0x1950) {
+  int result = scaledCol / 2 + static_cast<int>(wrappedRow) * kStrategicMapColumns;
+  if (result < 0 || result >= kStrategicTileCount) {
     return -1;
   }
-  return static_cast<short>(result);
+  return result;
 }
 
 // FUNCTION: IMPERIALISM 0x00512dd0
 StrategicHexDirectionStorage TMapMgr::GetDirectionFrom(StrategicTileIndex sourceTile,
                                                        StrategicTileIndex destTile) {
-  short rowFrom = sourceTile / 0x6c;
-  short colFrom = sourceTile % 0x6c;
-  short diagFrom = static_cast<short>((rowFrom % 2) + colFrom * 2);
-  short rowTo = destTile / 0x6c;
-  short colTo = destTile % 0x6c;
-  short diagTo = static_cast<short>((rowTo % 2) + colTo * 2);
+  short rowFrom = sourceTile / kStrategicMapColumns;
+  short colFrom = sourceTile % kStrategicMapColumns;
+  short diagFrom = (rowFrom % 2) + colFrom * 2;
+  short rowTo = destTile / kStrategicMapColumns;
+  short colTo = destTile % kStrategicMapColumns;
+  short diagTo = (rowTo % 2) + colTo * 2;
 
   if ((diagFrom < diagTo) && (diagTo < diagFrom + 0xd7)) {
     if (rowTo <= rowFrom) {
@@ -1911,14 +1847,10 @@ StrategicHexDirectionStorage TMapMgr::GetDirectionFrom(StrategicTileIndex source
 void NormalizeWrappedMapCoord108x60(short* xCoord, short* yCoord) {
   short x = *xCoord;
   if (x >= 108) {
-    x = x - 108;
-  } else {
-    if (x >= 0)
-      goto clampY;
-    x = x + 108;
+    *xCoord = x - 108;
+  } else if (x < 0) {
+    *xCoord = x + 108;
   }
-  *xCoord = x;
-clampY:
   if (*yCoord < 0) {
     *yCoord = 0;
     return;
@@ -1931,14 +1863,10 @@ clampY:
 void NormalizeWrappedMapCoord217x60(short* xCoord, short* yCoord) {
   short x = *xCoord;
   if (x > 215) {
-    x = x - 217;
-  } else {
-    if (x >= 0)
-      goto clampY;
-    x = x + 216;
+    *xCoord = x - 217;
+  } else if (x < 0) {
+    *xCoord = x + 216;
   }
-  *xCoord = x;
-clampY:
   if (*yCoord < 0) {
     *yCoord = 0;
     return;
@@ -1948,10 +1876,10 @@ clampY:
 }
 
 // FUNCTION: IMPERIALISM 0x00513170
-TTown* TMapMgr::FindTownMarkerForTileByOwnerNation(StrategicTileIndex tileIndex) {
-  TGreatPower* owner = g_apNationStates[terrainStateTable[tileIndex].ownerNationTag04];
-  if (owner == nullptr) {
-    return nullptr;
+TTown* TMapMgr::GetTown(StrategicTileIndex tileIndex) {
+  TGreatPower* owner = g_apNationStates[terrainStateTable[tileIndex].ownerNationTag];
+  if (owner == NULL) {
+    return NULL;
   }
   TSortedList* townMarkerList = owner->townMarkerList;
   for (int ordinal = 1; ordinal <= townMarkerList->GetCount(); ++ordinal) {
@@ -1960,41 +1888,40 @@ TTown* TMapMgr::FindTownMarkerForTileByOwnerNation(StrategicTileIndex tileIndex)
       return town;
     }
   }
-  return nullptr;
+  return NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x00513200
 void TMapMgr::SetTileTransportFlags(StrategicTileIndex nTileIndex,
                                     unsigned short wTileTransportFlags) {
   TTerrainStateRecord* tile = &terrainStateTable[nTileIndex];
-  if (((tile->activeFlags1c & 4) != 0) && ((wTileTransportFlags & 4) == 0)) {
-    g_pActiveMapOrderContext->RemovePortZoneByTile(nTileIndex);
+  if (((tile->activeFlags & 4) != 0) && ((wTileTransportFlags & 4) == 0)) {
+    g_pActiveMapOrderContext->NukePort(nTileIndex);
   }
-  tile->activeFlags1c = wTileTransportFlags;
+  tile->activeFlags = wTileTransportFlags;
   if ((wTileTransportFlags & 4) != 0) {
-    g_pActiveMapOrderContext->EnsurePortZoneForTile(nTileIndex);
+    g_pActiveMapOrderContext->BuildPort(nTileIndex);
   }
   if ((wTileTransportFlags & 3) != 0) {
-    tile->activeFlags1c |= 0x20;
+    tile->activeFlags |= 0x20;
   }
 }
 
-const int kGlobalMapTileCount = 0x1950;
+const int kGlobalMapTileCount = kStrategicTileCount;
 
 // FUNCTION: IMPERIALISM 0x00513290
 void TMapMgr::ChangeProvinceOwner(ProvinceIndexStorage cityRecordIndex, short newNationTag) {
   Province* city = &cityScoreTable[cityRecordIndex];
-  signed char oldNationCode = city->ownerNationCode00;
+  signed char oldNationCode = city->ownerNationCode;
 
   for (int i = 0; i < city->linkedRegionCount; ++i) {
-    SetOwner(city->linkedTileIndices42[i], newNationTag);
+    SetOwner(city->linkedTileIndices[i], newNationTag);
   }
 
-  city->ownerNationCode00 = static_cast<signed char>(newNationTag);
+  city->ownerNationCode = static_cast<signed char>(newNationTag);
   g_apTerrainTypeDescriptorTable[oldNationCode]->LoseProvince(cityRecordIndex);
   g_apTerrainTypeDescriptorTable[newNationTag]->AddProvince(cityRecordIndex);
-  g_pMapContextActionManager->perTileOwnerNationCodeCache1c[cityRecordIndex] =
-      static_cast<short>(newNationTag);
+  g_pMapContextActionManager->perTileOwnerNationCodeCache[cityRecordIndex] = newNationTag;
 
   bool isPrimary = g_pDiplomacyTurnStateManager->IsGreatPower(newNationTag);
   if (isPrimary && g_pSimMgr->multiplayerSessionRole != kSessionRoleClient) {
@@ -2007,29 +1934,29 @@ void TMapMgr::ChangeProvinceOwner(ProvinceIndexStorage cityRecordIndex, short ne
 
 // FUNCTION: IMPERIALISM 0x005133f0
 void TMapMgr::SetOwner(short regionId, short newNationTag) {
-  signed char oldOwner = terrainStateTable[regionId].ownerNationTag04;
+  signed char oldOwner = terrainStateTable[regionId].ownerNationTag;
   if (oldOwner == newNationTag) {
     return;
   }
 
-  terrainStateTable[regionId].ownerNationTag04 = static_cast<signed char>(newNationTag);
+  terrainStateTable[regionId].ownerNationTag = static_cast<signed char>(newNationTag);
   terrainStateTable[regionId].ownerBorderMask = 0;
-  UpdateTileNeighborBorderInfluenceCounters(regionId, 2);
+  UpdateBorderInfluence(regionId, 2);
 
   short neighbors[6];
   GetNeighborTileIDArray(regionId, neighbors, hexNeighborWrapHorizontally);
   for (int d = 0; d < 6; ++d) {
     if (neighbors[d] != -1) {
       terrainStateTable[neighbors[d]].ownerBorderMask = 0;
-      UpdateTileNeighborBorderInfluenceCounters(neighbors[d], 2);
+      UpdateBorderInfluence(neighbors[d], 2);
     }
   }
 
-  if ((terrainStateTable[regionId].activeFlags1c & 0x14) && oldOwner < 7) {
+  if ((terrainStateTable[regionId].activeFlags & 0x14) && oldOwner < 7) {
     TSortedList* oldTownList = g_apNationStates[oldOwner]->townMarkerList;
     int ordinal = 1;
     int count = oldTownList->GetCount();
-    TTown* matchedTown = nullptr;
+    TTown* matchedTown = NULL;
     bool found = false;
     while (ordinal <= count) {
       matchedTown = static_cast<TTown*>(oldTownList->GetEntryByOrdinal(ordinal));
@@ -2049,19 +1976,17 @@ void TMapMgr::SetOwner(short regionId, short newNationTag) {
 }
 
 // FUNCTION: IMPERIALISM 0x005135a0
-byte TMapMgr::FindResourceCapabilityRequirementLevelByType(StrategicTileIndex tileIndex,
-                                                           char resourceType) {
+byte TMapMgr::GetAmountOf(StrategicTileIndex tileIndex, char resourceType) {
   for (int edgeIndex = 0; edgeIndex < 2; ++edgeIndex) {
     if (terrainStateTable[tileIndex].resourceTypeByEdge[edgeIndex] == resourceType) {
-      return FindResourceCapabilityRequirementLevel(tileIndex, static_cast<short>(edgeIndex));
+      return GetResourceAmtAt(tileIndex, static_cast<short>(edgeIndex));
     }
   }
   return 0;
 }
 
 // FUNCTION: IMPERIALISM 0x00513610
-byte TMapMgr::FindResourceCapabilityRequirementLevel(StrategicTileIndex tileIndex,
-                                                     short edgeIndex) {
+byte TMapMgr::GetResourceAmtAt(StrategicTileIndex tileIndex, short edgeIndex) {
   signed char resourceType = terrainStateTable[tileIndex].resourceTypeByEdge[edgeIndex];
   signed char raw = terrainStateTable[tileIndex].developmentClassNibbles;
   signed char index = g_abResourceTypeUsesHighNibbleFlag[resourceType] != 0 ? (raw >> 4) : raw;
@@ -2069,8 +1994,7 @@ byte TMapMgr::FindResourceCapabilityRequirementLevel(StrategicTileIndex tileInde
 }
 
 // FUNCTION: IMPERIALISM 0x00513660
-char TMapMgr::GetTileCivilianWorkOrderCostClassNibble(StrategicTileIndex nTileIndex,
-                                                      bool fUseHighNibble) {
+char TMapMgr::GetDevelopmentLevel(StrategicTileIndex nTileIndex, bool fUseHighNibble) {
   if (fUseHighNibble) {
     char costClass = terrainStateTable[nTileIndex].developmentClassNibbles;
     costClass >>= 4;
@@ -2082,8 +2006,8 @@ char TMapMgr::GetTileCivilianWorkOrderCostClassNibble(StrategicTileIndex nTileIn
 }
 
 // FUNCTION: IMPERIALISM 0x005136a0
-void TMapMgr::SetDevelopmentLevel(StrategicTileIndex tileIndex, bool selectHighNibble,
-                                                byte value, bool markPending) {
+void TMapMgr::SetDevelopmentLevel(StrategicTileIndex tileIndex, bool selectHighNibble, byte value,
+                                  bool markPending) {
   unsigned char packed = terrainStateTable[tileIndex].developmentClassNibbles;
   if (selectHighNibble) {
     packed = (packed & 0xf) | (value << 4);
@@ -2099,12 +2023,11 @@ void TMapMgr::SetDevelopmentLevel(StrategicTileIndex tileIndex, bool selectHighN
 }
 
 // FUNCTION: IMPERIALISM 0x00513720
-short TMapMgr::GetMaxDevelopmentLevel(StrategicTileIndex tileIndex,
-                                                     char categoryCode, int nationSlot) {
+short TMapMgr::GetMaxDevelopmentLevel(StrategicTileIndex tileIndex, char categoryCode,
+                                      int nationSlot) {
   signed char* resourceTypeSlot = terrainStateTable[tileIndex].resourceTypeByEdge;
   short maxValue = 0;
-  int remainingSlots = 2;
-  do {
+  for (int remainingSlots = 0; remainingSlots < 2; ++remainingSlots) {
     short resourceType = *resourceTypeSlot;
     if (resourceType != -1 && g_abResourceTypeCapabilityCategory[resourceType] == categoryCode) {
       short value = g_pTechMgr->capabilityValueByNationAndResource[nationSlot][resourceType];
@@ -2113,22 +2036,21 @@ short TMapMgr::GetMaxDevelopmentLevel(StrategicTileIndex tileIndex,
       }
     }
     ++resourceTypeSlot;
-    --remainingSlots;
-  } while (remainingSlots != 0);
+  }
   return maxValue;
 }
 
 // FUNCTION: IMPERIALISM 0x005137b0
-char TMapMgr::CanBuildPortAtTile(StrategicTileIndex tileIndex) {
+bool TMapMgr::CanBuildPortAtTile(StrategicTileIndex tileIndex) {
   TTerrainStateRecord* tile = &terrainStateTable[tileIndex];
   bool result = false;
   if (tile->GetTerrainKind() != kStrategicTerrainMountain &&
       tile->GetTerrainKind() != kStrategicTerrainHills) {
-    int row = tileIndex / 0x6c;
-    int col = tileIndex % 0x6c;
+    int row = tileIndex / kStrategicMapColumns;
+    int col = tileIndex % kStrategicMapColumns;
     for (short direction = 0; direction < 6; ++direction) {
-      int scaledCol = row % 2 + col * 2 + g_Build_Hex_Area_LookupTable_00696E70[direction];
-      int neighborRow = row + g_Build_Hex_Area_LookupTable_00696E80[direction];
+      int scaledCol = row % 2 + col * 2 + g_hexColumnStepByDirection[direction];
+      int neighborRow = row + g_hexRowStepByDirection[direction];
       if (scaledCol < 0) {
         scaledCol += 0xd8;
       } else if (scaledCol >= 0xd8) {
@@ -2139,8 +2061,8 @@ char TMapMgr::CanBuildPortAtTile(StrategicTileIndex tileIndex) {
       } else if (neighborRow > 0x3b) {
         neighborRow = 0x3b;
       }
-      short neighbor = static_cast<short>(scaledCol / 2 + neighborRow * 0x6c);
-      if (neighbor < 0 || neighbor >= 0x1950) {
+      short neighbor = scaledCol / 2 + neighborRow * kStrategicMapColumns;
+      if (neighbor < 0 || neighbor >= kStrategicTileCount) {
         neighbor = -1;
       }
       if (neighbor != -1 &&
@@ -2151,71 +2073,71 @@ char TMapMgr::CanBuildPortAtTile(StrategicTileIndex tileIndex) {
     }
   }
   if (!result && tile->riverSpriteCode != kRiverSpriteCodeNone &&
-      EvaluateTerrainFlowCrossNationBoundaryToSea(tileIndex) == 0) {
+      RiverReachesSeaAcrossBorder(tileIndex) == 0) {
     result = true;
   }
   return result;
 }
+
 // FUNCTION: IMPERIALISM 0x00513980
 bool TMapMgr::IsValidSecondaryNationHomeTileCandidate(StrategicTileIndex tileIndex) {
   TTerrainStateRecord* tile = &terrainStateTable[tileIndex];
   StrategicTerrainKind terrainKind = tile->GetTerrainKind();
-  short homeNation = tile->ownerNationTag04;
+  short homeNation = tile->ownerNationTag;
   bool isValid = false;
 
   if (terrainKind != kStrategicTerrainMountain && terrainKind != kStrategicTerrainHills) {
-    short row = static_cast<short>(tileIndex / 0x6c);
-    short colX2 = static_cast<short>(row % 2 + (tileIndex % 0x6c) * 2);
+    short row = tileIndex / kStrategicMapColumns;
+    short colX2 = row % 2 + (tileIndex % kStrategicMapColumns) * 2;
 
     for (short direction = 0; direction < 6; ++direction) {
       short wrappedDir = direction;
       if (wrappedDir < 0) {
-        wrappedDir = static_cast<short>(wrappedDir + 6);
+        wrappedDir += 6;
       } else if (wrappedDir > 5) {
-        wrappedDir = static_cast<short>(wrappedDir - 6);
+        wrappedDir -= 6;
       }
-      short candColX2 =
-          static_cast<short>(colX2 + g_Build_Hex_Area_LookupTable_00696E70[wrappedDir]);
-      short candRow = static_cast<short>(row + LookupHexNeighborRowDeltaByDirection(direction));
+      short candColX2 = colX2 + g_hexColumnStepByDirection[wrappedDir];
+      short candRow = row + LookupHexNeighborRowDeltaByDirection(direction);
       NormalizeWrappedMapCoord217x60(&candColX2, &candRow);
       StrategicTileIndex candidateTile =
           static_cast<short>(ComputeTileIndexFromHexColumnX2AndRow(candColX2, candRow));
-      if (candidateTile < 0 || candidateTile >= 0x1950) {
+      if (candidateTile < 0 || candidateTile >= kStrategicTileCount) {
         candidateTile = -1;
       }
 
       if (candidateTile != -1 &&
           terrainStateTable[candidateTile].GetTerrainKind() == kStrategicTerrainWater) {
         isValid = true;
-        short seaRow = static_cast<short>(candidateTile / 0x6c);
-        short seaColX2 = static_cast<short>(seaRow % 2 + (candidateTile % 0x6c) * 2);
+        short seaRow = candidateTile / kStrategicMapColumns;
+        short seaColX2 =
+            static_cast<short>(seaRow % 2 + (candidateTile % kStrategicMapColumns) * 2);
 
         for (short innerDir = 0; innerDir < 6; ++innerDir) {
           short innerWrappedDir = innerDir;
           if (innerWrappedDir < 0) {
-            innerWrappedDir = static_cast<short>(innerWrappedDir + 6);
+            innerWrappedDir += 6;
           } else if (innerWrappedDir > 5) {
-            innerWrappedDir = static_cast<short>(innerWrappedDir - 6);
+            innerWrappedDir -= 6;
           }
-          short nColX2 =
-              static_cast<short>(seaColX2 + g_Build_Hex_Area_LookupTable_00696E70[innerWrappedDir]);
-          short nRow = static_cast<short>(seaRow + LookupHexNeighborRowDeltaByDirection(innerDir));
+          short nColX2 = seaColX2 + g_hexColumnStepByDirection[innerWrappedDir];
+          short nRow = seaRow + LookupHexNeighborRowDeltaByDirection(innerDir);
           NormalizeWrappedMapCoord217x60(&nColX2, &nRow);
           StrategicTileIndex neighborTile =
               static_cast<short>(ComputeTileIndexFromHexColumnX2AndRow(nColX2, nRow));
-          if (neighborTile < 0 || neighborTile >= 0x1950) {
+          if (neighborTile < 0 || neighborTile >= kStrategicTileCount) {
             neighborTile = -1;
           }
           if (neighborTile != -1) {
-            short neighborNation = terrainStateTable[neighborTile].ownerNationTag04;
-            if (neighborNation < 0x17 && neighborNation != homeNation) {
+            short neighborNation = terrainStateTable[neighborTile].ownerNationTag;
+            if (neighborNation < kNationSlotCount && neighborNation != homeNation) {
               isValid = false;
               break;
             }
           }
         }
 
-        if (terrainStateTable[candidateTile].tileActionState16 != kMapTileActionStateNone) {
+        if (terrainStateTable[candidateTile].tileActionState != kMapTileActionStateNone) {
           isValid = false;
         }
         if (isValid) {
@@ -2226,39 +2148,39 @@ bool TMapMgr::IsValidSecondaryNationHomeTileCandidate(StrategicTileIndex tileInd
   }
 
   if (!isValid && tile->riverSpriteCode != kRiverSpriteCodeNone &&
-      EvaluateTerrainFlowCrossNationBoundaryToSea(tileIndex) == 0) {
+      RiverReachesSeaAcrossBorder(tileIndex) == 0) {
     isValid = true;
   }
   return isValid;
 }
 
 // FUNCTION: IMPERIALISM 0x00513ca0
-char TMapMgr::HasReachableSeaTileOutsideActiveType3Or4DiplomaticMask(StrategicTileIndex tileIndex) {
-  int originNation = static_cast<signed char>(terrainStateTable[tileIndex].ownerNationTag04);
+bool TMapMgr::HasFreeSeaAccess(StrategicTileIndex tileIndex) {
+  int originNation = terrainStateTable[tileIndex].ownerNationTag;
   bool result = false;
-  short row = static_cast<short>(tileIndex / 0x6c);
-  int colX2 = row % 2 + (tileIndex % 0x6c) * 2;
+  short row = tileIndex / kStrategicMapColumns;
+  int colX2 = row % 2 + (tileIndex % kStrategicMapColumns) * 2;
 
   for (short direction = 0; direction <= 5; ++direction) {
     short colDir = direction;
     if (colDir < 0) {
-      colDir = static_cast<short>(colDir + 6);
+      colDir += 6;
     } else if (colDir > 5) {
-      colDir = static_cast<short>(colDir - 6);
+      colDir -= 6;
     }
-    short candColX2 = static_cast<short>(colX2 + g_Build_Hex_Area_LookupTable_00696E70[colDir]);
+    short candColX2 = colX2 + g_hexColumnStepByDirection[colDir];
     short rowDir = direction;
     if (rowDir < 0) {
-      rowDir = static_cast<short>(rowDir + 6);
+      rowDir += 6;
     } else if (rowDir > 5) {
-      rowDir = static_cast<short>(rowDir - 6);
+      rowDir -= 6;
     }
-    short candRow = static_cast<short>(row + g_Build_Hex_Area_LookupTable_00696E80[rowDir]);
+    short candRow = row + g_hexRowStepByDirection[rowDir];
 
     if (candColX2 > 0xd7) {
-      candColX2 = static_cast<short>(candColX2 - 0xd9);
+      candColX2 -= 0xd9;
     } else if (candColX2 < 0) {
-      candColX2 = static_cast<short>(candColX2 + 0xd8);
+      candColX2 += 0xd8;
     }
     if (candRow < 0) {
       candRow = 0;
@@ -2266,15 +2188,15 @@ char TMapMgr::HasReachableSeaTileOutsideActiveType3Or4DiplomaticMask(StrategicTi
       candRow = 0x3b;
     }
 
-    StrategicTileIndex neighborTile = static_cast<short>(candColX2 / 2 + candRow * 0x6c);
-    if (neighborTile < 0 || neighborTile >= 0x1950) {
+    StrategicTileIndex neighborTile =
+        static_cast<short>(candColX2 / 2 + candRow * kStrategicMapColumns);
+    if (neighborTile < 0 || neighborTile >= kStrategicTileCount) {
       neighborTile = -1;
     }
     if (neighborTile != -1 &&
         terrainStateTable[neighborTile].GetTerrainKind() == kStrategicTerrainWater) {
-      short neighborNation = terrainStateTable[neighborTile].ownerNationTag04;
-      if (g_pActiveMapOrderContext->GetMapActionContextEntryByNationCodeOffset17(neighborNation)
-              ->HasDiplomaticallyRelatedNationInActiveType3Or4OrderMask(originNation) == 0) {
+      short neighborNation = terrainStateTable[neighborTile].ownerNationTag;
+      if (g_pActiveMapOrderContext->Sea(neighborNation)->HasEnemyPatrol(originNation) == 0) {
         result = true;
       }
       break;
@@ -2283,11 +2205,10 @@ char TMapMgr::HasReachableSeaTileOutsideActiveType3Or4DiplomaticMask(StrategicTi
 
   if (!result &&
       g_pGlobalMapState->terrainStateTable[tileIndex].riverSpriteCode != kRiverSpriteCodeNone &&
-      EvaluateTerrainFlowCrossNationBoundaryToSea(tileIndex) == 0) {
+      RiverReachesSeaAcrossBorder(tileIndex) == 0) {
     short seaTile = TraceTerrainFlowToNearestSeaTile(tileIndex);
-    short seaNation = terrainStateTable[seaTile].ownerNationTag04;
-    if (g_pActiveMapOrderContext->GetMapActionContextEntryByNationCodeOffset17(seaNation)
-            ->HasDiplomaticallyRelatedNationInActiveType3Or4OrderMask(originNation) == 0) {
+    short seaNation = terrainStateTable[seaTile].ownerNationTag;
+    if (g_pActiveMapOrderContext->Sea(seaNation)->HasEnemyPatrol(originNation) == 0) {
       result = true;
     }
   }
@@ -2295,20 +2216,19 @@ char TMapMgr::HasReachableSeaTileOutsideActiveType3Or4DiplomaticMask(StrategicTi
 }
 
 // FUNCTION: IMPERIALISM 0x00513ed0
-byte TMapMgr::CheckTileProspectingDiscoveryCandidate(StrategicTileIndex nTileIndex) {
+byte TMapMgr::AreMineralsPresent(StrategicTileIndex nTileIndex) {
   byte fHasDiscoveryCandidate;
   int nResourceSlotIndex;
   char cTileResourceCode;
 
   fHasDiscoveryCandidate = 0;
   if (terrainStateTable[nTileIndex].resourceTypeByEdge[0] != '\0') {
-    nResourceSlotIndex = 0;
-    do {
+    for (nResourceSlotIndex = 0; nResourceSlotIndex < 2; ++nResourceSlotIndex) {
       if (fHasDiscoveryCandidate != 0) {
         return fHasDiscoveryCandidate;
       }
       cTileResourceCode =
-          terrainStateTable[nTileIndex].resourceTypeByEdge[(short)nResourceSlotIndex];
+          terrainStateTable[nTileIndex].resourceTypeByEdge[static_cast<short>(nResourceSlotIndex)];
       if ((((cTileResourceCode == '\x03') || (cTileResourceCode == '\x04')) ||
            (cTileResourceCode == '\x15')) ||
           ((cTileResourceCode == '\x16') ||
@@ -2316,47 +2236,39 @@ byte TMapMgr::CheckTileProspectingDiscoveryCandidate(StrategicTileIndex nTileInd
             (g_pTechMgr->perTechUnlockFlag[TTechMgr::kProductionOrderTechId] != '\0')))) {
         fHasDiscoveryCandidate = 1;
       }
-      nResourceSlotIndex = nResourceSlotIndex + 1;
-    } while (nResourceSlotIndex < 2);
+    }
   }
   return fHasDiscoveryCandidate;
 }
 
 // FUNCTION: IMPERIALISM 0x00513f60
-void TMapMgr::SetHexAdjacencyDirectionFlagsForTilePair(StrategicTileIndex sourceTile,
-                                                       StrategicTileIndex destTile,
-                                                       int unusedParam3) {
-  (void)unusedParam3;
+void TMapMgr::RemoveGhostRail(StrategicTileIndex sourceTile, StrategicTileIndex destTile,
+                              int unusedParam3) {
   short direction = GetDirectionFrom(sourceTile, destTile);
-  terrainStateTable[sourceTile].adjacencyBits06 |=
-      static_cast<unsigned char>(g_hexDirectionBitMasksAlt_00696ea8[direction]);
+  terrainStateTable[sourceTile].adjacencyBits |=
+      static_cast<unsigned char>(g_hexDirectionBitMasksAlt[direction]);
   short oppositeDirection = (direction + 3) % 6;
-  terrainStateTable[destTile].adjacencyBits06 |=
-      static_cast<unsigned char>(g_hexDirectionBitMasksAlt_00696ea8[oppositeDirection]);
+  terrainStateTable[destTile].adjacencyBits |=
+      static_cast<unsigned char>(g_hexDirectionBitMasksAlt[oppositeDirection]);
 }
 
 // FUNCTION: IMPERIALISM 0x00513ff0
-void TMapMgr::ApplyRailSectionEndpointDirectionFlags(StrategicTileIndex sourceTile,
-                                                     StrategicTileIndex destTile,
-                                                     short ownerNation) {
-  (void)ownerNation;
+void TMapMgr::AddRailSegment(StrategicTileIndex sourceTile, StrategicTileIndex destTile,
+                             short ownerNation) {
   short dir = GetDirectionFrom(sourceTile, destTile);
-  terrainStateTable[sourceTile].railFlags += g_railDirectionAddMasks_00696eb8[dir];
-  terrainStateTable[destTile].railFlags += g_railDirectionAddMasks_00696eb8[(dir + 3) % 6];
+  terrainStateTable[sourceTile].railFlags += g_railDirectionAddMasks[dir];
+  terrainStateTable[destTile].railFlags += g_railDirectionAddMasks[(dir + 3) % 6];
 }
 
 // FUNCTION: IMPERIALISM 0x00514080
-void TMapMgr::ApplyEngineerRailCostDeltaForConnectedTiles(StrategicTileIndex tileA,
-                                                          StrategicTileIndex tileB,
-                                                          short ownerNation) {
-  (void)ownerNation;
+void TMapMgr::AddGhostRail(StrategicTileIndex tileA, StrategicTileIndex tileB, short ownerNation) {
   short dir = GetDirectionFrom(tileA, tileB);
-  terrainStateTable[tileA].railFlags -= g_railDirectionSubtractMasks_00696ec8[dir];
-  terrainStateTable[tileB].railFlags -= g_railDirectionSubtractMasks_00696ec8[(dir + 3) % 6];
+  terrainStateTable[tileA].railFlags -= g_railDirectionSubtractMasks[dir];
+  terrainStateTable[tileB].railFlags -= g_railDirectionSubtractMasks[(dir + 3) % 6];
 }
 
 // FUNCTION: IMPERIALISM 0x00514110
-short TMapMgr::ResolveRegionTileSubtypeCodeForTileIndex(StrategicTileIndex tileIndex) {
+short TMapMgr::GetTileSubtype(StrategicTileIndex tileIndex) {
   TTerrainStateRecord* tile = &terrainStateTable[tileIndex];
   switch (static_cast<unsigned char>(tile->GetTerrainKind())) {
   case kStrategicTerrainPlains:
@@ -2369,7 +2281,7 @@ short TMapMgr::ResolveRegionTileSubtypeCodeForTileIndex(StrategicTileIndex tileI
     if (tile->resourceTypeByEdge[0] == 0x14) {
       return 3;
     }
-    return (tile->activeFlags1c & 2) ? 0xe : 1;
+    return (tile->activeFlags & 2) ? 0xe : 1;
   case kStrategicTerrainForest:
     if (tile->gateFlag == -1) {
       return 0xd;
@@ -2385,7 +2297,7 @@ short TMapMgr::ResolveRegionTileSubtypeCodeForTileIndex(StrategicTileIndex tileI
     if (tile->gateFlag != -1) {
       return tile->gateFlag;
     } else {
-      short quotient = tileIndex / 0x6c;
+      short quotient = tileIndex / kStrategicMapColumns;
       if (quotient < 0xf) {
         return 0xc;
       }
@@ -2402,19 +2314,17 @@ short TMapMgr::ResolveRegionTileSubtypeCodeForTileIndex(StrategicTileIndex tileI
 }
 
 // FUNCTION: IMPERIALISM 0x00514250
-TCivUnit* TMapMgr::GetTileUnitEntryByOwner(StrategicTileIndex tileIndex, short nationId) {
+TCivUnit* TMapMgr::GetMyFirstUnit(StrategicTileIndex tileIndex, short nationId) {
   TCivUnit* entry = GetFirstCivilianOrderOnTile(tileIndex);
-  while ((entry != nullptr) && (entry->ownerNationSlot18 != nationId)) {
+  while ((entry != NULL) && (entry->ownerNationSlot != nationId)) {
     entry = static_cast<TCivUnit*>(entry->nextAtLocation);
   }
   return entry;
 }
 
-// Whether `tileIndex` (a candidate home tile for a secondary/minor nation) has a nearby
-
 // FUNCTION: IMPERIALISM 0x00514290
-short TMapMgr::ResolveTileOwnerNationCodeNormalized(int tileIndex) {
-  short ownerCode = cityScoreTable[tileIndex].ownerNationCode00;
+short TMapMgr::FindCountry(int tileIndex) {
+  short ownerCode = cityScoreTable[tileIndex].ownerNationCode;
   if (ownerCode == -1) {
     return ownerCode;
   }
@@ -2433,8 +2343,8 @@ short TMapMgr::ResolveTileOwnerNationCodeNormalized(int tileIndex) {
 }
 
 // FUNCTION: IMPERIALISM 0x00514310
-bool TMapMgr::HasCivilianUnitKind(StrategicTileIndex tileIndex, CivilianUnitKindStorage unitKind) {
-  for (TCivUnit* order = terrainStateTable[tileIndex].firstCivilianOrder20; order != nullptr;
+bool TMapMgr::IsUnitPresent(StrategicTileIndex tileIndex, CivilianUnitKindStorage unitKind) {
+  for (TCivUnit* order = terrainStateTable[tileIndex].firstCivilianOrder; order != NULL;
        order = static_cast<TCivUnit*>(order->nextAtLocation)) {
     if (order->orderType == unitKind) {
       return true;
@@ -2444,10 +2354,10 @@ bool TMapMgr::HasCivilianUnitKind(StrategicTileIndex tileIndex, CivilianUnitKind
 }
 
 // FUNCTION: IMPERIALISM 0x00514360
-bool TMapMgr::HasCivilianUnitKindWithOrder(StrategicTileIndex tileIndex,
-                                           CivilianUnitKindStorage unitKind,
-                                           UnitOrderStorage orderValue) {
-  for (TCivUnit* order = terrainStateTable[tileIndex].firstCivilianOrder20; order != nullptr;
+bool TMapMgr::IsUnitPresentWithOrders(StrategicTileIndex tileIndex,
+                                      CivilianUnitKindStorage unitKind,
+                                      UnitOrderStorage orderValue) {
+  for (TCivUnit* order = terrainStateTable[tileIndex].firstCivilianOrder; order != NULL;
        order = static_cast<TCivUnit*>(order->nextAtLocation)) {
     if (order->orderType == unitKind && order->unitOrder == DecodeUnitOrder(orderValue)) {
       return true;
@@ -2458,10 +2368,10 @@ bool TMapMgr::HasCivilianUnitKindWithOrder(StrategicTileIndex tileIndex,
 
 // FUNCTION: IMPERIALISM 0x005143d0
 void TMapMgr::FloodFillTileRegionMarker(StrategicTileIndex nTileIndex, short nOwnerNationId) {
-  unsigned char regionMarkerId = static_cast<unsigned char>(g_nNextRegionMarkerId);
+  unsigned char regionMarkerId = g_nNextRegionMarkerId;
   terrainStateTable[nTileIndex].regionSubtypeTag = regionMarkerId;
 
-  if (terrainStateTable[nTileIndex].activeFlags1c & 2) {
+  if (terrainStateTable[nTileIndex].activeFlags & 2) {
     short cityIdx = terrainStateTable[nTileIndex].cityRecordIndex;
     if (cityScoreTable[cityIdx].lastTurnTick == 999) {
       cityScoreTable[cityIdx].lastTurnTick = g_pSimMgr->GetEconomicTurn();
@@ -2475,7 +2385,7 @@ void TMapMgr::FloodFillTileRegionMarker(StrategicTileIndex nTileIndex, short nOw
     if (neighborTile == -1) {
       continue;
     }
-    if (terrainStateTable[neighborTile].ownerNationTag04 != nOwnerNationId) {
+    if (terrainStateTable[neighborTile].ownerNationTag != nOwnerNationId) {
       continue;
     }
     if (terrainStateTable[neighborTile].regionSubtypeTag != -1) {
@@ -2483,7 +2393,7 @@ void TMapMgr::FloodFillTileRegionMarker(StrategicTileIndex nTileIndex, short nOw
     }
 
     terrainStateTable[neighborTile].regionSubtypeTag = regionMarkerId;
-    if (terrainStateTable[neighborTile].activeFlags1c & 2) {
+    if (terrainStateTable[neighborTile].activeFlags & 2) {
       short cityIdx = terrainStateTable[neighborTile].cityRecordIndex;
       bool skipRedraw = false;
       if (cityScoreTable[cityIdx].lastTurnTick == 999) {
@@ -2496,7 +2406,7 @@ void TMapMgr::FloodFillTileRegionMarker(StrategicTileIndex nTileIndex, short nOw
       }
       if (!skipRedraw && g_nSaveFormatVersion != -3 &&
           g_pSimMgr->multiplayerSessionRole == kSessionRoleHost) {
-        DispatchTileRedrawInvalidateEvent(neighborTile);
+        SendTileNews(neighborTile);
       }
     }
   }
@@ -2505,12 +2415,12 @@ void TMapMgr::FloodFillTileRegionMarker(StrategicTileIndex nTileIndex, short nOw
 }
 
 // FUNCTION: IMPERIALISM 0x005145b0
-int TMapMgr::QueueDepotConstructionOrder(StrategicTileIndex nTileIndex, short nNationId) {
+int TMapMgr::BuildRailhead(StrategicTileIndex nTileIndex, short nNationId) {
   CString emptyName(g_szEmptyString);
   TTown* town;
 
-  if ((terrainStateTable[nTileIndex].activeFlags1c & 4) != 0) {
-    town = FindTownMarkerForTileByOwnerNation(nTileIndex);
+  if ((terrainStateTable[nTileIndex].activeFlags & 4) != 0) {
+    town = GetTown(nTileIndex);
     town->activeFlag = true;
   } else {
     town = new TTown();
@@ -2526,25 +2436,25 @@ int TMapMgr::QueueDepotConstructionOrder(StrategicTileIndex nTileIndex, short nN
 
   TGreatPower* nation = g_apNationStates[nNationId];
   if (nation->diplomacyEligibility == 0) {
-    nation->treasuryValue10 -= 2000;
+    nation->treasuryValue -= 2000;
   }
-  terrainStateTable[nTileIndex].activeFlags1c |= 0x10;
+  terrainStateTable[nTileIndex].activeFlags |= 0x10;
 
   if (g_nSaveFormatVersion != -3 && g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone) {
     g_pGameFlowState->SendStreamObject(kControlTagTown, town, -2);
     g_pGameFlowState->DispatchCityRedrawInvalidateEvent(
         terrainStateTable[nTileIndex].cityRecordIndex);
-    DispatchTileRedrawInvalidateEvent(nTileIndex);
+    SendTileNews(nTileIndex);
   }
   return 1;
 }
 
 // FUNCTION: IMPERIALISM 0x005147d0
-void TMapMgr::QueuePortConstructionOrder(StrategicTileIndex nTileIndex, short nNationId) {
+void TMapMgr::BuildPort(StrategicTileIndex nTileIndex, short nNationId) {
   TTown* town;
 
-  if ((terrainStateTable[nTileIndex].activeFlags1c & 0x10) != 0) {
-    town = FindTownMarkerForTileByOwnerNation(nTileIndex);
+  if ((terrainStateTable[nTileIndex].activeFlags & 0x10) != 0) {
+    town = GetTown(nTileIndex);
     town->enabledFlag = true;
   } else {
     town = new TTown();
@@ -2560,33 +2470,33 @@ void TMapMgr::QueuePortConstructionOrder(StrategicTileIndex nTileIndex, short nN
 
   TGreatPower* nation = g_apNationStates[nNationId];
   if (nation->diplomacyEligibility == 0) {
-    nation->treasuryValue10 -= 3000;
+    nation->treasuryValue -= 3000;
   }
-  terrainStateTable[nTileIndex].activeFlags1c |= 4;
-  g_pActiveMapOrderContext->EnsurePortZoneForTile(nTileIndex);
+  terrainStateTable[nTileIndex].activeFlags |= 4;
+  g_pActiveMapOrderContext->BuildPort(nTileIndex);
 
   if (g_nSaveFormatVersion != -3 && g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone) {
     g_pGameFlowState->SendStreamObject(kControlTagTown, town, -2);
     g_pGameFlowState->DispatchCityRedrawInvalidateEvent(
         terrainStateTable[nTileIndex].cityRecordIndex);
-    DispatchTileRedrawInvalidateEvent(nTileIndex);
+    SendTileNews(nTileIndex);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005149d0
-void TMapMgr::SetProvinceCapitalTileFlagBit08(ProvinceIndexStorage nProvinceId) {
-  short capitalTileIndex = cityScoreTable[nProvinceId].cityTileIndex04;
-  terrainStateTable[capitalTileIndex].activeFlags1c |= 8;
-  ++cityScoreTable[nProvinceId].fortLevel03;
+void TMapMgr::BuildFort(ProvinceIndexStorage nProvinceId) {
+  short capitalTileIndex = cityScoreTable[nProvinceId].cityTileIndex;
+  terrainStateTable[capitalTileIndex].activeFlags |= 8;
+  ++cityScoreTable[nProvinceId].fortLevel;
 }
 
 // FUNCTION: IMPERIALISM 0x00514a20
 void TMapMgr::PlaceCity(StrategicTileIndex nTileIndex, short nOwnerNationId) {
   short cityRecordIndex = terrainStateTable[nTileIndex].cityRecordIndex;
-  SetRegionTileSubtypeAndRefreshNeighborFlags(cityRecordIndex, nTileIndex);
+  SetTileSubtype(cityRecordIndex, nTileIndex);
 
-  terrainStateTable[nTileIndex].activeFlags1c = 0x17;
-  terrainStateTable[nTileIndex].activeFlags1c |= 0x20;
+  terrainStateTable[nTileIndex].activeFlags = 0x17;
+  terrainStateTable[nTileIndex].activeFlags |= 0x20;
   FloodFillTileRegionMarker(nTileIndex, nOwnerNationId);
 
   signed char originRegionTag = terrainStateTable[nTileIndex].regionSubtypeTag;
@@ -2595,10 +2505,10 @@ void TMapMgr::PlaceCity(StrategicTileIndex nTileIndex, short nOwnerNationId) {
     if (direction == 6) {
       neighborTile = nTileIndex;
     } else {
-      int row = nTileIndex / 0x6c;
+      int row = nTileIndex / kStrategicMapColumns;
       int scaledColumn =
-          row % 2 + (nTileIndex % 0x6c) * 2 + g_Build_Hex_Area_LookupTable_00696E70[direction];
-      int neighborRow = row + g_Build_Hex_Area_LookupTable_00696E80[direction];
+          row % 2 + (nTileIndex % kStrategicMapColumns) * 2 + g_hexColumnStepByDirection[direction];
+      int neighborRow = row + g_hexRowStepByDirection[direction];
       if (scaledColumn < 0) {
         scaledColumn += 0xd8;
       } else if (scaledColumn >= 0xd8) {
@@ -2609,8 +2519,8 @@ void TMapMgr::PlaceCity(StrategicTileIndex nTileIndex, short nOwnerNationId) {
       } else if (neighborRow > 0x3b) {
         neighborRow = 0x3b;
       }
-      neighborTile = static_cast<short>(scaledColumn / 2 + neighborRow * 0x6c);
-      if (neighborTile < 0 || neighborTile >= 0x1950) {
+      neighborTile = static_cast<short>(scaledColumn / 2 + neighborRow * kStrategicMapColumns);
+      if (neighborTile < 0 || neighborTile >= kStrategicTileCount) {
         neighborTile = -1;
       }
     }
@@ -2635,39 +2545,36 @@ void TMapMgr::PlaceCity(StrategicTileIndex nTileIndex, short nOwnerNationId) {
     }
   }
 
-  g_pActiveMapOrderContext->EnsurePortZoneForTile(nTileIndex);
-  terrainStateTable[nTileIndex].gateFlag =
-      static_cast<signed char>(ResolveRegionTileSubtypeCodeForTileIndex(nTileIndex));
+  g_pActiveMapOrderContext->BuildPort(nTileIndex);
+  terrainStateTable[nTileIndex].gateFlag = static_cast<signed char>(GetTileSubtype(nTileIndex));
 }
 
 // FUNCTION: IMPERIALISM 0x00514c80
-StrategicTileIndex
-TMapMgr::FindReachableRecruitSpawnTileWithVisitedReset(StrategicTileIndex startTileIndex,
-                                                       bool allowActiveFlag2) {
-  signed char ownerNationTag = terrainStateTable[startTileIndex].ownerNationTag04;
+StrategicTileIndex TMapMgr::FindRecruitTile(StrategicTileIndex startTileIndex,
+                                            bool allowActiveFlag2) {
+  signed char ownerNationTag = terrainStateTable[startTileIndex].ownerNationTag;
   for (int tileIndex = 0; tileIndex < kGlobalMapTileCount; ++tileIndex) {
-    terrainStateTable[tileIndex].recruitSearchVisited0e = 0;
+    terrainStateTable[tileIndex].recruitSearchVisited = 0;
   }
   return SearchOpenTile(startTileIndex, ownerNationTag, allowActiveFlag2);
 }
 
 // FUNCTION: IMPERIALISM 0x00514cd0
-StrategicTileIndex TMapMgr::SearchOpenTile(StrategicTileIndex tileIndex,
-                                                                   short ownerNationTag,
-                                                                   bool allowActiveFlag2) {
+StrategicTileIndex TMapMgr::SearchOpenTile(StrategicTileIndex tileIndex, short ownerNationTag,
+                                           bool allowActiveFlag2) {
   TTerrainStateRecord* tile = &terrainStateTable[tileIndex];
-  if (tile->recruitSearchVisited0e != 0) {
+  if (tile->recruitSearchVisited != 0) {
     return -1;
   }
-  tile->recruitSearchVisited0e = 1;
-  if (tile->ownerNationTag04 != ownerNationTag) {
+  tile->recruitSearchVisited = 1;
+  if (tile->ownerNationTag != ownerNationTag) {
     return -1;
   }
 
-  TUnit* civilianOrder = tile->firstCivilianOrder20;
+  TUnit* civilianOrder = tile->firstCivilianOrder;
   bool noMatchingCivilian = civilianOrder == 0;
   if (!noMatchingCivilian) {
-    while (civilianOrder->ownerNationSlot18 != ownerNationTag) {
+    while (civilianOrder->ownerNationSlot != ownerNationTag) {
       civilianOrder = civilianOrder->nextAtLocation;
       if (civilianOrder == 0) {
         noMatchingCivilian = true;
@@ -2676,7 +2583,7 @@ StrategicTileIndex TMapMgr::SearchOpenTile(StrategicTileIndex tileIndex,
     }
   }
   if (noMatchingCivilian) {
-    if ((tile->activeFlags1c & 2) == 0) {
+    if ((tile->activeFlags & 2) == 0) {
       return tileIndex;
     }
     if (allowActiveFlag2) {
@@ -2690,8 +2597,8 @@ StrategicTileIndex TMapMgr::SearchOpenTile(StrategicTileIndex tileIndex,
     if (neighborTiles[neighborIndex] == -1) {
       continue;
     }
-    StrategicTileIndex foundTile = SearchOpenTile(
-        neighborTiles[neighborIndex], ownerNationTag, allowActiveFlag2);
+    StrategicTileIndex foundTile =
+        SearchOpenTile(neighborTiles[neighborIndex], ownerNationTag, allowActiveFlag2);
     if (foundTile != -1) {
       return foundTile;
     }
@@ -2700,43 +2607,42 @@ StrategicTileIndex TMapMgr::SearchOpenTile(StrategicTileIndex tileIndex,
 }
 
 // FUNCTION: IMPERIALISM 0x00514dc0
-void TMapMgr::SeedValidCitySiteCandidateTilesForNation(short nationTag) {
-  field9 = 1;
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
+void TMapMgr::DimByValidCitySite(short nationTag) {
+  recruitSearchActive = 1;
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     TTerrainStateRecord* tile = &terrainStateTable[tileIndex];
-    if (tile->ownerNationTag04 == nationTag && tile->GetTerrainKind() != kStrategicTerrainHills &&
+    if (tile->ownerNationTag == nationTag && tile->GetTerrainKind() != kStrategicTerrainHills &&
         tile->GetTerrainKind() != kStrategicTerrainMountain &&
         tile->GetTerrainKind() != kStrategicTerrainSwamp) {
-      tile->recruitSearchVisited0e = IsValidSecondaryNationHomeTileCandidate(tileIndex) ? 0 : 1;
+      tile->recruitSearchVisited = IsValidSecondaryNationHomeTileCandidate(tileIndex) ? 0 : 1;
     } else {
-      tile->recruitSearchVisited0e = 1;
+      tile->recruitSearchVisited = 1;
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00514e40
-void TMapMgr::SeedRecruitSearchVisitedStateExcludingNation(short ownerNationTag) {
-  this->field9 = 1;
+void TMapMgr::DimByOwner(short ownerNationTag) {
+  recruitSearchActive = 1;
   TTerrainStateRecord* tile = terrainStateTable;
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex, ++tile) {
-    tile->recruitSearchVisited0e = (tile->ownerNationTag04 != ownerNationTag) ? 1 : 0;
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex, ++tile) {
+    tile->recruitSearchVisited = (tile->ownerNationTag != ownerNationTag) ? 1 : 0;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00514e80
-void TMapMgr::SeedRecruitSearchVisitedStateFromSelectedCivilianOrder(TCivUnit* unusedOrder) {
-  (void)unusedOrder;
+void TMapMgr::DimByCivilian(TCivUnit* unusedOrder) {
   TTerrainStateRecord* tile = terrainStateTable;
-  this->field9 = 1;
-  for (short tileIndex = 0; tileIndex < 0x1950; ++tileIndex, ++tile) {
+  recruitSearchActive = 1;
+  for (short tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex, ++tile) {
     TCivUnit* selectedEntry = g_pSelectedCivilianOrderState->selectedEntry;
-    if (selectedEntry == nullptr) {
+    if (selectedEntry == NULL) {
       continue;
     }
-    if (selectedEntry->tileIndex06 == tileIndex) {
-      tile->recruitSearchVisited0e = (terrainStateTable[tileIndex].activeFlags1c >> 4) & 1;
+    if (selectedEntry->tileIndex == tileIndex) {
+      tile->recruitSearchVisited = (terrainStateTable[tileIndex].activeFlags >> 4) & 1;
     } else {
-      tile->recruitSearchVisited0e = 1;
+      tile->recruitSearchVisited = 1;
     }
   }
 }
@@ -2744,39 +2650,39 @@ void TMapMgr::SeedRecruitSearchVisitedStateFromSelectedCivilianOrder(TCivUnit* u
 // FUNCTION: IMPERIALISM 0x00514ef0
 void TMapMgr::ResetRecruitSearchVisitedState() {
   TTerrainStateRecord* tile = terrainStateTable;
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex, ++tile) {
-    tile->recruitSearchVisited0e = 0;
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex, ++tile) {
+    tile->recruitSearchVisited = 0;
   }
-  this->field9 = 0;
+  recruitSearchActive = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x00514f20
-void TMapMgr::SeedRecruitSearchVisitedStateAndClearAlliedTerritory(TCivUnit* pCivilianOrderEntry) {
-  short refTileIndex = pCivilianOrderEntry->tileIndex06;
-  signed char refOwner = terrainStateTable[refTileIndex].ownerNationTag04;
-  this->field9 = 1;
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
-    terrainStateTable[tileIndex].recruitSearchVisited0e =
-        (terrainStateTable[tileIndex].ownerNationTag04 != refOwner) ? 1 : 0;
+void TMapMgr::DimByUnitMove(TCivUnit* pCivilianOrderEntry) {
+  short refTileIndex = pCivilianOrderEntry->tileIndex;
+  signed char refOwner = terrainStateTable[refTileIndex].ownerNationTag;
+  recruitSearchActive = 1;
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
+    terrainStateTable[tileIndex].recruitSearchVisited =
+        (terrainStateTable[tileIndex].ownerNationTag != refOwner) ? 1 : 0;
   }
 
   if (pCivilianOrderEntry->orderType != EncodeCivilianUnitKind(kCivilianUnitProspector) &&
       pCivilianOrderEntry->orderType != EncodeCivilianUnitKind(kCivilianUnitDeveloper)) {
     return;
   }
-  if (pCivilianOrderEntry->militaryRegistrationFlag != 0) {
+  if (pCivilianOrderEntry->militaryRegistrationFlag) {
     return;
   }
 
   TTerrainStateRecord* refTile = &terrainStateTable[refTileIndex];
-  unsigned char flags = refTile->activeFlags1c;
+  unsigned char flags = static_cast<unsigned char>(refTile->activeFlags);
   bool gateFlagPasses = (flags & 3) != 0 && refTile->gateFlag != 0;
   if (!gateFlagPasses && (flags & 4) == 0) {
     return;
   }
 
-  if (refOwner == pCivilianOrderEntry->ownerNationSlot18) {
-    TTown* town = FindTownMarkerForTileByOwnerNation(refTileIndex);
+  if (refOwner == pCivilianOrderEntry->ownerNationSlot) {
+    TTown* town = GetTown(refTileIndex);
     if (town->enabledFlag == 0) {
       return;
     }
@@ -2784,51 +2690,49 @@ void TMapMgr::SeedRecruitSearchVisitedStateAndClearAlliedTerritory(TCivUnit* pCi
 
   for (int minorSlot = 7; minorSlot < 23; ++minorSlot) {
     TCountry* minorObj = g_apTerrainTypeDescriptorTable[minorSlot];
-    if (minorObj == nullptr) {
+    if (minorObj == NULL) {
       continue;
     }
-    if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(minorSlot,
-                                                        pCivilianOrderEntry->ownerNationSlot18)) {
+    if (g_pDiplomacyTurnStateManager->AreAtWar(minorSlot, pCivilianOrderEntry->ownerNationSlot)) {
       continue;
     }
-    terrainStateTable[static_cast<short>(minorObj->homeTileIndex)].recruitSearchVisited0e = 0;
+    terrainStateTable[static_cast<short>(minorObj->homeTileIndex)].recruitSearchVisited = 0;
   }
 
-  TGreatPower* owner = g_apNationStates[pCivilianOrderEntry->ownerNationSlot18];
+  TGreatPower* owner = g_apNationStates[pCivilianOrderEntry->ownerNationSlot];
   TSortedList* townMarkerList = owner->townMarkerList;
   for (int ordinal = 1; ordinal <= townMarkerList->GetCount(); ++ordinal) {
     TTown* town = static_cast<TTown*>(townMarkerList->GetEntryByOrdinal(ordinal));
     if (town->enabledFlag != 0) {
-      terrainStateTable[town->tileIndex].recruitSearchVisited0e = 0;
+      terrainStateTable[town->tileIndex].recruitSearchVisited = 0;
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005150e0
-void TMapMgr::DimByMarching(
-    TMilitaryUnit* const candidates[6], short orderTargetSlot) {
+void TMapMgr::DimByMarching(TMilitaryUnit* const candidates[6], short orderTargetSlot) {
   int i;
-  TMilitaryUnit* unit = nullptr;
+  TMilitaryUnit* unit = NULL;
   for (i = 0; i < 6; ++i) {
-    if (candidates[i] != nullptr) {
+    if (candidates[i] != NULL) {
       unit = candidates[i];
     }
   }
-  if (unit == nullptr) {
+  if (unit == NULL) {
     return;
   }
 
-  short nationSlot = unit->ownerNationSlot18;
-  field9 = 1;
+  short nationSlot = unit->ownerNationSlot;
+  recruitSearchActive = 1;
   int tileScanIndex;
-  for (tileScanIndex = 0; tileScanIndex < 0x1950; ++tileScanIndex) {
-    terrainStateTable[tileScanIndex].recruitSearchVisited0e = 1;
+  for (tileScanIndex = 0; tileScanIndex < kStrategicTileCount; ++tileScanIndex) {
+    terrainStateTable[tileScanIndex].recruitSearchVisited = 1;
   }
-  terrainStateTable[unit->tileIndex06].recruitSearchVisited0e = 0;
+  terrainStateTable[unit->tileIndex].recruitSearchVisited = 0;
 
   short minCombatClass = 3;
   for (i = 0; i < 6; ++i) {
-    if (candidates[i] != nullptr) {
+    if (candidates[i] != NULL) {
       short combatClass = g_awUnitCombatClassBySlot[candidates[i]->orderType];
       if (combatClass < minCombatClass) {
         minCombatClass = combatClass;
@@ -2841,14 +2745,14 @@ void TMapMgr::DimByMarching(
   if (orderTargetSlot != 0) {
     targetTileIndex = unit->orderTargetTiles[orderTargetSlot - 1];
   } else {
-    targetTileIndex = unit->tileIndex06;
+    targetTileIndex = unit->tileIndex;
   }
 
   for (short direction = 0; direction < 6; ++direction) {
-    int row = targetTileIndex / 0x6c;
-    int scaledColumn =
-        row % 2 + (targetTileIndex % 0x6c) * 2 + g_Build_Hex_Area_LookupTable_00696E70[direction];
-    int neighborRow = row + g_Build_Hex_Area_LookupTable_00696E80[direction];
+    int row = targetTileIndex / kStrategicMapColumns;
+    int scaledColumn = row % 2 + (targetTileIndex % kStrategicMapColumns) * 2 +
+                       g_hexColumnStepByDirection[direction];
+    int neighborRow = row + g_hexRowStepByDirection[direction];
     if (scaledColumn < 0) {
       scaledColumn += 0xd8;
     } else if (scaledColumn >= 0xd8) {
@@ -2859,79 +2763,76 @@ void TMapMgr::DimByMarching(
     } else if (neighborRow > 0x3b) {
       neighborRow = 0x3b;
     }
-    StrategicTileIndex neighborTile = static_cast<short>(scaledColumn / 2 + neighborRow * 0x6c);
-    if (neighborTile < 0 || neighborTile >= 0x1950) {
+    StrategicTileIndex neighborTile =
+        static_cast<short>(scaledColumn / 2 + neighborRow * kStrategicMapColumns);
+    if (neighborTile < 0 || neighborTile >= kStrategicTileCount) {
       neighborTile = -1;
     }
     if (neighborTile == -1) {
       continue;
     }
     TTerrainStateRecord* neighbor = &terrainStateTable[neighborTile];
-    if (neighbor->ownerNationTag04 == nationSlot) {
-      neighbor->recruitSearchVisited0e = 0;
-    } else if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(neighbor->ownerNationTag04,
-                                                               nationSlot)) {
-      neighbor->recruitSearchVisited0e = 0;
+    if (neighbor->ownerNationTag == nationSlot) {
+      neighbor->recruitSearchVisited = 0;
+    } else if (g_pDiplomacyTurnStateManager->AreAtWar(neighbor->ownerNationTag, nationSlot)) {
+      neighbor->recruitSearchVisited = 0;
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00515330
 void TMapMgr::DimByProspecting(TCivUnit* pCivilianOrderEntry) {
-  field9 = 1;
-  short nationTag = pCivilianOrderEntry->ownerNationSlot18;
+  recruitSearchActive = 1;
+  short nationTag = pCivilianOrderEntry->ownerNationSlot;
   unsigned char eligibleGateFlags[24] = {0};
   eligibleGateFlags[8] = 1;
   eligibleGateFlags[9] = 1;
-  if (g_pTechMgr->orderCapRows277[nationTag].techStatusByTechId[0x13] == 2) {
+  if (g_pTechMgr->techStatusRows[nationTag].techStatusByTechId[19] == 2) {
     eligibleGateFlags[10] = 1;
     eligibleGateFlags[11] = 1;
     eligibleGateFlags[12] = 1;
   }
   unsigned char nationBit = 1 << nationTag;
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     TTerrainStateRecord* tile = &terrainStateTable[tileIndex];
     if (tile->GetTerrainKind() == kStrategicTerrainWater) {
-      tile->recruitSearchVisited0e = 1;
+      tile->recruitSearchVisited = 1;
       continue;
     }
-    if (tile->ownerNationTag04 != nationTag) {
-      if (tile->ownerNationTag04 < 7) {
-        tile->recruitSearchVisited0e = 1;
+    if (tile->ownerNationTag != nationTag) {
+      if (tile->ownerNationTag < kMajorNationCount) {
+        tile->recruitSearchVisited = 1;
         continue;
       }
-      if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(
-              nationTag, tile->ownerNationTag04) != 2) {
-        tile->recruitSearchVisited0e = 1;
+      if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(nationTag, tile->ownerNationTag) != 2) {
+        tile->recruitSearchVisited = 1;
         continue;
       }
     }
     if (eligibleGateFlags[tile->gateFlag] == 0) {
-      tile->recruitSearchVisited0e = 1;
+      tile->recruitSearchVisited = 1;
       continue;
     }
-    tile->recruitSearchVisited0e = (nationBit & tile->pendingDevelopmentFlag) ? 1 : 0;
+    tile->recruitSearchVisited = (nationBit & tile->pendingDevelopmentFlag) ? 1 : 0;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00515460
 void TMapMgr::DimByDevelopment(TCivUnit* pCivilianOrderEntry) {
-  short nationTag = pCivilianOrderEntry->ownerNationSlot18;
-  bool recruitTierFlagIsTwo =
-      (g_pTechMgr->orderCapRows277[nationTag].techStatusByTechId[0x13] == 2);
-  field9 = 1;
+  short nationTag = pCivilianOrderEntry->ownerNationSlot;
+  bool recruitTierFlagIsTwo = (g_pTechMgr->techStatusRows[nationTag].techStatusByTechId[19] == 2);
+  recruitSearchActive = 1;
   unsigned char nationBit = 1 << nationTag;
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     TTerrainStateRecord* tile = &terrainStateTable[tileIndex];
-    tile->recruitSearchVisited0e = 1;
+    tile->recruitSearchVisited = 1;
     if (tile->GetTerrainKind() == kStrategicTerrainWater) {
       continue;
     }
-    if (tile->ownerNationTag04 < 7) {
+    if (tile->ownerNationTag < kMajorNationCount) {
       continue;
     }
-    if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(
-            nationTag, tile->ownerNationTag04) != 2) {
+    if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(nationTag, tile->ownerNationTag) != 2) {
       continue;
     }
     if (tile->secondaryOwnerNationTag != -1) {
@@ -2958,7 +2859,7 @@ void TMapMgr::DimByDevelopment(TCivUnit* pCivilianOrderEntry) {
       }
     }
     if (found) {
-      tile->recruitSearchVisited0e = 0;
+      tile->recruitSearchVisited = 0;
     }
   }
 }
@@ -2975,20 +2876,20 @@ void TMapMgr::DimByMining(TCivUnit* pCivilianOrderEntry) {
     qualifiesByResourceType[6] = 1;
   }
 
-  this->field9 = 1;
-  short nationTag = pCivilianOrderEntry->ownerNationSlot18;
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
+  recruitSearchActive = 1;
+  short nationTag = pCivilianOrderEntry->ownerNationSlot;
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     TTerrainStateRecord* tile = &terrainStateTable[tileIndex];
     if (tile->GetTerrainKind() == kStrategicTerrainWater) {
-      tile->recruitSearchVisited0e = 1;
+      tile->recruitSearchVisited = 1;
       continue;
     }
-    if (tile->ownerNationTag04 != nationTag && tile->secondaryOwnerNationTag != nationTag) {
-      tile->recruitSearchVisited0e = 1;
+    if (tile->ownerNationTag != nationTag && tile->secondaryOwnerNationTag != nationTag) {
+      tile->recruitSearchVisited = 1;
       continue;
     }
     if (tile->pendingDevelopmentFlag == 0) {
-      tile->recruitSearchVisited0e = 1;
+      tile->recruitSearchVisited = 1;
       continue;
     }
     short maxValue = 0;
@@ -3006,17 +2907,17 @@ void TMapMgr::DimByMining(TCivUnit* pCivilianOrderEntry) {
       }
     }
     signed char highNibble = tile->developmentClassNibbles >> 4;
-    tile->recruitSearchVisited0e = (highNibble >= maxValue) ? 1 : 0;
+    tile->recruitSearchVisited = (highNibble >= maxValue) ? 1 : 0;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00515720
 void TMapMgr::DimByFishing(TCivUnit* pCivilianOrderEntry) {
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
-    terrainStateTable[tileIndex].recruitSearchVisited0e = 1;
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
+    terrainStateTable[tileIndex].recruitSearchVisited = 1;
   }
 
-  short nationTag = pCivilianOrderEntry->ownerNationSlot18;
+  short nationTag = pCivilianOrderEntry->ownerNationSlot;
   TGreatPower* nation = g_apNationStates[nationTag];
   TSortedList* townMarkerList = nation->townMarkerList;
   for (int ordinal = 1; ordinal <= townMarkerList->GetCount(); ++ordinal) {
@@ -3041,7 +2942,7 @@ void TMapMgr::DimByFishing(TCivUnit* pCivilianOrderEntry) {
       }
       if (neighbor->developmentClassNibbles <
           g_pTechMgr->capabilityValueByNationAndResource[nationTag][19]) {
-        neighbor->recruitSearchVisited0e = 0;
+        neighbor->recruitSearchVisited = 0;
       }
     }
   }
@@ -3049,13 +2950,13 @@ void TMapMgr::DimByFishing(TCivUnit* pCivilianOrderEntry) {
 
 // FUNCTION: IMPERIALISM 0x00515890
 void TMapMgr::DimByCompany(TCivUnit* pCivilianOrderEntry) {
-  this->field9 = 1;
-  short nationTag = pCivilianOrderEntry->ownerNationSlot18;
+  recruitSearchActive = 1;
+  short nationTag = pCivilianOrderEntry->ownerNationSlot;
   short orderType = pCivilianOrderEntry->orderType;
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     TTerrainStateRecord* tile = &terrainStateTable[tileIndex];
-    tile->recruitSearchVisited0e = 1;
-    if (tile->ownerNationTag04 != nationTag && tile->secondaryOwnerNationTag != nationTag) {
+    tile->recruitSearchVisited = 1;
+    if (tile->ownerNationTag != nationTag && tile->secondaryOwnerNationTag != nationTag) {
       continue;
     }
     if (g_abGateFlagQualifies[tile->gateFlag] == 0) {
@@ -3070,8 +2971,7 @@ void TMapMgr::DimByCompany(TCivUnit* pCivilianOrderEntry) {
       if (g_anResourceTypeRequiredOrderType[resourceType] != orderType) {
         continue;
       }
-      if (g_abResourceTypeAlwaysQualifies[resourceType] == 0 &&
-          tile->ownerNationTag04 != nationTag) {
+      if (g_abResourceTypeAlwaysQualifies[resourceType] == 0 && tile->ownerNationTag != nationTag) {
         continue;
       }
       short value = g_pTechMgr->capabilityValueByNationAndResource[nationTag][resourceType];
@@ -3081,28 +2981,28 @@ void TMapMgr::DimByCompany(TCivUnit* pCivilianOrderEntry) {
     }
     signed char lowNibble = tile->developmentClassNibbles & 0xf;
     if (lowNibble < maxValue) {
-      tile->recruitSearchVisited0e = 0;
+      tile->recruitSearchVisited = 0;
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005159b0
 void TMapMgr::DimByTrackLaying(TCivUnit* pCivilianOrderEntry) {
-  this->field9 = 1;
-  for (int i = 0; i < 0x1950; ++i) {
-    terrainStateTable[i].recruitSearchVisited0e = 1;
+  recruitSearchActive = 1;
+  for (int i = 0; i < kStrategicTileCount; ++i) {
+    terrainStateTable[i].recruitSearchVisited = 1;
   }
 
-  short nationTag = pCivilianOrderEntry->ownerNationSlot18;
-  StrategicTileIndex tileIndex = pCivilianOrderEntry->tileIndex06;
+  short nationTag = pCivilianOrderEntry->ownerNationSlot;
+  StrategicTileIndex tileIndex = pCivilianOrderEntry->tileIndex;
 
-  if (g_pTechMgr->orderCapRows277[nationTag].techStatusByTechId[0x06] == 2) {
+  if (g_pTechMgr->techStatusRows[nationTag].techStatusByTechId[6] == 2) {
     g_abStrategicTerrainSeedGateProfileA[kStrategicTerrainSwamp] = 1;
   }
-  if (g_pTechMgr->orderCapRows277[nationTag].techStatusByTechId[0x0c] == 2) {
+  if (g_pTechMgr->techStatusRows[nationTag].techStatusByTechId[12] == 2) {
     g_abStrategicTerrainSeedGateProfileA[kStrategicTerrainHills] = 1;
   }
-  if (g_pTechMgr->orderCapRows277[nationTag].techStatusByTechId[0x17] == 2) {
+  if (g_pTechMgr->techStatusRows[nationTag].techStatusByTechId[23] == 2) {
     g_abStrategicTerrainSeedGateProfileA[kStrategicTerrainMountain] = 1;
   }
 
@@ -3112,9 +3012,9 @@ void TMapMgr::DimByTrackLaying(TCivUnit* pCivilianOrderEntry) {
     for (int d = 0; d < 6; ++d) {
       TTerrainStateRecord* neighbor = &terrainStateTable[neighbors[d]];
       if (g_abStrategicTerrainSeedGateProfileA[neighbor->GetTerrainKind()] != 0 &&
-          neighbor->ownerNationTag04 == nationTag &&
-          ((1 << directionBit) & terrainStateTable[tileIndex].adjacencyBits06) == 0) {
-        neighbor->recruitSearchVisited0e = 0;
+          neighbor->ownerNationTag == nationTag &&
+          ((1 << directionBit) & terrainStateTable[tileIndex].adjacencyBits) == 0) {
+        neighbor->recruitSearchVisited = 0;
       }
       ++directionBit;
     }
@@ -3124,35 +3024,35 @@ void TMapMgr::DimByTrackLaying(TCivUnit* pCivilianOrderEntry) {
 
 // FUNCTION: IMPERIALISM 0x00515b10
 void TMapMgr::DimByEngineering(TCivUnit* pCivilianOrderEntry) {
-  StrategicTileIndex tileIndex = pCivilianOrderEntry->tileIndex06;
-  short nationTag = pCivilianOrderEntry->ownerNationSlot18;
+  StrategicTileIndex tileIndex = pCivilianOrderEntry->tileIndex;
+  short nationTag = pCivilianOrderEntry->ownerNationSlot;
 
   unsigned char terrainKindGate[kStrategicTerrainCount] = {1, 1, 0, 0, 0, 0, 1, 1};
-  if (g_pTechMgr->orderCapRows277[nationTag].techStatusByTechId[0x06] == 2) {
+  if (g_pTechMgr->techStatusRows[nationTag].techStatusByTechId[6] == 2) {
     terrainKindGate[kStrategicTerrainSwamp] = 1;
     terrainKindGate[kStrategicTerrainWater] = 0;
     terrainKindGate[kStrategicTerrainDesert] = 1;
     terrainKindGate[kStrategicTerrainFarmland] = 1;
   }
-  if (g_pTechMgr->orderCapRows277[nationTag].techStatusByTechId[0x0c] == 2) {
+  if (g_pTechMgr->techStatusRows[nationTag].techStatusByTechId[12] == 2) {
     terrainKindGate[kStrategicTerrainPlains] = 1;
     terrainKindGate[kStrategicTerrainForest] = 1;
     terrainKindGate[kStrategicTerrainHills] = 1;
     terrainKindGate[kStrategicTerrainMountain] = 0;
   }
-  if (g_pTechMgr->orderCapRows277[nationTag].techStatusByTechId[0x17] == 2) {
+  if (g_pTechMgr->techStatusRows[nationTag].techStatusByTechId[23] == 2) {
     terrainKindGate[kStrategicTerrainMountain] = 1;
   }
 
-  this->field9 = 1;
-  for (int i = 0; i < 0x1950; ++i) {
-    terrainStateTable[i].recruitSearchVisited0e = 1;
+  recruitSearchActive = 1;
+  for (int i = 0; i < kStrategicTileCount; ++i) {
+    terrainStateTable[i].recruitSearchVisited = 1;
   }
 
   TTerrainStateRecord* tile = &terrainStateTable[tileIndex];
   if (terrainKindGate[tile->GetTerrainKind()] != 0) {
-    if (tile->regionSubtypeTag == -1 || cityScoreTable[tile->cityRecordIndex].fortLevel03 < 3) {
-      tile->recruitSearchVisited0e = 0;
+    if (tile->regionSubtypeTag == -1 || cityScoreTable[tile->cityRecordIndex].fortLevel < 3) {
+      tile->recruitSearchVisited = 0;
     }
 
     StrategicTileIndex* neighbors = BuildHexAreaTileIndexList(tileIndex, 1);
@@ -3160,9 +3060,9 @@ void TMapMgr::DimByEngineering(TCivUnit* pCivilianOrderEntry) {
     for (int d = 0; d < 6; ++d) {
       TTerrainStateRecord* neighbor = &terrainStateTable[neighbors[d]];
       if (terrainKindGate[neighbor->GetTerrainKind()] != 0 &&
-          neighbor->ownerNationTag04 == nationTag &&
-          ((1 << directionBit) & tile->adjacencyBits06) == 0) {
-        neighbor->recruitSearchVisited0e = 0;
+          neighbor->ownerNationTag == nationTag &&
+          ((1 << directionBit) & tile->adjacencyBits) == 0) {
+        neighbor->recruitSearchVisited = 0;
       }
       ++directionBit;
     }
@@ -3185,73 +3085,68 @@ void TMapMgr::DimmingOff() {
 }
 
 // FUNCTION: IMPERIALISM 0x00515de0
-void TMapMgr::NoOpVirtualSlot2D(int, int, int) {
-}
+void TMapMgr::NoOpVirtualSlot2D(int, int, int) {}
 
 // FUNCTION: IMPERIALISM 0x00515e00
 void TMapMgr::SetMapTileStateByteAndNotifyObserver(StrategicTileIndex tileIndex, int stateByte) {
-  terrainStateTable[tileIndex].tileActionState16 =
-      static_cast<MapTileActionStateStorage>(stateByte);
-  if (g_pViewMgr->mapUberPictureF0 != 0) {
-    g_pViewMgr->mapUberPictureF0->InvalidateTile(tileIndex);
+  terrainStateTable[tileIndex].tileActionState = static_cast<MapTileActionStateStorage>(stateByte);
+  if (g_pViewMgr->mapUberPicture != 0) {
+    g_pViewMgr->mapUberPicture->InvalidateTile(tileIndex);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00515e50
-char TMapMgr::IsProvinceAdjacentTo(int sourceProvinceIndex, int candidateProvinceIndex) {
+bool TMapMgr::IsProvinceAdjacentTo(int sourceProvinceIndex, int candidateProvinceIndex) {
   const Province& record = cityScoreTable[sourceProvinceIndex];
-  for (int i = 0; i < record.adjacentRegionCount08; ++i) {
+  for (int i = 0; i < record.adjacentRegionCount; ++i) {
     if (record.adjacentRegionIds[i] == candidateProvinceIndex) {
-      return 1;
+      return true;
     }
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x00515ec0
 void TMapMgr::AssignCityRecordDisplayName(ProvinceIndex cityRecordIndex, CString* dest) {
-  *dest = cityScoreTable[cityRecordIndex].cityNameA4;
+  *dest = cityScoreTable[cityRecordIndex].cityName;
 }
 
 // FUNCTION: IMPERIALISM 0x00515f00
 void TMapMgr::GetProvinceName(int provinceIndex, CString* outName) {
-  *outName = cityScoreTable[provinceIndex].cityNameA4;
+  *outName = cityScoreTable[provinceIndex].cityName;
 }
 
 // FUNCTION: IMPERIALISM 0x00515f40
-void TMapMgr::SetGlobalMapCellSharedLabel(ProvinceIndex cityRecordIndex, CString* name) {
-  cityScoreTable[cityRecordIndex].cityNameA4 = *name;
+void TMapMgr::SetProvinceName(ProvinceIndex cityRecordIndex, CString* name) {
+  cityScoreTable[cityRecordIndex].cityName = *name;
 }
 
 // FUNCTION: IMPERIALISM 0x00515f80
-void TMapMgr::SetRegionTileSubtypeAndRefreshNeighborFlags(ProvinceIndex cityRecordIndex,
-                                                          int newTileIndex) {
+void TMapMgr::SetTileSubtype(ProvinceIndex cityRecordIndex, int newTileIndex) {
   Province* city = &cityScoreTable[cityRecordIndex];
 
-  int oldTileIndex = city->cityTileIndex04;
+  int oldTileIndex = city->cityTileIndex;
   if (oldTileIndex != -1) {
     TTerrainStateRecord* oldTile = &terrainStateTable[oldTileIndex];
-    oldTile->activeFlags1c = 0;
-    oldTile->gateFlag =
-        static_cast<signed char>(ResolveRegionTileSubtypeCodeForTileIndex(oldTileIndex));
+    oldTile->activeFlags = 0;
+    oldTile->gateFlag = static_cast<signed char>(GetTileSubtype(oldTileIndex));
     oldTile->resourceTypeByEdge[0] = 0x11;
   }
 
   TTerrainStateRecord* newTile = &terrainStateTable[newTileIndex];
-  newTile->activeFlags1c = 2;
-  city->cityTileIndex04 = newTileIndex;
-  newTile->activeFlags1c |= 0x20;
-  newTile->gateFlag =
-      static_cast<signed char>(ResolveRegionTileSubtypeCodeForTileIndex(newTileIndex));
+  newTile->activeFlags = 2;
+  city->cityTileIndex = newTileIndex;
+  newTile->activeFlags |= 0x20;
+  newTile->gateFlag = static_cast<signed char>(GetTileSubtype(newTileIndex));
 
   for (int i = 0; i < city->linkedRegionCount; ++i) {
-    TTerrainStateRecord* linkedTile = &terrainStateTable[city->linkedTileIndices42[i]];
-    if (linkedTile->activeFlags1c & 0x20) {
-      linkedTile->activeFlags1c &= ~0x20;
+    TTerrainStateRecord* linkedTile = &terrainStateTable[city->linkedTileIndices[i]];
+    if (linkedTile->activeFlags & 0x20) {
+      linkedTile->activeFlags &= ~0x20;
     }
   }
 
-  UpdateTilePrimaryAndSecondaryNeighborLinksByPriority(cityRecordIndex);
+  UpdateTileLinks(cityRecordIndex);
 }
 
 // FUNCTION: IMPERIALISM 0x00516090
@@ -3267,18 +3162,17 @@ StrategicTileIndex TMapMgr::FindLinkedTileForAdjacentProvince(ProvinceIndex city
 }
 
 // FUNCTION: IMPERIALISM 0x00516100
-void TMapMgr::SetCapitalCityDevelopmentStageIfValidNationSlot(int nation, int unused) {
-  (void)unused;
+void TMapMgr::SetCapitalStage(int nation, int unused) {
   short capitalTileIndex =
       static_cast<short>(g_apTerrainTypeDescriptorTable[nation]->homeTileIndex);
   short cityRecordIndex = terrainStateTable[capitalTileIndex].cityRecordIndex;
-  if (nation < 7) {
+  if (nation < kMajorNationCount) {
     cityScoreTable[cityRecordIndex].developmentStage = 2;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00516150
-short TMapMgr::LookupTileSpriteVariantOffsetByTerrainAndGate(StrategicTileIndex nTileIndex) {
+short TMapMgr::GetTerrainSpriteOffset(StrategicTileIndex nTileIndex) {
   TTerrainStateRecord* tile = &terrainStateTable[nTileIndex];
   if (tile->GetTerrainKind() == kStrategicTerrainMountain) {
     return g_awTileSpriteVariantOffsetTable38[tile->gateFlag][tile->spriteVariantIndex];
@@ -3287,7 +3181,7 @@ short TMapMgr::LookupTileSpriteVariantOffsetByTerrainAndGate(StrategicTileIndex 
 }
 
 // FUNCTION: IMPERIALISM 0x005161a0
-short TMapMgr::LookupTileSpriteVariantOffsetByAdjacencyMaskB(StrategicTileIndex nTileIndex) {
+short TMapMgr::GetAdjacencySpriteOffset(StrategicTileIndex nTileIndex) {
   TTerrainStateRecord* tile = &terrainStateTable[nTileIndex];
   if (tile->adjacencyMaskB0b != 0) {
     return g_awTileSpriteVariantOffsetTable39[0];
@@ -3296,13 +3190,13 @@ short TMapMgr::LookupTileSpriteVariantOffsetByAdjacencyMaskB(StrategicTileIndex 
 }
 
 // FUNCTION: IMPERIALISM 0x005161e0
-short TMapMgr::LookupTileSpriteVariantOffsetByGateAndVariant(StrategicTileIndex nTileIndex) {
+short TMapMgr::GetGateSpriteOffset(StrategicTileIndex nTileIndex) {
   TTerrainStateRecord* tile = &terrainStateTable[nTileIndex];
   return g_awTileSpriteVariantOffsetTable3a[tile->gateFlag][tile->spriteVariantIndex];
 }
 
 // FUNCTION: IMPERIALISM 0x00516220
-short TMapMgr::LookupTileSpriteVariantOffsetByGateAndVariantAlt(StrategicTileIndex nTileIndex) {
+short TMapMgr::GetAltGateSpriteOffset(StrategicTileIndex nTileIndex) {
   TTerrainStateRecord* tile = &terrainStateTable[nTileIndex];
   return g_awTileSpriteVariantOffsetTable3b[tile->gateFlag][tile->spriteVariantIndex];
 }
@@ -3337,8 +3231,7 @@ short TMapMgr::GetCoastTileNumber(char bitmaskIndex, char direction) {
 }
 
 // FUNCTION: IMPERIALISM 0x00517410
-short TMapMgr::GetCoastTileOffset(char bitmaskIndex, char direction,
-                                                        char useAltOffset) {
+short TMapMgr::GetCoastTileOffset(char bitmaskIndex, char direction, char useAltOffset) {
   short variant = GetCoastTileNumber(bitmaskIndex, direction);
   if (variant == 0) {
     return variant;
@@ -3350,8 +3243,7 @@ short TMapMgr::GetCoastTileOffset(char bitmaskIndex, char direction,
 }
 
 // FUNCTION: IMPERIALISM 0x00517480
-short TMapMgr::GetDeltaTileOffset(char bitmaskIndex, char direction,
-                                                              short terrainPict) {
+short TMapMgr::GetDeltaTileOffset(char bitmaskIndex, char direction, short terrainPict) {
   if (GetCoastTileNumber(bitmaskIndex, direction) == 0) {
     return 0;
   }
@@ -3366,15 +3258,14 @@ short TMapMgr::GetDeltaTileOffset(char bitmaskIndex, char direction,
 }
 
 // FUNCTION: IMPERIALISM 0x00517520
-short TMapMgr::GetFixedConstant0xc80() {
+short TMapMgr::GetWrapSeamOffset() {
   return 0xc80;
 }
 
 // FUNCTION: IMPERIALISM 0x00517540
-int TMapMgr::GetMapImprovementOffsetByActiveFlagsAndCityStage(StrategicTileIndex tileIndex,
-                                                              short categoryCode) {
+int TMapMgr::GetImprovementOffset(StrategicTileIndex tileIndex, short categoryCode) {
   TTerrainStateRecord* tile = &terrainStateTable[tileIndex];
-  unsigned char flags = tile->activeFlags1c;
+  unsigned char flags = static_cast<unsigned char>(tile->activeFlags);
   if (categoryCode < 7) {
     if (flags & 1) {
       return 0x6c0;
@@ -3402,12 +3293,10 @@ int TMapMgr::GetMapImprovementOffsetByActiveFlagsAndCityStage(StrategicTileIndex
 }
 
 // FUNCTION: IMPERIALISM 0x00517600
-short TMapMgr::GetTownOffset(StrategicTileIndex tileIndex,
-                                                          int unused) {
-  (void)unused;
-  unsigned short flags = terrainStateTable[tileIndex].activeFlags1c;
-  TTown* town = FindTownMarkerForTileByOwnerNation(tileIndex);
-  bool linked = (town != nullptr) ? town->transportLinked : 1;
+short TMapMgr::GetTownOffset(StrategicTileIndex tileIndex, int unused) {
+  unsigned short flags = terrainStateTable[tileIndex].activeFlags;
+  TTown* town = GetTown(tileIndex);
+  bool linked = (town != NULL) ? town->transportLinked : 1;
   if (flags & 4) {
     if (flags & 0x10) {
       return linked ? 0x840 : 0xa40;
@@ -3421,7 +3310,7 @@ short TMapMgr::GetTownOffset(StrategicTileIndex tileIndex,
 }
 
 // FUNCTION: IMPERIALISM 0x005176a0
-int TMapMgr::GetMapImprovementBitmapRowOffsetForIndex(int index) {
+int TMapMgr::GetImprovementRowOffset(int index) {
   return (index + 0x23) << 6;
 }
 
@@ -3432,7 +3321,7 @@ int TMapMgr::ComputeTerrainRecordByteOffsetForIndex(int index) {
 
 // FUNCTION: IMPERIALISM 0x005176e0
 short TMapMgr::GetFortFlagOffset(short nation) {
-  if (nation < 7) {
+  if (nation < kMajorNationCount) {
     return nation * 9;
   }
   return 0x3f;
@@ -3440,15 +3329,15 @@ short TMapMgr::GetFortFlagOffset(short nation) {
 
 // FUNCTION: IMPERIALISM 0x00517710
 short TMapMgr::GetUnitOffset(TCivUnit* unit) {
-  if (unit->militaryRegistrationFlag != 0) {
+  if (unit->militaryRegistrationFlag) {
     return GetUnitOffset(unit->orderType, true, 0);
   }
-  char idle = unit->IsInIdleSelectionState();
+  bool idle = unit->CanBeOrdered();
   return GetUnitOffset(unit->orderType, false, idle);
 }
 
 // FUNCTION: IMPERIALISM 0x00517780
-short TMapMgr::GetUnitOffset(short orderType, bool military, char idle) {
+short TMapMgr::GetUnitOffset(short orderType, bool military, bool idle) {
   short offset;
   if (!military) {
     offset = g_anMapImprovementSpriteClassByOrderType[orderType] << 6;
@@ -3463,29 +3352,28 @@ short TMapMgr::GetUnitOffset(short orderType, bool military, char idle) {
 
 // FUNCTION: IMPERIALISM 0x005177d0
 int TMapMgr::GetTinyIngotOffset(char ingotKind, int unused) {
-  (void)unused;
   return ingotKind * 16;
 }
 
 // FUNCTION: IMPERIALISM 0x005177f0
 short TMapMgr::GetMapImprovementTileSpriteOffset(StrategicTileIndex tileIndex) {
   TTerrainStateRecord* tile = &terrainStateTable[tileIndex];
-  unsigned char flags = tile->activeFlags1c;
+  unsigned char flags = static_cast<unsigned char>(tile->activeFlags);
   if (flags & 1) {
-    if (tile->ownerNationTag04 < 7) {
-      return (tile->ownerNationTag04 + 0x16) << 4;
+    if (tile->ownerNationTag < kMajorNationCount) {
+      return (tile->ownerNationTag + 0x16) << 4;
     }
     return 0x1d << 4;
   }
   if ((flags >> 5) & 1) {
-    if (tile->ownerNationTag04 < 7) {
-      return (tile->ownerNationTag04 * 2 + 0x40) << 4;
+    if (tile->ownerNationTag < kMajorNationCount) {
+      return (tile->ownerNationTag * 2 + 0x40) << 4;
     }
     return 0x4e << 4;
   }
   if ((flags >> 2) & 1) {
-    if (tile->ownerNationTag04 < 7) {
-      return (tile->ownerNationTag04 + 0x26) << 4;
+    if (tile->ownerNationTag < kMajorNationCount) {
+      return (tile->ownerNationTag + 0x26) << 4;
     }
     return 0x2d << 4;
   }
@@ -3495,15 +3383,14 @@ short TMapMgr::GetMapImprovementTileSpriteOffset(StrategicTileIndex tileIndex) {
 // FUNCTION: IMPERIALISM 0x005178c0
 void TMapMgr::ResetAllTileMarkerSlotIndicesToSentinel() {
   signed char* markerSlot = &terrainStateTable[0].markerSlotIndex;
-  for (int tileCount = 0x1950; tileCount != 0; --tileCount) {
+  for (int tileCount = kStrategicTileCount; tileCount != 0; --tileCount) {
     *markerSlot = -1;
     markerSlot += sizeof(TTerrainStateRecord);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005178f0
-short TMapMgr::ComputeRepresentativeTileIndexForNationWithWrapBias(short nationSlot,
-                                                                   bool wrapBias) {
+short TMapMgr::GetNationCenterTile(short nationSlot, bool wrapBias) {
   TTerrainStateRecord* tileTable = terrainStateTable;
   Province* cityTable = cityScoreTable;
   unsigned int colSum = 0;
@@ -3512,20 +3399,20 @@ short TMapMgr::ComputeRepresentativeTileIndexForNationWithWrapBias(short nationS
   int westCount = 0;
   unsigned int eastCount = 0;
 
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
-    signed char ownerNationTag = tileTable[tileIndex].ownerNationTag04;
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
+    signed char ownerNationTag = tileTable[tileIndex].ownerNationTag;
     if (ownerNationTag != nationSlot) {
       continue;
     }
     bool includeTile = true;
-    if (nationSlot < 0x17 && g_apTerrainTypeDescriptorTable[nationSlot] != 0 &&
+    if (nationSlot < kNationSlotCount && g_apTerrainTypeDescriptorTable[nationSlot] != 0 &&
         g_apTerrainTypeDescriptorTable[nationSlot]->homeTileIndex != -1) {
       short nationHomeTile =
           static_cast<short>(g_apTerrainTypeDescriptorTable[nationSlot]->homeTileIndex);
       ProvinceIndexStorage tileCityLink = tileTable[tileIndex].cityRecordIndex;
-      signed char tileCityByte = cityTable[tileCityLink].regionClassA3;
+      signed char tileCityByte = cityTable[tileCityLink].regionClass;
       ProvinceIndexStorage nationTileCityLink = tileTable[nationHomeTile].cityRecordIndex;
-      signed char nationCityByte = cityTable[nationTileCityLink].regionClassA3;
+      signed char nationCityByte = cityTable[nationTileCityLink].regionClass;
       if (tileCityByte != nationCityByte) {
         includeTile = false;
       }
@@ -3533,16 +3420,16 @@ short TMapMgr::ComputeRepresentativeTileIndexForNationWithWrapBias(short nationS
     if (!includeTile) {
       continue;
     }
-    int tileCol = tileIndex % 0x6c;
+    int tileCol = tileIndex % kStrategicMapColumns;
     if (tileCol < 0x19) {
-      westCount = westCount + 1;
+      ++westCount;
     }
     if (tileCol > 0x53) {
-      eastCount = eastCount + 1;
+      ++eastCount;
     }
     colSum = colSum + static_cast<unsigned int>(tileCol);
-    rowSum = rowSum + tileIndex / 0x6c;
-    tileCount = tileCount + 1;
+    rowSum = rowSum + tileIndex / kStrategicMapColumns;
+    ++tileCount;
   }
 
   if (westCount >= 1 && static_cast<int>(eastCount) >= 1) {
@@ -3550,11 +3437,11 @@ short TMapMgr::ComputeRepresentativeTileIndexForNationWithWrapBias(short nationS
       tileCount = 0;
       rowSum = 0;
       colSum = 0;
-      for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
-        if (tileTable[tileIndex].ownerNationTag04 != nationSlot) {
+      for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
+        if (tileTable[tileIndex].ownerNationTag != nationSlot) {
           continue;
         }
-        int tileCol = tileIndex % 0x6c;
+        int tileCol = tileIndex % kStrategicMapColumns;
         if (tileCol < 0x36 && westCount < static_cast<int>(eastCount)) {
           tileCol = 0x6b;
         }
@@ -3562,69 +3449,69 @@ short TMapMgr::ComputeRepresentativeTileIndexForNationWithWrapBias(short nationS
           tileCol = 0;
         }
         colSum = colSum + static_cast<unsigned int>(tileCol);
-        rowSum = rowSum + tileIndex / 0x6c;
-        tileCount = tileCount + 1;
+        rowSum = rowSum + tileIndex / kStrategicMapColumns;
+        ++tileCount;
       }
     } else if (wrapBias) {
-      colSum = colSum + static_cast<unsigned int>(westCount * 0x6c);
+      colSum = colSum + static_cast<unsigned int>(westCount * 108);
     }
   }
 
   if (tileCount != 0) {
-    return static_cast<short>(((static_cast<int>(colSum) / static_cast<int>(tileCount)) % 0x6c) +
-                              (rowSum / static_cast<int>(tileCount)) * 0x6c);
+    return static_cast<short>(((static_cast<int>(colSum) / static_cast<int>(tileCount)) % 108) +
+                              (rowSum / static_cast<int>(tileCount)) * 108);
   }
 
   short fallbackTile = -1;
-  if (nationSlot < 0x17 && g_apTerrainTypeDescriptorTable[nationSlot] != 0) {
+  if (nationSlot < kNationSlotCount && g_apTerrainTypeDescriptorTable[nationSlot] != 0) {
     TLongintList* ownedRegions = g_apTerrainTypeDescriptorTable[nationSlot]->ownedRegionList;
     if (ownedRegions != 0 && ownedRegions->GetSize() > 0) {
-      int lastMatch = -1;
-      for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
-        if (tileTable[tileIndex].ownerNationTag04 == nationSlot) {
+      short lastMatch = -1;
+      for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
+        if (tileTable[tileIndex].ownerNationTag == nationSlot) {
           lastMatch = tileIndex;
         }
       }
-      fallbackTile = static_cast<short>(lastMatch);
+      fallbackTile = lastMatch;
     }
   }
   return fallbackTile;
 }
 
 // FUNCTION: IMPERIALISM 0x00517c30
-char TMapMgr::AreNationsBorderLinked(int nationA, int nationB) {
+bool TMapMgr::AreNationsBorderLinked(int nationA, int nationB) {
   TLongintList* regionList = g_apTerrainTypeDescriptorTable[nationA]->ownedRegionList;
   if (regionList->GetSize() < 1) {
-    return 0;
+    return false;
   }
   int ordinal = 1;
   do {
     int regionId = regionList->At(ordinal);
     Province* record = &cityScoreTable[regionId];
     bool found = false;
-    int neighborCount = record->adjacentRegionCount08;
+    int neighborCount = record->adjacentRegionCount;
     if (neighborCount > 0) {
       for (int neighborIndex = 0; neighborIndex < neighborCount; ++neighborIndex) {
         short neighborRegionId = record->adjacentRegionIds[neighborIndex];
-        if (cityScoreTable[neighborRegionId].ownerNationCode00 == nationB) {
+        if (cityScoreTable[neighborRegionId].ownerNationCode == nationB) {
           found = true;
           break;
         }
       }
     }
     if (found) {
-      return 1;
+      return true;
     }
     ++ordinal;
   } while (ordinal <= regionList->GetSize());
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x00517d40
 bool TMapMgr::HasAdjacentProvinceOwnedByNation(int provinceIndex, int ownerNationCode) {
   Province* table = cityScoreTable;
   Province* province = &table[provinceIndex];
-  int adjacentCount = province->adjacentRegionCount08;
+  int adjacentCount = province->adjacentRegionCount;
   if (adjacentCount < 1) {
     return false;
   }
@@ -3632,11 +3519,11 @@ bool TMapMgr::HasAdjacentProvinceOwnedByNation(int provinceIndex, int ownerNatio
   int index = 0;
   ProvinceIndexStorage* neighbourId = province->adjacentRegionIds;
   do {
-    if (table[*neighbourId].ownerNationCode00 == ownerNationCode) {
+    if (table[*neighbourId].ownerNationCode == ownerNationCode) {
       return true;
     }
-    index = index + 1;
-    neighbourId = neighbourId + 1;
+    ++index;
+    ++neighbourId;
   } while (index < adjacentCount);
 
   return false;
@@ -3646,12 +3533,12 @@ bool TMapMgr::HasAdjacentProvinceOwnedByNation(int provinceIndex, int ownerNatio
 bool TMapMgr::HasDirectOrFallbackLinkedNodeType(ProvinceIndex cityRecordIndex, int nationCode,
                                                 bool allowFallback) {
   Province* record = &cityScoreTable[cityRecordIndex];
-  int neighborCount = record->adjacentRegionCount08;
+  int neighborCount = record->adjacentRegionCount;
 
   if (!allowFallback || nationCode > 6) {
     for (int neighborIndex = 0; neighborIndex < neighborCount; ++neighborIndex) {
       short neighborRegionId = record->adjacentRegionIds[neighborIndex];
-      if (cityScoreTable[neighborRegionId].ownerNationCode00 == nationCode) {
+      if (cityScoreTable[neighborRegionId].ownerNationCode == nationCode) {
         return true;
       }
     }
@@ -3660,17 +3547,17 @@ bool TMapMgr::HasDirectOrFallbackLinkedNodeType(ProvinceIndex cityRecordIndex, i
 
   for (int neighborIndex = 0; neighborIndex < neighborCount; ++neighborIndex) {
     short neighborRegionId = record->adjacentRegionIds[neighborIndex];
-    if (cityScoreTable[neighborRegionId].ownerNationCode00 == nationCode) {
+    if (cityScoreTable[neighborRegionId].ownerNationCode == nationCode) {
       return true;
     }
   }
 
-  for (int minorSlot = 7; minorSlot < 0x17; ++minorSlot) {
-    if (g_apTerrainTypeDescriptorTable[minorSlot] != nullptr &&
+  for (int minorSlot = 7; minorSlot < kNationSlotCount; ++minorSlot) {
+    if (g_apTerrainTypeDescriptorTable[minorSlot] != NULL &&
         g_apSecondaryNationStateSlots[minorSlot]->IsColonyOf(nationCode)) {
       for (int neighborIndex = 0; neighborIndex < neighborCount; ++neighborIndex) {
         short neighborRegionId = record->adjacentRegionIds[neighborIndex];
-        if (cityScoreTable[neighborRegionId].ownerNationCode00 == minorSlot) {
+        if (cityScoreTable[neighborRegionId].ownerNationCode == minorSlot) {
           return true;
         }
       }
@@ -3680,21 +3567,20 @@ bool TMapMgr::HasDirectOrFallbackLinkedNodeType(ProvinceIndex cityRecordIndex, i
 }
 
 // FUNCTION: IMPERIALISM 0x00517f80
-int TMapMgr::CollectSecondDegreeLinksMatchingNodeType(ProvinceIndex cityRecordIndex, int nationTag,
-                                                      int* nodeBuffer) {
+int TMapMgr::CollectSecondaryLinks(ProvinceIndex cityRecordIndex, int nationTag, int* nodeBuffer) {
   int resultCount = 0;
-  if (cityScoreTable[cityRecordIndex].adjacentRegionCount08 <= 0) {
+  if (cityScoreTable[cityRecordIndex].adjacentRegionCount <= 0) {
     return resultCount;
   }
-  for (int outer = 0; outer < cityScoreTable[cityRecordIndex].adjacentRegionCount08; ++outer) {
+  for (int outer = 0; outer < cityScoreTable[cityRecordIndex].adjacentRegionCount; ++outer) {
     short adjacentRegion = cityScoreTable[cityRecordIndex].adjacentRegionIds[outer];
     bool matched = false;
-    if (cityScoreTable[adjacentRegion].adjacentRegionCount08 > 0) {
-      for (int inner = 0; inner < cityScoreTable[adjacentRegion].adjacentRegionCount08; ++inner) {
+    if (cityScoreTable[adjacentRegion].adjacentRegionCount > 0) {
+      for (int inner = 0; inner < cityScoreTable[adjacentRegion].adjacentRegionCount; ++inner) {
         if (matched) {
           break;
         }
-        if (cityScoreTable[cityRecordIndex].ownerNationCode00 == nationTag) {
+        if (cityScoreTable[cityRecordIndex].ownerNationCode == nationTag) {
           nodeBuffer[resultCount] = adjacentRegion;
           ++resultCount;
           matched = true;
@@ -3706,18 +3592,15 @@ int TMapMgr::CollectSecondDegreeLinksMatchingNodeType(ProvinceIndex cityRecordIn
 }
 
 // FUNCTION: IMPERIALISM 0x00518090
-int TMapMgr::CollectSecondDegreeLinksWithMinorNationFallback(ProvinceIndex cityRecordIndex,
-                                                             int nationTag, int* nodeBuffer,
-                                                             bool allowFallback) {
-  int resultCount =
-      CollectSecondDegreeLinksMatchingNodeType(cityRecordIndex, nationTag, nodeBuffer);
-  if (resultCount <= 0 && allowFallback && nationTag >= 7) {
+int TMapMgr::CollectLinksWithMinors(ProvinceIndex cityRecordIndex, int nationTag, int* nodeBuffer,
+                                    bool allowFallback) {
+  int resultCount = CollectSecondaryLinks(cityRecordIndex, nationTag, nodeBuffer);
+  if (resultCount <= 0 && allowFallback && nationTag >= kMajorNationCount) {
     int minorIndex;
-    for (minorIndex = 0; minorIndex < 16; ++minorIndex) {
+    for (minorIndex = 0; minorIndex < kMinorNationCount; ++minorIndex) {
       if (g_apTerrainTypeDescriptorTable[7 + minorIndex] != 0 &&
-          g_apSecondaryNationStateSlots[7 + minorIndex]->IsColonyOf(nationTag) != 0) {
-        resultCount =
-            CollectSecondDegreeLinksMatchingNodeType(cityRecordIndex, 7 + minorIndex, nodeBuffer);
+          g_apSecondaryNationStateSlots[7 + minorIndex]->IsColonyOf(nationTag)) {
+        resultCount = CollectSecondaryLinks(cityRecordIndex, 7 + minorIndex, nodeBuffer);
         if (resultCount > 0) {
           break;
         }
@@ -3756,15 +3639,15 @@ void TMapMgr::RecomputeTileStrategicScoreHeatmap() {
   resourceWeights[kResourceGems] = 500;
   resourceWeights[kResourceGold] = 200;
 
-  int regionScores[0x180];
+  int regionScores[kProvinceCount];
 
   // Pass 1: base each region's score on the resource yields of its linked tiles.
   Province* region = cityScoreTable;
-  for (r = 0; r < 0x180; ++r) {
+  for (r = 0; r < kProvinceCount; ++r) {
     int score = 200;
     int linkedCount = region->linkedRegionCount;
     if (linkedCount > 0) {
-      StrategicTileIndex* linkedTile = region->linkedTileIndices42;
+      StrategicTileIndex* linkedTile = region->linkedTileIndices;
       do {
         TTerrainStateRecord* tile = &terrainStateTable[*linkedTile];
         for (edge = 0; edge < 2; ++edge) {
@@ -3785,29 +3668,29 @@ void TMapMgr::RecomputeTileStrategicScoreHeatmap() {
 
   // Pass 2: development-stage bonus.
   region = cityScoreTable;
-  for (r = 0; r < 0x180; ++r) {
+  for (r = 0; r < kProvinceCount; ++r) {
     regionScores[r] += (region->developmentStage + 3) * 1000;
     ++region;
   }
 
   // Pass 3: terrain-type descriptor bonuses (first 7 weighted higher than the next 16).
   for (i = 0; i < 7; ++i) {
-    if (g_apTerrainTypeDescriptorTable[i] != nullptr) {
-      short idx = static_cast<short>(g_apTerrainTypeDescriptorTable[i]->GetCapitolProvince());
+    if (g_apTerrainTypeDescriptorTable[i] != NULL) {
+      short idx = g_apTerrainTypeDescriptorTable[i]->GetCapitolProvince();
       regionScores[idx] += 10000;
     }
   }
   for (i = 7; i < 23; ++i) {
-    if (g_apTerrainTypeDescriptorTable[i] != nullptr) {
-      short idx = static_cast<short>(g_apTerrainTypeDescriptorTable[i]->GetCapitolProvince());
+    if (g_apTerrainTypeDescriptorTable[i] != NULL) {
+      short idx = g_apTerrainTypeDescriptorTable[i]->GetCapitolProvince();
       regionScores[idx] += 8000;
     }
   }
 
   region = cityScoreTable;
-  for (r = 0; r < 0x180; ++r) {
+  for (r = 0; r < kProvinceCount; ++r) {
     region->cityScoreValue = regionScores[r];
-    for (i = region->adjacentRegionCount08 - 1; i >= 0; --i) {
+    for (i = region->adjacentRegionCount - 1; i >= 0; --i) {
       short adjIdx = region->adjacentRegionIds[i];
       region->cityScoreValue = static_cast<int>(
           regionScores[adjIdx] * g_TileHeatmapNeighborDiffusionFactor + region->cityScoreValue);
@@ -3818,18 +3701,17 @@ void TMapMgr::RecomputeTileStrategicScoreHeatmap() {
   // Pass 5: cityScoreTotal = mean region score.
   cityScoreTotal = 0;
   region = cityScoreTable;
-  for (r = 0; r < 0x180; ++r) {
+  for (r = 0; r < kProvinceCount; ++r) {
     cityScoreTotal += region->cityScoreValue;
     ++region;
   }
-  cityScoreTotal = cityScoreTotal / 0x180;
+  cityScoreTotal = cityScoreTotal / kProvinceCount;
 }
 
 // FUNCTION: IMPERIALISM 0x00518470
-void TMapMgr::ApplyJoinEmpireMode0GlobalDiplomacyReset(int nationSlot) {
-  signed char* tagCursor = &terrainStateTable->ownerNationTag04;
-  int tileIndex = 0;
-  do {
+void TMapMgr::ResetDiplomacyOnJoin(int nationSlot) {
+  signed char* tagCursor = &terrainStateTable->ownerNationTag;
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     if (*tagCursor >= 7 && *tagCursor <= 0x16) {
       signed char* ownerByte =
           &terrainStateTable[static_cast<short>(tileIndex)].secondaryOwnerNationTag;
@@ -3838,43 +3720,41 @@ void TMapMgr::ApplyJoinEmpireMode0GlobalDiplomacyReset(int nationSlot) {
       }
     }
     tagCursor += 0x24;
-    ++tileIndex;
-  } while (tileIndex < 0x1950);
+  }
 }
 
 // FUNCTION: IMPERIALISM 0x005184e0
 short TMapMgr::GetProvinceUnitOrderWeight(ProvinceIndexStorage provinceId) {
-  (void)provinceId;
   return 0x21;
 }
 
 // FUNCTION: IMPERIALISM 0x00518540
-char TMapMgr::LoadScenarioMapStateFromTableResource(int scenarioIndex) {
+bool TMapMgr::LoadScenarioMapStateFromTableResource(int scenarioIndex) {
   CString scenarioPath;
   g_pAssetMgr->GetScenarioFileName(scenarioIndex, 1, &scenarioPath);
   if (TryGetFileMetadataForPath(&scenarioPath) == 0) {
-    return 0;
+    return false;
   }
 
   CFile* stream = g_pAssetMgr->LoadTableResourceStreamByName(scenarioPath);
 
-  // Raw terrain table: 0x1950 records x 0x24 bytes.
+  // Raw terrain table: kStrategicTileCount records x 0x24 bytes.
   int byteCount = 0x38f40;
   int nameCapacity = 0x20;
   g_pAssetMgr->ReadResourceStreamIntoBufferAndAdvance(stream, terrainStateTable, &byteCount);
 
   byteCount = 0xa4;
-  int recordCount = 0x180;
+  int recordCount = kProvinceCount;
   Province* record = cityScoreTable;
   do {
     int nameLengthBytes;
-    char nameText[0x20];
+    char nameText[32];
     g_pAssetMgr->ReadResourceStreamIntoBufferAndAdvance(stream, record, &byteCount);
     nameLengthBytes = 2;
     g_pAssetMgr->ReadResourceStreamIntoBufferAndAdvance(stream, nameText, &nameLengthBytes);
     g_pAssetMgr->ReadResourceStreamIntoBufferAndAdvance(stream, nameText, &nameCapacity);
     CString cityName(nameText);
-    record->cityNameA4 = cityName;
+    record->cityName = cityName;
     ++record;
     --recordCount;
   } while (recordCount != 0);
@@ -3883,37 +3763,34 @@ char TMapMgr::LoadScenarioMapStateFromTableResource(int scenarioIndex) {
   // Endian fixup of the per-tile short fields + clear the transient order chain.
   {
     TTerrainStateRecord* tile = terrainStateTable;
-    int tileCount = 0x1950;
-    do {
+    for (int tileCount = 0; tileCount < kStrategicTileCount; ++tileCount) {
       SwapShortBytes(&tile->cityRecordIndex);
       SwapShortBytes(&tile->tileActionOrdinal);
-      SwapShortBytes(&tile->activeFlags1c);
-      tile->firstCivilianOrder20 = 0;
+      SwapShortBytes(&tile->activeFlags);
+      tile->firstCivilianOrder = 0;
       ++tile;
-      --tileCount;
-    } while (tileCount != 0);
+    }
   }
 
   ByteSwapCityScoreTableShortFields(cityScoreTable);
 
   int row;
-  for (row = 0; row < 0x3c; ++row) {
-    short rowTile = static_cast<short>(row * 0x6c);
+  for (row = 0; row < kStrategicMapRows; ++row) {
+    short rowTile = row * kStrategicMapColumns;
     if (terrainStateTable[rowTile].GetTerrainKind() == kStrategicTerrainWater) {
       terrainStateTable[rowTile].waterAdjacencyMask = 0;
       terrainStateTable[rowTile].adjacencyMaskB0b = 0;
       terrainStateTable[rowTile].spriteVariantIndex = 0;
     }
   }
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x005187f0
 void ByteSwapScenarioTileRecordWords(ScenarioTileDiskRecord* tileRecords) {
   ScenarioTileDiskRecord* record = tileRecords;
   unsigned char* swapCursor = &record->tileActionOrdinal[1];
-  int remaining = 0x1950;
-  do {
+  for (int remaining = 0; remaining < kStrategicTileCount; ++remaining) {
     unsigned char low = swapCursor[-7];
     swapCursor[-7] = swapCursor[-6];
     swapCursor[-6] = low;
@@ -3926,131 +3803,122 @@ void ByteSwapScenarioTileRecordWords(ScenarioTileDiskRecord* tileRecords) {
     record->transientPointerBits = 0;
     swapCursor += sizeof(ScenarioTileDiskRecord);
     ++record;
-    --remaining;
-  } while (remaining != 0);
+  }
 }
 
 // FUNCTION: IMPERIALISM 0x00518840
 void ByteSwapCityScoreTableShortFields(Province* table) {
   Province* record = table;
-  int recordCount = 0x180;
-  do {
-    SwapShortBytes(&record->cityTileIndex04);
+  for (int recordCount = 0; recordCount < kProvinceCount; ++recordCount) {
+    SwapShortBytes(&record->cityTileIndex);
     SwapShortBytes(&record->lastTurnTick);
     int k = 0xc;
     short* idSlot = record->adjacentRegionIds;
     do {
       SwapShortBytes(&idSlot[0]);
-      SwapShortBytes(&idSlot[0xc]);
+      SwapShortBytes(&idSlot[12]);
       ++idSlot;
       --k;
     } while (k != 0);
     SwapShortBytes(&record->secondaryNeighborTileIndex);
     SwapShortBytes(&record->primaryNeighborTileIndex);
     k = 0x20;
-    StrategicTileIndex* linkedSlot = record->linkedTileIndices42;
+    StrategicTileIndex* linkedSlot = record->linkedTileIndices;
     do {
       SwapShortBytes(linkedSlot);
       ++linkedSlot;
       --k;
     } while (k != 0);
-    k = 0xa;
     short* devSlot = record->resourceDevelopmentCounts;
-    do {
+    for (int i = 0; i < 10; ++i) {
       SwapShortBytes(devSlot);
       ++devSlot;
-      --k;
-    } while (k != 0);
+    }
     ++record;
-    --recordCount;
-  } while (recordCount != 0);
+  }
 }
 
 // FUNCTION: IMPERIALISM 0x00518960
-void TMapMgr::SetRegionDevelopmentStageByte(short regionId, unsigned char stage) {
+void TMapMgr::SetTownSize(short regionId, unsigned char stage) {
   cityScoreTable[regionId].developmentStage = stage;
 }
 
 // FUNCTION: IMPERIALISM 0x00518990
 void TMapMgr::ResetTileToBaseTransportFlag(StrategicTileIndex tileIndex) {
   int tile = tileIndex;
-  SetRegionTileSubtypeAndRefreshNeighborFlags(terrainStateTable[tile].cityRecordIndex, tile);
-  if (terrainStateTable[tile].activeFlags1c & 4) {
-    g_pActiveMapOrderContext->RemovePortZoneByTile(tileIndex);
+  SetTileSubtype(terrainStateTable[tile].cityRecordIndex, tile);
+  if (terrainStateTable[tile].activeFlags & 4) {
+    g_pActiveMapOrderContext->NukePort(tileIndex);
   }
-  terrainStateTable[tile].activeFlags1c = 1;
-  terrainStateTable[tile].activeFlags1c |= 0x20;
-  InitializeTileNeighborConnectionMaskIfNeeded(tile);
+  terrainStateTable[tile].activeFlags = 1;
+  terrainStateTable[tile].activeFlags |= 0x20;
+  InitializeTileLinks(tile);
 }
 
-// ORACLE: Mac TMapMgr::HasPortInProvince(int). The Windows listing returns true as soon as
-// one linked tile has activeFlags1c bit 2 (the port flag) set.
 // FUNCTION: IMPERIALISM 0x00518a20
-char TMapMgr::HasPortInProvince(int provinceIndex) {
+bool TMapMgr::HasPortInProvince(int provinceIndex) {
   const Province& record = cityScoreTable[provinceIndex];
   for (int i = 0; i < record.linkedRegionCount; ++i) {
-    unsigned char flags = terrainStateTable[record.linkedTileIndices42[i]].activeFlags1c;
+    unsigned char flags =
+        static_cast<unsigned char>(terrainStateTable[record.linkedTileIndices[i]].activeFlags);
     if ((flags >> 2) & 1) {
-      return 1;
+      return true;
     }
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x00518aa0
-char TMapMgr::HasActiveLinkedTileWithReachableSea(int regionIndex) {
+bool TMapMgr::HasActiveLinkedTileWithReachableSea(int regionIndex) {
   Province& record = cityScoreTable[regionIndex];
   for (int i = 0; i < record.linkedRegionCount; ++i) {
-    StrategicTileIndex tileIndex = record.linkedTileIndices42[i];
-    unsigned char flags = terrainStateTable[tileIndex].activeFlags1c;
+    StrategicTileIndex tileIndex = record.linkedTileIndices[i];
+    unsigned char flags = static_cast<unsigned char>(terrainStateTable[tileIndex].activeFlags);
     flags >>= 2;
     flags &= 1;
-    if (flags != 0 && HasReachableSeaTileOutsideActiveType3Or4DiplomaticMask(tileIndex) != 0) {
-      return 1;
+    if (flags != 0 && HasFreeSeaAccess(tileIndex)) {
+      return true;
     }
   }
-  return 0;
+  return false;
 }
+
 // FUNCTION: IMPERIALISM 0x00518b40
-int TMapMgr::CalculateDeveloperTilePurchaseCost(StrategicTileIndex nTileIndex) {
+int TMapMgr::LandPrice(StrategicTileIndex nTileIndex) {
   int total = 0;
-  int edge = 0;
-  do {
+  for (int edge = 0; edge < 2; ++edge) {
     short resourceType = terrainStateTable[nTileIndex].resourceTypeByEdge[edge];
     if (resourceType != -1) {
       if (resourceType < kResourceManufacturedEnd) {
-        total = total + g_pTradeMgr->GetPrice(resourceType) * 0x14;
+        total = total + g_pTradeMgr->GetPrice(resourceType) * 20;
       } else if (resourceType == kResourceGems) {
-        total = total + 10000;
+        total += 10000;
       } else if (resourceType == kResourceGold) {
-        total = total + 4000;
+        total += 4000;
       }
     }
-    edge = edge + 1;
-  } while (edge < 2);
+  }
   return total;
 }
 
 // FUNCTION: IMPERIALISM 0x00518bd0
 void TMapMgr::ActivateMarchingArrow(int tileIndex, int contextArg, bool flag) {
-  short anchorTile = cityScoreTable[contextArg].cityTileIndex04;
+  short anchorTile = cityScoreTable[contextArg].cityTileIndex;
   short direction =
-      GetDirectionFrom(anchorTile, g_pGlobalMapState->cityScoreTable[tileIndex].cityTileIndex04);
+      GetDirectionFrom(anchorTile, g_pGlobalMapState->cityScoreTable[tileIndex].cityTileIndex);
 
-  int row = anchorTile / 0x6c;
-  int col = anchorTile % 0x6c;
+  int row = anchorTile / kStrategicMapColumns;
+  int col = anchorTile % kStrategicMapColumns;
 
-  short hexAreaX =
-      static_cast<short>(row % 2 + col * 2 +
-                         g_Build_Hex_Area_LookupTable_00696E70[direction < 0    ? direction + 6
-                                                               : direction <= 5 ? direction
-                                                                                : direction - 6]);
+  short hexAreaX = static_cast<short>(row % 2 + col * 2 +
+                                      g_hexColumnStepByDirection[direction < 0    ? direction + 6
+                                                                 : direction <= 5 ? direction
+                                                                                  : direction - 6]);
 
-  short hexAreaY =
-      static_cast<short>(g_Build_Hex_Area_LookupTable_00696E80[direction < 0    ? direction + 6
-                                                               : direction <= 5 ? direction
-                                                                                : direction - 6] +
-                         row);
+  short hexAreaY = static_cast<short>(g_hexRowStepByDirection[direction < 0    ? direction + 6
+                                                              : direction <= 5 ? direction
+                                                                               : direction - 6] +
+                                      row);
 
   if (hexAreaX > 0xd7) {
     hexAreaX -= 0xd9;
@@ -4064,19 +3932,19 @@ void TMapMgr::ActivateMarchingArrow(int tileIndex, int contextArg, bool flag) {
     hexAreaY = 0x3b;
   }
 
-  short finalTileIndex = static_cast<short>(hexAreaX / 2 + hexAreaY * 0x6c);
-  if (finalTileIndex < 0 || finalTileIndex >= 0x1950) {
+  short finalTileIndex = hexAreaX / 2 + hexAreaY * 108;
+  if (finalTileIndex < 0 || finalTileIndex >= kStrategicTileCount) {
     finalTileIndex = -1;
   }
 
   if (finalTileIndex != -1) {
-    signed char directionCode = static_cast<signed char>((direction + 3) % 6 + 1);
+    signed char directionCode = (direction + 3) % 6 + 1;
     if (flag) {
       directionCode += 6;
     }
     g_pGlobalMapState->terrainStateTable[finalTileIndex].perTileVisitedFlag = directionCode;
-    if (g_pViewMgr->mapUberPictureF0 != nullptr) {
-      g_pViewMgr->mapUberPictureF0->InvalidateTile(finalTileIndex);
+    if (g_pViewMgr->mapUberPicture != NULL) {
+      g_pViewMgr->mapUberPicture->InvalidateTile(finalTileIndex);
     }
   }
 }
@@ -4086,17 +3954,17 @@ const unsigned char kGateFlagScoreBucket[15] = {0, 0, 0, 0, 1, 1, 2, 2, 2, 3, 4,
 } // namespace
 
 // FUNCTION: IMPERIALISM 0x00518d90
-void TMapMgr::MarkDirectionalMapOverlayFlagsForNationOrders() {
+void TMapMgr::ConfirmArrows() {
   DimmingOff();
 
   short activeNationId = g_pSimMgr->GetPlayerCountry();
-  CIterator cursor(g_apNationStates[activeNationId]->militaryUnitList44);
+  CIterator cursor(g_apNationStates[activeNationId]->militaryUnitList);
   TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(cursor.Reset());
   while (cursor.More()) {
     if (unit->orderTargetIndex != -1) {
-      bool atWar = g_pDiplomacyTurnStateManager->IsNationPairAtWar(
-          activeNationId, cityScoreTable[unit->orderTargetIndex].ownerNationCode00);
-      ActivateMarchingArrow(unit->tileIndex06, unit->orderTargetIndex, atWar);
+      bool atWar = g_pDiplomacyTurnStateManager->AreAtWar(
+          activeNationId, cityScoreTable[unit->orderTargetIndex].ownerNationCode);
+      ActivateMarchingArrow(unit->tileIndex, unit->orderTargetIndex, atWar);
     }
     unit = static_cast<TMilitaryUnit*>(cursor.Advance());
   }
@@ -4105,7 +3973,7 @@ void TMapMgr::MarkDirectionalMapOverlayFlagsForNationOrders() {
 // FUNCTION: IMPERIALISM 0x00519010
 int TMapMgr::ClassifyCityGateTerrainComposition(int cityIndex) {
   const Province& city = cityScoreTable[cityIndex];
-  if ((terrainStateTable[city.cityTileIndex04].activeFlags1c & 1) != 0) {
+  if ((terrainStateTable[city.cityTileIndex].activeFlags & 1) != 0) {
     return 3;
   }
 
@@ -4113,7 +3981,7 @@ int TMapMgr::ClassifyCityGateTerrainComposition(int cityIndex) {
   int tallyB = 0;
   int tallyC = 0;
   for (int i = 0; i < city.linkedRegionCount; ++i) {
-    short gateFlag = terrainStateTable[city.linkedTileIndices42[i]].gateFlag;
+    short gateFlag = terrainStateTable[city.linkedTileIndices[i]].gateFlag;
     if (gateFlag < 1 || gateFlag > 15) {
       continue;
     }
@@ -4146,27 +4014,27 @@ int TMapMgr::ClassifyCityGateTerrainComposition(int cityIndex) {
 
 // FUNCTION: IMPERIALISM 0x00519140
 void TMapMgr::DumpAndResetMapScriptState() {
-  FILE* logFile = fopen(g_szScriptFileName_006972f8, s_mcflavor_00697238);
+  FILE* logFile = fopen(g_szScriptFileName, s_mcflavor_00697238);
 
-  for (TZone* zone = g_pMapActionContextListHead; zone != nullptr; zone = zone->prev18) {
+  for (TZone* zone = g_pMapActionContextListHead; zone != NULL; zone = zone->prevZone) {
     CString name;
     zone->AssignZoneDisplayNameToOutputRef(&name);
-    fprintf(logFile, g_szFmtZone_006972e8, zone->GetContextOrdinalOrInvalid(),
+    fprintf(logFile, g_szFmtZone, zone->GetContextOrdinalOrInvalid(),
             static_cast<const char*>(name));
   }
 
-  for (TShip* node = TShip::GetFirst(); node != nullptr; node = node->next) {
+  for (TShip* node = TShip::GetFirst(); node != NULL; node = node->next) {
     short shipResource = node->type;
     short shipNation = node->nation;
     short shipOrdinal = node->location->GetContextOrdinalOrInvalid();
-    fprintf(logFile, g_szFmtShip_006972d0, shipNation, shipResource, shipOrdinal, 1);
+    fprintf(logFile, g_szFmtShip, shipNation, shipResource, shipOrdinal, 1);
   }
 
   int recordIndex = 0;
   int i;
   do {
     Province& record = cityScoreTable[recordIndex];
-    record.adjacentRegionCount08 = 0;
+    record.adjacentRegionCount = 0;
     record.byte3B = 0;
     record.byte3C = 0;
     record.secondaryNeighborTileIndex = -1;
@@ -4177,7 +4045,7 @@ void TMapMgr::DumpAndResetMapScriptState() {
     }
     record.linkedRegionCount = 0;
     for (i = 0; i < 32; ++i) {
-      record.linkedTileIndices42[i] = -1;
+      record.linkedTileIndices[i] = -1;
     }
     TMilitaryUnit* unit = record.stationedUnitChain;
     if (unit != 0) {
@@ -4191,71 +4059,67 @@ void TMapMgr::DumpAndResetMapScriptState() {
       } while (unit != 0);
       for (i = 0; i < 30; ++i) {
         if (armyCountByType[i] > 0) {
-          fprintf(logFile, g_szFmtArmy_006972bc, recordIndex, i, armyCountByType[i]);
+          fprintf(logFile, g_szFmtArmy, recordIndex, i, armyCountByType[i]);
         }
       }
     }
     record.stationedUnitChain = 0;
-    record.regionClassA3 = -1;
+    record.regionClass = -1;
     recordIndex++;
-  } while (recordIndex < 0x180);
+  } while (recordIndex < kProvinceCount);
 
-  int tileIndex = 0;
-  do {
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     TTerrainStateRecord& tile = terrainStateTable[tileIndex];
-    TCivUnit* civilianOrder = tile.firstCivilianOrder20;
+    TCivUnit* civilianOrder = tile.firstCivilianOrder;
     if (civilianOrder != 0) {
-      fprintf(logFile, g_szFmtCivi_006972ac, civilianOrder->orderType, tileIndex);
-      tile.firstCivilianOrder20 = 0;
+      fprintf(logFile, g_szFmtCivi, civilianOrder->orderType, tileIndex);
+      tile.firstCivilianOrder = 0;
     }
-    unsigned short flags = tile.activeFlags1c;
+    unsigned short flags = tile.activeFlags;
     if ((flags & 4) != 0) {
       if ((flags & 1) == 0) {
-        fprintf(logFile, g_szFmtPort_006972a0, tileIndex);
+        fprintf(logFile, g_szFmtPort, tileIndex);
       }
-      tile.activeFlags1c &= 0xfffb;
+      tile.activeFlags &= 0xfffb;
     }
-    flags = tile.activeFlags1c;
+    flags = tile.activeFlags;
     if ((flags & 0x10) != 0) {
       if ((flags & 1) == 0) {
-        fprintf(logFile, g_szFmtRail_00697294, tileIndex);
+        fprintf(logFile, g_szFmtRail, tileIndex);
       }
-      tile.activeFlags1c &= 0xffef;
+      tile.activeFlags &= 0xffef;
     }
     tile.regionSubtypeTag = -1;
-    tile.tileActionState16 = -1;
-    tileIndex++;
-  } while (tileIndex < 0x1950);
+    tile.tileActionState = -1;
+  }
 
   int slot;
-  for (int nationIndex = 0; nationIndex < 7; ++nationIndex) {
+  for (int nationIndex = 0; nationIndex < kMajorNationCount; ++nationIndex) {
     TGreatPower* nation = g_apNationStates[nationIndex];
     for (slot = 0; slot < 6; ++slot) {
-      TCity* city = (nation != nullptr) ? nation->city : nullptr;
-      int value = city->GetBuildingType(static_cast<short>(slot));
-      if (static_cast<short>(value) > 0) {
-        fprintf(logFile, g_szFmtCapa_00697280, nationIndex, slot, static_cast<short>(value));
+      TCity* city = (nation != NULL) ? nation->city : NULL;
+      short value = city->GetBuildingType(static_cast<short>(slot));
+      if (value > 0) {
+        fprintf(logFile, g_szFmtCapa, nationIndex, slot, value);
       }
     }
-    TCity* laborCity1 = (nation != nullptr) ? nation->city : nullptr;
-    TCity* laborCity2 = (nation != nullptr) ? nation->city : nullptr;
-    TCity* laborCity3 = (nation != nullptr) ? nation->city : nullptr;
-    fprintf(logFile, g_szFmtLabo_00697268, nationIndex,
-            laborCity1->productionSummary->baselineSlots->lowSkillCount04,
-            laborCity2->productionSummary->baselineSlots->mediumSkillCount06,
-            laborCity3->productionSummary->baselineSlots->highSkillCount08);
-    for (slot = 0; slot < 0x17; ++slot) {
-      short embargo =
-          g_pDiplomacyTurnStateManager->GetEmbassyStatus(nationIndex, slot);
+    TCity* laborCity1 = (nation != NULL) ? nation->city : NULL;
+    TCity* laborCity2 = (nation != NULL) ? nation->city : NULL;
+    TCity* laborCity3 = (nation != NULL) ? nation->city : NULL;
+    fprintf(logFile, g_szFmtLabo, nationIndex,
+            laborCity1->productionSummary->baselineSlots->lowSkillCount,
+            laborCity2->productionSummary->baselineSlots->mediumSkillCount,
+            laborCity3->productionSummary->baselineSlots->highSkillCount);
+    for (slot = 0; slot < kNationSlotCount; ++slot) {
+      short embargo = g_pDiplomacyTurnStateManager->GetEmbassyStatus(nationIndex, slot);
       if (embargo > 0) {
-        embargo =
-            g_pDiplomacyTurnStateManager->GetEmbassyStatus(nationIndex, slot);
-        fprintf(logFile, g_szFmtEmba_00697254, nationIndex, slot, embargo);
+        embargo = g_pDiplomacyTurnStateManager->GetEmbassyStatus(nationIndex, slot);
+        fprintf(logFile, g_szFmtEmba, nationIndex, slot, embargo);
       }
     }
   }
 
-  fprintf(logFile, g_szFmtYear_00697248, g_pSimMgr->economicTurn / 4);
+  fprintf(logFile, g_szFmtYear, g_pSimMgr->economicTurn / 4);
   fclose(logFile);
   g_pAmbitApplication->PostWmCloseToMainThreadWindow();
 }
@@ -4266,20 +4130,19 @@ void TMapMgr::ChooseNationSetupProfilesForOpenSlots(short* outProfileBySlot) {
   short preferredIsolationByProfile[7][3] = {{0, 1, 2}, {2, 1, 0}, {0, 1, 2}, {0, 1, 2},
                                              {1, 2, 0}, {1, 2, 0}, {0, 1, 2}};
   short slotIsolation[7];
-  short nationRegionClass[0x17];
+  short nationRegionClass[kNationSlotCount];
   int slot;
   int openSlot;
-  int recordsLeft;
+  int recordIndex;
   int remaining;
   int pass;
   bool assigned;
 
-  Province* record = cityScoreTable;
-  for (recordsLeft = 0x180; recordsLeft != 0; --recordsLeft) {
-    if (record->ownerNationCode00 != -1) {
-      nationRegionClass[record->ownerNationCode00] = record->regionClassA3;
+  for (recordIndex = 0; recordIndex < kProvinceCount; ++recordIndex) {
+    Province* record = &cityScoreTable[recordIndex];
+    if (record->ownerNationCode != -1) {
+      nationRegionClass[record->ownerNationCode] = record->regionClass;
     }
-    ++record;
   }
 
   short openSlotCount = 0;
@@ -4291,7 +4154,7 @@ void TMapMgr::ChooseNationSetupProfilesForOpenSlots(short* outProfileBySlot) {
       }
     }
     if (slotIsolation[slot] == 2) {
-      for (int minor = 7; minor < 0x17; ++minor) {
+      for (int minor = 7; minor < kNationSlotCount; ++minor) {
         if (minor != slot && nationRegionClass[minor] == nationRegionClass[slot]) {
           slotIsolation[slot] = 1;
         }
@@ -4346,19 +4209,18 @@ void __stdcall UnusedMapManagerLeaf(StrategicTileIndex nTileIndex) {
   lookup[14] = 0xffff;
   TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[nTileIndex];
   tile.resourceTypeByEdge[0] = static_cast<signed char>(lookup[tile.gateFlag]);
-  tile.resourceTypeByEdge[1] = static_cast<signed char>(0xff);
+  tile.resourceTypeByEdge[1] = static_cast<signed char>(-1);
 }
 
 // FUNCTION: IMPERIALISM 0x0055e360
-StrategicTileIndex
-TMapMgr::StepHexTileIndexByDirectionWithWrapRules(StrategicTileIndex tileIndex,
-                                                  StrategicHexDirectionStorage direction) {
-  int col = tileIndex % 0x6c;
-  unsigned int row = static_cast<unsigned int>(tileIndex / 0x6c);
+StrategicTileIndex TMapMgr::StepTile(StrategicTileIndex tileIndex,
+                                     StrategicHexDirectionStorage direction) {
+  int col = tileIndex % kStrategicMapColumns;
+  unsigned int row = tileIndex / kStrategicMapColumns;
   if (direction == EncodeStrategicHexDirection(kStrategicHexDirectionWest) ||
       (direction > EncodeStrategicHexDirection(kStrategicHexDirectionSouthEast) &&
        (row & 1U) == 0U)) {
-    col = col - 1;
+    --col;
     if (static_cast<short>(col) < 0) {
       if (g_pGlobalMapState->hexNeighborWrapHorizontally != 0) {
         return -1;
@@ -4368,7 +4230,7 @@ TMapMgr::StepHexTileIndexByDirectionWithWrapRules(StrategicTileIndex tileIndex,
   } else if (direction == EncodeStrategicHexDirection(kStrategicHexDirectionEast) ||
              (direction < EncodeStrategicHexDirection(kStrategicHexDirectionSouthWest) &&
               (row & 1U) != 0U)) {
-    col = col + 1;
+    ++col;
     if (col > 0x6b) {
       if (g_pGlobalMapState->hexNeighborWrapHorizontally != 0) {
         return -1;
@@ -4381,21 +4243,21 @@ TMapMgr::StepHexTileIndexByDirectionWithWrapRules(StrategicTileIndex tileIndex,
     if (static_cast<short>(row) - 1 < 0) {
       return -1;
     }
-    row = row - 1U;
+    row -= 1U;
   } else if ((direction == EncodeStrategicHexDirection(kStrategicHexDirectionSouthWest) ||
               direction == EncodeStrategicHexDirection(kStrategicHexDirectionSouthEast)) &&
              (row = row + 1U, static_cast<short>(row) > 0x3b)) {
     return -1;
   }
-  return static_cast<short>(col + static_cast<int>(row) * 0x6c);
+  return static_cast<short>(col + static_cast<int>(row) * kStrategicMapColumns);
 }
 
 // Advances a tile without applying the north/south map-edge rejection used by TMapMgr.
 // FUNCTION: IMPERIALISM 0x0055e470
 StrategicTileIndex StepStrategicTileIndexAcrossWrappedRow(StrategicTileIndex tileIndex,
                                                           StrategicHexDirectionStorage direction) {
-  int column = tileIndex % 0x6c;
-  unsigned int row = static_cast<unsigned int>(tileIndex / 0x6c);
+  int column = tileIndex % kStrategicMapColumns;
+  unsigned int row = tileIndex / kStrategicMapColumns;
   if (direction == EncodeStrategicHexDirection(kStrategicHexDirectionWest) ||
       (direction > EncodeStrategicHexDirection(kStrategicHexDirectionSouthEast) &&
        (row & 1U) == 0U)) {
@@ -4416,7 +4278,7 @@ StrategicTileIndex StepStrategicTileIndexAcrossWrappedRow(StrategicTileIndex til
              direction == EncodeStrategicHexDirection(kStrategicHexDirectionSouthEast)) {
     ++row;
   }
-  return static_cast<StrategicTileIndex>(column + row * 0x6c);
+  return static_cast<StrategicTileIndex>(column + row * kStrategicMapColumns);
 }
 
 // FUNCTION: IMPERIALISM 0x0055e550
@@ -4463,11 +4325,11 @@ bool TMapMgr::StepHexRowColByDirectionWithWrapRules(int* row, int* col, int dire
 // Checks the signed range of the 108 by 60 strategic-map tile table.
 // FUNCTION: IMPERIALISM 0x0055e630
 bool IsValidStrategicTileIndex(short tileIndex) {
-  return tileIndex >= 0 && tileIndex < 0x1950;
+  return tileIndex >= 0 && tileIndex < kStrategicTileCount;
 }
 
 // FUNCTION: IMPERIALISM 0x00560470
-void TMapMgr::AdvanceSpiralSearchStateAndStepHexCoordinates(HexSpiralSearchState* state) {
+void TMapMgr::StepSpiral(HexSpiralSearchState* state) {
   int stepInRing = state->stepInRing + 1;
   state->stepInRing = stepInRing;
   if (state->ring <= stepInRing) {
@@ -4475,7 +4337,7 @@ void TMapMgr::AdvanceSpiralSearchStateAndStepHexCoordinates(HexSpiralSearchState
     state->stepInRing = 0;
     state->direction = direction;
     if (direction > 5) {
-      state->ring = state->ring + 1;
+      ++state->ring;
       state->direction = 0;
       TMapMgr::StepHexRowColByDirectionWithWrapRules(&state->row, &state->col, 4);
     }
@@ -4487,7 +4349,7 @@ void TMapMgr::AdvanceSpiralSearchStateAndStepHexCoordinates(HexSpiralSearchState
 Province* __stdcall GetProvinceByTileIndex(StrategicTileIndex nTileIndex) {
   short recordIndex = g_pGlobalMapState->terrainStateTable[nTileIndex].cityRecordIndex;
   if (recordIndex == -1) {
-    return nullptr;
+    return NULL;
   }
   return &g_pGlobalMapState->cityScoreTable[recordIndex];
 }
@@ -4499,13 +4361,13 @@ StrategicTileIndex TraceTerrainFlowToNearestSeaTile(StrategicTileIndex tileIndex
   }
   TTerrainStateRecord* terrainTable = g_pGlobalMapState->terrainStateTable;
   for (int flowVariant = 0; flowVariant < 2; ++flowVariant) {
-    short flowType = static_cast<short>(terrainTable[tileIndex].riverSpriteCode);
+    short flowType = terrainTable[tileIndex].riverSpriteCode;
     if (flowType == kRiverSpriteCodeNone) {
       return -1;
     }
     if (flowType > kRiverSpriteCodeFlowLast &&
         flowType < kRiverSpriteCodeLandSingleDirectionFirst) {
-      flowType = static_cast<short>(flowType - kRiverSpriteCodeFlowVariantBias);
+      flowType -= kRiverSpriteCodeFlowVariantBias;
     }
     if (flowType >= kRiverSpriteCodeFlowFirst && flowType <= kRiverSpriteCodeFlowLast) {
       flowType = g_anTerrainFlowTypeByRiverSpriteCode[flowType - kRiverSpriteCodeFlowFirst];
@@ -4517,19 +4379,19 @@ StrategicTileIndex TraceTerrainFlowToNearestSeaTile(StrategicTileIndex tileIndex
     short stepDirection = g_anTerrainFlowDirections[flowType][flowVariant];
     short walkTile = tileIndex;
     for (int stepCount = 0; stepCount < 100; ++stepCount) {
-      walkTile = TMapMgr::StepHexTileIndexByDirectionWithWrapRules(walkTile, stepDirection);
+      walkTile = TMapMgr::StepTile(walkTile, stepDirection);
       TTerrainStateRecord& walkRecord = terrainTable[walkTile];
       if (walkRecord.GetTerrainKind() == kStrategicTerrainWater) {
         return walkTile;
       }
 
-      short nextFlowType = static_cast<short>(walkRecord.riverSpriteCode);
+      short nextFlowType = walkRecord.riverSpriteCode;
       if (nextFlowType == kRiverSpriteCodeNone) {
         break;
       }
       if (nextFlowType > kRiverSpriteCodeFlowLast &&
           nextFlowType < kRiverSpriteCodeLandSingleDirectionFirst) {
-        nextFlowType = static_cast<short>(nextFlowType - kRiverSpriteCodeFlowVariantBias);
+        nextFlowType -= kRiverSpriteCodeFlowVariantBias;
       }
       if (nextFlowType >= kRiverSpriteCodeFlowFirst && nextFlowType <= kRiverSpriteCodeFlowLast) {
         nextFlowType =
@@ -4539,7 +4401,7 @@ StrategicTileIndex TraceTerrainFlowToNearestSeaTile(StrategicTileIndex tileIndex
         break;
       }
 
-      short preferredDirection = static_cast<short>((static_cast<int>(stepDirection) + 3) % 6);
+      short preferredDirection = (static_cast<int>(stepDirection) + 3) % 6;
       const short* directionPair = g_anTerrainFlowDirections[nextFlowType];
       if (directionPair[0] == preferredDirection) {
         stepDirection = directionPair[1];
@@ -4554,31 +4416,31 @@ StrategicTileIndex TraceTerrainFlowToNearestSeaTile(StrategicTileIndex tileIndex
 }
 
 // FUNCTION: IMPERIALISM 0x00563b70
-char __stdcall EvaluateTerrainFlowCrossNationBoundaryToSea(StrategicTileIndex tileIndex) {
+char __stdcall RiverReachesSeaAcrossBorder(StrategicTileIndex tileIndex) {
   TTerrainStateRecord* terrainTable = g_pGlobalMapState->terrainStateTable;
-  signed char startOwnerNation = terrainTable[tileIndex].ownerNationTag04;
+  signed char startOwnerNation = terrainTable[tileIndex].ownerNationTag;
 
   for (int attempt = 0; attempt < 2; ++attempt) {
-    short flowType = static_cast<short>(terrainTable[tileIndex].riverSpriteCode);
+    short flowType = terrainTable[tileIndex].riverSpriteCode;
     bool crossedBoundary = false;
     if (flowType == kRiverSpriteCodeNone) {
-      return static_cast<char>(0xff);
+      return static_cast<char>(-1);
     }
     if (flowType > kRiverSpriteCodeFlowLast &&
         flowType < kRiverSpriteCodeLandSingleDirectionFirst) {
-      flowType = static_cast<short>(flowType - kRiverSpriteCodeFlowVariantBias);
+      flowType -= kRiverSpriteCodeFlowVariantBias;
     }
     if (flowType >= kRiverSpriteCodeFlowFirst && flowType <= kRiverSpriteCodeFlowLast) {
       flowType = g_anTerrainFlowTypeByRiverSpriteCode[flowType - kRiverSpriteCodeFlowFirst];
     } else if (flowType >= kRiverSpriteCodeLandSingleDirectionFirst &&
                flowType <= kRiverSpriteCodeWaterSingleDirectionLast) {
-      return static_cast<char>(0xff);
+      return static_cast<char>(-1);
     }
 
     short stepDirection = g_anTerrainFlowDirections[flowType][attempt];
     short walkTile = tileIndex;
     for (int stepCount = 0; stepCount < 100; ++stepCount) {
-      walkTile = TMapMgr::StepHexTileIndexByDirectionWithWrapRules(walkTile, stepDirection);
+      walkTile = TMapMgr::StepTile(walkTile, stepDirection);
       if (walkTile == -1) {
         return crossedBoundary;
       }
@@ -4587,13 +4449,13 @@ char __stdcall EvaluateTerrainFlowCrossNationBoundaryToSea(StrategicTileIndex ti
         return crossedBoundary;
       }
 
-      short nextFlowType = static_cast<short>(walkRecord.riverSpriteCode);
+      short nextFlowType = walkRecord.riverSpriteCode;
       if (nextFlowType == kRiverSpriteCodeNone) {
         break;
       }
       if (nextFlowType > kRiverSpriteCodeFlowLast &&
           nextFlowType < kRiverSpriteCodeLandSingleDirectionFirst) {
-        nextFlowType = static_cast<short>(nextFlowType - kRiverSpriteCodeFlowVariantBias);
+        nextFlowType -= kRiverSpriteCodeFlowVariantBias;
       }
       if (nextFlowType >= kRiverSpriteCodeFlowFirst && nextFlowType <= kRiverSpriteCodeFlowLast) {
         nextFlowType =
@@ -4603,14 +4465,14 @@ char __stdcall EvaluateTerrainFlowCrossNationBoundaryToSea(StrategicTileIndex ti
         break;
       }
 
-      if (startOwnerNation != walkRecord.ownerNationTag04) {
+      if (startOwnerNation != walkRecord.ownerNationTag) {
         if (attempt > 0) {
           return 1;
         }
         crossedBoundary = true;
       }
 
-      short preferredDirection = static_cast<short>((static_cast<int>(stepDirection) + 3) % 6);
+      short preferredDirection = (static_cast<int>(stepDirection) + 3) % 6;
       const short* directionPair = g_anTerrainFlowDirections[nextFlowType];
       if (directionPair[0] == preferredDirection) {
         stepDirection = directionPair[1];
@@ -4621,5 +4483,5 @@ char __stdcall EvaluateTerrainFlowCrossNationBoundaryToSea(StrategicTileIndex ti
       }
     }
   }
-  return static_cast<char>(0xff);
+  return static_cast<char>(-1);
 }

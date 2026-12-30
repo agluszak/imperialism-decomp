@@ -21,15 +21,14 @@ IMPLEMENT_DYNCREATE(TPicture, TControl)
 
 // FUNCTION: IMPERIALISM 0x0048efc0
 TPicture::TPicture()
-    : TControl(), glyphBase84(-1), reserved86(0), bitmapId(0), resourceNamespaceId(0),
-      cachedBitmap(0) {}
+    : glyphBase(-1), reserved86(0), bitmapId(0), resourceNamespaceId(0), cachedBitmap(0) {}
 
 // FUNCTION: IMPERIALISM 0x0048f080
 TPicture::TPicture(const TPicture& source)
-    : TControl(source), glyphBase84(source.glyphBase84), bitmapId(source.bitmapId),
+    : TControl(source), glyphBase(source.glyphBase), bitmapId(source.bitmapId),
       resourceNamespaceId(source.resourceNamespaceId), cachedBitmap(source.cachedBitmap) {
-  if (glyphBase84 != -1) {
-    g_pResourceMgr->IncrementRecordRefCountById(glyphBase84);
+  if (glyphBase != -1) {
+    g_pResourceMgr->IncrementRecordRefCountById(glyphBase);
   }
 }
 
@@ -37,37 +36,29 @@ TPicture::TPicture(const TPicture& source)
 void TPicture::CopyPictureStateFromSource(TPicture* source) {
   // Takes a pointer, matching TView::CopyViewStateFromSource which it forwards to.
   CopyViewStateFromSource(source);
-  eventNumber60 = source->eventNumber60;
-  controlState64 = source->controlState64;
+  eventNumber = source->eventNumber;
+  controlState = source->controlState;
   contentInsets = source->contentInsets;
-  textStyle78 = source->textStyle78;
-  glyphBase84 = source->glyphBase84;
+  textStyle = source->textStyle;
+  glyphBase = source->glyphBase;
   bitmapId = source->bitmapId;
   resourceNamespaceId = source->resourceNamespaceId;
   cachedBitmap = source->cachedBitmap;
-  if (glyphBase84 != -1) {
-    g_pResourceMgr->IncrementRecordRefCountById(glyphBase84);
+  if (glyphBase != -1) {
+    g_pResourceMgr->IncrementRecordRefCountById(glyphBase);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0048f250
 TPicture::~TPicture() {
-  if (glyphBase84 != -1) {
-    g_pResourceMgr->ReleaseRecordById(glyphBase84);
-  }
-  glyphBase84 = -1;
-  bitmapId = 0;
-  resourceNamespaceId = 0;
-  cachedBitmap = 0;
+  TPicture::ReleasePicture();
 }
 
 // FUNCTION: IMPERIALISM 0x0048f330
 void TPicture::IPicture(TView* panel, int* offsetLayout, int* sizeLayout, int layoutParam4,
                         int layoutParam5, short pictureId) {
-  (void)layoutParam4;
-  (void)layoutParam5;
   if (panel != 0) {
-    nativeWindow50 = panel->nativeWindow50;
+    nativeWindow = panel->nativeWindow;
   }
   controlTag = kControlTagSpSpSpSp; // '    '
   enabled = 1;
@@ -84,74 +75,67 @@ void TPicture::IPicture(TView* panel, int* offsetLayout, int* sizeLayout, int la
   SetPictureRsrcID(pictureId, 0);
 }
 
-// Slot 0x44 override: draw the cached bitmap. 8bpp uncompressed pictures software-blit
-// straight into the active QuickDraw surface; anything else realizes the default DIB
-// palette and StretchDIBits-es to the active DC at the control's cached position.
-
 // FUNCTION: IMPERIALISM 0x0048f3c0
 void TPicture::Draw(RECT* rectBuffer) {
   if (GetAsyncKeyState(VK_CONTROL) & 0x8000) {
     CRect bounds;
-    this->GetQDExtent(&bounds);
+    GetQDExtent(&bounds);
   }
 
   if (GetActiveQuickDrawSurfaceDib() != 0 &&
-      this->cachedBitmap->m_pInfoHeader->bmiHeader.biBitCount == 8 &&
-      this->cachedBitmap->m_pInfoHeader->bmiHeader.biCompression == 0) {
+      cachedBitmap->m_pInfoHeader->bmiHeader.biBitCount == 8 &&
+      cachedBitmap->m_pInfoHeader->bmiHeader.biCompression == 0) {
     CRect bounds;
-    this->GetQDExtent(&bounds);
+    GetQDExtent(&bounds);
     int width = bounds.right - bounds.left;
     int height = bounds.bottom - bounds.top;
     CDib* surface = GetActiveQuickDrawSurfaceDib();
-    this->cachedBitmap->BlitSurfaceRectSkippingTransparentColor(surface, 0, 0, width, height,
-                                                                bounds.left, bounds.top, -1);
+    cachedBitmap->BlitSurfaceRectSkippingTransparentColor(surface, 0, 0, width, height, bounds.left,
+                                                          bounds.top, -1);
     return;
   }
 
   g_pResourceMgr->EnsureDefaultDibPalette()->SelectIntoDcAndRealize(GetActiveQuickDrawDc(), 0);
 
-  int srcHeight = this->cachedBitmap->m_pInfoHeader->bmiHeader.biHeight;
+  int srcHeight = cachedBitmap->m_pInfoHeader->bmiHeader.biHeight;
   if (srcHeight <= 0) {
     srcHeight = -srcHeight;
   }
   {
     CPoint posForX;
     CPoint posForY;
-    this->cachedBitmap->StretchDibitsRectToDc(
-        GetActiveQuickDrawDc(), this->GetAbsolutePosition(&posForX)->x,
-        this->GetAbsolutePosition(&posForY)->y, this->frameWidth, this->frameHeight, 0, 0,
-        this->cachedBitmap->m_pInfoHeader->bmiHeader.biWidth, srcHeight);
+    cachedBitmap->StretchDibitsRectToDc(
+        GetActiveQuickDrawDc(), GetAbsolutePosition(&posForX)->x, GetAbsolutePosition(&posForY)->y,
+        frameWidth, frameHeight, 0, 0, cachedBitmap->m_pInfoHeader->bmiHeader.biWidth, srcHeight);
   }
 }
 
-// Slot 0x08 override: allocate via slot 0x09 then copy city-dialog and picture-resource tail.
-
 // FUNCTION: IMPERIALISM 0x0048f520
-void TPicture::ResetPictureResourceEntry() {
-  if (this->glyphBase84 != -1) {
-    g_pResourceMgr->ReleaseRecordById(this->glyphBase84);
+void TPicture::ReleasePicture() {
+  if (glyphBase != -1) {
+    g_pResourceMgr->ReleaseRecordById(glyphBase);
   }
-  this->glyphBase84 = -1;
-  this->bitmapId = 0;
-  this->resourceNamespaceId = 0;
-  this->cachedBitmap = 0;
+  glyphBase = -1;
+  bitmapId = 0;
+  resourceNamespaceId = 0;
+  cachedBitmap = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x0048f570
 void TPicture::SetPictureRsrcID(short nPictureId, unsigned char fRefreshNow) {
-  this->ResetPictureResourceEntry();
-  this->glyphBase84 = nPictureId;
+  ReleasePicture();
+  glyphBase = nPictureId;
   if (nPictureId != -1) {
-    this->cachedBitmap = g_pResourceMgr->LoadBmpResourceByIdCached(nPictureId);
+    cachedBitmap = g_pResourceMgr->LoadBmpResourceByIdCached(nPictureId);
   }
-  if (this->cachedBitmap == 0) {
+  if (cachedBitmap == 0) {
     PictureFallbackSizeScratch sizeScratch;
-    sizeScratch.Set(this->frameWidth, this->frameHeight);
-    this->cachedBitmap = g_pResourceMgr->BuildIndexedBmpResourceById(nPictureId, this->frameWidth,
-                                                                     this->frameHeight, 0);
+    sizeScratch.Set(frameWidth, frameHeight);
+    cachedBitmap =
+        g_pResourceMgr->BuildIndexedBmpResourceById(nPictureId, frameWidth, frameHeight, 0);
   }
   if (fRefreshNow) {
-    this->RefreshControl();
+    RefreshControl();
   }
 }
 
@@ -165,16 +149,16 @@ void PictureFallbackSizeScratch::Set(int newWidth, int newHeight) {
 TObject* TPicture::ShallowClone() {
   TPicture* clone = static_cast<TPicture*>(ShallowFree());
   clone->CopyViewStateFromSource(this);
-  clone->eventNumber60 = eventNumber60;
-  clone->controlState64 = controlState64;
+  clone->eventNumber = eventNumber;
+  clone->controlState = controlState;
   clone->contentInsets = contentInsets;
-  clone->textStyle78 = textStyle78;
-  clone->glyphBase84 = glyphBase84;
+  clone->textStyle = textStyle;
+  clone->glyphBase = glyphBase;
   clone->bitmapId = bitmapId;
   clone->resourceNamespaceId = resourceNamespaceId;
   clone->cachedBitmap = cachedBitmap;
-  if (glyphBase84 != -1) {
-    g_pResourceMgr->IncrementRecordRefCountById(glyphBase84);
+  if (glyphBase != -1) {
+    g_pResourceMgr->IncrementRecordRefCountById(glyphBase);
   }
   return clone;
 }

@@ -11,18 +11,17 @@ class TNumberedArrowButton : public TControl {
 public:
   // FUNCTION: IMPERIALISM 0x0058c310
   ~TNumberedArrowButton() override {}
-  short value84;
-  short value86;
+  short number;
+  short arrowState;
 
   TNumberedArrowButton();
   DECLARE_DYNCREATE(TNumberedArrowButton)
-  void HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* cursorPoint,
-                                                           RgnHandle hitArg) override;
+  void AdjustCursor(CPoint* cursorPoint, RgnHandle hitArg) override;
   void Draw(RECT* rectBuffer) override;
   void TrackMouse(TrackPhase phase, CPoint& startPoint, CPoint& previousPoint, CPoint& currentPoint,
                   bool commandFlag) override;
 
-  virtual void SetValue(short value84, bool refreshFlag); // slot 0x71 0x58c330
+  virtual void SetValue(short value84, bool refreshFlag);
   void SetState(short value86, unsigned char refreshFlag);
 };
 ASSERT_SIZE(TNumberedArrowButton, 0x88);

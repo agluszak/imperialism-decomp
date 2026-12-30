@@ -44,7 +44,7 @@ void TWarehouseView::DoStartup() {
 
   // 'name' -- the warehouse title label.
   TStaticText* name =
-      static_cast<TStaticText*>(ResolveControlByTag(IMPERIALISM_FOURCC('n', 'a', 'm', 'e')));
+      static_cast<TStaticText*>(FindSubView(IMPERIALISM_FOURCC('n', 'a', 'm', 'e')));
   name->InstallTextStyle(style.desc, 0);
   name->SetJustification(1, false);
   g_pSimMgr->GetString(0x2719, 0xd, &hoverText);
@@ -55,31 +55,29 @@ void TWarehouseView::DoStartup() {
   // Resolve and style the 23 commodity value controls by their FourCC tags.
   const int* commodityTag = g_pTradeSummarySelectionMap;
   TPictureNumberText** commodityControl = commodityValueControls;
-  int commodityCount = 23;
-  do {
-    TStaticText* control = static_cast<TStaticText*>(ResolveControlByTag(*commodityTag));
+  for (int commodityCount = 0; commodityCount < 23; ++commodityCount) {
+    TStaticText* control = static_cast<TStaticText*>(FindSubView(*commodityTag));
     *commodityControl = static_cast<TPictureNumberText*>(control);
-    if (control != nullptr) {
+    if (control != NULL) {
       control->InstallTextStyle(style.desc, 0);
       control->SetJustification(1, false);
     }
     ++commodityTag;
     ++commodityControl;
-    --commodityCount;
-  } while (commodityCount != 0);
+  }
 
   // 'labo' -- labor value control.
   laborValueControl =
-      static_cast<TPictureNumberText*>(ResolveControlByTag(IMPERIALISM_FOURCC('l', 'a', 'b', 'o')));
-  if (laborValueControl != nullptr) {
+      static_cast<TPictureNumberText*>(FindSubView(IMPERIALISM_FOURCC('l', 'a', 'b', 'o')));
+  if (laborValueControl != NULL) {
     laborValueControl->InstallTextStyle(style.desc, 0);
     laborValueControl->SetJustification(1, false);
   }
 
   // 'powe' -- power value control.
   powerValueControl =
-      static_cast<TPictureNumberText*>(ResolveControlByTag(IMPERIALISM_FOURCC('p', 'o', 'w', 'e')));
-  if (powerValueControl != nullptr) {
+      static_cast<TPictureNumberText*>(FindSubView(IMPERIALISM_FOURCC('p', 'o', 'w', 'e')));
+  if (powerValueControl != NULL) {
     powerValueControl->InstallTextStyle(style.desc, 0);
     powerValueControl->SetJustification(1, false);
   }
@@ -87,7 +85,7 @@ void TWarehouseView::DoStartup() {
   if (g_pTechMgr->perTechUnlockFlag[TTechMgr::kProductionOrderTechId] != 0) {
     TWindow* window = GetWindow();
     CRect windowBounds;
-    window->QueryBounds(&windowBounds);
+    window->GetFrame(&windowBounds);
 
     commodityValueControls[6]->Show(1, 1);
     commodityValueControls[12]->Show(1, 1);
@@ -98,10 +96,10 @@ void TWarehouseView::DoStartup() {
     cachedBitmap->CopyBitmapDimensionsToPoint(&bitmapSize);
     CRect expandedBounds(windowBounds.left, windowBounds.top, windowBounds.left + bitmapSize.x,
                          windowBounds.top + bitmapSize.y);
-    window->ApplyBounds(&expandedBounds, true);
+    window->SetFrame(&expandedBounds, true);
 
     CRect pictureBounds(0, 0, bitmapSize.x, bitmapSize.y);
-    ApplyBounds(&pictureBounds, false);
+    SetFrame(&pictureBounds, false);
 
     unsigned int shiftedControlTags[6] = {
         IMPERIALISM_FOURCC('h', 'o', 'r', 's'), IMPERIALISM_FOURCC('f', 'o', 'o', 'd'),
@@ -109,17 +107,15 @@ void TWarehouseView::DoStartup() {
         IMPERIALISM_FOURCC('p', 'r', 'o', 'd'), IMPERIALISM_FOURCC('l', 'i', 'v', 'e'),
     };
     unsigned int* shiftedTag = shiftedControlTags;
-    int shiftedCount = 6;
-    do {
-      TView* shiftedControl = ResolveControlByTag(*shiftedTag);
+    for (int shiftedCount = 0; shiftedCount < 6; ++shiftedCount) {
+      TView* shiftedControl = FindSubView(*shiftedTag);
       CRect shiftedBounds;
-      shiftedControl->QueryBounds(&shiftedBounds);
+      shiftedControl->GetFrame(&shiftedBounds);
       shiftedBounds.top += static_cast<short>(bitmapSize.x);
       shiftedBounds.bottom += static_cast<short>(bitmapSize.x);
-      shiftedControl->ApplyBounds(&shiftedBounds, false);
+      shiftedControl->SetFrame(&shiftedBounds, false);
       ++shiftedTag;
-      --shiftedCount;
-    } while (shiftedCount != 0);
+    }
   }
 
   int hoverSize[2] = {0x20, 0x18};
@@ -164,9 +160,9 @@ void TWarehouseView::DoStartup() {
         scanBracketExpressions(g_pSimMgr, &hoverText, static_cast<LPCSTR>(hoverTemplate),
                                static_cast<LPCSTR>(commodityName), static_cast<LPCSTR>(valueText));
         CRect hoverBounds;
-        hoverControl->QueryBounds(&hoverBounds);
+        hoverControl->GetFrame(&hoverBounds);
         hoverBounds.left -= 0x28;
-        hoverControl->ApplyBounds(&hoverBounds, true);
+        hoverControl->SetFrame(&hoverBounds, true);
         break;
       }
       default:
@@ -206,10 +202,11 @@ void TWarehouseView::UpdateFields() {
   for (short commodity = 0; commodity < 23; ++commodity) {
     TPictureNumberText* valueControl = commodityValueControls[commodity];
     if (valueControl != 0) {
-      short amount = city94->CityStockByType(commodity);
+      short amount = city->stockByType[commodity];
       if (valueControl->UpdateControlCachedIntFromWindowText() != amount) {
         if (commodity == 20) {
-          amount = static_cast<short>(city94->cityStockFish + city94->cityStockLivestock);
+          amount = static_cast<short>(city->stockByType[kResourceFish] +
+                                      city->stockByType[kResourceLivestock]);
           valueControl = commodityValueControls[commodity];
         }
         valueControl->SetControlValue(amount, 1);
@@ -218,14 +215,14 @@ void TWarehouseView::UpdateFields() {
   }
 
   if (laborValueControl != 0) {
-    short labor = city94->productionSummary->strength;
+    short labor = city->productionSummary->strength;
     if (laborValueControl->UpdateControlCachedIntFromWindowText() != labor) {
       laborValueControl->SetControlValue(labor, 1);
     }
   }
 
   if (powerValueControl != 0) {
-    short power = city94->powerAvailableB4;
+    short power = city->powerAvailable;
     if (powerValueControl->UpdateControlCachedIntFromWindowText() != power) {
       powerValueControl->SetControlValue(power, 1);
     }

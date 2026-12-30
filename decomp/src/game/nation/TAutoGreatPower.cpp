@@ -1,3 +1,4 @@
+#include "game/nation_domain_types.h"
 #include "decomp_types.h"
 #include "game/ui_tags_common.h"
 #include <stdlib.h>
@@ -46,12 +47,11 @@
 // kNationSlotCount (0x17) comes from TDiplomacyMgr.h.
 static const int kAidAllocationRowCount = 0x10;
 static const int kAidAllocationColumnCount = 0x17;
-static const int kMapNodeCount = 0x180;
 static const int kPortZoneCount = 0x70;
 
 // FUNCTION: IMPERIALISM 0x004e6b10
-char TAutoGreatPower::UpdateGreatPowerPressureStateAndDispatchEscalationMessage(void) {
-  return 0;
+bool TAutoGreatPower::CheckBankruptcy(void) {
+  return false;
 }
 
 IMPLEMENT_DYNCREATE(TAutoGreatPower, TGreatPower)
@@ -69,37 +69,37 @@ void TAutoGreatPower::IAutoGreatPower(int nationSlot, int nationInitializationMo
                                       short cityMinisterPolicyId, short foreignMinisterPolicyId,
                                       short defenseMinisterPolicyId) {
   IGreatPower(nationSlot, nationInitializationMode);
-  treasuryValue10 = 10000;
+  treasuryValue = 10000;
   memset(actionMetricByQuarter, 0, sizeof(actionMetricByQuarter));
 
   switch (defenseMinisterPolicyId) {
   case 0: {
     TNapoleonMinister* minister = new TNapoleonMinister();
-    minister->InitializeOrderArrayPreset50_0_10_50(this);
+    minister->INapoleonMinister(this);
     defenseMinister = minister;
     break;
   }
   case 1: {
     TBismarckMinister* minister = new TBismarckMinister();
-    minister->InitializeOrderArrayPreset10_10_10_50(this);
+    minister->IBismarckMinister(this);
     defenseMinister = minister;
     break;
   }
   case 2: {
     TPirateMinister* minister = new TPirateMinister();
-    minister->InitializeOrderArrayPreset15_20_50_75(this);
+    minister->IPirateMinister(this);
     defenseMinister = minister;
     break;
   }
   case 3: {
     TDefenderMinister* minister = new TDefenderMinister();
-    minister->InitializeOrderArrayPreset20_10_10_50(this);
+    minister->IDefenderMinister(this);
     defenseMinister = minister;
     break;
   }
   case 4: {
     TBullyMinister* minister = new TBullyMinister();
-    minister->InitializeOrderArrayPreset25_10_20_50(this);
+    minister->IBullyMinister(this);
     defenseMinister = minister;
     break;
   }
@@ -182,18 +182,18 @@ void TAutoGreatPower::IAutoGreatPower(int nationSlot, int nationInitializationMo
 
 // FUNCTION: IMPERIALISM 0x004e7230
 void TAutoGreatPower::Free(void) {
-  if (this->missionQueue != 0) {
-    int ordinal = this->missionQueue->GetCount();
+  if (missionQueue != 0) {
+    int ordinal = missionQueue->GetCount();
     for (; ordinal > 0; --ordinal) {
-      TMission* entry = static_cast<TMission*>(this->missionQueue->GetEntryByOrdinal(ordinal));
+      TMission* entry = static_cast<TMission*>(missionQueue->GetEntryByOrdinal(ordinal));
       entry->AssertValid();
-      this->missionQueue->RemoveAtOrdinal(ordinal);
+      missionQueue->RemoveAtOrdinal(ordinal);
       entry->Free();
     }
-    if (this->missionQueue != 0) {
-      this->missionQueue->FreePayloadsAndDestroy();
+    if (missionQueue != 0) {
+      missionQueue->FreeList();
     }
-    this->missionQueue = 0;
+    missionQueue = 0;
   }
   TGreatPower::Free();
 }
@@ -201,28 +201,28 @@ void TAutoGreatPower::Free(void) {
 // FUNCTION: IMPERIALISM 0x004e72c0
 void TAutoGreatPower::ReadFrom(TStream* stream) {
   TGreatPower::ReadFrom(stream);
-  stream->ReadBytes(this->actionMetricByQuarter, 0x0C);
-  SwapShortArrayBytes(this->actionMetricByQuarter, 6);
+  stream->ReadBytes(actionMetricByQuarter, 12);
+  SwapShortArrayBytes(actionMetricByQuarter, 6);
 
-  stream->ReadBytes(this->provinceStatus, 0x180);
-  stream->ReadBytes(this->zoneStatus, 0x70);
+  stream->ReadBytes(provinceStatus, sizeof(provinceStatus));
+  stream->ReadBytes(zoneStatus, 112);
 
-  if (this->missionQueue->GetCount() != 0) {
-    this->missionQueue->FreePayloads();
+  if (missionQueue->GetCount() != 0) {
+    missionQueue->FreePayloads();
   }
-  this->missionQueue->ReadFrom(stream);
+  missionQueue->ReadFrom(stream);
 
   int missionCount;
   stream->ReadBytes(&missionCount, 4);
   for (int queueIndex = 1; queueIndex <= missionCount; ++queueIndex) {
     void* mission = 0;
-    if (stream->ReadObject(&mission) != 0) {
-      this->missionQueue->AddTail(mission);
+    if (stream->ReadObject(&mission)) {
+      missionQueue->AddTail(mission);
     }
   }
 
   if (g_nSaveFormatVersion < 0x39) {
-    this->CreateMission(kMissionTypeScatteredShips, -1, 0, -1);
+    CreateMission(kMissionTypeScatteredShips, -1, 0, -1);
   }
 }
 
@@ -230,45 +230,45 @@ void TAutoGreatPower::ReadFrom(TStream* stream) {
 void TAutoGreatPower::WriteTo(TStream* stream) {
   TGreatPower::WriteTo(stream);
 
-  WriteShortArrayElems(stream, this->actionMetricByQuarter, 6);
+  WriteShortArrayElems(stream, actionMetricByQuarter, 6);
 
-  stream->WriteBytes(this->provinceStatus, 0x180);
-  stream->WriteBytes(this->zoneStatus, 0x70);
+  stream->WriteBytes(provinceStatus, sizeof(provinceStatus));
+  stream->WriteBytes(zoneStatus, 112);
 
-  this->missionQueue->WriteTo(stream);
-  int missionQueueCount = this->missionQueue->GetCount();
+  missionQueue->WriteTo(stream);
+  int missionQueueCount = missionQueue->GetCount();
   stream->WriteBytes(&missionQueueCount, 4);
   for (int index = 1; index <= missionQueueCount; ++index) {
-    stream->WriteObject(this->missionQueue->GetEntryByOrdinal(index), 0);
+    stream->WriteObject(missionQueue->GetEntryByOrdinal(index), 0);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004e7510
 void TAutoGreatPower::SorryYouLose(void) {
   if (g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone) {
-    g_pGameFlowState->DispatchTaggedGameStateEvent1F20(kControlTagLost, this->nationSlot, -3);
+    g_pGameFlowState->SendGameControl(kControlTagLost, nationSlot, -3);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004e7550
 void TAutoGreatPower::FinishCityPhase(void) {
-  if (this->city != 0) {
-    this->RebuildNationResourceYieldCountersAndDevelopmentTargets();
-    this->AdvanceOwnedRegionDevelopmentCountersAndHandleEvents();
+  if (city != 0) {
+    CountResourceYields();
+    AdvanceRegionDevelopment();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004e7590
 void TAutoGreatPower::FillInteriorMinisterOrders(void) {
-  if (this->city != 0) {
-    this->interiorMinister->FillOrders();
+  if (city != 0) {
+    interiorMinister->FillOrders();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004e75c0
 void TAutoGreatPower::RaiseNeedPlanningMetrics(int needSlot) {
   actionMetricByQuarter[static_cast<short>(needSlot) - 7] += 4;
-  SetCityStockCounterAndRefresh(needSlot, GetStockpile(needSlot) + 4);
+  SetStockpile(needSlot, GetStockpile(needSlot) + 4);
   SetItemPotentials(needSlot, GetTradeOffersFor(needSlot) + 4);
 }
 
@@ -277,8 +277,8 @@ void TAutoGreatPower::PurchaseItem(short resourceKind, short amount, short price
   short resourceSlot = resourceKind;
   short resourceDelta = amount;
   if (resourceDelta < 0 && resourceSlot >= 7 && resourceSlot <= 0x0C) {
-    this->actionMetricByQuarter[resourceSlot - 7] =
-        static_cast<short>(this->actionMetricByQuarter[resourceSlot - 7] + resourceDelta);
+    actionMetricByQuarter[resourceSlot - 7] =
+        static_cast<short>(actionMetricByQuarter[resourceSlot - 7] + resourceDelta);
   }
 
   TGreatPower::PurchaseItem(resourceKind, amount, price);
@@ -286,39 +286,37 @@ void TAutoGreatPower::PurchaseItem(short resourceKind, short amount, short price
 
 // FUNCTION: IMPERIALISM 0x004e7680
 void TAutoGreatPower::SetTradeOffersFor(short resourceKind, short offerContext) {
-  if (g_apNationStates[static_cast<short>(offerContext)]->diplomacyEligibility != 0) {
-    if (static_cast<short>(resourceKind) != 5) {
-      short relationScore =
-          g_pDiplomacyTurnStateManager->relationStandingScores[this->nationSlot * kNationSlotCount +
-                                                               static_cast<short>(offerContext)];
-      double scaledScore = static_cast<double>(relationScore) * g_DAT_00653fc0_Value_00653FC0;
+  if (g_apNationStates[offerContext]->diplomacyEligibility != 0) {
+    if (resourceKind != 5) {
+      short relationScore = g_pDiplomacyTurnStateManager->GetRelationship(nationSlot, offerContext);
+      double scaledScore = static_cast<double>(relationScore) * 0.00392156862745098;
       int roll = rand();
-      if (static_cast<double>(roll) > scaledScore * g_DAT_00653fc8_Value_00653FC8) {
-        this->RaiseNeedPlanningMetrics(resourceKind);
+      if (static_cast<double>(roll) > scaledScore * 32767.0) {
+        RaiseNeedPlanningMetrics(resourceKind);
       }
       return;
     }
-  } else if (static_cast<short>(resourceKind) != 5) {
+  } else if (resourceKind != 5) {
     short metricCap = 10;
-    if (this->GetStockpile(static_cast<short>(resourceKind)) < 10) {
-      metricCap = this->GetStockpile(static_cast<short>(resourceKind));
+    if (GetStockpile(resourceKind) < 10) {
+      metricCap = GetStockpile(resourceKind);
     }
-    if (this->merchantCapacity < metricCap) {
-      metricCap = this->merchantCapacity;
+    if (merchantCapacity < metricCap) {
+      metricCap = merchantCapacity;
     }
-    if (this->GetTradeOffersFor(static_cast<short>(resourceKind)) == -1) {
+    if (GetTradeOffersFor(resourceKind) == -1) {
       return;
     }
-    this->SetItemPotentials(static_cast<short>(resourceKind), metricCap);
+    SetItemPotentials(resourceKind, metricCap);
     return;
   }
-  if (this->GetStockpile(kResourceHorses) != 0 && this->GetTradeOffersFor(kResourceHorses) != -1) {
-    short metric = this->GetStockpile(kResourceHorses);
-    int assignAmount = (metric != 1) + 1;
-    if (this->merchantCapacity < static_cast<short>(assignAmount)) {
-      assignAmount = this->merchantCapacity;
+  if (GetStockpile(kResourceHorses) != 0 && GetTradeOffersFor(kResourceHorses) != -1) {
+    short metric = GetStockpile(kResourceHorses);
+    short assignAmount = (metric != 1) + 1;
+    if (merchantCapacity < assignAmount) {
+      assignAmount = merchantCapacity;
     }
-    this->SetItemPotentials(kResourceHorses, static_cast<short>(assignAmount));
+    SetItemPotentials(kResourceHorses, assignAmount);
   }
 }
 
@@ -326,27 +324,26 @@ void TAutoGreatPower::SetTradeOffersFor(short resourceKind, short offerContext) 
 void TAutoGreatPower::InitializeTradeStatus(void) {
   int total = 0;
   for (int resourceType = 0; static_cast<short>(resourceType) < 0x0E; ++resourceType) {
-    total += TShip::GetTypeCargoHold(resourceType) *
-             this->city->orderCountByType5c[resourceType];
+    total += TShip::GetTypeCargoHold(resourceType) * city->orderCountByType[resourceType];
   }
 
-  this->merchantCapacity = static_cast<short>(total);
-  this->availableMerchantCapacity = static_cast<short>(total);
-  this->unfilledTradeOfferCount = 0;
-  this->budgetPoolDelta = 0;
-  this->budgetPoolBase = 0;
+  merchantCapacity = static_cast<short>(total);
+  availableMerchantCapacity = static_cast<short>(total);
+  unfilledTradeOfferCount = 0;
+  budgetPoolDelta = 0;
+  budgetPoolBase = 0;
 
   for (int nationIndex = 0; nationIndex < kNationSlotCount; ++nationIndex) {
-    this->itemPotentials[nationIndex] = 0;
+    itemPotentials[nationIndex] = 0;
     for (int rowIndex = 0; rowIndex < kAidAllocationRowCount; ++rowIndex) {
-      this->aidAllocationMatrix[rowIndex * kAidAllocationColumnCount + nationIndex] = 0;
+      aidAllocationMatrix[rowIndex * kAidAllocationColumnCount + nationIndex] = 0;
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004e78d0
 void TAutoGreatPower::MoveCivilians(void) {
-  static_cast<TCityInteriorMinister*>(this->interiorMinister)->ProcessUnitOrders();
+  interiorMinister->ProcessUnitOrders();
 }
 
 // FUNCTION: IMPERIALISM 0x004e78f0
@@ -355,53 +352,47 @@ void TAutoGreatPower::MoveArmy(void) {
 }
 
 // FUNCTION: IMPERIALISM 0x004e7910
-void TAutoGreatPower::DispatchGreatPowerQuarterlyStatusMessageLevel2(CString* message) {
-  (void)message;
-}
+void TAutoGreatPower::ShowStatusMessage2(CString* message) {}
 
 // FUNCTION: IMPERIALISM 0x004e7930
-void TAutoGreatPower::DispatchGreatPowerQuarterlyStatusMessageLevel1(CString* message) {
-  (void)message;
-}
+void TAutoGreatPower::ShowStatusMessage1(CString* message) {}
 
 // FUNCTION: IMPERIALISM 0x004e7950
-void TAutoGreatPower::DispatchGreatPowerQuarterlyStatusMessageLevel0(CString* message) {
-  (void)message;
-}
+void TAutoGreatPower::ShowStatusMessage0(CString* message) {}
 
 // FUNCTION: IMPERIALISM 0x004e7970
 void TAutoGreatPower::RememberTradeBids(void) {}
 
 // FUNCTION: IMPERIALISM 0x004e7990
 void TAutoGreatPower::SetTradeBids(void) {
-  this->foreignMinister->SetTradeBids();
-  this->foreignMinister->DoUsualSubsidyRule();
+  foreignMinister->SetTradeBids();
+  foreignMinister->DoUsualSubsidyRule();
 }
 
 // FUNCTION: IMPERIALISM 0x004e79d0
-char TAutoGreatPower::ReplyToTradeOffer(NationSlot targetNationSlot, short amount, short price,
+bool TAutoGreatPower::ReplyToTradeOffer(NationSlot targetNationSlot, short amount, short price,
                                         ResourceKindStorage resourceKind) {
-  if (this->StillBuyingItem(resourceKind)) {
-    this->foreignMinister->ReplyToTradeOffer(targetNationSlot, amount, price, resourceKind);
-    return 0;
+  if (StillBuyingItem(resourceKind)) {
+    foreignMinister->ReplyToTradeOffer(targetNationSlot, amount, price, resourceKind);
+    return false;
   }
-  this->AddToDealBook(kTrackedSlotOfferEntry, targetNationSlot, 0, resourceKind, 0);
-  return 0;
+  AddToDealBook(kTrackedSlotOfferEntry, targetNationSlot, 0, resourceKind, 0);
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x004e7a50
 void TAutoGreatPower::ClearTradeOffers(void) {
-  if (this->city != 0) {
-    this->foreignMinister->EndTradePhase();
-    short* pendingMetric = this->actionMetricByQuarter;
-    for (short needSlot = 7; needSlot <= 0x0c; ++needSlot) {
+  if (city != 0) {
+    foreignMinister->EndTradePhase();
+    short* pendingMetric = actionMetricByQuarter;
+    for (short needSlot = 7; needSlot <= 12; ++needSlot) {
       short pending = *pendingMetric;
       if (pending > 0) {
-        short current = this->GetStockpile(needSlot);
+        short current = GetStockpile(needSlot);
         if (current >= pending) {
-          this->SetCityStockCounterAndRefresh(needSlot, static_cast<short>(current - pending));
+          SetStockpile(needSlot, static_cast<short>(current - pending));
         } else {
-          this->SetCityStockCounterAndRefresh(needSlot, 0);
+          SetStockpile(needSlot, 0);
         }
       }
       *pendingMetric = 0;
@@ -413,15 +404,14 @@ void TAutoGreatPower::ClearTradeOffers(void) {
 
 // FUNCTION: IMPERIALISM 0x004e7af0
 void TAutoGreatPower::SetDiplomacyPolicies() {
-  if (this->city != 0) {
-    this->foreignMinister->SetDiplomacyPolicies();
+  if (city != 0) {
+    foreignMinister->SetDiplomacyPolicies();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004e7b20
-bool TAutoGreatPower::ApplyDiplomacyPolicyStateForTargetWithCostChecks(short targetClass,
-                                                                       short policyCode) {
-  return TGreatPower::ApplyDiplomacyPolicyStateForTargetWithCostChecks(targetClass, policyCode);
+bool TAutoGreatPower::SetDiplomacyPolicyTo(short targetClass, short policyCode) {
+  return TGreatPower::SetDiplomacyPolicyTo(targetClass, policyCode);
 }
 
 // FUNCTION: IMPERIALISM 0x004e7b50
@@ -433,8 +423,8 @@ void TAutoGreatPower::AddOfferFrom(NationSlot sourceNationSlot,
     return;
   case kDiplomacyProposalAlliance:
   case kDiplomacyProposalJoinEmpireWithWarEntanglements: {
-    bool hasAllianceGuard = g_pDiplomacyTurnStateManager->HasAllianceGuardForNationPair(
-        sourceNationSlot, this->nationSlot);
+    bool hasAllianceGuard =
+        g_pDiplomacyTurnStateManager->HasAllianceGuardForNationPair(sourceNationSlot, nationSlot);
     if (!hasAllianceGuard) {
       TGreatPower::AddOfferFrom(sourceNationSlot, proposalCode);
     }
@@ -448,30 +438,29 @@ void TAutoGreatPower::AddOfferFrom(NationSlot sourceNationSlot,
 
 // FUNCTION: IMPERIALISM 0x004e7be0
 void TAutoGreatPower::ReplyToDiplomacyOffers(void) {
-  if (this->city == 0) {
+  if (city == 0) {
     return;
   }
 
   short rowIndex = 1;
-  if (this->proposalQueue->GetSize() >= rowIndex) {
+  if (proposalQueue->GetSize() >= rowIndex) {
     do {
-      this->foreignMinister->ReplyToDiplomacyOffers(rowIndex);
+      foreignMinister->ReplyToDiplomacyOffers(rowIndex);
       ++rowIndex;
-    } while (rowIndex <= this->proposalQueue->GetSize());
+    } while (rowIndex <= proposalQueue->GetSize());
   }
 
-  this->ResetDiplomacyPolicyAndGrantEntriesPreserveRecurringGrants();
+  ResetPolicies();
 }
 
 // FUNCTION: IMPERIALISM 0x004e7c50
 void TAutoGreatPower::AddNoticeFrom(short sourceNation, short actionCode) {
-  // MATCH: the original guards the whole body with a null-this test (TEST ESI,ESI at
-  // 0x4e7c53) before touching either parameter.
+  // MATCH: the original guards the whole body with a null-this test.
   if (this == 0) {
     return;
   }
   if (actionCode == kDiplomacyProposalDeclareWar) {
-    this->SetEnemy(static_cast<short>(sourceNation));
+    SetEnemy(sourceNation);
   }
   TGreatPower::AddNoticeFrom(sourceNation, actionCode);
 }
@@ -482,32 +471,25 @@ void TAutoGreatPower::ShowNewspaperForRecordNation() {}
 // FUNCTION: IMPERIALISM 0x004e7cc0
 int TAutoGreatPower::ConsiderWarOfIntervention(int targetNation, int sourceNation) {
   bool allBeatable = true;
-  bool beatableByNation[7] = {false, false, false, false, false, false, false};
+  bool beatableByNation[kMajorNationCount] = {false, false, false, false, false, false, false};
   int nation = 0;
   while (allBeatable) {
-    if (nation >= 7) {
+    if (nation >= kMajorNationCount) {
       break;
     }
-    if (g_pSimMgr->ReallyInTheGame(nation) != 0 && nation != this->nationSlot) {
-      if (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(this->nationSlot, nation) &&
-          g_pDiplomacyTurnStateManager->IsNationPairAtWar(targetNation, nation)) {
-        char borderLinked =
-            g_pGlobalMapState->AreNationsBorderLinked(targetNation, this->nationSlot);
+    if (g_pSimMgr->ReallyInTheGame(nation) && nation != nationSlot) {
+      if (!g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, nation) &&
+          g_pDiplomacyTurnStateManager->AreAtWar(targetNation, nation)) {
+        bool borderLinked = g_pGlobalMapState->AreNationsBorderLinked(targetNation, nationSlot);
         float combinedScore;
         if (borderLinked != 0) {
-          combinedScore =
-              this->ComputeArmyScoreRatioVsNationWithSecondary(sourceNation, targetNation);
-          combinedScore =
-              this->ComputeArmyScoreStandingRatioVsNationPair(sourceNation, targetNation) +
-              combinedScore;
+          combinedScore = GetArmyRatioWithAlly(sourceNation, targetNation);
+          combinedScore = GetArmyStandingRatioVsPair(sourceNation, targetNation) + combinedScore;
         } else {
-          combinedScore =
-              this->ComputeNavyScoreRatioVsNationWithSecondary(sourceNation, targetNation);
-          combinedScore =
-              this->ComputeNavyScoreStandingRatioVsNationPair(sourceNation, targetNation) +
-              combinedScore;
+          combinedScore = GetNavyRatioWithAlly(sourceNation, targetNation);
+          combinedScore = GetNavyStandingRatioVsPair(sourceNation, targetNation) + combinedScore;
         }
-        if (this->GetWarNumber() > combinedScore) {
+        if (GetWarNumber() > combinedScore) {
           allBeatable = false;
         } else {
           beatableByNation[nation] = true;
@@ -517,101 +499,94 @@ int TAutoGreatPower::ConsiderWarOfIntervention(int targetNation, int sourceNatio
     ++nation;
   }
   if (allBeatable) {
-    for (int helperNation = 0; helperNation < 7; ++helperNation) {
+    for (int helperNation = 0; helperNation < kMajorNationCount; ++helperNation) {
       if (beatableByNation[helperNation]) {
-        this->QueueWarTransitionAndNotifyThirdPartyIfNeeded(helperNation, 1, targetNation);
+        DeclareWarOn(helperNation, 1, targetNation);
       }
     }
     TMinor* minor = g_apSecondaryNationStateSlots[targetNation];
     short ownerSlot = minor->encodedNationSlot;
     if (ownerSlot >= 200) {
-      ownerSlot = static_cast<short>(ownerSlot + -200);
+      ownerSlot -= 200;
     } else if (ownerSlot >= 100) {
-      ownerSlot = static_cast<short>(ownerSlot + -100);
+      ownerSlot -= 100;
     } else {
       ownerSlot = minor->nationSlot;
     }
-    if (ownerSlot != this->nationSlot) {
-      minor->ChangeMaster(this->nationSlot, 1);
+    if (ownerSlot != nationSlot) {
+      minor->ChangeMaster(nationSlot, 1);
     }
   }
   return 1;
 }
 
 // FUNCTION: IMPERIALISM 0x004e7ec0
-int TAutoGreatPower::ConsiderWarOfAlliance(int targetNation, int sourceNation,
-                                                            char swapRoles) {
+int TAutoGreatPower::ConsiderWarOfAlliance(int targetNation, int sourceNation, char swapRoles) {
   bool hasPolicy = false;
   if (swapRoles == 0) {
-    if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(this->nationSlot, sourceNation)) {
+    if (g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, sourceNation)) {
       hasPolicy = true;
     }
   } else {
-    if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(this->nationSlot, targetNation)) {
+    if (g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, targetNation)) {
       hasPolicy = true;
     }
   }
   if (!hasPolicy) {
-    char borderLinked = g_pGlobalMapState->AreNationsBorderLinked(sourceNation, this->nationSlot);
+    bool borderLinked = g_pGlobalMapState->AreNationsBorderLinked(sourceNation, nationSlot);
     float ratioScore;
     float standingScore;
     if (borderLinked != 0) {
-      ratioScore = this->ComputeArmyScoreRatioForNationPair(sourceNation, targetNation, swapRoles);
-      standingScore =
-          this->ComputeArmyScoreStandingRatioForNationPair(sourceNation, targetNation, swapRoles);
+      ratioScore = ComputeArmyScoreRatioForNationPair(sourceNation, targetNation, swapRoles);
+      standingScore = GetArmyStandingRatioForPair(sourceNation, targetNation, swapRoles);
     } else {
-      ratioScore = this->ComputeNavyScoreRatioForNationPair(sourceNation, targetNation, swapRoles);
-      standingScore =
-          this->ComputeNavyScoreStandingRatioForNationPair(sourceNation, targetNation, swapRoles);
+      ratioScore = ComputeNavyScoreRatioForNationPair(sourceNation, targetNation, swapRoles);
+      standingScore = GetNavyStandingRatioForPair(sourceNation, targetNation, swapRoles);
     }
     float combinedScore = standingScore + ratioScore;
-    if (this->GetWarNumber() <= combinedScore) {
+    if (GetWarNumber() <= combinedScore) {
       if (swapRoles == 0) {
-        this->QueueWarTransitionAndNotifyThirdPartyIfNeeded(sourceNation, 2, targetNation);
+        DeclareWarOn(sourceNation, 2, targetNation);
         return 1;
       }
-      this->QueueWarTransitionAndNotifyThirdPartyIfNeeded(targetNation, 2, sourceNation);
+      DeclareWarOn(targetNation, 2, sourceNation);
       return 1;
     }
     if (swapRoles == 0) {
-      g_pDiplomacyTurnStateManager->TerminateAlliance(
-          this->nationSlot, targetNation, 1);
+      g_pDiplomacyTurnStateManager->TerminateAlliance(nationSlot, targetNation, 1);
     } else {
-      g_pDiplomacyTurnStateManager->TerminateAlliance(
-          this->nationSlot, sourceNation, 0);
+      g_pDiplomacyTurnStateManager->TerminateAlliance(nationSlot, sourceNation, 0);
     }
   }
   return 1;
 }
 
-// Port-zone refit fields live on TZone (+0x28..+0x30).
-
 // FUNCTION: IMPERIALISM 0x004e8040
-char TAutoGreatPower::PassesDiplomacyStrengthThresholdForTarget(int targetNation) {
-  if (g_pDiplomacyTurnStateManager->HasAllianceGuardForNationPair(targetNation, this->nationSlot)) {
-    return 0;
+bool TAutoGreatPower::IsStrongEnoughFor(int targetNation) {
+  if (g_pDiplomacyTurnStateManager->HasAllianceGuardForNationPair(targetNation, nationSlot)) {
+    return false;
   }
   float allyNavyAccum = 0.0f;
   float allyArmyAccum = 0.0f;
-  float armyScore = this->GetMilitaryPower();
-  float navyScore = this->GetTotalNavalForce();
+  float armyScore = GetMilitaryPower();
+  float navyScore = GetTotalNavalForce();
   int allyIndex = 0;
-  if (g_pDiplomacyTurnStateManager->GetNumAllies(this->nationSlot) > 0) {
+  if (g_pDiplomacyTurnStateManager->GetNumAllies(nationSlot) > 0) {
     do {
-      int allyNation = g_pDiplomacyTurnStateManager->GetAllyNumber(allyIndex, this->nationSlot);
+      int allyNation = g_pDiplomacyTurnStateManager->GetAllyNumber(allyIndex, nationSlot);
       allyArmyAccum = g_apNationStates[allyNation]->GetMilitaryPower() + allyArmyAccum;
       allyNavyAccum = g_apNationStates[allyNation]->GetTotalNavalForce() + allyNavyAccum;
       ++allyIndex;
-    } while (allyIndex < g_pDiplomacyTurnStateManager->GetNumAllies(this->nationSlot));
+    } while (allyIndex < g_pDiplomacyTurnStateManager->GetNumAllies(nationSlot));
   }
-  int ownNavyInt = static_cast<int>(navyScore);
-  int ownStrength = static_cast<int>(armyScore);
+  int ownNavyInt = navyScore;
+  int ownStrength = armyScore;
   if (ownStrength <= ownNavyInt) {
     ownStrength = ownNavyInt;
   }
   float ownStrengthScore = static_cast<float>(ownStrength);
-  int allyNavyInt = static_cast<int>(allyNavyAccum);
-  int allyStrength = static_cast<int>(allyArmyAccum);
+  int allyNavyInt = allyNavyAccum;
+  int allyStrength = allyArmyAccum;
   if (allyStrength <= allyNavyInt) {
     allyStrength = allyNavyInt;
   }
@@ -619,7 +594,7 @@ char TAutoGreatPower::PassesDiplomacyStrengthThresholdForTarget(int targetNation
   float strongestPeer = 0.0f;
   for (int peerSlot = 0; peerSlot < 7; ++peerSlot) {
     TGreatPower* peer = g_apNationStates[peerSlot];
-    if (g_pSimMgr->ReallyInTheGame(peerSlot) != 0) {
+    if (g_pSimMgr->ReallyInTheGame(peerSlot)) {
       float peerArmy = peer->GetMilitaryPower();
       if (strongestPeer < peerArmy) {
         strongestPeer = peerArmy;
@@ -635,19 +610,14 @@ char TAutoGreatPower::PassesDiplomacyStrengthThresholdForTarget(int targetNation
     tickQuarter = 0x3c;
   }
   short relationScore =
-      g_pDiplomacyTurnStateManager->relationStandingScores[this->nationSlot * kNationSlotCount +
-                                                           static_cast<short>(targetNation)];
+      g_pDiplomacyTurnStateManager->GetRelationship(nationSlot, static_cast<short>(targetNation));
   float combinedStrength = ownStrengthScore + allyQuarterScore;
-  float combinedScore =
-      static_cast<float>((strongestPeer / combinedStrength +
-                          (static_cast<float>(relationScore) + ownStrengthScore) /
-                              ((static_cast<float>(tickQuarter) + combinedStrength) -
-                               g_Compute_Advisory_Map_Value_00653FD4)) *
-                         g_Evaluate_Advisory_Case11_Value_00653FD8);
-  if (this->GetAcceptAllianceNumber() <= combinedScore) {
-    return 1;
-  }
-  return 0;
+  float combinedScore = static_cast<float>(
+      (strongestPeer / combinedStrength +
+       (static_cast<float>(relationScore) + ownStrengthScore) /
+           ((static_cast<float>(tickQuarter) + combinedStrength) - g_Compute_Advisory_Map_Value)) *
+      g_Evaluate_Advisory_Case11_Value);
+  return GetAcceptAllianceNumber() <= combinedScore;
 }
 
 // FUNCTION: IMPERIALISM 0x004e8300
@@ -666,41 +636,38 @@ void TAutoGreatPower::SetConquerLust(int nationSlot, char makeEnemy) {
       }
     }
     if (!isMinorNation) {
-      zoneStatus[g_pActiveMapOrderContext
-                     ->FindFirstPortZoneContextByNation(static_cast<short>(nationSlot))
+      zoneStatus[g_pActiveMapOrderContext->GetPortZone(static_cast<short>(nationSlot))
                      ->GetContextOrdinalOrInvalid()] = kMissionDesirabilityCandidate;
       return;
     }
     return;
   }
 
-  zoneStatus[g_pActiveMapOrderContext
-                 ->FindFirstPortZoneContextByNation(static_cast<short>(nationSlot))
+  zoneStatus[g_pActiveMapOrderContext->GetPortZone(static_cast<short>(nationSlot))
                  ->GetContextOrdinalOrInvalid()] = kMissionDesirabilityUnmarked;
 }
 
 // FUNCTION: IMPERIALISM 0x004e83d0
 void TAutoGreatPower::CreateInitialMissions() {
-  TLongintList* regionList = this->ownedRegionList;
+  TLongintList* regionList = ownedRegionList;
   for (int i = 1; i <= regionList->GetSize(); i++) {
     int regionId = regionList->At(i);
-    bool unavailable = g_pGlobalMapState->IsNodeTypeLinkUnavailableAndNoActiveMapActionContext(
-        regionId, this->nationSlot);
-    this->provinceStatus[regionId] =
+    bool unavailable = g_pGlobalMapState->IsProvinceIsolated(regionId, nationSlot);
+    provinceStatus[regionId] =
         unavailable ? kMissionDesirabilityUnmarked : kMissionDesirabilityCandidate;
     CreateMission(kMissionTypeDefendProvince, regionId, 0, -1);
   }
 
-  TZone* portZone = g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(this->nationSlot);
+  TZone* portZone = g_pActiveMapOrderContext->GetPortZone(nationSlot);
 
   TZone* firstEntry = portZone->primaryNeighbors[0];
 
   short index = firstEntry->GetContextOrdinalOrInvalid();
-  this->zoneStatus[index] = kMissionDesirabilityCandidate;
+  zoneStatus[index] = kMissionDesirabilityCandidate;
   CreateMission(kMissionTypeDefendProvince, -1, firstEntry, -1);
 
   index = portZone->GetContextOrdinalOrInvalid();
-  this->zoneStatus[index] = kMissionDesirabilityCandidate;
+  zoneStatus[index] = kMissionDesirabilityCandidate;
   CreateMission(kMissionTypeDefendProvince, -1, portZone, -1);
 
   CreateMission(kMissionTypeScatteredShips, -1, 0, -1);
@@ -710,13 +677,13 @@ void TAutoGreatPower::CreateInitialMissions() {
 void TAutoGreatPower::CreateMission(eMissionType missionType, int mapNodeIndex, TZone* zoneContext,
                                     int relatedMapNodeIndex) {
 
-  if (mapNodeIndex != -1 && this->provinceStatus[mapNodeIndex] != kMissionDesirabilityCandidate) {
+  if (mapNodeIndex != -1 && provinceStatus[mapNodeIndex] != kMissionDesirabilityCandidate) {
     return;
   }
 
   if ((zoneContext != 0) && (relatedMapNodeIndex == -1)) {
     short index = zoneContext->GetContextOrdinalOrInvalid();
-    if (this->zoneStatus[index] != kMissionDesirabilityCandidate) {
+    if (zoneStatus[index] != kMissionDesirabilityCandidate) {
       return;
     }
   }
@@ -727,8 +694,8 @@ void TAutoGreatPower::CreateMission(eMissionType missionType, int mapNodeIndex, 
     missionKind = kMissionTypeDefendProvince;
   }
 
-  TMission* missionObj = TMission::CreateMission(this->nationSlot, missionKind, mapNodeIndex,
-                                                 zoneContext, relatedMapNodeIndex);
+  TMission* missionObj = TMission::CreateMission(nationSlot, missionKind, mapNodeIndex, zoneContext,
+                                                 relatedMapNodeIndex);
   if (missionObj == 0) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCountryAuto.cpp", 0x5ed);
   }
@@ -737,14 +704,14 @@ void TAutoGreatPower::CreateMission(eMissionType missionType, int mapNodeIndex, 
   missionQueue->AddTail(missionObj);
 
   if (mapNodeIndex != -1) {
-    this->provinceStatus[mapNodeIndex] = kMissionDesirabilityQueued;
+    provinceStatus[mapNodeIndex] = kMissionDesirabilityQueued;
   }
   if ((zoneContext != 0) && (relatedMapNodeIndex == -1)) {
     short index = zoneContext->GetContextOrdinalOrInvalid();
-    this->zoneStatus[index] = kMissionDesirabilityQueued;
+    zoneStatus[index] = kMissionDesirabilityQueued;
   }
   if (relatedMapNodeIndex != -1) {
-    this->provinceStatus[relatedMapNodeIndex] = kMissionDesirabilityQueued;
+    provinceStatus[relatedMapNodeIndex] = kMissionDesirabilityQueued;
   }
 }
 
@@ -764,11 +731,11 @@ void TAutoGreatPower::RemoveMission(eMissionType missionType, int key, TZone* zo
     }
   }
 }
+
 // FUNCTION: IMPERIALISM 0x004e8b50
 void TAutoGreatPower::SetProvinceStatus(int provinceIndex, eMissionDesirability value) {
   if (value == kMissionDesirabilityCandidate &&
-      g_pGlobalMapState->IsNodeTypeLinkUnavailableAndNoActiveMapActionContext(provinceIndex,
-                                                                              nationSlot)) {
+      g_pGlobalMapState->IsProvinceIsolated(provinceIndex, nationSlot)) {
     value = kMissionDesirabilityUnmarked;
   }
   provinceStatus[provinceIndex] = static_cast<unsigned char>(value);
@@ -778,8 +745,7 @@ void TAutoGreatPower::SetProvinceStatus(int provinceIndex, eMissionDesirability 
 void TAutoGreatPower::SetProvinceStatus(int provinceIndex, eMissionDesirability status,
                                         unsigned char bypassGate) {
   if (status == kMissionDesirabilityCandidate && bypassGate == 0 &&
-      g_pGlobalMapState->IsNodeTypeLinkUnavailableAndNoActiveMapActionContext(provinceIndex,
-                                                                              nationSlot)) {
+      g_pGlobalMapState->IsProvinceIsolated(provinceIndex, nationSlot)) {
     status = kMissionDesirabilityUnmarked;
   }
   provinceStatus[provinceIndex] = static_cast<unsigned char>(status);
@@ -800,7 +766,7 @@ void TAutoGreatPower::MarkEnemyProvinceCandidates() {
 
   // Reset the transient (value 1) candidate flags; sticky values survive.
   int i;
-  for (i = 0; i < 0x180; ++i) {
+  for (i = 0; i < kProvinceCount; ++i) {
     if (provinceStatus[i] == kMissionDesirabilityCandidate) {
       provinceStatus[i] = kMissionDesirabilityUnmarked;
     }
@@ -814,25 +780,23 @@ void TAutoGreatPower::MarkEnemyProvinceCandidates() {
         int region = g_apNationStates[slot]->ownedRegionList->At(j);
         if (provinceStatus[region] == kMissionDesirabilityUnmarked) {
           eMissionDesirability markValue = kMissionDesirabilityCandidate;
-          if (g_pGlobalMapState->IsNodeTypeLinkUnavailableAndNoActiveMapActionContext(
-                  region, this->nationSlot)) {
+          if (g_pGlobalMapState->IsProvinceIsolated(region, nationSlot)) {
             markValue = kMissionDesirabilityUnmarked;
           }
           provinceStatus[region] = markValue;
         }
       }
-      if (g_pSimMgr->ReallyInTheGame(slot) != 0) {
+      if (g_pSimMgr->ReallyInTheGame(slot)) {
         int minorIndex;
         for (minorIndex = 0; minorIndex < 9; ++minorIndex) {
           TCountry* minorDescriptor = g_apTerrainTypeDescriptorTable[7 + minorIndex];
-          if (minorDescriptor->IsColonyOf(slot) != 0) {
+          if (minorDescriptor->IsColonyOf(slot)) {
             int m;
             for (m = 1; m <= minorDescriptor->ownedRegionList->GetSize(); ++m) {
               int minorRegion = minorDescriptor->ownedRegionList->At(m);
               if (provinceStatus[minorRegion] == kMissionDesirabilityUnmarked) {
                 eMissionDesirability markValue = kMissionDesirabilityCandidate;
-                if (g_pGlobalMapState->IsNodeTypeLinkUnavailableAndNoActiveMapActionContext(
-                        minorRegion, this->nationSlot)) {
+                if (g_pGlobalMapState->IsProvinceIsolated(minorRegion, nationSlot)) {
                   markValue = kMissionDesirabilityUnmarked;
                 }
                 provinceStatus[minorRegion] = markValue;
@@ -846,7 +810,7 @@ void TAutoGreatPower::MarkEnemyProvinceCandidates() {
 
   // Same marking for every flagged minor's own regions.
   int minorSlot;
-  for (minorSlot = 0; minorSlot < 16; ++minorSlot) {
+  for (minorSlot = 0; minorSlot < kMinorNationCount; ++minorSlot) {
     if (enemyFlags[7 + minorSlot] != 0) {
       int j;
       for (j = 1; j <= g_apSecondaryNationStateSlots[7 + minorSlot]->ownedRegionList->GetSize();
@@ -854,8 +818,7 @@ void TAutoGreatPower::MarkEnemyProvinceCandidates() {
         int region = g_apSecondaryNationStateSlots[7 + minorSlot]->ownedRegionList->At(j);
         if (provinceStatus[region] == kMissionDesirabilityUnmarked) {
           eMissionDesirability markValue = kMissionDesirabilityCandidate;
-          if (g_pGlobalMapState->IsNodeTypeLinkUnavailableAndNoActiveMapActionContext(
-                  region, this->nationSlot)) {
+          if (g_pGlobalMapState->IsProvinceIsolated(region, nationSlot)) {
             markValue = kMissionDesirabilityUnmarked;
           }
           provinceStatus[region] = markValue;
@@ -864,7 +827,7 @@ void TAutoGreatPower::MarkEnemyProvinceCandidates() {
     }
   }
 
-  if (g_pDiplomacyTurnStateManager->HasAnyWarRelationForNation(this->nationSlot)) {
+  if (g_pDiplomacyTurnStateManager->IsAtWarWithAnybody(nationSlot)) {
     // At war: purge the interior minister's queues for each advisory order type.
     int t;
     for (t = 0; t < 4; ++t) {
@@ -887,19 +850,18 @@ void TAutoGreatPower::MarkEnemyProvinceCandidates() {
       candidates->IProvinceDesirabilityList();
 
       int rec;
-      for (rec = 0; rec < 0x180; ++rec) {
-        short owner = g_pGlobalMapState->cityScoreTable[rec].ownerNationCode00;
+      for (rec = 0; rec < kProvinceCount; ++rec) {
+        short owner = g_pGlobalMapState->cityScoreTable[rec].ownerNationCode;
         if (owner == -1) {
           continue;
         }
-        if (g_pDiplomacyTurnStateManager->GetNationPairDiplomacyRelationCode(
-                this->nationSlot, owner) == kDiplomacyRelationshipAlliance) {
+        if (g_pDiplomacyTurnStateManager->GetTreatyStatus(nationSlot, owner) ==
+            kDiplomacyRelationshipAlliance) {
           continue;
         }
         if (g_apTerrainTypeDescriptorTable[owner]->encodedNationSlot >= 200) {
-          if (g_pDiplomacyTurnStateManager->GetNationPairDiplomacyRelationCode(
-                  this->nationSlot,
-                  g_apTerrainTypeDescriptorTable[owner]->DecodeOwnerNationSlot()) ==
+          if (g_pDiplomacyTurnStateManager->GetTreatyStatus(
+                  nationSlot, g_apTerrainTypeDescriptorTable[owner]->DecodeOwnerNationSlot()) ==
               kDiplomacyRelationshipAlliance) {
             continue;
           }
@@ -912,21 +874,20 @@ void TAutoGreatPower::MarkEnemyProvinceCandidates() {
           continue;
         }
 
-        short score = g_pDiplomacyTurnStateManager
-                          ->relationStandingScores[this->nationSlot * kNationSlotCount + owner];
+        short score = g_pDiplomacyTurnStateManager->GetRelationship(nationSlot, owner);
         int linkBonus;
         int nodeBuffer[12];
-        if (g_pGlobalMapState->HasDirectOrFallbackLinkedNodeType(rec, this->nationSlot, true)) {
+        if (g_pGlobalMapState->HasDirectOrFallbackLinkedNodeType(rec, nationSlot, true)) {
           linkBonus = 0;
-        } else if (g_pGlobalMapState->CollectSecondDegreeLinksWithMinorNationFallback(
-                       rec, this->nationSlot, nodeBuffer, true) != 0) {
+        } else if (g_pGlobalMapState->CollectLinksWithMinors(rec, nationSlot, nodeBuffer, true) !=
+                   0) {
           linkBonus = 0x14;
-        } else if (g_pActiveMapOrderContext->FindMapActionContextContainingNodeByIndex(rec) != 0) {
+        } else if (g_pActiveMapOrderContext->GetSeaZoneAdjacentTo(rec) != 0) {
           linkBonus = 0x28;
         } else {
           continue;
         }
-        score = static_cast<short>(score + linkBonus);
+        score += linkBonus;
 
         struct ProvinceCandidateRecord {
           short regionIndex;
@@ -934,10 +895,10 @@ void TAutoGreatPower::MarkEnemyProvinceCandidates() {
         } candidate;
         candidate.regionIndex = static_cast<short>(rec);
         candidate.score = score;
-        if (owner < 7 && g_pSimMgr->ReallyInTheGame(owner) != 0) {
+        if (owner < 7 && g_pSimMgr->ReallyInTheGame(owner)) {
           candidate.score = static_cast<short>(candidate.score + 0x14);
         }
-        candidates->InsertCopiedRecordSortedByComparator(&candidate);
+        candidates->Insert(&candidate);
       }
 
       // Flag the top one or two candidates.
@@ -946,8 +907,7 @@ void TAutoGreatPower::MarkEnemyProvinceCandidates() {
         int topRegion = topRecord[0];
         if (provinceStatus[topRegion] == kMissionDesirabilityUnmarked) {
           eMissionDesirability markValue = kMissionDesirabilityCandidate;
-          if (g_pGlobalMapState->IsNodeTypeLinkUnavailableAndNoActiveMapActionContext(
-                  topRegion, this->nationSlot)) {
+          if (g_pGlobalMapState->IsProvinceIsolated(topRegion, nationSlot)) {
             markValue = kMissionDesirabilityUnmarked;
           }
           provinceStatus[topRegion] = markValue;
@@ -957,8 +917,7 @@ void TAutoGreatPower::MarkEnemyProvinceCandidates() {
           int secondRegion = secondRecord[0];
           if (provinceStatus[secondRegion] == kMissionDesirabilityUnmarked) {
             eMissionDesirability markValue = kMissionDesirabilityCandidate;
-            if (g_pGlobalMapState->IsNodeTypeLinkUnavailableAndNoActiveMapActionContext(
-                    secondRegion, this->nationSlot)) {
+            if (g_pGlobalMapState->IsProvinceIsolated(secondRegion, nationSlot)) {
               markValue = kMissionDesirabilityUnmarked;
             }
             provinceStatus[secondRegion] = markValue;
@@ -966,7 +925,7 @@ void TAutoGreatPower::MarkEnemyProvinceCandidates() {
         }
       }
       if (candidates != 0) {
-        candidates->ReleasePtrList();
+        candidates->FreeList();
       }
     }
   }
@@ -993,7 +952,7 @@ void TAutoGreatPower::SelectAndQueueAdvisoryMapMissions(void) {
   bestDirectScore = 0.0f;
   directRegion = -1;
   queueSecondaryDefend = false;
-  if (this->city == 0) {
+  if (city == 0) {
     return;
   }
   bestScore = 0.0f;
@@ -1004,7 +963,7 @@ void TAutoGreatPower::SelectAndQueueAdvisoryMapMissions(void) {
   MarkEnemyProvinceCandidates();
 
   int region;
-  for (region = 0; region < 0x180; ++region) {
+  for (region = 0; region < kProvinceCount; ++region) {
     unsigned char nodeFlag = provinceStatus[region];
     int linkRegion = -1;
     if (nodeFlag != kMissionDesirabilityCandidate) {
@@ -1014,20 +973,20 @@ void TAutoGreatPower::SelectAndQueueAdvisoryMapMissions(void) {
     int tier;
     int nodeBuffer[12];
     if (g_pGlobalMapState->HasDirectOrFallbackLinkedNodeType(region, nationSlot, true)) {
-      score = ComputeAdvisoryMapNodeCompositeScoreByMode(region, 0, -1);
+      score = ScoreProvinceByMode(region, 0, -1);
       bestDirectScore = score;
       tier = 0;
       directRegion = region;
-    } else if (g_pGlobalMapState->CollectSecondDegreeLinksWithMinorNationFallback(
-                   region, nationSlot, nodeBuffer, true) != 0) {
+    } else if (g_pGlobalMapState->CollectLinksWithMinors(region, nationSlot, nodeBuffer, true) !=
+               0) {
       linkRegion = nodeBuffer[0];
-      score = ComputeAdvisoryMapNodeCompositeScoreByMode(region, 1, linkRegion);
+      score = ScoreProvinceByMode(region, 1, linkRegion);
       tier = 1;
-    } else if (g_pActiveMapOrderContext->FindMapActionContextContainingNodeByIndex(region) != 0) {
-      score = ComputeAdvisoryMapNodeCompositeScoreByMode(region, 2, -1);
+    } else if (g_pActiveMapOrderContext->GetSeaZoneAdjacentTo(region) != 0) {
+      score = ScoreProvinceByMode(region, 2, -1);
       tier = 2;
     } else {
-      score = g_Compute_Advisory_Zero_00653FD0;
+      score = g_Compute_Advisory_Zero;
       provinceStatus[region] = kMissionDesirabilityUnmarked;
     }
     if (score > bestScore) {
@@ -1044,14 +1003,14 @@ void TAutoGreatPower::SelectAndQueueAdvisoryMapMissions(void) {
 
   // Port-zone contexts flagged available (state 1) compete with the region winner.
   TZone* zone;
-  for (zone = g_pMapActionContextListHead; zone != 0; zone = zone->prev18) {
+  for (zone = g_pMapActionContextListHead; zone != 0; zone = zone->prevZone) {
     if (zoneStatus[zone->GetContextOrdinalOrInvalid()] == kMissionDesirabilityCandidate) {
-      float zoneScore = ComputeMapActionContextCompositeScoreForNation(zone);
+      float zoneScore = ScoreZone(zone);
       if (zoneScore > bestScore) {
         bestPortZone = zone;
         zone->GetContextOrdinalOrInvalid(); // dead call kept from the original
         bestScore = zoneScore;
-        bestTier = zone->QueryPortZoneCapability() ? 4 : 2;
+        bestTier = zone->IsPortZone() ? 4 : 2;
       }
     }
   }
@@ -1059,14 +1018,14 @@ void TAutoGreatPower::SelectAndQueueAdvisoryMapMissions(void) {
   int tier = bestTier;
   if (tier != -1) {
     bool acceptMission = false;
-    if (g_afAdvisoryMissionTierThresholdByMinisterSkill_00653F18[defenseMinister->skillIndex]
-                                                                [tier] < bestScore) {
+    if (g_afAdvisoryMissionTierThresholdByMinisterSkill[defenseMinister->skillIndex][tier] <
+        bestScore) {
       acceptMission = true;
-    } else if (g_pDiplomacyTurnStateManager->HasAnyWarRelationForNation(nationSlot)) {
+    } else if (g_pDiplomacyTurnStateManager->IsAtWarWithAnybody(nationSlot)) {
       CIterator missionIter(missionQueue);
       for (TMission* mission = static_cast<TMission*>(missionIter.Reset()); missionIter.More();
            mission = static_cast<TMission*>(missionIter.Advance())) {
-        if ((mission->marker11 & 1) != 0) {
+        if ((mission->requiredForces & 1) != 0) {
           hasActiveMission = true;
           break;
         }
@@ -1078,8 +1037,7 @@ void TAutoGreatPower::SelectAndQueueAdvisoryMapMissions(void) {
     if (acceptMission) {
       if (bestPortZone == 0) {
         if (tier == 2) {
-          TZone* contextZone =
-              g_pActiveMapOrderContext->FindMapActionContextContainingNodeByIndex(bestRegion);
+          TZone* contextZone = g_pActiveMapOrderContext->GetSeaZoneAdjacentTo(bestRegion);
           if (contextZone != 0) {
             CreateMission(static_cast<eMissionType>(tier), -1, contextZone, bestRegion);
           } else {
@@ -1102,19 +1060,19 @@ void TAutoGreatPower::SelectAndQueueAdvisoryMapMissions(void) {
   bool anyEligibleAtWar = false;
   int n;
   for (n = 0; n < 7 && !anyEligibleAtWar; ++n) {
-    if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(static_cast<short>(n), nationSlot) &&
-        g_pSimMgr->ReallyInTheGame(static_cast<short>(n)) != 0) {
+    if (g_pDiplomacyTurnStateManager->AreAtWar(static_cast<short>(n), nationSlot) &&
+        g_pSimMgr->ReallyInTheGame(static_cast<short>(n))) {
       anyEligibleAtWar = true;
     }
   }
   if (anyEligibleAtWar) {
-    for (zone = g_pMapActionContextListHead; zone != 0; zone = zone->prev18) {
+    for (zone = g_pMapActionContextListHead; zone != 0; zone = zone->prevZone) {
       short contextOrdinal = zone->GetContextOrdinalOrInvalid();
       if (zoneStatus[contextOrdinal] != kMissionDesirabilityQueued &&
-          zone->HasSecondaryNeighborWithNationTag(nationSlot) != 0) {
+          zone->IsAdjacentToCountry(nationSlot)) {
         for (n = 0; n < 7; ++n) {
           if (n != nationSlot &&
-              g_pDiplomacyTurnStateManager->IsNationPairAtWar(nationSlot, static_cast<short>(n)) &&
+              g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, static_cast<short>(n)) &&
               (zone->nationKeyMask & static_cast<unsigned char>(1 << n)) != 0) {
             zoneStatus[contextOrdinal] = kMissionDesirabilityCandidate;
             CreateMission(kMissionTypeDefendProvince, -1, zone, -1);
@@ -1126,33 +1084,30 @@ void TAutoGreatPower::SelectAndQueueAdvisoryMapMissions(void) {
 }
 
 // FUNCTION: IMPERIALISM 0x004e9ed0
-void TAutoGreatPower::QueueWarTransitionAndNotifyThirdPartyIfNeeded(int targetNationSlot,
-                                                                    int transitionMode,
-                                                                    int sourceNationSlot) {
-  this->SetEnemy(targetNationSlot);
-  TGreatPower::QueueWarTransitionAndNotifyThirdPartyIfNeeded(targetNationSlot, transitionMode,
-                                                             sourceNationSlot);
+void TAutoGreatPower::DeclareWarOn(int targetNationSlot, int transitionMode, int sourceNationSlot) {
+  SetEnemy(targetNationSlot);
+  TGreatPower::DeclareWarOn(targetNationSlot, transitionMode, sourceNationSlot);
 }
 
 // FUNCTION: IMPERIALISM 0x004e9f10
-char TAutoGreatPower::HasEnemy(void) {
+bool TAutoGreatPower::HasEnemy(void) {
   bool anyActive = false;
   int candidate;
   for (candidate = 0; candidate < 7; ++candidate) {
     if (g_apNationStates[candidate] == 0) {
-      this->enemyFlags[candidate] = 0;
-    } else if (this->enemyFlags[candidate] != 0) {
+      enemyFlags[candidate] = 0;
+    } else if (enemyFlags[candidate] != 0) {
       anyActive = true;
     }
   }
   TMinor** minorCursor = g_apNationAuxRuntimeStateSlots;
   do {
-    if (this->enemyFlags[candidate] != 0) {
+    if (enemyFlags[candidate] != 0) {
       if ((*minorCursor)->ownedRegionList->GetSize() == 0) {
-        this->enemyFlags[candidate] = 0;
-        if (g_pDiplomacyTurnStateManager->IsNationPairAtWar(this->nationSlot, candidate)) {
+        enemyFlags[candidate] = 0;
+        if (g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, candidate)) {
           g_pDiplomacyTurnStateManager->SetNationPairDiplomacyRelationCodeFinal(
-              this->nationSlot, candidate, kDiplomacyRelationshipPeace);
+              nationSlot, candidate, kDiplomacyRelationshipPeace);
         }
       } else {
         anyActive = true;
@@ -1166,21 +1121,20 @@ char TAutoGreatPower::HasEnemy(void) {
 
 // FUNCTION: IMPERIALISM 0x004e9ff0
 void TAutoGreatPower::SetEnemy(int targetNation) {
-  if (this->HasEnemy() != 0) {
+  if (HasEnemy()) {
     int nation = 0;
     TCountry** descriptorCursor = g_apTerrainTypeDescriptorTable;
     do {
-      if (*descriptorCursor != 0 && nation != static_cast<short>(this->nationSlot)) {
-        if (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(
-                nation, static_cast<short>(this->nationSlot))) {
-          this->StopBeingEnemiesWith(nation);
+      if (*descriptorCursor != 0 && nation != static_cast<short>(nationSlot)) {
+        if (!g_pDiplomacyTurnStateManager->AreAtWar(nation, static_cast<short>(nationSlot))) {
+          StopBeingEnemiesWith(nation);
         }
       }
       ++descriptorCursor;
       ++nation;
     } while (descriptorCursor < g_apTerrainTypeDescriptorTable + 0x17);
   }
-  this->enemyFlags[targetNation] = 1;
+  enemyFlags[targetNation] = 1;
   if (g_apTerrainTypeDescriptorTable[targetNation] != 0) {
     if (g_apTerrainTypeDescriptorTable[targetNation]->ownedRegionList->GetSize() > 0) {
       short ownerTag;
@@ -1188,10 +1142,9 @@ void TAutoGreatPower::SetEnemy(int targetNation) {
           (ownerTag = g_apTerrainTypeDescriptorTable[targetNation]->encodedNationSlot,
            ownerTag < 100) ||
           199 < ownerTag) {
-        TZone* portZone = g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(
-            static_cast<short>(targetNation));
+        TZone* portZone = g_pActiveMapOrderContext->GetPortZone(static_cast<short>(targetNation));
         short portZoneId = portZone->GetContextOrdinalOrInvalid();
-        this->zoneStatus[portZoneId] = kMissionDesirabilityCandidate;
+        zoneStatus[portZoneId] = kMissionDesirabilityCandidate;
       }
     }
   }
@@ -1199,13 +1152,12 @@ void TAutoGreatPower::SetEnemy(int targetNation) {
 
 // FUNCTION: IMPERIALISM 0x004ea0e0
 void TAutoGreatPower::StopBeingEnemiesWith(int targetNation) {
-  this->enemyFlags[targetNation] = 0;
+  enemyFlags[targetNation] = 0;
   if (g_apTerrainTypeDescriptorTable[targetNation] != 0) {
     if (g_apTerrainTypeDescriptorTable[targetNation]->ownedRegionList->GetSize() > 0) {
-      TZone* portZone = g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(
-          static_cast<short>(targetNation));
+      TZone* portZone = g_pActiveMapOrderContext->GetPortZone(static_cast<short>(targetNation));
       short portZoneId = portZone->GetContextOrdinalOrInvalid();
-      this->zoneStatus[portZoneId] = kMissionDesirabilityUnmarked;
+      zoneStatus[portZoneId] = kMissionDesirabilityUnmarked;
     }
   }
 }
@@ -1216,24 +1168,24 @@ void TAutoGreatPower::BecomeProtectorateOf(int targetNationSlot) {
 
   int i = 0;
   for (i = 0; i < 6; ++i) {
-    this->actionMetricByQuarter[i] = 0;
+    actionMetricByQuarter[i] = 0;
   }
-  for (i = 0; i < kMapNodeCount; ++i) {
-    this->provinceStatus[i] = kMissionDesirabilityUnmarked;
+  for (i = 0; i < kProvinceCount; ++i) {
+    provinceStatus[i] = kMissionDesirabilityUnmarked;
   }
   for (i = 0; i < kPortZoneCount; ++i) {
-    this->zoneStatus[i] = kMissionDesirabilityUnmarked;
+    zoneStatus[i] = kMissionDesirabilityUnmarked;
   }
   KillMissions();
 }
 
 // FUNCTION: IMPERIALISM 0x004ea1c0
 void TAutoGreatPower::LoseProvince(int regionId) {
-  CIterator missionCursor(this->missionQueue);
+  CIterator missionCursor(missionQueue);
   TMission* mission = static_cast<TMission*>(missionCursor.Reset());
   while (missionCursor.More() != 0) {
-    if (mission->Matches(kMissionTypeDefendProvince, regionId, nullptr)) {
-      CPtrList* listState = &this->missionQueue->listState;
+    if (mission->Matches(kMissionTypeDefendProvince, regionId, NULL)) {
+      CPtrList* listState = &missionQueue->listState;
       POSITION pos = listState->Find(mission, 0);
       if (pos != 0) {
         listState->RemoveAt(pos);
@@ -1243,19 +1195,17 @@ void TAutoGreatPower::LoseProvince(int regionId) {
     }
     mission = static_cast<TMission*>(missionCursor.Advance());
   }
-  this->provinceStatus[regionId] = kMissionDesirabilityUnmarked;
+  provinceStatus[regionId] = kMissionDesirabilityUnmarked;
   TGreatPower::LoseProvince(regionId);
 }
 
 // FUNCTION: IMPERIALISM 0x004ea290
 void TAutoGreatPower::AddProvince(int regionId) {
   TGreatPower::AddProvince(regionId);
-  this->provinceStatus[regionId] =
-      g_pGlobalMapState->IsNodeTypeLinkUnavailableAndNoActiveMapActionContext(regionId,
-                                                                              this->nationSlot)
-          ? kMissionDesirabilityUnmarked
-          : kMissionDesirabilityCandidate;
-  this->CreateMission(kMissionTypeDefendProvince, regionId, 0, -1);
+  provinceStatus[regionId] = g_pGlobalMapState->IsProvinceIsolated(regionId, nationSlot)
+                                 ? kMissionDesirabilityUnmarked
+                                 : kMissionDesirabilityCandidate;
+  CreateMission(kMissionTypeDefendProvince, regionId, 0, -1);
 }
 
 // FUNCTION: IMPERIALISM 0x004ea300
@@ -1266,35 +1216,31 @@ void TAutoGreatPower::AddColony(int targetNation) {
   if (regionList->GetSize() > 0) {
     do {
       int regionId = regionList->At(ordinal);
-      this->provinceStatus[regionId] = kMissionDesirabilityCandidate;
-      this->CreateMission(kMissionTypeDefendProvince, regionId, 0, -1);
+      provinceStatus[regionId] = kMissionDesirabilityCandidate;
+      CreateMission(kMissionTypeDefendProvince, regionId, 0, -1);
       ++ordinal;
     } while (ordinal <= regionList->GetSize());
   }
-  TZone* portZone =
-      g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(static_cast<short>(targetNation));
+  TZone* portZone = g_pActiveMapOrderContext->GetPortZone(static_cast<short>(targetNation));
   TZone* firstOrder = portZone->primaryNeighbors[0];
   short portZoneId = firstOrder->GetContextOrdinalOrInvalid();
-  this->zoneStatus[portZoneId] = kMissionDesirabilityCandidate;
-  this->CreateMission(kMissionTypeDefendProvince, -1, firstOrder, -1);
+  zoneStatus[portZoneId] = kMissionDesirabilityCandidate;
+  CreateMission(kMissionTypeDefendProvince, -1, firstOrder, -1);
 }
 
 // FUNCTION: IMPERIALISM 0x004ea430
-void TAutoGreatPower::AnnounceLater(short orderKind, short payload, short flags) {
-  (void)orderKind;
-  (void)payload;
-  (void)flags;
-}
+void TAutoGreatPower::AnnounceLater(short orderKind, short payload, short flags) {}
 
 // FUNCTION: IMPERIALISM 0x004ea450
-void TAutoGreatPower::BuildGreatPowerTurnMessageSummaryAndDispatch(void) {}
+void TAutoGreatPower::ShowTurnMessages(void) {}
 
 // FUNCTION: IMPERIALISM 0x004ea470
-void TAutoGreatPower::RebuildNationResourceYieldCountersAndDevelopmentTargets(void) {
-  TGreatPower::RebuildNationResourceYieldCountersAndDevelopmentTargets();
-  short carryValue = this->needCurrentByType[0x13];
-  this->needCurrentByType[0x13] = 0;
-  this->needCurrentByType[0x14] = static_cast<short>(this->needCurrentByType[0x14] + carryValue);
+void TAutoGreatPower::CountResourceYields(void) {
+  TGreatPower::CountResourceYields();
+  short carryValue = needCurrentByType[kResourceFish];
+  needCurrentByType[kResourceFish] = 0;
+  needCurrentByType[kResourceLivestock] =
+      static_cast<short>(needCurrentByType[kResourceLivestock] + carryValue);
 }
 
 // FUNCTION: IMPERIALISM 0x004ea610
@@ -1312,7 +1258,7 @@ float TAutoGreatPower::ComputeAiIndustryActionCostFromSlot(short industrySlot) {
 float TAutoGreatPower::ComputeAiCityActionCostFromSlotAndMode(short actionSlot,
                                                               bool skipContextBias) {
   AiCityActionCostProfile& profile = g_aiCityActionCostProfiles[actionSlot];
-  short capabilityLevel = needCurrentByType[5];
+  short capabilityLevel = needCurrentByType[kResourceHorses];
   float cost = static_cast<float>(profile.baseCost);
 
   if (profile.primaryMetricCode != -1 &&
@@ -1342,7 +1288,7 @@ float TAutoGreatPower::GetCachedAiCityActionContextBias(short selector) {
     cacheIndex = 2;
   }
 
-  if (g_cachedAiCityActionTurnTick_006967d8 != g_pSimMgr->GetEconomicTurn()) {
+  if (g_cachedAiCityActionTurnTick != g_pSimMgr->GetEconomicTurn()) {
     int base =
         g_pTradeMgr->GetPrice(0x0d) + g_pTradeMgr->GetPrice(0x0e) + g_pTradeMgr->GetPrice(0x07);
     int middle = g_pTradeMgr->GetPrice(0x0a) + 100;
@@ -1350,8 +1296,8 @@ float TAutoGreatPower::GetCachedAiCityActionContextBias(short selector) {
     g_cachedAiCityActionContextBias[0] = static_cast<float>(base);
     g_cachedAiCityActionContextBias[1] = static_cast<float>(base + middle);
     g_cachedAiCityActionContextBias[2] = static_cast<float>(base + middle + tail);
-    g_cachedAiCityActionNationSlot_006967d4 = nationSlot;
-    g_cachedAiCityActionTurnTick_006967d8 = g_pSimMgr->GetEconomicTurn();
+    g_cachedAiCityActionNationSlot = nationSlot;
+    g_cachedAiCityActionTurnTick = g_pSimMgr->GetEconomicTurn();
   }
 
   return g_cachedAiCityActionContextBias[cacheIndex];
@@ -1378,7 +1324,7 @@ void TAutoGreatPower::KillMissions() {
 }
 
 // FUNCTION: IMPERIALISM 0x004eaa20
-void TAutoGreatPower::RecomputeAiExpansionAndMissionPressureScores(void) {
+void TAutoGreatPower::AssessExpansion(void) {
   int totalRegionCount = 0;
   int compatibleRegionCount = 0;
   int activeMissionCount = 0;
@@ -1386,7 +1332,7 @@ void TAutoGreatPower::RecomputeAiExpansionAndMissionPressureScores(void) {
   int regionOrdinal;
   for (regionOrdinal = 1; regionOrdinal <= ownedRegionList->GetSize(); ++regionOrdinal) {
     int regionId = ownedRegionList->At(regionOrdinal);
-    if (IsMapTileCompatibleWithCurrentTerrainOrActionContext(regionId)) {
+    if (IsTileCompatible(regionId)) {
       ++compatibleRegionCount;
     }
     ++totalRegionCount;
@@ -1398,7 +1344,7 @@ void TAutoGreatPower::RecomputeAiExpansionAndMissionPressureScores(void) {
       for (regionOrdinal = 1; regionOrdinal <= (*minorCursor)->ownedRegionList->GetSize();
            ++regionOrdinal) {
         int regionId = (*minorCursor)->ownedRegionList->At(regionOrdinal);
-        if (IsMapTileCompatibleWithCurrentTerrainOrActionContext(regionId)) {
+        if (IsTileCompatible(regionId)) {
           ++compatibleRegionCount;
         }
         ++totalRegionCount;
@@ -1417,8 +1363,8 @@ void TAutoGreatPower::RecomputeAiExpansionAndMissionPressureScores(void) {
     mission = static_cast<TMission*>(missionIterator.Advance());
   }
 
-  float ownUnitDivergence = g_afNationCombinedUnitDivergence_006a3b50[nationSlot] -
-                            g_afNationMobileUnitDivergence_006a3ae0[nationSlot];
+  float ownUnitDivergence =
+      g_afNationCombinedUnitDivergence[nationSlot] - g_afNationMobileUnitDivergence[nationSlot];
   averageUnitDivergencePerOwnedRegion = ownUnitDivergence / static_cast<float>(totalRegionCount);
 
   float maximumAdjustedMilitaryScore = 0.0f;
@@ -1428,38 +1374,36 @@ void TAutoGreatPower::RecomputeAiExpansionAndMissionPressureScores(void) {
   float minimumPeerOrderQueueDivergence = -1.0f;
 
   int peerNation;
-  for (peerNation = 0; peerNation < 7; ++peerNation) {
+  for (peerNation = 0; peerNation < kMajorNationCount; ++peerNation) {
     if (peerNation == nationSlot || g_apNationStates[peerNation] == 0) {
       continue;
     }
 
-    float peerCombinedDivergence = g_afNationCombinedUnitDivergence_006a3b50[peerNation];
+    float peerCombinedDivergence = g_afNationCombinedUnitDivergence[peerNation];
     if (peerCombinedDivergence < minimumPeerCombinedDivergence ||
-        minimumPeerCombinedDivergence == g_AiPressureUnsetSentinel_006545c8) {
+        minimumPeerCombinedDivergence == g_AiPressureUnsetSentinel) {
       minimumPeerCombinedDivergence = peerCombinedDivergence;
     }
 
-    float peerOrderQueueDivergence = g_afNationOrderQueueDivergence_006a3a88[peerNation];
+    float peerOrderQueueDivergence = g_afNationOrderQueueDivergence[peerNation];
     if (peerOrderQueueDivergence < minimumPeerOrderQueueDivergence ||
-        minimumPeerOrderQueueDivergence == g_AiPressureUnsetSentinel_006545c8) {
+        minimumPeerOrderQueueDivergence == g_AiPressureUnsetSentinel) {
       minimumPeerOrderQueueDivergence = peerOrderQueueDivergence;
     }
 
     float militaryScore;
-    if (g_pGlobalMapState->DoNationTerritoriesShareRegionClass(nationSlot,
-                                                               static_cast<short>(peerNation))) {
-      militaryScore = g_afNationMobileUnitScore_006a3b88[peerNation];
+    if (g_pGlobalMapState->IsSameContinent(nationSlot, peerNation)) {
+      militaryScore = g_afNationMobileUnitScore[peerNation];
     } else {
-      militaryScore = g_afNationWeightedMilitaryOrderScore_006a3b20[peerNation];
+      militaryScore = g_afNationWeightedMilitaryOrderScore[peerNation];
     }
 
     if (militaryScore > maximumRawMilitaryScore) {
       maximumRawMilitaryScore = militaryScore;
     }
 
-    float missionScore = g_afNationOrderQueueDivergenceMirror_006a3ac0[peerNation];
-    if (g_pDiplomacyTurnStateManager
-            ->relationStandingScores[nationSlot * kNationSlotCount + peerNation] >= 100) {
+    float missionScore = g_afNationOrderQueueDivergenceMirror[peerNation];
+    if (g_pDiplomacyTurnStateManager->GetRelationship(nationSlot, peerNation) >= 100) {
       maximumAdjustedMilitaryScore = static_cast<float>(
           defenseMinister->GetStategicEscalationMultiplier(true) * militaryScore);
       missionScore = static_cast<float>(defenseMinister->GetStategicEscalationMultiplier(false) *
@@ -1474,23 +1418,22 @@ void TAutoGreatPower::RecomputeAiExpansionAndMissionPressureScores(void) {
     }
   }
 
-  float militaryRatio =
-      maximumRawMilitaryScore /
-      (g_afNationMobileUnitDivergence_006a3ae0[nationSlot] + averageUnitDivergencePerOwnedRegion);
-  if (militaryRatio > g_MissionScoreOneConstant_006545d8) {
-    militaryRatio = g_AiPressureRatioCap_006545e0;
+  float militaryRatio = maximumRawMilitaryScore / (g_afNationMobileUnitDivergence[nationSlot] +
+                                                   averageUnitDivergencePerOwnedRegion);
+  if (militaryRatio > 1.0) {
+    militaryRatio = g_AiPressureRatioCap;
   }
 
-  float peerScaledMilitaryScore = (militaryRatio - g_AiPressureUnsetSentinel_006545c8) *
-                                  g_AiPressureMidpointScale_006545e8 *
-                                  g_AiPressurePeerScale_006543e8 * minimumPeerCombinedDivergence;
+  float peerScaledMilitaryScore = (militaryRatio - g_AiPressureUnsetSentinel) *
+                                  g_AiPressureMidpointScale * g_AiPressurePeerScale *
+                                  minimumPeerCombinedDivergence;
   if (peerScaledMilitaryScore > maximumAdjustedMilitaryScore) {
     maximumAdjustedMilitaryScore = peerScaledMilitaryScore;
   }
 
   float expansionPressure = maximumAdjustedMilitaryScore - ownUnitDivergence;
-  if (expansionPressure < g_MissionScoreZeroThreshold_006545f0) {
-    expansionPressure = g_MissionDefaultScore_006545d0;
+  if (expansionPressure < g_MissionScoreZeroThreshold) {
+    expansionPressure = 0.0f;
   }
   if (compatibleRegionCount != 0) {
     expansionPressure /= static_cast<float>(compatibleRegionCount);
@@ -1498,27 +1441,26 @@ void TAutoGreatPower::RecomputeAiExpansionAndMissionPressureScores(void) {
   expansionPressurePerCompatibleRegion = expansionPressure;
 
   if (activeMissionCount == 0) {
-    activeMissionPressureAverageB6c = maximumAdjustedMissionScore;
+    activeMissionPressureAverage = maximumAdjustedMissionScore;
   } else {
-    activeMissionPressureAverageB6c =
+    activeMissionPressureAverage =
         maximumAdjustedMissionScore / static_cast<float>(activeMissionCount);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004eae70
-void TAutoGreatPower::RefreshTrackedEntriesAndReplanAiDevelopment(int unused) {
-  (void)unused;
-  if (city == nullptr) {
+void TAutoGreatPower::ReassessMissions(int unused) {
+  if (city == NULL) {
     return;
   }
 
-  CIterator unitIter(militaryUnitList44);
+  CIterator unitIter(militaryUnitList);
   for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(unitIter.Reset()); unitIter.More();
        unit = static_cast<TMilitaryUnit*>(unitIter.Advance())) {
-    if (unit->ownerMission == nullptr &&
+    if (unit->ownerMission == NULL &&
         unit->GetCategory() == EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
       TMission* mission =
-          TMission::Find(missionQueue, kMissionTypeDefendProvince, unit->tileIndex06, nullptr);
+          TMission::Find(missionQueue, kMissionTypeDefendProvince, unit->tileIndex, NULL);
       mission->AcceptReenforcement(unit, true);
     }
   }
@@ -1530,20 +1472,20 @@ void TAutoGreatPower::RefreshTrackedEntriesAndReplanAiDevelopment(int unused) {
   }
 
   TAutoGreatPower::ReplaceObsoleteMissions();
-  UpdateTrackedEntryEligibilityByClassMaskAndRatio(0);
+  UpdateMissionEligibility(0);
   AssignUnitsToMissions(0);
-  PlanAiDevelopmentActionsFromResourcePools(0);
+  PlanDevelopment(0);
 }
 
 // FUNCTION: IMPERIALISM 0x004eafa0
 void TAutoGreatPower::AssignMilitiaToDefendMissions() {
-  CIterator iter(militaryUnitList44);
+  CIterator iter(militaryUnitList);
   for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(iter.Reset()); iter.More();
        unit = static_cast<TMilitaryUnit*>(iter.Advance())) {
-    if (unit->ownerMission == nullptr &&
+    if (unit->ownerMission == NULL &&
         unit->GetCategory() == EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
       TMission* handler =
-          TMission::Find(missionQueue, kMissionTypeDefendProvince, unit->tileIndex06, nullptr);
+          TMission::Find(missionQueue, kMissionTypeDefendProvince, unit->tileIndex, NULL);
       handler->AcceptReenforcement(unit, true);
     }
   }
@@ -1561,7 +1503,7 @@ void TAutoGreatPower::MReassess() {
 // FUNCTION: IMPERIALISM 0x004eb0d0
 void TAutoGreatPower::ReplaceObsoleteMissions(void) {
   for (;;) {
-    CIterator missionCursor(this->missionQueue);
+    CIterator missionCursor(missionQueue);
     TMission* mission = static_cast<TMission*>(missionCursor.Reset());
     TMission* replacement;
     for (;;) {
@@ -1574,21 +1516,20 @@ void TAutoGreatPower::ReplaceObsoleteMissions(void) {
       }
       mission = static_cast<TMission*>(missionCursor.Advance());
     }
-    CPtrList* listState = &this->missionQueue->listState;
+    CPtrList* listState = &missionQueue->listState;
     POSITION pos = listState->Find(mission, 0);
     if (pos != 0) {
       listState->RemoveAt(pos);
     }
     mission->Free();
     if (replacement != 0) {
-      this->missionQueue->AddTail(replacement);
+      missionQueue->AddTail(replacement);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004eb190
-void TAutoGreatPower::PlanAiDevelopmentActionsFromResourcePools(int unused) {
-  (void)unused;
+void TAutoGreatPower::PlanDevelopment(int unused) {
   if (this == 0) {
     return;
   }
@@ -1599,7 +1540,7 @@ void TAutoGreatPower::PlanAiDevelopmentActionsFromResourcePools(int unused) {
   int resourcePools[9] = {0};
   TMilitaryUnit* bestUnitByType[30] = {0};
 
-  CIterator unitIter(militaryUnitList44);
+  CIterator unitIter(militaryUnitList);
   for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(unitIter.Reset()); unitIter.More();
        unit = static_cast<TMilitaryUnit*>(unitIter.Advance())) {
     if (unit->CanUpgrade()) {
@@ -1616,7 +1557,7 @@ void TAutoGreatPower::PlanAiDevelopmentActionsFromResourcePools(int unused) {
   for (TMission* mission = static_cast<TMission*>(missionIter.Reset()); missionIter.More();
        mission = static_cast<TMission*>(missionIter.Advance())) {
     mission->AssertValid();
-    if (mission->flag10 == 0) {
+    if (mission->onHold == 0) {
       mission->AccumulateLack(resourcePools, true);
     }
   }
@@ -1634,9 +1575,8 @@ void TAutoGreatPower::PlanAiDevelopmentActionsFromResourcePools(int unused) {
     char selectedIsIndustry;
     char selectedIsUpgrade;
     float selectedWeightedCost;
-    if (!SelectBestCityDevelopmentFromResourcePools(nationSlot, resourcePools, bestUnitByType,
-                                                    &selectedIsIndustry, &selectedIsUpgrade,
-                                                    &selectedSlot, 0, &selectedWeightedCost)) {
+    if (!PickBestDevelopment(nationSlot, resourcePools, bestUnitByType, &selectedIsIndustry,
+                             &selectedIsUpgrade, &selectedSlot, 0, &selectedWeightedCost)) {
       return;
     }
 
@@ -1665,8 +1605,8 @@ void TAutoGreatPower::PlanAiDevelopmentActionsFromResourcePools(int unused) {
       developmentBudget -= static_cast<float>(actionCost);
 
       for (int resourceIndex = 0; resourceIndex < 4; ++resourceIndex) {
-        resourcePools[5 + resourceIndex] -= GetNormalizedIndustryActionResourceCostPercent(
-            resourceIndex, static_cast<short>(selectedSlot));
+        resourcePools[5 + resourceIndex] -=
+            GetIndustryCostPercent(resourceIndex, static_cast<short>(selectedSlot));
       }
     } else {
       if (applyAction) {
@@ -1680,7 +1620,7 @@ void TAutoGreatPower::PlanAiDevelopmentActionsFromResourcePools(int unused) {
       }
     }
   }
-  // Listing 0x004eb190 stores and decrements this float but never consumes its value.
+  // Retail stores and decrements this float but never consumes its value.
   (void)developmentBudget;
 }
 
@@ -1688,22 +1628,22 @@ void TAutoGreatPower::PlanAiDevelopmentActionsFromResourcePools(int unused) {
 short CompareMissionsByWeightedShortfall(TMission* left, TMission* right) {
   left->AssertValid();
   right->AssertValid();
-  if (left->state08 < right->state08) {
+  if (left->priority < right->priority) {
     return -1;
   }
 
   float leftShortfall = 1.0f - left->GetWeightedSatisfaction();
   if (0.0f <= leftShortfall) {
-    leftShortfall = left->importanceScore0c * leftShortfall;
+    leftShortfall = left->importanceScore * leftShortfall;
   } else {
-    leftShortfall = leftShortfall / left->importanceScore0c;
+    leftShortfall = leftShortfall / left->importanceScore;
   }
 
   float rightShortfall = 1.0f - right->GetWeightedSatisfaction();
   if (0.0f <= rightShortfall) {
-    rightShortfall = rightShortfall * right->importanceScore0c;
+    rightShortfall *= right->importanceScore;
   } else {
-    rightShortfall = rightShortfall / right->importanceScore0c;
+    rightShortfall = rightShortfall / right->importanceScore;
   }
 
   if (rightShortfall < leftShortfall) {
@@ -1716,18 +1656,17 @@ short CompareMissionsByWeightedShortfall(TMission* left, TMission* right) {
 }
 
 // FUNCTION: IMPERIALISM 0x004eb6b0
-void TAutoGreatPower::UpdateTrackedEntryEligibilityByClassMaskAndRatio(int unused) {
-  (void)unused;
-  missionQueue->SortBy(&CompareMissionOrderEntriesByMovementClassThenEfficiency, this);
+void TAutoGreatPower::UpdateMissionEligibility(int unused) {
+  missionQueue->SortBy(&CompareByMovementThenEfficiency, this);
 
-  TMission* nextByClass[4] = {nullptr, nullptr, nullptr, nullptr};
+  TMission* nextByClass[4] = {NULL, NULL, NULL, NULL};
   int availableClassMask = 3;
   {
     CIterator candidateIter(missionQueue);
     for (TMission* mission = static_cast<TMission*>(candidateIter.Reset()); candidateIter.More();
          mission = static_cast<TMission*>(candidateIter.Advance())) {
-      int classMask = static_cast<char>(mission->marker11);
-      if (mission->flag10 == 0 && classMask != 0) {
+      int classMask = mission->requiredForces;
+      if (mission->onHold == 0 && classMask != 0) {
         nextByClass[classMask] = mission;
       }
     }
@@ -1736,23 +1675,23 @@ void TAutoGreatPower::UpdateTrackedEntryEligibilityByClassMaskAndRatio(int unuse
   CIterator missionIter(missionQueue);
   for (TMission* mission = static_cast<TMission*>(missionIter.Reset()); missionIter.More();
        mission = static_cast<TMission*>(missionIter.Advance())) {
-    int classMask = static_cast<char>(mission->marker11);
+    int classMask = mission->requiredForces;
     if (nextByClass[classMask] == mission) {
-      nextByClass[classMask] = nullptr;
+      nextByClass[classMask] = NULL;
     }
 
     bool eligible =
-        classMask == 0 || (classMask & availableClassMask) == classMask || mission->state08 == 0;
+        classMask == 0 || (classMask & availableClassMask) == classMask || mission->priority == 0;
     if (eligible && (classMask & 1) != 0 && !mission->IsArmyMission()) {
       eligible = false;
     }
     if (eligible && classMask != 0) {
       TMission* nextMission = nextByClass[classMask];
-      if (nextMission != nullptr) {
+      if (nextMission != NULL) {
         float nextMissionRatio =
-            nextMission->importanceScore0c / nextMission->IndustrialCostOfNeeds();
-        float missionRatio = mission->importanceScore0c / mission->IndustrialCostOfNeeds();
-        if (missionRatio < nextMissionRatio * g_MissionEligibilityRatioMargin_006545f8) {
+            nextMission->importanceScore / nextMission->IndustrialCostOfNeeds();
+        float missionRatio = mission->importanceScore / mission->IndustrialCostOfNeeds();
+        if (missionRatio < nextMissionRatio * g_MissionEligibilityRatioMargin) {
           eligible = false;
         } else {
           availableClassMask &= ~classMask;
@@ -1768,16 +1707,14 @@ void TAutoGreatPower::UpdateTrackedEntryEligibilityByClassMaskAndRatio(int unuse
 namespace {
 
 inline float ComputeMissionRemainingPriorityScore(TMission* mission) {
-  float diff = g_MissionScoreOneConstant_006545d8 - mission->GetWeightedSatisfaction();
-  return (diff >= g_MissionDefaultScore_006545d0) ? diff * mission->importanceScore0c
-                                                  : diff / mission->importanceScore0c;
+  float diff = 1.0 - mission->GetWeightedSatisfaction();
+  return (diff >= 0.0f) ? diff * mission->importanceScore : diff / mission->importanceScore;
 }
 
 } // namespace
 
 // FUNCTION: IMPERIALISM 0x004eb8b0
 void TAutoGreatPower::AssignUnitsToMissions(int unused) {
-  (void)unused;
   {
     CIterator resetIter(missionQueue);
     for (TMission* entry = static_cast<TMission*>(resetIter.Reset()); resetIter.More();
@@ -1790,28 +1727,27 @@ void TAutoGreatPower::AssignUnitsToMissions(int unused) {
   float weightFractions[9];
   int total;
   for (;;) {
-    TMission* bestNavy = nullptr;
+    TMission* bestNavy = NULL;
     {
       CIterator navyIter(missionQueue);
       for (TMission* entry = static_cast<TMission*>(navyIter.Reset()); navyIter.More();
            entry = static_cast<TMission*>(navyIter.Advance())) {
         TMission* candidate = entry->GetNavyMission();
-        if (candidate == nullptr || candidate->flag10 != 0) {
+        if (candidate == NULL || candidate->onHold != 0) {
           continue;
         }
-        if (bestNavy == nullptr) {
+        if (bestNavy == NULL) {
           bestNavy = candidate;
           continue;
         }
         float candidateScore = ComputeMissionRemainingPriorityScore(candidate);
         float bestScore = ComputeMissionRemainingPriorityScore(bestNavy);
-        if (candidateScore > g_MissionScoreZeroThreshold_006545f0 &&
-            static_cast<char>(candidate->state08) < static_cast<char>(bestNavy->state08)) {
+        if (candidateScore > g_MissionScoreZeroThreshold &&
+            candidate->priority < bestNavy->priority) {
           bestNavy = candidate;
           continue;
         }
-        if (bestScore <= g_MissionScoreZeroThreshold_006545f0 ||
-            static_cast<char>(candidate->state08) <= static_cast<char>(bestNavy->state08)) {
+        if (bestScore <= g_MissionScoreZeroThreshold || candidate->priority <= bestNavy->priority) {
           float bestScore2 = ComputeMissionRemainingPriorityScore(bestNavy);
           float candidateScore2 = ComputeMissionRemainingPriorityScore(candidate);
           if (bestScore2 < candidateScore2) {
@@ -1821,7 +1757,7 @@ void TAutoGreatPower::AssignUnitsToMissions(int unused) {
       }
     }
 
-    if (bestNavy != nullptr) {
+    if (bestNavy != NULL) {
       for (int navyZeroIdx = 0; navyZeroIdx < 9; ++navyZeroIdx) {
         weights[navyZeroIdx] = 0;
       }
@@ -1831,51 +1767,51 @@ void TAutoGreatPower::AssignUnitsToMissions(int unused) {
             static_cast<float>(weights[navyWeightIdx]) / static_cast<float>(total);
       }
 
-      TShip* bestShip = nullptr;
+      TShip* bestShip = NULL;
       float bestShipScore = 0.0f;
-      for (TShip* shipNode = TShip::GetFirst(); shipNode != nullptr; shipNode = shipNode->next) {
-        if (shipNode->nation == nationSlot && shipNode->mission == nullptr) {
+      for (TShip* shipNode = TShip::GetFirst(); shipNode != NULL; shipNode = shipNode->next) {
+        if (shipNode->nation == nationSlot && shipNode->mission == NULL) {
           float score = bestNavy->FitnessOf(shipNode, weightFractions);
-          if (bestShip == nullptr || bestShipScore < score) {
+          if (bestShip == NULL || bestShipScore < score) {
             bestShipScore = score;
             bestShip = shipNode;
           }
         }
       }
 
-      if (bestShip != nullptr) {
+      if (bestShip != NULL) {
         bestNavy->AcceptReenforcement(bestShip, true);
         continue;
       }
     }
 
-    TMission* bestArmy = nullptr;
-    TMission* eligibleRunnerUp = nullptr;
+    TMission* bestArmy = NULL;
+    TMission* eligibleRunnerUp = NULL;
     {
       CIterator armyIter(missionQueue);
       for (TMission* entry = static_cast<TMission*>(armyIter.Reset()); armyIter.More();
            entry = static_cast<TMission*>(armyIter.Advance())) {
         TMission* candidate = entry->GetArmyMission();
-        if (candidate == nullptr || candidate->flag10 != 0) {
+        if (candidate == NULL || candidate->onHold != 0) {
           continue;
         }
         float candidateScore = ComputeMissionRemainingPriorityScore(candidate);
-        if (eligibleRunnerUp == nullptr && candidateScore > g_MissionScoreZeroThreshold_006545f0 &&
-            (candidate->marker11 & 1) != 0) {
+        if (eligibleRunnerUp == NULL && candidateScore > g_MissionScoreZeroThreshold &&
+            (candidate->requiredForces & 1) != 0) {
           eligibleRunnerUp = candidate;
         }
-        if (bestArmy == nullptr) {
+        if (bestArmy == NULL) {
           bestArmy = candidate;
           continue;
         }
         float bestArmyScore = ComputeMissionRemainingPriorityScore(bestArmy);
-        if (candidateScore > g_MissionScoreZeroThreshold_006545f0 &&
-            static_cast<char>(bestArmy->state08) > static_cast<char>(candidate->state08)) {
+        if (candidateScore > g_MissionScoreZeroThreshold &&
+            bestArmy->priority > candidate->priority) {
           bestArmy = candidate;
           continue;
         }
-        if (bestArmyScore > g_MissionScoreZeroThreshold_006545f0 &&
-            static_cast<char>(bestArmy->state08) < static_cast<char>(candidate->state08)) {
+        if (bestArmyScore > g_MissionScoreZeroThreshold &&
+            bestArmy->priority < candidate->priority) {
           continue;
         }
         if (bestArmyScore < candidateScore) {
@@ -1884,15 +1820,14 @@ void TAutoGreatPower::AssignUnitsToMissions(int unused) {
       }
     }
 
-    if (bestArmy == nullptr) {
+    if (bestArmy == NULL) {
       return;
     }
-    if (eligibleRunnerUp != nullptr &&
-        static_cast<char>(eligibleRunnerUp->state08) <= static_cast<char>(bestArmy->state08) &&
-        (bestArmy->marker11 & 1) == 0) {
-      float bestArmyRatio = bestArmy->importanceScore0c / bestArmy->IndustrialCostOfNeeds();
+    if (eligibleRunnerUp != NULL && eligibleRunnerUp->priority <= bestArmy->priority &&
+        (bestArmy->requiredForces & 1) == 0) {
+      float bestArmyRatio = bestArmy->importanceScore / bestArmy->IndustrialCostOfNeeds();
       float runnerUpRatio =
-          eligibleRunnerUp->importanceScore0c / eligibleRunnerUp->IndustrialCostOfNeeds();
+          eligibleRunnerUp->importanceScore / eligibleRunnerUp->IndustrialCostOfNeeds();
       if (bestArmyRatio < runnerUpRatio) {
         bestArmy = eligibleRunnerUp;
       }
@@ -1917,15 +1852,15 @@ void TAutoGreatPower::AssignUnitsToMissions(int unused) {
           static_cast<float>(weights[armyNormIdx]) / static_cast<float>(total);
     }
 
-    TMilitaryUnit* bestUnit = nullptr;
+    TMilitaryUnit* bestUnit = NULL;
     float bestUnitScore = 0.0f;
     {
-      CIterator unitIter(militaryUnitList44);
+      CIterator unitIter(militaryUnitList);
       for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(unitIter.Reset()); unitIter.More();
            unit = static_cast<TMilitaryUnit*>(unitIter.Advance())) {
-        if (unit->ownerMission == nullptr) {
+        if (unit->ownerMission == NULL) {
           float score = bestArmy->FitnessOf(unit, weightFractions);
-          if (bestUnit == nullptr || bestUnitScore < score) {
+          if (bestUnit == NULL || bestUnitScore < score) {
             bestUnitScore = score;
             bestUnit = unit;
           }
@@ -1933,7 +1868,7 @@ void TAutoGreatPower::AssignUnitsToMissions(int unused) {
       }
     }
 
-    if (bestUnit == nullptr) {
+    if (bestUnit == NULL) {
       return;
     }
     bestArmy->AcceptReenforcement(bestUnit, true);
@@ -1941,12 +1876,9 @@ void TAutoGreatPower::AssignUnitsToMissions(int unused) {
 }
 
 // FUNCTION: IMPERIALISM 0x00535b00
-bool SelectBestCityDevelopmentFromResourcePools(int nationSlot, int* resourcePools,
-                                                TMilitaryUnit** bestUnitByType,
-                                                char* selectedIsIndustry, char* selectedIsUpgrade,
-                                                int* selectedSlot, int unused,
-                                                float* selectedWeightedCost) {
-  (void)unused;
+bool PickBestDevelopment(int nationSlot, int* resourcePools, TMilitaryUnit** bestUnitByType,
+                         char* selectedIsIndustry, char* selectedIsUpgrade, int* selectedSlot,
+                         int unused, float* selectedWeightedCost) {
   *selectedSlot = -1;
   int resourceIndex = 0;
   while (resourceIndex < 9 && resourcePools[resourceIndex] <= 0) {
@@ -2030,9 +1962,8 @@ bool SelectBestCityDevelopmentFromResourcePools(int nationSlot, int* resourcePoo
     float weightedCost = 0.0f;
     for (int poolIndex = 0; poolIndex < 4; ++poolIndex) {
       if (resourcePools[5 + poolIndex] > 0) {
-        weightedCost += static_cast<float>(
-            GetNormalizedIndustryActionResourceCostPercent(poolIndex, industrySlot) *
-            resourcePools[5 + poolIndex]);
+        weightedCost += static_cast<float>(GetIndustryCostPercent(poolIndex, industrySlot) *
+                                           resourcePools[5 + poolIndex]);
       }
     }
     float score = weightedCost / static_cast<TAutoGreatPower*>(g_apNationStates[nationSlot])
@@ -2054,8 +1985,8 @@ bool SelectBestCityDevelopmentFromResourcePools(int nationSlot, int* resourcePoo
 
   if (*selectedIsIndustry != 0) {
     for (int poolIndex = 0; poolIndex < 4; ++poolIndex) {
-      resourcePools[5 + poolIndex] -= GetNormalizedIndustryActionResourceCostPercent(
-          poolIndex, static_cast<short>(*selectedSlot));
+      resourcePools[5 + poolIndex] -=
+          GetIndustryCostPercent(poolIndex, static_cast<short>(*selectedSlot));
     }
   } else {
     for (short poolIndex = 0; poolIndex < 5; ++poolIndex) {

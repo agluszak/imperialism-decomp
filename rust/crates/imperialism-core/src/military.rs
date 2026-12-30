@@ -55,6 +55,16 @@ impl GameState {
         self.missions.shift_insert(position, id, mission);
     }
 
+    /// TNavyMission::Free also retires its task force. Invasion missions
+    /// own their naval assignment through the beachhead.
+    pub(crate) fn remove_mission(&mut self, id: MissionId) {
+        if let Some(mission) = self.missions.shift_remove(&id)
+            && let Some(force) = mission.data.navy().and_then(|navy| navy.task_force)
+        {
+            self.free_task_force(force);
+        }
+    }
+
     pub(crate) fn army_unit_power(&self, nation: NationId) -> i32 {
         self.military_units
             .values()
@@ -218,7 +228,9 @@ impl GameState {
         let Some(capitol) = self.capitol_province(nation.nation()) else {
             return false;
         };
-        self.local_support_score(capitol) < self.cross_nation_support_score(capitol)
+        self.stationed_unit_scores(capitol)
+            .similarity(TACTICAL_COMPOSITION.baseline)
+            < self.cross_nation_support_score(capitol)
     }
 
     pub(crate) fn navy_capitol_threatened(&self, nation: MajorNationId) -> bool {
@@ -264,12 +276,12 @@ impl GameState {
         (score / 5000.0).to_bits()
     }
 
-    fn local_support_score(&self, province: ProvinceId) -> f32 {
+    pub(crate) fn stationed_unit_scores(&self, province: ProvinceId) -> ActionClassScores {
         let mut scores = ActionClassScores::default();
-        for unit in self.units_stationed_in(province) {
+        for unit in self.stationed_units(province) {
             accumulate_unit_priority(unit, &mut scores, 1.0, PROVINCE_UNIT_ORDER_WEIGHT);
         }
-        scores.similarity(TACTICAL_COMPOSITION.baseline)
+        scores
     }
 
     pub(crate) fn cross_nation_support_score(&self, province: ProvinceId) -> f32 {
@@ -296,7 +308,7 @@ impl GameState {
                 .adjacency()
                 .contains(&candidate)
             {
-                for unit in self.units_stationed_in(candidate) {
+                for unit in self.stationed_units(candidate) {
                     if !unit.unit_type.is_militia_category() {
                         accumulate_unit_priority(
                             unit,
@@ -307,7 +319,7 @@ impl GameState {
                     }
                 }
             } else if budget[candidate_major] > 0 && self.province_has_port(candidate) {
-                for unit in self.units_stationed_in(candidate) {
+                for unit in self.stationed_units(candidate) {
                     if unit.unit_type.is_militia_category() {
                         continue;
                     }
@@ -333,15 +345,6 @@ impl GameState {
             TACTICAL_COMPOSITION.fort_siege
         };
         scores.similarity(profile)
-    }
-
-    pub(crate) fn units_stationed_in(
-        &self,
-        province: ProvinceId,
-    ) -> impl Iterator<Item = &MilitaryUnitState> {
-        self.military_units
-            .values()
-            .filter(move |unit| unit.stationed_province() == Some(province))
     }
 
     pub(crate) fn invasion_capacity(&self, nation: NationId, province: ProvinceId) -> i32 {
@@ -442,11 +445,11 @@ pub(crate) const PROVINCE_UNIT_ORDER_WEIGHT: f32 = 33.0;
 /// armor, and support (sappers, engineers, generals).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ActionClassWeights {
-    infantry: i16,
-    cavalry: i16,
-    artillery: i16,
-    armor: i16,
-    support: i16,
+    pub(crate) infantry: i16,
+    pub(crate) cavalry: i16,
+    pub(crate) artillery: i16,
+    pub(crate) armor: i16,
+    pub(crate) support: i16,
 }
 
 impl ActionClassWeights {
@@ -489,15 +492,11 @@ pub(crate) const TACTICAL_COMPOSITION: TacticalCompositions = TacticalCompositio
 const NAVY_DISTRIBUTION_PROFILE: crate::navy_orders::NavyPriorityTable<i16> =
     crate::navy_orders::NavyPriorityTable::from_array([40, 40, 20, 0]);
 
-/// Per-unit-type `GetAttribute` record (`g_UnitTypeStatTable_0066EB88`).
+/// Scaled `GetAttribute` values from `g_UnitTypeStatTable_0066EB88`.
 /// The seventh retail short is unused (divisor 0) and omitted.
 #[derive(Clone, Copy)]
 struct UnitTypeStats {
-    infantry: i16,
-    cavalry: i16,
-    artillery: i16,
-    armor: i16,
-    support: i16,
+    classes: ActionClassWeights,
     dampen: i16,
 }
 
@@ -510,51 +509,22 @@ impl UnitTypeStats {
         support: i16,
         dampen: i16,
     ) -> Self {
+        // GetAttribute and GetTypeAttribute use signed 32-bit multiplication
+        // and division. Several late-game values exceed i16 when scaled by 100.
+        const fn scale(raw: i16, divisor: i32) -> i16 {
+            (raw as i32 * 100 / divisor) as i16
+        }
         Self {
-            infantry,
-            cavalry,
-            artillery,
-            armor,
-            support,
-            dampen,
+            classes: ActionClassWeights::new(
+                scale(infantry, 150),
+                scale(cavalry, 150),
+                scale(artillery, 65),
+                scale(armor, 75),
+                scale(support, 100),
+            ),
+            dampen: scale(dampen, 250),
         }
     }
-
-    fn class_costs(self) -> [i16; 5] {
-        let scaled = self.attributes();
-        [
-            scaled.infantry,
-            scaled.cavalry,
-            scaled.artillery,
-            scaled.armor,
-            scaled.support,
-        ]
-    }
-
-    fn attributes(self) -> ScaledUnitStats {
-        ScaledUnitStats {
-            infantry: scale_attribute(self.infantry, 150),
-            cavalry: scale_attribute(self.cavalry, 150),
-            artillery: scale_attribute(self.artillery, 65),
-            armor: scale_attribute(self.armor, 75),
-            support: scale_attribute(self.support, 100),
-            dampen: scale_attribute(self.dampen, 250),
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct ScaledUnitStats {
-    infantry: i16,
-    cavalry: i16,
-    artillery: i16,
-    armor: i16,
-    support: i16,
-    dampen: i16,
-}
-
-const fn scale_attribute(raw: i16, divisor: i16) -> i16 {
-    (raw * 100) / divisor
 }
 
 const UNIT_TYPE_STATS: MilitaryUnitTable<UnitTypeStats> = MilitaryUnitTable::from_array([
@@ -591,27 +561,12 @@ const UNIT_TYPE_STATS: MilitaryUnitTable<UnitTypeStats> = MilitaryUnitTable::fro
 ]);
 
 impl MilitaryUnitKind {
-    fn stats(self) -> UnitTypeStats {
-        UNIT_TYPE_STATS[self]
-    }
-
-    pub(crate) fn class_costs(self) -> [i16; 5] {
-        self.stats().class_costs()
-    }
-
-    pub(crate) fn tactical_attribute(self, class: TacticalCombatClass) -> i16 {
-        let stats = self.stats().attributes();
-        match class {
-            TacticalCombatClass::Infantry => stats.infantry,
-            TacticalCombatClass::Cavalry => stats.cavalry,
-            TacticalCombatClass::Artillery => stats.artillery,
-            TacticalCombatClass::Armor => stats.armor,
-            TacticalCombatClass::Support => stats.support,
-        }
+    pub(crate) fn class_weights(self) -> ActionClassWeights {
+        UNIT_TYPE_STATS[self].classes
     }
 }
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Serialize)]
 pub(crate) struct ActionClassScores {
     pub(crate) infantry: f32,
     pub(crate) cavalry: f32,
@@ -669,19 +624,31 @@ fn class_diff(component: f32, target: i16, sum: f32) -> f32 {
 pub(crate) fn accumulate_unit_priority(
     unit: &MilitaryUnitState,
     scores: &mut ActionClassScores,
-    mut scale: f32,
+    scale: f32,
     weight: f32,
 ) {
-    let stats = unit.unit_type().stats().attributes();
-    let quality = unit.experience();
-    let strength = unit.strength();
-    let dampen = 1.0 - f32::from(stats.dampen) * weight * -0.0001;
-    scale *= f32::from(strength) * 0.002 * (1.0 - f32::from(quality / 100) * -0.1);
-    scores.infantry += f32::from(strength) * 0.002 * f32::from(stats.infantry) * scale * dampen;
-    scores.cavalry += f32::from(stats.cavalry) * scale * dampen;
-    scores.artillery += f32::from(stats.artillery) * scale;
-    scores.armor += f32::from(stats.armor) * scale;
-    scores.support += f32::from(stats.support) * scale * dampen;
+    let UnitTypeStats {
+        classes: stats,
+        dampen,
+    } = UNIT_TYPE_STATS[unit.unit_type()];
+    // The retail code stores the two factors and each vector component as
+    // floats, but evaluates the products with double constants on the x87.
+    let strength = f64::from(unit.strength()) * 0.002;
+    let experience = 1.0 + f64::from(unit.experience() / 100) * 0.1;
+    let scale = f64::from((strength * experience * f64::from(scale)) as f32);
+    let dampen = f64::from((1.0 + f64::from(dampen) * f64::from(weight) * 0.0001) as f32);
+    let add = |score: &mut f32, attribute: i16, factor: f64| {
+        *score = (f64::from(*score) + f64::from(attribute) * factor) as f32;
+    };
+    add(
+        &mut scores.infantry,
+        stats.infantry,
+        strength * scale * dampen,
+    );
+    add(&mut scores.cavalry, stats.cavalry, scale * dampen);
+    add(&mut scores.artillery, stats.artillery, scale);
+    add(&mut scores.armor, stats.armor, scale);
+    add(&mut scores.support, stats.support, scale * dampen);
 }
 
 /// A ship in primary-list order. Runtime relationships use stable IDs; retail
@@ -775,8 +742,9 @@ pub enum TaskForceTarget {
     Province(ProvinceId),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[repr(i32)]
+#[serde(try_from = "i32", into = "i32")]
 pub enum TaskForceOrder {
     None = 0,
     Sail = 1,
@@ -789,9 +757,11 @@ pub enum TaskForceOrder {
     Evade = 9,
 }
 
-impl TaskForceOrder {
-    pub fn from_retail(value: i32) -> Self {
-        match value {
+impl TryFrom<i32> for TaskForceOrder {
+    type Error = &'static str;
+
+    fn try_from(value: i32) -> Result<Self, Self::Error> {
+        Ok(match value {
             0 => Self::None,
             1 => Self::Sail,
             3 => Self::Patrol,
@@ -801,52 +771,14 @@ impl TaskForceOrder {
             7 => Self::Escort,
             8 => Self::Repair,
             9 => Self::Evade,
-            _ => panic!("unrecovered task-force order {value}"),
-        }
-    }
-
-    pub const fn get(self) -> i32 {
-        match self {
-            Self::None => 0,
-            Self::Sail => 1,
-            Self::Patrol => 3,
-            Self::Transit => 4,
-            Self::Marines => 5,
-            Self::Blockade => 6,
-            Self::Escort => 7,
-            Self::Repair => 8,
-            Self::Evade => 9,
-        }
+            _ => return Err("unrecognized naval order"),
+        })
     }
 }
 
 impl From<TaskForceOrder> for i32 {
     fn from(order: TaskForceOrder) -> Self {
-        order.get()
-    }
-}
-
-impl From<i32> for TaskForceOrder {
-    fn from(value: i32) -> Self {
-        Self::from_retail(value)
-    }
-}
-
-impl Serialize for TaskForceOrder {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        self.get().serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for TaskForceOrder {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        i32::deserialize(deserializer).map(Self::from_retail)
+        order as i32
     }
 }
 
@@ -858,7 +790,7 @@ pub struct TaskForceState {
     pub location: OceanZoneId,
     pub nation: NationId,
     pub defeated: bool,
-    pub ingot_tile: i16,
+    pub order_marker: Option<TileId>,
     pub(crate) flagship: Option<ShipId>,
     pub(crate) ships: IndexMap<ShipId, bool>,
 }
@@ -871,7 +803,7 @@ impl TaskForceState {
         location: OceanZoneId,
         nation: NationId,
         defeated: bool,
-        ingot_tile: i16,
+        order_marker: Option<TileId>,
         ships: IndexMap<ShipId, bool>,
     ) -> Self {
         Self {
@@ -881,7 +813,7 @@ impl TaskForceState {
             location,
             nation,
             defeated,
-            ingot_tile,
+            order_marker,
             flagship: None,
             ships,
         }
@@ -972,6 +904,78 @@ pub enum MissionData {
         port_zone: OceanZoneId,
     },
     Beachhead(NavyMissionState),
+}
+
+impl MissionData {
+    pub(crate) fn navy(&self) -> Option<&NavyMissionState> {
+        match self {
+            Self::ControlSeaZone(navy)
+            | Self::Escort(navy)
+            | Self::ScatteredShips(navy)
+            | Self::Beachhead(navy) => Some(navy),
+            Self::BlockadePort { navy, .. } => Some(navy),
+            Self::Invade { beachhead, .. } => beachhead.as_ref(),
+            Self::AttackProvince(_) | Self::DefendProvince { .. } => None,
+        }
+    }
+
+    pub(crate) fn navy_mut(&mut self) -> Option<&mut NavyMissionState> {
+        match self {
+            Self::ControlSeaZone(navy)
+            | Self::Escort(navy)
+            | Self::ScatteredShips(navy)
+            | Self::Beachhead(navy) => Some(navy),
+            Self::BlockadePort { navy, .. } => Some(navy),
+            Self::Invade { beachhead, .. } => beachhead.as_mut(),
+            Self::AttackProvince(_) | Self::DefendProvince { .. } => None,
+        }
+    }
+
+    pub(crate) fn army(&self) -> Option<&ArmyMissionState> {
+        match self {
+            Self::AttackProvince(attack) | Self::Invade { attack, .. } => Some(&attack.army),
+            Self::DefendProvince { army, .. } => Some(army),
+            Self::ControlSeaZone(_)
+            | Self::Escort(_)
+            | Self::ScatteredShips(_)
+            | Self::BlockadePort { .. }
+            | Self::Beachhead(_) => None,
+        }
+    }
+
+    pub(crate) fn army_mut(&mut self) -> Option<&mut ArmyMissionState> {
+        match self {
+            Self::AttackProvince(attack) | Self::Invade { attack, .. } => Some(&mut attack.army),
+            Self::DefendProvince { army, .. } => Some(army),
+            Self::ControlSeaZone(_)
+            | Self::Escort(_)
+            | Self::ScatteredShips(_)
+            | Self::BlockadePort { .. }
+            | Self::Beachhead(_) => None,
+        }
+    }
+}
+
+impl GameState {
+    /// Casualties, detached troops and eliminated armies must leave both the
+    /// national roster and every assignment. Preserve surviving roster order.
+    pub(crate) fn remove_military_units_where(
+        &mut self,
+        remove: impl Fn(MilitaryUnitId, &MilitaryUnitState) -> bool,
+    ) {
+        let before = self.military_units.len();
+        self.military_units.retain(|&id, unit| !remove(id, unit));
+        if self.military_units.len() == before {
+            return;
+        }
+        for army in self
+            .missions
+            .values_mut()
+            .filter_map(|mission| mission.data.army_mut())
+        {
+            army.units.retain(|id| self.military_units.contains_key(id));
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

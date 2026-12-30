@@ -11,25 +11,25 @@
 #include <stdlib.h>
 
 // FUNCTION: IMPERIALISM 0x0059ed60
-TShip* TNavyTacUnit::GetSourceShip() {
-  return sourceShip34;
+TShip* TNavyTacUnit::GetRealShip() {
+  return sourceShip;
 }
 
 IMPLEMENT_DYNCREATE(TNavyTacUnit, TTacticalUnit)
 
 // FUNCTION: IMPERIALISM 0x005a6290
 void TNavyTacUnit::InitializeFromSourceShip(TShip* sourceShip) {
-  tileIndex8 = -2;
-  unitTypeC = g_anTacticalNavyUnitTypeByShipType_00669D80[sourceShip->type];
-  selectedFlag = 0;
-  state1c = 0;
-  actionPoints28 = GetBaseActionPoints();
-  aiStateCode2c = 0;
+  tileIndex = -2;
+  unitType = g_anTacticalNavyUnitTypeByShipType[sourceShip->type];
+  selectedFlag = false;
+  status = 0;
+  actionPoints = GetBaseActionPoints();
+  aiStateCode = 0;
   attackTarget = 0;
-  strength4 = sourceShip->strength;
+  strength = sourceShip->strength;
   secondaryCombatStrength = sourceShip->strength;
   int speed = sourceShip->GetSpeed();
-  sourceShip34 = sourceShip;
+  this->sourceShip = sourceShip;
   baseActionPoints = speed * 10;
 }
 
@@ -40,22 +40,22 @@ int TNavyTacUnit::GetBaseActionPoints() {
 
 // FUNCTION: IMPERIALISM 0x005a6330
 int TNavyTacUnit::GetUnitRange() {
-  return sourceShip34->GetRange();
+  return sourceShip->GetRange();
 }
 
 // FUNCTION: IMPERIALISM 0x005a6350
 float TNavyTacUnit::GetBaseAttackPower() {
-  return g_afTacticalNavyBaseAttackPowerByUnitType[unitTypeC];
+  return g_afTacticalNavyBaseAttackPowerByUnitType[unitType];
 }
 
 // FUNCTION: IMPERIALISM 0x005a6370
 float TNavyTacUnit::GetDamageScale() {
-  return g_afTacticalNavyDamageScaleByUnitType[unitTypeC];
+  return g_afTacticalNavyDamageScaleByUnitType[unitType];
 }
 
 // FUNCTION: IMPERIALISM 0x005a6390
 short TNavyTacUnit::GetSourceShipTypeDescriptorWord() {
-  return TShip::GetTypeHullPoints(sourceShip34->type);
+  return TShip::GetTypeHullPoints(sourceShip->type);
 }
 
 // FUNCTION: IMPERIALISM 0x005a63c0
@@ -67,16 +67,14 @@ void TNavyTacUnit::ApplyNavalDamage(float damageAmount, NavyTargeting targeting)
   switch (targeting) {
   case kNavyTargetingHull:
     secondaryCombatStrengthDelta = static_cast<int>(damageAmount);
-    strengthDelta = static_cast<int>(damageAmount * g_dNavyDamageSplitRatioA_00669f10);
+    strengthDelta = static_cast<int>(damageAmount * g_dNavyDamageSplitRatioA);
     break;
   case kNavyTargetingCrew:
-    secondaryCombatStrengthDelta =
-        static_cast<int>(damageAmount * g_dNavyDamageSplitRatioA_00669f10);
-    strengthDelta = static_cast<int>(damageAmount * g_dNavyDamageSplitRatioB_00669f18);
+    secondaryCombatStrengthDelta = static_cast<int>(damageAmount * g_dNavyDamageSplitRatioA);
+    strengthDelta = static_cast<int>(damageAmount * g_dNavyDamageSplitRatioB);
     break;
   case kNavyTargetingSail:
-    secondaryCombatStrengthDelta =
-        static_cast<int>(damageAmount * g_dNavyDamageSplitRatioA_00669f10);
+    secondaryCombatStrengthDelta = static_cast<int>(damageAmount * g_dNavyDamageSplitRatioA);
     strengthDelta = 0;
     if (static_cast<float>(rand() % 10) < damageAmount) {
       actionPointDelta = 10;
@@ -89,12 +87,12 @@ void TNavyTacUnit::ApplyNavalDamage(float damageAmount, NavyTargeting targeting)
     break;
   }
 
-  strength4 -= strengthDelta;
+  strength -= strengthDelta;
   secondaryCombatStrength -= secondaryCombatStrengthDelta;
   baseActionPoints -= actionPointDelta;
-  if (strength4 <= 0 || secondaryCombatStrength <= 0) {
-    strength4 = 0;
+  if (strength <= 0 || secondaryCombatStrength <= 0) {
+    strength = 0;
     secondaryCombatStrength = 0;
-    state1c = 3;
+    status = 3;
   }
 }

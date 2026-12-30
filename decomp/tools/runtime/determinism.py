@@ -38,6 +38,11 @@ def _without_volatile(value: object) -> object:
 
 def normalized_observation(result: dict) -> dict:
     """Retain semantic output while deleting timing, PID, and artifact noise."""
+    # Each launch publishes a different absolute path. Its checksum compares
+    # every byte of the capture, including fields outside the save checks.
+    if result.get("captures_sha256"):
+        result = result.copy()
+        result.pop("captures_path", None)
     return _without_volatile(result)  # type: ignore[return-value]
 
 

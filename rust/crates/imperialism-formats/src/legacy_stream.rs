@@ -1,29 +1,64 @@
 pub(crate) struct LegacyStream<'a> {
-    bytes: &'a [u8],
-    position: usize,
+    // Some(&[]) is a complete read to the end. None records a short read
+    // permanently, including one inside a fixed-size array initializer.
+    remaining: Option<&'a [u8]>,
+    pub(crate) save_version: u32,
 }
 
 impl<'a> LegacyStream<'a> {
     pub(crate) const fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, position: 0 }
+        Self {
+            remaining: Some(bytes),
+            save_version: crate::legacy_save::SAVE_FORMAT_VERSION,
+        }
     }
 
-    pub(crate) fn read_bytes(&mut self, length: usize) -> &'a [u8] {
-        let start = self.position;
-        self.position += length;
-        &self.bytes[start..self.position]
+    pub(crate) fn is_truncated(&self) -> bool {
+        self.remaining.is_none()
     }
 
+    /// Collection lengths come from the file. Bound allocation and iteration
+    /// before materializing any records, including after an earlier short read.
+    pub(crate) fn read_list_count(&mut self, minimum_bytes: usize) -> u32 {
+        let count = self.read_le_u32();
+        self.checked_count(count, minimum_bytes)
+    }
+
+    pub(crate) fn read_short_count(&mut self, minimum_bytes: usize) -> u32 {
+        let count = self.read_le_u16();
+        self.checked_count(u32::from(count), minimum_bytes)
+    }
+
+    fn checked_count(&mut self, count: u32, minimum_bytes: usize) -> u32 {
+        let available = self.remaining.unwrap_or_default().len();
+        if count != 0 && (minimum_bytes == 0 || count as usize > available / minimum_bytes) {
+            self.remaining = None;
+            return 0;
+        }
+        count
+    }
+
+    pub(crate) fn read_bytes(&mut self, length: usize) -> Option<&'a [u8]> {
+        let (bytes, rest) = self.remaining.take()?.split_at_checked(length)?;
+        self.remaining = Some(rest);
+        Some(bytes)
+    }
+
+    // Fixed-width fields can finish building their record after EOF. The
+    // enclosing decoder must discard it if is_truncated() is true.
     pub(crate) fn read_array<const N: usize>(&mut self) -> [u8; N] {
-        self.read_bytes(N).try_into().unwrap()
+        match self.read_bytes(N) {
+            Some(bytes) => bytes.try_into().expect("read_bytes returned N bytes"),
+            None => [0; N],
+        }
     }
 
     pub(crate) fn skip(&mut self, length: usize) {
-        self.read_bytes(length);
+        let _ = self.read_bytes(length);
     }
 
     pub(crate) fn read_u8(&mut self) -> u8 {
-        self.read_bytes(1)[0]
+        self.read_array::<1>()[0]
     }
 
     pub(crate) fn read_i8(&mut self) -> i8 {
@@ -67,7 +102,7 @@ impl<'a> LegacyStream<'a> {
                 self.read_le_u32() as usize
             }
         };
-        String::from_utf8_lossy(self.read_bytes(length)).into_owned()
+        crate::windows_1252::decode(self.read_bytes(length).unwrap_or_default())
     }
 }
 
@@ -129,32 +164,59 @@ impl LegacyWriter {
     }
 
     pub(crate) fn write_fixed_text(&mut self, text: &str, length: usize) {
-        let mut bytes = vec![0; length];
-        let encoded = text.as_bytes();
-        let copy = encoded.len().min(length);
-        bytes[..copy].copy_from_slice(&encoded[..copy]);
-        self.write_bytes(&bytes);
+        let end = self.bytes.len() + length;
+        self.bytes
+            .extend(crate::windows_1252::encode(text).take(length));
+        self.bytes.resize(end, 0);
     }
 
     pub(crate) fn write_mfc_string(&mut self, text: &str) {
-        let bytes = text.as_bytes();
-        if bytes.len() < usize::from(u8::MAX) {
-            self.write_u8(bytes.len() as u8);
-        } else if bytes.len() < usize::from(u16::MAX) {
+        let length = text.chars().count();
+        if length < usize::from(u8::MAX) {
+            self.write_u8(length as u8);
+        } else if length < usize::from(u16::MAX) {
             self.write_u8(u8::MAX);
-            self.write_le_u16(bytes.len() as u16);
+            self.write_le_u16(length as u16);
         } else {
             self.write_u8(u8::MAX);
             self.write_le_u16(u16::MAX);
-            self.write_le_u32(bytes.len() as u32);
+            self.write_le_u32(length as u32);
         }
-        self.write_bytes(bytes);
+        self.bytes.extend(crate::windows_1252::encode(text));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ansi_strings_use_retail_byte_counts_for_localized_names() {
+        let mut writer = LegacyWriter::new();
+        writer.write_fixed_text("Köln", 4);
+        writer.write_mfc_string("L’Haÿ");
+        let bytes = writer.into_bytes();
+        assert_eq!(&bytes, b"K\xf6ln\x05L\x92Ha\xff");
+        assert_eq!(LegacyStream::new(&bytes[4..]).read_mfc_string(), "L’Haÿ");
+    }
+
+    #[test]
+    fn list_counts_are_bounded_by_the_remaining_record_bytes() {
+        let mut valid = LegacyStream::new(&[2, 0, 0, 0, 1, 2, 3, 4]);
+        assert_eq!(valid.read_list_count(2), 2);
+        assert_eq!(valid.read_le_u32(), 0x04030201);
+        assert!(!valid.is_truncated());
+
+        let mut too_many = LegacyStream::new(&[0xff; 8]);
+        assert_eq!(too_many.read_list_count(4), 0);
+        assert!(too_many.is_truncated());
+        let mut too_short = LegacyStream::new(&[2, 0, 1, 2, 3]);
+        assert_eq!(too_short.read_short_count(2), 0);
+        assert!(too_short.is_truncated());
+        let mut zero_width = LegacyStream::new(&[1, 0, 0, 0]);
+        assert_eq!(zero_width.read_list_count(0), 0);
+        assert!(zero_width.is_truncated());
+    }
 
     #[test]
     fn reads_all_mfc_string_length_forms() {

@@ -10,9 +10,8 @@ TSortedByRelationshipList::TSortedByRelationshipList() : TSortedPtrList() {}
 
 // FUNCTION: IMPERIALISM 0x004ee5c0
 void TSortedByRelationshipList::ISortedByRelationshipList() {
-  recordSize14 = 4;
+  recordSize = 4;
 }
-
 
 // FUNCTION: IMPERIALISM 0x004ee5e0
 short TSortedByRelationshipList::Compare(void* a, void* b) {
@@ -24,5 +23,5 @@ short TSortedByRelationshipList::Compare(void* a, void* b) {
   if (aKey < bKey) {
     return -1;
   }
-  return static_cast<short>(rand() % 2 != 0 ? 1 : -1);
+  return rand() % 2 != 0 ? 1 : -1;
 }

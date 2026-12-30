@@ -1,4 +1,8 @@
+use crate::turn_flow::CouncilKind;
 use crate::*;
+
+mod status;
+pub use status::StatusMetric;
 
 const ARMY_POWER_WEIGHT: MilitaryUnitTable<i32> = MilitaryUnitTable::from_array([
     70, 137, 135, 164, 165, 211, 193, 300, 95, 243, 230, 265, 230, 275, 323, 549, 170, 450, 471,
@@ -52,8 +56,35 @@ impl GameState {
         self.council_comparative_power()[nation].commodity
     }
 
+    /// Votes for the chairman and counterpart in `TCouncilView::DisplayStats`:
+    /// candidates' provinces, their colonies, other powers, then other minors.
+    pub fn council_vote_counts(&self) -> [[i16; 4]; 2] {
+        let mut counts = [[0; 4]; 2];
+        let congress = self.diplomacy.congress;
+        let (Some(chairman), Some(counterpart)) = (congress.chairman, congress.counterpart) else {
+            return counts;
+        };
+        let candidates = [chairman.nation(), counterpart.nation()];
+        for province in ProvinceId::all() {
+            let Some(vote) = self.diplomacy.influence_sides[province] else {
+                continue;
+            };
+            let category = match self.map.provinces[province].owner() {
+                Some(owner) if candidates.contains(&owner) => 0,
+                Some(owner) if owner.get() >= MinorNationId::FIRST => match self.status_of(owner) {
+                    CountryStatus::ColonyOf(master) if candidates.contains(&master) => 1,
+                    _ => 3,
+                },
+                _ => 2,
+            };
+            counts[usize::from(vote == counterpart)][category] += 1;
+        }
+        counts
+    }
+
     /// Retail's decade-boundary Council of Governors ballot rebuild.
-    pub(crate) fn rebuild_council_ballot(&mut self, force_full_clear: bool) {
+    pub(crate) fn rebuild_council_ballot(&mut self, kind: CouncilKind) {
+        let force_full_clear = kind == CouncilKind::Final;
         if self.diplomacy.influence_thresholds.as_array()[0] == 0 {
             for province in ProvinceId::all() {
                 let Some(former) = self.map.provinces[province].former_owner() else {
@@ -138,7 +169,6 @@ impl GameState {
         let mut max_residual = 0;
         for province in ProvinceId::all() {
             let Some(owner) = self.map.provinces[province].owner() else {
-                self.diplomacy.influence_sides[province] = None;
                 continue;
             };
             owned += 1;
@@ -153,11 +183,13 @@ impl GameState {
                 vote_residual[province] = Some(0);
                 Some(counterpart)
             } else {
-                let former_major = self.map.provinces[province]
+                // Only provinces originally held by minors use diplomatic
+                // influence and the linked-tile bonuses. A missing former
+                // owner compares below the first minor in the signed field.
+                let former_minor = self.map.provinces[province]
                     .former_owner()
-                    .and_then(MajorNationId::from_nation)
-                    .is_some();
-                let (mut chairman_score, mut counterpart_score) = if former_major {
+                    .is_some_and(|former| former.get() >= MinorNationId::FIRST);
+                let (mut chairman_score, mut counterpart_score) = if !former_minor {
                     (
                         (power[chairman].military + power[chairman].commodity) / 2,
                         (power[counterpart].military + power[counterpart].commodity) / 2,
@@ -165,7 +197,7 @@ impl GameState {
                 } else {
                     (chairman_side[owner], counterpart_side[owner])
                 };
-                if owner.get() >= MinorNationId::FIRST {
+                if former_minor && owner.get() >= MinorNationId::FIRST {
                     for &tile in &self.map.provinces[province].linked_tiles {
                         if self.map[tile].secondary_owner_nation == Some(chairman) {
                             chairman_score += 2;
@@ -193,18 +225,16 @@ impl GameState {
             chairman_support += i16::from(side == Some(chairman));
             counterpart_support += i16::from(side == Some(counterpart));
         }
-        // Retail derives animation tiers after every vote. The tiers are transient,
-        // but the direct-winner dice are authoritative CRT RNG consumption.
+        // TDiplomacyMgr rolls in province order, after all residuals are known.
+        // The view must never reroll these when it replays the final results.
         for province in ProvinceId::all() {
-            match vote_residual[province] {
-                Some(0) => {
-                    let _tier = self.rng.next_crt_rand() % 15 + 1;
+            self.diplomacy.council_vote_tiers[province] = vote_residual[province].map(|residual| {
+                if residual == 0 {
+                    (self.rng.next_crt_rand() % 15 + 1) as i16
+                } else {
+                    max_residual - residual + 15
                 }
-                Some(residual) => {
-                    let _tier = i32::from(max_residual - residual + 15);
-                }
-                None => {}
-            }
+            });
         }
         self.diplomacy.congress.chairman_support = chairman_support;
         self.diplomacy.congress.counterpart_support = counterpart_support;
@@ -273,7 +303,7 @@ impl GameState {
                     relation_count += 1;
                 }
             }
-            rows[nation].relations = relation_sum / relation_count;
+            rows[nation].relations = relation_sum / relation_count.max(1);
             rows[nation].commodity = ManufacturedItem::ALL[4..]
                 .iter()
                 .map(|&item| self.nations.majors[&nation].city.orders.items[item].accumulated_value)
@@ -305,11 +335,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn direct_votes_consume_one_roll_each_in_province_order() {
+        let mut state = crate::test_support::game_state();
+        state.diplomacy.influence_thresholds = ProvinceTable::from_array([200; PROVINCE_COUNT]);
+        let mut empty = state.clone();
+        empty.rebuild_council_ballot(CouncilKind::Regular);
+
+        // A high threshold leaves only the nominees' own provinces voting.
+        for (index, nation) in MajorNationId::all().enumerate() {
+            state.map.provinces[ProvinceId::new(index as u16)].set_owner(Some(nation.nation()));
+        }
+        state.rebuild_council_ballot(CouncilKind::Regular);
+        let congress = state.diplomacy.congress;
+        assert_eq!(congress.chairman_support, 1);
+        assert_eq!(congress.counterpart_support, 1);
+        assert_eq!(congress.neutral_support, 5);
+        let mut expected = empty.rng;
+        for province in ProvinceId::all() {
+            let vote = state.diplomacy.influence_sides[province];
+            let tier = vote.map(|_| (expected.next_crt_rand() % 15 + 1) as i16);
+            assert_eq!(state.diplomacy.council_vote_tiers[province], tier);
+        }
+        assert_eq!(state.rng, expected);
+    }
+
+    #[test]
     fn forced_rebuild_clears_thresholds_and_resolves_a_tie_for_the_chairman() {
         let mut state = crate::test_support::game_state();
         state.diplomacy.influence_thresholds = ProvinceTable::from_array([12; PROVINCE_COUNT]);
 
-        state.rebuild_council_ballot(true);
+        state.turn.economic_turn = 400;
+        state.do_military_cleanup();
 
         assert!(
             state

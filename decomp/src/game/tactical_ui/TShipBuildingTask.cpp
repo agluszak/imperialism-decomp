@@ -1,3 +1,4 @@
+#include "game/resource_domain_types.h"
 #include "game/tactical_ui/TShipBuildingTask.h"
 #include "game/tactical_ui/TTaskList.h"
 
@@ -26,8 +27,8 @@ void TShipBuildingTask::IShipBuildingTask(short citySlotType, TCity* owner,
   if (citySlotType == 5) {
     remainingAttempts = 3;
   }
-  requestedShipType14 = requestedShipType;
-  waitingForShipOrderAdvance16 = 0;
+  this->requestedShipType = requestedShipType;
+  waitingForShipOrderAdvance = 0;
   remainingAttempts += 2;
   serializedTaskKind = 2;
 }
@@ -36,41 +37,41 @@ void TShipBuildingTask::IShipBuildingTask(short citySlotType, TCity* owner,
 bool TShipBuildingTask::Execute(TTaskList* taskList) {
   TShipOrder* shipOrder = ownerCity->shipOrderSlots[0];
 
-  if (waitingForShipOrderAdvance16 == 0) {
+  if (waitingForShipOrderAdvance == 0) {
     if (shipOrder->CanMakeProduct()) {
       if (remainingAttempts < 0) {
         remainingAttempts = 1;
       }
       ++remainingAttempts;
-      waitingForShipOrderAdvance16 = 1;
+      waitingForShipOrderAdvance = 1;
       return false;
     }
 
-    short deficits[0x17];
+    short deficits[23];
     memset(deficits, 0, sizeof(deficits));
-    deficits[8] = static_cast<short>(g_industryActionCostWeightResCode08[requestedShipType14] -
+    deficits[8] = static_cast<short>(g_industryActionCostWeightResCode08[requestedShipType] -
                                      shipOrder->trackingSlots[8]);
-    deficits[9] = static_cast<short>(g_industryActionCostWeightResCode09[requestedShipType14] -
+    deficits[9] = static_cast<short>(g_industryActionCostWeightResCode09[requestedShipType] -
                                      shipOrder->trackingSlots[9]);
-    deficits[0xb] = static_cast<short>(g_industryActionCostWeightResCode0B[requestedShipType14] -
-                                       shipOrder->trackingSlots[0xb]);
-    deficits[0x10] = static_cast<short>(g_industryActionCostWeightResCode10[requestedShipType14] -
-                                        shipOrder->trackingSlots[0x10]);
-    deficits[0xc] = static_cast<short>(g_industryActionCostWeightResCode0C[requestedShipType14] -
-                                       shipOrder->trackingSlots[0xc]);
-    deficits[3] = static_cast<short>(g_industryActionCostWeightResCode03[requestedShipType14] -
+    deficits[11] = static_cast<short>(g_industryActionCostWeightResCode0B[requestedShipType] -
+                                      shipOrder->trackingSlots[11]);
+    deficits[16] = static_cast<short>(g_industryActionCostWeightResCode10[requestedShipType] -
+                                      shipOrder->trackingSlots[16]);
+    deficits[12] = static_cast<short>(g_industryActionCostWeightResCode0C[requestedShipType] -
+                                      shipOrder->trackingSlots[12]);
+    deficits[3] = static_cast<short>(g_industryActionCostWeightResCode03[requestedShipType] -
                                      shipOrder->trackingSlots[3]);
 
-    for (short resource = 0; resource < 0x17; ++resource) {
+    for (short resource = 0; resource < kResourceKindCount; ++resource) {
       short deficit = deficits[resource];
       if (deficit > 0) {
-        short available = ownerCity->CityStockByType(resource);
+        short available = ownerCity->stockByType[resource];
         if (available > 0) {
           short consumed = deficit;
           if (available < deficit) {
             consumed = available;
           }
-          ownerCity->CityStockByType(resource) = static_cast<short>(available - consumed);
+          ownerCity->stockByType[resource] = static_cast<short>(available - consumed);
           ownerCity->VerifyStocks();
           shipOrder->trackingSlots[resource] =
               static_cast<short>(shipOrder->trackingSlots[resource] + consumed);
@@ -80,7 +81,7 @@ bool TShipBuildingTask::Execute(TTaskList* taskList) {
     }
 
     if (alreadyQueuedFlag == 0) {
-      for (short resource = 0; resource < 0x17; ++resource) {
+      for (short resource = 0; resource < kResourceKindCount; ++resource) {
         short deficit = deficits[resource];
         if (deficit > 0) {
           TCityTask* task = new TCityTask();
@@ -100,7 +101,7 @@ bool TShipBuildingTask::Execute(TTaskList* taskList) {
       alreadyQueuedFlag = 1;
       return false;
     }
-  } else if (shipOrder->resourceTypeIndex != requestedShipType14) {
+  } else if (shipOrder->resourceTypeIndex != requestedShipType) {
     return true;
   }
 
@@ -116,17 +117,13 @@ void TShipBuildingTask::WriteTo(TStream* stream) {
   stream->WriteBytes(&remainingAttempts, 2);
   stream->WriteBytes(&requestedAmount, 2);
   stream->WriteBytes(&alreadyQueuedFlag, 2);
-  stream->WriteBytes(&requestedShipType14, 2);
-  stream->WriteBytes(&waitingForShipOrderAdvance16, 2);
+  stream->WriteBytes(&requestedShipType, 2);
+  stream->WriteBytes(&waitingForShipOrderAdvance, 2);
 }
 
 // FUNCTION: IMPERIALISM 0x005aea70
 void TShipBuildingTask::ReadFrom(TStream* stream) {
-  TObject::ReadFrom(stream);
-  stream->ReadBytes(&citySlotIndex, 2);
-  stream->ReadBytes(&remainingAttempts, 2);
-  stream->ReadBytes(&requestedAmount, 2);
-  stream->ReadBytes(&alreadyQueuedFlag, 2);
-  stream->ReadBytes(&requestedShipType14, 2);
-  stream->ReadBytes(&waitingForShipOrderAdvance16, 2);
+  TCityTask::ReadFrom(stream);
+  stream->ReadBytes(&requestedShipType, 2);
+  stream->ReadBytes(&waitingForShipOrderAdvance, 2);
 }

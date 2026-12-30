@@ -26,10 +26,10 @@ void TNavyToolbarCluster::DoEvent(int commandId, TEventHandler* sourceHandler, T
   if (commandId == 0xc) {
     unsigned int idx = sourceHandler->controlTag - kControlTagAgr0;
     if (idx < 3) {
-      TView* main = GetWindow()->ResolveControlByTag(kControlTagMain);
+      TView* main = GetWindow()->FindSubView(kControlTagMain);
       main->AssertValid();
       TTaskForce* order = GetActiveMapOrderEntry();
-      if (order != nullptr) {
+      if (order != NULL) {
         order->SetAggression(idx);
       }
     }
@@ -39,14 +39,14 @@ void TNavyToolbarCluster::DoEvent(int commandId, TEventHandler* sourceHandler, T
     case kControlTagDfnd:
     case kControlTagDone: {
       TTaskForce* order = GetActiveMapOrderEntry();
-      if (order != nullptr) {
+      if (order != NULL) {
         order->DropShips(tag == kControlTagDone);
       }
-      g_pViewMgr->mapUberPictureF0->CycleMapInteractionSelectionAfterHandledClick();
+      g_pViewMgr->mapUberPicture->CycleSelection();
       break;
     }
     case kControlTagNext:
-      g_pViewMgr->mapUberPictureF0->CycleMapInteractionSelectionAfterHandledClick();
+      g_pViewMgr->mapUberPicture->CycleSelection();
       break;
     case kControlTagBomb:
       if ((GetAsyncKeyState(0x11) & 0x8000) == 0) {
@@ -63,12 +63,12 @@ void TNavyToolbarCluster::DoEvent(int commandId, TEventHandler* sourceHandler, T
 }
 
 // FUNCTION: IMPERIALISM 0x005696d0
-char TNavyToolbarCluster::IsTradeControlAtMinimum() {
-  return 1;
+bool TNavyToolbarCluster::IsTradeControlAtMinimum() {
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x005696f0
-void TNavyToolbarCluster::SetSelectedChildTagAndRefresh(int childTag) {
+void TNavyToolbarCluster::SetCurrentChoice(int childTag) {
   CSubViewIterator iterator(this);
   TView* selectedChild = 0;
   TView* child = iterator.FirstSubView();
@@ -84,7 +84,7 @@ void TNavyToolbarCluster::SetSelectedChildTagAndRefresh(int childTag) {
 
   selectedChildTag = childTag;
   if (selectedChild != 0) {
-    TView* oceanDialog = GetWindow()->ResolveControlByTag(kControlTagDOOG); // 'DOOG'
+    TView* oceanDialog = GetWindow()->FindSubView(kControlTagDOOG); // 'DOOG'
     oceanDialog->AssertValid();
     oceanDialog->DoEvent(0xc, selectedChild, 0);
   }

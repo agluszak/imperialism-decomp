@@ -6,6 +6,7 @@
 #include "game/city_ui/TCountry.h"
 #include "game/globals/shared_globals.h"
 #include "game/globals/gfx_globals.h"
+#include "game/military_ui/TDiplomacyMgr.h"
 #include "game/nation/TAutoGreatPower.h"
 #include "game/nation/TGreatPower.h"
 #include "game/resource_domain_types.h"
@@ -94,9 +95,9 @@ RuntimeActionResult RunRecallTradeBids(NativeTransition& transition) {
     nation->rememberedTradeOffersByResource[resource] = 0;
     nation->itemPotentials[resource] = 9;
   }
-  city->CityStockByType(kResourceCotton) = 3;
-  city->CityStockByType(kResourceWool) = 4;
-  city->CityStockByType(kResourceTimber) = 5;
+  city->stockByType[kResourceCotton] = 3;
+  city->stockByType[kResourceWool] = 4;
+  city->stockByType[kResourceTimber] = 5;
   nation->rememberedTradeOffersByResource[kResourceCotton] = 7;
   nation->rememberedTradeOffersByResource[kResourceWool] = -1;
   nation->rememberedTradeOffersByResource[kResourceTimber] = 2;
@@ -155,19 +156,19 @@ RuntimeActionResult RunPlayerTradePhaseReset(NativeTransition& transition) {
   TGreatPower* nation = ActiveNation();
   TCity* city = nation->city;
   for (int slot = 0; slot < kIndustryActionSlotCount; ++slot) {
-    city->orderCountByType5c[slot] = 0;
+    city->orderCountByType[slot] = 0;
   }
-  city->orderCountByType5c[1] = 2;
-  city->orderCountByType5c[5] = 1;
-  city->orderCountByType5c[10] = 1;
+  city->orderCountByType[1] = 2;
+  city->orderCountByType[5] = 1;
+  city->orderCountByType[10] = 1;
 
   for (int resource = 0; resource < kResourceKindCount; ++resource) {
     nation->rememberedTradeOffersByResource[resource] = 0;
     nation->itemPotentials[resource] = 9;
   }
-  city->CityStockByType(kResourceCotton) = 3;
-  city->CityStockByType(kResourceWool) = 4;
-  city->CityStockByType(kResourceTimber) = 5;
+  city->stockByType[kResourceCotton] = 3;
+  city->stockByType[kResourceWool] = 4;
+  city->stockByType[kResourceTimber] = 5;
   nation->rememberedTradeOffersByResource[kResourceCotton] = 7;
   nation->rememberedTradeOffersByResource[kResourceWool] = -1;
   nation->rememberedTradeOffersByResource[kResourceTimber] = 2;
@@ -177,7 +178,7 @@ RuntimeActionResult RunPlayerTradePhaseReset(NativeTransition& transition) {
   nation->budgetPoolDelta = -140;
   nation->merchantCapacity = 19;
   nation->availableMerchantCapacity = 7;
-  nation->AddAmountToAidAllocationMatrixCellAndTotal(37, kResourceSteel, kMinorNationFirstSlot);
+  nation->AddOverseasProfitFrom(37, kResourceSteel, kMinorNationFirstSlot);
 
   JsonObject args;
   args.Set("nation", static_cast<int>(ActiveNationSlot()));
@@ -194,11 +195,11 @@ RuntimeActionResult RunTradeCapacityRefresh(NativeTransition& transition) {
   TGreatPower* nation = ActiveNation();
   TCity* city = nation->city;
   for (int slot = 0; slot < kIndustryActionSlotCount; ++slot) {
-    city->orderCountByType5c[slot] = 0;
+    city->orderCountByType[slot] = 0;
   }
-  city->orderCountByType5c[1] = 2;
-  city->orderCountByType5c[5] = 1;
-  city->orderCountByType5c[10] = 1;
+  city->orderCountByType[1] = 2;
+  city->orderCountByType[5] = 1;
+  city->orderCountByType[10] = 1;
 
   JsonObject args;
   args.Set("nation", static_cast<int>(ActiveNationSlot()));
@@ -207,7 +208,7 @@ RuntimeActionResult RunTradeCapacityRefresh(NativeTransition& transition) {
     return started;
   }
 
-  nation->RecomputeDiplomacyAidBudgetScoreFromResourceWeights();
+  nation->ComputeAidBudget();
   return transition.Finish();
 }
 
@@ -313,7 +314,7 @@ RuntimeActionResult RunTradePolicySet(NativeTransition& transition) {
   const short kBoycottPolicy = 300;
   TGreatPower* nation = ActiveNation();
 
-  nation->SetDiplomacyGrantEntryForTargetAndUpdateTreasury(targetNationSlot, grantAmount);
+  nation->SetGrantPolicyTo(targetNationSlot, grantAmount);
 
   JsonObject args;
   args.Set("nation", static_cast<int>(sourceNationSlot));
@@ -333,8 +334,8 @@ RuntimeActionResult RunTradePolicyStep(NativeTransition& transition) {
   const NationSlot targetNationSlot = sourceNationSlot == 0 ? 1 : 0;
   TGreatPower* nation = ActiveNation();
 
-  nation->needLevelByNation[targetNationSlot] = 75;
-  nation->treasuryValue10 = 10001;
+  nation->tradePolicyByNation[targetNationSlot] = 75;
+  nation->treasuryValue = 10001;
 
   JsonObject args;
   args.Set("source", static_cast<int>(sourceNationSlot));
@@ -344,7 +345,7 @@ RuntimeActionResult RunTradePolicyStep(NativeTransition& transition) {
     return started;
   }
 
-  nation->DecrementNeedLevelByNationStep(targetNationSlot);
+  nation->ImproveTradePolicyTo(targetNationSlot);
   return transition.Finish();
 }
 
@@ -352,28 +353,28 @@ namespace {
 
 void SeedMerchantCapacity(TCity* city) {
   for (int slot = 0; slot < kIndustryActionSlotCount; ++slot) {
-    city->orderCountByType5c[slot] = 0;
+    city->orderCountByType[slot] = 0;
   }
-  city->orderCountByType5c[1] = 2;
-  city->orderCountByType5c[5] = 1;
-  city->orderCountByType5c[10] = 1;
+  city->orderCountByType[1] = 2;
+  city->orderCountByType[5] = 1;
+  city->orderCountByType[10] = 1;
 }
 
 void SeedTradeableStocks(TGreatPower* nation) {
   TCity* city = nation->city;
-  city->CityStockByType(kResourceCotton) = 8;
-  city->CityStockByType(kResourceWool) = 8;
-  city->CityStockByType(kResourceTimber) = 12;
-  city->CityStockByType(kResourceCoal) = 10;
-  city->CityStockByType(kResourceIron) = 10;
-  city->CityStockByType(kResourceHorses) = 4;
-  city->CityStockByType(kResourceOil) = 6;
-  city->CityStockByType(kResourceFood) = 16;
-  city->CityStockByType(kResourceClothing) = 10;
-  city->CityStockByType(kResourceFurniture) = 8;
-  city->CityStockByType(kResourceHardware) = 8;
-  city->CityStockByType(kResourceArms) = 6;
-  nation->treasuryValue10 = 20000;
+  city->stockByType[kResourceCotton] = 8;
+  city->stockByType[kResourceWool] = 8;
+  city->stockByType[kResourceTimber] = 12;
+  city->stockByType[kResourceCoal] = 10;
+  city->stockByType[kResourceIron] = 10;
+  city->stockByType[kResourceHorses] = 4;
+  city->stockByType[kResourceOil] = 6;
+  city->stockByType[kResourceFood] = 16;
+  city->stockByType[kResourceClothing] = 10;
+  city->stockByType[kResourceFurniture] = 8;
+  city->stockByType[kResourceHardware] = 8;
+  city->stockByType[kResourceArms] = 6;
+  nation->treasuryValue = 20000;
 }
 
 void SeedHumanTradeOrders(TGreatPower* nation, bool buyClothing) {
@@ -399,7 +400,7 @@ void DrainRankedDealsWithHumanAutoAccept() {
   short next = 0;
   do {
     short i = tradeManager->categoryRows[0].dealCategoryOrderIndex;
-    short idx = g_aTradeDealCategoryOrder_0066D810[i];
+    short idx = g_aTradeDealCategoryOrder[i];
     TDealList* list = tradeManager->categoryRankLists[idx];
     if (list->GetSize() != 0) {
       break;
@@ -410,7 +411,7 @@ void DrainRankedDealsWithHumanAutoAccept() {
 
   while (tradeManager->categoryRows[0].dealCategoryOrderIndex <= 0x10) {
     short dispatchIdx =
-        g_aTradeDealCategoryOrder_0066D810[tradeManager->categoryRows[0].dealCategoryOrderIndex];
+        g_aTradeDealCategoryOrder[tradeManager->categoryRows[0].dealCategoryOrderIndex];
     TDealList* list = tradeManager->categoryRankLists[dispatchIdx];
     TradeDealEntry* entry = static_cast<TradeDealEntry*>(
         list->GetPtrListEntryByOneBasedIndex(tradeManager->categoryRows[0].dealEntryOrdinal));
@@ -433,10 +434,10 @@ void DrainRankedDealsWithHumanAutoAccept() {
           buyer->StillBuyingItem(dispatchIdx)) {
         tradeManager->SetDealResults(entry->sourceNationSlot, entry->targetNationSlot,
                                      static_cast<short>(transfer),
-                                     static_cast<short>(entry->dispatchScore08), dispatchIdx, 0, 0);
+                                     static_cast<short>(entry->dispatchScore), dispatchIdx, 0, 0);
       } else {
         buyer->ReplyToTradeOffer(entry->targetNationSlot, static_cast<short>(transfer),
-                                 static_cast<short>(entry->dispatchScore08), dispatchIdx);
+                                 static_cast<short>(entry->dispatchScore), dispatchIdx);
       }
     }
 
@@ -447,11 +448,10 @@ void DrainRankedDealsWithHumanAutoAccept() {
         if (tradeManager->categoryRows[0].dealCategoryOrderIndex > 0x10) {
           break;
         }
-      } while (
-          tradeManager
-              ->categoryRankLists[g_aTradeDealCategoryOrder_0066D810[tradeManager->categoryRows[0]
-                                                                         .dealCategoryOrderIndex]]
-              ->GetSize() == 0);
+      } while (tradeManager
+                   ->categoryRankLists[g_aTradeDealCategoryOrder[tradeManager->categoryRows[0]
+                                                                     .dealCategoryOrderIndex]]
+                   ->GetSize() == 0);
       tradeManager->categoryRows[0].dealEntryOrdinal = 1;
     }
   }
@@ -492,8 +492,8 @@ void ExecuteDoTradeWithoutPhaseAdvance() {
     }
   }
 
-  g_pTradeMgr->ResetNationMetricRowsAndClearCategoryRankLists();
-  g_pTradeMgr->RunNationUpdatePassesAndResetTransitionFlags();
+  g_pTradeMgr->ResetTradeRows();
+  g_pTradeMgr->StartTradePhase();
   g_pTradeMgr->SetMinorsTradeBids();
   g_pTradeMgr->TallyTradeBids();
   g_pTradeMgr->CalculateNewWorldPrices();
@@ -566,6 +566,10 @@ RuntimeActionResult RunTradeTurnStop(NativeTransition& transition) {
     }
     SeedMerchantCapacity(major->city);
     SeedTradeableStocks(major);
+    // Rank the human buyer ahead of the minors that would buy out the clothing supply.
+    if (major != nation) {
+      g_pDiplomacyTurnStateManager->SetRelationship(ActiveNationSlot(), slot, 255);
+    }
   }
   SeedHumanTradeOrders(nation, true);
   g_pSimMgr->turnStateCode = kGamePhaseTrade;
@@ -578,12 +582,13 @@ RuntimeActionResult RunTradeTurnStop(NativeTransition& transition) {
   g_pSimMgr->AdvanceGlobalTurnStateMachine();
 
   TView* activeDialog = g_pDisplayMgr->activeDialog;
-  TOfferDeskPicture* sheet = activeDialog == 0
-                                 ? 0
-                                 : static_cast<TOfferDeskPicture*>(
-                                       activeDialog->ResolveControlByTag(kControlTagMain));
-  if (sheet == 0 || sheet->respondingNationSlot < 0) {
-    return RuntimeActionResult::Failure("trade phase did not pose an Offer Sheet");
+  TView* main = activeDialog == 0 ? 0 : activeDialog->FindSubView(kControlTagMain);
+  if (main == 0 || !main->IsKindOf(RUNTIME_CLASS(TOfferDeskPicture))) {
+    return RuntimeActionResult::Failure("trade phase did not open an Offer Sheet");
+  }
+  TOfferDeskPicture* sheet = static_cast<TOfferDeskPicture*>(main);
+  if (sheet->respondingNationSlot != ActiveNationSlot() || sheet->proposedAmount <= 0) {
+    return RuntimeActionResult::Failure("trade phase did not pose an offer to the player");
   }
   JsonObject result;
   result.Set("stop", "trade_offer");
@@ -595,18 +600,18 @@ RuntimeActionResult RunTradeTurnStop(NativeTransition& transition) {
   result.Set("amount", sheet->proposedAmount);
   result.Set("price", sheet->maxAmount);
   result.Set("commodity", sheet->commodityType);
-  short dispatchIdx = g_aTradeDealCategoryOrder_0066D810[0];
+  short dispatchIdx = g_aTradeDealCategoryOrder[0];
   TDealList* deals = g_pTradeMgr->categoryRankLists[dispatchIdx];
   JsonArray dealRows;
   for (int ordinal = 1; ordinal <= deals->GetSize(); ++ordinal) {
-    TradeDealEntry* deal = static_cast<TradeDealEntry*>(
-        deals->GetPtrListEntryByOneBasedIndex(ordinal));
+    TradeDealEntry* deal =
+        static_cast<TradeDealEntry*>(deals->GetPtrListEntryByOneBasedIndex(ordinal));
     JsonObject row;
     row.Set("source", deal->sourceNationSlot);
     row.Set("target", deal->targetNationSlot);
-    row.Set("delta", deal->relationDelta04);
+    row.Set("delta", deal->relationDelta);
     row.Set("standing", deal->relationStanding);
-    row.Set("score", deal->dispatchScore08);
+    row.Set("score", deal->dispatchScore);
     dealRows.Add(row.Release());
   }
   result.Set("deals", dealRows.Release());

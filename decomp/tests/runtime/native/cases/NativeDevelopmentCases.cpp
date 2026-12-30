@@ -19,10 +19,9 @@ namespace {
 
 bool FindUnoccupiedRailSection(StrategicTileIndex* sourceTile,
                                StrategicTileIndex* destinationTile) {
-  for (StrategicTileIndex candidate = 0; candidate < 0x1950; ++candidate) {
+  for (StrategicTileIndex candidate = 0; candidate < kStrategicTileCount; ++candidate) {
     const TTerrainStateRecord& source = g_pGlobalMapState->terrainStateTable[candidate];
-    if (source.firstCivilianOrder20 != 0 || source.adjacencyBits06 != 0 ||
-        source.railFlags != 0) {
+    if (source.firstCivilianOrder != 0 || source.adjacencyBits != 0 || source.railFlags != 0) {
       continue;
     }
 
@@ -33,7 +32,7 @@ bool FindUnoccupiedRailSection(StrategicTileIndex* sourceTile,
     }
 
     const TTerrainStateRecord& destination = g_pGlobalMapState->terrainStateTable[neighbor];
-    if (destination.firstCivilianOrder20 == 0 && destination.adjacencyBits06 == 0 &&
+    if (destination.firstCivilianOrder == 0 && destination.adjacencyBits == 0 &&
         destination.railFlags == 0) {
       *sourceTile = candidate;
       *destinationTile = neighbor;
@@ -50,15 +49,15 @@ bool TerrainAllowsStartingRail(StrategicTerrainKind kind) {
 
 bool FindIssuableRailSection(NationSlot nationSlot, StrategicTileIndex* sourceTile,
                              StrategicTileIndex* destinationTile) {
-  for (StrategicTileIndex candidate = 0; candidate < 0x1950; ++candidate) {
+  for (StrategicTileIndex candidate = 0; candidate < kStrategicTileCount; ++candidate) {
     short column = candidate % 0x6c;
     if (column < 2 || column > 0x69) {
       continue;
     }
 
     const TTerrainStateRecord& source = g_pGlobalMapState->terrainStateTable[candidate];
-    if (source.ownerNationTag04 != nationSlot || source.firstCivilianOrder20 != 0 ||
-        source.adjacencyBits06 != 0 || source.railFlags != 0 ||
+    if (source.ownerNationTag != nationSlot || source.firstCivilianOrder != 0 ||
+        source.adjacencyBits != 0 || source.railFlags != 0 ||
         !TerrainAllowsStartingRail(source.GetTerrainKind())) {
       continue;
     }
@@ -70,8 +69,8 @@ bool FindIssuableRailSection(NationSlot nationSlot, StrategicTileIndex* sourceTi
     }
 
     const TTerrainStateRecord& destination = g_pGlobalMapState->terrainStateTable[neighbor];
-    if (destination.ownerNationTag04 == nationSlot && destination.firstCivilianOrder20 == 0 &&
-        destination.adjacencyBits06 == 0 && destination.railFlags == 0 &&
+    if (destination.ownerNationTag == nationSlot && destination.firstCivilianOrder == 0 &&
+        destination.adjacencyBits == 0 && destination.railFlags == 0 &&
         TerrainAllowsStartingRail(destination.GetTerrainKind())) {
       *sourceTile = candidate;
       *destinationTile = neighbor;
@@ -82,8 +81,8 @@ bool FindIssuableRailSection(NationSlot nationSlot, StrategicTileIndex* sourceTi
 }
 
 bool FindUnoccupiedTile(StrategicTileIndex* tileIndex) {
-  for (StrategicTileIndex candidate = 0; candidate < 0x1950; ++candidate) {
-    if (g_pGlobalMapState->terrainStateTable[candidate].firstCivilianOrder20 == 0) {
+  for (StrategicTileIndex candidate = 0; candidate < kStrategicTileCount; ++candidate) {
+    if (g_pGlobalMapState->terrainStateTable[candidate].firstCivilianOrder == 0) {
       *tileIndex = candidate;
       return true;
     }
@@ -92,16 +91,16 @@ bool FindUnoccupiedTile(StrategicTileIndex* tileIndex) {
 }
 
 bool FindUnoccupiedProvinceTile(StrategicTileIndex* tileIndex) {
-  for (StrategicTileIndex candidate = 0; candidate < 0x1950; ++candidate) {
+  for (StrategicTileIndex candidate = 0; candidate < kStrategicTileCount; ++candidate) {
     const TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[candidate];
-    if (tile.firstCivilianOrder20 != 0) {
+    if (tile.firstCivilianOrder != 0) {
       continue;
     }
     short province = tile.cityRecordIndex;
     if (province < 0 || province >= 0x180) {
       continue;
     }
-    if (g_pGlobalMapState->cityScoreTable[province].cityTileIndex04 < 0) {
+    if (g_pGlobalMapState->cityScoreTable[province].cityTileIndex < 0) {
       continue;
     }
     *tileIndex = candidate;
@@ -112,15 +111,15 @@ bool FindUnoccupiedProvinceTile(StrategicTileIndex* tileIndex) {
 
 bool FindOwnedConstructionTile(NationSlot nationSlot, unsigned short requiredFlags,
                                unsigned short forbiddenFlags, StrategicTileIndex* tileIndex) {
-  for (StrategicTileIndex candidate = 0; candidate < 0x1950; ++candidate) {
+  for (StrategicTileIndex candidate = 0; candidate < kStrategicTileCount; ++candidate) {
     const TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[candidate];
-    if (tile.firstCivilianOrder20 != 0 || tile.ownerNationTag04 != nationSlot) {
+    if (tile.firstCivilianOrder != 0 || tile.ownerNationTag != nationSlot) {
       continue;
     }
-    if ((tile.activeFlags1c & requiredFlags) != requiredFlags) {
+    if ((tile.activeFlags & requiredFlags) != requiredFlags) {
       continue;
     }
-    if ((tile.activeFlags1c & forbiddenFlags) != 0) {
+    if ((tile.activeFlags & forbiddenFlags) != 0) {
       continue;
     }
     *tileIndex = candidate;
@@ -131,12 +130,12 @@ bool FindOwnedConstructionTile(NationSlot nationSlot, unsigned short requiredFla
 
 bool FindOwnedCoastalConstructionTile(NationSlot nationSlot, unsigned short forbiddenFlags,
                                       StrategicTileIndex* tileIndex) {
-  for (StrategicTileIndex candidate = 0; candidate < 0x1950; ++candidate) {
+  for (StrategicTileIndex candidate = 0; candidate < kStrategicTileCount; ++candidate) {
     const TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[candidate];
-    if (tile.firstCivilianOrder20 != 0 || tile.ownerNationTag04 != nationSlot) {
+    if (tile.firstCivilianOrder != 0 || tile.ownerNationTag != nationSlot) {
       continue;
     }
-    if ((tile.activeFlags1c & forbiddenFlags) != 0) {
+    if ((tile.activeFlags & forbiddenFlags) != 0) {
       continue;
     }
     for (int direction = 0; direction < 6; ++direction) {
@@ -161,14 +160,13 @@ JSON_Value* CaptureTouchedTiles(const StrategicTileIndex* tiles, int count) {
     const TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[tiles[index]];
     JsonObject object;
     object.Set("tile", static_cast<int>(tiles[index]));
-    object.Set("owner", static_cast<int>(tile.ownerNationTag04));
-    object.Set("adjacency", static_cast<int>(tile.adjacencyBits06));
+    object.Set("owner", static_cast<int>(tile.ownerNationTag));
+    object.Set("adjacency", static_cast<int>(tile.adjacencyBits));
     object.Set("dev_nibbles",
-               static_cast<int>(
-                   static_cast<unsigned char>(tile.developmentClassNibbles)));
+               static_cast<int>(static_cast<unsigned char>(tile.developmentClassNibbles)));
     object.Set("pending", static_cast<int>(tile.pendingDevelopmentFlag));
     object.Set("rail_flags", static_cast<int>(tile.railFlags));
-    object.Set("active_flags", static_cast<int>(tile.activeFlags1c));
+    object.Set("active_flags", static_cast<int>(tile.activeFlags));
     object.Set("province", static_cast<int>(tile.cityRecordIndex));
     array.Add(object.Release());
   }
@@ -188,14 +186,13 @@ RuntimeActionResult RunCompletedRailSection(NativeTransition& transition) {
 
   TCivUnit* civilian = new TCivUnit();
   civilian->ICivUnit(kCivilianUnitEngineer, sourceTile, nationSlot);
-  g_pGlobalMapState->ApplyRailSectionEndpointDirectionFlags(sourceTile, destinationTile,
-                                                            nationSlot);
+  g_pGlobalMapState->AddRailSegment(sourceTile, destinationTile, nationSlot);
   civilian->SetOrders(kUnitOrderLayRail, sourceTile);
   civilian->MoveTo(destinationTile);
   civilian->remainingTurns = 1;
 
   JsonObject args;
-  args.Set("civilian", civilian->persistentUnitId20);
+  args.Set("civilian", civilian->persistentUnitId);
   RuntimeActionResult started = transition.Begin(args.Release());
   if (!started.Succeeded()) {
     return started;
@@ -221,24 +218,23 @@ RuntimeActionResult RunIssuedRailSection(NativeTransition& transition) {
   TCivUnit* civilian = new TCivUnit();
   civilian->ICivUnit(kCivilianUnitEngineer, sourceTile, nationSlot);
   if (nation->ComputeAvailableDiplomacyBudget() < 400) {
-    nation->treasuryValue10 = 10000;
+    nation->treasuryValue = 10000;
   }
 
   JsonObject args;
-  args.Set("civilian", civilian->persistentUnitId20);
+  args.Set("civilian", civilian->persistentUnitId);
   args.Set("destination", static_cast<int>(destinationTile));
   RuntimeActionResult started = transition.Begin(args.Release());
   if (!started.Succeeded()) {
     return started;
   }
 
-  // HandleEngineerConstructionAction also plays UI feedback; these are the
+  // EngineerClick also plays UI feedback; these are the
   // state mutations it performs for an adjacent rail click.
   const StrategicTerrainKind terrainKind =
       g_pGlobalMapState->terrainStateTable[destinationTile].GetTerrainKind();
-  nation->treasuryValue10 -= g_adwEngineerRailBuildCostByTerrainType[terrainKind];
-  g_pGlobalMapState->ApplyRailSectionEndpointDirectionFlags(sourceTile, destinationTile,
-                                                            nationSlot);
+  nation->treasuryValue -= g_adwEngineerRailBuildCostByTerrainType[terrainKind];
+  g_pGlobalMapState->AddRailSegment(sourceTile, destinationTile, nationSlot);
   civilian->SetOrders(kUnitOrderLayRail, sourceTile);
   civilian->MoveTo(destinationTile);
   JsonObject result;
@@ -278,8 +274,8 @@ RuntimeActionResult RunCompletedResourceDevelopment(NativeTransition& transition
   surfaceWorker->remainingTurns = 1;
 
   JsonObject args;
-  args.Set("extractive_worker", extractiveWorker->persistentUnitId20);
-  args.Set("surface_worker", surfaceWorker->persistentUnitId20);
+  args.Set("extractive_worker", extractiveWorker->persistentUnitId);
+  args.Set("surface_worker", surfaceWorker->persistentUnitId);
   RuntimeActionResult started = transition.Begin(args.Release());
   if (!started.Succeeded()) {
     return started;
@@ -311,8 +307,7 @@ RuntimeActionResult RunCiviliansPhaseCase(NativeTransition& transition, bool sec
   }
   TCivUnit* engineer = new TCivUnit();
   engineer->ICivUnit(kCivilianUnitEngineer, sourceTile, nationSlot);
-  g_pGlobalMapState->ApplyRailSectionEndpointDirectionFlags(sourceTile, destinationTile,
-                                                            nationSlot);
+  g_pGlobalMapState->AddRailSegment(sourceTile, destinationTile, nationSlot);
   engineer->SetOrders(kUnitOrderLayRail, sourceTile);
   engineer->MoveTo(destinationTile);
   engineer->remainingTurns = 1;
@@ -386,8 +381,8 @@ RuntimeActionResult RunCiviliansPhaseCase(NativeTransition& transition, bool sec
   }
   // beginning_of_game.imp has no owned BASE_TRANSPORT tiles that are not cities.
   // Ordinary port orders run on a connected coastal tile; stamp that flag so
-  // EnsurePortZoneForTile takes the live path instead of the early-out.
-  g_pGlobalMapState->terrainStateTable[portTile].activeFlags1c |= 1;
+  // BuildPort takes the live path instead of the early-out.
+  g_pGlobalMapState->terrainStateTable[portTile].activeFlags |= 1;
   TCivUnit* portEngineer = new TCivUnit();
   portEngineer->ICivUnit(kCivilianUnitEngineer, portTile, nationSlot);
   portEngineer->SetOrders(kUnitOrderBuildPort, portTile);
@@ -413,8 +408,7 @@ RuntimeActionResult RunCiviliansPhaseCase(NativeTransition& transition, bool sec
   // state; existing marker state remains part of the differential.
   for (int nationIndex = 0; nationIndex < 7; ++nationIndex) {
     TSortedList* towns = g_apNationStates[nationIndex]->townMarkerList;
-    for (int ordinal = townCountsBefore[nationIndex] + 1; ordinal <= towns->GetCount();
-         ++ordinal) {
+    for (int ordinal = townCountsBefore[nationIndex] + 1; ordinal <= towns->GetCount(); ++ordinal) {
       static_cast<TTown*>(towns->GetEntryByOrdinal(ordinal))->hasAdjacentCity = 0;
     }
   }

@@ -17,12 +17,12 @@ TInfoBarBehavior::~TInfoBarBehavior() {}
 // FUNCTION: IMPERIALISM 0x004b0e20
 void TInfoBarBehavior::IInfoBarBehavior(CString newText, TView* ownerView) {
   behaviorTag = kControlTagInfB;
-  ownerView->QueryBounds(&layoutRect);
+  ownerView->GetFrame(&layoutRect);
   text = newText;
 
-  if (ownerView->EvaluateControlInputGate() == 0) {
+  if (!ownerView->EvaluateControlInputGate()) {
     TView* dummy = new TView();
-    dummy->InitializeUiResourceEntryFrameAndParent(0, ownerView, g_InfoBarDummyOrigin_006A2410,
+    dummy->InitializeUiResourceEntryFrameAndParent(0, ownerView, g_InfoBarDummyOrigin,
                                                    &ownerView->frameWidth, 0, 0, 0);
     dummy->controlTag = kControlTagDumy;
     dummy->ViewEnable(1, 0);
@@ -32,14 +32,13 @@ void TInfoBarBehavior::IInfoBarBehavior(CString newText, TView* ownerView) {
 }
 
 // FUNCTION: IMPERIALISM 0x004b0f50
-unsigned char TInfoBarBehavior::DoSetCursor(CPoint* point, RgnHandle region) {
-  (void)point;
+bool TInfoBarBehavior::DoSetCursor(CPoint* point, RgnHandle region) {
   if (g_pCursorControlPanel != 0) {
-    g_pCursorControlPanel->SetTextAndLayoutRect(text, &layoutRect);
+    g_pCursorControlPanel->HotText(text, &layoutRect);
     static_cast<TView*>(owner)->PrepareForDrawing();
     if (EmptyRgn(region) != 0) {
       SetRectRgn(region, 0, 0, 0x280, 0x1e0);
     }
   }
-  return 0;
+  return false;
 }

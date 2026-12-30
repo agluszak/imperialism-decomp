@@ -40,90 +40,90 @@ TRailCluster::~TRailCluster() {}
 
 // FUNCTION: IMPERIALISM 0x005897b0
 void TRailCluster::DoPostCreate(int styleSeed) {
-  short recordIndex = static_cast<short>(styleSeed);
+  short recordIndex = styleSeed;
   short activeNationId = g_pSimMgr->GetPlayerCountry();
   TGreatPower* activeNationState = g_apNationStates[activeNationId];
   TCity* city = activeNationState == 0 ? 0 : activeNationState->GetCityState();
 
-  unsigned int summaryTag = (unsigned int)this->controlTag;
+  unsigned int summaryTag = controlTag;
   TPopulationMgr* population = city->productionSummary;
   if (summaryTag < kControlTagPopv) {
     if (summaryTag == kSummaryTagPopu) {
       recordIndex = 0x3c;
-      this->selectedMetricStep = 1;
-      this->selectedMetricValue = static_cast<short>(city->GetBuildingType(0x0f));
+      selectedMetricStep = 1;
+      selectedMetricValue = static_cast<short>(city->GetBuildingType(0x0f));
     } else if (summaryTag == kSummaryTagFood) {
       TLaborPool* labor = population->productionSlots;
       recordIndex = 7;
-      this->selectedMetricStep = 2;
-      this->selectedMetricValue =
-          static_cast<short>(((labor->highSkillCount08 * 2 + labor->mediumSkillCount06) * 2 +
-                              population->extraAt1e + labor->lowSkillCount04) /
+      selectedMetricStep = 2;
+      selectedMetricValue =
+          static_cast<short>(((labor->highSkillCount * 2 + labor->mediumSkillCount) * 2 +
+                              population->powerPlantOutput + labor->lowSkillCount) /
                              2);
     }
   } else if (summaryTag < kControlTagProg) {
     if (summaryTag == kSummaryTagProf) {
       recordIndex = 0x18;
-      this->selectedMetricStep = 1;
-      this->selectedMetricValue = population->baselineSlots->mediumSkillCount06;
+      selectedMetricStep = 1;
+      selectedMetricValue = population->baselineSlots->mediumSkillCount;
     } else if (summaryTag == kSummaryTagPowe) {
       recordIndex = 0x34;
-      this->selectedMetricStep = 6;
-      this->selectedMetricValue = 999;
+      selectedMetricStep = 6;
+      selectedMetricValue = 999;
     }
   } else if (summaryTag == kSummaryTagRail) {
     TLaborPool* labor = population->productionSlots;
     recordIndex = 0x33;
-    this->selectedMetricStep = 1;
-    this->selectedMetricValue =
-        static_cast<short>(((labor->highSkillCount08 * 2 + labor->mediumSkillCount06) * 2 +
-                            labor->lowSkillCount04 + population->extraAt1e) /
+    selectedMetricStep = 1;
+    selectedMetricValue =
+        static_cast<short>(((labor->highSkillCount * 2 + labor->mediumSkillCount) * 2 +
+                            labor->lowSkillCount + population->powerPlantOutput) /
                            2);
   } else if (summaryTag == kSummaryTagTrai) {
     recordIndex = 0x17;
-    this->selectedMetricStep = 1;
-    this->selectedMetricValue = population->baselineSlots->lowSkillCount04;
+    selectedMetricStep = 1;
+    selectedMetricValue = population->baselineSlots->lowSkillCount;
   }
 
-  this->selectedMetricOrder = city->orderSlots[recordIndex];
+  selectedMetricOrder = city->orderSlots[recordIndex];
   TAmtBarCluster::DoPostCreate(styleSeed);
-  this->SetMoveAmount(this->selectedMetricOrder->quantity, true);
+  SetMoveAmount(selectedMetricOrder->quantity, true);
 }
 
 // FUNCTION: IMPERIALISM 0x005899c0
 void TRailCluster::SetMoveAmount(short amount) {
-  this->SetMoveAmount(amount, false);
+  SetMoveAmount(amount, false);
 }
 
 // FUNCTION: IMPERIALISM 0x005899f0
 void TRailCluster::SetMoveAmount(short dragValue, bool updateFlag) {
-  short step = this->selectedMetricStep;
-  int quantizedDragValue = ((step / 2 + dragValue) / step) * step;
-  TProductionOrder* selectedOrder = this->selectedMetricOrder;
+  short step = selectedMetricStep;
+  short quantizedDragValue = ((step / 2 + dragValue) / step) * step;
+  TProductionOrder* selectedOrder = selectedMetricOrder;
   short previousValue = selectedOrder->quantity;
   if (selectedOrder != 0) {
-    selectedOrder->SetQuantity(static_cast<short>(quantizedDragValue));
+    selectedOrder->SetQuantity(quantizedDragValue);
   }
 
-  if (((char)updateFlag == 0) && (selectedOrder->quantity == previousValue)) {
+  if ((static_cast<char>(updateFlag) == 0) && (selectedOrder->quantity == previousValue)) {
     return;
   }
 
-  TNumberText* moveControl = static_cast<TNumberText*>(this->ResolveControlByTag(kControlTagMove));
+  TNumberText* moveControl = static_cast<TNumberText*>(FindSubView(kControlTagMove));
   if (moveControl == 0) {
     FailNilPointerInUSmallViews(0xcf2);
   }
 
-  moveControl->SetControlValue((int)selectedOrder->quantity, 0);
+  moveControl->SetControlValue(static_cast<int>(selectedOrder->quantity), 0);
 
   CRect moveBoundsRect;
   RECT moveInvalidRect;
-  moveControl->QueryBounds(&moveBoundsRect);
-  OffsetRect(&moveBoundsRect, this->ownerLocalX, this->ownerLocalY);
+  moveControl->GetFrame(&moveBoundsRect);
+  OffsetRect(&moveBoundsRect, ownerLocalX, ownerLocalY);
   CopyRect(&moveInvalidRect, &moveBoundsRect);
-  this->ownerContext->InvalidateCityDialogRectRegion(&moveInvalidRect, 1);
+  ownerContext->InvalidateCityDialogRectRegion(&moveInvalidRect, 1);
 
-  TAmtBar* barControl = static_cast<TAmtBar*>(this->ResolveControlByTag(kControlTagBar));
+  TAmtBar* barControl = static_cast<TAmtBar*>(FindSubView(kControlTagBar));
   if (barControl == 0) {
     FailNilPointerInUSmallViews(0xcf9);
   }
@@ -140,56 +140,54 @@ void TRailCluster::SetMoveAmount(short dragValue, bool updateFlag) {
     barControl->auxValueB = 0x3a;
   }
 
-  int scaledMoveAmount = static_cast<int>(static_cast<float>(selectedOrder->quantity) * barScale);
-  int scaledMaximum = static_cast<int>(static_cast<float>(selectedOrder->MaxOrder()) * barScale);
-  barControl->UpdateBarValuesAndRefresh(static_cast<short>(scaledMoveAmount),
-                                        static_cast<short>(scaledMaximum));
+  short scaledMoveAmount = static_cast<int>(static_cast<float>(selectedOrder->quantity) * barScale);
+  short scaledMaximum = static_cast<int>(static_cast<float>(selectedOrder->MaxOrder()) * barScale);
+  barControl->SetAmt(scaledMoveAmount, scaledMaximum);
 
   CPoint moveControlPosition;
-  moveControlPosition.x = barControl->ownerLocalX + static_cast<short>(scaledMoveAmount) - 2;
+  moveControlPosition.x = barControl->ownerLocalX + scaledMoveAmount - 2;
   moveControlPosition.y = barControl->ownerLocalY + barControl->frameHeight;
   moveControl->Locate(moveControlPosition, true);
-  moveControl->QueryBounds(&moveBoundsRect);
-  OffsetRect(&moveBoundsRect, this->ownerLocalX, this->ownerLocalY);
+  moveControl->GetFrame(&moveBoundsRect);
+  OffsetRect(&moveBoundsRect, ownerLocalX, ownerLocalY);
   CopyRect(&moveInvalidRect, &moveBoundsRect);
-  this->ownerContext->InvalidateCityDialogRectRegion(&moveInvalidRect, 1);
+  ownerContext->InvalidateCityDialogRectRegion(&moveInvalidRect, 1);
 
-  static_cast<TBuildingView*>(this->ownerContext)->UpdateFields();
+  static_cast<TBuildingView*>(ownerContext)->UpdateFields();
 }
 
 // FUNCTION: IMPERIALISM 0x00589d10
 void TRailCluster::UpdateMax() {
-  TRailAmtBar* barControl = static_cast<TRailAmtBar*>(ResolveControlByTag(kControlTagBar));
+  TRailAmtBar* barControl = static_cast<TRailAmtBar*>(FindSubView(kControlTagBar));
   if (barControl == 0) {
-    FailNilPointerWithAssert(s_SourcePathUSmallViews_006992F0, kAssertLineRatioA);
+    FailNilPointerWithAssert(s_SourcePathUSmallViews, kAssertLineRatioA);
   }
 
   if (barControl->auxValueA != 0) {
-    barControl->DrawMax(static_cast<short>(
-        (selectedMetricOrder->MaxOrder() * barControl->frameWidth) / barControl->auxValueA));
+    barControl->DrawMax((selectedMetricOrder->MaxOrder() * barControl->frameWidth) /
+                        barControl->auxValueA);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00589da0
 void TRailCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (commandId == 100) {
-    TNumberText* moveControl =
-        static_cast<TNumberText*>(this->ResolveControlByTag(kControlTagMove));
+    TNumberText* moveControl = static_cast<TNumberText*>(FindSubView(kControlTagMove));
     if (moveControl == 0) {
       FailNilPointerInUSmallViews(0xcf2);
     }
     int moveValue = moveControl->UpdateControlCachedIntFromWindowText();
-    this->SetMoveAmount(static_cast<short>(moveValue + 1));
+    SetMoveAmount(static_cast<short>(moveValue + 1));
     return;
   }
   if (commandId != 0x65) {
     TAmtBarCluster::DoEvent(commandId, sourceHandler, event);
     return;
   }
-  TNumberText* moveControl = static_cast<TNumberText*>(this->ResolveControlByTag(kControlTagMove));
+  TNumberText* moveControl = static_cast<TNumberText*>(FindSubView(kControlTagMove));
   if (moveControl == 0) {
     FailNilPointerInUSmallViews(0xcf2);
   }
   int moveValue = moveControl->UpdateControlCachedIntFromWindowText();
-  this->SetMoveAmount(static_cast<short>(moveValue - 1));
+  SetMoveAmount(static_cast<short>(moveValue - 1));
 }

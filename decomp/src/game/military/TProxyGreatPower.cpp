@@ -21,12 +21,12 @@ bool TProxyGreatPower::IsRemote(void) const {
 
 // FUNCTION: IMPERIALISM 0x00540900
 void TProxyGreatPower::ReplyToDiplomacyOffers() {
-  ResetDiplomacyPolicyAndGrantEntriesPreserveRecurringGrants();
+  ResetPolicies();
 }
 
 // FUNCTION: IMPERIALISM 0x00540920
-char TProxyGreatPower::UpdateGreatPowerPressureStateAndDispatchEscalationMessage() {
-  return 0;
+bool TProxyGreatPower::CheckBankruptcy() {
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x00540970
@@ -45,10 +45,10 @@ void TProxyGreatPower::AddToTreasury(int amount) {
   packet.fromNetworkId = 0;
   packet.toNetworkId = 0;
   packet.messageLength = 0x20;
-  packet.DestinateToGP(this->nationSlot);
-  packet.nationSlot18 = this->nationSlot;
-  packet.amount1C = amount;
-  g_pNetMgr006a6014->Send(&packet, false);
+  packet.DestinateToGP(nationSlot);
+  packet.nationSlot = nationSlot;
+  packet.amount = amount;
+  g_pNetMgr->Send(&packet, false);
 }
 
 // FUNCTION: IMPERIALISM 0x00540aa0
@@ -62,50 +62,48 @@ void TProxyGreatPower::AddOfferFrom(NationSlot sourceNationSlot,
   TurnEvent16DiplomacyProposalPacket packetPayload;
   packetPayload.messageTag = kControlTagTime;
   packetPayload.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
-  packetPayload.nationSlot18 = this->nationSlot;
+  packetPayload.nationSlot = nationSlot;
   packetPayload.eventCode = 0x16;
   packetPayload.messageLength = 0x20;
-  packetPayload.sourceNationSlot1A = sourceNationSlot;
-  packetPayload.proposalCode1C = proposalCode;
+  packetPayload.sourceNationSlot = sourceNationSlot;
+  packetPayload.proposalCode = proposalCode;
 
-  packetPayload.DestinateToGP(static_cast<int>(this->nationSlot));
-  g_pNetMgr006a6014->Send(&packetPayload, false);
+  packetPayload.DestinateToGP(static_cast<int>(nationSlot));
+  g_pNetMgr->Send(&packetPayload, false);
 }
 
 // FUNCTION: IMPERIALISM 0x00540b80
 void TProxyGreatPower::FinishCityPhase() {}
 
 // FUNCTION: IMPERIALISM 0x00540ba0
-char TProxyGreatPower::ReplyToTradeOffer(NationSlot targetNationSlot, short amount, short price,
+bool TProxyGreatPower::ReplyToTradeOffer(NationSlot targetNationSlot, short amount, short price,
                                          ResourceKindStorage resourceKind) {
-  if (this->StillBuyingItem(resourceKind)) {
-    g_pGameFlowState->SendTradeOffer(this->nationSlot, targetNationSlot,
-                                                                 amount, price, resourceKind);
-    return 1;
+  if (StillBuyingItem(resourceKind)) {
+    g_pGameFlowState->SendTradeOffer(nationSlot, targetNationSlot, amount, price, resourceKind);
+    return true;
   }
 
-  this->AddToDealBook(1, targetNationSlot, 0, resourceKind, 0);
-  return 0;
+  AddToDealBook(1, targetNationSlot, 0, resourceKind, 0);
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x00540c20
 void TProxyGreatPower::SetTradePolicyTo(NationSlot targetNation, short tradePolicy) {
   int packedPolicy = static_cast<int>(targetNation) << 16 | static_cast<int>(tradePolicy);
-  g_pGameFlowState->DispatchTaggedGameStateEvent1F20(kControlTagTrad, packedPolicy,
-                                                     this->nationSlot);
+  g_pGameFlowState->SendGameControl(kControlTagTrad, packedPolicy, nationSlot);
   TGreatPower::SetTradePolicyTo(targetNation, tradePolicy);
 }
 
 // FUNCTION: IMPERIALISM 0x00540c70
 void TProxyGreatPower::AddTurnStartEvent(TTurnStartEvent* event) {
-  g_pGameFlowState->SendStreamObject(kControlTagStar, event, this->nationSlot);
+  g_pGameFlowState->SendStreamObject(kControlTagStar, event, nationSlot);
   event->Free();
 }
 
 // FUNCTION: IMPERIALISM 0x00540cb0
 void TProxyGreatPower::SorryYouLose() {
-  g_pGameFlowState->DispatchTaggedGameStateEvent1F20(kControlTagLost, this->nationSlot, -3);
-  g_pGameFlowState->ReplaceNationStateForSlotAndRefreshStatus(this->nationSlot);
+  g_pGameFlowState->SendGameControl(kControlTagLost, nationSlot, -3);
+  g_pGameFlowState->DehumanizePlayer(nationSlot);
 }
 
 // FUNCTION: IMPERIALISM 0x00540cf0
@@ -119,17 +117,16 @@ int TProxyGreatPower::ConsiderWarOfIntervention(int targetNation, int sourceNati
   packet.messageLength = 0x20;
   packet.SetTimeEmitPacketGameFlowTurnId();
   packet.toNetworkId = -1;
-  packet.DestinateTo(this->nationSlot);
-  packet.actionCode1C = 'i';
+  packet.DestinateTo(nationSlot);
+  packet.actionCode = 'i';
   packet.nationA1D = static_cast<signed char>(targetNation);
   packet.nationB1E = static_cast<signed char>(sourceNation);
-  g_pNetMgr006a6014->Send(&packet, false);
+  g_pNetMgr->Send(&packet, false);
   return 2;
 }
 
 // FUNCTION: IMPERIALISM 0x00540dc0
-int TProxyGreatPower::ConsiderWarOfAlliance(int targetNation, int sourceNation,
-                                                             char swapRoles) {
+int TProxyGreatPower::ConsiderWarOfAlliance(int targetNation, int sourceNation, char swapRoles) {
   TurnEvent1DWarTransitionPacket packet;
   packet.messageTag = kControlTagTime;
   packet.activeNationId = static_cast<unsigned char>(g_pSimMgr->GetPlayerCountry());
@@ -139,11 +136,11 @@ int TProxyGreatPower::ConsiderWarOfAlliance(int targetNation, int sourceNation,
   packet.messageLength = 0x20;
   packet.SetTimeEmitPacketGameFlowTurnId();
   packet.toNetworkId = -1;
-  packet.DestinateTo(this->nationSlot);
-  packet.actionCode1C = 'a';
+  packet.DestinateTo(nationSlot);
+  packet.actionCode = 'a';
   packet.nationA1D = static_cast<signed char>(targetNation);
   packet.nationB1E = static_cast<signed char>(sourceNation);
-  packet.mode1F = static_cast<unsigned char>(swapRoles);
-  g_pNetMgr006a6014->Send(&packet, false);
+  packet.swapRoles = static_cast<unsigned char>(swapRoles);
+  g_pNetMgr->Send(&packet, false);
   return 2;
 }

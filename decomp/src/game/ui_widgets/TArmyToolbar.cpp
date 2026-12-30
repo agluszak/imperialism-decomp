@@ -39,7 +39,7 @@ void TArmyToolbar::SetProvince(short provinceIndex) {
   memset(totalUnitCounts, 0, sizeof(totalUnitCounts));
   if (provinceIndex != -1) {
     TMilitaryUnit* unit;
-    if (provinceIndex >= 0 && provinceIndex < 0x180) {
+    if (provinceIndex >= 0 && provinceIndex < kProvinceCount) {
       unit = g_pGlobalMapState->cityScoreTable[provinceIndex].stationedUnitChain;
     } else {
       unit = 0;
@@ -64,11 +64,11 @@ void TArmyToolbar::SetProvince(short provinceIndex) {
 
   for (int category = 0; category < 10; ++category) {
     TArmyPlacard* placard =
-        static_cast<TArmyPlacard*>(ResolveControlByTag(kControlTagArmyPlacardFirst + category));
+        static_cast<TArmyPlacard*>(FindSubView(kControlTagArmyPlacardFirst + category));
     placard->SetValue(static_cast<short>(totalUnitCounts[category]), true);
 
-    TNumberedArrowButton* arrow = static_cast<TNumberedArrowButton*>(
-        ResolveControlByTag(kControlTagArmyRatioFirst + category));
+    TNumberedArrowButton* arrow =
+        static_cast<TNumberedArrowButton*>(FindSubView(kControlTagArmyRatioFirst + category));
     if (totalUnitCounts[category] != 0 && category != 0) {
       arrow->SetValue(static_cast<short>(availableUnitCounts[category]), true);
       arrow->Show(1, 1);
@@ -78,39 +78,36 @@ void TArmyToolbar::SetProvince(short provinceIndex) {
   }
 
   short upgradePictureId = hasUpgradeableUnit ? 0x24d5 : 0x04b5;
-  TPicture* upgradePicture = static_cast<TPicture*>(ResolveControlByTag(kControlTagGarr));
+  TPicture* upgradePicture = static_cast<TPicture*>(FindSubView(kControlTagGarr));
   upgradePicture->AssertValid();
   upgradePicture->SetPictureRsrcID(upgradePictureId, true);
-  g_pViewMgr->RefreshMainViewNationIndicatorForCurrentTurnEvent();
+  g_pViewMgr->RefreshNationIndicator();
 }
 
 // FUNCTION: IMPERIALISM 0x0058e1c0
 void TArmyToolbar::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
-  (void)event;
   unsigned int controlTag = sourceHandler->controlTag;
 
   if ((kControlTagArmyRatioFirst <= controlTag) && (controlTag <= kControlTagArmyRatioLast)) {
-    short categoryId = static_cast<short>(sourceHandler->controlTag);
+    short categoryId = sourceHandler->controlTag;
     categoryId -= 0x7230;
     short selectedRatioOrMode = 0;
     if (commandId == 100) {
       selectedRatioOrMode =
-          g_pMapContextActionManager->ActivateFirstActiveTacticalUnitByCategoryAtTile(
-              categoryId, selectedProvinceIndex);
+          g_pMapContextActionManager->DeSelectUnitType(categoryId, selectedProvinceIndex);
     } else {
       selectedRatioOrMode =
-          g_pMapContextActionManager->ActivateFirstIdleTacticalUnitByCategoryAtTile(
-              categoryId, selectedProvinceIndex);
+          g_pMapContextActionManager->SelectUnitType(categoryId, selectedProvinceIndex);
     }
     static_cast<TNumberedArrowButton*>(sourceHandler)->SetValue(selectedRatioOrMode, true);
-    g_pViewMgr->RefreshMainViewNationIndicatorForCurrentTurnEvent();
+    g_pViewMgr->RefreshNationIndicator();
     return;
   }
 
   if (controlTag == kControlTagGarr) {
-    unsigned short ctrlState = (unsigned short)GetAsyncKeyState(0x11);
+    unsigned short ctrlState = GetAsyncKeyState(0x11);
     if ((ctrlState & 0x8000) != 0) {
-      g_pViewMgr->ShowArmyRosterDialogAndActivateProvinceSelection();
+      g_pViewMgr->ShowArmyRoster();
       return;
     }
 
@@ -122,19 +119,19 @@ void TArmyToolbar::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* 
   }
 
   if (controlTag == kControlTagDfnd) {
-    g_pMapContextActionManager->SetOrdersForIdleUnitsOnPendingTile(2);
-    g_pViewMgr->mapUberPictureF0->CycleMapInteractionSelectionAfterHandledClick();
+    g_pMapContextActionManager->OrderSelectedArmies(2);
+    g_pViewMgr->mapUberPicture->CycleSelection();
     return;
   }
 
   if (controlTag == kControlTagLatr) {
-    g_pMapContextActionManager->SetOrdersForIdleUnitsOnPendingTile(3);
-    g_pViewMgr->mapUberPictureF0->CycleMapInteractionSelectionAfterHandledClick();
+    g_pMapContextActionManager->OrderSelectedArmies(3);
+    g_pViewMgr->mapUberPicture->CycleSelection();
     return;
   }
 
   if (controlTag == kControlTagDone) {
-    g_pMapContextActionManager->SetOrdersForIdleUnitsOnPendingTile(4);
-    g_pViewMgr->mapUberPictureF0->CycleMapInteractionSelectionAfterHandledClick();
+    g_pMapContextActionManager->OrderSelectedArmies(4);
+    g_pViewMgr->mapUberPicture->CycleSelection();
   }
 }

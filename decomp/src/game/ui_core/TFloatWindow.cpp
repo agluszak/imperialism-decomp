@@ -15,7 +15,7 @@ TFloatWindow::~TFloatWindow() {}
 // FUNCTION: IMPERIALISM 0x004922d0
 void __stdcall AssertMcAppUiDialogStateAndMarkWindow(int arg1, TWindow* window, int arg3, int arg4,
                                                      int arg5) {
-  TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0x8c9);
+  ReportAssertionFailure(g_szMcAppUiSourcePath, 0x8c9);
   window->windowFlags = 0x80;
 }
 
@@ -26,16 +26,5 @@ int TFloatWindow::GetWindowTypeTag() {
 
 // FUNCTION: IMPERIALISM 0x00492330
 void TFloatWindow::Close() {
-  busyFlag = 0;
-  if (nativeWindow50 != 0 && nativeWindow50->m_hWnd != 0) {
-    SendMessageA(nativeWindow50->m_hWnd, 0x468, 1, controlTag);
-  }
-  if (childList != 0) {
-    POSITION pos = childList->GetHeadPosition();
-    while (pos != NULL) {
-      TView* child = static_cast<TView*>(childList->GetNext(pos));
-      child->Close();
-    }
-  }
-  Show(0, true);
+  TWindow::Close();
 }

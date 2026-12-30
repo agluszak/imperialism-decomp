@@ -72,7 +72,7 @@ public:
     consumed += requestedCount;
   }
 
-  char ReadObject(void* outObject) override {
+  bool ReadObject(void* outObject) override {
     ++objectReads;
     return TFileStream::ReadObject(outObject);
   }
@@ -135,7 +135,7 @@ private:
     // Write the save first, through the same document path a real save uses, so the
     // bytes being replayed are this build's own and their provenance is beyond doubt.
     CString path("save/rt_save_stream_checkpoints.imp");
-    if (g_pAssetMgr->SaveMainDocumentToPathAndMarkSaved(path) == 0) {
+    if (g_pAssetMgr->SaveTheGame(path) == 0) {
       FinishReport();
       FailScenario("the document refused to save through the real save path");
       return;
@@ -153,7 +153,7 @@ private:
     CArchive archive(&file, CArchive::load);
     ArchiveStreamAdapter adapter(&archive);
     CountingFileStream stream;
-    stream.SetBackingArchive(&adapter);
+    stream.IFileStream(&adapter);
 
     // Header, exactly as DoRead consumes it.
     int fileMagic = 0;
@@ -169,8 +169,8 @@ private:
       FailScenario("save fixture does not start with the AMBI magic");
       return;
     }
-    unsigned char discarded[0x1950];
-    stream.ReadBytes(discarded, 0x1950);
+    unsigned char discarded[kStrategicTileCount];
+    stream.ReadBytes(discarded, kStrategicTileCount);
     stream.ReadBytes(discarded, 0x24);
     Record("header", 0, stream.consumed, 0);
 

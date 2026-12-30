@@ -22,66 +22,52 @@ static short SignedDiv10(int value) {
   return static_cast<short>(value / 10);
 }
 
-// 0x004e0460 / 0x004e04b0 (SumNavyOrderPriorityForNation[AndNodeType]) are real
-// TGreatPower __thiscall methods; bodies live in TGreatPower.cpp.
-
 // FUNCTION: IMPERIALISM 0x0053b800
-float ComputeNavyOrderDistributionScoreForNation(short nation) {
+float ScoreNavyDistribution(short nation) {
   float categoryVector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-  for (TShip* ship = TShip::GetFirst(); ship != nullptr; ship = ship->next) {
+  for (TShip* ship = TShip::GetFirst(); ship != NULL; ship = ship->next) {
     if (ship->nation == nation && ship->IsInHomePort() &&
         ship->GetMaxStrength() <= ship->strength) {
       float stockRatio = static_cast<float>(ship->strength / ship->GetMaxStrength());
       categoryVector[0] =
-          static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(0)) *
-              stockRatio +
-          categoryVector[0];
+          static_cast<float>(ship->GetCategoryPercent(0)) * stockRatio + categoryVector[0];
       categoryVector[1] =
-          static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(1)) *
-              stockRatio +
-          categoryVector[1];
+          static_cast<float>(ship->GetCategoryPercent(1)) * stockRatio + categoryVector[1];
       categoryVector[2] =
-          static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(2)) *
-              stockRatio +
-          categoryVector[2];
-      categoryVector[3] =
-          static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(3)) +
-          categoryVector[3];
+          static_cast<float>(ship->GetCategoryPercent(2)) * stockRatio + categoryVector[2];
+      categoryVector[3] = static_cast<float>(ship->GetCategoryPercent(3)) + categoryVector[3];
     }
   }
-  float total = g_Recompute_Nation_Order_LookupTable_0065A9E8;
-  float* component = categoryVector;
-  for (int remaining = 4; remaining != 0; --remaining) {
-    total += *component++;
+  float total = 0.0f;
+  for (int category = 0; category < 4; ++category) {
+    total += categoryVector[category];
   }
-  if (total == static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
-    return g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  float* component;
+  if (total == static_cast<float>(0.0)) {
+    return 0.0f;
   }
-  float diffSum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
-  const short* targetWeight = g_NavyOrderDistributionCategoryWeights_00697978;
+  float diffSum = 0.0f;
+  const short* targetWeight = g_NavyOrderDistributionCategoryWeights;
   component = categoryVector;
-  while (targetWeight < g_NavyOrderDistributionCategoryWeights_00697978 + 4) {
-    float diff =
-        *component / total - static_cast<float>(*targetWeight) *
-                                 static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F8);
-    if (diff <= static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
+  while (targetWeight < g_NavyOrderDistributionCategoryWeights + 4) {
+    float diff = *component / total - static_cast<float>(*targetWeight) * static_cast<float>(0.01);
+    if (diff <= static_cast<float>(0.0)) {
       diff = -diff;
     }
     diffSum += diff;
     ++targetWeight;
     ++component;
   }
-  return total * (static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA08) -
-                  diffSum * static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065AA00));
+  return total * (static_cast<float>(1.0) - diffSum * static_cast<float>(0.5));
 }
 
 IMPLEMENT_DYNCREATE(TShip, TObject)
 
 // FUNCTION: IMPERIALISM 0x0054f500
 TShip::TShip()
-    : TObject(), type(0), pad06(0), location(0), taskForce(0), aggression(1),
-      nation(static_cast<short>(-1)), name(), strength(0), pad1e(0), admiral(0),
-      next(g_pNavyPrimaryOrderListHead), previous(0), mission(0), experience(0), selection(0) {
+    : type(0), pad06(0), location(0), taskForce(0), aggression(1), nation(-1), strength(0),
+      pad1e(0), admiral(0), next(g_pNavyPrimaryOrderListHead), previous(0), mission(0),
+      experience(0), selection(0) {
   g_pNavyPrimaryOrderListHead = this;
   if (next != 0) {
     next->previous = this;
@@ -94,13 +80,13 @@ TShip::~TShip() {}
 // FUNCTION: IMPERIALISM 0x0054f640
 void TShip::Free() {
   if (g_pNavyPrimaryOrderListHead == this) {
-    g_pNavyPrimaryOrderListHead = this->next;
+    g_pNavyPrimaryOrderListHead = next;
   }
-  if (this->next != 0) {
-    this->next->previous = this->previous;
+  if (next != 0) {
+    next->previous = previous;
   }
-  if (this->previous != 0) {
-    this->previous->next = this->next;
+  if (previous != 0) {
+    previous->next = next;
   }
   if (mission != 0) {
     mission->RejectConstituent(this, true);
@@ -122,8 +108,7 @@ void TShip::Free() {
       }
       owner->shipList = head;
 
-      short bucketIndex =
-          static_cast<short>(g_NavyOrderResourceDescriptorTable[type].ToolbarSlot());
+      short bucketIndex = g_NavyOrderResourceDescriptorTable[type].ToolbarSlot();
       --owner->shipCountsByToolbarSlot[bucketIndex];
     }
     if (owner->flagship == this) {
@@ -142,7 +127,6 @@ void TShip::Free() {
   delete this;
 }
 
-// Mac oracle: IShip.
 // FUNCTION: IMPERIALISM 0x0054f780
 void TShip::FreeAll() {
   while (g_pNavyPrimaryOrderListHead != 0) {
@@ -171,7 +155,7 @@ void TShip::IShip(short shipType, TZone* zone, short nationArg, const char* name
 
   strength = g_NavyOrderResourceDescriptorTable[shipType].HullPoints();
   if (location != 0) {
-    location->HandleKeyDown(nation);
+    location->OccupyBy(nation);
   }
 }
 
@@ -206,20 +190,17 @@ void TShip::ReadFrom(TStream* stream) {
 
 // FUNCTION: IMPERIALISM 0x0054fbf0
 void TShip::NameThyself() {
+  bool duplicate;
   do {
     g_apTerrainTypeDescriptorTable[nation]->GenerateEthnicName(&name);
+    duplicate = false;
     for (TShip* existing = g_pNavyPrimaryOrderListHead; existing != 0; existing = existing->next) {
-      if (existing == this) {
-        continue;
-      }
-      bool duplicate = (existing->name.Compare(name) == 0);
-      if (duplicate) {
-        goto retry;
+      if (existing != this && existing->name.Compare(name) == 0) {
+        duplicate = true;
+        break;
       }
     }
-    return;
-  retry:;
-  } while (1);
+  } while (duplicate);
 }
 
 // FUNCTION: IMPERIALISM 0x0054fc60
@@ -236,8 +217,7 @@ int TShip::GetTypeAttribute(int attribute, short shipType) {
     return descriptor.Firepower() * value * value;
   }
   case 1:
-    return (descriptor.BattleRange() * descriptor.HullPoints() * 100) /
-           descriptor.Armor();
+    return (descriptor.BattleRange() * descriptor.HullPoints() * 100) / descriptor.Armor();
   case 2:
     return descriptor.BattleSpeed();
   case 3:
@@ -262,7 +242,7 @@ void RecomputeGlobalCapabilityAverages(void) {
   int i;
   for (i = 1; i < 14; ++i) {
     if (0 < g_NavyOrderResourceDescriptorTable[i].FirepowerDword() &&
-        g_pTechMgr->resourceTypeEnabled19d[type] != 0) {
+        g_pTechMgr->resourceTypeEnabled[type] != 0) {
       ++enabledCount;
       int category;
       for (category = 0; category < 4; ++category) {
@@ -307,12 +287,10 @@ int GetNavyOrderCategoryBaseline(int category) {
   return g_aCategoryMetricBaselineAverage[category];
 }
 
-// Receiver-agnostic: also called directly on a TTaskForce's own
-// aggression/nation/ingotTileIndex fields (TNavyMission::AccumulateLack),
-// which happen to share these same 3 offsets with TShip -- see the header comment.
+// Also called on a TTaskForce, which shares these three field offsets.
 
 // FUNCTION: IMPERIALISM 0x0054ff00
-short TShip::ComputeNavyOrderPriorityContributionPercentByCategory(int category) {
+short TShip::GetCategoryPercent(int category) {
   int divisor = g_aCategoryMetricBaselineAverage[category];
 
   switch (category) {
@@ -340,13 +318,10 @@ short TShip::ComputeNavyOrderPriorityContributionPercentByCategory(int category)
   }
 }
 
-// Per-category normalized cost percent for a resource type, used by the AI
-// city/industry development selectors (0x4eb45a, 0x535d8e/0x535e26). Same
-// category-0..3 divisor table (g_aCategoryMetricBaselineAverage) and resource-descriptor
-// table as ComputeNavyOrderPriorityContributionPercentByCategory, with a distinct blend.
+// Per-category normalized cost percent for a resource type, used by the AI development choices.
 
 // FUNCTION: IMPERIALISM 0x00550090
-int GetNormalizedIndustryActionResourceCostPercent(int nCategory, short nResourceType) {
+int GetIndustryCostPercent(int nCategory, short nResourceType) {
   int divisor = g_aCategoryMetricBaselineAverage[nCategory];
   const TNavyOrderResourceDescriptor& desc = g_NavyOrderResourceDescriptorTable[nResourceType];
   switch (nCategory) {
@@ -386,9 +361,9 @@ int TShip::ComputeValueForMission(int missionType) const {
     case 1: {
       int requiredCountValue = strength;
       int weight = g_NavyOrderResourceDescriptorTable[type].BattleRange();
-      contribution = static_cast<short>(
-          (weight * requiredCountValue * 10000) /
-          (g_NavyOrderResourceDescriptorTable[type].Armor() * divisor));
+      contribution =
+          static_cast<short>((weight * requiredCountValue * 10000) /
+                             (g_NavyOrderResourceDescriptorTable[type].Armor() * divisor));
       break;
     }
     case 2:
@@ -407,8 +382,7 @@ int TShip::ComputeValueForMission(int missionType) const {
     default:
       contribution = 0;
     }
-    total += static_cast<short>(
-                 g_Populate_Beachhead_Mission_LookupTable_00697958[missionType * 4 + category]) *
+    total += g_Populate_Beachhead_Mission_LookupTable[missionType * 4 + category] *
              static_cast<int>(contribution);
   }
   return total;
@@ -425,46 +399,45 @@ void TShip::Victory(short experienceGain) {
 // FUNCTION: IMPERIALISM 0x005503a0
 TTaskForce* TShip::DemandExclusiveTaskForce() {
   TTaskForce* owner_ctx = taskForce;
-  if (owner_ctx != nullptr) {
+  if (owner_ctx != NULL) {
     owner_ctx->AssertValid();
 
     short childCount = 0;
     TMapOrderChildLinkNode* head = owner_ctx->shipList;
-    for (TMapOrderChildLinkNode* node = head; node != nullptr; node = node->next) {
+    for (TMapOrderChildLinkNode* node = head; node != NULL; node = node->next) {
       ++childCount;
     }
 
     if (childCount > 1) {
       TMapOrderChildLinkNode* found;
-      if (head == nullptr) {
-        found = nullptr;
+      if (head == NULL) {
+        found = NULL;
       } else if (head->payload == this) {
         found = head;
       } else {
         found = head->next->FindNodeMatching(this);
       }
-      if (found != nullptr) {
+      if (found != NULL) {
         owner_ctx->shipList = head->RemoveLinkedOrderNodeByValueRecursive(this);
 
-        short bucketIndex =
-            static_cast<short>(g_NavyOrderResourceDescriptorTable[type].ToolbarSlot());
+        short bucketIndex = g_NavyOrderResourceDescriptorTable[type].ToolbarSlot();
         --owner_ctx->shipCountsByToolbarSlot[bucketIndex];
       }
       if (this == owner_ctx->flagship) {
         owner_ctx->ElectFlagship();
       }
-      SetTaskForce(nullptr);
-      owner_ctx = nullptr;
+      SetTaskForce(NULL);
+      owner_ctx = NULL;
     }
 
-    if (owner_ctx != nullptr) {
+    if (owner_ctx != NULL) {
       return owner_ctx;
     }
   }
 
   // The new entry's zone context comes from this ship's port zone.
   TTaskForce* entry = new TTaskForce(location, nation);
-  if (entry == nullptr) {
+  if (entry == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UNavy.cpp", 0x306);
   }
   entry->Add(this);
@@ -473,7 +446,7 @@ TTaskForce* TShip::DemandExclusiveTaskForce() {
 
 // FUNCTION: IMPERIALISM 0x00550510
 short TShip::GetToolbarSlot() const {
-  return static_cast<short>(g_NavyOrderResourceDescriptorTable[type].ToolbarSlot());
+  return g_NavyOrderResourceDescriptorTable[type].ToolbarSlot();
 }
 
 // FUNCTION: IMPERIALISM 0x00550530
@@ -483,9 +456,9 @@ short TShip::GetBattleSpeed() const {
 
 // FUNCTION: IMPERIALISM 0x00550550
 short TShip::GetTurnDistanceTo(TZone* otherZone) const {
-  short hopDistance = location->GetCachedMapActionContextDistanceOrRecompute(otherZone);
+  short hopDistance = location->GetDistanceTo(otherZone);
   short descriptorWeight = g_NavyOrderResourceDescriptorTable[type].SailingSpeed();
-  return static_cast<short>((descriptorWeight - 1 + hopDistance) / descriptorWeight);
+  return (descriptorWeight - 1 + hopDistance) / descriptorWeight;
 }
 
 // FUNCTION: IMPERIALISM 0x005505a0
@@ -519,7 +492,7 @@ int TShip::GetIndex() const {
 // FUNCTION: IMPERIALISM 0x00550640
 TShip* TShip::GetNth(short index) {
   TShip* node = g_pNavyPrimaryOrderListHead;
-  while (node != nullptr && index != 0) {
+  while (node != NULL && index != 0) {
     node = node->next;
     --index;
   }
@@ -529,26 +502,26 @@ TShip* TShip::GetNth(short index) {
 // FUNCTION: IMPERIALISM 0x00550670
 TShip* TShip::Finest(TShip* candidate, bool preferUnassigned) {
   if (preferUnassigned) {
-    if (admiral != nullptr) {
+    if (admiral != NULL) {
       return candidate;
     }
-    if (candidate == nullptr) {
+    if (candidate == NULL) {
       return this;
     }
-    if (candidate->admiral != nullptr) {
+    if (candidate->admiral != NULL) {
       return this;
     }
   }
-  if (candidate == nullptr) {
+  if (candidate == NULL) {
     return this;
   }
-  if (this != nullptr) {
+  if (this != NULL) {
     TAdmiral* selfAdmiral = admiral;
     TAdmiral* candidateAdmiral = candidate->admiral;
     bool preferSelf = false;
-    if (selfAdmiral == nullptr) {
+    if (selfAdmiral == NULL) {
       preferSelf = false;
-    } else if (candidateAdmiral == nullptr) {
+    } else if (candidateAdmiral == NULL) {
       preferSelf = true;
     } else {
       preferSelf = candidateAdmiral->experiencePoints < selfAdmiral->experiencePoints;
@@ -558,9 +531,9 @@ TShip* TShip::Finest(TShip* candidate, bool preferUnassigned) {
     }
 
     bool preferCandidate = false;
-    if (candidateAdmiral == nullptr) {
+    if (candidateAdmiral == NULL) {
       preferCandidate = false;
-    } else if (selfAdmiral == nullptr) {
+    } else if (selfAdmiral == NULL) {
       preferCandidate = true;
     } else {
       preferCandidate = selfAdmiral->experiencePoints < candidateAdmiral->experiencePoints;
@@ -572,8 +545,8 @@ TShip* TShip::Finest(TShip* candidate, bool preferUnassigned) {
         }
         return candidate;
       }
-      short selfBucket = static_cast<short>(experience / 100);
-      short candidateBucket = static_cast<short>(candidate->experience / 100);
+      short selfBucket = experience / 100;
+      short candidateBucket = candidate->experience / 100;
       if (selfBucket != candidateBucket) {
         if (candidateBucket <= selfBucket) {
           return this;
@@ -591,7 +564,7 @@ TShip* TShip::Finest(TShip* candidate, bool preferUnassigned) {
 // FUNCTION: IMPERIALISM 0x005507b0
 int TShip::GetFirepower() const {
   int scaledBase = g_NavyOrderResourceDescriptorTable[type].FirepowerDword() * 5;
-  short experienceTier = static_cast<short>(experience / 100);
+  short experienceTier = experience / 100;
   return (experienceTier + scaledBase * 2 + 5) / 10;
 }
 
@@ -603,7 +576,7 @@ short TShip::GetRange() const {
 // FUNCTION: IMPERIALISM 0x00550840
 int TShip::GetSpeed() const {
   const TNavyOrderResourceDescriptor& desc = g_NavyOrderResourceDescriptorTable[type];
-  short strengthBucket = static_cast<short>(experience / 100);
+  short strengthBucket = experience / 100;
   return (strengthBucket + 5 + desc.BattleSpeedDword() * 10) / 10;
 }
 
@@ -614,18 +587,18 @@ short TShip::GetArmorFactor() const {
 
 // FUNCTION: IMPERIALISM 0x005508d0
 int TShip::ModByExp(int value) const {
-  short experienceTier = static_cast<short>(experience / 100);
+  short experienceTier = experience / 100;
   return (experienceTier + value * 10 + 5) / 10;
 }
 
 // FUNCTION: IMPERIALISM 0x00550920
 float TShip::ModByExp(float value) const {
-  short experienceTier = static_cast<short>(experience / 100);
+  short experienceTier = experience / 100;
   return (experienceTier - value * -10.0) * 0.1;
 }
 
 // FUNCTION: IMPERIALISM 0x00550970
-short GetIndustryActionCostWeightByResourceType(short resourceType) {
+short GetIndustryCostWeight(short resourceType) {
   return g_industryActionCostWeightResCode10[resourceType];
 }
 
@@ -639,8 +612,8 @@ int TShip::GetInvasionCapacity() const {
 
 // FUNCTION: IMPERIALISM 0x005509c0
 void TShip::Sink() {
-  TTaskForce* ownerEntry = this->taskForce;
-  this->strength = -666;
+  TTaskForce* ownerEntry = taskForce;
+  strength = -666;
   if (ownerEntry != 0) {
     TMapOrderChildLinkNode* head = ownerEntry->shipList;
     if (head != 0) {
@@ -651,9 +624,9 @@ void TShip::Sink() {
         head->payload->Free();
 
         head = head->DeleteMapOrderChildLinkAndReturnNext();
-        head = head->PruneDefeatedMapOrderChildrenAndReturnHead();
+        head = head->PruneDefeatedShips();
       } else {
-        head->next->PruneDefeatedMapOrderChildrenAndReturnHead();
+        head->next->PruneDefeatedShips();
       }
     }
 
@@ -668,20 +641,20 @@ void TShip::Sink() {
       ownerEntry->defeated = 1;
     }
   } else {
-    this->Free();
+    Free();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00550aa0
 int TShip::GetBattleStrengthRating() const {
   short resourceType = type;
-  short strengthBucket = static_cast<short>(experience / 100);
+  short strengthBucket = experience / 100;
 
   const TNavyOrderResourceDescriptor& desc = g_NavyOrderResourceDescriptorTable[resourceType];
   int navyPriorityScore = strengthBucket + 5 + desc.BattleSpeedDword() * 10;
-  short navyPriorityBucket = static_cast<short>(navyPriorityScore / 10);
+  short navyPriorityBucket = navyPriorityScore / 10;
   int resolveScore = strengthBucket + 5 + desc.FirepowerDword() * 10;
-  short resolveBucket = static_cast<short>(resolveScore / 10);
+  short resolveBucket = resolveScore / 10;
 
   return ((navyPriorityBucket + desc.BattleRange()) * 100 + resolveBucket + strength) /
          desc.Armor();
@@ -690,9 +663,8 @@ int TShip::GetBattleStrengthRating() const {
 // FUNCTION: IMPERIALISM 0x00550b60
 int TShip::GetStudliness() const {
   const TNavyOrderResourceDescriptor& descriptor = g_NavyOrderResourceDescriptorTable[type];
-  short quantityTerm = static_cast<short>(experience / 100);
-  short navyTerm =
-      static_cast<short>((quantityTerm + descriptor.BattleSpeedDword() * 10 + 5) / 10);
+  short quantityTerm = experience / 100;
+  short navyTerm = (quantityTerm + descriptor.BattleSpeedDword() * 10 + 5) / 10;
   return ((navyTerm + descriptor.BattleRange()) * 100 +
           static_cast<short>((quantityTerm + descriptor.FirepowerDword() * 10 + 5) / 10) +
           strength) /
@@ -701,8 +673,7 @@ int TShip::GetStudliness() const {
 
 // FUNCTION: IMPERIALISM 0x00550e70
 short TShip::GetTypeCargoHold(short shipType) {
-  return g_NavyOrderResourceDescriptorTable[shipType]
-      .CargoHold();
+  return g_NavyOrderResourceDescriptorTable[shipType].CargoHold();
 }
 
 // FUNCTION: IMPERIALISM 0x00550f00
@@ -712,7 +683,7 @@ short TShip::GetTypeSlot(short shipType) {
 
 // FUNCTION: IMPERIALISM 0x00550f60
 bool TShip::IsInHomePort() const {
-  return location->QueryPortZoneCapability();
+  return location->IsPortZone();
 }
 
 // FUNCTION: IMPERIALISM 0x00550f80
@@ -751,8 +722,7 @@ void TShip::ReassignToForce(TTaskForce* newOwnerEntry) {
 
       owner_ctx->shipList = list_head;
 
-      short bucket_offset =
-          static_cast<short>(g_NavyOrderResourceDescriptorTable[type].ToolbarSlot());
+      short bucket_offset = g_NavyOrderResourceDescriptorTable[type].ToolbarSlot();
       --owner_ctx->shipCountsByToolbarSlot[bucket_offset];
     }
 
@@ -791,8 +761,7 @@ void TShip::Capture(short nation) {
       }
       parent->shipList = head;
 
-      short bucketIndex =
-          static_cast<short>(g_NavyOrderResourceDescriptorTable[type].ToolbarSlot());
+      short bucketIndex = g_NavyOrderResourceDescriptorTable[type].ToolbarSlot();
       --parent->shipCountsByToolbarSlot[bucketIndex];
     }
 
@@ -808,7 +777,7 @@ void TShip::Capture(short nation) {
   }
 
   TMission* missionBackref = mission;
-  if (missionBackref != 0 && missionBackref->nationId04 != nation) {
+  if (missionBackref != 0 && missionBackref->nationId != nation) {
     missionBackref->RejectConstituent(this, true);
   }
 
@@ -818,7 +787,7 @@ void TShip::Capture(short nation) {
 // FUNCTION: IMPERIALISM 0x00551220
 void TShip::SetTaskForce(TTaskForce* newEntry) {
   taskForce = newEntry;
-  if (newEntry == nullptr) {
+  if (newEntry == NULL) {
     return;
   }
   newEntry->AssertValid();
@@ -826,7 +795,7 @@ void TShip::SetTaskForce(TTaskForce* newEntry) {
   // Cache the entry's aggression dword.
   aggression = newEntry->aggression;
 
-  short kind = static_cast<short>(newEntry->shipOrders);
+  short kind = newEntry->shipOrders;
   if (kind != 0 && kind != 7 && kind != 8 && kind != 4) {
     selection = 0;
   }
@@ -842,7 +811,7 @@ int FindCumulativeWeightBucketIndex(short* weightTable, short roll) {
   int index = -1;
   do {
     ++index;
-    roll = static_cast<short>(roll - weightTable[index]);
+    roll -= weightTable[index];
   } while (roll > 0);
   return index;
 }

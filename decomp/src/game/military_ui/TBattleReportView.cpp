@@ -1,3 +1,4 @@
+#include "game/map_domain_types.h"
 #include "game/military_ui/TBattleReportView.h"
 #include "game/ui_tags_common.h"
 #include "game/ui_tags_military.h"
@@ -44,7 +45,7 @@ IMPLEMENT_DYNCREATE(TBattleReportView, TDiplomacyMapView)
 // FUNCTION: IMPERIALISM 0x004acb60
 void TBattleReportView::DoPostCreate(int arg) {
   TView::DoPostCreate(arg);
-  BuildDiplomacyNationOverlayGeometryAndHitMasks();
+  CreateDrawGeometries();
 
   struct {
     TextStyle desc;
@@ -60,28 +61,28 @@ void TBattleReportView::DoPostCreate(int arg) {
   memset(crowdGrid, 0, sizeof(crowdGrid));
 
   BuildUiTextStyleDescriptor(&style.desc, 0, 0xe, 0x2b67);
-  TControl* control = static_cast<TControl*>(ResolveControlByTag(kControlTagResu)); // 'user'
+  TControl* control = static_cast<TControl*>(FindSubView(kControlTagResu)); // 'user'
   control->AssertValid();
   control->InstallTextStyle(style.desc, 0);
 
   BuildUiTextStyleDescriptor(&style.desc, 2, 0xe, 0x2b67);
-  control = static_cast<TControl*>(ResolveControlByTag(kControlTagLoca)); // 'acol'
+  control = static_cast<TControl*>(FindSubView(kControlTagLoca)); // 'acol'
   control->AssertValid();
   control->InstallTextStyle(style.desc, 0);
 
   BuildUiTextStyleDescriptor(&style.desc, 0, 0xc, 0x2b67);
-  control = static_cast<TControl*>(ResolveControlByTag(kControlTagFadm)); // 'mdaf'
+  control = static_cast<TControl*>(FindSubView(kControlTagFadm)); // 'mdaf'
   control->AssertValid();
   control->InstallTextStyle(style.desc, 0);
-  control = static_cast<TControl*>(ResolveControlByTag(kControlTagEadm)); // 'mdae'
+  control = static_cast<TControl*>(FindSubView(kControlTagEadm)); // 'mdae'
   control->AssertValid();
   control->InstallTextStyle(style.desc, 0);
 
   BuildUiTextStyleDescriptor(&style.desc, 0, 0xa, 0x2b67);
-  control = static_cast<TControl*>(ResolveControlByTag(kControlTagFshp)); // 'phsf'
+  control = static_cast<TControl*>(FindSubView(kControlTagFshp)); // 'phsf'
   control->AssertValid();
   control->InstallTextStyle(style.desc, 0);
-  control = static_cast<TControl*>(ResolveControlByTag(kControlTagEshp)); // 'phse'
+  control = static_cast<TControl*>(FindSubView(kControlTagEshp)); // 'phse'
   control->AssertValid();
   control->InstallTextStyle(style.desc, 0);
 
@@ -92,22 +93,22 @@ void TBattleReportView::DoPostCreate(int arg) {
         g_pMapContextActionManager->mapContextActionRecordList->GetPtrListEntryByOneBasedIndex(
             remaining));
     record->listOrdinal = static_cast<short>(remaining);
-    record->placedFlag = 1;
+    record->placedFlag = true;
     selectedOrdinal = remaining;
 
     short cell;
-    if (record->reportKind04 == kMapContextReportLandBattle ||
-        record->reportKind04 == kMapContextReportPreemptedLandBattle ||
-        record->reportKind04 == kMapContextReportUncontestedTakeover) {
-      cell = g_pGlobalMapState->cityScoreTable[reinterpret_cast<int>(record->location08)]
-                 .cityTileIndex04;
+    if (record->reportKind == kMapContextReportLandBattle ||
+        record->reportKind == kMapContextReportPreemptedLandBattle ||
+        record->reportKind == kMapContextReportUncontestedTakeover) {
+      cell =
+          g_pGlobalMapState->cityScoreTable[reinterpret_cast<int>(record->location)].cityTileIndex;
     } else {
-      cell = static_cast<short>(static_cast<TZone*>(record->location08)->tileOrTerrainId0c);
+      cell = static_cast<short>(static_cast<TZone*>(record->location)->tileOrTerrainId);
     }
 
     // Spiral outward from the record's cell until a free crowding-grid cell is found.
-    int row = cell / 0x6c;
-    int col = cell % 0x6c;
+    int row = cell / kStrategicMapColumns;
+    int col = cell % kStrategicMapColumns;
     int ringLeg = 1;
     int legStep = 0;
     int radius = 0;
@@ -116,14 +117,14 @@ void TBattleReportView::DoPostCreate(int arg) {
     TMapMgr::StepHexRowColByDirectionWithWrapRules(&row, &col, ringLeg);
     while (radius < 10) {
       int probe;
-      if (row >= 0 && row < 0x3c && col >= 0 && col < 0x6c) {
-        probe = col + row * 0x6c;
+      if (row >= 0 && row < kStrategicMapRows && col >= 0 && col < kStrategicMapColumns) {
+        probe = col + row * kStrategicMapColumns;
       } else {
         probe = -1;
       }
       if (probe != -1 && crowdGrid[probe] == 0) {
-        if (row >= 0 && row < 0x3c && col >= 0 && col < 0x6c) {
-          foundCell = col + row * 0x6c;
+        if (row >= 0 && row < kStrategicMapRows && col >= 0 && col < kStrategicMapColumns) {
+          foundCell = col + row * kStrategicMapColumns;
         } else {
           foundCell = -1;
         }
@@ -143,18 +144,18 @@ void TBattleReportView::DoPostCreate(int arg) {
     }
 
     // Mark a radius-3 neighborhood around the found cell as crowded.
-    row = foundCell / 0x6c;
-    col = foundCell % 0x6c;
+    row = foundCell / kStrategicMapColumns;
+    col = foundCell % kStrategicMapColumns;
     int ring = 0;
     int markLeg = 1;
     int markStep = 0;
-    int markLegLen = foundCell % 0x6c;
+    int markLegLen = foundCell % kStrategicMapColumns;
     TMapMgr::StepHexRowColByDirectionWithWrapRules(&row, &col, 4);
     TMapMgr::StepHexRowColByDirectionWithWrapRules(&row, &col, markLeg);
     while (ring < 3) {
       int probe;
-      if (row >= 0 && row < 0x3c && col >= 0 && col < 0x6c) {
-        probe = col + row * 0x6c;
+      if (row >= 0 && row < kStrategicMapRows && col >= 0 && col < kStrategicMapColumns) {
+        probe = col + row * kStrategicMapColumns;
       } else {
         probe = -1;
       }
@@ -191,9 +192,9 @@ void TBattleReportView::DoPostCreate(int arg) {
     } else {
       spriteBase = 8;
     }
-    record->markerSpriteCode262 = spriteBase;
-    if (record->reportKind04 == kMapContextReportMerchantInterception) {
-      record->markerSpriteCode262 = spriteBase + 2;
+    record->markerSpriteCode = spriteBase;
+    if (record->reportKind == kMapContextReportMerchantInterception) {
+      record->markerSpriteCode = spriteBase + 2;
     }
   }
 
@@ -202,7 +203,7 @@ void TBattleReportView::DoPostCreate(int arg) {
     selectedOrdinal = 1;
   }
   selectedReportIndex = selectedOrdinal - 1;
-  RefreshMapContextSelectionPanelAndInfoLabels(static_cast<MapContextActionRecord*>(
+  DisplayBattle(static_cast<MapContextActionRecord*>(
       g_pMapContextActionManager->mapContextActionRecordList->GetPtrListEntryByOneBasedIndex(
           selectedOrdinal)));
   SetIdleFreq(2);
@@ -219,45 +220,44 @@ void TBattleReportView::DoPostCreate(int arg) {
   animation->IAnimation(this, &animationRect, 0, 0, 0, registryTag);
   g_pUiAnimator->AddAnimation(animation);
 
-  TInfoBarText* cursorPanel =
-      static_cast<TInfoBarText*>(ResolveControlByTag(kControlTagCurs)); // 'surc'
+  TInfoBarText* cursorPanel = static_cast<TInfoBarText*>(FindSubView(kControlTagCurs)); // 'surc'
   g_pCursorControlPanel = cursorPanel;
   cursorPanel->AssertValid();
   g_pCursorControlPanel->SetTextStyle(0, 0xe, 0x2b6b);
   g_pCursorControlPanel->SetJustification(1, true);
   g_pCursorControlPanel->InitializeMapHintTextStyleAndThemeFlags(0x2b67, 0x2b6c);
 
-  SetControlHoverHelpText(g_pBattleReportSharedText_0064dc30,
-                          ResolveControlByTag(kControlTagMain)); // 'main'
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x16, ResolveControlByTag(kControlTagFadm));
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x16, ResolveControlByTag(kControlTagFshp));
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x16, ResolveControlByTag(kControlTagFflg));
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x17, ResolveControlByTag(kControlTagEadm));
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x17, ResolveControlByTag(kControlTagEshp));
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x17, ResolveControlByTag(kControlTagEflg));
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x18, ResolveControlByTag(kControlTagLoca));
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x19, ResolveControlByTag(kControlTagResu));
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x1a, ResolveControlByTag(kControlTagPrev));
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x1b, ResolveControlByTag(kControlTagNext));
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x1c, ResolveControlByTag(kControlTagInfo));
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x1d, ResolveControlByTag(kControlTagOkay));
-  LoadUiStringByGroupAndIndexToControlObject(0x273d, 0x1e, ResolveControlByTag(kControlTagQuer));
+  SetControlHoverHelpText(g_pBattleReportSharedText,
+                          FindSubView(kControlTagMain)); // 'main'
+  SetControlString(0x273d, 0x16, FindSubView(kControlTagFadm));
+  SetControlString(0x273d, 0x16, FindSubView(kControlTagFshp));
+  SetControlString(0x273d, 0x16, FindSubView(kControlTagFflg));
+  SetControlString(0x273d, 0x17, FindSubView(kControlTagEadm));
+  SetControlString(0x273d, 0x17, FindSubView(kControlTagEshp));
+  SetControlString(0x273d, 0x17, FindSubView(kControlTagEflg));
+  SetControlString(0x273d, 0x18, FindSubView(kControlTagLoca));
+  SetControlString(0x273d, 0x19, FindSubView(kControlTagResu));
+  SetControlString(0x273d, 0x1a, FindSubView(kControlTagPrev));
+  SetControlString(0x273d, 0x1b, FindSubView(kControlTagNext));
+  SetControlString(0x273d, 0x1c, FindSubView(kControlTagInfo));
+  SetControlString(0x273d, 0x1d, FindSubView(kControlTagOkay));
+  SetControlString(0x273d, 0x1e, FindSubView(kControlTagQuer));
 
-  g_pSfxPlaybackSystem->ResetDualAudioCuePools();
+  g_pSfxPlaybackSystem->ResetPlayList();
   g_pSfxPlaybackSystem->AddToPlayList(5);
-  g_pSfxPlaybackSystem->SelectAndScheduleRandomAudioCue();
+  g_pSfxPlaybackSystem->PlayRandomTrack();
 }
 
 // FUNCTION: IMPERIALISM 0x004ad560
 void TBattleReportView::Free() {
   if (transientRegistryObject != 0) {
-    g_pUiAnimator->RemoveUiTransientRegistryObjectByTag(transientRegistryObject->registryTag);
+    g_pUiAnimator->FreeAni(transientRegistryObject->registryTag);
   }
   TDiplomacyMapView::Free();
 }
 
 // FUNCTION: IMPERIALISM 0x004ad5a0
-char TBattleReportView::DoIdle(int action) {
+bool TBattleReportView::DoIdle(int action) {
   if (action == 1) {
     ++g_nBattleReportMarkerBlinkTicks;
     if (g_nBattleReportMarkerBlinkTicks >= 15) {
@@ -284,13 +284,13 @@ char TBattleReportView::DoIdle(int action) {
       }
 
       RECT spriteRect;
-      spriteRect.left = (record->markerSpriteCode262 + (!g_bBattleReportMarkerBlinkPhase)) * 0x12;
+      spriteRect.left = (record->markerSpriteCode + (!g_bBattleReportMarkerBlinkPhase)) * 18;
       spriteRect.top = 0;
       spriteRect.right = spriteRect.left + 0x12;
       spriteRect.bottom = 0x12;
 
       UpdatePaletteIndexWithDefaultFallback(0x10);
-      BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas694[3]->GetBlitSurface(),
+      BlitRectWithOptionalTransparency(g_pMacViewMgr->tileOverlayStripWorlds[3]->GetBlitSurface(),
                                        g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                        &spriteRect, &markerRect, 0x24, 0);
       UpdatePaletteIndexWithDefaultFallback(0x13);
@@ -300,7 +300,7 @@ char TBattleReportView::DoIdle(int action) {
       PostRender();
     }
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x004ad7a0
@@ -310,23 +310,21 @@ void TBattleReportView::DoEvent(int commandId, TEventHandler* sourceHandler, TEv
     if (tag == IMPERIALISM_FOURCC('n', 'e', 'x', 't')) {
       int count = g_pMapContextActionManager->mapContextActionRecordList->GetSize();
       if (selectedReportIndex < count) {
-        RefreshMapContextSelectionPanelAndInfoLabels(static_cast<MapContextActionRecord*>(
+        DisplayBattle(static_cast<MapContextActionRecord*>(
             g_pMapContextActionManager->mapContextActionRecordList->GetPtrListEntryByOneBasedIndex(
                 selectedReportIndex + 1)));
       }
       return;
     }
     if (tag == IMPERIALISM_FOURCC('i', 'n', 'f', 'o')) {
-      TWindow* dialog =
-          g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventDetailedBattleReport);
+      TWindow* dialog = g_pAssetMgr->GetDialog(kTurnEventDetailedBattleReport);
       if (dialog == 0) {
         GAME_FAIL_NIL_POINTER();
-        TemporarilyClearAndRestoreUiInvalidationFlag("D:\\Ambit\\Cross\\UBattleReportViews.cpp",
-                                                     0x1ef);
+        ReportAssertionFailure("D:\\Ambit\\Cross\\UBattleReportViews.cpp", 0x1ef);
       }
       dialog->SetModality(true);
 
-      TBook* book = static_cast<TBook*>(dialog->ResolveControlByTag(kControlTagDialog));
+      TBook* book = static_cast<TBook*>(dialog->FindSubView(kControlTagDialog));
       book->AssertValid();
       BattleRecord* battleRecord = static_cast<BattleRecord*>(
           g_pMapContextActionManager->mapContextActionRecordList->GetPtrListEntryByOneBasedIndex(
@@ -334,11 +332,11 @@ void TBattleReportView::DoEvent(int commandId, TEventHandler* sourceHandler, TEv
       BattleRecord* eventBattleRecord = reinterpret_cast<BattleRecord*>(event);
 
       TBattleUnitsView* leftPage =
-          static_cast<TBattleUnitsView*>(book->ResolveControlByTag(kControlTagPage));
+          static_cast<TBattleUnitsView*>(book->FindSubView(kControlTagPage));
       leftPage->AssertValid();
       leftPage->StuffValues(*battleRecord, 0);
       TBattleUnitsView* rightPage =
-          static_cast<TBattleUnitsView*>(book->ResolveControlByTag(kControlTagPagf));
+          static_cast<TBattleUnitsView*>(book->FindSubView(kControlTagPagf));
       rightPage->AssertValid();
       rightPage->StuffValues(*eventBattleRecord, 1);
       if (leftPage->pageCount < rightPage->pageCount) {
@@ -348,9 +346,9 @@ void TBattleReportView::DoEvent(int commandId, TEventHandler* sourceHandler, TEv
       }
       book->ShowPage(1);
 
-      TPicture* leftFlag = static_cast<TPicture*>(book->ResolveControlByTag(kControlTagFlgL));
+      TPicture* leftFlag = static_cast<TPicture*>(book->FindSubView(kControlTagFlgL));
       leftFlag->AssertValid();
-      TPicture* rightFlag = static_cast<TPicture*>(book->ResolveControlByTag(kControlTagFlgR));
+      TPicture* rightFlag = static_cast<TPicture*>(book->FindSubView(kControlTagFlgR));
       rightFlag->AssertValid();
       leftFlag->SetPictureRsrcID(
           static_cast<short>(0x1147 + static_cast<signed char>(eventBattleRecord->nationIds[0])),
@@ -360,10 +358,10 @@ void TBattleReportView::DoEvent(int commandId, TEventHandler* sourceHandler, TEv
           0);
 
       TDropShadowText* leftNation =
-          static_cast<TDropShadowText*>(book->ResolveControlByTag(kControlTagNatL));
+          static_cast<TDropShadowText*>(book->FindSubView(kControlTagNatL));
       leftNation->AssertValid();
       TDropShadowText* rightNation =
-          static_cast<TDropShadowText*>(book->ResolveControlByTag(kControlTagNatR));
+          static_cast<TDropShadowText*>(book->FindSubView(kControlTagNatR));
       rightNation->AssertValid();
       ApplyUiTextStyleAndThemeFlags(leftNation, 0, 0xe, 0x2b6b, 0x2b6c);
       ApplyUiTextStyleAndThemeFlags(rightNation, 0, 0xe, 0x2b6b, 0x2b6c);
@@ -378,9 +376,8 @@ void TBattleReportView::DoEvent(int commandId, TEventHandler* sourceHandler, TEv
         rightNation->SetTextAndMaybeRefresh(&rightName, false);
       }
 
-      SetControlHoverHelpText(CString(g_pBattleReportSharedText_0064dc30), dialog);
-      LoadUiStringByGroupAndIndexToControlObject(0x2730, 0x22,
-                                                 book->ResolveControlByTag(kControlTagOkay));
+      SetControlHoverHelpText(CString(g_pBattleReportSharedText), dialog);
+      SetControlString(0x2730, 0x22, book->FindSubView(kControlTagOkay));
       CPoint placement;
       g_pViewMgr->GetTopLeftFor(dialog, &placement);
       dialog->Locate(placement, false);
@@ -395,7 +392,7 @@ void TBattleReportView::DoEvent(int commandId, TEventHandler* sourceHandler, TEv
     }
     if (tag == IMPERIALISM_FOURCC('p', 'r', 'e', 'v')) {
       if (selectedReportIndex > 1) {
-        RefreshMapContextSelectionPanelAndInfoLabels(static_cast<MapContextActionRecord*>(
+        DisplayBattle(static_cast<MapContextActionRecord*>(
             g_pMapContextActionManager->mapContextActionRecordList->GetPtrListEntryByOneBasedIndex(
                 selectedReportIndex - 1)));
       }
@@ -410,35 +407,32 @@ void TBattleReportView::DoEvent(int commandId, TEventHandler* sourceHandler, TEv
 }
 
 // FUNCTION: IMPERIALISM 0x004adc80
-void TBattleReportView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* point,
-                                                                            RgnHandle hitArg) {
-  TView::HandleCursorHoverSelectionByChildHitTestAndFallback(point, hitArg);
+void TBattleReportView::AdjustCursor(CPoint* point, RgnHandle hitArg) {
+  TView::AdjustCursor(point, hitArg);
 }
 
 // FUNCTION: IMPERIALISM 0x004adcb0
 void TBattleReportView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) {
-  (void)event;
-  (void)origin;
   MapContextActionRecord* selectedRecord = 0;
   int remaining = g_pMapContextActionManager->mapContextActionRecordList->GetSize();
   for (; remaining > 0; --remaining) {
     MapContextActionRecord* record = static_cast<MapContextActionRecord*>(
         g_pMapContextActionManager->mapContextActionRecordList->GetPtrListEntryByOneBasedIndex(
             remaining));
-    if (record->placedFlag != 0 && point.x >= record->markerPixelX &&
+    if (record->placedFlag && point.x >= record->markerPixelX &&
         point.x < record->markerPixelX + 0x12 && point.y >= record->markerPixelY &&
         point.y < record->markerPixelY + 0x12) {
       selectedRecord = record;
     }
   }
   if (selectedRecord != 0) {
-    RefreshMapContextSelectionPanelAndInfoLabels(selectedRecord);
+    DisplayBattle(selectedRecord);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004add50
-char TBattleReportView::ShouldDisplay(MapContextActionRecord*) const {
-  return 1;
+bool TBattleReportView::ShouldDisplay(MapContextActionRecord*) const {
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x004add70
@@ -449,7 +443,7 @@ MapContextActionRecord* TBattleReportView::GetBattleAt(const CPoint& point) cons
     MapContextActionRecord* record = static_cast<MapContextActionRecord*>(
         g_pMapContextActionManager->mapContextActionRecordList->GetPtrListEntryByOneBasedIndex(
             remaining));
-    if (record->placedFlag != 0 && point.x >= record->markerPixelX &&
+    if (record->placedFlag && point.x >= record->markerPixelX &&
         point.x < record->markerPixelX + 0x12 && point.y >= record->markerPixelY &&
         point.y < record->markerPixelY + 0x12) {
       selectedRecord = record;
@@ -461,11 +455,11 @@ MapContextActionRecord* TBattleReportView::GetBattleAt(const CPoint& point) cons
 // FUNCTION: IMPERIALISM 0x004ade00
 void TBattleReportView::Draw(RECT* rectBuffer) {
   TDiplomacyMapView::Draw(rectBuffer);
-  RenderMapContextActionMarkers(rectBuffer);
+  DrawBattleNuggets(rectBuffer);
 }
 
 // FUNCTION: IMPERIALISM 0x004ade30
-void TBattleReportView::RenderMapContextActionMarkers(RECT* rectBuffer) {
+void TBattleReportView::DrawBattleNuggets(RECT* rectBuffer) {
   (void)rectBuffer; // ignored stack arg threaded through by the caller
 
   int count = g_pMapContextActionManager->mapContextActionRecordList->GetSize();
@@ -478,7 +472,7 @@ void TBattleReportView::RenderMapContextActionMarkers(RECT* rectBuffer) {
           g_pMapContextActionManager->mapContextActionRecordList->GetPtrListEntryByOneBasedIndex(
               index));
 
-      if (selectedReportIndex != ordinal && record->placedFlag != 0) {
+      if (selectedReportIndex != ordinal && record->placedFlag) {
         RECT destRect;
         destRect.left = record->markerPixelX;
         destRect.top = record->markerPixelY;
@@ -494,7 +488,7 @@ void TBattleReportView::RenderMapContextActionMarkers(RECT* rectBuffer) {
           OffsetRect(&destRect, 0, (surfaceHeight - destRect.top) - destRect.bottom);
         }
 
-        int spriteX = (record->markerSpriteCode262 + (ordinal == 0 ? 1 : 0)) * 0x12;
+        int spriteX = (record->markerSpriteCode + (ordinal == 0 ? 1 : 0)) * 18;
         RECT srcRect;
         srcRect.left = spriteX;
         srcRect.top = 0;
@@ -502,7 +496,7 @@ void TBattleReportView::RenderMapContextActionMarkers(RECT* rectBuffer) {
         srcRect.bottom = 0x12;
 
         UpdatePaletteIndexWithDefaultFallback(0x10);
-        BlitRectWithOptionalTransparency(g_pMacViewMgr->atlas694[3]->GetBlitSurface(),
+        BlitRectWithOptionalTransparency(g_pMacViewMgr->tileOverlayStripWorlds[3]->GetBlitSurface(),
                                          g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                          &srcRect, &destRect, 0x24, 0);
         UpdatePaletteIndexWithDefaultFallback(0x13);
@@ -513,9 +507,8 @@ void TBattleReportView::RenderMapContextActionMarkers(RECT* rectBuffer) {
 }
 
 // FUNCTION: IMPERIALISM 0x004adfc0
-void TBattleReportView::RefreshMapContextSelectionPanelAndInfoLabels(
-    MapContextActionRecord* record) {
-  if (selectedReportIndex == static_cast<short>(record->listOrdinal)) {
+void TBattleReportView::DisplayBattle(MapContextActionRecord* record) {
+  if (selectedReportIndex == record->listOrdinal) {
     return;
   }
 
@@ -531,7 +524,7 @@ void TBattleReportView::RefreshMapContextSelectionPanelAndInfoLabels(
     InvalidateCityDialogRectRegion(&oldRect, 1);
   }
 
-  selectedReportIndex = static_cast<short>(record->listOrdinal);
+  selectedReportIndex = record->listOrdinal;
   if (selectedReportIndex != 0) {
     MapContextActionRecord* newRecord = static_cast<MapContextActionRecord*>(
         g_pMapContextActionManager->mapContextActionRecordList->GetPtrListEntryByOneBasedIndex(
@@ -545,7 +538,7 @@ void TBattleReportView::RefreshMapContextSelectionPanelAndInfoLabels(
   }
 
   short participantIndex = static_cast<signed char>(record->displayedParticipantIndex);
-  short otherParticipantIndex = static_cast<short>(1 - participantIndex);
+  short otherParticipantIndex = 1 - participantIndex;
   int activeSideRelation;
   if (static_cast<signed char>(
           record->nationIds[static_cast<signed char>(record->reportParticipantIndex)]) ==
@@ -562,18 +555,18 @@ void TBattleReportView::RefreshMapContextSelectionPanelAndInfoLabels(
       static_cast<signed char>(record->nationIds[participantIndex]) ==
       g_pSimMgr->GetPlayerCountry();
 
-  switch (record->reportKind04) {
+  switch (record->reportKind) {
   case kMapContextReportLandBattle:
   case kMapContextReportPreemptedLandBattle:
   case kMapContextReportUncontestedTakeover: {
-    TStaticText* locaText = static_cast<TStaticText*>(ResolveControlByTag(kControlTagLoca));
+    TStaticText* locaText = static_cast<TStaticText*>(FindSubView(kControlTagLoca));
     locaText->AssertValid();
     CString strLocation;
     CString strTerrain;
-    g_pGlobalMapState->AssignCityRecordDisplayName(reinterpret_cast<int>(record->location08),
+    g_pGlobalMapState->AssignCityRecordDisplayName(reinterpret_cast<int>(record->location),
                                                    &strLocation);
-    int ownerNation = g_pGlobalMapState->cityScoreTable[reinterpret_cast<int>(record->location08)]
-                          .ownerNationCode00;
+    int ownerNation =
+        g_pGlobalMapState->cityScoreTable[reinterpret_cast<int>(record->location)].ownerNationCode;
     g_apTerrainTypeDescriptorTable[ownerNation]->FormatOverlayTerrainLabelText(&strTerrain);
     CString locationTemplate;
     g_pSimMgr->GetString(0x273d, 7, &locationTemplate);
@@ -586,10 +579,10 @@ void TBattleReportView::RefreshMapContextSelectionPanelAndInfoLabels(
   }
   case kMapContextReportSeaBattle:
   case kMapContextReportMerchantInterception: {
-    TStaticText* locaText = static_cast<TStaticText*>(ResolveControlByTag(kControlTagLoca));
+    TStaticText* locaText = static_cast<TStaticText*>(FindSubView(kControlTagLoca));
     locaText->AssertValid();
     CString nameStr;
-    static_cast<TZone*>(record->location08)->AssignZoneDisplayNameToOutputRef(&nameStr);
+    static_cast<TZone*>(record->location)->AssignZoneDisplayNameToOutputRef(&nameStr);
     locaText->SetTextAndMaybeRefresh(&nameStr, true);
     break;
   }
@@ -597,13 +590,13 @@ void TBattleReportView::RefreshMapContextSelectionPanelAndInfoLabels(
     break;
   }
 
-  TPicture* friendlyFlag = static_cast<TPicture*>(ResolveControlByTag(kControlTagFflg));
+  TPicture* friendlyFlag = static_cast<TPicture*>(FindSubView(kControlTagFflg));
   friendlyFlag->AssertValid();
   friendlyFlag->SetPictureRsrcID(
       static_cast<short>(0x1130 + static_cast<signed char>(record->nationIds[participantIndex])),
       1);
 
-  TPicture* enemyFlag = static_cast<TPicture*>(ResolveControlByTag(kControlTagEflg));
+  TPicture* enemyFlag = static_cast<TPicture*>(FindSubView(kControlTagEflg));
   enemyFlag->AssertValid();
   enemyFlag->SetPictureRsrcID(
       static_cast<short>(0x1130 +
@@ -612,23 +605,23 @@ void TBattleReportView::RefreshMapContextSelectionPanelAndInfoLabels(
 
   int userStringGroup;
   int userStringIndex;
-  if (record->reportKind04 == kMapContextReportMerchantInterception) {
+  if (record->reportKind == kMapContextReportMerchantInterception) {
     userStringGroup = 0x273c;
     userStringIndex = activeSideRelation + 5;
-  } else if (record->reportKind04 == kMapContextReportSeaBattle) {
+  } else if (record->reportKind == kMapContextReportSeaBattle) {
     userStringGroup = 0x273c;
     userStringIndex = activeSideRelation + 8;
-  } else if (record->reportKind04 == kMapContextReportPreemptedLandBattle) {
+  } else if (record->reportKind == kMapContextReportPreemptedLandBattle) {
     userStringGroup = 0x273d;
     userStringIndex = activeSideRelation + 40;
-  } else if (record->reportKind04 == kMapContextReportUncontestedTakeover) {
+  } else if (record->reportKind == kMapContextReportUncontestedTakeover) {
     userStringGroup = 0x273d;
     userStringIndex = activeSideRelation + 43;
   } else {
     userStringGroup = 0x273d;
     int activeHomeRegion =
         g_apTerrainTypeDescriptorTable[g_pSimMgr->GetPlayerCountry()]->GetCapitolProvince();
-    bool activeNationOwnsBattleSite = activeHomeRegion == reinterpret_cast<int>(record->location08);
+    bool activeNationOwnsBattleSite = activeHomeRegion == reinterpret_cast<int>(record->location);
     bool reportSidesAreSame = record->displayedParticipantIndex == record->reportParticipantIndex;
     bool reportParticipantIsActive =
         static_cast<signed char>(
@@ -641,7 +634,7 @@ void TBattleReportView::RefreshMapContextSelectionPanelAndInfoLabels(
     }
     bool otherNationOwnsBattleSite =
         g_apTerrainTypeDescriptorTable[otherNation]->GetCapitolProvince() ==
-        reinterpret_cast<int>(record->location08);
+        reinterpret_cast<int>(record->location);
 
     if (activeNationOwnsBattleSite && displayedParticipantIsActive) {
       userStringIndex = 48;
@@ -667,33 +660,33 @@ void TBattleReportView::RefreshMapContextSelectionPanelAndInfoLabels(
 
   CString userStr;
   g_pSimMgr->GetString(userStringGroup, static_cast<short>(userStringIndex), &userStr);
-  TStaticText* userText = static_cast<TStaticText*>(ResolveControlByTag(kControlTagResu));
+  TStaticText* userText = static_cast<TStaticText*>(FindSubView(kControlTagResu));
   userText->AssertValid();
   userText->SetTextAndMaybeRefresh(&userStr, true);
 
   {
-    TStaticText* mdafText = static_cast<TStaticText*>(ResolveControlByTag(kControlTagFadm));
+    TStaticText* mdafText = static_cast<TStaticText*>(FindSubView(kControlTagFadm));
     mdafText->AssertValid();
     CString mdafStr(record->nameBuffer[participantIndex].data);
     mdafText->SetTextAndMaybeRefresh(&mdafStr, true);
   }
 
   {
-    TStaticText* phsfText = static_cast<TStaticText*>(ResolveControlByTag(kControlTagFshp));
+    TStaticText* phsfText = static_cast<TStaticText*>(FindSubView(kControlTagFshp));
     phsfText->AssertValid();
     CString phsfStr(record->overlayLabel[participantIndex].data);
     phsfText->SetTextAndMaybeRefresh(&phsfStr, true);
   }
 
   {
-    TStaticText* mdaeText = static_cast<TStaticText*>(ResolveControlByTag(kControlTagEadm));
+    TStaticText* mdaeText = static_cast<TStaticText*>(FindSubView(kControlTagEadm));
     mdaeText->AssertValid();
     CString mdaeStr(record->nameBuffer[otherParticipantIndex].data);
     mdaeText->SetTextAndMaybeRefresh(&mdaeStr, true);
   }
 
   {
-    TStaticText* phseText = static_cast<TStaticText*>(ResolveControlByTag(kControlTagEshp));
+    TStaticText* phseText = static_cast<TStaticText*>(FindSubView(kControlTagEshp));
     phseText->AssertValid();
     CString phseStr(record->overlayLabel[otherParticipantIndex].data);
     phseText->SetTextAndMaybeRefresh(&phseStr, true);
@@ -703,12 +696,12 @@ void TBattleReportView::RefreshMapContextSelectionPanelAndInfoLabels(
   int count = g_pMapContextActionManager->mapContextActionRecordList->GetSize();
   bool hasNext = selectedReportIndex < count;
 
-  TControl* prevCtrl = static_cast<TControl*>(ResolveControlByTag(kControlTagPrev));
+  TControl* prevCtrl = static_cast<TControl*>(FindSubView(kControlTagPrev));
   prevCtrl->AssertValid();
   prevCtrl->ViewEnable(hasPrevious, 0);
   prevCtrl->Show(hasPrevious, 1);
 
-  TControl* nextCtrl = static_cast<TControl*>(ResolveControlByTag(kControlTagNext));
+  TControl* nextCtrl = static_cast<TControl*>(FindSubView(kControlTagNext));
   nextCtrl->AssertValid();
   nextCtrl->ViewEnable(hasNext, 0);
   nextCtrl->Show(hasNext, 1);
@@ -716,7 +709,7 @@ void TBattleReportView::RefreshMapContextSelectionPanelAndInfoLabels(
   bool enableInfo =
       (static_cast<signed char>(record->nationIds[0]) == g_pSimMgr->GetPlayerCountry() ||
        static_cast<signed char>(record->nationIds[1]) == g_pSimMgr->GetPlayerCountry());
-  TControl* infoCtrl = static_cast<TControl*>(ResolveControlByTag(kControlTagInfo));
+  TControl* infoCtrl = static_cast<TControl*>(FindSubView(kControlTagInfo));
   infoCtrl->AssertValid();
   infoCtrl->ViewEnable(enableInfo, 0);
   infoCtrl->Show(enableInfo, 1);

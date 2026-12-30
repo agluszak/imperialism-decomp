@@ -1,9 +1,12 @@
+mod language;
+pub use language::LanguageTable;
+
 use crate::color::DibPalette;
 use crate::media::{MovieId, MusicTrack, SoundId};
 use crate::retail_resources::*;
 use crate::{PictureId, RetailCursor, RetailFontFace, ScenarioInfo, StringGroup, StringResourceId};
 use imperialism_core::{
-    MajorNationId, MapMgr, NEWS_TEMPLATE_COUNT, NationId, NationTable, RandomGameNames,
+    GameData, MajorNationId, MapMgr, NEWS_TEMPLATE_COUNT, NationId, NationTable, RandomGameNames,
     ScenarioInstruction, ScenarioMapId,
 };
 use pelite::pe32::{Pe, PeFile};
@@ -13,6 +16,7 @@ use std::fmt::Display;
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const ENGLISH_LANGUAGE: u32 = 1033;
 const NEUTRAL_LANGUAGE: u32 = 0;
@@ -27,7 +31,6 @@ const TABLE_ARCHIVE_PATH: &str = "Data/tabsenu.gob";
 const WAVE_ARCHIVE_PATH: &str = "Data/wave.gob";
 const WAVE_RESOURCE_TYPE: &str = "WAVE";
 const MUSIC_DIRECTORY: &str = "MUSIC";
-const MOVIES_DIRECTORY: &str = "Movies";
 const MUSIC_EXTENSIONS: [&str; 4] = ["ogg", "mp3", "flac", "wav"];
 
 const PICTURE_ARCHIVE_PATHS: [&str; 4] = [
@@ -42,17 +45,20 @@ const NEWS_ROW_BYTES: usize = 24;
 
 /// Direct access to the retail files needed by the current application.
 ///
-/// The object owns raw archive/exe bytes and indexes English PE resource ranges during opening.
+/// The object owns raw archive/exe bytes and indexes PE resource ranges during opening.
 /// It deliberately retains no borrowed PE views.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct RetailAssets {
     root: PathBuf,
-    pictures: [ResourceArchive; 4],
-    strings: ResourceArchive,
-    exe: ResourceArchive,
-    waves: Option<ResourceArchive>,
+    language_code: u32,
+    language: Arc<LanguageTable>,
+    map_art: i16,
+    pictures: [Arc<ResourceArchive>; 4],
+    strings: Arc<ResourceArchive>,
+    exe: Arc<ResourceArchive>,
+    waves: Option<Arc<ResourceArchive>>,
     default_dib_palette: DibPalette,
-    news: NewsTable,
+    news: Arc<NewsTable>,
 }
 
 /// Decoded `news.tab` / `news.tex` pair used to build and render newspaper pages.
@@ -84,11 +90,12 @@ impl NewsTable {
 }
 
 impl RetailAssets {
-    /// Opens the current English GOG input files and indexes their English resources.
+    /// Opens the installed language pack and indexes its PE libraries.
     pub fn open(retail_dir: impl AsRef<Path>) -> Result<Self, RetailAssetError> {
         let root = retail_dir.as_ref().to_owned();
+        let pack = LanguagePack::installed(&root)?;
         let pictures = [
-            ResourceArchive::read(&root, PICTURE_ARCHIVE_PATHS[0])?,
+            ResourceArchive::read(&root, &pack.pictures)?,
             ResourceArchive::read(&root, PICTURE_ARCHIVE_PATHS[1])?,
             ResourceArchive::read(&root, PICTURE_ARCHIVE_PATHS[2])?,
             ResourceArchive::read(&root, PICTURE_ARCHIVE_PATHS[3])?,
@@ -103,28 +110,76 @@ impl RetailAssets {
                 .ok_or(RetailAssetError::DefaultDibPaletteNotFound)?;
             bitmap_palette_rgb(dib).map_err(|error| resource_error(&archive.path, error))?
         };
-        let strings = ResourceArchive::read(&root, STRINGS_ARCHIVE_PATH)?;
+        let strings = ResourceArchive::read(&root, &pack.strings)?;
         let exe = ResourceArchive::read(&root, EXE_PATH)?;
-        let waves = optional_archive(&root, WAVE_ARCHIVE_PATH)?;
-        let news = load_news_table(&root)?;
+        let waves = optional_archive(&root, &pack.waves)?;
+        let language = LanguageTable::load(&root, pack.code)?;
+        let news = load_news_table(&root, &pack.tables, &language)?;
 
         Ok(Self {
             root,
-            pictures,
-            strings,
-            exe,
-            waves,
+            language_code: pack.code,
+            language: Arc::new(language),
+            map_art: 0,
+            pictures: pictures.map(Arc::new),
+            strings: Arc::new(strings),
+            exe: Arc::new(exe),
+            waves: waves.map(Arc::new),
             default_dib_palette,
-            news,
+            news: Arc::new(news),
         })
+    }
+
+    pub fn name_nation(&self) -> NationId {
+        self.language.name_nation
+    }
+
+    pub fn language(&self) -> &LanguageTable {
+        &self.language
+    }
+
+    pub fn country_name_forms(&self, name: &str) -> Vec<(char, String)> {
+        self.language.country_name_forms(name)
+    }
+
+    pub const fn language_code(&self) -> u32 {
+        self.language_code
+    }
+
+    /// The map graphics archive occupies the third picture library slot.
+    pub fn select_map_art(&mut self, slot: i16) -> Result<bool, RetailAssetError> {
+        if self.map_art == slot {
+            return Ok(false);
+        }
+        self.pictures[2] = Arc::new(ResourceArchive::read(
+            &self.root,
+            &format!("Data/pictwv{slot}.gob"),
+        )?);
+        self.map_art = slot;
+        Ok(true)
     }
 
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    pub const fn news_table(&self) -> &NewsTable {
+    pub fn news_table(&self) -> &NewsTable {
         &self.news
+    }
+
+    /// Immutable simulation data for both new and restored games.
+    pub fn game_data(&self) -> Result<GameData, RetailAssetError> {
+        let template = self.string(StringGroup::new(0x272a).offset(0))?;
+        let (prefix, suffix) = template.split_once("[1:]").ok_or_else(|| {
+            resource_error(
+                &self.strings.path,
+                "missing country placeholder in capital name",
+            )
+        })?;
+        Ok(
+            GameData::from_news_story_ids(self.news.story_ids().to_vec())
+                .with_capital_name_affixes(prefix, suffix),
+        )
     }
 
     /// Decodes the retail startup script for one scenario map.
@@ -133,7 +188,7 @@ impl RetailAssets {
         scenario: ScenarioMapId,
     ) -> Result<Vec<ScenarioInstruction>, RetailAssetError> {
         let relative = format!("Scenario/s{}.scn", scenario.index());
-        let path = self.root.join(&relative);
+        let path = installed_path(&self.root, &relative);
         let bytes = fs::read(&path).map_err(|source| RetailAssetError::Io {
             path: path.clone(),
             source,
@@ -145,10 +200,10 @@ impl RetailAssets {
     /// Reads every installed single-player scenario chooser entry.
     pub fn single_player_scenarios(&self) -> Result<Vec<ScenarioInfo>, RetailAssetError> {
         let mut scenarios = Vec::new();
-        for index in 9..16 {
+        for index in 0..64 {
             let scenario = ScenarioMapId::new(index);
             let relative = format!("Scenario/s{index}.inf");
-            let path = self.root.join(&relative);
+            let path = installed_path(&self.root, &relative);
             if !path.exists() {
                 continue;
             }
@@ -167,7 +222,7 @@ impl RetailAssets {
     /// Decodes the fixed retail strategic map for one scenario.
     pub fn scenario_map(&self, scenario: ScenarioMapId) -> Result<MapMgr, RetailAssetError> {
         let relative = format!("Scenario/s{}.map", scenario.index());
-        let path = self.root.join(&relative);
+        let path = installed_path(&self.root, &relative);
         let bytes = fs::read(&path).map_err(|source| RetailAssetError::Io {
             path: path.clone(),
             source,
@@ -193,8 +248,7 @@ impl RetailAssets {
         bitmap_resource_to_indexed_picture(dib).map_err(|error| resource_error(path, error))
     }
 
-    /// Loads one Windows `LoadStringA` / `RT_STRING` identifier from the English
-    /// retail string library.
+    /// Loads one Windows `LoadStringA` / `RT_STRING` identifier from the retail string library.
     pub fn string(&self, id: StringResourceId) -> Result<String, RetailAssetError> {
         match self.string_table_entry(id.get()) {
             Some(result) => result,
@@ -215,13 +269,7 @@ impl RetailAssets {
 
     /// Shared `RT_STRING` block/slot decode used by [`Self::string`] and [`Self::text`].
     fn string_table_entry(&self, id: u16) -> Option<Result<String, RetailAssetError>> {
-        let block_id = u32::from((id >> 4) + 1);
-        let slot = usize::from(id & 0xf);
-        let block = self.strings.find(
-            ResourceName::Id(STRING_RESOURCE_TYPE),
-            ResourceName::Id(block_id),
-        )?;
-        Some(decode_string_table_entry(&self.strings.path, block, slot))
+        self.strings.string_table_entry(id)
     }
 
     /// Materializes the localized STR# inputs used by random-game province and ocean naming.
@@ -269,6 +317,7 @@ impl RetailAssets {
         }
 
         Ok(RandomGameNames {
+            name_nation: self.name_nation(),
             localized_nation_names,
             province_names_by_nation,
             zone_headline_templates,
@@ -350,15 +399,12 @@ impl RetailAssets {
         let Some(relative) = shipped_font_relative_path(face) else {
             return Ok(None);
         };
-        Ok(Some(read_file(&self.root.join(relative))?))
+        Ok(Some(read_file(&installed_path(&self.root, relative))?))
     }
 
-    /// `Movies/<stem>.avi`. Missing files are a caller-side continue, matching
-    /// `PlayMovieClipAndDispatchTurnStateFollowup`.
+    /// Missing movies are a caller-side continue, matching `PlayMovieClipAndDispatchTurnStateFollowup`.
     pub fn movie_path(&self, movie: MovieId) -> PathBuf {
-        self.root
-            .join(MOVIES_DIRECTORY)
-            .join(format!("{}.avi", movie.file_stem()))
+        resolve_movie_path(&self.root, movie)
     }
 
     /// GOG replacement for CD track `cue`, usually `MUSIC/TrackNN.ogg`.
@@ -401,7 +447,7 @@ impl RetailAssets {
             return Vec::new();
         };
         waves
-            .english_resources
+            .resources
             .keys()
             .filter(|key| key.resource_type == ResourceName::Text(WAVE_RESOURCE_TYPE.to_owned()))
             .filter_map(|key| match key.name {
@@ -426,6 +472,17 @@ impl RetailAssets {
     }
 }
 
+fn resolve_movie_path(root: &Path, movie: MovieId) -> PathBuf {
+    let name = format!("{movie}.avi");
+    // GOG ships uppercase paths. The original executable constructs Movies/<stem>.avi.
+    let shipped = root.join("MOVIES").join(name.to_ascii_uppercase());
+    if shipped.is_file() {
+        shipped
+    } else {
+        root.join("Movies").join(name)
+    }
+}
+
 fn shipped_font_relative_path(face: RetailFontFace) -> Option<&'static str> {
     match face {
         RetailFontFace::System => None,
@@ -435,22 +492,136 @@ fn shipped_font_relative_path(face: RetailFontFace) -> Option<&'static str> {
     }
 }
 
+/// Resolve DOS paths on case-sensitive filesystems.
+fn installed_path(root: &Path, relative: &str) -> PathBuf {
+    let mut path = root.to_path_buf();
+    for component in relative.split('/') {
+        let exact = path.join(component);
+        if exact.exists() {
+            path = exact;
+        } else {
+            path = fs::read_dir(&path)
+                .ok()
+                .and_then(|entries| {
+                    entries
+                        .flatten()
+                        .find(|entry| entry.file_name().eq_ignore_ascii_case(component))
+                        .map(|entry| entry.path())
+                })
+                .unwrap_or(exact);
+        }
+    }
+    path
+}
+
+struct LanguagePack {
+    code: u32,
+    pictures: String,
+    strings: String,
+    tables: String,
+    waves: String,
+}
+
+impl LanguagePack {
+    fn installed(root: &Path) -> Result<Self, RetailAssetError> {
+        // ImperialismApp::LoadLanguageResourcesFromIrgFiles uses the first IRG.
+        let data = installed_path(root, "Data");
+        let entries = fs::read_dir(&data).map_err(|source| RetailAssetError::Io {
+            path: data.clone(),
+            source,
+        })?;
+        for entry in entries {
+            let path = entry
+                .map_err(|source| RetailAssetError::Io {
+                    path: data.clone(),
+                    source,
+                })?
+                .path();
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("irg"))
+            {
+                let archive = ResourceArchive::read_path(path)?;
+                return Self::from_archive(&archive);
+            }
+        }
+        // Some installations provide the English libraries without a selector.
+        Ok(Self {
+            code: u32::from_le_bytes(*b"enu\0"),
+            pictures: PICTURE_ARCHIVE_PATHS[0].to_owned(),
+            strings: STRINGS_ARCHIVE_PATH.to_owned(),
+            tables: TABLE_ARCHIVE_PATH.to_owned(),
+            waves: WAVE_ARCHIVE_PATH.to_owned(),
+        })
+    }
+
+    fn from_archive(archive: &ResourceArchive) -> Result<Self, RetailAssetError> {
+        let string = |id| {
+            archive.string_table_entry(id).ok_or_else(|| {
+                invalid_resource_shape(&archive.path, "missing language pack string")
+            })?
+        };
+        let library = |id| {
+            let name = string(id)?.replace('\\', "/");
+            let name = name.trim_start_matches("./");
+            let file = match name.split_once('/') {
+                Some((dir, file)) if dir.eq_ignore_ascii_case("Data") => file,
+                _ => name,
+            };
+            if file.is_empty() || file.contains(['/', ':']) || matches!(file, "." | "..") {
+                return Err(invalid_resource_shape(
+                    &archive.path,
+                    "invalid language library name",
+                ));
+            }
+            Ok(format!("Data/{file}"))
+        };
+        let code = string(0x323)?;
+        let [a, b, c, ..] = code.as_bytes() else {
+            return Err(invalid_resource_shape(
+                &archive.path,
+                "truncated language code",
+            ));
+        };
+        Ok(Self {
+            code: u32::from_le_bytes([*a, *b, *c, 0]),
+            pictures: library(0x2c6)?,
+            strings: library(0x297)?,
+            tables: library(0x840)?,
+            waves: library(0x80)?,
+        })
+    }
+}
+
 #[derive(Debug)]
 struct ResourceArchive {
     path: PathBuf,
     bytes: Vec<u8>,
-    english_resources: BTreeMap<ResourceKey, Range<usize>>,
+    resources: BTreeMap<ResourceKey, Range<usize>>,
 }
 
 impl ResourceArchive {
+    fn string_table_entry(&self, id: u16) -> Option<Result<String, RetailAssetError>> {
+        let block_id = u32::from((id >> 4) + 1);
+        let slot = usize::from(id & 0xf);
+        let block = self.find(
+            ResourceName::Id(STRING_RESOURCE_TYPE),
+            ResourceName::Id(block_id),
+        )?;
+        Some(decode_string_table_entry(&self.path, block, slot))
+    }
+
     fn read(root: &Path, relative: &str) -> Result<Self, RetailAssetError> {
-        let path = root.join(relative);
+        Self::read_path(installed_path(root, relative))
+    }
+
+    fn read_path(path: PathBuf) -> Result<Self, RetailAssetError> {
         let bytes = read_file(&path)?;
-        let english_resources = index_english_resources(&path, &bytes)?;
+        let resources = index_resources(&path, &bytes)?;
         Ok(Self {
             path,
             bytes,
-            english_resources,
+            resources,
         })
     }
 
@@ -459,7 +630,7 @@ impl ResourceArchive {
             resource_type,
             name,
         };
-        self.english_resources
+        self.resources
             .get(&key)
             .map(|range| &self.bytes[range.clone()])
     }
@@ -489,7 +660,7 @@ struct ResourceKey {
     name: ResourceName,
 }
 
-fn index_english_resources(
+fn index_resources(
     path: &Path,
     bytes: &[u8],
 ) -> Result<BTreeMap<ResourceKey, Range<usize>>, RetailAssetError> {
@@ -529,7 +700,18 @@ fn index_english_resources(
                 Ok(data) => data,
                 Err(FindError::NotFound) => match languages.get_data(Name::Id(NEUTRAL_LANGUAGE)) {
                     Ok(data) => data,
-                    Err(FindError::NotFound) => continue,
+                    Err(FindError::NotFound) => {
+                        let Some(entry) = languages.entries().next() else {
+                            continue;
+                        };
+                        entry
+                            .entry()
+                            .map_err(|error| resource_error(path, error))?
+                            .data()
+                            .ok_or_else(|| {
+                                invalid_resource_shape(path, "resource language is not data")
+                            })?
+                    }
                     Err(error) => return Err(resource_error(path, error)),
                 },
                 Err(error) => return Err(resource_error(path, error)),
@@ -551,10 +733,7 @@ fn index_english_resources(
                 name,
             };
             if index.insert(key, start..end).is_some() {
-                return Err(invalid_resource_shape(
-                    path,
-                    "duplicate English resource name",
-                ));
+                return Err(invalid_resource_shape(path, "duplicate resource name"));
             }
         }
     }
@@ -581,25 +760,25 @@ pub enum RetailAssetError {
     ScenarioInfo { path: PathBuf, detail: String },
     #[error("{}: invalid PE/resource data: {detail}", path.display())]
     Resource { path: PathBuf, detail: String },
-    #[error("no English picture {0} is available")]
+    #[error("no picture {0} is available")]
     PictureNotFound(PictureId),
-    #[error("no English WAVE resource {0} is available")]
+    #[error("no WAVE resource {0} is available")]
     SoundNotFound(SoundId),
-    #[error("Data/wave.gob is not present in the retail directory")]
+    #[error("the WAVE library is not present in the retail directory")]
     WaveArchiveNotFound,
     #[error("no GOG music file is available for CD track {0}")]
     MusicTrackNotFound(MusicTrack),
-    #[error("Imperialism.exe has no English BITMAP resource 0x119")]
+    #[error("Imperialism.exe has no BITMAP resource 0x119")]
     ChromeBackdropNotFound,
-    #[error("no English turn-event cursor ~C{resource_id} is available")]
+    #[error("no turn-event cursor ~C{resource_id} is available")]
     CursorNotFound { resource_id: u16 },
-    #[error("no English string resource {0} is available")]
+    #[error("no string resource {0} is available")]
     StringNotFound(StringResourceId),
-    #[error("no English TEXT resource {0} is available")]
+    #[error("no TEXT resource {0} is available")]
     TextNotFound(u16),
-    #[error("Data/pictenu.gob has no English BITMAP resource 950.BMP")]
+    #[error("the localized picture library has no BITMAP resource 950.BMP")]
     DefaultDibPaletteNotFound,
-    #[error("news.tab / news.tex are unavailable in Data/tabsenu.gob or as Data files")]
+    #[error("news.tab / news.tex are unavailable in the table library or as Data files")]
     NewsTableNotFound,
     #[error("{}: news.tab does not contain 360 rows", path.display())]
     NewsTableSize { path: PathBuf },
@@ -607,14 +786,23 @@ pub enum RetailAssetError {
     NewsTextRange { path: PathBuf, row: usize },
 }
 
-fn load_news_table(root: &Path) -> Result<NewsTable, RetailAssetError> {
-    let tab = load_named_table(root, NEWS_TAB_NAME)?;
-    let tex = load_named_table(root, NEWS_TEX_NAME)?;
+fn load_news_table(
+    root: &Path,
+    tables: &str,
+    language: &LanguageTable,
+) -> Result<NewsTable, RetailAssetError> {
+    let archive = optional_archive(root, tables)?;
+    let tab = load_named_table(root, archive.as_ref(), &language.news_tab)?;
+    let tex = load_named_table(root, archive.as_ref(), &language.news_tex)?;
     parse_news_table(root, &tab, &tex)
 }
 
-fn load_named_table(root: &Path, name: &str) -> Result<Vec<u8>, RetailAssetError> {
-    if let Ok(archive) = ResourceArchive::read(root, TABLE_ARCHIVE_PATH)
+fn load_named_table(
+    root: &Path,
+    archive: Option<&ResourceArchive>,
+    name: &str,
+) -> Result<Vec<u8>, RetailAssetError> {
+    if let Some(archive) = archive
         && let Some(bytes) = archive.find(
             ResourceName::Text("TABLE".to_owned()),
             ResourceName::Text(name.to_ascii_uppercase()),
@@ -623,7 +811,7 @@ fn load_named_table(root: &Path, name: &str) -> Result<Vec<u8>, RetailAssetError
         return Ok(bytes.to_vec());
     }
     for relative in [name, &format!("Data/{name}")] {
-        let path = root.join(relative);
+        let path = installed_path(root, relative);
         if path.exists() {
             return read_file(&path);
         }
@@ -676,15 +864,8 @@ fn news_tex_slice(
             path: path.to_owned(),
             row,
         })?;
-    // NEWS.TEX records are C strings: retail copies the whole recorded span,
-    // then constructs a CString from it.  The length therefore includes the
-    // terminating NUL, which is not text to render.
-    Ok(bytes
-        .strip_suffix(&[0])
-        .unwrap_or(bytes)
-        .iter()
-        .map(|&byte| char::from(byte))
-        .collect())
+    // The recorded span includes the terminating NUL.
+    Ok(crate::windows_1252::decode_fixed(bytes))
 }
 
 fn read_file(path: &Path) -> Result<Vec<u8>, RetailAssetError> {
@@ -759,6 +940,148 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
+    fn irg_selects_localized_libraries_and_language_code() -> Result<(), RetailAssetError> {
+        let mut archive = ResourceArchive {
+            path: PathBuf::from("conffra.irg"),
+            bytes: Vec::new(),
+            resources: BTreeMap::new(),
+        };
+        // These five strings occupy separate RT_STRING blocks.
+        for (id, value) in [
+            (0x323u16, "fra"),
+            (0x2c6, "pictfra.gob"),
+            (0x297, r"DATA\STR#FRA.GOB"),
+            (0x840, r".\Data\tabsfra.gob"),
+            (0x80, "wavefra.gob"),
+        ] {
+            let start = archive.bytes.len();
+            archive.bytes.resize(start + usize::from(id & 15) * 2, 0);
+            archive.bytes.extend((value.len() as u16).to_le_bytes());
+            archive
+                .bytes
+                .extend(value.encode_utf16().flat_map(u16::to_le_bytes));
+            archive.resources.insert(
+                ResourceKey {
+                    resource_type: ResourceName::Id(STRING_RESOURCE_TYPE),
+                    name: ResourceName::Id(1 + u32::from(id >> 4)),
+                },
+                start..archive.bytes.len(),
+            );
+        }
+        let pack = LanguagePack::from_archive(&archive)?;
+        assert_eq!(pack.code.to_le_bytes(), *b"fra\0");
+        assert_eq!(pack.pictures, "Data/pictfra.gob");
+        assert_eq!(pack.strings, "Data/STR#FRA.GOB");
+        assert_eq!(pack.tables, "Data/tabsfra.gob");
+        assert_eq!(pack.waves, "Data/wavefra.gob");
+        Ok(())
+    }
+
+    #[test]
+    fn movie_lookup_supports_both_gog_and_original_paths() -> std::io::Result<()> {
+        for relative in ["MOVIES/OPEN.AVI", "Movies/open.avi"] {
+            let install = tempfile::tempdir()?;
+            let path = install.path().join(relative);
+            fs::create_dir(path.parent().unwrap())?;
+            fs::write(path, b"clip")?;
+            assert_eq!(
+                fs::read(resolve_movie_path(install.path(), MovieId::Open))?,
+                b"clip"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR pointing at an English GOG installation"]
+    fn inventories_gog_movies_and_music() -> Result<(), RetailAssetError> {
+        let root = std::env::var_os("IMPERIALISM_RETAIL_DIR").expect("set IMPERIALISM_RETAIL_DIR");
+        let assets = RetailAssets::open(root)?;
+        for movie in [MovieId::Open, MovieId::Vote, MovieId::Win, MovieId::Lose] {
+            let path = assets.movie_path(movie);
+            assert!(path.is_file(), "missing movie at {}", path.display());
+        }
+        for track in 2..=12 {
+            assets.music_track_path(MusicTrack::new(track))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR pointing at an English GOG installation"]
+    fn gog_scenarios_build_routes_and_preserve_scripted_province_names()
+    -> Result<(), RetailAssetError> {
+        use imperialism_core::{
+            MapTopology, ProvinceId, ZoneKind, create_scenario_game,
+            enter_strategic_map_without_capital_selection,
+        };
+
+        let root = std::env::var_os("IMPERIALISM_RETAIL_DIR").expect("set IMPERIALISM_RETAIL_DIR");
+        let mut assets = RetailAssets::open(root)?;
+        assert_eq!(assets.language_code().to_le_bytes(), *b"enu\0");
+        let scenarios = assets.single_player_scenarios()?;
+        assert_eq!(
+            scenarios
+                .iter()
+                .map(|info| info.scenario.index())
+                .collect::<Vec<_>>(),
+            [0, 1, 3, 9, 10, 11, 12, 13, 14, 15]
+        );
+        for info in scenarios {
+            let (human, difficulty) = MajorNationId::all()
+                .find_map(|id| info.difficulty_by_nation[id].map(|difficulty| (id, difficulty)))
+                .expect("playable scenario has a selectable nation");
+            let mut game = create_scenario_game(
+                assets.scenario_map(info.scenario)?,
+                info.scenario,
+                &assets.scenario_script(info.scenario)?,
+                human,
+                difficulty,
+                1,
+            );
+            let art = game.turn().selected_asset_set;
+            assert_eq!(
+                art,
+                match info.scenario.index() {
+                    0 | 13 | 14 => 1,
+                    1 => 3,
+                    3 => 2,
+                    _ => 0,
+                }
+            );
+            assets.select_map_art(art)?;
+            assert!(!assets.select_map_art(art)?);
+            game.set_game_data(assets.game_data()?);
+            assert_eq!(game.map().topology, MapTopology::Bounded);
+            assert!(!game.ocean().routes.is_empty());
+            if info.scenario.index() == 13 {
+                // Retail NumberProvincesAndBuildBorders and BuildRoutes (0x52e413).
+                let sea_zones = game
+                    .ocean()
+                    .zones
+                    .iter()
+                    .filter(|kind| matches!(kind, ZoneKind::Zone(_)))
+                    .count();
+                assert_eq!(sea_zones, 40);
+                assert_eq!(game.ocean().routes.len(), 68);
+            }
+            let names: Vec<_> = ProvinceId::all()
+                .map(|id| game.map().provinces[id].name.clone())
+                .collect();
+            enter_strategic_map_without_capital_selection(&mut game, human);
+            for (id, name) in ProvinceId::all().zip(names) {
+                assert_eq!(
+                    game.map().provinces[id].name,
+                    name,
+                    "{:?} {id:?}",
+                    info.scenario
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn news_text_discards_the_retail_c_string_terminator() {
         let path = Path::new("news.tex");
         assert_eq!(
@@ -776,7 +1099,7 @@ mod tests {
         ))
         .expect("checked-in minimal PE fixture");
         assert_eq!(bytes.len(), 66_048);
-        let index = index_english_resources(path, &bytes).unwrap();
+        let index = index_resources(path, &bytes).unwrap();
         let key = ResourceKey {
             resource_type: ResourceName::Id(STRING_RESOURCE_TYPE),
             name: ResourceName::Id(1117),
@@ -803,7 +1126,7 @@ mod tests {
         let archive = ResourceArchive {
             path: PathBuf::from("test.gob"),
             bytes: payload.to_vec(),
-            english_resources: index,
+            resources: index,
         };
         assert_eq!(
             archive.find(

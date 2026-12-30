@@ -6,8 +6,8 @@
 #include "game/globals/ui_core_globals.h"
 
 // FUNCTION: IMPERIALISM 0x0049d620
-int TemporarilyClearAndRestoreUiInvalidationFlag(...) {
-  int previous = SetGlobalUiInvalidationFlagAndReturnPrevious(0);
-  SetGlobalUiInvalidationFlagAndReturnPrevious(previous);
+int ReportAssertionFailure(...) {
+  int previous = SetInvalidationFlag(0);
+  SetInvalidationFlag(previous);
   return 0;
 }

@@ -11,13 +11,13 @@ class TBatRepDetLine : public TLineData {
 public:
   DECLARE_DYNCREATE(TBatRepDetLine)
   // FUNCTION: IMPERIALISM 0x004b0000
-  virtual ~TBatRepDetLine() override {} // slot 0x01 (scalar deleting destructor)
-  virtual void InstallViews(TView* panel, int* offsetLayout) override; // slot 0x0a 0x4b0040
+  virtual ~TBatRepDetLine() override {}
+  virtual void InstallViews(TView* panel, int* offsetLayout) override;
 
-  // NOOP: verified empty in original 0x004aff93 (no standalone TBatRepDetLine::TBatRepDetLine body exists: CreateObject 0x004aff60 inlines this default ctor, calling the TLineData base ctor directly at that site)
+  // NOOP: verified empty in original 0x004aff93
   TBatRepDetLine() {}
 
-  BattleRecord* battleRecord10;
+  BattleRecord* battleRecord;
   BattleReportDetailRecord* battleDetail;
 };
 ASSERT_SIZE(TBatRepDetLine, 0x18);

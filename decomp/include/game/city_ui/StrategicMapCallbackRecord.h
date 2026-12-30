@@ -8,6 +8,7 @@ struct DiplomacyMaskBufferRun;
 struct TQuickDrawSurfaceContext;
 
 IMPERIALISM_BEGIN_INTENTIONAL_NON_VIRTUAL_DTOR
+
 // VTABLE: IMPERIALISM 0x006404a4
 class StrategicMapOpcodeByteStretch : public stretch<unsigned char> {};
 
@@ -25,17 +26,15 @@ struct StrategicMapCallbackRecord {
   void AppendPackedColorDword(unsigned char* destinationPixels, int packedColor);
   void StreamOverlayHitMaskToSurfaceDib(DiplomacyMaskBufferRun* run,
                                         TQuickDrawSurfaceContext* surface, int outlineOnly);
-  void BuildDiplomacyOverlayHitMaskOpcodeStream(DiplomacyMaskBufferRun* run,
-                                                int destinationRowStride, int outlineOnly,
-                                                int surfaceHeight);
+  void BuildOverlayHitMask(DiplomacyMaskBufferRun* run, int destinationRowStride, int outlineOnly,
+                           int surfaceHeight);
   StrategicMapCallbackRecord* AppendOpcodeByte(int value); // returns this (original mov eax,esi)
   void AppendOpcodeBytePair(int value);
   void FinalizeOpcodeBufferAlignment();
-  void BuildBitmapMaskOpcodeBufferFromResourceRows(int resourceId, short width, short height,
-                                                   int destinationRowStride,
-                                                   unsigned char transparentPixel);
+  void BuildMaskOpcodes(int resourceId, short width, short height, int destinationRowStride,
+                        unsigned char transparentPixel);
   void ApplyBitmapMaskToPixelBuffer(unsigned char* destinationPixels);
-  void SetDestinationHeightNoOp(int unusedHeight); // 0x004d4bd0
+  void SetDestinationHeightNoOp(int unusedHeight);
 
   StrategicMapOpcodeByteStretch opcodeBytes;
   int opcodeAppendCursor;
@@ -43,7 +42,7 @@ struct StrategicMapCallbackRecord {
   int opcodeAlignmentOffset;
   int hadTrailingPadding;
   StrategicMapCursorStretch packedColorCursor;
-  int destinationRowStride2c;
+  int destinationRowStride;
 };
 
 ASSERT_SIZE(StrategicMapCallbackRecord, 0x30);

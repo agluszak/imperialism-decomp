@@ -1,17 +1,24 @@
 ---
 name: port-behavior
-description: Keep Rust gameplay behavior aligned with the reconstructed C++ oracle.
+description: Port a retail gameplay operation into Rust core and compare it with the C++ oracle.
 ---
 
-# Port behavior
+# Port gameplay behavior
 
-Run from `rust/`.
+1. Identify the recovered C++ operation, its inputs and observable results. Implement a typed
+   operation in `imperialism-core` and connect it to its production caller.
+2. Add a native case and a matching `native!` test in the domain module under
+   `crates/imperialism-testkit/tests/native/`. Extend `NativeTransition` only for missing evidence.
+3. Compare the full relevant state, result, ordered effects, rejection behavior and RNG consumption.
+   Label agreement with reconstructed C++ on a retail-derived fixture `retail_fixture_oracle`.
 
-- Implement behavior in `imperialism-core` using semantic Rust types and connect it to the production
-  caller.
-- Use the existing `NativeTransition`/oracle path; extend it only when an observable semantic fact is
-  otherwise unavailable.
-- Compare relevant state, result, ordered effects, rejection behavior, and RNG state.
-- Keep fixture-derived evidence labeled `retail_fixture_oracle`; it is not direct retail execution.
-- Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
-  and `cargo test --workspace`.
+Run from `rust/`. Build the native executable if missing or if its C++ inputs changed. Substitute the
+exact domain and case name for the example below.
+
+```sh
+(cd ../decomp && just runtime-test-build)
+cargo test --locked -p imperialism-testkit --test native -- --ignored --exact \
+  turn_tail::elimination_phase_with_landed_great_powers
+```
+
+Confirm the selected test ran. The default workspace suite skips live comparisons.

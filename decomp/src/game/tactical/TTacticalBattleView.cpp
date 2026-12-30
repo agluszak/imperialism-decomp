@@ -882,36 +882,33 @@ IMPLEMENT_DYNCREATE(TTacticalBattleView, TView)
 
 // FUNCTION: IMPERIALISM 0x005a8350
 TTacticalBattleView::TTacticalBattleView() : TView() {
-  tacticalBattle60 = 0;
-  battlefieldSurface64 = 0;
+  tacticalBattle = 0;
+  battlefieldSurface = 0;
   viewOriginX = 0;
-  toolbarD0 = 0;
-  unitSpriteAtlasSurface68 = 0;
-  fortLevelAtlasSurface6C = 0;
-  tileScratchSurface70 = 0;
-  effectAtlasSurface74 = 0;
-  unitSpriteScratchSurfaceBC = 0;
+  toolbar = 0;
+  unitSpriteAtlasSurface = 0;
+  fortLevelAtlasSurface = 0;
+  tileScratchSurface = 0;
+  effectAtlasSurface = 0;
+  unitSpriteScratchSurface = 0;
   modalAnimWaitDoneFlag = true;
   moveAnimUnitOffsetX = -1;
 }
 
 // FUNCTION: IMPERIALISM 0x005a83c0
-void TTacticalBattleView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
-  (void)tileIndex;
-  (void)clipRect;
-}
+void TTacticalBattleView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {}
 
 // FUNCTION: IMPERIALISM 0x005a8410
 TTacticalBattleView::~TTacticalBattleView() {}
 
 // FUNCTION: IMPERIALISM 0x005a8430
 void TTacticalBattleView::Free() {
-  g_pDisplayMgr->RemoveGWorld(battlefieldSurface64);
-  g_pDisplayMgr->RemoveGWorld(unitSpriteAtlasSurface68);
-  g_pDisplayMgr->RemoveGWorld(unitSpriteScratchSurfaceBC);
-  g_pDisplayMgr->RemoveGWorld(fortLevelAtlasSurface6C);
-  g_pDisplayMgr->RemoveGWorld(tileScratchSurface70);
-  g_pDisplayMgr->RemoveGWorld(effectAtlasSurface74);
+  g_pDisplayMgr->RemoveGWorld(battlefieldSurface);
+  g_pDisplayMgr->RemoveGWorld(unitSpriteAtlasSurface);
+  g_pDisplayMgr->RemoveGWorld(unitSpriteScratchSurface);
+  g_pDisplayMgr->RemoveGWorld(fortLevelAtlasSurface);
+  g_pDisplayMgr->RemoveGWorld(tileScratchSurface);
+  g_pDisplayMgr->RemoveGWorld(effectAtlasSurface);
   g_pUiAnimator->FreeAllAnis();
   TView::Free();
 }
@@ -920,8 +917,7 @@ void TTacticalBattleView::Free() {
 void TTacticalBattleView::DoPostCreate(int arg) {
   TView::DoPostCreate(arg);
 
-  TInfoBarText* cursorPanel =
-      static_cast<TInfoBarText*>(GetWindow()->ResolveControlByTag(kControlTagCurs));
+  TInfoBarText* cursorPanel = static_cast<TInfoBarText*>(GetWindow()->FindSubView(kControlTagCurs));
   cursorPanel->AssertValid();
   g_pCursorControlPanel = cursorPanel;
   g_pCursorControlPanel->InitializeMapHintTextStyleAndThemeFlags(0x2b6c, 0x2b67);
@@ -935,44 +931,41 @@ void TTacticalBattleView::DoKeyEvent(TToolboxEvent* event) {
   int commandCode = event->commandCode;
   switch (commandCode) {
   case 0x20:
-    tacticalBattle60->HandleTacticalCommandTag_targ();
+    tacticalBattle->CycleTarget();
     break;
   case 0x44:
   case 0x64:
-    tacticalBattle60->HandleTacticalBattleCommandTag(kControlTagDone); // 'done'
+    tacticalBattle->HandleTacticalBattleCommandTag(kControlTagDone); // 'done'
     break;
   case 0x48:
   case 0x68:
-    g_pHelpMgr->SelectAndActivatePendingEventForCurrentView();
+    g_pHelpMgr->ShowLatestHelp();
     break;
   case 0x53:
   case 0x73:
-    tacticalBattle60->HandleTacticalBattleCommandTag(kControlTagSkip); // 'skip'
+    tacticalBattle->HandleTacticalBattleCommandTag(kControlTagSkip); // 'skip'
     break;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a8660
 void TTacticalBattleView::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) {
-  (void)event;
-  (void)origin;
   if (modalAnimWaitDoneFlag) {
     int row;
     int column;
     ConvertPoint(&point, &row, &column);
-    tacticalBattle60->DispatchTacticalActionByHoverStateIndex(row * tileColumnsPerRow + column);
+    tacticalBattle->DispatchTacticalActionByHoverStateIndex(row * tileColumnsPerRow + column);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a86d0
-void TTacticalBattleView::ConvertPoint(POINT* screenPoint, int* outRow,
-                                                                  int* outCol) {
+void TTacticalBattleView::ConvertPoint(POINT* screenPoint, int* outRow, int* outCol) {
   int row = screenPoint->y / tileRowHeightPx;
   *outRow = row;
   if (row < 0) {
     *outRow = 0;
   }
-  int maxRow = frameHeight / tileRowHeightPx + -1;
+  int maxRow = frameHeight / tileRowHeightPx - 1;
   if (*outRow >= maxRow) {
     *outRow = maxRow;
   }
@@ -986,21 +979,20 @@ void TTacticalBattleView::ConvertPoint(POINT* screenPoint, int* outRow,
   if (col < 0) {
     *outCol = 0;
   }
-  int maxCol = tacticalBattle60->battlefieldColumnCount;
+  int maxCol = tacticalBattle->battlefieldColumnCount;
   if (*outCol >= maxCol) {
-    *outCol = maxCol + -1;
+    *outCol = maxCol - 1;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a8790
 void TTacticalBattleView::SyncStatusPanelBounds() {
   RECT bounds = {0, 0, frameWidth, frameHeight};
-  ValidateControlRectIfWindowActive(&bounds);
+  ValidateVRect(&bounds);
 }
 
 // FUNCTION: IMPERIALISM 0x005a87d0
-void TTacticalBattleView::ComputeTacticalHexTileScreenRect(RECT* rectOut,
-                                                           TacticalTileIndex tileIndex) {
+void TTacticalBattleView::Tile2Rect(RECT* rectOut, TacticalTileIndex tileIndex) {
   int row = tileIndex / tileColumnsPerRow;
   int x = (tileIndex % tileColumnsPerRow) * tileWidthPx - viewOriginX;
   rectOut->left = x;
@@ -1051,7 +1043,7 @@ void TTacticalBattleView::UpdateTile(TacticalTileIndex tileIndex) {
 // FUNCTION: IMPERIALISM 0x005a89a0
 void TTacticalBattleView::InvalidateUnit(TTacticalUnit* unit) {
   RECT unitRect;
-  if (unit->tileIndex8 != -1) {
+  if (unit->tileIndex != -1) {
     UnitRect(unit, &unitRect);
     InvalidateCityDialogRectRegion(&unitRect, 1);
   }
@@ -1059,7 +1051,7 @@ void TTacticalBattleView::InvalidateUnit(TTacticalUnit* unit) {
 
 // FUNCTION: IMPERIALISM 0x005a89f0
 void TTacticalBattleView::UnitRect(TTacticalUnit* unit, RECT* rectOut) {
-  TacticalTileIndex tileIndex = unit->tileIndex8;
+  TacticalTileIndex tileIndex = unit->tileIndex;
   if (tileIndex == -1) {
     rectOut->left = 0;
     rectOut->top = 0;
@@ -1088,20 +1080,21 @@ void TTacticalBattleView::MakeTileVisible(TacticalTileIndex tileIndex) {
   int firstVisibleColumn = viewOriginX / tileWidthPx;
   int visibleColumnCount = frameWidth / tileWidthPx;
   int lastVisibleColumn = firstVisibleColumn + visibleColumnCount;
-  int screenColumn = ((tileIndex % 0x1d) * 2 + ((tileIndex / 0x1d) & 1)) / 2;
+  int screenColumn = ((tileIndex % 29) * 2 + ((tileIndex / 29) & 1)) / 2;
   if (screenColumn >= firstVisibleColumn + 2 && screenColumn <= lastVisibleColumn - 2) {
     return;
   }
-  short tileWidth = (short)tileWidthPx; // original loads the low word once and reuses it
-  viewOriginX = (short)(screenColumn * tileWidth - frameWidth / 2);
+  short tileWidth =
+      static_cast<short>(tileWidthPx); // original loads the low word once and reuses it
+  viewOriginX = static_cast<short>(screenColumn * tileWidth - frameWidth / 2);
   if (viewOriginX < 0) {
     viewOriginX = 0;
   } else if (viewOriginX > scrollableContentWidth - frameWidth) {
-    viewOriginX = (short)(scrollableContentWidth - frameWidth);
+    viewOriginX = static_cast<short>(scrollableContentWidth - frameWidth);
   }
   // Snap the origin back to a whole-tile boundary.
   if (viewOriginX % tileWidthPx != 0) {
-    viewOriginX = (short)((viewOriginX / tileWidthPx) * tileWidth);
+    viewOriginX = static_cast<short>((viewOriginX / tileWidthPx) * tileWidth);
   }
   RefreshControl();
 }
@@ -1128,7 +1121,7 @@ void TTacticalBattleView::Scroll(MapScrollEdgeMaskStorage scrollDirection) {
 
 // FUNCTION: IMPERIALISM 0x005a8ca0
 void TTacticalBattleView::DoSetCursor(CPoint* point, RgnHandle hitArg) {
-  short cursorId = static_cast<short>(GetCursorID());
+  short cursorId = GetCursorID();
   if (cursorId != -1) {
     CPoint mappedPoint = ViewToQDPt(point);
     if (PtInRgn(&mappedPoint, hitArg) != 0) {
@@ -1140,19 +1133,17 @@ void TTacticalBattleView::DoSetCursor(CPoint* point, RgnHandle hitArg) {
 }
 
 // FUNCTION: IMPERIALISM 0x005a8d40
-void TTacticalBattleView::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* point,
-                                                                              RgnHandle hitArg) {
-  (void)hitArg;
+void TTacticalBattleView::AdjustCursor(CPoint* point, RgnHandle hitArg) {
   int gridRow = 0;
   int gridCol = 0;
   ConvertPoint(point, &gridRow, &gridCol);
   int tileIndex = static_cast<short>(gridRow * tileColumnsPerRow + gridCol);
-  unsigned short cursorToken = static_cast<unsigned short>(
-      tacticalBattle60->ResolveTacticalHoverCursorResourceId(static_cast<short>(tileIndex)));
+  unsigned short cursorToken =
+      static_cast<unsigned short>(tacticalBattle->ResolveTacticalHoverCursorResourceId(tileIndex));
   if (cursorToken == 999 || cursorToken == 0) {
     cursorToken = 0xffff;
   }
-  cursorId4e = cursorToken;
+  cursorId = cursorToken;
   HCURSOR cursor;
   if (cursorToken == 0xffff) {
     cursor = LoadCursorA(0, IDC_ARROW);
@@ -1207,16 +1198,16 @@ void TTacticalBattleView::HandleCursorHoverSelectionByChildHitTestAndFallback(CP
     DrawTile(static_cast<short>(tileIndex), &tileRect);
   }
   SetClip(savedClip.tempRgn);
-  if (toolbarD0 != 0 && tacticalBattle60->battleOutcome44 == kTacticalBattleInProgress) {
-    toolbarD0->UpdateTacticalOtherSideUnitControl(
-        static_cast<TArmyTacUnit*>(tacticalBattle60->tileGrid4[tileIndex].occupant4));
+  if (toolbar != 0 && tacticalBattle->battleOutcome == kTacticalBattleInProgress) {
+    toolbar->UpdateTacticalOtherSideUnitControl(
+        static_cast<TArmyTacUnit*>(tacticalBattle->tileGrid[tileIndex].occupant));
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005a9090
-void TTacticalBattleView::PlayAni(TacticalTileIndex tileIndex, int effectId, int frameCount) {
+void TTacticalBattleView::PlayAni(TacticalTileIndex tileIndex, short effectId, short frameCount) {
   RECT effectRect;
-  TTacticalUnit* occupant = tacticalBattle60->tileGrid4[tileIndex].occupant4;
+  TTacticalUnit* occupant = tacticalBattle->tileGrid[tileIndex].occupant;
   if (occupant != 0) {
     UnitRect(occupant, &effectRect);
   } else {
@@ -1236,23 +1227,16 @@ void TTacticalBattleView::PlayAni(TacticalTileIndex tileIndex, int effectId, int
   PlayAni(&effectRect, effectId, frameCount, tileIndex, 2);
 }
 
-// 1-byte no-op pair bracketing the modal animation wait (possible Mac
-// HideCursor/ShowCursor shims, like QDLoadResource); autogen-stub-owned.
-
-// Spawns a TOneTimeAnimation over `rect` (effect sprite `effectId`, `frameCount`
-// frames, `mode` ticks per frame, registry tag = tileIndex), registers it with the
-// UI animator, then pumps UI messages modally until the animation completes; finally
-// invalidates the rect and drops the registry entry.
+// Plays a one-shot animation over `rect` and pumps UI messages until it completes.
 
 // FUNCTION: IMPERIALISM 0x005a9170
-void TTacticalBattleView::PlayAni(RECT* rect, int effectId, int frameCount,
+void TTacticalBattleView::PlayAni(RECT* rect, short effectId, short frameCount,
                                   TacticalTileIndex tileIndex, int mode) {
   TOneTimeAnimation* animation = new TOneTimeAnimation;
   // The original calls the init body unconditionally on the new-result (no null guard).
   animation->InitializeOneTimeAnimation(this, rect, static_cast<short>(frameCount),
                                         static_cast<short>(effectId), mode, tileIndex);
-  g_pUiAnimator->AddAnimation(
-      static_cast<TAnimation*>(static_cast<void*>(animation)));
+  g_pUiAnimator->AddAnimation(static_cast<TAnimation*>(static_cast<void*>(animation)));
   BeginModalAnimationWait();
   modalAnimWaitDoneFlag = false;
   while (!animation->completeFlag) {
@@ -1261,7 +1245,7 @@ void TTacticalBattleView::PlayAni(RECT* rect, int effectId, int frameCount,
   modalAnimWaitDoneFlag = true;
   EndModalAnimationWait();
   InvalidateCityDialogRectRegion(rect, 1);
-  g_pUiAnimator->RemoveUiTransientRegistryObjectByTag(tileIndex);
+  g_pUiAnimator->FreeAni(tileIndex);
 }
 
 // FUNCTION: IMPERIALISM 0x005a9240
@@ -1303,9 +1287,9 @@ void TTacticalBattleView::GlideUnit(TTacticalUnit* unit, TacticalTileIndex fromT
   moveAnimStepY = (toY - fromY) / 3;
   moveAnimUnitOffsetX = fromX - animRect.left;
 
-  int spriteLeft = unit->unitTypeC * unitSpriteCellWidth;
-  int fromHalfColumn = (fromTileIndex % 0x1d) * 2 + ((fromTileIndex / 0x1d) & 1);
-  int toHalfColumn = (toTileIndex % 0x1d) * 2 + ((toTileIndex / 0x1d) & 1);
+  int spriteLeft = unit->unitType * unitSpriteCellWidth;
+  int fromHalfColumn = (fromTileIndex % 29) * 2 + ((fromTileIndex / 29) & 1);
+  int toHalfColumn = (toTileIndex % 29) * 2 + ((toTileIndex / 29) & 1);
   int spriteTop = (fromHalfColumn < toHalfColumn) ? 0 : unitSpriteCellHeight;
   moveAnimSpriteSrcRect.left = spriteLeft;
   moveAnimSpriteSrcRect.top = spriteTop;
@@ -1339,8 +1323,7 @@ void TTacticalBattleView::DoGlideAni() {
     return;
   }
   SetQuickDrawFillColor(0);
-  int slotIndex = 0;
-  do {
+  for (int slotIndex = 0; slotIndex < 4; ++slotIndex) {
     unsigned int frameStartTick = GetTickCountDiv16();
     int rowOffsetPx = slotIndex * moveAnimStepY;
     int colOffsetPx = slotIndex * moveAnimStepX;
@@ -1355,9 +1338,9 @@ void TTacticalBattleView::DoGlideAni() {
     RECT primaryClipRect;
     CopyRect(&primaryClipRect, &g_pPrimaryRenderSurfaceContext->blitSurface.clipRect);
     if (ClipSrcRectToBoundsAndOffsetDstRect(&primaryClipRect, &scratchRect, &screenRect)) {
-      if (unitSpriteScratchSurfaceBC->blitSurface.surfaceDib != 0) {
+      if (unitSpriteScratchSurface->blitSurface.surfaceDib != 0) {
         int scratchDibHeight =
-            unitSpriteScratchSurfaceBC->blitSurface.surfaceDib->m_pInfoHeader->bmiHeader.biHeight;
+            unitSpriteScratchSurface->blitSurface.surfaceDib->m_pInfoHeader->bmiHeader.biHeight;
         if (scratchDibHeight < 1) {
           scratchDibHeight = -scratchDibHeight;
         }
@@ -1372,7 +1355,7 @@ void TTacticalBattleView::DoGlideAni() {
         OffsetRect(&screenRect, 0, (primaryDibHeight - screenRect.top) - screenRect.bottom);
       }
       BlitRectWithOptionalTransparency(g_pPrimaryRenderSurfaceContext->GetBlitSurface(),
-                                       unitSpriteScratchSurfaceBC->GetBlitSurface(), &screenRect,
+                                       unitSpriteScratchSurface->GetBlitSurface(), &screenRect,
                                        &scratchRect, 0);
     }
 
@@ -1387,26 +1370,26 @@ void TTacticalBattleView::DoGlideAni() {
 
     RECT spriteSrcRect = moveAnimSpriteSrcRect;
     RECT atlasClipRect;
-    CopyRect(&atlasClipRect, &unitSpriteAtlasSurface68->blitSurface.clipRect);
+    CopyRect(&atlasClipRect, &unitSpriteAtlasSurface->blitSurface.clipRect);
     if (ClipSrcRectToBoundsAndOffsetDstRect(&atlasClipRect, &tileRect, &spriteSrcRect)) {
-      if (unitSpriteAtlasSurface68->blitSurface.surfaceDib != 0) {
+      if (unitSpriteAtlasSurface->blitSurface.surfaceDib != 0) {
         int atlasDibHeight =
-            unitSpriteAtlasSurface68->blitSurface.surfaceDib->m_pInfoHeader->bmiHeader.biHeight;
+            unitSpriteAtlasSurface->blitSurface.surfaceDib->m_pInfoHeader->bmiHeader.biHeight;
         if (atlasDibHeight < 1) {
           atlasDibHeight = -atlasDibHeight;
         }
         OffsetRect(&spriteSrcRect, 0, (atlasDibHeight - spriteSrcRect.top) - spriteSrcRect.bottom);
       }
-      if (unitSpriteScratchSurfaceBC->blitSurface.surfaceDib != 0) {
+      if (unitSpriteScratchSurface->blitSurface.surfaceDib != 0) {
         int scratchDibHeight2 =
-            unitSpriteScratchSurfaceBC->blitSurface.surfaceDib->m_pInfoHeader->bmiHeader.biHeight;
+            unitSpriteScratchSurface->blitSurface.surfaceDib->m_pInfoHeader->bmiHeader.biHeight;
         if (scratchDibHeight2 < 1) {
           scratchDibHeight2 = -scratchDibHeight2;
         }
         OffsetRect(&tileRect, 0, (scratchDibHeight2 - tileRect.top) - tileRect.bottom);
       }
-      BlitRectWithOptionalTransparency(unitSpriteAtlasSurface68->GetBlitSurface(),
-                                       unitSpriteScratchSurfaceBC->GetBlitSurface(), &spriteSrcRect,
+      BlitRectWithOptionalTransparency(unitSpriteAtlasSurface->GetBlitSurface(),
+                                       unitSpriteScratchSurface->GetBlitSurface(), &spriteSrcRect,
                                        &tileRect, 0x24);
     }
 
@@ -1425,7 +1408,7 @@ void TTacticalBattleView::DoGlideAni() {
         OffsetRect(&compositeSrcRect, 0,
                    (activeDibHeight - compositeSrcRect.top) - compositeSrcRect.bottom);
       }
-      BlitRectWithOptionalTransparency(unitSpriteScratchSurfaceBC->GetBlitSurface(),
+      BlitRectWithOptionalTransparency(unitSpriteScratchSurface->GetBlitSurface(),
                                        g_pActiveQuickDrawSurfaceContext->GetBlitSurface(),
                                        &compositeDstRect, &compositeSrcRect, 0);
     }
@@ -1437,9 +1420,7 @@ void TTacticalBattleView::DoGlideAni() {
         break;
       }
     } while (frameStartTick <= nowTick);
-
-    ++slotIndex;
-  } while (slotIndex < 4);
+  }
 
   InvalidateCityDialogRectRegion(&moveAnimScreenRect, 1);
   moveAnimUnitOffsetX = -1;
@@ -1469,28 +1450,24 @@ void __stdcall DrawHexSelectionOutlineSegments(RECT* rect) {
                                static_cast<short>(rect->bottom - 6));
 }
 
-// Promoted tactical-UI helpers (called from the TTacticalBattle command handlers).
-
 // FUNCTION: IMPERIALISM 0x005a9b40
 void TTacticalBattleView::SetCurrentPlayer(unsigned char side) {
   (void)side; // parameter is dead in the original: the side is read from the battle state
-  TPicture* coatControl =
-      static_cast<TPicture*>(ownerContext->ResolveControlByTag(kControlTagCoat));
+  TPicture* coatControl = static_cast<TPicture*>(ownerContext->FindSubView(kControlTagCoat));
   coatControl->AssertValid();
-  TTacticalBattle* battle = tacticalBattle60;
-  TTacticalPlayer* currentPlayer = battle->players[battle->currentSideC];
-  coatControl->SetPictureRsrcID(
-      static_cast<short>(currentPlayer->nationIndex1C + 0xea6), 1);
+  TTacticalBattle* battle = tacticalBattle;
+  TTacticalPlayer* currentPlayer = battle->players[battle->currentSide];
+  coatControl->SetPictureRsrcID(static_cast<short>(currentPlayer->nationIndex + 0xea6), 1);
 }
 
 // FUNCTION: IMPERIALISM 0x005a9bb0
 void TTacticalBattleView::UpdateSelectionBlink() {
-  g_pUiAnimator->RemoveUiTransientRegistryObjectByTag(0x2711);
-  TTacticalUnit* selectedUnit = tacticalBattle60->selectedUnit1c;
+  g_pUiAnimator->FreeAni(0x2711);
+  TTacticalUnit* selectedUnit = tacticalBattle->selectedUnit;
   if (selectedUnit == 0) {
     return;
   }
-  TacticalTileIndex tileIndex = selectedUnit->tileIndex8;
+  TacticalTileIndex tileIndex = selectedUnit->tileIndex;
   if (tileIndex < 0) {
     return;
   }
@@ -1515,40 +1492,38 @@ void TTacticalBattleView::UpdateSelectionBlink() {
 
 // FUNCTION: IMPERIALISM 0x005a9cc0
 void TTacticalBattleView::KillSelectionBlink() {
-  g_pUiAnimator->RemoveUiTransientRegistryObjectByTag(0x2711);
+  g_pUiAnimator->FreeAni(0x2711);
 }
 
 // FUNCTION: IMPERIALISM 0x005aa670
-short TTacticalBattleView::ComputeTacticalUnitSpriteOrientationIndexByAdjacentType1Occupancy(
-    TacticalTileIndex tileIndex) {
+short TTacticalBattleView::GetUnitFacing(TacticalTileIndex tileIndex) {
   int orientationTable[8] = {6, 3, 5, 1, 6, 0, 2, 4};
   TacticalTileIndex neighbors[6];
-  tacticalBattle60->GetNeighborList(tileIndex, neighbors);
+  tacticalBattle->GetNeighborList(tileIndex, neighbors);
   int code;
   if ((tileIndex / 29 & 1) != 0) {
     code = 0;
-    if (neighbors[5] != -1 && tacticalBattle60->tileGrid4[neighbors[5]].deployMark == 1) {
+    if (neighbors[5] != -1 && tacticalBattle->tileGrid[neighbors[5]].deployMark == 1) {
       code = 2;
     }
-    if (neighbors[3] != -1 && tacticalBattle60->tileGrid4[neighbors[3]].deployMark == 1) {
+    if (neighbors[3] != -1 && tacticalBattle->tileGrid[neighbors[3]].deployMark == 1) {
       code++;
     }
   } else {
     code = 4;
-    if (neighbors[0] != -1 && tacticalBattle60->tileGrid4[neighbors[0]].deployMark == 1) {
+    if (neighbors[0] != -1 && tacticalBattle->tileGrid[neighbors[0]].deployMark == 1) {
       code = 6;
     }
-    if (neighbors[2] != -1 && tacticalBattle60->tileGrid4[neighbors[2]].deployMark == 1) {
+    if (neighbors[2] != -1 && tacticalBattle->tileGrid[neighbors[2]].deployMark == 1) {
       code++;
     }
   }
-  return static_cast<short>(orientationTable[code]);
+  return orientationTable[code];
 }
 
 // FUNCTION: IMPERIALISM 0x005aa7d0
-void TTacticalBattleView::ComputeTacticalUnitSpriteDrawRectAndApplyFacingOffset(TTacticalUnit* unit,
-                                                                                RECT* rectOut) {
-  TacticalTileIndex tileIndex = unit->tileIndex8;
+void TTacticalBattleView::GetUnitSpriteRect(TTacticalUnit* unit, RECT* rectOut) {
+  TacticalTileIndex tileIndex = unit->tileIndex;
   int row = tileIndex / tileColumnsPerRow;
   int x = (tileIndex % tileColumnsPerRow) * tileWidthPx - viewOriginX;
   rectOut->left = x;
@@ -1561,15 +1536,15 @@ void TTacticalBattleView::ComputeTacticalUnitSpriteDrawRectAndApplyFacingOffset(
   rectOut->bottom = tileRowHeightPx + y;
   rectOut->top = y - 0x14;
 
-  TacticalTileRecord* tile = &tacticalBattle60->tileGrid4[tileIndex];
+  TacticalTileRecord* tile = &tacticalBattle->tileGrid[tileIndex];
   if (tile->deployMark == 1) {
-    int unitType = unit->unitTypeC;
-    short orient = ComputeTacticalUnitSpriteOrientationIndexByAdjacentType1Occupancy(tileIndex);
-    POINT* delta = &g_aTacticalUnitFacingOffsetTable[unitType][orient][unit->side20];
+    int unitType = unit->unitType;
+    short orient = GetUnitFacing(tileIndex);
+    POINT* delta = &g_aTacticalUnitFacingOffsetTable[unitType][orient][unit->side];
     ::OffsetRect(rectOut, delta->x, delta->y);
     return;
   }
-  if (tile->trenchMask != 0 && g_awTacticalUnitCategoryCodeBySlot[unit->unitTypeC] ==
+  if (tile->trenchMask != 0 && g_awTacticalUnitCategoryCodeBySlot[unit->unitType] ==
                                    EncodeArmyUnitCategory(kArmyUnitCategoryDemolitionist)) {
     rectOut->right = -200;
   }

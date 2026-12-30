@@ -20,10 +20,10 @@ IMPLEMENT_DYNCREATE(TNavyBoyView, TView)
 void TNavyBoyView::Draw(RECT* rectBuffer) {
   (void)rectBuffer; // dead parameter in this override, like the other Draws
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xa, 0x2b6a);
+  ApplyTextStyle(0, 0xa, 0x2b6a);
   CString finalLabel;
   CString unusedLabel;
-  InitializeUiTextStyleDescriptorAndApplyQuickDraw(2, 0xc, 0x2b6a, 3);
+  SetTextStyleAndApply(2, 0xc, 0x2b6a, 3);
 
   CString typeNames[14];
   CString* blankCursor = typeNames;
@@ -44,34 +44,35 @@ void TNavyBoyView::Draw(RECT* rectBuffer) {
 
   short kindId = battleDetail->resourceType;
   finalLabel = typeNames[kindId];
-  finalLabel += s_szSpaceSeparator_00695794 + CString(battleDetail->nameBuffer);
+  finalLabel += s_szSpaceSeparator + CString(battleDetail->nameBuffer);
 
   SetQuickDrawTextOriginWithContextOffset(0x50, 0x18);
   DrawTextWithCachedQuickDrawStyleState(&finalLabel);
 
   short levelDivisor = TShip::GetTypeHullPoints(battleDetail->resourceType);
   short level = battleDetail->stockOrRequired;
-  short sVar2 = (level * 0x14) / levelDivisor + 1;
-  if (sVar2 > 0x14) {
-    sVar2 = 0x14;
+  short barLength = (level * 20) / levelDivisor + 1;
+  if (barLength > 0x14) {
+    barLength = 0x14;
   }
   // Level-bucket row within the icon strip: <5 -> row 0x1a, 5-14 -> row 18, >14 -> row 10.
-  short sVar3 = (sVar2 < 5) ? 0x1a : ((sVar2 > 0xe) ? 10 : 18);
-  RECT srcRect = {0, sVar3, sVar2 * 4 - 1, sVar3 + 7};
-  RECT dstRect = {0x52, 0x1e, sVar2 * 4 + 0x51, 0x25};
+  short barSpriteRow = (barLength < 5) ? 0x1a : ((barLength > 0xe) ? 10 : 18);
+  RECT srcRect = {0, barSpriteRow, barLength * 4 - 1, barSpriteRow + 7};
+  RECT dstRect = {0x52, 0x1e, barLength * 4 + 0x51, 0x25};
 
   if (level > 0) {
-    TQuickDrawBlitSurface* iconStripSurface = g_pMacViewMgr->atlas694[0]->GetBlitSurface();
+    TQuickDrawBlitSurface* iconStripSurface =
+        g_pMacViewMgr->tileOverlayStripWorlds[0]->GetBlitSurface();
     UpdatePaletteIndexWithDefaultFallback(0x10);
     BlitRectWithOptionalTransparency(iconStripSurface,
                                      g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &srcRect,
                                      &dstRect, 0x24, 0);
   } else {
     // Untrained unit: draw the localized "in training" string centered.
-    ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(1, 0xc, 0x2b67);
+    ApplyTextStyle(1, 0xc, 0x2b67);
     CString trainingText;
     g_pSimMgr->GetString(0x273c, 0x1b, &trainingText);
-    short trainingWidth = MeasureTextExtentWithCachedQuickDrawStyle(&trainingText);
+    short trainingWidth = MeasureText(&trainingText);
     SetQuickDrawTextOriginWithContextOffset(0x88 - trainingWidth / 2, 0x25);
     DrawTextWithCachedQuickDrawStyleState(&trainingText);
   }

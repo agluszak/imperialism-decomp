@@ -11,13 +11,13 @@ struct TQuickDrawSurfaceContext;
 class TMilitaryPageView : public TPageView {
 public:
   DECLARE_DYNCREATE(TMilitaryPageView)
-  virtual ~TMilitaryPageView() override;       // slot 0x01 (scalar deleting destructor)
-  virtual void Close() override;               // slot 0x28 0x564bf0
-  virtual void DoPostCreate(int arg) override; // slot 0x37 0x5649a0
+  virtual ~TMilitaryPageView() override;
+  virtual void Close() override;
+  virtual void DoPostCreate(int arg) override;
 
   TMilitaryPageView();
   void AfterStuffValues();
-  void PrepareUnitCache(int bitmapResourceId, int maskResourceId, int depth);
+  void PrepareUnitCache(unsigned short bitmapResourceId, int maskResourceId, int height);
 
   TQuickDrawSurfaceContext* primaryUnitAtlas;
 };

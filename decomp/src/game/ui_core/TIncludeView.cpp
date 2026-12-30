@@ -8,19 +8,14 @@
 #include "game/globals/ui_core_globals.h"
 #include "game/gfx/ui_invalidation_guard.h"
 
-// IMPLEMENT_DYNCREATE also emits `TIncludeView::CreateObject`; the original copy at
-// 0x48cc40 has the TIncludeView ctor fully inlined into it (same TU, inline-eligible),
-// so the pairing is structural, not byte-exact.
-
 IMPLEMENT_DYNCREATE(TIncludeView, TView)
 
 // FUNCTION: IMPERIALISM 0x0048cd70
-TIncludeView::TIncludeView()
-    : TView(), turnEventCode60(-1), padding62(0), labelText6c(), completionFlag70(1), padding72(0) {
-  anchorPoint64.x = 0;
-  anchorPoint64.y = 0;
+TIncludeView::TIncludeView() : turnEventCode(-1), padding62(0), completionFlag(1), padding72(0) {
+  anchorPoint.x = 0;
+  anchorPoint.y = 0;
   CString empty(g_szEmptyString);
-  labelText6c = empty;
+  labelText = empty;
   enabled = 0;
 }
 
@@ -28,11 +23,10 @@ TIncludeView::TIncludeView()
 TIncludeView::~TIncludeView() {}
 
 // FUNCTION: IMPERIALISM 0x0048cf10
-void TIncludeView::BuildTurnEventFactoryPacket(TView* resourceContext, TView* mainView,
-                                               short eventCode, const CPoint& anchorPoint,
-                                               CString* labelText, int flag) {
-  if (mainView != nullptr) {
-    nativeWindow50 = mainView->nativeWindow50;
+void TIncludeView::IIncludeView(TView* resourceContext, TView* mainView, short eventCode,
+                                const CPoint& anchorPoint, CString* labelText, short flag) {
+  if (mainView != NULL) {
+    nativeWindow = mainView->nativeWindow;
   }
   controlTag = kControlTagSpSpSpSp;
   enabled = 1;
@@ -42,35 +36,34 @@ void TIncludeView::BuildTurnEventFactoryPacket(TView* resourceContext, TView* ma
   ownerLocalY = g_turnEventDialogAnchorPoint.y;
   frameWidth = mainView->frameWidth;
   frameHeight = mainView->frameHeight;
-  if (mainView != nullptr) {
+  if (mainView != NULL) {
     mainView->AttachChildControl(this, 0);
   }
   this->resourceContext = resourceContext;
-  turnEventCode60 = eventCode;
-  anchorPoint64.x = anchorPoint.x;
-  anchorPoint64.y = anchorPoint.y;
-  labelText6c = *labelText;
-  completionFlag70 = static_cast<short>(flag);
+  turnEventCode = eventCode;
+  this->anchorPoint.x = anchorPoint.x;
+  this->anchorPoint.y = anchorPoint.y;
+  this->labelText = *labelText;
+  completionFlag = flag;
 }
 
 // FUNCTION: IMPERIALISM 0x0048cfd0
 void TIncludeView::DoPostCreate(int arg) {
-  (void)arg;
-  if (turnEventCode60 != -1 && g_pTurnEventDialogFactoryRegistry != nullptr) {
-    TurnEventId eventCode = DecodeTurnEventCode(turnEventCode60);
-    if (ownerContext != nullptr) {
+  if (turnEventCode != -1 && g_pTurnEventDialogFactoryRegistry != NULL) {
+    TurnEventId eventCode = DecodeTurnEventCode(turnEventCode);
+    if (ownerContext != NULL) {
       Locate(g_turnEventDialogAnchorPoint, false);
       CPoint ownerSize(ownerContext->frameWidth, ownerContext->frameHeight);
       Resize(ownerSize, false);
     }
     TView* dialog = g_pTurnEventDialogFactoryRegistry->InvokeDialogFactoryFromPacket(
         0, this, eventCode, g_turnEventDialogAnchorPoint);
-    if (dialog == nullptr) {
-      MessageBoxA(nullptr, g_szUiNilPointerMessage, g_szUiFailureMessage, MB_ICONEXCLAMATION);
-      TemporarilyClearAndRestoreUiInvalidationFlag(g_szMcAppUiSourcePath_006950B0, 0x846);
+    if (dialog == NULL) {
+      MessageBoxA(NULL, g_szUiNilPointerMessage, g_szUiFailureMessage, MB_ICONEXCLAMATION);
+      ReportAssertionFailure(g_szMcAppUiSourcePath, 0x846);
     }
   }
-  if (nativeWindow50 != nullptr && nativeWindow50->m_hWnd != nullptr) {
-    SendMessageA(nativeWindow50->m_hWnd, 0x4ef, 1, 0);
+  if (nativeWindow != NULL && nativeWindow->m_hWnd != NULL) {
+    SendMessageA(nativeWindow->m_hWnd, 0x4ef, 1, 0);
   }
 }

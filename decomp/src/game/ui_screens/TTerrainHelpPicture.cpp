@@ -20,6 +20,7 @@
 #include "game/ui_text_label_helpers_decls.h"
 
 #include <string.h>
+
 // FUNCTION: IMPERIALISM 0x0043d770
 TTerrainHelpPicture::TTerrainHelpPicture() {}
 
@@ -27,9 +28,6 @@ TTerrainHelpPicture::TTerrainHelpPicture() {}
 TTerrainHelpPicture::~TTerrainHelpPicture() {}
 
 IMPLEMENT_DYNCREATE(TTerrainHelpPicture, TPicture)
-
-// Base ctor call + vptr store only; the original body is 18 bytes ending in
-// `mov eax,esi` return-this.
 
 // FUNCTION: IMPERIALISM 0x00504e90
 void TTerrainHelpPicture::BuildMapTileActionContextMenu(short nTileIndex) {
@@ -39,7 +37,7 @@ void TTerrainHelpPicture::BuildMapTileActionContextMenu(short nTileIndex) {
   short count = 0;
 
   // Build the item-id list from the selected tile's record.
-  if (g_pGlobalMapState->terrainStateTable[nTileIndex].activeFlags1c & 1) {
+  if (g_pGlobalMapState->terrainStateTable[nTileIndex].activeFlags & 1) {
     menuItemIds[count++] = 0x11;
   }
   menuItemIds[count++] =
@@ -60,15 +58,15 @@ void TTerrainHelpPicture::BuildMapTileActionContextMenu(short nTileIndex) {
           g_pGlobalMapState->terrainStateTable[nTileIndex].ownerBorderMask) {
     menuItemIds[count++] = 0x12;
   }
-  if (g_pGlobalMapState->terrainStateTable[nTileIndex].activeFlags1c & 0x14) {
+  if (g_pGlobalMapState->terrainStateTable[nTileIndex].activeFlags & 0x14) {
     menuItemIds[count++] = 0x14;
   }
-  if (g_pGlobalMapState->terrainStateTable[nTileIndex].activeFlags1c & 0x20) {
+  if (g_pGlobalMapState->terrainStateTable[nTileIndex].activeFlags & 0x20) {
     menuItemIds[count++] = 0x1d;
   }
 
-  if (g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(nTileIndex, false) != 0 ||
-      g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(nTileIndex, true) != 0) {
+  if (g_pGlobalMapState->GetDevelopmentLevel(nTileIndex, false) != 0 ||
+      g_pGlobalMapState->GetDevelopmentLevel(nTileIndex, true) != 0) {
     short itemId = 0x17;
     switch (g_pGlobalMapState->terrainStateTable[nTileIndex].gateFlag) {
     case 2:
@@ -98,40 +96,40 @@ void TTerrainHelpPicture::BuildMapTileActionContextMenu(short nTileIndex) {
   }
   for (CivilianUnitKindStorage civilianUnitKind = 0; civilianUnitKind <= kCivilianUnitDriller;
        ++civilianUnitKind) {
-    if (g_pGlobalMapState->HasCivilianUnitKind(nTileIndex, civilianUnitKind)) {
+    if (g_pGlobalMapState->IsUnitPresent(nTileIndex, civilianUnitKind)) {
       menuItemIds[count++] = static_cast<short>(civilianUnitKind + 0x21);
     }
   }
   if (g_pGlobalMapState->terrainStateTable[nTileIndex].perTileVisitedFlag > 0) {
     menuItemIds[count++] = 0x2a;
   }
-  if (g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState16 ==
+  if (g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState ==
       kMapTileActionStateBlockadingFleet) {
     menuItemIds[count++] = 0x2b;
   }
-  if (g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState16 ==
+  if (g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState ==
       kMapTileActionStateAnchor) {
     menuItemIds[count++] = 0x2c;
   }
-  if (g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState16 ==
+  if (g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState ==
       kMapTileActionStateMovingFleet) {
     menuItemIds[count++] = 0x2d;
   }
-  if (g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState16 ==
+  if (g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState ==
       kMapTileActionStatePatrollingFleet) {
     menuItemIds[count++] = 0x2e;
   }
-  if (g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState16 ==
+  if (g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState ==
       kMapTileActionStateInvadingFleet) {
     menuItemIds[count++] = 0x2f;
   }
-  if (g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState16 ==
+  if (g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState ==
       kMapTileActionStateDockedFleet) {
     menuItemIds[count++] = 0x30;
   }
-  if (g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState16 ==
+  if (g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState ==
           kMapTileActionStateFleetFrameFirst ||
-      g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState16 ==
+      g_pGlobalMapState->terrainStateTable[nTileIndex].tileActionState ==
           kMapTileActionStateFleetFrameLast) {
     menuItemIds[count++] = 0x31;
   }
@@ -139,7 +137,7 @@ void TTerrainHelpPicture::BuildMapTileActionContextMenu(short nTileIndex) {
   // Push the list into the 12 'i00a'..'i00l' item panes.
   InitializeUiTextStyleDescriptor(&itemStyle, 4, 0xc, 0x2b6d, 3);
   for (short i = 0; i < 12; i++) {
-    TStaticText* itemPane = static_cast<TStaticText*>(ResolveControlByTag(kControlTagI00a + i));
+    TStaticText* itemPane = static_cast<TStaticText*>(FindSubView(kControlTagI00a + i));
     itemPane->InstallTextStyle(itemStyle, 1);
     short itemId = menuItemIds[i];
     if (itemId != 0) {
@@ -154,19 +152,19 @@ void TTerrainHelpPicture::BuildMapTileActionContextMenu(short nTileIndex) {
   }
 
   // Refresh the two lonely-tile preview panes.
-  TLonelyTileView* tilePane = static_cast<TLonelyTileView*>(ResolveControlByTag(kControlTagTile));
+  TLonelyTileView* tilePane = static_cast<TLonelyTileView*>(FindSubView(kControlTagTile));
   tilePane->AssertValid();
-  tilePane->tileIndex60 = nTileIndex;
+  tilePane->tileIndex = nTileIndex;
   tilePane->RefreshControl();
-  TLonelyTileView* tile2Pane = static_cast<TLonelyTileView*>(ResolveControlByTag(kControlTagTil2));
+  TLonelyTileView* tile2Pane = static_cast<TLonelyTileView*>(FindSubView(kControlTagTil2));
   tile2Pane->AssertValid();
-  tile2Pane->tileIndex60 = nTileIndex;
+  tile2Pane->tileIndex = nTileIndex;
   tile2Pane->RefreshControl();
 
   // Style the 'info' pane.
   InitializeUiTextStyleDescriptor(&itemStyle, 0, 0xc, 0x2b67, 3);
-  infoTextPane90 = static_cast<TDeluxeText*>(ResolveControlByTag(kControlTagInfo));
-  infoTextPane90->SetTextStyle(itemStyle, false);
+  infoTextPane = static_cast<TDeluxeText*>(FindSubView(kControlTagInfo));
+  infoTextPane->SetTextStyle(itemStyle, false);
 
   // Title pane + location text.
   TextStyle titleStyle;
@@ -176,28 +174,28 @@ void TTerrainHelpPicture::BuildMapTileActionContextMenu(short nTileIndex) {
   CString strOwnerLabel;
   CString strInfoText;
   InitializeUiTextStyleDescriptor(&titleStyle, 0, 0xc, 0x2b67, 1);
-  TStaticText* titlePane = static_cast<TStaticText*>(ResolveControlByTag(kControlTagTitl));
+  TStaticText* titlePane = static_cast<TStaticText*>(FindSubView(kControlTagTitl));
   titlePane->Show(1, 1);
   titlePane->ViewEnable(0, 1);
   titlePane->SetJustification(1, false);
   titlePane->InstallTextStyle(titleStyle, 0);
 
   if (g_pGlobalMapState->terrainStateTable[nTileIndex].GetTerrainKind() == kStrategicTerrainWater) {
-    TZone* zone = g_pActiveMapOrderContext->GetLinkedZoneForSeaTile(nTileIndex);
+    TZone* zone = g_pActiveMapOrderContext->GetZoneAt(nTileIndex);
     zone->AssignZoneDisplayNameToOutputRef(&strInfoText);
   } else {
     short cityIndex = g_pGlobalMapState->terrainStateTable[nTileIndex].cityRecordIndex;
     g_pGlobalMapState->AssignCityRecordDisplayName(cityIndex, &strCityName);
-    int ownerNation = g_pGlobalMapState->cityScoreTable[cityIndex].ownerNationCode00;
+    int ownerNation = g_pGlobalMapState->cityScoreTable[cityIndex].ownerNationCode;
     g_apTerrainTypeDescriptorTable[ownerNation]->FormatOverlayTerrainLabelText(&strOwnerLabel);
-    g_pSimMgr->GetString(0x2755, (ownerNation < 7) ? 0x1d : 0x1e, &strTemplate);
+    g_pSimMgr->GetString(0x2755, (ownerNation < kMajorNationCount) ? 0x1d : 0x1e, &strTemplate);
     scanBracketExpressions(g_pSimMgr, &strInfoText, static_cast<LPCSTR>(strTemplate),
                            static_cast<LPCSTR>(strCityName), static_cast<LPCSTR>(strOwnerLabel));
-    if (g_pGlobalMapState->cityScoreTable[cityIndex].formerOwnerNationCode01 != ownerNation) {
+    if (g_pGlobalMapState->cityScoreTable[cityIndex].formerOwnerNationCode != ownerNation) {
       CString strFormerLine;
       {
-        strOwnerLabel = g_pSimMgr->LoadNormalizedCredentialName(
-            g_pGlobalMapState->cityScoreTable[cityIndex].formerOwnerNationCode01);
+        strOwnerLabel = g_pSimMgr->GetCountryName(
+            g_pGlobalMapState->cityScoreTable[cityIndex].formerOwnerNationCode);
       }
       g_pSimMgr->GetString(0x2755, 0x1f, &strTemplate);
       scanBracketExpressions(g_pSimMgr, &strFormerLine, static_cast<LPCSTR>(strTemplate),
@@ -206,11 +204,11 @@ void TTerrainHelpPicture::BuildMapTileActionContextMenu(short nTileIndex) {
     }
   }
   titlePane->SetTextAndMaybeRefresh(&strInfoText, true);
-  HighlightSelectedMenuItemAndRefreshDetailText(0);
+  HighlightMenuItem(0);
 }
 
 // FUNCTION: IMPERIALISM 0x005057a0
-void TTerrainHelpPicture::HighlightSelectedMenuItemAndRefreshDetailText(int selectedIndex) {
+void TTerrainHelpPicture::HighlightMenuItem(int selectedIndex) {
   GetWindow();
   TextStyle normalStyle;
   TextStyle highlightStyle;
@@ -222,7 +220,7 @@ void TTerrainHelpPicture::HighlightSelectedMenuItemAndRefreshDetailText(int sele
   InitializeUiTextStyleDescriptor(&highlightStyle, 4, 0xc, 0x2b69, 3);
   InitializeUiTextStyleDescriptor(&captionStyle, 0, 0xc, 0x2b67, 1);
 
-  TStaticText* captionPane = static_cast<TStaticText*>(ResolveControlByTag(kControlTagItem));
+  TStaticText* captionPane = static_cast<TStaticText*>(FindSubView(kControlTagItem));
   captionPane->SetTextWithStrListID(0x2755, menuItemIds[selectedIndex], true);
   captionPane->Show(1, 1);
   captionPane->ViewEnable(0, 1);
@@ -230,14 +228,14 @@ void TTerrainHelpPicture::HighlightSelectedMenuItemAndRefreshDetailText(int sele
   captionPane->InstallTextStyle(captionStyle, 0);
 
   for (int i = 0; i < 12; i++) {
-    TStaticText* itemPane = static_cast<TStaticText*>(ResolveControlByTag(kControlTagI00a + i));
+    TStaticText* itemPane = static_cast<TStaticText*>(FindSubView(kControlTagI00a + i));
     itemPane->InstallTextStyle((selectedIndex == i) ? highlightStyle : normalStyle, 1);
   }
 
   CString detailText;
   g_pSimMgr->GetString(0x2756, static_cast<short>(menuItemIds[selectedIndex] - 1), &detailText);
-  infoTextPane90->UpdateTextEntrySharedStringAndMaybeNotify(&detailText, true);
-  infoTextPane90->Show(1, 1);
+  infoTextPane->SetEntryText(&detailText, true);
+  infoTextPane->Show(1, 1);
 }
 
 // FUNCTION: IMPERIALISM 0x005059d0
@@ -248,7 +246,7 @@ void TTerrainHelpPicture::DoEvent(int commandId, TEventHandler* sourceHandler, T
     if (tag >= kControlTagI00a && tag < kControlTagI00m) {
       g_pSfxPlaybackSystem->PlaySoundEffect(0x1b58, 0, 1);
       short index = static_cast<short>(sourceHandler->controlTag) - 0x3061;
-      HighlightSelectedMenuItemAndRefreshDetailText(index);
+      HighlightMenuItem(index);
     }
   }
 }

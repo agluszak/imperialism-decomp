@@ -1,5 +1,3 @@
-// TInvadeMission implementations.
-
 #include <string.h>
 
 #include "game/military/TInvadeMission.h"
@@ -19,7 +17,7 @@ IMPLEMENT_SERIAL(TInvadeMission, TAttackProvinceMission, 1)
 
 // FUNCTION: IMPERIALISM 0x0053f120
 TMission* TInvadeMission::GetNavyMission() {
-  return beachhead34;
+  return beachhead;
 }
 
 // FUNCTION: IMPERIALISM 0x0053f140
@@ -29,22 +27,22 @@ bool TInvadeMission::IsNavyMission() const {
 
 // FUNCTION: IMPERIALISM 0x0053f160
 void TInvadeMission::ForgetTaskForce(TTaskForce* taskForce) {
-  if (beachhead34 != nullptr) {
-    beachhead34->ForgetTaskForce(taskForce);
+  if (beachhead != NULL) {
+    beachhead->ForgetTaskForce(taskForce);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0053f190
 void TInvadeMission::AcceptReenforcement(TShip* ship, bool notify) {
-  if (beachhead34 != nullptr) {
-    beachhead34->AcceptReenforcement(ship, notify);
+  if (beachhead != NULL) {
+    beachhead->AcceptReenforcement(ship, notify);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0053f1c0
 void TInvadeMission::RejectConstituent(TShip* ship, bool notify) {
-  if (beachhead34 != nullptr) {
-    beachhead34->RejectConstituent(ship, notify);
+  if (beachhead != NULL) {
+    beachhead->RejectConstituent(ship, notify);
   }
 }
 
@@ -52,9 +50,9 @@ void TInvadeMission::RejectConstituent(TShip* ship, bool notify) {
 float TInvadeMission::IndustrialCostOfNeeds() {
   float armyCost = 0.0f;
   for (int i = 0; i < 5; ++i) {
-    armyCost += requiredEquipageByClass[i] * g_ArmyMissionDotProductWeights_00697980[i];
+    armyCost += requiredEquipageByClass[i] * g_ArmyMissionDotProductWeights[i];
   }
-  return armyCost + beachhead34->IndustrialCostOfNeeds();
+  return armyCost + beachhead->IndustrialCostOfNeeds();
 }
 
 // FUNCTION: IMPERIALISM 0x0053f240
@@ -64,9 +62,9 @@ bool TInvadeMission::IsHospitalMission() const {
 
 // FUNCTION: IMPERIALISM 0x0053f2d0
 TInvadeMission::TInvadeMission(TZone* beachheadZone, short targetProvince)
-    : TAttackProvinceMission(targetProvince, -1), beachhead34(nullptr) {
-  if (beachheadZone != nullptr) {
-    beachhead34 = new TBeachheadMission(beachheadZone, this);
+    : TAttackProvinceMission(targetProvince, -1), beachhead(NULL) {
+  if (beachheadZone != NULL) {
+    beachhead = new TBeachheadMission(beachheadZone, this);
   }
 }
 
@@ -75,34 +73,34 @@ TInvadeMission::~TInvadeMission() {}
 
 // FUNCTION: IMPERIALISM 0x0053f410
 void TInvadeMission::Free() {
-  beachhead34->Free();
+  beachhead->Free();
 
-  TAutoGreatPower* nationState = static_cast<TAutoGreatPower*>(g_apNationStates[nationId04]);
+  TAutoGreatPower* nationState = static_cast<TAutoGreatPower*>(g_apNationStates[nationId]);
   nationState->AssertValid();
-  nationState->SetProvinceStatus(targetProvince30, kMissionDesirabilityUnmarked);
+  nationState->SetProvinceStatus(targetProvince, kMissionDesirabilityUnmarked);
 
   CIterator iter(orderList);
   TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(iter.Reset());
   while (iter.More()) {
-    unit->ownerMission = nullptr;
+    unit->ownerMission = NULL;
     unit = static_cast<TMilitaryUnit*>(iter.Advance());
   }
 
   orderList->RemoveAll();
-  if (orderList != nullptr) {
-    orderList->FreePayloadsAndDestroy();
+  if (orderList != NULL) {
+    orderList->FreeList();
   }
-  orderList = nullptr;
+  orderList = NULL;
 
-  if (this != nullptr) {
+  if (this != NULL) {
     delete this;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0053f4e0
-char TInvadeMission::SmokeEmIfYouGotEm() {
-  if (!beachhead34->SmokeEmIfYouGotEm()) {
-    return 0;
+bool TInvadeMission::SmokeEmIfYouGotEm() {
+  if (!beachhead->SmokeEmIfYouGotEm()) {
+    return false;
   }
   CIterator iter(orderList);
   TArmyMission* armyMission = this;
@@ -112,70 +110,66 @@ char TInvadeMission::SmokeEmIfYouGotEm() {
       armyMission->RejectConstituent(unit, true);
     }
   }
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x0053f580
 void TInvadeMission::Initialize() {
-  beachhead34->InitializeMissionWithNationIdAndResetPathMarker(nationId04);
-  marker11 = 1;
-  if (targetProvince30 != -1) {
-    pathMarker =
-        static_cast<short>(g_pGlobalMapState->cityScoreTable[targetProvince30].ownerNationCode00);
-  }
-  marker11 = 3;
+  beachhead->IMission(nationId);
+  TAttackProvinceMission::Initialize();
+  requiredForces = 3;
 }
 
 // FUNCTION: IMPERIALISM 0x0053f5f0
-void TInvadeMission::SetStateByte8To2() {
-  state08 = 2;
+void TInvadeMission::ResetPriority() {
+  priority = 2;
 }
 
 // FUNCTION: IMPERIALISM 0x0053f610
 void TInvadeMission::CalculateNeeds() {
   TAttackProvinceMission::CalculateNeeds();
-  if (beachhead34 != nullptr) {
-    beachhead34->CalculateNeeds();
+  if (beachhead != NULL) {
+    beachhead->CalculateNeeds();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0053f640
 void TInvadeMission::WriteTo(TStream* stream) {
   TArmyMission::WriteTo(stream);
-  stream->WriteBytes(&targetProvince30, 2);
-  stream->WriteBytes(&amassingProvince32, 2);
-  beachhead34->WriteTo(stream);
+  stream->WriteBytes(&targetProvince, 2);
+  stream->WriteBytes(&amassingProvince, 2);
+  beachhead->WriteTo(stream);
 }
 
 // FUNCTION: IMPERIALISM 0x0053f690
 void TInvadeMission::ReadFrom(TStream* stream) {
   TArmyMission::ReadFrom(stream);
-  stream->ReadBytes(&targetProvince30, 2);
-  stream->ReadBytes(&amassingProvince32, 2);
-  if (beachhead34 != nullptr) {
-    beachhead34->Free();
+  stream->ReadBytes(&targetProvince, 2);
+  stream->ReadBytes(&amassingProvince, 2);
+  if (beachhead != NULL) {
+    beachhead->Free();
   }
-  beachhead34 = new TBeachheadMission();
-  beachhead34->parentMission3c = this;
-  beachhead34->ReadFrom(stream);
+  beachhead = new TBeachheadMission();
+  beachhead->parentMission = this;
+  beachhead->ReadFrom(stream);
 }
 
 // FUNCTION: IMPERIALISM 0x0053f780
 void TInvadeMission::GiveOrders() {
-  if (beachhead34 != nullptr) {
-    beachhead34->GiveOrders();
+  if (beachhead != NULL) {
+    beachhead->GiveOrders();
   }
   // Per-region, per-nation dispatch-dirty bitmask gate.
-  if (g_pGlobalMapState->cityScoreTable[targetProvince30].exploredByNationMask &
-      (1 << (nationId04 & 0x1f))) {
+  if (g_pGlobalMapState->cityScoreTable[targetProvince].exploredByNationMask &
+      (1 << (nationId & 0x1f))) {
     TAttackProvinceMission::GiveOrders();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0053f7d0
 void TInvadeMission::Reassess() {
-  beachhead34->Reassess();
-  SetStateByte8To2();
+  beachhead->Reassess();
+  ResetPriority();
   CalculateImportance();
   CalculateNeeds();
 }
@@ -200,8 +194,8 @@ float TInvadeMission::CalculatePriority() {
     if (weightIndex > 5) {
       weightIndex = 5;
     }
-    float distanceWeight = g_MissionOrderDistanceDecayWeightTable_006978c8[weightIndex];
-    AccumulateUnitOrderPriorityVectorContribution(
+    float distanceWeight = g_MissionOrderDistanceDecayWeightTable[weightIndex];
+    AddUnitToPriorityVector(
         selectedUnit, committedResources, distanceWeight,
         static_cast<float>(g_pGlobalMapState->GetProvinceUnitOrderWeight(GetPresentLocation())));
   }
@@ -212,7 +206,7 @@ float TInvadeMission::CalculatePriority() {
                          committedResources[resourceIndex] + resourcePools[resourceIndex]);
     totalResourceDemand += resourcePools[resourceIndex];
   }
-  // Listing 0x0053f800 accumulates this retail local but never reads the final sum.
+  // Retail accumulates this retail local but never reads the final sum.
   (void)totalResourceDemand;
 
   TMilitaryUnit* bestUnitByType[30];
@@ -221,9 +215,8 @@ float TInvadeMission::CalculatePriority() {
   char selectedIsUpgrade;
   int selectedSlot;
   float cityActionCost = 0.0f;
-  while (SelectBestCityDevelopmentFromResourcePools(nationId04, resourcePools, bestUnitByType,
-                                                    &selectedIsIndustry, &selectedIsUpgrade,
-                                                    &selectedSlot, 0, 0)) {
+  while (PickBestDevelopment(nationId, resourcePools, bestUnitByType, &selectedIsIndustry,
+                             &selectedIsUpgrade, &selectedSlot, 0, 0)) {
     cityActionCost += static_cast<float>(TMilitaryUnit::GetTypeArmsCarried(selectedSlot));
   }
 
@@ -241,14 +234,12 @@ bool TInvadeMission::IsArmyMission() const {
 // FUNCTION: IMPERIALISM 0x0053fac0
 float TInvadeMission::ValueOf(TMilitaryUnit* candidateUnit) {
   float delta;
-  if (flag10 != 0) {
+  if (onHold != 0) {
     delta = 0.0f;
   } else if (candidateUnit->ownerMission == this) {
-    delta = GetWeightedSatisfaction() -
-            ComputeArmyMissionScoreDeltaWithScaledCandidateUnit(candidateUnit);
+    delta = GetWeightedSatisfaction() - GetWeightedSatifactionWithout(candidateUnit);
   } else {
-    delta =
-        ComputeArmyMissionScoreDeltaWithCandidateUnit(candidateUnit) - GetWeightedSatisfaction();
+    delta = GetWeightedSatifactionWith(candidateUnit) - GetWeightedSatisfaction();
   }
 
   if (!IsArmyMission()) {
@@ -259,25 +250,24 @@ float TInvadeMission::ValueOf(TMilitaryUnit* candidateUnit) {
 
 // FUNCTION: IMPERIALISM 0x0053fb60
 float TInvadeMission::ValueOf(TShip* candidate) {
-  if (flag10 != 0) {
-    return g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  if (onHold != 0) {
+    return 0.0f;
   }
-  return beachhead34->ValueOf(candidate);
+  return beachhead->ValueOf(candidate);
 }
 
 // FUNCTION: IMPERIALISM 0x0053fb90
 void TInvadeMission::Hold(bool value) {
-  flag10 = value;
-  if (beachhead34 != nullptr) {
-    beachhead34->Hold(value);
+  onHold = value;
+  if (beachhead != NULL) {
+    beachhead->Hold(value);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0053fbc0
 bool TInvadeMission::Matches(eMissionType missionType, int key, TZone* zoneContext) const {
-  return missionType == kMissionTypeInvadeProvince && key == targetProvince30 &&
-         beachhead34 != nullptr &&
-         beachhead34->Matches(kMissionTypeInvadeProvince, key, zoneContext);
+  return missionType == kMissionTypeInvadeProvince && key == targetProvince && beachhead != NULL &&
+         beachhead->Matches(kMissionTypeInvadeProvince, key, zoneContext);
 }
 
 // FUNCTION: IMPERIALISM 0x0053fc10
@@ -290,7 +280,7 @@ int TInvadeMission::AccumulateLack(int* accumulatedLack, bool includeExistingLac
     float value;
     if (includeExistingLack && requiredEquipageByClass[i] <= vector[i]) {
       float difference = requiredEquipageByClass[i] - vector[i];
-      value = difference * g_InvadeMissionSuppressedPriorContributionScale_0065A95C +
+      value = difference * g_InvadeMissionSuppressedPriorContributionScale +
               static_cast<float>(accumulatedLack[i]);
     } else {
       value = requiredEquipageByClass[i] - vector[i] + static_cast<float>(accumulatedLack[i]);
@@ -300,19 +290,19 @@ int TInvadeMission::AccumulateLack(int* accumulatedLack, bool includeExistingLac
     total += rounded;
   }
 
-  return total + beachhead34->AccumulateLack(accumulatedLack, includeExistingLack);
+  return total + beachhead->AccumulateLack(accumulatedLack, includeExistingLack);
 }
 
 // FUNCTION: IMPERIALISM 0x0053fdc0
-char TInvadeMission::TryResolveTargetTerrainClass() {
+bool TInvadeMission::TryResolveTargetTerrainClass() {
   presentLocation = -1;
-  if (TAttackProvinceMission::TryResolveTargetTerrainClass() != 0) {
+  if (TAttackProvinceMission::TryResolveTargetTerrainClass()) {
     presentLocation = -1;
-    return 0;
+    return false;
   }
   presentLocation =
-      static_cast<short>(g_apTerrainTypeDescriptorTable[nationId04]->GetCapitolProvince());
-  return 1;
+      static_cast<short>(g_apTerrainTypeDescriptorTable[nationId]->GetCapitolProvince());
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x0053fe10

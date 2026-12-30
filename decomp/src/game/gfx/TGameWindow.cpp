@@ -47,7 +47,7 @@ CWnd* TGameWindow::Open() {
 }
 
 // FUNCTION: IMPERIALISM 0x004ffd10
-char TGameWindow::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) {
+bool TGameWindow::HandleMouseDown(const CPoint& point, TToolboxEvent* event, CPoint origin) {
   return TView::HandleMouseDown(point, event, origin);
 }
 
@@ -59,7 +59,7 @@ char TGameWindow::HandleMouseUp(const CPoint& point, TToolboxEvent* event, CPoin
 // FUNCTION: IMPERIALISM 0x004ffd70
 void TGameWindow::DoKeyEvent(TToolboxEvent* event) {
   TToolboxEvent* commandEvent = event;
-  TControl* mainControl = static_cast<TControl*>(ResolveControlByTag(kControlTagMain));
+  TControl* mainControl = static_cast<TControl*>(FindSubView(kControlTagMain));
   if (mainControl == 0) {
     return;
   }
@@ -73,14 +73,14 @@ void TGameWindow::DoKeyEvent(TToolboxEvent* event) {
 
   if (commandEvent->commandCode == kUiKeyHelpLowerCase ||
       commandEvent->commandCode == kUiKeyHelpUpperCase) {
-    if (mainControl->ResolveControlByTag(kControlTagQuer) != 0) {
+    if (mainControl->FindSubView(kControlTagQuer) != 0) {
       if (g_pHelpMgr != 0) {
         g_pSfxPlaybackSystem->PlaySoundEffect(7000, 0, 1);
         if (g_pViewMgr->currentTurnEventCode == kTurnEventStrategicMap) {
-          g_pViewMgr->DispatchUiRuntimeMessage101AAndRefreshActiveView();
+          g_pViewMgr->ShowQueryWindow();
           return;
         }
-        g_pHelpMgr->SelectAndActivatePendingEventForCurrentView();
+        g_pHelpMgr->ShowLatestHelp();
         return;
       }
     }
@@ -89,7 +89,7 @@ void TGameWindow::DoKeyEvent(TToolboxEvent* event) {
   if (commandEvent->commandCode == kUiKeyEnter || commandEvent->commandCode == kUiKeyReturn ||
       commandEvent->commandCode == kUiKeyEscape || commandEvent->commandCode == kUiKeySpace) {
     if (g_pViewMgr->currentTurnEventCode != kTurnEventStrategicMap &&
-        mainControl->ResolveControlByTag(kControlTagEnd) != 0) { // 'end '
+        mainControl->FindSubView(kControlTagEnd) != 0) { // 'end '
       g_pSfxPlaybackSystem->PlaySoundEffect(7000, 0, 1);
       if (g_pSimMgr->mode != kGamePhaseTechnology) {
         g_pSimMgr->StartNextPhase();
@@ -104,12 +104,12 @@ void TGameWindow::DoKeyEvent(TToolboxEvent* event) {
       g_pSimMgr->StartNextPhase();
       return;
     }
-    if (g_pViewMgr->fieldF8 != 0) {
-      TMovieView* activeMovieView = g_pViewMgr->activeMovieViewF4;
+    if (g_pViewMgr->pendingFollowupState != 0) {
+      TMovieView* activeMovieView = g_pViewMgr->activeMovieView;
       if (activeMovieView == 0) {
         return;
       }
-      activeMovieView->StopMovieIfActive();
+      activeMovieView->StopMovie();
       return;
     }
     mainControl->DoKeyEvent(event);
@@ -164,11 +164,10 @@ void TGameWindow::DoKeyEvent(TToolboxEvent* event) {
 
 // FUNCTION: IMPERIALISM 0x00500160
 void TGameWindow::UpdateTurnOrderNavigationWindowLayout() {
-  if (g_pDisplayMgr->eventCode0e == kTurnEventSphereWindow) {
+  if (g_pDisplayMgr->eventCode == kTurnEventSphereWindow) {
     CRect boundsRect;
-    QueryBounds(&boundsRect);
-    GlobalViewportRectDefaultsRecord** rectDefaultsHandle =
-        InitializeGlobalRectDefaultsIfUninitialized();
+    GetFrame(&boundsRect);
+    GlobalViewportRectDefaultsRecord** rectDefaultsHandle = InitializeDefaultRects();
     GlobalViewportRectDefaultsRecord* rectRecord = *rectDefaultsHandle;
     RECT globalRect;
     CopyRect(&globalRect, &rectRecord->viewportBounds);
@@ -176,7 +175,7 @@ void TGameWindow::UpdateTurnOrderNavigationWindowLayout() {
     boundsRect.top = globalRect.top;
     boundsRect.right = globalRect.right;
     boundsRect.bottom = globalRect.bottom;
-    ApplyBounds(&boundsRect, true);
+    SetFrame(&boundsRect, true);
   }
   NoOpTurnOrderNavigationVtableSlotA();
 }

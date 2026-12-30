@@ -1,5 +1,3 @@
-// TAttackProvinceMission implementations.
-
 #include <math.h>
 
 #include "game/military/TAttackProvinceMission.h"
@@ -23,55 +21,56 @@ IMPLEMENT_SERIAL(TAttackProvinceMission, TArmyMission, 1)
 bool TAttackProvinceMission::IsHospitalMission() const {
   return false;
 }
+
 // FUNCTION: IMPERIALISM 0x0053d780
 TAttackProvinceMission::TAttackProvinceMission(short targetProvince, short amassingProvince)
     : TArmyMission(-1) {
-  targetProvince30 = targetProvince;
-  amassingProvince32 = amassingProvince;
+  this->targetProvince = targetProvince;
+  this->amassingProvince = amassingProvince;
 }
 
 // FUNCTION: IMPERIALISM 0x0053d810
 void TAttackProvinceMission::WriteTo(TStream* stream) {
   TArmyMission::WriteTo(stream);
-  stream->WriteBytes(&targetProvince30, 2);
-  stream->WriteBytes(&amassingProvince32, 2);
+  stream->WriteBytes(&targetProvince, 2);
+  stream->WriteBytes(&amassingProvince, 2);
 }
 
 // FUNCTION: IMPERIALISM 0x0053d850
 void TAttackProvinceMission::ReadFrom(TStream* stream) {
   TArmyMission::ReadFrom(stream);
-  stream->ReadBytes(&targetProvince30, 2);
-  stream->ReadBytes(&amassingProvince32, 2);
+  stream->ReadBytes(&targetProvince, 2);
+  stream->ReadBytes(&amassingProvince, 2);
 }
 
 // FUNCTION: IMPERIALISM 0x0053d890
 void TAttackProvinceMission::Free() {
-  TAutoGreatPower* nationState = static_cast<TAutoGreatPower*>(g_apNationStates[nationId04]);
+  TAutoGreatPower* nationState = static_cast<TAutoGreatPower*>(g_apNationStates[nationId]);
   nationState->AssertValid();
 
-  nationState->SetProvinceStatus(targetProvince30, kMissionDesirabilityUnmarked);
+  nationState->SetProvinceStatus(targetProvince, kMissionDesirabilityUnmarked);
 
   CIterator iter(orderList);
   void* current = iter.Reset();
   while (iter.More()) {
-    static_cast<TMilitaryUnit*>(current)->ownerMission = nullptr;
+    static_cast<TMilitaryUnit*>(current)->ownerMission = NULL;
     current = iter.Advance();
   }
 
   orderList->RemoveAll();
-  if (orderList != nullptr) {
-    orderList->FreePayloadsAndDestroy();
+  if (orderList != NULL) {
+    orderList->FreeList();
   }
-  orderList = nullptr;
+  orderList = NULL;
 
-  if (this != nullptr) {
+  if (this != NULL) {
     delete this;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0053d950
-char TAttackProvinceMission::SmokeEmIfYouGotEm() {
-  if (flag10 == 0) {
+bool TAttackProvinceMission::SmokeEmIfYouGotEm() {
+  if (onHold == 0) {
     float vector[5];
     float total = 0.0f;
     float weighted = 0.0f;
@@ -82,13 +81,12 @@ char TAttackProvinceMission::SmokeEmIfYouGotEm() {
       total += requiredEquipageByClass[i];
     }
 
-    if (weighted / total > g_AttackProvinceMissionReadinessThreshold_0065A8F0) {
+    if (weighted / total > g_AttackProvinceMissionReadinessThreshold) {
       CIterator eligibilityIter(orderList);
       TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(eligibilityIter.Reset());
       while (eligibilityIter.More()) {
-        if (static_cast<double>(unit->strength34) *
-                g_ArmyMissionEligibleUnitStrengthScale_0065AA48 <
-            g_Recompute_Nation_Order_LookupTable_0065AA20) {
+        if (static_cast<double>(unit->strength) * g_ArmyMissionEligibleUnitStrengthScale <
+            139069760.0f) {
           CIterator queueIter(orderList);
           for (unit = static_cast<TMilitaryUnit*>(queueIter.Reset()); queueIter.More();
                unit = static_cast<TMilitaryUnit*>(queueIter.Advance())) {
@@ -96,11 +94,11 @@ char TAttackProvinceMission::SmokeEmIfYouGotEm() {
               RejectConstituent(unit, true);
             }
           }
-          return 1;
+          return true;
         }
         unit = static_cast<TMilitaryUnit*>(eligibilityIter.Advance());
       }
-      return 0;
+      return false;
     }
   }
 
@@ -111,42 +109,40 @@ char TAttackProvinceMission::SmokeEmIfYouGotEm() {
       RejectConstituent(unit, true);
     }
   }
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x0053db60
-char TAttackProvinceMission::TryResolveTargetTerrainClass() {
+bool TAttackProvinceMission::TryResolveTargetTerrainClass() {
   presentLocation = -1;
   float bestScore = 0.0f;
 
-  const Province& targetRecord = g_pGlobalMapState->cityScoreTable[targetProvince30];
+  const Province& targetRecord = g_pGlobalMapState->cityScoreTable[targetProvince];
 
   int candidateIndex = 0;
   const short* candidateCursor = targetRecord.adjacentRegionIds;
-  for (; candidateIndex < targetRecord.adjacentRegionCount08; candidateIndex++, candidateCursor++) {
+  for (; candidateIndex < targetRecord.adjacentRegionCount; candidateIndex++, candidateCursor++) {
     short candidateTile = *candidateCursor;
-    short tileOwnerNationCode =
-        g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(candidateTile);
-    if (tileOwnerNationCode == nationId04) {
+    short tileOwnerNationCode = g_pGlobalMapState->FindCountry(candidateTile);
+    if (tileOwnerNationCode == nationId) {
       if (presentLocation != -1) {
         const Province& candidateRecord = g_pGlobalMapState->cityScoreTable[candidateTile];
         float candidateScore = static_cast<float>(candidateRecord.cityScoreValue);
         int matchCount = 0;
         int adjacentIndex = 0;
         const short* adjacentCursor = candidateRecord.adjacentRegionIds;
-        while (adjacentIndex < candidateRecord.adjacentRegionCount08) {
-          short adjOwnerNationCode =
-              g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(*adjacentCursor);
-          if (adjOwnerNationCode == nationId04) {
+        while (adjacentIndex < candidateRecord.adjacentRegionCount) {
+          short adjOwnerNationCode = g_pGlobalMapState->FindCountry(*adjacentCursor);
+          if (adjOwnerNationCode == nationId) {
             matchCount++;
           }
           adjacentIndex++;
           adjacentCursor++;
         }
-        if (candidateRecord.adjacentRegionCount08 > 0) {
+        if (candidateRecord.adjacentRegionCount > 0) {
           candidateScore = (static_cast<float>(matchCount) /
-                                static_cast<float>(candidateRecord.adjacentRegionCount08) -
-                            g_Recompute_Nation_Order_LookupTable_0065A9E0) *
+                                static_cast<float>(candidateRecord.adjacentRegionCount) -
+                            (-1.0)) *
                            candidateScore;
         }
         candidateScore = candidateScore / g_fMissionScoreNormalizationDivisor;
@@ -163,19 +159,18 @@ char TAttackProvinceMission::TryResolveTargetTerrainClass() {
       int matchCount = 0;
       int adjacentIndex = 0;
       const short* adjacentCursor = candidateRecord.adjacentRegionIds;
-      while (adjacentIndex < candidateRecord.adjacentRegionCount08) {
-        short adjOwnerNationCode =
-            g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(*adjacentCursor);
-        if (adjOwnerNationCode == nationId04) {
+      while (adjacentIndex < candidateRecord.adjacentRegionCount) {
+        short adjOwnerNationCode = g_pGlobalMapState->FindCountry(*adjacentCursor);
+        if (adjOwnerNationCode == nationId) {
           matchCount++;
         }
         adjacentIndex++;
         adjacentCursor++;
       }
-      if (candidateRecord.adjacentRegionCount08 > 0) {
+      if (candidateRecord.adjacentRegionCount > 0) {
         candidateScore = (static_cast<float>(matchCount) /
-                              static_cast<float>(candidateRecord.adjacentRegionCount08) -
-                          g_Recompute_Nation_Order_LookupTable_0065A9E0) *
+                              static_cast<float>(candidateRecord.adjacentRegionCount) -
+                          (-1.0)) *
                          candidateScore;
       }
       bestScore = candidateScore / g_fMissionScoreNormalizationDivisor;
@@ -198,35 +193,28 @@ void TAttackProvinceMission::GiveOrders() {
     float weighted = 0.0f;
     ProjectEquipage(vector, GetPresentLocation(), 0);
 
-    float* projectedCursor = vector;
-    float* weightCursor = requiredEquipageByClass;
-    int remainingWeights = 5;
-    do {
-      weighted += sqrtf(*weightCursor * *projectedCursor);
-      projectedCursor++;
-      weightCursor++;
-      total += weightCursor[-1];
-      remainingWeights--;
-    } while (remainingWeights != 0);
+    for (int i = 0; i < 5; ++i) {
+      weighted += sqrtf(requiredEquipageByClass[i] * vector[i]);
+      total += requiredEquipageByClass[i];
+    }
 
-    if (weighted / total > g_AttackProvinceMissionReadinessThreshold_0065A8F0) {
-      if (g_pDiplomacyTurnStateManager->IsNationPairRelationTurnStampOutOfDate(
-              nationId04, g_pGlobalMapState->cityScoreTable[targetProvince30].ownerNationCode00)) {
+    if (weighted / total > g_AttackProvinceMissionReadinessThreshold) {
+      if (g_pDiplomacyTurnStateManager->AreInEstablishedWar(
+              nationId, g_pGlobalMapState->cityScoreTable[targetProvince].ownerNationCode)) {
         for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(targetIter.Reset());
              targetIter.More(); unit = static_cast<TMilitaryUnit*>(targetIter.Advance())) {
-          if (unit->tileIndex06 == presentLocation) {
-            unit->SetOrders(kUnitOrderRedeploy, targetProvince30);
+          if (unit->tileIndex == presentLocation) {
+            unit->SetOrders(kUnitOrderRedeploy, targetProvince);
           }
         }
-      } else if (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(
-                     nationId04,
-                     g_pGlobalMapState->cityScoreTable[targetProvince30].ownerNationCode00)) {
+      } else if (!g_pDiplomacyTurnStateManager->AreAtWar(
+                     nationId, g_pGlobalMapState->cityScoreTable[targetProvince].ownerNationCode)) {
         signed char targetOwnerNation =
-            g_pGlobalMapState->cityScoreTable[targetProvince30].ownerNationCode00;
-        if (g_apNationStates[nationId04]->diplomacyPolicyByNation[targetOwnerNation] !=
+            g_pGlobalMapState->cityScoreTable[targetProvince].ownerNationCode;
+        if (g_apNationStates[nationId]->diplomacyPolicyByNation[targetOwnerNation] !=
             kDiplomacyProposalDeclareWar) {
-          g_apNationStates[nationId04]->ApplyDiplomacyPolicyStateForTargetWithCostChecks(
-              targetOwnerNation, kDiplomacyProposalDeclareWar);
+          g_apNationStates[nationId]->SetDiplomacyPolicyTo(targetOwnerNation,
+                                                           kDiplomacyProposalDeclareWar);
         }
       }
     }
@@ -236,7 +224,7 @@ void TAttackProvinceMission::GiveOrders() {
   CIterator retargetIter(orderList);
   for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(retargetIter.Reset()); retargetIter.More();
        unit = static_cast<TMilitaryUnit*>(retargetIter.Advance())) {
-    if (unit->tileIndex06 != resolvedTarget) {
+    if (unit->tileIndex != resolvedTarget) {
       unit->SetOrders(kUnitOrderRedeploy, resolvedTarget);
     }
   }
@@ -248,96 +236,91 @@ TMission* TAttackProvinceMission::GetReplacement() {
     TryResolveTargetTerrainClass();
   }
   if (presentLocation == -1) {
-    return nullptr;
+    return NULL;
   }
 
-  short targetOwnerNation = g_pGlobalMapState->cityScoreTable[targetProvince30].ownerNationCode00;
+  short targetOwnerNation = g_pGlobalMapState->cityScoreTable[targetProvince].ownerNationCode;
   bool retarget = false;
 
   if (targetOwnerNation == pathMarker) {
-    if (amassingProvince32 != -1) {
+    if (amassingProvince != -1) {
       short amassingOwnerNation =
-          g_pGlobalMapState->cityScoreTable[amassingProvince32].ownerNationCode00;
-      if (nationId04 == amassingOwnerNation) {
-        targetProvince30 = amassingProvince32;
-        amassingProvince32 = -1;
+          g_pGlobalMapState->cityScoreTable[amassingProvince].ownerNationCode;
+      if (nationId == amassingOwnerNation) {
+        targetProvince = amassingProvince;
+        amassingProvince = -1;
         retarget = true;
         TryResolveTargetTerrainClass();
       }
     }
-  } else if (targetOwnerNation == nationId04) {
-    short tileOwnerNationCode =
-        g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(presentLocation);
+  } else if (targetOwnerNation == nationId) {
+    short tileOwnerNationCode = g_pGlobalMapState->FindCountry(presentLocation);
     if (tileOwnerNationCode == pathMarker) {
       retarget = true;
     } else {
-      retarget = (TryResolveTargetTerrainClass() != 0);
+      retarget = (TryResolveTargetTerrainClass());
     }
   }
 
   if (!retarget) {
-    return nullptr;
+    return NULL;
   }
 
-  if (g_pDiplomacyTurnStateManager->HasAnyWarRelationForNation(nationId04) &&
-      !g_pDiplomacyTurnStateManager->IsNationPairAtWar(nationId04, targetOwnerNation)) {
-    return nullptr;
+  if (g_pDiplomacyTurnStateManager->IsAtWarWithAnybody(nationId) &&
+      !g_pDiplomacyTurnStateManager->AreAtWar(nationId, targetOwnerNation)) {
+    return NULL;
   }
   return this;
 }
 
 // FUNCTION: IMPERIALISM 0x0053e180
-void TAttackProvinceMission::SetStateByte8To2() {
-  state08 = 2;
+void TAttackProvinceMission::ResetPriority() {
+  priority = 2;
 }
 
 // FUNCTION: IMPERIALISM 0x0053e1a0
 void TAttackProvinceMission::CalculateImportance() {
-  short targetProvince = targetProvince30;
-  short missionNation = nationId04;
+  short targetProvince = this->targetProvince;
+  short missionNation = nationId;
   int matchCount = 0;
   int adjacentIndex = 0;
   const Province& targetRecord = g_pGlobalMapState->cityScoreTable[targetProvince];
   float score = static_cast<float>(targetRecord.cityScoreValue);
 
-  if (targetRecord.adjacentRegionCount08 > 0) {
+  if (targetRecord.adjacentRegionCount > 0) {
     const short* adjacentCursor = targetRecord.adjacentRegionIds;
     do {
-      short tileOwnerNationCode =
-          g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(*adjacentCursor);
+      short tileOwnerNationCode = g_pGlobalMapState->FindCountry(*adjacentCursor);
       if (tileOwnerNationCode == missionNation) {
         matchCount++;
       }
       adjacentIndex++;
       adjacentCursor++;
-    } while (adjacentIndex < targetRecord.adjacentRegionCount08);
+    } while (adjacentIndex < targetRecord.adjacentRegionCount);
   }
 
-  if (targetRecord.adjacentRegionCount08 > 0) {
-    score =
-        (static_cast<float>(matchCount) / static_cast<float>(targetRecord.adjacentRegionCount08) -
-         g_Recompute_Nation_Order_LookupTable_0065A9E0) *
-        score;
+  if (targetRecord.adjacentRegionCount > 0) {
+    score = (static_cast<float>(matchCount) / static_cast<float>(targetRecord.adjacentRegionCount) -
+             (-1.0)) *
+            score;
   }
-  importanceScore0c = score / g_fMissionScoreNormalizationDivisor;
+  importanceScore = score / g_fMissionScoreNormalizationDivisor;
 }
 
 // Shared with TInvadeMission (COMDAT-folded body).
 // FUNCTION: IMPERIALISM 0x0053e290
 void TAttackProvinceMission::CalculateNeeds() {
-  short unitOrderWeight = g_pGlobalMapState->GetProvinceUnitOrderWeight(targetProvince30);
+  short unitOrderWeight = g_pGlobalMapState->GetProvinceUnitOrderWeight(targetProvince);
 
   float vector[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-  if (targetProvince30 >= 0 && targetProvince30 <= 0x17f) {
-    for (TMilitaryUnit* unit =
-             g_pGlobalMapState->cityScoreTable[targetProvince30].stationedUnitChain;
-         unit != nullptr; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
-      AccumulateUnitOrderPriorityVectorContribution(unit, vector, 1.0f,
-                                                    static_cast<float>(unitOrderWeight));
+  if (targetProvince >= 0 && targetProvince <= 0x17f) {
+    for (TMilitaryUnit* unit = g_pGlobalMapState->cityScoreTable[targetProvince].stationedUnitChain;
+         unit != NULL; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
+      AddUnitToPriorityVector(unit, vector, 1.0f, static_cast<float>(unitOrderWeight));
     }
   }
 
-  signed char fortLevel = g_pGlobalMapState->cityScoreTable[targetProvince30].fortLevel03;
+  signed char fortLevel = g_pGlobalMapState->cityScoreTable[targetProvince].fortLevel;
   float total = 0.0f;
   for (int i = 0; i < 5; ++i) {
     total += vector[i];
@@ -345,33 +328,30 @@ void TAttackProvinceMission::CalculateNeeds() {
 
   float similarity = 0.0f;
   if (total != 0.0f) {
-    const short* reference =
-        &g_awTacticalCompositionReferenceProfiles_00697870[(fortLevel > 0) ? 15 : 0];
+    const short* reference = &g_awTacticalCompositionReferenceProfiles[(fortLevel > 0) ? 15 : 0];
     float divergence = 0.0f;
     for (int referenceIndex = 0; referenceIndex < 5; ++referenceIndex) {
       float delta =
-          vector[referenceIndex] / total - static_cast<float>(reference[referenceIndex]) *
-                                               g_Recompute_Nation_Order_LookupTable_0065A9F8;
+          vector[referenceIndex] / total - static_cast<float>(reference[referenceIndex]) * 0.01;
       if (delta <= 0.0f) {
         delta = -delta;
       }
       divergence += delta;
     }
-    similarity = total * (g_Recompute_Nation_Order_LookupTable_0065AA08 -
-                          divergence * g_Recompute_Nation_Order_LookupTable_0065AA00);
+    similarity = total * (1.0 - divergence * 0.5);
   }
   if (similarity == 0.0f) {
     similarity = 1.0f;
   }
 
-  float scale = g_AttackProvinceMissionResourceScaleByDifficultyAndFortLevel_0065A968
-                    [g_pSimMgr->difficultyLevel][fortLevel] *
-                similarity;
-  const short* outputProfile =
-      &g_awTacticalCompositionReferenceProfiles_00697870[(fortLevel > 0) ? 10 : 5];
+  float scale =
+      g_AttackProvinceMissionResourceScaleByDifficultyAndFortLevel[g_pSimMgr->difficultyLevel]
+                                                                  [fortLevel] *
+      similarity;
+  const short* outputProfile = &g_awTacticalCompositionReferenceProfiles[(fortLevel > 0) ? 10 : 5];
   for (int outputIndex = 0; outputIndex < 5; ++outputIndex) {
-    requiredEquipageByClass[outputIndex] = static_cast<float>(outputProfile[outputIndex]) * scale *
-                                           g_Recompute_Nation_Order_LookupTable_0065A9F8;
+    requiredEquipageByClass[outputIndex] =
+        static_cast<float>(outputProfile[outputIndex]) * scale * 0.01;
   }
 }
 
@@ -388,16 +368,15 @@ float TAttackProvinceMission::FitnessOf(TMilitaryUnit* candidateUnit, float* ref
 
 // FUNCTION: IMPERIALISM 0x0053e570
 void TAttackProvinceMission::Initialize() {
-  marker11 = 1;
-  if (targetProvince30 != -1) {
+  requiredForces = 1;
+  if (targetProvince != -1) {
     pathMarker =
-        static_cast<short>(g_pGlobalMapState->cityScoreTable[targetProvince30].ownerNationCode00);
+        static_cast<short>(g_pGlobalMapState->cityScoreTable[targetProvince].ownerNationCode);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0053e5b0
 bool TAttackProvinceMission::Matches(eMissionType missionType, int key, TZone* zoneContext) const {
-  (void)zoneContext;
   return (missionType == kMissionTypeAttackProvince || missionType == kMissionTypeAmassProvince) &&
-         key == static_cast<int>(targetProvince30);
+         key == static_cast<int>(targetProvince);
 }

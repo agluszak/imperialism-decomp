@@ -23,8 +23,7 @@ struct ResourcePriorityEntry {
 };
 
 static bool HasAdvancedTradeResource(const TForeignMinister* minister) {
-  return g_pTechMgr->orderCapRows277[minister->greatPower->nationSlot].techStatusByTechId[0x13] ==
-         2;
+  return g_pTechMgr->techStatusRows[minister->greatPower->nationSlot].techStatusByTechId[19] == 2;
 }
 
 static inline short MinShort(short a, short b) {
@@ -36,14 +35,14 @@ static inline void PreparePersonalityTradeBids(TForeignMinister* minister) {
   TGreatPower* owner = minister->greatPower;
   if (minister->diplomacyPhaseCounter >= minister->tradeBidRefreshInterval ||
       minister->WeNeedMoney() != 0) {
-    owner->interiorMinister->PleaseBuildShip(minister->interiorOrderKind1c);
+    owner->interiorMinister->PleaseBuildShip(minister->interiorOrderKind);
     minister->diplomacyPhaseCounter = 0;
   }
   minister->SetBuyPriorities();
-  if (minister->interiorBidResource10 != -10) {
-    short resourceCode = minister->interiorBidResource10;
+  if (minister->interiorBidResource != -10) {
+    short resourceCode = minister->interiorBidResource;
     owner->SetItemPotentials(resourceCode, -1);
-    minister->purchasePriorityByResource1e[resourceCode] = minister->interiorBidAmount;
+    minister->purchasePriorityByResource[resourceCode] = minister->interiorBidAmount;
   }
   for (int index = 0; index < 4; ++index) {
     owner->SetItemPotentials(minister->preferredResourceSlots[index], -1);
@@ -54,7 +53,7 @@ static inline void AddSortedResourcePrice(TSortByPriceList* prices, short resour
   ResourcePriorityEntry entry;
   entry.resourceCode = resourceCode;
   entry.priority = g_pTradeMgr->GetPrice(resourceCode);
-  prices->InsertCopiedRecordSortedByComparator(&entry);
+  prices->Insert(&entry);
 }
 
 static inline short GetSortedResourceCode(TSortByPriceList* prices, int oneBasedIndex) {
@@ -66,9 +65,9 @@ static inline short GetSortedResourceCode(TSortByPriceList* prices, int oneBased
 static inline void SetTedStyleAdvancedResourceBid(TForeignMinister* minister, short threshold) {
   TGreatPower* owner = minister->greatPower;
   if (g_pTradeMgr->GetPrice(0x10) > threshold &&
-      !g_pDiplomacyTurnStateManager->HasAnyWarRelationForNation(owner->nationSlot)) {
+      !g_pDiplomacyTurnStateManager->IsAtWarWithAnybody(owner->nationSlot)) {
     short available = owner->GetStockpile(kResourceArms);
-    short amount = static_cast<short>(available / 10);
+    short amount = available / 10;
     if (amount > 2) {
       owner->SetItemPotentials(kResourceArms, amount);
     } else if (owner->GetStockpile(kResourceArms) > 6) {
@@ -79,7 +78,7 @@ static inline void SetTedStyleAdvancedResourceBid(TForeignMinister* minister, sh
 
 } // namespace
 
-// ===================== TTedForeignMinister (0x659d70) =====================
+// TTedForeignMinister
 
 IMPLEMENT_DYNCREATE(TTedForeignMinister, TMinister)
 
@@ -159,7 +158,7 @@ void TTedForeignMinister::SetTradeBids() {
   TGreatPower* owner = greatPower;
   short merchantCapacity = owner->merchantCapacity;
   short resourceAmount = owner->GetStockpile(kResourceHardware);
-  if (owner->treasuryValue10 >= 0 && merchantCapacity > resourceAmount && resourceAmount < 10) {
+  if (owner->treasuryValue >= 0 && merchantCapacity > resourceAmount && resourceAmount < 10) {
     owner->SetItemPotentials(kResourceClothing, owner->GetStockpile(kResourceClothing));
     owner->SetItemPotentials(kResourceFurniture, owner->GetStockpile(kResourceFurniture));
   } else {
@@ -174,49 +173,53 @@ void TTedForeignMinister::SetTradeBids() {
 }
 
 // FUNCTION: IMPERIALISM 0x00531770
-void TTedForeignMinister::ReplyToTradeOffer(short arg1, short arg2, short arg3,
-                                            short resourceCode) {
-  if (purchasePriorityByResource1e[resourceCode] != 0) {
-    TForeignMinister::ReplyToTradeOffer(arg1, arg2, arg3, resourceCode);
+void TTedForeignMinister::ReplyToTradeOffer(short targetNation, short requestedAmount,
+                                            short maximumAmount, short resourceCode) {
+  if (purchasePriorityByResource[resourceCode] != 0) {
+    TForeignMinister::ReplyToTradeOffer(targetNation, requestedAmount, maximumAmount, resourceCode);
     return;
   }
   TGreatPower* owner = greatPower;
   if (resourceCode == kResourceCoal) {
-    if (tradePartnerEnabled49[3] != 0) {
-      capabilityFlag16 = static_cast<short>(owner->GetMerchantCapacityForProposal(3) / 2);
-      tradePartnerEnabled49[3] = 0;
+    if (tradePartnerEnabled[3] != 0) {
+      specialOfferQuota = static_cast<short>(owner->GetUnreservedMerchantCapacity(3) / 2);
+      tradePartnerEnabled[3] = 0;
     }
-    if (capabilityFlag16 >= arg2) {
-      g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, arg2, arg3, 3, 0, false);
-      capabilityFlag16 = static_cast<short>(capabilityFlag16 - arg2);
+    if (specialOfferQuota >= requestedAmount) {
+      g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, requestedAmount, maximumAmount,
+                                  3, 0, false);
+      specialOfferQuota = static_cast<short>(specialOfferQuota - requestedAmount);
     } else {
-      g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, capabilityFlag16, arg3, 3, 1, false);
-      capabilityFlag16 = 0;
+      g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, specialOfferQuota, maximumAmount,
+                                  3, 1, false);
+      specialOfferQuota = 0;
     }
     return;
   }
   if (resourceCode == kResourceTimber || resourceCode == kResourceIron ||
       resourceCode == kResourceOil) {
-    short available = static_cast<short>(owner->GetMerchantCapacityForProposal(resourceCode));
-    if (available >= arg2) {
-      g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, arg2, arg3, resourceCode, 0, false);
+    short available = owner->GetUnreservedMerchantCapacity(resourceCode);
+    if (available >= requestedAmount) {
+      g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, requestedAmount, maximumAmount,
+                                  resourceCode, 0, false);
     } else {
       g_pTradeMgr->SetDealResults(
-          owner->nationSlot, arg1,
-          static_cast<short>(owner->GetMerchantCapacityForProposal(resourceCode)), arg3,
+          owner->nationSlot, targetNation,
+          static_cast<short>(owner->GetUnreservedMerchantCapacity(resourceCode)), maximumAmount,
           resourceCode, 0, false);
     }
     return;
   }
   if (resourceCode == kResourceCotton || resourceCode == kResourceWool) {
     short amount = owner->merchantCapacity < 15 ? 1 : (owner->merchantCapacity >= 30 ? 3 : 2);
-    amount = MinShort(amount, arg2);
-    if (static_cast<short>(owner->GetMerchantCapacityForProposal(resourceCode)) >= amount) {
-      g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, amount, arg3, resourceCode, 0, false);
+    amount = MinShort(amount, requestedAmount);
+    if (static_cast<short>(owner->GetUnreservedMerchantCapacity(resourceCode)) >= amount) {
+      g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, amount, maximumAmount,
+                                  resourceCode, 0, false);
     } else {
       g_pTradeMgr->SetDealResults(
-          owner->nationSlot, arg1,
-          static_cast<short>(owner->GetMerchantCapacityForProposal(resourceCode)), arg3,
+          owner->nationSlot, targetNation,
+          static_cast<short>(owner->GetUnreservedMerchantCapacity(resourceCode)), maximumAmount,
           resourceCode, 0, false);
     }
   }
@@ -232,19 +235,17 @@ void TTedForeignMinister::DoFirstTurnDiplomacy() {
       return;
     }
     ++attempts;
-    short candidate = static_cast<short>(abs(rand()) % 0x10 + 7);
+    short candidate = abs(rand()) % 16 + 7;
     bool duplicate = false;
     for (int index = 0; index < selectedCount; ++index) {
       if (selectedNations[index] == candidate) {
         duplicate = true;
       }
     }
-    if (!duplicate &&
-        !g_pGlobalMapState->DoNationTerritoriesShareRegionClass(greatPower->nationSlot,
-                                                                candidate) &&
+    if (!duplicate && !g_pGlobalMapState->IsSameContinent(greatPower->nationSlot, candidate) &&
         g_apTerrainTypeDescriptorTable[candidate] != 0) {
       selectedNations[selectedCount] = candidate;
-      greatPower->ApplyDiplomacyPolicyStateForTargetWithCostChecks(candidate, 0x133);
+      greatPower->SetDiplomacyPolicyTo(candidate, 0x133);
       ++selectedCount;
     }
   }
@@ -255,10 +256,10 @@ void TTedForeignMinister::DoSecondTurnDiplomacy() {}
 
 // FUNCTION: IMPERIALISM 0x00531b10
 void TTedForeignMinister::MakeNewCity(TCity* city) {
-  city->orderCountByType5c[2] = 3;
+  city->orderCountByType[2] = 3;
 }
 
-// ===================== TBillForeignMinister (0x659e30) =====================
+// TBillForeignMinister
 
 IMPLEMENT_DYNCREATE(TBillForeignMinister, TMinister)
 
@@ -266,7 +267,7 @@ IMPLEMENT_DYNCREATE(TBillForeignMinister, TMinister)
 TBillForeignMinister::TBillForeignMinister() : TForeignMinister() {
   orderFlag = 0;
   field48 = 1;
-  interiorOrderKind1c = 1;
+  interiorOrderKind = 1;
   tradeBidRefreshInterval = 4;
   skillIndex = 4;
 }
@@ -307,7 +308,7 @@ void TBillForeignMinister::SetBuyPriorities() {
     preferredResourceSlots[2] = 4;
   }
   preferredResourceSlots[1] = 2;
-  preferredResourceSlots[3] = static_cast<short>(0xfff6);
+  preferredResourceSlots[3] = -10;
   TForeignMinister::SetBuyPriorities();
 }
 
@@ -315,14 +316,14 @@ void TBillForeignMinister::SetBuyPriorities() {
 void TBillForeignMinister::SetTradeBids() {
   PreparePersonalityTradeBids(this);
   TGreatPower* owner = greatPower;
-  short targetAmount = owner->treasuryValue10 < 0 ? owner->merchantCapacity
-                                                  : static_cast<short>(owner->merchantCapacity / 2);
+  short targetAmount = owner->treasuryValue < 0 ? owner->merchantCapacity
+                                                : static_cast<short>(owner->merchantCapacity / 2);
   TSortByPriceList* prices = new TSortByPriceList();
-  prices->recordSize14 = sizeof(ResourcePriorityEntry);
+  prices->recordSize = sizeof(ResourcePriorityEntry);
   AddSortedResourcePrice(prices, 0x0d);
   AddSortedResourcePrice(prices, 0x0e);
   AddSortedResourcePrice(prices, 0x0f);
-  short amounts[0x11] = {0};
+  short amounts[17] = {0};
   int selectedOrdinal = 3;
   int iteration = 0;
   while (targetAmount > 0 && iteration < targetAmount * 3) {
@@ -340,15 +341,15 @@ void TBillForeignMinister::SetTradeBids() {
     }
     ++iteration;
   }
-  prices->ReleasePtrList();
+  prices->FreeList();
   SetTedStyleAdvancedResourceBid(this, 1500);
 }
 
 // FUNCTION: IMPERIALISM 0x00532190
-void TBillForeignMinister::ReplyToTradeOffer(short arg1, short arg2, short arg3,
-                                             short resourceCode) {
-  if (purchasePriorityByResource1e[resourceCode] != 0) {
-    TForeignMinister::ReplyToTradeOffer(arg1, arg2, arg3, resourceCode);
+void TBillForeignMinister::ReplyToTradeOffer(short targetNation, short requestedAmount,
+                                             short maximumAmount, short resourceCode) {
+  if (purchasePriorityByResource[resourceCode] != 0) {
+    TForeignMinister::ReplyToTradeOffer(targetNation, requestedAmount, maximumAmount, resourceCode);
     return;
   }
   TGreatPower* owner = greatPower;
@@ -356,62 +357,68 @@ void TBillForeignMinister::ReplyToTradeOffer(short arg1, short arg2, short arg3,
   short amount;
   if (resourceCode == kResourceTimber) {
     if (g_pTradeMgr->GetPrice(3) >= 105 && g_pTradeMgr->GetPrice(4) >= 105) {
-      if (tradePartnerEnabled49[2] != 0) {
-        capabilityFlag16 = static_cast<short>(owner->GetMerchantCapacity() / 3);
-        if (capabilityFlag16 < 2) {
-          capabilityFlag16 = 2;
+      if (tradePartnerEnabled[2] != 0) {
+        specialOfferQuota = static_cast<short>(owner->GetMerchantCapacity() / 3);
+        if (specialOfferQuota < 2) {
+          specialOfferQuota = 2;
         }
-        tradePartnerEnabled49[2] = 0;
+        tradePartnerEnabled[2] = 0;
       }
       available = owner->GetMerchantCapacity();
-      amount = MinShort(capabilityFlag16, available);
-      if (amount >= arg2) {
-        g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, arg2, arg3, 2, 0, false);
-        capabilityFlag16 = static_cast<short>(capabilityFlag16 - arg2);
-        if (capabilityFlag16 < 0) {
-          capabilityFlag16 = 0;
+      amount = MinShort(specialOfferQuota, available);
+      if (amount >= requestedAmount) {
+        g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, requestedAmount, maximumAmount,
+                                    2, 0, false);
+        specialOfferQuota = static_cast<short>(specialOfferQuota - requestedAmount);
+        if (specialOfferQuota < 0) {
+          specialOfferQuota = 0;
         }
       } else {
-        g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, amount, arg3, 2, 1, false);
-        capabilityFlag16 = 0;
+        g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, amount, maximumAmount, 2, 1,
+                                    false);
+        specialOfferQuota = 0;
       }
     } else {
       available = owner->GetMerchantCapacity();
-      amount = available >= arg2 ? arg2 : owner->GetMerchantCapacity();
-      g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, amount, arg3, 2, 0, false);
+      amount = available >= requestedAmount ? requestedAmount : owner->GetMerchantCapacity();
+      g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, amount, maximumAmount, 2, 0,
+                                  false);
     }
     return;
   }
   if (resourceCode == kResourceCoal) {
-    if (tradePartnerEnabled49[3] != 0) {
-      capabilityFlag16 = static_cast<short>(owner->GetMerchantCapacity() / 2);
-      tradePartnerEnabled49[3] = 0;
+    if (tradePartnerEnabled[3] != 0) {
+      specialOfferQuota = static_cast<short>(owner->GetMerchantCapacity() / 2);
+      tradePartnerEnabled[3] = 0;
     }
-    amount = g_pTradeMgr->GetPrice(4) < 105 ? arg2 : capabilityFlag16;
-    amount = MinShort(amount, arg2);
+    amount = g_pTradeMgr->GetPrice(4) < 105 ? requestedAmount : specialOfferQuota;
+    amount = MinShort(amount, requestedAmount);
     available = owner->GetMerchantCapacity();
     if (available >= amount) {
-      g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, amount, arg3, 3, 0, false);
-      capabilityFlag16 = static_cast<short>(capabilityFlag16 - amount);
-    } else {
-      g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, owner->GetMerchantCapacity(), arg3, 3, 0,
+      g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, amount, maximumAmount, 3, 0,
                                   false);
-      capabilityFlag16 = 0;
+      specialOfferQuota = static_cast<short>(specialOfferQuota - amount);
+    } else {
+      g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, owner->GetMerchantCapacity(),
+                                  maximumAmount, 3, 0, false);
+      specialOfferQuota = 0;
     }
     return;
   }
   if (resourceCode == kResourceIron || resourceCode == kResourceOil) {
     available = owner->GetMerchantCapacity();
-    if (available >= arg2) {
-      g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, arg2, arg3, resourceCode, 0, false);
+    if (available >= requestedAmount) {
+      g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, requestedAmount, maximumAmount,
+                                  resourceCode, 0, false);
       if (resourceCode == kResourceIron) {
-        capabilityFlag16 = static_cast<short>(capabilityFlag16 - arg2);
+        specialOfferQuota = static_cast<short>(specialOfferQuota - requestedAmount);
       }
     } else {
-      g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, owner->GetMerchantCapacity(), arg3,
-                                  resourceCode, resourceCode == kResourceIron, false);
+      g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, owner->GetMerchantCapacity(),
+                                  maximumAmount, resourceCode, resourceCode == kResourceIron,
+                                  false);
       if (resourceCode == kResourceIron) {
-        capabilityFlag16 = 0;
+        specialOfferQuota = 0;
       }
     }
   }
@@ -427,13 +434,12 @@ void TBillForeignMinister::DoFirstTurnDiplomacy() {
       return;
     }
     ++attempts;
-    short candidate = static_cast<short>(abs(rand()) % 0x10 + 7);
+    short candidate = abs(rand()) % 16 + 7;
     if ((selectedCount == 0 || selectedNations[0] != candidate) &&
-        !g_pGlobalMapState->DoNationTerritoriesShareRegionClass(greatPower->nationSlot,
-                                                                candidate) &&
+        !g_pGlobalMapState->IsSameContinent(greatPower->nationSlot, candidate) &&
         g_apTerrainTypeDescriptorTable[candidate] != 0) {
       selectedNations[selectedCount] = candidate;
-      greatPower->ApplyDiplomacyPolicyStateForTargetWithCostChecks(candidate, 0x133);
+      greatPower->SetDiplomacyPolicyTo(candidate, 0x133);
       ++selectedCount;
     }
   }
@@ -442,9 +448,8 @@ void TBillForeignMinister::DoFirstTurnDiplomacy() {
 // FUNCTION: IMPERIALISM 0x005325e0
 void TBillForeignMinister::DoSecondTurnDiplomacy() {
   short selectedCount = 0;
-  for (short candidate = 7; candidate < 0x17 && selectedCount < 2; ++candidate) {
-    if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(greatPower->nationSlot,
-                                                                          candidate) >= 1) {
+  for (short candidate = 7; candidate < 23 && selectedCount < 2; ++candidate) {
+    if (g_pDiplomacyTurnStateManager->GetEmbassyStatus(greatPower->nationSlot, candidate) >= 1) {
       greatPower->SetTradePolicyTo(static_cast<NationSlot>(candidate), 0x5a);
       ++selectedCount;
     }
@@ -453,19 +458,19 @@ void TBillForeignMinister::DoSecondTurnDiplomacy() {
 
 // FUNCTION: IMPERIALISM 0x00532650
 void TBillForeignMinister::MakeNewCity(TCity* city) {
-  city->orderCountByType5c[1] = 3;
-  short nextLevel = static_cast<short>(city->GetBuildingType(2) + 2);
+  city->orderCountByType[1] = 3;
+  short nextLevel = city->GetBuildingType(2) + 2;
   city->productionAccum[2] =
-      static_cast<short>(city->productionAccum[2] + nextLevel - city->productionOrderTable1dc[2]);
-  city->productionOrderTable1dc[2] = nextLevel;
+      static_cast<short>(city->productionAccum[2] + nextLevel - city->productionOrderTable[2]);
+  city->productionOrderTable[2] = nextLevel;
   nextLevel = static_cast<short>(city->GetBuildingType(4) + 2);
   city->productionAccum[4] =
-      static_cast<short>(city->productionAccum[4] + nextLevel - city->productionOrderTable1dc[4]);
-  city->productionOrderTable1dc[4] = nextLevel;
-  city->SetOwnerNeedCapA6(static_cast<short>(city->GetOwnerNeedCapA6() + 2));
+      static_cast<short>(city->productionAccum[4] + nextLevel - city->productionOrderTable[4]);
+  city->productionOrderTable[4] = nextLevel;
+  city->SetRollingStock(static_cast<short>(city->GetRollingStock() + 2));
 }
 
-// ===================== TDiplomatForeignMinister (0x659f48) =====================
+// TDiplomatForeignMinister
 
 IMPLEMENT_DYNCREATE(TDiplomatForeignMinister, TMinister)
 
@@ -488,7 +493,7 @@ void TDiplomatForeignMinister::DoFirstTurnDiplomacy() {
     firstNation = 19;
   }
   for (short nation = firstNation; nation < firstNation + 4; ++nation) {
-    greatPower->ApplyDiplomacyPolicyStateForTargetWithCostChecks(nation, 0x133);
+    greatPower->SetDiplomacyPolicyTo(nation, 0x133);
   }
 }
 
@@ -524,7 +529,7 @@ void TDiplomatForeignMinister::SetBuyPriorities() {
   }
 
   bool hasTradeCandidate = false;
-  for (short nationSlot = 7; nationSlot <= 0x16 && !hasTradeCandidate; ++nationSlot) {
+  for (short nationSlot = 7; nationSlot <= 22 && !hasTradeCandidate; ++nationSlot) {
     if (g_apTerrainTypeDescriptorTable[nationSlot] != 0 &&
         (g_pTradeMgr->categoryRows[3].tradeOfferCells[nationSlot + 0x2e] != 0 ||
          g_pTradeMgr->categoryRows[4].tradeOfferCells[nationSlot + 0x2e] != 0)) {
@@ -581,14 +586,14 @@ void TDiplomatForeignMinister::SetBuyPriorities() {
 void TDiplomatForeignMinister::SetTradeBids() {
   PreparePersonalityTradeBids(this);
   TGreatPower* owner = greatPower;
-  short targetAmount = owner->treasuryValue10 < 0 ? owner->merchantCapacity
-                                                  : static_cast<short>(owner->merchantCapacity / 2);
+  short targetAmount = owner->treasuryValue < 0 ? owner->merchantCapacity
+                                                : static_cast<short>(owner->merchantCapacity / 2);
   TSortByPriceList* prices = new TSortByPriceList();
-  prices->recordSize14 = sizeof(ResourcePriorityEntry);
+  prices->recordSize = sizeof(ResourcePriorityEntry);
   AddSortedResourcePrice(prices, 0x0d);
   AddSortedResourcePrice(prices, 0x0e);
   AddSortedResourcePrice(prices, 0x0f);
-  short amounts[0x11] = {0};
+  short amounts[17] = {0};
   int selectedOrdinal = 3;
   int iteration = 0;
   while (targetAmount > 0 && iteration < targetAmount * 3) {
@@ -606,35 +611,36 @@ void TDiplomatForeignMinister::SetTradeBids() {
     }
     ++iteration;
   }
-  prices->ReleasePtrList();
+  prices->FreeList();
   if (g_pTradeMgr->GetPrice(0x10) > 1200 && owner->GetStockpile(kResourceArms) > 6 &&
-      !g_pDiplomacyTurnStateManager->HasAnyWarRelationForNation(owner->nationSlot)) {
+      !g_pDiplomacyTurnStateManager->IsAtWarWithAnybody(owner->nationSlot)) {
     owner->SetItemPotentials(kResourceArms, 2);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00532f70
-void TDiplomatForeignMinister::ReplyToTradeOffer(short arg1, short arg2, short arg3,
-                                                 short resourceCode) {
-  if (purchasePriorityByResource1e[resourceCode] != 0) {
-    TForeignMinister::ReplyToTradeOffer(arg1, arg2, arg3, resourceCode);
+void TDiplomatForeignMinister::ReplyToTradeOffer(short targetNation, short requestedAmount,
+                                                 short maximumAmount, short resourceCode) {
+  if (purchasePriorityByResource[resourceCode] != 0) {
+    TForeignMinister::ReplyToTradeOffer(targetNation, requestedAmount, maximumAmount, resourceCode);
     return;
   }
   TGreatPower* owner = greatPower;
   short amount = owner->merchantCapacity < 12 ? 1 : (owner->merchantCapacity >= 25 ? 3 : 2);
-  if (static_cast<short>(owner->GetMerchantCapacityForProposal(resourceCode)) < amount) {
-    amount = static_cast<short>(owner->GetMerchantCapacityForProposal(resourceCode));
+  if (static_cast<short>(owner->GetUnreservedMerchantCapacity(resourceCode)) < amount) {
+    amount = static_cast<short>(owner->GetUnreservedMerchantCapacity(resourceCode));
   }
-  amount = MinShort(amount, arg2);
-  g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, amount, arg3, resourceCode, 0, false);
+  amount = MinShort(amount, requestedAmount);
+  g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, amount, maximumAmount, resourceCode,
+                              0, false);
 }
 
 // FUNCTION: IMPERIALISM 0x00533050
 void TDiplomatForeignMinister::MakeNewCity(TCity* city) {
-  city->orderCountByType5c[1] += 5;
+  city->orderCountByType[1] += 5;
 }
 
-// ===================== TTextileForeignMinister (0x65a008) =====================
+// TTextileForeignMinister
 
 IMPLEMENT_DYNCREATE(TTextileForeignMinister, TMinister)
 
@@ -649,21 +655,21 @@ void TTextileForeignMinister::SetBuyPriorities() {
   preferredResourceSlots[0] = 0;
   preferredResourceSlots[1] = 1;
   TSortByPriceList* priorities = new TSortByPriceList();
-  priorities->recordSize14 = sizeof(ResourcePriorityEntry);
+  priorities->recordSize = sizeof(ResourcePriorityEntry);
   ResourcePriorityEntry entry;
   entry.resourceCode = 3;
   entry.priority = greatPower->GetStockpile(3);
-  priorities->InsertCopiedRecordSortedByComparator(&entry);
+  priorities->Insert(&entry);
   entry.resourceCode = 4;
   entry.priority = greatPower->GetStockpile(4);
-  priorities->InsertCopiedRecordSortedByComparator(&entry);
+  priorities->Insert(&entry);
   entry.resourceCode = 2;
   entry.priority = greatPower->GetStockpile(2);
-  priorities->InsertCopiedRecordSortedByComparator(&entry);
+  priorities->Insert(&entry);
   if (HasAdvancedTradeResource(this)) {
     entry.resourceCode = 6;
     entry.priority = greatPower->GetStockpile(6);
-    priorities->InsertCopiedRecordSortedByComparator(&entry);
+    priorities->Insert(&entry);
   }
   ResourcePriorityEntry* first =
       static_cast<ResourcePriorityEntry*>(priorities->GetPtrListEntryByOneBasedIndex(1));
@@ -671,7 +677,7 @@ void TTextileForeignMinister::SetBuyPriorities() {
   ResourcePriorityEntry* second =
       static_cast<ResourcePriorityEntry*>(priorities->GetPtrListEntryByOneBasedIndex(2));
   preferredResourceSlots[3] = second->resourceCode;
-  priorities->ReleasePtrList();
+  priorities->FreeList();
   TForeignMinister::SetBuyPriorities();
 }
 
@@ -680,15 +686,15 @@ void TTextileForeignMinister::SetTradeBids() {
   short merchantCapacity = greatPower->merchantCapacity;
   PreparePersonalityTradeBids(this);
   TGreatPower* owner = greatPower;
-  if (owner->treasuryValue10 < 0 || owner->GetStockpile(kResourceClothing) >= merchantCapacity ||
+  if (owner->treasuryValue < 0 || owner->GetStockpile(kResourceClothing) >= merchantCapacity ||
       (owner->GetStockpile(kResourceClothing) > 4 && g_pTradeMgr->GetPrice(0x0d) > 1000)) {
     short textileAmount = owner->GetStockpile(kResourceClothing) < merchantCapacity
                               ? owner->GetStockpile(kResourceClothing)
                               : merchantCapacity;
     owner->SetItemPotentials(kResourceClothing, textileAmount);
   }
-  if (owner->treasuryValue10 < 0 || owner->GetTradeOffersFor(kResourceClothing) == 0) {
-    short budget = static_cast<short>(merchantCapacity / 2);
+  if (owner->treasuryValue < 0 || owner->GetTradeOffersFor(kResourceClothing) == 0) {
+    short budget = merchantCapacity / 2;
     short firstResource = 0x0e;
     short secondResource = 0x0f;
     if (g_pTradeMgr->GetPrice(0x0f) > g_pTradeMgr->GetPrice(0x0e)) {
@@ -698,7 +704,7 @@ void TTextileForeignMinister::SetTradeBids() {
     short firstAmount =
         owner->GetStockpile(firstResource) <= budget ? owner->GetStockpile(firstResource) : budget;
     owner->SetItemPotentials(firstResource, firstAmount);
-    short remaining = static_cast<short>(budget - firstAmount);
+    short remaining = budget - firstAmount;
     short secondAmount = owner->GetStockpile(secondResource) < remaining
                              ? owner->GetStockpile(secondResource)
                              : remaining;
@@ -708,45 +714,39 @@ void TTextileForeignMinister::SetTradeBids() {
 }
 
 // FUNCTION: IMPERIALISM 0x00533670
-void TTextileForeignMinister::ReplyToTradeOffer(short arg1, short arg2, short arg3,
-                                                short resourceCode) {
-  if (purchasePriorityByResource1e[resourceCode] != 0) {
-    TForeignMinister::ReplyToTradeOffer(arg1, arg2, arg3, resourceCode);
+void TTextileForeignMinister::ReplyToTradeOffer(short targetNation, short requestedAmount,
+                                                short maximumAmount, short resourceCode) {
+  if (purchasePriorityByResource[resourceCode] != 0) {
+    TForeignMinister::ReplyToTradeOffer(targetNation, requestedAmount, maximumAmount, resourceCode);
     return;
   }
   TGreatPower* owner = greatPower;
-  if (resourceCode == kResourceCotton || resourceCode == kResourceWool) {
-    if (static_cast<short>(owner->GetMerchantCapacityForProposal(resourceCode)) >= arg2) {
-      goto accept_requested_amount;
-    }
-  } else if (static_cast<short>(owner->GetMerchantCapacityForProposal(resourceCode)) >= arg2) {
-    goto accept_requested_amount;
+  if (static_cast<short>(owner->GetUnreservedMerchantCapacity(resourceCode)) >= requestedAmount) {
+    g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, requestedAmount, maximumAmount,
+                                resourceCode, 0, false);
+    return;
   }
   g_pTradeMgr->SetDealResults(
-      owner->nationSlot, arg1,
-      static_cast<short>(owner->GetMerchantCapacityForProposal(resourceCode)), arg3, resourceCode,
-      0, false);
-  return;
-
-accept_requested_amount:
-  g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, arg2, arg3, resourceCode, 0, false);
+      owner->nationSlot, targetNation,
+      static_cast<short>(owner->GetUnreservedMerchantCapacity(resourceCode)), maximumAmount,
+      resourceCode, 0, false);
 }
 
 // FUNCTION: IMPERIALISM 0x00533780
 void TTextileForeignMinister::MakeNewCity(TCity* city) {
-  city->orderCountByType5c[2] += 2;
-  city->orderCountByType5c[1] += 1;
-  short nextLevel = static_cast<short>(city->GetBuildingType(2) + 2);
+  city->orderCountByType[2] += 2;
+  city->orderCountByType[1] += 1;
+  short nextLevel = city->GetBuildingType(2) + 2;
   city->productionAccum[2] =
-      static_cast<short>(city->productionAccum[2] + nextLevel - city->productionOrderTable1dc[2]);
-  city->productionOrderTable1dc[2] = nextLevel;
+      static_cast<short>(city->productionAccum[2] + nextLevel - city->productionOrderTable[2]);
+  city->productionOrderTable[2] = nextLevel;
   nextLevel = static_cast<short>(city->GetBuildingType(1) + 1);
   city->productionAccum[1] =
-      static_cast<short>(city->productionAccum[1] + nextLevel - city->productionOrderTable1dc[1]);
-  city->productionOrderTable1dc[1] = nextLevel;
+      static_cast<short>(city->productionAccum[1] + nextLevel - city->productionOrderTable[1]);
+  city->productionOrderTable[1] = nextLevel;
 }
 
-// ===================== TTraderForeignMinister (0x65a0c8) =====================
+// TTraderForeignMinister
 
 IMPLEMENT_DYNCREATE(TTraderForeignMinister, TMinister)
 
@@ -758,7 +758,7 @@ TTraderForeignMinister::TTraderForeignMinister() : TForeignMinister() {
 // FUNCTION: IMPERIALISM 0x00533960
 void TTraderForeignMinister::SetBuyPriorities() {
   TSortByPriceList* priorities = new TSortByPriceList();
-  priorities->recordSize14 = sizeof(ResourcePriorityEntry);
+  priorities->recordSize = sizeof(ResourcePriorityEntry);
   for (short resourceCode = 0; resourceCode <= kResourceIron; ++resourceCode) {
     ResourcePriorityEntry entry;
     entry.resourceCode = resourceCode;
@@ -767,20 +767,20 @@ void TTraderForeignMinister::SetBuyPriorities() {
     } else {
       entry.priority = g_pTradeMgr->GetPrice(resourceCode);
     }
-    priorities->InsertCopiedRecordSortedByComparator(&entry);
+    priorities->Insert(&entry);
   }
   if (HasAdvancedTradeResource(this)) {
     ResourcePriorityEntry entry;
     entry.resourceCode = 6;
     entry.priority = static_cast<short>(g_pTradeMgr->GetPrice(6) - 15);
-    priorities->InsertCopiedRecordSortedByComparator(&entry);
+    priorities->Insert(&entry);
   }
   for (int i = 0; i < 4; ++i) {
     ResourcePriorityEntry* entry =
         static_cast<ResourcePriorityEntry*>(priorities->GetPtrListEntryByOneBasedIndex(i + 1));
     preferredResourceSlots[i] = entry->resourceCode;
   }
-  priorities->ReleasePtrList();
+  priorities->FreeList();
   TForeignMinister::SetBuyPriorities();
 }
 
@@ -789,44 +789,45 @@ void TTraderForeignMinister::SetTradeBids() {
   PreparePersonalityTradeBids(this);
   TGreatPower* owner = greatPower;
   TSortByPriceList* prices = new TSortByPriceList();
-  prices->recordSize14 = sizeof(ResourcePriorityEntry);
+  prices->recordSize = sizeof(ResourcePriorityEntry);
   AddSortedResourcePrice(prices, 0x0d);
   AddSortedResourcePrice(prices, 0x0e);
   AddSortedResourcePrice(prices, 0x0f);
-  short divisor = owner->treasuryValue10 < 0 ? 1 : 4;
-  short budget = static_cast<short>(owner->merchantCapacity / divisor);
+  short divisor = owner->treasuryValue < 0 ? 1 : 4;
+  short budget = owner->merchantCapacity / divisor;
   int selectedOrdinal = 3;
   short allocated = 0;
   while (budget > allocated && selectedOrdinal >= 1) {
     short resourceCode = GetSortedResourceCode(prices, selectedOrdinal);
     short amount = owner->GetStockpile(resourceCode);
     owner->SetItemPotentials(resourceCode, amount);
-    allocated = static_cast<short>(allocated + owner->GetStockpile(resourceCode));
+    allocated += owner->GetStockpile(resourceCode);
     --selectedOrdinal;
   }
-  prices->ReleasePtrList();
+  prices->FreeList();
   if (g_pTradeMgr->GetPrice(0x10) > 1200 && owner->GetStockpile(kResourceArms) > 6 &&
-      !g_pDiplomacyTurnStateManager->HasAnyWarRelationForNation(owner->nationSlot)) {
+      !g_pDiplomacyTurnStateManager->IsAtWarWithAnybody(owner->nationSlot)) {
     owner->SetItemPotentials(kResourceArms, 2);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00533db0
-void TTraderForeignMinister::ReplyToTradeOffer(short arg1, short arg2, short arg3,
-                                               short resourceCode) {
-  if (purchasePriorityByResource1e[resourceCode] != 0) {
-    TForeignMinister::ReplyToTradeOffer(arg1, arg2, arg3, resourceCode);
+void TTraderForeignMinister::ReplyToTradeOffer(short targetNation, short requestedAmount,
+                                               short maximumAmount, short resourceCode) {
+  if (purchasePriorityByResource[resourceCode] != 0) {
+    TForeignMinister::ReplyToTradeOffer(targetNation, requestedAmount, maximumAmount, resourceCode);
     return;
   }
   TGreatPower* owner = greatPower;
-  short available = static_cast<short>(owner->GetMerchantCapacityForProposal(resourceCode));
-  if (available >= arg2) {
-    g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, arg2, arg3, resourceCode, 0, false);
+  short available = owner->GetUnreservedMerchantCapacity(resourceCode);
+  if (available >= requestedAmount) {
+    g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, requestedAmount, maximumAmount,
+                                resourceCode, 0, false);
   } else {
     g_pTradeMgr->SetDealResults(
-        owner->nationSlot, arg1,
-        static_cast<short>(owner->GetMerchantCapacityForProposal(resourceCode)), arg3, resourceCode,
-        1, false);
+        owner->nationSlot, targetNation,
+        static_cast<short>(owner->GetUnreservedMerchantCapacity(resourceCode)), maximumAmount,
+        resourceCode, 1, false);
   }
 }
 
@@ -840,7 +841,7 @@ void TTraderForeignMinister::DoFirstTurnDiplomacy() {
       return;
     }
     ++attempts;
-    short candidate = static_cast<short>(abs(rand()) % 0x10 + 7);
+    short candidate = abs(rand()) % 16 + 7;
     bool duplicate = false;
     for (int index = 0; index < selectedCount; ++index) {
       if (selectedNations[index] == candidate) {
@@ -849,7 +850,7 @@ void TTraderForeignMinister::DoFirstTurnDiplomacy() {
     }
     if (!duplicate && g_apTerrainTypeDescriptorTable[candidate] != 0) {
       selectedNations[selectedCount] = candidate;
-      greatPower->ApplyDiplomacyPolicyStateForTargetWithCostChecks(candidate, 0x133);
+      greatPower->SetDiplomacyPolicyTo(candidate, 0x133);
       ++selectedCount;
     }
   }
@@ -857,10 +858,10 @@ void TTraderForeignMinister::DoFirstTurnDiplomacy() {
 
 // FUNCTION: IMPERIALISM 0x00533f50
 void TTraderForeignMinister::MakeNewCity(TCity* city) {
-  city->orderCountByType5c[2] += 3;
+  city->orderCountByType[2] += 3;
 }
 
-// ===================== TArmsForeignMinister (0x65a188) =====================
+// TArmsForeignMinister
 
 IMPLEMENT_DYNCREATE(TArmsForeignMinister, TMinister)
 
@@ -868,7 +869,7 @@ IMPLEMENT_DYNCREATE(TArmsForeignMinister, TMinister)
 TArmsForeignMinister::TArmsForeignMinister() : TForeignMinister() {
   field48 = 1;
   tradeBidRefreshInterval = 4;
-  interiorOrderKind1c = 1;
+  interiorOrderKind = 1;
   skillIndex = 0;
 }
 
@@ -899,11 +900,11 @@ void TArmsForeignMinister::SetTradeBids() {
   PreparePersonalityTradeBids(this);
   TGreatPower* owner = greatPower;
   TSortByPriceList* prices = new TSortByPriceList();
-  prices->recordSize14 = sizeof(ResourcePriorityEntry);
+  prices->recordSize = sizeof(ResourcePriorityEntry);
   AddSortedResourcePrice(prices, 0x0d);
   AddSortedResourcePrice(prices, 0x0e);
   AddSortedResourcePrice(prices, 0x0f);
-  short budget = static_cast<short>(owner->merchantCapacity / 2);
+  short budget = owner->merchantCapacity / 2;
   int selectedOrdinal = 3;
   short allocated = 0;
   while (allocated < budget && selectedOrdinal >= 1) {
@@ -911,14 +912,14 @@ void TArmsForeignMinister::SetTradeBids() {
     short amount =
         MinShort(owner->GetStockpile(resourceCode), static_cast<short>(budget - allocated));
     owner->SetItemPotentials(resourceCode, amount);
-    allocated = static_cast<short>(allocated + amount);
+    allocated += amount;
     --selectedOrdinal;
   }
-  prices->ReleasePtrList();
-  if (owner->treasuryValue10 < 0 &&
-      !g_pDiplomacyTurnStateManager->HasAnyWarRelationForNation(owner->nationSlot)) {
+  prices->FreeList();
+  if (owner->treasuryValue < 0 &&
+      !g_pDiplomacyTurnStateManager->IsAtWarWithAnybody(owner->nationSlot)) {
     short available = owner->GetStockpile(kResourceArms);
-    short amount = static_cast<short>(available / 10);
+    short amount = available / 10;
     if (amount > 10) {
       amount = 10;
     }
@@ -931,51 +932,52 @@ void TArmsForeignMinister::SetTradeBids() {
 }
 
 // FUNCTION: IMPERIALISM 0x00534450
-void TArmsForeignMinister::ReplyToTradeOffer(short arg1, short arg2, short arg3,
-                                             short resourceCode) {
-  if (purchasePriorityByResource1e[resourceCode] != 0) {
-    TForeignMinister::ReplyToTradeOffer(arg1, arg2, arg3, resourceCode);
+void TArmsForeignMinister::ReplyToTradeOffer(short targetNation, short requestedAmount,
+                                             short maximumAmount, short resourceCode) {
+  if (purchasePriorityByResource[resourceCode] != 0) {
+    TForeignMinister::ReplyToTradeOffer(targetNation, requestedAmount, maximumAmount, resourceCode);
     return;
   }
   TGreatPower* owner = greatPower;
   if (HasAdvancedTradeResource(this)) {
     if (resourceCode != kResourceTimber && resourceCode != kResourceCoal &&
         resourceCode != kResourceIron) {
-      capabilityFlag16 = owner->GetMerchantCapacity();
-    } else if (tradePartnerEnabled49[resourceCode] != 0) {
-      if (g_nArmsAdvancedResourceOfferSplitCount_006a3a58 == 0) {
-        capabilityFlag16 = static_cast<short>(owner->GetMerchantCapacity() / 3);
+      specialOfferQuota = owner->GetMerchantCapacity();
+    } else if (tradePartnerEnabled[resourceCode] != 0) {
+      if (g_nArmsAdvancedResourceOfferSplitCount == 0) {
+        specialOfferQuota = static_cast<short>(owner->GetMerchantCapacity() / 3);
       } else {
-        capabilityFlag16 = static_cast<short>(owner->GetMerchantCapacity() / 2);
+        specialOfferQuota = static_cast<short>(owner->GetMerchantCapacity() / 2);
       }
-      ++g_nArmsAdvancedResourceOfferSplitCount_006a3a58;
+      ++g_nArmsAdvancedResourceOfferSplitCount;
     }
   } else {
     if (resourceCode != kResourceCotton && resourceCode != kResourceWool &&
         resourceCode != kResourceTimber && resourceCode != kResourceCoal) {
-      capabilityFlag16 = owner->GetMerchantCapacity();
-    } else if (tradePartnerEnabled49[resourceCode] != 0) {
-      if (g_nArmsBasicResourceOfferSplitCount_006a3a54 == 0) {
-        capabilityFlag16 = static_cast<short>(owner->GetMerchantCapacity() / 3);
-        ++g_nArmsBasicResourceOfferSplitCount_006a3a54;
+      specialOfferQuota = owner->GetMerchantCapacity();
+    } else if (tradePartnerEnabled[resourceCode] != 0) {
+      if (g_nArmsBasicResourceOfferSplitCount == 0) {
+        specialOfferQuota = static_cast<short>(owner->GetMerchantCapacity() / 3);
+        ++g_nArmsBasicResourceOfferSplitCount;
       } else {
-        capabilityFlag16 = static_cast<short>(owner->GetMerchantCapacity() / 2);
-        ++g_nArmsBasicResourceOfferSplitCount_006a3a54;
+        specialOfferQuota = static_cast<short>(owner->GetMerchantCapacity() / 2);
+        ++g_nArmsBasicResourceOfferSplitCount;
       }
     }
   }
-  tradePartnerEnabled49[resourceCode] = 0;
-  if (capabilityFlag16 >= arg2) {
-    g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, arg2, arg3, resourceCode, 0, false);
-    capabilityFlag16 = static_cast<short>(capabilityFlag16 - arg2);
+  tradePartnerEnabled[resourceCode] = 0;
+  if (specialOfferQuota >= requestedAmount) {
+    g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, requestedAmount, maximumAmount,
+                                resourceCode, 0, false);
+    specialOfferQuota = static_cast<short>(specialOfferQuota - requestedAmount);
   } else {
-    g_pTradeMgr->SetDealResults(owner->nationSlot, arg1, capabilityFlag16, arg3, resourceCode, 1,
-                                false);
-    capabilityFlag16 = 0;
+    g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, specialOfferQuota, maximumAmount,
+                                resourceCode, 1, false);
+    specialOfferQuota = 0;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00534660
 void TArmsForeignMinister::MakeNewCity(TCity* city) {
-  city->orderCountByType5c[1] += 5;
+  city->orderCountByType[1] += 5;
 }

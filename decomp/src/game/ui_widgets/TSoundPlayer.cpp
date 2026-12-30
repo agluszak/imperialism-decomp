@@ -30,20 +30,20 @@ enum {
 }
 
 // FUNCTION: IMPERIALISM 0x00593210
-char UpdateDeferredCdAudioFade() {
+bool UpdateDeferredCdAudioFade() {
   TSoundPlayer* soundPlayer = g_pSfxPlaybackSystem;
   if (soundPlayer != 0) {
-    unsigned int fadeStartTick16 = soundPlayer->fadeStartTick16;
+    unsigned int fadeStartTick = soundPlayer->fadeStartTick;
     bool keepTimer = true;
-    if (fadeStartTick16 > 0) {
+    if (fadeStartTick > 0) {
       unsigned int now = GetTickCountDiv16();
       int remaining = static_cast<int>(g_pSimMgr->preferenceValues[kCdAudioVolumePreference]) -
-                      static_cast<int>(now) + static_cast<int>(soundPlayer->fadeStartTick16);
-      if (!(remaining > 0 && soundPlayer->fadeStartTick16 <= now)) {
+                      static_cast<int>(now) + static_cast<int>(soundPlayer->fadeStartTick);
+      if (remaining <= 0 || soundPlayer->fadeStartTick > now) {
         remaining = 0;
         keepTimer = false;
-        soundPlayer->fadeStartTick16 = 0;
-        if (static_cast<short>(soundPlayer->pendingAudioCueId) == static_cast<short>(remaining)) {
+        soundPlayer->fadeStartTick = 0;
+        if (soundPlayer->pendingAudioCueId == static_cast<short>(remaining)) {
           g_cdAudioDevice.StopPlayback();
         }
       }
@@ -53,93 +53,88 @@ char UpdateDeferredCdAudioFade() {
     keepTimer = false;
     return keepTimer;
   }
-  return 0;
+  return false;
 }
 
 IMPLEMENT_DYNCREATE(TSoundPlayer, TEventHandler)
 
 // FUNCTION: IMPERIALISM 0x00593370
 TSoundPlayer::TSoundPlayer()
-    : TEventHandler(), audioCuePool(0), remainingRandomAudioCues(0), cdAudioPlaybackActive(0),
-      unused79(0), unused7A(0), fadeStartTick16(0) {}
-
-// Slot 0x13 override — pump the audio playback state machine / schedule random cues.
+    : audioCuePool(0), remainingRandomAudioCues(0), cdAudioPlaybackActive(0), unused79(0),
+      unused7A(0), fadeStartTick(0) {}
 
 // FUNCTION: IMPERIALISM 0x00593400
-char TSoundPlayer::DoIdle(int action) {
-  (void)action;
+bool TSoundPlayer::DoIdle(int action) {
   if (g_pSimMgr->preferenceValues[kCdAudioVolumePreference] == 0) {
-    if (this->cdAudioPlaybackActive) {
+    if (cdAudioPlaybackActive) {
       if (g_cdAudioDevice.IsPlaybackActive()) {
         g_cdAudioDevice.StopPlayback();
       }
-      this->cdAudioPlaybackActive = false;
+      cdAudioPlaybackActive = false;
     }
-    return 0;
+    return false;
   }
 
-  if (this->clearCuePoolsAfterFade && this->fadeStartTick16 == 0) {
-    int n = this->audioCuePool->GetSize();
+  if (clearCuePoolsAfterFade && fadeStartTick == 0) {
+    int n = audioCuePool->GetSize();
     if (n > 0) {
-      this->audioCuePool->RemoveAll();
-      this->remainingRandomAudioCues->RemoveAll();
+      ResetPlayList();
     }
-    if (this->cdAudioPlaybackActive) {
+    if (cdAudioPlaybackActive) {
       g_cdAudioDevice.StopPlayback();
-      this->cdAudioPlaybackActive = false;
-      this->activeAudioCueId = 0;
+      cdAudioPlaybackActive = false;
+      activeAudioCueId = 0;
     }
-    this->clearCuePoolsAfterFade = false;
-    return 0;
+    clearCuePoolsAfterFade = false;
+    return false;
   }
 
-  if (this->pendingAudioCueId != 0 && this->fadeStartTick16 == 0) {
-    this->RequestAudioPresetChangeWithDeferredApply(this->pendingAudioCueId, false);
-    this->pendingAudioCueId = 0;
-    return 0;
+  if (pendingAudioCueId != 0 && fadeStartTick == 0) {
+    RequestMusicChange(pendingAudioCueId, false);
+    pendingAudioCueId = 0;
+    return false;
   }
 
-  int n = this->audioCuePool->GetSize();
+  int n = audioCuePool->GetSize();
   if (n > 0) {
     g_randomAudioCuePollCounter = static_cast<short>(g_randomAudioCuePollCounter + 1);
     if (g_randomAudioCuePollCounter > kRandomCuePollInterval) {
       g_randomAudioCuePollCounter = 0;
       if (!g_cdAudioDevice.IsPlaybackActive()) {
-        this->SelectAndScheduleRandomAudioCue();
+        PlayRandomTrack();
       }
     }
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x00593530
-char TSoundPlayer::FadeCD() {
+bool TSoundPlayer::FadeCD() {
   bool keepTimer = true;
-  if (fadeStartTick16 > 0) {
+  if (fadeStartTick > 0) {
     unsigned int now = GetTickCountDiv16();
     int remaining = static_cast<int>(g_pSimMgr->preferenceValues[kCdAudioVolumePreference]) -
-                    static_cast<int>(now) + static_cast<int>(fadeStartTick16);
-    if (!(remaining > 0 && fadeStartTick16 <= now)) {
+                    static_cast<int>(now) + static_cast<int>(fadeStartTick);
+    if (remaining <= 0 || fadeStartTick > now) {
       remaining = 0;
       keepTimer = false;
-      fadeStartTick16 = 0;
-      if (static_cast<short>(pendingAudioCueId) == static_cast<short>(remaining)) {
+      fadeStartTick = 0;
+      if (pendingAudioCueId == static_cast<short>(remaining)) {
         g_cdAudioDevice.StopPlayback();
       }
     }
     g_cdAudioDevice.ApplyAuxOutputVolumeFromScalar(static_cast<short>(remaining) << 8);
     return keepTimer;
   }
-  return 0;
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x005935c0
-void TSoundPlayer::UpdateAudioPlaybackStateAndScheduleRandomCue() {
-  if (clearCuePoolsAfterFade && fadeStartTick16 == 0) {
+void TSoundPlayer::CheckMusicStatus() {
+  if (clearCuePoolsAfterFade && fadeStartTick == 0) {
     int n = audioCuePool->GetSize();
     if (n > 0) {
-      audioCuePool->RemoveAll();
-      remainingRandomAudioCues->RemoveAll();
+      ResetPlayList();
     }
     if (cdAudioPlaybackActive) {
       g_cdAudioDevice.StopPlayback();
@@ -150,20 +145,20 @@ void TSoundPlayer::UpdateAudioPlaybackStateAndScheduleRandomCue() {
     return;
   }
 
-  short pending = static_cast<short>(pendingAudioCueId);
-  if (pending != 0 && fadeStartTick16 == 0) {
-    if (static_cast<short>(g_pSimMgr->preferenceValues[kCdAudioVolumePreference]) != 0) {
-      if (!IsTurnFlowCooldownActiveAndResetExpiredState()) {
+  short pending = pendingAudioCueId;
+  if (pending != 0 && fadeStartTick == 0) {
+    if (g_pSimMgr->preferenceValues[kCdAudioVolumePreference] != 0) {
+      if (!IsCooldownActive()) {
         if (ReturnTrueStub() == 0) {
           g_pSimMgr->preferenceValues[kCdAudioVolumePreference] = 0;
           pendingAudioCueId = 0;
           return;
         }
-        if (pending != static_cast<short>(activeAudioCueId)) {
+        if (pending != activeAudioCueId) {
           activeAudioCueId = pending;
           g_cdAudioDevice.ApplyMciPlaybackRangeFromAudioManager(pending);
           g_cdAudioDevice.ApplyAuxOutputVolumeFromScalar(
-              static_cast<short>(g_pSimMgr->preferenceValues[kCdAudioVolumePreference]) << 8);
+              g_pSimMgr->preferenceValues[kCdAudioVolumePreference] << 8);
           cdAudioPlaybackActive = true;
         }
       }
@@ -178,14 +173,14 @@ void TSoundPlayer::UpdateAudioPlaybackStateAndScheduleRandomCue() {
     if (g_randomAudioCuePollCounter > kRandomCuePollInterval) {
       g_randomAudioCuePollCounter = 0;
       if (!g_cdAudioDevice.IsPlaybackActive()) {
-        SelectAndScheduleRandomAudioCue();
+        PlayRandomTrack();
       }
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00593730
-void TSoundPlayer::ResetDualAudioCuePools() {
+void TSoundPlayer::ResetPlayList() {
   audioCuePool->RemoveAll();
   remainingRandomAudioCues->RemoveAll();
 }
@@ -197,30 +192,28 @@ void TSoundPlayer::AddToPlayList(int cueId) {
 }
 
 // FUNCTION: IMPERIALISM 0x00593790
-void TSoundPlayer::SelectAndScheduleRandomAudioCue() {
-  if (g_pSimMgr->preferenceValues[kCdAudioVolumePreference] == 0 ||
-      IsTurnFlowCooldownActiveAndResetExpiredState()) {
+void TSoundPlayer::PlayRandomTrack() {
+  if (g_pSimMgr->preferenceValues[kCdAudioVolumePreference] == 0 || IsCooldownActive()) {
     return;
   }
 
-  if (this->remainingRandomAudioCues->GetSize() == 0) {
-    int available = this->audioCuePool->GetSize();
+  if (remainingRandomAudioCues->GetSize() == 0) {
+    int available = audioCuePool->GetSize();
     if (available == 0) {
       return;
     }
     for (int i = 1; i <= available; ++i) {
-      this->remainingRandomAudioCues->InsertLast(this->audioCuePool->At(i));
+      remainingRandomAudioCues->InsertLast(audioCuePool->At(i));
     }
-    this->activeAudioCueId = 0;
+    activeAudioCueId = 0;
   }
 
-  int total = this->remainingRandomAudioCues->GetSize();
-  int pick = static_cast<int>(rand()) % total + 1;
-  int chosen = this->remainingRandomAudioCues->At(pick);
-  this->remainingRandomAudioCues->AtDelete(pick);
+  int total = remainingRandomAudioCues->GetSize();
+  int pick = rand() % total + 1;
+  int chosen = remainingRandomAudioCues->At(pick);
+  remainingRandomAudioCues->AtDelete(pick);
 
-  if (g_pSimMgr->preferenceValues[kCdAudioVolumePreference] == 0 ||
-      IsTurnFlowCooldownActiveAndResetExpiredState()) {
+  if (g_pSimMgr->preferenceValues[kCdAudioVolumePreference] == 0 || IsCooldownActive()) {
     return;
   }
   if (ReturnTrueStub() == 0) {
@@ -228,148 +221,138 @@ void TSoundPlayer::SelectAndScheduleRandomAudioCue() {
     return;
   }
 
-  if (chosen == static_cast<short>(this->activeAudioCueId)) {
+  if (chosen == activeAudioCueId) {
     return;
   }
-  if (static_cast<short>(this->activeAudioCueId) > 0) {
-    this->pendingAudioCueId = static_cast<unsigned short>(chosen);
-    if (this->fadeStartTick16 == 0) {
-      this->fadeStartTick16 = GetTickCountDiv16();
-      g_pAssetMgr->ScheduleTimerSlotCallbackWithInterval(&UpdateDeferredCdAudioFade,
-                                                         kCdAudioFadeTimerInterval, 0);
-    }
+  if (activeAudioCueId > 0) {
+    pendingAudioCueId = chosen;
+    StartDeferredAudioFadeTimerIfIdle();
   } else {
-    this->activeAudioCueId = static_cast<unsigned short>(chosen);
+    activeAudioCueId = chosen;
     g_cdAudioDevice.ApplyMciPlaybackRangeFromAudioManager(chosen);
     g_cdAudioDevice.ApplyAuxOutputVolumeFromScalar(
         static_cast<int>(g_pSimMgr->preferenceValues[kCdAudioVolumePreference]) << 8);
-    this->cdAudioPlaybackActive = true;
+    cdAudioPlaybackActive = true;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00593920
-void TSoundPlayer::RequestAudioPresetChangeWithDeferredApply(int presetId, bool flag) {
+void TSoundPlayer::RequestMusicChange(int presetId, bool flag) {
   if (g_pSimMgr->preferenceValues[kCdAudioVolumePreference] == 0) {
     return;
   }
-  if (IsTurnFlowCooldownActiveAndResetExpiredState()) {
+  if (IsCooldownActive()) {
     return;
   }
   if (ReturnTrueStub() == 0) {
     g_pSimMgr->preferenceValues[kCdAudioVolumePreference] = 0;
     return;
   }
-  if (presetId == static_cast<short>(this->activeAudioCueId)) {
+  if (presetId == activeAudioCueId) {
     return;
   }
 
-  if (flag && static_cast<short>(this->activeAudioCueId) > 0) {
+  if (flag && activeAudioCueId > 0) {
     // Deferred apply: stash the preset and arm the one-shot timer callback.
-    this->pendingAudioCueId = static_cast<unsigned short>(presetId);
-    if (this->fadeStartTick16 != 0) {
+    pendingAudioCueId = presetId;
+    if (fadeStartTick != 0) {
       return;
     }
-    this->fadeStartTick16 = GetTickCountDiv16();
+    fadeStartTick = GetTickCountDiv16();
     g_pAssetMgr->ScheduleTimerSlotCallbackWithInterval(&UpdateDeferredCdAudioFade,
                                                        kCdAudioFadeTimerInterval, 0);
     return;
   }
 
   // Immediate apply: start the CD track and set the aux volume from the preference.
-  this->activeAudioCueId = static_cast<unsigned short>(presetId);
+  activeAudioCueId = presetId;
   g_cdAudioDevice.ApplyMciPlaybackRangeFromAudioManager(static_cast<short>(presetId));
   g_cdAudioDevice.ApplyAuxOutputVolumeFromScalar(
       static_cast<int>(g_pSimMgr->preferenceValues[kCdAudioVolumePreference]) << 8);
-  this->cdAudioPlaybackActive = true;
+  cdAudioPlaybackActive = true;
 }
 
 // FUNCTION: IMPERIALISM 0x00593a10
 void TSoundPlayer::SetActiveAudioCueAndResetQueue(int cueId, bool flag) {
-  if (cueId == static_cast<short>(this->activeAudioCueId)) {
+  if (cueId == activeAudioCueId) {
     return;
   }
 
-  if (this->clearCuePoolsAfterFade && this->fadeStartTick16 == 0) {
-    int pending = this->audioCuePool->GetSize();
+  if (clearCuePoolsAfterFade && fadeStartTick == 0) {
+    int pending = audioCuePool->GetSize();
     if (pending > 0) {
-      this->ResetDualAudioCuePools();
+      ResetPlayList();
     }
-    if (this->cdAudioPlaybackActive) {
+    if (cdAudioPlaybackActive) {
       g_cdAudioDevice.StopPlayback();
-      this->cdAudioPlaybackActive = false;
-      this->activeAudioCueId = 0;
+      cdAudioPlaybackActive = false;
+      activeAudioCueId = 0;
     }
-    this->clearCuePoolsAfterFade = false;
-  } else if (this->pendingAudioCueId != 0 && this->fadeStartTick16 == 0) {
-    this->RequestAudioPresetChangeWithDeferredApply(this->pendingAudioCueId, false);
-    this->pendingAudioCueId = 0;
+    clearCuePoolsAfterFade = false;
+  } else if (pendingAudioCueId != 0 && fadeStartTick == 0) {
+    RequestMusicChange(pendingAudioCueId, false);
+    pendingAudioCueId = 0;
   } else {
-    int rotating = this->audioCuePool->GetSize();
+    int rotating = audioCuePool->GetSize();
     if (rotating > 0) {
       g_randomAudioCuePollCounter = static_cast<short>(g_randomAudioCuePollCounter + 1);
       if (g_randomAudioCuePollCounter > kRandomCuePollInterval) {
         g_randomAudioCuePollCounter = 0;
         if (!g_cdAudioDevice.IsPlaybackActive()) {
-          this->SelectAndScheduleRandomAudioCue();
+          PlayRandomTrack();
         }
       }
     }
   }
 
-  this->audioCuePool->RemoveAll();
-  this->remainingRandomAudioCues->RemoveAll();
-  this->audioCuePool->InsertLast(cueId);
-  this->remainingRandomAudioCues->InsertLast(cueId);
+  ResetPlayList();
+  audioCuePool->InsertLast(cueId);
+  remainingRandomAudioCues->InsertLast(cueId);
 
   if (g_pSimMgr->preferenceValues[kCdAudioVolumePreference] == 0) {
     return;
   }
-  if (IsTurnFlowCooldownActiveAndResetExpiredState()) {
+  if (IsCooldownActive()) {
     return;
   }
   if (ReturnTrueStub() == 0) {
     g_pSimMgr->preferenceValues[kCdAudioVolumePreference] = 0;
     return;
   }
-  if (cueId == static_cast<short>(this->activeAudioCueId)) {
+  if (cueId == activeAudioCueId) {
     return;
   }
 
-  if (flag && static_cast<short>(this->activeAudioCueId) > 0) {
-    this->pendingAudioCueId = static_cast<unsigned short>(cueId);
-    if (this->fadeStartTick16 != 0) {
+  if (flag && activeAudioCueId > 0) {
+    pendingAudioCueId = cueId;
+    if (fadeStartTick != 0) {
       return;
     }
-    this->fadeStartTick16 = GetTickCountDiv16();
+    fadeStartTick = GetTickCountDiv16();
     g_pAssetMgr->ScheduleTimerSlotCallbackWithInterval(&UpdateDeferredCdAudioFade,
                                                        kCdAudioFadeTimerInterval, 0);
     return;
   }
 
-  this->activeAudioCueId = static_cast<unsigned short>(cueId);
+  activeAudioCueId = cueId;
   g_cdAudioDevice.ApplyMciPlaybackRangeFromAudioManager(static_cast<short>(cueId));
   g_cdAudioDevice.ApplyAuxOutputVolumeFromScalar(
       static_cast<int>(g_pSimMgr->preferenceValues[kCdAudioVolumePreference]) << 8);
-  this->cdAudioPlaybackActive = true;
+  cdAudioPlaybackActive = true;
 }
 
 // FUNCTION: IMPERIALISM 0x00593c10
 void TSoundPlayer::StopMusic(bool fadeOut) {
   int pendingCount = audioCuePool->GetSize();
   if (pendingCount > 0) {
-    audioCuePool->RemoveAll();
-    remainingRandomAudioCues->RemoveAll();
+    ResetPlayList();
   }
 
   if (!cdAudioPlaybackActive) {
     return;
   }
   if (fadeOut) {
-    if (fadeStartTick16 == 0) {
-      fadeStartTick16 = GetTickCountDiv16();
-      g_pAssetMgr->ScheduleTimerSlotCallbackWithInterval(&UpdateDeferredCdAudioFade,
-                                                         kCdAudioFadeTimerInterval, 0);
-    }
+    StartDeferredAudioFadeTimerIfIdle();
     clearCuePoolsAfterFade = true;
     return;
   }
@@ -386,70 +369,60 @@ void TSoundPlayer::ScaleAndApplyAuxOutputVolume(short scalar) {
 
 // FUNCTION: IMPERIALISM 0x00593ce0
 void TSoundPlayer::StartDeferredAudioFadeTimerIfIdle() {
-  if (fadeStartTick16 == 0) {
-    fadeStartTick16 = GetTickCountDiv16();
+  if (fadeStartTick == 0) {
+    fadeStartTick = GetTickCountDiv16();
     g_pAssetMgr->ScheduleTimerSlotCallbackWithInterval(&UpdateDeferredCdAudioFade,
                                                        kCdAudioFadeTimerInterval, 0);
   }
 }
 
-// Slot 0x25 — allocate the two sound-channel peer objects and bring up DirectSound.
-
 // FUNCTION: IMPERIALISM 0x005e4e70
 void TSoundPlayer::ISoundPlayer(int idleFrequency) {
-  this->IEventHandler(nullptr);
-  char ok = static_cast<char>(g_soundResourceManager.InitializeDirectSoundDeviceAndChannels());
-  this->directSoundInitOk = static_cast<unsigned char>(ok);
+  IEventHandler(NULL);
+  char ok = g_soundResourceManager.InitializeDirectSoundDeviceAndChannels();
+  directSoundInitOk = static_cast<unsigned char>(ok);
   if (ok == 0) {
-    this->ClearDirectSoundInitPendingAndResetState();
+    CancelSoundInit();
   } else {
-    this->RequestDirectSoundInitIfAllowed();
+    RequestDirectSoundInitIfAllowed();
   }
 
-  this->audioCuePool = new TLongintList();
-  this->remainingRandomAudioCues = new TLongintList();
+  audioCuePool = new TLongintList();
+  remainingRandomAudioCues = new TLongintList();
 
-  this->activeAudioCueId = 0;
+  activeAudioCueId = 0;
   g_cdAudioDevice.EnsureCdAudioDeviceHandleInitialized();
-  this->idleFrequencyTicks = idleFrequency;
+  idleFrequencyTicks = idleFrequency;
   // Register for idle ticks on the global UI root controller (virtual slot 0x29).
   g_pAmbitApplication->InstallCohandler(this, true);
 }
 
 // FUNCTION: IMPERIALISM 0x005e4f60
-unsigned char TSoundPlayer::DefaultSoundCapabilityPredicate() {
-  return 1;
+bool TSoundPlayer::DefaultSoundCapabilityPredicate() {
+  return true;
 }
-
-// Slot 0x28 — kick off DirectSound init if the device is available.
 
 // FUNCTION: IMPERIALISM 0x005e4f80
 void TSoundPlayer::RequestDirectSoundInitIfAllowed() {
-  if (this->directSoundInitOk != 0) {
-    this->directSoundInitPending = true;
+  if (directSoundInitOk != 0) {
+    directSoundInitPending = true;
     g_soundResourceManager.InitializeDirectSoundDeviceAndChannels();
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005e4fb0
-unsigned char TSoundPlayer::DefaultSoundCompatibilityPredicate(int unusedArg1, int unusedArg2) {
-  (void)unusedArg1;
-  (void)unusedArg2;
-  return 0;
+bool TSoundPlayer::DefaultSoundCompatibilityPredicate(int unusedArg1, int unusedArg2) {
+  return false;
 }
 
-// Slot 0x29 — clear the pending flag and tear down the partial init.
-
 // FUNCTION: IMPERIALISM 0x005e4fd0
-void TSoundPlayer::ClearDirectSoundInitPendingAndResetState() {
-  this->directSoundInitPending = false;
+void TSoundPlayer::CancelSoundInit() {
+  directSoundInitPending = false;
   g_soundResourceManager.ReleaseDirectSoundDeviceAndChannels();
 }
 
-// Slot 0x2a — stop playback on all six global DirectSound channels.
-
 // FUNCTION: IMPERIALISM 0x005e4ff0
-void TSoundPlayer::StopAllSoundChannels() {
+void TSoundPlayer::StopAllSounds() {
   for (int i = 0; i < kDirectSoundChannelCount; ++i) {
     g_soundResourceManager.m_channels[i]->Stop();
   }
@@ -457,9 +430,9 @@ void TSoundPlayer::StopAllSoundChannels() {
 
 // FUNCTION: IMPERIALISM 0x005e5020
 void TSoundPlayer::SetMasterVolumeFromPercent(short percent) {
-  if (this->directSoundInitPending) {
+  if (directSoundInitPending) {
     double val = -pow(2.0, (100 - percent) * g_dMasterVolumeExponentScale);
-    int volume = static_cast<int>(val);
+    int volume = val;
     if (volume > 0) {
       volume = 0;
     }
@@ -471,29 +444,19 @@ void TSoundPlayer::SetMasterVolumeFromPercent(short percent) {
 }
 
 // FUNCTION: IMPERIALISM 0x005e50a0
-void TSoundPlayer::PriorityOverride(short currentPriority, short requestedPriority) {
-  (void)currentPriority;
-  (void)requestedPriority;
-}
-
-// Slot 0x07 override — release the two channel peers, then run the base teardown.
+void TSoundPlayer::PriorityOverride(short currentPriority, short requestedPriority) {}
 
 // FUNCTION: IMPERIALISM 0x005e50c0
-int TSoundPlayer::UpdateLocalizationAudioSlotAndMaybeRefreshVoiceState(short sfxToken,
-                                                                       int unusedArg2,
-                                                                       int unusedArg3,
-                                                                       int unusedArg4) {
-  (void)unusedArg2;
-  (void)unusedArg3;
-  (void)unusedArg4;
+int TSoundPlayer::PlayLocalizedSound(short sfxToken, int unusedArg2, int unusedArg3,
+                                     int unusedArg4) {
   if (g_pSimMgr->preferenceValues[kSoundEffectsVolumePreference] == 0) {
     return 0;
   }
-  short slot = static_cast<short>(g_localizationAudioSlotCursor_006a60f8);
-  if (++g_localizationAudioSlotCursor_006a60f8 >= kDirectSoundChannelCount) {
-    g_localizationAudioSlotCursor_006a60f8 = 0;
+  short slot = g_localizationAudioSlotCursor;
+  if (++g_localizationAudioSlotCursor >= kDirectSoundChannelCount) {
+    g_localizationAudioSlotCursor = 0;
   }
-  if (g_soundResourceManager.LoadWaveResourceByNumericIdAndBuildBuffer(sfxToken, slot) != 0) {
+  if (g_soundResourceManager.LoadWave(sfxToken, slot) != 0) {
     g_soundResourceManager.UpdateLocalizationAudioSlot(slot);
   }
   return 0;
@@ -501,45 +464,35 @@ int TSoundPlayer::UpdateLocalizationAudioSlotAndMaybeRefreshVoiceState(short sfx
 
 // FUNCTION: IMPERIALISM 0x005e5140
 int TSoundPlayer::PlaySoundEffect(short sfxToken, int forwardedArg2, int forwardedArg3) {
-  this->UpdateLocalizationAudioSlotAndMaybeRefreshVoiceState(sfxToken, forwardedArg2, forwardedArg3,
-                                                             1);
+  PlayLocalizedSound(sfxToken, forwardedArg2, forwardedArg3, 1);
   return 0;
 }
 
 // FUNCTION: IMPERIALISM 0x005e5170
-int TSoundPlayer::PlaySoundAsynchronously(short soundId, short channel, short priority) {
-  (void)soundId;
-  (void)channel;
-  (void)priority;
+int TSoundPlayer::PlaySndAsynchChannel(short soundId, short channel, short priority) {
   return 0;
 }
 
 // FUNCTION: IMPERIALISM 0x005e5190
-int TSoundPlayer::PlaySoundSynchronously(short soundId, short channel, short priority) {
-  (void)soundId;
-  (void)channel;
-  (void)priority;
+int TSoundPlayer::PlaySndSynchChannel(short soundId, short channel, short priority) {
   return 0;
 }
 
 // FUNCTION: IMPERIALISM 0x005e51b0
 int TSoundPlayer::PlayAiffFile(CString fileName, short channel, short priority) {
-  (void)fileName;
-  (void)channel;
-  (void)priority;
   return 0;
 }
 
 // FUNCTION: IMPERIALISM 0x005e51d0
 void TSoundPlayer::Free() {
-  if (this->remainingRandomAudioCues != 0) {
-    this->remainingRandomAudioCues->Free();
+  if (remainingRandomAudioCues != 0) {
+    remainingRandomAudioCues->Free();
   }
-  this->remainingRandomAudioCues = 0;
-  if (this->audioCuePool != 0) {
-    this->audioCuePool->Free();
+  remainingRandomAudioCues = 0;
+  if (audioCuePool != 0) {
+    audioCuePool->Free();
   }
-  this->audioCuePool = 0;
+  audioCuePool = 0;
   g_soundResourceManager.ReleaseDirectSoundDeviceAndChannels();
   g_cdAudioDevice.StopPlayback();
   TEventHandler::Free();

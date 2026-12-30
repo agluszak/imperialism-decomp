@@ -1,9 +1,10 @@
+#include "game/nation_domain_types.h"
 #include "game/menu_commands.h"
 #include "game/ui_core/CMainFrame.h"
 
 #include "game/pointer_representation.h"
 #include "game/ui_core/TCommand.h"
-#include "game/ui_core/CIncludeView.h" // GetMainViewHostFromActiveThread()->m_hWnd
+#include "game/ui_core/CIncludeView.h"
 #include "game/turn_event_codes.h"
 #include "game/ImperialismApp.h"
 #include "game/gfx/TBackdropWindow.h"
@@ -16,9 +17,6 @@
 #include "game/globals/shared_globals.h"
 
 #include <new>
-
-// The MCI stop-notify handler (0x00484230) is CIncludeView's MCIWNDM_NOTIFYMODE (msg 0x4c8)
-// message-map entry — see CIncludeView::OnMciNotifyMode.
 
 IMPLEMENT_DYNCREATE(CMainFrame, CFrameWnd)
 
@@ -48,39 +46,36 @@ END_MESSAGE_MAP()
 #endif
 
 // FUNCTION: IMPERIALISM 0x00484bf0
-CMainFrame::CMainFrame() : CFrameWnd(), field_BC(0), field_C4(0), field_CC(1) {
+CMainFrame::CMainFrame() : CFrameWnd(), m_pDibPalette(0), m_pBackdropDib(0), field_CC(1) {
   m_backgroundColor = kTiledBackdropSentinelColor;
 }
 
-
 // FUNCTION: IMPERIALISM 0x00484c70
 CMainFrame::~CMainFrame() {
-  if (field_BC != 0) {
-    delete field_BC;
-  }
-  if (field_C4 != 0) {
-    delete field_C4;
-  }
+
+  delete m_pDibPalette;
+
+  delete m_pBackdropDib;
 }
 
 // FUNCTION: IMPERIALISM 0x00484d00
 int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct) {
-  field_BC = 0;
+  m_pDibPalette = 0;
   if (CFrameWnd::OnCreate(lpCreateStruct) == -1) {
     return -1;
   }
   CreateBackdropWindowIfSplashEnabled(this);
-  field_BC = g_pResourceMgr->EnsureDefaultDibPalette();
+  m_pDibPalette = g_pResourceMgr->EnsureDefaultDibPalette();
   OnQueryNewPalette();
   return 0;
 }
 
 // FUNCTION: IMPERIALISM 0x00484d70
-void CMainFrame::ConfigureTopLevelWindowStyleAndPlacement(int width, int height) {
+void CMainFrame::ConfigureFrameWindow(int width, int height) {
   field_CC = 0;
   ModifyStyle(0x00C00000, 0, 0);
   ModifyStyleEx(0x200, 0, 0);
-  if (GetActiveView() != nullptr) {
+  if (GetActiveView() != NULL) {
     GetActiveView()->ModifyStyleEx(0x200, 0, 0);
     GetActiveView()->ModifyStyleEx(0x300, 0, 0);
   }
@@ -106,14 +101,12 @@ void CMainFrame::ConfigureTopLevelWindowStyleAndPlacement(int width, int height)
 BOOL CMainFrame::PreCreateWindow(CREATESTRUCT& cs) {
   cs.hMenu = NULL;
   cs.style = 0x02000000;
-  cs.x = (int)0xFFFFFC18;
+  cs.x = static_cast<int>(0xFFFFFC18);
   return CFrameWnd::PreCreateWindow(cs);
 }
 
 // FUNCTION: IMPERIALISM 0x00484fb0
 LRESULT CMainFrame::OnMsg0464(WPARAM wParam, LPARAM lParam) {
-  (void)wParam;
-  (void)lParam;
   g_pImperialismApp->HandleStartupCommand100();
   return 0;
 }
@@ -125,13 +118,13 @@ void CMainFrame::OnStartupCommand100() {
 
 // FUNCTION: IMPERIALISM 0x00484ff0
 BOOL CMainFrame::OnQueryNewPalette() {
-  if (field_BC == 0) {
+  if (m_pDibPalette == 0) {
     return 0;
   }
   const MSG* msg = GetCurrentMessage();
-  const BOOL background = (msg != nullptr && msg->message == 0x311) ? TRUE : FALSE;
+  const BOOL background = (msg != NULL && msg->message == 0x311) ? TRUE : FALSE;
   CClientDC dc(this);
-  CPalette* priorPalette = dc.SelectPalette(field_BC, background);
+  CPalette* priorPalette = dc.SelectPalette(m_pDibPalette, background);
   const UINT realized = dc.RealizePalette();
   dc.SelectPalette(priorPalette, TRUE);
   if (realized == 0) {
@@ -156,15 +149,15 @@ void CMainFrame::OnPaletteChanged(CWnd* pFocusWnd) {
 
 // FUNCTION: IMPERIALISM 0x00485150
 CDibPal* CMainFrame::ReplacePaletteAndRealize(CDibPal* palette) {
-  CDibPal* previousPalette = field_BC;
-  field_BC = palette;
+  CDibPal* previousPalette = m_pDibPalette;
+  m_pDibPalette = palette;
   OnQueryNewPalette();
   return previousPalette;
 }
 
 // FUNCTION: IMPERIALISM 0x00485180
 void CMainFrame::OnResetPalette() {
-  field_BC = g_pResourceMgr->EnsureDefaultDibPalette();
+  m_pDibPalette = g_pResourceMgr->EnsureDefaultDibPalette();
   OnQueryNewPalette();
 }
 
@@ -224,8 +217,8 @@ void CMainFrame::OnConductDiplomacy() {
 
     int nationIndex = 0;
     TCountry** country;
-    for (country = g_apTerrainTypeDescriptorTable; country < &g_apTerrainTypeDescriptorTable[7];
-         ++country) {
+    for (country = g_apTerrainTypeDescriptorTable;
+         country < &g_apTerrainTypeDescriptorTable[kMajorNationCount]; ++country) {
       CString label;
       CString name;
       (*country)->FormatOverlayTerrainLabelText(&name);
@@ -234,9 +227,9 @@ void CMainFrame::OnConductDiplomacy() {
       dialog.listbox.SetItemData(nationIndex, nationIndex);
       ++nationIndex;
     }
-    if (nationIndex < 0x17) {
+    if (nationIndex < kNationSlotCount) {
       for (country = &g_apTerrainTypeDescriptorTable[nationIndex];
-           country < &g_apTerrainTypeDescriptorTable[0x17]; ++country) {
+           country < &g_apTerrainTypeDescriptorTable[kNationSlotCount]; ++country) {
         CString label;
         CString name;
         (*country)->FormatOverlayTerrainLabelText(&name);
@@ -258,14 +251,12 @@ void CMainFrame::OnConductDiplomacy() {
 
 // FUNCTION: IMPERIALISM 0x00485920
 LRESULT CMainFrame::OnTurnEventCodeMessage(WPARAM wParam, LPARAM lParam) {
-  (void)lParam;
   g_pViewMgr->DispatchTurnEvent(static_cast<short>(wParam), g_pSimMgr->GetPlayerCountry());
   return 0;
 }
 
 // FUNCTION: IMPERIALISM 0x00485960
 LRESULT CMainFrame::OnMsg0BC0(WPARAM wParam, LPARAM lParam) {
-  (void)wParam;
   TCommand* command = static_cast<TCommand*>(PointerFromAddressLong32(lParam));
   command->AssertValid();
   command->Process();
@@ -291,22 +282,22 @@ BOOL CMainFrame::OnEraseBkgnd(CDC* pDC) {
     pDC->FillSolidRect(&solidRect, m_backgroundColor);
     return TRUE;
   }
-  if (field_C4 == 0) {
-    field_C4 = new CDib();
-    field_C4->LoadBitmapResourceAndInitializeSurfaceState(MAKEINTRESOURCE(0x119), 0);
+  if (m_pBackdropDib == 0) {
+    m_pBackdropDib = new CDib();
+    m_pBackdropDib->LoadBitmapResourceAndInitializeSurfaceState(MAKEINTRESOURCE(0x119), 0);
   }
   RECT clientRect;
   GetClientRect(&clientRect);
   int tileRows = (clientRect.bottom - clientRect.top) / 128;
   int tileCols = (clientRect.right - clientRect.left) / 128;
-  field_C4->SelectAndRealizeDibPalette(pDC, FALSE);
+  m_pBackdropDib->SelectAndRealizeDibPalette(pDC, FALSE);
   POINT tile;
   tile.x = 0;
   tile.y = 0;
   for (int row = 0; row <= tileRows; ++row) {
     tile.x = 0;
     for (int col = 0; col <= tileCols; ++col) {
-      field_C4->StretchDibitsFromStoredBitmapToHdc(pDC, &tile);
+      m_pBackdropDib->StretchDibitsFromStoredBitmapToHdc(pDC, &tile);
       tile.x += 128;
     }
     tile.y += 128;
@@ -321,16 +312,11 @@ void CMainFrame::OnPaint() {
 
 // FUNCTION: IMPERIALISM 0x00485c00
 void CMainFrame::OnChar(UINT nChar, UINT nRepCnt, UINT nFlags) {
-  (void)nChar;
-  (void)nRepCnt;
-  (void)nFlags;
   Default();
 }
 
 // FUNCTION: IMPERIALISM 0x00485c20
 void CMainFrame::WinHelp(DWORD dwData, UINT nCmd) {
-  (void)dwData;
-  (void)nCmd;
   if (GetMainViewHostFromActiveThread() != NULL) {
     ::SendMessage(GetMainViewHostFromActiveThread()->m_hWnd, WM_KEYDOWN, VK_F1, 0);
   }
@@ -343,7 +329,6 @@ void CMainFrame::OnActivate(UINT nState, CWnd* pWndOther, BOOL bMinimized) {
 
 // FUNCTION: IMPERIALISM 0x00485c90
 void CMainFrame::OnActivateApp(BOOL bActive, DWORD dwThreadID) {
-  (void)dwThreadID;
   Default();
   WINDOWPLACEMENT placement;
   placement.length = sizeof(WINDOWPLACEMENT);

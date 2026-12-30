@@ -15,6 +15,7 @@
 #include "game/globals/global_types.h"
 #include "game/globals/shared_globals.h"
 #include "game/ui_text_label_helpers_decls.h"
+
 // FUNCTION: IMPERIALISM 0x0043d8c0
 TFlagOptionsPicture::TFlagOptionsPicture() {}
 
@@ -22,9 +23,6 @@ TFlagOptionsPicture::TFlagOptionsPicture() {}
 TFlagOptionsPicture::~TFlagOptionsPicture() {}
 
 IMPLEMENT_DYNCREATE(TFlagOptionsPicture, TPicture)
-
-// Base ctor call + vptr store only; the original body is 18 bytes ending in
-// `mov eax,esi` return-this.
 
 // FUNCTION: IMPERIALISM 0x0056b2b0
 void TFlagOptionsPicture::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
@@ -39,16 +37,15 @@ void TFlagOptionsPicture::DoEvent(int commandId, TEventHandler* sourceHandler, T
       owner->Dismiss(kControlTagOkay, false);
       g_pSimMgr->EnterOptionalPhase(kGamePhaseOptionalCredits);
     } else if (tag == kControlTagNewg || tag == kControlTagQuit) {
-      if (g_pViewMgr->DispatchGameStateEventIfLocalizedPromptAccepted(tag)) {
+      if (g_pViewMgr->ConfirmGameControl(tag)) {
         TWindow* owner = GetWindow();
         owner->Dismiss(tag, false);
         if (g_pSimMgr->multiplayerSessionRole == kSessionRoleHost) {
           int saveResult = 0;
-          if (g_pGameFlowState->fieldF4 != 0) {
-            saveResult =
-                g_pGameFlowState->AttemptSave(0xa1, nullptr, false);
+          if (g_pGameFlowState->networkSavePending != 0) {
+            saveResult = g_pGameFlowState->AttemptSave(0xa1, NULL, false);
           }
-          g_pGameFlowState->DispatchTaggedGameStateEvent1F20(tag, saveResult, -3);
+          g_pGameFlowState->SendGameControl(tag, saveResult, -3);
         } else if (tag == kControlTagQuit) {
           g_pAmbitApplication->PostWmCloseToMainThreadWindow();
         } else {
@@ -91,8 +88,7 @@ void TFlagOptionsPicture::DoPostCreate(int arg) {
   CString text;
   for (int i = 0; i < 8; ++i) {
     g_pSimMgr->GetString(0x2743, static_cast<short>(i), &text);
-    TDropShadowText* control =
-        static_cast<TDropShadowText*>(ResolveControlByTag(kControlTagTxt0 + i));
+    TDropShadowText* control = static_cast<TDropShadowText*>(FindSubView(kControlTagTxt0 + i));
     control->AssertValid();
     if (i == 0) {
       ApplyUiTextStyleAndThemeFlags(control, 0, 0xc, 0x2b6c, 0x2b6a);

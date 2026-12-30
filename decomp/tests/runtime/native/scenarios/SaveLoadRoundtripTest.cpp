@@ -2,6 +2,7 @@
 #include "RuntimeScriptMacros.h"
 #include "RuntimeTestFactory.h"
 #include "RuntimeGameStateCapture.h"
+#include "fixtures/FreshMapFixture.h"
 #include "probes/UnitChainProbe.h"
 #include "screens/LoadSaveScreen.h"
 #include "screens/NewspaperScreen.h"
@@ -28,7 +29,7 @@
 //
 // This is the end-to-end test the serialization epic was built toward, and the only one
 // that exercises DoWrite and DoRead against each other the way the game does:
-// TAssetMgr::SaveMainDocumentToPathAndMarkSaved -> CDocument::OnSaveDocument ->
+// TAssetMgr::SaveTheGame -> CDocument::OnSaveDocument ->
 // CAmbitDocument::Serialize -> DoWrite, and then the mirror through OpenDocumentFile.
 //
 // It needs no committed fixture, which matters: load_saved_game depends on a gitignored
@@ -148,9 +149,11 @@ protected:
     savedScenarioMap = g_pSimMgr->scenarioMapIndexPlusOne;
     SetSelectedNation(savedNation);
     RT_REQUIRE(CreatePersistedNavyState());
+    FreshMapFixture::InitializeHomeMarkers();
+    FreshMapFixture::SetMissionHoldsForSave();
     RT_REQUIRE(CapturePersistentGameState(RunState(), beforePersistentState));
 
-    RT_DO("open the save dialog", LoadSaveScreen::OpenForNation(savedNation));
+    RT_DO("open the save dialog", LoadSaveScreen::OpenForSave());
     RT_REQUIRE(LoadSaveScreen::IsCurrent());
 
     RT_DO("select the first save slot", LoadSave().SelectSlot(kSaveSlot));
@@ -164,8 +167,7 @@ protected:
     RT_REQUIRE(TryGetFileMetadataForPath(&savedPath) != 0);
     ReportSavedFileShape(savedPath);
 
-    // The retail save flow leaves this screen by itself.
-    RT_AWAIT(LoadSaveScreen::IsDismissed(), kObserveUiStateChanged);
+    RT_AWAIT_CURRENT(StrategicMapScreen);
     RT_DO("reopen the saved game through the real load path", ReopenSavedGame());
 
     while (!StrategicMapScreen::IsCurrent()) {
@@ -215,12 +217,12 @@ private:
     // retail costs, then use the ordinary SetQuantity/Produce path so the save fixture contains
     // state created by the game rather than a hand-built TShip or TTaskForce.
     const short type = order->resourceTypeIndex;
-    city->cityStockLumber = g_industryActionCostWeightResCode09[type];
-    city->cityStockFabricC6 = g_industryActionCostWeightResCode08[type];
-    city->cityStockArms = g_industryActionCostWeightResCode10[type];
-    city->cityStockSteel = g_industryActionCostWeightResCode0B[type];
-    city->cityStockCoal = g_industryActionCostWeightResCode03[type];
-    city->cityStockFuel = g_industryActionCostWeightResCode0C[type];
+    city->stockByType[kResourceLumber] = g_industryActionCostWeightResCode09[type];
+    city->stockByType[kResourceFabric] = g_industryActionCostWeightResCode08[type];
+    city->stockByType[kResourceArms] = g_industryActionCostWeightResCode10[type];
+    city->stockByType[kResourceSteel] = g_industryActionCostWeightResCode0B[type];
+    city->stockByType[kResourceCoal] = g_industryActionCostWeightResCode03[type];
+    city->stockByType[kResourceFuel] = g_industryActionCostWeightResCode0C[type];
     if (!order->SetQuantity(1)) {
       return false;
     }
@@ -242,11 +244,12 @@ private:
   }
 
   RuntimeActionResult ReopenSavedGame() {
-    if (g_pAssetMgr->OpenMainDocumentFromPathAndMarkLoaded(savedPath) == 0) {
+    if (!g_pAssetMgr->LoadTheGame(savedPath)) {
       return RuntimeActionResult::Failure(
           "the just-written save would not open through the real load path");
     }
-    return RuntimeActionResult::Success();
+    // ReadFrom posts ShowMap. The previous map can still be current until that command runs.
+    return RuntimeActionResult::SuccessAfterMessageBarrier();
   }
 
   // Header + length only: cheap, and enough to separate "the writer produced nonsense"

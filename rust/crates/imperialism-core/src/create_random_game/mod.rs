@@ -13,10 +13,7 @@ mod sea_zones;
 mod tests;
 
 use city_placement::*;
-pub(crate) use city_placement::{
-    calculate_city_resources, english_ordinal, resource_capability_level,
-    resource_capability_requirement_level,
-};
+pub(crate) use city_placement::{calculate_city_resources, english_ordinal};
 use map_post_pass::*;
 use map_render::*;
 use missions::*;
@@ -26,19 +23,11 @@ use sea_zones::*;
 /// `g_fScatteredShipsMissionDefaultScore` (0.001f) as IEEE-754 bits.
 const SCATTERED_SHIPS_IMPORTANCE_BITS: u32 = 981_668_463;
 
-/// `kMapTileActionStateAnchor`.
-const ACTION_STATE_ANCHOR: i16 = 3;
-
-const ACTION_STATE_PORT_ZONE_MARKER: i16 = -14;
-
 const ACTION_STATE_ZONE_CENTER: i16 = -16;
 
 const ACTION_STATE_ZONE_NORTH_WEST: i16 = -18;
 
 const ACTION_STATE_ZONE_NORTH_EAST: i16 = -20;
-
-/// Water-region owner tags are biased by this amount (`label + 0x17`).
-const SEA_OWNER_BIAS: u8 = 0x17;
 
 /// Starting treasury by difficulty for human majors (`g_anNationStartingTreasuryByLocale`).
 ///
@@ -85,6 +74,8 @@ const LOW_DIFFICULTY_HUMAN_PRODUCTION: ProductionTable<i16> =
 /// retain their direct C++ table order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RandomGameNames {
+    /// PREPLUT %R selects the nation grammar for setup names and unnamed seas.
+    pub name_nation: NationId,
     pub localized_nation_names: NationTable<String>,
     pub province_names_by_nation: NationTable<Vec<String>>,
     pub zone_headline_templates: Vec<String>,
@@ -142,9 +133,11 @@ pub fn create_random_game(
     let mut crt_rand = RetailCrtRng::from_state(runtime_seed);
     let _ = crt_rand.next_rand();
 
-    // Sea-zone ordinals are `owner_tag - 0x17` after water-region assign (and, in retail,
-    // after border/merge/compact). Port zones continue that ordinal space.
-    let mut port_zones = PortZoneTable::new(sea_zone_count(&world));
+    // Append ports to the same zone list that the initial missions address.
+    let mut ocean = Ocean {
+        zones: ocean_zones,
+        routes: preview.map.ocean_routes.clone(),
+    };
     let mut mission_queues: MajorNationTable<Vec<MissionState>> =
         MajorNationTable::from_fn(|_| Vec::new());
     // Nation names and port statuses share this clock-seeded LCG and are interleaved by the
@@ -160,8 +153,7 @@ pub fn create_random_game(
         &mut nations,
         human_nation,
         &technology,
-        &mut port_zones,
-        &ocean_zones,
+        &mut ocean,
         &mut mission_queues,
         difficulty,
         localized_names,
@@ -182,42 +174,13 @@ pub fn create_random_game(
         &mut military_units,
         &mut unit_ids,
         difficulty,
-        &mut port_zones,
+        &mut ocean,
         localized_names,
         &mut zone_status_rng,
     );
     let diplomacy = DiplomacyState::for_random_start(human_nation, difficulty, &mut crt_rand);
 
-    initialize_ai_targets(&mut nations, &mission_queues, port_zones.next_ordinal);
-    for port in port_zones.ports.iter().rev() {
-        debug_assert_eq!(usize::from(port.ordinal.get()), ocean_zones.len());
-        if let Some(neighbor) = port.primary_neighbor {
-            let neighbor = &mut ocean_zones[usize::from(neighbor.get())];
-            let neighbor = match neighbor {
-                ZoneKind::Zone(zone) => zone,
-                ZoneKind::PortZone(port) => &mut port.zone,
-            };
-            if !neighbor.primary_neighbors.contains(&port.ordinal) {
-                neighbor.primary_neighbors.push(port.ordinal);
-            }
-        }
-        ocean_zones.push(ZoneKind::PortZone(PortZone {
-            zone: Zone {
-                display_name: String::new(),
-                status_code: Some(port.status_code),
-                target_tile: Some(port.sea_tile),
-                seed_owner: Some(port.seed_owner),
-                active_tile: port.active_tile,
-                primary_neighbors: port.primary_neighbor.into_iter().collect(),
-                secondary_neighbors: Vec::new(),
-            },
-            port_tile: port.port_tile,
-        }));
-    }
-    let mut ocean = Ocean {
-        zones: ocean_zones,
-        routes: preview.map.ocean_routes.clone(),
-    };
+    initialize_ai_targets(&mut nations, &mission_queues, ocean.zones.len());
     let mut object_ids = ObjectIdAllocator::default();
     let missions = flatten_mission_queues(&mut mission_queues)
         .into_iter()
@@ -264,7 +227,7 @@ pub fn create_random_game(
             selected_asset_set: 0,
             phase: crate::PhaseCode::CAPITAL_SELECTION,
             turn_flow_status_flags: 0,
-            phase_state_by_decade: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            phase_state_by_decade: TurnState::DEFAULT_COUNCILS,
             difficulty,
             active_nation: human_nation.nation(),
             last_turn_alert_tick: 0,
@@ -286,7 +249,6 @@ pub fn create_random_game(
         nations,
         military_units,
         civilian_units: Default::default(),
-        civilian_stack_order: Vec::new(),
         object_ids,
         ships: Default::default(),
         admirals: Default::default(),
@@ -361,36 +323,10 @@ pub fn create_scenario_game(
         }
     }
 
-    let mut zone_links = Vec::new();
-    let geometry = world.geometry();
-    for tile in TileId::all() {
-        let Some(left) = world[tile]
-            .owner_nation
-            .map(TileOwnerTag::get)
-            .filter(|&owner| owner >= SEA_OWNER_BIAS)
-        else {
-            continue;
-        };
-        for neighbor in geometry.neighbors(tile).into_iter().flatten() {
-            let Some(right) = world[neighbor]
-                .owner_nation
-                .map(TileOwnerTag::get)
-                .filter(|&owner| owner >= SEA_OWNER_BIAS && owner != left)
-            else {
-                continue;
-            };
-            let pair = [
-                OceanZoneId::new(u16::from(left.min(right) - SEA_OWNER_BIAS)),
-                OceanZoneId::new(u16::from(left.max(right) - SEA_OWNER_BIAS)),
-            ];
-            if !zone_links.contains(&pair) {
-                zone_links.push(pair);
-            }
-        }
-    }
+    let water = crate::random_map_water_merge::rebuild_scenario_water_regions(&mut world);
     let mut zones =
         initialize_sea_zone_map_markers(&mut world, RetailCrtRng::from_state(runtime_seed));
-    initialize_sea_zone_neighbors(&mut zones, &world, &zone_links);
+    initialize_sea_zone_neighbors(&mut zones, &world, &water.zone_links);
 
     initialize_minor_trade_state(&world, &mut nations);
     let mut crt_rand = RetailCrtRng::from_state(runtime_seed);
@@ -398,7 +334,7 @@ pub fn create_scenario_game(
     let technology = TechnologyState::for_random_start(runtime_seed);
     let mut mission_queues: MajorNationTable<Vec<MissionState>> =
         MajorNationTable::from_fn(|_| Vec::new());
-    initialize_ai_targets(&mut nations, &mission_queues, zones.len() as u16);
+    initialize_ai_targets(&mut nations, &mission_queues, zones.len());
     let mut object_ids = ObjectIdAllocator::default();
     let missions = flatten_mission_queues(&mut mission_queues)
         .into_iter()
@@ -410,10 +346,16 @@ pub fn create_scenario_game(
             scenario_map: Some(scenario),
             economic_turn: 0,
             diplomacy_year_term_raw: 1914,
-            selected_asset_set: 1,
+            // TScenarioChooser::StartGame selects the picture library by slot.
+            selected_asset_set: match scenario.index() {
+                0 | 13 | 14 | 16.. => 1,
+                1 => 3,
+                3 => 2,
+                _ => 0,
+            },
             phase: PhaseCode::CAPITAL_SELECTION,
             turn_flow_status_flags: 0,
-            phase_state_by_decade: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            phase_state_by_decade: TurnState::DEFAULT_COUNCILS,
             difficulty,
             active_nation: human_nation.nation(),
             last_turn_alert_tick: 0,
@@ -423,7 +365,7 @@ pub fn create_scenario_game(
         map: world,
         ocean: Ocean {
             zones,
-            routes: Vec::new(),
+            routes: water.routes,
         },
         rng: RngState {
             crt_rand,
@@ -436,7 +378,6 @@ pub fn create_scenario_game(
         nations,
         military_units: IndexMap::new(),
         civilian_units: IndexMap::new(),
-        civilian_stack_order: Vec::new(),
         object_ids,
         ships: IndexMap::new(),
         admirals: IndexMap::new(),
@@ -461,7 +402,6 @@ pub fn create_scenario_game(
     }
 
     state.apply_scenario_script(instructions);
-    state.rebuild_civilian_stack_order();
     state
 }
 pub use map_post_pass::capital_selection_view_origin;

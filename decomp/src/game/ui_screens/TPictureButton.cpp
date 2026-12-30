@@ -6,20 +6,16 @@
 
 IMPLEMENT_DYNCREATE(TPictureButton, TPicture)
 
-// TPictureButton's ctor is defined inline in the header (marker there): the original
-// inlines it into every derived ctor.
-
-
 // FUNCTION: IMPERIALISM 0x00570850
 TPictureButton::~TPictureButton() {}
 
 // FUNCTION: IMPERIALISM 0x00570870
 void TPictureButton::HiliteState(unsigned char enabledState, bool refreshNow) {
-  if (static_cast<unsigned char>(enabledState) != this->controlState64) {
-    this->controlState64 = enabledState;
-    this->Show(enabledState, true);
+  if (enabledState != controlState) {
+    controlState = enabledState;
+    Show(enabledState, true);
     if (refreshNow) {
-      this->DrawImmediate();
+      DrawImmediate();
     }
   }
 }
@@ -27,13 +23,13 @@ void TPictureButton::HiliteState(unsigned char enabledState, bool refreshNow) {
 // FUNCTION: IMPERIALISM 0x005708c0
 void TPictureButton::DrawImmediate() {
   CRect rect;
-  CRect* redrawRect = this->GetQDExtent(&rect);
-  CWnd* nativeWindow = this->nativeWindow50;
+  CRect* redrawRect = GetQDExtent(&rect);
+  CWnd* nativeWindow = this->nativeWindow;
   RedrawWindow(nativeWindow->m_hWnd, redrawRect, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
 }
 
 // FUNCTION: IMPERIALISM 0x00570900
 void TPictureButton::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) {
-  g_pSfxPlaybackSystem->PlaySoundEffect(timingWord92, 0, 1);
+  g_pSfxPlaybackSystem->PlaySoundEffect(clickSoundId, 0, 1);
   TControl::DoMouseCommand(point, event, origin);
 }

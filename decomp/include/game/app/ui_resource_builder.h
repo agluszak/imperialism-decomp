@@ -6,16 +6,11 @@
 void RuntimeTestObserveBuiltUiTree(int eventCode, TView* root);
 #endif
 
-// Global-state UI resource/widget builder (was misnamed "ui_resource_pool"): the
-// push-widget / attach-to-stack-tail / configure-layout+tags+state / clear-context
-// vocabulary used by the turn-event dialog factory (turn_event_dialog_factory.cpp) and the
-// per-screen builder functions. Operates on the global widget build stack
-// (g_UiWidgetBuildStack006a13e0) and the g_pUiResourceHead/g_pUiResourceContext pair — see
-// include/game/global_data_tables.h. It is a builder, not a pool.
+// Builds UI widgets on the global build stack for the turn-event dialog factory and screens.
 
 class TUiStyleRef {
 public:
-  TUiStyleRef(int value); // 0x4270e0
+  TUiStyleRef(int value);
   int value;
 };
 
@@ -37,7 +32,7 @@ void __cdecl BindUiResourceTextAndStyle(int nGroupId, int nVariant, const char* 
 // Set the current context edit control's max-character-count word (+0x9c).
 void __cdecl SetUiResourceContextMaxCharCount(short maxChars);
 
-void __cdecl SetUiResourceContextPictureId(int nPictureId);
+void __cdecl SetUiResourceContextPictureId(short nPictureId);
 
 // Store a FourCC group/mode code as the current context cluster's selected child tag.
 void __cdecl SetUiResourceContextStringCode(int nCode);

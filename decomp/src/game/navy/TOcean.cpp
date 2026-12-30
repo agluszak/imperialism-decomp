@@ -1,3 +1,5 @@
+#include "game/nation_domain_types.h"
+#include "game/map_domain_types.h"
 #include "game/navy/TOcean.h"
 #include "game/ui_tags_common.h"
 #include "game/navy/TNavyMgr.h"
@@ -28,7 +30,7 @@
 
 namespace {
 struct MapTileCostField {
-  short tileCosts[0x1950];
+  short tileCosts[kStrategicTileCount];
 };
 ASSERT_SIZE(MapTileCostField, 0x32a0);
 
@@ -36,14 +38,14 @@ TOcean g_anchorTOceanInstance;
 } // namespace
 
 // FUNCTION: IMPERIALISM 0x0052e7b0
-void TOcean::AllocateRouteNodeStateBufferByCount(short count) {
+void TOcean::SetNumSeaZones(short count) {
   routeNodeCount = count;
   delete[] routeSegments;
   routeSegments = new CRect[count];
-  if (routeSegments == nullptr) {
-    routeSegments = nullptr;
+  if (routeSegments == NULL) {
+    routeSegments = NULL;
   }
-  if (routeSegments == nullptr) {
+  if (routeSegments == NULL) {
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UOcean.h", 0x1e7);
   }
 }
@@ -68,23 +70,23 @@ void TOcean::Free() {
   for (int i = 0; i < nationCount; ++i) {
     TZone* zone = &contextArray[i];
     if (g_pMapActionContextListHead == zone) {
-      g_pMapActionContextListHead = zone->prev18;
+      g_pMapActionContextListHead = zone->prevZone;
     }
-    if (zone->prev18 != 0) {
-      zone->prev18->next1c = zone->next1c;
+    if (zone->prevZone != 0) {
+      zone->prevZone->nextZone = zone->nextZone;
     }
-    if (zone->next1c != 0) {
-      zone->next1c->prev18 = zone->prev18;
+    if (zone->nextZone != 0) {
+      zone->nextZone->prevZone = zone->prevZone;
     }
-    zone->next1c = 0;
-    zone->prev18 = 0;
+    zone->nextZone = 0;
+    zone->prevZone = 0;
   }
   delete[] contextArray;
 
   for (;;) {
     TZone* portZoneProbe = g_pMapActionContextListHead;
     while (portZoneProbe != 0 && portZoneProbe->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-      portZoneProbe = portZoneProbe->prev18;
+      portZoneProbe = portZoneProbe->prevZone;
     }
     if (portZoneProbe == 0) {
       break;
@@ -92,7 +94,7 @@ void TOcean::Free() {
 
     TZone* portZone = g_pMapActionContextListHead;
     while (portZone != 0 && portZone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-      portZone = portZone->prev18;
+      portZone = portZone->prevZone;
     }
     portZone->Free();
   }
@@ -110,29 +112,29 @@ void TOcean::ReadFrom(TStream* stream) {
   }
 
   TObject::ReadFrom(stream);
-  EnsureSelectedTaskForceForOrderOwnerAndRefresh(0);
+  AssembleUIForce(0);
 
   short i;
   for (i = 0; i < nationCount; ++i) {
     TZone* zone = &contextArray[i];
     if (g_pMapActionContextListHead == zone) {
-      g_pMapActionContextListHead = zone->prev18;
+      g_pMapActionContextListHead = zone->prevZone;
     }
-    if (zone->prev18 != 0) {
-      zone->prev18->next1c = zone->next1c;
+    if (zone->prevZone != 0) {
+      zone->prevZone->nextZone = zone->nextZone;
     }
-    if (zone->next1c != 0) {
-      zone->next1c->prev18 = zone->prev18;
+    if (zone->nextZone != 0) {
+      zone->nextZone->prevZone = zone->prevZone;
     }
-    zone->next1c = 0;
-    zone->prev18 = 0;
+    zone->nextZone = 0;
+    zone->prevZone = 0;
   }
   delete[] contextArray;
 
   for (;;) {
     TZone* portZoneProbe = g_pMapActionContextListHead;
     while (portZoneProbe != 0 && portZoneProbe->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-      portZoneProbe = portZoneProbe->prev18;
+      portZoneProbe = portZoneProbe->prevZone;
     }
     if (portZoneProbe == 0) {
       break;
@@ -140,7 +142,7 @@ void TOcean::ReadFrom(TStream* stream) {
 
     TZone* portZone = g_pMapActionContextListHead;
     while (portZone != 0 && portZone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-      portZone = portZone->prev18;
+      portZone = portZone->prevZone;
     }
     portZone->Free();
   }
@@ -176,7 +178,7 @@ void TOcean::ReadFrom(TStream* stream) {
   }
 
   if (g_nSaveFormatVersion < 0xd) {
-    for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prev18) {
+    for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prevZone) {
       if (zone->primaryNeighbors.Data() != 0) {
         free(zone->primaryNeighbors.Detach());
       }
@@ -185,7 +187,7 @@ void TOcean::ReadFrom(TStream* stream) {
       }
     }
   }
-  RefreshPortZoneNeighborContextLinksAndFallbacks();
+  RefreshPortLinks();
 }
 
 // FUNCTION: IMPERIALISM 0x005628f0
@@ -200,26 +202,26 @@ void TOcean::WriteTo(TStream* stream) {
   short portZoneCount = 0;
   TZone* portZone = g_pMapActionContextListHead;
   while (portZone != 0 && portZone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-    portZone = portZone->prev18;
+    portZone = portZone->prevZone;
   }
   while (portZone != 0) {
     ++portZoneCount;
-    portZone = portZone->prev18;
+    portZone = portZone->prevZone;
     while (portZone != 0 && portZone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-      portZone = portZone->prev18;
+      portZone = portZone->prevZone;
     }
   }
   stream->WriteBytes(&portZoneCount, 2);
 
   portZone = g_pMapActionContextListHead;
   while (portZone != 0 && portZone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-    portZone = portZone->prev18;
+    portZone = portZone->prevZone;
   }
   TZone* oldestPortZone = portZone;
   while (oldestPortZone != 0) {
-    TZone* previousPortZone = oldestPortZone->prev18;
+    TZone* previousPortZone = oldestPortZone->prevZone;
     while (previousPortZone != 0 && previousPortZone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-      previousPortZone = previousPortZone->prev18;
+      previousPortZone = previousPortZone->prevZone;
     }
     if (previousPortZone == 0) {
       break;
@@ -229,9 +231,9 @@ void TOcean::WriteTo(TStream* stream) {
   portZone = oldestPortZone;
   while (portZone != 0) {
     portZone->WriteTo(stream);
-    portZone = portZone->next1c;
+    portZone = portZone->nextZone;
     while (portZone != 0 && portZone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-      portZone = portZone->next1c;
+      portZone = portZone->nextZone;
     }
   }
 
@@ -252,12 +254,12 @@ int RelaxMapTileCostFieldByNeighborTerrain(MapTileCostField* costField) {
   do {
     if (*pCost == 0) {
       for (int direction = 0; direction < 6; direction++) {
-        short neighbor = TMapMgr::StepHexTileIndexByDirectionWithWrapRules(
-            static_cast<short>(tileIndex), static_cast<short>(direction));
+        short neighbor =
+            TMapMgr::StepTile(static_cast<short>(tileIndex), static_cast<short>(direction));
         short cur = *pCost;
         TTerrainStateRecord* tiles = g_pGlobalMapState->terrainStateTable;
-        if (cur == 0 && (neighbor == -1 ||
-                         tiles[neighbor].ownerNationTag04 != tiles[tileIndex].ownerNationTag04)) {
+        if (cur == 0 &&
+            (neighbor == -1 || tiles[neighbor].ownerNationTag != tiles[tileIndex].ownerNationTag)) {
           *pCost = -1;
           changedCount++;
         } else {
@@ -273,7 +275,7 @@ int RelaxMapTileCostFieldByNeighborTerrain(MapTileCostField* costField) {
     pCost++;
     if (tileIndex > 0x194f) {
       short* clear = costField->tileCosts;
-      for (int i = 0x1950; i != 0; i--) {
+      for (int i = kStrategicTileCount; i != 0; i--) {
         if (*clear < 0) {
           *clear = static_cast<short>(-*clear);
         }
@@ -285,22 +287,22 @@ int RelaxMapTileCostFieldByNeighborTerrain(MapTileCostField* costField) {
 }
 
 // FUNCTION: IMPERIALISM 0x00562c00
-int SelectBestSeedTileForNationFromCostField(MapTileCostField* costField, short nationTag) {
+int PickSeedTile(MapTileCostField* costField, short nationTag) {
   int bestTile = -1;
   int bestScore = -1;
   short equalBestCount = 0;
 
   for (int tileIndex = 0; static_cast<short>(tileIndex) < 0x1878; ++tileIndex) {
     TTerrainStateRecord* tile = &g_pGlobalMapState->terrainStateTable[tileIndex];
-    if (static_cast<short>(tile->ownerNationTag04) != nationTag) {
+    if (static_cast<short>(tile->ownerNationTag) != nationTag) {
       continue;
     }
 
     int score = costField->tileCosts[tileIndex] * 12;
     for (int direction = 0; direction < 6; ++direction) {
-      short neighbor = TMapMgr::StepHexTileIndexByDirectionWithWrapRules(tileIndex, direction);
-      if (neighbor != -1 && g_pGlobalMapState->terrainStateTable[neighbor].ownerNationTag04 ==
-                                tile->ownerNationTag04) {
+      short neighbor = TMapMgr::StepTile(tileIndex, direction);
+      if (neighbor != -1 &&
+          g_pGlobalMapState->terrainStateTable[neighbor].ownerNationTag == tile->ownerNationTag) {
         score += costField->tileCosts[neighbor] * 2;
         if (direction == 4 || direction == 1) {
           score += costField->tileCosts[neighbor];
@@ -328,15 +330,15 @@ int SelectBestSeedTileForNationFromCostField(MapTileCostField* costField, short 
 }
 
 // FUNCTION: IMPERIALISM 0x00562d90
-void TOcean::InitializeMapActionContextsForNationCountUsingCostField(int nationCountArg) {
+void TOcean::CreateZones(short nationCountArg) {
   TZone* contextBase;
   MapTileCostField* costField;
   int relaxPassCount;
   int nationIndex;
 
-  nationCount = static_cast<short>(nationCountArg);
+  nationCount = nationCountArg;
   delete[] contextArray;
-  contextBase = new TZone[static_cast<short>(nationCountArg)];
+  contextBase = new TZone[nationCountArg];
   contextArray = contextBase;
   if (contextBase == 0) {
     GAME_FAIL_NIL_POINTER();
@@ -348,22 +350,21 @@ void TOcean::InitializeMapActionContextsForNationCountUsingCostField(int nationC
     relaxPassCount = RelaxMapTileCostFieldByNeighborTerrain(costField);
   }
   nationIndex = 0;
-  if (0 < static_cast<short>(nationCountArg)) {
+  if (nationCountArg > 0) {
     do {
-      int seedTile = SelectBestSeedTileForNationFromCostField(
-          costField, static_cast<short>(nationIndex + 0x17));
-      contextArray[nationIndex].SetMapActionContextTargetTileAndRefreshMarkers(nationIndex + 0x17,
-                                                                               seedTile);
-      nationIndex = nationIndex + 1;
-    } while (nationIndex < static_cast<short>(nationCountArg));
+      int seedTile = PickSeedTile(costField, static_cast<short>(nationIndex + kNationSlotCount));
+      contextArray[nationIndex].SetIngotTile(nationIndex + kNationSlotCount, seedTile);
+      ++nationIndex;
+    } while (nationIndex < nationCountArg);
   }
   delete costField;
 }
 
 // FUNCTION: IMPERIALISM 0x00562f20
-void TOcean::RefreshMapActionContextNationOverlaysAndOrderRanks() {
+void TOcean::UpdateOccupants() {
   // 1) IFuzzySet every map-action context's per-nation key mask.
-  for (TZone* maskZone = g_pMapActionContextListHead; maskZone != 0; maskZone = maskZone->prev18) {
+  for (TZone* maskZone = g_pMapActionContextListHead; maskZone != 0;
+       maskZone = maskZone->prevZone) {
     maskZone->nationKeyMask = 0;
   }
 
@@ -373,9 +374,9 @@ void TOcean::RefreshMapActionContextNationOverlaysAndOrderRanks() {
         orderZone->nationKeyMask | (1 << static_cast<unsigned char>(shipNode->nation)));
   }
 
-  for (short overlayTile = 0; overlayTile < 0x1950; ++overlayTile) {
-    short overlayState = static_cast<signed char>(
-        g_pGlobalMapState->terrainStateTable[overlayTile].tileActionState16);
+  for (short overlayTile = 0; overlayTile < kStrategicTileCount; ++overlayTile) {
+    short overlayState =
+        static_cast<signed char>(g_pGlobalMapState->terrainStateTable[overlayTile].tileActionState);
     bool isNationOverlay = (overlayState >= kMapTileActionStateNationOrderFirst &&
                             overlayState <= kMapTileActionStateNationOrderLast);
     if (isNationOverlay) {
@@ -391,26 +392,23 @@ void TOcean::RefreshMapActionContextNationOverlaysAndOrderRanks() {
 
   short activeNationId = g_pSimMgr->GetPlayerCountry();
   if (g_pMapActionContextListHead != 0) {
-    unsigned char activeNationBit = static_cast<unsigned char>(1 << activeNationId);
-    for (TZone* ctxZone = g_pMapActionContextListHead; ctxZone != 0; ctxZone = ctxZone->prev18) {
+    unsigned char activeNationBit = 1 << activeNationId;
+    for (TZone* ctxZone = g_pMapActionContextListHead; ctxZone != 0; ctxZone = ctxZone->prevZone) {
       bool nationFlagged = (ctxZone->nationKeyMask & activeNationBit) != 0 ||
-                           ctxZone->HasSecondaryNeighborWithNationTag(activeNationId) != 0;
+                           ctxZone->IsAdjacentToCountry(activeNationId);
       if (nationFlagged) {
-        ctxZone->ShowFocusIngot(
-            ctxZone->CanDisplayMapOrderEntryInCurrentContext(g_pSimMgr->GetPlayerCountry(), true));
+        ctxZone->ShowFocusIngot(ctxZone->HasFreeShipsOfPlayer(g_pSimMgr->GetPlayerCountry(), true));
         int slotCursor = activeNationId + 1;
-        int slotsRemaining = 6;
-        do {
+        for (int slotsRemaining = 0; slotsRemaining < 6; ++slotsRemaining) {
           int slotWrapped = slotCursor % 7;
           if ((ctxZone->nationKeyMask & static_cast<unsigned char>(1 << slotWrapped)) != 0) {
-            short slotTile = ctxZone->GetActiveNationSlotTile();
+            short slotTile = ctxZone->PickIngotTile();
             g_pGlobalMapState->SetMapTileStateByteAndNotifyObserver(
                 slotTile, slotWrapped + kMapTileActionStateNationOrderFirst);
             g_pGlobalMapState->terrainStateTable[slotTile].tileActionOrdinal = -1;
           }
           ++slotCursor;
-          --slotsRemaining;
-        } while (slotsRemaining != 0);
+        }
       }
     }
   }
@@ -425,12 +423,12 @@ void TOcean::RefreshMapActionContextNationOverlaysAndOrderRanks() {
       continue;
     }
     int cityIndex = static_cast<Province*>(rankEntry->target)->GetIndex();
-    if (static_cast<short>(g_pGlobalMapState->cityScoreTable[cityIndex].ownerNationCode00) !=
+    if (static_cast<short>(g_pGlobalMapState->cityScoreTable[cityIndex].ownerNationCode) !=
         g_pSimMgr->GetPlayerCountry()) {
       continue;
     }
-    short coastalTile = rankEntry->location->FindBestCoastalTileForContextAndCityStateByHeuristic(
-        static_cast<Province*>(rankEntry->target));
+    short coastalTile =
+        rankEntry->location->PickInvasionIngotTile(static_cast<Province*>(rankEntry->target));
     if (coastalTile == -1) {
       continue;
     }
@@ -442,44 +440,44 @@ void TOcean::RefreshMapActionContextNationOverlaysAndOrderRanks() {
 }
 
 // FUNCTION: IMPERIALISM 0x00563300
-TZone* TOcean::GetMapActionContextEntryByNationCodeOffset17(short nationCode) {
-  return &contextArray[nationCode - 0x17];
+TZone* TOcean::Sea(short nationCode) {
+  return &contextArray[nationCode - kNationSlotCount];
 }
 
 // FUNCTION: IMPERIALISM 0x00563330
-TZone* TOcean::GetMapActionContextEntryByIndex(short index) {
+TZone* TOcean::Seath(short index) {
   return contextArray + index;
 }
 
 // FUNCTION: IMPERIALISM 0x005633b0
-TZone* TOcean::GetLinkedZoneForSeaTile(short seaTileIndex) {
+TZone* TOcean::GetZoneAt(short seaTileIndex) {
   TTerrainStateRecord& terrainRecord = g_pGlobalMapState->terrainStateTable[seaTileIndex];
-  signed char terrainClass = static_cast<signed char>(terrainRecord.tileActionState16);
+  signed char terrainClass = terrainRecord.tileActionState;
   if (terrainClass == kMapTileActionStateAnchor || terrainClass == kMapTileActionStateDockedFleet) {
     TZone* zone = g_pMapActionContextListHead;
     while (zone != 0 && zone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-      zone = zone->prev18;
+      zone = zone->prevZone;
     }
     for (;;) {
       if (zone == 0) {
         return 0;
       }
-      if (static_cast<short>(zone->tileOrTerrainId0c) == seaTileIndex ||
+      if (static_cast<short>(zone->tileOrTerrainId) == seaTileIndex ||
           zone->activeTileIndex == seaTileIndex ||
           static_cast<TPortZone*>(zone)->portTileIndex == seaTileIndex) {
         return zone;
       }
-      zone = zone->prev18;
+      zone = zone->prevZone;
       while (zone != 0 && zone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-        zone = zone->prev18;
+        zone = zone->prevZone;
       }
     }
   }
-  signed char nationCode = terrainRecord.ownerNationTag04;
-  if (nationCode < 0x17) {
+  signed char nationCode = terrainRecord.ownerNationTag;
+  if (nationCode < kNationSlotCount) {
     return 0;
   }
-  return &contextArray[static_cast<short>(nationCode) - 0x17];
+  return &contextArray[static_cast<short>(nationCode) - kNationSlotCount];
 }
 
 // FUNCTION: IMPERIALISM 0x005634a0
@@ -487,14 +485,14 @@ TZone* TOcean::FindPortZoneBySelectedTile(TCity* city) {
   short selectedTileId = city->HomeTownTileId();
   TZone* node = g_pMapActionContextListHead;
   while (node != 0 && node->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-    node = node->prev18;
+    node = node->prevZone;
   }
   for (;;) {
     TPortZone* portZone = static_cast<TPortZone*>(node);
     if (portZone == 0) {
       return 0;
     }
-    if (static_cast<short>(portZone->tileOrTerrainId0c) == selectedTileId) {
+    if (static_cast<short>(portZone->tileOrTerrainId) == selectedTileId) {
       return portZone;
     }
     if (portZone->activeTileIndex == selectedTileId) {
@@ -503,23 +501,23 @@ TZone* TOcean::FindPortZoneBySelectedTile(TCity* city) {
     if (portZone->portTileIndex == selectedTileId) {
       break;
     }
-    node = portZone->prev18;
+    node = portZone->prevZone;
     while (node != 0 && node->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-      node = node->prev18;
+      node = node->prevZone;
     }
   }
   return node;
 }
 
 // FUNCTION: IMPERIALISM 0x00563540
-TZone* TOcean::FindFirstPortZoneContextByNation(short nationSlot) {
-  TZone* esi = static_cast<TZone*>(g_pMapActionContextListHead);
+TZone* TOcean::GetPortZone(short nationSlot) {
+  TZone* esi = g_pMapActionContextListHead;
   if (esi != 0) {
     do {
       if (esi->IsKindOf(RUNTIME_CLASS(TPortZone)) != 0) {
         break;
       }
-      esi = esi->prev18;
+      esi = esi->prevZone;
     } while (esi != 0);
   }
 
@@ -536,13 +534,13 @@ TZone* TOcean::FindFirstPortZoneContextByNation(short nationSlot) {
       return eax;
     }
 
-    esi = eax->prev18;
+    esi = eax->prevZone;
     if (esi != 0) {
       do {
         if (esi->IsKindOf(RUNTIME_CLASS(TPortZone)) != 0) {
           break;
         }
-        esi = esi->prev18;
+        esi = esi->prevZone;
       } while (esi != 0);
     }
     eax = esi;
@@ -552,22 +550,22 @@ TZone* TOcean::FindFirstPortZoneContextByNation(short nationSlot) {
 }
 
 // FUNCTION: IMPERIALISM 0x005635e0
-void TOcean::EnsurePortZoneForTile(short nTileIndex) {
+void TOcean::BuildPort(short nTileIndex) {
   if (g_pGlobalMapState == 0) {
     return;
   }
   TTerrainStateRecord* terrainTable = g_pGlobalMapState->terrainStateTable;
-  int tileIndex = static_cast<int>(nTileIndex);
-  if ((terrainTable[tileIndex].activeFlags1c & 1) == 0) {
+  int tileIndex = nTileIndex;
+  if ((terrainTable[tileIndex].activeFlags & 1) == 0) {
     return;
   }
-  signed char nationSeed = terrainTable[tileIndex].ownerNationTag04;
+  signed char nationSeed = terrainTable[tileIndex].ownerNationTag;
 
-  TZone* existingZone = TZone::GetFirstPortZone();
-  while (existingZone != 0 && static_cast<short>(existingZone->tileOrTerrainId0c) != nTileIndex &&
+  TZone* existingZone = TZone::GetFirstPort();
+  while (existingZone != 0 && static_cast<short>(existingZone->tileOrTerrainId) != nTileIndex &&
          existingZone->activeTileIndex != nTileIndex &&
          static_cast<TPortZone*>(existingZone)->portTileIndex != nTileIndex) {
-    existingZone = existingZone->GetNextPortZone();
+    existingZone = existingZone->GetNextPort();
   }
   if (existingZone != 0) {
     return;
@@ -578,18 +576,18 @@ void TOcean::EnsurePortZoneForTile(short nTileIndex) {
     portZone->portTileIndex = nTileIndex;
   }
   if (portZone == 0) {
-    FailNilPointerWithAssert(s_SourcePathUOcean_006984CC, 0x96a);
+    FailNilPointerWithAssert(s_SourcePathUOcean, 0x96a);
   }
 
-  portZone->SetMapActionContextTargetTileAndRefreshMarkers(static_cast<int>(nationSeed), -1);
-  portZone->tileOrTerrainId0c = tileIndex;
+  portZone->SetIngotTile(static_cast<int>(nationSeed), -1);
+  portZone->tileOrTerrainId = tileIndex;
   portZone->GenerateZoneStatusCodeIfUnset();
   portZone->NameThyself(0, 0);
 
   short bestSeaTile = -1;
   for (int i = 0; i < 6; ++i) {
-    short direction = static_cast<short>((tileIndex + i) % 6);
-    short candidateTile = TMapMgr::StepHexTileIndexByDirectionWithWrapRules(nTileIndex, direction);
+    short direction = (tileIndex + i) % 6;
+    short candidateTile = TMapMgr::StepTile(nTileIndex, direction);
     if (candidateTile == -1) {
       continue;
     }
@@ -602,8 +600,8 @@ void TOcean::EnsurePortZoneForTile(short nTileIndex) {
       if (neighborTile == -1) {
         continue;
       }
-      signed char neighborNation = terrainTable[neighborTile].ownerNationTag04;
-      if (neighborNation < 0x17 && neighborNation != nationSeed) {
+      signed char neighborNation = terrainTable[neighborTile].ownerNationTag;
+      if (neighborNation < kNationSlotCount && neighborNation != nationSeed) {
         allNeighborsQualify = false;
         break;
       }
@@ -618,22 +616,21 @@ void TOcean::EnsurePortZoneForTile(short nTileIndex) {
   }
 
   TZone* linkedContext;
-  signed char seaTileClass = terrainTable[bestSeaTile].tileActionState16;
+  signed char seaTileClass = terrainTable[bestSeaTile].tileActionState;
   if (seaTileClass == kMapTileActionStateAnchor || seaTileClass == kMapTileActionStateDockedFleet) {
-    linkedContext = TZone::GetFirstPortZone();
+    linkedContext = TZone::GetFirstPort();
     while (linkedContext != 0 &&
-           static_cast<short>(linkedContext->tileOrTerrainId0c) != bestSeaTile &&
+           static_cast<short>(linkedContext->tileOrTerrainId) != bestSeaTile &&
            linkedContext->activeTileIndex != bestSeaTile &&
            static_cast<TPortZone*>(linkedContext)->portTileIndex != bestSeaTile) {
-      linkedContext = linkedContext->GetNextPortZone();
+      linkedContext = linkedContext->GetNextPort();
     }
   } else {
-    signed char seaTileOwner = terrainTable[bestSeaTile].ownerNationTag04;
+    signed char seaTileOwner = terrainTable[bestSeaTile].ownerNationTag;
     if (seaTileOwner < 0x17) {
       linkedContext = 0;
     } else {
-      linkedContext =
-          g_pActiveMapOrderContext->GetMapActionContextEntryByNationCodeOffset17(seaTileOwner);
+      linkedContext = g_pActiveMapOrderContext->Sea(seaTileOwner);
     }
   }
 
@@ -656,32 +653,32 @@ void TOcean::EnsurePortZoneForTile(short nTileIndex) {
   }
 
   g_pGlobalMapState->SetMapTileStateByteAndNotifyObserver(bestSeaTile, kMapTileActionStateAnchor);
-  portZone->tileOrTerrainId0c = static_cast<int>(bestSeaTile);
-  portZone->activeTileIndex = portZone->FindNearestActiveSeaContextTileFromOffset216();
+  portZone->tileOrTerrainId = static_cast<int>(bestSeaTile);
+  portZone->activeTileIndex = portZone->PickPennantIngotTile();
 }
 
 // FUNCTION: IMPERIALISM 0x00564240
-void TOcean::RemovePortZoneByTile(short nTileIndex) {
+void TOcean::NukePort(short nTileIndex) {
   TZone* zone = g_pMapActionContextListHead;
   while (zone != 0 && zone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-    zone = zone->prev18;
+    zone = zone->prevZone;
   }
   while (zone != 0) {
-    if (static_cast<short>(zone->tileOrTerrainId0c) == nTileIndex ||
+    if (static_cast<short>(zone->tileOrTerrainId) == nTileIndex ||
         zone->activeTileIndex == nTileIndex ||
         static_cast<TPortZone*>(zone)->portTileIndex == nTileIndex) {
       zone->Free();
       return;
     }
-    zone = zone->prev18;
+    zone = zone->prevZone;
     while (zone != 0 && zone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-      zone = zone->prev18;
+      zone = zone->prevZone;
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005642e0
-void TOcean::FinalizeQueuedMapOrderEntry(TTaskForce* entry) {
+void TOcean::CommitForce(TTaskForce* entry) {
   short entryNation = entry->nation;
   if (entryNation != g_pSimMgr->GetPlayerCountry()) {
     return;
@@ -695,8 +692,8 @@ void TOcean::FinalizeQueuedMapOrderEntry(TTaskForce* entry) {
   }
   bool hasPendingNode = false;
   if ((zone->nationKeyMask & static_cast<unsigned char>(1 << nation)) != 0) {
-    for (TShip* node = TShip::GetFirst(); node != nullptr; node = node->next) {
-      if (node->location == zone && node->nation == nation && node->taskForce == nullptr) {
+    for (TShip* node = TShip::GetFirst(); node != NULL; node = node->next) {
+      if (node->location == zone && node->nation == nation && node->taskForce == NULL) {
         hasPendingNode = true;
         break;
       }
@@ -705,23 +702,22 @@ void TOcean::FinalizeQueuedMapOrderEntry(TTaskForce* entry) {
   zone->ShowFocusIngot(hasPendingNode);
 
   short tileNotifyIndex = entry->ingotTileIndex;
-  if (tileNotifyIndex != -1 && g_pViewMgr->mapUberPictureF0 != nullptr) {
-    g_pViewMgr->mapUberPictureF0->NoticeTile(tileNotifyIndex);
+  if (tileNotifyIndex != -1 && g_pViewMgr->mapUberPicture != NULL) {
+    g_pViewMgr->mapUberPicture->NoticeTile(tileNotifyIndex);
   }
 
-  if (selectedTaskForce14 == entry) {
-    selectedTaskForce14 = nullptr;
+  if (selectedTaskForce == entry) {
+    selectedTaskForce = NULL;
   }
 }
 
-// Mac oracle: TOcean::ForgetForce(TTaskForce*).
 // FUNCTION: IMPERIALISM 0x00564400
 void TOcean::ForgetForce(TTaskForce* entry) {
   if (this == 0) {
     return;
   }
-  if (selectedTaskForce14 == entry) {
-    selectedTaskForce14 = 0;
+  if (selectedTaskForce == entry) {
+    selectedTaskForce = 0;
   }
   short nation = g_pSimMgr->GetPlayerCountry();
   if (entry->nation != nation) {
@@ -756,18 +752,18 @@ void TOcean::ForgetForce(TTaskForce* entry) {
 
 // FUNCTION: IMPERIALISM 0x005644f0
 TView* __cdecl ResolveDoogControlInActiveDialog() {
-  TView* control = g_pDisplayMgr->activeDialog->ResolveControlByTag(kControlTagDOOG);
+  TView* control = g_pDisplayMgr->activeDialog->FindSubView(kControlTagDOOG);
   control->AssertValid();
   return control;
 }
 
 // FUNCTION: IMPERIALISM 0x00564530
-int TOcean::ComputeGlobalMapActionContextNodeValueAverage() {
+int TOcean::GetAverageSeaZoneValue() {
   int sum = 0;
   int count = 0;
 
-  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prev18) {
-    sum += zone->ComputeMapActionContextNodeValueAverage();
+  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prevZone) {
+    sum += zone->GetStrategicValue();
     ++count;
   }
 
@@ -775,9 +771,9 @@ int TOcean::ComputeGlobalMapActionContextNodeValueAverage() {
 }
 
 // FUNCTION: IMPERIALISM 0x00564570
-TZone* TOcean::FindMapActionContextContainingNodeByIndex(int cityRecordIndex) {
+TZone* TOcean::GetSeaZoneAdjacentTo(int cityRecordIndex) {
   Province* target = &g_pGlobalMapState->cityScoreTable[cityRecordIndex];
-  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prev18) {
+  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prevZone) {
     if (zone->secondaryNeighbors.ContainsEntry(target)) {
       return zone;
     }
@@ -786,28 +782,27 @@ TZone* TOcean::FindMapActionContextContainingNodeByIndex(int cityRecordIndex) {
 }
 
 // FUNCTION: IMPERIALISM 0x00564600
-TTaskForce* TOcean::EnsureSelectedTaskForceForOrderOwnerAndRefresh(TZone* pMapOrderContextZone) {
-  if (selectedTaskForce14 != nullptr && selectedTaskForce14->location != pMapOrderContextZone) {
-    selectedTaskForce14->RegainVirginity(g_pSimMgr->GetPlayerCountry(), pMapOrderContextZone);
-    if (pMapOrderContextZone == nullptr) {
-      TTaskForce* previous = selectedTaskForce14;
-      selectedTaskForce14 = nullptr;
+TTaskForce* TOcean::AssembleUIForce(TZone* pMapOrderContextZone) {
+  if (selectedTaskForce != NULL && selectedTaskForce->location != pMapOrderContextZone) {
+    selectedTaskForce->RegainVirginity(g_pSimMgr->GetPlayerCountry(), pMapOrderContextZone);
+    if (pMapOrderContextZone == NULL) {
+      TTaskForce* previous = selectedTaskForce;
+      selectedTaskForce = NULL;
       previous->Free();
     }
   }
-  if (selectedTaskForce14 == nullptr) {
-    if (pMapOrderContextZone != nullptr) {
-      selectedTaskForce14 = pMapOrderContextZone->CreateTaskForceFromNavyOrdersForNationIfEligible(
-          g_pSimMgr->GetPlayerCountry());
-      return selectedTaskForce14;
+  if (selectedTaskForce == NULL) {
+    if (pMapOrderContextZone != NULL) {
+      selectedTaskForce = pMapOrderContextZone->AssembleTaskForce(g_pSimMgr->GetPlayerCountry());
+      return selectedTaskForce;
     }
-  } else if (pMapOrderContextZone != nullptr) {
-    selectedTaskForce14->MaxOut(0);
+  } else if (pMapOrderContextZone != NULL) {
+    selectedTaskForce->MaxOut(0);
   }
-  return selectedTaskForce14;
+  return selectedTaskForce;
 }
 
 // FUNCTION: IMPERIALISM 0x005979f0
 TTaskForce* GetActiveMapOrderEntry() {
-  return g_pActiveMapOrderContext->selectedTaskForce14;
+  return g_pActiveMapOrderContext->selectedTaskForce;
 }

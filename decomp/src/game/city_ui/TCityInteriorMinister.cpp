@@ -1,3 +1,5 @@
+#include "game/nation_domain_types.h"
+#include "game/map_domain_types.h"
 #include "game/city_ui/TCityInteriorMinister.h"
 #include "game/resource_domain_types.h"
 #include "game/ui_tags_city.h"
@@ -42,38 +44,31 @@
 #include "game/nation_stream_serialization.h"
 #include "game/gfx/ui_invalidation_guard.h"
 
-short __stdcall TraceDescendingTileScoreGradientToSource(short startTile, char* scoreMap,
-                                                         short* previousTileOut);
+short __stdcall TraceRailPath(short startTile, char* scoreMap, short* previousTileOut);
 
 static const short kPendingProspectorRecruitmentCitySlot = 0x22;
 
 template <class T> static T* AllocateCityMinisterScratchArray(int count, int assertLine) {
   T* result = new T[count];
   if (result == 0) {
-    FailNilPointerWithAssert(s_SourcePathUCityMinister_006964B0, assertLine);
+    FailNilPointerWithAssert(s_SourcePathUCityMinister, assertLine);
   }
   return result;
 }
+
 // FUNCTION: IMPERIALISM 0x004bdf90
 bool IsResourceCodeInRange13To16(short resourceCode) {
-  if (resourceCode >= 0xd && resourceCode <= 0x10) {
-    return true;
-  }
-  return false;
+  return resourceCode >= 0xd && resourceCode <= 0x10;
 }
 
 // FUNCTION: IMPERIALISM 0x004bdfc0
 bool IsResourceCodeInRanges0To6Or17To22(short resourceCode) {
-  if ((resourceCode >= 0 && resourceCode <= 6) || (resourceCode >= 0x11 && resourceCode <= 0x16)) {
-    return true;
-  }
-  return false;
+  return (resourceCode >= 0 && resourceCode <= 6) || (resourceCode >= 0x11 && resourceCode <= 0x16);
 }
 
 // FUNCTION: IMPERIALISM 0x004be000
-void InsertScoredTileCandidateWithRandomTieBreak(float score, short tileIndex,
-                                                 float* candidateScores, short* candidateTiles,
-                                                 int capacity) {
+void InsertTileCandidate(float score, short tileIndex, float* candidateScores,
+                         short* candidateTiles, int capacity) {
   int insertionIndex = -1;
   for (int index = 0; index < capacity && insertionIndex < 0; ++index) {
     if (score > candidateScores[index] || (score == candidateScores[index] && (rand() & 1) != 0)) {
@@ -92,23 +87,22 @@ void InsertScoredTileCandidateWithRandomTieBreak(float score, short tileIndex,
 
 // FUNCTION: IMPERIALISM 0x004be6f0
 float TCityInteriorMinister::GetAiDevelopmentResourceBudgetScale(int* resourcePools) {
-  (void)resourcePools;
-  return g_AiDevelopmentResourceBudgetScale_00650758;
+  return g_AiDevelopmentResourceBudgetScale;
 }
 
 // FUNCTION: IMPERIALISM 0x004be7b0
-short TCityInteriorMinister::GetExteriorNeedFor(int arg) {
-  return orderTypeTable12A[arg];
+short TCityInteriorMinister::GetExteriorNeedFor(int resourceKind) {
+  return exteriorNeedByType[resourceKind];
 }
 
 // FUNCTION: IMPERIALISM 0x004be7d0
-short TCityInteriorMinister::GetHistoricalNeedFor(int arg) {
-  return orderTypeTable158[arg];
+short TCityInteriorMinister::GetHistoricalNeedFor(int resourceKind) {
+  return historicalNeedByType[resourceKind];
 }
 
 // FUNCTION: IMPERIALISM 0x004be7f0
 void TCityInteriorMinister::ResetHistoricalNeedFor(int arg) {
-  orderTypeTable158[arg] = 0;
+  historicalNeedByType[arg] = 0;
 }
 
 IMPLEMENT_DYNCREATE(TCityInteriorMinister, TInteriorMinister)
@@ -120,7 +114,7 @@ TCityInteriorMinister::TCityInteriorMinister() : TInteriorMinister(), orderList(
 void TCityInteriorMinister::InitializeCityInteriorState(TGreatPower* owner) {
   IMinister(owner);
 
-  field10 = 0;
+  needTargetCursor = 0;
   field12 = 0;
   persistedReservedTable[0] = 0;
   persistedReservedTable[1] = 0;
@@ -129,32 +123,32 @@ void TCityInteriorMinister::InitializeCityInteriorState(TGreatPower* owner) {
   persistedReservedTable[4] = 0;
   persistedReservedTable[5] = 0;
   persistedReservedTable[6] = 0;
-  pendingShipType32 = 0;
+  pendingShipType = 0;
   pendingRecruitmentCommandIndex = -1;
   pendingUnitCommandIndex = -1;
   resource15ProductionPercent = 50;
 
-  list28 = new TLongintList();
-  list2c = new TLongintList();
+  manufacturingPriority = new TLongintList();
+  buildingUpgradePriority = new TLongintList();
   nextProductionBuildingOrdinal = 1;
 
   orderList = new TList();
   if (orderList == 0) {
-    FailNilPointerWithAssert(s_SourcePathUCityMinister_006964B0, 0x288);
+    FailNilPointerWithAssert(s_SourcePathUCityMinister, 0x288);
   }
 
   FillLists();
 
-  field3c = -1;
-  accumulatedUnmetNeed3e = 0;
+  railheadTargetTile = -1;
+  accumulatedUnmetNeed = 0;
 
   for (short i = 0; i < 23; ++i) {
     orderTypeTableFC[i] = 0;
-    orderTypeTable12A[i] = 0;
-    orderTypeTable158[i] = 0;
+    exteriorNeedByType[i] = 0;
+    historicalNeedByType[i] = 0;
   }
   for (short j = 0; j < 61; ++j) {
-    orderMetricTable40[j] = 0;
+    orderMetricTable[j] = 0;
   }
   for (short k = 0; k < 16; ++k) {
     orderShortTableBA[k] = 0;
@@ -165,7 +159,7 @@ void TCityInteriorMinister::InitializeCityInteriorState(TGreatPower* owner) {
   deferredLaborShortfall = 0;
   temporarilyReservedShipArms = 0;
 
-  list190 = new TLongintList();
+  productionRequests = new TLongintList();
 
   cityPolicyFuzzySet = new TFuzzySet();
   cityPolicyFuzzySet->IFuzzySet();
@@ -179,43 +173,43 @@ void TCityInteriorMinister::InitializeCityInteriorState(TGreatPower* owner) {
 
 // FUNCTION: IMPERIALISM 0x004becd0
 void TCityInteriorMinister::Free() {
-  if (list28 != 0) {
-    list28->Free();
+  if (manufacturingPriority != 0) {
+    manufacturingPriority->Free();
   }
-  list28 = 0;
-  if (list2c != 0) {
-    list2c->Free();
+  manufacturingPriority = 0;
+  if (buildingUpgradePriority != 0) {
+    buildingUpgradePriority->Free();
   }
-  list2c = 0;
+  buildingUpgradePriority = 0;
   if (cityPolicyFuzzySet != 0) {
     cityPolicyFuzzySet->Free();
   }
   if (orderList != 0) {
-    orderList->FreePayloadsAndDestroy();
+    orderList->FreeList();
   }
-  if (list190 != 0) {
-    list190->Free();
+  if (productionRequests != 0) {
+    productionRequests->Free();
   }
-  list190 = 0;
+  productionRequests = 0;
   TMinister::Free();
 }
 
 // FUNCTION: IMPERIALISM 0x004bed60
 void TCityInteriorMinister::FillLists() {
-  list28->InsertLast(16);
-  list28->InsertLast(15);
-  list28->InsertLast(13);
-  list28->InsertLast(9);
-  list28->InsertLast(11);
-  list28->InsertLast(8);
+  manufacturingPriority->InsertLast(16);
+  manufacturingPriority->InsertLast(15);
+  manufacturingPriority->InsertLast(13);
+  manufacturingPriority->InsertLast(9);
+  manufacturingPriority->InsertLast(11);
+  manufacturingPriority->InsertLast(8);
 
-  list2c->InsertLast(2);
-  list2c->InsertLast(4);
-  list2c->InsertLast(0);
-  list2c->InsertLast(3);
-  list2c->InsertLast(5);
-  list2c->InsertLast(1);
-  list2c->InsertLast(6);
+  buildingUpgradePriority->InsertLast(2);
+  buildingUpgradePriority->InsertLast(4);
+  buildingUpgradePriority->InsertLast(0);
+  buildingUpgradePriority->InsertLast(3);
+  buildingUpgradePriority->InsertLast(5);
+  buildingUpgradePriority->InsertLast(1);
+  buildingUpgradePriority->InsertLast(6);
 }
 
 // FUNCTION: IMPERIALISM 0x004bee20
@@ -224,10 +218,10 @@ short TCityInteriorMinister::GetRankingCriterionForGP(short nationSlot) {
   TCity* capital = g_apNationStates[nationSlot] != 0 ? g_apNationStates[nationSlot]->city : 0;
   if (capital != 0) {
     for (short buildingSlot = 0; buildingSlot < 7; ++buildingSlot) {
-      ranking = static_cast<short>(ranking + capital->GetBuildingType(buildingSlot));
+      ranking += capital->GetBuildingType(buildingSlot);
     }
     if (g_apNationStates[nationSlot] != 0) {
-      return static_cast<short>(ranking + g_apNationStates[nationSlot]->transportCapacity);
+      return ranking + g_apNationStates[nationSlot]->transportCapacity;
     }
   }
   return ranking;
@@ -235,14 +229,14 @@ short TCityInteriorMinister::GetRankingCriterionForGP(short nationSlot) {
 
 // FUNCTION: IMPERIALISM 0x004beeb0
 void TCityInteriorMinister::PleaseBuildShip(short orderKind) {
-  if (pendingShipType32 == 0) {
-    pendingShipType32 = static_cast<short>((orderKind == 2) + 1);
+  if (pendingShipType == 0) {
+    pendingShipType = static_cast<short>((orderKind == 2) + 1);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004beee0
 void TCityInteriorMinister::IndustryOrder(short industrySlot) {
-  list190->InsertLast(static_cast<long>(industrySlot) + 30);
+  productionRequests->InsertLast(static_cast<long>(industrySlot) + 30);
 }
 
 // FUNCTION: IMPERIALISM 0x004bef10
@@ -252,67 +246,61 @@ void TCityInteriorMinister::PleaseBuildCivilian(short commandIndex) {
 
 // FUNCTION: IMPERIALISM 0x004bef30
 void TCityInteriorMinister::PleaseBuildLandUnit(short unitType) {
-  list190->InsertLast(unitType);
+  productionRequests->InsertLast(unitType);
 }
 
 // FUNCTION: IMPERIALISM 0x004bef60
 void TCityInteriorMinister::WriteTo(TStream* stream) {
-  TMinister::WriteTo(stream);
-  stream->WriteBytes(&field10, 2);
-  stream->WriteBytes(&field12, 2);
-  stream->WriteBytes(&capabilityFlag14, 2);
-  stream->WriteBytes(&capabilityFlag16, 2);
-  WriteShortArrayElems(stream, persistedReservedTable, 7);
+  TInteriorMinister::WriteTo(stream);
   stream->WriteBytes(&nextProductionBuildingOrdinal, 2);
-  stream->WriteBytes(&pendingShipType32, 2);
+  stream->WriteBytes(&pendingShipType, 2);
   stream->WriteBytes(&field34, 2);
   stream->WriteBytes(&pendingRecruitmentCommandIndex, 2);
   stream->WriteBytes(&pendingUnitCommandIndex, 2);
   stream->WriteBytes(&resource15ProductionPercent, 2);
-  stream->WriteBytes(&field3c, 2);
-  stream->WriteBytes(&accumulatedUnmetNeed3e, 2);
-  WriteShortArrayElems(stream, orderMetricTable40, 61);
+  stream->WriteBytes(&railheadTargetTile, 2);
+  stream->WriteBytes(&accumulatedUnmetNeed, 2);
+  WriteShortArrayElems(stream, orderMetricTable, 61);
   stream->WriteBytes(&deferredLaborShortfall, 2);
   WriteShortArrayElems(stream, orderShortTableDC, 16);
   WriteShortArrayElems(stream, orderTypeTableFC, 23);
-  WriteShortArrayElems(stream, orderTypeTable12A, 23);
-  WriteShortArrayElems(stream, orderTypeTable158, 23);
+  WriteShortArrayElems(stream, exteriorNeedByType, 23);
+  WriteShortArrayElems(stream, historicalNeedByType, 23);
   stream->WriteBytes(&temporarilyReservedShipArms, 2);
 
   {
-    list28->NoOpWriteTo(stream);
-    int entryCount = list28->GetSize();
+    manufacturingPriority->NoOpWriteTo(stream);
+    int entryCount = manufacturingPriority->GetSize();
     stream->WriteBytes(&entryCount, 4);
     for (int ordinal = 1; ordinal <= entryCount; ++ordinal) {
-      int entryValue = list28->At(ordinal);
+      int entryValue = manufacturingPriority->At(ordinal);
       stream->WriteBytes(&entryValue, 4);
     }
   }
 
   {
-    list2c->NoOpWriteTo(stream);
-    int entryCount = list2c->GetSize();
+    buildingUpgradePriority->NoOpWriteTo(stream);
+    int entryCount = buildingUpgradePriority->GetSize();
     stream->WriteBytes(&entryCount, 4);
     for (int ordinal = 1; ordinal <= entryCount; ++ordinal) {
-      int entryValue = list2c->At(ordinal);
+      int entryValue = buildingUpgradePriority->At(ordinal);
       stream->WriteBytes(&entryValue, 4);
     }
   }
 
   {
-    list190->NoOpWriteTo(stream);
-    int entryCount = list190->GetSize();
+    productionRequests->NoOpWriteTo(stream);
+    int entryCount = productionRequests->GetSize();
     stream->WriteBytes(&entryCount, 4);
     for (int ordinal = 1; ordinal <= entryCount; ++ordinal) {
-      int entryValue = list190->At(ordinal);
+      int entryValue = productionRequests->At(ordinal);
       stream->WriteBytes(&entryValue, 4);
     }
   }
 
   {
-    short* demandCursor = civilianOrderDemandByResourceType194;
-    int remaining = 23;
-    do {
+    short* demandCursor = civilianOrderDemandByResourceType;
+    for (int remaining = 0; remaining < 23; ++remaining) {
       short element = *demandCursor;
       unsigned char* elementBytes = static_cast<unsigned char*>(static_cast<void*>(&element));
       unsigned char low = elementBytes[0];
@@ -320,8 +308,7 @@ void TCityInteriorMinister::WriteTo(TStream* stream) {
       elementBytes[1] = low;
       stream->WriteBytes(&element, 2);
       ++demandCursor;
-      --remaining;
-    } while (remaining != 0);
+    }
   }
 }
 
@@ -335,77 +322,76 @@ void TCityInteriorMinister::ReadFrom(TStream* stream) {
   }
 
   TMinister::ReadFrom(stream);
-  stream->ReadBytes(&field10, 2);
+  stream->ReadBytes(&needTargetCursor, 2);
   stream->ReadBytes(&field12, 2);
   stream->ReadBytes(&capabilityFlag14, 2);
   stream->ReadBytes(&capabilityFlag16, 2);
   stream->ReadBytes(persistedReservedTable, sizeof(persistedReservedTable));
   SwapShortArrayBytes(persistedReservedTable, 7);
   stream->ReadBytes(&nextProductionBuildingOrdinal, 2);
-  stream->ReadBytes(&pendingShipType32, 2);
+  stream->ReadBytes(&pendingShipType, 2);
   stream->ReadBytes(&field34, 2);
   stream->ReadBytes(&pendingRecruitmentCommandIndex, 2);
   stream->ReadBytes(&pendingUnitCommandIndex, 2);
   stream->ReadBytes(&resource15ProductionPercent, 2);
-  stream->ReadBytes(&field3c, 2);
-  stream->ReadBytes(&accumulatedUnmetNeed3e, 2);
-  stream->ReadBytes(orderMetricTable40, metricCount * 2);
-  SwapShortArrayBytes(orderMetricTable40, metricCount);
+  stream->ReadBytes(&railheadTargetTile, 2);
+  stream->ReadBytes(&accumulatedUnmetNeed, 2);
+  stream->ReadBytes(orderMetricTable, metricCount * 2);
+  SwapShortArrayBytes(orderMetricTable, metricCount);
   stream->ReadBytes(&deferredLaborShortfall, 2);
   stream->ReadBytes(orderShortTableDC, shortTableCount * 2);
   SwapShortArrayBytes(orderShortTableDC, shortTableCount);
   stream->ReadBytes(orderTypeTableFC, sizeof(orderTypeTableFC));
   SwapShortArrayBytes(orderTypeTableFC, 23);
-  stream->ReadBytes(orderTypeTable12A, sizeof(orderTypeTable12A));
-  SwapShortArrayBytes(orderTypeTable12A, 23);
-  stream->ReadBytes(orderTypeTable158, sizeof(orderTypeTable158));
-  SwapShortArrayBytes(orderTypeTable158, 23);
+  stream->ReadBytes(exteriorNeedByType, sizeof(exteriorNeedByType));
+  SwapShortArrayBytes(exteriorNeedByType, 23);
+  stream->ReadBytes(historicalNeedByType, sizeof(historicalNeedByType));
+  SwapShortArrayBytes(historicalNeedByType, 23);
   stream->ReadBytes(&temporarilyReservedShipArms, 2);
   {
-    if (list28->GetSize() != 0) {
-      list28->RemoveAll();
+    if (manufacturingPriority->GetSize() != 0) {
+      manufacturingPriority->RemoveAll();
     }
-    list28->NoOpReadFrom(stream);
+    manufacturingPriority->NoOpReadFrom(stream);
     int entryCount;
     stream->ReadBytes(&entryCount, 4);
     for (int ordinal = 1; ordinal <= entryCount; ++ordinal) {
       int entryValue;
       stream->ReadBytes(&entryValue, 4);
-      list28->InsertLast(entryValue);
+      manufacturingPriority->InsertLast(entryValue);
     }
   }
 
   {
-    if (list2c->GetSize() != 0) {
-      list2c->RemoveAll();
+    if (buildingUpgradePriority->GetSize() != 0) {
+      buildingUpgradePriority->RemoveAll();
     }
-    list2c->NoOpReadFrom(stream);
+    buildingUpgradePriority->NoOpReadFrom(stream);
     int entryCount;
     stream->ReadBytes(&entryCount, 4);
     for (int ordinal = 1; ordinal <= entryCount; ++ordinal) {
       int entryValue;
       stream->ReadBytes(&entryValue, 4);
-      list2c->InsertLast(entryValue);
+      buildingUpgradePriority->InsertLast(entryValue);
     }
   }
 
   {
-    if (list190->GetSize() != 0) {
-      list190->RemoveAll();
+    if (productionRequests->GetSize() != 0) {
+      productionRequests->RemoveAll();
     }
-    list190->NoOpReadFrom(stream);
+    productionRequests->NoOpReadFrom(stream);
     int entryCount;
     stream->ReadBytes(&entryCount, 4);
     for (int ordinal = 1; ordinal <= entryCount; ++ordinal) {
       int entryValue;
       stream->ReadBytes(&entryValue, 4);
-      list190->InsertLast(entryValue);
+      productionRequests->InsertLast(entryValue);
     }
   }
   if (g_nSaveFormatVersion > 0x13) {
-    stream->ReadBytes(civilianOrderDemandByResourceType194,
-                      sizeof(civilianOrderDemandByResourceType194));
-    SwapShortArrayBytes(civilianOrderDemandByResourceType194, 23);
+    stream->ReadBytes(civilianOrderDemandByResourceType, sizeof(civilianOrderDemandByResourceType));
+    SwapShortArrayBytes(civilianOrderDemandByResourceType, 23);
   }
 }
 
@@ -427,16 +413,16 @@ void TCityInteriorMinister::FillOrders() {
 
   for (short orderSlot = 7; orderSlot < 61; ++orderSlot) {
     if (city->orderSlots[orderSlot] != 0) {
-      static_cast<TProductionOrder*>(city->orderSlots[orderSlot])->SetQuantity(0);
+      city->orderSlots[orderSlot]->SetQuantity(0);
     }
   }
 
-  ProcessCityOrderStateTickAndApplyCapabilitySelection();
+  ProcessCityOrders();
   RebalanceCitySupportAndLaborAllocations();
   ChooseAndMarkNextCityProductionCommand();
-  ComputeCityProductionCommandLimitsFromBuildingOutputs();
-  RebuildCityOrderCommandAvailabilityAndPriorityCycle();
-  FillRemainingNeedCapacityAndReducePowerPlantOrder();
+  ComputeProductionLimits();
+  RebuildOrderCycle();
+  FillRemainingCapacity();
 
   memset(orderShortTableBA, 0, sizeof(orderShortTableBA));
   for (short itemSlot = 0; itemSlot < 23; ++itemSlot) {
@@ -455,13 +441,13 @@ void TCityInteriorMinister::FillOrders() {
 
 // FUNCTION: IMPERIALISM 0x004bf8a0
 void TCityInteriorMinister::DetermineTradeBid(TCity* city) {
-  if (orderMetricTable40[0] != 0 || orderMetricTable40[1] != 0) {
+  if (orderMetricTable[0] != 0 || orderMetricTable[1] != 0) {
     bool roll = (rand() % 100) >= 75;
     greatPower->foreignMinister->PleaseBuy(0, roll);
   }
 
   for (short i = 2; i <= 6; ++i) {
-    short delta = orderMetricTable40[i];
+    short delta = orderMetricTable[i];
     if (delta != 0) {
       greatPower->foreignMinister->PleaseBuy(i, delta);
     }
@@ -477,10 +463,10 @@ void TCityInteriorMinister::DetermineTradeBid(TCity* city) {
   if (localB != 0 || localA != 0) {
     resultCode = 7;
     magnitude = static_cast<short>(localA + localB);
-  } else if (city->cityStockSteel == 0) {
+  } else if (city->stockByType[kResourceSteel] == 0) {
     resultCode = 11;
     magnitude = 4;
-  } else if (city->cityStockLumber == 0) {
+  } else if (city->stockByType[kResourceLumber] == 0) {
     resultCode = 9;
     magnitude = 4;
   } else {
@@ -488,9 +474,9 @@ void TCityInteriorMinister::DetermineTradeBid(TCity* city) {
     magnitude = 0;
 
     short popHalfNeed = city->productionSummary->populationCount / 2;
-    if (city->cityStockCannedFoodC4 < popHalfNeed) {
+    if (city->stockByType[kResourceFood] < popHalfNeed) {
       resultCode = 7;
-      magnitude = city->productionSummary->populationCount - city->cityStockCannedFoodC4;
+      magnitude = city->productionSummary->populationCount - city->stockByType[kResourceFood];
       if (magnitude > 6) {
         magnitude = 6;
       }
@@ -504,20 +490,20 @@ void TCityInteriorMinister::DetermineTradeBid(TCity* city) {
 
 // FUNCTION: IMPERIALISM 0x004bfa50
 void TCityInteriorMinister::IssueBasicOrders(TCity* city, TTaskList* commandQueue) {
-  if (city->lowProductionFlag != 0 && city->lowStockFlag == 0) {
+  if (city->lowProductionFlag && !city->lowStockFlag) {
     TrainingMode(city, commandQueue);
-  } else if (city->lowProductionFlag == 0 && city->lowStockFlag != 0) {
+  } else if (!city->lowProductionFlag && city->lowStockFlag) {
     IncreaseCapacityMode(city, commandQueue);
   }
 
-  if (accumulatedUnmetNeed3e != 0) {
+  if (accumulatedUnmetNeed != 0) {
     IncreaseRailCapacityMode(city, commandQueue);
   }
-  if (pendingShipType32 != 0) {
+  if (pendingShipType != 0) {
     BuildMerchantShipMode(city, commandQueue);
   }
   if (pendingRecruitmentCommandIndex > -1) {
-    QueuePendingRecruitmentProductionCommand(city, commandQueue);
+    QueueRecruitment(city, commandQueue);
   }
   if (pendingUnitCommandIndex > -1) {
     QueuePendingUnitProductionCommand(city, commandQueue);
@@ -531,56 +517,59 @@ void TCityInteriorMinister::OverstockCheck(TCity* city, TTaskList* commandQueue)
   short amount;
   TCityTask* task;
 
-  if (city->cityStockCotton > 14 || city->cityStockWool > 14) {
-    amount = static_cast<short>(
-        (greatPower->needCurrentByType[1] + greatPower->needCurrentByType[0]) / 2 -
-        city->GetBuildingType(0));
-    if (amount > 0 && commandQueue->ContainsTask(0x35) == 0) {
+  if (city->stockByType[kResourceCotton] > 14 || city->stockByType[kResourceWool] > 14) {
+    amount = static_cast<short>((greatPower->needCurrentByType[kResourceWool] +
+                                 greatPower->needCurrentByType[kResourceCotton]) /
+                                    2 -
+                                city->GetBuildingType(0));
+    if (amount > 0 && !commandQueue->ContainsTask(0x35)) {
       task = new TCityTask();
       task->ICityTask(0x35, city, amount);
       commandQueue->AddTask(task);
     }
   }
 
-  if (city->cityStockCoal > 14 && city->cityStockIron > 14) {
-    amount = static_cast<short>(greatPower->needCurrentByType[3] - city->GetBuildingType(2));
-    if (amount > 0 && commandQueue->ContainsTask(0x37) == 0) {
+  if (city->stockByType[kResourceCoal] > 14 && city->stockByType[kResourceIron] > 14) {
+    amount =
+        static_cast<short>(greatPower->needCurrentByType[kResourceCoal] - city->GetBuildingType(2));
+    if (amount > 0 && !commandQueue->ContainsTask(0x37)) {
       task = new TCityTask();
       task->ICityTask(0x37, city, amount);
       commandQueue->AddTask(task);
     }
   }
 
-  if (city->cityStockTimber > 14) {
-    amount = static_cast<short>(greatPower->needCurrentByType[2] / 2 - city->GetBuildingType(4));
-    if (amount > 0 && commandQueue->ContainsTask(0x39) == 0) {
+  if (city->stockByType[kResourceTimber] > 14) {
+    amount = static_cast<short>(greatPower->needCurrentByType[kResourceTimber] / 2 -
+                                city->GetBuildingType(4));
+    if (amount > 0 && !commandQueue->ContainsTask(0x39)) {
       task = new TCityTask();
       task->ICityTask(0x39, city, amount);
       commandQueue->AddTask(task);
     }
   }
 
-  if (city->cityStockFabricC6 > 14) {
+  if (city->stockByType[kResourceFabric] > 14) {
     amount = static_cast<short>(city->GetBuildingType(0) / 2 - city->GetBuildingType(1));
-    if (amount > 0 && commandQueue->ContainsTask(0x36) == 0) {
+    if (amount > 0 && !commandQueue->ContainsTask(0x36)) {
       task = new TCityTask();
       task->ICityTask(0x36, city, amount);
       commandQueue->AddTask(task);
     }
   }
 
-  if (city->cityStockSteel > 14) {
+  if (city->stockByType[kResourceSteel] > 14) {
     amount = static_cast<short>(city->GetBuildingType(2) / 2 - city->GetBuildingType(3));
-    if (amount > 0 && commandQueue->ContainsTask(0x38) == 0) {
+    if (amount > 0 && !commandQueue->ContainsTask(0x38)) {
       task = new TCityTask();
       task->ICityTask(0x38, city, amount);
       commandQueue->AddTask(task);
     }
   }
 
-  if (city->cityStockLumber > 14) {
+  if (city->stockByType[kResourceLumber] > 14) {
     amount = static_cast<short>(city->GetBuildingType(4) / 2 - city->GetBuildingType(5));
-    if (amount > 0 && commandQueue->ContainsTask(0x3a) == 0) {
+    if (amount > 0 && !commandQueue->ContainsTask(0x3a)) {
       task = new TCityTask();
       task->ICityTask(0x3a, city, amount);
       commandQueue->AddTask(task);
@@ -594,7 +583,7 @@ void TCityInteriorMinister::NoOpProductionCommandHook24(int, int) {}
 // FUNCTION: IMPERIALISM 0x004bff80
 void TCityInteriorMinister::IncreaseRailCapacityMode(TCity* city, TTaskList* commandQueue) {
   short needCap = greatPower != 0 ? greatPower->transportCapacity : 0;
-  if (commandQueue->ContainsTask(0x33) != 0) {
+  if (commandQueue->ContainsTask(0x33)) {
     return;
   }
 
@@ -604,7 +593,7 @@ void TCityInteriorMinister::IncreaseRailCapacityMode(TCity* city, TTaskList* com
         static_cast<short>(totalCurrentNeed + greatPower->needCurrentByType[resource]);
   }
 
-  short amount = accumulatedUnmetNeed3e;
+  short amount = accumulatedUnmetNeed;
   if (needCap + amount > totalCurrentNeed) {
     amount = static_cast<short>(totalCurrentNeed - needCap);
   }
@@ -622,16 +611,16 @@ void TCityInteriorMinister::IncreaseCapacityMode(TCity* city, TTaskList* command
     totalProduction =
         static_cast<short>(totalProduction + city->GetBuildingType(initialBuildingSlot));
   }
-  short commandBudget = static_cast<short>(totalProduction * 20 / 100);
+  short commandBudget = totalProduction * 20 / 100;
   if (commandBudget < 2) {
     commandBudget = 2;
   }
 
   short selectedOrdinal = nextProductionBuildingOrdinal;
-  short lastOrdinal = static_cast<short>(list2c->GetSize());
+  short lastOrdinal = buildingUpgradePriority->GetSize();
   short commandCounts[7] = {0, 0, 0, 0, 0, 0, 0};
   while (commandBudget != 0) {
-    short selectedBuildingSlot = static_cast<short>(list2c->At(selectedOrdinal));
+    short selectedBuildingSlot = static_cast<short>(buildingUpgradePriority->At(selectedOrdinal));
     bool qualifies = false;
     if (selectedBuildingSlot == 0 || selectedBuildingSlot == 2 || selectedBuildingSlot == 4) {
       qualifies = true;
@@ -665,9 +654,9 @@ void TCityInteriorMinister::IncreaseCapacityMode(TCity* city, TTaskList* command
 // FUNCTION: IMPERIALISM 0x004c02c0
 void TCityInteriorMinister::TrainingMode(TCity* city, TTaskList* commandQueue) {
   TLaborPool* labor = city->productionSummary->baselineSlots;
-  short mediumSkill = labor->mediumSkillCount06;
-  short lowSkill = labor->lowSkillCount04;
-  short highSkill = labor->highSkillCount08;
+  short mediumSkill = labor->mediumSkillCount;
+  short lowSkill = labor->lowSkillCount;
+  short highSkill = labor->highSkillCount;
 
   for (int ordinal = 1; ordinal <= commandQueue->GetCount(); ++ordinal) {
     TTask* task = static_cast<TTask*>(commandQueue->GetEntryByOrdinal(ordinal));
@@ -676,8 +665,8 @@ void TCityInteriorMinister::TrainingMode(TCity* city, TTaskList* commandQueue) {
     }
   }
 
-  short supportCycle = static_cast<short>((mediumSkill + highSkill) % 10);
-  short amount = static_cast<short>((lowSkill + mediumSkill + highSkill) * 20 / 100);
+  short supportCycle = (mediumSkill + highSkill) % 10;
+  short amount = (lowSkill + mediumSkill + highSkill) * 20 / 100;
   if (amount < 1) {
     amount = 1;
   }
@@ -708,7 +697,7 @@ void TCityInteriorMinister::TrainingMode(TCity* city, TTaskList* commandQueue) {
 
 // FUNCTION: IMPERIALISM 0x004c04e0
 void TCityInteriorMinister::LandUnitMode(TCity* city, TTaskList* commandQueue) {
-  short command = static_cast<short>(rand() % 4 + 0x19);
+  short command = rand() % 4 + 0x19;
   TCityTask* task = new TCityTask();
   task->ICityTask(command, city, 1);
   commandQueue->AddTask(task);
@@ -724,15 +713,14 @@ void TCityInteriorMinister::BuildMerchantShipMode(TCity* city, TTaskList* comman
   }
 
   TShipBuildingTask* task = new TShipBuildingTask();
-  task->IShipBuildingTask(0x2b, city, pendingShipType32);
+  task->IShipBuildingTask(0x2b, city, pendingShipType);
   commandQueue->AddTask(task);
-  pendingShipType32 = 0;
+  pendingShipType = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x004c0690
-void TCityInteriorMinister::QueuePendingRecruitmentProductionCommand(TCity* city,
-                                                                     TTaskList* commandQueue) {
-  short command = static_cast<short>(pendingRecruitmentCommandIndex + 0x22);
+void TCityInteriorMinister::QueueRecruitment(TCity* city, TTaskList* commandQueue) {
+  short command = pendingRecruitmentCommandIndex + 0x22;
   TCityTask* task = new TCityTask();
   task->ICityTask(command, city, 1);
   commandQueue->AddTask(task);
@@ -742,7 +730,7 @@ void TCityInteriorMinister::QueuePendingRecruitmentProductionCommand(TCity* city
 // FUNCTION: IMPERIALISM 0x004c0730
 void TCityInteriorMinister::QueuePendingUnitProductionCommand(TCity* city,
                                                               TTaskList* commandQueue) {
-  short command = static_cast<short>(pendingUnitCommandIndex + 0x19);
+  short command = pendingUnitCommandIndex + 0x19;
   TCityTask* task = new TCityTask();
   task->ICityTask(command, city, 1);
   commandQueue->AddTask(task);
@@ -750,13 +738,13 @@ void TCityInteriorMinister::QueuePendingUnitProductionCommand(TCity* city,
 }
 
 // FUNCTION: IMPERIALISM 0x004c07d0
-void TCityInteriorMinister::DistributeCityProductionAcrossOrderTemplatesAndBackfillDeficits(
-    TCity* city) {
-  accumulatedUnmetNeed3e = 0;
+void TCityInteriorMinister::DistributeProduction(TCity* city) {
+  accumulatedUnmetNeed = 0;
 
   int orderOrdinal = 1;
-  while (city->productionSummary->strength > 1 && orderOrdinal <= list28->GetSize()) {
-    short orderSlot = static_cast<short>(list28->At(orderOrdinal));
+  while (city->productionSummary->strength > 1 &&
+         orderOrdinal <= manufacturingPriority->GetSize()) {
+    short orderSlot = static_cast<short>(manufacturingPriority->At(orderOrdinal));
     TItemOrder* order = static_cast<TItemOrder*>(city->orderSlots[orderSlot]);
     order->AssertValid();
 
@@ -774,7 +762,7 @@ void TCityInteriorMinister::DistributeCityProductionAcrossOrderTemplatesAndBackf
           short requested = orderSheet.ForResourceCode(countedResource);
           if (requested != 0) {
             ++resourceCount;
-            totalRequested = static_cast<short>(totalRequested + requested);
+            totalRequested += requested;
           }
         }
 
@@ -783,14 +771,14 @@ void TCityInteriorMinister::DistributeCityProductionAcrossOrderTemplatesAndBackf
         if (needHeadroom < totalRequested) {
           totalRequested = needHeadroom;
         }
-        short transportShare = static_cast<short>(totalRequested / resourceCount);
+        short transportShare = totalRequested / resourceCount;
 
         for (short requestedResource = 0; requestedResource < kResourceKindCount;
              ++requestedResource) {
           short requested = orderSheet.ForResourceCode(requestedResource);
           if (requested != 0) {
             short transported = city->DirectTransport(requestedResource, transportShare);
-            short deficit = static_cast<short>(requested - transported);
+            short deficit = requested - transported;
             if (deficit > 0) {
               city->AddTransportRequest(requestedResource, deficit);
               short availableNeed =
@@ -803,8 +791,7 @@ void TCityInteriorMinister::DistributeCityProductionAcrossOrderTemplatesAndBackf
                   countedDeficit = deficit;
                 }
                 if (countedDeficit > 0) {
-                  accumulatedUnmetNeed3e =
-                      static_cast<short>(accumulatedUnmetNeed3e + countedDeficit);
+                  accumulatedUnmetNeed = static_cast<short>(accumulatedUnmetNeed + countedDeficit);
                 }
                 if (countedDeficit < deficit) {
                   ++city->unmetResourceRetryCount[requestedResource];
@@ -840,7 +827,7 @@ void TCityInteriorMinister::DistributeCityProductionAcrossOrderTemplatesAndBackf
                                  greatPower->needCurrentByType[secondaryResource] -
                                  greatPower->needTargetByType[secondaryResource]);
           if (availableNeed > 0) {
-            accumulatedUnmetNeed3e = static_cast<short>(accumulatedUnmetNeed3e + availableNeed);
+            accumulatedUnmetNeed = static_cast<short>(accumulatedUnmetNeed + availableNeed);
           }
           if (availableNeed < requested) {
             ++city->unmetResourceRetryCount[1];
@@ -860,13 +847,13 @@ void TCityInteriorMinister::DistributeCityProductionAcrossOrderTemplatesAndBackf
 
   short needHeadroom =
       static_cast<short>(greatPower->transportCapacity - greatPower->reservedTransportCapacity);
-  if (city->cityStockHorses < 5) {
-    needHeadroom = static_cast<short>(needHeadroom -
-                                      city->DirectTransport(5, greatPower->needCurrentByType[5]));
+  if (city->stockByType[kResourceHorses] < 5) {
+    needHeadroom = static_cast<short>(
+        needHeadroom - city->DirectTransport(5, greatPower->needCurrentByType[kResourceHorses]));
   }
 
   short lateResourceTotal = 0;
-  for (short lateResource = 0x11; lateResource <= 0x14; ++lateResource) {
+  for (short lateResource = 0x11; lateResource <= 20; ++lateResource) {
     short available = static_cast<short>(greatPower->needCurrentByType[lateResource] -
                                          greatPower->needTargetByType[lateResource]);
     if (lateResourceTotal + available > 20) {
@@ -881,8 +868,9 @@ void TCityInteriorMinister::DistributeCityProductionAcrossOrderTemplatesAndBackf
   short previousHeadroom = 0;
   while (needHeadroom > 0 && previousHeadroom != needHeadroom) {
     previousHeadroom = needHeadroom;
-    for (int ordinal = 1; ordinal <= list28->GetSize() && needHeadroom != 0; ++ordinal) {
-      short orderSlot = static_cast<short>(list28->At(ordinal));
+    for (int ordinal = 1; ordinal <= manufacturingPriority->GetSize() && needHeadroom != 0;
+         ++ordinal) {
+      short orderSlot = static_cast<short>(manufacturingPriority->At(ordinal));
       TItemOrder* order = static_cast<TItemOrder*>(city->orderSlots[orderSlot]);
       order->AssertValid();
       OrderSheet orderSheet;
@@ -899,27 +887,25 @@ void TCityInteriorMinister::DistributeCityProductionAcrossOrderTemplatesAndBackf
   while (needHeadroom > 0 && previousHeadroom != needHeadroom) {
     previousHeadroom = needHeadroom;
     for (short fallbackResource = 0; fallbackResource < kResourceKindCount; ++fallbackResource) {
-      needHeadroom = static_cast<short>(needHeadroom - city->DirectTransport(fallbackResource, 1));
+      needHeadroom -= city->DirectTransport(fallbackResource, 1);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004c0d90
 void TCityInteriorMinister::MakeNewCity(TCity* city) {
-  (void)city;
   if (greatPower->diplomacyEligibility == 0) {
-    greatPower->treasuryValue10 = 10000;
-    orderMetricTable40[53] = 2;
-    orderMetricTable40[55] = 2;
-    orderMetricTable40[57] = 2;
-    orderMetricTable40[54] = 1;
+    greatPower->treasuryValue = 10000;
+    orderMetricTable[53] = 2;
+    orderMetricTable[55] = 2;
+    orderMetricTable[57] = 2;
+    orderMetricTable[54] = 1;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004c0de0
-short TCityInteriorMinister::AttemptTransport(short resourceType,
-                                                                   short requestedAmount,
-                                                                   short allocationLimit) {
+short TCityInteriorMinister::AttemptTransport(short resourceType, short requestedAmount,
+                                              short allocationLimit) {
   TGreatPower* owner = greatPower;
   short availableSurplus = static_cast<short>(owner->needCurrentByType[resourceType] -
                                               owner->needTargetByType[resourceType]);
@@ -936,8 +922,7 @@ short TCityInteriorMinister::AttemptTransport(short resourceType,
 }
 
 // FUNCTION: IMPERIALISM 0x004c0e50
-short TCityInteriorMinister::RebuildNeedTargetsAndQueueProductionShortfalls(
-    TCity* city, TTaskList* commandQueue) {
+short TCityInteriorMinister::DoTransport(TCity* city, TTaskList* commandQueue) {
   TGreatPower* owner = greatPower;
   short* citySummary = city->GetUnmetNeeds();
   short remainingNeedCapacity = owner != 0 ? owner->transportCapacity : 0;
@@ -946,9 +931,8 @@ short TCityInteriorMinister::RebuildNeedTargetsAndQueueProductionShortfalls(
     owner->UpdateNeedTargetAndAccumulateOverCap(resourceType, 0);
   }
 
-  short allocated =
-      AttemptTransport(17, citySummary[17], remainingNeedCapacity);
-  remainingNeedCapacity = static_cast<short>(remainingNeedCapacity - allocated);
+  short allocated = AttemptTransport(17, citySummary[17], remainingNeedCapacity);
+  remainingNeedCapacity -= allocated;
   if (allocated < citySummary[17]) {
     city->AddTransportRequest(17, static_cast<short>(citySummary[17] - allocated));
     if (remainingNeedCapacity != 0) {
@@ -957,7 +941,7 @@ short TCityInteriorMinister::RebuildNeedTargetsAndQueueProductionShortfalls(
   }
 
   allocated = AttemptTransport(18, citySummary[18], remainingNeedCapacity);
-  remainingNeedCapacity = static_cast<short>(remainingNeedCapacity - allocated);
+  remainingNeedCapacity -= allocated;
   if (allocated < citySummary[18]) {
     city->AddTransportRequest(18, static_cast<short>(citySummary[18] - allocated));
     if (remainingNeedCapacity != 0) {
@@ -966,15 +950,13 @@ short TCityInteriorMinister::RebuildNeedTargetsAndQueueProductionShortfalls(
   }
 
   short remainingIndustrialNeed = citySummary[20];
-  allocated =
-      AttemptTransport(20, remainingIndustrialNeed, remainingNeedCapacity);
-  remainingNeedCapacity = static_cast<short>(remainingNeedCapacity - allocated);
-  remainingIndustrialNeed = static_cast<short>(remainingIndustrialNeed - allocated);
-  allocated =
-      AttemptTransport(19, remainingIndustrialNeed, remainingNeedCapacity);
-  remainingNeedCapacity = static_cast<short>(remainingNeedCapacity - allocated);
+  allocated = AttemptTransport(20, remainingIndustrialNeed, remainingNeedCapacity);
+  remainingNeedCapacity -= allocated;
+  remainingIndustrialNeed -= allocated;
+  allocated = AttemptTransport(19, remainingIndustrialNeed, remainingNeedCapacity);
+  remainingNeedCapacity -= allocated;
   if (allocated < remainingIndustrialNeed) {
-    remainingIndustrialNeed = static_cast<short>(remainingIndustrialNeed - allocated);
+    remainingIndustrialNeed -= allocated;
     city->AddTransportRequest(20, remainingIndustrialNeed);
     if (remainingNeedCapacity != 0) {
       ++city->unmetResourceRetryCount[20];
@@ -983,41 +965,41 @@ short TCityInteriorMinister::RebuildNeedTargetsAndQueueProductionShortfalls(
 
   for (short inputResourceType = kResourceClothing; inputResourceType < kResourceManufacturedEnd;
        ++inputResourceType) {
-    short amount = city->CityStockByType(inputResourceType);
+    short amount = city->stockByType[inputResourceType];
     if (amount > citySummary[inputResourceType]) {
       amount = citySummary[inputResourceType];
     }
-    if (city->CityStockByType(inputResourceType) < citySummary[inputResourceType]) {
+    if (city->stockByType[inputResourceType] < citySummary[inputResourceType]) {
       TCityTask* task = new TCityTask();
       task->ICityTask(inputResourceType, city,
                       static_cast<short>(citySummary[inputResourceType] -
-                                         city->CityStockByType(inputResourceType)));
+                                         city->stockByType[inputResourceType]));
       commandQueue->AddTask(task);
     }
-    city->CityStockByType(inputResourceType) =
-        static_cast<short>(city->CityStockByType(inputResourceType) - amount);
+    city->stockByType[inputResourceType] =
+        static_cast<short>(city->stockByType[inputResourceType] - amount);
     city->VerifyStocks();
-    city->consumedProductionInputByType2a6[inputResourceType] = amount;
+    city->consumedProductionInputByType[inputResourceType] = amount;
   }
 
   int requestOrdinal = 1;
-  while (requestOrdinal <= city->eventQueue274->GetSize()) {
+  while (requestOrdinal <= city->eventQueue->GetSize()) {
     TCityTransportRequest* request = static_cast<TCityTransportRequest*>(
-        city->eventQueue274->GetPtrListEntryByOneBasedIndex(requestOrdinal));
-    allocated = AttemptTransport(
-        request->resourceType, request->requestedAmount, remainingNeedCapacity);
-    remainingNeedCapacity = static_cast<short>(remainingNeedCapacity - allocated);
+        city->eventQueue->GetPtrListEntryByOneBasedIndex(requestOrdinal));
+    allocated =
+        AttemptTransport(request->resourceType, request->requestedAmount, remainingNeedCapacity);
+    remainingNeedCapacity -= allocated;
     if (allocated < request->requestedAmount && remainingNeedCapacity > 0) {
       request->requestedAmount = static_cast<short>(request->requestedAmount - allocated);
       ++requestOrdinal;
     } else {
-      city->eventQueue274->RemovePtrListEntryByOneBasedIndexAndFree(requestOrdinal);
+      city->eventQueue->DeleteAt(requestOrdinal);
     }
   }
 
-  allocated = AttemptTransport(
-      kResourceGold, owner->needCurrentByType[kResourceGold], remainingNeedCapacity);
-  remainingNeedCapacity = static_cast<short>(remainingNeedCapacity - allocated);
+  allocated = AttemptTransport(kResourceGold, owner->needCurrentByType[kResourceGold],
+                               remainingNeedCapacity);
+  remainingNeedCapacity -= allocated;
   owner->AddCreatedItems();
   owner->reservedTransportCapacity =
       static_cast<short>(owner->transportCapacity - remainingNeedCapacity);
@@ -1026,18 +1008,18 @@ short TCityInteriorMinister::RebuildNeedTargetsAndQueueProductionShortfalls(
 }
 
 // FUNCTION: IMPERIALISM 0x004c11c0
-int TCityInteriorMinister::SelectBestSecondaryHomeTileByFrogCityScore() {
+int TCityInteriorMinister::SelectCitySite() {
   short nationSlot = greatPower->nationSlot;
   TTown* candidateTown = new TTown();
   candidateTown->ITown("Bleah", 0, true, nationSlot);
 
-  int bestScore = -1;
-  int bestTileIndex = -1;
+  short bestScore = -1;
+  short bestTileIndex = -1;
   int tileIndex = 0;
   do {
     TTerrainStateRecord* tile = &g_pGlobalMapState->terrainStateTable[tileIndex];
-    if (static_cast<short>(tile->ownerNationTag04) == nationSlot &&
-        g_pGlobalMapState->IsValidSecondaryNationHomeTileCandidate(static_cast<short>(tileIndex))) {
+    if (static_cast<short>(tile->ownerNationTag) == nationSlot &&
+        g_pGlobalMapState->IsValidSecondaryNationHomeTileCandidate(tileIndex)) {
       StrategicTerrainKind terrainKind = tile->GetTerrainKind();
       if (terrainKind == kStrategicTerrainPlains || terrainKind == kStrategicTerrainFarmland ||
           terrainKind == kStrategicTerrainForest || terrainKind == kStrategicTerrainDesert) {
@@ -1064,14 +1046,14 @@ int TCityInteriorMinister::SelectBestSecondaryHomeTileByFrogCityScore() {
           clampedFruitYield = fruitYield;
         }
 
-        short grainSurplus = static_cast<short>(grainYield - 6);
+        short grainSurplus = grainYield - 6;
         if (grainSurplus < 0) {
           grainSurplus = 0;
         } else if (grainSurplus > 3) {
           grainSurplus = 3;
         }
 
-        short fruitSurplus = static_cast<short>(fruitYield * 2 - 4);
+        short fruitSurplus = fruitYield * 2 - 4;
         if (fruitSurplus < 0) {
           fruitSurplus = 0;
         } else if (fruitSurplus > 4) {
@@ -1104,25 +1086,25 @@ int TCityInteriorMinister::SelectBestSecondaryHomeTileByFrogCityScore() {
                     candidateTown->resourceYieldByType[kResourceIron] + rawMaterialBonus +
                     clampedGrainYield * 1000 + clampedFruitYield * 1000 + grainSurplus +
                     fruitSurplus + foodYieldBonus;
-        if ((tile->activeFlags1c & 1) != 0) {
+        if ((tile->activeFlags & 1) != 0) {
           score = 32000;
         }
-        if (static_cast<short>(bestScore) < score) {
+        if (bestScore < score) {
           bestScore = score;
           bestTileIndex = tileIndex;
         }
       }
     }
     ++tileIndex;
-  } while (static_cast<short>(tileIndex) < 0x1950);
+  } while (static_cast<short>(tileIndex) < kStrategicTileCount);
 
   candidateTown->Free();
-  if (static_cast<short>(bestTileIndex) == -1) {
+  if (bestTileIndex == -1) {
     CString message;
     g_pSimMgr->GetString(0x2737, 0x35, &message);
     g_pViewMgr->ModalMessage(message, g_ptCityInteriorMinisterModalMessage, 2, 0);
   }
-  return static_cast<short>(bestTileIndex);
+  return bestTileIndex;
 }
 
 // FUNCTION: IMPERIALISM 0x004c1510
@@ -1133,30 +1115,30 @@ void TCityInteriorMinister::ProcessUnitOrders() {
   int ownedTileCount = 0;
   short nationSlot = greatPower->nationSlot;
   int tileIndex;
-  for (tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
-    if (g_pGlobalMapState->terrainStateTable[static_cast<short>(tileIndex)].ownerNationTag04 ==
+  for (tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
+    if (g_pGlobalMapState->terrainStateTable[static_cast<short>(tileIndex)].ownerNationTag ==
         nationSlot) {
       ++ownedTileCount;
     }
   }
 
   TShortintList ownedTiles(ownedTileCount);
-  for (tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
-    if (g_pGlobalMapState->terrainStateTable[static_cast<short>(tileIndex)].ownerNationTag04 ==
+  for (tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
+    if (g_pGlobalMapState->terrainStateTable[static_cast<short>(tileIndex)].ownerNationTag ==
         nationSlot) {
       ownedTiles.Add(static_cast<short>(tileIndex));
     }
   }
 
   char* primaryDistanceMap = CreateSeaDistanceMap(&ownedTiles);
-  char* secondaryDistanceMap = BuildFrogCityDistanceMapFromReachableSeaCandidates(&ownedTiles);
+  char* secondaryDistanceMap = CreateHarborDistanceMap(&ownedTiles);
   SeekResources(&ownedTiles, primaryDistanceMap);
-  if (field3c == -1) {
+  if (railheadTargetTile == -1) {
     SeekLostTowns(primaryDistanceMap, secondaryDistanceMap);
   }
 
   ResourceKindStorage selectedResourceKind = 0;
-  while (field3c == -1 && selectedResourceKind != kResourceKindNone) {
+  while (railheadTargetTile == -1 && selectedResourceKind != kResourceKindNone) {
     selectedResourceKind = kResourceKindNone;
     for (ResourceKindStorage resourceKind = 0; resourceKind < kResourceKindCount; ++resourceKind) {
       if (((resourceKind >= kResourceIndustrialRawFirst &&
@@ -1172,16 +1154,17 @@ void TCityInteriorMinister::ProcessUnitOrders() {
     if (selectedResourceKind != kResourceKindNone) {
       StartRailheadProject(selectedResourceKind, &ownedTiles, primaryDistanceMap,
                            secondaryDistanceMap);
-      if (field3c == -1) {
+      if (railheadTargetTile == -1) {
         orderTypeTableFC[selectedResourceKind] = 0;
       }
     }
   }
 
-  if (field3c == -1) {
+  if (railheadTargetTile == -1) {
     DispatchBuilders();
-  } else if (g_pGlobalMapState->terrainStateTable[field3c].ownerNationTag04 != nationSlot) {
-    field3c = -1;
+  } else if (g_pGlobalMapState->terrainStateTable[railheadTargetTile].ownerNationTag !=
+             nationSlot) {
+    railheadTargetTile = -1;
   } else {
     bool hasBuilderOrder = false;
     TUnit* availableBuilderOrder = 0;
@@ -1203,8 +1186,8 @@ void TCityInteriorMinister::ProcessUnitOrders() {
     }
   }
 
-  RebuildMapTileNeighborBucketsForInteriorMinister();
-  AutoAssignProspectingOrdersByTileHeuristics();
+  BucketWorkTiles();
+  ProspectAndDevelop();
   delete[] secondaryDistanceMap;
   delete[] primaryDistanceMap;
 }
@@ -1226,12 +1209,10 @@ void TCityInteriorMinister::DispatchBuilders() {
     int cityRecordIndex = ComputeBestNationTileDevelopmentScore(greatPower->nationSlot);
     if (cityRecordIndex != -1) {
       Province* cityRecord = &g_pGlobalMapState->cityScoreTable[cityRecordIndex];
-      short cityTileIndex = cityRecord->cityTileIndex04;
-      TCivUnit* tileOrder =
-          g_pGlobalMapState->terrainStateTable[cityTileIndex].firstCivilianOrder20;
+      short cityTileIndex = cityRecord->cityTileIndex;
+      TCivUnit* tileOrder = g_pGlobalMapState->terrainStateTable[cityTileIndex].firstCivilianOrder;
       if ((tileOrder == 0 || tileOrder == builderOrder) &&
-          g_awEngineerFortBuildCostByLevel[cityRecord->fortLevel03] <=
-              greatPower->treasuryValue10) {
+          g_awEngineerFortBuildCostByLevel[cityRecord->fortLevel] <= greatPower->treasuryValue) {
         builderOrder->MoveTo(cityTileIndex);
         builderOrder->SetOrders(kUnitOrderBuildFort, cityTileIndex);
       }
@@ -1240,8 +1221,8 @@ void TCityInteriorMinister::DispatchBuilders() {
 }
 
 // FUNCTION: IMPERIALISM 0x004c1ac0
-void TCityInteriorMinister::RebuildMapTileNeighborBucketsForInteriorMinister() {
-  RequestMissingCivilianOrderTypes();
+void TCityInteriorMinister::BucketWorkTiles() {
+  ShopForCivilians();
 
   TShortintList candidateTiles;
   TSortedList* towns = greatPower->townMarkerList;
@@ -1254,26 +1235,26 @@ void TCityInteriorMinister::RebuildMapTileNeighborBucketsForInteriorMinister() {
       short neighbor = TMapMgr::GetNeighborTileID(town->tileIndex, direction);
       if (neighbor != -1 &&
           g_pGlobalMapState->terrainStateTable[neighbor].regionSubtypeTag == regionSubtype &&
-          static_cast<short>(g_pGlobalMapState->terrainStateTable[neighbor].ownerNationTag04) ==
+          static_cast<short>(g_pGlobalMapState->terrainStateTable[neighbor].ownerNationTag) ==
               greatPower->nationSlot) {
         candidateTiles.Add(neighbor);
       }
     }
   }
 
-  if (field3c != -1) {
-    candidateTiles.Add(field3c);
+  if (railheadTargetTile != -1) {
+    candidateTiles.Add(railheadTargetTile);
     for (short direction = 0; direction < 6; ++direction) {
-      short neighbor = TMapMgr::GetNeighborTileID(field3c, direction);
+      short neighbor = TMapMgr::GetNeighborTileID(railheadTargetTile, direction);
       if (neighbor != -1 &&
-          static_cast<short>(g_pGlobalMapState->terrainStateTable[neighbor].ownerNationTag04) ==
+          static_cast<short>(g_pGlobalMapState->terrainStateTable[neighbor].ownerNationTag) ==
               greatPower->nationSlot) {
         candidateTiles.Add(neighbor);
       }
     }
   }
 
-  for (short tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
+  for (short tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     if (static_cast<short>(
             g_pGlobalMapState->terrainStateTable[tileIndex].secondaryOwnerNationTag) ==
         greatPower->nationSlot) {
@@ -1295,8 +1276,8 @@ void TCityInteriorMinister::RebuildMapTileNeighborBucketsForInteriorMinister() {
     for (int candidateOrdinal = 0; candidateOrdinal < candidateTiles.GetSize() && !assigned;
          ++candidateOrdinal) {
       short tileIndex = candidateTiles.GetAt(candidateOrdinal);
-      if (g_pGlobalMapState->HasCivilianUnitKindWithOrder(
-              tileIndex, order->orderType, EncodeUnitOrder(kUnitOrderDevelopResource))) {
+      if (g_pGlobalMapState->IsUnitPresentWithOrders(tileIndex, order->orderType,
+                                                     EncodeUnitOrder(kUnitOrderDevelopResource))) {
         continue;
       }
       TTerrainStateRecord* tile = &g_pGlobalMapState->terrainStateTable[tileIndex];
@@ -1308,11 +1289,10 @@ void TCityInteriorMinister::RebuildMapTileNeighborBucketsForInteriorMinister() {
         if (resourceType != -1 &&
             g_anResourceTypeRequiredOrderType[resourceType] == order->orderType &&
             (g_abResourceTypeAlwaysQualifies[resourceType] != 0 ||
-             static_cast<short>(tile->ownerNationTag04) == greatPower->nationSlot)) {
-          short availableClass = g_pGlobalMapState->GetMaxDevelopmentLevel(
-              tileIndex, useHighNibble, greatPower->nationSlot);
-          char currentClass =
-              g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(tileIndex, useHighNibble);
+             static_cast<short>(tile->ownerNationTag) == greatPower->nationSlot)) {
+          short availableClass = g_pGlobalMapState->GetMaxDevelopmentLevel(tileIndex, useHighNibble,
+                                                                           greatPower->nationSlot);
+          char currentClass = g_pGlobalMapState->GetDevelopmentLevel(tileIndex, useHighNibble);
           if (availableClass > currentClass) {
             order->MoveTo(tileIndex);
             order->SetOrders(kUnitOrderDevelopResource, tileIndex);
@@ -1327,7 +1307,7 @@ void TCityInteriorMinister::RebuildMapTileNeighborBucketsForInteriorMinister() {
 }
 
 // FUNCTION: IMPERIALISM 0x004c2010
-void TCityInteriorMinister::RequestMissingCivilianOrderTypes() {
+void TCityInteriorMinister::ShopForCivilians() {
   bool hasOrderType[9];
   memset(hasOrderType, 0, sizeof(hasOrderType));
   TSortedList* trackedOrders = greatPower->trackedObjectList;
@@ -1347,7 +1327,7 @@ void TCityInteriorMinister::RequestMissingCivilianOrderTypes() {
       bool needed = false;
       for (short resourceType = 0; resourceType < kResourceKindCount; ++resourceType) {
         if (g_anResourceTypeRequiredOrderType[resourceType] == unitKindStorage &&
-            civilianOrderDemandByResourceType194[resourceType] != 0) {
+            civilianOrderDemandByResourceType[resourceType] != 0) {
           needed = true;
         }
       }
@@ -1359,7 +1339,7 @@ void TCityInteriorMinister::RequestMissingCivilianOrderTypes() {
 }
 
 // FUNCTION: IMPERIALISM 0x004c2120
-void TCityInteriorMinister::AutoAssignProspectingOrdersByTileHeuristics() {
+void TCityInteriorMinister::ProspectAndDevelop() {
   if (g_pSimMgr->GetEconomicTurn() < 4) {
     return;
   }
@@ -1368,22 +1348,18 @@ void TCityInteriorMinister::AutoAssignProspectingOrdersByTileHeuristics() {
   float relationScale[23];
   memset(relationScale, 0, sizeof(relationScale));
   for (short minorNation = 7; minorNation < 23; ++minorNation) {
-    if (!g_pDiplomacyTurnStateManager->HasAnyWarRelationForNation(minorNation)) {
+    if (!g_pDiplomacyTurnStateManager->IsAtWarWithAnybody(minorNation)) {
       float strongestStanding = 0.1f;
-      for (short majorNation = 0; majorNation < 7; ++majorNation) {
-        if (majorNation != nationSlot &&
-            g_pDiplomacyTurnStateManager->relationStandingScores[majorNation * kNationSlotCount +
-                                                                 minorNation] > strongestStanding) {
+      for (short majorNation = 0; majorNation < kMajorNationCount; ++majorNation) {
+        if (majorNation != nationSlot && g_pDiplomacyTurnStateManager->GetRelationship(
+                                             majorNation, minorNation) > strongestStanding) {
           strongestStanding = static_cast<float>(
-              g_pDiplomacyTurnStateManager
-                  ->relationStandingScores[majorNation * kNationSlotCount + minorNation]);
+              g_pDiplomacyTurnStateManager->GetRelationship(majorNation, minorNation));
         }
       }
-      relationScale[minorNation] =
-          static_cast<float>(
-              g_pDiplomacyTurnStateManager
-                  ->relationStandingScores[nationSlot * kNationSlotCount + minorNation]) /
-          strongestStanding;
+      relationScale[minorNation] = static_cast<float>(g_pDiplomacyTurnStateManager->GetRelationship(
+                                       nationSlot, minorNation)) /
+                                   strongestStanding;
     }
   }
 
@@ -1435,14 +1411,14 @@ void TCityInteriorMinister::AutoAssignProspectingOrdersByTileHeuristics() {
 
   int resourceWeights[23];
   memset(resourceWeights, 0, sizeof(resourceWeights));
-  resourceWeights[0] = orderTypeTable12A[0] + 1;
-  resourceWeights[1] = orderTypeTable12A[1] + 1;
-  resourceWeights[2] = orderTypeTable12A[2];
-  resourceWeights[3] = orderTypeTable12A[3] + 5;
-  resourceWeights[4] = orderTypeTable12A[4] + 5;
-  bool hasOilProspecting = g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[19] == 2;
+  resourceWeights[0] = exteriorNeedByType[kResourceCotton] + 1;
+  resourceWeights[1] = exteriorNeedByType[kResourceWool] + 1;
+  resourceWeights[2] = exteriorNeedByType[kResourceTimber];
+  resourceWeights[3] = exteriorNeedByType[kResourceCoal] + 5;
+  resourceWeights[4] = exteriorNeedByType[kResourceIron] + 5;
+  bool hasOilProspecting = g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[19] == 2;
   if (hasOilProspecting) {
-    resourceWeights[6] = orderTypeTable12A[6] + 10;
+    resourceWeights[6] = exteriorNeedByType[kResourceOil] + 10;
   }
 
   char prospectableTerrain[kStrategicTerrainCount] = {0, 0, 1, 1, 0, 0, 0, 0};
@@ -1451,9 +1427,9 @@ void TCityInteriorMinister::AutoAssignProspectingOrdersByTileHeuristics() {
     prospectableTerrain[kStrategicTerrainDesert] = 1;
   }
 
-  for (short tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
+  for (short tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     TTerrainStateRecord* tile = &g_pGlobalMapState->terrainStateTable[tileIndex];
-    short minorNation = static_cast<short>(tile->ownerNationTag04);
+    short minorNation = tile->ownerNationTag;
     if (minorNation <= 6 || minorNation >= 23) {
       continue;
     }
@@ -1462,31 +1438,29 @@ void TCityInteriorMinister::AutoAssignProspectingOrdersByTileHeuristics() {
       continue;
     }
     if (g_abGateFlagQualifies[tile->gateFlag] == 0 ||
-        g_pDiplomacyTurnStateManager->GetEmbassyStatus(nationSlot,
-                                                                          minorNation) != 2 ||
+        g_pDiplomacyTurnStateManager->GetEmbassyStatus(nationSlot, minorNation) != 2 ||
         tile->secondaryOwnerNationTag != -1) {
       continue;
     }
 
     bool hasActiveProspecting = false;
     if (prospectableTerrain[tile->GetTerrainKind()] != 0) {
-      for (TCivUnit* order = tile->firstCivilianOrder20; order != 0;
+      for (TCivUnit* order = tile->firstCivilianOrder; order != 0;
            order = static_cast<TCivUnit*>(order->nextAtLocation)) {
         if (order->unitOrder == kUnitOrderPurchaseLand && order->remainingTurns == 8) {
           hasActiveProspecting = true;
         }
       }
-      bool developmentBlocked =
-          (tile->pendingDevelopmentFlag & (1 << nationSlot)) != 0 ||
-          (g_pGlobalMapState->field24 && (tile->GetTerrainKind() == kStrategicTerrainHills ||
-                                          tile->GetTerrainKind() == kStrategicTerrainMountain ||
-                                          tile->GetTerrainKind() == kStrategicTerrainSwamp ||
-                                          tile->GetTerrainKind() == kStrategicTerrainDesert));
+      bool developmentBlocked = (tile->pendingDevelopmentFlag & (1 << nationSlot)) != 0 ||
+                                (g_pGlobalMapState->revealAllTiles &&
+                                 (tile->GetTerrainKind() == kStrategicTerrainHills ||
+                                  tile->GetTerrainKind() == kStrategicTerrainMountain ||
+                                  tile->GetTerrainKind() == kStrategicTerrainSwamp ||
+                                  tile->GetTerrainKind() == kStrategicTerrainDesert));
       if (!hasActiveProspecting && !developmentBlocked && prospectingOrderCount != 0 &&
           relationScale[minorNation] != 0.0f) {
-        InsertScoredTileCandidateWithRandomTieBreak(relationScale[minorNation], tileIndex,
-                                                    prospectingScores, prospectingTiles,
-                                                    prospectingOrderCount);
+        InsertTileCandidate(relationScale[minorNation], tileIndex, prospectingScores,
+                            prospectingTiles, prospectingOrderCount);
       }
     }
 
@@ -1500,8 +1474,7 @@ void TCityInteriorMinister::AutoAssignProspectingOrdersByTileHeuristics() {
       }
       score *= relationScale[minorNation];
       if (score != 0.0f) {
-        InsertScoredTileCandidateWithRandomTieBreak(score, tileIndex, developerScores,
-                                                    developerTiles, developerOrderCount);
+        InsertTileCandidate(score, tileIndex, developerScores, developerTiles, developerOrderCount);
       }
     }
   }
@@ -1523,8 +1496,7 @@ void TCityInteriorMinister::AutoAssignProspectingOrdersByTileHeuristics() {
       short tileIndex = developerTiles[developerIndex++];
       order->SetOrders(kUnitOrderPurchaseLand, tileIndex);
       order->MoveTo(tileIndex);
-      greatPower->treasuryValue10 -=
-          g_pGlobalMapState->CalculateDeveloperTilePurchaseCost(tileIndex);
+      greatPower->treasuryValue -= g_pGlobalMapState->LandPrice(tileIndex);
     }
   }
 
@@ -1535,7 +1507,7 @@ void TCityInteriorMinister::AutoAssignProspectingOrdersByTileHeuristics() {
 }
 
 // FUNCTION: IMPERIALISM 0x004c2a30
-void TCityInteriorMinister::AutoAssignProspectingOrdersFromSeedTileNeighbors() {
+void TCityInteriorMinister::AssignProspectors() {
   short nationSlot = greatPower->nationSlot;
   TSortedList* towns = greatPower->townMarkerList;
   int townOrdinal = 1;
@@ -1552,20 +1524,18 @@ void TCityInteriorMinister::AutoAssignProspectingOrdersFromSeedTileNeighbors() {
           continue;
         }
         TTerrainStateRecord* tile = &g_pGlobalMapState->terrainStateTable[tileIndex];
-        if (static_cast<short>(tile->ownerNationTag04) != nationSlot ||
+        if (static_cast<short>(tile->ownerNationTag) != nationSlot ||
             tile->regionSubtypeTag != regionSubtype) {
           continue;
         }
 
-        char currentClass =
-            g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(tileIndex, true);
-        if (!g_pGlobalMapState->CheckTileProspectingDiscoveryCandidate(tileIndex) ||
-            g_pGlobalMapState->HasCivilianUnitKind(tileIndex,
-                                                   EncodeCivilianUnitKind(kCivilianUnitMiner))) {
+        char currentClass = g_pGlobalMapState->GetDevelopmentLevel(tileIndex, true);
+        if (!g_pGlobalMapState->AreMineralsPresent(tileIndex) ||
+            g_pGlobalMapState->IsUnitPresent(tileIndex,
+                                             EncodeCivilianUnitKind(kCivilianUnitMiner))) {
           continue;
         }
-        short availableClass =
-            g_pGlobalMapState->GetMaxDevelopmentLevel(tileIndex, 1, nationSlot);
+        short availableClass = g_pGlobalMapState->GetMaxDevelopmentLevel(tileIndex, 1, nationSlot);
         if (currentClass >= availableClass) {
           continue;
         }
@@ -1621,7 +1591,7 @@ void TCityInteriorMinister::SeekLostTowns(char* primaryDistanceMap, char* second
     if (!town->transportLinked &&
         (primaryDistanceMap[town->tileIndex] < 12 || (secondaryDistanceMap[town->tileIndex] < 8 &&
                                                       secondaryDistanceMap[town->tileIndex] > 2))) {
-      field3c = town->tileIndex;
+      railheadTargetTile = town->tileIndex;
       return;
     }
     town = static_cast<TTown*>(townIterator.Advance());
@@ -1631,29 +1601,27 @@ void TCityInteriorMinister::SeekLostTowns(char* primaryDistanceMap, char* second
 // FUNCTION: IMPERIALISM 0x004c2e10
 void TCityInteriorMinister::ContinueRailheadProject(TUnit* builderOrder, char* primaryDistanceMap,
                                                     char* secondaryDistanceMap) {
-  char primaryDistance = primaryDistanceMap[field3c];
+  char primaryDistance = primaryDistanceMap[railheadTargetTile];
   if ((primaryDistance == 0 || primaryDistance > 9) &&
-      !g_pGlobalMapState->CanBuildPortAtTile(field3c)) {
-    if (secondaryDistanceMap[field3c] < 3) {
-      field3c = -1;
+      !g_pGlobalMapState->CanBuildPortAtTile(railheadTargetTile)) {
+    if (secondaryDistanceMap[railheadTargetTile] < 3) {
+      railheadTargetTile = -1;
       return;
     }
     short previousTile;
-    short sourceTile =
-        TraceDescendingTileScoreGradientToSource(field3c, secondaryDistanceMap, &previousTile);
-    if (g_pGlobalMapState->GetTileUnitEntryByOwner(sourceTile, greatPower->nationSlot) == 0) {
+    short sourceTile = TraceRailPath(railheadTargetTile, secondaryDistanceMap, &previousTile);
+    if (g_pGlobalMapState->GetMyFirstUnit(sourceTile, greatPower->nationSlot) == 0) {
       builderOrder->MoveTo(sourceTile);
       builderOrder->SetOrders(kUnitOrderBuildPort, sourceTile);
     }
     return;
   }
 
-  if (primaryDistance != 1 && (!g_pGlobalMapState->CanBuildPortAtTile(field3c) ||
+  if (primaryDistance != 1 && (!g_pGlobalMapState->CanBuildPortAtTile(railheadTargetTile) ||
                                (primaryDistance != 0 && primaryDistance <= 6))) {
     short previousTile;
-    short sourceTile =
-        TraceDescendingTileScoreGradientToSource(field3c, primaryDistanceMap, &previousTile);
-    unsigned short sourceFlags = g_pGlobalMapState->terrainStateTable[sourceTile].activeFlags1c;
+    short sourceTile = TraceRailPath(railheadTargetTile, primaryDistanceMap, &previousTile);
+    unsigned short sourceFlags = g_pGlobalMapState->terrainStateTable[sourceTile].activeFlags;
     if ((sourceFlags & 4) != 0 && (sourceFlags & 0x10) == 0) {
       builderOrder->MoveTo(sourceTile);
       builderOrder->SetOrders(kUnitOrderBuildDepot, sourceTile);
@@ -1664,12 +1632,13 @@ void TCityInteriorMinister::ContinueRailheadProject(TUnit* builderOrder, char* p
     return;
   }
 
-  builderOrder->MoveTo(field3c);
+  builderOrder->MoveTo(railheadTargetTile);
   builderOrder->SetOrders(primaryDistance == 1 ? kUnitOrderBuildDepot : kUnitOrderBuildPort,
-                          field3c);
+                          railheadTargetTile);
 
   TTown* projectedTown = new TTown();
-  projectedTown->ITown(g_szEmptyString, field3c, primaryDistance != 1, greatPower->nationSlot);
+  projectedTown->ITown(g_szEmptyString, railheadTargetTile, primaryDistance != 1,
+                       greatPower->nationSlot);
   projectedTown->CalculateResources();
   for (short resourceType = 0; resourceType < kResourceKindCount; ++resourceType) {
     if (((resourceType >= kResourceCotton && resourceType <= kResourceOil) ||
@@ -1679,19 +1648,18 @@ void TCityInteriorMinister::ContinueRailheadProject(TUnit* builderOrder, char* p
     }
   }
   projectedTown->Free();
-  field3c = -1;
+  railheadTargetTile = -1;
 }
 
 // FUNCTION: IMPERIALISM 0x004c30b0
-short __stdcall TraceDescendingTileScoreGradientToSource(short startTile, char* scoreMap,
-                                                         short* previousTileOut) {
+short __stdcall TraceRailPath(short startTile, char* scoreMap, short* previousTileOut) {
   short currentTile = startTile;
   short previousTile = startTile;
   short score = static_cast<signed char>(scoreMap[currentTile]);
   while (score != 1) {
     short direction = -1;
     if (currentTile != -1) {
-      short desiredScore = static_cast<short>(score - 1);
+      short desiredScore = score - 1;
       direction = 0;
       do {
         short neighbor = TMapMgr::GetNeighborTileID(currentTile, direction);
@@ -1722,9 +1690,9 @@ void TCityInteriorMinister::StartRailheadProject(ResourceKindStorage resourceKin
     short tileIndex = ownedTiles->GetAt(ownedTileOrdinal);
     TTerrainStateRecord* tile = &g_pGlobalMapState->terrainStateTable[tileIndex];
     if (tile->regionSubtypeTag != -1 ||
-        !((primaryDistanceMap[tileIndex] > 0 && primaryDistanceMap[tileIndex] < 9) ||
-          g_pGlobalMapState->CanBuildPortAtTile(tileIndex) ||
-          (secondaryDistanceMap[tileIndex] > 2 && secondaryDistanceMap[tileIndex] < 6))) {
+        ((primaryDistanceMap[tileIndex] <= 0 || primaryDistanceMap[tileIndex] >= 9) &&
+         !g_pGlobalMapState->CanBuildPortAtTile(tileIndex) &&
+         (secondaryDistanceMap[tileIndex] <= 2 || secondaryDistanceMap[tileIndex] >= 6))) {
       continue;
     }
 
@@ -1734,7 +1702,7 @@ void TCityInteriorMinister::StartRailheadProject(ResourceKindStorage resourceKin
                                     g_pGlobalMapState->hexNeighborWrapHorizontally);
     for (short direction = 0; direction < 6; ++direction) {
       if (neighbors[direction] != -1 &&
-          (g_pGlobalMapState->terrainStateTable[neighbors[direction]].activeFlags1c & 0x10) != 0) {
+          (g_pGlobalMapState->terrainStateTable[neighbors[direction]].activeFlags & 0x10) != 0) {
         hasConnectedNeighbor = true;
       }
     }
@@ -1759,7 +1727,7 @@ void TCityInteriorMinister::StartRailheadProject(ResourceKindStorage resourceKin
         bestTile = static_cast<short>(candidateTiles->At(candidateOrdinal));
       }
     }
-    field3c = bestTile;
+    railheadTargetTile = bestTile;
   }
   projectedTown->Free();
   candidateTiles->Free();
@@ -1818,19 +1786,19 @@ char* TCityInteriorMinister::CreateSeaDistanceMap(TShortintList* ownedTiles) {
   allowedTerrain[kStrategicTerrainPlains] = 1;
   allowedTerrain[kStrategicTerrainForest] = 1;
   allowedTerrain[kStrategicTerrainHills] =
-      g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[12] == 2;
+      g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[12] == 2;
   allowedTerrain[kStrategicTerrainMountain] =
-      g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[23] == 2;
+      g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[23] == 2;
   allowedTerrain[kStrategicTerrainSwamp] =
-      g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[6] == 2;
+      g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[6] == 2;
   allowedTerrain[kStrategicTerrainWater] = 0;
   allowedTerrain[kStrategicTerrainDesert] = 1;
   allowedTerrain[kStrategicTerrainFarmland] = 1;
 
-  char* distanceMap = new char[0x1950];
-  memset(distanceMap, 0, 0x1950);
+  char* distanceMap = new char[kStrategicTileCount];
+  memset(distanceMap, 0, kStrategicTileCount);
   char* transportMap = 0;
-  greatPower->BuildTransportLinkedInfluenceMap(&transportMap);
+  greatPower->TraceSupplyRoutes(&transportMap);
 
   int remaining = ownedTiles->GetSize();
   int ordinal;
@@ -1844,7 +1812,7 @@ char* TCityInteriorMinister::CreateSeaDistanceMap(TShortintList* ownedTiles) {
   delete[] transportMap;
 
   while (remaining != 0) {
-    short previousRemaining = static_cast<short>(remaining);
+    short previousRemaining = remaining;
     for (ordinal = 0; ordinal < ownedTiles->GetSize(); ++ordinal) {
       short tileIndex = ownedTiles->GetAt(ordinal);
       StrategicTerrainKind terrainKind =
@@ -1876,38 +1844,37 @@ char* TCityInteriorMinister::CreateSeaDistanceMap(TShortintList* ownedTiles) {
 }
 
 // FUNCTION: IMPERIALISM 0x004c3910
-char* TCityInteriorMinister::BuildFrogCityDistanceMapFromReachableSeaCandidates(
-    TShortintList* ownedTiles) {
+char* TCityInteriorMinister::CreateHarborDistanceMap(TShortintList* ownedTiles) {
   short nationSlot = greatPower->nationSlot;
   char allowedTerrain[kStrategicTerrainCount];
   allowedTerrain[kStrategicTerrainPlains] = 1;
   allowedTerrain[kStrategicTerrainForest] = 1;
   allowedTerrain[kStrategicTerrainHills] =
-      g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[11] == 2;
+      g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[11] == 2;
   allowedTerrain[kStrategicTerrainMountain] =
-      g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[19] == 2;
+      g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[19] == 2;
   allowedTerrain[kStrategicTerrainSwamp] =
-      g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[5] == 2;
+      g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[5] == 2;
   allowedTerrain[kStrategicTerrainWater] = 0;
   allowedTerrain[kStrategicTerrainDesert] = 1;
   allowedTerrain[kStrategicTerrainFarmland] = 1;
 
-  char* distanceMap = new char[0x1950];
-  memset(distanceMap, 0, 0x1950);
+  char* distanceMap = new char[kStrategicTileCount];
+  memset(distanceMap, 0, kStrategicTileCount);
   int remaining = ownedTiles->GetSize();
   int ordinal;
   for (ordinal = 0; ordinal < ownedTiles->GetSize(); ++ordinal) {
     short tileIndex = ownedTiles->GetAt(ordinal);
     TTerrainStateRecord* tile = &g_pGlobalMapState->terrainStateTable[tileIndex];
     if (tile->regionSubtypeTag == -1 && allowedTerrain[tile->GetTerrainKind()] != 0 &&
-        g_pGlobalMapState->HasReachableSeaTileOutsideActiveType3Or4DiplomaticMask(tileIndex)) {
+        g_pGlobalMapState->HasFreeSeaAccess(tileIndex)) {
       distanceMap[tileIndex] = 1;
       --remaining;
     }
   }
 
   while (remaining != 0) {
-    short previousRemaining = static_cast<short>(remaining);
+    short previousRemaining = remaining;
     for (ordinal = 0; ordinal < ownedTiles->GetSize(); ++ordinal) {
       short tileIndex = ownedTiles->GetAt(ordinal);
       StrategicTerrainKind terrainKind =
@@ -1948,7 +1915,7 @@ void TCityInteriorMinister::RebalanceCityOrderAllocationTargets(TCity* city) {
   }
   allocated = RequestResource(18, citySummary[18], 7);
   if (allocated < citySummary[18]) {
-    unfilled = static_cast<short>(unfilled + citySummary[18] - allocated);
+    unfilled += citySummary[18] - allocated;
   }
   short firstAllocation = RequestResource(19, citySummary[20], 1);
   if (firstAllocation < citySummary[20]) {
@@ -1960,19 +1927,19 @@ void TCityInteriorMinister::RebalanceCityOrderAllocationTargets(TCity* city) {
   }
 
   if (unfilled != 0) {
-    unfilled = static_cast<short>(unfilled - RequestResource(17, unfilled, 9));
+    unfilled -= RequestResource(17, unfilled, 9);
     if (unfilled != 0) {
-      unfilled = static_cast<short>(unfilled - RequestResource(18, unfilled, 9));
+      unfilled -= RequestResource(18, unfilled, 9);
     }
     if (unfilled != 0) {
-      unfilled = static_cast<short>(unfilled - RequestResource(20, unfilled, 9));
+      unfilled -= RequestResource(20, unfilled, 9);
     }
     if (unfilled != 0) {
       RequestResource(19, unfilled, 9);
     }
   }
 
-  RequestResource(22, greatPower->needCurrentByType[22], 1);
+  RequestResource(22, greatPower->needCurrentByType[kResourceGold], 1);
   for (short resourceType = kResourceManufacturedFirst; resourceType < kResourceManufacturedEnd;
        ++resourceType) {
     RequestResource(
@@ -1983,7 +1950,7 @@ void TCityInteriorMinister::RebalanceCityOrderAllocationTargets(TCity* city) {
 }
 
 // FUNCTION: IMPERIALISM 0x004c3d60
-void TCityInteriorMinister::ProcessCityOrderStateTickAndApplyCapabilitySelection() {
+void TCityInteriorMinister::ProcessCityOrders() {
   TCity* city = greatPower->city;
   bool recruitmentAllowed = true;
   if (city->productionSummary->populationCount < 7) {
@@ -1998,47 +1965,47 @@ void TCityInteriorMinister::ProcessCityOrderStateTickAndApplyCapabilitySelection
   if (g_pSimMgr->scenarioMapIndexPlusOne == 0) {
     treasuryThreshold = treasuryThresholdByDifficulty[g_pSimMgr->difficultyLevel];
   }
-  if (greatPower->treasuryValue10 < treasuryThreshold) {
+  if (greatPower->treasuryValue < treasuryThreshold) {
     return;
   }
 
   if (pendingRecruitmentCommandIndex != -1 && recruitmentAllowed) {
-    short orderSlot = static_cast<short>(pendingRecruitmentCommandIndex + 0x22);
-    orderMetricTable40[orderSlot] = 1;
-    UpdateMinisterProductionMetricsForResourceIndex(orderSlot);
+    short orderSlot = pendingRecruitmentCommandIndex + 0x22;
+    orderMetricTable[orderSlot] = 1;
+    UpdateProductionMetrics(orderSlot);
     pendingRecruitmentCommandIndex = -1;
   }
 
   if (g_pSimMgr->GetEconomicTurn() == 0) {
-    pendingShipType32 = 2;
+    pendingShipType = 2;
   }
-  if (pendingShipType32 != 0) {
+  if (pendingShipType != 0) {
     short shipOrderSlot = -1;
-    for (short shipSlotIndex = 0x2b; shipSlotIndex <= 0x32 && shipOrderSlot == -1;
-         ++shipSlotIndex) {
+    for (short shipSlotIndex = 0x2b; shipSlotIndex <= 50 && shipOrderSlot == -1; ++shipSlotIndex) {
       TShipOrder* order = city->shipOrderSlots[shipSlotIndex - 0x2b];
-      if (order->resourceTypeIndex == pendingShipType32) {
+      if (order->resourceTypeIndex == pendingShipType) {
         shipOrderSlot = shipSlotIndex;
       }
     }
     if (shipOrderSlot != -1) {
-      orderMetricTable40[shipOrderSlot] = 1;
-      pendingShipType32 = 0;
+      orderMetricTable[shipOrderSlot] = 1;
+      pendingShipType = 0;
     }
   }
 
-  city->cityStockArms = static_cast<short>(city->cityStockArms + temporarilyReservedShipArms);
+  city->stockByType[kResourceArms] =
+      static_cast<short>(city->stockByType[kResourceArms] + temporarilyReservedShipArms);
   city->VerifyStocks();
   temporarilyReservedShipArms = 0;
 
-  if (list190->GetSize() > 0 && g_pSimMgr->economicTurn / 4 > 3) {
+  if (productionRequests->GetSize() > 0 && g_pSimMgr->economicTurn / 4 > 3) {
     int ordinal = 1;
-    if (ordinal <= list190->GetSize()) {
+    if (ordinal <= productionRequests->GetSize()) {
       do {
-        short requestedCapability = static_cast<short>(list190->At(ordinal));
+        short requestedCapability = static_cast<short>(productionRequests->At(ordinal));
         short matchedOrderSlot = -1;
         if (requestedCapability < 0x1e) {
-          if (TryApplyCityOrderCapabilitySelectionBySlot(requestedCapability)) {
+          if (AttemptUpgrade(requestedCapability)) {
             ++ordinal;
             continue;
           }
@@ -2052,7 +2019,7 @@ void TCityInteriorMinister::ProcessCityOrderStateTickAndApplyCapabilitySelection
             }
           }
         } else {
-          requestedCapability = static_cast<short>(requestedCapability - 0x1e);
+          requestedCapability -= 0x1e;
           for (short shipRequestSlotIndex = 0x2b;
                shipRequestSlotIndex <= 0x32 && matchedOrderSlot == -1; ++shipRequestSlotIndex) {
             TShipOrder* order = city->shipOrderSlots[shipRequestSlotIndex - 0x2b];
@@ -2062,26 +2029,25 @@ void TCityInteriorMinister::ProcessCityOrderStateTickAndApplyCapabilitySelection
           }
         }
         if (matchedOrderSlot != -1) {
-          orderMetricTable40[matchedOrderSlot] = 1;
-          UpdateMinisterProductionMetricsForResourceIndex(matchedOrderSlot);
-          orderMetricTable40[matchedOrderSlot] = 0;
+          orderMetricTable[matchedOrderSlot] = 1;
+          UpdateProductionMetrics(matchedOrderSlot);
+          orderMetricTable[matchedOrderSlot] = 0;
         }
         ++ordinal;
-      } while (ordinal <= list190->GetSize());
+      } while (ordinal <= productionRequests->GetSize());
     }
-    list190->RemoveAll();
+    productionRequests->RemoveAll();
   }
 
-  for (short navyMetricSlot = 0x2b; navyMetricSlot <= 0x32; ++navyMetricSlot) {
-    if (orderMetricTable40[navyMetricSlot] != 0) {
-      UpdateMinisterProductionMetricsForResourceIndex(navyMetricSlot);
+  for (short navyMetricSlot = 0x2b; navyMetricSlot <= 50; ++navyMetricSlot) {
+    if (orderMetricTable[navyMetricSlot] != 0) {
+      UpdateProductionMetrics(navyMetricSlot);
     }
   }
   if (recruitmentAllowed) {
-    for (short recruitmentMetricSlot = 0x19; recruitmentMetricSlot <= 0x21;
-         ++recruitmentMetricSlot) {
-      if (orderMetricTable40[recruitmentMetricSlot] != 0) {
-        UpdateMinisterProductionMetricsForResourceIndex(recruitmentMetricSlot);
+    for (short recruitmentMetricSlot = 0x19; recruitmentMetricSlot <= 33; ++recruitmentMetricSlot) {
+      if (orderMetricTable[recruitmentMetricSlot] != 0) {
+        UpdateProductionMetrics(recruitmentMetricSlot);
       }
     }
   }
@@ -2091,39 +2057,39 @@ void TCityInteriorMinister::ProcessCityOrderStateTickAndApplyCapabilitySelection
 void TCityInteriorMinister::RebalanceCitySupportAndLaborAllocations() {
   short totalOrders = 0;
   for (short orderSlot = 0; orderSlot < 16; ++orderSlot) {
-    totalOrders = static_cast<short>(totalOrders + orderShortTableBA[orderSlot]);
+    totalOrders += orderShortTableBA[orderSlot];
   }
-  short targetLabor = static_cast<short>(totalOrders / 20 + 2);
+  short targetLabor = totalOrders / 20 + 2;
   TCity* city = greatPower->city;
-  short savedMediumLaborOrder = orderMetricTable40[23];
-  short savedHighLaborOrder = orderMetricTable40[24];
-  short lowSkillLabor = city->productionSummary->baselineSlots->lowSkillCount04;
-  short mediumSkillLabor = city->productionSummary->baselineSlots->mediumSkillCount06;
-  orderMetricTable40[23] = 0;
-  orderMetricTable40[24] = 0;
+  short savedMediumLaborOrder = orderMetricTable[23];
+  short savedHighLaborOrder = orderMetricTable[24];
+  short lowSkillLabor = city->productionSummary->baselineSlots->lowSkillCount;
+  short mediumSkillLabor = city->productionSummary->baselineSlots->mediumSkillCount;
+  orderMetricTable[23] = 0;
+  orderMetricTable[24] = 0;
 
-  short availableSupport = static_cast<short>(city->GetBuildingType(15));
+  short availableSupport = city->GetBuildingType(15);
   if (deferredLaborShortfall == 0) {
     if (lowSkillLabor < targetLabor) {
       LowSkillLaborShortfall() = static_cast<short>(targetLabor - lowSkillLabor);
       if (LowSkillLaborShortfall() > availableSupport) {
         LowSkillLaborShortfall() = availableSupport;
       }
-      availableSupport = static_cast<short>(availableSupport - LowSkillLaborShortfall());
+      availableSupport -= LowSkillLaborShortfall();
     }
     if (mediumSkillLabor < targetLabor) {
-      orderMetricTable40[23] = static_cast<short>(targetLabor - mediumSkillLabor);
-      if (orderMetricTable40[23] > availableSupport) {
-        orderMetricTable40[23] = availableSupport;
+      orderMetricTable[23] = static_cast<short>(targetLabor - mediumSkillLabor);
+      if (orderMetricTable[23] > availableSupport) {
+        orderMetricTable[23] = availableSupport;
       }
     }
   } else {
     while (availableSupport > 0) {
       if (lowSkillLabor - savedMediumLaborOrder > targetLabor) {
-        ++orderMetricTable40[23];
+        ++orderMetricTable[23];
         --lowSkillLabor;
       } else if (mediumSkillLabor - savedHighLaborOrder > targetLabor) {
-        ++orderMetricTable40[24];
+        ++orderMetricTable[24];
         --mediumSkillLabor;
       } else {
         ++LowSkillLaborShortfall();
@@ -2132,31 +2098,33 @@ void TCityInteriorMinister::RebalanceCitySupportAndLaborAllocations() {
     }
     deferredLaborShortfall = 0;
   }
-  orderMetricTable40[23] = static_cast<short>(orderMetricTable40[23] + savedMediumLaborOrder);
-  orderMetricTable40[24] = static_cast<short>(orderMetricTable40[24] + savedHighLaborOrder);
+  orderMetricTable[23] = static_cast<short>(orderMetricTable[23] + savedMediumLaborOrder);
+  orderMetricTable[24] = static_cast<short>(orderMetricTable[24] + savedHighLaborOrder);
 
-  UpdateMinisterProductionMetricsForResourceIndex(23);
-  UpdateMinisterProductionMetricsForResourceIndex(24);
-  UpdateMinisterProductionMetricsForResourceIndex(60);
-  orderMetricTable40[23] = 0;
-  orderMetricTable40[24] = 0;
+  UpdateProductionMetrics(23);
+  UpdateProductionMetrics(24);
+  UpdateProductionMetrics(60);
+  orderMetricTable[23] = 0;
+  orderMetricTable[24] = 0;
 
-  short clothingConsumed = city->cityStockClothing;
+  short clothingConsumed = city->stockByType[kResourceClothing];
   if (clothingConsumed > 2) {
     clothingConsumed = 2;
   }
-  short furnitureConsumed = city->cityStockFurnitureD2;
+  short furnitureConsumed = city->stockByType[kResourceFurniture];
   if (furnitureConsumed > 2) {
     furnitureConsumed = 2;
   }
-  city->cityStockClothing = static_cast<short>(city->cityStockClothing - clothingConsumed);
+  city->stockByType[kResourceClothing] =
+      static_cast<short>(city->stockByType[kResourceClothing] - clothingConsumed);
   city->VerifyStocks();
-  city->consumedProductionInputByType2a6[13] = clothingConsumed;
-  city->cityStockFurnitureD2 = static_cast<short>(city->cityStockFurnitureD2 - furnitureConsumed);
+  city->consumedProductionInputByType[kResourceClothing] = clothingConsumed;
+  city->stockByType[kResourceFurniture] =
+      static_cast<short>(city->stockByType[kResourceFurniture] - furnitureConsumed);
   city->VerifyStocks();
-  city->consumedProductionInputByType2a6[14] = furnitureConsumed;
-  if (furnitureConsumed == 0 && city->cityStockLumber > 1) {
-    city->cityStockLumber = static_cast<short>(city->cityStockLumber - 2);
+  city->consumedProductionInputByType[kResourceFurniture] = furnitureConsumed;
+  if (furnitureConsumed == 0 && city->stockByType[kResourceLumber] > 1) {
+    city->stockByType[kResourceLumber] = static_cast<short>(city->stockByType[kResourceLumber] - 2);
     city->VerifyStocks();
     temporaryFurnitureSubstituteLumber = 2;
   }
@@ -2169,11 +2137,11 @@ void TCityInteriorMinister::RebalanceCitySupportAndLaborAllocations() {
 void TCityInteriorMinister::ChooseAndMarkNextCityProductionCommand() {
   TCity* city = greatPower->city;
   short nationSlot = greatPower->nationSlot;
-  bool hasOilTechnology = g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[19] == 2;
+  bool hasOilTechnology = g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[19] == 2;
 
-  if (orderMetricTable40[0x33] != 0) {
-    UpdateMinisterProductionMetricsForResourceIndex(0x33);
-    orderMetricTable40[0x33] = 0;
+  if (orderMetricTable[0x33] != 0) {
+    UpdateProductionMetrics(0x33);
+    orderMetricTable[51] = 0;
   }
   if (hasOilTechnology && city->GetBuildingType(11) == 0) {
     city->BuildPowerPlant(true);
@@ -2185,7 +2153,8 @@ void TCityInteriorMinister::ChooseAndMarkNextCityProductionCommand() {
   }
   for (short destination = 0; destination < 6; ++destination) {
     short best = destination;
-    for (short candidate = static_cast<short>(destination + 1); candidate < 7; ++candidate) {
+    for (short candidate = static_cast<short>(destination + 1); candidate < kMajorNationCount;
+         ++candidate) {
       short candidateScore = orderShortTableDC[priorityOrder[candidate]];
       short bestScore = orderShortTableDC[priorityOrder[best]];
       if (candidateScore > bestScore || (candidateScore == bestScore && (rand() & 1) != 0)) {
@@ -2210,13 +2179,13 @@ void TCityInteriorMinister::ChooseAndMarkNextCityProductionCommand() {
     } else {
       float upgradeRatio = static_cast<float>(city->GetBuildingType(choice)) /
                            static_cast<float>(city->GetBuildingType(choice + 1));
-      if (upgradeRatio <= g_cityProductionUpgradeRatioThreshold_00696450[choice]) {
+      if (upgradeRatio <= g_cityProductionUpgradeRatioThreshold[choice]) {
         commandSlot = static_cast<short>(choice + 0x35);
       } else {
         commandSlot = static_cast<short>(choice + 0x36);
       }
     }
-    short buildingSlot = static_cast<short>(commandSlot - 0x35);
+    short buildingSlot = commandSlot - 0x35;
     if (orderShortTableBA[buildingSlot] + 2 < city->GetBuildingType(buildingSlot)) {
       commandSlot = 0;
     }
@@ -2231,12 +2200,12 @@ void TCityInteriorMinister::ChooseAndMarkNextCityProductionCommand() {
   }
 
   if (commandSlot != 0) {
-    orderMetricTable40[commandSlot] = 1;
+    orderMetricTable[commandSlot] = 1;
   }
-  for (short orderSlot = 0x35; orderSlot <= 0x3b; ++orderSlot) {
-    if (orderMetricTable40[orderSlot] != 0) {
-      UpdateMinisterProductionMetricsForResourceIndex(orderSlot);
-      if (orderMetricTable40[orderSlot] < 2) {
+  for (short orderSlot = 0x35; orderSlot <= 59; ++orderSlot) {
+    if (orderMetricTable[orderSlot] != 0) {
+      UpdateProductionMetrics(orderSlot);
+      if (orderMetricTable[orderSlot] < 2) {
         orderShortTableDC[orderSlot - 0x35] = 0;
       }
     }
@@ -2244,131 +2213,131 @@ void TCityInteriorMinister::ChooseAndMarkNextCityProductionCommand() {
 }
 
 // FUNCTION: IMPERIALISM 0x004c4690
-void TCityInteriorMinister::ComputeCityProductionCommandLimitsFromBuildingOutputs() {
+void TCityInteriorMinister::ComputeProductionLimits() {
   TCity* city = greatPower->city;
-  orderMetricTable40[9] = static_cast<short>(city->GetBuildingType(4) + 1);
-  orderMetricTable40[8] = static_cast<short>(city->GetBuildingType(0) + 1);
-  orderMetricTable40[11] = static_cast<short>(city->GetBuildingType(2) + 1);
-  if (city->cityStockPaper < 3 && orderMetricTable40[10] == 0) {
-    orderMetricTable40[10] = 1;
+  orderMetricTable[9] = static_cast<short>(city->GetBuildingType(4) + 1);
+  orderMetricTable[8] = static_cast<short>(city->GetBuildingType(0) + 1);
+  orderMetricTable[11] = static_cast<short>(city->GetBuildingType(2) + 1);
+  if (city->stockByType[kResourcePaper] < 3 && orderMetricTable[10] == 0) {
+    orderMetricTable[10] = 1;
   }
 
   if (g_pSimMgr->GetEconomicTurn() > 2) {
-    int policyBand = cityPolicyFuzzySet->GetCrispOutput(
-        static_cast<float>(greatPower->treasuryValue10));
-    short reserve = g_cityProductionReserveByPolicyBand_00696400[policyBand];
-    short quantity = static_cast<short>((city->cityStockLumber - reserve) / 2);
+    int policyBand =
+        cityPolicyFuzzySet->GetCrispOutput(static_cast<float>(greatPower->treasuryValue));
+    short reserve = g_cityProductionReserveByPolicyBand[policyBand];
+    short quantity = (city->stockByType[kResourceLumber] - reserve) / 2;
     if (quantity > 0) {
-      short capacity = static_cast<short>(city->GetBuildingType(5) + 1);
+      short capacity = city->GetBuildingType(5) + 1;
       if (quantity > capacity) {
         quantity = capacity;
       }
-      orderMetricTable40[14] = quantity;
+      orderMetricTable[14] = quantity;
     }
-    quantity = static_cast<short>((city->cityStockFabricC6 - reserve) / 2);
+    quantity = static_cast<short>((city->stockByType[kResourceFabric] - reserve) / 2);
     if (quantity > 0) {
-      short capacity = static_cast<short>(city->GetBuildingType(1) + 1);
+      short capacity = city->GetBuildingType(1) + 1;
       if (quantity > capacity) {
         quantity = capacity;
       }
-      orderMetricTable40[13] = quantity;
+      orderMetricTable[13] = quantity;
     }
-    quantity = static_cast<short>((city->cityStockSteel - reserve) / 2);
+    quantity = static_cast<short>((city->stockByType[kResourceSteel] - reserve) / 2);
     if (quantity > 0) {
-      short capacity = static_cast<short>(city->GetBuildingType(3) + 1);
+      short capacity = city->GetBuildingType(3) + 1;
       if (quantity > capacity) {
         quantity = capacity;
       }
-      if (orderMetricTable40[16] != 0) {
-        orderMetricTable40[16] = quantity;
+      if (orderMetricTable[16] != 0) {
+        orderMetricTable[16] = quantity;
         return;
       }
       short averageAllocation = 0;
       for (short orderSlot = 0; orderSlot < 16; ++orderSlot) {
-        averageAllocation = static_cast<short>(averageAllocation + orderShortTableBA[orderSlot]);
+        averageAllocation += orderShortTableBA[orderSlot];
       }
-      averageAllocation = static_cast<short>(averageAllocation / 20);
-      orderMetricTable40[16] = averageAllocation;
-      orderMetricTable40[15] = static_cast<short>(quantity - averageAllocation);
+      averageAllocation /= 20;
+      orderMetricTable[16] = averageAllocation;
+      orderMetricTable[15] = static_cast<short>(quantity - averageAllocation);
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004c4840
-void TCityInteriorMinister::RebuildCityOrderCommandAvailabilityAndPriorityCycle() {
+void TCityInteriorMinister::RebuildOrderCycle() {
   TCity* city = greatPower->city;
-  city->cityStockLumber =
-      static_cast<short>(city->cityStockLumber + temporaryFurnitureSubstituteLumber);
+  city->stockByType[kResourceLumber] =
+      static_cast<short>(city->stockByType[kResourceLumber] + temporaryFurnitureSubstituteLumber);
   city->VerifyStocks();
 
   switch (g_pSimMgr->GetEconomicTurn() % 3) {
   case 0:
-    UpdateMinisterProductionMetricsForResourceIndex(16);
-    UpdateMinisterProductionMetricsForResourceIndex(15);
-    UpdateMinisterProductionMetricsForResourceIndex(13);
-    UpdateMinisterProductionMetricsForResourceIndex(14);
+    UpdateProductionMetrics(16);
+    UpdateProductionMetrics(15);
+    UpdateProductionMetrics(13);
+    UpdateProductionMetrics(14);
     break;
   case 1:
-    UpdateMinisterProductionMetricsForResourceIndex(13);
-    UpdateMinisterProductionMetricsForResourceIndex(14);
-    UpdateMinisterProductionMetricsForResourceIndex(16);
-    UpdateMinisterProductionMetricsForResourceIndex(15);
+    UpdateProductionMetrics(13);
+    UpdateProductionMetrics(14);
+    UpdateProductionMetrics(16);
+    UpdateProductionMetrics(15);
     break;
   default:
-    UpdateMinisterProductionMetricsForResourceIndex(14);
-    UpdateMinisterProductionMetricsForResourceIndex(13);
-    UpdateMinisterProductionMetricsForResourceIndex(16);
-    UpdateMinisterProductionMetricsForResourceIndex(15);
+    UpdateProductionMetrics(14);
+    UpdateProductionMetrics(13);
+    UpdateProductionMetrics(16);
+    UpdateProductionMetrics(15);
     break;
   }
 
   short nationSlot = greatPower->nationSlot;
-  if (g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[19] == 2) {
-    UpdateMinisterProductionMetricsForResourceIndex(12);
+  if (g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[19] == 2) {
+    UpdateProductionMetrics(12);
   }
-  UpdateMinisterProductionMetricsForResourceIndex(7);
-  bool supportReady = LowSkillLaborShortfall() > 0 && orderMetricTable40[13] > 0;
+  UpdateProductionMetrics(7);
+  bool supportReady = LowSkillLaborShortfall() > 0 && orderMetricTable[13] > 0;
   if (supportReady) {
-    UpdateMinisterProductionMetricsForResourceIndex(8);
+    UpdateProductionMetrics(8);
   }
-  UpdateMinisterProductionMetricsForResourceIndex(10);
-  if (city->cityStockLumber < city->cityStockSteel) {
-    UpdateMinisterProductionMetricsForResourceIndex(9);
-    UpdateMinisterProductionMetricsForResourceIndex(11);
+  UpdateProductionMetrics(10);
+  if (city->stockByType[kResourceLumber] < city->stockByType[kResourceSteel]) {
+    UpdateProductionMetrics(9);
+    UpdateProductionMetrics(11);
   } else {
-    UpdateMinisterProductionMetricsForResourceIndex(11);
-    UpdateMinisterProductionMetricsForResourceIndex(9);
+    UpdateProductionMetrics(11);
+    UpdateProductionMetrics(9);
   }
   if (!supportReady) {
-    UpdateMinisterProductionMetricsForResourceIndex(8);
+    UpdateProductionMetrics(8);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004c49f0
-void TCityInteriorMinister::UpdateMinisterProductionMetricsForResourceIndex(short orderSlot) {
+void TCityInteriorMinister::UpdateProductionMetrics(short orderSlot) {
   TCity* city = greatPower->city;
   TPopulationMgr* population = city->productionSummary;
-  TProductionOrder* order = static_cast<TProductionOrder*>(city->orderSlots[orderSlot]);
+  TProductionOrder* order = city->orderSlots[orderSlot];
 
   if (orderSlot < 23 && orderSlot != 7) {
     order->AssertValid();
     TItemOrder* itemOrder = static_cast<TItemOrder*>(order);
-    short buildingLevel = static_cast<short>(city->GetBuildingType(itemOrder->productionSlot));
-    short productionLimit = static_cast<short>(buildingLevel * 2 + 2);
-    if (orderMetricTable40[orderSlot] > productionLimit) {
-      orderMetricTable40[orderSlot] = productionLimit;
+    short buildingLevel = city->GetBuildingType(itemOrder->productionSlot);
+    short productionLimit = buildingLevel * 2 + 2;
+    if (orderMetricTable[orderSlot] > productionLimit) {
+      orderMetricTable[orderSlot] = productionLimit;
     }
   }
-  if (orderMetricTable40[7] > LowSkillLaborShortfall()) {
-    orderMetricTable40[7] = LowSkillLaborShortfall();
+  if (orderMetricTable[7] > LowSkillLaborShortfall()) {
+    orderMetricTable[7] = LowSkillLaborShortfall();
   }
 
-  short requestedQuantity = orderMetricTable40[orderSlot];
+  short requestedQuantity = orderMetricTable[orderSlot];
   OrderSheet orderSheet;
   order->FillOrderSheet(&orderSheet, requestedQuantity);
 
   short laborShortfall = 0;
-  short availableLabor = RaisePowerPlantOrderToReachLaborTarget(orderSheet.ForResourceCode(61));
+  short availableLabor = RequestLabor(orderSheet.ForResourceCode(61));
   if (availableLabor < orderSheet.ForResourceCode(61)) {
     laborShortfall = static_cast<short>(orderSheet.ForResourceCode(61) - availableLabor);
     requestedQuantity = static_cast<short>(availableLabor / 2);
@@ -2383,26 +2352,27 @@ void TCityInteriorMinister::UpdateMinisterProductionMetricsForResourceIndex(shor
       }
     }
   } else {
-    short basicMaterialNeed = static_cast<short>(orderSheet.ForResourceCode(0) * 2);
+    short basicMaterialNeed = orderSheet.ForResourceCode(0) * 2;
     RequestResource(0, basicMaterialNeed, 7);
-    short basicMaterialStock = static_cast<short>(city->cityStockCotton + city->cityStockWool);
+    short basicMaterialStock =
+        static_cast<short>(city->stockByType[kResourceCotton] + city->stockByType[kResourceWool]);
     if (basicMaterialStock < basicMaterialNeed) {
       RequestResource(1, static_cast<short>(basicMaterialNeed - basicMaterialStock), 7);
     }
   }
 
   TLaborPool* laborPool = population->baselineSlots;
-  if (orderSheet.ForResourceCode(60) > laborPool->lowSkillCount04) {
+  if (orderSheet.ForResourceCode(60) > laborPool->lowSkillCount) {
     LowSkillLaborShortfall() =
-        static_cast<short>(orderSheet.ForResourceCode(60) - laborPool->lowSkillCount04);
+        static_cast<short>(orderSheet.ForResourceCode(60) - laborPool->lowSkillCount);
   }
-  if (orderSheet.ForResourceCode(23) > laborPool->mediumSkillCount06) {
-    orderMetricTable40[23] =
-        static_cast<short>(orderSheet.ForResourceCode(23) - laborPool->mediumSkillCount06);
+  if (orderSheet.ForResourceCode(23) > laborPool->mediumSkillCount) {
+    orderMetricTable[23] =
+        static_cast<short>(orderSheet.ForResourceCode(23) - laborPool->mediumSkillCount);
   }
-  if (orderSheet.ForResourceCode(24) > laborPool->highSkillCount08) {
-    orderMetricTable40[24] =
-        static_cast<short>(orderSheet.ForResourceCode(24) - laborPool->highSkillCount08);
+  if (orderSheet.ForResourceCode(24) > laborPool->highSkillCount) {
+    orderMetricTable[24] =
+        static_cast<short>(orderSheet.ForResourceCode(24) - laborPool->highSkillCount);
   }
 
   short maximumQuantity = order->MaxOrder();
@@ -2417,10 +2387,11 @@ void TCityInteriorMinister::UpdateMinisterProductionMetricsForResourceIndex(shor
       }
     } else if (orderSlot >= 0x2b && orderSlot <= 0x32) {
       short armsRecovered = g_industryActionCostWeightResCode10[order->resourceTypeIndex];
-      if (armsRecovered > city->cityStockArms) {
-        armsRecovered = city->cityStockArms;
+      if (armsRecovered > city->stockByType[kResourceArms]) {
+        armsRecovered = city->stockByType[kResourceArms];
       }
-      city->cityStockArms = static_cast<short>(city->cityStockArms - armsRecovered);
+      city->stockByType[kResourceArms] =
+          static_cast<short>(city->stockByType[kResourceArms] - armsRecovered);
       city->VerifyStocks();
       temporarilyReservedShipArms = static_cast<short>(temporarilyReservedShipArms + armsRecovered);
     }
@@ -2431,29 +2402,28 @@ void TCityInteriorMinister::UpdateMinisterProductionMetricsForResourceIndex(shor
   if (laborShortfall > 0) {
     deferredLaborShortfall = static_cast<short>(deferredLaborShortfall + laborShortfall);
   }
-  orderMetricTable40[orderSlot] =
-      static_cast<short>(orderMetricTable40[orderSlot] - requestedQuantity);
-  if (orderMetricTable40[orderSlot] < 0) {
-    orderMetricTable40[orderSlot] = 0;
+  orderMetricTable[orderSlot] = static_cast<short>(orderMetricTable[orderSlot] - requestedQuantity);
+  if (orderMetricTable[orderSlot] < 0) {
+    orderMetricTable[orderSlot] = 0;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x004c4d40
-short TCityInteriorMinister::RaisePowerPlantOrderToReachLaborTarget(short targetLabor) {
+short TCityInteriorMinister::RequestLabor(short targetLabor) {
   TCity* city = greatPower->city;
   short currentLabor = city->productionSummary->strength;
   if (currentLabor < targetLabor) {
     short nationSlot = greatPower->nationSlot;
-    if (g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[19] != 2) {
+    if (g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[19] != 2) {
       return currentLabor;
     }
     TProductionOrder* powerPlantOrder = city->trailingOrderSlots[1];
-    short increment = static_cast<short>(((targetLabor - currentLabor) / 6 + 1) * 6);
+    short increment = ((targetLabor - currentLabor) / 6 + 1) * 6;
     short currentQuantity = powerPlantOrder->quantity;
     short maximumQuantity = powerPlantOrder->MaxOrder();
     if (maximumQuantity < currentQuantity + increment) {
-      orderMetricTable40[12] = static_cast<short>(orderMetricTable40[12] + currentQuantity -
-                                                  maximumQuantity + increment);
+      orderMetricTable[12] =
+          static_cast<short>(orderMetricTable[12] + currentQuantity - maximumQuantity + increment);
       increment = static_cast<short>(maximumQuantity - currentQuantity);
     }
     powerPlantOrder->SetQuantity(static_cast<short>(currentQuantity + increment));
@@ -2466,10 +2436,10 @@ short TCityInteriorMinister::RaisePowerPlantOrderToReachLaborTarget(short target
 }
 
 // FUNCTION: IMPERIALISM 0x004c4e60
-void TCityInteriorMinister::FillRemainingNeedCapacityAndReducePowerPlantOrder() {
+void TCityInteriorMinister::FillRemainingCapacity() {
   TCity* city = greatPower->city;
-  if (city->cityStockHorses < 5) {
-    RequestResource(5, static_cast<short>(5 - city->cityStockHorses), 8);
+  if (city->stockByType[kResourceHorses] < 5) {
+    RequestResource(5, static_cast<short>(5 - city->stockByType[kResourceHorses]), 8);
   }
 
   short remainingNeedCapacity =
@@ -2484,10 +2454,10 @@ void TCityInteriorMinister::FillRemainingNeedCapacityAndReducePowerPlantOrder() 
   }
 
   short availablePower = city->productionSummary->strength;
-  if (availablePower > city->powerAvailableB4) {
-    availablePower = city->powerAvailableB4;
+  if (availablePower > city->powerAvailable) {
+    availablePower = city->powerAvailable;
   }
-  short powerGroups = static_cast<short>(availablePower / 6);
+  short powerGroups = availablePower / 6;
   if (powerGroups > 0) {
     TProductionOrder* powerPlantOrder = city->trailingOrderSlots[1];
     powerPlantOrder->SetQuantity(static_cast<short>(powerPlantOrder->quantity - powerGroups * 6));
@@ -2498,7 +2468,7 @@ void TCityInteriorMinister::FillRemainingNeedCapacityAndReducePowerPlantOrder() 
 int TCityInteriorMinister::GetAverageDevelopmentOrderAllocation() {
   short total = 0;
   for (int index = 0; index < 16; ++index) {
-    total = static_cast<short>(total + orderShortTableBA[index]);
+    total += orderShortTableBA[index];
   }
   return total / 20;
 }
@@ -2509,7 +2479,7 @@ short TCityInteriorMinister::RequestResource(short resourceType, short requested
   TGreatPower* owner = greatPower;
   TCity* city = owner == 0 ? 0 : owner->city;
   short remaining = requestedAmount;
-  short* cityStock = &city->cityStockCotton;
+  short* cityStock = city->stockByType;
   if ((flags & 8) == 0) {
     if (cityStock[resourceType] >= requestedAmount) {
       return requestedAmount;
@@ -2530,42 +2500,42 @@ short TCityInteriorMinister::RequestResource(short resourceType, short requested
   if (availableSupply > availableCapacity) {
     unavailableSupply = static_cast<short>(availableSupply - availableCapacity);
     if ((flags & 1) != 0) {
-      orderMetricTable40[51] = static_cast<short>(orderMetricTable40[51] + unavailableSupply);
+      orderMetricTable[51] = static_cast<short>(orderMetricTable[51] + unavailableSupply);
     }
     owner->UpdateNeedTargetAndAccumulateOverCap(
         resourceType, static_cast<short>(currentTarget + availableCapacity));
     if (resourceType == kResourceGold) {
-      owner->treasuryValue10 += availableCapacity * 200;
+      owner->treasuryValue += availableCapacity * 200;
     } else if (resourceType == kResourceGems) {
-      owner->treasuryValue10 += availableCapacity * 500;
+      owner->treasuryValue += availableCapacity * 500;
     } else {
       cityStock[resourceType] = static_cast<short>(cityStock[resourceType] + availableCapacity);
       city->VerifyStocks();
     }
-    remaining = static_cast<short>(remaining - availableCapacity);
+    remaining -= availableCapacity;
   } else {
     owner->UpdateNeedTargetAndAccumulateOverCap(
         resourceType, static_cast<short>(currentTarget + availableSupply));
     if (resourceType == kResourceGold) {
-      owner->treasuryValue10 += availableSupply * 500;
+      owner->treasuryValue += availableSupply * 500;
     } else {
       cityStock[resourceType] = static_cast<short>(cityStock[resourceType] + availableSupply);
       city->VerifyStocks();
     }
-    remaining = static_cast<short>(remaining - availableSupply);
+    remaining -= availableSupply;
   }
 
   if (remaining == 0) {
     return requestedAmount;
   }
   if ((flags & 2) != 0) {
-    short shortfall = static_cast<short>(remaining - unavailableSupply);
+    short shortfall = remaining - unavailableSupply;
     if (shortfall > 0) {
-      orderMetricTable40[resourceType] =
-          static_cast<short>(orderMetricTable40[resourceType] + shortfall);
+      orderMetricTable[resourceType] =
+          static_cast<short>(orderMetricTable[resourceType] + shortfall);
     }
   }
-  return static_cast<short>(requestedAmount - remaining);
+  return requestedAmount - remaining;
 }
 
 // FUNCTION: IMPERIALISM 0x004c5240
@@ -2588,11 +2558,11 @@ void TCityInteriorMinister::SeekResources(TShortintList* ownedTiles, char* prima
     workOrderValueDelta[resourceType] = 0;
   }
   for (resourceType = 0; resourceType < 23; ++resourceType) {
-    civilianOrderDemandByResourceType194[resourceType] = 0;
-    orderTypeTable12A[resourceType] = 0;
+    civilianOrderDemandByResourceType[resourceType] = 0;
+    exteriorNeedByType[resourceType] = 0;
   }
 
-  short tileCount = static_cast<short>(ownedTiles->GetSize());
+  short tileCount = ownedTiles->GetSize();
   for (short entry = 1; entry <= tileCount; ++entry) {
     StrategicTileIndex tileIndex =
         static_cast<StrategicTileIndex>(*ownedTiles->At(static_cast<unsigned int>(entry - 1)));
@@ -2601,12 +2571,10 @@ void TCityInteriorMinister::SeekResources(TShortintList* ownedTiles, char* prima
       short nationSlot = greatPower->nationSlot;
       short developedCapability =
           g_pGlobalMapState->GetMaxDevelopmentLevel(tileIndex, 1, nationSlot);
-      short developedCost =
-          g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(tileIndex, true);
-      short currentCapability = g_pGlobalMapState->GetMaxDevelopmentLevel(
-          tileIndex, 0, greatPower->nationSlot);
-      short currentCost =
-          g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(tileIndex, false);
+      short developedCost = g_pGlobalMapState->GetDevelopmentLevel(tileIndex, true);
+      short currentCapability =
+          g_pGlobalMapState->GetMaxDevelopmentLevel(tileIndex, 0, greatPower->nationSlot);
+      short currentCost = g_pGlobalMapState->GetDevelopmentLevel(tileIndex, false);
       for (int edge = 0; edge < 2; ++edge) {
         short edgeResource = tile.resourceTypeByEdge[edge];
         if (edgeResource != -1) {
@@ -2623,7 +2591,7 @@ void TCityInteriorMinister::SeekResources(TShortintList* ownedTiles, char* prima
       if (distance == 0 || distance < 9 || !g_pGlobalMapState->CanBuildPortAtTile(tileIndex)) {
         reachable = false;
         for (short direction = 0; direction < 6 && !reachable; ++direction) {
-          StrategicTileIndex neighbor = g_pGlobalMapState->GetNeighborTileID(
+          StrategicTileIndex neighbor = TMapMgr::GetNeighborTileID(
               tileIndex, static_cast<StrategicHexDirectionStorage>(direction));
           char neighborDistance = (neighbor != -1) ? primaryDistanceMap[neighbor] : 0;
           if ((neighbor != -1 && neighborDistance > 0 && neighborDistance < 9) ||
@@ -2648,25 +2616,25 @@ void TCityInteriorMinister::SeekResources(TShortintList* ownedTiles, char* prima
         (resourceType >= kResourceIndustrialRawFirst &&
          resourceType < kResourceIndustrialRawCount) ||
         (resourceType > kResourceManufacturedLast && resourceType < kResourceKindCount);
-    if (tradedResource && orderMetricTable40[resourceType] != 0) {
+    if (tradedResource && orderMetricTable[resourceType] != 0) {
       short demand = workOrderValueDelta[resourceType];
-      civilianOrderDemandByResourceType194[resourceType] = demand;
-      short need = orderMetricTable40[resourceType];
+      civilianOrderDemandByResourceType[resourceType] = demand;
+      short need = orderMetricTable[resourceType];
       if (need - demand > 2) {
         if (unclaimedTileMentions[resourceType] == 0) {
-          orderTypeTable12A[resourceType] =
-              static_cast<short>(orderTypeTable12A[resourceType] + need);
+          exteriorNeedByType[resourceType] =
+              static_cast<short>(exteriorNeedByType[resourceType] + need);
         } else {
           orderTypeTableFC[resourceType] =
               static_cast<short>(orderTypeTableFC[resourceType] + (need - demand));
         }
       }
-      orderMetricTable40[resourceType] = 0;
+      orderMetricTable[resourceType] = 0;
     }
-    if (orderTypeTable12A[resourceType] == 0) {
-      orderTypeTable158[resourceType] = 0;
+    if (exteriorNeedByType[resourceType] == 0) {
+      historicalNeedByType[resourceType] = 0;
     } else {
-      ++orderTypeTable158[resourceType];
+      ++historicalNeedByType[resourceType];
     }
   }
 
@@ -2674,8 +2642,8 @@ void TCityInteriorMinister::SeekResources(TShortintList* ownedTiles, char* prima
 }
 
 // FUNCTION: IMPERIALISM 0x004c56e0
-bool TCityInteriorMinister::TryApplyCityOrderCapabilitySelectionBySlot(short capabilitySlot) {
-  CIterator unitCursor(greatPower->militaryUnitList44);
+bool TCityInteriorMinister::AttemptUpgrade(short capabilitySlot) {
+  CIterator unitCursor(greatPower->militaryUnitList);
   TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(unitCursor.Reset());
   while (unitCursor.More()) {
     if (unit->UpgradeType() == capabilitySlot) {
@@ -2702,8 +2670,8 @@ bool TCityInteriorMinister::TryApplyCityOrderCapabilitySelectionBySlot(short cap
 
   unit = static_cast<TMilitaryUnit*>(unitCursor.Reset());
   while (unitCursor.More()) {
-    if (g_cityActionCapabilityGroupBySlot_00650670[unit->orderType] ==
-            g_cityActionCapabilityGroupBySlot_00650670[capabilitySlot] &&
+    if (g_cityActionCapabilityGroupBySlot[unit->orderType] ==
+            g_cityActionCapabilityGroupBySlot[capabilitySlot] &&
         unit->GetCategory() != EncodeArmyUnitCategory(kArmyUnitCategoryMilitia) &&
         unit->UpgradeType() != -1) {
       if (unit->Upgrade()) {

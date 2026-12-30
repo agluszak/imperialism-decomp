@@ -5,7 +5,7 @@ IMPLEMENT_DYNCREATE(TArrowsControl, TPicture)
 #include "game/gfx/TAmbitApplication.h"
 
 // FUNCTION: IMPERIALISM 0x00583970
-TArrowsControl::TArrowsControl() : TPicture(), timingDword90(0) {}
+TArrowsControl::TArrowsControl() : TPicture(), nextRepeatTick(0) {}
 
 // FUNCTION: IMPERIALISM 0x005839d0
 TArrowsControl::~TArrowsControl() {}
@@ -13,32 +13,29 @@ TArrowsControl::~TArrowsControl() {}
 // FUNCTION: IMPERIALISM 0x005839f0
 void TArrowsControl::TrackMouse(TrackPhase phase, CPoint& startPoint, CPoint& previousPoint,
                                 CPoint& currentPoint, bool commandFlag) {
-  (void)startPoint;
-  (void)previousPoint;
-  (void)commandFlag;
   if (phase == kTrackPhaseEnd) {
     return;
   }
 
   unsigned int ticks = GetTickCountDiv16();
-  if (ticks < (unsigned int)(this->timingDword90 + 5)) {
+  if (ticks < static_cast<unsigned int>(nextRepeatTick + 5)) {
     return;
   }
 
   unsigned int now = GetTickCountDiv16();
-  this->timingDword90 = now;
+  nextRepeatTick = now;
   if (phase == kTrackPhaseBegin) {
-    this->timingDword90 = now + 10;
+    nextRepeatTick = now + 10;
   }
 
   CPoint* point = &currentPoint;
-  if (!this->PointInBoundsAndActionable(point)) {
+  if (!PointInBoundsAndActionable(point)) {
     return;
   }
 
-  if (point->y <= this->frameHeight / 2) {
-    this->HandleEvent(100, this, nullptr);
+  if (point->y <= frameHeight / 2) {
+    HandleEvent(100, this, NULL);
   } else {
-    this->HandleEvent(101, this, nullptr);
+    HandleEvent(101, this, NULL);
   }
 }

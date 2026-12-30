@@ -16,22 +16,22 @@ UnitOrderSnapshot::UnitOrderSnapshot()
 
 void UnitOrderSnapshot::CaptureFrom(TUnitOrder* order) {
   quantity = order->quantity;
-  primaryStock = order->ownerCity->CityStockByType(order->primaryInputResourceId);
+  primaryStock = order->ownerCity->stockByType[order->primaryInputResourceId];
   // A secondary input is optional; -1 means the order has none, and 0 is the honest reading.
   secondaryStock = order->secondaryInputResourceId < 0
                        ? 0
-                       : order->ownerCity->CityStockByType(order->secondaryInputResourceId);
-  treasury = order->ownerCity->ownerNationAc->treasuryValue10;
+                       : order->ownerCity->stockByType[order->secondaryInputResourceId];
+  treasury = order->ownerCity->ownerNation->treasuryValue;
   TPopulationMgr* population = order->productionSummary;
   strength = population->strength;
   populationCount = population->populationCount;
   populationFloat = population->populationCountFloat;
-  baselineLow = population->baselineSlots->lowSkillCount04;
-  baselineMedium = population->baselineSlots->mediumSkillCount06;
-  baselineHigh = population->baselineSlots->highSkillCount08;
-  productionLow = population->productionSlots->lowSkillCount04;
-  productionMedium = population->productionSlots->mediumSkillCount06;
-  productionHigh = population->productionSlots->highSkillCount08;
+  baselineLow = population->baselineSlots->lowSkillCount;
+  baselineMedium = population->baselineSlots->mediumSkillCount;
+  baselineHigh = population->baselineSlots->highSkillCount;
+  productionLow = population->productionSlots->lowSkillCount;
+  productionMedium = population->productionSlots->mediumSkillCount;
+  productionHigh = population->productionSlots->highSkillCount;
 }
 
 ShipOrderSnapshot::ShipOrderSnapshot()
@@ -39,11 +39,11 @@ ShipOrderSnapshot::ShipOrderSnapshot()
 
 void ShipOrderSnapshot::CaptureFrom(TShipOrder* order) {
   quantity = order->quantity;
-  shipCount = order->ownerCity->orderCountByType5c[order->resourceTypeIndex];
+  shipCount = order->ownerCity->orderCountByType[order->resourceTypeIndex];
   // The capacity is derived, so it has to be recomputed before it can be read as a baseline.
-  order->ownerCity->ownerNationAc->RecomputeDiplomacyAidBudgetScoreFromResourceWeights();
-  merchantCapacity = order->ownerCity->ownerNationAc->merchantCapacity;
-  armsInNavy = order->ownerCity->ownerNationAc->GetArmsInNavy();
+  order->ownerCity->ownerNation->ComputeAidBudget();
+  merchantCapacity = order->ownerCity->ownerNation->merchantCapacity;
+  armsInNavy = order->ownerCity->ownerNation->GetArmsInNavy();
 }
 
 TrainingOrderSnapshot::TrainingOrderSnapshot()
@@ -51,10 +51,10 @@ TrainingOrderSnapshot::TrainingOrderSnapshot()
 
 void TrainingOrderSnapshot::CaptureFrom(TTrainingOrder* order) {
   quantity = order->quantity;
-  paperStock = order->ownerCity->cityStockPaper;
-  treasury = order->ownerCity->ownerNationAc->treasuryValue10;
-  baselineLow = order->productionSummary->baselineSlots->lowSkillCount04;
-  baselineMedium = order->productionSummary->baselineSlots->mediumSkillCount06;
+  paperStock = order->ownerCity->stockByType[kResourcePaper];
+  treasury = order->ownerCity->ownerNation->treasuryValue;
+  baselineLow = order->productionSummary->baselineSlots->lowSkillCount;
+  baselineMedium = order->productionSummary->baselineSlots->mediumSkillCount;
 }
 
 ItemOrderSnapshot::ItemOrderSnapshot()
@@ -63,12 +63,12 @@ ItemOrderSnapshot::ItemOrderSnapshot()
 
 void ItemOrderSnapshot::CaptureFrom(TItemOrder* order) {
   quantity = order->quantity;
-  requestedQuantity = order->requestedQuantity4c;
-  primaryStock = order->ownerCity->CityStockByType(order->primaryInputResourceId);
+  requestedQuantity = order->requestedQuantity;
+  primaryStock = order->ownerCity->stockByType[order->primaryInputResourceId];
   primaryTracking = order->trackingSlots[order->primaryInputResourceId];
   secondaryStock = order->secondaryInputResourceId < 0
                        ? 0
-                       : order->ownerCity->CityStockByType(order->secondaryInputResourceId);
+                       : order->ownerCity->stockByType[order->secondaryInputResourceId];
   secondaryTracking = order->secondaryInputResourceId < 0
                           ? 0
                           : order->trackingSlots[order->secondaryInputResourceId];

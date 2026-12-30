@@ -33,8 +33,6 @@
 #include "game/gfx/ui_invalidation_guard.h"
 #include "game/ui_text_label_helpers_decls.h"
 
-void DispatchUiRuntimeMessage102CAndRefreshActiveView();
-
 IMPLEMENT_DYNCREATE(TToolBarCluster, TCluster)
 
 // FUNCTION: IMPERIALISM 0x00584e20
@@ -43,15 +41,12 @@ TToolBarCluster::TToolBarCluster() {}
 // FUNCTION: IMPERIALISM 0x00584e80
 TToolBarCluster::~TToolBarCluster() {}
 
-// Resolves the turn-event dialog node for message context 0x102c (the "capabilities" dialog),
-// computes its placement, and refreshes it. Standalone helper (no `this`) -- matches the
-
 // FUNCTION: IMPERIALISM 0x00584ea0
 void TToolBarCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   TCluster::DoEvent(commandId, sourceHandler, event);
 
   bool eligible = g_pApplication->InModalState() == 0;
-  if (g_pApplication->screenModeAt24 > 1) {
+  if (g_pApplication->screenMode > 1) {
     eligible = false;
   }
   if (commandId != 10 || !eligible) {
@@ -64,10 +59,10 @@ void TToolBarCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEven
     g_pSimMgr->StartNextPhase();
     break;
   case kControlTagFlagCaps:
-    DispatchUiRuntimeMessage102CAndRefreshActiveView();
+    MakeFlagButtonDialog();
     break;
   case kControlTagRestartCaps:
-    ReinitializeGameFlowAndPostTurnEventCode(kTurnEventRebuildRegisteredWindows);
+    RestartGameFlow(kTurnEventRebuildRegisteredWindows);
     break;
   case kControlTagScoreCaps:
     g_pAmbitApplication->PostTurnEventCodeMessage(EncodeTurnEventCode(kTurnEventGameScore));
@@ -105,16 +100,16 @@ void TToolBarCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEven
   case kControlTagQuer:
     if (g_pSimMgr->mode == kGamePhaseShowMap || g_pSimMgr->mode == kGamePhaseTurnStart ||
         g_pSimMgr->mode == kGamePhaseEndTurn) {
-      g_pViewMgr->DispatchUiRuntimeMessage101AAndRefreshActiveView();
+      g_pViewMgr->ShowQueryWindow();
     } else {
-      g_pHelpMgr->SelectAndActivatePendingEventForCurrentView();
+      g_pHelpMgr->ShowLatestHelp();
     }
     break;
   case kControlTagDefe:
   case kControlTagMove:
   case kControlTagOpt1:
   case kControlTagOpt2: {
-    TView* dialogRoot = ownerContext->ResolveControlByTag(kControlTagDialog);
+    TView* dialogRoot = ownerContext->FindSubView(kControlTagDialog);
     dialogRoot->AssertValid();
     dialogRoot->DoEvent(10, sourceHandler, event);
     break;
@@ -123,16 +118,15 @@ void TToolBarCluster::DoEvent(int commandId, TEventHandler* sourceHandler, TEven
 }
 
 // FUNCTION: IMPERIALISM 0x005851c0
-void TToolBarCluster::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint* point,
-                                                                          RgnHandle hitArg) {
-  if (ResolveControlByTag(kManifestTagCivi) != 0) {
-    CString label(g_pSmallViewsEmptyText_00662B90);
+void TToolBarCluster::AdjustCursor(CPoint* point, RgnHandle hitArg) {
+  if (FindSubView(kManifestTagCivi) != 0) {
+    CString label(g_pSmallViewsEmptyText);
 
-    TView* mainControl = g_pDisplayMgr->activeDialog->ResolveControlByTag(kControlTagMain);
+    TView* mainControl = g_pDisplayMgr->activeDialog->FindSubView(kControlTagMain);
     if (mainControl == 0) {
       FailNilPointerInUSmallViews(0x406);
     }
-    if (mainControl->ResolveControlByTag(kControlTagGOLD) == 0) {
+    if (mainControl->FindSubView(kControlTagGOLD) == 0) {
       FailNilPointerInUSmallViews(0x409);
     }
 
@@ -154,64 +148,64 @@ void TToolBarCluster::HandleCursorHoverSelectionByChildHitTestAndFallback(CPoint
       }
     }
 
-    TView* cursControl = mainControl->ResolveControlByTag(kControlTagCurs);
+    TView* cursControl = mainControl->FindSubView(kControlTagCurs);
     if (cursControl == 0) {
       FailNilPointerInUSmallViews(0x448);
     }
     static_cast<TStaticText*>(cursControl)->SetTextAndMaybeRefresh(&label, true);
   }
-  TView::HandleCursorHoverSelectionByChildHitTestAndFallback(point, hitArg);
+  TView::AdjustCursor(point, hitArg);
 }
 
 // FUNCTION: IMPERIALISM 0x005853f0
 void TToolBarCluster::AddInfoBehaviors() {
   CString text;
 
-  TView* mainControl = GetWindow()->ResolveControlByTag(kControlTagMain);
+  TView* mainControl = GetWindow()->FindSubView(kControlTagMain);
   mainControl->AssertValid();
   SetControlHoverHelpText(CString(g_szEmptyString), this);
 
-  TView* control = ResolveControlByTag(kControlTagFlagCaps);
+  TView* control = FindSubView(kControlTagFlagCaps);
   if (control != 0) {
     g_pSimMgr->GetString(0x2730, 0, &text);
     SetControlHoverHelpText(text, control);
   }
 
-  control = ResolveControlByTag(kControlTagQuer);
+  control = FindSubView(kControlTagQuer);
   if (control != 0) {
     g_pSimMgr->GetString(0x2730, 2, &text);
     SetControlHoverHelpText(text, control);
   }
 
-  control = ResolveControlByTag(kControlTagTrad);
+  control = FindSubView(kControlTagTrad);
   if (control != 0 && control->IsEnabled()) {
     g_pSimMgr->GetString(0x2730, 0x13, &text);
     SetControlHoverHelpText(text, control);
   }
 
-  control = ResolveControlByTag(kControlTagCity);
+  control = FindSubView(kControlTagCity);
   if (control != 0 && control->IsEnabled()) {
     g_pSimMgr->GetString(0x2730, 0x15, &text);
     SetControlHoverHelpText(text, control);
   }
 
-  control = ResolveControlByTag(kControlTagTran);
+  control = FindSubView(kControlTagTran);
   if (control != 0 && control->IsEnabled()) {
     g_pSimMgr->GetString(0x2730, 0x16, &text);
     SetControlHoverHelpText(text, control);
   }
 
-  control = ResolveControlByTag(kControlTagDipl);
+  control = FindSubView(kControlTagDipl);
   if (control != 0 && control->IsEnabled()) {
     g_pSimMgr->GetString(0x2730, 0x14, &text);
     SetControlHoverHelpText(text, control);
   }
 
-  control = ResolveControlByTag(kControlTagEnd);
+  control = FindSubView(kControlTagEnd);
   if (control == 0) {
-    TView* thirdToolbar = ownerContext->ResolveControlByTag(kControlTagToo3);
+    TView* thirdToolbar = ownerContext->FindSubView(kControlTagToo3);
     if (thirdToolbar != 0) {
-      control = thirdToolbar->ResolveControlByTag(kControlTagEnd);
+      control = thirdToolbar->FindSubView(kControlTagEnd);
     }
   }
   if (control != 0) {
@@ -242,26 +236,25 @@ void TToolBarCluster::AddInfoBehaviors() {
     SetControlHoverHelpText(text, control);
   }
 
-  control = ResolveControlByTag(kControlTagTree);
+  control = FindSubView(kControlTagTree);
   if (control != 0) {
     g_pSimMgr->GetSeason(&text);
     SetControlHoverHelpText(text, control);
   }
 
-  TDropShadowText* seasonControl =
-      static_cast<TDropShadowText*>(ResolveControlByTag(kControlTagSeas));
+  TDropShadowText* seasonControl = static_cast<TDropShadowText*>(FindSubView(kControlTagSeas));
   if (seasonControl != 0) {
     CString seasonLabel;
     CString yearLabel;
     g_pSimMgr->GetString(0x2730, 0x12, &seasonLabel);
     g_pSimMgr->GetString(0x2730, 8, &yearLabel);
-    text = seasonLabel + g_szListSeparator_00695760 + yearLabel;
+    text = seasonLabel + g_szListSeparator + yearLabel;
     SetControlHoverHelpText(text, seasonControl);
     ApplyUiTextStyleAndThemeFlags(seasonControl, 0, 0xc, 0x2b6c, 0x2b67);
     seasonControl->SetJustification(-2, false);
   } else {
     TDropShadowNumberText* yearControl =
-        static_cast<TDropShadowNumberText*>(ResolveControlByTag(kControlTagYear));
+        static_cast<TDropShadowNumberText*>(FindSubView(kControlTagYear));
     if (yearControl != 0) {
       g_pSimMgr->GetString(0x2730, 8, &text);
       SetControlHoverHelpText(text, yearControl);
@@ -270,8 +263,7 @@ void TToolBarCluster::AddInfoBehaviors() {
     }
   }
 
-  TDropShadowText* treasuryControl =
-      static_cast<TDropShadowText*>(ResolveControlByTag(kControlTagTrea));
+  TDropShadowText* treasuryControl = static_cast<TDropShadowText*>(FindSubView(kControlTagTrea));
   if (treasuryControl != 0) {
     g_pSimMgr->GetString(0x2730, 9, &text);
     SetControlHoverHelpText(text, treasuryControl);
@@ -279,8 +271,7 @@ void TToolBarCluster::AddInfoBehaviors() {
     treasuryControl->SetJustification(1, false);
   }
 
-  TDropShadowText* wordControl =
-      static_cast<TDropShadowText*>(ResolveControlByTag(kControlTagWord));
+  TDropShadowText* wordControl = static_cast<TDropShadowText*>(FindSubView(kControlTagWord));
   if (wordControl != 0) {
     ApplyUiTextStyleAndThemeFlags(wordControl, 0, 0xc, 0x2b6c, 0x2b67);
     wordControl->SetJustification(1, false);
@@ -290,19 +281,19 @@ void TToolBarCluster::AddInfoBehaviors() {
 }
 
 // FUNCTION: IMPERIALISM 0x00585ba0
-void TToolBarCluster::UpdateControlTagTreaTextFromNationAndMapContext(short nationId) {
+void TToolBarCluster::SetReadouts(short nationId) {
   CString treaText;
   if (g_pSimMgr->ReallyInTheGame(nationId)) {
-    g_pSimMgr->NumToCurrency(g_apNationStates[nationId]->treasuryValue10, &treaText);
+    g_pSimMgr->NumToCurrency(g_apNationStates[nationId]->treasuryValue, &treaText);
   }
-  TView* treaControl = this->ResolveControlByTag(kControlTagTrea); // 'trea'
-  if (treaControl != nullptr) {
+  TView* treaControl = FindSubView(kControlTagTrea); // 'trea'
+  if (treaControl != NULL) {
     static_cast<TStaticText*>(treaControl)->SetTextAndMaybeRefresh(&treaText, true);
   }
 
   // 'seas' tag: "<season>, <year>" turn-status text (present on the main map toolbar).
-  TView* seasControl = this->ResolveControlByTag(kControlTagSeas); // 'seas'
-  if (seasControl != nullptr) {
+  TView* seasControl = FindSubView(kControlTagSeas); // 'seas'
+  if (seasControl != NULL) {
     CString seasonText;
     g_pSimMgr->GetSeason(&seasonText);
     int year = 1815 + g_pSimMgr->economicTurn / 4;
@@ -313,8 +304,8 @@ void TToolBarCluster::UpdateControlTagTreaTextFromNationAndMapContext(short nati
     return;
   }
 
-  TView* forcControl = this->ResolveControlByTag(kControlTagForc); // 'forc'
-  if (forcControl == nullptr) {
+  TView* forcControl = FindSubView(kControlTagForc); // 'forc'
+  if (forcControl == NULL) {
     return;
   }
   CString countText;
@@ -333,17 +324,16 @@ void TToolBarCluster::UpdateControlTagTreaTextFromNationAndMapContext(short nati
 }
 
 // FUNCTION: IMPERIALISM 0x00585ee0
-void TToolBarCluster::SehCleanup_ReleaseTwoTempSharedStringRefs(int unusedArg) {
-  (void)unusedArg;
+void TToolBarCluster::UpdateGrantDisplay(int grantTotal) {
   CString unused1;
   CString unused2;
 }
+
 // FUNCTION: IMPERIALISM 0x005dc560
-void DispatchUiRuntimeMessage102CAndRefreshActiveView() {
-  TWindow* node = static_cast<TWindow*>(
-      g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventFlagButton));
-  if (node == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgr_0069B6BC, 0xf6c);
+void MakeFlagButtonDialog() {
+  TWindow* node = g_pAssetMgr->GetDialog(kTurnEventFlagButton);
+  if (node == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgr, 0xf6c);
   }
   CPoint placement;
   g_pViewMgr->GetTopLeftFor(node, &placement);
@@ -358,8 +348,8 @@ void PoseGamePreferencesDialogModally() {
   TWindow* node =
       static_cast<TWindow*>(g_pTurnEventDialogFactoryRegistry->ResolveDialogNodeByMessageContext(
           kTurnEventGamePreferences, 0));
-  if (node == nullptr) {
-    FailNilPointerWithAssert(s_SourcePathUViewMgr_0069B6BC, 0xf90);
+  if (node == NULL) {
+    FailNilPointerWithAssert(s_SourcePathUViewMgr, 0xf90);
   }
   node->SetModality(true);
   node->PoseModally();

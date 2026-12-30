@@ -9,25 +9,25 @@ class TCivUnit : public TUnit {
 public:
   DECLARE_DYNCREATE(TCivUnit)
   // FUNCTION: IMPERIALISM 0x005c2920
-  virtual ~TCivUnit() override {}                  // slot 0x01 (scalar deleting destructor)
-  virtual void WriteTo(TStream* stream) override;  // slot 0x05 0x5c2b40
-  virtual void ReadFrom(TStream* stream) override; // slot 0x06 0x5c2b10
-  virtual void MoveTo(short nTileIndex) override;  // slot 0x0a 0x5c2b70
-  virtual void ContinueOrders() override;          // slot 0x0b 0x5c2a90
-  virtual void Vaporize() override;      // slot 0x0c 0x5c2c40
-  virtual void SetOrders(UnitOrder order, int payload) override; // slot 0x0d 0x5c29f0
-  virtual void ResetCivWorkOrderAndRefreshCounters();            // slot 0x0e 0x5c2c60
-  short remainingTurns;                                          // 0x24
-  short completionMarker;                                        // 0x26
+  virtual ~TCivUnit() override {}
+  virtual void WriteTo(TStream* stream) override;
+  virtual void ReadFrom(TStream* stream) override;
+  virtual void MoveTo(short newTileIndex) override;
+  virtual void ContinueOrders() override;
+  virtual void Vaporize() override;
+  virtual void SetOrders(UnitOrder order, short payload) override;
+  virtual void ClearOrders();
+  short remainingTurns;
+  short completionMarker;
 
   TCivUnit();
 
-  void ICivUnit(CivilianUnitKind unitKind, int anchorIndex, int nOrderOwnerNationId);
+  void ICivUnit(CivilianUnitKind unitKind, int anchorIndex, short nOrderOwnerNationId);
   CivilianUnitKind GetCivilianUnitKind() const {
     return DecodeCivilianUnitKind(this->orderType);
   }
-  char IsInIdleSelectionState();
-  void TickCivWorkOrderCountdownAndComplete(); // 0x005c29b0
+  bool CanBeOrdered();
+  void TickCivWorkOrderCountdownAndComplete();
 };
 
 ASSERT_SIZE(TCivUnit, 0x28);

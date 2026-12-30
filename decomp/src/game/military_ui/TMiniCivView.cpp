@@ -28,18 +28,18 @@ IMPLEMENT_DYNCREATE(TMiniCivView, TControl)
 void TMiniCivView::InitializeForCivilianUnit(TView* panel, int* offsetLayout, int* sizeLayout,
                                              TCivUnit* civUnit) {
   InitializeUiResourceEntryFrameAndParent(0, panel, offsetLayout, sizeLayout, 5, 5, 0);
-  civUnit84 = civUnit;
-  eventNumber60 = 0x22;
-  SetControlHoverHelpText(g_pMiniCivSharedText_0064cb18, this);
+  this->civUnit = civUnit;
+  eventNumber = 0x22;
+  SetControlHoverHelpText(g_pMiniCivSharedText, this);
 
   CString assembled;
   CString textA;
   CString textB;
   CString templateText;
   CString formatted;
-  short tile = civUnit->tileIndex06;
+  short tile = civUnit->tileIndex;
   {
-    CString empty(g_pMiniCivSharedText_0064cb18);
+    CString empty(g_pMiniCivSharedText);
     assembled = empty;
   }
 
@@ -62,7 +62,7 @@ void TMiniCivView::InitializeForCivilianUnit(TView* panel, int* offsetLayout, in
     break;
   case kUnitOrderDevelopResource:
     if (civUnit->orderType == EncodeCivilianUnitKind(kCivilianUnitMiner) &&
-        g_pGlobalMapState->GetTileCivilianWorkOrderCostClassNibble(tile, true) == 0) {
+        g_pGlobalMapState->GetDevelopmentLevel(tile, true) == 0) {
       // Undeveloped tile: name the (up to two) improvable edge resources.
       int matchCount = 0;
       short edge;
@@ -73,7 +73,7 @@ void TMiniCivView::InitializeForCivilianUnit(TView* panel, int* offsetLayout, in
           ++matchCount;
         }
       }
-      if (1 < static_cast<short>(matchCount)) {
+      if (static_cast<short>(matchCount) > 1) {
         g_pSimMgr->GetString(0x2724, 6, &templateText);
         scanBracketExpressions(g_pSimMgr, &formatted, static_cast<LPCSTR>(templateText),
                                static_cast<LPCSTR>(textA), static_cast<LPCSTR>(textB));
@@ -104,41 +104,41 @@ void TMiniCivView::InitializeForCivilianUnit(TView* panel, int* offsetLayout, in
     break;
   }
 
-  unitText88 = assembled;
+  unitText = assembled;
 }
 
 // FUNCTION: IMPERIALISM 0x004ac000
 void TMiniCivView::Draw(RECT* rectBuffer) {
   (void)rectBuffer; // dead parameter, like the other Draws
 
-  InitializeUiTextStyleDescriptorAndApplyQuickDraw(0, 0xc, 0x2b67, 3);
+  SetTextStyleAndApply(0, 0xc, 0x2b67, 3);
 
   CString lineText;
   CString nationName;
-  g_pSimMgr->GetString(0x2718, civUnit84->orderType, &lineText);
+  g_pSimMgr->GetString(0x2718, civUnit->orderType, &lineText);
   SetQuickDrawTextOriginWithContextOffset(0x40, 0x18);
   DrawTextWithCachedQuickDrawStyleState(&lineText);
 
   CString cityName;
-  g_apTerrainTypeDescriptorTable[g_pGlobalMapState->terrainStateTable[civUnit84->tileIndex06]
-                                     .ownerNationTag04]
+  g_apTerrainTypeDescriptorTable[g_pGlobalMapState->terrainStateTable[civUnit->tileIndex]
+                                     .ownerNationTag]
       ->FormatOverlayTerrainLabelText(&nationName);
   g_pGlobalMapState->AssignCityRecordDisplayName(
-      g_pGlobalMapState->terrainStateTable[civUnit84->tileIndex06].cityRecordIndex, &cityName);
+      g_pGlobalMapState->terrainStateTable[civUnit->tileIndex].cityRecordIndex, &cityName);
   {
-    CString cityLine = cityName + g_szListSeparator_00695760 + nationName;
+    CString cityLine = cityName + g_szListSeparator + nationName;
     lineText = cityLine;
   }
 
-  InitializeUiTextStyleDescriptorAndApplyQuickDraw(0, 0xc, 0x2b6a, 3);
+  SetTextStyleAndApply(0, 0xc, 0x2b6a, 3);
   SetQuickDrawTextOriginWithContextOffset(0x40, 0x26);
   DrawTextWithCachedQuickDrawStyleState(&lineText);
 
   SetQuickDrawTextOriginWithContextOffset(0x40, 0x34);
-  DrawTextWithCachedQuickDrawStyleState(&unitText88);
+  DrawTextWithCachedQuickDrawStyleState(&unitText);
 
-  short iconColumn = g_pGlobalMapState->GetUnitOffset(civUnit84);
-  TQuickDrawBlitSurface* iconStripSurface = g_pMacViewMgr->atlas66c->GetBlitSurface();
+  short iconColumn = g_pGlobalMapState->GetUnitOffset(civUnit);
+  TQuickDrawBlitSurface* iconStripSurface = g_pMacViewMgr->improvementTileWorld->GetBlitSurface();
   RECT srcRect = {iconColumn, 0, iconColumn + 0x40, 0x40};
   RECT dstRect = {0, 0, 0x40, 0x40};
   UpdatePaletteIndexWithDefaultFallback(0x10);
@@ -153,7 +153,7 @@ void TMiniCivView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* 
   if (sourceHandler == this) {
     TSuperCivRoster* roster = static_cast<TSuperCivRoster*>(ownerContext);
     roster->AssertValid();
-    roster->selectedTileIndex = civUnit84->tileIndex06;
+    roster->selectedTileIndex = civUnit->tileIndex;
   }
   TControl::DoEvent(commandId, sourceHandler, event);
 }

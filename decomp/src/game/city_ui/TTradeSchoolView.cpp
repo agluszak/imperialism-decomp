@@ -30,9 +30,9 @@ void TTradeSchoolView::DoStartup() {
   BuildUiTextStyleDescriptor(&titleStyle, 0, 0x18, 0x2b67);
 
   CString text;
-  TStaticText* nameText = static_cast<TStaticText*>(ResolveControlByTag(kControlTagName)); // 'name'
+  TStaticText* nameText = static_cast<TStaticText*>(FindSubView(kControlTagName)); // 'name'
   if (nameText != 0) {
-    g_pSimMgr->GetString(0x2719, embeddedPageIndex9E, &text);
+    g_pSimMgr->GetString(0x2719, embeddedPageIndex, &text);
     nameText->InstallTextStyle(titleStyle, 0);
     nameText->SetJustification(1, false);
     nameText->SetTextAndMaybeRefresh(&text, false);
@@ -43,17 +43,17 @@ void TTradeSchoolView::DoStartup() {
   const unsigned int equationHelpTags[3] = {kControlTagEqu1, kControlTagEqu2,
                                             kControlTagEqu3}; // 'equ1'-'equ3'
   for (short equation = 0; equation < 3; ++equation) {
-    TView* equationControl = ResolveControlByTag(equationHelpTags[equation]);
+    TView* equationControl = FindSubView(equationHelpTags[equation]);
     if (equationControl != 0) {
       g_pSimMgr->GetString(0x2738, static_cast<short>(0x18 + equation), &text);
       SetControlHoverHelpText(text, equationControl);
     }
   }
 
-  LoadUiStringByGroupAndIndexToControlObject(0x2738, 0x1f,
-                                             ResolveControlByTag(kControlTagEqu4)); // 'equ4'
-  LoadUiStringByGroupAndIndexToControlObject(0x2738, 0x20,
-                                             ResolveControlByTag(kControlTagEqu5)); // 'equ5'
+  SetControlString(0x2738, 0x1f,
+                   FindSubView(kControlTagEqu4)); // 'equ4'
+  SetControlString(0x2738, 0x20,
+                   FindSubView(kControlTagEqu5)); // 'equ5'
 
   TextStyle valueStyle;
   BuildUiTextStyleDescriptor(&valueStyle, 0, 9, 0x2b69);
@@ -62,7 +62,7 @@ void TTradeSchoolView::DoStartup() {
       kControlTagPap1, kControlTagPap2, kControlTagMon1, // 'pap1', 'pap2', 'mon1'
       kControlTagMon2, kControlTagUntV, kControlTagTraV};
   for (int valueIndex = 0; valueIndex < 6; ++valueIndex) {
-    TStaticText* valueText = static_cast<TStaticText*>(ResolveControlByTag(valueTags[valueIndex]));
+    TStaticText* valueText = static_cast<TStaticText*>(FindSubView(valueTags[valueIndex]));
     if (valueText == 0) {
       FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp",
                                static_cast<int>(0x99e + valueIndex * 5));
@@ -77,7 +77,7 @@ void TTradeSchoolView::DoStartup() {
   const unsigned int costTags[2] = {kControlTagCos1, kControlTagCos2}; // 'cos1', 'cos2'
   const int costs[2] = {100, 1000};
   for (int costIndex = 0; costIndex < 2; ++costIndex) {
-    TStaticText* costText = static_cast<TStaticText*>(ResolveControlByTag(costTags[costIndex]));
+    TStaticText* costText = static_cast<TStaticText*>(FindSubView(costTags[costIndex]));
     if (costText == 0) {
       FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", costIndex == 0 ? 0x9c0 : 0x9c7);
       continue;
@@ -90,43 +90,43 @@ void TTradeSchoolView::DoStartup() {
 
 // FUNCTION: IMPERIALISM 0x004ce070
 void TTradeSchoolView::UpdateFields() {
-  if (city94 == 0) {
+  if (city == 0) {
     return;
   }
 
-  TPopulationMgr* population = city94->productionSummary;
+  TPopulationMgr* population = city->productionSummary;
 #define UPDATE_TRADE_SCHOOL_CONTROL(controlTag, assertLine, enableCondition)                       \
-  control = ResolveControlByTag(controlTag);                                                       \
+  control = FindSubView(controlTag);                                                               \
   if (control == 0) {                                                                              \
     FailNilPointerWithAssert("D:\\Ambit\\Cross\\UCityViews.cpp", assertLine);                      \
   }                                                                                                \
   if (enableCondition) {                                                                           \
-    if (control->IsActionable() == 0) {                                                            \
+    if (!control->IsActionable()) {                                                                \
       control->Show(1, 1);                                                                         \
     }                                                                                              \
   } else {                                                                                         \
-    if (control->IsActionable() != 0) {                                                            \
+    if (control->IsActionable()) {                                                                 \
       control->Show(0, 1);                                                                         \
     }                                                                                              \
   }
 
   TView* control;
-  UPDATE_TRADE_SCHOOL_CONTROL(kControlTagPap1, 0x9df, city94->cityStockPaper >= 1);
-  UPDATE_TRADE_SCHOOL_CONTROL(kControlTagPap2, 0x9ef, city94->cityStockPaper >= 2);
+  UPDATE_TRADE_SCHOOL_CONTROL(kControlTagPap1, 0x9df, city->stockByType[kResourcePaper] >= 1);
+  UPDATE_TRADE_SCHOOL_CONTROL(kControlTagPap2, 0x9ef, city->stockByType[kResourcePaper] >= 2);
   UPDATE_TRADE_SCHOOL_CONTROL(kControlTagMon1, 0xa00,
-                              city94->ownerNationAc->ComputeAvailableDiplomacyBudget() >= 100);
+                              city->ownerNation->ComputeAvailableDiplomacyBudget() >= 100);
   UPDATE_TRADE_SCHOOL_CONTROL(kControlTagMon2, 0xa11,
-                              city94->ownerNationAc->ComputeAvailableDiplomacyBudget() >= 1000);
+                              city->ownerNation->ComputeAvailableDiplomacyBudget() >= 1000);
 
   short availableWorkers = population->strength;
-  short workerLimit = population->productionSlots->lowSkillCount04;
+  short workerLimit = population->productionSlots->lowSkillCount;
   if (availableWorkers >= workerLimit) {
     availableWorkers = workerLimit;
   }
   UPDATE_TRADE_SCHOOL_CONTROL(kControlTagUntV, 0xa23, availableWorkers != 0);
 
   availableWorkers = static_cast<short>(population->strength / 2);
-  workerLimit = population->productionSlots->mediumSkillCount06;
+  workerLimit = population->productionSlots->mediumSkillCount;
   if (availableWorkers >= workerLimit) {
     availableWorkers = workerLimit;
   }

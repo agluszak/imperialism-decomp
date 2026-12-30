@@ -11,6 +11,7 @@
 #include "game/globals/global_types.h"
 #include "game/globals/shared_globals.h"
 #include "game/military/mapped_flavor_text.h"
+
 // FUNCTION: IMPERIALISM 0x0045d480
 TTacticalHolaPicture::TTacticalHolaPicture() {}
 
@@ -19,17 +20,13 @@ TTacticalHolaPicture::~TTacticalHolaPicture() {}
 
 IMPLEMENT_DYNCREATE(TTacticalHolaPicture, TPicture)
 
-// Base ctor call + vptr store only; the original body is 18 bytes ending in
-// `mov eax,esi` return-this.
-
 // FUNCTION: IMPERIALISM 0x005ad760
-void TTacticalHolaPicture::StuffValues(int nationA, int nationB,
-                                                                  int nationAIsLocalSide,
-                                                                  int battleSiteIndex) {
-  TPicture* attackerCoat = static_cast<TPicture*>(ResolveControlByTag(kControlTagAttackerCoat));
+void TTacticalHolaPicture::StuffValues(int nationA, int nationB, int nationAIsLocalSide,
+                                       int battleSiteIndex) {
+  TPicture* attackerCoat = static_cast<TPicture*>(FindSubView(kControlTagAttackerCoat));
   attackerCoat->AssertValid();
   attackerCoat->SetPictureRsrcID(static_cast<short>(nationA + 0xea6), 1);
-  TPicture* defenderCoat = static_cast<TPicture*>(ResolveControlByTag(kControlTagDefenderCoat));
+  TPicture* defenderCoat = static_cast<TPicture*>(FindSubView(kControlTagDefenderCoat));
   defenderCoat->AssertValid();
   defenderCoat->SetPictureRsrcID(static_cast<short>(nationB + 0xea6), 1);
 
@@ -50,16 +47,15 @@ void TTacticalHolaPicture::StuffValues(int nationA, int nationB,
                          static_cast<const char*>(siteCityName),
                          static_cast<const char*>(opponentNationLabel));
 
-  TDeluxeText* infoControl = static_cast<TDeluxeText*>(ResolveControlByTag(kControlTagInfo));
+  TDeluxeText* infoControl = static_cast<TDeluxeText*>(FindSubView(kControlTagInfo));
   infoControl->AssertValid();
   infoControl->UpdateTextEntrySharedString(&siteLabelText);
   infoControl->SetTextStyle(0, 0xc, 0x2b6a);
   infoControl->CenterVertically(true);
 
-  TMapPreviewView* previewMap =
-      static_cast<TMapPreviewView*>(ResolveControlByTag(kControlTagPreviewMap));
+  TMapPreviewView* previewMap = static_cast<TMapPreviewView*>(FindSubView(kControlTagPreviewMap));
   previewMap->AssertValid();
   previewMap->TakeSatellitePhoto(0);
-  previewMap->selectedRegion64 = battleSiteIndex;
+  previewMap->selectedRegion = battleSiteIndex;
   previewMap->RefreshControl();
 }

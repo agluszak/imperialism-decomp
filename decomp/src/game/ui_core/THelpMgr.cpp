@@ -101,7 +101,7 @@ THelpMgr::THelpMgr() : TObject() {
   for (int i = 0; i < 5; ++i) {
     civilianCompletionCounts[i] = 0;
   }
-  indexList = nullptr;
+  indexList = NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x00500660
@@ -111,7 +111,7 @@ THelpMgr::~THelpMgr() {}
 void THelpMgr::IHelpMgr() {
   tradeAdviceDetailLevel = 1;
   TPtrList* list = new TPtrList();
-  list->recordSize14 = sizeof(HelpSetRecord);
+  list->recordSize = sizeof(HelpSetRecord);
   indexList = list;
   if (!g_bMultiplayerScenarioSetupActive) {
     HelpSetRecord record;
@@ -123,7 +123,7 @@ void THelpMgr::IHelpMgr() {
   record.rank = entryRank;                                                                         \
   record.flagByte = 0;                                                                             \
   record.topicCount = topics;                                                                      \
-  indexList->InsertCopiedRecordSortedByComparator(&record)
+  indexList->Insert(&record)
 
     INSERT_HELP_SET(0x0bc2, 0x0000, 0x0bcc, 0x07dd, 0x0001, 0x0005);
     INSERT_HELP_SET(0x0bcc, 0x0bc2, 0x0c94, 0x07dd, 0x0002, 0x0005);
@@ -194,18 +194,18 @@ void THelpMgr::WriteTo(TStream* stream) {
 // FUNCTION: IMPERIALISM 0x00501070
 void THelpMgr::Free() {
   if (indexList != 0) {
-    indexList->ReleasePtrList();
+    indexList->FreeList();
   }
   indexList = 0;
   delete this;
 }
 
 // FUNCTION: IMPERIALISM 0x005010b0
-void THelpMgr::SelectAndActivatePendingEventForCurrentView() {
-  HelpSetRecord* best = nullptr;             // lowest-rank unflagged match
-  HelpSetRecord* flaggedCandidate = nullptr; // context match with flagByte set
+void THelpMgr::ShowLatestHelp() {
+  HelpSetRecord* best = NULL;             // lowest-rank unflagged match
+  HelpSetRecord* flaggedCandidate = NULL; // context match with flagByte set
   HelpSetRecord* zeroIdCandidate =
-      nullptr; // context match, rank>=threshold, previousHelpResourceBaseId==0
+      NULL; // context match, rank>=threshold, previousHelpResourceBaseId==0
   short threshold = g_pSimMgr->GetEconomicTurn();
   short contextId = g_pViewMgr->currentTurnEventCode;
   for (int index = 1; index <= indexList->GetSize(); ++index) {
@@ -224,15 +224,15 @@ void THelpMgr::SelectAndActivatePendingEventForCurrentView() {
       }
     }
   }
-  if (best != nullptr) {
+  if (best != NULL) {
     ShowHelpSet(best);
     return;
   }
   HelpSetRecord* fallback = flaggedCandidate;
-  if (fallback == nullptr) {
+  if (fallback == NULL) {
     fallback = zeroIdCandidate;
   }
-  if (fallback != nullptr) {
+  if (fallback != NULL) {
     ShowHelpSet(fallback);
   }
 }
@@ -244,7 +244,7 @@ void THelpMgr::HandlePostDispatchTurnStateEventUpdates() {
   if (phase != kGamePhaseNews) {
     if (phase == kGamePhaseOptionalCityScreen && g_pSimMgr->preferenceValues[8] != 0) {
       if (g_nTurnFlowNationComparisonAdvisoryTick < g_pSimMgr->GetEconomicTurn()) {
-        if (ShowPeriodicNationComparisonAdvisoryIfNeeded() != 0) {
+        if (CheckDireTurnStartWarnings()) {
           g_nTurnFlowNationComparisonAdvisoryTick = g_pSimMgr->GetEconomicTurn();
         }
       }
@@ -253,16 +253,16 @@ void THelpMgr::HandlePostDispatchTurnStateEventUpdates() {
   }
   // No null check in the original: the news phase guarantees the active nation slot.
   g_apNationStates[nationId]->DispatchPendingStatusPrompts();
-  g_apNationStates[nationId]->BuildGreatPowerTurnMessageSummaryAndDispatch();
+  g_apNationStates[nationId]->ShowTurnMessages();
   if (g_pSimMgr->preferenceValues[8] != 0) {
-    if (DispatchTurnStateSpecialAdvisoriesAndReturnCount() < 2) {
+    if (CheckOtherTurnStartWarnings() < 2) {
       ShowPeriodicCapabilityReminderIfNeeded();
     }
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00501270
-short THelpMgr::DispatchTurnStateSpecialAdvisoriesAndReturnCount() {
+short THelpMgr::CheckOtherTurnStartWarnings() {
   g_pSimMgr->GetEconomicTurn();
   short activeNation = g_pSimMgr->GetPlayerCountry();
   CString titleText;
@@ -331,9 +331,8 @@ short THelpMgr::DispatchTurnStateSpecialAdvisoriesAndReturnCount() {
     }
   }
 
-  CString contextMessageText(g_pszEmptyTextPointer_00656f60);
-  if (g_apNationStates[activeNationIndex]->BuildGreatPowerMapContextTriggeredNationEventMessages(
-          &contextMessageText) != 0) {
+  CString contextMessageText(g_pszEmptyTextPointer);
+  if (g_apNationStates[activeNationIndex]->BuildZoneEventMessages(&contextMessageText)) {
     g_pSimMgr->GetString(0x2753, 0x3c, &titleText);
     g_pSimMgr->GetString(0x2753, 0x3d, &templateText);
     CString combinedText = templateText + contextMessageText;
@@ -341,17 +340,16 @@ short THelpMgr::DispatchTurnStateSpecialAdvisoriesAndReturnCount() {
     g_pViewMgr->ModalMessage(3, titleText, formattedText, g_ptNationComparisonModalMessage, 1, 0);
   }
 
-  contextMessageText = CString(g_pszEmptyTextPointer_00656f60);
-  if (g_apNationStates[activeNationIndex]->BuildGreatPowerEligibleNationEventMessagesFromLinkedList(
-          &contextMessageText) != 0) {
+  contextMessageText = CString(g_pszEmptyTextPointer);
+  if (g_apNationStates[activeNationIndex]->BuildCityEventMessages(&contextMessageText)) {
     g_pSimMgr->GetString(0x2753, 0x42, &titleText);
     g_pSimMgr->GetString(0x2753, 0x43, &templateText);
     templateText += contextMessageText;
     g_pViewMgr->ModalMessage(3, titleText, templateText, g_ptNationComparisonModalMessage, 1, 0);
   }
 
-  if (activeCity != 0 && activeCity->foodSubstitutionCount06 != 0 &&
-      activeCity->starvationPopulationLoss08 == 0) {
+  if (activeCity != 0 && activeCity->foodSubstitutionCount != 0 &&
+      activeCity->starvationPopulationLoss == 0) {
     g_pSimMgr->GetString(0x2753, 0x16, &titleText);
     g_pSimMgr->GetString(0x2753, 0x17, &templateText);
     g_pViewMgr->ModalMessage(5, titleText, templateText, g_ptNationComparisonModalMessage, 2, 0);
@@ -362,14 +360,15 @@ short THelpMgr::DispatchTurnStateSpecialAdvisoriesAndReturnCount() {
 
 // FUNCTION: IMPERIALISM 0x00501a20
 void THelpMgr::ShowPeriodicCapabilityReminderIfNeeded() {
-  short tickMod = static_cast<short>(g_pSimMgr->GetEconomicTurn() % 10);
+  short tickMod = g_pSimMgr->GetEconomicTurn() % 10;
   short activeNation = g_pSimMgr->GetPlayerCountry();
   CString titleText;
   CString messageText;
   // Constructed and destroyed unused in the original (EH state 2).
   CString unusedText;
   if (tickMod == 0 || tickMod == 5) {
-    if (g_pTechMgr->orderCapRows277[activeNation].techStatusByTechId[g_pTechMgr->marker262] == 0) {
+    if (g_pTechMgr->techStatusRows[activeNation]
+            .techStatusByTechId[g_pTechMgr->lastResearchedTech] == 0) {
       g_pSimMgr->GetString(0x2753, 0x18, &titleText);
       g_pSimMgr->GetString(0x2753, 0x19, &messageText);
       g_pViewMgr->ModalMessage(5, titleText, messageText, g_ptNationComparisonModalMessage, 2, 0);
@@ -378,7 +377,7 @@ void THelpMgr::ShowPeriodicCapabilityReminderIfNeeded() {
 }
 
 // FUNCTION: IMPERIALISM 0x00501be0
-char THelpMgr::ShowPeriodicNationComparisonAdvisoryIfNeeded() {
+bool THelpMgr::CheckDireTurnStartWarnings() {
   short activeNation = g_pSimMgr->GetPlayerCountry();
   CString formatText;
   CString templateText;
@@ -392,7 +391,7 @@ char THelpMgr::ShowPeriodicNationComparisonAdvisoryIfNeeded() {
     short best = (active != 0) ? active->transportCapacity : 0;
     short bestNation = activeNation;
     for (short i = 0; i < 7; ++i) {
-      if (g_pSimMgr->ReallyInTheGame(i) != 0) {
+      if (g_pSimMgr->ReallyInTheGame(i)) {
         TGreatPower* nation = g_apNationStates[i];
         short value = (nation != 0) ? nation->transportCapacity : 0;
         if (value > best) {
@@ -419,7 +418,7 @@ char THelpMgr::ShowPeriodicNationComparisonAdvisoryIfNeeded() {
     short best = g_apNationStates[activeNation]->merchantCapacity;
     short bestNation = activeNation;
     for (short i = 0; i < 7; ++i) {
-      if (g_pSimMgr->ReallyInTheGame(i) != 0 && g_apNationStates[i]->merchantCapacity > best) {
+      if (g_pSimMgr->ReallyInTheGame(i) && g_apNationStates[i]->merchantCapacity > best) {
         best = g_apNationStates[i]->merchantCapacity;
         bestNation = i;
       }
@@ -440,7 +439,7 @@ char THelpMgr::ShowPeriodicNationComparisonAdvisoryIfNeeded() {
     short best = g_apNationStates[activeNation]->ComputeNationRuntimeAdvisoryMetricCase6();
     short bestNation = activeNation;
     for (short i = 0; i < 7; ++i) {
-      if (g_pSimMgr->ReallyInTheGame(i) != 0 &&
+      if (g_pSimMgr->ReallyInTheGame(i) &&
           g_apNationStates[i]->ComputeNationRuntimeAdvisoryMetricCase6() > best) {
         best = g_apNationStates[i]->ComputeNationRuntimeAdvisoryMetricCase6();
         bestNation = i;
@@ -462,8 +461,7 @@ char THelpMgr::ShowPeriodicNationComparisonAdvisoryIfNeeded() {
     int best = g_apNationStates[activeNation]->GetBuildingCapacity(0);
     short bestNation = activeNation;
     for (short i = 0; i < 7; ++i) {
-      if (g_pSimMgr->ReallyInTheGame(i) != 0 &&
-          g_apNationStates[i]->GetBuildingCapacity(0) > best) {
+      if (g_pSimMgr->ReallyInTheGame(i) && g_apNationStates[i]->GetBuildingCapacity(0) > best) {
         best = g_apNationStates[i]->GetBuildingCapacity(0);
         bestNation = i;
       }
@@ -484,8 +482,7 @@ char THelpMgr::ShowPeriodicNationComparisonAdvisoryIfNeeded() {
     int best = g_apNationStates[activeNation]->GetBuildingCapacity(2);
     short bestNation = activeNation;
     for (short i = 0; i < 7; ++i) {
-      if (g_pSimMgr->ReallyInTheGame(i) != 0 &&
-          g_apNationStates[i]->GetBuildingCapacity(2) > best) {
+      if (g_pSimMgr->ReallyInTheGame(i) && g_apNationStates[i]->GetBuildingCapacity(2) > best) {
         best = g_apNationStates[i]->GetBuildingCapacity(2);
         bestNation = i;
       }
@@ -506,8 +503,7 @@ char THelpMgr::ShowPeriodicNationComparisonAdvisoryIfNeeded() {
     int best = g_apNationStates[activeNation]->GetBuildingCapacity(4);
     short bestNation = activeNation;
     for (short i = 0; i < 7; ++i) {
-      if (g_pSimMgr->ReallyInTheGame(i) != 0 &&
-          g_apNationStates[i]->GetBuildingCapacity(4) > best) {
+      if (g_pSimMgr->ReallyInTheGame(i) && g_apNationStates[i]->GetBuildingCapacity(4) > best) {
         best = g_apNationStates[i]->GetBuildingCapacity(4);
         bestNation = i;
       }
@@ -532,8 +528,7 @@ char THelpMgr::ShowPeriodicNationComparisonAdvisoryIfNeeded() {
       int best = 0;
       short bestNation = activeNation;
       for (short i = 0; i < 7; ++i) {
-        if (g_pSimMgr->ReallyInTheGame(i) != 0 &&
-            g_apNationStates[i]->GetBuildingCapacity(6) > best) {
+        if (g_pSimMgr->ReallyInTheGame(i) && g_apNationStates[i]->GetBuildingCapacity(6) > best) {
           best = g_apNationStates[i]->GetBuildingCapacity(6);
           bestNation = i;
         }
@@ -541,7 +536,7 @@ char THelpMgr::ShowPeriodicNationComparisonAdvisoryIfNeeded() {
       if (best <= 4) {
         break;
       }
-      if (g_pTechMgr->orderCapRows277[activeNation].techStatusByTechId[0x13] != 0) {
+      if (g_pTechMgr->techStatusRows[activeNation].techStatusByTechId[0x13] != 0) {
         g_apNationStates[bestNation]->FormatOverlayTerrainLabelText(&nationName);
         g_pSimMgr->GetString(0x2753, 0xc, &formatText);
         g_pSimMgr->GetString(0x2753, 0xd, &templateText);
@@ -562,8 +557,7 @@ char THelpMgr::ShowPeriodicNationComparisonAdvisoryIfNeeded() {
       int best = g_apNationStates[activeNation]->GetBuildingCapacity(6);
       short bestNation = activeNation;
       for (short i = 0; i < 7; ++i) {
-        if (g_pSimMgr->ReallyInTheGame(i) != 0 &&
-            g_apNationStates[i]->GetBuildingCapacity(6) > best) {
+        if (g_pSimMgr->ReallyInTheGame(i) && g_apNationStates[i]->GetBuildingCapacity(6) > best) {
           best = g_apNationStates[i]->GetBuildingCapacity(6);
           bestNation = i;
         }
@@ -582,13 +576,13 @@ char THelpMgr::ShowPeriodicNationComparisonAdvisoryIfNeeded() {
   } break;
 
   case 1: {
-    int firstValue = g_apNationStates[activeNation]->ComputeSelectedMilitaryPowerScore();
+    int firstValue = g_apNationStates[activeNation]->GetArmsInArmy();
     int best = firstValue;
     short bestNation = activeNation;
     for (short i = 0; i < 7; ++i) {
-      if (i != activeNation && g_pSimMgr->ReallyInTheGame(i) != 0 &&
-          g_apNationStates[i]->ComputeSelectedMilitaryPowerScore() > best) {
-        best = g_apNationStates[i]->ComputeSelectedMilitaryPowerScore();
+      if (i != activeNation && g_pSimMgr->ReallyInTheGame(i) &&
+          g_apNationStates[i]->GetArmsInArmy() > best) {
+        best = g_apNationStates[i]->GetArmsInArmy();
         bestNation = i;
       }
     }
@@ -609,7 +603,7 @@ char THelpMgr::ShowPeriodicNationComparisonAdvisoryIfNeeded() {
     int best = firstValue;
     short bestNation = activeNation;
     for (short i = 0; i < 7; ++i) {
-      if (i != activeNation && g_pSimMgr->ReallyInTheGame(i) != 0 &&
+      if (i != activeNation && g_pSimMgr->ReallyInTheGame(i) &&
           g_apNationStates[i]->GetArmsInNavy() > best) {
         best = g_apNationStates[i]->GetArmsInNavy();
         bestNation = i;
@@ -650,10 +644,10 @@ bool ShowTurnAlertsForActiveNation() {
   if (g_pSimMgr->preferenceValues[8] == 0) {
     return false;
   }
-  if (IsTurnFlowCooldownActiveAndResetExpiredState()) {
+  if (IsCooldownActive()) {
     return false;
   }
-  if (g_lastTurnAlertTick_006a31c0 == currentTick) {
+  if (g_lastTurnAlertTick == currentTick) {
     return false;
   }
   if (currentTick == 1) {
@@ -662,9 +656,8 @@ bool ShowTurnAlertsForActiveNation() {
 
 #ifdef IMPERIALISM_RUNTIME_TESTS
   bool nationAtWar = false;
-  for (int otherNation = 0; otherNation < 7; ++otherNation) {
-    if (otherNation != nationId &&
-        g_pDiplomacyTurnStateManager->IsNationPairAtWar(nationId, otherNation) != 0) {
+  for (int otherNation = 0; otherNation < kMajorNationCount; ++otherNation) {
+    if (otherNation != nationId && g_pDiplomacyTurnStateManager->AreAtWar(nationId, otherNation)) {
       nationAtWar = true;
     }
   }
@@ -675,7 +668,7 @@ bool ShowTurnAlertsForActiveNation() {
   g_runtimeCapitolDangerDisplayedMask = 0;
   if (landCapitolThreat != 0) {
 #else
-  if (g_apNationStates[nationId]->IsCapitolThreatened(0) != 0) {
+  if (g_apNationStates[nationId]->IsCapitolThreatened(0)) {
 #endif
 #ifdef IMPERIALISM_RUNTIME_TESTS
     g_runtimeCapitolDangerDisplayedMask |= 1;
@@ -698,7 +691,7 @@ bool ShowTurnAlertsForActiveNation() {
   if (navalCapitolThreat != 0) {
     g_runtimeCapitolDangerThreatMask |= 2;
 #else
-  if (g_apNationStates[nationId]->IsCapitolThreatened(1) != 0) {
+  if (g_apNationStates[nationId]->IsCapitolThreatened(1)) {
 #endif
 #ifdef IMPERIALISM_RUNTIME_TESTS
     g_runtimeCapitolDangerDisplayedMask |= 2;
@@ -717,7 +710,7 @@ bool ShowTurnAlertsForActiveNation() {
     anyAlertShown = true;
   }
   if (!anyAlertShown) {
-    if (g_pSimMgr->TestTurnFlowStatusFlagMask(1) == 0) {
+    if (!g_pSimMgr->TestTurnFlowStatusFlagMask(1)) {
       short promptCode = g_apNationStates[nationId]->ComputeTreasuryStatusPromptCode();
       if (promptCode != 0) {
         g_pSimMgr->GetString(0x2753, promptCode - 1, &titleText);
@@ -734,8 +727,8 @@ bool ShowTurnAlertsForActiveNation() {
         anyAlertShown = true;
       }
     }
-    if (g_pSimMgr->TestTurnFlowStatusFlagMask(0x10) == 0) {
-      if (g_apNationStates[nationId]->HasAnyCommodityRecordBelowStepValue() != 0) {
+    if (!g_pSimMgr->TestTurnFlowStatusFlagMask(0x10)) {
+      if (g_apNationStates[nationId]->HasAnyCommodityRecordBelowStepValue()) {
         g_pSimMgr->GetString(0x2753, 0x46, &titleText);
         g_pSimMgr->GetString(0x2753, 0x47, &bodyText);
 #ifdef IMPERIALISM_RUNTIME_TESTS
@@ -750,8 +743,8 @@ bool ShowTurnAlertsForActiveNation() {
         anyAlertShown = true;
       }
     }
-    if (g_pSimMgr->TestTurnFlowStatusFlagMask(0x1000) == 0) {
-      if (g_apNationStates[nationId]->AnyNeedCurrentExceedsTargetWhenCapMismatch() != 0) {
+    if (!g_pSimMgr->TestTurnFlowStatusFlagMask(0x1000)) {
+      if (g_apNationStates[nationId]->HasExcessNeeds()) {
         g_pSimMgr->GetString(0x2753, 0x22, &titleText);
         g_pSimMgr->GetString(0x2753, 0x23, &bodyText);
 #ifdef IMPERIALISM_RUNTIME_TESTS
@@ -782,12 +775,12 @@ bool ShowTurnAlertsForActiveNation() {
       anyAlertShown = true;
     }
   }
-  g_lastTurnAlertTick_006a31c0 = currentTick;
+  g_lastTurnAlertTick = currentTick;
   return anyAlertShown;
 }
 
 // FUNCTION: IMPERIALISM 0x005031c0
-char THelpMgr::HandlePendingEventActivationByCode(TurnEventCodeStorage eventCode) {
+bool THelpMgr::CheckHelp(TurnEventCodeStorage eventCode) {
   bool activateCandidate = false;
   bool nationAlreadyCurrent = false;
   HelpSetRecord* pendingEntry = 0;
@@ -850,8 +843,8 @@ void THelpMgr::SelectAndActivatePendingEventType1A0A() {
 }
 
 // FUNCTION: IMPERIALISM 0x00503370
-void THelpMgr::SelectAndActivatePendingEventTypeOffsetFrom1A0B(int idx) {
-  short targetContextId = static_cast<short>(idx + 0x1a0b);
+void THelpMgr::ShowPendingHelpFrom(int idx) {
+  short targetContextId = idx + 0x1a0b;
   for (int index = 1; index <= indexList->GetSize(); ++index) {
     HelpSetRecord* record =
         static_cast<HelpSetRecord*>(indexList->GetPtrListEntryByOneBasedIndex(index));
@@ -863,17 +856,10 @@ void THelpMgr::SelectAndActivatePendingEventTypeOffsetFrom1A0B(int idx) {
 }
 
 // FUNCTION: IMPERIALISM 0x005033e0
-void THelpMgr::NoOpDiplomacyPolicyStateChangedHook(int policyOrGrant, int targetNation,
-                                                   int acceptedFlag) {
-  (void)policyOrGrant;
-  (void)targetNation;
-  (void)acceptedFlag;
-}
+void THelpMgr::DiplomacyMsg(int policyOrGrant, int targetNation, int acceptedFlag) {}
 
 // FUNCTION: IMPERIALISM 0x00503400
-void THelpMgr::HandlePostPendingEventActivationNoOp(TurnEventCodeStorage eventCode) {
-  (void)eventCode;
-}
+void THelpMgr::HandlePostPendingEventActivationNoOp(TurnEventCodeStorage eventCode) {}
 
 // FUNCTION: IMPERIALISM 0x00503420
 void THelpMgr::ShowHelpSet(HelpSetRecord* pendingEntry) {
@@ -885,10 +871,9 @@ void THelpMgr::ShowHelpSet(HelpSetRecord* pendingEntry) {
   InitializeUiTextStyleDescriptor(&titleStyle, 0, 12, 0x2b67, 1);
 
   if (pendingDialogView8 == 0) {
-    pendingDialogView8 = static_cast<TWindow*>(
-        g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventHelpMessage));
+    pendingDialogView8 = g_pAssetMgr->GetDialog(kTurnEventHelpMessage);
     if (pendingDialogView8 == 0) {
-      FailNilPointerWithAssert(s_SourcePathUHelpMgr_00696C58, 0x5cd);
+      FailNilPointerWithAssert(s_SourcePathUHelpMgr, 0x5cd);
     }
 
     CPoint placement;
@@ -898,10 +883,10 @@ void THelpMgr::ShowHelpSet(HelpSetRecord* pendingEntry) {
   }
 
   THelpPicture* helpPicture =
-      static_cast<THelpPicture*>(pendingDialogView8->ResolveControlByTag(kControlTagDialog));
+      static_cast<THelpPicture*>(pendingDialogView8->FindSubView(kControlTagDialog));
   helpPicture->currentHelpSet = pendingEntry;
 
-  CString emptyTitle(g_pszEmptyTextPointer_00656f60);
+  CString emptyTitle(g_pszEmptyTextPointer);
   pendingDialogView8->SetTitle(&emptyTitle);
 
   int helpBookIndex = g_pViewMgr->ClassifyTurnStateForOverlayMode();
@@ -914,21 +899,19 @@ void THelpMgr::ShowHelpSet(HelpSetRecord* pendingEntry) {
   }
   helpPicture->SetPictureRsrcID(static_cast<short>(helpBookIndex + 0xbb8), 0);
 
-  TPicture* coatPicture =
-      static_cast<TPicture*>(pendingDialogView8->ResolveControlByTag(kControlTagCoat));
+  TPicture* coatPicture = static_cast<TPicture*>(pendingDialogView8->FindSubView(kControlTagCoat));
   coatPicture->AssertValid();
   if (coatPicture == 0) {
-    FailNilPointerWithAssert(s_SourcePathUHelpMgr_00696C58, 0x5f0);
+    FailNilPointerWithAssert(s_SourcePathUHelpMgr, 0x5f0);
   }
 
-  if (g_pSimMgr->GetPlayerCountry() >= 0 && g_pSimMgr->GetPlayerCountry() < 7) {
-    coatPicture->SetPictureRsrcID(
-        static_cast<short>(g_pSimMgr->GetPlayerCountry() + 0x251c), 0);
+  if (g_pSimMgr->GetPlayerCountry() >= 0 && g_pSimMgr->GetPlayerCountry() < kMajorNationCount) {
+    coatPicture->SetPictureRsrcID(static_cast<short>(g_pSimMgr->GetPlayerCountry() + 0x251c), 0);
   } else {
     coatPicture->Show(0, 0);
   }
 
-  TStaticText* title = static_cast<TStaticText*>(helpPicture->ResolveControlByTag(kControlTagTitl));
+  TStaticText* title = static_cast<TStaticText*>(helpPicture->FindSubView(kControlTagTitl));
   title->Show(1, 1);
   title->ViewEnable(0, 1);
   title->SetJustification(1, false);
@@ -958,7 +941,7 @@ char THelpMgr::GetHelpSetRecordFlagByResourceBase(short helpResourceBaseId) {
 }
 
 // FUNCTION: IMPERIALISM 0x005037e0
-HelpSetRecord* THelpMgr::FindHelpSetRecordByResourceBase(short helpResourceBaseId) {
+HelpSetRecord* THelpMgr::GetHelpSetPtr(short helpResourceBaseId) {
   HelpSetRecord* record;
   bool found = false;
   int index = 1;
@@ -976,7 +959,7 @@ HelpSetRecord* THelpMgr::FindHelpSetRecordByResourceBase(short helpResourceBaseI
 }
 
 // FUNCTION: IMPERIALISM 0x00503830
-char THelpMgr::IncrementCivilianCompletionCounterAndCheckThreshold(unsigned int index) {
+bool THelpMgr::NeedAdvice(unsigned int index) {
   short* counters = &civilianCompletionCounts[0];
   short threshold = -1;
   switch (index) {
@@ -997,7 +980,7 @@ char THelpMgr::IncrementCivilianCompletionCounterAndCheckThreshold(unsigned int 
 // FUNCTION: IMPERIALISM 0x005038b0
 void THelpMgr::CheckUnitAdvice(TCivUnit* civilianOrderEntry) {
   int titleStringIndex = -1;
-  int messageStringIndex = -1;
+  short messageStringIndex = -1;
 
   if (civilianOrderEntry->orderType == EncodeCivilianUnitKind(kCivilianUnitProspector)) {
     if (civilianOrderEntry->completionMarker == 0x232f && ++civilianCompletionCounts[0] == 1) {
@@ -1034,18 +1017,17 @@ void THelpMgr::CheckUnitAdvice(TCivUnit* civilianOrderEntry) {
     CString titleText;
     CString messageText;
     g_pSimMgr->GetString(0x2753, static_cast<short>(titleStringIndex), &titleText);
-    g_pSimMgr->GetString(0x2753, static_cast<short>(messageStringIndex), &messageText);
+    g_pSimMgr->GetString(0x2753, messageStringIndex, &messageText);
     g_pViewMgr->ModalMessage(5, titleText, messageText, g_ptNationComparisonModalMessage, 2, 0);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x00503ac0
-void THelpMgr::EnsureMapActionContextViewAndBuildDefaultTileMenu(int mapContextIndex) {
+void THelpMgr::OpenTerrainHelpWindow(short mapContextIndex) {
   if (pendingDialogViewC == 0) {
-    pendingDialogViewC = static_cast<TWindow*>(
-        g_pAssetMgr->ResolveTurnEventDialogNodeByMessageContext(kTurnEventTerrainHelp));
+    pendingDialogViewC = g_pAssetMgr->GetDialog(kTurnEventTerrainHelp);
     if (pendingDialogViewC == 0) {
-      FailNilPointerWithAssert(s_SourcePathUHelpMgr_00696C58, 0x6c1);
+      FailNilPointerWithAssert(s_SourcePathUHelpMgr, 0x6c1);
     }
 
     CPoint placement;
@@ -1055,8 +1037,8 @@ void THelpMgr::EnsureMapActionContextViewAndBuildDefaultTileMenu(int mapContextI
   }
 
   TTerrainHelpPicture* terrainHelp =
-      static_cast<TTerrainHelpPicture*>(pendingDialogViewC->ResolveControlByTag(kControlTagDialog));
-  terrainHelp->BuildMapTileActionContextMenu(static_cast<short>(mapContextIndex));
+      static_cast<TTerrainHelpPicture*>(pendingDialogViewC->FindSubView(kControlTagDialog));
+  terrainHelp->BuildMapTileActionContextMenu(mapContextIndex);
 }
 
 // FUNCTION: IMPERIALISM 0x00503b90

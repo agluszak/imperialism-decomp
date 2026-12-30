@@ -17,27 +17,20 @@
 
 // FUNCTION: IMPERIALISM 0x0053fe30
 void RecomputeNationOrderPriorityMetrics() {
-  for (short nationIdx = 0; nationIdx < 7; ++nationIdx) {
+  for (short nationIdx = 0; nationIdx < kMajorNationCount; ++nationIdx) {
     if (!g_pSimMgr->ReallyInTheGame(nationIdx)) {
       continue;
     }
     TGreatPower* nation = g_apNationStates[nationIdx];
 
     float categoryVector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    for (TShip* ship = TShip::GetFirst(); ship != nullptr; ship = ship->next) {
+    for (TShip* ship = TShip::GetFirst(); ship != NULL; ship = ship->next) {
       if (ship->nation == nationIdx) {
         int strengthRatio = ship->strength / ship->GetMaxStrength();
-        categoryVector[0] +=
-            strengthRatio *
-            static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(0));
-        categoryVector[1] +=
-            strengthRatio *
-            static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(1));
-        categoryVector[2] +=
-            strengthRatio *
-            static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(2));
-        categoryVector[3] +=
-            static_cast<float>(ship->ComputeNavyOrderPriorityContributionPercentByCategory(3));
+        categoryVector[0] += strengthRatio * static_cast<float>(ship->GetCategoryPercent(0));
+        categoryVector[1] += strengthRatio * static_cast<float>(ship->GetCategoryPercent(1));
+        categoryVector[2] += strengthRatio * static_cast<float>(ship->GetCategoryPercent(2));
+        categoryVector[3] += static_cast<float>(ship->GetCategoryPercent(3));
       }
     }
     float queueSum = categoryVector[0] + categoryVector[1] + categoryVector[2] + categoryVector[3];
@@ -46,8 +39,7 @@ void RecomputeNationOrderPriorityMetrics() {
       float diffSum = 0.0f;
       for (int i = 0; i < 4; ++i) {
         float diff = categoryVector[i] / queueSum -
-                     static_cast<float>(g_Populate_Beachhead_Mission_LookupTable_00697958[i]) *
-                         g_Recompute_Nation_Order_LookupTable_0065A9F8;
+                     static_cast<float>(g_Populate_Beachhead_Mission_LookupTable[i]) * 0.01;
         if (diff <= 0.0f) {
           diff = -diff;
         }
@@ -55,15 +47,15 @@ void RecomputeNationOrderPriorityMetrics() {
       }
       queueDivergence = queueSum * (1.0f - diffSum * 0.5f);
     }
-    g_afNationOrderQueueDivergence_006a3a88[nationIdx] = queueDivergence;
-    g_afNationOrderQueueDivergenceMirror_006a3ac0[nationIdx] = queueDivergence;
+    g_afNationOrderQueueDivergence[nationIdx] = queueDivergence;
+    g_afNationOrderQueueDivergenceMirror[nationIdx] = queueDivergence;
 
     float unitVector[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-    CIterator mobileIter(nation->militaryUnitList44);
+    CIterator mobileIter(nation->militaryUnitList);
     for (TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(mobileIter.Reset()); mobileIter.More();
          unit = static_cast<TMilitaryUnit*>(mobileIter.Advance())) {
       if (unit->GetCategory() != EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
-        AccumulateUnitOrderPriorityVectorContribution(unit, unitVector, 1.0f, 0.33f);
+        AddUnitToPriorityVector(unit, unitVector, 1.0f, 0.33f);
       }
     }
 
@@ -73,8 +65,7 @@ void RecomputeNationOrderPriorityMetrics() {
       float diffSum = 0.0f;
       for (int i = 0; i < 5; ++i) {
         float diff = unitVector[i] / mobileSum -
-                     static_cast<float>(g_awTacticalCompositionReferenceProfiles_00697870[5 + i]) *
-                         g_Recompute_Nation_Order_LookupTable_0065A9F8;
+                     static_cast<float>(g_awTacticalCompositionReferenceProfiles[5 + i]) * 0.01;
         if (diff <= 0.0f) {
           diff = -diff;
         }
@@ -82,7 +73,7 @@ void RecomputeNationOrderPriorityMetrics() {
       }
       mobileUnitScore = mobileSum * (1.0f - diffSum * 0.5f);
     }
-    g_afNationMobileUnitScore_006a3b88[nationIdx] = mobileUnitScore;
+    g_afNationMobileUnitScore[nationIdx] = mobileUnitScore;
 
     float mobileSum2 =
         unitVector[0] + unitVector[1] + unitVector[2] + unitVector[3] + unitVector[4];
@@ -91,8 +82,7 @@ void RecomputeNationOrderPriorityMetrics() {
       float diffSum = 0.0f;
       for (int i = 0; i < 5; ++i) {
         float diff = unitVector[i] / mobileSum2 -
-                     static_cast<float>(g_awTacticalCompositionReferenceProfiles_00697870[i]) *
-                         g_Recompute_Nation_Order_LookupTable_0065A9F8;
+                     static_cast<float>(g_awTacticalCompositionReferenceProfiles[i]) * 0.01;
         if (diff <= 0.0f) {
           diff = -diff;
         }
@@ -100,13 +90,13 @@ void RecomputeNationOrderPriorityMetrics() {
       }
       mobileUnitDivergence = mobileSum2 * (1.0f - diffSum * 0.5f);
     }
-    g_afNationMobileUnitDivergence_006a3ae0[nationIdx] = mobileUnitDivergence;
+    g_afNationMobileUnitDivergence[nationIdx] = mobileUnitDivergence;
 
-    CIterator staticIter(nation->militaryUnitList44);
+    CIterator staticIter(nation->militaryUnitList);
     for (TMilitaryUnit* staticUnit = static_cast<TMilitaryUnit*>(staticIter.Reset());
          staticIter.More(); staticUnit = static_cast<TMilitaryUnit*>(staticIter.Advance())) {
       if (staticUnit->GetCategory() == EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
-        AccumulateUnitOrderPriorityVectorContribution(staticUnit, unitVector, 1.0f, 0.33f);
+        AddUnitToPriorityVector(staticUnit, unitVector, 1.0f, 0.33f);
       }
     }
 
@@ -117,8 +107,7 @@ void RecomputeNationOrderPriorityMetrics() {
       float diffSum = 0.0f;
       for (int i = 0; i < 5; ++i) {
         float diff = unitVector[i] / combinedSum -
-                     static_cast<float>(g_awTacticalCompositionReferenceProfiles_00697870[i]) *
-                         g_Recompute_Nation_Order_LookupTable_0065A9F8;
+                     static_cast<float>(g_awTacticalCompositionReferenceProfiles[i]) * 0.01;
         if (diff <= 0.0f) {
           diff = -diff;
         }
@@ -126,21 +115,21 @@ void RecomputeNationOrderPriorityMetrics() {
       }
       combinedUnitDivergence = combinedSum * (1.0f - diffSum * 0.5f);
     }
-    g_afNationCombinedUnitDivergence_006a3b50[nationIdx] = combinedUnitDivergence;
+    g_afNationCombinedUnitDivergence[nationIdx] = combinedUnitDivergence;
 
-    int militaryPower = nation->ComputeSelectedMilitaryPowerScore();
+    int militaryPower = nation->GetArmsInArmy();
     int navyOrderIndustrySum = nation->GetArmsInNavy();
     float powerRatio = 1.0f;
     if (static_cast<float>(navyOrderIndustrySum) < static_cast<float>(militaryPower)) {
       powerRatio = static_cast<float>(navyOrderIndustrySum) / static_cast<float>(militaryPower);
     }
-    g_afNationWeightedMilitaryOrderScore_006a3b20[nationIdx] =
-        g_afNationMobileUnitScore_006a3b88[nationIdx] * powerRatio;
+    g_afNationWeightedMilitaryOrderScore[nationIdx] =
+        g_afNationMobileUnitScore[nationIdx] * powerRatio;
   }
 
-  for (short finalNationIdx = 0; finalNationIdx < 7; ++finalNationIdx) {
+  for (short finalNationIdx = 0; finalNationIdx < kMajorNationCount; ++finalNationIdx) {
     if (g_pSimMgr->ReallyInTheGame(finalNationIdx)) {
-      g_apNationStates[finalNationIdx]->RecomputeAiExpansionAndMissionPressureScores();
+      g_apNationStates[finalNationIdx]->AssessExpansion();
     }
   }
 }

@@ -13,22 +13,22 @@ class TTradeCluster : public TAmtBarCluster {
 public:
   // FUNCTION: IMPERIALISM 0x00587110
   ~TTradeCluster() override {}
-  short tradeMetricSlot; // 0x88
+  short tradeMetricSlot;
 
   DECLARE_DYNCREATE(TTradeCluster)
   TTradeCluster();
 
   void DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) override;
 
-  void DoPostCreate(int styleSeed) override; // 0xdc 0x587130
-  virtual char IsTradeControlAtMinimum() override;
-  void SetMoveAmount(short amount) override;
+  void DoPostCreate(int styleSeed) override;
+  virtual bool IsTradeControlAtMinimum() override;
+  void SetMoveAmount(short metricClampMax) override;
   virtual int GetTradeSellControlValue();
-  virtual unsigned char IsSelectionAllowed();
+  virtual bool IsSelectionAllowed();
   virtual int IsSellOffer();
   virtual void DoControlAction();
-  virtual void SetTradeBidControlBitmap();
-  virtual void SetTradeOfferControlBitmap();
-  virtual void SetTradeOfferSecondaryBitmap();
+  virtual void ShowBidCard();
+  virtual void ShowOfferCard();
+  virtual void ShowOfferHandle();
 };
 ASSERT_SIZE(TTradeCluster, 0x8c);

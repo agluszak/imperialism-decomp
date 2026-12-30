@@ -38,15 +38,14 @@ void TNetMgr::Free() {
 }
 
 // FUNCTION: IMPERIALISM 0x005e3490
-unsigned char TNetMgr::DefaultUnhandledTurnEventHookReturnsFalse(TurnEventQueuePacket* packet) {
-  (void)packet;
-  return 0;
+bool TNetMgr::HandleUnknownMessage(TurnEventQueuePacket* packet) {
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x005e34d0
-unsigned char TNetMgr::ResetRuntimeSelectionRecordBufferAndReturnTrue() {
+bool TNetMgr::ResetSelection() {
   g_NetworkSessionManager006a5f60.ResetRuntimeSelectionRecordBuffer();
-  return 1;
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x005e34f0
@@ -180,48 +179,45 @@ void TNetMgr::HandleError(int errorCode) {
   }
   }
 
-  g_pViewMgr->ModalMessage(message, g_ptNetworkModalMessage006a5ed8);
+  g_pViewMgr->ModalMessage(message, g_ptNetworkModalMessage);
   if (DAT_006a601c == 0) {
-    TemporarilyClearAndRestoreUiInvalidationFlag("D:\\Ambit\\WNetMgr.cpp", 0x1c3);
+    ReportAssertionFailure("D:\\Ambit\\WNetMgr.cpp", 0x1c3);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005e39a0
-unsigned char TNetMgr::ResetRuntimeProtocolOptionsAndRebuildSelectionSource(TView* provider) {
+unsigned char TNetMgr::RebuildProtocolList(TView* provider) {
   g_NetworkSessionManager006a5f60.activeProtocolControl =
-      static_cast<TRadioTextCluster*>(provider->ResolveControlByTag(kControlTagProt)); // 'prot'
+      static_cast<TRadioTextCluster*>(provider->FindSubView(kControlTagProt)); // 'prot'
   g_NetworkSessionManager006a5f60.activeProtocolControl->AssertValid();
 
-  for (int index = 0; index < g_WNetSerializedPtrArrayA006a5f10.GetSize(); ++index) {
-    delete g_WNetSerializedPtrArrayA006a5f10[index];
+  for (int index = 0; index < g_WNetSerializedPtrArrayA.GetSize(); ++index) {
+    delete g_WNetSerializedPtrArrayA[index];
   }
-  g_WNetSerializedPtrArrayA006a5f10.RemoveAll();
+  g_WNetSerializedPtrArrayA.RemoveAll();
   unsigned char result = g_NetworkSessionManager006a5f60.RebuildRuntimeSelectionSource();
   g_NetworkSessionManager006a5f60.activeProtocolControl = 0;
   return result;
 }
 
 // FUNCTION: IMPERIALISM 0x005e3a60
-unsigned char TNetMgr::OpenRuntimeSelectionSourceByIndexAndCopyPath(int index, int flag,
-                                                                    const char* seed) {
-  (void)flag;
-  strncpy(g_NetworkSessionManager006a5f60.runtimeSelectionSeed88, seed, 0x20);
-  const GUID* sessionGuid = &g_WNetSerializedPtrArrayA006a5f10[index]->providerGuid;
-  bool result =
-      g_NetworkSessionManager006a5f60.InitializeDirectPlayForProviderGuidOrEnumerate(sessionGuid);
+bool TNetMgr::SelectProtocol(int index, int flag, const char* seed) {
+  strncpy(g_NetworkSessionManager006a5f60.runtimeSelectionSeed, seed, 32);
+  const GUID* sessionGuid = &g_WNetSerializedPtrArrayA[index]->providerGuid;
+  bool result = g_NetworkSessionManager006a5f60.InitializeDirectPlay(sessionGuid);
   if (!result) {
-    HandleError(g_NetworkSessionManager006a5f60.lastErrorCode0c);
+    HandleError(g_NetworkSessionManager006a5f60.lastErrorCode);
   }
   return result;
 }
 
 // FUNCTION: IMPERIALISM 0x005e3ad0
-unsigned char TNetMgr::Host(
-    const char* seedPath, const char* localPlayerName, const char* emptyOrSeed) {
-  strncpy(g_NetworkSessionManager006a5f60.joinGameSeed68, emptyOrSeed, 0x20);
-  strncpy(g_NetworkSessionManager006a5f60.runtimeSelectionSeed88, seedPath, 0x20);
+unsigned char TNetMgr::Host(const char* seedPath, const char* localPlayerName,
+                            const char* emptyOrSeed) {
+  strncpy(g_NetworkSessionManager006a5f60.joinGameSeed, emptyOrSeed, 32);
+  strncpy(g_NetworkSessionManager006a5f60.runtimeSelectionSeed, seedPath, 32);
 
-  int result = g_NetworkSessionManager006a5f60.OpenRuntimeSelectionSourceFromCurrentContext();
+  int result = g_NetworkSessionManager006a5f60.OpenCurrentSession();
   if (result) {
     DPID nationId;
     {
@@ -231,40 +227,38 @@ unsigned char TNetMgr::Host(
       localName.ReleaseBuffer(-1);
     }
     if (result) {
-      g_NetworkSessionManager006a5f60.localPlayerId60 = nationId;
-      g_NetworkSessionManager006a5f60.broadcastPlayerId64 = nationId;
+      g_NetworkSessionManager006a5f60.localPlayerId = nationId;
+      g_NetworkSessionManager006a5f60.broadcastPlayerId = nationId;
       result = g_NetworkSessionManager006a5f60.SetLocalPlayerDataAndStoreResult(
           &g_NetworkSessionManager006a5f60.joinGamePlayerDataTag, 4);
     }
   }
   if (!result) {
-    HandleError(g_NetworkSessionManager006a5f60.lastErrorCode0c);
+    HandleError(g_NetworkSessionManager006a5f60.lastErrorCode);
   }
-  return static_cast<unsigned char>(result);
+  return result;
 }
 
 // FUNCTION: IMPERIALISM 0x005e3c00
-unsigned char TNetMgr::ReturnTrueRuntimeCredentialFinalizeStub() {
-  return 1;
+bool TNetMgr::ReturnTrueRuntimeCredentialFinalizeStub() {
+  return true;
 }
 
 // FUNCTION: IMPERIALISM 0x005e3c20
-unsigned char TNetMgr::SelectGame(int selectionTag,
-                                                                   CString* outGameName,
-                                                                   const char* seed) {
-  strncpy(g_NetworkSessionManager006a5f60.joinGameSeed68, seed, 0x20);
-  g_NetworkSessionManager006a5f60.joinGamePlayerNameA8 = *outGameName;
+unsigned char TNetMgr::SelectGame(int selectionTag, CString* outGameName, const char* seed) {
+  strncpy(g_NetworkSessionManager006a5f60.joinGameSeed, seed, 32);
+  g_NetworkSessionManager006a5f60.joinGamePlayerName = *outGameName;
 
-  int result = g_NetworkSessionManager006a5f60.OpenRuntimeSelectionSourceWithUserChoice();
+  int result = g_NetworkSessionManager006a5f60.OpenChosenSession();
   if (result) {
-    *outGameName = g_NetworkSessionManager006a5f60.joinGamePlayerNameA8;
+    *outGameName = g_NetworkSessionManager006a5f60.joinGamePlayerName;
 
-    LPSTR shortName = g_NetworkSessionManager006a5f60.joinGamePlayerNameA8.GetBuffer(1);
+    LPSTR shortName = g_NetworkSessionManager006a5f60.joinGamePlayerName.GetBuffer(1);
     DPID localPlayerId;
     result = g_NetworkSessionManager006a5f60.CreatePlayerAndStoreResult(&localPlayerId, shortName);
-    g_NetworkSessionManager006a5f60.joinGamePlayerNameA8.ReleaseBuffer(-1);
+    g_NetworkSessionManager006a5f60.joinGamePlayerName.ReleaseBuffer(-1);
     if (result) {
-      g_NetworkSessionManager006a5f60.localPlayerId60 = localPlayerId;
+      g_NetworkSessionManager006a5f60.localPlayerId = localPlayerId;
       result = g_NetworkSessionManager006a5f60.SetLocalPlayerDataAndStoreResult(
           &g_NetworkSessionManager006a5f60.joinGamePlayerDataTag,
           sizeof(g_NetworkSessionManager006a5f60.joinGamePlayerDataTag));
@@ -273,32 +267,32 @@ unsigned char TNetMgr::SelectGame(int selectionTag,
       }
     }
   }
-  return static_cast<unsigned char>(result);
+  return result;
 }
 
 // FUNCTION: IMPERIALISM 0x005e3d40
-unsigned char TNetMgr::Send(NetMessage* message, bool queueOnly) {
-  unsigned int sizeBytes = static_cast<unsigned int>(message->messageLength);
-  message->fromNetworkId = g_NetworkSessionManager006a5f60.localPlayerId60;
+bool TNetMgr::Send(NetMessage* message, bool queueOnly) {
+  unsigned int sizeBytes = message->messageLength;
+  message->fromNetworkId = g_NetworkSessionManager006a5f60.localPlayerId;
   int nationId = message->toNetworkId;
   if (message->toNetworkId == -1) {
-    nationId = g_NetworkSessionManager006a5f60.broadcastPlayerId64;
+    nationId = g_NetworkSessionManager006a5f60.broadcastPlayerId;
   }
 
-  if (queueOnly || nationId == g_NetworkSessionManager006a5f60.localPlayerId60) {
+  if (queueOnly || nationId == g_NetworkSessionManager006a5f60.localPlayerId) {
     void* heapCopy = GlobalAlloc(0, static_cast<DWORD>(sizeBytes));
     memcpy(heapCopy, message, sizeBytes);
-    g_WNetPendingPacketList006a5f40.AddTail(heapCopy);
-    if (nationId == g_NetworkSessionManager006a5f60.localPlayerId60) {
-      return 1;
+    g_WNetPendingPacketList.AddTail(heapCopy);
+    if (nationId == g_NetworkSessionManager006a5f60.localPlayerId) {
+      return true;
     }
   }
 
   if (g_NetworkSessionManager006a5f60.TrySendNetworkPacket(nationId, message, sizeBytes)) {
-    return 1;
+    return true;
   }
-  HandleError(g_NetworkSessionManager006a5f60.lastErrorCode0c);
-  return 0;
+  HandleError(g_NetworkSessionManager006a5f60.lastErrorCode);
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x005e3ef0
@@ -307,28 +301,27 @@ void TNetMgr::ResetTurnEventQueueRuntimeRecordBuffer() {
 }
 
 // FUNCTION: IMPERIALISM 0x005e3f10
-void TNetMgr::FreeTurnEventPacketBuffer(TurnEventQueuePacket* packet) {
+void TNetMgr::ReleaseMessage(TurnEventQueuePacket* packet) {
   GlobalFree(packet);
 }
 
 // FUNCTION: IMPERIALISM 0x005e3f30
-TurnEventQueuePacket* TNetMgr::PopNextTurnEventPacketOrProcessSpecialQueueRecords() {
-  if (g_NetworkSessionManager006a5f60.directPlayInterface04 == 0) {
+TurnEventQueuePacket* TNetMgr::GetMessage() {
+  if (g_NetworkSessionManager006a5f60.directPlayInterface == 0) {
     return 0;
   }
-  if (!g_WNetPendingPacketList006a5f40.IsEmpty()) {
-    return static_cast<TurnEventQueuePacket*>(g_WNetPendingPacketList006a5f40.RemoveHead());
+  if (!g_WNetPendingPacketList.IsEmpty()) {
+    return static_cast<TurnEventQueuePacket*>(g_WNetPendingPacketList.RemoveHead());
   }
 
   for (;;) {
     DWORD fromId = 0;
     DWORD toId;
     void* packetBuffer = 0;
-    int received = g_NetworkSessionManager006a5f60.TryReceiveNetworkPacketIntoResizableBuffer(
-        &fromId, &toId, &packetBuffer);
+    int received = g_NetworkSessionManager006a5f60.ReceivePacket(&fromId, &toId, &packetBuffer);
     TurnEventQueuePacket* packet = static_cast<TurnEventQueuePacket*>(packetBuffer);
-    if (received == 0 && g_NetworkSessionManager006a5f60.lastErrorCode0c != DPERR_NOMESSAGES) {
-      HandleError(g_NetworkSessionManager006a5f60.lastErrorCode0c);
+    if (received == 0 && g_NetworkSessionManager006a5f60.lastErrorCode != DPERR_NOMESSAGES) {
+      HandleError(g_NetworkSessionManager006a5f60.lastErrorCode);
       return packet;
     }
     if (packet == 0 || fromId != 0) {
@@ -348,17 +341,17 @@ TurnEventQueuePacket* TNetMgr::PopNextTurnEventPacketOrProcessSpecialQueueRecord
       break;
     case 5:
       if (packet->fromNetworkId == 1) {
-        g_pGameFlowState->SetNationStatusAwolByNationIdAndDispatchNotices(packet->toNetworkId);
+        g_pGameFlowState->WeLostAClient(packet->toNetworkId);
       }
       break;
     case 0x31:
     case 0x101:
       g_pViewMgr->ShowLocalizedUiPromptByGroupAndIndex(0x2759, 6, 0, 0);
-      g_pGameFlowState->HandleActiveNationAwolTransitionOrRecovery();
+      g_pGameFlowState->HandleAwolPlayer();
       break;
     default:
-      if (g_suppressUnexpectedDirectPlaySystemMessageAssert006a6020 == 0) {
-        TemporarilyClearAndRestoreUiInvalidationFlag("D:\\Ambit\\WNetMgr.cpp", 0x2f6);
+      if (g_suppressUnexpectedDirectPlaySystemMessageAssert == 0) {
+        ReportAssertionFailure("D:\\Ambit\\WNetMgr.cpp", 0x2f6);
       }
       break;
     }
@@ -367,36 +360,34 @@ TurnEventQueuePacket* TNetMgr::PopNextTurnEventPacketOrProcessSpecialQueueRecord
 }
 
 // FUNCTION: IMPERIALISM 0x005e4280
-int TNetMgr::GetSessionActiveNationId() {
-  return g_NetworkSessionManager006a5f60.localPlayerId60;
+int TNetMgr::GetPlayerID() {
+  return g_NetworkSessionManager006a5f60.localPlayerId;
 }
 
 // FUNCTION: IMPERIALISM 0x005e42a0
-void TNetMgr::NoOpDialogModeTagChangedHook(int arg) {
-  (void)arg;
-}
+void TNetMgr::NoOpDialogModeTagChangedHook(int arg) {}
 
 // FUNCTION: IMPERIALISM 0x005e42c0
-void TNetMgr::NotifyIfNationMatchesSessionActiveNation(int nationId) {
-  if (nationId == g_NetworkSessionManager006a5f60.localPlayerId60) {
+void TNetMgr::DestroyPlayerIfLocal(int nationId) {
+  if (nationId == g_NetworkSessionManager006a5f60.localPlayerId) {
     g_NetworkSessionManager006a5f60.DestroyPlayerAndStoreResult(nationId);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x005e42f0
-unsigned char TNetMgr::CheckConnectivityOrShowLocalizedWarningAndReturnReady() {
+bool TNetMgr::CheckConnection() {
   if (g_pSimMgr->multiplayerSessionRole == kSessionRoleClient &&
-      g_NetworkSessionManager006a5f60.OpenCurrentSessionDescriptionForJoin() != 0) {
-    return 1;
+      g_NetworkSessionManager006a5f60.OpenCurrentSessionDescriptionForJoin()) {
+    return true;
   }
   CString message;
   g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&message, 0x2742, 0x19);
-  g_pViewMgr->ModalMessage(message, g_ptNetworkModalMessage006a5ed8, 0, 0);
-  return 0;
+  g_pViewMgr->ModalMessage(message, g_ptNetworkModalMessage, 0, 0);
+  return false;
 }
 
 // FUNCTION: IMPERIALISM 0x005e43e0
-int TNetMgr::ProbeNationReachabilityAndMarkAwolBitmask() {
+int TNetMgr::Ping() {
   int awolBitmask = 0;
   TurnEvent2BPresenceMaskPacket probe;
   probe.messageTag = kControlTagTime;
@@ -416,15 +407,15 @@ int TNetMgr::ProbeNationReachabilityAndMarkAwolBitmask() {
         awolBitmask += 1 << slot;
       } else {
         probe.DestinateToGP(slot);
-        probe.fromNetworkId = g_NetworkSessionManager006a5f60.localPlayerId60;
+        probe.fromNetworkId = g_NetworkSessionManager006a5f60.localPlayerId;
         int destination = probe.toNetworkId;
         if (destination == -1) {
-          destination = g_NetworkSessionManager006a5f60.broadcastPlayerId64;
+          destination = g_NetworkSessionManager006a5f60.broadcastPlayerId;
         }
         if (g_NetworkSessionManager006a5f60.TrySendNetworkPacket(destination, &probe,
                                                                  probe.messageLength) == 0) {
           awolBitmask += 1 << slot;
-          g_pGameFlowState->SetNationStatusAwolByNationIdAndDispatchNotices(slot);
+          g_pGameFlowState->WeLostAClient(slot);
         }
       }
     }

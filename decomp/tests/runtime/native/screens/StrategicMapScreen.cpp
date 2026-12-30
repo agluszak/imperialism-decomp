@@ -237,7 +237,7 @@ bool StrategicMapScreen::CivilianToolbarIsPlaced() const {
 namespace {
 
 TPicture* CivilianPortrait(TCivToolbar* toolbar) {
-  TView* portrait = toolbar != 0 ? toolbar->ResolveControlByTag(kControlTagUnit) : 0;
+  TView* portrait = toolbar != 0 ? toolbar->FindSubView(kControlTagUnit) : 0;
   return portrait != 0 && portrait->IsKindOf(RUNTIME_CLASS(TPicture)) != 0
              ? static_cast<TPicture*>(portrait)
              : 0;
@@ -246,15 +246,15 @@ TPicture* CivilianPortrait(TCivToolbar* toolbar) {
 } // namespace
 
 short StrategicMapScreen::ToolbarStatusGlyph(int tag) const {
-  TView* button = mapView != 0 ? mapView->ResolveControlByTag(tag) : 0;
+  TView* button = mapView != 0 ? mapView->FindSubView(tag) : 0;
   return button != 0 && button->IsKindOf(RUNTIME_CLASS(TPicture)) != 0
-             ? static_cast<TPicture*>(button)->glyphBase84
+             ? static_cast<TPicture*>(button)->glyphBase
              : -1;
 }
 
 short StrategicMapScreen::CivilianPortraitGlyph() const {
   TPicture* portrait = CivilianPortrait(CivilianToolbar());
-  return portrait != 0 ? portrait->glyphBase84 : -1;
+  return portrait != 0 ? portrait->glyphBase : -1;
 }
 
 bool StrategicMapScreen::CivilianPortraitIsLoaded() const {
@@ -264,7 +264,7 @@ bool StrategicMapScreen::CivilianPortraitIsLoaded() const {
 
 TCivDescription* StrategicMapScreen::CivilianLegend() const {
   TCivToolbar* toolbar = CivilianToolbar();
-  TView* legend = toolbar != 0 ? toolbar->ResolveControlByTag(kControlTagBack) : 0;
+  TView* legend = toolbar != 0 ? toolbar->FindSubView(kControlTagBack) : 0;
   return legend != 0 && legend->IsKindOf(RUNTIME_CLASS(TCivDescription)) != 0
              ? static_cast<TCivDescription*>(legend)
              : 0;
@@ -302,8 +302,7 @@ TArmyToolbar* StrategicMapScreen::ArmyToolbar() const {
 
 TArmyPlacard* StrategicMapScreen::ArmyPlacard(int category) const {
   TArmyToolbar* toolbar = ArmyToolbar();
-  TView* placard =
-      toolbar != 0 ? toolbar->ResolveControlByTag(kControlTagArmyPlacardFirst + category) : 0;
+  TView* placard = toolbar != 0 ? toolbar->FindSubView(kControlTagArmyPlacardFirst + category) : 0;
   return placard != 0 && placard->IsKindOf(RUNTIME_CLASS(TArmyPlacard)) != 0
              ? static_cast<TArmyPlacard*>(placard)
              : 0;
@@ -311,8 +310,7 @@ TArmyPlacard* StrategicMapScreen::ArmyPlacard(int category) const {
 
 TNumberedArrowButton* StrategicMapScreen::ArmyRatioArrow(int category) const {
   TArmyToolbar* toolbar = ArmyToolbar();
-  TView* arrow =
-      toolbar != 0 ? toolbar->ResolveControlByTag(kControlTagArmyRatioFirst + category) : 0;
+  TView* arrow = toolbar != 0 ? toolbar->FindSubView(kControlTagArmyRatioFirst + category) : 0;
   return arrow != 0 && arrow->IsKindOf(RUNTIME_CLASS(TNumberedArrowButton)) != 0
              ? static_cast<TNumberedArrowButton*>(arrow)
              : 0;
@@ -327,11 +325,11 @@ RuntimeActionResult ClickArrowZone(TNumberedArrowButton* arrow, bool lowerHalf, 
     return RuntimeActionResult::Failure("no numbered arrow to click");
   }
   CRect bounds;
-  arrow->QueryContentBounds(&bounds);
+  arrow->GetExtent(&bounds);
   const int offsetY = lowerHalf ? arrow->frameHeight * 3 / 4 : arrow->frameHeight / 4;
   CPoint zone(bounds.left + 1, bounds.top + offsetY); // RUNTIME_COORDINATE_EXPLAINED
   CPoint windowPoint(zone);
-  arrow->TranslatePointToParentChain4D(&windowPoint);
+  arrow->LocalToWindow(&windowPoint);
 
   TWindow* window = arrow->GetWindow();
   if (window == 0) {
@@ -344,7 +342,7 @@ RuntimeActionResult ClickArrowZone(TNumberedArrowButton* arrow, bool lowerHalf, 
   event.keyFlags = 0;
   event.mouseButton = 0;
   CPoint windowOrigin(0, 0); // RUNTIME_COORDINATE_EXPLAINED: origin of the owning window
-  if (window->HandleMouseDown(windowPoint, &event, windowOrigin) == 0 ||
+  if (!window->HandleMouseDown(windowPoint, &event, windowOrigin) ||
       g_McAppMouseCaptureState.capturedControl != arrow) {
     return RuntimeActionResult::Failure("numbered arrow did not receive the view-tree mouse down");
   }
@@ -369,7 +367,7 @@ bool StrategicMapScreen::AllArmyPlacardsPopulated() const {
   }
   for (int category = 0; category < kArmyCategoryCount; ++category) {
     const TArmyPlacard* placard = ArmyPlacard(category);
-    if (placard == 0 || placard->glyph90 < 0) {
+    if (placard == 0 || placard->glyph < 0) {
       return false;
     }
   }
@@ -380,7 +378,7 @@ short StrategicMapScreen::FirstActionableArmyCategory() const {
   // Category 0 is skipped: it is the aggregate placard, not a selectable garrison category.
   for (short category = 1; category < kArmyCategoryCount; ++category) {
     TNumberedArrowButton* arrow = ArmyRatioArrow(category);
-    if (arrow != 0 && arrow->IsActionable() != 0 && arrow->value84 > 0) {
+    if (arrow != 0 && arrow->IsActionable() && arrow->number > 0) {
       return category;
     }
   }
@@ -389,7 +387,7 @@ short StrategicMapScreen::FirstActionableArmyCategory() const {
 
 short StrategicMapScreen::ArmyIdleCount(short category) const {
   const TNumberedArrowButton* arrow = ArmyRatioArrow(category);
-  return arrow != 0 ? arrow->value84 : -1;
+  return arrow != 0 ? arrow->number : -1;
 }
 
 RuntimeActionResult StrategicMapScreen::MoveOneIdleUnitOut(short category) {
@@ -415,7 +413,7 @@ TShipFractionCluster* StrategicMapScreen::NavyClassCluster(short navyClass) cons
     return 0;
   }
   TNavyToolbarCluster* toolbar = NavyToolbar();
-  TView* cluster = toolbar != 0 ? toolbar->ResolveControlByTag(kControlTagCls0 + navyClass) : 0;
+  TView* cluster = toolbar != 0 ? toolbar->FindSubView(kControlTagCls0 + navyClass) : 0;
   return cluster != 0 && cluster->IsKindOf(RUNTIME_CLASS(TShipFractionCluster)) != 0
              ? static_cast<TShipFractionCluster*>(cluster)
              : 0;
@@ -439,20 +437,20 @@ RuntimeActionResult StrategicMapScreen::SelectNavyZone(TZone* zone) {
   }
   // Zone selection is a model call, not a control activation: the map's own click path
   // resolves a tile to this zone and then does exactly this.
-  mapView->SetActiveMapOrderEntry(zone);
+  mapView->FocusOnZone(zone);
   return RuntimeActionResult::Success();
 }
 
 bool StrategicMapScreen::NavyMenuIsActiveForZone(TZone* zone) const {
   return mapView != 0 && mapView->activeUnitCategoryIndex == kNavyInteractionMode &&
          mapView->orderEntryContext == zone && g_pActiveMapOrderContext != 0 &&
-         g_pActiveMapOrderContext->selectedTaskForce14 != 0 &&
-         g_pActiveMapOrderContext->selectedTaskForce14->location == zone;
+         g_pActiveMapOrderContext->selectedTaskForce != 0 &&
+         g_pActiveMapOrderContext->selectedTaskForce->location == zone;
 }
 
 bool StrategicMapScreen::NavyMenuIsActiveForForce(TTaskForce* force) const {
   return mapView != 0 && mapView->activeUnitCategoryIndex == kNavyInteractionMode &&
-         g_pActiveMapOrderContext != 0 && g_pActiveMapOrderContext->selectedTaskForce14 == force;
+         g_pActiveMapOrderContext != 0 && g_pActiveMapOrderContext->selectedTaskForce == force;
 }
 
 short StrategicMapScreen::NavyClassAvailableCount(short navyClass) const {
@@ -470,7 +468,7 @@ short StrategicMapScreen::NavySelectedAggression() const {
   if (toolbar == 0) {
     return -1;
   }
-  const int tag = toolbar->GetSelectedChildTag();
+  const int tag = toolbar->GetCurrentChoice();
   if (tag < kControlTagAgr0 || tag > kControlTagAgr2) {
     return -1;
   }
@@ -496,7 +494,7 @@ RuntimeActionResult StrategicMapScreen::OpenNavyRoster() {
   if (mapView == 0) {
     return InvalidScreen("open the navy roster");
   }
-  if (g_pActiveMapOrderContext == 0 || g_pActiveMapOrderContext->selectedTaskForce14 == 0) {
+  if (g_pActiveMapOrderContext == 0 || g_pActiveMapOrderContext->selectedTaskForce == 0) {
     return ScreenFailure("open the navy roster", CString("no selected task force"));
   }
   RuntimeActionResult armed = ModalScreen::PreArmDismiss(RuntimeControlSelector(kControlTagOkay));
@@ -511,7 +509,7 @@ TMapUberPicture* StrategicMapScreen::View() const {
 }
 
 TMapDialog* StrategicMapScreen::Dialog() const {
-  return mapView != 0 ? mapView->subview2A8 : 0;
+  return mapView != 0 ? mapView->mapDialog : 0;
 }
 
 bool StrategicMapScreen::HasDialog() const {
@@ -534,8 +532,8 @@ bool StrategicMapScreen::IsZoomedOut() const {
 }
 
 bool StrategicMapScreen::IsZoomedIn() const {
-  return mapView != 0 && mapView->invalidationFlag != 0 &&
-         mapView->subview == mapView->subview2A8 && Find(kControlTagZmOt) != 0;
+  return mapView != 0 && mapView->invalidationFlag != 0 && mapView->subview == mapView->mapDialog &&
+         Find(kControlTagZmOt) != 0;
 }
 
 int StrategicMapScreen::ViewportOriginX() const {
@@ -567,16 +565,14 @@ int StrategicMapScreen::OceanOriginRow() const {
 
 int StrategicMapScreen::OceanCenterTile() const {
   return mapView != 0 && mapView->goodGoldTagControl != 0
-             ? mapView->goodGoldTagControl->ComputeWrappedTileIndexFromObjectOffset7C7E()
+             ? mapView->goodGoldTagControl->GetCenterTile()
              : -1;
 }
 
 int StrategicMapScreen::MiniMapMarkerWidth() const {
-  return mapView != 0 && mapView->miniMapView != 0 ? mapView->miniMapView->markerBoxWidth
-                                                     : -1;
+  return mapView != 0 && mapView->miniMapView != 0 ? mapView->miniMapView->markerBoxWidth : -1;
 }
 
 int StrategicMapScreen::MiniMapMarkerHeight() const {
-  return mapView != 0 && mapView->miniMapView != 0 ? mapView->miniMapView->markerBoxHeight
-                                                     : -1;
+  return mapView != 0 && mapView->miniMapView != 0 ? mapView->miniMapView->markerBoxHeight : -1;
 }

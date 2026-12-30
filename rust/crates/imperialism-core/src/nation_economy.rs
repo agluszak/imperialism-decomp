@@ -57,15 +57,25 @@ impl ForeignTradeState {
             _ => ShipType::Indiaman,
         };
         Self {
-            interior_bid: None,
-            phase_counter: 0,
             refresh_interval,
             requested_ship,
+            trade_partner_enabled: TradePartnerCommodityTable::from_array([true; 7]),
+            ..Self::inactive()
+        }
+    }
+
+    /// No foreign minister runs trade bids for a protectorate.
+    pub fn inactive() -> Self {
+        Self {
+            interior_bid: None,
+            phase_counter: 0,
+            refresh_interval: 0,
+            requested_ship: ShipType::Trader,
             purchase_priority: TradeCommodityTable::default(),
             preferred_resources: [None; 4],
             capability_flag_14: 0,
             capability_flag_16: 0,
-            trade_partner_enabled: TradePartnerCommodityTable::from_array([true; 7]),
+            trade_partner_enabled: TradePartnerCommodityTable::default(),
         }
     }
 }
@@ -189,6 +199,16 @@ impl GreatPowerState {
     /// Mirrors the inline `TGreatPower::ComputeAvailableDiplomacyBudget` clamp.
     pub fn available_diplomacy_budget(&self, treasury: i32) -> i32 {
         (treasury + self.diplomacy_budget_base / 100).max(0)
+    }
+
+    /// Release a pending reservation and return the amount. A voluntary
+    /// replacement refunds it, while elimination leaves the treasury alone.
+    pub(crate) fn cancel_pending_grant(&mut self, target: NationId) -> i32 {
+        let amount = self.diplomacy_grants_by_nation[target]
+            .take()
+            .map_or(0, |grant| grant.amount);
+        self.grant_total_cost -= amount;
+        amount
     }
 
     pub(crate) fn update_need_target(&mut self, resource: ResourceKind, value: i16) {

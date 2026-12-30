@@ -19,10 +19,10 @@ IMPLEMENT_DYNCREATE(TBook, TPicture)
 // FUNCTION: IMPERIALISM 0x0056f560
 void TBook::DoPostCreate(int arg) {
   TPicture::DoPostCreate(arg);
-  previousPageButton = ResolveControlByTag(kControlTagLcor);
-  LoadUiStringByGroupAndIndexToControlObject(0x2730, 0xc, previousPageButton);
-  nextPageButton = ResolveControlByTag(kControlTagRcor);
-  LoadUiStringByGroupAndIndexToControlObject(0x2730, 0xb, nextPageButton);
+  previousPageButton = FindSubView(kControlTagLcor);
+  SetControlString(0x2730, 0xc, previousPageButton);
+  nextPageButton = FindSubView(kControlTagRcor);
+  SetControlString(0x2730, 0xb, nextPageButton);
 }
 
 // FUNCTION: IMPERIALISM 0x0056f5e0
@@ -33,8 +33,8 @@ void TBook::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) 
   }
   if (commandId == 10) {
     for (int tag = kControlTagPage; tag <= kControlTagPagf; ++tag) {
-      TPageView* pageControl = static_cast<TPageView*>(ResolveControlByTag(tag));
-      if (pageControl != nullptr) {
+      TPageView* pageControl = static_cast<TPageView*>(FindSubView(tag));
+      if (pageControl != NULL) {
         pageControl->AssertValid();
         short currentPage = pageControl->currentPage;
         short visibleCount = pageControl->visibleColumnCount;
@@ -53,7 +53,7 @@ void TBook::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) 
 
 // FUNCTION: IMPERIALISM 0x0056f6c0
 void TBook::ShowPage(int currentPage) {
-  TPageView* pageControl = static_cast<TPageView*>(ResolveControlByTag(kControlTagPage));
+  TPageView* pageControl = static_cast<TPageView*>(FindSubView(kControlTagPage));
   pageControl->AssertValid();
 
   if (currentPage == 1) {

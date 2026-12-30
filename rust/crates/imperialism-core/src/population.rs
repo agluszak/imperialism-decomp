@@ -21,7 +21,11 @@ impl LaborPool {
     }
 
     pub(crate) const fn strength(self) -> i16 {
-        self.low + (self.medium + self.high * 2) * 2
+        self.high
+            .wrapping_mul(2)
+            .wrapping_add(self.medium)
+            .wrapping_mul(2)
+            .wrapping_add(self.low)
     }
 
     /// Mirrors `TLaborPool::TransferToLowSkillFirst`.
@@ -305,8 +309,8 @@ impl PopulationState {
         production.medium += pending.medium;
         production.high += pending.high;
 
-        let mut food = FoodRemainders::from_city_stocks(stocks);
-        let mut unmet = food.consume_normal_needs(self.count);
+        let mut food = FoodRemainders::from_supplies(stocks);
+        let mut unmet = food.consume_normal_needs(self);
         let mut substituted = 0;
 
         if unmet != 0 {
@@ -354,14 +358,8 @@ impl PopulationState {
     }
 
     fn forecast_food(&self, available: &ResourceTable<i16>, canned_food: i16) -> FoodOutcome {
-        let mut food = FoodRemainders {
-            grain: available[ResourceKind::Grain],
-            fruit: available[ResourceKind::Fruit],
-            animal: available[ResourceKind::Fish] + available[ResourceKind::Livestock],
-            original_fish: available[ResourceKind::Fish],
-            original_livestock: available[ResourceKind::Livestock],
-        };
-        let mut unmet = food.consume_normal_needs(self.count);
+        let mut food = FoodRemainders::from_supplies(available);
+        let mut unmet = food.consume_normal_needs(self);
         let mut substitution = 0;
 
         if unmet != 0 {
@@ -394,7 +392,7 @@ struct FoodRemainders {
 }
 
 impl FoodRemainders {
-    fn from_city_stocks(stocks: &crate::Stockpile) -> Self {
+    fn from_supplies(stocks: &impl std::ops::Index<ResourceKind, Output = i16>) -> Self {
         Self {
             grain: stocks[ResourceKind::Grain],
             fruit: stocks[ResourceKind::Fruit],
@@ -404,14 +402,14 @@ impl FoodRemainders {
         }
     }
 
-    fn consume_normal_needs(&mut self, population: i16) -> i16 {
-        let grain_need = ((i32::from(population) + 1) / 2) as i16;
-        let fruit_need = ((i32::from(population) + 2) / 4) as i16;
-        let animal_need = (i32::from(population) / 4) as i16;
+    fn consume_normal_needs(&mut self, population: &PopulationState) -> i16 {
+        // Eating and its forecast feed today's population. Only the city's
+        // projected demand also includes workers ordered for next turn.
+        let need = |kind| population.predicted_need_after_refresh(kind, 0);
         let mut unmet = 0;
-        consume_need(&mut self.grain, grain_need, &mut unmet);
-        consume_need(&mut self.fruit, fruit_need, &mut unmet);
-        consume_need(&mut self.animal, animal_need, &mut unmet);
+        consume_need(&mut self.grain, need(ResourceKind::Grain), &mut unmet);
+        consume_need(&mut self.fruit, need(ResourceKind::Fruit), &mut unmet);
+        consume_need(&mut self.animal, need(ResourceKind::Livestock), &mut unmet);
         unmet
     }
 
@@ -570,6 +568,14 @@ impl PopulationState {
 
     pub const fn production_labor(&self) -> LaborPool {
         self.production_labor
+    }
+
+    /// TGreatPower::ComputeNationRuntimeAdvisoryMetricCase6 uses unassigned
+    /// production labor and power plant output, with a signed 16-bit result.
+    pub(crate) fn available_labor(&self) -> i16 {
+        self.production_labor()
+            .strength()
+            .wrapping_add(self.extra())
     }
 
     pub const fn extra(&self) -> i16 {
@@ -841,6 +847,32 @@ mod tests {
         assert_eq!(state.stockpile[ResourceKind::Fish], 0);
         assert_eq!(state.stockpile[ResourceKind::Livestock], 0);
         assert_eq!(state.population.count, 7);
+    }
+
+    #[test]
+    fn meals_and_forecasts_round_current_population_without_growth_orders() {
+        for (count, grain, fruit, livestock) in [
+            (1, 1, 0, 0),
+            (2, 1, 1, 0),
+            (3, 2, 1, 0),
+            (4, 2, 1, 1),
+            (i16::MAX, 16_384, 8_192, 8_191),
+        ] {
+            let mut state = city();
+            state.population.set_population(count, 0, 0);
+            state.orders.population_growth.quantity = 2;
+            stock_food(&mut state, 0, grain, fruit, 0, livestock);
+            let mut targets = ResourceTable::default();
+            targets[ResourceKind::Grain] = grain;
+            targets[ResourceKind::Fruit] = fruit;
+            targets[ResourceKind::Fish] = livestock;
+            assert_eq!(
+                state.forecast_population_food(&targets),
+                FoodOutcome::default()
+            );
+            assert_eq!(state.consume_population_food(), FoodOutcome::default());
+            assert_eq!(state.stockpile, Stockpile::default());
+        }
     }
 
     #[test]

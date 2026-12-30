@@ -22,6 +22,7 @@ pub(crate) fn random_game_names() -> RandomGameNames {
             .collect();
     }
     RandomGameNames {
+        name_nation: NationId::new(6),
         localized_nation_names,
         province_names_by_nation,
         zone_headline_templates: (0..24).map(|status| format!("S{status} [1]")).collect(),
@@ -141,7 +142,6 @@ pub(crate) fn major_nation() -> MajorNation {
 pub(crate) fn game_state() -> GameState {
     let mut diplomacy_rng = RetailCrtRng::from_state(1);
     let mut state = GameState {
-        civilian_stack_order: Vec::new(),
         turn: TurnState {
             scenario_map: None,
             economic_turn: 1,
@@ -149,7 +149,7 @@ pub(crate) fn game_state() -> GameState {
             selected_asset_set: 0,
             phase: crate::PhaseCode::STRATEGIC_MAP,
             turn_flow_status_flags: 0,
-            phase_state_by_decade: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            phase_state_by_decade: TurnState::DEFAULT_COUNCILS,
             difficulty: Difficulty::Easy,
             active_nation: NationId::new(0),
             last_turn_alert_tick: 0,
@@ -194,4 +194,22 @@ pub(crate) fn game_state() -> GameState {
     // on this fixture, and that phase rebuilds yields from those markers.
     state.map[TileId::new(1)].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(0)));
     state
+}
+
+pub(crate) fn defend_mission(nation: NationId, province: ProvinceId) -> MissionState {
+    MissionState {
+        nation,
+        data: MissionData::DefendProvince {
+            province,
+            army: ArmyMissionState {
+                required_equipage_bits: [0; 5],
+                units: Default::default(),
+            },
+        },
+        path_nation: None,
+        state: 2,
+        importance_bits: 0,
+        held: false,
+        marker: 0,
+    }
 }

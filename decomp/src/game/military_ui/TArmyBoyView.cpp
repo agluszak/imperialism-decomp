@@ -19,31 +19,32 @@ void TArmyBoyView::Draw(RECT* rectBuffer) {
   (void)rectBuffer; // dead parameter in this override, like the other Draws
   short level = battleDetail->stockOrRequired;
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xc, 0);
+  ApplyTextStyle(0, 0xc, 0);
   SetQuickDrawColorAndSyncGlobals(0x1c474b);
   SetQuickDrawTextOriginWithContextOffset(0x40, 0x17);
   CString nameString(battleDetail->nameBuffer);
   DrawTextWithCachedQuickDrawStyleState(&nameString);
   SetQuickDrawFillColor(0);
 
-  short sVar1 = level / 0x19 + 1;
-  if (sVar1 > 0x14) {
-    sVar1 = 0x14;
+  short barLength = level / 25 + 1;
+  if (barLength > 0x14) {
+    barLength = 0x14;
   }
   // Level-bucket row within the icon strip: <5 -> row 0x1a, 5-14 -> row 18, >14 -> row 10.
-  short sVar2 = (sVar1 < 5) ? 0x1a : ((sVar1 > 0xe) ? 10 : 18);
-  RECT srcRect = {0, sVar2, sVar1 * 4 - 1, sVar2 + 7};
-  RECT dstRect = {0x43, 0x1f, sVar1 * 4 + 0x42, 0x26};
+  short barSpriteRow = (barLength < 5) ? 0x1a : ((barLength > 0xe) ? 10 : 18);
+  RECT srcRect = {0, barSpriteRow, barLength * 4 - 1, barSpriteRow + 7};
+  RECT dstRect = {0x43, 0x1f, barLength * 4 + 0x42, 0x26};
 
   if (level < 1) {
-    ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(1, 0xc, 0x2b67);
+    ApplyTextStyle(1, 0xc, 0x2b67);
     CString trainingText;
     g_pSimMgr->GetString(0x273c, (level == -86) ? 0x20 : 0x1f, &trainingText);
-    short trainingWidth = MeasureTextExtentWithCachedQuickDrawStyle(&trainingText);
+    short trainingWidth = MeasureText(&trainingText);
     SetQuickDrawTextOriginWithContextOffset(0x6a - trainingWidth / 2, 0x26);
     DrawTextWithCachedQuickDrawStyleState(&trainingText);
   } else {
-    TQuickDrawBlitSurface* iconStripSurface = g_pMacViewMgr->atlas694[0]->GetBlitSurface();
+    TQuickDrawBlitSurface* iconStripSurface =
+        g_pMacViewMgr->tileOverlayStripWorlds[0]->GetBlitSurface();
     UpdatePaletteIndexWithDefaultFallback(0x10);
     BlitRectWithOptionalTransparency(iconStripSurface,
                                      g_pActiveQuickDrawSurfaceContext->GetBlitSurface(), &srcRect,
@@ -58,12 +59,13 @@ void TArmyBoyView::Draw(RECT* rectBuffer) {
   DrawCenteredGuideLineOnMapDc(0x93, 0x21);
 
   short xpPercent = battleDetail->strengthBucket;
-  short barWidth = xpPercent * 0xb;
+  short barWidth = xpPercent * 11;
   if (xpPercent % 100 > 0x31) {
     barWidth += 5;
   }
   if (barWidth != 0) {
-    TQuickDrawBlitSurface* iconStripSurface = g_pMacViewMgr->atlas694[0]->GetBlitSurface();
+    TQuickDrawBlitSurface* iconStripSurface =
+        g_pMacViewMgr->tileOverlayStripWorlds[0]->GetBlitSurface();
     RECT srcRect = {0, 0, barWidth, 10};
     RECT dstRect = {0x94, 0x1f, barWidth + 0x94, 0x29};
     UpdatePaletteIndexWithDefaultFallback(0x10);

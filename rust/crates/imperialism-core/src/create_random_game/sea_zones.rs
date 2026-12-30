@@ -1,65 +1,18 @@
 use super::*;
+use crate::ocean::{PORT_ZONE_MARKER, select_port_sea_tile};
 
-/// Temporary Accept-time port allocation state before the entries join [`Ocean::zones`].
-///
-/// Sea-zone ordinals are `water_owner - 0x17`. Port zones allocate the next ordinals in
-/// creation order. `ports` is newest-first so `FindFirstPortZone*` walks match retail's
-/// `g_pMapActionContextListHead`/`prev18` chain.
-pub(super) struct PortZoneTable {
-    pub(super) next_ordinal: u16,
-    pub(super) ports: Vec<PendingPortZone>,
-}
-#[derive(Clone, Copy, Debug)]
-pub(super) struct PendingPortZone {
-    pub(super) ordinal: OceanZoneId,
-    pub(super) port_tile: TileId,
-    pub(super) sea_tile: TileId,
-    pub(super) active_tile: Option<TileId>,
-    pub(super) seed_owner: TileOwnerTag,
-    /// `primaryNeighbors[0]` ordinal (sea zone or another port).
-    pub(super) primary_neighbor: Option<OceanZoneId>,
-    /// Port construction rolls this immediately from the shared name/status LCG.
-    pub(super) status_code: i16,
-}
-impl PortZoneTable {
-    pub(super) fn new(sea_zone_count: u16) -> Self {
-        Self {
-            next_ordinal: sea_zone_count,
-            ports: Vec::new(),
-        }
-    }
-
-    pub(super) fn find_port_by_tile(&self, tile: TileId) -> Option<&PendingPortZone> {
-        self.ports.iter().find(|port| {
-            port.port_tile == tile || port.sea_tile == tile || port.active_tile == Some(tile)
-        })
-    }
-
-    pub(super) fn find_first_port_for_nation(
-        &self,
-        world: &MapMgr,
-        nation: NationId,
-    ) -> Option<&PendingPortZone> {
-        self.ports.iter().find(|port| {
-            world[port.port_tile]
-                .former_owner_nation
-                .and_then(TileOwnerTag::nation)
-                == Some(nation)
-        })
-    }
-}
-pub(super) fn sea_zone_count(world: &MapMgr) -> u16 {
+fn sea_zone_count(world: &MapMgr) -> u16 {
     world
         .tiles
         .iter()
         .filter(|tile| tile.terrain == TerrainKind::Water)
         .filter_map(|tile| tile.owner_nation)
-        .map(TileOwnerTag::get)
-        .filter(|&tag| tag >= SEA_OWNER_BIAS)
-        .map(|tag| u16::from(tag - SEA_OWNER_BIAS) + 1)
+        .filter_map(TileOwnerTag::ocean_zone)
+        .map(|id| id.get() + 1)
         .max()
         .unwrap_or(0)
 }
+
 /// Fresh-map `TOcean::InitializeMapActionContextsForNationCountUsingCostField`.
 ///
 /// Map construction consumes the current CRT stream to break equal-score sea-zone seed ties,
@@ -70,12 +23,11 @@ pub(super) fn initialize_sea_zone_map_markers(
 ) -> Vec<ZoneKind> {
     let geometry = world.geometry();
     let costs = build_sea_zone_cost_field(world, geometry);
-    let mut zones = Vec::with_capacity(usize::from(sea_zone_count(world)));
+    let count = sea_zone_count(world);
+    let mut zones = Vec::with_capacity(usize::from(count));
 
-    for zone in 0..sea_zone_count(world) {
-        let owner = TileOwnerTag::new(
-            SEA_OWNER_BIAS + u8::try_from(zone).expect("fresh-map sea-zone tag fits in one byte"),
-        );
+    for zone in 0..count {
+        let owner = TileOwnerTag::from_ocean_zone(OceanZoneId::new(zone));
         let center = select_sea_zone_seed_tile(world, geometry, &costs, owner, &mut map_build_crt);
         world[center].action = TileAction::try_from_retail(ACTION_STATE_ZONE_CENTER);
 
@@ -89,13 +41,10 @@ pub(super) fn initialize_sea_zone_map_markers(
             .expect("fresh-map sea-zone marker is below the north map edge");
         world[north_east].action = TileAction::try_from_retail(ACTION_STATE_ZONE_NORTH_EAST);
         zones.push(ZoneKind::Zone(Zone {
-            display_name: String::new(),
-            status_code: None,
             target_tile: Some(center),
             seed_owner: Some(owner),
             active_tile: Some(north_east),
-            primary_neighbors: Vec::new(),
-            secondary_neighbors: Vec::new(),
+            ..Zone::default()
         }));
     }
     zones
@@ -111,30 +60,22 @@ pub(super) fn initialize_sea_zone_neighbors(
             let ZoneKind::Zone(zone) = &mut zones[usize::from(source.get())] else {
                 unreachable!("water-region links only name base zones")
             };
-            if !zone.primary_neighbors.contains(&neighbor) {
-                zone.primary_neighbors.push(neighbor);
-            }
+            zone.add_primary_neighbor(neighbor);
         }
     }
 
     let geometry = world.geometry();
     for tile in TileId::all() {
-        let Some(owner) = world[tile]
-            .owner_nation
-            .map(TileOwnerTag::get)
-            .filter(|&owner| owner >= SEA_OWNER_BIAS)
-        else {
+        let Some(id) = world[tile].owner_nation.and_then(TileOwnerTag::ocean_zone) else {
             continue;
         };
-        let ordinal = usize::from(owner - SEA_OWNER_BIAS);
+        let ordinal = usize::from(id.get());
         let ZoneKind::Zone(zone) = &mut zones[ordinal] else {
             unreachable!("water owner tags name base zones")
         };
         for neighbor in geometry.neighbors(tile).into_iter().flatten() {
-            if let Some(province) = world[neighbor].province
-                && !zone.secondary_neighbors.contains(&province)
-            {
-                zone.secondary_neighbors.push(province);
+            if let Some(province) = world[neighbor].province {
+                zone.add_secondary_neighbor(province);
             }
         }
     }
@@ -280,7 +221,7 @@ pub(super) fn generate_zone_display_names(
                         world.provinces[province].name.clone()
                     }
                     _ if !localized_names => {
-                        crate::mapped_flavor_text::generate_english_name(&mut rng)
+                        crate::mapped_flavor_text::generate_ethnic_name(&mut rng, names.name_nation)
                     }
                     _ => {
                         let cursor = *fallback_cursor.get_or_insert_with(|| {
@@ -303,10 +244,7 @@ pub(super) fn generate_zone_display_names(
             }
         };
 
-        let zone = match &mut zones[ordinal] {
-            ZoneKind::Zone(zone) => zone,
-            ZoneKind::PortZone(port) => &mut port.zone,
-        };
+        let zone = zones[ordinal].zone_mut();
         let status = usize::try_from(
             zone.status_code
                 .expect("fresh map-action context has a status code"),
@@ -446,23 +384,19 @@ pub(super) fn select_sea_zone_seed_tile(
 /// `TOcean::EnsurePortZoneForTile` side effects needed for Accept missions / tile action state.
 pub(super) fn ensure_port_zone_for_tile(
     world: &mut MapMgr,
-    ports: &mut PortZoneTable,
+    ocean: &mut Ocean,
     tile: TileId,
     zone_status_rng: &mut RetailLcg,
 ) {
     if !world[tile].flags.has_base_transport() {
         return;
     }
-    if ports.find_port_by_tile(tile).is_some() {
+    if ocean.port_zone_for_tile(tile).is_some() {
         return;
     }
-    let Some(seed_owner) = world[tile].owner_nation else {
+    let Some(owner) = world[tile].owner_nation.and_then(TileOwnerTag::nation) else {
         return;
     };
-    let Some(owner) = seed_owner.nation() else {
-        return;
-    };
-    let nation_seed = owner.get();
 
     // TPortZone first resolves its inherited TZone target from the owning
     // nation's home-region class and leaves this overlay marker in place even
@@ -470,179 +404,10 @@ pub(super) fn ensure_port_zone_for_tile(
     let representative = world
         .representative_tile_index_for_nation(owner, Some(tile), false)
         .expect("port owner has representative home-region territory");
-    world[representative].action = TileAction::try_from_retail(ACTION_STATE_PORT_ZONE_MARKER);
+    world[representative].action = PORT_ZONE_MARKER;
 
     let geometry = world.geometry();
-    let best_sea = select_port_sea_tile(world, geometry, tile, nation_seed)
+    let best_sea = select_port_sea_tile(world, tile, |sea| geometry.neighbors(sea))
         .expect("port zone requires a reachable sea tile");
-
-    let primary_neighbor = if world[best_sea]
-        .action
-        .is_some_and(|action| matches!(action.retail(), ACTION_STATE_ANCHOR | 14))
-    {
-        ports.find_port_by_tile(best_sea).map(|port| port.ordinal)
-    } else {
-        world[best_sea]
-            .owner_nation
-            .map(|owner| owner.get())
-            .filter(|&tag| tag >= SEA_OWNER_BIAS)
-            .map(|tag| OceanZoneId::new(u16::from(tag - SEA_OWNER_BIAS)))
-    };
-
-    let ordinal = OceanZoneId::new(ports.next_ordinal);
-    ports.next_ordinal += 1;
-    world[best_sea].action = TileAction::try_from_retail(ACTION_STATE_ANCHOR);
-    let active_tile = find_nearest_active_port_zone_tile(world, ports, best_sea, primary_neighbor);
-    ports.ports.insert(
-        0,
-        PendingPortZone {
-            ordinal,
-            port_tile: tile,
-            sea_tile: best_sea,
-            active_tile,
-            seed_owner,
-            primary_neighbor,
-            status_code: 20 + (zone_status_rng.next_sample_15() & 3) as i16,
-        },
-    );
-}
-
-fn find_nearest_active_port_zone_tile(
-    world: &MapMgr,
-    ports: &PortZoneTable,
-    origin: TileId,
-    primary_neighbor: Option<OceanZoneId>,
-) -> Option<TileId> {
-    let geometry = world.geometry();
-    let (row, column) = geometry.row_column(origin);
-    let mut row = i32::from(row);
-    let mut column = i32::from(column);
-    let mut ring = 0_i32;
-    let mut direction = HexDirection::NorthWest;
-    let mut step_in_ring = 1_i32;
-
-    advance_spiral(
-        &mut row,
-        &mut column,
-        &mut ring,
-        &mut direction,
-        &mut step_in_ring,
-        world.topology,
-    );
-    while ring < 10 {
-        if (0..i32::from(STRATEGIC_MAP_HEIGHT)).contains(&row)
-            && (0..i32::from(STRATEGIC_MAP_WIDTH)).contains(&column)
-        {
-            let candidate = geometry
-                .tile(row as u16, column as u16)
-                .expect("checked spiral coordinates are on the strategic map");
-            let candidate_context = if world[candidate]
-                .action
-                .is_some_and(|action| matches!(action.retail(), ACTION_STATE_ANCHOR | 14))
-            {
-                ports.find_port_by_tile(candidate).map(|port| port.ordinal)
-            } else {
-                world[candidate]
-                    .owner_nation
-                    .map(TileOwnerTag::get)
-                    .filter(|&tag| tag >= SEA_OWNER_BIAS)
-                    .map(|tag| OceanZoneId::new(u16::from(tag - SEA_OWNER_BIAS)))
-            };
-            if candidate_context == primary_neighbor && world[candidate].action.is_none() {
-                return Some(candidate);
-            }
-        }
-        advance_spiral(
-            &mut row,
-            &mut column,
-            &mut ring,
-            &mut direction,
-            &mut step_in_ring,
-            world.topology,
-        );
-    }
-    None
-}
-
-fn advance_spiral(
-    row: &mut i32,
-    column: &mut i32,
-    ring: &mut i32,
-    direction: &mut HexDirection,
-    step_in_ring: &mut i32,
-    topology: MapTopology,
-) {
-    *step_in_ring += 1;
-    if *ring <= *step_in_ring {
-        *direction = direction.next_clockwise();
-        *step_in_ring = 0;
-        if *direction == HexDirection::NorthEast {
-            *ring += 1;
-            step_row_column(row, column, HexDirection::West, topology);
-        }
-    }
-    step_row_column(row, column, *direction, topology);
-}
-
-fn step_row_column(
-    row: &mut i32,
-    column: &mut i32,
-    direction: HexDirection,
-    topology: MapTopology,
-) {
-    let odd_row = *row & 1 != 0;
-    if direction == HexDirection::West
-        || (matches!(direction, HexDirection::SouthWest | HexDirection::NorthWest) && !odd_row)
-    {
-        *column -= 1;
-    } else if direction == HexDirection::East
-        || (matches!(direction, HexDirection::NorthEast | HexDirection::SouthEast) && odd_row)
-    {
-        *column += 1;
-    }
-    if topology == MapTopology::Wrapping {
-        *column = column.rem_euclid(i32::from(STRATEGIC_MAP_WIDTH));
-    }
-    if matches!(direction, HexDirection::NorthWest | HexDirection::NorthEast) {
-        *row -= 1;
-    } else if matches!(direction, HexDirection::SouthWest | HexDirection::SouthEast) {
-        *row += 1;
-    }
-}
-pub(super) fn select_port_sea_tile(
-    world: &MapMgr,
-    geometry: MapGeometry,
-    tile: TileId,
-    nation_seed: u8,
-) -> Option<TileId> {
-    let tile_index = usize::from(tile.get());
-    for direction in HexDirection::ALL
-        .into_iter()
-        .cycle()
-        .skip(tile_index % HexDirection::ALL.len())
-        .take(HexDirection::ALL.len())
-    {
-        let Some(candidate) = geometry.neighbor(tile, direction) else {
-            continue;
-        };
-        if world[candidate].terrain != TerrainKind::Water {
-            continue;
-        }
-        let all_neighbors_qualify =
-            geometry
-                .neighbors(candidate)
-                .into_iter()
-                .flatten()
-                .all(|neighbor| {
-                    let neighbor_owner = world[neighbor].owner_nation;
-                    !matches!(
-                        neighbor_owner,
-                        Some(owner) if owner.get() < SEA_OWNER_BIAS && owner.get() != nation_seed
-                    )
-                });
-        if all_neighbors_qualify {
-            return Some(candidate);
-        }
-    }
-    crate::city_site::trace_terrain_flow_to_nearest_sea_tile(world, tile)
+    ocean.add_port(world, tile, best_sea, zone_status_rng);
 }

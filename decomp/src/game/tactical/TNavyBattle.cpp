@@ -19,7 +19,7 @@ IMPLEMENT_DYNCREATE(TNavyBattle, TTacticalBattle)
 // FUNCTION: IMPERIALISM 0x005a5540
 void TNavyBattle::InitTacticalBattle(TTacticalPlayer* ourPlayer, TTacticalPlayer* enemyPlayer) {
   tacticalTileCount = 0xb4;
-  tacticalTileStride40 = 6;
+  tacticalTileStride = 6;
   TTacticalBattle::InitTacticalBattle(ourPlayer, enemyPlayer);
 
   int direction = rand() % 6;
@@ -34,7 +34,7 @@ void TNavyBattle::InitTacticalBattle(TTacticalPlayer* ourPlayer, TTacticalPlayer
 
 // FUNCTION: IMPERIALISM 0x005a55c0
 void TNavyBattle::DeployUnit(TTacticalUnit* unit, TacticalTileIndex tileIndex) {
-  bool sideIsZero = (unit->side20 == 0);
+  bool sideIsZero = (unit->side == 0);
   bool canDeploy = true;
   int rowIndex = tileIndex / 29;
   if (sideIsZero) {
@@ -50,57 +50,56 @@ void TNavyBattle::DeployUnit(TTacticalUnit* unit, TacticalTileIndex tileIndex) {
       canDeploy = false;
     }
   }
-  if (tileGrid4[tileIndex].occupant4 != 0) {
+  if (tileGrid[tileIndex].occupant != 0) {
     canDeploy = false;
   }
   if (!canDeploy) {
     return;
   }
 
-  unit->tileIndex8 = tileIndex;
-  tileGrid4[tileIndex].occupant4 = unit;
-  if (battleView8 != 0) {
-    battleView8->InvalidateUnit(unit);
+  unit->tileIndex = tileIndex;
+  tileGrid[tileIndex].occupant = unit;
+  if (battleView != 0) {
+    battleView->InvalidateUnit(unit);
   }
 
-  selectedUnit1c = players[currentSideC]->SelectNextTacticalUnitForDoneCommand();
-  if (!players[currentSideC]->sideReadyFlag) {
+  selectedUnit = players[currentSide]->GetNextUnit();
+  if (!players[currentSide]->sideReadyFlag) {
     return;
   }
 
-  currentSideC = (currentSideC == 0);
-  selectedUnit1c = players[currentSideC]->SelectNextTacticalUnitForDoneCommand();
+  currentSide = (currentSide == 0);
+  selectedUnit = players[currentSide]->GetNextUnit();
 
-  if (battleView8 != 0) {
-    TTacticalToolbar* toolbar = static_cast<TTacticalToolbar*>(
-        battleView8->ownerContext->ResolveControlByTag(kControlTagTool));
+  if (battleView != 0) {
+    TTacticalToolbar* toolbar =
+        static_cast<TTacticalToolbar*>(battleView->ownerContext->FindSubView(kControlTagTool));
     toolbar->AssertValid();
-    toolbar->UpdateTacticalCurrentUnitControlAndDialogLabel(selectedUnit1c);
+    toolbar->ShowCurrentUnit(selectedUnit);
     toolbar->ForceRedraw();
   }
 
-  if (players[currentSideC]->sideReadyFlag) {
-    FinalizeTacticalTurnStateAndQueueEvent232A();
+  if (players[currentSide]->sideReadyFlag) {
+    FinishedDeploying();
     return;
   }
-  players[currentSideC]->StartBattle();
+  players[currentSide]->StartBattle();
 }
 
 // FUNCTION: IMPERIALISM 0x005a5730
-void TNavyBattle::EvaluateAndResolveTacticalActionAgainstTileOccupant(
-    TTacticalUnit* attackerUnit, TacticalTileIndex targetTileIndex) {
-  TNavyTacUnit* defenderUnit = static_cast<TNavyTacUnit*>(tileGrid4[targetTileIndex].occupant4);
+void TNavyBattle::FireOn(TTacticalUnit* attackerUnit, TacticalTileIndex targetTileIndex) {
+  TNavyTacUnit* defenderUnit = static_cast<TNavyTacUnit*>(tileGrid[targetTileIndex].occupant);
   defenderUnit->AssertValid();
 
-  int attackerRow = attackerUnit->tileIndex8 / 29;
-  int attackerX = (attackerRow & 1) + attackerUnit->tileIndex8 % 29 * 2;
+  int attackerRow = attackerUnit->tileIndex / 29;
+  int attackerX = (attackerRow & 1) + attackerUnit->tileIndex % 29 * 2;
   unsigned int targetRow;
   int targetX;
   ConvertHexTileIndexToRowAndDoubleColumn(targetTileIndex, &targetRow, &targetX);
   if (targetX < attackerX) {
     targetX = attackerX * 2 - targetX;
   }
-  int targetRowSigned = static_cast<int>(targetRow);
+  int targetRowSigned = targetRow;
   if (targetRowSigned < attackerRow) {
     targetRowSigned = attackerRow * 2 - targetRowSigned;
   }
@@ -109,61 +108,61 @@ void TNavyBattle::EvaluateAndResolveTacticalActionAgainstTileOccupant(
   int hexDistance = (extraColumns > 0) ? rowDelta + extraColumns / 2 : rowDelta;
 
   int range = attackerUnit->GetUnitRange();
-  double ratio = hexDistance / (range * g_dNavyHitChanceRangeScale_00669ef8);
+  double ratio = hexDistance / (range * g_dNavyHitChanceRangeScale);
   double ratioCubed = ratio * ratio * ratio;
-  double denominator = ratioCubed - g_fNavyHitChanceCubeOffset_00669f00;
-  float hitThreshold = static_cast<float>(attackerUnit->qualityLevel10 * 5 +
-                                          g_fNavyHitChanceNumerator_00669f04 / denominator);
+  double denominator = ratioCubed - g_fNavyHitChanceCubeOffset;
+  float hitThreshold =
+      static_cast<float>(attackerUnit->qualityLevel * 5 + g_fNavyHitChanceNumerator / denominator);
 
-  if (battleView8 != 0) {
-    battleView8->PlayAni(attackerUnit->tileIndex8, attackerUnit->unitTypeC + 0xf5a, 1);
+  if (battleView != 0) {
+    battleView->PlayAni(attackerUnit->tileIndex, attackerUnit->unitType + 0xf5a, 1);
   }
 
   if (static_cast<float>(rand() % 100) < hitThreshold) {
-    TTacticalPlayer* attackerSidePlayer = players[currentSideC];
+    TTacticalPlayer* attackerSidePlayer = players[currentSide];
     attackerSidePlayer->AssertValid();
-    NavyTargeting targeting = static_cast<TNavyPlayer*>(attackerSidePlayer)->targetingMode2c;
+    NavyTargeting targeting = static_cast<TNavyPlayer*>(attackerSidePlayer)->targetingMode;
     float attackPower = attackerUnit->GetBaseAttackPower();
-    float scaledStrength = attackerUnit->strength4 * attackPower;
+    float scaledStrength = attackerUnit->strength * attackPower;
     float damageScale = defenderUnit->GetDamageScale();
     float damageAmount = damageScale * scaledStrength;
     defenderUnit->ApplyNavalDamage(damageAmount, targeting);
-    if (battleView8 != 0) {
-      battleView8->InvalidateUnit(defenderUnit);
+    if (battleView != 0) {
+      battleView->InvalidateUnit(defenderUnit);
     }
-    if (defenderUnit->state1c == 3) {
-      tileGrid4[defenderUnit->tileIndex8].occupant4 = 0;
-      defenderUnit->tileIndex8 = -1;
-      if (battleView8 != 0) {
-        battleView8->PlayAni(targetTileIndex, 0xf42, 12);
+    if (defenderUnit->status == 3) {
+      tileGrid[defenderUnit->tileIndex].occupant = 0;
+      defenderUnit->tileIndex = -1;
+      if (battleView != 0) {
+        battleView->PlayAni(targetTileIndex, 0xf42, 12);
       }
     }
   } else {
-    if (battleView8 != 0) {
-      battleView8->PlayAni(targetTileIndex, 0xf3c, 6);
+    if (battleView != 0) {
+      battleView->PlayAni(targetTileIndex, 0xf3c, 6);
     }
   }
 
-  attackerUnit->selectedFlag = 0;
-  EvaluateTacticalSideStateAndShowBattleSummaryDialog();
+  attackerUnit->selectedFlag = false;
+  CheckForVictory();
 }
 
 // FUNCTION: IMPERIALISM 0x005a59a0
 void __stdcall ConvertHexTileIndexToRowAndDoubleColumn(TacticalTileIndex tileIndex,
                                                        unsigned int* outRow, int* outCol2X) {
-  *outRow = tileIndex / 0x1d;
-  *outCol2X = (tileIndex / 0x1d & 1) + (tileIndex % 0x1d) * 2;
+  *outRow = tileIndex / 29;
+  *outCol2X = (tileIndex / 29 & 1) + (tileIndex % 29) * 2;
 }
 
 // FUNCTION: IMPERIALISM 0x005a59f0
 void TNavyBattle::CalculateMoveMap(TTacticalUnit* unit) {
-  int actionPoints = unit->actionPoints28;
+  int actionPoints = unit->actionPoints;
   short* moveCosts = tileMoveCostArray;
   TacticalTileIndex tileIndex;
   for (tileIndex = 0; tileIndex < tacticalTileCount; ++tileIndex) {
     moveCosts[tileIndex] = -1;
   }
-  moveCosts[unit->tileIndex8] = 0;
+  moveCosts[unit->tileIndex] = 0;
 
   int costBand;
   for (costBand = 0; costBand <= actionPoints; costBand += 10) {
@@ -178,12 +177,12 @@ void TNavyBattle::CalculateMoveMap(TTacticalUnit* unit) {
       int direction;
       for (direction = 0; direction < 6; ++direction) {
         TacticalTileIndex neighborTile = neighborTiles[direction];
-        if (neighborTile == -1 || tileGrid4[neighborTile].occupant4 != 0) {
+        if (neighborTile == -1 || tileGrid[neighborTile].occupant != 0) {
           continue;
         }
 
         short nextCost;
-        if (unit->unitTypeC < 2) {
+        if (unit->unitType < 2) {
           nextCost = static_cast<short>(*moveCost + neighborMoveCostByDirection[direction]);
         } else {
           nextCost = static_cast<short>(*moveCost + 10);
@@ -204,54 +203,52 @@ void TNavyBattle::EndBattle(unsigned char) {
 
 // FUNCTION: IMPERIALISM 0x005a5b90
 void TNavyBattle::SetTargeting(NavyTargeting targeting) {
-  static_cast<TNavyPlayer*>(players[currentSideC])->targetingMode2c = targeting;
+  static_cast<TNavyPlayer*>(players[currentSide])->targetingMode = targeting;
 }
 
 // FUNCTION: IMPERIALISM 0x005a5bc0
-void TNavyBattle::ExecuteTacticalActionAndQueueEventIfNoAdjacentValidTarget(
-    TTacticalUnit* unit, TacticalTileIndex targetTileIndex) {
-  EvaluateAndResolveTacticalActionAgainstTileOccupant(unit, targetTileIndex);
-  if (battleOutcome44 == kTacticalBattleInProgress) {
+void TNavyBattle::FireAndCycle(TTacticalUnit* unit, TacticalTileIndex targetTileIndex) {
+  FireOn(unit, targetTileIndex);
+  if (battleOutcome == kTacticalBattleInProgress) {
     TacticalTileIndex neighborTiles[6];
-    GetNeighborList(selectedUnit1c->tileIndex8, neighborTiles);
+    GetNeighborList(selectedUnit->tileIndex, neighborTiles);
     int direction;
     for (direction = 0; direction < 6; ++direction) {
       TacticalTileIndex neighborTile = neighborTiles[direction];
       if (neighborTile != -1) {
         short moveCost = tileMoveCostArray[neighborTile];
-        if (moveCost != -1 && moveCost <= selectedUnit1c->actionPoints28) {
+        if (moveCost != -1 && moveCost <= selectedUnit->actionPoints) {
           return;
         }
       }
     }
   }
-  FinishTacticalActionAndPostNextMoveCommand();
+  FinishedMove();
 }
 
 // FUNCTION: IMPERIALISM 0x005a5c50
-void TNavyBattle::MoveTacticalUnitAndQueueEvent232AIfNoAdjacentReachableTarget(
-    TTacticalUnit* unit, TacticalTileIndex targetTileIndex) {
+void TNavyBattle::MoveAndCycle(TTacticalUnit* unit, TacticalTileIndex targetTileIndex) {
   MoveTacticalUnitTowardTile(unit, targetTileIndex);
-  if (unit->selectedFlag == 0) {
+  if (!unit->selectedFlag) {
     TacticalTileIndex neighborTiles[6];
-    GetNeighborList(selectedUnit1c->tileIndex8, neighborTiles);
+    GetNeighborList(selectedUnit->tileIndex, neighborTiles);
     int direction;
     for (direction = 0; direction < 6; ++direction) {
       TacticalTileIndex neighborTile = neighborTiles[direction];
       if (neighborTile != -1) {
         short moveCost = tileMoveCostArray[neighborTile];
-        if (moveCost != -1 && moveCost <= selectedUnit1c->actionPoints28) {
+        if (moveCost != -1 && moveCost <= selectedUnit->actionPoints) {
           break;
         }
       }
     }
     if (direction == 6) {
-      FinishTacticalActionAndPostNextMoveCommand();
+      FinishedMove();
       return;
     }
   }
-  if (unit->state1c == 0 && battleOutcome44 == kTacticalBattleInProgress) {
+  if (unit->status == 0 && battleOutcome == kTacticalBattleInProgress) {
     return;
   }
-  FinishTacticalActionAndPostNextMoveCommand();
+  FinishedMove();
 }

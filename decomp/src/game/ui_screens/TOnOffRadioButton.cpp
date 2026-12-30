@@ -6,7 +6,7 @@ IMPLEMENT_DYNCREATE(TOnOffRadioButton, TPictureButton)
 
 // FUNCTION: IMPERIALISM 0x005719f0
 TOnOffRadioButton::TOnOffRadioButton() : TPictureButton() {
-  eventNumber60 = 0xc;
+  eventNumber = 0xc;
   state94 = 0;
 }
 
@@ -17,16 +17,16 @@ TOnOffRadioButton::~TOnOffRadioButton() {}
 void TOnOffRadioButton::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   switch (commandId) {
   case 0xc:
-    if (controlState64 == 0) {
-      SetState(static_cast<unsigned char>(1), static_cast<unsigned char>(1));
+    if (controlState == 0) {
+      SetState(true, true);
     }
     TControl::DoEvent(commandId, sourceHandler, event);
     return;
   case 0x1f:
-    SetState(static_cast<unsigned char>(1), static_cast<unsigned char>(1));
+    SetState(true, true);
     return;
   case 0x20:
-    SetState(static_cast<unsigned char>(0), static_cast<unsigned char>(1));
+    SetState(false, true);
     return;
   default:
     TControl::DoEvent(commandId, sourceHandler, event);

@@ -57,7 +57,7 @@ RuntimeActionResult RunGreatPowerPressureHumanDebt(NativeTransition& transition)
   }
 
   g_pSimMgr->difficultyLevel = kDifficultyEasy;
-  nation->treasuryValue10 = -100;
+  nation->treasuryValue = -100;
   nation->diplomacyBudgetBase = 50000;
   nation->escalationCounter = 10;
   nation->pressureCounter = 0;
@@ -73,7 +73,7 @@ RuntimeActionResult RunGreatPowerPressureHumanDebt(NativeTransition& transition)
     if (slotNation == 0) {
       continue;
     }
-    if (slotNation->UpdateGreatPowerPressureStateAndDispatchEscalationMessage() != 0) {
+    if (slotNation->CheckBankruptcy()) {
       lost = 1;
     }
   }
@@ -91,7 +91,7 @@ RuntimeActionResult RunGreatPowerPressureAiNoop(NativeTransition& transition) {
     return RuntimeActionResult::Failure("the loaded game has no AI great-power slot");
   }
 
-  aiNation->treasuryValue10 = -10000;
+  aiNation->treasuryValue = -10000;
   aiNation->pressureCounter = 4;
 
   JsonObject args;
@@ -101,7 +101,7 @@ RuntimeActionResult RunGreatPowerPressureAiNoop(NativeTransition& transition) {
     return started;
   }
 
-  const char lost = aiNation->UpdateGreatPowerPressureStateAndDispatchEscalationMessage();
+  const char lost = aiNation->CheckBankruptcy();
   return transition.Finish(lost != 0);
 }
 
@@ -150,8 +150,8 @@ RuntimeActionResult RunTurnAlertsLaterTurn(NativeTransition& transition) {
   g_pSimMgr->preferenceValues[8] = 1;
   g_pSimMgr->turnFlowStatusFlags = 0x1010;
   g_pDiplomacyTurnStateManager->lastDiplomaticEffortTurn = 0;
-  g_lastTurnAlertTick_006a31c0 = 0;
-  g_nTurnCooldownDeferCounter006A43C4 = 0;
+  g_lastTurnAlertTick = 0;
+  g_nTurnCooldownDeferCounter = 0;
   ResetTurnAlertObservationForRuntimeTest();
   SetTurnAlertObservationOnlyForRuntimeTest(true);
 
@@ -181,7 +181,7 @@ RuntimeActionResult RunDiplomacyOfferGate(NativeTransition& transition) {
   }
 
   const bool showOffer = g_pMapContextActionManager->HasBattlesToReport() &&
-                         g_pSimMgr->ReallyInTheGame(ActiveNationSlot()) != 0;
+                         g_pSimMgr->ReallyInTheGame(ActiveNationSlot());
   return transition.Finish(showOffer);
 }
 
@@ -207,8 +207,7 @@ RuntimeActionResult RunQuarterGateOffDecade(NativeTransition& transition) {
   }
 
   const short tick = g_pSimMgr->GetEconomicTurn();
-  const bool decadeCinematic =
-      (tick % 0x28) == 0 && g_pSimMgr->councilByDecade[tick / 0x28] != 0;
+  const bool decadeCinematic = (tick % 0x28) == 0 && g_pSimMgr->councilByDecade[tick / 0x28] != 0;
   return transition.Finish(decadeCinematic);
 }
 
@@ -230,7 +229,7 @@ RuntimeActionResult RunReturnToMapClearsNoticeQueues(NativeTransition& transitio
     if (nation == 0) {
       continue;
     }
-    if (g_pSimMgr->ReallyInTheGame(nationSlot) == 0) {
+    if (!g_pSimMgr->ReallyInTheGame(nationSlot)) {
       continue;
     }
     if (nationSlot == ActiveNationSlot()) {
@@ -301,7 +300,7 @@ RuntimeActionResult RunNewspaperNavyGrowthRewardLevels(NativeTransition& transit
   }
 
   nation->pendingActionStatus.byAction[0] = 0x32;
-  nation->field8d6[0] = 1;
+  nation->pendingActionPayload[0] = 1;
 
   RuntimeActionResult started = transition.Begin(JsonNullValue());
   if (!started.Succeeded()) {
@@ -309,7 +308,7 @@ RuntimeActionResult RunNewspaperNavyGrowthRewardLevels(NativeTransition& transit
   }
 
   for (short nationSlot = 0; nationSlot < 7; ++nationSlot) {
-    if (g_pSimMgr->ReallyInTheGame(nationSlot) == 0) {
+    if (!g_pSimMgr->ReallyInTheGame(nationSlot)) {
       continue;
     }
     TGreatPower* slotNation = g_apNationStates[nationSlot];
@@ -355,33 +354,28 @@ RuntimeActionResult RunOpeningCivilianGrant(NativeTransition& transition) {
   }
 
   TCity* city = nation->city;
-  short result1 =
-      g_pGlobalMapState->FindReachableRecruitSpawnTileWithVisitedReset(nation->homeTileIndex, 0);
+  short result1 = g_pGlobalMapState->FindRecruitTile(nation->homeTileIndex, 0);
   TCivUnit* civ1 = new TCivUnit();
   civ1->ICivUnit(kCivilianUnitProspector, result1, nation->nationSlot);
 
-  short result2 =
-      g_pGlobalMapState->FindReachableRecruitSpawnTileWithVisitedReset(nation->homeTileIndex, 1);
+  short result2 = g_pGlobalMapState->FindRecruitTile(nation->homeTileIndex, 1);
   TCivUnit* civ2 = new TCivUnit();
   civ2->ICivUnit(kCivilianUnitEngineer, result2, nation->nationSlot);
 
-  city->orderCountByType5c[1] += 2;
+  city->orderCountByType[1] += 2;
 
   if (g_pSimMgr->difficultyLevel == kDifficultyIntroductory && nation->diplomacyEligibility) {
-    city->orderCountByType5c[1] += 6;
+    city->orderCountByType[1] += 6;
 
-    short result3 =
-        g_pGlobalMapState->FindReachableRecruitSpawnTileWithVisitedReset(nation->homeTileIndex, 0);
+    short result3 = g_pGlobalMapState->FindRecruitTile(nation->homeTileIndex, 0);
     TCivUnit* civ3 = new TCivUnit();
     civ3->ICivUnit(kCivilianUnitProspector, result3, nation->nationSlot);
 
-    short result4 =
-        g_pGlobalMapState->FindReachableRecruitSpawnTileWithVisitedReset(nation->homeTileIndex, 0);
+    short result4 = g_pGlobalMapState->FindRecruitTile(nation->homeTileIndex, 0);
     TCivUnit* civ4 = new TCivUnit();
     civ4->ICivUnit(kCivilianUnitMiner, result4, nation->nationSlot);
 
-    short result5 =
-        g_pGlobalMapState->FindReachableRecruitSpawnTileWithVisitedReset(nation->homeTileIndex, 0);
+    short result5 = g_pGlobalMapState->FindRecruitTile(nation->homeTileIndex, 0);
     TCivUnit* civ5 = new TCivUnit();
     civ5->ICivUnit(kCivilianUnitFarmer, result5, nation->nationSlot);
   }
@@ -400,7 +394,7 @@ RuntimeActionResult RunDealBookTurnStop(NativeTransition& transition) {
     return started;
   }
   g_pSimMgr->AdvanceGlobalTurnStateMachine();
-  return transition.Finish(json_value_init_string("deal_book"));
+  return transition.FinishTurnStop("deal_book", json_value_init_string("DealBook"));
 }
 
 RuntimeActionResult RunCityAndTransportTurnStop(NativeTransition& transition) {
@@ -432,7 +426,7 @@ RuntimeActionResult RunOpeningHomeCitySetup(NativeTransition& transition) {
 
   for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
     TGreatPower* nation = g_apNationStates[nationSlot];
-    if (nation == 0 || nation->IsRemote() != 0 || g_bMultiplayerScenarioSetupActive != 0) {
+    if (nation == 0 || nation->IsRemote() || g_bMultiplayerScenarioSetupActive != 0) {
       continue;
     }
     nation->PlaceCity(-1, 0);
@@ -447,7 +441,7 @@ RuntimeActionResult RunNewspaperPendingStatus(NativeTransition& transition) {
   }
 
   for (short nationSlot = 0; nationSlot < 7; ++nationSlot) {
-    if (g_pSimMgr->ReallyInTheGame(nationSlot) == 0) {
+    if (!g_pSimMgr->ReallyInTheGame(nationSlot)) {
       continue;
     }
     TGreatPower* nation = g_apNationStates[nationSlot];
@@ -455,11 +449,11 @@ RuntimeActionResult RunNewspaperPendingStatus(NativeTransition& transition) {
       continue;
     }
     nation->pendingActionStatus.byAction[0] = 0x32;
-    nation->field8d6[0] = 3;
+    nation->pendingActionPayload[0] = 3;
     nation->pendingActionStatus.byAction[1] = 0x32;
-    nation->field8d6[1] = 6;
+    nation->pendingActionPayload[1] = 6;
     nation->pendingActionStatus.byAction[3] = 0x32;
-    nation->field8d6[3] = -1;
+    nation->pendingActionPayload[3] = -1;
   }
 
   RuntimeActionResult started = transition.Begin(JsonNullValue());
@@ -468,7 +462,7 @@ RuntimeActionResult RunNewspaperPendingStatus(NativeTransition& transition) {
   }
 
   for (short eligibleSlot = 0; eligibleSlot < 7; ++eligibleSlot) {
-    if (g_pSimMgr->ReallyInTheGame(eligibleSlot) == 0) {
+    if (!g_pSimMgr->ReallyInTheGame(eligibleSlot)) {
       continue;
     }
     TGreatPower* nation = g_apNationStates[eligibleSlot];

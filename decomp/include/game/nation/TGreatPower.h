@@ -7,7 +7,7 @@
 #include "game/nation_domain_types.h"
 #include "game/resource_domain_types.h"
 #include "game/city_ui/TCountry.h"
-#include "game/map/TMission.h" // eMissionType
+#include "game/map/TMission.h"
 #include "game/ui_core/TSortedList.h"
 
 struct CRuntimeClass;
@@ -27,7 +27,7 @@ enum eTrackedSlotEntryKind { kTrackedSlotAcceptEntry = 0, kTrackedSlotOfferEntry
 
 // The 13 pending-action status bytes at TGreatPower+0x8c8 are one indexed table.
 struct PendingActionStatusBlock {
-  signed char byAction[0x0d];
+  signed char byAction[13];
 
   short GetSerializedPrefixWord(int wordIndex) const {
     int byteIndex = wordIndex * 2;
@@ -45,259 +45,193 @@ public:
   DECLARE_DYNCREATE(TGreatPower)
   // FUNCTION: IMPERIALISM 0x004d8c50
   ~TGreatPower() override {}
-  // slots 0x05–0x07 — TObject stream lifecycle (Mac: WriteTo / ReadFrom / Free).
-  void WriteTo(TStream* stream) override;  // body 0x004d9c70
-  void ReadFrom(TStream* stream) override; // body 0x004d92e0
-  void Free() override; // body 0x004d9160
-  void WriteCoreFieldsToStream(TStream* stream) override;
-  void ReadCoreFieldsFromStream(TStream* stream, int unusedArg) override;
+  void WriteTo(TStream* stream) override;
+  void ReadFrom(TStream* stream) override;
+  void Free() override;
+  void MultiWriteTo(TStream* stream) override;
+  void MultiReadFrom(TStream* stream, int unusedArg) override;
 
   // ---- diplomacy grants / policies / proposal queue ----
   void SetTradePolicyTo(NationSlot nationSlot, short tradePolicy) override;
   void ChangeMaster(int targetNationSlot, int mode) override;
-  void BecomeProtectorateOf(int targetNationSlot) override; // slot 0x14
+  void BecomeProtectorateOf(int targetNationSlot) override;
   void LoseProvince(int regionId) override;
   void AddProvince(int regionId) override;
   void NewStatusFor(int targetNationSlot, int policyCode) override;
   void DeliverItem(short amount) override;
-  // ORACLE: Mac TGreatPower::GetAmtUnsold(short).
-  short GetAmtUnsold(short resourceKind) override; // slot 0x1c
-  short GetMerchantCapacity(void) override;        // slot 0x1d
-  // ORACLE: Mac TGreatPower::GetStockpile(short).
-  short GetStockpile(short resourceKind) override; // slot 0x1e
-  // ORACLE: Mac TGreatPower::GetTradeOffersFor(short).
-  short GetTradeOffersFor(short resourceKind) override; // slot 0x1f
+  short GetAmtUnsold(short resourceKind) override;
+  short GetMerchantCapacity(void) override;
+  short GetStockpile(short resourceKind) override;
+  short GetTradeOffersFor(short resourceKind) override;
   void PurchaseItem(short resourceKind, short amount, short price) override;
-  bool StillBuyingItem(ResourceKindStorage resourceKind) override; // slot 0x21
-  char ReplyToTradeOffer(NationSlot targetNationSlot, short amount, short price,
+  bool StillBuyingItem(ResourceKindStorage resourceKind) override;
+  bool ReplyToTradeOffer(NationSlot targetNationSlot, short amount, short price,
                          ResourceKindStorage resourceKind) override;
-  // ORACLE: Mac names TGreatPower::AddOfferFrom(short, short).
   void AddOfferFrom(NationSlot sourceNationSlot,
                     DiplomacyProposalCodeStorage proposalCode) override;
-  // ORACLE: Mac names TGreatPower::AddNoticeFrom(short, short).
-  void AddNoticeFrom(short sourceNation, short actionCode) override; // slot 0x94
+  void AddNoticeFrom(short sourceNation, short actionCode) override;
   virtual void NoOpNationPendingActionHook(void);
 
-  virtual void MarkStatusFlag5HandledIfCapabilityActive(void);
+  virtual void MarkStatus5Handled(void);
   virtual void MarkAllPendingStatusFlagsHandled(void);
   virtual void DispatchPendingStatusPrompts(void);
-  virtual void SetNationPendingActionStateAndPayload(int index, short payload); // slot 0x2e
-  // slot 0x2f — Mac oracle: AddTurnStartEvent(TTurnStartEvent*); the base queues it.
+  virtual void SetNationPendingActionStateAndPayload(int index, short payload);
   virtual void AddTurnStartEvent(TTurnStartEvent* event);
-  // slot 0x30 — executes every queued event in order, then frees them.
-  // ORACLE: Mac TGreatPower::DisplayTurnStartEvents().
   virtual void DisplayTurnStartEvents();
   virtual void NoOpNationQueuedOrderHook(void);
   virtual void ExecuteNationPendingActionStateMachine(void);
   void PlaceCity(short homeTileIndex, char* cityName);
-  virtual char HasDeveloper(void);
-  virtual void BuildTransportLinkedInfluenceMap(char** outInfluenceMap);
+  virtual bool HasDeveloper(void);
+  virtual void TraceSupplyRoutes(char** outInfluenceMap);
   virtual void TraceRail(char* regionMap, short regionId);
 
-  char* BuildCityInfluenceLevelMap();
+  char* MakeConnectionMap();
 
   // ---- turn-event message dispatch ----
   virtual void FinishCityPhase(void);
   virtual void CalculatePotentials(void);
   virtual void FillInteriorMinisterOrders(void);
-  virtual void ApplyScenarioRelationPresetAndSpawnFrogCity(class TCity* mgr);
+  virtual void PlaceScenarioCapital(class TCity* mgr);
   virtual void CreateFrogCityTownMarkerAndAttach(void* receiver);
   virtual void CreateFrogCityAtHomeRegionAndAttach(void* receiver);
-  virtual void DispatchGreatPowerQuarterlyStatusMessageLevel2(CString* message);
-  virtual void DispatchGreatPowerQuarterlyStatusMessageLevel1(CString* message);
-  virtual void DispatchGreatPowerQuarterlyStatusMessageLevel0(CString* message);
-  // slot 0x3f / vtable offset 0xfc — TCity::PredictedNeeds passes its 23-entry
-  // city-stock vector here. The base implementation is a bare `ret 4`.
-  // ORACLE: Mac names TGreatPower::UpdateCountryStockpile(short*).
+  virtual void ShowStatusMessage2(CString* message);
+  virtual void ShowStatusMessage1(CString* message);
+  virtual void ShowStatusMessage0(CString* message);
+  // ORACLE: Mac TGreatPower::UpdateCountryStockpile(short*); the base body is empty.
   virtual void UpdateCountryStockpile(short* needVector);
-  virtual unsigned int GetMerchantCapacityForProposal(int proposalCode);
-  // ORACLE: Mac names TGreatPower::AddTransportedItems().
-  virtual void AddTransportedItems(void); // slot 0x41
-  // ORACLE: Mac names TGreatPower::AddPurchasedItems().
-  virtual void AddPurchasedItems(void); // slot 0x42
+  virtual unsigned int GetUnreservedMerchantCapacity(int proposalCode);
+  virtual void AddTransportedItems(void);
+  virtual void AddPurchasedItems(void);
 
-  // ---- resource needs / aid allocation ----
-  // ORACLE: Mac names TGreatPower::AddCreatedItems().
   virtual void AddCreatedItems(void);
-  virtual void SetNationResourceNeedCurrentByType(int needType, int currentValue);
-  virtual void UpdateNeedTargetAndAccumulateOverCap(short needIndex, short value); // slot 0x45
-  virtual bool IsNeedTargetEqualCurrent(short needIndex);                          // slot 0x46
-  virtual short GetNeedTargetByType(short needIndex);                              // slot 0x47
-  virtual void TryIncrementNationResourceNeedTargetTowardCurrent(int needType);
+  virtual void SetNationResourceNeedCurrentByType(int needType, short currentValue);
+  virtual void UpdateNeedTargetAndAccumulateOverCap(short needIndex, short value);
+  virtual bool IsNeedTargetEqualCurrent(short needIndex);
+  virtual short GetNeedTargetByType(short needIndex);
+  virtual void RaiseNeedTarget(int needType);
   virtual bool IsTransportCapacityExceeded(void);
-  virtual char IncreaseRollingStock(void);   // slot 0x4a
-  virtual char IncreaseMerchantMarine(void); // slot 0x4b
-  // slot 0x4c — body 0x004e0220: invokes [vt+0x2c] on every tracked order.
-  virtual void ContinueCivilianOrders(void); // slot 0x4c
-  virtual void RebuildNationResourceYieldCountersAndDevelopmentTargets(void);
-  virtual void AdvanceOwnedRegionDevelopmentCountersAndHandleEvents(void);
-  virtual char AnyNeedCurrentExceedsTargetWhenCapMismatch(void); // slot 0x4f
-  virtual char HasAnyCommodityRecordBelowStepValue(void);
+  virtual bool IncreaseRollingStock(void);
+  virtual bool IncreaseMerchantMarine(void);
+  virtual void ContinueCivilianOrders(void);
+  virtual void CountResourceYields(void);
+  virtual void AdvanceRegionDevelopment(void);
+  virtual bool HasExcessNeeds(void);
+  virtual bool HasAnyCommodityRecordBelowStepValue(void);
   virtual short ComputeTreasuryStatusPromptCode(void);
-  virtual char IsCapitolThreatened(int mode);
-  virtual char BuildGreatPowerMapContextTriggeredNationEventMessages(CString* outMessageText);
-  virtual char BuildGreatPowerEligibleNationEventMessagesFromLinkedList(CString* outMessageText);
+  virtual bool IsCapitolThreatened(int mode);
+  virtual bool BuildZoneEventMessages(CString* outMessageText);
+  virtual bool BuildCityEventMessages(CString* outMessageText);
   virtual void SortTrackedOrdersByTypePriority(void);
-  // slot 0x56 — body 0x004e03a0: runs slot 0x4c then the slot 0x55 sort.
-  virtual void MoveCivilians(void); // Mac oracle
-  // slot 0x57 — body 0x004e03d0: field900 = transportCapacity / 5.
-  virtual void MoveArmy(void); // Mac oracle
-  virtual void SetDiplomacyColonyBoycottFlagForTargetAndRefreshMinorNations(int targetNationSlot,
-                                                                            int isBoycottEnabled);
-  virtual void RecomputeDiplomacyAidBudgetScoreFromResourceWeights(void);
+  virtual void MoveCivilians(void);
+  virtual void MoveArmy(void);
+  virtual void TellColoniesToBoycott(int targetNationSlot, int isBoycottEnabled);
+  virtual void ComputeAidBudget(void);
   virtual void InitializeTradeStatus(void);
-  // ORACLE: Mac names TGreatPower::RecallTradeBids().
   virtual void RecallTradeBids(void);
-  virtual void InitializeDealBook(void); // slot 0x5c
-  virtual void AddAmountToAidAllocationMatrixCellAndTotal(int amount, short columnIndex,
-                                                          short rowIndex);
-  virtual int SumAidAllocationMatrixColumnForTarget(NationSlot targetNationSlot);
-  virtual int SumAidAllocationMatrixAllCells(void); // slot 0x5f
+  virtual void InitializeDealBook(void);
+  virtual void AddOverseasProfitFrom(int amount, short columnIndex, short rowIndex);
+  virtual int GetOverseasProfitFrom(NationSlot targetNationSlot);
+  virtual int GetTotalOverseasProfits(void);
   virtual int ComputeRemainingDiplomacyAidBudget(void);
   virtual void SetTradeBids(void);
-  virtual void AssignFallbackNationsToUnfilledDiplomacyNeedSlots(void);
-  virtual void SetCityStockCounterAndRefresh(short targetSlot, short value);   // slot 0x63
-  virtual void AddToCityStockCounterAndRefresh(short targetSlot, short value); // slot 0x64
+  virtual void FillTradePartners(void);
+  virtual void SetStockpile(short targetSlot, short value);
+  virtual void AddToStockpile(short targetSlot, short value);
   virtual unsigned int ComputeProductionMetricForOrderKind(short orderKind);
-  virtual void ConsumeMerchantCapacityForPurchase(int delta);             // slot 0x66
-  virtual void SetTradeOffersFor(short resourceKind, short offerContext); // slot 0x19c
-  virtual char AreAdvancedManufacturedTradeOffersExhausted(void);         // slot 0x68
-  // ORACLE: Mac TGreatPower::SetItemPotentials(short, short).
-  virtual void SetItemPotentials(short resourceKind, short value); // slot 0x69
-  // ORACLE: Mac names TGreatPower::RememberTradeBids().
-  virtual void RememberTradeBids(void); // slot 0x6a
-  // slot 0x6b / 0x1ac — body 0x004ddd20: clears itemPotentials[targetSlot].
+  virtual void ConsumeMerchantCapacityForPurchase(short delta);
+  virtual void SetTradeOffersFor(short resourceKind, short offerContext);
+  virtual bool WereAllOfferedGoodsSold(void);
+  virtual void SetItemPotentials(short resourceKind, short value);
+  virtual void RememberTradeBids(void);
   virtual void ClearTradeOfferForResource(short targetSlot);
-  // slot 0x6c — body 0x004ddd90: packs {kind, targetNation, value, eligibility,
-  // payload} and appends it to diplomacyTrackedSlots[slotIndex] via [vt+0x38];
-  // Offer entries are always eligible; accept entries are eligible for minor nations.
-  // ORACLE: Mac names this TGreatPower::AddToDealBook(short, short, short, short, long).
   virtual void AddToDealBook(short kind, NationSlot targetNation, short value, short slotIndex,
                              int payload);
-  virtual short GetTrackedSlotEntryCountLow(short targetSlot);     // slot 0x6d
-  virtual char AnyTrackedSlotEntryHasZeroField4(short targetSlot); // slot 0x6e
-  // slot 0x6f — body 0x004ddeb0: unpacks tracked-slot entry fields (+0/+2/+4/+8).
-  virtual void GetDealInfo(short slotIndex, short ordinal, short* outKind,
-                                          short* outValue, short* outTargetNation, int* outPayload);
-  virtual void AssignPayloadToTrackedSlotEntryMatchingField2(int targetSlot, int matchKey,
-                                                             int payload); // slot 0x70
-  virtual void ClearTradeOffers(void);                                     // index 113
-  // ORACLE: Mac names TGreatPower::SetDiplomacyPolicies().
-  virtual void SetDiplomacyPolicies();                                           // index 114
-  virtual void ResetDiplomacyPolicyAndGrantEntriesPreserveRecurringGrants(void); // index 115
-  virtual bool ApplyDiplomacyPolicyStateForTargetWithCostChecks(short targetClass,
-                                                                short policyCode);   // index 116
-  virtual bool SetDiplomacyGrantEntryForTargetAndUpdateTreasury(int arg1, int arg2); // index 117
-  // ORACLE: Mac names TGreatPower::GiveGrantTo(short).
-  virtual void GiveGrantTo(int sourceNation); // index 118
-  virtual char
-  CanAffordDiplomacyGrantEntryForTarget(NationSlot targetNationSlot,
-                                        unsigned short proposedGrantEntry); // index 119
-  // ORACLE: Mac names TGreatPower::FinishDiplomacyPhase().
-  virtual void FinishDiplomacyPhase();                                // index 120 — body 0x004de7e0
-  virtual void DecrementNeedLevelByNationStep(NationSlot nationSlot); // index 121
-  virtual char CanAffordAdditionalDiplomacyCostAfterCommitments(short additionalCost); // index 122
-  virtual void AcceptOffer(short proposalIndex);                                       // index 123
-  virtual void RejectOffer(short proposalQueueIndex);                                  // index 124
-  virtual char IsDiplomacyProposalAllowedForRelationship(DiplomacyProposalCodeStorage proposalCode,
-                                                         int targetNation);
+  virtual short GetNumDealsIn(short targetSlot);
+  virtual bool WasItemDeclined(short targetSlot);
+  virtual void GetDealInfo(short slotIndex, short ordinal, short* outKind, short* outValue,
+                           short* outTargetNation, int* outPayload);
+  virtual void DealInterupted(int targetSlot, int matchKey, int payload);
+  virtual void ClearTradeOffers(void);
+  virtual void SetDiplomacyPolicies();
+  virtual void ResetPolicies(void);
+  virtual bool SetDiplomacyPolicyTo(short targetClass, short policyCode);
+  virtual bool SetGrantPolicyTo(int targetNation, int grantValue);
+  virtual void GiveGrantTo(int targetNationSlot);
+  virtual bool CanAffordGrantTo(NationSlot targetNationSlot, unsigned short proposedGrantEntry);
+  virtual void FinishDiplomacyPhase();
+  virtual void ImproveTradePolicyTo(NationSlot nationSlot);
+  virtual bool CanAfford(short additionalCost);
+  virtual void AcceptOffer(short proposalIndex);
+  virtual void RejectOffer(short proposalQueueIndex);
+  virtual bool IsProposalAllowed(DiplomacyProposalCodeStorage proposalCode, int targetNation);
   virtual void InitializeDiplomacyOffers(void);
   virtual void InitializeDiplomacyNotices(void);
   virtual void ShowNewspaperForRecordNation(void);
   virtual void ReplyToDiplomacyOffers(void);
   virtual int ClassifyNationProductionTierVsPeers(void);
 
-  virtual char HasEnemy(void);
-  // index 132 / vtable+0x210. Evidence: 0x004e9ed0 calls this on `this`
-  // with one target-nation argument; return value ignored.
-  // ORACLE: Mac names TGreatPower::SetEnemy(long) and StopBeingEnemiesWith(long).
-  virtual void SetEnemy(int targetNation);             // body 0x004e0420
-  virtual void StopBeingEnemiesWith(int targetNation); // index 133 — body 0x004e0440
-  // ORACLE: Mac TGreatPower::GetArmsInNavy().
+  virtual bool HasEnemy(void);
+  virtual void SetEnemy(int targetNation);
+  virtual void StopBeingEnemiesWith(int targetNation);
   virtual int GetArmsInNavy(void);
-  virtual int CountMapActionContextNodesWithNationBit(void); // slot 0x87
-  // ORACLE: Mac names the five war/alliance/peace threshold queries below.
-  virtual double GetWarNumber(void);            // slot 0x88
-  virtual double GetSeekAllianceNumber(void);   // slot 0x89
-  virtual double GetAcceptAllianceNumber(void); // slot 0x8a
-  virtual double GetSeekPeaceNumber(void);      // slot 0x8b
-  virtual double GetAcceptPeaceNumber(void);    // slot 0x8c
-  // ORACLE: Mac TGreatPower::GetBuildingCapacity(short).
-  virtual int GetBuildingCapacity(short buildingSlot); // slot 0x8d
+  virtual int CountMapActionContextNodesWithNationBit(void);
+  virtual double GetWarNumber(void);
+  virtual double GetSeekAllianceNumber(void);
+  virtual double GetAcceptAllianceNumber(void);
+  virtual double GetSeekPeaceNumber(void);
+  virtual double GetAcceptPeaceNumber(void);
+  virtual int GetBuildingCapacity(short buildingSlot);
 
-  // ---- relative military/naval power scoring ----
-  // Relative military/naval power score family (bodies 0x004e07b0..0x004e1c20).
-  // ORACLE: Mac TGreatPower::GetReinforcementPotential().
   virtual int GetReinforcementPotential(void);
-  // ORACLE: Mac TGreatPower::GetMilitaryPower().
   virtual float GetMilitaryPower(void);
-  // ORACLE: Mac TGreatPower::GetTotalNavalForce().
   virtual float GetTotalNavalForce(void);
-  virtual float ComputeArmyScoreRatioVsNation(int targetNation);         // slot 0x91
-  virtual float ComputeArmyScoreStandingRatioVsNation(int targetNation); // slot 0x92
-  virtual float ComputeNavyScoreRatioVsNation(int targetNation);         // slot 0x93
-  virtual float ComputeNavyScoreStandingRatioVsNation(int targetNation); // slot 0x94
-  virtual float ComputeArmyScoreRatioVsNationWithSecondary(int targetNation,
-                                                           int secondarySlot); // slot 0x95
-  virtual float ComputeArmyScoreStandingRatioVsNationPair(int targetNation,
-                                                          int partnerNation); // slot 0x96
-  virtual float ComputeNavyScoreRatioVsNationWithSecondary(int targetNation,
-                                                           int secondarySlot); // slot 0x97
-  virtual float ComputeNavyScoreStandingRatioVsNationPair(int targetNation,
-                                                          int partnerNation); // slot 0x98
-  virtual float ComputeArmyScoreRatioForNationPair(int nationA, int nationB,
-                                                   char swapRoles); // slot 0x99
-  virtual float ComputeArmyScoreStandingRatioForNationPair(int nationA, int nationB,
-                                                           char swapRoles); // slot 0x9a
-  virtual float ComputeNavyScoreRatioForNationPair(int nationA, int nationB,
-                                                   char swapRoles); // slot 0x9b
-  virtual float ComputeNavyScoreStandingRatioForNationPair(int nationA, int nationB,
-                                                           char swapRoles); // slot 0x9c
-  virtual char PassesDiplomacyStrengthThresholdForTarget(int targetNation); // body 0x004e1c00
-  virtual char EvaluateJoinWarAgainstNationAndQueueEvent(int targetNation);
-  virtual int ConsiderWarOfIntervention(int targetNation, int sourceNation); // slot 0x27c
-  virtual int ConsiderWarOfAlliance(int targetNation, int sourceNation,
-                                                     char swapRoles); // slot 0x280
-  virtual void QueueWarTransitionAndNotifyThirdPartyIfNeeded(int targetNationSlot,
-                                                             int transitionMode,
-                                                             int sourceNationSlot);
-  virtual void SelectAndQueueAdvisoryMapMissions(void); // body 0x004e1f20
+  virtual float ComputeArmyScoreRatioVsNation(int targetNation);
+  virtual float ComputeArmyScoreStandingRatioVsNation(int targetNation);
+  virtual float ComputeNavyScoreRatioVsNation(int targetNation);
+  virtual float ComputeNavyScoreStandingRatioVsNation(int targetNation);
+  virtual float GetArmyRatioWithAlly(int targetNation, int secondarySlot);
+  virtual float GetArmyStandingRatioVsPair(int targetNation, int partnerNation);
+  virtual float GetNavyRatioWithAlly(int targetNation, int secondarySlot);
+  virtual float GetNavyStandingRatioVsPair(int targetNation, int partnerNation);
+  virtual float ComputeArmyScoreRatioForNationPair(int nationA, int nationB, char swapRoles);
+  virtual float GetArmyStandingRatioForPair(int nationA, int nationB, char swapRoles);
+  virtual float ComputeNavyScoreRatioForNationPair(int nationA, int nationB, char swapRoles);
+  virtual float GetNavyStandingRatioForPair(int nationA, int nationB, char swapRoles);
+  virtual bool IsStrongEnoughFor(int targetNation);
+  virtual bool ConsiderJoiningWar(int targetNation);
+  virtual int ConsiderWarOfIntervention(int targetNation, int sourceNation);
+  virtual int ConsiderWarOfAlliance(int targetNation, int sourceNation, char swapRoles);
+  virtual void DeclareWarOn(int targetNationSlot, int transitionMode, int sourceNationSlot);
+  virtual void SelectAndQueueAdvisoryMapMissions(void);
   virtual float GetPeaceThreat(int targetNation);
-  virtual void ReplaceObsoleteMissions(); // slot 0xa4 — body 0x004e2190
-  // ORACLE: Mac names TGreatPower::ClearCivilianOrders().
+  virtual void ReplaceObsoleteMissions();
   virtual void ClearCivilianOrders(void);
-  // slot 0x298 — fired by RemoveRegionIdAndRunTrackedObjectCleanup (0x004e2270).
-  // ORACLE: Mac names TGreatPower::KillUnitsIn(long).
-  virtual void KillUnitsIn(int regionId);
+  virtual void KillUnitsIn(int ownerClass);
   virtual void AddColony(int targetNation);
-  virtual void DeclareWarOnTargetForAlignedMinors(int targetNation);
-  virtual void MakePeaceWithTargetForAlignedMinors(int targetNation);
-  virtual void DispatchNationDiplomacySlotActionByMode(int targetNationSlot,
-                                                       DiplomacyRelationship relationship);
+  virtual void TellColoniesAboutNewEnemy(int targetNation);
+  virtual void TellColoniesAboutNewPeace(int targetNation);
+  virtual void TellColoniesAboutNewTreaty(int targetNationSlot, DiplomacyRelationship relationship);
   virtual void SorryYouLose(void);
   virtual int SumCommodityRecordAccumulatedValues(void);
-  virtual void RecomputeAiExpansionAndMissionPressureScores(void);
-  virtual void RefreshTrackedEntriesAndReplanAiDevelopment(int unused);
-  virtual char UpdateGreatPowerPressureStateAndDispatchEscalationMessage(void);
-  // ORACLE: Mac names TGreatPower::AnnounceLater(short, short, short).
+  virtual void AssessExpansion(void);
+  virtual void ReassessMissions(int unused);
+  virtual bool CheckBankruptcy(void);
   virtual void AnnounceLater(short orderKind, short payload, short flags);
-  virtual void BuildGreatPowerTurnMessageSummaryAndDispatch(void);
+  virtual void ShowTurnMessages(void);
 
-  // LoadNationDisplayNameSharedRefFromField8 moved to TCountry (its field's owner).
-
-  int ComputeNationNavyOrderWeightedMovementScore();
-  int RecomputeNationComparativePowerMetrics_Impl();
+  int GetNavalMobility();
+  int GetDiplomacyScore();
 
   void AddPurchasedItemAmount(short index, short delta);
 
   int ComputeAvailableDiplomacyBudget() const {
-    int availableBudget = treasuryValue10 + diplomacyBudgetBase / 100;
+    int availableBudget = treasuryValue + diplomacyBudgetBase / 100;
     return availableBudget & (static_cast<int>(availableBudget <= 0) - 1);
   }
 
-  TForeignMinister* foreignMinister;       // +0x94
-  TCityInteriorMinister* interiorMinister; // +0x98
-  TDefenseMinister* defenseMinister;       // +0x9c
+  TForeignMinister* foreignMinister;
+  TCityInteriorMinister* interiorMinister;
+  TDefenseMinister* defenseMinister;
   unsigned char diplomacyEligibility;
   unsigned char pad_a1;
   short availableMerchantCapacity;
@@ -317,12 +251,12 @@ public:
   short unfilledTradeTurnCountsByResource[kResourceKindCount];
   short transportedItemsByResource[kResourceKindCount];
   short rememberedTradeOffersByResource[kResourceKindCount];
-  int aidAllocationMatrix[0x170];
+  int aidAllocationMatrix[368];
   int budgetPoolBase;
   int budgetPoolDelta;
   TPtrList* turnEventQueue;
   TPtrList* proposalQueue;
-  TPtrList* diplomacyTrackedSlots[0x11];
+  TPtrList* diplomacyTrackedSlots[17];
   TCity* city;
   TSortedList* townMarkerList;
   TSortedList* trackedObjectList;
@@ -331,19 +265,19 @@ public:
   unsigned char pad_8b8[0x8c8 - 0x8b8];
   PendingActionStatusBlock pendingActionStatus;
   unsigned char field8d5;
-  short field8d6[0x0d];
+  short pendingActionPayload[13];
   int diplomacyBudgetBase;
   signed char escalationCounter;
   unsigned char pad_8f5[3];
   int pendingCommitmentCost;
   signed char pressureCounter;
   unsigned char pad_8fd[3];
-  int field900;
-  unsigned char field904;
+  int armyTransportRemaining;
+  unsigned char turnFinished;
   unsigned char pad_905[3];
   TPtrList* turnSummaryQueue;
-  TSortedList* turnStartEvents; // +0x90c; owns TTurnStartEvent payloads
-  int field910;
+  TSortedList* turnStartEvents; // owns TTurnStartEvent payloads
+  int specialResourceTradeBalance;
   int aidAllocationTotal;
   unsigned char colonyBoycottFlags[kNationSlotCount];
   unsigned char pad_92f;
@@ -363,37 +297,26 @@ public:
     kGameScoreRowCount = 12
   };
   int gameScoreRows[kGameScoreRowCount];
-  int militaryExpenses960;
-  // Object ends here at 0x964 (== CRuntimeClass::m_nObjectSize for TGreatPower and
-  // for TProxyGreatPower/TClientGreatPower/TRemoteGreatPower; THostGreatPower adds one
-  // more dword). The AI-only tail block (actionMetricByQuarter/provinceStatus/
-  // zoneStatus/missionQueue/floatB64/floatB68) that used to be declared here
-  // moved to TAutoGreatPower (RTTI size 0xb70) -- see TSimMgr::RebuildPrimaryNationState
-  // ForSlot (0x57cda0): every non-Auto concrete subclass allocates exactly its own
-  // RTTI-reported size with no room for that block, and the one "bare TGreatPower"-
-  // looking construction (TSimMgr.cpp, scenario mode 2) is proven by its
-  // operator_new(0xb70) + TAutoGreatPower::TAutoGreatPower() ctor call (thunk 0x407a31
-  // -> 0x4e6b50) to actually construct a TAutoGreatPower, not a bare TGreatPower.
+  int militaryExpenses;
+  // Object ends here at 0x964; TAutoGreatPower's AI tail follows in that subclass.
 
   short ComputeNationRuntimeAdvisoryMetricCase6();
 
-  int ClassifyNationMilitaryPowerBandAgainstGlobalMean();
+  int GetMilitaryRank();
 
   TGreatPower();
 
-  void CompileGreatPowerRelationshipDeltaLinesAndDispatchMessage(void);
-  int SumDiplomacyGrantEntriesMaskedToValueBits();
-  float ComputeMapActionContextCompositeScoreForNation(TZone* zone);
-  float ComputeAdvisoryMapNodeScoreFactorByCaseMetric(int metricCase, int cityIndex, TZone* zone,
-                                                      int selectedNationSlot);
-  float ComputeAdvisoryMapNodeCompositeScoreByMode(int cityRecordIndex, int mode,
-                                                   int linkCityRecordIndex);
+  void SellStockToCoverDebt(void);
+  int GetTotalGrants();
+  float ScoreZone(TZone* zone);
+  float ScoreProvinceFactor(int metricCase, int cityIndex, TZone* zone, int selectedNationSlot);
+  float ScoreProvinceByMode(int cityRecordIndex, int mode, int linkCityRecordIndex);
   float ComputeAdvisoryMapNodeCompositeScore(int cityRecordIndex, int mode);
-  int SumNavyOrderPriorityForNationAndNodeType(TZone* zone);
+  int GetNavalForceIn(TZone* zone);
   int SumNavyOrderPriorityForNation();
   void IGreatPower(short nationSlotIndex, short humanControlledFlag);
 
-  void GenerateGameScore(void); // 0x004e32a0
+  void GenerateGameScore(void);
 
   void PayForMilitary();
 

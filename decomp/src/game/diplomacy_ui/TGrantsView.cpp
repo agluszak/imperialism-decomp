@@ -25,11 +25,10 @@ IMPLEMENT_DYNCREATE(TGrantsView, TPanelView)
 // FUNCTION: IMPERIALISM 0x004f8080
 void TGrantsView::DoPostCreate(int arg) {
   CString hoverText;
-  TView::DoPostCreate(arg);
-  diplomacyMapView = static_cast<TDiplomacyMapView*>(ownerContext);
+  TPanelView::DoPostCreate(arg);
 
   for (int grantSlot = 0; grantSlot < 8; ++grantSlot) {
-    TView* grantControl = ResolveControlByTag(kControlTagDoc0 + grantSlot); // 'doc0'..
+    TView* grantControl = FindSubView(kControlTagDoc0 + grantSlot); // 'doc0'..
     g_pSimMgr->GetString(0x2733, static_cast<short>(grantSlot + 0x3e), &hoverText);
     SetControlHoverHelpText(hoverText, grantControl);
   }
@@ -39,14 +38,13 @@ void TGrantsView::DoPostCreate(int arg) {
 
 // FUNCTION: IMPERIALISM 0x004f81c0
 void TGrantsView::Draw(RECT* rectBuffer) {
-  (void)rectBuffer;
   CString labelText;
   CString sumText;
 
-  short baseX = static_cast<short>(0x48 - ownerLocalX);
-  short baseY = static_cast<short>(0x16f - ownerLocalY);
+  short baseX = 0x48 - ownerLocalX;
+  short baseY = 0x16f - ownerLocalY;
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xe, 0x2b68);
+  ApplyTextStyle(0, 0xe, 0x2b68);
 
   COLORREF styleShadow = 0;
   COLORREF styleForeground = 0;
@@ -61,7 +59,7 @@ void TGrantsView::Draw(RECT* rectBuffer) {
   SetQuickDrawTextOriginWithContextOffset(baseX, baseY);
   DrawTextWithCachedQuickDrawStyleState(&labelText);
 
-  ApplyUiTextStyleDescriptorToQuickDrawAndSyncColor(0, 0xc, 0x2b68);
+  ApplyTextStyle(0, 0xc, 0x2b68);
 
   static const short kGrantColumnY[8] = {0x16f, 0x180, 0x180, 0x187, 0x1d5, 0x1d5, 0x1d5, 0x1d5};
   static const short kGrantColumnX[8] = {0xe7, 0x14d, 0x1f1, 0x48, 0x5e, 0xe8, 0x173, 0x1f7};
@@ -71,8 +69,8 @@ void TGrantsView::Draw(RECT* rectBuffer) {
       continue;
     }
     g_pSimMgr->GetString(0x2733, static_cast<short>(0x22 + i), &labelText);
-    short y = static_cast<short>(kGrantColumnY[i] - ownerLocalY);
-    short x = static_cast<short>(kGrantColumnX[i] - ownerLocalX);
+    short y = kGrantColumnY[i] - ownerLocalY;
+    short x = kGrantColumnX[i] - ownerLocalX;
     SetQuickDrawColorAndSyncGlobals(styleForeground);
     SetQuickDrawTextOriginWithContextOffset(x + 1, y + 1);
     DrawTextWithCachedQuickDrawStyleState(&labelText);
@@ -83,11 +81,11 @@ void TGrantsView::Draw(RECT* rectBuffer) {
 
   g_pSimMgr->GetString(0x2733, 0x25, &labelText);
   TGreatPower* activeNation = g_apNationStates[g_pSimMgr->GetPlayerCountry()];
-  int grantSum = activeNation->SumDiplomacyGrantEntriesMaskedToValueBits();
+  int grantSum = activeNation->GetTotalGrants();
   g_pSimMgr->NumToCurrency(grantSum, &sumText);
-  labelText += s_szSpaceSeparator_00695794 + sumText;
+  labelText += s_szSpaceSeparator + sumText;
 
-  short totalY = static_cast<short>(kGrantColumnY[3] - ownerLocalY);
+  short totalY = kGrantColumnY[3] - ownerLocalY;
   SetQuickDrawColorAndSyncGlobals(styleForeground);
   SetQuickDrawTextOriginWithContextOffset(baseX + 1, totalY + 1);
   DrawTextWithCachedQuickDrawStyleState(&labelText);
@@ -100,23 +98,22 @@ void TGrantsView::Draw(RECT* rectBuffer) {
 
 // FUNCTION: IMPERIALISM 0x004f85d0
 void TGrantsView::Setup() {
-  TCluster* documentCluster =
-      static_cast<TCluster*>(ResolveControlByTag(kControlTagDocs)); // 'docs'
-  SetControlHoverHelpText(CString(g_pDiplomacyPanelEmptyText_00654ec8), documentCluster);
-  documentCluster->SetSelectedChildTagAndRefresh(kControlTagDoc0); // 'doc0'
+  TCluster* documentCluster = static_cast<TCluster*>(FindSubView(kControlTagDocs)); // 'docs'
+  SetControlHoverHelpText(CString(g_pDiplomacyPanelEmptyText), documentCluster);
+  documentCluster->SetCurrentChoice(kControlTagDoc0); // 'doc0'
   diplomacyMapView->selectedGrantRow = 0;
-  diplomacyMapView->actionCodeBC = kDipActionOneTimeGrant;
+  diplomacyMapView->actionCode = kDipActionOneTimeGrant;
 }
 
 // FUNCTION: IMPERIALISM 0x004f8650
 void TGrantsView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (commandId == 0xc) {
-    short tagOffset = static_cast<short>(sourceHandler->controlTag - 0x6330);
+    short tagOffset = sourceHandler->controlTag - 0x6330;
     TDiplomacyMapView* mapView = diplomacyMapView;
     if (tagOffset & 1) {
-      mapView->actionCodeBC = kDipActionRecurringGrant;
+      mapView->actionCode = kDipActionRecurringGrant;
     } else {
-      mapView->actionCodeBC = kDipActionOneTimeGrant;
+      mapView->actionCode = kDipActionOneTimeGrant;
     }
     mapView = diplomacyMapView;
     mapView->selectedGrantRow = static_cast<short>(tagOffset / 2);

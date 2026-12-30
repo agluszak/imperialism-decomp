@@ -17,17 +17,17 @@ void TOrItemOrder::IOrItemOrder(TCity* city, short resourceType, short primaryIn
 // FUNCTION: IMPERIALISM 0x004b58f0
 short TOrItemOrder::MaxOrder() {
   short currentQuantity = quantity;
-  short workforceLimit = static_cast<short>(productionSummary->strength / 2 + currentQuantity);
+  short workforceLimit = productionSummary->strength / 2 + currentQuantity;
   short availableResources = trackingSlots[secondaryInputResourceId];
   availableResources =
       static_cast<short>(availableResources + trackingSlots[primaryInputResourceId]);
   availableResources =
-      static_cast<short>(availableResources + ownerCity->CityStockByType(secondaryInputResourceId));
+      static_cast<short>(availableResources + ownerCity->stockByType[secondaryInputResourceId]);
   availableResources =
-      static_cast<short>(availableResources + ownerCity->CityStockByType(primaryInputResourceId));
-  short resourceLimit = static_cast<short>(availableResources / 2);
+      static_cast<short>(availableResources + ownerCity->stockByType[primaryInputResourceId]);
+  short resourceLimit = availableResources / 2;
   short productionLimit = ownerCity->productionAccum[productionSlot];
-  productionLimit = static_cast<short>(productionLimit + currentQuantity);
+  productionLimit += currentQuantity;
 
   limitingConstraint = kProductionOrderLimitCapacity;
   short limit = productionLimit;
@@ -44,19 +44,19 @@ short TOrItemOrder::MaxOrder() {
 
 // FUNCTION: IMPERIALISM 0x004b5990
 bool TOrItemOrder::SetQuantity(short quantity) {
-  short delta = static_cast<short>(quantity - this->quantity);
+  short delta = quantity - this->quantity;
   if (!TProductionOrder::SetQuantity(quantity)) {
     return false;
   }
-  requestedQuantity4c = quantity;
+  requestedQuantity = quantity;
 
   short primaryAvailable;
   short secondaryAvailable;
   short primaryChange;
   short secondaryChange;
   if (delta > 0) {
-    primaryAvailable = ownerCity->CityStockByType(primaryInputResourceId);
-    secondaryAvailable = ownerCity->CityStockByType(secondaryInputResourceId);
+    primaryAvailable = ownerCity->stockByType[primaryInputResourceId];
+    secondaryAvailable = ownerCity->stockByType[secondaryInputResourceId];
     primaryChange = delta;
     secondaryChange = delta;
   } else {
@@ -67,35 +67,35 @@ bool TOrItemOrder::SetQuantity(short quantity) {
   }
 
   if (primaryAvailable < primaryChange) {
-    short shortfall = static_cast<short>(primaryChange - primaryAvailable);
-    primaryChange = static_cast<short>(primaryChange - shortfall);
-    secondaryChange = static_cast<short>(secondaryChange + shortfall);
+    short shortfall = primaryChange - primaryAvailable;
+    primaryChange -= shortfall;
+    secondaryChange += shortfall;
   } else if (secondaryAvailable < secondaryChange) {
-    short shortfall = static_cast<short>(secondaryChange - secondaryAvailable);
-    secondaryChange = static_cast<short>(secondaryChange - shortfall);
-    primaryChange = static_cast<short>(primaryChange + shortfall);
+    short shortfall = secondaryChange - secondaryAvailable;
+    secondaryChange -= shortfall;
+    primaryChange += shortfall;
   }
   if (delta < 0) {
     primaryChange = static_cast<short>(-primaryChange);
     secondaryChange = static_cast<short>(-secondaryChange);
   }
 
-  ownerCity->CityStockByType(primaryInputResourceId) =
-      static_cast<short>(ownerCity->CityStockByType(primaryInputResourceId) - primaryChange);
+  ownerCity->stockByType[primaryInputResourceId] =
+      static_cast<short>(ownerCity->stockByType[primaryInputResourceId] - primaryChange);
   ownerCity->VerifyStocks();
   trackingSlots[primaryInputResourceId] =
       static_cast<short>(trackingSlots[primaryInputResourceId] + primaryChange);
-  ownerCity->CityStockByType(secondaryInputResourceId) =
-      static_cast<short>(ownerCity->CityStockByType(secondaryInputResourceId) - secondaryChange);
+  ownerCity->stockByType[secondaryInputResourceId] =
+      static_cast<short>(ownerCity->stockByType[secondaryInputResourceId] - secondaryChange);
   ownerCity->VerifyStocks();
   trackingSlots[secondaryInputResourceId] =
       static_cast<short>(trackingSlots[secondaryInputResourceId] + secondaryChange);
 
-  short workforceChange = static_cast<short>(delta * 2);
+  short workforceChange = delta * 2;
   productionSummary->strength = static_cast<short>(productionSummary->strength - workforceChange);
   reservedWorkforce = static_cast<short>(reservedWorkforce + workforceChange);
   ownerCity->productionAccum[productionSlot] =
       static_cast<short>(ownerCity->productionAccum[productionSlot] - delta);
-  g_pViewMgr->RefreshCityProductionUi();
+  g_pViewMgr->UpdateCityScreen();
   return true;
 }

@@ -30,7 +30,7 @@ TView* RuntimeMainView() {
   if (g_pDisplayMgr == 0 || g_pDisplayMgr->activeDialog == 0) {
     return 0;
   }
-  return g_pDisplayMgr->activeDialog->ResolveControlByTag(kControlTagMain);
+  return g_pDisplayMgr->activeDialog->FindSubView(kControlTagMain);
 }
 
 const char* RuntimeClassName(TView* view) {
@@ -143,7 +143,7 @@ void AppendViewTreeNodes(JSON_Array* nodes, TView* view, const CString& parentPa
   }
   json_object_set_number(node, "state", view->enabled);
   json_object_set_boolean(node, "enabled", view->viewEnabled != 0);
-  json_object_set_number(node, "control_value", view->controlValue3c);
+  json_object_set_number(node, "control_value", view->controlValue);
   // The two facts a test author needs and cannot get from bounds or class alone: whether
   // the node will accept a semantic activation, and which event it raises when it does.
   // RuntimeUiDriver::RequireControl checks both, so a selector that omits them is guessing.
@@ -154,7 +154,7 @@ void AppendViewTreeNodes(JSON_Array* nodes, TView* view, const CString& parentPa
   }
   if (view->IsKindOf(RUNTIME_CLASS(TPicture)) != 0) {
     TPicture* picture = static_cast<TPicture*>(view);
-    json_object_set_number(node, "picture_id", static_cast<int>(picture->glyphBase84));
+    json_object_set_number(node, "picture_id", static_cast<int>(picture->glyphBase));
   }
   if (view->IsKindOf(RUNTIME_CLASS(TStaticText)) != 0) {
     TStaticText* text = static_cast<TStaticText*>(view);
@@ -210,7 +210,7 @@ bool AppendCityProduction(JSON_Array* entries, TCity* city, bool flags) {
   for (int slot = 0; slot < 0x10; ++slot) {
     int entry = -1;
     if (city != 0) {
-      entry = flags ? city->productionFlags[slot] : city->productionOrderTable1dc[slot];
+      entry = flags ? city->productionFlags[slot] : city->productionOrderTable[slot];
     }
     if (json_array_append_number(entries, entry) != JSONSuccess) {
       return false;
@@ -222,12 +222,12 @@ bool AppendCityProduction(JSON_Array* entries, TCity* city, bool flags) {
 } // namespace
 
 bool VerifyRuntimeStrategicCoastCornerComposite(TMapDialog* mapDialog) {
-  if (mapDialog == 0 || mapDialog->quickDrawSurface350 == 0 || g_pMacViewMgr == 0 ||
-      g_pMacViewMgr->atlas668 == 0) {
+  if (mapDialog == 0 || mapDialog->quickDrawSurface == 0 || g_pMacViewMgr == 0 ||
+      g_pMacViewMgr->terrainTileWorld == 0) {
     return false;
   }
   short coastTile = -1;
-  for (short tile = 0; tile < 0x1950 && coastTile == -1; ++tile) {
+  for (short tile = 0; tile < kStrategicTileCount && coastTile == -1; ++tile) {
     const TTerrainStateRecord& terrain = g_pGlobalMapState->terrainStateTable[tile];
     if (terrain.GetTerrainKind() != kStrategicTerrainWater || terrain.adjacencyMaskB0b == 0 ||
         tile % 108 == 0 || tile % 108 == 107) {
@@ -249,8 +249,8 @@ bool VerifyRuntimeStrategicCoastCornerComposite(TMapDialog* mapDialog) {
     return false;
   }
 
-  TBitmapSurfaceNode** destinationHandle = GetGWorldPixMap(mapDialog->quickDrawSurface350);
-  TBitmapSurfaceNode** sourceHandle = GetGWorldPixMap(g_pMacViewMgr->atlas668);
+  TBitmapSurfaceNode** destinationHandle = GetGWorldPixMap(mapDialog->quickDrawSurface);
+  TBitmapSurfaceNode** sourceHandle = GetGWorldPixMap(g_pMacViewMgr->terrainTileWorld);
   if (destinationHandle == 0 || *destinationHandle == 0 || sourceHandle == 0 ||
       *sourceHandle == 0 || !LockPixels(destinationHandle)) {
     return false;
@@ -267,7 +267,7 @@ bool VerifyRuntimeStrategicCoastCornerComposite(TMapDialog* mapDialog) {
   unsigned char actual[0x1000];
   TTerrainStateRecord& terrain = g_pGlobalMapState->terrainStateTable[coastTile];
   TTerrainStateRecord savedTerrain = terrain;
-  short sourceOffset = g_pGlobalMapState->LookupTileSpriteVariantOffsetByAdjacencyMaskB(coastTile);
+  short sourceOffset = g_pGlobalMapState->GetAdjacencySpriteOffset(coastTile);
   CopySurfaceTile(expected, sourceSurface->pixelBits + sourceOffset, sourceStride);
 
   for (int corner = 0; corner < 6; ++corner) {
@@ -285,28 +285,22 @@ bool VerifyRuntimeStrategicCoastCornerComposite(TMapDialog* mapDialog) {
     unsigned char* coastSource = sourceSurface->pixelBits + coastOffset;
     switch (corner) {
     case 0:
-      mapDialog->CopyCoastCornerMaskBetweenDirections5And0(coastSource, expected, sourceStride,
-                                                           0x40);
+      mapDialog->CoastWedgeN(coastSource, expected, sourceStride, 0x40);
       break;
     case 1:
-      mapDialog->CopyCoastCornerMaskBetweenDirections0And1(coastSource, expected, sourceStride,
-                                                           0x40);
+      mapDialog->CoastWedgeNE(coastSource, expected, sourceStride, 0x40);
       break;
     case 2:
-      mapDialog->CopyCoastCornerMaskBetweenDirections1And2(coastSource, expected, sourceStride,
-                                                           0x40);
+      mapDialog->CoastWedgeSE(coastSource, expected, sourceStride, 0x40);
       break;
     case 3:
-      mapDialog->CopyCoastCornerMaskBetweenDirections2And3(coastSource, expected, sourceStride,
-                                                           0x40);
+      mapDialog->CoastWedgeS(coastSource, expected, sourceStride, 0x40);
       break;
     case 4:
-      mapDialog->CopyCoastCornerMaskBetweenDirections3And4(coastSource, expected, sourceStride,
-                                                           0x40);
+      mapDialog->CoastWedgeSW(coastSource, expected, sourceStride, 0x40);
       break;
     case 5:
-      mapDialog->CopyCoastCornerMaskBetweenDirections4And5(coastSource, expected, sourceStride,
-                                                           0x40);
+      mapDialog->CoastWedgeNW(coastSource, expected, sourceStride, 0x40);
       break;
     }
   }
@@ -314,15 +308,15 @@ bool VerifyRuntimeStrategicCoastCornerComposite(TMapDialog* mapDialog) {
   terrain.riverSpriteCode = kRiverSpriteCodeNone;
   terrain.ownerBorderMask = 0;
   terrain.cityBorderMask = 0;
-  terrain.adjacencyBits06 = 0;
+  terrain.adjacencyBits = 0;
   terrain.railFlags = 0;
-  terrain.activeFlags1c = 0;
+  terrain.activeFlags = 0;
   terrain.resourceTypeByEdge[0] = -1;
   terrain.resourceTypeByEdge[1] = -1;
   terrain.secondaryOwnerNationTag = -1;
   terrain.perTileVisitedFlag = 0;
-  terrain.tileActionState16 = static_cast<MapTileActionStateStorage>(-1);
-  TMapUberPicture* mapView = g_pViewMgr->mapUberPictureF0;
+  terrain.tileActionState = static_cast<MapTileActionStateStorage>(-1);
+  TMapUberPicture* mapView = g_pViewMgr->mapUberPicture;
   short savedCategory = mapView->activeUnitCategoryIndex;
   short savedRiverMouth = g_pGlobalMapState->pendingRiverMouthTile;
   mapView->activeUnitCategoryIndex = 4;
@@ -330,7 +324,7 @@ bool VerifyRuntimeStrategicCoastCornerComposite(TMapDialog* mapDialog) {
   TQuickDrawSurfaceContext* savedSurface;
   int savedSurfaceFlags;
   GetGWorld(&savedSurface, &savedSurfaceFlags);
-  SetGWorld(mapDialog->quickDrawSurface350, savedSurfaceFlags);
+  SetGWorld(mapDialog->quickDrawSurface, savedSurfaceFlags);
   mapDialog->DrawOneTile(coastTile, 0, 0);
   CopySurfaceTile(actual, destinationSurface->pixelBits, destinationStride);
   terrain = savedTerrain;
@@ -532,14 +526,14 @@ void CaptureRuntimeMapState(RuntimeRun& run) {
   long ownedTiles[7];
   memset(terrainCounts, 0, sizeof(terrainCounts));
   memset(ownedTiles, 0, sizeof(ownedTiles));
-  for (short tile = 0; tile < 0x1950; ++tile) {
+  for (short tile = 0; tile < kStrategicTileCount; ++tile) {
     const TTerrainStateRecord& terrain = g_pGlobalMapState->terrainStateTable[tile];
     int kind = static_cast<int>(terrain.GetTerrainKind());
     if (kind < 0 || kind >= kStrategicTerrainCount) {
       kind = kStrategicTerrainCount;
     }
     ++terrainCounts[kind];
-    short owner = terrain.ownerNationTag04;
+    short owner = terrain.ownerNationTag;
     if (owner >= 0 && owner < 7) {
       ++ownedTiles[owner];
     }

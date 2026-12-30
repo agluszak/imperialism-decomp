@@ -59,20 +59,20 @@ fn placard_scene(
     picture_id: i16, align: i32,
     left: Val, top: Val, width: Val, height: Val, right: Val, hidden: bool,
 ) -> impl Scene {
-    let root_hidden = hidden.then(|| bsn! { Visibility::Hidden });
+    let root_hidden = hidden.then_some(bsn! { Visibility::Hidden });
     bsn! {
-        retail_picture(picture_id)
+        @retail_picture(picture_id)
         PlacardParts { text: #Caption }
-        {root_hidden}
-        Children [(
+        @{root_hidden}
+        Children [
             #Caption
             Node { position_type: PositionType::Absolute, left: {left}, right: {right}, top: {top}, width: {width}, height: {height} }
             Text("")
-            retail_built_text_style(10, align)
-            retail_text_color(0x28)
-            retail_text_shadow(0, 1, 1)
+            @retail_built_text_style(10, align)
+            @retail_text_color(0x28)
+            @retail_text_shadow(0, 1, 1)
             Pickable::IGNORE
-        )]
+        ]
     }
 }
 

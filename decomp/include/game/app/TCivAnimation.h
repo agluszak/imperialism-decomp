@@ -10,14 +10,14 @@ class TCivAnimation : public TAnimation {
 public:
   DECLARE_DYNCREATE(TCivAnimation)
   // FUNCTION: IMPERIALISM 0x0049f4b0
-  virtual ~TCivAnimation() override {} // slot 0x01 (scalar deleting destructor)
-  virtual void Tick() override;        // slot 0x0a 0x49f580
+  virtual ~TCivAnimation() override {}
+  virtual void Tick() override;
 
-  // NOOP: verified empty in original 0x0049f452 (no standalone TCivAnimation::TCivAnimation body exists: construction is fully inlined into CreateObject 0x0049f450; that address is its operator-new call site)
+  // NOOP: verified empty in original 0x0049f452
   TCivAnimation() {}
 
-  short randomResetFrame2c;     // +0x2c frame that may restart the cycle early
-  short randomResetThreshold2e; // +0x2e threshold compared with rand() & 0xf
+  short randomResetFrame;     // frame that may restart the cycle early
+  short randomResetThreshold; // threshold compared with rand() & 0xf
 
   void ICivAnimation(TView* ownerViewArg, RECT* rect, short frameCountArg,
                      short frameResourceBaseIdArg, int ticksPerFrameArg, int tag,

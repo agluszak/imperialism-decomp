@@ -37,26 +37,26 @@ IMPLEMENT_DYNCREATE(TNewsMgr, TObject)
 void TNewsMgr::INewsMgr() {
   for (int i = 0; i < 7; i++) {
     perNationEventBuckets[i] = new TPtrList();
-    perNationEventBuckets[i]->recordSize14 = 0x24;
+    perNationEventBuckets[i]->recordSize = 0x24;
     perNationStoryLastUsedTick[i] = 0;
   }
   storyTemplateCount = 0;
   sharedEventRecordQueue = new TPtrList();
-  sharedEventRecordQueue->recordSize14 = 0x10;
+  sharedEventRecordQueue->recordSize = 0x10;
 }
 
 // FUNCTION: IMPERIALISM 0x0055b820
 void TNewsMgr::Free() {
   for (int n = 0; n < 7; n++) {
     if (perNationEventBuckets[n] != 0) {
-      perNationEventBuckets[n]->ReleasePtrList();
+      perNationEventBuckets[n]->FreeList();
     }
     if (perNationStoryLastUsedTick[n] != 0) {
       delete[] perNationStoryLastUsedTick[n];
     }
   }
   if (sharedEventRecordQueue != 0) {
-    sharedEventRecordQueue->ReleasePtrList();
+    sharedEventRecordQueue->FreeList();
   }
   delete this;
 }
@@ -103,7 +103,7 @@ void TNewsMgr::LoadNewsTable() {
   storyTemplateCount = static_cast<unsigned int>(byteCount) / sizeof(newsEntry);
   storyTemplateTable = new newsEntry[storyTemplateCount];
   if (storyTemplateTable == 0) {
-    FailNilPointerWithAssert(s_SourcePathUNewspaper_00698470, 0x106);
+    FailNilPointerWithAssert(s_SourcePathUNewspaper, 0x106);
   }
   g_pAssetMgr->ReadResourceStreamIntoBufferAndAdvance(stream, storyTemplateTable, &byteCount);
   g_pAssetMgr->ReleaseResourceStreamIfNotNull(stream);
@@ -169,17 +169,14 @@ void TNewsMgr::CreateNewspaper(int nation) {
     int id = tmpl->storyId;
     if (id > 9 && id % 10 == 0) {
       // Decade feature: visible only while the year index is inside [id-10, id).
-      short year = static_cast<short>(g_pSimMgr->economicTurn / 4);
+      short year = g_pSimMgr->economicTurn / 4;
       if (year < id - 10 || year >= id) {
         continue;
       }
-      story->parmKind[0] = 0;
-      story->parmKind[1] = 0;
-      story->parmKind[2] = 0;
-      story->parmKind[3] = 0;
+      ClearStoryParms(story);
       story->entry = *tmpl;
       story->parmKind[0] = 1;
-      story->feature38 = true;
+      story->feature = true;
       story->parmValue[0] = 1 << nation;
       short other;
       do {
@@ -196,7 +193,7 @@ void TNewsMgr::CreateNewspaper(int nation) {
       story->parmKind[3] = 0;
       story->entry = *tmpl;
       story->parmKind[0] = 1;
-      story->feature38 = true;
+      story->feature = true;
       story->parmValue[0] = 1 << nation;
       short other;
       do {
@@ -245,7 +242,7 @@ void TNewsMgr::CreateEventStories(int nation, int* majorCursor, int* minorCursor
         code++;
       } else {
         newsStory* story = &stories[nation][*minorCursor][*majorCursor];
-        story->feature38 = false;
+        story->feature = false;
         story->parmKind[0] = 1;
         story->parmValue[0] = 1 << rec->payload.subjectNationOrAll;
         story->parmValue[1] = rec->payload.nationMaskOrStoryCode;
@@ -258,7 +255,7 @@ void TNewsMgr::CreateEventStories(int nation, int* majorCursor, int* minorCursor
         if (rec->eventKind >= kInterNationEventNonAggressionPactAccepted &&
             rec->eventKind <= 0x15) {
           short bits = 0;
-          for (int b = 0; b < 0x17; b++) {
+          for (int b = 0; b < 23; b++) {
             if (rec->payload.nationMaskOrStoryCode & (1 << b)) {
               bits++;
             }
@@ -312,7 +309,7 @@ void TNewsMgr::CreateEventStories(int nation, int* majorCursor, int* minorCursor
       code++;
     } else {
       newsStory* story = &stories[nation][*minorCursor][*majorCursor];
-      story->feature38 = false;
+      story->feature = false;
       story->parmKind[0] = 1;
       story->parmValue[0] = 1 << rec->payload.subjectNationOrAll;
       story->parmValue[1] = rec->payload.nationMaskOrStoryCode;
@@ -361,7 +358,7 @@ void TNewsMgr::CreateEventStories(int nation, int* majorCursor, int* minorCursor
       break;
     }
     newsStory* story = &stories[nation][*minorCursor][*majorCursor];
-    story->feature38 = false;
+    story->feature = false;
     story->parmValue[0] = 1 << rec->payload.relatedNation;
     story->parmKind[0] = 2;
     story->parmValue[1] = rec->payload.nationMaskOrStoryCode;
@@ -373,7 +370,7 @@ void TNewsMgr::CreateEventStories(int nation, int* majorCursor, int* minorCursor
     int wantId = -0x14;
     if (rec->eventKind >= kInterNationEventNonAggressionPactAccepted && rec->eventKind <= 0x15) {
       short bits = 0;
-      for (int b = 0; b < 0x17; b++) {
+      for (int b = 0; b < 23; b++) {
         if (rec->payload.nationMaskOrStoryCode & (1 << b)) {
           bits++;
         }
@@ -414,19 +411,19 @@ void TNewsMgr::CreateEventStories(int nation, int* majorCursor, int* minorCursor
           list->GetPtrListEntryByOneBasedIndex(rand() % recordCount + 1));
       newsStory* story = &stories[nation][*minorCursor][*majorCursor];
       int wantId;
-      if (record->reportKind04 == kMapContextReportLandBattle ||
-          record->reportKind04 == kMapContextReportPreemptedLandBattle ||
-          record->reportKind04 == kMapContextReportUncontestedTakeover) {
+      if (record->reportKind == kMapContextReportLandBattle ||
+          record->reportKind == kMapContextReportPreemptedLandBattle ||
+          record->reportKind == kMapContextReportUncontestedTakeover) {
         story->parmKind[0] = 3;
-        story->parmValue[0] = reinterpret_cast<int>(record->location08);
+        story->parmValue[0] = reinterpret_cast<int>(record->location);
         wantId = (record->reportParticipantIndex != 0) - 0x1a;
       } else {
-        short ordinalValue = static_cast<TZone*>(record->location08)->GetContextOrdinalOrInvalid();
+        short ordinalValue = static_cast<TZone*>(record->location)->GetContextOrdinalOrInvalid();
         story->parmValue[0] = ordinalValue;
         story->parmKind[0] = 4;
-        wantId = -0x1b - (record->reportKind04 != kMapContextReportSeaBattle);
+        wantId = -0x1b - (record->reportKind != kMapContextReportSeaBattle);
       }
-      story->feature38 = true;
+      story->feature = true;
       story->parmKind[1] = 1;
       story->parmValue[1] = 1 << record->nationIds[0];
       story->parmKind[2] = 1;
@@ -455,7 +452,7 @@ void TNewsMgr::CreateEventStories(int nation, int* majorCursor, int* minorCursor
     if (*majorCursor > 2) {
       return;
     }
-    short target = static_cast<short>(nation);
+    short target = nation;
     if (pass != 0) {
       target = 999;
     }
@@ -476,7 +473,7 @@ void TNewsMgr::CreateEventStories(int nation, int* majorCursor, int* minorCursor
         break;
       }
       newsStory* story = &stories[nation][*minorCursor][*majorCursor];
-      story->feature38 = false;
+      story->feature = false;
       if (rec->payload.subjectNationOrAll == -1) {
         story->parmValue[0] = 0;
         story->parmKind[0] = 0;
@@ -555,27 +552,27 @@ newsEntry* TNewsMgr::FindEntry(int storyId) {
 
 // FUNCTION: IMPERIALISM 0x0055c970
 void TNewsMgr::AddEvent(int nationSlot, NewsEvent* event, bool isReplayBypass) {
-  if (g_pSimMgr->gateFlag7a) {
+  if (g_pSimMgr->newsEventsSuppressed) {
     return;
   }
   if (!isReplayBypass && g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone) {
     g_pGameFlowState->SendNewsEvent(nationSlot, event);
     return;
   }
-  perNationEventBuckets[nationSlot]->InsertCopiedRecordSortedByComparator(event);
+  perNationEventBuckets[nationSlot]->Insert(event);
 }
 
 // FUNCTION: IMPERIALISM 0x0055c9f0
 void TNewsMgr::AddTreatyEvent(InterNationEventKind eventKind, int nationA, int nationB,
                               bool isReplayBypass) {
-  if (g_pSimMgr->gateFlag7a) {
+  if (g_pSimMgr->newsEventsSuppressed) {
     return;
   }
   if (!isReplayBypass && g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone) {
     if (g_pSimMgr->multiplayerSessionRole == kSessionRoleHost) {
-      g_pGameFlowState->CreateAndSendTurnEvent20_ShortAndTwoBytes(
-          static_cast<short>(eventKind), static_cast<unsigned char>(nationA),
-          static_cast<unsigned char>(nationB));
+      g_pGameFlowState->SendNewsTreatyEvent(static_cast<short>(eventKind),
+                                            static_cast<unsigned char>(nationA),
+                                            static_cast<unsigned char>(nationB));
     }
     return;
   }
@@ -602,12 +599,12 @@ void TNewsMgr::AddTreatyEvent(InterNationEventKind eventKind, int nationA, int n
     record = static_cast<InterNationNewsRecord*>(iterator.NextPtr());
   }
 
-  if (nationA < 7) {
+  if (nationA < kMajorNationCount) {
     InterNationNewsRecord recordA;
     recordA.eventKind = eventKind;
     recordA.payload.subjectNationOrAll = nationA;
     recordA.payload.nationMaskOrStoryCode = 1 << nationB;
-    sharedEventRecordQueue->InsertCopiedRecordSortedByComparator(&recordA);
+    sharedEventRecordQueue->Insert(&recordA);
   }
   if (nationB < 7 && eventKind > kInterNationEventWarDeclaredAgainstSubject &&
       eventKind < kInterNationEventWarWithIndependentMinor) {
@@ -615,20 +612,20 @@ void TNewsMgr::AddTreatyEvent(InterNationEventKind eventKind, int nationA, int n
     recordB.eventKind = eventKind;
     recordB.payload.subjectNationOrAll = nationB;
     recordB.payload.nationMaskOrStoryCode = 1 << nationA;
-    sharedEventRecordQueue->InsertCopiedRecordSortedByComparator(&recordB);
+    sharedEventRecordQueue->Insert(&recordB);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0055cbd0
 void TNewsMgr::AddShortageEvent(int subjectNation, int affectedNation, int relatedNation,
                                 bool isReplayBypass) {
-  if (g_pSimMgr->gateFlag7a) {
+  if (g_pSimMgr->newsEventsSuppressed) {
     return;
   }
   if (!isReplayBypass && g_pSimMgr->multiplayerSessionRole != kSessionRoleStandalone) {
-    g_pGameFlowState->CreateAndSendTurnEvent21_ThreeBytes(
-        static_cast<unsigned char>(subjectNation), static_cast<unsigned char>(affectedNation),
-        static_cast<unsigned char>(relatedNation));
+    g_pGameFlowState->SendNewsShortageEvent(static_cast<unsigned char>(subjectNation),
+                                            static_cast<unsigned char>(affectedNation),
+                                            static_cast<unsigned char>(relatedNation));
     return;
   }
 
@@ -650,18 +647,18 @@ void TNewsMgr::AddShortageEvent(int subjectNation, int affectedNation, int relat
   record.payload.subjectNationOrAll = subjectNation;
   record.payload.nationMaskOrStoryCode = 1 << affectedNation;
   record.payload.relatedNation = relatedNation;
-  sharedEventRecordQueue->InsertCopiedRecordSortedByComparator(&record);
+  sharedEventRecordQueue->Insert(&record);
 }
 
 // FUNCTION: IMPERIALISM 0x0055cd00
 void TNewsMgr::AddMiscEvent(int nationSlotOrAll, int storyCode, bool isReplayBypass) {
   TSimMgr* simMgr = g_pSimMgr;
-  if (!simMgr->gateFlag7a) {
+  if (!simMgr->newsEventsSuppressed) {
     if (!isReplayBypass) {
       bool multiplayerActive = simMgr->multiplayerSessionRole != kSessionRoleStandalone;
       if (multiplayerActive) {
-        g_pGameFlowState->CreateAndSendTurnEvent22_ByteAndShort(
-            static_cast<unsigned char>(nationSlotOrAll), static_cast<short>(storyCode));
+        g_pGameFlowState->SendNewsMiscEvent(static_cast<unsigned char>(nationSlotOrAll),
+                                            static_cast<short>(storyCode));
         return;
       }
     }
@@ -670,14 +667,14 @@ void TNewsMgr::AddMiscEvent(int nationSlotOrAll, int storyCode, bool isReplayByp
     record.eventKind = kInterNationEventMiscellaneous;
     record.payload.subjectNationOrAll = nationSlotOrAll;
     record.payload.nationMaskOrStoryCode = storyCode;
-    sharedEventRecordQueue->InsertCopiedRecordSortedByComparator(&record);
+    sharedEventRecordQueue->Insert(&record);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0055cda0
 void TNewsMgr::ConcatenateTreaty(InterNationEventKind eventKind, int nationA, int nationB) {
-  bool nationAHandled = nationA >= 7;
-  bool nationBHandled = nationB >= 7;
+  bool nationAHandled = nationA >= kMajorNationCount;
+  bool nationBHandled = nationB >= kMajorNationCount;
   if ((eventKind >= kInterNationEventPeaceTreatyRejected &&
        eventKind <= kInterNationEventNonAggressionPactRejected) ||
       eventKind == kInterNationEventTradeConsulateEstablished ||
@@ -707,33 +704,31 @@ void TNewsMgr::ConcatenateTreaty(InterNationEventKind eventKind, int nationA, in
     recordA.eventKind = eventKind;
     recordA.payload.subjectNationOrAll = nationA;
     recordA.payload.nationMaskOrStoryCode = 1 << nationB;
-    sharedEventRecordQueue->InsertCopiedRecordSortedByComparator(&recordA);
+    sharedEventRecordQueue->Insert(&recordA);
   }
   if (!nationBHandled) {
     InterNationNewsRecord recordB;
     recordB.eventKind = eventKind;
     recordB.payload.subjectNationOrAll = nationB;
     recordB.payload.nationMaskOrStoryCode = 1 << nationA;
-    sharedEventRecordQueue->InsertCopiedRecordSortedByComparator(&recordB);
+    sharedEventRecordQueue->Insert(&recordB);
   }
 }
+
 // FUNCTION: IMPERIALISM 0x0055cf20
-unsigned char TNewsMgr::EvaluateFeatureStory(const newsEntry* templateRow, newsStory* story,
-                                             int nationSlot) {
+bool TNewsMgr::EvaluateFeatureStory(const newsEntry* templateRow, newsStory* story,
+                                    int nationSlot) {
   int kind = templateRow->storyId;
   short otherNation;
   if (kind > 9 && kind % 10 == 0) {
-    short period = static_cast<short>(g_pSimMgr->economicTurn / 4);
+    short period = g_pSimMgr->economicTurn / 4;
     if (period < kind - 10 || period >= kind) {
-      return 0;
+      return false;
     }
-    story->parmKind[0] = 0;
-    story->parmKind[1] = 0;
-    story->parmKind[2] = 0;
-    story->parmKind[3] = 0;
+    ClearStoryParms(story);
     story->entry = *templateRow;
     story->parmKind[0] = 1;
-    story->feature38 = true;
+    story->feature = true;
     story->parmValue[0] = 1 << nationSlot;
     do {
       otherNation = static_cast<short>(rand() % 7);
@@ -745,20 +740,19 @@ unsigned char TNewsMgr::EvaluateFeatureStory(const newsEntry* templateRow, newsS
     story->parmKind[3] = 0;
     story->entry = *templateRow;
     story->parmKind[0] = 1;
-    story->feature38 = true;
+    story->feature = true;
     story->parmValue[0] = 1 << nationSlot;
     do {
       otherNation = static_cast<short>(rand() % 7);
     } while (otherNation == nationSlot || g_apTerrainTypeDescriptorTable[otherNation] == 0);
   } else {
-    return 0;
+    return false;
   }
   story->parmKind[1] = 1;
   story->parmValue[1] = 1 << otherNation;
-  return 1;
+  return true;
 }
 
-// Mac oracle: ClearStoryParms.
 // FUNCTION: IMPERIALISM 0x0055d090
 void TNewsMgr::ClearStoryParms(newsStory* story) {
   story->parmKind[0] = 0;
@@ -768,25 +762,20 @@ void TNewsMgr::ClearStoryParms(newsStory* story) {
 }
 
 // FUNCTION: IMPERIALISM 0x0055d0c0
-unsigned char TNewsMgr::AlwaysTrueStory(const newsEntry* templateRow, newsStory* story,
-                                        int nationSlot) {
-  story->parmKind[0] = 0;
-  story->parmKind[1] = 0;
-  story->parmKind[2] = 0;
-  story->parmKind[3] = 0;
+bool TNewsMgr::AlwaysTrueStory(const newsEntry* templateRow, newsStory* story, int nationSlot) {
+  ClearStoryParms(story);
   story->entry = *templateRow;
 
   story->parmKind[0] = 1;
-  story->feature38 = true;
+  story->feature = true;
   story->parmValue[0] = 1 << nationSlot;
 
   short otherNation;
   do {
     otherNation = static_cast<short>(rand() % 7);
-  } while (otherNation == nationSlot || g_apTerrainTypeDescriptorTable[otherNation] == nullptr);
+  } while (otherNation == nationSlot || g_apTerrainTypeDescriptorTable[otherNation] == NULL);
 
   story->parmKind[1] = 1;
   story->parmValue[1] = 1 << otherNation;
-  return 1;
+  return true;
 }
-

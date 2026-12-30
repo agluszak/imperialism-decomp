@@ -59,15 +59,15 @@ void TTradeScreenPicture::Draw(RECT* rectBuffer) {
 #endif
 
   TPicture::Draw(rectBuffer);
-  InitializeUiTextStyleDescriptorAndApplyQuickDraw(0, 0xe, 0x2b68, 2);
+  SetTextStyleAndApply(0, 0xe, 0x2b68, 2);
 
   int i = 0;
   const unsigned int* tagPtr = g_tradeCommodityRowTagTable;
   do {
     CString cellText;
-    TView* ctrl = this->ResolveControlByTag(*tagPtr);
-    if (ctrl == nullptr) {
-      FailNilPointerWithAssert(s_SourcePathUTradeViews_0069AA94, 0xbf);
+    TView* ctrl = FindSubView(*tagPtr);
+    if (ctrl == NULL) {
+      FailNilPointerWithAssert(s_SourcePathUTradeViews, 0xbf);
     }
 
     if ((tagPtr != &g_tradeCommodityRowTagTable[6] && tagPtr != &g_tradeCommodityRowTagTable[12]) ||
@@ -91,7 +91,7 @@ void TTradeScreenPicture::Draw(RECT* rectBuffer) {
       }
       cellRect.top -= 5;
       cellRect.bottom -= 5;
-      RenderTradeScreenCommoditySummaryRows_Impl(&cellText, &cellRect, -1, 0);
+      RenderTradeScreenCommoditySummaryRows(&cellText, &cellRect, -1, 0);
 
       // Middle cell: the proposal weight for this commodity, formatted as an integer.
       cellRect.top = ctrl->ownerLocalY + 3;
@@ -102,14 +102,14 @@ void TTradeScreenPicture::Draw(RECT* rectBuffer) {
       g_pSimMgr->NumToCurrency(weight, &cellText);
       cellRect.top -= 5;
       cellRect.bottom -= 5;
-      RenderTradeScreenCommoditySummaryRows_Impl(&cellText, &cellRect, -1, 0);
+      RenderTradeScreenCommoditySummaryRows(&cellText, &cellRect, -1, 0);
     }
     ++i;
     ++tagPtr;
   } while (tagPtr < &g_tradeCommodityRowTagTable[17]);
 
 #ifdef IMPERIALISM_RUNTIME_TESTS
-  if (g_pQuickDrawMemoryDc != nullptr &&
+  if (g_pQuickDrawMemoryDc != NULL &&
       ::GetBkMode(g_pQuickDrawMemoryDc->GetSafeHdc()) == TRANSPARENT) {
     ++g_runtimeTradeTransparentTextDrawCount;
   }

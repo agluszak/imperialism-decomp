@@ -1,9 +1,28 @@
+use super::GamePreferences;
 use super::strategic_map::StrategicMapSession;
-use crate::{AppState, RetailAssetsResource, ReturnTo};
+use crate::{AppState, ReturnTo};
+use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::World;
 use bevy::prelude::*;
-use imperialism_core::{GameData, GameState, MajorNationId, TileId, TurnStop};
-use imperialism_formats::{BattleReportText, CityWindowLayout, LoadedGame};
+use imperialism_core::{
+    GameData, GameState, MajorNationId, PhaseCode, TileId, TurnStop, capital_selection_view_origin,
+    enter_strategic_map_without_capital_selection, requires_capital_site_selection,
+};
+use imperialism_formats::{BattleReportText, CityWindowLayout, HelpIndex, LoadedGame};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Only live setup draws a fresh seed. Core operations accept an explicit
+/// value so replay, fixtures and saved game restores remain deterministic.
+pub(super) fn clock_seed() -> u32 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs() as u32)
+}
+
+/// Immutable simulation inputs shared by new games and all save entry points.
+/// The save format deliberately omits them.
+#[derive(Resource)]
+pub(crate) struct GameCatalog(pub GameData);
 
 /// Authoritative in-memory game owned by the running Bevy app.
 #[derive(Resource, Debug, PartialEq)]
@@ -19,9 +38,23 @@ pub(crate) struct CityWindows(pub CityWindowLayout);
 #[derive(Resource, Debug, Default, PartialEq)]
 pub(crate) struct BattleReportPresentation(pub Vec<BattleReportText>);
 
+/// Retail minister briefing selection and reading history, saved with the game.
+#[derive(Resource, Debug, Default, PartialEq)]
+pub(crate) struct Briefings(pub HelpIndex);
+
 impl GameSession {
     pub(crate) fn new(game: GameState) -> Self {
         Self { game }
+    }
+
+    /// Optional reports leave the player's orders or capital selection untouched.
+    /// A report reached during turn resolution must resume its core continuation.
+    pub(super) fn optional_report_return(&self) -> Option<AppState> {
+        match self.game.turn().phase() {
+            PhaseCode::STRATEGIC_MAP => Some(AppState::StrategicMap),
+            PhaseCode::CAPITAL_SELECTION => Some(AppState::CitySite),
+            _ => None,
+        }
     }
 
     pub(crate) fn active_major_nation(&self) -> MajorNationId {
@@ -30,71 +63,146 @@ impl GameSession {
     }
 }
 
-pub(crate) fn insert_loaded_game(commands: &mut Commands, loaded: LoadedGame) {
-    commands.insert_resource(GameSession::new(loaded.game));
-    commands.insert_resource(StrategicMapSession::from_origin(loaded.map_view_origin));
-    commands.insert_resource(CityWindows(loaded.city_windows));
-    commands.insert_resource(BattleReportPresentation(loaded.battle_report_text));
+pub(crate) fn restore_game(world: &mut World, mut loaded: LoadedGame) {
+    loaded
+        .game
+        .set_game_data(world.resource::<GameCatalog>().0.clone());
+    install_session(world, loaded);
 }
 
-pub(crate) fn insert_loaded_game_world(world: &mut World, loaded: LoadedGame) {
+fn install_session(world: &mut World, loaded: LoadedGame) {
+    super::retail::select_map_art(world, loaded.game.turn().selected_asset_set);
+    world.init_resource::<GamePreferences>();
+    world
+        .resource_mut::<GamePreferences>()
+        .restore_settings(loaded.settings);
     world.insert_resource(GameSession::new(loaded.game));
     world.insert_resource(StrategicMapSession::from_origin(loaded.map_view_origin));
     world.insert_resource(CityWindows(loaded.city_windows));
+    world.insert_resource(Briefings(loaded.help_index));
     world.insert_resource(BattleReportPresentation(loaded.battle_report_text));
-}
-
-pub(crate) fn insert_game_session(commands: &mut Commands, game: GameState) {
-    insert_loaded_game(commands, loaded_from_game(game));
 }
 
 #[cfg(test)]
 pub(crate) fn insert_game_session_world(world: &mut World, game: GameState) {
-    insert_loaded_game_world(world, loaded_from_game(game));
+    new_session(world, game, TileId::new(1));
 }
 
 pub(crate) fn remove_game_session(commands: &mut Commands) {
+    commands.queue(|world: &mut World| super::retail::select_map_art(world, 0));
     commands.remove_resource::<GameSession>();
     commands.remove_resource::<StrategicMapSession>();
     commands.remove_resource::<CityWindows>();
+    commands.insert_resource(Briefings::default());
     commands.remove_resource::<BattleReportPresentation>();
 }
 
-fn loaded_from_game(game: GameState) -> LoadedGame {
-    LoadedGame {
-        game,
-        map_view_origin: TileId::new(1),
-        city_windows: CityWindowLayout::default(),
-        battle_report_text: Vec::new(),
+fn new_session(world: &mut World, game: GameState, map_view_origin: TileId) {
+    // TSimMgr::SetDifficultyLevel runs for both random and scenario starts.
+    let settings = imperialism_formats::SavedSettings {
+        automatic_help: Some(game.turn().difficulty == imperialism_core::Difficulty::Introductory),
+        language_code: world
+            .get_resource::<crate::RetailAssetsResource>()
+            .map_or_else(
+                || imperialism_formats::SavedSettings::default().language_code,
+                |retail| retail.assets().language_code(),
+            ),
+    };
+    install_session(
+        world,
+        LoadedGame {
+            settings,
+            game,
+            map_view_origin,
+            city_windows: CityWindowLayout::default(),
+            battle_report_text: Vec::new(),
+            help_index: HelpIndex::default(),
+        },
+    );
+}
+
+/// Route a core continuation before scheduling any screen or playing its music.
+#[derive(SystemParam)]
+pub(super) struct TurnNavigation<'w, 's> {
+    commands: Commands<'w, 's>,
+    pub(super) preferences: Res<'w, GamePreferences>,
+    pub(super) next: ResMut<'w, NextState<AppState>>,
+    current: Res<'w, State<AppState>>,
+}
+
+impl TurnNavigation<'_, '_> {
+    /// Observers can receive another activation before Bevy replaces the screen,
+    /// including when consecutive prompts re-enter the same state.
+    pub(super) fn is_leaving_screen(&self) -> bool {
+        !matches!(*self.next, NextState::Unchanged)
     }
-}
 
-pub(crate) fn retail_game_data(assets: &RetailAssetsResource) -> GameData {
-    GameData::from_news_story_ids(assets.assets().news_table().story_ids().to_vec())
-}
+    pub(super) fn start_game(&mut self, mut game: GameState, catalog: &GameCatalog) {
+        game.set_game_data(catalog.0.clone());
+        let nation = MajorNationId::from_nation(game.turn().active_nation)
+            .expect("a new game starts with the human major nation");
+        let origin = if game.turn().scenario_map.is_none()
+            && requires_capital_site_selection(game.turn().difficulty)
+        {
+            self.next.set(AppState::CitySite);
+            capital_selection_view_origin(game.map(), nation)
+        } else {
+            let stop = enter_strategic_map_without_capital_selection(&mut game, nation);
+            self.apply(&mut game, stop);
+            TileId::new(1)
+        };
+        self.commands
+            .queue(move |world: &mut World| new_session(world, game, origin));
+    }
 
-/// Maps one core turn stop onto the matching Bevy screen.
-pub(crate) fn apply_turn_stop(stop: TurnStop, next_state: &mut NextState<AppState>) {
-    match stop {
-        TurnStop::PlayerOrders | TurnStop::TurnAlerts(_) => next_state.set(AppState::StrategicMap),
-        TurnStop::TownNaming => next_state.set(AppState::TownNaming),
-        TurnStop::TradeOffer => next_state.set(AppState::OfferSheet),
-        TurnStop::DealBook => next_state.set(AppState::DealBook),
-        TurnStop::TechnologyAdvance => next_state.set(AppState::TechnologyAdvance),
-        TurnStop::Newspaper => next_state.set(AppState::Newspaper),
-        TurnStop::DiplomacyOffer => next_state.set(AppState::Diplomacy),
-        TurnStop::DiplomacyWarJoin => next_state.set(AppState::Diplomacy),
-        TurnStop::LandBattle => next_state.set(AppState::LandBattle),
-        TurnStop::NavalBattle => next_state.set(AppState::NavalBattle),
-        TurnStop::GreatPowerLoss
-        | TurnStop::PlayerEliminated
-        | TurnStop::Victory
-        | TurnStop::DecadeCinematic => next_state.set(AppState::OpeningCinematic),
-        TurnStop::PostCombatReports => next_state.set(AppState::BattleReport),
-        TurnStop::CouncilOfGovernors => next_state.set(AppState::CouncilOfGovernors),
-        TurnStop::GameScore => next_state.set(AppState::GameScore),
-        TurnStop::HighScores => next_state.set(AppState::HighScore),
-        TurnStop::SessionEnded => next_state.set(AppState::MainMenu),
+    pub(super) fn apply(&mut self, game: &mut GameState, stop: TurnStop) {
+        if stop == TurnStop::SessionEnded {
+            remove_game_session(&mut self.commands);
+        }
+        if let Some(screen) = self.destination(game, stop) {
+            self.next.set(screen);
+        }
+    }
+
+    /// The battlefield can finish playing its animation before switching screens.
+    pub(super) fn destination(&self, game: &mut GameState, stop: TurnStop) -> Option<AppState> {
+        let stop =
+            game.apply_land_battle_watch_policy(stop, self.preferences.tactical_battles_enabled());
+        let screen = match stop {
+            TurnStop::PlayerOrders | TurnStop::TurnAlerts(_) => AppState::StrategicMap,
+            TurnStop::TownNaming => AppState::TownNaming,
+            TurnStop::TradeOffer => AppState::OfferSheet,
+            TurnStop::DealBook => AppState::DealBook,
+            TurnStop::TechnologyAdvance => AppState::TechnologyAdvance,
+            TurnStop::Newspaper => AppState::Newspaper,
+            TurnStop::DiplomacyOffer => AppState::Diplomacy,
+            TurnStop::DiplomacyWarJoin => AppState::Diplomacy,
+            TurnStop::LandBattle => AppState::LandBattle,
+            TurnStop::NavalBattle => AppState::NavalBattle,
+            TurnStop::GreatPowerLoss
+            | TurnStop::PlayerEliminated
+            | TurnStop::Victory
+            | TurnStop::DecadeCinematic => AppState::OpeningCinematic,
+            TurnStop::PostCombatReports => AppState::BattleReport,
+            TurnStop::CouncilOfGovernors => AppState::CouncilOfGovernors,
+            TurnStop::GameScore => AppState::GameScore,
+            TurnStop::HighScores => AppState::HighScore,
+            TurnStop::SessionEnded => AppState::MainMenu,
+        };
+        // These screens can present the next item in place. Others, including
+        // repeated town naming prompts, need their OnEnter systems to run again.
+        if self.current.get() == &screen
+            && matches!(
+                screen,
+                AppState::LandBattle
+                    | AppState::NavalBattle
+                    | AppState::OfferSheet
+                    | AppState::TechnologyAdvance
+            )
+        {
+            return None;
+        }
+        Some(screen)
     }
 }
 

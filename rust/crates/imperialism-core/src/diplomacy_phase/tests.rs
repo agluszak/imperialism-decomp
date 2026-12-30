@@ -31,9 +31,187 @@ fn computer_major() -> MajorNation {
 }
 
 #[test]
+fn mission_preview_and_posting_respect_grants_and_allow_retraction_without_cash() {
+    use PlayerDiplomacyOrderResult::{Applied, NotApplied};
+    let source = major(0);
+    let target = nation(7);
+    for (policy, level, cost, reason) in [
+        (
+            DiplomacyPolicy::BuildConsulate,
+            DiplomaticMissionLevel::None,
+            500,
+            PlayerDiplomacyRejection::InsufficientConsulateFunds,
+        ),
+        (
+            DiplomacyPolicy::BuildEmbassy,
+            DiplomaticMissionLevel::TradeConsulate,
+            5_000,
+            PlayerDiplomacyRejection::InsufficientEmbassyFunds,
+        ),
+    ] {
+        let mut state = game_state();
+        state
+            .nations
+            .minors
+            .insert(MinorNationId::new(7), independent_minor(7));
+        state.diplomacy.mission_levels[source.nation()][target] = level;
+        state.nations.major_mut(source).common.treasury = cost + 1_000;
+        assert!(state.set_diplomacy_grant(
+            source,
+            nation(1),
+            Some(DiplomacyGrant {
+                amount: 1_000,
+                recurring: true,
+            }),
+        ));
+        let action = policy.map_action().unwrap();
+        let before = state.nations.major(source).clone();
+        assert!(!state.player_diplomacy_map_action_is_valid(source, target, action));
+        assert_eq!(
+            state.toggle_player_diplomacy_policy(source, target, policy, false),
+            NotApplied(reason)
+        );
+        assert_eq!(state.nations.major(source), &before);
+
+        // The budget supplement now covers exactly the outstanding grant.
+        state
+            .nations
+            .major_mut(source)
+            .economy
+            .diplomacy_budget_base = 100_000;
+        assert!(state.player_diplomacy_map_action_is_valid(source, target, action));
+        assert_eq!(
+            state.toggle_player_diplomacy_policy(source, target, policy, false),
+            Applied
+        );
+        assert_eq!(state.nations.major(source).common.treasury, 0);
+        assert!(state.player_diplomacy_map_action_is_valid(source, target, action));
+        assert_eq!(
+            state.toggle_player_diplomacy_policy(source, target, policy, false),
+            Applied
+        );
+        let player = state.nations.major(source);
+        assert_eq!(player.common.treasury, cost);
+        assert_eq!(player.economy.diplomacy_policy_by_nation[target], None);
+        assert_eq!(player.economy.grant_total_cost, 1_000);
+    }
+}
+
+#[test]
+fn player_requires_cash_while_the_minister_can_spend_the_diplomacy_budget() {
+    let mut state = game_state();
+    let player = major(0);
+    let minister = major(1);
+    let target = nation(7);
+    for id in [7, 8] {
+        state
+            .nations
+            .minors
+            .insert(MinorNationId::new(id), independent_minor(id));
+    }
+    state.nations.majors[&minister] = computer_major();
+    state.nations.major_mut(minister).economy.diplomacy_eligible = false;
+    for source in [player, minister] {
+        let major = state.nations.major_mut(source);
+        major.common.treasury = 499;
+        major.economy.diplomacy_budget_base = 100;
+    }
+    let policy = DiplomacyPolicy::BuildConsulate;
+    assert!(!state.player_diplomacy_map_action_is_valid(
+        player,
+        target,
+        policy.map_action().unwrap()
+    ));
+    assert_eq!(
+        state.toggle_player_diplomacy_policy(player, target, policy, false),
+        PlayerDiplomacyOrderResult::Rejected(PlayerDiplomacyRejection::InsufficientConsulateFunds)
+    );
+    state.post_policy(minister, target, policy);
+    let major = state.nations.major(minister);
+    assert_eq!(major.common.treasury, -1);
+    assert_eq!(
+        major.economy.diplomacy_policy_by_nation[target],
+        Some(policy)
+    );
+    state.post_policy(minister, nation(8), policy);
+    let major = state.nations.major(minister);
+    assert_eq!(major.common.treasury, -1);
+    assert_eq!(major.economy.diplomacy_policy_by_nation[nation(8)], None);
+}
+
+#[test]
+fn council_counts_votes_by_province_owner_and_candidate_affiliation() {
+    let mut state = game_state();
+    state.diplomacy.congress.chairman = Some(major(2));
+    state.diplomacy.congress.counterpart = Some(major(4));
+    for id in 7..=9 {
+        state
+            .nations
+            .minors
+            .insert(MinorNationId::new(id), independent_minor(id));
+    }
+    state
+        .nations
+        .set_country_status(nation(7), CountryStatus::ColonyOf(nation(2)));
+    state
+        .nations
+        .set_country_status(nation(8), CountryStatus::ColonyOf(nation(4)));
+    state
+        .nations
+        .set_country_status(nation(9), CountryStatus::ColonyOf(nation(0)));
+    for (id, (owner, vote)) in [
+        (2, Some(2)),
+        (4, Some(4)),
+        (4, Some(4)),
+        (7, Some(2)),
+        (7, Some(2)),
+        (8, Some(4)),
+        (0, Some(2)),
+        (1, None),
+        (6, Some(2)),
+        (3, Some(4)),
+        (9, Some(4)),
+        (9, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let province = ProvinceId::new(id as u16);
+        state.map.provinces[province].set_owner(Some(nation(owner)));
+        state.diplomacy.influence_sides[province] = vote.map(major);
+    }
+    assert_eq!(state.council_vote_counts(), [[1, 2, 2, 0], [2, 1, 1, 1]]);
+}
+
+#[test]
+fn optional_phase_skips_absent_nations_and_protectorates_only_among_great_powers() {
+    let mut state = game_state();
+    assert!(state.nation_is_eligible_for_optional_phase(nation(1)));
+    assert!(!state.nation_is_eligible_for_optional_phase(nation(7)));
+    state
+        .nations
+        .minors
+        .insert(MinorNationId::new(7), independent_minor(7));
+    for id in [1, 7] {
+        state
+            .nations
+            .set_country_status(nation(id), CountryStatus::ProtectorateOf(nation(0)));
+    }
+    assert!(!state.nation_is_eligible_for_optional_phase(nation(1)));
+    assert!(state.nation_is_eligible_for_optional_phase(nation(7)));
+    state.nations.remove_major(major(2));
+    assert!(!state.nation_is_eligible_for_optional_phase(nation(2)));
+    assert!(
+        state
+            .favorite_trade_partner(MinorNationId::new(7))
+            .is_some()
+    );
+}
+
+#[test]
 fn grant_to_a_peer_transfers_treasury_and_raises_embassy_standing() {
     let mut state = game_state();
-    let source = major(0);
+    let source = major(2);
     let target = nation(1);
     state.nations.majors[&source].common.treasury = 20_000;
     assert!(state.set_diplomacy_grant(
@@ -72,7 +250,7 @@ fn grant_to_a_peer_transfers_treasury_and_raises_embassy_standing() {
     assert_eq!(
         state.pending.nations[major(1)].turn_events,
         [DiplomacyNotice {
-            source: nation(0),
+            source: source.nation(),
             code: 1_000,
         }]
     );
@@ -378,6 +556,37 @@ fn declaring_war_on_an_independent_minor_stops_for_the_favorite_human() {
 }
 
 #[test]
+fn ai_development_grants_wrap_before_checking_for_an_embassy() {
+    for level in [
+        DiplomaticMissionLevel::Embassy,
+        DiplomaticMissionLevel::TradeConsulate,
+    ] {
+        let mut state = game_state();
+        let source = major(1);
+        let target = nation(7);
+        state.nations.majors[&source] = computer_major();
+        state
+            .nations
+            .minors
+            .insert(MinorNationId::new(7), independent_minor(7));
+        let power = state.nations.major_mut(source);
+        power.common.treasury = 30_000;
+        power.economy.development_grant_by_nation[target] = 30_000;
+        state.diplomacy.mission_levels[source.nation()][target] = level;
+        state.diplomacy.standings[source.nation()][target] = 100;
+
+        state.do_development_grants(source);
+
+        let economy = &state.nations.major(source).economy;
+        assert_eq!(economy.development_grant_by_nation[target], -25_536);
+        assert_eq!(
+            state.diplomacy.mission_levels[source.nation()][target],
+            level
+        );
+    }
+}
+
+#[test]
 fn ai_posts_a_non_aggression_pact_to_a_peaceful_embassy_minor() {
     let mut state = game_state();
     state.nations.majors[&major(1)] = computer_major();
@@ -429,6 +638,69 @@ fn province(owner: NationId, adjacency: &[u16], linked: &[u16]) -> ProvinceState
         0,
         String::new(),
     )
+}
+
+#[test]
+fn colony_war_removes_enemy_civilians_only_in_the_colony_and_preserves_survivor_order() {
+    let mut state = game_state();
+    let master = nation(0);
+    let enemy = nation(1);
+    let colony = nation(7);
+    let mut minor = independent_minor(7);
+    minor.add_province(ProvinceId::new(0));
+    state.nations.minors.insert(MinorNationId::new(7), minor);
+    state
+        .nations
+        .set_country_status(colony, CountryStatus::ColonyOf(master));
+    state.map.provinces[ProvinceId::new(0)] = province(colony, &[], &[20]);
+    state.diplomacy.relationships[master][enemy] = DiplomaticRelationship::War;
+    for (id, owner, tile) in [
+        (1, master, 20),
+        (2, enemy, 20),
+        (3, master, 20),
+        (4, enemy, 20),
+        (5, enemy, 21),
+    ] {
+        state.insert_civilian_unit(
+            CivilianUnitId::new(id),
+            CivilianUnitState::new(
+                owner,
+                CivilianUnitKind::Miner,
+                CivilianLocation::OnMap(TileId::new(tile)),
+                CivilianWorkOrder::Idle,
+                owner,
+                0,
+                false,
+            )
+            .unwrap(),
+        );
+    }
+
+    state.declare_war_for_colonies(master, enemy);
+
+    assert!(state.at_war(colony, enemy));
+    assert!(
+        state
+            .civilian_units
+            .keys()
+            .copied()
+            .eq([1, 3, 5].map(CivilianUnitId::new))
+    );
+    assert_eq!(
+        state
+            .civilians_on_tile(TileId::new(20))
+            .map(|(_, unit)| unit.stack_depth)
+            .collect::<Vec<_>>(),
+        [1, 0]
+    );
+    assert_eq!(
+        state.civilian_chain_head_on_tile(TileId::new(20)),
+        Some(CivilianUnitId::new(3))
+    );
+    assert_eq!(
+        state.civilian_chain_head_on_tile(TileId::new(21)),
+        Some(CivilianUnitId::new(5))
+    );
 }
 
 #[test]

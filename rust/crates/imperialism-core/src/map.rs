@@ -108,6 +108,14 @@ impl MapMgr {
         }
     }
 
+    /// Resource-bearing tiles of minor nations in map order, excluding sea zones.
+    pub(crate) fn minor_resource_tiles(&self) -> impl Iterator<Item = (MinorNationId, &TileState)> {
+        self.tiles.iter().filter_map(|tile| {
+            let minor = MinorNationId::try_new(tile.owner_nation?.get())?;
+            (tile.edge_resources != [None, None]).then_some((minor, tile))
+        })
+    }
+
     /// `TMapMgr::FloodFillTileRegionMarker` consumes `g_nNextRegionMarkerId` and then
     /// stores `(short)id + 1`. The start tile is stamped with the low 8 bits.
     pub(crate) fn allocate_region_marker(&mut self) -> RegionId {
@@ -513,8 +521,9 @@ pub struct TileState {
     pub gate: i8,
     /// Retail `TTerrainStateRecord::perTileVisitedFlag0f`.
     pub per_tile_visited: i8,
-    /// Retail `TTerrainStateRecord::tileActionOrdinal1a`.
-    pub tile_action_ordinal: i16,
+    /// Position within the indicated nation's order queue, newest force first.
+    /// A fleet marker without an index reports the entire sea zone.
+    pub invasion_force_index: Option<u16>,
     pub development: TileDevelopment,
     pub edge_resources: [Option<crate::ResourceKind>; 2],
     /// Completed directional transport links from this tile.
@@ -896,7 +905,7 @@ impl Default for TileState {
             province: None,
             gate: 0,
             per_tile_visited: 0,
-            tile_action_ordinal: -1,
+            invasion_force_index: None,
             development: TileDevelopment::default(),
             edge_resources: [None; 2],
             transport_links: TileTransportLinks::default(),
@@ -988,6 +997,19 @@ impl Default for TileDevelopment {
 }
 
 impl TileDevelopment {
+    pub(crate) fn level_for(&self, resource: ResourceKind) -> u8 {
+        if resource.is_extractive() {
+            self.extractive.get()
+        } else {
+            self.surface.get()
+        }
+    }
+
+    /// City placement and trade cap development at the final yield column.
+    pub(crate) fn developed_yield(&self, resource: ResourceKind) -> i16 {
+        resource_development_yield(resource, self.level_for(resource).min(3))
+    }
+
     /// Retail `TTerrainStateRecord::developmentClassNibbles0c` as a whole signed byte.
     pub(crate) fn packed_byte(self) -> i8 {
         ((self.extractive.get() << 4) | self.surface.get()) as i8

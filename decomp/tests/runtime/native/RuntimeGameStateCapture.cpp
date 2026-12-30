@@ -465,6 +465,18 @@ JSON_Value* CaptureNationPairMissionTable(const short* values) {
   return rows.Release();
 }
 
+JSON_Value* CaptureCouncilVoteTiers(const short* tiers) {
+  if (tiers != 0) {
+    return CaptureOptionalShortArray(tiers, kDiplomacyPairMatrixEntries);
+  }
+  // Neither a fresh start nor a loaded save has a ballot to replay.
+  JsonArray empty;
+  for (int province = 0; province < kDiplomacyPairMatrixEntries; ++province) {
+    empty.AddNull();
+  }
+  return empty.Release();
+}
+
 JSON_Value* CaptureDiplomacy() {
   TDiplomacyMgr* manager = g_pDiplomacyTurnStateManager;
   ASSERT(manager != 0);
@@ -478,6 +490,7 @@ JSON_Value* CaptureDiplomacy() {
              CaptureShortArray(manager->relationCodeMatrix, kDiplomacyPairMatrixEntries));
   object.Set("influence_sides", CaptureOptionalMajorNationByteArray(
                                     manager->pendingPolicyCodeMatrix, kDiplomacyPairMatrixEntries));
+  object.Set("council_vote_tiers", CaptureCouncilVoteTiers(0));
   object.Set("last_diplomatic_effort_turn", static_cast<int>(manager->lastDiplomaticEffortTurn));
   object.Set("mission_levels", CaptureNationPairMissionTable(manager->relationSideEffectMatrix));
 
@@ -724,8 +737,8 @@ JSON_Value* CaptureMarket() {
 JSON_Value* CaptureTechnology() {
   const int kAdvancedIronWorkingTechId = 0x0f;
   const int kOilDrillingTechId = TTechMgr::kProductionOrderTechId;
-  const unsigned char advancedIronWorking = g_pTechMgr->resourceTypeEnabled19d[8];
-  const unsigned char marineEngineering = g_pTechMgr->resourceTypeEnabled19d[0xb];
+  const unsigned char advancedIronWorking = g_pTechMgr->resourceTypeEnabled[8];
+  const unsigned char marineEngineering = g_pTechMgr->resourceTypeEnabled[0xb];
   if (advancedIronWorking > 1 || marineEngineering > 1) {
     FailSemanticCapture("technology resource-type flag is not boolean");
   }
@@ -733,8 +746,7 @@ JSON_Value* CaptureTechnology() {
   JsonArray scheduledUnlockTurnByTechnology;
   JsonArray globalUnlocksByTechnology;
   for (int technologyId = 0; technologyId < 0x1d; ++technologyId) {
-    scheduledUnlockTurnByTechnology.Add(
-        static_cast<int>(g_pTechMgr->prioritySlots[technologyId]));
+    scheduledUnlockTurnByTechnology.Add(static_cast<int>(g_pTechMgr->prioritySlots[technologyId]));
     const unsigned char unlocked = g_pTechMgr->perTechUnlockFlag[technologyId];
     if (unlocked > 1) {
       FailSemanticCapture("global technology unlock flag is not boolean");
@@ -743,7 +755,7 @@ JSON_Value* CaptureTechnology() {
   }
   JsonArray industryEnabledBySlot;
   for (int slot = 0; slot < kIndustryActionSlotCount; ++slot) {
-    const unsigned char enabled = g_pTechMgr->resourceTypeEnabled19d[slot];
+    const unsigned char enabled = g_pTechMgr->resourceTypeEnabled[slot];
     if (enabled > 1) {
       FailSemanticCapture("technology industry-enabled flag is not boolean");
     }
@@ -754,7 +766,7 @@ JSON_Value* CaptureTechnology() {
   JsonArray cityCapabilitiesByNation;
   JsonArray researchStatusByNation;
   for (int nationSlot = 0; nationSlot < kMajorNationCount; ++nationSlot) {
-    const TTechMgr::OrderCapRow& technologyStatus = g_pTechMgr->orderCapRows277[nationSlot];
+    const TTechMgr::OrderCapRow& technologyStatus = g_pTechMgr->techStatusRows[nationSlot];
     const unsigned char advancedIronWorkingStatus =
         technologyStatus.techStatusByTechId[kAdvancedIronWorkingTechId];
     const unsigned char oilDrillingStatus = technologyStatus.techStatusByTechId[kOilDrillingTechId];
@@ -835,13 +847,13 @@ JSON_Value* CaptureTechnology() {
     cityCapabilities.Set("primary_civilian_distance_terrain", primaryTerrain.Release());
     cityCapabilities.Set("secondary_civilian_hills", technologyStatus.techStatusByTechId[11] == 2);
     cityCapabilities.Set("secondary_civilian_swamp", technologyStatus.techStatusByTechId[5] == 2);
-    cityCapabilities.Set("fort_level_cap", g_pTechMgr->GetNationFortLevelCap(nationSlot));
+    cityCapabilities.Set("fort_level_cap", g_pTechMgr->GetBestFort(nationSlot));
     cityCapabilitiesByNation.Add(cityCapabilities.Release());
   }
   JsonArray selectedCapabilitySlotsByNation;
   for (int capabilityNation = 0; capabilityNation < kMajorNationCount; ++capabilityNation) {
     selectedCapabilitySlotsByNation.Add(
-        CaptureShortArray(g_pTechMgr->nationCapRows1e8[capabilityNation].slots, 10));
+        CaptureShortArray(g_pTechMgr->nationCapabilityRows[capabilityNation].slots, 10));
   }
   technology.Set("advanced_iron_working", advancedIronWorking != 0);
   technology.Set("marine_engineering", marineEngineering != 0);
@@ -872,11 +884,11 @@ int ValidateLiveZoneContextCount() {
   unsigned char seen[0x70];
   memset(seen, 0, sizeof(seen));
   int liveCount = 0;
-  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prev18) {
+  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prevZone) {
     if (liveCount >= static_cast<int>(sizeof(seen))) {
       FailSemanticCapture("live map-action context count exceeds the AI state capacity");
     }
-    const int ordinal = static_cast<int>(zone->contextOrdinal14);
+    const int ordinal = static_cast<int>(zone->contextOrdinal);
     if (ordinal < 0 || ordinal >= static_cast<int>(sizeof(seen))) {
       FailSemanticCapture("live map-action context ordinal is outside the AI state capacity");
     }
@@ -956,7 +968,7 @@ int RequiredZoneOrdinal(TZone* zone, int liveCount) {
   if (zone == 0) {
     FailSemanticCapture("ocean neighbor contains a null zone");
   }
-  const int ordinal = static_cast<int>(zone->contextOrdinal14);
+  const int ordinal = static_cast<int>(zone->contextOrdinal);
   if (ordinal < 0 || ordinal >= liveCount || FindMapActionContextByNodeId((short)ordinal) != zone) {
     FailSemanticCapture("ocean neighbor is outside the live ordinal table");
   }
@@ -969,19 +981,19 @@ JSON_Value* CaptureZone(TZone* zone, int liveCount) {
   JsonArray secondaryNeighbors;
 
   object.Set("display_name", static_cast<LPCSTR>(zone->displayName));
-  object.SetOptional("status_code", static_cast<int>(zone->statusCode04));
-  const int targetTile = zone->tileOrTerrainId0c;
-  if (targetTile < -1 || targetTile >= 0x1950) {
+  object.SetOptional("status_code", static_cast<int>(zone->statusCode));
+  const int targetTile = zone->tileOrTerrainId;
+  if (targetTile < -1 || targetTile >= kStrategicTileCount) {
     FailSemanticCapture("ocean target tile is outside the strategic map");
   }
   object.SetOptional("target_tile", targetTile);
-  const int seedOwner = static_cast<int>(zone->seedNationId12);
+  const int seedOwner = static_cast<int>(zone->seedNationId);
   if (seedOwner < -1 || seedOwner > 0xff) {
     FailSemanticCapture("ocean seed owner is outside the tile-owner range");
   }
   object.SetOptional("seed_owner", seedOwner);
   const int activeTile = static_cast<int>(zone->activeTileIndex);
-  if (activeTile < -1 || activeTile >= 0x1950) {
+  if (activeTile < -1 || activeTile >= kStrategicTileCount) {
     FailSemanticCapture("ocean active tile is outside the strategic map");
   }
   object.SetOptional("active_tile", activeTile);
@@ -1022,7 +1034,7 @@ JSON_Value* CaptureOcean() {
   const int liveCount = ValidateLiveZoneContextCount();
   TZone* orderedZones[0x70];
   memset(orderedZones, 0, sizeof(orderedZones));
-  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prev18) {
+  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prevZone) {
     orderedZones[RequiredZoneOrdinal(zone, liveCount)] = zone;
   }
 
@@ -1037,7 +1049,7 @@ JSON_Value* CaptureOcean() {
     if (zone->IsKindOf(RUNTIME_CLASS(TPortZone)) != 0) {
       TPortZone* port = static_cast<TPortZone*>(zone);
       const int portTile = static_cast<int>(port->portTileIndex);
-      if (portTile < 0 || portTile >= 0x1950) {
+      if (portTile < 0 || portTile >= kStrategicTileCount) {
         FailSemanticCapture("port-zone tile is outside the strategic map");
       }
       const int formerOwner =
@@ -1096,9 +1108,9 @@ JSON_Value* CaptureLaborPool(const TLaborPool* pool) {
     return JsonNullValue();
   }
   JsonObject object;
-  object.Set("low", static_cast<int>(pool->lowSkillCount04));
-  object.Set("medium", static_cast<int>(pool->mediumSkillCount06));
-  object.Set("high", static_cast<int>(pool->highSkillCount08));
+  object.Set("low", static_cast<int>(pool->lowSkillCount));
+  object.Set("medium", static_cast<int>(pool->mediumSkillCount));
+  object.Set("high", static_cast<int>(pool->highSkillCount));
   return object.Release();
 }
 
@@ -1128,15 +1140,13 @@ JSON_Value* CaptureTurn(const RuntimeRun& run) {
   object.Set("turn_flow_status_flags", g_pSimMgr->turnFlowStatusFlags);
   object.Set("dispatched_event",
              g_pViewMgr != 0 ? static_cast<int>(g_pViewMgr->currentTurnEventCode) : -1);
-  JsonArray quarterGateByDecade;
-  for (int decade = 0; decade < 10; ++decade) {
-    quarterGateByDecade.Add(static_cast<int>(g_pSimMgr->councilByDecade[decade]));
-  }
-  object.Set("quarter_gate_by_decade", quarterGateByDecade.Release());
+  object.Set(
+      "quarter_gate_by_decade",
+      CaptureUnsignedByteArray(g_pSimMgr->councilByDecade, sizeof(g_pSimMgr->councilByDecade)));
   object.Set("difficulty", DifficultyName(g_pSimMgr->difficultyLevel));
   object.Set("active_nation", g_pSimMgr->activeNationSlot);
   object.Set("selected_nation", run.SelectedNationSlot());
-  object.Set("last_turn_alert_tick", g_lastTurnAlertTick_006a31c0);
+  object.Set("last_turn_alert_tick", g_lastTurnAlertTick);
   return object.Release();
 }
 
@@ -1180,10 +1190,17 @@ JSON_Value* CaptureNewsArgument(int kind, int value) {
     argument.Set("kind", "nation_mask");
     argument.Set("nations", CaptureNewspaperNationMask(value));
     break;
-  case 2:
-    argument.Set("kind", "nation_list");
-    argument.Set("nations", CaptureNewspaperNationMask(value));
+  case 2: {
+    JsonArray resources;
+    for (int item = 0; item < kResourceKindCount; ++item) {
+      if ((value & (1 << item)) != 0) {
+        resources.Add(kResourceNames[item]);
+      }
+    }
+    argument.Set("kind", "resource_list");
+    argument.Set("resources", resources.Release());
     break;
+  }
   case 3:
     if (value < 0 || value > 0xffff) {
       FailSemanticCapture("newspaper province argument is outside the unsigned-short range");
@@ -1212,7 +1229,7 @@ JSON_Value* CaptureNewsStory(const newsStory& story, const newsEntry* templates,
   JsonObject object;
   object.Set("template_index", FindNewsTemplateIndex(story.entry, templates, templateCount));
   object.Set("story_id", story.entry.storyId);
-  object.Set("feature", story.feature38);
+  object.Set("feature", story.feature);
   JsonArray arguments;
   for (int argument = 0; argument < 4; ++argument) {
     arguments.Add(CaptureNewsArgument(story.parmKind[argument], story.parmValue[argument]));
@@ -1319,8 +1336,8 @@ JSON_Value* CaptureNews() {
 JSON_Value* CaptureRng() {
   JsonObject object;
   object.Set("crt_rand", RuntimeCrtRandState());
-  object.Set("map_generation", g_mapGenLcgState_006a38e8);
-  object.Set("zone_status", g_zoneStatusCodePrngSeed_006a5aec);
+  object.Set("map_generation", g_mapGenLcgState);
+  object.Set("zone_status", g_zoneStatusCodePrngSeed);
   return object.Release();
 }
 
@@ -1331,17 +1348,17 @@ JSON_Value* CaptureMap() {
   JsonArray tiles;
   object.Set("topology",
              g_pGlobalMapState->hexNeighborWrapHorizontally == 0 ? "wrapping" : "bounded");
-  if (g_pGlobalMapState->field8 > 1) {
+  if (g_pGlobalMapState->mapDataReady > 1) {
     FailSemanticCapture("strategic map data-ready flag is not boolean");
   }
-  object.Set("map_data_ready", g_pGlobalMapState->field8 != 0);
-  if (g_pGlobalMapState->field9 > 1) {
+  object.Set("map_data_ready", g_pGlobalMapState->mapDataReady != 0);
+  if (g_pGlobalMapState->recruitSearchActive > 1) {
     FailSemanticCapture("strategic map recruit-search flag is not boolean");
   }
-  object.Set("recruit_search_active", g_pGlobalMapState->field9 != 0);
+  object.Set("recruit_search_active", g_pGlobalMapState->recruitSearchActive != 0);
   object.Set("city_score_total", g_pGlobalMapState->cityScoreTotal);
   object.Set("scenario_tag", static_cast<LPCSTR>(g_pGlobalMapState->scenarioTagText));
-  for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
+  for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
     const TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[tileIndex];
     JsonObject tileObject;
     char tileFlags[192];
@@ -1365,15 +1382,14 @@ JSON_Value* CaptureMap() {
     rendering.Set("transition_mask", static_cast<unsigned int>(tile.adjacencyMaskA0a));
     rendering.Set("coast_or_secondary_mask", static_cast<unsigned int>(tile.adjacencyMaskB0b));
     tileObject.Set("rendering", rendering.Release());
-    ASSERT(tile.ownerNationTag04 >= -1);
+    ASSERT(tile.ownerNationTag >= -1);
     ASSERT(tile.formerOwnerNationTag >= -1);
-    tileObject.SetOptional("owner_nation", static_cast<int>(tile.ownerNationTag04));
+    tileObject.SetOptional("owner_nation", static_cast<int>(tile.ownerNationTag));
     tileObject.SetOptional("former_owner_nation", static_cast<int>(tile.formerOwnerNationTag));
     tileObject.Set("owner_border_mask", static_cast<unsigned int>(tile.ownerBorderMask));
     tileObject.Set("city_border_mask", static_cast<unsigned int>(tile.cityBorderMask));
     tileObject.Set("water_adjacency_mask", static_cast<unsigned int>(tile.waterAdjacencyMask));
-    tileObject.Set("recruit_search_visited",
-                   static_cast<unsigned int>(tile.recruitSearchVisited0e));
+    tileObject.Set("recruit_search_visited", static_cast<unsigned int>(tile.recruitSearchVisited));
     tileObject.Set("per_tile_visited", static_cast<int>(tile.perTileVisitedFlag));
     tileObject.Set("marker_slot_index", static_cast<int>(tile.markerSlotIndex));
     tileObject.Set("tile_action_ordinal", static_cast<int>(tile.tileActionOrdinal));
@@ -1381,19 +1397,18 @@ JSON_Value* CaptureMap() {
     tileObject.Set("development", CaptureTileDevelopment(tile));
     tileObject.Set("edge_resources", CaptureOptionalResourceArray(tile.resourceTypeByEdge, 2));
     SetDirectionalLinks(tileObject, "transport_links",
-                        static_cast<unsigned char>(tile.adjacencyBits06));
+                        static_cast<unsigned char>(tile.adjacencyBits));
     SetDirectionalLinks(tileObject, "pending_rail_links", tile.railFlags);
-    if (tile.tileActionState16 == -1) {
+    if (tile.tileActionState == -1) {
       tileObject.SetNull("action");
     } else {
-      tileObject.Set("action", static_cast<int>(tile.tileActionState16));
+      tileObject.Set("action", static_cast<int>(tile.tileActionState));
     }
-    tileObject.Set("flags", CaptureTileFlags(tile.activeFlags1c, tileFlags));
+    tileObject.Set("flags", CaptureTileFlags(tile.activeFlags, tileFlags));
     ASSERT(tile.regionSubtypeTag >= -1);
     tileObject.SetOptional("region", static_cast<int>(tile.regionSubtypeTag));
     tileObject.Set("gate", static_cast<int>(tile.gateFlag));
-    if (tile.secondaryOwnerNationTag < -1 ||
-        tile.secondaryOwnerNationTag >= kMajorNationCount) {
+    if (tile.secondaryOwnerNationTag < -1 || tile.secondaryOwnerNationTag >= kMajorNationCount) {
       FailSemanticCapture("tile secondary owner is outside the major-nation range");
     }
     tileObject.SetOptional("secondary_owner_nation",
@@ -1403,7 +1418,7 @@ JSON_Value* CaptureMap() {
   object.Set("tiles", tiles.Release());
   object.Set("provinces", CaptureProvinces());
   if (g_pGlobalMapState->pendingRiverMouthTile < -1 ||
-      g_pGlobalMapState->pendingRiverMouthTile >= 0x1950) {
+      g_pGlobalMapState->pendingRiverMouthTile >= kStrategicTileCount) {
     FailSemanticCapture("pending river-mouth tile is outside the strategic map");
   }
   object.SetOptional("pending_river_mouth_tile",
@@ -1415,27 +1430,26 @@ JSON_Value* CaptureProvinces() {
   JsonArray provinces;
   for (int provinceIndex = 0; provinceIndex < 0x180; ++provinceIndex) {
     const Province& province = g_pGlobalMapState->cityScoreTable[provinceIndex];
-    if (province.ownerNationCode00 < -1 || province.ownerNationCode00 >= kNationSlotCount) {
+    if (province.ownerNationCode < -1 || province.ownerNationCode >= kNationSlotCount) {
       FailSemanticCapture("province owner is outside the semantic nation range");
     }
-    if (province.formerOwnerNationCode01 < -1 ||
-        province.formerOwnerNationCode01 >= kNationSlotCount) {
+    if (province.formerOwnerNationCode < -1 || province.formerOwnerNationCode >= kNationSlotCount) {
       FailSemanticCapture("province former owner is outside the semantic nation range");
     }
-    const int adjacencyCount = static_cast<int>(province.adjacentRegionCount08);
+    const int adjacencyCount = static_cast<int>(province.adjacentRegionCount);
     if (adjacencyCount < 0 || adjacencyCount > 12) {
       FailSemanticCapture("province adjacency count is outside the retail record range");
     }
-    if (province.regionClassA3 < -1 || province.regionClassA3 >= 24) {
+    if (province.regionClass < -1 || province.regionClass >= 24) {
       FailSemanticCapture("province region class is outside the semantic range");
     }
-    if (province.fortLevel03 < 0 || province.fortLevel03 > 3) {
+    if (province.fortLevel < 0 || province.fortLevel > 3) {
       FailSemanticCapture("province fort level is outside the semantic range");
     }
     if ((province.exploredByNationMask & 0x80) != 0) {
       FailSemanticCapture("province exploration mask has an unsupported upper bit set");
     }
-    if (province.cityTileIndex04 < -1 || province.cityTileIndex04 >= 0x1950) {
+    if (province.cityTileIndex < -1 || province.cityTileIndex >= kStrategicTileCount) {
       FailSemanticCapture("province city tile is outside the strategic map");
     }
     const int linkedTileCount = static_cast<int>(province.linkedRegionCount);
@@ -1443,11 +1457,12 @@ JSON_Value* CaptureProvinces() {
       FailSemanticCapture("province linked-tile count is outside the retail record range");
     }
     if (province.secondaryNeighborTileIndex < -1 ||
-        province.secondaryNeighborTileIndex >= 0x1950 ||
-        province.primaryNeighborTileIndex < -1 || province.primaryNeighborTileIndex >= 0x1950) {
+        province.secondaryNeighborTileIndex >= kStrategicTileCount ||
+        province.primaryNeighborTileIndex < -1 ||
+        province.primaryNeighborTileIndex >= kStrategicTileCount) {
       FailSemanticCapture("province neighbor tile is outside the strategic map");
     }
-    if (province.navyOrderReachableA0 > 1) {
+    if (province.navyOrderReachable > 1) {
       FailSemanticCapture("province navy-order reachability flag is not boolean");
     }
 
@@ -1455,8 +1470,8 @@ JSON_Value* CaptureProvinces() {
     JsonArray adjacency;
     JsonArray adjacencyAnchorTiles;
     JsonArray linkedTiles;
-    object.SetOptional("owner", static_cast<int>(province.ownerNationCode00));
-    object.SetOptional("former_owner", static_cast<int>(province.formerOwnerNationCode01));
+    object.SetOptional("owner", static_cast<int>(province.ownerNationCode));
+    object.SetOptional("former_owner", static_cast<int>(province.formerOwnerNationCode));
     object.Set("development_stage", static_cast<int>(province.developmentStage));
     for (int neighborIndex = 0; neighborIndex < adjacencyCount; ++neighborIndex) {
       const int adjacentProvince = static_cast<int>(province.adjacentRegionIds[neighborIndex]);
@@ -1465,24 +1480,24 @@ JSON_Value* CaptureProvinces() {
       }
       adjacency.Add(adjacentProvince);
       const int anchorTile = static_cast<int>(province.adjacentRegionAnchorTiles[neighborIndex]);
-      if (anchorTile < 0 || anchorTile >= 0x1950) {
+      if (anchorTile < 0 || anchorTile >= kStrategicTileCount) {
         FailSemanticCapture("active province adjacency anchor is outside the strategic map");
       }
       adjacencyAnchorTiles.Add(anchorTile);
     }
     object.Set("adjacency", adjacency.Release());
     object.Set("adjacency_anchor_tiles", adjacencyAnchorTiles.Release());
-    object.SetOptional("region_class", static_cast<int>(province.regionClassA3));
-    object.Set("fort_level", static_cast<int>(province.fortLevel03));
-    object.SetOptional("city_tile", static_cast<int>(province.cityTileIndex04));
+    object.SetOptional("region_class", static_cast<int>(province.regionClass));
+    object.Set("fort_level", static_cast<int>(province.fortLevel));
+    object.SetOptional("city_tile", static_cast<int>(province.cityTileIndex));
     object.Set("last_turn_tick", static_cast<int>(province.lastTurnTick));
     object.SetOptional("secondary_neighbor_tile",
                        static_cast<int>(province.secondaryNeighborTileIndex));
     object.SetOptional("primary_neighbor_tile",
                        static_cast<int>(province.primaryNeighborTileIndex));
     for (int linkedTileIndex = 0; linkedTileIndex < linkedTileCount; ++linkedTileIndex) {
-      const int linkedTile = static_cast<int>(province.linkedTileIndices42[linkedTileIndex]);
-      if (linkedTile < 0 || linkedTile >= 0x1950) {
+      const int linkedTile = static_cast<int>(province.linkedTileIndices[linkedTileIndex]);
+      if (linkedTile < 0 || linkedTile >= kStrategicTileCount) {
         FailSemanticCapture("active province linked tile is outside the strategic map");
       }
       linkedTiles.Add(linkedTile);
@@ -1501,9 +1516,9 @@ JSON_Value* CaptureProvinces() {
     }
     object.Set("explored_by_majors", exploredByMajors.Release());
     object.Set("city_score", province.cityScoreValue);
-    object.Set("navy_order_reachable", province.navyOrderReachableA0 != 0);
+    object.Set("navy_order_reachable", province.navyOrderReachable != 0);
     object.Set("resource_presence_mask", static_cast<int>(province.resourcePresenceMask));
-    object.Set("name", static_cast<LPCSTR>(province.cityNameA4));
+    object.Set("name", static_cast<LPCSTR>(province.cityName));
     provinces.Add(object.Release());
   }
   return provinces.Release();
@@ -1543,7 +1558,7 @@ JSON_Value* CaptureDealBook(TGreatPower* nation) {
   JsonObject dealBook;
   for (short commodity = kResourceCotton; commodity < kResourceManufacturedEnd; ++commodity) {
     JsonArray entries;
-    const short entryCount = nation->GetTrackedSlotEntryCountLow(commodity);
+    const short entryCount = nation->GetNumDealsIn(commodity);
     if (entryCount < 0) {
       FailSemanticCapture("deal-book entry count is negative");
     }
@@ -1552,8 +1567,7 @@ JSON_Value* CaptureDealBook(TGreatPower* nation) {
       short amount;
       short targetNation;
       int unitPrice;
-      nation->GetDealInfo(commodity, ordinal, &kind, &amount, &targetNation,
-                                         &unitPrice);
+      nation->GetDealInfo(commodity, ordinal, &kind, &amount, &targetNation, &unitPrice);
       if (kind != kTrackedSlotOfferEntry && kind != kTrackedSlotAcceptEntry) {
         FailSemanticCapture("deal-book entry kind is invalid");
       }
@@ -1574,30 +1588,28 @@ JSON_Value* CaptureDealBook(TGreatPower* nation) {
 
 JSON_Value* CaptureForeignTradeState(const TForeignMinister* minister) {
   JsonObject state;
-  if (minister->interiorBidResource10 == -10) {
+  if (minister->interiorBidResource == -10) {
     state.SetNull("interior_bid");
   } else {
-    if (minister->interiorBidResource10 < kResourceCotton ||
-        minister->interiorBidResource10 >= kResourceManufacturedEnd) {
+    if (minister->interiorBidResource < kResourceCotton ||
+        minister->interiorBidResource >= kResourceManufacturedEnd) {
       FailSemanticCapture("foreign-minister interior bid commodity is invalid");
     }
     JsonObject bid;
-    bid.Set("commodity", kResourceNames[minister->interiorBidResource10]);
+    bid.Set("commodity", kResourceNames[minister->interiorBidResource]);
     bid.Set("amount", static_cast<int>(minister->interiorBidAmount));
     state.Set("interior_bid", bid.Release());
   }
   state.Set("phase_counter", static_cast<int>(minister->diplomacyPhaseCounter));
   state.Set("refresh_interval", static_cast<int>(minister->tradeBidRefreshInterval));
-  if (minister->interiorOrderKind1c < 1 || minister->interiorOrderKind1c > 2) {
+  if (minister->interiorOrderKind < 1 || minister->interiorOrderKind > 2) {
     FailSemanticCapture("foreign-minister requested ship is outside the recovered range");
   }
-  state.Set("requested_ship", ShipTypeName(minister->interiorOrderKind1c));
-  state.Set("purchase_priority",
-            CaptureTradeCommodityTable(minister->purchasePriorityByResource1e));
+  state.Set("requested_ship", ShipTypeName(minister->interiorOrderKind));
+  state.Set("purchase_priority", CaptureTradeCommodityTable(minister->purchasePriorityByResource));
   JsonArray preferredResources;
   for (int index = 0; index < 4; ++index) {
-    preferredResources.Add(
-        CaptureOptionalTradeCommodity(minister->preferredResourceSlots[index]));
+    preferredResources.Add(CaptureOptionalTradeCommodity(minister->preferredResourceSlots[index]));
   }
   state.Set("preferred_resources", preferredResources.Release());
   return state.Release();
@@ -1607,7 +1619,7 @@ JSON_Value* CapturePendingShip(TGreatPower* nation) {
   if (nation->interiorMinister == 0) {
     FailSemanticCapture("major nation has no interior minister");
   }
-  const short pendingShip = nation->interiorMinister->pendingShipType32;
+  const short pendingShip = nation->interiorMinister->pendingShipType;
   if (pendingShip == 0) {
     return JsonNullValue();
   }
@@ -1618,16 +1630,16 @@ JSON_Value* CapturePendingShip(TGreatPower* nation) {
 }
 
 JSON_Value* CapturePendingDevelopmentActions(TCityInteriorMinister* minister) {
-  if (minister->list190 == 0) {
+  if (minister->productionRequests == 0) {
     FailSemanticCapture("interior-minister pending development action list is unavailable");
   }
   JsonArray actions;
-  const int count = minister->list190->GetSize();
+  const int count = minister->productionRequests->GetSize();
   if (count < 0) {
     FailSemanticCapture("interior-minister pending development action count is negative");
   }
   for (int ordinal = 1; ordinal <= count; ++ordinal) {
-    const long value = minister->list190->At(ordinal);
+    const long value = minister->productionRequests->At(ordinal);
     JsonObject action;
     if (value >= 30) {
       action.Set("kind", "industry");
@@ -1651,45 +1663,45 @@ JSON_Value* CaptureAiCityOrderDemand(TCityInteriorMinister* minister) {
       "merchant_advanced_secondary", "warship_early_primary",     "warship_early_secondary",
       "warship_advanced_primary",    "warship_advanced_secondary"};
 
-  if (minister->orderMetricTable40[33] != 0 || minister->orderMetricTable40[52] != 0) {
+  if (minister->orderMetricTable[33] != 0 || minister->orderMetricTable[52] != 0) {
     FailSemanticCapture("interior minister has demand in a fixed null city-order slot");
   }
 
   JsonObject demand;
   JsonObject training;
   for (int level = 0; level < 2; ++level) {
-    training.Set(kTrainingNames[level], static_cast<int>(minister->orderMetricTable40[23 + level]));
+    training.Set(kTrainingNames[level], static_cast<int>(minister->orderMetricTable[23 + level]));
   }
   demand.Set("training", training.Release());
 
   JsonObject military;
   for (int category = 0; category < 8; ++category) {
     military.Set(kMilitaryCategoryNames[category],
-                 static_cast<int>(minister->orderMetricTable40[25 + category]));
+                 static_cast<int>(minister->orderMetricTable[25 + category]));
   }
   demand.Set("military_recruitment", military.Release());
 
   JsonObject civilian;
   for (int kind = 0; kind < kCivilianUnitKindCount; ++kind) {
     civilian.Set(kCivilianUnitKindNames[kind],
-                 static_cast<int>(minister->orderMetricTable40[34 + kind]));
+                 static_cast<int>(minister->orderMetricTable[34 + kind]));
   }
   demand.Set("civilian_recruitment", civilian.Release());
 
   JsonObject ships;
   for (int slot = 0; slot < 8; ++slot) {
-    ships.Set(kShipSlotNames[slot], static_cast<int>(minister->orderMetricTable40[43 + slot]));
+    ships.Set(kShipSlotNames[slot], static_cast<int>(minister->orderMetricTable[43 + slot]));
   }
   demand.Set("ships", ships.Release());
-  demand.Set("transport_capacity", static_cast<int>(minister->orderMetricTable40[51]));
+  demand.Set("transport_capacity", static_cast<int>(minister->orderMetricTable[51]));
 
   JsonArray expansions;
   for (int expansionSlot = 0; expansionSlot < 0x10; ++expansionSlot) {
     expansions.Add(
-        expansionSlot < 7 ? static_cast<int>(minister->orderMetricTable40[53 + expansionSlot]) : 0);
+        expansionSlot < 7 ? static_cast<int>(minister->orderMetricTable[53 + expansionSlot]) : 0);
   }
   demand.Set("expansions", expansions.Release());
-  demand.Set("population_growth", static_cast<int>(minister->orderMetricTable40[60]));
+  demand.Set("population_growth", static_cast<int>(minister->orderMetricTable[60]));
   return demand.Release();
 }
 
@@ -1708,21 +1720,21 @@ JSON_Value* CaptureInteriorCivilianState(TGreatPower* nation) {
   state.Set("pending_development_actions", CapturePendingDevelopmentActions(minister));
   state.Set("average_development_order_allocation",
             minister->GetAverageDevelopmentOrderAllocation());
-  if (minister->field3c < -1 || minister->field3c >= 0x1950) {
+  if (minister->railheadTargetTile < -1 || minister->railheadTargetTile >= kStrategicTileCount) {
     FailSemanticCapture("interior-minister railhead target is outside the strategic map");
   }
-  state.SetOptional("railhead_target", static_cast<int>(minister->field3c));
-  state.Set("resource_order_metrics", CaptureResourceTable(minister->orderMetricTable40));
+  state.SetOptional("railhead_target", static_cast<int>(minister->railheadTargetTile));
+  state.Set("resource_order_metrics", CaptureResourceTable(minister->orderMetricTable));
   state.Set("city_order_demand", CaptureAiCityOrderDemand(minister));
   state.Set("deferred_labor_shortfall", static_cast<int>(minister->deferredLaborShortfall));
   state.Set("production_deficit_by_slot", CaptureShortArray(minister->orderShortTableDC, 0x10));
   state.Set("temporarily_reserved_ship_arms",
             static_cast<int>(minister->temporarilyReservedShipArms));
   state.Set("railhead_priority_by_resource", CaptureResourceTable(minister->orderTypeTableFC));
-  state.Set("exterior_need_by_resource", CaptureResourceTable(minister->orderTypeTable12A));
-  state.Set("historical_need_by_resource", CaptureResourceTable(minister->orderTypeTable158));
+  state.Set("exterior_need_by_resource", CaptureResourceTable(minister->exteriorNeedByType));
+  state.Set("historical_need_by_resource", CaptureResourceTable(minister->historicalNeedByType));
   state.Set("civilian_order_demand_by_resource",
-            CaptureResourceTable(minister->civilianOrderDemandByResourceType194));
+            CaptureResourceTable(minister->civilianOrderDemandByResourceType));
   return state.Release();
 }
 
@@ -1749,8 +1761,7 @@ JSON_Value* CaptureMajorNation(TGreatPower* nation) {
   object.Set("ai_province_targets", CaptureAiProvinceTargets(nation));
   object.Set("foreign_minister_personality",
              ForeignMinisterPersonalityName(nation->foreignMinister));
-  object.Set("foreign_minister_skill_index",
-             static_cast<int>(nation->foreignMinister->skillIndex));
+  object.Set("foreign_minister_skill_index", static_cast<int>(nation->foreignMinister->skillIndex));
   object.Set("deal_book", CaptureDealBook(nation));
   object.Set("foreign_trade", CaptureForeignTradeState(nation->foreignMinister));
   object.Set("pending_ship", CapturePendingShip(nation));
@@ -1759,8 +1770,7 @@ JSON_Value* CaptureMajorNation(TGreatPower* nation) {
   object.Set(
       "development_grant_by_nation",
       CaptureShortArray(nation->foreignMinister->developmentGrantByNation, kNationSlotCount));
-  object.Set("defense_minister_skill_index",
-             static_cast<int>(nation->defenseMinister->skillIndex));
+  object.Set("defense_minister_skill_index", static_cast<int>(nation->defenseMinister->skillIndex));
   object.Set("capacities", CaptureNationCapacities(nation));
   object.Set("grant_total_cost", nation->grantTotalCost);
   object.Set("unfilled_trade_offer_count", static_cast<int>(nation->unfilledTradeOfferCount));
@@ -1783,18 +1793,18 @@ JSON_Value* CaptureMajorNation(TGreatPower* nation) {
              CaptureAidAllocationByMinorNation(nation->aidAllocationMatrix));
   object.Set("budget_pool_base", nation->budgetPoolBase);
   object.Set("budget_pool_delta", nation->budgetPoolDelta);
-  object.Set("special_resource_trade_balance", nation->field910);
+  object.Set("special_resource_trade_balance", nation->specialResourceTradeBalance);
   object.Set("scenario_initialized", nation->scenarioInitFlag != 0 ? true : false);
-  object.Set("turn_finished", nation->field904 != 0 ? true : false);
-  object.Set("pending_actions",
-             CapturePendingActions(nation->pendingActionStatus.byAction, nation->field8d6));
+  object.Set("turn_finished", nation->turnFinished != 0 ? true : false);
+  object.Set("pending_actions", CapturePendingActions(nation->pendingActionStatus.byAction,
+                                                      nation->pendingActionPayload));
   object.Set("diplomacy_budget_base", nation->diplomacyBudgetBase);
   object.Set("escalation_counter", static_cast<int>(nation->escalationCounter));
   object.Set("pending_commitment_cost", nation->pendingCommitmentCost);
   object.Set("pressure_counter", static_cast<int>(nation->pressureCounter));
-  object.Set("army_movement_budget", nation->field900);
+  object.Set("army_movement_budget", nation->armyTransportRemaining);
   object.Set("aid_allocation_total", nation->aidAllocationTotal);
-  object.Set("military_expenses", nation->militaryExpenses960);
+  object.Set("military_expenses", nation->militaryExpenses);
   return object.Release();
 }
 
@@ -1808,7 +1818,7 @@ JSON_Value* CaptureNationCommon(TCountry* country) {
   }
   JsonObject common;
   CString displayName;
-  country->LoadNationDisplayNameSharedRefFromField8(&displayName);
+  country->GetName(&displayName);
   common.Set("display_name", static_cast<const char*>(displayName));
   JsonObject status;
   if (country->encodedNationSlot == -1) {
@@ -1837,10 +1847,10 @@ JSON_Value* CaptureNationCommon(TCountry* country) {
     ownedRegions.Add(static_cast<int>(province));
   }
   common.Set("owned_regions", ownedRegions.Release());
-  common.Set("treasury", country->treasuryValue10);
+  common.Set("treasury", country->treasuryValue);
   common.SetOptional("home_tile", country->homeTileIndex);
   common.Set("trade_policy_by_nation",
-             CaptureShortArray(country->needLevelByNation, kNationSlotCount));
+             CaptureShortArray(country->tradePolicyByNation, kNationSlotCount));
   return common.Release();
 }
 
@@ -1863,7 +1873,7 @@ JSON_Value* CaptureTowns(TGreatPower* nation, bool freshRandomStart) {
     if (memchr(town->name, '\0', sizeof(town->name)) == 0) {
       FailSemanticCapture("major nation town name is not terminated");
     }
-    if (town->tileIndex < 0 || town->tileIndex >= 0x1950) {
+    if (town->tileIndex < 0 || town->tileIndex >= kStrategicTileCount) {
       FailSemanticCapture("major nation town tile is outside the strategic map");
     }
     if (town->ownerNation < 0 || town->ownerNation >= kNationSlotCount) {
@@ -2006,13 +2016,13 @@ JSON_Value* CapturePopulation(const TPopulationMgr* population) {
   object.Set("count", static_cast<int>(population->populationCount));
   object.Set("accumulator", static_cast<double>(population->populationCountFloat));
   object.Set("strength", static_cast<int>(population->strength));
-  object.Set("extra", static_cast<int>(population->extraAt1e));
-  object.Set("strike_phase", StrikePhaseName(population->fieldAt20));
+  object.Set("extra", static_cast<int>(population->powerPlantOutput));
+  object.Set("strike_phase", StrikePhaseName(population->consumptionRotation));
   object.Set("baseline_labor", CaptureLaborPool(population->baselineSlots));
   object.Set("production_labor", CaptureLaborPool(population->productionSlots));
   object.Set("pending_labor_delta", CaptureLaborPool(population->pendingDeltaSlots));
   object.Set("predicted_need_by_resource",
-             CaptureResourceTable(population->predictedNeedByResource22));
+             CaptureResourceTable(population->predictedNeedByResource));
   return object.Release();
 }
 
@@ -2063,7 +2073,7 @@ JSON_Value* CaptureTrackingByResource(const TProductionOrder* order) {
 JSON_Value* CaptureRequestedOrder(const TItemOrder* order) {
   JsonObject state;
   state.Set("progress", CaptureProductionProgress(order));
-  state.Set("requested_quantity", static_cast<int>(order->requestedQuantity4c));
+  state.Set("requested_quantity", static_cast<int>(order->requestedQuantity));
   state.Set("tracking_by_resource", CaptureTrackingByResource(order));
   state.Set("accumulated_value", order->accumulatedValue);
   return state.Release();
@@ -2285,7 +2295,7 @@ JSON_Value* CaptureCityOrders(TCity* city) {
   }
   JsonObject powerState;
   powerState.Set("progress", CaptureProductionProgress(power));
-  powerState.Set("desired_quantity", static_cast<int>(power->field4c));
+  powerState.Set("desired_quantity", static_cast<int>(power->desiredQuantity));
   orders.Set("power_plant", powerState.Release());
 
   TProductionOrder* capacityBase = city->trailingOrderSlots[0];
@@ -2318,8 +2328,8 @@ JSON_Value* CaptureCityBuildingWindows(TCity* city) {
       windows.AddNull();
     } else {
       JsonObject position;
-      position.Set("left", static_cast<int>(city->production22c[slot]));
-      position.Set("top", static_cast<int>(city->production24c[slot]));
+      position.Set("left", static_cast<int>(city->buildingWindowX[slot]));
+      position.Set("top", static_cast<int>(city->buildingWindowY[slot]));
       windows.Add(position.Release());
     }
   }
@@ -2332,30 +2342,30 @@ JSON_Value* CaptureCity(TCity* city) {
   }
   JsonObject object;
   object.Set("orders", CaptureCityOrders(city));
-  object.Set("power_plant_upgrade_queued", city->powerPlantUpgradeQueuedFlag != 0 ? true : false);
-  object.Set("food_substitution_count", static_cast<int>(city->foodSubstitutionCount06));
-  object.Set("starvation_population_loss", static_cast<int>(city->starvationPopulationLoss08));
-  object.Set("serialized_state", static_cast<int>(city->serializedState0a));
+  object.Set("power_plant_upgrade_queued", city->powerPlantUpgradeQueuedFlag ? true : false);
+  object.Set("food_substitution_count", static_cast<int>(city->foodSubstitutionCount));
+  object.Set("starvation_population_loss", static_cast<int>(city->starvationPopulationLoss));
+  object.Set("serialized_state", static_cast<int>(city->serializedState));
   object.Set("phase_counter", static_cast<int>(city->cityPhaseCounter));
   object.Set("military_recruit_count_by_kind",
              CaptureShortArray(city->militaryRecruitCountByKind, kMilitaryUnitKindCount));
   object.Set("civilian_recruit_count_by_kind",
              CaptureShortArray(city->civilianRecruitCountByKind, kCivilianUnitKindCount));
-  object.Set("ship_order_count_by_type", CaptureShipTypeCounts(city->orderCountByType5c));
-  object.Set("rolling_item_production_score", city->rollingItemProductionScore78);
-  object.Set("low_production", city->lowProductionFlag != 0 ? true : false);
-  object.Set("low_stock", city->lowStockFlag != 0 ? true : false);
-  object.Set("reserved_by_type", CaptureResourceTable(city->reservedByType7e));
-  object.Set("power_available", static_cast<int>(city->powerAvailableB4));
-  object.Set("stockpile", CaptureResourceTable(&city->cityStockCotton));
-  object.Set("production_orders", CaptureShortArray(city->productionOrderTable1dc, 0x10));
+  object.Set("ship_order_count_by_type", CaptureShipTypeCounts(city->orderCountByType));
+  object.Set("rolling_item_production_score", city->rollingItemProductionScore);
+  object.Set("low_production", city->lowProductionFlag ? true : false);
+  object.Set("low_stock", city->lowStockFlag ? true : false);
+  object.Set("reserved_by_type", CaptureResourceTable(city->reservedByType));
+  object.Set("power_available", static_cast<int>(city->powerAvailable));
+  object.Set("stockpile", CaptureResourceTable(city->stockByType));
+  object.Set("production_orders", CaptureShortArray(city->productionOrderTable, 0x10));
   object.Set("production_accum", CaptureShortArray(city->productionAccum, 0x10));
   object.Set("building_windows", CaptureCityBuildingWindows(city));
   object.Set("population_growth_penalty_ticks",
              static_cast<int>(city->populationGrowthPenaltyTicks));
   object.Set("unmet_resource_retries", CaptureResourceTable(city->unmetResourceRetryCount));
   object.Set("consumed_production_input_by_type",
-             CaptureResourceTable(city->consumedProductionInputByType2a6));
+             CaptureResourceTable(city->consumedProductionInputByType));
   object.Set("population", CapturePopulation(city->productionSummary));
   return object.Release();
 }
@@ -2398,9 +2408,9 @@ int RuntimeZoneIndex(const TZone* zone) {
   if (zone == 0) {
     return -1;
   }
-  for (TZone* live = g_pMapActionContextListHead; live != 0; live = live->prev18) {
+  for (TZone* live = g_pMapActionContextListHead; live != 0; live = live->prevZone) {
     if (live == zone) {
-      const int index = static_cast<int>(live->contextOrdinal14);
+      const int index = static_cast<int>(live->contextOrdinal);
       if (index < 0 || index >= g_nMapActionContextCount) {
         FailSemanticCapture("zone reference has an invalid runtime ordinal");
       }
@@ -2453,25 +2463,25 @@ JSON_Value* CaptureMilitaryUnits() {
   JsonArray units;
   for (int nationSlot = 0; nationSlot < kNationSlotCount; ++nationSlot) {
     TCountry* country = g_apTerrainTypeDescriptorTable[nationSlot];
-    if (country == 0 || country->militaryUnitList44 == 0) {
+    if (country == 0 || country->militaryUnitList == 0) {
       continue;
     }
-    CIterator cursor(country->militaryUnitList44);
+    CIterator cursor(country->militaryUnitList);
     TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(cursor.Reset());
     while (cursor.More() != 0) {
       JsonObject object;
-      object.Set("id", unit->persistentUnitId20);
+      object.Set("id", unit->persistentUnitId);
       object.Set("nation", nationSlot);
       object.Set("unit_type", MilitaryUnitKindName(static_cast<int>(unit->orderType)));
-      ASSERT(unit->tileIndex06 >= -1);
-      object.SetOptional("stationed_province", static_cast<int>(unit->tileIndex06));
+      ASSERT(unit->tileIndex >= -1);
+      object.SetOptional("stationed_province", static_cast<int>(unit->tileIndex));
       object.Set("order", CaptureMilitaryOrder(unit));
-      ASSERT(unit->ownerNationSlot18 >= 0 && unit->ownerNationSlot18 < kNationSlotCount);
-      object.Set("owner_nation", static_cast<int>(unit->ownerNationSlot18));
-      object.Set("roster_id", static_cast<int>(unit->unitRosterId1A));
-      object.Set("registered", unit->militaryRegistrationFlag != 0 ? true : false);
-      object.Set("name", static_cast<LPCSTR>(unit->name24));
-      object.Set("strength", static_cast<int>(unit->strength34));
+      ASSERT(unit->ownerNationSlot >= 0 && unit->ownerNationSlot < kNationSlotCount);
+      object.Set("owner_nation", static_cast<int>(unit->ownerNationSlot));
+      object.Set("roster_id", static_cast<int>(unit->unitRosterId));
+      object.Set("registered", unit->militaryRegistrationFlag ? true : false);
+      object.Set("name", static_cast<LPCSTR>(unit->name));
+      object.Set("strength", static_cast<int>(unit->strength));
       object.Set("era", static_cast<int>(unit->eraIndex));
       object.Set("experience", static_cast<int>(unit->experiencePercent));
       object.Set("battle_flags", static_cast<int>(unit->battleStateFlags));
@@ -2495,7 +2505,7 @@ int RailDirection(short origin, short destination) {
     FailSemanticCapture("rail order references a negative tile");
   }
   for (int direction = 0; direction < kStrategicHexDirectionCount; ++direction) {
-    if (TMapMgr::StepHexTileIndexByDirectionWithWrapRules(origin, direction) == destination) {
+    if (TMapMgr::StepTile(origin, direction) == destination) {
       return direction;
     }
   }
@@ -2516,9 +2526,9 @@ JSON_Value* CaptureCivilianWorkOrder(const TCivUnit* unit) {
     data.Set("destination", static_cast<int>(unit->orderTargetIndex));
   } else if (unit->unitOrder == kUnitOrderLayRail) {
     JsonObject segment;
-    const int direction = RailDirection(unit->orderTargetIndex, unit->tileIndex06);
+    const int direction = RailDirection(unit->orderTargetIndex, unit->tileIndex);
     segment.Set("origin", static_cast<int>(unit->orderTargetIndex));
-    segment.Set("destination", static_cast<int>(unit->tileIndex06));
+    segment.Set("destination", static_cast<int>(unit->tileIndex));
     segment.Set("direction", kSemanticHexDirectionNames[direction]);
     data.Set("segment", segment.Release());
   } else {
@@ -2541,22 +2551,22 @@ JSON_Value* CaptureCivilianUnits() {
       TCivUnit* unit =
           static_cast<TCivUnit*>(nation->trackedObjectList->GetEntryByOrdinal(ordinal));
       JsonObject object;
-      object.Set("id", unit->persistentUnitId20);
+      object.Set("id", unit->persistentUnitId);
       object.Set("nation", nationSlot);
       object.Set("unit_type", CivilianUnitKindName(static_cast<int>(unit->orderType)));
-      ASSERT(unit->tileIndex06 >= -1);
-      if (unit->tileIndex06 < 0) {
+      ASSERT(unit->tileIndex >= -1);
+      if (unit->tileIndex < 0) {
         object.Set("location", "OffMap");
       } else {
         JsonObject location;
-        location.Set("OnMap", static_cast<int>(unit->tileIndex06));
+        location.Set("OnMap", static_cast<int>(unit->tileIndex));
         object.Set("location", location.Release());
       }
       object.Set("order", CaptureCivilianWorkOrder(unit));
-      ASSERT(unit->ownerNationSlot18 >= 0 && unit->ownerNationSlot18 < kNationSlotCount);
-      object.Set("owner_nation", static_cast<int>(unit->ownerNationSlot18));
-      object.Set("roster_id", static_cast<int>(unit->unitRosterId1A));
-      object.Set("registered", unit->militaryRegistrationFlag != 0 ? true : false);
+      ASSERT(unit->ownerNationSlot >= 0 && unit->ownerNationSlot < kNationSlotCount);
+      object.Set("owner_nation", static_cast<int>(unit->ownerNationSlot));
+      object.Set("roster_id", static_cast<int>(unit->unitRosterId));
+      object.Set("registered", unit->militaryRegistrationFlag ? true : false);
       units.Add(object.Release());
     }
   }
@@ -2650,7 +2660,7 @@ JSON_Value* CaptureArmyMission(TArmyMission* mission) {
   for (int ordinal = 1; ordinal <= unitCount; ++ordinal) {
     TMilitaryUnit* unit =
         static_cast<TMilitaryUnit*>(mission->orderList->GetEntryByOrdinal(ordinal));
-    units.Add(unit->persistentUnitId20);
+    units.Add(unit->persistentUnitId);
   }
   object.Set("required_equipage_bits", equipage.Release());
   object.Set("units", units.Release());
@@ -2662,9 +2672,9 @@ JSON_Value* CaptureNavyMission(TNavyMission* mission) {
   JsonArray equipage;
   object.SetOptional("target_zone", RuntimeZoneIndex(mission->missionTargetZone));
   object.SetOptional("resolved_port_zone", RuntimeZoneIndex(mission->resolvedPortZone));
-  object.SetOptional("selected_ship", RuntimeShipIndex(mission->selectedOrder1c));
-  object.SetOptional("task_force", RuntimeTaskForceIndex(mission->taskForce20));
-  object.Set("state", mission->navyState28);
+  object.SetOptional("selected_ship", RuntimeShipIndex(mission->selectedOrder));
+  object.SetOptional("task_force", RuntimeTaskForceIndex(mission->taskForce));
+  object.Set("state", mission->navyState);
   for (int index = 0; index < 4; ++index) {
     equipage.Add(FloatBits(mission->requiredShipEquipageByCategory[index]));
   }
@@ -2678,10 +2688,10 @@ JSON_Value* CaptureAttackMission(TAttackProvinceMission* mission) {
   object.Set("army", CaptureArmyMission(mission));
   ASSERT(mission->presentLocation >= -1);
   object.SetOptional("present_province", static_cast<int>(mission->presentLocation));
-  ASSERT(mission->targetProvince30 >= 0);
-  object.Set("target_province", static_cast<int>(mission->targetProvince30));
-  ASSERT(mission->amassingProvince32 >= -1);
-  object.SetOptional("amassing_province", static_cast<int>(mission->amassingProvince32));
+  ASSERT(mission->targetProvince >= 0);
+  object.Set("target_province", static_cast<int>(mission->targetProvince));
+  ASSERT(mission->amassingProvince >= -1);
+  object.SetOptional("amassing_province", static_cast<int>(mission->amassingProvince));
   return object.Release();
 }
 
@@ -2691,8 +2701,8 @@ JSON_Value* CaptureMissionData(TMission* mission) {
     JsonObject object;
     object.Set("kind", "invade");
     object.Set("attack", CaptureAttackMission(invade));
-    object.Set("beachhead", invade->beachhead34 != 0 ? CaptureNavyMission(invade->beachhead34)
-                                                     : JsonNullValue());
+    object.Set("beachhead",
+               invade->beachhead != 0 ? CaptureNavyMission(invade->beachhead) : JsonNullValue());
     return object.Release();
   }
   if (mission->IsKindOf(RUNTIME_CLASS(TAttackProvinceMission))) {
@@ -2714,7 +2724,7 @@ JSON_Value* CaptureMissionData(TMission* mission) {
     JsonObject object;
     object.Set("kind", "blockade_port");
     object.Set("navy", CaptureNavyMission(blockade));
-    const int portZone = RuntimeRequiredZoneIndex(blockade->portZoneContext3c);
+    const int portZone = RuntimeRequiredZoneIndex(blockade->portZoneContext);
     object.Set("port_zone", portZone);
     return object.Release();
   }
@@ -2759,17 +2769,17 @@ JSON_Value* CaptureMissions(bool freshRandomStart) {
       JsonObject object;
       object.Set("nation", nationSlot);
       object.Set("data", CaptureMissionData(mission));
-      if (mission->nationId04 != nationSlot) {
+      if (mission->nationId != nationSlot) {
         FailSemanticCapture("mission source nation does not match its owning queue");
       }
       ASSERT(mission->pathMarker >= -1 && mission->pathMarker < kNationSlotCount);
       object.SetOptional("path_nation", static_cast<int>(mission->pathMarker));
-      object.Set("state", static_cast<unsigned int>(mission->state08));
-      object.Set("importance_bits", FloatBits(mission->importanceScore0c));
-      // TMission construction leaves flag10 untouched. Hold and ReadFrom make it semantic;
+      object.Set("state", static_cast<unsigned int>(mission->priority));
+      object.Set("importance_bits", FloatBits(mission->importanceScore));
+      // TMission construction leaves onHold untouched. Hold and ReadFrom make it semantic;
       // before either operation, the byte is allocator residue rather than gameplay state.
-      object.Set("held", !freshRandomStart && mission->flag10 != 0);
-      object.Set("marker", static_cast<unsigned int>(mission->marker11));
+      object.Set("held", !freshRandomStart && mission->onHold != 0);
+      object.Set("marker", static_cast<unsigned int>(mission->requiredForces));
       missions.Add(object.Release());
     }
   }
@@ -2778,7 +2788,7 @@ JSON_Value* CaptureMissions(bool freshRandomStart) {
 
 JSON_Value* CaptureDiplomacyNotices(TSortedPtrList* queue) {
   JsonArray notices;
-  if (queue != 0 && queue->recordSize14 != 4) {
+  if (queue != 0 && queue->recordSize != 4) {
     FailSemanticCapture("diplomacy notice queue record size is not four bytes");
   }
   const int count = queue != 0 ? queue->GetSize() : 0;
@@ -2800,7 +2810,7 @@ JSON_Value* CaptureDiplomacyNotices(TSortedPtrList* queue) {
 
 JSON_Value* CaptureDiplomacyProposals(TSortedPtrList* queue) {
   JsonArray proposals;
-  if (queue != 0 && queue->recordSize14 != 4) {
+  if (queue != 0 && queue->recordSize != 4) {
     FailSemanticCapture("diplomacy proposal queue record size is not four bytes");
   }
   const int count = queue != 0 ? queue->GetSize() : 0;
@@ -2822,7 +2832,7 @@ JSON_Value* CaptureDiplomacyProposals(TSortedPtrList* queue) {
 
 JSON_Value* CaptureTurnSummary(TSortedPtrList* queue) {
   JsonArray summaries;
-  if (queue != 0 && queue->recordSize14 != sizeof(TurnOrderDispatchPacket)) {
+  if (queue != 0 && queue->recordSize != sizeof(TurnOrderDispatchPacket)) {
     FailSemanticCapture("turn-summary queue record size is not eight bytes");
   }
   const int count = queue != 0 ? queue->GetSize() : 0;
@@ -2833,18 +2843,28 @@ JSON_Value* CaptureTurnSummary(TSortedPtrList* queue) {
       FailSemanticCapture("turn-summary queue contains a null record");
     }
     JsonObject object;
-    if (packet->orderKind == 3 && packet->payload >= 0 &&
-        packet->payload < kMilitaryUnitKindCount) {
-      object.Set("kind", "military_recruit");
-      object.Set("turn_tick", static_cast<int>(packet->turnTick));
-      object.Set("unit_type", MilitaryUnitKindName(packet->payload));
-      object.Set("count", static_cast<int>(packet->flags));
-    } else {
-      object.Set("kind", "retail");
-      object.Set("turn_tick", static_cast<int>(packet->turnTick));
-      object.Set("order_kind", static_cast<int>(packet->orderKind));
-      object.Set("payload", static_cast<int>(packet->payload));
-      object.Set("flags", static_cast<int>(packet->flags));
+    object.Set("turn_tick", static_cast<int>(packet->turnTick));
+    object.Set("count", static_cast<int>(packet->flags));
+    switch (packet->orderKind) {
+    case 0:
+    case 1:
+      object.Set("kind", packet->orderKind == 0 ? "warship" : "merchant");
+      object.Set("unit_type", ShipTypeName(packet->payload));
+      break;
+    case 2:
+      object.Set("kind", "civilian_recruit");
+      object.Set("unit_type", CivilianUnitKindName(packet->payload));
+      break;
+    case 3:
+      if (packet->payload == 0x2508) {
+        object.Set("kind", "admiral");
+      } else {
+        object.Set("kind", "military_recruit");
+        object.Set("unit_type", MilitaryUnitKindName(packet->payload));
+      }
+      break;
+    default:
+      FailSemanticCapture("turn-summary order kind is outside its semantic range");
     }
     summaries.Add(object.Release());
   }
@@ -2863,20 +2883,20 @@ JSON_Value* CaptureTurnStartEvents(TSortedList* queue) {
     JsonObject object;
     if (event->IsKindOf(RUNTIME_CLASS(TLandSaleEvent))) {
       TLandSaleEvent* landSale = static_cast<TLandSaleEvent*>(event);
-      ASSERT(landSale->nationCode0a >= 0 && landSale->nationCode0a < kNationSlotCount);
-      if (landSale->tileIndex08 < 0 || landSale->tileIndex08 >= 0x1950) {
+      ASSERT(landSale->nationCode >= 0 && landSale->nationCode < kNationSlotCount);
+      if (landSale->tileIndex < 0 || landSale->tileIndex >= kStrategicTileCount) {
         FailSemanticCapture("land-sale event tile is outside the strategic map");
       }
       JsonObject landSaleObject;
-      landSaleObject.Set("tile", static_cast<int>(landSale->tileIndex08));
-      landSaleObject.Set("nation", static_cast<int>(landSale->nationCode0a));
+      landSaleObject.Set("tile", static_cast<int>(landSale->tileIndex));
+      landSaleObject.Set("nation", static_cast<int>(landSale->nationCode));
       object.Set("kind", "land_sale");
-      object.Set("tag", event->eventTag04);
+      object.Set("tag", event->eventTag);
       object.Set("sale", landSaleObject.Release());
     } else {
       object.Set("kind", "tagged");
       object.Set("class", runtimeClass != 0 ? runtimeClass->m_lpszClassName : "unknown");
-      object.Set("tag", event->eventTag04);
+      object.Set("tag", event->eventTag);
     }
     events.Add(object.Release());
   }
@@ -2898,7 +2918,7 @@ JSON_Value* CapturePendingNewspaperEvents() {
     FailSemanticCapture("shared newspaper event queue is unavailable");
   }
   TPtrList* queue = g_pNewsMgr->sharedEventRecordQueue;
-  if (queue->recordSize14 != sizeof(InterNationNewsRecord)) {
+  if (queue->recordSize != sizeof(InterNationNewsRecord)) {
     FailSemanticCapture("shared newspaper event queue has the wrong record size");
   }
 
@@ -2966,7 +2986,7 @@ JSON_Value* CaptureBattleReports() {
     if (record == 0) {
       FailSemanticCapture("combat-report list contains a null record");
     }
-    const int kind = record->reportKind04;
+    const int kind = record->reportKind;
     if (kind < 0 || kind > 4) {
       FailSemanticCapture("combat-report kind is outside the recovered domain");
     }
@@ -2977,10 +2997,9 @@ JSON_Value* CaptureBattleReports() {
     JsonObject location;
     if (kind == kMapContextReportLandBattle || kind == kMapContextReportPreemptedLandBattle ||
         kind == kMapContextReportUncontestedTakeover) {
-      location.Set("province", static_cast<int>(reinterpret_cast<unsigned>(record->location08)));
+      location.Set("province", static_cast<int>(reinterpret_cast<unsigned>(record->location)));
     } else {
-      location.Set("zone",
-                   RuntimeRequiredZoneIndex(static_cast<TZone*>(record->location08)));
+      location.Set("zone", RuntimeRequiredZoneIndex(static_cast<TZone*>(record->location)));
     }
     object.Set("location", location.Release());
     JsonArray sides;
@@ -2990,7 +3009,7 @@ JSON_Value* CaptureBattleReports() {
       sideObject.Set("name", record->nameBuffer[side].data);
       sideObject.Set("overlay", record->overlayLabel[side].data);
       JsonArray children;
-      const int childCount = record->childCount24a[side];
+      const int childCount = record->childCount[side];
       for (int child = 0; child < childCount; ++child) {
         MapOrderBattleSideChildRecord& row = record->sideChildRecords[side][child];
         JsonObject childObject;
@@ -3007,8 +3026,8 @@ JSON_Value* CaptureBattleReports() {
     object.Set("sides", sides.Release());
     object.Set("marker_pixel_x", record->markerPixelX);
     object.Set("marker_pixel_y", record->markerPixelY);
-    object.Set("placed", record->placedFlag != 0);
-    object.Set("marker_sprite", static_cast<int>(record->markerSpriteCode262));
+    object.Set("placed", record->placedFlag);
+    object.Set("marker_sprite", static_cast<int>(record->markerSpriteCode));
     object.Set("list_ordinal", static_cast<int>(record->listOrdinal));
     reports.Add(object.Release());
   }
@@ -3025,7 +3044,7 @@ JSON_Value* CapturePending() {
   TSortedPtrList* queue = g_pDiplomacyTurnStateManager != 0
                               ? g_pDiplomacyTurnStateManager->pendingWarTransitionQueue
                               : 0;
-  if (queue != 0 && queue->recordSize14 != 4) {
+  if (queue != 0 && queue->recordSize != 4) {
     FailSemanticCapture("war-transition queue record size is not four bytes");
   }
   const int count = queue != 0 ? queue->GetSize() : 0;
@@ -3076,12 +3095,13 @@ static bool BuildRuntimeGameStateWithFreshObjectDefaults(const RuntimeRun& run, 
 
   JsonObject object;
   object.Set("turn", CaptureTurn(run));
-  object.Set("unit_ids", g_pSimMgr->field_64);
+  object.Set("unit_ids", g_pSimMgr->lastPersistentUnitId);
   object.Set("map", CaptureMap());
-  if (g_pGlobalMapState->field6 < 0 || g_pGlobalMapState->field6 >= 0x1950) {
+  if (g_pGlobalMapState->mapViewOriginTile < 0 ||
+      g_pGlobalMapState->mapViewOriginTile >= kStrategicTileCount) {
     FailSemanticCapture("strategic map view origin is outside the map");
   }
-  object.Set("map_view_origin", static_cast<int>(g_pGlobalMapState->field6));
+  object.Set("map_view_origin", static_cast<int>(g_pGlobalMapState->mapViewOriginTile));
   object.Set("ocean", CaptureOcean());
   object.Set("rng", CaptureRng());
   object.Set("market", CaptureMarket());
@@ -3141,7 +3161,7 @@ JSON_Value* CaptureDiplomacyEphemeral() {
       continue;
     }
     JsonObject entry;
-    entry.Set("treasury", nation->treasuryValue10);
+    entry.Set("treasury", nation->treasuryValue);
     entry.Set("encoded_slot", static_cast<int>(nation->encodedNationSlot));
     {
       TCountry* terrain = g_apTerrainTypeDescriptorTable[slot];
@@ -3155,7 +3175,7 @@ JSON_Value* CaptureDiplomacyEphemeral() {
     entry.Set("budget_base", nation->diplomacyBudgetBase);
     entry.Set("escalation", static_cast<int>(nation->escalationCounter));
     entry.Set("pressure", static_cast<int>(nation->pressureCounter));
-    entry.Set("needs", CaptureShortArray(nation->needLevelByNation, kNationSlotCount));
+    entry.Set("needs", CaptureShortArray(nation->tradePolicyByNation, kNationSlotCount));
     {
       JsonArray boycotts;
       for (int index = 0; index < kNationSlotCount; ++index) {
@@ -3163,10 +3183,9 @@ JSON_Value* CaptureDiplomacyEphemeral() {
       }
       entry.Set("boycotts", boycotts.Release());
     }
-    entry.Set("policies", CaptureDiplomacyPolicies(nation->diplomacyPolicyByNation,
-                                                 kNationSlotCount));
-    entry.Set("grants", CaptureDiplomacyGrants(nation->diplomacyGrantByNation,
-                                              kNationSlotCount));
+    entry.Set("policies",
+              CaptureDiplomacyPolicies(nation->diplomacyPolicyByNation, kNationSlotCount));
+    entry.Set("grants", CaptureDiplomacyGrants(nation->diplomacyGrantByNation, kNationSlotCount));
     entry.Set("proposals", CaptureDiplomacyProposals(nation->proposalQueue));
     entry.Set("turn_events", CaptureDiplomacyNotices(nation->turnEventQueue));
     nations.Add(entry.Release());
@@ -3207,45 +3226,35 @@ JSON_Value* CaptureTradeEphemeral() {
       continue;
     }
     JsonObject entry;
-    entry.Set("treasury", nation->treasuryValue10);
-    entry.Set("available_merchant",
-              static_cast<int>(nation->availableMerchantCapacity));
+    entry.Set("treasury", nation->treasuryValue);
+    entry.Set("available_merchant", static_cast<int>(nation->availableMerchantCapacity));
     entry.Set("merchant_capacity", static_cast<int>(nation->merchantCapacity));
     entry.Set("transport_capacity", static_cast<int>(nation->transportCapacity));
-    entry.Set("reserved_transport",
-              static_cast<int>(nation->reservedTransportCapacity));
-    entry.Set("unfilled_trade_offer_count",
-              static_cast<int>(nation->unfilledTradeOfferCount));
-    entry.Set("item_potentials",
-              CaptureShortArray(nation->itemPotentials, kResourceKindCount));
+    entry.Set("reserved_transport", static_cast<int>(nation->reservedTransportCapacity));
+    entry.Set("unfilled_trade_offer_count", static_cast<int>(nation->unfilledTradeOfferCount));
+    entry.Set("item_potentials", CaptureShortArray(nation->itemPotentials, kResourceKindCount));
     entry.Set("remembered_trade_offers",
-              CaptureShortArray(nation->rememberedTradeOffersByResource,
-                                kResourceKindCount));
+              CaptureShortArray(nation->rememberedTradeOffersByResource, kResourceKindCount));
     entry.Set("purchased_items",
               CaptureShortArray(nation->purchasedItemsByResource, kResourceKindCount));
     entry.Set("transported_items",
-              CaptureShortArray(nation->transportedItemsByResource,
-                                kResourceKindCount));
+              CaptureShortArray(nation->transportedItemsByResource, kResourceKindCount));
     entry.Set("unfilled_trade_turns",
-              CaptureShortArray(nation->unfilledTradeTurnCountsByResource,
-                                kResourceKindCount));
-    entry.Set("diplomacy_eligibility",
-              static_cast<int>(nation->diplomacyEligibility));
+              CaptureShortArray(nation->unfilledTradeTurnCountsByResource, kResourceKindCount));
+    entry.Set("diplomacy_eligibility", static_cast<int>(nation->diplomacyEligibility));
     entry.Set("grant_total", nation->grantTotalCost);
-    entry.Set("need_current",
-              CaptureShortArray(nation->needCurrentByType, kResourceKindCount));
-    entry.Set("need_target",
-              CaptureShortArray(nation->needTargetByType, kResourceKindCount));
+    entry.Set("need_current", CaptureShortArray(nation->needCurrentByType, kResourceKindCount));
+    entry.Set("need_target", CaptureShortArray(nation->needTargetByType, kResourceKindCount));
     entry.Set("relation_delta",
               CaptureShortArray(nation->relationDeltaCurrent, kResourceKindCount));
     entry.Set("budget_pool_base", nation->budgetPoolBase);
     entry.Set("budget_pool_delta", nation->budgetPoolDelta);
     entry.Set("aid_allocation_total", nation->aidAllocationTotal);
-    entry.Set("military_expenses", nation->militaryExpenses960);
+    entry.Set("military_expenses", nation->militaryExpenses);
     {
       JsonArray aidNonzero;
-      const int cellCount = static_cast<int>(
-          sizeof(nation->aidAllocationMatrix) / sizeof(nation->aidAllocationMatrix[0]));
+      const int cellCount = static_cast<int>(sizeof(nation->aidAllocationMatrix) /
+                                             sizeof(nation->aidAllocationMatrix[0]));
       for (int cell = 0; cell < cellCount; ++cell) {
         if (nation->aidAllocationMatrix[cell] != 0) {
           JsonArray pair;
@@ -3257,11 +3266,8 @@ JSON_Value* CaptureTradeEphemeral() {
       entry.Set("aid_nonzero", aidNonzero.Release());
     }
     if (nation->city != 0) {
-      entry.Set("city_stocks",
-                CaptureShortArray(&nation->city->cityStockCotton,
-                                  kResourceKindCount));
-      entry.Set("city_power_flag",
-                static_cast<int>(nation->city->powerPlantUpgradeQueuedFlag));
+      entry.Set("city_stocks", CaptureShortArray(nation->city->stockByType, kResourceKindCount));
+      entry.Set("city_power_flag", static_cast<int>(nation->city->powerPlantUpgradeQueuedFlag));
     } else {
       entry.SetNull("city_stocks");
       entry.SetNull("city_power_flag");
@@ -3286,36 +3292,28 @@ JSON_Value* CaptureCityTransportEphemeral() {
       continue;
     }
     JsonObject entry;
-    entry.Set("treasury", nation->treasuryValue10);
+    entry.Set("treasury", nation->treasuryValue);
     JsonArray pending;
     for (int index = 0; index < 0x0d; ++index) {
       pending.Add(static_cast<int>(nation->pendingActionStatus.byAction[index]));
     }
     entry.Set("pending_actions", pending.Release());
-    entry.Set("pending_payloads",
-              CaptureShortArray(nation->field8d6, 0x0d));
-    entry.Set("reserved_transport",
-              static_cast<int>(nation->reservedTransportCapacity));
-    entry.Set("item_potentials",
-              CaptureShortArray(nation->itemPotentials, kResourceKindCount));
+    entry.Set("pending_payloads", CaptureShortArray(nation->pendingActionPayload, 0x0d));
+    entry.Set("reserved_transport", static_cast<int>(nation->reservedTransportCapacity));
+    entry.Set("item_potentials", CaptureShortArray(nation->itemPotentials, kResourceKindCount));
     entry.Set("transported_items",
-              CaptureShortArray(nation->transportedItemsByResource,
-                                kResourceKindCount));
+              CaptureShortArray(nation->transportedItemsByResource, kResourceKindCount));
     entry.Set("purchased_items",
               CaptureShortArray(nation->purchasedItemsByResource, kResourceKindCount));
     if (nation->city != 0) {
-      entry.Set("production_orders",
-                CaptureShortArray(nation->city->productionOrderTable1dc, 0x10));
-      entry.Set("production_accum",
-                CaptureShortArray(nation->city->productionAccum, 0x10));
+      entry.Set("production_orders", CaptureShortArray(nation->city->productionOrderTable, 0x10));
+      entry.Set("production_accum", CaptureShortArray(nation->city->productionAccum, 0x10));
       JsonArray flags;
       for (int index = 0; index < 0x10; ++index) {
         flags.Add(static_cast<int>(nation->city->productionFlags[index]));
       }
       entry.Set("production_flags", flags.Release());
-      entry.Set("city_stocks",
-                CaptureShortArray(&nation->city->cityStockCotton,
-                                  kResourceKindCount));
+      entry.Set("city_stocks", CaptureShortArray(nation->city->stockByType, kResourceKindCount));
     } else {
       entry.SetNull("production_orders");
       entry.SetNull("production_accum");
@@ -3326,31 +3324,25 @@ JSON_Value* CaptureCityTransportEphemeral() {
   }
   JsonArray regions;
   TGreatPower* active = g_apNationStates[g_pSimMgr->GetPlayerCountry()];
-  if (active != 0 && active->ownedRegionList != 0 &&
-      g_pGlobalMapState != 0 && g_pGlobalMapState->cityScoreTable != 0) {
+  if (active != 0 && active->ownedRegionList != 0 && g_pGlobalMapState != 0 &&
+      g_pGlobalMapState->cityScoreTable != 0) {
     TLongintList* owned = active->ownedRegionList;
     for (int ordinal = 1; ordinal <= owned->GetSize(); ++ordinal) {
       const short regionId = static_cast<short>(owned->At(ordinal));
       Province& province = g_pGlobalMapState->cityScoreTable[regionId];
       JsonObject region;
       region.Set("region_id", static_cast<int>(regionId));
-      region.Set("development_stage",
-                 static_cast<int>(province.developmentStage));
+      region.Set("development_stage", static_cast<int>(province.developmentStage));
       region.Set("last_turn_tick", static_cast<int>(province.lastTurnTick));
       region.Set("city_score", province.cityScoreValue);
-      region.Set("dev_counts",
-                 CaptureShortArray(province.resourceDevelopmentCounts, 10));
-      const short linked = static_cast<short>(province.linkedTileIndices42[0]);
+      region.Set("dev_counts", CaptureShortArray(province.resourceDevelopmentCounts, 10));
+      const short linked = static_cast<short>(province.linkedTileIndices[0]);
       region.Set("linked_tile", static_cast<int>(linked));
       if (linked >= 0) {
-        TTerrainStateRecord& tile =
-            g_pGlobalMapState->terrainStateTable[linked];
-        region.Set("linked_dev_class",
-                   static_cast<int>(tile.developmentClassNibbles));
-        region.Set("linked_edge0",
-                   static_cast<int>(tile.resourceTypeByEdge[0]));
-        region.Set("linked_edge1",
-                   static_cast<int>(tile.resourceTypeByEdge[1]));
+        TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[linked];
+        region.Set("linked_dev_class", static_cast<int>(tile.developmentClassNibbles));
+        region.Set("linked_edge0", static_cast<int>(tile.resourceTypeByEdge[0]));
+        region.Set("linked_edge1", static_cast<int>(tile.resourceTypeByEdge[1]));
       } else {
         region.SetNull("linked_dev_class");
         region.SetNull("linked_edge0");
@@ -3371,22 +3363,19 @@ JSON_Value* CaptureCiviliansEphemeral() {
   JsonObject object;
   JsonArray units;
   if (g_pGlobalMapState != 0 && g_pGlobalMapState->terrainStateTable != 0) {
-    for (int tileIndex = 0; tileIndex < 0x1950; ++tileIndex) {
-      TUnit* unit = g_pGlobalMapState->terrainStateTable[tileIndex]
-                        .firstCivilianOrder20;
+    for (int tileIndex = 0; tileIndex < kStrategicTileCount; ++tileIndex) {
+      TUnit* unit = g_pGlobalMapState->terrainStateTable[tileIndex].firstCivilianOrder;
       while (unit != 0) {
         JsonObject entry;
         entry.Set("tile", tileIndex);
         entry.Set("kind", static_cast<int>(unit->orderType));
         entry.Set("order", static_cast<int>(unit->unitOrder));
         entry.Set("target", static_cast<int>(unit->orderTargetIndex));
-        entry.Set("owner", static_cast<int>(unit->ownerNationSlot18));
+        entry.Set("owner", static_cast<int>(unit->ownerNationSlot));
         entry.Set("remaining_turns",
-                  static_cast<int>(
-                      static_cast<TCivUnit*>(unit)->remainingTurns));
+                  static_cast<int>(static_cast<TCivUnit*>(unit)->remainingTurns));
         entry.Set("completion_marker",
-                  static_cast<int>(
-                      static_cast<TCivUnit*>(unit)->completionMarker));
+                  static_cast<int>(static_cast<TCivUnit*>(unit)->completionMarker));
         units.Add(entry.Release());
         unit = unit->nextAtLocation;
       }
@@ -3401,10 +3390,8 @@ JSON_Value* CaptureCiviliansEphemeral() {
       continue;
     }
     JsonObject entry;
-    entry.Set("treasury", nation->treasuryValue10);
-    entry.Set("town_count",
-              nation->townMarkerList != 0 ? nation->townMarkerList->GetCount()
-                                        : -1);
+    entry.Set("treasury", nation->treasuryValue);
+    entry.Set("town_count", nation->townMarkerList != 0 ? nation->townMarkerList->GetCount() : -1);
     JsonArray towns;
     if (nation->townMarkerList != 0) {
       CIterator townIter(nation->townMarkerList);
@@ -3413,12 +3400,9 @@ JSON_Value* CaptureCiviliansEphemeral() {
         JsonObject townEntry;
         townEntry.Set("tile", static_cast<int>(town->tileIndex));
         townEntry.Set("owner", static_cast<int>(town->ownerNation));
-        townEntry.Set("yields", CaptureShortArray(town->resourceYieldByType,
-                                                  kResourceKindCount));
+        townEntry.Set("yields", CaptureShortArray(town->resourceYieldByType, kResourceKindCount));
         townEntry.Set("transport_linked", town->transportLinked ? 1 : 0);
-        townEntry.Set("enabled",
-                      static_cast<int>(
-                          static_cast<unsigned char>(town->enabledFlag)));
+        townEntry.Set("enabled", static_cast<int>(static_cast<unsigned char>(town->enabledFlag)));
         townEntry.Set("adjacent_city", town->hasAdjacentCity ? 1 : 0);
         townEntry.Set("active", town->activeFlag ? 1 : 0);
         towns.Add(townEntry.Release());
@@ -3427,12 +3411,9 @@ JSON_Value* CaptureCiviliansEphemeral() {
     entry.Set("towns", towns.Release());
     entry.Set("home_tile", static_cast<int>(nation->homeTileIndex));
     if (nation->city != 0) {
-      entry.Set("city_stocks",
-                CaptureShortArray(&nation->city->cityStockCotton,
-                                  kResourceKindCount));
+      entry.Set("city_stocks", CaptureShortArray(nation->city->stockByType, kResourceKindCount));
       entry.Set("order_counts",
-                CaptureShortArray(nation->city->orderCountByType5c,
-                                  kIndustryActionSlotCount));
+                CaptureShortArray(nation->city->orderCountByType, kIndustryActionSlotCount));
     } else {
       entry.SetNull("city_stocks");
       entry.SetNull("order_counts");
@@ -3445,7 +3426,7 @@ JSON_Value* CaptureCiviliansEphemeral() {
 
 // Compact military-phase state for retail-vs-recomp transition differentials:
 // per-major-nation treasury/expenses plus every rostered military unit and
-// navy ship (zone identity via contextOrdinal14 so pointers never leak).
+// navy ship (zone identity via contextOrdinal so pointers never leak).
 JSON_Value* CaptureMilitaryEphemeral() {
   JsonObject object;
   JsonArray nations;
@@ -3456,23 +3437,22 @@ JSON_Value* CaptureMilitaryEphemeral() {
       continue;
     }
     JsonObject entry;
-    entry.Set("treasury", nation->treasuryValue10);
-    entry.Set("military_expenses", nation->militaryExpenses960);
+    entry.Set("treasury", nation->treasuryValue);
+    entry.Set("military_expenses", nation->militaryExpenses);
     JsonArray units;
-    if (nation->militaryUnitList44 != 0) {
-      CIterator cursor(nation->militaryUnitList44);
+    if (nation->militaryUnitList != 0) {
+      CIterator cursor(nation->militaryUnitList);
       TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(cursor.Reset());
       while (cursor.More() != 0) {
         JsonObject record;
         record.Set("kind", static_cast<int>(unit->orderType));
-        record.Set("tile", static_cast<int>(unit->tileIndex06));
+        record.Set("tile", static_cast<int>(unit->tileIndex));
         record.Set("order", static_cast<int>(unit->unitOrder));
         record.Set("target", static_cast<int>(unit->orderTargetIndex));
-        record.Set("owner", static_cast<int>(unit->ownerNationSlot18));
-        record.Set("strength", static_cast<int>(unit->strength34));
+        record.Set("owner", static_cast<int>(unit->ownerNationSlot));
+        record.Set("strength", static_cast<int>(unit->strength));
         record.Set("experience", static_cast<int>(unit->experiencePercent));
-        record.Set("battle_flags",
-                   static_cast<int>(unit->battleStateFlags));
+        record.Set("battle_flags", static_cast<int>(unit->battleStateFlags));
         units.Add(record.Release());
         unit = static_cast<TMilitaryUnit*>(cursor.Advance());
       }
@@ -3488,10 +3468,7 @@ JSON_Value* CaptureMilitaryEphemeral() {
     record.Set("nation", static_cast<int>(ship->nation));
     record.Set("strength", static_cast<int>(ship->strength));
     record.Set("experience", static_cast<int>(ship->experience));
-    record.Set("zone",
-               ship->location != 0
-                   ? static_cast<int>(ship->location->contextOrdinal14)
-                   : -1);
+    record.Set("zone", ship->location != 0 ? static_cast<int>(ship->location->contextOrdinal) : -1);
     ships.Add(record.Release());
   }
   object.Set("ships", ships.Release());
@@ -3507,12 +3484,9 @@ JSON_Value* CaptureMilitaryEphemeral() {
       // the semantic predicate, not allocator residue.
       record.Set("defeated", force->defeated != 0);
       record.Set("zone",
-                 force->location != 0
-                     ? static_cast<int>(force->location->contextOrdinal14)
-                     : -1);
+                 force->location != 0 ? static_cast<int>(force->location->contextOrdinal) : -1);
       int children = 0;
-      for (TMapOrderChildLinkNode* child = force->shipList; child != 0;
-           child = child->next) {
+      for (TMapOrderChildLinkNode* child = force->shipList; child != 0; child = child->next) {
         ++children;
       }
       record.Set("child_count", children);
@@ -3522,28 +3496,24 @@ JSON_Value* CaptureMilitaryEphemeral() {
   object.Set("task_forces", taskForces.Release());
   JsonArray provinceOwners;
   for (int provinceIndex = 0; provinceIndex < 0x180; ++provinceIndex) {
-    provinceOwners.Add(static_cast<int>(
-        g_pGlobalMapState->cityScoreTable[provinceIndex].ownerNationCode00));
+    provinceOwners.Add(
+        static_cast<int>(g_pGlobalMapState->cityScoreTable[provinceIndex].ownerNationCode));
   }
   object.Set("province_owners", provinceOwners.Release());
   JsonObject landBattle;
-  landBattle.Set("created",
+  landBattle.Set("created", g_pMapContextActionManager != 0 &&
+                                g_pMapContextActionManager->activeBattleView != 0);
+  landBattle.Set("outcome",
                  g_pMapContextActionManager != 0 &&
-                     g_pMapContextActionManager->activeBattleView != 0);
-  landBattle.Set(
-      "outcome",
-      g_pMapContextActionManager != 0 &&
-              g_pMapContextActionManager->activeBattleView != 0
-          ? static_cast<int>(
-                g_pMapContextActionManager->activeBattleView
-                    ->battleOutcome44)
-          : -1);
+                         g_pMapContextActionManager->activeBattleView != 0
+                     ? static_cast<int>(g_pMapContextActionManager->activeBattleView->battleOutcome)
+                     : -1);
   object.Set("land_battle", landBattle.Release());
   return object.Release();
 }
 
 // Per-nation mission queues: TMission base fields plus the TNavyMission state
-// that Reassess rewrites (navyState28, resolved port zone, equipage needs).
+// that Reassess rewrites (navyState, resolved port zone, equipage needs).
 JSON_Value* CaptureMissionsEphemeral() {
   JsonArray missions;
   for (int nationSlot = 0; nationSlot < 7; ++nationSlot) {
@@ -3558,20 +3528,18 @@ JSON_Value* CaptureMissionsEphemeral() {
       JsonObject object;
       object.Set("nation", nationSlot);
       CRuntimeClass* runtimeClass = mission->GetRuntimeClass();
-      object.Set("kind",
-                 runtimeClass != 0 ? runtimeClass->m_lpszClassName : "unknown");
-      object.Set("nation_id", static_cast<int>(mission->nationId04));
+      object.Set("kind", runtimeClass != 0 ? runtimeClass->m_lpszClassName : "unknown");
+      object.Set("nation_id", static_cast<int>(mission->nationId));
       object.Set("path_marker", static_cast<int>(mission->pathMarker));
-      object.Set("state", static_cast<unsigned int>(mission->state08));
-      object.Set("importance_bits", FloatBits(mission->importanceScore0c));
-      object.Set("flag10", static_cast<unsigned int>(mission->flag10));
-      object.Set("marker", static_cast<unsigned int>(mission->marker11));
-      if (mission->IsNavyMission() != 0) {
+      object.Set("state", static_cast<unsigned int>(mission->priority));
+      object.Set("importance_bits", FloatBits(mission->importanceScore));
+      object.Set("flag10", static_cast<unsigned int>(mission->onHold));
+      object.Set("marker", static_cast<unsigned int>(mission->requiredForces));
+      if (mission->IsNavyMission()) {
         TNavyMission* navy = static_cast<TNavyMission*>(mission);
         object.Set("target_zone", RuntimeZoneIndex(navy->missionTargetZone));
-        object.Set("resolved_port_zone",
-                   RuntimeZoneIndex(navy->resolvedPortZone));
-        object.Set("navy_state", navy->navyState28);
+        object.Set("resolved_port_zone", RuntimeZoneIndex(navy->resolvedPortZone));
+        object.Set("navy_state", navy->navyState);
         object.Set("has_orders", navy->orderList != 0);
         JsonArray equipage;
         for (int index = 0; index < 4; ++index) {
@@ -3610,17 +3578,17 @@ JSON_Value* CaptureMilitaryCleanupEphemeral() {
   JsonArray unitDivergence;
   JsonArray missionPressure;
   for (int nation = 0; nation < 7; ++nation) {
-    queueDivergence.Add(FloatBits(g_afNationOrderQueueDivergence_006a3a88[nation]));
-    mobileScore.Add(FloatBits(g_afNationMobileUnitScore_006a3b88[nation]));
-    mobileDivergence.Add(FloatBits(g_afNationMobileUnitDivergence_006a3ae0[nation]));
-    combinedDivergence.Add(FloatBits(g_afNationCombinedUnitDivergence_006a3b50[nation]));
-    weightedMilitary.Add(FloatBits(g_afNationWeightedMilitaryOrderScore_006a3b20[nation]));
+    queueDivergence.Add(FloatBits(g_afNationOrderQueueDivergence[nation]));
+    mobileScore.Add(FloatBits(g_afNationMobileUnitScore[nation]));
+    mobileDivergence.Add(FloatBits(g_afNationMobileUnitDivergence[nation]));
+    combinedDivergence.Add(FloatBits(g_afNationCombinedUnitDivergence[nation]));
+    weightedMilitary.Add(FloatBits(g_afNationWeightedMilitaryOrderScore[nation]));
     TGreatPower* power = g_apNationStates[nation];
     if (power != 0 && power->IsKindOf(RUNTIME_CLASS(TAutoGreatPower)) != 0) {
       TAutoGreatPower* autoPower = static_cast<TAutoGreatPower*>(power);
       expansionPressure.Add(FloatBits(autoPower->expansionPressurePerCompatibleRegion));
       unitDivergence.Add(FloatBits(autoPower->averageUnitDivergencePerOwnedRegion));
-      missionPressure.Add(FloatBits(autoPower->activeMissionPressureAverageB6c));
+      missionPressure.Add(FloatBits(autoPower->activeMissionPressureAverage));
     } else {
       expansionPressure.Add(0U);
       unitDivergence.Add(0U);
@@ -3662,10 +3630,10 @@ JSON_Value* CaptureDevelopmentEphemeral() {
     object.Set("order_ba", orderBA.Release());
     object.Set("order_dc", orderDC.Release());
     JsonArray queued;
-    if (minister->list190 != 0) {
-      POSITION position = minister->list190->GetHeadPosition();
+    if (minister->productionRequests != 0) {
+      POSITION position = minister->productionRequests->GetHeadPosition();
       while (position != 0) {
-        queued.Add(static_cast<int>(minister->list190->GetNext(position)));
+        queued.Add(static_cast<int>(minister->productionRequests->GetNext(position)));
       }
     }
     object.Set("queued_orders", queued.Release());
@@ -3679,13 +3647,10 @@ JSON_Value* CaptureDevelopmentEphemeral() {
 // university availability row.
 JSON_Value* CaptureTechnologyEphemeral() {
   JsonObject object;
-  object.Set("marker", static_cast<int>(g_pTechMgr->marker262));
-  object.Set(
-      "prereq_primary",
-      static_cast<int>(g_pTechMgr->activePrerequisitePair.primaryTechId));
-  object.Set(
-      "prereq_secondary",
-      static_cast<int>(g_pTechMgr->activePrerequisitePair.secondaryTechId));
+  object.Set("marker", static_cast<int>(g_pTechMgr->lastResearchedTech));
+  object.Set("prereq_primary", static_cast<int>(g_pTechMgr->activePrerequisitePair.primaryTechId));
+  object.Set("prereq_secondary",
+             static_cast<int>(g_pTechMgr->activePrerequisitePair.secondaryTechId));
   object.Set("selector", static_cast<int>(g_pTechMgr->techSelectorShort));
   object.Set("zone_index", static_cast<int>(g_pTechMgr->activeZoneIndex));
   JsonArray unlockFlags;
@@ -3695,7 +3660,7 @@ JSON_Value* CaptureTechnologyEphemeral() {
   object.Set("unlock_flags", unlockFlags.Release());
   JsonArray enabledTypes;
   for (int slot = 0; slot < 0xe; ++slot) {
-    enabledTypes.Add(static_cast<int>(g_pTechMgr->resourceTypeEnabled19d[slot]));
+    enabledTypes.Add(static_cast<int>(g_pTechMgr->resourceTypeEnabled[slot]));
   }
   object.Set("enabled_types", enabledTypes.Release());
   JsonArray nations;
@@ -3706,12 +3671,12 @@ JSON_Value* CaptureTechnologyEphemeral() {
     }
     JsonObject record;
     record.Set("nation", nationSlot);
-    record.Set("treasury", nation->treasuryValue10);
+    record.Set("treasury", nation->treasuryValue);
     JsonArray status;
     JsonArray years;
     for (int techIndex = 0; techIndex < 0x1d; ++techIndex) {
-      status.Add(static_cast<int>(
-          g_pTechMgr->orderCapRows277[nationSlot].techStatusByTechId[techIndex]));
+      status.Add(
+          static_cast<int>(g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[techIndex]));
       years.Add(static_cast<int>(
           g_pTechMgr->capRowsE4a6[nationSlot].completionYearOffsetByTechId[techIndex]));
     }
@@ -3719,15 +3684,15 @@ JSON_Value* CaptureTechnologyEphemeral() {
     record.Set("completion_years", years.Release());
     JsonArray abilities;
     for (int abilityId = 0; abilityId < 0x1e; ++abilityId) {
-      abilities.Add(static_cast<int>(
-          g_pTechMgr->abilityActiveRows[nationSlot].abilityActiveById[abilityId]));
+      abilities.Add(
+          static_cast<int>(g_pTechMgr->abilityActiveRows[nationSlot].abilityActiveById[abilityId]));
     }
     record.Set("abilities", abilities.Release());
     JsonArray university;
     for (int category = 0; category < 9; ++category) {
-      university.Add(static_cast<int>(
-          g_pTechMgr->universityRecruitmentAvailabilityByNation[nationSlot]
-              .availableByCategory[category]));
+      university.Add(
+          static_cast<int>(g_pTechMgr->universityRecruitmentAvailabilityByNation[nationSlot]
+                               .availableByCategory[category]));
     }
     record.Set("university", university.Release());
     nations.Add(record.Release());
@@ -3753,8 +3718,7 @@ JSON_Value* CaptureTechnologyEphemeral() {
     record.Set("nation", orderNation);
     JsonArray types;
     for (int orderSlot = 0; orderSlot < 8; ++orderSlot) {
-      types.Add(static_cast<int>(
-          orderOwner->city->shipOrderSlots[orderSlot]->resourceTypeIndex));
+      types.Add(static_cast<int>(orderOwner->city->shipOrderSlots[orderSlot]->resourceTypeIndex));
     }
     record.Set("types", types.Release());
     shipOrderTypes.Add(record.Release());
@@ -3771,8 +3735,7 @@ JSON_Value* CaptureTechnologyEphemeral() {
   }
   object.Set("ships", ships.Release());
   JsonArray admirals;
-  for (TAdmiral* admiral = g_pNavySecondaryOrderListHead; admiral != 0;
-       admiral = admiral->next) {
+  for (TAdmiral* admiral = g_pNavySecondaryOrderListHead; admiral != 0; admiral = admiral->next) {
     JsonObject record;
     record.Set("nation", static_cast<int>(admiral->nationSlot));
     record.Set("experience", static_cast<int>(admiral->experiencePoints));
@@ -3783,14 +3746,15 @@ JSON_Value* CaptureTechnologyEphemeral() {
   return object.Release();
 }
 
-bool BuildRuntimeEphemeralState(const RuntimeRun& run, JSON_Value** state) {
+bool BuildRuntimeEphemeralState(const RuntimeRun& run, JSON_Value** state,
+                                const short* councilVoteTiers) {
   if (state == 0 || g_pSimMgr == 0 || g_pDiplomacyTurnStateManager == 0) {
     return false;
   }
 
   JsonObject object;
   object.Set("turn", CaptureTurn(run));
-  object.Set("unit_ids", g_pSimMgr->field_64);
+  object.Set("unit_ids", g_pSimMgr->lastPersistentUnitId);
   object.Set("rng", CaptureRng());
   object.Set("news", CaptureNews());
   object.Set("pending", CapturePending());
@@ -3810,23 +3774,24 @@ bool BuildRuntimeEphemeralState(const RuntimeRun& run, JSON_Value** state) {
   }
   SetOptionalMajorNation(object, "last_processed_nation",
                          g_pDiplomacyTurnStateManager->lastProcessedNationSlot);
+  object.Set("council_vote_tiers", CaptureCouncilVoteTiers(councilVoteTiers));
   *state = object.Release();
   return true;
 }
 
-bool CaptureSaveBackedGameState(RuntimeRun& run, const char* name) {
+bool CaptureSaveBackedGameState(RuntimeRun& run, const char* name, const short* councilVoteTiers) {
   if (name == 0 || name[0] == '\0' || g_pAssetMgr == 0) {
     return false;
   }
 
   char saveRelative[260];
   sprintf(saveRelative, "save/rt_native_%s.imp", name);
-  if (g_pAssetMgr->SaveMainDocumentToPathAndMarkSaved(CString(saveRelative)) == 0) {
+  if (g_pAssetMgr->SaveTheGame(CString(saveRelative)) == 0) {
     return false;
   }
 
   JSON_Value* ephemeral = 0;
-  if (!BuildRuntimeEphemeralState(run, &ephemeral)) {
+  if (!BuildRuntimeEphemeralState(run, &ephemeral, councilVoteTiers)) {
     return false;
   }
 

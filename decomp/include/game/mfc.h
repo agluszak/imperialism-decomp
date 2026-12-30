@@ -20,6 +20,4 @@
 #undef MoveMemory
 #endif
 
-// Ghidra 0x606f73 / 0x606faf are retail MFC operator new/delete (LIBRARY — markers in src/game/mfc_heap_library.cpp).
-
 // CString helper functions

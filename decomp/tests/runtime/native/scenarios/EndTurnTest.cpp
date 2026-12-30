@@ -1,9 +1,11 @@
 #include "RuntimeScriptBases.h"
 #include "RuntimeScriptMacros.h"
 #include "RuntimeTestFactory.h"
+#include "fixtures/FreshMapFixture.h"
 #include "flows/EndTurnFlow.h"
 
-#include "game/turn_event_codes.h"
+#include "game/globals/game_session_globals.h"
+#include "game/ui_screens/TSimMgr.h"
 
 namespace {
 
@@ -15,6 +17,10 @@ protected:
   void Script() override {
     RT_BEGIN();
 
+    FreshMapFixture::InitializeHomeMarkers();
+    // After world setup, mute CD playback for this deterministic turn.
+    // Time-dependent track selection consumes the simulation's rand() stream.
+    g_pSimMgr->preferenceValues[kCdAudioVolumePreference] = 0;
     RT_RUN(endTurn.RejectOffers().ExpectExactlyOneTurn().ToNextStrategicMap(*this));
     RT_REQUIRE_EQ(endTurn.StartingTurn() + 1, endTurn.EndingTurn());
     RT_PASS();
@@ -23,6 +29,7 @@ protected:
   }
 
 private:
+  enum { kCdAudioVolumePreference = 3 };
   EndTurnFlow endTurn;
 };
 

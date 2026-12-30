@@ -21,21 +21,21 @@ void TCapacityOrder::ICapacityOrder(TCity* city, short resourceType, short prima
 
 // FUNCTION: IMPERIALISM 0x004b8dd0
 void TCapacityOrder::Produce() {
-  TCity* city = this->ownerCity;
-  short slotIndex = this->resourceTypeIndex;
+  TCity* city = ownerCity;
+  short slotIndex = resourceTypeIndex;
   short newValue;
   short deltaToAccum;
 
-  if (this->quantity == 0) {
+  if (quantity == 0) {
     return;
   }
 
   if (slotIndex == 0xe) {
-    const short currentCap = static_cast<short>(city->GetOwnerNeedCapA6());
-    city->SetOwnerNeedCapA6(static_cast<short>(currentCap + this->quantity));
+    const short currentCap = city->GetRollingStock();
+    city->SetRollingStock(static_cast<short>(currentCap + quantity));
   } else {
     if (slotIndex == 0xf) {
-      TGreatPower* owner = city->ownerNationAc;
+      TGreatPower* owner = city->ownerNation;
       if (owner->pendingActionStatus.byAction[9] < '3') {
         int laborPool = owner->ownedRegionList->GetSize();
         if ((laborPool + ((laborPool < 0) ? 3 : 0)) >> 2 < 2) {
@@ -54,19 +54,19 @@ void TCapacityOrder::Produce() {
         }
       }
     } else {
-      newValue = city->productionOrderTable1dc[slotIndex];
+      newValue = city->productionOrderTable[slotIndex];
     }
 
-    newValue = static_cast<short>(newValue + this->quantity);
-    deltaToAccum = static_cast<short>(newValue - city->productionOrderTable1dc[slotIndex]);
+    newValue += quantity;
+    deltaToAccum = static_cast<short>(newValue - city->productionOrderTable[slotIndex]);
     city->productionAccum[slotIndex] =
         static_cast<short>(city->productionAccum[slotIndex] + deltaToAccum);
-    city->productionOrderTable1dc[slotIndex] = newValue;
+    city->productionOrderTable[slotIndex] = newValue;
   }
 
-  this->requestedQuantity4c = 0;
-  this->quantity = 0;
-  this->trackingSlots[this->primaryInputResourceId] = 0;
-  this->trackingSlots[this->secondaryInputResourceId] = 0;
-  this->reservedWorkforce = 0;
+  requestedQuantity = 0;
+  quantity = 0;
+  trackingSlots[primaryInputResourceId] = 0;
+  trackingSlots[secondaryInputResourceId] = 0;
+  reservedWorkforce = 0;
 }

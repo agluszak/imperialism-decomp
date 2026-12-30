@@ -243,8 +243,7 @@ JSON_Value* CaptureArmyBattleSnapshot(TArmyBattle* battle) {
   }
   for (index = 0; index < count; ++index) {
     for (scan = index + 1; scan < count; ++scan) {
-      if (units[scan]->sourceUnit38->persistentUnitId20 <
-          units[index]->sourceUnit38->persistentUnitId20) {
+      if (units[scan]->sourceUnit->persistentUnitId < units[index]->sourceUnit->persistentUnitId) {
         TArmyTacUnit* swap = units[index];
         units[index] = units[scan];
         units[scan] = swap;
@@ -254,23 +253,23 @@ JSON_Value* CaptureArmyBattleSnapshot(TArmyBattle* battle) {
   for (index = 0; index < count; ++index) {
     TArmyTacUnit* unit = units[index];
     JsonObject record;
-    record.Set("source", unit->sourceUnit38->persistentUnitId20);
-    record.Set("side", unit->side20);
-    record.Set("tile", unit->tileIndex8);
-    record.Set("action_points", unit->actionPoints28);
-    record.Set("strength", unit->strength4);
-    record.Set("morale", unit->morale34);
-    record.Set("state", unit->state1c);
+    record.Set("source", unit->sourceUnit->persistentUnitId);
+    record.Set("side", unit->side);
+    record.Set("tile", unit->tileIndex);
+    record.Set("action_points", unit->actionPoints);
+    record.Set("strength", unit->strength);
+    record.Set("morale", unit->morale);
+    record.Set("state", unit->status);
     unitArray.Add(record.Release());
   }
   snapshot.SetOptional(
       "selected",
-      battle->selectedUnit1c != 0
-          ? static_cast<TArmyTacUnit*>(battle->selectedUnit1c)->sourceUnit38->persistentUnitId20
+      battle->selectedUnit != 0
+          ? static_cast<TArmyTacUnit*>(battle->selectedUnit)->sourceUnit->persistentUnitId
           : -1);
-  snapshot.Set("current_side", battle->currentSideC);
+  snapshot.Set("current_side", battle->currentSide);
   snapshot.Set("round", battle->roundCounter);
-  snapshot.Set("outcome", battle->battleOutcome44);
+  snapshot.Set("outcome", battle->battleOutcome);
   snapshot.Set("units", unitArray.Release());
   for (index = 0; index < 8; ++index) {
     fortStrength.Add(battle->fortStrengthPoints[index]);
@@ -283,16 +282,16 @@ JSON_Value* CaptureArmyBattleSnapshot(TArmyBattle* battle) {
 void StopActiveNationArmyPlayerForInput(TArmyBattle* battle) {
   TArmyPlayer* ourPlayer = static_cast<TArmyPlayer*>(battle->players[0]);
   TArmyPlayer* enemyPlayer = static_cast<TArmyPlayer*>(battle->players[1]);
-  ourPlayer->notWatchedFlag = (ourPlayer->nationIndex1C == ActiveNationSlot()) ? 0 : 1;
-  enemyPlayer->notWatchedFlag = (enemyPlayer->nationIndex1C == ActiveNationSlot()) ? 0 : 1;
+  ourPlayer->notWatchedFlag = (ourPlayer->nationIndex == ActiveNationSlot()) ? 0 : 1;
+  enemyPlayer->notWatchedFlag = (enemyPlayer->nationIndex == ActiveNationSlot()) ? 0 : 1;
 }
 
 bool PumpArmyBattleToActiveNationInput(TArmyBattle* battle) {
   int guard = 20000;
-  while (battle->battleOutcome44 == kTacticalBattleInProgress) {
-    TArmyPlayer* player = static_cast<TArmyPlayer*>(battle->currentSideC == 0 ? battle->players[0]
-                                                                              : battle->players[1]);
-    if (battle->pendingEndOfActionFlag != 0 && player->nationIndex1C == ActiveNationSlot() &&
+  while (battle->battleOutcome == kTacticalBattleInProgress) {
+    TArmyPlayer* player = static_cast<TArmyPlayer*>(battle->currentSide == 0 ? battle->players[0]
+                                                                             : battle->players[1]);
+    if (battle->pendingEndOfActionFlag && player->nationIndex == ActiveNationSlot() &&
         player->notWatchedFlag == 0) {
       return true;
     }
@@ -310,11 +309,11 @@ bool AutoArmyBattleToCommit(TArmyBattle* battle) {
   int guard = 20000;
   ourPlayer->notWatchedFlag = 1;
   enemyPlayer->notWatchedFlag = 1;
-  if (battle->pendingEndOfActionFlag != 0) {
-    TArmyPlayer* current = battle->currentSideC == 0 ? ourPlayer : enemyPlayer;
+  if (battle->pendingEndOfActionFlag) {
+    TArmyPlayer* current = battle->currentSide == 0 ? ourPlayer : enemyPlayer;
     current->NextMove();
   }
-  while (battle->battleOutcome44 == kTacticalBattleInProgress) {
+  while (battle->battleOutcome == kTacticalBattleInProgress) {
     if (guard-- <= 0) {
       return false;
     }
@@ -328,10 +327,10 @@ void ClearAllMilitaryOrders() {
   int slot;
   for (slot = 0; slot < kNationSlotCount; ++slot) {
     TCountry* country = g_apTerrainTypeDescriptorTable[slot];
-    if (country == 0 || country->militaryUnitList44 == 0) {
+    if (country == 0 || country->militaryUnitList == 0) {
       continue;
     }
-    CIterator cursor(country->militaryUnitList44);
+    CIterator cursor(country->militaryUnitList);
     TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(cursor.Reset());
     while (cursor.More() != 0) {
       unit->SetOrders(kUnitOrderIdle, -1);
@@ -342,9 +341,9 @@ void ClearAllMilitaryOrders() {
 
 void CollectStackUnitIds(TArmyStack* stack, JsonArray* ids) {
   TArmyStackUnitNode* node;
-  for (node = stack->head14; node != 0; node = node->next) {
+  for (node = stack->head; node != 0; node = node->next) {
     if (node->unit != 0) {
-      ids->Add(node->unit->persistentUnitId20);
+      ids->Add(node->unit->persistentUnitId);
     }
   }
 }
@@ -353,8 +352,8 @@ void CollectStackUnitIds(TArmyStack* stack, JsonArray* ids) {
 // a battle view. Returns 0 when no battle is active.
 JSON_Value* CaptureActiveBattleJson() {
   TArmyMgr* army = g_pMapContextActionManager;
-  TArmyStack* ours = army->ourStackBattle39c;
-  TArmyStack* enemy = army->enemyStackBattle3a0;
+  TArmyStack* ours = army->ourStackBattle;
+  TArmyStack* enemy = army->enemyStackBattle;
   JsonObject result;
   JsonArray attackerUnits;
   JsonArray defenderUnits;
@@ -363,7 +362,7 @@ JSON_Value* CaptureActiveBattleJson() {
   }
   CollectStackUnitIds(ours, &attackerUnits);
   CollectStackUnitIds(enemy, &defenderUnits);
-  result.Set("province", static_cast<int>(enemy->tileIndex10));
+  result.Set("province", static_cast<int>(enemy->tileIndex));
   result.Set("attacker_nation", static_cast<int>(ours->categoryFlag));
   result.Set("defender_nation", static_cast<int>(enemy->categoryFlag));
   result.Set("attacker_units", attackerUnits.Release());
@@ -377,16 +376,16 @@ JSON_Value* CaptureMilitaryUnitPositions() {
   int slot;
   for (slot = 0; slot < kNationSlotCount; ++slot) {
     TCountry* country = g_apTerrainTypeDescriptorTable[slot];
-    CIterator cursor(country == 0 ? 0 : country->militaryUnitList44);
+    CIterator cursor(country == 0 ? 0 : country->militaryUnitList);
     TMilitaryUnit* unit;
-    if (country == 0 || country->militaryUnitList44 == 0) {
+    if (country == 0 || country->militaryUnitList == 0) {
       continue;
     }
     unit = static_cast<TMilitaryUnit*>(cursor.Reset());
     while (cursor.More() != 0) {
       JsonObject entry;
-      entry.Set("id", unit->persistentUnitId20);
-      entry.Set("tile", static_cast<int>(unit->tileIndex06));
+      entry.Set("id", unit->persistentUnitId);
+      entry.Set("tile", static_cast<int>(unit->tileIndex));
       units.Add(entry.Release());
       unit = static_cast<TMilitaryUnit*>(cursor.Advance());
     }
@@ -399,23 +398,22 @@ bool IssueUncontestedRedeploys(TMilitaryUnit* skip, int* issued) {
   *issued = 0;
   for (slot = 0; slot < kNationSlotCount; ++slot) {
     TCountry* country = g_apTerrainTypeDescriptorTable[slot];
-    CIterator cursor(country == 0 ? 0 : country->militaryUnitList44);
+    CIterator cursor(country == 0 ? 0 : country->militaryUnitList);
     TMilitaryUnit* unit;
-    if (country == 0 || country->militaryUnitList44 == 0) {
+    if (country == 0 || country->militaryUnitList == 0) {
       continue;
     }
     unit = static_cast<TMilitaryUnit*>(cursor.Reset());
     while (cursor.More() != 0) {
-      const short source = unit->tileIndex06;
+      const short source = unit->tileIndex;
       Province* record;
       int adj;
       if (unit != skip && source >= 0 && source < 0x180) {
         record = &g_pGlobalMapState->cityScoreTable[source];
-        for (adj = 0; adj < record->adjacentRegionCount08; ++adj) {
+        for (adj = 0; adj < record->adjacentRegionCount; ++adj) {
           const short dest = record->adjacentRegionIds[adj];
           if (dest >= 0 && dest < 0x180 &&
-              g_pGlobalMapState->cityScoreTable[dest].ownerNationCode00 ==
-                  record->ownerNationCode00) {
+              g_pGlobalMapState->cityScoreTable[dest].ownerNationCode == record->ownerNationCode) {
             unit->SetOrders(kUnitOrderRedeploy, dest);
             *issued += 1;
             break;
@@ -432,23 +430,22 @@ bool FindUncontestedRedeploy(TMilitaryUnit** outUnit, short* outDest, TMilitaryU
   int slot;
   for (slot = 0; slot < kNationSlotCount; ++slot) {
     TCountry* country = g_apTerrainTypeDescriptorTable[slot];
-    CIterator cursor(country == 0 ? 0 : country->militaryUnitList44);
+    CIterator cursor(country == 0 ? 0 : country->militaryUnitList);
     TMilitaryUnit* unit;
-    if (country == 0 || country->militaryUnitList44 == 0) {
+    if (country == 0 || country->militaryUnitList == 0) {
       continue;
     }
     unit = static_cast<TMilitaryUnit*>(cursor.Reset());
     while (cursor.More() != 0) {
-      const short source = unit->tileIndex06;
+      const short source = unit->tileIndex;
       Province* record;
       int adj;
       if (unit != skip && source >= 0 && source < 0x180) {
         record = &g_pGlobalMapState->cityScoreTable[source];
-        for (adj = 0; adj < record->adjacentRegionCount08; ++adj) {
+        for (adj = 0; adj < record->adjacentRegionCount; ++adj) {
           const short dest = record->adjacentRegionIds[adj];
           if (dest >= 0 && dest < 0x180 &&
-              g_pGlobalMapState->cityScoreTable[dest].ownerNationCode00 ==
-                  record->ownerNationCode00) {
+              g_pGlobalMapState->cityScoreTable[dest].ownerNationCode == record->ownerNationCode) {
             *outUnit = unit;
             *outDest = dest;
             return true;
@@ -466,30 +463,29 @@ bool FindHostileRedeployExcluding(TMilitaryUnit* skipUnit, short skipDest, TMili
   int slot;
   for (slot = 0; slot < kNationSlotCount; ++slot) {
     TCountry* country = g_apTerrainTypeDescriptorTable[slot];
-    CIterator cursor(country == 0 ? 0 : country->militaryUnitList44);
+    CIterator cursor(country == 0 ? 0 : country->militaryUnitList);
     TMilitaryUnit* unit;
-    if (country == 0 || country->militaryUnitList44 == 0) {
+    if (country == 0 || country->militaryUnitList == 0) {
       continue;
     }
     unit = static_cast<TMilitaryUnit*>(cursor.Reset());
     while (cursor.More() != 0) {
-      const short source = unit->tileIndex06;
+      const short source = unit->tileIndex;
       Province* record;
       int adj;
       if (unit != skipUnit && source >= 0 && source < 0x180) {
         record = &g_pGlobalMapState->cityScoreTable[source];
-        for (adj = 0; adj < record->adjacentRegionCount08; ++adj) {
+        for (adj = 0; adj < record->adjacentRegionCount; ++adj) {
           const short dest = record->adjacentRegionIds[adj];
           short defender;
           if (dest < 0 || dest >= 0x180 || dest == skipDest) {
             continue;
           }
-          if (g_pGlobalMapState->cityScoreTable[dest].ownerNationCode00 ==
-                  record->ownerNationCode00 ||
+          if (g_pGlobalMapState->cityScoreTable[dest].ownerNationCode == record->ownerNationCode ||
               g_pGlobalMapState->cityScoreTable[dest].stationedUnitChain == 0) {
             continue;
           }
-          defender = g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(dest);
+          defender = g_pGlobalMapState->FindCountry(dest);
           if (defender < 0) {
             continue;
           }
@@ -518,7 +514,7 @@ void ForceWarBetween(short left, short right) {
 
 TZone* FindUnoccupiedMapZone() {
   TZone* candidate;
-  for (candidate = g_pMapActionContextListHead; candidate != 0; candidate = candidate->prev18) {
+  for (candidate = g_pMapActionContextListHead; candidate != 0; candidate = candidate->prevZone) {
     int occupied = 0;
     TShip* ship;
     for (ship = g_pNavyPrimaryOrderListHead; ship != 0; ship = ship->next) {
@@ -542,7 +538,7 @@ TTaskForce* CreateFrigateForce(TZone* zone, short nation, int shipCount, int ord
     TShip* ship = new TShip();
     ship->IShip(3, zone, nation, "navy-tactical");
   }
-  force = zone->CreateTaskForceFromNavyOrdersForNationIfEligible(nation);
+  force = zone->AssembleTaskForce(nation);
   if (force != 0) {
     force->SubmitOrders(orders, orderTarget);
   }
@@ -562,25 +558,25 @@ void ProbeNavyDeployTiles(TNavyBattle* battle, TTacticalUnit* unit, JsonArray* t
   if (unit == 0) {
     return;
   }
-  player = battle->players[unit->side20];
-  savedTile = unit->tileIndex8;
+  player = battle->players[unit->side];
+  savedTile = unit->tileIndex;
   savedReady = player->sideReadyFlag;
   savedCursor = player->cursorIndex;
-  savedSelected = battle->selectedUnit1c;
-  savedSide = battle->currentSideC;
-  savedLive = battle->battleLive10;
+  savedSelected = battle->selectedUnit;
+  savedSide = battle->currentSide;
+  savedLive = battle->battleLive;
   for (tile = 0; tile < battle->tacticalTileCount; ++tile) {
-    occupant = battle->tileGrid4[tile].occupant4;
+    occupant = battle->tileGrid[tile].occupant;
     battle->DeployUnit(unit, tile);
-    if (unit->tileIndex8 == tile) {
+    if (unit->tileIndex == tile) {
       tiles->Add(tile);
-      unit->tileIndex8 = savedTile;
-      battle->tileGrid4[tile].occupant4 = occupant;
+      unit->tileIndex = savedTile;
+      battle->tileGrid[tile].occupant = occupant;
       player->sideReadyFlag = savedReady;
       player->cursorIndex = savedCursor;
-      battle->selectedUnit1c = savedSelected;
-      battle->currentSideC = savedSide;
-      battle->battleLive10 = savedLive;
+      battle->selectedUnit = savedSelected;
+      battle->currentSide = savedSide;
+      battle->battleLive = savedLive;
     }
   }
 }
@@ -605,15 +601,15 @@ JSON_Value* CaptureNavyTacticalInit(TTaskForce* ourForce, TTaskForce* enemyForce
   enemyPlayer->secondaryList = new TList();
   battle->InitTacticalBattle(ourPlayer, enemyPlayer);
 
-  side0Unit = static_cast<TTacticalUnit*>(ourPlayer->unitList4->GetEntryByOrdinal(1));
-  side1Unit = static_cast<TTacticalUnit*>(enemyPlayer->unitList4->GetEntryByOrdinal(1));
+  side0Unit = static_cast<TTacticalUnit*>(ourPlayer->unitList->GetEntryByOrdinal(1));
+  side1Unit = static_cast<TTacticalUnit*>(enemyPlayer->unitList->GetEntryByOrdinal(1));
   ProbeNavyDeployTiles(battle, side0Unit, &side0Tiles);
   ProbeNavyDeployTiles(battle, side1Unit, &side1Tiles);
 
   snapshot.Set("column_count", battle->battlefieldColumnCount);
-  snapshot.Set("current_side", battle->currentSideC);
-  snapshot.Set("side0_nation", ourPlayer->nationIndex1C);
-  snapshot.Set("side1_nation", enemyPlayer->nationIndex1C);
+  snapshot.Set("current_side", battle->currentSide);
+  snapshot.Set("side0_nation", ourPlayer->nationIndex);
+  snapshot.Set("side1_nation", enemyPlayer->nationIndex);
   snapshot.Set("side0_selected", side0Unit != 0 ? static_cast<int>(side0Unit->selectedFlag) : 0);
   snapshot.Set("side1_selected", side1Unit != 0 ? static_cast<int>(side1Unit->selectedFlag) : 0);
   snapshot.Set("side0_tiles", side0Tiles.Release());
@@ -659,9 +655,9 @@ RuntimeActionResult RunMilitaryMaintenance(NativeTransition& transition) {
   TGreatPower* nation = ActiveNation();
   const NationSlot foreignNationSlot = nationSlot == 0 ? 1 : 0;
 
-  while (nation->militaryUnitList44->GetCount() != 0) {
+  while (nation->militaryUnitList->GetCount() != 0) {
     TMilitaryUnit* unit =
-        static_cast<TMilitaryUnit*>(nation->militaryUnitList44->GetEntryByOrdinal(1));
+        static_cast<TMilitaryUnit*>(nation->militaryUnitList->GetEntryByOrdinal(1));
     unit->Vaporize();
     unit->Free();
   }
@@ -686,8 +682,8 @@ RuntimeActionResult RunMilitaryMaintenance(NativeTransition& transition) {
   foreignSlot12->IShip(12, g_pMapActionContextListHead, foreignNationSlot,
                        "maintenance-foreign-slot12");
 
-  nation->treasuryValue10 = 10000;
-  nation->militaryExpenses960 = 0;
+  nation->treasuryValue = 10000;
+  nation->militaryExpenses = 0;
 
   JsonObject args;
   args.Set("nation", static_cast<int>(nationSlot));
@@ -736,7 +732,7 @@ RuntimeActionResult RunMilitaryPhaseShipsWithoutOrders(NativeTransition& transit
   // Deterministic CRT seed for retail-vs-recomp rand() parity in DoMilitary.
   srand(0x1234);
   g_pSimMgr->economicTurn = 6;
-  TZone* zone = g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(ActiveNationSlot());
+  TZone* zone = g_pActiveMapOrderContext->GetPortZone(ActiveNationSlot());
   if (zone == 0) {
     return RuntimeActionResult::Failure("the fixture has no active-nation port zone");
   }
@@ -770,7 +766,7 @@ RuntimeActionResult RunMilitaryPhaseNavalEncounterImpl(NativeTransition& transit
   }
   TZone* zone = 0;
   for (TZone* candidate = g_pMapActionContextListHead; candidate != 0;
-       candidate = candidate->prev18) {
+       candidate = candidate->prevZone) {
     bool occupied = false;
     for (TShip* ship = g_pNavyPrimaryOrderListHead; ship != 0; ship = ship->next) {
       if (ship->location == candidate) {
@@ -789,7 +785,7 @@ RuntimeActionResult RunMilitaryPhaseNavalEncounterImpl(NativeTransition& transit
 
   TShip* attackerShip = new TShip();
   attackerShip->IShip(attackerType, zone, activeNation, "military-encounter-attacker");
-  TTaskForce* attacker = zone->CreateTaskForceFromNavyOrdersForNationIfEligible(activeNation);
+  TTaskForce* attacker = zone->AssembleTaskForce(activeNation);
   if (attacker == 0) {
     return RuntimeActionResult::Failure("could not create the attacking task force");
   }
@@ -797,7 +793,7 @@ RuntimeActionResult RunMilitaryPhaseNavalEncounterImpl(NativeTransition& transit
 
   TShip* defenderShip = new TShip();
   defenderShip->IShip(defenderType, zone, hostileNation, "military-encounter-defender");
-  TTaskForce* defender = zone->CreateTaskForceFromNavyOrdersForNationIfEligible(hostileNation);
+  TTaskForce* defender = zone->AssembleTaskForce(hostileNation);
   if (defender == 0) {
     return RuntimeActionResult::Failure("could not create the defending task force");
   }
@@ -871,7 +867,7 @@ JSON_Value* CaptureProductionNavalSide(TTaskForce* force, TShip* ship, TAdmiral*
 
 JSON_Value* CaptureProductionNavalReportSide(const MapContextActionRecord* report, int sideIndex) {
   JsonArray ships;
-  for (int index = 0; index < report->childCount24a[sideIndex]; ++index) {
+  for (int index = 0; index < report->childCount[sideIndex]; ++index) {
     const MapOrderBattleSideChildRecord& child = report->sideChildRecords[sideIndex][index];
     JsonObject ship;
     ship.Set("type", static_cast<int>(child.resourceType));
@@ -903,7 +899,7 @@ RuntimeActionResult RunMilitaryPhaseNavalTierExhaustion(NativeTransition& transi
   attackerShip->IShip(3, zone, activeNation, "tier-exhaustion-attacker");
   attackerShip->strength = 100;
   attackerShip->experience = 0;
-  TTaskForce* attacker = zone->CreateTaskForceFromNavyOrdersForNationIfEligible(activeNation);
+  TTaskForce* attacker = zone->AssembleTaskForce(activeNation);
   if (attacker == 0) {
     return RuntimeActionResult::Failure("could not create the tier-exhaustion attacker");
   }
@@ -918,7 +914,7 @@ RuntimeActionResult RunMilitaryPhaseNavalTierExhaustion(NativeTransition& transi
   defenderShip->IShip(3, zone, hostileNation, "tier-exhaustion-defender");
   defenderShip->strength = 100;
   defenderShip->experience = 0;
-  TTaskForce* defender = zone->CreateTaskForceFromNavyOrdersForNationIfEligible(hostileNation);
+  TTaskForce* defender = zone->AssembleTaskForce(hostileNation);
   if (defender == 0) {
     return RuntimeActionResult::Failure("could not create the tier-exhaustion defender");
   }
@@ -1062,7 +1058,7 @@ RuntimeActionResult RunMilitaryPhaseLandCombat(NativeTransition& transition) {
     return RuntimeActionResult::Failure(
         "the loaded fixture has no adjacent enemy-garrisoned province");
   }
-  ForceWarBetween(unit->ownerNationSlot18, defender);
+  ForceWarBetween(unit->ownerNationSlot, defender);
   unit->SetOrders(kUnitOrderRedeploy, dest);
 
   JsonObject args;
@@ -1075,7 +1071,7 @@ RuntimeActionResult RunMilitaryPhaseLandCombat(NativeTransition& transition) {
   g_pMapContextActionManager->DoCombatMoves();
   TArmyBattle* battle = g_pMapContextActionManager->activeBattleView;
   int guard = 20000;
-  while (battle != 0 && battle->battleOutcome44 == kTacticalBattleInProgress) {
+  while (battle != 0 && battle->battleOutcome == kTacticalBattleInProgress) {
     if (guard-- <= 0) {
       return RuntimeActionResult::Failure("tactical auto did not terminate");
     }
@@ -1089,7 +1085,7 @@ RuntimeActionResult RunMilitaryPhaseLandInteractive(NativeTransition& transition
   // Same hostile redeploy as RunMilitaryPhaseLandCombat, but with the attacker
   // made the active nation and the real TArmyMgr::DoCombatMoves entry. The
   // battle is then pumped to the active nation's input, "Done" is posted via
-  // FinishTacticalActionAndPostNextMoveCommand, and the rest auto-resolves.
+  // FinishedMove, and the rest auto-resolves.
   srand(0x1234);
   ClearAllMilitaryOrders();
   TMilitaryUnit* unit = 0;
@@ -1099,9 +1095,9 @@ RuntimeActionResult RunMilitaryPhaseLandInteractive(NativeTransition& transition
     return RuntimeActionResult::Failure(
         "the loaded fixture has no adjacent enemy-garrisoned province");
   }
-  ForceWarBetween(unit->ownerNationSlot18, defender);
+  ForceWarBetween(unit->ownerNationSlot, defender);
   unit->SetOrders(kUnitOrderRedeploy, dest);
-  g_pSimMgr->activeNationSlot = unit->ownerNationSlot18;
+  g_pSimMgr->activeNationSlot = unit->ownerNationSlot;
 
   JsonObject args;
   RuntimeActionResult started = transition.Begin(args.Release());
@@ -1119,7 +1115,7 @@ RuntimeActionResult RunMilitaryPhaseLandInteractive(NativeTransition& transition
   if (!PumpArmyBattleToActiveNationInput(battle)) {
     return RuntimeActionResult::Failure("tactical battle did not reach active-nation input");
   }
-  battle->FinishTacticalActionAndPostNextMoveCommand();
+  battle->FinishedMove();
   if (!PumpArmyBattleToActiveNationInput(battle)) {
     return RuntimeActionResult::Failure("Done did not reach the next active-nation input");
   }
@@ -1132,7 +1128,7 @@ RuntimeActionResult RunMilitaryPhaseLandInteractive(NativeTransition& transition
 RuntimeActionResult RunMilitaryPhaseLandRetreat(NativeTransition& transition) {
   // Mirror of RunInteractiveArmyBattleRetreat through the production
   // TArmyMgr::DoCombatMoves entry: pump to the active nation's input, then
-  // order the retreat (fieldF=1 + stance profile 0 + turn pulse) and
+  // order the retreat (retreatOrdered=1 + stance profile 0 + turn pulse) and
   // auto-resolve to a decision.
   srand(0x1234);
   ClearAllMilitaryOrders();
@@ -1142,9 +1138,9 @@ RuntimeActionResult RunMilitaryPhaseLandRetreat(NativeTransition& transition) {
   if (!FindHostileRedeploy(&unit, &dest, &defender)) {
     return RuntimeActionResult::Failure("fixture has no hostile army redeploy");
   }
-  ForceWarBetween(unit->ownerNationSlot18, defender);
+  ForceWarBetween(unit->ownerNationSlot, defender);
   unit->SetOrders(kUnitOrderRedeploy, dest);
-  g_pSimMgr->activeNationSlot = unit->ownerNationSlot18;
+  g_pSimMgr->activeNationSlot = unit->ownerNationSlot;
 
   JsonObject args;
   RuntimeActionResult started = transition.Begin(args.Release());
@@ -1162,11 +1158,11 @@ RuntimeActionResult RunMilitaryPhaseLandRetreat(NativeTransition& transition) {
   if (!PumpArmyBattleToActiveNationInput(battle)) {
     return RuntimeActionResult::Failure("battle did not reach active-nation input");
   }
-  TArmyPlayer* player = static_cast<TArmyPlayer*>(battle->currentSideC == 0 ? battle->players[0]
-                                                                            : battle->players[1]);
-  player->fieldF = 1;
+  TArmyPlayer* player =
+      static_cast<TArmyPlayer*>(battle->currentSide == 0 ? battle->players[0] : battle->players[1]);
+  player->retreatOrdered = 1;
   player->notWatchedFlag = 1;
-  player->SelectAndApplyTacticalCursorModeProfile(0);
+  player->SelectStrategy(0);
   player->NextMove();
   if (!AutoArmyBattleToCommit(battle)) {
     return RuntimeActionResult::Failure("retreat did not terminate");
@@ -1241,7 +1237,7 @@ RuntimeActionResult RunAdvisoryMapMissionsCase16(NativeTransition& transition) {
     if (nation == 0 || nation->IsKindOf(RUNTIME_CLASS(TAutoGreatPower)) == 0) {
       continue;
     }
-    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(slot)) == 0) {
+    if (!g_pSimMgr->ReallyInTheGame(static_cast<short>(slot))) {
       continue;
     }
     found = 1;
@@ -1268,7 +1264,7 @@ RuntimeActionResult RunArmyMovementGiveOrders(NativeTransition& transition) {
     if (nation == 0 || nation->IsKindOf(RUNTIME_CLASS(TAutoGreatPower)) == 0) {
       continue;
     }
-    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(slot)) == 0) {
+    if (!g_pSimMgr->ReallyInTheGame(static_cast<short>(slot))) {
       continue;
     }
     found = 1;
@@ -1321,7 +1317,7 @@ RuntimeActionResult RunCombatMovesCreatesBattle(NativeTransition& transition) {
     return RuntimeActionResult::Failure(
         "the loaded fixture has no adjacent enemy-garrisoned province");
   }
-  ForceWarBetween(unit->ownerNationSlot18, defender);
+  ForceWarBetween(unit->ownerNationSlot, defender);
   unit->SetOrders(kUnitOrderRedeploy, dest);
 
   JsonObject args;
@@ -1359,7 +1355,7 @@ RuntimeActionResult RunAutoResolveLandBattle(NativeTransition& transition) {
     return RuntimeActionResult::Failure(
         "the loaded fixture has no adjacent enemy-garrisoned province");
   }
-  ForceWarBetween(unit->ownerNationSlot18, defender);
+  ForceWarBetween(unit->ownerNationSlot, defender);
   unit->SetOrders(kUnitOrderRedeploy, dest);
 
   started = transition.Begin(args.Release());
@@ -1378,7 +1374,7 @@ RuntimeActionResult RunAutoResolveLandBattle(NativeTransition& transition) {
   }
 
   guard = 20000;
-  while (battle->battleOutcome44 == kTacticalBattleInProgress) {
+  while (battle->battleOutcome == kTacticalBattleInProgress) {
     if (guard-- <= 0) {
       return RuntimeActionResult::Failure("tactical auto did not terminate");
     }
@@ -1403,9 +1399,9 @@ RuntimeActionResult RunInteractiveArmyBattleDone(NativeTransition& transition) {
     return RuntimeActionResult::Failure(
         "the loaded fixture has no adjacent enemy-garrisoned province");
   }
-  ForceWarBetween(unit->ownerNationSlot18, defender);
+  ForceWarBetween(unit->ownerNationSlot, defender);
   unit->SetOrders(kUnitOrderRedeploy, dest);
-  g_pSimMgr->activeNationSlot = unit->ownerNationSlot18;
+  g_pSimMgr->activeNationSlot = unit->ownerNationSlot;
   RuntimeActionResult started = transition.Begin(args.Release());
   if (!started.Succeeded()) {
     return started;
@@ -1425,7 +1421,7 @@ RuntimeActionResult RunInteractiveArmyBattleDone(NativeTransition& transition) {
     return RuntimeActionResult::Failure("tactical battle did not reach active-nation input");
   }
   snapshots.Add(CaptureArmyBattleSnapshot(battle));
-  battle->FinishTacticalActionAndPostNextMoveCommand();
+  battle->FinishedMove();
   if (!PumpArmyBattleToActiveNationInput(battle)) {
     return RuntimeActionResult::Failure("Done did not reach the next active-nation input");
   }
@@ -1459,9 +1455,9 @@ RuntimeActionResult RunInteractiveArmyBattleMove(NativeTransition& transition) {
     return RuntimeActionResult::Failure(
         "the loaded fixture has no adjacent enemy-garrisoned province");
   }
-  ForceWarBetween(unit->ownerNationSlot18, defender);
+  ForceWarBetween(unit->ownerNationSlot, defender);
   unit->SetOrders(kUnitOrderRedeploy, dest);
-  g_pSimMgr->activeNationSlot = unit->ownerNationSlot18;
+  g_pSimMgr->activeNationSlot = unit->ownerNationSlot;
   RuntimeActionResult started = transition.Begin(args.Release());
   if (!started.Succeeded()) {
     return started;
@@ -1481,21 +1477,21 @@ RuntimeActionResult RunInteractiveArmyBattleMove(NativeTransition& transition) {
     return RuntimeActionResult::Failure("tactical battle did not reach active-nation input");
   }
   snapshots.Add(CaptureArmyBattleSnapshot(battle));
-  while (!reactionStopped && battle->battleOutcome44 == kTacticalBattleInProgress &&
+  while (!reactionStopped && battle->battleOutcome == kTacticalBattleInProgress &&
          inputGuard-- > 0) {
     int target = -1;
     int bestDistance = 9999;
-    TTacticalUnit* moving = battle->selectedUnit1c;
+    TTacticalUnit* moving = battle->selectedUnit;
     for (tile = 0; tile < battle->tacticalTileCount; ++tile) {
       int enemyTile;
       int distance;
-      if (battle->tileMoveCostArray[tile] <= 0 || battle->tileGrid4[tile].occupant4 != 0) {
+      if (battle->tileMoveCostArray[tile] <= 0 || battle->tileGrid[tile].occupant != 0) {
         continue;
       }
       distance = 9999;
       for (enemyTile = 0; enemyTile < battle->tacticalTileCount; ++enemyTile) {
-        TTacticalUnit* occupant = battle->tileGrid4[enemyTile].occupant4;
-        if (occupant != 0 && occupant->side20 != moving->side20) {
+        TTacticalUnit* occupant = battle->tileGrid[enemyTile].occupant;
+        if (occupant != 0 && occupant->side != moving->side) {
           int candidate = ComputeHexTileDistanceFromIndices(tile, enemyTile);
           if (candidate < distance) {
             distance = candidate;
@@ -1511,10 +1507,10 @@ RuntimeActionResult RunInteractiveArmyBattleMove(NativeTransition& transition) {
       return RuntimeActionResult::Failure(
           "selected tactical unit did not reach a reaction-fire move target");
     }
-    battle->MoveTacticalUnitAndQueueEvent232AIfNoAdjacentReachableTarget(moving, target);
+    battle->MoveAndCycle(moving, target);
     targets.Add(target);
-    actuals.Add(moving->tileIndex8);
-    reactionStopped = moving->tileIndex8 != target;
+    actuals.Add(moving->tileIndex);
+    reactionStopped = moving->tileIndex != target;
     if (!PumpArmyBattleToActiveNationInput(battle)) {
       return RuntimeActionResult::Failure("Move did not reach the next active-nation input");
     }
@@ -1553,9 +1549,9 @@ RuntimeActionResult RunInteractiveArmyBattleAttack(NativeTransition& transition,
   if (!FindHostileRedeploy(&unit, &dest, &defender)) {
     return RuntimeActionResult::Failure("fixture has no hostile army redeploy");
   }
-  ForceWarBetween(unit->ownerNationSlot18, defender);
+  ForceWarBetween(unit->ownerNationSlot, defender);
   unit->SetOrders(kUnitOrderRedeploy, dest);
-  g_pSimMgr->activeNationSlot = defenderActive ? defender : unit->ownerNationSlot18;
+  g_pSimMgr->activeNationSlot = defenderActive ? defender : unit->ownerNationSlot;
   RuntimeActionResult started = transition.Begin(args.Release());
   if (!started.Succeeded()) {
     return started;
@@ -1574,11 +1570,11 @@ RuntimeActionResult RunInteractiveArmyBattleAttack(NativeTransition& transition,
     return RuntimeActionResult::Failure("battle did not reach active-nation input");
   }
   snapshots.Add(CaptureArmyBattleSnapshot(battle));
-  while (!attacked && battle->battleOutcome44 == kTacticalBattleInProgress && guard-- > 0) {
+  while (!attacked && battle->battleOutcome == kTacticalBattleInProgress && guard-- > 0) {
     int target = -1;
     int tile;
     for (tile = 0; tile < battle->tacticalTileCount; ++tile) {
-      if (battle->ComputeTacticalHoverCursorStateIndex(tile) == hoverState) {
+      if (battle->GetTileCursor(tile) == hoverState) {
         target = tile;
         break;
       }
@@ -1590,22 +1586,22 @@ RuntimeActionResult RunInteractiveArmyBattleAttack(NativeTransition& transition,
       actuals.Add(-1);
       attacked = 1;
     } else if (hoverState == 5) {
-      battle->FinishTacticalActionAndPostNextMoveCommand();
+      battle->FinishedMove();
       kinds.Add(0);
       targets.Add(-1);
       actuals.Add(-1);
     } else {
       int bestDistance = 9999;
-      TTacticalUnit* moving = battle->selectedUnit1c;
+      TTacticalUnit* moving = battle->selectedUnit;
       for (tile = 0; tile < battle->tacticalTileCount; ++tile) {
         int enemyTile;
         int distance = 9999;
-        if (battle->tileMoveCostArray[tile] <= 0 || battle->tileGrid4[tile].occupant4 != 0) {
+        if (battle->tileMoveCostArray[tile] <= 0 || battle->tileGrid[tile].occupant != 0) {
           continue;
         }
         for (enemyTile = 0; enemyTile < battle->tacticalTileCount; ++enemyTile) {
-          TTacticalUnit* occupant = battle->tileGrid4[enemyTile].occupant4;
-          if (occupant != 0 && occupant->side20 != moving->side20) {
+          TTacticalUnit* occupant = battle->tileGrid[enemyTile].occupant;
+          if (occupant != 0 && occupant->side != moving->side) {
             int candidate = ComputeHexTileDistanceFromIndices(tile, enemyTile);
             if (candidate < distance)
               distance = candidate;
@@ -1617,15 +1613,15 @@ RuntimeActionResult RunInteractiveArmyBattleAttack(NativeTransition& transition,
         }
       }
       if (target < 0) {
-        battle->FinishTacticalActionAndPostNextMoveCommand();
+        battle->FinishedMove();
         kinds.Add(0);
         targets.Add(-1);
         actuals.Add(-1);
       } else {
-        battle->MoveTacticalUnitAndQueueEvent232AIfNoAdjacentReachableTarget(moving, target);
+        battle->MoveAndCycle(moving, target);
         kinds.Add(1);
         targets.Add(target);
-        actuals.Add(moving->tileIndex8);
+        actuals.Add(moving->tileIndex);
       }
     }
     if (!PumpArmyBattleToActiveNationInput(battle)) {
@@ -1667,9 +1663,9 @@ RuntimeActionResult RunInteractiveArmyBattleRetreat(NativeTransition& transition
   if (!FindHostileRedeploy(&unit, &dest, &defender)) {
     return RuntimeActionResult::Failure("fixture has no hostile army redeploy");
   }
-  ForceWarBetween(unit->ownerNationSlot18, defender);
+  ForceWarBetween(unit->ownerNationSlot, defender);
   unit->SetOrders(kUnitOrderRedeploy, dest);
-  g_pSimMgr->activeNationSlot = unit->ownerNationSlot18;
+  g_pSimMgr->activeNationSlot = unit->ownerNationSlot;
   RuntimeActionResult started = transition.Begin(args.Release());
   if (!started.Succeeded())
     return started;
@@ -1686,11 +1682,11 @@ RuntimeActionResult RunInteractiveArmyBattleRetreat(NativeTransition& transition
     return RuntimeActionResult::Failure("battle did not reach active-nation input");
   }
   JSON_Value* initial = CaptureArmyBattleSnapshot(battle);
-  TArmyPlayer* player = static_cast<TArmyPlayer*>(battle->currentSideC == 0 ? battle->players[0]
-                                                                            : battle->players[1]);
-  player->fieldF = 1;
+  TArmyPlayer* player =
+      static_cast<TArmyPlayer*>(battle->currentSide == 0 ? battle->players[0] : battle->players[1]);
+  player->retreatOrdered = 1;
   player->notWatchedFlag = 1;
-  player->SelectAndApplyTacticalCursorModeProfile(0);
+  player->SelectStrategy(0);
   player->NextMove();
   if (!AutoArmyBattleToCommit(battle)) {
     JsonFreeValue(initial);
@@ -1727,8 +1723,8 @@ RuntimeActionResult RunCombatMovesResumesAfterBattle(NativeTransition& transitio
                                     &secondDefender)) {
     return RuntimeActionResult::Failure("the loaded fixture has no second distinct hostile stack");
   }
-  ForceWarBetween(firstUnit->ownerNationSlot18, firstDefender);
-  ForceWarBetween(secondUnit->ownerNationSlot18, secondDefender);
+  ForceWarBetween(firstUnit->ownerNationSlot, firstDefender);
+  ForceWarBetween(secondUnit->ownerNationSlot, secondDefender);
   firstUnit->SetOrders(kUnitOrderRedeploy, firstDest);
   secondUnit->SetOrders(kUnitOrderRedeploy, secondDest);
 
@@ -1783,7 +1779,7 @@ RuntimeActionResult RunCombatMovesBattleThenLaterMovement(NativeTransition& tran
     return RuntimeActionResult::Failure(
         "the loaded fixture has no later same-owner redeploy besides the hostile stack");
   }
-  ForceWarBetween(hostile->ownerNationSlot18, defender);
+  ForceWarBetween(hostile->ownerNationSlot, defender);
   hostile->SetOrders(kUnitOrderRedeploy, hostileDest);
 
   started = transition.Begin(args.Release());
@@ -1835,7 +1831,7 @@ RuntimeActionResult RunSecondTurnMilitaryCleanup(NativeTransition& transition) {
       TGreatPower* nation = g_apNationStates[slot];
       if (country != 0 && nation != 0 &&
           (country->encodedNationSlot < 100 || country->encodedNationSlot > 199)) {
-        nation->RefreshTrackedEntriesAndReplanAiDevelopment(0);
+        nation->ReassessMissions(0);
       }
     }
   }
@@ -1856,7 +1852,7 @@ static TAutoGreatPower* ConfigureAiNavalDevelopmentPressure(short* nationSlotOut
   for (short slot = 0; slot < 7; ++slot) {
     TGreatPower* nation = g_apNationStates[slot];
     if (nation != 0 && nation->IsKindOf(RUNTIME_CLASS(TAutoGreatPower)) != 0 &&
-        g_pSimMgr->ReallyInTheGame(slot) != 0) {
+        g_pSimMgr->ReallyInTheGame(slot)) {
       autoNation = static_cast<TAutoGreatPower*>(nation);
       nationSlot = slot;
       break;
@@ -1873,16 +1869,16 @@ static TAutoGreatPower* ConfigureAiNavalDevelopmentPressure(short* nationSlotOut
   CIterator iter(autoNation->missionQueue);
   for (TMission* mission = static_cast<TMission*>(iter.Reset()); iter.More();
        mission = static_cast<TMission*>(iter.Advance())) {
-    mission->flag10 = 1;
+    mission->onHold = 1;
   }
   TControlSeaZoneMission* navyMission = new TControlSeaZoneMission(g_pMapActionContextListHead);
-  navyMission->InitializeMissionWithNationIdAndResetPathMarker(nationSlot);
-  navyMission->navyState28 = 2;
+  navyMission->IMission(nationSlot);
+  navyMission->navyState = 2;
   navyMission->requiredShipEquipageByCategory[0] = 0.0f;
   navyMission->requiredShipEquipageByCategory[1] = 0.0f;
   navyMission->requiredShipEquipageByCategory[2] = 0.0f;
   navyMission->requiredShipEquipageByCategory[3] = 1000.0f;
-  navyMission->flag10 = 0;
+  navyMission->onHold = 0;
   autoNation->missionQueue->AddTail(navyMission);
   if (g_pMapActionContextListHead->primaryNeighbors.GetSize() != 0) {
     TShip* ship = new TShip();
@@ -1910,7 +1906,7 @@ RuntimeActionResult RunAiNavalIndustryDevelopment(NativeTransition& transition) 
     return started;
   }
 
-  autoNation->PlanAiDevelopmentActionsFromResourcePools(0);
+  autoNation->PlanDevelopment(0);
   return transition.Finish();
 }
 
@@ -1945,7 +1941,7 @@ static bool ConfigureDamagedHostileSeaMission(short* nationSlotOut) {
     if (nation == 0 || nation->IsKindOf(RUNTIME_CLASS(TAutoGreatPower)) == 0) {
       continue;
     }
-    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(slot)) == 0) {
+    if (!g_pSimMgr->ReallyInTheGame(static_cast<short>(slot))) {
       continue;
     }
     TAutoGreatPower* autoNation = static_cast<TAutoGreatPower*>(nation);
@@ -1971,14 +1967,14 @@ static bool ConfigureDamagedHostileSeaMission(short* nationSlotOut) {
       if (nation == 0 || nation->IsKindOf(RUNTIME_CLASS(TAutoGreatPower)) == 0) {
         continue;
       }
-      if (g_pSimMgr->ReallyInTheGame(static_cast<short>(slot)) == 0) {
+      if (!g_pSimMgr->ReallyInTheGame(static_cast<short>(slot))) {
         continue;
       }
       hostNation = nation;
       missionNation = static_cast<short>(slot);
       targetZone = g_pMapActionContextListHead;
       TControlSeaZoneMission* mission = new TControlSeaZoneMission(targetZone);
-      mission->InitializeMissionWithNationIdAndResetPathMarker(missionNation);
+      mission->IMission(missionNation);
       static_cast<TAutoGreatPower*>(nation)->missionQueue->AddTail(mission);
       break;
     }
@@ -2034,14 +2030,14 @@ RuntimeActionResult RunReassessControlSeaMissions(NativeTransition& transition) 
     if (nation == 0 || nation->IsKindOf(RUNTIME_CLASS(TAutoGreatPower)) == 0) {
       continue;
     }
-    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(slot)) == 0) {
+    if (!g_pSimMgr->ReallyInTheGame(static_cast<short>(slot))) {
       continue;
     }
     TAutoGreatPower* autoNation = static_cast<TAutoGreatPower*>(nation);
     CIterator iter(autoNation->missionQueue);
     for (TMission* mission = static_cast<TMission*>(iter.Reset()); iter.More();
          mission = static_cast<TMission*>(iter.Advance())) {
-      if (mission->IsNavyMission() != 0 && mission->IsHospitalMission() != 0) {
+      if (mission->IsNavyMission() && mission->IsHospitalMission()) {
         mission->Reassess();
       }
     }
@@ -2070,14 +2066,14 @@ RuntimeActionResult RunReassessControlSeaMissionsDamagedShip(NativeTransition& t
     if (nation == 0 || nation->IsKindOf(RUNTIME_CLASS(TAutoGreatPower)) == 0) {
       continue;
     }
-    if (g_pSimMgr->ReallyInTheGame(static_cast<short>(slot)) == 0) {
+    if (!g_pSimMgr->ReallyInTheGame(static_cast<short>(slot))) {
       continue;
     }
     TAutoGreatPower* autoNation = static_cast<TAutoGreatPower*>(nation);
     CIterator iter(autoNation->missionQueue);
     for (TMission* mission = static_cast<TMission*>(iter.Reset()); iter.More();
          mission = static_cast<TMission*>(iter.Advance())) {
-      if (mission->IsNavyMission() != 0 && mission->IsHospitalMission() != 0) {
+      if (mission->IsNavyMission() && mission->IsHospitalMission()) {
         mission->Reassess();
       }
     }
@@ -2107,17 +2103,17 @@ RuntimeActionResult RunRecomputeNationOrderPriorityMetrics(NativeTransition& tra
   RecomputeNationOrderPriorityMetrics();
 
   for (nation = 0; nation < 7; ++nation) {
-    queueDivergence.Add(FloatBits(g_afNationOrderQueueDivergence_006a3a88[nation]));
-    mobileScore.Add(FloatBits(g_afNationMobileUnitScore_006a3b88[nation]));
-    mobileDivergence.Add(FloatBits(g_afNationMobileUnitDivergence_006a3ae0[nation]));
-    combinedDivergence.Add(FloatBits(g_afNationCombinedUnitDivergence_006a3b50[nation]));
-    weightedMilitary.Add(FloatBits(g_afNationWeightedMilitaryOrderScore_006a3b20[nation]));
+    queueDivergence.Add(FloatBits(g_afNationOrderQueueDivergence[nation]));
+    mobileScore.Add(FloatBits(g_afNationMobileUnitScore[nation]));
+    mobileDivergence.Add(FloatBits(g_afNationMobileUnitDivergence[nation]));
+    combinedDivergence.Add(FloatBits(g_afNationCombinedUnitDivergence[nation]));
+    weightedMilitary.Add(FloatBits(g_afNationWeightedMilitaryOrderScore[nation]));
     TGreatPower* power = g_apNationStates[nation];
     if (power != 0 && power->IsKindOf(RUNTIME_CLASS(TAutoGreatPower)) != 0) {
       TAutoGreatPower* autoPower = static_cast<TAutoGreatPower*>(power);
       expansionPressure.Add(FloatBits(autoPower->expansionPressurePerCompatibleRegion));
       unitDivergence.Add(FloatBits(autoPower->averageUnitDivergencePerOwnedRegion));
-      missionPressure.Add(FloatBits(autoPower->activeMissionPressureAverageB6c));
+      missionPressure.Add(FloatBits(autoPower->activeMissionPressureAverage));
     } else {
       expansionPressure.Add(0U);
       unitDivergence.Add(0U);

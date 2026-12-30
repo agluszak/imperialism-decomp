@@ -7,19 +7,16 @@
 
 IMPLEMENT_DYNCREATE(TUpDownPictureButton, TPicture)
 
-// TUpDownPictureButton's ctor is defined inline in the header (marker there): the
-// original inlines it into every derived ctor.
-
 // FUNCTION: IMPERIALISM 0x00571600
 TUpDownPictureButton::~TUpDownPictureButton() {}
 
 // FUNCTION: IMPERIALISM 0x00571620
 void TUpDownPictureButton::HiliteState(unsigned char enabledState, bool refreshNow) {
-  if (enabledState != controlState64) {
-    controlState64 = enabledState;
-    SetPictureRsrcID(enabledState != 0 ? static_cast<short>(glyphBase84 + 1)
-                                                     : static_cast<short>(glyphBase84 - 1),
-                                   1);
+  if (enabledState != controlState) {
+    controlState = enabledState;
+    SetPictureRsrcID(enabledState != 0 ? static_cast<short>(glyphBase + 1)
+                                       : static_cast<short>(glyphBase - 1),
+                     1);
     if (refreshNow) {
       DrawImmediate();
     }
@@ -33,6 +30,6 @@ void TUpDownPictureButton::DrawImmediate() {
 
 // FUNCTION: IMPERIALISM 0x005716b0
 void TUpDownPictureButton::DoMouseCommand(CPoint& point, TToolboxEvent* event, CPoint origin) {
-  g_pSfxPlaybackSystem->PlaySoundEffect(timingWord92, 0, 1);
+  g_pSfxPlaybackSystem->PlaySoundEffect(clickSoundId, 0, 1);
   TControl::DoMouseCommand(point, event, origin);
 }

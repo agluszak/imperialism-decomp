@@ -1,12 +1,3 @@
-// TBlockadePortMission implementations.
-//
-// Real base is TControlSeaZoneMission (RTTI ancestry: TBlockadePortMission ->
-// TControlSeaZoneMission -> TNavyMission -> TMission -> TObject -> CObject).
-// CalculateImportance and RefreshMissionPortZoneContextForNation are NOT
-// overridden here -- they're inherited unchanged from TControlSeaZoneMission,
-// which owns their `// FUNCTION:` markers. Initialize here is a genuinely distinct
-// own override (RecomputeAndClearMissionScoreUsingPortZoneContextAverageVariantB).
-
 #include "game/tactical/TArmyPlayer.h"
 #include "game/nation/TAutoGreatPower.h"
 #include "game/map/TBlockadePortMission.h"
@@ -38,122 +29,101 @@ TBlockadePortMission::~TBlockadePortMission() {}
 
 // FUNCTION: IMPERIALISM 0x0053ab50
 TBlockadePortMission::TBlockadePortMission(TZone* context)
-    : TControlSeaZoneMission(context->primaryNeighbors[0]), portZoneContext3c(context) {
+    : TControlSeaZoneMission(context->primaryNeighbors[0]), portZoneContext(context) {
   context->AssertValid();
 }
 
 // FUNCTION: IMPERIALISM 0x0053ac60
 void TBlockadePortMission::WriteTo(TStream* stream) {
   TNavyMission::WriteTo(stream);
-  stream->WriteInteger(portZoneContext3c->GetContextOrdinalOrInvalid());
+  stream->WriteInteger(portZoneContext->GetContextOrdinalOrInvalid());
 }
 
 // FUNCTION: IMPERIALISM 0x0053aca0
 void TBlockadePortMission::ReadFrom(TStream* stream) {
   TNavyMission::ReadFrom(stream);
-  portZoneContext3c = FindMapActionContextByNodeId(stream->ReadInteger());
+  portZoneContext = FindMapActionContextByNodeId(stream->ReadInteger());
 }
 
 // FUNCTION: IMPERIALISM 0x0053ace0
 void TBlockadePortMission::Initialize() {
-  float score = static_cast<float>(missionTargetZone->ComputeMapActionContextNodeValueAverage());
-
-  for (TZone* zone = TZone::GetFirstPortZone(); zone != nullptr; zone = zone->GetNextPortZone()) {
-    TZone** ownerSlot = &zone->primaryNeighbors[0];
-    if (*ownerSlot == missionTargetZone) {
-      score *= (zone->GetPortZoneOwnerNationCodeFromMissionField48() == nationId04)
-                   ? g_PortZoneFriendlyMissionScoreMultiplier_0065AA10
-                   : g_PortZoneForeignMissionScoreMultiplier_0065AA18;
-    }
-  }
-
-  marker11 = 0;
-  importanceScore0c = score / g_fMissionScoreNormalizationDivisor;
+  TControlSeaZoneMission::Initialize();
 }
 
 // FUNCTION: IMPERIALISM 0x0053adf0
 TMission* TBlockadePortMission::GetReplacement() {
-  TAutoGreatPower* nation = static_cast<TAutoGreatPower*>(g_apNationStates[nationId04]);
+  TAutoGreatPower* nation = static_cast<TAutoGreatPower*>(g_apNationStates[nationId]);
   nation->AssertValid();
-  short ownerCode = portZoneContext3c->GetPortZoneOwnerNationCodeFromMissionField48();
+  short ownerCode = portZoneContext->GetPortOwnerNation();
   bool hasCoverage = nation->enemyFlags[ownerCode] != 0;
 
   if (!hasCoverage) {
-    short contextOrdinal = portZoneContext3c->GetContextOrdinalOrInvalid();
+    short contextOrdinal = portZoneContext->GetContextOrdinalOrInvalid();
     nation->SetZoneStatus(contextOrdinal, kMissionDesirabilityUnmarked);
-    return nullptr;
+    return NULL;
   }
 
-  if (resolvedPortZone != nullptr && resolvedPortZone->QueryPortZoneCapability() &&
-      !resolvedPortZone->QueryZoneCapabilityFlagD(nationId04)) {
-    resolvedPortZone = RefreshMissionPortZoneContextForNation();
+  if (resolvedPortZone != NULL && resolvedPortZone->IsPortZone() &&
+      !resolvedPortZone->IsFriendlyWith(nationId)) {
+    resolvedPortZone = PickAmassingZone();
   }
 
-  return (resolvedPortZone != nullptr) ? this : nullptr;
+  return (resolvedPortZone != NULL) ? this : NULL;
 }
 
 // FUNCTION: IMPERIALISM 0x0053ae90
-void TBlockadePortMission::SetStateByte8To2() {
-  state08 = 3;
+void TBlockadePortMission::ResetPriority() {
+  priority = 3;
 }
 
 // FUNCTION: IMPERIALISM 0x0053aeb0
 void TBlockadePortMission::CalculateNeeds() {
   TControlSeaZoneMission::CalculateNeeds();
 
-  const short* navyDistributionWeights = g_NavyOrderDistributionCategoryWeights_00697978;
+  const short* navyDistributionWeights = g_NavyOrderDistributionCategoryWeights;
 
-  float threatScore = g_Recompute_Nation_Order_LookupTable_0065A9E8;
-  if (portZoneContext3c->GetPortZoneOwnerNationCodeFromMissionField48() < 7) {
-    short targetNationCode = portZoneContext3c->GetPortZoneOwnerNationCodeFromMissionField48();
-    float vector[4] = {g_Recompute_Nation_Order_LookupTable_0065A9E8,
-                       g_Recompute_Nation_Order_LookupTable_0065A9E8,
-                       g_Recompute_Nation_Order_LookupTable_0065A9E8,
-                       g_Recompute_Nation_Order_LookupTable_0065A9E8};
-    for (TShip* node = TShip::GetFirst(); node != nullptr; node = node->next) {
+  float threatScore = 0.0f;
+  if (portZoneContext->GetPortOwnerNation() < kMajorNationCount) {
+    short targetNationCode = portZoneContext->GetPortOwnerNation();
+    float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (TShip* node = TShip::GetFirst(); node != NULL; node = node->next) {
       if (node->nation == targetNationCode && node->IsInHomePort() &&
           node->GetMaxStrength() <= node->strength) {
-        AccumulateNavyOrderCategoryVectorWithScale(node, vector, 1.0f);
+        AddShipToCategoryVector(node, vector, 1.0f);
       }
     }
-    threatScore = ComputeDistributionSimilarityScoreFromVectorAndReferenceProfile(
-        vector, navyDistributionWeights, 4);
+    threatScore = ScoreProfileMatch(vector, navyDistributionWeights, 4);
   } else {
-    for (int nation = 0; nation < 7; ++nation) {
-      if (g_apNationStates[nation] == nullptr) {
+    for (int nation = 0; nation < kMajorNationCount; ++nation) {
+      if (g_apNationStates[nation] == NULL) {
         continue;
       }
-      if (!g_pDiplomacyTurnStateManager->IsNationPairAtWar(nationId04, nation)) {
+      if (!g_pDiplomacyTurnStateManager->AreAtWar(nationId, nation)) {
         continue;
       }
-      short targetNationCode = portZoneContext3c->GetPortZoneOwnerNationCodeFromMissionField48();
-      float vector[4] = {g_Recompute_Nation_Order_LookupTable_0065A9E8,
-                         g_Recompute_Nation_Order_LookupTable_0065A9E8,
-                         g_Recompute_Nation_Order_LookupTable_0065A9E8,
-                         g_Recompute_Nation_Order_LookupTable_0065A9E8};
-      for (TShip* node = TShip::GetFirst(); node != nullptr; node = node->next) {
+      short targetNationCode = portZoneContext->GetPortOwnerNation();
+      float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+      for (TShip* node = TShip::GetFirst(); node != NULL; node = node->next) {
         if (node->nation == targetNationCode && node->IsInHomePort() &&
             node->GetMaxStrength() <= node->strength) {
-          AccumulateNavyOrderCategoryVectorWithScale(node, vector, 1.0f);
+          AddShipToCategoryVector(node, vector, 1.0f);
         }
       }
-      float score = ComputeDistributionSimilarityScoreFromVectorAndReferenceProfile(
-          vector, navyDistributionWeights, 4);
+      float score = ScoreProfileMatch(vector, navyDistributionWeights, 4);
       if (threatScore < score) {
         threatScore = score;
       }
     }
   }
 
-  float threatFloor = threatScore * g_BlockadePortMissionThreatScale_0065A904;
-  if (threatFloor <= g_BlockadePortMissionThreatFloor_0065A900) {
-    threatFloor = g_BlockadePortMissionThreatFloor_0065A900;
+  float threatFloor = threatScore * g_BlockadePortMissionThreatScale;
+  if (threatFloor <= g_BlockadePortMissionThreatFloor) {
+    threatFloor = g_BlockadePortMissionThreatFloor;
   }
 
-  const short* weights = &g_Populate_Beachhead_Mission_LookupTable_00697958[4];
+  const short* weights = &g_Populate_Beachhead_Mission_LookupTable[4];
   for (int i = 0; i < 4; ++i) {
-    float raised = static_cast<float>(weights[i] * threatFloor *
-                                      g_Recompute_Nation_Order_LookupTable_0065A9F8);
+    float raised = static_cast<float>(weights[i] * threatFloor * 0.01);
     if (requiredShipEquipageByCategory[i] < raised) {
       requiredShipEquipageByCategory[i] = raised;
     }
@@ -162,11 +132,10 @@ void TBlockadePortMission::CalculateNeeds() {
 
 // FUNCTION: IMPERIALISM 0x0053ba10
 bool TBlockadePortMission::Matches(eMissionType missionType, int key, TZone* zoneContext) const {
-  (void)key;
   return missionType == kMissionTypeBlockadePort && zoneContext == missionTargetZone;
 }
 
 // FUNCTION: IMPERIALISM 0x0053ba40
 void TBlockadePortMission::GiveActionOrders(TTaskForce* mapOrderEntry) {
-  mapOrderEntry->OrderBlockade(portZoneContext3c);
+  mapOrderEntry->OrderBlockade(portZoneContext);
 }

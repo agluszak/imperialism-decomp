@@ -1,5 +1,3 @@
-// TFocusAnimation scoped QuickDraw render/tick slice.
-
 #include "game/app/TFocusAnimation.h"
 
 #include "game/ui_core/TView.h"
@@ -56,7 +54,6 @@ void TFocusAnimation::IdleDraw() {
 
 // FUNCTION: IMPERIALISM 0x004a0250
 void TFocusAnimation::DrawNextFrame(POINT* unusedOffset) {
-  (void)unusedOffset;
   LoadFrameIntoBuffer();
   ClipAndPaste();
 }
@@ -86,7 +83,7 @@ void TFocusAnimation::ClipAndPaste() {
   SetQuickDrawStrokeColor(0xffffff);
 
   if (g_pActiveQuickDrawSurfaceContext->blitSurface.surfaceDib != 0) {
-    if (srcContext != nullptr && srcContext->blitSurface.surfaceDib != 0) {
+    if (srcContext != NULL && srcContext->blitSurface.surfaceDib != 0) {
       int sourceSurfaceHeight =
           srcContext->blitSurface.surfaceDib->m_pInfoHeader->bmiHeader.biHeight;
       if (sourceSurfaceHeight < 1) {

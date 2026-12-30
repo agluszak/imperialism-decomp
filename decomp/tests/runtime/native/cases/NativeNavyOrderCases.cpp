@@ -19,14 +19,14 @@ TZone* NationPortZone() {
   if (g_pActiveMapOrderContext == 0) {
     return 0;
   }
-  return g_pActiveMapOrderContext->FindFirstPortZoneContextByNation(ActiveNationSlot());
+  return g_pActiveMapOrderContext->GetPortZone(ActiveNationSlot());
 }
 
 int ZoneIndex(TZone* zone) {
   if (zone == 0) {
     return -1;
   }
-  return static_cast<int>(zone->contextOrdinal14);
+  return static_cast<int>(zone->contextOrdinal);
 }
 
 TShip* SpawnShip(short type, TZone* zone, const char* name) {
@@ -40,7 +40,7 @@ TTaskForce* CreateCommittedEvadeForce(TZone* zone) {
   SpawnShip(7, zone, "navy-cls2");
   SpawnShip(9, zone, "navy-cls0");
   SpawnShip(12, zone, "navy-cls3");
-  TTaskForce* force = zone->CreateTaskForceFromNavyOrdersForNationIfEligible(ActiveNationSlot());
+  TTaskForce* force = zone->AssembleTaskForce(ActiveNationSlot());
   if (force != 0) {
     force->defeated = 0;
     force->SubmitOrders(9, 0);
@@ -85,9 +85,9 @@ RuntimeActionResult RunNavyCreateForce(NativeTransition& transition) {
   if (!started.Succeeded()) {
     return started;
   }
-  TTaskForce* force = zone->CreateTaskForceFromNavyOrdersForNationIfEligible(ActiveNationSlot());
+  TTaskForce* force = zone->AssembleTaskForce(ActiveNationSlot());
   if (force == 0) {
-    return RuntimeActionResult::Failure("CreateTaskForceFromNavyOrdersForNationIfEligible returned null");
+    return RuntimeActionResult::Failure("AssembleTaskForce returned null");
   }
   force->defeated = 0;
   force->SubmitOrders(9, 0);
@@ -174,9 +174,9 @@ RuntimeActionResult RunNavySubmitOrder(NativeTransition& transition) {
   if (!started.Succeeded()) {
     return started;
   }
-  TTaskForce* force = zone->CreateTaskForceFromNavyOrdersForNationIfEligible(ActiveNationSlot());
+  TTaskForce* force = zone->AssembleTaskForce(ActiveNationSlot());
   if (force == 0) {
-    return RuntimeActionResult::Failure("CreateTaskForceFromNavyOrdersForNationIfEligible returned null");
+    return RuntimeActionResult::Failure("AssembleTaskForce returned null");
   }
   force->defeated = 0;
   force->SubmitOrders(9, 0);
@@ -218,7 +218,7 @@ RuntimeActionResult RunNavyZoneTarget(NativeTransition& transition) {
   if (force == 0) {
     return RuntimeActionResult::Failure("could not commit a task force");
   }
-  other = zone->prev18;
+  other = zone->prevZone;
   if (other == 0) {
     other = g_pMapActionContextListHead;
   }
@@ -243,9 +243,7 @@ RuntimeActionResult RunNavyZoneTarget(NativeTransition& transition) {
   result.Set("illegal", illegal);
   result.Set("actives", actives.Release());
   result.Set("child_types", childTypes.Release());
-  result.Set("distance",
-             static_cast<int>(
-                 zone->GetCachedMapActionContextDistanceOrRecompute(other)));
+  result.Set("distance", static_cast<int>(zone->GetDistanceTo(other)));
   result.Set("zone_ord", ZoneIndex(zone));
   result.Set("force_loc_ord", ZoneIndex(force->location));
   result.Set("other_ord", ZoneIndex(other));
@@ -267,7 +265,7 @@ RuntimeActionResult RunNavyProvinceTarget(NativeTransition& transition) {
   }
   province = 0;
   for (province = 0; province < 0x180; ++province) {
-    if (g_pGlobalMapState->cityScoreTable[province].ownerNationCode00 >= 0) {
+    if (g_pGlobalMapState->cityScoreTable[province].ownerNationCode >= 0) {
       break;
     }
   }
@@ -300,8 +298,8 @@ RuntimeActionResult RunNavySelectionCycling(NativeTransition& transition) {
     return started;
   }
   next = 0;
-  for (TZone* candidate = zone->prev18; candidate != 0; candidate = candidate->prev18) {
-    if (candidate->CanDisplayMapOrderEntryInCurrentContext(ActiveNationSlot(), 0) != 0) {
+  for (TZone* candidate = zone->prevZone; candidate != 0; candidate = candidate->prevZone) {
+    if (candidate->HasFreeShipsOfPlayer(ActiveNationSlot(), 0)) {
       next = candidate;
       break;
     }

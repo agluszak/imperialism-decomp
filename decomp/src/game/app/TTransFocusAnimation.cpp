@@ -1,5 +1,3 @@
-// TTransFocusAnimation vertical-slice implementations.
-
 #include "game/app/TTransFocusAnimation.h"
 
 #include "game/globals/global_types.h"
@@ -31,9 +29,9 @@ void TTransFocusAnimation::ITransFocusAnimation(TView* target, RECT* bounds, sho
   frameIndex = 0;
   ticksSinceFrameChange = 0;
 
-  RECT local_bounds = {0, 0, bounds->right - bounds->left, bounds->bottom - bounds->top};
-  g_pDisplayMgr->MakeNewGWorld(transientSurfaceContext, 8, local_bounds);
-  insetBitmapSurface = LoadBitmapResourceSurfaceAndRestoreQuickDrawContext(frameResourceBaseIdArg);
+  RECT surfaceBounds = {0, 0, bounds->right - bounds->left, bounds->bottom - bounds->top};
+  g_pDisplayMgr->MakeNewGWorld(transientSurfaceContext, 8, surfaceBounds);
+  insetBitmapSurface = LoadBitmapSurface(frameResourceBaseIdArg);
 }
 
 // FUNCTION: IMPERIALISM 0x004a0570
@@ -44,7 +42,7 @@ void TTransFocusAnimation::Free() {
   if (insetBitmapSurface != 0) {
     g_pDisplayMgr->RemoveGWorld(insetBitmapSurface);
   }
-  if (this != nullptr) {
+  if (this != NULL) {
     delete this;
   }
 }
@@ -105,7 +103,7 @@ void TTransFocusAnimation::IdleDraw() {
 
 // FUNCTION: IMPERIALISM 0x004a0810
 void TTransFocusAnimation::DrawNextFrame(POINT* offset) {
-  short width = screenRect.right - screenRect.left;
+  short width = static_cast<short>(screenRect.right - screenRect.left);
   int height = screenRect.bottom - screenRect.top;
 
   RECT destinationRect;

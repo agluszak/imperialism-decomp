@@ -1,5 +1,3 @@
-// TDefendProvinceMission implementations.
-
 #include "game/military/TDefendProvinceMission.h"
 #include "game/nation/TAutoGreatPower.h"
 #include "game/military_ui/TDiplomacyMgr.h"
@@ -22,7 +20,7 @@ IMPLEMENT_SERIAL(TDefendProvinceMission, TArmyMission, 1)
 
 // FUNCTION: IMPERIALISM 0x00535770
 void TDefendProvinceMission::GiveOrders() {
-  PropagateTargetTileToLinkedUnitsIfDifferent(presentLocation);
+  SetTargetTileForStack(presentLocation);
 }
 
 // FUNCTION: IMPERIALISM 0x00535790
@@ -40,30 +38,29 @@ bool TDefendProvinceMission::IsANoBrainer() const {
 TDefendProvinceMission::~TDefendProvinceMission() {}
 
 // FUNCTION: IMPERIALISM 0x005359e0
-bool IsMapTileCompatibleWithCurrentTerrainOrActionContext(int tileIndex) {
+bool IsTileCompatible(int tileIndex) {
   Province& record = g_pGlobalMapState->cityScoreTable[tileIndex];
-  signed char primaryOwner = record.ownerNationCode00;
+  signed char primaryOwner = record.ownerNationCode;
   if (g_apTerrainTypeDescriptorTable[primaryOwner]->GetCapitolProvince() == tileIndex) {
     return true;
   }
 
-  for (int i = record.adjacentRegionCount08 - 1; i >= 0; --i) {
+  for (int i = record.adjacentRegionCount - 1; i >= 0; --i) {
     short neighborTile = record.adjacentRegionIds[i];
-    signed char neighborOwner = g_pGlobalMapState->cityScoreTable[neighborTile].ownerNationCode00;
+    signed char neighborOwner = g_pGlobalMapState->cityScoreTable[neighborTile].ownerNationCode;
     if (neighborOwner < 7 && neighborOwner != primaryOwner) {
       return true;
     }
   }
 
   TZone* zone = g_pMapActionContextListHead;
-  if (zone == nullptr) {
+  if (zone == NULL) {
     return false;
   }
-  unsigned char excludeOwnerMask = static_cast<unsigned char>((1 << (primaryOwner & 0x1f)) ^ 0x7f);
-  while ((zone->nationKeyMask & excludeOwnerMask) == 0 ||
-         !zone->ContainsCityStatePointerInZoneArrayByCityIndex(static_cast<short>(tileIndex))) {
-    zone = zone->prev18;
-    if (zone == nullptr) {
+  unsigned char excludeOwnerMask = (1 << (primaryOwner & 0x1f)) ^ 0x7f;
+  while ((zone->nationKeyMask & excludeOwnerMask) == 0 || !zone->ContainsProvince(tileIndex)) {
+    zone = zone->prevZone;
+    if (zone == NULL) {
       return false;
     }
   }
@@ -71,11 +68,11 @@ bool IsMapTileCompatibleWithCurrentTerrainOrActionContext(int tileIndex) {
 }
 
 // FUNCTION: IMPERIALISM 0x0053c950
-void TDefendProvinceMission::PropagateTargetTileToLinkedUnitsIfDifferent(short newTile) {
+void TDefendProvinceMission::SetTargetTileForStack(short newTile) {
   CIterator iter(orderList);
   for (void* item = iter.Reset(); iter.More(); item = iter.Advance()) {
     TMilitaryUnit* unit = static_cast<TMilitaryUnit*>(item);
-    if (unit->tileIndex06 != newTile) {
+    if (unit->tileIndex != newTile) {
       unit->SetOrders(kUnitOrderRedeploy, newTile);
     }
   }
@@ -85,22 +82,21 @@ namespace {
 
 inline float NormalizeFiveComponentPriorityVector(const float* vector, float sum,
                                                   const short* lookupTable) {
-  if (sum == g_Recompute_Nation_Order_LookupTable_0065A9F0) {
-    return g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  if (sum == 0.0) {
+    return 0.0f;
   }
 
-  float accum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  float accum = 0.0f;
   for (int componentIndex = 0; componentIndex < 5; ++componentIndex) {
-    float diff = vector[componentIndex] / sum - static_cast<short>(lookupTable[componentIndex]) *
-                                                    g_Recompute_Nation_Order_LookupTable_0065A9F8;
-    if (diff <= g_Recompute_Nation_Order_LookupTable_0065A9F0) {
+    float diff =
+        vector[componentIndex] / sum - static_cast<short>(lookupTable[componentIndex]) * 0.01;
+    if (diff <= 0.0) {
       diff = -diff;
     }
     accum += diff;
   }
 
-  return sum * (g_Recompute_Nation_Order_LookupTable_0065AA08 -
-                accum * g_Recompute_Nation_Order_LookupTable_0065AA00);
+  return sum * (1.0 - accum * 0.5);
 }
 
 } // namespace
@@ -108,44 +104,43 @@ inline float NormalizeFiveComponentPriorityVector(const float* vector, float sum
 // FUNCTION: IMPERIALISM 0x0053e6e0
 float TDefendProvinceMission::ComputeCrossNationSupportVectorScore(int nodeContext) {
   float vector[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-  int remainingBudgetByNation[7];
+  int remainingBudgetByNation[kMajorNationCount];
 
   float unitOrderWeight = static_cast<float>(
       g_pGlobalMapState->GetProvinceUnitOrderWeight(static_cast<short>(nodeContext)));
 
   Province* sourceRecord = &g_pGlobalMapState->cityScoreTable[nodeContext];
-  int sourceNation = static_cast<int>(sourceRecord->ownerNationCode00);
+  int sourceNation = sourceRecord->ownerNationCode;
 
-  for (int nationIndex = 0; nationIndex < 7; ++nationIndex) {
+  for (int nationIndex = 0; nationIndex < kMajorNationCount; ++nationIndex) {
     short navyBudget =
         g_pNavyOrderManager->GetInvasionCapacity(static_cast<short>(nationIndex), sourceRecord, 0);
     remainingBudgetByNation[nationIndex] = static_cast<int>(navyBudget);
   }
 
-  int regionIndex = 0;
-  do {
+  for (int regionIndex = 0; regionIndex < kProvinceCount; ++regionIndex) {
     short candidateNation =
-        static_cast<short>(g_pGlobalMapState->cityScoreTable[regionIndex].ownerNationCode00);
-    if (candidateNation < 7) {
-      int candidateNationIndex = static_cast<int>(candidateNation);
+        static_cast<short>(g_pGlobalMapState->cityScoreTable[regionIndex].ownerNationCode);
+    if (candidateNation < kMajorNationCount) {
+      int candidateNationIndex = candidateNation;
       if (candidateNationIndex != sourceNation &&
-          g_pDiplomacyTurnStateManager->IsNationPairAtWar(candidateNation, sourceNation)) {
-        if (g_pGlobalMapState->IsProvinceAdjacentTo(nodeContext, regionIndex) != 0) {
-          short checkedRegion = static_cast<short>(regionIndex);
+          g_pDiplomacyTurnStateManager->AreAtWar(candidateNation, sourceNation)) {
+        if (g_pGlobalMapState->IsProvinceAdjacentTo(nodeContext, regionIndex)) {
+          short checkedRegion = regionIndex;
           TMilitaryUnit* unit = 0;
-          if (checkedRegion >= 0 && checkedRegion < 0x180) {
+          if (checkedRegion >= 0 && checkedRegion < kProvinceCount) {
             unit = g_pGlobalMapState->cityScoreTable[checkedRegion].stationedUnitChain;
           }
           for (; unit != 0; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
             if (unit->GetCategory() != EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
-              AccumulateUnitOrderPriorityVectorContribution(unit, vector, 1.0f, unitOrderWeight);
+              AddUnitToPriorityVector(unit, vector, 1.0f, unitOrderWeight);
             }
           }
         } else if (remainingBudgetByNation[candidateNationIndex] > 0 &&
-                   g_pGlobalMapState->HasPortInProvince(regionIndex) != 0) {
-          short checkedRegion = static_cast<short>(regionIndex);
+                   g_pGlobalMapState->HasPortInProvince(regionIndex)) {
+          short checkedRegion = regionIndex;
           TMilitaryUnit* unit = 0;
-          if (checkedRegion >= 0 && checkedRegion < 0x180) {
+          if (checkedRegion >= 0 && checkedRegion < kProvinceCount) {
             unit = g_pGlobalMapState->cityScoreTable[checkedRegion].stationedUnitChain;
           }
           for (; unit != 0; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
@@ -153,7 +148,7 @@ float TDefendProvinceMission::ComputeCrossNationSupportVectorScore(int nodeConte
             if (unit->GetCategory() != EncodeArmyUnitCategory(kArmyUnitCategoryMilitia)) {
               int remainingBudget = remainingBudgetByNation[candidateNationIndex];
               if (costPoints < remainingBudget) {
-                AccumulateUnitOrderPriorityVectorContribution(unit, vector, 1.0f, unitOrderWeight);
+                AddUnitToPriorityVector(unit, vector, 1.0f, unitOrderWeight);
                 remainingBudgetByNation[candidateNationIndex] = remainingBudget - costPoints;
               }
             }
@@ -161,16 +156,15 @@ float TDefendProvinceMission::ComputeCrossNationSupportVectorScore(int nodeConte
         }
       }
     }
-    ++regionIndex;
-  } while (regionIndex < 0x180);
+  }
 
-  float sum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  float sum = 0.0f;
   for (int componentIndex = 0; componentIndex < 5; ++componentIndex) {
     sum += vector[componentIndex];
   }
 
-  int lookupGroup = (sourceRecord->fortLevel03 > 0) ? 2 : 1;
-  const short* lookupTable = g_awTacticalCompositionReferenceProfiles_00697870 + lookupGroup * 5;
+  int lookupGroup = (sourceRecord->fortLevel > 0) ? 2 : 1;
+  const short* lookupTable = g_awTacticalCompositionReferenceProfiles + lookupGroup * 5;
   return NormalizeFiveComponentPriorityVector(vector, sum, lookupTable);
 }
 
@@ -181,33 +175,30 @@ float TDefendProvinceMission::ComputeLocalSupportVectorScore(int nodeContext) {
   short unitOrderWeight =
       g_pGlobalMapState->GetProvinceUnitOrderWeight(static_cast<short>(nodeContext));
 
-  short regionIndex = static_cast<short>(nodeContext);
+  short regionIndex = nodeContext;
   TMilitaryUnit* unit = 0;
-  if (regionIndex >= 0 && regionIndex < 0x180) {
+  if (regionIndex >= 0 && regionIndex < kProvinceCount) {
     unit = g_pGlobalMapState->cityScoreTable[regionIndex].stationedUnitChain;
   }
   for (; unit != 0; unit = static_cast<TMilitaryUnit*>(unit->nextAtLocation)) {
-    AccumulateUnitOrderPriorityVectorContribution(unit, vector, 1.0f,
-                                                  static_cast<float>(unitOrderWeight));
+    AddUnitToPriorityVector(unit, vector, 1.0f, static_cast<float>(unitOrderWeight));
   }
 
-  float sum = g_Recompute_Nation_Order_LookupTable_0065A9E8;
+  float sum = 0.0f;
   for (int componentIndex = 0; componentIndex < 5; ++componentIndex) {
     sum += vector[componentIndex];
   }
 
   return NormalizeFiveComponentPriorityVector(vector, sum,
-                                              g_awTacticalCompositionReferenceProfiles_00697870);
+                                              g_awTacticalCompositionReferenceProfiles);
 }
 
-// Node-key constructor: delegates to TArmyMission(nodeKey) and stamps this class's
-// vtable. Inlined into the mission factory (TMission::CreateMission,
-// case 3 without a zone); has no standalone address of its own.
+// Inlined into TMission::CreateMission; no standalone address.
 
 // FUNCTION: IMPERIALISM 0x0053ebe0
 void TDefendProvinceMission::Free() {
   // See TAttackProvinceMission::Free: the tail AI state block is TAutoGreatPower-only.
-  TAutoGreatPower* nationState = static_cast<TAutoGreatPower*>(g_apNationStates[nationId04]);
+  TAutoGreatPower* nationState = static_cast<TAutoGreatPower*>(g_apNationStates[nationId]);
   nationState->AssertValid();
 
   nationState->SetProvinceStatus(presentLocation, kMissionDesirabilityUnmarked);
@@ -215,34 +206,34 @@ void TDefendProvinceMission::Free() {
   CIterator iter(orderList);
   void* current = iter.Reset();
   while (iter.More()) {
-    static_cast<TMilitaryUnit*>(current)->ownerMission = nullptr;
+    static_cast<TMilitaryUnit*>(current)->ownerMission = NULL;
     current = iter.Advance();
   }
 
   orderList->RemoveAll();
-  if (orderList != nullptr) {
-    orderList->FreePayloadsAndDestroy();
+  if (orderList != NULL) {
+    orderList->FreeList();
   }
-  orderList = nullptr;
+  orderList = NULL;
 
-  if (this != nullptr) {
+  if (this != NULL) {
     delete this;
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0053eca0
-float TDefendProvinceMission::ComputePresentLocationCrossNationSupportScore() {
+float TDefendProvinceMission::AssessImmediateThreat() {
   return ComputeCrossNationSupportVectorScore(presentLocation);
 }
 
 // FUNCTION: IMPERIALISM 0x0053ecc0
-void TDefendProvinceMission::SetStateByte8To2() {
-  TGreatPower* nation = g_apNationStates[nationId04];
+void TDefendProvinceMission::ResetPriority() {
+  TGreatPower* nation = g_apNationStates[nationId];
   short val = nation->GetCapitolProvince();
   if (val == presentLocation) {
-    state08 = 0;
+    priority = 0;
   } else {
-    state08 = 2;
+    priority = 2;
   }
 }
 
@@ -251,101 +242,97 @@ void TDefendProvinceMission::CalculateImportance() {
   int tileIndex = presentLocation;
   const Province& cityRecord = g_pGlobalMapState->cityScoreTable[tileIndex];
 
-  float local_8 = static_cast<float>(cityRecord.cityScoreValue);
-  int adjacentCount = static_cast<int>(cityRecord.adjacentRegionCount08);
-  int local_c = 0;
+  float score = static_cast<float>(cityRecord.cityScoreValue);
+  int adjacentCount = cityRecord.adjacentRegionCount;
+  int ownedNeighborCount = 0;
 
   if (adjacentCount > 0) {
     const short* adjArray = cityRecord.adjacentRegionIds;
     for (int i = 0; i < adjacentCount; ++i) {
       short adjTileIndex = adjArray[i];
-      short tileOwnerNationCode =
-          g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(adjTileIndex);
-      if (nationId04 == tileOwnerNationCode) {
-        local_c++;
+      short tileOwnerNationCode = g_pGlobalMapState->FindCountry(adjTileIndex);
+      if (nationId == tileOwnerNationCode) {
+        ownedNeighborCount++;
       }
     }
 
-    local_8 = (static_cast<float>(local_c) / static_cast<float>(adjacentCount) -
-               static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9E0)) *
-              local_8;
+    score = (static_cast<float>(ownedNeighborCount) / static_cast<float>(adjacentCount) -
+             static_cast<float>((-1.0))) *
+            score;
   }
 
-  importanceScore0c = local_8 / g_fMissionScoreNormalizationDivisor;
+  importanceScore = score / g_fMissionScoreNormalizationDivisor;
 }
 
 // FUNCTION: IMPERIALISM 0x0053edf0
 void TDefendProvinceMission::CalculateNeeds() {
   // These AI pressure scores live in TAutoGreatPower's derived-only tail.
-  TAutoGreatPower* nationState = static_cast<TAutoGreatPower*>(g_apNationStates[nationId04]);
+  TAutoGreatPower* nationState = static_cast<TAutoGreatPower*>(g_apNationStates[nationId]);
   nationState->AssertValid();
 
-  float fStack_c = nationState->averageUnitDivergencePerOwnedRegion;
+  float pressure = nationState->averageUnitDivergencePerOwnedRegion;
 
-  if (fStack_c <= static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F0)) {
-    fStack_c = g_MissionPositiveFallback_0065A9B8;
+  if (pressure <= static_cast<float>(0.0)) {
+    pressure = g_MissionPositiveFallback;
   }
 
-  bool compat = IsMapTileCompatibleWithCurrentTerrainOrActionContext(presentLocation);
+  bool compat = IsTileCompatible(presentLocation);
 
   if (!compat) {
-    unsigned char bVar8;
-    if (g_pTechMgr->abilityActiveRows[nationId04].abilityActiveById[0x10] == 0) {
-      bVar8 = (g_pTechMgr->abilityActiveRows[nationId04].abilityActiveById[8] != 0) ? 8 : 0;
+    unsigned char unitTier;
+    if (g_pTechMgr->abilityActiveRows[nationId].abilityActiveById[16] == 0) {
+      unitTier = (g_pTechMgr->abilityActiveRows[nationId].abilityActiveById[8] != 0) ? 8 : 0;
     } else {
-      bVar8 = 0x10;
+      unitTier = 0x10;
     }
 
     int i;
     int sumCosts = 0;
     for (i = 0; i < 5; ++i) {
-      sumCosts += TMilitaryUnit::GetTypeAttribute(bVar8, static_cast<short>(i));
+      sumCosts += TMilitaryUnit::GetTypeAttribute(unitTier, static_cast<short>(i));
     }
 
     for (i = 0; i < 5; ++i) {
-      short cost = TMilitaryUnit::GetTypeAttribute(bVar8, static_cast<short>(i));
+      short cost = TMilitaryUnit::GetTypeAttribute(unitTier, static_cast<short>(i));
       requiredEquipageByClass[i] =
-          (static_cast<float>(cost) * fStack_c) / static_cast<float>(sumCosts);
+          (static_cast<float>(cost) * pressure) / static_cast<float>(sumCosts);
     }
     return;
   }
 
-  bool hasWar = g_pDiplomacyTurnStateManager->HasAnyWarRelationForNation(nationId04);
-  float unaff_EBX = nationState->expansionPressurePerCompatibleRegion + fStack_c;
+  bool hasWar = g_pDiplomacyTurnStateManager->IsAtWarWithAnybody(nationId);
+  float requiredStrength = nationState->expansionPressurePerCompatibleRegion + pressure;
 
   if (hasWar) {
     float crossScore = ComputeCrossNationSupportVectorScore(presentLocation);
-    float factor = g_DefendProvinceMissionCrossSupportFloorScale_0065A8F8;
-    if (unaff_EBX < crossScore * factor) {
-      unaff_EBX = crossScore * factor;
+    float factor = g_DefendProvinceMissionCrossSupportFloorScale;
+    if (requiredStrength < crossScore * factor) {
+      requiredStrength = crossScore * factor;
     }
   }
 
-  signed char fortLevel = g_pGlobalMapState->cityScoreTable[presentLocation].fortLevel03;
+  signed char fortLevel = g_pGlobalMapState->cityScoreTable[presentLocation].fortLevel;
   int offset = (fortLevel < 1) ? 0 : 15;
-  short* psVar5 = g_awTacticalCompositionReferenceProfiles_00697870 + offset;
+  short* referenceProfile = g_awTacticalCompositionReferenceProfiles + offset;
 
   for (int j = 0; j < 5; ++j) {
-    short val = psVar5[j];
-    requiredEquipageByClass[j] = static_cast<float>(val) * unaff_EBX *
-                                 static_cast<float>(g_Recompute_Nation_Order_LookupTable_0065A9F8);
+    short val = referenceProfile[j];
+    requiredEquipageByClass[j] = static_cast<float>(val * requiredStrength * 0.01);
   }
 }
 
 // FUNCTION: IMPERIALISM 0x0053eff0
 void TDefendProvinceMission::Initialize() {
-  marker11 = 0;
+  requiredForces = 0;
 }
 
 // FUNCTION: IMPERIALISM 0x0053f010
 bool TDefendProvinceMission::Matches(eMissionType missionType, int key, TZone* zoneContext) const {
-  (void)zoneContext;
   return missionType == kMissionTypeDefendProvince && key == static_cast<int>(presentLocation);
 }
 
 // FUNCTION: IMPERIALISM 0x0053f040
 TMission* TDefendProvinceMission::GetReplacement() {
-  short tileOwnerNationCode =
-      g_pGlobalMapState->ResolveTileOwnerNationCodeNormalized(presentLocation);
-  return (tileOwnerNationCode == nationId04) ? this : nullptr;
+  short tileOwnerNationCode = g_pGlobalMapState->FindCountry(presentLocation);
+  return (tileOwnerNationCode == nationId) ? this : NULL;
 }

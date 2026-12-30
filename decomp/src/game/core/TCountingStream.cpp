@@ -2,9 +2,6 @@
 
 IMPLEMENT_DYNCREATE(TCountingStream, TStream)
 
-// ReadBytes (slot 0x3c, 0x00488b40) is inherited unchanged from TStream;
-// TCountingStream only overrides the byte-counting write path (WriteBytes).
-
 // FUNCTION: IMPERIALISM 0x00489410
 TCountingStream::TCountingStream() {
   this->maxExtentOrLimit = 0;
@@ -12,7 +9,7 @@ TCountingStream::TCountingStream() {
 }
 
 // FUNCTION: IMPERIALISM 0x00489490
-void TCountingStream::PrepareForUse() {}
+void TCountingStream::ICountingStream() {}
 
 // FUNCTION: IMPERIALISM 0x004894b0
 int TCountingStream::GetPosition() {
@@ -44,9 +41,8 @@ void TCountingStream::SetLength(int position) {
 
 // FUNCTION: IMPERIALISM 0x00489550
 void TCountingStream::WriteBytes(const void* data, int length) {
-  (void)data;
-  this->positionOrByteCount += length;
-  if (this->positionOrByteCount > this->maxExtentOrLimit) {
-    this->maxExtentOrLimit = this->positionOrByteCount;
+  positionOrByteCount += length;
+  if (positionOrByteCount > maxExtentOrLimit) {
+    maxExtentOrLimit = positionOrByteCount;
   }
 }
