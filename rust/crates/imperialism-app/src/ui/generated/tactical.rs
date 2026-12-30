@@ -53,7 +53,7 @@ pub fn tactical_3800() -> impl Scene {
                         --
                         @retail_node(fourcc!("auto"), 2, 412, 50, 62)
                         Button
-                        @retail_pressed_overlay(3798)
+                        @retail_picture(3798)
                         --
                         @retail_node(fourcc!("tpic"), 2, 356, 50, 50)
                         @retail_picture(3870)

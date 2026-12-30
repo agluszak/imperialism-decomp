@@ -601,14 +601,14 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
     SetQuickDrawStrokeColor(0xffffff);
   }
 
-  // Strength/ammo indicator bars for the occupant.
+  // Strength and morale bars at the bottom of the occupied tile.
   if (occupant != 0) {
     int barMidX = tileWidthPx / 2 + paintLeft;
     RECT barRect;
     barRect.left = barMidX - 9;
     barRect.right = barMidX + 0xb;
-    barRect.top = y - 4;
-    barRect.bottom = y - 1;
+    barRect.top = tileScreenRect.bottom - 4;
+    barRect.bottom = tileScreenRect.bottom - 1;
     SetQuickDrawFillColor(0);
     FillContextRect(&barRect);
     g_pViewMgr->SetForeColor(0x33);
@@ -624,8 +624,9 @@ void TTacArmyView::DrawTile(TacticalTileIndex tileIndex, RECT* clipRect) {
     barRect.right = barRect.left + (static_cast<TArmyTacUnit*>(occupant)->morale + 0x18) / 25;
     FillContextRect(&barRect);
 
-    short tierOffset = g_pGlobalMapState->GetFortFlagOffset(0);
-    RECT flagSrc = {0, tierOffset, 6, tierOffset + 9};
+    short flagX =
+        g_pGlobalMapState->GetFortFlagOffset(static_cast<short>(occupant->ownerNationIndex));
+    RECT flagSrc = {flagX, 0, flagX + 9, 6};
     RECT flagDst = {barRect.left - 0xc, barRect.bottom - 6, barRect.left - 3, barRect.bottom};
     OffsetRectForSurfaceDibFlip(g_pActiveQuickDrawSurfaceContext, &flagDst);
     SetQuickDrawFillColor(0);

@@ -799,6 +799,36 @@ fn hover_actions_map_to_retail_turn_event_cursor_ids() {
 }
 
 #[test]
+fn deployed_units_show_their_own_flag_and_bars_at_their_feet() {
+    let mut app = test_app(deployed_battle());
+    app.update();
+    let mut units = app.world_mut().query::<(&LandBattleUnit, &Children)>();
+    let world = app.world();
+    let battle = world.resource::<GameSession>().game.army_battle().unwrap();
+    let mut sides = [false; 2];
+    for (parts, children) in units.iter(world) {
+        let unit = battle.unit(parts.id).unwrap();
+        sides[usize::from(unit.side == BattleSide::Defender)] = true;
+        let owner = battle.nation(unit.side);
+        let x = f32::from(owner.get().min(7)) * 9.0;
+        let (flag, image) = children
+            .iter()
+            .find_map(|entity| {
+                let node = world.get::<Node>(entity)?;
+                let image = world.get::<ImageNode>(entity)?;
+                (node.width == px(9) && node.height == px(6)).then_some((node, image))
+            })
+            .expect("9 by 6 national flag");
+        assert_eq!(image.rect, Some(Rect::new(x, 0.0, x + 9.0, 6.0)));
+        assert_eq!(node_left_top(flag), (3, 42));
+        for bar in [parts.strength, parts.morale] {
+            assert_eq!(node_left_top(world.get::<Node>(bar).unwrap()), (15, 45));
+        }
+    }
+    assert_eq!(sides, [true, true]);
+}
+
+#[test]
 fn land_battle_projects_units_onto_retail_hex_anchors() {
     let state = two_land_battles_state();
     let mut probe = state.clone();
@@ -982,6 +1012,12 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
                 .next()
                 .is_none()
         );
+        let otto = world.query::<&LandBattleView>().single(world)?.auto;
+        assert_eq!(
+            *world.get::<Visibility>(otto).unwrap() != Visibility::Hidden,
+            auto
+        );
+        assert_eq!(world.get::<ImageNode>(otto).unwrap().color.alpha(), 1.0);
         let game = &world.resource::<GameSession>().game;
         if auto {
             let battle = game.army_battle().expect("player still commands the army");

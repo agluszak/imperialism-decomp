@@ -588,7 +588,7 @@ fn synchronize_land_battle_visuals(
             TACTICAL_EXPERIENCE_STRIP_PICTURE,
             TACTICAL_TRANSPARENT_INDEX,
         ),
-        unit_status_atlas: assets.keyed_picture(TACTICAL_UNIT_STATUS_ATLAS_PICTURE, 0),
+        unit_status_atlas: assets.picture(TACTICAL_UNIT_STATUS_ATLAS_PICTURE),
         selection_color: assets.palette_color(0x13),
         inset_color: assets.palette_color(0),
         stat_background: assets.palette_color(view_mgr_color(0x33)),
