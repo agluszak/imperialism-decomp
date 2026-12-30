@@ -3132,7 +3132,6 @@ version = "0.1.0"
 dependencies = [
  "bitflags 2.13.1",
  "enum-map",
- "imperialism-testkit",
  "indexmap",
  "serde",
  "serde_json",
@@ -3146,7 +3145,6 @@ dependencies = [
  "anyhow",
  "enum-map",
  "imperialism-core",
- "imperialism-testkit",
  "indexmap",
  "pelite",
  "serde",

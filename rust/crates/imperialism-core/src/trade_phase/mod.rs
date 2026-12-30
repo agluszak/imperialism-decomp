@@ -76,12 +76,12 @@ pub enum TradeProgress {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub(super) struct RankedDeal {
-    pub(super) buyer: NationId,
-    pub(super) seller: NationId,
-    pub(super) offer_amount: i16,
-    pub(super) standing: i16,
-    pub(super) price: i32,
+pub struct RankedDeal {
+    pub buyer: NationId,
+    pub seller: NationId,
+    pub offer_amount: i16,
+    pub standing: i16,
+    pub price: i32,
 }
 
 impl RankedDeal {
@@ -146,6 +146,18 @@ impl TradePhase {
 pub struct TradeSession {
     phase: Box<TradePhase>,
     pending: PendingTradeOffer,
+}
+
+/// At the Offer Sheet, C++ reports the pending offer, cursor and first category's
+/// ranked deals in the operation result. Its post-state save omits the session.
+#[cfg(feature = "oracle")]
+pub fn take_first_category_deals(state: &mut GameState) -> Vec<RankedDeal> {
+    let TurnContinuation::Trade(session) = &mut state.continuation else {
+        panic!("expected an Offer Sheet interruption");
+    };
+    let deals = std::mem::take(&mut session.phase.deals[DEAL_CATEGORY_ORDER[0]]);
+    state.continuation = TurnContinuation::None;
+    deals
 }
 
 impl GameState {
@@ -667,6 +679,21 @@ mod tests {
                 .purchased_items_by_resource[ResourceKind::Clothing],
             0
         );
+    }
+
+    #[test]
+    #[cfg(feature = "oracle")]
+    fn offer_sheet_projection_retains_ranked_deals_and_only_removes_the_session() {
+        let mut state = human_clothing_offer_state();
+        assert!(matches!(state.begin_trade_phase(), TradeProgress::Offer(_)));
+        let mut expected = state.clone();
+        let TurnContinuation::Trade(session) = std::mem::take(&mut expected.continuation) else {
+            panic!("expected a trade session");
+        };
+        let deals = take_first_category_deals(&mut state);
+        assert!(!deals.is_empty());
+        assert_eq!(deals, session.phase.deals[TradeCommodity::Clothing]);
+        assert_eq!(state, expected);
     }
 
     #[test]

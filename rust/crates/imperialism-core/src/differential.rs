@@ -19,6 +19,27 @@ pub use crate::random_map_terrain::{
     trace_random_map_terrain,
 };
 
+pub use crate::trade_phase::{RankedDeal, take_first_category_deals};
+
+/// The distance used for naval target checks, before comparing it to the slowest ship.
+pub fn zone_distance(
+    state: &GameState,
+    origin: crate::OceanZoneId,
+    destination: crate::OceanZoneId,
+) -> i16 {
+    state.zone_hop_distances_from(origin)[usize::from(destination.get())]
+}
+
+/// Ordered unit and ship memberships retained by a saved mission.
+pub fn mission_rosters(
+    data: &crate::MissionData,
+) -> (
+    Option<&crate::ArmyMissionState>,
+    Option<&crate::NavyMissionState>,
+) {
+    (data.army(), data.navy())
+}
+
 pub fn select_and_queue_advisory_map_missions(state: &mut GameState) {
     state.select_and_queue_advisory_map_missions();
 }

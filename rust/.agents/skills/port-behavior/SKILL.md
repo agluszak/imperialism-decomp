@@ -13,9 +13,11 @@ Run from `rust/`.
    Extend the current transition/result only for a missing observable fact, updating every producer
    and consumer together.
 3. Implement one direct typed operation in `imperialism-core` and connect it to its production caller.
-4. Add representative native transition cases and `compare_native` coverage beside the domain. Compare
-   complete relevant state, the semantic result, ordered effects, and RNG state. Use deliberately
-   constructed cases for rules and a small stable seed corpus for RNG-heavy behavior.
+4. Add representative native transition cases and matching `native!` tests in the domain module
+   under `crates/imperialism-testkit/tests/native/`. Compare complete relevant state, the semantic
+   result, ordered effects, and RNG state. Use deliberately constructed cases for rules and a
+   small stable seed corpus for RNG-heavy behavior. Run each live comparison with
+   `cargo test -p imperialism-testkit --test native -- --ignored <case>`.
 5. Keep the evidence label accurate: reconstruction initialized from a retail-derived fixture is
    `retail_fixture_oracle`, not a direct retail differential.
 6. Run:
