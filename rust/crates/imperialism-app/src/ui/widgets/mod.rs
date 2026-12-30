@@ -5,6 +5,7 @@ mod button;
 mod numbered_arrow;
 mod page_corner;
 mod placard;
+mod resource_dialog;
 mod slider;
 mod step_arrow;
 pub(super) mod transport_gauge;
@@ -25,6 +26,7 @@ pub(super) use page_corner::RetailPageCorner;
 pub(super) use placard::{
     PlacardParts, placard_text_layout, retail_army_placard, retail_placard, retail_ship_placard,
 };
+pub(super) use resource_dialog::ResourceDialog;
 pub(super) use slider::{RetailTwoPicSliderParts, retail_two_pic_slider};
 pub(super) use step_arrow::{RetailSidewaysArrow, RetailSidewaysArrowHilite, Step, bind_step_pair};
 pub(super) use transport_gauge::{
