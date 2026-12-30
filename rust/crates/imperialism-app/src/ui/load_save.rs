@@ -668,14 +668,10 @@ fn bind_load_save_notice(
     };
     match notice {
         LoadSaveNotice::ConfirmLoad => {
-            linger.set_body(&mut commands, &assets, body);
+            linger.set_confirmation_body(&mut commands, &assets, body);
             commands
                 .entity(linger.okay)
-                .remove::<InteractionDisabled>()
                 .observe(on_confirm_load_notice.run_if(no_pending_transition));
-            commands
-                .entity(linger.cancel)
-                .remove::<InteractionDisabled>();
         }
         LoadSaveNotice::PickSlot | LoadSaveNotice::LoadError(_) | LoadSaveNotice::SaveError(_) => {
             linger.set_notice_body(&mut commands, &assets, body);
@@ -1018,6 +1014,10 @@ mod tests {
         use crate::ui::test_support::{BEGINNING_OF_GAME, retail_app};
 
         let mut app = retail_app(AppState::LoadGame)?;
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
         let directory = tempfile::tempdir()?;
         let path = retail_save_path(directory.path(), SaveSlot::Numbered(0));
         std::fs::write(&path, &BEGINNING_OF_GAME[..BEGINNING_OF_GAME.len() - 1])?;
@@ -1032,23 +1032,26 @@ mod tests {
             app.world_mut().trigger(Activate { entity });
             app.update();
         }
-        let confirm = app
-            .world_mut()
-            .query::<(Entity, &RetailTag)>()
-            .iter(app.world())
-            .find(|(entity, tag)| *entity != okay && tag.0 == fourcc!("okay"))
-            .expect("generated confirmation dialog")
-            .0;
-        app.world_mut().trigger(Activate { entity: confirm });
+        let mut notices = app.world_mut().query::<(Entity, &LoadSaveNotice)>();
+        let (confirm, kind) = notices.single(app.world())?;
+        assert!(matches!(kind, LoadSaveNotice::ConfirmLoad));
+        press_key(&mut app, window, confirm, KeyCode::Escape);
+        assert!(notices.iter(app.world()).next().is_none());
+
+        app.world_mut().trigger(Activate { entity: okay });
         app.update();
-        let notice = app
-            .world_mut()
-            .query::<&LoadSaveNotice>()
-            .single(app.world())?;
+        let (confirm, _) = notices.single(app.world())?;
+        press_key(&mut app, window, confirm, KeyCode::Enter);
+        let (error, notice) = notices.single(app.world())?;
         assert!(matches!(
             notice,
             LoadSaveNotice::LoadError(LoadGameError::Truncated)
         ));
+        // A one-button error has no cancel action. Only acknowledgement closes it.
+        press_key(&mut app, window, error, KeyCode::Escape);
+        assert_eq!(notices.single(app.world())?.0, error);
+        press_key(&mut app, window, error, KeyCode::Enter);
+        assert!(notices.iter(app.world()).next().is_none());
         assert_eq!(app.world().resource::<GameSession>().game, original);
         assert_eq!(
             app.world().resource::<State<AppState>>().get(),

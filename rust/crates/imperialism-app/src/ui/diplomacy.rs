@@ -1144,18 +1144,19 @@ fn bind_diplomacy_notice(
 ) {
     let (root, &notice) = notice.into_inner();
     let linger = bind_linger_dialog(&mut commands, root, &tree);
-    let (title, body) = match notice {
+    match notice {
         DiplomacyNotice::Rejected(rejection) => {
-            commands.entity(linger.cancel).insert(Visibility::Hidden);
-            (
-                "Report from your\nForeign Minister\n\n".to_owned(),
+            linger.set_notice(
+                &mut commands,
+                &assets,
+                "Report from your\nForeign Minister\n\n",
                 assets.get_string(0x2754, (rejection.proposal_mode() - 1) as u16),
-            )
+            );
         }
         DiplomacyNotice::ConfirmEntanglement { target, policy } => {
-            commands
-                .entity(linger.cancel)
-                .remove::<InteractionDisabled>();
+            linger.set_title(&mut commands, &assets, assets.get_string(0x275d, 5));
+            let body = diplomacy_entanglement_body(&session.game, &assets, target, policy);
+            linger.set_confirmation_body(&mut commands, &assets, body);
             let accept =
                 move |_: On<Activate>, mut session: ResMut<GameSession>, mut commands: Commands| {
                     let source = session.active_major_nation();
@@ -1173,19 +1174,12 @@ fn bind_diplomacy_notice(
             commands
                 .entity(linger.okay)
                 .observe(accept.run_if(no_pending_transition));
-            (
-                assets.get_string(0x275d, 5),
-                diplomacy_entanglement_body(&session.game, &assets, target, policy),
-            )
         }
-    };
-    linger.set_title(&mut commands, &assets, title);
-    linger.set_body(&mut commands, &assets, body);
+    }
     let coat = PictureId::new(9500).offset(i16::from(session.active_major_nation().get()));
     commands
         .entity(linger.coat)
         .insert(ImageNode::new(assets.picture(coat)));
-    commands.entity(linger.okay).remove::<InteractionDisabled>();
     commands.entity(root).remove::<DiplomacyNotice>();
 }
 

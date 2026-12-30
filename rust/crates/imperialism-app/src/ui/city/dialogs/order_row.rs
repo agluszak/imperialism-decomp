@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::session::screen_control_accepts_input;
 use crate::ui::widgets::amount_bar::{
     AmountBarGeometry, amount_bar_click_value, amount_bar_counter_offset,
     amount_bar_x_from_normalized, production_amount_bar_geometry, quantize_amount_bar_value,
@@ -56,10 +57,11 @@ pub(in crate::ui::city) fn bind_order_bar(
             session.game.adjust_city_order(nation, order, delta);
         }
     });
+    let gauge = tree.find(row, fourcc!("bar "));
     commands
-        .entity(tree.find(row, fourcc!("bar ")))
+        .entity(gauge)
         .insert(bar)
-        .observe(on_order_bar_click);
+        .observe(on_order_bar_click.run_if(screen_control_accepts_input(gauge)));
 }
 
 fn on_order_bar_click(
@@ -165,20 +167,20 @@ pub(super) fn bind_recruitment_order_row<
         commands.entity(button).insert(InteractionDisabled);
         return SelectionRow { button, quantity };
     }
+    let on_select = move |change: On<ValueChange<bool>>, mut views: Query<&mut V>| {
+        if change.value
+            && let Ok(view) = views.get_mut(root)
+        {
+            select(view);
+        }
+    };
     commands
         .entity(button)
         .remove::<InteractionDisabled>()
-        .observe(
-            move |change: On<ValueChange<bool>>, mut views: Query<&mut V>| {
-                if change.value
-                    && let Ok(view) = views.get_mut(root)
-                {
-                    select(view);
-                }
-            },
-        );
+        .observe(on_select.run_if(screen_control_accepts_input(button)));
     for (tag, delta) in [(fourcc!("minu"), -1), (fourcc!("plus"), 1)] {
-        commands.entity(tree.find(row, tag)).observe(
+        let control = tree.find(row, tag);
+        let adjust =
             move |_: On<Activate>, mut views: Query<&mut V>, mut session: ResMut<GameSession>| {
                 let Ok(view) = views.get_mut(root) else {
                     return;
@@ -186,8 +188,10 @@ pub(super) fn bind_recruitment_order_row<
                 select(view);
                 let nation = session.active_major_nation();
                 session.game.adjust_city_order(nation, order, delta);
-            },
-        );
+            };
+        commands
+            .entity(control)
+            .observe(adjust.run_if(screen_control_accepts_input(control)));
     }
     SelectionRow { button, quantity }
 }
@@ -228,13 +232,21 @@ mod tests {
             .spawn((Node::default(), RetailTag(fourcc!("clu0")), ChildOf(root)))
             .id();
         let button = world
-            .spawn((RadioButton, RetailTag(fourcc!("civ0")), ChildOf(root)))
+            .spawn((
+                Node::default(),
+                RadioButton,
+                RetailTag(fourcc!("civ0")),
+                ChildOf(root),
+            ))
             .id();
         let number = world
             .spawn((Text::default(), RetailTag(fourcc!("numb")), ChildOf(row)))
             .id();
-        let [minus, plus] = [fourcc!("minu"), fourcc!("plus")]
-            .map(|tag| world.spawn((Button, RetailTag(tag), ChildOf(row))).id());
+        let [minus, plus] = [fourcc!("minu"), fourcc!("plus")].map(|tag| {
+            world
+                .spawn((Node::default(), Button, RetailTag(tag), ChildOf(row)))
+                .id()
+        });
         app.add_systems(Startup, move |mut commands: Commands, tree: RetailTree| {
             let bound = bind_recruitment_order_row(
                 &mut commands,
@@ -251,6 +263,15 @@ mod tests {
         app.update();
         assert!(app.world().get::<InteractionDisabled>(number).is_some());
         let before = quantity(&app);
+        app.world_mut().entity_mut(row).insert(Visibility::Hidden);
+        app.update();
+        app.world_mut().trigger(Activate { entity: plus });
+        assert_eq!(quantity(&app), before);
+        assert!(!app.world().get::<Selected>(root).unwrap().0);
+        app.world_mut()
+            .entity_mut(row)
+            .insert(Visibility::Inherited);
+        app.update();
         app.world_mut().trigger(Activate { entity: plus });
         assert_eq!(quantity(&app), before + 1);
         assert!(app.world().get::<Selected>(root).unwrap().0);

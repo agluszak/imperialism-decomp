@@ -11,6 +11,7 @@ use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::{RetailTextAssets, RetailTree};
 use crate::ui::session::screen_accepts_input;
 use crate::ui::strategic_map::{StrategicMapSession, StrategicSelection};
+use crate::ui::widgets::EnabledControls;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
@@ -189,7 +190,7 @@ fn game_window_key(
     input: On<FocusedInput<KeyboardInput>>,
     windows: Query<(), With<PrimaryWindow>>,
     navigation: Query<&GameNavigation>,
-    enabled: Query<(), Without<InteractionDisabled>>,
+    enabled: EnabledControls,
     state: Res<State<AppState>>,
     session: Res<GameSession>,
     mut audio: crate::media::RetailAudioAssets,

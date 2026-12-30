@@ -4,11 +4,11 @@ use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
 use super::retail::RetailTree;
-use super::session::screen_accepts_input;
+use super::session::screen_control_accepts_input;
 use super::widgets::amount_bar::{
     amount_bar_x_from_normalized, trade_amount_bar_click_value, trade_amount_bar_geometry,
 };
-use super::widgets::{AmountBarParts, Step, bind_step_pair, control_accepts_input};
+use super::widgets::{AmountBarParts, Step, bind_step_pair};
 use crate::AppState;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -264,9 +264,9 @@ fn bind_trade_row(
         };
         submit_order(session, nation, commodity, order);
     };
-    commands.entity(gauge).observe(
-        on_gauge_click.run_if(control_accepts_input(gauge).and_then(screen_accepts_input())),
-    );
+    commands
+        .entity(gauge)
+        .observe(on_gauge_click.run_if(screen_control_accepts_input(gauge)));
     TradeRowView {
         bid,
         offer,
@@ -473,9 +473,7 @@ fn bind_trade_card(
     commands
         .entity(entity)
         .insert((UiButton, Pickable::default(), ZIndex(1)))
-        .observe(
-            on_activate.run_if(control_accepts_input(entity).and_then(screen_accepts_input())),
-        );
+        .observe(on_activate.run_if(screen_control_accepts_input(entity)));
     entity
 }
 

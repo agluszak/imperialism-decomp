@@ -169,10 +169,25 @@ impl LingerControls {
     ) {
         self.set_body(commands, assets, body);
         commands.entity(self.okay).remove::<InteractionDisabled>();
-        // Modal keyboard shortcuts can reach a hidden control.
+        // The recovered cancel button has no action on a one-button notice.
         commands
             .entity(self.cancel)
             .insert((Visibility::Hidden, InteractionDisabled));
+    }
+
+    /// Confirmations allow both the default action and an explicit cancellation.
+    pub fn set_confirmation_body(
+        &self,
+        commands: &mut Commands,
+        assets: &RetailTextAssets,
+        body: impl AsRef<str>,
+    ) {
+        self.set_body(commands, assets, body);
+        commands.entity(self.okay).remove::<InteractionDisabled>();
+        commands
+            .entity(self.cancel)
+            .insert(Visibility::Inherited)
+            .remove::<InteractionDisabled>();
     }
 
     pub fn set_body(

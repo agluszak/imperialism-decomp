@@ -9,6 +9,7 @@ mod slider;
 mod step_arrow;
 pub(super) mod transport_gauge;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 
@@ -31,19 +32,24 @@ pub(super) use transport_gauge::{
     transport_gauge_width,
 };
 
-/// Direct activation and held repeats can bypass picking. Check both the current
-/// local value and the visibility inherited at the last propagation pass.
-pub(super) fn control_accepts_input(entity: Entity) -> impl SystemCondition<()> {
-    IntoSystem::into_system(
-        move |controls: Query<
-            (&Visibility, &InheritedVisibility),
-            Without<InteractionDisabled>,
-        >| {
-            controls
-                .get(entity)
-                .is_ok_and(|(local, inherited)| *local != Visibility::Hidden && inherited.get())
-        },
-    )
+/// Keyboard shortcuts, direct activation and held repeats bypass pointer picking.
+#[derive(SystemParam)]
+pub(super) struct EnabledControls<'w, 's> {
+    controls: Query<
+        'w,
+        's,
+        (&'static Visibility, &'static InheritedVisibility),
+        Without<InteractionDisabled>,
+    >,
+}
+
+impl EnabledControls<'_, '_> {
+    pub(super) fn contains(&self, entity: Entity) -> bool {
+        // A control can be hidden locally since the last propagation pass.
+        self.controls
+            .get(entity)
+            .is_ok_and(|(local, inherited)| *local != Visibility::Hidden && inherited.get())
+    }
 }
 
 pub(super) fn register(app: &mut App) {

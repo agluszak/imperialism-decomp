@@ -19,6 +19,9 @@ screen tree.
 - `decomp/tools/ui_resources.py` reads the shared view and text evidence.
   The C++ and Rust generators each apply their own platform rules. The
   Rust generator emits scene fragments for controls and static presentation.
+  It indexes the nodes in evidence order before linking parents. This preserves
+  sibling order even when a child appears first. Duplicate IDs, missing parents
+  and disconnected cycles fail generation.
 - `ui/retail` owns image handles, palette and font resolution, scene
   primitives and scoped `RetailTree` lookups.
 - `ui/widgets` owns reusable controls and their input and visual behavior.
@@ -68,6 +71,12 @@ also hides its controls. A picture button whose idle artwork is blank keeps
 its hit target visible and changes only the image alpha on press. Test this
 with pointer events through Bevy layout and picking, including release and
 disabled behavior.
+
+Keyboard shortcuts and held arrows can bypass Bevy picking. Use
+`EnabledControls` to check local visibility, inherited visibility and
+`InteractionDisabled`. Screen actions also use `screen_control_accepts_input`
+to respect open modals and pending transitions. The modal's own shortcuts
+must remain active while the screen underneath is blocked.
 
 ## Generated hierarchy
 

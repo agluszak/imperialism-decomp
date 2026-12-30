@@ -542,17 +542,10 @@ fn bind_land_battle_retreat_prompt(
     for root in &prompts {
         let linger = bind_linger_dialog(&mut commands, root, &tree);
         let body = assets.ui_string(0x273d, 0x32);
-        linger.set_body(&mut commands, &assets, body);
-        commands
-            .entity(linger.okay)
-            .remove::<InteractionDisabled>()
-            .observe(
-                on_confirm_land_battle_retreat
-                    .run_if(no_pending_transition.and_then(playback_idle)),
-            );
-        commands
-            .entity(linger.cancel)
-            .remove::<InteractionDisabled>();
+        linger.set_confirmation_body(&mut commands, &assets, body);
+        commands.entity(linger.okay).observe(
+            on_confirm_land_battle_retreat.run_if(no_pending_transition.and_then(playback_idle)),
+        );
     }
 }
 

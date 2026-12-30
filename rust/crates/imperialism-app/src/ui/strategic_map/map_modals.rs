@@ -15,7 +15,6 @@ use crate::ui::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window
 use crate::ui::{RetailUiAssets, format_currency};
 use bevy::prelude::*;
 use bevy::text::LineHeight;
-use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 use enum_map::Enum;
 use imperialism_core::*;
@@ -290,7 +289,7 @@ fn bind_added_civilian_modals(
                 let title = assets.get_string(0x274d, 3);
                 let body = assets.string(kind.disband_confirmation_string());
                 linger.set_title(&mut commands, &assets, title);
-                linger.set_body(&mut commands, &assets, body);
+                linger.set_confirmation_body(&mut commands, &assets, body);
                 commands.entity(linger.okay).observe(
                     move |_: On<Activate>,
                           mut commands: Commands,
@@ -301,9 +300,6 @@ fn bind_added_civilian_modals(
                         }
                     },
                 );
-                commands
-                    .entity(linger.cancel)
-                    .remove::<InteractionDisabled>();
             }
             CivilianModal::Notice { title, body } => {
                 let linger = bind_linger_dialog(&mut commands, root, &tree);

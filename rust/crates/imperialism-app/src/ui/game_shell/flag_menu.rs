@@ -163,7 +163,7 @@ fn bind_prompt(
     };
     let body = assets.ui_string(0x2737, index);
     let linger = bind_linger_dialog(&mut commands, root, &tree);
-    linger.set_body(&mut commands, &assets, body);
+    linger.set_confirmation_body(&mut commands, &assets, body);
     let accept = move |_: On<Activate>,
                        mut commands: Commands,
                        mut next: ResMut<NextState<AppState>>,
@@ -180,14 +180,12 @@ fn bind_prompt(
     };
     commands
         .entity(linger.okay)
-        .remove::<InteractionDisabled>()
         .observe(accept.run_if(no_pending_transition));
-    commands
-        .entity(linger.cancel)
-        .remove::<InteractionDisabled>()
-        .observe(|_: On<Activate>, mut menu: Single<&mut FlagMenuRoot>| {
+    commands.entity(linger.cancel).observe(
+        |_: On<Activate>, mut menu: Single<&mut FlagMenuRoot>| {
             menu.accepting_input = true;
-        });
+        },
+    );
 }
 
 #[cfg(test)]
