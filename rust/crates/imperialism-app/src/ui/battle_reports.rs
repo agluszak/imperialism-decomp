@@ -1094,7 +1094,7 @@ fn generate_battle_report_caption(
             }
         }
         BattleReportKind::MerchantInterception(_) if slot == BattleReportSideSlot::Right => {
-            BattleReportSideText {
+            BattleReportCaption {
                 name: nation_name.to_owned(),
                 overlay: generated_merchant_overlay(assets, state, side),
             }
@@ -1389,7 +1389,7 @@ mod tests {
             row(trader, 1, BATTLE_REPORT_MERC_IDENTITY),
             row(resource, 4, BATTLE_REPORT_ITEM_IDENTITY),
         ];
-        let overlay = generated_battle_report_side_text(assets, &state, &report, convoy).overlay;
+        let overlay = generate_battle_report_caption(assets, &state, &report, convoy).overlay;
         let lines = overlay.lines().collect::<Vec<_>>();
         let timber = assets.get_string(0x2711, u16::from(ResourceKind::Timber.retail()));
         assert_eq!(lines.len(), 3);

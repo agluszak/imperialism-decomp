@@ -275,6 +275,7 @@ impl GameState {
                 BattleReportSide {
                     nation: major.nation(),
                     children: details,
+                    caption: None,
                     task_force_order: None,
                 },
             ]),

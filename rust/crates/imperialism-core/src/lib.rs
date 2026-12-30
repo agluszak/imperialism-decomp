@@ -78,9 +78,9 @@ pub use army_orders::{
 };
 pub use battle_report::{
     BATTLE_REPORT_ARMY_IDENTITY, BATTLE_REPORT_ITEM_IDENTITY, BATTLE_REPORT_MERC_IDENTITY,
-    BATTLE_REPORT_NAVY_IDENTITY, BATTLE_REPORT_RUPT_IDENTITY, BattleReport, BattleReportCaption, BattleReportKind,
-    BattleReportSide, BattleReportSideSlot, BattleReportSideTable, BattleReportUnit,
-    BattleReportUnitKind, LandBattleOutcome,
+    BATTLE_REPORT_NAVY_IDENTITY, BATTLE_REPORT_RUPT_IDENTITY, BattleReport, BattleReportCaption,
+    BattleReportKind, BattleReportSide, BattleReportSideSlot, BattleReportSideTable,
+    BattleReportUnit, BattleReportUnitKind, LandBattleOutcome,
 };
 pub(crate) use city::EXPANSION_INPUTS;
 pub use city::{
