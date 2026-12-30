@@ -39,10 +39,37 @@ pub(in crate::ui::city) struct IndustryUi {
     expansion: Entity,
 }
 
+pub(in crate::ui::city) fn bind_production_help(
+    commands: &mut Commands,
+    assets: &RetailUiAssets,
+    root: Entity,
+    tree: &RetailTree,
+    slot: CityFacilitySlot,
+) {
+    for (tag, index) in [
+        (fourcc!("equa"), u16::from(slot.retail())),
+        (fourcc!("expa"), 0x12),
+        (fourcc!("flag"), 0x13),
+    ] {
+        if let Some(control) = tree.try_find(root, tag) {
+            commands
+                .entity(control)
+                .insert(HoverHelpText(city_text(assets, index)));
+        }
+    }
+    if let Some(control) = tree.try_find(root, fourcc!("or  ")) {
+        commands
+            .entity(control)
+            .insert((Text::new(city_text(assets, 0x11)), Pickable::IGNORE));
+    }
+}
+
 pub(in crate::ui::city) fn bind_industry(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
+    assets: &RetailUiAssets,
+    session: &GameSession,
     facility: ExpandableFacility,
 ) {
     let slot = facility.slot();
@@ -50,13 +77,16 @@ pub(in crate::ui::city) fn bind_industry(
     let input_requirements = industry_input_requirements(&items);
 
     let capacity = tree.find(root, fourcc!("capT"));
-    let labor = tree.find(root, fourcc!("labV"));
-    commands.entity(labor).insert(Text::new("X"));
+    let labor = bind_input_marker(commands, assets, tree.find(root, fourcc!("labV")));
     let stocks = input_requirements
         .into_iter()
         .map(|(resource, minimum)| {
             let tag = resource_control_tag(resource);
-            (tree.find(root, tag), resource, minimum)
+            (
+                bind_input_marker(commands, assets, tree.find(root, tag)),
+                resource,
+                minimum,
+            )
         })
         .collect();
     for item in items {
@@ -64,6 +94,7 @@ pub(in crate::ui::city) fn bind_industry(
             commands,
             root,
             tree,
+            session,
             CityOrderId::Item(item),
             resource_control_tag(item.resource()),
         );

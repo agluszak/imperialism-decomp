@@ -70,22 +70,49 @@ const fn armory_row_pictures(unit: MilitaryUnitKind) -> [PictureId; 2] {
     [base, base.offset(1)]
 }
 
-pub(in crate::ui::city) fn bind_training(commands: &mut Commands, root: Entity, tree: &RetailTree) {
-    for (tag, text) in [(fourcc!("cos1"), "$100"), (fourcc!("cos2"), "$1,000")] {
+pub(in crate::ui::city) fn bind_training(
+    commands: &mut Commands,
+    root: Entity,
+    tree: &RetailTree,
+    assets: &RetailUiAssets,
+    session: &GameSession,
+) {
+    for (tag, cost) in [(fourcc!("cos1"), 100), (fourcc!("cos2"), 1_000)] {
         let entity = tree.find(root, tag);
-        commands.entity(entity).insert(Text::new(text));
+        commands
+            .entity(entity)
+            .insert((Text::new(format_currency(cost)), Pickable::IGNORE));
+    }
+    for (tag, index) in [
+        (fourcc!("equ1"), 0x18),
+        (fourcc!("equ2"), 0x19),
+        (fourcc!("equ3"), 0x1a),
+        (fourcc!("equ4"), 0x1e),
+        (fourcc!("equ5"), 0x1f),
+    ] {
+        commands
+            .entity(tree.find(root, tag))
+            .insert(HoverHelpText(city_text(assets, index)));
     }
     for (level, tag) in TrainingOrderTable::from_array(TRAINING_ORDER_TAGS) {
-        bind_order_bar(commands, root, tree, CityOrderId::Training(level), tag);
+        bind_order_bar(
+            commands,
+            root,
+            tree,
+            session,
+            CityOrderId::Training(level),
+            tag,
+        );
     }
-    commands.entity(root).insert(TrainingUi {
-        paper_one: tree.find(root, fourcc!("pap1")),
-        paper_two: tree.find(root, fourcc!("pap2")),
-        money_one: tree.find(root, fourcc!("mon1")),
-        money_two: tree.find(root, fourcc!("mon2")),
-        untrained_available: tree.find(root, fourcc!("untV")),
-        trained_available: tree.find(root, fourcc!("traV")),
-    });
+    let view = TrainingUi {
+        paper_one: bind_input_marker(commands, assets, tree.find(root, fourcc!("pap1"))),
+        paper_two: bind_input_marker(commands, assets, tree.find(root, fourcc!("pap2"))),
+        money_one: bind_input_marker(commands, assets, tree.find(root, fourcc!("mon1"))),
+        money_two: bind_input_marker(commands, assets, tree.find(root, fourcc!("mon2"))),
+        untrained_available: bind_input_marker(commands, assets, tree.find(root, fourcc!("untV"))),
+        trained_available: bind_input_marker(commands, assets, tree.find(root, fourcc!("traV"))),
+    };
+    commands.entity(root).insert(view);
 }
 
 pub(in crate::ui::city) fn bind_armory(
