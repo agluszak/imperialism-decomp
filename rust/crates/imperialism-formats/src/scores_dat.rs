@@ -30,11 +30,7 @@ pub fn read_scores_dat(bytes: &[u8]) -> HighScoreTable {
         offset += 4;
         let name = &bytes[offset..offset + HIGH_SCORE_NAME_LENGTH];
         offset += HIGH_SCORE_NAME_LENGTH;
-        let length = name
-            .iter()
-            .position(|&byte| byte == 0)
-            .unwrap_or(name.len());
-        entry.name = String::from_utf8_lossy(&name[..length]).into_owned();
+        entry.name = crate::windows_1252::decode_fixed(name);
     }
     table
 }
@@ -44,9 +40,12 @@ pub fn write_scores_dat(table: &HighScoreTable) -> Vec<u8> {
     for entry in table {
         bytes.extend_from_slice(&entry.score.to_le_bytes());
         let mut name = [0_u8; HIGH_SCORE_NAME_LENGTH];
-        let encoded = entry.name.as_bytes();
-        let copy = encoded.len().min(HIGH_SCORE_NAME_LENGTH - 1);
-        name[..copy].copy_from_slice(&encoded[..copy]);
+        for (out, byte) in name[..HIGH_SCORE_NAME_LENGTH - 1]
+            .iter_mut()
+            .zip(crate::windows_1252::encode(&entry.name))
+        {
+            *out = byte;
+        }
         bytes.extend_from_slice(&name);
     }
     bytes

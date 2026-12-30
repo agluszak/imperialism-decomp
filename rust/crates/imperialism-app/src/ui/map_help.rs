@@ -2,7 +2,7 @@ use super::generated;
 use super::retail::RetailTree;
 use super::session::Briefings;
 use super::window::CaptionedWindowParts;
-use super::{GameSession, RetailUiAssets, fill_brackets};
+use super::{GamePreferences, GameSession, RetailUiAssets, fill_brackets};
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button as UiButton};
@@ -37,6 +37,7 @@ fn briefing_event(state: AppState) -> Option<i16> {
         AppState::StrategicMap => 0x07dd,
         AppState::City => 0x07db,
         AppState::Trade => 0x07d9,
+        AppState::OfferSheet => 0x2134,
         AppState::Diplomacy => 0x07d8,
         AppState::Transport => 0x07de,
         AppState::TechnologyStore => 0x08fc,
@@ -67,10 +68,18 @@ fn help_book(state: AppState, stage: Option<CouncilStage>) -> u16 {
 }
 
 pub(crate) fn register(app: &mut App) {
-    app.init_resource::<Briefings>().add_systems(
-        Update,
-        (open_help, bind_added_help, project_map_help).chain(),
-    );
+    app.init_resource::<Briefings>()
+        .add_systems(
+            StateTransition,
+            queue_automatic_help
+                .after(ExitSchedules::<AppState>::default())
+                .before(EnterSchedules::<AppState>::default())
+                .run_if(state_changed::<AppState>),
+        )
+        .add_systems(
+            Update,
+            (open_help, bind_added_help, project_map_help).chain(),
+        );
 }
 
 pub(crate) fn spawn(commands: &mut Commands, state: AppState) {
@@ -88,6 +97,7 @@ pub(crate) fn spawn_technology(commands: &mut Commands) {
 // Multiple requests in the same frame share one pending dialog.
 #[derive(Resource, Clone, Copy)]
 enum HelpRequest {
+    Automatic(AppState, HelpSet),
     Latest(AppState),
     Reference(AppState),
 }
@@ -95,12 +105,35 @@ enum HelpRequest {
 impl HelpRequest {
     fn select(self, state: AppState, index: &HelpIndex, turn: i32) -> Option<HelpSet> {
         match self {
+            Self::Automatic(owner, set) if owner == state => Some(set),
             Self::Latest(owner) if owner == state => index.latest(briefing_event(state)?, turn),
             // THelpMgr::SelectAndActivatePendingEventType1A0A walks the saved list
             // in order, ignoring the rank, seen flag and previous link.
             Self::Reference(owner) if owner == state => index.first_in_context(0x1a0a),
             _ => None,
         }
+    }
+}
+
+// Update the history before the newspaper autosave. The window itself
+// opens in Update, after the new screen and its controls have spawned.
+fn queue_automatic_help(
+    mut commands: Commands,
+    state: Res<State<AppState>>,
+    session: Option<Res<GameSession>>,
+    preferences: Res<GamePreferences>,
+    mut briefings: ResMut<Briefings>,
+) {
+    let (Some(session), Some(context)) = (session, briefing_event(*state.get())) else {
+        return;
+    };
+    let turn = session.game.turn();
+    if preferences.automatic_help()
+        && turn.turn_cooldown_defer_counter < 1
+        && let Some(set) = briefings.0.automatic(context, turn.economic_turn)
+    {
+        briefings.0.mark_shown(set.group, turn.active_nation);
+        commands.insert_resource(HelpRequest::Automatic(*state.get(), set));
     }
 }
 
@@ -123,7 +156,9 @@ fn open_help(
     let Some(set) = request.select(*state.get(), &briefings.0, turn) else {
         return;
     };
-    if let Some(session) = session {
+    if !matches!(*request, HelpRequest::Automatic(..))
+        && let Some(session) = session
+    {
         briefings
             .0
             .mark_shown(set.group, session.game.turn().active_nation);
@@ -397,6 +432,48 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn automatic_help_opens_once_on_entry_and_respects_the_preference() -> anyhow::Result<()> {
+        use crate::ui::{insert_game_session_world, test_support};
+        use imperialism_core::{Difficulty, GameState};
+        let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        let mut parts = test_support::beginning_of_game_parts();
+        parts.turn.economic_turn = 8;
+        parts.turn.turn_cooldown_defer_counter = 0;
+        parts.turn.difficulty = Difficulty::Introductory;
+        insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        register(&mut app);
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let mut views = world.query::<&MapHelpView>();
+        assert_eq!(views.single(world)?.set.group, 3240);
+        assert_eq!(
+            world
+                .resource::<Briefings>()
+                .0
+                .automatic(0x07dd, 8)
+                .unwrap()
+                .group,
+            3230
+        );
+
+        world
+            .resource_mut::<GamePreferences>()
+            .restore_settings(default());
+        world
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::City);
+        app.update();
+        assert!(views.iter(app.world()).next().is_none());
+        app.world_mut()
+            .insert_resource(HelpRequest::Latest(AppState::City));
+        app.update();
+        assert_eq!(views.single(app.world())?.set.group, 3150);
+        Ok(())
+    }
+
+    #[test]
     fn help_events_select_the_first_link_at_turn_zero() {
         let index = HelpIndex::default();
         for (state, group, count) in [
@@ -405,6 +482,7 @@ mod tests {
             (AppState::Trade, 3050, 5),
             (AppState::Diplomacy, 3070, 5),
             (AppState::TechnologyStore, 3080, 4),
+            (AppState::OfferSheet, 3120, 4),
             (AppState::Transport, 3130, 5),
             (AppState::BattleReport, 3170, 3),
             (AppState::LandBattle, 3180, 5),

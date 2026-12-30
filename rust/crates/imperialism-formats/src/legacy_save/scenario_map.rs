@@ -24,10 +24,22 @@ pub(crate) fn decode_scenario_map(bytes: &[u8]) -> Result<MapMgr, String> {
     }
 
     let (tile_bytes, mut province_bytes) = bytes.split_at(STRATEGIC_TILE_COUNT * TILE_BYTES);
-    let legacy_tiles = tile_bytes
+    let mut legacy_tiles = tile_bytes
         .chunks_exact(TILE_BYTES)
         .map(scenario_tile)
         .collect::<Vec<_>>();
+    // TMapMgr::LoadScenarioMapStateFromTableResource clears stale wrap
+    // art on water tiles at the left edge of the bounded scenario map.
+    for tile in legacy_tiles
+        .iter_mut()
+        .step_by(imperialism_core::STRATEGIC_MAP_WIDTH as usize)
+    {
+        if tile.terrain_kind == TerrainKind::Water.retail() {
+            tile.water_adjacency_mask = 0;
+            tile.adjacency_mask_b = 0;
+            tile.sprite_variant = 0;
+        }
+    }
     let tiles: Vec<TileState> = legacy_tiles
         .iter()
         .map(LegacyTerrainTile::tile_state)
@@ -39,7 +51,10 @@ pub(crate) fn decode_scenario_map(bytes: &[u8]) -> Result<MapMgr, String> {
         let (_, rest) = rest.split_at(PROVINCE_NAME_HEADER_BYTES);
         let (name, rest) = rest.split_at(PROVINCE_NAME_BYTES);
         province_bytes = rest;
-        legacy_provinces.push(scenario_province(record, fixed_text(name)));
+        legacy_provinces.push(scenario_province(
+            record,
+            crate::windows_1252::decode_fixed(name),
+        ));
     }
     rebuild_loaded_provinces(&legacy_tiles, &mut legacy_provinces)?;
     let provinces = province_table(&legacy_provinces).map_err(|error| error.to_string())?;
@@ -216,12 +231,4 @@ fn be_i16_at(bytes: &[u8], offset: usize) -> i16 {
 
 fn be_u16_at(bytes: &[u8], offset: usize) -> u16 {
     u16::from_be_bytes(bytes[offset..offset + 2].try_into().unwrap())
-}
-
-fn fixed_text(bytes: &[u8]) -> String {
-    let end = bytes
-        .iter()
-        .position(|&byte| byte == 0)
-        .unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..end]).into_owned()
 }

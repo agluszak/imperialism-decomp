@@ -2,76 +2,32 @@ use super::LoadGameError::{InvalidRecord, Truncated};
 use super::model::*;
 use super::*;
 use crate::legacy_stream::LegacyStream;
+use crate::windows_1252::decode_fixed as fixed_text;
 use imperialism_core::*;
 
 impl LegacySaveV62 {
-    /// Decode a retail v62 save or native capture, including its format header.
+    /// Decode a retail save (v35–62) or native capture into the v62 layout.
     pub fn parse(bytes: &[u8]) -> Result<Self, LoadGameError> {
         let mut stream = LegacyStream::new(bytes);
         let magic = stream.read_le_u32();
-        let format_version = stream.read_le_u32();
+        let version = stream.read_le_u32();
         if stream.is_truncated() {
             return Err(Truncated);
         }
         if magic != SAVE_MAGIC {
             return Err(LoadGameError::InvalidMagic);
         }
-        if format_version != SAVE_FORMAT_VERSION {
-            return Err(LoadGameError::UnsupportedVersion(format_version));
+        if !slots::READABLE_VERSIONS.contains(&version) {
+            return Err(LoadGameError::UnsupportedVersion(version));
         }
+        stream.save_version = version;
         let header = LegacySaveHeader {
-            format_version,
             saved_session_slot: stream.read_le_i32(),
             save_label: fixed_text(stream.read_bytes(SAVE_LABEL_LENGTH).ok_or(Truncated)?),
             preview: read_save_preview(&mut stream).ok_or(Truncated)?,
         };
 
-        let language_code = stream.read_le_u32();
-        let economic_turn = stream.read_le_i16();
-        let active_nation = stream.read_le_i16();
-        let turn_state_code = stream.read_le_i16();
-        let mode = stream.read_le_i16();
-        let previous_turn_state_code = stream.read_le_i16();
-        let previous_mode = stream.read_le_i16();
-        stream.skip(1);
-        let nation_count = stream.read_le_i32();
-        let minor_nation_count = stream.read_le_i32();
-        let turn_flow_status_flags = stream.read_le_u32();
-        let difficulty = stream.read_u8();
-        let game_setup = read_game_setup(&mut stream);
-        let persistent_unit_id_counter = stream.read_le_i32();
-        let nation_availability = stream.read_array();
-        let saved_multiplayer_role = stream.read_le_i32();
-        let preference_slot_10 = stream.read_le_i16();
-        let selected_asset_set = stream.read_le_i16();
-        let diplomacy_year_term_raw = stream.read_le_i16();
-        let phase_state_by_decade = stream.read_array();
-        let nation_names = (0..NATION_COUNT)
-            .map(|_| stream.read_mfc_string())
-            .collect();
-        let simulation = LegacySimulationPrefix {
-            language_code,
-            economic_turn,
-            active_nation,
-            turn_state_code,
-            mode,
-            previous_turn_state_code,
-            previous_mode,
-            nation_count,
-            minor_nation_count,
-            turn_flow_status_flags,
-            difficulty,
-            game_setup,
-            persistent_unit_id_counter,
-            nation_availability,
-            saved_multiplayer_role,
-            preference_slot_10,
-            selected_asset_set,
-            diplomacy_year_term_raw,
-            phase_state_by_decade,
-            nation_names,
-        };
-
+        let simulation = read_simulation(&mut stream)?;
         let animator_idle_frequency = stream.read_le_i32();
         let market = read_trade_market(&mut stream);
         let diplomacy = read_diplomacy_state(&mut stream);
@@ -120,6 +76,29 @@ impl LegacySaveV62 {
             }
         }
 
+        if version < 0x2e {
+            // TUnit::IUnit allocates in stream order. Older saves never overwrite
+            // those IDs. Projection advances the allocator once per loaded unit.
+            let mut ids = simulation.persistent_unit_id_counter + 1..;
+            for major in major_nations.values_mut() {
+                let power = match major {
+                    LegacyMajorNationState::Other(power) => power.as_mut(),
+                    LegacyMajorNationState::Auto(power) => &mut power.great_power,
+                };
+                for unit in &mut power.country.military_units {
+                    unit.persistent_id = ids.next().ok_or(InvalidRecord("unit ID"))?;
+                }
+                for unit in &mut power.post_city.civilian_units {
+                    unit.persistent_id = ids.next().ok_or(InvalidRecord("unit ID"))?;
+                }
+            }
+            for minor in minor_nations.values_mut() {
+                for unit in &mut minor.country.military_units {
+                    unit.persistent_id = ids.next().ok_or(InvalidRecord("unit ID"))?;
+                }
+            }
+        }
+
         // TViewMgr, TMacViewMgr, and TNewsMgr persist no fields beyond TObject.
         let help = read_help_manager(&mut stream)?;
         if stream.is_truncated() {
@@ -141,6 +120,96 @@ impl LegacySaveV62 {
             help,
         })
     }
+}
+
+// TAmbitApplication and TSimMgr share the simulation prefix.
+fn read_simulation(stream: &mut LegacyStream<'_>) -> LoadResult<LegacySimulationPrefix> {
+    let version = stream.save_version;
+    let language_code = if version < 0x2a {
+        stream.skip(2);
+        0x0065_7573
+    } else {
+        stream.read_le_u32()
+    };
+    let mut economic_turn = stream.read_le_i16();
+    if version < 0x38 {
+        let years = stream.read_le_i16();
+        economic_turn = economic_turn.wrapping_add(years.wrapping_mul(4));
+    }
+    let active_nation = stream.read_le_i16();
+    let turn_state_code = stream.read_le_i16();
+    let mode = stream.read_le_i16();
+    let previous_turn_state_code = stream.read_le_i16();
+    let previous_mode = stream.read_le_i16();
+    stream.skip(1);
+    let nation_count = stream.read_le_i32();
+    let minor_nation_count = stream.read_le_i32();
+    let turn_flow_status_flags = stream.read_le_u32();
+    let difficulty = stream.read_u8();
+    let game_setup = read_game_setup(stream);
+    let persistent_unit_id_counter = if version < 0x2e {
+        0x2711
+    } else {
+        stream.read_le_i32()
+    };
+    let nation_availability = stream.read_array();
+    let saved_multiplayer_role = stream.read_le_i32();
+    let preference_slot_10 = if version >= 0x24 {
+        stream.read_le_i16()
+    } else {
+        0
+    };
+    let selected_asset_set = if version >= 0x34 {
+        stream.read_le_i16()
+    } else {
+        i16::from(game_setup.scenario_map_index_plus_one != 0)
+    };
+    let diplomacy_year_term_raw = if version >= 0x36 {
+        stream.read_le_i16()
+    } else {
+        1914
+    };
+    let phase_state_by_decade = if version >= 0x3b {
+        stream.read_array()
+    } else {
+        // TSimMgr::ReadFrom reconstructs the schedule from the final council year.
+        let mut councils = [1; 12];
+        councils[0] = 0;
+        let decade = (i32::from(diplomacy_year_term_raw) - 1815) / 10;
+        *councils
+            .get_mut(decade as usize)
+            .ok_or(InvalidRecord("final council year"))? = 2;
+        councils
+    };
+    let nation_names = if version >= 0x3c {
+        (0..NATION_COUNT)
+            .map(|_| stream.read_mfc_string())
+            .collect()
+    } else {
+        vec![String::new(); NATION_COUNT]
+    };
+    Ok(LegacySimulationPrefix {
+        language_code,
+        economic_turn,
+        active_nation,
+        turn_state_code,
+        mode,
+        previous_turn_state_code,
+        previous_mode,
+        nation_count,
+        minor_nation_count,
+        turn_flow_status_flags,
+        difficulty,
+        game_setup,
+        persistent_unit_id_counter,
+        nation_availability,
+        saved_multiplayer_role,
+        preference_slot_10,
+        selected_asset_set,
+        diplomacy_year_term_raw,
+        phase_state_by_decade,
+        nation_names,
+    })
 }
 
 fn read_great_power_record(
@@ -170,9 +239,23 @@ fn read_auto_great_power_record(
 ) -> LoadResult<LegacyAutoGreatPowerState> {
     let great_power = read_great_power_record(stream, foreign_policy_id)?;
     let (auto_prefix, mission_count) = read_auto_great_power_prefix(stream);
-    let missions = (0..mission_count)
+    let mut missions: Vec<_> = (0..mission_count)
         .map(|_| read_mfc_mission(stream, archive))
         .collect::<LoadResult<_>>()?;
+    if stream.save_version < 0x39 {
+        // TAutoGreatPower::ReadFrom creates this mission after the archived queue.
+        missions.push(LegacyMission::ScatteredShips {
+            common: LegacyMissionCommon {
+                source_nation: great_power.country.nation_slot,
+                state: 2,
+                importance_bits: 0.001_f32.to_bits(),
+                flag: 0,
+                path_marker: -1,
+                marker: 0,
+            },
+            navy: from_game_state::empty_navy_mission(),
+        });
+    }
     Ok(LegacyAutoGreatPowerState {
         great_power,
         auto_prefix,
@@ -189,15 +272,27 @@ fn read_minor_record(stream: &mut LegacyStream<'_>) -> LegacyMinorState {
         diplomacy_thresholds: read_short_array(stream),
         diplomacy_policy_fields: read_short_array(stream),
         diplomacy_save_fields: read_be_short_array(stream),
-        diplomacy_save_extension: read_be_short_array(stream),
+        diplomacy_save_extension: if stream.save_version >= 0x3a {
+            read_be_short_array(stream)
+        } else {
+            [0; NATION_COUNT]
+        },
     }
 }
 
 fn read_help_manager(stream: &mut LegacyStream<'_>) -> LoadResult<HelpIndex> {
     HelpIndex::from_records(
         read_fixed_record_list(stream),
-        read_be_short_array(stream),
-        stream.read_le_i16(),
+        if stream.save_version >= 0x2b {
+            read_be_short_array(stream)
+        } else {
+            [0; 5]
+        },
+        if stream.save_version >= 0x37 {
+            stream.read_le_i16()
+        } else {
+            1
+        },
     )
 }
 
@@ -209,7 +304,14 @@ fn read_trade_market(stream: &mut LegacyStream<'_>) -> LegacyTradeMarketState {
 }
 
 pub(super) fn read_trade_market_row(stream: &mut LegacyStream<'_>) -> LegacyTradeMarketRow {
-    LegacyTradeMarketRow {
+    // Before v39 TTradeMgr wrote the native, padded 160-byte rows.
+    let native = stream.save_version < 0x27;
+    let read_offers = if native {
+        read_short_array
+    } else {
+        read_be_short_array
+    };
+    let row = LegacyTradeMarketRow {
         previous_price: stream.read_le_i16(),
         price: stream.read_le_i16(),
         request_count: stream.read_le_i16(),
@@ -217,17 +319,25 @@ pub(super) fn read_trade_market_row(stream: &mut LegacyStream<'_>) -> LegacyTrad
         adjusted_offer_count: f64::from_le_bytes(stream.read_array()),
         amount_offered: stream.read_le_i16(),
         base_price: stream.read_le_i16(),
-        current_offer_by_nation: read_be_short_array(stream),
-        accumulated_offer_by_nation: read_be_short_array(stream),
-        maximum_offer_by_nation: read_be_short_array(stream),
+        current_offer_by_nation: read_offers(stream),
+        accumulated_offer_by_nation: read_offers(stream),
+        maximum_offer_by_nation: read_offers(stream),
+    };
+    if native {
+        stream.skip(2);
     }
+    row
 }
 
 pub(super) fn read_diplomacy_state(stream: &mut LegacyStream<'_>) -> LegacyDiplomacyState {
     LegacyDiplomacyState {
         relation_standing_scores: read_be_short_array(stream),
         relation_propagation_matrix: read_be_short_array(stream),
-        relation_turn_stamp_matrix: read_be_short_array(stream),
+        relation_turn_stamp_matrix: if stream.save_version >= 0x2f {
+            read_be_short_array(stream)
+        } else {
+            [-1; NATION_COUNT * NATION_COUNT]
+        },
         relation_code_matrix: read_be_short_array(stream),
         pending_policy_code_matrix: std::array::from_fn(|_| stream.read_i8()),
         last_diplomatic_effort_turn: stream.read_le_i16(),
@@ -241,17 +351,30 @@ pub(super) fn read_diplomacy_state(stream: &mut LegacyStream<'_>) -> LegacyDiplo
 
 pub(super) fn read_technology_state(stream: &mut LegacyStream<'_>) -> LegacyTechnologyState {
     LegacyTechnologyState {
-        priority_slots: read_be_short_array(stream),
-        initial_capability_value_by_nation_and_resource: std::array::from_fn(|_| {
+        priority_slots: if stream.save_version < 0x27 {
+            read_short_array(stream)
+        } else {
             read_be_short_array(stream)
-        }),
+        },
+        initial_capability_value_by_nation_and_resource: if stream.save_version < 0x27 {
+            // The complete table is still serialized a second time below.
+            let mut rows = [[0; RESOURCE_KIND_COUNT]; MAJOR_NATION_COUNT];
+            rows[0] = read_short_array(stream);
+            rows
+        } else {
+            std::array::from_fn(|_| read_be_short_array(stream))
+        },
         tech_selector: stream.read_le_i16(),
         active_zone_index: stream.read_le_i16(),
         per_technology_unlock_flags: stream.read_array(),
         resource_type_enabled: stream.read_array(),
         init_flags_1ab: stream.read_array(),
         init_flags_1c9: stream.read_array(),
-        active_prerequisite_pair: read_short_array(stream),
+        active_prerequisite_pair: if stream.save_version >= 0x35 {
+            read_short_array(stream)
+        } else {
+            [25, 0]
+        },
         nation_capability_slots: std::array::from_fn(|_| read_be_short_array(stream)),
         research_status_by_nation: std::array::from_fn(|_| stream.read_array()),
         selected_resource_type_by_nation: std::array::from_fn(|_| stream.read_array()),
@@ -279,7 +402,11 @@ fn read_map(stream: &mut LegacyStream<'_>) -> Option<LegacyMapState> {
         provinces: (0..super::PROVINCE_COUNT)
             .map(|_| read_province(stream))
             .collect::<Option<_>>()?,
-        pending_river_mouth_tile: stream.read_le_i16(),
+        pending_river_mouth_tile: if stream.save_version >= 0x33 {
+            stream.read_le_i16()
+        } else {
+            -1
+        },
     })
 }
 
@@ -383,8 +510,20 @@ fn read_task_force(stream: &mut LegacyStream<'_>) -> LegacyTaskForce {
     }
 }
 
-fn read_army_reports(stream: &mut LegacyStream<'_>) -> Vec<LegacyBattleReport> {
-    let report_count = stream.read_short_count(588);
+fn read_report_text(stream: &mut LegacyStream<'_>, width: usize) -> String {
+    let len = if stream.save_version < 0x2c {
+        usize::from(stream.read_le_u16())
+    } else {
+        width
+    };
+    fixed_text(stream.read_bytes(len).unwrap_or_default())
+}
+
+pub(super) fn read_army_reports(stream: &mut LegacyStream<'_>) -> Vec<LegacyBattleReport> {
+    if stream.save_version < 0x25 {
+        return Vec::new();
+    }
+    let report_count = stream.read_short_count(if stream.save_version < 0x2c { 22 } else { 588 });
     (0..report_count)
         .map(|_| {
             let participant_index = stream.read_u8();
@@ -393,14 +532,15 @@ fn read_army_reports(stream: &mut LegacyStream<'_>) -> Vec<LegacyBattleReport> {
             let node_id = stream.read_le_i16();
             let sides = std::array::from_fn(|_| {
                 let nation = stream.read_u8();
-                let name = fixed_text(&stream.read_array::<0x20>());
-                let overlay = fixed_text(&stream.read_array::<0xff>());
-                let child_count = stream.read_short_count(42);
+                let name = read_report_text(stream, 0x20);
+                let overlay = read_report_text(stream, 0xff);
+                let child_count =
+                    stream.read_short_count(if stream.save_version < 0x2c { 12 } else { 42 });
                 let children = (0..child_count)
                     .map(|_| LegacyBattleReportChild {
                         resource_type: stream.read_le_i16(),
                         stock_or_required: stream.read_le_i16(),
-                        name: fixed_text(&stream.read_array::<0x20>()),
+                        name: read_report_text(stream, 0x20),
                         strength_bucket: stream.read_le_i16(),
                         detail_identity: stream.read_le_u32(),
                     })
@@ -437,7 +577,7 @@ fn read_country_base(stream: &mut LegacyStream<'_>) -> LegacyCountryBase {
         need_level_by_nation: read_be_short_array(stream),
         military_units: {
             // TSortedList::ReadFrom is a retail no-op; the count follows immediately.
-            let count = stream.read_list_count(40);
+            let count = stream.read_list_count(if stream.save_version < 0x2e { 36 } else { 40 });
             (0..count).map(|_| read_military_unit(stream)).collect()
         },
         owned_regions: {
@@ -456,7 +596,11 @@ fn read_military_unit(stream: &mut LegacyStream<'_>) -> LegacyMilitaryUnit {
         roster_id: stream.read_le_i16(),
         registered: stream.read_u8(),
         order: stream.read_le_i32(),
-        persistent_id: stream.read_le_i32(),
+        persistent_id: if stream.save_version >= 0x2e {
+            stream.read_le_i32()
+        } else {
+            0
+        },
         name: stream.read_mfc_string(),
         order_target_tiles: read_be_short_array(stream),
         order_target_mirrors: read_be_short_array(stream),
@@ -471,7 +615,11 @@ fn read_great_power_prefix(stream: &mut LegacyStream<'_>) -> (LegacyGreatPowerPr
     let prefix = LegacyGreatPowerPrefix {
         diplomacy_eligible: stream.read_u8(),
         capacities: read_short_array(stream),
-        grant_total_cost: stream.read_le_i32(),
+        grant_total_cost: if stream.save_version >= 0x3e {
+            stream.read_le_i32()
+        } else {
+            i32::from(stream.read_le_u16())
+        },
         unfilled_trade_offer_count: stream.read_le_i16(),
         diplomacy_policy_by_nation: read_be_short_array(stream),
         diplomacy_grant_by_nation: read_be_short_array(stream),
@@ -595,7 +743,11 @@ fn read_city(stream: &mut LegacyStream<'_>) -> LoadResult<LegacyCityState> {
         production_current: read_be_short_array(stream),
         production_progress: read_be_short_array(stream),
         consumed_production_input_by_type: read_be_short_array(stream),
-        rolling_item_production_score: stream.read_le_i32(),
+        rolling_item_production_score: if stream.save_version >= 0x28 {
+            stream.read_le_i32()
+        } else {
+            0
+        },
         population: read_population(stream),
         orders: read_city_orders(stream),
         tasks: {
@@ -735,7 +887,7 @@ fn read_great_power_post_city(
 ) -> LoadResult<LegacyGreatPowerPostCity> {
     let town_count = stream.read_list_count(76);
     let towns = (0..town_count).map(|_| read_town(stream)).collect();
-    let civilian_count = stream.read_list_count(21);
+    let civilian_count = stream.read_list_count(if stream.save_version < 0x2e { 17 } else { 21 });
     let civilian_units = (0..civilian_count)
         .map(|_| read_civilian_unit(stream))
         .collect();
@@ -753,10 +905,21 @@ fn read_great_power_post_city(
         return Err(LoadGameError::UnsupportedTurnStartQueue);
     }
 
-    let special_resource_trade_balance = stream.read_le_i32();
-    let aid_allocation_total = stream.read_le_i32();
-    let colony_boycott_flags = stream.read_array();
-    let military_expenses = stream.read_le_i32();
+    let (special_resource_trade_balance, aid_allocation_total) = if stream.save_version >= 0x26 {
+        (stream.read_le_i32(), stream.read_le_i32())
+    } else {
+        (0, 0)
+    };
+    let colony_boycott_flags = if stream.save_version >= 0x30 {
+        stream.read_array()
+    } else {
+        [0; NATION_COUNT]
+    };
+    let military_expenses = if stream.save_version >= 0x35 {
+        stream.read_le_i32()
+    } else {
+        0
+    };
     Ok(LegacyGreatPowerPostCity {
         towns,
         civilian_units,
@@ -798,7 +961,11 @@ fn read_civilian_unit(stream: &mut LegacyStream<'_>) -> LegacyCivilianUnit {
         roster_id: stream.read_le_i16(),
         registered: stream.read_u8(),
         order: stream.read_le_i32(),
-        persistent_id: stream.read_le_i32(),
+        persistent_id: if stream.save_version >= 0x2e {
+            stream.read_le_i32()
+        } else {
+            0
+        },
         remaining_turns: stream.read_le_i16(),
     }
 }
@@ -827,7 +994,7 @@ fn read_mfc_mission(
     let class = if word_tag == NEW_CLASS_TAG {
         stream.skip(2);
         let name_length = usize::from(stream.read_le_u16());
-        let name = lossy_text(stream.read_bytes(name_length).ok_or(Truncated)?);
+        let name = crate::windows_1252::decode(stream.read_bytes(name_length).ok_or(Truncated)?);
         archive.push(Some(name.clone()));
         name
     } else {
@@ -982,7 +1149,11 @@ fn read_terrain_tile(stream: &mut LegacyStream<'_>) -> Option<LegacyTerrainTile>
         development_classes: bytes[0x0c] as i8,
         pending_development_visibility: bytes[0x0d],
         recruit_search_visited: bytes[0x0e],
-        per_tile_visited: bytes[0x0f] as i8,
+        per_tile_visited: if stream.save_version >= 0x32 {
+            bytes[0x0f] as i8
+        } else {
+            0
+        },
         marker_slot_index: bytes[0x10] as i8,
         edge_resources: [bytes[0x11] as i8, bytes[0x12] as i8],
         gate: bytes[0x13] as i8,
@@ -1042,7 +1213,11 @@ pub(super) fn read_game_setup(stream: &mut LegacyStream<'_>) -> LegacyGameSetup 
     let defense_minister_policy_ids = read_short_array(stream);
     let reload_political_map_state = stream.read_u8();
     stream.skip(1);
-    let scenario_map_index_plus_one = stream.read_le_i16();
+    let scenario_map_index_plus_one = if stream.save_version >= 0x2d {
+        stream.read_le_i16()
+    } else {
+        0
+    };
     LegacyGameSetup {
         multiplayer_game_active,
         nation_control_modes,
@@ -1091,16 +1266,4 @@ pub(super) fn read_save_preview(stream: &mut LegacyStream) -> Option<SavePreview
         active_nation: stream.read_u8(),
         active_nation_name: fixed_text(stream.read_bytes(ACTIVE_NATION_NAME_LENGTH)?),
     })
-}
-
-pub(super) fn fixed_text(bytes: &[u8]) -> String {
-    let length = bytes
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(bytes.len());
-    lossy_text(&bytes[..length])
-}
-
-fn lossy_text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
 }

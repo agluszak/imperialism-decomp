@@ -9,6 +9,15 @@ use imperialism_core::{
     enter_strategic_map_without_capital_selection, requires_capital_site_selection,
 };
 use imperialism_formats::{BattleReportText, CityWindowLayout, HelpIndex, LoadedGame};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Only live setup draws a fresh seed. Core operations accept an explicit
+/// value so replay, fixtures and saved game restores remain deterministic.
+pub(super) fn clock_seed() -> u32 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs() as u32)
+}
 
 /// Immutable simulation inputs shared by new games and all save entry points.
 /// The save format deliberately omits them.
@@ -62,6 +71,11 @@ pub(crate) fn restore_game(world: &mut World, mut loaded: LoadedGame) {
 }
 
 fn install_session(world: &mut World, loaded: LoadedGame) {
+    super::retail::select_map_art(world, loaded.game.turn().selected_asset_set);
+    world.init_resource::<GamePreferences>();
+    world
+        .resource_mut::<GamePreferences>()
+        .restore_settings(loaded.settings);
     world.insert_resource(GameSession::new(loaded.game));
     world.insert_resource(StrategicMapSession::from_origin(loaded.map_view_origin));
     world.insert_resource(CityWindows(loaded.city_windows));
@@ -71,10 +85,11 @@ fn install_session(world: &mut World, loaded: LoadedGame) {
 
 #[cfg(test)]
 pub(crate) fn insert_game_session_world(world: &mut World, game: GameState) {
-    install_session(world, new_session(game, TileId::new(1)));
+    new_session(world, game, TileId::new(1));
 }
 
 pub(crate) fn remove_game_session(commands: &mut Commands) {
+    commands.queue(|world: &mut World| super::retail::select_map_art(world, 0));
     commands.remove_resource::<GameSession>();
     commands.remove_resource::<StrategicMapSession>();
     commands.remove_resource::<CityWindows>();
@@ -82,14 +97,28 @@ pub(crate) fn remove_game_session(commands: &mut Commands) {
     commands.remove_resource::<BattleReportPresentation>();
 }
 
-fn new_session(game: GameState, map_view_origin: TileId) -> LoadedGame {
-    LoadedGame {
-        game,
-        map_view_origin,
-        city_windows: CityWindowLayout::default(),
-        battle_report_text: Vec::new(),
-        help_index: HelpIndex::default(),
-    }
+fn new_session(world: &mut World, game: GameState, map_view_origin: TileId) {
+    // TSimMgr::SetDifficultyLevel runs for both random and scenario starts.
+    let settings = imperialism_formats::SavedSettings {
+        automatic_help: game.turn().difficulty == imperialism_core::Difficulty::Introductory,
+        language_code: world
+            .get_resource::<crate::RetailAssetsResource>()
+            .map_or_else(
+                || imperialism_formats::SavedSettings::default().language_code,
+                |retail| retail.assets().language_code(),
+            ),
+    };
+    install_session(
+        world,
+        LoadedGame {
+            settings,
+            game,
+            map_view_origin,
+            city_windows: CityWindowLayout::default(),
+            battle_report_text: Vec::new(),
+            help_index: HelpIndex::default(),
+        },
+    );
 }
 
 /// Route a core continuation before scheduling any screen or playing its music.
@@ -123,7 +152,7 @@ impl TurnNavigation<'_, '_> {
             TileId::new(1)
         };
         self.commands
-            .queue(move |world: &mut World| install_session(world, new_session(game, origin)));
+            .queue(move |world: &mut World| new_session(world, game, origin));
     }
 
     pub(super) fn apply(&mut self, game: &mut GameState, stop: TurnStop) {

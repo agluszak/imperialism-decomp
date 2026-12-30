@@ -10,7 +10,6 @@ use bevy::window::WindowPlugin;
 use imperialism_core::RandomGameNames;
 use imperialism_formats::{LoadedGame, RetailAssets};
 use std::path::PathBuf;
-use std::sync::Arc;
 
 pub(crate) use fonts::{RetailFont, RetailFonts};
 
@@ -51,11 +50,11 @@ pub(crate) enum AppState {
 pub(crate) struct ReturnTo(pub(crate) AppState);
 
 #[derive(Resource, Clone)]
-pub(crate) struct RetailAssetsResource(Arc<RetailAssets>);
+pub(crate) struct RetailAssetsResource(RetailAssets);
 
 impl RetailAssetsResource {
     pub(crate) fn new(assets: RetailAssets) -> Self {
-        Self(Arc::new(assets))
+        Self(assets)
     }
 
     pub(crate) fn assets(&self) -> &RetailAssets {
@@ -188,11 +187,12 @@ fn configure_game(
     let retail_fonts =
         RetailFonts::load(assets, &mut app.world_mut().resource_mut::<Assets<Font>>())?;
     app.insert_resource(ui::GameCatalog(assets.game_data()?));
-    initialize_app_state(app, initial_game);
     app.insert_resource(retail_assets)
         .insert_resource(retail_fonts)
         .insert_resource(RandomGameNamesResource(random_game_names))
+        .insert_resource(ui::GamePreferences::load(&save_directory))
         .insert_resource(ui::SaveDirectory(save_directory));
+    initialize_app_state(app, initial_game);
     add_game_plugins(app);
     Ok(())
 }

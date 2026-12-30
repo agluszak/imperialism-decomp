@@ -1,5 +1,9 @@
 use super::generated;
-use super::retail::{RetailTree, retail_text_style};
+use super::hover_help::bind_hover_help_texts;
+use super::retail::{
+    RetailTextAssets, RetailTree, retail_built_text_style, retail_text_color, retail_text_shadow,
+};
+use super::retail_palette::view_mgr_color;
 use super::satellite_preview::SatellitePreview;
 use super::session::{GameCatalog, TurnNavigation};
 use crate::{AppState, RetailAssetsResource};
@@ -8,7 +12,17 @@ use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
 use bevy::ui_widgets::{Activate, Button};
 use imperialism_core::{MajorNationId, MapMgr, create_scenario_game};
-use imperialism_formats::{ScenarioInfo, fourcc};
+use imperialism_formats::{RetailTextStylePreset, ScenarioInfo, fourcc};
+
+// TTextList draws only complete 16-pixel rows in Startup 1503's list.
+const ROW_HEIGHT: usize = 16;
+const PAGE_SIZE: usize = 110 / ROW_HEIGHT;
+
+#[derive(Component)]
+struct ScenarioRow(usize);
+
+#[derive(Component, Default)]
+struct ScenarioPage(usize);
 
 #[derive(Component)]
 struct ScenarioSetupRoot;
@@ -70,6 +84,7 @@ fn bind_scenario_setup(
     root: Single<Entity, Added<ScenarioSetupRoot>>,
     tree: RetailTree,
     retail: Res<RetailAssetsResource>,
+    fonts: RetailTextAssets,
 ) {
     let root = *root;
     let mut choices = retail
@@ -90,7 +105,17 @@ fn bind_scenario_setup(
     for (index, choice) in choices.iter().enumerate() {
         commands
             .spawn_scene(scenario_row(choice.info.title.clone(), index))
-            .insert(ChildOf(list))
+            .insert((
+                ChildOf(list),
+                ScenarioRow(index),
+                super::hover_help::HoverHelpText(retail.ui_string(0x2758, 0x1a)),
+                if index < PAGE_SIZE {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                },
+                BackgroundColor::default(),
+            ))
             .observe(
                 move |_: On<Activate>,
                       mut view: Single<&mut ScenarioSetupView>,
@@ -109,13 +134,52 @@ fn bind_scenario_setup(
             );
     }
 
+    let more = tree.find(root, fourcc!("more"));
+    if choices.len() > PAGE_SIZE {
+        let (font, layout, height, _) = fonts.text_style(RetailTextStylePreset::built(14, 1));
+        commands
+            .entity(more)
+            .insert((
+                Text::new(retail.get_string(0x2758, 0x20)),
+                TextColor(retail.palette_color(0x5c)),
+                TextShadow {
+                    offset: Vec2::new(-1., -1.),
+                    color: retail.palette_color(0x28),
+                },
+                font,
+                layout,
+                height,
+                Button,
+                ScenarioPage::default(),
+            ))
+            .observe(on_more_scenarios);
+    }
+    bind_hover_help_texts(
+        &mut commands,
+        root,
+        &tree,
+        [
+            (fourcc!("exit"), retail.ui_string(0x2737, 0x14)),
+            (fourcc!("pmap"), retail.ui_string(0x2737, 0x16)),
+            (fourcc!("star"), retail.ui_string(0x2758, 0x19)),
+            (fourcc!("list"), retail.ui_string(0x2758, 0x1a)),
+            (fourcc!("more"), retail.ui_string(0x2758, 0x1c)),
+        ],
+    );
+
     let scenario_description = tree.find(root, fourcc!("sdes"));
     let nation_description = tree.find(root, fourcc!("cdes"));
     let map = tree.find(root, fourcc!("pmap"));
-    commands
-        .entity(scenario_description)
-        .insert(Text::default());
-    commands.entity(nation_description).insert(Text::default());
+    for entity in [scenario_description, nation_description] {
+        let (font, layout, height, _) = fonts.text_style(RetailTextStylePreset::built(12, -2));
+        commands.entity(entity).insert((
+            Text::default(),
+            font,
+            layout,
+            height,
+            TextColor(retail.palette_color(0x5c)),
+        ));
+    }
     commands
         .entity(map)
         .remove::<InteractionDisabled>()
@@ -138,16 +202,33 @@ fn bind_scenario_setup(
     });
 }
 
+fn on_more_scenarios(
+    _: On<Activate>,
+    mut page: Single<&mut ScenarioPage>,
+    view: Single<&ScenarioSetupView>,
+    mut rows: Query<(&ScenarioRow, &mut Visibility)>,
+) {
+    page.0 = (page.0 + 1) % view.choices.len().div_ceil(PAGE_SIZE);
+    for (row, mut visibility) in &mut rows {
+        *visibility = if row.0 / PAGE_SIZE == page.0 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
 fn scenario_row(title: String, index: usize) -> impl Scene {
     bsn! {
         Node {
             position_type: PositionType::Absolute,
-            left: px(0), top: px(index as i32 * 16), width: percent(100), height: px(16),
+            left: px(0), top: px((index % PAGE_SIZE * ROW_HEIGHT) as i32), width: percent(100), height: px(ROW_HEIGHT as i32),
         }
         Button
         template(move |_context| Ok(Text::new(title.clone())))
-        @retail_text_style(1, 0, 12, -2)
-        TextColor(Color::BLACK)
+        @retail_built_text_style(14, 1)
+        @retail_text_color(0x28)
+        @retail_text_shadow(0x5c, 1, 1)
     }
 }
 
@@ -176,7 +257,15 @@ fn render_scenario_setup(
     mut images: ResMut<Assets<Image>>,
     mut texts: Query<&mut Text>,
     nodes: Query<&ImageNode>,
+    mut rows: Query<(&ScenarioRow, &mut BackgroundColor)>,
 ) {
+    for (row, mut background) in &mut rows {
+        background.set_if_neq(BackgroundColor(if row.0 == view.selected {
+            retail.palette_color(view_mgr_color(5))
+        } else {
+            Color::NONE
+        }));
+    }
     let choice = &view.choices[view.selected];
     if choice.map.is_none() {
         return;
@@ -223,7 +312,14 @@ fn on_start_scenario(
         .assets()
         .scenario_script(scenario)
         .expect("installed scenario script");
-    let game = create_scenario_game(map, scenario, &instructions, nation, difficulty, 1);
+    let game = create_scenario_game(
+        map,
+        scenario,
+        &instructions,
+        nation,
+        difficulty,
+        super::session::clock_seed(),
+    );
     navigation.start_game(game, &catalog);
 }
 
@@ -260,9 +356,67 @@ mod tests {
                 .count(),
             1
         );
-        let current = &view.choices[view.selected].info;
-        let title = current.title.clone();
+        let title = view.choices[0].info.title.clone();
         let next = view.choices[1].info.title.clone();
+        let last = view.choices.last().unwrap().info.title.clone();
+        let text_version = |world: &World| {
+            world
+                .entity(description)
+                .get_ref::<Text>()
+                .unwrap()
+                .last_changed()
+        };
+        let pixels = |world: &World| {
+            world
+                .resource::<Assets<Image>>()
+                .get(&image)
+                .unwrap()
+                .data
+                .clone()
+        };
+        let mut records = app
+            .world_mut()
+            .query_filtered::<(Entity, &Text), With<Button>>();
+        let mut row = |title: &str| {
+            records
+                .iter(app.world())
+                .find(|(_, text)| text.0 == title)
+                .unwrap()
+                .0
+        };
+        let first_row = row(&title);
+        let next_row = row(&next);
+        let last_row = row(&last);
+        assert_eq!(
+            app.world().get::<Visibility>(last_row),
+            Some(&Visibility::Hidden)
+        );
+        let more = app
+            .world_mut()
+            .query_filtered::<Entity, With<ScenarioPage>>()
+            .single(app.world())?;
+        assert_eq!(
+            app.world().get::<Text>(more).unwrap().0,
+            app.world()
+                .resource::<RetailAssetsResource>()
+                .get_string(0x2758, 0x20)
+        );
+        app.world_mut().trigger(Activate { entity: more });
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(first_row),
+            Some(&Visibility::Hidden)
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(last_row),
+            Some(&Visibility::Inherited)
+        );
+        assert_eq!(views.single(app.world())?.1.selected, 0);
+        app.world_mut().trigger(Activate { entity: last_row });
+        app.update();
+        let (_, view) = views.single(app.world())?;
+        assert_eq!(view.selected + 1, view.choices.len());
+        let current = &view.choices[view.selected].info;
         let initial_nation = view.nation;
         let position = (0..OWNER_MAP_HEIGHT)
             .find_map(|y| {
@@ -276,36 +430,9 @@ mod tests {
                         .then_some(position)
                 })
             })
-            .expect("a nation unavailable in this tutorial");
-        let text_version = |world: &World| {
-            world
-                .entity(description)
-                .get_ref::<Text>()
-                .unwrap()
-                .last_changed()
-        };
+            .expect("a nation unavailable in this scenario");
         let before = text_version(app.world());
-        let pixels = |world: &World| {
-            world
-                .resource::<Assets<Image>>()
-                .get(&image)
-                .unwrap()
-                .data
-                .clone()
-        };
         let first = pixels(app.world());
-        let mut records = app
-            .world_mut()
-            .query_filtered::<(Entity, &Text), With<Button>>();
-        let mut row = |title: &str| {
-            records
-                .iter(app.world())
-                .find(|(_, text)| text.0 == title)
-                .unwrap()
-                .0
-        };
-        let current_row = row(&title);
-        let next_row = row(&next);
         *app.world_mut()
             .get_mut::<RelativeCursorPosition>(map)
             .unwrap() = RelativeCursorPosition {
@@ -342,13 +469,17 @@ mod tests {
         assert_eq!(version(app.world()), after);
         assert_eq!(text_version(app.world()), before);
 
-        app.world_mut().trigger(Activate {
-            entity: current_row,
-        });
+        app.world_mut().trigger(Activate { entity: last_row });
         app.update();
         assert_eq!(version(app.world()), after);
         assert_eq!(views.single(app.world())?.1.nation, initial_nation);
         assert_eq!(pixels(app.world()), first);
+        app.world_mut().trigger(Activate { entity: more });
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(first_row),
+            Some(&Visibility::Inherited)
+        );
         app.world_mut().trigger(Activate { entity: next_row });
         app.update();
         let (_, selected) = views.single(app.world())?;

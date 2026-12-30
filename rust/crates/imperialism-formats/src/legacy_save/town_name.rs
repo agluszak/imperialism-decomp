@@ -3,25 +3,8 @@
 
 pub const TOWN_NAME_LENGTH: usize = 16;
 
-// Windows-1252 differs from Latin-1 only in this range. Keep unassigned
-// bytes reversible when importing a town, but reject controls in the editor.
-const HIGH: [char; 32] = [
-    '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}',
-    '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
-];
-
-fn byte_for(ch: char) -> Option<u8> {
-    match ch {
-        '\0'..='\u{7f}' | '\u{a0}'..='ÿ' => Some(ch as u8),
-        _ => HIGH
-            .iter()
-            .position(|&value| value == ch)
-            .map(|i| 0x80 + i as u8),
-    }
-}
-
 pub fn is_town_name_character(ch: char) -> bool {
-    !ch.is_control() && byte_for(ch).is_some()
+    !ch.is_control() && crate::windows_1252::byte_for(ch).is_some()
 }
 
 pub fn normalize_town_name(name: &str) -> String {
@@ -33,21 +16,14 @@ pub fn normalize_town_name(name: &str) -> String {
 
 pub(super) fn encode(name: &str) -> [u8; TOWN_NAME_LENGTH] {
     let mut bytes = [0; TOWN_NAME_LENGTH];
-    for (out, ch) in bytes.iter_mut().zip(name.chars()) {
-        *out = byte_for(ch).unwrap_or(b'?');
+    for (out, byte) in bytes.iter_mut().zip(crate::windows_1252::encode(name)) {
+        *out = byte;
     }
     bytes
 }
 
 pub(super) fn decode(bytes: [u8; TOWN_NAME_LENGTH]) -> String {
-    bytes
-        .into_iter()
-        .take_while(|&b| b != 0)
-        .map(|b| match b {
-            0x80..=0x9f => HIGH[usize::from(b - 0x80)],
-            _ => char::from(b),
-        })
-        .collect()
+    crate::windows_1252::decode_fixed(&bytes)
 }
 
 #[cfg(test)]

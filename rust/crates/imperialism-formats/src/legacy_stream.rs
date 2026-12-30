@@ -2,12 +2,14 @@ pub(crate) struct LegacyStream<'a> {
     // Some(&[]) is a complete read to the end. None records a short read
     // permanently, including one inside a fixed-size array initializer.
     remaining: Option<&'a [u8]>,
+    pub(crate) save_version: u32,
 }
 
 impl<'a> LegacyStream<'a> {
     pub(crate) const fn new(bytes: &'a [u8]) -> Self {
         Self {
             remaining: Some(bytes),
+            save_version: crate::legacy_save::SAVE_FORMAT_VERSION,
         }
     }
 
@@ -100,7 +102,7 @@ impl<'a> LegacyStream<'a> {
                 self.read_le_u32() as usize
             }
         };
-        String::from_utf8_lossy(self.read_bytes(length).unwrap_or_default()).into_owned()
+        crate::windows_1252::decode(self.read_bytes(length).unwrap_or_default())
     }
 }
 
@@ -162,32 +164,41 @@ impl LegacyWriter {
     }
 
     pub(crate) fn write_fixed_text(&mut self, text: &str, length: usize) {
-        let mut bytes = vec![0; length];
-        let encoded = text.as_bytes();
-        let copy = encoded.len().min(length);
-        bytes[..copy].copy_from_slice(&encoded[..copy]);
-        self.write_bytes(&bytes);
+        let end = self.bytes.len() + length;
+        self.bytes
+            .extend(crate::windows_1252::encode(text).take(length));
+        self.bytes.resize(end, 0);
     }
 
     pub(crate) fn write_mfc_string(&mut self, text: &str) {
-        let bytes = text.as_bytes();
-        if bytes.len() < usize::from(u8::MAX) {
-            self.write_u8(bytes.len() as u8);
-        } else if bytes.len() < usize::from(u16::MAX) {
+        let length = text.chars().count();
+        if length < usize::from(u8::MAX) {
+            self.write_u8(length as u8);
+        } else if length < usize::from(u16::MAX) {
             self.write_u8(u8::MAX);
-            self.write_le_u16(bytes.len() as u16);
+            self.write_le_u16(length as u16);
         } else {
             self.write_u8(u8::MAX);
             self.write_le_u16(u16::MAX);
-            self.write_le_u32(bytes.len() as u32);
+            self.write_le_u32(length as u32);
         }
-        self.write_bytes(bytes);
+        self.bytes.extend(crate::windows_1252::encode(text));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ansi_strings_use_retail_byte_counts_for_localized_names() {
+        let mut writer = LegacyWriter::new();
+        writer.write_fixed_text("Köln", 4);
+        writer.write_mfc_string("L’Haÿ");
+        let bytes = writer.into_bytes();
+        assert_eq!(&bytes, b"K\xf6ln\x05L\x92Ha\xff");
+        assert_eq!(LegacyStream::new(&bytes[4..]).read_mfc_string(), "L’Haÿ");
+    }
 
     #[test]
     fn list_counts_are_bounded_by_the_remaining_record_bytes() {
