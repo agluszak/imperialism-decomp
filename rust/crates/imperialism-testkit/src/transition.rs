@@ -105,6 +105,7 @@ mod tests {
         fs::write(
             root.join("captures.json"),
             json!({
+                "native_case": "draws",
                 "before": capture("before.imp", 1),
                 "case": 2, "result": [41, 18467],
                 "after": capture("after.imp", 0xc823f683),
@@ -113,6 +114,12 @@ mod tests {
         )?;
         let run = RuntimeRun::read(dir, "native_transition_oracle")?;
         NativeTransition::decode("draws", &run)
+    }
+
+    fn draw(game: &mut GameState, count: usize) -> Vec<i32> {
+        (0..count)
+            .map(|_| game.next_civilian_animation_rand())
+            .collect()
     }
 
     #[test]
@@ -128,9 +135,7 @@ mod tests {
             );
             assert_eq!(game.rng().map_generation.state(), 2);
             assert_eq!(game.rng().zone_status.state(), 3);
-            (0..count)
-                .map(|_| game.next_civilian_animation_rand())
-                .collect()
+            draw(game, count)
         })
     }
 
@@ -148,6 +153,28 @@ mod tests {
             message.contains("draws") && message.contains("rng.crt_rand"),
             "{message}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn catches_a_changed_asset_set_in_the_post_save() -> Result<()> {
+        use imperialism_formats::LegacySaveV62;
+
+        let mut after = sample(SAVE)?.after;
+        after.turn.selected_asset_set += 1;
+        let bytes = LegacySaveV62::from_game_state(
+            &GameState::from_parts(after),
+            imperialism_core::TileId::new(0),
+            &Default::default(),
+            &[],
+            &Default::default(),
+            Default::default(),
+            "changed asset set",
+        )
+        .to_bytes();
+        let error = sample(&bytes)?.compare(draw).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("turn.selected_asset_set"), "{message}");
         Ok(())
     }
 
