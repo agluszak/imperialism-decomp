@@ -817,9 +817,9 @@ void TTacticalBattle::ProcessTacticalUnitState1TurnStep(TTacticalUnit* unit) {
       if (battleView != 0) {
         battleView->InvalidateUnit(unit);
       }
+      CheckForVictory();
     }
   }
-  CheckForVictory();
   FinishedMove();
 }
 

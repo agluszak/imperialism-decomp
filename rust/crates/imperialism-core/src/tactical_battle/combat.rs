@@ -476,7 +476,7 @@ impl Battle {
                 self.apply_damage(unit, strength, 0);
             }
         }
-        self.evaluate_outcome();
+        // Leaving the map and taking lethal damage already trigger their own victory checks.
         self.finish_action();
     }
 
