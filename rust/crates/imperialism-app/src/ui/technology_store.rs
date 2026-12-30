@@ -247,11 +247,12 @@ fn on_technology_action(
         return;
     }
     if matches!(action, TechnologyAction::History) {
-        let (modal, _) = spawn_modal_window(&mut commands, generated::techstore_2370());
-        commands.entity(modal).insert((
+        spawn_modal_window(
+            &mut commands,
+            generated::techstore_2370(),
             TechnologyHistoryRoot(technology),
-            DespawnOnExit(AppState::TechnologyStore),
-        ));
+            AppState::TechnologyStore,
+        );
         return;
     }
     let (mut caption, mut help) = purchases.get_mut(activate.entity).expect("research button");

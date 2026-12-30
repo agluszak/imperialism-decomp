@@ -175,11 +175,7 @@ pub(crate) fn spawn_civilian_disband(commands: &mut Commands, unit: CivilianUnit
 }
 
 fn spawn_modal(commands: &mut Commands, scene: impl Scene) -> Entity {
-    let (modal, _window) = spawn_modal_window(commands, scene);
-    commands
-        .entity(modal)
-        .insert((MapModal, DespawnOnExit(AppState::StrategicMap)));
-    modal
+    spawn_modal_window(commands, scene, MapModal, AppState::StrategicMap)
 }
 
 fn bind_added_map_modals(

@@ -1,5 +1,6 @@
 use super::viewport::RetailCanvas;
 use super::widgets::EnabledControls;
+use crate::AppState;
 use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
@@ -141,25 +142,38 @@ pub fn set_window_position(node: &mut Node, position: IVec2) {
     node.top = px(position.y);
 }
 
-/// Spawns a recovered floating-window scene under a full-screen modal barrier.
-pub fn spawn_modal_window(commands: &mut Commands, scene: impl Scene) -> (Entity, Entity) {
-    let modal = commands.spawn(ModalWindow).id();
-    let window = commands.spawn_scene(scene).id();
-    commands.entity(window).insert(ChildOf(modal));
-    (modal, window)
+/// The modal owns the screen binding and the entire recovered scene. Both
+/// leave together on dismissal or when the owning screen exits.
+pub fn spawn_modal_window(
+    commands: &mut Commands,
+    scene: impl Scene,
+    binding: impl Bundle,
+    screen: AppState,
+) -> Entity {
+    let modal = commands
+        .spawn((ModalWindow, binding, DespawnOnExit(screen)))
+        .id();
+    commands.spawn_scene(scene).insert(ChildOf(modal));
+    modal
 }
 
 /// Two screen controls can activate before the first menu's barrier has spawned.
 /// Check again as each command runs, while still allowing intentional nested prompts.
-pub(super) fn queue_screen_menu<S: Scene, B: Bundle>(commands: &mut Commands, scene: S, menu: B) {
+pub(super) fn queue_screen_menu<S: Scene, B: Bundle>(
+    commands: &mut Commands,
+    scene: S,
+    menu: B,
+    screen: AppState,
+) {
     commands.run_system_cached_with(
-        |In((scene, menu)): In<(S, B)>, windows: ModalWindows, mut commands: Commands| {
+        |In((scene, menu, screen)): In<(S, B, AppState)>,
+         windows: ModalWindows,
+         mut commands: Commands| {
             if windows.foreground().is_none() {
-                let (root, _) = spawn_modal_window(&mut commands, scene);
-                commands.entity(root).insert(menu);
+                spawn_modal_window(&mut commands, scene, menu, screen);
             }
         },
-        (scene, menu),
+        (scene, menu, screen),
     );
 }
 
@@ -352,6 +366,34 @@ mod tests {
     ) {
         bind_modal_keys(&mut app.world_mut().commands(), root, default, cancel);
         app.update();
+    }
+
+    #[test]
+    fn leaving_the_screen_removes_the_modal_and_its_scene() {
+        #[derive(Component)]
+        struct Dialog;
+
+        let mut app = test_app();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .insert_state(AppState::City);
+        app.update();
+        let modal = spawn_modal_window(
+            &mut app.world_mut().commands(),
+            bsn! { Node },
+            Dialog,
+            AppState::City,
+        );
+        app.update();
+        let scene = app.world().get::<Children>(modal).unwrap()[0];
+        assert!(app.world().get::<Dialog>(modal).is_some());
+        assert!(app.world().get::<Node>(scene).is_some());
+
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::StrategicMap);
+        app.update();
+        assert!(app.world().get_entity(modal).is_err());
+        assert!(app.world().get_entity(scene).is_err());
     }
 
     #[test]

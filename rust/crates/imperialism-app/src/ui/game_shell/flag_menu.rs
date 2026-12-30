@@ -48,7 +48,8 @@ fn on_open_flag_menu(_activate: On<Activate>, mut commands: Commands) {
     queue_screen_menu(
         &mut commands,
         generated::linger_4140(),
-        (FlagMenuRoot, DespawnOnExit(AppState::StrategicMap)),
+        FlagMenuRoot,
+        AppState::StrategicMap,
     );
 }
 

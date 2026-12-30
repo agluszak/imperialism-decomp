@@ -423,11 +423,12 @@ fn accept_random_setup(
     if forms.is_empty() {
         start.commit(country, None);
     } else {
-        let (root, _) = spawn_modal_window(&mut start.commands, generated::startup_966());
-        start.commands.entity(root).insert((
+        spawn_modal_window(
+            &mut start.commands,
+            generated::startup_966(),
             CountryFormDialog { country, forms },
-            DespawnOnExit(AppState::RandomSetup),
-        ));
+            AppState::RandomSetup,
+        );
     }
 }
 
@@ -527,10 +528,12 @@ impl RandomStart<'_, '_> {
 }
 
 fn open_planet_seed_dialog(_: On<ScreenAction>, mut commands: Commands) {
-    let (modal, _window) = spawn_modal_window(&mut commands, generated::linger_954());
-    commands
-        .entity(modal)
-        .insert((PlanetSeedDialogRoot, DespawnOnExit(AppState::RandomSetup)));
+    spawn_modal_window(
+        &mut commands,
+        generated::linger_954(),
+        PlanetSeedDialogRoot,
+        AppState::RandomSetup,
+    );
 }
 
 fn bind_planet_seed_dialog(
@@ -755,11 +758,15 @@ mod tests {
         let world = app.world_mut();
         let nation = world.resource::<RandomSetupPreview>().nation.nation();
         let mut commands = world.commands();
-        let (root, _) = spawn_modal_window(&mut commands, generated::startup_966());
-        commands.entity(root).insert(CountryFormDialog {
-            country: "Atlantis".into(),
-            forms: vec![('A', "La Atlantis".into()), ('B', "Le Atlantis".into())],
-        });
+        let root = spawn_modal_window(
+            &mut commands,
+            generated::startup_966(),
+            CountryFormDialog {
+                country: "Atlantis".into(),
+                forms: vec![('A', "La Atlantis".into()), ('B', "Le Atlantis".into())],
+            },
+            AppState::RandomSetup,
+        );
         world.flush();
         app.update();
         let world = app.world_mut();

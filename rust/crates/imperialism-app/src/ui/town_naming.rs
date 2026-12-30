@@ -29,10 +29,12 @@ impl Plugin for TownNamingPlugin {
 }
 
 fn spawn_town_naming(mut commands: Commands) {
-    let (modal, _window) = spawn_modal_window(&mut commands, generated::mapview_3508());
-    commands
-        .entity(modal)
-        .insert((TownNamingRoot, DespawnOnExit(AppState::TownNaming)));
+    spawn_modal_window(
+        &mut commands,
+        generated::mapview_3508(),
+        TownNamingRoot,
+        AppState::TownNaming,
+    );
 }
 
 fn bind_town_naming(

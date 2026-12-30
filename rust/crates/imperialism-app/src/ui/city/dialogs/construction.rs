@@ -28,14 +28,14 @@ pub(in crate::ui::city) fn open_city_construction_dialog(
 
 impl BuildingChangeDialog {
     pub(in crate::ui::city) fn open(self, commands: &mut Commands) {
-        let (modal, root) = match self {
+        match self {
             Self::PowerPlant | Self::Construction(_) => {
-                spawn_modal_window(commands, generated::citydlog_9220())
+                spawn_modal_window(commands, generated::citydlog_9220(), self, AppState::City);
             }
-            Self::Expansion(_) => spawn_modal_window(commands, generated::citydlog_9221()),
-        };
-        commands.entity(modal).insert(DespawnOnExit(AppState::City));
-        commands.entity(root).insert(self);
+            Self::Expansion(_) => {
+                spawn_modal_window(commands, generated::citydlog_9221(), self, AppState::City);
+            }
+        }
     }
 
     fn apply(self, session: &mut GameSession, accept: bool) {
@@ -58,16 +58,11 @@ impl BuildingChangeDialog {
 pub(in crate::ui::city) fn bind_building_change_dialogs(
     mut commands: Commands,
     dialogs: Query<(Entity, &BuildingChangeDialog), Added<BuildingChangeDialog>>,
-    child_of: Query<&ChildOf>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
     for (root, &dialog) in &dialogs {
-        let modal = child_of
-            .get(root)
-            .expect("construction dialog scene is owned by a modal")
-            .parent();
         let nation = session.active_major_nation();
         let expanding = matches!(dialog, BuildingChangeDialog::Expansion(_));
         let (slot, level, capacity, can_reserve) = match dialog {
@@ -130,14 +125,14 @@ pub(in crate::ui::city) fn bind_building_change_dialogs(
                     dialog.apply(&mut session, accept);
                 },
             );
-            dismiss_on_activate(&mut commands, button, modal);
+            dismiss_on_activate(&mut commands, button, root);
         }
         if !can_reserve {
             commands
                 .entity(okay)
                 .insert((InteractionDisabled, Visibility::Hidden));
         }
-        bind_modal_keys(&mut commands, modal, Some(okay), Some(cancel));
+        bind_modal_keys(&mut commands, root, Some(okay), Some(cancel));
         commands.entity(root).remove::<BuildingChangeDialog>();
     }
 }

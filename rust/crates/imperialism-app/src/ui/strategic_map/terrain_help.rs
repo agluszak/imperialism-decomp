@@ -67,10 +67,12 @@ fn inspect_tile(
     let tile = event.0;
     let game = &session.game;
     if game.map().pending_river_mouth_tile == Some(tile) {
-        let (root, _) = spawn_modal_window(&mut commands, generated::mapview_9465());
-        commands
-            .entity(root)
-            .insert((TerrainInfo, DespawnOnExit(AppState::StrategicMap)));
+        spawn_modal_window(
+            &mut commands,
+            generated::mapview_9465(),
+            TerrainInfo,
+            AppState::StrategicMap,
+        );
         return;
     }
     let civilians = game

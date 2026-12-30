@@ -255,10 +255,12 @@ fn on_city_site_map_click(
 }
 
 fn open_new_city_dialog(commands: &mut Commands, site: CapitalSite) {
-    let (modal, _window) = spawn_modal_window(commands, generated::startup_953());
-    commands
-        .entity(modal)
-        .insert((NewCityDialogRoot(site), DespawnOnExit(AppState::CitySite)));
+    spawn_modal_window(
+        commands,
+        generated::startup_953(),
+        NewCityDialogRoot(site),
+        AppState::CitySite,
+    );
 }
 
 fn open_city_site_notice(commands: &mut Commands, body: String) {

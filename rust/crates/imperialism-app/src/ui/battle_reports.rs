@@ -626,13 +626,14 @@ fn on_battle_report_detail(
     if !view.has_details(&session.game) {
         return;
     }
-    let (modal, _window) = spawn_modal_window(&mut commands, generated::diplo_1352());
-    commands.entity(modal).insert((
+    spawn_modal_window(
+        &mut commands,
+        generated::diplo_1352(),
         DetailBookRoot {
             report: view.selected,
         },
-        DespawnOnExit(AppState::BattleReport),
-    ));
+        AppState::BattleReport,
+    );
 }
 
 /// The book stays on the engagement for which it was opened.

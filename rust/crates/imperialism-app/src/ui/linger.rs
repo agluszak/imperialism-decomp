@@ -44,11 +44,7 @@ pub struct LingerControls {
 
 /// A screen notice cannot open on top of another dialog in the same flush.
 pub(super) fn queue_screen_notice(commands: &mut Commands, extra: impl Bundle, screen: AppState) {
-    queue_screen_menu(
-        commands,
-        generated::linger_2020(),
-        (extra, DespawnOnExit(screen)),
-    );
+    queue_screen_menu(commands, generated::linger_2020(), extra, screen);
 }
 
 pub fn spawn_linger_dialog(
@@ -56,11 +52,7 @@ pub fn spawn_linger_dialog(
     extra: impl Bundle,
     screen: AppState,
 ) -> Entity {
-    let (modal, _window) = spawn_modal_window(commands, generated::linger_2020());
-    commands
-        .entity(modal)
-        .insert((extra, DespawnOnExit(screen)));
-    modal
+    spawn_modal_window(commands, generated::linger_2020(), extra, screen)
 }
 
 pub fn bind_linger_dialog(

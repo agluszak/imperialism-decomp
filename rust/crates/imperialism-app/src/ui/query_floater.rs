@@ -53,7 +53,8 @@ fn on_open_query_floater(
     queue_screen_menu(
         &mut commands,
         generated::linger_4122(),
-        (QueryFloaterRoot, DespawnOnExit(*state.get())),
+        QueryFloaterRoot,
+        *state.get(),
     );
 }
 
