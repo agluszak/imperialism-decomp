@@ -13,6 +13,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+use super::buildings::region_capacity;
 pub(crate) use order_capacity::*;
 pub(crate) use order_items::*;
 pub(crate) use order_recruitment::*;

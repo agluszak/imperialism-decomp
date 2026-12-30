@@ -135,7 +135,7 @@ impl GameState {
                 }
             }
             city.production_accum[CityFacilitySlot::RegionalPopulation] =
-                retail_region_capacity(economy, owned_region_count);
+                region_capacity(economy, owned_region_count);
             city.production_accum[CityFacilitySlot::Transport] =
                 city.production_orders[CityFacilitySlot::Transport];
         }
