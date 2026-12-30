@@ -123,10 +123,6 @@ pub fn navy_tactical_init_snapshot(
     state.navy_tactical_init_snapshot(our, enemy)
 }
 
-pub fn auto_deploy_army_battle(state: &mut GameState) {
-    state.auto_deploy_army_battle_for_differential();
-}
-
 pub fn reassess_control_sea_missions(state: &mut GameState) {
     state.reassess_control_sea_missions();
 }

@@ -1,4 +1,5 @@
 mod animation;
+mod deployment;
 mod projection;
 #[cfg(test)]
 mod tests;
@@ -225,6 +226,7 @@ impl Plugin for LandBattlePlugin {
                 synchronize_interactive_army_battle,
                 bind_land_battle_retreat_prompt,
                 synchronize_land_battle_visuals,
+                deployment::bind_deployment_choice,
                 scroll_land_battle.run_if(battle_accepts_input()),
                 position_land_battle,
                 track_land_battle_hover.run_if(no_modal),
@@ -595,6 +597,13 @@ fn synchronize_land_battle_visuals(
         guide_secondary: assets.palette_color(view_mgr_color(0x34)),
     };
     commands.entity(field).insert(visuals);
+    if battle.stage() == ArmyBattleStage::Deploying {
+        let (root, _) = spawn_modal_window(&mut commands, generated::tactical_3865());
+        commands.entity(root).insert((
+            deployment::DeploymentChoice,
+            DespawnOnExit(AppState::LandBattle),
+        ));
+    }
 }
 
 /// Retail `cursorsByHoverState` plus the 0x400/0x403 reachability refinement.
