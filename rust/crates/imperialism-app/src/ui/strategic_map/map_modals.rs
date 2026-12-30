@@ -11,7 +11,7 @@ use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::resources::ShipTypeRetailResources;
 use crate::ui::retail::{RetailTextAssets, RetailTree};
-use crate::ui::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
+use crate::ui::window::{DialogChoice, bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::ui::{RetailUiAssets, format_currency};
 use bevy::prelude::*;
 use bevy::text::LineHeight;
@@ -291,7 +291,7 @@ fn bind_added_civilian_modals(
                 linger.set_title(&mut commands, &assets, title);
                 linger.set_confirmation_body(&mut commands, &assets, body);
                 commands.entity(linger.okay).observe(
-                    move |_: On<Activate>,
+                    move |_: On<DialogChoice>,
                           mut commands: Commands,
                           mut map: ResMut<StrategicMapSession>,
                           mut session: ResMut<GameSession>| {
@@ -504,9 +504,9 @@ fn bind_purchase_dialog(
     );
     linger.set_title(commands, assets, title);
     if affordable {
-        linger.set_body(commands, assets, body);
+        linger.set_confirmation_body(commands, assets, body);
         commands.entity(linger.okay).observe(
-            move |_: On<Activate>,
+            move |_: On<DialogChoice>,
                   mut map: ResMut<StrategicMapSession>,
                   mut session: ResMut<GameSession>,
                   mut audio: RetailAudioAssets,

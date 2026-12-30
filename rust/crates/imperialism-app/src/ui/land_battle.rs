@@ -20,7 +20,8 @@ use super::tactical_viewport::{
 };
 use super::widgets::RetailPictureSwap;
 use super::window::{
-    bind_modal_keys, dismiss_on_activate, no_modal, set_window_position, spawn_modal_window,
+    DialogChoice, bind_modal_keys, dismiss_on_activate, no_modal, set_window_position,
+    spawn_modal_window,
 };
 use crate::AppState;
 use crate::media::MusicDirector;
@@ -549,7 +550,7 @@ fn bind_land_battle_retreat_prompt(
     }
 }
 
-fn on_confirm_land_battle_retreat(_activate: On<Activate>, mut input: LandBattleInput) {
+fn on_confirm_land_battle_retreat(_choice: On<DialogChoice>, mut input: LandBattleInput) {
     input.apply(ArmyBattleControl::Retreat);
 }
 

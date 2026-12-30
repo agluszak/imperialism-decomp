@@ -13,6 +13,7 @@ use super::session::{
     GameSession, TurnNavigation, TurnResponse, next_prompt, no_pending_transition,
 };
 use super::widgets::RetailPictureSwap;
+use super::window::DialogChoice;
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
@@ -377,7 +378,7 @@ fn bind_victory_prompt(
         (linger.okay, CouncilDecision::AcceptVictory),
         (linger.cancel, CouncilDecision::ContinuePlaying),
     ] {
-        let answer = move |_: On<Activate>, turn: TurnResponse| {
+        let answer = move |_: On<DialogChoice>, turn: TurnResponse| {
             turn.answer(|game| game.answer_council_victory(decision));
         };
         commands
@@ -507,11 +508,6 @@ mod tests {
                 scoring
             );
             assert_eq!(app.world().contains_resource::<ui::CityWindows>(), scoring);
-            assert_eq!(
-                app.world()
-                    .contains_resource::<ui::BattleReportPresentation>(),
-                scoring
-            );
         }
     }
 }

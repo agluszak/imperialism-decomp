@@ -191,6 +191,35 @@ pub fn bind_modal_keys(
         .observe(route.run_if(window_accepts_input(root)));
 }
 
+/// A live foreground dialog accepted this button. Only one choice can reach
+/// the caller, even when both buttons activate before commands are applied.
+#[derive(EntityEvent)]
+pub(super) struct DialogChoice {
+    entity: Entity,
+}
+
+pub(super) fn bind_dialog_choice(commands: &mut Commands, button: Entity, root: Entity) {
+    let choose = move |_: On<Activate>, mut commands: Commands| {
+        commands.run_system_cached_with(resolve_dialog_choice, (root, button));
+    };
+    commands
+        .entity(button)
+        .observe(choose.run_if(window_accepts_input(root)));
+}
+
+fn resolve_dialog_choice(
+    In((root, button)): In<(Entity, Entity)>,
+    windows: ModalWindows,
+    controls: EnabledControls,
+    mut commands: Commands,
+) {
+    // An earlier activation can cover or dismiss the dialog in this flush.
+    if windows.foreground() == Some(root) && controls.contains(button) {
+        commands.trigger(DialogChoice { entity: button });
+        commands.entity(root).try_despawn();
+    }
+}
+
 /// Dismisses `root` when the given control activates.
 pub fn dismiss_on_activate(commands: &mut Commands, button: Entity, root: Entity) {
     let dismiss = move |_: On<Activate>, mut commands: Commands| {
