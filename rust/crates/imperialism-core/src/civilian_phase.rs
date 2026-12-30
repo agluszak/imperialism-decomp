@@ -12,19 +12,20 @@ impl GameState {
     /// the rebuilt supply are reduced through the same reserved-capacity seam
     /// used by player allocation.
     pub fn rebuild_nation_resource_yields(&mut self, nation: MajorNationId) {
-        let (_transport_influence, town_transport_linked) = self
-            .transport_influence(nation)
+        let mut influence = self
+            .apply_town_transport_links(nation)
             .expect("resource-yield rebuild requires the nation's home town marker");
 
-        let mut influence = vec![0_u8; STRATEGIC_TILE_COUNT];
-        let major = &self.nations.majors[&nation];
-        for ((&town_tile, town), &linked) in major.towns.iter().zip(&town_transport_linked) {
-            if !linked {
+        // A rail line can reach a tile outside every town's production radius.
+        // Reuse the grid for coverage only after clearing the transport routes.
+        influence.fill(0);
+        let owner = Some(TileOwnerTag::from_nation(nation.nation()));
+        for (&town_tile, town) in &self.nations.major(nation).towns {
+            if !town.transport_linked {
                 continue;
             }
             let level = u8::from(town.enabled != 0) + 1;
             influence[usize::from(town_tile.get())] = level;
-            let owner = Some(TileOwnerTag::from_nation(nation.nation()));
             for neighbor in self
                 .map
                 .geometry()
@@ -74,10 +75,7 @@ impl GameState {
             }
         }
 
-        let major = &mut self.nations.majors[&nation];
-        for ((_, town), linked) in major.towns.iter_mut().zip(town_transport_linked) {
-            town.transport_linked = linked;
-        }
+        let major = self.nations.major_mut(nation);
         major.economy.need_current_by_type = current;
         for resource in all_resources() {
             if major.economy.need_current_by_type[resource]
@@ -96,18 +94,6 @@ impl GameState {
         }
     }
 
-    pub(crate) fn apply_town_transport_links(&mut self, nation: MajorNationId) -> Option<Vec<u8>> {
-        let (influence, town_transport_linked) = self.transport_influence(nation)?;
-        for ((_, town), linked) in self.nations.majors[&nation]
-            .towns
-            .iter_mut()
-            .zip(town_transport_linked)
-        {
-            town.transport_linked = linked;
-        }
-        Some(influence)
-    }
-
     pub fn can_build_port_at_tile(&self, tile: TileId) -> bool {
         let coastal = !matches!(
             self.map[tile].terrain,
@@ -120,62 +106,48 @@ impl GameState {
 
     /// Retail `TGreatPower::BuildTransportLinkedInfluenceMap` over the complete
     /// ordered `townMarkerList`.
-    pub(crate) fn transport_influence(
-        &self,
-        nation: MajorNationId,
-    ) -> Option<(Vec<u8>, Vec<bool>)> {
+    pub(crate) fn apply_town_transport_links(&mut self, nation: MajorNationId) -> Option<Vec<u8>> {
         let major = self.nations.major(nation);
         let home_tile = major.common.home_tile?;
-        let home_town = major.towns.get(&home_tile)?;
-        let unblocked_ports = major
+        major.towns.get(&home_tile)?;
+        let unblocked_ports: Vec<_> = major
             .towns
             .iter()
-            .map(|(&tile, town)| {
-                town.enabled != 0 && self.has_reachable_sea_outside_beginning_turn_mask(tile)
+            .filter_map(|(&tile, town)| {
+                (town.enabled != 0 && self.has_reachable_sea_outside_beginning_turn_mask(tile))
+                    .then_some(tile)
             })
-            .collect::<Vec<_>>();
+            .collect();
         let mut influence = vec![0_u8; STRATEGIC_TILE_COUNT];
 
-        let mut home_linked =
-            home_town.enabled != 0 && self.has_reachable_sea_outside_beginning_turn_mask(home_tile);
-        if !home_linked {
+        let mut sea_access = unblocked_ports.contains(&home_tile);
+        if !sea_access {
             self.mark_transport_component(nation, home_tile, &mut influence);
-            for ((&tile, _), &unblocked_port) in major.towns.iter().zip(&unblocked_ports) {
-                if influence[usize::from(tile.get())] != 0 && unblocked_port {
-                    home_linked = true;
-                    break;
+            sea_access = unblocked_ports
+                .iter()
+                .any(|tile| influence[usize::from(tile.get())] != 0);
+        }
+
+        if sea_access {
+            for &tile in &unblocked_ports {
+                if major.towns[&tile].active && influence[usize::from(tile.get())] == 0 {
+                    self.mark_transport_component(nation, tile, &mut influence);
                 }
             }
         }
 
-        for ((&tile, town), &unblocked_port) in major.towns.iter().zip(&unblocked_ports) {
-            if unblocked_port
-                && home_linked
-                && town.active
-                && influence[usize::from(tile.get())] == 0
-            {
-                self.mark_transport_component(nation, tile, &mut influence);
+        let towns = &mut self.nations.major_mut(nation).towns;
+        for (&tile, town) in towns.iter_mut() {
+            town.transport_linked = town.active && influence[usize::from(tile.get())] != 0;
+        }
+        // Inactive ports can receive goods by sea, but cannot extend the rail network.
+        if sea_access {
+            for tile in unblocked_ports {
+                towns[&tile].transport_linked = true;
+                influence[usize::from(tile.get())] = 1;
             }
         }
-
-        let linked = major
-            .towns
-            .iter()
-            .zip(&unblocked_ports)
-            .map(|((&tile, town), &unblocked_port)| {
-                !((influence[usize::from(tile.get())] == 0 || !town.active)
-                    && (!unblocked_port || !home_linked))
-            })
-            .collect::<Vec<_>>();
-
-        if home_linked {
-            for ((&tile, _), &unblocked_port) in major.towns.iter().zip(&unblocked_ports) {
-                if unblocked_port {
-                    influence[usize::from(tile.get())] = 1;
-                }
-            }
-        }
-        Some((influence, linked))
+        Some(influence)
     }
 
     fn mark_transport_component(&self, nation: MajorNationId, start: TileId, influence: &mut [u8]) {
@@ -328,6 +300,88 @@ mod tests {
                 .collect::<Vec<_>>(),
             [true, true]
         );
+    }
+
+    #[test]
+    fn rail_routes_link_towns_but_only_town_coverage_produces_goods() {
+        let mut game = crate::test_support::game_state();
+        let nation = MajorNationId::new(0);
+        let route = [2200, 2201, 2202, 2203, 2204].map(TileId::new);
+        let [home, _, middle, _, depot] = route;
+        for tile in route {
+            game.map[tile].owner_nation = Some(TileOwnerTag::from_nation(nation.nation()));
+            game.map[tile].gate = 1;
+        }
+        for &[from, to] in route.array_windows() {
+            game.map[from]
+                .transport_links
+                .insert(TileTransportLinks::EAST);
+            game.map[to]
+                .transport_links
+                .insert(TileTransportLinks::WEST);
+        }
+        // The middle tile is reachable by rail but outside both town radii.
+        for tile in [middle, depot] {
+            game.map[tile].edge_resources[0] = Some(ResourceKind::Cotton);
+        }
+        let major = game.nations.major_mut(nation);
+        major.common.home_tile = Some(home);
+        major.towns = [home, depot]
+            .map(|tile| (tile, TownState::constructed(tile, nation.nation(), 0, 0)))
+            .into_iter()
+            .collect();
+
+        game.rebuild_nation_resource_yields(nation);
+        let major = game.nations.major_mut(nation);
+        assert!(major.towns[&depot].transport_linked);
+        assert_eq!(major.economy.need_current_by_type[ResourceKind::Cotton], 1);
+        major.economy.capacities.transport = 1;
+        major.economy.update_need_target(ResourceKind::Cotton, 1);
+
+        game.map[middle].transport_links = TileTransportLinks::empty();
+        game.rebuild_nation_resource_yields(nation);
+        let major = game.nations.major(nation);
+        assert!(major.towns[&home].transport_linked);
+        assert!(!major.towns[&depot].transport_linked);
+        assert_eq!(major.economy.need_current_by_type[ResourceKind::Cotton], 0);
+        assert_eq!(major.economy.need_target_by_type[ResourceKind::Cotton], 0);
+        assert_eq!(major.economy.capacities.reserved_transport, 0);
+    }
+
+    #[test]
+    fn inactive_ports_receive_a_sea_link_without_extending_it_inland() {
+        let mut game = crate::test_support::game_state();
+        let nation = MajorNationId::new(0);
+        let [home, port, depot] = [2200, 2210, 2211].map(TileId::new);
+        for tile in [home, port, depot] {
+            game.map[tile].owner_nation = Some(TileOwnerTag::from_nation(nation.nation()));
+        }
+        for tile in [home, port] {
+            let sea = civilian_sea_scan_neighbor(tile, HexDirection::NorthEast);
+            game.map[sea].terrain = TerrainKind::Water;
+            game.map[sea].owner_nation = Some(TileOwnerTag::from_ocean_zone(OceanZoneId::new(0)));
+        }
+        game.map[port].transport_links = TileTransportLinks::EAST;
+        game.map[depot].transport_links = TileTransportLinks::WEST;
+        let major = game.nations.major_mut(nation);
+        major.common.home_tile = Some(home);
+        major.towns = [
+            (home, TownState::for_frog_city(home, nation.nation())),
+            (port, TownState::constructed(port, nation.nation(), 1, 0)),
+            (depot, TownState::constructed(depot, nation.nation(), 0, 0)),
+        ]
+        .into_iter()
+        .collect();
+
+        for active in [false, true] {
+            game.nations.major_mut(nation).towns[&port].active = active;
+            let grid = game.apply_town_transport_links(nation).unwrap();
+            let towns = &game.nations.major(nation).towns;
+            assert!(towns[&port].transport_linked);
+            assert_eq!(grid[usize::from(port.get())], 1);
+            assert_eq!(towns[&depot].transport_linked, active);
+            assert_eq!(grid[usize::from(depot.get())], u8::from(active));
+        }
     }
 
     #[test]
