@@ -21,6 +21,7 @@ class RunConfig:
     wine_log_name: str = "wine.log"
     fixture: Path | None = None
     fixture_metadata: JsonObject | None = None
+    native_case: str | None = None
 
 
 @dataclass(frozen=True)
