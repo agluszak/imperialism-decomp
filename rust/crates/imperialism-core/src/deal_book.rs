@@ -315,30 +315,42 @@ impl GameState {
         let current = &self.market.rows[commodity].current_offer_by_nation;
         let player = current[nation.nation()];
         let player_participated = player != 0;
-        // A sale can appear in both ledgers. Merge the records once, visiting
-        // only existing powers, then display unique bidder flags in slot order.
-        let mut bidders = NationTable::<NationTable<bool>>::default();
-        for (&owner, major) in &self.nations.majors {
-            for entry in &major.economy.deal_book[commodity] {
-                let (seller, buyer) = match entry.kind {
-                    DealBookEntryKind::Accept => (owner.nation(), entry.nation),
-                    DealBookEntryKind::Offer => (entry.nation, owner.nation()),
-                };
-                if seller != buyer {
-                    bidders[seller][buyer] = true;
+        let mut bidders = NationTable::<Vec<NationId>>::default();
+        if let Some(ranking) = self.active_trade_ranking(commodity) {
+            // TTradeMgr::GetBidderList walks categoryRankLists in deal order.
+            for deal in ranking {
+                bidders[deal.seller].push(deal.buyer);
+            }
+        } else {
+            // Once trading is finished, a sale may appear in both ledgers.
+            for (&owner, major) in &self.nations.majors {
+                for entry in &major.economy.deal_book[commodity] {
+                    let (seller, buyer) = match entry.kind {
+                        DealBookEntryKind::Accept => (owner.nation(), entry.nation),
+                        DealBookEntryKind::Offer => (entry.nation, owner.nation()),
+                    };
+                    if seller != buyer {
+                        bidders[seller].push(buyer);
+                    }
                 }
+            }
+            for seller in NationId::all() {
+                let row = &mut bidders[seller];
+                row.sort_unstable_by_key(|buyer| buyer.get());
+                row.dedup();
             }
         }
         let offers = NationId::all()
             .rev()
             .filter(|&seller| current[seller] > 0)
-            .map(|seller| DealBookOfferRow {
-                nation: seller,
-                amount: current[seller],
-                bidder_nations: NationId::all()
-                    .filter(|&buyer| bidders[seller][buyer])
-                    .take(MAX_BIDDER_FLAGS)
-                    .collect(),
+            .map(|seller| {
+                let mut bidder_nations = std::mem::take(&mut bidders[seller]);
+                bidder_nations.truncate(MAX_BIDDER_FLAGS);
+                DealBookOfferRow {
+                    nation: seller,
+                    amount: current[seller],
+                    bidder_nations,
+                }
             })
             .collect();
         let bids = NationId::all()
