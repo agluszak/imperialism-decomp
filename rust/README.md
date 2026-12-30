@@ -52,10 +52,13 @@ Set the Actions secret `IMPERIALISM_INPUTS_TOKEN` to a fine-grained token with
 read-only Contents access to just that repository. Only the download step receives it.
 The [extraction script](../decomp/scripts/extract-retail.sh) verifies the installer's
 SHA-256 before unpacking it in the runner's temporary directory.
-The game files and native build stay out of the Rust cache and workflow artifacts.
+The game files stay out of caches and workflow artifacts.
 
-On `main` and pull requests from this repository, CI builds the Wine/MSVC harness
-and reuses the Rust build for `cargo test --locked --workspace -- --ignored`.
+On `main` and pull requests from this repository, CI caches only the reconstructed
+test executable from the native build, keyed by the Git tree of `decomp/`. A cache
+hit skips both Docker and MSVC. On a miss, the build uses tracked sources and skips
+the reccmp symbol table, which requires the retail executable. Only after saving
+the harness does CI unpack the game and run `cargo test --locked --workspace -- --ignored`.
 Forks and runs without the secret still run the regular workspace tests.
 
 ### Local retail asset tests
