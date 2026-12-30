@@ -1,5 +1,8 @@
-use crate::{HexDirection, HexDirectionTable, RetailLcg, TerrainKind};
-use serde::{Deserialize, Deserializer, Serialize};
+use crate::{
+    GeneratedProvince, GeneratedTerrainTile, HexDirection, HexDirectionTable, NationId, ProvinceId,
+    RetailLcg, TerrainKind, TileOwnerTag,
+};
+use serde::{Deserialize, Serialize};
 
 pub const COARSE_MAP_WIDTH: usize = 27;
 pub const COARSE_MAP_HEIGHT: usize = 15;
@@ -22,33 +25,34 @@ pub struct CoarseMapGrid {
 }
 
 impl CoarseMapGrid {
-    pub(crate) fn flattened(&self) -> impl Iterator<Item = i8> + '_ {
-        self.cells.iter().flatten().copied()
+    pub(crate) fn cell(&self, index: i32) -> i8 {
+        self.cells.as_flattened()[index as usize]
     }
 
     #[cfg(any(test, feature = "oracle"))]
     pub fn fnv1a_hash(&self) -> u32 {
         self.cells
+            .as_flattened()
             .iter()
-            .flatten()
-            .copied()
-            .fold(0x811c_9dc5, |hash, value| {
+            .fold(0x811c_9dc5, |hash, &value| {
                 (hash ^ u32::from(value as u8)).wrapping_mul(0x0100_0193)
             })
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub(crate) struct ExpandedMapSeedTile {
+#[cfg(feature = "oracle")]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+struct ExpandedMapSeedTile {
     #[serde(deserialize_with = "deserialize_retail_terrain_kind")]
-    pub(crate) terrain_kind: TerrainKind,
-    pub(crate) owner_nation: i8,
-    pub(crate) province_index: i16,
+    terrain_kind: TerrainKind,
+    owner_nation: i8,
+    province_index: i16,
 }
 
+#[cfg(feature = "oracle")]
 fn deserialize_retail_terrain_kind<'de, D>(deserializer: D) -> Result<TerrainKind, D::Error>
 where
-    D: Deserializer<'de>,
+    D: serde::Deserializer<'de>,
 {
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -65,67 +69,59 @@ where
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub(crate) struct ExpandedProvinceSeed {
-    pub(crate) owner_nation: i8,
-    pub(crate) region_class: i8,
-}
-
-/// The accepted coarse map and the region class assigned to each nation class.
-///
-/// Rejected attempts, generator group bookkeeping, and expanded tile seeds are
-/// not game state. They are available only through `differential` while
-/// the native oracle still requires them.
+#[cfg(feature = "oracle")]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct CoarseMap {
-    pub grid: CoarseMapGrid,
-    pub region_classes: [i8; RANDOM_MAP_CLASS_COUNT],
+struct ExpandedProvinceSeed {
+    owner_nation: i8,
+    region_class: i8,
 }
 
-impl CoarseMap {
-    pub(crate) fn expanded_seed_data(
-        &self,
-    ) -> (Vec<ExpandedMapSeedTile>, Vec<ExpandedProvinceSeed>) {
-        let mut tiles = vec![
-            ExpandedMapSeedTile {
-                terrain_kind: TerrainKind::Water,
-                owner_nation: -1,
-                province_index: -1,
-            };
-            EXPANDED_MAP_WIDTH * EXPANDED_MAP_HEIGHT
-        ];
+/// One expansion supplies both terrain generation and the optional oracle record.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct ExpandedMap {
+    pub grid: CoarseMapGrid,
+    pub tiles: Vec<GeneratedTerrainTile>,
+    pub provinces: Vec<GeneratedProvince>,
+    #[cfg(feature = "oracle")]
+    pub trace: Option<CoarseMapTrace>,
+}
+
+impl GeneratorScratch {
+    fn expand(&self) -> (Vec<GeneratedTerrainTile>, Vec<GeneratedProvince>) {
+        let water = GeneratedTerrainTile {
+            terrain: TerrainKind::Water,
+            owner: None,
+            province: None,
+            gate: None,
+            river: None,
+        };
+        let mut tiles = Vec::with_capacity(EXPANDED_MAP_WIDTH * EXPANDED_MAP_HEIGHT);
         let mut provinces = Vec::new();
-        for coarse_index in 0..COARSE_MAP_CELL_COUNT {
-            let class =
-                self.grid.cells[coarse_index / COARSE_MAP_WIDTH][coarse_index % COARSE_MAP_WIDTH];
-            let (terrain_kind, owner_nation, province_index) =
-                if class == UNASSIGNED || class == DISCONNECTED_OCEAN {
-                    (TerrainKind::Water, -1, -1)
-                } else {
-                    let province_index = provinces.len() as i16;
-                    provinces.push(ExpandedProvinceSeed {
-                        owner_nation: class,
-                        region_class: self.region_classes[class as usize],
-                    });
-                    (TerrainKind::Plains, class, province_index)
-                };
-            let coarse_row = coarse_index / COARSE_MAP_WIDTH;
-            let coarse_column = coarse_index % COARSE_MAP_WIDTH;
-            for block_row in 0..4 {
-                let row = coarse_row * 4 + block_row;
-                for block_column in 0..4 {
-                    let column = if coarse_row & 1 == 0 {
-                        coarse_column * 4 + block_column
-                    } else {
-                        (coarse_column * 4 + block_column + EXPANDED_MAP_WIDTH - 2)
-                            % EXPANDED_MAP_WIDTH
-                    };
-                    tiles[row * EXPANDED_MAP_WIDTH + column] = ExpandedMapSeedTile {
-                        terrain_kind,
-                        owner_nation,
-                        province_index,
-                    };
+        for (row, cells) in self.grid.cells.iter().enumerate() {
+            let mut strip = [water; EXPANDED_MAP_WIDTH];
+            for (block, &class) in strip.as_chunks_mut::<4>().0.iter_mut().zip(cells) {
+                if matches!(class, UNASSIGNED | DISCONNECTED_OCEAN) {
+                    continue;
                 }
+                let owner = NationId::new(class as u8);
+                block.fill(GeneratedTerrainTile {
+                    terrain: TerrainKind::Plains,
+                    owner: Some(TileOwnerTag::from_nation(owner)),
+                    province: Some(ProvinceId::new(provinces.len() as u16)),
+                    ..water
+                });
+                provinces.push(GeneratedProvince {
+                    owner,
+                    region_class: u8::try_from(self.city_region_ids[class as usize])
+                        .expect("accepted province region class is nonnegative"),
+                });
+            }
+            // Odd coarse rows wrap half a block to the west.
+            if row & 1 != 0 {
+                strip.rotate_left(2);
+            }
+            for _ in 0..4 {
+                tiles.extend_from_slice(&strip);
             }
         }
         (tiles, provinces)
@@ -150,7 +146,7 @@ pub struct CoarseMapAttempt {
 }
 
 /// Test-only record of the rejected coarse-generation attempts emitted by the
-/// native differential harness. Normal generation returns [`CoarseMap`].
+/// native differential harness.
 #[cfg(feature = "oracle")]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CoarseMapTrace {
@@ -167,33 +163,6 @@ pub struct CoarseMapTrace {
 
 #[cfg(feature = "oracle")]
 impl CoarseMapTrace {
-    fn from_generation_result(
-        initial_map_lcg: u32,
-        accepted_map_lcg: u32,
-        attempts: Vec<CoarseMapAttempt>,
-        result: &CoarseMapBuild,
-    ) -> Self {
-        let (expanded_tiles, expanded_provinces) = result.map.expanded_seed_data();
-        Self {
-            initial_map_lcg,
-            attempts,
-            accepted_map_lcg,
-            accepted_grid: result.map.grid.clone(),
-            city_region_next_id: result.city_region_next_id,
-            city_region_ids: result.map.region_classes.map(i32::from),
-            group_members: result.group_members,
-            expanded_tiles,
-            expanded_provinces,
-        }
-    }
-
-    pub fn final_map(&self) -> CoarseMap {
-        CoarseMap {
-            grid: self.accepted_grid.clone(),
-            region_classes: self.city_region_ids.map(|id| id as i8),
-        }
-    }
-
     pub fn expanded_tile_count(&self) -> usize {
         self.expanded_tiles.len()
     }
@@ -203,15 +172,6 @@ impl CoarseMapTrace {
     }
 }
 
-struct CoarseMapBuild {
-    map: CoarseMap,
-    #[cfg(feature = "oracle")]
-    city_region_next_id: i32,
-    #[cfg(feature = "oracle")]
-    group_members: [[i32; 3]; 7],
-}
-
-#[derive(Clone)]
 struct GeneratorScratch {
     grid: CoarseMapGrid,
     group_members: [[i32; 3]; 7],
@@ -221,12 +181,16 @@ struct GeneratorScratch {
 }
 
 impl GeneratorScratch {
-    fn reset(&mut self) {
-        self.grid.cells = [[UNASSIGNED; COARSE_MAP_WIDTH]; COARSE_MAP_HEIGHT];
-        self.group_members = [[-1; 3]; 7];
-        self.city_region_next_id = -1;
-        self.city_region_ids = [-1; RANDOM_MAP_CLASS_COUNT];
-        self.draw_count = 0;
+    fn new() -> Self {
+        Self {
+            grid: CoarseMapGrid {
+                cells: [[UNASSIGNED; COARSE_MAP_WIDTH]; COARSE_MAP_HEIGHT],
+            },
+            group_members: [[-1; 3]; 7],
+            city_region_next_id: -1,
+            city_region_ids: [-1; RANDOM_MAP_CLASS_COUNT],
+            draw_count: 0,
+        }
     }
 
     fn draw(&mut self, rng: &mut RetailLcg) -> u32 {
@@ -235,59 +199,52 @@ impl GeneratorScratch {
     }
 
     fn run_attempt(&mut self, rng: &mut RetailLcg) {
-        self.reset();
-        for class_index in 0..7 {
+        for class in 0..RANDOM_MAP_CLASS_COUNT {
+            let size = if class < 7 { 8 } else { 4 };
             loop {
-                self.cleanup_class(class_index);
-                let cell_index = loop {
-                    let candidate = (self.draw(rng) % COARSE_MAP_CELL_COUNT as u32) as i32;
-                    if self.cell(candidate) == UNASSIGNED {
-                        break candidate;
-                    }
-                };
-                if self.assign(cell_index, 8, class_index, HexDirection::NorthWest, rng) == 8 {
-                    break;
-                }
-            }
-        }
-
-        for class_index in 7..RANDOM_MAP_CLASS_COUNT {
-            let parity = (class_index - 7) >> 2;
-            loop {
-                self.cleanup_class(class_index);
-                let mut cell_index = 0;
-                let mut has_assigned_neighbor = false;
-                for _ in 0..4 {
-                    if has_assigned_neighbor {
-                        break;
-                    }
-                    let roll1 = (self.draw(rng) % COARSE_MAP_WIDTH as u32) as i32;
-                    let roll2 = (self.draw(rng) % COARSE_MAP_HEIGHT as u32) as i32;
-                    cell_index = roll1 / 2
-                        + if parity & 1 != 0 { 13 } else { 0 }
-                        + (roll2 / 2 + if parity < 2 { 0 } else { 7 }) * COARSE_MAP_WIDTH as i32;
-                    for direction in HexDirection::ALL {
-                        let neighbor = adjacent_cell(cell_index, direction);
-                        if neighbor != -1 && self.cell(neighbor) != UNASSIGNED {
-                            has_assigned_neighbor = true;
-                        }
-                    }
-                }
-                if self.assign(cell_index, 4, class_index, HexDirection::NorthWest, rng) == 4 {
+                self.cleanup_class(class);
+                let cell = self.seed_cell(class, rng);
+                if self.assign(cell, size, class, HexDirection::NorthWest, rng) == size {
                     break;
                 }
             }
         }
     }
 
+    fn seed_cell(&mut self, class: usize, rng: &mut RetailLcg) -> i32 {
+        if class < 7 {
+            loop {
+                let cell = (self.draw(rng) % COARSE_MAP_CELL_COUNT as u32) as i32;
+                if self.grid.cell(cell) == UNASSIGNED {
+                    return cell;
+                }
+            }
+        }
+
+        // Each group of four minors tries its quadrant up to four times.
+        // The last draw stands even without an assigned neighbor.
+        let quadrant = (class - 7) as i32 / 4;
+        let mut cell = 0;
+        for _ in 0..4 {
+            let column =
+                (self.draw(rng) % COARSE_MAP_WIDTH as u32) as i32 / 2 + (quadrant % 2) * 13;
+            let row = (self.draw(rng) % COARSE_MAP_HEIGHT as u32) as i32 / 2 + (quadrant / 2) * 7;
+            cell = row * COARSE_MAP_WIDTH as i32 + column;
+            if adjacent_cells(cell).any(|neighbor| self.grid.cell(neighbor) != UNASSIGNED) {
+                break;
+            }
+        }
+        cell
+    }
+
     fn cleanup_class(&mut self, class_index: usize) {
         self.city_region_ids[class_index] = -1;
-        for cell in self.grid.cells.iter_mut().flatten() {
+        for cell in self.grid.cells.as_flattened_mut() {
             if *cell == class_index as i8 {
                 *cell = UNASSIGNED;
             }
         }
-        for member in self.group_members.iter_mut().flatten() {
+        for member in self.group_members.as_flattened_mut() {
             if *member == class_index as i32 {
                 *member = -1;
             }
@@ -297,52 +254,39 @@ impl GeneratorScratch {
     fn assign(
         &mut self,
         cell_index: i32,
-        mode: i32,
+        size: i32,
         class_index: usize,
         excluded_direction: HexDirection,
         rng: &mut RetailLcg,
     ) -> i32 {
         let row = cell_index / COARSE_MAP_WIDTH as i32;
-        if mode == 0 || row <= 0 || row >= 14 || self.cell(cell_index) != UNASSIGNED {
+        if size == 0 || row <= 0 || row >= 14 || self.grid.cell(cell_index) != UNASSIGNED {
             return 0;
         }
-        let merged = if class_index < 7 {
-            self.merge_major_neighbors(cell_index, class_index)
-        } else {
-            self.merge_neighbors(cell_index, class_index)
-        };
-        if !merged {
+        if !self.merge_neighbors(cell_index, class_index) {
             return 0;
         }
 
-        self.set_cell(cell_index, class_index as i8);
-        let mut remaining = mode - 1;
+        self.grid.cells.as_flattened_mut()[cell_index as usize] = class_index as i8;
+        let mut remaining = size - 1;
         let mut excluded = HexDirectionTable::default();
-        let mut available_count = 6;
-        for direction in HexDirection::ALL {
-            if adjacent_cell(cell_index, direction) == -1 || direction == excluded_direction {
-                excluded[direction] = true;
-                available_count -= 1;
-            }
-        }
-
+        // The row guard leaves six valid neighbors. A zero roll can pick an
+        // excluded direction and still consumes one of the five attempts.
+        excluded[excluded_direction] = true;
         let mut last_cell = cell_index;
-        while remaining != 0 && available_count != 0 {
+        for _ in 0..5 {
+            if remaining == 0 {
+                break;
+            }
             let mut weights = HexDirectionTable::default();
             let mut total_weight = 0;
             for direction in HexDirection::ALL {
                 if !excluded[direction] {
                     let neighbor = adjacent_cell(last_cell, direction);
-                    let mut weight = 10;
-                    for neighbor_direction in HexDirection::ALL {
-                        let neighbor_of_neighbor = adjacent_cell(neighbor, neighbor_direction);
-                        if neighbor_of_neighbor != -1
-                            && self.cell(neighbor_of_neighbor) == class_index as i8
-                        {
-                            weight += 10;
-                        }
-                    }
-                    weights[direction] = weight;
+                    let same_class = adjacent_cells(neighbor)
+                        .filter(|&cell| self.grid.cell(cell) == class_index as i8)
+                        .count();
+                    weights[direction] = 10 * (1 + same_class as i32);
                 }
                 total_weight += weights[direction];
             }
@@ -361,87 +305,47 @@ impl GeneratorScratch {
             let assigned = self.assign(neighbor, remaining, class_index, selected_direction, rng);
             remaining -= assigned;
             excluded[selected_direction] = true;
-            available_count -= 1;
             last_cell = neighbor;
         }
-        mode - remaining
+        size - remaining
     }
 
-    fn merge_major_neighbors(&mut self, cell_index: i32, class_index: usize) -> bool {
-        for direction in HexDirection::ALL {
-            let neighbor = adjacent_cell(cell_index, direction);
-            let neighbor_class = if neighbor == -1 {
-                UNASSIGNED
-            } else {
-                self.cell(neighbor)
-            };
-            if neighbor_class == UNASSIGNED || neighbor_class == class_index as i8 {
+    fn merge_neighbors(&mut self, cell: i32, class: usize) -> bool {
+        let major = class < 7;
+        for neighbor in adjacent_cells(cell) {
+            let other = self.grid.cell(neighbor);
+            if other == UNASSIGNED || other == class as i8 {
                 continue;
             }
-            let neighbor_class = neighbor_class as usize;
-            let my_group = self.city_region_ids[class_index];
-            let neighbor_group = self.city_region_ids[neighbor_class];
-            if my_group == -1 {
-                if neighbor_group == -1 {
+            let other = other as usize;
+            // Each merge takes effect immediately, even if a later neighbor
+            // rejects the cell. Only majors occupy the three group slots.
+            let (group, joining) = match (self.city_region_ids[class], self.city_region_ids[other])
+            {
+                (-1, -1) => {
                     self.city_region_next_id += 1;
-                    let new_group = self.city_region_next_id as usize;
-                    self.group_members[new_group][0] = class_index as i32;
-                    self.group_members[new_group][1] = neighbor_class as i32;
-                    self.city_region_ids[class_index] = self.city_region_next_id;
-                    self.city_region_ids[neighbor_class] = self.city_region_next_id;
-                } else {
-                    let group = neighbor_group as usize;
-                    let Some(slot) = self.group_members[group]
-                        .iter()
-                        .position(|member| *member == -1)
-                    else {
-                        return false;
-                    };
-                    self.group_members[group][slot] = class_index as i32;
-                    self.city_region_ids[class_index] = neighbor_group;
+                    let group = self.city_region_next_id;
+                    self.city_region_ids[class] = group;
+                    if major {
+                        self.group_members[group as usize][0] = class as i32;
+                    }
+                    (group, other)
                 }
-            } else if neighbor_group == -1 {
-                let group = my_group as usize;
-                let Some(slot) = self.group_members[group]
-                    .iter()
-                    .position(|member| *member == -1)
+                (-1, group) => (group, class),
+                (group, -1) if major => (group, other),
+                (group, neighbor_group) if group == neighbor_group => continue,
+                _ => return false,
+            };
+            if major {
+                let Some(slot) = self.group_members[group as usize]
+                    .iter_mut()
+                    .find(|member| **member == -1)
                 else {
                     return false;
                 };
-                self.group_members[group][slot] = neighbor_class as i32;
-                self.city_region_ids[neighbor_class] = my_group;
-            } else if my_group != neighbor_group {
-                return false;
+                *slot = joining as i32;
             }
-        }
-        true
-    }
-
-    fn merge_neighbors(&mut self, cell_index: i32, class_index: usize) -> bool {
-        for direction in HexDirection::ALL {
-            let neighbor = adjacent_cell(cell_index, direction);
-            let neighbor_class = if neighbor == -1 {
-                UNASSIGNED
-            } else {
-                self.cell(neighbor)
-            };
-            if neighbor_class == UNASSIGNED || neighbor_class == class_index as i8 {
-                continue;
-            }
-            let neighbor_class = neighbor_class as usize;
-            let my_group = self.city_region_ids[class_index];
-            let neighbor_group = self.city_region_ids[neighbor_class];
-            if my_group == -1 {
-                if neighbor_group == -1 {
-                    self.city_region_next_id += 1;
-                    self.city_region_ids[class_index] = self.city_region_next_id;
-                    self.city_region_ids[neighbor_class] = self.city_region_next_id;
-                } else {
-                    self.city_region_ids[class_index] = neighbor_group;
-                }
-            } else if my_group != neighbor_group {
-                return false;
-            }
+            self.city_region_ids[joining] = group;
         }
         true
     }
@@ -449,7 +353,7 @@ impl GeneratorScratch {
     fn error_check(&mut self) -> bool {
         self.erase_ocean(0);
         let mut failed = false;
-        for cell in self.grid.cells.iter_mut().flatten() {
+        for cell in self.grid.cells.as_flattened_mut() {
             if *cell == UNASSIGNED {
                 *cell = DISCONNECTED_OCEAN;
                 failed = true;
@@ -461,10 +365,9 @@ impl GeneratorScratch {
     }
 
     fn erase_ocean(&mut self, cell_index: i32) {
-        self.set_cell(cell_index, -9);
-        for direction in HexDirection::ALL {
-            let neighbor = adjacent_cell(cell_index, direction);
-            if neighbor != -1 && self.cell(neighbor) == UNASSIGNED {
+        self.grid.cells.as_flattened_mut()[cell_index as usize] = -9;
+        for neighbor in adjacent_cells(cell_index) {
+            if self.grid.cell(neighbor) == UNASSIGNED {
                 self.erase_ocean(neighbor);
             }
         }
@@ -479,117 +382,112 @@ impl GeneratorScratch {
     fn frontier_mask_complete(&self) -> bool {
         let mut mask = 0_u32;
         for cell_index in COARSE_MAP_WIDTH as i32..(14 * COARSE_MAP_WIDTH) as i32 {
-            let class = self.cell(cell_index);
-            if class != UNASSIGNED {
-                for direction in HexDirection::ALL {
-                    if self.cell(adjacent_cell(cell_index, direction)) == UNASSIGNED {
-                        mask |= 1 << class;
-                        break;
-                    }
-                }
+            let class = self.grid.cell(cell_index);
+            if class != UNASSIGNED
+                && adjacent_cells(cell_index).any(|n| self.grid.cell(n) == UNASSIGNED)
+            {
+                mask |= 1 << class;
             }
         }
         mask == 0x7f_ffff
     }
 
     fn backfill_city_region_ids(&mut self) {
-        for class_index in 0..RANDOM_MAP_CLASS_COUNT {
-            if self.city_region_ids[class_index] == -1 {
+        for id in &mut self.city_region_ids {
+            if *id == -1 {
                 self.city_region_next_id += 1;
-                self.city_region_ids[class_index] = self.city_region_next_id;
+                *id = self.city_region_next_id;
             }
         }
     }
-
-    fn cell(&self, cell_index: i32) -> i8 {
-        let row = cell_index / COARSE_MAP_WIDTH as i32;
-        let column = cell_index % COARSE_MAP_WIDTH as i32;
-        self.grid.cells[row as usize][column as usize]
-    }
-
-    fn set_cell(&mut self, cell_index: i32, value: i8) {
-        let row = cell_index / COARSE_MAP_WIDTH as i32;
-        let column = cell_index % COARSE_MAP_WIDTH as i32;
-        self.grid.cells[row as usize][column as usize] = value;
-    }
 }
 
-/// Runs the recovered 27x15 seeding/rejection pass and its immediate 4x expansion.
+/// Runs the recovered 27x15 seeding and rejection pass.
 ///
 /// Retail's coarse neighbor routine always wraps its 27 columns and does not read
 /// the map topology byte. The bounded/wrapping topology choice first affects later
 /// full-resolution passes, so it is intentionally not an input to this function.
-pub(crate) fn generate_coarse_random_map(rng: &mut RetailLcg) -> CoarseMap {
-    generate_coarse_random_map_impl(
+pub(crate) fn expand_random_map(
+    rng: &mut RetailLcg,
+    #[cfg(feature = "oracle")] capture: bool,
+) -> ExpandedMap {
+    #[cfg(feature = "oracle")]
+    let initial_map_lcg = rng.state();
+    #[cfg(feature = "oracle")]
+    let mut attempts = capture.then(Vec::new);
+    let result = generate_coarse_random_map(
         rng,
         #[cfg(feature = "oracle")]
-        None,
-    )
-    .map
+        attempts.as_mut(),
+    );
+    let (tiles, provinces) = result.expand();
+    #[cfg(feature = "oracle")]
+    let trace = attempts.map(|attempts| CoarseMapTrace {
+        initial_map_lcg,
+        attempts,
+        accepted_map_lcg: rng.state(),
+        accepted_grid: result.grid.clone(),
+        city_region_next_id: result.city_region_next_id,
+        city_region_ids: result.city_region_ids,
+        group_members: result.group_members,
+        expanded_tiles: tiles
+            .iter()
+            .map(|tile| ExpandedMapSeedTile {
+                terrain_kind: tile.terrain,
+                owner_nation: tile.owner.map_or(-1, |owner| owner.get() as i8),
+                province_index: tile.province.map_or(-1, |province| province.get() as i16),
+            })
+            .collect(),
+        expanded_provinces: provinces
+            .iter()
+            .map(|province| ExpandedProvinceSeed {
+                owner_nation: province.owner.get() as i8,
+                region_class: province.region_class as i8,
+            })
+            .collect(),
+    });
+    ExpandedMap {
+        grid: result.grid,
+        tiles,
+        provinces,
+        #[cfg(feature = "oracle")]
+        trace,
+    }
 }
 
 #[cfg(feature = "oracle")]
 pub fn trace_coarse_random_map(rng: &mut RetailLcg) -> CoarseMapTrace {
-    let initial_map_lcg = rng.state();
-    let mut attempts = Vec::new();
-    let result = generate_coarse_random_map_impl(rng, Some(&mut attempts));
-    CoarseMapTrace::from_generation_result(initial_map_lcg, rng.state(), attempts, &result)
+    expand_random_map(rng, true).trace.expect("capture enabled")
 }
 
-fn generate_coarse_random_map_impl(
+fn generate_coarse_random_map(
     rng: &mut RetailLcg,
     #[cfg(feature = "oracle")] mut attempts: Option<&mut Vec<CoarseMapAttempt>>,
-) -> CoarseMapBuild {
-    let mut scratch = GeneratorScratch {
-        grid: CoarseMapGrid {
-            cells: [[UNASSIGNED; COARSE_MAP_WIDTH]; COARSE_MAP_HEIGHT],
-        },
-        group_members: [[-1; 3]; 7],
-        city_region_next_id: -1,
-        city_region_ids: [-1; RANDOM_MAP_CLASS_COUNT],
-        draw_count: 0,
-    };
+) -> GeneratorScratch {
     loop {
+        let mut scratch = GeneratorScratch::new();
         scratch.run_attempt(rng);
         #[cfg(feature = "oracle")]
-        let trace_before_validation = attempts.as_ref().map(|_| {
-            (
-                scratch.draw_count,
-                rng.state(),
-                scratch.grid.clone(),
-                scratch.city_region_next_id,
-                scratch.city_region_ids,
-                scratch.group_members,
-            )
-        });
+        let before = attempts
+            .as_ref()
+            .map(|_| (rng.state(), scratch.grid.clone()));
         let error_check_failed = scratch.error_check();
         let has_continuous_ocean_column =
             (!error_check_failed).then(|| scratch.has_continuous_ocean_column());
-        let frontier_mask_complete = has_continuous_ocean_column
-            .filter(|value| *value)
-            .map(|_| scratch.frontier_mask_complete());
-        let accepted = !error_check_failed
-            && has_continuous_ocean_column == Some(true)
-            && frontier_mask_complete == Some(true);
+        let frontier_mask_complete =
+            (has_continuous_ocean_column == Some(true)).then(|| scratch.frontier_mask_complete());
+        let accepted = frontier_mask_complete == Some(true);
         #[cfg(feature = "oracle")]
-        if let (Some(attempts), Some(trace_before_validation)) =
-            (&mut attempts, trace_before_validation)
+        if let (Some(attempts), Some((map_lcg_after_seeding, pre_validation_grid))) =
+            (&mut attempts, before)
         {
-            let (
-                draw_count,
-                map_lcg_after_seeding,
-                pre_validation_grid,
-                city_region_next_id,
-                city_region_ids,
-                group_members,
-            ) = trace_before_validation;
             attempts.push(CoarseMapAttempt {
-                draw_count,
+                draw_count: scratch.draw_count,
                 map_lcg_after_seeding,
                 pre_validation_grid,
-                city_region_next_id,
-                city_region_ids,
-                group_members,
+                city_region_next_id: scratch.city_region_next_id,
+                city_region_ids: scratch.city_region_ids,
+                group_members: scratch.group_members,
                 post_validation_grid: scratch.grid.clone(),
                 error_check_failed,
                 has_continuous_ocean_column,
@@ -599,42 +497,33 @@ fn generate_coarse_random_map_impl(
             });
         }
         if accepted {
-            break;
+            scratch.backfill_city_region_ids();
+            return scratch;
         }
-    }
-
-    scratch.backfill_city_region_ids();
-    CoarseMapBuild {
-        map: CoarseMap {
-            grid: scratch.grid,
-            region_classes: scratch.city_region_ids.map(|id| id as i8),
-        },
-        #[cfg(feature = "oracle")]
-        city_region_next_id: scratch.city_region_next_id,
-        #[cfg(feature = "oracle")]
-        group_members: scratch.group_members,
     }
 }
 
-fn adjacent_cell(cell: i32, direction: HexDirection) -> i32 {
-    let mut column = cell % COARSE_MAP_WIDTH as i32;
-    let mut row = cell / COARSE_MAP_WIDTH as i32;
-    column += if row & 1 == 0 {
-        COLUMN_OFFSETS_EVEN[direction]
+fn adjacent_cells(cell: i32) -> impl Iterator<Item = i32> {
+    HexDirection::ALL
+        .into_iter()
+        .map(move |direction| adjacent_cell(cell, direction))
+        .filter(|&neighbor| neighbor != -1)
+}
+
+pub(crate) fn adjacent_cell(cell: i32, direction: HexDirection) -> i32 {
+    let width = COARSE_MAP_WIDTH as i32;
+    let row = cell / width;
+    let column = cell % width
+        + if row & 1 == 0 {
+            COLUMN_OFFSETS_EVEN[direction]
+        } else {
+            COLUMN_OFFSETS_ODD[direction]
+        };
+    let row = row + ROW_OFFSETS[direction];
+    if (0..COARSE_MAP_HEIGHT as i32).contains(&row) {
+        row * width + column.rem_euclid(width)
     } else {
-        COLUMN_OFFSETS_ODD[direction]
-    };
-    row += ROW_OFFSETS[direction];
-    if column < 0 {
-        column += COARSE_MAP_WIDTH as i32;
-    } else if column >= COARSE_MAP_WIDTH as i32 {
-        column -= COARSE_MAP_WIDTH as i32;
-    }
-    let neighbor = column + row * COARSE_MAP_WIDTH as i32;
-    if !(0..COARSE_MAP_CELL_COUNT as i32).contains(&neighbor) {
         -1
-    } else {
-        neighbor
     }
 }
 
@@ -645,32 +534,45 @@ mod tests {
     #[test]
     fn generation_is_deterministic_and_preserves_retail_class_sizes() {
         let mut first_rng = RetailLcg::from_state(0x1234_5678);
-        let first = generate_coarse_random_map(&mut first_rng);
+        let first = expand_random_map(
+            &mut first_rng,
+            #[cfg(feature = "oracle")]
+            false,
+        );
         let mut second_rng = RetailLcg::from_state(0x1234_5678);
-        let second = generate_coarse_random_map(&mut second_rng);
+        let second = expand_random_map(
+            &mut second_rng,
+            #[cfg(feature = "oracle")]
+            false,
+        );
         assert_eq!(first, second);
         assert_eq!(first_rng, second_rng);
 
         let mut counts = [0; RANDOM_MAP_CLASS_COUNT];
-        for class in first.grid.flattened().filter(|class| *class >= 0) {
-            counts[class as usize] += 1;
+        for &class in first.grid.cells.as_flattened() {
+            if class >= 0 {
+                counts[class as usize] += 1;
+            }
         }
         assert_eq!(&counts[..7], &[8; 7]);
         assert_eq!(&counts[7..], &[4; 16]);
-        let (expanded_tiles, expanded_provinces) = first.expanded_seed_data();
-        assert_eq!(expanded_provinces.len(), 120);
-        assert_eq!(expanded_tiles.len(), 108 * 60);
+        assert_eq!(first.provinces.len(), 120);
+        assert_eq!(first.tiles.len(), 108 * 60);
     }
 
     #[test]
     fn seed_one_returns_the_retail_final_map_and_rng_state() {
         let mut rng = RetailLcg::from_state(0x15a6_cd28);
-        let map = generate_coarse_random_map(&mut rng);
+        let map = generate_coarse_random_map(
+            &mut rng,
+            #[cfg(feature = "oracle")]
+            None,
+        );
 
         assert_eq!(rng.state(), 259_883_818);
         assert_eq!(map.grid.fnv1a_hash(), 0x5c1e_ab12);
         assert_eq!(
-            map.region_classes,
+            map.city_region_ids,
             [
                 4, 0, 0, 0, 5, 3, 1, 1, 1, 1, 1, 0, 2, 1, 1, 4, 4, 0, 4, 0, 0, 0, 5
             ]
