@@ -392,13 +392,13 @@ mod tests {
     #[test]
     fn covered_screen_and_modal_ignore_dismissal_and_stale_keyboard_focus() {
         let mut app = test_app();
-        let screen = app.world_mut().spawn_empty().id();
+        let screen = app.world_mut().spawn(Node::default()).id();
         let menu = app.world_mut().spawn(ModalWindow).id();
         let notice = app.world_mut().spawn(ModalWindow).id();
         for root in [menu, screen] {
             let okay = app
                 .world_mut()
-                .spawn(ChildOf(root))
+                .spawn((Node::default(), Button, ChildOf(root)))
                 .observe(|_: On<Activate>, mut activations: ResMut<Activations>| {
                     activations.default += 1;
                 })
