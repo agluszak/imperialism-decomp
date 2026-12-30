@@ -3,7 +3,9 @@
 //! Land maps `(row, column)` onto `TacticalHex`; navy maps it onto a linear tile index.
 //! Gameplay and presentation stay in the battle screens.
 
-use bevy::prelude::{IRect, IVec2};
+use bevy::picking::events::PointerClick;
+use bevy::picking::pointer::PointerButton;
+use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 
 /// Retail setters 0x5a6830 / 0x5a6860.
@@ -115,14 +117,81 @@ impl TacticalViewport {
     }
 }
 
-pub(in crate::ui) fn battlefield_cursor_pixel(
-    cursor: &RelativeCursorPosition,
-) -> Option<(i32, i32)> {
-    let position = cursor.normalized.filter(|_| cursor.cursor_over())?;
-    Some((
-        ((position.x + 0.5) * BATTLEFIELD_WIDTH_PX as f32).floor() as i32,
-        ((position.y + 0.5) * BATTLEFIELD_HEIGHT_PX as f32).floor() as i32,
-    ))
+const FIELD_SIZE: IVec2 = IVec2::new(BATTLEFIELD_WIDTH_PX, BATTLEFIELD_HEIGHT_PX);
+
+fn battlefield_pixel(normalized: Vec2) -> Option<IVec2> {
+    let point = (normalized + Vec2::splat(0.5)) * FIELD_SIZE.as_vec2();
+    (point.cmpge(Vec2::ZERO) & point.cmplt(FIELD_SIZE.as_vec2()))
+        .all()
+        .then(|| point.as_ivec2())
+}
+
+/// Bubbled hits have child-local coordinates. Only the field itself
+/// can supply a board position, even if the pointer has since moved away.
+pub(super) fn battlefield_click_pixel(click: &On<PointerClick>) -> Option<IVec2> {
+    if click.button != PointerButton::Primary || click.original_event_target() != click.entity {
+        return None;
+    }
+    battlefield_pixel(click.hit.position?.truncate())
+}
+
+pub(super) fn battlefield_cursor_pixel(cursor: &RelativeCursorPosition) -> Option<IVec2> {
+    battlefield_pixel(cursor.normalized.filter(|_| cursor.cursor_over())?)
+}
+
+#[cfg(test)]
+pub(super) fn click_at_pixel(entity: Entity, point: IVec2) -> PointerClick {
+    super::test_support::primary_click(
+        entity,
+        point.as_vec2() / FIELD_SIZE.as_vec2() - Vec2::splat(0.5),
+    )
+}
+
+/// The repeat clock belongs to the active 640×480 dialog. Closing the
+/// dialog must not throttle the next encounter's first scroll.
+#[derive(Component, Default)]
+#[require(RelativeCursorPosition)]
+pub(super) struct TacticalEdgeScroll {
+    next_tick: u128,
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct TacticalScroll<'w, 's> {
+    dialog: Single<
+        'w,
+        's,
+        (
+            &'static RelativeCursorPosition,
+            &'static mut TacticalEdgeScroll,
+        ),
+    >,
+    time: Res<'w, Time>,
+}
+
+impl TacticalScroll<'_, '_> {
+    pub fn step(self, axis: IVec2) -> Option<i32> {
+        let (cursor, mut clock) = self.dialog.into_inner();
+        let direction = edge_direction(cursor)?.dot(axis);
+        let tick = self.time.elapsed().as_millis() / 16;
+        if direction == 0 || tick < clock.next_tick {
+            return None;
+        }
+        clock.next_tick = tick + 4;
+        Some(direction)
+    }
+}
+
+/// TAmbitApplication::HandleCursor measures a four-pixel strip on the
+/// centered dialog. Corners set two edge bits and cannot scroll either board.
+fn edge_direction(cursor: &RelativeCursorPosition) -> Option<IVec2> {
+    let point = cursor.normalized.filter(|_| cursor.cursor_over())?;
+    let x_edge = point.x.abs() >= 0.5 - 4.0 / 640.0;
+    let y_edge = point.y.abs() >= 0.5 - 4.0 / 480.0;
+    match (x_edge, y_edge) {
+        (true, false) => Some(IVec2::X * point.x.signum() as i32),
+        (false, true) => Some(IVec2::Y * point.y.signum() as i32),
+        _ => None,
+    }
 }
 
 pub(in crate::ui) fn rect_xywh(rect: IRect) -> (i32, i32, i32, i32) {
@@ -147,6 +216,94 @@ fn snap_origin(current: i32, index: i32, cell: i32, viewport: i32, max_origin: i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn field_bounds_exclude_the_far_edges_before_land_cell_clamping() {
+        assert_eq!(battlefield_pixel(Vec2::splat(-0.5)), Some(IVec2::ZERO));
+        assert_eq!(battlefield_pixel(Vec2::new(0.5, 0.0)), None);
+        assert_eq!(battlefield_pixel(Vec2::new(0.0, 0.5)), None);
+        assert_eq!(battlefield_pixel(Vec2::new(-0.501, 0.0)), None);
+    }
+
+    #[test]
+    fn only_a_single_dialog_edge_scrolls() {
+        let edge = |x, y| {
+            edge_direction(&RelativeCursorPosition {
+                cursor_over: true,
+                normalized: Some(Vec2::new(x, y)),
+            })
+        };
+        assert_eq!(edge(-0.5 + 3. / 640., 0.), Some(IVec2::NEG_X));
+        assert_eq!(edge(0.5 - 3. / 640., 0.), Some(IVec2::X));
+        assert_eq!(edge(0., -0.5 + 3. / 480.), Some(IVec2::NEG_Y));
+        assert_eq!(edge(0., 0.5 - 3. / 480.), Some(IVec2::Y));
+        assert_eq!(edge(-0.5, -0.5), None);
+        assert_eq!(edge(0., 0.), None);
+    }
+
+    #[test]
+    fn only_a_direct_primary_hit_can_issue_an_order() {
+        #[derive(Resource, Default)]
+        struct Orders(Vec<IVec2>);
+
+        let mut world = World::new();
+        world.init_resource::<Orders>();
+        let field = world
+            .spawn_empty()
+            .observe(|click: On<PointerClick>, mut orders: ResMut<Orders>| {
+                orders.0.extend(battlefield_click_pixel(&click));
+            })
+            .id();
+        let child = world.spawn(ChildOf(field)).id();
+        let point = IVec2::new(200, 150);
+        world.trigger(click_at_pixel(child, point));
+        let mut click = click_at_pixel(field, point);
+        click.button = PointerButton::Secondary;
+        world.trigger(click);
+        let mut click = click_at_pixel(field, point);
+        click.hit.position = None;
+        world.trigger(click);
+        world.trigger(click_at_pixel(field, IVec2::ZERO));
+        assert_eq!(world.resource::<Orders>().0, [IVec2::ZERO]);
+    }
+
+    #[test]
+    fn only_the_requested_axis_consumes_a_scroll_tick() {
+        use bevy::ecs::system::RunSystemOnce;
+        use std::time::Duration;
+
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        let dialog = || {
+            (
+                TacticalEdgeScroll::default(),
+                RelativeCursorPosition {
+                    cursor_over: true,
+                    normalized: Some(Vec2::new(-0.499, 0.)),
+                },
+            )
+        };
+        let first = world.spawn(dialog()).id();
+        let step = |scroll: TacticalScroll| scroll.step(IVec2::X);
+        assert_eq!(
+            world
+                .run_system_once(|scroll: TacticalScroll| scroll.step(IVec2::Y))
+                .unwrap(),
+            None
+        );
+        assert_eq!(world.run_system_once(step).unwrap(), Some(-1));
+        world
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(63));
+        assert_eq!(world.run_system_once(step).unwrap(), None);
+        world
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(1));
+        assert_eq!(world.run_system_once(step).unwrap(), Some(-1));
+        world.despawn(first);
+        world.spawn(dialog());
+        assert_eq!(world.run_system_once(step).unwrap(), Some(-1));
+    }
 
     #[test]
     fn cell_pixel_round_trip_uses_retail_stagger() {

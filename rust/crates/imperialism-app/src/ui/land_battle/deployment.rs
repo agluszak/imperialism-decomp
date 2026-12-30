@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::satellite_preview::SatellitePreview;
+use crate::ui::window::bind_dialog_choice;
 
 /// TTacticalHolaPicture offers automatic placement before manual deployment.
 #[derive(Component)]
@@ -85,12 +86,14 @@ pub(super) fn bind_deployment_choice(
 
     let okay = view.find(fourcc!("okay"));
     let cancel = view.find(fourcc!("cncl"));
+    for button in [okay, cancel] {
+        bind_dialog_choice(&mut commands, button, *root);
+    }
+    let deploy = |_: On<DialogChoice>, mut input: LandBattleInput| {
+        input.apply(ArmyBattleControl::Auto);
+    };
     commands
         .entity(okay)
-        .observe(|_: On<Activate>, mut input: LandBattleInput| {
-            input.apply(ArmyBattleControl::Auto);
-        });
-    dismiss_on_activate(&mut commands, okay, *root);
-    dismiss_on_activate(&mut commands, cancel, *root);
+        .observe(deploy.run_if(no_pending_transition.and_then(playback_idle)));
     bind_modal_keys(&mut commands, *root, Some(okay), Some(cancel));
 }

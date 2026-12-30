@@ -198,7 +198,6 @@ fn deploy_hover_classifies_deploy_invalid_undeploy_and_wait() {
     let nation = state.turn.active_nation;
     let deploy = state
         .selected_army_unit_reachable_hexes()
-        .into_iter()
         .next()
         .expect("deployment hex");
     {
@@ -227,7 +226,6 @@ fn deploy_local_side(state: &mut GameState) {
     while state.army_battle().unwrap().stage() == ArmyBattleStage::Deploying {
         let target = state
             .selected_army_unit_reachable_hexes()
-            .into_iter()
             .next()
             .expect("local unit has a deployment tile");
         state.army_action_at(target).unwrap();
@@ -241,7 +239,6 @@ fn live_hover_classifies_move_on_a_reachable_empty_hex() {
     let nation = state.turn.active_nation;
     let hex = state
         .selected_army_unit_reachable_hexes()
-        .into_iter()
         .next()
         .expect("live unit has a reachable hex");
     let battle = state.army_battle().expect("live battle");
@@ -371,14 +368,14 @@ fn live_army_battle_round_trip_preserves_semantic_state_and_continuation() {
     assert_eq!(restored_battle.inner.fort_level, FortLevel::Two);
     assert_eq!(restored_battle.inner.fort_strength, [123; 8]);
     assert_eq!(restored_battle.inner.composition_class, 3);
-    assert_eq!(
-        state.selected_army_unit_reachable_hexes(),
-        restored.selected_army_unit_reachable_hexes()
+    assert!(
+        state
+            .selected_army_unit_reachable_hexes()
+            .eq(restored.selected_army_unit_reachable_hexes())
     );
 
     let target = state
         .selected_army_unit_reachable_hexes()
-        .into_iter()
         .next()
         .expect("restored selection remains actionable");
     assert_eq!(
@@ -516,16 +513,10 @@ fn reachable_hexes_include_a_legal_step_and_move_updates_the_unit_tile() {
         .selected_army_unit()
         .expect("the active nation receives a selected unit");
     let origin = selected.hex.expect("selected unit is on the grid");
-    let destinations = state.selected_army_unit_reachable_hexes();
-    assert!(
-        destinations.iter().any(|hex| hex.index() != origin.index()),
-        "selected unit has at least one destination after auto-deploy"
-    );
-    let destination = destinations
-        .iter()
-        .copied()
-        .find(|hex| hex.column() != origin.column() || hex.row() != origin.row())
-        .expect("a distinct destination exists");
+    let destination = state
+        .selected_army_unit_reachable_hexes()
+        .find(|&hex| hex != origin)
+        .expect("selected unit has at least one distinct destination after auto-deploy");
     let (action, stop) = state
         .army_action_at(destination)
         .expect("core accepts a reachable hex");
@@ -640,8 +631,6 @@ fn active_nation_cannot_move_the_other_tactical_controller() {
     let selected = state.selected_army_unit().expect("selected unit");
     let destination = state
         .selected_army_unit_reachable_hexes()
-        .iter()
-        .copied()
         .find(|hex| Some(*hex) != selected.hex)
         .expect("selected unit has a destination");
     let selected_side = selected.side;
@@ -653,7 +642,7 @@ fn active_nation_cannot_move_the_other_tactical_controller() {
         state.army_action_at(destination),
         Err(ArmyActionRejection::NotControlled)
     );
-    assert!(state.selected_army_unit_reachable_hexes().is_empty());
+    assert_eq!(state.selected_army_unit_reachable_hexes().next(), None);
 }
 
 #[test]
@@ -929,6 +918,43 @@ fn battle_at_fort_gun_slot(kind: MilitaryUnitKind, side: BattleSide) -> (ArmyBat
         ArmyBattle { inner: battle },
         TacticalHex::from_index(wall).unwrap(),
     )
+}
+
+#[test]
+fn cover_links_stop_at_staggered_tactical_grid_edges() {
+    let mut battle = ArmyBattle { inner: battle() };
+    for tile in &mut battle.inner.tiles {
+        tile.deploy_mark = DeployMark::UnitCover;
+    }
+    let cover = |row, column| {
+        battle
+            .adjacent_cover(TacticalHex::from_row_column(row, column).unwrap())
+            .into_array()
+    };
+    assert_eq!(cover(0, 0), [false, true, true, false, false, false]);
+    assert_eq!(
+        cover(1, TacticalHex::COLUMNS - 1),
+        [false, false, false, true, true, true]
+    );
+    assert_eq!(
+        cover(TacticalHex::ROWS - 1, 0),
+        [true, true, false, false, false, false]
+    );
+}
+
+#[test]
+fn tile_view_tracks_breaches_and_occupied_gun_slots() {
+    let (mut battle, wall) =
+        battle_at_fort_gun_slot(MilitaryUnitKind::Minutemen, BattleSide::Defender);
+    let adjacent = TacticalHex::from_index(wall.index() - 1).unwrap();
+    assert_eq!(battle.tile(adjacent).fort_wall_intact, None);
+    assert_eq!(battle.tile(adjacent).fort_gun_occupied, None);
+    assert_eq!(battle.tile(wall).fort_wall_intact, Some(true));
+    assert_eq!(battle.tile(wall).fort_gun_occupied, Some(false));
+    battle.inner.fort_strength[3] = 0;
+    battle.inner.place_deployed(0, wall.index());
+    assert_eq!(battle.tile(wall).fort_wall_intact, Some(false));
+    assert_eq!(battle.tile(wall).fort_gun_occupied, Some(true));
 }
 
 #[test]

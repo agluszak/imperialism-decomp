@@ -4,6 +4,7 @@ use super::*;
 use crate::tactical_battle::hex_distance as navy_hit_distance;
 use crate::tactical_movement::MoveMap;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 type NavalMovement = MoveMap<TILE_STRIDE, TILE_COUNT>;
 
@@ -52,15 +53,47 @@ pub enum NavyActionRejection {
     InvalidTarget,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct NavyUnitView {
-    pub ship: ShipId,
-    pub side: BattleSide,
-    pub tile: i32,
-    pub strength: i32,
-    pub secondary_strength: i32,
-    pub action_points: i32,
-    pub destroyed: bool,
+/// A naval command includes any automatic moves and reaction fire it triggers.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct NavyBattleProgress {
+    pub completion: Option<TacticalResult>,
+    pub damaged_tiles: Vec<i32>,
+}
+
+/// Keep only ships that move or take a hit during this command. Roster
+/// indices give stable order and coalesce repeated hits on the same ship.
+struct Exchange<'a> {
+    rng: &'a mut RetailCrtRng,
+    touched: Option<BTreeMap<usize, (i32, i32)>>,
+}
+
+impl<'a> Exchange<'a> {
+    fn new(rng: &'a mut RetailCrtRng, report_damage: bool) -> Self {
+        Self {
+            rng,
+            touched: report_damage.then(BTreeMap::new),
+        }
+    }
+
+    fn touch(&mut self, index: usize, unit: &NavyUnit) {
+        if let Some(touched) = &mut self.touched {
+            touched
+                .entry(index)
+                .or_insert((unit.tile, unit.secondary_strength));
+        }
+    }
+
+    fn damaged_tiles(self, units: &[NavyUnit]) -> Vec<i32> {
+        self.touched
+            .into_iter()
+            .flatten()
+            .filter_map(|(index, (origin, strength))| {
+                let unit = &units[index];
+                // Use the last visible position when a ship sank during a move.
+                (unit.secondary_strength < strength).then(|| unit.tile().unwrap_or(origin))
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -71,11 +104,11 @@ enum NavyUnitState {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-struct NavyUnit {
-    ship: ShipId,
-    ship_type: ShipType,
+pub struct NavyUnit {
+    pub ship: ShipId,
+    pub ship_type: ShipType,
     unit_type: usize,
-    side: BattleSide,
+    pub side: BattleSide,
     tile: i32,
     strength: i32,
     secondary_strength: i32,
@@ -202,8 +235,13 @@ impl NavyBattle {
         }
     }
 
-    pub fn units(&self) -> impl Iterator<Item = NavyUnitView> + '_ {
-        self.units.iter().map(|unit| unit.view())
+    pub fn units(&self) -> impl Iterator<Item = &NavyUnit> {
+        self.units.iter()
+    }
+
+    pub fn unit_at(&self, tile: i32) -> Option<&NavyUnit> {
+        let index = (*self.occupants.get(tile as usize)?)?;
+        self.units.get(index)
     }
 
     pub fn current_side(&self) -> BattleSide {
@@ -220,8 +258,8 @@ impl NavyBattle {
         }
     }
 
-    pub fn selected_ship(&self) -> Option<ShipId> {
-        self.selected().map(|idx| self.units[idx].ship)
+    pub fn selected_unit(&self) -> Option<&NavyUnit> {
+        self.selected().map(|idx| &self.units[idx])
     }
 
     pub fn round(&self) -> i32 {
@@ -261,26 +299,19 @@ impl NavyBattle {
         TILE_COUNT as i32
     }
 
-    /// Tiles `DeployTacticalUnitToTile` would accept for `side` on the empty 180-cell grid.
-    pub fn deployable_tiles(&self, side: BattleSide) -> Vec<i32> {
-        (0..TILE_COUNT as i32)
-            .filter(|&tile| self.can_deploy(side, tile))
-            .collect()
+    /// Deployment band, or the live move costs already computed for the selection.
+    pub fn selected_reachable_tiles(&self) -> impl Iterator<Item = i32> + '_ {
+        let selected = self.selected_unit();
+        (0..TILE_COUNT as i32).filter(move |&tile| match self.turn {
+            NavyTurn::Deploying { side, .. } => selected.is_some() && self.can_deploy(side, tile),
+            _ => selected.is_some_and(|unit| unit.tile >= 0) && self.movement.cost(tile) > 0,
+        })
     }
 
-    /// Deployment band, or live move-cost tiles already computed for the selection.
-    pub fn selected_reachable_tiles(&self) -> Vec<i32> {
-        let Some(selected) = self.selected() else {
-            return Vec::new();
-        };
-        if let NavyTurn::Deploying { side, .. } = self.turn {
-            return self.deployable_tiles(side);
-        }
-        if self.units[selected].tile < 0 {
-            return Vec::new();
-        }
+    #[cfg(any(test, feature = "oracle"))]
+    fn deployable_tiles(&self, side: BattleSide) -> Vec<i32> {
         (0..TILE_COUNT as i32)
-            .filter(|&tile| self.movement.cost(tile) > 0)
+            .filter(|&tile| self.can_deploy(side, tile))
             .collect()
     }
 
@@ -436,7 +467,7 @@ impl NavyBattle {
         &mut self,
         action: NavalBattleAction,
         active: NationId,
-        rng: &mut RetailCrtRng,
+        exchange: &mut Exchange,
     ) -> Result<(), NavyActionRejection> {
         let side = self.current_side();
         let deploying = self.stage() == NavyBattleStage::Deploying;
@@ -450,7 +481,7 @@ impl NavyBattle {
                 }
             }
             NavalBattleAction::Click(tile) => {
-                self.click(self.selected_unit_for_action(active)?, tile, rng)?
+                self.click(self.selected_unit_for_action(active)?, tile, exchange)?
             }
             NavalBattleAction::Done => {
                 let unit = self.selected_unit_for_action(active)?;
@@ -466,7 +497,7 @@ impl NavyBattle {
                     self.handover_after_side_ready();
                 } else {
                     self.sides[side].auto_play = true;
-                    self.advance_auto_pulse(rng, unit);
+                    self.advance_auto_pulse(exchange, unit);
                 }
             }
         }
@@ -478,7 +509,7 @@ impl NavyBattle {
     fn pump_until_active_input(
         &mut self,
         active: NationId,
-        rng: &mut RetailCrtRng,
+        exchange: &mut Exchange,
     ) -> Option<BattleSide> {
         for _ in 0..20_000 {
             if self.outcome.is_some() {
@@ -493,7 +524,7 @@ impl NavyBattle {
                     {
                         return None;
                     }
-                    self.advance_auto_pulse(rng, unit);
+                    self.advance_auto_pulse(exchange, unit);
                 }
             }
         }
@@ -531,7 +562,7 @@ impl NavyBattle {
         self.compute_reachable(unit);
     }
 
-    fn advance_auto_pulse(&mut self, rng: &mut RetailCrtRng, unit: usize) {
+    fn advance_auto_pulse(&mut self, exchange: &mut Exchange, unit: usize) {
         self.turn = NavyTurn::AdvanceAfter(unit);
         if self.units[unit].state != NavyUnitState::Ready || self.units[unit].tile < 0 {
             return;
@@ -554,7 +585,7 @@ impl NavyBattle {
         }
         while self.units[unit].tile != destination {
             let from = self.units[unit].tile;
-            self.move_toward(rng, unit, destination);
+            self.move_toward(exchange, unit, destination);
             // TNavyAutoPlayer stops when MoveAndCycle loses the acting ship.
             // A failed path also leaves no step to retry.
             if self.units[unit].state != NavyUnitState::Ready || self.units[unit].tile == from {
@@ -562,7 +593,7 @@ impl NavyBattle {
             }
         }
         if best <= NAVY_DESCRIPTORS[self.units[unit].ship_type].calculate_weight {
-            self.resolve_shot(rng, unit, target_tile);
+            self.resolve_shot(exchange, unit, target_tile);
         }
     }
 
@@ -583,7 +614,7 @@ impl NavyBattle {
         &mut self,
         unit: usize,
         tile: i32,
-        rng: &mut RetailCrtRng,
+        exchange: &mut Exchange,
     ) -> Result<(), NavyActionRejection> {
         use NavyActionRejection::*;
         if self.stage() == NavyBattleStage::Deploying {
@@ -593,7 +624,7 @@ impl NavyBattle {
             return Err(Unplaced);
         }
         if self.can_fire_on(unit, tile) {
-            self.resolve_shot(rng, unit, tile);
+            self.resolve_shot(exchange, unit, tile);
         } else {
             if !(0..TILE_COUNT as i32).contains(&tile) || self.occupants[tile as usize].is_some() {
                 return Err(InvalidTarget);
@@ -602,7 +633,7 @@ impl NavyBattle {
             if self.movement.cost(tile) <= 0 {
                 return Err(InvalidTarget);
             }
-            self.move_toward(rng, unit, tile);
+            self.move_toward(exchange, unit, tile);
         }
         let selected = &self.units[unit];
         if selected.state != NavyUnitState::Ready
@@ -616,15 +647,19 @@ impl NavyBattle {
         Ok(())
     }
 
-    fn move_toward(&mut self, rng: &mut RetailCrtRng, unit: usize, target: i32) {
-        let Some(path) = self.movement.path(self.units[unit].tile, target, &[], rng) else {
+    fn move_toward(&mut self, exchange: &mut Exchange, unit: usize, target: i32) {
+        let Some(path) = self
+            .movement
+            .path(self.units[unit].tile, target, &[], exchange.rng)
+        else {
             return;
         };
+        exchange.touch(unit, &self.units[unit]);
         let arrived = path.follow(|from, to| {
             self.occupants[from as usize] = None;
             self.units[unit].tile = to;
             self.occupants[to as usize] = Some(unit);
-            self.reaction_fire(rng, to)
+            self.reaction_fire(exchange, to)
         });
         let mover = &mut self.units[unit];
         mover.action_points -= i32::from(self.movement.cost(arrived));
@@ -639,21 +674,22 @@ impl NavyBattle {
         self.compute_reachable(unit);
     }
 
-    fn reaction_fire(&mut self, rng: &mut RetailCrtRng, tile: i32) -> bool {
+    fn reaction_fire(&mut self, exchange: &mut Exchange, tile: i32) -> bool {
         let Some(occupant) = self.occupants[tile as usize] else {
             return false;
         };
         let reacting = self.units[occupant].side.opponent();
-        let reactors = self.sides[reacting].units.clone();
         let mut fired = false;
-        for reactor in reactors {
+        // Shots change ship state but never remove entries from the side roster.
+        for index in 0..self.sides[reacting].units.len() {
+            let reactor = self.sides[reacting].units[index];
             if self.units[reactor].state == NavyUnitState::Ready
                 && self.units[reactor].can_fire
                 && self.units[reactor].tile >= 0
             {
                 let range = NAVY_DESCRIPTORS[self.units[reactor].ship_type].calculate_weight;
                 if navy_hit_distance(self.units[reactor].tile, tile) <= range {
-                    self.resolve_shot(rng, reactor, tile);
+                    self.resolve_shot(exchange, reactor, tile);
                     fired = true;
                 }
             }
@@ -679,7 +715,7 @@ impl NavyBattle {
             });
     }
 
-    fn resolve_shot(&mut self, rng: &mut RetailCrtRng, attacker: usize, target_tile: i32) {
+    fn resolve_shot(&mut self, exchange: &mut Exchange, attacker: usize, target_tile: i32) {
         let Some(target) = self.occupants[target_tile as usize] else {
             return;
         };
@@ -695,12 +731,13 @@ impl NavyBattle {
         let ratio = distance as f64 / (range as f64 * 0.5);
         let threshold =
             (f64::from(self.units[attacker].quality) * 5.0 + 80.0 / (ratio.powi(3) + 1.0)) as f32;
-        if ((rng.next_rand() % 100) as f32) < threshold {
+        if ((exchange.rng.next_rand() % 100) as f32) < threshold {
             let damage = DAMAGE_SCALE[self.units[target].unit_type]
                 * self.units[attacker].strength as f32
                 * ATTACK_POWER[self.units[attacker].unit_type];
             let targeting = self.sides[self.units[attacker].side].targeting;
-            self.apply_damage(rng, target, damage, targeting);
+            exchange.touch(target, &self.units[target]);
+            self.apply_damage(exchange.rng, target, damage, targeting);
         }
         self.units[attacker].can_fire = false;
         self.evaluate_outcome();
@@ -769,16 +806,9 @@ impl NavyBattle {
 }
 
 impl NavyUnit {
-    fn view(&self) -> NavyUnitView {
-        NavyUnitView {
-            ship: self.ship,
-            side: self.side,
-            tile: self.tile,
-            strength: self.strength,
-            secondary_strength: self.secondary_strength,
-            action_points: self.action_points,
-            destroyed: self.state == NavyUnitState::Destroyed,
-        }
+    /// Undeployed, withdrawn and sunk ships have no board position.
+    pub fn tile(&self) -> Option<i32> {
+        (self.tile >= 0).then_some(self.tile)
     }
 }
 
@@ -789,7 +819,7 @@ impl NavyOrdersContinuation {
         ships: &IndexMap<ShipId, ShipState>,
         player: Option<NationId>,
         rng: &mut RetailCrtRng,
-    ) {
+    ) -> &mut NavyBattle {
         let mut battle = Box::new(NavyBattle::new(
             [
                 &forces[&self.battle.attacker],
@@ -803,7 +833,7 @@ impl NavyOrdersContinuation {
         if battle.sides[BattleSide::Defender].auto_play {
             battle.auto_deploy();
         }
-        self.navy_battle = Some(battle);
+        self.navy_battle.insert(battle)
     }
 }
 
@@ -834,24 +864,13 @@ impl GameState {
         if orders.navy_battle.is_some() {
             return None;
         }
-        orders.start_battle(
-            &self.task_forces,
-            &self.ships,
-            Some(self.turn.active_nation),
-            &mut self.rng.crt_rand,
-        );
-        self.pump_navy_battle()
-    }
-
-    pub fn selected_navy_unit(&self) -> Option<NavyUnitView> {
-        let battle = self.navy_battle()?;
-        Some(battle.units[battle.selected()?].view())
-    }
-
-    pub fn selected_navy_unit_reachable_tiles(&self) -> Vec<i32> {
-        self.navy_battle()
-            .map(NavyBattle::selected_reachable_tiles)
-            .unwrap_or_default()
+        let active = self.turn.active_nation;
+        let mut exchange = Exchange::new(&mut self.rng.crt_rand, false);
+        let battle =
+            orders.start_battle(&self.task_forces, &self.ships, Some(active), exchange.rng);
+        let side = battle.pump_until_active_input(active, &mut exchange)?;
+        let winner = battle.sides[side].nation;
+        Some(self.finish_navy_battle(winner))
     }
 
     pub fn set_navy_targeting(&mut self, targeting: NavyTargeting) {
@@ -868,32 +887,43 @@ impl GameState {
     pub fn apply_navy_action(
         &mut self,
         action: NavalBattleAction,
-    ) -> Result<Option<TacticalResult>, NavyActionRejection> {
+    ) -> Result<NavyBattleProgress, NavyActionRejection> {
         let TurnContinuation::NavalBattle(orders) = &mut self.continuation else {
             return Err(NavyActionRejection::NoLiveBattle);
         };
-        if let Some(battle) = &mut orders.navy_battle {
-            battle.apply(action, self.turn.active_nation, &mut self.rng.crt_rand)?;
+        let active = self.turn.active_nation;
+        let report_damage = action != NavalBattleAction::Auto
+            && orders
+                .navy_battle
+                .as_ref()
+                .is_some_and(|battle| battle.stage() == NavyBattleStage::Live);
+        let mut exchange = Exchange::new(&mut self.rng.crt_rand, report_damage);
+        let battle = if let Some(battle) = &mut orders.navy_battle {
+            battle.apply(action, active, &mut exchange)?;
+            battle.as_mut()
         } else if action == NavalBattleAction::Auto {
-            orders.start_battle(&self.task_forces, &self.ships, None, &mut self.rng.crt_rand);
+            orders.start_battle(&self.task_forces, &self.ships, None, exchange.rng)
         } else {
             return Err(NavyActionRejection::NoLiveBattle);
-        }
-        Ok(self.pump_navy_battle())
+        };
+        let Some(side) = battle.pump_until_active_input(active, &mut exchange) else {
+            return Ok(NavyBattleProgress {
+                completion: None,
+                damaged_tiles: exchange.damaged_tiles(&battle.units),
+            });
+        };
+        let winner = battle.sides[side].nation;
+        Ok(NavyBattleProgress {
+            completion: Some(self.finish_navy_battle(winner)),
+            damaged_tiles: Vec::new(),
+        })
     }
 
-    fn pump_navy_battle(&mut self) -> Option<TacticalResult> {
-        let TurnContinuation::NavalBattle(orders) = &mut self.continuation else {
-            return None;
-        };
-        let battle = orders.navy_battle.as_mut()?;
-        let winner =
-            battle.pump_until_active_input(self.turn.active_nation, &mut self.rng.crt_rand)?;
-        let winner = battle.sides[winner].nation;
-        Some(TacticalResult {
+    fn finish_navy_battle(&mut self, winner: NationId) -> TacticalResult {
+        TacticalResult {
             winner: Some(winner),
             stop: self.resume_after_naval_battle(),
-        })
+        }
     }
 
     #[cfg(feature = "oracle")]
@@ -1106,6 +1136,28 @@ mod tests {
     }
 
     #[test]
+    fn damage_follows_survivors_and_counts_each_ship_once_in_roster_order() {
+        let mut battle = battle(vec![
+            unit(1, BattleSide::Attacker, 7, 0),
+            unit(2, BattleSide::Defender, 10, 0),
+            unit(3, BattleSide::Defender, 12, 0),
+        ]);
+        battle.units[0].quality = 20;
+        battle.units[1].quality = 20;
+        let mut rng = RetailCrtRng::from_state(1);
+        let mut exchange = Exchange::new(&mut rng, true);
+        battle.resolve_shot(&mut exchange, 0, 10);
+        battle.resolve_shot(&mut exchange, 1, 7);
+        battle.resolve_shot(&mut exchange, 0, 10);
+        battle.compute_reachable(0);
+        battle.units[2].can_fire = false;
+        battle.move_toward(&mut exchange, 0, 8);
+        assert!(battle.unit_at(7).is_none());
+        assert_eq!(battle.unit_at(8).unwrap().ship, ShipId::new(1));
+        assert_eq!(exchange.damaged_tiles(&battle.units), [8, 10]);
+    }
+
+    #[test]
     fn navy_move_consumes_action_points_from_the_reachable_cost() {
         let mut state = game_state();
         let mut battle = battle(vec![unit(1, BattleSide::Attacker, 7, 0)]);
@@ -1117,7 +1169,11 @@ mod tests {
             .find(|&tile| tile >= 0 && battle.movement.cost(tile) > 0)
             .expect("reachable neighbor");
         let cost = battle.movement.cost(neighbor);
-        battle.move_toward(&mut state.rng.crt_rand, 0, neighbor);
+        battle.move_toward(
+            &mut Exchange::new(&mut state.rng.crt_rand, true),
+            0,
+            neighbor,
+        );
         assert_eq!(battle.units[0].tile, neighbor);
         assert_eq!(battle.units[0].action_points, 15 - i32::from(cost));
     }
@@ -1131,7 +1187,9 @@ mod tests {
         battle.units[0].strength = 1;
         battle.units[1].quality = 20;
         let mut rng = RetailCrtRng::from_state(1);
-        battle.advance_auto_pulse(&mut rng, 0);
+        let mut exchange = Exchange::new(&mut rng, true);
+        battle.advance_auto_pulse(&mut exchange, 0);
+        assert_eq!(exchange.damaged_tiles(&battle.units), [7]);
         assert_eq!(battle.units[0].state, NavyUnitState::Destroyed);
         assert_eq!(battle.units[0].tile, -1);
         assert_eq!(battle.outcome, Some(BattleSide::Defender));
@@ -1147,7 +1205,9 @@ mod tests {
         ]);
         battle.units[0].quality = 20;
         let before = state.rng;
-        battle.resolve_shot(&mut state.rng.crt_rand, 0, 8);
+        let mut exchange = Exchange::new(&mut state.rng.crt_rand, true);
+        battle.resolve_shot(&mut exchange, 0, 8);
+        assert_eq!(exchange.damaged_tiles(&battle.units), [8]);
         assert_ne!(state.rng, before, "naval firing consumes CRT rand");
         assert!(
             battle.units[1].strength < 100 || battle.units[1].secondary_strength < 100,
@@ -1163,12 +1223,13 @@ mod tests {
             unit(2, BattleSide::Defender, 41, 0),
         ]);
         let mut rng = RetailCrtRng::from_state(1);
+        let mut exchange = Exchange::new(&mut rng, true);
         battle
-            .apply(NavalBattleAction::Done, NationId::new(0), &mut rng)
+            .apply(NavalBattleAction::Done, NationId::new(0), &mut exchange)
             .unwrap();
         assert_eq!(battle.turn, NavyTurn::AdvanceAfter(0));
         assert_eq!(
-            battle.pump_until_active_input(NationId::new(1), &mut rng),
+            battle.pump_until_active_input(NationId::new(1), &mut exchange),
             None
         );
         assert_eq!(battle.selected(), Some(1));
@@ -1218,7 +1279,10 @@ mod tests {
         attach_live_battle(&mut state, battle);
         assert_eq!(
             state.apply_navy_action(NavalBattleAction::Click(8)),
-            Ok(None)
+            Ok(NavyBattleProgress {
+                completion: None,
+                damaged_tiles: vec![8]
+            })
         );
         let before = state.clone();
         assert_eq!(
@@ -1307,18 +1371,20 @@ mod tests {
         let deploy_tile = 5 * DEPLOY_ROW_WIDTH;
         assert!(
             state
-                .selected_navy_unit_reachable_tiles()
-                .contains(&deploy_tile)
+                .navy_battle()
+                .unwrap()
+                .selected_reachable_tiles()
+                .any(|tile| tile == deploy_tile)
         );
         assert_eq!(
             state
                 .apply_navy_action(NavalBattleAction::Click(deploy_tile))
                 .expect("deploy click"),
-            None
+            NavyBattleProgress::default()
         );
         let battle = state.navy_battle().expect("live battle remains");
         assert_eq!(battle.stage(), NavyBattleStage::Live);
-        assert!(state.selected_navy_unit().is_some());
+        assert!(battle.selected_unit().is_some());
         state.set_navy_targeting(NavyTargeting::Crew);
         assert_eq!(
             state.navy_battle().map(NavyBattle::targeting),
@@ -1350,17 +1416,24 @@ mod tests {
         battle.units[1].can_fire = false;
         battle.set_current_selection(0);
         state.continuation = TurnContinuation::NavalBattle(orders);
-        assert!(state.selected_navy_unit_reachable_tiles().contains(&8));
+        assert!(
+            state
+                .navy_battle()
+                .unwrap()
+                .selected_reachable_tiles()
+                .any(|tile| tile == 8)
+        );
         assert_eq!(
             state.apply_navy_action(NavalBattleAction::Click(8)),
-            Ok(None)
+            Ok(NavyBattleProgress::default())
         );
-        let moved = state.selected_navy_unit().unwrap();
+        let moved = state.navy_battle().unwrap().selected_unit().unwrap();
         assert_eq!((moved.ship, moved.tile), (ship, 8));
         state.set_navy_targeting(NavyTargeting::Crew);
         let result = state
             .apply_navy_action(NavalBattleAction::Click(9))
             .unwrap()
+            .completion
             .expect("ship sank");
         assert_eq!(result.winner, Some(player));
         assert_eq!(result.stop, crate::TurnStop::PlayerOrders);
@@ -1388,7 +1461,7 @@ mod tests {
         );
         assert!(state == before);
         let auto = NavalBattleAction::Auto;
-        assert!(state.apply_navy_action(auto).unwrap().is_some());
+        assert!(state.apply_navy_action(auto).unwrap().completion.is_some());
         assert!(state.pending_naval_battle().is_none());
         let after = state.clone();
         assert_eq!(

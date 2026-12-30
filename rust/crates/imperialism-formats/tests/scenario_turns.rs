@@ -306,6 +306,7 @@ fn return_to_orders(game: &mut GameState, mut stop: TurnStop) {
             TurnStop::NavalBattle => {
                 game.apply_navy_action(NavalBattleAction::Auto)
                     .expect("pending encounter")
+                    .completion
                     .expect("naval result")
                     .stop
             }

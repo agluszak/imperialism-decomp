@@ -162,6 +162,7 @@ pub(super) fn project_land_battle(
     units: Query<(Entity, &LandBattleUnit)>,
     selection: Option<Single<(Entity, &ChildOf, &mut LandBattleSelection)>>,
     mut nodes: PieceNodes,
+    mut order: Local<Vec<Entity>>,
 ) {
     let (view, visuals) = field.into_inner();
     if !session.is_changed() && !visuals.is_added() {
@@ -193,9 +194,8 @@ pub(super) fn project_land_battle(
         sprites.extend(units.iter().map(|(entity, unit)| (unit.id, (entity, unit))));
     }
     let map = land_viewport(battle.column_count(), 0);
-    let tiles: Vec<_> = battle.tiles().collect();
-    let mut order = Vec::new();
-    project_tile_atlases(battle, &tiles, |hex, layer, cell, z| {
+    order.clear();
+    project_tile_atlases(battle, |hex, layer, cell, z| {
         let key = TileGraphic { hex, layer };
         let rect = tile_source_rect(cell);
         let entity = if let Some((entity, image, mut index)) = terrain.remove(&key) {
@@ -212,8 +212,7 @@ pub(super) fn project_land_battle(
     project_guides(
         battle,
         &visuals,
-        &tiles,
-        &session.game.selected_army_unit_reachable_hexes(),
+        session.game.selected_army_unit_reachable_hexes(),
         |hex, deployment, colors| {
             let entity = if let Some((entity, guide)) = markers.remove(&(hex, deployment)) {
                 for line in guide.accents {
@@ -241,8 +240,7 @@ pub(super) fn project_land_battle(
             view.pieces,
             &map,
             &visuals,
-            &tiles,
-            battle.nation(unit.side),
+            battle,
             unit,
             hex,
         );
@@ -316,24 +314,23 @@ fn project_scenery(
 fn project_guides(
     battle: &ArmyBattle,
     visuals: &LandBattleVisuals,
-    tiles: &[ArmyTileView],
-    reachable: &[TacticalHex],
+    reachable: impl Iterator<Item = TacticalHex> + Clone,
     mut draw: impl FnMut(TacticalHex, bool, [Color; 2]),
 ) {
     if battle.stage() == ArmyBattleStage::Deploying {
-        for &hex in reachable {
-            if hex.row() > 0 && !tiles[hex.index() as usize].occupied {
-                draw(hex, true, [visuals.guide_primary, visuals.guide_secondary]);
-            }
+        // Core already excludes occupied tiles and row zero. Retail paints
+        // all deployment markers before the ordinary reachability markers.
+        for hex in reachable.clone() {
+            draw(hex, true, [visuals.guide_primary, visuals.guide_secondary]);
         }
     }
     let side = battle.active_side();
-    for &hex in reachable {
+    for hex in reachable {
         let accent = if (hex.row() < 2 && side == BattleSide::Attacker)
             || (hex.column() == battle.column_count() - 1 && side == BattleSide::Defender)
         {
             visuals.selection_color
-        } else if tiles[hex.index() as usize].threatened {
+        } else if battle.tile(hex).threatened {
             visuals.stat_background
         } else {
             visuals.morale_color
@@ -349,15 +346,17 @@ fn project_unit(
     field: Entity,
     map: &TacticalViewport,
     visuals: &LandBattleVisuals,
-    tiles: &[ArmyTileView],
-    nation: NationId,
+    battle: &ArmyBattle,
     unit: ArmyUnitView,
     hex: TacticalHex,
 ) -> Entity {
     let (x, y, width, height) = hex_unit_xywh(map, hex);
-    let tile = tiles[hex.index() as usize];
+    let tile = battle.tile(hex);
     let (dx, dy) = if tile.unit_cover {
-        tactical_unit_facing_offset(unit, tactical_unit_orientation(tiles, hex))
+        tactical_unit_facing_offset(
+            unit,
+            tactical_unit_orientation(hex, &battle.adjacent_cover(hex)),
+        )
     } else {
         (0, 0)
     };
@@ -423,8 +422,14 @@ fn project_unit(
         ))
         .id();
     let [strength, morale] = spawn_unit_stat_bars(commands, root, [strength, morale], visuals);
-    let [flag_border, flag_outline] =
-        spawn_unit_status_flag(commands, root, border, outline, visuals, nation);
+    let [flag_border, flag_outline] = spawn_unit_status_flag(
+        commands,
+        root,
+        border,
+        outline,
+        visuals,
+        battle.nation(unit.side),
+    );
     let source = Vec2::new(
         f32::from(unit.unit_type.retail()) * TACTICAL_UNIT_CELL_PX as f32,
         match unit.side {
@@ -495,19 +500,13 @@ fn project_selection(
     }
 }
 
-fn tactical_unit_orientation(tiles: &[ArmyTileView], hex: TacticalHex) -> usize {
+fn tactical_unit_orientation(hex: TacticalHex, covered: &HexDirectionTable<bool>) -> usize {
+    use HexDirection::{NorthEast, NorthWest, SouthEast, SouthWest};
     const ORIENTATION: [usize; 8] = [6, 3, 5, 1, 6, 0, 2, 4];
-    let neighbors = tactical_neighbors(hex.index());
-    let covered = |index: i32| {
-        usize::try_from(index)
-            .ok()
-            .and_then(|index| tiles.get(index))
-            .is_some_and(|tile| tile.unit_cover)
-    };
     let code = if hex.row() & 1 != 0 {
-        usize::from(covered(neighbors[5])) * 2 + usize::from(covered(neighbors[3]))
+        usize::from(covered[NorthWest]) * 2 + usize::from(covered[SouthWest])
     } else {
-        4 + usize::from(covered(neighbors[0])) * 2 + usize::from(covered(neighbors[2]))
+        4 + usize::from(covered[NorthEast]) * 2 + usize::from(covered[SouthEast])
     };
     ORIENTATION[code]
 }
@@ -525,47 +524,6 @@ fn tactical_unit_facing_offset(unit: ArmyUnitView, orientation: usize) -> (i32, 
         BattleSide::Defender => 1,
     };
     TACTICAL_UNIT_FACING_OFFSETS[row][orientation][side]
-}
-
-fn tactical_neighbors(tile: i32) -> [i32; 6] {
-    let mut neighbors = if (tile / TacticalHex::COLUMNS) & 1 != 0 {
-        [
-            tile - TacticalHex::COLUMNS + 1,
-            tile + 1,
-            tile + TacticalHex::COLUMNS + 1,
-            tile + TacticalHex::COLUMNS,
-            tile - 1,
-            tile - TacticalHex::COLUMNS,
-        ]
-    } else {
-        [
-            tile - TacticalHex::COLUMNS,
-            tile + 1,
-            tile + TacticalHex::COLUMNS,
-            tile + TacticalHex::COLUMNS - 1,
-            tile - 1,
-            tile - TacticalHex::COLUMNS - 1,
-        ]
-    };
-    if (tile + 1) % TacticalHex::COLUMNS == 0 {
-        neighbors[1] = -1;
-        if (tile / TacticalHex::COLUMNS) & 1 != 0 {
-            neighbors[0] = -1;
-            neighbors[2] = -1;
-        }
-    } else if tile % TacticalHex::COLUMNS == 0 {
-        neighbors[4] = -1;
-        if (tile / TacticalHex::COLUMNS) & 1 == 0 {
-            neighbors[3] = -1;
-            neighbors[5] = -1;
-        }
-    }
-    for neighbor in &mut neighbors {
-        if *neighbor < 0 || *neighbor >= TacticalHex::COLUMNS * TacticalHex::ROWS {
-            *neighbor = -1;
-        }
-    }
-    neighbors
 }
 
 pub(super) fn position_outline(node: &mut Node, hex: TacticalHex) {
@@ -749,111 +707,81 @@ fn spawn_unit_status_flag(
 
 fn project_tile_atlases(
     battle: &ArmyBattle,
-    tiles: &[ArmyTileView],
     mut draw: impl FnMut(TacticalHex, TileLayer, i32, i32),
 ) {
-    for tile in tiles {
-        if tile.trench_mask != 0 {
-            if tile.trench_mask & 0x80 != 0 {
-                draw(tile.hex, TileLayer::TrenchBase, 0, 0);
-            }
-            if let Some(cell) = trench_sprite_cell(tile.trench_mask) {
-                draw(tile.hex, TileLayer::Trench, cell, 0);
-            }
+    use HexDirection::{East, NorthEast, NorthWest, SouthEast, SouthWest, West};
+
+    for hex in TacticalHex::all() {
+        let tile = battle.tile(hex);
+        if tile.trench_mask & 0x80 != 0 {
+            draw(hex, TileLayer::TrenchBase, 0, 0);
+        }
+        if tile.trench_mask != 0
+            && let Some(cell) = trench_sprite_cell(tile.trench_mask)
+        {
+            draw(hex, TileLayer::Trench, cell, 0);
         }
 
+        let covered = battle.adjacent_cover(hex);
         if tile.unit_cover {
-            let orientation = tactical_unit_orientation(tiles, tile.hex) as i32;
+            let orientation = tactical_unit_orientation(hex, &covered) as i32;
             for (cell, layer) in [
                 (orientation * 3, 0),
                 (orientation * 3 + 1, 1),
                 (orientation * 3 + 2, 3),
             ] {
-                draw(tile.hex, TileLayer::Cover(layer), cell, layer);
+                draw(hex, TileLayer::Cover(layer), cell, layer);
             }
         }
 
-        let neighbors = tactical_neighbors(tile.hex.index());
-        let covered = |slot: usize| {
-            usize::try_from(neighbors[slot])
-                .ok()
-                .and_then(|index| tiles.get(index))
-                .is_some_and(|neighbor| neighbor.unit_cover)
-        };
-        let links = if tile.hex.row() & 1 == 0 {
-            [
-                covered(4) && covered(3),
-                false,
-                covered(4) && covered(5),
-                false,
-            ]
+        let even = hex.row() & 1 == 0;
+        let (side, links) = if even {
+            (West, [(0, SouthWest), (2, NorthWest)])
         } else {
-            [
-                false,
-                covered(1) && covered(2),
-                false,
-                covered(1) && covered(0),
-            ]
+            (East, [(1, SouthEast), (3, NorthEast)])
         };
-        for (link, present) in links.into_iter().enumerate() {
-            if present {
-                draw(tile.hex, TileLayer::Link(link), 0x15 + link as i32, 1);
+        if covered[side] {
+            for (link, direction) in links {
+                if covered[direction] {
+                    draw(hex, TileLayer::Link(link), 0x15 + link as i32, 1);
+                }
             }
         }
 
-        let index = tile.hex.index() as usize;
-        let edge = if tile.hex.row() & 1 == 0 {
-            if tile.fort_wall {
-                1
-            } else if index > 0 && tiles[index - 1].fort_wall {
-                2
-            } else {
-                0
+        let Some(intact) = tile.fort_wall_intact else {
+            // The right half of an even-row wall occupies the next cell.
+            if even
+                && let Some(intact) = TacticalHex::from_index(hex.index() - 1)
+                    .and_then(|left| battle.tile(left).fort_wall_intact)
+            {
+                draw(hex, TileLayer::WallBase, if intact { 1 } else { 0x0d }, 0);
             }
-        } else if tile.fort_wall {
-            3
-        } else {
-            0
-        };
-        if edge == 0 {
             continue;
-        }
-        let wall_index = match edge {
-            2 => index - 1,
-            _ => index,
         };
-        let breached = !tiles[wall_index].fort_wall_intact;
-        if edge == 2 || breached {
-            let cell = if breached { edge + 0xb } else { 1 };
-            draw(tile.hex, TileLayer::WallBase, cell, 0);
+        let (edge, gun) = if even {
+            (
+                1,
+                TacticalHex::from_index(hex.index() + TacticalHex::COLUMNS)
+                    .and_then(|below| battle.tile(below).fort_gun_occupied),
+            )
+        } else {
+            (3, tile.fort_gun_occupied)
+        };
+        if !intact {
+            draw(hex, TileLayer::WallBase, edge + 0xb, 0);
         }
-        if edge != 2 {
-            let wall_neighbor = match edge {
-                1 => tile.hex.index() + TacticalHex::COLUMNS,
-                3 => tile.hex.index(),
-                _ => unreachable!(),
-            };
-            let gun_slot = fort_gun_slot(battle.column_count(), wall_neighbor);
-            let gun_occupied = usize::try_from(wall_neighbor)
-                .ok()
-                .and_then(|neighbor| tiles.get(neighbor))
-                .is_some_and(|neighbor| gun_slot && neighbor.occupied);
-            let cell = if breached {
-                edge + 0xe
-            } else if gun_slot && !gun_occupied {
-                edge + 2
-            } else if gun_occupied {
-                edge + 8
-            } else {
-                edge - 1
-            };
-            draw(
-                tile.hex,
-                TileLayer::Wall,
-                cell,
-                if gun_occupied { 3 } else { 1 },
-            );
-        }
+        let cell = match gun {
+            _ if !intact => edge + 0xe,
+            Some(true) => edge + 8,
+            Some(false) => edge + 2,
+            None => edge - 1,
+        };
+        draw(
+            hex,
+            TileLayer::Wall,
+            cell,
+            if gun == Some(true) { 3 } else { 1 },
+        );
     }
 }
 
@@ -911,10 +839,4 @@ pub(super) fn trench_sprite_cell(mask: u8) -> Option<i32> {
     } else {
         Some(SINGLES[first as usize])
     }
-}
-
-fn fort_gun_slot(column_count: i32, tile: i32) -> bool {
-    let row = tile / TacticalHex::COLUMNS;
-    let doubled = (row & 1) + (tile % TacticalHex::COLUMNS) * 2;
-    (row == 5 || row == 7 || row == 9) && doubled / 2 == column_count - 6
 }

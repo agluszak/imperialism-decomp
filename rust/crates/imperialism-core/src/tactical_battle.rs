@@ -38,6 +38,10 @@ impl TacticalHex {
     pub const COLUMNS: i32 = TACTICAL_STRIDE;
     pub const ROWS: i32 = TACTICAL_ROWS;
 
+    pub fn all() -> impl Iterator<Item = Self> + Clone {
+        (0..TACTICAL_TILE_COUNT as i32).map(|index| Self { index })
+    }
+
     pub const fn from_index(index: i32) -> Option<Self> {
         if index >= 0 && index < TACTICAL_TILE_COUNT as i32 {
             Some(Self { index })
@@ -98,11 +102,11 @@ pub struct ArmyTargetCycle {
 /// Presentation state read by `TTacArmyView::DrawTacticalTileInClipRect`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ArmyTileView {
-    pub hex: TacticalHex,
     pub trench_mask: u8,
-    pub fort_wall: bool,
-    pub fort_wall_intact: bool,
-    pub occupied: bool,
+    /// Absent off the wall, false for a breached section.
+    pub fort_wall_intact: Option<bool>,
+    /// Absent outside a gun slot, false for a vacant slot.
+    pub fort_gun_occupied: Option<bool>,
     pub unit_cover: bool,
     pub threatened: bool,
 }
@@ -261,18 +265,29 @@ impl ArmyBattle {
             .view()
     }
 
-    pub fn tiles(&self) -> impl Iterator<Item = ArmyTileView> + '_ {
-        self.inner.tiles.iter().enumerate().map(|(index, tile)| {
-            let fort_wall = tile.deploy_mark.is_fort_wall();
-            ArmyTileView {
-                hex: TacticalHex::from_index(index as i32).expect("tactical grid index is valid"),
-                trench_mask: tile.trench_mask,
-                fort_wall,
-                fort_wall_intact: self.inner.intact_wall(index as i32),
-                occupied: tile.occupant.is_some(),
-                unit_cover: tile.deploy_mark == DeployMark::UnitCover,
-                threatened: self.inner.threat[index] != 0,
-            }
+    pub fn tile(&self, hex: TacticalHex) -> ArmyTileView {
+        let index = hex.index as usize;
+        let tile = &self.inner.tiles[index];
+        ArmyTileView {
+            trench_mask: tile.trench_mask,
+            fort_wall_intact: tile
+                .deploy_mark
+                .is_fort_wall()
+                .then(|| self.inner.intact_wall(hex.index)),
+            fort_gun_occupied: self
+                .inner
+                .fort_gun_slot(hex.index)
+                .then_some(tile.occupant.is_some()),
+            unit_cover: tile.deploy_mark == DeployMark::UnitCover,
+            threatened: self.inner.threat[index] != 0,
+        }
+    }
+
+    /// Cover links follow the same stagger and map edges as movement.
+    pub fn adjacent_cover(&self, hex: TacticalHex) -> HexDirectionTable<bool> {
+        LandMovement::neighbors(hex.index).map(|_, neighbor| {
+            neighbor >= 0
+                && self.inner.tiles[neighbor as usize].deploy_mark == DeployMark::UnitCover
         })
     }
 
@@ -661,13 +676,26 @@ impl GameState {
         battle.units[battle.selected?].view()
     }
 
-    pub fn selected_army_unit_reachable_hexes(&self) -> Vec<TacticalHex> {
-        let Some(battle) = self.army_battle() else {
-            return Vec::new();
-        };
-        battle
-            .inner
-            .selected_unit_reachable_hexes(self.turn.active_nation)
+    pub fn selected_army_unit_reachable_hexes(
+        &self,
+    ) -> impl Iterator<Item = TacticalHex> + Clone + '_ {
+        let battle = self
+            .army_battle()
+            .map(|battle| &battle.inner)
+            .filter(|battle| {
+                battle
+                    .selected_unit_for_action(self.turn.active_nation)
+                    .is_ok_and(|idx| !battle.live || battle.units[idx].tile >= 0)
+            });
+        battle.into_iter().flat_map(|battle| {
+            TacticalHex::all().filter(move |hex| {
+                if battle.live {
+                    battle.movement.cost(hex.index) > 0
+                } else {
+                    battle.can_deploy(hex.index)
+                }
+            })
+        })
     }
 
     pub fn army_action_at(
