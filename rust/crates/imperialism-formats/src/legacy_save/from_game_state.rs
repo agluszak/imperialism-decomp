@@ -53,7 +53,9 @@ impl LegacySaveV62 {
             };
             nation_availability[slot] = 1;
             nation_names[slot] = nation.common.display_name.clone();
-            nation_control_modes[slot] = if nation.auto.is_some() { 2 } else { 0 };
+            // TSimMgr::CreateGreatPower (0x57cdf2) creates a local player for
+            // mode 1. Mode 0 leaves the slot empty even when it is available.
+            nation_control_modes[slot] = if nation.auto.is_some() { 2 } else { 1 };
             foreign_minister_policy_ids[slot] =
                 foreign_minister_personality_to_retail(nation.economy.foreign_minister_personality);
             let pending = &state.pending().nations[major_id];

@@ -89,6 +89,104 @@ fn enter_scenario(game: &mut GameState, scenario: ScenarioMapId, nation: MajorNa
 }
 
 #[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR with the military tutorial"]
+fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()> {
+    use imperialism_core::{
+        ArmyAction, ArmyAvailabilityChange, ArmyUnitCategory, BattleReportKind,
+        BattleReportSideSlot, LandBattleOutcome, ProvinceId, ScenarioMapId, StrategicMapClick,
+        StrategicSelection, TacticalHex, TileId,
+    };
+
+    let assets = RetailAssets::open(std::env::var("IMPERIALISM_RETAIL_DIR")?)?;
+    let scenario = ScenarioMapId::new(10);
+    let player = MajorNationId::new(0);
+    let info = assets
+        .single_player_scenarios()?
+        .into_iter()
+        .find(|info| info.scenario == scenario)
+        .expect("Tutorial Two: Military Units");
+    let mut game = create_scenario_game(
+        assets.scenario_map(scenario)?,
+        scenario,
+        &assets.scenario_script(scenario)?,
+        player,
+        info.difficulty_by_nation[player].expect("playable tutorial nation"),
+        1,
+    );
+    game.set_game_data(assets.game_data()?);
+    let stop = enter_strategic_map_without_capital_selection(&mut game, player);
+    return_to_orders(&mut game, stop);
+    let start = game.turn().economic_turn;
+
+    // Wake both regulars in the starting garrison and attack the adjacent province.
+    let origin = ProvinceId::new(26);
+    let target = ProvinceId::new(27);
+    game.apply_army_province_selection(Some(origin));
+    for count in 1..=2 {
+        assert_eq!(
+            game.adjust_army_availability(
+                origin,
+                ArmyUnitCategory::LineInfantry,
+                ArmyAvailabilityChange::Increase
+            ),
+            count
+        );
+    }
+    assert_eq!(
+        game.click_strategic_map(StrategicSelection::Army(origin), TileId::new(2132)),
+        StrategicMapClick::OrdersIssued,
+    );
+    let mut stop = game.finish_player_orders(false);
+    for _ in 0..2 {
+        assert_eq!(stop, TurnStop::DiplomacyOffer);
+        stop = game.answer_diplomacy_prompt(false);
+    }
+    assert_eq!(
+        game.apply_land_battle_watch_policy(stop, true),
+        TurnStop::LandBattle
+    );
+    let battle = game.pending_land_battle().expect("pending encounter");
+    assert_eq!(battle.province, target);
+    let defender = battle.defender_nation;
+
+    // Replay the local player's clicks for this seed, allowing the opponent
+    // to act between them. The last attack should commit the result once.
+    let mut progress = game.synchronize_army_battle().expect("new encounter");
+    let (mut deployments, mut moves, mut attacks) = (0, 0, 0);
+    for tile in [32, 33, 122, 123, 185, 152, 185, 185, 214, 153, 214, 214] {
+        assert!(progress.completion.is_none());
+        let hex = TacticalHex::from_index(tile).unwrap();
+        let (action, next) = game.army_action_at(hex).expect("legal tactical click");
+        match action {
+            ArmyAction::Deploy { .. } => deployments += 1,
+            ArmyAction::Move(_) => moves += 1,
+            ArmyAction::Attack { .. } => attacks += 1,
+            other => panic!("unexpected tactical action {other:?}"),
+        }
+        progress = next;
+    }
+    assert_eq!((deployments, moves, attacks), (2, 4, 6));
+    let result = progress.completion.expect("battle finished");
+    assert_eq!(result.winner, Some(defender));
+    assert_eq!(result.stop, TurnStop::PostCombatReports);
+    assert!(game.pending_land_battle().is_none());
+    let mut reports = game
+        .battle_reports()
+        .iter()
+        .filter(|report| report.kind == BattleReportKind::Land(target, LandBattleOutcome::Fought));
+    assert_eq!(
+        reports.next().unwrap().participant,
+        Some(BattleReportSideSlot::Right)
+    );
+    assert!(reports.next().is_none());
+    return_to_orders(&mut game, result.stop);
+    assert_eq!(game.turn().economic_turn, start + 1);
+    assert_eq!(game.map().provinces[target].owner(), Some(defender));
+    advance_seasons(&mut game, player, 20);
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR with random map names and newspaper data"]
 fn campaign_continues_for_forty_years_after_a_major_power_is_eliminated() -> anyhow::Result<()> {
     let player = MajorNationId::new(6);

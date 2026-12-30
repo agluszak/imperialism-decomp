@@ -1397,6 +1397,41 @@ mod tests {
     }
 
     #[test]
+    fn winning_the_escort_battle_does_not_grant_the_raider_a_second_interception() {
+        let (mut state, raider, _) = convoy(27, BUYER);
+        let home = state.first_port_zone_for_nation(BUYER.nation()).unwrap();
+        let (guard, _) = encounter_force(&mut state, BUYER.nation(), home, TaskForceOrder::Escort);
+        // At 0x55842c retail resolves the fight strategically and clears
+        // the candidate. This seed sinks the escort in three volleys.
+        let mut expected = state.rng;
+        for _ in 0..2 + 3 * 6 {
+            // Escort and contact, then two tier and four damage rolls per volley.
+            expected.next_crt_rand();
+        }
+        assert_eq!(state.carry_out_navy_orders_without_tactical_battles(), None);
+        assert_eq!(state.rng, expected);
+        assert_eq!(state.ships[&raider].strength, 158);
+        let [report] = state.battle_reports() else {
+            panic!("expected only the escort battle")
+        };
+        assert_eq!(
+            report.kind,
+            BattleReportKind::SeaBattle(OceanZoneId::new(0))
+        );
+        assert_eq!(report.participant, Some(BattleReportSideSlot::Left));
+        assert_eq!(
+            report.sides[BattleReportSideSlot::Right].task_force_order,
+            Some(TaskForceOrder::Escort)
+        );
+        assert!(state.ship(guard).is_none());
+        for nation in [BUYER, SELLER] {
+            let party = state.nations.major(nation);
+            assert_eq!(party.economy.deal_book[GOODS][0].amount, 4);
+            assert_eq!(party.common.treasury, 1000);
+        }
+    }
+
+    #[test]
     fn mixed_escorts_roll_in_toolbar_order_with_older_ships_first_within_a_slot() {
         let (mut state, _, raider) = convoy(1, BUYER);
         let port = state.first_port_zone_for_nation(BUYER.nation()).unwrap();
