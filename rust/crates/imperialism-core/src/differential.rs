@@ -1,7 +1,7 @@
 //! Retail-substep entry points and map-generation traces for C++ integration tests.
 //!
 //! These are not the gameplay API. Call `GameState::do_military`,
-//! `do_military_cleanup`, `do_combat_moves`, `resume_after_land_battle`,
+//! `do_military_cleanup`, `do_combat_moves`, `auto_resolve_land_battle`,
 //! `pay_for_military`, and `finish_player_orders` from production code.
 
 use crate::military_cleanup::NationOrderPriorityMetrics as Metrics;

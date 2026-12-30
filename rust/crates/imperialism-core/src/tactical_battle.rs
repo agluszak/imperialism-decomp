@@ -603,15 +603,14 @@ impl GameState {
             }
             None => self.start_unwatched_army_battle().inner,
         };
-        let mut guard = 20_000;
-        loop {
-            assert!(guard > 0, "tactical auto did not terminate");
-            guard -= 1;
-            if battle.next_move(self) {
-                break;
+        for _ in 0..20_000 {
+            if battle.outcome != BattleOutcome::InProgress {
+                return battle.commit_outcome(self);
             }
+            battle.action_in_progress = true;
+            battle.advance_turn_step(self, false);
         }
-        self.resume_after_land_battle()
+        panic!("tactical auto did not terminate");
     }
 
     pub fn army_battle(&self) -> Option<&ArmyBattle> {
@@ -789,11 +788,11 @@ impl GameState {
         if battle.inner.pump_until_active_input(self) {
             let summary = battle.inner.summary();
             battle.inner.events.push(ArmyBattleEvent::Result(summary));
-            battle.inner.commit_outcome(self);
+            let stop = battle.inner.commit_outcome(self);
             ArmyBattleProgress {
                 completion: Some(TacticalResult {
                     winner: Some(summary.winner),
-                    stop: self.resume_after_land_battle(),
+                    stop,
                 }),
                 events: battle.inner.events,
             }
@@ -905,16 +904,6 @@ impl Battle {
         }
     }
 
-    fn next_move(&mut self, state: &mut GameState) -> bool {
-        if self.outcome != BattleOutcome::InProgress {
-            self.commit_outcome(state);
-            return true;
-        }
-        self.action_in_progress = true;
-        self.advance_turn_step(state, false);
-        false
-    }
-
     /// TTacticalBattle::CheckForVictory reads recordList before ApplyChanges.
     fn summary(&self) -> ArmyBattleSummary {
         let mut losses = BattleSideTable::<usize>::default();
@@ -939,13 +928,14 @@ impl Battle {
         }
     }
 
-    fn commit_outcome(&mut self, state: &mut GameState) {
+    fn commit_outcome(&self, state: &mut GameState) -> TurnStop {
         let attacker_won = self.outcome == BattleOutcome::AttackerWon;
         let destroyed = self.apply_changes(state);
-        state.resolve_land_battle(attacker_won);
+        let continuation = state.resolve_land_battle(attacker_won);
         if !destroyed.is_empty() {
             state.remove_military_units_where(|id, _| destroyed.contains(&id));
         }
+        state.resume_after_land_battle(continuation)
     }
 
     fn finish_action(&mut self) {
