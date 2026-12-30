@@ -502,6 +502,13 @@ fn rejects_bad_map_and_simulation_values_before_resuming_play() {
     check("active great power", |save| {
         save.simulation.active_nation = 7
     });
+    check("military recruitment unit kind", |save| {
+        let city = first_great_power_mut(save).city.as_mut().unwrap();
+        let recruits = &mut city.production.orders.military_recruitment;
+        recruits[MilitaryRecruitmentCategory::LightInfantry]
+            .order
+            .resource_type_index = i16::from(MilitaryUnitKind::Militia.retail());
+    });
     check("ship task type", |save| {
         let city = first_great_power_mut(save).city.as_mut().unwrap();
         city.tasks.push(LegacyCityTask {
@@ -716,6 +723,26 @@ fn encoded_navy_records(save: &LegacySaveV62) -> Vec<u8> {
         write_navy_mission(&mut writer, mission);
     }
     writer.into_bytes()
+}
+
+#[test]
+fn export_restores_the_retail_city_order_recipes() {
+    // All 47 orders carry their own product and recipe fields. Retail
+    // restores these verbatim, including divisors in TUnitOrder::MaxOrder.
+    fn encoded_orders(save: &LegacySaveV62) -> Vec<u8> {
+        let mut writer = LegacyWriter::new();
+        for nation in save.major_nations.values() {
+            if let Some(city) = &nation.great_power().city {
+                city.production.orders.write(&mut writer);
+            }
+        }
+        writer.into_bytes()
+    }
+
+    let retail = parse_fixture(RETAIL_FIXTURE);
+    let game = retail.game_state(game_context()).unwrap();
+    let written = export_fixture(&retail, &game);
+    assert_eq!(encoded_orders(&written), encoded_orders(&retail));
 }
 
 #[test]

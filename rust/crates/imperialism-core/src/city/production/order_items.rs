@@ -23,7 +23,7 @@ impl ProductionRecipe {
 }
 
 impl ItemInputs {
-    pub(crate) const CONSTRUCTION: Self = Self::Both(EXPANSION_INPUTS.0, EXPANSION_INPUTS.1);
+    pub const CONSTRUCTION: Self = Self::Both(EXPANSION_INPUTS.0, EXPANSION_INPUTS.1);
 
     fn available(self, order: &RequestedCityOrderState, stockpile: &Stockpile) -> i16 {
         let tracked = &order.tracking_by_resource;

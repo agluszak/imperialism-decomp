@@ -233,26 +233,6 @@ impl Field<TownName> for String {
     }
 }
 
-// TProductionOrder::ReadFrom overwrites the constructor value with the
-// second word. The writer emits the authoritative quantity in both places.
-pub(super) struct OrderQuantity;
-
-impl Field<OrderQuantity> for i16 {
-    fn read(stream: &mut LegacyStream<'_>) -> Self {
-        stream.skip(2);
-        stream.read_le_i16()
-    }
-
-    fn write(&self, writer: &mut LegacyWriter) {
-        writer.write_le_i16(*self);
-        writer.write_le_i16(*self);
-    }
-
-    fn min_bytes(_: u32) -> usize {
-        4
-    }
-}
-
 pub(super) struct ReportText<const WIDTH: usize>;
 
 impl<const WIDTH: usize> Field<ReportText<WIDTH>> for String {
