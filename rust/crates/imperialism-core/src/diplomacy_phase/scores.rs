@@ -27,34 +27,27 @@ impl GameState {
         self.accept_alliance_number(nation) <= score
     }
 
-    pub(super) fn peace_threat(&self, nation: MajorNationId, target: MajorNationId) -> f32 {
-        let self_army = at_least_one(self.military_power(nation));
-        let self_navy = at_least_one(self.naval_force(nation));
-        let mut allied_self_army = 0.0;
-        let mut allied_self_navy = 0.0;
-        let mut allied_target_army = 0.0;
-        let mut allied_target_navy = 0.0;
-        for other in majors() {
-            if !self.event_eligible(other.nation()) {
-                continue;
+    pub(crate) fn peace_threat(&self, nation: MajorNationId, target: MajorNationId) -> f32 {
+        let land = self.are_nations_border_linked(nation.nation(), target.nation());
+        let force = |major| {
+            if land {
+                self.military_power(major)
+            } else {
+                self.naval_force(major)
             }
-            if self.at_war(other.nation(), nation.nation()) && other != target {
-                allied_self_army += self.military_power(other);
-                allied_self_navy += self.naval_force(other);
-            }
-            if self.at_war(other.nation(), target.nation()) && other != nation {
-                allied_target_army += self.military_power(other);
-                allied_target_navy += self.naval_force(other);
-            }
-        }
-        let peer = -PEER_WEIGHT;
-        if self.are_nations_border_linked(target.nation(), nation.nation()) {
-            (self_army + allied_self_army * peer)
-                / (self.military_power(target) + allied_target_army * peer)
-        } else {
-            (self_navy + allied_self_navy * peer)
-                / (self.naval_force(target) + allied_target_navy * peer)
-        }
+        };
+        let other_enemies = |source: MajorNationId, excluded| {
+            majors()
+                .filter(|&peer| {
+                    peer != excluded
+                        && self.event_eligible(peer.nation())
+                        && self.at_war(source.nation(), peer.nation())
+                })
+                .map(force)
+                .sum::<f32>()
+        };
+        (force(target) - other_enemies(nation, target) * PEER_WEIGHT)
+            / (at_least_one(force(nation)) - other_enemies(target, nation) * PEER_WEIGHT)
     }
 
     pub(super) fn deserves_to_be_enemy(
@@ -177,33 +170,35 @@ impl GameState {
         }
     }
 
-    pub(super) fn army_ratio_with_secondary(
+    pub(crate) fn army_ratio_with_secondary(
         &self,
         nation: MajorNationId,
         target: NationId,
         secondary: NationId,
     ) -> f32 {
+        let force = self.military_power(nation) + self.army_unit_power(secondary) as f32;
         let Some(target) = MajorNationId::from_nation(target) else {
-            return self.military_power(nation);
+            return force;
         };
         Self::ratio(
-            self.military_power(nation),
+            force,
             self.target_force(target, secondary),
             self.allied_army(target),
         )
     }
 
-    pub(super) fn navy_ratio_with_secondary(
+    pub(crate) fn navy_ratio_with_secondary(
         &self,
         nation: MajorNationId,
         target: NationId,
         secondary: NationId,
     ) -> f32 {
+        let force = self.naval_force(nation) + self.army_unit_power(secondary) as f32;
         let Some(target) = MajorNationId::from_nation(target) else {
-            return self.naval_force(nation);
+            return force;
         };
         Self::ratio(
-            self.naval_force(nation),
+            force,
             self.target_force(target, secondary),
             self.allied_navy(target),
         )

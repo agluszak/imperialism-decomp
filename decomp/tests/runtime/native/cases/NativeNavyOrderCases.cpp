@@ -71,6 +71,22 @@ JSON_Value* ToolbarCountJson(TTaskForce* force) {
 
 } // namespace
 
+RuntimeActionResult RunNavyCoastalScore(NativeTransition& transition) {
+  const int tile = 245;
+  const int zone = 17;
+  const int province = 4;
+  JsonObject args;
+  args.Set("tile", tile);
+  args.Set("zone", zone);
+  args.Set("province", province);
+  RuntimeActionResult started = transition.Begin(args.Release());
+  if (!started.Succeeded()) {
+    return started;
+  }
+  return transition.Finish(TZone::ScoreCoastalTile(tile, g_pActiveMapOrderContext->Seath(zone),
+                                                   &g_pGlobalMapState->cityScoreTable[province]));
+}
+
 RuntimeActionResult RunNavyCreateForce(NativeTransition& transition) {
   TZone* zone = NationPortZone();
   JsonObject args;

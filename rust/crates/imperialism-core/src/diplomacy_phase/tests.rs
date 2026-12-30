@@ -31,6 +31,46 @@ fn computer_major() -> MajorNation {
 }
 
 #[test]
+fn secondary_army_contributes_to_both_ratios_even_without_opposing_forces() {
+    use crate::test_support::push_unit;
+    let mut state = game_state();
+    push_unit(&mut state, 0, 0, MilitaryUnitKind::Regulars, None);
+    push_unit(&mut state, 7, 7, MilitaryUnitKind::Artillery, None);
+    assert_eq!(
+        state.army_ratio_with_secondary(major(0), nation(1), nation(7)),
+        3.0
+    );
+    assert_eq!(
+        state.navy_ratio_with_secondary(major(0), nation(1), nation(7)),
+        2.0
+    );
+}
+
+#[test]
+fn peace_threat_counts_other_enemies_on_the_opposing_side() {
+    use crate::test_support::{push_unit, seed_province};
+    let mut state = game_state();
+    assert_eq!(state.peace_threat(major(0), major(1)), 0.0);
+    seed_province(&mut state, 0, 0, &[1]);
+    seed_province(&mut state, 1, 1, &[]);
+    state
+        .nations
+        .major_mut(major(0))
+        .add_province(ProvinceId::new(0));
+    for (owner, units) in [(0, 1), (1, 2), (2, 4), (3, 2)] {
+        for _ in 0..units {
+            push_unit(&mut state, owner, 0, MilitaryUnitKind::Regulars, None);
+        }
+    }
+    for (source, target) in [(0, 1), (1, 0), (0, 2), (1, 3)] {
+        state.diplomacy.relationships[nation(source)][nation(target)] = DiplomaticRelationship::War;
+    }
+    // (2 + 4/2) / (1 + 2/2). The reverse border lookup has no link.
+    assert_eq!(state.peace_threat(major(0), major(1)), 2.0);
+    assert_eq!(state.peace_threat(major(1), major(0)), 0.0);
+}
+
+#[test]
 fn mission_preview_and_posting_respect_grants_and_allow_retraction_without_cash() {
     use PlayerDiplomacyOrderResult::{Applied, NotApplied};
     let source = major(0);
@@ -876,7 +916,7 @@ fn declaring_war_marks_the_target_first_port_zone_as_a_candidate() {
     );
 }
 
-fn peace_offer_from_human_to_ai() -> GameState {
+fn peace_offer_from_human_to_ai(fleet_owner: NationId) -> GameState {
     let mut state = game_state();
     state.nations.majors[&major(1)] = computer_major();
     state.diplomacy.relationships[nation(0)][nation(1)] = DiplomaticRelationship::War;
@@ -888,7 +928,7 @@ fn peace_offer_from_human_to_ai() -> GameState {
                 ship_type: ShipType::Frigate,
                 location: OceanZoneId::new(0),
                 aggression: NavalAggression::Cautious,
-                nation: nation(1),
+                nation: fleet_owner,
                 name: String::new(),
                 strength: 900,
                 experience: 0,
@@ -904,7 +944,7 @@ fn peace_offer_from_human_to_ai() -> GameState {
 
 #[test]
 fn ai_accepts_peace_when_the_enemy_capitol_is_safe() {
-    let mut state = peace_offer_from_human_to_ai();
+    let mut state = peace_offer_from_human_to_ai(nation(0));
     state.do_diplomacy();
     assert_eq!(
         state.diplomacy_phase_result(),
@@ -917,8 +957,18 @@ fn ai_accepts_peace_when_the_enemy_capitol_is_safe() {
 }
 
 #[test]
+fn ai_rejects_peace_when_its_own_fleet_dominates() {
+    let mut state = peace_offer_from_human_to_ai(nation(1));
+    state.do_diplomacy();
+    assert_eq!(
+        state.diplomacy.relationships[nation(1)][nation(0)],
+        DiplomaticRelationship::War
+    );
+}
+
+#[test]
 fn ai_rejects_peace_when_the_enemy_capitol_is_threatened() {
-    let mut state = peace_offer_from_human_to_ai();
+    let mut state = peace_offer_from_human_to_ai(nation(0));
     state.nations.majors[&major(0)].common.home_tile = Some(TileId::new(1));
     state.map[TileId::new(1)].province = Some(ProvinceId::new(0));
     state.map.provinces[ProvinceId::new(0)] = province(nation(0), &[1], &[]);

@@ -26,6 +26,28 @@ pub fn continuation(state: &GameState) -> &crate::TurnContinuation {
     &state.continuation
 }
 
+pub fn diplomacy_ally_scores(
+    state: &GameState,
+    nation: MajorNationId,
+    target: MajorNationId,
+    secondary: crate::NationId,
+) -> (f32, f32, f32) {
+    (
+        state.army_ratio_with_secondary(nation, target.nation(), secondary),
+        state.navy_ratio_with_secondary(nation, target.nation(), secondary),
+        state.peace_threat(nation, target),
+    )
+}
+
+pub fn navy_coastal_score(
+    state: &GameState,
+    tile: crate::TileId,
+    zone: crate::OceanZoneId,
+    province: crate::ProvinceId,
+) -> i32 {
+    state.coastal_tile_score(tile, zone, province)
+}
+
 /// The distance used for naval target checks, before comparing it to the slowest ship.
 pub fn zone_distance(
     state: &GameState,

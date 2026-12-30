@@ -928,6 +928,9 @@ impl LegacySaveV62 {
                 great_power_state(great_power, common.status(), foreign_minister_personality)?;
             let auto = match nation {
                 LegacyMajorNationState::Auto(auto) => Some(AutoGreatPowerState {
+                    defense_minister: defense_minister_from_retail(
+                        self.simulation.game_setup.defense_minister_policy_ids[slot],
+                    )?,
                     zone_targets: ai_zone_targets(
                         &auto.auto_prefix.port_zone_state_flags,
                         live_ocean_context_count,

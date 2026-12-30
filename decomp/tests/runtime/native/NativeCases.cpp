@@ -32,6 +32,7 @@ RuntimeActionResult RunTradePhaseSellOnly(NativeTransition& transition);
 RuntimeActionResult RunSecondTurnTradePhase(NativeTransition& transition);
 
 RuntimeActionResult RunAidAllocation(NativeTransition& transition);
+RuntimeActionResult RunDiplomacyAllyScores(NativeTransition& transition);
 RuntimeActionResult RunDiplomacyGrantEntry(NativeTransition& transition);
 RuntimeActionResult RunDiplomacyReset(NativeTransition& transition);
 RuntimeActionResult RunDiplomacyPhase(NativeTransition& transition);
@@ -151,6 +152,7 @@ RuntimeActionResult RunArmyClickBlocked(NativeTransition& transition);
 RuntimeActionResult RunArmyClickFriendly(NativeTransition& transition);
 RuntimeActionResult RunArmyClickHostile(NativeTransition& transition);
 RuntimeActionResult RunArmySelectionCycling(NativeTransition& transition);
+RuntimeActionResult RunNavyCoastalScore(NativeTransition& transition);
 RuntimeActionResult RunNavyCreateForce(NativeTransition& transition);
 RuntimeActionResult RunNavyToolbarCounts(NativeTransition& transition);
 RuntimeActionResult RunNavySelectShip(NativeTransition& transition);
@@ -188,6 +190,7 @@ const NativeCase kCases[] = {
     {"trade_phase_sell_only", RunTradePhaseSellOnly},
     {"second_turn_trade_phase", RunSecondTurnTradePhase},
     {"aid_allocation", RunAidAllocation},
+    {"diplomacy_ally_scores", RunDiplomacyAllyScores},
     {"diplomacy_grant_entry_updates_treasury", RunDiplomacyGrantEntry},
     {"diplomacy_reset_preserves_recurring_grants", RunDiplomacyReset},
     {"diplomacy_phase_applies_grant_and_consulate", RunDiplomacyPhase},
@@ -306,6 +309,7 @@ const NativeCase kCases[] = {
     {"army_click_friendly", RunArmyClickFriendly},
     {"army_click_hostile", RunArmyClickHostile},
     {"army_selection_cycling", RunArmySelectionCycling},
+    {"navy_coastal_score", RunNavyCoastalScore},
     {"navy_create_force", RunNavyCreateForce},
     {"navy_toolbar_counts", RunNavyToolbarCounts},
     {"navy_select_ship", RunNavySelectShip},

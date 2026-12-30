@@ -99,12 +99,12 @@ pub fn create_random_game(
 ) -> GameState {
     let mut map_lcg = RetailLcg::from_state(preview.final_map_lcg);
     let mut post = apply_tile_post_passes(&preview.map, preview.topology, &mut map_lcg);
-    let foreign_ministers = choose_foreign_ministers(&preview.map, human_nation);
+    let minister_profiles = choose_minister_profiles(&preview.map, human_nation);
     let mut nations = bootstrap_nations(
         &preview.map,
         human_nation,
         difficulty,
-        foreign_ministers,
+        minister_profiles,
         country_name,
         localized_names.then_some(&names.localized_nation_names),
     );
@@ -274,7 +274,7 @@ pub fn create_scenario_game(
 ) -> GameState {
     world.map_data_ready = true;
 
-    let foreign_ministers = choose_scenario_foreign_ministers(&world, human_nation);
+    let minister_profiles = choose_scenario_minister_profiles(&world, human_nation);
     let mut nations = Nations::new(
         MajorNationId::all()
             .map(|nation| {
@@ -286,8 +286,7 @@ pub fn create_scenario_game(
                     major_nation(
                         nation,
                         difficulty,
-                        nation == human_nation,
-                        foreign_ministers[nation],
+                        minister_profiles[nation],
                         owned,
                         String::new(),
                     ),

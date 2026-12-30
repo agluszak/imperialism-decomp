@@ -222,6 +222,37 @@ pub enum AiTargetState {
     MissionQueued,
 }
 
+/// The AI defense minister's personality is selected at setup, separately
+/// from the minister skill index used for treaty thresholds.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefenseMinisterPersonality {
+    #[default]
+    Napoleon,
+    Bismarck,
+    Pirate,
+    Defender,
+    Bully,
+}
+
+impl DefenseMinisterPersonality {
+    /// Military and mission multipliers for a friendly peer in `AssessExpansion`.
+    pub(crate) const fn escalation_multipliers(self) -> (f64, f64) {
+        match self {
+            Self::Napoleon | Self::Pirate => (0.5, 1.0),
+            Self::Bismarck => (0.9, 0.6),
+            Self::Defender => (0.75, 0.75),
+            Self::Bully => (0.7, 0.8),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct AiMinisterProfile {
+    pub foreign: ForeignMinisterPersonality,
+    pub defense: DefenseMinisterPersonality,
+}
+
 /// The exact foreign-minister behavior selected for a major nation.
 ///
 /// Retail constructs the base minister for human and proxy nations. AI nations

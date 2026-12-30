@@ -5,6 +5,17 @@ use imperialism_core::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
+struct CoastalScoreCase {
+    tile: TileId,
+    zone: OceanZoneId,
+    province: ProvinceId,
+}
+
+native!(navy_coastal_score, |state, case: CoastalScoreCase| {
+    differential::navy_coastal_score(state, case.tile, case.zone, case.province)
+});
+
+#[derive(Debug, Deserialize)]
 struct NavyZoneCase {
     zone: OceanZoneId,
 }

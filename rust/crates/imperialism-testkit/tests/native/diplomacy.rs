@@ -5,6 +5,27 @@ use imperialism_core::*;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
+struct AllyScoreCase {
+    nation: MajorNationId,
+    target: MajorNationId,
+    secondary: NationId,
+}
+
+#[derive(Debug, Deserialize, PartialEq, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct AllyScores {
+    army: f32,
+    navy: f32,
+    peace: f32,
+}
+
+native!(diplomacy_ally_scores, |state, case: AllyScoreCase| {
+    let (army, navy, peace) =
+        differential::diplomacy_ally_scores(state, case.nation, case.target, case.secondary);
+    AllyScores { army, navy, peace }
+});
+
+#[derive(Debug, Deserialize)]
 struct DiplomacyGrantCase {
     nation: MajorNationId,
     target: NationId,

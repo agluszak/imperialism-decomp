@@ -4,8 +4,8 @@ use crate::military::{
     ActionClassScores, PROVINCE_UNIT_ORDER_WEIGHT, TACTICAL_COMPOSITION, accumulate_unit_priority,
 };
 use crate::navy_orders::{
-    NAVY_DESCRIPTORS, NavyPriorityComponent, NavyPriorityTable, navy_category_baselines,
-    ship_priority_contribution, ship_stock_cap,
+    NAVY_DESCRIPTORS, NavyPriorityComponent, NavyPriorityTable, accumulate_ship_categories,
+    navy_category_baselines, ship_priority_contribution, ship_turn_distance,
 };
 use crate::*;
 
@@ -269,6 +269,14 @@ impl GameState {
         let unit_divergence = own_unit_divergence / total_regions as f32;
         metrics.unit_divergence[slot] = unit_divergence;
 
+        let (military_factor, mission_factor) = self
+            .nations
+            .major(nation)
+            .auto
+            .as_ref()
+            .expect("only AI nations assess expansion")
+            .defense_minister
+            .escalation_multipliers();
         let mut maximum_adjusted_military = 0.0_f32;
         let mut maximum_adjusted_mission = 0.0_f32;
         let mut maximum_raw_military = 0.0_f32;
@@ -282,7 +290,7 @@ impl GameState {
             if peer_combined < minimum_peer_combined || minimum_peer_combined == PRESSURE_UNSET {
                 minimum_peer_combined = peer_combined;
             }
-            let military_score =
+            let mut military_score =
                 if self.do_nation_territories_share_region_class(nation.nation(), peer.nation()) {
                     metrics.mobile_score[peer_slot]
                 } else {
@@ -291,9 +299,10 @@ impl GameState {
             if military_score > maximum_raw_military {
                 maximum_raw_military = military_score;
             }
-            let mission_score = metrics.queue_divergence[peer_slot];
+            let mut mission_score = metrics.queue_divergence[peer_slot];
             if self.diplomacy.standings[nation.nation()][peer.nation()] >= 100 {
-                maximum_adjusted_military = military_score;
+                military_score = (military_factor * f64::from(military_score)) as f32;
+                mission_score = (mission_factor * f64::from(mission_score)) as f32;
             }
             if military_score > maximum_adjusted_military {
                 maximum_adjusted_military = military_score;
@@ -988,23 +997,11 @@ fn accumulate_development_lack(state: &GameState, mission: &MissionState, pools:
         let Some(ship) = state.ship(ship_id) else {
             continue;
         };
-        let max_strength = ship_stock_cap(ship.ship_type);
-        if max_strength == 0 {
-            continue;
-        }
-        let distance = distances.as_ref().map_or(0, |distances| {
-            distances
-                .get(usize::from(ship.location.get()))
-                .copied()
-                .unwrap_or(5)
-                .min(5)
-        });
-        let scale = MISSION_ORDER_DISTANCE_DECAY[distance as usize]
-            * f32::from(ship.strength / max_strength);
-        for component in NavyPriorityComponent::ALL {
-            actual[component] +=
-                ship_priority_contribution(ship, component, &baselines) as f32 * scale;
-        }
+        let distance = distances
+            .as_ref()
+            .map_or(0, |distances| ship_turn_distance(ship, distances).min(5));
+        let weight = MISSION_ORDER_DISTANCE_DECAY[distance as usize];
+        accumulate_ship_categories(ship, &mut actual, &baselines, weight);
     }
     let required = NavyPriorityTable::from_array(navy.required_equipage_bits.map(f32::from_bits));
     for (index, component) in NavyPriorityComponent::ALL.into_iter().enumerate() {
@@ -1348,6 +1345,34 @@ mod tests {
                 .purchased_items_by_resource[ResourceKind::Food],
             7
         );
+    }
+
+    #[test]
+    fn friendly_peers_are_scaled_before_comparing_with_the_strongest_rival() {
+        use DefenseMinisterPersonality as Minister;
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        state.diplomacy.standings[nation.nation()][NationId::new(1)] = 99;
+        state.diplomacy.standings[nation.nation()][NationId::new(2)] = 100;
+        let mut metrics = NationOrderPriorityMetrics::default();
+        metrics.weighted_military[1] = 60.0;
+        metrics.weighted_military[2] = 100.0;
+        metrics.queue_divergence[2] = 100.0;
+        for (defense_minister, military, mission) in [
+            (Minister::Napoleon, 60.0, 100.0),
+            (Minister::Bismarck, 90.0, 60.0),
+            (Minister::Pirate, 60.0, 100.0),
+            (Minister::Defender, 75.0, 75.0),
+            (Minister::Bully, 70.0, 80.0),
+        ] {
+            state.nations.major_mut(nation).auto = Some(AutoGreatPowerState {
+                defense_minister,
+                ..Default::default()
+            });
+            state.write_ai_pressure_scores(nation, &mut metrics);
+            assert_eq!(metrics.expansion_pressure[0], military);
+            assert_eq!(metrics.mission_pressure[0], mission);
+        }
     }
 
     #[test]

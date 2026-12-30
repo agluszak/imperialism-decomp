@@ -144,6 +144,8 @@ impl Nations {
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct AutoGreatPowerState {
+    #[serde(default)]
+    pub defense_minister: DefenseMinisterPersonality,
     pub province_targets: ProvinceTable<AiTargetState>,
     pub zone_targets: Vec<AiTargetState>,
     pub trade: AiTradeState,
@@ -171,18 +173,21 @@ impl MajorNation {
     pub(crate) fn for_random_start(
         nation: MajorNationId,
         treasury: i32,
-        human: bool,
         difficulty: Difficulty,
-        foreign_minister_personality: ForeignMinisterPersonality,
+        ministers: Option<crate::ai::AiMinisterProfile>,
         city: CityState,
         display_name: String,
     ) -> Self {
+        let human = ministers.is_none();
         let mut town = TownState::for_frog_city(TileId::new(0), nation.nation());
         if human {
             town.name = "Frog City".to_owned();
         }
         Self {
-            auto: (!human).then(AutoGreatPowerState::default),
+            auto: ministers.map(|profile| AutoGreatPowerState {
+                defense_minister: profile.defense,
+                ..AutoGreatPowerState::default()
+            }),
             common: NationCommonState::from_parts(
                 display_name,
                 crate::CountryStatus::Independent,
@@ -194,7 +199,7 @@ impl MajorNation {
             economy: GreatPowerState::for_random_start(
                 human,
                 difficulty,
-                foreign_minister_personality,
+                ministers.map_or(ForeignMinisterPersonality::Base, |profile| profile.foreign),
             ),
             city,
             towns: [(TileId::new(0), town)].into_iter().collect(),

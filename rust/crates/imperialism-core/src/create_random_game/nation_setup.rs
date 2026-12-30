@@ -1,10 +1,11 @@
 use super::*;
+use crate::ai::AiMinisterProfile;
 
 pub(super) fn bootstrap_nations(
     map: &GeneratedMap,
     human_nation: MajorNationId,
     difficulty: Difficulty,
-    foreign_ministers: MajorNationTable<ForeignMinisterPersonality>,
+    minister_profiles: MajorNationTable<Option<AiMinisterProfile>>,
     country_name: &str,
     localized_nation_names: Option<&NationTable<String>>,
 ) -> Nations {
@@ -21,8 +22,7 @@ pub(super) fn bootstrap_nations(
                     major_nation(
                         nation,
                         difficulty,
-                        nation == human_nation,
-                        foreign_ministers[nation],
+                        minister_profiles[nation],
                         owned_region_count,
                         if nation == human_nation {
                             country_name.to_owned()
@@ -53,11 +53,11 @@ pub(super) fn bootstrap_nations(
 pub(super) fn major_nation(
     nation: MajorNationId,
     difficulty: Difficulty,
-    human: bool,
-    foreign_minister: ForeignMinisterPersonality,
+    ministers: Option<AiMinisterProfile>,
     owned_region_count: usize,
     display_name: String,
 ) -> MajorNation {
+    let human = ministers.is_none();
     let treasury = if human {
         STARTING_TREASURY_BY_DIFFICULTY[difficulty]
     } else {
@@ -73,31 +73,30 @@ pub(super) fn major_nation(
     MajorNation::for_random_start(
         nation,
         treasury,
-        human,
         difficulty,
-        foreign_minister,
+        ministers,
         scenario_city(preset_difficulty, human, owned_region_count),
         display_name,
     )
 }
-/// `TMapMgr::ChooseNationSetupProfilesForOpenSlots` followed by the foreign-minister
-/// column of `g_aDefaultNationSetupPolicyProfiles`.
-pub(super) fn choose_foreign_ministers(
+/// `TMapMgr::ChooseNationSetupProfilesForOpenSlots` followed by the minister
+/// columns of `g_aDefaultNationSetupPolicyProfiles`.
+pub(super) fn choose_minister_profiles(
     map: &GeneratedMap,
     human_nation: MajorNationId,
-) -> MajorNationTable<ForeignMinisterPersonality> {
+) -> MajorNationTable<Option<AiMinisterProfile>> {
     let mut region_class_by_nation = [None; NATION_COUNT];
     for province in map.provinces() {
         region_class_by_nation[usize::from(province.owner.get())] = Some(province.region_class);
     }
 
-    choose_foreign_ministers_from_region_classes(region_class_by_nation, human_nation)
+    choose_minister_profiles_from_region_classes(region_class_by_nation, human_nation)
 }
 
-pub(super) fn choose_scenario_foreign_ministers(
+pub(super) fn choose_scenario_minister_profiles(
     map: &MapMgr,
     human_nation: MajorNationId,
-) -> MajorNationTable<ForeignMinisterPersonality> {
+) -> MajorNationTable<Option<AiMinisterProfile>> {
     let mut region_class_by_nation = [None; NATION_COUNT];
     for province in ProvinceId::all() {
         let province = &map.provinces[province];
@@ -105,13 +104,13 @@ pub(super) fn choose_scenario_foreign_ministers(
             region_class_by_nation[usize::from(owner.get())] = Some(region_class);
         }
     }
-    choose_foreign_ministers_from_region_classes(region_class_by_nation, human_nation)
+    choose_minister_profiles_from_region_classes(region_class_by_nation, human_nation)
 }
 
-fn choose_foreign_ministers_from_region_classes(
+fn choose_minister_profiles_from_region_classes(
     region_class_by_nation: [Option<u8>; NATION_COUNT],
     human_nation: MajorNationId,
-) -> MajorNationTable<ForeignMinisterPersonality> {
+) -> MajorNationTable<Option<AiMinisterProfile>> {
     const PROFILE_ORDER: [usize; 7] = [1, 5, 4, 6, 2, 3, 3];
     const PREFERRED_ISOLATION_BY_PROFILE: [[u8; 3]; 7] = [
         [0, 1, 2],
@@ -122,14 +121,16 @@ fn choose_foreign_ministers_from_region_classes(
         [1, 2, 0],
         [0, 1, 2],
     ];
-    const FOREIGN_MINISTER_BY_PROFILE: [ForeignMinisterPersonality; 7] = [
-        ForeignMinisterPersonality::Diplomat,
-        ForeignMinisterPersonality::Ted,
-        ForeignMinisterPersonality::Bill,
-        ForeignMinisterPersonality::Diplomat,
-        ForeignMinisterPersonality::Textile,
-        ForeignMinisterPersonality::Trader,
-        ForeignMinisterPersonality::Bill,
+    use DefenseMinisterPersonality as Defense;
+    use ForeignMinisterPersonality as Foreign;
+    const MINISTERS: [(Foreign, Defense); 7] = [
+        (Foreign::Diplomat, Defense::Defender),
+        (Foreign::Ted, Defense::Pirate),
+        (Foreign::Bill, Defense::Bismarck),
+        (Foreign::Diplomat, Defense::Defender),
+        (Foreign::Textile, Defense::Bully),
+        (Foreign::Trader, Defense::Defender),
+        (Foreign::Bill, Defense::Napoleon),
     ];
 
     let major_count = usize::from(MajorNationId::COUNT);
@@ -167,15 +168,13 @@ fn choose_foreign_ministers_from_region_classes(
     }
 
     MajorNationTable::from_fn(|nation| {
-        if nation == human_nation {
-            ForeignMinisterPersonality::Base
-        } else {
-            let profile =
-                profile_by_major[nation].expect("every AI nation receives a setup profile");
-            FOREIGN_MINISTER_BY_PROFILE[profile]
-        }
+        profile_by_major[nation].map(|profile| {
+            let (foreign, defense) = MINISTERS[profile];
+            AiMinisterProfile { foreign, defense }
+        })
     })
 }
+
 pub(super) fn minor_nation(nation: MinorNationId, display_name: String) -> MinorNation {
     let first_member = MinorNationId::FIRST + (nation.get() - MinorNationId::FIRST) / 4 * 4;
     MinorNation {

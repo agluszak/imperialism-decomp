@@ -256,6 +256,86 @@ impl GameState {
             .any(|id| self.ships[&id].selection == ShipSelection::Available)
     }
 
+    /// `TZone::ScoreCoastalTile` (0x0055ff70).
+    pub(crate) fn coastal_tile_score(
+        &self,
+        tile: TileId,
+        zone: OceanZoneId,
+        province: ProvinceId,
+    ) -> i32 {
+        if self.map[tile].terrain != TerrainKind::Water || self.map[tile].action.is_some() {
+            return 0;
+        }
+        if self.ocean.linked_zone_for_tile(&self.map, tile) != Some(zone) {
+            return 1000;
+        }
+        let mut score = 5000;
+        for neighbor in self.map.geometry().neighbors(tile).into_iter().flatten() {
+            if self.map[neighbor].terrain == TerrainKind::Water {
+                if self.ocean.linked_zone_for_tile(&self.map, neighbor) != Some(zone) {
+                    score -= 1;
+                }
+            } else if self.map[neighbor].province == Some(province) {
+                score += 100;
+            } else {
+                score -= 10;
+            }
+        }
+        score
+    }
+
+    /// `TZone::PickInvasionIngotTile` walks eleven rings around the first coastal
+    /// tile. Ties keep the earlier tile, including the center of the spiral.
+    pub(super) fn pick_invasion_marker(
+        &self,
+        zone: OceanZoneId,
+        province: ProvinceId,
+    ) -> Option<TileId> {
+        let geometry = self.map.geometry();
+        let mut best = TileId::all()
+            .find(|&tile| {
+                self.map[tile].terrain == TerrainKind::Water
+                    && self.ocean.linked_zone_for_tile(&self.map, tile) == Some(zone)
+                    && geometry
+                        .neighbors(tile)
+                        .into_iter()
+                        .flatten()
+                        .any(|neighbor| {
+                            self.map[neighbor].terrain != TerrainKind::Water
+                                && self.map[neighbor].province == Some(province)
+                        })
+            })
+            .or_else(|| {
+                let center = self
+                    .ocean
+                    .zones
+                    .get(usize::from(zone.get()))?
+                    .zone()
+                    .target_tile?;
+                TileId::try_new(center.get() + STRATEGIC_MAP_WIDTH)
+            })?;
+        let mut best_score = self.coastal_tile_score(best, zone, province);
+        let (row, column) = geometry.row_column(best);
+        let mut position = (i32::from(row), i32::from(column));
+        for radius in 1..12 {
+            position = geometry.step(position, HexDirection::West);
+            for direction in HexDirection::ALL {
+                for _ in 0..radius {
+                    position = geometry.step(position, direction);
+                    let Some(tile) = geometry.tile_at(position) else {
+                        continue;
+                    };
+                    let score = self.coastal_tile_score(tile, zone, province);
+                    if score > best_score {
+                        best = tile;
+                        best_score = score;
+                    }
+                }
+            }
+        }
+        Some(best)
+    }
+
     /// `TTaskForce::CreateIngot` (0x00556410). Evade/repair leave the marker unset.
     fn create_order_marker(&mut self, force: TaskForceId) {
         self.destroy_order_marker(force);
@@ -276,12 +356,9 @@ impl GameState {
             (TaskForceOrder::Sail, TaskForceTarget::Zone(zone)) => (4, target_tile(zone)),
             (TaskForceOrder::Blockade, TaskForceTarget::Zone(zone)) => (2, target_tile(zone)),
             (TaskForceOrder::Patrol, _) => (5, target_tile(location)),
-            (TaskForceOrder::Marines, TaskForceTarget::Province(province)) => (
-                6,
-                self.map.provinces[province]
-                    .city_tile()
-                    .or_else(|| target_tile(location)),
-            ),
+            (TaskForceOrder::Marines, TaskForceTarget::Province(province)) => {
+                (6, self.pick_invasion_marker(location, province))
+            }
             _ => return,
         };
         if let Some(tile) = tile {
@@ -382,6 +459,34 @@ mod tests {
             ),
         );
         (state, force, first, second)
+    }
+
+    #[test]
+    fn invasion_marker_prefers_more_target_coast_and_skips_occupied_water() {
+        let (mut game, force, _, _) = two_selected_frigates();
+        let zone = OceanZoneId::new(0);
+        let province = ProvinceId::new(0);
+        for tile in &mut game.map.tiles[..] {
+            tile.terrain = TerrainKind::Water;
+            tile.owner_nation = Some(TileOwnerTag::from_ocean_zone(zone));
+        }
+        for tile in [TileId::new(3270), TileId::new(3271)] {
+            game.map[tile].terrain = TerrainKind::Plains;
+            game.map[tile].province = Some(province);
+        }
+        let first = TileId::new(3161);
+        let best = TileId::new(3162);
+        assert_eq!(game.coastal_tile_score(first, zone, province), 5100);
+        assert_eq!(game.coastal_tile_score(best, zone, province), 5200);
+        game.task_forces[&force].order = TaskForceOrder::Marines;
+        game.task_forces[&force].target = TaskForceTarget::Province(province);
+        game.create_order_marker(force);
+        assert_eq!(game.task_forces[&force].order_marker, Some(best));
+        assert_eq!(game.coastal_tile_score(best, zone, province), 0);
+        assert_eq!(
+            game.pick_invasion_marker(zone, province),
+            Some(TileId::new(3378))
+        );
     }
 
     #[test]
