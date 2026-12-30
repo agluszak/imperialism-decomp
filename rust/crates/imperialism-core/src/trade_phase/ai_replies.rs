@@ -177,15 +177,17 @@ impl GameState {
                 if self.market.rows[TradeCommodity::Coal].price >= 105
                     && self.market.rows[TradeCommodity::Iron].price >= 105
                 {
-                    self.enable_partner_split(
-                        buyer,
-                        TradePartnerCommodity::Timber,
-                        (self.available_merchant(buyer) / 3).max(2),
-                    );
-                    let take = self
-                        .foreign_trade(buyer)
-                        .capability_flag_16
-                        .min(self.available_merchant(buyer));
+                    let available = self.available_merchant(buyer);
+                    let split = available / 3;
+                    // The minimum applies only to the first deal. Later offers draw
+                    // on what remains of the original third of the cargo capacity.
+                    let quota =
+                        if self.enable_partner_split(buyer, TradePartnerCommodity::Timber, split) {
+                            split.max(2)
+                        } else {
+                            self.foreign_trade(buyer).capability_flag_16
+                        };
+                    let take = quota.min(available);
                     if take >= amount {
                         self.set_deal_results(
                             buyer.nation(),
@@ -295,45 +297,27 @@ impl GameState {
         commodity: TradeCommodity,
         phase: &mut TradePhase,
     ) {
-        let partner = TradePartnerCommodity::from_commodity(commodity);
         let cap = self.available_merchant(buyer);
-        if self.has_oil(buyer) {
-            if !matches!(
-                commodity,
-                TradeCommodity::Timber | TradeCommodity::Coal | TradeCommodity::Iron
-            ) {
-                self.foreign_trade_mut(buyer).capability_flag_16 = cap;
-            } else if partner
-                .is_some_and(|partner| self.foreign_trade(buyer).trade_partner_enabled[partner])
-            {
-                self.foreign_trade_mut(buyer).capability_flag_16 = if phase.arms_advanced_split == 0
-                {
-                    cap / 3
-                } else {
-                    cap / 2
-                };
-                phase.arms_advanced_split += 1;
-            }
-        } else if !matches!(
-            commodity,
-            TradeCommodity::Cotton
-                | TradeCommodity::Wool
-                | TradeCommodity::Timber
-                | TradeCommodity::Coal
-        ) {
-            self.foreign_trade_mut(buyer).capability_flag_16 = cap;
-        } else if partner
-            .is_some_and(|partner| self.foreign_trade(buyer).trade_partner_enabled[partner])
-        {
-            self.foreign_trade_mut(buyer).capability_flag_16 = if phase.arms_basic_split == 0 {
-                cap / 3
+        let advanced = self.has_oil(buyer);
+        let shared =
+            TradePartnerCommodity::from_commodity(commodity).filter(|partner| match partner {
+                TradePartnerCommodity::Timber | TradePartnerCommodity::Coal => true,
+                TradePartnerCommodity::Cotton | TradePartnerCommodity::Wool => !advanced,
+                TradePartnerCommodity::Iron => advanced,
+                _ => false,
+            });
+        if let Some(partner) = shared {
+            let count = if advanced {
+                &mut phase.arms_advanced_split
             } else {
-                cap / 2
+                &mut phase.arms_basic_split
             };
-            phase.arms_basic_split += 1;
-        }
-        if let Some(partner) = partner {
-            self.foreign_trade_mut(buyer).trade_partner_enabled[partner] = false;
+            let split = if *count == 0 { cap / 3 } else { cap / 2 };
+            if self.enable_partner_split(buyer, partner, split) {
+                *count += 1;
+            }
+        } else {
+            self.foreign_trade_mut(buyer).capability_flag_16 = cap;
         }
         self.accept_from_capability_flag(buyer, seller, amount, price, commodity, true, phase);
     }

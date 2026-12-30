@@ -668,6 +668,7 @@ SCHEMAS = {
         "second_turn_sequence",
         (
             "stops",
+            "rng_states",
             "economic_turn",
         ),
     ),
@@ -677,6 +678,7 @@ SCHEMAS = {
         "consecutive_turn_sequence",
         (
             "stops",
+            "rng_states",
             "economic_turns",
         ),
     ),
@@ -3587,6 +3589,9 @@ def normalize_native_second_turn_sequence(
         "checkpoint_id": CHECKPOINT_SECOND_TURN_SEQUENCE,
         "action_id": ACTION_SECOND_TURN_SEQUENCE,
         "stops": stops,
+        "rng_states": _require_int_list(
+            transition_result.get("rng_states"), "native rng_states"
+        ),
         "economic_turn": _require_int(
             transition_result.get("economic_turn"), "native economic_turn"
         ),
@@ -3596,7 +3601,7 @@ def normalize_native_second_turn_sequence(
 def normalize_native_consecutive_turn_sequence(
     result: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Reduce the native 12-turn state-machine walk to stops + turn numbers."""
+    """Keep each stop and its CRT state, plus the economic turn numbers."""
     if result.get("status") != "passed":
         raise ValueError(f"native driver did not pass: {result.get('status')!r}")
     captures = _native_captures(result)
@@ -3615,6 +3620,9 @@ def normalize_native_consecutive_turn_sequence(
         "checkpoint_id": CHECKPOINT_CONSECUTIVE_TURN_SEQUENCE,
         "action_id": ACTION_CONSECUTIVE_TURN_SEQUENCE,
         "stops": stops,
+        "rng_states": _require_int_list(
+            transition_result.get("rng_states"), "native rng_states"
+        ),
         "economic_turns": _require_int_list(
             transition_result.get("economic_turns"), "native economic_turns"
         ),
@@ -3639,6 +3647,9 @@ def normalize_retail_consecutive_turn_sequence(
         "checkpoint_id": CHECKPOINT_CONSECUTIVE_TURN_SEQUENCE,
         "action_id": ACTION_CONSECUTIVE_TURN_SEQUENCE,
         "stops": stops,
+        "rng_states": _require_int_list(
+            raw.get("rng_states"), "retail rng_states"
+        ),
         "economic_turns": _require_int_list(
             raw.get("economic_turns"), "retail economic_turns"
         ),
@@ -4818,6 +4829,9 @@ def normalize_retail_second_turn_sequence(
         "checkpoint_id": CHECKPOINT_SECOND_TURN_SEQUENCE,
         "action_id": ACTION_SECOND_TURN_SEQUENCE,
         "stops": stops,
+        "rng_states": _require_int_list(
+            raw.get("rng_states"), "retail rng_states"
+        ),
         "economic_turn": _require_int(
             raw.get("economic_turn"), "retail economic_turn"
         ),

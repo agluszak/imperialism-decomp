@@ -392,6 +392,14 @@ TESTS = (
         record_game_flow=True,
     ),
     RuntimeTestSpec(
+        "city_minister",
+        "CityMinisterTest",
+        ("full",),
+        "retail_fixture_oracle",
+        fixture=BEGINNING_OF_GAME,
+        required_oracles=(),
+    ),
+    RuntimeTestSpec(
         "population_growth_order_is_one_shot",
         "PopulationGrowthOrderIsOneShotTest",
         ("full",),

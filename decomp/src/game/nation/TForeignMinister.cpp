@@ -269,26 +269,26 @@ void TForeignMinister::SetTradeBids() {
 
 // FUNCTION: IMPERIALISM 0x0052f9d0
 void TForeignMinister::DoUsualSubsidyRule() {
-  TGreatPower* owner = greatPower;
-  short nationSlot = owner->nationSlot;
-  const short kOrderKinds[] = {0, 1, 2, 3, 4, 5, 6};
+  short nationSlot = greatPower->nationSlot;
+  // Oil Drilling adds the oil roll before the separate horse roll.
+  const ResourceKind kOrderKinds[] = {kResourceCotton, kResourceWool, kResourceTimber,
+                                      kResourceCoal,   kResourceIron, kResourceOil};
   int loopCount = (g_pTechMgr->techStatusRows[nationSlot].techStatusByTechId[19] == 2) + 5;
-  if (loopCount != 0) {
-    const short* orderKindCursor = kOrderKinds;
+  if (loopCount > 0) {
+    const ResourceKind* orderKindCursor = kOrderKinds;
     do {
       int roll = rand();
-      short orderKind = *orderKindCursor;
+      short orderKind = static_cast<short>(*orderKindCursor);
       short weightThreshold = g_pTradeMgr->GetPrice(orderKind);
       if (roll % 100 + 200 < static_cast<int>(weightThreshold)) {
-        short metric = owner->GetStockpile(orderKind);
-        if (metric == 0) {
-          owner->SetItemPotentials(orderKind, 0);
+        if (greatPower->GetStockpile(orderKind) == 0) {
+          greatPower->SetItemPotentials(orderKind, 0);
         } else {
-          int assignAmount = static_cast<int>(metric) / 2;
+          int assignAmount = greatPower->GetStockpile(orderKind) / 2;
           if (assignAmount > 4) {
             assignAmount = 5;
           }
-          owner->SetItemPotentials(orderKind, static_cast<short>(assignAmount));
+          greatPower->SetItemPotentials(orderKind, static_cast<short>(assignAmount));
         }
       }
       ++orderKindCursor;
@@ -297,18 +297,17 @@ void TForeignMinister::DoUsualSubsidyRule() {
   }
 
   int roll = rand();
-  short tradeWeight = g_pTradeMgr->GetPrice(5);
+  short tradeWeight = g_pTradeMgr->GetPrice(kResourceHorses);
   if (roll % 100 + 200 < static_cast<int>(tradeWeight)) {
-    short tradeMetric = owner->GetStockpile(kResourceHorses);
-    if (tradeMetric != 0) {
-      int assignAmount = static_cast<int>(tradeMetric) / 2;
+    if (greatPower->GetStockpile(kResourceHorses) != 0) {
+      int assignAmount = greatPower->GetStockpile(kResourceHorses) / 2;
       if (assignAmount > 4) {
         assignAmount = 5;
       }
-      owner->SetItemPotentials(5, static_cast<short>(assignAmount));
+      greatPower->SetItemPotentials(kResourceHorses, static_cast<short>(assignAmount));
       return;
     }
-    owner->SetItemPotentials(5, 0);
+    greatPower->SetItemPotentials(kResourceHorses, 0);
   }
 }
 

@@ -87,7 +87,7 @@ public:
   float GetWeightedSatifactionWithout(TShip* candidateOrder);
   float ScorePortDefense(TZone* portZone);
   void ProjectEquipage(float* vector, TZone* nearZone, short distanceThreshold, TZone* farZone);
-  void BuildMissionQueuedOrderCategoryVector(float* vector);
+  void BuildMissionQueuedOrderCategoryVector(float* vector) const;
   float ProjectSatisfaction(short distanceThreshold);
 };
 

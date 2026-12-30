@@ -16,6 +16,7 @@ impl LegacySaveV62 {
         let turn = state.turn();
         let mut nation_availability = [0_u8; NATION_COUNT];
         let mut nation_control_modes = [0_i16; MAJOR_NATION_COUNT];
+        let mut defense_minister_policy_ids = [0_i16; MAJOR_NATION_COUNT];
         let mut foreign_minister_policy_ids = [0_i16; MAJOR_NATION_COUNT];
         let mut nation_names = vec![String::new(); NATION_COUNT];
         let mut major_nations = IndexMap::new();
@@ -56,6 +57,10 @@ impl LegacySaveV62 {
             // TSimMgr::CreateGreatPower (0x57cdf2) creates a local player for
             // mode 1. Mode 0 leaves the slot empty even when it is available.
             nation_control_modes[slot] = if nation.auto.is_some() { 2 } else { 1 };
+            if let Some(auto) = &nation.auto {
+                defense_minister_policy_ids[slot] =
+                    defense_minister_to_retail(auto.defense_minister);
+            }
             foreign_minister_policy_ids[slot] =
                 foreign_minister_personality_to_retail(nation.economy.foreign_minister_personality);
             let pending = &state.pending().nations[major_id];
@@ -132,7 +137,7 @@ impl LegacySaveV62 {
                 nation_control_modes,
                 city_minister_policy_ids: [0; MAJOR_NATION_COUNT],
                 foreign_minister_policy_ids,
-                defense_minister_policy_ids: [0; MAJOR_NATION_COUNT],
+                defense_minister_policy_ids,
                 reload_political_map_state: 0,
                 scenario_map_index_plus_one: turn
                     .scenario_map

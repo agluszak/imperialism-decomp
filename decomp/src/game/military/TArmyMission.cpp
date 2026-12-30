@@ -226,10 +226,10 @@ float TArmyMission::ComputeProvinceImportance(short provinceIndex) {
   if (province.adjacentRegionCount > 0) {
     importance =
         (static_cast<float>(ownedNeighbors) / static_cast<float>(province.adjacentRegionCount) +
-         1.0f) *
+         1.0) *
         importance;
   }
-  return importance / 5000.0f;
+  return importance / g_fMissionScoreNormalizationDivisor;
 }
 
 // FUNCTION: IMPERIALISM 0x0053c880

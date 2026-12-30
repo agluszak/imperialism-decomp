@@ -8,6 +8,7 @@
 #include "game/civilian_domain_types.h"
 #include "game/city/TTown.h"
 #include "game/city_ui/TCivMgr.h"
+#include "game/globals/assets_globals.h"
 #include "game/globals/shared_globals.h"
 #include "game/map/TMapMgr.h"
 #include "game/military/TCivUnit.h"
@@ -16,6 +17,7 @@
 #include "game/tactical_ui/TTechMgr.h"
 #include "game/ui_screens/TSimMgr.h"
 #include "game/ui_core/TSortedList.h"
+#include "game/ui_widgets/TSoundPlayer.h"
 #include "game/unit_domain_types.h"
 
 namespace {
@@ -212,8 +214,8 @@ namespace {
 
 bool IsConstructionSite(StrategicTileIndex site, NationSlot nation, UnitOrder order) {
   const TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[site];
-  if (tile.ownerNationTag != nation || tile.firstCivilianOrder != 0 ||
-      tile.cityRecordIndex < 0 || tile.cityRecordIndex >= 0x180) {
+  if (tile.ownerNationTag != nation || tile.firstCivilianOrder != 0 || tile.cityRecordIndex < 0 ||
+      tile.cityRecordIndex >= 0x180) {
     return false;
   }
   if (order == kUnitOrderBuildFort) {
@@ -246,6 +248,9 @@ RuntimeActionResult IssueConstruction(NativeTransition& transition, UnitOrder or
   engineer->ICivUnit(kCivilianUnitEngineer, site, nation);
   ActiveNation()->treasuryValue = 20000;
   g_pSelectedCivilianOrderState->SelectUnit(engineer, false);
+  // PoseModally pumps idle audio polls while the dialog is open. An empty
+  // playlist keeps wall-clock time out of the construction order RNG stream.
+  g_pSfxPlaybackSystem->ResetPlayList();
   JsonObject args;
   args.Set("civilian", engineer->persistentUnitId);
   RuntimeActionResult started = transition.Begin(args.Release());

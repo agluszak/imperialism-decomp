@@ -614,8 +614,8 @@ void TMacViewMgr::ReloadMapArtAtlases() {
     g_pDisplayMgr->RemoveGWorld(mapArtWorld);
   }
   mapArtWorld = LoadBitmapSurface(0x244);
-  if (gaugeWorld != 0) {
-    g_pDisplayMgr->RemoveGWorld(gaugeWorld);
+  if (flagWorld != 0) {
+    g_pDisplayMgr->RemoveGWorld(flagWorld);
   }
   CreateMiniFlagsGWorld();
 }

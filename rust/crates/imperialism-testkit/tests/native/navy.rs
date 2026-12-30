@@ -5,6 +5,34 @@ use imperialism_core::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
+struct CoastalScoreCase {
+    tile: TileId,
+    zone: OceanZoneId,
+    province: ProvinceId,
+}
+
+native!(navy_coastal_score, |state, case: CoastalScoreCase| {
+    differential::navy_coastal_score(state, case.tile, case.zone, case.province)
+});
+
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PortOrder {
+    newest_first: Vec<TileId>,
+    oldest_first: Vec<TileId>,
+}
+
+native!(navy_port_order, |state, _: EmptyCase| {
+    let tiles = || state.ocean().port_zones().map(|(_, port)| port.port_tile);
+    let oldest_first: Vec<_> = tiles().collect();
+    assert!(oldest_first.len() > 1, "fixture needs multiple ports");
+    PortOrder {
+        newest_first: tiles().rev().collect(),
+        oldest_first,
+    }
+});
+
+#[derive(Debug, Deserialize)]
 struct NavyZoneCase {
     zone: OceanZoneId,
 }

@@ -13,6 +13,7 @@
 #include "game/nation/TGreatPower.h"
 #include "game/nation_domain_types.h"
 #include "game/turn_event_codes.h"
+#include "game/ui_screens/TNewsMgr.h"
 #include "game/ui_screens/TSimMgr.h"
 #include "game/ui_tags_widgets.h"
 
@@ -116,6 +117,30 @@ protected:
     RT_DO("pose an offer for rejection",
           Diplomacy().PoseNonAggressionOffer(ActiveNation(), allianceTargetNation));
     RT_REQUIRE(Diplomacy().LastResponseWasReject());
+
+    {
+      // The per-nation news record keeps the recipient first. Retail adjusts
+      // negative reply codes by one, leaving positive treaty codes unchanged.
+      TPtrList* events = g_pNewsMgr->perNationEventBuckets[ActiveNation()];
+      RT_REQUIRE_NOT_NULL(events);
+      const short pact = kDiplomacyProposalNonAggressionPact;
+      const int before = events->GetSize();
+      Player()->AddNoticeFrom(allianceTargetNation, pact);
+      Player()->AddNoticeFrom(allianceTargetNation, -pact);
+      RT_REQUIRE_EQ(before + 2, events->GetSize());
+      bool accepted = false;
+      bool rejected = false;
+      for (int i = 1; i <= events->GetSize(); ++i) {
+        NewsEvent* event = static_cast<NewsEvent*>(events->GetPtrListEntryByOneBasedIndex(i));
+        if (event->parmKind[0] == 1 && event->parmKind[1] == 1 &&
+            event->parmValue[0] == (1 << ActiveNation()) &&
+            event->parmValue[1] == (1 << allianceTargetNation)) {
+          accepted |= event->storyId == pact;
+          rejected |= event->storyId == 1 - pact;
+        }
+      }
+      RT_REQUIRE(accepted && rejected);
+    }
 
     RT_CLOSE_TO_MAP("leave the diplomacy map", Diplomacy().Close());
     // Every status button must be back to a picture of its own family -- raised or

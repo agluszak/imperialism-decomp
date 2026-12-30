@@ -145,6 +145,8 @@ impl Nations {
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct AutoGreatPowerState {
+    #[serde(default)]
+    pub defense_minister: DefenseMinisterPersonality,
     pub province_targets: ProvinceTable<AiTargetState>,
     pub zone_targets: Vec<AiTargetState>,
     pub trade: AiTradeState,

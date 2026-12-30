@@ -34,6 +34,10 @@
 #include "game/military/mapped_flavor_text.h"
 #include "game/map_order_battle_snapshot.h"
 
+#ifdef IMPERIALISM_RUNTIME_TESTS
+#include "fixtures/NavalBattleFixture.h"
+#endif
+
 namespace {
 
 static inline void CopyCStringIntoFixedBuffer(char* dest, int destSize, const char* src) {
@@ -1612,6 +1616,8 @@ PruneMapOrderConflictHeadAndTail(TMapOrderChildLinkNode* head) {
 }
 } // namespace
 
+IMPERIALISM_BEGIN_RETAIL_UNINITIALIZED_READ
+
 // FUNCTION: IMPERIALISM 0x0055a780
 void TNavyMgr::ResolveStrategicBattle(TTaskForce* leftEntry, TTaskForce* rightEntry) {
   MapOrderBattleSnapshot snapshot;
@@ -1650,6 +1656,18 @@ void TNavyMgr::ResolveStrategicBattle(TTaskForce* leftEntry, TTaskForce* rightEn
   int candidateTier = maxTier;
   bool leftThresholdFailed = false;
   bool rightThresholdFailed = false;
+  // Retail reads both flags at 0x55b136 even if the first round exits before attrition.
+  bool leftEliminated;
+  bool rightEliminated;
+#ifdef IMPERIALISM_RUNTIME_TESTS
+  // Seed only the observed pre-attrition inputs. The first volley overwrites both.
+  if (g_navalBattleFixture == kMilitaryPhaseBattleFixture) {
+    leftEliminated = false;
+  }
+  if (g_navalBattleFixture != kNoNavalBattleFixture) {
+    rightEliminated = false;
+  }
+#endif
 
   for (;;) {
     TAdmiral* leftAdmiral =
@@ -1747,25 +1765,25 @@ void TNavyMgr::ResolveStrategicBattle(TTaskForce* leftEntry, TTaskForce* rightEn
 
     leftEntry->shipList = PruneMapOrderConflictHeadAndTail(leftEntry->shipList);
     leftEntry->ElectFlagship();
-    bool leftEmpty = leftEntry->shipList == NULL;
-    if (leftEmpty) {
+    if (leftEntry->shipList == NULL) {
       leftEntry->defeated = 1;
+      leftEntry = NULL;
     }
 
     rightEntry->shipList = PruneMapOrderConflictHeadAndTail(rightEntry->shipList);
     rightEntry->ElectFlagship();
-    bool rightEmpty = rightEntry->shipList == NULL;
-    if (rightEmpty) {
+    if (rightEntry->shipList == NULL) {
       rightEntry->defeated = 1;
+      rightEntry = NULL;
     }
 
-    if (leftEmpty || rightEmpty) {
+    leftEliminated = leftEntry == NULL || leftEntry->CountShips() == 0;
+    rightEliminated = rightEntry == NULL || rightEntry->CountShips() == 0;
+    if (leftEliminated || rightEliminated) {
       break;
     }
   }
 
-  bool leftEliminated = leftEntry->shipList == NULL;
-  bool rightEliminated = rightEntry->shipList == NULL;
   signed char outcome;
   if (leftEliminated) {
     outcome = static_cast<signed char>(rightEliminated ? -1 : 1);
@@ -1781,10 +1799,10 @@ void TNavyMgr::ResolveStrategicBattle(TTaskForce* leftEntry, TTaskForce* rightEn
     TTaskForce* loser = outcome == 1 ? leftEntry : rightEntry;
     TTaskForce* winner = outcome == 1 ? rightEntry : leftEntry;
     int loserStart = outcome == 1 ? leftStartCount : rightStartCount;
-    int loserRemaining = CountMapOrderChildren(loser->shipList);
+    int loserRemaining = CountTaskForceChildren(loser);
     int bump = (loserStart - loserRemaining) * 5 + loserRemaining;
-    int winnerCount = CountMapOrderChildren(winner->shipList);
-    if (winnerCount > 0) {
+    if (winner != NULL) {
+      int winnerCount = winner->CountShips();
       TAdmiral* winningAdmiral = winner->flagship == 0 ? 0 : winner->flagship->admiral;
       if (winningAdmiral != 0) {
         winningAdmiral->experiencePoints =
@@ -1797,10 +1815,13 @@ void TNavyMgr::ResolveStrategicBattle(TTaskForce* leftEntry, TTaskForce* rightEn
         node->payload->Victory(static_cast<short>((bump * 3) / winnerCount));
       }
     }
-    loser->defeated = 1;
+    if (loser != NULL) {
+      loser->defeated = 1;
+    }
   }
 
-  RefreshMapOrderBattleSideSnapshot(&snapshot, 0, leftEntry->shipList != NULL ? leftEntry : NULL);
-  RefreshMapOrderBattleSideSnapshot(&snapshot, 1, rightEntry->shipList != NULL ? rightEntry : NULL);
+  RefreshMapOrderBattleSideSnapshot(&snapshot, 0, leftEntry);
+  RefreshMapOrderBattleSideSnapshot(&snapshot, 1, rightEntry);
   g_pMapContextActionManager->AddBattleRecord(&snapshot, 0);
 }
+IMPERIALISM_END_RETAIL_UNINITIALIZED_READ

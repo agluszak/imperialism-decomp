@@ -32,6 +32,7 @@ public:
   RuntimeActionResult ShowProvince(short province);
   // True once the page holds a real unit sprite atlas rather than an empty frame.
   bool HasUnitSpritePage() const;
+  RuntimeActionResult ToggleIdleUnitCheckBoxTwice();
 
   RuntimeActionResult Close();
 

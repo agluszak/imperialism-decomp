@@ -359,13 +359,14 @@ void TBillForeignMinister::ReplyToTradeOffer(short targetNation, short requested
     if (g_pTradeMgr->GetPrice(3) >= 105 && g_pTradeMgr->GetPrice(4) >= 105) {
       if (tradePartnerEnabled[2] != 0) {
         specialOfferQuota = static_cast<short>(owner->GetMerchantCapacity() / 3);
-        if (specialOfferQuota < 2) {
-          specialOfferQuota = 2;
-        }
+        // Only the first offer gets a minimum of two. Later offers use the remaining quota.
+        amount = specialOfferQuota < 2 ? 2 : specialOfferQuota;
         tradePartnerEnabled[2] = 0;
+      } else {
+        amount = specialOfferQuota;
       }
       available = owner->GetMerchantCapacity();
-      amount = MinShort(specialOfferQuota, available);
+      amount = MinShort(amount, available);
       if (amount >= requestedAmount) {
         g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, requestedAmount, maximumAmount,
                                     2, 0, false);
@@ -950,6 +951,7 @@ void TArmsForeignMinister::ReplyToTradeOffer(short targetNation, short requested
         specialOfferQuota = static_cast<short>(owner->GetMerchantCapacity() / 2);
       }
       ++g_nArmsAdvancedResourceOfferSplitCount;
+      tradePartnerEnabled[resourceCode] = 0;
     }
   } else {
     if (resourceCode != kResourceCotton && resourceCode != kResourceWool &&
@@ -963,9 +965,9 @@ void TArmsForeignMinister::ReplyToTradeOffer(short targetNation, short requested
         specialOfferQuota = static_cast<short>(owner->GetMerchantCapacity() / 2);
         ++g_nArmsBasicResourceOfferSplitCount;
       }
+      tradePartnerEnabled[resourceCode] = 0;
     }
   }
-  tradePartnerEnabled[resourceCode] = 0;
   if (specialOfferQuota >= requestedAmount) {
     g_pTradeMgr->SetDealResults(owner->nationSlot, targetNation, requestedAmount, maximumAmount,
                                 resourceCode, 0, false);

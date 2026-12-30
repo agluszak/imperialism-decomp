@@ -94,6 +94,47 @@ fn retail_second_flank_bug_blocks_reachability_from_the_east_slot() {
 }
 
 #[test]
+fn routed_survivor_finishes_the_move_without_checking_victory() {
+    // Leave the other side empty so an extra victory check is observable.
+    let mut battle = battle();
+    let source = TACTICAL_STRIDE * 8 + 14;
+    battle.units.push(TacUnit {
+        state: TacticalUnitState::MoraleBroken,
+        morale: 0,
+        ..unit(source, BattleSide::Attacker)
+    });
+    battle.records.push(0);
+    battle.sides[BattleSide::Attacker].units.push(0);
+    battle.place_deployed(0, source);
+    battle.action_in_progress = true;
+    battle.set_current_selection(0);
+
+    let mut rng = RetailCrtRng::from_state(23);
+    let mut trapped = battle.clone();
+    let mut escaping = battle.clone();
+    battle.process_morale_broken(&mut rng, 0);
+    assert_ne!(battle.units[0].tile, source);
+    assert!(battle.units[0].state == TacticalUnitState::MoraleBroken);
+    assert!(battle.outcome == BattleOutcome::InProgress);
+    assert!(!battle.action_in_progress);
+
+    trapped.units[0].action_points = 0;
+    trapped.compute_reachable(0);
+    trapped.process_morale_broken(&mut rng, 0);
+    assert!(trapped.units[0].state == TacticalUnitState::Destroyed);
+    assert!(trapped.outcome == BattleOutcome::DefenderWon);
+    assert!(!trapped.action_in_progress);
+
+    escaping.tiles[source as usize].occupant = None;
+    escaping.place_deployed(0, TACTICAL_STRIDE * 8 + 1);
+    escaping.compute_reachable(0);
+    escaping.process_morale_broken(&mut rng, 0);
+    assert!(escaping.units[0].state == TacticalUnitState::Retreated);
+    assert!(escaping.outcome == BattleOutcome::DefenderWon);
+    assert!(!escaping.action_in_progress);
+}
+
+#[test]
 fn late_game_units_keep_retail_weights_in_garrisons_and_battles() {
     let mut state = game_state();
     let mut battle = battle();

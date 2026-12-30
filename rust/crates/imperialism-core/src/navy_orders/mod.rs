@@ -348,16 +348,32 @@ fn hop_distance(distances: &[i16], zone: OceanZoneId) -> i16 {
         .unwrap_or(UNREACHED)
 }
 
-fn accumulate_ship_categories(
+/// `TShip::GetTurnDistanceTo` rounds partial turns up.
+pub(crate) fn ship_turn_distance(ship: &ShipState, distances: &[i16]) -> i16 {
+    let speed = descriptor_weight(ship.ship_type) as i16;
+    if speed == 0 {
+        return UNREACHED;
+    }
+    (hop_distance(distances, ship.location) + speed - 1) / speed
+}
+
+/// `AddShipToCategoryVector` uses integer division for the first three
+/// categories. Industry retains its distance weight even on damaged ships.
+pub(crate) fn accumulate_ship_categories(
     ship: &ShipState,
     vector: &mut NavyPriorityTable<f32>,
     baselines: &NavyPriorityTable<i32>,
-    strength_scale: f32,
+    weight: f32,
 ) {
+    let cap = ship_stock_cap(ship.ship_type);
+    if cap == 0 {
+        return;
+    }
+    let strength_scale = f32::from(ship.strength / cap) * weight;
     for component in NavyPriorityComponent::ALL {
         let score = ship_priority_contribution(ship, component, baselines) as f32;
         vector[component] += match component {
-            NavyPriorityComponent::Industry => score,
+            NavyPriorityComponent::Industry => score * weight,
             _ => score * strength_scale,
         };
     }
@@ -448,6 +464,24 @@ pub(super) mod tests {
         assert!(
             ship_priority_contribution(&ship, NavyPriorityComponent::Descriptor, &baselines) > 0
         );
+    }
+
+    #[test]
+    fn damaged_ship_contributes_only_distance_weighted_industry() {
+        let mut state = game_state();
+        let zone = OceanZoneId::new(0);
+        let id = state.insert_ship(frigate(NationId::new(0), zone, NavalAggression::Cautious));
+        assert_eq!(state.navy_zone_similarity_score(zone, |_| true), 153.4);
+        let ship = &mut state.ships[&id];
+        ship.ship_type = ShipType::ShipOfTheLine;
+        ship.strength = 1600;
+        assert_eq!(ship_turn_distance(ship, &[2]), 1);
+        assert_eq!(ship_turn_distance(ship, &[3]), 2);
+        let baselines = navy_category_baselines(&state.technology.industry_enabled_by_slot);
+        let mut vector = NavyPriorityTable::default();
+        accumulate_ship_categories(ship, &mut vector, &baselines, 0.8);
+        assert_eq!(*vector.as_array(), [0.0, 0.0, 0.0, 100.0]);
+        assert_eq!(state.navy_zone_similarity_score(zone, |_| true), 0.0);
     }
 
     #[test]

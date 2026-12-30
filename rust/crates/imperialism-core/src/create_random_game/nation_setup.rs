@@ -1,4 +1,5 @@
 use super::*;
+use crate::ai::AiMinisterProfile;
 use indexmap::IndexMap;
 
 pub(super) fn bootstrap_nations(
@@ -21,7 +22,7 @@ pub(super) fn bootstrap_nations(
         }
     }
 
-    let ministers = choose_foreign_ministers(region_classes, human_nation);
+    let ministers = choose_ministers(region_classes, human_nation);
     let name = |nation| {
         if nation == human_nation.nation() {
             country_name.to_owned()
@@ -36,7 +37,6 @@ pub(super) fn bootstrap_nations(
             let major = major_nation(
                 nation,
                 difficulty,
-                nation == human_nation,
                 ministers[nation],
                 std::mem::take(&mut owned_regions[nation.nation()]),
                 name(nation.nation()),
@@ -56,11 +56,11 @@ pub(super) fn bootstrap_nations(
 fn major_nation(
     nation: MajorNationId,
     difficulty: Difficulty,
-    human: bool,
-    foreign_minister: ForeignMinisterPersonality,
+    ministers: Option<AiMinisterProfile>,
     owned_regions: Vec<ProvinceId>,
     display_name: String,
 ) -> MajorNation {
+    let human = ministers.is_none();
     // IAutoGreatPower forces treasury to 10000 and uses the Normal city preset.
     let (treasury, preset) = if human {
         (STARTING_TREASURY_BY_DIFFICULTY[difficulty], difficulty)
@@ -72,7 +72,10 @@ fn major_nation(
         town.name = "Frog City".to_owned();
     }
     MajorNation {
-        auto: (!human).then(AutoGreatPowerState::default),
+        auto: ministers.map(|profile| AutoGreatPowerState {
+            defense_minister: profile.defense,
+            ..AutoGreatPowerState::default()
+        }),
         city: scenario_city(preset, human, owned_regions.len()),
         common: NationCommonState::from_parts(
             display_name,
@@ -82,28 +85,37 @@ fn major_nation(
             None,
             NationTable::default(),
         ),
-        economy: GreatPowerState::for_random_start(human, difficulty, foreign_minister),
+        economy: GreatPowerState::for_random_start(
+            human,
+            difficulty,
+            ministers.map_or(ForeignMinisterPersonality::Base, |profile| profile.foreign),
+        ),
         towns: [(TileId::new(0), town)].into_iter().collect(),
     }
 }
 
-/// `TMapMgr::ChooseNationSetupProfilesForOpenSlots` followed by the foreign-minister
-/// column of `g_aDefaultNationSetupPolicyProfiles`.
-fn choose_foreign_ministers(
+/// `TMapMgr::ChooseNationSetupProfilesForOpenSlots` followed by the minister
+/// columns of `g_aDefaultNationSetupPolicyProfiles`.
+fn choose_ministers(
     region_classes: NationTable<Option<u8>>,
     human_nation: MajorNationId,
-) -> MajorNationTable<ForeignMinisterPersonality> {
+) -> MajorNationTable<Option<AiMinisterProfile>> {
+    use DefenseMinisterPersonality::*;
     use ForeignMinisterPersonality::*;
 
     // Profiles 1, 5, 4, 6, 2, 3 in retail selection order. Each lists its
     // preferred isolation levels, with ties broken by ascending nation slot.
-    const PROFILES: [(ForeignMinisterPersonality, [u8; 3]); MAJOR_NATION_COUNT - 1] = [
-        (Ted, [2, 1, 0]),
-        (Trader, [1, 2, 0]),
-        (Textile, [1, 2, 0]),
-        (Bill, [0, 1, 2]),
-        (Bill, [0, 1, 2]),
-        (Diplomat, [0, 1, 2]),
+    const PROFILES: [(
+        ForeignMinisterPersonality,
+        DefenseMinisterPersonality,
+        [u8; 3],
+    ); MAJOR_NATION_COUNT - 1] = [
+        (Ted, Pirate, [2, 1, 0]),
+        (Trader, Defender, [1, 2, 0]),
+        (Textile, Bully, [1, 2, 0]),
+        (Bill, Napoleon, [0, 1, 2]),
+        (Bill, Bismarck, [0, 1, 2]),
+        (Diplomat, Defender, [0, 1, 2]),
     ];
 
     let isolation_by_major = MajorNationTable::from_fn(|nation| {
@@ -120,20 +132,21 @@ fn choose_foreign_ministers(
         }
     });
 
-    let mut ministers = MajorNationTable::default();
-    ministers[human_nation] = Some(Base);
-    for (minister, preferences) in PROFILES {
+    let mut ministers: MajorNationTable<Option<AiMinisterProfile>> = MajorNationTable::default();
+    for (foreign, defense, preferences) in PROFILES {
         let nation = preferences
             .into_iter()
             .find_map(|isolation| {
                 MajorNationId::all().find(|&nation| {
-                    ministers[nation].is_none() && isolation_by_major[nation] == isolation
+                    nation != human_nation
+                        && ministers[nation].is_none()
+                        && isolation_by_major[nation] == isolation
                 })
             })
             .expect("each AI profile has an eligible open nation slot");
-        ministers[nation] = Some(minister);
+        ministers[nation] = Some(AiMinisterProfile { foreign, defense });
     }
-    MajorNationTable::from_fn(|nation| ministers[nation].expect("every major has a minister"))
+    ministers
 }
 
 pub(super) fn minor_nation(

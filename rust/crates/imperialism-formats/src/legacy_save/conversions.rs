@@ -120,6 +120,27 @@ pub(super) fn deal_book_entry_kind_to_retail(kind: DealBookEntryKind) -> i16 {
     }
 }
 
+pub(super) fn defense_minister_from_retail(id: i16) -> LoadResult<DefenseMinisterPersonality> {
+    Ok(match id {
+        0 => DefenseMinisterPersonality::Napoleon,
+        1 => DefenseMinisterPersonality::Bismarck,
+        2 => DefenseMinisterPersonality::Pirate,
+        3 => DefenseMinisterPersonality::Defender,
+        4 => DefenseMinisterPersonality::Bully,
+        _ => return Err(InvalidRecord("AI defense-minister setup policy")),
+    })
+}
+
+pub(super) fn defense_minister_to_retail(personality: DefenseMinisterPersonality) -> i16 {
+    match personality {
+        DefenseMinisterPersonality::Napoleon => 0,
+        DefenseMinisterPersonality::Bismarck => 1,
+        DefenseMinisterPersonality::Pirate => 2,
+        DefenseMinisterPersonality::Defender => 3,
+        DefenseMinisterPersonality::Bully => 4,
+    }
+}
+
 /// Setup-policy id 0 is `Arms` for an Auto great power and `Base` otherwise.
 pub(super) fn foreign_minister_personality_from_retail(
     is_auto: bool,

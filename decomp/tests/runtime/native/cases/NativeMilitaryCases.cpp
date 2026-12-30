@@ -2,6 +2,7 @@
 #include "JsonArray.h"
 #include "JsonObject.h"
 #include "RuntimeGameStateCapture.h"
+#include "fixtures/NavalBattleFixture.h"
 #include "parson.h"
 
 #include <stdlib.h>
@@ -55,6 +56,8 @@
 
 #include <string.h>
 #include <stdio.h>
+
+NavalBattleFixture g_navalBattleFixture = kNoNavalBattleFixture;
 
 namespace {
 
@@ -145,8 +148,7 @@ bool FleetContainsShip(const StrategicBattleFleet& fleet, TShip* ship) {
 
 StrategicBattleFleet CreateStrategicBattleFleet(TZone* zone, short nation, const short* types,
                                                 short count, int aggression, short strength,
-                                                short experience, short admiralExperience,
-                                                int caseIndex, char side) {
+                                                short experience, int caseIndex, char side) {
   StrategicBattleFleet fleet;
   int index;
   fleet.force = new TTaskForce(zone, nation);
@@ -167,9 +169,6 @@ StrategicBattleFleet CreateStrategicBattleFleet(TZone* zone, short nation, const
     fleet.ships[index] = ship;
   }
   fleet.force->ElectFlagship();
-  TAdmiral* admiral = new TAdmiral(nation);
-  admiral->experiencePoints = admiralExperience;
-  admiral->AssignToShip(fleet.force->flagship);
   return fleet;
 }
 
@@ -935,7 +934,9 @@ RuntimeActionResult RunMilitaryPhaseNavalTierExhaustion(NativeTransition& transi
     return started;
   }
   g_pSimMgr->preferenceValues[1] = 0;
+  g_navalBattleFixture = kMilitaryPhaseBattleFixture;
   g_pSimMgr->DoMilitary();
+  g_navalBattleFixture = kNoNavalBattleFixture;
   if (reports->GetSize() != reportCountBefore + 1) {
     return RuntimeActionResult::Failure(
         "controlled production naval battle did not append one report");
@@ -945,10 +946,14 @@ RuntimeActionResult RunMilitaryPhaseNavalTierExhaustion(NativeTransition& transi
       reports->GetPtrListEntryByOneBasedIndex(reportCountBefore + 1));
   if (!ProductionNavyShipSurvived(attackerShip) || !ProductionNavyShipSurvived(defenderShip) ||
       !ProductionTaskForceRemainsQueued(attacker) || !ProductionTaskForceRemainsQueued(defender) ||
-      attackerShip->strength != 100 || defenderShip->strength != 100 ||
-      (attacker->defeated != 0) == (defender->defeated != 0)) {
+      attackerShip->strength != 100 || defenderShip->strength != 100) {
     return RuntimeActionResult::Failure(
         "controlled naval battle did not exhaust tiers with both fleets afloat");
+  }
+  if ((attacker->defeated != 0) == (defender->defeated != 0)) {
+    return RuntimeActionResult::Failure(attacker->defeated != 0
+                                            ? "both fleets retreated after tier exhaustion"
+                                            : "neither fleet retreated after tier exhaustion");
   }
   const int participant =
       static_cast<int>(static_cast<signed char>(report->reportParticipantIndex));
@@ -994,19 +999,28 @@ RuntimeActionResult RunStrategicNavalBattleMatrix(NativeTransition& transition) 
       static_cast<int>(sizeof(kStrategicBattleMatrix) / sizeof(kStrategicBattleMatrix[0]));
   for (int caseIndex = 0; caseIndex < caseCount; ++caseIndex) {
     const StrategicBattleMatrixCase& testCase = kStrategicBattleMatrix[caseIndex];
+    // Match the direct retail caller. It assigns each admiral in the same
+    // frame that enters combat, which matters on a pre-attrition exit.
     StrategicBattleFleet left = CreateStrategicBattleFleet(
         zone, activeNation, testCase.leftTypes, testCase.leftCount, testCase.leftAggression,
-        testCase.leftStrength, testCase.leftExperience, testCase.leftAdmiralExperience, caseIndex,
-        'l');
+        testCase.leftStrength, testCase.leftExperience, caseIndex, 'l');
+    TAdmiral* leftAdmiral = new TAdmiral(activeNation);
+    leftAdmiral->experiencePoints = testCase.leftAdmiralExperience;
+    leftAdmiral->AssignToShip(left.force->flagship);
+
     StrategicBattleFleet right = CreateStrategicBattleFleet(
         zone, hostileNation, testCase.rightTypes, testCase.rightCount, testCase.rightAggression,
-        testCase.rightStrength, testCase.rightExperience, testCase.rightAdmiralExperience,
-        caseIndex, 'r');
+        testCase.rightStrength, testCase.rightExperience, caseIndex, 'r');
+    TAdmiral* rightAdmiral = new TAdmiral(hostileNation);
+    rightAdmiral->experiencePoints = testCase.rightAdmiralExperience;
+    rightAdmiral->AssignToShip(right.force->flagship);
 
     TSortedPtrList* reports = g_pMapContextActionManager->mapContextActionRecordList;
     const int reportCountBefore = reports->GetSize();
     srand(testCase.seed);
+    g_navalBattleFixture = kDirectBattleFixture;
     g_pNavyOrderManager->ResolveStrategicBattle(left.force, right.force);
+    g_navalBattleFixture = kNoNavalBattleFixture;
     if (reports->GetSize() != reportCountBefore + 1) {
       FreeStrategicBattleFleet(left);
       FreeStrategicBattleFleet(right);

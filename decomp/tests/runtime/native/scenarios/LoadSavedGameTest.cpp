@@ -7,11 +7,18 @@
 #include "game/assets/TAssetMgr.h"
 #include "game/core/global_data_tables.h"
 #include "game/globals/shared_globals.h"
+#include "game/globals/ui_core_globals.h"
 #include "game/map/TMapMgr.h"
 #include "game/map/TMapUberPicture.h"
+#include "game/map/TNavyMission.h"
+#include "game/map/TZone.h"
 #include "game/map_ui/TMapDialog.h"
 #include "game/nation/TGreatPower.h"
+#include "game/navy/TMapOrderChildLinkNode.h"
+#include "game/navy/TOcean.h"
+#include "game/navy/TShip.h"
 #include "game/turn_event_codes.h"
+#include "game/ui_core/TMacViewMgr.h"
 #include "game/ui_screens/TSimMgr.h"
 
 namespace {
@@ -20,9 +27,12 @@ namespace {
 // children the load path is responsible for, the viewport lands tile-aligned, and no commodity
 // carries both a purchase and a sale in its history -- mixed history is the signature of a
 // misread trade record rather than of a real game state.
-class LoadSavedGameTestCase : public LoadedMapScriptScenario {
-public:
+class LoadFixtureTestCase : public LoadedMapScriptScenario {
 protected:
+  virtual RuntimeActionResult CheckFixtureScores() {
+    return RuntimeActionResult::Success();
+  }
+
   void Script() override {
     RT_BEGIN();
 
@@ -30,6 +40,10 @@ protected:
     // reaches its stable script boundary, before any viewport/UI operation below.
     RT_REQUIRE(CaptureSaveBackedGameState(RunState(), "game_state"));
     RT_REQUIRE(g_pSimMgr->economicTurn >= 0);
+    // Reloading the map replaces the mini flags and keeps the naval gauges alive.
+    RT_REQUIRE(g_pMacViewMgr != 0);
+    RT_REQUIRE(g_pMacViewMgr->flagWorld != 0);
+    RT_REQUIRE(g_pMacViewMgr->gaugeWorld != 0);
 
     // The map view can exist a tick before its children do, so these wait rather than failing
     // outright; a genuinely absent child still fails, as a timeout naming the specific
@@ -43,6 +57,7 @@ protected:
     RT_REQUIRE(ViewportIsTileAligned());
 
     RT_REQUIRE_EQ(-1, FirstResourceWithMixedTradeHistory());
+    RT_DO("check the loaded map scores", CheckFixtureScores());
     RT_PASS();
 
     RT_END();
@@ -83,9 +98,53 @@ private:
   }
 };
 
-class LoadMidgameNavyTestCase : public LoadSavedGameTestCase {};
-class LoadMidgameCityTasksTestCase : public LoadSavedGameTestCase {};
-class LoadMidgameTransportRequestsTestCase : public LoadSavedGameTestCase {};
+class LoadSavedGameTestCase : public LoadFixtureTestCase {
+protected:
+  RuntimeActionResult CheckFixtureScores() override {
+    // Each tile borders one matching province and five tiles of the same sea zone.
+    TZone* zone = g_pActiveMapOrderContext->Seath(17);
+    Province* provinces = g_pGlobalMapState->cityScoreTable;
+    return RuntimeActionResult::Require(
+        TZone::ScoreCoastalTile(245, zone, &provinces[4]) == 5100 &&
+            TZone::ScoreCoastalTile(246, zone, &provinces[5]) == 5100,
+        "expected the retail coastal score of 5100 for tiles 245 and 246");
+  }
+};
+
+class LoadMidgameNavyTestCase : public LoadFixtureTestCase {
+protected:
+  RuntimeActionResult CheckFixtureScores() override {
+    // The save contains one full-strength frigate each for nations 0 and 6.
+    const short nations[2] = {0, 6};
+    TShip* frigate = TShip::GetFirst();
+    TShip* ship = frigate;
+    for (int i = 0; i < 2; ++i) {
+      short nation = nations[i];
+      if (ship == 0 || ship->nation != nation || ship->type != 3 || ship->strength != 900) {
+        return RuntimeActionResult::Failure("missing full-strength frigate in midgame navy save");
+      }
+      float score = TNavyMission::ScoreNationMatch(nation, ship->location);
+      if (!(score > 153.399f && score < 153.401f)) {
+        return RuntimeActionResult::Failure("expected the retail frigate score of 153.4");
+      }
+      ship = ship->next;
+    }
+
+    // One point of damage drops categories 0-2 to zero but retains all 50 points of category 3.
+    TMapOrderChildLinkNode order(frigate, 0);
+    TNavyMission mission;
+    int lack[9] = {0};
+    --frigate->strength;
+    mission.orderList = &order;
+    int total = mission.AccumulateLack(lack, true);
+    ++frigate->strength;
+    return RuntimeActionResult::Require(total == -50 && lack[8] == -50,
+                                        "a damaged frigate must retain its fourth category");
+  }
+};
+
+class LoadMidgameCityTasksTestCase : public LoadFixtureTestCase {};
+class LoadMidgameTransportRequestsTestCase : public LoadFixtureTestCase {};
 
 // The harness's fallback when IMPERIALISM_RUNTIME_TEST names a test this binary does not have.
 // Failing loudly beats passing vacuously: a typo in the name would otherwise look like a green

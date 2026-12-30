@@ -1,7 +1,7 @@
 //! AI civilian assignment (`TCityInteriorMinister::ProcessUnitOrders`).
 
 use crate::civilian_work::{
-    civilian_gate_qualifies, civilian_resource_always_qualifies, fort_cost, surface_specialist,
+    civilian_gate_qualifies, civilian_resource_always_qualifies, development_specialist, fort_cost,
 };
 use crate::map_geometry::civilian_sea_scan_neighbor;
 use crate::*;
@@ -259,7 +259,8 @@ impl GameState {
             if self.neighbor_has_depot(tile) {
                 continue;
             }
-            if self.projected_town_yield(nation, tile)[resource] != 0 {
+            let (yields, _) = self.projected_town_yield(nation, tile);
+            if yields[resource] != 0 {
                 candidates.push(tile);
             }
         }
@@ -281,7 +282,7 @@ impl GameState {
     }
 
     fn evaluate_resources(&mut self, nation: MajorNationId, tile: TileId) -> i16 {
-        let yields = self.projected_town_yield(nation, tile);
+        let (yields, has_adjacent_city) = self.projected_town_yield(nation, tile);
         let major = self.nations.major_mut(nation);
         let summary = major.city.refresh_unreserved_city_needs();
         let interior = &major.economy.interior_civilian;
@@ -313,16 +314,25 @@ impl GameState {
             - need_current[ResourceKind::Fish];
         if livestock_shortage > 0 {
             score = score.wrapping_add(
-                (yields[ResourceKind::Livestock] + yields[ResourceKind::Gems])
+                yields[ResourceKind::Fish]
+                    .wrapping_add(yields[ResourceKind::Livestock])
                     .wrapping_mul(livestock_shortage),
             );
+        }
+        if has_adjacent_city {
+            score = (i32::from(score) * 3 / 2) as i16;
         }
         score
     }
 
-    fn projected_town_yield(&self, nation: MajorNationId, tile: TileId) -> ResourceTable<i16> {
+    fn projected_town_yield(
+        &self,
+        nation: MajorNationId,
+        tile: TileId,
+    ) -> (ResourceTable<i16>, bool) {
         let town_region = self.map[tile].region;
         let mut yields = ResourceTable::<i16>::default();
+        let mut has_adjacent_city = false;
         let harvest = HexDirection::ALL
             .into_iter()
             .map(|direction| civilian_sea_scan_neighbor(tile, direction))
@@ -346,6 +356,7 @@ impl GameState {
             if let Some(province) = record.province
                 && self.map.provinces[province].city_tile() == Some(harvest_tile)
             {
+                has_adjacent_city = true;
                 for resource in ResourceKind::CITY_PRODUCTION {
                     yields[resource] = yields[resource].wrapping_add(
                         self.map.provinces[province].resource_development_by_type()[resource],
@@ -353,7 +364,7 @@ impl GameState {
                 }
             }
         }
-        yields
+        (yields, has_adjacent_city)
     }
 
     fn continue_railhead_project(
@@ -434,7 +445,7 @@ impl GameState {
                 },
             );
         }
-        let yields = self.projected_town_yield(nation, target);
+        let (yields, _) = self.projected_town_yield(nation, target);
         let interior = self.nations.majors[&nation]
             .economy
             .interior_civilian
@@ -605,7 +616,7 @@ impl GameState {
                 }
                 let mut assigned = false;
                 for resource in self.map[tile].edge_resources.into_iter().flatten() {
-                    if surface_specialist(resource) != Some(kind) {
+                    if development_specialist(resource) != Some(kind) {
                         continue;
                     }
                     if !civilian_resource_always_qualifies(resource)
@@ -665,7 +676,7 @@ impl GameState {
                 continue;
             }
             let needed = all_resources().any(|resource| {
-                surface_specialist(resource) == Some(kind)
+                development_specialist(resource) == Some(kind)
                     && self.nations.majors[&nation]
                         .economy
                         .interior_civilian
@@ -1016,6 +1027,98 @@ fn prospectable_terrain(terrain: TerrainKind, oil: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::game_state;
+
+    #[test]
+    fn minister_requests_miners_and_drillers_but_no_fishermen() {
+        let nation = MajorNationId::new(0);
+        for (resource, kind, requested) in [
+            (ResourceKind::Coal, CivilianUnitKind::Miner, true),
+            (ResourceKind::Iron, CivilianUnitKind::Miner, true),
+            (ResourceKind::Gems, CivilianUnitKind::Miner, true),
+            (ResourceKind::Gold, CivilianUnitKind::Miner, true),
+            (ResourceKind::Oil, CivilianUnitKind::Driller, true),
+            (ResourceKind::Fish, CivilianUnitKind::Fisherman, false),
+        ] {
+            let mut state = game_state();
+            state.technology.university_by_nation[nation].available[kind] = true;
+            let minister = &mut state.nations.major_mut(nation).economy.interior_civilian;
+            minister.civilian_order_demand_by_resource[resource] = 4;
+            state.request_missing_civilian_order_types(nation);
+            let minister = &state.nations.major(nation).economy.interior_civilian;
+            assert_eq!(minister.pending_recruitment, requested.then_some(kind));
+        }
+    }
+
+    #[test]
+    fn two_minerals_on_one_tile_cost_one_miner_order() {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        let tile = TileId::new(1);
+        state.map[tile].gate = 8;
+        state.map[tile].edge_resources = [Some(ResourceKind::Coal), Some(ResourceKind::Gold)];
+        state.map[tile].development.extractive = DevelopmentLevel::new(1);
+        for resource in [ResourceKind::Coal, ResourceKind::Gold] {
+            state.technology.university_by_nation[nation].requirement_levels[resource] =
+                UniversityRequirementLevel::Two;
+        }
+        state.insert_idle_civilian(
+            nation.nation(),
+            CivilianUnitKind::Miner,
+            CivilianLocation::OnMap(TileId::new(2)),
+        );
+        let treasury = state.nations.major(nation).common.treasury;
+        state.rebuild_map_tile_neighbor_buckets(nation);
+        let unit = state.civilian_units.values().next().unwrap();
+        assert_eq!(unit.location.tile(), Some(tile));
+        assert_eq!(
+            unit.order,
+            CivilianWorkOrder::DevelopResource {
+                source: tile,
+                turns: 3
+            }
+        );
+        assert_eq!(state.nations.major(nation).common.treasury, treasury - 100);
+    }
+
+    #[test]
+    fn railhead_values_fish_toward_livestock_needs_and_rewards_city_access() {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        let tile = TileId::new(300);
+        let province = ProvinceId::new(4);
+        let major = state.nations.major_mut(nation);
+        major.economy.need_current_by_type[ResourceKind::Livestock] =
+            major.city.unreserved_need(ResourceKind::Livestock) - 2;
+        state.map[tile].owner_nation = Some(TileOwnerTag::from_nation(nation.nation()));
+        state.map[tile].edge_resources = [Some(ResourceKind::Gems), None];
+        assert_eq!(state.evaluate_resources(nation, tile), 0);
+        state.map[tile].edge_resources = [Some(ResourceKind::Fish), None];
+        assert_eq!(state.evaluate_resources(nation, tile), 2);
+
+        state.map[tile].province = Some(province);
+        state.map.provinces[province] = ProvinceState::new(
+            Some(nation.nation()),
+            Some(nation.nation()),
+            ProvinceDevelopmentStage::None,
+            Vec::new(),
+            Vec::new(),
+            Some(0),
+            FortLevel::None,
+            Some(tile),
+            0,
+            None,
+            None,
+            Vec::new(),
+            ResourceTable::default(),
+            MajorNationTable::default(),
+            0,
+            false,
+            0,
+            String::new(),
+        );
+        assert_eq!(state.evaluate_resources(nation, tile), 3);
+    }
 
     #[test]
     fn railhead_selection_skips_city_goods_and_preserves_resource_order_on_ties() {

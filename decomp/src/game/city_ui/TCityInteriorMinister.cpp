@@ -1,6 +1,7 @@
 #include "game/nation_domain_types.h"
 #include "game/map_domain_types.h"
 #include "game/city_ui/TCityInteriorMinister.h"
+#include "game/civilian_domain_types.h"
 #include "game/resource_domain_types.h"
 #include "game/ui_tags_city.h"
 
@@ -47,6 +48,34 @@
 short __stdcall TraceRailPath(short startTile, char* scoreMap, short* previousTileOut);
 
 static const short kPendingProspectorRecruitmentCitySlot = 0x22;
+
+// The city minister assigns miners and drillers here. The map's company filter
+// uses a separate table at 0x00696ed8.
+// GLOBAL: IMPERIALISM 0x006963b8
+extern "C" CivilianUnitKindStorage g_cityMinisterUnitKindByResource[kResourceKindCount] = {
+    kCivilianUnitFarmer,
+    kCivilianUnitRancher,
+    kCivilianUnitForester,
+    kCivilianUnitMiner,
+    kCivilianUnitMiner,
+    -1,
+    kCivilianUnitDriller,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    kCivilianUnitFarmer,
+    kCivilianUnitFarmer,
+    -1,
+    kCivilianUnitRancher,
+    kCivilianUnitMiner,
+    kCivilianUnitMiner};
 
 template <class T> static T* AllocateCityMinisterScratchArray(int count, int assertLine) {
   T* result = new T[count];
@@ -443,7 +472,7 @@ void TCityInteriorMinister::FillOrders() {
 void TCityInteriorMinister::DetermineTradeBid(TCity* city) {
   if (orderMetricTable[0] != 0 || orderMetricTable[1] != 0) {
     bool roll = (rand() % 100) >= 75;
-    greatPower->foreignMinister->PleaseBuy(0, roll);
+    greatPower->foreignMinister->PleaseBuy(roll, orderMetricTable[0]);
   }
 
   for (short i = 2; i <= 6; ++i) {
@@ -1273,9 +1302,10 @@ void TCityInteriorMinister::BucketWorkTiles() {
     bool useHighNibble = order->orderType == EncodeCivilianUnitKind(kCivilianUnitMiner) ||
                          order->orderType == EncodeCivilianUnitKind(kCivilianUnitDriller);
     bool assigned = false;
+    short tileIndex = -1;
     for (int candidateOrdinal = 0; candidateOrdinal < candidateTiles.GetSize() && !assigned;
          ++candidateOrdinal) {
-      short tileIndex = candidateTiles.GetAt(candidateOrdinal);
+      tileIndex = candidateTiles.GetAt(candidateOrdinal);
       if (g_pGlobalMapState->IsUnitPresentWithOrders(tileIndex, order->orderType,
                                                      EncodeUnitOrder(kUnitOrderDevelopResource))) {
         continue;
@@ -1287,21 +1317,25 @@ void TCityInteriorMinister::BucketWorkTiles() {
       for (short edge = 0; edge < 2; ++edge) {
         short resourceType = tile->resourceTypeByEdge[edge];
         if (resourceType != -1 &&
-            g_anResourceTypeRequiredOrderType[resourceType] == order->orderType &&
+            g_cityMinisterUnitKindByResource[resourceType] == order->orderType &&
             (g_abResourceTypeAlwaysQualifies[resourceType] != 0 ||
              static_cast<short>(tile->ownerNationTag) == greatPower->nationSlot)) {
           short availableClass = g_pGlobalMapState->GetMaxDevelopmentLevel(tileIndex, useHighNibble,
                                                                            greatPower->nationSlot);
           char currentClass = g_pGlobalMapState->GetDevelopmentLevel(tileIndex, useHighNibble);
           if (availableClass > currentClass) {
-            order->MoveTo(tileIndex);
-            order->SetOrders(kUnitOrderDevelopResource, tileIndex);
-            int cost = currentClass == 0 ? 0 : g_adwCivilianWorkOrderCostByClass[currentClass - 1];
-            greatPower->AddToTreasury(-cost);
             assigned = true;
           }
         }
       }
+    }
+    // Both resources on a mountain can call for the same miner. Charge once per tile.
+    if (assigned) {
+      order->MoveTo(tileIndex);
+      order->SetOrders(kUnitOrderDevelopResource, tileIndex);
+      char currentClass = g_pGlobalMapState->GetDevelopmentLevel(tileIndex, useHighNibble);
+      int cost = currentClass == 0 ? 0 : g_adwCivilianWorkOrderCostByClass[currentClass - 1];
+      greatPower->AddToTreasury(-cost);
     }
   }
 }
@@ -1326,7 +1360,7 @@ void TCityInteriorMinister::ShopForCivilians() {
         !hasOrderType[unitKindStorage]) {
       bool needed = false;
       for (short resourceType = 0; resourceType < kResourceKindCount; ++resourceType) {
-        if (g_anResourceTypeRequiredOrderType[resourceType] == unitKindStorage &&
+        if (g_cityMinisterUnitKindByResource[resourceType] == unitKindStorage &&
             civilianOrderDemandByResourceType[resourceType] != 0) {
           needed = true;
         }
@@ -1763,11 +1797,11 @@ short TCityInteriorMinister::EvaluateResources(short tileIndex) {
                                 greatPower->needCurrentByType[kResourceLivestock] -
                                 greatPower->needCurrentByType[kResourceFish]);
   if (shortage > 0) {
-    score = static_cast<short>(score + (candidateTown->resourceYieldByType[kResourceLivestock] +
-                                        candidateTown->resourceYieldByType[kResourceGems]) *
+    score = static_cast<short>(score + (candidateTown->resourceYieldByType[kResourceFish] +
+                                        candidateTown->resourceYieldByType[kResourceLivestock]) *
                                            shortage);
   }
-  if (candidateTown->transportLinked) {
+  if (candidateTown->hasAdjacentCity) {
     score = static_cast<short>((score * 3) / 2);
   }
   candidateTown->Free();
@@ -2151,19 +2185,18 @@ void TCityInteriorMinister::ChooseAndMarkNextCityProductionCommand() {
   if (!hasOilTechnology) {
     orderShortTableDC[6] = -1;
   }
+  // Each swap changes which later comparisons need a random tie break.
   for (short destination = 0; destination < 6; ++destination) {
-    short best = destination;
     for (short candidate = static_cast<short>(destination + 1); candidate < kMajorNationCount;
          ++candidate) {
       short candidateScore = orderShortTableDC[priorityOrder[candidate]];
-      short bestScore = orderShortTableDC[priorityOrder[best]];
+      short bestScore = orderShortTableDC[priorityOrder[destination]];
       if (candidateScore > bestScore || (candidateScore == bestScore && (rand() & 1) != 0)) {
-        best = candidate;
+        short saved = priorityOrder[destination];
+        priorityOrder[destination] = priorityOrder[candidate];
+        priorityOrder[candidate] = saved;
       }
     }
-    short saved = priorityOrder[destination];
-    priorityOrder[destination] = priorityOrder[best];
-    priorityOrder[best] = saved;
   }
 
   short commandSlot;

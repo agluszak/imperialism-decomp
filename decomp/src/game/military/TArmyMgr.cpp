@@ -664,7 +664,7 @@ bool TArmyMgr::ResolveConflict(TArmyStack* stack, short ownerNationCode) {
     if (!g_pDiplomacyTurnStateManager->AreInEstablishedWar(ourStack->categoryFlag,
                                                            cachedOwnerAtTile)) {
       RecordArmyBattle(ourStack, enemyStack, 0, ownerNationCodeInt, 0);
-      RetreatAttacker(ourStack);
+      RetreatAttacker(stack);
     } else if (enemyStack->unitCount != 0) {
       tacticalViewCreated = true;
       StartTacticalBattle(ourStack, enemyStack, ownerNationCodeInt);
@@ -741,34 +741,8 @@ void TArmyMgr::RetreatAttacker(TArmyStack* stack) {
 
 // FUNCTION: IMPERIALISM 0x004a3830
 bool TArmyMgr::StrategicCombat(TArmyStack* stack1, TArmyStack* stack2) {
-  TMilitaryUnit* unit = stack1->ResetCursorAndGetHeadUnit();
-  while (unit != NULL) {
-    stack1->fortLevelAttackerPenaltyCache = static_cast<unsigned char>(
-        g_anFortLevelAttackerPenaltyPercentByLevel
-            [g_pGlobalMapState->cityScoreTable[unit->tileIndex].fortLevel]);
-    if (stack1->fortLevelAttackerPenaltyCache == 0) {
-      break;
-    }
-    unit->strengthSnapshot = unit->strength;
-    unit->SetOrClearBattleStateFlags(1, false);
-    unit->SetOrClearBattleStateFlags(2, false);
-    unit = stack1->AdvanceCursorAndGetUnit();
-  }
-
-  unit = stack2->ResetCursorAndGetHeadUnit();
-  while (unit != NULL) {
-    stack2->fortLevelAttackerPenaltyCache = static_cast<unsigned char>(
-        g_anFortLevelAttackerPenaltyPercentByLevel
-            [g_pGlobalMapState->cityScoreTable[unit->tileIndex].fortLevel]);
-    if (stack2->fortLevelAttackerPenaltyCache == 0) {
-      break;
-    }
-    unit->strengthSnapshot = unit->strength;
-    bool blinkFlag = g_abUnitTypeBlinkEligibilityFlag[unit->orderType] != 0;
-    unit->SetOrClearBattleStateFlags(1, blinkFlag);
-    unit->SetOrClearBattleStateFlags(2, false);
-    unit = stack2->AdvanceCursorAndGetUnit();
-  }
+  stack1->InitializeStrategicBattle(false);
+  stack2->InitializeStrategicBattle(true);
 
   int counter = 0;
   while (true) {
@@ -785,8 +759,8 @@ bool TArmyMgr::StrategicCombat(TArmyStack* stack1, TArmyStack* stack2) {
     int count2 = 0;
     stack1->StrategicFirepower(&sum1, &count1, counter);
     stack2->StrategicFirepower(&sum2, &count2, counter);
-    stack1->ApplyStrategicDamage(sum1, count1, counter);
-    stack2->ApplyStrategicDamage(sum2, count2, counter);
+    stack1->ApplyStrategicDamage(sum2, count2, counter);
+    stack2->ApplyStrategicDamage(sum1, count1, counter);
     ++counter;
   }
 

@@ -1,9 +1,6 @@
 use super::*;
 
-/// `g_abGateFlagQualifies` — farmland auto-development gate check in `PlaceCity`.
-const GATE_FLAG_QUALIFIES: [u8; 24] = [
-    0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-];
+use crate::civilian_work::civilian_gate_qualifies;
 
 /// Accept-time `CreateFrogCityAtHomeRegionAndAttach` placement.
 pub(super) fn place_initial_frog_cities(
@@ -185,8 +182,7 @@ pub(crate) fn calculate_city_resources(
         }
         // The university override is keyed by the tile gate, even when the
         // resource on that edge belongs to a different development channel.
-        let use_university =
-            ResourceKind::from_index(state.gate as u8).is_some_and(ResourceKind::is_extractive);
+        let use_university = civilian_gate_qualifies(state.gate);
         // Cities count a resource at most once per tile. Trade and towns count both edges.
         let [first, second] = state.edge_resources;
         for resource in [first, second.filter(|&value| Some(value) != first)]
@@ -221,7 +217,7 @@ fn place_ai_capital(world: &mut MapMgr, tile: TileId, nation: MajorNationId) {
             continue;
         }
         let gate = world[neighbor].gate;
-        let qualifies = (0..24).contains(&gate) && GATE_FLAG_QUALIFIES[gate as usize] != 0;
+        let qualifies = civilian_gate_qualifies(gate);
         if !qualifies {
             continue;
         }

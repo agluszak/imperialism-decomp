@@ -11,6 +11,7 @@
 #include "game/navy/TOcean.h"
 #include "game/navy/TShip.h"
 #include "game/navy/TTaskForce.h"
+#include "game/ui_screens/TPortZone.h"
 #include "game/ui_screens/TSimMgr.h"
 
 namespace {
@@ -63,6 +64,50 @@ JSON_Value* ToolbarCountJson(TTaskForce* force) {
 }
 
 } // namespace
+
+RuntimeActionResult RunNavyCoastalScore(NativeTransition& transition) {
+  const int tile = 245;
+  const int zone = 17;
+  const int province = 4;
+  JsonObject args;
+  args.Set("tile", tile);
+  args.Set("zone", zone);
+  args.Set("province", province);
+  RuntimeActionResult started = transition.Begin(args.Release());
+  if (!started.Succeeded()) {
+    return started;
+  }
+  return transition.Finish(TZone::ScoreCoastalTile(tile, g_pActiveMapOrderContext->Seath(zone),
+                                                   &g_pGlobalMapState->cityScoreTable[province]));
+}
+
+RuntimeActionResult RunNavyPortOrder(NativeTransition& transition) {
+  JsonObject args;
+  RuntimeActionResult started = transition.Begin(args.Release());
+  if (!started.Succeeded()) {
+    return started;
+  }
+  JsonArray newestFirst;
+  JsonArray oldestFirst;
+  int count = 0;
+  for (TZone* zone = TZone::GetFirstPort(); zone != 0; zone = zone->GetNextPort()) {
+    if (++count > g_nMapActionContextCount) {
+      return RuntimeActionResult::Failure("cycle in forward port traversal");
+    }
+    newestFirst.Add(static_cast<int>(static_cast<TPortZone*>(zone)->portTileIndex));
+  }
+  for (TPortZone* port = FindLastPortZoneInMapActionContextList(); port != 0;
+       port = port->GetPrevPort()) {
+    if (--count < 0) {
+      return RuntimeActionResult::Failure("extra ports in reverse traversal");
+    }
+    oldestFirst.Add(static_cast<int>(port->portTileIndex));
+  }
+  JsonObject result;
+  result.Set("newest_first", newestFirst.Release());
+  result.Set("oldest_first", oldestFirst.Release());
+  return transition.Finish(result.Release());
+}
 
 RuntimeActionResult RunNavyToolbarCounts(NativeTransition& transition) {
   TZone* zone = NationPortZone();

@@ -43,6 +43,8 @@ struct NativeTurnState {
     difficulty: Difficulty,
     active_nation: NationId,
     last_turn_alert_tick: i32,
+    music_poll_count: u8,
+    music_muted: bool,
 }
 
 impl NativeTurnState {
@@ -59,6 +61,8 @@ impl NativeTurnState {
             self.active_nation,
         );
         turn.last_turn_alert_tick = self.last_turn_alert_tick;
+        turn.music_poll_count = self.music_poll_count;
+        turn.music_muted = self.music_muted;
         turn
     }
 }

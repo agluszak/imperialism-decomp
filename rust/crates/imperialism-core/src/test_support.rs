@@ -172,6 +172,8 @@ pub(crate) fn game_state() -> GameState {
             active_nation: NationId::new(0),
             last_turn_alert_tick: 0,
             turn_cooldown_defer_counter: 0,
+            music_poll_count: 0,
+            music_muted: false,
         },
         unit_ids: crate::UnitIdAllocator::default(),
         map: MapMgr::new(

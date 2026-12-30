@@ -1528,9 +1528,8 @@ pub(crate) fn civilian_gate_qualifies(gate: i8) -> bool {
     matches!(gate, 2 | 3 | 5..=13 | 16..=23)
 }
 
-/// Retail g_anResourceTypeRequiredOrderType (0x696ed8) covers surface
-/// development. The interior minister uses it for assignments and recruitment.
-pub(crate) fn surface_specialist(resource: ResourceKind) -> Option<CivilianUnitKind> {
+/// Retail g_anResourceTypeRequiredOrderType (0x696ed8) for the map's surface orders.
+fn surface_specialist(resource: ResourceKind) -> Option<CivilianUnitKind> {
     match resource {
         ResourceKind::Cotton | ResourceKind::Grain | ResourceKind::Fruit => {
             Some(CivilianUnitKind::Farmer)
@@ -1542,12 +1541,15 @@ pub(crate) fn surface_specialist(resource: ResourceKind) -> Option<CivilianUnitK
     }
 }
 
-fn development_specialist(resource: ResourceKind) -> Option<CivilianUnitKind> {
+/// The city minister's table (0x6963b8) includes miners and drillers. Fishing
+/// has its own player action and the minister never requests a fisherman.
+pub(crate) fn development_specialist(resource: ResourceKind) -> Option<CivilianUnitKind> {
     match resource {
         ResourceKind::Coal | ResourceKind::Iron | ResourceKind::Gems | ResourceKind::Gold => {
             Some(CivilianUnitKind::Miner)
         }
         ResourceKind::Oil => Some(CivilianUnitKind::Driller),
+        ResourceKind::Fish => None,
         _ => surface_specialist(resource),
     }
 }

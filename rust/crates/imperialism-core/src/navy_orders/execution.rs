@@ -450,6 +450,61 @@ impl GameState {
         self.update_naval_occupants();
     }
 
+    /// `TZone::OccupyBy` handles a newly created ship before the next fleet rebuild.
+    pub(crate) fn occupy_new_ship_zone(&mut self, id: ShipId) {
+        let ship = &self.ships[&id];
+        let (zone, nation) = (ship.location, ship.nation);
+        let player = self.turn.active_nation;
+        self.refresh_zone_focus(zone, player);
+        let Some(area) = self.ocean.zones.get(usize::from(zone.get())) else {
+            return;
+        };
+        let Some(center) = area.zone().target_tile else {
+            return;
+        };
+        let mut occupants = 0u32;
+        for (&other, ship) in &self.ships {
+            if other != id && ship.location == zone {
+                occupants |= 1 << ship.nation.get();
+            }
+        }
+        if occupants & (1 << nation.get()) != 0 {
+            return;
+        }
+        if nation == player {
+            self.mark_foreign_fleets(center, occupants);
+        } else if self.player_sees_zone(zone, occupants) {
+            // The arrival path uses the player's slot, even for an incoming foreign fleet.
+            self.place_fleet_marker(center, player.get());
+        }
+    }
+
+    fn player_sees_zone(&self, zone: OceanZoneId, occupants: u32) -> bool {
+        let player = self.turn.active_nation;
+        occupants & (1 << player.get()) != 0
+            || self
+                .zone(zone)
+                .secondary_neighbors
+                .iter()
+                .any(|&province| self.map.provinces[province].owner() == Some(player))
+    }
+
+    fn mark_foreign_fleets(&mut self, center: TileId, occupants: u32) {
+        for offset in 1..MajorNationId::COUNT {
+            let slot = (self.turn.active_nation.get() + offset) % MajorNationId::COUNT;
+            if occupants & (1 << slot) != 0 {
+                self.place_fleet_marker(center, slot);
+            }
+        }
+    }
+
+    fn place_fleet_marker(&mut self, center: TileId, slot: u8) {
+        if let Some(tile) = self.fleet_marker_tile(center) {
+            self.map[tile].action = TileAction::try_from_retail(7 + i16::from(slot));
+            self.map[tile].invasion_force_index = None;
+        }
+    }
+
     /// `TOcean::UpdateOccupants` rebuilds fleet markers after movement and losses.
     pub(crate) fn update_naval_occupants(&mut self) {
         let player = self.turn.active_nation;
@@ -469,27 +524,10 @@ impl GameState {
         }
         for (index, mask) in occupants.into_iter().enumerate().rev() {
             let zone = OceanZoneId::new(index as u16);
-            let area = self.zone(zone);
-            if mask & (1 << player.get()) == 0
-                && !area
-                    .secondary_neighbors
-                    .iter()
-                    .any(|&province| self.map.provinces[province].owner() == Some(player))
-            {
-                continue;
-            }
-            let center = area.target_tile;
-            self.refresh_zone_focus(zone, player);
-            let Some(center) = center else {
-                continue;
-            };
-            for offset in 1..MajorNationId::COUNT {
-                let slot = (player.get() + offset) % MajorNationId::COUNT;
-                if mask & (1 << slot) != 0
-                    && let Some(tile) = self.fleet_marker_tile(center)
-                {
-                    self.map[tile].action = TileAction::try_from_retail(7 + i16::from(slot));
-                    self.map[tile].invasion_force_index = None;
+            if self.player_sees_zone(zone, mask) {
+                self.refresh_zone_focus(zone, player);
+                if let Some(center) = self.zone(zone).target_tile {
+                    self.mark_foreign_fleets(center, mask);
                 }
             }
         }
@@ -726,6 +764,9 @@ impl GameState {
             }
             tier = tier.max(1);
             if tier > max_tier {
+                // Retail's DoMilitary caller enters the first round with both
+                // elimination flags clear. With both fleets afloat, only the
+                // withdrawal thresholds decide the report (0x55b136).
                 break (left_withdraws, right_withdraws);
             }
 
@@ -738,10 +779,14 @@ impl GameState {
             let right_power = self.task_force_firepower(right_id, tier, right_bucket);
             self.apply_naval_attrition(left_id, right_power, right_eligible.min(left_count));
             self.apply_naval_attrition(right_id, left_power, left_eligible.min(right_count));
-            self.prune_sunk_force_ships(left_id);
-            self.prune_sunk_force_ships(right_id);
-            let left_empty = self.task_forces[&left_id].ships.is_empty();
-            let right_empty = self.task_forces[&right_id].ships.is_empty();
+            let [left_empty, right_empty] = [left_id, right_id].map(|id| {
+                self.prune_sunk_force_ships(id);
+                let force = &mut self.task_forces[&id];
+                // Empty forces are defeated even when both sink in a draw.
+                let empty = force.ships.is_empty();
+                force.defeated |= empty;
+                empty
+            });
             if left_empty || right_empty {
                 break (left_empty, right_empty);
             }
@@ -1495,6 +1540,34 @@ mod tests {
     }
 
     #[test]
+    fn foreign_ship_creation_uses_player_marker_until_the_fleet_rebuild() {
+        let mut state = game_state();
+        let sea = OceanZoneId::new(0);
+        let center = TileId::new(300);
+        let nearby = TileId::new(301);
+        state.ocean.zones.push(ZoneKind::Zone(Zone {
+            target_tile: Some(center),
+            ..Zone::default()
+        }));
+        for tile in [center, nearby] {
+            state.map[tile].owner_nation = Some(TileOwnerTag::from_ocean_zone(sea));
+        }
+        state.turn.active_nation = NationId::new(3);
+        state.insert_named_ship(frigate(
+            state.turn.active_nation,
+            sea,
+            NavalAggression::Cautious,
+        ));
+        let foreign = frigate(NationId::new(2), sea, NavalAggression::Cautious);
+        state.insert_named_ship(foreign.clone());
+        state.insert_named_ship(foreign);
+        assert_eq!(state.map[center].action, TileAction::try_from_retail(10));
+        assert_eq!(state.map[nearby].action, None);
+        state.update_naval_occupants();
+        assert_eq!(state.map[center].action, TileAction::try_from_retail(9));
+    }
+
+    #[test]
     fn fleet_markers_follow_visible_survivors_and_retire_with_their_orders() {
         let mut state = game_state();
         let sea = OceanZoneId::new(0);
@@ -1881,6 +1954,76 @@ mod tests {
             navy.ships.keys().copied().collect::<Vec<_>>(),
             vec![ships[0], ships[2]]
         );
+    }
+
+    #[test]
+    fn naval_tier_exhaustion_before_the_first_volley_uses_withdrawal_thresholds() {
+        // Retail DoMilitary probes with two frigates. The cautious attacker
+        // consumes an extra draw when it tries to evade before the battle.
+        use BattleReportSideSlot::{Left, Right};
+        use NavalAggression::{Balanced, Cautious};
+        for (experience, aggression, winner, rng) in [
+            ([0, 100], Balanced, Some(Right), 1_690_128_974),
+            ([400, 200], Balanced, Some(Left), 1_690_128_974),
+            ([300, 200], Cautious, None, 313_876_441),
+        ] {
+            let mut state = game_state();
+            state.rng.seed_crt(0x1234);
+            let active = state.turn.active_nation;
+            let enemy = NationId::new(1);
+            state.diplomacy.relationships[enemy][active] = DiplomaticRelationship::War;
+            let forces = opposing_forces(&mut state, active, enemy, OceanZoneId::new(0));
+            state.task_forces[&forces[0].1].aggression = aggression;
+            for ((ship, force), experience) in forces.into_iter().zip(experience) {
+                state.ships[&ship].strength = 100;
+                state.admirals.insert(
+                    state.object_ids.admiral(),
+                    AdmiralState {
+                        nation: state.task_forces[&force].nation,
+                        name: String::new(),
+                        experience,
+                        ship: Some(ship),
+                    },
+                );
+            }
+            assert_eq!(state.do_military(), None);
+            assert_eq!(state.battle_reports()[0].participant, winner);
+            assert_eq!(state.rng.crt_rand.state(), rng);
+            for (index, (ship, force)) in forces.into_iter().enumerate() {
+                let won = Some([Left, Right][index]) == winner;
+                assert_eq!(state.task_forces[&force].defeated, winner.is_some() && !won);
+                assert_eq!(state.ships[&ship].strength, 100);
+                assert_eq!(state.ships[&ship].experience, if won { 3 } else { 0 });
+                assert_eq!(
+                    state.admirals[index].experience,
+                    experience[index] + i16::from(won)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn simultaneous_naval_losses_defeat_both_forces_without_a_winner() {
+        let mut state = game_state();
+        state.rng.seed_crt(0x1234);
+        let forces = opposing_forces(
+            &mut state,
+            NationId::new(0),
+            NationId::new(1),
+            OceanZoneId::new(0),
+        );
+        for (ship, force) in forces {
+            state.ships[&ship].strength = 1;
+            state.task_forces[&force].aggression = NavalAggression::Aggressive;
+        }
+        state.resolve_strategic_naval_battle(forces[0].1, forces[1].1);
+        let report = &state.battle_reports()[0];
+        assert_eq!(report.participant, None);
+        for ((ship, force), side) in forces.into_iter().zip(report.sides.values()) {
+            assert!(state.ship(ship).is_none());
+            assert!(state.task_forces[&force].defeated);
+            assert_eq!(side.children[0].stock_or_required, 0);
+        }
     }
 
     #[test]

@@ -13,6 +13,7 @@
 #include "game/ui_core/TLanguageMgr.h"
 #include "game/ui_screens/TNewsMgr.h"
 #include "game/ui_screens/TSimMgr.h"
+#include "game/ui_widgets/TSoundPlayer.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -111,6 +112,20 @@ RuntimeActionResult RunNewspaperConstruction(NativeTransition& transition, bool 
   return transition.Finish();
 }
 
+void PrepareTurnSequence() {
+  // Retail leaves both fields uninitialized. Match the no-pending-fade
+  // starting state in the debugger before the first playlist poll.
+  g_pSfxPlaybackSystem->pendingAudioCueId = 0;
+  g_pSfxPlaybackSystem->clearCuePoolsAfterFade = false;
+  g_pSimMgr->economicTurn = 2;
+  g_pSimMgr->turnStateCode = kGamePhaseEndTurn;
+  g_pSimMgr->preferenceValues[8] = 0;
+  for (int techId = 3; techId < 0x1d; ++techId) {
+    g_pTechMgr->perTechUnlockFlag[techId] = 0;
+    g_pTechMgr->prioritySlots[techId] = 0;
+  }
+}
+
 } // namespace
 
 RuntimeActionResult RunConstructNewspaperPage(NativeTransition& transition) {
@@ -156,13 +171,7 @@ RuntimeActionResult RunSecondTurnSequence(NativeTransition& transition) {
     return loaded;
   }
 
-  g_pSimMgr->economicTurn = 2;
-  g_pSimMgr->turnStateCode = kGamePhaseEndTurn;
-  g_pSimMgr->preferenceValues[8] = 0;
-  for (int techId = 3; techId < 0x1d; ++techId) {
-    g_pTechMgr->perTechUnlockFlag[techId] = 0;
-    g_pTechMgr->prioritySlots[techId] = 0;
-  }
+  PrepareTurnSequence();
 
   JsonObject operation;
   operation.Set("story_ids", storyIds.Release());
@@ -222,13 +231,7 @@ RuntimeActionResult RunConsecutiveTurnSequence(NativeTransition& transition) {
     return loaded;
   }
 
-  g_pSimMgr->economicTurn = 2;
-  g_pSimMgr->turnStateCode = kGamePhaseEndTurn;
-  g_pSimMgr->preferenceValues[8] = 0;
-  for (int techId = 3; techId < 0x1d; ++techId) {
-    g_pTechMgr->perTechUnlockFlag[techId] = 0;
-    g_pTechMgr->prioritySlots[techId] = 0;
-  }
+  PrepareTurnSequence();
 
   JsonObject operation;
   operation.Set("story_ids", storyIds.Release());
@@ -244,9 +247,7 @@ RuntimeActionResult RunConsecutiveTurnSequence(NativeTransition& transition) {
   JsonArray rngStates;
   JsonArray economicTurns;
   for (int turn = 0; turn < 12; ++turn) {
-    // A fifth idle audio poll may select a track before the Deal Book and
-    // consume an extra rand(). Keep the deliberate map-entry draw below.
-    g_randomAudioCuePollCounter = 0;
+    // Keep the poll count across turns. The fifth poll can consume a draw.
     int stepCount = 0;
     while (g_pSimMgr->turnStateCode != kGamePhaseCouncil && stepCount < 32) {
       g_pSimMgr->AdvanceGlobalTurnStateMachine();

@@ -170,6 +170,26 @@ RuntimeActionResult RunAidAllocation(NativeTransition& transition) {
   return transition.Finish();
 }
 
+RuntimeActionResult RunDiplomacyAllyScores(NativeTransition& transition) {
+  const int nation = 0;
+  const int target = 1;
+  const int secondary = 7;
+  JsonObject args;
+  args.Set("nation", nation);
+  args.Set("target", target);
+  args.Set("secondary", secondary);
+  RuntimeActionResult started = transition.Begin(args.Release());
+  if (!started.Succeeded()) {
+    return started;
+  }
+  TGreatPower* power = g_apNationStates[nation];
+  JsonObject scores;
+  scores.Set("army", power->GetArmyRatioWithAlly(target, secondary));
+  scores.Set("navy", power->GetNavyRatioWithAlly(target, secondary));
+  scores.Set("peace", power->GetPeaceThreat(target));
+  return transition.Finish(scores.Release());
+}
+
 RuntimeActionResult RunDiplomacyGrantEntry(NativeTransition& transition) {
   const short activeNationSlot = ActiveNationSlot();
   const short targetNationSlot = 0;

@@ -482,7 +482,7 @@ void TZone::OccupyBy(int nation) {
       } else {
         short tile = PickIngotTile();
         g_pGlobalMapState->SetMapTileStateByteAndNotifyObserver(
-            tile, kMapTileActionStateNationOrderFirst);
+            tile, player + kMapTileActionStateNationOrderFirst);
         g_pGlobalMapState->terrainStateTable[tile].tileActionOrdinal = -1;
       }
     }
@@ -573,25 +573,13 @@ int TZone::ScoreCoastalTile(short tileIndex, TZone* contextZone, Province* conte
     if (neighborTile != -1) {
       TTerrainStateRecord& neighborRecord = g_pGlobalMapState->terrainStateTable[neighborTile];
       if (neighborRecord.GetTerrainKind() == kStrategicTerrainWater) {
-        signed char neighborSubtype = neighborRecord.tileActionState;
-        if (neighborSubtype == kMapTileActionStateAnchor ||
-            neighborSubtype == kMapTileActionStateDockedFleet) {
-          TZone* portZone = TZone::FindPortZoneByTile(neighborTile);
-          if (portZone != contextZone) {
-            --score;
-          }
-        } else {
-          short cityStateLink = neighborRecord.cityRecordIndex;
-          Province* province = 0;
-          if (cityStateLink != -1) {
-            province = &g_pGlobalMapState->cityScoreTable[cityStateLink];
-          }
-          if (province == contextProvince) {
-            score += 0x64;
-          } else {
-            score -= 0xa;
-          }
+        if (g_pActiveMapOrderContext->GetZoneAt(neighborTile) != contextZone) {
+          --score;
         }
+      } else if (GetProvinceByTileIndex(neighborTile) == contextProvince) {
+        score += 100;
+      } else {
+        score -= 10;
       }
     }
   }

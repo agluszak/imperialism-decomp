@@ -52,6 +52,15 @@ fn city_yields_count_unique_resources_and_apply_gate_override_only_after_develop
     assert_eq!(yields[Cotton], 0);
     assert_eq!(yields[Coal], 6);
 
+    // Gates 2 and 4 distinguish the city gate table from the resource channel table.
+    game.map[home].development.extractive = DevelopmentLevel::new(1);
+    game.map[home].gate = 4;
+    let yields = calculate_city_resources(&game.map, home, nation, &university);
+    assert_eq!((yields[Cotton], yields[Coal]), (2, 2));
+    game.map[home].gate = 2;
+    let yields = calculate_city_resources(&game.map, home, nation, &university);
+    assert_eq!((yields[Cotton], yields[Coal]), (3, 6));
+
     game.map[home].development.extractive = DevelopmentLevel::ZERO;
     let yields = calculate_city_resources(&game.map, home, nation, &university);
     assert_eq!(yields[Cotton], 3);

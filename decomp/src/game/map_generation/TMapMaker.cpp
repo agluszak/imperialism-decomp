@@ -2464,7 +2464,7 @@ int TileRegionId(char* grid, int off) {
   if (off < 0) {
     return -1;
   }
-  return static_cast<unsigned char>(grid[off + 4]) - kRegionIdBias;
+  return static_cast<signed char>(grid[off + 4]) - kRegionIdBias;
 }
 
 } // namespace

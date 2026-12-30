@@ -1410,6 +1410,21 @@ fn interior_order_metrics_keep_retail_slots_and_big_endian_values() {
 fn retail_projection_preserves_minister_identity_and_direct_state() {
     let save = parse_fixture(RETAIL_FIXTURE);
     let state = save.game_state(game_context()).unwrap();
+    let exported = export_fixture(&save, &state);
+    assert_eq!(
+        &exported.simulation.game_setup.defense_minister_policy_ids[..6],
+        &save.simulation.game_setup.defense_minister_policy_ids[..6]
+    );
+    assert_eq!(
+        state
+            .nations()
+            .major(MajorNationId::new(2))
+            .auto
+            .as_ref()
+            .unwrap()
+            .defense_minister,
+        DefenseMinisterPersonality::Bully,
+    );
     assert_eq!(
         save.simulation.game_setup.foreign_minister_policy_ids,
         [1, 4, 2, 4, 3, 5, 3]

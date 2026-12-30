@@ -1721,18 +1721,24 @@ void TGreatPower::ImproveTradePolicyTo(NationSlot nationSlot) {
 
 // FUNCTION: IMPERIALISM 0x004dedf0
 void TGreatPower::AddNoticeFrom(short sourceNation, short actionCode) {
+  if (this == 0) {
+    return;
+  }
   DiplomacyProposalCodeStorage proposalCode = static_cast<DiplomacyProposalCodeStorage>(actionCode);
 
   if (diplomacyEligibility != 0) {
-    int packedCode = (static_cast<int>(static_cast<unsigned short>(sourceNation)) << 16) |
-                     static_cast<unsigned short>(actionCode);
-    turnEventQueue->Insert(&packedCode);
+    short notice[2] = {actionCode, sourceNation};
+    turnEventQueue->Insert(notice);
 
     NewsEvent payload;
-    payload.marker0 = 1;
-    payload.subjectNationMask = 1 << (static_cast<unsigned char>(this->nationSlot) & 0x1F);
-    payload.marker8 = 1;
-    payload.targetNationMask = 1 << (static_cast<unsigned char>(sourceNation) & 0x1F);
+    payload.storyId = actionCode;
+    if (actionCode <= 0x16) {
+      ++payload.storyId;
+    }
+    payload.parmKind[0] = 1;
+    payload.parmValue[0] = 1 << this->nationSlot;
+    payload.parmKind[1] = 1;
+    payload.parmValue[1] = 1 << sourceNation;
 
     bool immediateDispatch = IsRemote();
     if (!immediateDispatch) {
@@ -1742,7 +1748,6 @@ void TGreatPower::AddNoticeFrom(short sourceNation, short actionCode) {
     }
   }
 
-  TDiplomacyMgr* diplomacyState = g_pDiplomacyTurnStateManager;
   int nationSlot = this->nationSlot;
 
   if (proposalCode == kDiplomacyProposalPeaceTreaty &&
@@ -2521,9 +2526,9 @@ float TGreatPower::GetArmyRatioWithAlly(int targetNation, int secondarySlot) {
   float allySum = SumAlliedArmyScoreFactorsForScore(targetNation);
   float denominator = targetScore - allySum * (-0.25f);
   if (denominator == 0.0f) {
-    return selfScore;
+    return combinedScore;
   }
-  return selfScore / denominator;
+  return combinedScore / denominator;
 }
 
 // FUNCTION: IMPERIALISM 0x004e1170
@@ -2564,9 +2569,9 @@ float TGreatPower::GetNavyRatioWithAlly(int targetNation, int secondarySlot) {
   float allySum = SumAlliedNavyScoreFactorsForScore(targetNation);
   float denominator = targetScore - allySum * (-0.25f);
   if (denominator == 0.0f) {
-    return selfScore;
+    return combinedScore;
   }
-  return selfScore / denominator;
+  return combinedScore / denominator;
 }
 
 // FUNCTION: IMPERIALISM 0x004e1490
@@ -2786,10 +2791,10 @@ void TGreatPower::SelectAndQueueAdvisoryMapMissions(void) {}
 
 // FUNCTION: IMPERIALISM 0x004e1f40
 float TGreatPower::GetPeaceThreat(int targetNation) {
-  float alliedArmyForSelf = 0.0f;
-  float alliedNavyForSelf = 0.0f;
-  float alliedArmyForTarget = 0.0f;
-  float alliedNavyForTarget = 0.0f;
+  float enemyArmy = 0.0f;
+  float enemyNavy = 0.0f;
+  float targetEnemyArmy = 0.0f;
+  float targetEnemyNavy = 0.0f;
 
   int selfArmyScoreValue = static_cast<int>(GetMilitaryPower());
   if (selfArmyScoreValue <= 1) {
@@ -2805,42 +2810,38 @@ float TGreatPower::GetPeaceThreat(int targetNation) {
 
   int nationIndex = 0;
   while (nationIndex < kMajorNationCount) {
-    if (g_pDiplomacyTurnStateManager->AreAtWar(nationIndex, nationSlot) &&
+    if (g_pDiplomacyTurnStateManager->AreAtWar(nationSlot, nationIndex) &&
         g_pSimMgr->ReallyInTheGame(nationIndex) && nationIndex != targetNation) {
-      TGreatPower* allyState = g_apNationStates[nationIndex];
-      alliedArmyForSelf += allyState->GetMilitaryPower();
-      alliedNavyForSelf += allyState->GetTotalNavalForce();
+      TGreatPower* enemyState = g_apNationStates[nationIndex];
+      enemyArmy += enemyState->GetMilitaryPower();
+      enemyNavy += enemyState->GetTotalNavalForce();
     }
     ++nationIndex;
   }
 
   nationIndex = 0;
   while (nationIndex < kMajorNationCount) {
-    if (g_pDiplomacyTurnStateManager->AreAtWar(nationIndex, targetNation) &&
+    if (g_pDiplomacyTurnStateManager->AreAtWar(targetNation, nationIndex) &&
         g_pSimMgr->ReallyInTheGame(nationIndex) && nationIndex != nationSlot) {
-      TGreatPower* allyState = g_apNationStates[nationIndex];
-      alliedArmyForTarget += allyState->GetMilitaryPower();
-      alliedNavyForTarget += allyState->GetTotalNavalForce();
+      TGreatPower* enemyState = g_apNationStates[nationIndex];
+      targetEnemyArmy += enemyState->GetMilitaryPower();
+      targetEnemyNavy += enemyState->GetTotalNavalForce();
     }
     ++nationIndex;
   }
 
-  bool borderLinked =
-      g_pGlobalMapState->AreNationsBorderLinked(targetNation, static_cast<int>(nationSlot));
-
+  bool borderLinked = g_pGlobalMapState->AreNationsBorderLinked(nationSlot, targetNation);
   TGreatPower* targetState = g_apNationStates[targetNation];
   if (borderLinked != 0) {
     float targetArmyScore = targetState->GetMilitaryPower();
-    float numerator = selfArmyScore + alliedArmyForSelf * (-g_Compute_Advisory_Peer_LookupTable);
-    float denominator =
-        targetArmyScore + alliedArmyForTarget * (-g_Compute_Advisory_Peer_LookupTable);
+    float numerator = targetArmyScore - enemyArmy * g_Compute_Advisory_Peer_LookupTable;
+    float denominator = selfArmyScore - targetEnemyArmy * g_Compute_Advisory_Peer_LookupTable;
     return numerator / denominator;
   }
 
   float targetNavyScore = targetState->GetTotalNavalForce();
-  float numerator = selfNavyScore + alliedNavyForSelf * (-g_Compute_Advisory_Peer_LookupTable);
-  float denominator =
-      targetNavyScore + alliedNavyForTarget * (-g_Compute_Advisory_Peer_LookupTable);
+  float numerator = targetNavyScore - enemyNavy * g_Compute_Advisory_Peer_LookupTable;
+  float denominator = selfNavyScore - targetEnemyNavy * g_Compute_Advisory_Peer_LookupTable;
   return numerator / denominator;
 }
 

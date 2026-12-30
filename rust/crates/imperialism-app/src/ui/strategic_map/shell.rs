@@ -195,7 +195,10 @@ fn on_end_turn(
     turn: TurnResponse,
     preferences: Res<crate::ui::GamePreferences>,
 ) {
-    turn.answer(|game| game.finish_player_orders(preferences.turn_alerts_enabled()));
+    turn.answer(|game| {
+        game.set_turn_music_enabled(preferences.music_volume() != 0);
+        game.finish_player_orders(preferences.turn_alerts_enabled())
+    });
 }
 
 fn on_ocean_toggle(

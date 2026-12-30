@@ -28,11 +28,9 @@ enum InterNationEventKind {
 };
 
 struct NewsEvent {
-  int marker0;
-  int subjectNationMask;
-  int marker8;
-  int targetNationMask;
-  int reserved10[5];
+  int storyId;
+  int parmValue[4];
+  int parmKind[4];
 };
 
 struct InterNationNewsPayload {

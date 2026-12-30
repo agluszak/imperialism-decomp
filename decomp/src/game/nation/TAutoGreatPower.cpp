@@ -1404,8 +1404,8 @@ void TAutoGreatPower::AssessExpansion(void) {
 
     float missionScore = g_afNationOrderQueueDivergenceMirror[peerNation];
     if (g_pDiplomacyTurnStateManager->GetRelationship(nationSlot, peerNation) >= 100) {
-      maximumAdjustedMilitaryScore = static_cast<float>(
-          defenseMinister->GetStategicEscalationMultiplier(true) * militaryScore);
+      militaryScore = static_cast<float>(defenseMinister->GetStategicEscalationMultiplier(true) *
+                                         militaryScore);
       missionScore = static_cast<float>(defenseMinister->GetStategicEscalationMultiplier(false) *
                                         missionScore);
     }

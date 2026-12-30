@@ -1,4 +1,3 @@
-use crate::city::ship_stock_cap;
 use crate::*;
 use enum_map::{Enum, EnumMap};
 use indexmap::{IndexMap, IndexSet};
@@ -164,7 +163,9 @@ impl GameState {
                 break;
             }
         }
-        self.insert_ship(ship)
+        let id = self.insert_ship(ship);
+        self.occupy_new_ship_zone(id);
+        id
     }
 
     /// Retail `TAdmiral` construction and `NameThyself` duplicate retry.
@@ -402,69 +403,6 @@ impl GameState {
             .iter()
             .any(|&tile| self.map[tile].flags.contains(TileFlags::PORT))
     }
-
-    fn navy_zone_similarity_score(
-        &self,
-        zone: OceanZoneId,
-        matches: impl Fn(&ShipState) -> bool,
-    ) -> f32 {
-        let baselines =
-            crate::navy_orders::navy_category_baselines(&self.technology.industry_enabled_by_slot);
-        let mut vector = crate::navy_orders::NavyPriorityTable::default();
-        for ship in self
-            .ships
-            .values()
-            .filter(|ship| ship.location == zone && matches(ship))
-        {
-            let max_strength = ship_stock_cap(ship.ship_type);
-            if max_strength == 0 {
-                continue;
-            }
-            let scale = f32::from(ship.strength) / f32::from(max_strength);
-            vector[crate::navy_orders::NavyPriorityComponent::Resolve] +=
-                crate::navy_orders::ship_priority_contribution(
-                    ship,
-                    crate::navy_orders::NavyPriorityComponent::Resolve,
-                    &baselines,
-                ) as f32
-                    * scale;
-            vector[crate::navy_orders::NavyPriorityComponent::Strength] +=
-                crate::navy_orders::ship_priority_contribution(
-                    ship,
-                    crate::navy_orders::NavyPriorityComponent::Strength,
-                    &baselines,
-                ) as f32
-                    * scale;
-            vector[crate::navy_orders::NavyPriorityComponent::Descriptor] +=
-                crate::navy_orders::ship_priority_contribution(
-                    ship,
-                    crate::navy_orders::NavyPriorityComponent::Descriptor,
-                    &baselines,
-                ) as f32
-                    * scale;
-            vector[crate::navy_orders::NavyPriorityComponent::Industry] +=
-                crate::navy_orders::ship_priority_contribution(
-                    ship,
-                    crate::navy_orders::NavyPriorityComponent::Industry,
-                    &baselines,
-                ) as f32;
-        }
-        let sum: f32 = vector.values().sum();
-        #[allow(clippy::float_cmp)]
-        if sum == 0.0 {
-            return 0.0;
-        }
-        let mut accum = 0.0;
-        for component in crate::navy_orders::NavyPriorityComponent::ALL {
-            let mut diff =
-                vector[component] / sum - f32::from(NAVY_DISTRIBUTION_PROFILE[component]) * 0.01;
-            if diff <= 0.0 {
-                diff = -diff;
-            }
-            accum += diff;
-        }
-        (f64::from(sum) * (1.0 - f64::from(accum) * 0.5)) as f32
-    }
 }
 
 pub(crate) const PROVINCE_UNIT_ORDER_WEIGHT: f32 = 33.0;
@@ -517,9 +455,6 @@ pub(crate) const TACTICAL_COMPOSITION: TacticalCompositions = TacticalCompositio
     open_field: ActionClassWeights::new(26, 31, 20, 23, 0),
     fort_garrison: ActionClassWeights::new(40, 22, 0, 38, 0),
 };
-
-const NAVY_DISTRIBUTION_PROFILE: crate::navy_orders::NavyPriorityTable<i16> =
-    crate::navy_orders::NavyPriorityTable::from_array([40, 40, 20, 0]);
 
 /// Scaled `GetAttribute` values from `g_UnitTypeStatTable_0066EB88`.
 /// The seventh retail short is unused (divisor 0) and omitted.

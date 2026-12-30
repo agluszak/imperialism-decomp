@@ -69,8 +69,8 @@ mod turn_tail;
 mod units;
 
 pub use ai::{
-    AiCityOrderDemand, AiTargetState, AiTradeState, ForeignMinisterPersonality,
-    InteriorCivilianState, PendingDevelopmentAction,
+    AiCityOrderDemand, AiTargetState, AiTradeState, DefenseMinisterPersonality,
+    ForeignMinisterPersonality, InteriorCivilianState, PendingDevelopmentAction,
 };
 pub use army_orders::{
     ArmyAvailabilityChange, ArmyIdleOrderMode, ArmyMapCursorState, ArmyOrderIssue,

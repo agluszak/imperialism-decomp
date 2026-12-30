@@ -113,6 +113,7 @@ mod tests {
                         "phase": PhaseCode::QUARTER_GATE, "turn_flow_status_flags": 0,
                         "quarter_gate_by_decade": SCHEDULE, "difficulty": "normal",
                         "active_nation": 0, "last_turn_alert_tick": 0,
+                        "music_poll_count": 0, "music_muted": false,
                     },
                     "unit_ids": 0, "rng": { "crt_rand": crt, "map_generation": 2, "zone_status": 3 },
                     "news": NewsState::default(), "pending": PendingWorkState::default(),

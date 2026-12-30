@@ -62,8 +62,8 @@ void TFocusAnimation::DrawNextFrame(POINT* unusedOffset) {
 void TFocusAnimation::ClipAndPaste() {
   TQuickDrawSurfaceContext* srcContext = g_pUiAnimator->renderSurfaceContext;
 
-  CPoint ownerPoint(screenRect.left, screenRect.top);
-  CPoint quickDrawPoint = ownerView->ViewToQDPt(&ownerPoint);
+  CPoint quickDrawPoint(screenRect.left, screenRect.top);
+  ownerView->TranslatePointToParentChain4E(&quickDrawPoint);
 
   int width = screenRect.right - screenRect.left;
   int height = screenRect.bottom - screenRect.top;

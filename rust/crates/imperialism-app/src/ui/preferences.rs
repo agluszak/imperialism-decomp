@@ -435,8 +435,8 @@ fn on_preferences_activate(
     directory: Res<SaveDirectory>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
-    // `TGamePreferencesPicture::DoEvent` writes `preferenceValues[row] = IsOn`
-    // for each present opta+row checkbox, then overwrites [3]/[2] from the sliders.
+    // TGamePreferencesPicture writes each checkbox to its mapped preference
+    // slot, then takes the two volume values from the sliders.
     for &(entity, slot) in &view.checkboxes {
         prefs.values[slot] = i16::from(checked.contains(entity));
     }
