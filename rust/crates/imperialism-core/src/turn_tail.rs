@@ -156,14 +156,6 @@ impl GameState {
     /// Turn-machine case `0x19`.
     pub fn do_elimination_phase(&mut self) -> EliminationOutcome {
         self.turn.phase = PhaseCode::CITY_AND_TRANSPORT;
-        let mut outcome = EliminationOutcome::Continue;
-        if matches!(
-            self.status_of(self.turn.active_nation),
-            CountryStatus::ProtectorateOf(_)
-        ) {
-            outcome = EliminationOutcome::PlayerEliminated;
-        }
-
         for major in MajorNationId::all() {
             if self.nations.owned_region_count(major.nation()) == Some(0) {
                 self.notify_nation_eliminated(major.nation());
@@ -176,14 +168,14 @@ impl GameState {
             }
         }
 
-        if outcome != EliminationOutcome::Continue {
-            return outcome;
+        if !self.event_eligible(self.turn.active_nation) {
+            return EliminationOutcome::PlayerEliminated;
         }
 
         let eligible = MajorNationId::all()
             .filter(|&nation| self.event_eligible(nation.nation()))
             .count();
-        if eligible == 1 && self.event_eligible(self.turn.active_nation) {
+        if eligible == 1 {
             EliminationOutcome::Victory
         } else {
             EliminationOutcome::Continue
@@ -673,6 +665,51 @@ mod tests {
         assert_eq!(state.do_diplomacy(), DiplomacyPhaseResult::Resolved);
         assert_eq!(state.nations.major(player).common.treasury, 9_000);
         assert_eq!(state.nations.major(player).economy.grant_total_cost, 3_000);
+    }
+
+    #[test]
+    fn losing_the_last_player_province_ends_the_session_before_city_processing() {
+        let mut state = game_state();
+        state
+            .nations
+            .append_owned_region_during_construction(NationId::new(1), ProvinceId::new(0));
+        state.turn.phase = PhaseCode::ELIMINATION;
+        assert_eq!(state.advance_turn(), TurnStop::PlayerEliminated);
+        assert!(!state.nations.major_is_present(MajorNationId::new(0)));
+        assert_eq!(state.close_opening_cinematic(), TurnStop::SessionEnded);
+    }
+
+    #[test]
+    fn diplomacy_rejects_an_eliminated_power() {
+        let mut state = game_state();
+        let player = MajorNationId::new(0);
+        let eliminated = NationId::new(1);
+        for id in [player.nation(), NationId::new(2)] {
+            state
+                .nations
+                .append_owned_region_during_construction(id, ProvinceId::new(u16::from(id.get())));
+        }
+        assert_eq!(state.do_elimination_phase(), EliminationOutcome::Continue);
+        assert!(!state.player_diplomacy_map_action_is_valid(
+            player,
+            eliminated,
+            DiplomacyMapAction::InspectNation,
+        ));
+        let rejected =
+            PlayerDiplomacyOrderResult::Rejected(PlayerDiplomacyRejection::TargetIsNotIndependent);
+        assert_eq!(
+            state.toggle_player_diplomacy_policy(
+                player,
+                eliminated,
+                DiplomacyPolicy::DeclareWar,
+                false
+            ),
+            rejected
+        );
+        assert_eq!(
+            state.toggle_player_colony_boycott(player, eliminated),
+            rejected
+        );
     }
 
     #[test]

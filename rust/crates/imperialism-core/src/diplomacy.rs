@@ -705,6 +705,11 @@ impl GameState {
         if source.nation() == target {
             return PlayerDiplomacyOrderResult::SelectedNation;
         }
+        if self.nation(target).is_none() {
+            return PlayerDiplomacyOrderResult::Rejected(
+                PlayerDiplomacyRejection::TargetIsNotIndependent,
+            );
+        }
         if self.owner_slot(target) == source.nation() {
             return PlayerDiplomacyOrderResult::Applied;
         }
@@ -757,14 +762,14 @@ impl GameState {
         action: DiplomacyMapAction,
     ) -> Result<(), PlayerDiplomacyRejection> {
         let source_nation = source.nation();
-        match self.status_of(target) {
-            CountryStatus::ColonyOf(_) => {
+        match self.nations.country_status(target) {
+            Some(CountryStatus::ColonyOf(_)) => {
                 return Err(PlayerDiplomacyRejection::TargetIsColony);
             }
-            CountryStatus::ProtectorateOf(_) => {
+            Some(CountryStatus::ProtectorateOf(_)) | None => {
                 return Err(PlayerDiplomacyRejection::TargetIsNotIndependent);
             }
-            CountryStatus::Independent => {}
+            Some(CountryStatus::Independent) => {}
         }
 
         let mission = self.diplomacy.mission_levels[source_nation][target];

@@ -247,7 +247,32 @@ impl GameState {
         self.set_city_order_quantity(nation, CityOrderId::PopulationGrowth, 0);
     }
 
-    pub(crate) fn process_ai_ship_orders(&mut self, nation: MajorNationId) {
+    pub(crate) fn process_ai_city_orders(&mut self, nation: MajorNationId) {
+        let recruitment_allowed = self.nations.city(nation).population.count >= 7;
+        if !recruitment_allowed {
+            let demand = &mut self.nations.majors[&nation]
+                .economy
+                .interior_civilian
+                .city_order_demand
+                .population_growth;
+            if *demand == 0 {
+                *demand = 2;
+            }
+        }
+
+        let treasury_threshold = if self.turn.scenario_map.is_none() {
+            [-20_000, -40_000, -60_000, -80_000, -100_000]
+                [usize::from(self.turn.difficulty.retail())]
+        } else {
+            -80_000
+        };
+        if self.nations.majors[&nation].common.treasury < treasury_threshold {
+            return;
+        }
+
+        if recruitment_allowed {
+            self.process_ai_civilian_recruitment(nation);
+        }
         let reserved_arms = {
             let interior = self.nations.majors[&nation]
                 .economy
@@ -275,6 +300,11 @@ impl GameState {
             self.nations.majors[&nation].economy.pending_ship = None;
         }
 
+        // ProcessCityOrders drains one-shot development requests from year five.
+        if self.turn.economic_turn / 4 > 3 {
+            self.process_ai_development_requests(nation, recruitment_allowed);
+        }
+
         for slot in (0..enum_map::enum_len::<ShipOrderSlot>()).map(ShipOrderSlot::from_usize) {
             let requested = self.nations.majors[&nation]
                 .economy
@@ -284,77 +314,208 @@ impl GameState {
             if requested == 0 {
                 continue;
             }
-            let ship_type = self.nations.city(nation).orders.ships[slot].ship_type;
-            let costs = ship_order_costs(ship_type);
-            for (resource, amount) in costs.iter() {
-                if amount != 0 {
-                    self.request_ai_resource(
-                        nation,
-                        resource,
-                        amount * requested,
-                        AiResourcePolicy::FOR_PRODUCTION,
-                    );
-                }
-            }
-            let accepted = requested.min(
-                self.city_order_limit(nation, CityOrderId::Ship(slot))
-                    .maximum,
-            );
-            if accepted < requested {
-                let reserved = costs
-                    .arms
-                    .min(self.nations.city(nation).stockpile[ResourceKind::Arms]);
-                self.nations
-                    .city_mut(nation)
-                    .adjust_stock(ResourceKind::Arms, -reserved);
-                self.nations.majors[&nation]
-                    .economy
-                    .interior_civilian
-                    .temporarily_reserved_ship_arms += reserved;
-            }
-            assert_eq!(
-                self.set_city_order_quantity(nation, CityOrderId::Ship(slot), accepted),
-                CityOrderUpdate::Applied
-            );
-            self.nations.majors[&nation]
+            let accepted = self.issue_ai_ship_order(nation, slot, requested);
+            self.nations
+                .major_mut(nation)
                 .economy
                 .interior_civilian
                 .city_order_demand
                 .ships[slot] -= accepted;
         }
+        if recruitment_allowed {
+            for category in (0..enum_map::enum_len::<MilitaryRecruitmentCategory>())
+                .map(MilitaryRecruitmentCategory::from_usize)
+            {
+                let requested = self
+                    .nations
+                    .major(nation)
+                    .economy
+                    .interior_civilian
+                    .city_order_demand
+                    .military_recruitment[category];
+                if requested > 0 {
+                    let accepted = self.issue_ai_military_order(nation, category, requested);
+                    self.nations
+                        .major_mut(nation)
+                        .economy
+                        .interior_civilian
+                        .city_order_demand
+                        .military_recruitment[category] -= accepted;
+                }
+            }
+        }
     }
 
-    pub(crate) fn process_ai_pending_civilian_recruitment(&mut self, nation: MajorNationId) {
-        let recruitment_allowed = self.nations.city(nation).population.count >= 7;
-        if !recruitment_allowed {
-            let demand = &mut self.nations.majors[&nation]
+    fn process_ai_development_requests(
+        &mut self,
+        nation: MajorNationId,
+        recruitment_allowed: bool,
+    ) {
+        let requests = std::mem::take(
+            &mut self
+                .nations
+                .major_mut(nation)
                 .economy
                 .interior_civilian
-                .city_order_demand
-                .population_growth;
-            if *demand == 0 {
-                *demand = 2;
+                .pending_development_actions,
+        );
+        for request in requests {
+            match request {
+                PendingDevelopmentAction::LandUnit { unit_type } => {
+                    if self.attempt_ai_unit_upgrade(nation, unit_type) || !recruitment_allowed {
+                        continue;
+                    }
+                    let row = self
+                        .nations
+                        .city(nation)
+                        .orders
+                        .military_recruitment
+                        .iter()
+                        .find_map(|(category, order)| {
+                            (order.unit_kind == unit_type).then_some(category)
+                        });
+                    if let Some(category) = row {
+                        self.issue_ai_military_order(nation, category, 1);
+                        self.nations
+                            .major_mut(nation)
+                            .economy
+                            .interior_civilian
+                            .city_order_demand
+                            .military_recruitment[category] = 0;
+                    }
+                }
+                PendingDevelopmentAction::Industry { slot } => {
+                    // IndustryOrder queues the ship type in the industry capability slot.
+                    let row =
+                        self.nations
+                            .city(nation)
+                            .orders
+                            .ships
+                            .iter()
+                            .find_map(|(row, order)| {
+                                (order.ship_type.retail() == slot.retail()).then_some(row)
+                            });
+                    if let Some(row) = row {
+                        self.issue_ai_ship_order(nation, row, 1);
+                        self.nations
+                            .major_mut(nation)
+                            .economy
+                            .interior_civilian
+                            .city_order_demand
+                            .ships[row] = 0;
+                    }
+                }
             }
-            return;
         }
+    }
 
-        let treasury_threshold = if self.turn.scenario_map.is_none() {
-            [-20_000, -40_000, -60_000, -80_000, -100_000]
-                [usize::from(self.turn.difficulty.retail())]
-        } else {
-            -80_000
+    fn attempt_ai_unit_upgrade(
+        &mut self,
+        nation: MajorNationId,
+        requested: MilitaryUnitKind,
+    ) -> bool {
+        use crate::tactical_tables::AI_CLASS;
+        // g_cityActionCapabilityGroupBySlot uses the same five families as combat scoring.
+        let mut fallback = None;
+        let mut exact = None;
+        for (&id, unit) in &self.military_units {
+            if unit.nation() != nation.nation() {
+                continue;
+            }
+            let Some(upgrade) = self.upgrade_type(nation, unit.unit_type()) else {
+                continue;
+            };
+            if upgrade == requested {
+                exact = Some((id, upgrade));
+                break;
+            }
+            if fallback.is_none()
+                && AI_CLASS[requested] != TacticalCombatClass::Support
+                && !unit.unit_type().is_militia_category()
+                && AI_CLASS[unit.unit_type()] == AI_CLASS[requested]
+            {
+                fallback = Some((id, upgrade));
+            }
+        }
+        let Some((id, candidate)) = exact.or(fallback) else {
+            return false;
         };
-        if self.nations.majors[&nation].common.treasury < treasury_threshold {
-            return;
+        if self.upgrade_military_unit(nation, id) {
+            return true;
         }
+        let (arms, _, fuel) = crate::technology::upgrade_resource_costs(candidate);
+        self.request_ai_resource(
+            nation,
+            ResourceKind::Arms,
+            arms,
+            AiResourcePolicy::FOR_PRODUCTION,
+        );
+        self.request_ai_resource(
+            nation,
+            ResourceKind::Fuel,
+            fuel,
+            AiResourcePolicy::FOR_PRODUCTION,
+        );
+        false
+    }
 
+    fn issue_ai_ship_order(
+        &mut self,
+        nation: MajorNationId,
+        slot: ShipOrderSlot,
+        requested: i16,
+    ) -> i16 {
+        let ship_type = self.nations.city(nation).orders.ships[slot].ship_type;
+        let costs = ship_order_costs(ship_type);
+        // UpdateProductionMetrics requests materials in resource order, which
+        // determines what is transported if the wagons fill up.
+        let mut materials = costs.iter();
+        materials.sort_unstable_by_key(|(resource, _)| resource.retail());
+        for (resource, amount) in materials {
+            if amount != 0 {
+                self.request_ai_resource(
+                    nation,
+                    resource,
+                    amount * requested,
+                    AiResourcePolicy::FOR_PRODUCTION,
+                );
+            }
+        }
+        let accepted = requested.min(
+            self.city_order_limit(nation, CityOrderId::Ship(slot))
+                .maximum,
+        );
+        if accepted < requested {
+            let reserved = costs
+                .arms
+                .min(self.nations.city(nation).stockpile[ResourceKind::Arms]);
+            self.nations
+                .city_mut(nation)
+                .adjust_stock(ResourceKind::Arms, -reserved);
+            self.nations.majors[&nation]
+                .economy
+                .interior_civilian
+                .temporarily_reserved_ship_arms += reserved;
+        }
+        // Reserving arms can invalidate the earlier limit. Retail still deducts
+        // the capped quantity from demand if the shipyard rejects the order.
+        self.set_city_order_quantity(nation, CityOrderId::Ship(slot), accepted);
+        accepted
+    }
+
+    fn process_ai_civilian_recruitment(&mut self, nation: MajorNationId) {
         if let Some(kind) = self.nations.majors[&nation]
             .economy
             .interior_civilian
             .pending_recruitment
             .take()
         {
-            self.issue_ai_civilian_recruitment(nation, kind, 1);
+            self.issue_ai_recruitment(
+                nation,
+                CityOrderId::CivilianRecruit(kind),
+                civilian_recruitment_spec(kind),
+                1,
+            );
         }
         for kind in (0..CivilianUnitKind::LENGTH).map(CivilianUnitKind::from_usize) {
             let requested = self.nations.majors[&nation]
@@ -365,7 +526,12 @@ impl GameState {
             if requested == 0 {
                 continue;
             }
-            let accepted = self.issue_ai_civilian_recruitment(nation, kind, requested);
+            let accepted = self.issue_ai_recruitment(
+                nation,
+                CityOrderId::CivilianRecruit(kind),
+                civilian_recruitment_spec(kind),
+                requested,
+            );
             self.nations.majors[&nation]
                 .economy
                 .interior_civilian
@@ -374,25 +540,52 @@ impl GameState {
         }
     }
 
-    fn issue_ai_civilian_recruitment(
+    fn issue_ai_military_order(
         &mut self,
         nation: MajorNationId,
-        kind: CivilianUnitKind,
+        category: MilitaryRecruitmentCategory,
         requested: i16,
     ) -> i16 {
-        let spec = civilian_recruitment_spec(kind);
-        self.request_ai_resource(
+        let kind = self.nations.city(nation).orders.military_recruitment[category].unit_kind;
+        let spec = military_recruitment_spec(kind).expect("armory slot has a recruitment recipe");
+        self.issue_ai_recruitment(
             nation,
-            spec.primary.resource,
-            spec.primary.per_unit() * requested,
-            AiResourcePolicy::FOR_PRODUCTION,
-        );
-        let accepted = requested.min(
-            self.city_order_limit(nation, CityOrderId::CivilianRecruit(kind))
-                .maximum,
-        );
+            CityOrderId::MilitaryRecruit(category),
+            spec,
+            requested,
+        )
+    }
+
+    fn issue_ai_recruitment(
+        &mut self,
+        nation: MajorNationId,
+        order: CityOrderId,
+        spec: RecruitmentOrderSpec,
+        requested: i16,
+    ) -> i16 {
+        // Order sheets are processed in resource order. Horses and fuel precede arms.
+        for cost in spec.secondary.into_iter().chain([spec.primary]) {
+            self.request_ai_resource(
+                nation,
+                cost.resource,
+                cost.per_unit() * requested,
+                AiResourcePolicy::FOR_PRODUCTION,
+            );
+        }
+        let major = self.nations.major_mut(nation);
+        let workers = major.city.population.baseline_labor;
+        let demand = &mut major.economy.interior_civilian.city_order_demand;
+        let (available, shortfall) = match spec.workforce {
+            SkillBand::Low => (workers.low, &mut demand.population_growth),
+            SkillBand::Medium => (workers.medium, &mut demand.training[TrainingLevel::Medium]),
+            SkillBand::High => (workers.high, &mut demand.training[TrainingLevel::High]),
+        };
+        if requested > available {
+            *shortfall = requested - available;
+        }
+        let accepted = requested.min(self.city_order_limit(nation, order).maximum);
         assert_eq!(
-            self.set_city_order_quantity(nation, CityOrderId::CivilianRecruit(kind), accepted),
+            self.set_city_order_quantity(nation, order, accepted),
             CityOrderUpdate::Applied
         );
         accepted
@@ -738,6 +931,9 @@ impl GameState {
         for output in finishing_order {
             self.issue_ai_item_order(nation, output);
         }
+        if self.technology.researched(nation, Technology::OilDrilling) {
+            self.issue_ai_item_order(nation, ManufacturedItem::Fuel);
+        }
         let support_ready = low_skill_shortfall > 0
             && self.nations.majors[&nation]
                 .economy
@@ -863,10 +1059,14 @@ impl GameState {
                 .interior_civilian
                 .deferred_labor_shortfall += labor_shortfall;
         }
-        assert_eq!(
-            self.set_city_order_quantity(nation, CityOrderId::Item(output), accepted),
-            CityOrderUpdate::Applied
-        );
+        // The previous arms allocation can exceed this season's metal output.
+        // TItemOrder rejects negative quantities, but the minister still clears the metric.
+        if accepted >= 0 {
+            assert_eq!(
+                self.set_city_order_quantity(nation, CityOrderId::Item(output), accepted),
+                CityOrderUpdate::Applied
+            );
+        }
         let metric = &mut self.nations.majors[&nation]
             .economy
             .interior_civilian
@@ -937,6 +1137,15 @@ impl GameState {
                     AiResourcePolicy::FILL_SPARE_CAPACITY,
                 );
             }
+        }
+
+        // FillRemainingCapacity returns unused power in whole units of fuel.
+        let city = self.nations.city(nation);
+        let spare_fuel = city.population.strength.min(city.power_available) / 6;
+        if spare_fuel > 0 {
+            let order = CityOrderId::PowerPlant;
+            let quantity = self.city_order_quantity(nation, order) - spare_fuel * 6;
+            self.set_city_order_quantity(nation, order, quantity);
         }
     }
 

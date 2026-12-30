@@ -556,6 +556,37 @@ fn declaring_war_on_an_independent_minor_stops_for_the_favorite_human() {
 }
 
 #[test]
+fn ai_development_grants_wrap_before_checking_for_an_embassy() {
+    for level in [
+        DiplomaticMissionLevel::Embassy,
+        DiplomaticMissionLevel::TradeConsulate,
+    ] {
+        let mut state = game_state();
+        let source = major(1);
+        let target = nation(7);
+        state.nations.majors[&source] = computer_major();
+        state
+            .nations
+            .minors
+            .insert(MinorNationId::new(7), independent_minor(7));
+        let power = state.nations.major_mut(source);
+        power.common.treasury = 30_000;
+        power.economy.development_grant_by_nation[target] = 30_000;
+        state.diplomacy.mission_levels[source.nation()][target] = level;
+        state.diplomacy.standings[source.nation()][target] = 100;
+
+        state.do_development_grants(source);
+
+        let economy = &state.nations.major(source).economy;
+        assert_eq!(economy.development_grant_by_nation[target], -25_536);
+        assert_eq!(
+            state.diplomacy.mission_levels[source.nation()][target],
+            level
+        );
+    }
+}
+
+#[test]
 fn ai_posts_a_non_aggression_pact_to_a_peaceful_embassy_minor() {
     let mut state = game_state();
     state.nations.majors[&major(1)] = computer_major();

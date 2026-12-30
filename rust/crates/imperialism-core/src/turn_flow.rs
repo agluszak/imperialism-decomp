@@ -232,7 +232,7 @@ pub enum TurnStop {
     DecadeCinematic,
     /// Follow-up after the vote/win/lose movies (`kTurnEventCouncilOfGovernors` 0x07e0).
     CouncilOfGovernors,
-    /// The player became a protectorate or lost the council vote.
+    /// The player lost their last province, became a protectorate, or lost the council vote.
     PlayerEliminated,
     /// The player is the last great power or has won the council vote.
     Victory,
