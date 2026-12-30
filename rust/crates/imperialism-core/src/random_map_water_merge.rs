@@ -292,11 +292,11 @@ fn merge_regions(regions: &mut [i32], geometry: MapGeometry) -> WaterMergeResult
     }
 }
 
-fn water_region_id(tile: &GeneratedTerrainTileScratch) -> i32 {
+pub(crate) fn water_region_id(tile: &GeneratedTerrainTileScratch) -> i32 {
     if tile.terrain_kind != TerrainKind::Water {
         return -1;
     }
-    i32::from(tile.owner_nation as u8) - SEA_OWNER_BIAS
+    i32::from(tile.owner_nation) - SEA_OWNER_BIAS
 }
 
 fn region_at_tile(regions: &[i32], tile_index: i32) -> i32 {
@@ -612,6 +612,15 @@ mod tests {
             owner_nation: owner,
             gate_flag: -1,
             province_index: 0,
+        }
+    }
+
+    #[test]
+    fn water_region_ids_sign_extend_the_owner_byte_before_removing_the_bias() {
+        let mut tile = water_tile(0);
+        for (owner, region) in [(23, 0), (127, 104), (-128, -151), (-1, -24)] {
+            tile.owner_nation = owner;
+            assert_eq!(water_region_id(&tile), region);
         }
     }
 

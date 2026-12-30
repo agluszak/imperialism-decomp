@@ -118,9 +118,46 @@ impl GameState {
         if total == 0.0 {
             total = 100.0;
         }
-        if let Some(navy) = self.missions[&mission].data.navy_mut() {
-            navy.required_equipage_bits = navy_required_from_profile(NAVY_CONTROL_PROFILE, total);
+        let mut required = navy_required_from_profile(NAVY_CONTROL_PROFILE, total);
+        if let MissionData::BlockadePort { port_zone, .. } = self.missions[&mission].data {
+            let threat = (self.port_defense_score(nation, port_zone) * 0.5).max(10.0);
+            let floor = navy_required_from_profile(NAVY_ESCORT_PROFILE, threat);
+            for (value, minimum) in required.iter_mut().zip(floor) {
+                if f32::from_bits(*value) < f32::from_bits(minimum) {
+                    *value = minimum;
+                }
+            }
         }
+        if let Some(navy) = self.missions[&mission].data.navy_mut() {
+            navy.required_equipage_bits = required;
+        }
+    }
+
+    /// `TNavyMission::ScorePortDefense` counts the owner's intact ships in any port.
+    fn port_defense_score(&self, nation: NationId, port_zone: OceanZoneId) -> f32 {
+        let Some(ZoneKind::PortZone(port)) = self.ocean.zones.get(usize::from(port_zone.get()))
+        else {
+            return 0.0;
+        };
+        let Some(owner) = self.map[port.port_tile]
+            .owner_nation
+            .and_then(TileOwnerTag::nation)
+        else {
+            return 0.0;
+        };
+        if MajorNationId::from_nation(owner).is_none()
+            && !MajorNationId::all().any(|peer| {
+                self.nations.major_is_present(peer) && self.at_war(nation, peer.nation())
+            })
+        {
+            return 0.0;
+        }
+        let vector = self.navy_vector(|ship| {
+            ship.nation == owner
+                && self.is_port_zone(ship.location)
+                && ship.strength >= ship_stock_cap(ship.ship_type)
+        });
+        Self::navy_profile_similarity(vector, NAVY_ESCORT_PROFILE)
     }
 
     fn write_escort_needs(&mut self, mission: MissionId) {
@@ -290,9 +327,32 @@ impl GameState {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::zone;
+    use super::super::tests::{frigate, zone};
     use super::*;
     use crate::test_support::game_state;
+
+    #[test]
+    fn port_defense_excludes_damaged_ships_and_ships_at_sea() {
+        let mut state = game_state();
+        let owner = NationId::new(1);
+        let port = OceanZoneId::new(0);
+        let sea = OceanZoneId::new(1);
+        let tile = TileId::new(300);
+        state.map[tile].owner_nation = Some(TileOwnerTag::from_nation(owner));
+        state.ocean.zones = vec![
+            ZoneKind::PortZone(PortZone {
+                zone: zone(vec![sea]),
+                port_tile: tile,
+            }),
+            ZoneKind::Zone(zone(vec![port])),
+        ];
+        state.insert_ship(frigate(owner, port, NavalAggression::Cautious));
+        state.insert_ship(frigate(owner, sea, NavalAggression::Cautious));
+        let damaged = state.insert_ship(frigate(owner, port, NavalAggression::Cautious));
+        state.ships[&damaged].strength -= 1;
+        assert_eq!(state.port_defense_score(NationId::new(0), port), 176.6);
+    }
+
     #[test]
     fn reassess_advances_navy_state_when_assigned_ships_are_on_the_target() {
         let mut state = game_state();

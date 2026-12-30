@@ -337,7 +337,6 @@ impl GameState {
                 experience: 0,
                 selection: ShipSelection::Available,
             });
-            self.refresh_zone_focus(location, nation_id);
             Some(ship)
         } else {
             None

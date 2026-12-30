@@ -163,7 +163,9 @@ impl GameState {
                 break;
             }
         }
-        self.insert_ship(ship)
+        let id = self.insert_ship(ship);
+        self.occupy_new_ship_zone(id);
+        id
     }
 
     /// Retail `TAdmiral` construction and `NameThyself` duplicate retry.

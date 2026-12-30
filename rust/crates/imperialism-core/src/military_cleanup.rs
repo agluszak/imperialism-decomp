@@ -5,7 +5,7 @@ use crate::military::{
 };
 use crate::navy_orders::{
     NAVY_DESCRIPTORS, NavyPriorityComponent, NavyPriorityTable, accumulate_ship_categories,
-    navy_category_baselines, ship_priority_contribution, ship_turn_distance,
+    navy_category_baselines, ship_turn_distance,
 };
 use crate::*;
 
@@ -193,10 +193,7 @@ impl GameState {
                 if ship.nation != nation.nation() {
                     continue;
                 }
-                for component in NavyPriorityComponent::ALL {
-                    category[component] +=
-                        ship_priority_contribution(ship, component, &baselines) as f32;
-                }
+                accumulate_ship_categories(ship, &mut category, &baselines, 1.0);
             }
             metrics.queue_divergence[slot] = queue_divergence(category);
 
@@ -1571,6 +1568,22 @@ mod tests {
             held: false,
             marker: 0,
         }
+    }
+
+    #[test]
+    fn damaged_ships_supply_industry_but_have_zero_fighting_strength() {
+        let mut state = game_state();
+        let mut damaged = ship(0, ShipSelection::Available);
+        damaged.ship_type = ShipType::ShipOfTheLine;
+        damaged.strength = 1600;
+        let id = state.insert_ship(damaged);
+        let mut mission = control_sea_mission(NationId::new(0));
+        mission.data.navy_mut().unwrap().ships.insert(id, true);
+        let mut pools = [0; 9];
+        accumulate_development_lack(&state, &mission, &mut pools);
+        assert_eq!(pools, [0, 0, 0, 0, 0, 0, 0, 0, -125]);
+        let metrics = state.recompute_nation_order_priority_metrics();
+        assert_eq!(metrics.queue_divergence[0], 0.0);
     }
 
     #[test]

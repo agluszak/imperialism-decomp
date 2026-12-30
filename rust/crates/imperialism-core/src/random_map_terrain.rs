@@ -486,8 +486,8 @@ fn generate_random_map_impl(
             water_merge.region_count,
             tiles
                 .iter()
-                .filter(|tile| tile.terrain_kind == WATER)
-                .map(|tile| i32::from(tile.owner_nation as u8) - 0x17)
+                .map(crate::random_map_water_merge::water_region_id)
+                .filter(|&region| region >= 0)
                 .max()
                 .unwrap_or(-1)
                 + 1

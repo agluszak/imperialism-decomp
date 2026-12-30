@@ -469,10 +469,6 @@ pub(super) mod tests {
     #[test]
     fn damaged_ship_contributes_only_distance_weighted_industry() {
         let mut state = game_state();
-        state.technology.industry_enabled_by_slot = IndustryCapabilityTable::from_array([
-            true, true, true, true, true, false, false, false, false, false, false, false, false,
-            false,
-        ]);
         let zone = OceanZoneId::new(0);
         let id = state.insert_ship(frigate(NationId::new(0), zone, NavalAggression::Cautious));
         assert_eq!(state.navy_zone_similarity_score(zone, |_| true), 153.4);

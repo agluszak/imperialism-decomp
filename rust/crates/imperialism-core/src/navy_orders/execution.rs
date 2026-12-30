@@ -447,6 +447,61 @@ impl GameState {
         self.update_naval_occupants();
     }
 
+    /// `TZone::OccupyBy` handles a newly created ship before the next fleet rebuild.
+    pub(crate) fn occupy_new_ship_zone(&mut self, id: ShipId) {
+        let ship = &self.ships[&id];
+        let (zone, nation) = (ship.location, ship.nation);
+        let player = self.turn.active_nation;
+        self.refresh_zone_focus(zone, player);
+        let Some(area) = self.ocean.zones.get(usize::from(zone.get())) else {
+            return;
+        };
+        let Some(center) = area.zone().target_tile else {
+            return;
+        };
+        let mut occupants = 0u32;
+        for (&other, ship) in &self.ships {
+            if other != id && ship.location == zone {
+                occupants |= 1 << ship.nation.get();
+            }
+        }
+        if occupants & (1 << nation.get()) != 0 {
+            return;
+        }
+        if nation == player {
+            self.mark_foreign_fleets(center, occupants);
+        } else if self.player_sees_zone(zone, occupants) {
+            // The arrival path uses the player's slot, even for an incoming foreign fleet.
+            self.place_fleet_marker(center, player.get());
+        }
+    }
+
+    fn player_sees_zone(&self, zone: OceanZoneId, occupants: u32) -> bool {
+        let player = self.turn.active_nation;
+        occupants & (1 << player.get()) != 0
+            || self
+                .zone(zone)
+                .secondary_neighbors
+                .iter()
+                .any(|&province| self.map.provinces[province].owner() == Some(player))
+    }
+
+    fn mark_foreign_fleets(&mut self, center: TileId, occupants: u32) {
+        for offset in 1..MajorNationId::COUNT {
+            let slot = (self.turn.active_nation.get() + offset) % MajorNationId::COUNT;
+            if occupants & (1 << slot) != 0 {
+                self.place_fleet_marker(center, slot);
+            }
+        }
+    }
+
+    fn place_fleet_marker(&mut self, center: TileId, slot: u8) {
+        if let Some(tile) = self.fleet_marker_tile(center) {
+            self.map[tile].action = TileAction::try_from_retail(7 + i16::from(slot));
+            self.map[tile].invasion_force_index = None;
+        }
+    }
+
     /// `TOcean::UpdateOccupants` rebuilds fleet markers after movement and losses.
     fn update_naval_occupants(&mut self) {
         let player = self.turn.active_nation;
@@ -466,27 +521,10 @@ impl GameState {
         }
         for (index, mask) in occupants.into_iter().enumerate().rev() {
             let zone = OceanZoneId::new(index as u16);
-            let area = self.zone(zone);
-            if mask & (1 << player.get()) == 0
-                && !area
-                    .secondary_neighbors
-                    .iter()
-                    .any(|&province| self.map.provinces[province].owner() == Some(player))
-            {
-                continue;
-            }
-            let center = area.target_tile;
-            self.refresh_zone_focus(zone, player);
-            let Some(center) = center else {
-                continue;
-            };
-            for offset in 1..MajorNationId::COUNT {
-                let slot = (player.get() + offset) % MajorNationId::COUNT;
-                if mask & (1 << slot) != 0
-                    && let Some(tile) = self.fleet_marker_tile(center)
-                {
-                    self.map[tile].action = TileAction::try_from_retail(7 + i16::from(slot));
-                    self.map[tile].invasion_force_index = None;
+            if self.player_sees_zone(zone, mask) {
+                self.refresh_zone_focus(zone, player);
+                if let Some(center) = self.zone(zone).target_tile {
+                    self.mark_foreign_fleets(center, mask);
                 }
             }
         }
@@ -1242,6 +1280,34 @@ mod tests {
     use super::super::tests::{encounter_force, frigate, opposing_forces, zone};
     use super::*;
     use crate::test_support::game_state;
+
+    #[test]
+    fn foreign_ship_creation_uses_player_marker_until_the_fleet_rebuild() {
+        let mut state = game_state();
+        let sea = OceanZoneId::new(0);
+        let center = TileId::new(300);
+        let nearby = TileId::new(301);
+        state.ocean.zones.push(ZoneKind::Zone(Zone {
+            target_tile: Some(center),
+            ..Zone::default()
+        }));
+        for tile in [center, nearby] {
+            state.map[tile].owner_nation = Some(TileOwnerTag::from_ocean_zone(sea));
+        }
+        state.turn.active_nation = NationId::new(3);
+        state.insert_named_ship(frigate(
+            state.turn.active_nation,
+            sea,
+            NavalAggression::Cautious,
+        ));
+        let foreign = frigate(NationId::new(2), sea, NavalAggression::Cautious);
+        state.insert_named_ship(foreign.clone());
+        state.insert_named_ship(foreign);
+        assert_eq!(state.map[center].action, TileAction::try_from_retail(10));
+        assert_eq!(state.map[nearby].action, None);
+        state.update_naval_occupants();
+        assert_eq!(state.map[center].action, TileAction::try_from_retail(9));
+    }
 
     #[test]
     fn fleet_markers_follow_visible_survivors_and_retire_with_their_orders() {
