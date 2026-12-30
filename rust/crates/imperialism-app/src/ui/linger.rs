@@ -35,8 +35,8 @@ pub(super) enum MinisterHeading {
 
 pub struct LingerControls {
     pub(super) dialog: Entity,
-    pub title: Entity,
-    pub body: Entity,
+    title: Entity,
+    body: Entity,
     pub okay: Entity,
     pub cancel: Entity,
     pub coat: Entity,
@@ -178,7 +178,6 @@ impl LingerControls {
         body: impl AsRef<str>,
     ) {
         self.set_body(commands, assets, body);
-        commands.entity(self.okay).remove::<InteractionDisabled>();
         // The recovered cancel button has no action on a one-button notice.
         commands
             .entity(self.cancel)
@@ -193,20 +192,15 @@ impl LingerControls {
         body: impl AsRef<str>,
     ) {
         self.set_body(commands, assets, body);
-        commands.entity(self.okay).remove::<InteractionDisabled>();
         commands
             .entity(self.cancel)
             .insert(Visibility::Inherited)
             .remove::<InteractionDisabled>();
     }
 
-    pub fn set_body(
-        &self,
-        commands: &mut Commands,
-        assets: &RetailTextAssets,
-        text: impl AsRef<str>,
-    ) {
+    fn set_body(&self, commands: &mut Commands, assets: &RetailTextAssets, text: impl AsRef<str>) {
         insert_linger_text(commands, assets, self.body, text.as_ref(), 0);
+        commands.entity(self.okay).remove::<InteractionDisabled>();
     }
 
     pub fn set_title(

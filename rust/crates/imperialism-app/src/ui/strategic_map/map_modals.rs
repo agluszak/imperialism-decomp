@@ -526,6 +526,79 @@ fn bind_purchase_dialog(
     }
 }
 
+#[cfg(test)]
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
+    use crate::ui::{insert_game_session_world, test_support};
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    use bevy::input_focus::dispatch_focused_input;
+    use bevy::window::PrimaryWindow;
+
+    let mut parts = test_support::beginning_of_game_parts();
+    let nation = parts.turn.active_nation;
+    let seller = NationId::new(7);
+    let source = parts.map.geometry().tile(5, 10).unwrap();
+    let target = parts.map.geometry().tile(5, 12).unwrap();
+    parts.map[target] = TileState {
+        terrain: TerrainKind::Plains,
+        owner_nation: Some(TileOwnerTag::from_nation(seller)),
+        gate: 8,
+        edge_resources: [Some(ResourceKind::Timber), None],
+        ..default()
+    };
+    parts.market.rows[TradeCommodity::Timber].price = 1;
+    parts.diplomacy.mission_levels[nation][seller] = DiplomaticMissionLevel::Embassy;
+    parts.civilian_units.clear();
+    let developer = CivilianUnitId::from_serialized(1);
+    parts.civilian_units.insert(
+        developer,
+        CivilianUnitState::new(
+            nation,
+            CivilianUnitKind::Developer,
+            CivilianLocation::OnMap(source),
+            CivilianWorkOrder::Idle,
+            nation,
+            0,
+            false,
+        )
+        .unwrap(),
+    );
+    let game = GameState::from_parts(parts);
+    assert_eq!(
+        game.civilian_tile_action(developer, target),
+        CivilianTileAction::PurchaseLand
+    );
+    assert!(game.can_afford_developer_tile_purchase(developer, target));
+
+    let mut app = test_support::retail_app(AppState::StrategicMap)?;
+    insert_game_session_world(app.world_mut(), game.clone());
+    app.add_message::<KeyboardInput>()
+        .add_systems(PreUpdate, dispatch_focused_input::<KeyboardInput>);
+    register(&mut app);
+    let window = app.world_mut().spawn(PrimaryWindow).id();
+    spawn_developer_purchase(&mut app.world_mut().commands(), developer, target);
+    app.world_mut().flush();
+    app.update();
+    let modal = app
+        .world_mut()
+        .query_filtered::<Entity, With<CivilianModal>>()
+        .single(app.world())?;
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Escape,
+        logical_key: Key::Escape,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window,
+    });
+    app.update();
+    assert!(app.world().get_entity(modal).is_err());
+    assert_eq!(app.world().resource::<GameSession>().game, game);
+    Ok(())
+}
+
 fn bind_civilian_report(
     commands: &mut Commands,
     root: Entity,

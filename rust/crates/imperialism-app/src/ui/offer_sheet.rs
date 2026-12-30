@@ -314,8 +314,7 @@ fn bind_invalid_quantity(
     };
     let linger = bind_linger_dialog(&mut commands, notice, &tree);
     let body = assets.get_string(OFFER_STRING_GROUP, 0x10);
-    linger.set_body(&mut commands, &assets, body);
-    commands.entity(linger.okay).remove::<InteractionDisabled>();
+    linger.set_notice_body(&mut commands, &assets, body);
     view.pending_notice = None;
 }
 
@@ -468,10 +467,18 @@ mod tests {
             .world_mut()
             .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
             .single(app.world())?;
-        let dismiss = app
+        let (dismiss, cancel) = app
             .world_mut()
-            .run_system_once(move |tree: RetailTree| tree.find(modal, fourcc!("okay")))
+            .run_system_once(move |tree: RetailTree| {
+                let view = tree.view(modal);
+                (view.find(fourcc!("okay")), view.find(fourcc!("cncl")))
+            })
             .unwrap();
+        assert_eq!(
+            app.world().get::<Visibility>(cancel),
+            Some(&Visibility::Hidden)
+        );
+        assert!(app.world().get::<InteractionDisabled>(cancel).is_some());
         for entity in [accept, reject, minister, dismiss] {
             app.world_mut().trigger(Activate { entity });
         }
