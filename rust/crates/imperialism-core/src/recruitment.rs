@@ -400,24 +400,15 @@ impl GameState {
         if let Some((home_province, experienced)) = military_start {
             for _ in 0..pending_delta {
                 let id = self.unit_ids.next_military();
-                let experience = if experienced { 100 } else { 0 };
-                let unit = MilitaryUnitState {
-                    nation: nation_id,
-                    unit_type: unit_kind,
-                    stationed_province: Some(home_province),
-                    order: crate::MilitaryOrder::idle(
-                        [Some(home_province); 3],
-                        [Some(home_province); 3],
-                    ),
-                    owner_nation: nation_id,
-                    roster_id: 0,
-                    registered: true,
-                    name: String::new(),
-                    strength: 500,
-                    era: unit_kind.spawn_era(),
-                    experience,
-                    battle_flags: 0,
-                };
+                let mut unit = MilitaryUnitState::spawn(
+                    nation_id,
+                    unit_kind,
+                    Some(home_province),
+                    MilitaryOrderCode::Idle,
+                );
+                if experienced {
+                    unit.experience = 100;
+                }
                 self.military_units.insert(id, unit);
 
                 let pending = self.nations.majors[&nation].economy.pending_actions
@@ -468,34 +459,11 @@ fn pending_military_action_payload(military_power: i32, current_level: i32) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{game_state, push_unit};
     use crate::{
-        CityState, LaborPool, MapGeometry, MapTopology, MilitaryUnitState, PopulationState,
-        RetailCrtRng, RetailLcg, RngState, TileState,
+        LaborPool, MapGeometry, MapTopology, PopulationState, RetailCrtRng, RetailLcg, RngState,
+        TileState,
     };
-
-    fn tile(owner_nation: Option<crate::TileOwnerTag>) -> TileState {
-        TileState {
-            terrain: crate::TerrainKind::Water,
-            rendering: Default::default(),
-            owner_nation,
-            former_owner_nation: owner_nation,
-            secondary_owner_nation: None,
-            owner_border_mask: 0,
-            city_border_mask: 0,
-            water_adjacency_mask: 0,
-            province: None,
-            gate: 0,
-            per_tile_visited: 0,
-            invasion_force_index: None,
-            development: Default::default(),
-            edge_resources: [None; 2],
-            transport_links: Default::default(),
-            pending_rail_links: Default::default(),
-            action: None,
-            flags: TileFlags::empty(),
-            region: None,
-        }
-    }
 
     fn civilian(nation: u8, tile: TileId) -> CivilianUnitState {
         CivilianUnitState::idle(
@@ -505,79 +473,33 @@ mod tests {
         )
     }
 
-    fn world() -> MapMgr {
-        MapMgr::new(MapTopology::Wrapping, vec![tile(None); 108 * 60])
-    }
-
-    fn city() -> CityState {
-        CityState {
-            population: PopulationState {
-                count: 7,
-                accumulator: crate::PopulationAccumulator::from_bits(7.0_f32.to_bits()),
-                strength: 7,
-                extra: 0,
-                strike_phase: crate::StrikePhase::default(),
-                baseline_labor: LaborPool::new(7, 0, 0),
-                production_labor: LaborPool::new(7, 0, 0),
-                pending_labor_delta: LaborPool::default(),
-                predicted_need_by_resource: crate::ResourceTable::default(),
-            },
-            ..crate::test_support::city()
-        }
-    }
-
     fn game(home_town_tile: TileId) -> GameState {
-        let mut nation = crate::test_support::major_nation();
+        let mut state = game_state();
+        let nation = state.nations.major_mut(MajorNationId::new(0));
         nation.common.treasury = 0;
         nation.common.home_tile = Some(home_town_tile);
-        nation.city = city();
+        nation.city.population = PopulationState::from_labor(LaborPool::new(7, 0, 0));
         nation.towns = [(
             home_town_tile,
             crate::TownState::for_frog_city(home_town_tile, MajorNationId::new(0).nation()),
         )]
         .into_iter()
         .collect();
-        let mut state = crate::test_support::game_state();
         state.unit_ids = crate::UnitIdAllocator::from_retail(40);
-        state.map = world();
+        let water = TileState {
+            terrain: crate::TerrainKind::Water,
+            ..TileState::default()
+        };
+        state.map = MapMgr::new(
+            MapTopology::Wrapping,
+            vec![water; crate::STRATEGIC_TILE_COUNT],
+        );
         state.rng = RngState {
             crt_rand: RetailCrtRng::from_state(1),
             map_generation: RetailLcg::from_state(0),
             zone_status: RetailLcg::from_state(0),
         };
-        state.nations.majors[&MajorNationId::new(0)] = nation;
         state
-    }
-
-    fn military_unit(
-        _id: i32,
-        nation: u8,
-        unit_type: MilitaryUnitKind,
-        province: i16,
-    ) -> MilitaryUnitState {
-        MilitaryUnitState {
-            nation: NationId::new(nation),
-            unit_type,
-            stationed_province: u16::try_from(province)
-                .ok()
-                .and_then(crate::ProvinceId::try_new),
-            order: crate::MilitaryOrder::idle(
-                [u16::try_from(province)
-                    .ok()
-                    .and_then(crate::ProvinceId::try_new); 3],
-                [u16::try_from(province)
-                    .ok()
-                    .and_then(crate::ProvinceId::try_new); 3],
-            ),
-            owner_nation: NationId::new(nation),
-            roster_id: 0,
-            registered: true,
-            name: String::new(),
-            strength: 500,
-            era: unit_type.spawn_era(),
-            experience: 0,
-            battle_flags: 0,
-        }
     }
 
     #[test]
@@ -730,21 +652,20 @@ mod tests {
         );
     }
 
-    #[test]
-    fn military_recruitment_queues_only_the_first_reached_power_threshold() {
+    fn game_with_skirmishers() -> GameState {
         let home_tile = TileId::new(200);
         let mut state = game(home_tile);
-        state.map[home_tile].province = Some(crate::ProvinceId::new(17));
-        state.military_units = (0..14)
-            .map(|index| {
-                let id = MilitaryUnitId::new(41 + index);
-                (
-                    id,
-                    military_unit(41 + index, 0, MilitaryUnitKind::Skirmishers, 17),
-                )
-            })
-            .collect();
-        state.unit_ids = crate::UnitIdAllocator::from_retail(54);
+        state.map[home_tile].province = Some(ProvinceId::new(17));
+        for _ in 0..14 {
+            let id = push_unit(&mut state, 0, 17, MilitaryUnitKind::Skirmishers, None);
+            state.military_units[&id].strength = 500;
+        }
+        state
+    }
+
+    #[test]
+    fn military_recruitment_queues_only_the_first_reached_power_threshold() {
+        let mut state = game_with_skirmishers();
         state.produce_military_recruits(MajorNationId::new(0), MilitaryUnitKind::Skirmishers, 2);
 
         assert_eq!(state.selected_military_power_score(NationId::new(0)), 16);
@@ -763,19 +684,7 @@ mod tests {
 
     #[test]
     fn military_recruitment_uses_pending_status_not_payload_as_the_growth_level() {
-        let home_tile = TileId::new(200);
-        let mut state = game(home_tile);
-        state.map[home_tile].province = Some(crate::ProvinceId::new(17));
-        state.military_units = (0..14)
-            .map(|index| {
-                let id = MilitaryUnitId::new(41 + index);
-                (
-                    id,
-                    military_unit(41 + index, 0, MilitaryUnitKind::Skirmishers, 17),
-                )
-            })
-            .collect();
-        state.unit_ids = crate::UnitIdAllocator::from_retail(54);
+        let mut state = game_with_skirmishers();
         state
             .nations
             .major_mut(MajorNationId::new(0))

@@ -1,7 +1,8 @@
 use imperialism_core::{
     CouncilDecision, CouncilStage, Difficulty, EliminationOutcome, GameState, MajorNationId,
-    MapTopology, PhaseCode, RetailCrtRng, TurnStop, create_random_game, create_scenario_game,
-    enter_strategic_map_without_capital_selection, generate_random_setup_preview_with_clock_seed,
+    MapTopology, NavalBattleAction, PhaseCode, RetailCrtRng, TurnStop, create_random_game,
+    create_scenario_game, enter_strategic_map_without_capital_selection,
+    generate_random_setup_preview_with_clock_seed,
 };
 use imperialism_formats::RetailAssets;
 
@@ -103,7 +104,12 @@ fn return_to_orders(game: &mut GameState, mut stop: TurnStop) {
             TurnStop::TechnologyAdvance => game.acknowledge_technology_report(),
             TurnStop::Newspaper => game.close_newspaper(false),
             TurnStop::LandBattle => game.auto_resolve_land_battle(),
-            TurnStop::NavalBattle => game.auto_resolve_navy_battle().expect("naval result").stop,
+            TurnStop::NavalBattle => {
+                game.apply_navy_action(NavalBattleAction::Auto)
+                    .expect("pending encounter")
+                    .expect("naval result")
+                    .stop
+            }
             TurnStop::DecadeCinematic => game.close_opening_cinematic(),
             TurnStop::CouncilOfGovernors
                 if game.council_stage() == Some(CouncilStage::VictoryDecision) =>

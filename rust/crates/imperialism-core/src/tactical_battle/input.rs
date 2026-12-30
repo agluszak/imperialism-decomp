@@ -51,7 +51,7 @@ impl ArmyBattle {
         if bombard && unit.can_fire && can_reach() {
             return HoverAction::Attack;
         }
-        if battle.cost(target) > 0 && tile.occupant.is_none() {
+        if battle.movement.cost(target) > 0 && tile.occupant.is_none() {
             return HoverAction::Move;
         }
         if !intact_fort {
@@ -107,7 +107,7 @@ impl Battle {
         (0..TACTICAL_TILE_COUNT as i32)
             .filter(|&tile| {
                 if self.live {
-                    self.cost(tile) > 0
+                    self.movement.cost(tile) > 0
                 } else {
                     self.can_deploy(tile)
                 }
@@ -189,7 +189,7 @@ impl Battle {
             }
             None => {}
         }
-        if self.cost(target.index) > 0 && tile.occupant.is_none() {
+        if self.movement.cost(target.index) > 0 && tile.occupant.is_none() {
             self.move_and_maybe_finish(rng, idx, target.index);
             return Ok(ArmyAction::Move(moved(self)));
         }
@@ -217,9 +217,8 @@ impl Battle {
 
     pub(super) fn cycle_target(
         &mut self,
-        active_nation: NationId,
+        selected: usize,
     ) -> Result<ArmyTargetCycle, ArmyActionRejection> {
-        let selected = self.selected_unit_for_action(active_nation)?;
         if !self.live {
             return Err(ArmyActionRejection::InvalidTarget);
         }

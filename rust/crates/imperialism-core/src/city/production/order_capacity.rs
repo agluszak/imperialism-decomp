@@ -1,4 +1,4 @@
-//! Population growth, food processing, capacity, expansion, and power-plant order helpers.
+//! Population growth, food processing, and power-plant order helpers.
 
 use super::*;
 use crate::*;
@@ -50,7 +50,7 @@ pub(crate) fn produce_population_growth(
     population.count += progress.quantity;
 
     production_accum[CityFacilitySlot::RegionalPopulation] =
-        retail_region_capacity(owner, owned_region_count);
+        region_capacity(owner, owned_region_count);
     progress.quantity = 0;
 }
 
@@ -103,131 +103,6 @@ pub(crate) fn produce_food_processing(
 ) {
     stockpile.wrapping_add_and_verify(ResourceKind::Food, progress.quantity);
     progress.quantity = 0;
-}
-
-pub(crate) fn transport_capacity_limit(
-    state: &RequestedCityOrderState,
-    city: &CityState,
-) -> OrderLimit {
-    let (primary_input, secondary_input) = TRANSPORT_CAPACITY_INPUTS;
-    let workforce_limit = city.population.strength / 2 + state.progress.quantity;
-    let production_limit =
-        city.production_accum[CityFacilitySlot::Transport] + state.progress.quantity;
-    let resource_limit = (state.tracking_by_resource[primary_input]
-        + city.stockpile[primary_input])
-        .min(state.tracking_by_resource[secondary_input] + city.stockpile[secondary_input]);
-
-    let mut limit = OrderLimit {
-        maximum: production_limit,
-        constraint: ProductionConstraint::Capacity,
-    };
-    limit.min_with(workforce_limit, ProductionConstraint::Workforce);
-    limit.min_with(resource_limit, ProductionConstraint::Resources);
-    limit
-}
-
-pub(crate) fn set_transport_capacity_quantity(
-    state: &mut RequestedCityOrderState,
-    stockpile: &mut Stockpile,
-    population: &mut PopulationState,
-    production_accum: &mut ProductionTable<i16>,
-    limit: OrderLimit,
-    quantity: i16,
-) -> bool {
-    let (primary_input, secondary_input) = TRANSPORT_CAPACITY_INPUTS;
-    let Some(delta) = state.progress.try_set(limit, quantity) else {
-        return false;
-    };
-
-    state.requested_quantity = quantity;
-    reserve_primary_and_secondary(
-        stockpile,
-        &mut state.tracking_by_resource,
-        primary_input,
-        Some(secondary_input),
-        delta,
-    );
-    let workforce_change = delta * 2;
-    population.strength -= workforce_change;
-    let production = &mut production_accum[CityFacilitySlot::Transport];
-    *production -= delta;
-    true
-}
-
-pub(crate) fn produce_transport_capacity(
-    state: &mut RequestedCityOrderState,
-    owner: &mut GreatPowerState,
-    primary_input: ResourceKind,
-    secondary_input: ResourceKind,
-) {
-    if state.progress.quantity == 0 {
-        return;
-    }
-
-    owner.capacities.transport += state.progress.quantity;
-
-    state.requested_quantity = 0;
-    state.progress.quantity = 0;
-    state.tracking_by_resource[primary_input] = 0;
-    state.tracking_by_resource[secondary_input] = 0;
-}
-
-pub(crate) fn expansion_max_order(
-    state: &RequestedCityOrderState,
-    city: &CityState,
-    primary_input: ResourceKind,
-    secondary_input: ResourceKind,
-) -> i16 {
-    (state.tracking_by_resource[primary_input] + city.stockpile[primary_input])
-        .min(state.tracking_by_resource[secondary_input] + city.stockpile[secondary_input])
-}
-
-pub(crate) fn set_expansion_quantity(
-    state: &mut RequestedCityOrderState,
-    stockpile: &mut Stockpile,
-    primary_input: ResourceKind,
-    secondary_input: ResourceKind,
-    maximum: i16,
-    quantity: i16,
-) -> bool {
-    let Some(delta) = state.progress.try_set_within(maximum, quantity) else {
-        return false;
-    };
-
-    state.requested_quantity = quantity;
-    reserve_primary_and_secondary(
-        stockpile,
-        &mut state.tracking_by_resource,
-        primary_input,
-        Some(secondary_input),
-        delta,
-    );
-    true
-}
-
-pub(crate) fn produce_expansion(
-    state: &mut RequestedCityOrderState,
-    production_orders: &mut ProductionTable<i16>,
-    production_accum: &mut ProductionTable<i16>,
-    facility: ExpandableFacility,
-    primary_input: ResourceKind,
-    secondary_input: ResourceKind,
-) {
-    if state.progress.quantity == 0 {
-        return;
-    }
-
-    let slot = facility.slot();
-    let base = production_orders[slot];
-    let new_value = base + state.progress.quantity;
-    let delta = new_value - production_orders[slot];
-    production_accum[slot] += delta;
-    production_orders[slot] = new_value;
-
-    state.requested_quantity = 0;
-    state.progress.quantity = 0;
-    state.tracking_by_resource[primary_input] = 0;
-    state.tracking_by_resource[secondary_input] = 0;
 }
 
 pub(crate) fn power_plant_max_order(state: &PowerPlantOrderState, city: &CityState) -> i16 {
@@ -291,17 +166,4 @@ pub(crate) fn restock_power_plant(
             saved_desired_quantity,
         )
     }
-}
-
-pub(crate) fn retail_region_capacity(owner: &GreatPowerState, owned_region_count: usize) -> i16 {
-    let divisor = if owner.pending_actions[PendingActionKind::AnnexedGreatPowerCapitalExpansion]
-        .status()
-        .has_reached(crate::PendingActionStatus::HANDLED)
-    {
-        3
-    } else {
-        4
-    };
-    let capacity = owned_region_count / divisor;
-    if capacity > 1 { capacity as i16 } else { 1 }
 }

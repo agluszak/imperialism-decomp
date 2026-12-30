@@ -660,11 +660,10 @@ fn reset_finished_flag(eligible: bool, finished: &mut bool) {
 mod tests {
     use crate::test_support::game_state;
     use crate::{
-        AutoGreatPowerState, BattleReport, BattleReportKind, BattleReportLocation,
-        BattleReportSide, BattleReportSideSlot, BattleReportSideTable, CinematicKind,
-        CouncilDecision, CouncilStage, DiplomacyPhaseResult, DiplomacyPolicy,
-        DiplomaticRelationship, GameState, MajorNationId, NationId, PhaseCode, ProvinceId,
-        ResourceKind, ShipType, TileId, TileOwnerTag, TradeProgress, TurnStop,
+        AutoGreatPowerState, CinematicKind, CouncilDecision, CouncilStage, DiplomacyPhaseResult,
+        DiplomacyPolicy, DiplomaticRelationship, GameState, LandBattleOutcome, MajorNationId,
+        NationId, PhaseCode, ProvinceId, ResourceKind, ShipType, TileId, TileOwnerTag,
+        TradeProgress, TurnStop,
     };
 
     fn seed_town_tiles(state: &mut crate::GameState) {
@@ -979,24 +978,15 @@ mod tests {
     fn post_combat_diplomacy_is_an_explicit_turn_stop() {
         let mut state = game_state();
         seed_town_tiles(&mut state);
-        state.append_battle_report(BattleReport {
-            participant: Some(BattleReportSideSlot::Left),
-            displayed_side: BattleReportSideSlot::Left,
-            kind: BattleReportKind::LandBattle,
-            location: BattleReportLocation::Province(ProvinceId::new(0)),
-            sides: BattleReportSideTable::from_array([
-                BattleReportSide {
-                    nation: NationId::new(0),
-                    children: Vec::new(),
-                    task_force_order: None,
-                },
-                BattleReportSide {
-                    nation: NationId::new(1),
-                    children: Vec::new(),
-                    task_force_order: None,
-                },
-            ]),
-        });
+        state.append_land_battle_report(
+            LandBattleOutcome::Fought,
+            ProvinceId::new(0),
+            NationId::new(0),
+            NationId::new(1),
+            &[],
+            &[],
+            true,
+        );
         state.turn.phase = crate::PhaseCode::DIPLOMACY_OFFER;
         assert_eq!(state.advance_turn(), crate::TurnStop::PostCombatReports);
         assert_eq!(state.turn.phase(), crate::PhaseCode::ELIMINATION);
@@ -1224,24 +1214,15 @@ mod tests {
     fn reports_pending_follows_the_battle_report_collection() {
         let mut state = game_state();
         assert!(!state.battle_reports_pending());
-        state.append_battle_report(BattleReport {
-            participant: Some(BattleReportSideSlot::Left),
-            displayed_side: BattleReportSideSlot::Left,
-            kind: BattleReportKind::LandBattle,
-            location: BattleReportLocation::Province(ProvinceId::new(0)),
-            sides: BattleReportSideTable::from_array([
-                BattleReportSide {
-                    nation: NationId::new(0),
-                    children: Vec::new(),
-                    task_force_order: None,
-                },
-                BattleReportSide {
-                    nation: NationId::new(1),
-                    children: Vec::new(),
-                    task_force_order: None,
-                },
-            ]),
-        });
+        state.append_land_battle_report(
+            LandBattleOutcome::Fought,
+            ProvinceId::new(0),
+            NationId::new(0),
+            NationId::new(1),
+            &[],
+            &[],
+            true,
+        );
         assert!(state.battle_reports_pending());
     }
 }

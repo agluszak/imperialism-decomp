@@ -90,11 +90,14 @@ impl GameState {
 
     /// `TArmyMgr::EndTacticalBattle` records losses before redistribution.
     /// The caller removes casualties before resuming the remaining moves.
-    pub(crate) fn resolve_land_battle(&mut self, attacker_won: bool) -> CombatMovesContinuation {
-        let mut continuation = self.take_land_battle_continuation();
+    pub(crate) fn resolve_land_battle(
+        &mut self,
+        continuation: &mut CombatMovesContinuation,
+        attacker_won: bool,
+    ) {
         let battle = &continuation.battle;
         self.append_land_battle_report(
-            BattleReportKind::LandBattle,
+            LandBattleOutcome::Fought,
             battle.province,
             battle.attacker_nation,
             battle.defender_nation,
@@ -124,7 +127,6 @@ impl GameState {
             self.grow_stack_experience(&battle.attacker_units, EXPERIENCE_LOSER);
             self.grow_stack_experience(&battle.defender_units, EXPERIENCE_WINNER);
         }
-        continuation
     }
 
     /// Stores a `DoCombatMoves` land-battle continuation (same as `advance_turn`).
@@ -156,12 +158,9 @@ impl GameState {
         let mut stacks = IndexMap::<(ProvinceId, NationId), ArmyStack>::new();
         for province in ProvinceId::all() {
             for &id in stationed.in_province(province) {
-                let unit = self
-                    .military_units
-                    .get_mut(&id)
-                    .expect("stationed chain contains live unit");
+                let unit = &mut self.military_units[&id];
                 let owner = unit.owner_nation;
-                let Some(dest) = unit.order.target() else {
+                let Some(dest) = unit.order.target else {
                     let strength = unit.strength;
                     unit.strength = if strength < 0x191 {
                         strength + 100
@@ -171,7 +170,7 @@ impl GameState {
                     if let Some(major) = MajorNationId::from_nation(owner)
                         && !self.nations.majors[&major].economy.diplomacy_eligible
                     {
-                        set_unit_order(unit, MilitaryOrderCode::Sleep, None);
+                        unit.order.set(MilitaryOrderCode::Sleep, None);
                     }
                     continue;
                 };
@@ -258,7 +257,7 @@ impl GameState {
         attacker_ids.retain(|id| {
             self.military_units
                 .get(id)
-                .is_some_and(|unit| unit.order.target() == Some(stack.dest))
+                .is_some_and(|unit| unit.order.target == Some(stack.dest))
         });
         if attacker_ids.is_empty() {
             return None;
@@ -276,7 +275,7 @@ impl GameState {
             // TArmyMgr::ResolveConflict records a preempted attack before retreat.
             let defender = cached_owner.expect("preempted stack has a province owner");
             self.append_land_battle_report(
-                BattleReportKind::PreemptedLandBattle,
+                LandBattleOutcome::Preempted,
                 stack.dest,
                 stack.owner,
                 defender,
@@ -304,7 +303,7 @@ impl GameState {
 
         let defender = cached_owner.expect("uncontested takeover has a province owner");
         self.append_land_battle_report(
-            BattleReportKind::UncontestedTakeover,
+            LandBattleOutcome::UncontestedTakeover,
             stack.dest,
             stack.owner,
             defender,
@@ -331,11 +330,11 @@ impl GameState {
             };
             let origin = unit.stationed_province;
             let destination = match movement {
-                StackMove::Advance => unit.order.target().expect("moving unit has a destination"),
+                StackMove::Advance => unit.order.target.expect("moving unit has a destination"),
                 StackMove::RetreatTo(source) => source,
             };
             unit.stationed_province = Some(destination);
-            set_unit_order(unit, MilitaryOrderCode::Idle, None);
+            unit.order.set(MilitaryOrderCode::Idle, None);
             if let Some(index) = stationed.as_deref_mut()
                 && (matches!(movement, StackMove::Advance) || origin != Some(destination))
             {
@@ -384,10 +383,9 @@ impl GameState {
         for unit in self.military_units.values_mut() {
             if unit.strength > 0
                 && unit.stationed_province.is_some()
-                && unit.order.code() != MilitaryOrderCode::Sleep
+                && unit.order.code != MilitaryOrderCode::Sleep
             {
-                let target = unit.order.target();
-                set_unit_order(unit, MilitaryOrderCode::Idle, target);
+                unit.order.code = MilitaryOrderCode::Idle;
             }
         }
         self.apply_ownership_changes(owner_cache);
@@ -446,7 +444,7 @@ impl GameState {
             if let Some(unit) = self.military_units.get_mut(id)
                 && unit.unit_type.tactical_category() != ArmyUnitCategory::Garrison
             {
-                set_unit_order(unit, MilitaryOrderCode::Redeploy, Some(chosen));
+                unit.order.set(MilitaryOrderCode::Redeploy, Some(chosen));
             }
         }
     }
@@ -521,20 +519,6 @@ impl StationedUnits {
     }
 }
 
-pub(crate) fn set_unit_order(
-    unit: &mut MilitaryUnitState,
-    code: MilitaryOrderCode,
-    target: Option<ProvinceId>,
-) {
-    let targets = *unit.order.targets();
-    let mirrors = *unit.order.target_mirrors();
-    unit.order = if code == MilitaryOrderCode::Idle && target.is_none() {
-        MilitaryOrder::idle(targets, mirrors)
-    } else {
-        MilitaryOrder::retail(code, target, targets, mirrors)
-    };
-}
-
 fn sort_stacks_descending(stacks: &mut [ArmyStack], rng: &mut RngState) {
     if !stacks.is_empty() {
         quick_sort_stacks(stacks, 1, stacks.len() as i32, rng);
@@ -598,67 +582,21 @@ fn compare_stack_keys(a: i16, b: i16) -> i16 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::game_state;
+    use crate::test_support::{game_state, push_unit, seed_province};
 
-    fn seed_province(state: &mut GameState, province: u16, owner: u8, adjacency: &[u16]) {
-        state.map.provinces[ProvinceId::new(province)] = ProvinceState::new(
-            Some(NationId::new(owner)),
-            Some(NationId::new(owner)),
-            ProvinceDevelopmentStage::None,
-            adjacency.iter().copied().map(ProvinceId::new).collect(),
-            vec![TileId::new(0); adjacency.len()],
-            Some(0),
-            FortLevel::None,
-            None,
-            0,
-            None,
-            None,
-            Vec::new(),
-            ResourceTable::default(),
-            MajorNationTable::default(),
-            0,
-            false,
-            0,
-            String::new(),
+    #[test]
+    fn finalization_resets_the_code_and_preserves_a_pending_destination() {
+        let mut state = game_state();
+        let id = push_unit(&mut state, 0, 1, MilitaryUnitKind::Regulars, Some(2));
+        let order = state.military_units[&id].order;
+        state.finalize_military_units_without_ui(&state.normalized_owner_cache());
+        assert_eq!(
+            state.military_units[&id].order,
+            MilitaryOrder {
+                code: MilitaryOrderCode::Idle,
+                ..order
+            }
         );
-    }
-
-    fn push_unit(
-        state: &mut GameState,
-        nation: u8,
-        province: u16,
-        kind: MilitaryUnitKind,
-        dest: Option<u16>,
-    ) -> MilitaryUnitId {
-        let id = state.unit_ids.next_military();
-        let province = ProvinceId::new(province);
-        let order = match dest {
-            Some(dest) => MilitaryOrder::retail(
-                MilitaryOrderCode::Redeploy,
-                Some(ProvinceId::new(dest)),
-                [Some(province); 3],
-                [Some(province); 3],
-            ),
-            None => MilitaryOrder::idle([Some(province); 3], [Some(province); 3]),
-        };
-        state.military_units.insert(
-            id,
-            MilitaryUnitState::new(
-                NationId::new(nation),
-                kind,
-                Some(province),
-                order,
-                NationId::new(nation),
-                0,
-                true,
-                String::new(),
-                400,
-                kind.spawn_era(),
-                0,
-                0,
-            ),
-        );
-        id
     }
 
     #[test]
@@ -667,11 +605,15 @@ mod tests {
         seed_province(&mut state, 1, 0, &[2]);
         seed_province(&mut state, 2, 0, &[1]);
         let id = push_unit(&mut state, 0, 1, MilitaryUnitKind::Regulars, Some(2));
+        let mirrors = [None, Some(ProvinceId::new(2)), None];
+        state.military_units[&id].order.target_mirrors = mirrors;
         assert_eq!(state.do_combat_moves(), None);
         let unit = &state.military_units[&id];
         assert_eq!(unit.stationed_province, Some(ProvinceId::new(2)));
-        assert_eq!(unit.order.code(), MilitaryOrderCode::Idle);
-        assert_eq!(unit.order.targets(), &[Some(ProvinceId::new(1)); 3]);
+        assert_eq!(unit.order.code, MilitaryOrderCode::Idle);
+        assert_eq!(unit.order.target, None);
+        assert_eq!(unit.order.targets, [Some(ProvinceId::new(1)); 3]);
+        assert_eq!(unit.order.target_mirrors, mirrors);
         assert_eq!(unit.strength, 400);
         assert!(state.battle_reports.is_empty());
     }
@@ -688,24 +630,26 @@ mod tests {
             let later = push_unit(&mut state, 0, 3, MilitaryUnitKind::Regulars, Some(2));
             let first = push_unit(&mut state, 0, 1, MilitaryUnitKind::Regulars, Some(2));
             push_unit(&mut state, 1, 2, MilitaryUnitKind::Militia, None);
-            let kind = if at_war {
+            let outcome = if at_war {
                 seed_war(&mut state);
-                let pending = state.do_combat_moves().expect("contested battle");
+                let mut pending = state.do_combat_moves().expect("contested battle");
                 assert_eq!(pending.battle.attacker_units, [first, later]);
-                state.enter_land_battle(pending);
-                let remaining = state.resolve_land_battle(false);
-                assert!(state.resume_combat_moves(remaining).is_none());
-                BattleReportKind::LandBattle
+                state.resolve_land_battle(&mut pending, false);
+                assert!(state.resume_combat_moves(pending).is_none());
+                LandBattleOutcome::Fought
             } else {
                 assert!(state.do_combat_moves().is_none());
-                BattleReportKind::PreemptedLandBattle
+                LandBattleOutcome::Preempted
             };
-            assert_eq!(state.battle_reports()[0].kind, kind);
+            assert_eq!(
+                state.battle_reports()[0].kind,
+                BattleReportKind::Land(ProvinceId::new(2), outcome)
+            );
             for (id, origin) in [(first, 1), (later, 3)] {
                 let unit = &state.military_units[&id];
                 assert_eq!(unit.stationed_province, Some(ProvinceId::new(1)));
-                assert_eq!(unit.order.code(), MilitaryOrderCode::Idle);
-                assert_eq!(unit.order.targets(), &[Some(ProvinceId::new(origin)); 3]);
+                assert_eq!(unit.order.code, MilitaryOrderCode::Idle);
+                assert_eq!(unit.order.targets, [Some(ProvinceId::new(origin)); 3]);
             }
         }
     }
@@ -741,7 +685,7 @@ mod tests {
             Some(ProvinceId::new(1))
         );
         assert_eq!(
-            state.military_units[0].order.code(),
+            state.military_units[0].order.code,
             MilitaryOrderCode::Redeploy
         );
         assert_eq!(
@@ -957,26 +901,21 @@ mod tests {
             state.military_units[2].stationed_province,
             Some(ProvinceId::new(4))
         );
-        assert_eq!(
-            state.military_units[2].order.code(),
-            MilitaryOrderCode::Idle
-        );
+        assert_eq!(state.military_units[2].order.code, MilitaryOrderCode::Idle);
     }
 
     #[test]
     fn resolve_land_battle_then_continue_remaining_stacks() {
         let (mut state, attacker, mover) = battle_then_later_uncontested_state();
         assert_eq!(state.advance_turn(), crate::TurnStop::LandBattle);
-        let continuation = state.resolve_land_battle(true);
+        let mut continuation = state.take_land_battle_continuation();
+        state.resolve_land_battle(&mut continuation, true);
         assert_eq!(state.military_units.keys().next().copied(), Some(attacker));
         assert_eq!(
             state.military_units[0].stationed_province,
             Some(ProvinceId::new(2))
         );
-        assert_eq!(
-            state.military_units[0].order.code(),
-            MilitaryOrderCode::Idle
-        );
+        assert_eq!(state.military_units[0].order.code, MilitaryOrderCode::Idle);
         assert_eq!(state.military_units[0].experience, EXPERIENCE_WINNER);
         assert_eq!(state.military_units[1].experience, EXPERIENCE_LOSER);
         assert_eq!(

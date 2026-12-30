@@ -290,14 +290,7 @@ fn project_scenery(
     let art = |left, width, image, z| {
         (
             ChildOf(field),
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(left - source_offset),
-                top: px(0),
-                width: px(width),
-                height: px(TACTICAL_SURFACE_HEIGHT_PX),
-                ..default()
-            },
+            absolute_node(left - source_offset, 0, width, TACTICAL_SURFACE_HEIGHT_PX),
             ImageNode::new(image),
             Pickable::IGNORE,
             ZIndex(z),
@@ -422,14 +415,7 @@ fn project_unit(
     let root = commands
         .spawn((
             ChildOf(field),
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(x),
-                top: px(y),
-                width: px(width),
-                height: px(height),
-                ..default()
-            },
+            absolute_node(x, y, width, height),
             Pickable::IGNORE,
             ZIndex(2),
         ))
@@ -447,14 +433,7 @@ fn project_unit(
     let sprite = commands
         .spawn((
             ChildOf(root),
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(dx),
-                top: px(dy),
-                width: px(width),
-                height: px(height),
-                ..default()
-            },
+            absolute_node(dx, dy, width, height),
             ImageNode {
                 image: visuals.unit_atlas.clone(),
                 rect: Some(Rect::from_corners(
@@ -631,14 +610,7 @@ pub(super) fn spawn_hex_outline(
     ] {
         commands.spawn((
             ChildOf(root),
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(line_x),
-                top: px(line_y),
-                width: px(line_width),
-                height: px(line_height),
-                ..default()
-            },
+            absolute_node(line_x, line_y, line_width, line_height),
             BackgroundColor(color),
             Pickable::IGNORE,
             ZIndex(4),
@@ -682,14 +654,7 @@ fn spawn_guide(
         commands
             .spawn((
                 ChildOf(parent),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(left),
-                    top: px(top),
-                    width: px(width),
-                    height: px(1),
-                    ..default()
-                },
+                absolute_node(left, top, width, 1),
                 BackgroundColor(color),
                 Pickable::IGNORE,
                 ZIndex(3),
@@ -719,14 +684,7 @@ fn spawn_unit_stat_bars(
         commands
             .spawn((
                 ChildOf(field),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(left),
-                    top: px(y - 5),
-                    width: px(width),
-                    height: px(3),
-                    ..default()
-                },
+                absolute_node(left, y - 5, width, 3),
                 BackgroundColor(color),
                 Pickable::IGNORE,
                 ZIndex(z),
@@ -755,14 +713,7 @@ fn spawn_unit_status_flag(
     let top = y - 8;
     commands.spawn((
         ChildOf(field),
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(left),
-            top: px(top),
-            width: px(9),
-            height: px(6),
-            ..default()
-        },
+        absolute_node(left, top, 9, 6),
         ImageNode {
             image: visuals.unit_status_atlas.clone(),
             rect: Some(Rect::new(0.0, 0.0, 6.0, 9.0)),
@@ -776,13 +727,8 @@ fn spawn_unit_status_flag(
             .spawn((
                 ChildOf(field),
                 Node {
-                    position_type: PositionType::Absolute,
-                    left: px(left - inset),
-                    top: px(top - inset),
-                    width: px(9 + inset * 2),
-                    height: px(6 + inset * 2),
                     border: UiRect::all(px(1)),
-                    ..default()
+                    ..absolute_node(left - inset, top - inset, 9 + inset * 2, 6 + inset * 2)
                 },
                 color,
                 Pickable::IGNORE,
@@ -936,14 +882,7 @@ fn spawn_tile_atlas_cell(
         .spawn((
             key,
             ChildOf(field),
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(x),
-                top: px(y),
-                width: px(width),
-                height: px(height),
-                ..default()
-            },
+            absolute_node(x, y, width, height),
             ImageNode::new(atlas.clone()).with_rect(rect),
             Pickable::IGNORE,
             ZIndex(layer),

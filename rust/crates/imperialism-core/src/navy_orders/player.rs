@@ -131,7 +131,7 @@ impl GameState {
 
     /// Drop unselected ships (`FreeAvailables`) and commit the order.
     pub fn submit_navy_order(&mut self, force: TaskForceId, order: NavyOrder) -> bool {
-        self.free_unselected_task_force_ships(force);
+        self.prune_inactive_ships(force);
         let Some(entry) = self.task_force_mut(force) else {
             return false;
         };
@@ -252,7 +252,7 @@ impl GameState {
     }
 
     fn zone_can_display_map_order(&self, zone: OceanZoneId, nation: NationId) -> bool {
-        self.loose_ships_in_zone(zone, nation)
+        self.loose_ships_at(zone, nation)
             .any(|id| self.ships[&id].selection == ShipSelection::Available)
     }
 
@@ -302,7 +302,7 @@ impl GameState {
     }
 
     pub(crate) fn refresh_zone_focus(&mut self, zone: OceanZoneId, nation: NationId) {
-        let has_loose_ship = self.loose_ships_in_zone(zone, nation).next().is_some();
+        let has_loose_ship = self.loose_ships_at(zone, nation).next().is_some();
         let Some(zone) = self.ocean.zones.get(usize::from(zone.get())) else {
             return;
         };
@@ -390,14 +390,10 @@ mod tests {
         game.free_task_force(old);
         let zone = OceanZoneId::new(0);
         let nation = NationId::new(0);
-        let ironclad = game.object_ids.ship();
-        game.ships.insert(
-            ironclad,
-            ShipState {
-                ship_type: ShipType::AdvancedIronclad,
-                ..game.ships[&first].clone()
-            },
-        );
+        let ironclad = game.insert_ship(ShipState {
+            ship_type: ShipType::AdvancedIronclad,
+            ..game.ships[&first].clone()
+        });
         let force = game.demand_task_force_for_zone(zone, nation).unwrap();
         let roster = |game: &GameState| game.task_forces[&force].ships().collect::<Vec<_>>();
         assert_eq!(
@@ -405,8 +401,9 @@ mod tests {
             [(ironclad, true), (first, true), (second, true)]
         );
 
-        let reinforcement = game.object_ids.ship();
-        game.ships.insert(reinforcement, game.ships[&first].clone());
+        assert_eq!(game.task_forces[&force].flagship(), Some(ironclad));
+
+        let reinforcement = game.insert_ship(game.ships[&first].clone());
         game.drop_task_force_ships(force, false);
         assert_eq!(
             roster(&game),

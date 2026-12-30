@@ -77,9 +77,8 @@ fn compare_naval_encounter(
     let [report] = native.after.battle_reports.as_mut_slice() else {
         panic!("retail strategic naval encounter appends one battle report");
     };
-    assert_eq!(report.kind, BattleReportKind::SeaBattle);
-    let BattleReportLocation::Zone(zone) = report.location else {
-        panic!("sea battle requires a zone");
+    let BattleReportKind::SeaBattle(zone) = report.kind else {
+        panic!("retail strategic naval encounter produces a sea battle");
     };
 
     // Retail saves the overlay text, not the orders. Each nation has exactly one

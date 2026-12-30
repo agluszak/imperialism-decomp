@@ -2,7 +2,7 @@
 
 use super::diplomacy_map::{TileInk, compose_diplomacy_map};
 use super::generated;
-use super::retail::RetailTree;
+use super::retail::{RetailTextAssets, RetailTree, absolute_node};
 use super::retail_raster::IndexedRasterExt;
 use super::satellite_preview::nation_owner_palette;
 use super::session::{BattleReportPresentation, GameSession, TurnResponse, screen_accepts_input};
@@ -23,8 +23,8 @@ const MAP_WIDTH: f32 = 540.0;
 const MAP_HEIGHT: f32 = 300.0;
 const MARKER_ATLAS: PictureId = PictureId::new(803);
 const MARKER_CELL: f32 = 18.0;
-const DETAIL_ROW_WIDTH: f32 = 236.0;
-const DETAIL_ROW_HEIGHT: f32 = 49.0;
+const DETAIL_ROW_WIDTH: i32 = 236;
+const DETAIL_ROW_HEIGHT: i32 = 49;
 const DETAIL_ROWS_PER_PAGE: usize = 6;
 const ARMY_CHECKBOX_ATLAS: i16 = 0xdb8;
 const NAVY_CHECKBOX_ATLAS: i16 = 0xdba;
@@ -33,8 +33,8 @@ const EXPERIENCE_STRIP: i16 = 800;
 /// Retail's blit selects palette index `0x10` as transparent; `0x24` is the blitter flags.
 const KEYED_TRANSPARENT: u8 = 0x10;
 const COMMODITY_ICON_BASE: i16 = 700;
-const COMMODITY_ICON_WIDTH: f32 = 32.0;
-const COMMODITY_ICON_HEIGHT: f32 = 23.0;
+const COMMODITY_ICON_WIDTH: i32 = 32;
+const COMMODITY_ICON_HEIGHT: i32 = 23;
 const BATTLE_REPORT_ITEM_IDENTITY: u32 = 0x6974_656d;
 const BATTLE_REPORT_RUPT_IDENTITY: u32 = 0x7275_7074;
 const BATTLE_REPORT_MERC_IDENTITY: u32 = 0x6d65_7263;
@@ -225,30 +225,22 @@ fn render_battle_report(
     let report_text = &reports.0[view.selected];
     let participant = report.displayed_side;
     let other = other_side(participant);
-    texts
-        .get_mut(view.result)
-        .expect("bound battle-report text")
-        .0 = battle_report_result_text(&assets, &session.game, report);
-    texts
-        .get_mut(view.location)
-        .expect("bound battle-report text")
-        .0 = battle_report_location_text(&assets, &session.game, report);
-    texts
-        .get_mut(view.friendly_admiral)
-        .expect("bound battle-report text")
-        .0 = report_text[participant].name.clone();
-    texts
-        .get_mut(view.enemy_admiral)
-        .expect("bound battle-report text")
-        .0 = report_text[other].name.clone();
-    texts
-        .get_mut(view.friendly_ships)
-        .expect("bound battle-report text")
-        .0 = report_text[participant].overlay.clone();
-    texts
-        .get_mut(view.enemy_ships)
-        .expect("bound battle-report text")
-        .0 = report_text[other].overlay.clone();
+    let mut set_text = |entity, value| {
+        texts.get_mut(entity).expect("bound battle-report text").0 = value;
+    };
+    let (group, index) = battle_report_result_string_index(&session.game, report);
+    set_text(view.result, assets.get_string(group, index));
+    set_text(
+        view.location,
+        battle_report_location_text(&assets, &session.game, report.kind),
+    );
+    set_text(view.friendly_admiral, report_text[participant].name.clone());
+    set_text(view.enemy_admiral, report_text[other].name.clone());
+    set_text(
+        view.friendly_ships,
+        report_text[participant].overlay.clone(),
+    );
+    set_text(view.enemy_ships, report_text[other].overlay.clone());
     for (flag, side) in [(view.friendly_flag, participant), (view.enemy_flag, other)] {
         flags.get_mut(flag).expect("bound battle-report flag").image =
             assets.picture(battle_report_flag_picture(report.sides[side].nation));
@@ -327,7 +319,7 @@ fn spawn_battle_report_map(
     // is mutated after every marker. Spawning in that same order also puts
     // the lowest ordinal on top for overlapping picks, as in DoMouseCommand.
     for (index, report) in state.battle_reports().iter().enumerate().rev() {
-        let Some(tile) = battle_report_tile(state, report) else {
+        let Some(tile) = battle_report_tile(state, report.kind) else {
             continue;
         };
         let tile = battle_report_marker_tile(geometry, tile, &mut crowd);
@@ -393,19 +385,25 @@ fn on_battle_report_map_click(
     }
 }
 
+fn battle_report_zone_name(state: &GameState, zone: OceanZoneId) -> &str {
+    state
+        .ocean()
+        .zones
+        .get(usize::from(zone.get()))
+        .map(|zone| zone.zone().display_name.as_str())
+        .unwrap_or_default()
+}
+
 fn battle_report_location_text(
     assets: &RetailAssetsResource,
     state: &GameState,
-    report: &BattleReport,
+    kind: BattleReportKind,
 ) -> String {
-    match report.location {
-        BattleReportLocation::Zone(id) => state
-            .ocean()
-            .zones
-            .get(usize::from(id.get()))
-            .map(|zone| zone.zone().display_name.clone())
-            .unwrap_or_default(),
-        BattleReportLocation::Province(id) => {
+    match kind {
+        BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
+            battle_report_zone_name(state, zone).to_owned()
+        }
+        BattleReportKind::Land(id, _) => {
             let province = &state.map().provinces[id];
             let owner = province
                 .city_tile()
@@ -518,92 +516,58 @@ fn step_hex_row_col_by_wrap_rules(
     }
 }
 
-fn battle_report_result_text(
-    assets: &RetailAssetsResource,
-    state: &GameState,
-    report: &BattleReport,
-) -> String {
-    let (group, index) = battle_report_result_string_index(state, report);
-    assets.get_string(group, index)
-}
-
 /// `RefreshMapContextSelectionPanelAndInfoLabels`: the `resu` string group and
 /// (0-based, pre-`GetString` increment) index recovered from the report kind,
 /// the winner/active-nation relation, and land-battle site ownership.
 fn battle_report_result_string_index(state: &GameState, report: &BattleReport) -> (u16, u16) {
     let active = state.turn().active_nation;
     let winner = report.participant.unwrap_or(report.displayed_side);
+    let other = report.sides[other_side(winner)].nation;
     let relation = if report.sides[winner].nation == active {
         1_i16
-    } else if report.sides[other_side(winner)].nation == active {
+    } else if other == active {
         -1
     } else {
         0
     };
     match report.kind {
-        BattleReportKind::MerchantInterception => (0x273c, (relation + 4) as u16),
-        BattleReportKind::SeaBattle => (0x273c, (relation + 7) as u16),
-        BattleReportKind::PreemptedLandBattle => (0x273d, (relation + 39) as u16),
-        BattleReportKind::UncontestedTakeover => (0x273d, (relation + 42) as u16),
-        BattleReportKind::LandBattle => {
-            let report_sides_are_same = report.displayed_side == winner;
-            let report_participant_is_active = report.sides[winner].nation == active;
-            let active_nation_is_other_report_side = relation != 0 && !report_participant_is_active;
-            let displayed_participant_is_active =
-                report.sides[report.displayed_side].nation == active;
-            let mut other_nation = report.sides[BattleReportSideSlot::Left].nation;
-            if other_nation == active {
-                other_nation = report.sides[BattleReportSideSlot::Right].nation;
-            }
-            let BattleReportLocation::Province(province) = report.location else {
-                unreachable!("land battle reports store a province");
-            };
-            let active_nation_owns_battle_site = state.capitol_province(active) == Some(province);
-            let other_nation_owns_battle_site =
-                state.capitol_province(other_nation) == Some(province);
-            let index = if active_nation_owns_battle_site && displayed_participant_is_active {
-                47
-            } else if active_nation_owns_battle_site && active_nation_is_other_report_side {
-                48
-            } else if report_participant_is_active
-                && report_sides_are_same
-                && other_nation_owns_battle_site
-            {
-                47
-            } else if report_participant_is_active && report_sides_are_same {
-                3
-            } else if report_participant_is_active {
-                6
-            } else if active_nation_is_other_report_side && report_sides_are_same {
-                4
-            } else if active_nation_is_other_report_side {
-                1
-            } else if report_sides_are_same {
-                2
-            } else {
-                5
+        BattleReportKind::MerchantInterception(_) => (0x273c, (relation + 4) as u16),
+        BattleReportKind::SeaBattle(_) => (0x273c, (relation + 7) as u16),
+        BattleReportKind::Land(_, LandBattleOutcome::Preempted) => (0x273d, (relation + 39) as u16),
+        BattleReportKind::Land(_, LandBattleOutcome::UncontestedTakeover) => {
+            (0x273d, (relation + 42) as u16)
+        }
+        BattleReportKind::Land(province, LandBattleOutcome::Fought) => {
+            let at_home = state.capitol_province(active) == Some(province);
+            let index = match (relation, report.displayed_side == winner) {
+                _ if at_home && report.sides[report.displayed_side].nation == active => 47,
+                (-1, _) if at_home => 48,
+                (1, true) if state.capitol_province(other) == Some(province) => 47,
+                (1, true) => 3,
+                (1, false) => 6,
+                (-1, true) => 4,
+                (-1, false) => 1,
+                (_, true) => 2,
+                (_, false) => 5,
             };
             (0x273d, index)
         }
     }
 }
 
-fn battle_report_tile(state: &GameState, report: &BattleReport) -> Option<TileId> {
-    match report.location {
-        BattleReportLocation::Province(province) => state.map().provinces[province].city_tile(),
-        // Retail places Battle Report markers on `TZone::tileOrTerrainId0c`,
-        // which projects to `target_tile` (not `active_tile`).
-        BattleReportLocation::Zone(zone) => state
-            .ocean()
-            .zones
-            .get(usize::from(zone.get()))
-            .and_then(|zone| zone_report_marker_tile(zone.zone().target_tile)),
+fn battle_report_tile(state: &GameState, kind: BattleReportKind) -> Option<TileId> {
+    match kind {
+        BattleReportKind::Land(province, _) => state.map().provinces[province].city_tile(),
+        // Retail places markers on `TZone::tileOrTerrainId0c`, projected to `target_tile`.
+        BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
+            state
+                .ocean()
+                .zones
+                .get(usize::from(zone.get()))?
+                .zone()
+                .target_tile
+        }
     }
-}
-
-/// Sea-report map markers use the zone's `target_tile` only.
-fn zone_report_marker_tile(target_tile: Option<TileId>) -> Option<TileId> {
-    target_tile
 }
 
 fn battle_report_marker_sprite(state: &GameState, report: &BattleReport) -> i32 {
@@ -617,7 +581,10 @@ fn battle_report_marker_sprite(state: &GameState, report: &BattleReport) -> i32 
     } else {
         8
     };
-    base + i32::from(report.kind == BattleReportKind::MerchantInterception) * 2
+    base + i32::from(matches!(
+        report.kind,
+        BattleReportKind::MerchantInterception(_)
+    )) * 2
 }
 
 fn other_side(side: BattleReportSideSlot) -> BattleReportSideSlot {
@@ -801,45 +768,90 @@ fn spawn_detail_row(
     index: usize,
     row: &BattleReportUnit,
 ) {
-    let container = commands
+    commands
         .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0),
-                top: px(index as f32 * DETAIL_ROW_HEIGHT),
-                width: px(DETAIL_ROW_WIDTH),
-                height: px(DETAIL_ROW_HEIGHT),
-                ..default()
-            },
+            absolute_node(
+                0,
+                index as i32 * DETAIL_ROW_HEIGHT,
+                DETAIL_ROW_WIDTH,
+                DETAIL_ROW_HEIGHT,
+            ),
             Pickable::IGNORE,
             ChildOf(panel),
         ))
-        .id();
-    match row.detail_identity {
-        BATTLE_REPORT_ARMY_IDENTITY => {
-            spawn_army_detail_row(commands, assets, detail, container, row)
-        }
-        BATTLE_REPORT_NAVY_IDENTITY => {
-            spawn_navy_detail_row(commands, assets, detail, container, row)
-        }
-        BATTLE_REPORT_MERC_IDENTITY => {
-            spawn_merchant_detail_row(commands, assets, detail, container, row)
-        }
-        BATTLE_REPORT_ITEM_IDENTITY => {
-            spawn_item_detail_row(commands, assets, container, row, None)
-        }
-        BATTLE_REPORT_RUPT_IDENTITY => {
-            spawn_item_detail_row(commands, assets, container, row, Some(state))
-        }
-        _ => spawn_text_only_detail_row(commands, assets, container, &row.name, 0),
-    }
+        .with_children(|parent| match row.detail_identity {
+            BATTLE_REPORT_ARMY_IDENTITY => spawn_army_detail_row(parent, assets, detail, row),
+            BATTLE_REPORT_NAVY_IDENTITY => spawn_navy_detail_row(parent, assets, detail, row),
+            BATTLE_REPORT_MERC_IDENTITY => spawn_merchant_detail_row(parent, assets, detail, row),
+            BATTLE_REPORT_ITEM_IDENTITY => spawn_item_detail_row(parent, assets, row, None),
+            BATTLE_REPORT_RUPT_IDENTITY => spawn_item_detail_row(parent, assets, row, Some(state)),
+            _ => spawn_detail_label(
+                parent,
+                assets,
+                (0, 0x12),
+                row.name.clone(),
+                RetailTextStylePreset::built(10, 0),
+                TextColor(assets.palette_color(0xd2)),
+            ),
+        });
+}
+
+fn spawn_detail_label(
+    parent: &mut ChildSpawnerCommands,
+    assets: &RetailTextAssets,
+    (left, top): (i32, i32),
+    label: String,
+    style: RetailTextStylePreset,
+    color: TextColor,
+) {
+    let (font, layout, line_height, _) = assets.text_style(style);
+    parent.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(left),
+            top: px(top),
+            ..default()
+        },
+        Text::new(label),
+        font,
+        layout,
+        line_height,
+        color,
+        Pickable::IGNORE,
+    ));
+}
+
+fn spawn_detail_image(
+    parent: &mut ChildSpawnerCommands,
+    image: &Handle<Image>,
+    (left, top): (i32, i32),
+    (x, y, width, height): (i32, i32, i32, i32),
+) {
+    parent.spawn((
+        absolute_node(left, top, width, height),
+        ImageNode::new(image.clone()).with_rect(Rect::new(
+            x as f32,
+            y as f32,
+            (x + width) as f32,
+            (y + height) as f32,
+        )),
+        Pickable::IGNORE,
+    ));
+}
+
+fn stock_bar_source(bucket: i32) -> (i32, i32, i32, i32) {
+    let y = match bucket {
+        ..5 => 26,
+        5..=14 => 18,
+        _ => 10,
+    };
+    (0, y, bucket.min(20) * 4, 7)
 }
 
 fn spawn_army_detail_row(
-    commands: &mut Commands,
-    assets: &mut super::RetailUiAssets,
+    parent: &mut ChildSpawnerCommands,
+    assets: &RetailTextAssets,
     detail: &BattleReportDetailView,
-    container: Entity,
     row: &BattleReportUnit,
 ) {
     let resource = match row.kind {
@@ -848,97 +860,33 @@ fn spawn_army_detail_row(
     };
     // SetState(1): ON frame sits 64px after the OFF base (resource << 7).
     let offset = (resource << 7) + 64;
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0),
-            top: px(0),
-            width: px(64),
-            height: px(49),
-            ..default()
-        },
-        ImageNode {
-            image: detail.army_atlas.clone(),
-            rect: Some(Rect::from_corners(
-                Vec2::new(offset as f32, 0.0),
-                Vec2::new(offset as f32 + 64.0, 49.0),
-            )),
-            ..default()
-        },
-        Pickable::IGNORE,
-        ChildOf(container),
-    ));
-    let (font, layout, line_height, _) = assets.text_style(RetailTextStylePreset::built(12, -1));
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0x40),
-            top: px(0x10),
-            ..default()
-        },
-        Text::new(row.name.clone()),
-        font,
-        layout,
-        line_height,
+    spawn_detail_image(parent, &detail.army_atlas, (0, 0), (offset, 0, 64, 49));
+    spawn_detail_label(
+        parent,
+        assets,
+        (0x40, 0x10),
+        row.name.clone(),
+        RetailTextStylePreset::built(12, -1),
         // Windows COLORREF 0x1c474b is 0x00BBGGRR → R=0x4b, G=0x47, B=0x1c.
         TextColor(Color::srgb_u8(0x4b, 0x47, 0x1c)),
-        Pickable::IGNORE,
-        ChildOf(container),
-    ));
+    );
     let level = row.stock_or_required;
     if level < 1 {
-        let training = assets.get_string(0x273c, if level == -86 { 0x20 } else { 0x1f });
-        let (font, layout, line_height, _) =
-            assets.text_style(RetailTextStylePreset::explicit(1, 0, 12, -1));
-        commands.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0x43),
-                top: px(0x1f),
-                ..default()
-            },
-            Text::new(training),
-            font,
-            layout,
-            line_height,
-            Pickable::IGNORE,
-            ChildOf(container),
-        ));
+        spawn_detail_label(
+            parent,
+            assets,
+            (0x43, 0x1f),
+            assets.get_string(0x273c, if level == -86 { 0x20 } else { 0x1f }),
+            RetailTextStylePreset::explicit(1, 0, 12, -1),
+            TextColor::default(),
+        );
     } else {
-        let mut bucket = level / 0x19 + 1;
-        if bucket > 0x14 {
-            bucket = 0x14;
-        }
-        let row_y = if bucket < 5 {
-            0x1a
-        } else if bucket > 0xe {
-            10
-        } else {
-            18
-        };
-        let width = bucket * 4;
-        commands.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0x43),
-                top: px(0x1f),
-                width: px(width),
-                height: px(7),
-                ..default()
-            },
-            ImageNode {
-                image: detail.experience_strip.clone(),
-                rect: Some(Rect::new(
-                    0.0,
-                    row_y as f32,
-                    width as f32,
-                    (row_y + 7) as f32,
-                )),
-                ..default()
-            },
-            Pickable::IGNORE,
-            ChildOf(container),
-        ));
+        spawn_detail_image(
+            parent,
+            &detail.experience_strip,
+            (0x43, 0x1f),
+            stock_bar_source(i32::from(level) / 25 + 1),
+        );
     }
     let xp = row.strength_bucket;
     let mut bar_width = i32::from(xp) * 0xb;
@@ -946,31 +894,19 @@ fn spawn_army_detail_row(
         bar_width += 5;
     }
     if bar_width != 0 {
-        commands.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0x94),
-                top: px(0x1f),
-                width: px(bar_width),
-                height: px(10),
-                ..default()
-            },
-            ImageNode {
-                image: detail.experience_strip.clone(),
-                rect: Some(Rect::new(0.0, 0.0, bar_width as f32, 10.0)),
-                ..default()
-            },
-            Pickable::IGNORE,
-            ChildOf(container),
-        ));
+        spawn_detail_image(
+            parent,
+            &detail.experience_strip,
+            (0x94, 0x1f),
+            (0, 0, bar_width, 10),
+        );
     }
 }
 
 fn spawn_navy_detail_row(
-    commands: &mut Commands,
-    assets: &mut super::RetailUiAssets,
+    parent: &mut ChildSpawnerCommands,
+    assets: &RetailTextAssets,
     detail: &BattleReportDetailView,
-    container: Entity,
     row: &BattleReportUnit,
 ) {
     let ship = match row.kind {
@@ -980,100 +916,34 @@ fn spawn_navy_detail_row(
     let retail = usize::from(ship.retail());
     // SetState(1): ON frame sits 80px after the type's atlas base.
     let offset = i32::from(SHIP_ATLAS_OFFSETS.get(retail).copied().unwrap_or(0)) + 80;
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0),
-            top: px(0),
-            width: px(80),
-            height: px(45),
-            ..default()
-        },
-        ImageNode {
-            image: detail.navy_atlas.clone(),
-            rect: Some(Rect::from_corners(
-                Vec2::new(offset as f32, 0.0),
-                Vec2::new(offset as f32 + 80.0, 45.0),
-            )),
-            ..default()
-        },
-        Pickable::IGNORE,
-        ChildOf(container),
-    ));
-    let label = format!("{} {}", navy_type_name(assets, ship), row.name);
-    // InitializeUiTextStyleDescriptor(2, 0xc, 0x2b6a, 3) → family 3, italic, 12pt.
-    let (font, layout, line_height, _) =
-        assets.text_style(RetailTextStylePreset::explicit(3, 2, 12, -1));
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0x50),
-            top: px(0x12),
-            ..default()
-        },
-        Text::new(label),
-        font,
-        layout,
-        line_height,
+    spawn_detail_image(parent, &detail.navy_atlas, (0, 0), (offset, 0, 80, 45));
+    spawn_detail_label(
+        parent,
+        assets,
+        (0x50, 0x12),
+        format!("{} {}", navy_type_name(assets, ship), row.name),
+        // InitializeUiTextStyleDescriptor(2, 0xc, 0x2b6a, 3) → family 3, italic, 12pt.
+        RetailTextStylePreset::explicit(3, 2, 12, -1),
         TextColor(assets.palette_color(0x5c)),
-        Pickable::IGNORE,
-        ChildOf(container),
-    ));
+    );
     let level = row.stock_or_required;
     if level > 0 {
         let divisor = i32::from(ship_capabilities(ship).stock_capacity).max(1);
-        let mut bucket = (i32::from(level) * 0x14) / divisor + 1;
-        if bucket > 0x14 {
-            bucket = 0x14;
-        }
-        let row_y = if bucket < 5 {
-            0x1a
-        } else if bucket > 0xe {
-            10
-        } else {
-            18
-        };
-        let width = bucket * 4;
-        commands.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0x52),
-                top: px(0x1e),
-                width: px(width),
-                height: px(7),
-                ..default()
-            },
-            ImageNode {
-                image: detail.experience_strip.clone(),
-                rect: Some(Rect::new(
-                    0.0,
-                    row_y as f32,
-                    width as f32,
-                    (row_y + 7) as f32,
-                )),
-                ..default()
-            },
-            Pickable::IGNORE,
-            ChildOf(container),
-        ));
+        spawn_detail_image(
+            parent,
+            &detail.experience_strip,
+            (0x52, 0x1e),
+            stock_bar_source(i32::from(level) * 20 / divisor + 1),
+        );
     } else {
-        let training = assets.get_string(0x273c, 0x1b);
-        let (font, layout, line_height, _) =
-            assets.text_style(RetailTextStylePreset::explicit(1, 0, 12, -1));
-        commands.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0x52),
-                top: px(0x1e),
-                ..default()
-            },
-            Text::new(training),
-            font,
-            layout,
-            line_height,
-            Pickable::IGNORE,
-            ChildOf(container),
-        ));
+        spawn_detail_label(
+            parent,
+            assets,
+            (0x52, 0x1e),
+            assets.get_string(0x273c, 0x1b),
+            RetailTextStylePreset::explicit(1, 0, 12, -1),
+            TextColor::default(),
+        );
     }
 }
 
@@ -1095,10 +965,9 @@ fn navy_type_name(assets: &RetailAssetsResource, ship: ShipType) -> String {
 }
 
 fn spawn_merchant_detail_row(
-    commands: &mut Commands,
-    assets: &mut super::RetailUiAssets,
+    parent: &mut ChildSpawnerCommands,
+    assets: &RetailTextAssets,
     detail: &BattleReportDetailView,
-    container: Entity,
     row: &BattleReportUnit,
 ) {
     let resource = match row.kind {
@@ -1108,82 +977,44 @@ fn spawn_merchant_detail_row(
     };
     // SetState(0): OFF / base frame only (no +80 ON offset).
     let offset = i32::from(MERCHANT_ATLAS_SLOTS.get(resource).copied().unwrap_or(0)) * 0x50;
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0),
-            top: px(0),
-            width: px(80),
-            height: px(45),
-            ..default()
-        },
-        ImageNode {
-            image: detail.merc_atlas.clone(),
-            rect: Some(Rect::from_corners(
-                Vec2::new(offset as f32, 0.0),
-                Vec2::new(offset as f32 + 80.0, 45.0),
-            )),
-            ..default()
-        },
-        Pickable::IGNORE,
-        ChildOf(container),
-    ));
+    spawn_detail_image(parent, &detail.merc_atlas, (0, 0), (offset, 0, 80, 45));
     // FormatLocalizedCommodityCountLabelByIndex(count=-1): singular group, no number prefix.
-    let commodity = assets.get_string(0x2716, resource as u16);
-    let (font, layout, line_height, _) =
-        assets.text_style(RetailTextStylePreset::explicit(3, 0, 12, -1));
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0x50),
-            top: px(0x10),
-            ..default()
-        },
-        Text::new(commodity),
-        font,
-        layout,
-        line_height,
+    spawn_detail_label(
+        parent,
+        assets,
+        (0x50, 0x10),
+        assets.get_string(0x2716, resource as u16),
+        RetailTextStylePreset::explicit(3, 0, 12, -1),
         TextColor(assets.palette_color(0x5c)),
-        Pickable::IGNORE,
-        ChildOf(container),
-    ));
+    );
     let (status, palette) = if row.stock_or_required != 0 {
         // Theme 0x2b69 → palette 0xcb.
-        (assets.get_string(0x273c, 0x1c), 0xcb)
+        (0x1c, 0xcb)
     } else {
         // Theme 0x2b67 → palette 0.
-        (assets.get_string(0x273c, 0x1b), 0)
+        (0x1b, 0)
     };
-    let (font, layout, line_height, _) = assets.text_style(RetailTextStylePreset::built(12, -1));
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0x50),
-            top: px(0x1e),
-            ..default()
-        },
-        Text::new(status),
-        font,
-        layout,
-        line_height,
+    spawn_detail_label(
+        parent,
+        assets,
+        (0x50, 0x1e),
+        assets.get_string(0x273c, status),
+        RetailTextStylePreset::built(12, -1),
         TextColor(assets.palette_color(palette)),
-        Pickable::IGNORE,
-        ChildOf(container),
-    ));
+    );
 }
 
 /// Shared `TItemBoyView` / `TRuptBoyView` row: header + commodity icon strip.
 /// When `state` is `Some`, uses the interruptus template with the nation from
 /// `strength_bucket`.
 fn spawn_item_detail_row(
-    commands: &mut Commands,
+    parent: &mut ChildSpawnerCommands,
     assets: &mut super::RetailUiAssets,
-    container: Entity,
     row: &BattleReportUnit,
     state: Option<&GameState>,
 ) {
     let count = row.stock_or_required;
-    let resource_type = report_unit_resource_type(row.kind);
+    let resource_type = i16::from(row.kind.retail());
     let kind_name = assets.get_string(0x2711, resource_type as u16);
     let count_text = count.to_string();
     let header = if let Some(state) = state {
@@ -1198,87 +1029,31 @@ fn spawn_item_detail_row(
     } else {
         assets.fill_brackets(&assets.get_string(0x273c, 0x1d), &[&count_text, &kind_name])
     };
-    let (font, layout, line_height, _) = assets.text_style(RetailTextStylePreset::built(10, -1));
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0x1a),
-            top: px(0x0c),
-            ..default()
-        },
-        Text::new(header),
-        font,
-        layout,
-        line_height,
+    spawn_detail_label(
+        parent,
+        assets,
+        (0x1a, 0x0c),
+        header,
+        RetailTextStylePreset::built(10, -1),
         TextColor(assets.palette_color(0x5c)),
-        Pickable::IGNORE,
-        ChildOf(container),
-    ));
-    let icon_count = count.max(0) as usize;
-    if icon_count == 0 {
+    );
+    if count <= 0 {
         return;
     }
-    let per_row = (0x20_i32).min(i32::from((236 - 0x3a) / count.max(1)));
+    let spacing = COMMODITY_ICON_WIDTH.min((DETAIL_ROW_WIDTH - 0x3a) / i32::from(count));
     let icon = assets.keyed_picture(
         PictureId::new(COMMODITY_ICON_BASE + resource_type),
         KEYED_TRANSPARENT,
     );
-    for index in 0..icon_count {
-        let left = 0x1a + per_row * index as i32;
-        commands.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(left),
-                top: px(0x19),
-                width: px(COMMODITY_ICON_WIDTH),
-                height: px(0x17),
-                ..default()
-            },
-            ImageNode {
-                image: icon.clone(),
-                rect: Some(Rect::from_corners(
-                    Vec2::ZERO,
-                    Vec2::new(COMMODITY_ICON_WIDTH, COMMODITY_ICON_HEIGHT),
-                )),
-                ..default()
-            },
-            Pickable::IGNORE,
-            ChildOf(container),
-        ));
+    for index in 0..i32::from(count) {
+        let left = 0x1a + spacing * index;
+        spawn_detail_image(
+            parent,
+            &icon,
+            (left, 0x19),
+            (0, 0, COMMODITY_ICON_WIDTH, COMMODITY_ICON_HEIGHT),
+        );
     }
-}
-
-fn report_unit_resource_type(kind: BattleReportUnitKind) -> i16 {
-    match kind {
-        BattleReportUnitKind::Resource(resource) => i16::from(resource.retail()),
-        BattleReportUnitKind::Ship(ship) => i16::from(ship.retail()),
-        BattleReportUnitKind::Military(military) => i16::from(military.retail()),
-    }
-}
-
-fn spawn_text_only_detail_row(
-    commands: &mut Commands,
-    assets: &mut super::RetailUiAssets,
-    container: Entity,
-    name: &str,
-    left: i32,
-) {
-    let (font, layout, line_height, _) = assets.text_style(RetailTextStylePreset::built(10, 0));
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(left),
-            top: px(0x12),
-            ..default()
-        },
-        Text::new(name.to_owned()),
-        font,
-        layout,
-        line_height,
-        TextColor(assets.palette_color(0xd2)),
-        Pickable::IGNORE,
-        ChildOf(container),
-    ));
 }
 
 fn generate_battle_report_texts(
@@ -1307,19 +1082,23 @@ fn generated_battle_report_side_text(
         .nation(side.nation)
         .map(|nation| nation.display_name.as_str())
         .unwrap_or("");
-    if report.kind.is_land() {
-        let template_index = if slot == BattleReportSideSlot::Left {
-            0x10
-        } else {
-            0x11
-        };
-        let name = assets.fill_brackets(&assets.get_string(0x273d, template_index), &[nation_name]);
-        let overlay = generated_land_overlay(assets, side);
-        return BattleReportSideText { name, overlay };
+    match report.kind {
+        BattleReportKind::Land(..) => {
+            let template_index = 0x10 + u16::from(slot.retail());
+            BattleReportSideText {
+                name: assets
+                    .fill_brackets(&assets.get_string(0x273d, template_index), &[nation_name]),
+                overlay: generated_land_overlay(assets, side),
+            }
+        }
+        BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
+            let zone_name = battle_report_zone_name(state, zone);
+            BattleReportSideText {
+                name: nation_name.to_owned(),
+                overlay: generated_sea_overlay(assets, side, nation_name, zone_name),
+            }
+        }
     }
-    let name = nation_name.to_owned();
-    let overlay = generated_sea_overlay(assets, state, report, side, nation_name);
-    BattleReportSideText { name, overlay }
 }
 
 fn land_overlay_counts(
@@ -1339,49 +1118,28 @@ fn land_overlay_counts(
 }
 
 fn generated_land_overlay(assets: &RetailAssetsResource, side: &BattleReportSide) -> String {
-    let mut overlay = String::new();
-    for (kind, count, inactive_count) in land_overlay_counts(side) {
-        if !overlay.is_empty() {
-            overlay.push_str(", ");
-        }
-        let unit_name = assets.get_string(0x2717, u16::from(kind.retail()));
-        let fragment = if inactive_count == 0 {
-            assets.fill_brackets("[1] [2]", &[&count.to_string(), &unit_name])
-        } else {
-            let inactive = assets.get_string(0x273d, 0xb);
-            assets.fill_brackets(
-                "[1] [2] ([3] [4])",
-                &[
-                    &count.to_string(),
-                    &unit_name,
-                    &inactive_count.to_string(),
-                    &inactive,
-                ],
-            )
-        };
-        overlay.push_str(&fragment);
-    }
-    overlay
+    land_overlay_counts(side)
+        .map(|(kind, total, inactive)| {
+            let unit_name = assets.get_string(0x2717, u16::from(kind.retail()));
+            if inactive == 0 {
+                format!("{total} {unit_name}")
+            } else {
+                let label = assets.get_string(0x273d, 0xb);
+                format!("{total} {unit_name} ({inactive} {label})")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn generated_sea_overlay(
     assets: &RetailAssetsResource,
-    state: &GameState,
-    report: &BattleReport,
     side: &BattleReportSide,
     nation_name: &str,
+    zone_name: &str,
 ) -> String {
     let child_count = side.children.len();
     let template = assets.ui_string(0x2762, u16::from(child_count != 1) + 0x11);
-    let zone_name = match report.location {
-        BattleReportLocation::Zone(id) => state
-            .ocean()
-            .zones
-            .get(usize::from(id.get()))
-            .map(|zone| zone.zone().display_name.as_str())
-            .unwrap_or(""),
-        BattleReportLocation::Province(_) => "",
-    };
     let order_kind = assets.ui_string(
         0x2762,
         side.task_force_order
@@ -1409,6 +1167,15 @@ mod tests {
     use super::*;
     use crate::ui::test_support::beginning_of_game;
     use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn stock_bar_source_switches_strips_and_caps_width() {
+        assert_eq!(stock_bar_source(4), (0, 26, 16, 7));
+        assert_eq!(stock_bar_source(5), (0, 18, 20, 7));
+        assert_eq!(stock_bar_source(14), (0, 18, 56, 7));
+        assert_eq!(stock_bar_source(15), (0, 10, 60, 7));
+        assert_eq!(stock_bar_source(21), (0, 10, 80, 7));
+    }
 
     #[test]
     fn battle_report_marker_spiral_matches_retail_placement_order() {
@@ -1440,25 +1207,7 @@ mod tests {
     #[test]
     fn battle_report_result_string_index_follows_retail_decision_tree() {
         let state = beginning_of_game();
-        let active = state.turn().active_nation;
-        let report = BattleReport {
-            participant: Some(BattleReportSideSlot::Left),
-            displayed_side: BattleReportSideSlot::Left,
-            kind: BattleReportKind::LandBattle,
-            location: BattleReportLocation::Province(ProvinceId::new(21)),
-            sides: BattleReportSideTable::from_array([
-                BattleReportSide {
-                    nation: active,
-                    children: Vec::new(),
-                    task_force_order: None,
-                },
-                BattleReportSide {
-                    nation: NationId::new(0),
-                    children: Vec::new(),
-                    task_force_order: None,
-                },
-            ]),
-        };
+        let report = land_report(state.turn().active_nation, NationId::new(0), 0);
         assert_eq!(
             battle_report_result_string_index(&state, &report),
             (0x273d, 47)
@@ -1467,21 +1216,8 @@ mod tests {
         // displayed other side.
         let report = BattleReport {
             participant: Some(BattleReportSideSlot::Right),
-            displayed_side: BattleReportSideSlot::Left,
-            kind: BattleReportKind::LandBattle,
-            location: BattleReportLocation::Province(ProvinceId::new(80)),
-            sides: BattleReportSideTable::from_array([
-                BattleReportSide {
-                    nation: active,
-                    children: Vec::new(),
-                    task_force_order: None,
-                },
-                BattleReportSide {
-                    nation: NationId::new(0),
-                    children: Vec::new(),
-                    task_force_order: None,
-                },
-            ]),
+            kind: BattleReportKind::Land(ProvinceId::new(80), LandBattleOutcome::Fought),
+            ..report
         };
         assert_eq!(
             battle_report_result_string_index(&state, &report),
@@ -1490,21 +1226,8 @@ mod tests {
         // Sea-battle strings key off the winner/active relation alone.
         let report = BattleReport {
             participant: Some(BattleReportSideSlot::Left),
-            displayed_side: BattleReportSideSlot::Left,
-            kind: BattleReportKind::SeaBattle,
-            location: BattleReportLocation::Zone(OceanZoneId::new(0)),
-            sides: BattleReportSideTable::from_array([
-                BattleReportSide {
-                    nation: active,
-                    children: Vec::new(),
-                    task_force_order: None,
-                },
-                BattleReportSide {
-                    nation: NationId::new(0),
-                    children: Vec::new(),
-                    task_force_order: None,
-                },
-            ]),
+            kind: BattleReportKind::SeaBattle(OceanZoneId::new(0)),
+            ..report
         };
         assert_eq!(
             battle_report_result_string_index(&state, &report),
@@ -1514,33 +1237,32 @@ mod tests {
 
     #[test]
     fn land_overlay_counts_preserve_retail_summary_order() {
+        let unit = |kind, stock_or_required| BattleReportUnit {
+            kind: BattleReportUnitKind::Military(kind),
+            stock_or_required,
+            name: String::new(),
+            strength_bucket: 1,
+            detail_identity: BATTLE_REPORT_ARMY_IDENTITY,
+        };
         let side = BattleReportSide {
             nation: NationId::new(1),
             children: vec![
-                BattleReportUnit {
-                    kind: BattleReportUnitKind::Military(MilitaryUnitKind::Regulars),
-                    stock_or_required: 100,
-                    name: "1st Regulars".to_owned(),
-                    strength_bucket: 1,
-                    detail_identity: BATTLE_REPORT_ARMY_IDENTITY,
-                },
-                BattleReportUnit {
-                    kind: BattleReportUnitKind::Military(MilitaryUnitKind::Regulars),
-                    stock_or_required: 0,
-                    name: "2nd Regulars".to_owned(),
-                    strength_bucket: 1,
-                    detail_identity: BATTLE_REPORT_ARMY_IDENTITY,
-                },
+                unit(MilitaryUnitKind::Regulars, 100),
+                unit(MilitaryUnitKind::Minutemen, -86),
+                unit(MilitaryUnitKind::Regulars, 0),
             ],
             task_force_order: None,
         };
         assert_eq!(
             land_overlay_counts(&side).collect::<Vec<_>>(),
-            vec![(MilitaryUnitKind::Regulars, 2, 1)]
+            vec![
+                (MilitaryUnitKind::Minutemen, 1, 1),
+                (MilitaryUnitKind::Regulars, 2, 1)
+            ]
         );
     }
 
-    fn land_report(player: NationId, count: usize) -> BattleReport {
+    fn land_report(player: NationId, opponent: NationId, count: usize) -> BattleReport {
         let mut children = Vec::new();
         for index in 0..count {
             children.push(BattleReportUnit {
@@ -1554,8 +1276,7 @@ mod tests {
         BattleReport {
             participant: Some(BattleReportSideSlot::Left),
             displayed_side: BattleReportSideSlot::Left,
-            kind: BattleReportKind::LandBattle,
-            location: BattleReportLocation::Province(ProvinceId::new(21)),
+            kind: BattleReportKind::Land(ProvinceId::new(21), LandBattleOutcome::Fought),
             sides: BattleReportSideTable::from_array([
                 BattleReportSide {
                     nation: player,
@@ -1563,7 +1284,7 @@ mod tests {
                     task_force_order: None,
                 },
                 BattleReportSide {
-                    nation: NationId::new(2),
+                    nation: opponent,
                     children: Vec::new(),
                     task_force_order: None,
                 },
@@ -1573,7 +1294,10 @@ mod tests {
 
     #[test]
     fn detail_page_count_uses_six_rows_per_page() {
-        assert_eq!(detail_page_count(&land_report(NationId::new(1), 13)), 3);
+        assert_eq!(
+            detail_page_count(&land_report(NationId::new(1), NationId::new(2), 13)),
+            3
+        );
     }
 
     fn report_app() -> anyhow::Result<App> {
@@ -1581,9 +1305,11 @@ mod tests {
         let mut parts = crate::ui::test_support::beginning_of_game_parts();
         let player = parts.turn.active_nation;
         let mut others = NationId::all().filter(|nation| *nation != player);
-        let mut foreign = land_report(others.next().unwrap(), 1);
-        foreign.sides[BattleReportSideSlot::Right].nation = others.next().unwrap();
-        parts.battle_reports = vec![land_report(player, 7), land_report(player, 1), foreign];
+        parts.battle_reports = vec![
+            land_report(player, NationId::new(2), 7),
+            land_report(player, NationId::new(2), 1),
+            land_report(others.next().unwrap(), others.next().unwrap(), 1),
+        ];
         let mut app = crate::ui::test_support::retail_app(AppState::BattleReport)?;
         crate::ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
         app.add_plugins(BattleReportPlugin)
@@ -1830,7 +1556,18 @@ mod tests {
     #[test]
     fn battle_report_tile_zone_prefers_target_tile() {
         let target = TileId::new(42);
-        assert_eq!(zone_report_marker_tile(Some(target)), Some(target));
-        assert_eq!(zone_report_marker_tile(None), None);
+        let mut parts = crate::ui::test_support::beginning_of_game_parts();
+        for (index, target_tile) in [Some(target), None].into_iter().enumerate() {
+            parts.ocean.zones[index] = ZoneKind::Zone(Zone {
+                target_tile,
+                active_tile: Some(TileId::new(1)),
+                ..default()
+            });
+        }
+        let game = GameState::from_parts(parts);
+        let battle = BattleReportKind::SeaBattle(OceanZoneId::new(0));
+        let interception = BattleReportKind::MerchantInterception(OceanZoneId::new(1));
+        assert_eq!(battle_report_tile(&game, battle), Some(target));
+        assert_eq!(battle_report_tile(&game, interception), None);
     }
 }

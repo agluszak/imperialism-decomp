@@ -1519,7 +1519,7 @@ mod tests {
                 nation.nation(),
                 MilitaryUnitKind::GeneralEra1,
                 Some(province),
-                MilitaryOrder::idle([Some(province); 3], [Some(province); 3]),
+                MilitaryOrder::at(MilitaryOrderCode::Idle, Some(province)),
                 nation.nation(),
                 1,
                 true,

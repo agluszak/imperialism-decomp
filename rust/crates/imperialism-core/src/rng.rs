@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 
 const VC5_CRT_RAND_MULTIPLIER: u32 = 214_013;
 const VC5_CRT_RAND_ADDEND: u32 = 2_531_011;
@@ -31,6 +32,42 @@ impl RetailCrtRng {
             .wrapping_mul(VC5_CRT_RAND_MULTIPLIER)
             .wrapping_add(VC5_CRT_RAND_ADDEND);
         ((self.0 >> 16) & 0x7fff) as i32
+    }
+
+    /// TSortedList::QuickSort chooses a pivot excluding the last item and
+    /// visits the left partition first. Both tie order and the CRT draws
+    /// affect subsequent deployment, initiative and mission assignment.
+    pub(crate) fn sort_by<T: Copy + Eq>(
+        &mut self,
+        ids: &mut [T],
+        compare: impl Fn(T, T) -> Ordering + Copy,
+    ) {
+        if ids.len() < 2 {
+            return;
+        }
+        let mut left = 0;
+        let mut right = ids.len() - 1;
+        ids.swap(0, self.next_rand() as usize % right);
+        let pivot = ids[0];
+        // The pivot always compares equal to itself, even when two distinct
+        // units with identical initiative rolls would not compare equal.
+        loop {
+            while ids[right] != pivot && compare(pivot, ids[right]).is_lt() {
+                right -= 1;
+            }
+            while ids[left] != pivot && compare(pivot, ids[left]).is_gt() {
+                left += 1;
+            }
+            if right <= left {
+                break;
+            }
+            ids.swap(left, right);
+            left += 1;
+            right -= 1;
+        }
+        let (before, after) = ids.split_at_mut(right + 1);
+        self.sort_by(before, compare);
+        self.sort_by(after, compare);
     }
 }
 
@@ -128,6 +165,15 @@ mod tests {
             map_generation: RetailLcg::from_state(0x1122_3344),
             zone_status: RetailLcg::from_state(0x5566_7788),
         }
+    }
+
+    #[test]
+    fn list_sort_preserves_retail_tie_order_and_pivot_draws() {
+        let mut rng = RetailCrtRng::from_state(1);
+        let mut ids = [0_u8, 1, 2, 3, 4, 5, 6, 7, 8];
+        rng.sort_by(&mut ids, |a, b| (a % 3).cmp(&(b % 3)));
+        assert_eq!(ids, [0, 6, 3, 4, 7, 1, 8, 2, 5]);
+        assert_eq!(rng.state(), 1_924_036_713);
     }
 
     #[test]

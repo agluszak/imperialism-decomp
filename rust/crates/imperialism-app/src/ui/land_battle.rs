@@ -8,7 +8,7 @@ use super::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cu
 use super::generated;
 use super::hover_help::{HoverHelpText, bind_hover_help_texts};
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
-use super::retail::{RetailPictureSwap, RetailTree};
+use super::retail::{RetailPictureSwap, RetailTree, absolute_node};
 use super::retail_palette::view_mgr_color;
 use super::retail_resources::MilitaryUnitKindRetailResources;
 use super::session::{GameSession, TurnNavigation, no_pending_transition, screen_accepts_input};
@@ -61,16 +61,6 @@ struct LandBattleRoot;
 
 #[derive(Component)]
 struct LandBattleEdgeScroll;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum LandBattleAction {
-    Click(TacticalHex),
-    ConfirmRetreat,
-    Skip,
-    Done,
-    Auto,
-    Retreat,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum LandBattleStageButton {
@@ -346,18 +336,32 @@ fn bind_land_battle_controls(
         .entity(target)
         .remove::<InteractionDisabled>()
         .observe(cycle_land_battle_target.run_if(battle_accepts_input()));
-    for (entity, action) in [
-        (done, LandBattleAction::Done),
-        (auto, LandBattleAction::Auto),
-        (retreat, LandBattleAction::Retreat),
+    for (entity, control) in [
+        (done, ArmyBattleControl::Done),
+        (auto, ArmyBattleControl::Auto),
+        (retreat, ArmyBattleControl::Retreat),
     ] {
+        let activate = move |_: On<Activate>, mut input: LandBattleInput| {
+            if control == ArmyBattleControl::Retreat
+                && input
+                    .session
+                    .game
+                    .army_battle()
+                    .is_some_and(|battle| battle.stage() == ArmyBattleStage::Live)
+            {
+                spawn_linger_dialog(
+                    &mut input.commands,
+                    LandBattleRetreatPrompt,
+                    AppState::LandBattle,
+                );
+            } else {
+                input.apply(control);
+            }
+        };
         commands
             .entity(entity)
             .remove::<InteractionDisabled>()
-            .observe(
-                (move |_: On<Activate>, mut input: LandBattleInput| input.apply(action))
-                    .run_if(battle_accepts_input()),
-            );
+            .observe(activate.run_if(battle_accepts_input()));
     }
     let field = tree.find(root, fourcc!("DLOG"));
     let layer = |commands: &mut Commands, parent| {
@@ -404,14 +408,7 @@ fn bind_land_battle_controls(
         let experience = commands
             .spawn((
                 ChildOf(image),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0),
-                    top: px(top),
-                    width: px(0),
-                    height: px(10),
-                    ..default()
-                },
+                absolute_node(0, top, 0, 10),
                 ImageNode::default(),
                 Visibility::Hidden,
                 Pickable::IGNORE,
@@ -559,7 +556,7 @@ fn bind_land_battle_retreat_prompt(
 }
 
 fn on_confirm_land_battle_retreat(_activate: On<Activate>, mut input: LandBattleInput) {
-    input.apply(LandBattleAction::ConfirmRetreat);
+    input.apply(ArmyBattleControl::Retreat);
 }
 
 fn synchronize_land_battle_visuals(
@@ -934,43 +931,20 @@ struct LandBattleInput<'w, 's> {
 }
 
 impl LandBattleInput<'_, '_> {
-    fn apply(&mut self, action: LandBattleAction) {
-        let progress = match action {
-            LandBattleAction::Click(hex) => self
-                .session
-                .game
-                .army_action_at(hex)
-                .map(|(_, progress)| progress),
-            LandBattleAction::Done => self.session.game.finish_selected_army_unit_action(),
-            LandBattleAction::Auto => self.session.game.auto_play_army_battle_side(),
-            LandBattleAction::Skip => self.session.game.skip_selected_army_unit_action(),
-            LandBattleAction::Retreat
-                if self
-                    .session
-                    .game
-                    .army_battle()
-                    .is_some_and(|battle| battle.stage() == ArmyBattleStage::Live) =>
-            {
-                spawn_linger_dialog(
-                    &mut self.commands,
-                    LandBattleRetreatPrompt,
-                    AppState::LandBattle,
-                );
-                return;
-            }
-            LandBattleAction::Retreat | LandBattleAction::ConfirmRetreat => {
-                self.session.game.retreat_from_army_battle()
-            }
-        };
-        if let Ok(progress) = progress {
-            queue_land_battle_progress(
-                &mut self.field,
-                progress,
-                &mut self.navigation,
-                &mut self.session.game,
-                &mut self.music,
-            );
+    fn apply(&mut self, control: ArmyBattleControl) {
+        if let Ok(progress) = self.session.game.apply_army_control(control) {
+            self.queue(progress);
         }
+    }
+
+    fn queue(&mut self, progress: ArmyBattleProgress) {
+        queue_land_battle_progress(
+            &mut self.field,
+            progress,
+            &mut self.navigation,
+            &mut self.session.game,
+            &mut self.music,
+        );
     }
 }
 
@@ -992,8 +966,10 @@ fn on_battlefield_click(
         return;
     };
     let map = land_viewport(battle.column_count(), input.field.view_origin_x);
-    if let Some(target) = hex_at_pixel(&map, x, y) {
-        input.apply(LandBattleAction::Click(target));
+    if let Some(target) = hex_at_pixel(&map, x, y)
+        && let Ok((_, progress)) = input.session.game.army_action_at(target)
+    {
+        input.queue(progress);
     }
 }
 
@@ -1035,6 +1011,6 @@ fn land_battle_keyboard(
     if let Some(entity) = entity {
         input.commands.trigger(Activate { entity });
     } else if keys.just_pressed(KeyCode::KeyS) {
-        input.apply(LandBattleAction::Skip);
+        input.apply(ArmyBattleControl::Skip);
     }
 }

@@ -213,7 +213,7 @@ impl GameState {
 
     /// TShip::Finest compares these fields in order. Callers break exact
     /// ties according to the list they are traversing.
-    pub(crate) fn flagship_rank(&self, id: ShipId) -> impl Ord {
+    pub(crate) fn ship_rank(&self, id: ShipId) -> impl Ord {
         let ship = &self.ships[&id];
         (
             self.admiral_assigned_to(id)

@@ -128,25 +128,81 @@ impl MapMgr {
         crate::MapGeometry::new(self.topology)
     }
 
+    /// `EvaluateTerrainFlowCrossNationBoundaryToSea` (0x00563b70): try both ends of the
+    /// sprite-defined river chain. A candidate qualifies only when one walk reaches
+    /// water or the map edge without crossing into a differently owned tile.
+    pub(crate) fn river_reaches_sea_without_crossing_nation(&self, start: TileId) -> bool {
+        let geometry = self.geometry();
+        let start_owner = self[start].owner_nation;
+        let Some(directions) = self[start].river_directions() else {
+            return false;
+        };
+        for (attempt, mut direction) in directions.into_iter().enumerate() {
+            let mut crossed_boundary = false;
+            let mut current = start;
+
+            for _ in 0..100 {
+                let Some(next) = geometry.neighbor(current, direction) else {
+                    return !crossed_boundary;
+                };
+                current = next;
+                let tile = &self[current];
+                if tile.terrain == TerrainKind::Water {
+                    return !crossed_boundary;
+                }
+
+                let Some(pair) = tile.river_directions() else {
+                    break;
+                };
+                if tile.owner_nation != start_owner {
+                    if attempt != 0 {
+                        return false;
+                    }
+                    crossed_boundary = true;
+                }
+
+                let Some(exit) = river_exit(pair, direction.opposite()) else {
+                    break;
+                };
+                direction = exit;
+            }
+        }
+        false
+    }
+
+    /// `TraceTerrainFlowToNearestSeaTile` ignores ownership and requires an actual sea tile.
+    pub(crate) fn trace_terrain_flow_to_nearest_sea_tile(&self, start: TileId) -> Option<TileId> {
+        let geometry = self.geometry();
+        let directions = self[start].river_directions()?;
+
+        for mut direction in directions {
+            let mut current = start;
+            for _ in 0..100 {
+                let Some(next) = geometry.neighbor(current, direction) else {
+                    break;
+                };
+                current = next;
+                let tile = &self[current];
+                if tile.terrain == TerrainKind::Water {
+                    return Some(current);
+                }
+
+                let Some(pair) = tile.river_directions() else {
+                    break;
+                };
+                let Some(exit) = river_exit(pair, direction.opposite()) else {
+                    break;
+                };
+                direction = exit;
+            }
+        }
+        None
+    }
+
     /// Retail 9-by-7 strategic-map viewport origin centered on `tile`.
     pub fn viewport_origin_centered_on(&self, tile: TileId) -> TileId {
-        const VIEWPORT_TILE_SPAN: i32 = 9;
-
-        let geometry = self.geometry();
-        let (row, column) = geometry.row_column(tile);
-        let mut column = i32::from(column) - VIEWPORT_TILE_SPAN / 2;
-        if self.topology == MapTopology::Bounded {
-            column = column.clamp(1, 0x6e - VIEWPORT_TILE_SPAN);
-        }
-        if column < 0 {
-            column += i32::from(STRATEGIC_MAP_WIDTH);
-        } else if column >= i32::from(STRATEGIC_MAP_WIDTH) {
-            column -= i32::from(STRATEGIC_MAP_WIDTH);
-        }
-        let row = (i32::from(row) - 3).clamp(0, 0x35);
-        geometry
-            .tile(row as u16, column as u16)
-            .expect("retail strategic-map viewport origin is inside the map")
+        let (row, column) = self.geometry().row_column(tile);
+        self.viewport_origin_from_upper_left(i32::from(column) - 4, i32::from(row) - 3)
     }
 
     /// Applies a one-cell row and column delta to a strategic viewport origin.
@@ -156,22 +212,13 @@ impl MapMgr {
         row_delta: i32,
         column_delta: i32,
     ) -> TileId {
-        const VIEWPORT_TILE_SPAN: i32 = 9;
-        const MAX_ORIGIN_ROW: i32 = 0x35;
-
-        let geometry = self.geometry();
-        let (row, column) = geometry.row_column(origin);
         debug_assert!((-1..=1).contains(&row_delta));
         debug_assert!((-1..=1).contains(&column_delta));
-        let row = (i32::from(row) + row_delta).clamp(0, MAX_ORIGIN_ROW);
-        let column = if self.topology.wraps_horizontally() {
-            (i32::from(column) + column_delta).rem_euclid(i32::from(STRATEGIC_MAP_WIDTH))
-        } else {
-            (i32::from(column) + column_delta).clamp(1, 0x6e - VIEWPORT_TILE_SPAN)
-        };
-        geometry
-            .tile(row as u16, column as u16)
-            .expect("retail strategic viewport origin is inside the map")
+        let (row, column) = self.geometry().row_column(origin);
+        self.viewport_origin_from_upper_left(
+            i32::from(column) + column_delta,
+            i32::from(row) + row_delta,
+        )
     }
 
     /// Retail `TMapDialog::SetMapDialogCellCoordinatesAndRefresh` origin commit.
@@ -180,7 +227,6 @@ impl MapMgr {
         const MAX_ORIGIN_ROW: i32 = 0x35;
 
         let mut column = column;
-        let mut row = row;
         if !self.topology.wraps_horizontally() {
             column = column.clamp(1, 0x6e - VIEWPORT_TILE_SPAN);
         }
@@ -189,7 +235,7 @@ impl MapMgr {
         } else if column >= i32::from(STRATEGIC_MAP_WIDTH) {
             column -= i32::from(STRATEGIC_MAP_WIDTH);
         }
-        row = row.clamp(0, MAX_ORIGIN_ROW);
+        let row = row.clamp(0, MAX_ORIGIN_ROW);
         self.geometry()
             .tile(row as u16, column as u16)
             .expect("retail strategic viewport origin is inside the map")
@@ -506,7 +552,7 @@ impl IndexMut<TileId> for MapMgr {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TileState {
     pub terrain: TerrainKind,
     pub rendering: TileRendering,
@@ -545,6 +591,32 @@ impl TileState {
             Some(sprite) => Some(sprite.segment()),
             None => None,
         }
+    }
+
+    fn river_directions(self) -> Option<[HexDirection; 2]> {
+        const TERRAIN_FLOW_DIRECTIONS: [[HexDirection; 2]; 9] = [
+            [HexDirection::NorthEast, HexDirection::SouthEast],
+            [HexDirection::NorthEast, HexDirection::SouthWest],
+            [HexDirection::NorthEast, HexDirection::West],
+            [HexDirection::East, HexDirection::SouthWest],
+            [HexDirection::East, HexDirection::West],
+            [HexDirection::East, HexDirection::NorthWest],
+            [HexDirection::SouthEast, HexDirection::West],
+            [HexDirection::SouthEast, HexDirection::NorthWest],
+            [HexDirection::SouthWest, HexDirection::NorthWest],
+        ];
+
+        Some(TERRAIN_FLOW_DIRECTIONS[self.river()?.flow_type()?])
+    }
+}
+
+fn river_exit([a, b]: [HexDirection; 2], incoming: HexDirection) -> Option<HexDirection> {
+    if a == incoming {
+        Some(b)
+    } else if b == incoming {
+        Some(a)
+    } else {
+        None
     }
 }
 
@@ -715,10 +787,11 @@ impl<'de> Deserialize<'de> for RiverSprite {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Enum, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Enum, Eq, Hash, PartialEq, Serialize)]
 #[repr(u8)]
 #[serde(rename_all = "snake_case")]
 pub enum TerrainKind {
+    #[default]
     Plains,
     Forest,
     Hills,
@@ -747,16 +820,7 @@ impl TerrainKind {
     }
 
     pub const fn retail(self) -> i8 {
-        match self {
-            Self::Plains => 0,
-            Self::Forest => 1,
-            Self::Hills => 2,
-            Self::Mountain => 3,
-            Self::Swamp => 4,
-            Self::Water => 5,
-            Self::Desert => 6,
-            Self::Farmland => 7,
-        }
+        self as i8
     }
 }
 
@@ -891,55 +955,22 @@ impl RiverSegment {
     }
 }
 
-impl Default for TileState {
-    fn default() -> Self {
-        Self {
-            terrain: TerrainKind::Plains,
-            rendering: TileRendering::default(),
-            owner_nation: None,
-            former_owner_nation: None,
-            secondary_owner_nation: None,
-            owner_border_mask: 0,
-            city_border_mask: 0,
-            water_adjacency_mask: 0,
-            province: None,
-            gate: 0,
-            per_tile_visited: 0,
-            invasion_force_index: None,
-            development: TileDevelopment::default(),
-            edge_resources: [None; 2],
-            transport_links: TileTransportLinks::default(),
-            pending_rail_links: TileTransportLinks::default(),
-            action: None,
-            flags: TileFlags::empty(),
-            region: None,
-        }
-    }
-}
-
 bitflags::bitflags! {
     /// The six directional links that may leave a strategic-map tile.
     #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
     pub struct TileTransportLinks: u8 {
-        const NORTH_EAST = 1 << 0;
-        const EAST = 1 << 1;
-        const SOUTH_EAST = 1 << 2;
-        const SOUTH_WEST = 1 << 3;
-        const WEST = 1 << 4;
-        const NORTH_WEST = 1 << 5;
+        const NORTH_EAST = HexDirection::NorthEast.bit();
+        const EAST = HexDirection::East.bit();
+        const SOUTH_EAST = HexDirection::SouthEast.bit();
+        const SOUTH_WEST = HexDirection::SouthWest.bit();
+        const WEST = HexDirection::West.bit();
+        const NORTH_WEST = HexDirection::NorthWest.bit();
     }
 }
 
 impl TileTransportLinks {
     pub(crate) const fn for_direction(direction: HexDirection) -> Self {
-        match direction {
-            HexDirection::NorthEast => Self::NORTH_EAST,
-            HexDirection::East => Self::EAST,
-            HexDirection::SouthEast => Self::SOUTH_EAST,
-            HexDirection::SouthWest => Self::SOUTH_WEST,
-            HexDirection::West => Self::WEST,
-            HexDirection::NorthWest => Self::NORTH_WEST,
-        }
+        Self::from_bits_retain(direction.bit())
     }
 
     pub(crate) fn insert_direction(&mut self, direction: HexDirection) {
@@ -951,7 +982,7 @@ impl TileTransportLinks {
 ///
 /// Retail stores both channels in one byte, but game rules operate on them as
 /// separate levels.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct DevelopmentLevel(u8);
 
@@ -971,29 +1002,13 @@ impl DevelopmentLevel {
     }
 }
 
-impl Default for DevelopmentLevel {
-    fn default() -> Self {
-        Self::ZERO
-    }
-}
-
 /// The two resource-development channels and their discovery visibility.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TileDevelopment {
     pub surface: DevelopmentLevel,
     pub extractive: DevelopmentLevel,
     /// Major nations that can see the tile's resource information.
     pub resource_visible_to_majors: MajorNationTable<bool>,
-}
-
-impl Default for TileDevelopment {
-    fn default() -> Self {
-        Self {
-            surface: DevelopmentLevel::ZERO,
-            extractive: DevelopmentLevel::ZERO,
-            resource_visible_to_majors: MajorNationTable::default(),
-        }
-    }
 }
 
 impl TileDevelopment {

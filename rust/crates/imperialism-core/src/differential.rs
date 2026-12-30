@@ -64,10 +64,8 @@ pub fn combat_moves(
         None => state.do_combat_moves(),
     }?;
     state.enter_land_battle(next);
-    let deployed = state.start_unwatched_army_battle();
-    let mut next = state.take_land_battle_continuation();
-    next.army_battle = Some(Box::new(deployed));
-    Some(next)
+    state.start_army_battle(false);
+    Some(state.take_land_battle_continuation())
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -31,8 +31,9 @@ impl GameState {
             self.pending
                 .queue_newspaper_event(inter_nation_event(event, subject, nation_b));
         }
-        if MajorNationId::from_nation(nation_b).is_some() && event.also_queues_for_second_major() {
-            let subject = MajorNationId::from_nation(nation_b).expect("checked major");
+        if event.also_queues_for_second_major()
+            && let Some(subject) = MajorNationId::from_nation(nation_b)
+        {
             self.pending
                 .queue_newspaper_event(inter_nation_event(event, subject, nation_a));
         }
@@ -185,101 +186,47 @@ pub enum NewsArgument {
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[repr(u8)]
 pub enum InterNationNewsKind {
-    WarDeclaredBySubject,
-    WarDeclaredAgainstSubject,
-    PeaceTreatyAccepted,
-    JoinEmpireAccepted,
-    AllianceAccepted,
-    NonAggressionPactAccepted,
-    PeaceTreatyRejected,
-    JoinEmpireRejected,
-    AllianceRejected,
-    NonAggressionPactRejected,
-    TradeConsulateEstablished,
-    EmbassyEstablished,
-    MinorEmpireAffiliationChanged,
-    MinorTerritoryRelationshipAffected,
-    PeaceRelationshipPropagated,
-    WarWithIndependentMinor,
-    AllianceRelationshipEstablished,
-    NationJoinedEmpire,
-    NationJoinedWar,
-    NationTransferred,
+    WarDeclaredBySubject = 0x00,
+    WarDeclaredAgainstSubject = 0x01,
+    PeaceTreatyAccepted = 0x02,
+    JoinEmpireAccepted = 0x03,
+    AllianceAccepted = 0x04,
+    NonAggressionPactAccepted = 0x05,
+    PeaceTreatyRejected = 0x07,
+    JoinEmpireRejected = 0x09,
+    AllianceRejected = 0x0b,
+    NonAggressionPactRejected = 0x0d,
+    TradeConsulateEstablished = 0x12,
+    EmbassyEstablished = 0x14,
+    MinorEmpireAffiliationChanged = 0x16,
+    MinorTerritoryRelationshipAffected = 0x17,
+    PeaceRelationshipPropagated = 0x18,
+    WarWithIndependentMinor = 0x19,
+    AllianceRelationshipEstablished = 0x1a,
+    NationJoinedEmpire = 0x1b,
+    NationJoinedWar = 0x1c,
+    NationTransferred = 0x1d,
 }
 
 impl InterNationNewsKind {
     pub const fn retail(self) -> i32 {
-        match self {
-            Self::WarDeclaredBySubject => 0x00,
-            Self::WarDeclaredAgainstSubject => 0x01,
-            Self::PeaceTreatyAccepted => 0x02,
-            Self::JoinEmpireAccepted => 0x03,
-            Self::AllianceAccepted => 0x04,
-            Self::NonAggressionPactAccepted => 0x05,
-            Self::PeaceTreatyRejected => 0x07,
-            Self::JoinEmpireRejected => 0x09,
-            Self::AllianceRejected => 0x0b,
-            Self::NonAggressionPactRejected => 0x0d,
-            Self::TradeConsulateEstablished => 0x12,
-            Self::EmbassyEstablished => 0x14,
-            Self::MinorEmpireAffiliationChanged => 0x16,
-            Self::MinorTerritoryRelationshipAffected => 0x17,
-            Self::PeaceRelationshipPropagated => 0x18,
-            Self::WarWithIndependentMinor => 0x19,
-            Self::AllianceRelationshipEstablished => 0x1a,
-            Self::NationJoinedEmpire => 0x1b,
-            Self::NationJoinedWar => 0x1c,
-            Self::NationTransferred => 0x1d,
-        }
+        self as i32
     }
 
-    /// `AddTreatyEvent` concatenates these into an existing story (`eventKind >= 0x05 && < 0x16`).
-    pub(crate) const fn concatenates_into_existing_story(self) -> bool {
-        matches!(
-            self,
-            Self::NonAggressionPactAccepted
-                | Self::PeaceTreatyRejected
-                | Self::JoinEmpireRejected
-                | Self::AllianceRejected
-                | Self::NonAggressionPactRejected
-                | Self::TradeConsulateEstablished
-                | Self::EmbassyEstablished
-        )
+    /// `AddTreatyEvent` combines these events into an existing story.
+    const fn concatenates_into_existing_story(self) -> bool {
+        matches!(self.retail(), 0x05..=0x15)
     }
 
-    /// After queuing the first great-power subject, also queue a swapped copy when
-    /// the other party is a great power (`eventKind > 0x01 && < 0x19`).
-    pub(crate) const fn also_queues_for_second_major(self) -> bool {
-        matches!(
-            self,
-            Self::PeaceTreatyAccepted
-                | Self::JoinEmpireAccepted
-                | Self::AllianceAccepted
-                | Self::NonAggressionPactAccepted
-                | Self::PeaceTreatyRejected
-                | Self::JoinEmpireRejected
-                | Self::AllianceRejected
-                | Self::NonAggressionPactRejected
-                | Self::TradeConsulateEstablished
-                | Self::EmbassyEstablished
-                | Self::MinorEmpireAffiliationChanged
-                | Self::MinorTerritoryRelationshipAffected
-                | Self::PeaceRelationshipPropagated
-        )
+    const fn also_queues_for_second_major(self) -> bool {
+        matches!(self.retail(), 0x02..=0x18)
     }
 
     /// `ConcatenateTreaty` does not add the second great power as its own subject.
-    pub(crate) const fn concatenate_skips_second_major(self) -> bool {
-        matches!(
-            self,
-            Self::PeaceTreatyRejected
-                | Self::JoinEmpireRejected
-                | Self::AllianceRejected
-                | Self::NonAggressionPactRejected
-                | Self::TradeConsulateEstablished
-                | Self::EmbassyEstablished
-        )
+    const fn concatenate_skips_second_major(self) -> bool {
+        matches!(self.retail(), 0x06..=0x15)
     }
 }
 
@@ -505,82 +452,45 @@ fn create_event_stories(
     column: &mut usize,
     row: &mut usize,
 ) {
-    let nation_slot = i32::from(nation.get());
-    let mut ordinal = 0;
-    let mut code = 0;
-    while code <= 0x18 {
-        if *row > 2 {
-            break;
-        }
-        if (0xe..=0x11).contains(&code) {
-            code += 1;
-            continue;
-        }
-        match find_event(events, ordinal, |event| {
-            event_code(event) == code && event_subject(event) == nation_slot
-        }) {
-            None => {
-                ordinal = 0;
-                code += 1;
+    // Scan in story priority order, retaining the queue order within each kind.
+    for code in 0..=0x1d {
+        let foreign_only = code >= 0x19;
+        for pending in events {
+            if *row >= 3 {
+                return;
             }
-            Some((index, event)) => {
-                ordinal = index + 1;
-                let mask = event_mask(event);
-                let mut want_id = -100 - code;
-                if (5..=0x15).contains(&code) && mask_popcount(mask) > 1 {
-                    want_id = -0x65 - code;
-                }
-                if let Some(template) = find_template(story_ids, want_id) {
-                    place_event_story(
-                        page,
-                        column,
-                        row,
-                        template,
-                        want_id,
-                        nation_mask_arg(1 << event_subject(event)),
-                        nation_mask_arg(mask),
-                    );
-                }
+            let PendingNewspaperEvent::InterNation {
+                event,
+                subject,
+                related_nations,
+            } = pending
+            else {
+                continue;
+            };
+            let foreign = *subject != nation;
+            if event.retail() != code || foreign != foreign_only {
+                continue;
             }
-        }
-    }
 
-    if *row >= 3 {
-        return;
-    }
-
-    code = 0x19;
-    while code <= 0x1d {
-        if *row > 2 {
-            break;
-        }
-        match find_event(events, ordinal, |event| {
-            event_code(event) == code && event_subject(event) != nation_slot
-        }) {
-            None => {
-                ordinal = 0;
-                code += 1;
+            let count = nation_count(related_nations);
+            // A foreign item naming only the reader ends this kind's scan.
+            if foreign && count == 1 && related_nations[nation.nation()] {
+                break;
             }
-            Some((index, event)) => {
-                let mask = event_mask(event);
-                if mask == 1 << nation.get() {
-                    ordinal = 0;
-                    code += 1;
-                    continue;
-                }
-                ordinal = index + 1;
-                let want_id = -100 - code;
-                if let Some(template) = find_template(story_ids, want_id) {
-                    place_event_story(
-                        page,
-                        column,
-                        row,
-                        template,
-                        want_id,
-                        nation_mask_arg(1 << event_subject(event)),
-                        nation_mask_arg(mask),
-                    );
-                }
+            let plural = event.concatenates_into_existing_story() && count > 1;
+            let want_id = -100 - code - i32::from(plural);
+            if let Some(template) = find_template(story_ids, want_id) {
+                place_event_story(
+                    page,
+                    column,
+                    row,
+                    template,
+                    want_id,
+                    nation_mask_arg(1 << subject.get()),
+                    NewsArgument::NationMask {
+                        nations: related_nations.clone(),
+                    },
+                );
             }
         }
     }
@@ -601,12 +511,7 @@ fn create_event_stories(
         if *subject != nation {
             continue;
         }
-        let multiple = affected_nations
-            .as_array()
-            .iter()
-            .filter(|&&affected| affected)
-            .count()
-            > 1;
+        let multiple = nation_count(affected_nations) > 1;
         let want_id = if multiple { -0x15 } else { -0x14 };
         if let Some(template) = find_template(story_ids, want_id) {
             place_event_story(
@@ -630,24 +535,16 @@ fn create_event_stories(
 
     if *row < 3 && !battle_reports.is_empty() {
         let report = &battle_reports[rng.next_crt_rand() as usize % battle_reports.len()];
-        let (want_id, location) = if report.kind.is_land() {
-            let BattleReportLocation::Province(province) = report.location else {
-                panic!("land battle report requires a province location");
-            };
-            (
+        let at_sea = |zone: OceanZoneId| NewsArgument::Zone {
+            ordinal: zone.get() as i16,
+        };
+        let (want_id, location) = match report.kind {
+            BattleReportKind::Land(province, _) => (
                 i32::from(report.participant == Some(BattleReportSideSlot::Right)) - 0x1a,
                 NewsArgument::Province { province },
-            )
-        } else {
-            let BattleReportLocation::Zone(zone) = report.location else {
-                panic!("naval battle report requires a zone location");
-            };
-            (
-                -0x1b - i32::from(report.kind != BattleReportKind::SeaBattle),
-                NewsArgument::Zone {
-                    ordinal: zone.get() as i16,
-                },
-            )
+            ),
+            BattleReportKind::SeaBattle(zone) => (-0x1b, at_sea(zone)),
+            BattleReportKind::MerchantInterception(zone) => (-0x1c, at_sea(zone)),
         };
         if let Some(template) = find_template(story_ids, want_id) {
             page.stories[*column][*row] = Some(NewsStory {
@@ -665,125 +562,50 @@ fn create_event_stories(
         }
     }
 
-    for pass in 0..2 {
-        if *row > 2 {
-            return;
-        }
-        let target = if pass == 0 { nation_slot } else { 999 };
-        ordinal = 0;
-        loop {
-            if *row > 2 {
+    for target in [Some(nation), None] {
+        for event in events {
+            if *row >= 3 {
                 return;
             }
-            match find_event(events, ordinal, |event| {
-                matches!(event, PendingNewspaperEvent::Miscellaneous { .. })
-                    && event_subject(event) == target
-            }) {
-                None => break,
-                Some((index, event)) => {
-                    ordinal = index + 1;
-                    let want_id = -1000 - event_story_code(event);
-                    if let Some(template) = find_template(story_ids, want_id) {
-                        let parm0 = if event_subject(event) == -1 {
-                            NewsArgument::Empty
-                        } else {
-                            nation_mask_arg(1i32.wrapping_shl(event_subject(event) as u32))
-                        };
-                        page.stories[*column][*row] = Some(NewsStory {
-                            template_index: template as u16,
-                            story_id: want_id as i16,
-                            feature: false,
-                            arguments: [
-                                parm0,
-                                NewsArgument::Empty,
-                                NewsArgument::Empty,
-                                NewsArgument::Empty,
-                            ],
-                        });
-                        advance_page_cursor(column, row);
-                    }
-                }
+            let PendingNewspaperEvent::Miscellaneous {
+                audience,
+                story_code,
+            } = event
+            else {
+                continue;
+            };
+            if *audience != target {
+                continue;
+            }
+            let want_id = -1000 - story_code;
+            if let Some(template) = find_template(story_ids, want_id) {
+                // World stories use the retail subject sentinel as a wrapping shift.
+                let subject = target.map_or(999, |id| u32::from(id.get()));
+                place_event_story(
+                    page,
+                    column,
+                    row,
+                    template,
+                    want_id,
+                    nation_mask_arg(1i32.wrapping_shl(subject)),
+                    NewsArgument::Empty,
+                );
             }
         }
     }
 }
 
-fn find_event(
-    events: &[PendingNewspaperEvent],
-    start: usize,
-    predicate: impl Fn(&PendingNewspaperEvent) -> bool,
-) -> Option<(usize, &PendingNewspaperEvent)> {
-    events[start..]
-        .iter()
-        .enumerate()
-        .find(|(_, event)| predicate(event))
-        .map(|(offset, event)| (start + offset, event))
-}
-
-fn event_code(event: &PendingNewspaperEvent) -> i32 {
-    match event {
-        PendingNewspaperEvent::InterNation { event, .. } => event.retail(),
-        PendingNewspaperEvent::Shortage { .. } => 0x0f,
-        PendingNewspaperEvent::Miscellaneous { .. } => 0x11,
-    }
-}
-
-fn event_subject(event: &PendingNewspaperEvent) -> i32 {
-    match event {
-        PendingNewspaperEvent::InterNation { subject, .. }
-        | PendingNewspaperEvent::Shortage { subject, .. } => i32::from(subject.get()),
-        PendingNewspaperEvent::Miscellaneous {
-            audience: Some(nation),
-            ..
-        } => i32::from(nation.get()),
-        PendingNewspaperEvent::Miscellaneous { audience: None, .. } => 999,
-    }
-}
-
-fn event_mask(event: &PendingNewspaperEvent) -> i32 {
-    match event {
-        PendingNewspaperEvent::InterNation {
-            related_nations, ..
-        } => nations_to_bits(related_nations),
-        PendingNewspaperEvent::Shortage {
-            affected_nations, ..
-        } => nations_to_bits(affected_nations),
-        PendingNewspaperEvent::Miscellaneous { story_code, .. } => *story_code,
-    }
-}
-
-fn event_story_code(event: &PendingNewspaperEvent) -> i32 {
-    match event {
-        PendingNewspaperEvent::Miscellaneous { story_code, .. } => *story_code,
-        _ => 0,
-    }
-}
-
-fn nations_to_bits(nations: &NationTable<bool>) -> i32 {
-    let mut bits = 0;
-    for nation in NationId::all() {
-        if nations[nation] {
-            bits |= 1 << nation.get();
-        }
-    }
-    bits
-}
-
-fn bits_to_nations(bits: i32) -> NationTable<bool> {
-    let mut nations = NationTable::default();
-    for nation in NationId::all() {
-        nations[nation] = bits & (1 << nation.get()) != 0;
-    }
+fn nation_count(nations: &NationTable<bool>) -> usize {
     nations
-}
-
-fn mask_popcount(bits: i32) -> i32 {
-    (0..0x17).filter(|bit| bits & (1 << bit) != 0).count() as i32
+        .as_array()
+        .iter()
+        .filter(|&&included| included)
+        .count()
 }
 
 fn nation_mask_arg(bits: i32) -> NewsArgument {
     NewsArgument::NationMask {
-        nations: bits_to_nations(bits),
+        nations: NationTable::from_fn(|nation| bits & (1 << nation.get()) != 0),
     }
 }
 
@@ -836,13 +658,40 @@ mod tests {
     use crate::test_support::game_state;
 
     fn joined_war(counterpart: MajorNationId) -> PendingNewspaperEvent {
-        let mut related_nations = NationTable::default();
-        related_nations[counterpart.nation()] = true;
-        PendingNewspaperEvent::InterNation {
-            event: InterNationNewsKind::NationJoinedWar,
-            subject: MajorNationId::new(0),
-            related_nations,
-        }
+        inter_nation_event(
+            InterNationNewsKind::NationJoinedWar,
+            MajorNationId::new(0),
+            counterpart.nation(),
+        )
+    }
+
+    #[test]
+    fn foreign_story_naming_only_the_reader_skips_the_rest_of_its_kind() {
+        let mut state = game_state();
+        let reader = MajorNationId::new(1);
+        let other = MajorNationId::new(2);
+        state.pending.newspaper_events = vec![
+            joined_war(reader),
+            joined_war(other),
+            inter_nation_event(
+                InterNationNewsKind::NationTransferred,
+                MajorNationId::new(0),
+                other.nation(),
+            ),
+        ];
+        let mut page = NewsPage::default();
+        create_event_stories(
+            &state.pending.newspaper_events,
+            &[],
+            &mut state.rng,
+            reader,
+            &[-128, -129],
+            &mut page,
+            &mut 0,
+            &mut 0,
+        );
+        assert_eq!(page.stories[0][0].as_ref().unwrap().story_id, -129);
+        assert!(page.stories[1][0].is_none());
     }
 
     fn filler_catalog() -> GameData {
@@ -965,24 +814,15 @@ mod tests {
     #[test]
     fn newspaper_uses_battle_location_participants_and_report_variant() {
         let mut state = game_state();
-        state.append_battle_report(BattleReport {
-            participant: Some(BattleReportSideSlot::Right),
-            displayed_side: BattleReportSideSlot::Left,
-            kind: BattleReportKind::LandBattle,
-            location: BattleReportLocation::Province(ProvinceId::new(4)),
-            sides: BattleReportSideTable::from_array([
-                BattleReportSide {
-                    nation: MajorNationId::new(1).nation(),
-                    children: Vec::new(),
-                    task_force_order: None,
-                },
-                BattleReportSide {
-                    nation: MajorNationId::new(2).nation(),
-                    children: Vec::new(),
-                    task_force_order: None,
-                },
-            ]),
-        });
+        state.append_land_battle_report(
+            LandBattleOutcome::Fought,
+            ProvinceId::new(4),
+            NationId::new(1),
+            NationId::new(2),
+            &[],
+            &[],
+            false,
+        );
         let mut ids = vec![1; NEWS_TEMPLATE_COUNT];
         ids[0] = -1003;
         ids[1] = -0x19;

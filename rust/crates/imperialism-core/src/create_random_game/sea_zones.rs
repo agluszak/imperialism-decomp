@@ -81,6 +81,33 @@ pub(super) fn initialize_sea_zone_neighbors(
     }
 }
 
+fn naming_rng(scenario_tag: &[u8], runtime_seed: u32) -> RetailLcg {
+    let seed = match hash_retail_scenario_tag(scenario_tag) {
+        0 => runtime_seed,
+        hash => hash as u32,
+    };
+    RetailLcg::from_state(seed)
+}
+
+/// A repeat draw triggers the fallback name without trying another city.
+fn draw_zone_city(
+    zone: &Zone,
+    rng: &mut RetailLcg,
+    used_cities: &mut [bool; PROVINCE_COUNT],
+) -> Option<ProvinceId> {
+    let cities = &zone.secondary_neighbors;
+    if cities.is_empty() {
+        return None;
+    }
+    let city = cities[rng.next_sample_15() as usize % cities.len()];
+    let used = &mut used_cities[usize::from(city.get())];
+    if *used {
+        return None;
+    }
+    *used = true;
+    Some(city)
+}
+
 /// Fresh-map `RegenerateAllMapActionContextStatusCodes` status and RNG work.
 ///
 /// Contexts are walked newest-first. This first map-construction pass consumes the shared-LCG
@@ -92,12 +119,7 @@ pub(super) fn generate_base_zone_status_codes(
     scenario_tag: &[u8],
     runtime_seed: u32,
 ) {
-    let tag_seed = hash_retail_scenario_tag(scenario_tag);
-    let mut rng = RetailLcg::from_state(if tag_seed == 0 {
-        runtime_seed
-    } else {
-        tag_seed as u32
-    });
+    let mut rng = naming_rng(scenario_tag, runtime_seed);
     let mut used_cities = [false; PROVINCE_COUNT];
     let mut localized_name_cursor_initialized = false;
 
@@ -106,34 +128,17 @@ pub(super) fn generate_base_zone_status_codes(
         let status_code = i16::try_from((rng.next_sample_15() & 3) + category * 4)
             .expect("zone status code fits in a short");
 
-        let ZoneKind::Zone(zone) = &zones[ordinal] else {
+        let ZoneKind::Zone(zone) = &mut zones[ordinal] else {
             unreachable!("base-zone status generation runs before ports exist")
         };
-        let selected_city = if zone.secondary_neighbors.is_empty() {
-            None
-        } else {
-            let index =
-                usize::try_from(rng.next_sample_15() % zone.secondary_neighbors.len() as u32)
-                    .expect("zone secondary-neighbor index fits usize");
-            Some(zone.secondary_neighbors[index])
-        };
-        let needs_fallback_name = match selected_city {
-            Some(city) if !used_cities[usize::from(city.get())] => {
-                used_cities[usize::from(city.get())] = true;
-                false
-            }
-            _ => true,
-        };
-
-        if needs_fallback_name && !localized_name_cursor_initialized {
+        if draw_zone_city(zone, &mut rng, &mut used_cities).is_none()
+            && !localized_name_cursor_initialized
+        {
             rng.advance();
             rng.advance();
             localized_name_cursor_initialized = true;
         }
 
-        let ZoneKind::Zone(zone) = &mut zones[ordinal] else {
-            unreachable!("base-zone status generation runs before ports exist")
-        };
         zone.status_code = Some(status_code);
     }
 }
@@ -147,12 +152,7 @@ pub(super) fn generate_province_names(
     names: &RandomGameNames,
 ) {
     let mut next_ordinal = [0_usize; NATION_COUNT];
-    let tag_seed = hash_retail_scenario_tag(scenario_tag);
-    let mut rng = RetailLcg::from_state(if tag_seed == 0 {
-        runtime_seed
-    } else {
-        tag_seed as u32
-    });
+    let mut rng = naming_rng(scenario_tag, runtime_seed);
     for province_id in ProvinceId::all() {
         let province = &mut provinces[province_id];
         if province.linked_tiles.is_empty() {
@@ -187,64 +187,42 @@ pub(super) fn generate_zone_display_names(
     localized_names: bool,
     names: &RandomGameNames,
 ) {
-    let tag_seed = hash_retail_scenario_tag(scenario_tag);
-    let mut rng = RetailLcg::from_state(if tag_seed == 0 {
-        runtime_seed
-    } else {
-        tag_seed as u32
-    });
+    let mut rng = naming_rng(scenario_tag, runtime_seed);
     let mut used_cities = [false; PROVINCE_COUNT];
-    let mut fallback_cursor = None;
-    let mut fallback_step = 0;
+    let mut fallback = None;
 
-    for ordinal in (0..zones.len()).rev() {
-        let raw_name = match &zones[ordinal] {
+    for kind in zones.iter_mut().rev() {
+        let raw_name = match kind {
             ZoneKind::PortZone(port) => {
                 let province = world[port.port_tile]
                     .province
                     .expect("a fresh port zone belongs to one province");
                 world.provinces[province].name.clone()
             }
-            ZoneKind::Zone(zone) => {
-                let selected_city = if zone.secondary_neighbors.is_empty() {
-                    None
-                } else {
-                    let index = usize::try_from(
-                        rng.next_sample_15() % zone.secondary_neighbors.len() as u32,
-                    )
-                    .expect("zone secondary-neighbor index fits usize");
-                    Some(zone.secondary_neighbors[index])
-                };
-                match selected_city {
-                    Some(province) if !used_cities[usize::from(province.get())] => {
-                        used_cities[usize::from(province.get())] = true;
-                        world.provinces[province].name.clone()
-                    }
-                    _ if !localized_names => {
-                        crate::mapped_flavor_text::generate_ethnic_name(&mut rng, names.name_nation)
-                    }
-                    _ => {
-                        let cursor = *fallback_cursor.get_or_insert_with(|| {
-                            let cursor = usize::try_from(rng.next_sample_15() % 0x25)
-                                .expect("fallback ocean-name cursor fits usize");
-                            const STEPS: [usize; 4] = [1, 7, 0xb, 0x17];
-                            fallback_step = STEPS[usize::try_from(rng.next_sample_15() % 4)
-                                .expect("fallback ocean-name step index fits usize")];
-                            cursor
-                        });
-                        let name = names
-                            .fallback_ocean_names
-                            .get(cursor)
-                            .expect("retail fallback ocean-name table has 37 entries")
-                            .clone();
-                        fallback_cursor = Some((cursor + fallback_step) % 0x25);
-                        name
-                    }
+            ZoneKind::Zone(zone) => match draw_zone_city(zone, &mut rng, &mut used_cities) {
+                Some(city) => world.provinces[city].name.clone(),
+                None if !localized_names => {
+                    crate::mapped_flavor_text::generate_ethnic_name(&mut rng, names.name_nation)
                 }
-            }
+                None => {
+                    const STEPS: [usize; 4] = [1, 7, 11, 23];
+                    let (cursor, step) = fallback.get_or_insert_with(|| {
+                        let cursor = rng.next_sample_15() as usize % 37;
+                        let step = STEPS[rng.next_sample_15() as usize % STEPS.len()];
+                        (cursor, step)
+                    });
+                    let name = names
+                        .fallback_ocean_names
+                        .get(*cursor)
+                        .expect("retail fallback ocean-name table has 37 entries")
+                        .clone();
+                    *cursor = (*cursor + *step) % 37;
+                    name
+                }
+            },
         };
 
-        let zone = zones[ordinal].zone_mut();
+        let zone = kind.zone_mut();
         let status = usize::try_from(
             zone.status_code
                 .expect("fresh map-action context has a status code"),
@@ -273,17 +251,10 @@ fn base_zone_status_category(zones: &[ZoneKind], ordinal: usize) -> u32 {
             category = 1;
         }
     }
-    if category > 5 {
-        category = 4;
-    } else if category > 3 {
-        category = 3;
-    }
     if zone.secondary_neighbors.is_empty() {
         4
-    } else if category == 4 {
-        3
     } else {
-        category
+        category.min(3)
     }
 }
 

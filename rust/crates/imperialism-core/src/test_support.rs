@@ -33,39 +33,8 @@ pub(crate) fn random_game_names() -> RandomGameNames {
 /// A minimal city with a small three-band population and no stock.
 pub(crate) fn city() -> CityState {
     CityState {
-        orders: CityOrders::default(),
-        tasks: Vec::new(),
-        transport_requests: Vec::new(),
-        power_plant_upgrade_queued: false,
-        food_substitution_count: 0,
-        starvation_population_loss: 0,
-        serialized_state: 0,
-        phase_counter: 0,
-        military_recruit_count_by_kind: MilitaryUnitTable::default(),
-        civilian_recruit_count_by_kind: CivilianUnitTable::default(),
-        ship_order_count_by_type: ShipTypeTable::default(),
-        rolling_item_production_score: 0,
-        low_production: false,
-        low_stock: false,
-        reserved_by_type: ResourceTable::default(),
-        power_available: 0,
-        stockpile: crate::Stockpile::default(),
-        production_orders: ProductionTable::default(),
-        production_accum: ProductionTable::default(),
-        population_growth_penalty_ticks: 0,
-        unmet_resource_retries: ResourceTable::default(),
-        consumed_production_input_by_type: ResourceTable::default(),
-        population: PopulationState {
-            count: 7,
-            accumulator: crate::PopulationAccumulator::from_bits(7.0_f32.to_bits()),
-            strength: 12,
-            extra: 0,
-            strike_phase: crate::StrikePhase::default(),
-            baseline_labor: LaborPool::new(4, 2, 1),
-            production_labor: LaborPool::new(4, 2, 1),
-            pending_labor_delta: LaborPool::default(),
-            predicted_need_by_resource: ResourceTable::default(),
-        },
+        population: PopulationState::from_labor(LaborPool::new(4, 2, 1)),
+        ..CityState::inactive()
     }
 }
 
@@ -112,6 +81,13 @@ pub(crate) fn great_power_state() -> GreatPowerState {
         army_movement_budget: 0,
         aid_allocation_total: 0,
         military_expenses: 0,
+    }
+}
+
+pub(crate) fn trading_nation() -> GreatPowerState {
+    GreatPowerState {
+        capacities: NationCapacities::from_array([0, 0, 15, 11]),
+        ..great_power_state()
     }
 }
 
@@ -194,6 +170,52 @@ pub(crate) fn game_state() -> GameState {
     // on this fixture, and that phase rebuilds yields from those markers.
     state.map[TileId::new(1)].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(0)));
     state
+}
+
+pub(crate) fn seed_province(state: &mut GameState, province: u16, owner: u8, adjacency: &[u16]) {
+    state.map.provinces[ProvinceId::new(province)] = ProvinceState::new(
+        Some(NationId::new(owner)),
+        Some(NationId::new(owner)),
+        ProvinceDevelopmentStage::None,
+        adjacency.iter().copied().map(ProvinceId::new).collect(),
+        vec![TileId::new(0); adjacency.len()],
+        Some(0),
+        FortLevel::None,
+        None,
+        0,
+        None,
+        None,
+        Vec::new(),
+        ResourceTable::default(),
+        MajorNationTable::default(),
+        0,
+        false,
+        0,
+        String::new(),
+    );
+}
+
+pub(crate) fn push_unit(
+    state: &mut GameState,
+    nation: u8,
+    province: u16,
+    kind: MilitaryUnitKind,
+    dest: Option<u16>,
+) -> MilitaryUnitId {
+    let id = state.unit_ids.next_military();
+    let mut unit = MilitaryUnitState::spawn(
+        NationId::new(nation),
+        kind,
+        Some(ProvinceId::new(province)),
+        MilitaryOrderCode::Idle,
+    );
+    unit.strength = 400;
+    if let Some(dest) = dest {
+        unit.order
+            .set(MilitaryOrderCode::Redeploy, Some(ProvinceId::new(dest)));
+    }
+    state.military_units.insert(id, unit);
+    id
 }
 
 pub(crate) fn defend_mission(nation: NationId, province: ProvinceId) -> MissionState {

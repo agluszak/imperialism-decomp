@@ -12,8 +12,7 @@ impl GameState {
         let treasury = major.common.treasury;
         match order {
             CityOrderId::Item(output) => {
-                let state = &city.orders.items[output];
-                item_limit(state, city, output)
+                city.orders.items[output].limit(city, ProductionRecipe::Item(output))
             }
             CityOrderId::CivilianRecruit(kind) => recruit_limit(
                 &city.orders.civilian_recruitment[kind],
@@ -39,12 +38,7 @@ impl GameState {
                 training_limit(level, &city.orders.training[level], city, owner, treasury)
             }
             CityOrderId::Expansion(facility) => {
-                let state = &city.orders.expansions[facility];
-                let (primary, secondary) = EXPANSION_INPUTS;
-                OrderLimit {
-                    maximum: expansion_max_order(state, city, primary, secondary),
-                    constraint: state.progress.limiting_constraint,
-                }
+                city.orders.expansions[facility].limit(city, ProductionRecipe::Expansion)
             }
             CityOrderId::FoodProcessing => OrderLimit {
                 maximum: food_processing_max_order(&city.orders.food_processing, city),
@@ -54,9 +48,10 @@ impl GameState {
                 maximum: power_plant_max_order(&city.orders.power_plant, city),
                 constraint: city.orders.power_plant.progress.limiting_constraint,
             },
-            CityOrderId::TransportCapacity => {
-                transport_capacity_limit(&city.orders.transport_capacity, city)
-            }
+            CityOrderId::TransportCapacity => city
+                .orders
+                .transport_capacity
+                .limit(city, ProductionRecipe::Transport),
             CityOrderId::PopulationGrowth => {
                 population_growth_limit(&city.orders.population_growth, city)
             }
@@ -99,18 +94,19 @@ impl GameState {
             power_available,
             ..
         } = city;
+        let mut set_production = |state: &mut RequestedCityOrderState, recipe| {
+            state.set_quantity(
+                recipe,
+                stockpile,
+                population,
+                production_accum,
+                limit,
+                quantity,
+            )
+        };
         let accepted = match order {
             CityOrderId::Item(output) => {
-                let state = &mut orders.items[output];
-                set_item_quantity(
-                    state,
-                    stockpile,
-                    population,
-                    production_accum,
-                    output,
-                    limit,
-                    quantity,
-                )
+                set_production(&mut orders.items[output], ProductionRecipe::Item(output))
             }
             CityOrderId::CivilianRecruit(kind) => set_recruit_quantity(
                 &mut orders.civilian_recruitment[kind],
@@ -147,18 +143,10 @@ impl GameState {
                 limit,
                 quantity,
             ),
-            CityOrderId::Expansion(facility) => {
-                let (primary, secondary) = EXPANSION_INPUTS;
-                let state = &mut orders.expansions[facility];
-                set_expansion_quantity(
-                    state,
-                    stockpile,
-                    primary,
-                    secondary,
-                    limit.maximum,
-                    quantity,
-                )
-            }
+            CityOrderId::Expansion(facility) => set_production(
+                &mut orders.expansions[facility],
+                ProductionRecipe::Expansion,
+            ),
             CityOrderId::FoodProcessing => set_food_processing_quantity(
                 &mut orders.food_processing,
                 stockpile,
@@ -174,14 +162,9 @@ impl GameState {
                 limit.maximum,
                 quantity,
             ),
-            CityOrderId::TransportCapacity => set_transport_capacity_quantity(
-                &mut orders.transport_capacity,
-                stockpile,
-                population,
-                production_accum,
-                limit,
-                quantity,
-            ),
+            CityOrderId::TransportCapacity => {
+                set_production(&mut orders.transport_capacity, ProductionRecipe::Transport)
+            }
             CityOrderId::PopulationGrowth => set_population_growth_quantity(
                 &mut orders.population_growth,
                 stockpile,

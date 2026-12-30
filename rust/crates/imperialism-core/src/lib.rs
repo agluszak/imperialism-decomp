@@ -52,6 +52,7 @@ mod rng;
 mod scenario;
 mod tables;
 mod tactical_battle;
+mod tactical_movement;
 mod tactical_tables;
 mod technology;
 mod territory;
@@ -75,8 +76,8 @@ pub use army_orders::{
 };
 pub use battle_report::{
     BATTLE_REPORT_ARMY_IDENTITY, BATTLE_REPORT_NAVY_IDENTITY, BattleReport, BattleReportKind,
-    BattleReportLocation, BattleReportSide, BattleReportSideSlot, BattleReportSideTable,
-    BattleReportUnit, BattleReportUnitKind,
+    BattleReportSide, BattleReportSideSlot, BattleReportSideTable, BattleReportUnit,
+    BattleReportUnitKind, LandBattleOutcome,
 };
 pub(crate) use city::EXPANSION_INPUTS;
 pub use city::{
@@ -151,7 +152,8 @@ pub use nation_economy::{
 };
 pub use nations::{AutoGreatPowerState, MajorNation, MinorNation, NationCommonState, Nations};
 pub use navy_orders::{
-    NavyActionRejection, NavyBattle, NavyBattleStage, NavyTargeting, NavyUnitView,
+    NavalBattleAction, NavyActionRejection, NavyBattle, NavyBattleStage, NavyTargeting,
+    NavyUnitView,
 };
 pub use navy_orders::{
     NavyMapAction, NavyOrder, NavyTileClick, NavyToolbarClass, NavyToolbarCounts,
@@ -188,9 +190,9 @@ pub use tables::{
     PendingActionTable, ProductionTable, ProvinceTable, ShipType, ShipTypeTable,
 };
 pub use tactical_battle::{
-    ArmyAction, ArmyActionRejection, ArmyBattle, ArmyBattleEvent, ArmyBattleProgress,
-    ArmyBattleStage, ArmyBattleSummary, ArmyTargetCycle, ArmyTileView, ArmyUnitId, ArmyUnitView,
-    BattleSide, HoverAction, MoveResult, TacticalHex, TacticalResult,
+    ArmyAction, ArmyActionRejection, ArmyBattle, ArmyBattleControl, ArmyBattleEvent,
+    ArmyBattleProgress, ArmyBattleStage, ArmyBattleSummary, ArmyTargetCycle, ArmyTileView,
+    ArmyUnitId, ArmyUnitView, BattleSide, HoverAction, MoveResult, TacticalHex, TacticalResult,
 };
 pub use technology::{
     CivilianTerrainAccess, Technology, TechnologyOffer, TechnologyResearchRejection,
