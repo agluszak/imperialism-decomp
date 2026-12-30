@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter};
 use bevy::ui_widgets::{Activate, SelectAllOnFocus};
 use imperialism_core::ResourceTable;
-use imperialism_formats::{TOWN_NAME_LENGTH, fourcc, is_town_name_character, normalize_town_name};
+use imperialism_formats::{TOWN_NAME_LENGTH, fourcc, is_save_text_character, normalize_town_name};
 
 const ROW_HEIGHT: i32 = 0x20;
 
@@ -86,7 +86,7 @@ fn bind_town_naming(
         TownNameField,
         AutoFocus,
         SelectAllOnFocus,
-        EditableTextFilter::new(is_town_name_character),
+        EditableTextFilter::new(is_save_text_character),
         EditableText {
             max_characters: Some(TOWN_NAME_LENGTH),
             allow_newlines: false,

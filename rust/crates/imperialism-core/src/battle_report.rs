@@ -52,6 +52,15 @@ impl BattleReportUnitKind {
     }
 }
 
+/// Historical strings stored with a participating side in a retail `BattleRecord`.
+/// The client supplies localized text once. Reopening a report keeps the names
+/// and summaries captured for that engagement.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct BattleReportCaption {
+    pub name: String,
+    pub overlay: String,
+}
+
 /// One participating side of a `BattleRecord`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct BattleReportSide {
@@ -59,6 +68,8 @@ pub struct BattleReportSide {
     pub children: Vec<BattleReportUnit>,
     /// Task-force order used for snooper overlay text. `None` for land sides.
     pub task_force_order: Option<TaskForceOrder>,
+    /// Pending on fresh reports. Even empty captions read from a save are final.
+    pub caption: Option<BattleReportCaption>,
 }
 
 /// Fixed left/right participant slot in a retail battle report.
@@ -104,6 +115,21 @@ pub const BATTLE_REPORT_NAVY_IDENTITY: u32 = 0x6e61_7679;
 impl GameState {
     pub fn battle_reports(&self) -> &[BattleReport] {
         &self.battle_reports
+    }
+
+    pub fn capture_battle_report_captions(
+        &mut self,
+        mut generate: impl FnMut(&GameState, &BattleReport, BattleReportSideSlot) -> BattleReportCaption,
+    ) {
+        for index in 0..self.battle_reports.len() {
+            for slot in [BattleReportSideSlot::Left, BattleReportSideSlot::Right] {
+                let report = &self.battle_reports[index];
+                if report.sides[slot].caption.is_none() {
+                    let caption = generate(self, report, slot);
+                    self.battle_reports[index].sides[slot].caption = Some(caption);
+                }
+            }
+        }
     }
 
     pub fn battle_reports_pending(&self) -> bool {
@@ -165,6 +191,7 @@ impl GameState {
             nation,
             children,
             task_force_order: None,
+            caption: None,
         }
     }
 }
@@ -173,6 +200,71 @@ impl GameState {
 mod tests {
     use super::*;
     use crate::test_support::game_state;
+
+    fn append_report(game: &mut GameState, province: ProvinceId) {
+        game.append_land_battle_report(
+            LandBattleOutcome::Fought,
+            province,
+            game.turn.active_nation,
+            NationId::new(1),
+            &[],
+            &[],
+            true,
+        );
+    }
+
+    #[test]
+    fn capture_preserves_loaded_and_empty_captions_and_only_fills_missing_sides() {
+        use BattleReportSideSlot::{Left, Right};
+        let mut game = game_state();
+        append_report(&mut game, ProvinceId::new(3));
+        append_report(&mut game, ProvinceId::new(4));
+        let historical = BattleReportCaption {
+            name: "Original name".to_owned(),
+            overlay: "Original summary".to_owned(),
+        };
+        game.battle_reports[0].sides[Left].caption = Some(historical.clone());
+        game.battle_reports[0].sides[Right].caption = Some(BattleReportCaption::default());
+        let mut generated = Vec::new();
+        game.capture_battle_report_captions(|_, report, slot| {
+            generated.push((report.kind, slot));
+            BattleReportCaption {
+                name: format!("{slot:?}"),
+                overlay: String::new(),
+            }
+        });
+        let reports = game.battle_reports();
+        assert_eq!(
+            generated,
+            [(reports[1].kind, Left), (reports[1].kind, Right)]
+        );
+        assert_eq!(reports[0].sides[Left].caption, Some(historical));
+        assert_eq!(
+            reports[0].sides[Right].caption,
+            Some(BattleReportCaption::default())
+        );
+        assert_eq!(
+            reports[1].sides[Right].caption.as_ref().unwrap().name,
+            "Right"
+        );
+        game.capture_battle_report_captions(|_, _, _| panic!("captured twice"));
+    }
+
+    #[test]
+    fn replacing_an_equal_sized_batch_discards_captions_with_old_reports() {
+        let mut game = game_state();
+        append_report(&mut game, ProvinceId::new(3));
+        game.capture_battle_report_captions(|_, _, _| BattleReportCaption::default());
+        game.battle_reports.clear();
+        append_report(&mut game, ProvinceId::new(3));
+        game.capture_battle_report_captions(|_, _, _| BattleReportCaption {
+            name: "Next engagement".to_owned(),
+            overlay: String::new(),
+        });
+        for side in game.battle_reports()[0].sides.values() {
+            assert_eq!(side.caption.as_ref().unwrap().name, "Next engagement");
+        }
+    }
 
     #[test]
     fn land_report_rows_follow_unit_strength_and_army_identity() {

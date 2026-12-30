@@ -1,6 +1,6 @@
 use super::parse::read_save_preview;
 use super::{ACTIVE_NATION_NAME_LENGTH, SAVE_LABEL_LENGTH};
-use super::{BattleReportText, CityWindowLayout, HelpIndex, LegacySaveV62, LoadedGame};
+use super::{CityWindowLayout, HelpIndex, LegacySaveV62, LoadedGame};
 use super::{SavePreview, SavedSettings};
 use crate::legacy_stream::LegacyStream;
 use crate::windows_1252::decode_fixed as fixed_text;
@@ -111,7 +111,7 @@ pub fn retail_save_path(directory: impl AsRef<Path>, slot: SaveSlot) -> PathBuf 
 pub fn normalize_save_label(label: &str) -> String {
     label
         .chars()
-        .filter(|ch| !ch.is_control() && crate::windows_1252::byte_for(*ch).is_some())
+        .filter(|ch| super::is_save_text_character(*ch))
         .take(SAVE_LABEL_MAX_CHARS)
         .collect()
 }
@@ -130,6 +130,27 @@ impl SaveDirectoryListing {
             SaveSlot::Numbered(index) => self.slots.get(usize::from(index))?.as_ref(),
             SaveSlot::Autosave => self.autosave.as_ref(),
         }
+    }
+}
+
+/// TLoadSavePicture displays the running game's map in save mode. It only
+/// needs the numbered slot labels, without autosave or the ownership grids.
+pub fn list_save_labels(
+    directory: impl AsRef<Path>,
+) -> [Option<String>; NUMBERED_SAVE_SLOT_COUNT as usize] {
+    let directory = directory.as_ref();
+    std::array::from_fn(|index| {
+        let path = retail_save_path(directory, SaveSlot::Numbered(index as u8));
+        read_slot_label(std::fs::File::open(path).ok()?).ok()
+    })
+}
+
+fn read_slot_label(mut reader: impl Read) -> io::Result<String> {
+    let mut header = [0; HEADER_OWNERS_OFFSET];
+    match reader.read_exact(&mut header) {
+        Ok(()) => Ok(fixed_text(&header[HEADER_LABEL_OFFSET..])),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(String::new()),
+        Err(error) => Err(error),
     }
 }
 
@@ -182,7 +203,7 @@ pub fn write_save_file(
 
 pub fn load_game_from_bytes(bytes: &[u8], rng: RngState) -> Result<LoadedGame, LoadGameError> {
     let save = LegacySaveV62::parse(bytes)?;
-    let (parts, battle_report_text) = save.project(rng)?;
+    let parts = save.game_state_parts(rng)?;
     let mut game = GameState::from_parts(parts);
     match game.turn().phase() {
         PhaseCode::STRATEGIC_MAP | PhaseCode::CAPITAL_SELECTION => {}
@@ -208,7 +229,6 @@ pub fn load_game_from_bytes(bytes: &[u8], rng: RngState) -> Result<LoadedGame, L
         game,
         map_view_origin: save.map_view_origin(),
         city_windows: save.city_window_layout(),
-        battle_report_text,
         help_index: save.help,
     })
 }
@@ -225,7 +245,6 @@ pub fn write_game_state(
     state: &GameState,
     map_view_origin: TileId,
     city_windows: &CityWindowLayout,
-    battle_report_text: &[BattleReportText],
     help_index: &HelpIndex,
     settings: SavedSettings,
     label: &str,
@@ -235,7 +254,6 @@ pub fn write_game_state(
         state,
         map_view_origin,
         city_windows,
-        battle_report_text,
         help_index,
         settings,
         label,
@@ -341,6 +359,29 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(error, LoadGameError::InvalidMagic));
+    }
+
+    #[test]
+    fn save_mode_reads_only_numbered_labels_and_skips_the_map() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut bytes = vec![0; HEADER_LENGTH];
+        bytes[HEADER_LABEL_OFFSET..][..3].copy_from_slice(b"R\xe9s");
+        let mut reader = bytes.as_slice();
+        let label = read_slot_label(&mut reader).unwrap();
+        assert_eq!(reader.len(), HEADER_LENGTH - HEADER_OWNERS_OFFSET);
+        assert_eq!(label, "Rés");
+        assert_eq!(label, peek_save_header(&bytes).unwrap().label);
+        for (slot, content) in [
+            (SaveSlot::Numbered(0), bytes.as_slice()),
+            (SaveSlot::Numbered(1), b"short".as_slice()),
+            (SaveSlot::Autosave, bytes.as_slice()),
+        ] {
+            std::fs::write(retail_save_path(directory.path(), slot), content).unwrap();
+        }
+        let labels = list_save_labels(directory.path());
+        assert_eq!(labels[0].as_deref(), Some("Rés"));
+        assert_eq!(labels[1].as_deref(), Some(""));
+        assert!(labels[2..].iter().all(Option::is_none));
     }
 
     #[test]
