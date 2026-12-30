@@ -9,7 +9,7 @@ use super::retail::{RetailTree, RetailUiAssets};
 use super::widgets::placard_text_layout;
 use super::window::{
     CaptionedWindow, CaptionedWindowParts, bind_captioned_close, bind_modal_keys,
-    dismiss_on_activate, set_window_position, spawn_modal_window, window_position,
+    set_window_position, spawn_modal_window, window_position,
 };
 use super::{CityWindows, GameSession, set_child_visible};
 use crate::{AppState, RetailAssetsResource};
@@ -18,7 +18,9 @@ use bevy::log::warn;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};
-use bevy::ui_widgets::{Activate, ValueChange};
+#[cfg(test)]
+use bevy::ui_widgets::Activate;
+use bevy::ui_widgets::ValueChange;
 use imperialism_core::*;
 use imperialism_formats::*;
 use std::time::Duration;

@@ -36,6 +36,7 @@ pub(in crate::ui) fn indexed_picture(width: i32, height: i32, fill: u8) -> Index
 }
 
 pub(in crate::ui) trait IndexedRasterExt {
+    fn bottom_left_index(&self) -> u8;
     fn put(&mut self, point: IVec2, color: u8);
     fn fill_rect(&mut self, rect: IRect, color: u8);
     fn copy_rect(&mut self, source: &IndexedPicture, source_rect: IRect, destination: IVec2);
@@ -85,6 +86,10 @@ pub(in crate::ui) trait IndexedRasterExt {
 }
 
 impl IndexedRasterExt for IndexedPicture {
+    fn bottom_left_index(&self) -> u8 {
+        self.pixels[self.pixels.len() - self.width as usize]
+    }
+
     fn put(&mut self, point: IVec2, color: u8) {
         if (0..self.width as i32).contains(&point.x) && (0..self.height as i32).contains(&point.y) {
             self.pixels[(point.y * self.width as i32 + point.x) as usize] = color;

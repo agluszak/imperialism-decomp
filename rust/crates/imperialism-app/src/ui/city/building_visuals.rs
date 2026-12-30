@@ -1,7 +1,6 @@
 use super::building_layout_generated::{CITY_BUILDING_ACTIONS, CITY_BUILDINGS};
 use super::generated;
 use super::*;
-use crate::ui::retail::apply_index_transparency;
 use crate::ui::retail::raster::IndexedRasterExt;
 use crate::ui::widgets::PlacardParts;
 
@@ -19,20 +18,21 @@ pub(crate) struct CityBuildingActionVisual {
     pub(crate) frame_size: [i32; 2],
 }
 
-pub(in crate::ui::city) struct CityBuildingHitRegion {
-    pub(in crate::ui::city) origin: IVec2,
-    pub(in crate::ui::city) slot: CityFacilitySlot,
-    pub(in crate::ui::city) mask: CityBuildingHitMask,
+/// Drawing and hit testing use the same recovered building order. A bare
+/// site keeps a hit mask even while its sprite is hidden.
+struct Building {
+    layout: &'static CityBuildingVisual,
+    node: Entity,
+    mask: CityBuildingHitMask,
 }
 
 #[derive(Component)]
-pub(in crate::ui::city) struct CityCanvas {
-    pub(in crate::ui::city) buildings: Vec<CityBuildingHitRegion>,
+pub(super) struct CityCanvas {
+    buildings: Vec<Building>,
 }
 
 impl CityCanvas {
-    pub(super) fn building_at(&self, cursor: &RelativeCursorPosition) -> Option<CityFacilitySlot> {
-        let normalized = cursor.normalized.filter(|_| cursor.cursor_over())?;
+    pub(super) fn building_at(&self, normalized: Vec2) -> Option<CityFacilitySlot> {
         let point = IVec2::new(
             ((normalized.x + 0.5) * CITY_WIDTH).floor() as i32,
             ((normalized.y + 0.5) * CITY_HEIGHT).floor() as i32,
@@ -40,8 +40,12 @@ impl CityCanvas {
         self.buildings
             .iter()
             .rev()
-            .find(|building| building.mask.contains(point - building.origin))
-            .map(|building| building.slot)
+            .find(|building| {
+                building
+                    .mask
+                    .contains(point - IVec2::from_array(building.layout.origin))
+            })
+            .map(|building| building.layout.slot)
     }
 }
 
@@ -69,37 +73,29 @@ pub(in crate::ui::city) struct CityScreenView {
 }
 
 #[derive(Component)]
-pub(in crate::ui::city) struct CityBuildingSprite {
-    slot: CityFacilitySlot,
-    picture: Option<PictureId>,
+pub(super) struct CityBuildingActionAnimation {
+    strip: &'static CityBuildingActionVisual,
+    frame: u8,
+    timer: Timer,
 }
 
-#[derive(Component)]
-pub(in crate::ui::city) struct CityBuildingActionAnimation {
-    pub(in crate::ui::city) slot: CityFacilitySlot,
-    pub(in crate::ui::city) frame_count: u8,
-    pub(in crate::ui::city) frame_size: [i32; 2],
-    pub(in crate::ui::city) frame: u8,
-    pub(in crate::ui::city) timer: Timer,
-}
+const CITY_WIDTH: f32 = 640.0;
+const CITY_HEIGHT: f32 = 480.0;
 
-pub(in crate::ui::city) const CITY_WIDTH: f32 = 640.0;
-pub(in crate::ui::city) const CITY_HEIGHT: f32 = 480.0;
-
-pub(in crate::ui::city) struct CityBuildingHitMask {
-    pub(in crate::ui::city) width: i32,
-    pub(in crate::ui::city) height: i32,
-    pub(in crate::ui::city) polygon: Vec<IVec2>,
+struct CityBuildingHitMask {
+    width: i32,
+    height: i32,
+    polygon: Vec<IVec2>,
 }
 
 impl CityBuildingHitMask {
-    pub(in crate::ui::city) fn from_indexed_picture(image: &IndexedPicture) -> Option<Self> {
+    fn from_indexed_picture(image: &IndexedPicture) -> Option<Self> {
         let width = image.width as usize;
         let height = image.height as usize;
         if width == 0 || height == 0 || image.pixels.len() != width * height {
             return None;
         }
-        let transparent = image.pixels[(height - 1) * width];
+        let transparent = image.bottom_left_index();
 
         let mut edges = Vec::new();
         for y in (0..height).rev().step_by(2) {
@@ -128,7 +124,7 @@ impl CityBuildingHitMask {
         })
     }
 
-    pub(in crate::ui::city) fn contains(&self, point: IVec2) -> bool {
+    fn contains(&self, point: IVec2) -> bool {
         if point.x < 0 || point.y < 0 || point.x >= self.width || point.y >= self.height {
             return false;
         }
@@ -233,7 +229,7 @@ pub(in crate::ui::city) fn city_building_picture(
 ) -> Option<PictureId> {
     let expanding = city_is_expanding(city, slot);
     let should_draw = level >= 1
-        || (ExpandableFacility::try_from_slot(slot).is_some() && expanding)
+        || expanding
         || (slot == CityFacilitySlot::PowerPlant && city.power_plant_upgrade_queued);
     if !should_draw {
         return None;
@@ -293,15 +289,7 @@ pub(in crate::ui::city) fn bind_city_screen(
     ));
     let summary = bind_city_summary_values(*root, &tree, &placard_parts);
     let hover_title = tree.find(*root, fourcc!("curs"));
-    spawn_city_buildings(
-        &mut commands,
-        main,
-        CITY_BUILDINGS,
-        CITY_BUILDING_ACTIONS,
-        &session.game,
-        nation,
-        &mut assets,
-    );
+    spawn_city_buildings(&mut commands, main, &session.game, nation, &mut assets);
     commands.entity(*root).insert(CityScreenView {
         summary,
         hover_title,
@@ -342,77 +330,62 @@ fn bind_city_summary_values(
 fn spawn_city_buildings(
     commands: &mut Commands,
     main: Entity,
-    visuals: &[CityBuildingVisual],
-    actions: &[CityBuildingActionVisual],
     state: &GameState,
     nation: MajorNationId,
     assets: &mut RetailUiAssets,
 ) {
-    let mut hit_regions = Vec::new();
-    for (draw_order, visual) in visuals.iter().enumerate() {
+    // Capacity changes are committed at turn resolution. Only the construction
+    // and activity indicators can change while this screen is open.
+    let mut buildings = Vec::with_capacity(CITY_BUILDINGS.len());
+    let mut levels = ProductionTable::default();
+    for (draw_order, visual) in CITY_BUILDINGS.iter().enumerate() {
         let level = city_building_level(state, nation, visual.slot);
+        levels[visual.slot] = level;
         let mask_picture = visual.slot.city_hit_mask_picture(level);
         let indexed = assets.indexed_picture(mask_picture);
         let Some(mask) = CityBuildingHitMask::from_indexed_picture(&indexed) else {
             warn!("city building mask {mask_picture} has no usable silhouette");
             continue;
         };
-        commands.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(visual.origin[0] as f32),
-                top: Val::Px(visual.origin[1] as f32),
-                width: Val::Px(mask.width as f32),
-                height: Val::Px(mask.height as f32),
-                ..default()
-            },
-            ImageNode::default(),
-            Visibility::Hidden,
-            ZIndex(draw_order as i32),
-            Pickable::IGNORE,
-            ChildOf(main),
-            CityBuildingSprite {
-                slot: visual.slot,
-                picture: None,
-            },
-            Name::new(format!("city-building:{:?}", visual.slot)),
-        ));
-        hit_regions.push(CityBuildingHitRegion {
-            origin: IVec2::from_array(visual.origin),
-            slot: visual.slot,
+        let node = commands
+            .spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(visual.origin[0] as f32),
+                    top: Val::Px(visual.origin[1] as f32),
+                    width: Val::Px(mask.width as f32),
+                    height: Val::Px(mask.height as f32),
+                    ..default()
+                },
+                ImageNode::default(),
+                Visibility::Hidden,
+                ZIndex(draw_order as i32),
+                Pickable::IGNORE,
+                ChildOf(main),
+                Name::new(format!("city-building:{:?}", visual.slot)),
+            ))
+            .id();
+        buildings.push(Building {
+            layout: visual,
+            node,
             mask,
         });
     }
-    commands
-        .entity(main)
-        .insert((
-            CityCanvas {
-                buildings: hit_regions,
-            },
-            RelativeCursorPosition::default(),
-        ))
-        .observe(on_city_canvas_click);
-    spawn_city_building_actions(commands, main, actions, state, nation, assets);
+    commands.entity(main).insert(CityCanvas { buildings });
+    bind_canvas_input(commands, main);
+    spawn_city_building_actions(commands, main, &levels, assets);
 }
 
-pub(in crate::ui::city) fn apply_city_action_transparency(
-    image: &mut Image,
-    indexed: &IndexedPicture,
-    frame_size: [i32; 2],
-    frame_count: u8,
-    occlusions: &[[i32; 4]],
-) {
-    let mut mask = indexed.clone();
-    for &[left, top, right, bottom] in occlusions {
-        for frame in 0..i32::from(frame_count) {
-            let frame_x = frame * frame_size[0];
-            mask.fill_rect(
-                IRect::new(left + frame_x, top, right + frame_x, bottom),
-                0x10,
-            );
-        }
+const ACTION_TRANSPARENT: u8 = 0x10;
+
+fn mask_action_frames(strip: &mut IndexedPicture, width: i32, frames: u8, overlap: IRect) {
+    for frame in 0..i32::from(frames) {
+        let offset = IVec2::new(frame * width, 0);
+        strip.fill_rect(
+            IRect::from_corners(overlap.min + offset, overlap.max + offset),
+            ACTION_TRANSPARENT,
+        );
     }
-    apply_index_transparency(image, &mask, 0x10);
 }
 
 pub(in crate::ui::city) fn city_building_action_enabled(
@@ -430,20 +403,18 @@ pub(in crate::ui::city) fn city_building_action_enabled(
     }
 }
 
-pub(in crate::ui::city) fn spawn_city_building_actions(
+fn spawn_city_building_actions(
     commands: &mut Commands,
     main: Entity,
-    actions: &[CityBuildingActionVisual],
-    state: &GameState,
-    nation: MajorNationId,
+    levels: &ProductionTable<i16>,
     assets: &mut RetailUiAssets,
 ) {
-    let active_actions: Vec<_> = actions
+    let active_actions: Vec<_> = CITY_BUILDING_ACTIONS
         .iter()
-        .filter(|action| city_building_level(state, nation, action.slot) == i16::from(action.level))
+        .filter(|action| levels[action.slot] == i16::from(action.level))
         .collect();
-    for (draw_order, action) in active_actions.iter().enumerate() {
-        let indexed = assets.indexed_picture(action.picture_id);
+    for (draw_order, &action) in active_actions.iter().enumerate() {
+        let mut indexed = assets.indexed_picture(action.picture_id);
         let strip_width = u32::try_from(action.frame_size[0] * i32::from(action.frame_count))
             .expect("generated city action strip has a positive width");
         let frame_height = u32::try_from(action.frame_size[1])
@@ -455,32 +426,27 @@ pub(in crate::ui::city) fn spawn_city_building_actions(
             );
             continue;
         }
-        let mut occlusions = Vec::new();
-        let action_right = action.origin[0] + action.frame_size[0];
-        let action_bottom = action.origin[1] + action.frame_size[1];
+        // A later strip can hide part of every frame. Apply the recovered
+        // draw order in index space, then expand the pixels to RGBA once.
+        let origin = IVec2::from_array(action.origin);
+        let bounds = IRect::from_corners(origin, origin + IVec2::from_array(action.frame_size));
         for later in &active_actions[draw_order + 1..] {
-            let left = action.origin[0].max(later.origin[0]);
-            let top = action.origin[1].max(later.origin[1]);
-            let right = action_right.min(later.origin[0] + later.frame_size[0]);
-            let bottom = action_bottom.min(later.origin[1] + later.frame_size[1]);
-            if left < right && top < bottom {
-                occlusions.push([
-                    left - action.origin[0],
-                    top - action.origin[1],
-                    right - action.origin[0],
-                    bottom - action.origin[1],
-                ]);
+            let at = IVec2::from_array(later.origin);
+            let overlap = bounds.intersect(IRect::from_corners(
+                at,
+                at + IVec2::from_array(later.frame_size),
+            ));
+            if !overlap.is_empty() {
+                mask_action_frames(
+                    &mut indexed,
+                    action.frame_size[0],
+                    action.frame_count,
+                    IRect::from_corners(overlap.min - origin, overlap.max - origin),
+                );
             }
         }
-        let handle = assets.transformed_picture(action.picture_id, |image| {
-            apply_city_action_transparency(
-                image,
-                &indexed,
-                action.frame_size,
-                action.frame_count,
-                &occlusions,
-            );
-        });
+        let handle = assets
+            .add_image(indexed.to_keyed_image(assets.default_dib_palette(), ACTION_TRANSPARENT));
         let frame_width = action.frame_size[0] as f32;
         let frame_height = action.frame_size[1] as f32;
         commands.spawn((
@@ -498,9 +464,7 @@ pub(in crate::ui::city) fn spawn_city_building_actions(
                 ..default()
             },
             CityBuildingActionAnimation {
-                slot: action.slot,
-                frame_count: action.frame_count,
-                frame_size: action.frame_size,
+                strip: action,
                 frame: 0,
                 timer: Timer::new(
                     Duration::from_millis(if action.slot == CityFacilitySlot::PowerPlant {
@@ -530,15 +494,15 @@ pub(in crate::ui::city) fn animate_city_building_actions(
         if advanced == 0 {
             continue;
         }
-        let frame_count = u32::from(action.frame_count);
+        let frame_count = u32::from(action.strip.frame_count);
         let shown_frame = (u32::from(action.frame) + advanced - 1) % frame_count;
         action.frame = ((shown_frame + 1) % frame_count) as u8;
-        let left = shown_frame as f32 * action.frame_size[0] as f32;
+        let left = shown_frame as f32 * action.strip.frame_size[0] as f32;
         image.rect = Some(Rect::new(
             left,
             0.0,
-            left + action.frame_size[0] as f32,
-            action.frame_size[1] as f32,
+            left + action.strip.frame_size[0] as f32,
+            action.strip.frame_size[1] as f32,
         ));
     }
 }
@@ -603,8 +567,10 @@ pub(super) fn render_city_hover(
         return;
     }
     let nation = session.active_major_nation();
-    let title = canvas
-        .building_at(&cursor)
+    let title = cursor
+        .normalized
+        .filter(|_| cursor.cursor_over())
+        .and_then(|position| canvas.building_at(position))
         .filter(|&slot| city_oil_industry_unlocked(&session.game, nation, slot))
         .map(|slot| assets.string(slot.name_string()))
         .unwrap_or_default();
@@ -614,48 +580,35 @@ pub(super) fn render_city_hover(
         .set_if_neq(Text::new(title));
 }
 
-pub(in crate::ui::city) fn render_city_buildings(
+pub(super) fn render_city_buildings(
     session: Res<GameSession>,
-    new_screens: Query<(), Added<CityScreenView>>,
+    canvas: Single<Ref<CityCanvas>>,
     mut assets: RetailUiAssets,
-    mut pictures: Query<(&mut CityBuildingSprite, &mut ImageNode, &mut Visibility)>,
-    mut actions: Query<
-        (&CityBuildingActionAnimation, &mut Visibility),
-        Without<CityBuildingSprite>,
-    >,
+    mut pictures: Query<(&mut ImageNode, &mut Visibility), Without<CityBuildingActionAnimation>>,
+    mut actions: Query<(&CityBuildingActionAnimation, &mut Visibility)>,
 ) {
-    if !session.is_changed() && new_screens.is_empty() {
+    if !session.is_changed() && !canvas.is_added() {
         return;
     }
     let nation = session.active_major_nation();
     let city = &session.game.nations().major(nation).city;
-    for (mut sprite, mut image, mut visibility) in &mut pictures {
-        let level = city_building_level(&session.game, nation, sprite.slot);
-        let Some(picture) = city_building_picture(city, sprite.slot, level) else {
-            sprite
-                .map_unchanged(|sprite| &mut sprite.picture)
-                .set_if_neq(None);
-            visibility.set_if_neq(Visibility::Hidden);
-            continue;
-        };
-        if sprite.picture == Some(picture) {
+    for building in &canvas.buildings {
+        let slot = building.layout.slot;
+        let (image, mut visibility) = pictures
+            .get_mut(building.node)
+            .expect("bound city building");
+        let level = city_building_level(&session.game, nation, slot);
+        if let Some(picture) = city_building_picture(city, slot, level) {
+            image
+                .map_unchanged(|node| &mut node.image)
+                .set_if_neq(assets.bottom_left_keyed_picture(picture));
             visibility.set_if_neq(Visibility::Inherited);
-            continue;
+        } else {
+            visibility.set_if_neq(Visibility::Hidden);
         }
-        let indexed = assets.indexed_picture(picture);
-        if indexed.width == 0 || indexed.height == 0 {
-            warn!("city building picture {picture} has no pixels");
-            continue;
-        }
-        let transparent = indexed.pixels[(indexed.height as usize - 1) * indexed.width as usize];
-        image.image = assets.transformed_picture(picture, |picture_image| {
-            apply_index_transparency(picture_image, &indexed, transparent);
-        });
-        sprite.picture = Some(picture);
-        visibility.set_if_neq(Visibility::Inherited);
     }
     for (action, mut visibility) in &mut actions {
-        visibility.set_if_neq(if city_building_action_enabled(city, action.slot) {
+        visibility.set_if_neq(if city_building_action_enabled(city, action.strip.slot) {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -692,6 +645,77 @@ pub(in crate::ui::city) fn spawn_city_dialog(
 mod tests {
     use super::*;
     use imperialism_formats::DibPalette;
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn repeated_canvas_hits_open_one_live_building_and_respect_earlier_modals() -> anyhow::Result<()>
+    {
+        use crate::ui::{insert_game_session_world, test_support, window::ModalWindow};
+        let mut app = test_support::retail_app(AppState::City)?;
+        insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
+        app.add_plugins(CityPlugin);
+        app.update();
+        let world = app.world_mut();
+        let (entity, canvas) = world.query::<(Entity, &CityCanvas)>().single(world)?;
+        // The click hits the mill while the previous hover is off the canvas.
+        let position = Vec2::new(211.0 / CITY_WIDTH - 0.5, 383.0 / CITY_HEIGHT - 0.5);
+        let slot = CityFacilitySlot::LumberMill;
+        assert_eq!(canvas.building_at(position), Some(slot));
+        let click = || test_support::primary_click(entity, position);
+        let mut dialogs = world.query::<&CityBuildingDialog>();
+        let cover = world.commands().spawn(ModalWindow).id();
+        world.trigger(click());
+        world.flush();
+        assert_eq!(dialogs.iter(world).count(), 0);
+        world.trigger(click());
+        world.despawn(cover);
+        world.flush();
+        assert_eq!(dialogs.iter(world).count(), 0);
+
+        world.trigger(click());
+        world.trigger(click());
+        world.flush();
+        app.update();
+        assert_eq!(dialogs.single(app.world())?.slot, slot);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn city_reuses_keyed_sprites_across_screen_visits_and_skips_unchanged_writes()
+    -> anyhow::Result<()> {
+        use crate::ui::{insert_game_session_world, test_support};
+        let mut app = test_support::retail_app(AppState::City)?;
+        insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
+        app.add_plugins(CityPlugin);
+        app.update();
+
+        let mut canvases = app.world_mut().query::<&CityCanvas>();
+        let mut mill = |world: &World| {
+            let canvas = canvases.single(world).unwrap();
+            let node = canvas
+                .buildings
+                .iter()
+                .find(|building| building.layout.slot == CityFacilitySlot::LumberMill)
+                .unwrap()
+                .node;
+            let image = world.entity(node).get_ref::<ImageNode>().unwrap();
+            assert_eq!(world.get::<Visibility>(node), Some(&Visibility::Inherited));
+            (image.image.clone(), image.last_changed())
+        };
+        let original = mill(app.world());
+        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.update();
+        assert_eq!(mill(app.world()), original);
+        for state in [AppState::StrategicMap, AppState::City] {
+            app.world_mut()
+                .resource_mut::<NextState<AppState>>()
+                .set(state);
+            app.update();
+        }
+        assert_eq!(mill(app.world()).0, original.0);
+        Ok(())
+    }
 
     #[test]
     fn city_summary_writes_only_changed_labels() {
@@ -758,14 +782,13 @@ mod tests {
 
     #[test]
     fn action_occlusions_clear_the_same_rectangle_in_every_frame() {
-        let indexed = IndexedPicture {
+        let mut indexed = IndexedPicture {
             width: 6,
             height: 2,
             pixels: vec![1; 12],
         };
-        let mut image = indexed.to_image(&DibPalette::default());
-
-        apply_city_action_transparency(&mut image, &indexed, [3, 2], 2, &[[1, 0, 2, 2]]);
+        mask_action_frames(&mut indexed, 3, 2, IRect::new(1, 0, 2, 2));
+        let image = indexed.to_keyed_image(&DibPalette::default(), ACTION_TRANSPARENT);
 
         let alpha = image
             .data

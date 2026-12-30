@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::session::{ScreenAction, bind_screen_action};
 use std::collections::BTreeMap;
 
 fn industry_items(slot: CityFacilitySlot) -> Vec<ManufacturedItem> {
@@ -68,8 +69,10 @@ pub(in crate::ui::city) fn bind_industry(
             resource_control_tag(item.resource()),
         );
     }
-    commands.entity(tree.find(root, fourcc!("expa"))).observe(
-        move |_: On<Activate>, mut commands: Commands| {
+    bind_screen_action(
+        commands,
+        tree.find(root, fourcc!("expa")),
+        move |_: On<ScreenAction>, mut commands: Commands| {
             BuildingChangeDialog::Expansion(facility).open(&mut commands);
         },
     );

@@ -130,3 +130,31 @@ pub fn scene_app() -> App {
     app.add_plugins(super::RetailUiPlugin);
     app
 }
+
+/// Bevy UI reports a hit relative to the center of the target node.
+pub fn primary_click(
+    entity: bevy::prelude::Entity,
+    position: bevy::prelude::Vec2,
+) -> bevy::picking::events::PointerClick {
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::pointer::{Location, PointerId};
+    use bevy::prelude::*;
+    PointerClick {
+        entity,
+        pointer: Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: NormalizedRenderTarget::None {
+                    width: 640,
+                    height: 480,
+                },
+                position: Vec2::ZERO,
+            },
+        ),
+        button: PointerButton::Primary,
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, Some(position.extend(0.0)), None),
+        duration: std::time::Duration::ZERO,
+        count: 1,
+    }
+}

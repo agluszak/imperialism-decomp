@@ -5,19 +5,49 @@ pub(in crate::ui::city) struct CityBuildingDialog {
     pub(in crate::ui::city) slot: CityFacilitySlot,
 }
 
-pub(in crate::ui::city) fn on_city_canvas_click(
+#[derive(EntityEvent)]
+struct OpenBuilding {
+    entity: Entity,
+    slot: CityFacilitySlot,
+}
+
+pub(super) fn bind_canvas_input(commands: &mut Commands, canvas: Entity) {
+    use crate::ui::session::screen_control_accepts_input;
+
+    commands
+        .entity(canvas)
+        .observe(on_city_canvas_click.run_if(screen_control_accepts_input(canvas)))
+        .observe(open_building.run_if(screen_control_accepts_input(canvas)));
+}
+
+fn on_city_canvas_click(
     click: On<PointerClick>,
-    canvases: Query<(&RelativeCursorPosition, &CityCanvas)>,
+    canvases: Query<&CityCanvas>,
+    mut commands: Commands,
+) {
+    if click.original_event_target() != click.entity {
+        return;
+    }
+    let canvas = canvases.get(click.entity).expect("bound city canvas");
+    if let Some(position) = click.hit.position
+        && let Some(slot) = canvas.building_at(position.truncate())
+    {
+        // Capture the hit now. An earlier click can open this building or
+        // a construction modal before the queued request runs.
+        commands.trigger(OpenBuilding {
+            entity: click.entity,
+            slot,
+        });
+    }
+}
+
+fn open_building(
+    request: On<OpenBuilding>,
     dialogs: Query<&CityBuildingDialog>,
     mut session: ResMut<GameSession>,
     mut commands: Commands,
 ) {
-    let Ok((cursor, canvas)) = canvases.get(click.entity) else {
-        return;
-    };
-    let Some(slot) = canvas.building_at(cursor) else {
-        return;
-    };
+    let slot = request.slot;
     let nation = session.active_major_nation();
     if dialogs.iter().any(|dialog| dialog.slot == slot) {
         return;
