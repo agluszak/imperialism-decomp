@@ -217,9 +217,8 @@ impl Battle {
 
     pub(super) fn cycle_target(
         &mut self,
-        active_nation: NationId,
+        selected: usize,
     ) -> Result<ArmyTargetCycle, ArmyActionRejection> {
-        let selected = self.selected_unit_for_action(active_nation)?;
         if !self.live {
             return Err(ArmyActionRejection::InvalidTarget);
         }

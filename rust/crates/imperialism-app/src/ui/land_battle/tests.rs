@@ -999,12 +999,14 @@ fn finishing_by_keyboard_or_pointer_cues_only_the_completed_encounter() {
     let mut before_finish = deployed_battle();
     let mut expected = before_finish.clone();
     while expected
-        .finish_selected_army_unit_action()
+        .apply_army_control(ArmyBattleControl::Done)
         .unwrap()
         .completion
         .is_none()
     {
-        before_finish.finish_selected_army_unit_action().unwrap();
+        before_finish
+            .apply_army_control(ArmyBattleControl::Done)
+            .unwrap();
     }
     for keyboard in [true, false] {
         let mut app = test_app(before_finish.clone());
@@ -1354,7 +1356,7 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
             .view_origin_x,
         0
     );
-    game.finish_selected_army_unit_action().unwrap();
+    game.apply_army_control(ArmyBattleControl::Done).unwrap();
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::KeyD);

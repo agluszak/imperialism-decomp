@@ -84,7 +84,10 @@ fn snapshot(state: &GameState) -> differential::ArmyBattleSnapshot {
 
 fn finish_action(state: &mut GameState) {
     assert_eq!(
-        state.finish_selected_army_unit_action().unwrap().completion,
+        state
+            .apply_army_control(ArmyBattleControl::Done)
+            .unwrap()
+            .completion,
         None
     );
 }
@@ -103,7 +106,7 @@ native!(interactive_army_battle_retreat, |state, _: EmptyCase| {
     let snapshots = vec![snapshot(state)];
     assert!(
         state
-            .retreat_from_army_battle()
+            .apply_army_control(ArmyBattleControl::Retreat)
             .unwrap()
             .completion
             .is_some()

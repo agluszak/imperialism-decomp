@@ -18,7 +18,8 @@ fn category_value(category: ArmyUnitCategory) -> i32 {
 }
 
 impl Battle {
-    pub(super) fn advance_auto_pulse(&mut self, state: &mut GameState, side: BattleSide) {
+    pub(super) fn advance_auto_pulse(&mut self, rng: &mut RetailCrtRng) {
+        let side = self.current_side;
         if self.sides[side].skip_to_engineers {
             let has_engineer = self.sides[side].units.iter().any(|&idx| {
                 self.units[idx].unit_type.tactical_category() == ArmyUnitCategory::Engineers
@@ -42,10 +43,10 @@ impl Battle {
         if AI_CLASS[self.units[unit].unit_type] != TacticalCombatClass::Artillery
             || self.units[unit].side == BattleSide::Defender
         {
-            self.update_stance(state, side);
+            self.update_stance(side);
         }
 
-        self.run_auto_controller(&mut state.rng.crt_rand, side, unit);
+        self.run_auto_controller(rng, side, unit);
     }
 
     fn run_auto_controller(&mut self, rng: &mut RetailCrtRng, side: BattleSide, unit: usize) {

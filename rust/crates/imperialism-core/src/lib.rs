@@ -190,9 +190,9 @@ pub use tables::{
     PendingActionTable, ProductionTable, ProvinceTable, ShipType, ShipTypeTable,
 };
 pub use tactical_battle::{
-    ArmyAction, ArmyActionRejection, ArmyBattle, ArmyBattleEvent, ArmyBattleProgress,
-    ArmyBattleStage, ArmyBattleSummary, ArmyTargetCycle, ArmyTileView, ArmyUnitId, ArmyUnitView,
-    BattleSide, HoverAction, MoveResult, TacticalHex, TacticalResult,
+    ArmyAction, ArmyActionRejection, ArmyBattle, ArmyBattleControl, ArmyBattleEvent,
+    ArmyBattleProgress, ArmyBattleStage, ArmyBattleSummary, ArmyTargetCycle, ArmyTileView,
+    ArmyUnitId, ArmyUnitView, BattleSide, HoverAction, MoveResult, TacticalHex, TacticalResult,
 };
 pub use technology::{
     CivilianTerrainAccess, Technology, TechnologyOffer, TechnologyResearchRejection,
