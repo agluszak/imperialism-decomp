@@ -508,38 +508,18 @@ fn write_city(writer: &mut LegacyWriter, city: &LegacyCityState) {
 pub(super) fn write_city_tasks(writer: &mut LegacyWriter, tasks: &[LegacyCityTask]) {
     writer.write_le_u32(tasks.len() as u32);
     for task in tasks {
-        match task {
-            LegacyCityTask::ProductionOrder {
-                order_slot,
-                remaining_attempts,
-                requested_amount,
-                already_queued,
-            } => {
-                writer.write_u8(1);
-                writer.write_le_i16(*order_slot);
-                writer.write_le_i16(*remaining_attempts);
-                writer.write_le_i16(*requested_amount);
-                writer.write_le_i16(*already_queued);
-            }
-            LegacyCityTask::ShipConstruction {
-                order_slot,
-                remaining_attempts,
-                requested_amount,
-                already_queued,
-                requested_ship_type,
-                waiting_for_order_advance,
-            } => {
-                writer.write_u8(2);
-                writer.write_le_i16(*order_slot);
-                writer.write_le_i16(*remaining_attempts);
-                writer.write_le_i16(*requested_amount);
-                writer.write_le_i16(*already_queued);
-                writer.write_le_i16(*requested_ship_type);
-                writer.write_le_i16(*waiting_for_order_advance);
-            }
+        writer.write_u8(if task.ship.is_some() { 2 } else { 1 });
+        writer.write_le_i16(task.order_slot);
+        writer.write_le_i16(task.remaining_attempts);
+        writer.write_le_i16(task.requested_amount);
+        writer.write_le_i16(task.already_queued);
+        if let Some(ship) = &task.ship {
+            writer.write_le_i16(ship.requested_ship_type);
+            writer.write_le_i16(ship.waiting_for_order_advance);
         }
     }
 }
+
 pub(super) fn write_city_transport_requests(
     writer: &mut LegacyWriter,
     requests: &[LegacyCityTransportRequest],

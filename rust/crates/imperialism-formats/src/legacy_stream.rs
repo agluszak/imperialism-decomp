@@ -29,6 +29,17 @@ impl<'a> LegacyStream<'a> {
         self.checked_count(u32::from(count), minimum_bytes)
     }
 
+    /// Lists with a 16-bit count still need the same allocation bound as longer lists.
+    pub(crate) fn read_short_list<T>(
+        &mut self,
+        minimum_bytes: usize,
+        mut read: impl FnMut(&mut Self) -> T,
+    ) -> Vec<T> {
+        (0..self.read_short_count(minimum_bytes))
+            .map(|_| read(self))
+            .collect()
+    }
+
     fn checked_count(&mut self, count: u32, minimum_bytes: usize) -> u32 {
         let available = self.remaining.unwrap_or_default().len();
         if count != 0 && (minimum_bytes == 0 || count as usize > available / minimum_bytes) {
@@ -79,6 +90,15 @@ impl<'a> LegacyStream<'a> {
 
     pub(crate) fn read_le_i32(&mut self) -> i32 {
         i32::from_le_bytes(self.read_array())
+    }
+
+    /// Zero-initialized fields that were absent before the given save version.
+    pub(crate) fn read_le_i32_since(&mut self, version: u32) -> i32 {
+        if self.save_version >= version {
+            self.read_le_i32()
+        } else {
+            0
+        }
     }
 
     pub(crate) fn read_be_i16(&mut self) -> i16 {

@@ -621,48 +621,21 @@ impl LegacyCityState {
 
 impl LegacyCityTask {
     fn task_state(&self) -> LoadResult<CityTaskState> {
-        let (order_slot, remaining_attempts, requested_amount, already_queued, operation) =
-            match self {
-                Self::ProductionOrder {
-                    order_slot,
-                    remaining_attempts,
-                    requested_amount,
-                    already_queued,
-                } => (
-                    *order_slot,
-                    *remaining_attempts,
-                    *requested_amount,
-                    *already_queued,
-                    CityTaskOperation::ProductionOrder,
-                ),
-                Self::ShipConstruction {
-                    order_slot,
-                    remaining_attempts,
-                    requested_amount,
-                    already_queued,
-                    requested_ship_type,
-                    waiting_for_order_advance,
-                } => (
-                    *order_slot,
-                    *remaining_attempts,
-                    *requested_amount,
-                    *already_queued,
-                    CityTaskOperation::ShipConstruction {
-                        ship_type: ShipType::from_index(
-                            u8::try_from(*requested_ship_type)
-                                .map_err(|_| InvalidRecord("ship task type"))?,
-                        )
-                        .ok_or(InvalidRecord("ship task type"))?,
-                        waiting_for_order_advance: *waiting_for_order_advance != 0,
-                    },
-                ),
-            };
         Ok(CityTaskState {
-            order_slot,
-            remaining_attempts,
-            requested_amount,
-            already_queued: already_queued != 0,
-            operation,
+            order_slot: self.order_slot,
+            remaining_attempts: self.remaining_attempts,
+            requested_amount: self.requested_amount,
+            already_queued: self.already_queued != 0,
+            operation: match &self.ship {
+                None => CityTaskOperation::ProductionOrder,
+                Some(ship) => CityTaskOperation::ShipConstruction {
+                    ship_type: u8::try_from(ship.requested_ship_type)
+                        .ok()
+                        .and_then(ShipType::from_index)
+                        .ok_or(InvalidRecord("ship task type"))?,
+                    waiting_for_order_advance: ship.waiting_for_order_advance != 0,
+                },
+            },
         })
     }
 }

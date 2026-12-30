@@ -515,23 +515,20 @@ fn city_dto(
 }
 
 fn city_task_dto(task: &CityTaskState) -> LegacyCityTask {
-    match task.operation {
-        CityTaskOperation::ProductionOrder => LegacyCityTask::ProductionOrder {
-            order_slot: task.order_slot,
-            remaining_attempts: task.remaining_attempts,
-            requested_amount: task.requested_amount,
-            already_queued: i16::from(task.already_queued),
-        },
-        CityTaskOperation::ShipConstruction {
-            ship_type,
-            waiting_for_order_advance,
-        } => LegacyCityTask::ShipConstruction {
-            order_slot: task.order_slot,
-            remaining_attempts: task.remaining_attempts,
-            requested_amount: task.requested_amount,
-            already_queued: i16::from(task.already_queued),
-            requested_ship_type: i16::from(ship_type.retail()),
-            waiting_for_order_advance: i16::from(waiting_for_order_advance),
+    LegacyCityTask {
+        order_slot: task.order_slot,
+        remaining_attempts: task.remaining_attempts,
+        requested_amount: task.requested_amount,
+        already_queued: i16::from(task.already_queued),
+        ship: match task.operation {
+            CityTaskOperation::ProductionOrder => None,
+            CityTaskOperation::ShipConstruction {
+                ship_type,
+                waiting_for_order_advance,
+            } => Some(LegacyShipConstruction {
+                requested_ship_type: i16::from(ship_type.retail()),
+                waiting_for_order_advance: i16::from(waiting_for_order_advance),
+            }),
         },
     }
 }
