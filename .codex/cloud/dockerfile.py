@@ -7,8 +7,7 @@ import sys
 # Docker's VFS driver duplicate the full Wine, compiler and LLVM installation.
 source = Path(sys.argv[1]).read_text()
 start = source.index("RUN cmake ")
-end = source.index("COPY entrypoint.py", start)
-plugin = source[start:end].strip().removeprefix("RUN ")
+plugin = source[start:].strip().removeprefix("RUN ")
 plugin = plugin.replace(
     "cmake --build /tmp/imperialism-clang-tidy-plugin/build ",
     "cmake --build /tmp/imperialism-clang-tidy-plugin/build -j2 ",

@@ -21,15 +21,51 @@ reconstruction from a retail-derived fixture; it is not direct original-executab
 Core APIs distinguish malformed external input (`Result`), legal gameplay rejection (a typed outcome
 or narrow domain error), and broken internal invariants (structure, assertion, or `expect`).
 
+## Verification
+
+The [toolchain file](../rust-toolchain.toml) selects the compiler, Clippy and rustfmt for local
+builds, CI and UI generation. On Ubuntu, install `pkg-config`, `libasound2-dev`,
+`libgstreamer1.0-dev` and `libgstreamer-plugins-base1.0-dev` to build and test the workspace.
+
 ```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo check --locked -p imperialism-app
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
+cargo test --locked --workspace
 ```
 
-Movie decode needs the GStreamer 1.24 development packages (`libgstreamer1.0-dev`,
-`libgstreamer-plugins-base1.0-dev`) plus `gstreamer1.0-libav` for Cinepak. To check the media
-inventory, decode the cinematics and test the council dialog, point the asset tests at an
-English GOG installation.
+Checking the app separately catches accidental use of the `oracle` feature that
+`imperialism-testkit` enables during workspace builds. CI also runs the UI generator tests
+with PyYAML and checks `Cargo.lock` with `cargo audit` on lockfile changes and weekly.
+
+```sh
+(cd ../decomp && uv run python -m unittest discover -s tests/tools -p 'test_ui*.py')
+```
+
+### Live tests on GitHub Actions
+
+The regular Ubuntu test job can also run the retail asset and C++ parity tests.
+The licensed English installer `setup_imperialism_2.1.0.11.exe` belongs in the
+`gog-2.1.0.11` release of the private repository `agluszak/imperialism-decomp-inputs`.
+Set the Actions secret `IMPERIALISM_INPUTS_TOKEN` to a fine-grained token with
+read-only Contents access to just that repository. Only the download step receives it.
+The [extraction script](../decomp/scripts/extract-retail.sh) verifies the installer's
+SHA-256 before unpacking it in the runner's temporary directory.
+The game files stay out of caches and workflow artifacts.
+
+On `main` and pull requests from this repository, CI caches only the reconstructed
+test executable from the native build, keyed by the Git tree of `decomp/`. A cache
+hit skips both Docker and MSVC. On a miss, the build uses tracked sources and skips
+the reccmp symbol table, which requires the retail executable. Only after saving
+the harness does CI unpack the game and run `cargo test --locked --workspace -- --ignored`.
+Forks and runs without the secret still run the regular workspace tests.
+
+### Local retail asset tests
+
+Movie playback also needs `gstreamer1.0-plugins-good` for AVI and `gstreamer1.0-libav` for Cinepak.
+To check the media inventory, decode the cinematics and test the council dialog, point the
+asset tests at an English GOG installation.
 
 ```sh
 IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-formats inventories_gog -- --ignored
@@ -41,8 +77,9 @@ IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-formats --
 
 The testkit owns one Cargo integration target, with domain modules under
 `crates/imperialism-testkit/tests/native/`. Every case has its own libtest name, game process
-and temporary directory. The regular workspace tests exercise the harness on checked-in
-saves without launching Wine.
+and temporary directory. Up to two comparisons run together using separate Wine prefixes.
+Run `just runtime-clean` in `../decomp` to stop the warm servers and remove both prefixes.
+The regular workspace tests exercise the harness on checked-in saves without launching Wine.
 
 For live comparisons, configure the retail installation as described in
 [the reconstruction setup](../decomp/README.md) and build the instrumented executable.

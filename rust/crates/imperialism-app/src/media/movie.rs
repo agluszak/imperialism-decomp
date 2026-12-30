@@ -204,10 +204,10 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR and GStreamer Cinepak"]
     fn decodes_untouched_gog_cinematics() -> anyhow::Result<()> {
-        use imperialism_formats::{MovieId, RetailAssets};
+        use imperialism_formats::MovieId;
 
-        let root = std::env::var("IMPERIALISM_RETAIL_DIR")?;
-        let assets = RetailAssets::open(root)?;
+        let retail = crate::ui::test_support::retail_archives()?;
+        let assets = retail.assets();
         for movie in [MovieId::Open, MovieId::Vote, MovieId::Win, MovieId::Lose] {
             let backend = MovieBackend::open(assets.movie_path(movie))?;
             // Decode the original audio stream without opening a host sound device.

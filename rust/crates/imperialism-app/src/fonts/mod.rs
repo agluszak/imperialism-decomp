@@ -101,3 +101,33 @@ pub(crate) fn load_test_fonts(fonts: &mut Assets<Font>) -> RetailFonts {
     RetailFonts::from_shipped_bytes(OUTLINE.to_vec(), OUTLINE.to_vec(), OUTLINE.to_vec(), fonts)
         .expect("test font metrics")
 }
+
+#[test]
+fn font_cell_height_prefers_windows_metrics_and_falls_back_to_hhea() {
+    let mut font = *include_bytes!("test_outline.ttf");
+    // The fixture's OS/2 table follows maxp. Give it distinct Windows metrics.
+    const OS2: usize = 296;
+    font[OS2 + 74..OS2 + 76].copy_from_slice(&850u16.to_be_bytes());
+    font[OS2 + 76..OS2 + 78].copy_from_slice(&250u16.to_be_bytes());
+    let decode = |bytes: &[u8]| decode_retail_font_cell_metrics(RetailFontFace::BelweBold, bytes);
+    assert_eq!(
+        decode(&font).unwrap(),
+        RetailFontCellMetrics {
+            units_per_em: 1024,
+            win_ascent: 850,
+            win_descent: 250,
+        }
+    );
+    assert_eq!(
+        decode(&font[..OS2]).unwrap(),
+        RetailFontCellMetrics {
+            units_per_em: 1024,
+            win_ascent: 800,
+            win_descent: 260,
+        }
+    );
+    assert!(matches!(
+        decode(&font[..OS2 - 32]),
+        Err(RetailFontMetricsError::InvalidFont { .. })
+    ));
+}

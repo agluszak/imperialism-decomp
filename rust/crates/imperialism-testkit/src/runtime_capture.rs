@@ -145,6 +145,7 @@ fn launch(recipe: &str, case: &str) -> Result<TempDir> {
         .current_dir(root.join("decomp"))
         .args([recipe, case, "--seed", &SEED.to_string()])
         .env("IMPERIALISM_RUNTIME_RESULT_DIR", dir.path())
+        .env("IMPERIALISM_RUNTIME_PARALLEL", "1")
         .stdout(Stdio::null())
         .output()
         .with_context(|| format!("launching {recipe} {case}"))?;

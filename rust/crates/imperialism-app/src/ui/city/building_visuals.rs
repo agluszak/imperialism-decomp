@@ -767,13 +767,8 @@ mod tests {
 
         apply_city_action_transparency(&mut image, &indexed, [3, 2], 2, &[[1, 0, 2, 2]]);
 
-        let alpha = image
-            .data
-            .as_ref()
-            .unwrap()
-            .chunks_exact(4)
-            .map(|pixel| pixel[3])
-            .collect::<Vec<_>>();
+        let (rgba, _) = image.data.as_ref().unwrap().as_chunks::<4>();
+        let alpha = rgba.iter().map(|pixel| pixel[3]).collect::<Vec<_>>();
         assert_eq!(
             alpha,
             [0xff, 0, 0xff, 0xff, 0, 0xff, 0xff, 0, 0xff, 0xff, 0, 0xff]

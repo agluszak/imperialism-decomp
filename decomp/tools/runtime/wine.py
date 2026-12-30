@@ -239,18 +239,13 @@ def ensure_template_prefix(environment: dict[str, str]) -> Path:
 
 # State a run mutates and the next run must not inherit. Everything else in the prefix
 # (notably the ~1.2 GB drive_c/windows builtin DLL tree) is effectively read-only, which
-# is what makes reusing one prefix per worktree safe.
+# allows each worker to reuse its reserved prefix.
 MUTABLE_PREFIX_TREES = (Path("drive_c/users"),)
 
 
-def worktree_prefix() -> Path:
-    """The single Wine prefix this worktree reuses across runs.
-
-    BUILD_DIR is repo-local and gitignored, so this is per worktree by construction:
-    concurrent agents each get their own prefix and their own wineserver, and none of
-    them can kill another's game with `wineserver -k`.
-    """
-    return BUILD_DIR / "wineprefix"
+def worktree_prefixes() -> tuple[Path, Path]:
+    """Keep at most two warm servers. Each prefix costs up to 1.3 GB on ext4."""
+    return BUILD_DIR / "wineprefix", BUILD_DIR / "wineprefix-2"
 
 
 @contextmanager
@@ -261,9 +256,19 @@ def worktree_lock(name: str):
         yield
 
 
-def wine_run_lock():
-    """Serialize Wine launches that share this worktree's prefix."""
-    return worktree_lock("wine-run.lock")
+@contextmanager
+def wine_run_lock(*, parallel: bool = False):
+    """Reserve one prefix through registry reset, game exit and teardown."""
+    primary, secondary = worktree_prefixes()
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    with (BUILD_DIR / "wine-run.lock").open("a+b") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (fcntl.LOCK_NB if parallel else 0))
+        except BlockingIOError:
+            with worktree_lock("wine-run-2.lock"):
+                yield secondary
+        else:
+            yield primary
 
 
 def _clone_tree(source: Path, destination: Path) -> None:
@@ -295,11 +300,8 @@ def _restore_mutable_state(prefix: Path, template: Path) -> None:
 def initialize_wine_prefix(prefix: Path, environment: dict[str, str]) -> None:
     """Make `prefix` ready for a run, materializing it from the template on first use.
 
-    Runs used to get a private prefix copied per test. That cost a full 1.3 GB byte copy
-    on any filesystem without reflink support (build-runtime-tests is on ext4 here), plus
-    an rmtree of the same size on teardown, for isolation that a per-worktree prefix
-    already provides -- each agent works in its own worktree, so nobody shares a
-    wineserver with anybody else.
+    Copy the full DLL tree only once per worker. The caller holds its prefix lock
+    until teardown, so concurrent runs never share a wineserver.
     """
     template = ensure_template_prefix(environment)
     # The copied stamp identifies both the Wine build and the desktop policy.
@@ -324,7 +326,7 @@ def initialize_wine_prefix(prefix: Path, environment: dict[str, str]) -> None:
     # Rust reads and compares two saves between launches. Wine's default idle
     # period can expire during that work, forcing the next test to boot again.
     # Disposable debugger prefixes have no next test.
-    if prefix == worktree_prefix():
+    if prefix in worktree_prefixes():
         subprocess.run(
             ["wineserver", "-p60"],
             env=environment,

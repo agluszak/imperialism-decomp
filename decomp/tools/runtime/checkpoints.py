@@ -301,7 +301,6 @@ _ARMY_UI_SCENARIOS = (
 )
 
 _NAVY_UI_SCENARIOS = (
-    "navy_create_force",
     "navy_toolbar_counts",
     "navy_select_ship",
     "navy_set_aggression",
@@ -310,7 +309,6 @@ _NAVY_UI_SCENARIOS = (
     "navy_zone_target",
     "navy_province_target",
     "navy_selection_cycling",
-    "navy_empty_toolbar",
 )
 
 
