@@ -47,7 +47,7 @@ with PyYAML and checks `Cargo.lock` with `cargo audit` on lockfile changes and w
 
 The regular Ubuntu test job can also run the retail asset and C++ parity tests.
 The licensed English installer `setup_imperialism_2.1.0.11.exe` belongs in the
-`gog-2.1.0.11` release of the private repository `agluszak/imperialism-ci-inputs`.
+`gog-2.1.0.11` release of the private repository `agluszak/imperialism-decomp-inputs`.
 Set the Actions secret `IMPERIALISM_INPUTS_TOKEN` to a fine-grained token with
 read-only Contents access to just that repository. Only the download step receives it.
 The [extraction script](../decomp/scripts/extract-retail.sh) verifies the installer's

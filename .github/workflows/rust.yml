@@ -48,7 +48,7 @@ jobs:
             echo "::notice::Skipping live tests because IMPERIALISM_INPUTS_TOKEN is unset."
             exit 0
           fi
-          gh release download gog-2.1.0.11 --repo agluszak/imperialism-ci-inputs \
+          gh release download gog-2.1.0.11 --repo agluszak/imperialism-decomp-inputs \
             --pattern setup_imperialism_2.1.0.11.exe --output installer.exe
           echo 'available=true' >> "$GITHUB_OUTPUT"
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
