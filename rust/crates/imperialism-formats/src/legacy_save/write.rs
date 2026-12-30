@@ -678,99 +678,68 @@ fn write_fixed_record_list(writer: &mut LegacyWriter, list: &LegacyFixedRecordLi
 fn write_mfc_mission(
     writer: &mut LegacyWriter,
     mission: &LegacyMission,
-    archive: &mut Vec<Option<String>>,
+    archive: &mut Vec<Option<&'static str>>,
 ) {
     const NEW_CLASS_TAG: u16 = 0xffff;
     const CLASS_TAG: u16 = 0x8000;
-    let class = mission_class_name(mission);
-    if let Some(index) = archive
-        .iter()
-        .enumerate()
-        .find_map(|(index, name)| (name.as_deref() == Some(class)).then_some(index))
-    {
+    let class = mission.payload.class_name();
+    if let Some(index) = archive.iter().position(|&entry| entry == Some(class)) {
         writer.write_le_u16(CLASS_TAG | index as u16);
     } else {
         writer.write_le_u16(NEW_CLASS_TAG);
         writer.write_le_i16(0);
         writer.write_le_u16(class.len() as u16);
         writer.write_bytes(class.as_bytes());
-        archive.push(Some(class.to_owned()));
+        archive.push(Some(class));
     }
     archive.push(None);
-    write_mission_payload(writer, mission);
+    writer.write_le_i16(mission.source_nation);
+    writer.write_u8(mission.state);
+    writer.write_le_u32(mission.importance_bits);
+    writer.write_u8(mission.flag);
+    writer.write_le_i16(mission.path_marker);
+    writer.write_u8(mission.marker);
+    mission.payload.write(writer);
 }
 
-fn mission_class_name(mission: &LegacyMission) -> &'static str {
-    match mission {
-        LegacyMission::DefendProvince { .. } => "TDefendProvinceMission",
-        LegacyMission::AttackProvince { .. } => "TAttackProvinceMission",
-        LegacyMission::Invade { .. } => "TInvadeMission",
-        LegacyMission::ControlSeaZone { .. } => "TControlSeaZoneMission",
-        LegacyMission::Escort { .. } => "TEscortMission",
-        LegacyMission::ScatteredShips { .. } => "TScatteredShipsMission",
-        LegacyMission::Beachhead { .. } => "TBeachheadMission",
-        LegacyMission::BlockadePort { .. } => "TBlockadePortMission",
+impl LegacyMissionPayload {
+    fn class_name(&self) -> &'static str {
+        match self {
+            Self::DefendProvince(_) => "TDefendProvinceMission",
+            Self::AttackProvince(_) => "TAttackProvinceMission",
+            Self::Invade { .. } => "TInvadeMission",
+            Self::ControlSeaZone(_) => "TControlSeaZoneMission",
+            Self::Escort(_) => "TEscortMission",
+            Self::ScatteredShips(_) => "TScatteredShipsMission",
+            Self::Beachhead(_) => "TBeachheadMission",
+            Self::BlockadePort { .. } => "TBlockadePortMission",
+        }
     }
-}
 
-fn write_mission_payload(writer: &mut LegacyWriter, mission: &LegacyMission) {
-    let common = mission_common(mission);
-    writer.write_le_i16(common.source_nation);
-    writer.write_u8(common.state);
-    writer.write_le_u32(common.importance_bits);
-    writer.write_u8(common.flag);
-    writer.write_le_i16(common.path_marker);
-    writer.write_u8(common.marker);
-    match mission {
-        LegacyMission::DefendProvince { army, .. } => write_army_mission(writer, army),
-        LegacyMission::AttackProvince {
-            army,
-            target_province,
-            amassing_province,
-            ..
-        } => {
-            write_army_mission(writer, army);
-            writer.write_le_i16(*target_province);
-            writer.write_le_i16(*amassing_province);
-        }
-        LegacyMission::Invade {
-            army,
-            target_province,
-            amassing_province,
-            beachhead,
-            ..
-        } => {
-            write_army_mission(writer, army);
-            writer.write_le_i16(*target_province);
-            writer.write_le_i16(*amassing_province);
-            write_navy_mission(writer, beachhead);
-        }
-        LegacyMission::ControlSeaZone { navy, .. }
-        | LegacyMission::Escort { navy, .. }
-        | LegacyMission::ScatteredShips { navy, .. }
-        | LegacyMission::Beachhead { navy, .. } => write_navy_mission(writer, navy),
-        LegacyMission::BlockadePort {
-            navy,
-            blockade_port_zone,
-            ..
-        } => {
-            write_navy_mission(writer, navy);
-            writer.write_le_i16(*blockade_port_zone);
+    fn write(&self, writer: &mut LegacyWriter) {
+        match self {
+            Self::DefendProvince(army) => write_army_mission(writer, army),
+            Self::AttackProvince(attack) => write_attack_mission(writer, attack),
+            Self::Invade { attack, beachhead } => {
+                write_attack_mission(writer, attack);
+                write_navy_mission(writer, beachhead);
+            }
+            Self::ControlSeaZone(navy)
+            | Self::Escort(navy)
+            | Self::ScatteredShips(navy)
+            | Self::Beachhead(navy) => write_navy_mission(writer, navy),
+            Self::BlockadePort { navy, port_zone } => {
+                write_navy_mission(writer, navy);
+                writer.write_le_i16(*port_zone);
+            }
         }
     }
 }
 
-fn mission_common(mission: &LegacyMission) -> &LegacyMissionCommon {
-    match mission {
-        LegacyMission::DefendProvince { common, .. }
-        | LegacyMission::AttackProvince { common, .. }
-        | LegacyMission::Invade { common, .. }
-        | LegacyMission::ControlSeaZone { common, .. }
-        | LegacyMission::Escort { common, .. }
-        | LegacyMission::ScatteredShips { common, .. }
-        | LegacyMission::Beachhead { common, .. }
-        | LegacyMission::BlockadePort { common, .. } => common,
-    }
+fn write_attack_mission(writer: &mut LegacyWriter, attack: &LegacyAttackMission) {
+    write_army_mission(writer, &attack.army);
+    writer.write_le_i16(attack.target_province);
+    writer.write_le_i16(attack.amassing_province);
 }
 
 fn write_army_mission(writer: &mut LegacyWriter, army: &LegacyArmyMission) {

@@ -13,6 +13,22 @@ fn parse_fixture(bytes: &[u8]) -> LegacySaveV62 {
     LegacySaveV62::parse(bytes).expect("complete retail save fixture")
 }
 
+fn export_fixture(
+    source: &LegacySaveV62,
+    game: &GameState,
+    reports: &[BattleReportText],
+) -> LegacySaveV62 {
+    LegacySaveV62::from_game_state(
+        game,
+        source.map_view_origin(),
+        &source.city_window_layout(),
+        reports,
+        &source.help,
+        SavedSettings::default(),
+        &source.header.save_label,
+    )
+}
+
 const RETAIL_FIXTURE: &[u8] =
     include_bytes!("../../../../../fixtures/retail/beginning_of_game.imp");
 const MIDGAME_NAVY_FIXTURE: &[u8] =
@@ -308,7 +324,10 @@ fn v35_import_reads_native_tables_and_reconstructs_missing_state() {
     );
     assert!(matches!(
         auto.missions.as_slice(),
-        [LegacyMission::ScatteredShips { .. }]
+        [LegacyMission {
+            payload: LegacyMissionPayload::ScatteredShips(_),
+            ..
+        }]
     ));
     assert_eq!(save.help.trade_advice_detail_level, 1);
     assert!(matches!(
@@ -564,15 +583,7 @@ fn retail_midgame_navy_round_trips_semantics_and_navy_records() {
     let retail = parse_fixture(MIDGAME_NAVY_FIXTURE);
     let (parts, report_text) = retail.project(game_context()).unwrap();
     let original = GameState::from_parts(parts);
-    let written = LegacySaveV62::from_game_state(
-        &original,
-        retail.map_view_origin(),
-        &retail.city_window_layout(),
-        &report_text,
-        &retail.help,
-        SavedSettings::default(),
-        &retail.header.save_label,
-    );
+    let written = export_fixture(&retail, &original, &report_text);
 
     assert_eq!(
         encoded_navy_records(&written),
@@ -586,6 +597,64 @@ fn retail_midgame_navy_round_trips_semantics_and_navy_records() {
 }
 
 #[test]
+fn attack_and_naval_missions_retain_their_archive_classes_and_payloads() {
+    let source = parse_fixture(RETAIL_FIXTURE);
+    let (mut parts, reports) = source.project(game_context()).unwrap();
+    let attack = AttackMissionState {
+        army: ArmyMissionState {
+            required_equipage_bits: [1, 2, 3, 4, 5],
+            units: Default::default(),
+        },
+        present_province: None,
+        target_province: ProvinceId::new(4),
+        amassing_province: Some(ProvinceId::new(2)),
+    };
+    let navy = NavyMissionState {
+        target_zone: None,
+        resolved_port_zone: None,
+        selected_ship: None,
+        task_force: None,
+        state: NavyMissionSelection::AssembleAtPort,
+        required_equipage_bits: [0; 4],
+        ships: Default::default(),
+    };
+    parts.missions[0].data = MissionData::AttackProvince(attack.clone());
+    parts.missions[1].data = MissionData::Invade {
+        attack: attack.clone(),
+        beachhead: None,
+    };
+    parts.missions[2].data = MissionData::Beachhead(navy.clone());
+    parts.missions[3].data = MissionData::BlockadePort {
+        navy: navy.clone(),
+        port_zone: OceanZoneId::new(1),
+    };
+    let mut expected = parts.missions.clone();
+    expected[1].data = MissionData::Invade {
+        attack,
+        beachhead: Some(navy),
+    };
+
+    let bytes = export_fixture(&source, &GameState::from_parts(parts), &reports).to_bytes();
+    for class in [
+        "TAttackProvinceMission",
+        "TInvadeMission",
+        "TBeachheadMission",
+        "TBlockadePortMission",
+    ] {
+        assert!(
+            bytes
+                .windows(class.len())
+                .any(|name| name == class.as_bytes()),
+            "missing {class}"
+        );
+    }
+    let loaded = parse_fixture(&bytes)
+        .game_state_parts(game_context())
+        .unwrap();
+    assert!(loaded.missions.iter().eq(expected.iter()));
+}
+
+#[test]
 fn turn_flow_status_flags_project_and_persist_through_v62() {
     let mut retail = parse_fixture(RETAIL_FIXTURE);
     retail.simulation.turn_flow_status_flags = 0x1051;
@@ -593,15 +662,7 @@ fn turn_flow_status_flags_project_and_persist_through_v62() {
     let state = GameState::from_parts(parts);
     assert_eq!(state.turn().turn_flow_status_flags, 0x1051);
 
-    let written = LegacySaveV62::from_game_state(
-        &state,
-        retail.map_view_origin(),
-        &retail.city_window_layout(),
-        &report_text,
-        &retail.help,
-        SavedSettings::default(),
-        &retail.header.save_label,
-    );
+    let written = export_fixture(&retail, &state, &report_text);
     assert_eq!(written.simulation.turn_flow_status_flags, 0x1051);
     assert_eq!(
         parse_fixture(&written.to_bytes())
@@ -619,14 +680,16 @@ fn navy_missions(save: &LegacySaveV62) -> Vec<&LegacyNavyMission> {
             LegacyMajorNationState::Other(_) => None,
         })
         .flatten()
-        .filter_map(|mission| match mission {
-            LegacyMission::Invade { beachhead, .. } => Some(beachhead),
-            LegacyMission::ControlSeaZone { navy, .. }
-            | LegacyMission::Escort { navy, .. }
-            | LegacyMission::ScatteredShips { navy, .. }
-            | LegacyMission::Beachhead { navy, .. }
-            | LegacyMission::BlockadePort { navy, .. } => Some(navy),
-            LegacyMission::DefendProvince { .. } | LegacyMission::AttackProvince { .. } => None,
+        .filter_map(|mission| match &mission.payload {
+            LegacyMissionPayload::Invade { beachhead, .. } => Some(beachhead),
+            LegacyMissionPayload::ControlSeaZone(navy)
+            | LegacyMissionPayload::Escort(navy)
+            | LegacyMissionPayload::ScatteredShips(navy)
+            | LegacyMissionPayload::Beachhead(navy)
+            | LegacyMissionPayload::BlockadePort { navy, .. } => Some(navy),
+            LegacyMissionPayload::DefendProvince(_) | LegacyMissionPayload::AttackProvince(_) => {
+                None
+            }
         })
         .collect()
 }
@@ -653,15 +716,7 @@ fn retail_midgame_city_tasks_round_trip_semantics_and_task_records() {
     let retail = parse_fixture(MIDGAME_CITY_TASKS_FIXTURE);
     let (parts, report_text) = retail.project(game_context()).unwrap();
     let original = GameState::from_parts(parts);
-    let written = LegacySaveV62::from_game_state(
-        &original,
-        retail.map_view_origin(),
-        &retail.city_window_layout(),
-        &report_text,
-        &retail.help,
-        SavedSettings::default(),
-        &retail.header.save_label,
-    );
+    let written = export_fixture(&retail, &original, &report_text);
 
     assert_eq!(encoded_city_tasks(&written), encoded_city_tasks(&retail));
     let expected = expected_after_reload(&retail);
@@ -704,15 +759,7 @@ fn retail_midgame_transport_requests_round_trip_semantics_and_records() {
     let retail = parse_fixture(MIDGAME_TRANSPORT_REQUESTS_FIXTURE);
     let (parts, report_text) = retail.project(game_context()).unwrap();
     let original = GameState::from_parts(parts);
-    let written = LegacySaveV62::from_game_state(
-        &original,
-        retail.map_view_origin(),
-        &retail.city_window_layout(),
-        &report_text,
-        &retail.help,
-        SavedSettings::default(),
-        &retail.header.save_label,
-    );
+    let written = export_fixture(&retail, &original, &report_text);
 
     assert_eq!(
         encoded_city_transport_requests(&written),
@@ -954,15 +1001,7 @@ fn technology_round_trip_preserves_independent_university_and_industry_rows() {
     );
     assert_eq!(technology.naval_production_capacity(7, 4), 4);
 
-    let written = LegacySaveV62::from_game_state(
-        &game,
-        save.map_view_origin(),
-        &save.city_window_layout(),
-        &report_text,
-        &save.help,
-        SavedSettings::default(),
-        &save.header.save_label,
-    );
+    let written = export_fixture(&save, &game, &report_text);
     let loaded = parse_fixture(&written.to_bytes())
         .game_state(game_context())
         .unwrap();
