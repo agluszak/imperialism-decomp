@@ -752,7 +752,7 @@ pub(super) fn render_city_hover(
     help.set_if_neq(HoverHelpText(title));
     for (outline, mut visibility) in &mut outlines {
         visibility.set_if_neq(if selected == Some(outline.0) {
-            Visibility::Visible
+            Visibility::Inherited
         } else {
             Visibility::Hidden
         });
@@ -870,9 +870,11 @@ mod tests {
         let assets = world.resource::<RetailAssetsResource>();
         let game = &world.resource::<GameSession>().game;
         for (placard, value, help) in [(summary.sick, "2", 1), (summary.dead, "1", 3)] {
-            assert_eq!(
-                world.get::<Visibility>(placard.root),
-                Some(&Visibility::Visible)
+            assert!(
+                world
+                    .get::<InheritedVisibility>(placard.root)
+                    .unwrap()
+                    .get()
             );
             assert_eq!(world.get::<Text>(placard.text).unwrap().0, value);
             assert_eq!(
@@ -916,9 +918,11 @@ mod tests {
                 .iter(world)
                 .any(|outline| outline.0 == site)
         );
-        assert_eq!(
-            world.get::<Visibility>(summary.power.root),
-            Some(&Visibility::Hidden)
+        assert!(
+            !world
+                .get::<InheritedVisibility>(summary.power.root)
+                .unwrap()
+                .get()
         );
         assert_eq!(
             world.resource_mut::<GameSession>().game.adjust_city_order(
@@ -930,9 +934,11 @@ mod tests {
         );
         app.update();
         let world = app.world();
-        assert_eq!(
-            world.get::<Visibility>(summary.power.root),
-            Some(&Visibility::Visible)
+        assert!(
+            world
+                .get::<InheritedVisibility>(summary.power.root)
+                .unwrap()
+                .get()
         );
         assert_eq!(
             world.get::<HoverHelpText>(summary.power.root).unwrap().0,
