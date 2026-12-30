@@ -941,10 +941,14 @@ RuntimeActionResult RunMilitaryPhaseNavalTierExhaustion(NativeTransition& transi
       reports->GetPtrListEntryByOneBasedIndex(reportCountBefore + 1));
   if (!ProductionNavyShipSurvived(attackerShip) || !ProductionNavyShipSurvived(defenderShip) ||
       !ProductionTaskForceRemainsQueued(attacker) || !ProductionTaskForceRemainsQueued(defender) ||
-      attackerShip->strength != 100 || defenderShip->strength != 100 ||
-      (attacker->defeated != 0) == (defender->defeated != 0)) {
+      attackerShip->strength != 100 || defenderShip->strength != 100) {
     return RuntimeActionResult::Failure(
         "controlled naval battle did not exhaust tiers with both fleets afloat");
+  }
+  if ((attacker->defeated != 0) == (defender->defeated != 0)) {
+    return RuntimeActionResult::Failure(attacker->defeated != 0
+                                            ? "both fleets retreated after tier exhaustion"
+                                            : "neither fleet retreated after tier exhaustion");
   }
   const int participant =
       static_cast<int>(static_cast<signed char>(report->reportParticipantIndex));

@@ -3,6 +3,7 @@
 #include "RuntimeObservation.h"
 #include "RuntimeRegistry.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <windows.h>
 
@@ -153,6 +154,8 @@ void RuntimeResultAggregate::Reset() {
 
 void RuntimeResultAggregate::RecordAssertion(const char* assertionId, const char* failure, bool) {
   ++failureCount;
+  fprintf(stderr, "runtime assertion %s: %s\n", assertionId, failure);
+  fflush(stderr);
   if (firstAssertionId[0] == 0) {
     lstrcpynA(firstAssertionId, assertionId, sizeof(firstAssertionId));
     lstrcpynA(firstFailure, failure, sizeof(firstFailure));
