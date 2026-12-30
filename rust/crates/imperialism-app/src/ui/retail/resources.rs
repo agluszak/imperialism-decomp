@@ -241,7 +241,7 @@ impl EngineerConstructionChoiceRetailResources for EngineerConstructionChoice {
     fn picture(self) -> PictureId {
         match self {
             Self::Fort => PictureId::new(0x1c2a),
-            Self::Rail => PictureId::new(0x1c2c),
+            Self::Depot => PictureId::new(0x1c2c),
             Self::Port => PictureId::new(0x1c2e),
         }
     }
@@ -249,7 +249,7 @@ impl EngineerConstructionChoiceRetailResources for EngineerConstructionChoice {
     fn label_string(self, fort_level: FortLevel) -> StringResourceId {
         ENGINEER_CONSTRUCTION.offset(match self {
             Self::Fort => fort_level.retail() as u16 + 3,
-            Self::Rail => 1,
+            Self::Depot => 1,
             Self::Port => 2,
         })
     }
@@ -257,7 +257,7 @@ impl EngineerConstructionChoiceRetailResources for EngineerConstructionChoice {
     fn confirm_sound(self) -> SoundId {
         match self {
             Self::Fort => SoundId::new(0x232c),
-            Self::Rail => SoundId::new(0x232a),
+            Self::Depot => SoundId::new(0x232a),
             Self::Port => SoundId::new(0x232b),
         }
     }
@@ -377,7 +377,7 @@ mod tests {
             StringGroup::new(0x1c20).offset(5)
         );
         assert_eq!(
-            EngineerConstructionChoice::Rail.label_string(FortLevel::Three),
+            EngineerConstructionChoice::Depot.label_string(FortLevel::Three),
             StringGroup::new(0x1c20).offset(1)
         );
         assert_eq!(

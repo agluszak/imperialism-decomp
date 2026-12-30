@@ -150,7 +150,7 @@ pub enum CivilianOrderRejection {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EngineerConstructionChoice {
     Fort,
-    Rail,
+    Depot,
     Port,
 }
 
@@ -427,7 +427,7 @@ impl GameState {
         };
         if depot_allowed && production_allowed {
             options.push(EngineerConstructionOption {
-                choice: EngineerConstructionChoice::Rail,
+                choice: EngineerConstructionChoice::Depot,
                 cost: 2_000,
             });
         }
@@ -462,11 +462,11 @@ impl GameState {
             return Err(CivilianOrderRejection::InsufficientFunds);
         }
         self.nations.major_mut(nation).common.treasury -= option.cost;
-        // HandleEngineerConstructionAction maps these dialog choices to the
-        // retail order codes this way, despite their surprising names.
+        // TCivMgr::EngineerClick in the executable sends order 6 for the
+        // 'rail' (depot) button at 0x4d3c14 and order 12 for 'fort' at 0x4d3f33.
         let order = match choice {
-            EngineerConstructionChoice::Fort => CivilianWorkOrder::BuildDepot { source, turns: 3 },
-            EngineerConstructionChoice::Rail => CivilianWorkOrder::BuildFort { source, turns: 4 },
+            EngineerConstructionChoice::Fort => CivilianWorkOrder::BuildFort { source, turns: 4 },
+            EngineerConstructionChoice::Depot => CivilianWorkOrder::BuildDepot { source, turns: 3 },
             EngineerConstructionChoice::Port => CivilianWorkOrder::BuildPort { source, turns: 3 },
         };
         self.set_civilian_work_order(unit, order);
@@ -2096,13 +2096,53 @@ mod tests {
         assert_eq!(state.nations.major(major).common.treasury, 5_000);
         assert_eq!(
             state.civilian_units[&engineer].order,
+            CivilianWorkOrder::BuildFort {
+                source: origin,
+                turns: 4,
+            }
+        );
+        let mut completed = state.clone();
+        for _ in 0..3 {
+            completed.continue_civilian_orders(major);
+        }
+        let province = ProvinceId::new(0);
+        assert_eq!(
+            completed.map.provinces[province].fort_level(),
+            FortLevel::None
+        );
+        completed.continue_civilian_orders(major);
+        assert_eq!(
+            completed.map.provinces[province].fort_level(),
+            FortLevel::One
+        );
+        assert!(!completed.map[origin].flags.contains(TileFlags::DEPOT));
+        state.cancel_civilian_work_order(engineer).unwrap();
+        assert_eq!(state.nations.major(major).common.treasury, 10_000);
+
+        state
+            .queue_engineer_construction(engineer, EngineerConstructionChoice::Depot)
+            .unwrap();
+        assert_eq!(state.nations.major(major).common.treasury, 8_000);
+        assert_eq!(
+            state.civilian_units[&engineer].order,
             CivilianWorkOrder::BuildDepot {
                 source: origin,
                 turns: 3,
             }
         );
+        let mut completed = state.clone();
+        for _ in 0..2 {
+            completed.continue_civilian_orders(major);
+        }
+        assert!(!completed.map[origin].flags.contains(TileFlags::DEPOT));
+        completed.continue_civilian_orders(major);
+        assert!(completed.map[origin].flags.contains(TileFlags::DEPOT));
+        assert_eq!(
+            completed.map.provinces[province].fort_level(),
+            FortLevel::None
+        );
         state.cancel_civilian_work_order(engineer).unwrap();
-        assert_eq!(state.nations.major(major).common.treasury, 7_000);
+        assert_eq!(state.nations.major(major).common.treasury, 10_000);
         assert_eq!(
             state.civilian_units[&engineer].order,
             CivilianWorkOrder::Idle
@@ -2119,7 +2159,7 @@ mod tests {
         );
         assert!(state.map[origin].pending_rail_links.is_empty());
         assert!(state.map[rail_target].pending_rail_links.is_empty());
-        assert_eq!(state.nations.major(major).common.treasury, 7_000);
+        assert_eq!(state.nations.major(major).common.treasury, 10_000);
     }
 
     #[test]
