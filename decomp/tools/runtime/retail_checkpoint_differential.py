@@ -8178,6 +8178,8 @@ def _drive_consecutive_turn_sequence(
     stops: list[int] = []
     economic_turns: list[int] = []
     for _turn in range(12):
+        # Match the native harness's per-turn audio poll boundary.
+        session.assign(f"*(short*)0x{_AUDIO_CUE_POLL_COUNTER:08x}", 0)
         step = 0
         state = _eval_int(session, f"*(int*)0x{sim_mgr + 4:08x}")
         while state != 0x0E and step < 32:
@@ -8867,6 +8869,7 @@ _MOVE_TACTICAL_VTABLE = 0x34  # TTacticalBattle slot 0x0d
 _CRT_GETPTD = 0x005ED7F0
 _TACTICAL_TILE_STRIDE = 0x14
 _MAP_GENERATION_RNG = 0x006A38E8
+_AUDIO_CUE_POLL_COUNTER = 0x006A4520
 _ZONE_STATUS_RNG = 0x006A5AEC
 
 
@@ -11051,6 +11054,7 @@ def run_binary(
                         f"*(unsigned int*)0x{_ZONE_STATUS_RNG:08x}",
                         0x1234,
                     )
+                    session.assign(f"*(short*)0x{_AUDIO_CUE_POLL_COUNTER:08x}", 0)
                     rng_before = _capture_rng_state(
                         session, records, occurrences, breakpoint_roles
                     )
