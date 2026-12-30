@@ -39,41 +39,19 @@ pub(in crate::ui::city) fn bind_university(
     let available = state.technology().university_by_nation[nation].available;
     let rows = std::array::from_fn(|index| {
         let (kind, order_tag, button_tag) = UNIVERSITY_ROWS[index];
-        let bound = bind_recruitment_order_row(
+        let row = bind_recruitment_order_row(
             commands,
             root,
             tree,
             CityOrderId::CivilianRecruit(kind),
             order_tag,
-        );
-        let button = tree.find(root, button_tag);
-        let row_available = available[kind];
-        bound.set_available(commands, row_available);
-        {
-            let mut button_commands = commands.entity(button);
-            button_commands.insert(if row_available {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            });
-            if row_available {
-                button_commands.remove::<InteractionDisabled>();
-            } else {
-                button_commands.insert(InteractionDisabled);
-            }
-        }
-        bind_row_selection(
-            commands,
-            tree,
-            root,
-            bound.row,
-            button,
+            button_tag,
+            available[kind],
             move |view: Mut<UniversityUi>| {
                 view.map_unchanged(|v| &mut v.selected).set_if_neq(kind);
             },
         );
-        commands.entity(bound.quantity).insert(InteractionDisabled);
-        (kind, SelectionRow(button, bound.quantity))
+        (kind, row)
     });
     let dlog = tree.find(root, fourcc!("DLOG"));
     let details_base = assets.indexed_picture(PictureId::new(9900));
@@ -147,14 +125,12 @@ pub(in crate::ui::city) fn render_university(
     let warning_color = assets.palette_color(0xcb);
     let nation = session.active_major_nation();
     for &(kind, row) in &view.rows {
-        sync_recruitment_row(
+        row.render(
             &mut ui,
-            row,
             kind == view.selected,
             session
                 .game
-                .city_order_quantity(nation, CityOrderId::CivilianRecruit(kind))
-                .to_string(),
+                .city_order_quantity(nation, CityOrderId::CivilianRecruit(kind)),
         );
     }
     let kind = view.selected;
@@ -243,4 +219,50 @@ pub(in crate::ui::city) fn render_university(
     }
     let image = ui.images.get(view.details).expect("details");
     assets.replace_image(&image.image, picture.to_image(assets.default_dib_palette()));
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn unavailable_recruit_cannot_replace_the_active_selection() -> anyhow::Result<()> {
+    use crate::ui::{insert_game_session_world, test_support};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut app = test_support::retail_app(AppState::City)?;
+    insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
+    app.add_plugins(CityPlugin);
+    app.update();
+    let root = open_city_dialog(
+        &mut app.world_mut().commands(),
+        CityFacilitySlot::University,
+    );
+    app.world_mut().flush();
+    app.update();
+    let (active, unavailable, plus) = app
+        .world_mut()
+        .run_system_once(move |tree: RetailTree| {
+            (
+                tree.find(root, fourcc!("civ1")),
+                tree.find(root, fourcc!("civ8")),
+                tree.find(tree.find(root, fourcc!("clu8")), fourcc!("plus")),
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        app.world().get::<Visibility>(unavailable),
+        Some(&Visibility::Hidden)
+    );
+    for source in [active, unavailable] {
+        app.world_mut().trigger(ValueChange {
+            source,
+            value: true,
+            is_final: true,
+        });
+    }
+    app.world_mut().trigger(Activate { entity: plus });
+    app.update();
+    let view = app.world().get::<UniversityUi>(root).unwrap();
+    assert_eq!(view.selected, CivilianUnitKind::Prospector);
+    assert!(app.world().get::<Checked>(active).is_some());
+    assert!(app.world().get::<Checked>(unavailable).is_none());
+    Ok(())
 }

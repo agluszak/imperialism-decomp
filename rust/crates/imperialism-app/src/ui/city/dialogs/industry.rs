@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::retail::AmountBarParts;
 use std::collections::BTreeMap;
 
 fn industry_items(slot: CityFacilitySlot) -> Vec<ManufacturedItem> {
@@ -32,70 +31,24 @@ fn industry_input_requirements(items: &[ManufacturedItem]) -> Vec<(ResourceKind,
     requirements.into_iter().collect()
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::ui::city) struct IndustryOrderUi {
-    pub(in crate::ui::city) item: ManufacturedItem,
-    pub(in crate::ui::city) bar: AmountBarView,
-}
-
-#[derive(Clone, Copy, Component)]
-pub(in crate::ui::city) struct RailUi {
-    pub(in crate::ui::city) bar: AmountBarView,
-}
-
 #[derive(Component)]
 pub(in crate::ui::city) struct IndustryUi {
     capacity: Entity,
     labor: Entity,
     stocks: Vec<(Entity, ResourceKind, i16)>,
     expansion: Entity,
-    pub(in crate::ui::city) orders: Vec<IndustryOrderUi>,
-}
-
-fn bind_industry_orders(
-    commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
-    amount_bars: &Query<&AmountBarParts>,
-    items: &[ManufacturedItem],
-) -> Vec<IndustryOrderUi> {
-    items
-        .iter()
-        .copied()
-        .map(|item| {
-            let tag = resource_control_tag(item.resource());
-            let bound = bind_industry_order_row(
-                commands,
-                root,
-                tree,
-                amount_bars,
-                CityOrderId::Item(item),
-                tag,
-                1,
-            );
-            IndustryOrderUi {
-                item,
-                bar: bound.bar.expect("industry amount bar"),
-            }
-        })
-        .collect()
 }
 
 pub(in crate::ui::city) fn bind_industry(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
     root: Entity,
     tree: &RetailTree,
-    amount_bars: &Query<&AmountBarParts>,
     facility: ExpandableFacility,
 ) {
     let slot = facility.slot();
     let items = industry_items(slot);
     let input_requirements = industry_input_requirements(&items);
 
-    commands
-        .entity(tree.find(root, fourcc!("name")))
-        .insert(Text::new(city_building_name(assets, slot)));
     let capacity = tree.find(root, fourcc!("capT"));
     let labor = tree.find(root, fourcc!("labV"));
     commands.entity(labor).insert(Text::new("X"));
@@ -106,7 +59,15 @@ pub(in crate::ui::city) fn bind_industry(
             (tree.find(root, tag), resource, minimum)
         })
         .collect();
-    let orders = bind_industry_orders(commands, root, tree, amount_bars, &items);
+    for item in items {
+        bind_order_bar(
+            commands,
+            root,
+            tree,
+            CityOrderId::Item(item),
+            resource_control_tag(item.resource()),
+        );
+    }
     commands.entity(tree.find(root, fourcc!("expa"))).observe(
         move |_: On<Activate>, mut commands: Commands| {
             BuildingChangeDialog::Expansion(facility).open(&mut commands);
@@ -117,14 +78,13 @@ pub(in crate::ui::city) fn bind_industry(
         labor,
         stocks,
         expansion: tree.find(root, fourcc!("flag")),
-        orders,
     });
 }
 
 pub(in crate::ui::city) fn render_industry(
     dialogs: Query<(&CityBuildingDialog, Ref<IndustryUi>)>,
     session: Res<GameSession>,
-    assets: RetailUiAssets,
+    assets: Res<RetailAssetsResource>,
     mut ui: CityUi,
 ) {
     let nation = session.active_major_nation();
@@ -144,46 +104,6 @@ pub(in crate::ui::city) fn render_industry(
             ui.visible(entity, city.stockpile[resource] < minimum);
         }
         ui.visible(view.expansion, city_is_expanding(city, slot));
-        for order in &view.orders {
-            let order_id = CityOrderId::Item(order.item);
-            let quantity = session.game.city_order_quantity(nation, order_id);
-            let range = amount_bar_range(&session.game, nation, order_id);
-            let maximum = session.game.city_order_limit(nation, order_id).maximum;
-            ui.amount_bar(order.bar, quantity, range, maximum);
-        }
-    }
-}
-
-pub(in crate::ui::city) fn render_rail(
-    session: &GameSession,
-    nation: MajorNationId,
-    order: CityOrderId,
-    rail: &RailUi,
-    ui: &mut CityUi,
-) {
-    let quantity = session.game.city_order_quantity(nation, order);
-    let range = amount_bar_range(&session.game, nation, order);
-    let maximum = session.game.city_order_limit(nation, order).maximum;
-    ui.amount_bar(rail.bar, quantity, range, maximum);
-}
-
-pub(in crate::ui::city) fn bind_rail(
-    commands: &mut Commands,
-    assets: &mut RetailUiAssets,
-    root: Entity,
-    tree: &RetailTree,
-    amount_bars: &Query<&AmountBarParts>,
-    slot: CityFacilitySlot,
-    order: CityOrderId,
-    tag: FourCc,
-    step: i16,
-) -> RailUi {
-    commands
-        .entity(tree.find(root, fourcc!("name")))
-        .insert(Text::new(city_building_name(assets, slot)));
-    let counter = bind_industry_order_row(commands, root, tree, amount_bars, order, tag, step);
-    RailUi {
-        bar: counter.bar.expect("rail amount bar"),
     }
 }
 

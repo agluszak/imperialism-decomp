@@ -2,7 +2,6 @@ use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
 use super::retail::{RetailTree, RetailUiAssets, placard_text_layout};
-use super::retail_amount_bar::{amount_bar_counter_offset, production_amount_bar_geometry};
 use super::retail_resources::{
     CityFacilityRetailResources, CivilianUnitKindRetailResources, MilitaryUnitKindRetailResources,
     ResourceKindRetailResources, ShipTypeRetailResources,
@@ -19,7 +18,6 @@ use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};
 use bevy::ui_widgets::{Activate, ValueChange};
-use enum_map::Enum;
 use imperialism_core::*;
 use imperialism_formats::*;
 use std::time::Duration;
@@ -36,19 +34,11 @@ use lifecycle::*;
 
 const CITY_TEXT_STRING_GROUP: u16 = 0x2738;
 
-#[derive(Clone, Copy)]
-struct AmountBarView {
-    root: Entity,
-    fill: Entity,
-    limit: Option<Entity>,
-    quantity: Option<Entity>,
-}
-
-fn city_text(assets: &RetailUiAssets, zero_based_index: u16) -> String {
+fn city_text(assets: &RetailAssetsResource, zero_based_index: u16) -> String {
     assets.get_string(CITY_TEXT_STRING_GROUP, zero_based_index)
 }
 
-fn format_retail_number(assets: &RetailUiAssets, template: &str, value: i16) -> String {
+fn format_retail_number(assets: &RetailAssetsResource, template: &str, value: i16) -> String {
     assets.fill_brackets(template, &[&value.to_string()])
 }
 
@@ -60,7 +50,6 @@ struct CityUi<'w, 's> {
     visibility: Query<'w, 's, &'static mut Visibility>,
     images: Query<'w, 's, &'static mut ImageNode>,
     checked: Query<'w, 's, Has<Checked>>,
-    nodes: Query<'w, 's, &'static mut Node>,
 }
 
 impl CityUi<'_, '_> {
@@ -105,77 +94,6 @@ impl CityUi<'_, '_> {
             self.commands.entity(entity).remove::<Checked>();
         }
     }
-
-    /// Production amount bar: fill span, optional limit marker, optional quantity caption.
-    fn amount_bar(&mut self, view: AmountBarView, value: i16, range: i16, maximum: i16) {
-        let geometry = production_amount_bar_geometry(range);
-        self.nodes
-            .get_mut(view.fill)
-            .expect("amount bar fill")
-            .map_unchanged(|node| &mut node.width)
-            .set_if_neq(Val::Px(f32::from(geometry.span(value))));
-        if let Some(limit) = view.limit {
-            self.nodes
-                .get_mut(limit)
-                .expect("amount bar limit")
-                .map_unchanged(|node| &mut node.left)
-                .set_if_neq(Val::Px(f32::from(geometry.span(maximum))));
-        }
-        let Some(quantity) = view.quantity else {
-            return;
-        };
-        self.text(quantity, value.to_string());
-        let offset = amount_bar_counter_offset(geometry, value);
-        let (bar_left, bar_top) = {
-            let node = self.nodes.get(view.root).expect("bound amount bar node");
-            let (Val::Px(left), Val::Px(top)) = (node.left, node.top) else {
-                return;
-            };
-            (left, top)
-        };
-        let mut counter = self.nodes.get_mut(quantity).expect("bound quantity node");
-        let (left, top) = (px(bar_left + offset.x), px(bar_top + offset.y));
-        if (counter.left, counter.top) != (left, top) {
-            counter.left = left;
-            counter.top = top;
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct SelectionRow(Entity, Entity);
-
-fn sync_recruitment_row(ui: &mut CityUi, row: SelectionRow, selected: bool, quantity_text: String) {
-    ui.checked(row.0, selected);
-    ui.text(row.1, quantity_text);
-}
-
-fn bind_row_selection<V: Component<Mutability = bevy::ecs::component::Mutable>>(
-    commands: &mut Commands,
-    tree: &RetailTree,
-    root: Entity,
-    row: Entity,
-    button: Entity,
-    select: impl Fn(Mut<V>) + Copy + Send + Sync + 'static,
-) {
-    for tag in [fourcc!("minu"), fourcc!("plus")] {
-        commands.entity(tree.find(row, tag)).observe(
-            move |_: On<Activate>, mut views: Query<&mut V>| {
-                if let Ok(view) = views.get_mut(root) {
-                    select(view);
-                }
-            },
-        );
-    }
-    commands.entity(button).observe(
-        move |change: On<ValueChange<bool>>, mut views: Query<&mut V>| {
-            if change.value
-                && let Ok(view) = views.get_mut(root)
-            {
-                select(view);
-            }
-        },
-    );
 }
 
 pub(crate) struct CityPlugin;
@@ -184,16 +102,12 @@ impl Plugin for CityPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(AppState::City),
-            (enter_city_screen, bind_city_screen).chain(),
+            (enter_city_screen, bind_city_screen, restore_city_dialogs).chain(),
         )
         .add_systems(OnExit(AppState::City), leave_city_screen)
         .add_systems(
             Update,
-            (
-                restore_city_dialogs,
-                bind_building_change_dialogs,
-                bind_city_dialogs,
-            )
+            (bind_building_change_dialogs, bind_city_dialogs)
                 .chain()
                 .run_if(in_state(AppState::City)),
         )
@@ -211,7 +125,7 @@ impl Plugin for CityPlugin {
                     render_shipyard,
                     render_warehouse,
                     render_food,
-                    render_power,
+                    render_order_bars,
                     render_transport,
                     render_population,
                 )
@@ -226,14 +140,19 @@ impl Plugin for CityPlugin {
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn city_orders_keep_dialog_labels_and_artwork_alive() -> anyhow::Result<()> {
+    use crate::ui::retail::{AmountBarParts, Step};
     use crate::ui::test_support;
+    use bevy::ecs::system::RunSystemOnce;
     let mut app = test_support::retail_app(AppState::City)?;
     crate::ui::insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
     app.add_plugins(CityPlugin);
     app.update();
+    let mill = open_city_dialog(
+        &mut app.world_mut().commands(),
+        CityFacilitySlot::LumberMill,
+    );
     for slot in [
         CityFacilitySlot::TextileMill,
-        CityFacilitySlot::LumberMill,
         CityFacilitySlot::Shipyard,
         CityFacilitySlot::University,
         CityFacilitySlot::TradeSchool,
@@ -244,11 +163,19 @@ fn city_orders_keep_dialog_labels_and_artwork_alive() -> anyhow::Result<()> {
         CityFacilitySlot::Transport,
         CityFacilitySlot::RegionalPopulation,
     ] {
-        open_city_dialog(&mut app.world_mut().commands(), slot, None);
+        open_city_dialog(&mut app.world_mut().commands(), slot);
     }
     app.world_mut().flush();
     app.update();
 
+    let [bar, quantity, increase] = app
+        .world_mut()
+        .run_system_once(move |tree: RetailTree| {
+            let row = tree.view(tree.find(mill, fourcc!("lumb")));
+            [fourcc!("bar "), fourcc!("move"), fourcc!("rght")].map(|tag| row.find(tag))
+        })
+        .unwrap();
+    let parts = *app.world().get::<AmountBarParts>(bar).unwrap();
     let labels = |world: &mut World| {
         let mut labels: Vec<_> = world
             .query_filtered::<Entity, With<Text>>()
@@ -259,15 +186,30 @@ fn city_orders_keep_dialog_labels_and_artwork_alive() -> anyhow::Result<()> {
     };
     let before = labels(app.world_mut());
     let images_before = app.world().resource::<Assets<Image>>().len();
-    let mut session = app.world_mut().resource_mut::<GameSession>();
+    let session = app.world().resource::<GameSession>();
     let nation = session.active_major_nation();
-    assert_eq!(
-        session
-            .game
-            .adjust_city_order(nation, CityOrderId::Item(ManufacturedItem::Lumber), 1),
-        CityOrderUpdate::Applied
-    );
+    let order = CityOrderId::Item(ManufacturedItem::Lumber);
+    let initial = session.game.city_order_quantity(nation, order);
+    app.world_mut().trigger(Step { entity: increase });
     app.update();
+    let game = &app.world().resource::<GameSession>().game;
+    let value = game.city_order_quantity(nation, order);
+    assert_eq!(value, initial + 1);
+    let capacity =
+        game.nations().major(nation).city.production_orders[CityFacilitySlot::LumberMill];
+    let span = |value| px((150 * i32::from(value) / i32::from(capacity)).clamp(0, 150));
+    assert_eq!(
+        app.world().get::<Text>(quantity).unwrap().0,
+        value.to_string()
+    );
+    assert_eq!(
+        app.world().get::<Node>(parts.fill).unwrap().width,
+        span(value)
+    );
+    assert_eq!(
+        app.world().get::<Node>(parts.limit).unwrap().left,
+        span(game.city_order_limit(nation, order).maximum)
+    );
     assert_eq!(before, labels(app.world_mut()));
     assert_eq!(images_before, app.world().resource::<Assets<Image>>().len());
     Ok(())

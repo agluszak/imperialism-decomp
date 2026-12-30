@@ -1,10 +1,8 @@
 use super::*;
-use crate::ui::retail::AmountBarParts;
 
 #[derive(Component)]
 pub(in crate::ui::city) struct CityBuildingDialog {
     pub(in crate::ui::city) slot: CityFacilitySlot,
-    saved_position: Option<IVec2>,
 }
 
 pub(in crate::ui::city) fn on_city_canvas_click(
@@ -29,7 +27,7 @@ pub(in crate::ui::city) fn on_city_canvas_click(
             open_city_construction_dialog(&mut commands, &mut session, slot);
         }
         Some(CityBuildingClick::Production) => {
-            open_city_dialog(&mut commands, slot, None);
+            open_city_dialog(&mut commands, slot);
         }
         None => {}
     }
@@ -38,16 +36,12 @@ pub(in crate::ui::city) fn on_city_canvas_click(
 pub(in crate::ui::city) fn open_city_dialog(
     commands: &mut Commands,
     slot: CityFacilitySlot,
-    saved_position: Option<IVec2>,
-) {
+) -> Entity {
     let root = spawn_city_dialog(commands, slot);
-    commands.entity(root).insert((
-        CityBuildingDialog {
-            slot,
-            saved_position,
-        },
-        DespawnOnExit(AppState::City),
-    ));
+    commands
+        .entity(root)
+        .insert((CityBuildingDialog { slot }, DespawnOnExit(AppState::City)));
+    root
 }
 
 pub(in crate::ui::city) fn bind_city_dialogs(
@@ -55,7 +49,6 @@ pub(in crate::ui::city) fn bind_city_dialogs(
     dialogs: Query<(Entity, &CityBuildingDialog), Added<CityBuildingDialog>>,
     captioned_parts: Query<&CaptionedWindowParts>,
     tree: RetailTree,
-    amount_bars: Query<&AmountBarParts>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
@@ -63,80 +56,65 @@ pub(in crate::ui::city) fn bind_city_dialogs(
         if let Ok(parts) = captioned_parts.get(root) {
             bind_captioned_close(&mut commands, parts, root);
         }
-        if let Some(position) = dialog.saved_position {
-            commands
-                .entity(root)
-                .entry::<Node>()
-                .and_modify(move |mut node| set_window_position(&mut node, position));
-        }
-
-        if let Some(facility) = ExpandableFacility::try_from_slot(dialog.slot) {
-            bind_industry(
-                &mut commands,
-                &mut assets,
-                root,
-                &tree,
-                &amount_bars,
-                facility,
-            )
-        } else {
-            match dialog.slot {
-                CityFacilitySlot::TradeSchool => {
-                    bind_training(&mut commands, &assets, root, &tree, &amount_bars)
+        let slot = dialog.slot;
+        // The three recruitment windows have their own headers. The
+        // warehouse's title is already in its recovered scene.
+        match slot {
+            CityFacilitySlot::Armory => {
+                bind_armory(&mut commands, &mut assets, root, &tree, &session.game)
+            }
+            CityFacilitySlot::University => {
+                bind_university(&mut commands, &mut assets, root, &tree, &session.game)
+            }
+            CityFacilitySlot::Shipyard => {
+                bind_shipyard(&mut commands, &mut assets, root, &tree, &session.game)
+            }
+            CityFacilitySlot::Warehouse => {
+                bind_warehouse(&mut commands, &mut assets, root, &tree, &session.game)
+            }
+            _ => {
+                commands
+                    .entity(tree.find(root, fourcc!("name")))
+                    .insert(Text::new(assets.string(slot.name_string())));
+                match slot {
+                    CityFacilitySlot::TradeSchool => bind_training(&mut commands, root, &tree),
+                    CityFacilitySlot::FoodProcessing => bind_food(&mut commands, root, &tree),
+                    CityFacilitySlot::PowerPlant => bind_power(&mut commands, root, &tree),
+                    CityFacilitySlot::Transport => bind_transport(&mut commands, root, &tree),
+                    CityFacilitySlot::RegionalPopulation => {
+                        bind_population(&mut commands, root, &tree)
+                    }
+                    _ => bind_industry(
+                        &mut commands,
+                        root,
+                        &tree,
+                        ExpandableFacility::try_from_slot(slot).expect("industrial facility"),
+                    ),
                 }
-                CityFacilitySlot::Armory => {
-                    bind_armory(&mut commands, &mut assets, root, &tree, &session.game)
-                }
-                CityFacilitySlot::University => {
-                    bind_university(&mut commands, &mut assets, root, &tree, &session.game)
-                }
-                CityFacilitySlot::Shipyard => {
-                    bind_shipyard(&mut commands, &mut assets, root, &tree, &session.game)
-                }
-                CityFacilitySlot::Warehouse => {
-                    bind_warehouse(&mut commands, &mut assets, root, &tree, &session.game)
-                }
-                CityFacilitySlot::FoodProcessing => {
-                    bind_food(&mut commands, &mut assets, root, &tree, &amount_bars)
-                }
-                CityFacilitySlot::PowerPlant => {
-                    bind_power(&mut commands, &mut assets, root, &tree, &amount_bars)
-                }
-                CityFacilitySlot::Transport => {
-                    bind_transport(&mut commands, &mut assets, root, &tree, &amount_bars)
-                }
-                CityFacilitySlot::RegionalPopulation => {
-                    bind_population(&mut commands, &mut assets, root, &tree, &amount_bars)
-                }
-                _ => unreachable!("ordinary industry is classified by ExpandableFacility"),
             }
         }
     }
 }
 
 pub(in crate::ui::city) fn restore_city_dialogs(
-    roots: Query<(), Added<CityScreenView>>,
     session: Res<GameSession>,
-    windows: Res<CityWindows>,
+    mut windows: ResMut<CityWindows>,
     mut commands: Commands,
 ) {
-    if roots.is_empty() {
-        return;
-    }
     let nation = session.active_major_nation();
-    for slot in (0..enum_map::enum_len::<CityFacilitySlot>()).map(CityFacilitySlot::from_usize) {
-        let state = windows.0[nation][slot];
-        let Some(position) = state else {
+    // Live window nodes own the positions until OnExit snapshots them again.
+    for (slot, saved) in &mut windows.0[nation] {
+        let Some(position) = saved.take() else {
             continue;
         };
-        open_city_dialog(
-            &mut commands,
-            slot,
-            Some(IVec2::new(
-                i32::from(position.left),
-                i32::from(position.top),
-            )),
-        );
+        let root = open_city_dialog(&mut commands, slot);
+        let point = IVec2::new(i32::from(position.left), i32::from(position.top));
+        commands
+            .entity(root)
+            .entry::<Node>()
+            .and_modify(move |mut node| {
+                set_window_position(&mut node, point);
+            });
     }
 }
 
@@ -155,4 +133,52 @@ pub(in crate::ui::city) fn leave_city_screen(
         });
     }
     windows.0[nation] = positions;
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn live_window_owns_its_position_until_city_exit() -> anyhow::Result<()> {
+    use crate::ui::{insert_game_session_world, test_support};
+    let mut app = test_support::retail_app(AppState::City)?;
+    insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
+    let nation = app.world().resource::<GameSession>().active_major_nation();
+    let slot = CityFacilitySlot::LumberMill;
+    app.world_mut().resource_mut::<CityWindows>().0[nation][slot] =
+        Some(CityWindowPosition { left: 31, top: 47 });
+    app.add_plugins(CityPlugin);
+    app.update();
+    let mut dialogs = app
+        .world_mut()
+        .query_filtered::<Entity, With<CityBuildingDialog>>();
+    let first = dialogs.single(app.world())?;
+    assert_eq!(
+        window_position(app.world().get::<Node>(first).unwrap()),
+        IVec2::new(31, 47)
+    );
+    assert_eq!(app.world().resource::<CityWindows>().0[nation][slot], None);
+
+    let moved = IVec2::new(55, 67);
+    set_window_position(&mut app.world_mut().get_mut::<Node>(first).unwrap(), moved);
+    let change_screen = |app: &mut App, screen| {
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(screen);
+        app.update();
+    };
+    change_screen(&mut app, AppState::StrategicMap);
+    assert_eq!(
+        app.world().resource::<CityWindows>().0[nation][slot],
+        Some(CityWindowPosition { left: 55, top: 67 })
+    );
+    change_screen(&mut app, AppState::City);
+    let second = dialogs.single(app.world())?;
+    assert_ne!(second, first);
+    assert_eq!(
+        window_position(app.world().get::<Node>(second).unwrap()),
+        moved
+    );
+    app.world_mut().despawn(second);
+    change_screen(&mut app, AppState::StrategicMap);
+    assert_eq!(app.world().resource::<CityWindows>().0[nation][slot], None);
+    Ok(())
 }
