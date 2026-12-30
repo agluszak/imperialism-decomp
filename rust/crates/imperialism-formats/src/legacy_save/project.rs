@@ -450,6 +450,7 @@ impl LegacyCityOrders {
                         unit_kind: u8::try_from(order.resource_type_index)
                             .ok()
                             .and_then(MilitaryUnitKind::from_index)
+                            .filter(|&kind| military_recruitment_spec(kind).is_some())
                             .ok_or(InvalidRecord("military recruitment unit kind"))?,
                         progress: production_progress(order)?,
                     })

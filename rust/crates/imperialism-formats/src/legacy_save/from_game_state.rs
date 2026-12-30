@@ -518,31 +518,63 @@ fn city_task_dto(task: &CityTaskState) -> LegacyCityTask {
 }
 
 fn city_orders_dto(orders: &CityOrders) -> LegacyCityOrders {
+    // TCity::ICity stores the target facility in the order's product field.
+    // Capacity and expansion orders both use the transport production slot.
+    let construction = |order, target: CityFacilitySlot| {
+        item_from_requested(
+            order,
+            target.retail(),
+            ItemInputs::CONSTRUCTION,
+            CityFacilitySlot::Transport,
+        )
+    };
     LegacyCityOrders {
-        food_processing: production_from_progress(&orders.food_processing, 0),
+        food_processing: production_from_progress(
+            &orders.food_processing,
+            i16::from(ResourceKind::Food.retail()),
+        ),
         items: ItemOrderTable::from_fn(|item| {
-            item_from_requested(&orders.items[item], i16::from(item.resource().retail()))
+            item_from_requested(
+                &orders.items[item],
+                item.resource().retail(),
+                item.inputs(),
+                item.facility(),
+            )
         }),
         training: TrainingOrderTable::from_fn(|level| {
-            production_from_progress(&orders.training[level], 0)
+            let tier = match level {
+                TrainingLevel::Medium => 1,
+                TrainingLevel::High => 2,
+            };
+            production_from_progress(&orders.training[level], tier)
         }),
         military_recruitment: MilitaryRecruitOrderTable::from_fn(|category| {
             let order = &orders.military_recruitment[category];
-            unit_from_progress(&order.progress, i16::from(order.unit_kind.retail()))
+            unit_from_progress(
+                &order.progress,
+                i16::from(order.unit_kind.retail()),
+                military_recruitment_spec(order.unit_kind).expect("recruitable military unit"),
+                true,
+            )
         }),
         civilian_recruitment: CivilianUnitTable::from_fn(|kind| {
-            unit_from_progress(&orders.civilian_recruitment[kind], i16::from(kind.retail()))
+            unit_from_progress(
+                &orders.civilian_recruitment[kind],
+                i16::from(kind.retail()),
+                civilian_recruitment_spec(kind),
+                false,
+            )
         }),
         ships: ShipOrderTable::from_fn(|slot| production_from_ship(&orders.ships[slot])),
-        transport_capacity: item_from_requested(&orders.transport_capacity, 0),
+        transport_capacity: construction(&orders.transport_capacity, CityFacilitySlot::Transport),
         power_plant: LegacyPowerPlantOrder {
             order: production_from_progress(&orders.power_plant.progress, 0),
             desired_quantity: orders.power_plant.desired_quantity,
         },
         expansions: ExpansionOrderTable::from_fn(|slot| {
-            item_from_requested(&orders.expansions[slot], 0)
+            construction(&orders.expansions[slot], slot.slot())
         }),
-        population_growth: production_from_progress(&orders.population_growth, 0),
+        population_growth: production_from_progress(&orders.population_growth, 1),
     }
 }
 
@@ -1106,6 +1138,7 @@ fn production_order(
     accumulated_value: i32,
 ) -> LegacyProductionOrder {
     LegacyProductionOrder {
+        initial_resource_type_index: resource_type_index,
         resource_type_index,
         quantity: progress.quantity,
         limiting_constraint: production_constraint_to_retail(progress.limiting_constraint),
@@ -1116,32 +1149,49 @@ fn production_order(
 
 fn item_from_requested(
     order: &RequestedCityOrderState,
-    resource_type_index: i16,
+    product: u8,
+    inputs: ItemInputs,
+    facility: CityFacilitySlot,
 ) -> LegacyItemOrder {
+    let (primary, secondary) = match inputs {
+        ItemInputs::Double(resource) => (resource, -1),
+        ItemInputs::Both(first, second) | ItemInputs::Either(first, second) => {
+            (first, i16::from(second.retail()))
+        }
+    };
     LegacyItemOrder {
         order: production_order(
             &order.progress,
-            resource_type_index,
+            i16::from(product),
             order.tracking_by_resource,
             order.accumulated_value,
         ),
         requested_quantity: order.requested_quantity,
-        primary_input_resource_id: 0,
-        secondary_input_resource_id: 0,
-        production_slot: 0,
+        primary_input_resource_id: i16::from(primary.retail()),
+        secondary_input_resource_id: secondary,
+        production_slot: i16::from(facility.retail()),
     }
 }
 
-fn unit_from_progress(progress: &ProductionProgress, resource_type_index: i16) -> LegacyUnitOrder {
+// TUnitOrder::ReadFrom replaces the constructor's recipe. MaxOrder
+// divides stock by these quantities even for orders with zero recruits.
+fn unit_from_progress(
+    progress: &ProductionProgress,
+    resource_type_index: i16,
+    spec: RecruitmentOrderSpec,
+    military: bool,
+) -> LegacyUnitOrder {
     LegacyUnitOrder {
         order: production_from_progress(progress, resource_type_index),
-        primary_input_resource_id: 0,
-        secondary_input_resource_id: 0,
-        primary_input_per_unit: 0,
-        secondary_input_per_unit: 0,
-        cash_cost_per_unit: 0,
-        workforce_mode: 0,
-        specialist_mode: 0,
+        primary_input_resource_id: i16::from(spec.primary.resource.retail()),
+        secondary_input_resource_id: spec
+            .secondary
+            .map_or(-1, |cost| i16::from(cost.resource.retail())),
+        primary_input_per_unit: spec.primary.per_unit(),
+        secondary_input_per_unit: spec.secondary.map_or(0, ResourceCost::per_unit),
+        cash_cost_per_unit: spec.cash_per_unit,
+        workforce_mode: spec.workforce as i16,
+        specialist_mode: u8::from(military),
     }
 }
 
