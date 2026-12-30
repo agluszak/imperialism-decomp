@@ -3,14 +3,12 @@ use super::RetailUiAssets;
 use super::format_currency;
 use super::game_shell::bind_game_status_display;
 use super::generated;
-use super::retail::RetailTree;
-use super::retail_raster::IndexedRasterExt;
+use super::retail::{RetailTextAssets, RetailTree};
 use super::retail_resources::ResourceKindRetailResources;
-use super::session::TurnNavigation;
-use crate::{AppState, RetailAssetsResource};
+use super::session::{TurnNavigation, screen_accepts_input};
+use crate::AppState;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
-use bevy::text::LineHeight;
 use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
 use bevy::ui_widgets::{Activate, Button as UiButton};
 use imperialism_core::*;
@@ -23,76 +21,63 @@ const FLAG_ATLAS: PictureId = PictureId::new(0x21fb);
 const PAGE_LEFT: f32 = 65.0;
 const PAGE_RIGHT: f32 = 314.0;
 const PAGE_TOP: f32 = 89.0;
-const PAGE_OFFSCREEN: f32 = 1000.0;
 const PAGE_WIDTH: f32 = 240.0;
 const LINE_HEIGHT: f32 = 30.0;
 const TAB_ROW_HEIGHT: f32 = 25.0;
+const TAB_STRIP_WIDTH: f32 = 31.0;
+// The 425-pixel bitmaps are stretched to the generated 423-pixel control.
+// Picking uses control coordinates and texture crops use source pixels.
 const TAB_STRIP_HEIGHT: f32 = 423.0;
+const TAB_BITMAP_HEIGHT: f32 = 425.0;
 const ICON_WIDTH: f32 = 32.0;
 const ICON_HEIGHT: f32 = 24.0;
 const TEXT_INSET: f32 = 40.0;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DealBookMode {
-    #[default]
     History,
     Category(TradeCommodity),
 }
 
 #[derive(Component)]
-struct DealBookTabVisual {
-    empty: IndexedPicture,
-    filled: IndexedPicture,
-    shown_row: Option<u8>,
-}
-
-#[derive(Clone)]
-struct DealBookPictures {
-    history: Handle<Image>,
-    category: Handle<Image>,
-    flags: Handle<Image>,
-    commodities: ResourceTable<Handle<Image>>,
-}
-
-#[derive(Clone)]
-struct DealBookFonts {
-    body: TextFont,
-    body_layout: TextLayout,
-    body_line_height: LineHeight,
-    heading: TextFont,
-    heading_layout: TextLayout,
-    heading_line_height: LineHeight,
-    heading_center: TextLayout,
-    body_color: Color,
-    heading_color: Color,
-}
-
-#[derive(Component)]
 struct DealBookRoot;
 
-#[derive(Component, Default)]
+#[derive(Component)]
 struct DealBookView {
     mode: DealBookMode,
-    page: usize,
-    last_page: usize,
+    // None until the new section is bound. Stale page corner activations
+    // must not use the previous section's bounds during a tab switch.
+    page: Option<usize>,
+    history: [Entity; 2],
+    category: [Entity; 2],
+}
+
+impl DealBookView {
+    fn hosts(&self) -> [Entity; 2] {
+        match self.mode {
+            DealBookMode::History => self.history,
+            DealBookMode::Category(_) => self.category,
+        }
+    }
+
+    fn last_page(&self, children: &Query<&Children>) -> usize {
+        let [sold, bought] = self
+            .hosts()
+            .map(|host| children.get(host).map_or(0, |pages| pages.len()));
+        sold.max(bought).saturating_sub(1)
+    }
 }
 
 #[derive(Component)]
-struct DealBookScreen {
+struct DealBookControls {
     background: Entity,
-    history: Entity,
+    bookmark: Entity,
     title_left: Entity,
     title_right: Entity,
-    sold: Entity,
-    bought: Entity,
-    sold_by_category: Entity,
-    bought_by_category: Entity,
     page_previous: Entity,
     page_next: Entity,
     tabs: Entity,
-    pictures: DealBookPictures,
-    fonts: DealBookFonts,
-    advanced_production_unlocked: bool,
+    highlight: Entity,
 }
 
 pub(crate) struct DealBookPlugin;
@@ -105,7 +90,7 @@ impl Plugin for DealBookPlugin {
         )
         .add_systems(
             Update,
-            (hover_deal_book_tabs, sync_deal_book)
+            (bind_section, show_page, hover_deal_book_tabs)
                 .chain()
                 .run_if(in_state(AppState::DealBook)),
         );
@@ -127,39 +112,10 @@ fn bind_deal_book(
     session: Res<GameSession>,
 ) {
     let root = *root;
-    let advanced_production_unlocked = session.game.technology().advanced_production_unlocked();
-    let tab_base = if advanced_production_unlocked {
+    let tab_base = if session.game.technology().advanced_production_unlocked() {
         TAB_STRIP_BASE.offset(1)
     } else {
         TAB_STRIP_BASE
-    };
-    let empty_tabs = assets.indexed_picture(tab_base.offset(4));
-    let filled_tabs = assets.indexed_picture(tab_base);
-    let pictures = DealBookPictures {
-        history: assets.picture(HISTORY_BACKGROUND),
-        category: assets.picture(CATEGORY_BACKGROUND),
-        flags: assets.keyed_picture(FLAG_ATLAS, 0x10),
-        commodities: ResourceTable::from_array(std::array::from_fn(|index| {
-            let kind = ResourceKind::from_index(index as u8).expect("resource table index");
-            assets.keyed_picture(kind.material_picture(), 0x10)
-        })),
-    };
-    let (body, body_layout, body_line_height, _) =
-        assets.text_style(RetailTextStylePreset::built(10, -1));
-    let (heading, heading_layout, heading_line_height, _) =
-        assets.text_style(RetailTextStylePreset::built(14, -1));
-    let fonts = DealBookFonts {
-        body,
-        body_layout,
-        body_line_height,
-        heading,
-        heading_layout,
-        heading_line_height,
-        heading_center: TextLayout::justify(Justify::Center),
-        // TDealLine initializes the QuickDraw fill color to palette 0 after
-        // installing its descriptor; its visible glyphs are black.
-        body_color: Color::BLACK,
-        heading_color: Color::BLACK,
     };
     // Mac titL is family 0 / 18pt. The generator only emits shipped fonts (modes 1-3),
     // and TDealBookPicture::Startup does not restyle titL on Windows.
@@ -174,21 +130,29 @@ fn bind_deal_book(
     ));
 
     let tabs = tree.find(root, fourcc!("tabs"));
-    let palette = *assets.default_dib_palette();
-    let tab_image = assets
-        .add_image(paint_deal_tab_control(&empty_tabs, &filled_tabs, None).to_image(&palette));
+    // Let Bevy crop the highlighted band from the shared filled strip.
+    // Moving the pointer never needs to repaint or upload a bitmap.
+    let highlight = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                width: px(TAB_STRIP_WIDTH),
+                ..default()
+            },
+            ImageNode::new(assets.picture(tab_base)),
+            Visibility::Hidden,
+            Pickable::IGNORE,
+            ChildOf(tabs),
+        ))
+        .id();
     commands
         .entity(tabs)
         .insert((
-            DealBookTabVisual {
-                empty: empty_tabs,
-                filled: filled_tabs,
-                shown_row: None,
-            },
-            ImageNode::new(tab_image),
+            ImageNode::new(assets.picture(tab_base.offset(4))),
             RelativeCursorPosition::default(),
         ))
-        .observe(on_deal_book_tabs_click);
+        .observe(on_deal_book_tabs_click.run_if(screen_accepts_input()));
     let end = tree.find(root, fourcc!("end "));
     commands
         .entity(root)
@@ -196,16 +160,21 @@ fn bind_deal_book(
     commands
         .entity(end)
         .remove::<InteractionDisabled>()
-        .observe(on_deal_book_close);
+        .observe(on_deal_book_close.run_if(screen_accepts_input()));
     commands
         .entity(tree.find(root, fourcc!("quer")))
         .remove::<InteractionDisabled>()
-        .observe(|_: On<Activate>, mut commands: Commands| {
-            super::map_help::spawn(&mut commands, AppState::DealBook);
-        });
+        .observe(
+            (|_: On<Activate>, mut commands: Commands| {
+                super::map_help::spawn(&mut commands, AppState::DealBook);
+            })
+            .run_if(screen_accepts_input()),
+        );
     bind_game_status_display(&mut commands, &assets, root, &tree);
     let history = tree.find(root, fourcc!("mark"));
-    commands.entity(history).observe(on_deal_book_history);
+    commands
+        .entity(history)
+        .observe(on_deal_book_history.run_if(screen_accepts_input()));
     // `mark` is a generated `TPictureButton`: picture 8812 is its hilite bitmap with
     // `RetailPressedOverlay`. TDealBookPicture enables its input only in category mode.
     let page_previous = tree.find(root, fourcc!("lcor"));
@@ -213,55 +182,63 @@ fn bind_deal_book(
     bind_page_button(&mut commands, page_previous, false);
     bind_page_button(&mut commands, page_next, true);
     let background = tree.find(root, fourcc!("main"));
-    let sold = tree.find(root, fourcc!("sold"));
-    let bought = tree.find(root, fourcc!("boug"));
-    let sold_by_category = tree.find(root, fourcc!("tsol"));
-    let bought_by_category = tree.find(root, fourcc!("tbou"));
-    let title_right = tree.find(root, fourcc!("rtil"));
+    let history_hosts = [fourcc!("sold"), fourcc!("boug")].map(|tag| tree.find(root, tag));
+    let category = [fourcc!("tsol"), fourcc!("tbou")].map(|tag| tree.find(root, tag));
+    // The recovered category hosts start offscreen. Position both spreads
+    // once and switch their visibility when a section is selected.
+    for hosts in [history_hosts, category] {
+        for (host, left) in hosts.into_iter().zip([PAGE_LEFT, PAGE_RIGHT]) {
+            commands
+                .entity(host)
+                .entry::<Node>()
+                .and_modify(move |mut node| {
+                    node.left = px(left);
+                    node.top = px(PAGE_TOP);
+                    node.overflow = Overflow::clip();
+                });
+        }
+    }
 
     commands.entity(root).insert((
-        DealBookView::default(),
-        DealBookScreen {
+        DealBookView {
+            mode: DealBookMode::History,
+            page: None,
+            history: history_hosts,
+            category,
+        },
+        DealBookControls {
             background,
-            history,
+            bookmark: history,
             title_left,
-            title_right,
-            sold,
-            bought,
-            sold_by_category,
-            bought_by_category,
+            title_right: tree.find(root, fourcc!("rtil")),
             page_previous,
             page_next,
             tabs,
-            pictures,
-            fonts,
-            advanced_production_unlocked,
+            highlight,
         },
     ));
 }
 
 fn bind_page_button(commands: &mut Commands, button: Entity, forward: bool) {
+    let turn = move |activate: On<Activate>,
+                     enabled: Query<(), Without<InteractionDisabled>>,
+                     children: Query<&Children>,
+                     mut view: Single<&mut DealBookView>| {
+        let Some(page) = view.page else { return };
+        if !enabled.contains(activate.entity) {
+            return;
+        }
+        // A second activation can arrive before the corners are redrawn.
+        if forward && page < view.last_page(&children) {
+            view.page = Some(page + 1);
+        } else if !forward && page > 0 {
+            view.page = Some(page - 1);
+        }
+    };
     commands
         .entity(button)
         .insert((UiButton, Visibility::Hidden, InteractionDisabled))
-        .observe(
-            move |activate: On<Activate>,
-                  enabled: Query<(), Without<InteractionDisabled>>,
-                  mut views: Query<&mut DealBookView>| {
-                let Ok(mut view) = views.single_mut() else {
-                    return;
-                };
-                if !enabled.contains(activate.entity) {
-                    return;
-                }
-                // A second activation can arrive before the corners are redrawn.
-                if forward && view.page < view.last_page {
-                    view.page += 1;
-                } else if !forward && view.page > 0 {
-                    view.page -= 1;
-                }
-            },
-        );
+        .observe(turn.run_if(screen_accepts_input()));
 }
 
 fn on_deal_book_close(
@@ -269,9 +246,6 @@ fn on_deal_book_close(
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,
 ) {
-    if navigation.is_leaving_screen() {
-        return;
-    }
     if let Some(destination) = session.optional_report_return() {
         navigation.next.set(destination);
         return;
@@ -280,241 +254,222 @@ fn on_deal_book_close(
     navigation.apply(&mut session.game, stop);
 }
 
-fn on_deal_book_history(_activate: On<Activate>, mut views: Query<&mut DealBookView>) {
-    if let Ok(mut view) = views.single_mut()
-        && view.mode != DealBookMode::History
-    {
-        *view = DealBookView::default();
+fn on_deal_book_history(_activate: On<Activate>, mut view: Single<&mut DealBookView>) {
+    if view.mode != DealBookMode::History {
+        view.mode = DealBookMode::History;
+        view.page = None;
     }
 }
 
 fn on_deal_book_tabs_click(
     mut click: On<PointerClick>,
-    cursors: Query<&RelativeCursorPosition>,
-    mut screens: Query<(&DealBookScreen, &mut DealBookView)>,
+    session: Res<GameSession>,
+    mut view: Single<&mut DealBookView>,
 ) {
-    let Ok((screen, mut view)) = screens.single_mut() else {
+    let Some(hit) = click.hit.position else {
         return;
     };
-    let Ok(cursor) = cursors.get(click.entity) else {
-        return;
-    };
-    let Some(commodity) = tab_row(cursor, screen.advanced_production_unlocked) else {
+    let advanced = session.game.technology().advanced_production_unlocked();
+    let Some(commodity) = tab_commodity(hit.y, advanced) else {
         return;
     };
     click.propagate(false);
-    *view = DealBookView {
-        mode: DealBookMode::Category(commodity),
-        ..default()
-    };
+    let mode = DealBookMode::Category(commodity);
+    if mode != view.mode {
+        view.mode = mode;
+        view.page = None;
+    } else if view.page.is_some_and(|page| page != 0) {
+        view.page = Some(0);
+    }
 }
 
-fn paint_deal_tab_control(
-    empty: &IndexedPicture,
-    filled: &IndexedPicture,
-    selected_row: Option<u8>,
-) -> IndexedPicture {
-    let mut picture = empty.clone();
-    let Some(row) = selected_row else {
-        return picture;
-    };
-    let top = i32::from(row) * TAB_ROW_HEIGHT as i32;
-    let width = picture.width as i32;
-    let height = picture.height as i32;
-    if top >= height {
-        return picture;
+fn tab_commodity(normalized_y: f32, advanced: bool) -> Option<TradeCommodity> {
+    let y = (normalized_y + 0.5) * TAB_STRIP_HEIGHT;
+    if !(0.0..TAB_STRIP_HEIGHT).contains(&y) {
+        return None;
     }
-    let bottom = (top + TAB_ROW_HEIGHT as i32).min(height);
-    picture.copy_rect(
-        filled,
-        IRect::new(0, top, width, bottom),
-        IVec2::new(0, top),
-    );
-    picture
+    deal_book_tab_commodity(advanced, (y / TAB_ROW_HEIGHT) as u8)
+}
+
+fn tab_band(row: u8) -> Rect {
+    let top = f32::from(row) * TAB_ROW_HEIGHT;
+    Rect::new(0.0, top, TAB_STRIP_WIDTH, top + TAB_ROW_HEIGHT)
 }
 
 fn hover_deal_book_tabs(
-    retail: Res<RetailAssetsResource>,
-    mut images: ResMut<Assets<Image>>,
-    screen: Option<Single<(&DealBookScreen, &DealBookView)>>,
-    mut tabs: Query<(&RelativeCursorPosition, &mut DealBookTabVisual, &ImageNode)>,
+    session: Res<GameSession>,
+    screen: Single<(&DealBookControls, Ref<DealBookView>)>,
+    cursors: Query<Ref<RelativeCursorPosition>>,
+    mut highlights: Query<(&mut Node, &mut Visibility, &mut ImageNode)>,
 ) {
-    let Some(screen) = screen else {
+    let (screen, view) = screen.into_inner();
+    let cursor = cursors.get(screen.tabs).expect("bound deal book tabs");
+    if !view.is_changed() && !cursor.is_changed() {
         return;
-    };
-    let (screen, view) = *screen;
-    let Ok((cursor, mut visual, image_node)) = tabs.get_mut(screen.tabs) else {
-        return;
-    };
-    let shown = tab_row(cursor, screen.advanced_production_unlocked)
+    }
+    let advanced = session.game.technology().advanced_production_unlocked();
+    let shown = cursor
+        .normalized
+        .filter(|_| cursor.cursor_over())
+        .and_then(|point| tab_commodity(point.y, advanced))
         .or(match view.mode {
             DealBookMode::History => None,
             DealBookMode::Category(commodity) => Some(commodity),
         })
-        .and_then(|commodity| deal_book_tab_index(screen.advanced_production_unlocked, commodity));
-    if visual.shown_row == shown {
+        .and_then(|commodity| deal_book_tab_index(advanced, commodity));
+    let (mut node, mut visible, mut image) =
+        highlights.get_mut(screen.highlight).expect("tab highlight");
+    let Some(row) = shown else {
+        visible.set_if_neq(Visibility::Hidden);
         return;
-    }
-    visual.shown_row = shown;
-    if let Some(mut image) = images.get_mut(&image_node.image) {
-        *image = paint_deal_tab_control(&visual.empty, &visual.filled, shown)
-            .to_image(retail.assets().default_dib_palette());
+    };
+    let rect = tab_band(row);
+    visible.set_if_neq(Visibility::Inherited);
+    if image.rect != Some(rect) {
+        image.rect = Some(rect);
+        node.top = px(rect.min.y * TAB_STRIP_HEIGHT / TAB_BITMAP_HEIGHT);
+        node.height = px(rect.height() * TAB_STRIP_HEIGHT / TAB_BITMAP_HEIGHT);
     }
 }
 
-fn tab_row(
-    cursor: &RelativeCursorPosition,
-    advanced_production_unlocked: bool,
-) -> Option<TradeCommodity> {
-    let normalized = cursor.normalized.filter(|_| cursor.cursor_over())?;
-    let y = (normalized.y + 0.5) * TAB_STRIP_HEIGHT;
-    if y < 0.0 {
-        return None;
-    }
-    let row = (y / TAB_ROW_HEIGHT).floor() as i32;
-    let count = i32::from(deal_book_tab_count(advanced_production_unlocked));
-    (row >= 0 && row < count)
-        .then(|| u8::try_from(row).expect("retail deal-book tab row fits in u8"))
-        .and_then(|row| deal_book_tab_commodity(advanced_production_unlocked, row))
-}
-
-fn sync_deal_book(
+fn bind_section(
     mut commands: Commands,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
-    mut screens: Query<(&DealBookScreen, &mut DealBookView), Changed<DealBookView>>,
+    screen: Single<(&DealBookControls, &mut DealBookView), Changed<DealBookView>>,
     children: Query<&Children>,
-    mut nodes: Query<&mut Node>,
     mut texts: Query<&mut Text>,
     mut pictures: Query<&mut ImageNode>,
     mut visibilities: Query<&mut Visibility>,
 ) {
-    let Ok((screen, mut view)) = screens.single_mut() else {
+    let (screen, mut view) = screen.into_inner();
+    if view.page.is_some() {
         return;
-    };
-    let history = [screen.sold, screen.bought];
-    let category = [screen.sold_by_category, screen.bought_by_category];
-    let (active, hidden) = match view.mode {
-        DealBookMode::History => (history, category),
-        DealBookMode::Category(_) => (category, history),
-    };
-    place_page(&mut nodes, active[0], PAGE_LEFT, PAGE_TOP);
-    place_page(&mut nodes, active[1], PAGE_RIGHT, PAGE_TOP);
-    for host in hidden {
-        place_page(&mut nodes, host, PAGE_OFFSCREEN, PAGE_OFFSCREEN);
     }
-
     let state = &session.game;
     let nation = session.active_major_nation();
-    let last_page = match view.mode {
+    let history = view.mode == DealBookMode::History;
+    for (hosts, visible) in [(view.history, history), (view.category, !history)] {
+        for host in hosts {
+            set_visible(&mut visibilities, host, visible);
+        }
+    }
+    // Only the active commodity needs a spread. Keep the shared history
+    // under its own hosts for the lifetime of the read-only book.
+    for host in view.category {
+        commands.entity(host).despawn_children();
+    }
+    let (background, left, right) = match view.mode {
         DealBookMode::History => {
-            set_picture(
-                &mut pictures,
-                screen.background,
-                screen.pictures.history.clone(),
-            );
-            commands.entity(screen.history).insert(InteractionDisabled);
-            set_text(
-                &mut texts,
-                screen.title_left,
+            commands.entity(screen.bookmark).insert(InteractionDisabled);
+            if !children.contains(view.history[0]) {
+                spawn_pages(
+                    &mut commands,
+                    view.history,
+                    state.deal_book_history(nation).into_pages(),
+                    |commands, host, _, rows| {
+                        spawn_history_rows(commands, &mut assets, state, host, rows)
+                    },
+                );
+            }
+            (
+                HISTORY_BACKGROUND,
                 assets.ui_string(0x2740, 0x19),
-            );
-            set_text(
-                &mut texts,
-                screen.title_right,
                 assets.ui_string(0x2740, 0x1a),
-            );
-            project_pages(
-                &mut commands,
-                &children,
-                &mut visibilities,
-                active,
-                state.deal_book_history(nation).into_pages(),
-                view.page,
-                |commands, host, rows| {
-                    spawn_history_rows(commands, &mut assets, state, screen, host, rows)
-                },
             )
         }
         DealBookMode::Category(commodity) => {
-            set_picture(
-                &mut pictures,
-                screen.background,
-                screen.pictures.category.clone(),
-            );
             commands
-                .entity(screen.history)
+                .entity(screen.bookmark)
                 .remove::<InteractionDisabled>();
+            spawn_pages(
+                &mut commands,
+                view.category,
+                state.deal_book_category(nation, commodity).into_pages(),
+                |commands, host, sold, rows| {
+                    spawn_category_rows(commands, &mut assets, state, host, sold, rows)
+                },
+            );
             let template = assets.get_string(0x2741, 3);
             let name = assets.string(commodity.resource().name_string());
-            set_text(
-                &mut texts,
-                screen.title_left,
+            (
+                CATEGORY_BACKGROUND,
                 assets.fill_brackets(&template, &[&name]),
-            );
-            set_text(
-                &mut texts,
-                screen.title_right,
                 assets.turn_date(state.turn().economic_turn, " "),
-            );
-            project_pages(
-                &mut commands,
-                &children,
-                &mut visibilities,
-                active,
-                state.deal_book_category(nation, commodity).into_pages(),
-                view.page,
-                |commands, host, rows| {
-                    spawn_category_rows(commands, &mut assets, state, screen, host, rows)
-                },
             )
         }
     };
-    if view.last_page != last_page {
-        view.last_page = last_page;
-        view.page = view.page.min(last_page);
+    pictures
+        .get_mut(screen.background)
+        .expect("book background")
+        .image = assets.picture(background);
+    for (entity, value) in [(screen.title_left, left), (screen.title_right, right)] {
+        texts
+            .get_mut(entity)
+            .expect("bound title")
+            .set_if_neq(Text::new(value));
+    }
+    view.page = Some(0);
+}
+
+fn spawn_pages<Row>(
+    commands: &mut Commands,
+    [sold, bought]: [Entity; 2],
+    pages: DealBookPages<Row>,
+    mut spawn_rows: impl FnMut(&mut Commands, Entity, bool, &[Row]),
+) {
+    for (host, side) in [(sold, pages.sold), (bought, pages.bought)] {
+        for rows in side {
+            let page = commands
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        width: percent(100),
+                        height: percent(100),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                    ChildOf(host),
+                ))
+                .id();
+            spawn_rows(commands, page, host == sold, &rows);
+        }
+    }
+}
+
+fn show_page(
+    mut commands: Commands,
+    screen: Single<(&DealBookControls, &DealBookView), Changed<DealBookView>>,
+    children: Query<&Children>,
+    mut visibilities: Query<&mut Visibility>,
+) {
+    let (screen, view) = *screen;
+    let Some(page) = view.page else { return };
+    for host in view.hosts() {
+        let pages = children.get(host).expect("deal book pages");
+        set_visible(&mut visibilities, host, page < pages.len());
+        for (index, entity) in pages.iter().enumerate() {
+            set_visible(&mut visibilities, entity, index == page);
+        }
     }
     set_page_button(
         &mut commands,
         &mut visibilities,
         screen.page_previous,
-        view.page > 0,
+        page > 0,
     );
     set_page_button(
         &mut commands,
         &mut visibilities,
         screen.page_next,
-        view.page < last_page,
+        page < view.last_page(&children),
     );
-}
-
-fn project_pages<Row>(
-    commands: &mut Commands,
-    children: &Query<&Children>,
-    visibilities: &mut Query<&mut Visibility>,
-    [sold, bought]: [Entity; 2],
-    pages: DealBookPages<Row>,
-    requested: usize,
-    mut spawn_rows: impl FnMut(&mut Commands, Entity, &[Row]),
-) -> usize {
-    let last = pages.last_page_index();
-    let page = requested.min(last);
-    for (host, side) in [(sold, pages.sold), (bought, pages.bought)] {
-        clear_host(commands, host, children);
-        let rows = side.get(page);
-        set_visible(visibilities, host, rows.is_some());
-        if let Some(rows) = rows {
-            spawn_rows(commands, host, rows);
-        }
-    }
-    last
 }
 
 fn spawn_history_rows(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
     state: &GameState,
-    screen: &DealBookScreen,
     host: Entity,
     rows: &[DealBookHistoryRow],
 ) {
@@ -528,7 +483,6 @@ fn spawn_history_rows(
                 spawn_commodity_header(
                     commands,
                     assets,
-                    screen,
                     host,
                     y,
                     commodity.resource(),
@@ -537,12 +491,12 @@ fn spawn_history_rows(
                 y += LINE_HEIGHT;
             }
             DealBookHistoryRow::Deal(deal) => {
-                spawn_text_row(
+                spawn_text_at(
                     commands,
-                    screen,
+                    assets,
                     host,
-                    y,
                     TEXT_INSET,
+                    y,
                     PAGE_WIDTH - TEXT_INSET,
                     false,
                     format_deal_line(assets, state, *deal),
@@ -550,12 +504,12 @@ fn spawn_history_rows(
                 y += LINE_HEIGHT;
             }
             DealBookHistoryRow::AidHeading => {
-                spawn_text_row(
+                spawn_text_at(
                     commands,
-                    screen,
+                    assets,
                     host,
-                    y,
                     0.0,
+                    y,
                     PAGE_WIDTH,
                     true,
                     assets.get_string(0x2741, 7),
@@ -566,17 +520,17 @@ fn spawn_history_rows(
                 resource,
                 market_price,
             } => {
-                spawn_commodity_header(commands, assets, screen, host, y, *resource, *market_price);
+                spawn_commodity_header(commands, assets, host, y, *resource, *market_price);
                 y += LINE_HEIGHT;
             }
             DealBookHistoryRow::AidLine(line) => {
                 let name = nation_name(state, line.nation);
-                spawn_text_row(
+                spawn_text_at(
                     commands,
-                    screen,
+                    assets,
                     host,
-                    y,
                     0.0,
+                    y,
                     PAGE_WIDTH,
                     false,
                     format!("{name}: {}", format_currency(line.amount)),
@@ -584,7 +538,7 @@ fn spawn_history_rows(
                 y += LINE_HEIGHT;
             }
             DealBookHistoryRow::Totals(totals) => {
-                spawn_totals(commands, assets, screen, host, y, *totals);
+                spawn_totals(commands, assets, host, y, *totals);
                 y += totals.height() as f32;
             }
         }
@@ -595,49 +549,42 @@ fn spawn_category_rows(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
     state: &GameState,
-    screen: &DealBookScreen,
     host: Entity,
+    sold: bool,
     rows: &[DealBookCategoryRow],
 ) {
     let mut y = 0.0;
     for row in rows {
         match row {
             DealBookCategoryRow::Header => {
-                spawn_text_row(
+                spawn_text_at(
                     commands,
-                    screen,
+                    assets,
                     host,
-                    y,
                     0.0,
+                    y,
                     PAGE_WIDTH,
                     true,
-                    assets.get_string(
-                        0x2741,
-                        if host == screen.sold_by_category {
-                            1
-                        } else {
-                            2
-                        },
-                    ),
+                    assets.get_string(0x2741, if sold { 1 } else { 2 }),
                 );
             }
             DealBookCategoryRow::FallbackHeader => {
-                spawn_text_row(
+                spawn_text_at(
                     commands,
-                    screen,
+                    assets,
                     host,
-                    y,
                     0.0,
+                    y,
                     PAGE_WIDTH,
                     true,
                     assets.get_string(0x2741, 4),
                 );
             }
             DealBookCategoryRow::Offer(offer) => {
-                spawn_offer_row(commands, assets, state, screen, host, y, offer);
+                spawn_offer_row(commands, assets, state, host, y, offer);
             }
             DealBookCategoryRow::Bid(bid) => {
-                spawn_bid_row(commands, state, screen, host, y, *bid);
+                spawn_bid_row(commands, assets, state, host, y, *bid);
             }
         }
         y += LINE_HEIGHT;
@@ -647,7 +594,6 @@ fn spawn_category_rows(
 fn spawn_commodity_header(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
-    screen: &DealBookScreen,
     host: Entity,
     y: f32,
     resource: ResourceKind,
@@ -656,18 +602,18 @@ fn spawn_commodity_header(
     let name = assets.string(resource.name_string());
     spawn_icon(
         commands,
-        screen.pictures.commodities[resource].clone(),
+        assets.keyed_picture(resource.material_picture(), 0x10),
         None,
         host,
         0.0,
         y,
     );
-    spawn_text_row(
+    spawn_text_at(
         commands,
-        screen,
+        assets,
         host,
-        y,
         TEXT_INSET,
+        y,
         PAGE_WIDTH - TEXT_INSET,
         true,
         format!("{name} {}", format_currency(market_price)),
@@ -678,7 +624,6 @@ fn spawn_offer_row(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
     state: &GameState,
-    screen: &DealBookScreen,
     host: Entity,
     y: f32,
     offer: &DealBookOfferRow,
@@ -692,12 +637,12 @@ fn spawn_offer_row(
             &[&name, &offer.amount.to_string()],
         )
     };
-    spawn_text_row(commands, screen, host, y, 0.0, PAGE_WIDTH, false, text);
-    for (index, bidder) in offer.bidder_nations.iter().take(7).enumerate() {
+    spawn_text_at(commands, assets, host, 0.0, y, PAGE_WIDTH, false, text);
+    for (index, bidder) in offer.bidder_nations.iter().enumerate() {
         let left = index as f32 * ICON_WIDTH;
         spawn_icon(
             commands,
-            screen.pictures.flags.clone(),
+            assets.keyed_picture(FLAG_ATLAS, 0x10),
             Some(flag_rect(*bidder)),
             host,
             left,
@@ -708,26 +653,26 @@ fn spawn_offer_row(
 
 fn spawn_bid_row(
     commands: &mut Commands,
+    assets: &mut RetailUiAssets,
     state: &GameState,
-    screen: &DealBookScreen,
     host: Entity,
     y: f32,
     bid: DealBookBidRow,
 ) {
     spawn_icon(
         commands,
-        screen.pictures.flags.clone(),
+        assets.keyed_picture(FLAG_ATLAS, 0x10),
         Some(flag_rect(bid.nation)),
         host,
         0.0,
         y,
     );
-    spawn_text_row(
+    spawn_text_at(
         commands,
-        screen,
+        assets,
         host,
-        y,
         TEXT_INSET,
+        y,
         PAGE_WIDTH - TEXT_INSET,
         false,
         nation_name(state, bid.nation),
@@ -737,14 +682,13 @@ fn spawn_bid_row(
 fn spawn_totals(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
-    screen: &DealBookScreen,
     host: Entity,
     y: f32,
     totals: DealBookTotals,
 ) {
     spawn_text_at(
         commands,
-        screen,
+        assets,
         host,
         8.0,
         y + 4.0,
@@ -752,53 +696,21 @@ fn spawn_totals(
         true,
         assets.get_string(0x2740, 0x17),
     );
-    spawn_totals_line(
-        commands,
-        assets,
-        screen,
-        host,
-        y + 30.0,
-        0x18,
-        totals.budget_pool_base,
-        false,
-    );
-    spawn_totals_line(
-        commands,
-        assets,
-        screen,
-        host,
-        y + 42.0,
-        0x19,
-        totals.budget_pool_delta,
-        true,
-    );
-    spawn_totals_line(
-        commands,
-        assets,
-        screen,
-        host,
-        y + 54.0,
-        0x1d,
-        -totals.military_expenses,
-        true,
-    );
-    spawn_totals_line(
-        commands,
-        assets,
-        screen,
-        host,
-        y + 66.0,
-        0x1a,
-        totals.aid_total,
-        false,
-    );
+    for (offset, index, value, shift) in [
+        (30.0, 0x18, totals.budget_pool_base, false),
+        (42.0, 0x19, totals.budget_pool_delta, true),
+        (54.0, 0x1d, -totals.military_expenses, true),
+        (66.0, 0x1a, totals.aid_total, false),
+    ] {
+        spawn_totals_line(commands, assets, host, y + offset, index, value, shift);
+    }
     let mut value_y = 66.0;
     if totals.pressure_counter > 0 {
         value_y = 78.0;
         let template = assets.get_string(0x2740, 0x1c);
         spawn_text_at(
             commands,
-            screen,
+            assets,
             host,
             8.0,
             y + value_y,
@@ -808,7 +720,7 @@ fn spawn_totals(
         );
         spawn_text_at(
             commands,
-            screen,
+            assets,
             host,
             totals_value_x(-totals.pending_commitment_cost),
             y + value_y,
@@ -833,7 +745,7 @@ fn spawn_totals(
     ));
     spawn_text_at(
         commands,
-        screen,
+        assets,
         host,
         totals_value_x(totals.remaining),
         y + remaining_y + 12.0,
@@ -844,7 +756,7 @@ fn spawn_totals(
     let balance_y = remaining_y + 24.0;
     spawn_text_at(
         commands,
-        screen,
+        assets,
         host,
         8.0,
         y + balance_y,
@@ -854,7 +766,7 @@ fn spawn_totals(
     );
     spawn_text_at(
         commands,
-        screen,
+        assets,
         host,
         128.0,
         y + balance_y,
@@ -864,26 +776,24 @@ fn spawn_totals(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn spawn_totals_line(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
-    screen: &DealBookScreen,
     host: Entity,
     y: f32,
-    string_index: i16,
+    string_index: u16,
     value: i32,
     shift_negative: bool,
 ) {
     spawn_text_at(
         commands,
-        screen,
+        assets,
         host,
         8.0,
         y,
         116.0,
         false,
-        assets.get_string(0x2740, string_index as u16),
+        assets.get_string(0x2740, string_index),
     );
     let x = if shift_negative {
         totals_value_x(value)
@@ -892,7 +802,7 @@ fn spawn_totals_line(
     };
     spawn_text_at(
         commands,
-        screen,
+        assets,
         host,
         x,
         y,
@@ -933,24 +843,9 @@ fn spawn_icon(
     ));
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_text_row(
-    commands: &mut Commands,
-    screen: &DealBookScreen,
-    host: Entity,
-    y: f32,
-    left: f32,
-    width: f32,
-    heading: bool,
-    value: String,
-) {
-    spawn_text_at(commands, screen, host, left, y, width, heading, value);
-}
-
-#[allow(clippy::too_many_arguments)]
 fn spawn_text_at(
     commands: &mut Commands,
-    screen: &DealBookScreen,
+    assets: &RetailTextAssets,
     host: Entity,
     left: f32,
     top: f32,
@@ -958,23 +853,11 @@ fn spawn_text_at(
     heading: bool,
     value: String,
 ) {
-    let (font, layout, line_height) = if heading {
-        (
-            screen.fonts.heading.clone(),
-            if left == 0.0 && width == PAGE_WIDTH {
-                screen.fonts.heading_center
-            } else {
-                screen.fonts.heading_layout
-            },
-            screen.fonts.heading_line_height,
-        )
-    } else {
-        (
-            screen.fonts.body.clone(),
-            screen.fonts.body_layout,
-            screen.fonts.body_line_height,
-        )
-    };
+    let preset = RetailTextStylePreset::built(if heading { 14 } else { 10 }, -1);
+    let (font, mut layout, line_height, _) = assets.text_style(preset);
+    if heading && left == 0.0 && width == PAGE_WIDTH {
+        layout = TextLayout::justify(Justify::Center);
+    }
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -988,18 +871,15 @@ fn spawn_text_at(
         font,
         layout,
         line_height,
-        TextColor(if heading {
-            screen.fonts.heading_color
-        } else {
-            screen.fonts.body_color
-        }),
+        // TDealLine installs palette entry zero for body and heading text.
+        TextColor(Color::BLACK),
         Pickable::IGNORE,
         ChildOf(host),
     ));
 }
 
 fn format_deal_line(
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     state: &GameState,
     deal: DealBookDealLine,
 ) -> String {
@@ -1067,35 +947,15 @@ fn flag_rect(nation: NationId) -> Rect {
     Rect::new(left, 0.0, left + ICON_WIDTH, ICON_HEIGHT)
 }
 
-fn place_page(nodes: &mut Query<&mut Node>, entity: Entity, left: f32, top: f32) {
-    let Ok(mut node) = nodes.get_mut(entity) else {
-        return;
-    };
-    node.left = Val::Px(left);
-    node.top = Val::Px(top);
-    node.overflow = Overflow::clip();
-}
-
-fn set_text(texts: &mut Query<&mut Text>, entity: Entity, value: String) {
-    if let Ok(mut text) = texts.get_mut(entity) {
-        *text = Text::new(value);
-    }
-}
-
-fn set_picture(pictures: &mut Query<&mut ImageNode>, entity: Entity, image: Handle<Image>) {
-    if let Ok(mut picture) = pictures.get_mut(entity) {
-        picture.image = image;
-    }
-}
-
 fn set_visible(visibilities: &mut Query<&mut Visibility>, entity: Entity, visible: bool) {
-    if let Ok(mut visibility) = visibilities.get_mut(entity) {
-        *visibility = if visible {
+    visibilities
+        .get_mut(entity)
+        .expect("bound deal book control")
+        .set_if_neq(if visible {
             Visibility::Inherited
         } else {
             Visibility::Hidden
-        };
-    }
+        });
 }
 
 fn set_page_button(
@@ -1111,70 +971,90 @@ fn set_page_button(
         commands.entity(entity).insert(InteractionDisabled);
     }
 }
-
-fn clear_host(commands: &mut Commands, host: Entity, children: &Query<&Children>) {
-    let Ok(children) = children.get(host) else {
-        return;
-    };
-    for child in children.iter() {
-        commands.entity(child).despawn();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::retail_raster::indexed_picture;
+    use bevy::ecs::system::RunSystemOnce;
 
     #[test]
-    fn shorter_side_loses_its_previous_rows_when_only_the_other_side_has_a_page() {
-        use bevy::ecs::system::RunSystemOnce;
-
+    fn shorter_side_hides_its_rows_and_shows_them_again_without_reconstruction() {
         let mut world = World::new();
         let sold = world.spawn(Visibility::Inherited).id();
         let bought = world.spawn(Visibility::Hidden).id();
-        let old_row = world.spawn(ChildOf(sold)).id();
-        let last = world
-            .run_system_once(
-                move |mut commands: Commands,
-                      children: Query<&Children>,
-                      mut visibilities: Query<&mut Visibility>| {
-                    project_pages(
-                        &mut commands,
-                        &children,
-                        &mut visibilities,
-                        [sold, bought],
-                        DealBookPages {
-                            sold: vec![vec![1]],
-                            bought: vec![vec![2], vec![3]],
-                        },
-                        1,
-                        |commands, host, rows| {
-                            assert_eq!((host, rows), (bought, &[3][..]));
-                            commands.spawn(ChildOf(host));
-                        },
-                    )
+        let previous = world.spawn(Visibility::Hidden).id();
+        let next = world.spawn(Visibility::Hidden).id();
+        let root = world
+            .spawn((
+                DealBookView {
+                    mode: DealBookMode::History,
+                    page: Some(1),
+                    history: [sold, bought],
+                    category: [Entity::PLACEHOLDER; 2],
                 },
-            )
-            .unwrap();
-        assert_eq!(last, 1);
-        assert!(world.get_entity(old_row).is_err());
-        assert_eq!(world.get::<Visibility>(sold), Some(&Visibility::Hidden));
-        assert_eq!(
-            world.get::<Visibility>(bought),
-            Some(&Visibility::Inherited)
+                DealBookControls {
+                    background: Entity::PLACEHOLDER,
+                    bookmark: Entity::PLACEHOLDER,
+                    title_left: Entity::PLACEHOLDER,
+                    title_right: Entity::PLACEHOLDER,
+                    page_previous: previous,
+                    page_next: next,
+                    tabs: Entity::PLACEHOLDER,
+                    highlight: Entity::PLACEHOLDER,
+                },
+            ))
+            .id();
+        spawn_pages(
+            &mut world.commands(),
+            [sold, bought],
+            DealBookPages {
+                sold: vec![vec![1]],
+                bought: vec![vec![2], vec![3]],
+            },
+            |commands, host, _, rows| {
+                commands.spawn((Text::new(rows[0].to_string()), ChildOf(host)));
+            },
         );
-        assert_eq!(world.get::<Children>(bought).unwrap().len(), 1);
+        world.flush();
+        world.run_system_once(show_page).unwrap();
+        let sold_page = world.get::<Children>(sold).unwrap()[0];
+        let bought_pages = world.get::<Children>(bought).unwrap();
+        let (first, last) = (bought_pages[0], bought_pages[1]);
+        let visible = |world: &World, entity| {
+            *world.get::<Visibility>(entity).unwrap() == Visibility::Inherited
+        };
+        assert!(!visible(&world, sold));
+        assert!(!visible(&world, sold_page));
+        assert!(visible(&world, bought));
+        assert!(!visible(&world, first));
+        assert!(visible(&world, last));
+        assert!(visible(&world, previous));
+        assert!(!visible(&world, next));
+        let row = world.get::<Children>(last).unwrap()[0];
+        assert_eq!(world.get::<Text>(row).unwrap().0, "3");
+
+        world.get_mut::<DealBookView>(root).unwrap().page = Some(0);
+        world.run_system_once(show_page).unwrap();
+        assert!(visible(&world, sold));
+        assert!(visible(&world, sold_page));
+        assert!(visible(&world, first));
+        assert!(!visible(&world, last));
+        assert!(!visible(&world, previous));
+        assert!(visible(&world, next));
     }
 
     #[test]
     fn page_corners_respect_disabled_state_and_bound_repeated_activations_without_a_session() {
         let mut world = World::new();
+        world.init_resource::<NextState<AppState>>();
+        let spread = world.spawn_empty().id();
+        world.spawn(ChildOf(spread));
+        world.spawn(ChildOf(spread));
         let root = world
             .spawn(DealBookView {
                 mode: DealBookMode::Category(TradeCommodity::Wool),
-                page: 0,
-                last_page: 1,
+                page: Some(0),
+                history: [Entity::PLACEHOLDER; 2],
+                category: [spread, Entity::PLACEHOLDER],
             })
             .id();
         let previous = world.spawn_empty().id();
@@ -1185,50 +1065,152 @@ mod tests {
         world.flush();
 
         world.trigger(Activate { entity: next });
-        assert_eq!(world.get::<DealBookView>(root).unwrap().page, 0);
+        assert_eq!(world.get::<DealBookView>(root).unwrap().page, Some(0));
         world.entity_mut(next).remove::<InteractionDisabled>();
         world.trigger(Activate { entity: next });
         world.trigger(Activate { entity: next });
-        assert_eq!(world.get::<DealBookView>(root).unwrap().page, 1);
+        assert_eq!(world.get::<DealBookView>(root).unwrap().page, Some(1));
         world.trigger(Activate { entity: previous });
-        assert_eq!(world.get::<DealBookView>(root).unwrap().page, 1);
+        assert_eq!(world.get::<DealBookView>(root).unwrap().page, Some(1));
         world.entity_mut(previous).remove::<InteractionDisabled>();
         world.trigger(Activate { entity: previous });
         world.trigger(Activate { entity: previous });
-        assert_eq!(world.get::<DealBookView>(root).unwrap().page, 0);
+        assert_eq!(world.get::<DealBookView>(root).unwrap().page, Some(0));
 
-        // A tab change invalidates both bounds before the next projection.
         world.trigger(Activate { entity: next });
         world.trigger(Activate { entity: history });
         world.trigger(Activate { entity: next });
         let view = world.get::<DealBookView>(root).unwrap();
         assert_eq!(view.mode, DealBookMode::History);
-        assert_eq!((view.page, view.last_page), (0, 0));
+        assert_eq!(view.page, None);
     }
 
     #[test]
-    fn deal_tab_control_draw_overlays_the_filled_band_at_the_selected_row() {
-        let empty = indexed_picture(31, 75, 1);
-        let filled = indexed_picture(31, 75, 2);
-        let none = paint_deal_tab_control(&empty, &filled, None);
-        assert_eq!(none.pixels, empty.pixels);
-        let selected = paint_deal_tab_control(&empty, &filled, Some(1));
-        let width = 31usize;
-        let row = TAB_ROW_HEIGHT as usize;
-        assert!(
-            selected.pixels[..width * row]
-                .iter()
-                .all(|&pixel| pixel == 1)
+    fn last_tab_crops_the_filled_bitmap_and_locked_commodities_are_not_selectable() {
+        assert_eq!(tab_band(1), Rect::new(0.0, 25.0, 31.0, 50.0));
+        assert_eq!(tab_band(16), Rect::new(0.0, 400.0, 31.0, 425.0));
+        let y = 412.0 / TAB_STRIP_HEIGHT - 0.5;
+        assert_eq!(tab_commodity(y, true), Some(TradeCommodity::Oil));
+        assert_eq!(tab_commodity(y, false), None);
+        assert_eq!(tab_commodity(-0.51, true), None);
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn history_and_tab_images_survive_paging_hover_and_category_changes() -> anyhow::Result<()> {
+        use crate::ui::{insert_game_session_world, test_support};
+        use bevy::camera::NormalizedRenderTarget;
+        use bevy::picking::backend::HitData;
+        use bevy::picking::pointer::{Location, PointerId};
+        let mut parts = test_support::beginning_of_game_parts();
+        let majors = MajorNationTable::from_fn(|nation| {
+            let mut major = parts.nations.major(nation).clone();
+            major.economy.deal_book[TradeCommodity::Cotton] = (1..=12)
+                .map(|amount| TradeDealBookEntry {
+                    kind: DealBookEntryKind::Accept,
+                    nation: NationId::new(1),
+                    amount,
+                    unit_price: 100,
+                })
+                .collect();
+            major
+        });
+        parts.nations = Nations::new(majors, indexmap::IndexMap::new());
+        let mut app = test_support::retail_app(AppState::DealBook)?;
+        insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        app.world_mut().register_component::<Window>();
+        app.add_plugins(DealBookPlugin);
+        app.update();
+        let mut views = app
+            .world_mut()
+            .query::<(&DealBookControls, &DealBookView)>();
+        let (screen, view) = views.single(app.world())?;
+        let (sold, next, history, tabs, highlight) = (
+            view.history[0],
+            screen.page_next,
+            screen.bookmark,
+            screen.tabs,
+            screen.highlight,
         );
-        assert!(
-            selected.pixels[width * row..width * 2 * row]
-                .iter()
-                .all(|&pixel| pixel == 2)
+        let pages = app.world().get::<Children>(sold).unwrap();
+        assert_eq!(pages.len(), 2);
+        let (first, last) = (pages[0], pages[1]);
+        let row = app.world().get::<Children>(first).unwrap()[0];
+        let visible = |app: &App, entity| {
+            *app.world().get::<Visibility>(entity).unwrap() == Visibility::Inherited
+        };
+        let overlay = |app: &App| app.world().get::<ImageNode>(highlight).unwrap().rect;
+        let image = app
+            .world()
+            .get::<ImageNode>(highlight)
+            .unwrap()
+            .image
+            .clone();
+        let pixels = app.world().resource::<Assets<Image>>().get(&image).unwrap();
+        assert_eq!((pixels.width(), pixels.height()), (31, 425));
+        assert!(visible(&app, first));
+        assert!(!visible(&app, highlight));
+        app.world_mut().trigger(Activate { entity: next });
+        app.update();
+        assert!(visible(&app, last));
+        assert!(!visible(&app, first));
+        app.world_mut()
+            .entity_mut(tabs)
+            .insert(RelativeCursorPosition {
+                cursor_over: true,
+                normalized: Some(Vec2::new(0., 30.0 / TAB_STRIP_HEIGHT - 0.5)),
+            });
+        app.update();
+        assert!(visible(&app, highlight));
+        assert_eq!(overlay(&app), Some(tab_band(1)));
+
+        // The click hit, rather than the previous hover, selects the tab.
+        app.world_mut().trigger(PointerClick {
+            entity: tabs,
+            pointer: Pointer::new(
+                PointerId::Mouse,
+                Location {
+                    target: NormalizedRenderTarget::None {
+                        width: 640,
+                        height: 480,
+                    },
+                    position: Vec2::ZERO,
+                },
+            ),
+            button: PointerButton::Primary,
+            hit: HitData::new(
+                Entity::PLACEHOLDER,
+                0.0,
+                Some(Vec3::new(0.0, -0.49, 0.0)),
+                None,
+            ),
+            duration: std::time::Duration::ZERO,
+            count: 1,
+        });
+        app.world_mut()
+            .entity_mut(tabs)
+            .insert(RelativeCursorPosition::default());
+        app.update();
+        assert_eq!(
+            views.single(app.world())?.1.mode,
+            DealBookMode::Category(TradeCommodity::Clothing)
         );
-        assert!(
-            selected.pixels[width * 2 * row..]
-                .iter()
-                .all(|&pixel| pixel == 1)
+        assert_eq!(overlay(&app), Some(tab_band(0)));
+        assert_eq!(
+            app.world().get::<ImageNode>(highlight).unwrap().image,
+            image
         );
+        assert!(!visible(&app, sold));
+        let category = views.single(app.world())?.1.category[0];
+        let category_page = app.world().get::<Children>(category).unwrap()[0];
+        app.world_mut().trigger(Activate { entity: history });
+        app.update();
+        assert!(app.world().get_entity(category_page).is_err());
+        assert!(visible(&app, sold));
+        assert!(visible(&app, first));
+        assert!(!visible(&app, last));
+        assert!(!visible(&app, highlight));
+        assert_eq!(app.world().get::<Children>(first).unwrap()[0], row);
+        Ok(())
     }
 }
