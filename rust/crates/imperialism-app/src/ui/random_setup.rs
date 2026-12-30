@@ -147,7 +147,9 @@ fn finish_random_setup_step(
         // Keep only the setup draft when returning to the options screen.
         AppState::RandomSetup => crate::ui::remove_game_session(&mut commands),
         // Reports change screens without advancing capital selection.
-        _ if session.is_some_and(|s| s.optional_report_return() == Some(AppState::CitySite)) => {}
+        _ if session.is_some_and(|s| {
+            crate::ui::session::player_map(&s.game) == Some(AppState::CitySite)
+        }) => {}
         _ => {
             commands.remove_resource::<RandomGameSetup>();
             commands.remove_resource::<RandomSetupPreview>();
@@ -491,7 +493,7 @@ fn confirm_country_form(
     selected: Single<&CountryForm, With<Checked>>,
     mut start: RandomStart,
 ) {
-    if start.navigation.is_leaving_screen() {
+    if start.navigation.transition_pending() {
         return;
     }
     let (root, dialog) = dialog.into_inner();

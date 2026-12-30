@@ -5,7 +5,7 @@ use super::game_shell::bind_game_status_display;
 use super::generated;
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree};
-use super::session::{TurnNavigation, screen_accepts_input};
+use super::session::{TurnResponse, screen_accepts_input};
 use crate::AppState;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -241,17 +241,8 @@ fn bind_page_button(commands: &mut Commands, button: Entity, forward: bool) {
         .observe(turn.run_if(screen_accepts_input()));
 }
 
-fn on_deal_book_close(
-    _activate: On<Activate>,
-    mut session: ResMut<GameSession>,
-    mut navigation: TurnNavigation,
-) {
-    if let Some(destination) = session.optional_report_return() {
-        navigation.next.set(destination);
-        return;
-    }
-    let stop = session.game.close_turn_deal_book();
-    navigation.apply(&mut session.game, stop);
+fn on_deal_book_close(_activate: On<Activate>, turn: TurnResponse) {
+    turn.close_report(GameState::close_turn_deal_book);
 }
 
 fn on_deal_book_history(_activate: On<Activate>, mut view: Single<&mut DealBookView>) {

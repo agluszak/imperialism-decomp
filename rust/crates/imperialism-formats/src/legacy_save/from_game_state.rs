@@ -346,8 +346,15 @@ fn great_power_prefix_dto(
                 .payload()
                 .unwrap_or(-1)
         }),
-        turn_event_queue: notices_to_records(&pending.turn_events),
-        proposal_queue: proposals_to_records(&pending.proposals),
+        turn_event_queue: relationship_records(
+            pending.turn_events.iter().map(|n| (n.code, n.source)),
+        ),
+        proposal_queue: relationship_records(
+            pending
+                .proposals
+                .iter()
+                .map(|p| (p.policy.retail(), p.source)),
+        ),
         diplomacy_tracked_slots: std::array::from_fn(|index| {
             deal_book_records(&economy.deal_book[TradeCommodity::from_usize(index)])
         }),
@@ -1165,32 +1172,9 @@ fn unit_from_progress(progress: &ProductionProgress, resource_type_index: i16) -
     }
 }
 
-fn notices_to_records(notices: &[DiplomacyNotice]) -> LegacyFixedRecordList {
-    let mut records = notices
-        .iter()
-        .map(|notice| {
-            let mut record = vec![0_u8; 4];
-            record[..2].copy_from_slice(&notice.code.to_le_bytes());
-            record[2..4].copy_from_slice(&i16::from(notice.source.get()).to_le_bytes());
-            record
-        })
-        .collect::<Vec<_>>();
-    records.sort_by_key(|record| i16::from_le_bytes([record[2], record[3]]));
-    LegacyFixedRecordList {
-        record_size: 4,
-        records,
-    }
-}
-
-fn proposals_to_records(proposals: &[DiplomacyProposal]) -> LegacyFixedRecordList {
-    let mut records = proposals
-        .iter()
-        .map(|proposal| {
-            let mut record = vec![0_u8; 4];
-            record[..2].copy_from_slice(&proposal.policy.retail().to_le_bytes());
-            record[2..4].copy_from_slice(&i16::from(proposal.source.get()).to_le_bytes());
-            record
-        })
+fn relationship_records(entries: impl Iterator<Item = (i16, NationId)>) -> LegacyFixedRecordList {
+    let mut records = entries
+        .map(|(code, source)| [code.to_le_bytes(), i16::from(source.get()).to_le_bytes()].concat())
         .collect::<Vec<_>>();
     records.sort_by_key(|record| i16::from_le_bytes([record[2], record[3]]));
     LegacyFixedRecordList {

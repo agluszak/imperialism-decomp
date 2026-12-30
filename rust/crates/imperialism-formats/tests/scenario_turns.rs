@@ -95,8 +95,9 @@ fn return_to_orders(game: &mut GameState, mut stop: TurnStop) {
                 assert!(game.name_pending_town("New town".to_owned()));
                 game.advance_turn()
             }
-            TurnStop::DiplomacyOffer => game.answer_current_diplomacy_offer(false),
-            TurnStop::DiplomacyWarJoin => game.answer_current_diplomacy_war_join(false),
+            TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => {
+                game.answer_diplomacy_prompt(false)
+            }
             TurnStop::TradeOffer => game.answer_trade_offer(0, true),
             TurnStop::DealBook => game.close_turn_deal_book(),
             TurnStop::PostCombatReports => game.close_post_combat_reports(),

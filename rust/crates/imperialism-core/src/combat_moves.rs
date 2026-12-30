@@ -4,6 +4,7 @@ use crate::military_phase::strategic_combat_class;
 use crate::*;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 
 const STACK_COMPOSITION: StrategicCombatClassTable<StrategicCombatClassTable<i16>> =
     StrategicCombatClassTable::from_array([
@@ -27,12 +28,13 @@ pub struct PendingLandBattle {
 
 /// Remaining `DoCombatMoves` work after a tactical battle stop.
 ///
-/// Retail keeps `pendingUnitPool0c` and `nextStackOrdinal10` so later stacks
-/// continue without reforming or re-rolling sort keys.
+/// Preserve retail's stack order without reforming or re-rolling sort keys.
+/// The current battle owns the attackers, so only their retreat source is
+/// needed from the interrupted stack.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct CombatMovesContinuation {
-    stacks: Vec<ArmyStack>,
-    next_stack: usize,
+    remaining: VecDeque<ArmyStack>,
+    retreat_source: ProvinceId,
     owner_cache: ProvinceTable<Option<NationId>>,
     pub battle: PendingLandBattle,
     pub(crate) army_battle: Option<Box<ArmyBattle>>,
@@ -47,6 +49,12 @@ struct ArmyStack {
     sort_key: i16,
 }
 
+#[derive(Clone, Copy)]
+enum StackMove {
+    Advance,
+    RetreatTo(ProvinceId),
+}
+
 pub(crate) struct StationedUnits {
     by_province: ProvinceTable<Vec<MilitaryUnitId>>,
 }
@@ -58,23 +66,17 @@ impl GameState {
     /// The first would-be tactical battle is returned with the remaining stacks
     /// for the turn driver to store as [`crate::TurnContinuation::LandBattle`].
     pub fn do_combat_moves(&mut self) -> Option<CombatMovesContinuation> {
-        let mut stationed = StationedUnits::from_units(&self.military_units);
+        let stationed = StationedUnits::from_units(&self.military_units);
         let stacks = self.form_stacks(&stationed);
         let owner_cache = self.normalized_owner_cache();
-        self.resolve_next_move(&mut stationed, stacks, 0, owner_cache)
+        self.resolve_next_move(Some(stationed), stacks.into(), owner_cache)
     }
 
     pub(crate) fn resume_combat_moves(
         &mut self,
         continuation: CombatMovesContinuation,
     ) -> Option<CombatMovesContinuation> {
-        let mut stationed = StationedUnits::from_units(&self.military_units);
-        self.resolve_next_move(
-            &mut stationed,
-            continuation.stacks,
-            continuation.next_stack,
-            continuation.owner_cache,
-        )
+        self.resolve_next_move(None, continuation.remaining, continuation.owner_cache)
     }
 
     pub fn pending_land_battle(&self) -> Option<&PendingLandBattle> {
@@ -86,35 +88,14 @@ impl GameState {
         }
     }
 
-    /// `TArmyMgr::ApplyPostBattleStackOutcomeAndGrowUnitMeters` without the trailing
-    /// `ResolveNextMove`. Call [`Self::resume_after_land_battle`] to resume the cursor.
-    pub fn resolve_land_battle(&mut self, attacker_won: bool) {
-        let crate::turn_flow::TurnContinuation::LandBattle(continuation) = &self.continuation
-        else {
-            panic!("land-battle resolve requires a combat-moves continuation");
-        };
-        assert!(
-            continuation.next_stack > 0,
-            "combat continuation has no interrupted stack"
-        );
-        let stack = continuation.stacks[continuation.next_stack - 1].clone();
-        let battle = continuation.battle.clone();
-        let owner_cache = continuation.owner_cache.clone();
-        let attacker_ids = battle
-            .attacker_units
-            .iter()
-            .copied()
-            .filter(|id| self.military_units.contains_key(id))
-            .collect::<Vec<_>>();
-        let defender_ids = battle
-            .defender_units
-            .iter()
-            .copied()
-            .filter(|id| self.military_units.contains_key(id))
-            .collect::<Vec<_>>();
-
-        // `ApplyPostBattleStackOutcomeAndGrowUnitMeters` (0x004a5ca0) builds the land
-        // battle record before redistributing stacks.
+    /// `TArmyMgr::EndTacticalBattle` records losses before redistribution.
+    /// The caller removes casualties before resuming the remaining moves.
+    pub(crate) fn resolve_land_battle(
+        &mut self,
+        continuation: &mut CombatMovesContinuation,
+        attacker_won: bool,
+    ) {
+        let battle = &continuation.battle;
         self.append_land_battle_report(
             LandBattleOutcome::Fought,
             battle.province,
@@ -125,22 +106,26 @@ impl GameState {
             attacker_won,
         );
 
-        let mut stationed = StationedUnits::from_units(&self.military_units);
+        // A tactical stop has no live province index. The next stack, if
+        // any, will see the roster after the casualties have been removed.
         if attacker_won {
-            self.redistribute_losers(&defender_ids, battle.province, &owner_cache);
-            self.apply_uncontested_units(&mut stationed, &attacker_ids);
-            self.grow_stack_experience(&attacker_ids, EXPERIENCE_WINNER);
-            self.grow_stack_experience(&defender_ids, EXPERIENCE_LOSER);
-            let crate::turn_flow::TurnContinuation::LandBattle(continuation) =
-                &mut self.continuation
-            else {
-                unreachable!("continuation still holds the land battle");
-            };
-            continuation.owner_cache[battle.province] = Some(stack.owner);
+            self.redistribute_losers(
+                &battle.defender_units,
+                battle.province,
+                &continuation.owner_cache,
+            );
+            self.move_stack(&battle.attacker_units, StackMove::Advance, None);
+            continuation.owner_cache[battle.province] = Some(battle.attacker_nation);
+            self.grow_stack_experience(&battle.attacker_units, EXPERIENCE_WINNER);
+            self.grow_stack_experience(&battle.defender_units, EXPERIENCE_LOSER);
         } else {
-            self.relocate_stack_to_source(&mut stationed, &stack, &attacker_ids);
-            self.grow_stack_experience(&attacker_ids, EXPERIENCE_LOSER);
-            self.grow_stack_experience(&defender_ids, EXPERIENCE_WINNER);
+            self.move_stack(
+                &battle.attacker_units,
+                StackMove::RetreatTo(continuation.retreat_source),
+                None,
+            );
+            self.grow_stack_experience(&battle.attacker_units, EXPERIENCE_LOSER);
+            self.grow_stack_experience(&battle.defender_units, EXPERIENCE_WINNER);
         }
     }
 
@@ -159,8 +144,10 @@ impl GameState {
     }
 
     /// Continues `DoCombatMoves` after the current land battle has been resolved.
-    pub fn resume_after_land_battle(&mut self) -> crate::TurnStop {
-        let continuation = self.take_land_battle_continuation();
+    pub(crate) fn resume_after_land_battle(
+        &mut self,
+        continuation: CombatMovesContinuation,
+    ) -> crate::TurnStop {
         if let Some(continuation) = self.resume_combat_moves(continuation) {
             self.enter_land_battle(continuation);
         }
@@ -233,23 +220,22 @@ impl GameState {
 
     fn resolve_next_move(
         &mut self,
-        stationed: &mut StationedUnits,
-        stacks: Vec<ArmyStack>,
-        mut next_stack: usize,
+        mut stationed: Option<StationedUnits>,
+        mut remaining: VecDeque<ArmyStack>,
         mut owner_cache: ProvinceTable<Option<NationId>>,
     ) -> Option<CombatMovesContinuation> {
-        while next_stack < stacks.len() {
-            let index = next_stack;
-            next_stack += 1;
-            let stack = &stacks[index];
+        while let Some(stack) = remaining.pop_front() {
+            let stationed =
+                stationed.get_or_insert_with(|| StationedUnits::from_units(&self.military_units));
             if owner_cache[stack.dest] == Some(stack.owner) {
-                self.apply_uncontested_units(stationed, &stack.units);
+                self.move_stack(&stack.units, StackMove::Advance, Some(stationed));
                 continue;
             }
+            let retreat_source = stack.source;
             if let Some(battle) = self.try_create_land_battle(stationed, stack, &mut owner_cache) {
                 return Some(CombatMovesContinuation {
-                    stacks,
-                    next_stack,
+                    remaining,
+                    retreat_source,
                     owner_cache,
                     battle,
                     army_battle: None,
@@ -263,24 +249,21 @@ impl GameState {
     fn try_create_land_battle(
         &mut self,
         stationed: &mut StationedUnits,
-        stack: &ArmyStack,
+        stack: ArmyStack,
         owner_cache: &mut ProvinceTable<Option<NationId>>,
     ) -> Option<PendingLandBattle> {
         let cached_owner = owner_cache[stack.dest];
-        let attacker_ids = stack
-            .units
-            .iter()
-            .rev()
-            .copied()
-            .filter(|id| {
-                self.military_units
-                    .get(id)
-                    .is_some_and(|unit| unit.order.target == Some(stack.dest))
-            })
-            .collect::<Vec<_>>();
+        let mut attacker_ids = stack.units;
+        attacker_ids.retain(|id| {
+            self.military_units
+                .get(id)
+                .is_some_and(|unit| unit.order.target == Some(stack.dest))
+        });
         if attacker_ids.is_empty() {
             return None;
         }
+        // ResolveConflict prepends each unit to its side's tactical stack.
+        attacker_ids.reverse();
         let defender_ids = stationed
             .in_province(stack.dest)
             .iter()
@@ -289,8 +272,7 @@ impl GameState {
             .collect::<Vec<_>>();
 
         if !self.nation_pair_war_stamp_out_of_date(stack.owner, cached_owner) {
-            // `TryCreateTacticalBattleViewForTileArmies` (0x004a4xxx): current war stamp
-            // builds a preempted report (`sideWonFlag=0`) then relocates the stack.
+            // TArmyMgr::ResolveConflict records a preempted attack before retreat.
             let defender = cached_owner.expect("preempted stack has a province owner");
             self.append_land_battle_report(
                 LandBattleOutcome::Preempted,
@@ -301,7 +283,11 @@ impl GameState {
                 &defender_ids,
                 false,
             );
-            self.relocate_stack_to_source(stationed, stack, &attacker_ids);
+            self.move_stack(
+                &attacker_ids,
+                StackMove::RetreatTo(stack.source),
+                Some(stationed),
+            );
             return None;
         }
         if !defender_ids.is_empty() {
@@ -325,56 +311,37 @@ impl GameState {
             &[],
             true,
         );
-        self.apply_uncontested_units(stationed, &attacker_ids);
+        self.move_stack(&attacker_ids, StackMove::Advance, Some(stationed));
         owner_cache[stack.dest] = Some(stack.owner);
         None
     }
 
-    fn apply_uncontested_units(
+    /// During an uninterrupted march, keep the index in retail arrival order
+    /// so a later stack sees any troops that have just moved into its province.
+    fn move_stack(
         &mut self,
-        stationed: &mut StationedUnits,
-        units: &[MilitaryUnitId],
+        ids: &[MilitaryUnitId],
+        movement: StackMove,
+        mut stationed: Option<&mut StationedUnits>,
     ) {
-        for &id in units {
-            let Some(unit) = self.military_units.get(&id) else {
+        for &id in ids {
+            let Some(unit) = self.military_units.get_mut(&id) else {
                 continue;
             };
-            let dest = unit
-                .order
-                .target
-                .expect("moving stack units have a destination");
-            self.move_unit_to(stationed, id, dest);
-        }
-    }
-
-    fn relocate_stack_to_source(
-        &mut self,
-        stationed: &mut StationedUnits,
-        stack: &ArmyStack,
-        units: &[MilitaryUnitId],
-    ) {
-        for &id in units {
-            let unit = &mut self.military_units[&id];
-            if unit.stationed_province == Some(stack.source) {
-                unit.order.set(MilitaryOrderCode::Idle, None);
-            } else {
-                self.move_unit_to(stationed, id, stack.source);
+            let origin = unit.stationed_province;
+            let destination = match movement {
+                StackMove::Advance => unit.order.target.expect("moving unit has a destination"),
+                StackMove::RetreatTo(source) => source,
+            };
+            unit.stationed_province = Some(destination);
+            unit.order.set(MilitaryOrderCode::Idle, None);
+            if let Some(index) = stationed.as_deref_mut()
+                && (matches!(movement, StackMove::Advance) || origin != Some(destination))
+            {
+                index.unlink(id, origin);
+                index.link(&self.military_units, id, Some(destination));
             }
         }
-    }
-
-    fn move_unit_to(
-        &mut self,
-        stationed: &mut StationedUnits,
-        id: MilitaryUnitId,
-        dest: ProvinceId,
-    ) {
-        let old_province = self.military_units[&id].stationed_province;
-        stationed.unlink(id, old_province);
-        stationed.link(&self.military_units, id, Some(dest));
-        let unit = &mut self.military_units[&id];
-        unit.stationed_province = Some(dest);
-        unit.order.set(MilitaryOrderCode::Idle, None);
     }
 
     fn normalized_owner_cache(&self) -> ProvinceTable<Option<NationId>> {
@@ -451,10 +418,13 @@ impl GameState {
         battle_site: ProvinceId,
         owner_cache: &ProvinceTable<Option<NationId>>,
     ) {
-        let Some(&head) = defender_ids.first() else {
+        let Some(head) = defender_ids
+            .iter()
+            .find_map(|id| self.military_units.get(id))
+        else {
             return;
         };
-        let owner = self.military_units[&head].owner_nation;
+        let owner = head.owner_nation;
         let mut candidates = [ProvinceId::new(0); 12];
         let mut count = 0_i32;
         for &adjacent in self.map.provinces[battle_site].adjacency() {
@@ -470,24 +440,20 @@ impl GameState {
             return;
         }
         let chosen = candidates[(self.rng.next_crt_rand() % count) as usize];
-        for &id in defender_ids {
-            if self.military_units[&id].unit_type.tactical_category() == ArmyUnitCategory::Garrison
+        for id in defender_ids {
+            if let Some(unit) = self.military_units.get_mut(id)
+                && unit.unit_type.tactical_category() != ArmyUnitCategory::Garrison
             {
-                continue;
+                unit.order.set(MilitaryOrderCode::Redeploy, Some(chosen));
             }
-            self.military_units[&id]
-                .order
-                .set(MilitaryOrderCode::Redeploy, Some(chosen));
         }
     }
 
     fn grow_stack_experience(&mut self, ids: &[MilitaryUnitId], amount: i16) {
-        for &id in ids {
-            let unit = self
-                .military_units
-                .get_mut(&id)
-                .expect("battle unit remains live");
-            if unit.strength > 0 {
+        for id in ids {
+            if let Some(unit) = self.military_units.get_mut(id)
+                && unit.strength > 0
+            {
                 unit.experience = (unit.experience + amount).min(EXPERIENCE_CAP);
             }
         }
@@ -650,6 +616,42 @@ mod tests {
         assert_eq!(unit.order.target_mirrors, mirrors);
         assert_eq!(unit.strength, 400);
         assert!(state.battle_reports.is_empty());
+    }
+
+    #[test]
+    fn preempted_and_defeated_attackers_retreat_to_the_first_stack_source() {
+        for at_war in [false, true] {
+            let mut state = game_state();
+            state.turn.economic_turn = 3;
+            seed_province(&mut state, 1, 0, &[2]);
+            seed_province(&mut state, 2, 1, &[1, 3]);
+            seed_province(&mut state, 3, 0, &[2]);
+            // The first source follows province order, regardless of roster order.
+            let later = push_unit(&mut state, 0, 3, MilitaryUnitKind::Regulars, Some(2));
+            let first = push_unit(&mut state, 0, 1, MilitaryUnitKind::Regulars, Some(2));
+            push_unit(&mut state, 1, 2, MilitaryUnitKind::Militia, None);
+            let outcome = if at_war {
+                seed_war(&mut state);
+                let mut pending = state.do_combat_moves().expect("contested battle");
+                assert_eq!(pending.battle.attacker_units, [first, later]);
+                state.resolve_land_battle(&mut pending, false);
+                assert!(state.resume_combat_moves(pending).is_none());
+                LandBattleOutcome::Fought
+            } else {
+                assert!(state.do_combat_moves().is_none());
+                LandBattleOutcome::Preempted
+            };
+            assert_eq!(
+                state.battle_reports()[0].kind,
+                BattleReportKind::Land(ProvinceId::new(2), outcome)
+            );
+            for (id, origin) in [(first, 1), (later, 3)] {
+                let unit = &state.military_units[&id];
+                assert_eq!(unit.stationed_province, Some(ProvinceId::new(1)));
+                assert_eq!(unit.order.code, MilitaryOrderCode::Idle);
+                assert_eq!(unit.order.targets, [Some(ProvinceId::new(origin)); 3]);
+            }
+        }
     }
 
     #[test]
@@ -819,8 +821,12 @@ mod tests {
             first_defender
         };
 
+        let encoded = serde_json::to_vec(&state).expect("serialize remaining stacks");
+        let mut state: GameState = serde_json::from_slice(&encoded).expect("deserialize");
+        let continuation = state.take_land_battle_continuation();
+        assert_eq!(continuation.remaining.len(), 1);
         assert_eq!(
-            state.resume_after_land_battle(),
+            state.resume_after_land_battle(continuation),
             crate::TurnStop::LandBattle
         );
         let second = state
@@ -880,11 +886,7 @@ mod tests {
             Some(ProvinceId::new(3))
         );
 
-        let crate::turn_flow::TurnContinuation::LandBattle(continuation) =
-            std::mem::take(&mut state.continuation)
-        else {
-            panic!("combat continuation");
-        };
+        let continuation = state.take_land_battle_continuation();
         assert!(
             state.resume_combat_moves(continuation).is_none(),
             "remaining uncontested stack should finish combat moves"
@@ -906,7 +908,8 @@ mod tests {
     fn resolve_land_battle_then_continue_remaining_stacks() {
         let (mut state, attacker, mover) = battle_then_later_uncontested_state();
         assert_eq!(state.advance_turn(), crate::TurnStop::LandBattle);
-        state.resolve_land_battle(true);
+        let mut continuation = state.take_land_battle_continuation();
+        state.resolve_land_battle(&mut continuation, true);
         assert_eq!(state.military_units.keys().next().copied(), Some(attacker));
         assert_eq!(
             state.military_units[0].stationed_province,
@@ -920,11 +923,6 @@ mod tests {
             Some(ProvinceId::new(3))
         );
 
-        let crate::turn_flow::TurnContinuation::LandBattle(continuation) =
-            std::mem::take(&mut state.continuation)
-        else {
-            panic!("combat continuation");
-        };
         assert!(state.resume_combat_moves(continuation).is_none());
         assert_eq!(state.military_units.keys().nth(2).copied(), Some(mover));
         assert_eq!(
@@ -1040,8 +1038,9 @@ mod tests {
             .expect("dummy was pushed");
         state.military_units.insert(dummy, dummy_unit);
 
+        let continuation = state.take_land_battle_continuation();
         assert_eq!(
-            state.resume_after_land_battle(),
+            state.resume_after_land_battle(continuation),
             crate::TurnStop::LandBattle
         );
         let second = state

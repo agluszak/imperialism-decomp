@@ -71,8 +71,9 @@ fn play_turns(
         let mut stop = state.finish_player_orders(false);
         loop {
             stop = match stop {
-                TurnStop::DiplomacyOffer => state.answer_current_diplomacy_offer(false),
-                TurnStop::DiplomacyWarJoin => state.answer_current_diplomacy_war_join(false),
+                TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => {
+                    state.answer_diplomacy_prompt(false)
+                }
                 _ => break,
             };
         }

@@ -156,7 +156,7 @@ impl GameState {
 
     /// `TTaskForce::DropShips(reserveExtraSlot)`.
     pub fn drop_task_force_ships(&mut self, force: TaskForceId, reserve_extra: bool) {
-        let Some(entry) = self.task_force(force) else {
+        let Some(entry) = self.task_forces.get(&force) else {
             return;
         };
         let selection = if reserve_extra {
@@ -164,17 +164,12 @@ impl GameState {
         } else {
             ShipSelection::Reserved
         };
-        let selected: Vec<ShipId> = entry
-            .ships
-            .iter()
-            .filter_map(|(&ship, &selected)| selected.then_some(ship))
-            .collect();
-        for ship in selected {
-            if let Some(state) = self.ship_mut(ship) {
-                state.selection = selection;
+        for (ship, selected) in entry.ships() {
+            if selected {
+                self.ships[&ship].selection = selection;
             }
         }
-        self.fill_task_force_from_loose_ships(force);
+        self.fill_task_force_from_loose_ships(entry.location, entry.nation, Some(force));
     }
 
     pub fn cancel_task_force(&mut self, force: TaskForceId) -> Option<TileId> {
@@ -230,16 +225,13 @@ impl GameState {
         zone: OceanZoneId,
         nation: NationId,
     ) -> Option<TaskForceId> {
-        if let Some(force) = self.task_forces.iter().find_map(|(&id, force)| {
+        let existing = self.task_forces.iter().find_map(|(&id, force)| {
             (force.location == zone && force.nation == nation).then_some(id)
-        }) {
-            self.fill_task_force_from_loose_ships(force);
-            return Some(force);
+        });
+        let force = self.fill_task_force_from_loose_ships(zone, nation, existing)?;
+        if existing.is_none() {
+            self.democratically_determine_aggression(force);
         }
-        let ship = self.loose_ships_at(zone, nation).next()?;
-        let force = self.create_task_force(zone, nation, ship);
-        self.fill_task_force_from_loose_ships(force);
-        self.democratically_determine_aggression(force);
         Some(force)
     }
 
@@ -262,46 +254,6 @@ impl GameState {
     fn zone_can_display_map_order(&self, zone: OceanZoneId, nation: NationId) -> bool {
         self.loose_ships_at(zone, nation)
             .any(|id| self.ships[&id].selection == ShipSelection::Available)
-    }
-
-    fn fill_task_force_from_loose_ships(&mut self, force: TaskForceId) {
-        let Some(entry) = self.task_force(force) else {
-            return;
-        };
-        let loose: Vec<_> = self.loose_ships_at(entry.location, entry.nation).collect();
-        for ship in loose {
-            self.reassign_ship_to_force(ship, force);
-        }
-        for (ship, selected) in &mut self.task_forces[&force].ships {
-            *selected = self
-                .ships
-                .get(ship)
-                .is_some_and(|ship| ship.selection == ShipSelection::Available);
-        }
-    }
-
-    /// `TTaskForce::DemocraticallyDetermineAggressionLevel` (0x005548e0).
-    fn democratically_determine_aggression(&mut self, force: TaskForceId) {
-        let Some(entry) = self.task_force(force) else {
-            return;
-        };
-        let mut sum = 0;
-        let mut count = 0;
-        for (&ship_id, _) in &entry.ships {
-            let Some(ship) = self.ship(ship_id) else {
-                continue;
-            };
-            sum += ship.aggression.retail();
-            count += 1;
-        }
-        if let Some(entry) = self.task_force_mut(force) {
-            entry.aggression = if count == 0 {
-                NavalAggression::Cautious
-            } else {
-                NavalAggression::from_retail((count / 2 + sum) / count)
-                    .expect("average of valid navy aggression levels remains valid")
-            };
-        }
     }
 
     /// `TTaskForce::CreateIngot` (0x00556410). Evade/repair leave the marker unset.
@@ -350,11 +302,7 @@ impl GameState {
     }
 
     pub(crate) fn refresh_zone_focus(&mut self, zone: OceanZoneId, nation: NationId) {
-        let has_loose_ship = self.ships.iter().any(|(&ship_id, ship)| {
-            ship.location == zone
-                && ship.nation == nation
-                && self.task_force_of_ship(ship_id).is_none()
-        });
+        let has_loose_ship = self.loose_ships_at(zone, nation).next().is_some();
         let Some(zone) = self.ocean.zones.get(usize::from(zone.get())) else {
             return;
         };
@@ -437,18 +385,40 @@ mod tests {
     }
 
     #[test]
-    fn assembling_a_force_orders_slots_and_preserves_roster_order_within_a_slot() {
-        let (mut game, _, first, second) = two_selected_frigates();
-        game.task_forces.clear();
-        let mut ironclad = game.ships[&first].clone();
-        ironclad.ship_type = ShipType::AdvancedIronclad;
-        let third = game.insert_ship(ironclad);
-        let assembled = game
-            .demand_task_force_for_zone(OceanZoneId::new(0), NationId::new(0))
-            .unwrap();
-        let ships = &game.task_forces[&assembled].ships;
-        assert!(ships.keys().copied().eq([third, first, second]));
-        assert_eq!(game.task_forces[&assembled].flagship, Some(third));
+    fn assembly_and_refill_order_the_live_roster_by_toolbar_slot() {
+        let (mut game, old, first, second) = two_selected_frigates();
+        game.free_task_force(old);
+        let zone = OceanZoneId::new(0);
+        let nation = NationId::new(0);
+        let ironclad = game.insert_ship(ShipState {
+            ship_type: ShipType::AdvancedIronclad,
+            ..game.ships[&first].clone()
+        });
+        let force = game.demand_task_force_for_zone(zone, nation).unwrap();
+        let roster = |game: &GameState| game.task_forces[&force].ships().collect::<Vec<_>>();
+        assert_eq!(
+            roster(&game),
+            [(ironclad, true), (first, true), (second, true)]
+        );
+
+        assert_eq!(game.task_forces[&force].flagship(), Some(ironclad));
+
+        let reinforcement = game.insert_ship(game.ships[&first].clone());
+        game.drop_task_force_ships(force, false);
+        assert_eq!(
+            roster(&game),
+            [
+                (ironclad, false),
+                (reinforcement, true),
+                (first, false),
+                (second, false)
+            ]
+        );
+        game.set_task_force_ship_selected(force, ironclad, true);
+        assert!(game.submit_navy_order(force, NavyOrder::Evade));
+        assert_eq!(roster(&game), [(ironclad, true), (reinforcement, true)]);
+        assert_eq!(game.task_force_of_ship(first), None);
+        assert_eq!(game.task_force_of_ship(second), None);
     }
 
     #[test]

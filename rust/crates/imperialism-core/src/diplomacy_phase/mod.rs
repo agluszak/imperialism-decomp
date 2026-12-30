@@ -49,57 +49,44 @@ pub(super) const RAW_TRADE: [TradeCommodity; 7] = [
 impl GameState {
     /// Applies posted diplomacy and replies to resulting offers.
     ///
-    /// AI nations auto-reply. A human offer that retail would pose as a dialog
-    /// returns [`DiplomacyPhaseResult::Offer`]; [`Self::resolve_diplomacy_offer`]
-    /// continues the same pass. After replies complete, one queued war is
-    /// processed and may return [`DiplomacyPhaseResult::WarJoin`].
-    pub fn do_diplomacy(&mut self) -> DiplomacyPhaseResult {
+    /// Store the resume position once. Only readers of the current letter
+    /// need the source and policy from the pending proposal.
+    pub fn do_diplomacy(&mut self) {
         self.apply_diplomacy_inter_nation_states();
-        let result = self.reply_to_diplomacy_offers_from(0, 0);
-        self.record_diplomacy_result(result)
+        self.continuation = self.reply_to_diplomacy_offers_from(0, 0);
     }
 
-    /// Accepts or rejects the offer stored in the current continuation, then
-    /// continues the remaining replies.
-    pub(crate) fn resolve_diplomacy_offer(&mut self, accept: bool) -> DiplomacyPhaseResult {
-        let crate::turn_flow::TurnContinuation::DiplomacyOffer { nation, index } =
-            self.continuation
-        else {
-            panic!("diplomacy offer reply requires an active offer continuation");
-        };
-        self.continuation = crate::turn_flow::TurnContinuation::None;
-        self.apply_human_offer_decision(nation, usize::from(index), accept);
-        let result = self.reply_to_diplomacy_offers_from(nation.get(), usize::from(index) + 1);
-        self.record_diplomacy_result(result)
-    }
-
-    /// Accepts or rejects the war-join dialog stored in the current continuation,
-    /// then finishes the remaining reactions for that one war.
-    pub(crate) fn resolve_diplomacy_war_join(&mut self, accept: bool) -> DiplomacyPhaseResult {
-        let crate::turn_flow::TurnContinuation::DiplomacyWarJoin(prompt) = self.continuation else {
-            panic!("diplomacy war-join reply requires an active war-join continuation");
-        };
-        self.continuation = crate::turn_flow::TurnContinuation::None;
-        self.apply_war_join_decision(prompt, accept);
-        let result =
-            self.continue_war_reactions(prompt.pair_first, prompt.pair_second, prompt.cursor);
-        self.record_diplomacy_result(result)
-    }
-
-    fn record_diplomacy_result(&mut self, result: DiplomacyPhaseResult) -> DiplomacyPhaseResult {
-        self.continuation = match result {
-            DiplomacyPhaseResult::Resolved => crate::turn_flow::TurnContinuation::None,
-            DiplomacyPhaseResult::Offer(prompt) => {
-                crate::turn_flow::TurnContinuation::DiplomacyOffer {
-                    nation: prompt.nation,
-                    index: prompt.index,
-                }
+    /// The same continuation drives both the visible letter and its reply.
+    pub fn diplomacy_phase_result(&self) -> DiplomacyPhaseResult {
+        match self.continuation {
+            TurnContinuation::DiplomacyOffer { nation, index } => {
+                let Some(proposal) = self.pending.nations[nation].proposals.get(index) else {
+                    return DiplomacyPhaseResult::Resolved;
+                };
+                DiplomacyPhaseResult::Offer(DiplomacyOfferPrompt {
+                    nation,
+                    source: proposal.source,
+                    policy: proposal.policy,
+                })
             }
-            DiplomacyPhaseResult::WarJoin(prompt) => {
-                crate::turn_flow::TurnContinuation::DiplomacyWarJoin(prompt)
+            TurnContinuation::DiplomacyWarJoin(prompt) => DiplomacyPhaseResult::WarJoin(prompt),
+            _ => DiplomacyPhaseResult::Resolved,
+        }
+    }
+
+    pub(crate) fn resolve_diplomacy_prompt(&mut self, accept: bool) {
+        self.continuation = match self.continuation {
+            TurnContinuation::DiplomacyOffer { nation, index } => {
+                let proposal = self.pending.nations[nation].proposals[index];
+                self.apply_offer_decision(nation, proposal, accept);
+                self.reply_to_diplomacy_offers_from(nation.get(), index + 1)
             }
+            TurnContinuation::DiplomacyWarJoin(prompt) => {
+                self.apply_war_join_decision(prompt, accept);
+                self.continue_war_reactions(prompt.source, prompt.target, prompt.cursor)
+            }
+            ref other => panic!("diplomacy reply requires a pending letter, got {other:?}"),
         };
-        result
     }
 
     fn apply_diplomacy_inter_nation_states(&mut self) {

@@ -1,8 +1,9 @@
 use super::RetailUiAssets;
 use super::retail::RetailTree;
-use super::retail::raster::{IndexedRasterExt, indexed_picture};
+use super::retail::raster::{IndexedRasterExt, draw_map_image, indexed_picture};
 use super::session::GameSession;
-use crate::RetailAssetsResource;
+use crate::{AppState, RetailAssetsResource};
+use bevy::ecs::{schedule::ScheduleConfigs, system::ScheduleSystem};
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 use imperialism_core::*;
@@ -37,7 +38,7 @@ pub(crate) use map_interaction::{
 use map_keys::register as register_map_keys;
 use map_modals::register as register_map_modals;
 use map_projection::DetailedMapProjection;
-pub(crate) use minimap::{bind_minimap, sync_minimap};
+use minimap::{MiniMap, bind_minimap, sync_minimap};
 use ocean_view::{OceanMapCanvas, bind_ocean_view};
 use overlays::{
     IMPROVEMENT_PICTURE_IDS, compose_strategic_improvements, compose_strategic_railways,
@@ -123,44 +124,52 @@ pub(super) struct StrategicMapSprites<'a> {
     pub(super) order_markers: &'a IndexedPicture,
 }
 
-pub(super) fn bind_strategic_base_terrain(
+/// Capital placement and orders share the detailed canvas, unit layer and minimap.
+/// The first Update projects the initial camera through the same path as a pan.
+pub(super) fn bind_map_layers(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
     assets: &mut RetailUiAssets,
     session: &GameSession,
     camera: &StrategicMapSession,
-    art: &StrategicTerrainArt,
-    sprites: &mut StrategicUnitSprites,
 ) -> Entity {
-    let state = &session.game;
-    let view_origin = camera.view.detailed_origin(state);
-    let selected_civilian = camera.selection.civilian();
+    commands.init_resource::<StrategicTerrainArt>();
+    commands.init_resource::<StrategicUnitSprites>();
     let map = tree.find(root, MAP_TAG);
-    let image = compose_strategic_map(
-        state,
-        view_origin,
-        selected_civilian,
-        art.sprites(),
-        assets.default_dib_palette(),
-    );
-    let image = assets.add_image(image);
     commands.entity(map).insert((
-        ImageNode::new(image),
         RelativeCursorPosition::default(),
         StrategicBaseTerrainCanvas,
     ));
-    units::bind_strategic_units(
-        commands,
-        map,
-        assets,
-        state,
-        view_origin,
-        camera.selection,
-        sprites,
-    );
+    units::bind_strategic_units(commands, map);
     bind_strategic_selection(commands, map, assets);
+    bind_minimap(
+        commands,
+        root,
+        tree,
+        assets,
+        session,
+        camera.view.detailed_origin(&session.game),
+    );
     map
+}
+
+pub(super) fn project_map_layers() -> ScheduleConfigs<ScheduleSystem> {
+    (
+        (sync_strategic_base_terrain, sync_strategic_units).run_if(
+            map_inputs_changed.or_eager(any_match_filter::<Added<StrategicBaseTerrainCanvas>>),
+        ),
+        sync_minimap.run_if(map_inputs_changed.or_eager(any_match_filter::<Changed<MiniMap>>)),
+    )
+        .into_configs()
+}
+
+// Nested conditions can run outside the owning screen, before a game is installed.
+fn map_inputs_changed(
+    map: Option<Res<StrategicMapSession>>,
+    session: Option<Res<GameSession>>,
+) -> bool {
+    map.is_some_and(|map| map.is_changed()) || session.is_some_and(|session| session.is_changed())
 }
 
 fn bind_strategic_selection(commands: &mut Commands, map: Entity, assets: &mut RetailUiAssets) {
@@ -219,12 +228,14 @@ impl StrategicTerrainArt {
 }
 
 fn sync_strategic_base_terrain(
+    mut commands: Commands,
+    screen: Res<State<AppState>>,
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     retail_assets: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
     art: Res<StrategicTerrainArt>,
-    maps: Query<(&ImageNode, Ref<StrategicBaseTerrainCanvas>)>,
+    canvas: Single<(Entity, Ref<StrategicBaseTerrainCanvas>, Option<&ImageNode>)>,
     mut last_view: Local<Option<(TileId, Option<CivilianUnitId>)>>,
 ) {
     let StrategicView::Detailed { origin } = map.view else {
@@ -232,27 +243,34 @@ fn sync_strategic_base_terrain(
         return;
     };
     // Army and fleet selection only affect the overlaid units.
+    let (entity, canvas, image) = canvas.into_inner();
     let view = (origin, map.selection.civilian());
-    if last_view.replace(view) == Some(view) && !session.is_changed() {
+    if last_view.replace(view) == Some(view) && !session.is_changed() && !canvas.is_added() {
         return;
     }
-    for (image_node, canvas) in &maps {
-        if canvas.is_added()
-            && !session.is_changed_after(canvas.added())
-            && !map.is_changed_after(canvas.added())
-        {
-            continue;
-        }
-        if let Some(mut image) = images.get_mut(&image_node.image) {
-            *image = compose_strategic_map(
-                &session.game,
-                origin,
-                map.selection.civilian(),
-                art.sprites(),
-                retail_assets.default_dib_palette(),
-            );
-        }
-    }
+    let picture = if *screen.get() == AppState::CitySite {
+        compose_strategic_map_picture_with_city_overlay(
+            &session.game,
+            origin,
+            None,
+            false,
+            art.sprites(),
+        )
+    } else {
+        compose_strategic_map_picture(
+            &session.game,
+            origin,
+            map.selection.civilian(),
+            art.sprites(),
+        )
+    };
+    draw_map_image(
+        &mut commands,
+        &mut images,
+        entity,
+        image,
+        picture.to_image(retail_assets.default_dib_palette()),
+    );
 }
 
 fn sync_strategic_selection(
@@ -311,16 +329,6 @@ fn river_mask_picture_id(mask: usize) -> PictureId {
         30..=35 => PictureId::new(10_080).offset((mask - 30) as i16),
         _ => panic!("strategic river mask {mask} is out of range"),
     }
-}
-
-fn compose_strategic_map(
-    state: &GameState,
-    view_origin: TileId,
-    selected_civilian: Option<CivilianUnitId>,
-    sprites: StrategicMapSprites<'_>,
-    palette: &DibPalette,
-) -> Image {
-    compose_strategic_map_picture(state, view_origin, selected_civilian, sprites).to_image(palette)
 }
 
 pub(super) fn empty_selection() -> IndexedPicture {
@@ -391,16 +399,6 @@ fn compose_strategic_map_picture_with_city_overlay(
         picture.copy_at(&tile_picture, projected.origin);
     }
     picture
-}
-
-pub(super) fn compose_city_site_terrain(
-    state: &GameState,
-    view_origin: TileId,
-    art: &StrategicTerrainArt,
-    palette: &DibPalette,
-) -> Image {
-    compose_strategic_map_picture_with_city_overlay(state, view_origin, None, false, art.sprites())
-        .to_image(palette)
 }
 
 pub(super) fn draw_city_site_selection(

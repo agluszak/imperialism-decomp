@@ -27,9 +27,9 @@ impl GameState {
         }
     }
 
-    pub(super) fn process_one_queued_war(&mut self) -> DiplomacyPhaseResult {
+    pub(super) fn process_one_queued_war(&mut self) -> TurnContinuation {
         let Some(pair) = self.pending.war_transitions.first().copied() else {
-            return DiplomacyPhaseResult::Resolved;
+            return TurnContinuation::None;
         };
         self.pending.war_transitions.remove(0);
         if !self.at_war(pair.first, pair.second) {
@@ -69,7 +69,7 @@ impl GameState {
         first: NationId,
         second: NationId,
         start: u8,
-    ) -> DiplomacyPhaseResult {
+    ) -> TurnContinuation {
         if MajorNationId::from_nation(second).is_none() {
             if start == 0
                 && self.is_independent(second)
@@ -81,19 +81,17 @@ impl GameState {
                     DiplomacyWarJoinKind::DefendMinor
                 };
                 if self.nations.majors[&favorite].auto.is_none() {
-                    return DiplomacyPhaseResult::WarJoin(DiplomacyWarJoinPrompt {
+                    return TurnContinuation::DiplomacyWarJoin(DiplomacyWarJoinPrompt {
                         nation: favorite,
                         target: second,
                         source: first,
                         kind,
-                        pair_first: first,
-                        pair_second: second,
                         cursor: 1,
                     });
                 }
                 self.ai_handle_minor_war(favorite, second, first);
             }
-            return DiplomacyPhaseResult::Resolved;
+            return TurnContinuation::None;
         }
 
         let mut cursor = start;
@@ -107,13 +105,11 @@ impl GameState {
                 continue;
             }
             if self.nations.majors[&other].auto.is_none() {
-                return DiplomacyPhaseResult::WarJoin(DiplomacyWarJoinPrompt {
+                return TurnContinuation::DiplomacyWarJoin(DiplomacyWarJoinPrompt {
                     nation: other,
                     target: second,
                     source: first,
                     kind: DiplomacyWarJoinKind::JoinTargetAlly,
-                    pair_first: first,
-                    pair_second: second,
                     cursor,
                 });
             }
@@ -129,19 +125,17 @@ impl GameState {
                 continue;
             }
             if self.nations.majors[&other].auto.is_none() {
-                return DiplomacyPhaseResult::WarJoin(DiplomacyWarJoinPrompt {
+                return TurnContinuation::DiplomacyWarJoin(DiplomacyWarJoinPrompt {
                     nation: other,
                     target: second,
                     source: first,
                     kind: DiplomacyWarJoinKind::JoinSourceAlly,
-                    pair_first: first,
-                    pair_second: second,
                     cursor,
                 });
             }
             self.ai_handle_role_swap(other, second, first, true);
         }
-        DiplomacyPhaseResult::Resolved
+        TurnContinuation::None
     }
 
     pub(super) fn apply_war_join_decision(&mut self, prompt: DiplomacyWarJoinPrompt, accept: bool) {

@@ -609,12 +609,19 @@ impl GameState {
     }
 
     fn complete_army_battle(&mut self) -> TurnStop {
-        let TurnContinuation::LandBattle(continuation) = &mut self.continuation else {
-            unreachable!("only a pending land battle can finish");
-        };
-        let battle = continuation.army_battle.take().expect("finished battle");
-        battle.inner.commit_outcome(self);
-        self.resume_after_land_battle()
+        let mut continuation = self.take_land_battle_continuation();
+        let battle = continuation
+            .army_battle
+            .as_deref()
+            .expect("finished battle");
+        let attacker_won = battle.inner.outcome == BattleOutcome::AttackerWon;
+        let destroyed = battle.inner.apply_changes(self);
+        // The report includes casualties. The next stack must not encounter them.
+        self.resolve_land_battle(&mut continuation, attacker_won);
+        if !destroyed.is_empty() {
+            self.remove_military_units_where(|id, _| destroyed.contains(&id));
+        }
+        self.resume_after_land_battle(continuation)
     }
 
     pub fn army_battle(&self) -> Option<&ArmyBattle> {
@@ -882,15 +889,6 @@ impl Battle {
             winner: self.sides[winning_side].nation,
             attacker_losses: losses[BattleSide::Attacker],
             defender_losses: losses[BattleSide::Defender],
-        }
-    }
-
-    fn commit_outcome(&self, state: &mut GameState) {
-        let attacker_won = self.outcome == BattleOutcome::AttackerWon;
-        let destroyed = self.apply_changes(state);
-        state.resolve_land_battle(attacker_won);
-        if !destroyed.is_empty() {
-            state.remove_military_units_where(|id, _| destroyed.contains(&id));
         }
     }
 
