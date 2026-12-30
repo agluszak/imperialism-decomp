@@ -19,7 +19,7 @@ use bevy::ui::{Checked, InteractionDisabled};
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use imperialism_core::{ManagementScreen, StrategicSelection};
-use imperialism_formats::{FourCc, SoundId, TRADE, fourcc};
+use imperialism_formats::{SoundId, TRADE, fourcc};
 
 #[derive(Component)]
 pub(crate) struct GameStatusView {
@@ -94,6 +94,10 @@ pub(crate) fn bind_game_status_display(
     };
     let date = bind(fourcc!("seas"), -2);
     let treasury = bind(fourcc!("trea"), 1);
+    commands.entity(date).insert(date_help(assets));
+    commands
+        .entity(treasury)
+        .insert(HoverHelpText(assets.get_string(0x2730, 9)));
     commands
         .entity(root)
         .insert(GameStatusView { date, treasury });
@@ -125,6 +129,14 @@ fn render_game_status(
     }
 }
 
+fn date_help(assets: &RetailAssetsResource) -> HoverHelpText {
+    HoverHelpText(format!(
+        "{}, {}",
+        assets.get_string(0x2730, 0x12),
+        assets.get_string(0x2730, 8)
+    ))
+}
+
 fn sync_status_date_hover(
     map: Res<StrategicMapSession>,
     assets: Res<RetailAssetsResource>,
@@ -138,15 +150,11 @@ fn sync_status_date_hover(
     }
     *last_army = army;
     let help = if army {
-        assets.get_string(0x2732, 0x11)
+        HoverHelpText(assets.get_string(0x2732, 0x11))
     } else {
-        format!(
-            "{}, {}",
-            assets.get_string(0x2730, 0x12),
-            assets.get_string(0x2730, 8)
-        )
+        date_help(&assets)
     };
-    commands.entity(view.date).insert(HoverHelpText(help));
+    commands.entity(view.date).insert(help);
 }
 
 /// Bound once to controls on the active game screen. Mandatory diplomacy
@@ -250,22 +258,73 @@ fn open_management_screen(
     }
 }
 
+// TToolBarCluster::AddInfoBehaviors gives each screen a different exit hint.
 pub(crate) fn bind_native_game_screen_nav(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
-    toolbar_tag: FourCc,
-    leave_toolbar_tag: Option<FourCc>,
-    query_floater: bool,
+    assets: &RetailAssetsResource,
     current: AppState,
 ) {
-    let query = query_floater.then(|| bind_query_floater_control(commands, root, tree));
+    let help = |index| assets.get_string(0x2730, index);
+    let query = if current == AppState::TechnologyStore {
+        // The store opens technology help directly.
+        tree.find(root, fourcc!("quer"))
+    } else {
+        bind_query_floater_control(commands, root, tree)
+    };
+    commands.entity(query).insert(HoverHelpText(help(2)));
+    let toolbar_tag = if current == AppState::StrategicMap {
+        fourcc!("tool")
+    } else {
+        fourcc!("topB")
+    };
     let toolbar = tree.find(root, toolbar_tag);
-    for (tag, destination) in [
-        (TRADE, AppState::Trade),
-        (fourcc!("tran"), AppState::Transport),
-        (fourcc!("city"), AppState::City),
-        (fourcc!("dipl"), AppState::Diplomacy),
+    bind_management_buttons(commands, toolbar, tree, current, help);
+
+    let (leave_toolbar_tag, exit_hint) = match current {
+        AppState::StrategicMap => {
+            let flag = tree.find(root, fourcc!("Flag"));
+            commands.entity(flag).insert(HoverHelpText(help(0)));
+            flag_menu::bind_open_control(commands, flag);
+            commands
+                .entity(root)
+                .insert(GameNavigation::Map { flag, query });
+            return;
+        }
+        AppState::City => (fourcc!("tool"), 0xe),
+        AppState::Diplomacy => (fourcc!("too3"), 0xf),
+        AppState::Trade => (fourcc!("tool"), 0x10),
+        AppState::Transport | AppState::TechnologyStore => (fourcc!("tool"), 0xc),
+        _ => unreachable!("only the map and management screens bind screen navigation"),
+    };
+    let toolbar = tree.find(root, leave_toolbar_tag);
+    let leave = tree.find(toolbar, fourcc!("end "));
+    commands
+        .entity(root)
+        .insert(GameNavigation::Management { end: leave });
+    let return_to_map = |_: On<Activate>, mut next: ResMut<NextState<AppState>>| {
+        next.set(AppState::StrategicMap);
+    };
+    commands
+        .entity(leave)
+        .insert(HoverHelpText(help(exit_hint)))
+        .remove::<InteractionDisabled>()
+        .observe(return_to_map.run_if(screen_accepts_input()));
+}
+
+fn bind_management_buttons(
+    commands: &mut Commands,
+    toolbar: Entity,
+    tree: &RetailTree,
+    current: AppState,
+    help: impl Fn(u16) -> String,
+) {
+    for (tag, destination, hint) in [
+        (TRADE, AppState::Trade, 0x13),
+        (fourcc!("tran"), AppState::Transport, 0x16),
+        (fourcc!("city"), AppState::City, 0x15),
+        (fourcc!("dipl"), AppState::Diplomacy, 0x14),
     ] {
         let entity = tree.find(toolbar, tag);
         if destination == current {
@@ -274,29 +333,11 @@ pub(crate) fn bind_native_game_screen_nav(
                 .insert((Checked, InteractionDisabled));
             continue;
         }
-        commands.entity(entity).remove::<Checked>();
+        commands
+            .entity(entity)
+            .insert(HoverHelpText(help(hint)))
+            .remove::<Checked>();
         bind_management_control(commands, entity, destination);
-    }
-    if let Some(leave_toolbar_tag) = leave_toolbar_tag {
-        let toolbar = tree.find(root, leave_toolbar_tag);
-        let leave = tree.find(toolbar, fourcc!("end "));
-        commands
-            .entity(root)
-            .insert(GameNavigation::Management { end: leave });
-        let return_to_map = |_: On<Activate>, mut next: ResMut<NextState<AppState>>| {
-            next.set(AppState::StrategicMap);
-        };
-        commands
-            .entity(leave)
-            .remove::<InteractionDisabled>()
-            .observe(return_to_map.run_if(screen_accepts_input()));
-    } else if current == AppState::StrategicMap {
-        let flag = tree.find(root, fourcc!("Flag"));
-        flag_menu::bind_open_control(commands, flag);
-        commands.entity(root).insert(GameNavigation::Map {
-            flag,
-            query: query.expect("the strategic map has a query floater"),
-        });
     }
 }
 
@@ -375,15 +416,10 @@ mod tests {
             root: Single<Entity, Added<TestNavRoot>>,
             tree: RetailTree,
         ) {
-            bind_native_game_screen_nav(
-                &mut commands,
-                *root,
-                &tree,
-                fourcc!("topB"),
-                None,
-                false,
-                AppState::City,
-            );
+            let toolbar = tree.find(*root, fourcc!("topB"));
+            bind_management_buttons(&mut commands, toolbar, &tree, AppState::City, |index| {
+                index.to_string()
+            });
         }
 
         let mut app = App::new();
@@ -403,14 +439,20 @@ mod tests {
         let mut checked = Vec::new();
         let mut enabled = Vec::new();
         let nav_tags = [TRADE, fourcc!("tran"), fourcc!("city"), fourcc!("dipl")];
-        for (tag, has_checked, disabled) in app
+        for (tag, has_checked, disabled, hint) in app
             .world_mut()
-            .query::<(&RetailTag, Has<Checked>, Has<InteractionDisabled>)>()
+            .query::<(
+                &RetailTag,
+                Has<Checked>,
+                Has<InteractionDisabled>,
+                Option<&HoverHelpText>,
+            )>()
             .iter(app.world())
         {
             if !nav_tags.contains(&tag.0) {
                 continue;
             }
+            assert_eq!(hint.is_some(), !disabled);
             if has_checked {
                 checked.push(tag.0);
             }
