@@ -6,9 +6,11 @@
 #include "game/city_ui/TCityInteriorMinister.h"
 #include "game/globals/nation_globals.h"
 #include "game/globals/shared_globals.h"
+#include "game/globals/trade_ui_globals.h"
 #include "game/nation/TForeignMinister.h"
 #include "game/nation/TGreatPower.h"
 #include "game/ui_screens/TSimMgr.h"
+#include "game/ui_widgets/TTradeMgr.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -59,6 +61,26 @@ protected:
       srand(1053939610);
       minister->ChooseAndMarkNextCityProductionCommand();
       RT_REQUIRE_EQ(22565, rand());
+    }
+
+    {
+      // Nation 1 has Bill as foreign minister. With two free cargo slots, the first
+      // timber offer can use both, but a one-unit deal leaves no quota for a second.
+      TGreatPower* buyer = g_apNationStates[1];
+      TForeignMinister* minister = buyer->foreignMinister;
+      RT_REQUIRE_NOT_NULL(minister);
+      RT_REQUIRE_NOT_NULL(g_apSecondaryNationStateSlots[17]);
+      RT_REQUIRE_NOT_NULL(g_apSecondaryNationStateSlots[19]);
+      g_pTradeMgr->UpdatePrice(kResourceCoal, 105);
+      g_pTradeMgr->UpdatePrice(kResourceIron, 105);
+      buyer->availableMerchantCapacity = 2;
+      minister->purchasePriorityByResource[kResourceTimber] = 0;
+      minister->tradePartnerEnabled[kResourceTimber] = 1;
+      short before = buyer->purchasedItemsByResource[kResourceTimber];
+      minister->ReplyToTradeOffer(17, 1, 101, kResourceTimber);
+      RT_REQUIRE_EQ(before + 1, buyer->purchasedItemsByResource[kResourceTimber]);
+      minister->ReplyToTradeOffer(19, 11, 101, kResourceTimber);
+      RT_REQUIRE_EQ(before + 1, buyer->purchasedItemsByResource[kResourceTimber]);
     }
 
     RT_PASS();
