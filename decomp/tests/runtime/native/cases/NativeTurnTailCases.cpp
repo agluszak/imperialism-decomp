@@ -1,6 +1,7 @@
 #include "NativeCases.h"
 #include "JsonArray.h"
 #include "JsonObject.h"
+#include "screens/ModalScreen.h"
 
 #include "game/city/TCity.h"
 #include "game/civilian_domain_types.h"
@@ -17,6 +18,7 @@
 #include "game/nation/TMinor.h"
 #include "game/nation/TTurnStartEvent.h"
 #include "game/navy/TShip.h"
+#include "game/resource_domain_types.h"
 #include "game/ui_core/THelpMgr.h"
 #include "game/ui_screens/TSimMgr.h"
 
@@ -48,25 +50,35 @@ RuntimeActionResult RunProductionTurnState(NativeTransition& transition,
   return transition.Finish();
 }
 
-} // namespace
-
-RuntimeActionResult RunGreatPowerPressureHumanDebt(NativeTransition& transition) {
+RuntimeActionResult CheckHumanDebt(NativeTransition& transition, signed char pressure,
+                                   int messageCount) {
   TGreatPower* nation = ActiveNation();
   if (nation == 0 || g_pSimMgr == 0) {
     return RuntimeActionResult::Failure("great-power pressure state is unavailable");
   }
 
   g_pSimMgr->difficultyLevel = kDifficultyEasy;
-  nation->treasuryValue = -100;
+  nation->treasuryValue = pressure == 0 ? -100 : -10000;
   nation->diplomacyBudgetBase = 50000;
   nation->escalationCounter = 10;
-  nation->pressureCounter = 0;
+  nation->pressureCounter = pressure;
+  if (pressure == 4) {
+    nation->city->stockByType[kResourceHardware] = 3;
+    nation->city->stockByType[kResourceFurniture] = 1;
+    nation->city->VerifyStocks();
+  }
 
   RuntimeActionResult started = transition.Begin(JsonNullValue());
   if (!started.Succeeded()) {
     return started;
   }
 
+  for (int message = 0; message < messageCount; ++message) {
+    RuntimeActionResult armed = ModalScreen::PreArmOkay();
+    if (!armed.Succeeded()) {
+      return armed;
+    }
+  }
   char lost = 0;
   for (int nationSlot = 6; nationSlot >= 0; --nationSlot) {
     TGreatPower* slotNation = g_apNationStates[nationSlot];
@@ -78,6 +90,21 @@ RuntimeActionResult RunGreatPowerPressureHumanDebt(NativeTransition& transition)
     }
   }
   return transition.Finish(lost != 0);
+}
+
+} // namespace
+
+RuntimeActionResult RunGreatPowerPressureHumanDebt(NativeTransition& transition) {
+  return CheckHumanDebt(transition, 0, 0);
+}
+
+RuntimeActionResult RunGreatPowerPressureForcedSale(NativeTransition& transition) {
+  // Acknowledge the warning, then the itemized report of goods sold.
+  return CheckHumanDebt(transition, 4, 2);
+}
+
+RuntimeActionResult RunGreatPowerPressureBankruptcy(NativeTransition& transition) {
+  return CheckHumanDebt(transition, 5, 1);
 }
 
 RuntimeActionResult RunGreatPowerPressureAiNoop(NativeTransition& transition) {

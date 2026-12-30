@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -156,6 +157,24 @@ class RuntimeSessionTests(unittest.TestCase):
         # Exercise locking without queuing synthetic GDB sessions behind a real game.
         self.enterContext(patch("tools.runtime.wine.BUILD_DIR", self.root))
 
+    def test_only_isolated_virtual_sessions_can_run_in_parallel(self) -> None:
+        for opt_in, output, display, gdb, parallel in (
+            ("1", str(self.run_dir), "virtual", False, True),
+            ("", str(self.run_dir), "virtual", False, False),
+            ("1", "", "virtual", False, False),
+            ("1", str(self.run_dir), "host", False, False),
+            ("1", str(self.run_dir), "virtual", True, False),
+        ):
+            with (
+                self.subTest(opt_in=opt_in, output=output, display=display, gdb=gdb),
+                patch.dict(os.environ, IMPERIALISM_RUNTIME_PARALLEL=opt_in,
+                           IMPERIALISM_RUNTIME_RESULT_DIR=output, IMPERIALISM_RUNTIME_DISPLAY=display),
+                patch("tools.runtime.session.wine_run_lock") as lock,
+                patch("tools.runtime.session._execute_run"),
+            ):
+                execute_run(RunConfig("boot_managers", self.run_dir, 1, 30, use_gdb=gdb))
+                lock.assert_called_once_with(parallel=parallel)
+
     def _run(
         self, session_factory: type, timeout: float = 30.0, native_case: str | None = None
     ) -> HostResult:
@@ -188,7 +207,6 @@ class RuntimeSessionTests(unittest.TestCase):
 
         dependencies = SessionDependencies(
             executable_provider=lambda: self.root / "Imperialism.exe",
-            prefix_provider=lambda: self.root / "prefix",
             environment_builder=lambda _prefix: {},
             display_factory=lambda _environment, _log: nullcontext(),
             sandbox_factory=lambda _run_dir, _executable, _fixture: (

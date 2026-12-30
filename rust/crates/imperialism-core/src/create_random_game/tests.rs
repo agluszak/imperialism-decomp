@@ -1,15 +1,5 @@
 use super::*;
-
-fn initial_seed_one_preview() -> RandomSetupPreview {
-    let mut sea_zone_marker_crt = RetailCrtRng::from_state(1);
-    let _ = sea_zone_marker_crt.next_rand();
-    generate_random_setup_preview_with_clock_seed(
-        b"Woopnist",
-        MapTopology::Wrapping,
-        1,
-        sea_zone_marker_crt,
-    )
-}
+use crate::test_support::normal_start;
 
 #[test]
 fn ocean_fallback_uses_language_pack_grammar_only_for_generated_names() {
@@ -44,23 +34,27 @@ fn city_yields_count_unique_resources_and_apply_gate_override_only_after_develop
     tile.owner_nation = owner;
     tile.edge_resources = [Some(Cotton), Some(Cotton)];
     tile.development.surface = DevelopmentLevel::new(1);
-    tile.development.extractive = DevelopmentLevel::new(2);
+    tile.development.extractive = DevelopmentLevel::ZERO;
     tile.gate = 0;
     let yields = calculate_city_resources(&game.map, home, nation, &university);
     assert_eq!(yields[Cotton], 2);
 
     game.map[home].edge_resources = [Some(Cotton), Some(Coal)];
+    game.map[home].development.extractive = DevelopmentLevel::new(2);
+    // Packed 0x21 indexes the second Fabric column for cotton. The gate
+    // must not substitute a university yield when that lookup returns zero.
     let yields = calculate_city_resources(&game.map, home, nation, &university);
-    assert_eq!(yields[Cotton], 2);
+    assert_eq!(yields[Cotton], 0);
     assert_eq!(yields[Coal], 4);
 
     game.map[home].gate = 6;
     let yields = calculate_city_resources(&game.map, home, nation, &university);
-    assert_eq!(yields[Cotton], 3);
+    assert_eq!(yields[Cotton], 0);
     assert_eq!(yields[Coal], 6);
 
     game.map[home].development.extractive = DevelopmentLevel::ZERO;
     let yields = calculate_city_resources(&game.map, home, nation, &university);
+    assert_eq!(yields[Cotton], 3);
     assert_eq!(yields[Coal], 0);
 }
 
@@ -303,18 +297,6 @@ fn minor_home_garrison_preserves_the_base_state_and_marks_the_capital() {
         world[tile].flags,
         TileFlags::MINOR_HOME_STATE | TileFlags::PROVINCE_CAPITAL_FORTIFICATION
     );
-}
-
-fn normal_start() -> GameState {
-    create_random_game(
-        &initial_seed_one_preview(),
-        MajorNationId::new(6),
-        Difficulty::Normal,
-        "Testland",
-        true,
-        1,
-        &crate::test_support::random_game_names(),
-    )
 }
 
 #[test]

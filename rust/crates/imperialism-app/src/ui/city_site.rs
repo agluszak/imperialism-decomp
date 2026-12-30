@@ -436,11 +436,9 @@ mod tests {
             app.world().get::<Visibility>(overlay),
             Some(&Visibility::Inherited)
         );
-        assert!(
-            pixels(app.world(), overlay)
-                .chunks_exact(4)
-                .any(|pixel| pixel[3] != 0)
-        );
+        let overlay_pixels = pixels(app.world(), overlay);
+        let (rgba, _) = overlay_pixels.as_chunks::<4>();
+        assert!(rgba.iter().any(|pixel| pixel[3] != 0));
         assert_eq!(pixels(app.world(), canvas), terrain);
 
         let last_draw = app.world().resource_ref::<Assets<Image>>().last_changed();

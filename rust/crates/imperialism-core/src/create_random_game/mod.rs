@@ -270,6 +270,7 @@ pub fn create_scenario_game(
     human_nation: MajorNationId,
     difficulty: Difficulty,
     runtime_seed: u32,
+    nation_names: &NationTable<String>,
 ) -> GameState {
     world.map_data_ready = true;
 
@@ -288,13 +289,18 @@ pub fn create_scenario_game(
                         nation == human_nation,
                         foreign_ministers[nation],
                         owned,
-                        String::new(),
+                        nation_names[nation.nation()].clone(),
                     ),
                 )
             })
             .collect::<IndexMap<_, _>>(),
         MinorNationId::all()
-            .map(|nation| (nation, minor_nation(nation, String::new())))
+            .map(|nation| {
+                (
+                    nation,
+                    minor_nation(nation, nation_names[nation.nation()].clone()),
+                )
+            })
             .collect::<IndexMap<_, _>>(),
     );
     for province in ProvinceId::all() {
@@ -332,15 +338,6 @@ pub fn create_scenario_game(
     let mut crt_rand = RetailCrtRng::from_state(runtime_seed);
     let diplomacy = DiplomacyState::for_random_start(human_nation, difficulty, &mut crt_rand);
     let technology = TechnologyState::for_random_start(runtime_seed);
-    let mut mission_queues: MajorNationTable<Vec<MissionState>> =
-        MajorNationTable::from_fn(|_| Vec::new());
-    initialize_ai_targets(&mut nations, &mission_queues, zones.len());
-    let mut object_ids = ObjectIdAllocator::default();
-    let missions = flatten_mission_queues(&mut mission_queues)
-        .into_iter()
-        .map(|mission| (object_ids.mission(), mission))
-        .collect();
-
     let mut state = GameState {
         turn: TurnState {
             scenario_map: Some(scenario),
@@ -378,11 +375,11 @@ pub fn create_scenario_game(
         nations,
         military_units: IndexMap::new(),
         civilian_units: IndexMap::new(),
-        object_ids,
+        object_ids: ObjectIdAllocator::default(),
         ships: IndexMap::new(),
         admirals: IndexMap::new(),
         task_forces: IndexMap::new(),
-        missions,
+        missions: IndexMap::new(),
         news: NewsState::default(),
         pending: PendingWorkState::default(),
         battle_reports: Vec::new(),
@@ -401,6 +398,29 @@ pub fn create_scenario_game(
         }
     }
 
+    // TSimMgr::CreateGreatPower queues defense missions before the script
+    // creates armies. ReassessMissions later assigns militia to those missions.
+    let provinces = state.map.provinces.as_array();
+    let capitals = provinces.each_ref().map(ProvinceState::city_tile);
+    let adjacency = provinces
+        .each_ref()
+        .map(|province| province.adjacency().to_vec());
+    let mut queues = MajorNationTable::from_fn(|nation| {
+        if nation == human_nation {
+            return Vec::new();
+        }
+        queue_map_action_missions_for_port_zone_candidates(
+            &state.map,
+            &capitals,
+            &adjacency,
+            &state.ocean,
+            nation,
+        )
+    });
+    initialize_ai_targets(&mut state.nations, &queues, state.ocean.zones.len());
+    for mission in flatten_mission_queues(&mut queues) {
+        state.missions.insert(state.object_ids.mission(), mission);
+    }
     state.apply_scenario_script(instructions);
     state
 }

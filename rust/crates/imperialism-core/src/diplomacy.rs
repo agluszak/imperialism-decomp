@@ -590,12 +590,14 @@ impl GameState {
         }
     }
 
-    /// Toggles one of the seven recovered player trade-policy choices.
-    pub fn toggle_player_trade_policy(
+    /// TDiplomacyMapView::DoMouseCommand validates the selected row even
+    /// when the player asks for the least subsidy that wins a minor's trade.
+    pub fn apply_player_trade_policy(
         &mut self,
         source: MajorNationId,
         target: NationId,
         policy: TradePolicyScore,
+        seek_favorite: bool,
     ) -> PlayerDiplomacyOrderResult {
         assert!(
             self.nations.majors[&source].economy.diplomacy_eligible,
@@ -615,6 +617,19 @@ impl GameState {
         };
         if let Err(rejection) = self.validate_player_diplomacy_action(source, target, action) {
             return PlayerDiplomacyOrderResult::Rejected(rejection);
+        }
+
+        if seek_favorite && let Some(minor) = MinorNationId::try_new(target.get()) {
+            self.set_trade_policy(source, target, TradePolicyScore::NEUTRAL);
+            for subsidy in TradePolicyScore::PLAYER_CHOICES {
+                if subsidy == TradePolicyScore::BOYCOTT
+                    || self.favorite_trade_partner(minor) == Some(source)
+                {
+                    break;
+                }
+                self.set_trade_policy(source, target, subsidy);
+            }
+            return PlayerDiplomacyOrderResult::Applied;
         }
 
         let current = self.nations.majors[&source].common.trade_policy_by_nation[target];
@@ -912,6 +927,50 @@ impl GameState {
         major.common.treasury -= cost;
         major.economy.diplomacy_policy_by_nation[target] = Some(policy);
         Ok(())
+    }
+
+    /// Exports shown on the diplomacy map's trade key. TInfoPanelView::SetInfoCountry
+    /// uses the third market offer table for major nations and resource abundance
+    /// for minors. TMapKey suppresses the icons for nations in anarchy.
+    pub fn diplomacy_exports(&self, nation: NationId) -> [Option<ResourceKind>; 4] {
+        let mut exports = [None; 4];
+        if matches!(
+            self.nations.country_status(nation),
+            None | Some(CountryStatus::ProtectorateOf(_))
+        ) {
+            return exports;
+        }
+        if MajorNationId::from_nation(nation).is_some() {
+            use TradeCommodity::{Arms, Clothing, Furniture, Hardware};
+            let goods = [Clothing, Furniture, Hardware, Arms]
+                .into_iter()
+                .filter(|&good| self.market.rows[good].maximum_offer_by_nation[nation] != 0);
+            for (slot, good) in exports.iter_mut().zip(goods) {
+                *slot = Some(good.resource());
+            }
+        } else {
+            use ResourceKind::{Coal, Cotton, Horses, Iron, Oil, Timber, Wool};
+            let minor = self
+                .nations
+                .minor(MinorNationId::new(nation.get()))
+                .expect("present minor");
+            let mut counts = minor.trade.independent_resource_counts;
+            if !self.technology.advanced_production_unlocked() {
+                counts[Oil] = 0;
+            }
+            // Retail swaps on each strictly larger count. A stable sort would
+            // produce different results for tied resources after a swap.
+            let mut goods = [Cotton, Wool, Timber, Coal, Iron, Horses, Oil];
+            for (i, slot) in exports.iter_mut().enumerate() {
+                for j in i + 1..goods.len() {
+                    if counts[goods[j]] > counts[goods[i]] {
+                        goods.swap(i, j);
+                    }
+                }
+                *slot = (counts[goods[i]] > 0).then_some(goods[i]);
+            }
+        }
+        exports
     }
 
     /// Retail nation information panel military classification.

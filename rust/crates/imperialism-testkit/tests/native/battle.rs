@@ -75,7 +75,14 @@ fn enter_battle(state: &mut GameState) {
         .do_combat_moves()
         .expect("hostile stack creates a battle");
     state.enter_land_battle(continuation);
-    differential::auto_deploy_army_battle(state);
+    state.ensure_army_battle();
+    assert_eq!(
+        state
+            .apply_army_control(ArmyBattleControl::Auto)
+            .unwrap()
+            .completion,
+        None
+    );
 }
 
 fn snapshot(state: &GameState) -> differential::ArmyBattleSnapshot {
@@ -171,6 +178,19 @@ oracle!(
                     1 => move_unit(state, target),
                     2 => {
                         let target = TacticalHex::from_index(target).unwrap();
+                        // The native script picks its target by GetTileCursor.
+                        let cursor = if name == "interactive_army_battle_melee" {
+                            HoverAction::Melee
+                        } else {
+                            HoverAction::Attack
+                        };
+                        assert_eq!(
+                            state
+                                .army_battle()
+                                .unwrap()
+                                .hover_action(target, state.turn().active_nation),
+                            cursor
+                        );
                         let action =
                             differential::army_action_before_commit(state, target).unwrap();
                         assert!(matches!(action, ArmyAction::Attack { .. }));

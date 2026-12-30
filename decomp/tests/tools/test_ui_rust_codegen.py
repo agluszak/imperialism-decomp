@@ -50,7 +50,7 @@ class UiRustCodegenTests(unittest.TestCase):
             "geometry": [44, 19, 70, 25], "family": {"text": {"point_size": 10, "flags": 2}},
         }
         evidence = {
-            "overrides": {}, "text_patches": {}, "slider_patches": {},
+            "overrides": {}, "property_patches": {}, "slider_patches": {},
             "child_patches": _patches_by_view([patch]),
         }
         flat = {}

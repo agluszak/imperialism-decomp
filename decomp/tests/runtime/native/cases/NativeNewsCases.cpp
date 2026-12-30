@@ -244,6 +244,9 @@ RuntimeActionResult RunConsecutiveTurnSequence(NativeTransition& transition) {
   JsonArray rngStates;
   JsonArray economicTurns;
   for (int turn = 0; turn < 12; ++turn) {
+    // A fifth idle audio poll may select a track before the Deal Book and
+    // consume an extra rand(). Keep the deliberate map-entry draw below.
+    g_randomAudioCuePollCounter = 0;
     int stepCount = 0;
     while (g_pSimMgr->turnStateCode != kGamePhaseCouncil && stepCount < 32) {
       g_pSimMgr->AdvanceGlobalTurnStateMachine();

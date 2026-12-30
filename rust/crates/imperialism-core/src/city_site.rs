@@ -151,7 +151,7 @@ fn sustainable_food_population(yields: &ResourceTable<i16>) -> (i16, i16) {
     (total_food, sustainable_population)
 }
 
-/// Tile marking from `TMapMgr::PlaceCity` that fits the current [`TileState`] fields.
+/// Tile marking from `TMapMgr::PlaceCity` that fits the current [`crate::TileState`] fields.
 pub fn place_city(world: &mut MapMgr, tile: TileId, owner_nation: TileOwnerTag) {
     world[tile].flags = TileFlags::PLACED_CITY_STATE;
     flood_fill_region_marker(world, tile, owner_nation);
@@ -230,18 +230,8 @@ fn flood_fill_region_marker(world: &mut MapMgr, tile: TileId, owner_nation: Tile
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{normal_start, random_start};
     use crate::*;
-
-    fn initial_seed_one_preview() -> crate::RandomSetupPreview {
-        let mut sea_zone_marker_crt = RetailCrtRng::from_state(1);
-        let _ = sea_zone_marker_crt.next_rand();
-        generate_random_setup_preview_with_clock_seed(
-            b"Woopnist",
-            MapTopology::Wrapping,
-            1,
-            sea_zone_marker_crt,
-        )
-    }
 
     fn assert_opening_civilians(state: &GameState, nation: MajorNationId, count: usize) {
         let units: Vec<_> = state
@@ -273,22 +263,9 @@ mod tests {
         assert_eq!(trader, if count == 5 { 8 } else { 2 });
     }
 
-    fn normal_start() -> GameState {
-        let preview = initial_seed_one_preview();
-        create_random_game(
-            &preview,
-            MajorNationId::new(6),
-            Difficulty::Normal,
-            "Testland",
-            true,
-            1,
-            &crate::test_support::random_game_names(),
-        )
-    }
-
     #[test]
     fn name_capitals_targets_home_provinces_for_present_majors_and_minors() {
-        let mut state = normal_start();
+        let mut state = normal_start().clone();
         state.set_game_data(GameData::default().with_capital_name_affixes("", " City"));
         state
             .nations
@@ -335,7 +312,7 @@ mod tests {
 
     #[test]
     fn confirm_capital_site_places_city_and_enters_technology_advances_phase() {
-        let mut state = normal_start();
+        let mut state = normal_start().clone();
         assert_eq!(state.turn.phase, crate::PhaseCode::CAPITAL_SELECTION);
         assert_eq!(
             state.nations.majors[&MajorNationId::new(6)]
@@ -451,16 +428,7 @@ mod tests {
 
     #[test]
     fn easy_path_binds_frog_city_without_selector() {
-        let preview = initial_seed_one_preview();
-        let mut state = create_random_game(
-            &preview,
-            MajorNationId::new(6),
-            Difficulty::Easy,
-            "Testland",
-            true,
-            1,
-            &crate::test_support::random_game_names(),
-        );
+        let mut state = random_start(Difficulty::Easy);
         let home = state.nations.majors[&MajorNationId::new(6)]
             .towns
             .keys()
@@ -510,17 +478,8 @@ mod tests {
     }
 
     #[test]
-    fn introductory_path_grants_five_human_civilians_and_centers_on_the_first() {
-        let preview = initial_seed_one_preview();
-        let mut state = create_random_game(
-            &preview,
-            MajorNationId::new(6),
-            Difficulty::Introductory,
-            "Testland",
-            true,
-            1,
-            &crate::test_support::random_game_names(),
-        );
+    fn introductory_path_grants_five_human_civilians_and_two_per_ai() {
+        let mut state = random_start(Difficulty::Introductory);
         enter_strategic_map_without_capital_selection(&mut state, MajorNationId::new(6));
         assert_opening_civilians(&state, MajorNationId::new(6), 5);
         for nation in MajorNationId::all() {

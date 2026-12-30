@@ -101,8 +101,8 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
   TMapMgr* mapState = g_pGlobalMapState;
   unsigned char homeFlags =
       static_cast<unsigned char>(mapState->terrainStateTable[nBuildingSlotId].activeFlags);
-  bool fortAllowed = static_cast<unsigned char>(((homeFlags >> 4) & 1) == 0);
-  bool railAllowed = static_cast<unsigned char>(((homeFlags >> 2) & 1) == 0);
+  bool depotAllowed = static_cast<unsigned char>(((homeFlags >> 4) & 1) == 0);
+  bool portAllowed = static_cast<unsigned char>(((homeFlags >> 2) & 1) == 0);
   bool productionAllowed = true;
 
   // Release + reload the three offscreen dialog strip surfaces.
@@ -143,7 +143,7 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
                                   mapState->hexNeighborWrapHorizontally);
 
   // A neighbour carrying transport flag 0x14 disables local production.
-  if (fortAllowed && railAllowed) {
+  if (depotAllowed && portAllowed) {
     for (int n = 0; n < 6; n++) {
       short nbr = neighborTiles[n];
       if (nbr != -1 && (mapState->terrainStateTable[nbr].activeFlags & 0x14) != 0) {
@@ -152,10 +152,10 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
     }
   }
 
-  short fortAccum[23] = {0};
+  short depotAccum[23] = {0};
   short portAccum[23] = {0};
 
-  if (fortAllowed && productionAllowed) {
+  if (depotAllowed && productionAllowed) {
     for (int i = 0; i < 7; i++) {
       short tile = (i == 6) ? nBuildingSlotId : neighborTiles[i];
       if (tile == -1) {
@@ -176,20 +176,20 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
         if (rt == -1) {
           continue;
         }
-        fortAccum[4 + rt] =
-            static_cast<short>(fortAccum[4 + rt] + mapState->GetResourceAmtAt(tile, edge));
+        depotAccum[rt] =
+            static_cast<short>(depotAccum[rt] + mapState->GetResourceAmtAt(tile, edge));
       }
       Province* p = &mapState->cityScoreTable[t->cityRecordIndex];
       if (p->cityTileIndex == tile) {
         for (int j = 0; j < 10; j++) {
-          fortAccum[7 + j] = static_cast<short>(fortAccum[7 + j] + p->resourceDevelopmentCounts[j]);
+          depotAccum[7 + j] = static_cast<short>(depotAccum[7 + j] + p->resourceDevelopmentCounts[j]);
         }
       }
     }
   }
 
-  // Rail census: count active-nation river/rail-capable tiles into portAccum[19].
-  if (railAllowed && productionAllowed) {
+  // Count fish from rivers and water tiles outside the connection map.
+  if (portAllowed && productionAllowed) {
     for (int i = 0; i < 7; i++) {
       short tile = (i == 6) ? nBuildingSlotId : neighborTiles[i];
       if (tile == -1) {
@@ -233,8 +233,8 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
     layoutY = 0x52;
   }
 
-  // Rail up/down button plus the accumulated fort-production TIconBar rows.
-  if (fortAllowed && productionAllowed) {
+  // Depot button and the additional output collected by the depot.
+  if (depotAllowed && productionAllowed) {
     TUpDownPictureButton* railBtn = new TUpDownPictureButton();
     int railOff[2] = {0x11, layoutY + 1};
     railBtn->IPicture(this, railOff, optionButtonSize, 5, 5, 0x1c2c);
@@ -252,19 +252,19 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
     layoutY += 0x2a;
 
     for (int i = 0; i < 23; i++) {
-      if (fortAccum[i] == 0) {
+      if (depotAccum[i] == 0) {
         continue;
       }
       TIconBar* iconRow = new TIconBar();
       int iconPos[2] = {0x54, layoutY};
       int iconSize[2] = {frameWidth - 0x60, 0x18};
-      iconRow->IIconBar(this, iconPos, iconSize, 5, 5, static_cast<short>(i + 0x2bc), fortAccum[i]);
+      iconRow->IIconBar(this, iconPos, iconSize, 5, 5, static_cast<short>(i + 0x2bc), depotAccum[i]);
       layoutY += 0x1c;
     }
   }
 
   // Port up/down button plus the accumulated port-availability TIconBar rows.
-  if (railAllowed && g_pGlobalMapState->CanBuildPortAtTile(nBuildingSlotId) && productionAllowed) {
+  if (portAllowed && g_pGlobalMapState->CanBuildPortAtTile(nBuildingSlotId) && productionAllowed) {
     TUpDownPictureButton* portBtn = new TUpDownPictureButton();
     int portOff[2] = {0x11, layoutY + 1};
     portBtn->IPicture(this, portOff, optionButtonSize, 5, 5, 0x1c2e);
@@ -322,4 +322,5 @@ void TEngineerDialog::StuffValues(short nBuildingSlotId) {
   if (behavior != 0) {
     behavior->defaultCommandCode = kControlTagCncl;
   }
+  delete[] influenceMap;
 }

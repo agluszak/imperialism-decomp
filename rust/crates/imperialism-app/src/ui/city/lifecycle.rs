@@ -9,6 +9,7 @@ pub(in crate::ui::city) fn on_city_canvas_click(
     click: On<PointerClick>,
     canvases: Query<(&RelativeCursorPosition, &CityCanvas)>,
     dialogs: Query<&CityBuildingDialog>,
+    mut audio: crate::media::RetailAudioAssets,
     mut session: ResMut<GameSession>,
     mut commands: Commands,
 ) {
@@ -27,6 +28,11 @@ pub(in crate::ui::city) fn on_city_canvas_click(
             open_city_construction_dialog(&mut commands, &mut session, slot);
         }
         Some(CityBuildingClick::Production) => {
+            // TCityProductionView::DoMouseCommand, g_cityBuildingSoundCueOffsets
+            const BUILDING_SOUND_OFFSETS: [u16; CityFacilitySlot::COUNT] =
+                [2, 3, 4, 5, 0, 1, 6, 10, 11, 12, 13, 7, 8, 9, 14, 35];
+            let sound = SoundId::new(3000 + BUILDING_SOUND_OFFSETS[usize::from(slot.retail())]);
+            audio.play(&mut commands, sound);
             open_city_dialog(&mut commands, slot);
         }
         None => {}
@@ -76,18 +82,29 @@ pub(in crate::ui::city) fn bind_city_dialogs(
                 commands
                     .entity(tree.find(root, fourcc!("name")))
                     .insert(Text::new(assets.string(slot.name_string())));
+                bind_production_help(&mut commands, &assets, root, &tree, slot);
                 match slot {
-                    CityFacilitySlot::TradeSchool => bind_training(&mut commands, root, &tree),
-                    CityFacilitySlot::FoodProcessing => bind_food(&mut commands, root, &tree),
-                    CityFacilitySlot::PowerPlant => bind_power(&mut commands, root, &tree),
-                    CityFacilitySlot::Transport => bind_transport(&mut commands, root, &tree),
+                    CityFacilitySlot::TradeSchool => {
+                        bind_training(&mut commands, root, &tree, &assets, &session)
+                    }
+                    CityFacilitySlot::FoodProcessing => {
+                        bind_food(&mut commands, root, &tree, &assets, &session)
+                    }
+                    CityFacilitySlot::PowerPlant => {
+                        bind_power(&mut commands, root, &tree, &assets, &session)
+                    }
+                    CityFacilitySlot::Transport => {
+                        bind_transport(&mut commands, root, &tree, &assets, &session)
+                    }
                     CityFacilitySlot::RegionalPopulation => {
-                        bind_population(&mut commands, root, &tree)
+                        bind_population(&mut commands, root, &tree, &assets, &session)
                     }
                     _ => bind_industry(
                         &mut commands,
                         root,
                         &tree,
+                        &assets,
+                        &session,
                         ExpandableFacility::try_from_slot(slot).expect("industrial facility"),
                     ),
                 }

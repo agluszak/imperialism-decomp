@@ -8178,6 +8178,8 @@ def _drive_consecutive_turn_sequence(
     stops: list[int] = []
     economic_turns: list[int] = []
     for _turn in range(12):
+        # Match the native harness's per-turn audio poll boundary.
+        session.assign(f"*(short*)0x{_AUDIO_CUE_POLL_COUNTER:08x}", 0)
         step = 0
         state = _eval_int(session, f"*(int*)0x{sim_mgr + 4:08x}")
         while state != 0x0E and step < 32:
@@ -8867,6 +8869,7 @@ _MOVE_TACTICAL_VTABLE = 0x34  # TTacticalBattle slot 0x0d
 _CRT_GETPTD = 0x005ED7F0
 _TACTICAL_TILE_STRIDE = 0x14
 _MAP_GENERATION_RNG = 0x006A38E8
+_AUDIO_CUE_POLL_COUNTER = 0x006A4520
 _ZONE_STATUS_RNG = 0x006A5AEC
 
 
@@ -10623,18 +10626,16 @@ def _drive_navy_ui(
             occurrences, breakpoint_roles,
         )
 
-    zone = 0
     force = 0
-    if name != "navy_empty_toolbar":
-        ocean = _u32(session, _OCEAN_MGR)
-        if ocean == 0:
-            raise RuntimeError("the fixture has no map-order context")
-        zone = _invoke_thiscall(
-            session, _OCEAN_FIND_PORT_ZONE, ocean, records, occurrences,
-            breakpoint_roles, args=(active_slot,),
-        )
-        if zone == 0:
-            raise RuntimeError("the fixture has no port zone for the active nation")
+    ocean = _u32(session, _OCEAN_MGR)
+    if ocean == 0:
+        raise RuntimeError("the fixture has no map-order context")
+    zone = _invoke_thiscall(
+        session, _OCEAN_FIND_PORT_ZONE, ocean, records, occurrences,
+        breakpoint_roles, args=(active_slot,),
+    )
+    if zone == 0:
+        raise RuntimeError("the fixture has no port zone for the active nation")
 
     def spawn_four() -> None:
         spawn(3, zone, "navy-cls1")
@@ -10670,34 +10671,15 @@ def _drive_navy_ui(
     ):
         force = committed_evade_force()
 
-    if name == "navy_create_force":
-        spawn(3, zone, "navy-create-cls1")
-        spawn(9, zone, "navy-create-cls0")
-        created = create_force()
-        if created == 0:
-            raise RuntimeError(
-                "AssembleTaskForce returned null"
+    if name == "navy_toolbar_counts":
+        available = list(struct.unpack("<4h", session.read_memory(force + 0x1E, 8)))
+        selected = [
+            _invoke_thiscall(
+                session, _TF_GET_SELECTED, force, records, occurrences,
+                breakpoint_roles, args=(slot,),
             )
-        session.assign(f"*(char*)0x{created + 0x26:08x}", 0)
-        _invoke_thiscall(
-            session, _TF_SUBMIT_ORDERS, created, records, occurrences,
-            breakpoint_roles, args=(9, 0),
-        )
-        return _navy_ui_result(session)
-
-    if name == "navy_toolbar_counts" or name == "navy_empty_toolbar":
-        available = [0] * 4
-        selected = [-1] * 4
-        if force != 0:
-            counts = session.read_memory(force + 0x1E, 8)
-            available = list(struct.unpack("<4h", counts))
-            selected = [
-                _invoke_thiscall(
-                    session, _TF_GET_SELECTED, force, records, occurrences,
-                    breakpoint_roles, args=(slot,),
-                )
-                for slot in range(4)
-            ]
+            for slot in range(4)
+        ]
         return _navy_ui_result(
             session, {"available": available, "selected": selected}
         )
@@ -11072,6 +11054,7 @@ def run_binary(
                         f"*(unsigned int*)0x{_ZONE_STATUS_RNG:08x}",
                         0x1234,
                     )
+                    session.assign(f"*(short*)0x{_AUDIO_CUE_POLL_COUNTER:08x}", 0)
                     rng_before = _capture_rng_state(
                         session, records, occurrences, breakpoint_roles
                     )

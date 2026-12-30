@@ -332,7 +332,10 @@ records! {
     }
 
     struct LegacyProductionOrder {
-        quantity: i16 => OrderQuantity,
+        // TProductionOrder::WriteTo writes the resource ID twice. ReadFrom
+        // overwrites this first copy with the one after the constraint.
+        initial_resource_type_index: i16,
+        quantity: i16,
         limiting_constraint: i16,
         resource_type_index: i16,
         tracking_slots: ResourceTable<i16>,

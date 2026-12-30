@@ -1,16 +1,19 @@
 #include "NativeCases.h"
 #include "JsonArray.h"
 #include "JsonObject.h"
+#include "screens/EngineerDialogScreen.h"
 
 #include <stdlib.h>
 
 #include "game/civilian_domain_types.h"
 #include "game/city/TTown.h"
+#include "game/city_ui/TCivMgr.h"
 #include "game/globals/shared_globals.h"
 #include "game/map/TMapMgr.h"
 #include "game/military/TCivUnit.h"
 #include "game/nation/TGreatPower.h"
 #include "game/strategic_terrain.h"
+#include "game/tactical_ui/TTechMgr.h"
 #include "game/ui_screens/TSimMgr.h"
 #include "game/ui_core/TSortedList.h"
 #include "game/unit_domain_types.h"
@@ -203,6 +206,74 @@ RuntimeActionResult RunCompletedRailSection(NativeTransition& transition) {
   const StrategicTileIndex touched[2] = {sourceTile, destinationTile};
   result.Set("tiles", CaptureTouchedTiles(touched, 2));
   return transition.Finish(result.Release());
+}
+
+namespace {
+
+bool IsConstructionSite(StrategicTileIndex site, NationSlot nation, UnitOrder order) {
+  const TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[site];
+  if (tile.ownerNationTag != nation || tile.firstCivilianOrder != 0 ||
+      tile.cityRecordIndex < 0 || tile.cityRecordIndex >= 0x180) {
+    return false;
+  }
+  if (order == kUnitOrderBuildFort) {
+    const Province& province = g_pGlobalMapState->cityScoreTable[tile.cityRecordIndex];
+    return province.cityTileIndex == site && province.fortLevel < g_pTechMgr->GetBestFort(nation);
+  }
+  if ((tile.activeFlags & 0x14) != 0 ||
+      (order == kUnitOrderBuildPort && !g_pGlobalMapState->CanBuildPortAtTile(site))) {
+    return false;
+  }
+  for (short direction = 0; direction < 6; ++direction) {
+    StrategicTileIndex neighbor = g_pGlobalMapState->GetNeighborTileID(site, direction);
+    if (neighbor >= 0 && (g_pGlobalMapState->terrainStateTable[neighbor].activeFlags & 0x14) != 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+RuntimeActionResult IssueConstruction(NativeTransition& transition, UnitOrder order) {
+  const NationSlot nation = ActiveNationSlot();
+  StrategicTileIndex site = 0;
+  while (site < kStrategicTileCount && !IsConstructionSite(site, nation, order)) {
+    ++site;
+  }
+  if (site == kStrategicTileCount) {
+    return RuntimeActionResult::Failure("no available engineer construction site");
+  }
+  TCivUnit* engineer = new TCivUnit();
+  engineer->ICivUnit(kCivilianUnitEngineer, site, nation);
+  ActiveNation()->treasuryValue = 20000;
+  g_pSelectedCivilianOrderState->SelectUnit(engineer, false);
+  JsonObject args;
+  args.Set("civilian", engineer->persistentUnitId);
+  RuntimeActionResult started = transition.Begin(args.Release());
+  if (!started.Succeeded()) {
+    return started;
+  }
+  RuntimeActionResult armed = EngineerDialogScreen::ArmConstruction(order);
+  if (!armed.Succeeded()) {
+    return armed;
+  }
+  if (!g_pSelectedCivilianOrderState->EngineerClick(site)) {
+    return RuntimeActionResult::Failure("engineer did not start construction");
+  }
+  return transition.Finish(true);
+}
+
+} // namespace
+
+RuntimeActionResult RunIssuedDepot(NativeTransition& transition) {
+  return IssueConstruction(transition, kUnitOrderBuildDepot);
+}
+
+RuntimeActionResult RunIssuedPort(NativeTransition& transition) {
+  return IssueConstruction(transition, kUnitOrderBuildPort);
+}
+
+RuntimeActionResult RunIssuedFort(NativeTransition& transition) {
+  return IssueConstruction(transition, kUnitOrderBuildFort);
 }
 
 RuntimeActionResult RunIssuedRailSection(NativeTransition& transition) {

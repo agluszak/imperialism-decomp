@@ -1,4 +1,5 @@
 mod animation;
+mod deployment;
 mod projection;
 #[cfg(test)]
 mod tests;
@@ -199,6 +200,7 @@ impl Plugin for LandBattlePlugin {
                 synchronize_interactive_army_battle,
                 bind_land_battle_retreat_prompt,
                 synchronize_land_battle_visuals,
+                deployment::bind_deployment_choice,
                 scroll_land_battle.run_if(battle_accepts_input()),
                 position_land_battle,
                 track_land_battle_hover.run_if(no_modal),
@@ -243,6 +245,7 @@ fn synchronize_interactive_army_battle(
     let Some(progress) = session.game.synchronize_army_battle() else {
         return;
     };
+    music.cue_land_battle();
     if session.game.army_battle().is_some() {
         commands.entity(field).remove::<LandBattleVisuals>();
         view.view_origin_x = 0;
@@ -557,7 +560,7 @@ fn synchronize_land_battle_visuals(
             TACTICAL_EXPERIENCE_STRIP_PICTURE,
             TACTICAL_TRANSPARENT_INDEX,
         ),
-        unit_status_atlas: assets.keyed_picture(TACTICAL_UNIT_STATUS_ATLAS_PICTURE, 0),
+        unit_status_atlas: assets.picture(TACTICAL_UNIT_STATUS_ATLAS_PICTURE),
         selection_color: assets.palette_color(0x13),
         inset_color: assets.palette_color(0),
         stat_background: assets.palette_color(view_mgr_color(0x33)),
@@ -567,6 +570,14 @@ fn synchronize_land_battle_visuals(
         guide_secondary: assets.palette_color(view_mgr_color(0x34)),
     };
     commands.entity(field).insert(visuals);
+    if battle.stage() == ArmyBattleStage::Deploying {
+        spawn_modal_window(
+            &mut commands,
+            generated::tactical_3865(),
+            deployment::DeploymentChoice,
+            AppState::LandBattle,
+        );
+    }
 }
 
 /// Retail `cursorsByHoverState` plus the 0x400/0x403 reachability refinement.

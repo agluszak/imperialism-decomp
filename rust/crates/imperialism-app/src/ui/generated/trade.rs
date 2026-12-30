@@ -20,7 +20,8 @@ pub fn trade_2009() -> impl Scene {
                 @retail_node(fourcc!("tool"), 7, 6, 228, 67)
                 Children [{tool_bar_cluster_1()}] --
                 @retail_node(fourcc!("mCap"), 594, 136, 40, 14) @retail_padding(0, 0, 3, 0) Text("185")
-                @retail_centered_text_style(21, 1, 12, 1, None, 14, 0) --
+                @retail_centered_text_style(3, 0, 10, 1, Some(0x28), 14, 0)
+                @retail_text_shadow(0x0, 1, 1) --
                 @retail_node(fourcc!("gd0 "), 51, 98, 519, 20) @retail_padding(1, 0, 0, 0)
                 Children [{trade_cluster_1()}] --
                 @retail_node(fourcc!("gd1 "), 51, 118, 519, 20) @retail_padding(1, 0, 0, 0)
@@ -56,15 +57,17 @@ pub fn trade_2009() -> impl Scene {
                 @retail_node(fourcc!("ma5 "), 51, 418, 519, 20) @retail_padding(1, 0, 0, 0)
                 Children [{trade_cluster_7()}] --
                 @retail_node(fourcc!("topT"), 54, 37, 533, 20)
-                @retail_label("Board of Trade", 1, 0, 0, 1, None) --
+                @retail_label("Board of Trade", 1, 0, 16, 1, Some(0x28)) @retail_text_shadow(0x0, 1, 1) --
                 @retail_node(fourcc!("comT"), 48, 73, 90, 23)
-                @retail_label("Commodity", 1, 0, 0, 1, None) --
-                @retail_node(fourcc!("ordT"), 138, 73, 90, 23) @retail_label("Orders", 1, 0, 0, 1, None) --
-                @retail_node(fourcc!("priT"), 240, 73, 67, 23) @retail_label("Price", 1, 0, 0, 1, None) --
+                @retail_label("Commodity", 1, 0, 12, 1, Some(0x28)) @retail_text_shadow(0x0, 1, 1) --
+                @retail_node(fourcc!("ordT"), 138, 73, 90, 23)
+                @retail_label("Orders", 1, 0, 12, 1, Some(0x28)) @retail_text_shadow(0x0, 1, 1) --
+                @retail_node(fourcc!("priT"), 240, 73, 67, 23)
+                @retail_label("Price", 1, 0, 12, 1, Some(0x13)) --
                 @retail_node(fourcc!("avaT"), 310, 73, 72, 21)
-                @retail_label("Available", 1, 0, 0, 1, None) --
+                @retail_label("Available", 1, 0, 12, 1, Some(0x13)) --
                 @retail_node(fourcc!("qtyT"), 386, 73, 181, 21)
-                @retail_label("Quantity to Offer", 1, 0, 0, 1, None) --
+                @retail_label("Quantity to Offer", 1, 0, 12, 1, Some(0x13)) --
                 @retail_node(fourcc!("topB"), 267, 5, 105, 26)
                 Children [{tool_bar_cluster_2()}] --
                 @retail_node(fourcc!("curs"), 386, 5, 201, 30) @hover_help_bar()
@@ -130,20 +133,23 @@ pub fn trade_2010() -> impl Scene {
                     @retail_node(fourcc!("rs6 "), 51, 418, 519, 20) @retail_padding(1, 0, 0, 0)
                     Children [{trade_cluster_7()}] --
                     @retail_node(fourcc!("topT"), 54, 37, 533, 20)
-                    @retail_label("Board of Trade", 1, 0, 0, 1, None) --
+                    @retail_label("Board of Trade", 1, 0, 16, 1, Some(0x28)) @retail_text_shadow(0x0, 1, 1) --
                     @retail_node(fourcc!("comT"), 48, 73, 90, 23)
-                    @retail_label("Commodity", 1, 0, 0, 1, None) --
-                    @retail_node(fourcc!("ordT"), 138, 73, 90, 23) @retail_label("Orders", 1, 0, 0, 1, None) --
-                    @retail_node(fourcc!("priT"), 240, 73, 67, 23) @retail_label("Price", 1, 0, 0, 1, None) --
+                    @retail_label("Commodity", 1, 0, 12, 1, Some(0x28)) @retail_text_shadow(0x0, 1, 1) --
+                    @retail_node(fourcc!("ordT"), 138, 73, 90, 23)
+                    @retail_label("Orders", 1, 0, 12, 1, Some(0x28)) @retail_text_shadow(0x0, 1, 1) --
+                    @retail_node(fourcc!("priT"), 240, 73, 67, 23)
+                    @retail_label("Price", 1, 0, 12, 1, Some(0x13)) --
                     @retail_node(fourcc!("avaT"), 310, 73, 72, 21)
-                    @retail_label("Available", 1, 0, 0, 1, None) --
+                    @retail_label("Available", 1, 0, 12, 1, Some(0x13)) --
                     @retail_node(fourcc!("qtyT"), 386, 73, 181, 21)
-                    @retail_label("Quantity to Offer", 1, 0, 0, 1, None) --
+                    @retail_label("Quantity to Offer", 1, 0, 12, 1, Some(0x13)) --
                     @retail_node(fourcc!("tool"), 7, 6, 228, 67)
                     Children [{tool_bar_cluster_1()}] --
                     @retail_node(fourcc!("mPic"), 596, 106, 35, 26) --
                     @retail_node(fourcc!("mCap"), 594, 136, 40, 14) @retail_padding(0, 0, 3, 0) Text("185")
-                    @retail_centered_text_style(21, 1, 12, 1, None, 14, 0) --
+                    @retail_centered_text_style(3, 0, 10, 1, Some(0x28), 14, 0)
+                    @retail_text_shadow(0x0, 1, 1) --
                     @retail_node(fourcc!("cott"), 5, 149, 42, 24) @retail_picture(1318) --
                     @retail_node(fourcc!("wool"), 5, 191, 42, 24) @retail_picture(1319) --
                     @retail_node(fourcc!("food"), 593, 189, 42, 24) @retail_picture(1324) --
@@ -168,7 +174,7 @@ pub fn trade_2010() -> impl Scene {
 fn trade_cluster_1() -> impl SceneList {
     bsn_list! {
         @retail_node(fourcc!("Sell"), 342, 1, 33, 17) @retail_padding(1, 0, 0, 0)
-        @retail_label("0", 2, 0, 14, -1, None) InteractionDisabled --
+        @retail_label("0", 2, 0, 14, -1, Some(0x13)) InteractionDisabled --
         @retail_node(fourcc!("card"), 82, 0, 17, 20) @retail_picture(2126) --
         @retail_node(fourcc!("offr"), 163, 0, 17, 20) @retail_picture(2128) --
         @retail_node(fourcc!("left"), 383, 5, 16, 10) RetailSidewaysArrow
@@ -184,7 +190,7 @@ fn trade_cluster_1() -> impl SceneList {
 fn trade_cluster_2() -> impl SceneList {
     bsn_list! {
         @retail_node(fourcc!("Sell"), 343, 1, 32, 17) @retail_padding(1, 0, 0, 0)
-        @retail_label("0", 2, 0, 14, -1, None) InteractionDisabled --
+        @retail_label("0", 2, 0, 14, -1, Some(0x13)) InteractionDisabled --
         @retail_node(fourcc!("card"), 82, 0, 17, 20) @retail_picture(2112) --
         @retail_node(fourcc!("offr"), 163, 0, 17, 20) @retail_picture(2114) --
         @retail_node(fourcc!("gree"), 399, 6, 100, 7) @retail_picture(2120) --
@@ -200,7 +206,7 @@ fn trade_cluster_2() -> impl SceneList {
 fn trade_cluster_3() -> impl SceneList {
     bsn_list! {
         @retail_node(fourcc!("Sell"), 344, 1, 31, 17) @retail_padding(1, 0, 0, 0)
-        @retail_label("0", 2, 0, 14, -1, None) InteractionDisabled --
+        @retail_label("0", 2, 0, 14, -1, Some(0x13)) InteractionDisabled --
         @retail_node(fourcc!("card"), 82, 0, 16, 18) @retail_picture(2112) --
         @retail_node(fourcc!("offr"), 163, 0, 14, 19) @retail_picture(2114) --
         @retail_node(fourcc!("gree"), 399, 6, 100, 7) @retail_picture(2120) --
@@ -216,7 +222,7 @@ fn trade_cluster_3() -> impl SceneList {
 fn trade_cluster_4() -> impl SceneList {
     bsn_list! {
         @retail_node(fourcc!("Sell"), 343, 1, 32, 17) @retail_padding(1, 0, 0, 0)
-        @retail_label("0", 2, 0, 14, -1, None) InteractionDisabled --
+        @retail_label("0", 2, 0, 14, -1, Some(0x13)) InteractionDisabled --
         @retail_node(fourcc!("card"), 82, 0, 16, 18) @retail_picture(2112) --
         @retail_node(fourcc!("offr"), 163, 0, 14, 19) @retail_picture(2114) --
         @retail_node(fourcc!("gree"), 399, 6, 100, 7) @retail_picture(2120) --
@@ -232,7 +238,7 @@ fn trade_cluster_4() -> impl SceneList {
 fn trade_cluster_5() -> impl SceneList {
     bsn_list! {
         @retail_node(fourcc!("Sell"), 344, 1, 31, 17) @retail_padding(1, 0, 0, 0)
-        @retail_label("0", 2, 0, 14, -1, None) InteractionDisabled --
+        @retail_label("0", 2, 0, 14, -1, Some(0x13)) InteractionDisabled --
         @retail_node(fourcc!("card"), 82, 0, 16, 18) @retail_picture(2112) --
         @retail_node(fourcc!("offr"), 163, 0, 14, 19) @retail_picture(2114) --
         @retail_node(fourcc!("left"), 383, 5, 16, 10) RetailSidewaysArrow
@@ -248,7 +254,7 @@ fn trade_cluster_5() -> impl SceneList {
 fn trade_cluster_6() -> impl SceneList {
     bsn_list! {
         @retail_node(fourcc!("Sell"), 343, 1, 32, 17) @retail_padding(1, 0, 0, 0)
-        @retail_label("0", 2, 0, 14, -1, None) InteractionDisabled --
+        @retail_label("0", 2, 0, 14, -1, Some(0x13)) InteractionDisabled --
         @retail_node(fourcc!("card"), 82, 0, 16, 18) @retail_picture(2112) --
         @retail_node(fourcc!("offr"), 163, 0, 14, 19) @retail_picture(2114) --
         @retail_node(fourcc!("left"), 383, 5, 16, 10) RetailSidewaysArrow
@@ -264,7 +270,7 @@ fn trade_cluster_6() -> impl SceneList {
 fn trade_cluster_7() -> impl SceneList {
     bsn_list! {
         @retail_node(fourcc!("Sell"), 334, 1, 41, 17) @retail_padding(1, 0, 0, 0)
-        @retail_label("0", 2, 0, 14, -1, None) InteractionDisabled --
+        @retail_label("0", 2, 0, 14, -1, Some(0x13)) InteractionDisabled --
         @retail_node(fourcc!("card"), 82, 0, 16, 18) @retail_picture(2112) --
         @retail_node(fourcc!("offr"), 163, 0, 14, 19) @retail_picture(2113) --
         @retail_node(fourcc!("left"), 383, 5, 16, 10) RetailSidewaysArrow

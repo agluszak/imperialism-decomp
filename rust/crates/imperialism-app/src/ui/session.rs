@@ -248,6 +248,7 @@ impl TurnNavigation<'_, '_> {
             TurnStop::TownNaming => AppState::TownNaming,
             TurnStop::TradeOffer => AppState::OfferSheet,
             TurnStop::DealBook => AppState::DealBook,
+            TurnStop::DebtNotice => AppState::DebtNotice,
             TurnStop::TechnologyAdvance => AppState::TechnologyAdvance,
             TurnStop::Newspaper => AppState::Newspaper,
             TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => AppState::Diplomacy,

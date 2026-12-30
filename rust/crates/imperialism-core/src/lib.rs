@@ -77,7 +77,8 @@ pub use army_orders::{
     ArmyToolbarCounts,
 };
 pub use battle_report::{
-    BATTLE_REPORT_ARMY_IDENTITY, BATTLE_REPORT_NAVY_IDENTITY, BattleReport, BattleReportCaption,
+    BATTLE_REPORT_ARMY_IDENTITY, BATTLE_REPORT_ITEM_IDENTITY, BATTLE_REPORT_MERC_IDENTITY,
+    BATTLE_REPORT_NAVY_IDENTITY, BATTLE_REPORT_RUPT_IDENTITY, BattleReport, BattleReportCaption,
     BattleReportKind, BattleReportSide, BattleReportSideSlot, BattleReportSideTable,
     BattleReportUnit, BattleReportUnitKind, LandBattleOutcome,
 };
@@ -147,7 +148,7 @@ pub use military::{
 pub use military_reports::{
     ArmyReportModel, ArmyRosterModel, ArmyRosterRow, EnemyFleetReport, EnemyFleetSource,
     FleetAuthority, FleetReportKind, FleetReportModel, FriendlyFleetReport, GarrisonModel,
-    GarrisonRow, NavyRosterKind, NavyRosterRow,
+    GarrisonRow, GarrisonUpgrade, NavyRosterKind, NavyRosterRow,
 };
 pub use nation_economy::{
     ForeignTradeBid, ForeignTradeState, GreatPowerState, MinorTradeState, MinorTradeThresholds,
@@ -214,7 +215,7 @@ pub use turn_flow::{
     CinematicKind, CouncilDecision, CouncilStage, Decade, DecadeTable, PhaseCode, ScenarioMapId,
     TurnContinuation, TurnState, TurnStop,
 };
-pub use turn_tail::{EliminationOutcome, QuarterGateResult, TurnAlert};
+pub use turn_tail::{DebtNotice, EliminationOutcome, QuarterGateResult, TurnAlert};
 pub use units::{
     ArmyCategoryTable, ArmyUnitCategory, CivilianLocation, CivilianUnitKind, CivilianUnitState,
     CivilianUnitTable, MilitaryEra, MilitaryOrder, MilitaryOrderCode, MilitaryUnitKind,

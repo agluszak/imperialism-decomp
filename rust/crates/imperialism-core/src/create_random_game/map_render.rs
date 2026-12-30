@@ -186,10 +186,8 @@ pub(super) fn guarantee_resources(tiles: &mut [TileState], map_lcg: &mut RetailL
 
         let mut resource_tally: ResourceTable<i16> = ResourceTable::default();
         for &index in &linked {
-            for edge in 0..2 {
-                if let Some(resource) = tiles[index].edge_resources[edge] {
-                    resource_tally[resource] += 1;
-                }
+            for resource in tiles[index].edge_resources.into_iter().flatten() {
+                resource_tally[resource] += 1;
             }
         }
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import time
 from typing import Callable
@@ -24,7 +25,6 @@ from tools.runtime.wine import (
     runtime_provenance,
     windows_paths,
     wine_run_lock,
-    worktree_prefix,
 )
 
 
@@ -49,7 +49,6 @@ class PreparedAttempt:
 @dataclass(frozen=True)
 class SessionDependencies:
     executable_provider: Callable[[], Path] = lambda: BUILD_DIR / "Imperialism.exe"
-    prefix_provider: Callable[[], Path] = worktree_prefix
     environment_builder: Callable[[Path], dict[str, str]] = prefix_environment
     display_factory: Callable = virtual_display
     sandbox_factory: Callable = prepare_game_sandbox
@@ -271,12 +270,20 @@ def execute_run(
     config: RunConfig, dependencies: SessionDependencies | None = None
 ) -> HostResult:
     """Execute one prepared attempt through the selected narrow transport."""
-    with wine_run_lock():
-        return _execute_run(config, dependencies)
+    # Rust gives each test its own writable sandbox. Keep shared output paths,
+    # desktop sessions and debugger runs on the primary prefix.
+    parallel = (
+        not config.use_gdb
+        and os.environ.get("IMPERIALISM_RUNTIME_PARALLEL") == "1"
+        and bool(os.environ.get("IMPERIALISM_RUNTIME_RESULT_DIR"))
+        and os.environ.get("IMPERIALISM_RUNTIME_DISPLAY", "virtual") == "virtual"
+    )
+    with wine_run_lock(parallel=parallel) as prefix:
+        return _execute_run(config, prefix, dependencies)
 
 
 def _execute_run(
-    config: RunConfig, dependencies: SessionDependencies | None = None
+    config: RunConfig, prefix: Path, dependencies: SessionDependencies | None = None
 ) -> HostResult:
     deps = dependencies or SessionDependencies()
     executable = deps.executable_provider()
@@ -291,7 +298,6 @@ def _execute_run(
     for path in (result_path, heartbeat_path, debug_record_path, pid_path):
         path.unlink(missing_ok=True)
 
-    prefix = deps.prefix_provider()
     environment = deps.environment_builder(prefix)
     if config.winedebug is not None:
         environment["WINEDEBUG"] = config.winedebug

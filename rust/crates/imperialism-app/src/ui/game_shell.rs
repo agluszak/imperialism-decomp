@@ -33,12 +33,28 @@ impl Plugin for GameShellPlugin {
     fn build(&self, app: &mut App) {
         map_help::register(app);
         flag_menu::register(app);
+        use ManagementScreen::*;
         // All navigation routes (map controls, keyboard and screen-to-screen
         // transitions) record the same visit once the destination is entered.
-        for (screen, _) in MANAGEMENT_SCREENS {
+        for (state, screen, sound) in [
+            (AppState::City, City, Some(0x1b5d)),
+            (AppState::Diplomacy, Diplomacy, Some(0x1b5c)),
+            (AppState::Trade, Trade, Some(0x1b5b)),
+            (AppState::Transport, Transport, Some(0x1b5e)),
+            (AppState::TechnologyStore, Technology, None),
+        ] {
             app.add_systems(
-                OnEnter(management_state(screen)),
-                (move |mut session: ResMut<GameSession>| {
+                OnEnter(state),
+                (move |mut session: ResMut<GameSession>,
+                       mut audio: crate::media::RetailAudioAssets,
+                       mut commands: Commands| {
+                    // TViewMgr::DispatchTurnEvent plays these only for optional
+                    // visits, never for a diplomatic response during turn processing.
+                    if session.game.turn().phase() == imperialism_core::PhaseCode::STRATEGIC_MAP
+                        && let Some(id) = sound
+                    {
+                        audio.play(&mut commands, SoundId::new(id));
+                    }
                     session.game.visit_management_screen(screen);
                 })
                 .run_if(resource_exists::<GameSession>),
@@ -88,6 +104,10 @@ pub(crate) fn bind_game_status_display(
     };
     let date = bind(fourcc!("seas"), -2);
     let treasury = bind(fourcc!("trea"), 1);
+    commands.entity(date).insert(date_help(assets));
+    commands
+        .entity(treasury)
+        .insert(HoverHelpText(assets.get_string(0x2730, 9)));
     commands
         .entity(root)
         .insert(GameStatusView { date, treasury });
@@ -119,6 +139,14 @@ fn render_game_status(
     }
 }
 
+fn date_help(assets: &RetailAssetsResource) -> HoverHelpText {
+    HoverHelpText(format!(
+        "{}, {}",
+        assets.get_string(0x2730, 0x12),
+        assets.get_string(0x2730, 8)
+    ))
+}
+
 fn sync_status_date_hover(
     map: Res<StrategicMapSession>,
     assets: Res<RetailAssetsResource>,
@@ -132,15 +160,11 @@ fn sync_status_date_hover(
     }
     *last_army = army;
     let help = if army {
-        assets.get_string(0x2732, 0x11)
+        HoverHelpText(assets.get_string(0x2732, 0x11))
     } else {
-        format!(
-            "{}, {}",
-            assets.get_string(0x2730, 0x12),
-            assets.get_string(0x2730, 8)
-        )
+        date_help(&assets)
     };
-    commands.entity(view.date).insert(HoverHelpText(help));
+    commands.entity(view.date).insert(help);
 }
 
 /// Bound once to controls on the active game screen. Mandatory diplomacy
@@ -152,11 +176,16 @@ pub(super) enum GameNavigation {
     Report { end: Option<Entity> },
 }
 
+// CIncludeView sends F1 to the game window as the help command ('h').
+fn help_key(key: KeyCode) -> bool {
+    matches!(key, KeyCode::KeyH | KeyCode::F1)
+}
+
 impl GameNavigation {
     fn control(&self, key: KeyCode) -> Option<Entity> {
         match (self, key) {
             (Self::Map { flag, .. }, KeyCode::Escape) => Some(*flag),
-            (Self::Map { query, .. }, KeyCode::KeyH) => Some(*query),
+            (Self::Map { query, .. }, key) if help_key(key) => Some(*query),
             (
                 Self::Management { end } | Self::Report { end: Some(end) },
                 KeyCode::Escape | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space,
@@ -219,7 +248,7 @@ fn game_window_key(
         }
         return;
     }
-    if key == KeyCode::KeyH {
+    if help_key(key) {
         audio.play(&mut commands, SoundId::UI_CLICK);
         map_help::spawn(&mut commands, *state.get());
     } else if !matches!(nav, GameNavigation::Report { .. })
@@ -234,10 +263,21 @@ pub(super) fn bind_management_control(
     commands: &mut Commands,
     entity: Entity,
     screen: ManagementScreen,
+    help: impl Fn(u16) -> String,
 ) {
     let destination = management_state(screen);
-    if screen != ManagementScreen::Technology {
-        commands.entity(entity).remove::<Checked>();
+    let hint = match screen {
+        ManagementScreen::Trade => Some(0x13),
+        ManagementScreen::Diplomacy => Some(0x14),
+        ManagementScreen::City => Some(0x15),
+        ManagementScreen::Transport => Some(0x16),
+        ManagementScreen::Technology => None,
+    };
+    if let Some(index) = hint {
+        commands
+            .entity(entity)
+            .insert(HoverHelpText(help(index)))
+            .remove::<Checked>();
     }
     let open =
         move |_: On<Activate>, session: Res<GameSession>, mut next: ResMut<NextState<AppState>>| {
@@ -262,9 +302,16 @@ fn open_management_screen(
     }
 }
 
-pub(super) fn bind_map_nav(commands: &mut Commands, root: Entity, tree: &RetailTree) {
+pub(super) fn bind_map_nav(
+    commands: &mut Commands,
+    root: Entity,
+    tree: &RetailTree,
+    help: impl Fn(u16) -> String,
+) {
     let query = bind_query_floater_control(commands, root, tree);
     let flag = tree.find(root, fourcc!("Flag"));
+    commands.entity(flag).insert(HoverHelpText(help(0)));
+    commands.entity(query).insert(HoverHelpText(help(2)));
     flag_menu::bind_open_control(commands, flag);
     commands
         .entity(root)
@@ -276,11 +323,14 @@ pub(super) fn bind_management_nav(
     root: Entity,
     tree: &RetailTree,
     current: ManagementScreen,
+    help: impl Fn(u16) -> String,
 ) {
-    // The technology store binds its query button to technology help.
-    if current != ManagementScreen::Technology {
-        bind_query_floater_control(commands, root, tree);
-    }
+    let query = if current == ManagementScreen::Technology {
+        tree.find(root, fourcc!("quer"))
+    } else {
+        bind_query_floater_control(commands, root, tree)
+    };
+    commands.entity(query).insert(HoverHelpText(help(2)));
     let toolbar = tree.find(root, fourcc!("topB"));
     for (tag, destination) in [
         (TRADE, ManagementScreen::Trade),
@@ -294,14 +344,15 @@ pub(super) fn bind_management_nav(
                 .entity(entity)
                 .insert((Checked, InteractionDisabled));
         } else {
-            bind_management_control(commands, entity, destination);
+            bind_management_control(commands, entity, destination, &help);
         }
     }
 
-    let leave_toolbar = if current == ManagementScreen::Diplomacy {
-        fourcc!("too3")
-    } else {
-        fourcc!("tool")
+    let (leave_toolbar, hint) = match current {
+        ManagementScreen::City => (fourcc!("tool"), 0xe),
+        ManagementScreen::Diplomacy => (fourcc!("too3"), 0xf),
+        ManagementScreen::Trade => (fourcc!("tool"), 0x10),
+        ManagementScreen::Transport | ManagementScreen::Technology => (fourcc!("tool"), 0xc),
     };
     let end = tree.find(tree.find(root, leave_toolbar), fourcc!("end "));
     commands
@@ -312,6 +363,7 @@ pub(super) fn bind_management_nav(
     };
     commands
         .entity(end)
+        .insert(HoverHelpText(help(hint)))
         .remove::<InteractionDisabled>()
         .observe(return_to_map.run_if(screen_accepts_input()));
 }
@@ -379,7 +431,7 @@ mod tests {
         let end = world.spawn_empty().id();
         world
             .run_system_once(move |mut commands: Commands, tree: RetailTree| {
-                bind_map_nav(&mut commands, root, &tree);
+                bind_map_nav(&mut commands, root, &tree, |i| i.to_string());
             })
             .unwrap();
         let map = world.get::<GameNavigation>(root).unwrap();
@@ -397,7 +449,10 @@ mod tests {
         }
         assert_eq!(management.control(KeyCode::Escape), Some(end));
         assert_eq!(map.control(KeyCode::Escape), Some(flag));
-        assert_eq!(map.control(KeyCode::KeyH), Some(query));
+        for key in [KeyCode::KeyH, KeyCode::F1] {
+            assert_eq!(map.control(key), Some(query));
+            assert_eq!(management.control(key), None);
+        }
     }
 
     #[test]
@@ -428,11 +483,15 @@ mod tests {
 
             world
                 .run_system_once(move |mut commands: Commands, tree: RetailTree| {
-                    bind_management_nav(&mut commands, root, &tree, current);
+                    bind_management_nav(&mut commands, root, &tree, current, |i| i.to_string());
                 })
                 .unwrap();
 
             for (tag, tab) in tabs {
+                assert_eq!(
+                    world.entity(tab).contains::<HoverHelpText>(),
+                    active != Some(tag)
+                );
                 assert_eq!(world.entity(tab).contains::<Checked>(), active == Some(tag));
                 assert_eq!(
                     world.entity(tab).contains::<InteractionDisabled>(),

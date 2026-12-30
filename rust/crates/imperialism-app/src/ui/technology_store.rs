@@ -79,7 +79,13 @@ fn bind_technology_store(
     mut nodes: Query<&mut Node>,
 ) {
     let root = *root;
-    bind_management_nav(&mut commands, root, &tree, ManagementScreen::Technology);
+    bind_management_nav(
+        &mut commands,
+        root,
+        &tree,
+        ManagementScreen::Technology,
+        |i| assets.get_string(0x2730, i),
+    );
     bind_game_status_display(&mut commands, &assets, root, &tree);
     commands
         .entity(tree.find(root, fourcc!("quer")))
@@ -490,12 +496,14 @@ mod tests {
             &mut app.world_mut().commands(),
             control,
             ManagementScreen::Technology,
+            |i| i.to_string(),
         );
         let late = app.world_mut().spawn_empty().id();
         crate::ui::game_shell::bind_management_control(
             &mut app.world_mut().commands(),
             late,
             ManagementScreen::City,
+            |i| i.to_string(),
         );
 
         app.world_mut()

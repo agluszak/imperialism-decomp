@@ -31,6 +31,108 @@ fn computer_major() -> MajorNation {
 }
 
 #[test]
+fn diplomacy_key_uses_manufactured_export_history_for_great_powers() {
+    let mut state = game_state();
+    let power = nation(1);
+    state.market.rows[TradeCommodity::Fabric].maximum_offer_by_nation[power] = 20;
+    state.market.rows[TradeCommodity::Clothing].current_offer_by_nation[power] = 1;
+    state.market.rows[TradeCommodity::Furniture].maximum_offer_by_nation[power] = 2;
+    state.market.rows[TradeCommodity::Arms].maximum_offer_by_nation[power] = 6;
+    assert_eq!(
+        state.diplomacy_exports(power),
+        [
+            Some(ResourceKind::Furniture),
+            Some(ResourceKind::Arms),
+            None,
+            None
+        ],
+    );
+}
+
+#[test]
+fn minor_exports_follow_retail_ties_oil_discovery_and_political_status() {
+    use ResourceKind::{Cotton, Food, Horses, Iron, Oil, Timber, Wool};
+    let mut state = game_state();
+    let mut minor = independent_minor(7);
+    for (good, count) in [
+        (Cotton, 3),
+        (Wool, 3),
+        (Timber, 7),
+        (Iron, 2),
+        (Horses, 1),
+        (Oil, 8),
+        (Food, 20),
+    ] {
+        minor.trade.independent_resource_counts[good] = count;
+    }
+    state.nations.minors.insert(MinorNationId::new(7), minor);
+    state.technology.global_unlocks_by_technology[Technology::OilDrilling] = false;
+    assert_eq!(
+        state.diplomacy_exports(nation(7)),
+        [Timber, Wool, Cotton, Iron].map(Some)
+    );
+    state.technology.global_unlocks_by_technology[Technology::OilDrilling] = true;
+    state.set_country_status(nation(7), CountryStatus::ColonyOf(nation(1)));
+    assert_eq!(
+        state.diplomacy_exports(nation(7)),
+        [Oil, Timber, Cotton, Wool].map(Some)
+    );
+    state.set_country_status(nation(7), CountryStatus::ProtectorateOf(nation(1)));
+    assert_eq!(state.diplomacy_exports(nation(7)), [None; 4]);
+}
+
+#[test]
+fn automatic_subsidy_starts_at_neutral_and_stops_at_the_first_winning_rate_or_the_cap() {
+    let source = major(0);
+    let minor = MinorNationId::new(7);
+    let target = minor.nation();
+    for (standing, expected) in [(130, 100), (106, 95), (80, 50), (40, 0)] {
+        let mut state = game_state();
+        state.nations.minors.insert(minor, independent_minor(7));
+        state.diplomacy.mission_levels[source.nation()][target] =
+            DiplomaticMissionLevel::TradeConsulate;
+        state.diplomacy.standings[target][nation(1)] = 110;
+        state.diplomacy.standings[target][source.nation()] = standing;
+        state.set_trade_policy(source, target, TradePolicyScore::new(25));
+        let mut after = state.clone();
+        after.set_trade_policy(source, target, TradePolicyScore::new(expected));
+        assert_eq!(
+            state.apply_player_trade_policy(source, target, TradePolicyScore::new(95), true),
+            PlayerDiplomacyOrderResult::Applied
+        );
+        assert!(
+            state == after,
+            "unexpected policy or side effect at standing {standing}"
+        );
+    }
+}
+
+#[test]
+fn automatic_subsidy_checks_the_selected_row_and_does_not_override_a_major_order() {
+    let source = major(0);
+    let target = nation(7);
+    let mut state = game_state();
+    state
+        .nations
+        .minors
+        .insert(MinorNationId::new(7), independent_minor(7));
+    state.set_trade_policy(source, target, TradePolicyScore::new(25));
+    let before = state.clone();
+    assert_eq!(
+        state.apply_player_trade_policy(source, target, TradePolicyScore::new(90), true),
+        PlayerDiplomacyOrderResult::Rejected(PlayerDiplomacyRejection::TradeConsulateRequired)
+    );
+    assert!(state == before);
+    let mut expected = state.clone();
+    expected.set_trade_policy(source, nation(1), TradePolicyScore::new(90));
+    assert_eq!(
+        state.apply_player_trade_policy(source, nation(1), TradePolicyScore::new(90), true),
+        PlayerDiplomacyOrderResult::Applied
+    );
+    assert!(state == expected);
+}
+
+#[test]
 fn mission_preview_and_posting_respect_grants_and_allow_retraction_without_cash() {
     use PlayerDiplomacyOrderResult::{Applied, NotApplied};
     let source = major(0);

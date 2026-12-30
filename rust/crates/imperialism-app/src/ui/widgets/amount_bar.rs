@@ -19,7 +19,7 @@ pub const INDUSTRY_BAR_FILL: u8 = 0x16;
 // `TTraderAmtBar` calls `ApplyLegendSplitSlot34(0x37)` → palette 0xbd via GetColor.
 pub const TRADE_BAR_FILL: u8 = 0xbd;
 
-/// Trade bars retain the stock-position and offer-limit markers.
+/// Production and trade bars retain the fill and stock limit separately.
 #[derive(Component, FromTemplate, Clone, Copy)]
 pub struct AmountBarParts {
     pub fill: Entity,
@@ -45,20 +45,20 @@ pub fn retail_production_amount_bar() -> impl Scene {
     }
 }
 
-/// Trade amount bar with stock and offer markers.
+/// Trade amount bar with a stock marker and a five-pixel offer stroke.
 #[rustfmt::skip]
 pub fn retail_trade_amount_bar() -> impl Scene {
     bsn! {
-        AmountBarParts { fill: #Fill, limit: #Limit }
+        AmountBarParts { fill: #Offer, limit: #Stock }
         Children [
-            #Fill
+            #Stock
             Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(1), height: percent(100) }
             @retail_background_color(0)
             Visibility::Hidden
             Pickable::IGNORE
             --
-            #Limit
-            @absolute_bounds(0, 0, 1, 5)
+            #Offer
+            @absolute_bounds(0, 0, 0, 5)
             @retail_background_color(TRADE_BAR_FILL)
             Visibility::Hidden
             Pickable::IGNORE

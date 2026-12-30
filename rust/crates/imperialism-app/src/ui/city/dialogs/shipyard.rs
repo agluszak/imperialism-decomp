@@ -53,6 +53,7 @@ pub(in crate::ui::city) fn bind_shipyard(
     tree: &RetailTree,
     state: &GameState,
 ) {
+    bind_recruitment_labels(commands, assets, root, tree, 0x2736, 0xe);
     let nation = MajorNationId::from_nation(state.turn().active_nation).expect("major nation");
     let city = &state.nations().major(nation).city;
     let queue_icons = assets.indexed_picture(PictureId::new(9807));

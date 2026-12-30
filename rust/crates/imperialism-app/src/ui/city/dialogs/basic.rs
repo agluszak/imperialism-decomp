@@ -106,74 +106,95 @@ pub(in crate::ui::city) fn bind_warehouse(
     });
 }
 
-pub(in crate::ui::city) fn bind_food(commands: &mut Commands, root: Entity, tree: &RetailTree) {
+pub(in crate::ui::city) fn bind_food(
+    commands: &mut Commands,
+    root: Entity,
+    tree: &RetailTree,
+    assets: &RetailUiAssets,
+    session: &GameSession,
+) {
     bind_order_bar(
         commands,
         root,
         tree,
+        session,
         CityOrderId::FoodProcessing,
         fourcc!("food"),
     );
-    commands.entity(root).insert(FoodUi {
-        labor: tree.find(root, fourcc!("labV")),
-        grain: tree.find(root, fourcc!("grai")),
-        fruit: tree.find(root, fourcc!("prod")),
-        fish_and_livestock: tree.find(root, fourcc!("fish")),
-    });
+    let view = FoodUi {
+        labor: bind_input_marker(commands, assets, tree.find(root, fourcc!("labV"))),
+        grain: bind_input_marker(commands, assets, tree.find(root, fourcc!("grai"))),
+        fruit: bind_input_marker(commands, assets, tree.find(root, fourcc!("prod"))),
+        fish_and_livestock: bind_input_marker(commands, assets, tree.find(root, fourcc!("fish"))),
+    };
+    commands.entity(root).insert(view);
 }
 
-pub(in crate::ui::city) fn bind_power(commands: &mut Commands, root: Entity, tree: &RetailTree) {
+pub(in crate::ui::city) fn bind_power(
+    commands: &mut Commands,
+    root: Entity,
+    tree: &RetailTree,
+    assets: &RetailUiAssets,
+    session: &GameSession,
+) {
     bind_order_bar(
         commands,
         root,
         tree,
+        session,
         CityOrderId::PowerPlant,
         fourcc!("powe"),
     );
-    let fuel = tree.find(root, fourcc!("fuel"));
-    commands
-        .entity(fuel)
-        .insert((Text::new("X"), Visibility::Hidden));
+    let fuel = bind_input_marker(commands, assets, tree.find(root, fourcc!("fuel")));
+    commands.entity(fuel).insert(Visibility::Hidden);
 }
 
 pub(in crate::ui::city) fn bind_transport(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
+    assets: &RetailUiAssets,
+    session: &GameSession,
 ) {
     bind_order_bar(
         commands,
         root,
         tree,
+        session,
         CityOrderId::TransportCapacity,
         fourcc!("rail"),
     );
-    commands.entity(root).insert(TransportUi {
-        labor: tree.find(root, fourcc!("labV")),
-        lumber: tree.find(root, fourcc!("lumb")),
-        steel: tree.find(root, fourcc!("stee")),
-    });
+    let view = TransportUi {
+        labor: bind_input_marker(commands, assets, tree.find(root, fourcc!("labV"))),
+        lumber: bind_input_marker(commands, assets, tree.find(root, fourcc!("lumb"))),
+        steel: bind_input_marker(commands, assets, tree.find(root, fourcc!("stee"))),
+    };
+    commands.entity(root).insert(view);
 }
 
 pub(in crate::ui::city) fn bind_population(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
+    assets: &RetailUiAssets,
+    session: &GameSession,
 ) {
     bind_order_bar(
         commands,
         root,
         tree,
+        session,
         CityOrderId::PopulationGrowth,
         fourcc!("popu"),
     );
-    commands.entity(root).insert(PopulationUi {
-        food: tree.find(root, fourcc!("food")),
-        clothing: tree.find(root, fourcc!("clot")),
-        furniture: tree.find(root, fourcc!("furn")),
+    let view = PopulationUi {
+        food: bind_input_marker(commands, assets, tree.find(root, fourcc!("food"))),
+        clothing: bind_input_marker(commands, assets, tree.find(root, fourcc!("clot"))),
+        furniture: bind_input_marker(commands, assets, tree.find(root, fourcc!("furn"))),
         capacity: tree.find(root, fourcc!("capT")),
         provinces: tree.find(root, fourcc!("prov")),
-    });
+    };
+    commands.entity(root).insert(view);
 }
 
 pub(in crate::ui::city) fn render_warehouse(
@@ -270,4 +291,47 @@ pub(in crate::ui::city) fn render_population(
         view.provinces,
         format_retail_number(&assets, &province_template, owned_regions as i16),
     );
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn food_slider_keeps_its_opening_scale_when_power_changes() -> anyhow::Result<()> {
+    use crate::ui::test_support;
+    use crate::ui::widgets::AmountBarParts;
+    use bevy::ecs::system::RunSystemOnce;
+    let mut parts = test_support::beginning_of_game_parts();
+    let nation = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
+    let mut major = parts.nations.major(nation).clone();
+    major.city.orders.food_processing.quantity = 2;
+    major.city.stockpile[ResourceKind::Fuel] = 1;
+    parts.nations = Nations::new([(nation, major)], indexmap::IndexMap::new());
+    let mut app = test_support::retail_app(AppState::City)?;
+    crate::ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    app.add_plugins(CityPlugin);
+    app.update();
+    let root = open_city_dialog(
+        &mut app.world_mut().commands(),
+        CityFacilitySlot::FoodProcessing,
+    );
+    app.world_mut().flush();
+    app.update();
+    let world = app.world_mut();
+    let control = world
+        .run_system_once(move |tree: RetailTree| {
+            tree.view(tree.find(root, fourcc!("food")))
+                .find(fourcc!("bar "))
+        })
+        .unwrap();
+    let bar = *world.get::<AmountBarParts>(control).unwrap();
+    let width = world.get::<Node>(bar.fill).unwrap().width;
+    assert!(matches!(width, Val::Px(value) if value > 0.0));
+    let game = &mut world.resource_mut::<GameSession>().game;
+    assert_eq!(
+        game.adjust_city_order(nation, CityOrderId::PowerPlant, 6),
+        CityOrderUpdate::Applied
+    );
+    app.update();
+    assert_eq!(app.world().get::<Node>(bar.fill).unwrap().width, width);
+    Ok(())
 }

@@ -92,7 +92,13 @@ fn bind_transport_screen(
     assets: RetailTextAssets,
     mut session: ResMut<GameSession>,
 ) {
-    bind_management_nav(&mut commands, *root, &tree, ManagementScreen::Transport);
+    bind_management_nav(
+        &mut commands,
+        *root,
+        &tree,
+        ManagementScreen::Transport,
+        |i| assets.get_string(0x2730, i),
+    );
 
     let nation = session.active_major_nation();
     session.game.rebuild_nation_resource_yields(nation);

@@ -18,7 +18,7 @@ use imperialism_formats::fourcc;
 /// The row entities already live in the recovered panels' Children, in order.
 /// Only the current page needs to outlive binding.
 #[derive(Component, Default)]
-struct PageIndex(usize);
+pub(in crate::ui) struct PageIndex(pub(in crate::ui) usize);
 
 /// A fixed list or a two-sided spread. Rows are positioned in their page
 /// slots once, then only the outgoing and incoming rows change visibility.

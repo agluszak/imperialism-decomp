@@ -1012,17 +1012,16 @@ pub struct TileDevelopment {
 }
 
 impl TileDevelopment {
-    pub(crate) fn level_for(&self, resource: ResourceKind) -> u8 {
-        if resource.is_extractive() {
-            self.extractive.get()
-        } else {
-            self.surface.get()
-        }
-    }
-
-    /// City placement and trade cap development at the final yield column.
+    /// TMapMgr::GetResourceAmtAt shifts extractive resources only. A surface
+    /// resource uses the whole signed byte, including any mine on that tile.
     pub(crate) fn developed_yield(&self, resource: ResourceKind) -> i16 {
-        resource_development_yield(resource, self.level_for(resource).min(3))
+        let packed = self.packed_byte();
+        let offset = if resource.is_extractive() {
+            packed >> 4
+        } else {
+            packed
+        };
+        i16::from(crate::city::resource_yield_at_offset(resource, offset))
     }
 
     /// Retail `TTerrainStateRecord::developmentClassNibbles0c` as a whole signed byte.
@@ -1034,6 +1033,23 @@ impl TileDevelopment {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tile_yield_uses_the_retail_offset_even_after_a_fourth_development() {
+        let mut development = TileDevelopment {
+            surface: DevelopmentLevel::new(3),
+            extractive: DevelopmentLevel::new(1),
+            ..Default::default()
+        };
+        // Surface offset 0x13 reaches the last column of the iron row.
+        assert_eq!(development.developed_yield(ResourceKind::Cotton), 6);
+        assert_eq!(development.developed_yield(ResourceKind::Iron), 2);
+        development.extractive = DevelopmentLevel::ZERO;
+        development.surface.advance();
+        assert_eq!(development.developed_yield(ResourceKind::Cotton), 1);
+        development.extractive = DevelopmentLevel::new(4);
+        assert_eq!(development.developed_yield(ResourceKind::Iron), 1);
+    }
 
     #[test]
     fn tile_flags_keep_city_marker_and_complete_state_writes_separate() {

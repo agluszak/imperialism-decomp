@@ -35,6 +35,7 @@ pub(in crate::ui::city) fn bind_university(
     tree: &RetailTree,
     state: &GameState,
 ) {
+    bind_recruitment_labels(commands, assets, root, tree, 0x2723, 0xa);
     let nation = MajorNationId::from_nation(state.turn().active_nation).expect("major nation");
     let available = state.technology().university_by_nation[nation].available;
     let rows = UNIVERSITY_ROWS.map(|(kind, order_tag, button_tag)| {

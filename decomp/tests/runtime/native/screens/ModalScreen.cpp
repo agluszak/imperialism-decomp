@@ -103,3 +103,7 @@ RuntimeActionResult ModalScreen::PreArmDismiss(const RuntimeControlSelector& sel
   }
   return RuntimeActionResult::Success();
 }
+
+RuntimeActionResult ModalScreen::PreArmOkay() {
+  return PreArmDismiss(RuntimeControlSelector(kControlTagOkay));
+}

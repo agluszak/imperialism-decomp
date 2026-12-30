@@ -333,7 +333,7 @@ def build_parser() -> argparse.ArgumentParser:
     determinism.add_argument("--require-fixtures", action="store_true")
     determinism.set_defaults(func=run_determinism)
     clean = commands.add_parser(
-        "clean", help="stop this worktree's warm wineserver and Xvfb, drop its prefix"
+        "clean", help="stop this worktree's warm wineservers and Xvfb, drop their prefixes"
     )
     clean.set_defaults(func=clean_worktree_runtime)
     prune = commands.add_parser(
@@ -372,7 +372,7 @@ def prune_run_bundles(args: argparse.Namespace) -> int:
 
 
 def clean_worktree_runtime(_: argparse.Namespace) -> int:
-    """Stop the warm wineserver and Xvfb this worktree kept, and drop its prefix.
+    """Stop the warm wineservers and Xvfb this worktree kept, and drop their prefixes.
 
     The runtime session deliberately leaves both running between tests; this is how a
     worktree gives them back when it is done, or recovers if one wedges.
@@ -382,12 +382,12 @@ def clean_worktree_runtime(_: argparse.Namespace) -> int:
     from tools.runtime.display import stop_worktree_display
     from tools.runtime import wine
 
-    with wine.wine_run_lock():
-        prefix = wine.worktree_prefix()
-        if prefix.is_dir():
-            wine.shut_down_wine_prefix(wine.prefix_environment(prefix))
-            shutil.rmtree(prefix)
-            print(f"removed {prefix}")
+    with wine.wine_run_lock(), wine.worktree_lock("wine-run-2.lock"):
+        for prefix in wine.worktree_prefixes():
+            if prefix.is_dir():
+                wine.shut_down_wine_prefix(wine.prefix_environment(prefix))
+                shutil.rmtree(prefix)
+                print(f"removed {prefix}")
         stop_worktree_display()
     return 0
 

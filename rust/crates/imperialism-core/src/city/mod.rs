@@ -17,8 +17,7 @@ pub use production::{
     resource_development_yield, ship_capabilities, ship_order_costs,
 };
 pub(crate) use production::{
-    EXPANSION_INPUTS, UNIVERSITY_REQUIREMENT_LEVEL_BY_RETAIL_ID, ship_creates_navy_object,
-    ship_stock_cap,
+    EXPANSION_INPUTS, resource_yield_at_offset, ship_creates_navy_object, ship_stock_cap,
 };
 pub use state::{
     CityState, CityTaskOperation, CityTaskState, CityTransportRequest, Stockpile, TownState,

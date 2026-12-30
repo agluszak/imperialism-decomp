@@ -22,6 +22,8 @@ pub(super) use button::{
     retail_pressed_overlay, retail_radio_text_fill,
 };
 pub(super) use numbered_arrow::{NumberedArrowParts, retail_numbered_arrow};
+#[cfg(test)]
+pub(super) use page_corner::PageIndex;
 pub(super) use page_corner::{RetailPageCorner, bind_paged_rows};
 pub(super) use placard::{
     PlacardParts, placard_text_layout, retail_army_placard, retail_placard, retail_ship_placard,

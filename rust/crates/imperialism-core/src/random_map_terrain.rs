@@ -1677,21 +1677,35 @@ mod tests {
     }
 
     #[test]
-    fn wrapping_and_bounded_maps_generate_without_panicking() {
+    fn wrapping_and_bounded_maps_provide_coastal_seeds_for_every_nation() {
         for topology in [MapTopology::Wrapping, MapTopology::Bounded] {
             for seed in [1_u32, 2, 9] {
                 let mut rng = RetailLcg::from_state(seed);
                 let generated = generate_random_map(b"ordinary", topology, &mut rng);
                 assert_eq!(generated.tiles().len(), TILE_COUNT);
                 assert_eq!(generated.provinces().len(), 120);
+                let geometry = MapGeometry::new(topology);
+                for (nation, &tile) in generated.seed_candidate_tiles().iter().enumerate() {
+                    assert_eq!(generated.tile(tile).terrain, TerrainKind::Water);
+                    let owner = Some(TileOwnerTag::new(nation as u8));
+                    assert!(
+                        geometry
+                            .neighbors(tile)
+                            .into_iter()
+                            .flatten()
+                            .any(|neighbor| generated.tile(neighbor).owner == owner),
+                        "{topology:?} seed {seed}, tile {tile:?} must border nation {nation}"
+                    );
+                }
             }
         }
     }
 
     #[test]
-    fn seed_one_generates_the_retail_final_map_and_rng_state() {
+    fn setup_preview_reproduces_the_retail_map_and_rng_state() {
+        let topology = MapTopology::Wrapping;
         let mut rng = RetailLcg::from_state(3_122_877_655);
-        let generated = generate_random_map(b"ordinary", MapTopology::Wrapping, &mut rng);
+        let generated = generate_random_map(b"ordinary", topology, &mut rng);
         assert_eq!(generated.provinces().len(), 120);
         assert_eq!(generated.tiles().len(), TILE_COUNT);
         let mut terrain_counts = [0_u32; 8];
@@ -1714,6 +1728,26 @@ mod tests {
             route.start_column != route.end_column || route.start_row != route.end_row
         }));
         assert_eq!(rng.state(), 0x46a4_5026);
+
+        assert_eq!(
+            retail_random_setup_lcg(b"ordinary").unwrap().state(),
+            3_122_877_655
+        );
+        let sea_zone_marker_crt = RetailCrtRng::from_state(1);
+        let preview =
+            generate_random_setup_preview(b"ordinary", topology, sea_zone_marker_crt).unwrap();
+        assert_eq!(preview.map, generated);
+        assert_eq!(preview.final_map_lcg, rng.state());
+        assert_eq!(preview.sea_zone_marker_crt, sea_zone_marker_crt);
+        assert_eq!(
+            generate_random_setup_preview_with_clock_seed(
+                b"ordinary",
+                topology,
+                1,
+                sea_zone_marker_crt,
+            ),
+            preview
+        );
     }
 
     #[test]
@@ -1725,32 +1759,6 @@ mod tests {
                 .provinces()
                 .iter()
                 .any(|province| province.region_class > TerrainKind::Farmland as u8)
-        );
-    }
-
-    #[test]
-    fn setup_preview_hashes_then_advances_the_retail_map_lcg() {
-        let topology = MapTopology::Wrapping;
-        let mut expected_rng = RetailLcg::from_state(3_122_877_655);
-        let expected = generate_random_map(b"ordinary", topology, &mut expected_rng);
-
-        assert_eq!(
-            retail_random_setup_lcg(b"ordinary").unwrap().state(),
-            3_122_877_655
-        );
-        let sea_zone_marker_crt = RetailCrtRng::from_state(1);
-        let preview =
-            generate_random_setup_preview(b"ordinary", topology, sea_zone_marker_crt).unwrap();
-        assert_eq!(preview.map, expected);
-        assert_eq!(preview.final_map_lcg, expected_rng.state());
-        assert_eq!(
-            generate_random_setup_preview_with_clock_seed(
-                b"ordinary",
-                topology,
-                1,
-                sea_zone_marker_crt,
-            ),
-            preview
         );
     }
 

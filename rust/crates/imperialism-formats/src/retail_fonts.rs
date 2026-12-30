@@ -1,3 +1,5 @@
+use read_fonts::{FontRef, TableProvider, types::Version16Dot16};
+
 const BOOK_ANTIQUA_HEIGHTS: [i32; 25] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 14, 14, 15, 16, 17, 20, 20, 20, 20, 20, 20, 25, 25, 25, 25, 30,
 ];
@@ -77,6 +79,31 @@ pub struct ResolvedRetailTextStyle {
     pub alignment: RetailTextAlignment,
     pub italic: bool,
     pub underline: bool,
+}
+
+impl ResolvedRetailTextStyle {
+    /// Measure individual glyphs at this style's Windows cell height. Parse the
+    /// font once for all labels in the same list.
+    pub fn glyph_widths(
+        self,
+        bytes: &[u8],
+    ) -> Result<impl Fn(char) -> f32 + '_, RetailFontMetricsError> {
+        let invalid = |_| RetailFontMetricsError::InvalidFont { face: self.face };
+        let font = FontRef::from_index(bytes, 0).map_err(invalid)?;
+        let metrics = font_cell_metrics(self.face, &font)?;
+        let (_, _, cmap) = font
+            .cmap()
+            .map_err(invalid)?
+            .best_subtable()
+            .ok_or(RetailFontMetricsError::InvalidFont { face: self.face })?;
+        let hmtx = font.hmtx().map_err(invalid)?;
+        let scale = metrics.em_pixel_size(self.logical_pixel_height) as f32
+            / f32::from(metrics.units_per_em.max(1));
+        Ok(move |ch| {
+            let glyph = cmap.map_codepoint(ch).unwrap_or_default();
+            f32::from(hmtx.advance(glyph).unwrap_or_default()) * scale
+        })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -199,29 +226,51 @@ pub fn decode_retail_font_cell_metrics(
     face: RetailFontFace,
     bytes: &[u8],
 ) -> Result<RetailFontCellMetrics, RetailFontMetricsError> {
-    let parsed = ttf_parser::Face::parse(bytes, 0)
-        .map_err(|_| RetailFontMetricsError::InvalidFont { face })?;
-    let (win_ascent, win_descent) = if let Some(os2) = parsed.tables().os2 {
-        (
-            positive_font_metric(os2.windows_ascender()),
-            os2.windows_descender().unsigned_abs(),
-        )
-    } else {
-        let hhea = parsed.tables().hhea;
-        (
-            positive_font_metric(hhea.ascender),
-            hhea.descender.unsigned_abs(),
-        )
-    };
-    Ok(RetailFontCellMetrics {
-        units_per_em: parsed.units_per_em(),
-        win_ascent,
-        win_descent,
-    })
+    let invalid = |_| RetailFontMetricsError::InvalidFont { face };
+    let font = FontRef::from_index(bytes, 0).map_err(invalid)?;
+    font_cell_metrics(face, &font)
 }
 
-fn positive_font_metric(value: i16) -> u16 {
-    u16::try_from(value.max(0)).unwrap_or(0)
+fn font_cell_metrics(
+    face: RetailFontFace,
+    font: &FontRef<'_>,
+) -> Result<RetailFontCellMetrics, RetailFontMetricsError> {
+    let invalid = |_| RetailFontMetricsError::InvalidFont { face };
+    let head = font.head().map_err(invalid)?;
+    let hhea = font.hhea().map_err(invalid)?;
+    let maxp = font.maxp().map_err(invalid)?;
+    let units_per_em = head.units_per_em();
+    if !(16..=16384).contains(&units_per_em)
+        || !matches!(head.index_to_loc_format(), 0 | 1)
+        || !matches!(
+            maxp.version(),
+            Version16Dot16::VERSION_0_5 | Version16Dot16::VERSION_1_0
+        )
+        || maxp.num_glyphs() == 0
+    {
+        return Err(RetailFontMetricsError::InvalidFont { face });
+    }
+
+    // Ignore unsupported or incomplete OS/2 tables, including truncated version extensions.
+    let os2 = font.os2().ok().filter(|table| match table.version() {
+        0 => true,
+        1 => table.ul_code_page_range_2().is_some(),
+        2..=4 => table.us_max_context().is_some(),
+        5 => table.us_upper_optical_point_size().is_some(),
+        _ => false,
+    });
+    let (ascent, descent) = match os2 {
+        Some(table) => (
+            table.us_win_ascent().cast_signed(),
+            table.us_win_descent().cast_signed(),
+        ),
+        None => (hhea.ascender().to_i16(), hhea.descender().to_i16()),
+    };
+    Ok(RetailFontCellMetrics {
+        units_per_em,
+        win_ascent: u16::try_from(ascent).unwrap_or_default(),
+        win_descent: descent.unsigned_abs(),
+    })
 }
 
 #[cfg(test)]

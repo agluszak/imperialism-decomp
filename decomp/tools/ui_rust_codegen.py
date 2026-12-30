@@ -141,6 +141,7 @@ class Node:
     window: WindowPresentation | None = None
     slider: tuple[int, int, int, int] | None = None
     children: list[Node] = field(default_factory=list)
+    show_idle_picture: bool = False
 
 
 def _rust_enum_variant(value: str) -> str:
@@ -164,7 +165,8 @@ def _text_from_patch(text: dict[str, Any]) -> TextPresentation:
 
 def _text_from_windows_child(text: dict[str, Any]) -> TextPresentation:
     return _text_from_patch({
-        **text, "value": "", "font_family": 1, "face_flags": text.get("flags", 0), "alignment": 1,
+        **text, "value": "", "font_family": text.get("mode", 1),
+        "face_flags": text.get("flags", 0), "alignment": 1,
     })
 
 
@@ -253,7 +255,7 @@ def _load_evidence(root: Path) -> dict[str, Any]:
         "overrides": overrides, "win_names": sorted(set(win_names)),
         "subs": {k: v["windows_class"] for k, v in (deltas.get("class_substitutions") or {}).items()},
         "node_class_subs": _load_node_class_substitutions(node_sub_rows),
-        "text_patches": _patches_by_view(deltas.get("node_property_patches")),
+        "property_patches": _patches_by_view(deltas.get("node_property_patches")),
         "child_patches": _patches_by_view(deltas.get("windows_child_nodes")),
         "slider_patches": _patches_by_view(deltas.get("two_pic_slider_instances")),
         "windows_views": win_yaml.get("views") or {},
@@ -398,14 +400,20 @@ def _apply_patches(flat: dict[str, Node], key: UiResourceKey, ev: dict[str, Any]
             node.insets = tuple(int(v) for v in row["content_insets"])
         if "text_source" in row and node.text:
             node.text = replace(node.text, value="")
-    for patch in ev["text_patches"].get(key, ()):
+    for patch in ev["property_patches"].get(key, ()):
         node = flat[_node_id(patch["node"])]
-        props, text = patch["properties"], patch["properties"]["text"]
-        value = node.text.value if node.text else ""
-        if "resource_id" in text:
-            res = UiResourceKey(text.get("resource_file") or key.resource_file, key.view_id)
-            value = ev["text"].value(res, int(text["resource_id"]), int(text["resource_index"]))
-        node.text = _text_from_patch({**text, "value": value})
+        props = patch["properties"]
+        if props.get("show_idle_picture"):
+            if node.class_name != "TPictureButton" or node.picture_id is None:
+                raise ValueError(f"{key} {node.tag} has no pressed overlay to show")
+            node.show_idle_picture = True
+        if "text" in props:
+            text = props["text"]
+            value = node.text.value if node.text else ""
+            if "resource_id" in text:
+                res = UiResourceKey(text.get("resource_file") or key.resource_file, key.view_id)
+                value = ev["text"].value(res, int(text["resource_id"]), int(text["resource_index"]))
+            node.text = _text_from_patch({**text, "value": value})
         if "geometry" in props:
             x, y, w, h = node.geometry
             d = int(props["geometry"]["top"])
@@ -565,7 +573,8 @@ def _emit_components(node: Node, picture_ids: set[int]) -> list[str]:
             lines.append("Checked")
         lines.extend(disabled)
         if cls != "TRadioText":
-            lines.extend(_emit_picture_art(node, picture_ids, rule.picture))
+            kind = PictureBehaviorKind.STATIC if node.show_idle_picture else rule.picture
+            lines.extend(_emit_picture_art(node, picture_ids, kind))
     elif cls == "TPageCorner":
         side = {"lcor": "Left", "rcor": "Right"}.get(node.tag)
         if side is None:

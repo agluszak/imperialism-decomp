@@ -1327,6 +1327,49 @@ mod tests {
     }
 
     #[test]
+    fn manual_move_and_fire_commit_a_sinking_and_resume_orders() {
+        let mut state = game_state();
+        let player = state.turn.active_nation;
+        let [(ship, attacker), (target, defender)] =
+            opposing_forces(&mut state, player, NationId::new(1), OceanZoneId::new(0));
+        state.ships[&target].strength = 1;
+        let mut orders = NavyOrdersContinuation::player_encounter(attacker, defender);
+        orders.start_battle(
+            &state.task_forces,
+            &state.ships,
+            Some(player),
+            &mut state.rng.crt_rand,
+        );
+        // Frigate attacker deployment rows fall outside the retail board.
+        // Start from an already deployed tactical position for live input.
+        let battle = orders.navy_battle.as_mut().unwrap();
+        for (index, tile) in [7, 9].into_iter().enumerate() {
+            battle.units[index].tile = tile;
+            battle.occupants[tile as usize] = Some(index);
+        }
+        battle.units[1].can_fire = false;
+        battle.set_current_selection(0);
+        state.continuation = TurnContinuation::NavalBattle(orders);
+        assert!(state.selected_navy_unit_reachable_tiles().contains(&8));
+        assert_eq!(
+            state.apply_navy_action(NavalBattleAction::Click(8)),
+            Ok(None)
+        );
+        let moved = state.selected_navy_unit().unwrap();
+        assert_eq!((moved.ship, moved.tile), (ship, 8));
+        state.set_navy_targeting(NavyTargeting::Crew);
+        let result = state
+            .apply_navy_action(NavalBattleAction::Click(9))
+            .unwrap()
+            .expect("ship sank");
+        assert_eq!(result.winner, Some(player));
+        assert_eq!(result.stop, crate::TurnStop::PlayerOrders);
+        assert!(state.ship(target).is_none());
+        assert!(state.ship(ship).is_some());
+        assert!(state.pending_naval_battle().is_none());
+    }
+
+    #[test]
     fn only_auto_can_start_a_pending_encounter_and_commit_it_once() {
         let mut state = game_state();
         let [(_, attacker), (_, defender)] = opposing_forces(

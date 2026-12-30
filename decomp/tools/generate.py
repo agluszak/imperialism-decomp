@@ -8,7 +8,7 @@ between steps:
 
   1. tools.source_model  -> <gen-dir>/source_model.json (+ duplicate validation)
   2. tools.ui_cpp_codegen -> <gen-dir>/ui/*.cpp (+ _manifest.json)
-  3. tools.generate_symbols -> <gen-dir>/symbols.csv (raw inventory + overlays)
+  3. tools.generate_symbols -> symbol rows and (except at runtime) reccmp symbols.csv
   4. tools.stubgen       -> <gen-dir>/stubs/*.cpp (+ _manifest.json)
 
 Exit is nonzero on duplicate claims. Secondary builds (lint) pass both
@@ -21,6 +21,7 @@ to recompile stub chunks and relink the executable.
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 from tools.common.repo import repo_root_from_file, resolve_repo_path
 from tools.generate_symbols import generate_rows
@@ -42,6 +43,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", default="IMPERIALISM")
     parser.add_argument("--gen-dir", default="build-msvc500/generated")
+    parser.add_argument(
+        "--runtime", action="store_true",
+        help="Generate the runtime harness from tracked sources only, without reccmp symbols.csv",
+    )
     parser.add_argument(
         "--ui-annotation-kind",
         default="FUNCTION",
@@ -107,8 +112,27 @@ def main() -> int:
     )
     print(f"Wrote {len(ui_manifest['files'])} resource-driven UI factory TUs")
 
-    # 3. The generated symbol table, from the same model object.
+    # CRT startup labels are globals used only by reccmp. The runtime build
+    # needs function stubs, so it can build before the private game is unpacked.
     fieldnames, rows, stats = generate_rows(repo_root, args.target, model=model)
+    if not args.runtime:
+        _write_reccmp_symbols(repo_root, gen_dir, fieldnames, rows.copy(), stats)
+
+    write_stubs(
+        repo_root,
+        output_dir=gen_dir / "stubs",
+        target=args.target,
+        annotation_kind=args.stub_annotation_kind,
+        chunk_prefix=args.chunk_prefix,
+        model=model,
+        overlay_rows=rows,
+    )
+    return 0
+
+
+def _write_reccmp_symbols(
+    repo_root: Path, gen_dir: Path, fieldnames: list[str], rows: list[dict], stats: dict
+) -> None:
     crt_labels = recover_from_image(
         resolve_binary(repo_root, None), repo_root / "config" / "original_entities.csv"
     )
@@ -140,18 +164,6 @@ def main() -> int:
         f"{stats['added']} added; source-declaration overlay: {stats['source']} updated; "
         f"CRT oracle: {stats['crt_oracle']} added)"
     )
-
-    # 4. The stubs, from the same model + rows.
-    write_stubs(
-        repo_root,
-        output_dir=gen_dir / "stubs",
-        target=args.target,
-        annotation_kind=args.stub_annotation_kind,
-        chunk_prefix=args.chunk_prefix,
-        model=model,
-        overlay_rows=rows,
-    )
-    return 0
 
 
 if __name__ == "__main__":

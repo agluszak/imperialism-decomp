@@ -23,7 +23,7 @@ pub fn transport_2014() -> impl Scene {
                 ] --
                 @retail_node(fourcc!("tota"), 325, 397, 224, 30) @retail_picture(4019)
                 @transport_capacity_gauge(325, bsn_list! {
-                    @retail_node(fourcc!("text"), 162, 20, 60, 11) @retail_label("", 1, 0, 10, 1, Some(0x0))
+                    @retail_node(fourcc!("text"), 162, 20, 60, 11) @retail_label("", 3, 0, 10, 1, Some(0x0))
                 }) --
                 @retail_node(fourcc!("fish"), 70, 118, 224, 30) @retail_picture(4001)
                 @transport_allocation_gauge(70, transport_picture_1()) --
@@ -77,7 +77,7 @@ fn transport_picture_1() -> impl SceneList {
     bsn_list! {
         @retail_node(fourcc!("left"), 85, 8, 11, 12) RetailSidewaysArrow @retail_picture(4020) --
         @retail_node(fourcc!("rght"), 211, 8, 11, 12) RetailSidewaysArrow @retail_picture(4021) --
-        @retail_node(fourcc!("text"), 152, 18, 70, 11) @retail_label("", 1, 0, 10, 1, Some(0x0))
+        @retail_node(fourcc!("text"), 152, 18, 70, 11) @retail_label("", 3, 0, 10, 1, Some(0x0))
     }
 }
 
@@ -86,7 +86,7 @@ fn transport_picture_2() -> impl SceneList {
     bsn_list! {
         @retail_node(fourcc!("left"), 81, 8, 11, 12) RetailSidewaysArrow @retail_picture(4022) --
         @retail_node(fourcc!("rght"), 207, 8, 11, 12) RetailSidewaysArrow @retail_picture(4023) --
-        @retail_node(fourcc!("text"), 152, 18, 70, 11) @retail_label("", 1, 0, 10, 1, Some(0x0))
+        @retail_node(fourcc!("text"), 152, 18, 70, 11) @retail_label("", 3, 0, 10, 1, Some(0x0))
     }
 }
 
@@ -95,7 +95,7 @@ fn transport_picture_3() -> impl SceneList {
     bsn_list! {
         @retail_node(fourcc!("left"), 81, 8, 11, 12) RetailSidewaysArrow @retail_picture(4022) --
         @retail_node(fourcc!("rght"), 207, 8, 11, 12) RetailSidewaysArrow @retail_picture(4023) --
-        @retail_node(fourcc!("text"), 152, 18, 70, 11) @retail_label("", 1, 0, 10, 1, Some(0x0)) --
-        @retail_node(fourcc!("valu"), 50, 20, 60, 11) @retail_label("", 1, 0, 10, 1, Some(0x0))
+        @retail_node(fourcc!("text"), 152, 18, 70, 11) @retail_label("", 3, 0, 10, 1, Some(0x0)) --
+        @retail_node(fourcc!("valu"), 50, 20, 60, 11) @retail_label("", 3, 0, 10, 1, Some(0x0))
     }
 }
