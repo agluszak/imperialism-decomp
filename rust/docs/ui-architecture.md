@@ -51,6 +51,24 @@ these are behavior, not reasons to introduce a general widget framework.
 Passive visual children should not acquire mirror components and their own
 projection systems.
 
+## Turn prompts and modal input
+
+The core continuation identifies the pending decision. A prompt answers it
+through `TurnResponse::answer`, which applies the typed core operation and
+routes the resulting stop together. `close_report` returns optional reports
+to the current map phase without advancing the simulation.
+
+Bevy keeps controls alive until the state transition runs. For repeated
+prompts on a retained screen, `TurnNavigation` uses
+`NextState::set_if_different`. This immediately blocks a second response.
+Present the first item in `OnEnter` and the next item in `next_prompt(screen)`
+(the same-screen `OnTransition` schedule). A screen that needs a fresh tree
+on each visit, such as town naming, uses a full transition.
+
+Modal input belongs to the foreground barrier. Menu actions that open a
+second dialog check the foreground again when the command runs, since an
+earlier activation can change the window order in the same frame.
+
 ## Generated hierarchy
 
 Generated BSN owns `Node`/`Children` hierarchy, retail placement and

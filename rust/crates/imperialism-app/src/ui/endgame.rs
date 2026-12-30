@@ -2,7 +2,7 @@
 
 use super::generated;
 use super::retail::{RetailTextAssets, RetailTree};
-use super::session::{GameSession, TurnNavigation};
+use super::session::{GameSession, TurnNavigation, TurnResponse};
 use crate::media::{MovieBackend, MusicDirector};
 use crate::ui::load_save::SaveDirectory;
 use crate::{AppState, RetailAssetsResource};
@@ -237,16 +237,8 @@ const SCORE_ROWS: [(FourCc, FourCc); 12] = [
     (fourcc!("scrl"), fourcc!("numl")),
 ];
 
-fn on_game_score_close(
-    _activate: On<Activate>,
-    mut session: ResMut<GameSession>,
-    mut navigation: TurnNavigation,
-) {
-    if navigation.is_leaving_screen() {
-        return;
-    }
-    let stop = session.game.close_game_score();
-    navigation.apply(&mut session.game, stop);
+fn on_game_score_close(_activate: On<Activate>, turn: TurnResponse) {
+    turn.answer(GameState::close_game_score);
 }
 
 fn persist_high_score(path: &std::path::Path, score: i32, name: &str) -> Result<(), SaveFileError> {

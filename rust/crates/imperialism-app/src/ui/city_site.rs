@@ -6,7 +6,7 @@ use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::{RetailTree, retail_text_color, retail_text_style};
 use crate::ui::retail_raster::IndexedRasterExt;
 use crate::ui::retail_resources::ResourceKindRetailResources;
-use crate::ui::session::{TurnNavigation, screen_accepts_input};
+use crate::ui::session::{TurnResponse, screen_accepts_input};
 use crate::ui::strategic_map::{
     MapHover, StrategicBaseTerrainCanvas, bind_map_layers, draw_city_site_selection,
     empty_selection, project_map_layers, strategic_base_terrain_tile_at_cursor,
@@ -459,14 +459,9 @@ fn bind_city_site_notice(
 fn on_new_city_activate(
     _activate: On<Activate>,
     dialog: Single<&NewCityDialogRoot>,
-    mut session: ResMut<GameSession>,
-    mut navigation: TurnNavigation,
+    turn: TurnResponse,
 ) {
-    if navigation.is_leaving_screen() {
-        return;
-    }
-    let stop = confirm_capital_site(&mut session.game, dialog.0);
-    navigation.apply(&mut session.game, stop);
+    turn.answer(|game| confirm_capital_site(game, dialog.0));
 }
 
 #[allow(clippy::too_many_arguments)]

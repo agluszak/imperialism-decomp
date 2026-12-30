@@ -9,7 +9,9 @@ use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailPictureSwap, RetailTree, RetailUiAssets, RetailView};
-use super::session::{GameSession, TurnNavigation, next_prompt, no_pending_transition};
+use super::session::{
+    GameSession, TurnNavigation, TurnResponse, next_prompt, no_pending_transition,
+};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
@@ -374,11 +376,8 @@ fn bind_victory_prompt(
         (linger.okay, CouncilDecision::AcceptVictory),
         (linger.cancel, CouncilDecision::ContinuePlaying),
     ] {
-        let answer = move |_: On<Activate>,
-                           mut session: ResMut<GameSession>,
-                           mut navigation: TurnNavigation| {
-            let stop = session.game.answer_council_victory(decision);
-            navigation.apply(&mut session.game, stop);
+        let answer = move |_: On<Activate>, turn: TurnResponse| {
+            turn.answer(|game| game.answer_council_victory(decision));
         };
         commands
             .entity(button)
@@ -387,16 +386,8 @@ fn bind_victory_prompt(
     }
 }
 
-fn on_council_close(
-    _activate: On<Activate>,
-    mut session: ResMut<GameSession>,
-    mut navigation: TurnNavigation,
-) {
-    if navigation.is_leaving_screen() {
-        return;
-    }
-    let stop = session.game.close_council_of_governors();
-    navigation.apply(&mut session.game, stop);
+fn on_council_close(_activate: On<Activate>, turn: TurnResponse) {
+    turn.answer(GameState::close_council_of_governors);
 }
 
 #[cfg(test)]

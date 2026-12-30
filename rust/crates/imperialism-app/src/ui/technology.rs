@@ -2,7 +2,7 @@ use super::game_shell::bind_game_status_display;
 use super::generated;
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
 use super::retail_resources::TechnologyRetailResources;
-use super::session::{GameSession, TurnNavigation, next_prompt, screen_accepts_input};
+use super::session::{GameSession, TurnResponse, next_prompt, screen_accepts_input};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -89,13 +89,8 @@ fn render_technology_advance(
         .0 = body;
 }
 
-fn on_technology_advance_activate(
-    _activate: On<Activate>,
-    mut session: ResMut<GameSession>,
-    mut navigation: TurnNavigation,
-) {
-    let stop = session.game.acknowledge_technology_report();
-    navigation.apply(&mut session.game, stop);
+fn on_technology_advance_activate(_activate: On<Activate>, turn: TurnResponse) {
+    turn.answer(imperialism_core::GameState::acknowledge_technology_report);
 }
 
 #[cfg(test)]
@@ -127,7 +122,23 @@ mod tests {
             .find(|(_, tag)| tag.0 == fourcc!("end "))
             .unwrap()
             .0;
+        let text = app
+            .world_mut()
+            .query::<&TechnologyAdvanceView>()
+            .single(app.world())?
+            .text;
+        let modal = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
+        app.world_mut().trigger(Activate { entity: end });
+        app.update();
+        assert!(app.world().resource::<GameSession>().game == expected);
+        app.world_mut().despawn(modal);
         for next in [Some(Technology::CottonGin), None] {
+            let current = expected.current_technology_report().unwrap();
+            let title = app
+                .world()
+                .resource::<crate::RetailAssetsResource>()
+                .string(current.name_string());
+            assert!(app.world().get::<Text>(text).unwrap().0.starts_with(&title));
             expected.acknowledge_technology_report();
             assert_eq!(expected.current_technology_report(), next);
             for _ in 0..2 {

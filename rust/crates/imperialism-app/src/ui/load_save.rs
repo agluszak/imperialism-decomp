@@ -20,7 +20,7 @@ use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle, 
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button, SelectAllOnFocus, TextInput};
 use bevy::window::PrimaryWindow;
-use imperialism_core::{GameState, NationId, PhaseCode, TileId, TileOwnerTag};
+use imperialism_core::{GameState, NationId, TileId, TileOwnerTag};
 use imperialism_formats::{
     FourCc, LegacyGameStateContext, LoadGameError, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy,
     PictureId, RetailTextStylePreset, SAVE_LABEL_MAX_CHARS, SaveDirectoryListing, SaveFileError,
@@ -190,13 +190,8 @@ fn autosave_newspaper(
 }
 
 pub(crate) fn loaded_game_destination(game: &GameState) -> AppState {
-    match game.turn().phase() {
-        PhaseCode::STRATEGIC_MAP => AppState::StrategicMap,
-        PhaseCode::CAPITAL_SELECTION => AppState::CitySite,
-        phase => {
-            panic!("load_game_from_bytes must reject phase {phase:?} before replacing the session")
-        }
-    }
+    super::session::player_map(game)
+        .expect("load_game_from_bytes rejects saves outside the interactive map phases")
 }
 
 fn enter_load_save(mut commands: Commands, screen: Res<State<AppState>>) {
@@ -710,6 +705,7 @@ mod tests {
     use crate::ui::test_support::beginning_of_game;
     use crate::ui::window::ModalWindow;
     use bevy::input::keyboard::Key;
+    use imperialism_core::PhaseCode;
     use imperialism_formats::{HelpIndex, SaveHeaderInfo, load_game_from_bytes, peek_save_header};
 
     fn fixture_state() -> GameState {

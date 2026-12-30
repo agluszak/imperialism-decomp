@@ -243,11 +243,7 @@ fn at(x: i32, y: i32) -> Node {
 }
 
 fn close(_: On<Activate>, session: Res<GameSession>, mut next: ResMut<NextState<AppState>>) {
-    next.set(
-        session
-            .optional_report_return()
-            .unwrap_or(AppState::StrategicMap),
-    );
+    next.set(super::session::player_map(&session.game).unwrap_or(AppState::StrategicMap));
 }
 
 #[cfg(test)]

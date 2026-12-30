@@ -16,7 +16,7 @@ use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::linger::spawn_linger_dialog;
 use crate::ui::retail::{RetailPictureSwap, RetailTree};
-use crate::ui::session::TurnNavigation;
+use crate::ui::session::TurnResponse;
 use crate::ui::turn_messages::no_pending_messages;
 use crate::ui::window::no_modal;
 use bevy::prelude::*;
@@ -211,28 +211,19 @@ fn bind_strategic_map(
 
 fn on_end_turn(
     _activate: On<Activate>,
-    mut commands: Commands,
-    mut session: ResMut<GameSession>,
-    mut navigation: TurnNavigation,
+    turn: TurnResponse,
+    preferences: Res<crate::ui::GamePreferences>,
     mut reports: ResMut<crate::ui::BattleReportPresentation>,
 ) {
-    if navigation.is_leaving_screen() {
-        return;
-    }
-    let stop = session
-        .game
-        .finish_player_orders(navigation.preferences.turn_alerts_enabled());
-    match stop {
-        imperialism_core::TurnStop::TurnAlerts(alerts) => {
-            crate::ui::turn_messages::queue_alerts(&mut commands, alerts);
-        }
-        stop => {
-            // Orders were accepted. The next military phase replaces the
-            // report batch, even when the new book has the same page count.
+    turn.answer(|game| {
+        let stop = game.finish_player_orders(preferences.turn_alerts_enabled());
+        // A warning leaves the current reports available. Only accepted
+        // orders begin a new batch, even when the page count stays the same.
+        if !matches!(stop, imperialism_core::TurnStop::TurnAlerts(_)) {
             reports.0.clear();
-            navigation.apply(&mut session.game, stop);
         }
-    }
+        stop
+    });
 }
 
 fn on_ocean_toggle(
@@ -314,6 +305,43 @@ mod tests {
         let after = app.world().resource::<GameSession>().game.clone();
         app.world_mut().trigger(Activate { entity });
         assert_eq!(app.world().resource::<GameSession>().game, after);
+    }
+
+    #[test]
+    fn double_activation_cannot_skip_alerts_before_the_first_dialog_opens() {
+        use crate::ui::{GamePreferences, test_support};
+        use imperialism_core::{GameState, TurnStop};
+
+        let mut parts = test_support::beginning_of_game_parts();
+        parts.turn.economic_turn = 3;
+        parts.turn.turn_flow_status_flags = 0;
+        parts.diplomacy.last_diplomatic_effort_turn = 0;
+        let mut expected = GameState::from_parts(parts);
+        expected.resume_retail_save_on_strategic_map();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_state(AppState::StrategicMap)
+            .init_resource::<GamePreferences>();
+        crate::ui::insert_game_session_world(app.world_mut(), expected.clone());
+        let end = app
+            .world_mut()
+            .spawn(DespawnOnExit(AppState::StrategicMap))
+            .observe(on_end_turn.run_if(no_modal.and_then(no_pending_messages)))
+            .id();
+        app.update();
+        assert!(matches!(
+            expected.finish_player_orders(true),
+            TurnStop::TurnAlerts(_)
+        ));
+        for _ in 0..2 {
+            app.world_mut().trigger(Activate { entity: end });
+        }
+        app.update();
+        assert!(app.world().resource::<GameSession>().game == expected);
+        assert!(app.world().get_entity(end).is_ok());
+        // The message queue takes over the guard after the transition.
+        app.world_mut().trigger(Activate { entity: end });
+        assert!(app.world().resource::<GameSession>().game == expected);
     }
 
     #[test]

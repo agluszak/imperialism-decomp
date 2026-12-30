@@ -4,7 +4,7 @@ use super::generated;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
 use super::retail_resources::ResourceKindRetailResources;
-use super::session::{Briefings, GameSession, TurnNavigation, next_prompt, screen_accepts_input};
+use super::session::{Briefings, GameSession, TurnResponse, next_prompt, screen_accepts_input};
 use crate::AppState;
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
@@ -277,10 +277,9 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
                        mut view: Single<&mut OfferSheetView>,
                        amounts: Query<&EditableText>,
                        stop_buying: Query<Has<Checked>>,
-                       mut session: ResMut<GameSession>,
-                       mut navigation: TurnNavigation,
+                       turn: TurnResponse,
                        mut commands: Commands| {
-        let Some(offer) = session.game.pending_trade_offer() else {
+        let Some(offer) = turn.game().pending_trade_offer() else {
             return;
         };
         let amount = if accept {
@@ -297,8 +296,7 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
         let stop_buying = stop_buying
             .get(view.stop_buying)
             .expect("bound stop-buying checkbox");
-        let stop = session.game.answer_trade_offer(amount, stop_buying);
-        navigation.apply(&mut session.game, stop);
+        turn.answer(|game| game.answer_trade_offer(amount, stop_buying));
     };
     commands
         .entity(button)

@@ -13,7 +13,7 @@ use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailTextAssets, RetailTree, RetailView};
 use super::retail_raster::IndexedRasterExt;
 use super::satellite_preview::nation_owner_palette;
-use super::session::{TurnNavigation, next_prompt, no_pending_transition, screen_accepts_input};
+use super::session::{TurnResponse, next_prompt, no_pending_transition, screen_accepts_input};
 use crate::AppState;
 use crate::RetailAssetsResource;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
@@ -979,14 +979,11 @@ fn diplomacy_offer_key(
 fn answer_diplomacy_offer<const ACCEPT: bool>(
     _: On<Activate>,
     screen: Single<&DiplomacyScreen>,
-    mut session: ResMut<GameSession>,
-    mut navigation: TurnNavigation,
+    turn: TurnResponse,
 ) {
-    if screen.mode != DiplomacyMode::Offers {
-        return;
+    if screen.mode == DiplomacyMode::Offers {
+        turn.answer(|game| game.answer_diplomacy_prompt(ACCEPT));
     }
-    let stop = session.game.answer_diplomacy_prompt(ACCEPT);
-    navigation.apply(&mut session.game, stop);
 }
 
 fn pose_next_letter(mut screen: Single<&mut DiplomacyScreen>, session: Res<GameSession>) {
@@ -2221,10 +2218,21 @@ mod tests {
             expected.answer_diplomacy_prompt(true),
             TurnStop::DiplomacyOffer
         );
-        app.world_mut().trigger(Activate { entity: accept });
-        app.world_mut().trigger(Activate { entity: reject });
+        let info = tagged(&mut app, fourcc!("inft"));
+        for entity in [accept, info, reject] {
+            app.world_mut().trigger(Activate { entity });
+        }
         app.update();
         assert!(app.world().resource::<GameSession>().game == expected);
+        let screen = app
+            .world_mut()
+            .query::<&DiplomacyScreen>()
+            .single(app.world())?;
+        assert_eq!(screen.mode, DiplomacyMode::Offers);
+        let DiplomacyPhaseResult::Offer(prompt) = expected.diplomacy_phase_result() else {
+            panic!("expected second alliance offer");
+        };
+        assert_eq!(screen.framed_nation, prompt.source);
         let (letter, text) = letters.single(app.world())?;
         assert_eq!((letter.accept, letter.reject), (accept, reject));
         assert_ne!(text.0, first);
