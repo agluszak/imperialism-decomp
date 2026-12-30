@@ -2,10 +2,11 @@ use super::game_shell::bind_game_status_display;
 use super::generated;
 use super::retail::resources::TechnologyRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
-use super::session::{GameSession, TurnResponse, next_prompt, screen_accepts_input};
+use super::session::{GameSession, ScreenAction, TurnResponse, bind_screen_action, next_prompt};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
+#[cfg(test)]
 use bevy::ui_widgets::Activate;
 use imperialism_formats::fourcc;
 
@@ -58,10 +59,9 @@ fn bind_technology_advance(
         picture: tree.find(root, fourcc!("main")),
         text: tree.find(root, fourcc!("text")),
     });
-    commands
-        .entity(tree.find(root, fourcc!("end ")))
-        .remove::<InteractionDisabled>()
-        .observe(on_technology_advance_activate.run_if(screen_accepts_input()));
+    let end = tree.find(root, fourcc!("end "));
+    commands.entity(end).remove::<InteractionDisabled>();
+    bind_screen_action(&mut commands, end, on_technology_advance_activate);
 }
 
 fn render_technology_advance(
@@ -89,7 +89,7 @@ fn render_technology_advance(
         .0 = body;
 }
 
-fn on_technology_advance_activate(_activate: On<Activate>, turn: TurnResponse) {
+fn on_technology_advance_activate(_activate: On<ScreenAction>, turn: TurnResponse) {
     turn.answer(imperialism_core::GameState::acknowledge_technology_report);
 }
 
@@ -144,6 +144,7 @@ mod tests {
             for _ in 0..2 {
                 app.world_mut().trigger(Activate { entity: end });
             }
+            app.world_mut().flush();
             assert_eq!(app.world().resource::<GameSession>().game, expected);
             app.update();
         }

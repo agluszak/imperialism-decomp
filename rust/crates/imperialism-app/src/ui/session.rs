@@ -68,7 +68,7 @@ pub(super) struct ScreenAction {
     pub entity: Entity,
 }
 
-pub(super) fn enqueue_screen_action(press: On<Activate>, mut commands: Commands) {
+fn enqueue_screen_action(press: On<Activate>, mut commands: Commands) {
     commands.trigger(ScreenAction {
         entity: press.entity,
     });
@@ -79,10 +79,59 @@ pub(super) fn bind_screen_action<M: 'static>(
     entity: Entity,
     action: impl IntoObserverSystem<ScreenAction, M>,
 ) {
+    bind_control_action(commands, entity, screen_accepts_input, action);
+}
+
+/// Button eligibility must hold at both boundaries. Bevy evaluates each
+/// condition independently, so use a factory for the scope's live checks.
+pub(super) fn bind_control_action<M: 'static, C: SystemCondition<()>>(
+    commands: &mut Commands,
+    button: Entity,
+    scope: impl Fn() -> C,
+    action: impl IntoObserverSystem<ScreenAction, M>,
+) {
+    let accepts = || {
+        scope().and_then(move |controls: super::widgets::EnabledControls| controls.contains(button))
+    };
     commands
-        .entity(entity)
-        .observe(enqueue_screen_action.run_if(screen_accepts_input()))
-        .observe(action.run_if(screen_control_accepts_input(entity)));
+        .entity(button)
+        .observe(enqueue_screen_action.run_if(accepts()))
+        .observe(action.run_if(accepts()));
+}
+
+#[test]
+fn screen_actions_require_a_live_button_at_both_ends_of_the_queue() {
+    #[derive(Component, Default)]
+    struct Count(usize);
+    let mut app = super::test_support::scene_app();
+    app.init_resource::<NextState<AppState>>();
+    let button = app
+        .world_mut()
+        .spawn((Node::default(), Count::default()))
+        .id();
+    bind_screen_action(
+        &mut app.world_mut().commands(),
+        button,
+        |event: On<ScreenAction>, mut counts: Query<&mut Count>| {
+            counts.get_mut(event.entity).unwrap().0 += 1;
+        },
+    );
+    app.update();
+    let world = app.world_mut();
+    for (before, after) in [
+        (Visibility::Hidden, Visibility::Inherited),
+        (Visibility::Inherited, Visibility::Hidden),
+    ] {
+        *world.get_mut::<Visibility>(button).unwrap() = before;
+        world.trigger(Activate { entity: button });
+        *world.get_mut::<Visibility>(button).unwrap() = after;
+        world.flush();
+        assert_eq!(world.get::<Count>(button).unwrap().0, 0);
+    }
+    *world.get_mut::<Visibility>(button).unwrap() = Visibility::Inherited;
+    world.trigger(Activate { entity: button });
+    world.flush();
+    assert_eq!(world.get::<Count>(button).unwrap().0, 1);
 }
 
 /// Saved city-dialog positions. Presentation only; not gameplay.

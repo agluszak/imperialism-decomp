@@ -1,10 +1,10 @@
 //! TNewspaperView displays the active nation's already selected stories.
 //! Opening a back issue must not build the page again or consume randomness.
 
-use super::game_shell::GameNavigation;
+use super::game_shell::bind_report_navigation;
 use super::generated;
 use super::retail::{RetailTextAssets, RetailTree, absolute_node};
-use super::session::{GameSession, ScreenAction, TurnResponse, bind_screen_action};
+use super::session::{GameSession, ScreenAction, TurnResponse};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
@@ -68,12 +68,13 @@ fn bind_newspaper(
         );
     }
 
-    let end = view.find(fourcc!("end "));
-    bind_screen_action(&mut commands, end, close_newspaper);
-    commands
-        .entity(*root)
-        .insert(GameNavigation::Report { end: Some(end) });
-    bind_screen_action(&mut commands, view.find(fourcc!("quer")), show_help);
+    bind_report_navigation(
+        &mut commands,
+        *root,
+        view.find(fourcc!("end ")),
+        view.find(fourcc!("quer")),
+        close_newspaper,
+    );
 }
 
 fn seasonal_summary(assets: &RetailTextAssets, game: &GameState, nation: MajorNationId) -> String {
@@ -206,10 +207,6 @@ fn join_names<'a>(
     list
 }
 
-fn show_help(_: On<ScreenAction>, mut commands: Commands) {
-    super::map_help::spawn(&mut commands, AppState::Newspaper);
-}
-
 fn close_newspaper(
     _: On<ScreenAction>,
     mut commands: Commands,
@@ -226,6 +223,7 @@ fn close_newspaper(
 mod tests {
     use super::*;
     use crate::ui::{self, session::Briefings, test_support};
+    use crate::ui::{game_shell::GameNavigation, session::bind_screen_action};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::ui_widgets::Activate;
     use imperialism_core::{

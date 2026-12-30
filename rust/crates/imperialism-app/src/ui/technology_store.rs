@@ -8,8 +8,11 @@ use super::retail::resources::TechnologyRetailResources;
 use super::retail::{
     RetailTextAssets, RetailTree, RetailUiAssets, absolute_bounds, retail_text_style,
 };
-use super::session::{GameSession, ScreenAction, bind_screen_action};
-use super::widgets::{EnabledControls, bind_paged_rows, retail_picture_swap};
+use super::session::{
+    GameSession, ScreenAction, bind_control_action, bind_screen_action,
+    screen_control_accepts_input,
+};
+use super::widgets::{bind_paged_rows, retail_picture_swap};
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
@@ -156,30 +159,31 @@ fn technology_row_scene(
 
 fn bind_technology_buttons(
     mut commands: Commands,
-    buttons: Query<Entity, Added<TechnologyAction>>,
+    buttons: Query<(Entity, &ChildOf), Added<TechnologyAction>>,
 ) {
-    for button in &buttons {
-        bind_screen_action(&mut commands, button, on_technology_action);
+    for (button, parent) in &buttons {
+        // The row changes visibility before its children on page turns.
+        let row = parent.parent();
+        bind_control_action(
+            &mut commands,
+            button,
+            || screen_control_accepts_input(row),
+            on_technology_action,
+        );
     }
 }
 
 fn on_technology_action(
     activate: On<ScreenAction>,
     If(mut session): If<ResMut<GameSession>>,
-    buttons: Query<(&TechnologyAction, &ChildOf)>,
-    rows: EnabledControls,
+    buttons: Query<&TechnologyAction>,
     mut purchases: Query<(&mut Text, &mut HoverHelpText)>,
     assets: Res<RetailAssetsResource>,
     mut commands: Commands,
 ) {
-    let (&action, parent) = buttons
+    let &action = buttons
         .get(activate.entity)
         .expect("bound technology button");
-    // A turn updates the row immediately. Inherited visibility on its
-    // focused button may still belong to the previous frame.
-    if !rows.contains(parent.parent()) {
-        return;
-    }
     let technology = match action {
         TechnologyAction::History(technology) => {
             let root = spawn_modal_window(
@@ -569,26 +573,35 @@ mod tests {
 
     #[test]
     fn microscope_control_enters_the_technology_store() {
-        let mut app = App::new();
-        let game = crate::ui::test_support::beginning_of_game();
-        app.add_plugins(MinimalPlugins)
-            .add_plugins(bevy::state::app::StatesPlugin)
-            .insert_state(AppState::StrategicMap)
-            .insert_resource(GameSession::new(game));
-        let control = app.world_mut().spawn_empty().id();
-        crate::ui::game_shell::bind_management_control(
-            &mut app.world_mut().commands(),
-            control,
-            ManagementScreen::Technology,
-            |i| i.to_string(),
+        let mut app = crate::ui::test_support::scene_app();
+        app.insert_state(AppState::StrategicMap)
+            .insert_resource(GameSession::new(
+                crate::ui::test_support::beginning_of_game(),
+            ));
+        let [control, late] =
+            [ManagementScreen::Technology, ManagementScreen::City].map(|screen| {
+                let button = app.world_mut().spawn(Node::default()).id();
+                crate::ui::game_shell::bind_management_control(
+                    &mut app.world_mut().commands(),
+                    button,
+                    screen,
+                    |i| i.to_string(),
+                );
+                button
+            });
+        app.update();
+        app.world_mut()
+            .entity_mut(control)
+            .insert(InteractionDisabled);
+        app.world_mut().trigger(Activate { entity: control });
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<AppState>>().get(),
+            AppState::StrategicMap
         );
-        let late = app.world_mut().spawn_empty().id();
-        crate::ui::game_shell::bind_management_control(
-            &mut app.world_mut().commands(),
-            late,
-            ManagementScreen::City,
-            |i| i.to_string(),
-        );
+        app.world_mut()
+            .entity_mut(control)
+            .remove::<InteractionDisabled>();
 
         app.world_mut()
             .commands()
