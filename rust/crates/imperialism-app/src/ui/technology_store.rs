@@ -3,6 +3,7 @@ use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::spawn_text_notice;
+use super::management::ManagementOrders;
 use super::map_help;
 use super::retail::resources::TechnologyRetailResources;
 use super::retail::{
@@ -46,6 +47,12 @@ impl Plugin for TechnologyStorePlugin {
                 bind_technology_buttons,
             )
                 .chain(),
+        )
+        .add_systems(
+            Update,
+            render_research
+                .run_if(in_state(AppState::TechnologyStore))
+                .run_if(resource_changed::<GameSession>),
         );
     }
 }
@@ -175,9 +182,8 @@ fn bind_technology_buttons(
 
 fn on_technology_action(
     activate: On<ScreenAction>,
-    If(mut session): If<ResMut<GameSession>>,
+    If(mut orders): If<ManagementOrders>,
     buttons: Query<&TechnologyAction>,
-    mut purchases: Query<(&mut Text, &mut HoverHelpText)>,
     assets: Res<RetailAssetsResource>,
     mut commands: Commands,
 ) {
@@ -196,25 +202,32 @@ fn on_technology_action(
         }
         TechnologyAction::Purchase(technology) => technology,
     };
-    let (mut caption, mut help) = purchases.get_mut(activate.entity).expect("research button");
-    let nation = session.active_major_nation();
-    // Rejecting a purchase leaves gameplay and every displayed row unchanged.
-    match session
-        .bypass_change_detection()
-        .game
-        .toggle_technology_research(nation, technology)
+    if let Err(TechnologyResearchRejection::InsufficientFunds { cost }) =
+        orders.research(technology)
     {
-        Ok(offer) => {
-            session.set_changed();
-            caption.0 = offer_text(offer, &assets);
-            *help = purchase_help(offer, &assets).expect("a toggle returns a purchase or refund");
+        let body = assets.fill_brackets(&assets.get_string(0x2745, 8), &[&format_currency(cost)]);
+        spawn_text_notice(&mut commands, AppState::TechnologyStore, Some(""), body);
+    }
+}
+
+fn render_research(
+    session: Res<GameSession>,
+    assets: Res<RetailAssetsResource>,
+    mut buttons: Query<(&TechnologyAction, &mut Text, &mut HoverHelpText)>,
+) {
+    let nation = session.active_major_nation();
+    let research = session.game.technology();
+    for (action, mut caption, mut help) in &mut buttons {
+        let TechnologyAction::Purchase(technology) = *action else {
+            continue;
+        };
+        let Some(offer) = research.store_offer(nation, technology) else {
+            continue;
+        };
+        caption.set_if_neq(Text::new(offer_text(offer, &assets)));
+        if let Some(text) = purchase_help(offer, &assets) {
+            help.set_if_neq(text);
         }
-        Err(TechnologyResearchRejection::InsufficientFunds { cost }) => {
-            let body =
-                assets.fill_brackets(&assets.get_string(0x2745, 8), &[&format_currency(cost)]);
-            spawn_text_notice(&mut commands, AppState::TechnologyStore, Some(""), body);
-        }
-        Err(_) => {}
     }
 }
 
@@ -430,9 +443,14 @@ mod tests {
         let mut app = store_app(&game)?;
 
         let entity = button(&mut app, TechnologyAction::Purchase(tech)).unwrap();
+        let tick = app.world().resource_ref::<GameSession>().last_changed();
         app.world_mut().trigger(Activate { entity });
         app.update();
 
+        assert_eq!(
+            app.world().resource_ref::<GameSession>().last_changed(),
+            tick
+        );
         assert_eq!(app.world().resource::<GameSession>().game, game);
         assert_eq!(app.world().get::<Text>(entity).unwrap().0, "$1,000");
         let assets = app.world().resource::<RetailAssetsResource>();
@@ -512,7 +530,8 @@ mod tests {
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
-    fn only_the_activated_research_button_changes_on_purchase_and_refund() -> anyhow::Result<()> {
+    fn research_buttons_follow_the_ledger_without_rewriting_unaffected_rows() -> anyhow::Result<()>
+    {
         let mut parts = test_support::beginning_of_game_parts();
         let nation = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
         let research = &mut parts.technology;
@@ -546,6 +565,23 @@ mod tests {
             .clone();
         let initial_price = app.world().get::<Text>(selected).unwrap().0.clone();
         assert_eq!(initial_price, format_currency(1000));
+        // A research order can change without activating this particular button.
+        for pending in [true, false] {
+            app.world_mut()
+                .resource_mut::<GameSession>()
+                .game
+                .toggle_technology_research(nation, Technology::CottonGin)
+                .unwrap();
+            app.update();
+            assert_eq!(
+                app.world().get::<Text>(selected).unwrap().0 != initial_price,
+                pending
+            );
+            assert_eq!(
+                app.world().get::<HoverHelpText>(selected).unwrap().0 != initial_help,
+                pending
+            );
+        }
         for pending in [true, false] {
             app.world_mut().trigger(Activate { entity: selected });
             app.update();

@@ -21,7 +21,94 @@ impl PlayerTradeOrder {
     }
 }
 
+/// Player intent, resolved against the live ledger when applied. In particular,
+/// changing a sale quantity must never start a sale or replace a newer bid.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TradeOrderEdit {
+    ToggleBid,
+    ToggleOffer,
+    SetOfferQuantity(i16),
+    StepOffer(i16),
+}
+
+/// Read-only access to the board. Borrowing the game keeps the shared bid
+/// limit valid across all rows without maintaining a second ledger.
+pub struct TradeBoard<'a> {
+    game: &'a GameState,
+    nation: MajorNationId,
+    pub capacity: i16,
+    pub can_add_bid: bool,
+}
+
+pub struct TradeRowStatus {
+    pub unlocked: bool,
+    pub stock: i16,
+    pub price: i32,
+    pub order: PlayerTradeOrder,
+}
+
+impl TradeBoard<'_> {
+    pub fn row(&self, commodity: TradeCommodity) -> TradeRowStatus {
+        TradeRowStatus {
+            unlocked: self.game.trade_commodity_unlocked(commodity),
+            stock: self.game.nations.major(self.nation).city.stockpile[commodity.resource()],
+            price: self.game.market.rows[commodity].price,
+            order: self.game.player_trade_order(self.nation, commodity),
+        }
+    }
+
+    pub fn shortage(&self, commodity: TradeCommodity) -> bool {
+        self.game.trade_shortage(self.nation, commodity)
+    }
+}
+
 impl GameState {
+    pub fn open_trade_board(&mut self, nation: MajorNationId) {
+        self.refresh_merchant_capacity(nation);
+        self.recall_player_trade_orders(nation);
+    }
+
+    fn trade_capacity(&self, nation: MajorNationId) -> i16 {
+        self.nations.major(nation).economy.capacities.trade_offer
+    }
+
+    pub fn trade_board(&self, nation: MajorNationId) -> TradeBoard<'_> {
+        let capacity = self.trade_capacity(nation);
+        TradeBoard {
+            game: self,
+            nation,
+            capacity,
+            can_add_bid: capacity > 0 && self.has_free_trade_bid(nation),
+        }
+    }
+
+    /// The board requires merchants for new orders. It still permits
+    /// cancellation of a remembered bid after the last ship is lost.
+    pub fn edit_trade_order(
+        &mut self,
+        nation: MajorNationId,
+        commodity: TradeCommodity,
+        edit: TradeOrderEdit,
+    ) -> bool {
+        use PlayerTradeOrder::{Buy, None, Sell};
+        use TradeOrderEdit::*;
+        if !self.trade_commodity_unlocked(commodity) {
+            return false;
+        }
+        let order = match (edit, self.player_trade_order(nation, commodity)) {
+            (ToggleBid, Buy) | (ToggleOffer, Sell(_)) => None,
+            (ToggleBid, _) if self.trade_capacity(nation) > 0 => Buy,
+            (ToggleOffer, _) => Sell(self.maximum_trade_offer(nation, commodity)),
+            (SetOfferQuantity(0), Sell(_)) => None,
+            (SetOfferQuantity(quantity), Sell(_)) if quantity > 0 => Sell(quantity),
+            (StepOffer(delta), Sell(_)) => {
+                return self.step_player_trade_offer(nation, commodity, delta);
+            }
+            _ => return false,
+        };
+        self.set_player_trade_order(nation, commodity, order)
+    }
+
     /// Recalculates the world's seventeen market commodity prices in retail order.
     pub fn recalculate_trade_prices(&mut self) {
         self.market.recalculate_prices();
@@ -336,6 +423,42 @@ mod tests {
     use crate::test_support::game_state;
 
     #[test]
+    fn board_edits_resolve_against_current_orders_and_capacity() {
+        use TradeOrderEdit::*;
+        let mut game = game_state();
+        let nation = MajorNationId::new(6);
+        let row = TradeCommodity::Timber;
+        let major = game.nations.major_mut(nation);
+        major.city.stockpile[ResourceKind::Timber] = 8;
+        major.economy.capacities.trade_offer = 4;
+        assert!(game.edit_trade_order(nation, row, ToggleOffer));
+        assert_eq!(
+            game.trade_board(nation).row(row).order,
+            PlayerTradeOrder::Sell(4)
+        );
+        assert!(game.edit_trade_order(nation, row, StepOffer(-1)));
+        assert!(game.edit_trade_order(nation, row, SetOfferQuantity(0)));
+        assert!(game.edit_trade_order(nation, row, ToggleBid));
+        let before = game.clone();
+        for edit in [SetOfferQuantity(2), SetOfferQuantity(0), StepOffer(-1)] {
+            assert!(!game.edit_trade_order(nation, row, edit));
+        }
+        assert_eq!(game, before);
+        game.nations
+            .major_mut(nation)
+            .economy
+            .capacities
+            .trade_offer = 0;
+        assert!(game.edit_trade_order(nation, row, ToggleBid));
+        assert!(!game.edit_trade_order(nation, row, ToggleBid));
+        assert!(!game.edit_trade_order(nation, row, ToggleOffer));
+        assert_eq!(
+            game.trade_board(nation).row(row).order,
+            PlayerTradeOrder::None
+        );
+    }
+
+    #[test]
     fn recalled_sales_can_step_down_above_capacity_without_being_clamped() {
         let nation = MajorNationId::new(6);
         let mut game = game_state();
@@ -406,8 +529,9 @@ mod tests {
             assert!(game.has_free_trade_bid(nation));
             assert!(game.set_player_trade_order(nation, commodity, PlayerTradeOrder::Buy));
         }
-        assert!(!game.has_free_trade_bid(nation));
+        assert!(!game.trade_board(nation).can_add_bid);
         let before = game.clone();
+        assert!(!game.edit_trade_order(nation, TradeCommodity::Iron, TradeOrderEdit::ToggleBid));
         assert!(!game.set_player_trade_order(nation, TradeCommodity::Iron, PlayerTradeOrder::Buy));
         assert!(!game.set_player_trade_order(
             nation,
@@ -420,8 +544,8 @@ mod tests {
             TradeCommodity::Cotton,
             PlayerTradeOrder::None
         ));
-        assert!(game.has_free_trade_bid(nation));
-        assert!(game.set_player_trade_order(nation, TradeCommodity::Iron, PlayerTradeOrder::Buy));
+        assert!(game.trade_board(nation).can_add_bid);
+        assert!(game.edit_trade_order(nation, TradeCommodity::Iron, TradeOrderEdit::ToggleBid));
         assert_eq!(
             game.player_trade_order(nation, TradeCommodity::Iron),
             PlayerTradeOrder::Buy

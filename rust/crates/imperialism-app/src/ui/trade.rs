@@ -3,6 +3,7 @@ use super::RetailUiAssets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
+use super::management::{ManagementOrders, close_trade, open_trade};
 use super::retail::{RetailTree, absolute_node};
 use super::session::screen_control_accepts_input;
 use super::widgets::amount_bar::{
@@ -106,17 +107,14 @@ impl Plugin for TradePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(AppState::Trade),
-            (enter_trade_screen, bind_trade_screen).chain(),
+            (open_trade, enter_trade_screen, bind_trade_screen).chain(),
         )
-        .add_systems(OnExit(AppState::Trade), remember_trade_orders)
+        .add_systems(OnExit(AppState::Trade), close_trade)
         .add_systems(Update, render_trade.run_if(in_state(AppState::Trade)));
     }
 }
 
-fn enter_trade_screen(mut commands: Commands, mut session: ResMut<GameSession>) {
-    let nation = session.active_major_nation();
-    session.game.refresh_merchant_capacity(nation);
-    session.game.recall_player_trade_orders(nation);
+fn enter_trade_screen(mut commands: Commands, session: Res<GameSession>) {
     let root = if session.game.technology().advanced_production_unlocked() {
         commands.spawn_scene(generated::trade_2010()).id()
     } else {
@@ -143,15 +141,14 @@ fn bind_trade_screen(
 
     // Editing orders leaves cargo capacity, stock, prices and supply needs
     // fixed until we leave the board. Bind those displays once.
-    let nation = session.active_major_nation();
-    let major = session.game.nations().major(nation);
-    let capacity = major.economy.capacities.trade_offer;
+    let board = session.game.trade_board(session.active_major_nation());
+    let capacity = board.capacity;
     let geometry = trade_amount_bar_geometry(capacity);
     commands
         .entity(tree.find(root, fourcc!("mCap")))
         .insert((InteractionDisabled, Text::new(capacity.to_string())));
     for (tag, commodity, help) in TRADE_ADVISORIES {
-        let shortage = session.game.trade_shortage(nation, commodity);
+        let shortage = board.shortage(commodity);
         let mut icon = commands.entity(tree.find(root, tag));
         icon.insert(trade_visibility(shortage));
         if shortage {
@@ -163,11 +160,12 @@ fn bind_trade_screen(
     let text_style = assets.text_style(RetailTextStylePreset::explicit(2, 0, 14, -1));
     let rows = TRADE_ROW_TAGS.map(|commodity, tag| {
         let row = tree.find(root, tag);
-        if !session.game.trade_commodity_unlocked(commodity) {
+        let status = board.row(commodity);
+        if !status.unlocked {
             commands.entity(row).insert(Visibility::Hidden);
         }
-        let stock = major.city.stockpile[commodity.resource()];
-        let price = format_currency(session.game.market().rows[commodity].price);
+        let stock = status.stock;
+        let price = format_currency(status.price);
         spawn_trade_row_text(&mut commands, row, 180.0, 58.0, &text_style, price);
         spawn_trade_row_text(
             &mut commands,
@@ -188,7 +186,15 @@ fn bind_trade_screen(
             .insert(trade_visibility(marker > 0))
             .entry::<Node>()
             .and_modify(move |mut node| node.left = px(f32::from(marker.saturating_sub(1))));
-        bind_trade_row(&mut commands, &tree, row, commodity, gauge, parts.fill)
+        bind_trade_row(
+            &mut commands,
+            &tree,
+            row,
+            commodity,
+            gauge,
+            parts.fill,
+            capacity,
+        )
     });
     commands.entity(root).insert(TradeView {
         cards: TradeCardPictures::load(&mut assets, PictureId::new(2111)),
@@ -204,6 +210,7 @@ fn bind_trade_row(
     commodity: TradeCommodity,
     gauge: Entity,
     offer_fill: Entity,
+    capacity: i16,
 ) -> TradeRowView {
     commands.entity(row).insert(Pickable::IGNORE);
 
@@ -213,51 +220,22 @@ fn bind_trade_row(
     let offer = bind_trade_card(commands, offer, commodity, TradeCardKind::Offer);
 
     let [decrease, increase] = bind_step_pair(commands, tree, row, move |delta| {
-        move |_: On<Step>, mut session: ResMut<GameSession>| {
-            let nation = session.active_major_nation();
-            if session
-                .bypass_change_detection()
-                .game
-                .step_player_trade_offer(nation, commodity, delta)
-            {
-                session.set_changed();
-            }
+        move |_: On<Step>, mut orders: ManagementOrders| {
+            orders.trade(commodity, TradeOrderEdit::StepOffer(delta));
         }
     });
 
     let quantity = tree.find(row, fourcc!("Sell"));
     let offer_indicator = tree.find(row, fourcc!("gree"));
-    let on_gauge_click = move |mut click: On<PointerClick>, session: ResMut<GameSession>| {
+    let geometry = trade_amount_bar_geometry(capacity);
+    let on_gauge_click = move |mut click: On<PointerClick>, mut orders: ManagementOrders| {
         let Some(position) = click.hit.position else {
             return;
         };
-        let nation = session.active_major_nation();
-        if !matches!(
-            session.game.player_trade_order(nation, commodity),
-            PlayerTradeOrder::Sell(_)
-        ) {
-            return;
-        }
-        let capacity = session
-            .game
-            .nations()
-            .major(nation)
-            .economy
-            .capacities
-            .trade_offer;
-        if capacity <= 0 {
-            return;
-        }
         click.propagate(false);
-        let geometry = trade_amount_bar_geometry(capacity);
         let x = amount_bar_x_from_normalized(geometry, position.x);
         let quantity = trade_amount_bar_click_value(geometry, x);
-        let order = if quantity == 0 {
-            PlayerTradeOrder::None
-        } else {
-            PlayerTradeOrder::Sell(quantity)
-        };
-        submit_order(session, nation, commodity, order);
+        orders.trade(commodity, TradeOrderEdit::SetOfferQuantity(quantity));
     };
     commands
         .entity(gauge)
@@ -297,26 +275,6 @@ fn spawn_trade_row_text(
     ));
 }
 
-fn submit_order(
-    mut session: ResMut<GameSession>,
-    nation: MajorNationId,
-    commodity: TradeCommodity,
-    order: PlayerTradeOrder,
-) {
-    if session
-        .bypass_change_detection()
-        .game
-        .set_player_trade_order(nation, commodity, order)
-    {
-        session.set_changed();
-    }
-}
-
-fn remember_trade_orders(mut session: ResMut<GameSession>) {
-    let nation = session.active_major_nation();
-    session.game.remember_trade_bids(nation);
-}
-
 fn render_trade(
     session: Res<GameSession>,
     view: Single<Ref<TradeView>>,
@@ -328,11 +286,9 @@ fn render_trade(
     if !session.is_changed() && !view.is_added() {
         return;
     }
-    let nation = session.active_major_nation();
-    let major = session.game.nations().major(nation);
-    let capacity = major.economy.capacities.trade_offer;
+    let board = session.game.trade_board(session.active_major_nation());
+    let capacity = board.capacity;
     let geometry = trade_amount_bar_geometry(capacity);
-    let free_bid = session.game.has_free_trade_bid(nation);
     let mut show = |entity, visible| {
         visibility
             .get_mut(entity)
@@ -341,7 +297,8 @@ fn render_trade(
     };
 
     for (commodity, row) in &view.rows {
-        let order = session.game.player_trade_order(nation, commodity);
+        let status = board.row(commodity);
+        let order = status.order;
         let buying = order == PlayerTradeOrder::Buy;
         let quantity = match order {
             PlayerTradeOrder::Sell(quantity) => quantity,
@@ -374,14 +331,10 @@ fn render_trade(
             }
         }
         // Retail hides every idle bid tab when the fourth bid is placed.
-        show(row.bid, trade_bid_tab_visible(capacity, buying, free_bid));
+        show(row.bid, buying || board.can_add_bid);
         show(
             row.offer,
-            trade_offer_tab_visible(
-                capacity,
-                offering,
-                major.city.stockpile[commodity.resource()],
-            ),
+            trade_offer_tab_visible(capacity, offering, status.stock),
         );
         let selling = offering && capacity > 0;
         for entity in [
@@ -421,11 +374,6 @@ fn trade_visibility(visible: bool) -> Visibility {
     }
 }
 
-/// Idle buy tabs follow retail `fieldEc` / merchant-capacity gating.
-const fn trade_bid_tab_visible(capacity: i16, active: bool, free_bid: bool) -> bool {
-    active || (capacity > 0 && free_bid)
-}
-
 fn bind_trade_card(
     commands: &mut Commands,
     entity: Entity,
@@ -447,18 +395,12 @@ fn bind_trade_card(
         .entity(entity)
         .entry::<ImageNode>()
         .and_modify(|mut image| image.image_mode = NodeImageMode::Stretch);
-    let on_activate = move |_: On<Activate>, session: ResMut<GameSession>| {
-        let nation = session.active_major_nation();
-        let current = session.game.player_trade_order(nation, commodity);
-        let order = match (kind, current) {
-            (TradeCardKind::Bid, PlayerTradeOrder::Buy)
-            | (TradeCardKind::Offer, PlayerTradeOrder::Sell(_)) => PlayerTradeOrder::None,
-            (TradeCardKind::Bid, _) => PlayerTradeOrder::Buy,
-            (TradeCardKind::Offer, _) => {
-                PlayerTradeOrder::Sell(session.game.maximum_trade_offer(nation, commodity))
-            }
-        };
-        submit_order(session, nation, commodity, order);
+    let edit = match kind {
+        TradeCardKind::Bid => TradeOrderEdit::ToggleBid,
+        TradeCardKind::Offer => TradeOrderEdit::ToggleOffer,
+    };
+    let on_activate = move |_: On<Activate>, mut orders: ManagementOrders| {
+        orders.trade(commodity, edit);
     };
     commands
         .entity(entity)
@@ -558,15 +500,6 @@ mod tests {
         assert!(!trade_offer_tab_visible(4, false, 0));
         assert!(trade_offer_tab_visible(4, false, 2));
         assert!(trade_offer_tab_visible(4, true, 0));
-    }
-
-    #[test]
-    fn only_idle_bid_tabs_require_a_free_slot_and_capacity() {
-        assert!(trade_bid_tab_visible(4, false, true));
-        assert!(!trade_bid_tab_visible(4, false, false));
-        assert!(trade_bid_tab_visible(4, true, false));
-        assert!(!trade_bid_tab_visible(0, false, true));
-        assert!(trade_bid_tab_visible(0, true, true));
     }
 
     #[test]
