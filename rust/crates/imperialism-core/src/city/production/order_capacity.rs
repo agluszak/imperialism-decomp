@@ -50,7 +50,7 @@ pub(crate) fn produce_population_growth(
     population.count += progress.quantity;
 
     production_accum[CityFacilitySlot::RegionalPopulation] =
-        retail_region_capacity(owner, owned_region_count);
+        region_capacity(owner, owned_region_count);
     progress.quantity = 0;
 }
 
@@ -291,17 +291,4 @@ pub(crate) fn restock_power_plant(
             saved_desired_quantity,
         )
     }
-}
-
-pub(crate) fn retail_region_capacity(owner: &GreatPowerState, owned_region_count: usize) -> i16 {
-    let divisor = if owner.pending_actions[PendingActionKind::AnnexedGreatPowerCapitalExpansion]
-        .status()
-        .has_reached(crate::PendingActionStatus::HANDLED)
-    {
-        3
-    } else {
-        4
-    };
-    let capacity = owned_region_count / divisor;
-    if capacity > 1 { capacity as i16 } else { 1 }
 }

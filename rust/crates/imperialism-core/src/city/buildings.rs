@@ -333,7 +333,7 @@ fn building_level(slot: CityFacilitySlot, capacity: i16) -> u8 {
     }
 }
 
-fn region_capacity(owner: &GreatPowerState, owned_region_count: usize) -> i16 {
+pub(super) fn region_capacity(owner: &GreatPowerState, owned_region_count: usize) -> i16 {
     let divisor = if owner.pending_actions[PendingActionKind::AnnexedGreatPowerCapitalExpansion]
         .status()
         .has_reached(crate::PendingActionStatus::HANDLED)
@@ -342,8 +342,7 @@ fn region_capacity(owner: &GreatPowerState, owned_region_count: usize) -> i16 {
     } else {
         4
     };
-    let capacity = owned_region_count / divisor;
-    if capacity > 1 { capacity as i16 } else { 1 }
+    (owned_region_count / divisor).max(1) as i16
 }
 
 #[cfg(test)]
