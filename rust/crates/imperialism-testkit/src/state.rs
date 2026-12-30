@@ -3,8 +3,9 @@
 use anyhow::{Context, Result, ensure};
 use imperialism_core::{
     GameState, MajorNationId, MissionData, NationId, NationTable, ShipId,
-    differential::mission_rosters,
+    differential::{continuation, mission_rosters},
 };
+use serde::Serialize;
 use serde_json::{Value, to_value};
 use std::collections::HashMap;
 
@@ -12,6 +13,7 @@ use crate::difference_at;
 
 pub fn assert_game_state_eq(expected: &GameState, actual: &GameState) -> Result<()> {
     crate::assert_capture_eq("rng", expected.rng(), actual.rng())?;
+    crate::assert_capture_eq("turn", expected.turn(), actual.turn())?;
 
     // The operation may have installed a story catalog. It is not persisted,
     // so align only that input before trying the inexpensive typed comparison.
@@ -27,8 +29,19 @@ pub fn assert_game_state_eq(expected: &GameState, actual: &GameState) -> Result<
     // IndexMap and IndexSet deliberately ignore iteration order in PartialEq.
     // Check list order even on the fast path, without building any JSON trees.
     if expected != actual || !same_object_order(expected, actual) {
-        let left = semantic_state(expected).context("projecting C++ game state")?;
-        let right = semantic_state(actual).context("projecting Rust game state")?;
+        // Avoid expanding thousands of tiles to diagnose one map edit.
+        if let Some((index, (a, b))) = expected
+            .map()
+            .tiles
+            .iter()
+            .zip(actual.map().tiles.iter())
+            .enumerate()
+            .find(|(_, (a, b))| a != b)
+        {
+            crate::assert_capture_eq(&format!("map.tiles[{index}]"), a, b)?;
+        }
+        let left = semantic_state(expected, actual).context("projecting C++ game state")?;
+        let right = semantic_state(actual, expected).context("projecting Rust game state")?;
         if let Some(error) = difference_at(String::new(), Some(&left), Some(&right)) {
             return Err(error);
         }
@@ -97,11 +110,55 @@ fn same_object_order(left: &GameState, right: &GameState) -> bool {
             })
 }
 
-// Saves encode links by list position. The process-local allocator and the
-// numeric keys it hands out can differ after objects have been removed.
-fn semantic_state(game: &GameState) -> Result<Value> {
-    let mut state = to_value(game)?;
-    state.as_object_mut().unwrap().remove("object_ids");
+// A mismatch in one section must not require serializing the entire world.
+// Keep the field names even for equal sections so the coverage test can catch
+// a newly persisted field. Serde excludes transient fields inside each section.
+fn changed<T: PartialEq + Serialize + ?Sized>(value: &T, peer: &T) -> Result<Value> {
+    if value == peer {
+        Ok(Value::Null)
+    } else {
+        Ok(to_value(value)?)
+    }
+}
+
+fn semantic_state(game: &GameState, peer: &GameState) -> Result<Value> {
+    let mut state = Value::Object(Default::default());
+    macro_rules! sections {
+        ($($field:ident),+ $(,)?) => {
+            $(state[stringify!($field)] = changed(game.$field(), peer.$field())?;)+
+        };
+    }
+    sections!(
+        unit_ids,
+        map,
+        ocean,
+        market,
+        technology,
+        diplomacy,
+        news,
+        pending,
+        battle_reports,
+        nations,
+    );
+    state["continuation"] = changed(continuation(game), continuation(peer))?;
+    state["military_units"] = if game.military_units().eq(peer.military_units()) {
+        Value::Null
+    } else {
+        to_value(game.military_units().collect::<HashMap<_, _>>())?
+    };
+    state["civilian_units"] = if game.civilian_units().eq(peer.civilian_units()) {
+        Value::Null
+    } else {
+        to_value(game.civilian_units().collect::<HashMap<_, _>>())?
+    };
+    if !state["nations"].is_null() {
+        omit_uninitialized_town_flags(game, &mut state)?;
+    }
+    project_objects(game, &mut state)?;
+    Ok(state)
+}
+
+fn omit_uninitialized_town_flags(game: &GameState, state: &mut Value) -> Result<()> {
     for id in MajorNationId::all().filter(|&id| game.nations().major_is_present(id)) {
         for (tile, town) in &game.nations().major(id).towns {
             // TTown::ITown leaves this byte uninitialized until the first yield calculation.
@@ -119,6 +176,12 @@ fn semantic_state(game: &GameState) -> Result<Value> {
         }
     }
 
+    Ok(())
+}
+
+// Saves encode links by list position. The process-local allocator and the
+// numeric keys it hands out can differ after objects have been removed.
+fn project_objects(game: &GameState, state: &mut Value) -> Result<()> {
     let ships: HashMap<_, _> = game
         .ships()
         .enumerate()
@@ -185,7 +248,7 @@ fn semantic_state(game: &GameState) -> Result<Value> {
         missions.push(row);
     }
     state["missions"] = Value::Array(missions);
-    Ok(state)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -206,6 +269,46 @@ mod tests {
 
     const START: &[u8] = include_bytes!("../../../../fixtures/retail/beginning_of_game.imp");
     const NAVY: &[u8] = include_bytes!("../../../../fixtures/retail/midgame_navy.imp");
+
+    #[test]
+    fn comparison_covers_every_serialized_game_section() -> Result<()> {
+        let game = GameState::from_parts(load(START)?);
+        let mut serialized = to_value(&game)?;
+        let fields = serialized.as_object_mut().unwrap();
+        // RNG and turn are compared directly. Local object ids are replaced by ordinals.
+        for key in ["rng", "turn", "object_ids"] {
+            assert!(fields.remove(key).is_some());
+        }
+        let projected = semantic_state(&game, &game)?;
+        assert_eq!(
+            fields.keys().collect::<std::collections::BTreeSet<_>>(),
+            projected.as_object().unwrap().keys().collect()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reports_a_changed_tile_by_index() -> Result<()> {
+        let mut parts = load(START)?;
+        let expected = GameState::from_parts(parts.clone());
+        parts.map.tiles[800].gate ^= 1;
+        let error = assert_game_state_eq(&expected, &GameState::from_parts(parts)).unwrap_err();
+        assert!(
+            error.to_string().starts_with("map.tiles[800].gate"),
+            "{error}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn compares_a_suspended_turn_even_with_identical_saves() -> Result<()> {
+        let mut parts = load(START)?;
+        let expected = GameState::from_parts(parts.clone());
+        parts.continuation = imperialism_core::TurnContinuation::DealBook;
+        let error = assert_game_state_eq(&expected, &GameState::from_parts(parts)).unwrap_err();
+        assert!(error.to_string().contains("continuation"), "{error}");
+        Ok(())
+    }
 
     #[test]
     fn game_state_comparison_reports_reordered_missions() -> Result<()> {
