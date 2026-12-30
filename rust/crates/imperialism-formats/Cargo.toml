@@ -12,9 +12,9 @@ imperialism-core = { path = "../imperialism-core" }
 enum-map.workspace = true
 indexmap.workspace = true
 pelite.workspace = true
+read-fonts = "0.47"
 serde.workspace = true
 thiserror.workspace = true
-ttf-parser = "0.25.1"
 tempfile = "3"
 
 [dev-dependencies]

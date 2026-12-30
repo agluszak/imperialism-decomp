@@ -3,6 +3,7 @@
 use super::diplomacy_map::{TileInk, compose_diplomacy_map};
 use super::generated;
 use super::retail::raster::IndexedRasterExt;
+use super::retail::resources::{SHIP_ROSTER_ATLAS, ShipTypeRetailResources};
 use super::retail::{RetailTextAssets, RetailTree, absolute_node};
 use super::satellite_preview::nation_owner_palette;
 use super::session::{
@@ -29,7 +30,6 @@ const DETAIL_ROW_WIDTH: i32 = 236;
 const DETAIL_ROW_HEIGHT: i32 = 49;
 const DETAIL_ROWS_PER_PAGE: usize = 6;
 const ARMY_CHECKBOX_ATLAS: i16 = 0xdb8;
-const NAVY_CHECKBOX_ATLAS: i16 = 0xdba;
 const MERC_CHECKBOX_ATLAS: i16 = 0xdbb;
 const EXPERIENCE_STRIP: i16 = 800;
 /// Retail's blit selects palette index `0x10` as transparent; `0x24` is the blitter flags.
@@ -37,12 +37,6 @@ const KEYED_TRANSPARENT: u8 = 0x10;
 const COMMODITY_ICON_BASE: i16 = 700;
 const COMMODITY_ICON_WIDTH: i32 = 32;
 const COMMODITY_ICON_HEIGHT: i32 = 23;
-const BATTLE_REPORT_ITEM_IDENTITY: u32 = 0x6974_656d;
-const BATTLE_REPORT_RUPT_IDENTITY: u32 = 0x7275_7074;
-const BATTLE_REPORT_MERC_IDENTITY: u32 = 0x6d65_7263;
-const SHIP_ATLAS_OFFSETS: [i16; 14] = [
-    0, 0, 0, 0, 0xa0, 0, 0, 0x140, 0x1e0, 0x280, 0, 0x320, 0x3c0, 0x460,
-];
 const MERCHANT_ATLAS_SLOTS: [i16; 14] = [0, 0, 1, 0, 0, 2, 3, 0, 0, 0, 4, 0, 0, 0];
 
 #[derive(Component)]
@@ -428,18 +422,14 @@ fn battle_report_location_text(
         }
         BattleReportKind::Land(id, _) => {
             let province = &state.map().provinces[id];
+            // TBattleReportView uses the current province owner. The retail
+            // template has annotated fields such as "[1: provinceName]".
             let owner = province
-                .city_tile()
-                .and_then(|tile| state.map()[tile].owner_nation)
-                .and_then(TileOwnerTag::nation)
-                .and_then(|nation| state.nation(nation))
-                .map(|nation| nation.display_name.as_str())
-                .unwrap_or("");
-            assets
-                .get_string(0x273d, 7)
-                .replace("[1]", &province.name)
-                .replace("[2]", owner)
-                + " "
+                .owner()
+                .and_then(|nation| state.nations().display_name(nation))
+                .map(|name| assets.assets().language().plain_country_name(name))
+                .unwrap_or_default();
+            assets.fill_brackets(&assets.get_string(0x273d, 7), &[&province.name, owner]) + " "
         }
     }
 }
@@ -720,7 +710,7 @@ fn bind_detail(
         ));
     }
     let army_atlas = assets.keyed_picture(PictureId::new(ARMY_CHECKBOX_ATLAS), KEYED_TRANSPARENT);
-    let navy_atlas = assets.keyed_picture(PictureId::new(NAVY_CHECKBOX_ATLAS), KEYED_TRANSPARENT);
+    let navy_atlas = assets.keyed_picture(SHIP_ROSTER_ATLAS, KEYED_TRANSPARENT);
     let merc_atlas = assets.keyed_picture(PictureId::new(MERC_CHECKBOX_ATLAS), KEYED_TRANSPARENT);
     let experience_strip =
         assets.keyed_picture(PictureId::new(EXPERIENCE_STRIP), KEYED_TRANSPARENT);
@@ -942,9 +932,7 @@ fn spawn_navy_detail_row(
         BattleReportUnitKind::Ship(ship) => ship,
         _ => ShipType::NoShip,
     };
-    let retail = usize::from(ship.retail());
-    // SetState(1): ON frame sits 80px after the type's atlas base.
-    let offset = i32::from(SHIP_ATLAS_OFFSETS.get(retail).copied().unwrap_or(0)) + 80;
+    let offset = i32::from(ship.roster_ship_offset(true));
     spawn_detail_image(parent, &detail.navy_atlas, (0, 0), (offset, 0, 80, 45));
     spawn_detail_label(
         parent,
@@ -1105,6 +1093,12 @@ fn generate_battle_report_caption(
                 overlay: generated_land_overlay(assets, side),
             }
         }
+        BattleReportKind::MerchantInterception(_) if slot == BattleReportSideSlot::Right => {
+            BattleReportCaption {
+                name: nation_name.to_owned(),
+                overlay: generated_merchant_overlay(assets, state, side),
+            }
+        }
         BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
             let zone_name = battle_report_zone_name(state, zone);
             BattleReportCaption {
@@ -1144,6 +1138,59 @@ fn generated_land_overlay(assets: &RetailAssetsResource, side: &BattleReportSide
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// TNavyMgr::ResolveNavalInteractions builds the convoy half of the report
+/// from the original deal, then lists any merchant and cargo losses separately.
+fn generated_merchant_overlay(
+    assets: &RetailAssetsResource,
+    state: &GameState,
+    side: &BattleReportSide,
+) -> String {
+    let Some((deal, losses)) = side.children.split_first() else {
+        return String::new();
+    };
+    let partner = u8::try_from(deal.strength_bucket)
+        .ok()
+        .and_then(NationId::try_new)
+        .and_then(|nation| state.nations().display_name(nation))
+        .unwrap_or_default();
+    let commodity = assets.get_string(0x2711, u16::from(deal.kind.retail()));
+    let mut text = assets.fill_brackets(
+        &assets.get_string(0x273c, 0),
+        &[&deal.stock_or_required.to_string(), &commodity, partner],
+    );
+    let mut counts = ShipTypeTable::<usize>::default();
+    let mut captured = false;
+    let mut cargo = None;
+    for loss in losses {
+        match (loss.detail_identity, loss.kind) {
+            (BATTLE_REPORT_MERC_IDENTITY, BattleReportUnitKind::Ship(kind)) => {
+                counts[kind] += 1;
+                captured = loss.stock_or_required != 0;
+            }
+            (BATTLE_REPORT_ITEM_IDENTITY, _) => cargo = Some(loss.stock_or_required),
+            _ => {}
+        }
+    }
+    let ships = counts
+        .into_iter()
+        .filter(|&(_, count)| count > 0)
+        .map(|(kind, count)| {
+            let group = if count == 1 { 0x2716 } else { 0x271a };
+            let name = assets.get_string(group, u16::from(kind.retail()));
+            format!("{count} {name}")
+        })
+        .collect::<Vec<_>>();
+    if !ships.is_empty() {
+        let action = assets.get_string(0x273c, if captured { 1 } else { 2 });
+        text.push_str(&format!("\n{action} {}", ships.join(", ")));
+    }
+    if let Some(amount) = cargo {
+        let action = assets.get_string(0x273c, 3);
+        text.push_str(&format!("\n{action} {amount} {commodity}"));
+    }
+    text
 }
 
 fn generated_sea_overlay(
@@ -1317,6 +1364,44 @@ mod tests {
         );
     }
 
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn intercepted_convoys_list_the_partner_and_merchant_and_cargo_losses() -> anyhow::Result<()> {
+        let app = crate::ui::test_support::retail_app(AppState::BattleReport)?;
+        let assets = app.world().resource::<RetailAssetsResource>();
+        let state = beginning_of_game();
+        let partner = state.turn().active_nation;
+        let mut report = land_report(partner, NationId::new(1), 0);
+        report.kind = BattleReportKind::MerchantInterception(OceanZoneId::new(0));
+        let convoy = BattleReportSideSlot::Right;
+        let row = |kind, amount, tag| BattleReportUnit {
+            kind,
+            stock_or_required: amount,
+            name: String::new(),
+            strength_bucket: i16::from(partner.get()),
+            detail_identity: tag,
+        };
+        let resource = BattleReportUnitKind::Resource(ResourceKind::Timber);
+        let trader = BattleReportUnitKind::Ship(ShipType::Trader);
+        report.sides[convoy].children = vec![
+            row(resource, 7, BATTLE_REPORT_RUPT_IDENTITY),
+            row(trader, 1, BATTLE_REPORT_MERC_IDENTITY),
+            row(trader, 1, BATTLE_REPORT_MERC_IDENTITY),
+            row(resource, 4, BATTLE_REPORT_ITEM_IDENTITY),
+        ];
+        let overlay = generate_battle_report_caption(assets, &state, &report, convoy).overlay;
+        let lines = overlay.lines().collect::<Vec<_>>();
+        let timber = assets.get_string(0x2711, u16::from(ResourceKind::Timber.retail()));
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].contains(&timber));
+        assert!(lines[0].contains(state.nations().display_name(partner).unwrap()));
+        assert!(
+            lines[1].contains(&assets.get_string(0x271a, u16::from(ShipType::Trader.retail())))
+        );
+        assert!(lines[2].ends_with(&format!("4 {timber}")));
+        Ok(())
+    }
+
     fn report_app() -> anyhow::Result<App> {
         use bevy::time::TimeUpdateStrategy;
         let mut parts = crate::ui::test_support::beginning_of_game_parts();
@@ -1354,6 +1439,32 @@ mod tests {
                 .unwrap()
                 .0
         })
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn land_report_resolves_the_province_and_country_in_the_location_caption() -> anyhow::Result<()>
+    {
+        let mut app = report_app()?;
+        let view = app
+            .world_mut()
+            .query::<&BattleReportView>()
+            .single(app.world())?;
+        let text = &app.world().get::<Text>(view.location).unwrap().0;
+        let game = &app.world().resource::<GameSession>().game;
+        let province = &game.map().provinces[ProvinceId::new(21)];
+        let name = game
+            .nations()
+            .display_name(province.owner().unwrap())
+            .unwrap();
+        let assets = app.world().resource::<RetailAssetsResource>();
+        let country = assets.assets().language().plain_country_name(name);
+        assert!(
+            text.contains(&province.name) && text.contains(country),
+            "{text}"
+        );
+        assert!(!text.contains('['), "{text}");
+        Ok(())
     }
 
     #[test]

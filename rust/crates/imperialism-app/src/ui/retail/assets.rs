@@ -84,6 +84,8 @@ pub(crate) struct RetailUiAssets<'w> {
     text: RetailTextAssets<'w>,
     images: ResMut<'w, Assets<Image>>,
     handles: ResMut<'w, RetailPictureHandles>,
+    pub(in crate::ui) alternate_interior_minister:
+        Option<Res<'w, crate::ui::linger::AlternateInteriorMinister>>,
 }
 
 impl RetailAssetsResource {

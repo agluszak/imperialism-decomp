@@ -2,8 +2,8 @@ use crate::ui::{self, retail::RetailTag, test_support, window::ModalWindow};
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use imperialism_core::{
-    GameStateParts, MajorNationId, ManagementScreen, MinorNationId, Nations, PhaseCode, TileId,
-    TurnStartEvent, TurnState,
+    GameStateParts, MajorNationId, ManagementScreen, MinorNationId, Nations, PhaseCode,
+    ResourceKind, TileId, TurnContinuation, TurnStartEvent, TurnState,
 };
 use imperialism_formats::{FourCc, fourcc};
 use indexmap::IndexMap;
@@ -105,6 +105,14 @@ fn no_previous_turn_orders_produce_no_message() {
 }
 
 fn news_parts(tick: i32) -> (GameStateParts, MajorNationId) {
+    turn_parts(tick, PhaseCode::RETURN_TO_MAP, TurnContinuation::Newspaper)
+}
+
+fn turn_parts(
+    tick: i32,
+    phase: PhaseCode,
+    continuation: TurnContinuation,
+) -> (GameStateParts, MajorNationId) {
     let mut parts = test_support::beginning_of_game_parts();
     let turn = parts.turn;
     parts.turn = TurnState::new(
@@ -112,13 +120,13 @@ fn news_parts(tick: i32) -> (GameStateParts, MajorNationId) {
         tick,
         turn.diplomacy_year_term_raw,
         turn.selected_asset_set,
-        PhaseCode::RETURN_TO_MAP,
+        phase,
         turn.turn_flow_status_flags,
         turn.phase_state_by_decade,
         turn.difficulty,
         turn.active_nation,
     );
-    parts.continuation = imperialism_core::TurnContinuation::Newspaper;
+    parts.continuation = continuation;
     let nation = MajorNationId::from_nation(turn.active_nation).unwrap();
     (parts, nation)
 }
@@ -149,6 +157,60 @@ fn activate(app: &mut App, tag: FourCc) {
     let entity = control(app, tag);
     app.world_mut().trigger(Activate { entity });
     app.update();
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn forced_sale_reports_are_dismissed_in_order_before_the_deal_book() -> anyhow::Result<()> {
+    let notices = VecDeque::from([
+        DebtNotice::ForcedSale,
+        DebtNotice::Sale {
+            proceeds: 1_234,
+            sold: vec![(ResourceKind::Hardware, 3), (ResourceKind::Furniture, 1)],
+        },
+    ]);
+    let (parts, _) = turn_parts(
+        4,
+        PhaseCode::DEAL_BOOK,
+        TurnContinuation::DebtNotices(notices),
+    );
+    let mut app = test_support::retail_app(AppState::DebtNotice)?;
+    let assets = app.world().resource::<RetailAssetsResource>().clone();
+    ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    app.add_plugins(TurnMessagesPlugin);
+    app.update();
+
+    assert_eq!(
+        text(&mut app, fourcc!("info")),
+        assets.get_string(0x274b, 1)
+    );
+    assert!(text(&mut app, fourcc!("titl")).contains(&assets.get_string(0x2749, 2)));
+    activate(&mut app, fourcc!("okay"));
+    assert_eq!(
+        text(&mut app, fourcc!("info")),
+        format!(
+            "{}$1,234: \n3 {}, 1 {}",
+            assets.get_string(0x274b, 0),
+            assets.string(ResourceKind::Hardware.name_string()),
+            assets.string(ResourceKind::Furniture.name_string()),
+        )
+    );
+    let cancel = control(&mut app, fourcc!("cncl"));
+    assert_eq!(
+        app.world().get::<Visibility>(cancel),
+        Some(&Visibility::Hidden)
+    );
+    assert!(app.world().get::<InteractionDisabled>(cancel).is_some());
+    activate(&mut app, fourcc!("okay"));
+    assert_eq!(
+        *app.world().resource::<State<AppState>>().get(),
+        AppState::DealBook
+    );
+    assert_eq!(
+        app.world_mut().query::<&Notice>().iter(app.world()).count(),
+        0
+    );
+    Ok(())
 }
 
 #[test]

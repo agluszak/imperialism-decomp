@@ -12,7 +12,7 @@ runtime-test-build jobs=num_cpus():
 [private]
 _build-runtime-tests-unlocked jobs:
   just vtable-gate
-  uv run python -m tools.generate --gen-dir "{{runtime_test_build_dir}}/generated"
+  uv run python -m tools.generate --runtime --gen-dir "{{runtime_test_build_dir}}/generated"
   uv run python -m tools.runtime.generate_native_registry \
     --output "{{runtime_test_build_dir}}/generated/runtime/RuntimeRegistry.inc"
   docker run --rm --network none \

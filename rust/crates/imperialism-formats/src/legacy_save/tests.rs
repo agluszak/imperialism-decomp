@@ -183,7 +183,11 @@ fn invalid_simulation_difficulty_rejects_the_save_even_with_a_valid_preview() {
 }
 
 #[test]
-fn retail_version_bounds_are_checked_before_decoding() {
+fn invalid_magic_and_unsupported_versions_are_rejected_before_decoding() {
+    assert!(matches!(
+        load_game_from_bytes(b"not a save file!!", game_context()),
+        Err(LoadGameError::InvalidMagic)
+    ));
     for version in [0x22_u32, 0x3f] {
         let mut bytes = SAVE_MAGIC.to_le_bytes().to_vec();
         bytes.extend(version.to_le_bytes());
@@ -380,6 +384,24 @@ fn truncated_saves_are_rejected_before_projection() {
 }
 
 #[test]
+fn new_mission_class_headers_match_the_windows_archive() {
+    let rewritten = parse_fixture(MIDGAME_NAVY_FIXTURE).to_bytes();
+    for class in ["TDefendProvinceMission", "TControlSeaZoneMission"] {
+        for bytes in [MIDGAME_NAVY_FIXTURE, &rewritten] {
+            let start = bytes
+                .windows(class.len())
+                .position(|window| window == class.as_bytes())
+                .unwrap();
+            // MFC's new-class tag, schema and class name length.
+            assert_eq!(
+                &bytes[start - 6..start],
+                &[0xff, 0xff, 1, 0, class.len() as u8, 0]
+            );
+        }
+    }
+}
+
+#[test]
 fn truncated_mission_tag_and_class_name_are_rejected_before_dispatch() {
     let class = b"TDefendProvinceMission";
     let start = MIDGAME_NAVY_FIXTURE
@@ -480,6 +502,13 @@ fn rejects_bad_map_and_simulation_values_before_resuming_play() {
     check("active great power", |save| {
         save.simulation.active_nation = 7
     });
+    check("military recruitment unit kind", |save| {
+        let city = first_great_power_mut(save).city.as_mut().unwrap();
+        let recruits = &mut city.production.orders.military_recruitment;
+        recruits[MilitaryRecruitmentCategory::LightInfantry]
+            .order
+            .resource_type_index = i16::from(MilitaryUnitKind::Militia.retail());
+    });
     check("ship task type", |save| {
         let city = first_great_power_mut(save).city.as_mut().unwrap();
         city.tasks.push(LegacyCityTask {
@@ -526,27 +555,14 @@ fn rejects_bad_map_and_simulation_values_before_resuming_play() {
 
 #[test]
 fn retail_manual_and_autosave_phases_resume_on_the_strategic_map() {
+    let mut save = parse_fixture(RETAIL_FIXTURE);
     for saved_phase in [PhaseCode::HOME_PLACEMENT, PhaseCode::RETURN_TO_MAP] {
-        let mut save = parse_fixture(RETAIL_FIXTURE);
         save.simulation.turn_state_code = saved_phase.retail() as i16;
 
         let loaded = load_game_from_bytes(&save.to_bytes(), game_context()).unwrap();
 
         assert_eq!(loaded.game.turn().phase(), PhaseCode::STRATEGIC_MAP);
     }
-}
-
-#[test]
-fn midgame_navy_fixture_is_the_narrow_supported_save_slice() {
-    let save = parse_fixture(MIDGAME_NAVY_FIXTURE);
-    assert!(!save.navy.task_forces.is_empty());
-    assert!(
-        navy_missions(&save)
-            .iter()
-            .any(|mission| !mission.ship_ordinals.is_empty())
-    );
-    assert!(city_tasks(&save).is_empty());
-    assert!(city_transport_requests(&save).is_empty());
 }
 
 #[test]
@@ -580,6 +596,15 @@ fn rejects_broken_task_force_references_before_entering_the_simulation() {
 #[test]
 fn retail_midgame_navy_round_trips_semantics_and_navy_records() {
     let retail = parse_fixture(MIDGAME_NAVY_FIXTURE);
+    assert!(!retail.navy.task_forces.is_empty());
+    assert!(
+        navy_missions(&retail)
+            .iter()
+            .any(|mission| !mission.ship_ordinals.is_empty())
+    );
+    assert!(city_tasks(&retail).is_empty());
+    assert!(city_transport_requests(&retail).is_empty());
+
     let original = retail.game_state(game_context()).unwrap();
     let written = export_fixture(&retail, &original);
 
@@ -701,16 +726,32 @@ fn encoded_navy_records(save: &LegacySaveV62) -> Vec<u8> {
 }
 
 #[test]
-fn midgame_city_tasks_fixture_is_the_narrow_supported_save_slice() {
-    let save = parse_fixture(MIDGAME_CITY_TASKS_FIXTURE);
-    assert!(save.navy.task_forces.is_empty());
-    assert!(!city_tasks(&save).is_empty());
-    assert!(city_transport_requests(&save).is_empty());
+fn export_restores_the_retail_city_order_recipes() {
+    // All 47 orders carry their own product and recipe fields. Retail
+    // restores these verbatim, including divisors in TUnitOrder::MaxOrder.
+    fn encoded_orders(save: &LegacySaveV62) -> Vec<u8> {
+        let mut writer = LegacyWriter::new();
+        for nation in save.major_nations.values() {
+            if let Some(city) = &nation.great_power().city {
+                city.production.orders.write(&mut writer);
+            }
+        }
+        writer.into_bytes()
+    }
+
+    let retail = parse_fixture(RETAIL_FIXTURE);
+    let game = retail.game_state(game_context()).unwrap();
+    let written = export_fixture(&retail, &game);
+    assert_eq!(encoded_orders(&written), encoded_orders(&retail));
 }
 
 #[test]
 fn retail_midgame_city_tasks_round_trip_semantics_and_task_records() {
     let retail = parse_fixture(MIDGAME_CITY_TASKS_FIXTURE);
+    assert!(retail.navy.task_forces.is_empty());
+    assert!(!city_tasks(&retail).is_empty());
+    assert!(city_transport_requests(&retail).is_empty());
+
     let original = retail.game_state(game_context()).unwrap();
     let written = export_fixture(&retail, &original);
 
@@ -743,16 +784,12 @@ fn encoded_city_tasks(save: &LegacySaveV62) -> Vec<u8> {
 }
 
 #[test]
-fn midgame_transport_requests_fixture_is_the_narrow_supported_save_slice() {
-    let save = parse_fixture(MIDGAME_TRANSPORT_REQUESTS_FIXTURE);
-    assert!(save.navy.task_forces.is_empty());
-    assert!(city_tasks(&save).is_empty());
-    assert!(!city_transport_requests(&save).is_empty());
-}
-
-#[test]
 fn retail_midgame_transport_requests_round_trip_semantics_and_records() {
     let retail = parse_fixture(MIDGAME_TRANSPORT_REQUESTS_FIXTURE);
+    assert!(retail.navy.task_forces.is_empty());
+    assert!(city_tasks(&retail).is_empty());
+    assert!(!city_transport_requests(&retail).is_empty());
+
     let original = retail.game_state(game_context()).unwrap();
     let written = export_fixture(&retail, &original);
 
@@ -1688,42 +1725,15 @@ fn deal_book_projection_reconstructs_retail_sorted_load_order() {
 
 #[test]
 fn fixture_dto_write_round_trips_projected_game_state() {
-    let original = parse_fixture(RETAIL_FIXTURE)
-        .game_state(game_context())
-        .unwrap();
-    let bytes = parse_fixture(RETAIL_FIXTURE).to_bytes();
+    let source = parse_fixture(RETAIL_FIXTURE);
+    let original = source.game_state(game_context()).unwrap();
+    let bytes = source.to_bytes();
     let round_tripped = parse_fixture(&bytes).game_state(game_context()).unwrap();
     assert_eq!(round_tripped, original);
 }
 
-#[test]
-fn new_saves_use_the_installed_animator_frequency() {
-    for fixture in [
-        RETAIL_FIXTURE,
-        MIDGAME_NAVY_FIXTURE,
-        MIDGAME_CITY_TASKS_FIXTURE,
-        MIDGAME_TRANSPORT_REQUESTS_FIXTURE,
-    ] {
-        let save = parse_fixture(fixture);
-        assert_eq!(save.animator_idle_frequency, 2);
-        let rebuilt = LegacySaveV62::from_game_state(
-            &save.game_state(game_context()).unwrap(),
-            TileId::new(1),
-            &CityWindowLayout::default(),
-            &HelpIndex::default(),
-            SavedSettings::default(),
-            "- Autosave -",
-        );
-        assert_eq!(
-            parse_fixture(&rebuilt.to_bytes()).animator_idle_frequency,
-            save.animator_idle_frequency
-        );
-    }
-}
-
-#[test]
-fn game_state_write_round_trips_semantically_through_the_parser() {
-    let source = parse_fixture(RETAIL_FIXTURE);
+fn rebuild_autosave(source: &LegacySaveV62) -> Vec<u8> {
+    assert_eq!(source.animator_idle_frequency, 2);
     let bytes = LegacySaveV62::from_game_state(
         &source.game_state(game_context()).unwrap(),
         TileId::new(1),
@@ -1733,6 +1743,28 @@ fn game_state_write_round_trips_semantically_through_the_parser() {
         "- Autosave -",
     )
     .to_bytes();
+    assert_eq!(
+        parse_fixture(&bytes).animator_idle_frequency,
+        source.animator_idle_frequency
+    );
+    bytes
+}
+
+#[test]
+fn midgame_autosaves_use_the_installed_animator_frequency() {
+    for fixture in [
+        MIDGAME_NAVY_FIXTURE,
+        MIDGAME_CITY_TASKS_FIXTURE,
+        MIDGAME_TRANSPORT_REQUESTS_FIXTURE,
+    ] {
+        rebuild_autosave(&parse_fixture(fixture));
+    }
+}
+
+#[test]
+fn game_state_write_round_trips_semantically_through_the_parser() {
+    let source = parse_fixture(RETAIL_FIXTURE);
+    let bytes = rebuild_autosave(&source);
     let round_tripped =
         load_game_from_bytes(&bytes, game_context()).expect("rust-written save loads");
     assert_eq!(round_tripped.game, expected_after_reload(&source));
@@ -1865,6 +1897,53 @@ fn report_ids_preserve_their_province_or_zone() {
         assert_eq!(battle_report_kind_from_retail(raw.0, raw.1), Some(kind));
         assert_eq!(battle_report_kind_to_retail(kind), raw);
     }
+}
+
+#[test]
+fn merchant_report_rows_keep_their_ship_or_commodity_identity_on_load() {
+    let mut save = parse_fixture(RETAIL_FIXTURE);
+    let row = |resource_type, detail_identity| LegacyBattleReportChild {
+        resource_type,
+        stock_or_required: 1,
+        name: String::new(),
+        strength_bucket: 0,
+        detail_identity,
+    };
+    save.army_reports = vec![LegacyBattleReport {
+        participant_index: 0,
+        displayed_participant: 0,
+        kind: 2,
+        node_id: 0,
+        sides: [0, 1].map(|nation| LegacyBattleReportSide {
+            nation,
+            name: String::new(),
+            overlay: String::new(),
+            children: if nation == 0 {
+                vec![row(3, BATTLE_REPORT_NAVY_IDENTITY)]
+            } else {
+                vec![
+                    row(1, BATTLE_REPORT_RUPT_IDENTITY),
+                    row(1, BATTLE_REPORT_MERC_IDENTITY),
+                    row(1, BATTLE_REPORT_ITEM_IDENTITY),
+                ]
+            },
+        }),
+    }];
+    let loaded = load_game_from_bytes(&save.to_bytes(), game_context()).unwrap();
+    let sides = &loaded.game.battle_reports()[0].sides;
+    assert_eq!(
+        sides[BattleReportSideSlot::Left].children[0].kind,
+        BattleReportUnitKind::Ship(ShipType::Frigate)
+    );
+    let goods = BattleReportUnitKind::Resource(ResourceKind::Wool);
+    assert_eq!(
+        sides[BattleReportSideSlot::Right]
+            .children
+            .iter()
+            .map(|row| row.kind)
+            .collect::<Vec<_>>(),
+        [goods, BattleReportUnitKind::Ship(ShipType::Trader), goods]
+    );
 }
 
 #[test]
@@ -2087,19 +2166,6 @@ fn eliminated_minor_slot_stays_absent_through_save_and_load() {
 }
 
 #[test]
-fn failed_load_leaves_an_existing_game_state_untouched() {
-    let original = parse_fixture(RETAIL_FIXTURE)
-        .game_state(game_context())
-        .unwrap();
-    let mut current = original.clone();
-    let error = load_game_from_bytes(b"not a save file!!", game_context()).unwrap_err();
-    assert!(matches!(error, LoadGameError::InvalidMagic));
-    assert_eq!(current, original);
-    current = original.clone();
-    assert_eq!(current, original);
-}
-
-#[test]
 fn slot_headers_use_elapsed_years_and_standalone_session_word() {
     let source = parse_fixture(RETAIL_FIXTURE);
     let mut parts = source.game_state_parts(game_context()).unwrap();
@@ -2129,6 +2195,13 @@ fn slot_headers_use_elapsed_years_and_standalone_session_word() {
         );
         let save = parse_fixture(&bytes);
         assert_eq!(save.simulation.language_code.to_le_bytes(), *b"enu\0");
+        assert_eq!(
+            save.simulation.game_setup.nation_control_modes,
+            source.simulation.game_setup.nation_control_modes
+        );
+        for (written, retail) in save.market_history.iter().zip(&source.market_history) {
+            assert_eq!(written.record_size, retail.record_size);
+        }
         assert_eq!(save.simulation.turn_state_code, phase);
         assert_eq!(save.simulation.mode, mode);
         let loaded = load_game_from_bytes(&bytes, game_context()).unwrap();

@@ -799,6 +799,36 @@ fn hover_actions_map_to_retail_turn_event_cursor_ids() {
 }
 
 #[test]
+fn deployed_units_show_their_own_flag_and_bars_at_their_feet() {
+    let mut app = test_app(deployed_battle());
+    app.update();
+    let mut units = app.world_mut().query::<(&LandBattleUnit, &Children)>();
+    let world = app.world();
+    let battle = world.resource::<GameSession>().game.army_battle().unwrap();
+    let mut sides = [false; 2];
+    for (parts, children) in units.iter(world) {
+        let unit = battle.unit(parts.id).unwrap();
+        sides[usize::from(unit.side == BattleSide::Defender)] = true;
+        let owner = battle.nation(unit.side);
+        let x = f32::from(owner.get().min(7)) * 9.0;
+        let (flag, image) = children
+            .iter()
+            .find_map(|entity| {
+                let node = world.get::<Node>(entity)?;
+                let image = world.get::<ImageNode>(entity)?;
+                (node.width == px(9) && node.height == px(6)).then_some((node, image))
+            })
+            .expect("9 by 6 national flag");
+        assert_eq!(image.rect, Some(Rect::new(x, 0.0, x + 9.0, 6.0)));
+        assert_eq!(node_left_top(flag), (3, 42));
+        for bar in [parts.strength, parts.morale] {
+            assert_eq!(node_left_top(world.get::<Node>(bar).unwrap()), (15, 45));
+        }
+    }
+    assert_eq!(sides, [true, true]);
+}
+
+#[test]
 fn land_battle_projects_units_onto_retail_hex_anchors() {
     let state = two_land_battles_state();
     let mut probe = state.clone();
@@ -922,6 +952,101 @@ fn retail_battle_app(game: GameState) -> anyhow::Result<App> {
 
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_control()
+-> anyhow::Result<()> {
+    for auto in [false, true] {
+        let mut app = retail_battle_app(two_land_battles_state())?;
+        let world = app.world_mut();
+        let modal = world
+            .query_filtered::<Entity, With<deployment::DeploymentChoice>>()
+            .single(world)?;
+        let [map, okay, cancel] = world
+            .run_system_once(move |tree: RetailTree| {
+                [fourcc!("pmap"), fourcc!("okay"), fourcc!("cncl")].map(|tag| tree.find(modal, tag))
+            })
+            .unwrap();
+        let initial = world.resource::<GameSession>().game.clone();
+        let pending = initial.pending_land_battle().unwrap();
+        let province = &initial.map().provinces[pending.province];
+        let enemy = if initial.turn().active_nation == pending.attacker_nation {
+            pending.defender_nation
+        } else {
+            pending.attacker_nation
+        };
+        let opponent = initial.nations().display_name(enemy).unwrap();
+        assert!(
+            world
+                .query::<&Text>()
+                .iter(world)
+                .any(|line| { line.contains(&province.name) && line.contains(opponent) })
+        );
+        let image = world.get::<ImageNode>(map).unwrap();
+        assert_eq!(
+            world
+                .resource::<Assets<Image>>()
+                .get(&image.image)
+                .unwrap()
+                .size(),
+            UVec2::new(324, 180)
+        );
+        assert!(world.get::<Children>(map).unwrap().iter().any(|id| {
+            world
+                .get::<ImageNode>(id)
+                .is_some_and(|node| node.rect == Some(Rect::new(72., 0., 90., 18.)))
+        }));
+
+        let done = world.query::<&LandBattleView>().single(world)?.done;
+        world.trigger(Activate { entity: done });
+        world.flush();
+        assert_eq!(world.resource::<GameSession>().game, initial);
+        world.trigger(Activate {
+            entity: if auto { okay } else { cancel },
+        });
+        world.flush();
+        app.update();
+        let world = app.world_mut();
+        assert!(
+            world
+                .query_filtered::<Entity, With<deployment::DeploymentChoice>>()
+                .iter(world)
+                .next()
+                .is_none()
+        );
+        let otto = world.query::<&LandBattleView>().single(world)?.auto;
+        assert_eq!(
+            *world.get::<Visibility>(otto).unwrap() != Visibility::Hidden,
+            auto
+        );
+        assert_eq!(world.get::<ImageNode>(otto).unwrap().color.alpha(), 1.0);
+        let game = &world.resource::<GameSession>().game;
+        if auto {
+            let battle = game.army_battle().expect("player still commands the army");
+            assert_eq!(battle.stage(), ArmyBattleStage::Live);
+            assert_eq!(
+                battle.nation(battle.active_side()),
+                game.turn().active_nation
+            );
+            assert!(game.selected_army_unit().is_some());
+        } else {
+            assert_eq!(*game, initial);
+            let hex = game.selected_army_unit_reachable_hexes()[0];
+            click_hex(&mut app, hex);
+            assert!(
+                app.world()
+                    .resource::<GameSession>()
+                    .game
+                    .army_battle()
+                    .unwrap()
+                    .unit_at(hex)
+                    .is_some()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()> {
     let mut app = retail_battle_app(deployed_battle())?;
     let retreat = app
@@ -985,6 +1110,12 @@ fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()>
     app.update();
     app.update();
     assert!(results.iter(app.world()).next().is_none());
+    assert!(
+        app.world_mut()
+            .query_filtered::<Entity, With<deployment::DeploymentChoice>>()
+            .single(app.world())
+            .is_ok()
+    );
     assert!(
         app.world()
             .resource::<GameSession>()

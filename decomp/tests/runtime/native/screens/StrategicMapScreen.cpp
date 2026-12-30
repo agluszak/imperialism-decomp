@@ -82,7 +82,7 @@ RuntimeActionResult StrategicMapScreen::ZoomIn() {
 }
 
 RuntimeActionResult StrategicMapScreen::ActivateZoomWithControl() {
-  RuntimeActionResult armed = ModalScreen::PreArmDismiss(RuntimeControlSelector(kControlTagOkay));
+  RuntimeActionResult armed = ModalScreen::PreArmOkay();
   if (!armed.Succeeded()) {
     return armed;
   }
@@ -497,7 +497,7 @@ RuntimeActionResult StrategicMapScreen::OpenNavyRoster() {
   if (g_pActiveMapOrderContext == 0 || g_pActiveMapOrderContext->selectedTaskForce == 0) {
     return ScreenFailure("open the navy roster", CString("no selected task force"));
   }
-  RuntimeActionResult armed = ModalScreen::PreArmDismiss(RuntimeControlSelector(kControlTagOkay));
+  RuntimeActionResult armed = ModalScreen::PreArmOkay();
   if (!armed.Succeeded()) {
     return armed;
   }

@@ -1,7 +1,7 @@
 [private]
 [group('setup')]
-docker-build:
-  docker build --network host -t "{{docker_image}}" -f docker/msvc500/Dockerfile docker/msvc500
+docker-build stage='development':
+  docker build --network host --target "{{stage}}" -t "{{docker_image}}" -f docker/msvc500/Dockerfile docker/msvc500
 
 [private]
 [group('setup')]

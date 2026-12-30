@@ -3,10 +3,13 @@ use super::RetailUiAssets;
 use super::format_currency;
 use super::game_shell::bind_game_status_display;
 use super::generated;
+use super::hover_help::HoverHelpText;
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree};
 use super::session::{TurnResponse, screen_accepts_input};
+use super::window::set_window_position;
 use crate::AppState;
+use crate::media::{ButtonClickSound, RetailAudioAssets};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
@@ -16,6 +19,9 @@ use imperialism_formats::*;
 
 const HISTORY_BACKGROUND: PictureId = PictureId::new(0x2260);
 const CATEGORY_BACKGROUND: PictureId = PictureId::new(0x2263);
+const OFFER_BACKGROUND: PictureId = PictureId::new(0x2152);
+const OFFER_BOOK_BACKGROUND: PictureId = PictureId::new(0x226f);
+const OFFER_TAB_STRIP_BASE: PictureId = PictureId::new(0x2264);
 const TAB_STRIP_BASE: PictureId = PictureId::new(0x2266);
 const FLAG_ATLAS: PictureId = PictureId::new(0x21fb);
 const PAGE_LEFT: f32 = 65.0;
@@ -35,35 +41,52 @@ const TEXT_INSET: f32 = 40.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DealBookMode {
-    History,
+    Home,
     Category(TradeCommodity),
 }
 
 #[derive(Component)]
 struct DealBookRoot;
 
+/// The report returns to its cached history. The offer desk returns to the
+/// still-live editor, preserving the quantity and stop-buying mark.
+#[derive(Clone, Copy)]
+enum BookHome {
+    Report([Entity; 2]),
+    Offer {
+        sheet: Entity,
+        book: Entity,
+        minister: Entity,
+    },
+}
+
 #[derive(Component)]
-struct DealBookView {
+pub(super) struct DealBookView {
     mode: DealBookMode,
     // None until the new section is bound. Stale page corner activations
     // must not use the previous section's bounds during a tab switch.
     page: Option<usize>,
-    history: [Entity; 2],
+    home: BookHome,
     category: [Entity; 2],
 }
 
 impl DealBookView {
-    fn hosts(&self) -> [Entity; 2] {
-        match self.mode {
-            DealBookMode::History => self.history,
-            DealBookMode::Category(_) => self.category,
+    pub(super) fn go_home(&mut self) {
+        self.mode = DealBookMode::Home;
+        self.page = None;
+    }
+
+    fn hosts(&self) -> Option<[Entity; 2]> {
+        match (self.mode, self.home) {
+            (DealBookMode::Home, BookHome::Report(history)) => Some(history),
+            (DealBookMode::Home, BookHome::Offer { .. }) => None,
+            (DealBookMode::Category(_), _) => Some(self.category),
         }
     }
 
     fn last_page(&self, children: &Query<&Children>) -> usize {
-        let [sold, bought] = self
-            .hosts()
-            .map(|host| children.get(host).map_or(0, |pages| pages.len()));
+        let Some(hosts) = self.hosts() else { return 0 };
+        let [sold, bought] = hosts.map(|host| children.get(host).map_or(0, |pages| pages.len()));
         sold.max(bought).saturating_sub(1)
     }
 }
@@ -92,7 +115,7 @@ impl Plugin for DealBookPlugin {
             Update,
             (bind_section, show_page, hover_deal_book_tabs)
                 .chain()
-                .run_if(in_state(AppState::DealBook)),
+                .run_if(in_state(AppState::DealBook).or_else(in_state(AppState::OfferSheet))),
         );
     }
 }
@@ -112,11 +135,83 @@ fn bind_deal_book(
     session: Res<GameSession>,
 ) {
     let root = *root;
-    let tab_base = if session.game.technology().advanced_production_unlocked() {
-        TAB_STRIP_BASE.offset(1)
-    } else {
-        TAB_STRIP_BASE
+    let end = tree.find(root, fourcc!("end "));
+    commands
+        .entity(root)
+        .insert(super::game_shell::GameNavigation::Report { end: Some(end) });
+    commands
+        .entity(end)
+        .insert(HoverHelpText(assets.get_string(0x2730, 0xd)))
+        .remove::<InteractionDisabled>()
+        .observe(on_deal_book_close.run_if(screen_accepts_input()));
+    commands
+        .entity(tree.find(root, fourcc!("quer")))
+        .insert(HoverHelpText(assets.get_string(0x2730, 2)))
+        .remove::<InteractionDisabled>()
+        .observe(
+            (|_: On<Activate>, mut commands: Commands| {
+                super::map_help::spawn(&mut commands, AppState::DealBook);
+            })
+            .run_if(screen_accepts_input()),
+        );
+    bind_game_status_display(&mut commands, &assets, root, &tree);
+    let history = [fourcc!("sold"), fourcc!("boug")].map(|tag| tree.find(root, tag));
+    bind_book(
+        &mut commands,
+        root,
+        &tree,
+        &mut assets,
+        &session,
+        BookHome::Report(history),
+    );
+}
+
+pub(super) fn bind_offer_book(
+    commands: &mut Commands,
+    root: Entity,
+    tree: &RetailTree,
+    assets: &mut RetailUiAssets,
+    session: &GameSession,
+) {
+    let book = tree.find(root, fourcc!("book"));
+    // The generated category hosts are already positioned relative to this book.
+    commands
+        .entity(book)
+        .entry::<Node>()
+        .and_modify(|mut node| {
+            node.left = px(58);
+        });
+    commands
+        .entity(tree.find(root, fourcc!("list")))
+        .insert(HoverHelpText(assets.ui_string(0x2740, 1)));
+    bind_book(
+        commands,
+        root,
+        tree,
+        assets,
+        session,
+        BookHome::Offer {
+            sheet: tree.find(root, fourcc!("shee")),
+            book,
+            minister: tree.find(root, fourcc!("ForM")),
+        },
+    );
+}
+
+fn bind_book(
+    commands: &mut Commands,
+    root: Entity,
+    tree: &RetailTree,
+    assets: &mut RetailUiAssets,
+    session: &GameSession,
+    home: BookHome,
+) {
+    let advanced = session.game.technology().advanced_production_unlocked();
+    let (base, back) = match home {
+        BookHome::Report(_) => (TAB_STRIP_BASE, fourcc!("mark")),
+        BookHome::Offer { .. } => (OFFER_TAB_STRIP_BASE, fourcc!("done")),
     };
+    let tab_base = base.offset(i16::from(advanced));
     // Mac titL is family 0 / 18pt. The generator only emits shipped fonts (modes 1-3),
     // and TDealBookPicture::Startup does not restyle titL on Windows.
     let (title_font, title_layout, title_line_height, _) =
@@ -153,47 +248,37 @@ fn bind_deal_book(
             RelativeCursorPosition::default(),
         ))
         .observe(on_deal_book_tabs_click.run_if(screen_accepts_input()));
-    let end = tree.find(root, fourcc!("end "));
+    let bookmark = tree.find(root, back);
     commands
-        .entity(root)
-        .insert(super::game_shell::GameNavigation::Report { end: Some(end) });
-    commands
-        .entity(end)
-        .remove::<InteractionDisabled>()
-        .observe(on_deal_book_close.run_if(screen_accepts_input()));
-    commands
-        .entity(tree.find(root, fourcc!("quer")))
-        .remove::<InteractionDisabled>()
-        .observe(
-            (|_: On<Activate>, mut commands: Commands| {
-                super::map_help::spawn(&mut commands, AppState::DealBook);
-            })
-            .run_if(screen_accepts_input()),
-        );
-    bind_game_status_display(&mut commands, &assets, root, &tree);
-    let history = tree.find(root, fourcc!("mark"));
-    commands
-        .entity(history)
-        .observe(on_deal_book_history.run_if(screen_accepts_input()));
-    // `mark` is a generated `TPictureButton`: picture 8812 is its hilite bitmap with
-    // `RetailPressedOverlay`. TDealBookPicture enables its input only in category mode.
+        .entity(bookmark)
+        .observe(on_book_back.run_if(screen_accepts_input()));
+    if matches!(home, BookHome::Offer { .. }) {
+        commands
+            .entity(bookmark)
+            .insert(ButtonClickSound(SoundId::new(0x13ef)));
+    }
     let page_previous = tree.find(root, fourcc!("lcor"));
     let page_next = tree.find(root, fourcc!("rcor"));
-    bind_page_button(&mut commands, page_previous, false);
-    bind_page_button(&mut commands, page_next, true);
+    bind_page_button(commands, page_previous, false);
+    bind_page_button(commands, page_next, true);
     let background = tree.find(root, fourcc!("main"));
-    let history_hosts = [fourcc!("sold"), fourcc!("boug")].map(|tag| tree.find(root, tag));
     let category = [fourcc!("tsol"), fourcc!("tbou")].map(|tag| tree.find(root, tag));
-    // The recovered category hosts start offscreen. Position both spreads
+    // The report's category hosts start offscreen. Position both spreads
     // once and switch their visibility when a section is selected.
-    for hosts in [history_hosts, category] {
+    let history = match home {
+        BookHome::Report(history) => Some(history),
+        BookHome::Offer { .. } => None,
+    };
+    for hosts in history.into_iter().chain([category]) {
         for (host, left) in hosts.into_iter().zip([PAGE_LEFT, PAGE_RIGHT]) {
             commands
                 .entity(host)
                 .entry::<Node>()
                 .and_modify(move |mut node| {
-                    node.left = px(left);
-                    node.top = px(PAGE_TOP);
+                    if history.is_some() {
+                        node.left = px(left);
+                        node.top = px(PAGE_TOP);
+                    }
                     node.overflow = Overflow::clip();
                 });
         }
@@ -201,14 +286,14 @@ fn bind_deal_book(
 
     commands.entity(root).insert((
         DealBookView {
-            mode: DealBookMode::History,
+            mode: DealBookMode::Home,
             page: None,
-            history: history_hosts,
+            home,
             category,
         },
         DealBookControls {
             background,
-            bookmark: history,
+            bookmark,
             title_left,
             title_right: tree.find(root, fourcc!("rtil")),
             page_previous,
@@ -245,15 +330,16 @@ fn on_deal_book_close(_activate: On<Activate>, turn: TurnResponse) {
     turn.close_report(GameState::close_turn_deal_book);
 }
 
-fn on_deal_book_history(_activate: On<Activate>, mut view: Single<&mut DealBookView>) {
-    if view.mode != DealBookMode::History {
-        view.mode = DealBookMode::History;
-        view.page = None;
+fn on_book_back(_activate: On<Activate>, mut view: Single<&mut DealBookView>) {
+    if view.mode != DealBookMode::Home {
+        view.go_home();
     }
 }
 
 fn on_deal_book_tabs_click(
     mut click: On<PointerClick>,
+    mut commands: Commands,
+    mut audio: RetailAudioAssets,
     session: Res<GameSession>,
     mut view: Single<&mut DealBookView>,
 ) {
@@ -265,6 +351,11 @@ fn on_deal_book_tabs_click(
         return;
     };
     click.propagate(false);
+    let opening = matches!(view.home, BookHome::Offer { .. }) && view.mode == DealBookMode::Home;
+    audio.play(
+        &mut commands,
+        SoundId::new(if opening { 0x13ee } else { 0x13f0 }),
+    );
     let mode = DealBookMode::Category(commodity);
     if mode != view.mode {
         view.mode = mode;
@@ -304,7 +395,7 @@ fn hover_deal_book_tabs(
         .filter(|_| cursor.cursor_over())
         .and_then(|point| tab_commodity(point.y, advanced))
         .or(match view.mode {
-            DealBookMode::History => None,
+            DealBookMode::Home => None,
             DealBookMode::Category(commodity) => Some(commodity),
         })
         .and_then(|commodity| deal_book_tab_index(advanced, commodity));
@@ -339,24 +430,75 @@ fn bind_section(
     }
     let state = &session.game;
     let nation = session.active_major_nation();
-    let history = view.mode == DealBookMode::History;
-    for (hosts, visible) in [(view.history, history), (view.category, !history)] {
-        for host in hosts {
-            set_visible(&mut visibilities, host, visible);
-        }
-    }
-    // Only the active commodity needs a spread. Keep the shared history
-    // under its own hosts for the lifetime of the read-only book.
+    let at_home = view.mode == DealBookMode::Home;
+    // Only the active commodity needs a spread. Keep the report history
+    // and offer editor alive under their own hosts.
     for host in view.category {
+        set_visible(&mut visibilities, host, !at_home);
         commands.entity(host).despawn_children();
     }
+    let category_background = match view.home {
+        BookHome::Report(history) => {
+            for host in history {
+                set_visible(&mut visibilities, host, at_home);
+            }
+            CATEGORY_BACKGROUND
+        }
+        BookHome::Offer {
+            sheet,
+            book,
+            minister,
+        } => {
+            // TOfferDeskPicture::SwitchToBook moves the sheet offscreen.
+            // Its Enter/Escape actions remain available while reading the book.
+            let position = if at_home {
+                IVec2::new(45, 128)
+            } else {
+                IVec2::splat(2000)
+            };
+            commands
+                .entity(sheet)
+                .entry::<Node>()
+                .and_modify(move |mut node| {
+                    set_window_position(&mut node, position);
+                });
+            set_visible(&mut visibilities, minister, at_home);
+            set_visible(&mut visibilities, book, !at_home);
+            commands.entity(screen.tabs).insert(HoverHelpText(
+                assets.ui_string(0x2740, if at_home { 2 } else { 4 }),
+            ));
+            let base = if at_home {
+                OFFER_TAB_STRIP_BASE
+            } else {
+                TAB_STRIP_BASE
+            };
+            let advanced = state.technology().advanced_production_unlocked();
+            let strip = base.offset(i16::from(advanced));
+            pictures.get_mut(screen.tabs).expect("offer tabs").image =
+                assets.picture(strip.offset(4));
+            pictures
+                .get_mut(screen.highlight)
+                .expect("offer tab highlight")
+                .image = assets.picture(strip);
+            if at_home {
+                pictures
+                    .get_mut(screen.background)
+                    .expect("offer sheet background")
+                    .image = assets.picture(OFFER_BACKGROUND);
+                commands.entity(screen.bookmark).insert(InteractionDisabled);
+                return;
+            }
+            OFFER_BOOK_BACKGROUND
+        }
+    };
     let (background, left, right) = match view.mode {
-        DealBookMode::History => {
+        DealBookMode::Home => {
             commands.entity(screen.bookmark).insert(InteractionDisabled);
-            if !children.contains(view.history[0]) {
+            let hosts = view.hosts().expect("history spread");
+            if !children.contains(hosts[0]) {
                 spawn_pages(
                     &mut commands,
-                    view.history,
+                    hosts,
                     state.deal_book_history(nation).into_pages(),
                     |commands, host, _, rows| {
                         spawn_history_rows(commands, &mut assets, state, host, rows)
@@ -384,7 +526,7 @@ fn bind_section(
             let template = assets.get_string(0x2741, 3);
             let name = assets.string(commodity.resource().name_string());
             (
-                CATEGORY_BACKGROUND,
+                category_background,
                 assets.fill_brackets(&template, &[&name]),
                 assets.turn_date(state.turn().economic_turn, " "),
             )
@@ -436,7 +578,8 @@ fn show_page(
 ) {
     let (screen, view) = *screen;
     let Some(page) = view.page else { return };
-    for host in view.hosts() {
+    let Some(hosts) = view.hosts() else { return };
+    for host in hosts {
         let pages = children.get(host).expect("deal book pages");
         set_visible(&mut visibilities, host, page < pages.len());
         for (index, entity) in pages.iter().enumerate() {
@@ -977,9 +1120,9 @@ mod tests {
         let root = world
             .spawn((
                 DealBookView {
-                    mode: DealBookMode::History,
+                    mode: DealBookMode::Home,
                     page: Some(1),
-                    history: [sold, bought],
+                    home: BookHome::Report([sold, bought]),
                     category: [Entity::PLACEHOLDER; 2],
                 },
                 DealBookControls {
@@ -1044,13 +1187,13 @@ mod tests {
             .spawn(DealBookView {
                 mode: DealBookMode::Category(TradeCommodity::Wool),
                 page: Some(0),
-                history: [Entity::PLACEHOLDER; 2],
+                home: BookHome::Report([Entity::PLACEHOLDER; 2]),
                 category: [spread, Entity::PLACEHOLDER],
             })
             .id();
         let previous = world.spawn_empty().id();
         let next = world.spawn_empty().id();
-        let history = world.spawn_empty().observe(on_deal_book_history).id();
+        let history = world.spawn_empty().observe(on_book_back).id();
         bind_page_button(&mut world.commands(), previous, false);
         bind_page_button(&mut world.commands(), next, true);
         world.flush();
@@ -1072,7 +1215,7 @@ mod tests {
         world.trigger(Activate { entity: history });
         world.trigger(Activate { entity: next });
         let view = world.get::<DealBookView>(root).unwrap();
-        assert_eq!(view.mode, DealBookMode::History);
+        assert_eq!(view.mode, DealBookMode::Home);
         assert_eq!(view.page, None);
     }
 
@@ -1114,7 +1257,7 @@ mod tests {
             .query::<(&DealBookControls, &DealBookView)>();
         let (screen, view) = views.single(app.world())?;
         let (sold, next, history, tabs, highlight) = (
-            view.history[0],
+            view.hosts().unwrap()[0],
             screen.page_next,
             screen.bookmark,
             screen.tabs,

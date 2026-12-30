@@ -321,7 +321,7 @@ impl MilitaryUnitKind {
         ARMS_BY_MILITARY_UNIT[self]
     }
 
-    pub(crate) fn tactical_category(self) -> ArmyUnitCategory {
+    pub fn tactical_category(self) -> ArmyUnitCategory {
         const CATEGORY: MilitaryUnitTable<ArmyUnitCategory> = MilitaryUnitTable::from_array([
             ArmyUnitCategory::Garrison,
             ArmyUnitCategory::LightInfantry,
@@ -641,6 +641,7 @@ pub enum MilitaryOrderCode {
     Sleep = 2,
     Latr = 3,
     Done = 4,
+    Dismiss = 14,
 }
 
 impl TryFrom<i32> for MilitaryOrderCode {
@@ -653,6 +654,7 @@ impl TryFrom<i32> for MilitaryOrderCode {
             2 => Ok(Self::Sleep),
             3 => Ok(Self::Latr),
             4 => Ok(Self::Done),
+            14 => Ok(Self::Dismiss),
             _ => Err("invalid military order code"),
         }
     }
@@ -800,6 +802,17 @@ mod tests {
             }
         );
         assert_eq!(to_value(targeted).unwrap(), capture);
+    }
+
+    #[test]
+    fn native_dismissal_order_preserves_both_stationed_paths() {
+        let capture = json!({
+            "kind": "retail", "code": 14, "target": null,
+            "targets": [1, null, 2], "target_mirrors": [null, 3, 1]
+        });
+        let marked: MilitaryOrder = from_value(capture.clone()).unwrap();
+        assert_eq!(marked.code, MilitaryOrderCode::Dismiss);
+        assert_eq!(to_value(marked).unwrap(), capture);
     }
 
     #[test]

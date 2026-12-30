@@ -111,6 +111,9 @@ pub struct BattleReport {
 /// `'army'` (`IMPERIALISM_FOURCC('a','r','m','y')`) written to land detail rows.
 pub const BATTLE_REPORT_ARMY_IDENTITY: u32 = 0x6172_6d79;
 pub const BATTLE_REPORT_NAVY_IDENTITY: u32 = 0x6e61_7679;
+pub const BATTLE_REPORT_ITEM_IDENTITY: u32 = 0x6974_656d;
+pub const BATTLE_REPORT_RUPT_IDENTITY: u32 = 0x7275_7074;
+pub const BATTLE_REPORT_MERC_IDENTITY: u32 = 0x6d65_7263;
 
 impl GameState {
     pub fn battle_reports(&self) -> &[BattleReport] {

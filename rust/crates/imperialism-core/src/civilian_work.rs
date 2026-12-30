@@ -150,7 +150,7 @@ pub enum CivilianOrderRejection {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EngineerConstructionChoice {
     Fort,
-    Rail,
+    Depot,
     Port,
 }
 
@@ -386,17 +386,9 @@ impl GameState {
         &self,
         unit: CivilianUnitId,
     ) -> Vec<EngineerConstructionOption> {
-        let Some(engineer) = self.civilian_units.get(&unit) else {
+        let Some((tile, nation)) = self.construction_engineer(unit) else {
             return Vec::new();
         };
-        if engineer.unit_type != CivilianUnitKind::Engineer || !engineer.order.is_selectable() {
-            return Vec::new();
-        }
-        let Some(tile) = engineer.location.tile() else {
-            return Vec::new();
-        };
-        let nation = MajorNationId::from_nation(engineer.owner_nation)
-            .expect("engineers belong to major nations");
         let mut options = Vec::new();
         if let Some(province) = self.map[tile].province
             && self.map.provinces[province].city_tile() == Some(tile)
@@ -427,7 +419,7 @@ impl GameState {
         };
         if depot_allowed && production_allowed {
             options.push(EngineerConstructionOption {
-                choice: EngineerConstructionChoice::Rail,
+                choice: EngineerConstructionChoice::Depot,
                 cost: 2_000,
             });
         }
@@ -438,6 +430,56 @@ impl GameState {
             });
         }
         options
+    }
+
+    /// TEngineerDialog::StuffValues lists the additional output each project
+    /// would collect outside existing linked towns, in commodity order.
+    pub fn engineer_construction_previews(
+        &self,
+        unit: CivilianUnitId,
+    ) -> Vec<(EngineerConstructionOption, ResourceTable<i16>)> {
+        let Some((origin, nation)) = self.construction_engineer(unit) else {
+            return Vec::new();
+        };
+        let owner = Some(TileOwnerTag::from_nation(nation.nation()));
+        let connected = self.resource_connection_map(nation);
+        let mut depot = ResourceTable::<i16>::default();
+        let mut port = ResourceTable::<i16>::default();
+        for id in self
+            .map
+            .geometry()
+            .neighbors(origin)
+            .into_iter()
+            .flatten()
+            .chain([origin])
+        {
+            if connected
+                .as_ref()
+                .is_some_and(|map| map[usize::from(id.get())] != 0)
+            {
+                continue;
+            }
+            let tile = &self.map[id];
+            if tile.gate != 0 && tile.owner_nation == owner {
+                // At 0x4d0b3b the two pushed arguments shift ESP by eight
+                // bytes. Resource amounts index the table directly.
+                self.collect_land_resources(id, &mut depot);
+            }
+            if tile.gate == 0 || (tile.owner_nation == owner && tile.river().is_some()) {
+                port[ResourceKind::Fish] += 1;
+            }
+        }
+        self.engineer_construction_options(unit)
+            .into_iter()
+            .map(|option| {
+                let yields = match option.choice {
+                    EngineerConstructionChoice::Fort => ResourceTable::default(),
+                    EngineerConstructionChoice::Depot => depot,
+                    EngineerConstructionChoice::Port => port,
+                };
+                (option, yields)
+            })
+            .collect()
     }
 
     /// Executes one choice returned by [`Self::engineer_construction_options`].
@@ -462,11 +504,11 @@ impl GameState {
             return Err(CivilianOrderRejection::InsufficientFunds);
         }
         self.nations.major_mut(nation).common.treasury -= option.cost;
-        // HandleEngineerConstructionAction maps these dialog choices to the
-        // retail order codes this way, despite their surprising names.
+        // TCivMgr::EngineerClick in the executable sends order 6 for the
+        // 'rail' (depot) button at 0x4d3c14 and order 12 for 'fort' at 0x4d3f33.
         let order = match choice {
-            EngineerConstructionChoice::Fort => CivilianWorkOrder::BuildDepot { source, turns: 3 },
-            EngineerConstructionChoice::Rail => CivilianWorkOrder::BuildFort { source, turns: 4 },
+            EngineerConstructionChoice::Fort => CivilianWorkOrder::BuildFort { source, turns: 4 },
+            EngineerConstructionChoice::Depot => CivilianWorkOrder::BuildDepot { source, turns: 3 },
             EngineerConstructionChoice::Port => CivilianWorkOrder::BuildPort { source, turns: 3 },
         };
         self.set_civilian_work_order(unit, order);
@@ -698,7 +740,7 @@ impl GameState {
         destination: TileId,
     ) -> Result<(), RailOrderRejection> {
         let (origin, nation) = self
-            .rail_engineer(unit)
+            .construction_engineer(unit)
             .ok_or(RailOrderRejection::IneligibleUnit)?;
         let segment = self.rail_construction_target(origin, nation, destination)?;
         let cost = rail_cost(self.map[segment.destination()].terrain);
@@ -727,7 +769,7 @@ impl GameState {
 
     /// Neighbor tiles `DimByEngineering` would leave undimmed for a rail click.
     pub fn rail_construction_destinations(&self, unit: CivilianUnitId) -> [Option<TileId>; 6] {
-        let Some((origin, nation)) = self.rail_engineer(unit) else {
+        let Some((origin, nation)) = self.construction_engineer(unit) else {
             return [None; 6];
         };
         // DimByEngineering walks BuildHexAreaTileIndexList, which does not wrap.
@@ -738,7 +780,7 @@ impl GameState {
             })
     }
 
-    fn rail_engineer(&self, id: CivilianUnitId) -> Option<(TileId, MajorNationId)> {
+    fn construction_engineer(&self, id: CivilianUnitId) -> Option<(TileId, MajorNationId)> {
         let unit = self.civilian_units.get(&id)?;
         if unit.unit_type != CivilianUnitKind::Engineer || !unit.order.is_selectable() {
             return None;
@@ -1299,8 +1341,7 @@ impl GameState {
                 if resource == ResourceKind::Fish && town.enabled == 0 {
                     continue;
                 }
-                yields[resource] +=
-                    resource_development_yield(resource, tile.development.level_for(resource));
+                yields[resource] += tile.development.developed_yield(resource);
             }
             if tile.terrain == TerrainKind::Water && town.enabled != 0 {
                 yields[ResourceKind::Fish] += 1;
@@ -2038,6 +2079,84 @@ mod tests {
     }
 
     #[test]
+    fn engineer_previews_exclude_connected_and_foreign_land_and_include_local_industry() {
+        let mut state = crate::test_support::game_state();
+        let (origin, east) = interior();
+        let unit = engineer_on(&mut state, origin, east);
+        let nation = MajorNationId::new(0);
+        let geometry = state.map.geometry();
+        let west = geometry.neighbor(origin, HexDirection::West).unwrap();
+        let home = geometry.neighbor(east, HexDirection::East).unwrap();
+        let major = state.nations.major_mut(nation);
+        major.common.home_tile = Some(home);
+        major.towns.clear();
+        major
+            .towns
+            .insert(home, TownState::constructed(home, nation.nation(), 0, 0));
+        for id in geometry.neighbors(origin).into_iter().flatten() {
+            if id != east && id != west {
+                state.map[id].terrain = TerrainKind::Water;
+                state.map[id].gate = 0;
+            }
+        }
+        // East is already collected from the home marker two hexes away.
+        // West is a foreign river and contributes neither land output nor fish.
+        state.map[west].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(1)));
+        for id in [east, west] {
+            state.map[id].terrain = TerrainKind::Plains;
+            state.map[id].gate = 1;
+            state.map[id].edge_resources = [Some(ResourceKind::Cotton), None];
+            state.map[id].rendering.river_sprite = RiverSprite::from_retail(0x0b);
+        }
+        state.map[origin].gate = 1;
+        state.map[origin].rendering.river_sprite = RiverSprite::from_retail(0x0b);
+        state.map[origin].edge_resources = [Some(ResourceKind::Grain), Some(ResourceKind::Timber)];
+        state.map[origin].development.surface = DevelopmentLevel::new(1);
+        let province = ProvinceId::new(0);
+        state.map[origin].province = Some(province);
+        let mut industry = ResourceTable::default();
+        industry[ResourceKind::Fabric] = 3;
+        state.map.provinces[province] = ProvinceState::new(
+            Some(nation.nation()),
+            Some(nation.nation()),
+            ProvinceDevelopmentStage::None,
+            Vec::new(),
+            Vec::new(),
+            Some(0),
+            FortLevel::None,
+            Some(origin),
+            0,
+            None,
+            None,
+            Vec::new(),
+            industry,
+            MajorNationTable::default(),
+            0,
+            false,
+            0,
+            String::new(),
+        );
+
+        let previews = state.engineer_construction_previews(unit);
+        let yields = |choice| {
+            previews
+                .iter()
+                .find(|(option, _)| option.choice == choice)
+                .unwrap()
+                .1
+        };
+        let mut depot = ResourceTable::default();
+        depot[ResourceKind::Grain] = 2;
+        depot[ResourceKind::Timber] = 2;
+        depot[ResourceKind::Fabric] = 3;
+        assert_eq!(yields(EngineerConstructionChoice::Depot), depot);
+        let mut port = ResourceTable::default();
+        port[ResourceKind::Fish] = 5;
+        assert_eq!(yields(EngineerConstructionChoice::Port), port);
+        assert!(!state.nations.major(nation).towns[&home].transport_linked);
+    }
+
+    #[test]
     fn civilian_modal_orders_queue_and_rescind_with_retail_payloads_and_refunds() {
         let mut state = crate::test_support::game_state();
         let geometry = MapGeometry::new(MapTopology::Bounded);
@@ -2097,13 +2216,53 @@ mod tests {
         assert_eq!(state.nations.major(major).common.treasury, 5_000);
         assert_eq!(
             state.civilian_units[&engineer].order,
+            CivilianWorkOrder::BuildFort {
+                source: origin,
+                turns: 4,
+            }
+        );
+        let mut completed = state.clone();
+        for _ in 0..3 {
+            completed.continue_civilian_orders(major);
+        }
+        let province = ProvinceId::new(0);
+        assert_eq!(
+            completed.map.provinces[province].fort_level(),
+            FortLevel::None
+        );
+        completed.continue_civilian_orders(major);
+        assert_eq!(
+            completed.map.provinces[province].fort_level(),
+            FortLevel::One
+        );
+        assert!(!completed.map[origin].flags.contains(TileFlags::DEPOT));
+        state.cancel_civilian_work_order(engineer).unwrap();
+        assert_eq!(state.nations.major(major).common.treasury, 10_000);
+
+        state
+            .queue_engineer_construction(engineer, EngineerConstructionChoice::Depot)
+            .unwrap();
+        assert_eq!(state.nations.major(major).common.treasury, 8_000);
+        assert_eq!(
+            state.civilian_units[&engineer].order,
             CivilianWorkOrder::BuildDepot {
                 source: origin,
                 turns: 3,
             }
         );
+        let mut completed = state.clone();
+        for _ in 0..2 {
+            completed.continue_civilian_orders(major);
+        }
+        assert!(!completed.map[origin].flags.contains(TileFlags::DEPOT));
+        completed.continue_civilian_orders(major);
+        assert!(completed.map[origin].flags.contains(TileFlags::DEPOT));
+        assert_eq!(
+            completed.map.provinces[province].fort_level(),
+            FortLevel::None
+        );
         state.cancel_civilian_work_order(engineer).unwrap();
-        assert_eq!(state.nations.major(major).common.treasury, 7_000);
+        assert_eq!(state.nations.major(major).common.treasury, 10_000);
         assert_eq!(
             state.civilian_units[&engineer].order,
             CivilianWorkOrder::Idle
@@ -2120,7 +2279,7 @@ mod tests {
         );
         assert!(state.map[origin].pending_rail_links.is_empty());
         assert!(state.map[rail_target].pending_rail_links.is_empty());
-        assert_eq!(state.nations.major(major).common.treasury, 7_000);
+        assert_eq!(state.nations.major(major).common.treasury, 10_000);
     }
 
     #[test]

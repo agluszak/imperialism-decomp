@@ -4,7 +4,7 @@
 
 use imperialism_core::{
     CityFacilitySlot, CivilianUnitKind, CivilianUnitTable, EngineerConstructionChoice, FortLevel,
-    MilitaryUnitKind, ResourceKind, ShipType, Technology, TechnologyTable,
+    MilitaryUnitKind, ResourceKind, ShipType, ShipTypeTable, Technology, TechnologyTable,
 };
 use imperialism_formats::{PictureId, SoundId, StringGroup, StringResourceId};
 
@@ -27,7 +27,10 @@ const MILITARY_UNIT_DESCRIPTIONS: StringGroup = StringGroup::new(0x2750);
 const NAVY_ROSTER_STATUS: StringGroup = StringGroup::new(0x2760);
 
 /// Sparse retail status-label indices for the navy roster (`0x2760`).
-const NAVY_ROSTER_STATUS_INDEX: [i16; 14] = [-1, -1, -1, 0, 1, -1, -1, 2, 3, 4, -1, 5, 6, 7];
+const NAVY_ROSTER_STATUS_INDEX: ShipTypeTable<i16> =
+    ShipTypeTable::from_array([-1, -1, -1, 0, 1, -1, -1, 2, 3, 4, -1, 5, 6, 7]);
+
+pub(crate) const SHIP_ROSTER_ATLAS: PictureId = PictureId::new(0xdba);
 
 const SHIP_DETAIL_PICTURES: PictureId = PictureId::new(0x266a);
 const MATERIAL_PICTURES: PictureId = PictureId::new(700);
@@ -61,6 +64,7 @@ pub(crate) trait ShipTypeRetailResources {
     fn detail_picture(self) -> PictureId;
     fn navy_toolbar_picture(self) -> PictureId;
     fn navy_roster_status_string(self) -> Option<StringResourceId>;
+    fn roster_ship_offset(self, selected: bool) -> i16;
 }
 
 impl ShipTypeRetailResources for ShipType {
@@ -85,8 +89,14 @@ impl ShipTypeRetailResources for ShipType {
     }
 
     fn navy_roster_status_string(self) -> Option<StringResourceId> {
-        let index = NAVY_ROSTER_STATUS_INDEX[usize::from(self.retail())];
+        let index = NAVY_ROSTER_STATUS_INDEX[self];
         (index >= 0).then(|| NAVY_ROSTER_STATUS.offset(index as u16))
+    }
+
+    fn roster_ship_offset(self, selected: bool) -> i16 {
+        // g_ShipRosterAtlasHorizontalOffsetByResourceType uses the status order,
+        // with a grey and a full-colour 80px frame for each of the eight warships.
+        NAVY_ROSTER_STATUS_INDEX[self].max(0) * 160 + i16::from(selected) * 80
     }
 }
 
@@ -241,15 +251,15 @@ impl EngineerConstructionChoiceRetailResources for EngineerConstructionChoice {
     fn picture(self) -> PictureId {
         match self {
             Self::Fort => PictureId::new(0x1c2a),
-            Self::Rail => PictureId::new(0x1c2c),
+            Self::Depot => PictureId::new(0x1c2c),
             Self::Port => PictureId::new(0x1c2e),
         }
     }
 
     fn label_string(self, fort_level: FortLevel) -> StringResourceId {
-        ENGINEER_CONSTRUCTION.offset(match self {
+        ENGINEER_CONSTRUCTION.entry(match self {
             Self::Fort => fort_level.retail() as u16 + 3,
-            Self::Rail => 1,
+            Self::Depot => 1,
             Self::Port => 2,
         })
     }
@@ -257,7 +267,7 @@ impl EngineerConstructionChoiceRetailResources for EngineerConstructionChoice {
     fn confirm_sound(self) -> SoundId {
         match self {
             Self::Fort => SoundId::new(0x232c),
-            Self::Rail => SoundId::new(0x232a),
+            Self::Depot => SoundId::new(0x232a),
             Self::Port => SoundId::new(0x232b),
         }
     }
@@ -370,19 +380,19 @@ mod tests {
     fn engineer_construction_labels_depend_on_fort_level() {
         assert_eq!(
             EngineerConstructionChoice::Fort.label_string(FortLevel::None),
-            StringGroup::new(0x1c20).offset(3)
+            StringGroup::new(0x1c20).entry(3)
         );
         assert_eq!(
             EngineerConstructionChoice::Fort.label_string(FortLevel::Two),
-            StringGroup::new(0x1c20).offset(5)
+            StringGroup::new(0x1c20).entry(5)
         );
         assert_eq!(
-            EngineerConstructionChoice::Rail.label_string(FortLevel::Three),
-            StringGroup::new(0x1c20).offset(1)
+            EngineerConstructionChoice::Depot.label_string(FortLevel::Three),
+            StringGroup::new(0x1c20).entry(1)
         );
         assert_eq!(
             EngineerConstructionChoice::Port.label_string(FortLevel::One),
-            StringGroup::new(0x1c20).offset(2)
+            StringGroup::new(0x1c20).entry(2)
         );
     }
 

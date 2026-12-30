@@ -8,7 +8,7 @@ mod sfx;
 
 pub(crate) use movie::MovieBackend;
 pub(crate) use music::MusicDirector;
-pub(crate) use sfx::RetailAudioAssets;
+pub(crate) use sfx::{ButtonClickSound, RetailAudioAssets};
 
 pub(crate) struct ImperialismMediaPlugin;
 

@@ -52,6 +52,7 @@ Known cue ids from `TSoundPlayer` call sites:
 | 4 | Diplomacy / deal book (`SetActiveAudioCueAndResetQueue(4, true)`) |
 | 5 | Battle report |
 | 6 | Main menu |
+| 6, 7, 8 | One immediate request per watched land encounter (`TArmyBattle::SetUpBattle`) |
 | 9 / 10 | Tactical victory / defeat |
 | 11 | High score / game score |
 | 12 | Credits |
@@ -63,17 +64,27 @@ and drives one Bevy `AudioSink`. Presentation RNG is independent of the gameplay
 native semantic captures do not pump `SelectAndScheduleRandomAudioCue`. Screen wiring today:
 main menu cue 6, diplomacy/deal book `set_cue(4, fade)`, offer sheet `request_preset(4, fade)`,
 load/save pool 2+3, player-orders map pool 2+3 (does not reshuffle if that pool is already
-playing), battle report cue 5, game/high score cue 11, tactical result 9/10 after Auto/Retreat,
-credits cue 12. Missing GOG `MUSIC/TrackNN` files are skipped.
+playing), battle report cue 5, game/high score cue 11, tactical result 9/10, credits cue 12.
+The watched battle pick at `0x005a48b7` uses the presentation RNG in Rust. This preserves
+the cue range without claiming an identical sequence to the Windows process. Leaving the
+land result stops playback before the next encounter or report. Missing GOG `MUSIC/TrackNN`
+files are skipped.
 
 ## Sound effects
 
 WAVE resources live in `Data/wave.gob` (language IRG string `0x80` / `ImperialismApp::field_DC`),
 not in `Imperialism.exe`. Load is `<id>.wav` on disk first, then `FindResourceA(..., "WAVE")`.
-Retail had six DirectSound PCM channels; Rust plays ordinary one-shot Bevy `AudioPlayer`s and
-despawns them when finished. Volume is preference slot 2 (0..=100); slot 2 at 0 skips playback.
+Like `TSoundPlayer::PlayLocalizedSound` (`0x005e50c0`), Rust rotates six channels. A successful
+load replaces that channel's Bevy `AudioPlayer`. Missing waves advance the cursor without
+replacing anything. Preference slot 2 at zero skips the request before channel selection.
+`SetMasterVolumeFromPercent` (`0x005e5020`) applies the slider to all six channels. The x87
+`fldl2e` and `f2xm1` sequence computes `exp((100 - percent) * 0.092)`, truncated to whole
+hundredths of a decibel of attenuation before converting to Bevy volume.
+
 Shared UI click is WAVE 7000 / `0x1b58`, fired from generated `Button` `Activate` and from the
-sound slider's track-end (`TTwoPicSlider` mode 2). Missing WAVE resources continue silently.
+sound slider's track-end (`TTwoPicSlider` mode 2). Trade bid and offer tabs substitute WAVE
+17001. Optional visits to trade, diplomacy, city and transport play WAVEs 7003–7006 respectively.
+Accepted army moves play `0x3aa7`. Tactical fire indexes the 30 unit entries at `0x00669dc0`.
 
 ## Chrome
 

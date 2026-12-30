@@ -1,15 +1,9 @@
 //! Military maintenance and order-preparation (`TSimMgr::DoMilitary`).
 
-use crate::city::UNIVERSITY_REQUIREMENT_LEVEL_BY_RETAIL_ID;
 use crate::military::{ActionClassScores, PROVINCE_UNIT_ORDER_WEIGHT, accumulate_unit_priority};
 use crate::*;
 
 const ATTACK_MISSION_READINESS_THRESHOLD: f32 = 1.0;
-
-const HEATMAP_PACKED_DEVELOPMENT_OVERFLOW: [u8; 44] = [
-    0, 0, 0, 1, 1, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 10, 0, 4, 0, 7, 0, 6,
-    0, 8, 0, 0, 0, 9, 0, 5, 0, 1, 0, 2, 0,
-];
 
 const HEATMAP_NEIGHBOR_DIFFUSION: f32 = 0.2;
 
@@ -212,7 +206,7 @@ impl GameState {
                     if *resource == ResourceKind::Oil && !advanced_production_unlocked {
                         continue;
                     }
-                    region_scores[province] += i32::from(heatmap_requirement_level(
+                    region_scores[province] += i32::from(crate::city::resource_yield_at_offset(
                         *resource,
                         self.map[tile].development.packed_byte(),
                     )) * resource_weights[*resource];
@@ -344,44 +338,6 @@ pub(crate) fn strategic_combat_class(kind: MilitaryUnitKind) -> StrategicCombatC
         First, Second, Third, Second, Second, Second,
     ]);
     CLASS[kind]
-}
-
-fn heatmap_requirement_level(resource: ResourceKind, packed_development: i8) -> u8 {
-    let resource_type = match resource {
-        ResourceKind::Cotton => 0,
-        ResourceKind::Wool => 1,
-        ResourceKind::Timber => 2,
-        ResourceKind::Coal => 3,
-        ResourceKind::Iron => 4,
-        ResourceKind::Horses => 5,
-        ResourceKind::Oil => 6,
-        ResourceKind::Food => 7,
-        ResourceKind::Fabric => 8,
-        ResourceKind::Lumber => 9,
-        ResourceKind::Paper => 10,
-        ResourceKind::Steel => 11,
-        ResourceKind::Fuel => 12,
-        ResourceKind::Clothing => 13,
-        ResourceKind::Furniture => 14,
-        ResourceKind::Hardware => 15,
-        ResourceKind::Arms => 16,
-        ResourceKind::Grain => 17,
-        ResourceKind::Fruit => 18,
-        ResourceKind::Fish => 19,
-        ResourceKind::Livestock => 20,
-        ResourceKind::Gems => 21,
-        ResourceKind::Gold => 22,
-    };
-    let flat_index = resource_type * 4 + i32::from(packed_development);
-    const TABLE_BYTES: i32 = 96;
-    if (0..TABLE_BYTES).contains(&flat_index) {
-        UNIVERSITY_REQUIREMENT_LEVEL_BY_RETAIL_ID[flat_index as usize / 4][flat_index as usize % 4]
-    } else if flat_index >= TABLE_BYTES {
-        let overflow = (flat_index - TABLE_BYTES) as usize;
-        HEATMAP_PACKED_DEVELOPMENT_OVERFLOW[overflow]
-    } else {
-        0
-    }
 }
 
 #[cfg(test)]

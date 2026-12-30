@@ -16,7 +16,17 @@ from tools.runtime import wine
 
 
 class WinePrefixTemplateTests(unittest.TestCase):
-    def test_only_the_shared_worktree_prefix_keeps_wine_warm(self) -> None:
+    def test_isolated_runs_use_another_prefix_only_while_the_first_is_busy(self) -> None:
+        with tempfile.TemporaryDirectory() as root, patch.object(wine, "BUILD_DIR", Path(root)):
+            primary, secondary = wine.worktree_prefixes()
+            with wine.wine_run_lock() as held, wine.wine_run_lock(parallel=True) as concurrent:
+                self.assertEqual(held, primary)
+                self.assertEqual(concurrent, secondary)
+                self.assertNotEqual(held, concurrent)
+            with wine.wine_run_lock(parallel=True) as reused:
+                self.assertEqual(reused, primary)
+
+    def test_only_shared_worktree_prefixes_keep_wine_warm(self) -> None:
         with (
             patch.object(wine, "ensure_template_prefix") as ensure,
             patch.object(wine, "_restore_mutable_state"),
@@ -29,17 +39,18 @@ class WinePrefixTemplateTests(unittest.TestCase):
             template.mkdir()
             (template / ".imperialism-template").write_bytes(b"current")
             ensure.return_value = template
-            shared = wine.worktree_prefix()
+            primary, secondary = wine.worktree_prefixes()
             disposable = Path(temporary) / "debugger"
-            for prefix in (shared, disposable):
+            for prefix in (primary, secondary, disposable):
                 prefix.mkdir()
                 (prefix / "system.reg").touch()
                 (prefix / ".imperialism-template").write_bytes(b"current")
                 wine.initialize_wine_prefix(prefix, wine.prefix_environment(prefix))
-            run.assert_called_once()
-            self.assertEqual(run.call_args.args[0], ["wineserver", "-p60"])
-            self.assertEqual(run.call_args.kwargs["env"]["WINEPREFIX"], str(shared))
-            self.assertEqual(seed.call_count, 2)
+            self.assertEqual(
+                [(call.args[0], call.kwargs["env"]["WINEPREFIX"]) for call in run.call_args_list],
+                [(["wineserver", "-p60"], str(path)) for path in (primary, secondary)],
+            )
+            self.assertEqual(seed.call_count, 3)
 
     def test_worktree_refreshes_after_a_change_of_wine_or_display_policy(self) -> None:
         with (
@@ -55,7 +66,7 @@ class WinePrefixTemplateTests(unittest.TestCase):
             (template / "system.reg").write_bytes(b"current settings")
             (template / ".imperialism-template").write_bytes(b"current")
             ensure.return_value = template
-            prefix = wine.worktree_prefix()
+            prefix = wine.worktree_prefixes()[0]
             prefix.mkdir()
             (prefix / "system.reg").write_bytes(b"old settings")
             (prefix / ".imperialism-template").write_bytes(b"old")
@@ -80,7 +91,7 @@ class WinePrefixTemplateTests(unittest.TestCase):
             patch.object(wine, "ensure_template_prefix", return_value=Path("template")),
             patch.object(wine, "_clone_tree", side_effect=partial_copy),
         ):
-            prefix = wine.worktree_prefix()
+            prefix = wine.worktree_prefixes()[0]
             with self.assertRaisesRegex(OSError, "disk full"):
                 wine.initialize_wine_prefix(prefix, wine.prefix_environment(prefix))
             self.assertFalse(prefix.exists())

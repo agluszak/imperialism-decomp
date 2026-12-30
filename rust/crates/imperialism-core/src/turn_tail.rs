@@ -8,6 +8,7 @@
 use crate::*;
 use enum_map::EnumMap;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 
 const BASE_PRESSURE: EnumMap<Difficulty, i32> = EnumMap::from_array([1000, 500, 200, 100, 10]);
 const PRESSURE_MIN_FLOOR: EnumMap<Difficulty, i32> = EnumMap::from_array([2, 3, 4, 6, 10]);
@@ -15,6 +16,7 @@ const PRESSURE_RISE_CAP: EnumMap<Difficulty, i32> = EnumMap::from_array([20, 35,
 const PRESSURE_DECAY_STEP: EnumMap<Difficulty, i32> = EnumMap::from_array([2, 2, 1, 1, 1]);
 const PRESSURE_RISE_STEP: EnumMap<Difficulty, i32> = EnumMap::from_array([1, 1, 1, 2, 3]);
 const PRESSURE_HARD_ALERT: EnumMap<Difficulty, i32> = EnumMap::from_array([6, 6, 6, 6, 6]);
+pub(crate) const LIQUIDATION_PRESSURE: i16 = 5;
 const COMMODITY_ALERT_ITEMS: [ManufacturedItem; 5] = [
     ManufacturedItem::Fabric,
     ManufacturedItem::Lumber,
@@ -36,6 +38,20 @@ pub enum TurnAlert {
     Starvation,
 }
 
+/// Interior minister messages from `CheckBankruptcy` and `SellStockToCoverDebt`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DebtNotice {
+    OverLimit,
+    LiquidationWarning,
+    ForcedSale,
+    Sale {
+        proceeds: i32,
+        sold: Vec<(ResourceKind, i16)>,
+    },
+    Bankruptcy,
+}
+
 /// Outcome of turn-machine case `0x19`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -54,12 +70,11 @@ pub enum QuarterGateResult {
 }
 
 impl GameState {
-    /// Retail `TGreatPower::UpdateGreatPowerPressureStateAndDispatchEscalationMessage`.
-    ///
-    /// AI great powers override this to a no-op that returns false.
-    pub fn update_great_power_pressure(&mut self, nation: MajorNationId) -> bool {
+    /// Retail `TGreatPower::CheckBankruptcy`. AI great powers override this to a no-op.
+    pub fn update_great_power_pressure(&mut self, nation: MajorNationId) -> VecDeque<DebtNotice> {
+        let mut notices = VecDeque::new();
         if self.is_auto(nation) {
-            return false;
+            return notices;
         }
 
         let difficulty = self.turn.difficulty;
@@ -80,7 +95,6 @@ impl GameState {
             / 100;
         self.nations.majors[&nation].economy.diplomacy_budget_base = smoothed;
         let pressure_band = smoothed / 100;
-        let mut hard_alert = false;
 
         if treasury < 0 {
             let half_band = pressure_band / 2;
@@ -99,12 +113,17 @@ impl GameState {
                 } else {
                     *pressure += 1;
                 }
-                let pressure_tier =
-                    i32::from(self.nations.majors[&nation].economy.pressure_counter);
-                if PRESSURE_HARD_ALERT[difficulty] <= pressure_tier {
-                    hard_alert = true;
+                if i32::from(*pressure) >= PRESSURE_HARD_ALERT[difficulty] {
+                    // Bankruptcy ends the game before any further interest is charged.
+                    notices.push_back(DebtNotice::Bankruptcy);
+                    return notices;
+                } else if *pressure >= LIQUIDATION_PRESSURE {
+                    notices.push_back(DebtNotice::ForcedSale);
+                    notices.extend(self.liquidate_stock_to_cover_deficit(nation));
+                } else if *pressure == LIQUIDATION_PRESSURE - 1 {
+                    notices.push_back(DebtNotice::LiquidationWarning);
                 } else {
-                    self.liquidate_stock_to_cover_deficit(nation);
+                    notices.push_back(DebtNotice::OverLimit);
                 }
             }
         } else if self.nations.majors[&nation].economy.pressure_counter != 0 {
@@ -115,14 +134,10 @@ impl GameState {
             self.nations.majors[&nation].economy.pressure_counter = 0;
         }
 
-        if hard_alert {
-            return true;
-        }
-
         let treasury = self.nations.majors[&nation].common.treasury;
         if treasury >= 0 {
             self.nations.majors[&nation].economy.pending_commitment_cost = 0;
-            return false;
+            return notices;
         }
 
         let drain = (199
@@ -130,21 +145,19 @@ impl GameState {
             / 200;
         self.nations.majors[&nation].economy.pending_commitment_cost = drain;
         self.nations.majors[&nation].common.treasury = treasury - drain;
-        false
+        notices
     }
 
     /// Turn-machine case `0x0b`: update every live great power from slot 6 down to 0.
-    pub fn do_great_power_pressure_phase(&mut self) -> bool {
-        let mut lost = false;
+    pub fn do_great_power_pressure_phase(&mut self) -> VecDeque<DebtNotice> {
+        let mut notices = VecDeque::new();
         for nation in MajorNationId::all().rev() {
             if !self.nations.major_is_present(nation) {
                 continue;
             }
-            if self.update_great_power_pressure(nation) {
-                lost = true;
-            }
+            notices.extend(self.update_great_power_pressure(nation));
         }
-        lost
+        notices
     }
 
     /// Turn-machine case `0x0d`: post-combat diplomacy-offer screen, not the
@@ -216,6 +229,9 @@ impl GameState {
     /// Turn-machine case `0x12` reset work, then the strategic map.
     pub fn return_to_map(&mut self) {
         self.turn.phase = PhaseCode::STRATEGIC_MAP;
+        // TMapUberPicture::DoPostCreate refreshes fleets on map entry,
+        // including scenario ships placed before the first military phase.
+        self.update_naval_occupants();
         self.news.rewards.clear();
         for nation in MajorNationId::all() {
             if !self.event_eligible(nation.nation()) {
@@ -414,7 +430,7 @@ mod tests {
         state.nations.majors[&nation].economy.escalation_counter = 10;
         state.turn.difficulty = Difficulty::Easy;
 
-        assert!(!state.update_great_power_pressure(nation));
+        assert!(state.update_great_power_pressure(nation).is_empty());
         assert_eq!(state.nations.majors[&nation].economy.pressure_counter, 1);
         assert_eq!(state.nations.majors[&nation].common.treasury, -105);
         assert_eq!(
@@ -432,7 +448,7 @@ mod tests {
     #[test]
     fn pressure_five_sells_whole_stocks_in_order_until_the_deficit_is_covered() {
         let nation = MajorNationId::new(0);
-        for pressure in [4, 5, 6] {
+        for pressure in [3, 4, 5, 6] {
             let mut state = game_state();
             let major = state.nations.major_mut(nation);
             major.economy.pressure_counter = pressure - 1;
@@ -443,7 +459,19 @@ mod tests {
             state.market.rows[TradeCommodity::Hardware].price = 101;
             state.market.rows[TradeCommodity::Furniture].price = 105;
 
-            assert_eq!(state.update_great_power_pressure(nation), pressure == 6);
+            let expected = match pressure {
+                3 => vec![DebtNotice::OverLimit],
+                4 => vec![DebtNotice::LiquidationWarning],
+                5 => vec![
+                    DebtNotice::ForcedSale,
+                    DebtNotice::Sale {
+                        proceeds: 101,
+                        sold: vec![(ResourceKind::Hardware, 3), (ResourceKind::Furniture, 1)],
+                    },
+                ],
+                _ => vec![DebtNotice::Bankruptcy],
+            };
+            assert_eq!(state.update_great_power_pressure(nation), expected);
             let major = state.nations.major(nation);
             assert_eq!(major.economy.pressure_counter, pressure);
             assert_eq!(major.city.stockpile[ResourceKind::Clothing], 5);
@@ -460,13 +488,32 @@ mod tests {
     }
 
     #[test]
+    fn forced_sale_without_proceeds_issues_only_the_warning() {
+        let nation = MajorNationId::new(0);
+        let mut state = game_state();
+        let major = state.nations.major_mut(nation);
+        major.economy.pressure_counter = 4;
+        major.common.treasury = -100;
+        major.city.stockpile[ResourceKind::Hardware] = 1;
+        state.market.rows[TradeCommodity::Hardware].price = 3;
+
+        assert_eq!(
+            state.update_great_power_pressure(nation),
+            [DebtNotice::ForcedSale]
+        );
+        let major = state.nations.major(nation);
+        assert_eq!(major.city.stockpile[ResourceKind::Hardware], 0);
+        assert!(major.common.treasury < -100);
+    }
+
+    #[test]
     fn auto_great_power_pressure_is_a_noop() {
         let mut state = game_state();
         let nation = MajorNationId::new(1);
         state.nations.majors[&nation].auto = Some(AutoGreatPowerState::default());
         state.nations.majors[&nation].common.treasury = -10_000;
         state.nations.majors[&nation].economy.pressure_counter = 4;
-        assert!(!state.update_great_power_pressure(nation));
+        assert!(state.update_great_power_pressure(nation).is_empty());
         assert_eq!(state.nations.majors[&nation].economy.pressure_counter, 4);
         assert_eq!(state.nations.majors[&nation].common.treasury, -10_000);
     }
@@ -484,7 +531,7 @@ mod tests {
             .pending_commitment_cost = 12;
         state.turn.difficulty = Difficulty::Easy;
 
-        assert!(!state.update_great_power_pressure(nation));
+        assert!(state.update_great_power_pressure(nation).is_empty());
         assert_eq!(state.nations.majors[&nation].economy.pressure_counter, 0);
         assert_eq!(state.nations.majors[&nation].economy.escalation_counter, 8);
         assert_eq!(
@@ -914,7 +961,7 @@ mod tests {
         assert_eq!(state.do_elimination_phase(), EliminationOutcome::Victory);
 
         assert!(!state.nations.major_is_present(MajorNationId::new(1)));
-        assert!(!state.do_great_power_pressure_phase());
+        assert!(state.do_great_power_pressure_phase().is_empty());
     }
 
     #[test]

@@ -57,6 +57,12 @@ impl Default for MusicDirector {
 }
 
 impl MusicDirector {
+    /// TArmyBattle::SetUpBattle requests one track per watched encounter.
+    pub(crate) fn cue_land_battle(&mut self) {
+        let track = 6 + (presentation_rand(&mut self.rng) % 3) as u8;
+        self.request_preset(MusicTrack::new(track), false, 0);
+    }
+
     /// Tactical results switch immediately, without replacing the current pool.
     pub(crate) fn cue_tactical_result(&mut self, player: NationId, winner: Option<NationId>) {
         let Some(winner) = winner else { return };
@@ -130,7 +136,7 @@ impl MusicDirector {
         self.queue_cue(chosen, self.active.is_some(), now_tick16);
     }
 
-    /// Retail movies call the immediate CD-audio stop path before opening the AVI.
+    /// Retail calls StopMusic(false) for movies and at the end of a land battle.
     pub(crate) fn stop_all(&mut self) {
         self.active = None;
         self.pool.clear();
@@ -319,6 +325,22 @@ mod tests {
             rng: seed,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn watched_land_battles_request_immediate_tracks_without_replacing_the_pool() {
+        let mut music = MusicDirector::default();
+        music.start_turn_flow_pool(0);
+        let mut heard = [false; 3];
+        for _ in 0..24 {
+            music.cue_land_battle();
+            let track = music.active.unwrap().get();
+            assert!((6..=8).contains(&track));
+            heard[usize::from(track - 6)] = true;
+            assert!(music.fade.is_none());
+            assert_eq!(music.pool, TURN_FLOW_POOL);
+        }
+        assert_eq!(heard, [true; 3]);
     }
 
     #[test]

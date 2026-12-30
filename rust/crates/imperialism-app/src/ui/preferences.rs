@@ -504,7 +504,7 @@ mod tests {
                 .sound_volume_percent(),
             25
         );
-        assert_eq!(previews.single(app.world())?.volume.to_linear(), 0.25);
+        assert_eq!(previews.single(app.world())?.volume.to_decibels(), -9.92);
         change(&mut app, sound, 0., true);
         assert_eq!(
             app.world()
@@ -512,7 +512,9 @@ mod tests {
                 .sound_volume_percent(),
             0
         );
-        assert_eq!(previews.iter(app.world()).count(), 1);
+        app.update();
+        // A zero setting suppresses the new preview and attenuates the old one.
+        assert_eq!(previews.single(app.world())?.volume.to_decibels(), -98.97);
         Ok(())
     }
 

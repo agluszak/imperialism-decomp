@@ -242,6 +242,7 @@ pub(super) fn project_land_battle(
             &map,
             &visuals,
             &tiles,
+            battle.nation(unit.side),
             unit,
             hex,
         );
@@ -349,6 +350,7 @@ fn project_unit(
     map: &TacticalViewport,
     visuals: &LandBattleVisuals,
     tiles: &[ArmyTileView],
+    nation: NationId,
     unit: ArmyUnitView,
     hex: TacticalHex,
 ) -> Entity {
@@ -422,7 +424,7 @@ fn project_unit(
         .id();
     let [strength, morale] = spawn_unit_stat_bars(commands, root, [strength, morale], visuals);
     let [flag_border, flag_outline] =
-        spawn_unit_status_flag(commands, root, border, outline, visuals);
+        spawn_unit_status_flag(commands, root, border, outline, visuals, nation);
     let source = Vec2::new(
         f32::from(unit.unit_type.retail()) * TACTICAL_UNIT_CELL_PX as f32,
         match unit.side {
@@ -678,23 +680,25 @@ fn spawn_unit_stat_bars(
     [strength, morale]: [i32; 2],
     visuals: &LandBattleVisuals,
 ) -> [Entity; 2] {
-    let y = UNIT_SPRITE_LIFT_PX;
+    // TTacArmyView::DrawTile (0x005ab959) measures from the tile bottom.
+    let bottom = UNIT_SPRITE_LIFT_PX + TACTICAL_TILE_ROW_HEIGHT_PX;
     let left = TACTICAL_TILE_WIDTH_PX / 2 - 10;
-    let bar = |commands: &mut Commands, width: i32, color: Color, z: i32| {
+    let bar = |commands: &mut Commands, width: i32, color: Color, z: i32, offset: i32| {
         commands
             .spawn((
                 ChildOf(field),
-                absolute_node(left, y - 5, width, 3),
+                absolute_node(left + offset, bottom - 5 + offset, width, 3),
                 BackgroundColor(color),
                 Pickable::IGNORE,
                 ZIndex(z),
             ))
             .id()
     };
-    bar(commands, 20, visuals.stat_background, 4);
+    bar(commands, 20, Color::BLACK, 3, 1);
+    bar(commands, 20, visuals.stat_background, 4, 0);
     [
-        bar(commands, strength, visuals.strength_color, 5),
-        bar(commands, morale, visuals.morale_color, 5),
+        bar(commands, strength, visuals.strength_color, 5, 0),
+        bar(commands, morale, visuals.morale_color, 5, 0),
     ]
 }
 
@@ -704,19 +708,20 @@ fn spawn_unit_status_flag(
     border: BorderColor,
     outline: Visibility,
     visuals: &LandBattleVisuals,
+    nation: NationId,
 ) -> [Entity; 2] {
-    let y = UNIT_SPRITE_LIFT_PX;
+    let bottom = UNIT_SPRITE_LIFT_PX + TACTICAL_TILE_ROW_HEIGHT_PX;
     let bar_left = TACTICAL_TILE_WIDTH_PX / 2 - 10;
-    // 0x005aba77..0x005abb3f places the 9x6 destination left of the stat bar
-    // and transposes the 6x9 tier-zero source cell.
+    // 0x005aba77..0x005abb3f uses TMapMgr::GetFortFlagOffset for the owner.
+    let flag_x = f32::from(nation.get().min(MajorNationId::COUNT)) * 9.0;
     let left = bar_left - 12;
-    let top = y - 8;
+    let top = bottom - 8;
     commands.spawn((
         ChildOf(field),
         absolute_node(left, top, 9, 6),
         ImageNode {
             image: visuals.unit_status_atlas.clone(),
-            rect: Some(Rect::new(0.0, 0.0, 6.0, 9.0)),
+            rect: Some(Rect::new(flag_x, 0.0, flag_x + 9.0, 6.0)),
             ..default()
         },
         Pickable::IGNORE,

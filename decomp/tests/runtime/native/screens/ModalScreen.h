@@ -50,6 +50,7 @@ public:
   // never run; this is the sanctioned way in and is used before PoseOffer and before the
   // engineer construction click.
   static RuntimeActionResult PreArmDismiss(const RuntimeControlSelector& selector);
+  static RuntimeActionResult PreArmOkay();
 
 private:
   TWindow* modal;

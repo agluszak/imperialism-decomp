@@ -25,18 +25,9 @@ bash "$here/restore-wine.sh" "$base"
 bash "$here/restore-msvc.sh" "$base/msvc"
 bash "$here/restore-libraries.sh" "$repo" "$base/msvc/msvc"
 
-# Only unpack a known local installer. Publish the game directory once extraction
-# succeeds so an interrupted run cannot leave a partial installation.
 retail="$base/retail"
 if [[ -z "${ORIGINAL_BINARY:-}" && ! -e "$retail/app" && -f "$retail/download.part" ]]; then
-    echo "7f8901424ede02f72a43b67a592fd5fb0cfd9a527109f452a74258686dd61ce5  $retail/download.part" | sha256sum --check
-    (
-        stage=$(mktemp -d "$retail/.extract.XXXXXX")
-        trap 'rm -r -- "$stage"' EXIT
-        innoextract -q -d "$stage" "$retail/download.part"
-        test -f "$stage/app/Imperialism.exe"
-        mv -T "$stage/app" "$retail/app"
-    )
+    bash "$repo/decomp/scripts/extract-retail.sh" "$retail/download.part" "$retail"
 fi
 
 # Persist settings across shell invocations without changing the user profile.
@@ -60,7 +51,7 @@ source "$base/activate-win32"
 cd "$repo/decomp"
 # A 64-bit-only prefix can carry the same Wine version stamp as WoW64.
 # Leave regeneration to the harness on its next use.
-for prefix in build-runtime-tests/wineprefix{,-template-*}; do
+for prefix in build-runtime-tests/wineprefix{,-2,-template-*}; do
     if [[ -f "$prefix/.imperialism-template" && ! -f "$prefix/drive_c/windows/syswow64/cmd.exe" ]]; then
         mv "$prefix/.imperialism-template" "$prefix/.imperialism-template.before-win32"
     fi

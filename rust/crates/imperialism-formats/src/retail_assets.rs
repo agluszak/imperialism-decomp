@@ -21,6 +21,7 @@ use std::sync::Arc;
 const ENGLISH_LANGUAGE: u32 = 1033;
 const NEUTRAL_LANGUAGE: u32 = 0;
 const STRING_RESOURCE_TYPE: u32 = 6;
+const VERSION_RESOURCE_TYPE: u32 = 16;
 const BITMAP_RESOURCE_TYPE: u32 = 2;
 const CURSOR_RESOURCE_TYPE: u32 = 1;
 const GROUP_CURSOR_RESOURCE_TYPE: u32 = 12;
@@ -457,6 +458,16 @@ impl RetailAssets {
             .collect()
     }
 
+    /// The fixed file version may differ from the localized FileVersion string.
+    pub fn file_version(&self) -> Option<[u16; 4]> {
+        let data = self
+            .exe
+            .find(ResourceName::Id(VERSION_RESOURCE_TYPE), ResourceName::Id(1))?;
+        let info = pelite::resources::version_info::VersionInfo::try_from(data).ok()?;
+        let version = info.fixed()?.dwFileVersion;
+        Some([version.Major, version.Minor, version.Patch, version.Build])
+    }
+
     /// Host-frame tile from `Imperialism.exe` BITMAP `0x119` (`CMainFrame::OnEraseBkgnd`).
     ///
     /// The returned bytes are a BMP file assembled from the retail DIB, same as `picture()`.
@@ -827,7 +838,8 @@ fn parse_news_table(root: &Path, tab: &[u8], tex: &[u8]) -> Result<NewsTable, Re
     let mut story_ids = Vec::with_capacity(NEWS_TEMPLATE_COUNT);
     let mut headlines = Vec::with_capacity(NEWS_TEMPLATE_COUNT);
     let mut bodies = Vec::with_capacity(NEWS_TEMPLATE_COUNT);
-    for (row, record) in tab.chunks_exact(NEWS_ROW_BYTES).enumerate() {
+    let (records, _) = tab.as_chunks::<NEWS_ROW_BYTES>();
+    for (row, record) in records.iter().enumerate() {
         let story_id = i32::from_be_bytes(record[0..4].try_into().expect("news.tab story id"));
         let headline = news_tex_slice(&path, row, tex, record[4..12].try_into().unwrap())?;
         let body = news_tex_slice(&path, row, tex, record[12..20].try_into().unwrap())?;
@@ -923,9 +935,11 @@ fn decode_string_table_entry(
             .get(offset..end)
             .ok_or_else(|| invalid_resource_shape(path, "truncated RT_STRING entry text"))?;
         if current_slot == slot {
-            let words = encoded
-                .chunks_exact(2)
-                .map(|word| u16::from_le_bytes([word[0], word[1]]))
+            let (pairs, _) = encoded.as_chunks::<2>();
+            let words = pairs
+                .iter()
+                .copied()
+                .map(u16::from_le_bytes)
                 .collect::<Vec<_>>();
             return String::from_utf16(&words).map_err(|error| resource_error(path, error));
         }
@@ -1003,80 +1017,6 @@ mod tests {
         }
         for track in 2..=12 {
             assets.music_track_path(MusicTrack::new(track))?;
-        }
-        Ok(())
-    }
-
-    #[test]
-    #[ignore = "requires IMPERIALISM_RETAIL_DIR pointing at an English GOG installation"]
-    fn gog_scenarios_build_routes_and_preserve_scripted_province_names()
-    -> Result<(), RetailAssetError> {
-        use imperialism_core::{
-            MapTopology, ProvinceId, ZoneKind, create_scenario_game,
-            enter_strategic_map_without_capital_selection,
-        };
-
-        let root = std::env::var_os("IMPERIALISM_RETAIL_DIR").expect("set IMPERIALISM_RETAIL_DIR");
-        let mut assets = RetailAssets::open(root)?;
-        assert_eq!(assets.language_code().to_le_bytes(), *b"enu\0");
-        let scenarios = assets.single_player_scenarios()?;
-        assert_eq!(
-            scenarios
-                .iter()
-                .map(|info| info.scenario.index())
-                .collect::<Vec<_>>(),
-            [0, 1, 3, 9, 10, 11, 12, 13, 14, 15]
-        );
-        for info in scenarios {
-            let (human, difficulty) = MajorNationId::all()
-                .find_map(|id| info.difficulty_by_nation[id].map(|difficulty| (id, difficulty)))
-                .expect("playable scenario has a selectable nation");
-            let mut game = create_scenario_game(
-                assets.scenario_map(info.scenario)?,
-                info.scenario,
-                &assets.scenario_script(info.scenario)?,
-                human,
-                difficulty,
-                1,
-            );
-            let art = game.turn().selected_asset_set;
-            assert_eq!(
-                art,
-                match info.scenario.index() {
-                    0 | 13 | 14 => 1,
-                    1 => 3,
-                    3 => 2,
-                    _ => 0,
-                }
-            );
-            assets.select_map_art(art)?;
-            assert!(!assets.select_map_art(art)?);
-            game.set_game_data(assets.game_data()?);
-            assert_eq!(game.map().topology, MapTopology::Bounded);
-            assert!(!game.ocean().routes.is_empty());
-            if info.scenario.index() == 13 {
-                // Retail NumberProvincesAndBuildBorders and BuildRoutes (0x52e413).
-                let sea_zones = game
-                    .ocean()
-                    .zones
-                    .iter()
-                    .filter(|kind| matches!(kind, ZoneKind::Zone(_)))
-                    .count();
-                assert_eq!(sea_zones, 40);
-                assert_eq!(game.ocean().routes.len(), 68);
-            }
-            let names: Vec<_> = ProvinceId::all()
-                .map(|id| game.map().provinces[id].name.clone())
-                .collect();
-            enter_strategic_map_without_capital_selection(&mut game, human);
-            for (id, name) in ProvinceId::all().zip(names) {
-                assert_eq!(
-                    game.map().provinces[id].name,
-                    name,
-                    "{:?} {id:?}",
-                    info.scenario
-                );
-            }
         }
         Ok(())
     }

@@ -28,6 +28,10 @@ impl Minister {
     }
 }
 
+/// TGarrisonView can select a different Interior minister for the rest of the session.
+#[derive(Resource)]
+pub(super) struct AlternateInteriorMinister;
+
 pub(super) enum MinisterHeading {
     Report(String),
     Advice(String),
@@ -138,7 +142,12 @@ impl LingerControls {
             MinisterHeading::Advice(title) => (5, title),
         };
         let context = minister.context();
-        let picture = PictureId::new(9421 + 2 * context);
+        let picture =
+            if minister == Minister::Interior && assets.alternate_interior_minister.is_some() {
+                PictureId::new(0x24d0)
+            } else {
+                PictureId::new(9421 + 2 * context)
+            };
         commands
             .entity(self.dialog)
             .insert(ImageNode::new(assets.picture(picture)));

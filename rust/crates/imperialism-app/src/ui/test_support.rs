@@ -8,8 +8,14 @@ use std::sync::LazyLock;
 pub const BEGINNING_OF_GAME: &[u8] =
     include_bytes!("../../../../../fixtures/retail/beginning_of_game.imp");
 
-static BEGINNING_SAVE: LazyLock<LegacySaveV62> = LazyLock::new(|| {
-    LegacySaveV62::parse(BEGINNING_OF_GAME).expect("valid beginning-of-game fixture")
+// Decode the map and rosters once. Tests mutate their own copy and supply the
+// runtime RNG streams, which the save file does not store.
+static BEGINNING: LazyLock<(TileId, GameStateParts)> = LazyLock::new(|| {
+    let save = LegacySaveV62::parse(BEGINNING_OF_GAME).expect("valid beginning-of-game fixture");
+    (
+        save.map_view_origin(),
+        save.game_state_parts(beginning_context()).unwrap(),
+    )
 });
 
 pub fn beginning_context() -> RngState {
@@ -25,7 +31,7 @@ pub fn beginning_of_game() -> GameState {
 }
 
 pub fn beginning_map_view_origin() -> TileId {
-    BEGINNING_SAVE.map_view_origin()
+    BEGINNING.0
 }
 
 pub fn beginning_of_game_parts() -> GameStateParts {
@@ -33,11 +39,14 @@ pub fn beginning_of_game_parts() -> GameStateParts {
 }
 
 pub fn beginning_of_game_with(rng: RngState) -> GameState {
-    BEGINNING_SAVE.game_state(rng).unwrap()
+    GameState::from_parts(beginning_of_game_parts_with(rng))
 }
 
 pub fn beginning_of_game_parts_with(rng: RngState) -> GameStateParts {
-    BEGINNING_SAVE.game_state_parts(rng).unwrap()
+    GameStateParts {
+        rng,
+        ..BEGINNING.1.clone()
+    }
 }
 
 /// Zone-status LCG used by strategic-map presentation tests.
@@ -48,7 +57,7 @@ pub fn strategic_map_beginning_context() -> RngState {
     }
 }
 
-fn retail_archives() -> anyhow::Result<RetailAssetsResource> {
+pub(crate) fn retail_archives() -> anyhow::Result<RetailAssetsResource> {
     // Share only the read-only archives. Each world owns its handles and mutable assets.
     static ARCHIVES: LazyLock<anyhow::Result<RetailAssetsResource>> = LazyLock::new(|| {
         let assets = RetailAssets::open(std::env::var("IMPERIALISM_RETAIL_DIR")?)?;

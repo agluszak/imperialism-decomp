@@ -3,6 +3,22 @@
 use crate::map_geometry::civilian_sea_scan_neighbor;
 use crate::*;
 
+struct TransportNetwork {
+    routes: Vec<u8>,
+    sea_ports: Vec<TileId>,
+}
+
+impl TransportNetwork {
+    fn links(&self, tile: TileId, town: &TownState) -> bool {
+        // An inactive port can receive goods by sea but cannot extend the rail network.
+        if town.active {
+            self.routes[usize::from(tile.get())] != 0
+        } else {
+            self.sea_ports.contains(&tile)
+        }
+    }
+}
+
 impl GameState {
     /// Rebuilds one major nation's transportable resource supply from its
     /// currently linked city territory.
@@ -15,31 +31,9 @@ impl GameState {
         let mut influence = self
             .apply_town_transport_links(nation)
             .expect("resource-yield rebuild requires the nation's home town marker");
-
-        // A rail line can reach a tile outside every town's production radius.
-        // Reuse the grid for coverage only after clearing the transport routes.
+        // A reachable rail tile can lie outside every town's production radius.
         influence.fill(0);
-        let owner = Some(TileOwnerTag::from_nation(nation.nation()));
-        for (&town_tile, town) in &self.nations.major(nation).towns {
-            if !town.transport_linked {
-                continue;
-            }
-            let level = u8::from(town.enabled != 0) + 1;
-            influence[usize::from(town_tile.get())] = level;
-            for neighbor in self
-                .map
-                .geometry()
-                .neighbors(town_tile)
-                .into_iter()
-                .flatten()
-            {
-                let tile = &self.map[neighbor];
-                let entry = &mut influence[usize::from(neighbor.get())];
-                if (tile.owner_nation == owner || tile.gate == 0) && *entry < level {
-                    *entry = level;
-                }
-            }
-        }
+        self.fill_resource_coverage(nation, &mut influence, |_, town| town.transport_linked);
 
         let mut current = ResourceTable::<i16>::default();
         for (index, &level) in influence.iter().enumerate() {
@@ -55,23 +49,9 @@ impl GameState {
                 continue;
             }
 
-            for resource in tile.edge_resources.into_iter().flatten() {
-                let contribution =
-                    resource_development_yield(resource, tile.development.level_for(resource));
-                current[resource] = current[resource].wrapping_add(contribution);
-            }
-
+            self.collect_land_resources(tile_id, &mut current);
             if tile.river().is_some() && level == 2 {
                 current[ResourceKind::Fish] = current[ResourceKind::Fish].wrapping_add(1);
-            }
-            if let Some(province) = tile.province
-                && self.map.provinces[province].city_tile() == Some(tile_id)
-            {
-                for resource in ResourceKind::CITY_PRODUCTION {
-                    current[resource] = current[resource].wrapping_add(
-                        self.map.provinces[province].resource_development_by_type()[resource],
-                    );
-                }
             }
         }
 
@@ -94,6 +74,64 @@ impl GameState {
         }
     }
 
+    /// Engineer previews need fresh routes without committing any town links.
+    pub(crate) fn resource_connection_map(&self, nation: MajorNationId) -> Option<Vec<u8>> {
+        let network = self.transport_network(nation)?;
+        let mut coverage = vec![0; STRATEGIC_TILE_COUNT];
+        self.fill_resource_coverage(nation, &mut coverage, |tile, town| {
+            network.links(tile, town)
+        });
+        Some(coverage)
+    }
+
+    /// TGreatPower::MakeConnectionMap includes the neighboring catchment of each linked town.
+    fn fill_resource_coverage(
+        &self,
+        nation: MajorNationId,
+        influence: &mut [u8],
+        linked: impl Fn(TileId, &TownState) -> bool,
+    ) {
+        let owner = Some(TileOwnerTag::from_nation(nation.nation()));
+        for (&town_tile, town) in &self.nations.major(nation).towns {
+            if !linked(town_tile, town) {
+                continue;
+            }
+            let level = u8::from(town.enabled != 0) + 1;
+            influence[usize::from(town_tile.get())] = level;
+            for neighbor in self
+                .map
+                .geometry()
+                .neighbors(town_tile)
+                .into_iter()
+                .flatten()
+            {
+                let tile = &self.map[neighbor];
+                let entry = &mut influence[usize::from(neighbor.get())];
+                if (tile.owner_nation == owner || tile.gate == 0) && *entry < level {
+                    *entry = level;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn collect_land_resources(&self, tile_id: TileId, current: &mut ResourceTable<i16>) {
+        let tile = &self.map[tile_id];
+        for resource in tile.edge_resources.into_iter().flatten() {
+            let contribution = tile.development.developed_yield(resource);
+            current[resource] = current[resource].wrapping_add(contribution);
+        }
+
+        if let Some(province) = tile.province
+            && self.map.provinces[province].city_tile() == Some(tile_id)
+        {
+            for resource in ResourceKind::CITY_PRODUCTION {
+                current[resource] = current[resource].wrapping_add(
+                    self.map.provinces[province].resource_development_by_type()[resource],
+                );
+            }
+        }
+    }
+
     pub fn can_build_port_at_tile(&self, tile: TileId) -> bool {
         let coastal = !matches!(
             self.map[tile].terrain,
@@ -104,13 +142,20 @@ impl GameState {
         coastal || self.map.river_reaches_sea_without_crossing_nation(tile)
     }
 
-    /// Retail `TGreatPower::BuildTransportLinkedInfluenceMap` over the complete
-    /// ordered `townMarkerList`.
     pub(crate) fn apply_town_transport_links(&mut self, nation: MajorNationId) -> Option<Vec<u8>> {
+        let network = self.transport_network(nation)?;
+        for (&tile, town) in &mut self.nations.major_mut(nation).towns {
+            town.transport_linked = network.links(tile, town);
+        }
+        Some(network.routes)
+    }
+
+    /// Retail `TGreatPower::BuildTransportLinkedInfluenceMap` over the ordered town markers.
+    fn transport_network(&self, nation: MajorNationId) -> Option<TransportNetwork> {
         let major = self.nations.major(nation);
         let home_tile = major.common.home_tile?;
         major.towns.get(&home_tile)?;
-        let unblocked_ports: Vec<_> = major
+        let mut unblocked_ports: Vec<_> = major
             .towns
             .iter()
             .filter_map(|(&tile, town)| {
@@ -134,20 +179,18 @@ impl GameState {
                     self.mark_transport_component(nation, tile, &mut influence);
                 }
             }
-        }
-
-        let towns = &mut self.nations.major_mut(nation).towns;
-        for (&tile, town) in towns.iter_mut() {
-            town.transport_linked = town.active && influence[usize::from(tile.get())] != 0;
-        }
-        // Inactive ports can receive goods by sea, but cannot extend the rail network.
-        if sea_access {
-            for tile in unblocked_ports {
-                towns[&tile].transport_linked = true;
+            // Mark inactive ports only after exploring all rail paths. Marking
+            // them earlier could truncate a route passing through a port.
+            for tile in &unblocked_ports {
                 influence[usize::from(tile.get())] = 1;
             }
+        } else {
+            unblocked_ports.clear();
         }
-        Some(influence)
+        Some(TransportNetwork {
+            routes: influence,
+            sea_ports: unblocked_ports,
+        })
     }
 
     fn mark_transport_component(&self, nation: MajorNationId, start: TileId, influence: &mut [u8]) {
@@ -339,6 +382,14 @@ mod tests {
         major.economy.update_need_target(ResourceKind::Cotton, 1);
 
         game.map[middle].transport_links = TileTransportLinks::empty();
+        // An engineer sees the newly disconnected depot immediately. Previewing
+        // does not change the live supply, town markers, or allocation.
+        let before = game.clone();
+        let coverage = game.resource_connection_map(nation).unwrap();
+        assert_eq!(coverage[usize::from(depot.get())], 0);
+        assert_ne!(coverage[usize::from(home.get())], 0);
+        assert_eq!(game, before);
+
         game.rebuild_nation_resource_yields(nation);
         let major = game.nations.major(nation);
         assert!(major.towns[&home].transport_linked);

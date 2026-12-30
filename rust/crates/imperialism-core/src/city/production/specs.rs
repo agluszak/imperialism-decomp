@@ -66,7 +66,7 @@ pub const CIVILIAN_RESOURCE_SPECIALTIES: CivilianUnitTable<[Option<ResourceKind>
 
 /// Retail `g_abUniversityRequirementLevelById`, including the unused 24th overflow row
 /// the flat-ID heatmap algorithm reads past the semantic resource domain.
-pub(crate) const UNIVERSITY_REQUIREMENT_LEVEL_BY_RETAIL_ID: [[u8; 4]; 24] = [
+const UNIVERSITY_REQUIREMENT_LEVEL_BY_RETAIL_ID: [[u8; 4]; 24] = [
     [1, 2, 3, 4],
     [1, 2, 3, 4],
     [1, 2, 3, 4],
@@ -93,13 +93,36 @@ pub(crate) const UNIVERSITY_REQUIREMENT_LEVEL_BY_RETAIL_ID: [[u8; 4]; 24] = [
     [0, 0, 0, 0],
 ];
 
-/// `g_abUniversityRequirementLevelById` over the semantic resource domain.
+/// The university and civilian capability displays use a single four-column row.
 pub fn resource_development_yield(resource: ResourceKind, level: u8) -> i16 {
     assert!(level <= 3, "resource development level must be in 0..=3");
     i16::from(
         UNIVERSITY_REQUIREMENT_LEVEL_BY_RETAIL_ID[usize::from(resource.retail())]
             [usize::from(level)],
     )
+}
+
+/// TMapMgr::GetResourceAmtAt (0x513610) and the strategic heatmap index
+/// 0x696d98 as a flat byte table. A packed tile value can cross rows and
+/// read the flags and order tables after the last row (starting at 0x696df8).
+pub(crate) fn resource_yield_at_offset(resource: ResourceKind, offset: i8) -> u8 {
+    const FOLLOWING_BYTES: [u8; 120] = [
+        0, 0, 0, 1, 1, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 10, 0, 4, 0, 7, 0,
+        6, 0, 8, 0, 0, 0, 9, 0, 5, 0, 1, 0, 2, 0, 4, 0, 8, 0, 16, 0, 32, 0, 0, 0, 0, 0, 1, 0, 2, 0,
+        3, 0, 4, 0, 5, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 4, 0, 8, 0, 16, 0, 32, 0, 0, 0, 0, 0, 1, 0,
+        2, 0, 4, 0, 8, 0, 16, 0, 32, 0, 0, 0, 0, 0, 3, 0, 4, 0, 5, 0, 0, 0, 1, 0, 2, 0, 255, 255,
+        0, 0,
+    ];
+    let index = i16::from(resource.retail()) * 4 + i16::from(offset);
+    let Ok(index) = usize::try_from(index) else {
+        return 0;
+    };
+    let rows = UNIVERSITY_REQUIREMENT_LEVEL_BY_RETAIL_ID.as_flattened();
+    if index < rows.len() {
+        rows[index]
+    } else {
+        FOLLOWING_BYTES[index - rows.len()]
+    }
 }
 
 pub const fn military_recruitment_spec(
