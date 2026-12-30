@@ -1373,7 +1373,7 @@ fn interior_order_metrics_keep_retail_slots_and_big_endian_values() {
 fn retail_projection_preserves_minister_identity_and_direct_state() {
     let save = parse_fixture(RETAIL_FIXTURE);
     let state = save.game_state(game_context()).unwrap();
-    let exported = export_fixture(&save, &state, &[]);
+    let exported = export_fixture(&save, &state);
     assert_eq!(
         &exported.simulation.game_setup.defense_minister_policy_ids[..6],
         &save.simulation.game_setup.defense_minister_policy_ids[..6]
