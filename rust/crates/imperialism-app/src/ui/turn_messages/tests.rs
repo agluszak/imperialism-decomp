@@ -1,4 +1,5 @@
 use crate::ui::{self, retail::RetailTag, test_support, window::ModalWindow};
+use bevy::ecs::system::RunSystemOnce;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use imperialism_core::{
@@ -206,10 +207,7 @@ fn forced_sale_reports_are_dismissed_in_order_before_the_deal_book() -> anyhow::
         *app.world().resource::<State<AppState>>().get(),
         AppState::DealBook
     );
-    assert_eq!(
-        app.world_mut().query::<&Notice>().iter(app.world()).count(),
-        0
-    );
+    assert!(app.world_mut().run_system_once(no_modal).unwrap());
     Ok(())
 }
 
@@ -243,18 +241,15 @@ fn land_sales_cross_the_newspaper_boundary_once_and_center_each_tile() -> anyhow
         );
         let session = app.world().resource::<GameSession>();
         assert_eq!(session.game.pending_land_sales().count(), 0);
-        let map = app.world().resource::<StrategicMapSession>();
+        let map = app.world().resource::<StrategicView>();
         assert_eq!(
-            map.view.detailed_origin(&session.game),
+            map.detailed_origin(&session.game),
             session.game.map().viewport_origin_centered_on(sale.tile)
         );
         assert!(text(&mut app, fourcc!("info")).contains(&buyer_name));
         activate(&mut app, fourcc!("okay"));
     }
-    assert_eq!(
-        app.world_mut().query::<&Notice>().iter(app.world()).count(),
-        0
-    );
+    assert!(app.world_mut().run_system_once(no_modal).unwrap());
     Ok(())
 }
 
@@ -317,17 +312,18 @@ fn city_visits_show_the_named_rival_once_per_turn() -> anyhow::Result<()> {
             .turn()
             .visited(ManagementScreen::Trade)
     );
-    assert_eq!(
-        app.world_mut().query::<&Notice>().iter(app.world()).count(),
-        0
-    );
+    assert!(app.world_mut().run_system_once(no_modal).unwrap());
     Ok(())
 }
 
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
-fn production_waits_for_earlier_modal_then_dismisses_once() -> anyhow::Result<()> {
+fn production_waits_for_earlier_modal_and_award_then_dismisses_once() -> anyhow::Result<()> {
     let (mut parts, nation) = news_parts(5);
+    parts
+        .news
+        .rewards
+        .push(imperialism_core::TurnReward::RailyardExpansion);
     parts.pending.nations[nation]
         .turn_summary
         .push(entry(ProducedUnit::Merchant(ShipType::Trader), 2));
@@ -338,18 +334,19 @@ fn production_waits_for_earlier_modal_then_dismisses_once() -> anyhow::Result<()
     app.add_plugins((ui::NewspaperPlugin, ui::TurnMessagesPlugin));
     let earlier = app.world_mut().spawn(ModalWindow).id();
     app.update();
-    let mut notices = app.world_mut().query::<&Notice>();
-    assert!(
-        !notices
-            .iter(app.world())
-            .any(|n| matches!(n, Notice::Production(_)))
-    );
+    let mut modals = app
+        .world_mut()
+        .query_filtered::<Entity, With<ModalWindow>>();
+    assert_eq!(modals.single(app.world())?, earlier);
     app.world_mut().despawn(earlier);
     app.update();
-    let Notice::Production(body) = notices.single(app.world()).expect("one production summary")
-    else {
-        panic!("expected production report")
-    };
+    assert_eq!(modals.iter(app.world()).count(), 1);
+    let award = control(&mut app, fourcc!("rewa"));
+    assert!(app.world().get::<ImageNode>(award).is_some());
+    activate(&mut app, fourcc!("okay"));
+    assert_eq!(modals.iter(app.world()).count(), 1);
+    assert!(app.world().get_entity(award).is_err());
+    let body = text(&mut app, fourcc!("info"));
     let assets = app.world().resource::<RetailAssetsResource>();
     assert!(body.contains(&format!("2 {}", assets.get_string(0x271a, 1))));
     let cancel = control(&mut app, fourcc!("cncl"));
@@ -362,11 +359,7 @@ fn production_waits_for_earlier_modal_then_dismisses_once() -> anyhow::Result<()
     assert!(app.world().get::<InteractionDisabled>(okay).is_none());
     app.world_mut().trigger(Activate { entity: okay });
     app.update();
-    assert!(
-        !notices
-            .iter(app.world())
-            .any(|n| matches!(n, Notice::Production(_)))
-    );
+    assert_eq!(modals.iter(app.world()).count(), 0);
     assert_eq!(app.world().resource::<GameSession>().game, game);
     Ok(())
 }
@@ -401,12 +394,23 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
     );
     let mut game = GameState::from_parts(parts);
     game.advance_civilian_work(id);
-    let mut map = StrategicMapSession::from_origin(source);
+    use crate::ui::strategic_map::{MapInteraction, MapSelection};
+
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
-    map.cycle_selection(&mut game, &mut app.world_mut().commands());
-    assert_eq!(game.take_civilian_completion(id), None);
     ui::insert_game_session_world(app.world_mut(), game);
-    app.insert_resource(map).add_plugins(TurnMessagesPlugin);
+    app.insert_resource(StrategicView::Detailed { origin: source })
+        .add_plugins(TurnMessagesPlugin);
+    app.world_mut().spawn(MapSelection::default());
+    app.world_mut()
+        .run_system_once(
+            move |mut session: ResMut<GameSession>,
+                  mut map: MapInteraction,
+                  mut commands: Commands| {
+                map.cycle_selection(&mut session.game, &mut commands);
+                assert_eq!(session.game.take_civilian_completion(id), None);
+            },
+        )
+        .unwrap();
     let mut history = app.world_mut().resource_mut::<Briefings>();
     assert!(
         !history
@@ -425,7 +429,7 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
             .query::<&PendingTurnMessages>()
             .single(app.world())
             .unwrap()
-            .0
+            .notices
             .len(),
         1
     );
@@ -443,13 +447,9 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
         app.world_mut()
             .query::<&PendingTurnMessages>()
             .single(app.world())?
-            .0
             .is_empty()
     );
-    assert_eq!(
-        app.world_mut().query::<&Notice>().iter(app.world()).count(),
-        0
-    );
+    assert!(app.world_mut().run_system_once(no_modal).unwrap());
     Ok(())
 }
 
@@ -467,17 +467,13 @@ fn higher_difficulties_consume_completions_without_advancing_advice() -> anyhow:
         app.world_mut()
             .query::<&PendingTurnMessages>()
             .single(app.world())?
-            .0
             .is_empty()
     );
     assert_eq!(
         app.world().resource::<Briefings>().0,
         Briefings::default().0
     );
-    assert_eq!(
-        app.world_mut().query::<&Notice>().iter(app.world()).count(),
-        0
-    );
+    assert!(app.world_mut().run_system_once(no_modal).unwrap());
     Ok(())
 }
 
@@ -500,16 +496,29 @@ fn concurrent_map_notices_stay_in_order_without_replacing_each_other() -> anyhow
     queue_completion(&mut commands, CivilianCompletion::Depot);
     queue_completion(&mut commands, CivilianCompletion::Port);
     app.update();
-    let mut notices = app.world_mut().query::<&Notice>();
-    assert!(matches!(notices.single(app.world())?, Notice::LandSale(_)));
-    for expected in [CivilianCompletion::Depot, CivilianCompletion::Port] {
+    let mut modals = app.world_mut().query::<&ModalWindow>();
+    assert_eq!(modals.iter(app.world()).count(), 1);
+    let body = text(&mut app, fourcc!("info"));
+    let buyer = app
+        .world()
+        .resource::<GameSession>()
+        .game
+        .nations()
+        .display_name(MajorNationId::new(0).nation())
+        .unwrap();
+    assert!(body.contains(buyer));
+    for offset in [0x33, 0x35] {
         activate(&mut app, fourcc!("okay"));
-        assert!(
-            matches!(notices.single(app.world())?, Notice::Civilian(event) if *event == expected)
+        assert_eq!(modals.iter(app.world()).count(), 1);
+        assert_eq!(
+            text(&mut app, fourcc!("info")),
+            app.world()
+                .resource::<RetailAssetsResource>()
+                .get_string(0x2753, offset)
         );
     }
     activate(&mut app, fourcc!("okay"));
-    assert_eq!(notices.iter(app.world()).count(), 0);
+    assert_eq!(modals.iter(app.world()).count(), 0);
 
     app.world_mut()
         .resource_mut::<NextState<AppState>>()
@@ -522,5 +531,45 @@ fn concurrent_map_notices_stay_in_order_without_replacing_each_other() -> anyhow
             .count(),
         0
     );
+    Ok(())
+}
+
+#[test]
+fn queued_map_alerts_only_block_the_map_and_expire_on_exit() -> anyhow::Result<()> {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+        .insert_state(AppState::Newspaper);
+    app.update();
+    let world = app.world_mut();
+    let mut commands = world.commands();
+    queue_alerts(&mut commands, vec![TurnAlert::Starvation]);
+    queue_completion(&mut commands, CivilianCompletion::Depot);
+    world.flush();
+    let mut queues = world.query::<&PendingTurnMessages>();
+    let mut notices = queues.single(world)?.notices.iter();
+    assert!(matches!(
+        notices.next(),
+        Some(Notice::Alert(TurnAlert::Starvation))
+    ));
+    assert!(matches!(
+        notices.next(),
+        Some(Notice::Civilian(CivilianCompletion::Depot))
+    ));
+    assert!(notices.next().is_none());
+    assert!(world.run_system_once(no_pending_messages).unwrap());
+
+    for (screen, accepts_input) in [(AppState::StrategicMap, false), (AppState::Trade, true)] {
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(screen);
+        app.update();
+        assert_eq!(
+            app.world_mut()
+                .run_system_once(no_pending_messages)
+                .unwrap(),
+            accepts_input
+        );
+    }
+    assert_eq!(queues.iter(app.world()).count(), 0);
     Ok(())
 }

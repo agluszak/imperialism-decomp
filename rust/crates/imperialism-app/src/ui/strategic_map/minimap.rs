@@ -4,7 +4,7 @@
 use super::super::GameSession;
 use super::super::retail::raster::{IndexedRasterExt, draw_map_image, indexed_picture};
 use super::super::retail::{RetailTree, absolute_node};
-use super::map_interaction::{StrategicMapSession, StrategicView};
+use super::StrategicView;
 use crate::RetailAssetsResource;
 use crate::ui::retail::palette::view_mgr_color;
 use bevy::picking::events::{PointerClick, PointerDrag, PointerDragEnd, PointerPress};
@@ -62,7 +62,6 @@ pub(super) struct MiniMapSurface {
     colors: Box<[u8]>,
     atlas: IndexedPicture,
     frame: IndexedPicture,
-    view: Option<(StrategicView, MapTopology)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -104,7 +103,7 @@ type MiniMapCanvas<'a> = (
 pub(super) fn sync_minimap(
     mut commands: Commands,
     session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
+    map: Res<StrategicView>,
     mut images: ResMut<Assets<Image>>,
     retail_assets: Res<RetailAssetsResource>,
     mut minimaps: Query<MiniMapCanvas<'_>>,
@@ -114,13 +113,10 @@ pub(super) fn sync_minimap(
         // A new canvas samples the live view (including ocean zoom) on its
         // first update. Panning only samples the existing ownership atlas.
         let repainted = (surface.is_added() || session.is_changed()) && surface.refresh_atlas(game);
-        if !repainted
-            && !input.is_changed()
-            && surface.view == Some((map.view, game.map().topology))
-        {
+        if !repainted && !input.is_changed() && !map.is_changed() {
             continue;
         }
-        let picture = surface.draw(game, map.view, input.drag_pixel);
+        let picture = surface.draw(game, *map, input.drag_pixel);
         draw_map_image(
             &mut commands,
             &mut images,
@@ -162,7 +158,7 @@ fn on_minimap_drag(
 fn commit_minimap(
     In((entity, button, hit)): In<(Entity, PointerButton, Option<Vec2>)>,
     session: Res<GameSession>,
-    mut map: ResMut<StrategicMapSession>,
+    mut map: ResMut<StrategicView>,
     mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap)>,
 ) {
     // A drag released over its own target emits both Click and DragEnd.
@@ -174,14 +170,12 @@ fn commit_minimap(
         minimap.drag_pixel = None;
         // DragEnd has no hit when the pointer leaves the minimap.
         let pixel = hit.or(cursor.normalized).map(minimap_pixel).unwrap_or(last);
-        let (window, marker) = active_minimap_view(&session.game, map.view);
+        let (window, marker) = active_minimap_view(&session.game, *map);
         let (column, row) =
             minimap_release_cell(pixel, window.source_column, window.source_row, marker);
-        let mut view = map.view;
+        let mut view = *map;
         view.set_upper_left(&session.game, IVec2::new(column, row));
-        if view != map.view {
-            map.view = view;
-        }
+        map.set_if_neq(view);
     }
 }
 
@@ -191,7 +185,6 @@ impl Default for MiniMapSurface {
             colors: vec![0; STRATEGIC_TILE_COUNT].into_boxed_slice(),
             atlas: indexed_picture(ATLAS_WIDTH as i32, ATLAS_HEIGHT as i32, 0),
             frame: indexed_picture(FRAME_WIDTH, FRAME_HEIGHT, 0),
-            view: None,
         }
     }
 }
@@ -237,7 +230,6 @@ impl MiniMapSurface {
         view: StrategicView,
         drag_pixel: Option<(i32, i32)>,
     ) -> &IndexedPicture {
-        self.view = Some((view, game.map().topology));
         let (window, marker) = active_minimap_view(game, view);
         blit_minimap_window(&self.atlas, window, game.map().topology, &mut self.frame);
         let (x, y) = viewport_marker(window, drag_pixel, marker);
@@ -419,7 +411,7 @@ mod tests {
         let origin = TileId::new(20 * 108 + 40);
         let target = game.map().viewport_origin_from_upper_left(42, 23);
         world.insert_resource(GameSession::new(game));
-        world.insert_resource(StrategicMapSession::from_origin(origin));
+        world.insert_resource(StrategicView::Detailed { origin });
         let entity = bind_test_minimap(&mut world);
         let position = Vec2::new(60.5, 40.5);
         // A later cursor position must not replace the original release hit.
@@ -448,7 +440,7 @@ mod tests {
             button: PointerButton::Secondary,
             ..drag_end.clone()
         });
-        let view = |world: &World| world.resource::<StrategicMapSession>().view;
+        let view = |world: &World| *world.resource::<StrategicView>();
         assert_eq!(view(&world), StrategicView::Detailed { origin });
         world.trigger(click);
         assert_eq!(view(&world), StrategicView::Detailed { origin: target });
@@ -461,11 +453,13 @@ mod tests {
     fn first_frame_uses_live_zoom_and_panning_reuses_both_pixel_buffers() -> anyhow::Result<()> {
         let mut app = App::new();
         let game = fixture_state();
-        let mut map = StrategicMapSession::from_origin(TileId::new(20 * 108 + 40));
-        map.view.toggle_zoom(&game);
+        let mut map = StrategicView::Detailed {
+            origin: TileId::new(20 * 108 + 40),
+        };
+        map.toggle_zoom(&game);
         let archives = crate::ui::test_support::retail_archives()?;
         let expected = minimap_surface(&game)
-            .draw(&game, map.view, None)
+            .draw(&game, map, None)
             .to_image(archives.default_dib_palette());
         app.insert_resource(GameSession::new(game))
             .insert_resource(map)
@@ -498,7 +492,7 @@ mod tests {
             app.world().resource_ref::<Assets<Image>>().last_changed(),
             painted
         );
-        map.view.scroll(
+        map.scroll(
             &app.world().resource::<GameSession>().game,
             super::super::MapEdges::RIGHT,
         );

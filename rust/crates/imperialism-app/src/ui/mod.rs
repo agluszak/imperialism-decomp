@@ -64,7 +64,6 @@ pub(crate) use offer_sheet::OfferSheetPlugin;
 pub(crate) use preferences::{GamePreferences, PreferencesPlugin};
 pub(crate) use query_floater::QueryFloaterPlugin;
 pub(crate) use random_setup::RandomSetupPlugin;
-pub(crate) use random_setup_map::MapPreviewPlugin;
 use retail::RetailUiAssets;
 pub(crate) use scenario_setup::ScenarioSetupPlugin;
 #[cfg(test)]
@@ -73,7 +72,7 @@ pub(crate) use session::{
     CityWindows, GameCatalog, GameSession, remove_game_session, restore_game,
 };
 pub(crate) use strategic_map::StrategicMapPlugin;
-pub(crate) use strategic_map::StrategicMapSession;
+pub(crate) use strategic_map::StrategicView;
 pub(crate) use technology::TechnologyAdvancePlugin;
 pub(crate) use technology_store::TechnologyStorePlugin;
 pub(crate) use town_naming::TownNamingPlugin;

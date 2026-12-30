@@ -1,8 +1,9 @@
 use super::toolbar::{UnitRowParts, bind_toolbars, sync_toolbars};
 use super::{
-    MapEdges, StrategicMapSession, animate_civilian_work, animate_strategic_selection,
-    bind_map_layers, bind_ocean_view, map_inputs_changed, on_strategic_map_click,
+    MapEdges, MapInteraction, MapSelection, StrategicView, animate_civilian_work,
+    animate_strategic_selection, bind_map_layers, bind_ocean_view, on_strategic_map_click,
     project_map_layers, register_map_keys, register_map_modals, sync_strategic_selection,
+    view_or_game_changed,
 };
 use crate::AppState;
 use crate::ui::GameSession;
@@ -14,18 +15,16 @@ use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::linger::spawn_linger_dialog;
 use crate::ui::retail::RetailTree;
+use crate::ui::session::screen_accepts_input;
 use crate::ui::session::{ScreenAction, TurnResponse, bind_screen_action};
 use crate::ui::widgets::RetailPictureSwap;
-use crate::ui::window::no_modal;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
+#[cfg(test)]
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use imperialism_core::{ManagementScreen, TurnState};
 use imperialism_formats::{PictureId, fourcc};
-
-#[derive(Component)]
-struct StrategicMapRoot;
 
 pub(crate) struct StrategicMapPlugin;
 
@@ -37,8 +36,8 @@ impl Plugin for StrategicMapPlugin {
         app.add_systems(
             OnEnter(AppState::StrategicMap),
             (
-                enter_strategic_map_view,
                 spawn_strategic_map,
+                enter_strategic_map_view,
                 bind_strategic_map,
             )
                 .chain(),
@@ -46,15 +45,21 @@ impl Plugin for StrategicMapPlugin {
         .add_systems(
             Update,
             (
-                scroll_strategic_map.run_if(no_modal),
+                scroll_strategic_map.run_if(screen_accepts_input()),
                 // Project the same camera in the terrain, labels and cursor.
                 (
                     super::map_click::sync_strategic_map_cursor
                         .before(super::ocean_view::sync_ocean_view_frames)
-                        .run_if(no_modal),
+                        .run_if(screen_accepts_input()),
                     project_map_layers(),
-                    (super::ocean_view::sync_ocean_view_frames, sync_toolbars)
-                        .run_if(map_inputs_changed),
+                    super::ocean_view::sync_ocean_view_frames.run_if(
+                        resource_exists_and_changed::<StrategicView>
+                            .or_eager(any_match_filter::<Added<MapSelection>>),
+                    ),
+                    sync_toolbars.run_if(
+                        any_match_filter::<Changed<MapSelection>>
+                            .or_eager(resource_exists_and_changed::<GameSession>),
+                    ),
                 ),
                 // The hover projections consume the current cursor. Animations
                 // see all unit spawns/removals from this frame's projection.
@@ -62,13 +67,13 @@ impl Plugin for StrategicMapPlugin {
                     (
                         sync_strategic_selection,
                         super::ocean_view::sync_ocean_canvas.run_if(
-                            |map: Option<Res<StrategicMapSession>>| {
-                                map.is_some_and(|map| map.view.is_overview())
+                            |map: Option<Res<StrategicView>>| {
+                                map.is_some_and(|map| map.is_overview())
                             },
                         ),
                     )
                         .run_if(
-                            map_inputs_changed
+                            view_or_game_changed
                                 .or_eager(any_match_filter::<Changed<super::MapHover>>),
                         ),
                     animate_strategic_selection
@@ -88,7 +93,7 @@ fn scroll_strategic_map(
     mut last_scroll_tick: Local<Option<u128>>,
     window: Single<&Window, With<PrimaryWindow>>,
     session: Res<GameSession>,
-    mut map: ResMut<StrategicMapSession>,
+    mut map: ResMut<StrategicView>,
 ) {
     let Some(cursor) = window.cursor_position() else {
         return;
@@ -102,11 +107,9 @@ fn scroll_strategic_map(
         return;
     }
     *last_scroll_tick = Some(tick16);
-    let mut view = map.view;
+    let mut view = *map;
     view.scroll(&session.game, edges);
-    if view != map.view {
-        map.view = view;
-    }
+    map.set_if_neq(view);
 }
 
 fn strategic_edge_scroll_mask(position: Vec2, dialog_size: Vec2) -> MapEdges {
@@ -133,25 +136,26 @@ fn strategic_edge_scroll_mask(position: Vec2, dialog_size: Vec2) -> MapEdges {
 
 fn spawn_strategic_map(mut commands: Commands) {
     let root = commands.spawn_scene(generated::mapview_2013()).id();
-    commands
-        .entity(root)
-        .insert((StrategicMapRoot, DespawnOnExit(AppState::StrategicMap)));
+    commands.entity(root).insert((
+        MapSelection::default(),
+        DespawnOnExit(AppState::StrategicMap),
+    ));
 }
 
 fn enter_strategic_map_view(
     mut commands: Commands,
     mut session: ResMut<GameSession>,
-    mut map: ResMut<StrategicMapSession>,
+    mut map: MapInteraction,
 ) {
     let origin = map.view.detailed_origin(&session.game);
     let result = session.game.enter_terrain_map();
-    *map = StrategicMapSession::from_origin(origin);
+    map.view.set_if_neq(StrategicView::Detailed { origin });
     map.show_selection(&session.game, &mut commands, result);
 }
 
 fn bind_strategic_map(
     mut commands: Commands,
-    root: Single<Entity, Added<StrategicMapRoot>>,
+    root: Single<Entity, Added<MapSelection>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
@@ -181,15 +185,16 @@ fn bind_strategic_map(
     for canvas in [land, ocean] {
         commands
             .entity(canvas)
-            .observe(on_strategic_map_click.run_if(crate::ui::session::screen_accepts_input()));
+            .observe(on_strategic_map_click.run_if(screen_accepts_input()));
     }
     bind_toolbars(&mut commands, *root, &tree, &mut assets, &unit_rows);
     bind_game_status_display(&mut commands, &assets, *root, &tree);
+    let zoom = tree.find(*root, fourcc!("ZmOt"));
     commands
-        .entity(tree.find(*root, fourcc!("ZmOt")))
+        .entity(zoom)
         .insert(HoverHelpText(String::new()))
-        .remove::<InteractionDisabled>()
-        .observe(on_ocean_toggle);
+        .remove::<InteractionDisabled>();
+    bind_screen_action(&mut commands, zoom, on_ocean_toggle);
 }
 
 fn on_end_turn(
@@ -204,12 +209,12 @@ fn on_end_turn(
 }
 
 fn on_ocean_toggle(
-    _activate: On<Activate>,
+    _: On<ScreenAction>,
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
     assets: Res<crate::RetailAssetsResource>,
     session: Res<GameSession>,
-    mut map: ResMut<StrategicMapSession>,
+    mut map: ResMut<StrategicView>,
 ) {
     if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
         let tag = session.game.map().scenario_tag.as_str();
@@ -232,7 +237,7 @@ fn on_ocean_toggle(
         }
         return;
     }
-    map.view.toggle_zoom(&session.game);
+    map.toggle_zoom(&session.game);
 }
 
 // TAssetMgr::FormatVersionStringFromVersionResource omits trailing zeros.
@@ -315,11 +320,15 @@ mod tests {
         let origin = game.map().viewport_origin_centered_on(city);
         let mut world = World::new();
         insert_game_session_world(&mut world, game);
+        let root = world.spawn(MapSelection::default()).id();
         world.run_system_once(enter_strategic_map_view).unwrap();
-        let map = world.resource::<StrategicMapSession>();
+        let map = world.resource::<StrategicView>();
         let game = &world.resource::<GameSession>().game;
-        assert_eq!(map.selection, StrategicSelection::Army(province));
-        assert_eq!(map.view.detailed_origin(game), origin);
+        assert_eq!(
+            world.get::<MapSelection>(root).unwrap().0,
+            StrategicSelection::Army(province)
+        );
+        assert_eq!(map.detailed_origin(game), origin);
         assert_eq!(
             game.find_next_selectable_army_province(game.turn().active_nation, None),
             Some(province)
@@ -334,12 +343,12 @@ mod tests {
         let mut window = Window::default();
         window.set_cursor_position(Some(Vec2::new(window.width() - 1.0, 100.0)));
         world.spawn((window, PrimaryWindow));
-        let before = world.resource::<StrategicMapSession>().view;
+        let before = *world.resource::<StrategicView>();
         world.clear_trackers();
 
         world.run_system_once(scroll_strategic_map).unwrap();
 
-        assert_ne!(world.resource::<StrategicMapSession>().view, before);
+        assert_ne!(*world.resource::<StrategicView>(), before);
         assert!(!world.is_resource_changed::<GameSession>());
     }
 
@@ -371,7 +380,7 @@ mod tests {
         let world = app.world_mut();
         let [zoom, flag, query, end, trade, treasury] = world
             .run_system_once(
-                |tree: RetailTree, root: Single<Entity, With<StrategicMapRoot>>| {
+                |tree: RetailTree, root: Single<Entity, With<MapSelection>>| {
                     [
                         fourcc!("ZmOt"),
                         fourcc!("Flag"),
@@ -399,16 +408,13 @@ mod tests {
         }
         let scenario = assets.fill_brackets(&assets.get_string(0x273f, 1), &["ATLANTIC"]);
         let version = format_version(assets.assets().file_version().unwrap());
-        let before = world.resource::<StrategicMapSession>().view.is_overview();
+        let before = world.resource::<StrategicView>().is_overview();
         world
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::ControlLeft);
         world.trigger(Activate { entity: zoom });
         world.flush();
-        assert_eq!(
-            world.resource::<StrategicMapSession>().view.is_overview(),
-            before
-        );
+        assert_eq!(world.resource::<StrategicView>().is_overview(), before);
         let notice = world.query::<&TurnSummaryNotice>().single(world).unwrap();
         assert_eq!(notice.0, format!("{scenario}\n\n{version}"));
         Ok(())

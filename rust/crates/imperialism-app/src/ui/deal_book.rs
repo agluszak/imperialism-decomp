@@ -7,7 +7,7 @@ use super::hover_help::HoverHelpText;
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, absolute_node};
 use super::session::{TurnResponse, screen_accepts_input, screen_control_accepts_input};
-use super::widgets::set_control_visible;
+use super::widgets::{PageIndex, set_control_visible};
 use super::window::set_window_position;
 use crate::AppState;
 use crate::media::{ButtonClickSound, RetailAudioAssets};
@@ -40,8 +40,8 @@ const ICON_WIDTH: f32 = 32.0;
 const ICON_HEIGHT: f32 = 24.0;
 const TEXT_INSET: f32 = 40.0;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum DealBookMode {
+#[derive(Component, Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum DealBookView {
     Home,
     Category(TradeCommodity),
 }
@@ -62,38 +62,9 @@ enum BookHome {
 }
 
 #[derive(Component)]
-pub(super) struct DealBookView {
-    mode: DealBookMode,
-    // None until the new section is bound. Stale page corner activations
-    // must not use the previous section's bounds during a tab switch.
-    page: Option<usize>,
+struct DealBookControls {
     home: BookHome,
     category: [Entity; 2],
-}
-
-impl DealBookView {
-    pub(super) fn go_home(&mut self) {
-        self.mode = DealBookMode::Home;
-        self.page = None;
-    }
-
-    fn hosts(&self) -> Option<[Entity; 2]> {
-        match (self.mode, self.home) {
-            (DealBookMode::Home, BookHome::Report(history)) => Some(history),
-            (DealBookMode::Home, BookHome::Offer { .. }) => None,
-            (DealBookMode::Category(_), _) => Some(self.category),
-        }
-    }
-
-    fn last_page(&self, children: &Query<&Children>) -> usize {
-        let Some(hosts) = self.hosts() else { return 0 };
-        let [sold, bought] = hosts.map(|host| children.get(host).map_or(0, |pages| pages.len()));
-        sold.max(bought).saturating_sub(1)
-    }
-}
-
-#[derive(Component)]
-struct DealBookControls {
     background: Entity,
     bookmark: Entity,
     title_left: Entity,
@@ -102,6 +73,29 @@ struct DealBookControls {
     page_next: Entity,
     tabs: Entity,
     highlight: Entity,
+}
+
+impl DealBookControls {
+    fn hosts(&self, view: DealBookView) -> Option<[Entity; 2]> {
+        match (view, self.home) {
+            (DealBookView::Home, BookHome::Report(history)) => Some(history),
+            (DealBookView::Home, BookHome::Offer { .. }) => None,
+            (DealBookView::Category(_), _) => Some(self.category),
+        }
+    }
+
+    fn hide_corners(&self, visibility: &mut Query<&mut Visibility>) {
+        // A direct activation may follow in the same frame. Retire the
+        // old spread's corners immediately, before binding the new pages.
+        for button in [self.page_previous, self.page_next] {
+            set_visible(visibility, button, false);
+        }
+    }
+}
+
+fn last_page(hosts: [Entity; 2], children: &Query<&Children>) -> usize {
+    let [sold, bought] = hosts.map(|host| children.get(host).map_or(0, |pages| pages.len()));
+    sold.max(bought).saturating_sub(1)
 }
 
 pub(crate) struct DealBookPlugin;
@@ -285,14 +279,23 @@ fn bind_book(
         }
     }
 
+    if let Some(hosts) = history {
+        let state = &session.game;
+        spawn_pages(
+            commands,
+            hosts,
+            state
+                .deal_book_history(session.active_major_nation())
+                .into_pages(),
+            |commands, host, _, rows| spawn_history_rows(commands, assets, state, host, rows),
+        );
+    }
     commands.entity(root).insert((
-        DealBookView {
-            mode: DealBookMode::Home,
-            page: None,
+        DealBookView::Home,
+        PageIndex::default(),
+        DealBookControls {
             home,
             category,
-        },
-        DealBookControls {
             background,
             bookmark,
             title_left,
@@ -307,13 +310,18 @@ fn bind_book(
 
 fn bind_page_button(commands: &mut Commands, button: Entity, forward: bool) {
     let turn =
-        move |_: On<Activate>, children: Query<&Children>, mut view: Single<&mut DealBookView>| {
-            let Some(page) = view.page else { return };
+        move |_: On<Activate>,
+              children: Query<&Children>,
+              book: Single<(&DealBookControls, &DealBookView, &mut PageIndex)>| {
+            let (screen, view, mut page) = book.into_inner();
+            let Some(hosts) = screen.hosts(*view) else {
+                return;
+            };
             // A second activation can arrive before the corners are redrawn.
-            if forward && page < view.last_page(&children) {
-                view.page = Some(page + 1);
-            } else if !forward && page > 0 {
-                view.page = Some(page - 1);
+            if forward && page.0 < last_page(hosts, &children) {
+                page.0 += 1;
+            } else if !forward && page.0 > 0 {
+                page.0 -= 1;
             }
         };
     commands
@@ -326,9 +334,14 @@ fn on_deal_book_close(_activate: On<Activate>, turn: TurnResponse) {
     turn.close_report(GameState::close_turn_deal_book);
 }
 
-fn on_book_back(_activate: On<Activate>, mut view: Single<&mut DealBookView>) {
-    if view.mode != DealBookMode::Home {
-        view.go_home();
+fn on_book_back(
+    _activate: On<Activate>,
+    book: Single<(&DealBookControls, &mut DealBookView)>,
+    mut visibility: Query<&mut Visibility>,
+) {
+    let (screen, mut view) = book.into_inner();
+    if view.set_if_neq(DealBookView::Home) {
+        screen.hide_corners(&mut visibility);
     }
 }
 
@@ -337,7 +350,8 @@ fn on_deal_book_tabs_click(
     mut commands: Commands,
     mut audio: RetailAudioAssets,
     session: Res<GameSession>,
-    mut view: Single<&mut DealBookView>,
+    book: Single<(&DealBookControls, &mut DealBookView, &mut PageIndex)>,
+    mut visibility: Query<&mut Visibility>,
 ) {
     let Some(hit) = click.hit.position else {
         return;
@@ -347,17 +361,16 @@ fn on_deal_book_tabs_click(
         return;
     };
     click.propagate(false);
-    let opening = matches!(view.home, BookHome::Offer { .. }) && view.mode == DealBookMode::Home;
+    let (screen, mut view, mut page) = book.into_inner();
+    let opening = matches!(screen.home, BookHome::Offer { .. }) && *view == DealBookView::Home;
     audio.play(
         &mut commands,
         SoundId::new(if opening { 0x13ee } else { 0x13f0 }),
     );
-    let mode = DealBookMode::Category(commodity);
-    if mode != view.mode {
-        view.mode = mode;
-        view.page = None;
-    } else if view.page.is_some_and(|page| page != 0) {
-        view.page = Some(0);
+    if view.set_if_neq(DealBookView::Category(commodity)) {
+        screen.hide_corners(&mut visibility);
+    } else if page.0 != 0 {
+        page.0 = 0;
     }
 }
 
@@ -390,9 +403,9 @@ fn hover_deal_book_tabs(
         .normalized
         .filter(|_| cursor.cursor_over())
         .and_then(|point| tab_commodity(point.y, advanced))
-        .or(match view.mode {
-            DealBookMode::Home => None,
-            DealBookMode::Category(commodity) => Some(commodity),
+        .or(match *view {
+            DealBookView::Home => None,
+            DealBookView::Category(commodity) => Some(commodity),
         })
         .and_then(|commodity| deal_book_tab_index(advanced, commodity));
     let (mut node, mut visible, mut image) =
@@ -414,26 +427,24 @@ fn bind_section(
     mut commands: Commands,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
-    screen: Single<(&DealBookControls, &mut DealBookView), Changed<DealBookView>>,
-    children: Query<&Children>,
+    screen: Single<(&DealBookControls, &DealBookView, &mut PageIndex), Changed<DealBookView>>,
     mut texts: Query<&mut Text>,
     mut pictures: Query<&mut ImageNode>,
     mut visibilities: Query<&mut Visibility>,
 ) {
-    let (screen, mut view) = screen.into_inner();
-    if view.page.is_some() {
-        return;
-    }
+    let (screen, view, mut page) = screen.into_inner();
+    // Even when the last spread was on its first page, show_page needs
+    // to project the new spread after its children have been spawned.
+    page.0 = 0;
     let state = &session.game;
-    let nation = session.active_major_nation();
-    let at_home = view.mode == DealBookMode::Home;
+    let at_home = *view == DealBookView::Home;
     // Only the active commodity needs a spread. Keep the report history
     // and offer editor alive under their own hosts.
-    for host in view.category {
+    for host in screen.category {
         set_visible(&mut visibilities, host, !at_home);
         commands.entity(host).despawn_children();
     }
-    let category_background = match view.home {
+    let category_background = match screen.home {
         BookHome::Report(history) => {
             for host in history {
                 set_visible(&mut visibilities, host, at_home);
@@ -487,34 +498,25 @@ fn bind_section(
             OFFER_BOOK_BACKGROUND
         }
     };
-    let (background, left, right) = match view.mode {
-        DealBookMode::Home => {
+    let (background, left, right) = match *view {
+        DealBookView::Home => {
             commands.entity(screen.bookmark).insert(InteractionDisabled);
-            let hosts = view.hosts().expect("history spread");
-            if !children.contains(hosts[0]) {
-                spawn_pages(
-                    &mut commands,
-                    hosts,
-                    state.deal_book_history(nation).into_pages(),
-                    |commands, host, _, rows| {
-                        spawn_history_rows(commands, &mut assets, state, host, rows)
-                    },
-                );
-            }
             (
                 HISTORY_BACKGROUND,
                 assets.ui_string(0x2740, 0x19),
                 assets.ui_string(0x2740, 0x1a),
             )
         }
-        DealBookMode::Category(commodity) => {
+        DealBookView::Category(commodity) => {
             commands
                 .entity(screen.bookmark)
                 .remove::<InteractionDisabled>();
             spawn_pages(
                 &mut commands,
-                view.category,
-                state.deal_book_category(nation, commodity).into_pages(),
+                screen.category,
+                state
+                    .deal_book_category(session.active_major_nation(), commodity)
+                    .into_pages(),
                 |commands, host, sold, rows| {
                     spawn_category_rows(commands, &mut assets, state, host, sold, rows)
                 },
@@ -538,7 +540,6 @@ fn bind_section(
             .expect("bound title")
             .set_if_neq(Text::new(value));
     }
-    view.page = Some(0);
 }
 
 fn spawn_pages<Row>(
@@ -568,13 +569,15 @@ fn spawn_pages<Row>(
 
 fn show_page(
     mut commands: Commands,
-    screen: Single<(&DealBookControls, &DealBookView), Changed<DealBookView>>,
+    screen: Single<(&DealBookControls, &DealBookView, &PageIndex), Changed<PageIndex>>,
     children: Query<&Children>,
     mut visibilities: Query<&mut Visibility>,
 ) {
-    let (screen, view) = *screen;
-    let Some(page) = view.page else { return };
-    let Some(hosts) = view.hosts() else { return };
+    let (screen, view, page) = *screen;
+    let page = page.0;
+    let Some(hosts) = screen.hosts(*view) else {
+        return;
+    };
     for host in hosts {
         let pages = children.get(host).expect("deal book pages");
         set_visible(&mut visibilities, host, page < pages.len());
@@ -586,7 +589,7 @@ fn show_page(
     set_control_visible(
         &mut commands,
         screen.page_next,
-        page < view.last_page(&children),
+        page < last_page(hosts, &children),
     );
 }
 
@@ -1066,6 +1069,21 @@ mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
 
+    fn controls(history: [Entity; 2], previous: Entity, next: Entity) -> DealBookControls {
+        DealBookControls {
+            home: BookHome::Report(history),
+            category: [Entity::PLACEHOLDER; 2],
+            background: Entity::PLACEHOLDER,
+            bookmark: Entity::PLACEHOLDER,
+            title_left: Entity::PLACEHOLDER,
+            title_right: Entity::PLACEHOLDER,
+            page_previous: previous,
+            page_next: next,
+            tabs: Entity::PLACEHOLDER,
+            highlight: Entity::PLACEHOLDER,
+        }
+    }
+
     #[test]
     fn shorter_side_hides_its_rows_and_shows_them_again_without_reconstruction() {
         let mut world = World::new();
@@ -1075,22 +1093,9 @@ mod tests {
         let next = world.spawn(Visibility::Hidden).id();
         let root = world
             .spawn((
-                DealBookView {
-                    mode: DealBookMode::Home,
-                    page: Some(1),
-                    home: BookHome::Report([sold, bought]),
-                    category: [Entity::PLACEHOLDER; 2],
-                },
-                DealBookControls {
-                    background: Entity::PLACEHOLDER,
-                    bookmark: Entity::PLACEHOLDER,
-                    title_left: Entity::PLACEHOLDER,
-                    title_right: Entity::PLACEHOLDER,
-                    page_previous: previous,
-                    page_next: next,
-                    tabs: Entity::PLACEHOLDER,
-                    highlight: Entity::PLACEHOLDER,
-                },
+                DealBookView::Home,
+                PageIndex(1),
+                controls([sold, bought], previous, next),
             ))
             .id();
         spawn_pages(
@@ -1122,7 +1127,7 @@ mod tests {
         let row = world.get::<Children>(last).unwrap()[0];
         assert_eq!(world.get::<Text>(row).unwrap().0, "3");
 
-        world.get_mut::<DealBookView>(root).unwrap().page = Some(0);
+        world.get_mut::<PageIndex>(root).unwrap().0 = 0;
         world.run_system_once(show_page).unwrap();
         assert!(visible(&world, sold));
         assert!(visible(&world, sold_page));
@@ -1140,16 +1145,24 @@ mod tests {
         let spread = world.spawn_empty().id();
         world.spawn(ChildOf(spread));
         world.spawn(ChildOf(spread));
-        let root = world
-            .spawn(DealBookView {
-                mode: DealBookMode::Category(TradeCommodity::Wool),
-                page: Some(0),
-                home: BookHome::Report([Entity::PLACEHOLDER; 2]),
-                category: [spread, Entity::PLACEHOLDER],
-            })
-            .id();
         let previous = world.spawn(Node::default()).id();
         let next = world.spawn(Node::default()).id();
+        // The history has a third page, so an old next click could advance
+        // into it while waiting for the new projection.
+        let sold = world.spawn_empty().id();
+        for _ in 0..3 {
+            world.spawn(ChildOf(sold));
+        }
+        let root = world
+            .spawn((
+                DealBookView::Category(TradeCommodity::Wool),
+                PageIndex::default(),
+                DealBookControls {
+                    category: [spread, Entity::PLACEHOLDER],
+                    ..controls([sold, Entity::PLACEHOLDER], previous, next)
+                },
+            ))
+            .id();
         let history = world.spawn_empty().observe(on_book_back).id();
         bind_page_button(&mut world.commands(), previous, false);
         bind_page_button(&mut world.commands(), next, true);
@@ -1159,30 +1172,30 @@ mod tests {
         let world = app.world_mut();
 
         world.trigger(Activate { entity: next });
-        assert_eq!(world.get::<DealBookView>(root).unwrap().page, Some(0));
+        assert_eq!(world.get::<PageIndex>(root).unwrap().0, 0);
         world.entity_mut(next).remove::<InteractionDisabled>();
         world.trigger(Activate { entity: next });
         world.trigger(Activate { entity: next });
-        assert_eq!(world.get::<DealBookView>(root).unwrap().page, Some(1));
+        assert_eq!(world.get::<PageIndex>(root).unwrap().0, 1);
         world.trigger(Activate { entity: previous });
-        assert_eq!(world.get::<DealBookView>(root).unwrap().page, Some(1));
+        assert_eq!(world.get::<PageIndex>(root).unwrap().0, 1);
         world.entity_mut(previous).remove::<InteractionDisabled>();
         // Direct activation also has to respect hidden corners.
         world.trigger(Activate { entity: previous });
-        assert_eq!(world.get::<DealBookView>(root).unwrap().page, Some(1));
+        assert_eq!(world.get::<PageIndex>(root).unwrap().0, 1);
         world.entity_mut(previous).insert(Visibility::Inherited);
         app.update();
         let world = app.world_mut();
         world.trigger(Activate { entity: previous });
         world.trigger(Activate { entity: previous });
-        assert_eq!(world.get::<DealBookView>(root).unwrap().page, Some(0));
+        assert_eq!(world.get::<PageIndex>(root).unwrap().0, 0);
 
         world.trigger(Activate { entity: next });
         world.trigger(Activate { entity: history });
         world.trigger(Activate { entity: next });
-        let view = world.get::<DealBookView>(root).unwrap();
-        assert_eq!(view.mode, DealBookMode::Home);
-        assert_eq!(view.page, None);
+        assert_eq!(world.get::<DealBookView>(root), Some(&DealBookView::Home));
+        assert_eq!(world.get::<PageIndex>(root).unwrap().0, 1);
+        assert_eq!(world.get::<Visibility>(next), Some(&Visibility::Hidden));
     }
 
     #[test]
@@ -1218,12 +1231,13 @@ mod tests {
         app.world_mut().register_component::<Window>();
         app.add_plugins(DealBookPlugin);
         app.update();
-        let mut views = app
+        let (root, screen, view) = app
             .world_mut()
-            .query::<(&DealBookControls, &DealBookView)>();
-        let (screen, view) = views.single(app.world())?;
+            .query::<(Entity, &DealBookControls, &DealBookView)>()
+            .single(app.world())?;
+        let category = screen.category[0];
         let (sold, next, history, tabs, highlight) = (
-            view.hosts().unwrap()[0],
+            screen.hosts(*view).unwrap()[0],
             screen.page_next,
             screen.bookmark,
             screen.tabs,
@@ -1247,8 +1261,17 @@ mod tests {
         assert_eq!((pixels.width(), pixels.height()), (31, 425));
         assert!(visible(&app, first));
         assert!(!visible(&app, highlight));
+        let section_tick = |app: &App| {
+            app.world()
+                .entity(root)
+                .get_ref::<DealBookView>()
+                .unwrap()
+                .last_changed()
+        };
+        let original = section_tick(&app);
         app.world_mut().trigger(Activate { entity: next });
         app.update();
+        assert_eq!(section_tick(&app), original);
         assert!(visible(&app, last));
         assert!(!visible(&app, first));
         app.world_mut()
@@ -1269,8 +1292,8 @@ mod tests {
             .insert(RelativeCursorPosition::default());
         app.update();
         assert_eq!(
-            views.single(app.world())?.1.mode,
-            DealBookMode::Category(TradeCommodity::Clothing)
+            app.world().get::<DealBookView>(root),
+            Some(&DealBookView::Category(TradeCommodity::Clothing))
         );
         assert_eq!(overlay(&app), Some(tab_band(0)));
         assert_eq!(
@@ -1278,8 +1301,17 @@ mod tests {
             image
         );
         assert!(!visible(&app, sold));
-        let category = views.single(app.world())?.1.category[0];
         let category_page = app.world().get::<Children>(category).unwrap()[0];
+        assert!(visible(&app, category_page));
+        let original = section_tick(&app);
+        app.world_mut()
+            .trigger(test_support::primary_click(tabs, Vec2::new(0.0, -0.49)));
+        app.update();
+        assert_eq!(section_tick(&app), original);
+        assert_eq!(
+            app.world().get::<Children>(category).unwrap()[0],
+            category_page
+        );
         app.world_mut().trigger(Activate { entity: history });
         app.update();
         assert!(app.world().get_entity(category_page).is_err());

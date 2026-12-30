@@ -10,7 +10,7 @@ use crate::ui::map_help;
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::{RetailTextAssets, RetailTree};
 use crate::ui::session::screen_accepts_input;
-use crate::ui::strategic_map::StrategicMapSession;
+use crate::ui::strategic_map::MapSelection;
 use crate::ui::widgets::EnabledControls;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::input_focus::FocusedInput;
@@ -148,23 +148,21 @@ fn date_help(assets: &RetailAssetsResource) -> HoverHelpText {
 }
 
 fn sync_status_date_hover(
-    map: Res<StrategicMapSession>,
+    view: Single<(&GameStatusView, &MapSelection), Changed<MapSelection>>,
     assets: Res<RetailAssetsResource>,
-    view: Single<Ref<GameStatusView>>,
-    mut commands: Commands,
-    mut last_army: Local<bool>,
+    mut labels: Query<&mut HoverHelpText>,
 ) {
-    let army = matches!(map.selection, StrategicSelection::Army(_));
-    if !view.is_added() && army == *last_army {
-        return;
-    }
-    *last_army = army;
+    let (view, selection) = *view;
+    let army = matches!(selection.0, StrategicSelection::Army(_));
     let help = if army {
         HoverHelpText(assets.get_string(0x2732, 0x11))
     } else {
         date_help(&assets)
     };
-    commands.entity(view.date).insert(help);
+    labels
+        .get_mut(view.date)
+        .expect("bound date help")
+        .set_if_neq(help);
 }
 
 /// Bound once to controls on the active game screen. Mandatory diplomacy

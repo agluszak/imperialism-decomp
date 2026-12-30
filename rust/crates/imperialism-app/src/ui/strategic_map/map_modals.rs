@@ -6,7 +6,7 @@ mod roster;
 
 use roster::{StrengthBar, spawn_strength_bar};
 
-use super::map_interaction::StrategicMapSession;
+use super::MapInteraction;
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
@@ -256,7 +256,7 @@ fn bind_added_civilian_modals(
                 commands.entity(linger.okay).observe(
                     move |_: On<DialogChoice>,
                           mut commands: Commands,
-                          mut map: ResMut<StrategicMapSession>,
+                          mut map: MapInteraction,
                           mut session: ResMut<GameSession>| {
                         if session.game.disband_civilian(unit) {
                             map.cycle_selection(&mut session.game, &mut commands);
@@ -311,7 +311,7 @@ fn bind_engineer_dialog(
             ))
             .observe(
                 move |_: On<Activate>,
-                      mut map: ResMut<StrategicMapSession>,
+                      mut map: MapInteraction,
                       mut session: ResMut<GameSession>,
                       mut commands: Commands,
                       assets: Res<crate::RetailAssetsResource>,
@@ -572,7 +572,7 @@ fn bind_purchase_dialog(
         linger.set_confirmation_body(commands, assets, body);
         commands.entity(linger.okay).observe(
             move |_: On<DialogChoice>,
-                  mut map: ResMut<StrategicMapSession>,
+                  mut map: MapInteraction,
                   mut session: ResMut<GameSession>,
                   mut audio: RetailAudioAssets,
                   mut commands: Commands| {
@@ -825,9 +825,7 @@ fn bind_friendly_fleet_report(
     let cancel = view.find(fourcc!("canc"));
     let force = report.force;
     commands.entity(cancel).observe(
-        move |_: On<Activate>,
-              mut map: ResMut<StrategicMapSession>,
-              mut session: ResMut<GameSession>| {
+        move |_: On<Activate>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
             let zone = NavyFocus::Force(force).zone(&session.game);
             session.game.cancel_task_force(force);
             map.select(

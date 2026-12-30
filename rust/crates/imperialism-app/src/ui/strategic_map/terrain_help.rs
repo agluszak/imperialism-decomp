@@ -1,7 +1,7 @@
 //! TTerrainHelpPicture and the separate MapView 9465 inspection dialog.
 
-use super::map_interaction::{StrategicMapSession, StrategicView};
 use super::terrain::{frame_for_offset, unadorned_terrain_offset};
+use super::{MapSelection, StrategicView};
 use super::{StrategicTerrainArt, compose_strategic_tile};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
@@ -290,7 +290,8 @@ fn render_terrain(
     window: Single<(&TerrainHelp, &mut TerrainHelpView), Changed<TerrainHelp>>,
     art: Res<StrategicTerrainArt>,
     session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
+    camera: Res<StrategicView>,
+    selection: Single<&MapSelection>,
     mut assets: RetailUiAssets,
     mut commands: Commands,
 ) {
@@ -316,11 +317,11 @@ fn render_terrain(
     let bare = &art.terrain[frame_for_offset(unadorned_terrain_offset(game.map()[help.tile]))];
     let image = bare.to_image(assets.default_dib_palette());
     let right = assets.add_image(image);
-    let left = match map.view {
+    let left = match *camera {
         StrategicView::Overview(_) => right.clone(),
         StrategicView::Detailed { origin } => {
             let picture =
-                compose_strategic_tile(game, origin, help.tile, map.selection.civilian(), &art);
+                compose_strategic_tile(game, origin, help.tile, selection.civilian(), &art);
             let image = picture.to_image(assets.default_dib_palette());
             assets.add_image(image)
         }
@@ -481,9 +482,9 @@ mod tests {
         app.init_resource::<ButtonInput<KeyCode>>()
             .add_plugins(ui::StrategicMapPlugin);
         app.update();
-        let selected = app.world().resource::<StrategicMapSession>().selection;
-        app.world_mut().resource_mut::<StrategicMapSession>().view =
-            StrategicView::Detailed { origin: tile };
+        let map_root = super::super::tests::map_root(&mut app);
+        let selected = app.world().get::<MapSelection>(map_root).unwrap().0;
+        *app.world_mut().resource_mut::<StrategicView>() = StrategicView::Detailed { origin: tile };
         press_top_left_tile(&mut app, PointerButton::Secondary);
         app.update();
 
@@ -535,8 +536,7 @@ mod tests {
         assert_ne!(text(&app, info), initial);
         assert_eq!(color_tick(&app), initial_tick);
 
-        app.world_mut().resource_mut::<StrategicMapSession>().view =
-            StrategicView::Overview(default());
+        *app.world_mut().resource_mut::<StrategicView>() = StrategicView::Overview(default());
         app.world_mut().trigger(InspectTile(other));
         app.update();
         assert_eq!(app.world().get::<TerrainHelp>(root).unwrap().tile, other);
@@ -552,7 +552,7 @@ mod tests {
             app.world().get::<ImageNode>(right).unwrap().image
         );
         assert_eq!(
-            app.world().resource::<StrategicMapSession>().selection,
+            app.world().get::<MapSelection>(map_root).unwrap().0,
             selected
         );
 

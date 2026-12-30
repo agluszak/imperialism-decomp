@@ -11,7 +11,7 @@ use crate::ui::strategic_map::{
 };
 use crate::ui::widgets::ResourceDialog;
 use crate::ui::window::{dismiss_on_activate, no_modal, spawn_modal_window};
-use crate::ui::{GameSession, StrategicMapSession};
+use crate::ui::{GameSession, StrategicView};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -178,7 +178,7 @@ fn bind_city_site_intro(
 
 fn sync_city_site_hover(
     session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
+    map: Res<StrategicView>,
     cursor: Single<Ref<RelativeCursorPosition>, With<StrategicBaseTerrainCanvas>>,
     mut hover: Single<&mut MapHover>,
 ) {
@@ -189,7 +189,7 @@ fn sync_city_site_hover(
     let highlighted = cursor
         .normalized
         .filter(|_| cursor.cursor_over())
-        .and_then(|pos| map.view.tile_at(&session.game, pos))
+        .and_then(|pos| map.tile_at(&session.game, pos))
         .filter(|&tile| highlights_city_site_candidate(&session.game, nation, tile));
     hover.set_if_neq(MapHover::city_site(&session.game, nation, highlighted));
 }
@@ -207,7 +207,7 @@ fn highlights_city_site_candidate(state: &GameState, nation: MajorNationId, tile
 fn on_city_site_map_click(
     click: On<PointerClick>,
     session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
+    map: Res<StrategicView>,
     mut commands: Commands,
     assets: Res<RetailAssetsResource>,
 ) {
@@ -217,7 +217,7 @@ fn on_city_site_map_click(
     let Some(tile) = click
         .hit
         .position
-        .and_then(|hit| map.view.tile_at(&session.game, hit.truncate()))
+        .and_then(|hit| map.tile_at(&session.game, hit.truncate()))
     else {
         return;
     };
@@ -357,7 +357,7 @@ mod tests {
             .find(|&tile| highlights_city_site_candidate(&game, nation, tile))
             .expect("fixture contains a valid coastal site");
         crate::ui::insert_game_session_world(app.world_mut(), game);
-        app.insert_resource(StrategicMapSession::from_origin(origin))
+        app.insert_resource(StrategicView::Detailed { origin })
             .add_plugins(CitySitePlugin);
         app.update();
         let intro = app

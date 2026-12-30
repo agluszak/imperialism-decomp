@@ -55,10 +55,15 @@ selection, window positions and other presentation state have a distinct
 screen-local resource/component owner. Hover, press, focus and slider state
 belong to the widget.
 
-Read the editor or checked controls when a form is accepted. Keep a value
-outside the widget only if it has a separate lifetime, such as a country
-name needed when returning from the map. A save editor owns its slot.
-A load confirmation keeps the slot that was selected when it opened.
+Read the editor or checked controls when a form is accepted. A save editor
+owns its slot. A load confirmation keeps the slot selected when it opened.
+
+In random setup, `GamePreferences` holds the accepted difficulty, name
+mode and resolved country name. `RandomPlanet` retains the generated world,
+its selectable map and the random streams needed to roll the next planet.
+The seed editor reads the generated world's scenario tag. Returning from
+capital placement restores the controls from preferences and reuses the
+planet, including the selected nation.
 
 Battle reports store historical names and summaries on each
 `BattleReportSide`. Loading restores those strings, including empty ones.
@@ -82,8 +87,10 @@ For a fixed list or a two-sided report, attach the rows to their panels
 in display order and call `bind_paged_rows` after spawning them. It reads
 `Children` once the rows exist, derives the last page from the longer side,
 and changes visibility only on outgoing and incoming rows. A panel must
-contain only rows. The deal book builds a new spread on a tab switch and
-owns its page state separately.
+contain only rows. In the deal book, `DealBookView` selects the section
+and `PageIndex` selects a spread. Bind report history once. A change of
+commodity builds the category pages, while page turns change visibility
+within the existing section.
 
 Locally shown children use `Visibility::Inherited` so hiding a container
 also hides its controls. A picture button whose idle artwork is blank keeps
@@ -116,8 +123,16 @@ before creating the screen's image.
 
 ## Strategic map orders
 
-`StrategicMapSession` owns the camera and the current `StrategicSelection`.
-Map entry starts a new cycle. Pass the current selection to the core for
+`StrategicView` is the session's camera. It survives visits to other screens
+and supplies the origin for saves. `MapSelection` lives on the strategic
+map root. Each new root starts a new order cycle. City placement uses
+the camera without a selection. Use `MapInteraction` for orders that can
+change both. Toolbars observe changes to the selection and game, while
+the minimap observes the camera, game and local drag.
+
+Route toolbar actions through `bind_screen_action` and check the active
+selection before applying an order. Two activations may arrive before the
+visible command page catches up. Pass the current selection to the core for
 subsequent cycles and tile actions.
 The core chooses the next unit and consumes its completion once. Bevy centers
 the camera, plays cues and displays the returned message. A normal press
@@ -145,6 +160,9 @@ Several rows can have the same story ID and different text or usage history.
 `PendingTurnMessages` belongs to the destination screen. Its queue blocks
 screen actions between dialogs, even before the next modal is spawned.
 A queued land sale for the map leaves the newspaper controls available.
+The newspaper owns the reward list until it closes. Its queue tracks the
+unread range. Each notice or reward is consumed once when the spawned
+dialog's controls are bound.
 
 Bevy keeps controls alive until the state transition runs. For repeated
 prompts on a retained screen, `TurnNavigation` uses

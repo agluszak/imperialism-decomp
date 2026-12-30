@@ -1,5 +1,6 @@
-//! One owner for strategic-map selection and viewport.
+//! The camera survives a screen change. The order selection belongs to the open map.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use imperialism_core::*;
 use std::ops::{BitOr, BitOrAssign};
@@ -109,7 +110,7 @@ impl OceanViewport {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Resource, Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum StrategicView {
     Detailed { origin: TileId },
     Overview(OceanViewport),
@@ -184,20 +185,23 @@ impl StrategicView {
     }
 }
 
-/// Presentation selection and camera for the strategic map. Separate from
-/// [`crate::ui::GameSession`] so scrolling and mode changes do not mark gameplay changed.
-#[derive(Resource, Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct StrategicMapSession {
-    pub selection: StrategicSelection,
-    pub view: StrategicView,
+/// A fresh order cycle starts on each strategic map root.
+#[derive(Component, Default, Deref, Debug, Eq, PartialEq)]
+pub(in crate::ui) struct MapSelection(pub StrategicSelection);
+
+/// Only selection commands coordinate both inputs. Readers subscribe to
+/// the selection or the viewport independently.
+#[derive(SystemParam)]
+pub(in crate::ui) struct MapInteraction<'w, 's> {
+    pub selection: Single<'w, 's, &'static mut MapSelection>,
+    pub view: ResMut<'w, StrategicView>,
 }
 
-impl StrategicMapSession {
-    pub(crate) fn from_origin(origin: TileId) -> Self {
-        Self {
-            selection: StrategicSelection::None,
-            view: StrategicView::Detailed { origin },
-        }
+impl MapInteraction<'_, '_> {
+    pub(super) fn center_on(&mut self, game: &GameState, tile: TileId) {
+        let mut next = *self.view;
+        next.center_on(game, tile);
+        self.view.set_if_neq(next);
     }
 
     pub(super) fn select(&mut self, game: &mut GameState, next: StrategicSelection) {
@@ -211,16 +215,16 @@ impl StrategicMapSession {
 
     fn show_tool(&mut self, game: &GameState, next: StrategicSelection) {
         if matches!(next, StrategicSelection::Civilian(_))
-            && !matches!(self.selection, StrategicSelection::Civilian(_))
+            && !matches!(self.selection.0, StrategicSelection::Civilian(_))
             && self.view.is_overview()
         {
             self.view.toggle_zoom(game);
         }
-        self.selection = next;
+        self.selection.set_if_neq(MapSelection(next));
     }
 
     pub(crate) fn cycle_selection(&mut self, game: &mut GameState, commands: &mut Commands) {
-        let result = game.cycle_strategic_selection(self.selection);
+        let result = game.cycle_strategic_selection(self.selection.0);
         self.show_selection(game, commands, result);
     }
 
@@ -240,7 +244,7 @@ impl StrategicMapSession {
     }
 
     pub(super) fn center_selection(&mut self, game: &GameState) {
-        let tile = match self.selection {
+        let tile = match self.selection.0 {
             StrategicSelection::Civilian(unit) => unit
                 .and_then(|id| game.civilian_unit(id))
                 .and_then(|unit| unit.location().tile()),
@@ -253,7 +257,7 @@ impl StrategicMapSession {
             }
         };
         if let Some(tile) = tile {
-            self.view.center_on(game, tile);
+            self.center_on(game, tile);
         }
     }
 
@@ -288,6 +292,15 @@ pub(crate) fn navy_zone_center_tile(state: &GameState, zone: OceanZoneId) -> Opt
 }
 
 #[cfg(test)]
+pub(super) fn test_map(
+    world: &mut World,
+) -> bevy::ecs::system::SystemState<MapInteraction<'static, 'static>> {
+    world.init_resource::<StrategicView>();
+    world.spawn(MapSelection::default());
+    bevy::ecs::system::SystemState::new(world)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::ui::session::GameSession;
@@ -300,15 +313,17 @@ mod tests {
     #[test]
     fn zoom_transfers_retail_dialog_centers_and_civilian_transition_only() {
         let mut session = session();
-        let mut map = StrategicMapSession::from_origin(TileId::new(1));
+        let mut world = World::new();
+        let mut state = test_map(&mut world);
+        let mut map = state.get_mut(&mut world).unwrap();
         map.view.set_upper_left(&session.game, IVec2::new(10, 10));
-        let StrategicView::Detailed { origin } = map.view else {
+        let StrategicView::Detailed { origin } = *map.view else {
             panic!("loaded origin is detailed");
         };
         let detailed_center = detailed_center_tile(&session.game, origin);
 
         map.view.toggle_zoom(&session.game);
-        let StrategicView::Overview(ocean) = map.view else {
+        let StrategicView::Overview(ocean) = *map.view else {
             panic!("toggle zoom from detailed enters overview");
         };
         assert_eq!(
@@ -317,12 +332,12 @@ mod tests {
         );
 
         map.view.scroll(&session.game, MapEdges::RIGHT);
-        let StrategicView::Overview(ocean) = map.view else {
+        let StrategicView::Overview(ocean) = *map.view else {
             panic!("scroll keeps overview");
         };
         let ocean_center = ocean.center_tile(&session.game.map().geometry());
         map.view.toggle_zoom(&session.game);
-        let StrategicView::Detailed { origin } = map.view else {
+        let StrategicView::Detailed { origin } = *map.view else {
             panic!("toggle zoom from overview enters detailed");
         };
         let (ocean_row, ocean_column) = session.game.map().geometry().row_column(ocean_center);
@@ -364,22 +379,24 @@ mod tests {
     #[test]
     fn a_zone_without_a_task_force_still_centers_the_map() {
         let mut session = session();
-        let mut map = StrategicMapSession::from_origin(TileId::new(1));
+        let mut world = World::new();
+        let mut state = test_map(&mut world);
+        let mut map = state.get_mut(&mut world).unwrap();
         map.view.set_upper_left(&session.game, IVec2::new(10, 10));
         let StrategicView::Detailed {
             origin: origin_before,
-        } = map.view
+        } = *map.view
         else {
             panic!("loaded origin is detailed");
         };
         let zone = OceanZoneId::new(0);
         map.select_navy(&mut session.game, NavyFocus::Zone(zone));
         assert_eq!(
-            map.selection,
+            map.selection.0,
             StrategicSelection::Navy(Some(NavyFocus::Zone(zone)))
         );
         let center = navy_zone_center_tile(&session.game, zone).expect("zone 0 has a center tile");
-        let StrategicView::Detailed { origin } = map.view else {
+        let StrategicView::Detailed { origin } = *map.view else {
             panic!("navy center stays on the detailed map");
         };
         assert_eq!(
@@ -392,7 +409,9 @@ mod tests {
     #[test]
     fn selection_cannot_carry_a_foreign_payload() {
         let mut session = session();
-        let mut map = StrategicMapSession::from_origin(TileId::new(1));
+        let mut world = World::new();
+        let mut state = test_map(&mut world);
+        let mut map = state.get_mut(&mut world).unwrap();
         map.select(
             &mut session.game,
             StrategicSelection::Civilian(Some(CivilianUnitId::from_serialized(1))),

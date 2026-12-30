@@ -1,8 +1,7 @@
 use super::RetailUiAssets;
-use super::random_setup::RandomSetupPreview;
+use super::random_setup::RandomPlanet;
 use super::retail::RetailTree;
 use super::session::{screen_accepts_input, screen_control_accepts_input};
-use crate::AppState;
 use bevy::math::Rect;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -15,7 +14,7 @@ const FLAG_HEIGHT: f32 = 24.0;
 const OFF_MAP_PALETTE: u8 = 0x10;
 
 #[derive(Component)]
-struct RandomSetupMapView {
+pub(super) struct RandomSetupMapView {
     map: Entity,
     coat: Entity,
     flag: Entity,
@@ -25,26 +24,6 @@ struct RandomSetupMapView {
 struct SelectMapNation {
     entity: Entity,
     position: Vec2,
-}
-
-pub(crate) struct MapPreviewPlugin;
-
-impl Plugin for MapPreviewPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            render_map_preview
-                .run_if(in_state(AppState::RandomSetup).and_then(preview_needs_drawing)),
-        );
-    }
-}
-
-fn preview_needs_drawing(
-    preview: Res<RandomSetupPreview>,
-    new_views: Query<(), Added<RandomSetupMapView>>,
-) -> bool {
-    // Canceling capital selection restores the same draft on a new screen.
-    preview.is_changed() || !new_views.is_empty()
 }
 
 pub(super) fn bind_random_setup_map(
@@ -68,8 +47,8 @@ pub(super) fn bind_random_setup_map(
         .insert(RandomSetupMapView { map, coat, flag });
 }
 
-fn render_map_preview(
-    preview: Res<RandomSetupPreview>,
+pub(super) fn render_map_preview(
+    preview: Res<RandomPlanet>,
     view: Single<&RandomSetupMapView>,
     mut pictures: RetailUiAssets,
     mut nodes: Query<&mut ImageNode>,
@@ -99,7 +78,7 @@ fn on_map_preview_click(click: On<PointerClick>, mut commands: Commands) {
     }
 }
 
-fn select_map_nation(click: On<SelectMapNation>, mut preview: ResMut<RandomSetupPreview>) {
+fn select_map_nation(click: On<SelectMapNation>, mut preview: ResMut<RandomPlanet>) {
     if let Some(nation) = preview.map.choice_at(click.position) {
         preview.map.select(nation);
     }
@@ -108,6 +87,7 @@ fn select_map_nation(click: On<SelectMapNation>, mut preview: ResMut<RandomSetup
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn map_click_uses_original_position_on_replaced_surface() -> anyhow::Result<()> {
+    use crate::AppState;
     use crate::ui::satellite_preview::SetupMap;
     use imperialism_core::{MajorNationId, TileOwnerTag};
 
@@ -122,7 +102,7 @@ fn map_click_uses_original_position_on_replaced_surface() -> anyhow::Result<()> 
     app.update();
     let world = app.world_mut();
     let map = world.query::<&RandomSetupMapView>().single(world)?.map;
-    let preview = world.resource::<RandomSetupPreview>();
+    let preview = world.resource::<RandomPlanet>();
     let original_hit = preview.map.choice_at(Vec2::ZERO);
     let selected = preview.map.nation();
     let next = MajorNationId::all()
@@ -133,11 +113,11 @@ fn map_click_uses_original_position_on_replaced_surface() -> anyhow::Result<()> 
         .entity_mut(map)
         .remove::<bevy::ui::RelativeCursorPosition>();
     world.commands().queue(move |world: &mut World| {
-        world.resource_mut::<RandomSetupPreview>().map =
+        world.resource_mut::<RandomPlanet>().map =
             SetupMap::new(|_| Some(TileOwnerTag::from_nation(next.nation())), selected);
     });
     world.trigger(crate::ui::test_support::primary_click(map, Vec2::ZERO));
     world.flush();
-    assert_eq!(world.resource::<RandomSetupPreview>().map.nation(), next);
+    assert_eq!(world.resource::<RandomPlanet>().map.nation(), next);
     Ok(())
 }

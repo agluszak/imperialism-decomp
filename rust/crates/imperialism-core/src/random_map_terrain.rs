@@ -181,6 +181,11 @@ pub struct RandomSetupPreview {
 }
 
 impl RandomSetupPreview {
+    /// Exact planet seed entered or generated on the setup screen.
+    pub fn scenario_tag(&self) -> &str {
+        &self.scenario_tag
+    }
+
     pub fn owner(&self, tile: TileId) -> Option<TileOwnerTag> {
         self.map.tile(tile).owner
     }
