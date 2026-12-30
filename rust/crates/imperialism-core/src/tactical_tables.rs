@@ -1,7 +1,10 @@
 //! Numeric tables for headless land-battle Auto (`global_data_tables.cpp`).
 
 use crate::units::TacticalCombatClass;
-use crate::{ArmyCategoryTable, FortLevelTable, MilitaryUnitTable, TacticalCombatClassTable};
+use crate::{
+    ArmyCategoryTable, FortLevelTable, MilitaryUnitKind, MilitaryUnitTable,
+    TacticalCombatClassTable,
+};
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
 
@@ -72,6 +75,21 @@ pub(crate) const BASE_ATTACK_POWER: MilitaryUnitTable<f32> = MilitaryUnitTable::
     175.0, 300.0, 100.0, 150.0, 225.0, 250.0, 225.0, 450.0, 250.0, 500.0, 0.0, 0.0, 0.0, 0.0, 0.0,
     0.0,
 ]);
+
+impl MilitaryUnitKind {
+    /// Unmodified tactical attributes, before terrain, technology or unit experience.
+    pub fn base_attack_power(self) -> f32 {
+        BASE_ATTACK_POWER[self]
+    }
+
+    pub fn base_action_points(self) -> i32 {
+        BASE_ACTION_POINTS[self]
+    }
+
+    pub fn base_firing_range(self) -> i32 {
+        UNIT_RANGE[self]
+    }
+}
 
 pub(crate) const MELEE_MULTIPLIER: ArmyCategoryTable<f32> =
     ArmyCategoryTable::from_array([1.0, 1.0, 1.0, 1.0, 1.3, 1.3, 0.2, 0.2, 0.2, 0.2]);
