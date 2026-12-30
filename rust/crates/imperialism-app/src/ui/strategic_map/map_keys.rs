@@ -13,39 +13,36 @@ use bevy::input::{
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use imperialism_core::{NavyFocus, NavyRosterKind, StrategicSelection};
+use imperialism_core::{NavyFocus, NavyRosterKind, StrategicSelection, TileId};
 
 pub(super) fn register(app: &mut App) {
-    // Earlier keyboard input in this flush can already have opened a dialog.
-    app.add_observer(open_map_dialog.run_if(screen_accepts_input()));
     app.add_observer(
         map_hotkeys.run_if(in_state(AppState::StrategicMap).and_then(screen_accepts_input())),
     );
+    app.add_observer(apply_shortcut.run_if(screen_accepts_input()));
 }
 
+/// Run shortcuts in the same order as tile presses. An earlier press can
+/// open a report before a shortcut changes the selection or the camera.
 #[derive(Event)]
-enum OpenMapDialog {
+pub(super) enum MapShortcut {
     Search(MapSearch),
     CivilianRoster,
     ArmyRoster,
     NavyRoster,
-}
-
-fn open_map_dialog(dialog: On<OpenMapDialog>, mut commands: Commands) {
-    match *dialog {
-        OpenMapDialog::Search(search) => search.open(&mut commands),
-        OpenMapDialog::CivilianRoster => spawn_civilian_roster(&mut commands),
-        OpenMapDialog::ArmyRoster => spawn_army_roster(&mut commands),
-        OpenMapDialog::NavyRoster => spawn_navy_roster(&mut commands, NavyRosterKind::Nation),
-    }
+    WakeArmies,
+    WakeCivilians,
+    CenterSelection,
+    CenterHome,
+    CenterTile(TileId),
+    FreeShips,
+    ToggleZoom,
 }
 
 fn map_hotkeys(
     input: On<FocusedInput<KeyboardInput>>,
     windows: Query<(), With<PrimaryWindow>>,
     mut commands: Commands,
-    mut session: ResMut<GameSession>,
-    mut map: MapInteraction,
 ) {
     if !windows.contains(input.focused_entity)
         || input.input.state != ButtonState::Pressed
@@ -56,62 +53,72 @@ fn map_hotkeys(
     let Key::Character(key) = &input.input.logical_key else {
         return;
     };
+    let shortcut = match key.as_str() {
+        "p" | "P" => MapShortcut::Search(MapSearch::Province),
+        "o" | "O" => MapShortcut::Search(MapSearch::SeaZone),
+        "n" | "N" => MapShortcut::WakeArmies,
+        "w" | "W" => MapShortcut::WakeCivilians,
+        "c" | "C" => MapShortcut::CenterSelection,
+        "x" | "X" => MapShortcut::CenterHome,
+        "a" | "A" => MapShortcut::FreeShips,
+        "z" | "Z" => MapShortcut::ToggleZoom,
+        // The second switch in TWorldView::DoKeyEvent only accepts lower case.
+        "t" => MapShortcut::CivilianRoster,
+        "u" => MapShortcut::ArmyRoster,
+        "v" => MapShortcut::NavyRoster,
+        _ => return,
+    };
+    commands.trigger(shortcut);
+}
+
+fn apply_shortcut(
+    shortcut: On<MapShortcut>,
+    mut commands: Commands,
+    mut session: ResMut<GameSession>,
+    mut map: MapInteraction,
+) {
     let nation = session.game.turn().active_nation;
-    match key.as_str() {
-        "p" | "P" => commands.trigger(OpenMapDialog::Search(MapSearch::Province)),
-        "o" | "O" => commands.trigger(OpenMapDialog::Search(MapSearch::SeaZone)),
-        "n" | "N" => {
+    match *shortcut {
+        MapShortcut::Search(search) => search.open(&mut commands),
+        MapShortcut::CivilianRoster => spawn_civilian_roster(&mut commands),
+        MapShortcut::ArmyRoster => spawn_army_roster(&mut commands),
+        MapShortcut::NavyRoster => spawn_navy_roster(&mut commands, NavyRosterKind::Nation),
+        MapShortcut::WakeArmies => {
             session.game.clear_nation_army_action_modes(nation);
             if !map.selection.has_target() {
                 map.cycle_selection(&mut session.game, &mut commands);
             }
         }
-        "w" | "W" => {
+        MapShortcut::WakeCivilians => {
             session.game.clear_nation_civilian_action_modes(nation);
             if !map.selection.has_target() {
                 map.cycle_selection(&mut session.game, &mut commands);
             }
         }
-        "c" | "C" => map.center_selection(&session.game),
-        "x" | "X" => {
+        MapShortcut::CenterTile(tile) => map.center_on(&session.game, tile),
+        MapShortcut::CenterSelection => map.center_selection(&session.game),
+        MapShortcut::CenterHome => {
             if let Some(tile) = session.game.representative_tile_for_nation(nation) {
                 map.center_on(&session.game, tile);
             }
         }
-        "a" | "A" => {
+        MapShortcut::FreeShips => {
             if let Some(focus @ NavyFocus::Force(_)) = map.selection.navy() {
                 let zone = focus.zone(&session.game);
                 map.selection.0 = StrategicSelection::Navy(zone.map(NavyFocus::Zone));
             }
             session.game.free_ships_of(nation);
         }
-        "z" | "Z" => map.view.toggle_zoom(&session.game),
-        // The second switch in TWorldView::DoKeyEvent only accepts lower case.
-        "t" => commands.trigger(OpenMapDialog::CivilianRoster),
-        "u" => commands.trigger(OpenMapDialog::ArmyRoster),
-        "v" => commands.trigger(OpenMapDialog::NavyRoster),
-        _ => {}
+        MapShortcut::ToggleZoom => map.view.toggle_zoom(&session.game),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::MapSelection;
+    use super::super::{MapSelection, tests::key_event};
     use super::*;
     use crate::RetailAssetsResource;
     use crate::ui::{self, test_support, window::ModalWindow};
-
-    fn key_event(window: Entity, key_code: KeyCode, letter: &str) -> FocusedInput<KeyboardInput> {
-        let input = KeyboardInput {
-            key_code,
-            logical_key: Key::Character(letter.into()),
-            state: ButtonState::Pressed,
-            text: Some(letter.into()),
-            repeat: false,
-            window,
-        };
-        FocusedInput::new(window, input, window)
-    }
 
     fn press(app: &mut App, window: Entity, key_code: KeyCode, letter: &str) {
         app.world_mut().trigger(key_event(window, key_code, letter));
@@ -124,7 +131,10 @@ mod tests {
         app.world_mut().spawn(MapSelection::default());
         register(&mut app);
         super::super::map_modals::register(&mut app);
-        let window = app.world_mut().spawn(PrimaryWindow).id();
+        let window = app
+            .world_mut()
+            .spawn((PrimaryWindow, Window::default()))
+            .id();
         app.update();
         Ok((app, window))
     }

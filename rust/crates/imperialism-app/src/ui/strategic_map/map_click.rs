@@ -96,26 +96,26 @@ pub(super) fn on_strategic_map_click(
     mut commands: Commands,
     canvases: Query<Has<OceanMapCanvas>, MapCanvas>,
     session: Res<GameSession>,
-    mut map: MapInteraction,
+    view: Res<StrategicView>,
 ) {
     let Some(action) = map_click(click.button, &keys) else {
         return;
     };
     if click.original_event_target() != click.entity
-        || canvases.get(click.entity).ok() != Some(map.view.is_overview())
+        || canvases.get(click.entity).ok() != Some(view.is_overview())
     {
         return;
     }
     let Some(tile) = click
         .hit
         .position
-        .and_then(|hit| map.view.tile_at(&session.game, hit.truncate()))
+        .and_then(|hit| view.tile_at(&session.game, hit.truncate()))
     else {
         return;
     };
     match action {
         MapClick::Inspect => commands.trigger(super::terrain_help::InspectTile(tile)),
-        MapClick::Center => map.center_on(&session.game, tile),
+        MapClick::Center => commands.trigger(super::map_keys::MapShortcut::CenterTile(tile)),
         MapClick::Normal => commands.trigger(SelectMapTile {
             entity: click.entity,
             tile,
@@ -484,9 +484,16 @@ mod tests {
             .entity_mut(root)
             .insert(MapSelection::default());
         app.insert_resource(StrategicView::Detailed { origin: tile });
+        let window = app
+            .world_mut()
+            .spawn((bevy::window::PrimaryWindow, Window::default()))
+            .id();
         app.update();
         let before = input_ticks(&app, root);
         press_top_left_tile(&mut app, PointerButton::Primary);
+        // W would cycle from no selection to a worker and redirect the click.
+        app.world_mut()
+            .trigger(super::super::tests::key_event(window, KeyCode::KeyW, "w"));
         press_top_left_tile(&mut app, PointerButton::Primary);
         app.update();
         assert_eq!(input_ticks(&app, root), before);
