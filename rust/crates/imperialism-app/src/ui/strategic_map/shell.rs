@@ -8,8 +8,7 @@ use crate::AppState;
 use crate::ui::GameSession;
 use crate::ui::RetailUiAssets;
 use crate::ui::game_shell::{
-    TurnSummaryNotice, bind_game_status_display, bind_management_control,
-    bind_native_game_screen_nav,
+    TurnSummaryNotice, bind_game_status_display, bind_management_control, bind_map_nav,
 };
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
@@ -160,8 +159,10 @@ fn bind_strategic_map(
     map: Res<StrategicMapSession>,
     unit_rows: UnitRowParts,
 ) {
-    bind_native_game_screen_nav(&mut commands, *root, &tree, &assets, AppState::StrategicMap);
-    bind_strategic_map_management_pictures(
+    bind_map_nav(&mut commands, *root, &tree, |i| {
+        assets.get_string(0x2730, i)
+    });
+    bind_map_management_controls(
         &mut commands,
         &mut assets,
         *root,
@@ -173,11 +174,6 @@ fn bind_strategic_map(
         .insert(HoverHelpText(assets.get_string(0x2730, 0x11)))
         .remove::<InteractionDisabled>()
         .observe(on_end_turn.run_if(no_modal.and_then(no_pending_messages)));
-    bind_management_control(
-        &mut commands,
-        tree.find(*root, fourcc!("mmap")),
-        AppState::TechnologyStore,
-    );
     commands
         .entity(tree.find(*root, fourcc!("send")))
         .insert(Visibility::Hidden);
@@ -246,7 +242,7 @@ fn format_version([major, minor, build, revision]: [u16; 4]) -> String {
     }
 }
 
-fn bind_strategic_map_management_pictures(
+fn bind_map_management_controls(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
     root: Entity,
@@ -267,13 +263,11 @@ fn bind_strategic_map_management_pictures(
         } else {
             unvisited
         });
-        let entity = tree.find(toolbar, tag);
-        let idle = assets.picture(idle_id);
-        let active = assets.picture(idle_id.offset(1));
-        commands.entity(entity).insert((
-            ImageNode::new(idle.clone()),
-            RetailPictureSwap { idle, active },
-        ));
+        let control = tree.find(toolbar, tag);
+        bind_management_control(commands, control, screen, |i| assets.get_string(0x2730, i));
+        commands
+            .entity(control)
+            .insert(RetailPictureSwap::consecutive(assets, idle_id));
     }
 }
 

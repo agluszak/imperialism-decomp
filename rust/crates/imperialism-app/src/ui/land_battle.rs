@@ -65,32 +65,6 @@ struct LandBattleRoot;
 #[derive(Component)]
 struct LandBattleEdgeScroll;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum LandBattleStageButton {
-    Done,
-    Retreat,
-}
-
-fn land_battle_stage_button_art(
-    button: LandBattleStageButton,
-    stage: ArmyBattleStage,
-) -> (PictureId, PictureId, u16) {
-    match (button, stage) {
-        (LandBattleStageButton::Done, ArmyBattleStage::Deploying) => {
-            (PictureId::new(0xed4), PictureId::new(0xed5), 0x2e)
-        }
-        (LandBattleStageButton::Retreat, ArmyBattleStage::Deploying) => {
-            (PictureId::new(0xed2), PictureId::new(0xed3), 0x2f)
-        }
-        (LandBattleStageButton::Done, ArmyBattleStage::Live) => {
-            (PictureId::new(0xece), PictureId::new(0xecf), 0x22)
-        }
-        (LandBattleStageButton::Retreat, ArmyBattleStage::Live) => {
-            (PictureId::new(0xed0), PictureId::new(0xed1), 0x23)
-        }
-    }
-}
-
 #[derive(Component)]
 struct LandBattleView {
     help: Entity,
@@ -308,8 +282,6 @@ fn bind_land_battle(
         [
             (fourcc!("help"), assets.ui_string(0x273d, 0x20)),
             (fourcc!("targ"), assets.ui_string(0x273d, 0x21)),
-            (fourcc!("done"), assets.ui_string(0x273d, 0x22)),
-            (fourcc!("retr"), assets.ui_string(0x273d, 0x23)),
             (fourcc!("auto"), assets.ui_string(0x273d, 0x24)),
             (fourcc!("DLOG"), String::new()),
         ],
@@ -599,11 +571,12 @@ fn synchronize_land_battle_visuals(
     };
     commands.entity(field).insert(visuals);
     if battle.stage() == ArmyBattleStage::Deploying {
-        let (root, _) = spawn_modal_window(&mut commands, generated::tactical_3865());
-        commands.entity(root).insert((
+        spawn_modal_window(
+            &mut commands,
+            generated::tactical_3865(),
             deployment::DeploymentChoice,
-            DespawnOnExit(AppState::LandBattle),
-        ));
+            AppState::LandBattle,
+        );
     }
 }
 
@@ -703,8 +676,6 @@ fn project_land_battle_toolbar(
     field: Single<(Ref<LandBattleVisuals>, &mut HoverHelpText), With<LandBattlefield>>,
     mut visibilities: Query<&mut Visibility>,
     mut images: Query<&mut ImageNode>,
-    mut swaps: Query<&mut RetailPictureSwap>,
-    mut helps: Query<&mut HoverHelpText, Without<LandBattlefield>>,
     mut assets: RetailUiAssets,
 ) {
     let (visuals, mut field_help) = field.into_inner();
@@ -753,23 +724,15 @@ fn project_land_battle_toolbar(
     if !stage_changed {
         return;
     }
-    for (entity, button) in [
-        (view.done, LandBattleStageButton::Done),
-        (view.retreat, LandBattleStageButton::Retreat),
-    ] {
-        let (idle_id, active_id, help_index) = land_battle_stage_button_art(button, stage);
-        let idle = assets.picture(idle_id);
-        let active = assets.picture(active_id);
-        if let Ok(mut image) = images.get_mut(entity) {
-            image.image = idle.clone();
-        }
-        if let Ok(mut swap) = swaps.get_mut(entity) {
-            swap.idle = idle;
-            swap.active = active;
-        }
-        if let Ok(mut help) = helps.get_mut(entity) {
-            help.0 = assets.ui_string(0x273d, help_index);
-        }
+    let buttons = match stage {
+        ArmyBattleStage::Deploying => [(view.done, 0xed4, 0x2e), (view.retreat, 0xed2, 0x2f)],
+        ArmyBattleStage::Live => [(view.done, 0xece, 0x22), (view.retreat, 0xed0, 0x23)],
+    };
+    for (entity, picture, help_index) in buttons {
+        commands.entity(entity).insert((
+            RetailPictureSwap::consecutive(&mut assets, PictureId::new(picture)),
+            HoverHelpText(assets.ui_string(0x273d, help_index)),
+        ));
     }
 }
 

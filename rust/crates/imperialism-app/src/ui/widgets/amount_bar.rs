@@ -2,7 +2,7 @@
 //!
 //! Screens own interaction and presentation via retained child entity handles.
 
-use crate::ui::retail::retail_background_color;
+use crate::ui::retail::{absolute_bounds, retail_background_color};
 use bevy::prelude::*;
 
 pub const INDUSTRY_AMOUNT_BAR: AmountBarGeometry = AmountBarGeometry {
@@ -33,12 +33,12 @@ pub fn retail_production_amount_bar() -> impl Scene {
         AmountBarParts { fill: #Fill, limit: #Limit }
         Children [
             #Fill
-            Node { position_type: PositionType::Absolute, left: px(0), top: px(1), width: px(0), height: px(4) }
+            @absolute_bounds(0, 1, 0, 4)
             @retail_background_color(INDUSTRY_BAR_FILL)
             Pickable::IGNORE
             --
             #Limit
-            Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(1), height: px(5) }
+            @absolute_bounds(0, 0, 1, 5)
             @retail_background_color(0)
             Pickable::IGNORE
         ]
@@ -58,7 +58,7 @@ pub fn retail_trade_amount_bar() -> impl Scene {
             Pickable::IGNORE
             --
             #Offer
-            Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(0), height: px(5) }
+            @absolute_bounds(0, 0, 0, 5)
             @retail_background_color(TRADE_BAR_FILL)
             Visibility::Hidden
             Pickable::IGNORE

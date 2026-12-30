@@ -3,13 +3,96 @@
 //! Triangular acceptance happens in the picking pipeline so rejected clicks fall through.
 //! Valid corners use stock [`Button`] release activation like other controls.
 
+use super::set_control_visible;
+use crate::ui::retail::RetailTree;
+use crate::ui::window::window_control_accepts_input;
 use bevy::picking::PickingSystems;
 use bevy::picking::backend::{HitData, PointerHits};
 use bevy::prelude::*;
 use bevy::ui::ComputedNode;
 use bevy::ui::InteractionDisabled;
 use bevy::ui::picking_backend::ui_picking;
-use bevy::ui_widgets::Button;
+use bevy::ui_widgets::{Activate, Button};
+use imperialism_formats::fourcc;
+
+/// The row entities already live in the recovered panels' Children, in order.
+/// Only the current page needs to outlive binding.
+#[derive(Component, Default)]
+pub(in crate::ui) struct PageIndex(pub(in crate::ui) usize);
+
+/// A fixed list or a two-sided spread. Rows are positioned in their page
+/// slots once, then only the outgoing and incoming rows change visibility.
+pub(in crate::ui) fn bind_paged_rows<const N: usize>(
+    commands: &mut Commands,
+    root: Entity,
+    panels: [Entity; N],
+    per_page: usize,
+) {
+    // Defer until the preceding row spawns have populated Children.
+    commands.run_system_cached_with(bind_corners::<N>, (root, panels, per_page));
+}
+
+fn bind_corners<const N: usize>(
+    In((root, panels, per_page)): In<(Entity, [Entity; N], usize)>,
+    tree: RetailTree,
+    mut commands: Commands,
+) {
+    let view = tree.view(root);
+    let previous = view.find(fourcc!("lcor"));
+    let next = view.find(fourcc!("rcor"));
+    let mut last = 0;
+    for panel in panels {
+        if let Ok(rows) = tree.children.get(panel) {
+            last = last.max(rows.len().saturating_sub(1) / per_page);
+            for row in rows.iter().skip(per_page) {
+                commands.entity(row).insert(Visibility::Hidden);
+            }
+        }
+    }
+    let show_corners = move |commands: &mut Commands, page: usize| {
+        set_control_visible(commands, previous, page > 0);
+        set_control_visible(commands, next, page < last);
+    };
+    commands.entity(root).insert(PageIndex::default());
+    show_corners(&mut commands, 0);
+    for (button, step) in [(previous, -1), (next, 1)] {
+        let turn = move |_: On<Activate>,
+                         mut books: Query<&mut PageIndex>,
+                         children: Query<&Children>,
+                         mut visibility: Query<&mut Visibility>,
+                         mut commands: Commands| {
+            let Ok(mut page) = books.get_mut(root) else {
+                return;
+            };
+            let target = page.0.saturating_add_signed(step).min(last);
+            if target == page.0 {
+                return;
+            }
+            for panel in panels {
+                let Ok(rows) = children.get(panel) else {
+                    continue;
+                };
+                for (index, state) in [
+                    (page.0, Visibility::Hidden),
+                    (target, Visibility::Inherited),
+                ] {
+                    if let Some(chunk) = rows.chunks(per_page).nth(index) {
+                        for &row in chunk {
+                            *visibility.get_mut(row).expect("page row has visibility") = state;
+                        }
+                    }
+                }
+            }
+            page.0 = target;
+            show_corners(&mut commands, target);
+        };
+        // Some scenes supply a TPageCorner or a picture swap, others just artwork.
+        commands
+            .entity(button)
+            .insert(Button)
+            .observe(turn.run_if(window_control_accepts_input(root, button)));
+    }
+}
 
 fn page_corner_pickable() -> Pickable {
     Pickable {

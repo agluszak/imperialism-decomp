@@ -1,6 +1,6 @@
 use super::RetailUiAssets;
-use super::retail::RetailTree;
 use super::retail::raster::{IndexedRasterExt, draw_map_image, indexed_picture};
+use super::retail::{RetailTree, absolute_node};
 use super::session::GameSession;
 use crate::{AppState, RetailAssetsResource};
 use bevy::ecs::{schedule::ScheduleConfigs, system::ScheduleSystem};
@@ -173,14 +173,7 @@ fn map_inputs_changed(
 fn bind_strategic_selection(commands: &mut Commands, map: Entity, assets: &mut RetailUiAssets) {
     let image = assets.add_image(empty_selection().to_keyed_image(assets.default_dib_palette(), 0));
     commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0),
-            top: px(0),
-            width: px(VIEWPORT_WIDTH),
-            height: px(VIEWPORT_HEIGHT),
-            ..default()
-        },
+        absolute_node(0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT),
         ImageNode::new(image),
         ZIndex(3),
         Pickable::IGNORE,

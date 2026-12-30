@@ -70,12 +70,12 @@ pub(super) fn bind_added_civilian_ledgers(
             }
             // TMiniCivView selects the tile. Resolve its current stack on activation.
             commands.entity(row).insert(Button).observe(
-                move |event: On<Activate>,
-                      enabled: EnabledControls,
-                      mut map: ResMut<StrategicMapSession>,
-                      mut session: ResMut<GameSession>,
-                      mut commands: Commands,
-                      mut audio: RetailAudioAssets| {
+                (move |event: On<Activate>,
+                       enabled: EnabledControls,
+                       mut map: ResMut<StrategicMapSession>,
+                       mut session: ResMut<GameSession>,
+                       mut commands: Commands,
+                       mut audio: RetailAudioAssets| {
                     if !enabled.contains(event.entity) {
                         return;
                     }
@@ -89,10 +89,11 @@ pub(super) fn bind_added_civilian_ledgers(
                         audio.play(&mut commands, SoundId::new(0x2338));
                     }
                     commands.entity(root).try_despawn();
-                },
+                })
+                .run_if(crate::ui::window::window_control_accepts_input(root, row)),
             );
         }
-        roster.bind(&mut commands, root, &tree);
+        roster.bind(&mut commands, root);
     }
 }
 
@@ -431,12 +432,11 @@ mod tests {
             app.world_mut().flush();
             app.update();
             let world = app.world_mut();
-            let (root, pages) = world
-                .query_filtered::<(Entity, &PagedRows), With<CivilianLedger>>()
-                .single(world)
-                .unwrap();
-            assert_eq!(pages.rows.len(), 4);
-            let row = pages.rows[row_index];
+            let [root, panel, _] = roster_controls(world);
+            assert!(world.get::<CivilianLedger>(root).is_some());
+            let rows = world.get::<Children>(panel).unwrap();
+            assert_eq!(rows.len(), 4);
+            let row = rows[row_index];
             let children = world.get::<Children>(row).unwrap();
             assert!(
                 children

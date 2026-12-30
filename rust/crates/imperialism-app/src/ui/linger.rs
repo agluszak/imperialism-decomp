@@ -1,5 +1,6 @@
 use super::generated;
-use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
+use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets, absolute_node};
+use super::widgets::set_control_visible;
 use super::window::{bind_dialog_choice, bind_modal_keys, queue_screen_menu, spawn_modal_window};
 use crate::AppState;
 use bevy::prelude::*;
@@ -48,8 +49,8 @@ pub(super) enum MinisterHeading {
 
 pub struct LingerControls {
     pub(super) dialog: Entity,
-    pub title: Entity,
-    pub body: Entity,
+    title: Entity,
+    body: Entity,
     pub okay: Entity,
     pub cancel: Entity,
     pub coat: Entity,
@@ -57,11 +58,7 @@ pub struct LingerControls {
 
 /// A screen notice cannot open on top of another dialog in the same flush.
 pub(super) fn queue_screen_notice(commands: &mut Commands, extra: impl Bundle, screen: AppState) {
-    queue_screen_menu(
-        commands,
-        generated::linger_2020(),
-        (extra, DespawnOnExit(screen)),
-    );
+    queue_screen_menu(commands, generated::linger_2020(), extra, screen);
 }
 
 pub fn spawn_linger_dialog(
@@ -69,11 +66,7 @@ pub fn spawn_linger_dialog(
     extra: impl Bundle,
     screen: AppState,
 ) -> Entity {
-    let (modal, _window) = spawn_modal_window(commands, generated::linger_2020());
-    commands
-        .entity(modal)
-        .insert((extra, DespawnOnExit(screen)));
-    modal
+    spawn_modal_window(commands, generated::linger_2020(), extra, screen)
 }
 
 pub fn bind_linger_dialog(
@@ -191,11 +184,8 @@ impl LingerControls {
         body: impl AsRef<str>,
     ) {
         self.set_body(commands, assets, body);
-        commands.entity(self.okay).remove::<InteractionDisabled>();
         // The recovered cancel button has no action on a one-button notice.
-        commands
-            .entity(self.cancel)
-            .insert((Visibility::Hidden, InteractionDisabled));
+        set_control_visible(commands, self.cancel, false);
     }
 
     /// Confirmations allow both the default action and an explicit cancellation.
@@ -206,20 +196,12 @@ impl LingerControls {
         body: impl AsRef<str>,
     ) {
         self.set_body(commands, assets, body);
-        commands.entity(self.okay).remove::<InteractionDisabled>();
-        commands
-            .entity(self.cancel)
-            .insert(Visibility::Inherited)
-            .remove::<InteractionDisabled>();
+        set_control_visible(commands, self.cancel, true);
     }
 
-    pub fn set_body(
-        &self,
-        commands: &mut Commands,
-        assets: &RetailTextAssets,
-        text: impl AsRef<str>,
-    ) {
+    fn set_body(&self, commands: &mut Commands, assets: &RetailTextAssets, text: impl AsRef<str>) {
         insert_linger_text(commands, assets, self.body, text.as_ref(), 0);
+        commands.entity(self.okay).remove::<InteractionDisabled>();
     }
 
     pub fn set_title(
@@ -320,14 +302,7 @@ fn spawn_message_scrollbar(
     let height = bounds.height();
     let bar = commands
         .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(bounds.min.x),
-                top: px(bounds.min.y),
-                width: px(bounds.width()),
-                height: px(height),
-                ..default()
-            },
+            absolute_node(bounds.min.x, bounds.min.y, bounds.width(), height),
             ImageNode::new(strip.clone()).with_rect(Rect::new(0.0, 0.0, 25.0, 300.0)),
             ChildOf(parent),
         ))
@@ -353,14 +328,7 @@ fn spawn_message_scrollbar(
     for (id, top, delta) in [(0xbbb, 0.0, -12.0), (0xbbc, height - 18.0, 12.0)] {
         commands
             .spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(3),
-                    top: px(top),
-                    width: px(18),
-                    height: px(18),
-                    ..default()
-                },
+                absolute_node(3, top, 18, 18),
                 Button,
                 ImageNode::new(assets.picture(PictureId::new(id))),
                 ChildOf(bar),

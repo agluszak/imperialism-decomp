@@ -44,7 +44,6 @@ const SLOT_TAGS: [FourCc; NUMBERED_SAVE_SLOT_COUNT as usize] = [
     fourcc!("slt7"),
 ];
 const LOAD_OKAY_IDLE_PICTURE: PictureId = PictureId::new(4524);
-const LOAD_OKAY_ACTIVE_PICTURE: PictureId = PictureId::new(4525);
 const EMPTY_SLOT_STRING_GROUP: u16 = 0x2737;
 const EMPTY_SLOT_STRING_INDEX: u16 = 0xd;
 const DIFFICULTY_STRING_GROUP: u16 = 0x2737;
@@ -209,7 +208,12 @@ fn bind_load_save(
                 .each_ref()
                 .map(|header| header.as_ref().map(|slot| slot.label.as_str())),
         );
-        apply_load_okay_pictures(&mut commands, &mut assets, controls.okay);
+        commands
+            .entity(controls.okay)
+            .insert(RetailPictureSwap::consecutive(
+                &mut assets,
+                LOAD_OKAY_IDLE_PICTURE,
+            ));
         commands.entity(*root).insert(LoadSelection {
             listing,
             selected: None,
@@ -495,18 +499,6 @@ fn populate_slots(
     }
 }
 
-fn apply_load_okay_pictures(commands: &mut Commands, assets: &mut RetailUiAssets, okay: Entity) {
-    let idle = assets.picture(LOAD_OKAY_IDLE_PICTURE);
-    let active = assets.picture(LOAD_OKAY_ACTIVE_PICTURE);
-    commands.entity(okay).insert((
-        RetailPictureSwap {
-            idle: idle.clone(),
-            active,
-        },
-        ImageNode::new(idle),
-    ));
-}
-
 fn satellite_preview(
     owners: impl Fn(TileId) -> Option<TileOwnerTag>,
     selected_nation: NationId,
@@ -682,6 +674,7 @@ mod tests {
     use crate::ui::retail::RetailTag;
     use crate::ui::test_support::beginning_of_game;
     use crate::ui::window::ModalWindow;
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::input::keyboard::Key;
     use imperialism_core::PhaseCode;
     use imperialism_formats::{HelpIndex, load_game_from_bytes, peek_save_header};
@@ -971,6 +964,22 @@ mod tests {
         app.insert_resource(SaveDirectory(directory.path().to_owned()))
             .add_plugins(LoadSavePlugin);
         app.update();
+        // The shared scene starts with Save artwork. Loading replaces both frames.
+        let okay = tagged(&mut app, fourcc!("okay"));
+        let [idle, pressed] = app
+            .world_mut()
+            .run_system_once(|mut assets: RetailUiAssets| {
+                [4524, 4525].map(|id| assets.picture(PictureId::new(id)))
+            })
+            .unwrap();
+        assert_eq!(app.world().get::<ImageNode>(okay).unwrap().image, idle);
+        app.world_mut().entity_mut(okay).insert(bevy::ui::Pressed);
+        assert_eq!(app.world().get::<ImageNode>(okay).unwrap().image, pressed);
+        app.world_mut()
+            .entity_mut(okay)
+            .remove::<bevy::ui::Pressed>();
+        assert_eq!(app.world().get::<ImageNode>(okay).unwrap().image, idle);
+
         let slot = tagged(&mut app, fourcc!("slt0"));
         let auto = tagged(&mut app, fourcc!("otto"));
         let assets = app.world().resource::<RetailAssetsResource>();

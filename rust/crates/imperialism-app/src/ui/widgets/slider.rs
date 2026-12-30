@@ -1,7 +1,7 @@
 //! Recovered `TTwoPicSlider` over stock `Slider` (`height - 12` track + zero strip).
 
 use crate::RetailAssetsResource;
-use crate::ui::retail::{load_template_picture, retail_text_shadow, retail_text_style};
+use crate::ui::retail::{retail_picture, retail_text_shadow, retail_text_style};
 use bevy::ecs::template::TemplateContext;
 use bevy::picking::events::PointerPress;
 use bevy::prelude::*;
@@ -9,7 +9,6 @@ use bevy::ui::UiSystems;
 use bevy::ui_widgets::{
     Slider, SliderOrientation, SliderPrecision, SliderRange, SliderValue, TrackClick, ValueChange,
 };
-use imperialism_formats::PictureId;
 
 pub const TWO_PIC_SLIDER_SPLIT_PAD: i16 = 0x0c;
 
@@ -35,9 +34,7 @@ pub fn retail_two_pic_slider(
     bsn! {
         Pickable::IGNORE
         RetailTwoPicSliderParts { input: #Input, lower: #Lower, off: #Off }
-        template(move |context| {
-            Ok(ImageNode::new(load_template_picture(context, PictureId::new(picture_base))?))
-        })
+        @retail_picture(picture_base)
         Children [
             #Input
             Node { position_type: PositionType::Absolute, left: px(0), top: px(0), right: px(0), bottom: px(TWO_PIC_SLIDER_SPLIT_PAD as f32) }
@@ -52,9 +49,7 @@ pub fn retail_two_pic_slider(
             --
             #Lower
             Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: percent(100), height: px(0), overflow: Overflow::clip() }
-            template(move |context| {
-                Ok(ImageNode::new(load_template_picture(context, PictureId::new(picture_base + 1))?))
-            })
+            @retail_picture(picture_base + 1)
             Pickable::IGNORE
             --
             #Off
