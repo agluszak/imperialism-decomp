@@ -17,18 +17,45 @@ use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::resources::ShipTypeRetailResources;
 use crate::ui::retail::{RetailTextAssets, RetailTree, absolute_node as rect};
+use crate::ui::session::{ScreenAction, enqueue_screen_action};
 use crate::ui::widgets::{EnabledControls, bind_paged_rows};
-use crate::ui::window::{DialogChoice, bind_modal_keys, dismiss_on_activate, spawn_modal_window};
+use crate::ui::window::{
+    DialogChoice, bind_dialog_choice, bind_modal_keys, spawn_modal_window,
+    window_control_accepts_input,
+};
 use crate::ui::{RetailUiAssets, format_currency};
+use bevy::ecs::system::IntoObserverSystem;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::{Activate, Button};
+#[cfg(test)]
+use bevy::ui_widgets::Activate;
+use bevy::ui_widgets::Button;
 use enum_map::Enum;
 use imperialism_core::*;
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId, fourcc};
 
 #[derive(Component)]
 struct MapModal;
+
+// A page turn hides the row immediately, before Bevy propagates visibility
+// to its children. Recheck both when applying queued actions in command order.
+fn bind_roster_action<M: 'static>(
+    commands: &mut Commands,
+    root: Entity,
+    row: Entity,
+    button: Entity,
+    action: impl IntoObserverSystem<ScreenAction, M>,
+) {
+    let accepts = move || {
+        window_control_accepts_input(root, row)
+            .and_then(move |controls: EnabledControls| button == row || controls.contains(button))
+    };
+    commands
+        .entity(button)
+        .insert(Button)
+        .observe(enqueue_screen_action.run_if(accepts()))
+        .observe(action.run_if(accepts()));
+}
 
 const ROSTER_ROW_WIDTH: f32 = 229.0;
 const COLUMNS_PER_PAGE: usize = 2;
@@ -199,7 +226,7 @@ fn bind_added_map_modals(
         }
         for tag in [fourcc!("okay"), fourcc!("end ")] {
             if let Some(entity) = tree.try_find(root, tag) {
-                dismiss_on_activate(&mut commands, entity, root);
+                bind_dialog_choice(&mut commands, entity, root);
                 bind_modal_keys(&mut commands, root, Some(entity), None);
                 break;
             }
@@ -310,7 +337,7 @@ fn bind_engineer_dialog(
                 ChildOf(dialog),
             ))
             .observe(
-                move |_: On<Activate>,
+                move |_: On<DialogChoice>,
                       mut map: MapInteraction,
                       mut session: ResMut<GameSession>,
                       mut commands: Commands,
@@ -343,7 +370,7 @@ fn bind_engineer_dialog(
                 },
             )
             .id();
-        dismiss_on_activate(commands, option_button, root);
+        bind_dialog_choice(commands, option_button, root);
         let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(10, -2));
         commands.spawn((
             ChildOf(dialog),
@@ -383,7 +410,7 @@ fn bind_engineer_dialog(
             ChildOf(dialog),
         ))
         .id();
-    dismiss_on_activate(commands, cancel, root);
+    bind_dialog_choice(commands, cancel, root);
     bind_modal_keys(commands, root, Some(cancel), Some(cancel));
     // TViewMgr::MakeEngineeringDialog calls GetTopLeftFor after StuffValues
     // sizes both frames, centering the menu on the strategic map.
@@ -745,7 +772,7 @@ fn bind_added_army_reports(
             3,
         );
         let cancel = view.find(fourcc!("canc"));
-        dismiss_on_activate(&mut commands, cancel, root);
+        bind_dialog_choice(&mut commands, cancel, root);
         bind_modal_keys(&mut commands, root, None, Some(cancel));
     }
 }
@@ -825,7 +852,7 @@ fn bind_friendly_fleet_report(
     let cancel = view.find(fourcc!("canc"));
     let force = report.force;
     commands.entity(cancel).observe(
-        move |_: On<Activate>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
+        move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
             let zone = NavyFocus::Force(force).zone(&session.game);
             session.game.cancel_task_force(force);
             map.select(
@@ -834,7 +861,7 @@ fn bind_friendly_fleet_report(
             );
         },
     );
-    dismiss_on_activate(commands, cancel, root);
+    bind_dialog_choice(commands, cancel, root);
     bind_modal_keys(commands, root, None, Some(cancel));
 }
 
@@ -950,6 +977,51 @@ fn roster_controls(world: &mut World) -> [Entity; 3] {
             ]
         })
         .unwrap()
+}
+
+#[test]
+fn roster_action_requires_a_live_row_and_button() {
+    use crate::ui::{UiWindowPlugin, test_support, window::ModalWindow};
+
+    #[derive(Resource, Default)]
+    struct Actions(u32);
+
+    let mut app = test_support::scene_app();
+    app.add_plugins(UiWindowPlugin)
+        .init_resource::<NextState<AppState>>()
+        .init_resource::<Actions>();
+    let world = app.world_mut();
+    let root = world.spawn(ModalWindow).id();
+    let row = world.spawn((Node::default(), ChildOf(root))).id();
+    let button = world.spawn((Node::default(), ChildOf(row))).id();
+    bind_roster_action(
+        &mut world.commands(),
+        root,
+        row,
+        button,
+        |_: On<ScreenAction>, mut actions: ResMut<Actions>| actions.0 += 1,
+    );
+    app.update();
+
+    let world = app.world_mut();
+    let press = |world: &mut World| {
+        world.trigger(Activate { entity: button });
+        world.flush();
+        world.resource::<Actions>().0
+    };
+    for target in [button, row] {
+        world.entity_mut(target).insert(InteractionDisabled);
+        assert_eq!(press(world), 0);
+        world.entity_mut(target).remove::<InteractionDisabled>();
+    }
+    let cover = world.spawn(ModalWindow).id();
+    assert_eq!(press(world), 0);
+    world.despawn(cover);
+    assert_eq!(press(world), 1);
+    world
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::City);
+    assert_eq!(press(world), 1);
 }
 
 #[cfg(test)]

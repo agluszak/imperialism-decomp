@@ -146,21 +146,18 @@ pub(super) fn bind_added_army_rosters(
         for row in model.units {
             let province = row.province;
             let parent = roster.spawn_row_container(&mut commands);
-            commands.entity(parent).insert(Button).observe(
-                (move |event: On<Activate>,
-                       enabled: EnabledControls,
-                       mut map: MapInteraction,
-                       mut session: ResMut<GameSession>,
-                       mut commands: Commands| {
-                    if !enabled.contains(event.entity) {
-                        return;
-                    }
+            bind_roster_action(
+                &mut commands,
+                root,
+                parent,
+                parent,
+                move |_: On<ScreenAction>,
+                      mut map: MapInteraction,
+                      mut session: ResMut<GameSession>,
+                      mut commands: Commands| {
                     map.select_army(&mut session.game, province);
                     commands.entity(root).try_despawn();
-                })
-                .run_if(crate::ui::window::window_control_accepts_input(
-                    root, parent,
-                )),
+                },
             );
             commands.spawn((
                 ChildOf(parent),
@@ -179,6 +176,7 @@ pub(super) fn bind_added_army_rosters(
             if let Some(cost) = row.upgrade {
                 garrison::spawn_upgrade(
                     &mut commands,
+                    root,
                     parent,
                     &mut assets,
                     row.unit,
@@ -245,15 +243,15 @@ fn bind_mini_ship(
     width: &impl Fn(char) -> f32,
 ) {
     let ship = row.ship;
-    commands.entity(parent).insert(Button).observe(
-        (move |event: On<Activate>,
-               enabled: EnabledControls,
-               mut map: MapInteraction,
-               mut session: ResMut<GameSession>,
-               mut commands: Commands| {
-            if !enabled.contains(event.entity) {
-                return;
-            }
+    bind_roster_action(
+        commands,
+        root,
+        parent,
+        parent,
+        move |_: On<ScreenAction>,
+              mut map: MapInteraction,
+              mut session: ResMut<GameSession>,
+              mut commands: Commands| {
             let game = &mut session.game;
             // The order badge is a snapshot. A ship can leave its force while
             // this book is open, so resolve its current orders on activation.
@@ -268,10 +266,7 @@ fn bind_mini_ship(
                 None => {}
             }
             commands.entity(root).try_despawn();
-        })
-        .run_if(crate::ui::window::window_control_accepts_input(
-            root, parent,
-        )),
+        },
     );
     let name = format!(
         "{}{}",
@@ -323,23 +318,18 @@ fn bind_ship(
         .spawn((
             ChildOf(parent),
             rect(0, 0, 80, 45),
-            Button,
             ImageNode::new(assets.keyed_picture(SHIP_ROSTER_ATLAS, 0x10)),
         ))
-        .observe(
-            (move |event: On<Activate>,
-                   enabled: EnabledControls,
-                   mut session: ResMut<GameSession>| {
-                if !enabled.contains(event.entity) {
-                    return;
-                }
-                session.game.toggle_task_force_ship(force, ship);
-            })
-            .run_if(crate::ui::window::window_control_accepts_input(
-                root, parent,
-            )),
-        )
         .id();
+    bind_roster_action(
+        commands,
+        root,
+        parent,
+        portrait,
+        move |_: On<ScreenAction>, mut session: ResMut<GameSession>| {
+            session.game.toggle_task_force_ship(force, ship);
+        },
+    );
     if let Some(admiral) = row.admiral {
         commands.spawn((
             ChildOf(parent),
@@ -361,28 +351,23 @@ fn bind_ship(
         ))
         .id();
     // TShipLine::InstallViews places the click zone partly over the portrait.
-    commands
+    let rename = commands
         .spawn((
             ChildOf(parent),
             rect(64, 0, 128, 24),
             crate::ui::retail::RetailTag(fourcc!("name")),
-            Button,
             HoverHelpText(assets.get_string(0x2746, 4)),
         ))
-        .observe(
-            (move |event: On<Activate>, enabled: EnabledControls, mut commands: Commands| {
-                if !enabled.contains(event.entity) {
-                    return;
-                }
-                garrison::spawn_rename_prompt(
-                    &mut commands,
-                    garrison::NameTarget::Ship(force, ship),
-                );
-            })
-            .run_if(crate::ui::window::window_control_accepts_input(
-                root, parent,
-            )),
-        );
+        .id();
+    bind_roster_action(
+        commands,
+        root,
+        parent,
+        rename,
+        move |_: On<ScreenAction>, mut commands: Commands| {
+            garrison::spawn_rename_prompt(&mut commands, garrison::NameTarget::Ship(force, ship));
+        },
+    );
     commands.entity(parent).insert(ShipLine {
         force,
         ship,
@@ -776,7 +761,25 @@ mod tests {
         );
         let last = rows[34];
         assert_eq!(world.get::<Visibility>(last), Some(&Visibility::Hidden));
-        activate(&mut app, next);
+        let first = rows[0];
+        let stale = world
+            .run_system_once(move |tree: RetailTree| tree.find(first, fourcc!("upgr")))
+            .unwrap();
+        world.trigger(Activate { entity: next });
+        world.flush();
+        assert_eq!(world.get::<Visibility>(first), Some(&Visibility::Hidden));
+        // Child visibility has not propagated yet. An old activation must
+        // neither upgrade a hidden unit nor open the insufficient fuel prompt.
+        assert!(world.get::<InheritedVisibility>(stale).unwrap().get());
+        world.trigger(Activate { entity: stale });
+        world.flush();
+        assert!(
+            !world
+                .query::<&RetailScene>()
+                .iter(world)
+                .any(|scene| scene.0.ends_with(":2020"))
+        );
+        app.update();
         let upgrade = app
             .world_mut()
             .run_system_once(move |tree: RetailTree| tree.find(last, fourcc!("upgr")))
