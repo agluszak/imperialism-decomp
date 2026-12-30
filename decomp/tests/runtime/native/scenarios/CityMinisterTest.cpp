@@ -126,6 +126,26 @@ protected:
       RT_REQUIRE_EQ(upgraded - 3, town.resourceYieldByType[kResourceCotton]);
     }
 
+    {
+      // The AI values fish toward a two-unit food shortage. A city at the
+      // proposed site raises that contribution from two to three.
+      TGreatPower* owner = g_apNationStates[5];
+      TCityInteriorMinister* minister = owner->interiorMinister;
+      short site = g_pGlobalMapState->cityScoreTable[4].cityTileIndex;
+      RT_REQUIRE(site >= 0);
+      TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[site];
+      tile.ownerNationTag = 5;
+      tile.developmentClassNibbles = 0;
+      tile.resourceTypeByEdge[1] = kResourceKindNone;
+      owner->needCurrentByType[kResourceFish] = 0;
+      owner->needCurrentByType[kResourceLivestock] =
+          owner->city->GetUnmetNeeds()[kResourceLivestock] - 2;
+      tile.resourceTypeByEdge[0] = kResourceGems;
+      short withGems = minister->EvaluateResources(site);
+      tile.resourceTypeByEdge[0] = kResourceFish;
+      RT_REQUIRE_EQ(withGems + 3, minister->EvaluateResources(site));
+    }
+
     RT_PASS();
     RT_END();
   }

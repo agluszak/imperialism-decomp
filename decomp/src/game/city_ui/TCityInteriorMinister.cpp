@@ -1797,11 +1797,11 @@ short TCityInteriorMinister::EvaluateResources(short tileIndex) {
                                 greatPower->needCurrentByType[kResourceLivestock] -
                                 greatPower->needCurrentByType[kResourceFish]);
   if (shortage > 0) {
-    score = static_cast<short>(score + (candidateTown->resourceYieldByType[kResourceLivestock] +
-                                        candidateTown->resourceYieldByType[kResourceGems]) *
+    score = static_cast<short>(score + (candidateTown->resourceYieldByType[kResourceFish] +
+                                        candidateTown->resourceYieldByType[kResourceLivestock]) *
                                            shortage);
   }
-  if (candidateTown->transportLinked) {
+  if (candidateTown->hasAdjacentCity) {
     score = static_cast<short>((score * 3) / 2);
   }
   candidateTown->Free();
