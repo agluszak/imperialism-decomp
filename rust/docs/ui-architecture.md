@@ -78,17 +78,26 @@ these are behavior, not reasons to introduce a general widget framework.
 Passive visual children should not acquire mirror components and their own
 projection systems.
 
+For a fixed list or a two-sided report, attach the rows to their panels
+in display order and call `bind_paged_rows` after spawning them. It reads
+`Children` once the rows exist, derives the last page from the longer side,
+and changes visibility only on outgoing and incoming rows. A panel must
+contain only rows. The deal book builds a new spread on a tab switch and
+owns its page state separately.
+
 Locally shown children use `Visibility::Inherited` so hiding a container
 also hides its controls. A picture button whose idle artwork is blank keeps
 its hit target visible and changes only the image alpha on press. Test this
 with pointer events through Bevy layout and picking, including release and
-disabled behavior.
+disabled behavior. When replacing a two-picture button's artwork, insert
+`RetailPictureSwap` and let its observer choose the frame from the button's
+current pressed and checked state.
 
 Keyboard shortcuts and held arrows can bypass Bevy picking. Use
 `EnabledControls` to check local visibility, inherited visibility and
 `InteractionDisabled`. Screen actions also use `screen_control_accepts_input`
-to respect open modals and pending transitions. The modal's own shortcuts
-must remain active while the screen underneath is blocked.
+to respect open modals and pending transitions. Use `window_control_accepts_input`
+for controls inside a modal so only the foreground window accepts input.
 
 ## Strategic map orders
 
