@@ -17,11 +17,10 @@ use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::resources::ShipTypeRetailResources;
 use crate::ui::retail::{RetailTextAssets, RetailTree, absolute_node as rect};
-use crate::ui::session::{ScreenAction, enqueue_screen_action};
+use crate::ui::session::{ScreenAction, bind_control_action};
 use crate::ui::widgets::{EnabledControls, bind_paged_rows};
 use crate::ui::window::{
-    DialogChoice, bind_dialog_choice, bind_modal_keys, spawn_modal_window,
-    window_control_accepts_input,
+    DialogChoice, bind_dialog_choice, bind_modal_keys, spawn_modal_window, window_action_scope,
 };
 use crate::ui::{RetailUiAssets, format_currency};
 use bevy::ecs::system::IntoObserverSystem;
@@ -43,15 +42,16 @@ fn bind_roster_action<M: 'static>(
     button: Entity,
     action: impl IntoObserverSystem<ScreenAction, M>,
 ) {
-    let accepts = move || {
-        window_control_accepts_input(root, row)
-            .and_then(move |controls: EnabledControls| button == row || controls.contains(button))
-    };
-    commands
-        .entity(button)
-        .insert(Button)
-        .observe(enqueue_screen_action.run_if(accepts()))
-        .observe(action.run_if(accepts()));
+    commands.entity(button).insert(Button);
+    bind_control_action(
+        commands,
+        button,
+        || {
+            window_action_scope(root)
+                .and_then(move |controls: EnabledControls| button == row || controls.contains(row))
+        },
+        action,
+    );
 }
 
 const ROSTER_ROW_WIDTH: f32 = 229.0;

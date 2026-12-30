@@ -1,12 +1,12 @@
 use super::GameSession;
 use super::RetailUiAssets;
 use super::format_currency;
-use super::game_shell::bind_game_status_display;
+use super::game_shell::{bind_game_status_display, bind_report_navigation};
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, absolute_node};
-use super::session::{TurnResponse, screen_accepts_input, screen_control_accepts_input};
+use super::session::{ScreenAction, TurnResponse, bind_screen_action, screen_accepts_input};
 use super::widgets::{PageIndex, set_control_visible};
 use super::window::set_window_position;
 use crate::AppState;
@@ -14,7 +14,9 @@ use crate::media::{ButtonClickSound, RetailAudioAssets};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
-use bevy::ui_widgets::{Activate, Button as UiButton};
+#[cfg(test)]
+use bevy::ui_widgets::Activate;
+use bevy::ui_widgets::Button as UiButton;
 use imperialism_core::*;
 use imperialism_formats::*;
 
@@ -132,23 +134,15 @@ fn bind_deal_book(
     let root = *root;
     let end = tree.find(root, fourcc!("end "));
     commands
-        .entity(root)
-        .insert(super::game_shell::GameNavigation::Report { end: Some(end) });
-    commands
         .entity(end)
         .insert(HoverHelpText(assets.get_string(0x2730, 0xd)))
-        .remove::<InteractionDisabled>()
-        .observe(on_deal_book_close.run_if(screen_accepts_input()));
+        .remove::<InteractionDisabled>();
+    let help = tree.find(root, fourcc!("quer"));
     commands
-        .entity(tree.find(root, fourcc!("quer")))
+        .entity(help)
         .insert(HoverHelpText(assets.get_string(0x2730, 2)))
-        .remove::<InteractionDisabled>()
-        .observe(
-            (|_: On<Activate>, mut commands: Commands| {
-                super::map_help::spawn(&mut commands, AppState::DealBook);
-            })
-            .run_if(screen_accepts_input()),
-        );
+        .remove::<InteractionDisabled>();
+    bind_report_navigation(&mut commands, root, end, help, on_deal_book_close);
     bind_game_status_display(&mut commands, &assets, root, &tree);
     let history = [fourcc!("sold"), fourcc!("boug")].map(|tag| tree.find(root, tag));
     bind_book(
@@ -244,9 +238,7 @@ fn bind_book(
         ))
         .observe(on_deal_book_tabs_click.run_if(screen_accepts_input()));
     let bookmark = tree.find(root, back);
-    commands
-        .entity(bookmark)
-        .observe(on_book_back.run_if(screen_accepts_input()));
+    bind_screen_action(commands, bookmark, on_book_back);
     if matches!(home, BookHome::Offer { .. }) {
         commands
             .entity(bookmark)
@@ -310,7 +302,7 @@ fn bind_book(
 
 fn bind_page_button(commands: &mut Commands, button: Entity, forward: bool) {
     let turn =
-        move |_: On<Activate>,
+        move |_: On<ScreenAction>,
               children: Query<&Children>,
               book: Single<(&DealBookControls, &DealBookView, &mut PageIndex)>| {
             let (screen, view, mut page) = book.into_inner();
@@ -326,16 +318,16 @@ fn bind_page_button(commands: &mut Commands, button: Entity, forward: bool) {
         };
     commands
         .entity(button)
-        .insert((UiButton, Visibility::Hidden, InteractionDisabled))
-        .observe(turn.run_if(screen_control_accepts_input(button)));
+        .insert((UiButton, Visibility::Hidden, InteractionDisabled));
+    bind_screen_action(commands, button, turn);
 }
 
-fn on_deal_book_close(_activate: On<Activate>, turn: TurnResponse) {
+fn on_deal_book_close(_activate: On<ScreenAction>, turn: TurnResponse) {
     turn.close_report(GameState::close_turn_deal_book);
 }
 
 fn on_book_back(
-    _activate: On<Activate>,
+    _activate: On<ScreenAction>,
     book: Single<(&DealBookControls, &mut DealBookView)>,
     mut visibility: Query<&mut Visibility>,
 ) {
@@ -1163,7 +1155,8 @@ mod tests {
                 },
             ))
             .id();
-        let history = world.spawn_empty().observe(on_book_back).id();
+        let history = world.spawn(Node::default()).id();
+        bind_screen_action(&mut world.commands(), history, on_book_back);
         bind_page_button(&mut world.commands(), previous, false);
         bind_page_button(&mut world.commands(), next, true);
         world.flush();
@@ -1172,27 +1165,33 @@ mod tests {
         let world = app.world_mut();
 
         world.trigger(Activate { entity: next });
+        world.flush();
         assert_eq!(world.get::<PageIndex>(root).unwrap().0, 0);
         world.entity_mut(next).remove::<InteractionDisabled>();
         world.trigger(Activate { entity: next });
         world.trigger(Activate { entity: next });
+        world.flush();
         assert_eq!(world.get::<PageIndex>(root).unwrap().0, 1);
         world.trigger(Activate { entity: previous });
+        world.flush();
         assert_eq!(world.get::<PageIndex>(root).unwrap().0, 1);
         world.entity_mut(previous).remove::<InteractionDisabled>();
         // Direct activation also has to respect hidden corners.
         world.trigger(Activate { entity: previous });
+        world.flush();
         assert_eq!(world.get::<PageIndex>(root).unwrap().0, 1);
         world.entity_mut(previous).insert(Visibility::Inherited);
         app.update();
         let world = app.world_mut();
         world.trigger(Activate { entity: previous });
         world.trigger(Activate { entity: previous });
+        world.flush();
         assert_eq!(world.get::<PageIndex>(root).unwrap().0, 0);
 
         world.trigger(Activate { entity: next });
         world.trigger(Activate { entity: history });
         world.trigger(Activate { entity: next });
+        world.flush();
         assert_eq!(world.get::<DealBookView>(root), Some(&DealBookView::Home));
         assert_eq!(world.get::<PageIndex>(root).unwrap().0, 1);
         assert_eq!(world.get::<Visibility>(next), Some(&Visibility::Hidden));

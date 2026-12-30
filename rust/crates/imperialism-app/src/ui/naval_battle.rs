@@ -5,7 +5,9 @@
 use super::generated;
 use super::retail::resources::{SHIP_ROSTER_ATLAS, ShipTypeRetailResources};
 use super::retail::{RetailTree, absolute_node};
-use super::session::{GameSession, TurnNavigation, screen_accepts_input};
+use super::session::{
+    GameSession, ScreenAction, TurnNavigation, bind_control_action, screen_accepts_input,
+};
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_HEIGHT_PX;
 use super::tactical_viewport::{
@@ -19,6 +21,7 @@ use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui::RelativeCursorPosition;
+#[cfg(test)]
 use bevy::ui_widgets::Activate;
 use imperialism_core::*;
 use imperialism_formats::{PictureId, fourcc};
@@ -253,15 +256,13 @@ fn bind_naval_battle(
         (fourcc!("retr"), NavalBattleAction::Retreat),
     ] {
         let entity = tree.find(root, tag);
-        commands
-            .entity(entity)
-            .remove::<InteractionDisabled>()
-            .observe(
-                (move |_: On<Activate>, mut input: NavalBattleInput| input.apply(action)).run_if(
-                    super::session::screen_control_accepts_input(entity)
-                        .and_then(resource_exists::<GameSession>),
-                ),
-            );
+        commands.entity(entity).remove::<InteractionDisabled>();
+        bind_control_action(
+            &mut commands,
+            entity,
+            || screen_accepts_input().and_then(resource_exists::<GameSession>),
+            move |_: On<ScreenAction>, mut input: NavalBattleInput| input.apply(action),
+        );
     }
     let viewport = TacticalViewport::navy(IVec2::ZERO);
     let field = tree.find(root, fourcc!("DLOG"));
@@ -1235,6 +1236,7 @@ mod tests {
         // live battle until synchronization in Update.
         app.insert_resource(GameSession::new(pending.clone()));
         app.world_mut().trigger(Activate { entity: auto });
+        app.world_mut().flush();
         assert!(app.world().resource::<GameSession>().game == pending);
         app.update();
         assert!(
@@ -1257,9 +1259,11 @@ mod tests {
         );
         let auto = action_entity(&mut app, fourcc!("auto"));
         app.world_mut().trigger(Activate { entity: auto });
+        app.world_mut().flush();
         // The old button still exists until Bevy applies NextState.
         let after = app.world().resource::<GameSession>().game.clone();
         app.world_mut().trigger(Activate { entity: auto });
+        app.world_mut().flush();
         assert!(app.world().resource::<GameSession>().game == after);
         app.update();
 

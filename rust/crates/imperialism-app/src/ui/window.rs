@@ -1,4 +1,4 @@
-use super::session::{ScreenAction, enqueue_screen_action};
+use super::session::{ScreenAction, bind_control_action};
 use super::viewport::RetailCanvas;
 use super::widgets::EnabledControls;
 use crate::AppState;
@@ -134,14 +134,8 @@ pub(super) fn window_accepts_input(root: Entity) -> impl Fn(ModalWindows) -> boo
     move |windows| windows.foreground().is_none_or(|modal| modal == root)
 }
 
-/// A focused control can receive activation after its page or window is hidden.
-pub(super) fn window_control_accepts_input(
-    root: Entity,
-    control: Entity,
-) -> impl SystemCondition<()> {
-    window_accepts_input(root)
-        .and_then(super::session::no_pending_transition)
-        .and_then(move |enabled: EnabledControls| enabled.contains(control))
+pub(super) fn window_action_scope(root: Entity) -> impl SystemCondition<()> {
+    window_accepts_input(root).and_then(super::session::no_pending_transition)
 }
 
 /// A button must be interactive both when pressed and after prior commands
@@ -152,10 +146,7 @@ pub(super) fn bind_window_action<M: 'static>(
     button: Entity,
     action: impl IntoObserverSystem<ScreenAction, M>,
 ) {
-    commands
-        .entity(button)
-        .observe(enqueue_screen_action.run_if(window_control_accepts_input(root, button)))
-        .observe(action.run_if(window_control_accepts_input(root, button)));
+    bind_control_action(commands, button, || window_action_scope(root), action);
 }
 
 pub fn window_position(node: &Node) -> IVec2 {
