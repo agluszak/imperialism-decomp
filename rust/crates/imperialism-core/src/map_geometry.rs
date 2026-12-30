@@ -43,6 +43,18 @@ impl HexDirection {
         Self::NorthWest,
     ];
 
+    fn offset(self, row: i32) -> (i32, i32) {
+        let odd = row & 1;
+        match self {
+            Self::NorthEast => (-1, odd),
+            Self::East => (0, 1),
+            Self::SouthEast => (1, odd),
+            Self::SouthWest => (1, odd - 1),
+            Self::West => (0, -1),
+            Self::NorthWest => (-1, odd - 1),
+        }
+    }
+
     pub(crate) const fn opposite(self) -> Self {
         Self::ALL[(self as usize + 3) % 6]
     }
@@ -107,15 +119,7 @@ impl MapGeometry {
 
     /// Keep off-map positions so a spiral can leave the map and step back on.
     pub(crate) fn step(self, (row, column): (i32, i32), direction: HexDirection) -> (i32, i32) {
-        let odd = row & 1;
-        let (dr, dc) = match direction {
-            HexDirection::NorthEast => (-1, odd),
-            HexDirection::East => (0, 1),
-            HexDirection::SouthEast => (1, odd),
-            HexDirection::SouthWest => (1, odd - 1),
-            HexDirection::West => (0, -1),
-            HexDirection::NorthWest => (-1, odd - 1),
-        };
+        let (dr, dc) = direction.offset(row);
         let mut column = column + dc;
         if self.wraps_horizontally() {
             column = column.rem_euclid(i32::from(STRATEGIC_MAP_WIDTH));
@@ -132,6 +136,20 @@ impl MapGeometry {
     pub fn neighbors(self, tile: TileId) -> [Option<TileId>; 6] {
         HexDirection::ALL.map(|direction| self.neighbor(tile, direction))
     }
+}
+
+/// Tactical movement uses a bounded grid and marks off-board neighbors with -1.
+pub(crate) fn battle_neighbors(tile: i32, width: i32, tile_count: usize) -> [i32; 6] {
+    let (row, column) = (tile / width, tile % width);
+    HexDirection::ALL.map(|direction| {
+        let (dr, dc) = direction.offset(row);
+        let next = tile + dr * width + dc;
+        if (0..width).contains(&(column + dc)) && (0..tile_count as i32).contains(&next) {
+            next
+        } else {
+            -1
+        }
+    })
 }
 
 /// Port and civilian scans wrap horizontally and clamp at the poles,

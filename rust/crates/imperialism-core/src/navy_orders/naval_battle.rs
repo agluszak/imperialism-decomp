@@ -1,6 +1,7 @@
 #![allow(clippy::needless_range_loop)]
 
 use super::*;
+use crate::tactical_battle::hex_distance as navy_hit_distance;
 use serde::{Deserialize, Serialize};
 
 const TILE_COUNT: usize = 0xb4;
@@ -8,7 +9,7 @@ const TILE_STRIDE: i32 = 6;
 /// `DeployTacticalUnitToTile` / hit-distance row width. Original `0x005a55c0` uses
 /// signed-divide-by-29 magic (`0x8d3dcb09`); `InitTacticalBattle` (`0x005a5540`)
 /// still sets `tacticalTileStride40 = 6` for neighbor walks and auto-deploy origins.
-const DEPLOY_ROW_WIDTH: i32 = 0x1d;
+const DEPLOY_ROW_WIDTH: i32 = TacticalHex::COLUMNS;
 const MOVE_COSTS: [i16; 6] = [15, 10, 20, 40, 20, 10];
 const UNIT_TYPE_BY_SHIP_TYPE: [i8; 14] = [-1, -1, -1, 0, 1, -1, -1, 2, 3, 4, -1, 5, 6, 7];
 const ATTACK_POWER: [f32; 8] = [3.0, 3.5, 4.0, 4.0, 8.0, 8.0, 15.0, 15.0];
@@ -289,7 +290,9 @@ impl NavyBattle {
             if tile < 0 {
                 break;
             }
-            let _ = self.deploy_selected_to(tile);
+            if let Some(unit) = self.selected {
+                self.place_and_advance(unit, tile);
+            }
             tile -= 1;
             attempts += 1;
         }
@@ -311,13 +314,6 @@ impl NavyBattle {
         }
         self.sides[side_index(side)].ready = true;
         false
-    }
-
-    fn deploy_selected_to(&mut self, tile: i32) -> bool {
-        let Some(idx) = self.selected else {
-            return false;
-        };
-        self.place_and_advance(idx, tile)
     }
 
     fn place_and_advance(&mut self, unit: usize, tile: i32) -> bool {
@@ -1180,68 +1176,7 @@ fn compare_turn_order(a: &NavyUnit, b: &NavyUnit) -> i16 {
 }
 
 fn navy_neighbors(tile: i32) -> [i32; 6] {
-    let row = tile / TILE_STRIDE;
-    let column = tile % TILE_STRIDE;
-    let mut out = if row & 1 != 0 {
-        [
-            tile - TILE_STRIDE + 1,
-            tile + 1,
-            tile + TILE_STRIDE + 1,
-            tile + TILE_STRIDE,
-            tile - 1,
-            tile - TILE_STRIDE,
-        ]
-    } else {
-        [
-            tile - TILE_STRIDE,
-            tile + 1,
-            tile + TILE_STRIDE,
-            tile + TILE_STRIDE - 1,
-            tile - 1,
-            tile - TILE_STRIDE - 1,
-        ]
-    };
-    if column == TILE_STRIDE - 1 {
-        out[1] = -1;
-        if row & 1 != 0 {
-            out[0] = -1;
-            out[2] = -1;
-        }
-    } else if column == 0 {
-        out[4] = -1;
-        if row & 1 == 0 {
-            out[3] = -1;
-            out[5] = -1;
-        }
-    }
-    if tile >= TILE_COUNT as i32 - TILE_STRIDE {
-        out[2] = -1;
-        out[3] = -1;
-    } else if tile < TILE_STRIDE {
-        out[0] = -1;
-        out[5] = -1;
-    }
-    out
-}
-
-fn navy_hit_distance(a: i32, b: i32) -> i32 {
-    let row_a = a / 0x1d;
-    let x_a = (row_a & 1) + (a % 0x1d) * 2;
-    let mut row_b = b / 0x1d;
-    let mut x_b = (row_b & 1) + (b % 0x1d) * 2;
-    if x_b < x_a {
-        x_b = x_a * 2 - x_b;
-    }
-    if row_b < row_a {
-        row_b = row_a * 2 - row_b;
-    }
-    let row_delta = row_b - row_a;
-    let extra = x_b - row_delta - x_a;
-    if extra > 0 {
-        row_delta + extra / 2
-    } else {
-        row_delta
-    }
+    crate::map_geometry::battle_neighbors(tile, TILE_STRIDE, TILE_COUNT)
 }
 
 #[cfg(test)]

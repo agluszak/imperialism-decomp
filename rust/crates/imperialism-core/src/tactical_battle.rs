@@ -1061,24 +1061,15 @@ fn direct_fire(category: ArmyUnitCategory) -> bool {
     )
 }
 
-fn hex_distance(a: i32, b: i32) -> i32 {
+/// Both army and navy firing ranges use the 29-column tactical grid.
+pub(crate) fn hex_distance(a: i32, b: i32) -> i32 {
     let row_a = a / TACTICAL_STRIDE;
-    let mut col_a = (row_a & 1) + (a % TACTICAL_STRIDE) * 2;
-    let mut row_b = b / TACTICAL_STRIDE;
-    let mut col_b = (row_b & 1) + (b % TACTICAL_STRIDE) * 2;
-    if col_b < col_a {
-        col_b = col_a * 2 - col_b;
-    }
-    if row_b < row_a {
-        row_b = row_a * 2 - row_b;
-    }
-    let row_delta = row_b - row_a;
-    col_a = (col_b - row_delta) - col_a;
-    if col_a > 0 {
-        col_a / 2 + row_delta
-    } else {
-        row_delta
-    }
+    let row_b = b / TACTICAL_STRIDE;
+    let x_a = 2 * (a % TACTICAL_STRIDE) + (row_a & 1);
+    let x_b = 2 * (b % TACTICAL_STRIDE) + (row_b & 1);
+    let rows = (row_b - row_a).abs();
+    // Each diagonal step covers one unit of doubled horizontal distance.
+    rows + ((x_b - x_a).abs() - rows).max(0) / 2
 }
 
 impl TacUnit {
@@ -1130,44 +1121,9 @@ const fn retail_second_flank_direction(direction: HexDirection) -> HexDirection 
 }
 
 fn neighbor_list(tile: i32) -> HexDirectionTable<i32> {
-    let mut out = HexDirectionTable::from_array(if (tile / TACTICAL_STRIDE) & 1 != 0 {
-        [
-            tile - TACTICAL_STRIDE + 1,
-            tile + 1,
-            tile + TACTICAL_STRIDE + 1,
-            tile + TACTICAL_STRIDE,
-            tile - 1,
-            tile - TACTICAL_STRIDE,
-        ]
-    } else {
-        [
-            tile - TACTICAL_STRIDE,
-            tile + 1,
-            tile + TACTICAL_STRIDE,
-            tile + TACTICAL_STRIDE - 1,
-            tile - 1,
-            tile - TACTICAL_STRIDE - 1,
-        ]
-    });
-    if (tile + 1) % TACTICAL_STRIDE == 0 {
-        out[HexDirection::East] = -1;
-        if (tile / TACTICAL_STRIDE) & 1 != 0 {
-            out[HexDirection::NorthEast] = -1;
-            out[HexDirection::SouthEast] = -1;
-        }
-    } else if tile % TACTICAL_STRIDE == 0 {
-        out[HexDirection::West] = -1;
-        if (tile / TACTICAL_STRIDE) & 1 == 0 {
-            out[HexDirection::SouthWest] = -1;
-            out[HexDirection::NorthWest] = -1;
-        }
-    }
-    if tile >= TACTICAL_TILE_COUNT as i32 - TACTICAL_STRIDE {
-        out[HexDirection::SouthEast] = -1;
-        out[HexDirection::SouthWest] = -1;
-    } else if tile < TACTICAL_STRIDE {
-        out[HexDirection::NorthEast] = -1;
-        out[HexDirection::NorthWest] = -1;
-    }
-    out
+    HexDirectionTable::from_array(crate::map_geometry::battle_neighbors(
+        tile,
+        TACTICAL_STRIDE,
+        TACTICAL_TILE_COUNT,
+    ))
 }
