@@ -28,7 +28,7 @@ pub use legacy_save::{
     normalize_town_name, peek_save_header, retail_save_path, write_game_state, write_save_file,
 };
 pub use media::{MovieId, MusicTrack, SoundId};
-pub use retail_assets::{NewsTable, RetailAssetError, RetailAssets};
+pub use retail_assets::{LanguageTable, NewsTable, RetailAssetError, RetailAssets};
 pub use retail_fonts::{
     ResolvedRetailTextStyle, RetailFontCellMetrics, RetailFontFace, RetailFontMetricsError,
     RetailTextAlignment, RetailTextStyleError, RetailTextStylePreset,

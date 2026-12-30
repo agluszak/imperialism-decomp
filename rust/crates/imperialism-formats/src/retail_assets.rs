@@ -1,3 +1,6 @@
+mod language;
+pub use language::LanguageTable;
+
 use crate::color::DibPalette;
 use crate::media::{MovieId, MusicTrack, SoundId};
 use crate::retail_resources::*;
@@ -48,6 +51,7 @@ const NEWS_ROW_BYTES: usize = 24;
 pub struct RetailAssets {
     root: PathBuf,
     language_code: u32,
+    language: Arc<LanguageTable>,
     map_art: i16,
     pictures: [Arc<ResourceArchive>; 4],
     strings: Arc<ResourceArchive>,
@@ -109,11 +113,13 @@ impl RetailAssets {
         let strings = ResourceArchive::read(&root, &pack.strings)?;
         let exe = ResourceArchive::read(&root, EXE_PATH)?;
         let waves = optional_archive(&root, &pack.waves)?;
-        let news = load_news_table(&root, &pack.tables)?;
+        let language = LanguageTable::load(&root, pack.code)?;
+        let news = load_news_table(&root, &pack.tables, &language)?;
 
         Ok(Self {
             root,
             language_code: pack.code,
+            language: Arc::new(language),
             map_art: 0,
             pictures: pictures.map(Arc::new),
             strings: Arc::new(strings),
@@ -122,6 +128,18 @@ impl RetailAssets {
             default_dib_palette,
             news: Arc::new(news),
         })
+    }
+
+    pub fn name_nation(&self) -> NationId {
+        self.language.name_nation
+    }
+
+    pub fn language(&self) -> &LanguageTable {
+        &self.language
+    }
+
+    pub fn country_name_forms(&self, name: &str) -> Vec<(char, String)> {
+        self.language.country_name_forms(name)
     }
 
     pub const fn language_code(&self) -> u32 {
@@ -299,6 +317,7 @@ impl RetailAssets {
         }
 
         Ok(RandomGameNames {
+            name_nation: self.name_nation(),
             localized_nation_names,
             province_names_by_nation,
             zone_headline_templates,
@@ -767,10 +786,14 @@ pub enum RetailAssetError {
     NewsTextRange { path: PathBuf, row: usize },
 }
 
-fn load_news_table(root: &Path, tables: &str) -> Result<NewsTable, RetailAssetError> {
+fn load_news_table(
+    root: &Path,
+    tables: &str,
+    language: &LanguageTable,
+) -> Result<NewsTable, RetailAssetError> {
     let archive = optional_archive(root, tables)?;
-    let tab = load_named_table(root, archive.as_ref(), NEWS_TAB_NAME)?;
-    let tex = load_named_table(root, archive.as_ref(), NEWS_TEX_NAME)?;
+    let tab = load_named_table(root, archive.as_ref(), &language.news_tab)?;
+    let tex = load_named_table(root, archive.as_ref(), &language.news_tex)?;
     parse_news_table(root, &tab, &tex)
 }
 

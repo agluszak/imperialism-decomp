@@ -2,7 +2,6 @@ use super::GameSession;
 use super::RetailUiAssets;
 use super::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cursor};
 use super::diplomacy_map::{DiplomacyMapGeometry, diplomacy_map_owners};
-use super::fill_brackets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
@@ -1277,7 +1276,7 @@ fn diplomacy_entanglement_body(
     } else {
         4
     };
-    let intro = fill_brackets(&assets.get_string(0x275d, intro_index), &[target_name]);
+    let intro = assets.fill_brackets(&assets.get_string(0x275d, intro_index), &[target_name]);
     let mut names = String::new();
     for major in MajorNationId::all() {
         if state.diplomacy().relationships[target][major.nation()] != DiplomaticRelationship::War {
@@ -1314,10 +1313,7 @@ fn diplomacy_offer_message(state: &GameState, assets: &RetailAssetsResource) -> 
         DiplomacyPolicy::JoinEmpireWithWarEntanglements => (0x274a, 4),
         _ => return None,
     };
-    Some(fill_brackets(
-        &assets.get_string(group, index),
-        &[&target, &target],
-    ))
+    Some(assets.fill_brackets(&assets.get_string(group, index), &[&target, &target]))
 }
 
 fn diplomacy_war_join_message(state: &GameState, assets: &RetailAssetsResource) -> Option<String> {
@@ -1339,7 +1335,7 @@ fn diplomacy_war_join_message(state: &GameState, assets: &RetailAssetsResource) 
             [&minor, &enemy, &minor, &minor],
         ),
     };
-    Some(fill_brackets(&assets.get_string(0x2729, index), &args))
+    Some(assets.fill_brackets(&assets.get_string(0x2729, index), &args))
 }
 
 /// Dynamic diplomacy panel text updated by [`sync_diplomacy_panel_text`].
@@ -1885,7 +1881,7 @@ fn council_panel_text(state: &GameState, assets: &RetailAssetsResource) -> Counc
     if let (Some(chairman), Some(counterpart)) = (congress.chairman, congress.counterpart) {
         let decade = (state.turn().economic_turn / 4) / 10 * 10 + 1815;
         CouncilPanelText {
-            title: fill_brackets(&assets.get_string(0x2733, 0x35), &[&decade.to_string()]),
+            title: assets.fill_brackets(&assets.get_string(0x2733, 0x35), &[&decade.to_string()]),
             rows: Some([
                 (
                     format!(

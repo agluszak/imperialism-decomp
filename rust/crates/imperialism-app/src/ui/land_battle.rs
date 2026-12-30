@@ -5,7 +5,6 @@ mod tests;
 
 use super::RetailUiAssets;
 use super::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cursor};
-use super::fill_brackets;
 use super::generated;
 use super::hover_help::{HoverHelpText, bind_hover_help_texts};
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
@@ -483,7 +482,7 @@ fn bind_land_battle_result(
         (false, false) => 4,
     };
     let name = |nation| game.nations().display_name(nation).unwrap_or_default();
-    let location = fill_brackets(
+    let location = assets.fill_brackets(
         &assets.get_string(0x273d, 7),
         &[
             &game.map().provinces[summary.province].name,
@@ -496,7 +495,7 @@ fn bind_land_battle_result(
             1 => 0x25,
             _ => 0x24,
         };
-        fill_brackets(
+        assets.fill_brackets(
             &assets.get_string(0x273d, index),
             &[name(nation), &count.to_string()],
         )

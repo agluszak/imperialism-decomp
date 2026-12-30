@@ -354,6 +354,10 @@ pub fn apply_index_transparency(image: &mut Image, indexed: &IndexedPicture, ind
 }
 
 impl RetailAssetsResource {
+    pub(crate) fn fill_brackets(&self, template: &str, args: &[&str]) -> String {
+        self.assets().language().fill_brackets(template, args)
+    }
+
     pub fn default_dib_palette(&self) -> &DibPalette {
         self.assets().default_dib_palette()
     }

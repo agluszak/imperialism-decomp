@@ -2,7 +2,7 @@ use super::generated;
 use super::retail::RetailTree;
 use super::session::Briefings;
 use super::window::CaptionedWindowParts;
-use super::{GamePreferences, GameSession, RetailUiAssets, fill_brackets};
+use super::{GamePreferences, GameSession, RetailUiAssets};
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button as UiButton};
@@ -211,7 +211,7 @@ fn bind_added_help(
         } else {
             commands.entity(coat).insert(Visibility::Hidden);
         }
-        let title = fill_brackets(
+        let title = assets.fill_brackets(
             &assets.get_string(0x2749, 6),
             &[&assets.get_string(0x2749, book)],
         );

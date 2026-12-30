@@ -102,7 +102,7 @@ pub(in crate::ui::city) fn bind_building_change_dialogs(
             (fourcc!("name"), assets.string(slot.name_string())),
             (
                 fourcc!("capT"),
-                fill_brackets(&city_text(&assets, 0x10), &[&capacity]),
+                assets.fill_brackets(&city_text(&assets, 0x10), &[&capacity]),
             ),
             (fourcc!("cost"), city_text(&assets, 0x14)),
         ] {

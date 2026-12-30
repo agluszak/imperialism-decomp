@@ -1,5 +1,4 @@
 use super::GameSession;
-use super::fill_brackets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
@@ -279,7 +278,7 @@ fn transport_hover_text(
     };
 
     if let Some((_, unit_value)) = row.money {
-        return fill_brackets(
+        return assets.fill_brackets(
             &transport_string(assets, 9),
             &[&name, &format_currency(unit_value)],
         );
@@ -291,12 +290,12 @@ fn transport_hover_text(
         } else {
             7
         };
-        fill_brackets(
+        assets.fill_brackets(
             &transport_string(assets, template),
             &[&name, &status.stock.to_string(), &needed.to_string()],
         )
     } else {
-        fill_brackets(
+        assets.fill_brackets(
             &transport_string(assets, 8),
             &[&name, &status.available.to_string()],
         )

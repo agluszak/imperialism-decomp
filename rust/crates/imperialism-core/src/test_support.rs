@@ -22,6 +22,7 @@ pub(crate) fn random_game_names() -> RandomGameNames {
             .collect();
     }
     RandomGameNames {
+        name_nation: NationId::new(6),
         localized_nation_names,
         province_names_by_nation,
         zone_headline_templates: (0..24).map(|status| format!("S{status} [1]")).collect(),

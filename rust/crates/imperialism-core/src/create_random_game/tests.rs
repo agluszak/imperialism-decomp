@@ -12,6 +12,24 @@ fn initial_seed_one_preview() -> RandomSetupPreview {
 }
 
 #[test]
+fn ocean_fallback_uses_language_pack_grammar_only_for_generated_names() {
+    let game = crate::test_support::game_state();
+    let mut names = crate::test_support::random_game_names();
+    names.name_nation = NationId::new(1);
+    let mut zones = [ZoneKind::Zone(Zone {
+        status_code: Some(0),
+        ..Zone::default()
+    })];
+    let tag = b"Planet";
+    generate_zone_display_names(&mut zones, game.map(), tag, 1, false, &names);
+    let mut rng = RetailLcg::from_state(hash_retail_scenario_tag(tag) as u32);
+    let expected = generate_ethnic_name(&mut rng, names.name_nation);
+    assert_eq!(zones[0].zone().display_name, format!("S0 {expected}"));
+    generate_zone_display_names(&mut zones, game.map(), tag, 1, true, &names);
+    assert!(zones[0].zone().display_name.starts_with("S0 Ocean"));
+}
+
+#[test]
 fn city_yields_count_unique_resources_and_apply_gate_override_only_after_development() {
     use ResourceKind::*;
     let mut game = crate::test_support::game_state();

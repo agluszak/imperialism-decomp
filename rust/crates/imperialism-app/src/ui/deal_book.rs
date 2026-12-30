@@ -1,6 +1,5 @@
 use super::GameSession;
 use super::RetailUiAssets;
-use super::fill_brackets;
 use super::format_currency;
 use super::game_shell::bind_game_status_display;
 use super::generated;
@@ -451,7 +450,7 @@ fn sync_deal_book(
             set_text(
                 &mut texts,
                 screen.title_left,
-                fill_brackets(&template, &[&name]),
+                assets.fill_brackets(&template, &[&name]),
             );
             set_text(
                 &mut texts,
@@ -686,9 +685,9 @@ fn spawn_offer_row(
 ) {
     let name = nation_name(state, offer.nation);
     let text = if offer.amount == 1 {
-        fill_brackets(&assets.get_string(0x2740, 7), &[&name])
+        assets.fill_brackets(&assets.get_string(0x2740, 7), &[&name])
     } else {
-        fill_brackets(
+        assets.fill_brackets(
             &assets.get_string(0x2740, 8),
             &[&name, &offer.amount.to_string()],
         )
@@ -805,7 +804,7 @@ fn spawn_totals(
             y + value_y,
             116.0,
             false,
-            fill_brackets(&template, &[&totals.escalation_counter.to_string()]),
+            assets.fill_brackets(&template, &[&totals.escalation_counter.to_string()]),
         );
         spawn_text_at(
             commands,
@@ -851,7 +850,7 @@ fn spawn_totals(
         y + balance_y,
         116.0,
         false,
-        fill_brackets(&assets.get_string(0x2740, 0x1b), &[""]),
+        assets.fill_brackets(&assets.get_string(0x2740, 0x1b), &[""]),
     );
     spawn_text_at(
         commands,
@@ -1017,7 +1016,7 @@ fn format_deal_line(
                     0x13
                 },
             );
-            fill_brackets(
+            assets.fill_brackets(
                 &template,
                 &[
                     &amount,
@@ -1035,10 +1034,10 @@ fn format_deal_line(
                     0x15
                 },
             );
-            fill_brackets(&template, &[&amount, &commodity, &counterparty])
+            assets.fill_brackets(&template, &[&amount, &commodity, &counterparty])
         }
     } else if deal.uses_navy_status_text() {
-        let mut text = fill_brackets(&assets.get_string(0x2740, 0x1f), &[&counterparty]);
+        let mut text = assets.fill_brackets(&assets.get_string(0x2740, 0x1f), &[&counterparty]);
         let status = match deal.unit_price {
             -123_456 => 0x21,
             -123_457 => 0x20,
@@ -1048,7 +1047,7 @@ fn format_deal_line(
         text.push_str(&assets.get_string(0x2740, status));
         text
     } else {
-        fill_brackets(
+        assets.fill_brackets(
             &assets.get_string(0x2740, 0x16),
             &[&counterparty, &commodity],
         )

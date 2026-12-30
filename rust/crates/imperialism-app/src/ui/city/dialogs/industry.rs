@@ -137,7 +137,7 @@ pub(in crate::ui::city) fn render_industry(
         let capacity_template = city_text(&assets, 0x10);
         ui.text(
             view.capacity,
-            format_retail_number(&capacity_template, city.production_orders[slot]),
+            format_retail_number(&assets, &capacity_template, city.production_orders[slot]),
         );
         ui.visible(view.labor, city.population.strength() >= 2);
         for &(entity, resource, minimum) in &view.stocks {

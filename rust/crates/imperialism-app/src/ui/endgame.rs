@@ -75,6 +75,7 @@ fn spawn_opening_cinematic(
             .nations()
             .display_name(nation.nation())
             .unwrap_or_default();
+        let name = retail.assets().language().plain_country_name(name);
         let path = save_dir.scores_path(retail.assets().root());
         if let Err(error) = persist_high_score(&path, game.generate_game_score(nation).total, name)
         {
@@ -228,7 +229,7 @@ fn bind_game_score(
     };
     set_text(
         fourcc!("vict"),
-        super::fill_brackets(&assets.get_string(0x2761, 0), &[name]),
+        assets.fill_brackets(&assets.get_string(0x2761, 0), &[name]),
         24,
     );
     set_text(fourcc!("ptfr"), assets.get_string(0x2761, 1), 14);
@@ -238,7 +239,7 @@ fn bind_game_score(
         let value = if index == 10 {
             let difficulty =
                 assets.get_string(0x2737, 13 + u16::from(game.turn().difficulty.retail()));
-            label = super::fill_brackets(&label, &[&difficulty]);
+            label = assets.fill_brackets(&label, &[&difficulty]);
             difficulty_multiplier(value)
         } else {
             value.to_string()

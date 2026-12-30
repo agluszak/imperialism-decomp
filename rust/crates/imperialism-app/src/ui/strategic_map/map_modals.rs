@@ -12,7 +12,7 @@ use crate::ui::retail_resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail_resources::ResourceKindRetailResources;
 use crate::ui::retail_resources::ShipTypeRetailResources;
 use crate::ui::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
-use crate::ui::{RetailUiAssets, fill_brackets, format_currency};
+use crate::ui::{RetailUiAssets, format_currency};
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::InteractionDisabled;
@@ -379,7 +379,7 @@ fn bind_engineer_dialog(
                                 .find(|entry| entry.choice == option.choice)
                                 .map(|entry| entry.cost)
                                 .unwrap_or(0);
-                            let body = fill_brackets(
+                            let body = assets.fill_brackets(
                                 &assets.get_string(0x2745, 8),
                                 &[&format_currency(cost)],
                             );
@@ -509,7 +509,7 @@ fn bind_purchase_dialog(
     let city = city_name(state, tile);
     let cost = format_currency(state.developer_tile_purchase_cost(tile));
     let affordable = state.can_afford_developer_tile_purchase(unit, tile);
-    let body = fill_brackets(
+    let body = assets.fill_brackets(
         &assets.get_string(0x274d, if affordable { 1 } else { 2 }),
         &[&city, &cost],
     );
@@ -595,7 +595,7 @@ fn civilian_report_text(
         .expect("reported civilian is on the strategic map");
     let kind = assets.string(civilian.unit_type().name_string());
     let city = city_name(state, tile);
-    let mut report = fill_brackets(&assets.get_string(0x2724, 0), &[&kind, &city]);
+    let mut report = assets.fill_brackets(&assets.get_string(0x2724, 0), &[&kind, &city]);
     report.push('\n');
     let (line, turns) = match civilian.order() {
         CivilianWorkOrder::Redeploy { .. } => (assets.get_string(0x2724, 8), None),
@@ -634,15 +634,15 @@ fn civilian_report_text(
                 }
                 let template = assets.get_string(0x2724, if count > 1 { 6 } else { 10 });
                 let line = if count > 1 {
-                    fill_brackets(&template, &[&primary, &secondary])
+                    assets.fill_brackets(&template, &[&primary, &secondary])
                 } else {
-                    fill_brackets(&template, &[&primary])
+                    assets.fill_brackets(&template, &[&primary])
                 };
                 (line, Some(*turns))
             } else {
                 let action = assets.string(civilian.unit_type().work_action_string());
                 let template = assets.string(civilian.unit_type().work_report_template_string());
-                (fill_brackets(&template, &[&action]), Some(*turns))
+                (assets.fill_brackets(&template, &[&action]), Some(*turns))
             }
         }
         CivilianWorkOrder::BuildFort { turns, .. }
@@ -655,10 +655,9 @@ fn civilian_report_text(
     report.push_str(&line);
     if let Some(turns) = turns {
         report.push('\n');
-        report.push_str(&fill_brackets(
-            &assets.get_string(0x2724, 9),
-            &[&(turns * 3).to_string()],
-        ));
+        report.push_str(
+            &assets.fill_brackets(&assets.get_string(0x2724, 9), &[&(turns * 3).to_string()]),
+        );
     }
     report
 }
@@ -712,7 +711,7 @@ fn bind_added_army_reports(
         let composition = army_composition_text(&assets, &report.composition);
         let order_template =
             assets.get_string(0x2744, if report.owned_by_viewer { 0xa } else { 0xe });
-        let orders = fill_brackets(&order_template, &[&report.city_name]);
+        let orders = assets.fill_brackets(&order_template, &[&report.city_name]);
         insert_styled_text(
             &mut commands,
             &assets,
@@ -876,7 +875,7 @@ fn bind_friendly_fleet_report(
     let composition = ship_composition_text(assets, &report.composition);
     let orders = friendly_orders_text(assets, report);
     let agro = assets.get_string(0x2762, report.aggression.retail() as u16 + 4);
-    let authority = fill_brackets(
+    let authority = assets.fill_brackets(
         &assets.get_string(0x2762, 0),
         &[&fleet_authority_text(assets, &report.authority)],
     );
@@ -942,7 +941,7 @@ fn bind_enemy_fleet_report(
         }
         EnemyFleetSource::Invasion { target_city } => (
             0x2e,
-            fill_brackets(&assets.ui_string(0x2762, 0x34), &[target_city]),
+            assets.fill_brackets(&assets.ui_string(0x2762, 0x34), &[target_city]),
         ),
     };
     for (offset, tag, size, alignment) in [
@@ -1411,16 +1410,16 @@ fn friendly_orders_text(
     report: &FriendlyFleetReport,
 ) -> String {
     match report.order {
-        TaskForceOrder::Sail => fill_brackets(
+        TaskForceOrder::Sail => assets.fill_brackets(
             &assets.get_string(0x2762, 0xb),
             &[report.target_name.as_deref().unwrap_or("")],
         ),
-        TaskForceOrder::Patrol => fill_brackets(
+        TaskForceOrder::Patrol => assets.fill_brackets(
             &assets.get_string(0x2762, 1),
             &[report.target_name.as_deref().unwrap_or(&report.zone_name)],
         ),
         TaskForceOrder::Marines => assets.get_string(0x2762, 2),
-        TaskForceOrder::Blockade => fill_brackets(
+        TaskForceOrder::Blockade => assets.fill_brackets(
             &assets.get_string(0x2762, 0x39),
             &[report.target_name.as_deref().unwrap_or("")],
         ),
@@ -1434,11 +1433,11 @@ fn fleet_authority_text(
 ) -> String {
     match (&authority.admiral, &authority.ship) {
         (None, None) => assets.get_string(0x2762, 0xd),
-        (Some(admiral), Some(ship)) => fill_brackets(
+        (Some(admiral), Some(ship)) => assets.fill_brackets(
             &assets.get_string(0x2762, 0xe),
             &[&format!("Adm. {admiral}"), ship],
         ),
-        (None, Some(ship)) => fill_brackets(&assets.get_string(0x2762, 0xf), &[ship]),
+        (None, Some(ship)) => assets.fill_brackets(&assets.get_string(0x2762, 0xf), &[ship]),
         (Some(admiral), None) => format!("Adm. {admiral}"),
     }
 }

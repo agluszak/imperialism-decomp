@@ -1,7 +1,6 @@
 //! TNewspaperView displays the active nation's already selected stories.
 //! Opening a back issue must not build the page again or consume randomness.
 
-use super::fill_brackets;
 use super::game_shell::GameNavigation;
 use super::generated;
 use super::retail::{RetailTextAssets, RetailTree};
@@ -97,7 +96,7 @@ fn seasonal_summary(assets: &RetailTextAssets, game: &GameState, nation: MajorNa
         3 => game.newspaper_military_power(nation).to_string(),
         _ => unreachable!("economic turn modulo four is in range"),
     };
-    fill_brackets(&assets.get_string(0x275e, season), &[&value])
+    assets.fill_brackets(&assets.get_string(0x275e, season), &[&value])
 }
 
 fn populate_stories(
@@ -151,7 +150,7 @@ fn populate_stories(
                         flex_shrink: 0.0,
                         ..default()
                     },
-                    Text::new(fill_brackets(template, &args)),
+                    Text::new(assets.fill_brackets(template, &args)),
                     font,
                     layout,
                     height,

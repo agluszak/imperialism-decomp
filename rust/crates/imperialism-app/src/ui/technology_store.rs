@@ -1,4 +1,3 @@
-use super::fill_brackets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
@@ -405,7 +404,7 @@ fn offer_text(offer: TechnologyOffer, assets: &RetailAssetsResource) -> String {
     match offer {
         TechnologyOffer::Researched { year_offset } => {
             let year = (1815 + i32::from(year_offset)).to_string();
-            fill_brackets(&assets.ui_string(0x274f, 1), &[&year])
+            assets.fill_brackets(&assets.ui_string(0x274f, 1), &[&year])
         }
         TechnologyOffer::Pending => assets.ui_string(0x274f, 4),
         TechnologyOffer::Available { cost } => format_currency(cost),
@@ -413,9 +412,9 @@ fn offer_text(offer: TechnologyOffer, assets: &RetailAssetsResource) -> String {
             let first = assets.string(first.name_string());
             if let Some(second) = second {
                 let second = assets.string(second.name_string());
-                fill_brackets(&assets.ui_string(0x274f, 2), &[&first, &second])
+                assets.fill_brackets(&assets.ui_string(0x274f, 2), &[&first, &second])
             } else {
-                fill_brackets(&assets.ui_string(0x274f, 3), &[&first])
+                assets.fill_brackets(&assets.ui_string(0x274f, 3), &[&first])
             }
         }
     }

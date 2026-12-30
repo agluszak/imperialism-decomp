@@ -252,7 +252,10 @@ fn spawn_ocean_labels(
             labels.push(spawn_ocean_label(
                 parent,
                 tile,
-                &common.display_name,
+                assets
+                    .assets()
+                    .language()
+                    .plain_country_name(&common.display_name),
                 Vec2::new(0.0, -14.0),
                 assets.palette_color(0),
                 assets.palette_color(0x13),

@@ -177,7 +177,7 @@ pub use random_map_terrain::{
     generate_random_setup_preview_with_clock_seed,
 };
 
-pub use mapped_flavor_text::generate_english_name;
+pub use mapped_flavor_text::generate_ethnic_name;
 pub(crate) use resources::all_resources;
 pub use resources::{ResourceKind, ResourceTable};
 pub use rng::{RetailCrtRng, RetailLcg, RngState, hash_retail_scenario_tag};

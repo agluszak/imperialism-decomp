@@ -221,7 +221,7 @@ pub(super) fn generate_zone_display_names(
                         world.provinces[province].name.clone()
                     }
                     _ if !localized_names => {
-                        crate::mapped_flavor_text::generate_english_name(&mut rng)
+                        crate::mapped_flavor_text::generate_ethnic_name(&mut rng, names.name_nation)
                     }
                     _ => {
                         let cursor = *fallback_cursor.get_or_insert_with(|| {

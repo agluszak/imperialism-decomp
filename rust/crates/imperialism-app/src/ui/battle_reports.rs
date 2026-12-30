@@ -1,6 +1,5 @@
 //! Post-combat `TBattleReportView` / `TBattleDetailBook`.
 
-use super::fill_brackets;
 use super::generated;
 use super::retail::RetailTree;
 use super::retail_raster::IndexedRasterExt;
@@ -1251,12 +1250,12 @@ fn spawn_item_detail_row(
             .nation(NationId::new(row.strength_bucket as u8))
             .map(|nation| nation.display_name.as_str())
             .unwrap_or("");
-        fill_brackets(
+        assets.fill_brackets(
             &assets.get_string(0x273c, 0x1e),
             &[&count_text, &kind_name, nation_name],
         )
     } else {
-        fill_brackets(&assets.get_string(0x273c, 0x1d), &[&count_text, &kind_name])
+        assets.fill_brackets(&assets.get_string(0x273c, 0x1d), &[&count_text, &kind_name])
     };
     let (font, layout, line_height, _) = assets.text_style(RetailTextStylePreset::built(10, -1));
     commands.spawn((
@@ -1373,7 +1372,7 @@ fn generated_battle_report_side_text(
         } else {
             0x11
         };
-        let name = fill_brackets(&assets.get_string(0x273d, template_index), &[nation_name]);
+        let name = assets.fill_brackets(&assets.get_string(0x273d, template_index), &[nation_name]);
         let overlay = generated_land_overlay(assets, side);
         return BattleReportSideText { name, overlay };
     }
@@ -1406,10 +1405,10 @@ fn generated_land_overlay(assets: &RetailAssetsResource, side: &BattleReportSide
         }
         let unit_name = assets.get_string(0x2717, u16::from(kind.retail()));
         let fragment = if inactive_count == 0 {
-            fill_brackets("[1] [2]", &[&count.to_string(), &unit_name])
+            assets.fill_brackets("[1] [2]", &[&count.to_string(), &unit_name])
         } else {
             let inactive = assets.get_string(0x273d, 0xb);
-            fill_brackets(
+            assets.fill_brackets(
                 "[1] [2] ([3] [4])",
                 &[
                     &count.to_string(),
@@ -1448,7 +1447,7 @@ fn generated_sea_overlay(
             .map(sea_overlay_order_string_index)
             .unwrap_or(0x13),
     );
-    fill_brackets(
+    assets.fill_brackets(
         &template,
         &[
             nation_name,

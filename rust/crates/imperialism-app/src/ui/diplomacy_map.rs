@@ -161,6 +161,7 @@ pub fn spawn_diplomacy_nation_labels(
         let Some(name) = game
             .nations()
             .display_name(nation)
+            .map(|name| assets.assets().language().plain_country_name(name))
             .filter(|name| !name.is_empty())
         else {
             continue;
