@@ -41,15 +41,15 @@ jobs:
           (github.ref == 'refs/heads/main' ||
            github.event.pull_request.head.repo.full_name == github.repository)
         env:
-          INSTALLER_URL: ${{ secrets.IMPERIALISM_INSTALLER_URL }}
+          GH_TOKEN: ${{ secrets.IMPERIALISM_INPUTS_TOKEN }}
         working-directory: ${{ runner.temp }}
         run: |
-          if [[ -z "$INSTALLER_URL" ]]; then
-            echo "::notice::Skipping live tests because IMPERIALISM_INSTALLER_URL is unset."
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::notice::Skipping live tests because IMPERIALISM_INPUTS_TOKEN is unset."
             exit 0
           fi
-          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
-            --output installer.exe "$INSTALLER_URL"
+          gh release download gog-2.1.0.11 --repo agluszak/imperialism-ci-inputs \
+            --pattern setup_imperialism_2.1.0.11.exe --output installer.exe
           echo 'available=true' >> "$GITHUB_OUTPUT"
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:

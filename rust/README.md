@@ -46,9 +46,12 @@ with PyYAML and checks `Cargo.lock` with `cargo audit` on lockfile changes and w
 ### Live tests on GitHub Actions
 
 The regular Ubuntu test job can also run the retail asset and C++ parity tests.
-Set the Actions secret `IMPERIALISM_INSTALLER_URL` to a private HTTPS download for a
-licensed English GOG installer. The [extraction script](../decomp/scripts/extract-retail.sh)
-verifies its SHA-256 before unpacking it in the runner's temporary directory.
+The licensed English installer `setup_imperialism_2.1.0.11.exe` belongs in the
+`gog-2.1.0.11` release of the private repository `agluszak/imperialism-ci-inputs`.
+Set the Actions secret `IMPERIALISM_INPUTS_TOKEN` to a fine-grained token with
+read-only Contents access to just that repository. Only the download step receives it.
+The [extraction script](../decomp/scripts/extract-retail.sh) verifies the installer's
+SHA-256 before unpacking it in the runner's temporary directory.
 The game files and native build stay out of the Rust cache and workflow artifacts.
 
 On `main` and pull requests from this repository, CI builds the Wine/MSVC harness
