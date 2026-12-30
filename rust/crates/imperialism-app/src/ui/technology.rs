@@ -1,7 +1,7 @@
 use super::game_shell::bind_game_status_display;
 use super::generated;
+use super::retail::resources::TechnologyRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
-use super::retail_resources::TechnologyRetailResources;
 use super::session::{GameSession, TurnNavigation};
 use crate::AppState;
 use bevy::prelude::*;

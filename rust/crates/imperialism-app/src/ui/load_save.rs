@@ -3,11 +3,12 @@ use crate::RetailAssetsResource;
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
-use crate::ui::retail::{RetailPictureSwap, RetailTextAssets, RetailTree, RetailUiAssets};
+use crate::ui::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
 use crate::ui::satellite_preview::SatellitePreview;
 use crate::ui::session::{
     Briefings, menu_destination, no_pending_transition, screen_accepts_input,
 };
+use crate::ui::widgets::RetailPictureSwap;
 use crate::ui::{
     BattleReportPresentation, CityWindows, GameSession, StrategicMapSession, restore_game,
 };
@@ -474,7 +475,7 @@ fn populate_load_save_slots(
         if let Some(label) = label {
             commands
                 .entity(entity)
-                .insert((Text::new(label), Visibility::Visible))
+                .insert((Text::new(label), Visibility::Inherited))
                 .remove::<InteractionDisabled>();
         } else {
             commands.entity(entity).insert((
@@ -651,7 +652,7 @@ fn bind_load_save_notice(
     mut commands: Commands,
     notice: Single<(Entity, &LoadSaveNotice), Added<LoadSaveNotice>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
 ) {
     let (root, notice) = notice.into_inner();
     let linger = bind_linger_dialog(&mut commands, root, &tree);
@@ -665,19 +666,19 @@ fn bind_load_save_notice(
         LoadSaveNotice::LoadError(error) => load_error_text(&assets, error),
         LoadSaveNotice::SaveError(error) => error.to_string(),
     };
-    linger.set_body(&mut commands, &mut assets, &body);
-    commands.entity(linger.okay).remove::<InteractionDisabled>();
     match notice {
         LoadSaveNotice::ConfirmLoad => {
+            linger.set_body(&mut commands, &assets, body);
             commands
                 .entity(linger.okay)
+                .remove::<InteractionDisabled>()
                 .observe(on_confirm_load_notice.run_if(no_pending_transition));
             commands
                 .entity(linger.cancel)
                 .remove::<InteractionDisabled>();
         }
         LoadSaveNotice::PickSlot | LoadSaveNotice::LoadError(_) | LoadSaveNotice::SaveError(_) => {
-            commands.entity(linger.cancel).insert(Visibility::Hidden);
+            linger.set_notice_body(&mut commands, &assets, body);
         }
     }
 }

@@ -5,7 +5,7 @@ use super::map_interaction::StrategicMapSession;
 use super::map_modals::spawn_navy_roster;
 use super::toolbar::{ToolbarWidgets, UnitRow, UnitRowParts};
 use crate::ui::GameSession;
-use crate::ui::retail_resources::ShipTypeRetailResources;
+use crate::ui::retail::resources::ShipTypeRetailResources;
 use bevy::prelude::*;
 use bevy::ui::Checked;
 use bevy::ui_widgets::Activate;

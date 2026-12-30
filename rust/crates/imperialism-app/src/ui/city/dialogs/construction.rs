@@ -116,15 +116,12 @@ pub(in crate::ui::city) fn bind_building_change_dialogs(
         } else {
             0x17
         };
-        commands.entity(tree.find(root, fourcc!("warn"))).insert((
+        let warning_label = tree.find(root, fourcc!("warn"));
+        commands.entity(warning_label).insert((
             Text::new(city_text(&assets, warning)),
             TextColor(assets.palette_color(0xcb)),
-            if can_reserve {
-                Visibility::Hidden
-            } else {
-                Visibility::Visible
-            },
         ));
+        set_child_visible(&mut commands, warning_label, !can_reserve);
         let okay = tree.find(root, fourcc!("okay"));
         let cancel = tree.find(root, fourcc!("cncl"));
         for (button, accept) in [(okay, true), (cancel, false)] {
@@ -176,30 +173,24 @@ fn bind_construction_details(
         CityFacilitySlot::LumberMill => Some(0xd0),
         _ => None,
     };
+    set_child_visible(commands, connective, connective_left.is_some());
     if let Some(left) = connective_left {
         let connective_text = city_text(assets, 0x11);
         let mut connective_commands = commands.entity(connective);
-        connective_commands.insert((Text::new(connective_text), Visibility::Visible));
+        connective_commands.insert(Text::new(connective_text));
         connective_commands
             .entry::<Node>()
             .and_modify(move |mut node| node.left = px(left as f32));
-    } else {
-        commands.entity(connective).insert(Visibility::Hidden);
     }
 
     let buck = tree.find(tree_root, fourcc!("buck"));
-    commands.entity(buck).insert((
-        Text::new(if slot == CityFacilitySlot::PowerPlant {
-            format_currency(CityState::POWER_PLANT_UPGRADE_COST)
-        } else {
-            String::new()
-        }),
-        if slot == CityFacilitySlot::PowerPlant {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        },
-    ));
+    let needs_cash = slot == CityFacilitySlot::PowerPlant;
+    set_child_visible(commands, buck, needs_cash);
+    commands.entity(buck).insert(Text::new(if needs_cash {
+        format_currency(CityState::POWER_PLANT_UPGRADE_COST)
+    } else {
+        String::new()
+    }));
 }
 
 #[cfg(test)]

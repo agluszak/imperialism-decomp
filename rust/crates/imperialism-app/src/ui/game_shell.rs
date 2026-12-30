@@ -4,7 +4,6 @@ use super::linger::bind_linger_dialog;
 use crate::AppState;
 use crate::RetailAssetsResource;
 use crate::ui::GameSession;
-use crate::ui::RetailUiAssets;
 use crate::ui::format_currency;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::map_help;
@@ -307,17 +306,14 @@ fn bind_turn_summary_notice(
     mut commands: Commands,
     notice: Option<Single<(Entity, &TurnSummaryNotice), Added<TurnSummaryNotice>>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
 ) {
     let Some(notice) = notice else {
         return;
     };
     let (root, notice) = notice.into_inner();
     let linger = bind_linger_dialog(&mut commands, root, &tree);
-    linger.set_title(&mut commands, &mut assets, "Imperialism");
-    linger.set_body(&mut commands, &mut assets, &notice.0);
-    commands.entity(linger.okay).remove::<InteractionDisabled>();
-    commands.entity(linger.cancel).insert(Visibility::Hidden);
+    linger.set_notice(&mut commands, &assets, "Imperialism", &notice.0);
 }
 
 #[cfg(test)]

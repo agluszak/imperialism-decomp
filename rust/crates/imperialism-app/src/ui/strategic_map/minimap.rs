@@ -4,10 +4,10 @@
 use super::super::GameSession;
 use super::super::RetailUiAssets;
 use super::super::retail::RetailTree;
-use super::super::retail_raster::{IndexedRasterExt, indexed_picture};
+use super::super::retail::raster::{IndexedRasterExt, indexed_picture};
 use super::map_interaction::{StrategicMapSession, StrategicView};
 use crate::RetailAssetsResource;
-use crate::ui::retail_palette::view_mgr_color;
+use crate::ui::retail::palette::view_mgr_color;
 use bevy::picking::events::{PointerClick, PointerDrag, PointerDragEnd, PointerPress};
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;

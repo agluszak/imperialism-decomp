@@ -3,9 +3,10 @@
 use super::game_shell::GameNavigation;
 use super::generated;
 use super::hover_help::HoverHelpText;
-use super::retail::{RetailBaseline, RetailPictureSwap, RetailTree, RetailUiAssets};
-use super::retail_palette::major_nation_palette;
+use super::retail::palette::major_nation_palette;
+use super::retail::{RetailBaseline, RetailTree, RetailUiAssets};
 use super::session::GameSession;
+use super::widgets::RetailPictureSwap;
 use crate::{AppState, media::RetailAudioAssets};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;

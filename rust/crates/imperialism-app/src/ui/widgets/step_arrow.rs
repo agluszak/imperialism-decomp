@@ -4,8 +4,10 @@
 //! algorithm. Only [`TSidewaysArrow`] also hilites via `TUpDownPictureButton`; mark that
 //! path with [`RetailSidewaysArrowHilite`].
 
+use crate::ui::retail::RetailTree;
 use bevy::ecs::event::PropagateEntityTrigger;
 use bevy::ecs::query::QueryData;
+use bevy::ecs::system::IntoObserverSystem;
 use bevy::picking::PickingSystems;
 use bevy::picking::events::{
     PointerCancel, PointerDragEnd, PointerEvent, PointerPress, PointerRelease, PointerTraversal,
@@ -14,6 +16,7 @@ use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::{PointerButton, PointerId};
 use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, Pressed};
+use imperialism_formats::fourcc;
 
 /// Marker for controls that use retail sideways repeat-step input.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
@@ -38,6 +41,25 @@ struct RetailSidewaysArrowRepeat {
 #[reflect(Event)]
 pub struct Step {
     pub entity: Entity,
+}
+
+/// Bind the recovered arrows once. Screens choose the operation and its side effects.
+pub(in crate::ui) fn bind_step_pair<M: 'static, S: IntoObserverSystem<Step, M>>(
+    commands: &mut Commands,
+    tree: &RetailTree,
+    row: Entity,
+    on_step: impl Fn(i16) -> S,
+) -> [Entity; 2] {
+    [(fourcc!("left"), -1), (fourcc!("rght"), 1)].map(|(tag, delta)| {
+        let arrow = tree.find(row, tag);
+        commands.entity(arrow).observe(
+            on_step(delta).run_if(
+                super::control_accepts_input(arrow)
+                    .and_then(crate::ui::session::screen_accepts_input()),
+            ),
+        );
+        arrow
+    })
 }
 
 #[derive(Component, Clone, Copy, Debug)]
@@ -343,6 +365,49 @@ mod tests {
                 .get::<RetailSidewaysArrowTracking>(button)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn paired_steps_follow_direction_and_ignore_disabled_or_hidden_arrows() {
+        use crate::ui::retail::RetailTag;
+        use crate::ui::test_support::enable_visibility;
+
+        #[derive(Resource, Default)]
+        struct Steps(Vec<i16>);
+
+        let mut app = test_app();
+        enable_visibility(&mut app);
+        app.init_resource::<Steps>()
+            .init_resource::<NextState<crate::AppState>>();
+        let row = app.world_mut().spawn(Node::default()).id();
+        let [left, right] = [fourcc!("left"), fourcc!("rght")].map(|tag| {
+            app.world_mut()
+                .spawn((RetailTag(tag), Node::default(), ChildOf(row)))
+                .id()
+        });
+        app.add_systems(Startup, move |mut commands: Commands, tree: RetailTree| {
+            let pair = bind_step_pair(&mut commands, &tree, row, |delta| {
+                move |_: On<Step>, mut steps: ResMut<Steps>| steps.0.push(delta)
+            });
+            assert_eq!(pair, [left, right]);
+        });
+        app.update();
+        app.world_mut().trigger(Step { entity: left });
+        app.world_mut().trigger(Step { entity: right });
+        let modal = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
+        app.world_mut().trigger(Step { entity: right });
+        app.world_mut().despawn(modal);
+        app.world_mut().entity_mut(left).insert(InteractionDisabled);
+        app.world_mut().trigger(Step { entity: left });
+        app.world_mut().entity_mut(right).insert(Visibility::Hidden);
+        app.world_mut().trigger(Step { entity: right });
+        app.world_mut()
+            .entity_mut(right)
+            .insert(Visibility::Inherited);
+        app.world_mut().entity_mut(row).insert(Visibility::Hidden);
+        app.update();
+        app.world_mut().trigger(Step { entity: right });
+        assert_eq!(app.world().resource::<Steps>().0, [-1, 1]);
     }
 
     #[test]

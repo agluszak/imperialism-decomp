@@ -10,8 +10,8 @@ use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
+use super::retail::raster::IndexedRasterExt;
 use super::retail::{RetailTextAssets, RetailTree, RetailView};
-use super::retail_raster::IndexedRasterExt;
 use super::satellite_preview::nation_owner_palette;
 use super::session::{TurnNavigation, no_pending_transition, screen_accepts_input};
 use crate::AppState;
@@ -1179,8 +1179,8 @@ fn bind_diplomacy_notice(
             )
         }
     };
-    linger.set_title(&mut commands, &mut assets, title);
-    linger.set_body(&mut commands, &mut assets, body);
+    linger.set_title(&mut commands, &assets, title);
+    linger.set_body(&mut commands, &assets, body);
     let coat = PictureId::new(9500).offset(i16::from(session.active_major_nation().get()));
     commands
         .entity(linger.coat)
@@ -1471,7 +1471,7 @@ fn render_diplomacy_chrome(
             .get_mut(entity)
             .expect("bound diplomacy bracket must exist")
             .set_if_neq(if visible {
-                Visibility::Visible
+                Visibility::Inherited
             } else {
                 Visibility::Hidden
             });
@@ -1501,7 +1501,7 @@ fn render_diplomacy_chrome(
             .get_mut(entity)
             .expect("bound diplomacy map-key name must exist")
             .set_if_neq(if show_map_key_names {
-                Visibility::Visible
+                Visibility::Inherited
             } else {
                 Visibility::Hidden
             });
@@ -1622,7 +1622,7 @@ fn sync_diplomacy_information(
                 (atlas_offset + 16) as f32,
                 16.0,
             )));
-        visibility.set_if_neq(Visibility::Visible);
+        visibility.set_if_neq(Visibility::Inherited);
     }
 }
 
@@ -1666,7 +1666,7 @@ fn render_diplomacy_map(
     map.0.extend(colors());
     let picture = compose_diplomacy_map(|tile| map.0[usize::from(tile.get())]);
     let image = picture.to_keyed_image(assets.default_dib_palette(), 0x10);
-    super::retail_raster::draw_map_image(&mut commands, &mut images, entity, image_node, image);
+    super::retail::raster::draw_map_image(&mut commands, &mut images, entity, image_node, image);
 }
 
 fn diplomacy_information(

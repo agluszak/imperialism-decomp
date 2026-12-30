@@ -8,8 +8,8 @@ use super::{
     VIEWPORT_WIDTH, viewport_point,
 };
 use crate::ui::GameSession;
+use crate::ui::retail::raster::IndexedRasterExt;
 use crate::ui::retail::{RetailTextAssets, RetailTree};
-use crate::ui::retail_raster::IndexedRasterExt;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::RelativeCursorPosition;
@@ -103,9 +103,9 @@ pub(super) fn sync_ocean_view_frames(
     mut sea: Single<&mut Visibility, With<OceanMapCanvas>>,
 ) {
     let (land_visibility, sea_visibility) = if map.view.is_overview() {
-        (Visibility::Hidden, Visibility::Visible)
+        (Visibility::Hidden, Visibility::Inherited)
     } else {
-        (Visibility::Visible, Visibility::Hidden)
+        (Visibility::Inherited, Visibility::Hidden)
     };
     land.set_if_neq(land_visibility);
     sea.set_if_neq(sea_visibility);
@@ -374,6 +374,8 @@ mod tests {
             cursor_over: true,
         };
         let mut app = App::new();
+        crate::ui::test_support::enable_visibility(&mut app);
+        let root = app.world_mut().spawn(Visibility::Inherited).id();
         app.insert_resource(GameSession::new(game))
             .insert_resource(StrategicMapSession {
                 selection: StrategicSelection::Civilian(Some(selected)),
@@ -387,8 +389,9 @@ mod tests {
         let land = app
             .world_mut()
             .spawn((
+                ChildOf(root),
                 StrategicBaseTerrainCanvas,
-                Visibility::Visible,
+                Visibility::Inherited,
                 cursor(sea_point),
             ))
             .id();
@@ -396,6 +399,7 @@ mod tests {
         let sea = app
             .world_mut()
             .spawn((
+                ChildOf(root),
                 OceanMapCanvas {
                     labels: Vec::new(),
                     frames: [Entity::PLACEHOLDER; 7],
@@ -409,7 +413,7 @@ mod tests {
         app.update();
         assert_eq!(
             app.world().get::<Visibility>(land),
-            Some(&Visibility::Visible)
+            Some(&Visibility::Inherited)
         );
         assert_eq!(
             app.world().get::<Visibility>(sea),
@@ -425,7 +429,7 @@ mod tests {
         );
         assert_eq!(
             app.world().get::<Visibility>(sea),
-            Some(&Visibility::Visible)
+            Some(&Visibility::Inherited)
         );
 
         let assert_hover = |app: &App, entity| {
@@ -439,6 +443,7 @@ mod tests {
             );
         };
         assert_hover(&app, sea);
+        assert!(app.world().get::<InheritedVisibility>(sea).unwrap().get());
 
         // Only the overview received the latest mouse movement.
         app.world_mut()
@@ -447,6 +452,18 @@ mod tests {
         app.world_mut().resource_mut::<StrategicMapSession>().view = detailed;
         app.update();
         assert_hover(&app, overlay);
+        assert!(app.world().get::<InheritedVisibility>(land).unwrap().get());
+
+        app.world_mut().entity_mut(root).insert(Visibility::Hidden);
+        app.update();
+        for canvas in [land, sea] {
+            assert!(
+                !app.world()
+                    .get::<InheritedVisibility>(canvas)
+                    .unwrap()
+                    .get()
+            );
+        }
     }
 
     #[test]

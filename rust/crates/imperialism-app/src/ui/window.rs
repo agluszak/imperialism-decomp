@@ -1,3 +1,4 @@
+use super::viewport::RetailCanvas;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
@@ -88,7 +89,7 @@ pub fn captioned_window(content: impl SceneList) -> impl Scene {
     TabIndex = TabIndex(-1),
     Pickable,
     AutoFocus,
-    Node = modal_barrier_node()
+    RetailCanvas
 )]
 pub struct ModalWindow;
 
@@ -167,18 +168,6 @@ pub fn bind_captioned_close(
     dismiss_target: Entity,
 ) {
     dismiss_on_activate(commands, parts.close, dismiss_target);
-}
-
-fn modal_barrier_node() -> Node {
-    Node {
-        position_type: PositionType::Absolute,
-        left: px(0),
-        top: px(0),
-        width: px(640),
-        height: px(480),
-        overflow: Overflow::clip(),
-        ..default()
-    }
 }
 
 fn on_window_added(

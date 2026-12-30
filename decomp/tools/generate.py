@@ -31,12 +31,11 @@ from tools.source_model import build_model, model_to_json
 from tools.stubgen import write_stubs
 from tools.ui_cpp_codegen import (
     load_recipes,
-    load_text_resources,
-    load_ui_views,
     load_windows_views,
     validate as validate_ui_codegen,
 )
 from tools.ui_cpp_codegen import write_generated as write_generated_ui
+from tools.ui_resources import load_text_resources, load_ui_views
 
 
 def main() -> int:

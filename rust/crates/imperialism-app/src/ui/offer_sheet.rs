@@ -2,8 +2,8 @@ use super::format_currency;
 use super::game_shell::bind_game_status_display;
 use super::generated;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
+use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
-use super::retail_resources::ResourceKindRetailResources;
 use super::session::{Briefings, GameSession, TurnNavigation, screen_accepts_input};
 use crate::AppState;
 use bevy::input_focus::AutoFocus;
@@ -313,11 +313,11 @@ fn bind_invalid_quantity(
     notice: Single<Entity, Added<InvalidQuantity>>,
     mut view: Single<&mut OfferSheetView>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
 ) {
     let linger = bind_linger_dialog(&mut commands, *notice, &tree);
     let body = assets.get_string(OFFER_STRING_GROUP, 0x10);
-    linger.set_body(&mut commands, &mut assets, body);
+    linger.set_body(&mut commands, &assets, body);
     commands.entity(linger.okay).remove::<InteractionDisabled>();
     // The modal now owns input. Keep the existing editor and checkbox when
     // it closes, instead of projecting a new offer.

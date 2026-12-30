@@ -1,6 +1,6 @@
 use super::RetailUiAssets;
 use super::retail::RetailTree;
-use super::retail_raster::{IndexedRasterExt, indexed_picture};
+use super::retail::raster::{IndexedRasterExt, indexed_picture};
 use super::session::GameSession;
 use crate::RetailAssetsResource;
 use bevy::prelude::*;

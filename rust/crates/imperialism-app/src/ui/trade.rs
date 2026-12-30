@@ -3,10 +3,12 @@ use super::RetailUiAssets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
-use super::retail::{AmountBarParts, RetailTree, Step};
-use super::retail_amount_bar::{
+use super::retail::RetailTree;
+use super::session::screen_accepts_input;
+use super::widgets::amount_bar::{
     amount_bar_x_from_normalized, trade_amount_bar_click_value, trade_amount_bar_geometry,
 };
+use super::widgets::{AmountBarParts, Step, bind_step_pair, control_accepts_input};
 use crate::AppState;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -215,63 +217,55 @@ fn bind_trade_row(
     let bid = bind_trade_card(commands, card, commodity, TradeCardKind::Bid);
     let offer = bind_trade_card(commands, offer, commodity, TradeCardKind::Offer);
 
-    let [decrease, increase] = [(fourcc!("left"), -1), (fourcc!("rght"), 1)].map(|(tag, delta)| {
-        let step = tree.find(row, tag);
-        commands.entity(step).observe(
-            move |step_event: On<Step>,
-                  disabled: Query<Has<InteractionDisabled>>,
-                  mut session: ResMut<GameSession>| {
-                if disabled.get(step_event.entity).unwrap_or(false) {
-                    return;
-                }
-                let nation = session.active_major_nation();
-                if session
-                    .bypass_change_detection()
-                    .game
-                    .step_player_trade_offer(nation, commodity, delta)
-                {
-                    session.set_changed();
-                }
-            },
-        );
-        step
+    let [decrease, increase] = bind_step_pair(commands, tree, row, move |delta| {
+        move |_: On<Step>, mut session: ResMut<GameSession>| {
+            let nation = session.active_major_nation();
+            if session
+                .bypass_change_detection()
+                .game
+                .step_player_trade_offer(nation, commodity, delta)
+            {
+                session.set_changed();
+            }
+        }
     });
 
     let quantity = tree.find(row, fourcc!("Sell"));
     let offer_indicator = tree.find(row, fourcc!("gree"));
+    let on_gauge_click = move |mut click: On<PointerClick>, session: ResMut<GameSession>| {
+        let Some(position) = click.hit.position else {
+            return;
+        };
+        let nation = session.active_major_nation();
+        if !matches!(
+            session.game.player_trade_order(nation, commodity),
+            PlayerTradeOrder::Sell(_)
+        ) {
+            return;
+        }
+        let capacity = session
+            .game
+            .nations()
+            .major(nation)
+            .economy
+            .capacities
+            .trade_offer;
+        if capacity <= 0 {
+            return;
+        }
+        click.propagate(false);
+        let geometry = trade_amount_bar_geometry(capacity);
+        let x = amount_bar_x_from_normalized(geometry, position.x);
+        let quantity = trade_amount_bar_click_value(geometry, x);
+        let order = if quantity == 0 {
+            PlayerTradeOrder::None
+        } else {
+            PlayerTradeOrder::Sell(quantity)
+        };
+        submit_order(session, nation, commodity, order);
+    };
     commands.entity(gauge).observe(
-        move |mut click: On<PointerClick>, session: ResMut<GameSession>| {
-            let Some(position) = click.hit.position else {
-                return;
-            };
-            let nation = session.active_major_nation();
-            if !matches!(
-                session.game.player_trade_order(nation, commodity),
-                PlayerTradeOrder::Sell(_)
-            ) {
-                return;
-            }
-            let capacity = session
-                .game
-                .nations()
-                .major(nation)
-                .economy
-                .capacities
-                .trade_offer;
-            if capacity <= 0 {
-                return;
-            }
-            click.propagate(false);
-            let geometry = trade_amount_bar_geometry(capacity);
-            let x = amount_bar_x_from_normalized(geometry, position.x);
-            let quantity = trade_amount_bar_click_value(geometry, x);
-            let order = if quantity == 0 {
-                PlayerTradeOrder::None
-            } else {
-                PlayerTradeOrder::Sell(quantity)
-            };
-            submit_order(session, nation, commodity, order);
-        },
+        on_gauge_click.run_if(control_accepts_input(gauge).and_then(screen_accepts_input())),
     );
     TradeRowView {
         bid,
@@ -463,33 +457,24 @@ fn bind_trade_card(
         .entity(entity)
         .entry::<ImageNode>()
         .and_modify(|mut image| image.image_mode = NodeImageMode::Stretch);
+    let on_activate = move |_: On<Activate>, session: ResMut<GameSession>| {
+        let nation = session.active_major_nation();
+        let current = session.game.player_trade_order(nation, commodity);
+        let order = match (kind, current) {
+            (TradeCardKind::Bid, PlayerTradeOrder::Buy)
+            | (TradeCardKind::Offer, PlayerTradeOrder::Sell(_)) => PlayerTradeOrder::None,
+            (TradeCardKind::Bid, _) => PlayerTradeOrder::Buy,
+            (TradeCardKind::Offer, _) => {
+                PlayerTradeOrder::Sell(session.game.maximum_trade_offer(nation, commodity))
+            }
+        };
+        submit_order(session, nation, commodity, order);
+    };
     commands
         .entity(entity)
         .insert((UiButton, Pickable::default(), ZIndex(1)))
         .observe(
-            move |activate: On<Activate>,
-                  disabled: Query<Has<InteractionDisabled>>,
-                  visibility: Query<&Visibility>,
-                  session: ResMut<GameSession>| {
-                if disabled.get(activate.entity).unwrap_or(false) {
-                    return;
-                }
-                // C++ `TView::Show(0)` clears actionability; hidden buy tabs must not toggle.
-                if visibility.get(activate.entity).ok() == Some(&Visibility::Hidden) {
-                    return;
-                }
-                let nation = session.active_major_nation();
-                let current = session.game.player_trade_order(nation, commodity);
-                let order = match (kind, current) {
-                    (TradeCardKind::Bid, PlayerTradeOrder::Buy)
-                    | (TradeCardKind::Offer, PlayerTradeOrder::Sell(_)) => PlayerTradeOrder::None,
-                    (TradeCardKind::Bid, _) => PlayerTradeOrder::Buy,
-                    (TradeCardKind::Offer, _) => {
-                        PlayerTradeOrder::Sell(session.game.maximum_trade_offer(nation, commodity))
-                    }
-                };
-                submit_order(session, nation, commodity, order);
-            },
+            on_activate.run_if(control_accepts_input(entity).and_then(screen_accepts_input())),
         );
     entity
 }
@@ -504,6 +489,61 @@ const fn trade_offer_tab_visible(capacity: i16, active: bool, stockpile: i16) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_support::{beginning_of_game, enable_visibility};
+
+    #[test]
+    fn bid_card_rejects_activation_while_hidden_or_leaving_trade() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<NextState<AppState>>();
+        enable_visibility(&mut app);
+        let mut session = GameSession::new(beginning_of_game());
+        let nation = session.active_major_nation();
+        // Exercise an unlocked commodity so a core technology check cannot mask an input bug.
+        let commodity = TradeCommodity::Timber;
+        session.game.refresh_merchant_capacity(nation);
+        session
+            .game
+            .set_player_trade_order(nation, commodity, PlayerTradeOrder::None);
+        app.insert_resource(session);
+
+        let world = app.world_mut();
+        let row = world.spawn(Visibility::Hidden).id();
+        let card = world.spawn((Node::default(), ChildOf(row))).id();
+        bind_trade_card(&mut world.commands(), card, commodity, TradeCardKind::Bid);
+        world.entity_mut(card).insert(trade_visibility(true));
+        app.update();
+
+        let order = |app: &App| {
+            app.world()
+                .resource::<GameSession>()
+                .game
+                .player_trade_order(nation, commodity)
+        };
+        assert!(!app.world().get::<InheritedVisibility>(card).unwrap().get());
+        app.world_mut().trigger(Activate { entity: card });
+        assert_eq!(order(&app), PlayerTradeOrder::None);
+
+        app.world_mut()
+            .entity_mut(row)
+            .insert(Visibility::Inherited);
+        app.update();
+        assert!(app.world().get::<InheritedVisibility>(card).unwrap().get());
+        app.world_mut().trigger(Activate { entity: card });
+        assert_eq!(order(&app), PlayerTradeOrder::Buy);
+
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::StrategicMap);
+        app.world_mut().trigger(Activate { entity: card });
+        assert_eq!(order(&app), PlayerTradeOrder::Buy);
+        app.world_mut()
+            .insert_resource(NextState::<AppState>::Unchanged);
+
+        app.world_mut().entity_mut(card).insert(Visibility::Hidden);
+        app.world_mut().trigger(Activate { entity: card });
+        assert_eq!(order(&app), PlayerTradeOrder::Buy);
+    }
 
     #[test]
     fn idle_offer_tabs_follow_retail_capacity_and_stockpile_gates() {

@@ -5,9 +5,9 @@ use super::terrain::{frame_for_offset, unadorned_terrain_offset};
 use super::{StrategicTerrainArt, compose_strategic_tile};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
+use crate::ui::retail::palette::view_mgr_color;
+use crate::ui::retail::raster::IndexedRasterExt;
 use crate::ui::retail::{RetailTree, RetailUiAssets};
-use crate::ui::retail_palette::view_mgr_color;
-use crate::ui::retail_raster::IndexedRasterExt;
 use crate::ui::window::{
     CaptionedWindowParts, bind_captioned_close, bind_modal_keys, dismiss_on_activate,
     set_window_position, spawn_modal_window,

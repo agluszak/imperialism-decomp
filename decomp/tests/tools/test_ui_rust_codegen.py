@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
+from tools.ui_resources import UiResourceKey
 from tools.ui_rust_codegen import (
     CAPTIONED_FLOATING_WINDOW,
     CheckboxPictures,
@@ -11,11 +12,14 @@ from tools.ui_rust_codegen import (
     PictureSwap,
     PressedOverlay,
     StaticPicture,
+    TextPresentation,
     _classify_picture_behavior,
     _emit_node,
     _is_captioned_floating_window,
+    _parse_mac_node,
     _require_picture,
     _require_slider,
+    generate,
     is_current,
 )
 
@@ -24,7 +28,53 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 class UiRustCodegenTests(unittest.TestCase):
     def test_generated_output_is_current(self) -> None:
-        self.assertTrue(is_current(REPO_ROOT))
+        self.assertTrue(is_current(REPO_ROOT, generate(REPO_ROOT)))
+
+    def test_present_picture_button_uses_the_enabled_override(self) -> None:
+        button = _parse_mac_node(
+            {
+                "offset": 1, "type_code": "pict", "tag": "end ", "class_name": "TPictureButton",
+                "geometry": {"x": 5, "y": 32, "width": 31, "height": 51},
+                "state": 1, "enabled": 0, "input_gate": 1, "family": {"picture_id": 4024},
+            },
+            UiResourceKey("Transport.rsrc", 2014),
+            {"subs": {}, "node_class_subs": {}, "pictures": {4024, 4025}},
+        )
+        self.assertEqual(button.enabled, 1)
+        self.assertEqual(button.picture_behavior, PressedOverlay(4024))
+        self.assertNotIn("InteractionDisabled", _emit_node(button, 0))
+
+    def test_control_state_and_input_gate_are_independent_of_picture_availability(self) -> None:
+        checkbox = Node(
+            "0x0001", "chkb", "flag", "TCzechBox", None, (0, 0, 16, 16),
+            1, 1, 0, control_state=1,
+            picture_behavior=_classify_picture_behavior(801, "TCzechBox", "chkb", {800}),
+        )
+        lines = _emit_node(checkbox, 0)
+        self.assertIn("Checkbox", lines)
+        self.assertIn("Checked", lines)
+        self.assertIn("InteractionDisabled", lines)
+        self.assertIn("@retail_picture_swap(800, 800)", lines)
+
+    def test_disabled_picture_number_emits_one_interaction_gate(self) -> None:
+        number = Node(
+            "0x0001", "nmbr", "fuel", "TPictureNumberText", None, (89, 214, 36, 17),
+            1, 0, 1, text=TextPresentation("", 3, 0, 10, 1, color_index=0),
+        )
+        lines = _emit_node(number, 0)
+        self.assertIn("Button", lines)
+        self.assertIn('Text("")', lines)
+        self.assertEqual(lines.count("InteractionDisabled"), 1)
+
+    def test_text_style_preserves_palette_zero_and_default_black(self) -> None:
+        for color, expected in [(None, "None"), (0, "Some(0x0)")]:
+            with self.subTest(color=color):
+                label = Node(
+                    "0x0001", "stat", "text", "TStaticText", None, (0, 0, 24, 10),
+                    1, 1, 1, text=TextPresentation("", 1, 0, 10, 1, color_index=color),
+                )
+                lines = _emit_node(label, 0)
+                self.assertIn(f"@retail_text_style(1, 0, 10, 1, {expected})", lines)
 
     def test_siblings_stay_separate_in_children_and_scene_lists(self) -> None:
         window = Node(
@@ -88,8 +138,7 @@ class UiRustCodegenTests(unittest.TestCase):
         self.assertEqual(_emit_node(button, 0), [
             '@retail_node(fourcc!("DONE"), 4, 453, 112, 19)',
             'Button',
-            '@retail_picture(1011)',
-            'RetailPictureButtonOverlay',
+            '@retail_pressed_overlay(1011)',
         ])
 
     def test_missing_slider_and_picture_fail_generation(self) -> None:

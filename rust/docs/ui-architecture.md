@@ -14,6 +14,18 @@ from committed evidence. Handwritten Rust provides semantic interpretation,
 event handlers and state projection. Neither side duplicates the other's
 screen tree.
 
+## Code organization
+
+- `decomp/tools/ui_resources.py` reads the shared view and text evidence.
+  The C++ and Rust generators each apply their own platform rules. The
+  Rust generator emits scene fragments for controls and static presentation.
+- `ui/retail` owns image handles, palette and font resolution, scene
+  primitives and scoped `RetailTree` lookups.
+- `ui/widgets` owns reusable controls and their input and visual behavior.
+  Screens bind controls to typed operations. For example, the paired arrows
+  supply direction and repeat timing, while each screen chooses the amount
+  and the operation to perform.
+
 ## Identity and ownership
 
 - A scoped `FourCc` or `RetailTag` identifies a recovered control **only
@@ -51,6 +63,12 @@ these are behavior, not reasons to introduce a general widget framework.
 Passive visual children should not acquire mirror components and their own
 projection systems.
 
+Locally shown children use `Visibility::Inherited` so hiding a container
+also hides its controls. A picture button whose idle artwork is blank keeps
+its hit target visible and changes only the image alpha on press. Test this
+with pointer events through Bevy layout and picking, including release and
+disabled behavior.
+
 ## Generated hierarchy
 
 Generated BSN owns `Node`/`Children` hierarchy, retail placement and
@@ -75,3 +93,12 @@ the changed view or interaction against recovered retail behavior. The
 production caller must use the recovered scene, not a separate test-only
 screen. Verify layout, input timing, event propagation, domain mutations
 and the rendered result as appropriate.
+
+The city integration test restores every production dialog with the
+English retail assets, checks the university captions, and verifies that
+an order change updates the quantity while idle frames leave text alone.
+Run it from `rust/` with the installation directory set.
+
+```sh
+IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-app --lib generated_city_dialogs -- --ignored
+```

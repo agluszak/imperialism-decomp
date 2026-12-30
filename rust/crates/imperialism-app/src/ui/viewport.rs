@@ -1,3 +1,4 @@
+use super::generated::LOGICAL_RESOLUTION;
 use crate::RetailAssetsResource;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
@@ -8,8 +9,23 @@ use bevy::window::{
     Monitor, MonitorSelection, PrimaryMonitor, PrimaryWindow, VideoModeSelection, WindowMode,
 };
 
-const RETAIL_WIDTH: f32 = 640.0;
-const RETAIL_HEIGHT: f32 = 480.0;
+/// Shared canvas for recovered screens and the barrier behind a modal dialog.
+#[derive(Component, Default, Clone, Copy)]
+#[require(Node = canvas_node())]
+pub(super) struct RetailCanvas;
+
+fn canvas_node() -> Node {
+    let [width, height] = LOGICAL_RESOLUTION;
+    Node {
+        position_type: PositionType::Absolute,
+        left: px(0),
+        top: px(0),
+        width: px(width),
+        height: px(height),
+        overflow: Overflow::clip(),
+        ..default()
+    }
+}
 
 pub(crate) struct RetailViewportPlugin;
 
@@ -95,16 +111,13 @@ fn spawn_chrome_backdrop(
 
 fn center_retail_views(
     window: Single<&Window, With<PrimaryWindow>>,
-    mut roots: Query<&mut Node, Without<ChildOf>>,
+    mut roots: Query<&mut Node, (With<RetailCanvas>, Without<ChildOf>)>,
 ) {
-    let left = px(((window.resolution.width() - RETAIL_WIDTH) / 2.0).max(0.0));
-    let top = px(((window.resolution.height() - RETAIL_HEIGHT) / 2.0).max(0.0));
+    let [width, height] = LOGICAL_RESOLUTION;
+    let left = px(((window.resolution.width() - width as f32) / 2.0).max(0.0));
+    let top = px(((window.resolution.height() - height as f32) / 2.0).max(0.0));
     for mut node in &mut roots {
-        if node.position_type == PositionType::Absolute
-            && node.width == Val::Px(RETAIL_WIDTH)
-            && node.height == Val::Px(RETAIL_HEIGHT)
-            && (node.left != left || node.top != top)
-        {
+        if node.left != left || node.top != top {
             node.left = left;
             node.top = top;
         }
@@ -210,6 +223,7 @@ mod tests {
         window.resolution.set(800.0, 600.0);
         let primary = app.world_mut().spawn((window, PrimaryWindow)).id();
         let root = app.world_mut().spawn(ModalWindow).id();
+        let unrelated = app.world_mut().spawn(canvas_node()).id();
         let child = app.world_mut().spawn((ModalWindow, ChildOf(root))).id();
         let position = |app: &App, entity| {
             let node = app.world().get::<Node>(entity).unwrap();
@@ -218,6 +232,7 @@ mod tests {
         app.update();
         assert_eq!(position(&app, root), (px(80), px(60)));
         assert_eq!(position(&app, child), (px(0), px(0)));
+        assert_eq!(position(&app, unrelated), (px(0), px(0)));
         let tick = app
             .world()
             .entity(root)

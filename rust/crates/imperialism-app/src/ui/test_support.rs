@@ -1,4 +1,6 @@
+pub(super) use super::retail::stub_picture;
 use crate::RetailAssetsResource;
+use bevy::prelude::App;
 use imperialism_core::{GameState, GameStateParts, TileId};
 use imperialism_formats::{LegacyGameStateContext, LegacySaveV62, RetailAssets};
 use std::sync::LazyLock;
@@ -70,6 +72,7 @@ fn headless_app() -> bevy::prelude::App {
     ))
     .init_resource::<Assets<Image>>()
     .init_resource::<Assets<AudioSource>>();
+    enable_visibility(&mut app);
     app
 }
 
@@ -111,4 +114,20 @@ pub fn retail_app(initial: crate::AppState) -> anyhow::Result<bevy::prelude::App
             crate::media::ImperialismMediaPlugin,
         ));
     Ok(app)
+}
+
+/// Run Bevy visibility propagation in a headless app without a renderer.
+pub fn enable_visibility(app: &mut App) {
+    use bevy::camera::visibility::VisibilityPlugin;
+    use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+    use bevy::prelude::{Assets, Mesh};
+
+    app.add_plugins(VisibilityPlugin)
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<SkinnedMeshInverseBindposes>>();
+}
+pub fn scene_app() -> App {
+    let mut app = headless_app();
+    app.add_plugins(super::RetailUiPlugin);
+    app
 }

@@ -46,13 +46,7 @@ pub(super) fn bind(
             .insert(ImageNode::new(assets.picture(PictureId::new(id))));
     }
     let body = reward_text(reward, &assets, &session.game);
-    insert_linger_text(
-        &mut commands,
-        &mut assets,
-        view.find(fourcc!("info")),
-        &body,
-        0,
-    );
+    insert_linger_text(&mut commands, &assets, view.find(fourcc!("info")), &body, 0);
     audio.play(&mut commands, sound);
 }
 
