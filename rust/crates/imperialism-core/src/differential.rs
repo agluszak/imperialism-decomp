@@ -21,6 +21,11 @@ pub use crate::random_map_terrain::{
 
 pub use crate::trade_phase::{RankedDeal, take_first_category_deals};
 
+/// The exact suspended phase, including any input needed to resume it.
+pub fn continuation(state: &GameState) -> &crate::TurnContinuation {
+    &state.continuation
+}
+
 /// The distance used for naval target checks, before comparing it to the slowest ship.
 pub fn zone_distance(
     state: &GameState,

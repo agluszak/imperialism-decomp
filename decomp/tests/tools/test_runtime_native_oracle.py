@@ -61,7 +61,13 @@ class NativeOracleTests(unittest.TestCase):
             seed=seed,
         )
 
-    def write_native_bundle(self, run_dir: Path, *, status: str = "passed") -> None:
+    def write_native_bundle(
+        self,
+        run_dir: Path,
+        *,
+        status: str = "passed",
+        native_case: str | None = "city_item_order_increase",
+    ) -> None:
         save_dir = run_dir / "game" / "Save"
         save_dir.mkdir(parents=True)
         (save_dir / "rt_native_before.imp").write_bytes(b"before-bytes")
@@ -72,6 +78,8 @@ class NativeOracleTests(unittest.TestCase):
             "after": {"save": "after.imp", "ephemeral": {"turn": 1}},
             "result": True,
         }
+        if native_case is not None:
+            captures["native_case"] = native_case
         (run_dir / "captures.json").write_text(
             json.dumps(captures) + "\n", encoding="utf-8"
         )
@@ -168,6 +176,28 @@ class NativeOracleTests(unittest.TestCase):
         self.assertIn("seed 1, requested 2", self.stderr.getvalue())
         self.assertFalse((self.run_dir / "before.imp").exists())
 
+    def test_missing_case_identity_requests_a_rebuild(self) -> None:
+        def execute(config: RunConfig) -> HostResult:
+            self.write_native_bundle(config.run_dir, native_case=None)
+            return host_result(config.run_dir)
+
+        self.assertEqual(self.run_case(execute), 1)
+        self.assertIn("missing native_case", self.stderr.getvalue())
+        self.assertIn("just runtime-test-build", self.stderr.getvalue())
+        self.assertFalse((self.run_dir / "before.imp").exists())
+        self.assertFalse((self.run_dir / "after.imp").exists())
+
+    def test_result_must_match_requested_case_even_after_a_late_heartbeat(self) -> None:
+        def execute(config: RunConfig) -> HostResult:
+            self.write_native_bundle(config.run_dir, native_case="city_item_order_decrease")
+            return host_result(config.run_dir, "heartbeat_stopped", 1)
+
+        self.assertEqual(self.run_case(execute), 1)
+        self.assertIn("ran case 'city_item_order_decrease'", self.stderr.getvalue())
+        self.assertIn("requested 'city_item_order_increase'", self.stderr.getvalue())
+        self.assertFalse((self.run_dir / "before.imp").exists())
+        self.assertFalse((self.run_dir / "after.imp").exists())
+
     def test_capture_cannot_redirect_save_publication(self) -> None:
         def execute(config: RunConfig) -> HostResult:
             self.write_native_bundle(config.run_dir)
@@ -202,7 +232,7 @@ class NativeOracleTests(unittest.TestCase):
 
         def execute(config: RunConfig) -> HostResult:
             runs.append(config.run_dir)
-            self.write_native_bundle(config.run_dir)
+            self.write_native_bundle(config.run_dir, native_case=config.native_case)
             return host_result(config.run_dir)
 
         with (

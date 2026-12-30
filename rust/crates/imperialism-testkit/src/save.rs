@@ -46,12 +46,12 @@ struct NativeTurnState {
 }
 
 impl NativeTurnState {
-    fn into_core(self) -> TurnState {
+    fn into_core(self, selected_asset_set: i16) -> TurnState {
         let mut turn = TurnState::new(
             self.scenario_map,
             self.economic_turn,
             self.diplomacy_year_term_raw,
-            0,
+            selected_asset_set,
             self.phase,
             self.turn_flow_status_flags,
             self.quarter_gate_by_decade,
@@ -97,14 +97,14 @@ fn restore(
     bytes: &[u8],
     ephemeral: EphemeralGameState,
 ) -> Result<imperialism_core::GameStateParts> {
-    let turn = ephemeral.turn.into_core();
     let save = LegacySaveV62::parse(bytes)?;
     let mut parts = save.game_state_parts(LegacyGameStateContext {
         crt_rand_state: ephemeral.rng.crt_rand.state(),
         map_generation_lcg: ephemeral.rng.map_generation.state(),
         zone_status_lcg: ephemeral.rng.zone_status.state(),
     })?;
-    parts.turn = turn;
+    // CaptureTurn omits the scenario's asset set, which is stored in the save.
+    parts.turn = ephemeral.turn.into_core(parts.turn.selected_asset_set);
     parts.unit_ids = ephemeral.unit_ids;
     parts.rng = ephemeral.rng;
     parts.news = ephemeral.news;
