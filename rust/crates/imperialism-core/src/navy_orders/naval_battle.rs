@@ -553,7 +553,13 @@ impl NavyBattle {
             }
         }
         while self.units[unit].tile != destination {
+            let from = self.units[unit].tile;
             self.move_toward(rng, unit, destination);
+            // TNavyAutoPlayer stops when MoveAndCycle loses the acting ship.
+            // A failed path also leaves no step to retry.
+            if self.units[unit].state != NavyUnitState::Ready || self.units[unit].tile == from {
+                return;
+            }
         }
         if best <= NAVY_DESCRIPTORS[self.units[unit].ship_type].calculate_weight {
             self.resolve_shot(rng, unit, target_tile);
@@ -1114,6 +1120,22 @@ mod tests {
         battle.move_toward(&mut state.rng.crt_rand, 0, neighbor);
         assert_eq!(battle.units[0].tile, neighbor);
         assert_eq!(battle.units[0].action_points, 15 - i32::from(cost));
+    }
+
+    #[test]
+    fn automatic_move_ends_when_reaction_fire_sinks_the_acting_ship() {
+        let mut battle = battle(vec![
+            unit(1, BattleSide::Attacker, 7, 0),
+            unit(2, BattleSide::Defender, 10, 0),
+        ]);
+        battle.units[0].strength = 1;
+        battle.units[1].quality = 20;
+        let mut rng = RetailCrtRng::from_state(1);
+        battle.advance_auto_pulse(&mut rng, 0);
+        assert_eq!(battle.units[0].state, NavyUnitState::Destroyed);
+        assert_eq!(battle.units[0].tile, -1);
+        assert_eq!(battle.outcome, Some(BattleSide::Defender));
+        assert_eq!(battle.units[1].strength, 100);
     }
 
     #[test]
