@@ -1,6 +1,5 @@
 mod flag_menu;
 
-use super::linger::bind_linger_dialog;
 use crate::AppState;
 use crate::RetailAssetsResource;
 use crate::ui::GameSession;
@@ -32,7 +31,7 @@ pub(crate) struct GameShellPlugin;
 impl Plugin for GameShellPlugin {
     fn build(&self, app: &mut App) {
         map_help::register(app);
-        flag_menu::register(app);
+        super::game_status::register(app);
         use ManagementScreen::*;
         // All navigation routes (map controls, keyboard and screen-to-screen
         // transitions) record the same visit once the destination is entered.
@@ -69,9 +68,7 @@ impl Plugin for GameShellPlugin {
         )
         .add_systems(
             Update,
-            (sync_status_date_hover, bind_turn_summary_notice)
-                .chain()
-                .run_if(in_state(AppState::StrategicMap)),
+            sync_status_date_hover.run_if(in_state(AppState::StrategicMap)),
         );
     }
 }
@@ -364,23 +361,6 @@ pub(super) fn bind_management_nav(
         .insert(HoverHelpText(help(hint)))
         .remove::<InteractionDisabled>()
         .observe(return_to_map.run_if(screen_accepts_input()));
-}
-
-#[derive(Component)]
-pub(crate) struct TurnSummaryNotice(pub(crate) String);
-
-fn bind_turn_summary_notice(
-    mut commands: Commands,
-    notice: Option<Single<(Entity, &TurnSummaryNotice), Added<TurnSummaryNotice>>>,
-    tree: RetailTree,
-    assets: RetailTextAssets,
-) {
-    let Some(notice) = notice else {
-        return;
-    };
-    let (root, notice) = notice.into_inner();
-    let linger = bind_linger_dialog(&mut commands, root, &tree);
-    linger.set_notice(&mut commands, &assets, "Imperialism", &notice.0);
 }
 
 #[cfg(test)]

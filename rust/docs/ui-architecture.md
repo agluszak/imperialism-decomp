@@ -177,21 +177,25 @@ Present the first item in `OnEnter` and the next item in `next_prompt(screen)`
 (the same-screen `OnTransition` schedule). A screen that needs a fresh tree
 on each visit, such as town naming, uses a full transition.
 
-`spawn_modal_window` puts the screen binding and `DespawnOnExit` on the
-modal barrier. The generated scene is its child, so dismissal and screen exit
-remove the whole dialog. Bind shortcuts and dismissal to the barrier.
+`spawn_modal_window` returns the modal barrier. It owns the generated
+scene through `ChildOf` and leaves with the screen through `DespawnOnExit`.
+Bind shortcuts and dismissal to the barrier. If the dialog needs data at
+creation, queue its binder immediately after the spawn with
+`commands.run_system_cached_with(bind_dialog, (root, payload))`. The binder
+receives the input once, after the scene hierarchy exists. Keep components
+for data that the open view still needs, such as a selected page. Text-only
+notices can use `spawn_text_notice` directly.
 
-Only the foreground barrier accepts modal input. Use `queue_screen_menu`
-for screen menus. It rechecks the foreground when the command runs, since an
-earlier activation can open another menu in the same frame. A prompt opened
-from inside a modal can use `spawn_modal_window` directly.
+Use `bind_screen_action` to open a menu or act on a screen control. Use
+`bind_window_action` for a window control that can leave its owner open,
+such as a page turn or a menu item that opens a nested prompt. Both check
+input again in command order, since an earlier action can cover the window,
+disable a button or request a screen transition before Bevy applies it.
 
-Use `bind_screen_action` when an activation must see earlier deferred
-widget writes or screen changes. It queues the action and checks that
-the control can still receive input when the action runs. A modal dialog
-resolves the first enabled foreground button, sends `DialogChoice` to it
-and closes the dialog. Bind the response to that choice so dismissal and
-confirmation cannot run as independent reactions to the same click.
+For a button that closes its dialog, use `bind_dialog_choice` and handle
+the response on `DialogChoice`. The first enabled foreground choice sends
+that event and removes the dialog. This keeps confirmation and dismissal
+together even when multiple buttons activate in one frame.
 
 ## Generated hierarchy
 

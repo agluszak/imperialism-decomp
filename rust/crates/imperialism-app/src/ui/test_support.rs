@@ -1,6 +1,6 @@
 pub(super) use super::retail::stub_picture;
 use crate::RetailAssetsResource;
-use bevy::prelude::App;
+use bevy::prelude::{App, Children, Entity, World};
 use imperialism_core::{GameState, GameStateParts, RetailCrtRng, RetailLcg, RngState, TileId};
 use imperialism_formats::{LegacySaveV62, RetailAssets};
 use std::sync::LazyLock;
@@ -166,4 +166,25 @@ pub fn primary_click(
         duration: std::time::Duration::ZERO,
         count: 1,
     }
+}
+
+/// Look up the scrollable message within this dialog. The underlying screen
+/// may have its own info frame with the same tag.
+pub fn linger_body(world: &mut World, root: Entity) -> Entity {
+    use super::retail::RetailTree;
+    use bevy::ecs::system::RunSystemOnce;
+    use imperialism_formats::fourcc;
+    let frame = world
+        .run_system_once(move |tree: RetailTree| tree.find(root, fourcc!("info")))
+        .unwrap();
+    world.get::<Children>(frame).expect("message body")[0]
+}
+
+pub fn nested_modal(world: &mut World, menu: Entity) -> Entity {
+    use bevy::prelude::With;
+    let mut windows = world.query_filtered::<Entity, With<super::window::ModalWindow>>();
+    let mut nested = windows.iter(world).filter(|&entity| entity != menu);
+    let dialog = nested.next().expect("dialog above the menu");
+    assert!(nested.next().is_none(), "only one nested prompt");
+    dialog
 }

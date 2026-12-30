@@ -167,39 +167,12 @@ pub fn set_window_position(node: &mut Node, position: IVec2) {
     node.top = px(position.y);
 }
 
-/// The modal owns the screen binding and the entire recovered scene. Both
-/// leave together on dismissal or when the owning screen exits.
-pub fn spawn_modal_window(
-    commands: &mut Commands,
-    scene: impl Scene,
-    binding: impl Bundle,
-    screen: AppState,
-) -> Entity {
-    let modal = commands
-        .spawn((ModalWindow, binding, DespawnOnExit(screen)))
-        .id();
+/// The barrier owns the recovered scene and its screen lifetime. Queue
+/// the binder after spawning so it sees the completed child hierarchy.
+pub fn spawn_modal_window(commands: &mut Commands, scene: impl Scene, screen: AppState) -> Entity {
+    let modal = commands.spawn((ModalWindow, DespawnOnExit(screen))).id();
     commands.spawn_scene(scene).insert(ChildOf(modal));
     modal
-}
-
-/// Two screen controls can activate before the first menu's barrier has spawned.
-/// Check again as each command runs, while still allowing intentional nested prompts.
-pub(super) fn queue_screen_menu<S: Scene, B: Bundle>(
-    commands: &mut Commands,
-    scene: S,
-    menu: B,
-    screen: AppState,
-) {
-    commands.run_system_cached_with(
-        |In((scene, menu, screen)): In<(S, B, AppState)>,
-         windows: ModalWindows,
-         mut commands: Commands| {
-            if windows.foreground().is_none() {
-                spawn_modal_window(&mut commands, scene, menu, screen);
-            }
-        },
-        (scene, menu, screen),
-    );
 }
 
 /// Routes modal Enter/Escape to the bound default/cancel controls.
@@ -390,9 +363,6 @@ mod tests {
 
     #[test]
     fn leaving_the_screen_removes_the_modal_and_its_scene() {
-        #[derive(Component)]
-        struct Dialog;
-
         let mut app = test_app();
         app.add_plugins(bevy::state::app::StatesPlugin)
             .insert_state(AppState::City);
@@ -400,12 +370,11 @@ mod tests {
         let modal = spawn_modal_window(
             &mut app.world_mut().commands(),
             bsn! { Node },
-            Dialog,
             AppState::City,
         );
         app.update();
         let scene = app.world().get::<Children>(modal).unwrap()[0];
-        assert!(app.world().get::<Dialog>(modal).is_some());
+        assert!(app.world().get::<ModalWindow>(modal).is_some());
         assert!(app.world().get::<Node>(scene).is_some());
 
         app.world_mut()
@@ -541,9 +510,16 @@ mod tests {
         dismiss_on_activate(&mut world.commands(), close, root);
         app.update();
         let world = app.world_mut();
+        // These activations precede the transition, but their actions run after it.
+        for entity in [choice, close] {
+            world.trigger(Activate { entity });
+        }
         world
             .resource_mut::<NextState<AppState>>()
             .set(AppState::MainMenu);
+        world.flush();
+        assert_eq!(world.resource::<Activations>().default, 0);
+        assert!(world.get_entity(root).is_ok());
         for entity in [choice, close] {
             world.trigger(Activate { entity });
             world.flush();
@@ -551,6 +527,7 @@ mod tests {
         assert_eq!(world.resource::<Activations>().default, 0);
         assert!(world.get_entity(root).is_ok());
         *world.resource_mut::<NextState<AppState>>() = NextState::Unchanged;
+        world.trigger(Activate { entity: choice });
         world.trigger(Activate { entity: choice });
         world.flush();
         assert_eq!(world.resource::<Activations>().default, 1);

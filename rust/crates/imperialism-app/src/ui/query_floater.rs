@@ -1,12 +1,11 @@
 use super::generated;
 use super::linger::{Minister, bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
-use super::session::{GameSession, ScreenAction};
-use super::window::{bind_modal_keys, bind_window_action, queue_screen_menu};
+use super::session::{GameSession, ScreenAction, bind_screen_action};
+use super::window::{bind_modal_keys, bind_window_action, spawn_modal_window};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::Activate;
 use imperialism_formats::{FourCc, RetailTextStylePreset, fourcc};
 
 const QUERY_LABELS: [(FourCc, u16); 8] = [
@@ -20,45 +19,22 @@ const QUERY_LABELS: [(FourCc, u16); 8] = [
     (fourcc!("tex6"), 8),
 ];
 
-#[derive(Component)]
-struct QueryFloaterRoot;
-
-pub(crate) struct QueryFloaterPlugin;
-
-impl Plugin for QueryFloaterPlugin {
-    fn build(&self, app: &mut App) {
-        super::game_status::register(app);
-        app.add_systems(Update, (bind_query_floaters, bind_notices));
-    }
-}
-
 pub(crate) fn bind_query_floater_control(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
 ) -> Entity {
     let query = tree.find(root, fourcc!("quer"));
-    commands
-        .entity(query)
-        .remove::<InteractionDisabled>()
-        .observe(on_open_query_floater.run_if(super::session::screen_accepts_input()));
+    commands.entity(query).remove::<InteractionDisabled>();
+    bind_screen_action(commands, query, open_query_floater);
     query
 }
 
-fn on_open_query_floater(
-    _activate: On<Activate>,
-    state: Res<State<AppState>>,
-    mut commands: Commands,
-) {
-    queue_screen_menu(
-        &mut commands,
-        generated::linger_4122(),
-        QueryFloaterRoot,
-        *state.get(),
-    );
+fn open_query_floater(_: On<ScreenAction>, state: Res<State<AppState>>, mut commands: Commands) {
+    let root = spawn_modal_window(&mut commands, generated::linger_4122(), *state.get());
+    commands.run_system_cached_with(bind_query_floater, root);
 }
 
-#[derive(Component, Clone, Copy)]
 enum UnavailableReport {
     Newspaper,
     DealBook,
@@ -72,78 +48,76 @@ enum Action {
     Report(AppState),
 }
 
-fn bind_query_floaters(
+fn bind_query_floater(
+    In(root): In<Entity>,
     mut commands: Commands,
-    roots: Query<Entity, Added<QueryFloaterRoot>>,
     tree: RetailTree,
     assets: RetailTextAssets,
     session: Option<Res<GameSession>>,
 ) {
-    for root in &roots {
-        let view = tree.view(root);
-        for (tag, index) in QUERY_LABELS {
-            let alignment = i32::from(matches!(index, 1 | 8));
-            let (font, layout, height, _) =
-                assets.text_style(RetailTextStylePreset::built(12, alignment));
-            commands.entity(view.find(tag)).insert((
-                Text::new(assets.ui_string(0x2757, index)),
-                font,
-                layout,
-                height,
-                TextColor(assets.palette_color(if index == 1 { 0x5c } else { 0x28 })),
-            ));
+    let view = tree.view(root);
+    for (tag, index) in QUERY_LABELS {
+        let alignment = i32::from(matches!(index, 1 | 8));
+        let (font, layout, height, _) =
+            assets.text_style(RetailTextStylePreset::built(12, alignment));
+        commands.entity(view.find(tag)).insert((
+            Text::new(assets.ui_string(0x2757, index)),
+            font,
+            layout,
+            height,
+            TextColor(assets.palette_color(if index == 1 { 0x5c } else { 0x28 })),
+        ));
+    }
+    for (tag, action) in [
+        (fourcc!("cncl"), Action::Cancel),
+        (fourcc!("advi"), Action::Help(super::map_help::spawn)),
+        (
+            fourcc!("oref"),
+            Action::Help(super::map_help::spawn_reference),
+        ),
+        (fourcc!("char"), Action::Report(AppState::GameStatus)),
+        (fourcc!("batt"), Action::Report(AppState::BattleReport)),
+        (fourcc!("news"), Action::Report(AppState::Newspaper)),
+        (fourcc!("deal"), Action::Report(AppState::DealBook)),
+    ] {
+        let button = view.find(tag);
+        if matches!(action, Action::Report(_)) && session.is_none() {
+            commands.entity(button).insert(InteractionDisabled);
+            continue;
         }
-        for (tag, action) in [
-            (fourcc!("cncl"), Action::Cancel),
-            (fourcc!("advi"), Action::Help(super::map_help::spawn)),
-            (
-                fourcc!("oref"),
-                Action::Help(super::map_help::spawn_reference),
-            ),
-            (fourcc!("char"), Action::Report(AppState::GameStatus)),
-            (fourcc!("batt"), Action::Report(AppState::BattleReport)),
-            (fourcc!("news"), Action::Report(AppState::Newspaper)),
-            (fourcc!("deal"), Action::Report(AppState::DealBook)),
-        ] {
-            let button = view.find(tag);
-            if matches!(action, Action::Report(_)) && session.is_none() {
-                commands.entity(button).insert(InteractionDisabled);
-                continue;
-            }
-            commands.entity(button).remove::<InteractionDisabled>();
-            bind_window_action(
-                &mut commands,
-                root,
-                button,
-                move |_: On<ScreenAction>,
-                      session: Option<Res<GameSession>>,
-                      state: Res<State<AppState>>,
-                      mut next: ResMut<NextState<AppState>>,
-                      mut commands: Commands| {
-                    match action {
-                        Action::Cancel => commands.entity(root).try_despawn(),
-                        Action::Help(show) => {
-                            commands.entity(root).try_despawn();
-                            show(&mut commands, *state.get());
-                        }
-                        Action::Report(report) => {
-                            if let Some(session) = session {
-                                open_report(
-                                    &mut commands,
-                                    root,
-                                    report,
-                                    &session.game,
-                                    *state.get(),
-                                    &mut next,
-                                );
-                            }
+        commands.entity(button).remove::<InteractionDisabled>();
+        bind_window_action(
+            &mut commands,
+            root,
+            button,
+            move |_: On<ScreenAction>,
+                  session: Option<Res<GameSession>>,
+                  state: Res<State<AppState>>,
+                  mut next: ResMut<NextState<AppState>>,
+                  mut commands: Commands| {
+                match action {
+                    Action::Cancel => commands.entity(root).try_despawn(),
+                    Action::Help(show) => {
+                        commands.entity(root).try_despawn();
+                        show(&mut commands, *state.get());
+                    }
+                    Action::Report(report) => {
+                        if let Some(session) = session {
+                            open_report(
+                                &mut commands,
+                                root,
+                                report,
+                                &session.game,
+                                *state.get(),
+                                &mut next,
+                            );
                         }
                     }
-                },
-            );
-            if matches!(action, Action::Cancel) {
-                bind_modal_keys(&mut commands, root, None, Some(button));
-            }
+                }
+            },
+        );
+        if matches!(action, Action::Cancel) {
+            bind_modal_keys(&mut commands, root, None, Some(button));
         }
     }
 }
@@ -171,52 +145,48 @@ fn open_report(
         commands.entity(menu).try_despawn();
     }
     if let Some(notice) = notice {
-        spawn_linger_dialog(commands, notice, state);
+        let root = spawn_linger_dialog(commands, state);
+        commands.run_system_cached_with(bind_notice, (root, notice));
     } else if report != AppState::DealBook || game.nation_is_eligible_for_optional_phase(player) {
         next.set(report);
     }
 }
 
-fn bind_notices(
+fn bind_notice(
+    In((root, report)): In<(Entity, UnavailableReport)>,
     mut commands: Commands,
-    notices: Query<(Entity, &UnavailableReport), Added<UnavailableReport>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
-    session: Option<Res<GameSession>>,
+    session: Res<GameSession>,
 ) {
-    let Some(session) = session else { return };
     let turn = session.game.turn();
-    for (root, report) in &notices {
-        let (minister, text) = match report {
-            UnavailableReport::Newspaper => (Minister::Interior, assets.ui_string(0x275e, 6)),
-            UnavailableReport::DealBook => (Minister::Military, assets.get_string(0x2741, 9)),
-            UnavailableReport::Battle => (
-                Minister::Military,
-                assets.get_string(0x273d, if turn.economic_turn == 1 { 0x1e } else { 0x12 }),
-            ),
-        };
-        let controls = bind_linger_dialog(&mut commands, root, &tree);
-        controls.set_minister(&mut commands, &mut assets, turn.active_nation, minister);
-        controls.set_notice_body(&mut commands, &assets, text);
-    }
+    let (minister, text) = match report {
+        UnavailableReport::Newspaper => (Minister::Interior, assets.ui_string(0x275e, 6)),
+        UnavailableReport::DealBook => (Minister::Military, assets.get_string(0x2741, 9)),
+        UnavailableReport::Battle => (
+            Minister::Military,
+            assets.get_string(0x273d, if turn.economic_turn == 1 { 0x1e } else { 0x12 }),
+        ),
+    };
+    let controls = bind_linger_dialog(&mut commands, root, &tree);
+    controls.set_minister(&mut commands, &mut assets, turn.active_nation, minister);
+    controls.set_notice_body(&mut commands, &assets, text);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::window::ModalWindow;
     use crate::ui::{self, retail::RetailTag, test_support};
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::ui_widgets::Activate;
 
     fn open_menu(game: imperialism_core::GameState) -> anyhow::Result<App> {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         ui::insert_game_session_world(app.world_mut(), game);
-        app.add_plugins(QueryFloaterPlugin);
+        let query = app.world_mut().spawn(Node::default()).id();
+        bind_screen_action(&mut app.world_mut().commands(), query, open_query_floater);
         app.update();
-        let query = app
-            .world_mut()
-            .spawn_empty()
-            .observe(on_open_query_floater)
-            .id();
         for _ in 0..2 {
             app.world_mut().trigger(Activate { entity: query });
         }
@@ -228,26 +198,23 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn inactive_menu_button_cannot_open_a_prompt() -> anyhow::Result<()> {
         let mut app = open_menu(test_support::beginning_of_game())?;
-        let root = app
-            .world_mut()
-            .query_filtered::<Entity, With<QueryFloaterRoot>>()
-            .single(app.world())?;
         let world = app.world_mut();
+        let mut modals = world.query_filtered::<Entity, With<ModalWindow>>();
+        let root = modals.single(world)?;
         let entity = world
             .run_system_once(move |tree: RetailTree| tree.find(root, fourcc!("batt")))
             .unwrap();
-        let mut notices = world.query::<&UnavailableReport>();
         world.entity_mut(entity).insert(InteractionDisabled);
         world.trigger(Activate { entity });
         world.flush();
-        assert!(notices.iter(world).next().is_none());
+        assert_eq!(modals.single(world)?, root);
         world
             .entity_mut(entity)
             .remove::<InteractionDisabled>()
             .insert(Visibility::Hidden);
         world.trigger(Activate { entity });
         world.flush();
-        assert!(notices.iter(world).next().is_none());
+        assert_eq!(modals.single(world)?, root);
         Ok(())
     }
 
@@ -257,7 +224,7 @@ mod tests {
         let mut app = open_menu(test_support::beginning_of_game())?;
         let menu = app
             .world_mut()
-            .query_filtered::<Entity, With<QueryFloaterRoot>>()
+            .query_filtered::<Entity, With<ModalWindow>>()
             .single(app.world())?;
         let [battle, status, cancel] = app
             .world_mut()
@@ -269,10 +236,7 @@ mod tests {
             app.world_mut().trigger(Activate { entity });
         }
         app.update();
-        let mut notices = app
-            .world_mut()
-            .query_filtered::<Entity, With<UnavailableReport>>();
-        let notice = notices.single(app.world())?;
+        let notice = test_support::nested_modal(app.world_mut(), menu);
         let okay = app
             .world_mut()
             .run_system_once(move |tree: RetailTree| tree.find(notice, fourcc!("okay")))
@@ -282,7 +246,7 @@ mod tests {
             app.world_mut().trigger(Activate { entity });
         }
         app.update();
-        assert!(notices.iter(app.world()).next().is_none());
+        assert!(app.world().get_entity(notice).is_err());
         assert!(app.world().get_entity(menu).is_ok());
         assert_eq!(
             *app.world().resource::<State<AppState>>().get(),
@@ -301,8 +265,8 @@ mod tests {
         let mut app = open_menu(game.clone())?;
         let mut menus = app
             .world_mut()
-            .query_filtered::<Entity, With<QueryFloaterRoot>>();
-        let mut notices = app.world_mut().query::<&UnavailableReport>();
+            .query_filtered::<Entity, With<ModalWindow>>();
+        let menu = menus.single(app.world())?;
         let mut tags = app.world_mut().query::<(Entity, &RetailTag)>();
         for tag in [fourcc!("batt"), fourcc!("deal"), fourcc!("news")] {
             for target in [tag, fourcc!("okay")] {
@@ -315,11 +279,14 @@ mod tests {
                 app.world_mut().trigger(Activate { entity });
                 app.update();
                 assert_eq!(
-                    notices.iter(app.world()).count(),
+                    menus
+                        .iter(app.world())
+                        .filter(|&entity| entity != menu)
+                        .count(),
                     usize::from(target == tag)
                 );
                 assert_eq!(
-                    menus.iter(app.world()).count(),
+                    usize::from(app.world().get_entity(menu).is_ok()),
                     usize::from(tag != fourcc!("news"))
                 );
             }

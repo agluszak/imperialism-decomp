@@ -8,7 +8,7 @@ use crate::media::RetailAudioAssets;
 use crate::ui::retail::palette::view_mgr_color;
 use crate::ui::retail::raster::IndexedRasterExt;
 use crate::ui::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
-use crate::ui::session::screen_control_accepts_input;
+use crate::ui::session::{screen_accepts_input, screen_control_accepts_input};
 use crate::ui::widgets::set_control_visible;
 use crate::ui::window::{
     CaptionedWindowParts, bind_captioned_close, bind_modal_keys, dismiss_on_activate,
@@ -39,9 +39,6 @@ const TOPIC_TAGS: [FourCc; 12] = [
 pub(super) struct InspectTile(pub TileId);
 
 #[derive(Component)]
-struct TerrainInfo;
-
-#[derive(Component)]
 struct TerrainHelp {
     tile: TileId,
     topics: Vec<u16>,
@@ -59,14 +56,13 @@ struct TerrainHelpView {
 }
 
 pub(super) fn register(app: &mut App) {
-    app.add_observer(inspect_tile).add_systems(
-        Update,
-        (
-            bind_info,
-            (bind_terrain, render_terrain, highlight_topic).chain(),
-        )
-            .run_if(in_state(AppState::StrategicMap)),
-    );
+    app.add_observer(inspect_tile.run_if(screen_accepts_input()))
+        .add_systems(
+            Update,
+            (bind_terrain, render_terrain, highlight_topic)
+                .chain()
+                .run_if(in_state(AppState::StrategicMap)),
+        );
 }
 
 /// TViewMgr::HandleGlobalMapNationContextSelection / THelpMgr::OpenTerrainHelpWindow.
@@ -80,12 +76,12 @@ fn inspect_tile(
     let tile = event.0;
     let game = &session.game;
     if game.map().pending_river_mouth_tile == Some(tile) {
-        spawn_modal_window(
+        let root = spawn_modal_window(
             &mut commands,
             generated::mapview_9465(),
-            TerrainInfo,
             AppState::StrategicMap,
         );
+        commands.run_system_cached_with(bind_info, root);
         return;
     }
     let civilians = game
@@ -101,10 +97,10 @@ fn inspect_tile(
     commands.entity(root).insert(TerrainHelp { tile, topics });
 }
 
-fn bind_info(root: Single<Entity, Added<TerrainInfo>>, tree: RetailTree, mut commands: Commands) {
-    let okay = tree.find(*root, fourcc!("    "));
-    bind_modal_keys(&mut commands, *root, Some(okay), Some(okay));
-    dismiss_on_activate(&mut commands, okay, *root);
+fn bind_info(In(root): In<Entity>, tree: RetailTree, mut commands: Commands) {
+    let okay = tree.find(root, fourcc!("    "));
+    bind_modal_keys(&mut commands, root, Some(okay), Some(okay));
+    dismiss_on_activate(&mut commands, okay, root);
 }
 
 /// TTerrainHelpPicture::BuildMapTileActionContextMenu (0x00504e90).
@@ -568,7 +564,7 @@ mod tests {
         app.update();
         let modal = app
             .world_mut()
-            .query_filtered::<Entity, With<TerrainInfo>>()
+            .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
             .single(app.world())?;
         let okay = app
             .world_mut()

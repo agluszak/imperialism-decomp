@@ -4,9 +4,9 @@ use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::linger::{Minister, bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::{RetailTextAssets, RetailTree};
-use crate::ui::session::{TurnResponse, screen_accepts_input};
+use crate::ui::session::{ScreenAction, TurnResponse, bind_screen_action, screen_accepts_input};
 use crate::ui::strategic_map::{
-    MapHover, StrategicBaseTerrainCanvas, bind_map_layers, project_map_layers,
+    MapHover, SelectMapTile, StrategicBaseTerrainCanvas, bind_map_layers, project_map_layers,
     sync_strategic_selection,
 };
 use crate::ui::widgets::ResourceDialog;
@@ -16,7 +16,6 @@ use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
-use bevy::ui_widgets::Activate;
 use imperialism_core::*;
 use imperialism_formats::{
     PictureId, RetailTextStylePreset, StringGroup, StringResourceId, fourcc,
@@ -53,21 +52,13 @@ fn city_site_error_string(
     BAD_CITY_SITE_STRINGS.offset(offset)
 }
 
-fn city_site_coat_picture(nation: MajorNationId) -> PictureId {
-    COAT_PICTURE_BASE.offset(i16::from(nation.get()))
-}
-
-#[derive(Component)]
-struct NewCityDialogRoot(CapitalSite);
-
 #[derive(Component)]
 struct CitySiteRoot;
 
-#[derive(Component)]
-struct CitySiteIntro;
-
-#[derive(Component)]
-struct CitySiteNotice(String);
+enum CitySiteMessage {
+    Intro,
+    InvalidSite(StringResourceId),
+}
 
 pub(crate) struct CitySitePlugin;
 
@@ -80,9 +71,6 @@ impl Plugin for CitySitePlugin {
         .add_systems(
             Update,
             (
-                bind_city_site_intro.run_if(any_match_filter::<Added<CitySiteIntro>>),
-                bind_new_city_dialog.run_if(any_match_filter::<Added<NewCityDialogRoot>>),
-                bind_city_site_notice.run_if(any_match_filter::<Added<CitySiteNotice>>),
                 (
                     sync_city_site_hover.run_if(no_modal),
                     sync_strategic_selection,
@@ -113,8 +101,9 @@ fn bind_city_site(
     let map = bind_map_layers(&mut commands, root, &tree, ZIndex(-1));
     commands
         .entity(map)
-        .observe(on_city_site_map_click.run_if(screen_accepts_input()));
-    spawn_linger_dialog(&mut commands, CitySiteIntro, AppState::CitySite);
+        .observe(on_city_site_map_click.run_if(screen_accepts_input()))
+        .observe(select_city_site.run_if(screen_accepts_input()));
+    CitySiteMessage::Intro.show(&mut commands);
 }
 
 fn bind_city_site_controls(
@@ -124,9 +113,7 @@ fn bind_city_site_controls(
     assets: &RetailAssetsResource,
 ) {
     bind_query_floater_control(commands, root, tree);
-    commands
-        .entity(tree.find(root, fourcc!("canc")))
-        .observe(cancel_city_site.run_if(screen_accepts_input()));
+    bind_screen_action(commands, tree.find(root, fourcc!("canc")), cancel_city_site);
     // HoverHelpBar + recovered curs style come from codegen / Windows deltas.
     bind_hover_help_texts(
         commands,
@@ -144,35 +131,49 @@ fn bind_city_site_controls(
     );
 }
 
-fn cancel_city_site(_: On<Activate>, mut next: ResMut<NextState<AppState>>) {
+fn cancel_city_site(_: On<ScreenAction>, mut next: ResMut<NextState<AppState>>) {
     next.set(AppState::RandomSetup);
 }
 
-fn bind_city_site_intro(
+impl CitySiteMessage {
+    fn show(self, commands: &mut Commands) {
+        let root = spawn_linger_dialog(commands, AppState::CitySite);
+        commands.run_system_cached_with(bind_city_site_message, (root, self));
+    }
+}
+
+fn bind_city_site_message(
+    In((root, message)): In<(Entity, CitySiteMessage)>,
     mut commands: Commands,
-    root: Single<Entity, Added<CitySiteIntro>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    let root = *root;
-    let nation = session.active_major_nation();
-    let minister = assets.get_string(MINISTER_STRING_GROUP, 2);
-    let mut title =
-        assets.fill_brackets(&assets.get_string(MINISTER_STRING_GROUP, 4), &[&minister]);
-    title.push_str("\n\n");
-    title.push_str(&assets.get_string(PLACE_CITY_STRING_GROUP, 3));
-    let body = assets.get_string(PLACE_CITY_STRING_GROUP, 4);
-    let portrait = Minister::Interior.picture(&assets);
-    stuff_minister_dialog(
+    let linger = bind_linger_dialog(&mut commands, root, &tree);
+    let coat = COAT_PICTURE_BASE.offset(i16::from(session.active_major_nation().get()));
+    commands
+        .entity(linger.coat)
+        .insert(ImageNode::new(assets.picture(coat)));
+    let (title, body) = match message {
+        CitySiteMessage::Intro => {
+            let portrait = Minister::Interior.picture(&assets);
+            commands
+                .entity(linger.dialog)
+                .insert(ImageNode::new(assets.picture(portrait)));
+            let minister = assets.get_string(MINISTER_STRING_GROUP, 2);
+            let mut title =
+                assets.fill_brackets(&assets.get_string(MINISTER_STRING_GROUP, 4), &[&minister]);
+            title.push_str("\n\n");
+            title.push_str(&assets.get_string(PLACE_CITY_STRING_GROUP, 3));
+            (title, assets.get_string(PLACE_CITY_STRING_GROUP, 4))
+        }
+        CitySiteMessage::InvalidSite(id) => (String::new(), assets.string(id)),
+    };
+    linger.set_notice(
         &mut commands,
-        root,
-        &tree,
-        &mut assets,
-        &title,
-        &body,
-        Some(portrait),
-        nation,
+        &assets,
+        retail_lines(&title),
+        retail_lines(&body),
     );
 }
 
@@ -209,7 +210,6 @@ fn on_city_site_map_click(
     session: Res<GameSession>,
     map: Res<StrategicView>,
     mut commands: Commands,
-    assets: Res<RetailAssetsResource>,
 ) {
     if click.original_event_target() != click.entity {
         return;
@@ -221,47 +221,53 @@ fn on_city_site_map_click(
     else {
         return;
     };
+    commands.trigger(SelectMapTile {
+        entity: click.entity,
+        tile,
+    });
+}
+
+fn select_city_site(
+    selection: On<SelectMapTile>,
+    session: Res<GameSession>,
+    mut commands: Commands,
+) {
+    let tile = selection.tile;
     let nation = session.active_major_nation();
     match validate_capital_site_selection(&session.game, nation, tile) {
-        Ok(site) => open_new_city_dialog(&mut commands, site),
+        Ok(site) => {
+            let root =
+                spawn_modal_window(&mut commands, generated::startup_953(), AppState::CitySite);
+            commands.run_system_cached_with(bind_new_city_dialog, (root, site));
+        }
         Err(error) => {
-            let body = assets.string(city_site_error_string(error, &session.game, tile));
-            open_city_site_notice(&mut commands, body);
+            let id = city_site_error_string(error, &session.game, tile);
+            CitySiteMessage::InvalidSite(id).show(&mut commands);
         }
     }
 }
 
-fn open_new_city_dialog(commands: &mut Commands, site: CapitalSite) {
-    spawn_modal_window(
-        commands,
-        generated::startup_953(),
-        NewCityDialogRoot(site),
-        AppState::CitySite,
-    );
-}
-
-fn open_city_site_notice(commands: &mut Commands, body: String) {
-    spawn_linger_dialog(commands, CitySiteNotice(body), AppState::CitySite);
-}
-
 fn bind_new_city_dialog(
+    In((root, site)): In<(Entity, CapitalSite)>,
     mut commands: Commands,
-    dialog: Single<(Entity, &NewCityDialogRoot), Added<NewCityDialogRoot>>,
     tree: RetailTree,
     mut nodes: Query<(&mut Node, Option<&mut ImageNode>)>,
     assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
-    let (root, dialog) = dialog.into_inner();
-    let report = capital_site_report(&session.game, dialog.0);
+    let report = capital_site_report(&session.game, site);
     let [okay, cancel] =
         ResourceDialog::CityGrid.bind(&mut commands, &tree, root, &mut nodes, report.yields);
-    commands.entity(okay).observe(confirm_new_city);
     for button in [okay, cancel] {
         commands
             .entity(button)
             .remove::<bevy::ui::InteractionDisabled>();
     }
+    commands
+        .entity(okay)
+        .observe(move |_: On<DialogChoice>, turn: TurnResponse| {
+            turn.answer(|game| confirm_capital_site(game, site));
+        });
 
     let title = assets.get_string(PLACE_CITY_STRING_GROUP, 7);
     let color = TextColor(assets.palette_color(0x5c));
@@ -286,57 +292,6 @@ fn bind_new_city_dialog(
     ));
 }
 
-fn bind_city_site_notice(
-    mut commands: Commands,
-    notice: Single<(Entity, &CitySiteNotice), Added<CitySiteNotice>>,
-    tree: RetailTree,
-    mut assets: RetailUiAssets,
-    session: Res<GameSession>,
-) {
-    let (root, notice) = notice.into_inner();
-    let nation = session.active_major_nation();
-    stuff_minister_dialog(
-        &mut commands,
-        root,
-        &tree,
-        &mut assets,
-        "",
-        &notice.0,
-        None,
-        nation,
-    );
-}
-
-fn confirm_new_city(
-    _choice: On<DialogChoice>,
-    dialog: Single<&NewCityDialogRoot>,
-    turn: TurnResponse,
-) {
-    turn.answer(|game| confirm_capital_site(game, dialog.0));
-}
-
-#[allow(clippy::too_many_arguments)]
-fn stuff_minister_dialog(
-    commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
-    assets: &mut RetailUiAssets,
-    title: &str,
-    body: &str,
-    gold_picture: Option<PictureId>,
-    nation: MajorNationId,
-) {
-    let linger = bind_linger_dialog(commands, root, tree);
-    if let Some(picture) = gold_picture {
-        let gold = assets.picture(picture);
-        commands.entity(linger.dialog).insert(ImageNode::new(gold));
-    }
-    commands.entity(linger.coat).insert(ImageNode::new(
-        assets.picture(city_site_coat_picture(nation)),
-    ));
-    linger.set_notice(commands, assets, retail_lines(title), retail_lines(body));
-}
-
 fn retail_lines(text: &str) -> String {
     text.replace('\r', "\n")
 }
@@ -344,7 +299,103 @@ fn retail_lines(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::test_support;
+    use crate::ui::{test_support, window::ModalWindow};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::ui_widgets::Activate;
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn city_site_accepts_only_the_first_map_pick_and_dialog_choice() -> anyhow::Result<()> {
+        let mut app = test_support::retail_app(AppState::CitySite)?;
+        let game = test_support::beginning_of_game();
+        let nation = MajorNationId::from_nation(game.turn().active_nation).unwrap();
+        let site = TileId::all()
+            .find_map(|tile| validate_capital_site_selection(&game, nation, tile).ok())
+            .expect("fixture has a valid coastal site");
+        let report = capital_site_report(&game, site);
+        let water = TileId::all()
+            .find(|&tile| {
+                game.map()[tile].terrain == TerrainKind::Water
+                    && game.map()[tile].owner_nation
+                        != Some(TileOwnerTag::from_nation(nation.nation()))
+            })
+            .expect("fixture has water outside the player's territory");
+        crate::ui::insert_game_session_world(app.world_mut(), game);
+        app.insert_resource(StrategicView::Detailed {
+            origin: site.tile(),
+        })
+        .add_plugins(CitySitePlugin);
+        app.update();
+        let world = app.world_mut();
+        let mut modals = world.query_filtered::<Entity, With<ModalWindow>>();
+        let intro = modals.single(world)?;
+        let body = test_support::linger_body(world, intro);
+        assert_eq!(
+            world.get::<Text>(body).unwrap().0,
+            retail_lines(
+                &world
+                    .resource::<RetailAssetsResource>()
+                    .get_string(PLACE_CITY_STRING_GROUP, 4)
+            )
+        );
+        world.despawn(intro);
+        let canvas = world
+            .query_filtered::<Entity, With<StrategicBaseTerrainCanvas>>()
+            .single(world)?;
+        let pick = |world: &mut World, origin| {
+            *world.resource_mut::<StrategicView>() = StrategicView::Detailed { origin };
+            world.trigger(test_support::primary_click(canvas, Vec2::new(-0.41, -0.43)));
+        };
+        // Moving the map before commands flush cannot redirect the first click.
+        pick(world, site.tile());
+        pick(world, water);
+        world.flush();
+        let root = modals.single(world)?;
+        let [summary, cancel, okay] = world
+            .run_system_once(move |tree: RetailTree| {
+                [fourcc!("sust"), fourcc!("cncl"), fourcc!("okay")].map(|tag| tree.find(root, tag))
+            })
+            .unwrap();
+        let assets = world.resource::<RetailAssetsResource>();
+        let expected = assets.fill_brackets(
+            &assets.get_string(PLACE_CITY_STRING_GROUP, 5),
+            &[
+                &report.sustainable_population.to_string(),
+                &report.total_food.to_string(),
+            ],
+        );
+        assert_eq!(
+            world.get::<Text>(summary).unwrap().0,
+            retail_lines(&expected)
+        );
+        app.update();
+        let world = app.world_mut();
+        let before = world.resource_ref::<GameSession>().last_changed();
+        for entity in [cancel, okay] {
+            world.trigger(Activate { entity });
+        }
+        world.flush();
+        assert!(modals.iter(world).next().is_none());
+        assert_eq!(world.resource_ref::<GameSession>().last_changed(), before);
+        assert!(matches!(
+            world.resource::<NextState<AppState>>(),
+            NextState::Unchanged
+        ));
+        pick(world, water);
+        pick(world, site.tile());
+        world.flush();
+        let error = modals.single(world)?;
+        let body = test_support::linger_body(world, error);
+        assert_eq!(
+            world.get::<Text>(body).unwrap().0,
+            retail_lines(
+                &world
+                    .resource::<RetailAssetsResource>()
+                    .string(BAD_CITY_SITE_STRINGS.offset(3))
+            )
+        );
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
@@ -361,7 +412,7 @@ mod tests {
         app.update();
         let intro = app
             .world_mut()
-            .query_filtered::<Entity, With<CitySiteIntro>>()
+            .query_filtered::<Entity, With<ModalWindow>>()
             .single(app.world())?;
         let initial_draw = app.world().resource_ref::<Assets<Image>>().last_changed();
         app.world_mut().despawn(intro);

@@ -16,10 +16,28 @@ use bevy::window::PrimaryWindow;
 use imperialism_core::{NavyFocus, NavyRosterKind, StrategicSelection};
 
 pub(super) fn register(app: &mut App) {
-    super::map_search::register(app);
+    // Earlier keyboard input in this flush can already have opened a dialog.
+    app.add_observer(open_map_dialog.run_if(screen_accepts_input()));
     app.add_observer(
         map_hotkeys.run_if(in_state(AppState::StrategicMap).and_then(screen_accepts_input())),
     );
+}
+
+#[derive(Event)]
+enum OpenMapDialog {
+    Search(MapSearch),
+    CivilianRoster,
+    ArmyRoster,
+    NavyRoster,
+}
+
+fn open_map_dialog(dialog: On<OpenMapDialog>, mut commands: Commands) {
+    match *dialog {
+        OpenMapDialog::Search(search) => search.open(&mut commands),
+        OpenMapDialog::CivilianRoster => spawn_civilian_roster(&mut commands),
+        OpenMapDialog::ArmyRoster => spawn_army_roster(&mut commands),
+        OpenMapDialog::NavyRoster => spawn_navy_roster(&mut commands, NavyRosterKind::Nation),
+    }
 }
 
 fn map_hotkeys(
@@ -40,8 +58,8 @@ fn map_hotkeys(
     };
     let nation = session.game.turn().active_nation;
     match key.as_str() {
-        "p" | "P" => MapSearch::Province.open(&mut commands),
-        "o" | "O" => MapSearch::SeaZone.open(&mut commands),
+        "p" | "P" => commands.trigger(OpenMapDialog::Search(MapSearch::Province)),
+        "o" | "O" => commands.trigger(OpenMapDialog::Search(MapSearch::SeaZone)),
         "n" | "N" => {
             session.game.clear_nation_army_action_modes(nation);
             if !map.selection.has_target() {
@@ -69,9 +87,9 @@ fn map_hotkeys(
         }
         "z" | "Z" => map.view.toggle_zoom(&session.game),
         // The second switch in TWorldView::DoKeyEvent only accepts lower case.
-        "t" => spawn_civilian_roster(&mut commands),
-        "u" => spawn_army_roster(&mut commands),
-        "v" => spawn_navy_roster(&mut commands, NavyRosterKind::Nation),
+        "t" => commands.trigger(OpenMapDialog::CivilianRoster),
+        "u" => commands.trigger(OpenMapDialog::ArmyRoster),
+        "v" => commands.trigger(OpenMapDialog::NavyRoster),
         _ => {}
     }
 }
@@ -83,7 +101,7 @@ mod tests {
     use crate::RetailAssetsResource;
     use crate::ui::{self, test_support, window::ModalWindow};
 
-    fn press(app: &mut App, window: Entity, key_code: KeyCode, letter: &str) {
+    fn key_event(window: Entity, key_code: KeyCode, letter: &str) -> FocusedInput<KeyboardInput> {
         let input = KeyboardInput {
             key_code,
             logical_key: Key::Character(letter.into()),
@@ -92,9 +110,80 @@ mod tests {
             repeat: false,
             window,
         };
-        app.world_mut()
-            .trigger(FocusedInput::new(window, input, window));
+        FocusedInput::new(window, input, window)
+    }
+
+    fn press(app: &mut App, window: Entity, key_code: KeyCode, letter: &str) {
+        app.world_mut().trigger(key_event(window, key_code, letter));
         app.update();
+    }
+
+    fn hotkey_app() -> anyhow::Result<(App, Entity)> {
+        let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        ui::insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
+        app.world_mut().spawn(MapSelection::default());
+        register(&mut app);
+        super::super::map_modals::register(&mut app);
+        let window = app.world_mut().spawn(PrimaryWindow).id();
+        app.update();
+        Ok((app, window))
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn search_blocks_queued_rosters_and_repeated_confirmation() -> anyhow::Result<()> {
+        use crate::ui::retail::RetailTree;
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::text::EditableText;
+        use bevy::ui_widgets::Activate;
+        use imperialism_formats::{OKAY, fourcc};
+
+        let (mut app, window) = hotkey_app()?;
+        let world = app.world_mut();
+        world.trigger(key_event(window, KeyCode::KeyP, "p"));
+        world.trigger(key_event(window, KeyCode::KeyO, "o"));
+        world.trigger(key_event(window, KeyCode::KeyT, "t"));
+        world.trigger(key_event(window, KeyCode::KeyU, "u"));
+        world.trigger(key_event(window, KeyCode::KeyV, "v"));
+        world.flush();
+        let mut dialogs = world.query_filtered::<Entity, With<ModalWindow>>();
+        let root = dialogs.single(world)?;
+        let [prompt, field, okay] = world
+            .run_system_once(move |tree: RetailTree| {
+                [fourcc!("inst"), fourcc!("plan"), OKAY].map(|tag| tree.find(root, tag))
+            })
+            .unwrap();
+        let assets = world.resource::<RetailAssetsResource>();
+        let name = "Missing city";
+        let miss = assets.fill_brackets(&assets.get_string(0x2758, 0xd), &[name]);
+        assert_eq!(
+            world.get::<Text>(prompt).unwrap().0,
+            assets.get_string(0x2758, 0xb)
+        );
+        world.entity_mut(field).insert(EditableText::new(name));
+        app.update();
+
+        let world = app.world_mut();
+        for _ in 0..2 {
+            world.trigger(Activate { entity: okay });
+        }
+        world.flush();
+        assert!(world.get_entity(root).is_err());
+        let notice = dialogs.single(world)?;
+        assert!(
+            world
+                .query::<&Text>()
+                .iter(world)
+                .any(|line| line.0 == miss)
+        );
+        let okay = world
+            .run_system_once(move |tree: RetailTree| tree.find(notice, OKAY))
+            .unwrap();
+        app.update();
+        app.world_mut().trigger(Activate { entity: okay });
+        app.world_mut().flush();
+        assert!(dialogs.iter(app.world()).next().is_none());
+        Ok(())
     }
 
     #[test]
@@ -150,13 +239,7 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn roster_keys_respect_letter_case_and_modal_focus() -> anyhow::Result<()> {
-        let mut app = test_support::retail_app(AppState::StrategicMap)?;
-        ui::insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
-        app.world_mut().spawn(MapSelection::default());
-        register(&mut app);
-        super::super::map_modals::register(&mut app);
-        let window = app.world_mut().spawn(PrimaryWindow).id();
-        app.update();
+        let (mut app, window) = hotkey_app()?;
         let mut dialogs = app
             .world_mut()
             .query_filtered::<Entity, With<ModalWindow>>();
@@ -167,7 +250,12 @@ mod tests {
         ] {
             press(&mut app, window, code, &letter.to_uppercase());
             assert!(dialogs.iter(app.world()).next().is_none());
-            press(&mut app, window, code, letter);
+            // The first roster wins even before its barrier is in the world.
+            let world = app.world_mut();
+            world.trigger(key_event(window, code, letter));
+            world.trigger(key_event(window, code, letter));
+            world.trigger(key_event(window, KeyCode::KeyP, "p"));
+            app.update();
             let root = dialogs.single(app.world())?;
             let title = app
                 .world()

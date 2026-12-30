@@ -10,12 +10,12 @@ use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
-use super::linger::{
-    Minister, MinisterHeading, bind_linger_dialog, queue_screen_notice, spawn_linger_dialog,
-};
+use super::linger::{Minister, MinisterHeading, bind_linger_dialog, spawn_linger_dialog};
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, RetailView, absolute_node};
-use super::session::{TurnResponse, next_prompt, no_pending_transition, screen_accepts_input};
+use super::session::{
+    TurnResponse, next_prompt, screen_accepts_input, screen_control_accepts_input,
+};
 use super::window::DialogChoice;
 use crate::AppState;
 use crate::RetailAssetsResource;
@@ -331,7 +331,6 @@ impl DiplomacyNationIcon {
     }
 }
 
-#[derive(Component, Clone, Copy)]
 enum DiplomacyNotice {
     Rejected(PlayerDiplomacyRejection),
     ConfirmEntanglement {
@@ -360,7 +359,6 @@ impl Plugin for DiplomacyPlugin {
         .add_systems(
             Update,
             (
-                bind_diplomacy_notice,
                 (render_diplomacy_chrome, enable_letter_controls)
                     .run_if(any_match_filter::<Changed<DiplomacyScreen>>),
                 (
@@ -856,6 +854,9 @@ fn bind_diplomacy_map(
         ))
         .observe(on_diplomacy_map_click.run_if(screen_accepts_input()))
         .id();
+    commands
+        .entity(map)
+        .observe(apply_diplomacy_target.run_if(screen_control_accepts_input(map)));
     super::diplomacy_map::spawn_diplomacy_nation_labels(
         commands,
         assets,
@@ -1100,27 +1101,52 @@ fn pose_next_letter(mut screen: Single<&mut DiplomacyScreen>, session: Res<GameS
     screen.pose_pending(&session.game);
 }
 
+#[derive(EntityEvent)]
+struct DiplomacyTarget {
+    entity: Entity,
+    mode: DiplomacyMode,
+    nation: NationId,
+    control: bool,
+}
+
 fn on_diplomacy_map_click(
     click: On<PointerClick>,
+    screen: Single<&DiplomacyScreen>,
     keys: Res<ButtonInput<KeyCode>>,
+    session: Res<GameSession>,
+    mut commands: Commands,
+) {
+    if click.original_event_target() == click.entity
+        && let Some(nation) = click
+            .hit
+            .position
+            .and_then(|position| nation_at_normalized(&session.game, position.truncate()))
+    {
+        // A later radio press can change the selected order before the
+        // foreground check runs. Keep the order, hit and modifier together.
+        commands.trigger(DiplomacyTarget {
+            entity: click.entity,
+            mode: screen.mode,
+            nation,
+            control: keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]),
+        });
+    }
+}
+
+fn apply_diplomacy_target(
+    click: On<DiplomacyTarget>,
     mut audio: RetailAudioAssets,
     screen: Single<&mut DiplomacyScreen>,
     mut session: ResMut<GameSession>,
     mut commands: Commands,
 ) {
-    if click.original_event_target() != click.entity {
-        return;
-    }
-    let Some(target) = click
-        .hit
-        .position
-        .and_then(|position| nation_at_normalized(&session.game, position.truncate()))
-    else {
-        return;
-    };
+    let target = click.nation;
     let source = session.active_major_nation();
-    let rejection = match screen.mode {
+    let rejection = match click.mode {
         DiplomacyMode::Information { .. } | DiplomacyMode::Offers => {
+            if screen.mode != click.mode {
+                return;
+            }
             let next = screen.inspecting(target);
             screen.into_inner().set_if_neq(next);
             None
@@ -1132,10 +1158,9 @@ fn on_diplomacy_map_click(
                 .toggle_player_diplomacy_policy(source, target, policy, false)
             {
                 PlayerDiplomacyOrderResult::NeedsEntanglementConfirmation => {
-                    queue_screen_notice(
+                    spawn_diplomacy_notice(
                         &mut commands,
                         DiplomacyNotice::ConfirmEntanglement { target, policy },
-                        AppState::Diplomacy,
                     );
                     return;
                 }
@@ -1150,21 +1175,14 @@ fn on_diplomacy_map_click(
         DiplomacyMode::Trade(TradePolicyChoice::ColonyBoycott) => {
             player_diplomacy_rejection(session.game.toggle_player_colony_boycott(source, target))
         }
-        DiplomacyMode::Trade(TradePolicyChoice::Policy(score)) => {
-            player_diplomacy_rejection(session.game.apply_player_trade_policy(
-                source,
-                target,
-                score,
-                keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]),
-            ))
-        }
+        DiplomacyMode::Trade(TradePolicyChoice::Policy(score)) => player_diplomacy_rejection(
+            session
+                .game
+                .apply_player_trade_policy(source, target, score, click.control),
+        ),
     };
     if let Some(rejection) = rejection {
-        queue_screen_notice(
-            &mut commands,
-            DiplomacyNotice::Rejected(rejection),
-            AppState::Diplomacy,
-        );
+        spawn_diplomacy_notice(&mut commands, DiplomacyNotice::Rejected(rejection));
     } else {
         audio.play(&mut commands, SoundId::new(4000));
     }
@@ -1238,14 +1256,19 @@ fn diplomacy_map_cursor_resource_id(
     resource_id
 }
 
+fn spawn_diplomacy_notice(commands: &mut Commands, notice: DiplomacyNotice) -> Entity {
+    let root = spawn_linger_dialog(commands, AppState::Diplomacy);
+    commands.run_system_cached_with(bind_diplomacy_notice, (root, notice));
+    root
+}
+
 fn bind_diplomacy_notice(
+    In((root, notice)): In<(Entity, DiplomacyNotice)>,
     mut commands: Commands,
-    notice: Single<(Entity, &DiplomacyNotice), Added<DiplomacyNotice>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    let (root, &notice) = notice.into_inner();
     let linger = bind_linger_dialog(&mut commands, root, &tree);
     let player = session.active_major_nation().nation();
     match notice {
@@ -1277,21 +1300,14 @@ fn bind_diplomacy_notice(
                     .game
                     .toggle_player_diplomacy_policy(source, target, policy, true);
                 if let Some(rejection) = player_diplomacy_rejection(result) {
-                    spawn_linger_dialog(
-                        &mut commands,
-                        DiplomacyNotice::Rejected(rejection),
-                        AppState::Diplomacy,
-                    );
+                    spawn_diplomacy_notice(&mut commands, DiplomacyNotice::Rejected(rejection));
                 } else {
                     audio.play(&mut commands, SoundId::new(4000));
                 }
             };
-            commands
-                .entity(linger.okay)
-                .observe(accept.run_if(no_pending_transition));
+            commands.entity(linger.okay).observe(accept);
         }
     }
-    commands.entity(root).remove::<DiplomacyNotice>();
 }
 
 fn diplomacy_entanglement_body(
@@ -2394,13 +2410,17 @@ mod tests {
                 .economy
                 .diplomacy_policy_by_nation[target]
         };
+        let treaties = tagged(&mut app, fourcc!("trtt"));
+        activate(&mut app, treaties);
+        let alliance = tagged(&mut app, fourcc!("scr1"));
+        app.world_mut().trigger(ValueChange {
+            source: alliance,
+            value: true,
+            is_final: true,
+        });
         for accept in [false, true] {
             for _ in 0..2 {
-                queue_screen_notice(
-                    &mut app.world_mut().commands(),
-                    DiplomacyNotice::ConfirmEntanglement { target, policy },
-                    AppState::Diplomacy,
-                );
+                click_nation(app.world_mut(), target)?;
             }
             app.world_mut().flush();
             app.update();
@@ -2511,14 +2531,14 @@ mod tests {
         let treaties = tagged(&mut app, fourcc!("trtt"));
         let mut screens = app.world_mut().query::<&DiplomacyScreen>();
         let initial = screens.single(app.world())?.mode;
-        let modal = spawn_linger_dialog(
+        let modal = spawn_diplomacy_notice(
             &mut app.world_mut().commands(),
             DiplomacyNotice::Rejected(PlayerDiplomacyRejection::EmbassyRequired),
-            AppState::Diplomacy,
         );
         app.world_mut().flush();
         app.update();
-        assert!(app.world().get::<DiplomacyNotice>(modal).is_none());
+        let body = crate::ui::test_support::linger_body(app.world_mut(), modal);
+        assert!(!app.world().get::<Text>(body).unwrap().0.is_empty());
         activate(&mut app, treaties);
         assert_eq!(screens.single(app.world())?.mode, initial);
         let [okay, cancel] = app
@@ -2711,6 +2731,7 @@ mod tests {
         let (mut app, _) = diplomacy_app(state)?;
         let trade = tagged(&mut app, fourcc!("trat"));
         activate(&mut app, trade);
+        let other_policy = tagged(&mut app, fourcc!("trab"));
         let world = app.world_mut();
         world.init_resource::<ButtonInput<KeyCode>>();
         world
@@ -2726,11 +2747,19 @@ mod tests {
                 .trade_policy_by_nation[target]
         };
         click_nation(world, target)?;
-        assert_eq!(policy(world), TradePolicyScore::new(50));
         world
             .resource_mut::<ButtonInput<KeyCode>>()
             .release(KeyCode::ControlRight);
+        world.flush();
+        assert_eq!(policy(world), TradePolicyScore::new(50));
+
         click_nation(world, target)?;
+        world.trigger(ValueChange {
+            source: other_policy,
+            value: true,
+            is_final: true,
+        });
+        world.flush();
         assert_eq!(policy(world), TradePolicyScore::new(95));
         Ok(())
     }

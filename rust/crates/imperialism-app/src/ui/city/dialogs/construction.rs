@@ -1,8 +1,8 @@
 use super::*;
-use crate::ui::session::no_pending_transition;
+use crate::ui::retail::RetailView;
 use crate::ui::window::{DialogChoice, bind_dialog_choice};
 
-#[derive(Component, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(in crate::ui::city) enum BuildingChangeDialog {
     PowerPlant,
     Construction(ExpandableFacility),
@@ -30,14 +30,15 @@ pub(in crate::ui::city) fn open_city_construction_dialog(
 
 impl BuildingChangeDialog {
     pub(in crate::ui::city) fn open(self, commands: &mut Commands) {
-        match self {
+        let root = match self {
             Self::PowerPlant | Self::Construction(_) => {
-                spawn_modal_window(commands, generated::citydlog_9220(), self, AppState::City);
+                spawn_modal_window(commands, generated::citydlog_9220(), AppState::City)
             }
             Self::Expansion(_) => {
-                spawn_modal_window(commands, generated::citydlog_9221(), self, AppState::City);
+                spawn_modal_window(commands, generated::citydlog_9221(), AppState::City)
             }
-        }
+        };
+        commands.run_system_cached_with(bind_building_change_dialog, (root, self));
     }
 
     fn apply(self, mut session: ResMut<GameSession>, accept: bool) {
@@ -57,108 +58,96 @@ impl BuildingChangeDialog {
     }
 }
 
-pub(in crate::ui::city) fn bind_building_change_dialogs(
+fn bind_building_change_dialog(
+    In((root, dialog)): In<(Entity, BuildingChangeDialog)>,
     mut commands: Commands,
-    dialogs: Query<(Entity, &BuildingChangeDialog), Added<BuildingChangeDialog>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    for (root, &dialog) in &dialogs {
-        let nation = session.active_major_nation();
-        let expanding = matches!(dialog, BuildingChangeDialog::Expansion(_));
-        let (slot, level, capacity, can_reserve) = match dialog {
-            BuildingChangeDialog::PowerPlant => (
-                CityFacilitySlot::PowerPlant,
-                0,
-                city_text(&assets, 0x15),
-                session.game.can_afford_power_plant_upgrade(nation),
-            ),
-            BuildingChangeDialog::Construction(facility)
-            | BuildingChangeDialog::Expansion(facility) => {
-                let expansion = session.game.facility_expansion(nation, facility);
-                let level = if expanding { expansion.next_level } else { 0 };
-                (
-                    facility.slot(),
-                    level,
-                    expansion.next_capacity.to_string(),
-                    expansion.can_reserve,
-                )
-            }
-        };
-
-        if !expanding {
-            bind_construction_details(&mut commands, &assets, root, &tree, slot);
-        }
-        commands
-            .entity(tree.find(root, fourcc!("DLOG")))
-            .insert(ImageNode::new(
-                assets.picture(slot.construction_picture(level)),
-            ));
-        for (tag, text) in [
-            (fourcc!("name"), assets.string(slot.name_string())),
+    let view = tree.view(root);
+    let nation = session.active_major_nation();
+    let expanding = matches!(dialog, BuildingChangeDialog::Expansion(_));
+    let (slot, level, capacity, can_reserve) = match dialog {
+        BuildingChangeDialog::PowerPlant => (
+            CityFacilitySlot::PowerPlant,
+            0,
+            city_text(&assets, 0x15),
+            session.game.can_afford_power_plant_upgrade(nation),
+        ),
+        BuildingChangeDialog::Construction(facility)
+        | BuildingChangeDialog::Expansion(facility) => {
+            let expansion = session.game.facility_expansion(nation, facility);
+            let level = if expanding { expansion.next_level } else { 0 };
             (
-                fourcc!("capT"),
-                assets.fill_brackets(&city_text(&assets, 0x10), &[&capacity]),
-            ),
-            (fourcc!("cost"), city_text(&assets, 0x14)),
-        ] {
-            commands
-                .entity(tree.find(root, tag))
-                .insert(Text::new(text));
+                facility.slot(),
+                level,
+                expansion.next_capacity.to_string(),
+                expansion.can_reserve,
+            )
         }
+    };
 
-        let warning = if slot == CityFacilitySlot::PowerPlant {
-            0x16
-        } else {
-            0x17
-        };
-        let warning_label = tree.find(root, fourcc!("warn"));
-        commands.entity(warning_label).insert((
-            Text::new(city_text(&assets, warning)),
-            TextColor(assets.palette_color(0xcb)),
-        ));
-        set_child_visible(&mut commands, warning_label, !can_reserve);
-        let okay = tree.find(root, fourcc!("okay"));
-        let cancel = tree.find(root, fourcc!("cncl"));
-        for (button, accept) in [(okay, true), (cancel, false)] {
-            bind_dialog_choice(&mut commands, button, root);
-            let answer = move |_: On<DialogChoice>,
-                               dialogs: Query<&BuildingChangeDialog>,
-                               session: ResMut<GameSession>| {
-                dialogs
-                    .get(root)
-                    .expect("bound construction dialog")
-                    .apply(session, accept);
-            };
-            commands
-                .entity(button)
-                .observe(answer.run_if(no_pending_transition));
-        }
-        if !can_reserve {
-            commands
-                .entity(okay)
-                .insert((InteractionDisabled, Visibility::Hidden));
-        }
-        bind_modal_keys(&mut commands, root, Some(okay), Some(cancel));
+    if !expanding {
+        bind_construction_details(&mut commands, &assets, &view, slot);
     }
+    commands
+        .entity(view.find(fourcc!("DLOG")))
+        .insert(ImageNode::new(
+            assets.picture(slot.construction_picture(level)),
+        ));
+    for (tag, text) in [
+        (fourcc!("name"), assets.string(slot.name_string())),
+        (
+            fourcc!("capT"),
+            assets.fill_brackets(&city_text(&assets, 0x10), &[&capacity]),
+        ),
+        (fourcc!("cost"), city_text(&assets, 0x14)),
+    ] {
+        commands.entity(view.find(tag)).insert(Text::new(text));
+    }
+
+    let warning = if slot == CityFacilitySlot::PowerPlant {
+        0x16
+    } else {
+        0x17
+    };
+    let warning_label = view.find(fourcc!("warn"));
+    commands.entity(warning_label).insert((
+        Text::new(city_text(&assets, warning)),
+        TextColor(assets.palette_color(0xcb)),
+    ));
+    set_child_visible(&mut commands, warning_label, !can_reserve);
+    let okay = view.find(fourcc!("okay"));
+    let cancel = view.find(fourcc!("cncl"));
+    for (button, accept) in [(okay, true), (cancel, false)] {
+        bind_dialog_choice(&mut commands, button, root);
+        commands.entity(button).observe(
+            move |_: On<DialogChoice>, session: ResMut<GameSession>| dialog.apply(session, accept),
+        );
+    }
+    if !can_reserve {
+        commands
+            .entity(okay)
+            .insert((InteractionDisabled, Visibility::Hidden));
+    }
+    bind_modal_keys(&mut commands, root, Some(okay), Some(cancel));
 }
 
 fn bind_construction_details(
     commands: &mut Commands,
     assets: &RetailUiAssets,
-    tree_root: Entity,
-    tree: &RetailTree,
+    view: &RetailView,
     slot: CityFacilitySlot,
 ) {
     let headline = assets.string(slot.construction_headline_string());
     commands
-        .entity(tree.find(tree_root, fourcc!("tex1")))
+        .entity(view.find(fourcc!("tex1")))
         .insert(Text::new(headline));
 
     if slot == CityFacilitySlot::PowerPlant {
         commands
-            .entity(tree.find(tree_root, fourcc!("tex2")))
+            .entity(view.find(fourcc!("tex2")))
             .entry::<Node>()
             .and_modify(|mut node| {
                 let Val::Px(top) = node.top else {
@@ -168,7 +157,7 @@ fn bind_construction_details(
             });
     }
 
-    let connective = tree.find(tree_root, fourcc!("or  "));
+    let connective = view.find(fourcc!("or  "));
     let connective_left = match slot {
         CityFacilitySlot::TextileMill => Some(0x98),
         CityFacilitySlot::Metalworks => Some(0xcd),
@@ -185,7 +174,7 @@ fn bind_construction_details(
             .and_modify(move |mut node| node.left = px(left as f32));
     }
 
-    let buck = tree.find(tree_root, fourcc!("buck"));
+    let buck = view.find(fourcc!("buck"));
     let needs_cash = slot == CityFacilitySlot::PowerPlant;
     set_child_visible(commands, buck, needs_cash);
     commands.entity(buck).insert(Text::new(if needs_cash {
@@ -198,7 +187,7 @@ fn bind_construction_details(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::test_support;
+    use crate::ui::{test_support, window::ModalWindow};
     use bevy::ecs::system::RunSystemOnce;
 
     fn construction_app(configure: impl FnOnce(&mut MajorNation)) -> anyhow::Result<App> {
@@ -208,8 +197,7 @@ mod tests {
         configure(&mut major);
         parts.nations = Nations::new([(nation, major)], indexmap::IndexMap::new());
         let mut app = test_support::retail_app(AppState::City)?;
-        app.insert_resource(GameSession::new(GameState::from_parts(parts)))
-            .add_systems(Update, bind_building_change_dialogs);
+        app.insert_resource(GameSession::new(GameState::from_parts(parts)));
         Ok(app)
     }
 
@@ -219,15 +207,20 @@ mod tests {
     }
 
     fn dialog_controls<const N: usize>(app: &mut App, tags: [FourCc; N]) -> [Entity; N] {
-        app.world_mut().flush();
-        app.update();
-        app.world_mut()
+        // A single modal has fully bound controls in the spawning flush.
+        let world = app.world_mut();
+        world.flush();
+        let (controls, capacity) = world
             .run_system_once(
-                move |root: Single<Entity, With<BuildingChangeDialog>>, tree: RetailTree| {
-                    tags.map(|tag| tree.find(*root, tag))
+                move |root: Single<Entity, With<ModalWindow>>, tree: RetailTree| {
+                    let view = tree.view(*root);
+                    (tags.map(|tag| view.find(tag)), view.find(fourcc!("capT")))
                 },
             )
-            .unwrap()
+            .unwrap();
+        assert!(!world.get::<Text>(capacity).unwrap().0.is_empty());
+        app.update();
+        controls
     }
 
     fn open_power_plant(app: &mut App) -> [Entity; 3] {

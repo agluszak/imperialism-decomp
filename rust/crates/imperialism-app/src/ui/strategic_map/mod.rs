@@ -56,6 +56,14 @@ const TERRAIN_ATLAS_FRAME_COUNT: usize = 51;
 pub(super) const RIVER_MASK_PICTURE_COUNT: usize = 36;
 pub(super) const RIVER_MASK_TRANSPARENT_INDEX: u8 = 0x10;
 
+/// Both capital placement and map orders resolve the tile under the
+/// pointer before deferring the selection to the active canvas.
+#[derive(EntityEvent)]
+pub(super) struct SelectMapTile {
+    pub(super) entity: Entity,
+    pub(super) tile: TileId,
+}
+
 /// The same tile and eligible neighbors drive the detail outline and ocean frames.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct TileHighlight {

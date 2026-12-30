@@ -2,7 +2,7 @@ use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
-use super::linger::{bind_linger_dialog, queue_screen_notice};
+use super::linger::spawn_text_notice;
 use super::map_help;
 use super::retail::resources::TechnologyRetailResources;
 use super::retail::{
@@ -10,7 +10,7 @@ use super::retail::{
 };
 use super::session::{GameSession, ScreenAction, bind_screen_action};
 use super::widgets::{EnabledControls, bind_paged_rows, retail_picture_swap};
-use super::window::{bind_modal_keys, dismiss_on_activate, queue_screen_menu};
+use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -31,14 +31,6 @@ enum TechnologyAction {
     History(Technology),
 }
 
-#[derive(Component)]
-struct TechnologyHistoryRoot(Technology);
-
-#[derive(Component)]
-struct TechnologyNoticeRoot {
-    cost: i32,
-}
-
 pub(crate) struct TechnologyStorePlugin;
 
 impl Plugin for TechnologyStorePlugin {
@@ -51,10 +43,6 @@ impl Plugin for TechnologyStorePlugin {
                 bind_technology_buttons,
             )
                 .chain(),
-        )
-        .add_systems(
-            Update,
-            bind_technology_modals.run_if(in_state(AppState::TechnologyStore)),
         );
     }
 }
@@ -194,12 +182,12 @@ fn on_technology_action(
     }
     let technology = match action {
         TechnologyAction::History(technology) => {
-            queue_screen_menu(
+            let root = spawn_modal_window(
                 &mut commands,
                 generated::techstore_2370(),
-                TechnologyHistoryRoot(technology),
                 AppState::TechnologyStore,
             );
+            commands.run_system_cached_with(bind_history, (root, technology));
             return;
         }
         TechnologyAction::Purchase(technology) => technology,
@@ -218,70 +206,55 @@ fn on_technology_action(
             *help = purchase_help(offer, &assets).expect("a toggle returns a purchase or refund");
         }
         Err(TechnologyResearchRejection::InsufficientFunds { cost }) => {
-            queue_screen_notice(
-                &mut commands,
-                TechnologyNoticeRoot { cost },
-                AppState::TechnologyStore,
-            );
+            let body =
+                assets.fill_brackets(&assets.get_string(0x2745, 8), &[&format_currency(cost)]);
+            spawn_text_notice(&mut commands, AppState::TechnologyStore, Some(""), body);
         }
         Err(_) => {}
     }
 }
 
-fn bind_technology_modals(
+fn bind_history(
+    In((root, technology)): In<(Entity, Technology)>,
     mut commands: Commands,
-    histories: Query<(Entity, &TechnologyHistoryRoot), Added<TechnologyHistoryRoot>>,
-    notices: Query<(Entity, &TechnologyNoticeRoot), Added<TechnologyNoticeRoot>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
 ) {
-    for (root, history) in &histories {
-        let view = tree.view(root);
-        let technology = history.0;
-        let (title_font, title_layout, title_line_height, _) =
-            assets.text_style(RetailTextStylePreset::explicit(1, 0, 18, 1));
-        commands.entity(view.find(fourcc!("titl"))).insert((
-            Text::new(assets.string(technology.name_string())),
-            title_font,
-            title_layout,
-            title_line_height,
-            TextColor(Color::BLACK),
-        ));
-        let picture = assets.picture(technology.history_picture());
-        commands
-            .entity(view.find(fourcc!("pict")))
-            .insert(ImageNode::new(picture));
+    let view = tree.view(root);
+    let (title_font, title_layout, title_line_height, _) =
+        assets.text_style(RetailTextStylePreset::explicit(1, 0, 18, 1));
+    commands.entity(view.find(fourcc!("titl"))).insert((
+        Text::new(assets.string(technology.name_string())),
+        title_font,
+        title_layout,
+        title_line_height,
+        TextColor(Color::BLACK),
+    ));
+    let picture = assets.picture(technology.history_picture());
+    commands
+        .entity(view.find(fourcc!("pict")))
+        .insert(ImageNode::new(picture));
 
-        // ScrollArea / ScrollPosition / overflow come from codegen for TScrollView.
-        let scroll = view.find(fourcc!("scvw"));
-        let (body_font, body_layout, body_line_height, _) =
-            assets.text_style(RetailTextStylePreset::explicit(1, 0, 12, -2));
-        commands.spawn((
-            Node {
-                width: percent(100),
-                ..default()
-            },
-            Text::new(assets.text(technology.history_text_id())),
-            body_font,
-            body_layout,
-            body_line_height,
-            TextColor(Color::BLACK),
-            Pickable::IGNORE,
-            ChildOf(scroll),
-        ));
-        let okay = view.find(fourcc!("okay"));
-        dismiss_on_activate(&mut commands, okay, root);
-        bind_modal_keys(&mut commands, root, Some(okay), None);
-        commands.entity(root).remove::<TechnologyHistoryRoot>();
-    }
-    for (root, notice) in &notices {
-        let linger = bind_linger_dialog(&mut commands, root, &tree);
-        let body = assets.fill_brackets(
-            &assets.get_string(0x2745, 8),
-            &[&format_currency(notice.cost)],
-        );
-        linger.set_notice(&mut commands, &assets, "", body);
-    }
+    // ScrollArea / ScrollPosition / overflow come from codegen for TScrollView.
+    let scroll = view.find(fourcc!("scvw"));
+    let (body_font, body_layout, body_line_height, _) =
+        assets.text_style(RetailTextStylePreset::explicit(1, 0, 12, -2));
+    commands.spawn((
+        Node {
+            width: percent(100),
+            ..default()
+        },
+        Text::new(assets.text(technology.history_text_id())),
+        body_font,
+        body_layout,
+        body_line_height,
+        TextColor(Color::BLACK),
+        Pickable::IGNORE,
+        ChildOf(scroll),
+    ));
+    let okay = view.find(fourcc!("okay"));
+    dismiss_on_activate(&mut commands, okay, root);
+    bind_modal_keys(&mut commands, root, Some(okay), None);
 }
 
 fn purchase_help(offer: TechnologyOffer, assets: &RetailAssetsResource) -> Option<HoverHelpText> {
@@ -511,10 +484,21 @@ mod tests {
             }
             app.update();
             let modal = modals.single(app.world())?;
-            assert_eq!(
-                app.world().get::<TechnologyNoticeRoot>(modal).is_some(),
-                open == buy
-            );
+            if open == buy {
+                let body = test_support::linger_body(app.world_mut(), modal);
+                assert!(!app.world().get::<Text>(body).unwrap().0.is_empty());
+            } else {
+                let title = app
+                    .world_mut()
+                    .run_system_once(move |tree: RetailTree| tree.find(modal, fourcc!("titl")))
+                    .unwrap();
+                assert_eq!(
+                    app.world().get::<Text>(title).unwrap().0,
+                    app.world()
+                        .resource::<RetailAssetsResource>()
+                        .string(expensive.name_string()),
+                );
+            }
             assert_eq!(pages.single(app.world())?.0, 0);
             assert_eq!(app.world().resource::<GameSession>().game, game);
             app.world_mut().despawn(modal);

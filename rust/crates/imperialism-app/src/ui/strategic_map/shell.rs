@@ -8,12 +8,10 @@ use super::{
 use crate::AppState;
 use crate::ui::GameSession;
 use crate::ui::RetailUiAssets;
-use crate::ui::game_shell::{
-    TurnSummaryNotice, bind_game_status_display, bind_management_control, bind_map_nav,
-};
+use crate::ui::game_shell::{bind_game_status_display, bind_management_control, bind_map_nav};
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
-use crate::ui::linger::spawn_linger_dialog;
+use crate::ui::linger::spawn_text_notice;
 use crate::ui::retail::RetailTree;
 use crate::ui::session::screen_accepts_input;
 use crate::ui::session::{ScreenAction, TurnResponse, bind_screen_action};
@@ -185,7 +183,8 @@ fn bind_strategic_map(
     for canvas in [land, ocean] {
         commands
             .entity(canvas)
-            .observe(on_strategic_map_click.run_if(screen_accepts_input()));
+            .observe(on_strategic_map_click.run_if(screen_accepts_input()))
+            .observe(super::map_click::select_map_tile.run_if(screen_accepts_input()));
     }
     bind_toolbars(&mut commands, *root, &tree, &mut assets, &unit_rows);
     bind_game_status_display(&mut commands, &assets, *root, &tree);
@@ -229,10 +228,11 @@ fn on_ocean_toggle(
             body.push_str(&format_version(version));
         }
         if !body.is_empty() {
-            spawn_linger_dialog(
+            spawn_text_notice(
                 &mut commands,
-                TurnSummaryNotice(body),
                 AppState::StrategicMap,
+                Some("Imperialism"),
+                body,
             );
         }
         return;
@@ -415,8 +415,18 @@ mod tests {
         world.trigger(Activate { entity: zoom });
         world.flush();
         assert_eq!(world.resource::<StrategicView>().is_overview(), before);
-        let notice = world.query::<&TurnSummaryNotice>().single(world).unwrap();
-        assert_eq!(notice.0, format!("{scenario}\n\n{version}"));
+        let notice = world
+            .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
+            .single(world)?;
+        let body = test_support::linger_body(world, notice);
+        let title = world
+            .run_system_once(move |tree: RetailTree| tree.find(notice, fourcc!("titl")))
+            .unwrap();
+        assert_eq!(world.get::<Text>(title).unwrap().0, "Imperialism");
+        assert_eq!(
+            world.get::<Text>(body).unwrap().0,
+            format!("{scenario}\n\n{version}")
+        );
         Ok(())
     }
 

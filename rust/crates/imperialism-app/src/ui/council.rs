@@ -10,7 +10,7 @@ use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailTree, RetailUiAssets, RetailView};
 use super::session::{
-    GameSession, TurnNavigation, TurnResponse, next_prompt, no_pending_transition,
+    GameSession, ScreenAction, TurnNavigation, TurnResponse, bind_screen_action, next_prompt,
 };
 use super::widgets::RetailPictureSwap;
 use super::window::DialogChoice;
@@ -18,7 +18,6 @@ use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::Activate;
 use imperialism_core::{CouncilDecision, CouncilStage, GameState, MajorNationId};
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId, fourcc};
 
@@ -39,12 +38,7 @@ pub(super) fn register(app: &mut App) {
         Update,
         (
             layout_diplomacy_nation_label_entities,
-            (
-                tick_ballot.pipe(update_council_vote_flags),
-                finish_ballot,
-                bind_victory_prompt,
-            )
-                .chain(),
+            (tick_ballot.pipe(update_council_vote_flags), finish_ballot).chain(),
         )
             .run_if(in_state(AppState::CouncilOfGovernors)),
     );
@@ -58,9 +52,6 @@ struct CouncilControls {
     end: Entity,
     stats: Vec<Entity>,
 }
-
-#[derive(Component)]
-struct VictoryPrompt;
 
 #[derive(Component)]
 struct CouncilTicker {
@@ -101,13 +92,15 @@ fn bind_council(
     let stage = game.council_stage().expect("council continuation");
     let result = matches!(stage, CouncilStage::Victory | CouncilStage::Defeat);
     let end = view.find(fourcc!("end "));
-    commands.entity(end).observe(on_council_close);
+    bind_screen_action(&mut commands, end, on_council_close);
     let query = view.find(fourcc!("quer"));
-    commands
-        .entity(query)
-        .observe(|_: On<Activate>, mut commands: Commands| {
+    bind_screen_action(
+        &mut commands,
+        query,
+        |_: On<ScreenAction>, mut commands: Commands| {
             super::map_help::spawn(&mut commands, AppState::CouncilOfGovernors);
-        });
+        },
+    );
 
     let title = if result {
         let winner = game
@@ -336,7 +329,8 @@ fn finish_ballot(
             navigation.apply(&mut session.game, stop)
         }
         CouncilStage::VictoryDecision => {
-            spawn_linger_dialog(&mut commands, VictoryPrompt, AppState::CouncilOfGovernors);
+            let root = spawn_linger_dialog(&mut commands, AppState::CouncilOfGovernors);
+            commands.run_system_cached_with(bind_victory_prompt, root);
         }
         CouncilStage::Victory | CouncilStage::Defeat => {
             unreachable!("result screens have no ticker")
@@ -359,13 +353,13 @@ fn reveal_stats(
 }
 
 fn bind_victory_prompt(
-    prompt: Single<Entity, Added<VictoryPrompt>>,
+    In(root): In<Entity>,
     session: Res<GameSession>,
     tree: RetailTree,
     mut commands: Commands,
     mut assets: RetailUiAssets,
 ) {
-    let linger = bind_linger_dialog(&mut commands, *prompt, &tree);
+    let linger = bind_linger_dialog(&mut commands, root, &tree);
     linger.set_minister(
         &mut commands,
         &mut assets,
@@ -381,20 +375,19 @@ fn bind_victory_prompt(
         let answer = move |_: On<DialogChoice>, turn: TurnResponse| {
             turn.answer(|game| game.answer_council_victory(decision));
         };
-        commands
-            .entity(button)
-            .observe(answer.run_if(no_pending_transition));
+        commands.entity(button).observe(answer);
     }
 }
 
-fn on_council_close(_activate: On<Activate>, turn: TurnResponse) {
+fn on_council_close(_: On<ScreenAction>, turn: TurnResponse) {
     turn.answer(GameState::close_council_of_governors);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::{self, test_support};
+    use crate::ui::{self, test_support, window::ModalWindow};
+    use bevy::ui_widgets::Activate;
     use imperialism_core::TurnContinuation;
     use std::time::Duration;
 
@@ -444,17 +437,20 @@ mod tests {
                 .iter()
                 .all(|&id| app.world().get::<Visibility>(id) == Some(&Visibility::Hidden))
         );
+        let mut dialogs = app
+            .world_mut()
+            .query_filtered::<Entity, With<ModalWindow>>();
+        // A directly activated End cannot bypass voting or its pending decision.
+        app.world_mut().trigger(Activate { entity: end });
         for _ in 0..3 {
             app.update();
-            assert!(
-                app.world_mut()
-                    .query::<&VictoryPrompt>()
-                    .iter(app.world())
-                    .next()
-                    .is_none()
-            );
+            assert!(dialogs.iter(app.world()).next().is_none());
         }
         app.update();
+        let prompt = dialogs.single(app.world())?;
+        app.world_mut().trigger(Activate { entity: end });
+        app.world_mut().flush();
+        assert_eq!(dialogs.single(app.world())?, prompt);
         assert_eq!(
             *app.world().resource::<RequestedCursor>(),
             RequestedCursor::Arrow
@@ -469,6 +465,7 @@ mod tests {
         assert!(app.world().get::<InteractionDisabled>(cancel).is_none());
         app.world_mut().trigger(Activate { entity: cancel });
         app.update();
+        assert!(app.world().get_entity(prompt).is_err());
         let game = &app.world().resource::<GameSession>().game;
         assert_eq!(game.council_stage(), Some(CouncilStage::Vote));
         assert_eq!(game.rng(), &rng);
@@ -494,7 +491,12 @@ mod tests {
                 .init_resource::<crate::ui::GamePreferences>()
                 .insert_state(AppState::CouncilOfGovernors);
             ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
-            let entity = app.world_mut().spawn_empty().observe(on_council_close).id();
+            let entity = app
+                .world_mut()
+                .spawn((Visibility::Inherited, InheritedVisibility::VISIBLE))
+                .id();
+            bind_screen_action(&mut app.world_mut().commands(), entity, on_council_close);
+            app.world_mut().flush();
             app.world_mut().trigger(Activate { entity });
             app.update();
             assert_eq!(

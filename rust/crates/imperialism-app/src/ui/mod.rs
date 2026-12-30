@@ -62,7 +62,6 @@ pub(crate) use naval_battle::NavalBattlePlugin;
 pub(crate) use newspaper::NewspaperPlugin;
 pub(crate) use offer_sheet::OfferSheetPlugin;
 pub(crate) use preferences::{GamePreferences, PreferencesPlugin};
-pub(crate) use query_floater::QueryFloaterPlugin;
 pub(crate) use random_setup::RandomSetupPlugin;
 use retail::RetailUiAssets;
 pub(crate) use scenario_setup::ScenarioSetupPlugin;

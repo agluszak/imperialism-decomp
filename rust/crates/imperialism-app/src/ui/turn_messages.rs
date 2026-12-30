@@ -233,7 +233,7 @@ fn acknowledge_debt_notice(_: On<DialogChoice>, turn: TurnResponse) {
 }
 
 fn spawn_notice(commands: &mut Commands, notice: Notice, owner: AppState) {
-    let root = spawn_linger_dialog(commands, (), owner);
+    let root = spawn_linger_dialog(commands, owner);
     // Consume the message after scene spawn. The controls own the rendered text.
     commands.run_system_cached_with(bind_notice, (root, notice));
 }

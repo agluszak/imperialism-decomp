@@ -80,7 +80,6 @@ pub(crate) fn register(app: &mut App) {
             Update,
             (
                 open_help.run_if(resource_exists::<HelpRequest>),
-                bind_added_help.run_if(any_match_filter::<Added<PendingMapHelp>>),
                 project_map_help.run_if(any_match_filter::<Changed<MapHelpView>>),
             )
                 .chain(),
@@ -142,9 +141,6 @@ fn queue_automatic_help(
     }
 }
 
-#[derive(Component)]
-struct PendingMapHelp(HelpSet);
-
 fn open_help(
     mut commands: Commands,
     request: Res<HelpRequest>,
@@ -173,129 +169,123 @@ fn open_help(
         return;
     }
     let root = commands.spawn_scene(generated::linger_3000()).id();
-    commands
-        .entity(root)
-        .insert((DespawnOnExit(*state.get()), PendingMapHelp(set)));
+    commands.entity(root).insert(DespawnOnExit(*state.get()));
+    commands.run_system_cached_with(bind_help, (root, set));
 }
 
-fn bind_added_help(
+fn bind_help(
+    In((root, set)): In<(Entity, HelpSet)>,
     mut commands: Commands,
-    pending: Query<(Entity, &PendingMapHelp), Added<PendingMapHelp>>,
     state: Res<State<AppState>>,
     captioned_parts: Query<&CaptionedWindowParts>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Option<Res<GameSession>>,
 ) {
-    for (root, PendingMapHelp(set)) in &pending {
-        if let Ok(parts) = captioned_parts.get(root) {
-            super::window::bind_captioned_close(&mut commands, parts, root);
-        }
-        // Retail ShowHelpSet (0x503556, 0x503679) reuses the book index
-        // for the picture and minister title. The context ID only picks the set.
-        let book = help_book(
-            *state.get(),
-            session
-                .as_ref()
-                .and_then(|session| session.game.council_stage()),
-        );
-        commands
-            .entity(tree.find(root, fourcc!("DLOG")))
-            .insert(ImageNode::new(
-                assets.picture(PictureId::new(3000 + book as i16)),
-            ));
-        let coat = tree.find(root, fourcc!("coat"));
-        if let Some(player) = session
-            .as_ref()
-            .and_then(|session| MajorNationId::from_nation(session.game.turn().active_nation))
-        {
-            commands.entity(coat).insert(ImageNode::new(
-                assets.picture(PictureId::new(9500 + i16::from(player.get()))),
-            ));
-        } else {
-            commands.entity(coat).insert(Visibility::Hidden);
-        }
-        let title = assets.fill_brackets(
-            &assets.get_string(0x2749, 6),
-            &[&assets.get_string(0x2749, book)],
-        );
-        set_text(
-            &mut commands,
-            &mut assets,
-            tree.find(root, fourcc!("titl")),
-            &title,
-            12,
-            1,
-            Color::BLACK,
-        );
-        let subject = tree.find(root, fourcc!("subj"));
-        let scroll = tree.find(root, fourcc!("swin"));
-        let body = commands
-            .spawn((
-                Node {
-                    width: percent(100),
-                    ..default()
-                },
-                Pickable::IGNORE,
-                ChildOf(scroll),
-            ))
-            .id();
-        set_text(&mut commands, &mut assets, subject, "", 12, 1, Color::BLACK);
-        set_text(&mut commands, &mut assets, body, "", 12, 3, Color::BLACK);
-
-        let topics = TOPIC_TAGS.map(|tag| tree.find(root, tag));
-        let previous = tree.find(root, fourcc!("prev"));
-        let next = tree.find(root, fourcc!("next"));
-        let toggle = tree.find(root, fourcc!("togl"));
-        for entity in topics.into_iter().chain([previous, next]) {
-            commands.entity(entity).insert((
-                UiButton,
-                Pickable::default(),
-                Text::default(),
-                TextColor(LINK_BLUE),
-                Underline,
-            ));
-        }
-        let topics_label = assets.ui_string(0x2749, 9);
-        set_text(
-            &mut commands,
-            &mut assets,
-            toggle,
-            &topics_label,
-            12,
-            3,
-            LINK_BLUE,
-        );
-        commands
-            .entity(toggle)
-            .insert((UiButton, Pickable::default()));
-
-        let view = MapHelpView {
-            set: *set,
-            topic: None,
-            subject,
-            scroll,
-            body,
-            topics,
-            previous,
-            next,
-            toggle,
-        };
-
-        commands.spawn(
-            Observer::new(on_help_link)
-                .with_entities(topics.into_iter().chain([previous, next, toggle]))
-                .run_if(screen_accepts_input()),
-        );
-
-        commands
-            .entity(tree.find(root, fourcc!("more")))
-            .insert(Visibility::Hidden);
-        commands
-            .entity(root)
-            .insert(view)
-            .remove::<PendingMapHelp>();
+    if let Ok(parts) = captioned_parts.get(root) {
+        super::window::bind_captioned_close(&mut commands, parts, root);
     }
+    // Retail ShowHelpSet (0x503556, 0x503679) reuses the book index
+    // for the picture and minister title. The context ID only picks the set.
+    let book = help_book(
+        *state.get(),
+        session
+            .as_ref()
+            .and_then(|session| session.game.council_stage()),
+    );
+    commands
+        .entity(tree.find(root, fourcc!("DLOG")))
+        .insert(ImageNode::new(
+            assets.picture(PictureId::new(3000 + book as i16)),
+        ));
+    let coat = tree.find(root, fourcc!("coat"));
+    if let Some(player) = session
+        .as_ref()
+        .and_then(|session| MajorNationId::from_nation(session.game.turn().active_nation))
+    {
+        commands.entity(coat).insert(ImageNode::new(
+            assets.picture(PictureId::new(9500 + i16::from(player.get()))),
+        ));
+    } else {
+        commands.entity(coat).insert(Visibility::Hidden);
+    }
+    let title = assets.fill_brackets(
+        &assets.get_string(0x2749, 6),
+        &[&assets.get_string(0x2749, book)],
+    );
+    set_text(
+        &mut commands,
+        &mut assets,
+        tree.find(root, fourcc!("titl")),
+        &title,
+        12,
+        1,
+        Color::BLACK,
+    );
+    let subject = tree.find(root, fourcc!("subj"));
+    let scroll = tree.find(root, fourcc!("swin"));
+    let body = commands
+        .spawn((
+            Node {
+                width: percent(100),
+                ..default()
+            },
+            Pickable::IGNORE,
+            ChildOf(scroll),
+        ))
+        .id();
+    set_text(&mut commands, &mut assets, subject, "", 12, 1, Color::BLACK);
+    set_text(&mut commands, &mut assets, body, "", 12, 3, Color::BLACK);
+
+    let topics = TOPIC_TAGS.map(|tag| tree.find(root, tag));
+    let previous = tree.find(root, fourcc!("prev"));
+    let next = tree.find(root, fourcc!("next"));
+    let toggle = tree.find(root, fourcc!("togl"));
+    for entity in topics.into_iter().chain([previous, next]) {
+        commands.entity(entity).insert((
+            UiButton,
+            Pickable::default(),
+            Text::default(),
+            TextColor(LINK_BLUE),
+            Underline,
+        ));
+    }
+    let topics_label = assets.ui_string(0x2749, 9);
+    set_text(
+        &mut commands,
+        &mut assets,
+        toggle,
+        &topics_label,
+        12,
+        3,
+        LINK_BLUE,
+    );
+    commands
+        .entity(toggle)
+        .insert((UiButton, Pickable::default()));
+
+    let view = MapHelpView {
+        set,
+        topic: None,
+        subject,
+        scroll,
+        body,
+        topics,
+        previous,
+        next,
+        toggle,
+    };
+
+    commands.spawn(
+        Observer::new(on_help_link)
+            .with_entities(topics.into_iter().chain([previous, next, toggle]))
+            .run_if(screen_accepts_input()),
+    );
+
+    commands
+        .entity(tree.find(root, fourcc!("more")))
+        .insert(Visibility::Hidden);
+    commands.entity(root).insert(view);
 }
 
 fn on_help_link(

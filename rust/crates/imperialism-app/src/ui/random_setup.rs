@@ -101,9 +101,6 @@ struct SetupDifficulty(Difficulty);
 #[derive(Component)]
 struct SetupNameMode(NationNameMode);
 
-#[derive(Component)]
-struct PlanetSeedDialogRoot;
-
 pub(crate) struct RandomSetupPlugin;
 
 impl Plugin for RandomSetupPlugin {
@@ -114,16 +111,13 @@ impl Plugin for RandomSetupPlugin {
         )
         .add_systems(
             Update,
-            (
-                bind_planet_seed_dialog,
-                bind_country_form_dialog,
-                // Canceling capital selection restores the same planet on a new screen.
-                render_map_preview.run_if(
+            // Canceling capital selection restores the same planet on a new screen.
+            render_map_preview
+                .run_if(in_state(AppState::RandomSetup))
+                .run_if(
                     resource_exists_and_changed::<RandomPlanet>
                         .or_eager(any_match_filter::<Added<RandomSetupMapView>>),
                 ),
-            )
-                .run_if(in_state(AppState::RandomSetup)),
         )
         .add_systems(OnExit(AppState::RandomSetup), finish_random_setup_step)
         .add_systems(OnExit(AppState::CitySite), finish_random_setup_step);
@@ -368,12 +362,6 @@ fn on_random_setup_globe(name_nation: NationId) -> impl Fn(On<ScreenAction>, Res
 }
 
 #[derive(Component)]
-struct CountryFormDialog {
-    country: String,
-    forms: Vec<(char, String)>,
-}
-
-#[derive(Component)]
 struct CountryForm(char);
 
 #[derive(SystemParam)]
@@ -406,23 +394,35 @@ fn accept_random_setup(
     if forms.is_empty() {
         start.commit(country, None);
     } else {
-        spawn_modal_window(
-            &mut start.commands,
-            generated::startup_966(),
-            CountryFormDialog { country, forms },
-            AppState::RandomSetup,
-        );
+        open_country_form_dialog(&mut start.commands, country, forms);
     }
 }
 
+fn open_country_form_dialog(
+    commands: &mut Commands,
+    country: String,
+    forms: Vec<(char, String)>,
+) -> Entity {
+    let root = spawn_modal_window(commands, generated::startup_966(), AppState::RandomSetup);
+    commands.run_system_cached_with(
+        bind_country_form_dialog,
+        (root, CountryForms { country, forms }),
+    );
+    root
+}
+
+struct CountryForms {
+    country: String,
+    forms: Vec<(char, String)>,
+}
+
 fn bind_country_form_dialog(
-    root: Single<(Entity, &mut CountryFormDialog), Added<CountryFormDialog>>,
+    In((root, CountryForms { mut country, forms })): In<(Entity, CountryForms)>,
     retail: Res<crate::RetailAssetsResource>,
     tree: RetailTree,
     mut nodes: Query<&mut Node>,
     mut commands: Commands,
 ) {
-    let (root, mut dialog) = root.into_inner();
     commands
         .entity(tree.find(root, fourcc!("ques")))
         .insert(Text::new(retail.get_string(0x2737, 0x34)));
@@ -434,7 +434,7 @@ fn bind_country_form_dialog(
             retail.palette_color(RADIO_CLUSTER_FRAME_PALETTE),
         ))
         .observe(radio_self_update.run_if(window_accepts_input(root)));
-    for (index, (prefix, label)) in dialog.forms.drain(..).enumerate() {
+    for (index, (prefix, label)) in forms.into_iter().enumerate() {
         let mut option = commands.spawn_scene(bsn! {
             Node {
                 position_type: PositionType::Absolute,
@@ -457,20 +457,14 @@ fn bind_country_form_dialog(
     }
     let okay = tree.find(root, OKAY);
     bind_dialog_choice(&mut commands, okay, root);
-    commands.entity(okay).observe(confirm_country_form);
+    commands.entity(okay).observe(
+        move |_: On<DialogChoice>,
+              selected: Single<&CountryForm, With<Checked>>,
+              mut start: RandomStart| {
+            start.commit(std::mem::take(&mut country), Some(selected.0));
+        },
+    );
     bind_modal_keys(&mut commands, root, Some(okay), None);
-}
-
-fn confirm_country_form(
-    _: On<DialogChoice>,
-    dialog: Single<&mut CountryFormDialog>,
-    selected: Single<&CountryForm, With<Checked>>,
-    mut start: RandomStart,
-) {
-    if !start.navigation.transition_pending() {
-        let country = std::mem::take(&mut dialog.into_inner().country);
-        start.commit(country, Some(selected.into_inner().0));
-    }
 }
 
 impl RandomStart<'_, '_> {
@@ -500,21 +494,21 @@ impl RandomStart<'_, '_> {
 }
 
 fn open_planet_seed_dialog(_: On<ScreenAction>, mut commands: Commands) {
-    spawn_modal_window(
+    let root = spawn_modal_window(
         &mut commands,
         generated::linger_954(),
-        PlanetSeedDialogRoot,
         AppState::RandomSetup,
     );
+    commands.run_system_cached_with(bind_planet_seed_dialog, root);
 }
 
 fn bind_planet_seed_dialog(
+    In(root): In<Entity>,
     mut commands: Commands,
-    root: Single<Entity, Added<PlanetSeedDialogRoot>>,
     tree: RetailTree,
     planet: Res<RandomPlanet>,
 ) {
-    let plan = tree.find(*root, fourcc!("plan"));
+    let plan = tree.find(root, fourcc!("plan"));
     commands.entity(plan).insert((
         SelectAllOnFocus,
         AutoFocus,
@@ -525,8 +519,8 @@ fn bind_planet_seed_dialog(
         },
     ));
 
-    let okay = tree.find(*root, OKAY);
-    bind_dialog_choice(&mut commands, okay, *root);
+    let okay = tree.find(root, OKAY);
+    bind_dialog_choice(&mut commands, okay, root);
     commands.entity(okay).insert(TabIndex(1)).observe(
         move |_: On<DialogChoice>,
               fields: Query<&EditableText>,
@@ -539,7 +533,7 @@ fn bind_planet_seed_dialog(
         },
     );
     // Retail cancel control stays disabled; Escape does not dismiss.
-    bind_modal_keys(&mut commands, *root, Some(okay), None);
+    bind_modal_keys(&mut commands, root, Some(okay), None);
 }
 
 #[cfg(test)]
@@ -716,7 +710,7 @@ mod tests {
             initial_seed
         );
         let root = world
-            .query_filtered::<Entity, With<PlanetSeedDialogRoot>>()
+            .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
             .single(world)?;
         let (plan, okay) = world
             .run_system_once(move |tree: RetailTree| {
@@ -742,20 +736,15 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn country_form_selection_qualifies_the_game_name_only() -> anyhow::Result<()> {
         let mut app = seeded_setup_app()?;
-        app.add_systems(Update, bind_country_form_dialog);
         let world = app.world_mut();
         world.spawn((SetupDifficulty(Difficulty::Hard), Checked));
         world.spawn((SetupNameMode(NationNameMode::Historical), Checked));
         let nation = world.resource::<RandomPlanet>().map.nation().nation();
         let mut commands = world.commands();
-        let root = spawn_modal_window(
+        let root = open_country_form_dialog(
             &mut commands,
-            generated::startup_966(),
-            CountryFormDialog {
-                country: "Atlantis".into(),
-                forms: vec![('A', "La Atlantis".into()), ('B', "Le Atlantis".into())],
-            },
-            AppState::RandomSetup,
+            "Atlantis".into(),
+            vec![('A', "La Atlantis".into()), ('B', "Le Atlantis".into())],
         );
         world.flush();
         app.update();
