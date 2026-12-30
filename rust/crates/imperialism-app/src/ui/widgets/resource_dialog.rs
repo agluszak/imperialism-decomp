@@ -3,7 +3,7 @@ use crate::ui::retail::{
     RetailTree, absolute_bounds, absolute_node, load_template_transparent_picture,
     retail_text_style,
 };
-use crate::ui::window::bind_modal_keys;
+use crate::ui::window::{bind_dialog_choice, bind_modal_keys};
 use bevy::prelude::*;
 use imperialism_core::{ResourceKind, ResourceTable};
 use imperialism_formats::{OKAY, fourcc};
@@ -67,6 +67,7 @@ impl ResourceDialog {
                 panic!("button requires pixel offset")
             };
             node.top = px(top + extra);
+            bind_dialog_choice(commands, button, root);
         }
         let [okay, cancel] = buttons;
         bind_modal_keys(commands, root, Some(okay), Some(cancel));

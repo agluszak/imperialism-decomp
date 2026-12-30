@@ -3,12 +3,12 @@ use crate::ui::generated;
 use crate::ui::retail::RetailTree;
 use crate::ui::session::TurnNavigation;
 use crate::ui::widgets::ResourceDialog;
-use crate::ui::window::spawn_modal_window;
+use crate::ui::window::{DialogChoice, spawn_modal_window};
 use crate::{AppState, RetailAssetsResource};
 use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter};
-use bevy::ui_widgets::{Activate, SelectAllOnFocus};
+use bevy::ui_widgets::SelectAllOnFocus;
 use imperialism_formats::{TOWN_NAME_LENGTH, fourcc, is_save_text_character, normalize_town_name};
 
 #[derive(Component)]
@@ -73,7 +73,7 @@ fn bind_town_naming(
 }
 
 fn commit_town_name(
-    _activate: On<Activate>,
+    _choice: On<DialogChoice>,
     field: Single<&EditableText, With<TownNameField>>,
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,

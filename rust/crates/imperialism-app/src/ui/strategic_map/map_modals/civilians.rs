@@ -69,16 +69,16 @@ pub(super) fn bind_added_civilian_ledgers(
                 ));
             }
             // TMiniCivView selects the tile. Resolve its current stack on activation.
-            commands.entity(row).insert(Button).observe(
-                (move |event: On<Activate>,
-                       enabled: EnabledControls,
-                       mut map: MapInteraction,
-                       mut session: ResMut<GameSession>,
-                       mut commands: Commands,
-                       mut audio: RetailAudioAssets| {
-                    if !enabled.contains(event.entity) {
-                        return;
-                    }
+            bind_roster_action(
+                &mut commands,
+                root,
+                row,
+                row,
+                move |_: On<ScreenAction>,
+                      mut map: MapInteraction,
+                      mut session: ResMut<GameSession>,
+                      mut commands: Commands,
+                      mut audio: RetailAudioAssets| {
                     map.center_on(&session.game, tile);
                     let nation = session.game.turn().active_nation;
                     if let Some((id, unit)) = session.game.civilian_on_tile_for_nation(tile, nation)
@@ -89,8 +89,7 @@ pub(super) fn bind_added_civilian_ledgers(
                         audio.play(&mut commands, SoundId::new(0x2338));
                     }
                     commands.entity(root).try_despawn();
-                })
-                .run_if(crate::ui::window::window_control_accepts_input(root, row)),
+                },
             );
         }
         roster.bind(&mut commands, root);
@@ -140,16 +139,16 @@ pub(super) fn bind_civilian_report(
         Pickable::IGNORE,
     ));
     let okay = tree.find(root, fourcc!("okay"));
-    dismiss_on_activate(commands, okay, root);
+    bind_dialog_choice(commands, okay, root);
     let cancel = tree.find(root, fourcc!("canc"));
     commands.entity(cancel).observe(
-        move |_: On<Activate>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
+        move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
             if session.game.cancel_civilian_work_order(unit).is_ok() {
                 map.select(&mut session.game, StrategicSelection::Civilian(Some(unit)));
             }
         },
     );
-    dismiss_on_activate(commands, cancel, root);
+    bind_dialog_choice(commands, cancel, root);
     bind_modal_keys(commands, root, Some(okay), Some(cancel));
 }
 
@@ -337,6 +336,14 @@ mod tests {
                     },
                 )
                 .unwrap();
+            let cover = world.spawn(crate::ui::window::ModalWindow).id();
+            world.trigger(Activate { entity: control });
+            world.flush();
+            assert!(world.get_entity(root).is_ok());
+            let game = &world.resource::<GameSession>().game;
+            assert_eq!(game.civilian_unit(id).unwrap().order(), &order);
+            assert_eq!(game.nations().major(major).common.treasury, treasury);
+            world.despawn(cover);
             world.trigger(Activate { entity: control });
             world.flush();
             assert!(world.get_entity(root).is_err());

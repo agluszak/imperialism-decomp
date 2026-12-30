@@ -61,12 +61,12 @@ pub(super) fn bind_added_garrisons(
         let mut roster = RosterBuilder::new(&tree, root, GARRISON_LAYOUT);
         for row in model.units {
             let parent = roster.spawn_row_container(&mut commands);
-            bind_unit(&mut commands, parent, &mut assets, row);
+            bind_unit(&mut commands, root, parent, &mut assets, row);
         }
         roster.bind(&mut commands, root);
         // The common roster close handler dismisses this window in either case.
         commands.entity(tree.find(root, fourcc!("okay"))).observe(
-            move |_: On<Activate>,
+            move |_: On<DialogChoice>,
                   mut commands: Commands,
                   mut session: ResMut<GameSession>,
                   prefs: Res<GamePreferences>| {
@@ -105,6 +105,7 @@ fn dismiss_units(commands: &mut Commands, game: &mut GameState, province: Provin
 // TArmyUnitLine::InstallViews creates the controls for each stationed unit.
 fn bind_unit(
     commands: &mut Commands,
+    root: Entity,
     parent: Entity,
     assets: &mut RetailUiAssets,
     row: GarrisonRow,
@@ -114,7 +115,6 @@ fn bind_unit(
         .spawn((
             ChildOf(parent),
             rect(0, 0, 63, 49),
-            Button,
             ImageNode::new(assets.keyed_picture(PictureId::new(0xdb8), 0x10)),
             HoverHelpText(
                 assets.get_string(0x2726, row.kind.tactical_category().into_usize() as u16),
@@ -122,16 +122,18 @@ fn bind_unit(
         ))
         .id();
     if row.militia {
-        commands.entity(portrait).insert(InteractionDisabled);
+        commands
+            .entity(portrait)
+            .insert((Button, InteractionDisabled));
     } else {
-        commands.entity(portrait).observe(
-            move |event: On<Activate>,
-                  enabled: EnabledControls,
+        bind_roster_action(
+            commands,
+            root,
+            parent,
+            portrait,
+            move |_: On<ScreenAction>,
                   keys: Res<ButtonInput<KeyCode>>,
                   mut session: ResMut<GameSession>| {
-                if !enabled.contains(event.entity) {
-                    return;
-                }
                 let dismiss = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
                 session.game.toggle_garrison_unit_ready(unit, dismiss);
             },
@@ -151,19 +153,19 @@ fn bind_unit(
         .spawn((
             ChildOf(parent),
             rect(64, 0, 128, 24),
-            Button,
             text(RetailTextStylePreset::built(12, -2)),
             HoverHelpText(assets.get_string(0x2746, 1)),
         ))
-        .observe(
-            move |event: On<Activate>, enabled: EnabledControls, mut commands: Commands| {
-                if !enabled.contains(event.entity) {
-                    return;
-                }
-                spawn_rename_prompt(&mut commands, NameTarget::Unit(unit));
-            },
-        )
         .id();
+    bind_roster_action(
+        commands,
+        root,
+        parent,
+        name,
+        move |_: On<ScreenAction>, mut commands: Commands| {
+            spawn_rename_prompt(&mut commands, NameTarget::Unit(unit));
+        },
+    );
     let order = commands
         .spawn((
             ChildOf(parent),
@@ -181,7 +183,15 @@ fn bind_unit(
     });
 
     if let Some(cost) = row.upgrade {
-        spawn_upgrade(commands, parent, assets, unit, cost, ArmyBook::Garrison);
+        spawn_upgrade(
+            commands,
+            root,
+            parent,
+            assets,
+            unit,
+            cost,
+            ArmyBook::Garrison,
+        );
     }
 
     // TArmyUnitView::Draw reads strength and experience from the shared overlay.
@@ -218,6 +228,7 @@ pub(super) enum ArmyBook {
 // TMiniArmyLine and TArmyUnitLine use the same pricing, help, button and failure dialog.
 pub(super) fn spawn_upgrade(
     commands: &mut Commands,
+    root: Entity,
     parent: Entity,
     assets: &mut RetailUiAssets,
     unit: MilitaryUnitId,
@@ -238,12 +249,11 @@ pub(super) fn spawn_upgrade(
             &[&arms, &cost.fuel.to_string(), &cash],
         )
     };
-    commands
+    let upgrade = commands
         .spawn((
             ChildOf(parent),
             rect(x, 0, 19, 18),
             crate::ui::retail::RetailTag(fourcc!("upgr")),
-            Button,
             HoverHelpText(hint),
             ImageNode {
                 image: assets.keyed_picture(PictureId::new(0xdae), 0x10),
@@ -251,39 +261,38 @@ pub(super) fn spawn_upgrade(
                 ..default()
             },
         ))
-        .observe(
-            move |event: On<Activate>,
-                  enabled: EnabledControls,
-                  mut session: ResMut<GameSession>,
-                  mut commands: Commands,
-                  mut lines: Query<&mut UnitLine>| {
-                if !enabled.contains(event.entity) {
-                    return;
+        .id();
+    bind_roster_action(
+        commands,
+        root,
+        parent,
+        upgrade,
+        move |event: On<ScreenAction>,
+              mut session: ResMut<GameSession>,
+              mut commands: Commands,
+              mut lines: Query<&mut UnitLine>| {
+            let success = match book {
+                ArmyBook::Garrison => session.game.upgrade_garrison_unit(unit),
+                ArmyBook::National => session.game.upgrade_army_roster_unit(unit),
+            };
+            if success {
+                // TArmyUnitView resets the checked frame to +64 on upgrade.
+                // Subsequent checkbox transitions still move by frameWidth (63).
+                if let Ok(mut line) = lines.get_mut(parent)
+                    && let Some(upgraded) = session.game.military_unit(unit)
+                    && upgraded.order().code == MilitaryOrderCode::Idle
+                    && upgraded.unit_type().tactical_category() != ArmyUnitCategory::Garrison
+                {
+                    line.portrait_bias = 1.;
                 }
-                let success = match book {
-                    ArmyBook::Garrison => session.game.upgrade_garrison_unit(unit),
-                    ArmyBook::National => session.game.upgrade_army_roster_unit(unit),
-                };
-                if success {
-                    // TArmyUnitView resets the checked frame to +64 on upgrade.
-                    // Subsequent checkbox transitions still move by frameWidth (63).
-                    if let Ok(mut line) = lines.get_mut(parent)
-                        && let Some(upgraded) = session.game.military_unit(unit)
-                        && upgraded.order().code == MilitaryOrderCode::Idle
-                        && upgraded.unit_type().tactical_category() != ArmyUnitCategory::Garrison
-                    {
-                        line.portrait_bias = 1.;
-                    }
-                    commands.entity(event.entity).despawn();
-                } else {
-                    spawn_linger_dialog(
-                        &mut commands,
-                        Prompt::CannotUpgrade,
-                        AppState::StrategicMap,
-                    );
-                }
-            },
-        )
+                commands.entity(event.entity).despawn();
+            } else {
+                spawn_linger_dialog(&mut commands, Prompt::CannotUpgrade, AppState::StrategicMap);
+            }
+        },
+    );
+    commands
+        .entity(upgrade)
         .observe(
             |event: On<Add<Pressed>>, mut images: Query<&mut ImageNode>| {
                 if let Ok(mut image) = images.get_mut(event.entity) {
@@ -383,7 +392,7 @@ fn bind_prompt(
                     },
                 ));
                 commands.entity(okay).observe(
-                    move |_: On<Activate>,
+                    move |_: On<DialogChoice>,
                           fields: Query<&EditableText>,
                           mut session: ResMut<GameSession>| {
                         let value = fields.get(name).expect("unit name").value().to_string();
@@ -395,8 +404,8 @@ fn bind_prompt(
                         }
                     },
                 );
-                dismiss_on_activate(&mut commands, okay, root);
-                dismiss_on_activate(&mut commands, cancel, root);
+                bind_dialog_choice(&mut commands, okay, root);
+                bind_dialog_choice(&mut commands, cancel, root);
                 bind_modal_keys(&mut commands, root, Some(okay), Some(cancel));
             }
             Prompt::ConfirmDismissal(province) => {
@@ -404,7 +413,7 @@ fn bind_prompt(
                 let body = assets.ui_string(0x2746, 9);
                 linger.set_confirmation_body(&mut commands, &assets, body);
                 commands.entity(linger.okay).observe(
-                    move |_: On<Activate>,
+                    move |_: On<DialogChoice>,
                           mut commands: Commands,
                           mut session: ResMut<GameSession>| {
                         dismiss_units(&mut commands, &mut session.game, province);
@@ -507,6 +516,18 @@ mod tests {
             Some(&Visibility::Hidden)
         );
         assert!(app.world().get::<InteractionDisabled>(cancel).is_some());
+        // The upgrade warning covers the garrison without hiding its rows.
+        activate(&mut app, portrait);
+        assert_eq!(
+            app.world()
+                .resource::<GameSession>()
+                .game
+                .military_unit(id)
+                .unwrap()
+                .order()
+                .code,
+            MilitaryOrderCode::Idle
+        );
         let close = control::<Prompt>(&mut app, fourcc!("okay"));
         activate(&mut app, close);
         assert!(app.world().get::<Button>(upgrade).is_some());
@@ -575,6 +596,17 @@ mod tests {
                     .unwrap()
                     .get()
             );
+            let cover = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
+            activate(&mut app, confirm);
+            assert!(app.world().get_entity(confirm).is_ok());
+            assert!(
+                app.world()
+                    .resource::<GameSession>()
+                    .game
+                    .military_unit(id)
+                    .is_some()
+            );
+            app.world_mut().despawn(cover);
             activate(&mut app, confirm);
             assert_eq!(
                 app.world()

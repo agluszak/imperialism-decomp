@@ -92,6 +92,11 @@ and `PageIndex` selects a spread. Bind report history once. A change of
 commodity builds the category pages, while page turns change visibility
 within the existing section.
 
+Bind strategic map roster buttons with `bind_roster_action`. A page turn
+can hide the row before Bevy propagates visibility to its children. The
+binding checks the modal, row and button both on activation and when
+the queued action runs.
+
 Locally shown children use `Visibility::Inherited` so hiding a container
 also hides its controls. A picture button whose idle artwork is blank keeps
 its hit target visible and changes only the image alpha on press. Test this

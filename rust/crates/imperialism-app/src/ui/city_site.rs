@@ -10,7 +10,7 @@ use crate::ui::strategic_map::{
     sync_strategic_selection,
 };
 use crate::ui::widgets::ResourceDialog;
-use crate::ui::window::{dismiss_on_activate, no_modal, spawn_modal_window};
+use crate::ui::window::{DialogChoice, no_modal, spawn_modal_window};
 use crate::ui::{GameSession, StrategicView};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
@@ -256,12 +256,11 @@ fn bind_new_city_dialog(
     let report = capital_site_report(&session.game, dialog.0);
     let [okay, cancel] =
         ResourceDialog::CityGrid.bind(&mut commands, &tree, root, &mut nodes, report.yields);
-    commands.entity(okay).observe(on_new_city_activate);
+    commands.entity(okay).observe(confirm_new_city);
     for button in [okay, cancel] {
         commands
             .entity(button)
             .remove::<bevy::ui::InteractionDisabled>();
-        dismiss_on_activate(&mut commands, button, root);
     }
 
     let title = assets.get_string(PLACE_CITY_STRING_GROUP, 7);
@@ -308,8 +307,8 @@ fn bind_city_site_notice(
     );
 }
 
-fn on_new_city_activate(
-    _activate: On<Activate>,
+fn confirm_new_city(
+    _choice: On<DialogChoice>,
     dialog: Single<&NewCityDialogRoot>,
     turn: TurnResponse,
 ) {

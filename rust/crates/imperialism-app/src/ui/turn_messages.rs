@@ -8,11 +8,10 @@ use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTree, RetailUiAssets};
 use super::session::{Briefings, GameSession, TurnResponse};
 use super::strategic_map::StrategicView;
-use super::window::no_modal;
+use super::window::{DialogChoice, no_modal};
 use crate::media::RetailAudioAssets;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
 use imperialism_core::{
     CityGap, CivilianCompletion, DebtNotice, Difficulty, GameState, LandSale, MilitaryUnitKind,
     ProducedUnit, TurnAdvice, TurnAlert, TurnSummary,
@@ -229,7 +228,7 @@ fn show_debt_notice(mut commands: Commands) {
     spawn_notice(&mut commands, Notice::Debt, AppState::DebtNotice);
 }
 
-fn acknowledge_debt_notice(_: On<Activate>, turn: TurnResponse) {
+fn acknowledge_debt_notice(_: On<DialogChoice>, turn: TurnResponse) {
     turn.answer(GameState::acknowledge_debt_notice);
 }
 
