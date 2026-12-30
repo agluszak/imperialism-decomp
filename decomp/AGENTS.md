@@ -1,56 +1,34 @@
 # Imperialism C++ reconstruction
 
-Reconstruct the 1997 Windows retail program as plausible Visual C++ 5.0-era
-source. Follow [../AGENTS.md](../AGENTS.md).
+Follow [the repository rules](../AGENTS.md). Reconstruct the Windows program as plausible
+Visual C++ 5.0 source.
 
 ## Evidence and fidelity
 
-- Retail code, data, ABI and behavior outrank decompiler output, recovered
-  source guesses, Mac names and comparison scores.
-- Mac CodeWarrior symbols/resources can establish period names and UI facts;
-  they cannot establish Windows layout, addresses, virtual slots, calling
-  conventions or implementation by themselves.
-- MFC, CRT and other library implementations are not authored game code.
-  Resolve ILT thunks to their targets; compiler/linker artifacts are not
-  source functions.
-- Favor normal, readable period C++ over register-/CFG-shaped tricks.
-  Do not introduce dummy locals, manual inlining, instruction-order
-  permutations, raw vtable calls, handwritten vptr stores, artificial
-  placement construction, codegen pragmas or fake factories to raise a
-  reccmp score.
-- Investigate mismatches in behavior, serialization, state, RNG, ABI,
-  field widths/layout, class ownership, construction, virtual dispatch and
-  resource indexing. Once observable contracts agree, compiler-only
-  differences do not justify unfaithful changes.
-- Preserve demonstrated retail quirks, bugs and undefined behavior;
-  do not modernize the historical reconstruction.
+- Windows code, resources and observed behavior take precedence over decompiler output, recovered
+  names and comparison scores. Mac CodeWarrior evidence can establish period names and UI facts.
+  Verify Windows layout, addresses, virtual slots and calling conventions independently.
+- Preserve demonstrated retail quirks, bugs and undefined behavior. Investigate differences in
+  control flow, state, RNG, serialization and resource indexing.
+- Use reccmp to diagnose mismatches. Never force a match with inline assembly, compiler pragmas,
+  dummy locals, manual inlining, raw vtable calls or instruction-order tricks.
+- Resolve ILT thunks to their targets. Keep MFC, CRT and other library code separate from game
+  source. Record compiler emissions in `config/compiler_emissions.csv`.
 
 ## Source model
 
-- Use VC5-compatible syntax and actual source-level types, including MFC
-  types. Verify receiver, calling convention, virtual slots, object layout,
-  base/member construction and destruction from evidence.
-- Define class behavior on its owner, model inheritance and real member
-  objects, and keep one canonical owner for each global and function.
-  Ordinary callers include the owning headers.
-- Never claim an unknown name, field, union or inheritance edge solely
-  from an offset, similar spelling, or coincident storage.
-- `// FUNCTION: IMPERIALISM 0x...` binds the following declaration.
-  Compiler emissions belong in `config/compiler_emissions.csv`, not
-  invented C++ definitions or SYNTHETIC/TEMPLATE bodies.
-- `include/game/` and `src/game/` are manually owned unless an explicit
-  generated-file banner says otherwise. Edit generation inputs, not outputs.
-- Keep comments for genuinely non-obvious retail evidence, not a narration
-  of already understood code or a history of attempted reconstructions.
+- Use VC5-compatible syntax and source-level types. Verify the receiver, field widths and padding,
+  inheritance, virtual dispatch, and construction and destruction order against the retail ABI.
+- Give each function and global one owner. Put methods on their owning classes and include their
+  headers. An offset or coincident storage alone cannot establish a name, field, union or base class.
+- Place `// FUNCTION: IMPERIALISM 0x...` immediately before the recovered declaration.
+- Treat `include/game/` and `src/game/` as handwritten unless a generated-file banner says otherwise.
+  Change generated code through its inputs.
 
 ## Tools and checks
 
-Ghidra owns reviewed binary analysis; source declarations and the source
-index own the reconstructed model; reccmp/Ghidriff own pairing and diffs.
-Do not add parallel inventories, replay pipelines or surrogate truth stores.
+Keep reviewed binary analysis in [Ghidra](docs/ghidra-db.md) and the reconstructed model in source
+declarations and the source index. Use reccmp and Ghidriff for pairing and diffs.
 
-Use `just --list` for commands and `docs/ghidra-db.md` for reviewed
-Ghidra state. Build and compare relevant affected code in batches.
-Run focused validation during work and `just precommit` for substantial
-changes. Treat failures as problems in the owning model or tools, not as
-reasons for new waivers.
+Find commands with `just --list`. Build and compare affected code, run focused checks and run
+`just precommit` for substantial changes. Fix failures at their source instead of adding waivers.
