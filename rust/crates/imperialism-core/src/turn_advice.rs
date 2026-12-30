@@ -82,13 +82,6 @@ impl GameState {
         }
     }
 
-    /// ShowTerrainMap suppresses all unvisited buttons for an eliminated player.
-    pub fn enter_terrain_map(&mut self) {
-        if !self.event_eligible(self.turn.active_nation) {
-            self.turn.turn_flow_status_flags = u32::MAX;
-        }
-    }
-
     /// CheckDireTurnStartWarnings rotates through one comparison per economic turn.
     pub fn city_advice(&self) -> Option<TurnAdvice> {
         use CityGap::*;

@@ -10,7 +10,7 @@ use crate::ui::map_help;
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::{RetailTextAssets, RetailTree};
 use crate::ui::session::screen_accepts_input;
-use crate::ui::strategic_map::{StrategicMapSession, StrategicSelection};
+use crate::ui::strategic_map::StrategicMapSession;
 use crate::ui::widgets::EnabledControls;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::input_focus::FocusedInput;
@@ -18,7 +18,7 @@ use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled};
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
-use imperialism_core::ManagementScreen;
+use imperialism_core::{ManagementScreen, StrategicSelection};
 use imperialism_formats::{FourCc, SoundId, TRADE, fourcc};
 
 #[derive(Component)]

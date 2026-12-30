@@ -78,6 +78,22 @@ Keyboard shortcuts and held arrows can bypass Bevy picking. Use
 to respect open modals and pending transitions. The modal's own shortcuts
 must remain active while the screen underneath is blocked.
 
+## Strategic map orders
+
+`StrategicMapSession` owns the camera and the current `StrategicSelection`.
+Map entry starts a new cycle. Pass the current selection to the core for
+subsequent cycles and tile actions.
+The core chooses the next unit and consumes its completion once. Bevy centers
+the camera, plays cues and displays the returned message. A normal press
+resolves the live tile again using the same priority rules as hover.
+
+Naval focus identifies a force or an empty zone. Read a selected force’s
+location from the live roster. A roster row keeps the ship ID so activation
+can resolve current membership. Switching tools releases a temporary fleet.
+A committed fleet stays in the queue and its roster entry points to the order
+marker. On map entry the player’s uncommitted ships become available for
+assembly again, including after loading a save that has no selection cursor.
+
 ## Turn prompts and modal input
 
 The core continuation identifies the pending decision. A prompt answers it

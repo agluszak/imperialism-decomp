@@ -120,9 +120,7 @@ pub struct NavyRosterRow<'a> {
     pub ship: ShipId,
     pub name: &'a str,
     pub ship_type: ShipType,
-    pub location: OceanZoneId,
     pub zone_name: &'a str,
-    pub force: Option<TaskForceId>,
     pub selected: bool,
 }
 
@@ -313,7 +311,7 @@ impl GameState {
                 if ship.location != zone || ship.nation != nation {
                     continue;
                 }
-                rows.push(self.navy_roster_row(id, ship, self.task_force_of_ship(id), false));
+                rows.push(self.navy_roster_row(id, ship, false));
             }
         }
         rows
@@ -327,7 +325,7 @@ impl GameState {
             .ships()
             .filter_map(|(id, selected)| {
                 let ship = self.ship(id)?;
-                Some(self.navy_roster_row(id, ship, Some(force), selected))
+                Some(self.navy_roster_row(id, ship, selected))
             })
             .collect()
     }
@@ -336,16 +334,13 @@ impl GameState {
         &'a self,
         id: ShipId,
         ship: &'a ShipState,
-        force: Option<TaskForceId>,
         selected: bool,
     ) -> NavyRosterRow<'a> {
         NavyRosterRow {
             ship: id,
             name: &ship.name,
             ship_type: ship.ship_type,
-            location: ship.location,
             zone_name: self.zone_display_name(ship.location),
-            force,
             selected,
         }
     }

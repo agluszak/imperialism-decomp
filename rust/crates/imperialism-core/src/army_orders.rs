@@ -107,18 +107,6 @@ pub enum ArmyOrderIssue {
     },
 }
 
-/// `TArmyMgr::HandleMapClickByComputedCursorState` / `HandleMapClickByCivilianCursorState`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ArmyMapClickOutcome {
-    Ignored,
-    SelectedProvince(ProvinceId),
-    IssuedOrders,
-    SpyReport(ProvinceId),
-    Garrison(ProvinceId),
-    Marched,
-    OrderRejected(ArmyOrderIssue),
-}
-
 impl MapMgr {
     fn provinces_are_adjacent(&self, a: ProvinceId, b: ProvinceId) -> bool {
         self.provinces[a].adjacency().contains(&b)
@@ -270,7 +258,7 @@ impl GameState {
             .min()
     }
 
-    /// `TArmyMgr::ClearNationArmyActionModesAndCycleSelection` unit walk (cycle is app-side).
+    /// `TArmyMgr::ClearNationArmyActionModesAndCycleSelection` unit walk.
     pub fn clear_nation_army_action_modes(&mut self, nation: NationId) {
         let Some(owner) = self.nations.common(nation) else {
             return;
@@ -307,31 +295,28 @@ impl GameState {
     }
 
     /// `TArmyMgr::HandleMapClickByComputedCursorState` and `HandleMapClickByCivilianCursorState`.
-    pub fn handle_army_map_click(
+    pub(crate) fn apply_army_map_action(
         &mut self,
-        nation: NationId,
         pending: Option<ProvinceId>,
         tile: TileId,
-        input_flags: i32,
-        has_active_selection: bool,
-    ) -> ArmyMapClickOutcome {
-        let cursor =
-            self.army_map_cursor_state(nation, pending, tile, input_flags, has_active_selection);
+        cursor: ArmyMapCursorState,
+    ) -> StrategicMapClick {
+        let nation = self.turn.active_nation;
         if cursor == ArmyMapCursorState::MarchOverlay {
             self.march_selected_armies(nation, tile);
-            return ArmyMapClickOutcome::Marched;
+            return StrategicMapClick::Marched;
         }
         let Some(target) = self.map[tile].province else {
-            return ArmyMapClickOutcome::Ignored;
+            return StrategicMapClick::Ignored;
         };
         let issue = match (cursor, pending) {
             (ArmyMapCursorState::SelectProvince, _) => {
                 self.apply_army_province_selection(Some(target));
-                return ArmyMapClickOutcome::SelectedProvince(target);
+                return StrategicMapClick::SelectProvince(target);
             }
-            (ArmyMapCursorState::SpyReport, _) => return ArmyMapClickOutcome::SpyReport(target),
+            (ArmyMapCursorState::SpyReport, _) => return StrategicMapClick::SpyReport(target),
             (ArmyMapCursorState::SameProvinceCity, _) => {
-                return ArmyMapClickOutcome::Garrison(target);
+                return StrategicMapClick::Garrison(target);
             }
             (ArmyMapCursorState::FriendlyAdjacent, Some(source)) => {
                 self.issue_army_redeploy(source, target)
@@ -342,11 +327,11 @@ impl GameState {
             (ArmyMapCursorState::Hostile, Some(source)) => {
                 self.issue_army_hostile_order(nation, source, target)
             }
-            _ => return ArmyMapClickOutcome::Ignored,
+            _ => return StrategicMapClick::Ignored,
         };
         match issue {
-            ArmyOrderIssue::Issued => ArmyMapClickOutcome::IssuedOrders,
-            other => ArmyMapClickOutcome::OrderRejected(other),
+            ArmyOrderIssue::Issued => StrategicMapClick::OrdersIssued,
+            other => StrategicMapClick::ArmyOrderRejected(other),
         }
     }
 
@@ -960,8 +945,11 @@ mod tests {
                 ArmyMapCursorState::SpyReport
             );
             assert_eq!(
-                state.handle_army_map_click(nation, pending, tile, 0, pending.is_some()),
-                ArmyMapClickOutcome::SpyReport(target)
+                state.click_strategic_map(
+                    pending.map_or(StrategicSelection::None, StrategicSelection::Army),
+                    tile
+                ),
+                StrategicMapClick::SpyReport(target)
             );
         }
     }
@@ -978,8 +966,8 @@ mod tests {
         place_unit(&mut state, MilitaryUnitKind::Minutemen, from, Idle);
         let tile = TileId::new(40);
         state.map[tile].province = Some(to);
-        let outcome = state.handle_army_map_click(nation, Some(from), tile, 0, true);
-        assert_eq!(outcome, ArmyMapClickOutcome::IssuedOrders);
+        let outcome = state.click_strategic_map(StrategicSelection::Army(from), tile);
+        assert_eq!(outcome, StrategicMapClick::OrdersIssued);
         assert_eq!(state.military_units[0].order.code, Redeploy);
         assert_eq!(state.military_units[0].order.target, Some(to));
         assert_eq!(state.military_units[1].order.code, Idle);

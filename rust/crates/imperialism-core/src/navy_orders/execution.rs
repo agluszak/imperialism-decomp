@@ -1263,7 +1263,7 @@ mod tests {
         state.finish_carry_out_navy_orders();
         assert_eq!(state.map[center].action, TileAction::try_from_retail(5));
         assert_eq!(
-            state.navy_map_action(nearby, None, None),
+            state.navy_map_action(nearby, None),
             NavyMapAction::Intelligence(foreign)
         );
 

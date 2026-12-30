@@ -159,12 +159,17 @@ fn sync_navy_aggression(
 
 #[cfg(test)]
 mod tests {
+    use super::super::StrategicMapPlugin;
     use super::super::toolbar::MapToolbars;
-    use super::super::{StrategicMapPlugin, StrategicSelection};
     use super::*;
     use crate::AppState;
     use crate::ui::{insert_game_session_world, test_support};
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    };
+    use bevy::input_focus::FocusedInput;
     use bevy::window::PrimaryWindow;
     use imperialism_core::*;
     use indexmap::IndexMap;
@@ -228,6 +233,39 @@ mod tests {
     }
 
     #[test]
+    fn free_ships_hotkey_keeps_the_zone_after_removing_the_force() {
+        let (game, first, selected) = two_forces();
+        let zone = game.task_force(selected).unwrap().location;
+        let mut app = App::new();
+        app.insert_resource(State::new(AppState::StrategicMap))
+            .insert_resource(GameSession::new(game))
+            .insert_resource(StrategicMapSession {
+                selection: StrategicSelection::Navy(Some(NavyFocus::Force(selected))),
+                ..default()
+            });
+        super::super::map_keys::register(&mut app);
+        let window = app.world_mut().spawn(PrimaryWindow).id();
+        let input = KeyboardInput {
+            key_code: KeyCode::KeyA,
+            logical_key: Key::Character("A".into()),
+            state: ButtonState::Pressed,
+            text: Some("A".into()),
+            repeat: false,
+            window,
+        };
+        app.world_mut()
+            .trigger(FocusedInput::new(window, input, window));
+
+        let game = &app.world().resource::<GameSession>().game;
+        assert!(game.task_force(first).is_none());
+        assert!(game.task_force(selected).is_none());
+        assert_eq!(
+            app.world().resource::<StrategicMapSession>().selection,
+            StrategicSelection::Navy(Some(NavyFocus::Zone(zone)))
+        );
+    }
+
+    #[test]
     fn aggression_radios_follow_selected_force_on_interaction_change() {
         let (state, cautious, aggressive) = two_forces();
         let mut world = World::new();
@@ -257,11 +295,13 @@ mod tests {
     fn generated_aggression_buttons_change_only_the_selected_force() -> anyhow::Result<()> {
         let (state, cautious, aggressive) = two_forces();
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
-        insert_game_session_world(app.world_mut(), state);
+        insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
         app.init_resource::<ButtonInput<KeyCode>>()
             .add_plugins(StrategicMapPlugin);
         app.world_mut().spawn((PrimaryWindow, Window::default()));
         app.update();
+        // Install both test forces after map entry has cleared old drafts.
+        app.world_mut().resource_mut::<GameSession>().game = state;
         let buttons = app
             .world_mut()
             .run_system_once(
@@ -277,10 +317,7 @@ mod tests {
         let select = |app: &mut App, force| {
             app.world_mut()
                 .resource_mut::<StrategicMapSession>()
-                .selection = StrategicSelection::Navy {
-                zone: None,
-                force: Some(force),
-            };
+                .selection = StrategicSelection::Navy(Some(NavyFocus::Force(force)));
             app.update();
         };
         select(&mut app, cautious);
