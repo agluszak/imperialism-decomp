@@ -34,6 +34,10 @@
 #include "game/military/mapped_flavor_text.h"
 #include "game/map_order_battle_snapshot.h"
 
+#ifdef IMPERIALISM_RUNTIME_TESTS
+#include "fixtures/NavalBattleFixture.h"
+#endif
+
 namespace {
 
 static inline void CopyCStringIntoFixedBuffer(char* dest, int destSize, const char* src) {
@@ -1655,6 +1659,15 @@ void TNavyMgr::ResolveStrategicBattle(TTaskForce* leftEntry, TTaskForce* rightEn
   // Retail reads both flags at 0x55b136 even if the first round exits before attrition.
   bool leftEliminated;
   bool rightEliminated;
+#ifdef IMPERIALISM_RUNTIME_TESTS
+  // Seed only the observed pre-attrition inputs. The first volley overwrites both.
+  if (g_navalBattleFixture == kMilitaryPhaseBattleFixture) {
+    leftEliminated = false;
+  }
+  if (g_navalBattleFixture != kNoNavalBattleFixture) {
+    rightEliminated = false;
+  }
+#endif
 
   for (;;) {
     TAdmiral* leftAdmiral =

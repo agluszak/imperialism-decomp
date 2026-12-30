@@ -2,6 +2,7 @@
 #include "JsonArray.h"
 #include "JsonObject.h"
 #include "RuntimeGameStateCapture.h"
+#include "fixtures/NavalBattleFixture.h"
 #include "parson.h"
 
 #include <stdlib.h>
@@ -55,6 +56,8 @@
 
 #include <string.h>
 #include <stdio.h>
+
+NavalBattleFixture g_navalBattleFixture = kNoNavalBattleFixture;
 
 namespace {
 
@@ -931,7 +934,9 @@ RuntimeActionResult RunMilitaryPhaseNavalTierExhaustion(NativeTransition& transi
     return started;
   }
   g_pSimMgr->preferenceValues[1] = 0;
+  g_navalBattleFixture = kMilitaryPhaseBattleFixture;
   g_pSimMgr->DoMilitary();
+  g_navalBattleFixture = kNoNavalBattleFixture;
   if (reports->GetSize() != reportCountBefore + 1) {
     return RuntimeActionResult::Failure(
         "controlled production naval battle did not append one report");
@@ -1013,7 +1018,9 @@ RuntimeActionResult RunStrategicNavalBattleMatrix(NativeTransition& transition) 
     TSortedPtrList* reports = g_pMapContextActionManager->mapContextActionRecordList;
     const int reportCountBefore = reports->GetSize();
     srand(testCase.seed);
+    g_navalBattleFixture = kDirectBattleFixture;
     g_pNavyOrderManager->ResolveStrategicBattle(left.force, right.force);
+    g_navalBattleFixture = kNoNavalBattleFixture;
     if (reports->GetSize() != reportCountBefore + 1) {
       FreeStrategicBattleFleet(left);
       FreeStrategicBattleFleet(right);
