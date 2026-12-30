@@ -1,222 +1,190 @@
-//! Manufactured-item order helpers and shared input reservation.
+//! Material reservations for production and construction orders.
 
 use super::*;
 use crate::*;
 
-pub(crate) fn item_limit(
-    state: &RequestedCityOrderState,
-    city: &CityState,
-    item: ManufacturedItem,
-) -> OrderLimit {
-    item_limit_from_fields(
-        state,
-        &city.stockpile,
-        &city.population,
-        &city.production_accum,
-        item,
-    )
+#[derive(Clone, Copy)]
+pub(super) enum ProductionRecipe {
+    Item(ManufacturedItem),
+    Transport,
+    Expansion,
 }
 
-pub(crate) fn item_limit_from_fields(
-    state: &RequestedCityOrderState,
-    stockpile: &Stockpile,
-    population: &PopulationState,
-    production_accum: &ProductionTable<i16>,
-    item: ManufacturedItem,
-) -> OrderLimit {
-    let workforce_limit = population.strength / 2 + state.progress.quantity;
-    let production_limit = production_accum[item.facility()] + state.progress.quantity;
-    let resource_limit = match item.inputs() {
-        ItemInputs::Double(primary) => {
-            (state.tracking_by_resource[primary] + stockpile[primary]) / 2
+impl ProductionRecipe {
+    /// Expansion only reserves materials. Items and transport additionally
+    /// reserve two labor and one unit of facility capacity per unit produced.
+    fn requirements(self) -> (ItemInputs, Option<CityFacilitySlot>) {
+        match self {
+            Self::Item(item) => (item.inputs(), Some(item.facility())),
+            Self::Transport => (ItemInputs::CONSTRUCTION, Some(CityFacilitySlot::Transport)),
+            Self::Expansion => (ItemInputs::CONSTRUCTION, None),
         }
-        ItemInputs::Both(primary, secondary) => {
-            let primary_limit = state.tracking_by_resource[primary] + stockpile[primary];
-            let secondary_limit = state.tracking_by_resource[secondary] + stockpile[secondary];
-            primary_limit.min(secondary_limit)
-        }
-        ItemInputs::Either(primary, secondary) => {
-            (state.tracking_by_resource[secondary]
-                + state.tracking_by_resource[primary]
-                + stockpile[secondary]
-                + stockpile[primary])
-                / 2
-        }
-    };
-
-    let mut limit = OrderLimit {
-        maximum: production_limit,
-        constraint: ProductionConstraint::Capacity,
-    };
-    limit.min_with(workforce_limit, ProductionConstraint::Workforce);
-    limit.min_with(resource_limit, ProductionConstraint::Resources);
-    limit
+    }
 }
 
-pub(crate) fn set_item_quantity(
-    state: &mut RequestedCityOrderState,
-    stockpile: &mut Stockpile,
-    population: &mut PopulationState,
-    production_accum: &mut ProductionTable<i16>,
-    item: ManufacturedItem,
-    limit: OrderLimit,
-    quantity: i16,
-) -> bool {
-    let Some(delta) = state.progress.try_set(limit, quantity) else {
-        return false;
-    };
+impl ItemInputs {
+    pub(crate) const CONSTRUCTION: Self = Self::Both(EXPANSION_INPUTS.0, EXPANSION_INPUTS.1);
 
-    state.requested_quantity = quantity;
-    match item.inputs() {
-        ItemInputs::Double(primary) => {
-            reserve_primary_and_secondary(
-                stockpile,
-                &mut state.tracking_by_resource,
-                primary,
-                None,
-                delta * 2,
-            );
-        }
-        ItemInputs::Both(primary, secondary) => {
-            reserve_primary_and_secondary(
-                stockpile,
-                &mut state.tracking_by_resource,
-                primary,
-                Some(secondary),
-                delta,
-            );
-        }
-        ItemInputs::Either(primary, secondary) => {
-            let (mut primary_change, mut secondary_change) = if delta > 0 {
-                (delta, delta)
-            } else {
-                let release = -delta;
-                (release, release)
-            };
-            let primary_available = if delta > 0 {
-                stockpile[primary]
-            } else {
-                state.tracking_by_resource[primary]
-            };
-            let secondary_available = if delta > 0 {
-                stockpile[secondary]
-            } else {
-                state.tracking_by_resource[secondary]
-            };
-
-            if primary_available < primary_change {
-                let shortfall = primary_change - primary_available;
-                primary_change -= shortfall;
-                secondary_change += shortfall;
-            } else if secondary_available < secondary_change {
-                let shortfall = secondary_change - secondary_available;
-                secondary_change -= shortfall;
-                primary_change += shortfall;
+    fn available(self, order: &RequestedCityOrderState, stockpile: &Stockpile) -> i16 {
+        let tracked = &order.tracking_by_resource;
+        let total = |resource| tracked[resource] + stockpile[resource];
+        match self {
+            Self::Double(primary) => total(primary) / 2,
+            Self::Both(primary, secondary) => total(primary).min(total(secondary)),
+            Self::Either(primary, secondary) => {
+                (tracked[secondary] + tracked[primary] + stockpile[secondary] + stockpile[primary])
+                    / 2
             }
-            if delta < 0 {
-                primary_change = -primary_change;
-                secondary_change = -secondary_change;
+        }
+    }
+
+    /// Positive deltas draw from stock, negative deltas release the material
+    /// actually reserved. Fabric prefers an even split in both directions.
+    fn reserve(self, order: &mut RequestedCityOrderState, stockpile: &mut Stockpile, delta: i16) {
+        match self {
+            Self::Double(primary) => order.reserve_input(stockpile, primary, delta * 2),
+            Self::Both(primary, secondary) => {
+                order.reserve_input(stockpile, primary, delta);
+                order.reserve_input(stockpile, secondary, delta);
             }
-            apply_tracked_input_change(
-                stockpile,
-                &mut state.tracking_by_resource,
-                primary,
-                primary_change,
-            );
-            apply_tracked_input_change(
-                stockpile,
-                &mut state.tracking_by_resource,
-                secondary,
-                secondary_change,
-            );
+            Self::Either(primary, secondary) => {
+                let available = |resource| {
+                    if delta > 0 {
+                        stockpile[resource]
+                    } else {
+                        order.tracking_by_resource[resource]
+                    }
+                };
+                let mut first = delta.abs();
+                let mut second = first;
+                if available(primary) < first {
+                    second += first - available(primary);
+                    first = available(primary);
+                } else if available(secondary) < second {
+                    first += second - available(secondary);
+                    second = available(secondary);
+                }
+                if delta < 0 {
+                    first = -first;
+                    second = -second;
+                }
+                order.reserve_input(stockpile, primary, first);
+                order.reserve_input(stockpile, secondary, second);
+            }
         }
     }
 
-    let workforce_change = delta * 2;
-    population.strength -= workforce_change;
-    let production = &mut production_accum[item.facility()];
-    *production -= delta;
-    true
-}
-
-pub(crate) fn produce_item(
-    state: &mut RequestedCityOrderState,
-    stockpile: &mut Stockpile,
-    production_accum: &mut ProductionTable<i16>,
-    rolling_item_production_score: &mut i32,
-    item: ManufacturedItem,
-) {
-    let production = &mut production_accum[item.facility()];
-    *production += state.progress.quantity;
-    stockpile.wrapping_add(item.resource(), state.progress.quantity);
-    stockpile.verify_stocks();
-    *rolling_item_production_score += i32::from(state.progress.quantity);
-    match item.inputs() {
-        ItemInputs::Double(primary) => {
-            state.tracking_by_resource[primary] = 0;
-        }
-        ItemInputs::Both(primary, secondary) | ItemInputs::Either(primary, secondary) => {
-            state.tracking_by_resource[primary] = 0;
-            state.tracking_by_resource[secondary] = 0;
+    fn consume(self, order: &mut RequestedCityOrderState) {
+        let tracked = &mut order.tracking_by_resource;
+        match self {
+            Self::Double(primary) => tracked[primary] = 0,
+            Self::Both(primary, secondary) | Self::Either(primary, secondary) => {
+                tracked[primary] = 0;
+                tracked[secondary] = 0;
+            }
         }
     }
-    state.accumulated_value += i32::from(state.progress.quantity);
 }
 
-pub(crate) fn restock_item(
-    state: &mut RequestedCityOrderState,
-    stockpile: &mut Stockpile,
-    population: &mut PopulationState,
-    production_accum: &mut ProductionTable<i16>,
-    item: ManufacturedItem,
-) -> bool {
-    let limit = item_limit_from_fields(state, stockpile, population, production_accum, item);
-    state.progress.limiting_constraint = limit.constraint;
-    let saved_requested_quantity = state.requested_quantity;
-    state.progress.quantity = 0;
-    let requested = if limit.maximum < saved_requested_quantity
-        && state.progress.limiting_constraint == ProductionConstraint::Resources
-    {
-        limit.maximum
-    } else {
-        saved_requested_quantity
-    };
-    let reset_limit = item_limit_from_fields(state, stockpile, population, production_accum, item);
-    let accepted = set_item_quantity(
-        state,
-        stockpile,
-        population,
-        production_accum,
-        item,
-        reset_limit,
-        requested,
-    );
-    if requested != saved_requested_quantity {
-        state.requested_quantity = saved_requested_quantity;
+impl RequestedCityOrderState {
+    fn reserve_input(&mut self, stockpile: &mut Stockpile, resource: ResourceKind, change: i16) {
+        stockpile.wrapping_add_and_verify(resource, change.wrapping_neg());
+        let tracked = &mut self.tracking_by_resource[resource];
+        *tracked = tracked.wrapping_add(change);
     }
-    accepted
+
+    pub(super) fn limit(&self, city: &CityState, recipe: ProductionRecipe) -> OrderLimit {
+        let (inputs, facility) = recipe.requirements();
+        let resources = inputs.available(self, &city.stockpile);
+        let Some(slot) = facility else {
+            return OrderLimit {
+                maximum: resources,
+                constraint: self.progress.limiting_constraint,
+            };
+        };
+
+        let mut limit = OrderLimit {
+            maximum: city.production_accum[slot] + self.progress.quantity,
+            constraint: ProductionConstraint::Capacity,
+        };
+        limit.min_with(
+            city.population.strength / 2 + self.progress.quantity,
+            ProductionConstraint::Workforce,
+        );
+        limit.min_with(resources, ProductionConstraint::Resources);
+        limit
+    }
+
+    pub(super) fn set_quantity(
+        &mut self,
+        recipe: ProductionRecipe,
+        stockpile: &mut Stockpile,
+        population: &mut PopulationState,
+        production_accum: &mut ProductionTable<i16>,
+        limit: OrderLimit,
+        quantity: i16,
+    ) -> bool {
+        let Some(delta) = self.progress.try_set(limit, quantity) else {
+            return false;
+        };
+
+        self.requested_quantity = quantity;
+        let (inputs, facility) = recipe.requirements();
+        inputs.reserve(self, stockpile, delta);
+        if let Some(slot) = facility {
+            population.strength -= delta * 2;
+            production_accum[slot] -= delta;
+        }
+        true
+    }
+
+    /// Transport and expansions are one-shot orders. Idle rows are untouched.
+    pub(super) fn finish_construction(&mut self) -> i16 {
+        let quantity = self.progress.quantity;
+        if quantity != 0 {
+            self.requested_quantity = 0;
+            self.progress.quantity = 0;
+            ItemInputs::CONSTRUCTION.consume(self);
+        }
+        quantity
+    }
 }
 
-pub(crate) fn apply_tracked_input_change(
-    stockpile: &mut Stockpile,
-    tracking: &mut ResourceTable<i16>,
-    resource: ResourceKind,
-    change: i16,
-) {
-    stockpile.wrapping_add(resource, change.wrapping_neg());
-    stockpile.verify_stocks();
-    tracking[resource] = tracking[resource].wrapping_add(change);
-}
+impl CityState {
+    pub(super) fn produce_item(&mut self, item: ManufacturedItem) {
+        let order = &mut self.orders.items[item];
+        let quantity = order.progress.quantity;
+        self.production_accum[item.facility()] += quantity;
+        self.stockpile
+            .wrapping_add_and_verify(item.resource(), quantity);
+        self.rolling_item_production_score += i32::from(quantity);
+        item.inputs().consume(order);
+        order.accumulated_value += i32::from(quantity);
+    }
 
-pub(crate) fn reserve_primary_and_secondary(
-    stockpile: &mut Stockpile,
-    tracking: &mut ResourceTable<i16>,
-    primary: ResourceKind,
-    secondary: Option<ResourceKind>,
-    change: i16,
-) {
-    apply_tracked_input_change(stockpile, tracking, primary, change);
-    if let Some(secondary) = secondary {
-        apply_tracked_input_change(stockpile, tracking, secondary, change);
+    pub(super) fn restock_item(&mut self, item: ManufacturedItem) {
+        let recipe = ProductionRecipe::Item(item);
+        let limit = self.orders.items[item].limit(self, recipe);
+        let desired = self.orders.items[item].requested_quantity;
+        let quantity = if limit.constraint == ProductionConstraint::Resources {
+            desired.min(limit.maximum)
+        } else {
+            desired
+        };
+
+        // Re-evaluate the limit without the completed order's capacity and
+        // labor credit. A resource shortage must not overwrite future demand.
+        self.orders.items[item].progress.quantity = 0;
+        let reset_limit = self.orders.items[item].limit(self, recipe);
+        let order = &mut self.orders.items[item];
+        order.set_quantity(
+            recipe,
+            &mut self.stockpile,
+            &mut self.population,
+            &mut self.production_accum,
+            reset_limit,
+            quantity,
+        );
+        order.requested_quantity = desired;
     }
 }

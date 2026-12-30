@@ -75,8 +75,12 @@ impl GameState {
             8..=12 => self.incomplete_material_task(nation, order, tasks[ordinal].requested_amount),
             13..=16 => self.incomplete_goods_task(nation, tasks, ordinal, order),
             23..=24 => self.incomplete_training_task(nation, tasks, ordinal, order),
-            25..=28 | 34..=38 => self.incomplete_land_unit_task(nation, tasks, ordinal, order),
-            51 | 53..=59 => self.incomplete_capacity_task(nation, tasks, ordinal, order),
+            25..=28 | 34..=38 => self.queue_missing_materials(nation, tasks, ordinal, order),
+            51 | 53..=59 => {
+                self.queue_missing_materials(nation, tasks, ordinal, order);
+                // Construction waits for materials without spending a retry.
+                return tasks[ordinal].remaining_attempts == 0;
+            }
             _ => {}
         }
         tasks[ordinal].remaining_attempts -= 1;
@@ -108,34 +112,7 @@ impl GameState {
         }
     }
 
-    fn incomplete_capacity_task(
-        &mut self,
-        nation: MajorNationId,
-        tasks: &mut Vec<CityTaskState>,
-        ordinal: usize,
-        order: CityOrderId,
-    ) {
-        let limit = self.city_order_limit(nation, order);
-        if limit.constraint == ProductionConstraint::Resources && !tasks[ordinal].already_queued {
-            let requested = tasks[ordinal].requested_amount;
-            let city = self.nations.city(nation);
-            let lumber = requested - city.stockpile[ResourceKind::Lumber];
-            let steel = requested - city.stockpile[ResourceKind::Steel];
-            let mut queued = false;
-            if lumber > 0 {
-                tasks.push(city_resource_task(ResourceKind::Lumber, lumber, 4));
-                queued = true;
-            }
-            if steel > 0 {
-                tasks.push(city_resource_task(ResourceKind::Steel, steel, 4));
-                queued = true;
-            }
-            tasks[ordinal].already_queued = queued;
-        }
-        tasks[ordinal].remaining_attempts += 1;
-    }
-
-    fn incomplete_land_unit_task(
+    fn queue_missing_materials(
         &mut self,
         nation: MajorNationId,
         tasks: &mut Vec<CityTaskState>,
@@ -353,12 +330,7 @@ fn city_order_sheet(
     quantity: i16,
 ) -> Vec<(ResourceKind, i16)> {
     match order {
-        CityOrderId::Item(item) => match item.inputs() {
-            ItemInputs::Double(resource) => vec![(resource, quantity * 2)],
-            ItemInputs::Both(primary, secondary) | ItemInputs::Either(primary, secondary) => {
-                vec![(primary, quantity), (secondary, quantity)]
-            }
-        },
+        CityOrderId::Item(item) => item.inputs().sheet(quantity),
         CityOrderId::Training(TrainingLevel::Medium) => vec![(ResourceKind::Paper, quantity)],
         CityOrderId::Training(TrainingLevel::High) => vec![(ResourceKind::Paper, quantity * 2)],
         CityOrderId::CivilianRecruit(kind) => {
@@ -371,11 +343,21 @@ fn city_order_sheet(
                 quantity,
             )
         }
-        CityOrderId::Expansion(_) | CityOrderId::TransportCapacity => vec![
-            (ResourceKind::Lumber, quantity),
-            (ResourceKind::Steel, quantity),
-        ],
+        CityOrderId::Expansion(_) | CityOrderId::TransportCapacity => {
+            ItemInputs::CONSTRUCTION.sheet(quantity)
+        }
         _ => Vec::new(),
+    }
+}
+
+impl ItemInputs {
+    fn sheet(self, quantity: i16) -> Vec<(ResourceKind, i16)> {
+        match self {
+            Self::Double(resource) => vec![(resource, quantity * 2)],
+            Self::Both(primary, secondary) | Self::Either(primary, secondary) => {
+                vec![(primary, quantity), (secondary, quantity)]
+            }
+        }
     }
 }
 
@@ -439,6 +421,35 @@ mod tests {
         );
         assert_eq!(city.tasks[1].requested_amount, 2);
         assert_eq!(city.tasks[1].remaining_attempts, 3);
+    }
+
+    #[test]
+    fn construction_queues_each_missing_material_without_spending_a_retry() {
+        let mut game = game_state();
+        let nation = MajorNationId::new(0);
+        let city = game.nations.city_mut(nation);
+        city.production_accum[CityFacilitySlot::Transport] = 2;
+        city.stockpile[ResourceKind::Lumber] = 1;
+        city.tasks.push(CityTaskState {
+            order_slot: 51,
+            remaining_attempts: 1,
+            requested_amount: 2,
+            already_queued: false,
+            operation: CityTaskOperation::ProductionOrder,
+        });
+
+        game.process_city_tasks(nation);
+
+        let tasks = &game.nations.city(nation).tasks;
+        assert_eq!(tasks[0].remaining_attempts, 1);
+        assert!(tasks[0].already_queued);
+        assert_eq!(
+            &tasks[1..],
+            &[
+                city_resource_task(ResourceKind::Lumber, 1, 3),
+                city_resource_task(ResourceKind::Steel, 2, 3),
+            ]
+        );
     }
 
     #[test]

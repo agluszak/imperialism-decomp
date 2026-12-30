@@ -12,8 +12,6 @@ pub struct RecruitmentOrderSpec {
     pub workforce: SkillBand,
 }
 
-pub(crate) const TRANSPORT_CAPACITY_INPUTS: (ResourceKind, ResourceKind) =
-    (ResourceKind::Lumber, ResourceKind::Steel);
 pub(crate) const EXPANSION_INPUTS: (ResourceKind, ResourceKind) =
     (ResourceKind::Lumber, ResourceKind::Steel);
 

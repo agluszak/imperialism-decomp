@@ -163,6 +163,59 @@ fn population_growth_order_spends_furniture_clothing_and_food() {
 }
 
 #[test]
+fn transport_reserves_like_an_item_but_completes_only_once() {
+    let (mut game, nation) = fresh_game();
+    let transport = CityOrderId::TransportCapacity;
+    let slot = CityFacilitySlot::Transport;
+    let city = game.nations.city_mut(nation);
+    city.production_orders[slot] = 2;
+    city.production_accum[slot] = 2;
+    city.population.strength = 4;
+    city.stockpile[ResourceKind::Lumber] = 2;
+    city.stockpile[ResourceKind::Steel] = 2;
+    city.stockpile[ResourceKind::Food] = 20;
+
+    // All three limits tie. Capacity wins even on a rejected change.
+    let limit = OrderLimit {
+        maximum: 2,
+        constraint: ProductionConstraint::Capacity,
+    };
+    assert_eq!(
+        game.set_city_order_quantity(nation, transport, 3),
+        CityOrderUpdate::Rejected(limit)
+    );
+    let rejected = &game.nations.city(nation).orders.transport_capacity;
+    assert_eq!(rejected.progress.limiting_constraint, limit.constraint);
+    assert_eq!(rejected.requested_quantity, 0);
+    assert_eq!(
+        game.set_city_order_quantity(nation, transport, 2),
+        CityOrderUpdate::Applied
+    );
+    assert_eq!(game.city_order_limit(nation, transport), limit);
+    assert_eq!(
+        game.adjust_city_order(nation, transport, -1),
+        CityOrderUpdate::Applied
+    );
+    let reserved = game.nations.city(nation);
+    assert_eq!(reserved.population.strength, 2);
+    assert_eq!(reserved.production_accum[slot], 1);
+    let tracked = &reserved.orders.transport_capacity.tracking_by_resource;
+    for input in [ResourceKind::Lumber, ResourceKind::Steel] {
+        assert_eq!(reserved.stockpile[input], 1);
+        assert_eq!(tracked[input], 1);
+    }
+
+    game.end_city_phase(nation);
+    let major = game.nations.major(nation);
+    assert_eq!(major.economy.capacities.transport, 1);
+    assert_eq!(major.city.production_accum[slot], 2);
+    let completed = &major.city.orders.transport_capacity;
+    assert_eq!(completed.progress.quantity, 0);
+    assert_eq!(completed.requested_quantity, 0);
+    assert_eq!(completed.tracking_by_resource, ResourceTable::default());
+}
+
+#[test]
 fn expansion_order_spends_only_lumber_and_steel() {
     let (mut game, nation) = fresh_game();
     let expansion = CityOrderId::Expansion(ExpandableFacility::SteelMill);

@@ -15,7 +15,7 @@ mod tests;
 
 use super::buildings::region_capacity;
 pub(crate) use order_capacity::*;
-pub(crate) use order_items::*;
+use order_items::ProductionRecipe;
 pub(crate) use order_recruitment::*;
 pub(crate) use order_ships::*;
 pub(crate) use order_training::*;
