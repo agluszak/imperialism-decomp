@@ -290,20 +290,14 @@ mod tests {
     }
 
     #[test]
-    fn overwrite_policy_create_new_fails_when_the_file_exists() {
+    fn existing_save_requires_explicit_replacement() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("slot0.imp");
         write_save_file(&path, b"first", OverwritePolicy::CreateNew).unwrap();
         let error = write_save_file(&path, b"second", OverwritePolicy::CreateNew).unwrap_err();
         assert!(matches!(error, SaveFileError::AlreadyExists(_)));
         assert_eq!(std::fs::read(&path).unwrap(), b"first");
-    }
 
-    #[test]
-    fn overwrite_policy_replace_overwrites_an_existing_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("slot0.imp");
-        write_save_file(&path, b"first", OverwritePolicy::CreateNew).unwrap();
         write_save_file(&path, b"second", OverwritePolicy::Replace).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"second");
     }

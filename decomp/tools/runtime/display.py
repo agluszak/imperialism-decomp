@@ -67,8 +67,7 @@ def virtual_display(environment: dict[str, str], log_path: Path | None = None):
     # A live worktree-scoped Xvfb is reused rather than restarted. wineserver is kept
     # warm across runs and stays bound to whatever display it started on, so a per-run
     # display would leave it pointing at a dead server on the next test.
-    # Debugger runs have independent prefixes and bypass the Wine run lock.
-    # Serialize lookup and publication only, so they can share the server.
+    # Serialize lookup and publication only so both Wine prefixes can share Xvfb.
     with wine.worktree_lock("xvfb-display.lock"):
         live = _live_worktree_display()
         display = live[0] if live is not None else _start_worktree_display(log_path)

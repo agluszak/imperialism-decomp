@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 
 from tools.runtime import runner, wine
 from tools.runtime.catalog import RuntimeTestSpec
-from tools.runtime.cli import run_determinism, run_one, run_suite
+from tools.runtime.cli import clean_worktree_runtime, run_determinism, run_one, run_suite
 from tools.runtime.harness_selftest import run_harness_selftest
 from tools.runtime.models import HostResult, RunConfig
 from tools.runtime.runner import RunnerDependencies
@@ -38,6 +38,25 @@ def suite_args(junit: Path, require_fixtures: bool = False) -> argparse.Namespac
 
 
 class RuntimeSuiteTests(unittest.TestCase):
+    def test_clean_stops_both_wineservers_before_the_shared_display(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(wine, "BUILD_DIR", Path(root)),
+            patch.object(wine, "shut_down_wine_prefix") as stop,
+            patch("tools.runtime.display.stop_worktree_display") as display,
+        ):
+            prefixes = wine.worktree_prefixes()
+            for prefix in prefixes:
+                prefix.mkdir()
+            display.side_effect = lambda: self.assertEqual(stop.call_count, 2)
+            self.assertEqual(clean_worktree_runtime(argparse.Namespace()), 0)
+            display.assert_called_once_with()
+            self.assertEqual(
+                [Path(call.args[0]["WINEPREFIX"]) for call in stop.call_args_list],
+                list(prefixes),
+            )
+            self.assertFalse(any(prefix.exists() for prefix in prefixes))
+
     @staticmethod
     def _host(run_dir: Path, classification: str | None = None) -> HostResult:
         return HostResult(

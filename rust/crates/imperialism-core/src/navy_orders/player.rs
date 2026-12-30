@@ -439,6 +439,13 @@ mod tests {
     }
 
     #[test]
+    fn navy_toolbar_without_a_force_has_no_available_ships_and_disabled_selections() {
+        let counts = game_state().navy_toolbar_counts(None);
+        assert_eq!(counts.available.into_array(), [0; 4]);
+        assert_eq!(counts.selected.into_array(), [-1; 4]);
+    }
+
+    #[test]
     fn deselecting_a_ship_updates_toolbar_counts_without_submitting_an_order() {
         let (mut state, force, first, second) = two_selected_frigates();
         let before = state.navy_toolbar_counts(Some(force));

@@ -74,8 +74,9 @@ IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-formats --
 
 The testkit owns one Cargo integration target, with domain modules under
 `crates/imperialism-testkit/tests/native/`. Every case has its own libtest name, game process
-and temporary directory. The regular workspace tests exercise the harness on checked-in
-saves without launching Wine.
+and temporary directory. Up to two comparisons run together using separate Wine prefixes.
+Run `just runtime-clean` in `../decomp` to stop the warm servers and remove both prefixes.
+The regular workspace tests exercise the harness on checked-in saves without launching Wine.
 
 For live comparisons, configure the retail installation as described in
 [the reconstruction setup](../decomp/README.md) and build the instrumented executable.

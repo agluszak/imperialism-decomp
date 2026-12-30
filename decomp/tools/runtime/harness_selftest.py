@@ -32,7 +32,7 @@ def run_harness_selftest(
     native_result_path = result_dir / f"{spec.name}.native-result.json"
     result_path.unlink(missing_ok=True)
     native_result_path.unlink(missing_ok=True)
-    prefix = wine.worktree_prefix()
+    prefix = wine.worktree_prefixes()[0]
     environment = wine.prefix_environment(prefix)
     # This is a console executable but still starts Wine services. Use the same
     # isolated server as the game, including for the first run in a cold suite.

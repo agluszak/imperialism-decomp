@@ -51,7 +51,7 @@ source "$base/activate-win32"
 cd "$repo/decomp"
 # A 64-bit-only prefix can carry the same Wine version stamp as WoW64.
 # Leave regeneration to the harness on its next use.
-for prefix in build-runtime-tests/wineprefix{,-template-*}; do
+for prefix in build-runtime-tests/wineprefix{,-2,-template-*}; do
     if [[ -f "$prefix/.imperialism-template" && ! -f "$prefix/drive_c/windows/syswow64/cmd.exe" ]]; then
         mv "$prefix/.imperialism-template" "$prefix/.imperialism-template.before-win32"
     fi

@@ -17,7 +17,8 @@ concurrency:
 jobs:
   checks:
     name: ${{ matrix.task }}
-    runs-on: ubuntu-latest
+    # Docker 29.4.2 on Ubuntu 26.04 blocks Wine's i386 socket calls (actions/runner-images#14790).
+    runs-on: ${{ matrix.task == 'test' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
       # Use a Python version with a Linux wheel for the locked JPype1.
@@ -90,13 +91,29 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --locked --workspace --all-features --no-deps
-      - name: Test
-        if: matrix.task == 'test'
-        run: cargo test --locked --workspace
       - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         if: steps.retail.outputs.available == 'true'
         with:
           tool: just,uv
+      - name: Test Rust while preparing the native compiler
+        if: matrix.task == 'test'
+        env:
+          LIVE_TESTS: ${{ steps.retail.outputs.available }}
+        run: |
+          if [[ "$LIVE_TESTS" == true ]]; then
+            (cd ../decomp && just docker-build runtime) &
+            compiler_pid=$!
+          fi
+          cargo test --locked --workspace
+          if [[ "$LIVE_TESTS" == true ]]; then
+            wait "$compiler_pid"
+          fi
+      - name: Check the runtime test harness
+        if: steps.retail.outputs.available == 'true'
+        working-directory: decomp
+        run: |
+          uv run python -m unittest discover -s tests/tools -p 'test_runtime_*.py'
+          just runtime-source-policy-gate
       - name: Prepare the retail installation and native harness
         if: steps.retail.outputs.available == 'true'
         working-directory: decomp
@@ -105,7 +122,6 @@ jobs:
           export ORIGINAL_BINARY="$RUNNER_TEMP/app/Imperialism.exe"
           echo "ORIGINAL_BINARY=$ORIGINAL_BINARY" >> "$GITHUB_ENV"
           echo "IMPERIALISM_RETAIL_DIR=$RUNNER_TEMP/app" >> "$GITHUB_ENV"
-          just docker-build runtime
           just runtime-test-build
       - name: Test retail assets and C++ parity
         if: steps.retail.outputs.available == 'true'

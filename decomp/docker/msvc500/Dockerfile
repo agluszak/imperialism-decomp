@@ -14,7 +14,7 @@ RUN dpkg --add-architecture i386 \
  && rm -rf /var/lib/apt/lists/*
 
 # Initialize wine prefix once at build time.
-RUN wine wineboot --init || true
+RUN wineboot --init && wineserver --wait
 
 # Portable VC++ 5 toolchain.
 RUN git clone --depth 1 https://github.com/archaic-msvc/msvc500.git \
