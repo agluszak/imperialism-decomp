@@ -84,7 +84,7 @@ public:
   virtual void ShowCitySiteMap(int nationSlot);
   virtual void NoOpTurnEventStateVtableSlotD4(int arg);
   virtual void MakeCombatReport(TCombatReportContext* reportContext);
-  virtual int MakeEngineeringDialog(short dialogValue = 0);
+  virtual int MakeEngineeringDialog(short dialogValue);
   virtual void HandleGlobalMapNationContextSelection(int nationSlot, int unused = 0);
   // Modal town-name notice; stringCode indexes the town-names string list.
   virtual void ShowTownNameDialog(short stringCode);
