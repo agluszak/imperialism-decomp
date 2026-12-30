@@ -2150,6 +2150,10 @@ fn slot_headers_use_elapsed_years_and_standalone_session_word() {
         );
         let save = parse_fixture(&bytes);
         assert_eq!(save.simulation.language_code.to_le_bytes(), *b"enu\0");
+        assert_eq!(
+            save.simulation.game_setup.nation_control_modes,
+            source.simulation.game_setup.nation_control_modes
+        );
         assert_eq!(save.simulation.turn_state_code, phase);
         assert_eq!(save.simulation.mode, mode);
         let loaded = load_game_from_bytes(&bytes, game_context()).unwrap();
