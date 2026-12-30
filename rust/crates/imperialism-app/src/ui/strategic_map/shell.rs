@@ -1,10 +1,9 @@
 use super::toolbar::{UnitRowParts, bind_toolbars, sync_toolbars};
 use super::{
-    MapEdges, StrategicMapSession, StrategicSelection, StrategicTerrainArt, StrategicUnitSprites,
-    StrategicView, animate_civilian_work, animate_strategic_selection, bind_minimap,
-    bind_ocean_view, bind_strategic_base_terrain, on_strategic_map_click, register_map_keys,
-    register_map_modals, sync_minimap, sync_strategic_base_terrain, sync_strategic_selection,
-    sync_strategic_units,
+    MapEdges, StrategicMapSession, StrategicSelection, StrategicView, animate_civilian_work,
+    animate_strategic_selection, bind_map_layers, bind_ocean_view, map_inputs_changed,
+    on_strategic_map_click, project_map_layers, register_map_keys, register_map_modals,
+    sync_strategic_selection,
 };
 use crate::AppState;
 use crate::ui::GameSession;
@@ -56,17 +55,9 @@ impl Plugin for StrategicMapPlugin {
                     super::map_click::sync_strategic_map_cursor
                         .before(super::ocean_view::sync_ocean_view_frames)
                         .run_if(no_modal),
-                    (
-                        sync_strategic_base_terrain,
-                        sync_strategic_units,
-                        super::ocean_view::sync_ocean_view_frames,
-                        sync_toolbars,
-                    )
+                    project_map_layers(),
+                    (super::ocean_view::sync_ocean_view_frames, sync_toolbars)
                         .run_if(map_inputs_changed),
-                    sync_minimap.run_if(
-                        map_inputs_changed
-                            .or_eager(any_match_filter::<Changed<super::minimap::MiniMap>>),
-                    ),
                 ),
                 // The hover projections consume the current cursor. Animations
                 // see all unit spawns/removals from this frame's projection.
@@ -93,14 +84,6 @@ impl Plugin for StrategicMapPlugin {
                 .run_if(in_state(AppState::StrategicMap)),
         );
     }
-}
-
-// Bevy may evaluate nested conditions even outside the enclosing screen's state.
-fn map_inputs_changed(
-    map: Option<Res<StrategicMapSession>>,
-    session: Option<Res<GameSession>>,
-) -> bool {
-    map.is_some_and(|map| map.is_changed()) || session.is_some_and(|session| session.is_changed())
 }
 
 fn scroll_strategic_map(
@@ -152,8 +135,6 @@ fn strategic_edge_scroll_mask(position: Vec2, dialog_size: Vec2) -> MapEdges {
 }
 
 fn spawn_strategic_map(mut commands: Commands) {
-    commands.init_resource::<StrategicTerrainArt>();
-    commands.init_resource::<StrategicUnitSprites>();
     let root = commands.spawn_scene(generated::mapview_2013()).id();
     commands
         .entity(root)
@@ -186,8 +167,6 @@ fn bind_strategic_map(
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     unit_rows: UnitRowParts,
-    art: Res<StrategicTerrainArt>,
-    mut sprites: ResMut<StrategicUnitSprites>,
 ) {
     bind_native_game_screen_nav(
         &mut commands,
@@ -217,27 +196,10 @@ fn bind_strategic_map(
     commands
         .entity(tree.find(*root, fourcc!("send")))
         .insert(Visibility::Hidden);
-    let land = bind_strategic_base_terrain(
-        &mut commands,
-        *root,
-        &tree,
-        &mut assets,
-        &session,
-        &map,
-        &art,
-        &mut sprites,
-    );
+    let land = bind_map_layers(&mut commands, *root, &tree, &mut assets, &session, &map);
     commands.entity(land).observe(on_strategic_map_click);
     let ocean = bind_ocean_view(&mut commands, &assets, *root, &tree, &session);
     commands.entity(ocean).observe(on_strategic_map_click);
-    bind_minimap(
-        &mut commands,
-        *root,
-        &tree,
-        &mut assets,
-        &session,
-        map.view.detailed_origin(&session.game),
-    );
     bind_toolbars(&mut commands, *root, &tree, &mut assets, &unit_rows);
     bind_game_status_display(&mut commands, &assets, *root, &tree);
     commands
