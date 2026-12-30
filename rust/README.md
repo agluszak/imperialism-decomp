@@ -43,6 +43,20 @@ with PyYAML and checks `Cargo.lock` with `cargo audit` on lockfile changes and w
 (cd ../decomp && uv run python -m unittest discover -s tests/tools -p 'test_ui*.py')
 ```
 
+### Live tests on GitHub Actions
+
+The regular Ubuntu test job can also run the retail asset and C++ parity tests.
+Set the Actions secret `IMPERIALISM_INSTALLER_URL` to a private HTTPS download for a
+licensed English GOG installer. The [extraction script](../decomp/scripts/extract-retail.sh)
+verifies its SHA-256 before unpacking it in the runner's temporary directory.
+The game files and native build stay out of the Rust cache and workflow artifacts.
+
+On `main` and pull requests from this repository, CI builds the Wine/MSVC harness
+and reuses the Rust build for `cargo test --locked --workspace -- --ignored`.
+Forks and runs without the secret still run the regular workspace tests.
+
+### Local retail asset tests
+
 Movie playback also needs `gstreamer1.0-plugins-good` for AVI and `gstreamer1.0-libav` for Cinepak.
 To check the media inventory, decode the cinematics and test the council dialog, point the
 asset tests at an English GOG installation.

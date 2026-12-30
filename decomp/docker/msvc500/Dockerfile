@@ -1,4 +1,4 @@
-FROM debian:stable-slim
+FROM debian:stable-slim AS runtime
 
 RUN dpkg --add-architecture i386 \
  && apt-get update \
@@ -11,17 +11,7 @@ RUN dpkg --add-architecture i386 \
     wget \
     wine \
     wine32 \
-    clang \
-    clang-tidy \
-    lld \
-    llvm \
-    cmake \
-    ninja-build \
  && rm -rf /var/lib/apt/lists/*
-
-RUN ln -sf clang /usr/bin/clang-cl \
- && ln -sf llvm-ar /usr/bin/llvm-lib \
- && ln -sf lld-link /usr/bin/lld-link
 
 # Initialize wine prefix once at build time.
 RUN wine wineboot --init || true
@@ -56,13 +46,21 @@ RUN wget -O /tmp/cmake.zip https://github.com/Kitware/CMake/releases/download/v3
  && mv /root/.wine/drive_c/cmake-3.26.6-windows-i386 /root/.wine/drive_c/cmake \
  && rm -f /tmp/cmake.zip
 
+COPY entrypoint.py /entrypoint.py
+ENTRYPOINT ["python3", "/entrypoint.py"]
+
+# The live test harness only uses the Wine/MSVC build above.
+FROM runtime AS development
+
 # The pinned reccmp collector uses the LLVM 21 AST and CodeGen APIs.
 RUN echo "deb http://deb.debian.org/debian trixie-backports main" \
       > /etc/apt/sources.list.d/backports.list \
  && apt-get update \
+ && apt-get install -y --no-install-recommends clang clang-tidy lld llvm cmake ninja-build \
  && apt-get install -y --no-install-recommends -t trixie-backports \
       clang-21 clang-tidy-21 llvm-21-dev libclang-21-dev libclang-cpp21-dev \
  && rm -rf /var/lib/apt/lists/* \
+ && ln -sf llvm-ar /usr/bin/llvm-lib \
  && ln -sf clang-21 /usr/bin/clang-cl
 
 # Whole-program scalar facts: the LLVM 21 clang-tidy plugin, its solver and self-tests.
@@ -130,7 +128,3 @@ RUN cmake \
  && python3 scalar_test.py scalar-facts \
  && cd / \
  && rm -rf /tmp/imperialism-clang-tidy-plugin
-
-COPY entrypoint.py /entrypoint.py
-
-ENTRYPOINT ["python3", "/entrypoint.py"]

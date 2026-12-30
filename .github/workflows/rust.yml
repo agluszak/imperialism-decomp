@@ -2,8 +2,10 @@ name: Rust
 
 on:
   push:
+    branches: [main]
   pull_request:
   merge_group:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,7 +18,9 @@ jobs:
   checks:
     name: ${{ matrix.task }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
+    env:
+      UV_LOCKED: 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -28,6 +32,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Fetch private installer for live tests
+        id: retail
+        if: >-
+          matrix.task == 'test' &&
+          (github.ref == 'refs/heads/main' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          INSTALLER_URL: ${{ secrets.IMPERIALISM_INSTALLER_URL }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          if [[ -z "$INSTALLER_URL" ]]; then
+            echo "::notice::Skipping live tests because IMPERIALISM_INSTALLER_URL is unset."
+            exit 0
+          fi
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+            --output installer.exe "$INSTALLER_URL"
+          echo 'available=true' >> "$GITHUB_OUTPUT"
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-workspaces: rust
@@ -38,11 +59,19 @@ jobs:
         if: matrix.task == 'lint'
         run: cargo fmt --all -- --check
       - name: Install system dependencies
+        env:
+          LIVE_TESTS: ${{ steps.retail.outputs.available }}
         run: |
+          extra=()
+          if [[ "$LIVE_TESTS" == true ]]; then
+            sudo dpkg --add-architecture i386
+            extra=(innoextract wine wine32:i386 wine64 xvfb x11-utils gdb
+                   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav)
+          fi
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-            python3-yaml
+            python3-yaml "${extra[@]}"
       - name: Check generated UI and platform differences
         if: matrix.task == 'lint'
         working-directory: decomp
@@ -62,6 +91,23 @@ jobs:
       - name: Test
         if: matrix.task == 'test'
         run: cargo test --locked --workspace
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        if: steps.retail.outputs.available == 'true'
+        with:
+          tool: just,uv
+      - name: Prepare the retail installation and native harness
+        if: steps.retail.outputs.available == 'true'
+        working-directory: decomp
+        run: |
+          bash scripts/extract-retail.sh "$RUNNER_TEMP/installer.exe" "$RUNNER_TEMP"
+          export ORIGINAL_BINARY="$RUNNER_TEMP/app/Imperialism.exe"
+          echo "ORIGINAL_BINARY=$ORIGINAL_BINARY" >> "$GITHUB_ENV"
+          echo "IMPERIALISM_RETAIL_DIR=$RUNNER_TEMP/app" >> "$GITHUB_ENV"
+          just docker-build runtime
+          just runtime-test-build
+      - name: Test retail assets and C++ parity
+        if: steps.retail.outputs.available == 'true'
+        run: cargo test --locked --workspace -- --ignored
 
   # Keep the original `rust` check name for branch protection.
   rust:
