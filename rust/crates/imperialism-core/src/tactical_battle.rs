@@ -11,6 +11,7 @@ mod strategy;
 mod tests;
 
 use crate::military::{ActionClassScores, TACTICAL_COMPOSITION};
+use crate::tactical_movement::{MoveMap, fixed_grid};
 use crate::tactical_tables::*;
 use crate::turn_flow::TurnContinuation;
 use crate::*;
@@ -417,10 +418,10 @@ struct Side {
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Battle {
-    #[serde(with = "persistence::tile_array")]
+    #[serde(with = "fixed_grid")]
     tiles: [Tile; TACTICAL_TILE_COUNT],
-    #[serde(skip, default = "empty_move_costs")]
-    move_costs: [i16; TACTICAL_TILE_COUNT + 1],
+    #[serde(skip)]
+    movement: LandMovement,
     #[serde(skip, default = "empty_threat")]
     threat: [i8; TACTICAL_TILE_COUNT],
     #[serde(skip, default = "empty_i32_grid")]
@@ -467,9 +468,7 @@ impl PartialEq for Battle {
     }
 }
 
-const fn empty_move_costs() -> [i16; TACTICAL_TILE_COUNT + 1] {
-    [0; TACTICAL_TILE_COUNT + 1]
-}
+type LandMovement = MoveMap<TACTICAL_STRIDE, TACTICAL_TILE_COUNT>;
 
 const fn empty_threat() -> [i8; TACTICAL_TILE_COUNT] {
     [0; TACTICAL_TILE_COUNT]
@@ -1028,22 +1027,6 @@ impl Battle {
         range
     }
 
-    fn cost(&self, tile: i32) -> i16 {
-        self.move_costs[(tile + 1) as usize]
-    }
-
-    fn set_cost(&mut self, tile: i32, value: i16) {
-        self.move_costs[(tile + 1) as usize] = value;
-    }
-
-    fn clear_move_costs(&mut self) {
-        self.move_costs = [-1; TACTICAL_TILE_COUNT + 1];
-    }
-
-    fn neighbors(&self, tile: i32) -> HexDirectionTable<i32> {
-        neighbor_list(tile)
-    }
-
     fn intact_wall(&self, tile: i32) -> bool {
         self.tiles[tile as usize].deploy_mark.is_fort_wall()
             && self.fort_strength[(tile / TACTICAL_STRIDE / 2) as usize] > 0
@@ -1118,12 +1101,4 @@ const fn retail_second_flank_direction(direction: HexDirection) -> HexDirection 
         HexDirection::NorthWest => HexDirection::NorthEast,
         _ => HexDirection::East,
     }
-}
-
-fn neighbor_list(tile: i32) -> HexDirectionTable<i32> {
-    HexDirectionTable::from_array(crate::map_geometry::battle_neighbors(
-        tile,
-        TACTICAL_STRIDE,
-        TACTICAL_TILE_COUNT,
-    ))
 }

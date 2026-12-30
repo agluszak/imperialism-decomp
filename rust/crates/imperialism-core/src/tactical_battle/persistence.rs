@@ -3,30 +3,6 @@
 use super::*;
 use serde::{Deserializer, Serializer, de::Error as _};
 
-pub(super) mod tile_array {
-    use super::*;
-    use serde::{Deserializer, Serializer};
-
-    pub fn serialize<S>(
-        tiles: &[Tile; TACTICAL_TILE_COUNT],
-        serializer: S,
-    ) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        tiles.as_slice().serialize(serializer)
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<[Tile; TACTICAL_TILE_COUNT], D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        Vec::<Tile>::deserialize(deserializer)?
-            .try_into()
-            .map_err(|_: Vec<Tile>| D::Error::custom("army battle tile count is not retail-sized"))
-    }
-}
-
 #[derive(Deserialize, Serialize)]
 struct ArmyBattleState<B> {
     battle: B,

@@ -47,7 +47,7 @@ fn battle() -> Battle {
             mine_run: MineRun::None,
             trench_mask: 0,
         }; TACTICAL_TILE_COUNT],
-        move_costs: [-1; TACTICAL_TILE_COUNT + 1],
+        movement: LandMovement::default(),
         threat: [0; TACTICAL_TILE_COUNT],
         distance_field: [0; TACTICAL_TILE_COUNT],
         units: Vec::new(),
@@ -72,7 +72,7 @@ fn battle() -> Battle {
 fn retail_second_flank_bug_blocks_reachability_from_the_east_slot() {
     let source = TACTICAL_STRIDE * 8 + 10;
     let direction = HexDirection::SouthWest;
-    let neighbors = neighbor_list(source);
+    let neighbors = LandMovement::neighbors(source);
     let target = neighbors[direction];
     let east_blocker = neighbors[HexDirection::East];
 
@@ -89,7 +89,7 @@ fn retail_second_flank_bug_blocks_reachability_from_the_east_slot() {
 
     battle.compute_reachable(0);
 
-    assert_eq!(battle.cost(target), -1);
+    assert_eq!(battle.movement.cost(target), -1);
 }
 
 #[test]
@@ -523,9 +523,7 @@ fn reachable_enemy_hex_attacks_with_the_core_selected_unit() {
         let defender = battle.inner.sides[battle.inner.current_side.opponent()].units[0];
         let old_target = battle.inner.units[defender].tile;
         battle.inner.tiles[old_target as usize].occupant = None;
-        let target = battle
-            .inner
-            .neighbors(battle.inner.units[attacker].tile)
+        let target = LandMovement::neighbors(battle.inner.units[attacker].tile)
             .values()
             .copied()
             .find(|&tile| {
@@ -583,11 +581,11 @@ fn movement_ending_an_action_advances_to_exactly_the_next_unit() {
         let selected = battle.inner.selected.expect("selected unit");
         battle.inner.compute_reachable(selected);
         let destination = (0..TACTICAL_TILE_COUNT as i32)
-            .filter(|&tile| battle.inner.cost(tile) > 0)
-            .max_by_key(|&tile| battle.inner.cost(tile))
+            .filter(|&tile| battle.inner.movement.cost(tile) > 0)
+            .max_by_key(|&tile| battle.inner.movement.cost(tile))
             .and_then(TacticalHex::from_index)
             .expect("selected unit has a destination");
-        let move_cost = i32::from(battle.inner.cost(destination.index()));
+        let move_cost = i32::from(battle.inner.movement.cost(destination.index()));
         let mut probe = battle.inner.clone();
         let expected = probe
             .select_next_record_unit()
