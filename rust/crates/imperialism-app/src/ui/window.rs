@@ -1,5 +1,6 @@
 use super::viewport::RetailCanvas;
 use super::widgets::EnabledControls;
+use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
@@ -107,6 +108,30 @@ pub fn no_modal(modals: Query<(), With<ModalWindow>>) -> bool {
     modals.is_empty()
 }
 
+#[derive(SystemParam)]
+pub(super) struct ModalWindows<'w, 's> {
+    barriers: Query<'w, 's, (Entity, &'static GlobalZIndex), With<ModalWindow>>,
+}
+
+impl ModalWindows<'_, '_> {
+    pub(super) fn foreground(&self) -> Option<Entity> {
+        self.foreground_except(None)
+    }
+
+    fn foreground_except(&self, removed: Option<Entity>) -> Option<Entity> {
+        self.barriers
+            .iter()
+            .filter(|(entity, _)| Some(*entity) != removed)
+            .max_by_key(|(_, z)| z.0)
+            .map(|(entity, _)| entity)
+    }
+}
+
+/// Bind to the modal barrier itself, or to a screen or floating window when nonmodal.
+pub(super) fn window_accepts_input(root: Entity) -> impl Fn(ModalWindows) -> bool {
+    move |windows| windows.foreground().is_none_or(|modal| modal == root)
+}
+
 pub fn window_position(node: &Node) -> IVec2 {
     IVec2::new(px_coord(node.left), px_coord(node.top))
 }
@@ -124,6 +149,20 @@ pub fn spawn_modal_window(commands: &mut Commands, scene: impl Scene) -> (Entity
     (modal, window)
 }
 
+/// Two screen controls can activate before the first menu's barrier has spawned.
+/// Check again as each command runs, while still allowing intentional nested prompts.
+pub(super) fn queue_screen_menu<S: Scene, B: Bundle>(commands: &mut Commands, scene: S, menu: B) {
+    commands.run_system_cached_with(
+        |In((scene, menu)): In<(S, B)>, windows: ModalWindows, mut commands: Commands| {
+            if windows.foreground().is_none() {
+                let (root, _) = spawn_modal_window(&mut commands, scene);
+                commands.entity(root).insert(menu);
+            }
+        },
+        (scene, menu),
+    );
+}
+
 /// Routes modal Enter/Escape to the bound default/cancel controls.
 pub fn bind_modal_keys(
     commands: &mut Commands,
@@ -131,33 +170,35 @@ pub fn bind_modal_keys(
     default: Option<Entity>,
     cancel: Option<Entity>,
 ) {
-    commands.entity(root).observe(
-        move |mut input: On<FocusedInput<KeyboardInput>>,
-              enabled: EnabledControls,
-              mut commands: Commands| {
-            if input.input.state != ButtonState::Pressed || input.input.repeat {
-                return;
-            }
-            let control = match input.input.key_code {
-                KeyCode::Enter | KeyCode::NumpadEnter => default,
-                KeyCode::Escape => cancel,
-                _ => return,
-            };
-            input.propagate(false);
-            if let Some(control) = control.filter(|entity| enabled.contains(*entity)) {
-                commands.trigger(Activate { entity: control });
-            }
-        },
-    );
+    let route = move |mut input: On<FocusedInput<KeyboardInput>>,
+                      enabled: EnabledControls,
+                      mut commands: Commands| {
+        if input.input.state != ButtonState::Pressed || input.input.repeat {
+            return;
+        }
+        let control = match input.input.key_code {
+            KeyCode::Enter | KeyCode::NumpadEnter => default,
+            KeyCode::Escape => cancel,
+            _ => return,
+        };
+        input.propagate(false);
+        if let Some(entity) = control.filter(|&entity| enabled.contains(entity)) {
+            commands.trigger(Activate { entity });
+        }
+    };
+    commands
+        .entity(root)
+        .observe(route.run_if(window_accepts_input(root)));
 }
 
 /// Dismisses `root` when the given control activates.
 pub fn dismiss_on_activate(commands: &mut Commands, button: Entity, root: Entity) {
+    let dismiss = move |_: On<Activate>, mut commands: Commands| {
+        commands.entity(root).try_despawn();
+    };
     commands
         .entity(button)
-        .observe(move |_: On<Activate>, mut commands: Commands| {
-            commands.entity(root).try_despawn();
-        });
+        .observe(dismiss.run_if(window_accepts_input(root)));
 }
 
 /// Binds a captioned close control once at scene bind time.
@@ -178,13 +219,11 @@ fn on_window_added(
 
 fn on_modal_removed(
     removed: On<Remove<ModalWindow>>,
-    modals: Query<(Entity, &GlobalZIndex), With<ModalWindow>>,
+    modals: ModalWindows,
     mut focus: ResMut<InputFocus>,
 ) {
-    if let Some((entity, _)) = modals
-        .iter()
-        .filter(|(entity, _)| *entity != removed.entity)
-        .max_by_key(|(_, z)| z.0)
+    if modals.foreground() == Some(removed.entity)
+        && let Some(entity) = modals.foreground_except(Some(removed.entity))
     {
         focus.set(entity, FocusCause::Navigated);
     }
@@ -338,6 +377,56 @@ mod tests {
         app.update();
 
         assert_eq!(app.world().resource::<Activations>().cancel, 1);
+    }
+
+    #[test]
+    fn removing_a_covered_modal_leaves_focus_on_the_foreground_control() {
+        let mut app = test_app();
+        let lower = app.world_mut().spawn(ModalWindow).id();
+        let upper = app.world_mut().spawn(ModalWindow).id();
+        let field = app.world_mut().spawn((AutoFocus, ChildOf(upper))).id();
+        app.world_mut().despawn(lower);
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(field));
+    }
+
+    #[test]
+    fn covered_screen_and_modal_ignore_dismissal_and_stale_keyboard_focus() {
+        let mut app = test_app();
+        let screen = app.world_mut().spawn(Node::default()).id();
+        let menu = app.world_mut().spawn(ModalWindow).id();
+        let notice = app.world_mut().spawn(ModalWindow).id();
+        for root in [menu, screen] {
+            let okay = app
+                .world_mut()
+                .spawn((Node::default(), Button, ChildOf(root)))
+                .observe(|_: On<Activate>, mut activations: ResMut<Activations>| {
+                    activations.default += 1;
+                })
+                .id();
+            let close = app.world_mut().spawn(ChildOf(root)).id();
+            dismiss_on_activate(&mut app.world_mut().commands(), close, root);
+            bind_test_keys(&mut app, root, Some(okay), None);
+            app.world_mut()
+                .resource_mut::<InputFocus>()
+                .set(root, FocusCause::Navigated);
+            app.world_mut().write_message(keyboard(KeyCode::Enter));
+            app.world_mut().trigger(Activate { entity: close });
+            app.update();
+            assert!(app.world().get_entity(root).is_ok());
+            assert_eq!(app.world().resource::<Activations>().default, 0);
+        }
+
+        app.world_mut().despawn(notice);
+        app.world_mut().write_message(keyboard(KeyCode::Enter));
+        app.update();
+        assert_eq!(app.world().resource::<Activations>().default, 1);
+        app.world_mut().despawn(menu);
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(screen, FocusCause::Navigated);
+        app.world_mut().write_message(keyboard(KeyCode::Enter));
+        app.update();
+        assert_eq!(app.world().resource::<Activations>().default, 2);
     }
 
     #[test]

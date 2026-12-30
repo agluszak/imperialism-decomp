@@ -13,7 +13,7 @@ use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::raster::IndexedRasterExt;
 use super::retail::{RetailTextAssets, RetailTree, RetailView};
 use super::satellite_preview::nation_owner_palette;
-use super::session::{TurnNavigation, no_pending_transition, screen_accepts_input};
+use super::session::{TurnResponse, next_prompt, no_pending_transition, screen_accepts_input};
 use crate::AppState;
 use crate::RetailAssetsResource;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
@@ -253,11 +253,13 @@ impl DiplomacyScreen {
     /// Pose once per turn stop. A war-join letter retains the map frame,
     /// while PoseOffer explicitly frames the nation making the proposal.
     fn pose_pending(&mut self, game: &GameState) {
-        if let Some(prompt) = game.current_diplomacy_offer() {
-            self.mode = DiplomacyMode::Offers;
-            self.framed_nation = prompt.source;
-        } else if game.current_diplomacy_war_join().is_some() {
-            self.mode = DiplomacyMode::Offers;
+        match game.diplomacy_phase_result() {
+            DiplomacyPhaseResult::Offer(prompt) => {
+                self.mode = DiplomacyMode::Offers;
+                self.framed_nation = prompt.source;
+            }
+            DiplomacyPhaseResult::WarJoin(_) => self.mode = DiplomacyMode::Offers,
+            DiplomacyPhaseResult::Resolved => {}
         }
     }
 
@@ -309,7 +311,6 @@ struct DiplomacyView {
 struct DiplomacyLetter {
     accept: Entity,
     reject: Entity,
-    ready: bool,
 }
 
 /// Retain only the visual input to the raster, never a second ownership map.
@@ -357,17 +358,26 @@ impl Plugin for DiplomacyPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(AppState::Diplomacy),
-            (enter_diplomacy_screen, bind_diplomacy_screen).chain(),
+            (
+                enter_diplomacy_screen,
+                bind_diplomacy_screen,
+                render_diplomacy_letter,
+            )
+                .chain(),
+        )
+        .add_systems(
+            next_prompt(AppState::Diplomacy),
+            (pose_next_letter, render_diplomacy_letter).chain(),
         )
         .add_systems(
             Update,
             (
                 bind_diplomacy_notice,
-                render_diplomacy_chrome.run_if(any_match_filter::<Changed<DiplomacyScreen>>),
+                (render_diplomacy_chrome, enable_letter_controls)
+                    .run_if(any_match_filter::<Changed<DiplomacyScreen>>),
                 (
                     sync_diplomacy_panel_text,
                     sync_diplomacy_information,
-                    render_diplomacy_letter,
                     render_diplomacy_map,
                 )
                     .run_if(
@@ -601,8 +611,7 @@ fn bind_diplomacy_controls(
     assets: &mut RetailUiAssets,
     game: &mut GameState,
 ) -> DiplomacyView {
-    let posing =
-        game.current_diplomacy_offer().is_some() || game.current_diplomacy_war_join().is_some();
+    let posing = game.diplomacy_phase_result() != DiplomacyPhaseResult::Resolved;
     let main = tree.find(root, fourcc!("main"));
     if posing {
         for tag in [fourcc!("topB"), fourcc!("quer"), fourcc!("end ")] {
@@ -652,11 +661,9 @@ fn bind_diplomacy_controls(
     let reject = sheet.child(fourcc!("reje"));
     if posing {
         let text = bind_offer_text(commands, assets, sheet.child(fourcc!("prop")));
-        commands.entity(text).insert(DiplomacyLetter {
-            accept,
-            reject,
-            ready: false,
-        });
+        commands
+            .entity(text)
+            .insert(DiplomacyLetter { accept, reject });
         commands
             .entity(accept)
             .insert(HoverHelpText(assets.get_string(0x274a, 6)))
@@ -954,8 +961,7 @@ fn diplomacy_offer_key(
     letter: Single<&DiplomacyLetter>,
     mut commands: Commands,
 ) {
-    if !letter.ready
-        || screen.mode != DiplomacyMode::Offers
+    if screen.mode != DiplomacyMode::Offers
         || !windows.contains(input.focused_entity)
         || input.input.state != ButtonState::Pressed
         || input.input.repeat
@@ -972,26 +978,16 @@ fn diplomacy_offer_key(
 
 fn answer_diplomacy_offer<const ACCEPT: bool>(
     _: On<Activate>,
-    mut screen: Single<&mut DiplomacyScreen>,
-    mut letter: Single<&mut DiplomacyLetter>,
-    mut session: ResMut<GameSession>,
-    mut navigation: TurnNavigation,
+    screen: Single<&DiplomacyScreen>,
+    turn: TurnResponse,
 ) {
-    if !letter.ready || screen.mode != DiplomacyMode::Offers {
-        return;
+    if screen.mode == DiplomacyMode::Offers {
+        turn.answer(|game| game.answer_diplomacy_prompt(ACCEPT));
     }
-    let stop = if session.game.current_diplomacy_offer().is_some() {
-        session.game.answer_current_diplomacy_offer(ACCEPT)
-    } else if session.game.current_diplomacy_war_join().is_some() {
-        session.game.answer_current_diplomacy_war_join(ACCEPT)
-    } else {
-        return;
-    };
-    letter.ready = false;
-    match stop {
-        TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => screen.pose_pending(&session.game),
-        stop => navigation.apply(&mut session.game, stop),
-    }
+}
+
+fn pose_next_letter(mut screen: Single<&mut DiplomacyScreen>, session: Res<GameSession>) {
+    screen.pose_pending(&session.game);
 }
 
 fn on_diplomacy_map_click(
@@ -1219,8 +1215,11 @@ fn nation_label(state: &GameState, nation: NationId) -> String {
         .to_string()
 }
 
-fn diplomacy_offer_message(state: &GameState, assets: &RetailAssetsResource) -> Option<String> {
-    let prompt = state.current_diplomacy_offer()?;
+fn diplomacy_offer_message(
+    state: &GameState,
+    assets: &RetailAssetsResource,
+    prompt: DiplomacyOfferPrompt,
+) -> String {
     let target = nation_label(state, prompt.source);
     let (group, index) = match prompt.policy {
         DiplomacyPolicy::JoinEmpire => (0x274a, 0),
@@ -1230,13 +1229,20 @@ fn diplomacy_offer_message(state: &GameState, assets: &RetailAssetsResource) -> 
         DiplomacyPolicy::PeaceTreaty if prompt.warns_of_entanglements(state) => (0x274a, 9),
         DiplomacyPolicy::PeaceTreaty => (0x274a, 3),
         DiplomacyPolicy::JoinEmpireWithWarEntanglements => (0x274a, 4),
-        _ => return None,
+        // A saved proposal queue can also contain unilateral orders.
+        // TOffersPanelView::PoseOffer opens the sheet with no template for these.
+        DiplomacyPolicy::DeclareWar
+        | DiplomacyPolicy::BuildConsulate
+        | DiplomacyPolicy::BuildEmbassy => return String::new(),
     };
-    Some(assets.fill_brackets(&assets.get_string(group, index), &[&target, &target]))
+    assets.fill_brackets(&assets.get_string(group, index), &[&target, &target])
 }
 
-fn diplomacy_war_join_message(state: &GameState, assets: &RetailAssetsResource) -> Option<String> {
-    let prompt = state.current_diplomacy_war_join()?;
+fn diplomacy_war_join_message(
+    state: &GameState,
+    assets: &RetailAssetsResource,
+    prompt: DiplomacyWarJoinPrompt,
+) -> String {
     let minor = nation_label(state, prompt.target);
     let enemy = nation_label(state, prompt.source);
     let entangled = prompt.warns_of_entanglements(state);
@@ -1254,7 +1260,7 @@ fn diplomacy_war_join_message(state: &GameState, assets: &RetailAssetsResource) 
             [&minor, &enemy, &minor, &minor],
         ),
     };
-    Some(assets.fill_brackets(&assets.get_string(0x2729, index), &args))
+    assets.fill_brackets(&assets.get_string(0x2729, index), &args)
 }
 
 /// Dynamic diplomacy panel text updated by [`sync_diplomacy_panel_text`].
@@ -1405,22 +1411,25 @@ fn sync_diplomacy_panel_text(
 }
 
 fn render_diplomacy_letter(
-    mut commands: Commands,
-    screen: Single<&DiplomacyScreen>,
-    proposal: Single<(&mut DiplomacyLetter, &mut Text)>,
-    disabled: Query<(), With<InteractionDisabled>>,
+    mut text: Single<&mut Text, With<DiplomacyLetter>>,
     session: Res<GameSession>,
     assets: Res<RetailAssetsResource>,
 ) {
-    let (mut letter, mut text) = proposal.into_inner();
-    if !letter.ready
-        && let Some(message) = diplomacy_offer_message(&session.game, &assets)
-            .or_else(|| diplomacy_war_join_message(&session.game, &assets))
-    {
-        text.0 = message;
-        letter.ready = true;
-    }
-    let enabled = letter.ready && screen.mode == DiplomacyMode::Offers;
+    let game = &session.game;
+    text.0 = match game.diplomacy_phase_result() {
+        DiplomacyPhaseResult::Offer(prompt) => diplomacy_offer_message(game, &assets, prompt),
+        DiplomacyPhaseResult::WarJoin(prompt) => diplomacy_war_join_message(game, &assets, prompt),
+        DiplomacyPhaseResult::Resolved => unreachable!("bound letter requires a diplomacy prompt"),
+    };
+}
+
+fn enable_letter_controls(
+    mut commands: Commands,
+    screen: Single<&DiplomacyScreen>,
+    letter: Single<&DiplomacyLetter>,
+    disabled: Query<(), With<InteractionDisabled>>,
+) {
+    let enabled = screen.mode == DiplomacyMode::Offers;
     for entity in [letter.accept, letter.reject] {
         if enabled && disabled.contains(entity) {
             commands.entity(entity).remove::<InteractionDisabled>();
@@ -2070,11 +2079,7 @@ mod tests {
             .spawn_empty()
             .observe(answer_diplomacy_offer::<false>)
             .id();
-        app.world_mut().spawn(DiplomacyLetter {
-            accept,
-            reject,
-            ready: true,
-        });
+        app.world_mut().spawn(DiplomacyLetter { accept, reject });
         (app, accept, reject)
     }
 
@@ -2200,6 +2205,34 @@ mod tests {
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn loaded_unilateral_order_keeps_an_empty_sheet_and_resumes_at_the_next_offer()
+    -> anyhow::Result<()> {
+        let mut parts = fixture_parts();
+        let player = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
+        let source = MajorNationId::all()
+            .find(|&nation| nation != player)
+            .unwrap()
+            .nation();
+        parts.pending.nations[player].proposals =
+            [DiplomacyPolicy::BuildEmbassy, DiplomacyPolicy::Alliance]
+                .map(|policy| DiplomacyProposal { source, policy })
+                .into();
+        let mut state = GameState::from_parts(parts);
+        assert_eq!(state.finish_player_orders(true), TurnStop::DiplomacyOffer);
+        let (mut app, _) = diplomacy_app(state)?;
+        let mut letters = app.world_mut().query::<(&DiplomacyLetter, &Text)>();
+        let (letter, text) = letters.single(app.world())?;
+        assert!(text.0.is_empty());
+        let reject = letter.reject;
+        activate(&mut app, reject);
+        let (letter, text) = letters.single(app.world())?;
+        assert_eq!(letter.reject, reject);
+        assert!(!text.0.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn only_a_displayed_letter_can_be_answered() -> anyhow::Result<()> {
         let (mut app, _) = diplomacy_app(alliance_offers(2))?;
         let mut expected = app.world().resource::<GameSession>().game.clone();
@@ -2208,17 +2241,28 @@ mod tests {
         let first = text.0.clone();
         let (accept, reject) = (letter.accept, letter.reject);
         assert_eq!(
-            expected.answer_current_diplomacy_offer(true),
+            expected.answer_diplomacy_prompt(true),
             TurnStop::DiplomacyOffer
         );
-        app.world_mut().trigger(Activate { entity: accept });
-        app.world_mut().trigger(Activate { entity: reject });
+        let info = tagged(&mut app, fourcc!("inft"));
+        for entity in [accept, info, reject] {
+            app.world_mut().trigger(Activate { entity });
+        }
         app.update();
         assert!(app.world().resource::<GameSession>().game == expected);
+        let screen = app
+            .world_mut()
+            .query::<&DiplomacyScreen>()
+            .single(app.world())?;
+        assert_eq!(screen.mode, DiplomacyMode::Offers);
+        let DiplomacyPhaseResult::Offer(prompt) = expected.diplomacy_phase_result() else {
+            panic!("expected second alliance offer");
+        };
+        assert_eq!(screen.framed_nation, prompt.source);
         let (letter, text) = letters.single(app.world())?;
-        assert!(letter.ready);
+        assert_eq!((letter.accept, letter.reject), (accept, reject));
         assert_ne!(text.0, first);
-        expected.answer_current_diplomacy_offer(false);
+        expected.answer_diplomacy_prompt(false);
         activate(&mut app, reject);
         assert!(app.world().resource::<GameSession>().game == expected);
         Ok(())
@@ -2365,7 +2409,9 @@ mod tests {
             .single(app.world())?;
         let screen = |app: &App| *app.world().get::<DiplomacyScreen>(root).unwrap();
         let mut expected = app.world().resource::<GameSession>().game.clone();
-        let prompt = expected.current_diplomacy_offer().unwrap();
+        let DiplomacyPhaseResult::Offer(prompt) = expected.diplomacy_phase_result() else {
+            panic!("expected alliance letter")
+        };
         assert_eq!(screen(&app).framed_nation, prompt.source);
         let view = app.world().get::<DiplomacyView>(root).unwrap();
         let picture = view.panels[DiplomacyTopic::Offers].bracket.clone();
@@ -2404,7 +2450,7 @@ mod tests {
         assert_eq!(screen(&app).topic(), DiplomacyTopic::Offers);
         assert_eq!(screen(&app).framed_nation, prompt.nation.nation());
         assert!(app.world().resource::<GameSession>().game == expected);
-        expected.answer_current_diplomacy_offer(true);
+        expected.answer_diplomacy_prompt(true);
         press_key(&mut app, window, KeyCode::NumpadEnter);
         assert!(app.world().resource::<GameSession>().game == expected);
         Ok(())
@@ -2415,7 +2461,7 @@ mod tests {
     fn escape_rejects_an_incoming_war_join() -> anyhow::Result<()> {
         let (mut app, window) = diplomacy_app(war_join_state())?;
         let mut expected = app.world().resource::<GameSession>().game.clone();
-        expected.answer_current_diplomacy_war_join(false);
+        expected.answer_diplomacy_prompt(false);
         press_key(&mut app, window, KeyCode::Escape);
         assert!(app.world().resource::<GameSession>().game == expected);
         Ok(())
@@ -2424,13 +2470,16 @@ mod tests {
     #[test]
     fn accepting_a_diplomacy_offer_calls_the_core_offer_answer() {
         let state = alliance_offer_state();
-        let prompt = state
-            .current_diplomacy_offer()
-            .expect("alliance fixture poses an offer");
+        let DiplomacyPhaseResult::Offer(prompt) = state.diplomacy_phase_result() else {
+            panic!("alliance fixture poses an offer")
+        };
         let (mut app, accept, _) = dialog_app(state);
         activate(&mut app, accept);
         let game = &app.world().resource::<GameSession>().game;
-        assert!(game.current_diplomacy_offer().is_none());
+        assert_eq!(
+            game.diplomacy_phase_result(),
+            DiplomacyPhaseResult::Resolved
+        );
         assert_eq!(
             game.diplomacy().relationships[prompt.nation.nation()][prompt.source],
             DiplomaticRelationship::Alliance
@@ -2440,11 +2489,16 @@ mod tests {
     #[test]
     fn rejecting_a_war_join_calls_the_core_war_join_answer() {
         let state = war_join_state();
-        assert!(state.current_diplomacy_war_join().is_some());
+        assert!(matches!(
+            state.diplomacy_phase_result(),
+            DiplomacyPhaseResult::WarJoin(_)
+        ));
         let (mut app, _, reject) = dialog_app(state);
         activate(&mut app, reject);
         let game = &app.world().resource::<GameSession>().game;
-        assert!(game.current_diplomacy_war_join().is_none());
-        assert!(game.current_diplomacy_offer().is_none());
+        assert_eq!(
+            game.diplomacy_phase_result(),
+            DiplomacyPhaseResult::Resolved
+        );
     }
 }

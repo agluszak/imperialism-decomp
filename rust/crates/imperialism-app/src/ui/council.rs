@@ -9,20 +9,30 @@ use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailTree, RetailUiAssets, RetailView};
-use super::session::{GameSession, TurnNavigation};
+use super::session::{
+    GameSession, TurnNavigation, TurnResponse, next_prompt, no_pending_transition,
+};
 use super::widgets::RetailPictureSwap;
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
-use imperialism_core::{CouncilDecision, CouncilStage, GameState, MajorNationId, TurnStop};
+use imperialism_core::{CouncilDecision, CouncilStage, GameState, MajorNationId};
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId, fourcc};
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         OnEnter(AppState::CouncilOfGovernors),
         (spawn_council, bind_council).chain(),
+    )
+    .add_systems(
+        next_prompt(AppState::CouncilOfGovernors),
+        |mut commands: Commands,
+         controls: Single<&CouncilControls>,
+         mut audio: RetailAudioAssets| {
+            reveal_stats(&mut commands, &controls, &mut audio);
+        },
     )
     .add_systems(
         Update,
@@ -367,34 +377,17 @@ fn bind_victory_prompt(
         (linger.okay, CouncilDecision::AcceptVictory),
         (linger.cancel, CouncilDecision::ContinuePlaying),
     ] {
-        commands.entity(button).observe(
-            move |_: On<Activate>,
-                  controls: Single<&CouncilControls>,
-                  mut session: ResMut<GameSession>,
-                  mut navigation: TurnNavigation,
-                  mut commands: Commands,
-                  mut audio: RetailAudioAssets| {
-                let stop = session.game.answer_council_victory(decision);
-                if stop == TurnStop::CouncilOfGovernors {
-                    reveal_stats(&mut commands, &controls, &mut audio);
-                } else {
-                    navigation.apply(&mut session.game, stop);
-                }
-            },
-        );
+        let answer = move |_: On<Activate>, turn: TurnResponse| {
+            turn.answer(|game| game.answer_council_victory(decision));
+        };
+        commands
+            .entity(button)
+            .observe(answer.run_if(no_pending_transition));
     }
 }
 
-fn on_council_close(
-    _activate: On<Activate>,
-    mut session: ResMut<GameSession>,
-    mut navigation: TurnNavigation,
-) {
-    if navigation.is_leaving_screen() {
-        return;
-    }
-    let stop = session.game.close_council_of_governors();
-    navigation.apply(&mut session.game, stop);
+fn on_council_close(_activate: On<Activate>, turn: TurnResponse) {
+    turn.answer(GameState::close_council_of_governors);
 }
 
 #[cfg(test)]

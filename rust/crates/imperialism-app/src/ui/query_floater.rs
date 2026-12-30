@@ -2,7 +2,7 @@ use super::generated;
 use super::linger::{Minister, bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
 use super::session::GameSession;
-use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
+use super::window::{ModalWindows, bind_modal_keys, queue_screen_menu, window_accepts_input};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -50,10 +50,11 @@ fn on_open_query_floater(
     state: Res<State<AppState>>,
     mut commands: Commands,
 ) {
-    let (modal, _window) = spawn_modal_window(&mut commands, generated::linger_4122());
-    commands
-        .entity(modal)
-        .insert((QueryFloaterRoot, DespawnOnExit(*state.get())));
+    queue_screen_menu(
+        &mut commands,
+        generated::linger_4122(),
+        (QueryFloaterRoot, DespawnOnExit(*state.get())),
+    );
 }
 
 #[derive(Component, Clone, Copy)]
@@ -61,6 +62,13 @@ enum UnavailableReport {
     Newspaper,
     DealBook,
     Battle,
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Cancel,
+    Help(fn(&mut Commands, AppState)),
+    Report(AppState),
 }
 
 fn bind_query_floaters(
@@ -84,61 +92,57 @@ fn bind_query_floaters(
                 TextColor(assets.palette_color(if index == 1 { 0x5c } else { 0x28 })),
             ));
         }
-        let cancel = view.find(fourcc!("cncl"));
-        commands.entity(cancel).remove::<InteractionDisabled>();
-        dismiss_on_activate(&mut commands, cancel, root);
-        bind_modal_keys(&mut commands, root, None, Some(cancel));
-        for (tag, show) in [
+        for (tag, action) in [
+            (fourcc!("cncl"), Action::Cancel),
+            (fourcc!("advi"), Action::Help(super::map_help::spawn)),
             (
-                fourcc!("advi"),
-                super::map_help::spawn as fn(&mut Commands, AppState),
+                fourcc!("oref"),
+                Action::Help(super::map_help::spawn_reference),
             ),
-            (fourcc!("oref"), super::map_help::spawn_reference),
-        ] {
-            commands
-                .entity(view.find(tag))
-                .remove::<InteractionDisabled>()
-                .observe(
-                    move |_: On<Activate>, state: Res<State<AppState>>, mut commands: Commands| {
-                        commands.entity(root).try_despawn();
-                        show(&mut commands, *state.get());
-                    },
-                );
-        }
-        for (tag, report) in [
-            (fourcc!("char"), AppState::GameStatus),
-            (fourcc!("batt"), AppState::BattleReport),
-            (fourcc!("news"), AppState::Newspaper),
-            (fourcc!("deal"), AppState::DealBook),
+            (fourcc!("char"), Action::Report(AppState::GameStatus)),
+            (fourcc!("batt"), Action::Report(AppState::BattleReport)),
+            (fourcc!("news"), Action::Report(AppState::Newspaper)),
+            (fourcc!("deal"), Action::Report(AppState::DealBook)),
         ] {
             let mut button = commands.entity(view.find(tag));
-            if session.is_none() {
+            if matches!(action, Action::Report(_)) && session.is_none() {
                 button.insert(InteractionDisabled);
                 continue;
             }
+            let choose = move |_: On<Activate>, mut commands: Commands| {
+                commands.run_system_cached_with(choose_action, (root, action));
+            };
             button
                 .remove::<InteractionDisabled>()
-                .insert(ReportLink { menu: root, report })
-                .observe(open_report);
+                .observe(choose.run_if(window_accepts_input(root)));
+            if matches!(action, Action::Cancel) {
+                let cancel = button.id();
+                bind_modal_keys(&mut commands, root, None, Some(cancel));
+            }
         }
     }
 }
 
-#[derive(Component)]
-struct ReportLink {
-    menu: Entity,
-    report: AppState,
-}
-
-fn open_report(
-    activate: On<Activate>,
-    links: Query<&ReportLink>,
-    session: Res<GameSession>,
+fn choose_action(
+    In((menu, action)): In<(Entity, Action)>,
+    windows: ModalWindows,
+    session: Option<Res<GameSession>>,
     state: Res<State<AppState>>,
     mut next: ResMut<NextState<AppState>>,
     mut commands: Commands,
 ) {
-    let &ReportLink { menu, report } = links.get(activate.entity).expect("bound report control");
+    // Earlier activations can open a notice or close the menu during this flush.
+    if windows.foreground() != Some(menu) || !matches!(*next, NextState::Unchanged) {
+        return;
+    }
+    let Action::Report(report) = action else {
+        commands.entity(menu).try_despawn();
+        if let Action::Help(show) = action {
+            show(&mut commands, *state.get());
+        }
+        return;
+    };
+    let Some(session) = session else { return };
     let game = &session.game;
     let player = game.turn().active_nation;
     // TQueryFloater leaves the menu under the military minister's notices.
@@ -189,13 +193,11 @@ fn bind_notices(
 mod tests {
     use super::*;
     use crate::ui::{self, retail::RetailTag, test_support};
+    use bevy::ecs::system::RunSystemOnce;
 
-    #[test]
-    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
-    fn first_turn_notices_restore_the_correct_window() -> anyhow::Result<()> {
+    fn open_menu(game: imperialism_core::GameState) -> anyhow::Result<App> {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
-        let game = test_support::beginning_of_game();
-        ui::insert_game_session_world(app.world_mut(), game.clone());
+        ui::insert_game_session_world(app.world_mut(), game);
         app.add_plugins(QueryFloaterPlugin);
         app.update();
         let query = app
@@ -203,8 +205,61 @@ mod tests {
             .spawn_empty()
             .observe(on_open_query_floater)
             .id();
-        app.world_mut().trigger(Activate { entity: query });
+        for _ in 0..2 {
+            app.world_mut().trigger(Activate { entity: query });
+        }
         app.update();
+        Ok(app)
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn notice_blocks_queued_and_direct_choices_until_dismissed() -> anyhow::Result<()> {
+        let mut app = open_menu(test_support::beginning_of_game())?;
+        let menu = app
+            .world_mut()
+            .query_filtered::<Entity, With<QueryFloaterRoot>>()
+            .single(app.world())?;
+        let [battle, status, cancel] = app
+            .world_mut()
+            .run_system_once(move |tree: RetailTree| {
+                [fourcc!("batt"), fourcc!("char"), fourcc!("cncl")].map(|tag| tree.find(menu, tag))
+            })
+            .unwrap();
+        for entity in [battle, battle, status, cancel] {
+            app.world_mut().trigger(Activate { entity });
+        }
+        app.update();
+        let mut notices = app
+            .world_mut()
+            .query_filtered::<Entity, With<UnavailableReport>>();
+        let notice = notices.single(app.world())?;
+        let okay = app
+            .world_mut()
+            .run_system_once(move |tree: RetailTree| tree.find(notice, fourcc!("okay")))
+            .unwrap();
+        // The notice is still on top until the dismissal command runs.
+        for entity in [okay, status, cancel] {
+            app.world_mut().trigger(Activate { entity });
+        }
+        app.update();
+        assert!(notices.iter(app.world()).next().is_none());
+        assert!(app.world().get_entity(menu).is_ok());
+        assert_eq!(
+            *app.world().resource::<State<AppState>>().get(),
+            AppState::StrategicMap
+        );
+        app.world_mut().trigger(Activate { entity: cancel });
+        app.update();
+        assert!(app.world().get_entity(menu).is_err());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn first_turn_notices_restore_the_correct_window() -> anyhow::Result<()> {
+        let game = test_support::beginning_of_game();
+        let mut app = open_menu(game.clone())?;
         let mut menus = app
             .world_mut()
             .query_filtered::<Entity, With<QueryFloaterRoot>>();

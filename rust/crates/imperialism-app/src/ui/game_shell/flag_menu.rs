@@ -5,7 +5,7 @@ use crate::ui::generated;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, RetailTree};
 use crate::ui::session::{no_pending_transition, remove_game_session, screen_accepts_input};
-use crate::ui::window::{bind_modal_keys, spawn_modal_window};
+use crate::ui::window::{ModalWindows, bind_modal_keys, queue_screen_menu, window_accepts_input};
 use bevy::app::AppExit;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -13,10 +13,7 @@ use bevy::ui_widgets::Activate;
 use imperialism_formats::{RetailTextStylePreset, fourcc};
 
 #[derive(Component)]
-struct FlagMenuRoot {
-    // A prompt or dismissal can be queued before Bevy flushes its commands.
-    accepting_input: bool,
-}
+struct FlagMenuRoot;
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -46,13 +43,11 @@ pub(super) fn bind_open_control(commands: &mut Commands, flag: Entity) {
 }
 
 fn on_open_flag_menu(_activate: On<Activate>, mut commands: Commands) {
-    let (modal, _window) = spawn_modal_window(&mut commands, generated::linger_4140());
-    commands.entity(modal).insert((
-        FlagMenuRoot {
-            accepting_input: true,
-        },
-        DespawnOnExit(AppState::StrategicMap),
-    ));
+    queue_screen_menu(
+        &mut commands,
+        generated::linger_4140(),
+        (FlagMenuRoot, DespawnOnExit(AppState::StrategicMap)),
+    );
 }
 
 fn bind_flag_menu(
@@ -120,32 +115,36 @@ fn bind_flag_menu(
             continue;
         };
         let control_entity = tree.find(root, control_tag);
-        let choose = move |_: On<Activate>,
-                           mut menu: Single<&mut FlagMenuRoot>,
-                           mut next_state: ResMut<NextState<AppState>>,
-                           mut commands: Commands| {
-            if !menu.accepting_input {
-                return;
-            }
-            menu.accepting_input = false;
-            match action {
-                Action::Open(screen) => next_state.set(screen),
-                Action::Confirm(prompt) => {
-                    spawn_linger_dialog(&mut commands, prompt, AppState::StrategicMap);
-                }
-                Action::Cancel => {
-                    commands.entity(root).try_despawn();
-                }
-            }
+        let choose = move |_: On<Activate>, mut commands: Commands| {
+            commands.run_system_cached_with(choose_action, (root, action));
         };
         commands
             .entity(control_entity)
             .insert(AccessibleLabel::new(caption))
             .remove::<InteractionDisabled>()
-            .observe(choose.run_if(no_pending_transition));
+            .observe(choose.run_if(window_accepts_input(root)));
         if matches!(action, Action::Cancel) {
             bind_modal_keys(&mut commands, root, None, Some(control_entity));
         }
+    }
+}
+
+fn choose_action(
+    In((root, action)): In<(Entity, Action)>,
+    windows: ModalWindows,
+    mut next: ResMut<NextState<AppState>>,
+    mut commands: Commands,
+) {
+    // Earlier activations can open a prompt or close the menu during this flush.
+    if windows.foreground() != Some(root) || !matches!(*next, NextState::Unchanged) {
+        return;
+    }
+    match action {
+        Action::Open(screen) => next.set(screen),
+        Action::Confirm(prompt) => {
+            spawn_linger_dialog(&mut commands, prompt, AppState::StrategicMap);
+        }
+        Action::Cancel => commands.entity(root).try_despawn(),
     }
 }
 
@@ -180,12 +179,7 @@ fn bind_prompt(
     };
     commands
         .entity(linger.okay)
-        .observe(accept.run_if(no_pending_transition));
-    commands.entity(linger.cancel).observe(
-        |_: On<Activate>, mut menu: Single<&mut FlagMenuRoot>| {
-            menu.accepting_input = true;
-        },
-    );
+        .observe(accept.run_if(window_accepts_input(root).and_then(no_pending_transition)));
 }
 
 #[cfg(test)]
@@ -291,6 +285,12 @@ mod tests {
             .world_mut()
             .run_system_once(move |tree: RetailTree| tree.find(prompt, fourcc!("okay")))
             .unwrap();
+        let cover = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
+        app.world_mut().trigger(Activate { entity });
+        app.update();
+        assert!(app.world().get_entity(prompt).is_ok());
+        assert!(app.world().contains_resource::<crate::ui::GameSession>());
+        app.world_mut().despawn(cover);
         app.world_mut().trigger(Activate { entity });
         app.update();
         assert!(!app.world().contains_resource::<crate::ui::GameSession>());

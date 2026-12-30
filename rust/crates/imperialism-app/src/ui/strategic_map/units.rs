@@ -205,42 +205,21 @@ pub(in crate::ui) struct StrategicUnitSprites {
     composed: HashMap<StrategicUnitSprite, Handle<Image>>,
 }
 
-pub(super) fn bind_strategic_units(
-    commands: &mut Commands,
-    map: Entity,
-    assets: &mut RetailUiAssets,
-    state: &GameState,
-    view_origin: TileId,
-    selection: StrategicSelection,
-    sprites: &mut StrategicUnitSprites,
-) {
-    let atlas = fleet_atlas_picture_id(state);
-    if sprites.fleet_atlas_id != atlas {
-        sprites.replace_fleet(assets, atlas);
-    }
-    let layer = commands
-        .spawn((
-            StrategicUnitLayer,
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(0.0),
-                top: Val::Px(0.0),
-                width: Val::Px(VIEWPORT_WIDTH as f32),
-                height: Val::Px(VIEWPORT_HEIGHT as f32),
-                overflow: Overflow::clip(),
-                ..default()
-            },
-            Pickable::IGNORE,
-            ChildOf(map),
-        ))
-        .id();
-    spawn_units(
-        commands,
-        layer,
-        sprites,
-        assets,
-        visible_strategic_units(state, view_origin, selection),
-    );
+pub(super) fn bind_strategic_units(commands: &mut Commands, map: Entity) {
+    commands.spawn((
+        StrategicUnitLayer,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(0.0),
+            top: Val::Px(0.0),
+            width: Val::Px(VIEWPORT_WIDTH as f32),
+            height: Val::Px(VIEWPORT_HEIGHT as f32),
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        Pickable::IGNORE,
+        ChildOf(map),
+    ));
 }
 
 pub(super) fn sync_strategic_units(
@@ -249,7 +228,7 @@ pub(super) fn sync_strategic_units(
     map: Res<StrategicMapSession>,
     mut assets: RetailUiAssets,
     mut sprites: ResMut<StrategicUnitSprites>,
-    layers: Query<(Entity, Ref<StrategicUnitLayer>, Option<&Children>)>,
+    layers: Query<(Entity, Option<&Children>), With<StrategicUnitLayer>>,
     mut units: Query<(&ProjectedUnit, &mut Node)>,
 ) {
     let state = &session.game;
@@ -258,14 +237,7 @@ pub(super) fn sync_strategic_units(
     if fleet_changed {
         sprites.replace_fleet(&assets, atlas);
     }
-    for (layer, bound, children) in &layers {
-        // Binding already projected the current camera and game on this layer.
-        if bound.is_added()
-            && !session.is_changed_after(bound.added())
-            && !map.is_changed_after(bound.added())
-        {
-            continue;
-        }
+    for (layer, children) in &layers {
         let StrategicView::Detailed { origin } = map.view else {
             // CommitModeChange frees all animations, including their future RNG draws.
             if children.is_some() {
@@ -1146,6 +1118,129 @@ mod tests {
             assert_eq!(animation.step, 0);
             assert_eq!(draws, i32::from(kind == CivilianUnitKind::Rancher));
         }
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn capital_site_minimap_moves_terrain_and_stationed_army_together() -> anyhow::Result<()> {
+        use super::super::{
+            MiniMap, StrategicBaseTerrainCanvas, StrategicTerrainArt,
+            compose_strategic_map_picture_with_city_overlay,
+        };
+        use crate::{AppState, ui};
+        use bevy::camera::NormalizedRenderTarget;
+        use bevy::picking::backend::HitData;
+        use bevy::picking::events::{Pointer, PointerClick, PointerPress};
+        use bevy::picking::pointer::{Location, PointerButton, PointerId};
+        use bevy::ui::RelativeCursorPosition;
+
+        let game = fixture_state();
+        // Keep the viewport away from the minimap's clipped ends.
+        let (province, tile) = game
+            .military_units()
+            .find_map(|(_, unit)| {
+                let province = unit.stationed_province()?;
+                let tile = game.map().provinces[province].city_tile()?;
+                let (row, column) = game.map().geometry().row_column(tile);
+                ((18..=41).contains(&row) && (10..=97).contains(&column))
+                    .then_some((province, tile))
+            })
+            .expect("fixture contains an inland army");
+        let origin = game.map().viewport_origin_centered_on(tile);
+        let target = game.map().scrolled_viewport_origin(origin, 0, 1);
+        let mut app = ui::test_support::retail_app(AppState::CitySite)?;
+        ui::insert_game_session_world(app.world_mut(), game);
+        app.insert_resource(StrategicMapSession::from_origin(origin))
+            .add_plugins(ui::CitySitePlugin);
+        app.update();
+
+        let canvas = app
+            .world_mut()
+            .query_filtered::<Entity, With<StrategicBaseTerrainCanvas>>()
+            .single(app.world())?;
+        let image = app.world().get::<ImageNode>(canvas).unwrap().image.clone();
+        let verify_terrain = |world: &World, origin| {
+            let expected = compose_strategic_map_picture_with_city_overlay(
+                &world.resource::<GameSession>().game,
+                origin,
+                None,
+                false,
+                world.resource::<StrategicTerrainArt>().sprites(),
+            )
+            .to_image(
+                world
+                    .resource::<RetailAssetsResource>()
+                    .default_dib_palette(),
+            );
+            assert!(world.resource::<Assets<Image>>().get(&image).unwrap().data == expected.data);
+        };
+        verify_terrain(app.world(), origin);
+        let mut army = app.world_mut().query::<(Entity, &ProjectedUnit, &Node)>();
+        let (badge, _, node) = army
+            .iter(app.world())
+            .find(|(_, unit, _)| unit.identity == StrategicUnitIdentity::Army(province))
+            .expect("stationed army is visible");
+        let Val::Px(left) = node.left else {
+            panic!("pixel-positioned army badge")
+        };
+        let intro = app
+            .world_mut()
+            .query_filtered::<Entity, With<ui::window::ModalWindow>>()
+            .single(app.world())?;
+        app.world_mut().despawn(intro);
+        app.update();
+
+        // One cell east of the interior marker center in the 113x65 minimap.
+        let entity = app
+            .world_mut()
+            .query_filtered::<Entity, With<MiniMap>>()
+            .single(app.world())?;
+        let position = Vec2::new(58.5, 34.5);
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(RelativeCursorPosition {
+                normalized: Some(position / Vec2::new(113., 65.) - Vec2::splat(0.5)),
+                cursor_over: true,
+            });
+        let pointer = || {
+            Pointer::new(
+                PointerId::Mouse,
+                Location {
+                    target: NormalizedRenderTarget::None {
+                        width: 113,
+                        height: 65,
+                    },
+                    position,
+                },
+            )
+        };
+        let hit = || HitData::new(Entity::PLACEHOLDER, 0., None, None);
+        app.world_mut().trigger(PointerPress {
+            entity,
+            pointer: pointer(),
+            button: PointerButton::Primary,
+            hit: hit(),
+            count: 1,
+        });
+        app.world_mut().trigger(PointerClick {
+            entity,
+            pointer: pointer(),
+            button: PointerButton::Primary,
+            hit: hit(),
+            count: 1,
+            duration: Duration::ZERO,
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource::<StrategicMapSession>().view,
+            StrategicView::Detailed { origin: target }
+        );
+        verify_terrain(app.world(), target);
+        assert_eq!(
+            app.world().get::<Node>(badge).unwrap().left,
+            px(left - TILE_SIZE as f32)
+        );
+        Ok(())
     }
 
     #[test]

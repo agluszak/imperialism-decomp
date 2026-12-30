@@ -5,7 +5,7 @@ use super::generated;
 use super::retail::raster::IndexedRasterExt;
 use super::retail::{RetailTextAssets, RetailTree, absolute_node};
 use super::satellite_preview::nation_owner_palette;
-use super::session::{BattleReportPresentation, GameSession, TurnNavigation, screen_accepts_input};
+use super::session::{BattleReportPresentation, GameSession, TurnResponse, screen_accepts_input};
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
@@ -601,17 +601,8 @@ fn marker_rect(sprite: i32) -> Rect {
     )
 }
 
-fn on_battle_report_close(
-    _activate: On<Activate>,
-    mut session: ResMut<GameSession>,
-    mut navigation: TurnNavigation,
-) {
-    if let Some(destination) = session.optional_report_return() {
-        navigation.next.set(destination);
-        return;
-    }
-    let stop = session.game.close_post_combat_reports();
-    navigation.apply(&mut session.game, stop);
+fn on_battle_report_close(_activate: On<Activate>, turn: TurnResponse) {
+    turn.close_report(GameState::close_post_combat_reports);
 }
 
 fn on_battle_report_detail(

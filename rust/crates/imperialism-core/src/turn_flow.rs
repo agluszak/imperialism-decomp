@@ -1,6 +1,6 @@
 use crate::{
-    Difficulty, DiplomacyOfferPrompt, DiplomacyWarJoinPrompt, EliminationOutcome, GameState,
-    MajorNationId, NationId, QuarterGateResult, Technology,
+    Difficulty, DiplomacyWarJoinPrompt, EliminationOutcome, GameState, MajorNationId, NationId,
+    QuarterGateResult, Technology,
 };
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
@@ -254,7 +254,7 @@ pub enum TurnContinuation {
     None,
     DiplomacyOffer {
         nation: MajorNationId,
-        index: u8,
+        index: usize,
     },
     DiplomacyWarJoin(DiplomacyWarJoinPrompt),
     Trade(crate::TradeSession),
@@ -332,15 +332,9 @@ impl GameState {
         self.advance_turn()
     }
 
-    /// Accepts or rejects the diplomacy offer stored in the current continuation.
-    pub fn answer_current_diplomacy_offer(&mut self, accept: bool) -> TurnStop {
-        self.resolve_diplomacy_offer(accept);
-        self.advance_turn()
-    }
-
-    /// Accepts or rejects the war-join dialog stored in the current continuation.
-    pub fn answer_current_diplomacy_war_join(&mut self, accept: bool) -> TurnStop {
-        self.resolve_diplomacy_war_join(accept);
+    /// Answer the pending letter and resume the interrupted diplomacy pass.
+    pub fn answer_diplomacy_prompt(&mut self, accept: bool) -> TurnStop {
+        self.resolve_diplomacy_prompt(accept);
         self.advance_turn()
     }
 
@@ -492,28 +486,6 @@ impl GameState {
         assert_eq!(self.continuation, TurnContinuation::HighScores);
         self.continuation = TurnContinuation::SessionEnded;
         self.advance_turn()
-    }
-
-    pub fn current_diplomacy_offer(&self) -> Option<DiplomacyOfferPrompt> {
-        let TurnContinuation::DiplomacyOffer { nation, index } = self.continuation else {
-            return None;
-        };
-        let proposal = self.pending.nations[nation]
-            .proposals
-            .get(usize::from(index))?;
-        Some(DiplomacyOfferPrompt {
-            nation,
-            index,
-            source: proposal.source,
-            policy: proposal.policy,
-        })
-    }
-
-    pub fn current_diplomacy_war_join(&self) -> Option<DiplomacyWarJoinPrompt> {
-        match self.continuation {
-            TurnContinuation::DiplomacyWarJoin(prompt) => Some(prompt),
-            _ => None,
-        }
     }
 
     pub fn current_technology_report(&self) -> Option<Technology> {
@@ -688,9 +660,10 @@ fn reset_finished_flag(eligible: bool, finished: &mut bool) {
 mod tests {
     use crate::test_support::game_state;
     use crate::{
-        AutoGreatPowerState, CinematicKind, CouncilDecision, CouncilStage, DiplomacyPolicy,
-        DiplomaticRelationship, GameState, LandBattleOutcome, MajorNationId, NationId, PhaseCode,
-        ProvinceId, ResourceKind, ShipType, TileId, TileOwnerTag, TradeProgress, TurnStop,
+        AutoGreatPowerState, CinematicKind, CouncilDecision, CouncilStage, DiplomacyPhaseResult,
+        DiplomacyPolicy, DiplomaticRelationship, GameState, LandBattleOutcome, MajorNationId,
+        NationId, PhaseCode, ProvinceId, ResourceKind, ShipType, TileId, TileOwnerTag,
+        TradeProgress, TurnStop,
     };
 
     fn seed_town_tiles(state: &mut crate::GameState) {
@@ -804,13 +777,19 @@ mod tests {
         let crate::TurnStop::DiplomacyOffer = state.finish_player_orders(true) else {
             panic!("expected a diplomacy offer stop");
         };
-        let prompt = state
-            .current_diplomacy_offer()
-            .expect("diplomacy offer continuation");
+        let DiplomacyPhaseResult::Offer(prompt) = state.diplomacy_phase_result() else {
+            panic!("expected a diplomacy offer continuation");
+        };
         assert_eq!(state.turn.phase(), crate::PhaseCode::TRADE);
-        assert_eq!(state.current_diplomacy_offer(), Some(prompt));
-        let stop = state.answer_current_diplomacy_offer(true);
-        assert!(state.current_diplomacy_offer().is_none());
+        assert_eq!(
+            state.diplomacy_phase_result(),
+            DiplomacyPhaseResult::Offer(prompt)
+        );
+        let stop = state.answer_diplomacy_prompt(true);
+        assert_eq!(
+            state.diplomacy_phase_result(),
+            DiplomacyPhaseResult::Resolved
+        );
         assert!(
             matches!(
                 stop,
@@ -833,13 +812,16 @@ mod tests {
         let crate::TurnStop::DiplomacyOffer = state.finish_player_orders(true) else {
             panic!("expected a diplomacy offer stop");
         };
-        let prompt = state
-            .current_diplomacy_offer()
-            .expect("diplomacy offer continuation");
+        let DiplomacyPhaseResult::Offer(prompt) = state.diplomacy_phase_result() else {
+            panic!("expected a diplomacy offer continuation");
+        };
         assert_eq!(state.turn.phase(), crate::PhaseCode::TRADE);
-        assert_eq!(state.current_diplomacy_offer(), Some(prompt));
+        assert_eq!(
+            state.diplomacy_phase_result(),
+            DiplomacyPhaseResult::Offer(prompt)
+        );
 
-        let mut stop = state.answer_current_diplomacy_offer(true);
+        let mut stop = state.answer_diplomacy_prompt(true);
         if let crate::TurnStop::TradeOffer = stop {
             assert_eq!(state.turn.phase(), crate::PhaseCode::CIVILIANS);
             while let crate::TurnStop::TradeOffer = stop {

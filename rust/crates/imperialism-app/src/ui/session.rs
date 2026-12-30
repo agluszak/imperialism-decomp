@@ -73,19 +73,19 @@ impl GameSession {
         Self { game }
     }
 
-    /// Optional reports leave the player's orders or capital selection untouched.
-    /// A report reached during turn resolution must resume its core continuation.
-    pub(super) fn optional_report_return(&self) -> Option<AppState> {
-        match self.game.turn().phase() {
-            PhaseCode::STRATEGIC_MAP => Some(AppState::StrategicMap),
-            PhaseCode::CAPITAL_SELECTION => Some(AppState::CitySite),
-            _ => None,
-        }
-    }
-
     pub(crate) fn active_major_nation(&self) -> MajorNationId {
         MajorNationId::from_nation(self.game.turn().active_nation)
             .expect("interactive screens require an active major nation")
+    }
+}
+
+/// Saves and optional reports can resume one of the two interactive map phases.
+/// Reports encountered during turn processing must instead resume their continuation.
+pub(super) fn player_map(game: &GameState) -> Option<AppState> {
+    match game.turn().phase() {
+        PhaseCode::STRATEGIC_MAP => Some(AppState::StrategicMap),
+        PhaseCode::CAPITAL_SELECTION => Some(AppState::CitySite),
+        _ => None,
     }
 }
 
@@ -147,19 +147,51 @@ fn new_session(world: &mut World, game: GameState, map_view_origin: TileId) {
     );
 }
 
+/// A screen can answer its current prompt once. The operation and routing of
+/// its resulting stop always use the same session, including for repeated prompts.
+#[derive(SystemParam)]
+pub(super) struct TurnResponse<'w, 's> {
+    session: ResMut<'w, GameSession>,
+    navigation: TurnNavigation<'w, 's>,
+}
+
+impl TurnResponse<'_, '_> {
+    pub(super) fn game(&self) -> &GameState {
+        &self.session.game
+    }
+
+    pub(super) fn answer(mut self, action: impl FnOnce(&mut GameState) -> TurnStop) {
+        if self.navigation.transition_pending() {
+            return;
+        }
+        let game = &mut self.session.game;
+        let stop = action(game);
+        self.navigation.apply(game, stop);
+    }
+
+    pub(super) fn close_report(mut self, resume: impl FnOnce(&mut GameState) -> TurnStop) {
+        if let Some(map) = player_map(self.game()) {
+            if !self.navigation.transition_pending() {
+                self.navigation.enter(map);
+            }
+        } else {
+            self.answer(resume);
+        }
+    }
+}
+
 /// Route a core continuation before scheduling any screen or playing its music.
 #[derive(SystemParam)]
 pub(super) struct TurnNavigation<'w, 's> {
     commands: Commands<'w, 's>,
-    pub(super) preferences: Res<'w, GamePreferences>,
+    preferences: Res<'w, GamePreferences>,
     pub(super) next: ResMut<'w, NextState<AppState>>,
-    current: Res<'w, State<AppState>>,
 }
 
 impl TurnNavigation<'_, '_> {
     /// Observers can receive another activation before Bevy replaces the screen,
     /// including when consecutive prompts re-enter the same state.
-    pub(super) fn is_leaving_screen(&self) -> bool {
+    pub(super) fn transition_pending(&self) -> bool {
         !matches!(*self.next, NextState::Unchanged)
     }
 
@@ -182,27 +214,26 @@ impl TurnNavigation<'_, '_> {
     }
 
     pub(super) fn apply(&mut self, game: &mut GameState, stop: TurnStop) {
-        if stop == TurnStop::SessionEnded {
-            remove_game_session(&mut self.commands);
-        }
-        if let Some(screen) = self.destination(game, stop) {
-            self.next.set(screen);
-        }
+        let screen = self.destination(game, stop);
+        self.enter(screen);
     }
 
     /// The battlefield can finish playing its animation before switching screens.
-    pub(super) fn destination(&self, game: &mut GameState, stop: TurnStop) -> Option<AppState> {
+    pub(super) fn destination(&mut self, game: &mut GameState, stop: TurnStop) -> AppState {
         let stop =
             game.apply_land_battle_watch_policy(stop, self.preferences.tactical_battles_enabled());
-        let screen = match stop {
-            TurnStop::PlayerOrders | TurnStop::TurnAlerts(_) => AppState::StrategicMap,
+        match stop {
+            TurnStop::PlayerOrders => AppState::StrategicMap,
+            TurnStop::TurnAlerts(alerts) => {
+                super::turn_messages::queue_alerts(&mut self.commands, alerts);
+                AppState::StrategicMap
+            }
             TurnStop::TownNaming => AppState::TownNaming,
             TurnStop::TradeOffer => AppState::OfferSheet,
             TurnStop::DealBook => AppState::DealBook,
             TurnStop::TechnologyAdvance => AppState::TechnologyAdvance,
             TurnStop::Newspaper => AppState::Newspaper,
-            TurnStop::DiplomacyOffer => AppState::Diplomacy,
-            TurnStop::DiplomacyWarJoin => AppState::Diplomacy,
+            TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => AppState::Diplomacy,
             TurnStop::LandBattle => AppState::LandBattle,
             TurnStop::NavalBattle => AppState::NavalBattle,
             TurnStop::GreatPowerLoss
@@ -214,20 +245,35 @@ impl TurnNavigation<'_, '_> {
             TurnStop::GameScore => AppState::GameScore,
             TurnStop::HighScores => AppState::HighScore,
             TurnStop::SessionEnded => AppState::MainMenu,
-        };
-        // These screens can present the next item in place. Others, including
-        // repeated town naming prompts, need their OnEnter systems to run again.
-        if self.current.get() == &screen
-            && matches!(
-                screen,
-                AppState::LandBattle
-                    | AppState::NavalBattle
-                    | AppState::OfferSheet
-                    | AppState::TechnologyAdvance
-            )
-        {
-            return None;
         }
-        Some(screen)
+    }
+
+    /// Commit the resolved stop, including handoffs delayed by tactical playback.
+    /// PendingIfDifferent locks input immediately, then runs OnTransition without
+    /// tearing down the current screen if the next prompt uses the same scene.
+    pub(super) fn enter(&mut self, screen: AppState) {
+        match screen {
+            AppState::MainMenu => {
+                remove_game_session(&mut self.commands);
+                self.next.set(screen);
+            }
+            AppState::StrategicMap
+            | AppState::Diplomacy
+            | AppState::CouncilOfGovernors
+            | AppState::OfferSheet
+            | AppState::TechnologyAdvance
+            | AppState::LandBattle
+            | AppState::NavalBattle => self.next.set_if_different(screen),
+            // Consecutive town names, for example, require a new editor.
+            _ => self.next.set(screen),
+        }
+    }
+}
+
+/// A second stop on a retained screen. The first is presented during OnEnter.
+pub(super) const fn next_prompt(screen: AppState) -> OnTransition<AppState> {
+    OnTransition {
+        exited: screen,
+        entered: screen,
     }
 }

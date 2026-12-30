@@ -205,6 +205,35 @@ impl GameState {
         self.ships.get_mut(&id)
     }
 
+    pub(crate) fn admiral_assigned_to(&self, ship: ShipId) -> Option<&AdmiralState> {
+        self.admirals
+            .values()
+            .find(|admiral| admiral.ship == Some(ship))
+    }
+
+    /// TShip::Finest compares these fields in order. Callers break exact
+    /// ties according to the list they are traversing.
+    pub(crate) fn ship_rank(&self, id: ShipId) -> impl Ord {
+        let ship = &self.ships[&id];
+        (
+            self.admiral_assigned_to(id)
+                .map(|admiral| admiral.experience),
+            ship.ship_type.retail(),
+            ship.experience / 100,
+            ship.strength,
+        )
+    }
+
+    pub(crate) fn ships_in_zone_for_nation(
+        &self,
+        zone: OceanZoneId,
+        nation: NationId,
+    ) -> impl Iterator<Item = ShipId> + '_ {
+        self.ships_in_retail_order().filter_map(move |(id, ship)| {
+            (ship.location == zone && ship.nation == nation).then_some(id)
+        })
+    }
+
     pub fn task_force(&self, id: TaskForceId) -> Option<&TaskForceState> {
         self.task_forces.get(&id)
     }

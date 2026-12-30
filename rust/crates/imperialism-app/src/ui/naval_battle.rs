@@ -132,7 +132,7 @@ impl NavalBattleInput<'_, '_> {
     fn apply(&mut self, action: NavalBattleAction) {
         // Auto can initialize an encounter itself. A second activation before
         // the next Update must neither replay a result nor skip the next fight.
-        if self.navigation.is_leaving_screen() || self.session.game.navy_battle().is_none() {
+        if self.navigation.transition_pending() || self.session.game.navy_battle().is_none() {
             return;
         }
         let game = &mut self.session.game;

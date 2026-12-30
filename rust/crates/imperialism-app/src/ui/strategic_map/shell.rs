@@ -1,10 +1,9 @@
 use super::toolbar::{UnitRowParts, bind_toolbars, sync_toolbars};
 use super::{
-    MapEdges, StrategicMapSession, StrategicSelection, StrategicTerrainArt, StrategicUnitSprites,
-    StrategicView, animate_civilian_work, animate_strategic_selection, bind_minimap,
-    bind_ocean_view, bind_strategic_base_terrain, on_strategic_map_click, register_map_keys,
-    register_map_modals, sync_minimap, sync_strategic_base_terrain, sync_strategic_selection,
-    sync_strategic_units,
+    MapEdges, StrategicMapSession, StrategicSelection, StrategicView, animate_civilian_work,
+    animate_strategic_selection, bind_map_layers, bind_ocean_view, map_inputs_changed,
+    on_strategic_map_click, project_map_layers, register_map_keys, register_map_modals,
+    sync_strategic_selection,
 };
 use crate::AppState;
 use crate::ui::GameSession;
@@ -17,7 +16,7 @@ use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::linger::spawn_linger_dialog;
 use crate::ui::retail::RetailTree;
-use crate::ui::session::TurnNavigation;
+use crate::ui::session::TurnResponse;
 use crate::ui::turn_messages::no_pending_messages;
 use crate::ui::widgets::RetailPictureSwap;
 use crate::ui::window::no_modal;
@@ -57,17 +56,9 @@ impl Plugin for StrategicMapPlugin {
                     super::map_click::sync_strategic_map_cursor
                         .before(super::ocean_view::sync_ocean_view_frames)
                         .run_if(no_modal),
-                    (
-                        sync_strategic_base_terrain,
-                        sync_strategic_units,
-                        super::ocean_view::sync_ocean_view_frames,
-                        sync_toolbars,
-                    )
+                    project_map_layers(),
+                    (super::ocean_view::sync_ocean_view_frames, sync_toolbars)
                         .run_if(map_inputs_changed),
-                    sync_minimap.run_if(
-                        map_inputs_changed
-                            .or_eager(any_match_filter::<Changed<super::minimap::MiniMap>>),
-                    ),
                 ),
                 // The hover projections consume the current cursor. Animations
                 // see all unit spawns/removals from this frame's projection.
@@ -94,14 +85,6 @@ impl Plugin for StrategicMapPlugin {
                 .run_if(in_state(AppState::StrategicMap)),
         );
     }
-}
-
-// Bevy may evaluate nested conditions even outside the enclosing screen's state.
-fn map_inputs_changed(
-    map: Option<Res<StrategicMapSession>>,
-    session: Option<Res<GameSession>>,
-) -> bool {
-    map.is_some_and(|map| map.is_changed()) || session.is_some_and(|session| session.is_changed())
 }
 
 fn scroll_strategic_map(
@@ -153,8 +136,6 @@ fn strategic_edge_scroll_mask(position: Vec2, dialog_size: Vec2) -> MapEdges {
 }
 
 fn spawn_strategic_map(mut commands: Commands) {
-    commands.init_resource::<StrategicTerrainArt>();
-    commands.init_resource::<StrategicUnitSprites>();
     let root = commands.spawn_scene(generated::mapview_2013()).id();
     commands
         .entity(root)
@@ -187,8 +168,6 @@ fn bind_strategic_map(
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     unit_rows: UnitRowParts,
-    art: Res<StrategicTerrainArt>,
-    mut sprites: ResMut<StrategicUnitSprites>,
 ) {
     bind_native_game_screen_nav(
         &mut commands,
@@ -218,27 +197,10 @@ fn bind_strategic_map(
     commands
         .entity(tree.find(*root, fourcc!("send")))
         .insert(Visibility::Hidden);
-    let land = bind_strategic_base_terrain(
-        &mut commands,
-        *root,
-        &tree,
-        &mut assets,
-        &session,
-        &map,
-        &art,
-        &mut sprites,
-    );
+    let land = bind_map_layers(&mut commands, *root, &tree, &mut assets, &session, &map);
     commands.entity(land).observe(on_strategic_map_click);
     let ocean = bind_ocean_view(&mut commands, &assets, *root, &tree, &session);
     commands.entity(ocean).observe(on_strategic_map_click);
-    bind_minimap(
-        &mut commands,
-        *root,
-        &tree,
-        &mut assets,
-        &session,
-        map.view.detailed_origin(&session.game),
-    );
     bind_toolbars(&mut commands, *root, &tree, &mut assets, &unit_rows);
     bind_game_status_display(&mut commands, &assets, *root, &tree);
     commands
@@ -250,28 +212,19 @@ fn bind_strategic_map(
 
 fn on_end_turn(
     _activate: On<Activate>,
-    mut commands: Commands,
-    mut session: ResMut<GameSession>,
-    mut navigation: TurnNavigation,
+    turn: TurnResponse,
+    preferences: Res<crate::ui::GamePreferences>,
     mut reports: ResMut<crate::ui::BattleReportPresentation>,
 ) {
-    if navigation.is_leaving_screen() {
-        return;
-    }
-    let stop = session
-        .game
-        .finish_player_orders(navigation.preferences.turn_alerts_enabled());
-    match stop {
-        imperialism_core::TurnStop::TurnAlerts(alerts) => {
-            crate::ui::turn_messages::queue_alerts(&mut commands, alerts);
-        }
-        stop => {
-            // Orders were accepted. The next military phase replaces the
-            // report batch, even when the new book has the same page count.
+    turn.answer(|game| {
+        let stop = game.finish_player_orders(preferences.turn_alerts_enabled());
+        // A warning leaves the current reports available. Only accepted
+        // orders begin a new batch, even when the page count stays the same.
+        if !matches!(stop, imperialism_core::TurnStop::TurnAlerts(_)) {
             reports.0.clear();
-            navigation.apply(&mut session.game, stop);
         }
-    }
+        stop
+    });
 }
 
 fn on_ocean_toggle(
@@ -372,6 +325,43 @@ mod tests {
         let after = app.world().resource::<GameSession>().game.clone();
         app.world_mut().trigger(Activate { entity });
         assert_eq!(app.world().resource::<GameSession>().game, after);
+    }
+
+    #[test]
+    fn double_activation_cannot_skip_alerts_before_the_first_dialog_opens() {
+        use crate::ui::{GamePreferences, test_support};
+        use imperialism_core::{GameState, TurnStop};
+
+        let mut parts = test_support::beginning_of_game_parts();
+        parts.turn.economic_turn = 3;
+        parts.turn.turn_flow_status_flags = 0;
+        parts.diplomacy.last_diplomatic_effort_turn = 0;
+        let mut expected = GameState::from_parts(parts);
+        expected.resume_retail_save_on_strategic_map();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_state(AppState::StrategicMap)
+            .init_resource::<GamePreferences>();
+        crate::ui::insert_game_session_world(app.world_mut(), expected.clone());
+        let end = app
+            .world_mut()
+            .spawn(DespawnOnExit(AppState::StrategicMap))
+            .observe(on_end_turn.run_if(no_modal.and_then(no_pending_messages)))
+            .id();
+        app.update();
+        assert!(matches!(
+            expected.finish_player_orders(true),
+            TurnStop::TurnAlerts(_)
+        ));
+        for _ in 0..2 {
+            app.world_mut().trigger(Activate { entity: end });
+        }
+        app.update();
+        assert!(app.world().resource::<GameSession>().game == expected);
+        assert!(app.world().get_entity(end).is_ok());
+        // The message queue takes over the guard after the transition.
+        app.world_mut().trigger(Activate { entity: end });
+        assert!(app.world().resource::<GameSession>().game == expected);
     }
 
     #[test]

@@ -152,7 +152,7 @@ fn commit_town_name(
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,
 ) {
-    if navigation.is_leaving_screen() {
+    if navigation.transition_pending() {
         return;
     }
     let name = normalize_town_name(&field.value().to_string());

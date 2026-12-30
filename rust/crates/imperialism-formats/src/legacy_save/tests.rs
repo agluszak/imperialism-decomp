@@ -523,6 +523,11 @@ fn rejects_bad_map_and_simulation_values_before_resuming_play() {
         list.record_size = 2;
         list.records = vec![vec![0, 0]];
     });
+    check("diplomacy policy", |save| {
+        let list = &mut first_great_power_mut(save).prefix.proposal_queue;
+        list.record_size = 4;
+        list.records = vec![relationship_record(0x135, 1)];
+    });
 }
 
 #[test]
@@ -1107,17 +1112,25 @@ fn relationship_record(value: i16, source: i16) -> Vec<u8> {
 }
 
 #[test]
-fn projects_typed_relationship_queues_in_retail_source_order_without_rng_draws() {
+fn relationship_queues_round_trip_in_stable_source_order_without_rng_draws() {
     let mut save = parse_fixture(RETAIL_FIXTURE);
     let prefix = &mut first_great_power_mut(&mut save).prefix;
-    prefix.turn_event_queue.records = vec![relationship_record(-7, 2), relationship_record(9, 0)];
-    prefix.proposal_queue.records =
-        vec![relationship_record(0x134, 5), relationship_record(0x12d, 1)];
+    prefix.turn_event_queue.records = vec![
+        relationship_record(-7, 2),
+        relationship_record(9, 0),
+        relationship_record(-8, 2),
+    ];
+    prefix.proposal_queue.records = vec![
+        relationship_record(0x134, 5),
+        relationship_record(0x12d, 1),
+        relationship_record(0x12e, 5),
+    ];
     let mut context = game_context();
     context.crt_rand_state = 0x1234_5678;
 
-    let state = save.game_state(context).unwrap();
-    let pending = &state.pending().nations[MajorNationId::new(0)];
+    let (mut parts, report_text) = save.project(context).unwrap();
+    let nation = MajorNationId::new(0);
+    let pending = &mut parts.pending.nations[nation];
     assert_eq!(
         pending.turn_events,
         vec![
@@ -1128,6 +1141,10 @@ fn projects_typed_relationship_queues_in_retail_source_order_without_rng_draws()
             DiplomacyNotice {
                 source: NationId::new(2),
                 code: -7,
+            },
+            DiplomacyNotice {
+                source: NationId::new(2),
+                code: -8,
             },
         ]
     );
@@ -1142,6 +1159,41 @@ fn projects_typed_relationship_queues_in_retail_source_order_without_rng_draws()
                 source: NationId::new(5),
                 policy: DiplomacyPolicy::BuildEmbassy,
             },
+            DiplomacyProposal {
+                source: NationId::new(5),
+                policy: DiplomacyPolicy::Alliance,
+            },
+        ]
+    );
+    // Exercise the writer's ordering independently of the loader.
+    pending.turn_events.rotate_left(1);
+    pending.proposals.rotate_left(1);
+    let state = GameState::from_parts(parts);
+    let written = LegacySaveV62::from_game_state(
+        &state,
+        save.map_view_origin(),
+        &save.city_window_layout(),
+        &report_text,
+        &save.help,
+        SavedSettings::default(),
+        &save.header.save_label,
+    );
+    let encoded = parse_fixture(&written.to_bytes());
+    let prefix = &encoded.major_nations[&nation].great_power().prefix;
+    assert_eq!(
+        prefix.turn_event_queue.records,
+        [
+            relationship_record(9, 0),
+            relationship_record(-7, 2),
+            relationship_record(-8, 2)
+        ]
+    );
+    assert_eq!(
+        prefix.proposal_queue.records,
+        [
+            relationship_record(0x12d, 1),
+            relationship_record(0x134, 5),
+            relationship_record(0x12e, 5)
         ]
     );
     assert_eq!(state.rng().crt_rand.state(), 0x1234_5678);
