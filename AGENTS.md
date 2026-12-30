@@ -6,6 +6,14 @@
 Retail `Imperialism.exe`, its observable behavior and its data, file and network formats are ground
 truth. Follow the nearest scoped `AGENTS.md` and run commands from that subproject.
 
+## Codex Cloud
+
+In Codex Cloud, run `bash .codex/cloud/setup.sh` from the repository root once per session
+before the first MSVC build, Wine or GDB run, or live C++/Rust parity test. This is the cloud
+replacement for `just docker-build`. Run `source /workspace/.imperialism/activate` in each
+new shell before using the tools. See [cloud setup](.codex/cloud/README.md) for prerequisites
+and verification.
+
 ## Rules
 
 - Implement the smallest clear solution that reproduces retail behavior. Connect it to the
