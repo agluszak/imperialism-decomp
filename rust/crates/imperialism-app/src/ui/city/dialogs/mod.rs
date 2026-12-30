@@ -17,6 +17,38 @@ pub(in crate::ui::city) use shipyard::*;
 pub(in crate::ui::city) use training_armory::*;
 pub(in crate::ui::city) use university::*;
 
+// TIndustryView and TTradeSchoolView share the same 9pt input indicator.
+fn bind_input_marker(commands: &mut Commands, assets: &RetailUiAssets, control: Entity) -> Entity {
+    let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(9, 0));
+    commands.entity(control).insert((
+        Text::new("X"),
+        font,
+        layout,
+        height,
+        TextColor(assets.palette_color(0xcb)),
+        Pickable::IGNORE,
+    ));
+    control
+}
+
+fn bind_recruitment_labels(
+    commands: &mut Commands,
+    assets: &RetailUiAssets,
+    root: Entity,
+    tree: &RetailTree,
+    group: u16,
+    title_index: u16,
+) {
+    for (tag, index) in [fourcc!("titl"), fourcc!("fix0"), fourcc!("fix1")]
+        .into_iter()
+        .zip(title_index..)
+    {
+        commands
+            .entity(tree.find(root, tag))
+            .insert(Text::new(assets.ui_string(group, index)));
+    }
+}
+
 /// Numeric overlays drawn at recovered baselines over the dialog artwork.
 /// Keep the text entities attached to the dialog for its whole lifetime.
 fn detail_label(

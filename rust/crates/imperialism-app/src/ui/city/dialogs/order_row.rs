@@ -12,6 +12,7 @@ use bevy::ui_widgets::Activate;
 #[derive(Component)]
 pub(in crate::ui::city) struct OrderBar {
     order: CityOrderId,
+    geometry: AmountBarGeometry,
     quantity: Entity,
 }
 
@@ -23,30 +24,32 @@ impl OrderBar {
             _ => 1,
         }
     }
-
-    fn geometry(&self, city: &CityState, maximum: i16) -> AmountBarGeometry {
-        let range = match self.order {
-            CityOrderId::Item(item) => city.production_orders[item.facility()],
-            CityOrderId::FoodProcessing | CityOrderId::TransportCapacity => {
-                let labor = city.population.production_labor();
-                ((labor.high * 2 + labor.medium) * 2 + city.population.extra() + labor.low) / 2
-            }
-            _ => maximum,
-        };
-        production_amount_bar_geometry(range)
-    }
 }
 
 pub(in crate::ui::city) fn bind_order_bar(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
+    session: &GameSession,
     order: CityOrderId,
     tag: FourCc,
 ) {
+    // TRailAmtBar::DoPostCreate captures auxValueA when the dialog opens.
+    // UpdateMax moves the limit marker without rescaling clicks or the fill.
+    let nation = session.active_major_nation();
+    let city = &session.game.nations().major(nation).city;
+    let range = match order {
+        CityOrderId::Item(item) => city.production_orders[item.facility()],
+        CityOrderId::FoodProcessing | CityOrderId::TransportCapacity => {
+            let labor = city.population.production_labor();
+            ((labor.high * 2 + labor.medium) * 2 + city.population.extra() + labor.low) / 2
+        }
+        _ => session.game.city_order_limit(nation, order).maximum,
+    };
     let row = tree.find(root, tag);
     let bar = OrderBar {
         order,
+        geometry: production_amount_bar_geometry(range),
         quantity: tree.find(row, fourcc!("move")),
     };
     let step = bar.step();
@@ -77,8 +80,7 @@ fn on_order_bar_click(
     let nation = session.active_major_nation();
     let game = &session.game;
     let previous = game.city_order_quantity(nation, bar.order);
-    let maximum = game.city_order_limit(nation, bar.order).maximum;
-    let geometry = bar.geometry(&game.nations().major(nation).city, maximum);
+    let geometry = bar.geometry;
     let x = amount_bar_x_from_normalized(geometry, position.x);
     let value = amount_bar_click_value(geometry, x, previous);
     let quantity = quantize_amount_bar_value(value, bar.step());
@@ -95,14 +97,13 @@ pub(in crate::ui::city) fn render_order_bars(
 ) {
     let nation = session.active_major_nation();
     let game = &session.game;
-    let city = &game.nations().major(nation).city;
     for (bar, parts, node) in &bars {
         if !session.is_changed() && !bar.is_added() {
             continue;
         }
         let value = game.city_order_quantity(nation, bar.order);
         let maximum = game.city_order_limit(nation, bar.order).maximum;
-        let geometry = bar.geometry(city, maximum);
+        let geometry = bar.geometry;
         children
             .get_mut(parts.fill)
             .expect("amount bar fill")
@@ -301,9 +302,12 @@ mod tests {
         let [fill, limit] =
             std::array::from_fn(|_| world.spawn((Node::default(), ChildOf(bar))).id());
         world.entity_mut(bar).insert(AmountBarParts { fill, limit });
-        app.add_systems(Startup, move |mut commands: Commands, tree: RetailTree| {
-            bind_order_bar(&mut commands, root, &tree, ORDER, fourcc!("lumb"));
-        });
+        app.add_systems(
+            Startup,
+            move |mut commands: Commands, tree: RetailTree, session: Res<GameSession>| {
+                bind_order_bar(&mut commands, root, &tree, &session, ORDER, fourcc!("lumb"));
+            },
+        );
         app.update();
         let bound = app.world().get::<OrderBar>(bar).unwrap();
         assert_eq!(bound.order, ORDER);
