@@ -54,17 +54,27 @@ pub(super) struct EnabledControls<'w, 's> {
     controls: Query<
         'w,
         's,
-        (&'static Visibility, &'static InheritedVisibility),
-        Without<InteractionDisabled>,
+        &'static InheritedVisibility,
+        (With<Visibility>, Without<InteractionDisabled>),
     >,
+    visibility: Query<'w, 's, (&'static Visibility, Option<&'static ChildOf>)>,
 }
 
 impl EnabledControls<'_, '_> {
-    pub(super) fn contains(&self, entity: Entity) -> bool {
-        // A control can be hidden locally since the last propagation pass.
-        self.controls
-            .get(entity)
-            .is_ok_and(|(local, inherited)| *local != Visibility::Hidden && inherited.get())
+    pub(super) fn contains(&self, mut entity: Entity) -> bool {
+        if !self.controls.get(entity).is_ok_and(|visible| visible.get()) {
+            return false;
+        }
+        // PostUpdate may not have propagated a newly hidden row yet. Follow
+        // inheritance only as far as Bevy does: explicit Visible starts a new branch.
+        while let Ok((visibility, parent)) = self.visibility.get(entity) {
+            match (visibility, parent) {
+                (Visibility::Hidden, _) => return false,
+                (Visibility::Inherited, Some(parent)) => entity = parent.parent(),
+                _ => return true,
+            }
+        }
+        true
     }
 }
 
