@@ -22,42 +22,26 @@ const EMPTY_OTHER_WIDTH: i32 = 0x5a;
 const LABEL_NUDGE_LIMIT: i32 = 0x14;
 const NATION_SLOT_COUNT: usize = NationId::COUNT as usize;
 
-/// One hit region per tile. The same geometry drives drawing and picking,
-/// including clipped tiles along the right edge of odd rows.
-pub(super) struct DiplomacyMapGeometry {
-    owners: Box<[Option<NationId>]>,
+/// Shared by the painter and live hit testing, including clipped odd rows.
+pub(super) fn tile_at_pixel(x: i32, y: i32) -> Option<TileId> {
+    if !(0..DIPLOMACY_MAP_WIDTH).contains(&x) || !(0..DIPLOMACY_MAP_HEIGHT).contains(&y) {
+        return None;
+    }
+    let row = y / DIPLOMACY_TILE_SCALE;
+    let x = x - (row & 1) * DIPLOMACY_ODD_ROW_OFFSET;
+    if x < 0 {
+        return None;
+    }
+    MapGeometry::new(MapTopology::Bounded).tile(row as u16, (x / DIPLOMACY_TILE_SCALE) as u16)
 }
 
-impl DiplomacyMapGeometry {
-    pub(super) fn new(owner_at: impl Fn(TileId) -> Option<NationId>) -> Self {
-        Self {
-            owners: TileId::all().map(owner_at).collect(),
-        }
-    }
-
-    pub(super) fn matches(&self, owner_at: impl Fn(TileId) -> Option<NationId>) -> bool {
-        self.owners.iter().copied().eq(TileId::all().map(owner_at))
-    }
-
-    pub fn nation_at_pixel(&self, x: i32, y: i32) -> Option<NationId> {
-        if !(0..DIPLOMACY_MAP_WIDTH).contains(&x) || !(0..DIPLOMACY_MAP_HEIGHT).contains(&y) {
-            return None;
-        }
-        let row = y / DIPLOMACY_TILE_SCALE;
-        let x = x - (row & 1) * DIPLOMACY_ODD_ROW_OFFSET;
-        if x < 0 {
-            return None;
-        }
-        let tile = MapGeometry::new(MapTopology::Bounded)
-            .tile(row as u16, (x / DIPLOMACY_TILE_SCALE) as u16)?;
-        self.owners[usize::from(tile.get())]
-    }
-
-    pub fn nation_at_normalized(&self, normalized: Vec2) -> Option<NationId> {
-        let x = ((normalized.x + 0.5) * DIPLOMACY_MAP_WIDTH as f32).floor() as i32;
-        let y = ((normalized.y + 0.5) * DIPLOMACY_MAP_HEIGHT as f32).floor() as i32;
-        self.nation_at_pixel(x, y)
-    }
+/// A click can follow a border change before the next image update.
+pub(super) fn nation_at_normalized(game: &GameState, normalized: Vec2) -> Option<NationId> {
+    let x = ((normalized.x + 0.5) * DIPLOMACY_MAP_WIDTH as f32).floor() as i32;
+    let y = ((normalized.y + 0.5) * DIPLOMACY_MAP_HEIGHT as f32).floor() as i32;
+    let tile = tile_at_pixel(x, y)?;
+    let owner = game.map()[tile].owner_nation?.nation()?;
+    game.nations().common(owner).map(|_| owner)
 }
 
 pub fn diplomacy_tile_pixel(row: u16, column: u16) -> IVec2 {
@@ -74,55 +58,11 @@ fn diplomacy_label_anchor(row: u16, column: u16) -> IVec2 {
     )
 }
 
-/// A nation-name label placed on the diplomacy map by the recovered collision
-/// layout. `rect` is the label's absolute position/size in map pixels.
-#[derive(Clone, Copy, Debug)]
-pub struct PlacedDiplomacyLabel {
-    pub nation: NationId,
-    pub rect: IRect,
-}
-
-/// Recovered `TDiplomacyMapView::DrawNames` collision layout. Keeps the retail
-/// 23-entry width/x/y tables internally (indexed by `NationId`) and returns each
-/// country's placement; callers hand in semantic identities, never row/column
-/// DTOs.
-fn layout_diplomacy_labels(
-    labels: impl IntoIterator<Item = (NationId, TileId)>,
-    geometry: MapGeometry,
-    widths: &NationTable<i32>,
-) -> Vec<PlacedDiplomacyLabel> {
-    let mut xs = NationTable::default();
-    let mut ys = NationTable::default();
-    let mut placed_widths = NationTable::default();
-    let mut placed = Vec::new();
-    let mut labels = labels.into_iter().collect::<Vec<_>>();
-    labels.sort_by_key(|(nation, _)| nation.get());
-    for (nation, tile) in labels {
-        let (row, column) = geometry.row_column(tile);
-        let width = widths[nation];
-        // Retail writes this slot immediately before laying it out. Future
-        // slots intentionally remain zero (and use the special 0x5a width in
-        // collision checks).
-        placed_widths[nation] = width;
-        let anchor = diplomacy_label_anchor(row, column);
-        let x = anchor.x - width / 2;
-        let y = resolve_label_y(x, anchor.y, width, &placed_widths, &xs, &ys);
-        xs[nation] = x;
-        ys[nation] = y;
-        let rect = clamp_rect_preserving_size(
-            IRect::new(x, y, x + width, y + LABEL_HEIGHT),
-            IRect::new(0, 0, DIPLOMACY_MAP_WIDTH, DIPLOMACY_MAP_HEIGHT),
-        );
-        placed.push(PlacedDiplomacyLabel { nation, rect });
-    }
-    placed
-}
-
 /// Labels keep their original width until Bevy has measured every name.
 #[derive(Component)]
-pub struct DiplomacyNationLabel {
+pub(super) struct DiplomacyNationLabel {
     nation: NationId,
-    anchor: TileId,
+    anchor: IVec2,
 }
 
 /// TDiplomacyMapView::DrawNames and ResolveUiThemeColor. Colonies use the
@@ -186,7 +126,10 @@ pub fn spawn_diplomacy_nation_labels(
                 color: assets.palette_color(shadow),
             },
             Pickable::IGNORE,
-            DiplomacyNationLabel { nation, anchor },
+            DiplomacyNationLabel {
+                nation,
+                anchor: point,
+            },
             ChildOf(map),
         ));
     }
@@ -202,24 +145,33 @@ pub fn layout_diplomacy_nation_label_entities(
     if labels.is_empty() {
         return;
     }
-    let mut widths = NationTable::default();
-    let mut entities = NationTable::default();
+    let mut measured = NationTable::default();
     for (entity, label, computed) in &labels {
         let width = computed.size.x.round() as i32;
         if width <= 0 {
             return;
         }
-        widths[label.nation] = width;
-        entities[label.nation] = Some(entity);
+        measured[label.nation] = Some((entity, label.anchor, width));
     }
-    let items = labels
-        .iter()
-        .map(|(_, label, _)| (label.nation, label.anchor));
-    let geometry = MapGeometry::new(MapTopology::Bounded);
-    for label in layout_diplomacy_labels(items, geometry, &widths) {
-        let entity = entities[label.nation].expect("measured label");
+
+    // DrawNames visits nation slots in order, regardless of Bevy's query order.
+    // Collisions use the original bounds, even if the final node is clamped.
+    let mut bounds = NationTable::<IRect>::default();
+    for nation in NationId::all() {
+        let Some((entity, anchor, width)) = measured[nation] else {
+            continue;
+        };
+        // Retail writes the width before resolving y. Unvisited slots still
+        // use the empty width at (0, 0), including missing nations.
+        bounds[nation].max.x = width;
+        let x = anchor.x - width / 2;
+        let y = resolve_label_y(x, anchor.y, width, &bounds);
+        bounds[nation] = IRect::new(x, y, x + width, y + LABEL_HEIGHT);
+        let rect = clamp_rect_preserving_size(
+            bounds[nation],
+            IRect::new(0, 0, DIPLOMACY_MAP_WIDTH, DIPLOMACY_MAP_HEIGHT),
+        );
         let mut node = nodes.get_mut(entity).expect("bound label node");
-        let rect = label.rect;
         node.left = px(rect.min.x);
         node.top = px(rect.min.y);
         node.width = px(rect.width());
@@ -240,66 +192,64 @@ pub(super) fn diplomacy_map_owners(game: &GameState) -> impl Fn(TileId) -> Optio
     }
 }
 
-pub fn compose_diplomacy_map(
-    owner_at: impl Fn(TileId) -> Option<NationId>,
-    fill: impl Fn(NationId) -> u8,
-    selected: Option<NationId>,
-) -> (IndexedPicture, DiplomacyMapGeometry) {
-    let geometry = DiplomacyMapGeometry::new(owner_at);
-    let picture = geometry.paint(fill, selected);
-    (picture, geometry)
+/// The projected tile color and whether to outline it. Equal colors from
+/// different countries are indistinguishable unless one of them is framed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TileInk {
+    Empty,
+    Fill(u8),
+    Framed(u8),
 }
 
-impl DiplomacyMapGeometry {
-    pub(super) fn paint(
-        &self,
-        fill: impl Fn(NationId) -> u8,
-        selected: Option<NationId>,
-    ) -> IndexedPicture {
-        let mut picture = indexed_picture(DIPLOMACY_MAP_WIDTH, DIPLOMACY_MAP_HEIGHT, OFF_MAP);
-        let map = MapGeometry::new(MapTopology::Bounded);
-        for (tile, &owner) in TileId::all().zip(&self.owners) {
-            let Some(nation) = owner else { continue };
-            let (row, column) = map.row_column(tile);
-            let origin = diplomacy_tile_pixel(row, column);
-            let bounds = IRect::from_corners(origin, origin + IVec2::splat(DIPLOMACY_TILE_SCALE));
-            picture.fill_rect(bounds, fill(nation));
-            if selected != Some(nation) {
-                continue;
-            }
-            // Only selected tiles need the one-pixel inner outline.
+pub(super) fn compose_diplomacy_map(ink: impl Fn(TileId) -> TileInk) -> IndexedPicture {
+    let mut picture = indexed_picture(DIPLOMACY_MAP_WIDTH, DIPLOMACY_MAP_HEIGHT, OFF_MAP);
+    let map = MapGeometry::new(MapTopology::Bounded);
+    for tile in TileId::all() {
+        let color = ink(tile);
+        let (TileInk::Fill(index) | TileInk::Framed(index)) = color else {
+            continue;
+        };
+        let (row, column) = map.row_column(tile);
+        let origin = diplomacy_tile_pixel(row, column);
+        let bounds = IRect::from_corners(origin, origin + IVec2::splat(DIPLOMACY_TILE_SCALE));
+        picture.fill_rect(bounds, index);
+        if matches!(color, TileInk::Framed(_)) {
             for y in bounds.min.y..bounds.max.y {
                 for x in bounds.min.x..bounds.max.x.min(DIPLOMACY_MAP_WIDTH) {
-                    if [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
-                        .into_iter()
-                        .any(|(nx, ny)| self.nation_at_pixel(nx, ny) != selected)
-                    {
+                    if is_edge(x, y, |id| matches!(ink(id), TileInk::Framed(_))) {
                         picture.put(IVec2::new(x, y), SELECTION_OUTLINE);
                     }
                 }
             }
         }
-        picture
     }
+    picture
+}
+
+pub(super) fn is_edge(x: i32, y: i32, inside: impl Fn(TileId) -> bool) -> bool {
+    [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+        .into_iter()
+        .any(|(nx, ny)| !tile_at_pixel(nx, ny).is_some_and(&inside))
 }
 
 fn resolve_label_y(
     label_x: i32,
     mut label_y: i32,
     text_width: i32,
-    widths: &NationTable<i32>,
-    xs: &NationTable<i32>,
-    ys: &NationTable<i32>,
+    bounds: &NationTable<IRect>,
 ) -> i32 {
     let mut attempts = 0;
     let mut placed_slot = 0_u8;
     while usize::from(placed_slot) < NATION_SLOT_COUNT {
-        let mut other_width = widths[NationId::new(placed_slot)];
-        if other_width == 0 {
-            other_width = EMPTY_OTHER_WIDTH;
-        }
-        let other_y = ys[NationId::new(placed_slot)];
-        let other_x = xs[NationId::new(placed_slot)];
+        let other = bounds[NationId::new(placed_slot)];
+        let other_width = match other.width() {
+            0 => EMPTY_OTHER_WIDTH,
+            width => width,
+        };
+        let IVec2 {
+            x: other_x,
+            y: other_y,
+        } = other.min;
         if label_y >= other_y
             && label_y <= other_y + 10
             && label_x >= other_x
@@ -376,25 +326,29 @@ mod tests {
             parts.map[tile].owner_nation = Some(TileOwnerTag::from_nation(owner));
         }
         let game = GameState::from_parts(parts);
-        let (picture, geometry) =
-            compose_diplomacy_map(diplomacy_map_owners(&game), |_| 0x16, Some(eliminated));
+        let owners = diplomacy_map_owners(&game);
+        let picture = compose_diplomacy_map(|tile| {
+            owners(tile).map_or(TileInk::Empty, |_| TileInk::Fill(0x16))
+        });
+        let hit = |x: f32| {
+            nation_at_normalized(&game, Vec2::new(x / DIPLOMACY_MAP_WIDTH as f32 - 0.5, -0.5))
+        };
         assert_eq!(picture.pixels[0], OFF_MAP);
-        assert_eq!(geometry.nation_at_pixel(0, 0), None);
-        assert_eq!(geometry.nation_at_pixel(5, 0), Some(survivor.nation()));
-        assert_eq!(geometry.nation_at_pixel(10, 0), Some(minor.nation()));
+        assert_eq!(hit(0.5), None);
+        assert_eq!(hit(5.5), Some(survivor.nation()));
+        assert_eq!(hit(10.5), Some(minor.nation()));
     }
 
     #[test]
     fn compose_fills_owned_tiles_and_hit_tests_the_odd_row_offset() {
-        let owner = NationId::new(0);
-        let (picture, geometry) = compose_diplomacy_map(
-            |tile| {
-                let (row, column) = MapGeometry::new(MapTopology::Bounded).row_column(tile);
-                (row == 1 && column == 2).then_some(owner)
-            },
-            |_| 0x16,
-            None,
-        );
+        let owned = MapGeometry::new(MapTopology::Bounded).tile(1, 2).unwrap();
+        let picture = compose_diplomacy_map(|tile| {
+            if tile == owned {
+                TileInk::Fill(0x16)
+            } else {
+                TileInk::Empty
+            }
+        });
         assert_eq!(picture.width, DIPLOMACY_MAP_WIDTH as u32);
         assert_eq!(picture.height, DIPLOMACY_MAP_HEIGHT as u32);
         let origin = diplomacy_tile_pixel(1, 2);
@@ -402,14 +356,13 @@ mod tests {
             picture.pixels[(origin.y * DIPLOMACY_MAP_WIDTH + origin.x) as usize],
             0x16
         );
-        assert_eq!(geometry.nation_at_pixel(origin.x, origin.y), Some(owner));
-        assert_eq!(geometry.nation_at_pixel(10, 5), None);
+        assert_eq!(tile_at_pixel(origin.x, origin.y), Some(owned));
+        assert_ne!(tile_at_pixel(10, 5), Some(owned));
     }
 
     #[test]
     fn hit_testing_and_repainting_match_the_clipped_tile_rectangles() {
         let owner = |tile: TileId| NationId::try_new((tile.get() % 24) as u8);
-        let geometry = DiplomacyMapGeometry::new(owner);
         let mut expected = indexed_picture(DIPLOMACY_MAP_WIDTH, DIPLOMACY_MAP_HEIGHT, u8::MAX);
         for tile in TileId::all() {
             let (row, column) = MapGeometry::new(MapTopology::Bounded).row_column(tile);
@@ -420,36 +373,35 @@ mod tests {
                 nation.get(),
             );
         }
-        let painted = geometry.paint(|nation| 0x40 + nation.get(), None);
+        let painted = compose_diplomacy_map(|tile| {
+            owner(tile).map_or(TileInk::Empty, |nation| TileInk::Fill(0x40 + nation.get()))
+        });
         for y in 0..DIPLOMACY_MAP_HEIGHT {
             for x in 0..DIPLOMACY_MAP_WIDTH {
                 let i = (y * DIPLOMACY_MAP_WIDTH + x) as usize;
                 let nation = NationId::try_new(expected.pixels[i]);
-                assert_eq!(geometry.nation_at_pixel(x, y), nation);
+                assert_eq!(tile_at_pixel(x, y).and_then(owner), nation);
                 assert_eq!(
                     painted.pixels[i],
                     nation.map_or(OFF_MAP, |n| 0x40 + n.get())
                 );
             }
         }
-        assert_eq!(geometry.nation_at_pixel(DIPLOMACY_MAP_WIDTH, 5), None);
-        assert!(geometry.matches(owner));
-        assert!(!geometry.matches(|_| None));
+        assert_eq!(tile_at_pixel(DIPLOMACY_MAP_WIDTH, 5), None);
     }
 
     #[test]
     fn selected_nation_gets_a_one_pixel_outline() {
-        let owner = NationId::new(3);
-        let (picture, geometry) = compose_diplomacy_map(
-            |tile| {
-                let (row, column) = MapGeometry::new(MapTopology::Bounded).row_column(tile);
-                (row == 4 && column == 4).then_some(owner)
-            },
-            |_| 0x24,
-            Some(owner),
-        );
+        let owned = MapGeometry::new(MapTopology::Bounded).tile(4, 4).unwrap();
+        let picture = compose_diplomacy_map(|tile| {
+            if tile == owned {
+                TileInk::Framed(0x24)
+            } else {
+                TileInk::Empty
+            }
+        });
         let origin = diplomacy_tile_pixel(4, 4);
-        assert_eq!(geometry.nation_at_pixel(origin.x, origin.y), Some(owner));
+        assert_eq!(tile_at_pixel(origin.x, origin.y), Some(owned));
         assert_eq!(
             picture.pixels[(origin.y * DIPLOMACY_MAP_WIDTH + origin.x) as usize],
             SELECTION_OUTLINE
@@ -484,19 +436,38 @@ mod tests {
     }
 
     #[test]
-    fn overlapping_labels_slide_until_they_clear() {
-        let geometry = MapGeometry::new(MapTopology::Bounded);
-        let nation = NationId::new(0);
-        let other = NationId::new(1);
-        let tile = geometry.tile(10, 10).expect("test tile in bounds");
-        let labels = [(nation, tile), (other, tile)];
-        let mut widths = NationTable::default();
-        widths[nation] = 6;
-        widths[other] = 5;
-        let placed = layout_diplomacy_labels(labels, geometry, &widths);
-        assert_eq!(placed.len(), 2);
-        assert_ne!(placed[0].rect.min.y, placed[1].rect.min.y);
-        assert_eq!(placed[0].nation, nation);
-        assert_eq!(placed[1].nation, other);
+    fn labels_wait_for_measurement_and_resolve_overlap_in_nation_order() {
+        let mut app = App::new();
+        app.add_systems(Update, layout_diplomacy_nation_label_entities);
+        let mut label = |id, width| {
+            app.world_mut()
+                .spawn((
+                    Node::default(),
+                    ComputedNode {
+                        size: Vec2::new(width, 12.0),
+                        ..default()
+                    },
+                    DiplomacyNationLabel {
+                        nation: NationId::new(id),
+                        anchor: diplomacy_label_anchor(10, 10),
+                    },
+                ))
+                .id()
+        };
+        let second = label(1, 5.0);
+        let first = label(0, 0.0);
+        app.update();
+        assert!(app.world().get::<DiplomacyNationLabel>(second).is_some());
+        app.world_mut()
+            .get_mut::<ComputedNode>(first)
+            .unwrap()
+            .size
+            .x = 6.0;
+        app.update();
+        for (entity, x, y) in [(first, 47, 44), (second, 48, 55)] {
+            let node = app.world().get::<Node>(entity).unwrap();
+            assert_eq!((node.left, node.top), (px(x), px(y)));
+            assert!(app.world().get::<DiplomacyNationLabel>(entity).is_none());
+        }
     }
 }

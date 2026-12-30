@@ -1,15 +1,16 @@
 //! Council of Governors country textures and vote markers in retail draw order.
 
 use super::diplomacy_map::{
-    DIPLOMACY_MAP_HEIGHT, DIPLOMACY_MAP_WIDTH, compose_diplomacy_map, diplomacy_map_owners,
-    diplomacy_tile_pixel, spawn_diplomacy_nation_labels,
+    DIPLOMACY_MAP_HEIGHT, DIPLOMACY_MAP_WIDTH, DIPLOMACY_TILE_SCALE, diplomacy_map_owners,
+    diplomacy_tile_pixel, is_edge, spawn_diplomacy_nation_labels,
 };
 use super::retail::RetailUiAssets;
 use super::retail_palette::view_mgr_color;
 use super::retail_raster::{IndexedRasterExt, indexed_picture};
 use bevy::prelude::*;
 use imperialism_core::{
-    GameState, MajorNationId, MajorNationTable, NationId, NationTable, ProvinceId, TileId,
+    GameState, MajorNationId, MajorNationTable, MapGeometry, MapTopology, NationId, NationTable,
+    ProvinceId, TileId,
 };
 use imperialism_formats::{IndexedPicture, PictureId};
 
@@ -135,44 +136,44 @@ fn country_picture(
     active: NationId,
     load: impl Fn(PictureId) -> IndexedPicture,
 ) -> (IndexedPicture, NationTable<Option<IVec2>>) {
-    let (mut picture, geometry) =
-        compose_diplomacy_map(owner, |_| view_mgr_color(0x3f), Some(active));
+    let mut picture = indexed_picture(DIPLOMACY_MAP_WIDTH, DIPLOMACY_MAP_HEIGHT, TRANSPARENT);
+    let map = MapGeometry::new(MapTopology::Bounded);
+    let owned_tiles = || {
+        TileId::all().filter_map(|tile| {
+            let country = owner(tile)?;
+            let (row, column) = map.row_column(tile);
+            Some((country, diplomacy_tile_pixel(row, column)))
+        })
+    };
     let mut origins = NationTable::<Option<IVec2>>::default();
-    for y in 0..DIPLOMACY_MAP_HEIGHT {
-        for x in 0..DIPLOMACY_MAP_WIDTH {
-            if let Some(country) = geometry.nation_at_pixel(x, y) {
-                let point = IVec2::new(x, y);
-                origins[country] = Some(origins[country].map_or(point, |min| min.min(point)));
-            }
-        }
+    for (country, point) in owned_tiles() {
+        origins[country] = Some(origins[country].map_or(point, |min| min.min(point)));
     }
 
     let majors =
         MajorNationTable::from_fn(|nation| load(PictureId::new(600 + i16::from(nation.get()))));
     let minor = load(PictureId::new(699));
-    for y in 0..DIPLOMACY_MAP_HEIGHT {
-        for x in 0..DIPLOMACY_MAP_WIDTH {
-            let Some(country) = geometry.nation_at_pixel(x, y) else {
-                continue;
-            };
-            // BuildOverlayHitMask leaves a one-pixel inner outline. The existing
-            // diplomacy raster already frames the active nation in white.
-            if [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
-                .into_iter()
-                .any(|(x, y)| geometry.nation_at_pixel(x, y) != Some(country))
-            {
-                continue;
+    for (country, origin) in owned_tiles() {
+        let texture = MajorNationId::from_nation(country).map_or(&minor, |id| &majors[id]);
+        let start = origins[country].expect("nonempty country mask");
+        let border = if country == active {
+            WHITE
+        } else {
+            view_mgr_color(0x3f)
+        };
+        for y in origin.y..origin.y + DIPLOMACY_TILE_SCALE {
+            for x in origin.x..(origin.x + DIPLOMACY_TILE_SCALE).min(DIPLOMACY_MAP_WIDTH) {
+                let point = IVec2::new(x, y);
+                let color = if is_edge(x, y, |tile| owner(tile) == Some(country)) {
+                    border
+                } else {
+                    // FillRegionWithPict reads a bottom-up DIB from the bounding box origin.
+                    let offset = point - start;
+                    let row = texture.height as usize - 1 - offset.y as usize;
+                    texture.pixels[row * texture.width as usize + offset.x as usize]
+                };
+                picture.put(point, color);
             }
-            let texture = MajorNationId::from_nation(country).map_or(&minor, |id| &majors[id]);
-            // FillRegionWithPict starts at the country's bounding box and reads
-            // the bottom-up DIB from byte zero. IndexedPicture is top-down.
-            let point = IVec2::new(x, y);
-            let offset = point - origins[country].expect("nonempty country mask");
-            let row = texture.height as usize - 1 - offset.y as usize;
-            picture.put(
-                point,
-                texture.pixels[row * texture.width as usize + offset.x as usize],
-            );
         }
     }
     (picture, origins)

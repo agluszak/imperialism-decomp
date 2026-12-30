@@ -1,5 +1,6 @@
 //! Post-combat `TBattleReportView` / `TBattleDetailBook`.
 
+use super::diplomacy_map::{TileInk, compose_diplomacy_map};
 use super::generated;
 use super::retail::RetailTree;
 use super::retail_raster::IndexedRasterExt;
@@ -310,13 +311,12 @@ fn spawn_battle_report_map(
         state,
         NationId::all(),
     );
-    let owner_at = |tile: TileId| {
+    let picture = compose_diplomacy_map(|tile| {
         state.map()[tile]
             .owner_nation
             .and_then(TileOwnerTag::nation)
-    };
-    let (picture, _) =
-        super::diplomacy_map::compose_diplomacy_map(owner_at, nation_owner_palette, None);
+            .map_or(TileInk::Empty, |id| TileInk::Fill(nation_owner_palette(id)))
+    });
     let image = picture.to_keyed_image(assets.default_dib_palette(), 0x10);
     commands
         .entity(map_entity)
