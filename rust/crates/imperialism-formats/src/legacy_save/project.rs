@@ -967,10 +967,21 @@ impl LegacySaveV62 {
                     );
                 }
             }
-            pending.nations[major_id].turn_events =
-                diplomacy_notices(&great_power.prefix.turn_event_queue)?;
-            pending.nations[major_id].proposals =
-                diplomacy_proposals(&great_power.prefix.proposal_queue)?;
+            pending.nations[major_id].turn_events = relationship_records(
+                &great_power.prefix.turn_event_queue,
+                |code, source| Ok(DiplomacyNotice { source, code }),
+                |notice| notice.source,
+            )?;
+            pending.nations[major_id].proposals = relationship_records(
+                &great_power.prefix.proposal_queue,
+                |code, source| {
+                    Ok(DiplomacyProposal {
+                        source,
+                        policy: diplomacy_policy_from_retail(code)?,
+                    })
+                },
+                |proposal| proposal.source,
+            )?;
             majors.insert(major_id, major);
         }
         for (&minor_id, nation) in &self.minor_nations {
@@ -1051,26 +1062,11 @@ impl LegacySaveV62 {
     }
 }
 
-fn diplomacy_notices(list: &LegacyFixedRecordList) -> LoadResult<Vec<DiplomacyNotice>> {
-    Ok(relationship_records(list)?
-        .into_iter()
-        .map(|(code, source)| DiplomacyNotice { source, code })
-        .collect())
-}
-
-fn diplomacy_proposals(list: &LegacyFixedRecordList) -> LoadResult<Vec<DiplomacyProposal>> {
-    relationship_records(list)?
-        .into_iter()
-        .map(|(entry, source)| {
-            Ok(DiplomacyProposal {
-                source,
-                policy: diplomacy_policy_from_retail(entry)?,
-            })
-        })
-        .collect()
-}
-
-fn relationship_records(list: &LegacyFixedRecordList) -> LoadResult<Vec<(i16, NationId)>> {
+fn relationship_records<T>(
+    list: &LegacyFixedRecordList,
+    decode: impl Fn(i16, NationId) -> LoadResult<T>,
+    source_key: impl Fn(&T) -> NationId,
+) -> LoadResult<Vec<T>> {
     let mut records = list
         .records
         .iter()
@@ -1080,10 +1076,10 @@ fn relationship_records(list: &LegacyFixedRecordList) -> LoadResult<Vec<(i16, Na
             }
             let value = i16::from_le_bytes([record[0], record[1]]);
             let source = nation_id_from_retail_i16(i16::from_le_bytes([record[2], record[3]]))?;
-            Ok((value, source))
+            decode(value, source)
         })
         .collect::<LoadResult<Vec<_>>>()?;
-    records.sort_by_key(|(_, source)| *source);
+    records.sort_by_key(source_key);
     Ok(records)
 }
 
@@ -1487,17 +1483,7 @@ fn diplomacy_policies_from_retail_entries(
 }
 
 fn diplomacy_policy_from_retail(entry: i16) -> LoadResult<DiplomacyPolicy> {
-    Ok(match entry {
-        0x12d => DiplomacyPolicy::JoinEmpire,
-        0x12e => DiplomacyPolicy::Alliance,
-        0x12f => DiplomacyPolicy::NonAggressionPact,
-        0x130 => DiplomacyPolicy::PeaceTreaty,
-        0x131 => DiplomacyPolicy::DeclareWar,
-        0x132 => DiplomacyPolicy::JoinEmpireWithWarEntanglements,
-        0x133 => DiplomacyPolicy::BuildConsulate,
-        0x134 => DiplomacyPolicy::BuildEmbassy,
-        _ => return Err(InvalidRecord("diplomacy policy")),
-    })
+    DiplomacyPolicy::try_from_retail(entry).ok_or(InvalidRecord("diplomacy policy"))
 }
 
 fn owned_region_id_from_retail(value: i32) -> LoadResult<ProvinceId> {

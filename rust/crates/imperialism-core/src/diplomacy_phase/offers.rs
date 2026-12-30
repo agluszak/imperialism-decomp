@@ -147,7 +147,7 @@ impl GameState {
         &mut self,
         start_nation: u8,
         start_index: usize,
-    ) -> DiplomacyPhaseResult {
+    ) -> TurnContinuation {
         for nation in MajorNationId::all().skip(usize::from(start_nation)) {
             if !self.nations.major_is_present(nation) {
                 continue;
@@ -159,103 +159,72 @@ impl GameState {
             };
             let count = self.pending.nations[nation].proposals.len();
             for index in first..count {
-                if let Some(prompt) = self.reply_to_one_diplomacy_offer(nation, index) {
-                    return DiplomacyPhaseResult::Offer(prompt);
-                }
+                let proposal = self.pending.nations[nation].proposals[index];
+                let Some(accept) = self.automatic_reply(nation, proposal) else {
+                    return TurnContinuation::DiplomacyOffer { nation, index };
+                };
+                self.apply_offer_decision(nation, proposal, accept);
             }
             self.reset_diplomacy_commitments(nation);
         }
         self.process_one_queued_war()
     }
 
-    pub(super) fn reply_to_one_diplomacy_offer(
+    /// Matching proposals and ineligible alliances resolve even for a
+    /// human nation. Stop only when the player must choose.
+    fn automatic_reply(
         &mut self,
         nation: MajorNationId,
-        index: usize,
-    ) -> Option<DiplomacyOfferPrompt> {
-        let DiplomacyProposal { source, policy } = self.pending.nations[nation].proposals[index];
-        let matching = self.nations.majors[&nation]
-            .economy
-            .diplomacy_policy_by_nation[source]
-            == Some(policy);
-        let human = self.nations.majors[&nation].auto.is_none();
-
-        if human {
-            if matching {
-                self.apply_human_offer_decision(nation, index, true);
-                return None;
-            }
-            if policy == DiplomacyPolicy::Alliance
-                && self.diplomacy.relationships[nation.nation()][source]
-                    != DiplomaticRelationship::Peace
-            {
-                self.reject_diplomacy_offer(nation, index);
-                return None;
-            }
-            return Some(DiplomacyOfferPrompt {
-                nation,
-                index: index as u8,
-                source,
-                policy,
-            });
+        proposal: DiplomacyProposal,
+    ) -> Option<bool> {
+        let DiplomacyProposal { source, policy } = proposal;
+        let recipient = &self.nations.majors[&nation];
+        if recipient.economy.diplomacy_policy_by_nation[source] == Some(policy) {
+            return Some(true);
+        }
+        if policy == DiplomacyPolicy::Alliance
+            && self.diplomacy.relationships[nation.nation()][source]
+                != DiplomaticRelationship::Peace
+        {
+            return Some(false);
+        }
+        if !recipient.is_auto() {
+            return None;
         }
 
-        let accept = if matching {
-            true
-        } else {
-            match policy {
-                DiplomacyPolicy::JoinEmpire => false,
-                DiplomacyPolicy::Alliance => {
-                    self.diplomacy.relationships[nation.nation()][source]
-                        == DiplomaticRelationship::Peace
-                        && self.passes_alliance_strength(nation, source)
+        Some(match policy {
+            DiplomacyPolicy::JoinEmpire => false,
+            DiplomacyPolicy::Alliance => self.passes_alliance_strength(nation, source),
+            DiplomacyPolicy::NonAggressionPact => true,
+            DiplomacyPolicy::PeaceTreaty => {
+                let join = self.evaluate_join_war(nation, source);
+                if join {
+                    self.add_treaty_event(
+                        InterNationNewsKind::NationJoinedWar,
+                        nation.nation(),
+                        source,
+                    );
                 }
-                DiplomacyPolicy::NonAggressionPact => true,
-                DiplomacyPolicy::PeaceTreaty => {
-                    let join = self.evaluate_join_war(nation, source);
-                    if join {
-                        self.add_treaty_event(
-                            InterNationNewsKind::NationJoinedWar,
-                            nation.nation(),
-                            source,
-                        );
-                    }
-                    join
-                }
-                DiplomacyPolicy::JoinEmpireWithWarEntanglements => {
-                    !self.has_alliance_guard(source, nation.nation())
-                }
-                _ => false,
+                join
             }
-        };
-        if accept {
-            self.accept_diplomacy_offer(nation, index);
-        } else {
-            self.reject_diplomacy_offer(nation, index);
-        }
-        None
+            DiplomacyPolicy::JoinEmpireWithWarEntanglements => {
+                !self.has_alliance_guard(source, nation.nation())
+            }
+            _ => false,
+        })
     }
 
-    pub(super) fn apply_human_offer_decision(
+    pub(super) fn apply_offer_decision(
         &mut self,
         nation: MajorNationId,
-        index: usize,
+        proposal: DiplomacyProposal,
         accept: bool,
     ) {
+        let DiplomacyProposal { source, policy } = proposal;
         if !accept {
-            self.reject_diplomacy_offer(nation, index);
+            self.reject_diplomacy_offer(nation, proposal);
             return;
         }
-        let DiplomacyProposal { source, policy } = self.pending.nations[nation].proposals[index];
-        if policy == DiplomacyPolicy::JoinEmpireWithWarEntanglements {
-            self.queue_wars_against_enemies_of(nation.nation(), source, Some(source));
-            return;
-        }
-        self.accept_diplomacy_offer(nation, index);
-    }
-
-    pub(super) fn accept_diplomacy_offer(&mut self, nation: MajorNationId, index: usize) {
-        let DiplomacyProposal { source, policy } = self.pending.nations[nation].proposals[index];
         match policy {
             DiplomacyPolicy::JoinEmpire => {
                 self.change_master(nation.nation(), source);
@@ -308,6 +277,10 @@ impl GameState {
                     self.peace_allies_fighting(nation.nation(), source);
                 }
             }
+            DiplomacyPolicy::JoinEmpireWithWarEntanglements if !self.is_auto(nation) => {
+                self.queue_wars_against_enemies_of(nation.nation(), source, Some(source));
+                return;
+            }
             DiplomacyPolicy::JoinEmpireWithWarEntanglements => {
                 self.change_master(source, nation.nation());
                 self.add_treaty_event(
@@ -326,8 +299,8 @@ impl GameState {
         }
     }
 
-    pub(super) fn reject_diplomacy_offer(&mut self, nation: MajorNationId, index: usize) {
-        let DiplomacyProposal { source, policy } = self.pending.nations[nation].proposals[index];
+    fn reject_diplomacy_offer(&mut self, nation: MajorNationId, proposal: DiplomacyProposal) {
+        let DiplomacyProposal { source, policy } = proposal;
         if let Some(source_major) = MajorNationId::from_nation(source) {
             self.add_diplomacy_notice(source_major, nation.nation(), -policy.retail());
         }

@@ -18,7 +18,7 @@ mod create_random_game;
 mod deal_book;
 /// Retail-substep entry points and map-generation traces for C++ integration
 /// tests. Gameplay must not enable the `oracle` feature or call these APIs;
-/// use whole-phase operations such as `do_military` and `resume_after_land_battle`.
+/// use whole-phase operations such as `do_military` and `auto_resolve_land_battle`.
 #[cfg(feature = "oracle")]
 pub mod differential;
 mod difficulty;

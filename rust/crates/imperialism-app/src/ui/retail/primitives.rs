@@ -1,0 +1,57 @@
+use super::{RetailScene, RetailTag, load_template_picture, template_palette_color};
+use crate::ui::viewport::RetailCanvas;
+use bevy::prelude::*;
+use imperialism_formats::{FourCc, PictureId};
+
+pub fn retail_view(name: &'static str) -> impl Scene {
+    // TView clips each child's paint rectangle to its parent content bounds.
+    bsn! {
+        RetailCanvas
+        Name(name)
+        RetailScene(name)
+        Pickable
+    }
+}
+
+/// Runtime artwork positioned in the parent view's pixel coordinates.
+pub(in crate::ui) fn absolute_node(left: i32, top: i32, width: i32, height: i32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: px(left),
+        top: px(top),
+        width: px(width),
+        height: px(height),
+        ..default()
+    }
+}
+
+pub fn retail_node(tag: FourCc, x: i32, y: i32, width: i32, height: i32) -> impl Scene {
+    bsn! {
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(x),
+            top: px(y),
+            width: px(width),
+            height: px(height),
+            overflow: Overflow::clip(),
+        }
+        template(move |_context| Ok(RetailTag(tag)))
+    }
+}
+
+pub fn retail_picture(id: i16) -> impl Scene {
+    bsn! {
+        template(move |context| {
+            Ok(ImageNode::new(load_template_picture(
+                context,
+                PictureId::new(id),
+            )?))
+        })
+    }
+}
+
+pub fn retail_background_color(index: u8) -> impl Scene {
+    bsn! {
+        template(move |context| Ok(BackgroundColor(template_palette_color(context, index))))
+    }
+}

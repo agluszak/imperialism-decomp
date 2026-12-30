@@ -6,7 +6,7 @@ use super::overlays::{
 };
 use super::terrain::{BASE_WATER_OFFSETS, compose_strategic_base_tile, frame_for_offset};
 use super::*;
-use crate::ui::retail_palette::major_nation_palette;
+use crate::ui::retail::palette::major_nation_palette;
 use crate::ui::test_support::{
     beginning_map_view_origin, beginning_of_game_parts_with, strategic_map_beginning_context,
 };

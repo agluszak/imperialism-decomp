@@ -3,11 +3,12 @@ use crate::RetailAssetsResource;
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
-use crate::ui::retail::{RetailPictureSwap, RetailTextAssets, RetailTree, RetailUiAssets};
+use crate::ui::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
 use crate::ui::satellite_preview::SatellitePreview;
 use crate::ui::session::{
     Briefings, menu_destination, no_pending_transition, screen_accepts_input,
 };
+use crate::ui::widgets::RetailPictureSwap;
 use crate::ui::{
     BattleReportPresentation, CityWindows, GameSession, StrategicMapSession, restore_game,
 };
@@ -20,7 +21,7 @@ use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle, 
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button, SelectAllOnFocus, TextInput};
 use bevy::window::PrimaryWindow;
-use imperialism_core::{GameState, NationId, PhaseCode, TileId, TileOwnerTag};
+use imperialism_core::{GameState, NationId, TileId, TileOwnerTag};
 use imperialism_formats::{
     FourCc, LegacyGameStateContext, LoadGameError, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy,
     PictureId, RetailTextStylePreset, SAVE_LABEL_MAX_CHARS, SaveDirectoryListing, SaveFileError,
@@ -190,13 +191,8 @@ fn autosave_newspaper(
 }
 
 pub(crate) fn loaded_game_destination(game: &GameState) -> AppState {
-    match game.turn().phase() {
-        PhaseCode::STRATEGIC_MAP => AppState::StrategicMap,
-        PhaseCode::CAPITAL_SELECTION => AppState::CitySite,
-        phase => {
-            panic!("load_game_from_bytes must reject phase {phase:?} before replacing the session")
-        }
-    }
+    super::session::player_map(game)
+        .expect("load_game_from_bytes rejects saves outside the interactive map phases")
 }
 
 fn enter_load_save(mut commands: Commands, screen: Res<State<AppState>>) {
@@ -474,7 +470,7 @@ fn populate_load_save_slots(
         if let Some(label) = label {
             commands
                 .entity(entity)
-                .insert((Text::new(label), Visibility::Visible))
+                .insert((Text::new(label), Visibility::Inherited))
                 .remove::<InteractionDisabled>();
         } else {
             commands.entity(entity).insert((
@@ -651,7 +647,7 @@ fn bind_load_save_notice(
     mut commands: Commands,
     notice: Single<(Entity, &LoadSaveNotice), Added<LoadSaveNotice>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
 ) {
     let (root, notice) = notice.into_inner();
     let linger = bind_linger_dialog(&mut commands, root, &tree);
@@ -665,19 +661,15 @@ fn bind_load_save_notice(
         LoadSaveNotice::LoadError(error) => load_error_text(&assets, error),
         LoadSaveNotice::SaveError(error) => error.to_string(),
     };
-    linger.set_body(&mut commands, &mut assets, &body);
-    commands.entity(linger.okay).remove::<InteractionDisabled>();
     match notice {
         LoadSaveNotice::ConfirmLoad => {
+            linger.set_confirmation_body(&mut commands, &assets, body);
             commands
                 .entity(linger.okay)
                 .observe(on_confirm_load_notice.run_if(no_pending_transition));
-            commands
-                .entity(linger.cancel)
-                .remove::<InteractionDisabled>();
         }
         LoadSaveNotice::PickSlot | LoadSaveNotice::LoadError(_) | LoadSaveNotice::SaveError(_) => {
-            commands.entity(linger.cancel).insert(Visibility::Hidden);
+            linger.set_notice_body(&mut commands, &assets, body);
         }
     }
 }
@@ -710,6 +702,7 @@ mod tests {
     use crate::ui::test_support::beginning_of_game;
     use crate::ui::window::ModalWindow;
     use bevy::input::keyboard::Key;
+    use imperialism_core::PhaseCode;
     use imperialism_formats::{HelpIndex, SaveHeaderInfo, load_game_from_bytes, peek_save_header};
 
     fn fixture_state() -> GameState {
@@ -1017,6 +1010,10 @@ mod tests {
         use crate::ui::test_support::{BEGINNING_OF_GAME, retail_app};
 
         let mut app = retail_app(AppState::LoadGame)?;
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
         let directory = tempfile::tempdir()?;
         let path = retail_save_path(directory.path(), SaveSlot::Numbered(0));
         std::fs::write(&path, &BEGINNING_OF_GAME[..BEGINNING_OF_GAME.len() - 1])?;
@@ -1031,23 +1028,26 @@ mod tests {
             app.world_mut().trigger(Activate { entity });
             app.update();
         }
-        let confirm = app
-            .world_mut()
-            .query::<(Entity, &RetailTag)>()
-            .iter(app.world())
-            .find(|(entity, tag)| *entity != okay && tag.0 == fourcc!("okay"))
-            .expect("generated confirmation dialog")
-            .0;
-        app.world_mut().trigger(Activate { entity: confirm });
+        let mut notices = app.world_mut().query::<(Entity, &LoadSaveNotice)>();
+        let (confirm, kind) = notices.single(app.world())?;
+        assert!(matches!(kind, LoadSaveNotice::ConfirmLoad));
+        press_key(&mut app, window, confirm, KeyCode::Escape);
+        assert!(notices.iter(app.world()).next().is_none());
+
+        app.world_mut().trigger(Activate { entity: okay });
         app.update();
-        let notice = app
-            .world_mut()
-            .query::<&LoadSaveNotice>()
-            .single(app.world())?;
+        let (confirm, _) = notices.single(app.world())?;
+        press_key(&mut app, window, confirm, KeyCode::Enter);
+        let (error, notice) = notices.single(app.world())?;
         assert!(matches!(
             notice,
             LoadSaveNotice::LoadError(LoadGameError::Truncated)
         ));
+        // A one-button error has no cancel action. Only acknowledgement closes it.
+        press_key(&mut app, window, error, KeyCode::Escape);
+        assert_eq!(notices.single(app.world())?.0, error);
+        press_key(&mut app, window, error, KeyCode::Enter);
+        assert!(notices.iter(app.world()).next().is_none());
         assert_eq!(app.world().resource::<GameSession>().game, original);
         assert_eq!(
             app.world().resource::<State<AppState>>().get(),

@@ -6,7 +6,8 @@ use super::civilian_toolbar::{CivilianToolbarView, bind_civilian_toolbar};
 use super::navy_toolbar::{NavyToolbarView, bind_navy_toolbar};
 use super::{StrategicMapSession, StrategicSelection};
 use crate::ui::GameSession;
-use crate::ui::retail::{NumberedArrowParts, PlacardParts, RetailTree, RetailUiAssets};
+use crate::ui::retail::{RetailTree, RetailUiAssets};
+use crate::ui::widgets::{NumberedArrowParts, PlacardParts};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use imperialism_formats::PictureId;
@@ -140,7 +141,7 @@ impl ToolbarWidgets<'_, '_> {
             .get_mut(entity)
             .expect("toolbar control")
             .set_if_neq(if visible {
-                Visibility::Visible
+                Visibility::Inherited
             } else {
                 Visibility::Hidden
             });

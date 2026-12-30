@@ -234,6 +234,7 @@ mod execution;
 mod map_action;
 mod naval_battle;
 mod player;
+mod roster;
 
 pub use execution::{NavyOrdersContinuation, PendingNavalBattle};
 pub use map_action::{NavyMapAction, NavyTileClick};

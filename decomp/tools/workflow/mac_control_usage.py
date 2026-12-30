@@ -17,25 +17,9 @@ from typing import Iterable
 
 from tools.common.file_scan import iter_files
 from tools.common.symbols import names_by_address
-from tools.ui_cpp_codegen import IR_PATH, load_recipes, load_ui_views
+from tools.ui_cpp_codegen import load_recipes
+from tools.ui_resources import DEFAULT_CLASSES, IR_PATH, index_ui_views, load_text_styles
 
-
-TEXT_RESOURCES_PATH = "vendor/macos_codewarrior/evidence/resources/text_resources.json"
-
-TYPE_FAMILY_CLASSES = {
-    "clus": "TCluster",
-    "cntl": "TControl",
-    "edit": "TEditText",
-    "fwnd": "TFloatWindow",
-    "nmbr": "TNumberText",
-    "radb": "TRadioPictureButton",
-    "chkb": "TCzechBox",
-    "pict": "TPicture",
-    "stat": "TStaticText",
-    "tevw": "TTEView",
-    "view": "TView",
-    "wind": "TWindow",
-}
 
 _FUNCTION_RE = re.compile(r"^// FUNCTION: IMPERIALISM (0x[0-9a-fA-F]+)$", re.MULTILINE)
 _STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"')
@@ -81,7 +65,7 @@ def _effective_class(node: dict) -> tuple[str, str]:
     if declared:
         return declared, "declared"
     type_code = str(node.get("type_code", ""))
-    return TYPE_FAMILY_CLASSES.get(type_code, f"<{type_code or 'unknown'}>"), "type_family"
+    return DEFAULT_CLASSES.get(type_code, f"<{type_code or 'unknown'}>"), "type_family"
 
 
 def _decode_literal(token: str) -> str | None:
@@ -197,18 +181,12 @@ def _source_module_evidence(repo_root: Path) -> dict:
 
 def build_index(repo_root: Path) -> dict:
     ir_data = json.loads((repo_root / IR_PATH).read_text(encoding="utf-8"))
-    views = load_ui_views(repo_root)
+    views = index_ui_views(ir_data)
     nodes: list[dict] = []
     screens: dict[str, dict] = {}
     class_nodes: dict[str, list[str]] = defaultdict(list)
     tag_nodes: dict[str, list[str]] = defaultdict(list)
-    text_resource_evidence = json.loads(
-        (repo_root / TEXT_RESOURCES_PATH).read_text(encoding="utf-8")
-    )
-    text_styles = {
-        (str(row["resource_file"]), int(row["resource_id"])): row
-        for row in text_resource_evidence["text_styles"]
-    }
+    text_styles = load_text_styles(repo_root)
 
     for key, view in sorted(views.items(), key=lambda item: item[0].text()):
         screen = key.text()

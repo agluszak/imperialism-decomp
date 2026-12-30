@@ -1,12 +1,10 @@
 use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::random_setup_map;
-use crate::ui::retail::{
-    RADIO_CLUSTER_FRAME_PALETTE, RetailTree, RetailUiAssets, retail_built_text_style,
-    retail_radio_text_fill, retail_text_color, retail_text_shadow,
-};
+use crate::ui::retail::{RetailTree, RetailUiAssets, retail_built_text_style, retail_text_shadow};
 use crate::ui::satellite_preview::SatellitePreview;
 use crate::ui::session::{GameCatalog, TurnNavigation, screen_accepts_input};
+use crate::ui::widgets::{RADIO_CLUSTER_FRAME_PALETTE, retail_radio_text_fill};
 use crate::ui::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::ui::{GamePreferences, SaveDirectory};
 use crate::{AppState, RandomGameNamesResource};
@@ -149,7 +147,9 @@ fn finish_random_setup_step(
         // Keep only the setup draft when returning to the options screen.
         AppState::RandomSetup => crate::ui::remove_game_session(&mut commands),
         // Reports change screens without advancing capital selection.
-        _ if session.is_some_and(|s| s.optional_report_return() == Some(AppState::CitySite)) => {}
+        _ if session.is_some_and(|s| {
+            crate::ui::session::player_map(&s.game) == Some(AppState::CitySite)
+        }) => {}
         _ => {
             commands.remove_resource::<RandomGameSetup>();
             commands.remove_resource::<RandomSetupPreview>();
@@ -469,8 +469,7 @@ fn bind_country_form_dialog(
             }
             RadioButton
             @retail_radio_text_fill()
-            @retail_built_text_style(12, 1)
-            @retail_text_color(0x28)
+            @retail_built_text_style(12, 1, 0x28)
             @retail_text_shadow(0x5c, 1, 1)
         });
         option.insert((
@@ -494,7 +493,7 @@ fn confirm_country_form(
     selected: Single<&CountryForm, With<Checked>>,
     mut start: RandomStart,
 ) {
-    if start.navigation.is_leaving_screen() {
+    if start.navigation.transition_pending() {
         return;
     }
     let (root, dialog) = dialog.into_inner();

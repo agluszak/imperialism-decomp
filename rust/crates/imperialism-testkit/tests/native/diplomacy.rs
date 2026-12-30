@@ -49,7 +49,10 @@ native!(
         diplomacy_phase_applies_grant_and_consulate,
         second_turn_diplomacy_phase
     ],
-    |state, (): ()| state.do_diplomacy()
+    |state, (): ()| {
+        state.do_diplomacy();
+        state.diplomacy_phase_result()
+    }
 );
 
 #[derive(Debug, Deserialize)]

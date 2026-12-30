@@ -728,6 +728,51 @@ fn interactive_initialization_then_auto_matches_direct_auto_and_rng() {
 }
 
 #[test]
+fn live_and_auto_commit_casualties_before_the_next_stack_attacks_the_same_province() {
+    let mut state = game_state();
+    state.turn.economic_turn = 3;
+    state.turn.phase = PhaseCode::COMBAT_MOVES;
+    seed_province(&mut state, 1, 0, &[2]);
+    seed_province(&mut state, 2, 1, &[1, 3, 4]);
+    seed_province(&mut state, 3, 2, &[2]);
+    seed_province(&mut state, 4, 1, &[2]);
+    for (attacker, defender) in [(0, 1), (2, 0)] {
+        state.diplomacy.relationships[NationId::new(attacker)][NationId::new(defender)] =
+            DiplomaticRelationship::War;
+    }
+    let first = push_unit(&mut state, 0, 1, MilitaryUnitKind::Hussars, Some(2));
+    let second = push_unit(&mut state, 0, 1, MilitaryUnitKind::Hussars, Some(2));
+    let casualty = push_unit(&mut state, 1, 2, MilitaryUnitKind::Militia, None);
+    let challenger = push_unit(&mut state, 2, 3, MilitaryUnitKind::Regulars, Some(2));
+    assert_eq!(state.advance_turn(), TurnStop::LandBattle);
+
+    // Give both routes the same terminal position.
+    state.start_army_battle(false);
+    let (battle, _) = state.army_battle_mut().expect("started battle");
+    battle.outcome = BattleOutcome::AttackerWon;
+    let defender = battle.sides[BattleSide::Defender].units[0];
+    battle.units[defender].strength = 0;
+    battle.units[defender].state = TacticalUnitState::Destroyed;
+    let mut expected_rng = state.rng;
+    expected_rng.next_crt_rand(); // One retreat candidate. No new stack sort.
+    let mut auto = state.clone();
+    assert_eq!(auto.auto_resolve_land_battle(), TurnStop::LandBattle);
+    let progress = state.pump_army_battle();
+    assert_eq!(progress.completion.unwrap().stop, TurnStop::LandBattle);
+    assert_eq!(state, auto);
+    assert_eq!(state.rng, expected_rng);
+    assert!(!state.military_units.contains_key(&casualty));
+    assert_eq!(state.battle_reports().len(), 1);
+    let losses = &state.battle_reports()[0].sides[BattleReportSideSlot::Right].children;
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].stock_or_required, 0);
+    let next = state.pending_land_battle().unwrap();
+    assert_eq!(next.defender_nation, NationId::new(0));
+    assert_eq!(next.attacker_units, [challenger]);
+    assert_eq!(next.defender_units, [first, second]);
+}
+
+#[test]
 fn engineer_orders_and_hover_share_trench_and_wall_rules() {
     let source = TACTICAL_STRIDE * 8 + 10;
     let target = TacticalHex::from_index(source + 1).unwrap();

@@ -2,7 +2,7 @@
 //!
 //! Screens own interaction and presentation via retained child entity handles.
 
-use super::retail::retail_background_color;
+use crate::ui::retail::retail_background_color;
 use bevy::prelude::*;
 
 pub const INDUSTRY_AMOUNT_BAR: AmountBarGeometry = AmountBarGeometry {
@@ -19,7 +19,6 @@ pub const INDUSTRY_BAR_FILL: u8 = 0x16;
 // `TTraderAmtBar` calls `ApplyLegendSplitSlot34(0x37)` → palette 0xbd via GetColor.
 pub const TRADE_BAR_FILL: u8 = 0xbd;
 
-///
 /// Trade bars retain the stock-position and offer-limit markers.
 #[derive(Component, FromTemplate, Clone, Copy)]
 pub struct AmountBarParts {
@@ -28,17 +27,8 @@ pub struct AmountBarParts {
 }
 
 /// Production amount bar with fill and limit marker children.
-pub fn retail_production_amount_bar() -> impl Scene {
-    production_amount_bar()
-}
-
-/// Trade amount bar with fill-only chrome.
-pub fn retail_trade_amount_bar() -> impl Scene {
-    trade_amount_bar()
-}
-
 #[rustfmt::skip]
-fn production_amount_bar() -> impl Scene {
+pub fn retail_production_amount_bar() -> impl Scene {
     bsn! {
         AmountBarParts { fill: #Fill, limit: #Limit }
         Children [
@@ -55,8 +45,9 @@ fn production_amount_bar() -> impl Scene {
     }
 }
 
+/// Trade amount bar with stock and offer markers.
 #[rustfmt::skip]
-fn trade_amount_bar() -> impl Scene {
+pub fn retail_trade_amount_bar() -> impl Scene {
     bsn! {
         AmountBarParts { fill: #Fill, limit: #Limit }
         Children [

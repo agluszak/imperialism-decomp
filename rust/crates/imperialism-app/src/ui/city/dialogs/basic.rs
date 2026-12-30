@@ -40,22 +40,22 @@ pub(in crate::ui::city) fn bind_warehouse(
 ) {
     let advanced_production_unlocked = state.technology().advanced_production_unlocked();
 
-    let stocks = (0..=ResourceKind::Livestock.retail())
+    let stocks: Vec<_> = (0..=ResourceKind::Livestock.retail())
         .filter_map(ResourceKind::from_index)
         .filter(|resource| *resource != ResourceKind::Fish)
         .map(|resource| (tree.find(root, resource_control_tag(resource)), resource))
         .collect();
     let labor = tree.find(root, fourcc!("labo"));
     let power = tree.find(root, fourcc!("powe"));
-    for tag in [fourcc!("oil "), fourcc!("fuel"), fourcc!("powe")] {
-        let control = tree.find(root, tag);
-        let mut control_commands = commands.entity(control);
+    let advanced = stocks.iter().filter_map(|&(entity, resource)| {
+        matches!(resource, ResourceKind::Oil | ResourceKind::Fuel).then_some(entity)
+    });
+    for control in advanced.chain([power]) {
+        set_child_visible(commands, control, advanced_production_unlocked);
         if advanced_production_unlocked {
-            control_commands
-                .insert(Visibility::Visible)
-                .remove::<InteractionDisabled>();
+            commands.entity(control).remove::<InteractionDisabled>();
         } else {
-            control_commands.insert((Visibility::Hidden, InteractionDisabled));
+            commands.entity(control).insert(InteractionDisabled);
         }
     }
     if advanced_production_unlocked {
@@ -76,15 +76,18 @@ pub(in crate::ui::city) fn bind_warehouse(
                     node.height = px(335);
                 });
         }
-        for tag in [
-            fourcc!("hors"),
-            fourcc!("food"),
-            fourcc!("labo"),
-            fourcc!("grai"),
-            fourcc!("prod"),
-            fourcc!("live"),
-        ] {
-            let entity = tree.find(root, tag);
+        let shifted = stocks.iter().filter_map(|&(entity, resource)| {
+            matches!(
+                resource,
+                ResourceKind::Horses
+                    | ResourceKind::Food
+                    | ResourceKind::Grain
+                    | ResourceKind::Fruit
+                    | ResourceKind::Livestock
+            )
+            .then_some(entity)
+        });
+        for entity in shifted.chain([labor]) {
             commands
                 .entity(entity)
                 .entry::<Node>()

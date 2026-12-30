@@ -329,7 +329,7 @@ impl DiplomacyPolicy {
 /// Retail stops for a human offer dialog during replies, then later for a
 /// war-join dialog while processing the first queued war transition.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", content = "prompt", rename_all = "snake_case")]
 pub enum DiplomacyPhaseResult {
     Resolved,
     Offer(DiplomacyOfferPrompt),
@@ -340,7 +340,6 @@ pub enum DiplomacyPhaseResult {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct DiplomacyOfferPrompt {
     pub nation: MajorNationId,
-    pub index: u8,
     pub source: NationId,
     pub policy: DiplomacyPolicy,
 }
@@ -352,9 +351,7 @@ pub struct DiplomacyWarJoinPrompt {
     pub target: NationId,
     pub source: NationId,
     pub kind: DiplomacyWarJoinKind,
-    pub pair_first: NationId,
-    pub pair_second: NationId,
-    pub cursor: u8,
+    pub(crate) cursor: u8,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1028,7 +1025,6 @@ mod tests {
         let alliance = DiplomacyOfferPrompt {
             nation: player,
             source,
-            index: 0,
             policy: DiplomacyPolicy::Alliance,
         };
         let peace = DiplomacyOfferPrompt {
@@ -1058,8 +1054,6 @@ mod tests {
             source,
             target,
             kind: DiplomacyWarJoinKind::DefendMinor,
-            pair_first: source,
-            pair_second: target,
             cursor: 0,
         };
         state.diplomacy.relationships[source][target] = DiplomaticRelationship::War;

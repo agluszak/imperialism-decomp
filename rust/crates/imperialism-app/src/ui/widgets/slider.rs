@@ -1,9 +1,7 @@
 //! Recovered `TTwoPicSlider` over stock `Slider` (`height - 12` track + zero strip).
 
-use super::retail::{
-    load_template_picture, retail_text_color, retail_text_shadow, retail_text_style,
-};
 use crate::RetailAssetsResource;
+use crate::ui::retail::{load_template_picture, retail_text_shadow, retail_text_style};
 use bevy::ecs::template::TemplateContext;
 use bevy::picking::events::PointerPress;
 use bevy::prelude::*;
@@ -62,10 +60,9 @@ pub fn retail_two_pic_slider(
             #Off
             Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: percent(100), height: percent(100), justify_content: JustifyContent::Center, align_items: AlignItems::Center }
             template(move |context| Ok(Text(load_off_string(context, off_group, off_index))))
-            @retail_text_style(1, 0, 14, 1)
-            @retail_text_color(0x28)
+            @retail_text_style(1, 0, 14, 1, Some(0x28))
             @retail_text_shadow(0, 1, 1)
-            Visibility::Visible
+            Visibility::Inherited
             Pickable::IGNORE
         ]
     }
@@ -150,7 +147,7 @@ fn sync_two_pic_slider_visuals(
         }
         if let Ok(mut off) = visibilities.get_mut(parts.off) {
             off.set_if_neq(if split < TWO_PIC_SLIDER_SPLIT_PAD {
-                Visibility::Visible
+                Visibility::Inherited
             } else {
                 Visibility::Hidden
             });
@@ -216,7 +213,7 @@ mod tests {
         assert_eq!(fill(&app), px(0));
         assert_eq!(
             app.world().get::<Visibility>(parts.off),
-            Some(&Visibility::Visible)
+            Some(&Visibility::Inherited)
         );
         Ok(())
     }

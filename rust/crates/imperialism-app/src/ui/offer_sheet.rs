@@ -2,9 +2,9 @@ use super::format_currency;
 use super::game_shell::bind_game_status_display;
 use super::generated;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
+use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
-use super::retail_resources::ResourceKindRetailResources;
-use super::session::{Briefings, GameSession, TurnNavigation, screen_accepts_input};
+use super::session::{Briefings, GameSession, TurnResponse, next_prompt, screen_accepts_input};
 use crate::AppState;
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
@@ -24,8 +24,8 @@ struct OfferSheetRoot;
 struct OfferSheetView {
     offer: Entity,
     advice: Entity,
-    /// Only a displayed offer may be answered. The next one must render first.
-    ready: bool,
+    /// Reserved until the dialog is spawned and owns input.
+    pending_notice: Option<Entity>,
     no_offer: Entity,
     merchant_capacity: Entity,
     amount: Entity,
@@ -33,33 +33,32 @@ struct OfferSheetView {
     stop_buying: Entity,
 }
 
-#[derive(Component)]
-struct InvalidQuantity;
-
 pub(crate) struct OfferSheetPlugin;
 
 impl Plugin for OfferSheetPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(AppState::OfferSheet),
-            (spawn_offer_sheet, bind_offer_sheet).chain(),
+            (
+                spawn_offer_sheet,
+                bind_offer_sheet,
+                render_offer_sheet,
+                render_advice,
+            )
+                .chain(),
+        )
+        .add_systems(
+            next_prompt(AppState::OfferSheet),
+            (render_offer_sheet, render_advice),
         )
         .add_systems(
             Update,
-            (
-                render_offer_sheet.run_if(screen_accepts_input()),
-                bind_invalid_quantity,
-            )
-                .run_if(in_state(AppState::OfferSheet)),
+            bind_invalid_quantity.run_if(in_state(AppState::OfferSheet)),
         );
     }
 }
 
-fn spawn_offer_sheet(mut commands: Commands, session: Res<GameSession>) {
-    assert!(
-        session.game.pending_trade_offer().is_some(),
-        "Offer Sheet requires a core trade continuation"
-    );
+fn spawn_offer_sheet(mut commands: Commands) {
     let root = commands.spawn_scene(generated::flagview_8500()).id();
     commands
         .entity(root)
@@ -90,12 +89,9 @@ fn bind_offer_sheet(
         .entity(tree.find(root, fourcc!("ForM")))
         .remove::<InteractionDisabled>()
         .observe(
-            (|_: On<Activate>, view: Single<&OfferSheetView>, mut briefings: ResMut<Briefings>| {
-                if view.ready {
-                    briefings.0.cycle_trade_advice();
-                }
-            })
-            .run_if(screen_accepts_input()),
+            (|_: On<Activate>, mut briefings: ResMut<Briefings>| briefings.0.cycle_trade_advice())
+                .pipe(render_advice)
+                .run_if(offer_accepts_input()),
         );
     let accept = tree.find(root, fourcc!("acce"));
     let reject = tree.find(root, fourcc!("reje"));
@@ -120,7 +116,7 @@ fn bind_offer_sheet(
     commands.entity(root).insert(OfferSheetView {
         offer: tree.find(root, fourcc!("offe")),
         advice: tree.find(root, fourcc!("info")),
-        ready: false,
+        pending_notice: None,
         no_offer: tree.find(root, fourcc!("noof")),
         merchant_capacity: tree.find(root, fourcc!("mCap")),
         amount: purc,
@@ -129,41 +125,43 @@ fn bind_offer_sheet(
     });
 }
 
+fn offer_accepts_input() -> impl SystemCondition<()> {
+    screen_accepts_input().and_then(|view: Single<&OfferSheetView>| view.pending_notice.is_none())
+}
+
+fn render_advice(
+    view: Single<&OfferSheetView>,
+    session: Res<GameSession>,
+    briefings: Res<Briefings>,
+    assets: Res<crate::RetailAssetsResource>,
+    mut advice: Query<(&mut Text, &mut TextLayout)>,
+) {
+    let (mut text, mut layout) = advice.get_mut(view.advice).expect("bound trade advice");
+    (text.0, layout.justify) = trade_advice(
+        &assets,
+        &session.game,
+        briefings.0.trade_advice_detail_level(),
+    );
+}
+
 fn render_offer_sheet(
-    mut view: Single<&mut OfferSheetView>,
+    view: Single<&OfferSheetView>,
     mut commands: Commands,
     mut amounts: Query<&mut EditableText>,
     mut texts: Query<&mut Text>,
-    mut layouts: Query<&mut TextLayout>,
     mut images: Query<&mut ImageNode>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
-    briefings: Res<Briefings>,
 ) {
-    if view.ready && !briefings.is_changed() {
-        return;
-    }
     let game = &session.game;
-    let Some(offer) = game.pending_trade_offer() else {
-        return;
-    };
+    let offer = game
+        .pending_trade_offer()
+        .expect("Offer Sheet requires a core trade continuation");
     let seller = game
         .nations()
         .display_name(offer.seller)
         .unwrap_or_default();
     let commodity = assets.string(offer.commodity.resource().name_string());
-    let level = briefings.0.trade_advice_detail_level();
-    let (message, justify) = trade_advice(&assets, game, offer, seller, &commodity, level);
-    texts.get_mut(view.advice).expect("bound trade advice").0 = message;
-    layouts
-        .get_mut(view.advice)
-        .expect("bound trade advice layout")
-        .justify = justify;
-
-    // A briefing change must not overwrite edits or reset the checkbox.
-    if view.ready {
-        return;
-    }
     let amount = offer.amount.to_string();
     let price = format_currency(i32::from(offer.price));
     texts.get_mut(view.offer).expect("bound offer text").0 = assets.fill_brackets(
@@ -187,20 +185,24 @@ fn render_offer_sheet(
     images.get_mut(view.icon).expect("bound offer icon").image =
         assets.keyed_picture(offer.commodity.resource().material_picture(), 0x10);
     commands.entity(view.stop_buying).remove::<Checked>();
-    view.ready = true;
 }
 
 fn trade_advice(
     assets: &crate::RetailAssetsResource,
     game: &GameState,
-    offer: PendingTradeOffer,
-    seller: &str,
-    commodity: &str,
     level: i16,
 ) -> (String, Justify) {
     if level == 0 {
         return (assets.get_string(OFFER_STRING_GROUP, 9), Justify::Center);
     }
+    let offer = game
+        .pending_trade_offer()
+        .expect("trade advice requires an offer");
+    let seller = game
+        .nations()
+        .display_name(offer.seller)
+        .unwrap_or_default();
+    let commodity = &*assets.string(offer.commodity.resource().name_string());
     let advice = offer.advice(game);
     let clause =
         |offset, args: &[&str]| assets.fill_brackets(&assets.get_string(0x2764, offset), args);
@@ -275,22 +277,16 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
                        mut view: Single<&mut OfferSheetView>,
                        amounts: Query<&EditableText>,
                        stop_buying: Query<Has<Checked>>,
-                       mut session: ResMut<GameSession>,
-                       mut navigation: TurnNavigation,
+                       turn: TurnResponse,
                        mut commands: Commands| {
-        if !view.ready {
-            return;
-        }
-        let Some(offer) = session.game.pending_trade_offer() else {
+        let Some(offer) = turn.game().pending_trade_offer() else {
             return;
         };
-        // Reject repeated answers even before Bevy flushes the command
-        // that creates the validation dialog.
-        view.ready = false;
         let amount = if accept {
             let input = amounts.get(view.amount).expect("bound offer quantity");
             let Some(amount) = purchase_quantity(&input.value().to_string(), offer.amount) else {
-                spawn_linger_dialog(&mut commands, InvalidQuantity, AppState::OfferSheet);
+                view.pending_notice =
+                    Some(spawn_linger_dialog(&mut commands, (), AppState::OfferSheet));
                 return;
             };
             amount
@@ -300,28 +296,27 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
         let stop_buying = stop_buying
             .get(view.stop_buying)
             .expect("bound stop-buying checkbox");
-        let stop = session.game.answer_trade_offer(amount, stop_buying);
-        navigation.apply(&mut session.game, stop);
+        turn.answer(|game| game.answer_trade_offer(amount, stop_buying));
     };
     commands
         .entity(button)
-        .observe(answer.run_if(screen_accepts_input()));
+        .observe(answer.run_if(offer_accepts_input()));
 }
 
 fn bind_invalid_quantity(
     mut commands: Commands,
-    notice: Single<Entity, Added<InvalidQuantity>>,
-    mut view: Single<&mut OfferSheetView>,
+    mut view: Single<&mut OfferSheetView, Changed<OfferSheetView>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
 ) {
-    let linger = bind_linger_dialog(&mut commands, *notice, &tree);
+    let Some(notice) = view.pending_notice else {
+        return;
+    };
+    let linger = bind_linger_dialog(&mut commands, notice, &tree);
     let body = assets.get_string(OFFER_STRING_GROUP, 0x10);
-    linger.set_body(&mut commands, &mut assets, body);
+    linger.set_body(&mut commands, &assets, body);
     commands.entity(linger.okay).remove::<InteractionDisabled>();
-    // The modal now owns input. Keep the existing editor and checkbox when
-    // it closes, instead of projecting a new offer.
-    view.ready = true;
+    view.pending_notice = None;
 }
 
 #[cfg(test)]
@@ -471,7 +466,7 @@ mod tests {
         app.update();
         let modal = app
             .world_mut()
-            .query_filtered::<Entity, With<InvalidQuantity>>()
+            .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
             .single(app.world())?;
         let dismiss = app
             .world_mut()

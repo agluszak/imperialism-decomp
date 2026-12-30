@@ -4,7 +4,7 @@
 use super::game_shell::GameNavigation;
 use super::generated;
 use super::retail::{RetailTextAssets, RetailTree};
-use super::session::{GameSession, TurnNavigation};
+use super::session::{GameSession, TurnResponse};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
@@ -210,23 +210,13 @@ fn join_names<S: AsRef<str>>(names: &[S], conjunction: &str) -> String {
 fn on_newspaper_activate(
     _activate: On<Activate>,
     mut commands: Commands,
-    mut session: ResMut<GameSession>,
-    mut navigation: TurnNavigation,
+    preferences: Res<super::GamePreferences>,
+    turn: TurnResponse,
 ) {
-    if navigation.is_leaving_screen() {
-        return;
-    }
-    // The optional newspaper returns directly to ShowMap, even when opened
-    // from Game Status. Only the original issue runs the turn-start phase.
-    if let Some(destination) = session.optional_report_return() {
-        navigation.next.set(destination);
-        return;
-    }
-    super::turn_messages::queue_land_sales(&mut commands, session.game.pending_land_sales());
-    let stop = session
-        .game
-        .close_newspaper(navigation.preferences.music_volume() != 0);
-    navigation.apply(&mut session.game, stop);
+    turn.close_report(|game| {
+        super::turn_messages::queue_land_sales(&mut commands, game.pending_land_sales());
+        game.close_newspaper(preferences.music_volume() != 0)
+    });
 }
 
 #[cfg(test)]

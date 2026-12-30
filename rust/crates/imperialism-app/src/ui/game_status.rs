@@ -3,9 +3,10 @@
 use super::game_shell::GameNavigation;
 use super::generated;
 use super::hover_help::HoverHelpText;
-use super::retail::{RetailBaseline, RetailPictureSwap, RetailTree, RetailUiAssets};
-use super::retail_palette::major_nation_palette;
+use super::retail::palette::major_nation_palette;
+use super::retail::{RetailBaseline, RetailTree, RetailUiAssets};
 use super::session::GameSession;
+use super::widgets::RetailPictureSwap;
 use crate::{AppState, media::RetailAudioAssets};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -243,11 +244,7 @@ fn at(x: i32, y: i32) -> Node {
 }
 
 fn close(_: On<Activate>, session: Res<GameSession>, mut next: ResMut<NextState<AppState>>) {
-    next.set(
-        session
-            .optional_report_return()
-            .unwrap_or(AppState::StrategicMap),
-    );
+    next.set(super::session::player_map(&session.game).unwrap_or(AppState::StrategicMap));
 }
 
 #[cfg(test)]

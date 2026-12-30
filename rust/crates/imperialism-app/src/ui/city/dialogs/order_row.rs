@@ -1,9 +1,10 @@
 use super::*;
-use crate::ui::retail::{AmountBarParts, Step};
-use crate::ui::retail_amount_bar::{
+use crate::ui::session::screen_control_accepts_input;
+use crate::ui::widgets::amount_bar::{
     AmountBarGeometry, amount_bar_click_value, amount_bar_counter_offset,
     amount_bar_x_from_normalized, production_amount_bar_geometry, quantize_amount_bar_value,
 };
+use crate::ui::widgets::{AmountBarParts, Step, bind_step_pair};
 use bevy::ui_widgets::Activate;
 
 /// Interactive bar for a single order. The generated widget owns its fill
@@ -43,17 +44,24 @@ pub(in crate::ui::city) fn bind_order_bar(
     order: CityOrderId,
     tag: FourCc,
 ) {
-    let row = tree.view(tree.find(root, tag));
+    let row = tree.find(root, tag);
     let bar = OrderBar {
         order,
-        quantity: row.find(fourcc!("move")),
+        quantity: tree.find(row, fourcc!("move")),
     };
-    bind_sideways_step(commands, row.find(fourcc!("left")), order, -bar.step());
-    bind_sideways_step(commands, row.find(fourcc!("rght")), order, bar.step());
+    let step = bar.step();
+    bind_step_pair(commands, tree, row, move |direction| {
+        let delta = direction * step;
+        move |_: On<Step>, mut session: ResMut<GameSession>| {
+            let nation = session.active_major_nation();
+            session.game.adjust_city_order(nation, order, delta);
+        }
+    });
+    let gauge = tree.find(row, fourcc!("bar "));
     commands
-        .entity(row.find(fourcc!("bar ")))
+        .entity(gauge)
         .insert(bar)
-        .observe(on_order_bar_click);
+        .observe(on_order_bar_click.run_if(screen_control_accepts_input(gauge)));
 }
 
 fn on_order_bar_click(
@@ -142,144 +150,170 @@ pub(super) fn bind_recruitment_order_row<
     root: Entity,
     tree: &RetailTree,
     order: CityOrderId,
-    tag: FourCc,
-    button_tag: FourCc,
+    (order_tag, button_tag): (FourCc, FourCc),
     available: bool,
     select: impl Fn(Mut<V>) + Copy + Send + Sync + 'static,
 ) -> SelectionRow {
-    let row = tree.find(root, tag);
+    let row = tree.find(root, order_tag);
     let button = tree.find(root, button_tag);
     let quantity = tree.find(row, fourcc!("numb"));
     commands.entity(quantity).insert(InteractionDisabled);
 
     // Inaccessible ships and recruits stay unbound even if a hidden button
     // receives a keyboard activation.
+    set_child_visible(commands, row, available);
+    set_child_visible(commands, button, available);
     if !available {
-        commands.entity(row).insert(Visibility::Hidden);
-        commands
-            .entity(button)
-            .insert((Visibility::Hidden, InteractionDisabled));
+        commands.entity(button).insert(InteractionDisabled);
         return SelectionRow { button, quantity };
     }
-    commands.entity(row).insert(Visibility::Visible);
+    let on_select = move |change: On<ValueChange<bool>>, mut views: Query<&mut V>| {
+        if change.value
+            && let Ok(view) = views.get_mut(root)
+        {
+            select(view);
+        }
+    };
     commands
         .entity(button)
-        .insert(Visibility::Visible)
         .remove::<InteractionDisabled>()
-        .observe(
-            move |change: On<ValueChange<bool>>, mut views: Query<&mut V>| {
-                if change.value
-                    && let Ok(view) = views.get_mut(root)
-                {
-                    select(view);
-                }
-            },
-        );
+        .observe(on_select.run_if(screen_control_accepts_input(button)));
     for (tag, delta) in [(fourcc!("minu"), -1), (fourcc!("plus"), 1)] {
-        let entity = tree.find(row, tag);
-        bind_order_activate(commands, entity, root, order, delta, select);
+        let control = tree.find(row, tag);
+        let adjust =
+            move |_: On<Activate>, mut views: Query<&mut V>, mut session: ResMut<GameSession>| {
+                let Ok(view) = views.get_mut(root) else {
+                    return;
+                };
+                select(view);
+                let nation = session.active_major_nation();
+                session.game.adjust_city_order(nation, order, delta);
+            };
+        commands
+            .entity(control)
+            .observe(adjust.run_if(screen_control_accepts_input(control)));
     }
     SelectionRow { button, quantity }
-}
-
-fn bind_sideways_step(commands: &mut Commands, entity: Entity, order: CityOrderId, delta: i16) {
-    commands
-        .entity(entity)
-        .observe(move |_: On<Step>, mut session: ResMut<GameSession>| {
-            let nation = session.active_major_nation();
-            session.game.adjust_city_order(nation, order, delta);
-        });
-}
-
-fn bind_order_activate<V: Component<Mutability = bevy::ecs::component::Mutable>>(
-    commands: &mut Commands,
-    entity: Entity,
-    root: Entity,
-    order: CityOrderId,
-    delta: i16,
-    select: impl Fn(Mut<V>) + Send + Sync + 'static,
-) {
-    commands.entity(entity).observe(
-        move |_: On<Activate>, mut views: Query<&mut V>, mut session: ResMut<GameSession>| {
-            let Ok(view) = views.get_mut(root) else {
-                return;
-            };
-            select(view);
-            let nation = session.active_major_nation();
-            session.game.adjust_city_order(nation, order, delta);
-        },
-    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::session::insert_game_session_world;
-    use crate::ui::test_support::beginning_of_game;
-    use bevy::ui_widgets::{Activate, Button, ButtonPlugin};
-    use imperialism_core::{CityOrderId, ManufacturedItem};
+    use crate::ui::retail::RetailTag;
+    use crate::ui::test_support::{beginning_of_game, enable_visibility};
+    use bevy::ui_widgets::{Button, ButtonPlugin, RadioButton};
+
+    const ORDER: CityOrderId = CityOrderId::Item(ManufacturedItem::Lumber);
+
+    fn order_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, ButtonPlugin))
+            .init_resource::<NextState<AppState>>()
+            .insert_resource(GameSession::new(beginning_of_game()));
+        enable_visibility(&mut app);
+        app
+    }
+
+    fn quantity(app: &App) -> i16 {
+        let session = app.world().resource::<GameSession>();
+        session
+            .game
+            .city_order_quantity(session.active_major_nation(), ORDER)
+    }
 
     #[test]
     fn recruitment_plus_activate_adjusts_order() {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, ButtonPlugin));
-        insert_game_session_world(app.world_mut(), beginning_of_game());
+        let mut app = order_app();
+        let world = app.world_mut();
         #[derive(Component)]
         struct Selected(bool);
-        let root = app.world_mut().spawn(Selected(false)).id();
-        let entity = app.world_mut().spawn(Button).id();
-        bind_order_activate(
-            &mut app.world_mut().commands(),
-            entity,
-            root,
-            CityOrderId::Item(ManufacturedItem::Lumber),
-            1,
-            |mut view: Mut<Selected>| view.0 = true,
-        );
+        let root = world.spawn((Node::default(), Selected(false))).id();
+        let row = world
+            .spawn((Node::default(), RetailTag(fourcc!("clu0")), ChildOf(root)))
+            .id();
+        let button = world
+            .spawn((
+                Node::default(),
+                RadioButton,
+                RetailTag(fourcc!("civ0")),
+                ChildOf(root),
+            ))
+            .id();
+        let number = world
+            .spawn((Text::default(), RetailTag(fourcc!("numb")), ChildOf(row)))
+            .id();
+        let [minus, plus] = [fourcc!("minu"), fourcc!("plus")].map(|tag| {
+            world
+                .spawn((Node::default(), Button, RetailTag(tag), ChildOf(row)))
+                .id()
+        });
+        app.add_systems(Startup, move |mut commands: Commands, tree: RetailTree| {
+            let bound = bind_recruitment_order_row(
+                &mut commands,
+                root,
+                &tree,
+                ORDER,
+                (fourcc!("clu0"), fourcc!("civ0")),
+                true,
+                |mut selected: Mut<Selected>| selected.0 = true,
+            );
+            assert_eq!(bound.button, button);
+            assert_eq!(bound.quantity, number);
+        });
         app.update();
-        let nation = app.world().resource::<GameSession>().active_major_nation();
-        let before = app
-            .world()
-            .resource::<GameSession>()
-            .game
-            .city_order_quantity(nation, CityOrderId::Item(ManufacturedItem::Lumber));
-        app.world_mut().trigger(Activate { entity });
+        assert!(app.world().get::<InteractionDisabled>(number).is_some());
+        let before = quantity(&app);
+        app.world_mut().entity_mut(row).insert(Visibility::Hidden);
         app.update();
-        let after = app
-            .world()
-            .resource::<GameSession>()
-            .game
-            .city_order_quantity(nation, CityOrderId::Item(ManufacturedItem::Lumber));
-        assert_eq!(after, before + 1);
+        app.world_mut().trigger(Activate { entity: plus });
+        assert_eq!(quantity(&app), before);
+        assert!(!app.world().get::<Selected>(root).unwrap().0);
+        app.world_mut()
+            .entity_mut(row)
+            .insert(Visibility::Inherited);
+        app.update();
+        app.world_mut().trigger(Activate { entity: plus });
+        assert_eq!(quantity(&app), before + 1);
+        assert!(app.world().get::<Selected>(root).unwrap().0);
+        app.world_mut().get_mut::<Selected>(root).unwrap().0 = false;
+        app.world_mut().trigger(Activate { entity: minus });
+        assert_eq!(quantity(&app), before);
         assert!(app.world().get::<Selected>(root).unwrap().0);
     }
 
     #[test]
     fn sideways_step_adjusts_order_without_activate() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins);
-        insert_game_session_world(app.world_mut(), beginning_of_game());
-        let entity = app.world_mut().spawn_empty().id();
-        bind_sideways_step(
-            &mut app.world_mut().commands(),
-            entity,
-            CityOrderId::Item(ManufacturedItem::Lumber),
-            1,
-        );
+        let mut app = order_app();
+        let world = app.world_mut();
+        let root = world.spawn(Node::default()).id();
+        let row = world
+            .spawn((Node::default(), RetailTag(fourcc!("lumb")), ChildOf(root)))
+            .id();
+        let [left, right, number] =
+            [fourcc!("left"), fourcc!("rght"), fourcc!("move")].map(|tag| {
+                world
+                    .spawn((Node::default(), RetailTag(tag), ChildOf(row)))
+                    .id()
+            });
+        let bar = world
+            .spawn((Node::default(), RetailTag(fourcc!("bar ")), ChildOf(row)))
+            .id();
+        let [fill, limit] =
+            std::array::from_fn(|_| world.spawn((Node::default(), ChildOf(bar))).id());
+        world.entity_mut(bar).insert(AmountBarParts { fill, limit });
+        app.add_systems(Startup, move |mut commands: Commands, tree: RetailTree| {
+            bind_order_bar(&mut commands, root, &tree, ORDER, fourcc!("lumb"));
+        });
         app.update();
-        let nation = app.world().resource::<GameSession>().active_major_nation();
-        let before = app
-            .world()
-            .resource::<GameSession>()
-            .game
-            .city_order_quantity(nation, CityOrderId::Item(ManufacturedItem::Lumber));
-        app.world_mut().trigger(Step { entity });
-        app.update();
-        let after = app
-            .world()
-            .resource::<GameSession>()
-            .game
-            .city_order_quantity(nation, CityOrderId::Item(ManufacturedItem::Lumber));
-        assert_eq!(after, before + 1);
+        let bound = app.world().get::<OrderBar>(bar).unwrap();
+        assert_eq!(bound.order, ORDER);
+        assert_eq!(bound.quantity, number);
+        let before = quantity(&app);
+        app.world_mut().trigger(Activate { entity: right });
+        assert_eq!(quantity(&app), before);
+        app.world_mut().trigger(Step { entity: right });
+        assert_eq!(quantity(&app), before + 1);
+        app.world_mut().trigger(Step { entity: left });
+        assert_eq!(quantity(&app), before);
     }
 }
