@@ -124,9 +124,13 @@ fn bind_unit(
         commands.entity(portrait).insert(InteractionDisabled);
     } else {
         commands.entity(portrait).observe(
-            move |_: On<Activate>,
+            move |event: On<Activate>,
+                  enabled: EnabledControls,
                   keys: Res<ButtonInput<KeyCode>>,
                   mut session: ResMut<GameSession>| {
+                if !enabled.contains(event.entity) {
+                    return;
+                }
                 let dismiss = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
                 session.game.toggle_garrison_unit_ready(unit, dismiss);
             },
@@ -150,9 +154,14 @@ fn bind_unit(
             text(RetailTextStylePreset::built(12, -2)),
             HoverHelpText(assets.get_string(0x2746, 1)),
         ))
-        .observe(move |_: On<Activate>, mut commands: Commands| {
-            spawn_rename_prompt(&mut commands, NameTarget::Unit(unit));
-        })
+        .observe(
+            move |event: On<Activate>, enabled: EnabledControls, mut commands: Commands| {
+                if !enabled.contains(event.entity) {
+                    return;
+                }
+                spawn_rename_prompt(&mut commands, NameTarget::Unit(unit));
+            },
+        )
         .id();
     let order = commands
         .spawn((
@@ -243,9 +252,13 @@ pub(super) fn spawn_upgrade(
         ))
         .observe(
             move |event: On<Activate>,
+                  enabled: EnabledControls,
                   mut session: ResMut<GameSession>,
                   mut commands: Commands,
                   mut lines: Query<&mut UnitLine>| {
+                if !enabled.contains(event.entity) {
+                    return;
+                }
                 let success = match book {
                     ArmyBook::Garrison => session.game.upgrade_garrison_unit(unit),
                     ArmyBook::National => session.game.upgrade_army_roster_unit(unit),
@@ -329,7 +342,7 @@ fn bind_prompt(
     prompts: Query<(Entity, &Prompt), Added<Prompt>>,
     tree: RetailTree,
     session: Res<GameSession>,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
 ) {
     for (root, prompt) in &prompts {
         match *prompt {
@@ -388,27 +401,19 @@ fn bind_prompt(
             Prompt::ConfirmDismissal(province) => {
                 let linger = bind_linger_dialog(&mut commands, root, &tree);
                 let body = assets.ui_string(0x2746, 9);
-                linger.set_body(&mut commands, &mut assets, body);
-                commands
-                    .entity(linger.okay)
-                    .remove::<InteractionDisabled>()
-                    .observe(
-                        move |_: On<Activate>,
-                              mut commands: Commands,
-                              mut session: ResMut<GameSession>| {
-                            dismiss_units(&mut commands, &mut session.game, province);
-                        },
-                    );
-                commands
-                    .entity(linger.cancel)
-                    .remove::<InteractionDisabled>();
+                linger.set_confirmation_body(&mut commands, &assets, body);
+                commands.entity(linger.okay).observe(
+                    move |_: On<Activate>,
+                          mut commands: Commands,
+                          mut session: ResMut<GameSession>| {
+                        dismiss_units(&mut commands, &mut session.game, province);
+                    },
+                );
             }
             Prompt::CannotUpgrade => {
                 let linger = bind_linger_dialog(&mut commands, root, &tree);
                 let body = assets.get_string(0x2745, 3);
-                linger.set_body(&mut commands, &mut assets, body);
-                commands.entity(linger.okay).remove::<InteractionDisabled>();
-                commands.entity(linger.cancel).insert(Visibility::Hidden);
+                linger.set_notice_body(&mut commands, &assets, body);
             }
         }
     }
@@ -495,6 +500,12 @@ mod tests {
             .run_system_once(move |tree: RetailTree| tree.find(row, fourcc!("upgr")))
             .unwrap();
         activate(&mut app, upgrade);
+        let cancel = control::<Prompt>(&mut app, fourcc!("cncl"));
+        assert_eq!(
+            app.world().get::<Visibility>(cancel),
+            Some(&Visibility::Hidden)
+        );
+        assert!(app.world().get::<InteractionDisabled>(cancel).is_some());
         let close = control::<Prompt>(&mut app, fourcc!("okay"));
         activate(&mut app, close);
         assert!(app.world().get::<Button>(upgrade).is_some());
@@ -556,6 +567,13 @@ mod tests {
             let close = control::<GarrisonDialog>(&mut app, fourcc!("okay"));
             activate(&mut app, close);
             let confirm = control::<Prompt>(&mut app, button);
+            assert!(app.world().get::<InteractionDisabled>(confirm).is_none());
+            assert!(
+                app.world()
+                    .get::<InheritedVisibility>(confirm)
+                    .unwrap()
+                    .get()
+            );
             activate(&mut app, confirm);
             assert_eq!(
                 app.world()

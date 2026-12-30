@@ -70,11 +70,15 @@ pub(super) fn bind_added_civilian_ledgers(
             }
             // TMiniCivView selects the tile. Resolve its current stack on activation.
             commands.entity(row).insert(Button).observe(
-                move |_: On<Activate>,
+                move |event: On<Activate>,
+                      enabled: EnabledControls,
                       mut map: ResMut<StrategicMapSession>,
                       mut session: ResMut<GameSession>,
                       mut commands: Commands,
                       mut audio: RetailAudioAssets| {
+                    if !enabled.contains(event.entity) {
+                        return;
+                    }
                     map.view.center_on(&session.game, tile);
                     let nation = session.game.turn().active_nation;
                     if let Some((id, unit)) = session.game.civilian_on_tile_for_nation(tile, nation)
@@ -97,7 +101,7 @@ pub(super) fn bind_civilian_report(
     root: Entity,
     unit: CivilianUnitId,
     tree: &RetailTree,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     state: &GameState,
 ) {
     for (tag, text, size) in [
@@ -233,6 +237,57 @@ fn work_description(
 mod tests {
     use super::*;
     use crate::ui::{self, test_support};
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn affordable_land_purchase_can_be_declined_without_issuing_an_order() -> anyhow::Result<()> {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        let mut parts = test_support::beginning_of_game_parts();
+        let nation = parts.turn.active_nation;
+        let tile = ProvinceId::all()
+            .find_map(|p| parts.map.provinces[p].city_tile())
+            .unwrap();
+        parts.map[tile].edge_resources = [None, None];
+        let id = CivilianUnitId::from_serialized(1);
+        parts.civilian_units.clear();
+        parts.civilian_units.insert(
+            id,
+            CivilianUnitState::new(
+                nation,
+                CivilianUnitKind::Developer,
+                CivilianLocation::OnMap(tile),
+                CivilianWorkOrder::Idle,
+                nation,
+                0,
+                false,
+            )
+            .unwrap(),
+        );
+        let game = GameState::from_parts(parts);
+        assert!(game.can_afford_developer_tile_purchase(id, tile));
+        ui::insert_game_session_world(app.world_mut(), game.clone());
+        super::super::register(&mut app);
+        spawn_developer_purchase(&mut app.world_mut().commands(), id, tile);
+        app.world_mut().flush();
+        app.update();
+        let world = app.world_mut();
+        let (root, cancel) = world
+            .run_system_once(
+                |tree: RetailTree, root: Single<Entity, With<CivilianModal>>| {
+                    (*root, tree.find(*root, fourcc!("cncl")))
+                },
+            )
+            .unwrap();
+        assert!(world.get::<InteractionDisabled>(cancel).is_none());
+        assert!(world.get::<InheritedVisibility>(cancel).unwrap().get());
+        world.trigger(Activate { entity: cancel });
+        world.flush();
+        assert!(world.get_entity(root).is_err());
+        assert_eq!(world.resource::<GameSession>().game, game);
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
