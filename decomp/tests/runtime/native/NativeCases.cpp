@@ -153,6 +153,7 @@ RuntimeActionResult RunArmyClickFriendly(NativeTransition& transition);
 RuntimeActionResult RunArmyClickHostile(NativeTransition& transition);
 RuntimeActionResult RunArmySelectionCycling(NativeTransition& transition);
 RuntimeActionResult RunNavyCoastalScore(NativeTransition& transition);
+RuntimeActionResult RunNavyPortOrder(NativeTransition& transition);
 RuntimeActionResult RunNavyCreateForce(NativeTransition& transition);
 RuntimeActionResult RunNavyToolbarCounts(NativeTransition& transition);
 RuntimeActionResult RunNavySelectShip(NativeTransition& transition);
@@ -310,6 +311,7 @@ const NativeCase kCases[] = {
     {"army_click_hostile", RunArmyClickHostile},
     {"army_selection_cycling", RunArmySelectionCycling},
     {"navy_coastal_score", RunNavyCoastalScore},
+    {"navy_port_order", RunNavyPortOrder},
     {"navy_create_force", RunNavyCreateForce},
     {"navy_toolbar_counts", RunNavyToolbarCounts},
     {"navy_select_ship", RunNavySelectShip},

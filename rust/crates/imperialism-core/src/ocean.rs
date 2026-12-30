@@ -109,7 +109,8 @@ impl Ocean {
         })
     }
 
-    pub(crate) fn port_zones(&self) -> impl DoubleEndedIterator<Item = (OceanZoneId, &PortZone)> {
+    /// Oldest first, as in `TOcean::WriteTo`. Reverse for `GetFirstPort` and `GetNextPort`.
+    pub fn port_zones(&self) -> impl DoubleEndedIterator<Item = (OceanZoneId, &PortZone)> {
         self.zones.iter().enumerate().filter_map(|(index, kind)| {
             let ZoneKind::PortZone(port) = kind else {
                 return None;

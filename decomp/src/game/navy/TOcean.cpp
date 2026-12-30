@@ -200,41 +200,15 @@ void TOcean::WriteTo(TStream* stream) {
   }
 
   short portZoneCount = 0;
-  TZone* portZone = g_pMapActionContextListHead;
-  while (portZone != 0 && portZone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-    portZone = portZone->prevZone;
-  }
-  while (portZone != 0) {
+  for (TZone* zone = TZone::GetFirstPort(); zone != 0; zone = zone->GetNextPort()) {
     ++portZoneCount;
-    portZone = portZone->prevZone;
-    while (portZone != 0 && portZone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-      portZone = portZone->prevZone;
-    }
   }
   stream->WriteBytes(&portZoneCount, 2);
 
-  portZone = g_pMapActionContextListHead;
-  while (portZone != 0 && portZone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-    portZone = portZone->prevZone;
-  }
-  TZone* oldestPortZone = portZone;
-  while (oldestPortZone != 0) {
-    TZone* previousPortZone = oldestPortZone->prevZone;
-    while (previousPortZone != 0 && previousPortZone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-      previousPortZone = previousPortZone->prevZone;
-    }
-    if (previousPortZone == 0) {
-      break;
-    }
-    oldestPortZone = previousPortZone;
-  }
-  portZone = oldestPortZone;
-  while (portZone != 0) {
-    portZone->WriteTo(stream);
-    portZone = portZone->nextZone;
-    while (portZone != 0 && portZone->IsKindOf(RUNTIME_CLASS(TPortZone)) == 0) {
-      portZone = portZone->nextZone;
-    }
+  // The list starts at the newest zone, but ports are saved oldest first.
+  for (TPortZone* port = FindLastPortZoneInMapActionContextList(); port != 0;
+       port = port->GetPrevPort()) {
+    port->WriteTo(stream);
   }
 
   stream->WriteBytes(&routeNodeCount, 2);

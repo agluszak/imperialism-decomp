@@ -94,21 +94,19 @@ short TPortZone::GetOriginalOwner() {
 // Returns the final port-zone node in the global map-action-context chain.
 // FUNCTION: IMPERIALISM 0x00561cc0
 TPortZone* FindLastPortZoneInMapActionContextList() {
-  TPortZone* lastPort = 0;
-  for (TZone* zone = g_pMapActionContextListHead; zone != 0; zone = zone->prevZone) {
-    if (zone->IsKindOf(RUNTIME_CLASS(TPortZone))) {
-      lastPort = static_cast<TPortZone*>(zone);
-    }
+  TZone* lastPort = 0;
+  for (TZone* zone = TZone::GetFirstPort(); zone != 0; zone = zone->GetNextPort()) {
+    lastPort = zone;
   }
-  return lastPort;
+  return static_cast<TPortZone*>(lastPort);
 }
 
 // Finds the preceding port-zone node in the map-action-context chain.
 // FUNCTION: IMPERIALISM 0x00561d80
 TPortZone* TPortZone::GetPrevPort() {
-  TZone* zone = prevZone;
+  TZone* zone = nextZone;
   while (zone != 0 && !zone->IsKindOf(RUNTIME_CLASS(TPortZone))) {
-    zone = zone->prevZone;
+    zone = zone->nextZone;
   }
   return static_cast<TPortZone*>(zone);
 }
