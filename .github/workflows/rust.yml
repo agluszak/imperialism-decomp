@@ -152,7 +152,8 @@ jobs:
           echo "IMPERIALISM_RETAIL_DIR=$RUNNER_TEMP/app" >> "$GITHUB_ENV"
       - name: Test retail assets and C++ parity
         if: steps.retail.outputs.available == 'true'
-        run: cargo test --locked --workspace -- --ignored
+        # Both Wine prefixes share one Xvfb display. Start one game at a time in CI.
+        run: cargo test --locked --workspace -- --ignored --test-threads=1
 
   # Keep the original `rust` check name for branch protection.
   rust:
