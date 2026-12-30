@@ -344,7 +344,13 @@ pub fn create_scenario_game(
             scenario_map: Some(scenario),
             economic_turn: 0,
             diplomacy_year_term_raw: 1914,
-            selected_asset_set: 1,
+            // TScenarioChooser::StartGame selects the picture library by slot.
+            selected_asset_set: match scenario.index() {
+                0 | 13 | 14 | 16.. => 1,
+                1 => 3,
+                3 => 2,
+                _ => 0,
+            },
             phase: PhaseCode::CAPITAL_SELECTION,
             turn_flow_status_flags: 0,
             phase_state_by_decade: TurnState::DEFAULT_COUNCILS,

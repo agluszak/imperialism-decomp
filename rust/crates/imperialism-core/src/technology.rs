@@ -969,7 +969,11 @@ impl GameState {
         }
     }
 
-    fn upgrade_military_unit(&mut self, nation: MajorNationId, id: MilitaryUnitId) -> bool {
+    pub(crate) fn upgrade_military_unit(
+        &mut self,
+        nation: MajorNationId,
+        id: MilitaryUnitId,
+    ) -> bool {
         let Some(candidate) = self.upgrade_type(nation, self.military_units[&id].unit_type())
         else {
             return false;
@@ -1061,7 +1065,7 @@ pub(crate) const fn default_selected_capability_slots() -> ArmyCategoryTable<Mil
     ])
 }
 
-fn upgrade_resource_costs(kind: MilitaryUnitKind) -> (i16, i16, i16) {
+pub(crate) fn upgrade_resource_costs(kind: MilitaryUnitKind) -> (i16, i16, i16) {
     match military_recruitment_spec(kind) {
         Some(spec) => {
             let fuel = spec

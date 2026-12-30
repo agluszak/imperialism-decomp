@@ -282,7 +282,7 @@ impl GameState {
         let mut maximum_raw_military = 0.0_f32;
         let mut minimum_peer_combined = PRESSURE_UNSET;
         for peer in MajorNationId::all() {
-            if peer == nation {
+            if peer == nation || !self.nations.major_is_present(peer) {
                 continue;
             }
             let peer_slot = usize::from(peer.get());

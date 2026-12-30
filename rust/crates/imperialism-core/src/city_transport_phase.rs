@@ -58,8 +58,7 @@ impl GameState {
         self.rebalance_ai_transport(nation);
         self.end_city_phase(nation);
         self.clear_ai_city_orders(nation);
-        self.process_ai_pending_civilian_recruitment(nation);
-        self.process_ai_ship_orders(nation);
+        self.process_ai_city_orders(nation);
         let (temporary_lumber, low_skill_shortfall) = self.rebalance_ai_labor(nation);
         self.choose_ai_expansion(nation, previous_allocation.as_ref());
         self.compute_ai_item_demands(nation);
@@ -399,6 +398,218 @@ mod tests {
         state.map[linked].province = Some(province);
         state.map[linked].edge_resources = [Some(ResourceKind::Cotton), None];
         state.map[linked].development.surface = crate::DevelopmentLevel::new(3);
+    }
+
+    #[test]
+    fn ai_consumes_queued_army_and_ship_requests_at_the_first_eligible_turn() {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        let major = state.nations.major_mut(nation);
+        major.city.stockpile[ResourceKind::Arms] = 1;
+        major.city.stockpile[ResourceKind::Horses] = 1;
+        major.city.stockpile[ResourceKind::Lumber] = 4;
+        major.city.stockpile[ResourceKind::Fabric] = 2;
+        major.economy.interior_civilian.pending_development_actions = vec![
+            PendingDevelopmentAction::LandUnit {
+                unit_type: MilitaryUnitKind::Hussars,
+            },
+            PendingDevelopmentAction::Industry {
+                slot: CityFacilitySlot::from_index(ShipType::Trader.retail()).unwrap(),
+            },
+        ];
+        let cavalry = CityOrderId::MilitaryRecruit(MilitaryRecruitmentCategory::LightCavalry);
+        let trader = CityOrderId::Ship(ShipOrderSlot::MerchantEarlyPrimary);
+        state.turn.economic_turn = 15;
+        state.process_ai_city_orders(nation);
+        assert_eq!(state.city_order_quantity(nation, cavalry), 0);
+        assert_eq!(state.city_order_quantity(nation, trader), 0);
+
+        state.turn.economic_turn = 16;
+        state.process_ai_city_orders(nation);
+        assert_eq!(state.city_order_quantity(nation, cavalry), 1);
+        assert_eq!(state.city_order_quantity(nation, trader), 1);
+        let major = state.nations.major(nation);
+        assert!(
+            major
+                .economy
+                .interior_civilian
+                .pending_development_actions
+                .is_empty()
+        );
+        assert_eq!(major.city.stockpile[ResourceKind::Arms], 0);
+        assert_eq!(major.city.stockpile[ResourceKind::Horses], 0);
+        assert_eq!(major.common.treasury, 900);
+    }
+
+    #[test]
+    fn ai_prefers_an_exact_upgrade_even_when_too_small_to_recruit() {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        state.turn.economic_turn = 16;
+        for kind in [MilitaryUnitKind::Regulars, MilitaryUnitKind::Skirmishers] {
+            state.insert_land_unit(nation.nation(), kind, None, MilitaryOrderCode::Idle);
+        }
+        let enabled = &mut state.technology.military_unit_ability_active_by_nation[nation];
+        enabled[MilitaryUnitKind::RifleInfantry] = true;
+        enabled[MilitaryUnitKind::Sharpshooters] = true;
+        let major = state.nations.major_mut(nation);
+        major.city.population.count = 6;
+        major.common.treasury = 5_000;
+        major.city.stockpile[ResourceKind::Arms] = 2;
+        major.economy.interior_civilian.pending_development_actions =
+            vec![PendingDevelopmentAction::LandUnit {
+                unit_type: MilitaryUnitKind::Sharpshooters,
+            }];
+        state.process_ai_city_orders(nation);
+        assert!(
+            state
+                .military_units
+                .values()
+                .map(MilitaryUnitState::unit_type)
+                .eq([MilitaryUnitKind::Regulars, MilitaryUnitKind::Sharpshooters])
+        );
+        assert_eq!(state.nations.major(nation).common.treasury, 2_000);
+        assert_eq!(state.city(nation).stockpile[ResourceKind::Arms], 0);
+    }
+
+    #[test]
+    fn ai_preserves_orders_during_debt_and_retries_only_the_recruitment_shortfall() {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        let category = MilitaryRecruitmentCategory::RegularInfantry;
+        let major = state.nations.major_mut(nation);
+        major.common.treasury = -110_000;
+        major.economy.pending_ship = Some(ShipType::Trader);
+        major
+            .economy
+            .interior_civilian
+            .city_order_demand
+            .military_recruitment[category] = 2;
+        major.city.stockpile[ResourceKind::Arms] = 1;
+        state.process_ai_city_orders(nation);
+        let major = state.nations.major_mut(nation);
+        assert_eq!(major.economy.pending_ship, Some(ShipType::Trader));
+        major.common.treasury = 2_000;
+        state.process_ai_city_orders(nation);
+        assert_eq!(
+            state.city_order_quantity(nation, CityOrderId::MilitaryRecruit(category)),
+            1
+        );
+        let major = state.nations.major(nation);
+        assert_eq!(
+            major
+                .economy
+                .interior_civilian
+                .city_order_demand
+                .military_recruitment[category],
+            1
+        );
+        assert_eq!(major.economy.pending_ship, None);
+    }
+
+    #[test]
+    fn ai_releases_reserved_arms_when_retrying_a_partial_ship_request() {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        let slot = ShipOrderSlot::WarshipEarlyPrimary;
+        let major = state.nations.major_mut(nation);
+        major.city.stockpile[ResourceKind::Lumber] = 5;
+        major.city.stockpile[ResourceKind::Fabric] = 2;
+        major.city.stockpile[ResourceKind::Arms] = 2;
+        major.economy.interior_civilian.city_order_demand.ships[slot] = 2;
+        state.process_ai_city_orders(nation);
+        let minister = &state.nations.major(nation).economy.interior_civilian;
+        assert_eq!(minister.temporarily_reserved_ship_arms, 2);
+        assert_eq!(minister.city_order_demand.ships[slot], 1);
+        assert_eq!(
+            state.city_order_quantity(nation, CityOrderId::Ship(slot)),
+            0
+        );
+
+        state.process_ai_city_orders(nation);
+        let minister = &state.nations.major(nation).economy.interior_civilian;
+        assert_eq!(minister.temporarily_reserved_ship_arms, 0);
+        assert_eq!(minister.city_order_demand.ships[slot], 0);
+        assert_eq!(
+            state.city_order_quantity(nation, CityOrderId::Ship(slot)),
+            1
+        );
+    }
+
+    #[test]
+    fn ai_hardware_demand_below_zero_is_cleared_without_placing_an_order() {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        state.turn.economic_turn = 3;
+        let major = state.nations.major_mut(nation);
+        major.city.stockpile[ResourceKind::Steel] = 20;
+        let mut previous = ProductionTable::default();
+        previous[CityFacilitySlot::LumberMill] = 40;
+        major
+            .economy
+            .interior_civilian
+            .previous_item_allocation_by_facility = Some(previous);
+
+        state.compute_ai_item_demands(nation);
+        let metrics = &state
+            .nations
+            .major(nation)
+            .economy
+            .interior_civilian
+            .resource_order_metrics;
+        assert_eq!(metrics[ResourceKind::Arms], 2);
+        assert_eq!(metrics[ResourceKind::Hardware], -1);
+        state.issue_ai_item_orders(nation, 0);
+        let major = state.nations.major(nation);
+        assert_eq!(
+            major.economy.interior_civilian.resource_order_metrics[ResourceKind::Hardware],
+            0
+        );
+        assert_eq!(
+            state.city_order_quantity(nation, CityOrderId::Item(ManufacturedItem::Hardware)),
+            0
+        );
+    }
+
+    #[test]
+    fn ai_orders_refined_fuel_only_after_oil_drilling() {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        let order = CityOrderId::Item(ManufacturedItem::Fuel);
+        let major = state.nations.major_mut(nation);
+        major.city.stockpile[ResourceKind::Oil] = 4;
+        major.city.production_accum[CityFacilitySlot::OilRefinery] = 2;
+        major.economy.interior_civilian.resource_order_metrics[ResourceKind::Fuel] = 2;
+
+        state.issue_ai_item_orders(nation, 0);
+        assert_eq!(state.city_order_quantity(nation, order), 0);
+        assert_eq!(state.city(nation).stockpile[ResourceKind::Oil], 4);
+
+        state.technology.research_status_by_nation[nation][Technology::OilDrilling] =
+            TechnologyResearchStatus::Researched;
+        state.issue_ai_item_orders(nation, 0);
+        assert_eq!(state.city_order_quantity(nation, order), 2);
+        assert_eq!(state.city(nation).stockpile[ResourceKind::Oil], 0);
+        assert_eq!(state.city(nation).population.strength, 8);
+    }
+
+    #[test]
+    fn ai_returns_only_whole_units_of_unused_power_plant_fuel() {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        state.nations.city_mut(nation).stockpile[ResourceKind::Fuel] = 2;
+        assert_eq!(
+            state.set_city_order_quantity(nation, CityOrderId::PowerPlant, 12),
+            CityOrderUpdate::Applied
+        );
+        state.nations.city_mut(nation).population.strength = 8;
+        state.fill_ai_transport_capacity(nation);
+        assert_eq!(
+            state.city_order_quantity(nation, CityOrderId::PowerPlant),
+            6
+        );
+        assert_eq!(state.city(nation).stockpile[ResourceKind::Fuel], 1);
+        assert_eq!(state.city(nation).population.strength, 2);
     }
 
     #[test]

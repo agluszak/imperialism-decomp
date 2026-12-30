@@ -222,9 +222,11 @@ impl GameState {
                         recurring: false,
                     }),
                 );
-                self.nations.majors[&nation]
+                // DoDevelopmentGrants narrows the running total to a signed short.
+                let total = &mut self.nations.majors[&nation]
                     .economy
-                    .development_grant_by_nation[minor] += amount as i16;
+                    .development_grant_by_nation[minor];
+                *total = total.wrapping_add(amount as i16);
             }
         }
         if budget > 1000 {
@@ -245,14 +247,11 @@ impl GameState {
                             recurring: false,
                         }),
                     );
-                    let cumulative = {
-                        let slot = &mut self.nations.majors[&nation]
-                            .economy
-                            .development_grant_by_nation[minor];
-                        *slot += amount as i16;
-                        *slot
-                    };
-                    if cumulative >= 5000 {
+                    let total = &mut self.nations.majors[&nation]
+                        .economy
+                        .development_grant_by_nation[minor];
+                    *total = total.wrapping_add(amount as i16);
+                    if *total >= 5000 {
                         self.set_mission_level(
                             nation.nation(),
                             minor,
