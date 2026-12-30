@@ -684,7 +684,7 @@ fn bind_diplomacy_map_key(
         (Trade, 0x60, 144, 104),
     ] {
         let style = if overlay == Owner {
-            RetailTextStylePreset::explicit(1, 0, 10, 0)
+            RetailTextStylePreset::explicit(3, 0, 10, 0)
         } else {
             RetailTextStylePreset::built(12, 0)
         };
@@ -703,8 +703,10 @@ fn bind_diplomacy_map_key(
     for (index, tag) in DIPLOMACY_MAP_KEY_MAJOR_NAME_TAGS.into_iter().enumerate() {
         let entity = tree.find(map_key, tag);
         let major = MajorNationId::new(index as u8);
+        // TMapKey::DoPostCreate left-aligns each name beside its swatch.
         commands.entity(entity).insert((
             Visibility::Inherited,
+            TextLayout::justify(Justify::Left),
             Text::new(game.nations().display_name(major.nation()).map_or_else(
                 || assets.get_string(0x275d, 2),
                 |name| {

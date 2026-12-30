@@ -64,7 +64,7 @@ pub fn transport_2014() -> impl Scene {
                     @transport_capacity_gauge(325, bsn_list! {
                         @retail_node(fourcc!("text"), 162, 20, 60, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("fish"), 70, 118, 224, 30)
@@ -80,7 +80,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("prod"), 70, 149, 224, 30)
@@ -96,7 +96,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("grai"), 70, 180, 224, 30)
@@ -112,7 +112,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("timb"), 70, 211, 224, 30)
@@ -128,7 +128,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("lumb"), 70, 242, 224, 30)
@@ -144,7 +144,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("furn"), 70, 273, 224, 30)
@@ -160,7 +160,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("coal"), 70, 304, 224, 30)
@@ -176,7 +176,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("iron"), 70, 335, 224, 30)
@@ -192,7 +192,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("stee"), 70, 367, 224, 30)
@@ -208,7 +208,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("hard"), 70, 397, 224, 30)
@@ -224,7 +224,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("cott"), 325, 118, 224, 30)
@@ -240,7 +240,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("fabr"), 325, 149, 224, 30)
@@ -256,7 +256,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("clot"), 325, 180, 224, 30)
@@ -272,7 +272,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("oil "), 325, 211, 224, 30)
@@ -288,7 +288,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("fuel"), 325, 242, 224, 30)
@@ -304,7 +304,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("hors"), 325, 273, 224, 30)
@@ -320,7 +320,7 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("gold"), 325, 304, 224, 30)
@@ -336,11 +336,11 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                         --
                         @retail_node(fourcc!("valu"), 50, 20, 60, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("gems"), 325, 335, 224, 30)
@@ -356,11 +356,11 @@ pub fn transport_2014() -> impl Scene {
                         --
                         @retail_node(fourcc!("text"), 152, 18, 70, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                         --
                         @retail_node(fourcc!("valu"), 50, 20, 60, 11)
                         Text("")
-                        @retail_text_style(1, 0, 10, 1, Some(0x0))
+                        @retail_text_style(3, 0, 10, 1, Some(0x0))
                     })
                     --
                     @retail_node(fourcc!("titL"), 163, 81, 136, 20)
