@@ -56,7 +56,7 @@ fn report_filters_history_without_reordering_and_uses_total_capacity() {
         },
     ];
     assert_eq!(
-        production_report(&history, 4, 12, lookup).as_deref(),
+        production_report(&history, 4, 12, &Default::default(), lookup).as_deref(),
         Some(
             "New units\n      2 Traders\n      1 Frigate\n      3 Foresters\n      2 regiments of Skirmishers\n\nMerchant capacity 12"
         )
@@ -78,7 +78,7 @@ fn generals_and_admirals_have_their_own_titles() {
         entry(ProducedUnit::CivilianRecruit(CivilianUnitKind::Forester), 1),
     ];
     assert_eq!(
-        production_report(&history, 4, 8, lookup).as_deref(),
+        production_report(&history, 4, 8, &Default::default(), lookup).as_deref(),
         Some(
             "New units\n      1 Admiral\n      1 General\n      1 regiment of Skirmishers\n      1 Forester"
         )
@@ -88,10 +88,19 @@ fn generals_and_admirals_have_their_own_titles() {
 #[test]
 fn no_previous_turn_orders_produce_no_message() {
     assert_eq!(
-        production_report(&[entry(ProducedUnit::Admiral, 1)], 3, 0, lookup),
+        production_report(
+            &[entry(ProducedUnit::Admiral, 1)],
+            3,
+            0,
+            &Default::default(),
+            lookup
+        ),
         None
     );
-    assert_eq!(production_report(&[], 3, 0, lookup), None);
+    assert_eq!(
+        production_report(&[], 3, 0, &Default::default(), lookup),
+        None
+    );
 }
 
 fn news_parts(tick: i32) -> (GameStateParts, MajorNationId) {

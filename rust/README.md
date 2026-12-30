@@ -54,7 +54,9 @@ cargo test -p imperialism-core -- --ignored
 
 Pass the installation directory on each launch. The app reads the first `Data/*.irg` language
 pack to locate its string, picture, table and sound libraries. Installations without a selector
-use the English library names. Western scenario text, names and save labels use Windows-1252.
+use the English library names. An optional `Data/preplut.<language>` selects newspaper
+resources, name generation and grammatical forms for country names and messages.
+Western scenario text, names and save labels use Windows-1252.
 The English GOG release is the tested installation.
 
 ```sh

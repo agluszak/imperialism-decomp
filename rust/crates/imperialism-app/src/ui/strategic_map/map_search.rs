@@ -5,7 +5,7 @@ use crate::AppState;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
 use crate::ui::window::{bind_modal_keys, spawn_modal_window};
-use crate::ui::{GameSession, fill_brackets, generated};
+use crate::ui::{GameSession, generated};
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
@@ -143,7 +143,7 @@ fn bind_search_miss(
         MapSearch::Province => assets.get_string(0x2758, 0xd),
         MapSearch::SeaZone => assets.get_string(0x2758, 0xe),
     };
-    let body = fill_brackets(&template, &[&miss.name]);
+    let body = assets.fill_brackets(&template, &[&miss.name]);
     let dialog = bind_linger_dialog(&mut commands, root, &tree);
     dialog.set_minister(
         &mut commands,

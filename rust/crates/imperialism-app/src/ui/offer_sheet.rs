@@ -1,4 +1,3 @@
-use super::fill_brackets;
 use super::format_currency;
 use super::game_shell::bind_game_status_display;
 use super::generated;
@@ -158,14 +157,14 @@ fn render_offer_sheet(
     }
     let amount = offer.amount.to_string();
     let price = format_currency(i32::from(offer.price));
-    texts.get_mut(view.offer).expect("bound offer text").0 = fill_brackets(
+    texts.get_mut(view.offer).expect("bound offer text").0 = assets.fill_brackets(
         &assets.get_string(OFFER_STRING_GROUP, 0xc),
         &[seller, &amount, &commodity, &price],
     );
     texts
         .get_mut(view.no_offer)
         .expect("bound no-offer label")
-        .0 = fill_brackets(&assets.get_string(OFFER_STRING_GROUP, 0xf), &[&commodity]);
+        .0 = assets.fill_brackets(&assets.get_string(OFFER_STRING_GROUP, 0xf), &[&commodity]);
     let major = game.nations().major(session.active_major_nation());
     texts
         .get_mut(view.merchant_capacity)
@@ -194,7 +193,8 @@ fn trade_advice(
         return (assets.get_string(OFFER_STRING_GROUP, 9), Justify::Center);
     }
     let advice = offer.advice(game);
-    let clause = |offset, args: &[&str]| fill_brackets(&assets.get_string(0x2764, offset), args);
+    let clause =
+        |offset, args: &[&str]| assets.fill_brackets(&assets.get_string(0x2764, offset), args);
     if level == 1 {
         let diplomatic = advice.improves_relations();
         let need = advice.needs_goods();

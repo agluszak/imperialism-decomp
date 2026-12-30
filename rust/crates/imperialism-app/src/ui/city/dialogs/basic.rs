@@ -335,10 +335,10 @@ pub(in crate::ui::city) fn render_population(
     );
     ui.text(
         view.capacity,
-        format_retail_number(&capacity_template, building),
+        format_retail_number(&assets, &capacity_template, building),
     );
     ui.text(
         view.provinces,
-        format_retail_number(&province_template, owned_regions as i16),
+        format_retail_number(&assets, &province_template, owned_regions as i16),
     );
 }

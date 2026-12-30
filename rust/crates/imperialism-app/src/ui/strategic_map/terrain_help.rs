@@ -12,7 +12,7 @@ use crate::ui::window::{
     CaptionedWindowParts, bind_captioned_close, bind_modal_keys, dismiss_on_activate,
     set_window_position, spawn_modal_window,
 };
-use crate::ui::{GameSession, fill_brackets, generated};
+use crate::ui::{GameSession, generated};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
@@ -185,7 +185,7 @@ fn location_title(game: &GameState, tile: TileId, assets: &crate::RetailAssetsRe
     } else {
         0x1e
     };
-    let mut title = fill_brackets(
+    let mut title = assets.fill_brackets(
         &assets.get_string(0x2755, template),
         &[
             &province.name,
@@ -197,7 +197,7 @@ fn location_title(game: &GameState, tile: TileId, assets: &crate::RetailAssetsRe
         && let Some(name) = game.nations().display_name(former)
     {
         title.push('\n');
-        title.push_str(&fill_brackets(&assets.get_string(0x2755, 0x1f), &[name]));
+        title.push_str(&assets.fill_brackets(&assets.get_string(0x2755, 0x1f), &[name]));
     }
     title
 }

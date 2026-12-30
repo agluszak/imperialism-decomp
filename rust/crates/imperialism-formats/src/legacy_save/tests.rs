@@ -993,6 +993,31 @@ fn first_great_power_mut(save: &mut LegacySaveV62) -> &mut LegacyGreatPowerState
     }
 }
 
+#[test]
+fn country_form_survives_load_and_resave_for_localized_templates() {
+    let mut save = parse_fixture(RETAIL_FIXTURE);
+    save.simulation.language_code = u32::from_le_bytes(*b"fra\0");
+    let nation = *save.major_nations.keys().next().unwrap();
+    first_great_power_mut(&mut save).country.alternate_identity = "mNord".into();
+    let session = load_game_from_bytes(&save.to_bytes(), game_context()).unwrap();
+    let exported = LegacySaveV62::from_game_state(
+        &session.game,
+        session.map_view_origin,
+        &session.city_windows,
+        &session.battle_report_text,
+        &session.help_index,
+        session.settings,
+        "Forms",
+    );
+    assert_eq!(
+        exported.major_nations[&nation]
+            .great_power()
+            .country
+            .alternate_identity,
+        "mNord"
+    );
+}
+
 fn relationship_record(value: i16, source: i16) -> Vec<u8> {
     [value.to_le_bytes(), source.to_le_bytes()].concat()
 }

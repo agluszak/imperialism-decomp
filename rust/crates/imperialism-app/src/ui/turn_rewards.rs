@@ -69,7 +69,7 @@ fn reward_text(reward: TurnReward, assets: &RetailUiAssets, game: &GameState) ->
             .to_owned(),
         _ => return template,
     };
-    super::fill_brackets(&template, &[&insert])
+    assets.fill_brackets(&template, &[&insert])
 }
 
 fn presentation(reward: TurnReward) -> (Minister, i16, SoundId) {

@@ -1,4 +1,3 @@
-use super::fill_brackets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
@@ -49,8 +48,8 @@ fn city_text(assets: &RetailUiAssets, zero_based_index: u16) -> String {
     assets.get_string(CITY_TEXT_STRING_GROUP, zero_based_index)
 }
 
-fn format_retail_number(template: &str, value: i16) -> String {
-    fill_brackets(template, &[&value.to_string()])
+fn format_retail_number(assets: &RetailUiAssets, template: &str, value: i16) -> String {
+    assets.fill_brackets(template, &[&value.to_string()])
 }
 
 #[derive(SystemParam)]

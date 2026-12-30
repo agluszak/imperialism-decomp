@@ -2,7 +2,6 @@
 //! owned by the screen where it is displayed, including notices carried from
 //! the newspaper to the map after the simulation clears its turn events.
 
-use super::fill_brackets;
 use super::linger::{Minister, MinisterHeading, bind_linger_dialog, spawn_linger_dialog};
 use super::preferences::GamePreferences;
 use super::retail::{RetailTree, RetailUiAssets};
@@ -150,6 +149,7 @@ fn queue_newspaper(
         &game.pending().nations[nation].turn_summary,
         game.turn().economic_turn - 1,
         game.nations().major(nation).economy.capacities.trade_offer,
+        assets.assets().language(),
         |group, offset| assets.get_string(group, offset),
     ) {
         messages.push_back(Message::Notice(Notice::Production(body)));
@@ -245,7 +245,7 @@ impl Notice {
             let title = assets.get_string(0x2753, offset);
             let mut body = assets.get_string(0x2753, offset + 1);
             if !names.is_empty() {
-                body = fill_brackets(&body, names);
+                body = assets.fill_brackets(&body, names);
             }
             (minister, kind(title), body)
         };
@@ -267,8 +267,8 @@ impl Notice {
                     .and_then(|tag| tag.nation())
                     .map(name)
                     .unwrap_or_default();
-                let body =
-                    fill_brackets(&assets.get_string(0x274d, 6), &[seller, name(sale.nation)]);
+                let body = assets
+                    .fill_brackets(&assets.get_string(0x274d, 6), &[seller, name(sale.nation)]);
                 (Foreign, Report(String::new()), body)
             }
             Self::Alert(alert) => match alert {
@@ -339,6 +339,7 @@ fn production_report(
     history: &[TurnSummary],
     previous_turn: i32,
     merchant_capacity: i16,
+    language: &imperialism_formats::LanguageTable,
     get_string: impl Fn(u16, u16) -> String,
 ) -> Option<String> {
     let mut body = None;
@@ -366,7 +367,7 @@ fn production_report(
                 | MilitaryUnitKind::GeneralEra2
                 | MilitaryUnitKind::GeneralEra3,
             ) if !plural => get_string(0x2744, 0),
-            ProducedUnit::MilitaryRecruit(kind) => fill_brackets(
+            ProducedUnit::MilitaryRecruit(kind) => language.fill_brackets(
                 &get_string(0x2747, plural.into()),
                 &[&get_string(0x2717, kind.retail().into())],
             ),
@@ -376,10 +377,9 @@ fn production_report(
     let mut body = body?;
     if cargo_gain != 0 {
         body.push_str("\n\n");
-        body.push_str(&fill_brackets(
-            &get_string(0x2739, 1),
-            &[&merchant_capacity.to_string()],
-        ));
+        body.push_str(
+            &language.fill_brackets(&get_string(0x2739, 1), &[&merchant_capacity.to_string()]),
+        );
     }
     Some(body)
 }

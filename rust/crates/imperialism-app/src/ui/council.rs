@@ -112,7 +112,7 @@ fn bind_council(
             0x1f44
         };
         audio.play(&mut commands, SoundId::new(sound));
-        super::fill_brackets(&assets.get_string(0x275d, 3), &[name])
+        assets.fill_brackets(&assets.get_string(0x275d, 3), &[name])
     } else {
         assets.get_string(0x2733, 0x5e)
     };

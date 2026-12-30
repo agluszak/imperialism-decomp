@@ -74,6 +74,8 @@ const LOW_DIFFICULTY_HUMAN_PRODUCTION: ProductionTable<i16> =
 /// retain their direct C++ table order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RandomGameNames {
+    /// PREPLUT %R selects the nation grammar for setup names and unnamed seas.
+    pub name_nation: NationId,
     pub localized_nation_names: NationTable<String>,
     pub province_names_by_nation: NationTable<Vec<String>>,
     pub zone_headline_templates: Vec<String>,

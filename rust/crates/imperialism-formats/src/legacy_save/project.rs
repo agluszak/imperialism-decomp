@@ -135,18 +135,10 @@ fn minor_nation_id_from_retail_i16(value: i16) -> LoadResult<MinorNationId> {
     Ok(MinorNationId::new(nation.get()))
 }
 
-/// Mirrors the live, language-table-loaded `NormalizeRuntimeCredentialNameToken`
-/// pass used by the Diplomacy map on `TCountry::identitySharedString1`.
+/// Keep grammatical form codes for localized templates. Only the neutral
+/// delimiter can be discarded without consulting the installed language table.
 fn normalize_nation_display_name(raw: &str) -> String {
-    let mut characters = raw.chars();
-    let Some(first) = characters.next() else {
-        return String::new();
-    };
-    if first == '(' || first.is_ascii_uppercase() {
-        raw.to_owned()
-    } else {
-        characters.as_str().to_owned()
-    }
+    raw.strip_prefix(' ').unwrap_or(raw).to_owned()
 }
 
 impl LegacyCountryBase {

@@ -1,5 +1,4 @@
 use crate::ui::RetailUiAssets;
-use crate::ui::fill_brackets;
 use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
@@ -181,7 +180,8 @@ fn bind_city_site_intro(
     let root = *root;
     let nation = session.active_major_nation();
     let minister = assets.get_string(MINISTER_STRING_GROUP, 2);
-    let mut title = fill_brackets(&assets.get_string(MINISTER_STRING_GROUP, 4), &[&minister]);
+    let mut title =
+        assets.fill_brackets(&assets.get_string(MINISTER_STRING_GROUP, 4), &[&minister]);
     title.push_str("\n\n");
     title.push_str(&assets.get_string(PLACE_CITY_STRING_GROUP, 3));
     let body = assets.get_string(PLACE_CITY_STRING_GROUP, 4);
@@ -371,7 +371,7 @@ fn stuff_new_city_dialog(
         title,
         0x5c,
     );
-    let summary = fill_brackets(
+    let summary = assets.fill_brackets(
         &assets.get_string(PLACE_CITY_STRING_GROUP, 5),
         &[
             &report.sustainable_population.to_string(),

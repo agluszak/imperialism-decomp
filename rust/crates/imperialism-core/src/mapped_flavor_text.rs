@@ -3003,11 +3003,8 @@ fn should_retry_mapped_flavor_text(text: &str) -> bool {
     BANNED.iter().any(|banned| text.contains(banned))
 }
 
-pub fn generate_english_name(rng: &mut RetailLcg) -> String {
-    generate_variant(rng, 2)
-}
-
-pub(crate) fn generate_ethnic_name(rng: &mut RetailLcg, nation: NationId) -> String {
+/// Generate a name using the retail grammar assigned to the given nation.
+pub fn generate_ethnic_name(rng: &mut RetailLcg, nation: NationId) -> String {
     generate_variant(rng, NATION_VARIANTS[usize::from(nation.get())])
 }
 

@@ -131,7 +131,7 @@ impl LingerControls {
         commands
             .entity(self.dialog)
             .insert(ImageNode::new(assets.picture(picture)));
-        let mut title = super::fill_brackets(
+        let mut title = assets.fill_brackets(
             &assets.get_string(0x2749, kind),
             &[&assets.get_string(0x2749, context as u16)],
         );
