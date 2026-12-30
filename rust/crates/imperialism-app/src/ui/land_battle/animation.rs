@@ -136,7 +136,7 @@ impl LandBattleGlide {
 pub(super) fn advance_tactical_glides(
     time: Res<Time>,
     mut commands: Commands,
-    field: Single<&LandBattlefield>,
+    timeline: Single<&BattleTimeline>,
     mut glides: Query<(Entity, &mut LandBattleGlide, &mut Node)>,
 ) {
     let now = time.elapsed().as_millis();
@@ -149,7 +149,7 @@ pub(super) fn advance_tactical_glides(
             // The retained unit is already at its final destination. Keep the
             // last frame at this hex through reaction fire until the next step
             // takes over. The queue has already consumed any newly started step.
-            let next_step = field.playback.as_ref().and_then(|queue| {
+            let next_step = timeline.active.as_ref().and_then(|queue| {
                 queue
                     .events
                     .as_slice()
@@ -179,12 +179,12 @@ type PlayingBattleEvent = Or<(With<LandBattleEffect>, With<LandBattleGlide>)>;
 /// The last effect can still be on screen after its event has been consumed.
 /// A result dialog also holds playback here until the player dismisses it.
 pub(super) fn finish_land_battle_animations(
-    mut field: Single<&mut LandBattlefield>,
+    mut timeline: Single<&mut BattleTimeline>,
     playing: Query<(), PlayingBattleEvent>,
     mut navigation: TurnNavigation,
     mut music: ResMut<MusicDirector>,
 ) {
-    let Some(queue) = &field.playback else {
+    let Some(queue) = &timeline.active else {
         return;
     };
     if !queue.events.as_slice().is_empty() || !playing.is_empty() {
@@ -194,29 +194,32 @@ pub(super) fn finish_land_battle_animations(
         music.stop_all();
         navigation.enter(destination);
     }
-    field.playback = None;
+    timeline.active = None;
 }
 
 pub(super) fn play_next_battle_event(
     time: Res<Time>,
     mut commands: Commands,
-    mut field: Single<&mut LandBattlefield>,
+    field: Single<(&LandBattlefield, &mut BattleTimeline)>,
     playing: Query<Option<&LandBattleGlide>, PlayingBattleEvent>,
     mut assets: RetailUiAssets,
     preferences: Res<crate::ui::GamePreferences>,
     mut audio: crate::media::RetailAudioAssets,
 ) {
     let now = time.elapsed().as_millis();
-    if field.playback.is_none()
-        || playing
-            .iter()
-            .any(|glide| glide.is_none_or(|glide| !glide.finished(now)))
+    let (field, timeline) = field.into_inner();
+    let Some(mut queue) = timeline.filter_map_unchanged(|timeline| timeline.active.as_mut()) else {
+        return;
+    };
+    if playing
+        .iter()
+        .any(|glide| glide.is_none_or(|glide| !glide.finished(now)))
     {
         return;
     }
     let map = land_viewport(TacticalHex::COLUMNS, 0);
     let surface = field.surface;
-    let queue = field.playback.as_mut().expect("active playback");
+
     for event in queue.events.by_ref() {
         match event {
             ArmyBattleEvent::Move {
@@ -307,7 +310,7 @@ pub(super) fn play_next_battle_event(
 }
 
 pub(super) fn queue_land_battle_progress(
-    field: &mut LandBattlefield,
+    timeline: &mut BattleTimeline,
     progress: ArmyBattleProgress,
     navigation: &mut TurnNavigation,
     game: &mut GameState,
@@ -323,7 +326,7 @@ pub(super) fn queue_land_battle_progress(
         }
         return;
     }
-    field.playback = Some(BattlePlayback {
+    timeline.active = Some(BattlePlayback {
         events: progress.events.into_iter(),
         destination: stop.map(|stop| navigation.destination(game, stop)),
     });
