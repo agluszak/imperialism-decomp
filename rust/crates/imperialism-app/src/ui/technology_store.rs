@@ -1,5 +1,5 @@
 use super::format_currency;
-use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
+use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
@@ -13,7 +13,9 @@ use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
-use imperialism_core::{Technology, TechnologyOffer, TechnologyResearchRejection};
+use imperialism_core::{
+    ManagementScreen, Technology, TechnologyOffer, TechnologyResearchRejection,
+};
 use imperialism_formats::{PictureId, RetailTextStylePreset, fourcc};
 
 const TECHNOLOGIES_PER_PAGE: usize = 6;
@@ -75,15 +77,7 @@ fn bind_technology_store(
     mut nodes: Query<&mut Node>,
 ) {
     let root = *root;
-    bind_native_game_screen_nav(
-        &mut commands,
-        root,
-        &tree,
-        fourcc!("topB"),
-        Some(fourcc!("tool")),
-        false,
-        AppState::TechnologyStore,
-    );
+    bind_management_nav(&mut commands, root, &tree, ManagementScreen::Technology);
     bind_game_status_display(&mut commands, &assets, root, &tree);
     commands
         .entity(tree.find(root, fourcc!("quer")))
@@ -509,13 +503,13 @@ mod tests {
         crate::ui::game_shell::bind_management_control(
             &mut app.world_mut().commands(),
             control,
-            AppState::TechnologyStore,
+            ManagementScreen::Technology,
         );
         let late = app.world_mut().spawn_empty().id();
         crate::ui::game_shell::bind_management_control(
             &mut app.world_mut().commands(),
             late,
-            AppState::City,
+            ManagementScreen::City,
         );
 
         app.world_mut()

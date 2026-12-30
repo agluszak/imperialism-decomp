@@ -6,7 +6,7 @@ use super::diplomacy_map::{
     diplomacy_map_owners, nation_at_normalized,
 };
 use super::format_currency;
-use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
+use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, queue_screen_notice, spawn_linger_dialog};
@@ -622,15 +622,7 @@ fn bind_diplomacy_controls(
             .entity(main)
             .insert(ImageNode::new(assets.picture(PictureId::new(8400))));
     } else {
-        bind_native_game_screen_nav(
-            commands,
-            root,
-            tree,
-            fourcc!("topB"),
-            Some(fourcc!("too3")),
-            true,
-            AppState::Diplomacy,
-        );
+        bind_management_nav(commands, root, tree, ManagementScreen::Diplomacy);
     }
 
     let view = tree.view(main);

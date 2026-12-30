@@ -1,5 +1,5 @@
 use super::format_currency;
-use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
+use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::retail::resources::{
     CityFacilityRetailResources, CivilianUnitKindRetailResources, MilitaryUnitKindRetailResources,

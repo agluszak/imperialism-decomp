@@ -8,8 +8,7 @@ use crate::AppState;
 use crate::ui::GameSession;
 use crate::ui::RetailUiAssets;
 use crate::ui::game_shell::{
-    TurnSummaryNotice, bind_game_status_display, bind_management_control,
-    bind_native_game_screen_nav,
+    TurnSummaryNotice, bind_game_status_display, bind_management_control, bind_map_nav,
 };
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
@@ -160,16 +159,8 @@ fn bind_strategic_map(
     map: Res<StrategicMapSession>,
     unit_rows: UnitRowParts,
 ) {
-    bind_native_game_screen_nav(
-        &mut commands,
-        *root,
-        &tree,
-        fourcc!("tool"),
-        None,
-        true,
-        AppState::StrategicMap,
-    );
-    bind_strategic_map_management_pictures(
+    bind_map_nav(&mut commands, *root, &tree);
+    bind_map_management_controls(
         &mut commands,
         &mut assets,
         *root,
@@ -180,11 +171,6 @@ fn bind_strategic_map(
         .entity(tree.find(*root, fourcc!("DONE")))
         .remove::<InteractionDisabled>()
         .observe(on_end_turn.run_if(no_modal.and_then(no_pending_messages)));
-    bind_management_control(
-        &mut commands,
-        tree.find(*root, fourcc!("mmap")),
-        AppState::TechnologyStore,
-    );
     commands
         .entity(tree.find(*root, fourcc!("send")))
         .insert(Visibility::Hidden);
@@ -234,7 +220,7 @@ fn on_ocean_toggle(
     map.view.toggle_zoom(&session.game);
 }
 
-fn bind_strategic_map_management_pictures(
+fn bind_map_management_controls(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
     root: Entity,
@@ -255,8 +241,10 @@ fn bind_strategic_map_management_pictures(
         } else {
             unvisited
         });
+        let control = tree.find(toolbar, tag);
+        bind_management_control(commands, control, screen);
         commands
-            .entity(tree.find(toolbar, tag))
+            .entity(control)
             .insert(RetailPictureSwap::consecutive(assets, idle_id));
     }
 }

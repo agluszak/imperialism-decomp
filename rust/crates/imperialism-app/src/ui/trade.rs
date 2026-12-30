@@ -1,7 +1,7 @@
 use super::GameSession;
 use super::RetailUiAssets;
 use super::format_currency;
-use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
+use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::retail::{RetailTree, absolute_node};
 use super::session::screen_control_accepts_input;
@@ -135,15 +135,7 @@ fn bind_trade_screen(
     mut assets: RetailUiAssets,
 ) {
     let root = *root;
-    bind_native_game_screen_nav(
-        &mut commands,
-        root,
-        &tree,
-        fourcc!("topB"),
-        Some(fourcc!("tool")),
-        true,
-        AppState::Trade,
-    );
+    bind_management_nav(&mut commands, root, &tree, ManagementScreen::Trade);
     bind_game_status_display(&mut commands, &assets, root, &tree);
 
     // Editing orders leaves cargo capacity, stock, prices and supply needs

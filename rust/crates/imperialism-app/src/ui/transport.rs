@@ -1,6 +1,6 @@
 use super::GameSession;
 use super::format_currency;
-use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
+use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::retail::resources::ResourceKindRetailResources;
@@ -92,15 +92,7 @@ fn bind_transport_screen(
     assets: RetailTextAssets,
     mut session: ResMut<GameSession>,
 ) {
-    bind_native_game_screen_nav(
-        &mut commands,
-        *root,
-        &tree,
-        fourcc!("topB"),
-        Some(fourcc!("tool")),
-        true,
-        AppState::Transport,
-    );
+    bind_management_nav(&mut commands, *root, &tree, ManagementScreen::Transport);
 
     let nation = session.active_major_nation();
     session.game.rebuild_nation_resource_yields(nation);

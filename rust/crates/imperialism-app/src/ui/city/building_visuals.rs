@@ -263,15 +263,7 @@ pub(in crate::ui::city) fn bind_city_screen(
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    bind_native_game_screen_nav(
-        &mut commands,
-        *root,
-        &tree,
-        fourcc!("topB"),
-        Some(fourcc!("tool")),
-        true,
-        AppState::City,
-    );
+    bind_management_nav(&mut commands, *root, &tree, ManagementScreen::City);
 
     let nation = session.active_major_nation();
     bind_game_status_display(&mut commands, &assets, *root, &tree);
