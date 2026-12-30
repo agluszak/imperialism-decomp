@@ -1,5 +1,3 @@
-#![allow(clippy::let_and_return)]
-
 use crate::{NationId, RetailLcg};
 
 // Retail's `GenerateMappedFlavorTextByTableSlot` name grammars. The weighted tables and
@@ -10,14 +8,13 @@ const NATION_VARIANTS: [u8; 23] = [
     0, 9, 16, 14, 17, 8, 2, 5, 12, 11, 13, 6, 6, 6, 6, 4, 7, 1, 1, 10, 15, 10, 10,
 ];
 
-fn pick_weighted<'a>(
-    rng: &mut RetailLcg,
-    choices: &'a [(&'a str, u32)],
-    range: u32,
-    mask: bool,
-) -> &'a str {
-    let sample = rng.next_sample_15();
-    let mut remaining = if mask { sample & range } else { sample % range };
+type Weights = &'static [(&'static str, u32)];
+type Choice = (Weights, u32);
+
+// Alternating grammars can draw from a smaller range than the sum of the weights.
+// A mask of 2^n - 1 is the same as a draw modulo 2^n.
+fn pick_in_range(rng: &mut RetailLcg, (choices, range): Choice) -> &'static str {
+    let mut remaining = rng.next_sample_15() % range;
     for &(text, weight) in choices {
         if remaining < weight {
             return text;
@@ -27,53 +24,67 @@ fn pick_weighted<'a>(
     unreachable!("retail flavor weights cover their draw range")
 }
 
-type Choice = (&'static [(&'static str, u32)], u32, bool);
+fn pick(rng: &mut RetailLcg, choices: Weights) -> &'static str {
+    let range = choices.iter().map(|&(_, weight)| weight).sum();
+    pick_in_range(rng, (choices, range))
+}
 
-fn append_choice(out: &mut String, rng: &mut RetailLcg, choice: Choice) {
-    out.push_str(pick_weighted(rng, choice.0, choice.1, choice.2));
+fn from_template(
+    rng: &mut RetailLcg,
+    templates: Weights,
+    expand: impl Fn(&mut RetailLcg, u8) -> &'static str,
+) -> String {
+    pick(rng, templates)
+        .bytes()
+        .map(|token| expand(rng, token))
+        .collect()
 }
 
 fn alternating(
     rng: &mut RetailLcg,
-    gate_range: u32,
-    threshold: u32,
-    false_count: (&[u32], u32),
-    true_count: (&[u32], u32),
-    start_false: Choice,
-    start_true: Choice,
-    middle_false: Choice,
-    middle_true: Choice,
-    end_false: Option<Choice>,
-    end_true: Option<Choice>,
+    vowel_lengths: [u32; 8],
+    consonant_lengths: [u32; 8],
+    initial_vowel: Choice,
+    initial_consonant: Choice,
+    vowel: Choice,
+    consonant: Choice,
+    final_consonant: Option<Choice>,
+    final_vowel: Option<Choice>,
 ) -> String {
-    let gate_sample = rng.next_sample_15();
-    rng.advance();
-    let mut flag = gate_sample % gate_range < threshold;
-    let (count_weights, count_range) = if flag { true_count } else { false_count };
-    let mut remaining = rng.current_sample_15() % count_range;
-    let mut count = 0;
-    for &weight in count_weights {
+    let vowels: u32 = vowel_lengths.iter().sum();
+    let consonants: u32 = consonant_lengths.iter().sum();
+    let mut is_consonant = rng.next_sample_15() % (vowels + consonants) < consonants;
+    let (lengths, range, initial) = if is_consonant {
+        (consonant_lengths, consonants, initial_consonant)
+    } else {
+        (vowel_lengths, vowels, initial_vowel)
+    };
+
+    // The length draw precedes the initial syllable. Slot zero adds one more syllable.
+    let mut remaining = rng.next_sample_15() % range;
+    let mut out = pick_in_range(rng, initial).to_owned();
+    for weight in lengths {
+        is_consonant = !is_consonant;
+        let next = if is_consonant { consonant } else { vowel };
+        out.push_str(pick_in_range(rng, next));
         if remaining < weight {
             break;
         }
         remaining -= weight;
-        count += 1;
     }
-
-    let mut out = String::new();
-    append_choice(&mut out, rng, if flag { start_true } else { start_false });
-    for _ in 0..=count {
-        flag = !flag;
-        append_choice(&mut out, rng, if flag { middle_true } else { middle_false });
-    }
-    if let Some(choice) = if flag { end_true } else { end_false } {
-        append_choice(&mut out, rng, choice);
+    let ending = if is_consonant {
+        final_vowel
+    } else {
+        final_consonant
+    };
+    if let Some(choice) = ending {
+        out.push_str(pick_in_range(rng, choice));
     }
     out
 }
 
 fn grammar_a(rng: &mut RetailLcg) -> String {
-    let template = pick_weighted(
+    from_template(
         rng,
         &[
             ("Kvkvl", 19),
@@ -84,150 +95,121 @@ fn grammar_a(rng: &mut RetailLcg) -> String {
             ("Vkvkvkvl", 1),
             ("Kvl", 1),
         ],
-        42,
-        false,
-    );
-    let mut out = String::new();
-    for token in template.bytes() {
-        match token {
-            b'K' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("H", 4),
-                        ("B", 3),
-                        ("Fr", 2),
-                        ("St", 1),
-                        ("F", 1),
-                        ("M", 4),
-                        ("P", 1),
-                        ("Pf", 1),
-                        ("R", 3),
-                        ("L", 1),
-                        ("Schw", 1),
-                        ("W", 4),
-                        ("V", 1),
-                        ("N", 1),
-                        ("Sch", 2),
-                        ("G", 2),
-                        ("Kr", 1),
-                        ("K", 2),
-                        ("S", 1),
-                        ("D", 1),
-                    ],
-                    37,
-                    false,
-                ));
-            }
-            b'V' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("Au", 1), ("Ei", 1), ("I", 1), ("Ü", 1), ("E", 1)],
-                    5,
-                    false,
-                ));
-            }
-            b'k' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("mb", 2),
-                        ("rl", 2),
-                        ("nkf", 1),
-                        ("gsb", 1),
-                        ("ttg", 1),
-                        ("ss", 3),
-                        ("hld", 1),
-                        ("rrk", 1),
-                        ("rch", 1),
-                        ("s", 2),
-                        ("nh", 2),
-                        ("chst", 1),
-                        ("ng", 7),
-                        ("lst", 1),
-                        ("nd", 2),
-                        ("g", 1),
-                        ("nsb", 1),
-                        ("ß", 1),
-                        ("nb", 2),
-                        ("d", 2),
-                        ("lb", 2),
-                        ("b", 2),
-                        ("ll", 1),
-                        ("ttw", 1),
-                        ("st", 1),
-                        ("ffh", 1),
-                        ("nnh", 1),
-                        ("rb", 1),
-                        ("pp", 1),
-                        ("ssl", 1),
-                        ("sl", 1),
-                        ("sb", 1),
-                        ("tzl", 1),
-                        ("n", 2),
-                        ("tzn", 1),
-                        ("bl", 1),
-                        ("gb", 1),
-                        ("nch", 1),
-                        ("tt", 1),
-                        ("rst", 1),
-                    ],
-                    58,
-                    false,
-                ));
-            }
-            b'l' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("rg", 9),
-                        ("n", 12),
-                        ("rt", 2),
-                        ("rf", 2),
-                        ("m", 3),
-                        ("tt", 1),
-                        ("dt", 3),
-                        ("l", 1),
-                        ("r", 1),
-                        ("ch", 1),
-                        ("nz", 1),
-                        ("ln", 1),
-                        ("ck", 1),
-                    ],
-                    38,
-                    false,
-                ));
-            }
-            b'v' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("a", 19),
-                        ("u", 7),
-                        ("e", 28),
-                        ("i", 11),
-                        ("ü", 3),
-                        ("o", 6),
-                        ("ei", 8),
-                        ("ä", 1),
-                        ("eu", 2),
-                        ("au", 1),
-                        ("ö", 3),
-                        ("ie", 2),
-                    ],
-                    91,
-                    false,
-                ));
-            }
-            b'w' => out.push_str("au"),
-            _ => {}
-        }
-    }
-    out
+        |rng, token| match token {
+            b'K' => pick(
+                rng,
+                &[
+                    ("H", 4),
+                    ("B", 3),
+                    ("Fr", 2),
+                    ("St", 1),
+                    ("F", 1),
+                    ("M", 4),
+                    ("P", 1),
+                    ("Pf", 1),
+                    ("R", 3),
+                    ("L", 1),
+                    ("Schw", 1),
+                    ("W", 4),
+                    ("V", 1),
+                    ("N", 1),
+                    ("Sch", 2),
+                    ("G", 2),
+                    ("Kr", 1),
+                    ("K", 2),
+                    ("S", 1),
+                    ("D", 1),
+                ],
+            ),
+            b'V' => pick(rng, &[("Au", 1), ("Ei", 1), ("I", 1), ("Ü", 1), ("E", 1)]),
+            b'k' => pick(
+                rng,
+                &[
+                    ("mb", 2),
+                    ("rl", 2),
+                    ("nkf", 1),
+                    ("gsb", 1),
+                    ("ttg", 1),
+                    ("ss", 3),
+                    ("hld", 1),
+                    ("rrk", 1),
+                    ("rch", 1),
+                    ("s", 2),
+                    ("nh", 2),
+                    ("chst", 1),
+                    ("ng", 7),
+                    ("lst", 1),
+                    ("nd", 2),
+                    ("g", 1),
+                    ("nsb", 1),
+                    ("ß", 1),
+                    ("nb", 2),
+                    ("d", 2),
+                    ("lb", 2),
+                    ("b", 2),
+                    ("ll", 1),
+                    ("ttw", 1),
+                    ("st", 1),
+                    ("ffh", 1),
+                    ("nnh", 1),
+                    ("rb", 1),
+                    ("pp", 1),
+                    ("ssl", 1),
+                    ("sl", 1),
+                    ("sb", 1),
+                    ("tzl", 1),
+                    ("n", 2),
+                    ("tzn", 1),
+                    ("bl", 1),
+                    ("gb", 1),
+                    ("nch", 1),
+                    ("tt", 1),
+                    ("rst", 1),
+                ],
+            ),
+            b'l' => pick(
+                rng,
+                &[
+                    ("rg", 9),
+                    ("n", 12),
+                    ("rt", 2),
+                    ("rf", 2),
+                    ("m", 3),
+                    ("tt", 1),
+                    ("dt", 3),
+                    ("l", 1),
+                    ("r", 1),
+                    ("ch", 1),
+                    ("nz", 1),
+                    ("ln", 1),
+                    ("ck", 1),
+                ],
+            ),
+            b'v' => pick(
+                rng,
+                &[
+                    ("a", 19),
+                    ("u", 7),
+                    ("e", 28),
+                    ("i", 11),
+                    ("ü", 3),
+                    ("o", 6),
+                    ("ei", 8),
+                    ("ä", 1),
+                    ("eu", 2),
+                    ("au", 1),
+                    ("ö", 3),
+                    ("ie", 2),
+                ],
+            ),
+            b'w' => "au",
+            _ => "",
+        },
+    )
 }
 
 fn grammar_b(rng: &mut RetailLcg) -> String {
-    let template = pick_weighted(
+    from_template(
         rng,
         &[
             ("Kvkvkvkw", 3),
@@ -241,117 +223,78 @@ fn grammar_b(rng: &mut RetailLcg) -> String {
             ("Kvkvkw", 2),
             ("Vkvkvkvl", 1),
         ],
-        35,
-        false,
-    );
-    let mut out = String::new();
-    for token in template.bytes() {
-        match token {
-            b'K' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("S", 3),
-                        ("Th", 3),
-                        ("Kh", 2),
-                        ("Sp", 2),
-                        ("M", 2),
-                        ("K", 7),
-                        ("P", 3),
-                        ("R", 1),
-                        ("Tr", 1),
-                        ("Z", 1),
-                        ("V", 1),
-                        ("L", 1),
-                        ("N", 1),
-                        ("T", 1),
-                    ],
-                    29,
-                    false,
-                ));
-            }
-            b'V' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("A", 4), ("Ioa", 1), ("I", 1)],
-                    6,
-                    false,
-                ));
-            }
-            b'k' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("l", 5),
-                        ("n", 7),
-                        ("k", 3),
-                        ("s", 1),
-                        ("rt", 2),
-                        ("th", 4),
-                        ("r", 9),
-                        ("nth", 2),
-                        ("nn", 1),
-                        ("kl", 1),
-                        ("mn", 1),
-                        ("str", 1),
-                        ("st", 2),
-                        ("p", 1),
-                        ("rg", 3),
-                        ("sp", 1),
-                        ("rk", 1),
-                        ("f", 1),
-                        ("ll", 1),
-                        ("sv", 1),
-                        ("fn", 1),
-                        ("x", 1),
-                        ("m", 1),
-                        ("thr", 1),
-                        ("ndr", 1),
-                    ],
-                    53,
-                    false,
-                ));
-            }
-            b'l' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("s", 17), ("n", 5), ("l", 1)],
-                    23,
-                    false,
-                ));
-            }
-            b'v' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("a", 14),
-                        ("o", 25),
-                        ("i", 22),
-                        ("io", 3),
-                        ("eio", 1),
-                        ("aiu", 1),
-                        ("e", 4),
-                    ],
-                    70,
-                    false,
-                ));
-            }
-            b'w' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("a", 6), ("ia", 2), ("i", 3), ("ai", 1)],
-                    12,
-                    false,
-                ));
-            }
-            _ => {}
-        }
-    }
-    out
+        |rng, token| match token {
+            b'K' => pick(
+                rng,
+                &[
+                    ("S", 3),
+                    ("Th", 3),
+                    ("Kh", 2),
+                    ("Sp", 2),
+                    ("M", 2),
+                    ("K", 7),
+                    ("P", 3),
+                    ("R", 1),
+                    ("Tr", 1),
+                    ("Z", 1),
+                    ("V", 1),
+                    ("L", 1),
+                    ("N", 1),
+                    ("T", 1),
+                ],
+            ),
+            b'V' => pick(rng, &[("A", 4), ("Ioa", 1), ("I", 1)]),
+            b'k' => pick(
+                rng,
+                &[
+                    ("l", 5),
+                    ("n", 7),
+                    ("k", 3),
+                    ("s", 1),
+                    ("rt", 2),
+                    ("th", 4),
+                    ("r", 9),
+                    ("nth", 2),
+                    ("nn", 1),
+                    ("kl", 1),
+                    ("mn", 1),
+                    ("str", 1),
+                    ("st", 2),
+                    ("p", 1),
+                    ("rg", 3),
+                    ("sp", 1),
+                    ("rk", 1),
+                    ("f", 1),
+                    ("ll", 1),
+                    ("sv", 1),
+                    ("fn", 1),
+                    ("x", 1),
+                    ("m", 1),
+                    ("thr", 1),
+                    ("ndr", 1),
+                ],
+            ),
+            b'l' => pick(rng, &[("s", 17), ("n", 5), ("l", 1)]),
+            b'v' => pick(
+                rng,
+                &[
+                    ("a", 14),
+                    ("o", 25),
+                    ("i", 22),
+                    ("io", 3),
+                    ("eio", 1),
+                    ("aiu", 1),
+                    ("e", 4),
+                ],
+            ),
+            b'w' => pick(rng, &[("a", 6), ("ia", 2), ("i", 3), ("ai", 1)]),
+            _ => "",
+        },
+    )
 }
 
 fn grammar_c(rng: &mut RetailLcg) -> String {
-    let template = pick_weighted(
+    from_template(
         rng,
         &[
             ("Kvj/Gw", 7),
@@ -363,154 +306,113 @@ fn grammar_c(rng: &mut RetailLcg) -> String {
             ("Kvkvl", 2),
             ("Kvkw", 1),
         ],
-        31,
-        false,
-    );
-    let mut out = String::new();
-    for token in template.bytes() {
-        match token {
-            b'/' => out.push(' '),
-            b'G' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("G", 1),
-                        ("H", 3),
-                        ("L", 5),
-                        ("D", 3),
-                        ("R", 1),
-                        ("Th", 1),
-                        ("Tr", 2),
-                        ("Nh", 2),
-                        ("T", 2),
-                        ("Ng", 1),
-                        ("N", 3),
-                        ("B", 1),
-                        ("Ph", 1),
-                        ("M", 1),
-                    ],
-                    27,
-                    false,
-                ));
-            }
-            b'K' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("R", 1),
-                        ("Kh", 1),
-                        ("Q", 4),
-                        ("V", 3),
-                        ("G", 1),
-                        ("D", 4),
-                        ("Ph", 2),
-                        ("Nh", 1),
-                        ("H", 6),
-                        ("S", 2),
-                        ("Th", 1),
-                        ("N", 2),
-                        ("B", 1),
-                        ("C", 1),
-                    ],
-                    30,
-                    false,
-                ));
-            }
-            b'R' | b'V' => out.push('A'),
-            b'j' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("ch", 1),
-                        ("nh", 5),
-                        ("n", 5),
-                        ("ng", 3),
-                        ("m", 2),
-                        ("c", 1),
-                        ("t", 1),
-                    ],
-                    18,
-                    false,
-                ));
-            }
-            b'k' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("g", 1), ("n", 1), ("ph", 1)],
-                    3,
-                    false,
-                ));
-            }
-            b'l' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("ng", 8),
-                        ("nh", 6),
-                        ("t", 1),
-                        ("n", 4),
-                        ("c", 1),
-                        ("y", 1),
-                        ("m", 1),
-                    ],
-                    22,
-                    false,
-                ));
-            }
-            b'u' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("ia", 1),
-                        ("a", 5),
-                        ("ui", 1),
-                        ("oai", 1),
-                        ("oi", 1),
-                        ("o", 1),
-                    ],
-                    10,
-                    false,
-                ));
-            }
-            b'v' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("a", 14),
-                        ("u", 2),
-                        ("ua", 3),
-                        ("o", 9),
-                        ("i", 9),
-                        ("ie", 2),
-                        ("ai", 2),
-                    ],
-                    41,
-                    false,
-                ));
-            }
-            b'w' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("ia", 1),
-                        ("oi", 3),
-                        ("ai", 2),
-                        ("i", 1),
-                        ("oa", 1),
-                        ("a", 1),
-                    ],
-                    9,
-                    false,
-                ));
-            }
-            _ => {}
-        }
-    }
-    out
+        |rng, token| match token {
+            b'/' => " ",
+            b'G' => pick(
+                rng,
+                &[
+                    ("G", 1),
+                    ("H", 3),
+                    ("L", 5),
+                    ("D", 3),
+                    ("R", 1),
+                    ("Th", 1),
+                    ("Tr", 2),
+                    ("Nh", 2),
+                    ("T", 2),
+                    ("Ng", 1),
+                    ("N", 3),
+                    ("B", 1),
+                    ("Ph", 1),
+                    ("M", 1),
+                ],
+            ),
+            b'K' => pick(
+                rng,
+                &[
+                    ("R", 1),
+                    ("Kh", 1),
+                    ("Q", 4),
+                    ("V", 3),
+                    ("G", 1),
+                    ("D", 4),
+                    ("Ph", 2),
+                    ("Nh", 1),
+                    ("H", 6),
+                    ("S", 2),
+                    ("Th", 1),
+                    ("N", 2),
+                    ("B", 1),
+                    ("C", 1),
+                ],
+            ),
+            b'R' | b'V' => "A",
+            b'j' => pick(
+                rng,
+                &[
+                    ("ch", 1),
+                    ("nh", 5),
+                    ("n", 5),
+                    ("ng", 3),
+                    ("m", 2),
+                    ("c", 1),
+                    ("t", 1),
+                ],
+            ),
+            b'k' => pick(rng, &[("g", 1), ("n", 1), ("ph", 1)]),
+            b'l' => pick(
+                rng,
+                &[
+                    ("ng", 8),
+                    ("nh", 6),
+                    ("t", 1),
+                    ("n", 4),
+                    ("c", 1),
+                    ("y", 1),
+                    ("m", 1),
+                ],
+            ),
+            b'u' => pick(
+                rng,
+                &[
+                    ("ia", 1),
+                    ("a", 5),
+                    ("ui", 1),
+                    ("oai", 1),
+                    ("oi", 1),
+                    ("o", 1),
+                ],
+            ),
+            b'v' => pick(
+                rng,
+                &[
+                    ("a", 14),
+                    ("u", 2),
+                    ("ua", 3),
+                    ("o", 9),
+                    ("i", 9),
+                    ("ie", 2),
+                    ("ai", 2),
+                ],
+            ),
+            b'w' => pick(
+                rng,
+                &[
+                    ("ia", 1),
+                    ("oi", 3),
+                    ("ai", 2),
+                    ("i", 1),
+                    ("oa", 1),
+                    ("a", 1),
+                ],
+            ),
+            _ => "",
+        },
+    )
 }
 
 fn grammar_d(rng: &mut RetailLcg) -> String {
-    let template = pick_weighted(
+    from_template(
         rng,
         &[
             ("Vkvkvl", 5),
@@ -526,157 +428,127 @@ fn grammar_d(rng: &mut RetailLcg) -> String {
             ("Kvkvkvkvl", 1),
             ("Vkw", 1),
         ],
-        40,
-        false,
-    );
-    let mut out = String::new();
-    for token in template.bytes() {
-        match token {
-            b'K' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("K", 2),
-                        ("B", 3),
-                        ("G", 4),
-                        ("Z", 1),
-                        ("C", 1),
-                        ("M", 2),
-                        ("S", 4),
-                        ("R", 1),
-                        ("F", 1),
-                        ("V", 1),
-                        ("T", 1),
-                    ],
-                    21,
-                    false,
-                ));
-            }
-            b'V' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("Ü", 1),
-                        ("I", 4),
-                        ("Yo", 1),
-                        ("A", 6),
-                        ("E", 1),
-                        ("Ya", 1),
-                        ("U", 3),
-                        ("Ay", 1),
-                        ("Ö", 1),
-                    ],
-                    19,
-                    false,
-                ));
-            }
-            b'k' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("sk", 3),
-                        ("d", 4),
-                        ("zm", 2),
-                        ("nd", 1),
-                        ("r", 5),
-                        ("rs", 1),
-                        ("zn", 1),
-                        ("zg", 2),
-                        ("nk", 2),
-                        ("rz", 1),
-                        ("m", 3),
-                        ("sr", 1),
-                        ("ng", 1),
-                        ("ld", 1),
-                        ("v", 2),
-                        ("s", 4),
-                        ("h", 3),
-                        ("ks", 1),
-                        ("lv", 1),
-                        ("lg", 1),
-                        ("z", 1),
-                        ("pr", 2),
-                        ("n", 1),
-                        ("kk", 1),
-                        ("l", 6),
-                        ("kh", 1),
-                        ("ll", 1),
-                        ("dr", 1),
-                        ("gl", 1),
-                        ("k", 3),
-                        ("rd", 1),
-                        ("th", 1),
-                        ("nt", 1),
-                        ("sl", 1),
-                        ("kf", 1),
-                        ("b", 1),
-                        ("ms", 1),
-                        ("rk", 1),
-                        ("rf", 1),
-                    ],
-                    67,
-                    false,
-                ));
-            }
-            b'l' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("r", 8),
-                        ("t", 2),
-                        ("k", 4),
-                        ("z", 1),
-                        ("c", 2),
-                        ("n", 3),
-                        ("m", 1),
-                        ("rt", 1),
-                        ("s", 1),
-                    ],
-                    23,
-                    false,
-                ));
-            }
-            b'v' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("ü", 5),
-                        ("a", 25),
-                        ("i", 17),
-                        ("u", 9),
-                        ("e", 9),
-                        ("o", 2),
-                        ("ey", 1),
-                        ("ö", 2),
-                        ("ay", 1),
-                    ],
-                    71,
-                    false,
-                ));
-            }
-            b'w' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("a", 7),
-                        ("e", 3),
-                        ("ü", 2),
-                        ("öy", 2),
-                        ("iye", 2),
-                        ("ya", 1),
-                    ],
-                    17,
-                    false,
-                ));
-            }
-            _ => {}
-        }
-    }
-    out
+        |rng, token| match token {
+            b'K' => pick(
+                rng,
+                &[
+                    ("K", 2),
+                    ("B", 3),
+                    ("G", 4),
+                    ("Z", 1),
+                    ("C", 1),
+                    ("M", 2),
+                    ("S", 4),
+                    ("R", 1),
+                    ("F", 1),
+                    ("V", 1),
+                    ("T", 1),
+                ],
+            ),
+            b'V' => pick(
+                rng,
+                &[
+                    ("Ü", 1),
+                    ("I", 4),
+                    ("Yo", 1),
+                    ("A", 6),
+                    ("E", 1),
+                    ("Ya", 1),
+                    ("U", 3),
+                    ("Ay", 1),
+                    ("Ö", 1),
+                ],
+            ),
+            b'k' => pick(
+                rng,
+                &[
+                    ("sk", 3),
+                    ("d", 4),
+                    ("zm", 2),
+                    ("nd", 1),
+                    ("r", 5),
+                    ("rs", 1),
+                    ("zn", 1),
+                    ("zg", 2),
+                    ("nk", 2),
+                    ("rz", 1),
+                    ("m", 3),
+                    ("sr", 1),
+                    ("ng", 1),
+                    ("ld", 1),
+                    ("v", 2),
+                    ("s", 4),
+                    ("h", 3),
+                    ("ks", 1),
+                    ("lv", 1),
+                    ("lg", 1),
+                    ("z", 1),
+                    ("pr", 2),
+                    ("n", 1),
+                    ("kk", 1),
+                    ("l", 6),
+                    ("kh", 1),
+                    ("ll", 1),
+                    ("dr", 1),
+                    ("gl", 1),
+                    ("k", 3),
+                    ("rd", 1),
+                    ("th", 1),
+                    ("nt", 1),
+                    ("sl", 1),
+                    ("kf", 1),
+                    ("b", 1),
+                    ("ms", 1),
+                    ("rk", 1),
+                    ("rf", 1),
+                ],
+            ),
+            b'l' => pick(
+                rng,
+                &[
+                    ("r", 8),
+                    ("t", 2),
+                    ("k", 4),
+                    ("z", 1),
+                    ("c", 2),
+                    ("n", 3),
+                    ("m", 1),
+                    ("rt", 1),
+                    ("s", 1),
+                ],
+            ),
+            b'v' => pick(
+                rng,
+                &[
+                    ("ü", 5),
+                    ("a", 25),
+                    ("i", 17),
+                    ("u", 9),
+                    ("e", 9),
+                    ("o", 2),
+                    ("ey", 1),
+                    ("ö", 2),
+                    ("ay", 1),
+                ],
+            ),
+            b'w' => pick(
+                rng,
+                &[
+                    ("a", 7),
+                    ("e", 3),
+                    ("ü", 2),
+                    ("öy", 2),
+                    ("iye", 2),
+                    ("ya", 1),
+                ],
+            ),
+            _ => "",
+        },
+    )
 }
 
 fn grammar_e(rng: &mut RetailLcg) -> String {
-    let template = pick_weighted(
+    from_template(
         rng,
         &[
             ("Kvkvkvl", 4),
@@ -689,130 +561,97 @@ fn grammar_e(rng: &mut RetailLcg) -> String {
             ("Kvkvkw", 5),
             ("Vkvkvkw", 2),
         ],
-        36,
-        false,
-    );
-    let mut out = String::new();
-    for token in template.bytes() {
-        match token {
-            b'K' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("S", 3),
-                        ("P", 3),
-                        ("K", 5),
-                        ("B", 1),
-                        ("Kr", 4),
-                        ("Kl", 1),
-                        ("Sh", 1),
-                        ("N", 2),
-                        ("Zl", 1),
-                        ("G", 2),
-                        ("Gl", 1),
-                        ("D", 2),
-                        ("R", 2),
-                        ("M", 1),
-                        ("Sv", 1),
-                    ],
-                    30,
-                    false,
-                ));
-            }
-            b'V' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("A", 2), ("Ye", 1), ("I", 3)],
-                    6,
-                    false,
-                ));
-            }
-            b'k' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("r", 3),
-                        ("t", 3),
-                        ("tr", 2),
-                        ("zn", 1),
-                        ("rd", 1),
-                        ("s", 1),
-                        ("m", 6),
-                        ("lkh", 1),
-                        ("tn", 1),
-                        ("stk", 1),
-                        ("v", 8),
-                        ("nk", 3),
-                        ("ln", 1),
-                        ("rk", 1),
-                        ("ch", 2),
-                        ("l", 3),
-                        ("f", 1),
-                        ("n", 5),
-                        ("kh", 1),
-                        ("rt", 1),
-                        ("rl", 1),
-                        ("vk", 7),
-                        ("nn", 1),
-                        ("p", 1),
-                        ("sn", 1),
-                        ("d", 2),
-                        ("tch", 1),
-                        ("rdl", 1),
-                    ],
-                    61,
-                    false,
-                ));
-            }
-            b'l' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("v", 7), ("vsk", 3), ("tsk", 3), ("rsk", 2), ("sk", 1)],
-                    15,
-                    true,
-                ));
-            }
-            b'v' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("a", 14),
-                        ("o", 30),
-                        ("e", 13),
-                        ("u", 4),
-                        ("i", 6),
-                        ("y", 1),
-                        ("ay", 1),
-                        ("iye", 2),
-                    ],
-                    71,
-                    false,
-                ));
-            }
-            b'w' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("y", 1),
-                        ("ya", 2),
-                        ("a", 9),
-                        ("yy", 1),
-                        ("i", 2),
-                        ("o", 2),
-                        ("aya", 3),
-                    ],
-                    20,
-                    false,
-                ));
-            }
-            _ => {}
-        }
-    }
-    out
+        |rng, token| match token {
+            b'K' => pick(
+                rng,
+                &[
+                    ("S", 3),
+                    ("P", 3),
+                    ("K", 5),
+                    ("B", 1),
+                    ("Kr", 4),
+                    ("Kl", 1),
+                    ("Sh", 1),
+                    ("N", 2),
+                    ("Zl", 1),
+                    ("G", 2),
+                    ("Gl", 1),
+                    ("D", 2),
+                    ("R", 2),
+                    ("M", 1),
+                    ("Sv", 1),
+                ],
+            ),
+            b'V' => pick(rng, &[("A", 2), ("Ye", 1), ("I", 3)]),
+            b'k' => pick(
+                rng,
+                &[
+                    ("r", 3),
+                    ("t", 3),
+                    ("tr", 2),
+                    ("zn", 1),
+                    ("rd", 1),
+                    ("s", 1),
+                    ("m", 6),
+                    ("lkh", 1),
+                    ("tn", 1),
+                    ("stk", 1),
+                    ("v", 8),
+                    ("nk", 3),
+                    ("ln", 1),
+                    ("rk", 1),
+                    ("ch", 2),
+                    ("l", 3),
+                    ("f", 1),
+                    ("n", 5),
+                    ("kh", 1),
+                    ("rt", 1),
+                    ("rl", 1),
+                    ("vk", 7),
+                    ("nn", 1),
+                    ("p", 1),
+                    ("sn", 1),
+                    ("d", 2),
+                    ("tch", 1),
+                    ("rdl", 1),
+                ],
+            ),
+            b'l' => pick(
+                rng,
+                &[("v", 7), ("vsk", 3), ("tsk", 3), ("rsk", 2), ("sk", 1)],
+            ),
+            b'v' => pick(
+                rng,
+                &[
+                    ("a", 14),
+                    ("o", 30),
+                    ("e", 13),
+                    ("u", 4),
+                    ("i", 6),
+                    ("y", 1),
+                    ("ay", 1),
+                    ("iye", 2),
+                ],
+            ),
+            b'w' => pick(
+                rng,
+                &[
+                    ("y", 1),
+                    ("ya", 2),
+                    ("a", 9),
+                    ("yy", 1),
+                    ("i", 2),
+                    ("o", 2),
+                    ("aya", 3),
+                ],
+            ),
+            _ => "",
+        },
+    )
 }
 
 fn grammar_f(rng: &mut RetailLcg) -> String {
-    let template = pick_weighted(
+    from_template(
         rng,
         &[
             ("Vcvcvcu", 1),
@@ -823,120 +662,91 @@ fn grammar_f(rng: &mut RetailLcg) -> String {
             ("Cvcvcu", 16),
             ("Cu", 4),
         ],
-        51,
-        false,
-    );
-    let mut out = String::new();
-    for token in template.bytes() {
-        match token {
-            b'C' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("L", 2),
-                        ("W", 3),
-                        ("N", 3),
-                        ("P", 10),
-                        ("M", 5),
-                        ("K", 14),
-                        ("H", 10),
-                    ],
-                    47,
-                    false,
-                ));
-            }
-            b'V' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("Oa", 1), ("A", 2), ("Oo", 1)],
-                    3,
-                    true,
-                ));
-            }
-            b'c' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("w", 1),
-                        ("m", 2),
-                        ("n", 10),
-                        ("p", 14),
-                        ("k", 9),
-                        ("l", 27),
-                        ("h", 13),
-                    ],
-                    76,
-                    false,
-                ));
-            }
-            b'u' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("i", 1),
-                        ("ia", 1),
-                        ("auea", 1),
-                        ("ai", 2),
-                        ("auai", 1),
-                        ("aui", 1),
-                        ("aii", 1),
-                        ("oo", 1),
-                        ("io", 1),
-                        ("oe", 1),
-                        ("ua", 3),
-                        ("u", 4),
-                        ("eaau", 1),
-                        ("ou", 1),
-                        ("eo", 1),
-                        ("ea", 1),
-                        ("e", 1),
-                        ("oa", 4),
-                        ("o", 5),
-                        ("au", 2),
-                        ("aa", 2),
-                        ("a", 14),
-                        ("oea", 1),
-                    ],
-                    51,
-                    false,
-                ));
-            }
-            b'v' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("aia", 1),
-                        ("ea", 1),
-                        ("ae", 1),
-                        ("oo", 1),
-                        ("ua", 2),
-                        ("u", 3),
-                        ("ue", 1),
-                        ("oe", 1),
-                        ("oau", 1),
-                        ("ee", 1),
-                        ("e", 4),
-                        ("i", 3),
-                        ("aa", 2),
-                        ("aaui", 1),
-                        ("aau", 1),
-                        ("ai", 5),
-                        ("au", 2),
-                        ("a", 29),
-                        ("o", 12),
-                    ],
-                    72,
-                    false,
-                ));
-            }
-            _ => {}
-        }
-    }
-    out
+        |rng, token| match token {
+            b'C' => pick(
+                rng,
+                &[
+                    ("L", 2),
+                    ("W", 3),
+                    ("N", 3),
+                    ("P", 10),
+                    ("M", 5),
+                    ("K", 14),
+                    ("H", 10),
+                ],
+            ),
+            b'V' => pick(rng, &[("Oa", 1), ("A", 2), ("Oo", 1)]),
+            b'c' => pick(
+                rng,
+                &[
+                    ("w", 1),
+                    ("m", 2),
+                    ("n", 10),
+                    ("p", 14),
+                    ("k", 9),
+                    ("l", 27),
+                    ("h", 13),
+                ],
+            ),
+            b'u' => pick(
+                rng,
+                &[
+                    ("i", 1),
+                    ("ia", 1),
+                    ("auea", 1),
+                    ("ai", 2),
+                    ("auai", 1),
+                    ("aui", 1),
+                    ("aii", 1),
+                    ("oo", 1),
+                    ("io", 1),
+                    ("oe", 1),
+                    ("ua", 3),
+                    ("u", 4),
+                    ("eaau", 1),
+                    ("ou", 1),
+                    ("eo", 1),
+                    ("ea", 1),
+                    ("e", 1),
+                    ("oa", 4),
+                    ("o", 5),
+                    ("au", 2),
+                    ("aa", 2),
+                    ("a", 14),
+                    ("oea", 1),
+                ],
+            ),
+            b'v' => pick(
+                rng,
+                &[
+                    ("aia", 1),
+                    ("ea", 1),
+                    ("ae", 1),
+                    ("oo", 1),
+                    ("ua", 2),
+                    ("u", 3),
+                    ("ue", 1),
+                    ("oe", 1),
+                    ("oau", 1),
+                    ("ee", 1),
+                    ("e", 4),
+                    ("i", 3),
+                    ("aa", 2),
+                    ("aaui", 1),
+                    ("aau", 1),
+                    ("ai", 5),
+                    ("au", 2),
+                    ("a", 29),
+                    ("o", 12),
+                ],
+            ),
+            _ => "",
+        },
+    )
 }
 
 fn grammar_g(rng: &mut RetailLcg) -> String {
-    let template = pick_weighted(
+    from_template(
         rng,
         &[
             ("Vj/Gvkw", 4),
@@ -958,187 +768,139 @@ fn grammar_g(rng: &mut RetailLcg) -> String {
             ("Vkvkvl", 1),
             ("Vj/Gvkvkvkvl", 1),
         ],
-        54,
-        false,
-    );
-    let mut out = String::new();
-    for token in template.bytes() {
-        match token {
-            b'/' => out.push(' '),
-            b'G' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("R", 1),
-                        ("H", 4),
-                        ("M", 7),
-                        ("Z", 1),
-                        ("S", 4),
-                        ("Y", 1),
-                        ("K", 1),
-                        ("T", 1),
-                        ("Sh", 1),
-                        ("J", 1),
-                        ("D", 2),
-                        ("L", 1),
-                        ("B", 1),
-                        ("Q", 2),
-                    ],
-                    28,
-                    false,
-                ));
-            }
-            b'K' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("M", 4),
-                        ("J", 3),
-                        ("S", 2),
-                        ("D", 1),
-                        ("R", 2),
-                        ("L", 2),
-                        ("Dh", 1),
-                        ("Q", 1),
-                        ("Y", 1),
-                        ("F", 1),
-                        ("H", 1),
-                        ("T", 1),
-                    ],
-                    20,
-                    false,
-                ));
-            }
-            b'R' => {
-                out.push_str(pick_weighted(rng, &[("A", 1), ("'A", 1)], 1, true));
-            }
-            b'V' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("A", 31), ("I", 1), ("'U", 2)],
-                    34,
-                    false,
-                ));
-            }
-            b'j' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("r", 1), ("l", 15), ("s", 5), ("t", 3), ("sh", 1), ("d", 4)],
-                    29,
-                    false,
-                ));
-            }
-            b'k' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("mth", 1),
-                        ("fr", 1),
-                        ("rq", 1),
-                        ("shd", 1),
-                        ("q", 2),
-                        ("rb", 1),
-                        ("r", 4),
-                        ("mm", 2),
-                        ("h", 2),
-                        ("d", 3),
-                        ("b", 6),
-                        ("zr", 1),
-                        ("z", 1),
-                        ("f", 3),
-                        ("yn", 1),
-                        ("l", 4),
-                        ("wb", 1),
-                        ("k", 2),
-                        ("fh", 1),
-                        ("n", 3),
-                        ("dr", 1),
-                        ("y", 1),
-                        ("rr", 2),
-                        ("lw", 1),
-                        ("yy", 1),
-                        ("sh", 2),
-                        ("bh", 1),
-                        ("nf", 1),
-                        ("dh", 1),
-                        ("kk", 1),
-                        ("yr", 1),
-                        ("sf", 1),
-                        ("dm", 1),
-                        ("dd", 2),
-                        ("nb", 1),
-                        ("bb", 1),
-                        ("st", 1),
-                        ("j", 1),
-                    ],
-                    62,
-                    false,
-                ));
-            }
-            b'l' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("sn", 1),
-                        ("q", 3),
-                        ("lt", 1),
-                        ("v", 1),
-                        ("d", 2),
-                        ("sh", 1),
-                        ("n", 5),
-                        ("b", 1),
-                        ("h", 17),
-                        ("k", 2),
-                        ("r", 1),
-                        ("wf", 1),
-                        ("f", 1),
-                        ("m", 2),
-                        ("z", 1),
-                        ("l", 2),
-                        ("s", 1),
-                        ("yd", 1),
-                    ],
-                    44,
-                    false,
-                ));
-            }
-            b'u' => {
-                out.push_str(pick_weighted(rng, &[("u", 1)], 1, false));
-            }
-            b'v' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("a", 63),
-                        ("i", 14),
-                        ("o", 2),
-                        ("a'a", 4),
-                        ("a'", 1),
-                        ("'a", 2),
-                        ("u", 10),
-                        ("a'i", 2),
-                        ("ua", 1),
-                    ],
-                    99,
-                    false,
-                ));
-            }
-            b'w' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("a", 7), ("ua", 1), ("i", 1), ("u'", 1)],
-                    10,
-                    false,
-                ));
-            }
-            _ => {}
-        }
-    }
-    out
+        |rng, token| match token {
+            b'/' => " ",
+            b'G' => pick(
+                rng,
+                &[
+                    ("R", 1),
+                    ("H", 4),
+                    ("M", 7),
+                    ("Z", 1),
+                    ("S", 4),
+                    ("Y", 1),
+                    ("K", 1),
+                    ("T", 1),
+                    ("Sh", 1),
+                    ("J", 1),
+                    ("D", 2),
+                    ("L", 1),
+                    ("B", 1),
+                    ("Q", 2),
+                ],
+            ),
+            b'K' => pick(
+                rng,
+                &[
+                    ("M", 4),
+                    ("J", 3),
+                    ("S", 2),
+                    ("D", 1),
+                    ("R", 2),
+                    ("L", 2),
+                    ("Dh", 1),
+                    ("Q", 1),
+                    ("Y", 1),
+                    ("F", 1),
+                    ("H", 1),
+                    ("T", 1),
+                ],
+            ),
+            b'R' => pick(rng, &[("A", 1), ("'A", 1)]),
+            b'V' => pick(rng, &[("A", 31), ("I", 1), ("'U", 2)]),
+            b'j' => pick(
+                rng,
+                &[("r", 1), ("l", 15), ("s", 5), ("t", 3), ("sh", 1), ("d", 4)],
+            ),
+            b'k' => pick(
+                rng,
+                &[
+                    ("mth", 1),
+                    ("fr", 1),
+                    ("rq", 1),
+                    ("shd", 1),
+                    ("q", 2),
+                    ("rb", 1),
+                    ("r", 4),
+                    ("mm", 2),
+                    ("h", 2),
+                    ("d", 3),
+                    ("b", 6),
+                    ("zr", 1),
+                    ("z", 1),
+                    ("f", 3),
+                    ("yn", 1),
+                    ("l", 4),
+                    ("wb", 1),
+                    ("k", 2),
+                    ("fh", 1),
+                    ("n", 3),
+                    ("dr", 1),
+                    ("y", 1),
+                    ("rr", 2),
+                    ("lw", 1),
+                    ("yy", 1),
+                    ("sh", 2),
+                    ("bh", 1),
+                    ("nf", 1),
+                    ("dh", 1),
+                    ("kk", 1),
+                    ("yr", 1),
+                    ("sf", 1),
+                    ("dm", 1),
+                    ("dd", 2),
+                    ("nb", 1),
+                    ("bb", 1),
+                    ("st", 1),
+                    ("j", 1),
+                ],
+            ),
+            b'l' => pick(
+                rng,
+                &[
+                    ("sn", 1),
+                    ("q", 3),
+                    ("lt", 1),
+                    ("v", 1),
+                    ("d", 2),
+                    ("sh", 1),
+                    ("n", 5),
+                    ("b", 1),
+                    ("h", 17),
+                    ("k", 2),
+                    ("r", 1),
+                    ("wf", 1),
+                    ("f", 1),
+                    ("m", 2),
+                    ("z", 1),
+                    ("l", 2),
+                    ("s", 1),
+                    ("yd", 1),
+                ],
+            ),
+            b'u' => pick(rng, &[("u", 1)]),
+            b'v' => pick(
+                rng,
+                &[
+                    ("a", 63),
+                    ("i", 14),
+                    ("o", 2),
+                    ("a'a", 4),
+                    ("a'", 1),
+                    ("'a", 2),
+                    ("u", 10),
+                    ("a'i", 2),
+                    ("ua", 1),
+                ],
+            ),
+            b'w' => pick(rng, &[("a", 7), ("ua", 1), ("i", 1), ("u'", 1)]),
+            _ => "",
+        },
+    )
 }
 
 fn grammar_h(rng: &mut RetailLcg) -> String {
-    let template = pick_weighted(
+    from_template(
         rng,
         &[
             ("Kvkw", 42),
@@ -1147,157 +909,133 @@ fn grammar_h(rng: &mut RetailLcg) -> String {
             ("Kvkvkvl", 14),
             ("Kvkvkvkvl", 1),
         ],
-        105,
-        false,
-    );
-    let mut out = String::new();
-    for token in template.bytes() {
-        match token {
-            b'K' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("J", 10),
-                        ("X", 13),
-                        ("L", 9),
-                        ("Zh", 7),
-                        ("M", 4),
-                        ("B", 4),
-                        ("H", 6),
-                        ("W", 5),
-                        ("T", 8),
-                        ("G", 6),
-                        ("Ch", 3),
-                        ("Sh", 6),
-                        ("S", 5),
-                        ("K", 2),
-                        ("Q", 3),
-                        ("F", 4),
-                        ("N", 6),
-                        ("Y", 4),
-                    ],
-                    105,
-                    false,
-                ));
-            }
-            b'k' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("z", 1),
-                        ("nx", 4),
-                        ("nzh", 5),
-                        ("ngzh", 5),
-                        ("x", 4),
-                        ("j", 6),
-                        ("ngm", 1),
-                        ("h", 5),
-                        ("ny", 6),
-                        ("ch", 1),
-                        ("sh", 6),
-                        ("ngx", 3),
-                        ("l", 6),
-                        ("ngsh", 4),
-                        ("ngl", 5),
-                        ("nqzh", 1),
-                        ("zh", 7),
-                        ("ngy", 2),
-                        ("d", 4),
-                        ("nd", 1),
-                        ("nq", 2),
-                        ("ns", 1),
-                        ("w", 2),
-                        ("t", 2),
-                        ("f", 2),
-                        ("ng", 2),
-                        ("y", 2),
-                        ("nt", 1),
-                        ("ngb", 3),
-                        ("b", 3),
-                        ("ngh", 4),
-                        ("nj", 2),
-                        ("ngw", 1),
-                        ("c", 1),
-                        ("nz", 1),
-                        ("ngg", 1),
-                        ("ngd", 1),
-                        ("nsh", 4),
-                        ("nw", 1),
-                        ("nm", 1),
-                        ("nh", 1),
-                        ("ngt", 4),
-                        ("nch", 1),
-                        ("nc", 1),
-                        ("ngj", 2),
-                        ("m", 2),
-                        ("ngp", 1),
-                        ("s", 1),
-                        ("k", 2),
-                    ],
-                    129,
-                    false,
-                ));
-            }
-            b'l' => {
-                out.push_str(pick_weighted(rng, &[("ng", 33), ("n", 22)], 55, false));
-            }
-            b'v' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("iao", 2),
-                        ("i", 32),
-                        ("ia", 21),
-                        ("a", 52),
-                        ("e", 21),
-                        ("ei", 6),
-                        ("uo", 2),
-                        ("u", 19),
-                        ("ie", 1),
-                        ("ua", 4),
-                        ("o", 9),
-                        ("ao", 3),
-                        ("ai", 6),
-                        ("ui", 3),
-                        ("iou", 1),
-                        ("ou", 1),
-                        ("io", 1),
-                    ],
-                    184,
-                    false,
-                ));
-            }
-            b'w' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("uo", 2),
-                        ("ou", 14),
-                        ("iao", 3),
-                        ("e", 2),
-                        ("u", 7),
-                        ("i", 9),
-                        ("a", 1),
-                        ("ao", 1),
-                        ("ui", 1),
-                        ("ai", 3),
-                        ("ei", 3),
-                        ("o", 1),
-                        ("ua", 2),
-                        ("ia", 1),
-                    ],
-                    50,
-                    false,
-                ));
-            }
-            _ => {}
-        }
-    }
-    out
+        |rng, token| match token {
+            b'K' => pick(
+                rng,
+                &[
+                    ("J", 10),
+                    ("X", 13),
+                    ("L", 9),
+                    ("Zh", 7),
+                    ("M", 4),
+                    ("B", 4),
+                    ("H", 6),
+                    ("W", 5),
+                    ("T", 8),
+                    ("G", 6),
+                    ("Ch", 3),
+                    ("Sh", 6),
+                    ("S", 5),
+                    ("K", 2),
+                    ("Q", 3),
+                    ("F", 4),
+                    ("N", 6),
+                    ("Y", 4),
+                ],
+            ),
+            b'k' => pick(
+                rng,
+                &[
+                    ("z", 1),
+                    ("nx", 4),
+                    ("nzh", 5),
+                    ("ngzh", 5),
+                    ("x", 4),
+                    ("j", 6),
+                    ("ngm", 1),
+                    ("h", 5),
+                    ("ny", 6),
+                    ("ch", 1),
+                    ("sh", 6),
+                    ("ngx", 3),
+                    ("l", 6),
+                    ("ngsh", 4),
+                    ("ngl", 5),
+                    ("nqzh", 1),
+                    ("zh", 7),
+                    ("ngy", 2),
+                    ("d", 4),
+                    ("nd", 1),
+                    ("nq", 2),
+                    ("ns", 1),
+                    ("w", 2),
+                    ("t", 2),
+                    ("f", 2),
+                    ("ng", 2),
+                    ("y", 2),
+                    ("nt", 1),
+                    ("ngb", 3),
+                    ("b", 3),
+                    ("ngh", 4),
+                    ("nj", 2),
+                    ("ngw", 1),
+                    ("c", 1),
+                    ("nz", 1),
+                    ("ngg", 1),
+                    ("ngd", 1),
+                    ("nsh", 4),
+                    ("nw", 1),
+                    ("nm", 1),
+                    ("nh", 1),
+                    ("ngt", 4),
+                    ("nch", 1),
+                    ("nc", 1),
+                    ("ngj", 2),
+                    ("m", 2),
+                    ("ngp", 1),
+                    ("s", 1),
+                    ("k", 2),
+                ],
+            ),
+            b'l' => pick(rng, &[("ng", 33), ("n", 22)]),
+            b'v' => pick(
+                rng,
+                &[
+                    ("iao", 2),
+                    ("i", 32),
+                    ("ia", 21),
+                    ("a", 52),
+                    ("e", 21),
+                    ("ei", 6),
+                    ("uo", 2),
+                    ("u", 19),
+                    ("ie", 1),
+                    ("ua", 4),
+                    ("o", 9),
+                    ("ao", 3),
+                    ("ai", 6),
+                    ("ui", 3),
+                    ("iou", 1),
+                    ("ou", 1),
+                    ("io", 1),
+                ],
+            ),
+            b'w' => pick(
+                rng,
+                &[
+                    ("uo", 2),
+                    ("ou", 14),
+                    ("iao", 3),
+                    ("e", 2),
+                    ("u", 7),
+                    ("i", 9),
+                    ("a", 1),
+                    ("ao", 1),
+                    ("ui", 1),
+                    ("ai", 3),
+                    ("ei", 3),
+                    ("o", 1),
+                    ("ua", 2),
+                    ("ia", 1),
+                ],
+            ),
+            _ => "",
+        },
+    )
 }
 
 fn grammar_i(rng: &mut RetailLcg) -> String {
-    let template = pick_weighted(
+    from_template(
         rng,
         &[
             ("Kvkvkw", 12),
@@ -1308,121 +1046,95 @@ fn grammar_i(rng: &mut RetailLcg) -> String {
             ("Vkw", 2),
             ("Kw", 1),
         ],
-        47,
-        false,
-    );
-    let mut out = String::new();
-    for token in template.bytes() {
-        match token {
-            b'K' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("H", 3),
-                        ("M", 3),
-                        ("N", 4),
-                        ("F", 3),
-                        ("S", 2),
-                        ("Ch", 1),
-                        ("T", 5),
-                        ("G", 2),
-                        ("K", 6),
-                        ("Sh", 3),
-                        ("W", 1),
-                    ],
-                    33,
-                    false,
-                ));
-            }
-            b'V' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("Ao", 1),
-                        ("A", 1),
-                        ("I", 3),
-                        ("Ya", 3),
-                        ("Ai", 1),
-                        ("O", 3),
-                        ("E", 1),
-                        ("Oi", 1),
-                    ],
-                    14,
-                    false,
-                ));
-            }
-            b'k' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("kk", 1),
-                        ("d", 1),
-                        ("m", 16),
-                        ("r", 5),
-                        ("k", 16),
-                        ("t", 8),
-                        ("w", 5),
-                        ("g", 13),
-                        ("sh", 6),
-                        ("b", 2),
-                        ("ch", 4),
-                        ("nm", 1),
-                        ("n", 5),
-                        ("z", 2),
-                        ("f", 1),
-                        ("s", 2),
-                        ("tt", 1),
-                        ("h", 1),
-                    ],
-                    90,
-                    false,
-                ));
-            }
-            b'v' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("o", 11),
-                        ("ai", 2),
-                        ("i", 15),
-                        ("a", 30),
-                        ("iya", 2),
-                        ("ii", 1),
-                        ("u", 8),
-                        ("oya", 1),
-                        ("uo", 2),
-                        ("yo", 2),
-                        ("aya", 2),
-                    ],
-                    76,
-                    false,
-                ));
-            }
-            b'w' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("o", 5),
-                        ("i", 11),
-                        ("a", 24),
-                        ("e", 3),
-                        ("yo", 1),
-                        ("u", 1),
-                        ("ui", 1),
-                        ("ie", 1),
-                    ],
-                    47,
-                    false,
-                ));
-            }
-            _ => {}
-        }
-    }
-    out
+        |rng, token| match token {
+            b'K' => pick(
+                rng,
+                &[
+                    ("H", 3),
+                    ("M", 3),
+                    ("N", 4),
+                    ("F", 3),
+                    ("S", 2),
+                    ("Ch", 1),
+                    ("T", 5),
+                    ("G", 2),
+                    ("K", 6),
+                    ("Sh", 3),
+                    ("W", 1),
+                ],
+            ),
+            b'V' => pick(
+                rng,
+                &[
+                    ("Ao", 1),
+                    ("A", 1),
+                    ("I", 3),
+                    ("Ya", 3),
+                    ("Ai", 1),
+                    ("O", 3),
+                    ("E", 1),
+                    ("Oi", 1),
+                ],
+            ),
+            b'k' => pick(
+                rng,
+                &[
+                    ("kk", 1),
+                    ("d", 1),
+                    ("m", 16),
+                    ("r", 5),
+                    ("k", 16),
+                    ("t", 8),
+                    ("w", 5),
+                    ("g", 13),
+                    ("sh", 6),
+                    ("b", 2),
+                    ("ch", 4),
+                    ("nm", 1),
+                    ("n", 5),
+                    ("z", 2),
+                    ("f", 1),
+                    ("s", 2),
+                    ("tt", 1),
+                    ("h", 1),
+                ],
+            ),
+            b'v' => pick(
+                rng,
+                &[
+                    ("o", 11),
+                    ("ai", 2),
+                    ("i", 15),
+                    ("a", 30),
+                    ("iya", 2),
+                    ("ii", 1),
+                    ("u", 8),
+                    ("oya", 1),
+                    ("uo", 2),
+                    ("yo", 2),
+                    ("aya", 2),
+                ],
+            ),
+            b'w' => pick(
+                rng,
+                &[
+                    ("o", 5),
+                    ("i", 11),
+                    ("a", 24),
+                    ("e", 3),
+                    ("yo", 1),
+                    ("u", 1),
+                    ("ui", 1),
+                    ("ie", 1),
+                ],
+            ),
+            _ => "",
+        },
+    )
 }
 
 fn grammar_j(rng: &mut RetailLcg) -> String {
-    let template = pick_weighted(
+    from_template(
         rng,
         &[
             ("Kvkw", 16),
@@ -1431,112 +1143,73 @@ fn grammar_j(rng: &mut RetailLcg) -> String {
             ("Vkvl", 5),
             ("Kvl", 1),
         ],
-        40,
-        false,
-    );
-    let mut out = String::new();
-    for token in template.bytes() {
-        match token {
-            b'K' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("W", 2),
-                        ("Ch", 9),
-                        ("P", 3),
-                        ("M", 1),
-                        ("N", 1),
-                        ("Kw", 1),
-                        ("S", 6),
-                        ("K", 8),
-                        ("T", 2),
-                        ("Hw", 1),
-                    ],
-                    34,
-                    false,
-                ));
-            }
-            b'V' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("Yo", 1), ("U", 3), ("A", 1), ("Ya", 1)],
-                    6,
-                    false,
-                ));
-            }
-            b'k' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("nd", 3),
-                        ("s", 4),
-                        ("kp", 1),
-                        ("j", 2),
-                        ("nj", 4),
-                        ("nch", 2),
-                        ("n", 2),
-                        ("ns", 1),
-                        ("g", 1),
-                        ("ls", 2),
-                        ("nh", 1),
-                        ("ngj", 4),
-                        ("h", 1),
-                        ("r", 1),
-                        ("mch", 2),
-                        ("ngs", 1),
-                        ("ngm", 2),
-                        ("lch", 1),
-                        ("ng", 1),
-                        ("kch", 1),
-                        ("ms", 1),
-                        ("ch", 1),
-                    ],
-                    39,
-                    false,
-                ));
-            }
-            b'l' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("ng", 8), ("n", 13), ("k", 1), ("l", 1)],
-                    23,
-                    false,
-                ));
-            }
-            b'v' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("a", 15),
-                        ("i", 4),
-                        ("o", 20),
-                        ("u", 8),
-                        ("ya", 2),
-                        ("ae", 3),
-                        ("yo", 2),
-                        ("ou", 1),
-                        ("e", 1),
-                    ],
-                    56,
-                    false,
-                ));
-            }
-            b'w' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("o", 3), ("u", 13), ("ae", 1)],
-                    17,
-                    false,
-                ));
-            }
-            _ => {}
-        }
-    }
-    out
+        |rng, token| match token {
+            b'K' => pick(
+                rng,
+                &[
+                    ("W", 2),
+                    ("Ch", 9),
+                    ("P", 3),
+                    ("M", 1),
+                    ("N", 1),
+                    ("Kw", 1),
+                    ("S", 6),
+                    ("K", 8),
+                    ("T", 2),
+                    ("Hw", 1),
+                ],
+            ),
+            b'V' => pick(rng, &[("Yo", 1), ("U", 3), ("A", 1), ("Ya", 1)]),
+            b'k' => pick(
+                rng,
+                &[
+                    ("nd", 3),
+                    ("s", 4),
+                    ("kp", 1),
+                    ("j", 2),
+                    ("nj", 4),
+                    ("nch", 2),
+                    ("n", 2),
+                    ("ns", 1),
+                    ("g", 1),
+                    ("ls", 2),
+                    ("nh", 1),
+                    ("ngj", 4),
+                    ("h", 1),
+                    ("r", 1),
+                    ("mch", 2),
+                    ("ngs", 1),
+                    ("ngm", 2),
+                    ("lch", 1),
+                    ("ng", 1),
+                    ("kch", 1),
+                    ("ms", 1),
+                    ("ch", 1),
+                ],
+            ),
+            b'l' => pick(rng, &[("ng", 8), ("n", 13), ("k", 1), ("l", 1)]),
+            b'v' => pick(
+                rng,
+                &[
+                    ("a", 15),
+                    ("i", 4),
+                    ("o", 20),
+                    ("u", 8),
+                    ("ya", 2),
+                    ("ae", 3),
+                    ("yo", 2),
+                    ("ou", 1),
+                    ("e", 1),
+                ],
+            ),
+            b'w' => pick(rng, &[("o", 3), ("u", 13), ("ae", 1)]),
+            _ => "",
+        },
+    )
 }
 
 fn grammar_k(rng: &mut RetailLcg) -> String {
-    let template = pick_weighted(
+    from_template(
         rng,
         &[
             ("Kvkvl", 11),
@@ -1555,149 +1228,116 @@ fn grammar_k(rng: &mut RetailLcg) -> String {
             ("Kvkvkvl/Kvkvl", 1),
             ("Vkw", 1),
         ],
-        74,
-        false,
-    );
-    let mut out = String::new();
-    for token in template.bytes() {
-        match token {
-            b'/' => out.push(' '),
-            b'K' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("N", 13),
-                        ("K", 7),
-                        ("S", 3),
-                        ("T", 2),
-                        ("Q", 8),
-                        ("Y", 1),
-                        ("Ch", 1),
-                        ("Kh", 1),
-                        ("P", 3),
-                        ("M", 4),
-                    ],
-                    43,
-                    false,
-                ));
-            }
-            b'V' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("I", 9),
-                        ("Ai", 2),
-                        ("A", 13),
-                        ("Ui", 1),
-                        ("E", 1),
-                        ("U", 6),
-                    ],
-                    31,
-                    true,
-                ));
-            }
-            b'k' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("ng", 6),
-                        ("n", 16),
-                        ("k", 10),
-                        ("rt", 2),
-                        ("dn", 1),
-                        ("v", 9),
-                        ("l", 13),
-                        ("j", 7),
-                        ("g", 10),
-                        ("rn", 2),
-                        ("t", 12),
-                        ("h", 1),
-                        ("lm", 1),
-                        ("p", 3),
-                        ("r", 5),
-                        ("s", 2),
-                        ("ks", 1),
-                        ("sh", 2),
-                        ("ll", 2),
-                        ("rm", 2),
-                        ("kch", 1),
-                        ("dl", 2),
-                        ("kj", 1),
-                        ("q", 2),
-                        ("kn", 1),
-                        ("jj", 2),
-                        ("ngn", 1),
-                        ("dj", 1),
-                        ("kt", 3),
-                        ("ts", 1),
-                        ("kp", 1),
-                        ("ksh", 1),
-                        ("m", 5),
-                        ("w", 1),
-                        ("tt", 1),
-                        ("rr", 1),
-                    ],
-                    132,
-                    false,
-                ));
-            }
-            b'l' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("q", 8),
-                        ("k", 30),
-                        ("t", 14),
-                        ("ny", 1),
-                        ("nty", 1),
-                        ("ntsy", 1),
-                        ("tsy", 1),
-                        ("n", 1),
-                    ],
-                    57,
-                    false,
-                ));
-            }
-            b'v' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("u", 41),
-                        ("a", 48),
-                        ("i", 22),
-                        ("e", 5),
-                        ("ia", 7),
-                        ("o", 8),
-                        ("aa", 7),
-                        ("iu", 4),
-                        ("ui", 3),
-                        ("ai", 2),
-                        ("i'", 1),
-                        ("ua", 3),
-                        ("uu", 1),
-                        ("au", 3),
-                        ("ii", 2),
-                    ],
-                    157,
-                    false,
-                ));
-            }
-            b'w' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("a", 11), ("i", 5), ("o", 1), ("u", 1)],
-                    18,
-                    false,
-                ));
-            }
-            _ => {}
-        }
-    }
-    out
+        |rng, token| match token {
+            b'/' => " ",
+            b'K' => pick(
+                rng,
+                &[
+                    ("N", 13),
+                    ("K", 7),
+                    ("S", 3),
+                    ("T", 2),
+                    ("Q", 8),
+                    ("Y", 1),
+                    ("Ch", 1),
+                    ("Kh", 1),
+                    ("P", 3),
+                    ("M", 4),
+                ],
+            ),
+            b'V' => pick(
+                rng,
+                &[
+                    ("I", 9),
+                    ("Ai", 2),
+                    ("A", 13),
+                    ("Ui", 1),
+                    ("E", 1),
+                    ("U", 6),
+                ],
+            ),
+            b'k' => pick(
+                rng,
+                &[
+                    ("ng", 6),
+                    ("n", 16),
+                    ("k", 10),
+                    ("rt", 2),
+                    ("dn", 1),
+                    ("v", 9),
+                    ("l", 13),
+                    ("j", 7),
+                    ("g", 10),
+                    ("rn", 2),
+                    ("t", 12),
+                    ("h", 1),
+                    ("lm", 1),
+                    ("p", 3),
+                    ("r", 5),
+                    ("s", 2),
+                    ("ks", 1),
+                    ("sh", 2),
+                    ("ll", 2),
+                    ("rm", 2),
+                    ("kch", 1),
+                    ("dl", 2),
+                    ("kj", 1),
+                    ("q", 2),
+                    ("kn", 1),
+                    ("jj", 2),
+                    ("ngn", 1),
+                    ("dj", 1),
+                    ("kt", 3),
+                    ("ts", 1),
+                    ("kp", 1),
+                    ("ksh", 1),
+                    ("m", 5),
+                    ("w", 1),
+                    ("tt", 1),
+                    ("rr", 1),
+                ],
+            ),
+            b'l' => pick(
+                rng,
+                &[
+                    ("q", 8),
+                    ("k", 30),
+                    ("t", 14),
+                    ("ny", 1),
+                    ("nty", 1),
+                    ("ntsy", 1),
+                    ("tsy", 1),
+                    ("n", 1),
+                ],
+            ),
+            b'v' => pick(
+                rng,
+                &[
+                    ("u", 41),
+                    ("a", 48),
+                    ("i", 22),
+                    ("e", 5),
+                    ("ia", 7),
+                    ("o", 8),
+                    ("aa", 7),
+                    ("iu", 4),
+                    ("ui", 3),
+                    ("ai", 2),
+                    ("i'", 1),
+                    ("ua", 3),
+                    ("uu", 1),
+                    ("au", 3),
+                    ("ii", 2),
+                ],
+            ),
+            b'w' => pick(rng, &[("a", 11), ("i", 5), ("o", 1), ("u", 1)]),
+            _ => "",
+        },
+    )
 }
 
 fn grammar_l(rng: &mut RetailLcg) -> String {
-    let template = pick_weighted(
+    from_template(
         rng,
         &[
             ("Kvkw", 13),
@@ -1706,100 +1346,59 @@ fn grammar_l(rng: &mut RetailLcg) -> String {
             ("Vkw", 1),
             ("Vkvkw", 3),
         ],
-        40,
-        false,
-    );
-    let mut out = String::new();
-    for token in template.bytes() {
-        match token {
-            b'K' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("M", 8),
-                        ("K", 9),
-                        ("S", 2),
-                        ("P", 1),
-                        ("Ch", 1),
-                        ("Z", 1),
-                        ("L", 2),
-                        ("B", 6),
-                        ("D", 4),
-                        ("W", 2),
-                    ],
-                    36,
-                    false,
-                ));
-            }
-            b'V' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("O", 1), ("A", 1), ("I", 1), ("U", 1)],
-                    3,
-                    true,
-                ));
-            }
-            b'k' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[
-                        ("ng", 12),
-                        ("l", 12),
-                        ("b", 7),
-                        ("n", 1),
-                        ("z", 1),
-                        ("mb", 11),
-                        ("m", 2),
-                        ("s", 6),
-                        ("r", 2),
-                        ("shw", 1),
-                        ("t", 2),
-                        ("d", 1),
-                        ("k", 3),
-                        ("ts", 1),
-                        ("h", 1),
-                        ("g", 1),
-                        ("kw", 1),
-                        ("nd", 3),
-                    ],
-                    68,
-                    false,
-                ));
-            }
-            b'v' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("o", 14), ("a", 25), ("e", 7), ("u", 11), ("i", 7)],
-                    63,
-                    true,
-                ));
-            }
-            b'w' => {
-                out.push_str(pick_weighted(
-                    rng,
-                    &[("u", 5), ("o", 11), ("a", 14), ("i", 5), ("e", 5)],
-                    40,
-                    false,
-                ));
-            }
-            _ => {}
-        }
-    }
-    out
+        |rng, token| match token {
+            b'K' => pick(
+                rng,
+                &[
+                    ("M", 8),
+                    ("K", 9),
+                    ("S", 2),
+                    ("P", 1),
+                    ("Ch", 1),
+                    ("Z", 1),
+                    ("L", 2),
+                    ("B", 6),
+                    ("D", 4),
+                    ("W", 2),
+                ],
+            ),
+            b'V' => pick(rng, &[("O", 1), ("A", 1), ("I", 1), ("U", 1)]),
+            b'k' => pick(
+                rng,
+                &[
+                    ("ng", 12),
+                    ("l", 12),
+                    ("b", 7),
+                    ("n", 1),
+                    ("z", 1),
+                    ("mb", 11),
+                    ("m", 2),
+                    ("s", 6),
+                    ("r", 2),
+                    ("shw", 1),
+                    ("t", 2),
+                    ("d", 1),
+                    ("k", 3),
+                    ("ts", 1),
+                    ("h", 1),
+                    ("g", 1),
+                    ("kw", 1),
+                    ("nd", 3),
+                ],
+            ),
+            b'v' => pick(rng, &[("o", 14), ("a", 25), ("e", 7), ("u", 11), ("i", 7)]),
+            b'w' => pick(rng, &[("u", 5), ("o", 11), ("a", 14), ("i", 5), ("e", 5)]),
+            _ => "",
+        },
+    )
 }
 
 fn variant_e(rng: &mut RetailLcg) -> String {
-    let out = alternating(
+    alternating(
         rng,
-        211,
-        196,
-        (&[0, 8, 2, 5, 0, 0, 0, 0], 15),
-        (&[51, 10, 85, 14, 30, 5, 1, 0], 196),
-        (
-            &[("A", 5), ("E", 3), ("Ea", 2), ("U", 2), ("Eu", 2)],
-            14,
-            false,
-        ),
+        [0, 8, 2, 5, 0, 0, 0, 0],
+        [51, 10, 85, 14, 30, 5, 1, 0],
+        (&[("A", 5), ("E", 3), ("Ea", 2), ("U", 2), ("Eu", 2)], 14),
         (
             &[
                 ("H", 24),
@@ -1832,7 +1431,6 @@ fn variant_e(rng: &mut RetailLcg) -> String {
                 ("Bl", 1),
             ],
             188,
-            false,
         ),
         (
             &[
@@ -1846,7 +1444,6 @@ fn variant_e(rng: &mut RetailLcg) -> String {
                 ("ea", 8),
             ],
             372,
-            false,
         ),
         (
             &[
@@ -1959,7 +1556,6 @@ fn variant_e(rng: &mut RetailLcg) -> String {
                 ("ghg", 1),
             ],
             214,
-            false,
         ),
         Some((
             &[
@@ -1991,20 +1587,16 @@ fn variant_e(rng: &mut RetailLcg) -> String {
                 ("cks", 1),
             ],
             172,
-            false,
         )),
-        Some((&[("e", 24), ("ia", 3), ("ea", 2)], 29, false)),
-    );
-    out
+        Some((&[("e", 24), ("ia", 3), ("ea", 2)], 29)),
+    )
 }
 
 fn random_base(rng: &mut RetailLcg) -> String {
-    let out = alternating(
+    alternating(
         rng,
-        1370,
-        963,
-        (&[92, 133, 145, 14, 14, 9, 0, 0], 407),
-        (&[356, 328, 80, 135, 40, 20, 4, 0], 963),
+        [92, 133, 145, 14, 14, 9, 0, 0],
+        [356, 328, 80, 135, 40, 20, 4, 0],
         (
             &[
                 ("A", 98),
@@ -2017,7 +1609,6 @@ fn random_base(rng: &mut RetailLcg) -> String {
                 ("Oi", 14),
             ],
             390,
-            false,
         ),
         (
             &[
@@ -2041,7 +1632,6 @@ fn random_base(rng: &mut RetailLcg) -> String {
                 ("Cr", 8),
             ],
             924,
-            false,
         ),
         (
             &[
@@ -2058,7 +1648,6 @@ fn random_base(rng: &mut RetailLcg) -> String {
                 ("ie", 29),
             ],
             1604,
-            false,
         ),
         (
             &[
@@ -2101,7 +1690,6 @@ fn random_base(rng: &mut RetailLcg) -> String {
                 ("mm", 7),
             ],
             1384,
-            false,
         ),
         Some((
             &[
@@ -2127,29 +1715,17 @@ fn random_base(rng: &mut RetailLcg) -> String {
                 ("rt", 6),
             ],
             610,
-            false,
         )),
-        Some((
-            &[("e", 677), ("i", 14), ("ie", 11), ("oie", 11)],
-            704,
-            false,
-        )),
-    );
-    out
+        Some((&[("e", 677), ("i", 14), ("ie", 11), ("oie", 11)], 704)),
+    )
 }
 
 fn variant_c(rng: &mut RetailLcg) -> String {
-    let out = alternating(
+    alternating(
         rng,
-        235,
-        197,
-        (&[8, 0, 26, 0, 4, 0, 0, 0], 38),
-        (&[0, 53, 0, 137, 0, 7, 0, 0], 197),
-        (
-            &[("A", 16), ("E", 12), ("U", 4), ("O", 2), ("Ao", 2)],
-            36,
-            false,
-        ),
+        [8, 0, 26, 0, 4, 0, 0, 0],
+        [0, 53, 0, 137, 0, 7, 0, 0],
+        (&[("A", 16), ("E", 12), ("U", 4), ("O", 2), ("Ao", 2)], 36),
         (
             &[
                 ("L", 26),
@@ -2168,7 +1744,6 @@ fn variant_c(rng: &mut RetailLcg) -> String {
                 ("N", 3),
             ],
             192,
-            false,
         ),
         (
             &[
@@ -2180,7 +1755,6 @@ fn variant_c(rng: &mut RetailLcg) -> String {
                 ("ie", 13),
             ],
             378,
-            false,
         ),
         (
             &[
@@ -2220,26 +1794,21 @@ fn variant_c(rng: &mut RetailLcg) -> String {
                 ("mbr", 2),
             ],
             414,
-            false,
         ),
         None,
         Some((
             &[("ia", 72), ("a", 62), ("o", 46), ("e", 26), ("i", 19)],
             225,
-            false,
         )),
-    );
-    out
+    )
 }
 
 fn variant_b(rng: &mut RetailLcg) -> String {
-    let out = alternating(
+    alternating(
         rng,
-        3400,
-        3244,
-        (&[10, 39, 59, 15, 31, 2, 0, 0], 156),
-        (&[394, 745, 575, 925, 273, 313, 19, 0], 3244),
-        (&[("O", 93), ("U", 28), ("I", 26), ("A", 8)], 149, false),
+        [10, 39, 59, 15, 31, 2, 0, 0],
+        [394, 745, 575, 925, 273, 313, 19, 0],
+        (&[("O", 93), ("U", 28), ("I", 26), ("A", 8)], 149),
         (
             &[
                 ("N", 218),
@@ -2299,7 +1868,6 @@ fn variant_b(rng: &mut RetailLcg) -> String {
                 ("Chr", 4),
             ],
             3134,
-            false,
         ),
         (
             &[
@@ -2310,7 +1878,6 @@ fn variant_b(rng: &mut RetailLcg) -> String {
                 ("u", 478),
             ],
             6002,
-            false,
         ),
         (
             &[
@@ -2402,7 +1969,6 @@ fn variant_b(rng: &mut RetailLcg) -> String {
                 ("pn", 5),
             ],
             4888,
-            false,
         ),
         Some((
             &[
@@ -2445,24 +2011,16 @@ fn variant_b(rng: &mut RetailLcg) -> String {
                 ("h", 4),
             ],
             1264,
-            false,
         )),
-        Some((
-            &[("a", 1060), ("e", 818), ("o", 104), ("ou", 45)],
-            1999,
-            false,
-        )),
-    );
-    out
+        Some((&[("a", 1060), ("e", 818), ("o", 104), ("ou", 45)], 1999)),
+    )
 }
 
 fn variant_a(rng: &mut RetailLcg) -> String {
-    let out = alternating(
+    alternating(
         rng,
-        678,
-        586,
-        (&[7, 31, 8, 21, 15, 7, 3, 0], 92),
-        (&[143, 73, 224, 56, 63, 23, 4, 0], 586),
+        [7, 31, 8, 21, 15, 7, 3, 0],
+        [143, 73, 224, 56, 63, 23, 4, 0],
         (
             &[
                 ("A", 44),
@@ -2473,7 +2031,6 @@ fn variant_a(rng: &mut RetailLcg) -> String {
                 ("Au", 4),
             ],
             89,
-            false,
         ),
         (
             &[
@@ -2515,7 +2072,6 @@ fn variant_a(rng: &mut RetailLcg) -> String {
                 ("Lyk", 2),
             ],
             567,
-            false,
         ),
         (
             &[
@@ -2534,7 +2090,6 @@ fn variant_a(rng: &mut RetailLcg) -> String {
                 ("io", 8),
             ],
             1167,
-            false,
         ),
         (
             &[
@@ -2702,7 +2257,6 @@ fn variant_a(rng: &mut RetailLcg) -> String {
                 ("mphr", 1),
             ],
             781,
-            false,
         ),
         Some((
             &[
@@ -2772,7 +2326,6 @@ fn variant_a(rng: &mut RetailLcg) -> String {
                 ("nk", 1),
             ],
             473,
-            false,
         )),
         Some((
             &[
@@ -2788,24 +2341,16 @@ fn variant_a(rng: &mut RetailLcg) -> String {
                 ("io", 2),
             ],
             177,
-            false,
         )),
-    );
-    out
+    )
 }
 
 fn variant_d(rng: &mut RetailLcg) -> String {
     let mut out = alternating(
         rng,
-        286,
-        253,
-        (&[4, 4, 18, 3, 4, 0, 0, 0], 33),
-        (&[0, 55, 18, 106, 36, 30, 8, 0], 253),
-        (
-            &[("A", 16), ("O", 10), ("I", 4), ("E", 1), ("Ao", 1)],
-            31,
-            true,
-        ),
+        [4, 4, 18, 3, 4, 0, 0, 0],
+        [0, 55, 18, 106, 36, 30, 8, 0],
+        (&[("A", 16), ("O", 10), ("I", 4), ("E", 1), ("Ao", 1)], 32),
         (
             &[
                 ("M", 29),
@@ -2830,7 +2375,6 @@ fn variant_d(rng: &mut RetailLcg) -> String {
                 ("St", 2),
             ],
             248,
-            false,
         ),
         (
             &[
@@ -2843,7 +2387,6 @@ fn variant_d(rng: &mut RetailLcg) -> String {
                 ("io", 12),
             ],
             575,
-            false,
         ),
         (
             &[
@@ -2899,7 +2442,6 @@ fn variant_d(rng: &mut RetailLcg) -> String {
                 ("rb", 2),
             ],
             538,
-            false,
         ),
         None,
         Some((
@@ -2912,7 +2454,6 @@ fn variant_d(rng: &mut RetailLcg) -> String {
                 ("io", 8),
             ],
             208,
-            false,
         )),
     );
     if rng.next_sample_15().is_multiple_of(10) && out.chars().count() < 10 {
@@ -3011,6 +2552,21 @@ pub fn generate_ethnic_name(rng: &mut RetailLcg, nation: NationId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn name_grammars_preserve_the_shared_random_stream() {
+        for (variant, name, state) in [
+            (0, "Mesarc", 0x44bb_74b8),
+            (2, "Hushe", 0xad88_9112),
+            (10, "'Ul Maka", 0x9bcd_84bb),
+            (13, "Haich Doi", 0xad88_9112),
+            (17, "Nösbon", 0xad88_9112),
+        ] {
+            let mut rng = RetailLcg::from_state(0);
+            assert_eq!(generate_variant(&mut rng, variant), name);
+            assert_eq!(rng.state(), state);
+        }
+    }
 
     #[test]
     fn rejects_the_retail_banned_word_instead_of_the_sanitized_replacement() {
