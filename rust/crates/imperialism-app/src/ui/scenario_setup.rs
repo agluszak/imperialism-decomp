@@ -4,7 +4,7 @@ use super::retail::palette::view_mgr_color;
 use super::retail::{RetailTextAssets, RetailTree, retail_built_text_style, retail_text_shadow};
 use super::satellite_preview::SatellitePreview;
 use super::session::{GameCatalog, TurnNavigation, no_pending_transition};
-use crate::{AppState, RetailAssetsResource};
+use crate::{AppState, RandomGameNamesResource, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
@@ -329,6 +329,7 @@ fn on_start_scenario(
     _activate: On<Activate>,
     mut view: Single<&mut ScenarioSetupView>,
     catalog: Res<GameCatalog>,
+    names: Res<RandomGameNamesResource>,
     retail: Res<RetailAssetsResource>,
     mut navigation: TurnNavigation,
 ) {
@@ -349,6 +350,7 @@ fn on_start_scenario(
         nation,
         difficulty,
         super::session::clock_seed(),
+        &names.0.localized_nation_names,
     );
     navigation.start_game(game, &catalog);
 }
@@ -369,7 +371,13 @@ mod tests {
 
     fn scenario_app() -> anyhow::Result<App> {
         let mut app = crate::ui::test_support::retail_app(AppState::ScenarioSetup)?;
-        app.add_plugins(ScenarioSetupPlugin);
+        let names = app
+            .world()
+            .resource::<RetailAssetsResource>()
+            .assets()
+            .random_game_names()?;
+        app.insert_resource(RandomGameNamesResource(names))
+            .add_plugins(ScenarioSetupPlugin);
         app.update();
         Ok(app)
     }

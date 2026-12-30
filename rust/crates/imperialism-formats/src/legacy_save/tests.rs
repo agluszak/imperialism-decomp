@@ -384,6 +384,24 @@ fn truncated_saves_are_rejected_before_projection() {
 }
 
 #[test]
+fn new_mission_class_headers_match_the_windows_archive() {
+    let rewritten = parse_fixture(MIDGAME_NAVY_FIXTURE).to_bytes();
+    for class in ["TDefendProvinceMission", "TControlSeaZoneMission"] {
+        for bytes in [MIDGAME_NAVY_FIXTURE, &rewritten] {
+            let start = bytes
+                .windows(class.len())
+                .position(|window| window == class.as_bytes())
+                .unwrap();
+            // MFC's new-class tag, schema and class name length.
+            assert_eq!(
+                &bytes[start - 6..start],
+                &[0xff, 0xff, 1, 0, class.len() as u8, 0]
+            );
+        }
+    }
+}
+
+#[test]
 fn truncated_mission_tag_and_class_name_are_rejected_before_dispatch() {
     let class = b"TDefendProvinceMission";
     let start = MIDGAME_NAVY_FIXTURE
@@ -2154,6 +2172,9 @@ fn slot_headers_use_elapsed_years_and_standalone_session_word() {
             save.simulation.game_setup.nation_control_modes,
             source.simulation.game_setup.nation_control_modes
         );
+        for (written, retail) in save.market_history.iter().zip(&source.market_history) {
+            assert_eq!(written.record_size, retail.record_size);
+        }
         assert_eq!(save.simulation.turn_state_code, phase);
         assert_eq!(save.simulation.mode, mode);
         let loaded = load_game_from_bytes(&bytes, game_context()).unwrap();

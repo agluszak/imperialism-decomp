@@ -340,12 +340,15 @@ fn write_mfc_mission(
 ) {
     const NEW_CLASS_TAG: u16 = 0xffff;
     const CLASS_TAG: u16 = 0x8000;
+    // Every concrete mission uses IMPLEMENT_SERIAL(..., 1). MFC rejects
+    // a different schema before it dispatches the mission's ReadFrom.
+    const MISSION_SCHEMA: u16 = 1;
     let class = mission.payload.class_name();
     if let Some(index) = archive.iter().position(|&entry| entry == Some(class)) {
         writer.write_le_u16(CLASS_TAG | index as u16);
     } else {
         writer.write_le_u16(NEW_CLASS_TAG);
-        writer.write_le_i16(0);
+        writer.write_le_u16(MISSION_SCHEMA);
         writer.write_le_u16(class.len() as u16);
         writer.write_bytes(class.as_bytes());
         archive.push(Some(class));

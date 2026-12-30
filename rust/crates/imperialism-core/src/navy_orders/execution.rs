@@ -451,7 +451,7 @@ impl GameState {
     }
 
     /// `TOcean::UpdateOccupants` rebuilds fleet markers after movement and losses.
-    fn update_naval_occupants(&mut self) {
+    pub(crate) fn update_naval_occupants(&mut self) {
         let player = self.turn.active_nation;
         let mut occupants = vec![0_u32; self.ocean.zones.len()];
         for ship in self.ships.values() {
