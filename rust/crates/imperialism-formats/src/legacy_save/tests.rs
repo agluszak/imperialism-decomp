@@ -64,6 +64,38 @@ fn expected_after_reload(source: &LegacySaveV62) -> GameState {
 }
 
 #[test]
+fn map_records_distinguish_scenarios_from_older_saves() {
+    let mut bytes = [0; 0x24];
+    bytes[0x0f] = 7;
+    bytes[0x14..0x16].copy_from_slice(&[0x01, 0x02]);
+    bytes[0x1c..0x1e].copy_from_slice(&[0x80, 0x03]);
+    let tile = MapFormat::Scenario
+        .read_tile(&mut LegacyStream::new(&bytes))
+        .unwrap();
+    assert_eq!(tile.city_record_index, 0x0102);
+    assert_eq!(tile.active_flags, 0x8003);
+    assert_eq!(tile.per_tile_visited, 7);
+
+    let mut old = LegacyStream::new(&bytes);
+    old.save_version = 0x31;
+    let tile = MapFormat::Save.read_tile(&mut old).unwrap();
+    assert_eq!(tile.city_record_index, 0x0201);
+    assert_eq!(tile.per_tile_visited, 0);
+
+    let mut record = [0; 0xa4 + 2 + 0x20 + 1];
+    record[0x84..0x86].copy_from_slice(&[0xff, 0xfe]);
+    record[0x9c..0xa0].copy_from_slice(&[1, 2, 3, 4]);
+    record[0xa6..0xac].copy_from_slice(b"K\xf6ln\0X");
+    record[0xc6] = 9;
+    let mut stream = LegacyStream::new(&record);
+    let province = MapFormat::Scenario.read_province(&mut stream).unwrap();
+    assert_eq!(province.resource_development_by_type[1], -2);
+    assert_eq!(province.city_score, 0x01020304);
+    assert_eq!(province.name, "Köln");
+    assert_eq!(stream.read_u8(), 9);
+}
+
+#[test]
 fn saves_write_the_live_unit_counter_and_each_load_advances_it() {
     let counter = |bytes: &[u8]| {
         let start = UNIT_ID_COUNTER_OFFSET_V62;
@@ -434,6 +466,19 @@ fn rejects_bad_map_and_simulation_values_before_resuming_play() {
     }
     check("active great power", |save| {
         save.simulation.active_nation = 7
+    });
+    check("ship task type", |save| {
+        let city = first_great_power_mut(save).city.as_mut().unwrap();
+        city.tasks.push(LegacyCityTask {
+            order_slot: 0,
+            remaining_attempts: 1,
+            requested_amount: 1,
+            already_queued: 0,
+            ship: Some(LegacyShipConstruction {
+                requested_ship_type: -1,
+                waiting_for_order_advance: 0,
+            }),
+        });
     });
     check("ship zone ordinal", |save| {
         save.navy.ships[0].zone_ordinal = i16::MAX

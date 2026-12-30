@@ -250,21 +250,17 @@ pub(crate) struct LegacyPopulationState {
     pub pending_labor_delta: [i16; 3],
 }
 
-pub(crate) enum LegacyCityTask {
-    ProductionOrder {
-        order_slot: i16,
-        remaining_attempts: i16,
-        requested_amount: i16,
-        already_queued: i16,
-    },
-    ShipConstruction {
-        order_slot: i16,
-        remaining_attempts: i16,
-        requested_amount: i16,
-        already_queued: i16,
-        requested_ship_type: i16,
-        waiting_for_order_advance: i16,
-    },
+pub(crate) struct LegacyCityTask {
+    pub order_slot: i16,
+    pub remaining_attempts: i16,
+    pub requested_amount: i16,
+    pub already_queued: i16,
+    pub ship: Option<LegacyShipConstruction>,
+}
+
+pub(crate) struct LegacyShipConstruction {
+    pub requested_ship_type: i16,
+    pub waiting_for_order_advance: i16,
 }
 
 pub(crate) struct LegacyCityTransportRequest {
