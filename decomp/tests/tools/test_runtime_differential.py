@@ -23,8 +23,10 @@ from tools.runtime.checkpoints import (
     SCHEMAS,
     first_checkpoint_difference,
     normalize_native_combined_map,
+    normalize_native_consecutive_turn_sequence,
     normalize_native_rng_contract,
     normalize_retail_combined_map,
+    normalize_retail_consecutive_turn_sequence,
     normalize_retail_rng_contract,
     normalize_retail_strategic_naval_battle_matrix,
     validate_checkpoint,
@@ -112,6 +114,34 @@ class CheckpointSchemaTests(unittest.TestCase):
         validate_checkpoint(native)
         self.assertEqual(retail["checkpoint_id"], CHECKPOINT_COMBINED_MAP_READY)
         self.assertIsNone(first_checkpoint_difference(retail, native))
+
+    def test_turn_sequence_reports_rng_drift_even_if_last_state_matches(self) -> None:
+        retail = normalize_retail_consecutive_turn_sequence(
+            {"stops": [0x0E, 0x12, 5], "economic_turns": [3], "rng_states": [10, 20, 30]}
+        )
+        native = normalize_native_consecutive_turn_sequence(
+            {
+                "status": "passed",
+                "captures": {
+                    "result": {
+                        "stops": ["deal_book", "newspaper", "player_orders"],
+                        "economic_turns": [3],
+                        "rng_states": [10, 21, 30],
+                    }
+                },
+            }
+        )
+        validate_checkpoint(retail)
+        validate_checkpoint(native)
+        self.assertEqual(
+            first_checkpoint_difference(retail, native),
+            {
+                "path": "$.rng_states[1]",
+                "kind": "value_mismatch",
+                "retail": 20,
+                "recomp": 21,
+            },
+        )
 
     def test_checkpoint_difference_reports_nested_field_path(self) -> None:
         retail = normalize_retail_combined_map(combined_map_fields())

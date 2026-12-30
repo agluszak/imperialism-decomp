@@ -1129,6 +1129,7 @@ def _capture_fields(session: GdbSession, probe: Probe) -> dict[str, int | str]:
 # TGreatPower::ReplyToDiplomacyOffers through inferior calls.
 
 _SIM_MGR = 0x006A20F8
+_SOUND_PLAYER = 0x006A43EC
 _NATION_STATES = 0x006A4370
 _DIPLOMACY_MGR = 0x006A43D0
 _TERRAIN_TABLE = 0x006A4310
@@ -8094,6 +8095,23 @@ def _drive_military_phase_ships_without_orders(
     )
 
 
+def _prepare_turn_sequence(session: GdbSession) -> int:
+    # TSoundPlayer leaves the pending track and playlist clear flag uninitialized.
+    # Start with neither pending, as in NativeNewsCases.cpp. Both affect rand().
+    player = _u32(session, _SOUND_PLAYER)
+    session.assign(f"*(short*)0x{player + 0x76:08x}", 0)
+    session.assign(f"*(unsigned char*)0x{player + 0x80:08x}", 0)
+    sim_mgr = _u32(session, _SIM_MGR)
+    tech_mgr = _u32(session, _TECH_MGR)
+    session.assign(f"*(short*)0x{sim_mgr + 0x2C:08x}", 2)
+    session.assign(f"*(int*)0x{sim_mgr + 0x04:08x}", 5)
+    session.assign(f"*(short*)0x{sim_mgr + 0x58:08x}", 0)
+    for tech in range(3, 0x1D):
+        session.assign(f"*(char*)0x{tech_mgr + 0x180 + tech:08x}", 0)
+        session.assign(f"*(short*)0x{tech_mgr + 0x04 + 2 * tech:08x}", 0)
+    return sim_mgr
+
+
 def _drive_second_turn_sequence(
     session: GdbSession,
     records: list[dict],
@@ -8104,14 +8122,7 @@ def _drive_second_turn_sequence(
     preferenceValues[8]=0, tech unlock flags and priority slots cleared, then
     AdvanceGlobalTurnStateMachine (0x57da70) pumped until the deal book
     (0x0e), newspaper (0x12), and player-orders (5) stops are reached."""
-    sim_mgr = _u32(session, _SIM_MGR)
-    tech_mgr = _u32(session, _TECH_MGR)
-    session.assign(f"*(short*)0x{sim_mgr + 0x2C:08x}", 2)
-    session.assign(f"*(int*)0x{sim_mgr + 0x04:08x}", 5)
-    session.assign(f"*(short*)0x{sim_mgr + 0x58:08x}", 0)
-    for tech in range(3, 0x1D):
-        session.assign(f"*(char*)0x{tech_mgr + 0x180 + tech:08x}", 0)
-        session.assign(f"*(short*)0x{tech_mgr + 0x04 + 2 * tech:08x}", 0)
+    sim_mgr = _prepare_turn_sequence(session)
     _invoke_thiscall(
         session,
         _SRAND,
@@ -8122,6 +8133,7 @@ def _drive_second_turn_sequence(
         args=(0x1234,),
     )
     stops: list[int] = []
+    rng_states: list[int] = []
     targets = iter((0x0E, 0x12, 0x05))
     wanted = next(targets, None)
     step = 0
@@ -8142,9 +8154,11 @@ def _drive_second_turn_sequence(
         state = _eval_int(session, f"*(int*)0x{sim_mgr + 4:08x}")
         if state == wanted:
             stops.append(state)
+            rng_states.append(_crt_rand_state(session, records, occurrences, breakpoint_roles))
             wanted = next(targets, None)
     return {
         "stops": stops,
+        "rng_states": rng_states,
         "economic_turn": _s16(session, sim_mgr + 0x2C),
     }
 
@@ -8158,14 +8172,7 @@ def _drive_consecutive_turn_sequence(
     """Mirror RunConsecutiveTurnSequence: the second-turn setup, then twelve
     full deal-book -> newspaper -> player-orders cycles through
     AdvanceGlobalTurnStateMachine (0x57da70)."""
-    sim_mgr = _u32(session, _SIM_MGR)
-    tech_mgr = _u32(session, _TECH_MGR)
-    session.assign(f"*(short*)0x{sim_mgr + 0x2C:08x}", 2)
-    session.assign(f"*(int*)0x{sim_mgr + 0x04:08x}", 5)
-    session.assign(f"*(short*)0x{sim_mgr + 0x58:08x}", 0)
-    for tech in range(3, 0x1D):
-        session.assign(f"*(char*)0x{tech_mgr + 0x180 + tech:08x}", 0)
-        session.assign(f"*(short*)0x{tech_mgr + 0x04 + 2 * tech:08x}", 0)
+    sim_mgr = _prepare_turn_sequence(session)
     _invoke_thiscall(
         session,
         _SRAND,
@@ -8176,6 +8183,7 @@ def _drive_consecutive_turn_sequence(
         args=(0x1234,),
     )
     stops: list[int] = []
+    rng_states: list[int] = []
     economic_turns: list[int] = []
     for _turn in range(12):
         step = 0
@@ -8194,6 +8202,7 @@ def _drive_consecutive_turn_sequence(
         if state != 0x0E:
             raise RuntimeError("retail turn sequence did not reach 0x0e")
         stops.append(state)
+        rng_states.append(_crt_rand_state(session, records, occurrences, breakpoint_roles))
         while state != 0x12 and step < 48:
             _invoke_thiscall(
                 session,
@@ -8208,6 +8217,7 @@ def _drive_consecutive_turn_sequence(
         if state != 0x12:
             raise RuntimeError("retail turn sequence did not reach 0x12")
         stops.append(state)
+        rng_states.append(_crt_rand_state(session, records, occurrences, breakpoint_roles))
         _invoke_thiscall(
             session,
             _ADVANCE_TURN_STATE,
@@ -8220,8 +8230,13 @@ def _drive_consecutive_turn_sequence(
         if state != 0x05:
             raise RuntimeError("retail turn sequence did not return to 0x05")
         stops.append(state)
+        rng_states.append(_crt_rand_state(session, records, occurrences, breakpoint_roles))
         economic_turns.append(_s16(session, sim_mgr + 0x2C))
-    return {"stops": stops, "economic_turns": economic_turns}
+    return {
+        "stops": stops,
+        "rng_states": rng_states,
+        "economic_turns": economic_turns,
+    }
 
 
 def _drive_second_turn_diplomacy_phase(
