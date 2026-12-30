@@ -8,7 +8,7 @@ use super::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cu
 use super::generated;
 use super::hover_help::{HoverHelpText, bind_hover_help_texts};
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
-use super::retail::{RetailPictureSwap, RetailTree};
+use super::retail::{RetailPictureSwap, RetailTree, absolute_node};
 use super::retail_palette::view_mgr_color;
 use super::retail_resources::MilitaryUnitKindRetailResources;
 use super::session::{GameSession, TurnNavigation, no_pending_transition, screen_accepts_input};
@@ -404,14 +404,7 @@ fn bind_land_battle_controls(
         let experience = commands
             .spawn((
                 ChildOf(image),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0),
-                    top: px(top),
-                    width: px(0),
-                    height: px(10),
-                    ..default()
-                },
+                absolute_node(0, top, 0, 10),
                 ImageNode::default(),
                 Visibility::Hidden,
                 Pickable::IGNORE,
