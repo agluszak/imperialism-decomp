@@ -724,33 +724,16 @@ float TNavyMission::ScoreZoneMatch(TZone* nodeContext) {
 // FUNCTION: IMPERIALISM 0x0053b350
 float TNavyMission::ScorePortDefense(TZone* portZone) {
   float best = 0.0f;
-  short ownerNation = portZone->GetPortOwnerNation();
-  if (ownerNation < kMajorNationCount) {
-    short scoreNation = portZone->GetPortOwnerNation();
-    float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    for (TShip* ship = TShip::GetFirst(); ship != NULL; ship = ship->next) {
-      if (ship->nation == scoreNation && ship->IsInHomePort() &&
-          ship->GetMaxStrength() <= ship->strength) {
-        AddShipToCategoryVector(ship, vector, 1.0f);
-      }
-    }
-    return ScoreProfileMatch(vector, g_NavyOrderDistributionCategoryWeights, 4);
-  }
-
-  for (short allyIdx = 0; allyIdx < 7; ++allyIdx) {
-    if (g_apNationStates[allyIdx] != NULL &&
-        g_pDiplomacyTurnStateManager->AreAtWar(nationId, allyIdx)) {
-      short scoreNation = portZone->GetPortOwnerNation();
-      float vector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-      for (TShip* ship = TShip::GetFirst(); ship != NULL; ship = ship->next) {
-        if (ship->nation == scoreNation && ship->IsInHomePort() &&
-            ship->GetMaxStrength() <= ship->strength) {
-          AddShipToCategoryVector(ship, vector, 1.0f);
+  if (portZone->GetPortOwnerNation() < kMajorNationCount) {
+    best = ScoreNavyDistribution(portZone->GetPortOwnerNation());
+  } else {
+    for (short allyIdx = 0; allyIdx < kMajorNationCount; ++allyIdx) {
+      if (g_apNationStates[allyIdx] != NULL &&
+          g_pDiplomacyTurnStateManager->AreAtWar(nationId, allyIdx)) {
+        float score = ScoreNavyDistribution(portZone->GetPortOwnerNation());
+        if (score > best) {
+          best = score;
         }
-      }
-      float score = ScoreProfileMatch(vector, g_NavyOrderDistributionCategoryWeights, 4);
-      if (score > best) {
-        best = score;
       }
     }
   }

@@ -5,6 +5,7 @@
 #include "game/navy/TAdmiral.h"
 #include "game/nation/TGreatPower.h"
 #include "game/navy/TTaskForce.h"
+#include "game/tactical/TArmyPlayer.h"
 #include "game/tactical_ui/TTechMgr.h"
 #include "game/map/TZone.h"
 #include "game/core/TStream.h"
@@ -28,37 +29,10 @@ float ScoreNavyDistribution(short nation) {
   for (TShip* ship = TShip::GetFirst(); ship != NULL; ship = ship->next) {
     if (ship->nation == nation && ship->IsInHomePort() &&
         ship->GetMaxStrength() <= ship->strength) {
-      float stockRatio = static_cast<float>(ship->strength / ship->GetMaxStrength());
-      categoryVector[0] =
-          static_cast<float>(ship->GetCategoryPercent(0)) * stockRatio + categoryVector[0];
-      categoryVector[1] =
-          static_cast<float>(ship->GetCategoryPercent(1)) * stockRatio + categoryVector[1];
-      categoryVector[2] =
-          static_cast<float>(ship->GetCategoryPercent(2)) * stockRatio + categoryVector[2];
-      categoryVector[3] = static_cast<float>(ship->GetCategoryPercent(3)) + categoryVector[3];
+      AddShipToCategoryVector(ship, categoryVector, 1.0f);
     }
   }
-  float total = 0.0f;
-  for (int category = 0; category < 4; ++category) {
-    total += categoryVector[category];
-  }
-  float* component;
-  if (total == static_cast<float>(0.0)) {
-    return 0.0f;
-  }
-  float diffSum = 0.0f;
-  const short* targetWeight = g_NavyOrderDistributionCategoryWeights;
-  component = categoryVector;
-  while (targetWeight < g_NavyOrderDistributionCategoryWeights + 4) {
-    float diff = *component / total - static_cast<float>(*targetWeight) * static_cast<float>(0.01);
-    if (diff <= static_cast<float>(0.0)) {
-      diff = -diff;
-    }
-    diffSum += diff;
-    ++targetWeight;
-    ++component;
-  }
-  return total * (static_cast<float>(1.0) - diffSum * static_cast<float>(0.5));
+  return ScoreProfileMatch(categoryVector, g_NavyOrderDistributionCategoryWeights, 4);
 }
 
 IMPLEMENT_DYNCREATE(TShip, TObject)
