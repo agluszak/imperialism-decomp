@@ -3,9 +3,9 @@
 #include "game/ui_tags_screens.h"
 
 #include "game/CSubViewIterator.h"
-#include "game/ImperialismApp.h"
 #include "game/gfx/TAmbitApplication.h"
 #include "game/assets/TAssetMgr.h"
+#include "game/assets/TCdAudioDevice.h"
 #include "game/ui_core/TControl.h"
 #include "game/ui_widgets/TDropShadowText.h"
 #include "game/ui_widgets/TInfoBarText.h"
@@ -16,6 +16,7 @@
 #include "game/ui_core/TViewMgr.h"
 #include "game/globals/global_types.h"
 #include "game/globals/shared_globals.h"
+#include "game/globals/ui_text_globals.h"
 #include "game/military/mapped_flavor_text.h"
 #include "game/ui_core/quickdraw_rendering.h"
 #include "game/ui_text_label_helpers_decls.h"
@@ -87,10 +88,33 @@ void TGameSetupMultiplayerPicture::DoEvent(int commandId, TEventHandler* sourceH
 
     if (tag == kControlTagLoad || tag == kControlTagJoin || tag == kControlTagRand ||
         tag == kControlTagScen) {
+      if (tag != kControlTagJoin) {
+        while (!ReturnTrueStub()) {
+          CString message;
+          g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&message, 0x2745, 10);
+          if (!g_pViewMgr->ModalMessage(message, g_ptGameSetupModalMessage, 1, 1)) {
+            return;
+          }
+        }
+
+        CString gameName(static_cast<LPCSTR>(g_pGameFlowState->gameNameString));
+        CString prompt;
+        g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&prompt, 0x2737, 0x26);
+        if (g_pViewMgr->MakePlanetSeedDialog(prompt, gameName, 0, 0, 0, true) == kControlTagCanc) {
+          return;
+        }
+        if (gameName.Compare(g_szEmptyString) == 0) {
+          g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&prompt, 0x2737, 0x27);
+          g_pViewMgr->ModalMessage(prompt, g_ptGameSetupModalMessage, 0, 0);
+          return;
+        }
+        g_pGameFlowState->gameNameString = gameName;
+      }
+
       TRadioTextCluster* protControl =
           static_cast<TRadioTextCluster*>(FindSubView(kControlTagProt));
       protControl->AssertValid();
-      TView* selectedProtocolControl = protControl->FindSubView(protControl->selectedTag);
+      TView* selectedProtocolControl = FindSubView(protControl->selectedTag);
       selectedProtocolControl->AssertValid();
 
       bool isNotJoin = (tag != kControlTagJoin);
@@ -105,8 +129,7 @@ void TGameSetupMultiplayerPicture::DoEvent(int commandId, TEventHandler* sourceH
         return;
       }
 
-      g_pImperialismApp->WriteProfileInt("Settings", "DefaultProtocol",
-                                         selectedProtocolControl->controlTag);
+      g_pAssetMgr->SetPreferenceInt(selectedProtocolControl->controlTag, "DefaultProtocol");
     }
 
     // Second dispatch: the actual per-tag action.
@@ -145,9 +168,11 @@ void TGameSetupMultiplayerPicture::DoEvent(int commandId, TEventHandler* sourceH
 
         CString message;
         g_pResourceMgr->LoadUiStringResourceByGroupAndIndex(&message, 0x2759, 9);
+        CString count;
+        count.Format(g_szDecimalFormat, deletedCount);
         CString formattedMessage;
         scanBracketExpressions(g_pSimMgr, &formattedMessage, static_cast<LPCSTR>(message),
-                               deletedCount);
+                               static_cast<LPCSTR>(count));
         g_pViewMgr->ModalMessage(formattedMessage, g_ptGameSetupModalMessage, 0, 0);
 
         TView* spitControl = FindSubView(kControlTagSpit);

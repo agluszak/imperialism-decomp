@@ -4,6 +4,7 @@
 
 #include "game/assets/TAssetMgr.h"
 #include "game/ui_widgets/TDeluxeText.h"
+#include "game/ui_widgets/TToolBarCluster.h"
 #include "game/ui_core/TDialogBehavior.h"
 #include "game/ui_screens/TSimMgr.h"
 #include "game/tactical_ui/TTechHistoryView.h"
@@ -153,17 +154,22 @@ void TTechItemView::ITechItemView(TView* panel, int* offsetLayout, int* sizeLayo
 void TTechItemView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent* event) {
   if (commandId == 10) {
     if (sourceHandler->controlTag == kControlTagPurc) {
+      CString label;
       TTextPictureButton* purchaseButton = static_cast<TTextPictureButton*>(sourceHandler);
       TTechMgr* techMgr = g_pTechMgr;
       if (techMgr->techStatusRows[nationSlot].techStatusByTechId[techId] == 0) {
         short activeNationId = g_pSimMgr->GetPlayerCountry();
         int availableBudget = g_apNationStates[activeNationId]->ComputeAvailableDiplomacyBudget();
         if (g_anTechItemResearchCostByTechId[techId] > availableBudget) {
+          CString price;
+          CString templateText;
           CString msg;
-          g_pSimMgr->GetString(0x2745, 3, &msg);
+          g_pSimMgr->NumToCurrency(g_anTechItemResearchCostByTechId[techId], &price);
+          g_pSimMgr->GetString(0x2745, 8, &templateText);
+          scanBracketExpressions(g_pSimMgr, &msg, static_cast<LPCSTR>(templateText),
+                                 static_cast<LPCSTR>(price));
           g_pViewMgr->ModalMessage(msg, g_ptTechItemModalMessage, 2, 0);
         } else {
-          CString label;
           g_pSimMgr->GetString(0x274f, 3, &label);
           techMgr->PurchaseTech(techId, nationSlot);
           purchaseButton->buttonText = label;
@@ -172,12 +178,15 @@ void TTechItemView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
         }
       } else {
         techMgr->CancelPurchase(techId, nationSlot);
-        CString label;
         g_pSimMgr->NumToCurrency(g_anTechItemResearchCostByTechId[techId], &label);
         purchaseButton->buttonText = label;
         purchaseButton->RefreshControl();
         SendStringCommand(0x274f, 9, purchaseButton);
       }
+      TToolBarCluster* toolbar =
+          static_cast<TToolBarCluster*>(GetWindow()->FindSubView(kControlTagTool));
+      toolbar->AssertValid();
+      toolbar->SetReadouts(g_pSimMgr->GetPlayerCountry());
     } else if (sourceHandler->controlTag == kControlTagDesc) {
       TWindow* node = g_pAssetMgr->GetDialog(kTurnEventTechnologyHistory);
       TTechHistoryView* historyView =
@@ -197,6 +206,7 @@ void TTechItemView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
       node->Close();
       node->Free();
     }
+  } else {
+    TView::DoEvent(commandId, sourceHandler, event);
   }
-  TView::DoEvent(commandId, sourceHandler, event);
 }

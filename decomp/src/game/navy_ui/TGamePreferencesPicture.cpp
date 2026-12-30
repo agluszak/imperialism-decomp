@@ -166,11 +166,12 @@ void TGamePreferencesPicture::DoEvent(int commandId, TEventHandler* sourceHandle
         g_pSimMgr->StartNextPhase();
       }
     } else if (tag == kControlTagOkay) {
-      for (int i = 0; i < 5; ++i) {
-        TCzechBox* checkbox = static_cast<TCzechBox*>(FindSubView(kControlTagOpta + i));
-        if (checkbox != NULL) {
+      for (int row = 0; row < 5; ++row) {
+        int prefIndex = g_anGamePreferenceIndexByRow[row];
+        TCzechBox* checkbox = static_cast<TCzechBox*>(FindSubView(kControlTagOpta + row));
+        if (checkbox != NULL && prefIndex != -1) {
           checkbox->AssertValid();
-          g_pSimMgr->preferenceValues[i] = checkbox->IsOn();
+          g_pSimMgr->preferenceValues[prefIndex] = checkbox->IsOn();
         }
       }
 
@@ -196,7 +197,7 @@ void TGamePreferencesPicture::DoEvent(int commandId, TEventHandler* sourceHandle
       g_pSimMgr->preferenceValues[2] = static_cast<short>(
           (soundPosition * 100) / static_cast<short>(soundSlider->frameHeight - 0xc));
 
-      g_pSfxPlaybackSystem->ScaleAndApplyAuxOutputVolume(g_pSimMgr->preferenceValues[3]);
+      g_pSimMgr->UpdatePreferences(true);
       if (g_pSimMgr->mode == kGamePhaseStartup || g_pSimMgr->mode == kGamePhaseSetUpMap) {
         g_pAmbitApplication->PostTurnEventCodeMessage(EncodeTurnEventCode(kTurnEventMainMenu));
       } else {
