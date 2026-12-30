@@ -147,6 +147,7 @@ fn return_to_orders(game: &mut GameState, mut stop: TurnStop) {
                 game.answer_diplomacy_prompt(false)
             }
             TurnStop::TradeOffer => game.answer_trade_offer(0, true),
+            TurnStop::DebtNotice => game.acknowledge_debt_notice(),
             TurnStop::DealBook => game.close_turn_deal_book(),
             TurnStop::PostCombatReports => game.close_post_combat_reports(),
             TurnStop::TechnologyAdvance => game.acknowledge_technology_report(),

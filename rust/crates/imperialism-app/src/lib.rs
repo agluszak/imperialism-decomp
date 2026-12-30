@@ -28,6 +28,7 @@ pub(crate) enum AppState {
     City,
     Transport,
     Diplomacy,
+    DebtNotice,
     DealBook,
     OfferSheet,
     TechnologyAdvance,

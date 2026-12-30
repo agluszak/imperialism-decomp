@@ -80,6 +80,10 @@ fn play_turns(
         while stop == TurnStop::TradeOffer {
             stop = state.answer_trade_offer(0, false);
         }
+        // The native runner dismisses synchronous minister dialogs inline.
+        while stop == TurnStop::DebtNotice {
+            stop = state.acknowledge_debt_notice();
+        }
         assert_eq!(stop, TurnStop::DealBook);
         result.stops.push(stop_name(stop));
         result.rng_states.push(state.rng().crt_rand.state());

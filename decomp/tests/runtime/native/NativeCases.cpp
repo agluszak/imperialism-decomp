@@ -125,6 +125,8 @@ RuntimeActionResult RunConsecutiveTurnSequence(NativeTransition& transition);
 RuntimeActionResult RunTradeTurnStop(NativeTransition& transition);
 
 RuntimeActionResult RunGreatPowerPressureHumanDebt(NativeTransition& transition);
+RuntimeActionResult RunGreatPowerPressureForcedSale(NativeTransition& transition);
+RuntimeActionResult RunGreatPowerPressureBankruptcy(NativeTransition& transition);
 RuntimeActionResult RunGreatPowerPressureAiNoop(NativeTransition& transition);
 RuntimeActionResult RunSeasonAdvanceClearsStatusFlags(NativeTransition& transition);
 RuntimeActionResult RunTurnAlertsSkipFirstEconomicTurn(NativeTransition& transition);
@@ -281,6 +283,8 @@ const NativeCase kCases[] = {
     {"consecutive_turn_sequence", RunConsecutiveTurnSequence},
     {"turn_stop_trade", RunTradeTurnStop},
     {"great_power_pressure_human_debt", RunGreatPowerPressureHumanDebt},
+    {"great_power_pressure_forced_sale", RunGreatPowerPressureForcedSale},
+    {"great_power_pressure_bankruptcy", RunGreatPowerPressureBankruptcy},
     {"great_power_pressure_ai_noop", RunGreatPowerPressureAiNoop},
     {"season_advance_clears_status_flags", RunSeasonAdvanceClearsStatusFlags},
     {"turn_alerts_skip_first_economic_turn", RunTurnAlertsSkipFirstEconomicTurn},
