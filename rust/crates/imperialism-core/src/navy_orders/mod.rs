@@ -26,7 +26,7 @@ impl NavyPriorityComponent {
 pub(crate) type NavyPriorityTable<T> = EnumMap<NavyPriorityComponent, T>;
 
 /// Retail navy toolbar classes `cls0` through `cls3`.
-#[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Enum, Eq, Ord, PartialEq, PartialOrd)]
 #[repr(i16)]
 pub enum NavyToolbarClass {
     Class0,
@@ -146,8 +146,12 @@ pub(crate) fn ship_stock_cap(ship_type: ShipType) -> i16 {
     NAVY_DESCRIPTORS[ship_type].stock_cap as i16
 }
 
+fn toolbar_class(ship_type: ShipType) -> Option<NavyToolbarClass> {
+    NAVY_DESCRIPTORS[ship_type].toolbar_class
+}
+
 pub(crate) fn ship_creates_navy_object(ship_type: ShipType) -> bool {
-    NAVY_DESCRIPTORS[ship_type].toolbar_class.is_some()
+    toolbar_class(ship_type).is_some()
 }
 
 pub(crate) fn ship_capabilities(ship_type: ShipType) -> ShipCapabilities {

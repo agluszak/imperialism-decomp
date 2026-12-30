@@ -1353,19 +1353,22 @@ impl GameState {
         {
             self.remove_ship_from_force(ship, previous);
         }
-        let Some(force_state) = self.task_force(force) else {
+        let Some(force_state) = self.task_forces.get_mut(&force) else {
             return;
         };
-        let added = !force_state.ships.contains_key(&ship);
-        if added {
-            self.task_force_mut(force)
-                .expect("task force remains present")
-                .ships
-                .insert(ship, true);
+        if force_state.ships.contains_key(&ship) {
+            return;
         }
-        if added {
-            self.consider_task_force_flagship(force, ship);
-        }
+        // TTaskForce::Add inserts before the first ship of the same or a higher class.
+        let class = |id: &ShipId| toolbar_class(self.ships[id].ship_type);
+        let incoming = class(&ship);
+        let position = force_state
+            .ships
+            .keys()
+            .position(|id| class(id) >= incoming)
+            .unwrap_or(force_state.ships.len());
+        force_state.ships.shift_insert(position, ship, true);
+        self.consider_task_force_flagship(force, ship);
     }
 
     pub(super) fn remove_ship_from_force(&mut self, ship: ShipId, force: TaskForceId) {

@@ -18,10 +18,6 @@ pub struct NavyToolbarCounts {
     pub selected: NavyToolbarClassTable<i16>,
 }
 
-fn toolbar_class(ship_type: ShipType) -> Option<NavyToolbarClass> {
-    NAVY_DESCRIPTORS[ship_type].toolbar_class
-}
-
 impl GameState {
     /// `TTaskForce::Select(TShip*, activeFlag)`.
     pub fn set_task_force_ship_selected(
@@ -236,7 +232,7 @@ impl GameState {
             self.fill_task_force_from_loose_ships(force);
             return Some(force);
         }
-        let ship = self.ships.iter().find_map(|(&id, ship)| {
+        let ship = self.ships_in_retail_order().find_map(|(id, ship)| {
             (ship.location == zone
                 && ship.nation == nation
                 && self.task_force_of_ship(id).is_none())
@@ -280,9 +276,8 @@ impl GameState {
         let location = entry.location;
         let nation = entry.nation;
         let loose: Vec<ShipId> = self
-            .ships
-            .iter()
-            .filter_map(|(&id, ship)| {
+            .ships_in_retail_order()
+            .filter_map(|(id, ship)| {
                 (ship.location == location
                     && ship.nation == nation
                     && self.task_force_of_ship(id).is_none())
@@ -470,6 +465,29 @@ mod tests {
             ),
         );
         (state, force, first, second)
+    }
+
+    #[test]
+    fn assembling_loose_ships_orders_by_toolbar_class_then_creation() {
+        let (mut game, force, first, second) = two_selected_frigates();
+        game.free_task_force(force);
+        let ironclad = game.object_ids.ship();
+        game.ships.insert(
+            ironclad,
+            ShipState {
+                ship_type: ShipType::AdvancedIronclad,
+                name: "Gamma".into(),
+                ..game.ships[&first].clone()
+            },
+        );
+
+        let force = game
+            .demand_task_force_for_zone(OceanZoneId::new(0), NationId::new(0))
+            .unwrap();
+        assert_eq!(
+            game.task_forces[&force].ships().collect::<Vec<_>>(),
+            [(ironclad, true), (first, true), (second, true)]
+        );
     }
 
     #[test]
