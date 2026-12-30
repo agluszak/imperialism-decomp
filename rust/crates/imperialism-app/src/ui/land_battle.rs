@@ -271,6 +271,7 @@ fn synchronize_interactive_army_battle(
     let Some(progress) = session.game.synchronize_army_battle() else {
         return;
     };
+    music.cue_land_battle();
     if session.game.army_battle().is_some() {
         commands.entity(field).remove::<LandBattleVisuals>();
         view.view_origin_x = 0;

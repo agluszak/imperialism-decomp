@@ -33,18 +33,28 @@ impl Plugin for GameShellPlugin {
     fn build(&self, app: &mut App) {
         map_help::register(app);
         flag_menu::register(app);
+        use ManagementScreen::*;
         // All navigation routes (map controls, keyboard and screen-to-screen
         // transitions) record the same visit once the destination is entered.
-        for (state, screen) in [
-            (AppState::City, ManagementScreen::City),
-            (AppState::Diplomacy, ManagementScreen::Diplomacy),
-            (AppState::Trade, ManagementScreen::Trade),
-            (AppState::Transport, ManagementScreen::Transport),
-            (AppState::TechnologyStore, ManagementScreen::Technology),
+        for (state, screen, sound) in [
+            (AppState::City, City, Some(0x1b5d)),
+            (AppState::Diplomacy, Diplomacy, Some(0x1b5c)),
+            (AppState::Trade, Trade, Some(0x1b5b)),
+            (AppState::Transport, Transport, Some(0x1b5e)),
+            (AppState::TechnologyStore, Technology, None),
         ] {
             app.add_systems(
                 OnEnter(state),
-                (move |mut session: ResMut<GameSession>| {
+                (move |mut session: ResMut<GameSession>,
+                       mut audio: crate::media::RetailAudioAssets,
+                       mut commands: Commands| {
+                    // TViewMgr::DispatchTurnEvent plays these only for optional
+                    // visits, never for a diplomatic response during turn processing.
+                    if session.game.turn().phase() == imperialism_core::PhaseCode::STRATEGIC_MAP
+                        && let Some(id) = sound
+                    {
+                        audio.play(&mut commands, SoundId::new(id));
+                    }
                     session.game.visit_management_screen(screen);
                 })
                 .run_if(resource_exists::<GameSession>),
@@ -166,11 +176,16 @@ pub(super) enum GameNavigation {
     Report { end: Option<Entity> },
 }
 
+// CIncludeView sends F1 to the game window as the help command ('h').
+fn help_key(key: KeyCode) -> bool {
+    matches!(key, KeyCode::KeyH | KeyCode::F1)
+}
+
 impl GameNavigation {
     fn control(&self, key: KeyCode) -> Option<Entity> {
         match (self, key) {
             (Self::Map { flag, .. }, KeyCode::Escape) => Some(*flag),
-            (Self::Map { query, .. }, KeyCode::KeyH) => Some(*query),
+            (Self::Map { query, .. }, key) if help_key(key) => Some(*query),
             (
                 Self::Management { end } | Self::Report { end: Some(end) },
                 KeyCode::Escape | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space,
@@ -219,7 +234,7 @@ fn game_window_key(
         }
         return;
     }
-    if key == KeyCode::KeyH {
+    if help_key(key) {
         audio.play(&mut commands, SoundId::UI_CLICK);
         map_help::spawn(&mut commands, *state.get());
     } else if !matches!(nav, GameNavigation::Report { .. })
@@ -403,7 +418,10 @@ mod tests {
         }
         assert_eq!(management.control(KeyCode::Escape), Some(end));
         assert_eq!(map.control(KeyCode::Escape), Some(flag));
-        assert_eq!(map.control(KeyCode::KeyH), Some(query));
+        for key in [KeyCode::KeyH, KeyCode::F1] {
+            assert_eq!(map.control(key), Some(query));
+            assert_eq!(management.control(key), None);
+        }
     }
 
     #[test]
