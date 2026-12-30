@@ -4,12 +4,12 @@ use super::generated;
 use super::retail::RetailTree;
 use super::retail_raster::IndexedRasterExt;
 use super::satellite_preview::nation_owner_palette;
-use super::session::{BattleReportPresentation, GameSession, TurnNavigation};
+use super::session::{BattleReportPresentation, GameSession, TurnNavigation, screen_accepts_input};
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
-use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
+use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use imperialism_core::*;
 use imperialism_formats::{
@@ -67,13 +67,23 @@ struct BattleReportView {
     info: Entity,
 }
 
+impl BattleReportView {
+    fn has_details(&self, game: &GameState) -> bool {
+        game.battle_reports()
+            .get(self.selected)
+            .is_some_and(|report| {
+                report
+                    .sides
+                    .values()
+                    .any(|side| side.nation == game.turn().active_nation)
+            })
+    }
+}
+
 #[derive(Component)]
 struct BattleReportDetailView {
     page: usize,
-    nat_l: Entity,
-    nat_r: Entity,
-    flg_l: Entity,
-    flg_r: Entity,
+    page_count: usize,
     page_panel: Entity,
     pagf_panel: Entity,
     lcor: Entity,
@@ -129,42 +139,42 @@ fn bind_battle_report(
         reports.0 = generate_battle_report_texts(&session.game, &assets);
     }
     let okay = tree.find(root, fourcc!("okay"));
-    commands.entity(okay).observe(on_battle_report_close);
+    commands
+        .entity(okay)
+        .observe(on_battle_report_close.run_if(screen_accepts_input()));
     commands
         .entity(root)
         .insert(super::game_shell::GameNavigation::Report { end: Some(okay) });
     commands
         .entity(tree.find(root, fourcc!("quer")))
         .remove::<InteractionDisabled>()
-        .observe(|_: On<Activate>, mut commands: Commands| {
-            super::map_help::spawn(&mut commands, AppState::BattleReport);
-        });
-    dismiss_on_activate(&mut commands, okay, root);
+        .observe(
+            (|_: On<Activate>, mut commands: Commands| {
+                super::map_help::spawn(&mut commands, AppState::BattleReport);
+            })
+            .run_if(screen_accepts_input()),
+        );
     bind_modal_keys(&mut commands, root, Some(okay), None);
     let info = tree.find(root, fourcc!("info"));
-    commands.entity(info).observe(on_battle_report_detail);
+    commands
+        .entity(info)
+        .observe(on_battle_report_detail.run_if(screen_accepts_input()));
     let previous = tree.find(root, fourcc!("prev"));
     let next = tree.find(root, fourcc!("next"));
+    let last = session.game.battle_reports().len().saturating_sub(1);
     for (entity, is_previous) in [(previous, true), (next, false)] {
         commands.entity(entity).observe(
-            move |_: On<Activate>,
-                  mut views: Query<&mut BattleReportView>,
-                  session: Res<GameSession>| {
-                let count = session.game.battle_reports().len();
-                if count == 0 {
-                    return;
-                }
-                let Ok(view) = views.single_mut() else {
-                    return;
-                };
+            (move |_: On<Activate>, view: Single<&mut BattleReportView>| {
                 let selected = if is_previous {
                     view.selected.saturating_sub(1)
                 } else {
-                    (view.selected + 1).min(count - 1)
+                    (view.selected + 1).min(last)
                 };
-                view.map_unchanged(|view| &mut view.selected)
+                view.into_inner()
+                    .map_unchanged(|view| &mut view.selected)
                     .set_if_neq(selected);
-            },
+            })
+            .run_if(screen_accepts_input()),
         );
     }
     commands.entity(root).insert(BattleReportView {
@@ -243,23 +253,25 @@ fn render_battle_report(
             assets.picture(battle_report_flag_picture(report.sides[side].nation));
     }
     let count = reports_game.len();
-    let active = session.game.turn().active_nation;
-    let participates = report.sides.iter().any(|(_, side)| side.nation == active);
     for (entity, visible) in [
         (view.previous, view.selected != 0),
         (view.next, view.selected + 1 < count),
-        (view.info, participates),
+        (view.info, view.has_details(&session.game)),
     ] {
-        commands.entity(entity).insert(if visible {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-        if visible {
-            commands.entity(entity).remove::<InteractionDisabled>();
-        } else {
-            commands.entity(entity).insert(InteractionDisabled);
-        }
+        set_report_control(&mut commands, entity, visible);
+    }
+}
+
+fn set_report_control(commands: &mut Commands, entity: Entity, visible: bool) {
+    if visible {
+        commands
+            .entity(entity)
+            .insert(Visibility::Inherited)
+            .remove::<InteractionDisabled>();
+    } else {
+        commands
+            .entity(entity)
+            .insert((Visibility::Hidden, InteractionDisabled));
     }
 }
 
@@ -287,10 +299,9 @@ fn spawn_battle_report_map(
                 overflow: Overflow::clip(),
                 ..default()
             },
-            RelativeCursorPosition::default(),
             ChildOf(main),
         ))
-        .observe(on_battle_report_map_click)
+        .observe(on_battle_report_map_click.run_if(screen_accepts_input()))
         .id();
     super::diplomacy_map::spawn_diplomacy_nation_labels(
         commands,
@@ -313,7 +324,8 @@ fn spawn_battle_report_map(
     let mut crowd = vec![0u8; STRATEGIC_TILE_COUNT];
     let geometry = state.map().geometry();
     // Retail walks this one-based list from count down to one. The crowd grid
-    // is mutated after every marker, so this order is observable.
+    // is mutated after every marker. Spawning in that same order also puts
+    // the lowest ordinal on top for overlapping picks, as in DoMouseCommand.
     for (index, report) in state.battle_reports().iter().enumerate().rev() {
         let Some(tile) = battle_report_tile(state, report) else {
             continue;
@@ -341,6 +353,7 @@ fn spawn_battle_report_map(
                 sprite,
             },
             ChildOf(map_entity),
+            Pickable::default(),
             ZIndex(1),
         ));
     }
@@ -368,36 +381,15 @@ fn blink_selected_battle_report_marker(
 
 fn on_battle_report_map_click(
     click: On<PointerClick>,
-    maps: Query<&RelativeCursorPosition>,
-    markers: Query<(&BattleReportMarker, &Node)>,
-    mut views: Query<&mut BattleReportView>,
+    markers: Query<&BattleReportMarker>,
+    view: Single<&mut BattleReportView>,
 ) {
-    if click.button != PointerButton::Primary {
-        return;
-    }
-    let Ok(cursor) = maps.get(click.entity) else {
-        return;
-    };
-    let Some(point) = cursor.normalized.filter(|_| cursor.cursor_over()) else {
-        return;
-    };
-    let point = Vec2::new((point.x + 0.5) * MAP_WIDTH, (point.y + 0.5) * MAP_HEIGHT);
-    let Some(report) = markers.iter().find_map(|(marker, node)| {
-        let (Val::Px(left), Val::Px(top)) = (node.left, node.top) else {
-            return None;
-        };
-        Rect::from_corners(
-            Vec2::new(left, top),
-            Vec2::new(left + MARKER_CELL, top + MARKER_CELL),
-        )
-        .contains(point)
-        .then_some(marker.report)
-    }) else {
-        return;
-    };
-    if let Ok(view) = views.single_mut() {
-        view.map_unchanged(|view| &mut view.selected)
-            .set_if_neq(report);
+    if click.button == PointerButton::Primary
+        && let Ok(marker) = markers.get(click.original_event_target())
+    {
+        view.into_inner()
+            .map_unchanged(|view| &mut view.selected)
+            .set_if_neq(marker.report);
     }
 }
 
@@ -647,9 +639,6 @@ fn on_battle_report_close(
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,
 ) {
-    if navigation.is_leaving_screen() {
-        return;
-    }
     if let Some(destination) = session.optional_report_return() {
         navigation.next.set(destination);
         return;
@@ -662,15 +651,13 @@ fn on_battle_report_detail(
     _activate: On<Activate>,
     mut commands: Commands,
     session: Res<GameSession>,
-    details: Query<(), With<DetailBookRoot>>,
+    view: Single<&BattleReportView>,
 ) {
-    if details.is_empty() && !session.game.battle_reports().is_empty() {
-        spawn_detail(&mut commands);
+    // The info button may still reflect the prior selection until Update.
+    if !view.has_details(&session.game) {
+        return;
     }
-}
-
-fn spawn_detail(commands: &mut Commands) {
-    let (modal, _window) = spawn_modal_window(commands, generated::diplo_1352());
+    let (modal, _window) = spawn_modal_window(&mut commands, generated::diplo_1352());
     commands
         .entity(modal)
         .insert((DetailBookRoot, DespawnOnExit(AppState::BattleReport)));
@@ -685,12 +672,14 @@ fn bind_detail(
     root: Single<Entity, Added<DetailBookRoot>>,
     tree: RetailTree,
     mut assets: super::RetailUiAssets,
+    session: Res<GameSession>,
+    reports: Res<BattleReportPresentation>,
+    view: Single<&BattleReportView>,
 ) {
     let root = *root;
-    let nat_l = tree.find(root, fourcc!("natL"));
-    let nat_r = tree.find(root, fourcc!("natR"));
-    let flg_l = tree.find(root, fourcc!("flgL"));
-    let flg_r = tree.find(root, fourcc!("flgR"));
+    // The modal owns input, so the selected engagement cannot change under it.
+    let report = &session.game.battle_reports()[view.selected];
+    let captions = &reports.0[view.selected];
     let page_panel = tree.find(root, fourcc!("page"));
     let pagf_panel = tree.find(root, fourcc!("pagf"));
     let lcor = tree.find(root, fourcc!("lcor"));
@@ -700,23 +689,10 @@ fn bind_detail(
     bind_modal_keys(&mut commands, root, Some(okay), None);
     for (entity, previous) in [(lcor, true), (rcor, false)] {
         commands.entity(entity).observe(
-            move |_: On<Activate>,
-                  session: Res<GameSession>,
-                  selected: Query<&BattleReportView>,
-                  mut details: Query<&mut BattleReportDetailView>| {
-                let (Ok(selected), Ok(mut detail)) = (selected.single(), details.single_mut())
-                else {
-                    return;
-                };
-                let Some(report) = session.game.battle_reports().get(selected.selected) else {
-                    return;
-                };
-                let count = detail_page_count(report);
-                if previous {
-                    if detail.page > 1 {
-                        detail.page -= 1;
-                    }
-                } else if detail.page < count {
+            move |_: On<Activate>, mut detail: Single<&mut BattleReportDetailView>| {
+                if previous && detail.page > 1 {
+                    detail.page -= 1;
+                } else if !previous && detail.page < detail.page_count {
                     detail.page += 1;
                 }
             },
@@ -725,8 +701,26 @@ fn bind_detail(
     let (font, layout, line_height, _) = assets.text_style(RetailTextStylePreset::built(14, 1));
     let text_color = assets.palette_color(0x28);
     let shadow_color = assets.palette_color(0xd2);
-    for entity in [nat_l, nat_r] {
-        commands.entity(entity).insert((
+    for (side, name, flag, base) in [
+        (
+            BattleReportSideSlot::Left,
+            fourcc!("natL"),
+            fourcc!("flgL"),
+            0x1147,
+        ),
+        (
+            BattleReportSideSlot::Right,
+            fourcc!("natR"),
+            fourcc!("flgR"),
+            0x114e,
+        ),
+    ] {
+        let picture = PictureId::new(base + i16::from(report.sides[side].nation.get()));
+        commands
+            .entity(tree.find(root, flag))
+            .insert(ImageNode::new(assets.picture(picture)));
+        commands.entity(tree.find(root, name)).insert((
+            Text::new(captions[side].name.clone()),
             font.clone(),
             layout,
             line_height,
@@ -744,10 +738,7 @@ fn bind_detail(
         assets.keyed_picture(PictureId::new(EXPERIENCE_STRIP), KEYED_TRANSPARENT);
     commands.entity(root).insert(BattleReportDetailView {
         page: 1,
-        nat_l,
-        nat_r,
-        flg_l,
-        flg_r,
+        page_count: detail_page_count(report),
         page_panel,
         pagf_panel,
         lcor,
@@ -772,45 +763,11 @@ fn detail_page_count(report: &BattleReport) -> usize {
 fn render_detail(
     mut commands: Commands,
     session: Res<GameSession>,
-    reports: Res<BattleReportPresentation>,
-    selected: Single<Ref<BattleReportView>>,
-    mut detail: Single<&mut BattleReportDetailView>,
-    mut texts: Query<&mut Text>,
-    mut images: Query<&mut ImageNode>,
+    view: Single<&BattleReportView>,
+    detail: Single<&BattleReportDetailView, Changed<BattleReportDetailView>>,
     mut assets: super::RetailUiAssets,
 ) {
-    if !detail.is_changed() && !selected.is_changed() {
-        return;
-    }
-    let Some(report) = session.game.battle_reports().get(selected.selected) else {
-        return;
-    };
-    if detail.is_added() || selected.is_changed() {
-        detail.page = 1;
-        let captions = &reports.0[selected.selected];
-        for (side, name, flag, base) in [
-            (
-                BattleReportSideSlot::Left,
-                detail.nat_l,
-                detail.flg_l,
-                0x1147,
-            ),
-            (
-                BattleReportSideSlot::Right,
-                detail.nat_r,
-                detail.flg_r,
-                0x114e,
-            ),
-        ] {
-            texts
-                .get_mut(name)
-                .expect("bound report country")
-                .0
-                .clone_from(&captions[side].name);
-            let picture = PictureId::new(base + i16::from(report.sides[side].nation.get()));
-            images.get_mut(flag).expect("bound report flag").image = assets.picture(picture);
-        }
-    }
+    let report = &session.game.battle_reports()[view.selected];
     let page = detail.page;
     let skip = page.saturating_sub(1) * DETAIL_ROWS_PER_PAGE;
     for (panel, side) in [
@@ -836,18 +793,11 @@ fn render_detail(
             );
         }
     }
-    let count = detail_page_count(report);
-    for (entity, visible) in [(detail.lcor, page > 1), (detail.rcor, page < count)] {
-        commands.entity(entity).insert(if visible {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-        if visible {
-            commands.entity(entity).remove::<InteractionDisabled>();
-        } else {
-            commands.entity(entity).insert(InteractionDisabled);
-        }
+    for (entity, visible) in [
+        (detail.lcor, page > 1),
+        (detail.rcor, page < detail.page_count),
+    ] {
+        set_report_control(&mut commands, entity, visible);
     }
 }
 
@@ -1467,6 +1417,7 @@ fn sea_overlay_order_string_index(order: TaskForceOrder) -> u16 {
 mod tests {
     use super::*;
     use crate::ui::test_support::beginning_of_game;
+    use bevy::ecs::system::RunSystemOnce;
 
     #[test]
     fn battle_report_marker_spiral_matches_retail_placement_order() {
@@ -1638,7 +1589,10 @@ mod tests {
         use bevy::time::TimeUpdateStrategy;
         let mut parts = crate::ui::test_support::beginning_of_game_parts();
         let player = parts.turn.active_nation;
-        parts.battle_reports = vec![land_report(player, 7), land_report(player, 1)];
+        let mut others = NationId::all().filter(|nation| *nation != player);
+        let mut foreign = land_report(others.next().unwrap(), 1);
+        foreign.sides[BattleReportSideSlot::Right].nation = others.next().unwrap();
+        parts.battle_reports = vec![land_report(player, 7), land_report(player, 1), foreign];
         let mut app = crate::ui::test_support::retail_app(AppState::BattleReport)?;
         crate::ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
         app.add_plugins(BattleReportPlugin)
@@ -1649,20 +1603,24 @@ mod tests {
         Ok(app)
     }
 
+    fn first_two_markers(app: &mut App) -> [Entity; 2] {
+        let mut markers = app.world_mut().query::<(Entity, &BattleReportMarker)>();
+        [0, 1].map(|index| {
+            markers
+                .iter(app.world())
+                .find(|(_, marker)| marker.report == index)
+                .unwrap()
+                .0
+        })
+    }
+
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn only_the_selected_report_blinks_and_idle_markers_stay_unchanged() -> anyhow::Result<()> {
         use bevy::time::TimeUpdateStrategy;
         use std::time::Duration;
         let mut app = report_app()?;
-        let mut markers = app.world_mut().query::<(Entity, &BattleReportMarker)>();
-        let [first, second] = [0, 1].map(|index| {
-            markers
-                .iter(app.world())
-                .find(|(_, marker)| marker.report == index)
-                .unwrap()
-                .0
-        });
+        let [first, second] = first_two_markers(&mut app);
         let view = app
             .world_mut()
             .query::<&BattleReportView>()
@@ -1703,6 +1661,125 @@ mod tests {
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn report_selection_uses_the_picked_marker_and_respects_the_modal() -> anyhow::Result<()> {
+        use bevy::camera::NormalizedRenderTarget;
+        use bevy::picking::backend::HitData;
+        use bevy::picking::pointer::{Location, PointerId};
+        let mut app = report_app()?;
+        // PointerTraversal reads Window even when bubbling between UI nodes.
+        app.world_mut().register_component::<Window>();
+        let [first, second] = first_two_markers(&mut app);
+        let map = app.world().get::<ChildOf>(first).unwrap().parent();
+        assert_eq!(
+            app.world().get::<Children>(map).unwrap().last(),
+            Some(&first)
+        );
+        let mut views = app.world_mut().query::<&BattleReportView>();
+        let click = |entity, button| PointerClick {
+            entity,
+            pointer: Pointer::new(
+                PointerId::Mouse,
+                Location {
+                    target: NormalizedRenderTarget::None {
+                        width: 640,
+                        height: 480,
+                    },
+                    position: Vec2::ZERO,
+                },
+            ),
+            button,
+            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+            duration: std::time::Duration::ZERO,
+            count: 1,
+        };
+        app.world_mut()
+            .trigger(click(second, PointerButton::Secondary));
+        assert_eq!(views.single(app.world())?.selected, 0);
+        app.world_mut()
+            .trigger(click(second, PointerButton::Primary));
+        assert_eq!(views.single(app.world())?.selected, 1);
+        let info = views.single(app.world())?.info;
+        app.world_mut().trigger(Activate { entity: info });
+        app.update();
+        app.world_mut()
+            .trigger(click(first, PointerButton::Primary));
+        assert_eq!(views.single(app.world())?.selected, 1);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn detail_eligibility_follows_selection_even_before_the_next_render() -> anyhow::Result<()> {
+        let mut app = report_app()?;
+        let view = app
+            .world_mut()
+            .query::<&BattleReportView>()
+            .single(app.world())?;
+        let (next, info) = (view.next, view.info);
+        app.world_mut().trigger(Activate { entity: next });
+        app.world_mut().trigger(Activate { entity: next });
+        assert!(app.world().get::<InteractionDisabled>(info).is_none());
+        app.world_mut().trigger(Activate { entity: info });
+        app.update();
+        assert!(app.world().get::<InteractionDisabled>(info).is_some());
+        assert!(
+            app.world_mut()
+                .query::<&DetailBookRoot>()
+                .iter(app.world())
+                .next()
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn detail_book_blocks_summary_navigation_and_close_until_dismissed() -> anyhow::Result<()> {
+        let mut app = report_app()?;
+        let mut views = app.world_mut().query::<(Entity, &BattleReportView)>();
+        let (root, view) = views.single(app.world())?;
+        let (next, info) = (view.next, view.info);
+        let close = app
+            .world_mut()
+            .run_system_once(move |tree: RetailTree| tree.find(root, fourcc!("okay")))
+            .unwrap();
+        app.world_mut().trigger(Activate { entity: info });
+        app.update();
+        let mut books = app.world_mut().query::<(Entity, &BattleReportDetailView)>();
+        let (modal, book) = books.single(app.world())?;
+        let corner = book.rcor;
+        let done = app
+            .world_mut()
+            .run_system_once(move |tree: RetailTree| tree.find(modal, fourcc!("okay")))
+            .unwrap();
+        app.world_mut().trigger(Activate { entity: corner });
+        app.world_mut().trigger(Activate { entity: next });
+        app.world_mut().trigger(Activate { entity: close });
+        app.update();
+        assert_eq!(views.single(app.world())?.1.selected, 0);
+        assert_eq!(books.single(app.world())?.1.page, 2);
+
+        app.world_mut().trigger(Activate { entity: done });
+        app.update();
+        app.world_mut().trigger(Activate { entity: next });
+        assert_eq!(views.single(app.world())?.1.selected, 1);
+        app.world_mut().trigger(Activate { entity: close });
+        app.world_mut().trigger(Activate { entity: info });
+        app.world_mut().flush();
+        assert!(
+            app.world_mut()
+                .query::<&DetailBookRoot>()
+                .iter(app.world())
+                .next()
+                .is_none()
+        );
+        app.update();
+        assert!(app.world().get_entity(root).is_err());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn detail_book_binds_the_first_page_and_retains_headers_when_paging() -> anyhow::Result<()> {
         let mut app = report_app()?;
         let info = app
@@ -1712,11 +1789,17 @@ mod tests {
             .info;
         app.world_mut().trigger(Activate { entity: info });
         app.update();
-        let book = app
+        let (modal, book) = app
             .world_mut()
-            .query::<&BattleReportDetailView>()
+            .query::<(Entity, &BattleReportDetailView)>()
             .single(app.world())?;
-        let (panel, next, name, flag) = (book.page_panel, book.rcor, book.nat_l, book.flg_l);
+        let (panel, next) = (book.page_panel, book.rcor);
+        let [name, flag] = app
+            .world_mut()
+            .run_system_once(move |tree: RetailTree| {
+                [fourcc!("natL"), fourcc!("flgL")].map(|tag| tree.find(modal, tag))
+            })
+            .unwrap();
         let headers = |world: &World| {
             (
                 world.entity(name).get_ref::<Text>().unwrap().last_changed(),
@@ -1732,7 +1815,12 @@ mod tests {
         let before = headers(app.world());
         app.world_mut().trigger(Activate { entity: next });
         app.update();
-        assert_eq!(app.world().get::<Children>(panel).unwrap().len(), 1);
+        let rows = app.world().get::<Children>(panel).unwrap();
+        assert_eq!(rows.len(), 1);
+        let last_row = rows[0];
+        app.world_mut().trigger(Activate { entity: next });
+        app.update();
+        assert_eq!(app.world().get::<Children>(panel).unwrap()[0], last_row);
         assert_eq!(headers(app.world()), before);
         Ok(())
     }
