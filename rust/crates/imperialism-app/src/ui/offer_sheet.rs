@@ -1,6 +1,8 @@
+use super::deal_book::{DealBookView, bind_offer_book};
 use super::format_currency;
 use super::game_shell::bind_game_status_display;
 use super::generated;
+use super::hover_help::bind_hover_help_texts;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
@@ -11,7 +13,7 @@ use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter, TextCursorStyle};
 use bevy::ui::{Checked, InteractionDisabled};
-use bevy::ui_widgets::{Activate, SelectAllOnFocus, TextInput};
+use bevy::ui_widgets::{Activate, SelectAllOnFocus, TextInput, checkbox_self_update};
 use imperialism_core::*;
 use imperialism_formats::fourcc;
 
@@ -53,7 +55,7 @@ impl Plugin for OfferSheetPlugin {
         )
         .add_systems(
             Update,
-            bind_invalid_quantity.run_if(in_state(AppState::OfferSheet)),
+            (bind_invalid_quantity, sync_stop_buying_mark).run_if(in_state(AppState::OfferSheet)),
         );
     }
 }
@@ -69,14 +71,30 @@ fn bind_offer_sheet(
     mut commands: Commands,
     root: Single<Entity, Added<OfferSheetRoot>>,
     tree: RetailTree,
-    assets: RetailTextAssets,
+    mut assets: RetailUiAssets,
+    session: Res<GameSession>,
 ) {
     let root = *root;
-    for tag in [fourcc!("tabs"), fourcc!("quer"), fourcc!("done")] {
-        commands
-            .entity(tree.find(root, tag))
-            .insert(InteractionDisabled);
-    }
+    bind_offer_book(&mut commands, root, &tree, &mut assets, &session);
+    commands.entity(tree.find(root, fourcc!("quer"))).observe(
+        (|_: On<Activate>, mut commands: Commands| {
+            super::map_help::spawn(&mut commands, AppState::OfferSheet);
+        })
+        .run_if(screen_accepts_input()),
+    );
+    bind_hover_help_texts(
+        &mut commands,
+        root,
+        &tree,
+        [
+            (fourcc!("quer"), assets.ui_string(0x2730, 3)),
+            (fourcc!("ForM"), assets.ui_string(0x2764, 0x12)),
+            (fourcc!("mPic"), assets.ui_string(OFFER_STRING_GROUP, 1)),
+            (fourcc!("done"), assets.ui_string(OFFER_STRING_GROUP, 5)),
+            (fourcc!("reje"), assets.ui_string(OFFER_STRING_GROUP, 6)),
+            (fourcc!("acce"), assets.ui_string(OFFER_STRING_GROUP, 7)),
+        ],
+    );
     // HoverHelpBar + recovered curs / offe/purT/unit/noof/purc/mCap/info styles
     // come from codegen / Windows deltas (including STR# 0x2740 index 10 on info).
     bind_game_status_display(&mut commands, &assets, root, &tree);
@@ -104,7 +122,8 @@ fn bind_offer_sheet(
     super::window::bind_modal_keys(&mut commands, root, Some(accept), Some(reject));
     commands
         .entity(nomo)
-        .remove::<(Checked, InteractionDisabled)>();
+        .remove::<(Checked, InteractionDisabled)>()
+        .observe(checkbox_self_update.run_if(screen_accepts_input()));
     commands.entity(purc).remove::<Text>().insert((
         TextInput,
         TabIndex(0),
@@ -144,8 +163,22 @@ fn render_advice(
     );
 }
 
+fn sync_stop_buying_mark(
+    view: Single<&OfferSheetView>,
+    mut marks: Query<(&mut ImageNode, Has<Checked>)>,
+) {
+    // TToggleButton::Select hides the mark, but its hit target stays active.
+    let (image, marked) = marks
+        .get_mut(view.stop_buying)
+        .expect("bound stop-buying mark");
+    image
+        .map_unchanged(|node| &mut node.color)
+        .set_if_neq(if marked { Color::WHITE } else { Color::NONE });
+}
+
 fn render_offer_sheet(
     view: Single<&OfferSheetView>,
+    mut book: Single<&mut DealBookView>,
     mut commands: Commands,
     mut amounts: Query<&mut EditableText>,
     mut texts: Query<&mut Text>,
@@ -153,6 +186,9 @@ fn render_offer_sheet(
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
+    // Enter and Escape can answer an offer while its book is open.
+    // Always show the editor when presenting the next offer.
+    book.go_home();
     let game = &session.game;
     let offer = game
         .pending_trade_offer()
@@ -180,7 +216,7 @@ fn render_offer_sheet(
     *amounts.get_mut(view.amount).expect("bound offer quantity") = EditableText {
         max_characters: Some(6),
         allow_newlines: false,
-        ..EditableText::new(amount)
+        ..EditableText::new(purchase_limit(offer).to_string())
     };
     images.get_mut(view.icon).expect("bound offer icon").image =
         assets.keyed_picture(offer.commodity.resource().material_picture(), 0x10);
@@ -265,6 +301,13 @@ fn trade_advice(
     (message, Justify::Left)
 }
 
+// TGreatPower::ReplyToTradeOffer passes the unit price as the fourth
+// PoseOfferSheet argument. The editor clamps to it, but the prose still
+// displays the full quantity available from the seller.
+fn purchase_limit(offer: PendingTradeOffer) -> i16 {
+    offer.amount.min(offer.price)
+}
+
 fn purchase_quantity(input: &str, offered: i16) -> Option<i16> {
     input
         .parse::<i16>()
@@ -284,7 +327,8 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
         };
         let amount = if accept {
             let input = amounts.get(view.amount).expect("bound offer quantity");
-            let Some(amount) = purchase_quantity(&input.value().to_string(), offer.amount) else {
+            let Some(amount) = purchase_quantity(&input.value().to_string(), purchase_limit(offer))
+            else {
                 view.pending_notice =
                     Some(spawn_linger_dialog(&mut commands, (), AppState::OfferSheet));
                 return;
@@ -305,6 +349,7 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
 
 fn bind_invalid_quantity(
     mut commands: Commands,
+    session: Res<GameSession>,
     mut view: Single<&mut OfferSheetView, Changed<OfferSheetView>>,
     tree: RetailTree,
     assets: RetailTextAssets,
@@ -313,9 +358,19 @@ fn bind_invalid_quantity(
         return;
     };
     let linger = bind_linger_dialog(&mut commands, notice, &tree);
-    let body = assets.get_string(OFFER_STRING_GROUP, 0x10);
-    linger.set_body(&mut commands, &assets, body);
-    commands.entity(linger.okay).remove::<InteractionDisabled>();
+    let offer = session
+        .game
+        .pending_trade_offer()
+        .expect("invalid quantity retains offer");
+    let body = if offer.amount > offer.price {
+        assets.fill_brackets(
+            &assets.get_string(OFFER_STRING_GROUP, 0x11),
+            &[&purchase_limit(offer).to_string()],
+        )
+    } else {
+        assets.get_string(OFFER_STRING_GROUP, 0x10)
+    };
+    linger.set_notice_body(&mut commands, &assets, body);
     view.pending_notice = None;
 }
 
@@ -362,6 +417,137 @@ mod tests {
             .find(|(_, id)| id.0 == tag)
             .expect("offer sheet control")
             .0
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn browse_trade_book_and_return_to_an_edited_offer() -> anyhow::Result<()> {
+        use bevy::camera::NormalizedRenderTarget;
+        use bevy::input::{
+            ButtonState,
+            keyboard::{Key, KeyboardInput},
+        };
+        use bevy::input_focus::FocusedInput;
+        use bevy::picking::backend::HitData;
+        use bevy::picking::events::{Pointer, PointerClick};
+        use bevy::picking::pointer::{Location, PointerButton, PointerId};
+        use bevy::ui_widgets::ValueChange;
+
+        let mut state = fixture_state();
+        assert!(matches!(state.begin_trade_phase(), TradeProgress::Offer(_)));
+        let mut app = crate::ui::test_support::retail_app(AppState::OfferSheet)?;
+        crate::ui::insert_game_session_world(app.world_mut(), state.clone());
+        let window = app.world_mut().spawn(Window::default()).id();
+        app.add_plugins((OfferSheetPlugin, crate::ui::DealBookPlugin));
+        app.update();
+        let [sheet, book, tabs, done, amount, stop, title, sold, bought] = [
+            fourcc!("shee"),
+            fourcc!("book"),
+            fourcc!("tabs"),
+            fourcc!("done"),
+            fourcc!("purc"),
+            fourcc!("nomo"),
+            fourcc!("titL"),
+            fourcc!("tsol"),
+            fourcc!("tbou"),
+        ]
+        .map(|tag| control(&mut app, tag));
+        let world = app.world_mut();
+        assert_eq!(world.get::<Visibility>(book), Some(&Visibility::Hidden));
+        assert_eq!(world.get::<ImageNode>(stop).unwrap().color, Color::NONE);
+        world.entity_mut(amount).insert(EditableText::new("1"));
+        world.trigger(ValueChange {
+            source: stop,
+            value: true,
+            is_final: true,
+        });
+        let select = |world: &mut World, row: f32| {
+            let y = (25. * row + 12.) / 423. - 0.5;
+            world.trigger(PointerClick {
+                entity: tabs,
+                pointer: Pointer::new(
+                    PointerId::Mouse,
+                    Location {
+                        target: NormalizedRenderTarget::None {
+                            width: 31,
+                            height: 423,
+                        },
+                        position: Vec2::ZERO,
+                    },
+                ),
+                button: PointerButton::Primary,
+                hit: HitData::new(Entity::PLACEHOLDER, 0., Some(Vec3::new(0., y, 0.)), None),
+                duration: std::time::Duration::ZERO,
+                count: 1,
+            });
+        };
+        select(world, 0.);
+        app.update();
+        let world = app.world_mut();
+        let sheet_node = world.get::<Node>(sheet).unwrap();
+        assert_eq!((sheet_node.left, sheet_node.top), (px(2000), px(2000)));
+        assert_eq!(world.get::<Visibility>(book), Some(&Visibility::Inherited));
+        assert_eq!(world.get::<Node>(book).unwrap().left, px(58));
+        assert!(world.get::<Children>(sold).is_some());
+        assert!(world.get::<Children>(bought).is_some());
+        let first = world.get::<Text>(title).unwrap().0.clone();
+        select(world, 1.);
+        app.update();
+        assert_ne!(app.world().get::<Text>(title).unwrap().0, first);
+        app.world_mut().trigger(Activate { entity: done });
+        app.update();
+        let world = app.world();
+        assert_eq!(world.get::<Visibility>(book), Some(&Visibility::Hidden));
+        let sheet_node = world.get::<Node>(sheet).unwrap();
+        assert_eq!((sheet_node.left, sheet_node.top), (px(45), px(128)));
+        assert_eq!(
+            world
+                .get::<EditableText>(amount)
+                .unwrap()
+                .value()
+                .to_string(),
+            "1"
+        );
+        assert!(world.get::<Checked>(stop).is_some());
+        assert_eq!(world.get::<ImageNode>(stop).unwrap().color, Color::WHITE);
+        assert_eq!(world.resource::<GameSession>().game, state);
+
+        // TOfferDeskPicture::DoKeyEvent still answers the offer from the book.
+        select(app.world_mut(), 0.);
+        app.update();
+        let key = KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: Key::Escape,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        };
+        app.world_mut()
+            .trigger(FocusedInput::new(amount, key, window));
+        app.update();
+        state.answer_trade_offer(0, true);
+        let world = app.world();
+        assert_eq!(
+            world.resource::<GameSession>().game.pending_trade_offer(),
+            state.pending_trade_offer()
+        );
+        assert_eq!(world.get::<Visibility>(book), Some(&Visibility::Hidden));
+        Ok(())
+    }
+
+    #[test]
+    fn purchase_limit_uses_the_smaller_offer_desk_argument() {
+        let mut offer = PendingTradeOffer {
+            buyer: NationId::new(0),
+            seller: NationId::new(1),
+            commodity: TradeCommodity::Cotton,
+            amount: 10,
+            price: 8,
+        };
+        assert_eq!(purchase_limit(offer), 8);
+        offer.amount = 5;
+        assert_eq!(purchase_limit(offer), 5);
     }
 
     #[test]
