@@ -84,7 +84,10 @@ pub fn is_valid_secondary_nation_home_tile_candidate(world: &MapMgr, tile: TileI
     world.river_reaches_sea_without_crossing_nation(tile)
 }
 
-fn home_site_neighbor_conflicts(owner: Option<TileOwnerTag>, home: Option<TileOwnerTag>) -> bool {
+pub(crate) fn home_site_neighbor_conflicts(
+    owner: Option<TileOwnerTag>,
+    home: Option<TileOwnerTag>,
+) -> bool {
     match owner {
         None => home.is_some(),
         Some(owner) => owner.is_claimed_nation() && Some(owner) != home,

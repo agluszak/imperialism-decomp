@@ -93,7 +93,7 @@ pub fn create_random_game(
 ) -> GameState {
     let mut rng = RngState {
         crt_rand: RetailCrtRng::from_state(runtime_seed),
-        map_generation: RetailLcg::from_state(preview.final_map_lcg),
+        map_generation: preview.final_map_lcg,
         zone_status: RetailLcg::from_state(runtime_seed),
     };
     let mut world = apply_tile_post_passes(preview, &mut rng.map_generation);
@@ -105,14 +105,13 @@ pub fn create_random_game(
         localized_names.then_some(&names.localized_nation_names),
     );
     let technology = TechnologyState::for_random_start(runtime_seed);
-    let mut zones = initialize_sea_zone_map_markers(&mut world, preview.sea_zone_marker_crt);
-    initialize_sea_zone_neighbors(&mut zones, &world, &preview.map.ocean_zone_links);
+    let mut ocean = initialize_ocean(
+        &mut world,
+        preview.sea_zone_marker_crt,
+        &preview.map.borders,
+    );
     let tag = preview.scenario_tag.as_bytes();
-    generate_base_zone_status_codes(&mut zones, tag, runtime_seed);
-    let mut ocean = Ocean {
-        zones,
-        routes: preview.map.ocean_routes.clone(),
-    };
+    generate_base_zone_status_codes(&mut ocean.zones, tag, runtime_seed);
 
     // Setup consumes one CRT draw before choosing minor homes. Nation names
     // and port statuses share the zone LCG in order 6..0, then 7..22.
@@ -219,12 +218,7 @@ pub fn create_scenario_game(
         map_generation: RetailLcg::from_state(runtime_seed),
         zone_status: RetailLcg::from_state(runtime_seed),
     };
-    let mut zones = initialize_sea_zone_map_markers(&mut world, rng.crt_rand);
-    initialize_sea_zone_neighbors(&mut zones, &world, &water.zone_links);
-    let ocean = Ocean {
-        zones,
-        routes: water.routes,
-    };
+    let ocean = initialize_ocean(&mut world, rng.crt_rand, &water);
     initialize_minor_trade_state(&world, &mut nations);
     let mut state = start_game(
         world,

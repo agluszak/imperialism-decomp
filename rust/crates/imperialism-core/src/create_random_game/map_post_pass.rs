@@ -54,12 +54,7 @@ pub(super) fn apply_tile_post_passes(
     world.scenario_tag = preview.scenario_tag.clone();
     for (index, generated) in map.provinces().iter().enumerate() {
         let province = &mut world.provinces[ProvinceId::new(index as u16)];
-        province.set_generated_owner(
-            generated
-                .owner
-                .nation()
-                .expect("accepted generated provinces have nation owners"),
-        );
+        province.set_generated_owner(generated.owner);
         province.region_class = Some(generated.region_class);
     }
     index_province_tiles(&mut world);
