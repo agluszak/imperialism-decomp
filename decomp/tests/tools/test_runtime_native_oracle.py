@@ -6,13 +6,14 @@ from __future__ import annotations
 from contextlib import redirect_stderr
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from tools.runtime import native_oracle
 from tools.runtime.models import HostResult, RunConfig
-from tools.runtime.native_oracle import run_native_transition
 from tools.runtime.runner import RuntimeRunner
 
 
@@ -45,6 +46,21 @@ def host_result(run_dir: Path, classification: str | None = None, exit_code: int
 
 
 class NativeOracleTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.root / "beginning_of_game.imp").write_bytes(b"fixture")
+        self.run_dir = self.root / "run"
+        self.stderr = self.enterContext(redirect_stderr(StringIO()))
+
+    def run_case(self, execute: native_oracle.ExecuteFn, *, seed: int = 1) -> int:
+        return native_oracle.run_native_transition(
+            "city_item_order_increase",
+            result_dir=self.run_dir,
+            execute=execute,
+            fixture_dir=self.root,
+            seed=seed,
+        )
+
     def write_native_bundle(self, run_dir: Path, *, status: str = "passed") -> None:
         save_dir = run_dir / "game" / "Save"
         save_dir.mkdir(parents=True)
@@ -72,120 +88,133 @@ class NativeOracleTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def test_copies_saves_and_leaves_the_native_result_unenriched(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            run_dir = root / "run"
-            fixture_dir = root / "fixtures"
-            fixture_dir.mkdir()
-            (fixture_dir / "beginning_of_game.imp").write_bytes(b"fixture")
-            runner_used = False
+    def test_passes_case_per_attempt_and_leaves_result_unenriched(self) -> None:
+        def execute(config: RunConfig) -> HostResult:
+            self.assertEqual(config.name, "native_transition_oracle")
+            self.assertFalse(config.use_gdb)
+            self.assertEqual(config.fixture, self.root / "beginning_of_game.imp")
+            self.assertEqual(config.native_case, "city_item_order_increase")
+            self.assertEqual(os.environ["IMPERIALISM_NATIVE_CASE"], "unrelated")
+            self.write_native_bundle(config.run_dir)
+            return host_result(config.run_dir)
 
-            def fake_execute(config: RunConfig) -> HostResult:
-                self.assertEqual(config.name, "native_transition_oracle")
-                self.assertEqual(config.use_gdb, False)
-                self.assertEqual(config.fixture, fixture_dir / "beginning_of_game.imp")
-                self.write_native_bundle(config.run_dir)
-                return host_result(config.run_dir)
-
-            original_run = RuntimeRunner.run
-
-            def tracking_run(self_runner, request):
-                nonlocal runner_used
-                runner_used = True
-                return original_run(self_runner, request)
-
-            with patch.object(RuntimeRunner, "run", tracking_run):
-                code = run_native_transition(
-                    "city_item_order_increase",
-                    result_dir=run_dir,
-                    execute=fake_execute,
-                    fixture_dir=fixture_dir,
-                )
-
-            self.assertEqual(code, 0)
-            self.assertFalse(runner_used)
-            result = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
-            self.assertEqual(
-                set(result),
-                {"name", "seed", "status", "captures_path"},
-            )
-            self.assertNotIn("evidence_kind", result)
-            self.assertNotIn("summary", result)
-            self.assertEqual((run_dir / "before.imp").read_bytes(), b"before-bytes")
-            self.assertEqual((run_dir / "after.imp").read_bytes(), b"after-bytes")
+        with (
+            patch.dict(os.environ, IMPERIALISM_NATIVE_CASE="unrelated"),
+            patch.object(RuntimeRunner, "run") as runner,
+        ):
+            self.assertEqual(self.run_case(execute), 0)
+            runner.assert_not_called()
+            self.assertEqual(os.environ["IMPERIALISM_NATIVE_CASE"], "unrelated")
+        result = json.loads((self.run_dir / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(result), {"name", "seed", "status", "captures_path"})
+        self.assertEqual((self.run_dir / "before.imp").read_bytes(), b"before-bytes")
+        self.assertEqual((self.run_dir / "after.imp").read_bytes(), b"after-bytes")
 
     def test_missing_result_reports_wine_diagnostics_before_cleanup(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "beginning_of_game.imp").write_bytes(b"fixture")
+        def execute(config: RunConfig) -> HostResult:
+            (config.run_dir / "wine.log").write_bytes(b"x" * 8000 + b"wine: failed to start")
+            return host_result(config.run_dir, classification="exited_without_result")
 
-            def fake_execute(config: RunConfig) -> HostResult:
-                (config.run_dir / "wine.log").write_bytes(b"x" * 8000 + b"wine: failed to start")
-                return host_result(config.run_dir, classification="exited_without_result")
+        self.assertEqual(self.run_case(execute), 1)
+        self.assertIn("exited_without_result", self.stderr.getvalue())
+        self.assertIn("wine: failed to start", self.stderr.getvalue())
+        self.assertLess(len(self.stderr.getvalue()), 4400)
 
-            stderr = StringIO()
-            with redirect_stderr(stderr):
-                code = run_native_transition(
-                    "city_item_order_increase",
-                    result_dir=root / "run",
-                    execute=fake_execute,
-                    fixture_dir=root,
-                )
-            self.assertEqual(code, 1)
-            self.assertIn("exited_without_result", stderr.getvalue())
-            self.assertIn("wine: failed to start", stderr.getvalue())
-            self.assertLess(len(stderr.getvalue()), 4400)
+    def test_failed_process_or_result_cannot_publish_saves(self) -> None:
+        for status, classification, exit_code, diagnostic in (
+            ("passed", "crash", 1, "crash"),
+            ("passed", None, 2, "process exited 2"),
+            ("failed", None, 0, "failed"),
+            ("passed", "action_timeout", 1, "action_timeout"),
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                self.run_dir = self.root / diagnostic
 
-    def test_failed_process_does_not_copy_saves(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            run_dir = root / "run"
-            fixture_dir = root / "fixtures"
-            fixture_dir.mkdir()
-            (fixture_dir / "beginning_of_game.imp").write_bytes(b"fixture")
+                def execute(config: RunConfig) -> HostResult:
+                    self.write_native_bundle(config.run_dir, status=status)
+                    return host_result(config.run_dir, classification, exit_code)
 
-            def fake_execute(config: RunConfig) -> HostResult:
-                self.write_native_bundle(config.run_dir, status="failed")
-                return host_result(config.run_dir, classification="crash", exit_code=1)
-
-            code = run_native_transition(
-                "city_item_order_increase",
-                result_dir=run_dir,
-                execute=fake_execute,
-                fixture_dir=fixture_dir,
-            )
-
-            self.assertEqual(code, 1)
-            self.assertFalse((run_dir / "before.imp").exists())
-            self.assertFalse((run_dir / "after.imp").exists())
+                self.assertEqual(self.run_case(execute), 1)
+                self.assertIn(diagnostic, self.stderr.getvalue())
+                self.assertFalse((self.run_dir / "before.imp").exists())
+                self.assertFalse((self.run_dir / "after.imp").exists())
 
     def test_complete_passed_result_wins_over_late_heartbeat_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            run_dir = root / "run"
-            fixture_dir = root / "fixtures"
-            fixture_dir.mkdir()
-            (fixture_dir / "beginning_of_game.imp").write_bytes(b"fixture")
+        def execute(config: RunConfig) -> HostResult:
+            self.write_native_bundle(config.run_dir)
+            return host_result(config.run_dir, "heartbeat_stopped", 1)
 
-            def fake_execute(config: RunConfig) -> HostResult:
-                self.write_native_bundle(config.run_dir)
-                return host_result(
-                    config.run_dir,
-                    classification="heartbeat_stopped",
-                    exit_code=1,
+        self.assertEqual(self.run_case(execute), 0)
+        self.assertEqual((self.run_dir / "before.imp").read_bytes(), b"before-bytes")
+        self.assertEqual((self.run_dir / "after.imp").read_bytes(), b"after-bytes")
+
+    def test_incomplete_bundle_after_late_heartbeat_publishes_neither_save(self) -> None:
+        def execute(config: RunConfig) -> HostResult:
+            self.write_native_bundle(config.run_dir)
+            (config.run_dir / "game/Save/rt_native_after.imp").unlink()
+            return host_result(config.run_dir, "heartbeat_stopped", 1)
+
+        self.assertEqual(self.run_case(execute), 1)
+        self.assertIn("after save", self.stderr.getvalue())
+        self.assertFalse((self.run_dir / "before.imp").exists())
+        self.assertFalse((self.run_dir / "after.imp").exists())
+
+    def test_result_must_match_requested_seed(self) -> None:
+        def execute(config: RunConfig) -> HostResult:
+            self.write_native_bundle(config.run_dir)
+            return host_result(config.run_dir)
+
+        self.assertEqual(self.run_case(execute, seed=2), 1)
+        self.assertIn("seed 1, requested 2", self.stderr.getvalue())
+        self.assertFalse((self.run_dir / "before.imp").exists())
+
+    def test_capture_cannot_redirect_save_publication(self) -> None:
+        def execute(config: RunConfig) -> HostResult:
+            self.write_native_bundle(config.run_dir)
+            sidecar = config.run_dir / "captures.json"
+            captures = json.loads(sidecar.read_text())
+            captures["after"]["save"] = "../wrong.imp"
+            sidecar.write_text(json.dumps(captures))
+            return host_result(config.run_dir)
+
+        self.assertEqual(self.run_case(execute), 1)
+        self.assertIn("invalid save-backed after", self.stderr.getvalue())
+        self.assertFalse((self.root / "wrong.imp").exists())
+        self.assertFalse((self.run_dir / "before.imp").exists())
+
+    def test_publication_conflict_leaves_no_partial_save_pair(self) -> None:
+        def execute(config: RunConfig) -> HostResult:
+            self.write_native_bundle(config.run_dir)
+            (config.run_dir / "after.imp").write_bytes(b"unexpected output")
+            return host_result(config.run_dir)
+
+        self.assertEqual(self.run_case(execute), 1)
+        self.assertFalse((self.run_dir / "before.imp").exists())
+        self.assertEqual((self.run_dir / "after.imp").read_bytes(), b"unexpected output")
+
+    def test_rejects_stale_bundle_in_explicit_output_directory(self) -> None:
+        self.write_native_bundle(self.run_dir)
+        self.assertEqual(self.run_case(lambda _: self.fail("unexpected launch")), 1)
+        self.assertIn("previous run artifacts", self.stderr.getvalue())
+
+    def test_default_cli_runs_get_distinct_sandboxes(self) -> None:
+        runs = []
+
+        def execute(config: RunConfig) -> HostResult:
+            runs.append(config.run_dir)
+            self.write_native_bundle(config.run_dir)
+            return host_result(config.run_dir)
+
+        with (
+            patch.object(native_oracle, "BUILD_DIR", self.root),
+            patch.dict(os.environ, IMPERIALISM_RUNTIME_RESULT_DIR=""),
+        ):
+            for _ in range(2):
+                code = native_oracle.run_native_transition(
+                    "sample", execute=execute, fixture_dir=self.root
                 )
-
-            code = run_native_transition(
-                "city_item_order_increase",
-                result_dir=run_dir,
-                execute=fake_execute,
-                fixture_dir=fixture_dir,
-            )
-
-            self.assertEqual(code, 0)
-            self.assertEqual((run_dir / "before.imp").read_bytes(), b"before-bytes")
-            self.assertEqual((run_dir / "after.imp").read_bytes(), b"after-bytes")
+                self.assertEqual(code, 0)
+        self.assertNotEqual(*runs)
 
 
 if __name__ == "__main__":

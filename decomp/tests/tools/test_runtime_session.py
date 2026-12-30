@@ -156,13 +156,16 @@ class RuntimeSessionTests(unittest.TestCase):
         # Exercise locking without queuing synthetic GDB sessions behind a real game.
         self.enterContext(patch("tools.runtime.wine.BUILD_DIR", self.root))
 
-    def _run(self, session_factory: type, timeout: float = 30.0) -> HostResult:
+    def _run(
+        self, session_factory: type, timeout: float = 30.0, native_case: str | None = None
+    ) -> HostResult:
         config = RunConfig(
-            name="boot_managers",
+            name="native_transition_oracle" if native_case else "boot_managers",
             run_dir=self.run_dir,
             seed=1,
             timeout_seconds=timeout,
             use_gdb=True,
+            native_case=native_case,
         )
 
         def transport_factory(
@@ -173,6 +176,7 @@ class RuntimeSessionTests(unittest.TestCase):
             artifact_dir: Path,
             wine_log_name: str,
         ) -> GdbTransport:
+            self.game_environment = environment
             return GdbTransport(
                 executable,
                 cwd,
@@ -200,6 +204,12 @@ class RuntimeSessionTests(unittest.TestCase):
             sleep=lambda _seconds: None,
         )
         return execute_run(config, dependencies)
+
+    def test_native_case_reaches_the_game_process_environment(self) -> None:
+        self._run(InferiorExitGdbSession, native_case="city_item_order_increase")
+        self.assertEqual(
+            self.game_environment["IMPERIALISM_NATIVE_CASE"], "city_item_order_increase"
+        )
 
     def test_transport_failure_cannot_be_overwritten_by_healthy_heartbeat(self) -> None:
         self.run_dir.mkdir()
