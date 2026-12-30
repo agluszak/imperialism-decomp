@@ -106,31 +106,25 @@ impl Plugin for CityPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(AppState::City),
-            (enter_city_screen, bind_city_screen, restore_city_dialogs).chain(),
+            (enter_city_screen, restore_city_dialogs).chain(),
         )
         .add_systems(OnExit(AppState::City), leave_city_screen)
         .add_systems(
             Update,
             (
-                bind_city_dialogs,
-                render_city_summary,
-                render_city_summary_help,
+                (render_city_summary, render_city_summary_help).chain(),
                 render_city_hover,
-                render_city_buildings,
-                (
-                    render_industry,
-                    render_training,
-                    render_armory,
-                    render_university,
-                    render_shipyard,
-                    render_warehouse,
-                    render_food,
-                    render_order_bars,
-                    render_transport,
-                    render_population,
-                )
-                    .after(bind_city_dialogs),
-                animate_city_building_actions,
+                (render_city_buildings, animate_city_building_actions).chain(),
+                render_industry,
+                render_training,
+                render_armory,
+                render_university,
+                render_shipyard,
+                render_warehouse,
+                render_food,
+                render_order_bars,
+                render_transport,
+                render_population,
             )
                 .run_if(in_state(AppState::City)),
         );

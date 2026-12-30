@@ -359,7 +359,6 @@ mod tests {
             .insert(MapSelection(StrategicSelection::Civilian(Some(selected))));
         app.insert_resource(GameSession::new(game))
             .insert_resource(detailed)
-            .init_resource::<RequestedCursor>()
             .add_systems(
                 Update,
                 (sync_strategic_map_cursor, sync_ocean_view_frames).chain(),
@@ -415,7 +414,7 @@ mod tests {
                 target
             );
             assert_eq!(
-                *app.world().resource::<RequestedCursor>(),
+                *app.world().get::<RequestedCursor>(root).unwrap(),
                 RequestedCursor::TurnEvent(1011)
             );
         };

@@ -113,6 +113,17 @@ current screen. Use `bind_window_action` for menu buttons and window controls.
 It checks eligibility at activation and again in command order so a notice,
 page turn or pending transition can block a queued action.
 
+The active view owns `RequestedCursor`. The primary window displays the
+arrow while a modal covers the view, then resumes the underlying request.
+Despawning the view releases its cursor even when the pointer never moves.
+
+In tactical battles, follow a change of selection or position when the
+core applies an action. This preserves manual pans across unrelated
+updates. Resolve a click using the displayed surface offset because a
+previous order may have requested a pan in the same frame. A rejected
+deployment can skip redraw. A live attack or move can refresh reachability
+even when the target is rejected.
+
 ## City buildings
 
 The city canvas keeps the recovered draw order, hit masks and sprite
@@ -125,7 +136,8 @@ the request, so one facility opens at most one production window.
 Use the retail picture cache for static sprites. A building's color key
 comes from the bottom-left palette index. Animation strips depend on
 neighboring buildings, so apply their overlaps to the indexed pixels
-before creating the screen's image.
+before creating the screen's image. Strips share the canvas start time.
+A hidden strip resumes at the current frame when revealed.
 
 ## Strategic map orders
 
@@ -150,6 +162,10 @@ can resolve current membership. Switching tools releases a temporary fleet.
 A committed fleet stays in the queue and its roster entry points to the order
 marker. On map entry the player’s uncommitted ships become available for
 assembly again, including after loading a save that has no selection cursor.
+
+Civilian workers of one profession share their animation images. Keep
+each worker's timer and sequence step local to its sprite. Advance in
+draw order so the same workers consume the same random draws.
 
 ## Turn prompts and modal input
 

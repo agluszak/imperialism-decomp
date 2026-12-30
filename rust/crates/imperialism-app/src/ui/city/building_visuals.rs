@@ -31,6 +31,7 @@ struct Building {
 #[derive(Component)]
 pub(super) struct CityCanvas {
     buildings: Vec<Building>,
+    opened_at: Duration,
 }
 
 impl CityCanvas {
@@ -51,36 +52,18 @@ impl CityCanvas {
     }
 }
 
-#[derive(Clone, Copy)]
-struct PlacardView {
-    root: Entity,
-    text: Entity,
+#[derive(Component)]
+pub(super) struct CitySummaryUi {
+    labor: [Entity; 3],
+    population: Entity,
+    power: Entity,
+    sick: Entity,
+    dead: Entity,
+    needs: [(ResourceKind, Entity); 6],
 }
 
 #[derive(Component)]
-pub(in crate::ui::city) struct CitySceneRoot;
-
-#[derive(Clone, Copy)]
-struct CitySummaryUi {
-    labor: [PlacardView; 3],
-    population: PlacardView,
-    power: PlacardView,
-    sick: PlacardView,
-    dead: PlacardView,
-    needs: [(ResourceKind, PlacardView); 6],
-}
-
-#[derive(Component)]
-pub(in crate::ui::city) struct CityScreenView {
-    summary: CitySummaryUi,
-}
-
-#[derive(Component)]
-pub(super) struct CityBuildingActionAnimation {
-    strip: &'static CityBuildingActionVisual,
-    frame: u8,
-    timer: Timer,
-}
+pub(super) struct CityAction(&'static CityBuildingActionVisual);
 
 const CITY_WIDTH: f32 = 640.0;
 const CITY_HEIGHT: f32 = 480.0;
@@ -249,27 +232,26 @@ pub(in crate::ui::city) fn city_building_picture(
 
 pub(in crate::ui::city) fn enter_city_screen(mut commands: Commands) {
     let root = commands.spawn_scene(generated::citymain_2011()).id();
-    commands
-        .entity(root)
-        .insert((CitySceneRoot, DespawnOnExit(AppState::City)));
+    commands.entity(root).insert(DespawnOnExit(AppState::City));
+    commands.run_system_cached_with(bind_city_screen, root);
 }
 
-pub(in crate::ui::city) fn bind_city_screen(
+fn bind_city_screen(
+    In(root): In<Entity>,
     mut commands: Commands,
-    root: Single<Entity, Added<CitySceneRoot>>,
     tree: RetailTree,
-    placard_parts: Query<&PlacardParts>,
+    time: Res<Time>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    bind_management_nav(&mut commands, *root, &tree, ManagementScreen::City, |i| {
+    bind_management_nav(&mut commands, root, &tree, ManagementScreen::City, |i| {
         assets.get_string(0x2730, i)
     });
 
     let nation = session.active_major_nation();
-    bind_game_status_display(&mut commands, &assets, *root, &tree);
+    bind_game_status_display(&mut commands, &assets, root, &tree);
     // `TCityProductionView::Draw` composites the 640x480 backdrop before facility blits.
-    let main = tree.find(*root, fourcc!("main"));
+    let main = tree.find(root, fourcc!("main"));
     commands.spawn((
         absolute_node(0, 0, CITY_WIDTH, CITY_HEIGHT),
         ImageNode::new(assets.picture(PictureId::new(6000))),
@@ -277,24 +259,29 @@ pub(in crate::ui::city) fn bind_city_screen(
         ZIndex(-1),
         ChildOf(main),
     ));
-    let summary = bind_city_summary_values(&mut commands, *root, &tree, &placard_parts);
-    spawn_city_buildings(&mut commands, main, &session.game, nation, &mut assets);
-    commands.entity(*root).insert(CityScreenView { summary });
+    let summary = bind_city_summary_values(&mut commands, root, &tree);
+    let buildings = spawn_city_buildings(&mut commands, main, &session.game, nation, &mut assets);
+    commands.entity(main).insert((
+        CityCanvas {
+            buildings,
+            // The first Update already includes the current frame's delta.
+            opened_at: time.elapsed() - time.delta(),
+        },
+        HoverHelpText(String::new()),
+    ));
+    bind_canvas_input(&mut commands, main);
+    commands.entity(root).insert(summary);
 }
 
 fn bind_city_summary_values(
     commands: &mut Commands,
     root: Entity,
     tree: &RetailTree,
-    placard_parts: &Query<&PlacardParts>,
 ) -> CitySummaryUi {
     let mut placard = |tag: FourCc| {
-        let root = tree.find(root, tag);
-        commands.entity(root).insert(HoverHelpText(String::new()));
-        PlacardView {
-            root,
-            text: placard_parts.get(root).expect("placard parts").text,
-        }
+        let entity = tree.find(root, tag);
+        commands.entity(entity).insert(HoverHelpText(String::new()));
+        entity
     };
     CitySummaryUi {
         labor: [
@@ -321,60 +308,47 @@ fn bind_city_summary_values(
 // The counters themselves display predicted total demand after population growth.
 pub(super) fn render_city_summary_help(
     session: Res<GameSession>,
-    screen: Single<Ref<CityScreenView>>,
+    summary: Single<Ref<CitySummaryUi>>,
     assets: Res<RetailAssetsResource>,
-    mut sources: Query<&mut HoverHelpText>,
+    mut sources: Query<(Ref<Visibility>, &mut HoverHelpText)>,
 ) {
-    if !session.is_changed() && !screen.is_added() {
+    if !session.is_changed() && !summary.is_added() {
         return;
     }
-    let summary = &screen.summary;
+    // A counter is hidden exactly when its value is zero. Its two captions
+    // only switch when the counter appears or disappears.
+    let mut caption = |entity: Entity, offset: u16| {
+        let (visibility, mut help) = sources.get_mut(entity).expect("bound city placard");
+        if summary.is_added() || visibility.is_changed() {
+            let index = offset + u16::from(*visibility == Visibility::Hidden);
+            help.set_if_neq(HoverHelpText(assets.get_string(0x2734, index)));
+        }
+    };
+    caption(summary.sick, 1);
+    caption(summary.dead, 3);
+    caption(summary.population, 0xb);
+    caption(summary.labor[0], 0xd);
+    caption(summary.labor[1], 0xf);
+    caption(summary.labor[2], 0x11);
+    caption(summary.power, 0x13);
+    for &(resource, placard) in &summary.needs {
+        match resource {
+            ResourceKind::Clothing => caption(placard, 5),
+            ResourceKind::Hardware => caption(placard, 7),
+            ResourceKind::Furniture => caption(placard, 9),
+            _ => {}
+        }
+    }
+
     let game = &session.game;
     let nation = session.active_major_nation();
-    let city = &game.nations().major(nation).city;
-    let labor = city.population.baseline_labor();
-    let mut set_help = |placard: PlacardView, value: String| {
-        sources
-            .get_mut(placard.root)
-            .expect("bound city placard")
-            .set_if_neq(HoverHelpText(value));
-    };
-    for (placard, value, offset) in [
-        (summary.sick, city.food_substitution_count, 1),
-        (summary.dead, city.starvation_population_loss, 3),
-        (summary.population, city.population.strength(), 0xb),
-        (summary.labor[0], labor.low, 0xd),
-        (summary.labor[1], labor.medium, 0xf),
-        (summary.labor[2], labor.high, 0x11),
-        (summary.power, city.power_available, 0x13),
-    ] {
-        set_help(
-            placard,
-            assets.get_string(0x2734, offset + u16::from(value == 0)),
-        );
-    }
     let template = assets.get_string(0x2734, 0x1e);
     for &(resource, placard) in &summary.needs {
         let allocation = match resource {
             ResourceKind::Grain => TransportAllocation::Grain,
             ResourceKind::Fruit => TransportAllocation::Fruit,
             ResourceKind::Livestock => TransportAllocation::FishAndLivestock,
-            ResourceKind::Hardware | ResourceKind::Clothing | ResourceKind::Furniture => {
-                let offset = match resource {
-                    ResourceKind::Clothing => 5,
-                    ResourceKind::Hardware => 7,
-                    _ => 9,
-                };
-                let demand = city
-                    .population
-                    .predicted_need_after_refresh(resource, city.orders.population_growth.quantity);
-                set_help(
-                    placard,
-                    assets.get_string(0x2734, offset + u16::from(demand == 0)),
-                );
-                continue;
-            }
-            _ => unreachable!("non-consumer resource in city summary"),
+            _ => continue,
         };
         let status = game.transport_row_status(nation, allocation);
         let name = if resource == ResourceKind::Livestock {
@@ -383,13 +357,12 @@ pub(super) fn render_city_summary_help(
             assets.string(resource.name_string())
         };
         let needed = status.requirement.expect("food transport requirement");
-        set_help(
-            placard,
-            assets.fill_brackets(
-                &template,
-                &[&name, &needed.to_string(), &status.allocated.to_string()],
-            ),
+        let text = assets.fill_brackets(
+            &template,
+            &[&name, &needed.to_string(), &status.allocated.to_string()],
         );
+        let (_, mut help) = sources.get_mut(placard).expect("bound food placard");
+        help.set_if_neq(HoverHelpText(text));
     }
 }
 
@@ -399,7 +372,7 @@ fn spawn_city_buildings(
     state: &GameState,
     nation: MajorNationId,
     assets: &mut RetailUiAssets,
-) {
+) -> Vec<Building> {
     // Capacity changes are committed at turn resolution. Only the construction
     // and activity indicators can change while this screen is open.
     let mut buildings = Vec::with_capacity(CITY_BUILDINGS.len());
@@ -460,11 +433,8 @@ fn spawn_city_buildings(
             outline,
         });
     }
-    commands
-        .entity(main)
-        .insert((CityCanvas { buildings }, HoverHelpText(String::new())));
-    bind_canvas_input(commands, main);
     spawn_city_building_actions(commands, main, &levels, assets);
+    buildings
 }
 
 const ACTION_TRANSPARENT: u8 = 0x10;
@@ -552,18 +522,7 @@ fn spawn_city_building_actions(
                 rect: Some(Rect::new(0.0, 0.0, frame_width, frame_height)),
                 ..default()
             },
-            CityBuildingActionAnimation {
-                strip: action,
-                frame: 0,
-                timer: Timer::new(
-                    Duration::from_millis(if action.slot == CityFacilitySlot::PowerPlant {
-                        160
-                    } else {
-                        224
-                    }),
-                    TimerMode::Repeating,
-                ),
-            },
+            CityAction(action),
             Visibility::Hidden,
             ZIndex(16 + draw_order as i32),
             Pickable::IGNORE,
@@ -573,40 +532,49 @@ fn spawn_city_building_actions(
     }
 }
 
-pub(in crate::ui::city) fn animate_city_building_actions(
+pub(super) fn animate_city_building_actions(
     time: Res<Time>,
-    mut actions: Query<(&mut CityBuildingActionAnimation, &mut ImageNode)>,
+    canvas: Single<&CityCanvas>,
+    mut actions: Query<(&CityAction, Ref<Visibility>, &mut ImageNode)>,
 ) {
-    for (mut action, mut image) in &mut actions {
-        action.timer.tick(time.delta());
-        let advanced = action.timer.times_finished_this_tick();
-        if advanced == 0 {
+    let elapsed = time.elapsed() - canvas.opened_at;
+    let previous = elapsed.saturating_sub(time.delta()).as_millis();
+    for (action, visibility, image) in &mut actions {
+        if *visibility == Visibility::Hidden {
             continue;
         }
-        let frame_count = u32::from(action.strip.frame_count);
-        let shown_frame = (u32::from(action.frame) + advanced - 1) % frame_count;
-        action.frame = ((shown_frame + 1) % frame_count) as u8;
-        let left = shown_frame as f32 * action.strip.frame_size[0] as f32;
-        image.rect = Some(Rect::new(
-            left,
-            0.0,
-            left + action.strip.frame_size[0] as f32,
-            action.strip.frame_size[1] as f32,
-        ));
+        let strip = action.0;
+        let period = if strip.slot == CityFacilitySlot::PowerPlant {
+            160
+        } else {
+            224
+        };
+        let tick = elapsed.as_millis() / period;
+        if !visibility.is_changed() && tick == previous / period {
+            continue;
+        }
+        // Every strip starts together and displays frame zero on its first tick.
+        // On reveal jump straight to the current frame, including any hidden time.
+        let frame = tick.saturating_sub(1) % u128::from(strip.frame_count);
+        let size = IVec2::from_array(strip.frame_size).as_vec2();
+        let origin = Vec2::new(frame as f32 * size.x, 0.);
+        image
+            .map_unchanged(|node| &mut node.rect)
+            .set_if_neq(Some(Rect::from_corners(origin, origin + size)));
     }
 }
 
 pub(super) fn render_city_summary(
     session: Res<GameSession>,
-    screen: Single<Ref<CityScreenView>>,
-    mut placards: Query<(&Node, &mut Visibility), With<PlacardParts>>,
+    summary: Single<Ref<CitySummaryUi>>,
+    mut placards: Query<(&Node, &mut Visibility, &PlacardParts)>,
     mut labels: Query<(&mut Node, &mut Text), Without<PlacardParts>>,
 ) {
-    if !session.is_changed() && !screen.is_added() {
+    if !session.is_changed() && !summary.is_added() {
         return;
     }
-    let mut show = |view: PlacardView, value: i16| {
-        let (node, mut visibility) = placards.get_mut(view.root).expect("bound placard");
+    let mut show = |entity, value: i16| {
+        let (node, mut visibility, parts) = placards.get_mut(entity).expect("bound placard");
         if value == 0 {
             visibility.set_if_neq(Visibility::Hidden);
             return;
@@ -616,7 +584,7 @@ pub(super) fn render_city_summary(
             return;
         };
         let (left, top) = placard_text_layout(width, height, value);
-        let (mut label, mut text) = labels.get_mut(view.text).expect("bound placard label");
+        let (mut label, mut text) = labels.get_mut(parts.text).expect("bound placard label");
         text.set_if_neq(Text::new(value.to_string()));
         if (label.left, label.top) != (px(left), px(top)) {
             label.left = px(left);
@@ -629,7 +597,6 @@ pub(super) fn render_city_summary(
         .major(session.active_major_nation())
         .city;
     let labor = city.population.baseline_labor();
-    let summary = &screen.summary;
     show(summary.labor[0], labor.low);
     show(summary.labor[1], labor.medium);
     show(summary.labor[2], labor.high);
@@ -725,8 +692,8 @@ pub(super) fn render_city_buildings(
     session: Res<GameSession>,
     canvas: Single<Ref<CityCanvas>>,
     mut assets: RetailUiAssets,
-    mut pictures: Query<(&mut ImageNode, &mut Visibility), Without<CityBuildingActionAnimation>>,
-    mut actions: Query<(&CityBuildingActionAnimation, &mut Visibility)>,
+    mut pictures: Query<(&mut ImageNode, &mut Visibility), Without<CityAction>>,
+    mut actions: Query<(&CityAction, &mut Visibility)>,
 ) {
     if !session.is_changed() && !canvas.is_added() {
         return;
@@ -749,7 +716,7 @@ pub(super) fn render_city_buildings(
         }
     }
     for (action, mut visibility) in &mut actions {
-        visibility.set_if_neq(if city_building_action_enabled(city, action.strip.slot) {
+        visibility.set_if_neq(if city_building_action_enabled(city, action.0.slot) {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -886,19 +853,16 @@ mod tests {
         app.add_plugins(CityPlugin);
         app.update();
         let world = app.world_mut();
-        let summary = world.query::<&CityScreenView>().single(world)?.summary;
+        let summary = world.query::<&CitySummaryUi>().single(world)?;
+        let power = summary.power;
         let assets = world.resource::<RetailAssetsResource>();
         let game = &world.resource::<GameSession>().game;
         for (placard, value, help) in [(summary.sick, "2", 1), (summary.dead, "1", 3)] {
-            assert!(
-                world
-                    .get::<InheritedVisibility>(placard.root)
-                    .unwrap()
-                    .get()
-            );
-            assert_eq!(world.get::<Text>(placard.text).unwrap().0, value);
+            assert!(world.get::<InheritedVisibility>(placard).unwrap().get());
+            let label = world.get::<PlacardParts>(placard).unwrap().text;
+            assert_eq!(world.get::<Text>(label).unwrap().0, value);
             assert_eq!(
-                world.get::<HoverHelpText>(placard.root).unwrap().0,
+                world.get::<HoverHelpText>(placard).unwrap().0,
                 assets.get_string(0x2734, help)
             );
         }
@@ -912,7 +876,7 @@ mod tests {
             .requirement
             .unwrap();
         assert_eq!(
-            world.get::<HoverHelpText>(meat.root).unwrap().0,
+            world.get::<HoverHelpText>(*meat).unwrap().0,
             assets.fill_brackets(
                 &assets.get_string(0x2734, 0x1e),
                 &[&assets.get_string(0x2734, 0x1f), &needed.to_string(), "7"]
@@ -961,12 +925,7 @@ mod tests {
                 normalized: Some(position),
             },
         ));
-        assert!(
-            !world
-                .get::<InheritedVisibility>(summary.power.root)
-                .unwrap()
-                .get()
-        );
+        assert!(!world.get::<InheritedVisibility>(power).unwrap().get());
         assert_eq!(
             world.resource_mut::<GameSession>().game.adjust_city_order(
                 nation,
@@ -977,14 +936,9 @@ mod tests {
         );
         app.update();
         let world = app.world();
-        assert!(
-            world
-                .get::<InheritedVisibility>(summary.power.root)
-                .unwrap()
-                .get()
-        );
+        assert!(world.get::<InheritedVisibility>(power).unwrap().get());
         assert_eq!(
-            world.get::<HoverHelpText>(summary.power.root).unwrap().0,
+            world.get::<HoverHelpText>(power).unwrap().0,
             world
                 .resource::<RetailAssetsResource>()
                 .get_string(0x2734, 0x13)
@@ -1015,8 +969,7 @@ mod tests {
                 .world_mut()
                 .spawn((Node::default(), Text::default()))
                 .id();
-            let root = app
-                .world_mut()
+            app.world_mut()
                 .spawn((
                     Node {
                         width: px(20),
@@ -1026,8 +979,7 @@ mod tests {
                     Visibility::Hidden,
                     PlacardParts { text },
                 ))
-                .id();
-            PlacardView { root, text }
+                .id()
         };
         let summary = CitySummaryUi {
             labor: std::array::from_fn(|_| placard()),
@@ -1037,9 +989,10 @@ mod tests {
             dead: placard(),
             needs: std::array::from_fn(|_| (ResourceKind::Grain, placard())),
         };
-        app.world_mut().spawn(CityScreenView { summary });
+        let population = summary.population;
+        app.world_mut().spawn(summary);
         app.update();
-        let label = summary.population.text;
+        let label = app.world().get::<PlacardParts>(population).unwrap().text;
         let tick = |app: &App| {
             app.world()
                 .entity(label)
@@ -1063,6 +1016,62 @@ mod tests {
         app.world_mut().resource_mut::<GameSession>().set_changed();
         app.update();
         assert_eq!(app.world().get::<Text>(label).unwrap(), &expected);
+    }
+
+    #[test]
+    fn city_strips_share_the_screen_clock_and_skip_hidden_frames() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .add_systems(Update, animate_city_building_actions);
+        let opened_at = Duration::from_secs(5);
+        app.world_mut().resource_mut::<Time>().advance_by(opened_at);
+        app.world_mut().spawn(CityCanvas {
+            buildings: Vec::new(),
+            opened_at,
+        });
+        let mut spawn = |slot| {
+            let strip = CITY_BUILDING_ACTIONS
+                .iter()
+                .find(|strip| strip.slot == slot)
+                .unwrap();
+            let entity = app
+                .world_mut()
+                .spawn((
+                    CityAction(strip),
+                    ImageNode::default(),
+                    Visibility::Inherited,
+                ))
+                .id();
+            (entity, strip.frame_size[0] as f32)
+        };
+        let (mill, mill_width) = spawn(CityFacilitySlot::LumberMill);
+        let (plant, plant_width) = spawn(CityFacilitySlot::PowerPlant);
+        let advance = |app: &mut App, millis| {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(millis));
+            app.update();
+        };
+        let shown = |app: &App, entity: Entity| {
+            let image = app.world().entity(entity).get_ref::<ImageNode>().unwrap();
+            (image.rect.unwrap().min.x, image.last_changed())
+        };
+        advance(&mut app, 0);
+        let first = shown(&app, mill);
+        assert_eq!(first.0, 0.);
+        advance(&mut app, 320);
+        assert_eq!(shown(&app, mill), first);
+        assert_eq!(shown(&app, plant).0, plant_width);
+
+        app.world_mut().entity_mut(mill).insert(Visibility::Hidden);
+        advance(&mut app, 420);
+        assert_eq!(shown(&app, mill), first);
+        assert_eq!(shown(&app, plant).0, 3. * plant_width);
+        app.world_mut()
+            .entity_mut(mill)
+            .insert(Visibility::Inherited);
+        advance(&mut app, 1);
+        assert_eq!(shown(&app, mill).0, 2. * mill_width);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use super::{MapHover, StrategicBaseTerrainCanvas, TileHighlight};
 use super::{MapInteraction, MapSelection, SelectMapTile, StrategicView};
 use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
-use crate::ui::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cursor};
+use crate::ui::cursor::RequestedCursor;
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
@@ -217,11 +217,11 @@ pub(in crate::ui) const fn completion_sound(completion: CivilianCompletion) -> O
 pub(super) fn sync_strategic_map_cursor(
     session: Res<GameSession>,
     camera: Res<StrategicView>,
-    selection: Single<Ref<MapSelection>>,
+    selection: Single<(Ref<MapSelection>, &mut RequestedCursor)>,
     canvases: Query<(&Visibility, Ref<RelativeCursorPosition>), MapCanvas>,
     mut overlay: Single<&mut MapHover>,
-    mut requested: ResMut<RequestedCursor>,
 ) {
+    let (selection, mut requested) = selection.into_inner();
     // Bevy samples only visible nodes in PreUpdate. Both canvases occupy the
     // same rectangle, so project the last visible sample through the new view
     // before sync_ocean_view_frames changes their visibility on zoom.
@@ -231,12 +231,10 @@ pub(super) fn sync_strategic_map_cursor(
     else {
         return;
     };
-    // A modal can reset the OS cursor while the pointer remains stationary.
     if !cursor.is_changed()
         && !session.is_changed()
         && !camera.is_changed()
         && !selection.is_changed()
-        && !requested.is_changed()
     {
         return;
     }
@@ -246,11 +244,10 @@ pub(super) fn sync_strategic_map_cursor(
         .and_then(|pos| camera.tile_at(&session.game, pos));
     let (token, highlight) = map_hover(&session.game, selection.0, tile);
     overlay.set_if_neq(MapHover(highlight));
-    if token == 0 || token == 0x3e7 {
-        request_arrow_cursor(&mut requested);
-    } else {
-        request_turn_event_cursor(&mut requested, token);
-    }
+    requested.set_if_neq(match token {
+        0 | 0x3e7 => RequestedCursor::Arrow,
+        _ => RequestedCursor::TurnEvent(token),
+    });
 }
 
 fn map_hover(
@@ -307,11 +304,12 @@ mod tests {
         let (game, selected, origin, hovered) = super::super::tests::two_engineers();
         let nation = game.turn().active_nation;
         let mut app = App::new();
-        app.world_mut()
-            .spawn(MapSelection(StrategicSelection::Civilian(Some(selected))));
+        let root = app
+            .world_mut()
+            .spawn(MapSelection(StrategicSelection::Civilian(Some(selected))))
+            .id();
         app.insert_resource(GameSession::new(game))
             .insert_resource(StrategicView::Detailed { origin })
-            .init_resource::<RequestedCursor>()
             .add_systems(Update, sync_strategic_map_cursor);
         app.world_mut().spawn((
             StrategicBaseTerrainCanvas::default(),
@@ -324,7 +322,7 @@ mod tests {
         let overlay = app.world_mut().spawn(MapHover::default()).id();
         app.update();
         assert_eq!(
-            *app.world().resource::<RequestedCursor>(),
+            *app.world().get::<RequestedCursor>(root).unwrap(),
             RequestedCursor::TurnEvent(1011)
         );
         assert_eq!(
@@ -337,12 +335,20 @@ mod tests {
             hovered
         );
 
-        // Dismissing a modal must restore the cursor without a mouse move.
-        *app.world_mut().resource_mut::<RequestedCursor>() = RequestedCursor::Arrow;
+        let tick = app
+            .world()
+            .entity(root)
+            .get_ref::<RequestedCursor>()
+            .unwrap()
+            .last_changed();
         app.update();
         assert_eq!(
-            *app.world().resource::<RequestedCursor>(),
-            RequestedCursor::TurnEvent(1011)
+            app.world()
+                .entity(root)
+                .get_ref::<RequestedCursor>()
+                .unwrap()
+                .last_changed(),
+            tick
         );
 
         app.world_mut()
@@ -351,7 +357,7 @@ mod tests {
             .clear_nation_civilian_action_modes(nation);
         app.update();
         assert_eq!(
-            *app.world().resource::<RequestedCursor>(),
+            *app.world().get::<RequestedCursor>(root).unwrap(),
             RequestedCursor::Arrow
         );
         assert!(app.world().get::<MapHover>(overlay).unwrap().0.is_none());

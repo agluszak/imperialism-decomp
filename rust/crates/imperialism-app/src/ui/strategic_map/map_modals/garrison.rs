@@ -2,7 +2,6 @@ use super::*;
 use crate::ui::{GamePreferences, hover_help::HoverHelpText};
 use bevy::input_focus::AutoFocus;
 use bevy::text::EditableText;
-use bevy::ui::Pressed;
 use bevy::ui_widgets::SelectAllOnFocus;
 
 #[derive(Component)]
@@ -40,11 +39,7 @@ pub(super) fn bind_rename_button(
 }
 
 pub(super) fn register(app: &mut App) {
-    app.add_systems(
-        Update,
-        project_units
-            .run_if(in_state(AppState::StrategicMap).and_then(any_match_filter::<With<UnitLine>>)),
-    );
+    app.add_systems(Update, project_units.run_if(roster_changed::<UnitLine>()));
 }
 
 pub(super) fn bind_garrison(

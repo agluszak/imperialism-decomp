@@ -187,6 +187,7 @@ impl StrategicView {
 
 /// A fresh order cycle starts on each strategic map root.
 #[derive(Component, Default, Deref, Debug, Eq, PartialEq)]
+#[require(crate::ui::cursor::RequestedCursor)]
 pub(in crate::ui) struct MapSelection(pub StrategicSelection);
 
 /// Only selection commands coordinate both inputs. Readers subscribe to

@@ -320,9 +320,9 @@ mod tests {
             major.city.stockpile[ResourceKind::Lumber] = 4;
             major.city.stockpile[ResourceKind::Steel] = 4;
         })?;
-        app.add_systems(Update, bind_city_dialogs);
         let mill = open_city_dialog(&mut app.world_mut().commands(), facility.slot());
         app.world_mut().flush();
+        assert!(app.world().get::<IndustryUi>(mill).is_some());
         app.update();
         let expand = app
             .world_mut()

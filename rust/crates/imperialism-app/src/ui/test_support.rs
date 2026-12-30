@@ -115,7 +115,6 @@ pub fn retail_app(initial: crate::AppState) -> anyhow::Result<bevy::prelude::App
         .insert_resource(fonts)
         .insert_resource(retail_fonts)
         .init_resource::<ui::GamePreferences>()
-        .init_resource::<ui::cursor::RequestedCursor>()
         .add_plugins((
             ui::UiWindowPlugin,
             ui::RetailUiPlugin,

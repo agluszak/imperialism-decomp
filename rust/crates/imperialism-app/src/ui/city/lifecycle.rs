@@ -77,67 +77,65 @@ pub(in crate::ui::city) fn open_city_dialog(
     commands
         .entity(root)
         .insert((CityBuildingDialog { slot }, DespawnOnExit(AppState::City)));
+    commands.run_system_cached_with(bind_city_dialog, (root, slot));
     root
 }
 
-pub(in crate::ui::city) fn bind_city_dialogs(
+fn bind_city_dialog(
+    In((root, slot)): In<(Entity, CityFacilitySlot)>,
     mut commands: Commands,
-    dialogs: Query<(Entity, &CityBuildingDialog), Added<CityBuildingDialog>>,
     captioned_parts: Query<&CaptionedWindowParts>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    for (root, dialog) in &dialogs {
-        if let Ok(parts) = captioned_parts.get(root) {
-            bind_captioned_close(&mut commands, parts, root);
+    if let Ok(parts) = captioned_parts.get(root) {
+        bind_captioned_close(&mut commands, parts, root);
+    }
+    // The three recruitment windows have their own headers. The
+    // warehouse's title is already in its recovered scene.
+    match slot {
+        CityFacilitySlot::Armory => {
+            bind_armory(&mut commands, &mut assets, root, &tree, &session.game)
         }
-        let slot = dialog.slot;
-        // The three recruitment windows have their own headers. The
-        // warehouse's title is already in its recovered scene.
-        match slot {
-            CityFacilitySlot::Armory => {
-                bind_armory(&mut commands, &mut assets, root, &tree, &session.game)
-            }
-            CityFacilitySlot::University => {
-                bind_university(&mut commands, &mut assets, root, &tree, &session.game)
-            }
-            CityFacilitySlot::Shipyard => {
-                bind_shipyard(&mut commands, &mut assets, root, &tree, &session.game)
-            }
-            CityFacilitySlot::Warehouse => {
-                bind_warehouse(&mut commands, &mut assets, root, &tree, &session.game)
-            }
-            _ => {
-                commands
-                    .entity(tree.find(root, fourcc!("name")))
-                    .insert(Text::new(assets.string(slot.name_string())));
-                bind_production_help(&mut commands, &assets, root, &tree, slot);
-                match slot {
-                    CityFacilitySlot::TradeSchool => {
-                        bind_training(&mut commands, root, &tree, &assets, &session)
-                    }
-                    CityFacilitySlot::FoodProcessing => {
-                        bind_food(&mut commands, root, &tree, &assets, &session)
-                    }
-                    CityFacilitySlot::PowerPlant => {
-                        bind_power(&mut commands, root, &tree, &assets, &session)
-                    }
-                    CityFacilitySlot::Transport => {
-                        bind_transport(&mut commands, root, &tree, &assets, &session)
-                    }
-                    CityFacilitySlot::RegionalPopulation => {
-                        bind_population(&mut commands, root, &tree, &assets, &session)
-                    }
-                    _ => bind_industry(
-                        &mut commands,
-                        root,
-                        &tree,
-                        &assets,
-                        &session,
-                        ExpandableFacility::try_from_slot(slot).expect("industrial facility"),
-                    ),
+        CityFacilitySlot::University => {
+            bind_university(&mut commands, &mut assets, root, &tree, &session.game)
+        }
+        CityFacilitySlot::Shipyard => {
+            bind_shipyard(&mut commands, &mut assets, root, &tree, &session.game)
+        }
+        CityFacilitySlot::Warehouse => {
+            bind_warehouse(&mut commands, &mut assets, root, &tree, &session.game)
+        }
+        _ => {
+            commands
+                .entity(tree.find(root, fourcc!("name")))
+                .insert(Text::new(assets.string(slot.name_string())));
+            bind_production_help(&mut commands, &assets, root, &tree, slot);
+            match slot {
+                CityFacilitySlot::TradeSchool => {
+                    bind_training(&mut commands, root, &tree, &assets, &session)
                 }
+                CityFacilitySlot::FoodProcessing => {
+                    bind_food(&mut commands, root, &tree, &assets, &session)
+                }
+                CityFacilitySlot::PowerPlant => {
+                    bind_power(&mut commands, root, &tree, &assets, &session)
+                }
+                CityFacilitySlot::Transport => {
+                    bind_transport(&mut commands, root, &tree, &assets, &session)
+                }
+                CityFacilitySlot::RegionalPopulation => {
+                    bind_population(&mut commands, root, &tree, &assets, &session)
+                }
+                _ => bind_industry(
+                    &mut commands,
+                    root,
+                    &tree,
+                    &assets,
+                    &session,
+                    ExpandableFacility::try_from_slot(slot).expect("industrial facility"),
+                ),
             }
         }
     }
