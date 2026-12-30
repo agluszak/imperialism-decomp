@@ -277,7 +277,7 @@ def _load_evidence(root: Path) -> dict[str, Any]:
         "overrides": overrides, "win_names": sorted(set(win_names)),
         "subs": {k: v["windows_class"] for k, v in (deltas.get("class_substitutions") or {}).items()},
         "node_class_subs": _load_node_class_substitutions(node_sub_rows),
-        "text_patches": deltas.get("node_property_patches") or [],
+        "property_patches": deltas.get("node_property_patches") or [],
         "child_patches": deltas.get("windows_child_nodes") or [],
         "slider_patches": deltas.get("two_pic_slider_instances") or [],
         "windows_views": win_yaml.get("views") or {},
@@ -426,16 +426,22 @@ def _apply_patches(flat: dict[str, Node], key: UiResourceKey, ev: dict[str, Any]
             node.insets = tuple(int(v) for v in row["content_insets"])
         if "text_source" in row and node.text:
             node.text = replace(node.text, value="")
-    for patch in ev["text_patches"]:
+    for patch in ev["property_patches"]:
         if UiResourceKey.parse(patch["view"]) != key:
             continue
         node = flat[_node_id(patch["node"])]
-        props, text = patch["properties"], patch["properties"]["text"]
-        value = node.text.value if node.text else ""
-        if "resource_id" in text:
-            res = UiResourceKey(text.get("resource_file") or key.resource_file, key.view_id)
-            value = ev["text"].value(res, int(text["resource_id"]), int(text["resource_index"]))
-        node.text = _text_from_patch({**text, "value": value})
+        props = patch["properties"]
+        if props.get("show_idle_picture"):
+            if not isinstance(node.picture_behavior, PressedOverlay):
+                raise ValueError(f"{key} {node.tag} has no pressed overlay to show")
+            node.picture_behavior = StaticPicture(node.picture_behavior.picture)
+        if "text" in props:
+            text = props["text"]
+            value = node.text.value if node.text else ""
+            if "resource_id" in text:
+                res = UiResourceKey(text.get("resource_file") or key.resource_file, key.view_id)
+                value = ev["text"].value(res, int(text["resource_id"]), int(text["resource_index"]))
+            node.text = _text_from_patch({**text, "value": value})
         if "geometry" in props:
             x, y, w, h = node.geometry
             d = int(props["geometry"]["top"])
