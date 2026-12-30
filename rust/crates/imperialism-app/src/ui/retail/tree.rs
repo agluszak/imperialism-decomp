@@ -42,27 +42,42 @@ impl<'w, 's> RetailTree<'w, 's> {
         tag: FourCc,
         binding: &'static Location<'static>,
     ) -> Option<Entity> {
-        let matches = self
-            .children
-            .iter_descendants_depth_first(root)
-            .filter(|&entity| {
-                self.tags
-                    .get(entity)
-                    .is_ok_and(|candidate| candidate.0 == tag)
-            })
-            .collect::<Vec<_>>();
-        assert!(
-            matches.len() <= 1,
-            "retail tag `{tag}` is ambiguous ({} matches) while binding at {binding}; scope {}; matches: {}",
-            matches.len(),
-            self.describe_scope(root),
-            matches
-                .iter()
-                .map(|&entity| self.describe_entity(entity))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        matches.first().copied()
+        self.unique_match(
+            self.children.iter_descendants_depth_first(root),
+            tag,
+            binding,
+            || format!("scope {}", self.describe_scope(root)),
+        )
+    }
+
+    /// Only collect matches and build their paths when a tag is ambiguous.
+    fn unique_match(
+        &self,
+        candidates: impl Iterator<Item = Entity>,
+        tag: FourCc,
+        binding: &'static Location<'static>,
+        scope: impl FnOnce() -> String,
+    ) -> Option<Entity> {
+        let mut matches = candidates.filter(|&entity| {
+            self.tags
+                .get(entity)
+                .is_ok_and(|candidate| candidate.0 == tag)
+        });
+        let first = matches.next()?;
+        if let Some(second) = matches.next() {
+            let paths = [first, second]
+                .into_iter()
+                .chain(matches)
+                .map(|entity| self.describe_entity(entity))
+                .collect::<Vec<_>>();
+            panic!(
+                "retail tag `{tag}` is ambiguous ({} matches) while binding at {binding}; {}; matches: {}",
+                paths.len(),
+                scope(),
+                paths.join(", ")
+            );
+        }
+        Some(first)
     }
 
     #[track_caller]
@@ -90,30 +105,13 @@ impl<'w, 's> RetailTree<'w, 's> {
         tag: FourCc,
         binding: &'static Location<'static>,
     ) -> Entity {
-        let matches = self
-            .children
-            .get(parent)
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(|&entity| {
-                self.tags
-                    .get(entity)
-                    .is_ok_and(|candidate| candidate.0 == tag)
-            })
-            .collect::<Vec<_>>();
-        assert!(
-            matches.len() <= 1,
-            "retail tag `{tag}` is ambiguous directly below {} ({} matches) while binding at {binding}; matches: {}",
-            self.describe_entity(parent),
-            matches.len(),
-            matches
-                .iter()
-                .map(|&entity| self.describe_entity(entity))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        matches.first().copied().unwrap_or_else(|| {
+        self.unique_match(
+            self.children.get(parent).into_iter().flatten().copied(),
+            tag,
+            binding,
+            || format!("directly below {}", self.describe_entity(parent)),
+        )
+        .unwrap_or_else(|| {
             panic!(
                 "retail tag `{tag}` is missing directly below {} while binding at {binding}",
                 self.describe_entity(parent)
@@ -254,7 +252,7 @@ mod tests {
             .world_mut()
             .spawn((RetailTag(fourcc!("rght")), ChildOf(window)))
             .id();
-        for parent in [left, right] {
+        for parent in [left, right, right] {
             app.world_mut()
                 .spawn((RetailTag(fourcc!("same")), ChildOf(parent)));
         }
@@ -267,10 +265,18 @@ mod tests {
         }))
         .expect_err("duplicate tags should panic");
         let ambiguous = panic_message(ambiguous);
-        assert!(ambiguous.contains("ambiguous (2 matches)"));
+        assert!(ambiguous.contains("ambiguous (3 matches)"));
         assert!(ambiguous.contains("while binding at"));
         assert!(ambiguous.contains("resource `Trade.rsrc:2009` path `WIND/left/same`"));
         assert!(ambiguous.contains("resource `Trade.rsrc:2009` path `WIND/rght/same`"));
+
+        let direct = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            tree.child(right, fourcc!("same"));
+        }))
+        .expect_err("duplicate direct children should panic");
+        let direct = panic_message(direct);
+        assert!(direct.contains("ambiguous (2 matches)"));
+        assert!(direct.contains("directly below resource `Trade.rsrc:2009` path `WIND/rght`"));
 
         let missing = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             tree.find(left, fourcc!("none"));
