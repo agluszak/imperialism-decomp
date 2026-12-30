@@ -50,15 +50,15 @@ native!(
             .major(case.nation)
             .economy
             .interior_civilian
-            .pending_development_actions()
+            .pending_development_actions
             .len();
         differential::plan_ai_military_development(state, case.nation, case.average_allocation);
-        let actions = state
+        let actions = &state
             .nations()
             .major(case.nation)
             .economy
             .interior_civilian
-            .pending_development_actions();
+            .pending_development_actions;
         assert!(actions.len() >= before + 2);
         assert!(
             actions[before..]

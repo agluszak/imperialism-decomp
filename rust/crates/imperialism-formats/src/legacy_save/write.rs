@@ -1,3 +1,4 @@
+use super::layout::{Field, ShortList};
 use super::model::*;
 use super::*;
 use crate::legacy_stream::LegacyWriter;
@@ -46,24 +47,24 @@ impl LegacySaveV62 {
         }
 
         writer.write_le_i32(self.animator_idle_frequency);
-        write_trade_market(&mut writer, &self.market);
-        write_diplomacy_state(&mut writer, &self.diplomacy);
+        for row in self.market.rows.values() {
+            write_trade_market_row(&mut writer, row);
+        }
+        self.market_history.write(&mut writer);
+        self.diplomacy.write(&mut writer);
         write_technology_state(&mut writer, &self.technology);
         write_map(&mut writer, &self.map);
-        write_ocean(&mut writer, &self.ocean);
-        write_navy(&mut writer, &self.navy);
-        write_army_reports(&mut writer, &self.army_reports);
+        self.ocean.write(&mut writer);
+        self.navy.write(&mut writer);
+        <Vec<_> as Field<ShortList>>::write(&self.army_reports, &mut writer);
 
         let mut archive = vec![None];
         for nation in self.major_nations.values() {
             match nation {
                 LegacyMajorNationState::Auto(auto) => {
                     write_great_power(&mut writer, &auto.great_power);
-                    write_auto_great_power_prefix(
-                        &mut writer,
-                        &auto.auto_prefix,
-                        auto.missions.len() as u32,
-                    );
+                    auto.auto_prefix.write(&mut writer);
+                    writer.write_le_u32(auto.missions.len() as u32);
                     for mission in &auto.missions {
                         write_mfc_mission(&mut writer, mission, &mut archive);
                     }
@@ -72,7 +73,7 @@ impl LegacySaveV62 {
             }
         }
         for nation in self.minor_nations.values() {
-            write_minor(&mut writer, nation);
+            nation.write(&mut writer);
         }
         write_help(&mut writer, &self.help);
         writer.into_bytes()
@@ -91,38 +92,17 @@ fn write_game_setup(writer: &mut LegacyWriter, setup: &LegacyGameSetup) {
     writer.write_le_i16(setup.scenario_map_index_plus_one);
 }
 
-fn write_trade_market(writer: &mut LegacyWriter, market: &LegacyTradeMarketState) {
-    for row in &market.rows {
-        writer.write_le_i16(row.previous_price);
-        writer.write_le_i16(row.price);
-        writer.write_le_i16(row.request_count);
-        writer.write_le_i16(row.offer_count);
-        writer.write_f64_le(row.adjusted_offer_count);
-        writer.write_le_i16(row.amount_offered);
-        writer.write_le_i16(row.base_price);
-        write_be_short_array(writer, &row.current_offer_by_nation);
-        write_be_short_array(writer, &row.accumulated_offer_by_nation);
-        write_be_short_array(writer, &row.maximum_offer_by_nation);
-    }
-    for history in &market.history {
-        write_fixed_record_list(writer, history);
-    }
-}
-
-fn write_diplomacy_state(writer: &mut LegacyWriter, diplomacy: &LegacyDiplomacyState) {
-    write_be_short_array(writer, &diplomacy.relation_standing_scores);
-    write_be_short_array(writer, &diplomacy.relation_propagation_matrix);
-    write_be_short_array(writer, &diplomacy.relation_turn_stamp_matrix);
-    write_be_short_array(writer, &diplomacy.relation_code_matrix);
-    for value in diplomacy.pending_policy_code_matrix {
-        writer.write_i8(value);
-    }
-    writer.write_le_i16(diplomacy.last_diplomatic_effort_turn);
-    write_be_short_array(writer, &diplomacy.relation_side_effect_matrix);
-    write_be_short_array(writer, &diplomacy.congress_leadership);
-    write_be_short_array(writer, &diplomacy.congress_support);
-    write_be_short_array(writer, &diplomacy.special_relation_source_slots);
-    write_be_short_array(writer, &diplomacy.special_relation_target_slots);
+fn write_trade_market_row(writer: &mut LegacyWriter, row: &TradeMarketRow) {
+    writer.write_le_i16(row.previous_price as i16);
+    writer.write_le_i16(row.price as i16);
+    writer.write_le_i16(row.request_count as i16);
+    writer.write_le_i16(row.offer_count as i16);
+    writer.write_f64_le(row.adjusted_offer_count);
+    writer.write_le_i16(row.amount_offered as i16);
+    writer.write_le_i16(row.base_price as i16);
+    write_be_short_array(writer, row.current_offer_by_nation.as_array());
+    write_be_short_array(writer, row.accumulated_offer_by_nation.as_array());
+    write_be_short_array(writer, row.maximum_offer_by_nation.as_array());
 }
 
 fn write_technology_state(writer: &mut LegacyWriter, technology: &LegacyTechnologyState) {
@@ -245,99 +225,13 @@ fn write_province(writer: &mut LegacyWriter, province: &LegacyProvince) {
     writer.write_mfc_string(&province.name);
 }
 
-fn write_ocean(writer: &mut LegacyWriter, ocean: &LegacyOceanState) {
-    writer.write_le_u16(ocean.zones.len() as u16);
-    for zone in &ocean.zones {
-        write_zone(writer, zone);
-    }
-    writer.write_le_u16(ocean.port_zones.len() as u16);
-    for port in &ocean.port_zones {
-        write_zone(writer, &port.zone);
-        writer.write_le_i16(port.port_tile_index);
-    }
-    writer.write_le_u16(ocean.route_segments.len() as u16);
-    for segment in &ocean.route_segments {
-        for value in segment {
-            writer.write_le_i32(*value);
-        }
-    }
-}
-
-fn write_zone(writer: &mut LegacyWriter, zone: &LegacyZone) {
-    writer.write_mfc_string(&zone.display_name);
-    writer.write_le_i16(zone.status_code);
-    writer.write_le_i32(zone.tile_or_terrain_id);
-    writer.write_le_i16(zone.seed_nation_id);
-    writer.write_le_i16(zone.active_tile_index);
-    writer.write_le_i16(zone.context_ordinal);
-}
-
-pub(super) fn write_navy(writer: &mut LegacyWriter, navy: &LegacyNavyState) {
-    writer.write_le_u16(navy.ships.len() as u16);
-    for ship in navy.ships.iter().rev() {
-        writer.write_le_i16(ship.ship_type);
-        writer.write_le_i32(ship.aggression);
-        writer.write_le_i16(ship.nation);
-        writer.write_mfc_string(&ship.name);
-        writer.write_le_i16(ship.strength);
-        writer.write_le_i32(ship.selection);
-        writer.write_le_i16(ship.experience);
-        writer.write_le_i16(ship.zone_ordinal);
-    }
-    writer.write_le_u16(navy.admirals.len() as u16);
-    for admiral in &navy.admirals {
-        writer.write_le_i16(admiral.nation);
-        writer.write_mfc_string(&admiral.name);
-        writer.write_le_i16(admiral.experience);
-        writer.write_le_i16(admiral.ship_index);
-    }
-    writer.write_le_u16(navy.task_forces.len() as u16);
-    for force in &navy.task_forces {
-        writer.write_le_i32(force.aggression);
-        writer.write_le_i32(force.order);
-        writer.write_le_i16(force.target_ordinal);
-        writer.write_le_i16(force.location_ordinal);
-        writer.write_le_i16(force.nation);
-        writer.write_u8(force.defeated);
-        writer.write_le_i16(force.ingot_tile);
-        writer.write_le_u16(force.ships.len() as u16);
-        for pair in &force.ships {
-            writer.write_le_i16(pair[0]);
-            writer.write_le_i16(pair[1]);
-        }
-    }
-}
-
-fn write_army_reports(writer: &mut LegacyWriter, reports: &[LegacyBattleReport]) {
-    writer.write_le_u16(reports.len() as u16);
-    for report in reports {
-        writer.write_u8(report.participant_index);
-        writer.write_u8(report.displayed_participant);
-        writer.write_le_i32(report.kind);
-        writer.write_le_i16(report.node_id);
-        for side in &report.sides {
-            writer.write_u8(side.nation);
-            writer.write_fixed_text(&side.name, 0x20);
-            writer.write_fixed_text(&side.overlay, 0xff);
-            writer.write_le_u16(side.children.len() as u16);
-            for child in &side.children {
-                writer.write_le_i16(child.resource_type);
-                writer.write_le_i16(child.stock_or_required);
-                writer.write_fixed_text(&child.name, 0x20);
-                writer.write_le_i16(child.strength_bucket);
-                writer.write_le_u32(child.detail_identity);
-            }
-        }
-    }
-}
-
 fn write_great_power(writer: &mut LegacyWriter, power: &LegacyGreatPowerState) {
-    write_country_base(writer, &power.country);
-    write_great_power_prefix(
-        writer,
-        &power.prefix,
-        minister_presence_mask(&power.ministers, power.city.is_some()),
-    );
+    power.country.write(writer);
+    power.prefix.write(writer);
+    writer.write_u8(minister_presence_mask(
+        &power.ministers,
+        power.city.is_some(),
+    ));
     write_great_power_ministers(writer, &power.ministers);
     if let Some(city) = &power.city {
         write_city(writer, city);
@@ -362,79 +256,6 @@ fn minister_presence_mask(ministers: &LegacyGreatPowerMinisters, has_city: bool)
     mask
 }
 
-fn write_country_base(writer: &mut LegacyWriter, country: &LegacyCountryBase) {
-    writer.write_mfc_string(&country.identity);
-    writer.write_mfc_string(&country.alternate_identity);
-    writer.write_le_i16(country.nation_slot);
-    writer.write_le_i16(country.encoded_country_status);
-    write_be_short_array(writer, &country.unit_name_ordinal_by_type);
-    writer.write_le_i16(country.unit_name_counter);
-    writer.write_le_i32(country.treasury);
-    writer.write_le_i32(country.home_tile);
-    writer.write_le_i32(country.overlay_anchor_tile);
-    write_be_short_array(writer, &country.need_level_by_nation);
-    writer.write_le_u32(country.military_units.len() as u32);
-    for unit in &country.military_units {
-        write_military_unit(writer, unit);
-    }
-    writer.write_le_u32(country.owned_regions.len() as u32);
-    for region in &country.owned_regions {
-        writer.write_le_i32(*region);
-    }
-}
-
-fn write_military_unit(writer: &mut LegacyWriter, unit: &LegacyMilitaryUnit) {
-    writer.write_le_i16(unit.unit_type);
-    writer.write_le_i16(unit.stationed_province);
-    writer.write_le_i16(unit.order_target);
-    writer.write_le_i16(unit.owner_nation);
-    writer.write_le_i16(unit.roster_id);
-    writer.write_u8(unit.registered);
-    writer.write_le_i32(unit.order);
-    writer.write_le_i32(unit.persistent_id);
-    writer.write_mfc_string(&unit.name);
-    write_be_short_array(writer, &unit.order_target_tiles);
-    write_be_short_array(writer, &unit.order_target_mirrors);
-    writer.write_le_i16(unit.strength);
-    writer.write_le_i16(unit.era);
-    writer.write_le_i16(unit.experience);
-    writer.write_le_i16(unit.battle_flags);
-}
-
-fn write_great_power_prefix(writer: &mut LegacyWriter, prefix: &LegacyGreatPowerPrefix, mask: u8) {
-    writer.write_u8(prefix.diplomacy_eligible);
-    write_le_short_array(writer, &prefix.capacities);
-    writer.write_le_i32(prefix.grant_total_cost);
-    writer.write_le_i16(prefix.unfilled_trade_offer_count);
-    write_be_short_array(writer, &prefix.diplomacy_policy_by_nation);
-    write_be_short_array(writer, &prefix.diplomacy_grant_by_nation);
-    write_be_short_array(writer, &prefix.need_current_by_type);
-    write_be_short_array(writer, &prefix.need_target_by_type);
-    write_be_short_array(writer, &prefix.relation_delta_current);
-    write_be_short_array(writer, &prefix.purchased_items_by_resource);
-    write_be_short_array(writer, &prefix.item_potentials);
-    write_be_short_array(writer, &prefix.unfilled_trade_turns_by_resource);
-    write_be_short_array(writer, &prefix.transported_items_by_resource);
-    write_be_short_array(writer, &prefix.remembered_trade_offers_by_resource);
-    writer.write_le_i32(prefix.budget_pool_base);
-    writer.write_le_i32(prefix.budget_pool_delta);
-    for row in &prefix.aid_allocation_by_minor_nation {
-        for value in row {
-            writer.write_be_i32(*value);
-        }
-    }
-    for status in prefix.pending_action_status {
-        writer.write_i8(status);
-    }
-    write_be_short_array(writer, &prefix.pending_action_payload_by_action);
-    write_fixed_record_list(writer, &prefix.turn_event_queue);
-    write_fixed_record_list(writer, &prefix.proposal_queue);
-    for list in &prefix.diplomacy_tracked_slots {
-        write_fixed_record_list(writer, list);
-    }
-    writer.write_u8(mask);
-}
-
 fn write_great_power_ministers(writer: &mut LegacyWriter, ministers: &LegacyGreatPowerMinisters) {
     if let Some(foreign) = &ministers.foreign {
         writer.write_le_i16(foreign.skill_index);
@@ -449,58 +270,15 @@ fn write_great_power_ministers(writer: &mut LegacyWriter, ministers: &LegacyGrea
         }
     }
     if let Some(interior) = &ministers.interior {
-        writer.write_le_i16(interior.skill_index);
-        write_le_short_array(writer, &interior.scalar_prefix);
-        write_be_short_array(writer, &interior.trailing_table);
-        write_le_short_array(writer, &interior.order_scalars);
-        write_be_short_array(writer, &interior.order_metrics);
-        writer.write_le_i16(interior.deferred_labor_shortfall);
-        write_be_short_array(writer, &interior.order_short_table);
-        for table in &interior.order_type_tables {
-            write_be_short_array(writer, table);
-        }
-        writer.write_le_i16(interior.temporarily_reserved_ship_arms);
-        for list in &interior.integer_lists {
-            writer.write_le_u32(list.len() as u32);
-            for value in list {
-                writer.write_le_i32(*value);
-            }
-        }
-        write_be_short_array(writer, &interior.civilian_order_demand_by_resource);
+        interior.write(writer);
     }
     if let Some(defense) = &ministers.defense {
-        writer.write_le_i16(defense.skill_index);
-        write_le_short_array(writer, &defense.scalar_fields);
-        write_be_short_array(writer, &defense.recruit_order_count_by_type);
-        write_be_short_array(writer, &defense.order_weight_by_type);
-        write_le_short_array(writer, &defense.thresholds);
+        defense.write(writer);
     }
 }
 
 fn write_city(writer: &mut LegacyWriter, city: &LegacyCityState) {
-    writer.write_u8(city.power_plant_upgrade_queued);
-    writer.write_u8(city.low_production);
-    writer.write_u8(city.low_stock);
-    writer.write_bytes(&city.production_flags);
-    writer.write_le_i16(city.food_substitution_count);
-    writer.write_le_i16(city.starvation_population_loss);
-    writer.write_le_i16(city.serialized_state);
-    writer.write_le_i16(city.phase_counter);
-    writer.write_le_i16(city.power_available);
-    write_be_short_array(writer, &city.military_recruit_count_by_kind);
-    write_be_short_array(writer, &city.civilian_recruit_count_by_kind);
-    write_be_short_array(writer, &city.order_count_by_type);
-    write_be_short_array(writer, &city.stockpile);
-    write_be_short_array(writer, &city.production_orders);
-    write_be_short_array(writer, &city.production_accum);
-    write_be_short_array(writer, &city.unmet_resource_retries);
-    write_be_short_array(writer, &city.reserved_by_type);
-    write_be_short_array(writer, &city.production_current);
-    write_be_short_array(writer, &city.production_progress);
-    write_be_short_array(writer, &city.consumed_production_input_by_type);
-    writer.write_le_i32(city.rolling_item_production_score);
-    write_population(writer, &city.population);
-    write_city_orders(writer, &city.orders);
+    city.production.write(writer);
     write_city_tasks(writer, &city.tasks);
     write_city_transport_requests(writer, &city.transport_requests);
 }
@@ -532,98 +310,9 @@ pub(super) fn write_city_transport_requests(
     }
 }
 
-fn write_population(writer: &mut LegacyWriter, population: &LegacyPopulationState) {
-    writer.write_le_i16(population.count);
-    writer.write_le_i16(population.strength);
-    writer.write_le_i16(population.extra);
-    writer.write_le_i16(population.phase_value);
-    write_le_short_array(writer, &population.predicted_need_by_resource);
-    writer.write_le_u32(population.count_float_bits);
-    write_le_short_array(writer, &population.baseline_labor);
-    write_le_short_array(writer, &population.production_labor);
-    write_le_short_array(writer, &population.pending_labor_delta);
-}
-
-fn write_city_orders(writer: &mut LegacyWriter, orders: &LegacyCityOrders) {
-    write_production_order(writer, &orders.food_processing);
-    for order in &orders.items {
-        write_item_order(writer, order);
-    }
-    for order in &orders.training {
-        write_production_order(writer, order);
-    }
-    for order in &orders.military_recruitment {
-        write_unit_order(writer, order);
-    }
-    for order in &orders.civilian_recruitment {
-        write_unit_order(writer, order);
-    }
-    for order in &orders.ships {
-        write_production_order(writer, order);
-    }
-    write_item_order(writer, &orders.transport_capacity);
-    write_production_order(writer, &orders.power_plant.order);
-    writer.write_le_i16(orders.power_plant.desired_quantity);
-    for order in &orders.expansions {
-        write_item_order(writer, order);
-    }
-    write_production_order(writer, &orders.population_growth);
-}
-
-fn write_production_order(writer: &mut LegacyWriter, order: &LegacyProductionOrder) {
-    writer.write_le_i16(order.quantity);
-    writer.write_le_i16(order.quantity);
-    writer.write_le_i16(order.limiting_constraint);
-    writer.write_le_i16(order.resource_type_index);
-    write_le_short_array(writer, &order.tracking_slots);
-    writer.write_le_i32(order.accumulated_value);
-}
-
-fn write_item_order(writer: &mut LegacyWriter, order: &LegacyItemOrder) {
-    write_production_order(writer, &order.order);
-    writer.write_le_i16(order.requested_quantity);
-    writer.write_le_i16(order.primary_input_resource_id);
-    writer.write_le_i16(order.secondary_input_resource_id);
-    writer.write_le_i16(order.production_slot);
-}
-
-fn write_unit_order(writer: &mut LegacyWriter, order: &LegacyUnitOrder) {
-    write_production_order(writer, &order.order);
-    writer.write_le_i16(order.primary_input_resource_id);
-    writer.write_le_i16(order.secondary_input_resource_id);
-    writer.write_le_i16(order.primary_input_per_unit);
-    writer.write_le_i16(order.secondary_input_per_unit);
-    writer.write_le_i16(order.cash_cost_per_unit);
-    writer.write_le_i16(order.workforce_mode);
-    writer.write_u8(order.specialist_mode);
-}
-
 fn write_great_power_post_city(writer: &mut LegacyWriter, post: &LegacyGreatPowerPostCity) {
-    writer.write_le_u32(post.towns.len() as u32);
-    for town in &post.towns {
-        writer.write_bytes(&super::town_name::encode(&town.name));
-        writer.write_le_i16(town.tile_index);
-        write_le_short_array(writer, &town.opaque_fields);
-        writer.write_le_i16(town.created_turn);
-        writer.write_le_i16(town.owner_nation);
-        write_be_short_array(writer, &town.resource_yield_by_type);
-        writer.write_u8(town.transport_linked);
-        writer.write_u8(town.enabled);
-        writer.write_u8(town.has_adjacent_city);
-        writer.write_u8(town.active);
-    }
-    writer.write_le_u32(post.civilian_units.len() as u32);
-    for unit in &post.civilian_units {
-        writer.write_le_i16(unit.unit_type);
-        writer.write_le_i16(unit.tile_index);
-        writer.write_le_i16(unit.order_target);
-        writer.write_le_i16(unit.owner_nation);
-        writer.write_le_i16(unit.roster_id);
-        writer.write_u8(unit.registered);
-        writer.write_le_i32(unit.order);
-        writer.write_le_i32(unit.persistent_id);
-        writer.write_le_i16(unit.remaining_turns);
-    }
+    <Vec<_> as Field>::write(&post.towns, writer);
+    <Vec<_> as Field>::write(&post.civilian_units, writer);
     writer.write_bytes(&post.candidate_nation_flags);
     writer.write_le_i32(post.diplomacy_budget_base);
     writer.write_i8(post.escalation_counter);
@@ -638,41 +327,10 @@ fn write_great_power_post_city(writer: &mut LegacyWriter, post: &LegacyGreatPowe
     writer.write_le_i32(post.military_expenses);
 }
 
-fn write_auto_great_power_prefix(
-    writer: &mut LegacyWriter,
-    prefix: &LegacyAutoGreatPowerPrefix,
-    mission_count: u32,
-) {
-    write_be_short_array(writer, &prefix.action_metric_by_quarter);
-    writer.write_bytes(&prefix.map_node_state_flags);
-    writer.write_bytes(&prefix.port_zone_state_flags);
-    writer.write_le_u32(mission_count);
-}
-
-fn write_minor(writer: &mut LegacyWriter, nation: &LegacyMinorState) {
-    write_country_base(writer, &nation.country);
-    write_be_short_array(writer, &nation.need_current_by_type);
-    write_be_short_array(writer, &nation.trade_offers_by_resource);
-    write_be_short_array(writer, &nation.grant_amounts_by_resource);
-    write_le_short_array(writer, &nation.diplomacy_thresholds);
-    write_le_short_array(writer, &nation.diplomacy_policy_fields);
-    write_be_short_array(writer, &nation.diplomacy_save_fields);
-    write_be_short_array(writer, &nation.diplomacy_save_extension);
-}
-
 fn write_help(writer: &mut LegacyWriter, help: &HelpIndex) {
-    write_fixed_record_list(writer, &help.records());
+    help.records().write(writer);
     write_be_short_array(writer, &help.civilian_completion_counters);
     writer.write_le_i16(help.trade_advice_detail_level);
-}
-
-fn write_fixed_record_list(writer: &mut LegacyWriter, list: &LegacyFixedRecordList) {
-    writer.write_le_u16(list.record_size);
-    writer.write_le_u32(list.records.len() as u32);
-    for record in &list.records {
-        assert_eq!(record.len(), usize::from(list.record_size));
-        writer.write_bytes(record);
-    }
 }
 
 fn write_mfc_mission(

@@ -7,7 +7,7 @@ const RIVAL: MajorNationId = MajorNationId::new(2);
 #[test]
 fn visits_accumulate_once_and_suppress_only_their_own_warnings() {
     use ManagementScreen::*;
-    let mut game = game_state();
+    let mut game = crate::test_support::game_with_home_provinces();
     for (screen, expected) in [
         (Diplomacy, 1),
         (City, 17),

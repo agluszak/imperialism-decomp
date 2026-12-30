@@ -114,6 +114,20 @@ pub(crate) fn major_nation() -> MajorNation {
     }
 }
 
+/// Provide the home regions needed to compute the map's serialized overlay anchors.
+pub(crate) fn game_with_home_provinces() -> GameState {
+    let mut game = game_state();
+    for major in MajorNationId::all() {
+        let home = TileId::new(u16::from(major.get()) + 1);
+        let province = ProvinceId::new(u16::from(major.get()));
+        game.nations.major_mut(major).common.home_tile = Some(home);
+        game.map[home].province = Some(province);
+        game.map[home].owner_nation = Some(TileOwnerTag::from_nation(major.nation()));
+        game.map.provinces[province].region_class = Some(1);
+    }
+    game
+}
+
 /// A game state with seven valid major nations and an empty world.
 pub(crate) fn game_state() -> GameState {
     let mut diplomacy_rng = RetailCrtRng::from_state(1);
