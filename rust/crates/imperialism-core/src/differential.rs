@@ -12,7 +12,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub use crate::random_map::{
-    CoarseMap, CoarseMapAttempt, CoarseMapGrid, CoarseMapTrace, trace_coarse_random_map,
+    CoarseMapAttempt, CoarseMapGrid, CoarseMapTrace, trace_coarse_random_map,
 };
 pub use crate::random_map_terrain::{
     RandomMapTerrainAttemptTrace, RandomMapTerrainStageTrace, RandomMapTerrainTrace,

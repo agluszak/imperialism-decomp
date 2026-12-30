@@ -1,4 +1,4 @@
-//! AutoGreatPower `SelectAndQueueAdvisoryMapMissionsCase16` and its scorer.
+//! AutoGreatPower map missions, including `SelectAndQueueAdvisoryMapMissionsCase16` and its scorer.
 
 use crate::*;
 
@@ -26,27 +26,6 @@ pub(crate) const MISSION_SCORE_DIVISOR: f32 = 5000.0;
 const PORT_FRIENDLY_MULTIPLIER: f32 = 1.5;
 const PORT_FOREIGN_MULTIPLIER: f32 = 1.25;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum AdvisoryMissionKind {
-    Attack,
-    Amass,
-    Invade,
-    Defend,
-    Blockade,
-}
-
-impl AdvisoryMissionKind {
-    fn threshold(self, row: &[f32; 6]) -> f32 {
-        match self {
-            Self::Attack => row[0],
-            Self::Amass => row[1],
-            Self::Invade => row[2],
-            Self::Defend => row[3],
-            Self::Blockade => row[4],
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 struct AdvisoryCandidate {
     score: f32,
@@ -54,33 +33,28 @@ struct AdvisoryCandidate {
 }
 
 #[derive(Clone, Copy)]
+enum ProvinceRoute {
+    Direct,
+    SecondDegree,
+    Overseas(OceanZoneId),
+}
+
+#[derive(Clone, Copy)]
 enum AdvisoryRoute {
-    Direct(ProvinceId),
-    Via {
-        target: ProvinceId,
-        link: ProvinceId,
-    },
-    Sea {
-        zone: OceanZoneId,
-        target: Option<ProvinceId>,
-    },
+    Attack(ProvinceId),
+    Invade(ProvinceId, OceanZoneId),
+    Blockade(OceanZoneId),
+    DefendZone(OceanZoneId),
 }
 
 impl AdvisoryRoute {
-    fn mission_kind(self, zones: &[ZoneKind]) -> AdvisoryMissionKind {
+    fn threshold(self, row: &[f32; 6]) -> f32 {
         match self {
-            Self::Direct(_) => AdvisoryMissionKind::Attack,
-            Self::Via { .. } => AdvisoryMissionKind::Amass,
-            Self::Sea {
-                target: Some(_), ..
-            } => AdvisoryMissionKind::Invade,
-            Self::Sea { zone, target: None } => {
-                if matches!(zones[usize::from(zone.get())], ZoneKind::PortZone(_)) {
-                    AdvisoryMissionKind::Blockade
-                } else {
-                    AdvisoryMissionKind::Invade
-                }
-            }
+            Self::Attack(_) => row[0],
+            // Retail scores a sea candidate as an invasion before resolving
+            // an untargeted zone into a control or escort mission.
+            Self::Invade(..) | Self::DefendZone(_) => row[2],
+            Self::Blockade(_) => row[4],
         }
     }
 }
@@ -112,39 +86,27 @@ impl GameState {
             if self.province_target(nation, province) != Some(AiTargetState::Candidate) {
                 continue;
             }
-            let candidate = if self.has_direct_or_colony_link(province, nation.nation()) {
-                let score = self.advisory_direct_score(nation, province);
-                if best_direct.is_none_or(|(best_score, _)| score > best_score) {
-                    best_direct = Some((score, province));
+            let (zone, route) = match self.province_route(nation, province) {
+                Some(ProvinceRoute::Direct) => (None, AdvisoryRoute::Attack(province)),
+                Some(ProvinceRoute::Overseas(zone)) => {
+                    (Some(zone), AdvisoryRoute::Invade(province, zone))
                 }
-                Some(AdvisoryCandidate {
-                    score,
-                    route: AdvisoryRoute::Direct(province),
-                })
-            } else if let Some(link) = self.first_second_degree_link(province, nation.nation()) {
-                Some(AdvisoryCandidate {
-                    score: self.advisory_via_score(nation, province, link),
-                    route: AdvisoryRoute::Via {
-                        target: province,
-                        link,
-                    },
-                })
-            } else if let Some(zone) = self.newest_context_containing_province(province) {
-                Some(AdvisoryCandidate {
-                    score: self.advisory_overseas_score(nation, province),
-                    route: AdvisoryRoute::Sea {
-                        zone,
-                        target: Some(province),
-                    },
-                })
-            } else {
-                self.set_province_target(nation, province, AiTargetState::Unmarked);
-                None
+                // CollectSecondaryLinks requires our own province. A friendly
+                // link would already be direct, so ScoreProvinceByMode's
+                // different-owner check always gives this route zero. Keep
+                // its candidate flag and skip the overseas fallback.
+                Some(ProvinceRoute::SecondDegree) => continue,
+                None => {
+                    self.set_province_target(nation, province, AiTargetState::Unmarked);
+                    continue;
+                }
             };
-            if let Some(candidate) = candidate
-                && candidate.score > best.map_or(0.0, |best| best.score)
-            {
-                best = Some(candidate);
+            let score = self.advisory_province_score(nation, province, zone);
+            if zone.is_none() && best_direct.is_none_or(|(best_score, _)| score > best_score) {
+                best_direct = Some((score, province));
+            }
+            if score > best.map_or(0.0, |best| best.score) {
+                best = Some(AdvisoryCandidate { score, route });
             }
         }
 
@@ -155,63 +117,29 @@ impl GameState {
             let zone = OceanZoneId::new(ordinal as u16);
             let score = self.map_action_context_score(nation, zone);
             if score > best.map_or(0.0, |best| best.score) {
-                best = Some(AdvisoryCandidate {
-                    score,
-                    route: AdvisoryRoute::Sea { zone, target: None },
-                });
+                let route = match self.ocean.zones[ordinal] {
+                    ZoneKind::PortZone(_) => AdvisoryRoute::Blockade(zone),
+                    ZoneKind::Zone(_) => AdvisoryRoute::DefendZone(zone),
+                };
+                best = Some(AdvisoryCandidate { score, route });
             }
         }
 
-        let mut queue_secondary = false;
         if let Some(best) = best {
-            let kind = best.route.mission_kind(&self.ocean.zones);
             let skill = self.nations.majors[&nation]
                 .economy
                 .defense_minister_skill_index;
             let skill = usize::try_from(skill).expect("defense minister skill is a table row");
-            let accept = kind.threshold(&TIER_THRESHOLDS[skill]) < best.score;
-            if !accept && self.nation_has_war_relation(nation.nation()) {
-                let has_attack_mission = self
+            if best.route.threshold(&TIER_THRESHOLDS[skill]) < best.score {
+                self.queue_advisory_mission(nation, best.route);
+            } else if let Some((_, region)) = best_direct
+                && self.nation_has_war_relation(nation.nation())
+                && !self
                     .missions
                     .values()
-                    .any(|mission| mission.nation == nation.nation() && mission.marker & 1 != 0);
-                if !has_attack_mission {
-                    queue_secondary = true;
-                }
-            }
-            if accept {
-                match best.route {
-                    AdvisoryRoute::Sea { zone, target: None } => {
-                        self.create_advisory_mission(nation, kind, None, Some(zone), None);
-                    }
-                    AdvisoryRoute::Sea {
-                        zone,
-                        target: Some(region),
-                    } => {
-                        self.create_advisory_mission(
-                            nation,
-                            AdvisoryMissionKind::Invade,
-                            None,
-                            Some(zone),
-                            Some(region),
-                        );
-                    }
-                    AdvisoryRoute::Via { target, link } => {
-                        self.create_advisory_mission(nation, kind, Some(link), None, Some(target));
-                    }
-                    AdvisoryRoute::Direct(region) => {
-                        self.create_advisory_mission(nation, kind, Some(region), None, None);
-                    }
-                }
-            }
-            if queue_secondary && let Some((_, region)) = best_direct {
-                self.create_advisory_mission(
-                    nation,
-                    AdvisoryMissionKind::Attack,
-                    Some(region),
-                    None,
-                    None,
-                );
+                    .any(|mission| mission.nation == nation.nation() && mission.marker & 1 != 0)
+            {
+                self.queue_advisory_mission(nation, AdvisoryRoute::Attack(region));
             }
         }
 
@@ -241,13 +169,7 @@ impl GameState {
                     continue;
                 }
                 self.set_zone_target(nation, ordinal, AiTargetState::Candidate);
-                self.create_advisory_mission(
-                    nation,
-                    AdvisoryMissionKind::Defend,
-                    None,
-                    Some(zone),
-                    None,
-                );
+                self.queue_advisory_mission(nation, AdvisoryRoute::DefendZone(zone));
             }
         }
     }
@@ -337,17 +259,11 @@ impl GameState {
                     continue;
                 }
                 let mut score = self.diplomacy.standings[nation.nation()][owner];
-                let link_bonus = if self.has_direct_or_colony_link(rec, nation.nation()) {
-                    0
-                } else if self
-                    .first_second_degree_link(rec, nation.nation())
-                    .is_some()
-                {
-                    0x14
-                } else if self.newest_context_containing_province(rec).is_some() {
-                    0x28
-                } else {
-                    continue;
+                let link_bonus = match self.province_route(nation, rec) {
+                    Some(ProvinceRoute::Direct) => 0,
+                    Some(ProvinceRoute::SecondDegree) => 0x14,
+                    Some(ProvinceRoute::Overseas(_)) => 0x28,
+                    None => continue,
                 };
                 score = score.wrapping_add(link_bonus);
                 if MajorNationId::from_nation(owner).is_some() && self.event_eligible(owner) {
@@ -369,70 +285,146 @@ impl GameState {
         if self.province_target(nation, province) != Some(AiTargetState::Unmarked) {
             return;
         }
-        let mark = if self.node_link_unavailable(province, nation.nation()) {
-            AiTargetState::Unmarked
-        } else {
-            AiTargetState::Candidate
-        };
-        self.set_province_target(nation, province, mark);
+        if self.province_mission_node_available(province, nation) {
+            self.set_province_target(nation, province, AiTargetState::Candidate);
+        }
     }
 
-    fn create_advisory_mission(
-        &mut self,
-        nation: MajorNationId,
-        kind: AdvisoryMissionKind,
-        map_node: Option<ProvinceId>,
-        zone: Option<OceanZoneId>,
-        related: Option<ProvinceId>,
-    ) {
-        if let Some(province) = map_node
-            && self.province_target(nation, province) != Some(AiTargetState::Candidate)
-        {
-            return;
-        }
-        if zone.is_some()
-            && related.is_none()
-            && let Some(ordinal) = zone.map(|zone| usize::from(zone.get()))
-            && self.zone_target(nation, ordinal) != Some(AiTargetState::Candidate)
-        {
-            return;
-        }
-
-        let mut kind = kind;
-        if zone.is_some()
-            && map_node.is_none()
-            && related.is_none()
-            && !matches!(kind, AdvisoryMissionKind::Blockade)
-        {
-            kind = AdvisoryMissionKind::Defend;
-        }
-
-        let Some(data) = self.factory_mission_data(nation, kind, map_node, zone, related) else {
-            return;
-        };
-        let path_nation = match &data {
-            MissionData::AttackProvince(attack) | MissionData::Invade { attack, .. } => {
-                self.map.provinces[attack.target_province].owner()
+    /// `QueueMapActionMissionsForPortZoneCandidates`. Mission IDs follow
+    /// ascending nation order, even though setup places capitals in reverse.
+    pub(crate) fn queue_initial_map_missions(&mut self) {
+        for nation in MajorNationId::all() {
+            let major = self.nations.major(nation);
+            if !major.is_auto() || major.common.home_tile.is_none() {
+                continue;
             }
-            _ => None,
+            for province in major.common.owned_regions().to_vec() {
+                self.queue_province_defense(nation, province);
+            }
+            let Some(port) = self.first_port_zone_for_nation(nation.nation()) else {
+                continue;
+            };
+            // Only the link present when this port was created counts. Later
+            // ports can append reverse links and always have larger ordinals.
+            let Some(&neighbor) = self.ocean.zones[usize::from(port.get())]
+                .zone()
+                .primary_neighbors
+                .first()
+                .filter(|other| other.get() < port.get())
+            else {
+                continue;
+            };
+            for zone in [neighbor, port] {
+                self.queue_map_mission(nation, self.zone_defense(nation, zone), 0);
+            }
+            self.queue_map_mission(
+                nation,
+                MissionData::ScatteredShips(empty_navy_mission(None, None)),
+                0.001_f32.to_bits(),
+            );
+        }
+    }
+
+    /// The same availability gate applies at setup and on acquiring a province.
+    pub(crate) fn queue_province_defense(&mut self, nation: MajorNationId, province: ProvinceId) {
+        if !self.is_auto(nation) {
+            return;
+        }
+        if !self.province_mission_node_available(province, nation) {
+            self.set_province_target(nation, province, AiTargetState::Unmarked);
+            return;
+        }
+        let data = MissionData::DefendProvince {
+            province,
+            army: empty_army(),
         };
-        let marker = match &data {
-            MissionData::AttackProvince(_) => 1,
-            MissionData::Invade { .. } => 3,
-            _ => 0,
+        self.queue_map_mission(nation, data, 0);
+    }
+
+    fn zone_defense(&self, nation: MajorNationId, zone: OceanZoneId) -> MissionData {
+        if Some(zone) == self.first_port_zone_for_nation(nation.nation()) {
+            MissionData::Escort(empty_navy_mission(Some(zone), Some(zone)))
+        } else {
+            MissionData::ControlSeaZone(empty_navy_mission(Some(zone), None))
+        }
+    }
+
+    fn queue_advisory_mission(&mut self, nation: MajorNationId, route: AdvisoryRoute) {
+        use AdvisoryRoute::*;
+        let data = match route {
+            Invade(target, zone) => MissionData::Invade {
+                attack: attack_mission(target),
+                beachhead: Some(empty_navy_mission(Some(zone), None)),
+            },
+            Attack(target)
+                if self.province_target(nation, target) == Some(AiTargetState::Candidate) =>
+            {
+                MissionData::AttackProvince(attack_mission(target))
+            }
+            Blockade(port)
+                if self.zone_target(nation, usize::from(port.get()))
+                    == Some(AiTargetState::Candidate) =>
+            {
+                let target = self.ocean.zones[usize::from(port.get())]
+                    .zone()
+                    .primary_neighbors
+                    .first()
+                    .copied();
+                MissionData::BlockadePort {
+                    navy: empty_navy_mission(target, None),
+                    port_zone: port,
+                }
+            }
+            DefendZone(zone)
+                if self.zone_target(nation, usize::from(zone.get()))
+                    == Some(AiTargetState::Candidate) =>
+            {
+                self.zone_defense(nation, zone)
+            }
+            _ => return,
         };
         let importance_bits = match &data {
-            MissionData::ControlSeaZone(_) | MissionData::BlockadePort { .. } => {
-                let scored_zone = match &data {
-                    MissionData::BlockadePort { navy, .. } => navy.target_zone,
-                    _ => zone,
-                };
-                scored_zone
-                    .map(|scored| self.control_sea_zone_importance_bits(nation, scored))
-                    .unwrap_or(0)
-            }
+            MissionData::ControlSeaZone(navy) | MissionData::BlockadePort { navy, .. } => navy
+                .target_zone
+                .map(|zone| self.control_sea_zone_importance_bits(nation, zone))
+                .unwrap_or(0),
             _ => 0,
         };
+        self.queue_map_mission(nation, data, importance_bits);
+    }
+
+    fn queue_map_mission(
+        &mut self,
+        nation: MajorNationId,
+        data: MissionData,
+        importance_bits: u32,
+    ) {
+        let queued = AiTargetState::MissionQueued;
+        let mut path_nation = None;
+        let mut marker = 0;
+        match &data {
+            MissionData::AttackProvince(attack) | MissionData::Invade { attack, .. } => {
+                path_nation = self.map.provinces[attack.target_province].owner();
+                marker = if matches!(data, MissionData::Invade { .. }) {
+                    3
+                } else {
+                    1
+                };
+                self.set_province_target(nation, attack.target_province, queued);
+            }
+            MissionData::DefendProvince { province, .. } => {
+                self.set_province_target(nation, *province, queued)
+            }
+            MissionData::ControlSeaZone(navy) | MissionData::Escort(navy) => {
+                if let Some(zone) = navy.target_zone {
+                    self.set_zone_target(nation, usize::from(zone.get()), queued);
+                }
+            }
+            MissionData::BlockadePort { port_zone, .. } => {
+                self.set_zone_target(nation, usize::from(port_zone.get()), queued)
+            }
+            MissionData::ScatteredShips(_) | MissionData::Beachhead(_) => {}
+        }
         let id = self.object_ids.mission();
         self.insert_mission(
             id,
@@ -446,136 +438,43 @@ impl GameState {
                 marker,
             },
         );
-        if let Some(province) = map_node {
-            self.set_province_target(nation, province, AiTargetState::MissionQueued);
-        }
-        if let Some(zone) = zone
-            && related.is_none()
-        {
-            self.set_zone_target(
-                nation,
-                usize::from(zone.get()),
-                AiTargetState::MissionQueued,
-            );
-        }
-        if let Some(province) = related {
-            self.set_province_target(nation, province, AiTargetState::MissionQueued);
-        }
     }
 
-    fn factory_mission_data(
-        &self,
-        nation: MajorNationId,
-        kind: AdvisoryMissionKind,
-        map_node: Option<ProvinceId>,
-        zone: Option<OceanZoneId>,
-        related: Option<ProvinceId>,
-    ) -> Option<MissionData> {
-        match kind {
-            AdvisoryMissionKind::Attack => Some(if zone.is_none() {
-                MissionData::AttackProvince(attack_mission(map_node?, None))
-            } else {
-                MissionData::ControlSeaZone(empty_navy_mission(zone, None))
-            }),
-            AdvisoryMissionKind::Amass => Some(MissionData::AttackProvince(attack_mission(
-                map_node?, related,
-            ))),
-            AdvisoryMissionKind::Invade => {
-                if let Some(target) = related {
-                    Some(MissionData::Invade {
-                        attack: attack_mission(target, None),
-                        beachhead: Some(empty_navy_mission(zone, None)),
-                    })
-                } else {
-                    Some(MissionData::ControlSeaZone(empty_navy_mission(zone, None)))
-                }
-            }
-            AdvisoryMissionKind::Defend => {
-                if zone.is_none() {
-                    Some(MissionData::DefendProvince {
-                        province: map_node?,
-                        army: empty_army(),
-                    })
-                } else if zone == self.first_port_zone_for_nation(nation.nation()) {
-                    Some(MissionData::Escort(empty_navy_mission(zone, zone)))
-                } else {
-                    Some(MissionData::ControlSeaZone(empty_navy_mission(zone, None)))
-                }
-            }
-            AdvisoryMissionKind::Blockade => {
-                let port = zone?;
-                let target = self.ocean.zones[usize::from(port.get())]
-                    .zone()
-                    .primary_neighbors
-                    .first()
-                    .copied();
-                Some(MissionData::BlockadePort {
-                    navy: empty_navy_mission(target, None),
-                    port_zone: port,
-                })
-            }
-        }
-    }
-
-    fn advisory_direct_score(&self, nation: MajorNationId, province: ProvinceId) -> f32 {
-        let Some(owner) = self.map.provinces[province].owner() else {
-            return 0.0;
-        };
-        if MajorNationId::from_nation(owner).is_some() {
-            let f1 = self.army_power_factor(owner);
-            let f3 = self.province_strength_factor(province, owner);
-            let f5 = self.standing_factor(nation, owner);
-            let f6 = self.province_score_factor(nation, province);
-            let score = f6 * f5 * f3 * f1 * f1;
-            return score * score;
-        }
-        let f3 = self.province_strength_factor(province, owner);
-        let f5 = self.standing_factor(nation, owner);
-        let f6 = self.province_score_factor(nation, province);
-        f6 * f5 * f3
-    }
-
-    fn advisory_via_score(
+    fn advisory_province_score(
         &self,
         nation: MajorNationId,
         province: ProvinceId,
-        link: ProvinceId,
+        zone: Option<OceanZoneId>,
     ) -> f32 {
         let Some(owner) = self.map.provinces[province].owner() else {
             return 0.0;
         };
-        if self.map.provinces[link].owner() != Some(owner) {
-            return 0.0;
-        }
-        let f1 = self.army_power_factor(owner);
-        let f3 = self.province_strength_factor(province, owner);
-        let f5 = self.standing_factor(nation, owner);
-        let f6 = self.province_score_factor(nation, province);
-        let f3_link = self.province_strength_factor(link, owner);
-        if MajorNationId::from_nation(owner).is_some() {
-            let score = f3_link * f6 * f5 * f3 * f1;
+        // Keep retail's multiplication order for ties at the scoring threshold.
+        let major = MajorNationId::from_nation(owner).is_some();
+        let strength = self.province_strength_factor(province, owner);
+        let standing = self.standing_factor(nation, owner);
+        let value = self.province_score_factor(nation, province);
+        if let Some(zone) = zone {
+            let score = self.zone_value_factor(zone) * value;
+            let army = self.army_power_factor(owner);
+            if major {
+                score
+                    * self.navy_zone_factor(zone, owner)
+                    * standing
+                    * self.navy_power_factor(owner)
+                    * strength
+                    * army
+            } else {
+                score * standing * strength * army
+            }
+        } else {
+            let score = value * standing * strength;
+            if !major {
+                return score;
+            }
+            let army = self.army_power_factor(owner);
+            let score = score * army * army;
             score * score
-        } else {
-            f3_link * f6 * f5 * f3 * f1
-        }
-    }
-
-    fn advisory_overseas_score(&self, nation: MajorNationId, province: ProvinceId) -> f32 {
-        let Some(owner) = self.map.provinces[province].owner() else {
-            return 0.0;
-        };
-        let zone = self.newest_context_containing_province(province);
-        let f1 = self.army_power_factor(owner);
-        let f3 = self.province_strength_factor(province, owner);
-        let f5 = self.standing_factor(nation, owner);
-        let f6 = self.province_score_factor(nation, province);
-        let f7 = zone.map_or(0.0, |zone| self.zone_value_factor(zone));
-        if MajorNationId::from_nation(owner).is_some() {
-            let f2 = self.navy_power_factor(owner);
-            let f4 = zone.map_or(0.0, |zone| self.navy_zone_factor(zone, owner));
-            f7 * f6 * f4 * f5 * f2 * f3 * f1
-        } else {
-            f7 * f6 * f5 * f3 * f1
         }
     }
 
@@ -834,56 +733,34 @@ impl GameState {
         score
     }
 
-    fn has_direct_or_colony_link(&self, province: ProvinceId, nation: NationId) -> bool {
-        let adjacency = self.map.provinces[province].adjacency();
-        if adjacency
-            .iter()
-            .any(|&neighbor| self.map.provinces[neighbor].owner() == Some(nation))
-        {
-            return true;
-        }
-        if MajorNationId::from_nation(nation).is_none() {
-            return false;
-        }
-        adjacency.iter().any(|&neighbor| {
-            self.map.provinces[neighbor]
-                .owner()
-                .is_some_and(|owner| self.status_of(owner).is_colony_of(nation))
-        })
+    /// `IsNodeTypeLinkUnavailableAndNoActiveMapActionContext` checks the
+    /// nation itself. Colony links are considered later when scoring the route.
+    fn province_mission_node_available(&self, province: ProvinceId, nation: MajorNationId) -> bool {
+        let nation = nation.nation();
+        self.map.has_nation_neighbor(province, nation)
+            || self.map.has_second_degree_link(province, nation)
+            || self.ocean.context_containing_province(province).is_some()
     }
 
-    fn first_second_degree_link(
-        &self,
-        province: ProvinceId,
-        nation: NationId,
-    ) -> Option<ProvinceId> {
-        let mut found = collect_second_degree_links(&self.map, province, nation);
-        if found.is_empty() && MajorNationId::from_nation(nation).is_none() {
-            for minor in MinorNationId::all() {
-                if !self.status_of(minor.nation()).is_colony_of(nation) {
-                    continue;
-                }
-                found = collect_second_degree_links(&self.map, province, minor.nation());
-                if !found.is_empty() {
-                    break;
-                }
-            }
-        }
-        found.first().copied()
-    }
-
-    fn node_link_unavailable(&self, province: ProvinceId, nation: NationId) -> bool {
-        if self.map.provinces[province]
-            .adjacency()
-            .iter()
-            .any(|&neighbor| self.map.provinces[neighbor].owner() == Some(nation))
+    fn province_route(&self, nation: MajorNationId, province: ProvinceId) -> Option<ProvinceRoute> {
+        let nation = nation.nation();
+        if self.map.has_nation_neighbor(province, nation)
+            || self.map.provinces[province]
+                .adjacency()
+                .iter()
+                .any(|&neighbor| {
+                    self.map.provinces[neighbor]
+                        .owner()
+                        .is_some_and(|owner| self.status_of(owner).is_colony_of(nation))
+                })
         {
-            return false;
+            return Some(ProvinceRoute::Direct);
         }
-        if !collect_second_degree_links(&self.map, province, nation).is_empty() {
-            return false;
+        if self.map.has_second_degree_link(province, nation) {
+            return Some(ProvinceRoute::SecondDegree);
         }
-        self.newest_context_containing_province(province).is_none()
+        self.newest_context_containing_province(province)
+            .map(ProvinceRoute::Overseas)
     }
 
     fn newest_context_containing_province(&self, province: ProvinceId) -> Option<OceanZoneId> {
@@ -982,29 +859,6 @@ fn insert_scored<T>(list: &mut Vec<(i16, T)>, candidate: (i16, T), rng: &mut Rng
     list.push(candidate);
 }
 
-fn collect_second_degree_links(
-    map: &MapMgr,
-    province: ProvinceId,
-    nation: NationId,
-) -> Vec<ProvinceId> {
-    let mut found = Vec::new();
-    if map.provinces[province].adjacency().is_empty() {
-        return found;
-    }
-    for &adjacent in map.provinces[province].adjacency() {
-        if map.provinces[adjacent].adjacency().is_empty() {
-            continue;
-        }
-        for _ in map.provinces[adjacent].adjacency() {
-            if map.provinces[province].owner() == Some(nation) {
-                found.push(adjacent);
-                break;
-            }
-        }
-    }
-    found
-}
-
 fn ship_studliness(ship: &ShipState) -> i32 {
     let desc = crate::navy_orders::NAVY_DESCRIPTORS[ship.ship_type];
     let task_force = desc.task_force_weight;
@@ -1025,12 +879,12 @@ fn empty_army() -> ArmyMissionState {
     }
 }
 
-fn attack_mission(target: ProvinceId, amassing: Option<ProvinceId>) -> AttackMissionState {
+fn attack_mission(target: ProvinceId) -> AttackMissionState {
     AttackMissionState {
         army: empty_army(),
         present_province: None,
         target_province: target,
-        amassing_province: amassing,
+        amassing_province: None,
     }
 }
 

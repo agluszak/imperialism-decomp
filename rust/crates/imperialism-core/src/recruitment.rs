@@ -1,11 +1,22 @@
 use crate::{
     CivilianLocation, CivilianUnitKind, CivilianUnitState, Difficulty, GameState, MajorNationId,
-    MilitaryOrderCode, MilitaryUnitKind, MilitaryUnitState, NationId, NavalAggression, OceanZoneId,
-    PendingActionKind, ProducedUnit, ProvinceId, ShipSelection, ShipState, ShipType, TileFlags,
-    TileId, TileOwnerTag,
+    MilitaryOrderCode, MilitaryUnitKind, MilitaryUnitState, MilitaryUnitTable, MinorNationId,
+    NationId, NavalAggression, OceanZoneId, PendingActionKind, ProducedUnit, ProvinceId,
+    ShipSelection, ShipState, ShipType, TileFlags, TileId, TileOwnerTag,
 };
 #[cfg(test)]
 use crate::{CivilianUnitId, MapMgr, MilitaryUnitId, TurnSummary};
+
+fn english_ordinal(value: i16) -> String {
+    let value = i32::from(value);
+    let suffix = match value % 10 {
+        1 if value != 11 => "st",
+        2 if value != 12 => "nd",
+        3 if value != 13 => "rd",
+        _ => "th",
+    };
+    format!("{value}{suffix}")
+}
 
 impl GameState {
     pub(crate) fn find_reachable_recruit_spawn_tile(
@@ -165,7 +176,7 @@ impl GameState {
     }
 
     /// `TCountry::InitialMilitia`.
-    pub(crate) fn initial_militia(&mut self, nation: NationId) {
+    fn initial_militia(&mut self, nation: NationId) {
         if self.turn.scenario_map.is_some() {
             if let Some(home) = self.nations.home_tile(nation)
                 && let Some(province) = self.map[home].province
@@ -203,44 +214,28 @@ impl GameState {
             self.turn.difficulty,
             Difficulty::Hard | Difficulty::NighOnImpossible
         );
-        let bonus_regulars = self.map.scenario_tag.as_bytes().first() == Some(&b'+');
+        let militia_count = if extra_militia { 4 } else { 3 };
+        let bonus_regulars = major.is_some() && self.map.scenario_tag.starts_with('+');
 
         for province in owned {
             if let Some(capital) = self.map.provinces[province].city_tile()
                 && self.map[capital].flags.has_base_transport()
             {
-                self.insert_land_unit(
-                    nation,
+                for kind in [
                     MilitaryUnitKind::Regulars,
-                    Some(province),
-                    garrison_order,
-                );
-                self.insert_land_unit(
-                    nation,
                     MilitaryUnitKind::Regulars,
-                    Some(province),
-                    garrison_order,
-                );
-                self.insert_land_unit(
-                    nation,
                     MilitaryUnitKind::Artillery,
-                    Some(province),
-                    garrison_order,
-                );
+                ] {
+                    self.insert_land_unit(nation, kind, Some(province), garrison_order);
+                }
                 self.set_province_capital_fortification(province);
                 if extra_ai_army {
-                    self.insert_land_unit(
-                        nation,
+                    for kind in [
                         MilitaryUnitKind::LightArtillery,
-                        Some(province),
-                        garrison_order,
-                    );
-                    self.insert_land_unit(
-                        nation,
                         MilitaryUnitKind::Cuirassiers,
-                        Some(province),
-                        garrison_order,
-                    );
+                    ] {
+                        self.insert_land_unit(nation, kind, Some(province), garrison_order);
+                    }
                     if let Some(home) = self.nations.home_tile(nation)
                         && let Some(port) = self.ocean.port_zone_for_tile(home)
                     {
@@ -258,19 +253,16 @@ impl GameState {
                     self.spawn_opening_frigate(nation, neighbor);
                 }
             }
-            for _ in 0..3 {
-                self.add_opening_militia(nation, province);
+            for _ in 0..militia_count {
+                self.add_militia(nation, province);
             }
-            if extra_militia {
-                self.add_opening_militia(nation, province);
-                if major.is_none() {
-                    self.insert_land_unit(
-                        nation,
-                        MilitaryUnitKind::Artillery,
-                        Some(province),
-                        MilitaryOrderCode::Idle,
-                    );
-                }
+            if extra_militia && major.is_none() {
+                self.insert_land_unit(
+                    nation,
+                    MilitaryUnitKind::Artillery,
+                    Some(province),
+                    MilitaryOrderCode::Idle,
+                );
             }
             if bonus_regulars {
                 self.insert_land_unit(
@@ -281,12 +273,29 @@ impl GameState {
                 );
             }
         }
-        self.name_land_units(nation);
+        if major.is_some() {
+            self.name_land_units(nation);
+        }
     }
 
-    fn add_opening_militia(&mut self, nation: NationId, province: ProvinceId) {
-        let unit_type = self.militia_kind(nation);
-        self.insert_land_unit(nation, unit_type, Some(province), MilitaryOrderCode::Sleep);
+    /// `RebuildSecondaryNationStateForSlot` adds a final pair of Regulars at home.
+    /// Starting minor rosters are numbered locally, leaving recruitment counters at one.
+    pub(crate) fn grant_minor_starting_units(&mut self) {
+        for nation in MinorNationId::all().map(MinorNationId::nation) {
+            let Some(home) = self.nations.home_tile(nation) else {
+                continue;
+            };
+            self.initial_militia(nation);
+            for _ in 0..2 {
+                self.insert_land_unit(
+                    nation,
+                    MilitaryUnitKind::Regulars,
+                    self.map[home].province,
+                    MilitaryOrderCode::Sleep,
+                );
+            }
+            self.assign_land_unit_names(nation);
+        }
     }
 
     fn set_province_capital_fortification(&mut self, province: ProvinceId) {
@@ -315,6 +324,16 @@ impl GameState {
     }
 
     pub(crate) fn name_land_units(&mut self, nation: NationId) {
+        let (ordinals, counter) = self.assign_land_unit_names(nation);
+        let common = self
+            .nations
+            .common_mut(nation)
+            .expect("naming units requires a present nation");
+        common.unit_name_ordinal_by_type = ordinals;
+        common.unit_name_counter = counter;
+    }
+
+    fn assign_land_unit_names(&mut self, nation: NationId) -> (MilitaryUnitTable<i16>, i16) {
         let (mut ordinals, mut counter) = {
             let common = self
                 .nations
@@ -322,23 +341,15 @@ impl GameState {
                 .expect("naming units requires a present nation");
             (common.unit_name_ordinal_by_type, common.unit_name_counter)
         };
-        let units = self
+        for unit in self
             .military_units
-            .iter()
-            .filter_map(|(&id, unit)| (unit.nation == nation).then_some(id))
-            .collect::<Vec<_>>();
-        for id in units {
-            let unit = &self.military_units[&id];
-            if unit.roster_id != 0 {
-                continue;
-            }
+            .values_mut()
+            .filter(|unit| unit.nation == nation && unit.roster_id == 0)
+        {
             let name = if let Some(type_name) = unit.unit_type.roster_name() {
                 let ordinal = ordinals[unit.unit_type];
                 ordinals[unit.unit_type] = ordinal + 1;
-                format!(
-                    "{} {type_name}",
-                    crate::create_random_game::english_ordinal(ordinal)
-                )
+                format!("{} {type_name}", english_ordinal(ordinal))
             } else {
                 let candidate = loop {
                     let candidate = crate::mapped_flavor_text::generate_ethnic_name(
@@ -351,20 +362,11 @@ impl GameState {
                 };
                 format!("General  {candidate}")
             };
-            let unit = self
-                .military_units
-                .get_mut(&id)
-                .expect("unit selected for naming remains present");
             unit.name = name;
             unit.roster_id = counter;
             counter += 1;
         }
-        let common = self
-            .nations
-            .common_mut(nation)
-            .expect("naming units requires a present nation");
-        common.unit_name_ordinal_by_type = ordinals;
-        common.unit_name_counter = counter;
+        (ordinals, counter)
     }
 
     pub fn produce_military_recruits(

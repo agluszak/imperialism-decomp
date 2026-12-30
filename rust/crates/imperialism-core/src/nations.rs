@@ -124,6 +124,7 @@ impl Nations {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn append_owned_region_during_construction(
         &mut self,
         nation: NationId,
@@ -164,46 +165,6 @@ pub struct MajorNation {
 impl MajorNation {
     pub fn is_auto(&self) -> bool {
         self.auto.is_some()
-    }
-
-    /// Builds a random-game start major nation from the resolved starting
-    /// `treasury`, whether the slot is the `human` player, and its scenario
-    /// `city`. Normal+ human homes remain unset until capital selection places them;
-    /// Introductory/Easy and AI homes are placed during random-game construction.
-    pub(crate) fn for_random_start(
-        nation: MajorNationId,
-        treasury: i32,
-        difficulty: Difficulty,
-        ministers: Option<crate::ai::AiMinisterProfile>,
-        city: CityState,
-        display_name: String,
-    ) -> Self {
-        let human = ministers.is_none();
-        let mut town = TownState::for_frog_city(TileId::new(0), nation.nation());
-        if human {
-            town.name = "Frog City".to_owned();
-        }
-        Self {
-            auto: ministers.map(|profile| AutoGreatPowerState {
-                defense_minister: profile.defense,
-                ..AutoGreatPowerState::default()
-            }),
-            common: NationCommonState::from_parts(
-                display_name,
-                crate::CountryStatus::Independent,
-                Vec::new(),
-                treasury,
-                None,
-                NationTable::default(),
-            ),
-            economy: GreatPowerState::for_random_start(
-                human,
-                difficulty,
-                ministers.map_or(ForeignMinisterPersonality::Base, |profile| profile.foreign),
-            ),
-            city,
-            towns: [(TileId::new(0), town)].into_iter().collect(),
-        }
     }
 
     /// Retail `TGreatPower::AddProvince`.
