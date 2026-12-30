@@ -247,6 +247,14 @@ def _load_node_class_substitutions(rows: list[dict[str, Any]]) -> dict[tuple[str
     return substitutions
 
 
+def _patches_by_view(rows: list[dict] | None) -> dict[UiResourceKey, list[dict]]:
+    patches: dict[UiResourceKey, list[dict]] = {}
+    for row in rows or ():
+        key = UiResourceKey.parse(row["view"])
+        patches.setdefault(key, []).append(row)
+    return patches
+
+
 def _load_evidence(root: Path) -> dict[str, Any]:
     with (root / PICTURES_PATH).open(encoding="utf-8", newline="") as stream:
         picture_ids = {int(row["resource_id"]) for row in csv.DictReader(stream)}
@@ -276,9 +284,9 @@ def _load_evidence(root: Path) -> dict[str, Any]:
         "overrides": overrides, "win_names": sorted(set(win_names)),
         "subs": {k: v["windows_class"] for k, v in (deltas.get("class_substitutions") or {}).items()},
         "node_class_subs": _load_node_class_substitutions(node_sub_rows),
-        "text_patches": deltas.get("node_property_patches") or [],
-        "child_patches": deltas.get("windows_child_nodes") or [],
-        "slider_patches": deltas.get("two_pic_slider_instances") or [],
+        "text_patches": _patches_by_view(deltas.get("node_property_patches")),
+        "child_patches": _patches_by_view(deltas.get("windows_child_nodes")),
+        "slider_patches": _patches_by_view(deltas.get("two_pic_slider_instances")),
         "windows_views": win_yaml.get("views") or {},
         "city_buildings": deltas.get("city_buildings"),
         "city_building_actions": deltas.get("city_building_actions"),
@@ -417,7 +425,7 @@ def _index_nodes(nodes: list[Node]) -> dict[str, Node]:
 
 
 def _apply_patches(flat: dict[str, Node], key: UiResourceKey, ev: dict[str, Any]) -> None:
-    for row in ev["overrides"].get(key, []):
+    for row in ev["overrides"].get(key, ()):
         node = flat[row["node_id"]]
         if "enabled" in row:
             node.enabled = int(row["enabled"])
@@ -425,9 +433,7 @@ def _apply_patches(flat: dict[str, Node], key: UiResourceKey, ev: dict[str, Any]
             node.insets = tuple(int(v) for v in row["content_insets"])
         if "text_source" in row and node.text:
             node.text = replace(node.text, value="")
-    for patch in ev["text_patches"]:
-        if UiResourceKey.parse(patch["view"]) != key:
-            continue
+    for patch in ev["text_patches"].get(key, ()):
         node = flat[_node_id(patch["node"])]
         props, text = patch["properties"], patch["properties"]["text"]
         value = node.text.value if node.text else ""
@@ -439,40 +445,17 @@ def _apply_patches(flat: dict[str, Node], key: UiResourceKey, ev: dict[str, Any]
             x, y, w, h = node.geometry
             d = int(props["geometry"]["top"])
             node.geometry = (x, y + d, w, h - d)
-    for patch in ev["child_patches"]:
-        if UiResourceKey.parse(patch["view"]) != key:
-            continue
+    for patch in ev["child_patches"].get(key, ()):
         parent_id = _node_id(patch["parent"]["node"])
-        fam = patch["family"]
-        child_text = fam.get("text")
-        text = _text_from_windows_child(child_text) if isinstance(child_text, dict) else None
         node_id = f"windows:{parent_id}:{patch['tag']}"
-        picture_id = int(fam["picture_id"]) if "picture_id" in fam else None
         if node_id in flat:
             raise ValueError(f"duplicate node {node_id} in {key.text()}")
-        flat[node_id] = Node(
-            node_id,
-            patch["type"],
-            patch["tag"],
-            patch["class"],
-            parent_id,
-            tuple(int(v) for v in patch["geometry"]),
-            1,
-            1,
-            1,
-            tuple(int(v) for v in fam["content_insets"])
-            if "content_insets" in fam
-            else None,
-            picture_id,
-            None,
-            text,
-            picture_behavior=_classify_picture_behavior(
-                picture_id, patch["class"], patch["type"], ev["pictures"]
-            ),
-        )
-    for patch in ev["slider_patches"]:
-        if UiResourceKey.parse(patch["view"]) != key:
-            continue
+        child_text = patch["family"].get("text")
+        if isinstance(child_text, dict) and "point_size" not in child_text:
+            raise ValueError(f"{key.text()}/{node_id}: missing child text point_size")
+        raw = {**patch, "id": node_id, "parent": parent_id}
+        flat[node_id] = _parse_windows_node(raw, {}, ev["pictures"])
+    for patch in ev["slider_patches"].get(key, ()):
         node = flat[_node_id(patch["node"])]
         off = patch["off_string"]
         node.slider = (int(patch["picture_base"]), int(patch["scale"]), int(off["group"]), int(off["index"]))

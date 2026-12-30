@@ -13,6 +13,7 @@ from tools.ui_rust_codegen import (
     PressedOverlay,
     StaticPicture,
     TextPresentation,
+    _apply_patches,
     _build_tree,
     _classify_picture_behavior,
     _emit_node,
@@ -20,6 +21,7 @@ from tools.ui_rust_codegen import (
     _is_captioned_floating_window,
     _parse_mac_node,
     _parse_windows_node,
+    _patches_by_view,
     _require_picture,
     _require_slider,
     generate,
@@ -32,6 +34,36 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 class UiRustCodegenTests(unittest.TestCase):
     def test_generated_output_is_current(self) -> None:
         self.assertTrue(is_current(REPO_ROOT, generate(REPO_ROOT)))
+
+    def test_patches_preserve_source_order_within_each_view(self) -> None:
+        first = {"view": "A.rsrc:16", "node": 2}
+        other = {"view": "B.rsrc:16", "node": 1}
+        last = {"view": "A.rsrc:0x10", "node": 1}
+        patches = _patches_by_view([first, other, last])
+        self.assertEqual(patches[UiResourceKey("A.rsrc", 16)], [first, last])
+        self.assertEqual(patches[UiResourceKey("B.rsrc", 16)], [other])
+
+    def test_windows_child_patches_require_unique_ids_and_text_size(self) -> None:
+        key = UiResourceKey("Diplo.rsrc", 2008)
+        patch = {
+            "view": key.text(), "parent": {"node": 321, "tag": "mkey"},
+            "type": "stat", "tag": "nam0", "class": "TDeluxeText",
+            "geometry": [44, 19, 70, 25], "family": {"text": {"point_size": 10, "flags": 2}},
+        }
+        evidence = {
+            "overrides": {}, "text_patches": {}, "slider_patches": {}, "pictures": set(),
+            "child_patches": _patches_by_view([patch]),
+        }
+        flat = {}
+        _apply_patches(flat, key, evidence)
+        child = flat["windows:0x0141:nam0"]
+        self.assertEqual(child.parent_id, "0x0141")
+        self.assertEqual(child.text, TextPresentation("", 1, 2, 10, 1))
+        with self.assertRaisesRegex(ValueError, "duplicate node"):
+            _apply_patches(flat, key, evidence)
+        del patch["family"]["text"]["point_size"]
+        with self.assertRaisesRegex(ValueError, "point_size"):
+            _apply_patches({}, key, evidence)
 
     def test_tree_preserves_sibling_order_when_children_precede_parents(self) -> None:
         first = Node("a", "view", "left", "TView", "row", (0, 0, 1, 1), 1, 1, 1)
