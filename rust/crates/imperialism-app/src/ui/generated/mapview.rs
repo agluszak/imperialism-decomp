@@ -57,29 +57,13 @@ pub fn mapview_2013() -> impl Scene {
                         @retail_node(fourcc!("bomb"), 4, 9, 25, 25) Button @retail_picture_swap(1205, 1206) --
                         @retail_node(fourcc!("next"), 33, 9, 25, 25) Button @retail_picture_swap(1199, 1200) --
                         @retail_node(fourcc!("cls0"), 4, 72, 113, 57)
-                        Children [
-                            @retail_node(fourcc!("ship"), 0, 0, 100, 57) @retail_ship_placard(1513) --
-                            @retail_node(fourcc!("arro"), 100, 0, 11, 41) @retail_padding(1, 0, 0, 0)
-                            @retail_numbered_arrow()
-                        ] --
+                        Children [{ship_fraction_cluster_1()}] --
                         @retail_node(fourcc!("cls1"), 4, 129, 113, 57)
-                        Children [
-                            @retail_node(fourcc!("ship"), 0, 0, 100, 57) @retail_ship_placard(1513) --
-                            @retail_node(fourcc!("arro"), 100, 0, 11, 41) @retail_padding(1, 0, 0, 0)
-                            @retail_numbered_arrow()
-                        ] --
+                        Children [{ship_fraction_cluster_1()}] --
                         @retail_node(fourcc!("cls2"), 4, 187, 113, 57)
-                        Children [
-                            @retail_node(fourcc!("ship"), 0, 0, 100, 57) @retail_ship_placard(1513) --
-                            @retail_node(fourcc!("arro"), 100, 0, 11, 41) @retail_padding(1, 0, 0, 0)
-                            @retail_numbered_arrow()
-                        ] --
+                        Children [{ship_fraction_cluster_1()}] --
                         @retail_node(fourcc!("cls3"), 4, 244, 113, 57)
-                        Children [
-                            @retail_node(fourcc!("ship"), 0, 0, 100, 57) @retail_ship_placard(1513) --
-                            @retail_node(fourcc!("arro"), 100, 0, 11, 41) @retail_padding(1, 0, 0, 0)
-                            @retail_numbered_arrow()
-                        ] --
+                        Children [{ship_fraction_cluster_1()}] --
                         @retail_node(fourcc!("agr0"), 4, 43, 35, 25) RadioButton
                         @retail_picture_swap(1550, 1551) --
                         @retail_node(fourcc!("agr1"), 43, 43, 34, 25) RadioButton
@@ -228,8 +212,7 @@ pub fn mapview_3508() -> impl Scene {
                 @retail_node(fourcc!("cncl"), 16, 68, 61, 23) Button @retail_picture_swap(9412, 9413) --
                 @retail_node(fourcc!("okay"), 185, 67, 61, 24) Button @retail_picture_swap(9410, 9411) --
                 @retail_node(fourcc!("name"), 25, 35, 204, 25) @retail_padding(0, 3, 3, 3)
-                @retail_edit_field() @retail_editable_text("", Some(16))
-                @retail_text_style(1, 0, 0, 0, None) --
+                @retail_edit_field("", Some(16)) @retail_text_style(1, 0, 0, 0, None) --
                 @retail_node(fourcc!("titl"), 28, 12, 201, 15)
                 @retail_label("Static Text", 1, 0, 0, 1, None)
             ]
@@ -257,131 +240,131 @@ pub fn mapview_9460() -> impl Scene {
         @retail_node(fourcc!("WIND"), 14, 59, 600, 300)
         Children [
             @retail_node(fourcc!("    "), 0, 0, 600, 300) @retail_picture(9461) --
-            @retail_node(fourcc!("numa"), 136, 21, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numa"), 136, 21, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("nama"), 10, 24, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("namb"), 10, 47, 110, 15)
             @retail_label("Skirmishers", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numb"), 136, 44, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numb"), 136, 44, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namc"), 10, 70, 110, 15)
             @retail_label("Regulars", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numc"), 136, 67, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
-            @retail_node(fourcc!("numd"), 136, 90, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numc"), 136, 67, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
+            @retail_node(fourcc!("numd"), 136, 90, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namd"), 10, 93, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("namg"), 10, 162, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numg"), 136, 159, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
-            @retail_node(fourcc!("numh"), 136, 182, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numg"), 136, 159, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
+            @retail_node(fourcc!("numh"), 136, 182, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namh"), 10, 185, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("namf"), 10, 139, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numf"), 136, 136, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
-            @retail_node(fourcc!("nume"), 136, 113, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numf"), 136, 136, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
+            @retail_node(fourcc!("nume"), 136, 113, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("name"), 10, 116, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("nami"), 192, 25, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numi"), 318, 22, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
-            @retail_node(fourcc!("numj"), 318, 45, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numi"), 318, 22, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
+            @retail_node(fourcc!("numj"), 318, 45, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namj"), 192, 48, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("namk"), 192, 71, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numk"), 318, 68, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
-            @retail_node(fourcc!("numl"), 318, 91, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numk"), 318, 68, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
+            @retail_node(fourcc!("numl"), 318, 91, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("naml"), 192, 94, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("namm"), 192, 117, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numm"), 318, 114, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
-            @retail_node(fourcc!("numn"), 318, 137, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numm"), 318, 114, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
+            @retail_node(fourcc!("numn"), 318, 137, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namn"), 192, 140, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("namo"), 192, 163, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numo"), 318, 160, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
-            @retail_node(fourcc!("nump"), 318, 183, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numo"), 318, 160, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
+            @retail_node(fourcc!("nump"), 318, 183, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namp"), 192, 186, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("namq"), 367, 25, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numq"), 493, 22, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
-            @retail_node(fourcc!("numr"), 493, 45, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numq"), 493, 22, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
+            @retail_node(fourcc!("numr"), 493, 45, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namr"), 367, 48, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("nams"), 367, 71, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("nums"), 493, 68, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
-            @retail_node(fourcc!("numt"), 493, 91, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("nums"), 493, 68, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
+            @retail_node(fourcc!("numt"), 493, 91, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namt"), 367, 94, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("namu"), 367, 117, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numu"), 493, 114, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
-            @retail_node(fourcc!("numv"), 493, 137, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numu"), 493, 114, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
+            @retail_node(fourcc!("numv"), 493, 137, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namv"), 367, 140, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("namw"), 367, 163, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numw"), 493, 160, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
-            @retail_node(fourcc!("numy"), 136, 205, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numw"), 493, 160, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
+            @retail_node(fourcc!("numy"), 136, 205, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namy"), 10, 208, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("    "), 450, 239, 61, 24) Button @retail_picture_swap(9410, 9411) --
-            @retail_node(fourcc!("numx"), 493, 183, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numx"), 493, 183, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namx"), 367, 186, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("namz"), 191, 209, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numz"), 318, 206, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numz"), 318, 206, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namx"), 367, 209, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numx"), 493, 206, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numx"), 493, 206, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("nam{"), 10, 231, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("num{"), 136, 228, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("num{"), 136, 228, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("nam|"), 191, 232, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("num|"), 318, 229, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("num|"), 318, 229, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("nam~"), 191, 256, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("num~"), 318, 253, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("num~"), 318, 253, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("nam}"), 9, 257, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("num}"), 136, 254, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3)
+            @retail_node(fourcc!("num}"), 136, 254, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3)
         ]
     })
 }
@@ -392,37 +375,37 @@ pub fn mapview_9462() -> impl Scene {
         @retail_node(fourcc!("WIND"), 14, 59, 600, 300)
         Children [
             @retail_node(fourcc!("    "), 0, 0, 600, 300) @retail_picture(9461) --
-            @retail_node(fourcc!("numd"), 341, 34, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numd"), 341, 34, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namd"), 215, 37, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("name"), 215, 60, 110, 15)
             @retail_label("Skirmishers", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("nume"), 341, 57, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("nume"), 341, 57, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namh"), 215, 83, 110, 15)
             @retail_label("Regulars", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numh"), 341, 80, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
-            @retail_node(fourcc!("numi"), 341, 103, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numh"), 341, 80, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
+            @retail_node(fourcc!("numi"), 341, 103, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("nami"), 215, 106, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("namm"), 215, 175, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("owne"), 403, 221, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("owne"), 403, 221, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("naml"), 215, 152, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
-            @retail_node(fourcc!("numl"), 341, 149, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
-            @retail_node(fourcc!("numj"), 341, 126, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3) --
+            @retail_node(fourcc!("numl"), 341, 149, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
+            @retail_node(fourcc!("numj"), 341, 126, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3) --
             @retail_node(fourcc!("namj"), 215, 129, 110, 15)
             @retail_label("Minuteman", 1, 0, 0, -1, None) --
             @retail_node(fourcc!("    "), 287, 240, 61, 24) Button @retail_picture_swap(9410, 9411) --
-            @retail_node(fourcc!("numm"), 341, 172, 36, 22) @retail_padding(0, 3, 3, 3)
-            @retail_label("", 1, 0, 0, 0, None) @retail_centered_text_padding(1, 0, 0, 22, 3)
+            @retail_node(fourcc!("numm"), 341, 172, 36, 22) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(1, 0, 0, 0, None, 22, 3)
         ]
     })
 }
@@ -558,4 +541,13 @@ pub fn mapview_9478() -> impl Scene {
             ]
         ]
     })
+}
+
+#[rustfmt::skip]
+fn ship_fraction_cluster_1() -> impl SceneList {
+    bsn_list! {
+        @retail_node(fourcc!("ship"), 0, 0, 100, 57) @retail_ship_placard(1513) --
+        @retail_node(fourcc!("arro"), 100, 0, 11, 41) @retail_padding(1, 0, 0, 0)
+        @retail_numbered_arrow()
+    }
 }

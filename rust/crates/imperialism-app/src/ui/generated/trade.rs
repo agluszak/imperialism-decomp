@@ -19,8 +19,8 @@ pub fn trade_2009() -> impl Scene {
                 @retail_node(fourcc!("mPic"), 596, 106, 35, 26) --
                 @retail_node(fourcc!("tool"), 7, 6, 228, 67)
                 Children [{tool_bar_cluster_1()}] --
-                @retail_node(fourcc!("mCap"), 594, 136, 40, 14) @retail_padding(0, 0, 3, 0)
-                @retail_label("185", 21, 1, 12, 1, None) @retail_centered_text_padding(21, 1, 12, 14, 0) --
+                @retail_node(fourcc!("mCap"), 594, 136, 40, 14) @retail_padding(0, 0, 3, 0) Text("185")
+                @retail_centered_text_style(21, 1, 12, 1, None, 14, 0) --
                 @retail_node(fourcc!("gd0 "), 51, 98, 519, 20) @retail_padding(1, 0, 0, 0)
                 Children [{trade_cluster_1()}] --
                 @retail_node(fourcc!("gd1 "), 51, 118, 519, 20) @retail_padding(1, 0, 0, 0)
@@ -142,8 +142,8 @@ pub fn trade_2010() -> impl Scene {
                     @retail_node(fourcc!("tool"), 7, 6, 228, 67)
                     Children [{tool_bar_cluster_1()}] --
                     @retail_node(fourcc!("mPic"), 596, 106, 35, 26) --
-                    @retail_node(fourcc!("mCap"), 594, 136, 40, 14) @retail_padding(0, 0, 3, 0)
-                    @retail_label("185", 21, 1, 12, 1, None) @retail_centered_text_padding(21, 1, 12, 14, 0) --
+                    @retail_node(fourcc!("mCap"), 594, 136, 40, 14) @retail_padding(0, 0, 3, 0) Text("185")
+                    @retail_centered_text_style(21, 1, 12, 1, None, 14, 0) --
                     @retail_node(fourcc!("cott"), 5, 149, 42, 24) @retail_picture(1318) --
                     @retail_node(fourcc!("wool"), 5, 191, 42, 24) @retail_picture(1319) --
                     @retail_node(fourcc!("food"), 593, 189, 42, 24) @retail_picture(1324) --
@@ -162,16 +162,6 @@ pub fn trade_2010() -> impl Scene {
             @retail_label("", 1, 0, 12, 1, Some(0x28)) @retail_text_shadow(0x0, 1, 1)
         ]
     })
-}
-
-#[rustfmt::skip]
-fn tool_bar_cluster_1() -> impl SceneList {
-    bsn_list! {
-        @retail_node(fourcc!("end "), 5, 27, 27, 37) Button @retail_pressed_overlay(6021) --
-        @retail_node(fourcc!("seas"), 44, 4, 94, 17)
-        @retail_label("Winter, 1888", 3, 0, 9, 1, None) --
-        @retail_node(fourcc!("trea"), 141, 4, 75, 17) @retail_label("$55,555", 3, 0, 9, 1, None)
-    }
 }
 
 #[rustfmt::skip]
@@ -283,15 +273,5 @@ fn trade_cluster_7() -> impl SceneList {
         @retail_node(fourcc!("rght"), 498, 5, 15, 11) RetailSidewaysArrow
         RetailSidewaysArrowHilite @retail_picture(2123) --
         @retail_node(fourcc!("bar "), 399, 7, 100, 7) @retail_trade_amount_bar()
-    }
-}
-
-#[rustfmt::skip]
-fn tool_bar_cluster_2() -> impl SceneList {
-    bsn_list! {
-        @retail_node(fourcc!("tran"), 3, 3, 14, 18) Button @retail_picture_swap(9455, 9456) --
-        @retail_node(fourcc!("city"), 31, 3, 14, 18) Button @retail_picture_swap(9453, 9454) --
-        @retail_node(fourcc!("trad"), 59, 3, 14, 18) Button @retail_picture_swap(9451, 9452) --
-        @retail_node(fourcc!("dipl"), 88, 3, 14, 18) Button @retail_picture_swap(9449, 9450)
     }
 }

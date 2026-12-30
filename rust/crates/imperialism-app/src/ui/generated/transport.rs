@@ -9,12 +9,7 @@ pub fn transport_2014() -> impl Scene {
             @retail_node(fourcc!("main"), 0, 0, 640, 480) @retail_picture(1021)
             Children [
                 @retail_node(fourcc!("topB"), 267, 5, 105, 26)
-                Children [
-                    @retail_node(fourcc!("tran"), 3, 3, 14, 18) Button @retail_picture_swap(9455, 9456) --
-                    @retail_node(fourcc!("city"), 31, 3, 14, 18) Button @retail_picture_swap(9453, 9454) --
-                    @retail_node(fourcc!("trad"), 59, 3, 14, 18) Button @retail_picture_swap(9451, 9452) --
-                    @retail_node(fourcc!("dipl"), 88, 3, 14, 18) Button @retail_picture_swap(9449, 9450)
-                ] --
+                Children [{tool_bar_cluster_2()}] --
                 @retail_node(fourcc!("tbr2"), 599, 36, 40, 46)
                 Children [
                     @retail_node(fourcc!("quer"), 6, 3, 25, 38) Button @retail_pressed_overlay(4025)

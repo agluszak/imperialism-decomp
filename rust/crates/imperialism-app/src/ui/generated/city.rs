@@ -421,19 +421,9 @@ pub fn citymain_2011() -> impl Scene {
                 @retail_node(fourcc!("hard"), 595, 395, 39, 35) @retail_placard(6004) --
                 @retail_node(fourcc!("furn"), 595, 357, 39, 35) @retail_placard(6006) --
                 @retail_node(fourcc!("tool"), 7, 6, 228, 67)
-                Children [
-                    @retail_node(fourcc!("end "), 5, 27, 27, 37) Button @retail_pressed_overlay(6021) --
-                    @retail_node(fourcc!("seas"), 44, 4, 94, 17)
-                    @retail_label("Winter, 1888", 3, 0, 9, 1, None) --
-                    @retail_node(fourcc!("trea"), 141, 4, 75, 17) @retail_label("$55,555", 3, 0, 9, 1, None)
-                ] --
+                Children [{tool_bar_cluster_1()}] --
                 @retail_node(fourcc!("topB"), 267, 5, 105, 26)
-                Children [
-                    @retail_node(fourcc!("tran"), 3, 3, 14, 18) Button @retail_picture_swap(9455, 9456) --
-                    @retail_node(fourcc!("city"), 31, 3, 14, 18) Button @retail_picture_swap(9453, 9454) --
-                    @retail_node(fourcc!("trad"), 59, 3, 14, 18) Button @retail_picture_swap(9451, 9452) --
-                    @retail_node(fourcc!("dipl"), 88, 3, 14, 18) Button @retail_picture_swap(9449, 9450)
-                ] --
+                Children [{tool_bar_cluster_2()}] --
                 @retail_node(fourcc!("tbr2"), 600, 31, 30, 44)
                 Children [
                     @retail_node(fourcc!("quer"), 0, 2, 27, 37) Button @retail_pressed_overlay(6020)

@@ -40,12 +40,7 @@ pub fn techstore_2300() -> impl Scene {
                     @retail_node(fourcc!("trea"), 141, 4, 75, 17) @retail_label("$55,555", 3, 0, 9, 1, None)
                 ] --
                 @retail_node(fourcc!("topB"), 267, 5, 105, 26)
-                Children [
-                    @retail_node(fourcc!("tran"), 3, 3, 14, 18) Button @retail_picture_swap(9455, 9456) --
-                    @retail_node(fourcc!("city"), 31, 3, 14, 18) Button @retail_picture_swap(9453, 9454) --
-                    @retail_node(fourcc!("trad"), 59, 3, 14, 18) Button @retail_picture_swap(9451, 9452) --
-                    @retail_node(fourcc!("dipl"), 88, 3, 14, 18) Button @retail_picture_swap(9449, 9450)
-                ] --
+                Children [{tool_bar_cluster_2()}] --
                 @retail_node(fourcc!("tbr2"), 600, 31, 30, 48)
                 Children [
                     @retail_node(fourcc!("quer"), 8, 9, 22, 38) Button @retail_pressed_overlay(2302)

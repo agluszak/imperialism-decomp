@@ -35,6 +35,24 @@ pub fn retail_text_style(
     retail_text_style_preset(
         RetailTextStylePreset::explicit(font_family, face_flags, point_size, alignment),
         color,
+        None,
+    )
+}
+
+/// Center a label or editable caption within its recovered height, keeping the top inset.
+pub fn retail_centered_text_style(
+    font_family: i32,
+    face_flags: i32,
+    point_size: i32,
+    alignment: i32,
+    color: Option<u8>,
+    height: i32,
+    top: i32,
+) -> impl Scene {
+    retail_text_style_preset(
+        RetailTextStylePreset::explicit(font_family, face_flags, point_size, alignment),
+        color,
+        Some((height, top)),
     )
 }
 
@@ -43,6 +61,7 @@ pub fn retail_built_text_style(point_size: i32, alignment: i32, color: u8) -> im
     retail_text_style_preset(
         RetailTextStylePreset::built(point_size, alignment),
         Some(color),
+        None,
     )
 }
 
@@ -54,9 +73,17 @@ fn justify(alignment: RetailTextAlignment) -> Justify {
     }
 }
 
-fn retail_text_style_preset(preset: RetailTextStylePreset, color: Option<u8>) -> impl Scene {
+fn retail_text_style_preset(
+    preset: RetailTextStylePreset,
+    color: Option<u8>,
+    center: Option<(i32, i32)>,
+) -> impl Scene {
     let style =
         resolve_retail_text_style(preset).expect("generated retail text style must resolve");
+    let padding = center.map(|(height, top)| {
+        let inset = top + (height - style.logical_pixel_height).max(0) / 2;
+        bsn! { Node { padding: UiRect { top: px(inset) } } }
+    });
     let underline = style.underline.then_some(bsn! { Underline });
     let line_height = LineHeight::Px(style.logical_pixel_height as f32);
     bsn! {
@@ -69,6 +96,7 @@ fn retail_text_style_preset(preset: RetailTextStylePreset, color: Option<u8>) ->
             Ok(TextColor(color.map_or(Color::BLACK, |index| template_palette_color(context, index))))
         })
         @{underline}
+        @{padding}
     }
 }
 
@@ -81,7 +109,7 @@ pub fn retail_text_shadow(index: u8, x: i32, y: i32) -> impl Scene {
     }
 }
 
-pub fn retail_editable_text(value: &'static str, max_characters: Option<usize>) -> impl Scene {
+fn retail_editable_text(value: &'static str, max_characters: Option<usize>) -> impl Scene {
     bsn! {
         TextInput
         TabIndex(0)
@@ -97,38 +125,14 @@ pub fn retail_editable_text(value: &'static str, max_characters: Option<usize>) 
 
 /// Windows `TEditText::Open` hosts a `CEdit` with `WS_BORDER | WS_EX_CLIENTEDGE`.
 /// Palette `0x13` is recovered white (`COLOR_WINDOW`); index 0 is black.
-pub fn retail_edit_field() -> impl Scene {
+pub fn retail_edit_field(value: &'static str, max_characters: Option<usize>) -> impl Scene {
     bsn! {
         Node {
             border: UiRect::all(px(2)),
         }
         template(move |context| Ok(BackgroundColor(template_palette_color(context, 0x13))))
         template(move |context| Ok(BorderColor::all(template_palette_color(context, 0))))
-    }
-}
-
-/// Vertically center a caption inside recovered control bounds.
-pub fn retail_centered_text_padding(
-    font_family: i32,
-    face_flags: i32,
-    point_size: i32,
-    height: i32,
-    top: i32,
-) -> impl Scene {
-    let text_height = resolve_retail_text_style(RetailTextStylePreset::explicit(
-        font_family,
-        face_flags,
-        point_size,
-        0,
-    ))
-    .expect("generated retail text style must resolve")
-    .logical_pixel_height;
-    bsn! {
-        Node {
-            padding: UiRect {
-                top: px(top + (height - text_height).max(0) / 2),
-            },
-        }
+        @retail_editable_text(value, max_characters)
     }
 }
 
@@ -197,6 +201,27 @@ mod tests {
     use bevy::text::{FontSize, FontSource};
 
     #[test]
+    fn a_label_patches_the_existing_hover_caption_without_changing_insets() {
+        use crate::ui::{hover_help::hover_help_bar, retail::retail_padding};
+
+        let mut app = scene_app();
+        app.insert_resource(crate::fonts::load_test_fonts(&mut Assets::default()));
+        let entity = app
+            .world_mut()
+            .spawn_scene(bsn! {
+                @retail_padding(2, 3, 5, 7)
+                @hover_help_bar()
+                @retail_label("Cost", 1, 0, 12, -1, None)
+            })
+            .unwrap();
+        assert_eq!(entity.get::<Text>().unwrap().0, "Cost");
+        assert_eq!(
+            entity.get::<Node>().unwrap().padding,
+            UiRect::px(2., 5., 3., 7.)
+        );
+    }
+
+    #[test]
     fn centering_a_label_preserves_geometry_and_other_insets() {
         use crate::ui::hover_help::hover_help_bar;
         use crate::ui::retail::{retail_node, retail_padding};
@@ -212,8 +237,8 @@ mod tests {
                 @retail_padding(2, 3, 5, 7)
                 // A hover bar supplies a default Text that the recovered label patches.
                 @hover_help_bar()
-                @retail_label("Cost", 1, 0, 12, -1, None)
-                @retail_centered_text_padding(1, 0, 12, 25, 3)
+                Text("Cost")
+                @retail_centered_text_style(1, 0, 12, -1, None, 25, 3)
             })
             .unwrap();
         let node = entity.get::<Node>().unwrap();

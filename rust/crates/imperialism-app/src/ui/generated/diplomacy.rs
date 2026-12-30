@@ -70,23 +70,27 @@ pub fn diplo_2008() -> impl Scene {
                 Children [
                     @retail_node(fourcc!("mkey"), 268, 3, 241, 117) @retail_picture(5011)
                     Children [
-                        @retail_node(fourcc!("nam0"), 44, 19, 70, 25) @retail_label("", 1, 0, 10, 1, Some(0xd2))
-                        @retail_text_shadow(0x13, 1, 1) @retail_centered_text_padding(1, 0, 10, 25, 0) --
-                        @retail_node(fourcc!("nam1"), 44, 44, 70, 25) @retail_label("", 1, 0, 10, 1, Some(0xd2))
-                        @retail_text_shadow(0x13, 1, 1) @retail_centered_text_padding(1, 0, 10, 25, 0) --
-                        @retail_node(fourcc!("nam2"), 44, 68, 70, 25) @retail_label("", 1, 0, 10, 1, Some(0xd2))
-                        @retail_text_shadow(0x13, 1, 1) @retail_centered_text_padding(1, 0, 10, 25, 0) --
-                        @retail_node(fourcc!("nam3"), 44, 93, 70, 25) @retail_label("", 1, 0, 10, 1, Some(0xd2))
-                        @retail_text_shadow(0x13, 1, 1) @retail_centered_text_padding(1, 0, 10, 25, 0) --
-                        @retail_node(fourcc!("nam4"), 153, 19, 70, 25)
-                        @retail_label("", 1, 0, 10, 1, Some(0xd2)) @retail_text_shadow(0x13, 1, 1)
-                        @retail_centered_text_padding(1, 0, 10, 25, 0) --
-                        @retail_node(fourcc!("nam5"), 153, 44, 70, 25)
-                        @retail_label("", 1, 0, 10, 1, Some(0xd2)) @retail_text_shadow(0x13, 1, 1)
-                        @retail_centered_text_padding(1, 0, 10, 25, 0) --
-                        @retail_node(fourcc!("nam6"), 153, 68, 70, 25)
-                        @retail_label("", 1, 0, 10, 1, Some(0xd2)) @retail_text_shadow(0x13, 1, 1)
-                        @retail_centered_text_padding(1, 0, 10, 25, 0)
+                        @retail_node(fourcc!("nam0"), 44, 19, 70, 25) Text("")
+                        @retail_centered_text_style(1, 0, 10, 1, Some(0xd2), 25, 0)
+                        @retail_text_shadow(0x13, 1, 1) --
+                        @retail_node(fourcc!("nam1"), 44, 44, 70, 25) Text("")
+                        @retail_centered_text_style(1, 0, 10, 1, Some(0xd2), 25, 0)
+                        @retail_text_shadow(0x13, 1, 1) --
+                        @retail_node(fourcc!("nam2"), 44, 68, 70, 25) Text("")
+                        @retail_centered_text_style(1, 0, 10, 1, Some(0xd2), 25, 0)
+                        @retail_text_shadow(0x13, 1, 1) --
+                        @retail_node(fourcc!("nam3"), 44, 93, 70, 25) Text("")
+                        @retail_centered_text_style(1, 0, 10, 1, Some(0xd2), 25, 0)
+                        @retail_text_shadow(0x13, 1, 1) --
+                        @retail_node(fourcc!("nam4"), 153, 19, 70, 25) Text("")
+                        @retail_centered_text_style(1, 0, 10, 1, Some(0xd2), 25, 0)
+                        @retail_text_shadow(0x13, 1, 1) --
+                        @retail_node(fourcc!("nam5"), 153, 44, 70, 25) Text("")
+                        @retail_centered_text_style(1, 0, 10, 1, Some(0xd2), 25, 0)
+                        @retail_text_shadow(0x13, 1, 1) --
+                        @retail_node(fourcc!("nam6"), 153, 68, 70, 25) Text("")
+                        @retail_centered_text_style(1, 0, 10, 1, Some(0xd2), 25, 0)
+                        @retail_text_shadow(0x13, 1, 1)
                     ] --
                     @retail_node(fourcc!("clus"), 238, 4, 36, 117)
                     Children [
@@ -199,12 +203,7 @@ pub fn diplo_2008() -> impl Scene {
                     @retail_node(fourcc!("end "), 5, 6, 30, 52) Button @retail_pressed_overlay(5051)
                 ] --
                 @retail_node(fourcc!("topB"), 267, 5, 105, 26)
-                Children [
-                    @retail_node(fourcc!("tran"), 3, 3, 14, 18) Button @retail_picture_swap(9455, 9456) --
-                    @retail_node(fourcc!("city"), 31, 3, 14, 18) Button @retail_picture_swap(9453, 9454) --
-                    @retail_node(fourcc!("trad"), 59, 3, 14, 18) Button @retail_picture_swap(9451, 9452) --
-                    @retail_node(fourcc!("dipl"), 88, 3, 14, 18) Button @retail_picture_swap(9449, 9450)
-                ] --
+                Children [{tool_bar_cluster_2()}] --
                 @retail_node(fourcc!("curs"), 396, 5, 201, 30) @hover_help_bar()
                 @retail_label("", 1, 0, 12, 1, Some(0x28)) @retail_text_shadow(0x0, 1, 1) --
                 @retail_node(fourcc!("tool"), 3, 6, 218, 29)

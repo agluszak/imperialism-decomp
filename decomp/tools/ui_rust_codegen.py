@@ -121,7 +121,8 @@ CONTROL_RULES = {
 }
 
 
-@dataclass
+# Node IDs are scoped to a view. Keep resolved nodes distinct across views.
+@dataclass(eq=False)
 class Node:
     node_id: str
     type_code: str
@@ -523,26 +524,24 @@ def _emit_text_lines(node: Node) -> list[str]:
     font = text.font_family or 1
     color = "None" if text.color_index is None else f"Some(0x{int(text.color_index):x})"
     style = f"{font}, {text.face_flags}, {text.point_size}, {text.alignment}, {color}"
+    value = _rust_str(text.value)
     if node.type_code == "edit":
         limit = node.max_chars
         limit_arg = "None" if limit is None or limit < 0 else f"Some({limit})"
-        lines = [
-            "@retail_edit_field()",
-            f"@retail_editable_text({_rust_str(text.value)}, {limit_arg})",
-            f"@retail_text_style({style})",
-        ]
+        content = f"@retail_edit_field({value}, {limit_arg})"
     else:
-        lines = [f"@retail_label({_rust_str(text.value)}, {style})"]
+        content = f"Text({value})"
+    if text.center_vertically:
+        top = node.insets[1] if node.insets else 0
+        lines = [content, f"@retail_centered_text_style({style}, {node.geometry[3]}, {top})"]
+    elif node.type_code == "edit":
+        lines = [content, f"@retail_text_style({style})"]
+    else:
+        lines = [f"@retail_label({value}, {style})"]
     if text.shadow_color_index is not None:
         lines.append(
             f"@retail_text_shadow(0x{int(text.shadow_color_index):x}, "
             f"{text.shadow_offset[0]}, {text.shadow_offset[1]})"
-        )
-    if text.center_vertically:
-        inset_top = node.insets[1] if node.insets else 0
-        lines.append(
-            f"@retail_centered_text_padding({font}, {text.face_flags}, "
-            f"{text.point_size}, {node.geometry[3]}, {inset_top})"
         )
     return lines
 
@@ -610,50 +609,75 @@ def _emit_components(node: Node, picture_ids: set[int]) -> list[str]:
     return [*lines, *text]
 
 
-# Keep matches local to a scene family and a recovered parent class.
-ChildList = tuple[str, tuple[str, ...]]
-
-
 def _emit_children(
-    node: Node, picture_ids: set[int], shared: dict[ChildList, str],
+    node: Node, picture_ids: set[int], shared: dict[Node, str], *, quantity: bool = False,
 ) -> tuple[str, ...]:
     lines = []
-    for child in node.children:
-        if lines:
+    for index, child in enumerate(node.children):
+        if index:
             lines[-1] += " --"
-        lines.extend(_emit_node(child, picture_ids, shared))
+        tag = "counter" if quantity and index == 0 else None
+        lines.extend(_emit_node(child, picture_ids, shared, tag))
     return tuple(lines)
 
 
 def _shared_lists(
-    scenes: list[tuple[str, str, Node]], picture_ids: set[int],
-) -> dict[ChildList, str]:
-    # Compare complete, ordered BSN after platform patches and picture resolution.
-    # Limit extraction to groups of at least three leaves so short groups stay
-    # readable inline and a shared list never depends on another shared list.
-    counts: Counter[ChildList] = Counter()
-    pending = [root for _, _, root in reversed(scenes)]
-    while pending:
-        node = pending.pop()
-        pending.extend(reversed(node.children))
-        if len(node.children) >= 3 and all(not child.children for child in node.children):
-            counts[node.class_name, _emit_children(node, picture_ids, {})] += 1
+    families: dict[str, list[tuple[str, str, Node]]], picture_ids: set[int],
+) -> tuple[dict[Node, str], dict[str, list[str]]]:
+    # Compare ordered BSN after platform patches and picture resolution. The
+    # armory and university have an individually tagged counter in each row.
+    groups: dict[tuple[str, bool, tuple[str, ...]], list[tuple[str, Node]]] = {}
+    for family, scenes in families.items():
+        pending = [root for _, _, root in reversed(scenes)]
+        while pending:
+            node = pending.pop()
+            pending.extend(reversed(node.children))
+            if len(node.children) < 2:
+                continue
+            match node.children:
+                case [
+                    Node(class_name="TPicture", children=[Node(tag="numb", children=[])]),
+                    Node(tag="minu", children=[]),
+                    Node(tag="plus", children=[]),
+                ]:
+                    quantity = True
+                case _ if all(not child.children for child in node.children):
+                    quantity = False
+                case _:
+                    continue
+            children = _emit_children(node, picture_ids, {}, quantity=quantity)
+            groups.setdefault((node.class_name, quantity, children), []).append((family, node))
 
+    calls = {}
+    definitions: dict[str, list[str]] = {}
     variants: Counter[str] = Counter()
-    shared = {}
-    for key, count in counts.items():
-        if count > 1:
-            stem = re.sub(r"(?<!^)(?=[A-Z])", "_", key[0].removeprefix("T")).lower()
-            variants[stem] += 1
-            shared[key] = f"{stem}_{variants[stem]}"
-    return shared
+    for (cls, quantity, children), uses in groups.items():
+        if len(uses) < 2:
+            continue
+        owners = {family for family, _ in uses}
+        module = owners.pop() if len(owners) == 1 else "mod"
+        stem = "quantity_controls" if quantity else re.sub(
+            r"(?<!^)(?=[A-Z])", "_", cls.removeprefix("T")
+        ).lower()
+        variants[stem] += 1
+        name = f"{stem}_{variants[stem]}"
+        parameter = "counter: FourCc" if quantity else ""
+        body = definitions.setdefault(module, [])
+        body += ["#[rustfmt::skip]", f"fn {name}({parameter}) -> impl SceneList {{", "    bsn_list! {"]
+        body.extend(f"        {line}" for line in children)
+        body += ["    }", "}", ""]
+        for _, node in uses:
+            argument = f"fourcc!({_rust_str(node.children[0].tag)})" if quantity else ""
+            calls[node] = f"{name}({argument})"
+    return calls, definitions
 
 
 def _emit_node(
-    node: Node, picture_ids: set[int], shared: dict[ChildList, str],
+    node: Node, picture_ids: set[int], shared: dict[Node, str], tag: str | None = None,
 ) -> list[str]:
     x, y, w, h = node.geometry
-    lines = [f"@retail_node(fourcc!({_rust_str(node.tag)}), {x}, {y}, {w}, {h})"]
+    tag = tag or f"fourcc!({_rust_str(node.tag)})"
+    lines = [f"@retail_node({tag}, {x}, {y}, {w}, {h})"]
     if node.insets and any(node.insets):
         left, top, right, bottom = node.insets
         lines[0] += f" @retail_padding({left}, {top}, {right}, {bottom})"
@@ -675,11 +699,10 @@ def _emit_node(
     else:
         return lines
 
-    children = _emit_children(node, picture_ids, shared)
-    helper = shared.get((node.class_name, children))
-    if helper:
-        lines.append(f"{prefix}{helper}())" if prefix else f"Children [{{{helper}()}}]")
+    if call := shared.get(node):
+        lines.append(f"{prefix}{call})" if prefix else f"Children [{{{call}}}]")
     else:
+        children = _emit_children(node, picture_ids, shared)
         lines.append(f"{prefix}bsn_list! {{" if prefix else "Children [")
         lines.extend(f"    {line}" for line in children)
         lines.append("})" if prefix else "]")
@@ -703,8 +726,10 @@ def _scene_family(view_name: str) -> str:
     }.get(stem, stem)
 
 
-def _render_family(scenes: list[tuple[str, str, Node]], picture_ids: set[int]) -> str:
-    shared = _shared_lists(scenes, picture_ids)
+def _render_family(
+    scenes: list[tuple[str, str, Node]], picture_ids: set[int],
+    shared: dict[Node, str], definitions: list[str],
+) -> str:
     body = [
         "// @generated by tools.ui_rust_codegen. Do not edit by hand.",
         "use super::*;",
@@ -720,11 +745,7 @@ def _render_family(scenes: list[tuple[str, str, Node]], picture_ids: set[int]) -
             closing = "    })"
         body.extend(f"        {line}" for line in _emit_node(root, picture_ids, shared))
         body += [closing, "}", ""]
-    for (_, children), name in shared.items():
-        body += ["#[rustfmt::skip]", f"fn {name}() -> impl SceneList {{", "    bsn_list! {"]
-        body.extend(f"        {line}" for line in children)
-        body += ["    }", "}", ""]
-    return "\n".join(body)
+    return "\n".join(body + definitions)
 
 
 def render(scenes: list[tuple[str, str, Node]], picture_ids: set[int]) -> dict[str, str]:
@@ -732,6 +753,7 @@ def render(scenes: list[tuple[str, str, Node]], picture_ids: set[int]) -> dict[s
     for scene in scenes:
         families.setdefault(_scene_family(scene[1]), []).append(scene)
 
+    shared, definitions = _shared_lists(families, picture_ids)
     family_names = sorted(families)
     index_lines = [
         "// @generated by tools.ui_rust_codegen. Do not edit by hand.",
@@ -744,7 +766,7 @@ def render(scenes: list[tuple[str, str, Node]], picture_ids: set[int]) -> dict[s
         "use bevy::prelude::*;",
         "use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};",
         "use bevy::ui_widgets::{Button, Checkbox, RadioButton, RadioGroup, ScrollArea};",
-        "use imperialism_formats::fourcc;",
+        "use imperialism_formats::{FourCc, fourcc};",
         "",
     ]
     for family in family_names:
@@ -756,11 +778,12 @@ def render(scenes: list[tuple[str, str, Node]], picture_ids: set[int]) -> dict[s
         ["", "pub const LOGICAL_RESOLUTION: [u32; 2] = [640, 480];", ""]
     )
 
+    index_lines.extend(definitions.get("mod", []))
     outputs = {"mod.rs": "\n".join(index_lines)}
-    outputs.update(
-        (f"{family}.rs", _render_family(families[family], picture_ids))
-        for family in family_names
-    )
+    for family in family_names:
+        outputs[f"{family}.rs"] = _render_family(
+            families[family], picture_ids, shared, definitions.get(family, [])
+        )
     return outputs
 
 

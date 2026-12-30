@@ -143,6 +143,22 @@ class UiRustCodegenTests(unittest.TestCase):
                 lines = _emit_components(label, set())
                 self.assertIn(f'@retail_label("", 1, 0, 10, 1, {expected})', lines)
 
+    def test_centered_captions_and_edits_share_one_style_and_keep_the_top_inset(self) -> None:
+        text = TextPresentation("Cost", 0, 1, 9, -1, 0, center_vertically=True)
+        caption = Node(
+            "1", "stat", "text", "TStaticText", None, (1, 2, 45, 17), 1, 1, 1,
+            insets=(0, 3, 5, 1), text=text,
+        )
+        style = "@retail_centered_text_style(1, 1, 9, -1, Some(0x0), 17, 3)"
+        self.assertEqual(_emit_components(caption, set()), ['Text("Cost")', style])
+        edit = replace(caption, type_code="edit", class_name="TEditText", max_chars=12)
+        self.assertEqual(_emit_components(edit, set()), ['@retail_edit_field("Cost", Some(12))', style])
+        edit.text = replace(text, center_vertically=False)
+        edit.max_chars = -1
+        self.assertEqual(_emit_components(edit, set()), [
+            '@retail_edit_field("Cost", None)', "@retail_text_style(1, 1, 9, -1, Some(0x0))",
+        ])
+
     def test_siblings_stay_separate_in_children_and_scene_lists(self) -> None:
         window = Node(
             "1", "fwnd", "WIND", "TFloatWindow", None, (0, 0, 100, 50), 1, 1, 1,
@@ -214,6 +230,61 @@ class UiRustCodegenTests(unittest.TestCase):
         self.assertEqual(source.count("bsn_list!"), 1)
         for x in (70, 325):
             self.assertIn(f"@transport_allocation_gauge({x}, transport_picture_1())", source)
+
+    def test_matching_toolbars_can_be_shared_across_scene_families(self) -> None:
+        bar = Node("1", "clus", "topB", "TToolBarCluster", None, (2, 5, 96, 20), 1, 1, 1)
+        bar.children = [
+            Node(tag, "cntl", tag, "TControl", "1", (x, 0, 16, 16), 1, 1, 1)
+            for tag, x in [("tran", 0), ("city", 32), ("dipl", 64)]
+        ]
+        outputs = render([
+            ("city", "Citymain.rsrc:1", bar),
+            ("trade", "Trade.rsrc:2", replace(bar, geometry=(1, 5, 96, 20))),
+            ("other", "Trade.rsrc:3", replace(bar, children=list(reversed(bar.children)))),
+        ], set())
+        self.assertEqual(outputs["mod.rs"].count("-> impl SceneList"), 1)
+        for family in ("trade.rs", "city.rs"):
+            self.assertEqual(outputs[family].count("Children [{tool_bar_cluster_1()}]"), 1)
+        self.assertIn('fourcc!("topB"), 1, 5, 96, 20', outputs["trade.rs"])
+        self.assertIn('fourcc!("dipl")', outputs["trade.rs"])
+
+    def test_ship_rows_share_a_pair_of_widgets_with_their_own_parts(self) -> None:
+        row = Node("1", "clus", "cls0", "TShipFractionCluster", None, (4, 72, 113, 57), 1, 1, 1)
+        row.children = [
+            Node("2", "pict", "ship", "TShipPlacard", "1", (0, 0, 100, 57), 1, 1, 1, picture_id=1513),
+            Node("3", "cntl", "arro", "TNumberedArrowButton", "1", (100, 0, 11, 41), 1, 1, 1),
+        ]
+        next_row = replace(row, tag="cls1", geometry=(4, 129, 113, 57))
+        panel = Node("0", "view", "unav", "TView", None, (0, 0, 123, 308), 1, 1, 1,
+                     children=[row, next_row])
+        source = render([("map", "MapView.rsrc:2013", panel)], {1513})["mapview.rs"]
+        self.assertEqual(source.count("Children [{ship_fraction_cluster_1()}]"), 2)
+        self.assertEqual(source.count("@retail_ship_placard(1513)"), 1)
+        self.assertEqual(source.count("@retail_numbered_arrow()"), 1)
+
+    def test_quantity_controls_share_layout_but_keep_their_own_counter_tags(self) -> None:
+        row = Node("1", "clus", "clu0", "TCluster", None, (0, 0, 64, 32), 1, 1, 1)
+        counter = Node("2", "pict", "num0", "TPicture", "1", (20, 0, 18, 20), 1, 1, 1, picture_id=7)
+        label = Node("3", "stat", "numb", "TStaticText", "2", (0, 0, 18, 20), 1, 1, 1,
+                     text=TextPresentation("", 1, 0, 12, 1))
+        buttons = [
+            Node(tag, "cntl", tag, "TControl", "1", (x, 0, 20, 20), 1, 1, 1)
+            for tag, x in [("minu", 0), ("plus", 40)]
+        ]
+        scenes = []
+        for i in range(3):
+            caption = replace(label, insets=(1, 0, 0, 0)) if i == 2 else label
+            picture = replace(counter, tag=f"num{i}", children=[caption])
+            cluster = replace(row, tag=f"clu{i}", children=[picture, *buttons])
+            scenes.append((f"test_{i}", f"Univ.rsrc:{i}", cluster))
+        source = render(scenes, {7})["univ.rs"]
+        self.assertEqual(source.count("-> impl SceneList"), 1)
+        self.assertIn("counter: FourCc", source)
+        self.assertIn("@retail_node(counter, 20, 0, 18, 20)", source)
+        for i in range(2):
+            self.assertIn(f'quantity_controls_1(fourcc!("num{i}"))', source)
+        self.assertIn('@retail_node(fourcc!("num2"), 20, 0, 18, 20)', source)
+        self.assertEqual(source.count('fourcc!("numb")'), 2)
 
     def test_control_class_type_and_catalog_select_the_picture_widget(self) -> None:
         pictures = {801, 1111, 4020, 4024, 4025}

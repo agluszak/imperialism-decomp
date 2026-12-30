@@ -28,8 +28,7 @@ pub fn linger_954() -> impl Scene {
                 @retail_node(fourcc!("inst"), 37, 22, 182, 55)
                 @retail_label("Pick a planet", 3, 1, 12, 0, None) --
                 @retail_node(fourcc!("plan"), 40, 79, 175, 23) @retail_padding(0, 3, 3, 3)
-                @retail_edit_field() @retail_editable_text("", Some(32))
-                @retail_text_style(1, 0, 0, 0, None) --
+                @retail_edit_field("", Some(32)) @retail_text_style(1, 0, 0, 0, None) --
                 @retail_node(fourcc!("okay"), 158, 138, 61, 24) Button @retail_picture_swap(9410, 9411) --
                 @retail_node(fourcc!("canc"), 33, 138, 61, 24) Button InteractionDisabled
                 @retail_picture_swap(9412, 9413)

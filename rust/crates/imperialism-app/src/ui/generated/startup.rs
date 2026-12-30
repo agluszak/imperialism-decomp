@@ -102,8 +102,7 @@ pub fn startup_1501() -> impl Scene {
                     @retail_label("", 1, 0, 14, 0, Some(0x28)) @retail_text_shadow(0x5c, -1, -1) --
                     @retail_node(fourcc!("flag"), 25, 225, 32, 24) --
                     @retail_node(fourcc!("coun"), 23, 249, 306, 22) @retail_padding(0, 3, 3, 3)
-                    @retail_edit_field() @retail_editable_text("", Some(30))
-                    @retail_text_style(1, 0, 12, 1, None) --
+                    @retail_edit_field("", Some(30)) @retail_text_style(1, 0, 12, 1, None) --
                     @retail_node(fourcc!("okay"), 128, 418, 96, 30) Button @retail_picture_swap(4512, 4513) --
                     @retail_node(fourcc!("diff"), 25, 298, 302, 84) RadioGroup
                     Children [
@@ -228,8 +227,7 @@ pub fn startup_1506() -> impl Scene {
                 @retail_node(fourcc!("tgam"), 21, 101, 98, 19)
                 @retail_label("Game name:", 1, 0, 0, 0, None) --
                 @retail_node(fourcc!("game"), 41, 122, 289, 22) @retail_padding(0, 3, 3, 3)
-                @retail_edit_field() @retail_editable_text("", Some(255))
-                @retail_text_style(1, 0, 0, 0, None) --
+                @retail_edit_field("", Some(255)) @retail_text_style(1, 0, 0, 0, None) --
                 @retail_node(fourcc!("labl"), 21, 67, 200, 21) @hover_help_bar()
                 @retail_label("", 1, 0, 12, 1, Some(0x28)) @retail_text_shadow(0x0, 1, 1)
             ]

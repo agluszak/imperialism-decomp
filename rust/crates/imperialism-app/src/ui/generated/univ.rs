@@ -32,86 +32,30 @@ pub fn univ_9210() -> impl Scene {
                 @retail_node(fourcc!("sele"), 204, 49, 162, 355)
                 Children [
                     @retail_node(fourcc!("clu0"), 11, 67, 61, 25)
-                    Children [
-                        @retail_node(fourcc!("num0"), 21, 0, 18, 20) @retail_picture(9906)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 10, -2, Some(0xd2))
-                        ] --
-                        @retail_node(fourcc!("minu"), 0, 0, 20, 20) Button @retail_picture_swap(9901, 9902) --
-                        @retail_node(fourcc!("plus"), 40, 0, 20, 20) Button @retail_picture_swap(9903, 9904)
-                    ] --
+                    Children [{quantity_controls_2(fourcc!("num0"))}] --
                     @retail_node(fourcc!("civ0"), 9, 7, 64, 60) RadioButton @retail_picture_swap(9920, 9921) --
                     @retail_node(fourcc!("civ1"), 88, 7, 64, 60) RadioButton
                     @retail_picture_swap(9922, 9923) --
                     @retail_node(fourcc!("clu1"), 90, 67, 61, 25)
-                    Children [
-                        @retail_node(fourcc!("num1"), 21, 0, 18, 20) @retail_picture(9906)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 10, -2, Some(0xd2))
-                        ] --
-                        @retail_node(fourcc!("minu"), 0, 0, 20, 20) Button @retail_picture_swap(9901, 9902) --
-                        @retail_node(fourcc!("plus"), 40, 0, 20, 20) Button @retail_picture_swap(9903, 9904)
-                    ] --
+                    Children [{quantity_controls_2(fourcc!("num1"))}] --
                     @retail_node(fourcc!("civ2"), 9, 91, 64, 60) RadioButton
                     @retail_picture_swap(9924, 9925) --
                     @retail_node(fourcc!("clu2"), 11, 151, 61, 25)
-                    Children [
-                        @retail_node(fourcc!("num2"), 21, 0, 18, 20) @retail_picture(9906)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 10, -2, Some(0xd2))
-                        ] --
-                        @retail_node(fourcc!("minu"), 0, 0, 20, 20) Button @retail_picture_swap(9901, 9902) --
-                        @retail_node(fourcc!("plus"), 40, 0, 20, 20) Button @retail_picture_swap(9903, 9904)
-                    ] --
+                    Children [{quantity_controls_2(fourcc!("num2"))}] --
                     @retail_node(fourcc!("civ3"), 88, 91, 64, 60) RadioButton
                     @retail_picture_swap(9926, 9927) --
                     @retail_node(fourcc!("clu3"), 90, 151, 61, 25)
-                    Children [
-                        @retail_node(fourcc!("num3"), 21, 0, 18, 20) @retail_picture(9906)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 10, -2, Some(0xd2))
-                        ] --
-                        @retail_node(fourcc!("minu"), 0, 0, 20, 20) Button @retail_picture_swap(9901, 9902) --
-                        @retail_node(fourcc!("plus"), 40, 0, 20, 20) Button @retail_picture_swap(9903, 9904)
-                    ] --
+                    Children [{quantity_controls_2(fourcc!("num3"))}] --
                     @retail_node(fourcc!("clu4"), 11, 235, 61, 25)
-                    Children [
-                        @retail_node(fourcc!("num4"), 21, 0, 18, 20) @retail_picture(9906)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 10, -2, Some(0xd2))
-                        ] --
-                        @retail_node(fourcc!("minu"), 0, 0, 20, 20) Button @retail_picture_swap(9901, 9902) --
-                        @retail_node(fourcc!("plus"), 40, 0, 20, 20) Button @retail_picture_swap(9903, 9904)
-                    ] --
+                    Children [{quantity_controls_2(fourcc!("num4"))}] --
                     @retail_node(fourcc!("civ4"), 9, 175, 64, 60) RadioButton
                     @retail_picture_swap(9928, 9929) --
                     @retail_node(fourcc!("civ8"), 88, 259, 64, 60) RadioButton
                     @retail_picture_swap(9936, 9937) --
                     @retail_node(fourcc!("clu8"), 90, 319, 61, 25)
-                    Children [
-                        @retail_node(fourcc!("num8"), 21, 0, 18, 20) @retail_picture(9906)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 10, -2, Some(0xd2))
-                        ] --
-                        @retail_node(fourcc!("minu"), 0, 0, 20, 20) Button @retail_picture_swap(9901, 9902) --
-                        @retail_node(fourcc!("plus"), 40, 0, 20, 20) Button @retail_picture_swap(9903, 9904)
-                    ] --
+                    Children [{quantity_controls_2(fourcc!("num8"))}] --
                     @retail_node(fourcc!("clu5"), 90, 235, 61, 25)
-                    Children [
-                        @retail_node(fourcc!("num5"), 21, 0, 18, 20) @retail_picture(9906)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 10, -2, Some(0xd2))
-                        ] --
-                        @retail_node(fourcc!("minu"), 0, 0, 20, 20) Button @retail_picture_swap(9901, 9902) --
-                        @retail_node(fourcc!("plus"), 40, 0, 20, 20) Button @retail_picture_swap(9903, 9904)
-                    ] --
+                    Children [{quantity_controls_2(fourcc!("num5"))}] --
                     @retail_node(fourcc!("civ5"), 88, 175, 64, 60) RadioButton
                     @retail_picture_swap(9930, 9931)
                 ] --
@@ -125,5 +69,18 @@ pub fn univ_9210() -> impl Scene {
                 @retail_label("Level\r1", 3, 0, 10, 1, Some(0xd2))
             ]
         })
+    }
+}
+
+#[rustfmt::skip]
+fn quantity_controls_2(counter: FourCc) -> impl SceneList {
+    bsn_list! {
+        @retail_node(counter, 21, 0, 18, 20) @retail_picture(9906)
+        Children [
+            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
+            @retail_label("", 3, 0, 10, -2, Some(0xd2))
+        ] --
+        @retail_node(fourcc!("minu"), 0, 0, 20, 20) Button @retail_picture_swap(9901, 9902) --
+        @retail_node(fourcc!("plus"), 40, 0, 20, 20) Button @retail_picture_swap(9903, 9904)
     }
 }

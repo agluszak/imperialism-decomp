@@ -20,7 +20,7 @@ pub(super) use primitives::{
     retail_picture, retail_view,
 };
 pub(super) use text::{
-    RetailBaseline, align_baselines, retail_built_text_style, retail_centered_text_padding,
-    retail_edit_field, retail_editable_text, retail_label, retail_text_shadow, retail_text_style,
+    RetailBaseline, align_baselines, retail_built_text_style, retail_centered_text_style,
+    retail_edit_field, retail_label, retail_text_shadow, retail_text_style,
 };
 pub(super) use tree::{RetailScene, RetailTag, RetailTree, RetailView};

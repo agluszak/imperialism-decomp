@@ -13,129 +13,65 @@ pub fn armory_9208() -> impl Scene {
                 @retail_node(fourcc!("sele"), 200, 50, 165, 346)
                 Children [
                     @retail_node(fourcc!("clu4"), 91, 92, 64, 76)
-                    Children [
-                        @retail_node(fourcc!("num4"), 24, 56, 18, 20) @retail_picture(7501)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 9, 1, None) @retail_centered_text_padding(3, 0, 9, 17, 3)
-                        ] --
-                        @retail_node(fourcc!("minu"), 3, 56, 20, 20) Button @retail_picture_swap(7503, 7504) --
-                        @retail_node(fourcc!("plus"), 42, 56, 20, 20) Button @retail_picture_swap(7505, 7506)
-                    ] --
+                    Children [{quantity_controls_1(fourcc!("num4"))}] --
                     @retail_node(fourcc!("civ4"), 94, 92, 60, 56) RadioButton
                     @retail_picture_swap(7522, 7523) --
                     @retail_node(fourcc!("clu6"), 91, 260, 64, 76)
-                    Children [
-                        @retail_node(fourcc!("num6"), 24, 56, 18, 20) @retail_picture(7501)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 9, 1, None) @retail_centered_text_padding(3, 0, 9, 17, 3)
-                        ] --
-                        @retail_node(fourcc!("minu"), 3, 56, 20, 20) Button @retail_picture_swap(7503, 7504) --
-                        @retail_node(fourcc!("plus"), 42, 56, 20, 20) Button @retail_picture_swap(7505, 7506)
-                    ] --
+                    Children [{quantity_controls_1(fourcc!("num6"))}] --
                     @retail_node(fourcc!("civ6"), 94, 260, 60, 56) RadioButton
                     @retail_picture_swap(7522, 7523) --
                     @retail_node(fourcc!("clu3"), 91, 8, 64, 76)
-                    Children [
-                        @retail_node(fourcc!("num3"), 24, 56, 18, 20) @retail_picture(7501)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 9, 1, None) @retail_centered_text_padding(3, 0, 9, 17, 3)
-                        ] --
-                        @retail_node(fourcc!("minu"), 3, 56, 20, 20) Button @retail_picture_swap(7503, 7504) --
-                        @retail_node(fourcc!("plus"), 42, 56, 20, 20) Button @retail_picture_swap(7505, 7506)
-                    ] --
+                    Children [{quantity_controls_1(fourcc!("num3"))}] --
                     @retail_node(fourcc!("civ3"), 94, 9, 60, 56) RadioButton
                     @retail_picture_swap(7522, 7523) --
                     @retail_node(fourcc!("clu5"), 91, 176, 64, 76)
-                    Children [
-                        @retail_node(fourcc!("num5"), 24, 56, 18, 20) @retail_picture(7501)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 9, 1, None) @retail_centered_text_padding(3, 0, 9, 17, 3)
-                        ] --
-                        @retail_node(fourcc!("minu"), 3, 56, 20, 20) Button @retail_picture_swap(7503, 7504) --
-                        @retail_node(fourcc!("plus"), 42, 56, 20, 20) Button @retail_picture_swap(7505, 7506)
-                    ] --
+                    Children [{quantity_controls_1(fourcc!("num5"))}] --
                     @retail_node(fourcc!("civ5"), 94, 176, 60, 56) RadioButton
                     @retail_picture_swap(7522, 7523) --
                     @retail_node(fourcc!("clu2"), 12, 176, 64, 76)
-                    Children [
-                        @retail_node(fourcc!("num2"), 24, 56, 18, 20) @retail_picture(7501)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 9, 1, None) @retail_centered_text_padding(3, 0, 9, 17, 3)
-                        ] --
-                        @retail_node(fourcc!("minu"), 3, 56, 20, 20) Button @retail_picture_swap(7503, 7504) --
-                        @retail_node(fourcc!("plus"), 42, 56, 20, 20) Button @retail_picture_swap(7505, 7506)
-                    ] --
+                    Children [{quantity_controls_1(fourcc!("num2"))}] --
                     @retail_node(fourcc!("civ2"), 15, 176, 60, 56) RadioButton
                     @retail_picture_swap(7522, 7523) --
                     @retail_node(fourcc!("clu7"), 12, 260, 64, 76)
-                    Children [
-                        @retail_node(fourcc!("num7"), 24, 56, 18, 20) @retail_picture(7501)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 9, 1, None) @retail_centered_text_padding(3, 0, 9, 17, 3)
-                        ] --
-                        @retail_node(fourcc!("minu"), 3, 56, 20, 20) Button @retail_picture_swap(7503, 7504) --
-                        @retail_node(fourcc!("plus"), 42, 56, 20, 20) Button @retail_picture_swap(7505, 7506)
-                    ] --
+                    Children [{quantity_controls_1(fourcc!("num7"))}] --
                     @retail_node(fourcc!("civ7"), 15, 260, 60, 56) RadioButton
                     @retail_picture_swap(7522, 7523) --
                     @retail_node(fourcc!("clu1"), 12, 92, 64, 76)
-                    Children [
-                        @retail_node(fourcc!("num1"), 24, 56, 18, 20) @retail_picture(7501)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 9, 1, None) @retail_centered_text_padding(3, 0, 9, 17, 3)
-                        ] --
-                        @retail_node(fourcc!("minu"), 3, 56, 20, 20) Button @retail_picture_swap(7503, 7504) --
-                        @retail_node(fourcc!("plus"), 42, 56, 20, 20) Button @retail_picture_swap(7505, 7506)
-                    ] --
+                    Children [{quantity_controls_1(fourcc!("num1"))}] --
                     @retail_node(fourcc!("civ1"), 15, 92, 60, 56) RadioButton
                     @retail_picture_swap(7522, 7523) --
                     @retail_node(fourcc!("clu0"), 12, 8, 64, 76)
-                    Children [
-                        @retail_node(fourcc!("num0"), 24, 56, 18, 20) @retail_picture(7501)
-                        Children [
-                            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3)
-                            @retail_label("", 3, 0, 9, 1, None) @retail_centered_text_padding(3, 0, 9, 17, 3)
-                        ] --
-                        @retail_node(fourcc!("minu"), 3, 56, 20, 20) Button @retail_picture_swap(7503, 7504) --
-                        @retail_node(fourcc!("plus"), 42, 56, 20, 20) Button @retail_picture_swap(7505, 7506)
-                    ] --
+                    Children [{quantity_controls_1(fourcc!("num0"))}] --
                     @retail_node(fourcc!("civ0"), 15, 8, 60, 56) RadioButton
                     @retail_picture_swap(7522, 7523)
                 ] --
                 @retail_node(fourcc!("plaq"), 14, 80, 179, 183) @retail_picture(7584)
                 Children [
-                    @retail_node(fourcc!("cos0"), -3, 113, 43, 18) @retail_padding(0, 3, 3, 3)
-                    @retail_label("", 3, 0, 12, -1, None) @retail_centered_text_padding(3, 0, 12, 18, 3) --
-                    @retail_node(fourcc!("cos1"), 48, 113, 43, 18) @retail_padding(0, 3, 3, 3)
-                    @retail_label("", 3, 0, 12, -1, None) @retail_centered_text_padding(3, 0, 12, 18, 3) --
-                    @retail_node(fourcc!("cos2"), 92, 113, 43, 18) @retail_padding(0, 3, 3, 3)
-                    @retail_label("", 3, 0, 12, -1, None) @retail_centered_text_padding(3, 0, 12, 18, 3) --
-                    @retail_node(fourcc!("ava0"), -3, 164, 43, 18) @retail_padding(0, 3, 3, 3)
-                    @retail_label("", 3, 0, 12, -1, None) @retail_centered_text_padding(3, 0, 12, 18, 3) --
-                    @retail_node(fourcc!("ava1"), 48, 164, 43, 18) @retail_padding(0, 3, 3, 3)
-                    @retail_label("", 3, 0, 12, -1, None) @retail_centered_text_padding(3, 0, 12, 18, 3) --
-                    @retail_node(fourcc!("ava2"), 92, 164, 43, 18) @retail_padding(0, 3, 3, 3)
-                    @retail_label("", 3, 0, 12, -1, None) @retail_centered_text_padding(3, 0, 12, 18, 3) --
+                    @retail_node(fourcc!("cos0"), -3, 113, 43, 18) @retail_padding(0, 3, 3, 3) Text("")
+                    @retail_centered_text_style(3, 0, 12, -1, None, 18, 3) --
+                    @retail_node(fourcc!("cos1"), 48, 113, 43, 18) @retail_padding(0, 3, 3, 3) Text("")
+                    @retail_centered_text_style(3, 0, 12, -1, None, 18, 3) --
+                    @retail_node(fourcc!("cos2"), 92, 113, 43, 18) @retail_padding(0, 3, 3, 3) Text("")
+                    @retail_centered_text_style(3, 0, 12, -1, None, 18, 3) --
+                    @retail_node(fourcc!("ava0"), -3, 164, 43, 18) @retail_padding(0, 3, 3, 3) Text("")
+                    @retail_centered_text_style(3, 0, 12, -1, None, 18, 3) --
+                    @retail_node(fourcc!("ava1"), 48, 164, 43, 18) @retail_padding(0, 3, 3, 3) Text("")
+                    @retail_centered_text_style(3, 0, 12, -1, None, 18, 3) --
+                    @retail_node(fourcc!("ava2"), 92, 164, 43, 18) @retail_padding(0, 3, 3, 3) Text("")
+                    @retail_centered_text_style(3, 0, 12, -1, None, 18, 3) --
                     @retail_node(fourcc!("cost"), 3, 84, 73, 16) @retail_label("", 1, 0, 0, 0, None) --
                     @retail_node(fourcc!("avai"), 3, 133, 73, 16) @retail_label("", 1, 0, 0, 0, None) --
-                    @retail_node(fourcc!("sta0"), 75, 5, 36, 18) @retail_padding(0, 3, 3, 3)
-                    @retail_label("", 3, 0, 12, -1, None) @retail_centered_text_padding(3, 0, 12, 18, 3) --
+                    @retail_node(fourcc!("sta0"), 75, 5, 36, 18) @retail_padding(0, 3, 3, 3) Text("")
+                    @retail_centered_text_style(3, 0, 12, -1, None, 18, 3) --
                     @retail_node(fourcc!("cos3"), 127, 96, 51, 16)
                     @retail_label("$10,000", 3, 0, 9, 0, None) --
                     @retail_node(fourcc!("ava3"), 126, 147, 51, 16)
                     @retail_label("$10,000", 3, 0, 9, 0, None) --
                     @retail_node(fourcc!("sta3"), 75, 62, 36, 18) @retail_label("Yes", 3, 0, 12, -1, None) --
-                    @retail_node(fourcc!("sta1"), 75, 24, 36, 18) @retail_padding(0, 3, 3, 3)
-                    @retail_label("", 3, 0, 12, -1, None) @retail_centered_text_padding(3, 0, 12, 18, 3) --
-                    @retail_node(fourcc!("sta2"), 75, 43, 36, 18) @retail_padding(0, 3, 3, 3)
-                    @retail_label("", 3, 0, 12, -1, None) @retail_centered_text_padding(3, 0, 12, 18, 3) --
+                    @retail_node(fourcc!("sta1"), 75, 24, 36, 18) @retail_padding(0, 3, 3, 3) Text("")
+                    @retail_centered_text_style(3, 0, 12, -1, None, 18, 3) --
+                    @retail_node(fourcc!("sta2"), 75, 43, 36, 18) @retail_padding(0, 3, 3, 3) Text("")
+                    @retail_centered_text_style(3, 0, 12, -1, None, 18, 3) --
                     @retail_node(fourcc!("lab0"), 3, 5, 71, 18)
                     @retail_label("Static Text", 1, 0, 0, 0, None) --
                     @retail_node(fourcc!("lab1"), 3, 24, 71, 18)
@@ -150,5 +86,18 @@ pub fn armory_9208() -> impl Scene {
                 @retail_label("Armory", 1, 0, 24, 1, None)
             ]
         })
+    }
+}
+
+#[rustfmt::skip]
+fn quantity_controls_1(counter: FourCc) -> impl SceneList {
+    bsn_list! {
+        @retail_node(counter, 24, 56, 18, 20) @retail_picture(7501)
+        Children [
+            @retail_node(fourcc!("numb"), -1, 0, 19, 17) @retail_padding(0, 3, 3, 3) Text("")
+            @retail_centered_text_style(3, 0, 9, 1, None, 17, 3)
+        ] --
+        @retail_node(fourcc!("minu"), 3, 56, 20, 20) Button @retail_picture_swap(7503, 7504) --
+        @retail_node(fourcc!("plus"), 42, 56, 20, 20) Button @retail_picture_swap(7505, 7506)
     }
 }

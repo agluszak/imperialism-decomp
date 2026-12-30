@@ -10,8 +10,7 @@ pub fn multiplayer_1507() -> impl Scene {
             Children [
                 @retail_node(fourcc!("tnam"), 18, 18, 270, 18) @retail_label("", 3, 1, 12, 1, None) --
                 @retail_node(fourcc!("name"), 18, 39, 270, 21) @retail_padding(0, 3, 3, 3)
-                @retail_edit_field() @retail_editable_text("", Some(30))
-                @retail_text_style(1, 0, 0, 0, None) --
+                @retail_edit_field("", Some(30)) @retail_text_style(1, 0, 0, 0, None) --
                 @retail_node(fourcc!("tgam"), 18, 76, 270, 18) @retail_label("", 1, 0, 0, 0, None) --
                 @retail_node(fourcc!("game"), 18, 97, 270, 181) RadioGroup --
                 @retail_node(fourcc!("okay"), 210, 287, 61, 24) Button @retail_picture_swap(9410, 9411) --
@@ -81,8 +80,7 @@ pub fn multiplayer_1510() -> impl Scene {
                 @retail_node(fourcc!("okay"), 249, 89, 61, 24) Button @retail_picture_swap(9410, 9411) --
                 @retail_node(fourcc!("cncl"), 26, 90, 61, 24) Button @retail_picture_swap(9412, 9413) --
                 @retail_node(fourcc!("mesg"), 7, 8, 322, 50) @retail_padding(0, 3, 3, 3)
-                @retail_edit_field() @retail_editable_text("", Some(255))
-                @retail_text_style(1, 0, 0, 0, None) --
+                @retail_edit_field("", Some(255)) @retail_text_style(1, 0, 0, 0, None) --
                 @retail_node(fourcc!("box0"), 29, 62, 29, 22) Checkbox @retail_madness_picture(4651) --
                 @retail_node(fourcc!("box1"), 70, 62, 29, 22) Checkbox @retail_madness_picture(4656) --
                 @retail_node(fourcc!("box2"), 111, 62, 29, 22) Checkbox @retail_madness_picture(4661) --
