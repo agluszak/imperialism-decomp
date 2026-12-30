@@ -20,6 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
+      # Use a Python version with a Linux wheel for the locked JPype1.
+      UV_PYTHON: '3.12'
       UV_LOCKED: 'true'
     strategy:
       fail-fast: false
