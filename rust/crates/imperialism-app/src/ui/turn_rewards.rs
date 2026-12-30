@@ -14,10 +14,12 @@ use imperialism_formats::{PictureId, SoundId, fourcc};
 pub(super) struct RewardNotice(TurnReward);
 
 pub(super) fn spawn(commands: &mut Commands, reward: TurnReward) {
-    let (root, _) = spawn_modal_window(commands, generated::minister_9480());
-    commands
-        .entity(root)
-        .insert((RewardNotice(reward), DespawnOnExit(AppState::Newspaper)));
+    spawn_modal_window(
+        commands,
+        generated::minister_9480(),
+        RewardNotice(reward),
+        AppState::Newspaper,
+    );
 }
 
 pub(super) fn bind(

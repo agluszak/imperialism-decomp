@@ -4,14 +4,14 @@ use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::raster::IndexedRasterExt;
-use crate::ui::retail::resources::ResourceKindRetailResources;
-use crate::ui::retail::{RetailTree, retail_text_style};
+use crate::ui::retail::{RetailTextAssets, RetailTree};
 use crate::ui::session::{TurnResponse, screen_accepts_input};
 use crate::ui::strategic_map::{
     MapHover, StrategicBaseTerrainCanvas, bind_map_layers, draw_city_site_selection,
     empty_selection, project_map_layers, strategic_base_terrain_tile_at_cursor,
 };
-use crate::ui::window::{bind_modal_keys, dismiss_on_activate, no_modal, spawn_modal_window};
+use crate::ui::widgets::ResourceDialog;
+use crate::ui::window::{dismiss_on_activate, no_modal, spawn_modal_window};
 use crate::ui::{GameSession, StrategicMapSession};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
@@ -20,15 +20,12 @@ use bevy::ui::RelativeCursorPosition;
 use bevy::ui_widgets::Activate;
 use imperialism_core::*;
 use imperialism_formats::{
-    OKAY, PictureId, RetailTextStylePreset, StringGroup, StringResourceId, fourcc,
+    PictureId, RetailTextStylePreset, StringGroup, StringResourceId, fourcc,
 };
 
 const PLACE_CITY_STRING_GROUP: u16 = 0x273f;
 const BAD_CITY_SITE_STRINGS: StringGroup = StringGroup::new(0x273b);
 const MINISTER_STRING_GROUP: u16 = 0x2749;
-const NEW_CITY_DIALOG_WIDTH: i32 = 328;
-const RESOURCE_ITEM_WIDTH: i32 = 0x2c;
-const RESOURCE_ITEM_HEIGHT: i32 = 0x20;
 const CITY_SITE_INTRO_GOLD_PICTURE: PictureId = PictureId::new(0x24d1);
 const COAT_PICTURE_BASE: PictureId = PictureId::new(9500);
 
@@ -258,10 +255,12 @@ fn on_city_site_map_click(
 }
 
 fn open_new_city_dialog(commands: &mut Commands, site: CapitalSite) {
-    let (modal, _window) = spawn_modal_window(commands, generated::startup_953());
-    commands
-        .entity(modal)
-        .insert((NewCityDialogRoot(site), DespawnOnExit(AppState::CitySite)));
+    spawn_modal_window(
+        commands,
+        generated::startup_953(),
+        NewCityDialogRoot(site),
+        AppState::CitySite,
+    );
 }
 
 fn open_city_site_notice(commands: &mut Commands, body: String) {
@@ -272,83 +271,27 @@ fn bind_new_city_dialog(
     mut commands: Commands,
     dialog: Single<(Entity, &NewCityDialogRoot), Added<NewCityDialogRoot>>,
     tree: RetailTree,
-    mut nodes: Query<&mut Node>,
-    mut pictures: Query<&mut ImageNode>,
-    mut assets: RetailUiAssets,
+    mut nodes: Query<(&mut Node, Option<&mut ImageNode>)>,
+    assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
     let (root, dialog) = dialog.into_inner();
     let report = capital_site_report(&session.game, dialog.0);
-    stuff_new_city_dialog(
-        &mut commands,
-        root,
-        &tree,
-        &mut nodes,
-        &mut pictures,
-        &mut assets,
-        &report,
-    );
-    let okay = tree.find(root, OKAY);
-    commands
-        .entity(okay)
-        .remove::<bevy::ui::InteractionDisabled>()
-        .observe(on_new_city_activate);
-    let cancel = tree.find(root, fourcc!("cncl"));
-    commands
-        .entity(cancel)
-        .remove::<bevy::ui::InteractionDisabled>();
-    dismiss_on_activate(&mut commands, okay, root);
-    dismiss_on_activate(&mut commands, cancel, root);
-    bind_modal_keys(&mut commands, root, Some(okay), Some(cancel));
-}
-
-fn stuff_new_city_dialog(
-    commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
-    nodes: &mut Query<&mut Node>,
-    pictures: &mut Query<&mut ImageNode>,
-    assets: &mut RetailUiAssets,
-    report: &CapitalSiteReport,
-) {
-    let extra_height = new_city_extra_height(report.visible_resource_count());
-    for tag in [fourcc!("WIND"), fourcc!("DLOG")] {
-        let entity = tree.find(root, tag);
-        let mut node = nodes
-            .get_mut(entity)
-            .expect("new-city dialog chrome has Node");
-        if let Val::Px(height) = node.height {
-            node.height = Val::Px(height + extra_height as f32);
-        }
-    }
-    let dialog_height = (175 + extra_height) as f32;
-    pictures
-        .get_mut(tree.find(root, fourcc!("DLOG")))
-        .expect("new-city dialog background has ImageNode")
-        .rect = Some(Rect::new(
-        0.0,
-        0.0,
-        NEW_CITY_DIALOG_WIDTH as f32,
-        dialog_height,
-    ));
-    for tag in [OKAY, fourcc!("cncl")] {
-        let entity = tree.find(root, tag);
-        let mut node = nodes
-            .get_mut(entity)
-            .expect("new-city dialog button has Node");
-        if let Val::Px(top) = node.top {
-            node.top = Val::Px(top + extra_height as f32);
-        }
+    let [okay, cancel] =
+        ResourceDialog::CityGrid.bind(&mut commands, &tree, root, &mut nodes, report.yields);
+    commands.entity(okay).observe(on_new_city_activate);
+    for button in [okay, cancel] {
+        commands
+            .entity(button)
+            .remove::<bevy::ui::InteractionDisabled>();
+        dismiss_on_activate(&mut commands, button, root);
     }
 
     let title = assets.get_string(PLACE_CITY_STRING_GROUP, 7);
-    set_text(
-        commands,
-        tree.find(root, fourcc!("titl")),
-        assets,
-        title,
-        0x5c,
-    );
+    let color = TextColor(assets.palette_color(0x5c));
+    commands
+        .entity(tree.find(root, fourcc!("titl")))
+        .insert((Text::new(retail_lines(&title)), color));
     let summary = assets.fill_brackets(
         &assets.get_string(PLACE_CITY_STRING_GROUP, 5),
         &[
@@ -356,82 +299,15 @@ fn stuff_new_city_dialog(
             &report.total_food.to_string(),
         ],
     );
-    set_styled_text(
-        commands,
-        tree.find(root, fourcc!("sust")),
-        assets,
-        summary,
-        12,
-        1,
-        0x5c,
-    );
-
-    let dlog = tree.find(root, fourcc!("DLOG"));
-    let mut x = NEW_CITY_DIALOG_WIDTH;
-    let mut y = 0x50;
-    for index in 0..ResourceKind::LENGTH {
-        let resource = ResourceKind::from_index(index as u8)
-            .expect("resource index is inside the retail table");
-        let count = report.yields[resource];
-        if count == 0 {
-            continue;
-        }
-        x += RESOURCE_ITEM_WIDTH;
-        if x > NEW_CITY_DIALOG_WIDTH - 0x10 {
-            x = 0x10;
-            y += RESOURCE_ITEM_HEIGHT;
-        }
-        spawn_numbered_resource_item(commands, assets, dlog, x, y, resource, count);
-    }
-}
-
-fn spawn_numbered_resource_item(
-    commands: &mut Commands,
-    assets: &mut RetailUiAssets,
-    parent: Entity,
-    x: i32,
-    y: i32,
-    resource: ResourceKind,
-    count: i16,
-) {
-    let icon = commodity_icon(assets, resource);
-    commands
-        .spawn_scene(numbered_resource_item_scene(x, y, icon, count))
-        .insert(ChildOf(parent));
-}
-
-fn numbered_resource_item_scene(x: i32, y: i32, icon: Handle<Image>, count: i16) -> impl Scene {
-    bsn! {
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(x),
-            top: px(y),
-            width: px(RESOURCE_ITEM_WIDTH),
-            height: px(RESOURCE_ITEM_HEIGHT),
-        }
-        Children [
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0), top: px(0), width: px(31), height: px(23),
-            }
-            template(move |_context| Ok(ImageNode::new(icon.clone())))
-            Pickable::IGNORE
-            --
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0), top: px(RESOURCE_ITEM_HEIGHT - 12),
-                width: px(RESOURCE_ITEM_WIDTH), height: px(12),
-            }
-            template(move |_context| Ok(Text::new(count.to_string())))
-            @retail_text_style(3, 0, 9, -1, Some(0))
-            Pickable::IGNORE
-        ]
-    }
-}
-
-fn new_city_extra_height(visible: i16) -> i32 {
-    ((i32::from(visible) * RESOURCE_ITEM_WIDTH) / (NEW_CITY_DIALOG_WIDTH - 0x20) + 1)
-        * RESOURCE_ITEM_HEIGHT
+    let (font, layout, line_height, _) =
+        assets.text_style(RetailTextStylePreset::explicit(1, 0, 12, 1));
+    commands.entity(tree.find(root, fourcc!("sust"))).insert((
+        Text::new(retail_lines(&summary)),
+        font,
+        layout,
+        line_height,
+        color,
+    ));
 }
 
 fn bind_city_site_notice(
@@ -483,43 +359,6 @@ fn stuff_minister_dialog(
         assets.picture(city_site_coat_picture(nation)),
     ));
     linger.set_notice(commands, assets, retail_lines(title), retail_lines(body));
-}
-
-fn set_text(
-    commands: &mut Commands,
-    entity: Entity,
-    assets: &mut RetailUiAssets,
-    value: impl AsRef<str>,
-    palette: u8,
-) {
-    commands.entity(entity).insert((
-        Text::new(retail_lines(value.as_ref())),
-        TextColor(assets.palette_color(palette)),
-    ));
-}
-
-fn set_styled_text(
-    commands: &mut Commands,
-    entity: Entity,
-    assets: &mut RetailUiAssets,
-    value: impl AsRef<str>,
-    point_size: i32,
-    alignment: i32,
-    palette: u8,
-) {
-    let (font, layout, line_height, _) =
-        assets.text_style(RetailTextStylePreset::explicit(1, 0, point_size, alignment));
-    commands.entity(entity).insert((
-        Text::new(retail_lines(value.as_ref())),
-        font,
-        layout,
-        line_height,
-        TextColor(assets.palette_color(palette)),
-    ));
-}
-
-fn commodity_icon(assets: &mut RetailUiAssets, resource: ResourceKind) -> Handle<Image> {
-    assets.keyed_picture(resource.material_picture(), 0x10)
 }
 
 fn retail_lines(text: &str) -> String {

@@ -28,11 +28,12 @@ pub(super) enum NameTarget {
 }
 
 pub(super) fn spawn_rename_prompt(commands: &mut Commands, target: NameTarget) {
-    let (modal, _) = spawn_modal_window(commands, generated::mapview_3508());
-    commands.entity(modal).insert((
+    spawn_modal_window(
+        commands,
+        generated::mapview_3508(),
         Prompt::Rename(target),
-        DespawnOnExit(AppState::StrategicMap),
-    ));
+        AppState::StrategicMap,
+    );
 }
 
 pub(super) fn register(app: &mut App) {
@@ -62,7 +63,7 @@ pub(super) fn bind_added_garrisons(
             let parent = roster.spawn_row_container(&mut commands);
             bind_unit(&mut commands, parent, &mut assets, row);
         }
-        roster.bind(&mut commands, root, &tree);
+        roster.bind(&mut commands, root);
         // The common roster close handler dismisses this window in either case.
         commands.entity(tree.find(root, fourcc!("okay"))).observe(
             move |_: On<Activate>,

@@ -73,15 +73,9 @@ pub(in crate::ui::city) fn bind_shipyard(
                 },
             );
             if available {
-                let (idle, active) =
+                let pictures =
                     shipyard_queue_pictures(assets, &queue_icons, slot, ship_type, overlay_left);
-                commands.entity(row.button).insert((
-                    RetailPictureSwap {
-                        idle: idle.clone(),
-                        active,
-                    },
-                    ImageNode::new(idle),
-                ));
+                commands.entity(row.button).insert(pictures);
             }
             row
         },
@@ -126,7 +120,7 @@ fn shipyard_queue_pictures(
     slot: ShipOrderSlot,
     ship_type: ShipType,
     overlay_left: i32,
-) -> (Handle<Image>, Handle<Image>) {
+) -> RetailPictureSwap {
     let palette = *assets.default_dib_palette();
     let source_left = i32::from(ship_type.retail() - 1) * 0x50;
     let source = IRect::new(source_left, 0, source_left + 0x50, 0x2d);
@@ -136,7 +130,10 @@ fn shipyard_queue_pictures(
         assets.add_image(picture.to_image(&palette))
     };
     let idle_id = PictureId::new(9808).offset(i16::from(slot as u8) * 2);
-    (compose(idle_id), compose(idle_id.offset(1)))
+    RetailPictureSwap {
+        idle: compose(idle_id),
+        active: compose(idle_id.offset(1)),
+    }
 }
 
 pub(in crate::ui::city) fn render_shipyard(

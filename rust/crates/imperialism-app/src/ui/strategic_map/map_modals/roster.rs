@@ -147,17 +147,20 @@ pub(super) fn bind_added_army_rosters(
             let province = row.province;
             let parent = roster.spawn_row_container(&mut commands);
             commands.entity(parent).insert(Button).observe(
-                move |event: On<Activate>,
-                      enabled: EnabledControls,
-                      mut map: ResMut<StrategicMapSession>,
-                      mut session: ResMut<GameSession>,
-                      mut commands: Commands| {
+                (move |event: On<Activate>,
+                       enabled: EnabledControls,
+                       mut map: ResMut<StrategicMapSession>,
+                       mut session: ResMut<GameSession>,
+                       mut commands: Commands| {
                     if !enabled.contains(event.entity) {
                         return;
                     }
                     map.select_army(&mut session.game, province);
                     commands.entity(root).try_despawn();
-                },
+                })
+                .run_if(crate::ui::window::window_control_accepts_input(
+                    root, parent,
+                )),
             );
             commands.spawn((
                 ChildOf(parent),
@@ -184,7 +187,7 @@ pub(super) fn bind_added_army_rosters(
                 );
             }
         }
-        roster.bind(&mut commands, root, &tree);
+        roster.bind(&mut commands, root);
     }
 }
 
@@ -222,13 +225,13 @@ pub(super) fn bind_added_navy_rosters(
                     StrengthBar::Navy
                 }
                 NavyRosterKind::TaskForce(force) => {
-                    bind_ship(&mut commands, parent, &mut assets, force, row);
+                    bind_ship(&mut commands, root, parent, &mut assets, force, row);
                     StrengthBar::TaskForce
                 }
             };
             spawn_strength_bar(&mut commands, parent, &mut assets, row.strength, max, view);
         }
-        roster.bind(&mut commands, root, &tree);
+        roster.bind(&mut commands, root);
     }
 }
 
@@ -243,11 +246,11 @@ fn bind_mini_ship(
 ) {
     let ship = row.ship;
     commands.entity(parent).insert(Button).observe(
-        move |event: On<Activate>,
-              enabled: EnabledControls,
-              mut map: ResMut<StrategicMapSession>,
-              mut session: ResMut<GameSession>,
-              mut commands: Commands| {
+        (move |event: On<Activate>,
+               enabled: EnabledControls,
+               mut map: ResMut<StrategicMapSession>,
+               mut session: ResMut<GameSession>,
+               mut commands: Commands| {
             if !enabled.contains(event.entity) {
                 return;
             }
@@ -265,7 +268,10 @@ fn bind_mini_ship(
                 None => {}
             }
             commands.entity(root).try_despawn();
-        },
+        })
+        .run_if(crate::ui::window::window_control_accepts_input(
+            root, parent,
+        )),
     );
     let name = format!(
         "{}{}",
@@ -306,6 +312,7 @@ fn bind_mini_ship(
 
 fn bind_ship(
     commands: &mut Commands,
+    root: Entity,
     parent: Entity,
     assets: &mut RetailUiAssets,
     force: TaskForceId,
@@ -320,14 +327,17 @@ fn bind_ship(
             ImageNode::new(assets.keyed_picture(SHIP_ROSTER_ATLAS, 0x10)),
         ))
         .observe(
-            move |event: On<Activate>,
-                  enabled: EnabledControls,
-                  mut session: ResMut<GameSession>| {
+            (move |event: On<Activate>,
+                   enabled: EnabledControls,
+                   mut session: ResMut<GameSession>| {
                 if !enabled.contains(event.entity) {
                     return;
                 }
                 session.game.toggle_task_force_ship(force, ship);
-            },
+            })
+            .run_if(crate::ui::window::window_control_accepts_input(
+                root, parent,
+            )),
         )
         .id();
     if let Some(admiral) = row.admiral {
@@ -360,7 +370,7 @@ fn bind_ship(
             HoverHelpText(assets.get_string(0x2746, 4)),
         ))
         .observe(
-            move |event: On<Activate>, enabled: EnabledControls, mut commands: Commands| {
+            (move |event: On<Activate>, enabled: EnabledControls, mut commands: Commands| {
                 if !enabled.contains(event.entity) {
                     return;
                 }
@@ -368,7 +378,10 @@ fn bind_ship(
                     &mut commands,
                     garrison::NameTarget::Ship(force, ship),
                 );
-            },
+            })
+            .run_if(crate::ui::window::window_control_accepts_input(
+                root, parent,
+            )),
         );
     commands.entity(parent).insert(ShipLine {
         force,
@@ -484,7 +497,8 @@ mod tests {
         app.world_mut().flush();
         app.update();
         let world = app.world_mut();
-        world.query::<&PagedRows>().single(world).unwrap().rows[index]
+        let [_, panel, _] = roster_controls(world);
+        world.get::<Children>(panel).unwrap()[index]
     }
 
     #[test]
@@ -596,13 +610,17 @@ mod tests {
         );
         app.world_mut().flush();
         app.update();
-        let (root, page) = app
-            .world_mut()
-            .query::<(Entity, &PagedRows)>()
-            .single(app.world())?;
-        let row = *page.rows.last().unwrap();
-        assert_eq!(page.rows_per_page, 12);
-        let next = page.next;
+        let [root, panel, next] = roster_controls(app.world_mut());
+        let rows = app.world().get::<Children>(panel).unwrap();
+        let row = *rows.last().unwrap();
+        assert_eq!(
+            app.world().get::<Visibility>(rows[11]),
+            Some(&Visibility::Inherited)
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(rows[12]),
+            Some(&Visibility::Hidden)
+        );
         let line = app.world().get::<ShipLine>(row).unwrap();
         let (portrait, name) = (line.portrait, line.name);
         // Direct activation, like a keyboard shortcut, bypasses pointer picking.
@@ -615,6 +633,14 @@ mod tests {
         app.world_mut().trigger(Activate { entity: next });
         app.update();
 
+        let cover = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
+        activate(&mut app, portrait);
+        let game = &app.world().resource::<GameSession>().game;
+        assert_eq!(
+            game.task_force(force).unwrap().ship_selected(ship),
+            Some(false)
+        );
+        app.world_mut().despawn(cover);
         // Selection may have changed since the observer was bound.
         app.world_mut()
             .resource_mut::<GameSession>()
@@ -622,9 +648,17 @@ mod tests {
             .set_task_force_ship_selected(force, ship, true);
         for expected in [false, true, false] {
             activate(&mut app, portrait);
-            let page = app.world().get::<PagedRows>(root).unwrap();
-            assert_eq!(page.current, 1);
-            assert_eq!(*page.rows.last().unwrap(), row);
+            assert_eq!(
+                app.world()
+                    .get::<crate::ui::widgets::PageIndex>(root)
+                    .unwrap()
+                    .0,
+                1
+            );
+            assert_eq!(
+                *app.world().get::<Children>(panel).unwrap().last().unwrap(),
+                row
+            );
             assert_eq!(
                 app.world().get::<Visibility>(row),
                 Some(&Visibility::Inherited)
@@ -677,7 +711,13 @@ mod tests {
                 game.task_force(force).unwrap().ships().last(),
                 Some((ship, false))
             );
-            assert_eq!(app.world().get::<PagedRows>(root).unwrap().current, 1);
+            assert_eq!(
+                app.world()
+                    .get::<crate::ui::widgets::PageIndex>(root)
+                    .unwrap()
+                    .0,
+                1
+            );
         }
         Ok(())
     }
@@ -724,10 +764,13 @@ mod tests {
         app.world_mut().flush();
         app.update();
         let world = app.world_mut();
-        let (root, page) = world.query::<(Entity, &PagedRows)>().single(world)?;
-        assert_eq!(page.rows_per_page, 34);
-        let last = page.rows[34];
-        let next = page.next;
+        let [root, panel, next] = roster_controls(world);
+        let rows = world.get::<Children>(panel).unwrap();
+        assert_eq!(
+            world.get::<Visibility>(rows[33]),
+            Some(&Visibility::Inherited)
+        );
+        let last = rows[34];
         assert_eq!(world.get::<Visibility>(last), Some(&Visibility::Hidden));
         activate(&mut app, next);
         let upgrade = app
@@ -736,7 +779,13 @@ mod tests {
             .unwrap();
         activate(&mut app, upgrade);
         // Insufficient fuel leaves the offer available and the roster open on the same page.
-        assert_eq!(app.world().get::<PagedRows>(root).unwrap().current, 1);
+        assert_eq!(
+            app.world()
+                .get::<crate::ui::widgets::PageIndex>(root)
+                .unwrap()
+                .0,
+            1
+        );
         assert!(app.world().get::<Button>(upgrade).is_some());
         let world = app.world_mut();
         assert!(

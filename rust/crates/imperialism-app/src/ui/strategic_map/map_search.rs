@@ -67,10 +67,12 @@ impl MapSearch {
     }
 
     pub(super) fn open(self, commands: &mut Commands) {
-        let (modal, _) = spawn_modal_window(commands, generated::linger_954());
-        commands
-            .entity(modal)
-            .insert((self, DespawnOnExit(AppState::StrategicMap)));
+        spawn_modal_window(
+            commands,
+            generated::linger_954(),
+            self,
+            AppState::StrategicMap,
+        );
     }
 }
 

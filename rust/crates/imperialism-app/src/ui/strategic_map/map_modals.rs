@@ -17,7 +17,7 @@ use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::resources::ShipTypeRetailResources;
 use crate::ui::retail::{RetailTextAssets, RetailTree, absolute_node as rect};
-use crate::ui::widgets::EnabledControls;
+use crate::ui::widgets::{EnabledControls, bind_paged_rows};
 use crate::ui::window::{DialogChoice, bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::ui::{RetailUiAssets, format_currency};
 use bevy::prelude::*;
@@ -55,15 +55,6 @@ const MINI_ROSTER_LAYOUT: RosterLayout = RosterLayout {
 
 #[derive(Component)]
 struct CivilianLedger;
-
-#[derive(Component)]
-struct PagedRows {
-    current: usize,
-    rows_per_page: usize,
-    rows: Vec<Entity>,
-    previous: Entity,
-    next: Entity,
-}
 
 #[derive(Component)]
 enum CivilianModal {
@@ -181,11 +172,7 @@ pub(crate) fn spawn_civilian_disband(commands: &mut Commands, unit: CivilianUnit
 }
 
 fn spawn_modal(commands: &mut Commands, scene: impl Scene) -> Entity {
-    let (modal, _window) = spawn_modal_window(commands, scene);
-    commands
-        .entity(modal)
-        .insert((MapModal, DespawnOnExit(AppState::StrategicMap)));
-    modal
+    spawn_modal_window(commands, scene, MapModal, AppState::StrategicMap)
 }
 
 fn bind_added_map_modals(
@@ -604,6 +591,79 @@ fn bind_purchase_dialog(
     }
 }
 
+#[cfg(test)]
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
+    use crate::ui::{insert_game_session_world, test_support};
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    use bevy::input_focus::dispatch_focused_input;
+    use bevy::window::PrimaryWindow;
+
+    let mut parts = test_support::beginning_of_game_parts();
+    let nation = parts.turn.active_nation;
+    let seller = NationId::new(7);
+    let source = parts.map.geometry().tile(5, 10).unwrap();
+    let target = parts.map.geometry().tile(5, 12).unwrap();
+    parts.map[target] = TileState {
+        terrain: TerrainKind::Plains,
+        owner_nation: Some(TileOwnerTag::from_nation(seller)),
+        gate: 8,
+        edge_resources: [Some(ResourceKind::Timber), None],
+        ..default()
+    };
+    parts.market.rows[TradeCommodity::Timber].price = 1;
+    parts.diplomacy.mission_levels[nation][seller] = DiplomaticMissionLevel::Embassy;
+    parts.civilian_units.clear();
+    let developer = CivilianUnitId::from_serialized(1);
+    parts.civilian_units.insert(
+        developer,
+        CivilianUnitState::new(
+            nation,
+            CivilianUnitKind::Developer,
+            CivilianLocation::OnMap(source),
+            CivilianWorkOrder::Idle,
+            nation,
+            0,
+            false,
+        )
+        .unwrap(),
+    );
+    let game = GameState::from_parts(parts);
+    assert_eq!(
+        game.civilian_tile_action(developer, target),
+        CivilianTileAction::PurchaseLand
+    );
+    assert!(game.can_afford_developer_tile_purchase(developer, target));
+
+    let mut app = test_support::retail_app(AppState::StrategicMap)?;
+    insert_game_session_world(app.world_mut(), game.clone());
+    app.add_message::<KeyboardInput>()
+        .add_systems(PreUpdate, dispatch_focused_input::<KeyboardInput>);
+    register(&mut app);
+    let window = app.world_mut().spawn(PrimaryWindow).id();
+    spawn_developer_purchase(&mut app.world_mut().commands(), developer, target);
+    app.world_mut().flush();
+    app.update();
+    let modal = app
+        .world_mut()
+        .query_filtered::<Entity, With<CivilianModal>>()
+        .single(app.world())?;
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Escape,
+        logical_key: Key::Escape,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window,
+    });
+    app.update();
+    assert!(app.world().get_entity(modal).is_err());
+    assert_eq!(app.world().resource::<GameSession>().game, game);
+    Ok(())
+}
+
 fn city_name(state: &GameState, tile: TileId) -> String {
     state.map()[tile]
         .province
@@ -839,7 +899,7 @@ fn bind_enemy_fleet_report(
 /// then turn pages by changing visibility on only the outgoing and incoming rows.
 struct RosterBuilder {
     page: Entity,
-    rows: Vec<Entity>,
+    count: usize,
     layout: RosterLayout,
 }
 
@@ -847,139 +907,88 @@ impl RosterBuilder {
     fn new(tree: &RetailTree, root: Entity, layout: RosterLayout) -> Self {
         Self {
             page: tree.find(root, fourcc!("page")),
-            rows: Vec::new(),
+            count: 0,
             layout,
         }
     }
 
     fn spawn_row_container(&mut self, commands: &mut Commands) -> Entity {
-        let index = self.rows.len();
-        let column = index / self.layout.rows_per_column;
-        let row = index % self.layout.rows_per_column;
-        let entity = commands
+        let column = self.count / self.layout.rows_per_column;
+        let row = self.count % self.layout.rows_per_column;
+        self.count += 1;
+        commands
             .spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px((column % COLUMNS_PER_PAGE) as f32 * ROSTER_ROW_WIDTH),
-                    top: px(row as f32 * self.layout.height),
-                    width: px(ROSTER_ROW_WIDTH),
-                    height: px(self.layout.height),
-                    ..default()
-                },
-                if column < COLUMNS_PER_PAGE {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                },
+                rect(
+                    (column % COLUMNS_PER_PAGE) as f32 * ROSTER_ROW_WIDTH,
+                    row as f32 * self.layout.height,
+                    ROSTER_ROW_WIDTH,
+                    self.layout.height,
+                ),
                 ChildOf(self.page),
             ))
-            .id();
-        self.rows.push(entity);
-        entity
+            .id()
     }
 
-    fn bind(self, commands: &mut Commands, root: Entity, tree: &RetailTree) {
-        let page = PagedRows {
-            current: 0,
-            rows_per_page: self.layout.rows_per_column * COLUMNS_PER_PAGE,
-            rows: self.rows,
-            previous: tree.find(root, fourcc!("lcor")),
-            next: tree.find(root, fourcc!("rcor")),
-        };
-        page.bind(commands, root);
+    fn bind(self, commands: &mut Commands, root: Entity) {
+        bind_paged_rows(
+            commands,
+            root,
+            [self.page],
+            self.layout.rows_per_column * COLUMNS_PER_PAGE,
+        );
     }
 }
 
-impl PagedRows {
-    fn bind(self, commands: &mut Commands, root: Entity) {
-        self.show_arrows(commands);
-        for (button, forward) in [(self.previous, false), (self.next, true)] {
-            commands.entity(button).insert(Button).observe(
-                move |event: On<Activate>,
-                      enabled: EnabledControls,
-                      mut pages: Query<&mut PagedRows>,
-                      mut commands: Commands| {
-                    if !enabled.contains(event.entity) {
-                        return;
-                    }
-                    let Ok(mut page) = pages.get_mut(root) else {
-                        return;
-                    };
-                    let next = if forward {
-                        page.current + 1
-                    } else {
-                        page.current.saturating_sub(1)
-                    };
-                    if next == page.current || next > page.last() {
-                        return;
-                    }
-                    page.show_rows(&mut commands, Visibility::Hidden);
-                    page.current = next;
-                    page.show_rows(&mut commands, Visibility::Inherited);
-                    page.show_arrows(&mut commands);
-                },
-            );
-        }
-        commands.entity(root).insert(self);
-    }
-
-    fn last(&self) -> usize {
-        self.rows.len().saturating_sub(1) / self.rows_per_page
-    }
-
-    fn show_rows(&self, commands: &mut Commands, visibility: Visibility) {
-        let start = self.current * self.rows_per_page;
-        for &row in self.rows[start..].iter().take(self.rows_per_page) {
-            commands.entity(row).insert(visibility);
-        }
-    }
-
-    fn show_arrows(&self, commands: &mut Commands) {
-        for (entity, visible) in [
-            (self.previous, self.current > 0),
-            (self.next, self.current < self.last()),
-        ] {
-            commands.entity(entity).insert(if visible {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            });
-        }
-    }
+#[cfg(test)]
+fn roster_controls(world: &mut World) -> [Entity; 3] {
+    use crate::ui::widgets::PageIndex;
+    use bevy::ecs::system::RunSystemOnce;
+    world
+        .run_system_once(|root: Single<Entity, With<PageIndex>>, tree: RetailTree| {
+            [
+                *root,
+                tree.find(*root, fourcc!("page")),
+                tree.find(*root, fourcc!("rcor")),
+            ]
+        })
+        .unwrap()
 }
 
 #[cfg(test)]
 #[test]
 fn repeated_roster_arrows_never_split_a_two_column_page() {
-    let mut app = crate::ui::test_support::scene_app();
-    let world = app.world_mut();
-    let root = world.spawn(Visibility::Hidden).id();
-    let previous = world.spawn(ChildOf(root)).id();
-    let next = world.spawn(ChildOf(root)).id();
+    use crate::ui::{retail::stub_picture, test_support};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut app = test_support::scene_app();
+    app.init_resource::<NextState<AppState>>();
+    stub_picture(&mut app, 3500);
+    stub_picture(&mut app, 3507);
+    let root = app
+        .world_mut()
+        .spawn_scene(generated::mapview_3500())
+        .unwrap()
+        .id();
     let capacity = CIVILIAN_LAYOUT.rows_per_column * COLUMNS_PER_PAGE;
-    let rows = (0..2 * capacity)
-        .map(|i| {
-            world
-                .spawn(if i < capacity {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                })
-                .id()
+    let [panel, previous, next] = app
+        .world_mut()
+        .run_system_once(move |mut commands: Commands, tree: RetailTree| {
+            let controls =
+                [fourcc!("page"), fourcc!("lcor"), fourcc!("rcor")].map(|tag| tree.find(root, tag));
+            for _ in 0..2 * capacity {
+                commands.spawn((Node::default(), ChildOf(controls[0])));
+            }
+            bind_paged_rows(&mut commands, root, [controls[0]], capacity);
+            controls
         })
-        .collect();
-    PagedRows {
-        current: 0,
-        rows_per_page: capacity,
-        rows,
-        previous,
-        next,
-    }
-    .bind(&mut world.commands(), root);
-    world.flush();
+        .unwrap();
+    app.world_mut().entity_mut(root).insert(Visibility::Hidden);
     app.update();
     app.world_mut().trigger(Activate { entity: next });
-    assert_eq!(app.world().get::<PagedRows>(root).unwrap().current, 0);
+    assert_eq!(
+        app.world().get::<Visibility>(previous),
+        Some(&Visibility::Hidden)
+    );
     app.world_mut()
         .entity_mut(root)
         .insert(Visibility::Inherited);
@@ -988,9 +997,7 @@ fn repeated_roster_arrows_never_split_a_two_column_page() {
         app.world_mut().trigger(Activate { entity: button });
         app.update();
         let world = app.world();
-        let pages = world.get::<PagedRows>(root).unwrap();
-        assert_eq!(pages.current, expected);
-        for (index, &entity) in pages.rows.iter().enumerate() {
+        for (index, entity) in world.get::<Children>(panel).unwrap().iter().enumerate() {
             assert_eq!(
                 world.get::<Visibility>(entity) == Some(&Visibility::Inherited),
                 index / capacity == expected

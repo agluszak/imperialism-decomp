@@ -7,14 +7,15 @@ use crate::AppState;
 use crate::media::RetailAudioAssets;
 use crate::ui::retail::palette::view_mgr_color;
 use crate::ui::retail::raster::IndexedRasterExt;
-use crate::ui::retail::{RetailTree, RetailUiAssets};
+use crate::ui::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
+use crate::ui::session::screen_control_accepts_input;
+use crate::ui::widgets::set_control_visible;
 use crate::ui::window::{
     CaptionedWindowParts, bind_captioned_close, bind_modal_keys, dismiss_on_activate,
     set_window_position, spawn_modal_window,
 };
 use crate::ui::{GameSession, generated};
 use bevy::prelude::*;
-use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 use imperialism_core::*;
 use imperialism_formats::{FourCc, RetailTextStylePreset, SoundId, fourcc};
@@ -47,12 +48,24 @@ struct TerrainHelp {
 }
 
 #[derive(Component)]
-struct Highlight(usize);
+struct TerrainHelpView {
+    topics: [Entity; TOPIC_TAGS.len()],
+    title: Entity,
+    caption: Entity,
+    info: Entity,
+    left: Entity,
+    right: Entity,
+    selected: usize,
+}
 
 pub(super) fn register(app: &mut App) {
     app.add_observer(inspect_tile).add_systems(
         Update,
-        (bind_info, bind_terrain, highlight_topic).run_if(in_state(AppState::StrategicMap)),
+        (
+            bind_info,
+            (bind_terrain, render_terrain, highlight_topic).chain(),
+        )
+            .run_if(in_state(AppState::StrategicMap)),
     );
 }
 
@@ -67,24 +80,25 @@ fn inspect_tile(
     let tile = event.0;
     let game = &session.game;
     if game.map().pending_river_mouth_tile == Some(tile) {
-        let (root, _) = spawn_modal_window(&mut commands, generated::mapview_9465());
-        commands
-            .entity(root)
-            .insert((TerrainInfo, DespawnOnExit(AppState::StrategicMap)));
+        spawn_modal_window(
+            &mut commands,
+            generated::mapview_9465(),
+            TerrainInfo,
+            AppState::StrategicMap,
+        );
         return;
     }
     let civilians = game
         .civilian_units()
         .filter_map(|(_, unit)| (unit.location().tile() == Some(tile)).then_some(unit.unit_type()));
     let topics = terrain_topics(game.map()[tile], civilians);
-    let root = windows
-        .single()
-        .unwrap_or_else(|_| commands.spawn_scene(generated::linger_3005()).id());
-    commands.entity(root).insert((
-        TerrainHelp { tile, topics },
-        Highlight(0),
-        DespawnOnExit(AppState::StrategicMap),
-    ));
+    let root = windows.single().unwrap_or_else(|_| {
+        commands
+            .spawn_scene(generated::linger_3005())
+            .insert(DespawnOnExit(AppState::StrategicMap))
+            .id()
+    });
+    commands.entity(root).insert(TerrainHelp { tile, topics });
 }
 
 fn bind_info(root: Single<Entity, Added<TerrainInfo>>, tree: RetailTree, mut commands: Commands) {
@@ -203,84 +217,98 @@ fn location_title(game: &GameState, tile: TileId, assets: &crate::RetailAssetsRe
 }
 
 fn bind_terrain(
-    window: Single<
-        (Entity, Ref<TerrainHelp>, &CaptionedWindowParts, &mut Node),
-        Changed<TerrainHelp>,
-    >,
-    art: Res<StrategicTerrainArt>,
-    session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
+    window: Single<(Entity, &CaptionedWindowParts, &mut Node), Added<TerrainHelp>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
     mut commands: Commands,
 ) {
-    let (root, help, parts, mut node) = window.into_inner();
+    let (root, parts, mut node) = window.into_inner();
+    // TViewMgr::GetTopLeftFor centers on the map area at (5, 22).
+    if let (Val::Px(width), Val::Px(height)) = (node.width, node.height) {
+        let origin = IVec2::new(5, 22);
+        let area = IVec2::new(super::VIEWPORT_WIDTH as i32, super::VIEWPORT_HEIGHT as i32);
+        let size = IVec2::new(width as i32, height as i32);
+        set_window_position(&mut node, origin + (area - size) / 2);
+    }
+    bind_captioned_close(&mut commands, parts, root);
     let view = tree.view(root);
-    let game = &session.game;
-    if help.is_added() {
-        // TViewMgr::GetTopLeftFor centers on the map area at (5, 22).
-        if let (Val::Px(width), Val::Px(height)) = (node.width, node.height) {
-            let origin = IVec2::new(5, 22);
-            let area = IVec2::new(super::VIEWPORT_WIDTH as i32, super::VIEWPORT_HEIGHT as i32);
-            let size = IVec2::new(width as i32, height as i32);
-            set_window_position(&mut node, origin + (area - size) / 2);
+    let topics = TOPIC_TAGS.map(|tag| view.find(tag));
+    for (index, entity) in topics.into_iter().enumerate() {
+        let justify = if index > 6 { -1 } else { -2 };
+        let (font, layout, height, underline) =
+            assets.text_style(RetailTextStylePreset::explicit(3, 4, 12, justify));
+        let mut button = commands.entity(entity);
+        button.insert((Button, Pickable::default(), font, layout, height));
+        if underline {
+            button.insert(Underline);
         }
-        bind_captioned_close(&mut commands, parts, root);
-        for (index, tag) in TOPIC_TAGS.into_iter().enumerate() {
-            let justify = if index > 6 { -1 } else { -2 };
-            let (font, layout, height, underline) =
-                assets.text_style(RetailTextStylePreset::explicit(3, 4, 12, justify));
-            let mut button = commands.entity(view.find(tag));
-            button.insert((Button, Pickable::default(), font, layout, height));
-            if underline {
-                button.insert(Underline);
+        let select = move |_: On<Activate>,
+                           mut windows: Query<&mut TerrainHelpView>,
+                           mut audio: RetailAudioAssets,
+                           mut commands: Commands| {
+            if let Ok(mut view) = windows.get_mut(root) {
+                if view.selected != index {
+                    view.selected = index;
+                }
+                audio.play(&mut commands, SoundId::new(0x1b58));
             }
-            button.observe(
-                move |_: On<Activate>,
-                      mut selected: Query<&mut Highlight>,
-                      mut audio: RetailAudioAssets,
-                      mut commands: Commands| {
-                    if let Ok(mut selected) = selected.get_mut(root) {
-                        selected.0 = index;
-                        audio.play(&mut commands, SoundId::new(0x1b58));
-                    }
-                },
-            );
-        }
-        for (tag, family, justify) in [
-            (fourcc!("titl"), 1, 1),
-            (fourcc!("item"), 1, 1),
-            (fourcc!("info"), 3, 0),
-        ] {
-            let (font, layout, height, _) =
-                assets.text_style(RetailTextStylePreset::explicit(family, 0, 12, justify));
-            commands.entity(view.find(tag)).insert((
+        };
+        button.observe(select.run_if(screen_control_accepts_input(entity)));
+    }
+    let [title, caption, info] = [
+        (fourcc!("titl"), 1, 1),
+        (fourcc!("item"), 1, 1),
+        (fourcc!("info"), 3, 0),
+    ]
+    .map(|(tag, family, justify)| {
+        let (font, layout, height, _) =
+            assets.text_style(RetailTextStylePreset::explicit(family, 0, 12, justify));
+        commands
+            .entity(view.find(tag))
+            .insert((
+                Text::default(),
                 font,
                 layout,
                 height,
                 TextColor(Color::BLACK),
                 Pickable::IGNORE,
-            ));
-        }
-    }
-    for (index, tag) in TOPIC_TAGS.into_iter().enumerate() {
-        let mut button = commands.entity(view.find(tag));
-        match help.topics.get(index) {
-            None | Some(0) => {
-                button.insert((Visibility::Hidden, InteractionDisabled));
-            }
-            Some(&id) => {
-                button
-                    .insert((
-                        Visibility::Inherited,
-                        Text::new(assets.ui_string(0x2755, id)),
-                    ))
-                    .remove::<InteractionDisabled>();
-            }
+            ))
+            .id()
+    });
+    commands.entity(root).insert(TerrainHelpView {
+        topics,
+        title,
+        caption,
+        info,
+        left: view.find(fourcc!("tile")),
+        right: view.find(fourcc!("til2")),
+        selected: 0,
+    });
+}
+
+fn render_terrain(
+    window: Single<(&TerrainHelp, &mut TerrainHelpView), Changed<TerrainHelp>>,
+    art: Res<StrategicTerrainArt>,
+    session: Res<GameSession>,
+    map: Res<StrategicMapSession>,
+    mut assets: RetailUiAssets,
+    mut commands: Commands,
+) {
+    let (help, mut view) = window.into_inner();
+    let game = &session.game;
+    // A new tile always refreshes the description, even if topic zero was selected.
+    view.selected = 0;
+    for (index, entity) in view.topics.into_iter().enumerate() {
+        let id = help.topics.get(index).copied().unwrap_or_default();
+        set_control_visible(&mut commands, entity, id != 0);
+        if id != 0 {
+            commands
+                .entity(entity)
+                .insert(Text::new(assets.ui_string(0x2755, id)));
         }
     }
     commands
-        .entity(view.find(fourcc!("titl")))
+        .entity(view.title)
         .insert(Text::new(location_title(game, help.tile, &assets)));
 
     // TLonelyTileView::Draw (0x00505b60). Only the first preview in
@@ -298,38 +326,39 @@ fn bind_terrain(
             assets.add_image(image)
         }
     };
-    commands
-        .entity(view.find(fourcc!("tile")))
-        .insert(ImageNode::new(left));
-    commands
-        .entity(view.find(fourcc!("til2")))
-        .insert(ImageNode::new(right));
+    commands.entity(view.left).insert(ImageNode::new(left));
+    commands.entity(view.right).insert(ImageNode::new(right));
 }
 
 fn highlight_topic(
-    window: Single<(Entity, &TerrainHelp, &Highlight), Changed<Highlight>>,
-    tree: RetailTree,
+    window: Single<(&TerrainHelp, &TerrainHelpView), Changed<TerrainHelpView>>,
     assets: Res<crate::RetailAssetsResource>,
-    mut commands: Commands,
+    mut colors: Query<&mut TextColor>,
+    mut texts: Query<&mut Text>,
 ) {
-    let (root, help, selected) = window.into_inner();
-    let Some(&id) = help.topics.get(selected.0) else {
-        return;
-    };
-    let view = tree.view(root);
-    for (index, tag) in TOPIC_TAGS.into_iter().enumerate() {
-        let color = view_mgr_color(if index == selected.0 { 0x2b69 } else { 0x2b6d });
-        commands
-            .entity(view.find(tag))
-            .insert(TextColor(assets.palette_color(color)));
+    let (help, view) = window.into_inner();
+    let id = help.topics[view.selected];
+    for (index, entity) in view.topics.into_iter().enumerate() {
+        let color = view_mgr_color(if index == view.selected {
+            0x2b69
+        } else {
+            0x2b6d
+        });
+        colors
+            .get_mut(entity)
+            .expect("bound topic")
+            .set_if_neq(TextColor(assets.palette_color(color)));
     }
-    for (tag, group) in [(fourcc!("item"), 0x2755), (fourcc!("info"), 0x2756)] {
+    for (entity, group) in [(view.caption, 0x2755), (view.info, 0x2756)] {
         let text = if id == 0 {
             String::new()
         } else {
             assets.ui_string(group, id)
         };
-        commands.entity(view.find(tag)).insert(Text::new(text));
+        texts
+            .get_mut(entity)
+            .expect("bound topic text")
+            .set_if_neq(Text::new(text));
     }
 }
 
@@ -463,12 +492,13 @@ mod tests {
             .world_mut()
             .query_filtered::<Entity, With<TerrainHelp>>()
             .single(app.world())?;
-        let [first, second, title, caption, info, left, right] = app
+        let [first, second, third, title, caption, info, left, right] = app
             .world_mut()
             .run_system_once(move |tree: RetailTree| {
                 [
                     TOPIC_TAGS[0],
                     TOPIC_TAGS[1],
+                    TOPIC_TAGS[2],
                     fourcc!("titl"),
                     fourcc!("item"),
                     fourcc!("info"),
@@ -478,6 +508,14 @@ mod tests {
                 .map(|tag| tree.find(root, tag))
             })
             .unwrap();
+        let color_tick = |app: &App| {
+            app.world()
+                .entity(third)
+                .get_ref::<TextColor>()
+                .unwrap()
+                .last_changed()
+        };
+        let initial_tick = color_tick(&app);
         let text = |app: &App, entity| app.world().get::<Text>(entity).unwrap().0.clone();
         let position =
             |app: &App| ui::window::window_position(app.world().get::<Node>(root).unwrap());
@@ -496,6 +534,7 @@ mod tests {
         app.update();
         assert_eq!(text(&app, caption), text(&app, second));
         assert_ne!(text(&app, info), initial);
+        assert_eq!(color_tick(&app), initial_tick);
 
         app.world_mut().resource_mut::<StrategicMapSession>().view =
             StrategicView::Overview(default());
@@ -517,6 +556,14 @@ mod tests {
             app.world().resource::<StrategicMapSession>().selection,
             selected
         );
+
+        app.world_mut().trigger(Activate { entity: second });
+        app.update();
+        assert_eq!(
+            app.world().get::<TerrainHelpView>(root).unwrap().selected,
+            0
+        );
+        assert_eq!(text(&app, caption), text(&app, first));
 
         app.world_mut().trigger(InspectTile(special));
         app.update();

@@ -1,19 +1,23 @@
 use super::format_currency;
-use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
+use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::map_help;
 use super::retail::resources::TechnologyRetailResources;
-use super::retail::{RetailTree, RetailUiAssets, retail_text_style};
+use super::retail::{
+    RetailTextAssets, RetailTree, RetailUiAssets, absolute_bounds, retail_text_style,
+};
 use super::session::{GameSession, screen_accepts_input};
-use super::widgets::RetailPictureSwap;
+use super::widgets::{EnabledControls, bind_paged_rows, retail_picture_swap};
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
-use imperialism_core::{Technology, TechnologyOffer, TechnologyResearchRejection};
+use imperialism_core::{
+    ManagementScreen, Technology, TechnologyOffer, TechnologyResearchRejection,
+};
 use imperialism_formats::{PictureId, RetailTextStylePreset, fourcc};
 
 const TECHNOLOGIES_PER_PAGE: usize = 6;
@@ -28,26 +32,6 @@ struct TechnologyRow(Technology);
 enum TechnologyAction {
     Purchase,
     History,
-}
-
-/// The generated page owns the research rows in retail order.
-#[derive(Component)]
-struct TechnologyStoreView {
-    current_page: usize,
-    previous: Entity,
-    next: Entity,
-}
-
-impl TechnologyStoreView {
-    fn last_page(rows: &[Entity]) -> usize {
-        rows.len().saturating_sub(1) / TECHNOLOGIES_PER_PAGE
-    }
-
-    fn visible_rows<'a>(&self, rows: &'a [Entity]) -> &'a [Entity] {
-        rows.chunks(TECHNOLOGIES_PER_PAGE)
-            .nth(self.current_page)
-            .unwrap_or_default()
-    }
 }
 
 #[derive(Component)]
@@ -73,8 +57,7 @@ impl Plugin for TechnologyStorePlugin {
         )
         .add_systems(
             Update,
-            (bind_technology_modals, render_technology_page)
-                .run_if(in_state(AppState::TechnologyStore)),
+            bind_technology_modals.run_if(in_state(AppState::TechnologyStore)),
         );
     }
 }
@@ -91,17 +74,17 @@ fn bind_technology_store(
     mut commands: Commands,
     root: Single<Entity, Added<TechnologyStoreRoot>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
     session: Res<GameSession>,
     mut nodes: Query<&mut Node>,
 ) {
     let root = *root;
-    bind_native_game_screen_nav(
+    bind_management_nav(
         &mut commands,
         root,
         &tree,
-        &assets,
-        AppState::TechnologyStore,
+        ManagementScreen::Technology,
+        |i| assets.get_string(0x2730, i),
     );
     bind_game_status_display(&mut commands, &assets, root, &tree);
     commands
@@ -115,20 +98,6 @@ fn bind_technology_store(
         .expect("technology-store page node")
         .overflow = Overflow::clip();
     let nation = session.active_major_nation();
-    let previous = tree.find(root, fourcc!("lcor"));
-    let next = tree.find(root, fourcc!("rcor"));
-    for (entity, delta) in [(previous, -1), (next, 1)] {
-        let turn = move |_: On<Activate>, page: Single<(&mut TechnologyStoreView, &Children)>| {
-            let (view, rows) = page.into_inner();
-            let last = TechnologyStoreView::last_page(rows);
-            let number = view.current_page.saturating_add_signed(delta).min(last);
-            view.map_unchanged(|view| &mut view.current_page)
-                .set_if_neq(number);
-        };
-        commands
-            .entity(entity)
-            .observe(turn.run_if(screen_accepts_input()));
-    }
     let research = session.game.technology();
     let offers = Technology::all().rev().filter_map(|tech| {
         research
@@ -138,26 +107,30 @@ fn bind_technology_store(
     for (index, (technology, offer)) in offers.enumerate() {
         let y = (index % TECHNOLOGIES_PER_PAGE) as f32 * 63.0;
         let year = 1815 + i32::from(research.scheduled_unlock_turn_by_technology[technology]) / 4;
-        let scene = technology_row_scene(&mut assets, y, technology, year, offer);
+        let scene = technology_row_scene(&assets, y, technology, year, offer);
         commands
             .spawn_scene(scene)
             .insert((ChildOf(page), TechnologyRow(technology)));
     }
-    commands.entity(page).insert(TechnologyStoreView {
-        current_page: 0,
-        previous,
-        next,
-    });
+    bind_paged_rows(&mut commands, root, [page], TECHNOLOGIES_PER_PAGE);
+}
+
+fn technology_caption(value: String) -> impl Scene {
+    bsn! {
+        Node { align_items: AlignItems::Center }
+        Text(value)
+        @retail_text_style(1, 0, 12, -2, None)
+    }
 }
 
 fn technology_row_scene(
-    assets: &mut RetailUiAssets,
+    assets: &RetailAssetsResource,
     y: f32,
     technology: Technology,
     year: i32,
     offer: TechnologyOffer,
 ) -> impl Scene + use<> {
-    let [picture, active_picture] = technology.store_pictures().map(|id| assets.picture(id));
+    let [picture, active_picture] = technology.store_pictures().map(PictureId::get);
     let name = format!("{}\n{year}", assets.string(technology.name_string()));
     let description = assets.string(technology.description_string());
     let history_help = HoverHelpText(assets.ui_string(0x274f, 8));
@@ -168,74 +141,33 @@ fn technology_row_scene(
         TechnologyOffer::Researched { .. } => (186, 0, 63),
         TechnologyOffer::Available { .. } | TechnologyOffer::Pending => (186, 18, 24),
     };
-    let purchase_pictures = purchase_help(offer, assets).map(|help| {
-        (
-            assets.picture(PictureId::new(0x08ff)),
-            assets.picture(PictureId::new(0x0900)),
-            help,
-        )
-    });
-    let purchase = purchase_pictures.map(|(idle, active, help)| {
-        let image = idle.clone();
+    let purchase = purchase_help(offer, assets).map(|help| {
         bsn! {
             Button
             template(|_context| Ok(TechnologyAction::Purchase))
             template(move |_context| Ok(help.clone()))
-            template(move |_context| Ok(ImageNode::new(image.clone())))
-            template(move |_context| Ok(RetailPictureSwap {
-                idle: idle.clone(),
-                active: active.clone(),
-            }))
+            @retail_picture_swap(0x08ff, 0x0900)
         }
     });
-    let history_picture = picture.clone();
     bsn! {
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0),
-            top: px(y),
-            width: px(562),
-            height: px(63),
-        }
+        @absolute_bounds(0, y, 562, 63)
         Children [
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0), top: px(0), width: px(64), height: px(63),
-            }
+            @absolute_bounds(0, 0, 64, 63)
             Button
             template(|_context| Ok(TechnologyAction::History))
             template(move |_context| Ok(history_help.clone()))
-            template(move |_context| Ok(ImageNode::new(history_picture.clone())))
-            template(move |_context| Ok(RetailPictureSwap {
-                idle: picture.clone(),
-                active: active_picture.clone(),
-            }))
+            @retail_picture_swap(picture, active_picture)
             --
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(77), top: px(0), width: px(105), height: px(63),
-                align_items: AlignItems::Center,
-            }
-            template(move |_context| Ok(Text::new(name.clone())))
-            @retail_text_style(1, 0, 12, -2, None)
+            @absolute_bounds(77, 0, 105, 63)
+            @technology_caption(name)
             --
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(left), top: px(top), width: px(83), height: px(height),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-            }
-            template(move |_context| Ok(Text::new(status.clone())))
-            @retail_text_style(1, 0, 12, -2, None)
+            @absolute_bounds(left, top, 83, height)
+            Node { justify_content: JustifyContent::Center }
+            @technology_caption(status)
             @{purchase}
             --
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(295), top: px(0), width: px(269), height: px(63),
-                align_items: AlignItems::Center,
-            }
-            template(move |_context| Ok(Text::new(description.clone())))
-            @retail_text_style(1, 0, 12, -2, None)
+            @absolute_bounds(295, 0, 269, 63)
+            @technology_caption(description)
         ]
     }
 }
@@ -244,7 +176,7 @@ fn on_technology_action(
     activate: On<Activate>,
     buttons: Query<(&TechnologyAction, &ChildOf)>,
     rows: Query<(&TechnologyRow, &Visibility)>,
-    page: Single<(&TechnologyStoreView, &Children)>,
+    enabled: EnabledControls,
     mut purchases: Query<(&mut Text, &mut HoverHelpText)>,
     mut session: ResMut<GameSession>,
     assets: Res<RetailAssetsResource>,
@@ -253,20 +185,20 @@ fn on_technology_action(
     let Ok((action, parent)) = buttons.get(activate.entity) else {
         return;
     };
-    let (view, children) = page.into_inner();
-    // Hidden controls can retain keyboard focus. A page turn also changes
-    // eligibility immediately, before Bevy projects visibility in Update.
-    let row = parent.parent();
-    let (&TechnologyRow(technology), visibility) = rows.get(row).expect("technology row");
-    if *visibility == Visibility::Hidden || !view.visible_rows(children).contains(&row) {
+    // A turn updates the row immediately. Inherited visibility on its
+    // focused button may still belong to the previous frame.
+    let (&TechnologyRow(technology), visibility) =
+        rows.get(parent.parent()).expect("technology row");
+    if *visibility == Visibility::Hidden || !enabled.contains(activate.entity) {
         return;
     }
     if matches!(action, TechnologyAction::History) {
-        let (modal, _) = spawn_modal_window(&mut commands, generated::techstore_2370());
-        commands.entity(modal).insert((
+        spawn_modal_window(
+            &mut commands,
+            generated::techstore_2370(),
             TechnologyHistoryRoot(technology),
-            DespawnOnExit(AppState::TechnologyStore),
-        ));
+            AppState::TechnologyStore,
+        );
         return;
     }
     let (mut caption, mut help) = purchases.get_mut(activate.entity).expect("research button");
@@ -290,45 +222,6 @@ fn on_technology_action(
             );
         }
         Err(_) => {}
-    }
-}
-
-fn render_technology_page(
-    mut commands: Commands,
-    page: Single<(&TechnologyStoreView, Option<&Children>), Changed<TechnologyStoreView>>,
-    mut visibility: Query<&mut Visibility>,
-) {
-    let (view, children) = page.into_inner();
-    let rows = children.map_or(&[][..], |rows| &rows[..]);
-    let visible_rows = view.visible_rows(rows);
-    for &row in rows {
-        let visible = visible_rows.contains(&row);
-        visibility
-            .get_mut(row)
-            .expect("technology row")
-            .set_if_neq(if visible {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            });
-    }
-    for (entity, enabled) in [
-        (view.previous, view.current_page > 0),
-        (
-            view.next,
-            view.current_page < TechnologyStoreView::last_page(rows),
-        ),
-    ] {
-        *visibility.get_mut(entity).expect("page corner") = if enabled {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        if enabled {
-            commands.entity(entity).remove::<InteractionDisabled>();
-        } else {
-            commands.entity(entity).insert(InteractionDisabled);
-        }
     }
 }
 
@@ -423,6 +316,8 @@ mod tests {
     use super::*;
 
     use crate::ui::{self, test_support, window::ModalWindow};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::ui::Pressed;
     use imperialism_core::{GameState, MajorNationId, TechnologyResearchStatus};
 
     fn button(app: &mut App, tech: Technology, action: TechnologyAction) -> Option<Entity> {
@@ -455,14 +350,23 @@ mod tests {
         let purchase = button(&mut app, tech, TechnologyAction::Purchase).unwrap();
         let history = button(&mut app, tech, TechnologyAction::History).unwrap();
         let row = app.world().get::<ChildOf>(purchase).unwrap().parent();
-        let mut pages = app.world_mut().query::<(&TechnologyStoreView, &Children)>();
-        let (view, rows) = pages.single(app.world())?;
-        let (next, previous) = (view.next, view.previous);
+        let root = app
+            .world_mut()
+            .query_filtered::<Entity, With<TechnologyStoreRoot>>()
+            .single(app.world())?;
+        let [page, next, previous] = app
+            .world_mut()
+            .run_system_once(move |tree: RetailTree| {
+                [fourcc!("page"), fourcc!("rcor"), fourcc!("lcor")].map(|tag| tree.find(root, tag))
+            })
+            .unwrap();
+        let rows = app.world().get::<Children>(page).unwrap();
         let target = rows
             .chunks(TECHNOLOGIES_PER_PAGE)
             .position(|page| page.contains(&row))
             .unwrap();
         assert!(target > 0);
+        let previous_row = rows[(target - 1) * TECHNOLOGIES_PER_PAGE];
         let mut modals = app
             .world_mut()
             .query_filtered::<Entity, With<ModalWindow>>();
@@ -479,13 +383,23 @@ mod tests {
             app.world().get::<Visibility>(row),
             Some(&Visibility::Inherited)
         );
+        for entity in [history, purchase] {
+            let idle = app.world().get::<ImageNode>(entity).unwrap().image.clone();
+            app.world_mut().entity_mut(entity).insert(Pressed);
+            assert_ne!(app.world().get::<ImageNode>(entity).unwrap().image, idle);
+            app.world_mut().entity_mut(entity).remove::<Pressed>();
+            assert_eq!(app.world().get::<ImageNode>(entity).unwrap().image, idle);
+        }
         app.world_mut().trigger(Activate { entity: history });
         app.update();
         let modal = modals.single(app.world())?;
         app.world_mut().trigger(Activate { entity: previous });
         app.world_mut().trigger(Activate { entity: purchase });
         app.update();
-        assert_eq!(pages.single(app.world())?.0.current_page, target);
+        assert_eq!(
+            app.world().get::<Visibility>(row),
+            Some(&Visibility::Inherited)
+        );
         assert!(app.world().resource::<GameSession>().game == game);
 
         app.world_mut().despawn(modal);
@@ -493,7 +407,10 @@ mod tests {
         // Focus is still on the old page until the next render.
         app.world_mut().trigger(Activate { entity: purchase });
         app.update();
-        assert_eq!(pages.single(app.world())?.0.current_page, target - 1);
+        assert_eq!(
+            app.world().get::<Visibility>(previous_row),
+            Some(&Visibility::Inherited)
+        );
         assert_eq!(
             app.world().get::<Visibility>(row),
             Some(&Visibility::Hidden)
@@ -578,13 +495,15 @@ mod tests {
         crate::ui::game_shell::bind_management_control(
             &mut app.world_mut().commands(),
             control,
-            AppState::TechnologyStore,
+            ManagementScreen::Technology,
+            |i| i.to_string(),
         );
         let late = app.world_mut().spawn_empty().id();
         crate::ui::game_shell::bind_management_control(
             &mut app.world_mut().commands(),
             late,
-            AppState::City,
+            ManagementScreen::City,
+            |i| i.to_string(),
         );
 
         app.world_mut()
@@ -609,18 +528,9 @@ mod tests {
             .add_plugins(bevy::state::app::StatesPlugin)
             .insert_state(AppState::TechnologyStore)
             .add_plugins(TechnologyStorePlugin);
-        let page = app
-            .world_mut()
-            .spawn(TechnologyStoreView {
-                previous: Entity::PLACEHOLDER,
-                next: Entity::PLACEHOLDER,
-                current_page: 0,
-            })
-            .id();
         let row = app
             .world_mut()
             .spawn((
-                ChildOf(page),
                 TechnologyRow(Technology::HighPressureSteamEngine),
                 Visibility::Inherited,
             ))

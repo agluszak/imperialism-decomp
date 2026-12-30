@@ -9,7 +9,9 @@
 //!
 //! Count text matches `Draw`: one left-aligned 10pt `0x2b67` pass at origin (7, 0), no shadow.
 
-use crate::ui::retail::{load_template_transparent_picture, retail_built_text_style};
+use crate::ui::retail::{
+    absolute_bounds, load_template_transparent_picture, retail_built_text_style,
+};
 use bevy::ecs::event::EventPattern;
 use bevy::prelude::*;
 use bevy::reflect::Is;
@@ -64,7 +66,19 @@ pub struct NumberedArrowParts {
     pub count: Entity,
 }
 
-#[rustfmt::skip]
+fn arrow_image(top: f32, idle: Rect) -> impl Scene {
+    bsn! {
+        @absolute_bounds(0, top, WIDTH, GLYPH_HEIGHT)
+        template(move |context| {
+            let image = load_template_transparent_picture(
+                context, PictureId::new(ARROW_ATLAS), TRANSPARENT_INDEX,
+            )?;
+            Ok(ImageNode::new(image).with_rect(idle))
+        })
+        Pickable::IGNORE
+    }
+}
+
 pub fn retail_numbered_arrow() -> impl Scene {
     bsn! {
         Pickable::IGNORE
@@ -72,28 +86,18 @@ pub fn retail_numbered_arrow() -> impl Scene {
         NumberedArrowParts { upper: #Upper, lower: #Lower, count: #Count }
         Children [
             #UpperImage
-            Node { position_type: PositionType::Absolute, left: px(0), top: px(UPPER_GLYPH_TOP), width: px(WIDTH), height: px(GLYPH_HEIGHT) }
-            template(|context| Ok(ImageNode {
-                image: load_template_transparent_picture(context, PictureId::new(ARROW_ATLAS), TRANSPARENT_INDEX)?,
-                rect: Some(TOP_IDLE), ..default()
-            }))
-            Pickable::IGNORE
+            @arrow_image(UPPER_GLYPH_TOP, TOP_IDLE)
             --
             #LowerImage
-            Node { position_type: PositionType::Absolute, left: px(0), top: px(LOWER_GLYPH_TOP), width: px(WIDTH), height: px(GLYPH_HEIGHT) }
-            template(|context| Ok(ImageNode {
-                image: load_template_transparent_picture(context, PictureId::new(ARROW_ATLAS), TRANSPARENT_INDEX)?,
-                rect: Some(BOTTOM_IDLE), ..default()
-            }))
-            Pickable::IGNORE
+            @arrow_image(LOWER_GLYPH_TOP, BOTTOM_IDLE)
             --
             #Upper
-            Node { position_type: PositionType::Absolute, left: px(0), top: px(UPPER_HIT_TOP), width: px(WIDTH), height: px(UPPER_HIT_HEIGHT) }
+            @absolute_bounds(0, UPPER_HIT_TOP, WIDTH, UPPER_HIT_HEIGHT)
             Button
             ArrowGlyph { image: #UpperImage, idle: TOP_IDLE, pressed: TOP_PRESSED }
             --
             #Lower
-            Node { position_type: PositionType::Absolute, left: px(0), top: px(LOWER_HIT_TOP), width: px(WIDTH), height: px(LOWER_HIT_HEIGHT) }
+            @absolute_bounds(0, LOWER_HIT_TOP, WIDTH, LOWER_HIT_HEIGHT)
             Button
             ArrowGlyph { image: #LowerImage, idle: BOTTOM_IDLE, pressed: BOTTOM_PRESSED }
             --
