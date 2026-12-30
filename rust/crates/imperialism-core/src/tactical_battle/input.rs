@@ -3,12 +3,6 @@
 
 use super::*;
 
-enum SpecialAction {
-    Mine,
-    Dig,
-    Rally(usize),
-}
-
 impl ArmyBattle {
     pub fn hover_action(&self, hex: TacticalHex, active_nation: NationId) -> HoverAction {
         let battle = &self.inner;
@@ -32,48 +26,7 @@ impl ArmyBattle {
         let Some(selected) = battle.selected else {
             return HoverAction::None;
         };
-        if let Some(action) = battle.special_action(selected, target) {
-            return match action {
-                SpecialAction::Mine => HoverAction::Mine,
-                SpecialAction::Dig => HoverAction::Dig,
-                SpecialAction::Rally(_) => HoverAction::Rally,
-            };
-        }
-        let unit = &battle.units[selected];
-        let category = unit.unit_type.tactical_category();
-        let intact_fort = battle.intact_wall(target);
-        let bombard = intact_fort && !direct_fire(category);
-        let enemy = tile
-            .occupant
-            .is_some_and(|idx| battle.units[idx].side != battle.current_side);
-        let can_reach = || battle.in_firing_range(selected, target);
-        // The fort hint takes precedence even on an otherwise walkable wall.
-        if bombard && unit.can_fire && can_reach() {
-            return HoverAction::Attack;
-        }
-        if battle.movement.cost(target) > 0 && tile.occupant.is_none() {
-            return HoverAction::Move;
-        }
-        if !intact_fort {
-            if enemy && category != ArmyUnitCategory::Engineers && unit.can_fire && can_reach() {
-                return if battle.adjacent(unit.tile, target) {
-                    HoverAction::Melee
-                } else {
-                    HoverAction::Attack
-                };
-            }
-            if tile.occupant == Some(selected) {
-                return HoverAction::Done;
-            }
-        }
-        if enemy || (bombard && unit.side == BattleSide::Attacker) {
-            return if can_reach() {
-                HoverAction::CanAttack
-            } else {
-                HoverAction::Unreachable
-            };
-        }
-        HoverAction::None
+        battle.live_tile_action(selected, target)
     }
 }
 
@@ -116,30 +69,69 @@ impl Battle {
             .collect()
     }
 
-    fn special_action(&self, selected: usize, target: i32) -> Option<SpecialAction> {
-        let unit = &self.units[selected];
+    // TTacticalBattle::DispatchTacticalActionByHoverStateIndex uses the same
+    // decision as GetTileCursor. A wall can be walkable at a defender's gun
+    // slot, but a legal bombardment takes precedence over movement.
+    fn live_tile_action(&self, selected: usize, target: i32) -> HoverAction {
         let tile = self.tiles[target as usize];
-        match unit.unit_type.tactical_category() {
+        let unit = &self.units[selected];
+        let category = unit.unit_type.tactical_category();
+        let intact_fort = self.intact_wall(target);
+        match category {
             ArmyUnitCategory::Engineers if self.adjacent(unit.tile, target) => {
-                if self.intact_wall(target) {
-                    Some(SpecialAction::Mine)
-                } else if unit.action_points >= unit.base_action_points() / 2
+                if intact_fort {
+                    return HoverAction::Mine;
+                }
+                if unit.action_points >= unit.base_action_points() / 2
                     && tile.trench_mask & 0xc0 == 0
                     && self.tiles[unit.tile as usize].trench_mask & 0x40 == 0
                     && tile.occupant.is_none()
                     && tile.terrain != TacticalTerrain::Impassable
                 {
-                    Some(SpecialAction::Dig)
-                } else {
-                    None
+                    return HoverAction::Dig;
                 }
             }
-            ArmyUnitCategory::Generals if self.adjacent(unit.tile, target) => tile
-                .occupant
-                .filter(|&idx| self.units[idx].side == unit.side)
-                .map(SpecialAction::Rally),
-            _ => None,
+            ArmyUnitCategory::Generals
+                if self.adjacent(unit.tile, target)
+                    && tile
+                        .occupant
+                        .is_some_and(|idx| self.units[idx].side == unit.side) =>
+            {
+                return HoverAction::Rally;
+            }
+            _ => {}
         }
+        let bombard = intact_fort && !direct_fire(category);
+        let enemy = tile
+            .occupant
+            .is_some_and(|idx| self.units[idx].side != self.current_side);
+        let can_reach = || self.in_firing_range(selected, target);
+        if bombard && unit.can_fire && can_reach() {
+            return HoverAction::Attack;
+        }
+        if self.movement.cost(target) > 0 && tile.occupant.is_none() {
+            return HoverAction::Move;
+        }
+        if !intact_fort {
+            if enemy && category != ArmyUnitCategory::Engineers && unit.can_fire && can_reach() {
+                return if self.adjacent(unit.tile, target) {
+                    HoverAction::Melee
+                } else {
+                    HoverAction::Attack
+                };
+            }
+            if tile.occupant == Some(selected) {
+                return HoverAction::Done;
+            }
+        }
+        if enemy || (bombard && unit.side == BattleSide::Attacker) {
+            return if can_reach() {
+                HoverAction::CanAttack
+            } else {
+                HoverAction::Unreachable
+            };
+        }
+        HoverAction::None
     }
 
     pub(super) fn action_at(
@@ -173,46 +165,38 @@ impl Battle {
             from,
             to: TacticalHex::from_index(battle.units[idx].tile).unwrap_or(target),
         };
-        match self.special_action(idx, target.index) {
-            Some(SpecialAction::Mine) => {
+        match self.live_tile_action(idx, target.index) {
+            HoverAction::Mine => {
                 self.mine(rng, idx, target.index);
-                return Ok(ArmyAction::Mine { unit, target });
+                Ok(ArmyAction::Mine { unit, target })
             }
-            Some(SpecialAction::Dig) => {
+            HoverAction::Dig => {
                 self.dig(rng, idx, target.index);
-                return Ok(ArmyAction::Dig(moved(self)));
+                Ok(ArmyAction::Dig(moved(self)))
             }
-            Some(SpecialAction::Rally(occupant)) => {
+            HoverAction::Rally => {
+                let occupant = tile.occupant.expect("rally targets a friendly unit");
                 let target = ArmyUnitId(self.units[occupant].source);
                 self.rally(rng, idx, occupant);
-                return Ok(ArmyAction::Rally { unit, target });
+                Ok(ArmyAction::Rally { unit, target })
             }
-            None => {}
+            HoverAction::Move => {
+                self.move_and_maybe_finish(rng, idx, target.index);
+                Ok(ArmyAction::Move(moved(self)))
+            }
+            HoverAction::Done => {
+                self.finish_action();
+                Ok(ArmyAction::Done)
+            }
+            HoverAction::Attack | HoverAction::Melee => {
+                self.fire_and_maybe_finish(idx, target.index);
+                Ok(ArmyAction::Attack {
+                    attacker: unit,
+                    target,
+                })
+            }
+            _ => Err(ArmyActionRejection::InvalidTarget),
         }
-        if self.movement.cost(target.index) > 0 && tile.occupant.is_none() {
-            self.move_and_maybe_finish(rng, idx, target.index);
-            return Ok(ArmyAction::Move(moved(self)));
-        }
-        if tile.occupant == Some(idx) {
-            self.finish_action();
-            return Ok(ArmyAction::Done);
-        }
-        let category = self.units[idx].unit_type.tactical_category();
-        let enemy = tile
-            .occupant
-            .is_some_and(|occupant| self.units[occupant].side != self.units[idx].side);
-        let attackable = self.units[idx].can_fire
-            && category != ArmyUnitCategory::Engineers
-            && ((!direct_fire(category) && self.intact_wall(target.index)) || enemy)
-            && self.in_firing_range(idx, target.index);
-        if !attackable {
-            return Err(ArmyActionRejection::InvalidTarget);
-        }
-        self.fire_and_maybe_finish(idx, target.index);
-        Ok(ArmyAction::Attack {
-            attacker: unit,
-            target,
-        })
     }
 
     pub(super) fn cycle_target(
