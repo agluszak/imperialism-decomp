@@ -3,7 +3,10 @@ use crate::ui::tactical_viewport::UNIT_SPRITE_LIFT_PX;
 use bevy::platform::collections::HashMap;
 
 #[derive(Component)]
-pub(super) struct LandBattleSelection(u128);
+pub(super) struct LandBattleSelection {
+    started_at: u128,
+    inset: Entity,
+}
 
 #[derive(Component, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct TileGraphic {
@@ -156,7 +159,8 @@ pub(super) fn project_land_battle(
     children: Query<&Children>,
     mut graphics: Query<(Entity, &TileGraphic, &mut ImageNode, &mut ZIndex)>,
     guides: Query<(Entity, &BattleGuide)>,
-    mut units: Query<(Entity, &mut LandBattleUnit)>,
+    units: Query<(Entity, &LandBattleUnit)>,
+    selection: Option<Single<(Entity, &ChildOf, &mut LandBattleSelection)>>,
     mut nodes: PieceNodes,
 ) {
     let (view, visuals) = field.into_inner();
@@ -186,11 +190,7 @@ pub(super) fn project_land_battle(
                 .iter()
                 .map(|(entity, guide)| ((guide.hex, guide.deployment), (entity, guide))),
         );
-        sprites.extend(
-            units
-                .iter_mut()
-                .map(|(entity, unit)| (unit.id, (entity, unit))),
-        );
+        sprites.extend(units.iter().map(|(entity, unit)| (unit.id, (entity, unit))));
     }
     let map = land_viewport(battle.column_count(), 0);
     let tiles: Vec<_> = battle.tiles().collect();
@@ -231,9 +231,10 @@ pub(super) fn project_land_battle(
         },
     );
     let selected = session.game.selected_army_unit().map(|unit| unit.id);
+    let mut selected_root = None;
     for unit in battle.units() {
         let Some(hex) = unit.hex else { continue };
-        order.push(project_unit(
+        let root = project_unit(
             &mut commands,
             &mut nodes,
             sprites.remove(&unit.id),
@@ -243,9 +244,21 @@ pub(super) fn project_land_battle(
             &tiles,
             unit,
             hex,
-            (selected == Some(unit.id)).then_some(time.elapsed().as_millis()),
-        ));
+        );
+        if selected == Some(unit.id) {
+            selected_root = Some(root);
+        }
+        order.push(root);
     }
+    // Move the outline before removing a unit that has just left the map.
+    // The first projection of a new encounter replaces all prior pieces.
+    project_selection(
+        &mut commands,
+        selection.filter(|_| !visuals.is_added()),
+        selected_root,
+        &visuals,
+        time.elapsed().as_millis(),
+    );
     for (entity, _, _) in terrain.into_values() {
         commands.entity(entity).despawn();
     }
@@ -338,14 +351,13 @@ fn project_guides(
 fn project_unit(
     commands: &mut Commands,
     nodes: &mut PieceNodes,
-    existing: Option<(Entity, Mut<LandBattleUnit>)>,
+    existing: Option<(Entity, &LandBattleUnit)>,
     field: Entity,
     map: &TacticalViewport,
     visuals: &LandBattleVisuals,
     tiles: &[ArmyTileView],
     unit: ArmyUnitView,
     hex: TacticalHex,
-    selected_since: Option<u128>,
 ) -> Entity {
     let (x, y, width, height) = hex_unit_xywh(map, hex);
     let tile = tiles[hex.index() as usize];
@@ -372,7 +384,7 @@ fn project_unit(
     };
     let [strength, morale] =
         [unit.strength, unit.morale].map(|value| ((value + 0x18) / 0x19).clamp(0, 20));
-    if let Some((root, mut parts)) = existing {
+    if let Some((root, parts)) = existing {
         for (entity, left, top) in [(root, x, y), (parts.sprite, dx, dy)] {
             let mut node = nodes.nodes.get_mut(entity).expect("battle unit position");
             if node.left != px(left) || node.top != px(top) {
@@ -404,18 +416,6 @@ fn project_unit(
             .get_mut(parts.flag_border)
             .expect("battle unit flag")
             .set_if_neq(border);
-        match (parts.selection, selected_since) {
-            (Some(outlines), None) => {
-                for entity in outlines {
-                    commands.entity(entity).despawn();
-                }
-                parts.selection = None;
-            }
-            (None, Some(now)) => {
-                parts.selection = Some(spawn_selection(commands, root, visuals, now))
-            }
-            _ => {}
-        }
         return root;
     }
 
@@ -434,7 +434,6 @@ fn project_unit(
             ZIndex(2),
         ))
         .id();
-    let selection = selected_since.map(|now| spawn_selection(commands, root, visuals, now));
     let [strength, morale] = spawn_unit_stat_bars(commands, root, [strength, morale], visuals);
     let [flag_border, flag_outline] =
         spawn_unit_status_flag(commands, root, border, outline, visuals);
@@ -475,27 +474,44 @@ fn project_unit(
         morale,
         flag_border,
         flag_outline,
-        selection,
     });
     root
 }
 
-fn spawn_selection(
+fn project_selection(
     commands: &mut Commands,
-    root: Entity,
+    current: Option<Single<(Entity, &ChildOf, &mut LandBattleSelection)>>,
+    selected: Option<Entity>,
     visuals: &LandBattleVisuals,
     now: u128,
-) -> [Entity; 2] {
-    let outer = spawn_hex_outline(
-        commands,
-        root,
-        visuals.selection_color,
-        3,
-        UNIT_SPRITE_LIFT_PX,
-    );
-    let inner = spawn_hex_outline(commands, root, visuals.inset_color, 4, UNIT_SPRITE_LIFT_PX);
-    commands.entity(outer).insert(LandBattleSelection(now));
-    [outer, inner]
+) {
+    if let Some(current) = current {
+        let (outer, parent, mut selection) = current.into_inner();
+        if selected == Some(parent.parent()) {
+            return;
+        }
+        for entity in [outer, selection.inset] {
+            if let Some(unit) = selected {
+                commands.entity(entity).insert(ChildOf(unit));
+            } else {
+                commands.entity(entity).despawn();
+            }
+        }
+        selection.started_at = now;
+    } else if let Some(unit) = selected {
+        let outer = spawn_hex_outline(
+            commands,
+            unit,
+            visuals.selection_color,
+            3,
+            UNIT_SPRITE_LIFT_PX,
+        );
+        let inset = spawn_hex_outline(commands, unit, visuals.inset_color, 4, UNIT_SPRITE_LIFT_PX);
+        commands.entity(outer).insert(LandBattleSelection {
+            started_at: now,
+            inset,
+        });
+    }
 }
 
 fn tactical_unit_orientation(tiles: &[ArmyTileView], hex: TacticalHex) -> usize {
@@ -637,8 +653,8 @@ pub(super) fn animate_land_battle_selection(
     selection: Single<(&LandBattleSelection, &Children)>,
     mut colors: Query<&mut BackgroundColor>,
 ) {
-    let (start, lines) = selection.into_inner();
-    let next = if ((time.elapsed().as_millis() - start.0) / 160) & 1 == 0 {
+    let (selection, lines) = selection.into_inner();
+    let next = if ((time.elapsed().as_millis() - selection.started_at) / 160) & 1 == 0 {
         visuals.selection_color
     } else {
         visuals.inset_color

@@ -11,7 +11,7 @@ use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailPictureSwap, RetailTree};
 use super::retail_palette::view_mgr_color;
 use super::retail_resources::MilitaryUnitKindRetailResources;
-use super::session::{GameSession, TurnNavigation};
+use super::session::{GameSession, TurnNavigation, no_pending_transition, screen_accepts_input};
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_HEIGHT_PX;
 use super::tactical_viewport::{
@@ -124,6 +124,7 @@ struct LandBattlefield {
     view_origin_x: i32,
     centered_selection: Option<(ArmyUnitId, Option<TacticalHex>)>,
     hovered_hex: Option<TacticalHex>,
+    playback: Option<BattlePlayback>,
 }
 
 #[derive(Component)]
@@ -153,7 +154,6 @@ struct LandBattleUnit {
     morale: Entity,
     flag_border: Entity,
     flag_outline: Entity,
-    selection: Option<[Entity; 2]>,
 }
 
 #[derive(Component)]
@@ -179,20 +179,21 @@ struct LandBattleGlide {
     next_tick: u128,
 }
 
-#[derive(Component)]
-struct LandBattleAnimationQueue {
+/// One committed action owns its effects and any deferred handoff. Set this
+/// directly on the field so a second observer cannot replace the action before
+/// Bevy flushes the commands that spawn the first effect.
+struct BattlePlayback {
     events: std::vec::IntoIter<ArmyBattleEvent>,
+    destination: Option<AppState>,
 }
 
-#[derive(Component)]
-struct LandBattleDestination(AppState);
+fn playback_idle(field: Single<&LandBattlefield>) -> bool {
+    field.playback.is_none()
+}
 
-type LandBattleAnimationBlock = Or<(
-    With<LandBattleEffect>,
-    With<LandBattleGlide>,
-    With<LandBattleAnimationQueue>,
-    With<LandBattleDestination>,
-)>;
+fn battle_accepts_input() -> impl SystemCondition<()> {
+    screen_accepts_input().and_then(playback_idle)
+}
 
 fn land_viewport(column_count: i32, origin_x: i32) -> TacticalViewport {
     TacticalViewport::land(column_count, origin_x)
@@ -232,19 +233,19 @@ impl Plugin for LandBattlePlugin {
                 synchronize_interactive_army_battle,
                 bind_land_battle_retreat_prompt,
                 synchronize_land_battle_visuals,
-                scroll_land_battle.run_if(no_modal),
+                scroll_land_battle.run_if(battle_accepts_input()),
                 position_land_battle,
                 track_land_battle_hover.run_if(no_modal),
                 project_land_battle,
                 project_land_battle_toolbar,
                 project_land_battle_portraits,
                 animate_land_battle_selection,
-                finish_land_battle_animations,
+                finish_land_battle_animations.run_if(no_modal),
                 play_next_battle_event.run_if(no_modal),
                 bind_land_battle_result,
                 (advance_tactical_glides, advance_tactical_effects),
                 hide_gliding_units,
-                land_battle_keyboard.run_if(no_modal),
+                land_battle_keyboard.run_if(battle_accepts_input()),
             )
                 .chain()
                 .run_if(in_state(AppState::LandBattle).and_then(resource_exists::<GameSession>)),
@@ -262,12 +263,12 @@ fn synchronize_interactive_army_battle(
     mut navigation: TurnNavigation,
     mut music: ResMut<MusicDirector>,
     field: Single<(Entity, &mut LandBattlefield)>,
-    animations: Query<(), LandBattleAnimationBlock>,
     mut commands: Commands,
 ) {
     // The core can already be at the next encounter while the previous one's
     // movement and attacks are still playing on this surface.
-    if !animations.is_empty()
+    let (field, mut view) = field.into_inner();
+    if view.playback.is_some()
         || session.game.pending_land_battle().is_none()
         || session.game.army_battle().is_some()
     {
@@ -276,15 +277,13 @@ fn synchronize_interactive_army_battle(
     let Some(progress) = session.game.synchronize_army_battle() else {
         return;
     };
-    let (field, mut view) = field.into_inner();
     if session.game.army_battle().is_some() {
         commands.entity(field).remove::<LandBattleVisuals>();
         view.view_origin_x = 0;
         view.centered_selection = None;
     }
     queue_land_battle_progress(
-        &mut commands,
-        field,
+        &mut view,
         progress,
         &mut navigation,
         &mut session.game,
@@ -336,23 +335,17 @@ fn bind_land_battle_controls(
     let done = tree.find(root, fourcc!("done"));
     let auto = tree.find(root, fourcc!("auto"));
     let retreat = tree.find(root, fourcc!("retr"));
+    let show_help = |_: On<Activate>, mut commands: Commands| {
+        super::map_help::spawn(&mut commands, AppState::LandBattle);
+    };
     commands
         .entity(help)
         .remove::<InteractionDisabled>()
-        .observe(
-            (|_: On<Activate>,
-              mut commands: Commands,
-              animations: Query<(), LandBattleAnimationBlock>| {
-                if animations.is_empty() {
-                    super::map_help::spawn(&mut commands, AppState::LandBattle);
-                }
-            })
-            .run_if(no_modal),
-        );
+        .observe(show_help.run_if(battle_accepts_input()));
     commands
         .entity(target)
         .remove::<InteractionDisabled>()
-        .observe(cycle_land_battle_target.run_if(no_modal));
+        .observe(cycle_land_battle_target.run_if(battle_accepts_input()));
     for (entity, action) in [
         (done, LandBattleAction::Done),
         (auto, LandBattleAction::Auto),
@@ -362,12 +355,8 @@ fn bind_land_battle_controls(
             .entity(entity)
             .remove::<InteractionDisabled>()
             .observe(
-                (move |_: On<Activate>, mut input: LandBattleInput| {
-                    if input.animations.is_empty() {
-                        input.apply(action);
-                    }
-                })
-                .run_if(no_modal),
+                (move |_: On<Activate>, mut input: LandBattleInput| input.apply(action))
+                    .run_if(battle_accepts_input()),
             );
     }
     let field = tree.find(root, fourcc!("DLOG"));
@@ -401,11 +390,12 @@ fn bind_land_battle_controls(
                 view_origin_x: 0,
                 centered_selection: None,
                 hovered_hex: None,
+                playback: None,
             },
             RelativeCursorPosition::default(),
             Pickable::default(),
         ))
-        .observe(on_battlefield_click.run_if(no_modal));
+        .observe(on_battlefield_click.run_if(battle_accepts_input()));
     commands
         .entity(field)
         .entry::<Node>()
@@ -558,7 +548,10 @@ fn bind_land_battle_retreat_prompt(
         commands
             .entity(linger.okay)
             .remove::<InteractionDisabled>()
-            .observe(on_confirm_land_battle_retreat);
+            .observe(
+                on_confirm_land_battle_retreat
+                    .run_if(no_pending_transition.and_then(playback_idle)),
+            );
         commands
             .entity(linger.cancel)
             .remove::<InteractionDisabled>();
@@ -566,9 +559,7 @@ fn bind_land_battle_retreat_prompt(
 }
 
 fn on_confirm_land_battle_retreat(_activate: On<Activate>, mut input: LandBattleInput) {
-    if input.animations.is_empty() {
-        input.apply(LandBattleAction::ConfirmRetreat);
-    }
+    input.apply(LandBattleAction::ConfirmRetreat);
 }
 
 fn synchronize_land_battle_visuals(
@@ -879,11 +870,7 @@ fn scroll_land_battle(
     dialogs: Query<&RelativeCursorPosition, With<LandBattleEdgeScroll>>,
     mut fields: Query<&mut LandBattlefield>,
     session: Res<GameSession>,
-    animations: Query<(), LandBattleAnimationBlock>,
 ) {
-    if !animations.is_empty() {
-        return;
-    }
     let Ok(mut view) = fields.single_mut() else {
         return;
     };
@@ -943,8 +930,7 @@ struct LandBattleInput<'w, 's> {
     session: ResMut<'w, GameSession>,
     navigation: TurnNavigation<'w, 's>,
     music: ResMut<'w, MusicDirector>,
-    field: Single<'w, 's, Entity, With<LandBattlefield>>,
-    animations: Query<'w, 's, (), LandBattleAnimationBlock>,
+    field: Single<'w, 's, &'static mut LandBattlefield>,
 }
 
 impl LandBattleInput<'_, '_> {
@@ -978,8 +964,7 @@ impl LandBattleInput<'_, '_> {
         };
         if let Ok(progress) = progress {
             queue_land_battle_progress(
-                &mut self.commands,
-                *self.field,
+                &mut self.field,
                 progress,
                 &mut self.navigation,
                 &mut self.session.game,
@@ -991,13 +976,13 @@ impl LandBattleInput<'_, '_> {
 
 fn on_battlefield_click(
     click: On<PointerClick>,
-    fields: Query<(&RelativeCursorPosition, &LandBattlefield)>,
+    cursors: Query<&RelativeCursorPosition>,
     mut input: LandBattleInput,
 ) {
-    if click.button != PointerButton::Primary || !input.animations.is_empty() {
+    if click.button != PointerButton::Primary {
         return;
     }
-    let Ok((cursor, view)) = fields.get(click.entity) else {
+    let Ok(cursor) = cursors.get(click.entity) else {
         return;
     };
     let Some((x, y)) = battlefield_cursor_pixel(cursor) else {
@@ -1006,7 +991,7 @@ fn on_battlefield_click(
     let Some(battle) = input.session.game.army_battle() else {
         return;
     };
-    let map = land_viewport(battle.column_count(), view.view_origin_x);
+    let map = land_viewport(battle.column_count(), input.field.view_origin_x);
     if let Some(target) = hex_at_pixel(&map, x, y) {
         input.apply(LandBattleAction::Click(target));
     }
@@ -1017,12 +1002,8 @@ fn cycle_land_battle_target(
     mut commands: Commands,
     mut session: ResMut<GameSession>,
     mut field: Single<&mut LandBattlefield>,
-    animations: Query<(), LandBattleAnimationBlock>,
     mut audio: crate::media::RetailAudioAssets,
 ) {
-    if !animations.is_empty() {
-        return;
-    }
     let Ok(cycle) = session.game.cycle_selected_army_target() else {
         return;
     };
@@ -1042,9 +1023,6 @@ fn land_battle_keyboard(
     view: Single<&LandBattleView>,
     mut input: LandBattleInput,
 ) {
-    if !input.animations.is_empty() {
-        return;
-    }
     let entity = if keys.just_pressed(KeyCode::Space) {
         Some(view.target)
     } else if keys.just_pressed(KeyCode::KeyD) {
@@ -1056,8 +1034,7 @@ fn land_battle_keyboard(
     };
     if let Some(entity) = entity {
         input.commands.trigger(Activate { entity });
-    }
-    if keys.just_pressed(KeyCode::KeyS) {
+    } else if keys.just_pressed(KeyCode::KeyS) {
         input.apply(LandBattleAction::Skip);
     }
 }
