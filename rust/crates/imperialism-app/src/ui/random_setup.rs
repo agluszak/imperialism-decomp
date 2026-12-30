@@ -1,12 +1,10 @@
 use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::random_setup_map;
-use crate::ui::retail::{
-    RADIO_CLUSTER_FRAME_PALETTE, RetailTree, RetailUiAssets, retail_built_text_style,
-    retail_radio_text_fill, retail_text_color, retail_text_shadow,
-};
+use crate::ui::retail::{RetailTree, RetailUiAssets, retail_built_text_style, retail_text_shadow};
 use crate::ui::satellite_preview::SatellitePreview;
 use crate::ui::session::{GameCatalog, TurnNavigation, screen_accepts_input};
+use crate::ui::widgets::{RADIO_CLUSTER_FRAME_PALETTE, retail_radio_text_fill};
 use crate::ui::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::ui::{GamePreferences, SaveDirectory};
 use crate::{AppState, RandomGameNamesResource};
@@ -471,8 +469,7 @@ fn bind_country_form_dialog(
             }
             RadioButton
             @retail_radio_text_fill()
-            @retail_built_text_style(12, 1)
-            @retail_text_color(0x28)
+            @retail_built_text_style(12, 1, 0x28)
             @retail_text_shadow(0x5c, 1, 1)
         });
         option.insert((

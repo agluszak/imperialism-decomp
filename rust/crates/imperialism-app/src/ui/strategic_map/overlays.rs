@@ -2,7 +2,7 @@ use bevy::prelude::{IRect, IVec2};
 use imperialism_core::*;
 use imperialism_formats::*;
 
-use crate::ui::retail_raster::IndexedRasterExt;
+use crate::ui::retail::raster::IndexedRasterExt;
 
 use super::{RIVER_MASK_TRANSPARENT_INDEX, StrategicMapSprites, TILE_SIZE};
 

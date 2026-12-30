@@ -5,8 +5,8 @@ use super::diplomacy_map::{
     diplomacy_tile_pixel, is_edge, spawn_diplomacy_nation_labels,
 };
 use super::retail::RetailUiAssets;
-use super::retail_palette::view_mgr_color;
-use super::retail_raster::{IndexedRasterExt, indexed_picture};
+use super::retail::palette::view_mgr_color;
+use super::retail::raster::{IndexedRasterExt, indexed_picture};
 use bevy::prelude::*;
 use imperialism_core::{
     GameState, MajorNationId, MajorNationTable, MapGeometry, MapTopology, NationId, NationTable,

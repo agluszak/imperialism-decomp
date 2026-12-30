@@ -4,9 +4,10 @@ use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::map_help;
-use super::retail::{RetailPictureSwap, RetailTree, RetailUiAssets, retail_text_style};
-use super::retail_resources::TechnologyRetailResources;
+use super::retail::resources::TechnologyRetailResources;
+use super::retail::{RetailTree, RetailUiAssets, retail_text_style};
 use super::session::{GameSession, screen_accepts_input};
+use super::widgets::RetailPictureSwap;
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
@@ -218,8 +219,7 @@ fn technology_row_scene(
                 align_items: AlignItems::Center,
             }
             template(move |_context| Ok(Text::new(name.clone())))
-            @retail_text_style(1, 0, 12, -2)
-            TextColor(Color::BLACK)
+            @retail_text_style(1, 0, 12, -2, None)
             --
             Node {
                 position_type: PositionType::Absolute,
@@ -228,8 +228,7 @@ fn technology_row_scene(
                 align_items: AlignItems::Center,
             }
             template(move |_context| Ok(Text::new(status.clone())))
-            @retail_text_style(1, 0, 12, -2)
-            TextColor(Color::BLACK)
+            @retail_text_style(1, 0, 12, -2, None)
             @{purchase}
             --
             Node {
@@ -238,8 +237,7 @@ fn technology_row_scene(
                 align_items: AlignItems::Center,
             }
             template(move |_context| Ok(Text::new(description.clone())))
-            @retail_text_style(1, 0, 12, -2)
-            TextColor(Color::BLACK)
+            @retail_text_style(1, 0, 12, -2, None)
         ]
     }
 }
@@ -385,9 +383,7 @@ fn bind_technology_modals(
     for root in &notices {
         let linger = bind_linger_dialog(&mut commands, root, &tree);
         let body = assets.ui_string(0x2745, 4);
-        linger.set_title(&mut commands, &mut assets, "");
-        linger.set_body(&mut commands, &mut assets, body);
-        commands.entity(linger.cancel).insert(Visibility::Hidden);
+        linger.set_notice(&mut commands, &assets, "", body);
     }
 }
 

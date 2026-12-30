@@ -1,8 +1,9 @@
 use super::generated;
-use super::retail::{RetailTree, RetailUiAssets};
+use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::AppState;
 use bevy::prelude::*;
+use bevy::ui::InteractionDisabled;
 use bevy::ui::UiSystems;
 use bevy::ui_widgets::{
     Activate, Button, ControlOrientation, ScrollArea, Scrollbar, ScrollbarThumb,
@@ -33,7 +34,7 @@ pub(super) enum MinisterHeading {
 }
 
 pub struct LingerControls {
-    dialog: Entity,
+    pub(super) dialog: Entity,
     pub title: Entity,
     pub body: Entity,
     pub okay: Entity,
@@ -148,10 +149,51 @@ impl LingerControls {
         }
     }
 
+    pub fn set_notice(
+        &self,
+        commands: &mut Commands,
+        assets: &RetailTextAssets,
+        title: impl AsRef<str>,
+        body: impl AsRef<str>,
+    ) {
+        self.set_title(commands, assets, title);
+        self.set_notice_body(commands, assets, body);
+    }
+
+    /// Keep a minister heading or a title already supplied by the scene.
+    pub fn set_notice_body(
+        &self,
+        commands: &mut Commands,
+        assets: &RetailTextAssets,
+        body: impl AsRef<str>,
+    ) {
+        self.set_body(commands, assets, body);
+        commands.entity(self.okay).remove::<InteractionDisabled>();
+        // The recovered cancel button has no action on a one-button notice.
+        commands
+            .entity(self.cancel)
+            .insert((Visibility::Hidden, InteractionDisabled));
+    }
+
+    /// Confirmations allow both the default action and an explicit cancellation.
+    pub fn set_confirmation_body(
+        &self,
+        commands: &mut Commands,
+        assets: &RetailTextAssets,
+        body: impl AsRef<str>,
+    ) {
+        self.set_body(commands, assets, body);
+        commands.entity(self.okay).remove::<InteractionDisabled>();
+        commands
+            .entity(self.cancel)
+            .insert(Visibility::Inherited)
+            .remove::<InteractionDisabled>();
+    }
+
     pub fn set_body(
         &self,
         commands: &mut Commands,
-        assets: &mut RetailUiAssets,
+        assets: &RetailTextAssets,
         text: impl AsRef<str>,
     ) {
         insert_linger_text(commands, assets, self.body, text.as_ref(), 0);
@@ -160,7 +202,7 @@ impl LingerControls {
     pub fn set_title(
         &self,
         commands: &mut Commands,
-        assets: &mut RetailUiAssets,
+        assets: &RetailTextAssets,
         text: impl AsRef<str>,
     ) {
         insert_linger_text(commands, assets, self.title, text.as_ref(), 1);
@@ -169,7 +211,7 @@ impl LingerControls {
 
 pub(super) fn insert_linger_text(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     entity: Entity,
     text: &str,
     alignment: i32,

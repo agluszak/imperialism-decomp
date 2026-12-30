@@ -5,7 +5,7 @@ use super::map_interaction::StrategicMapSession;
 use super::map_modals::{spawn_army_roster, spawn_garrison};
 use super::toolbar::{ToolbarWidgets, UnitRow, UnitRowParts};
 use crate::ui::GameSession;
-use crate::ui::retail_resources::MilitaryUnitKindRetailResources;
+use crate::ui::retail::resources::MilitaryUnitKindRetailResources;
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 use imperialism_core::*;

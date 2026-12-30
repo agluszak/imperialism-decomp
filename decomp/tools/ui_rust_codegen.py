@@ -8,19 +8,24 @@ import csv
 import json
 import re
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
 from tools.common.repo import repo_root_from_file, resolve_repo_path
+from tools.ui_resources import (
+    DEFAULT_CLASSES,
+    LAYOUT_FAMILIES,
+    MAC_FONT_FAMILY_IDS,
+    UiResourceKey,
+    load_text_resources,
+    load_ui_views,
+)
 
 MANIFEST = "config/ui_factory_codegen.yml"
-IR_PATH = "vendor/macos_codewarrior/evidence/resources/ui_views.json"
-STRINGS_PATH = "vendor/macos_codewarrior/evidence/resources/strings.csv"
-TEXT_RESOURCES_PATH = "vendor/macos_codewarrior/evidence/resources/text_resources.json"
 PICTURES_PATH = "vendor/macos_codewarrior/evidence/resources/pictures.csv"
 WINDOWS_VIEWS_PATH = "config/ui_factory_windows_views.yml"
 DELTAS_PATH = "config/ui_platform_deltas.yml"
@@ -30,39 +35,12 @@ RUST_CITY_LAYOUT_OUT = (
     "../rust/crates/imperialism-app/src/ui/city/building_layout_generated.rs"
 )
 
-DEFAULT_CLASSES = {
-    "view": "TView", "pict": "TPicture", "cntl": "TControl", "stat": "TStaticText",
-    "clus": "TCluster", "tevw": "TTEView", "edit": "TEditText", "nmbr": "TNumberText",
-    "radb": "TRadioPictureButton", "chkb": "TCzechBox", "wind": "TWindow", "fwnd": "TFloatWindow",
-}
-LAYOUT_TYPES = frozenset(("pict", "cntl", "stat", "clus", "edit", "nmbr", "radb", "chkb"))
 CONTAINER_TYPES = frozenset(("view", "clus", "tevw", "wind", "fwnd"))
 TEXT_TYPES = frozenset(("stat", "nmbr", "edit"))
-MAC_FONTS = {"": 0, "a": 3, "chicago": 0, "geneva": 3, "helvetica": 21, "palatino": 16}
 ATOMIC_CLASSES = frozenset(
     ("TPlacard", "TArmyPlacard", "TShipPlacard", "TNumberedArrowButton",
      "TIndustryAmtBar", "TRailAmtBar", "TTraderAmtBar", "TTwoPicSlider")
 )
-CHECKBOX_CLASSES = frozenset(("TCzechBox", "TToggleButton", "TMadnessButton"))
-RADIO_CLASSES = frozenset(("TRadioPictureButton", "TOverlayRadioButton", "TCivilianButton", "TRadioText"))
-BUTTON_CLASSES = frozenset(
-    ("T2PictureButton", "TClickZone", "TControl", "TDealTabControl", "TNoHilitePicture",
-     "TPictureNumberText", "TTextPictureButton", "TUpDownPictureButton", "TPictureButton")
-)
-@dataclass(frozen=True)
-class ResourceKey:
-    resource_file: str
-    view_id: int
-
-    @classmethod
-    def parse(cls, raw: str) -> ResourceKey:
-        file, _, vid = raw.rpartition(":")
-        if not file:
-            raise ValueError(f"invalid resource key {raw!r}")
-        return cls(file, int(vid, 0))
-
-    def text(self) -> str:
-        return f"{self.resource_file}:{self.view_id}"
 
 
 @dataclass(frozen=True)
@@ -72,10 +50,10 @@ class TextPresentation:
     face_flags: int
     point_size: int
     alignment: int
-    color_index: int | None
-    shadow_color_index: int | None
-    shadow_offset: tuple[int, int]
-    center_vertically: bool
+    color_index: int | None = None
+    shadow_color_index: int | None = None
+    shadow_offset: tuple[int, int] = (0, 0)
+    center_vertically: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,12 +113,6 @@ PictureBehavior = (
 )
 
 
-@dataclass(frozen=True)
-class PictureClassRule:
-    kind: PictureBehaviorKind
-    enabled_when_present: bool = False
-
-
 class PictureBehaviorKind(Enum):
     STATIC = auto()
     SWAP = auto()
@@ -149,27 +121,34 @@ class PictureBehaviorKind(Enum):
     MADNESS = auto()
 
 
-PICTURE_CLASS_RULES = {
-    "T2PictureButton": PictureClassRule(
-        PictureBehaviorKind.STATIC, enabled_when_present=True
+@dataclass(frozen=True)
+class ControlRule:
+    widget: Literal["Button", "Checkbox", "RadioButton", "RetailSidewaysArrow"]
+    picture: PictureBehaviorKind = PictureBehaviorKind.STATIC
+    enabled_when_present: bool = False
+
+
+CONTROL_RULES = {
+    "T2PictureButton": ControlRule("Button", enabled_when_present=True),
+    "TClickZone": ControlRule("Button", PictureBehaviorKind.SWAP),
+    "TControl": ControlRule("Button"),
+    "TDealTabControl": ControlRule("Button", PictureBehaviorKind.SWAP),
+    "TNoHilitePicture": ControlRule("Button", PictureBehaviorKind.SWAP),
+    "TPictureButton": ControlRule(
+        "Button", PictureBehaviorKind.PRESSED_OVERLAY, enabled_when_present=True
     ),
-    "TClickZone": PictureClassRule(PictureBehaviorKind.SWAP),
-    "TCivilianButton": PictureClassRule(PictureBehaviorKind.SWAP),
-    "TCzechBox": PictureClassRule(PictureBehaviorKind.CHECKBOX),
-    "TDealTabControl": PictureClassRule(PictureBehaviorKind.SWAP),
-    "TMadnessButton": PictureClassRule(PictureBehaviorKind.MADNESS),
-    "TNoHilitePicture": PictureClassRule(PictureBehaviorKind.SWAP),
-    "TOverlayRadioButton": PictureClassRule(PictureBehaviorKind.SWAP),
-    "TPictureButton": PictureClassRule(
-        PictureBehaviorKind.PRESSED_OVERLAY, enabled_when_present=True
-    ),
-    "TPictureNumberText": PictureClassRule(PictureBehaviorKind.SWAP),
-    "TRadioPictureButton": PictureClassRule(PictureBehaviorKind.SWAP),
-    "TRightLeftView": PictureClassRule(PictureBehaviorKind.STATIC),
-    "TSidewaysArrow": PictureClassRule(PictureBehaviorKind.STATIC),
-    "TTextPictureButton": PictureClassRule(PictureBehaviorKind.SWAP),
-    "TToggleButton": PictureClassRule(PictureBehaviorKind.STATIC),
-    "TUpDownPictureButton": PictureClassRule(PictureBehaviorKind.SWAP),
+    "TPictureNumberText": ControlRule("Button", PictureBehaviorKind.SWAP),
+    "TTextPictureButton": ControlRule("Button", PictureBehaviorKind.SWAP),
+    "TUpDownPictureButton": ControlRule("Button", PictureBehaviorKind.SWAP),
+    "TCzechBox": ControlRule("Checkbox", PictureBehaviorKind.CHECKBOX),
+    "TMadnessButton": ControlRule("Checkbox", PictureBehaviorKind.MADNESS),
+    "TToggleButton": ControlRule("Checkbox"),
+    "TCivilianButton": ControlRule("RadioButton", PictureBehaviorKind.SWAP),
+    "TOverlayRadioButton": ControlRule("RadioButton", PictureBehaviorKind.SWAP),
+    "TRadioPictureButton": ControlRule("RadioButton", PictureBehaviorKind.SWAP),
+    "TRadioText": ControlRule("RadioButton"),
+    "TRightLeftView": ControlRule("RetailSidewaysArrow"),
+    "TSidewaysArrow": ControlRule("RetailSidewaysArrow"),
 }
 
 
@@ -215,18 +194,9 @@ def _text_from_patch(text: dict[str, Any]) -> TextPresentation:
 
 
 def _text_from_windows_child(text: dict[str, Any]) -> TextPresentation:
-    shadow = text.get("shadow_offset", (0, 0))
-    return TextPresentation(
-        value="",
-        font_family=1,
-        face_flags=int(text.get("flags", 0)),
-        point_size=int(text["point_size"]),
-        alignment=1,
-        color_index=text.get("color_index"),
-        shadow_color_index=text.get("shadow_color_index"),
-        shadow_offset=(int(shadow[0]), int(shadow[1])),
-        center_vertically=bool(text.get("center_vertically", False)),
-    )
+    return _text_from_patch({
+        **text, "value": "", "font_family": 1, "face_flags": text.get("flags", 0), "alignment": 1,
+    })
 
 
 def _require_picture(node: Node) -> int:
@@ -278,15 +248,8 @@ def _load_node_class_substitutions(rows: list[dict[str, Any]]) -> dict[tuple[str
 
 
 def _load_evidence(root: Path) -> dict[str, Any]:
-    with (root / STRINGS_PATH).open(encoding="utf-8", newline="") as stream:
-        strings = {(r["resource_file"], int(r["group_id"]), int(r["string_index"])): r["text"]
-                   for r in csv.DictReader(stream)}
-    text_data = json.loads((root / TEXT_RESOURCES_PATH).read_text(encoding="utf-8"))
     with (root / PICTURES_PATH).open(encoding="utf-8", newline="") as stream:
         picture_ids = {int(row["resource_id"]) for row in csv.DictReader(stream)}
-    styles = {(r["resource_file"], int(r["resource_id"])): r for r in text_data["text_styles"]}
-    views = {ResourceKey(r["resource_file"], int(r["view_id"])): r
-             for r in json.loads((root / IR_PATH).read_text(encoding="utf-8"))["views"]}
     manifest = yaml.safe_load((root / MANIFEST).read_text(encoding="utf-8"))
     deltas = yaml.safe_load((root / DELTAS_PATH).read_text(encoding="utf-8")) or {}
     win_yaml = yaml.safe_load((root / WINDOWS_VIEWS_PATH).read_text(encoding="utf-8"))
@@ -298,32 +261,17 @@ def _load_evidence(root: Path) -> dict[str, Any]:
             if case.get("windows_view"):
                 win_names.append(str(case["windows_view"]))
                 continue
-            key = ResourceKey.parse(str(case["resource"]))
+            key = UiResourceKey.parse(str(case["resource"]))
             keys.append(key)
             if case.get("windows_overrides"):
                 overrides[key] = [{"node_id": f"0x{int(n):04x}", **p} for n, p in case["windows_overrides"].items()]
-    windows_views: dict[str, list[dict]] = {}
-    for view_id, row in (win_yaml.get("views") or {}).items():
-        defaults = row.get("defaults", {})
-        nodes = []
-        for raw in row["nodes"]:
-            fam = raw.get("family", {})
-            nodes.append({"node_id": str(raw["id"]), "type_code": raw["type"], "tag": raw["tag"],
-                          "class_name": raw["class"], "parent_id": str(raw["parent"]) if raw.get("parent") else None,
-                          "geometry": tuple(int(v) for v in raw["geometry"]),
-                          "state": int(raw.get("state", defaults.get("state", 1))),
-                          "enabled": int(raw.get("enabled", defaults.get("enabled", 1))),
-                          "input_gate": int(raw.get("input_gate", defaults.get("input_gate", 1))),
-                          "insets": tuple(int(v) for v in fam["content_insets"]) if "content_insets" in fam else None,
-                          "picture_id": int(fam["picture_id"]) if "picture_id" in fam else None,
-                          "text": fam.get("text"), "max_chars": int(fam["max_chars"]) if "max_chars" in fam else None,
-                          "window": fam.get("window")})
-        windows_views[view_id] = nodes
     node_sub_rows = deltas.get("node_class_substitutions") or []
     if not isinstance(node_sub_rows, list):
         raise ValueError(f"{DELTAS_PATH}: node_class_substitutions must be a list")
     return {
-        "strings": strings, "styles": styles, "pictures": picture_ids, "views": views,
+        "text": load_text_resources(root),
+        "pictures": picture_ids,
+        "views": load_ui_views(root),
         "keys": sorted(set(keys), key=lambda k: (k.resource_file, k.view_id)),
         "overrides": overrides, "win_names": sorted(set(win_names)),
         "subs": {k: v["windows_class"] for k, v in (deltas.get("class_substitutions") or {}).items()},
@@ -331,12 +279,10 @@ def _load_evidence(root: Path) -> dict[str, Any]:
         "text_patches": deltas.get("node_property_patches") or [],
         "child_patches": deltas.get("windows_child_nodes") or [],
         "slider_patches": deltas.get("two_pic_slider_instances") or [],
-        "windows_views": windows_views,
+        "windows_views": win_yaml.get("views") or {},
+        "city_buildings": deltas.get("city_buildings"),
+        "city_building_actions": deltas.get("city_building_actions"),
     }
-
-
-def _text_value(strings: dict, key: ResourceKey, group: int, index: int) -> str:
-    return "" if index in (-1, 0xFFFF) else strings[(key.resource_file, group, index)]
 
 
 def _node_id(raw: object) -> str:
@@ -344,7 +290,7 @@ def _node_id(raw: object) -> str:
 
 
 def _resolved_class_name(
-    key: ResourceKey,
+    key: UiResourceKey,
     type_code: str,
     raw_class: str | None,
     subs: dict[str, str],
@@ -354,13 +300,13 @@ def _resolved_class_name(
     return node_class_subs.get((key.text(), class_name), class_name)
 
 
-def _parse_mac_node(row: dict, key: ResourceKey, ev: dict[str, Any]) -> Node:
+def _parse_mac_node(row: dict, key: UiResourceKey, ev: dict[str, Any]) -> Node:
     type_code, family = str(row["type_code"]), row.get("family", {})
     class_name = _resolved_class_name(
         key, type_code, row.get("class_name"), ev["subs"], ev["node_class_subs"],
     )
     insets = None
-    if type_code in LAYOUT_TYPES and isinstance(family.get("content_insets"), list):
+    if type_code in LAYOUT_FAMILIES and isinstance(family.get("content_insets"), list):
         insets = tuple(_fixed24(int(v)) for v in family["content_insets"])
     picture_id = int(family["picture_id"]) if type_code in ("pict", "radb", "chkb") and "picture_id" in family else None
     control_state = (
@@ -368,36 +314,30 @@ def _parse_mac_node(row: dict, key: ResourceKey, ev: dict[str, Any]) -> Node:
         if type_code in ("radb", "chkb") and "control_state" in family
         else None
     )
-    style_id = family.get("text_style_id")
-    resolved = ev["styles"].get((key.resource_file, int(style_id)), {}) if isinstance(style_id, int) else {}
-    font = MAC_FONTS.get(str(resolved.get("font_name", "")).casefold(), 0)
     text, max_chars = None, None
-    if type_code in ("stat", "nmbr"):
+    if type_code in TEXT_TYPES:
+        style_id = family.get("text_style_id")
+        style = (
+            ev["text"].styles.get((key.resource_file, style_id), {})
+            if isinstance(style_id, int)
+            else {}
+        )
+        if type_code == "edit":
+            value = ""
+            max_chars = int(family.get("max_char_count", 0xFF))
+        else:
+            value = ev["text"].value(
+                key, int(family.get("text_resource_id", 0)),
+                int(family.get("text_resource_index", -1)),
+            )
         text = TextPresentation(
-            value=_text_value(ev["strings"], key, int(family.get("text_resource_id", 0)),
-                              int(family.get("text_resource_index", -1))),
-            font_family=font,
-            face_flags=int(resolved.get("face_flags", 0)),
-            point_size=int(resolved.get("point_size", 0)),
+            value=value,
+            font_family=MAC_FONT_FAMILY_IDS.get(str(style.get("font_name", "")).casefold(), 0),
+            face_flags=int(style.get("face_flags", 0)),
+            point_size=int(style.get("point_size", 0)),
             alignment=int(family.get("text_alignment", 1)),
-            color_index=None,
-            shadow_color_index=None,
-            shadow_offset=(0, 0),
             center_vertically=type_code == "nmbr",
         )
-    elif type_code == "edit":
-        text = TextPresentation(
-            value="",
-            font_family=font,
-            face_flags=int(resolved.get("face_flags", 0)),
-            point_size=int(resolved.get("point_size", 0)),
-            alignment=int(family.get("text_alignment", 1)),
-            color_index=None,
-            shadow_color_index=None,
-            shadow_offset=(0, 0),
-            center_vertically=False,
-        )
-        max_chars = int(family.get("max_char_count", 0xFF))
     geom = row["geometry"]
     window = None
     if type_code in ("wind", "fwnd"):
@@ -412,16 +352,11 @@ def _parse_mac_node(row: dict, key: ResourceKey, ev: dict[str, Any]) -> Node:
             color_index=0x28,
             shadow_color_index=0,
             shadow_offset=(1, 1),
-            center_vertically=False,
         )
-    picture_rule = PICTURE_CLASS_RULES.get(class_name)
-    enabled = (
-        1
-        if picture_rule is not None
-        and picture_rule.enabled_when_present
-        and int(row["state"]) != 0
-        else int(row["enabled"])
-    )
+    rule = CONTROL_RULES.get(class_name)
+    enabled = int(row["enabled"])
+    if rule and rule.enabled_when_present and int(row["state"]) != 0:
+        enabled = 1
     return Node(
         f"0x{int(row['offset']):04x}",
         type_code,
@@ -446,7 +381,42 @@ def _parse_mac_node(row: dict, key: ResourceKey, ev: dict[str, Any]) -> Node:
     )
 
 
-def _apply_patches(flat: dict[str, Node], order: list[str], key: ResourceKey, ev: dict[str, Any]) -> None:
+def _parse_windows_node(raw: dict, defaults: dict, picture_ids: set[int]) -> Node:
+    family = raw.get("family", {})
+    picture_id = int(family["picture_id"]) if "picture_id" in family else None
+    text = None
+    spec = family.get("text")
+    if isinstance(spec, dict):
+        if "font_family" in spec:
+            text = _text_from_patch(spec)
+        elif "point_size" in spec:
+            text = _text_from_windows_child(spec)
+    return Node(
+        str(raw["id"]), raw["type"], raw["tag"], raw["class"],
+        str(raw["parent"]) if raw.get("parent") else None,
+        tuple(int(v) for v in raw["geometry"]),
+        int(raw.get("state", defaults.get("state", 1))),
+        int(raw.get("enabled", defaults.get("enabled", 1))),
+        int(raw.get("input_gate", defaults.get("input_gate", 1))),
+        insets=tuple(int(v) for v in family["content_insets"]) if "content_insets" in family else None,
+        picture_id=picture_id,
+        text=text,
+        max_chars=int(family["max_chars"]) if "max_chars" in family else None,
+        window=WindowPresentation.from_mapping(family["window"]) if family.get("window") else None,
+        picture_behavior=_classify_picture_behavior(picture_id, raw["class"], raw["type"], picture_ids),
+    )
+
+
+def _index_nodes(nodes: list[Node]) -> dict[str, Node]:
+    flat = {}
+    for node in nodes:
+        if node.node_id in flat:
+            raise ValueError(f"duplicate node {node.node_id}")
+        flat[node.node_id] = node
+    return flat
+
+
+def _apply_patches(flat: dict[str, Node], key: UiResourceKey, ev: dict[str, Any]) -> None:
     for row in ev["overrides"].get(key, []):
         node = flat[row["node_id"]]
         if "enabled" in row:
@@ -454,34 +424,23 @@ def _apply_patches(flat: dict[str, Node], order: list[str], key: ResourceKey, ev
         if "content_insets" in row and node.insets is not None:
             node.insets = tuple(int(v) for v in row["content_insets"])
         if "text_source" in row and node.text:
-            node.text = TextPresentation(
-                value="",
-                font_family=node.text.font_family,
-                face_flags=node.text.face_flags,
-                point_size=node.text.point_size,
-                alignment=node.text.alignment,
-                color_index=node.text.color_index,
-                shadow_color_index=node.text.shadow_color_index,
-                shadow_offset=node.text.shadow_offset,
-                center_vertically=node.text.center_vertically,
-            )
+            node.text = replace(node.text, value="")
     for patch in ev["text_patches"]:
-        if ResourceKey.parse(patch["view"]) != key:
+        if UiResourceKey.parse(patch["view"]) != key:
             continue
         node = flat[_node_id(patch["node"])]
         props, text = patch["properties"], patch["properties"]["text"]
         value = node.text.value if node.text else ""
         if "resource_id" in text:
-            res = ResourceKey(text.get("resource_file") or key.resource_file, key.view_id)
-            value = _text_value(ev["strings"], res, int(text["resource_id"]), int(text["resource_index"]))
-        presentation = _text_from_patch({**text, "value": value})
-        node.text = presentation
+            res = UiResourceKey(text.get("resource_file") or key.resource_file, key.view_id)
+            value = ev["text"].value(res, int(text["resource_id"]), int(text["resource_index"]))
+        node.text = _text_from_patch({**text, "value": value})
         if "geometry" in props:
             x, y, w, h = node.geometry
             d = int(props["geometry"]["top"])
             node.geometry = (x, y + d, w, h - d)
     for patch in ev["child_patches"]:
-        if ResourceKey.parse(patch["view"]) != key:
+        if UiResourceKey.parse(patch["view"]) != key:
             continue
         parent_id = _node_id(patch["parent"]["node"])
         fam = patch["family"]
@@ -489,6 +448,8 @@ def _apply_patches(flat: dict[str, Node], order: list[str], key: ResourceKey, ev
         text = _text_from_windows_child(child_text) if isinstance(child_text, dict) else None
         node_id = f"windows:{parent_id}:{patch['tag']}"
         picture_id = int(fam["picture_id"]) if "picture_id" in fam else None
+        if node_id in flat:
+            raise ValueError(f"duplicate node {node_id} in {key.text()}")
         flat[node_id] = Node(
             node_id,
             patch["type"],
@@ -509,79 +470,55 @@ def _apply_patches(flat: dict[str, Node], order: list[str], key: ResourceKey, ev
                 picture_id, patch["class"], patch["type"], ev["pictures"]
             ),
         )
-        order.append(node_id)
     for patch in ev["slider_patches"]:
-        if ResourceKey.parse(patch["view"]) != key:
+        if UiResourceKey.parse(patch["view"]) != key:
             continue
         node = flat[_node_id(patch["node"])]
         off = patch["off_string"]
         node.slider = (int(patch["picture_base"]), int(patch["scale"]), int(off["group"]), int(off["index"]))
 
 
-def _build_tree(flat: dict[str, Node], order: list[str]) -> Node:
-    roots: list[Node] = []
-    for node_id in order:
-        node = flat[node_id]
-        node.children = []
-        (roots if node.parent_id is None else flat[node.parent_id].children).append(node)
+def _build_tree(flat: dict[str, Node]) -> Node:
+    # Dict insertion order is the recovered sibling order. Parents need not
+    # precede children, so initialize all child lists before linking any nodes.
+    for node in flat.values():
+        node.children.clear()
+    roots = []
+    for node in flat.values():
+        if node.parent_id is None:
+            roots.append(node)
+        elif node.parent_id in flat:
+            flat[node.parent_id].children.append(node)
+        else:
+            raise ValueError(f"node {node.node_id} has missing parent {node.parent_id}")
     if len(roots) != 1:
         raise ValueError(f"expected one root, found {len(roots)}")
+
+    # With one parent per non-root node, only a cycle can leave nodes unreachable.
+    unseen = set(flat)
+    pending = roots.copy()
+    while pending:
+        node = pending.pop()
+        unseen.remove(node.node_id)
+        pending.extend(node.children)
+    if unseen:
+        raise ValueError(f"parent cycle leaves nodes unreachable: {sorted(unseen)}")
     return roots[0]
 
 
 def resolve_scenes(evidence: dict[str, Any]) -> list[tuple[str, str, Node]]:
     scenes = []
     for key in evidence["keys"]:
-        mac_nodes = [_parse_mac_node(r, key, evidence) for r in evidence["views"][key]["nodes"]]
-        flat, order = {n.node_id: n for n in mac_nodes}, [n.node_id for n in mac_nodes]
-        _apply_patches(flat, order, key, evidence)
-        scenes.append((_fn_name(key.resource_file, key.view_id), key.text(), _build_tree(flat, order)))
+        rows = evidence["views"][key]["nodes"]
+        flat = _index_nodes([_parse_mac_node(row, key, evidence) for row in rows])
+        _apply_patches(flat, key, evidence)
+        scenes.append((_fn_name(key.resource_file, key.view_id), key.text(), _build_tree(flat)))
     for name in evidence["win_names"]:
-        raw_nodes = evidence["windows_views"][name]
-        flat = {
-            raw["node_id"]: _node_from_raw(raw, evidence["pictures"])
-            for raw in raw_nodes
-        }
-        scenes.append((name, name, _build_tree(flat, [raw["node_id"] for raw in raw_nodes])))
+        view = evidence["windows_views"][name]
+        defaults = view.get("defaults", {})
+        nodes = [_parse_windows_node(row, defaults, evidence["pictures"]) for row in view["nodes"]]
+        scenes.append((name, name, _build_tree(_index_nodes(nodes))))
     return scenes
-
-
-def _node_from_raw(raw: dict[str, Any], picture_ids: set[int]) -> Node:
-    fam_text = raw.get("text")
-    text = _text_from_patch(fam_text) if isinstance(fam_text, dict) and "font_family" in fam_text else None
-    if isinstance(fam_text, dict) and "point_size" in fam_text and text is None:
-        text = _text_from_windows_child(fam_text)
-    picture_id = raw.get("picture_id")
-    return Node(
-        raw["node_id"], raw["type_code"], raw["tag"], raw["class_name"], raw.get("parent_id"),
-        raw["geometry"], raw["state"], raw["enabled"], raw["input_gate"], raw.get("insets"),
-        picture_id, raw.get("control_state"), text, raw.get("max_chars"),
-        WindowPresentation.from_mapping(raw["window"]) if raw.get("window") else None,
-        raw.get("slider"), picture_behavior=_classify_picture_behavior(
-            picture_id,
-            raw["class_name"],
-            raw["type_code"],
-            picture_ids,
-        ),
-    )
-
-
-def _interaction_disabled(node: Node) -> bool:
-    return not node.enabled or not node.input_gate
-
-
-def _catalog_active_picture(
-    picture_id: int | None,
-    picture_ids: set[int],
-    *,
-    checkbox: bool,
-) -> int | None:
-    if picture_id is None:
-        return None
-    candidate = picture_id | 1 if checkbox else picture_id + 1
-    if candidate in picture_ids:
-        return candidate
-    return picture_id & ~1 if checkbox else picture_id
 
 
 def _classify_picture_behavior(
@@ -592,36 +529,19 @@ def _classify_picture_behavior(
 ) -> PictureBehavior | None:
     if picture_id is None:
         return None
-    rule = PICTURE_CLASS_RULES.get(class_name)
-    kind = rule.kind if rule is not None else None
+    rule = CONTROL_RULES.get(class_name)
+    kind = rule.picture if rule else PictureBehaviorKind.STATIC
     if kind is PictureBehaviorKind.PRESSED_OVERLAY:
         return PressedOverlay(picture_id)
     if kind is PictureBehaviorKind.CHECKBOX or type_code == "chkb":
-        unchecked = picture_id & ~1
-        checked = _catalog_active_picture(
-            picture_id, picture_ids, checkbox=True
-        )
-        return CheckboxPictures(unchecked, checked if checked is not None else unchecked)
+        unchecked, checked = picture_id & ~1, picture_id | 1
+        return CheckboxPictures(unchecked, checked if checked in picture_ids else unchecked)
     if kind is PictureBehaviorKind.SWAP:
-        active = _catalog_active_picture(
-            picture_id, picture_ids, checkbox=False
-        )
-        return PictureSwap(picture_id, active if active is not None else picture_id)
+        active = picture_id + 1
+        return PictureSwap(picture_id, active if active in picture_ids else picture_id)
     if kind is PictureBehaviorKind.MADNESS:
         return MadnessPictures(picture_id)
     return StaticPicture(picture_id)
-
-
-def _emit_checked(node: Node) -> list[str]:
-    if node.type_code in ("radb", "chkb") and node.control_state == 1:
-        return ["Checked"]
-    return []
-
-
-def _emit_interaction_disabled(node: Node) -> list[str]:
-    if _interaction_disabled(node):
-        return ["InteractionDisabled"]
-    return []
 
 
 def _emit_picture_art(node: Node) -> list[str]:
@@ -633,19 +553,12 @@ def _emit_picture_art(node: Node) -> list[str]:
     if isinstance(behavior, PictureSwap):
         return [f"@retail_picture_swap({behavior.idle}, {behavior.active})"]
     if isinstance(behavior, PressedOverlay):
-        # The picture is only the pressed overlay. Its alpha can change without
-        # hiding the button's hit area or its children.
-        return [
-            f"@retail_picture({behavior.picture})",
-            "RetailPictureButtonOverlay",
-        ]
+        # `TPictureButton::HiliteState` toggles visibility on the pressed overlay;
+        # adjacent picture IDs are different controls (transport return vs query).
+        return [f"@retail_pressed_overlay({behavior.picture})"]
     if isinstance(behavior, CheckboxPictures):
         return [f"@retail_picture_swap({behavior.unchecked}, {behavior.checked})"]
     return [f"@retail_madness_picture({behavior.base})"]
-
-
-def _emit_hover_help_bar() -> list[str]:
-    return ["@hover_help_bar()"]
 
 
 CAPTIONED_FLOATING_WINDOW = WindowPresentation(
@@ -674,151 +587,99 @@ def _is_captioned_floating_window(node: Node) -> bool:
     return node.window == CAPTIONED_FLOATING_WINDOW
 
 
-def _emit_scroll_area() -> list[str]:
-    return [
-        "ScrollArea",
-        "Node { overflow: Overflow::scroll_y() }",
-        "Pickable",
-    ]
-
-
-def _emit_page_corner(node: Node) -> list[str]:
-    if node.tag == "lcor":
-        corner = "RetailPageCorner::Left"
-    elif node.tag == "rcor":
-        corner = "RetailPageCorner::Right"
-    else:
-        raise ValueError(f"unsupported page corner tag {node.tag!r}")
-    lines = [corner]
-    lines.extend(_emit_interaction_disabled(node))
-    return lines
-
-
-def _emit_sideways_arrow(node: Node, *, hilite: bool) -> list[str]:
-    lines = ["RetailSidewaysArrow"]
-    if hilite:
-        lines.append("RetailSidewaysArrowHilite")
-    lines.extend(_emit_interaction_disabled(node))
-    lines.extend(_emit_picture_art(node))
-    return lines
-
-
-def _emit_font_family(family: int) -> str:
-    return "1" if family == 0 else str(family)
-
-
-def _emit_text_lines(node: Node, *, field: bool) -> list[str]:
-    if node.text is None:
-        raise ValueError(f"{node.tag!r}: missing text presentation")
+def _emit_text_lines(node: Node) -> list[str]:
     text = node.text
-    lines: list[str] = []
-    if field:
-        mc = node.max_chars
-        mc_arg = "None" if mc is None or mc < 0 else f"Some({mc})"
-        lines += [
+    if text is None:
+        return []
+    font = text.font_family or 1
+    if node.type_code == "edit":
+        limit = node.max_chars
+        limit_arg = "None" if limit is None or limit < 0 else f"Some({limit})"
+        lines = [
             "@retail_edit_field()",
-            f"@retail_editable_text({_rust_str(text.value)}, {mc_arg})",
+            f"@retail_editable_text({_rust_str(text.value)}, {limit_arg})",
         ]
     else:
-        lines.append(f"Text({_rust_str(text.value)})")
+        lines = [f"Text({_rust_str(text.value)})"]
+    color = "None" if text.color_index is None else f"Some(0x{int(text.color_index):x})"
     lines.append(
-        f"@retail_text_style({_emit_font_family(text.font_family)}, "
-        f"{text.face_flags}, {text.point_size}, {text.alignment})"
+        f"@retail_text_style({font}, {text.face_flags}, {text.point_size}, {text.alignment}, {color})"
     )
-    if text.color_index is not None:
-        lines.append(f"@retail_text_color(0x{int(text.color_index):x})")
-    else:
-        lines.append("TextColor(Color::BLACK)")
     if text.shadow_color_index is not None:
         lines.append(
             f"@retail_text_shadow(0x{int(text.shadow_color_index):x}, "
             f"{text.shadow_offset[0]}, {text.shadow_offset[1]})"
         )
     if text.center_vertically:
-        inset_top = int((node.insets or (0, 0, 0, 0))[1])
+        inset_top = node.insets[1] if node.insets else 0
         lines.append(
-            f"@retail_centered_text_padding({_emit_font_family(text.font_family)}, "
-            f"{text.face_flags}, {text.point_size}, {node.geometry[3]}, {inset_top})"
+            f"@retail_centered_text_padding({font}, {text.face_flags}, "
+            f"{text.point_size}, {node.geometry[3]}, {inset_top})"
         )
-    if _interaction_disabled(node) and (field or node.type_code == "nmbr"):
-        lines.append("InteractionDisabled")
     return lines
 
 
-def _class_lines(node: Node) -> list[str]:
+def _emit_components(node: Node) -> list[str]:
     cls = node.class_name
-    if cls == "TPageCorner":
-        return _emit_page_corner(node)
-    if cls == "TInfoBarText":
-        return _emit_hover_help_bar()
-    if cls == "TRadioTextCluster":
-        return ["RadioGroup"]
-    if cls == "TScrollView":
-        lines = _emit_scroll_area()
-        lines.extend(_emit_interaction_disabled(node))
-        return lines
-    if cls in ("TCityProductionView", "TCitySiteView", "TMapPreviewView"):
-        lines = ["RelativeCursorPosition"]
-        lines.extend(_emit_interaction_disabled(node))
-        return lines
-    if cls == "TSidewaysArrow":
-        return _emit_sideways_arrow(node, hilite=True)
-    if cls == "TRightLeftView":
-        return _emit_sideways_arrow(node, hilite=False)
-    if cls == "TArmyPlacard":
-        return [f"@retail_army_placard({_require_picture(node)})"]
-    if cls == "TShipPlacard":
-        return [f"@retail_ship_placard({_require_picture(node)})"]
-    if cls == "TPlacard":
-        return [f"@retail_placard({_require_picture(node)})"]
-    if cls in ("TIndustryAmtBar", "TRailAmtBar"):
-        lines = ["@retail_production_amount_bar()"]
-        lines.extend(_emit_interaction_disabled(node))
-        return lines
-    if cls == "TTraderAmtBar":
-        lines = ["@retail_trade_amount_bar()"]
-        lines.extend(_emit_interaction_disabled(node))
-        return lines
-    if cls == "TNumberedArrowButton":
-        lines = ["@retail_numbered_arrow()"]
-        lines.extend(_emit_interaction_disabled(node))
-        return lines
-    if cls == "TTwoPicSlider":
-        s = _require_slider(node)
-        lines = [f"@retail_two_pic_slider({s[0]}, {s[1]}, {s[2]}, {s[3]})"]
-        lines.extend(_emit_interaction_disabled(node))
-        return lines
-    if cls == "TTransportPicture":
-        lines = _emit_picture_art(node)
-        lines.extend(_emit_interaction_disabled(node))
-        return lines
-    if cls in CHECKBOX_CLASSES:
-        lines = ["Checkbox"]
-        lines.extend(_emit_checked(node))
-        lines.extend(_emit_interaction_disabled(node))
-        lines.extend(_emit_picture_art(node))
-        return lines
-    if cls in RADIO_CLASSES:
-        lines = ["RadioButton"]
+    text = _emit_text_lines(node)
+    disabled = [] if node.enabled and node.input_gate else ["InteractionDisabled"]
+    rule = CONTROL_RULES.get(cls)
+    if rule is not None:
+        lines = [rule.widget]
         if cls == "TRadioText":
             lines.append("@retail_radio_text_fill()")
-        lines.extend(_emit_checked(node))
-        lines.extend(_emit_interaction_disabled(node))
+        elif cls == "TSidewaysArrow":
+            lines.append("RetailSidewaysArrowHilite")
+        if (
+            rule.widget in ("Checkbox", "RadioButton")
+            and node.type_code in ("chkb", "radb")
+            and node.control_state == 1
+        ):
+            lines.append("Checked")
+        lines.extend(disabled)
         if cls != "TRadioText":
             lines.extend(_emit_picture_art(node))
-        return lines
-    if cls in BUTTON_CLASSES or (node.type_code == "cntl" and cls == DEFAULT_CLASSES["cntl"]):
-        lines = ["Button"]
-        lines.extend(_emit_interaction_disabled(node))
-        lines.extend(_emit_picture_art(node))
-        return lines
-    if node.type_code in CONTAINER_TYPES | TEXT_TYPES:
-        return []
-    if node.type_code == "pict":
+    elif cls == "TPageCorner":
+        side = {"lcor": "Left", "rcor": "Right"}.get(node.tag)
+        if side is None:
+            raise ValueError(f"unsupported page corner tag {node.tag!r}")
+        lines = [f"RetailPageCorner::{side}", *disabled]
+    elif cls == "TInfoBarText":
+        lines = ["@hover_help_bar()"]
+    elif cls == "TRadioTextCluster":
+        lines = ["RadioGroup"]
+    elif cls == "TScrollView":
+        lines = ["ScrollArea", "Node { overflow: Overflow::scroll_y() }", "Pickable", *disabled]
+    elif cls in ("TCityProductionView", "TCitySiteView", "TMapPreviewView"):
+        lines = ["RelativeCursorPosition", *disabled]
+    elif cls == "TArmyPlacard":
+        lines = [f"@retail_army_placard({_require_picture(node)})"]
+    elif cls == "TShipPlacard":
+        lines = [f"@retail_ship_placard({_require_picture(node)})"]
+    elif cls == "TPlacard":
+        lines = [f"@retail_placard({_require_picture(node)})"]
+    elif cls in ("TIndustryAmtBar", "TRailAmtBar"):
+        lines = ["@retail_production_amount_bar()", *disabled]
+    elif cls == "TTraderAmtBar":
+        lines = ["@retail_trade_amount_bar()", *disabled]
+    elif cls == "TNumberedArrowButton":
+        lines = ["@retail_numbered_arrow()", *disabled]
+    elif cls == "TTwoPicSlider":
+        base, scale, group, index = _require_slider(node)
+        lines = [f"@retail_two_pic_slider({base}, {scale}, {group}, {index})", *disabled]
+    elif cls == "TTransportPicture":
+        lines = [*_emit_picture_art(node), *disabled]
+    elif node.type_code in ("edit", "nmbr"):
+        return [*text, *disabled]
+    elif node.type_code in CONTAINER_TYPES or node.type_code == "stat":
+        return text
+    elif node.type_code == "pict":
         if node.picture_behavior is None:
             raise ValueError(f"picture node {node.tag!r} missing picture_id")
-        return _emit_picture_art(node)
-    raise ValueError(f"unsupported node class {cls} type={node.type_code!r} tag={node.tag!r}")
+        lines = _emit_picture_art(node)
+    else:
+        raise ValueError(f"unsupported node class {cls} type={node.type_code!r} tag={node.tag!r}")
+    return [*lines, *text]
 
 
 def _emit_node(node: Node, indent: int) -> list[str]:
@@ -828,9 +689,7 @@ def _emit_node(node: Node, indent: int) -> list[str]:
     if any(ins):
         lines += [f"{pad}Node {{ padding: UiRect {{ left: px({ins[0]}), top: px({ins[1]}), "
                   f"right: px({ins[2]}), bottom: px({ins[3]}) }} }}"]
-    lines.extend(pad + line for line in _class_lines(node))
-    if node.text:
-        lines.extend(pad + line for line in _emit_text_lines(node, field=node.type_code == "edit"))
+    lines.extend(pad + line for line in _emit_components(node))
     if node.class_name in ATOMIC_CLASSES and node.children:
         raise ValueError(f"{node.tag}: atomic class {node.class_name} cannot have children")
     if node.class_name == "TTransportPicture":
@@ -849,10 +708,6 @@ def _emit_node(node: Node, indent: int) -> list[str]:
         lines.extend(_emit_node(child, indent + 4))
     lines.append(pad + closing)
     return lines
-
-
-def _emit_root_directly(root: Node) -> bool:
-    return _is_captioned_floating_window(root)
 
 
 def _scene_family(view_name: str) -> str:
@@ -877,8 +732,7 @@ def _render_family(scenes: list[tuple[str, str, Node]]) -> str:
         "// @generated by tools.ui_rust_codegen. Do not edit by hand.\n"
         "use super::super::hover_help::hover_help_bar;\n"
         "use super::super::retail::*;\n"
-        "use super::super::retail_page_corner::RetailPageCorner;\n"
-        "use super::super::retail_sideways_arrow::{RetailSidewaysArrow, RetailSidewaysArrowHilite};\n"
+        "use super::super::widgets::*;\n"
         "use super::super::window::captioned_window;\n"
         "use bevy::prelude::*;\n"
         "use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};\n"
@@ -888,7 +742,7 @@ def _render_family(scenes: list[tuple[str, str, Node]]) -> str:
     body = []
     for fn, view_name, root in scenes:
         body += ["#[rustfmt::skip]", f"pub fn {fn}() -> impl Scene {{", "    bsn! {"]
-        if _emit_root_directly(root):
+        if _is_captioned_floating_window(root):
             body.append(f"        RetailScene({_rust_str(view_name)})")
             body.extend(_emit_node(root, 8))
         else:
@@ -928,17 +782,15 @@ def render(scenes: list[tuple[str, str, Node]]) -> dict[str, str]:
     return outputs
 
 
-def _load_city_buildings(root: Path, scene_keys: set[ResourceKey]) -> tuple[list[dict], ResourceKey]:
-    deltas = yaml.safe_load((root / DELTAS_PATH).read_text(encoding="utf-8")) or {}
+def _load_city_buildings(section: object, scene_keys: set[UiResourceKey]) -> tuple[list[dict], UiResourceKey]:
     context = f"{DELTAS_PATH}: city_buildings"
-    section = deltas.get("city_buildings")
     if not isinstance(section, dict):
         raise ValueError(f"{context}: missing city_buildings section")
     if set(section) != {"view", "evidence", "visuals"}:
         raise ValueError(f"{context}: expected view, evidence, and visuals")
     if not str(section["evidence"]).strip():
         raise ValueError(f"{context}: evidence is required")
-    view = ResourceKey.parse(str(section["view"]))
+    view = UiResourceKey.parse(str(section["view"]))
     if view not in scene_keys:
         raise ValueError(f"{context}: view {view.text()} is not in the native Rust UI")
     visuals_raw = section["visuals"]
@@ -957,24 +809,22 @@ def _load_city_buildings(root: Path, scene_keys: set[ResourceKey]) -> tuple[list
         origin = raw_row["origin"]
         if not isinstance(origin, list) or len(origin) != 2:
             raise ValueError(f"{row_context}/origin: expected [x, y]")
-        dialog = ResourceKey.parse(str(raw_row["dialog"]))
+        dialog = UiResourceKey.parse(str(raw_row["dialog"]))
         if dialog not in scene_keys:
             raise ValueError(f"{row_context}: dialog {dialog.text()} is not in the native Rust UI")
         visuals.append({"slot": slot, "origin": (int(origin[0]), int(origin[1])), "dialog": dialog})
     return visuals, view
 
 
-def _load_city_building_actions(root: Path, buildings_view: ResourceKey) -> list[dict]:
-    deltas = yaml.safe_load((root / DELTAS_PATH).read_text(encoding="utf-8")) or {}
+def _load_city_building_actions(section: object, buildings_view: UiResourceKey) -> list[dict]:
     context = f"{DELTAS_PATH}: city_building_actions"
-    section = deltas.get("city_building_actions")
     if not isinstance(section, dict):
         raise ValueError(f"{context}: missing city_building_actions section")
     if set(section) != {"view", "evidence", "actions"}:
         raise ValueError(f"{context}: expected view, evidence, and actions")
     if not str(section["evidence"]).strip():
         raise ValueError(f"{context}: evidence is required")
-    view = ResourceKey.parse(str(section["view"]))
+    view = UiResourceKey.parse(str(section["view"]))
     if view != buildings_view:
         raise ValueError(
             f"{context}: view must match city_buildings view {buildings_view.text()}"
@@ -1026,11 +876,9 @@ def _load_city_building_actions(root: Path, buildings_view: ResourceKey) -> list
     return actions
 
 
-def render_city_building_layout(root: Path) -> str:
-    evidence = _load_evidence(root)
-    scene_keys = set(evidence["keys"])
-    visuals, view = _load_city_buildings(root, scene_keys)
-    actions = _load_city_building_actions(root, view)
+def render_city_building_layout(evidence: dict[str, Any]) -> str:
+    visuals, view = _load_city_buildings(evidence["city_buildings"], set(evidence["keys"]))
+    actions = _load_city_building_actions(evidence["city_building_actions"], view)
     lines = [
         "// @generated by tools.ui_rust_codegen. Do not edit by hand.",
         "",
@@ -1107,53 +955,38 @@ def render_city_building_layout(root: Path) -> str:
     ).stdout
 
 
-def generate(root: Path) -> tuple[dict[str, str], list[tuple[str, str, Node]]]:
+def generate(root: Path) -> dict[Path, str]:
     evidence = _load_evidence(root)
-    scenes = resolve_scenes(evidence)
-    return render(scenes), scenes
+    out_dir = resolve_repo_path(root, RUST_OUT_DIR)
+    scenes = render(resolve_scenes(evidence))
+    outputs = {out_dir / name: source for name, source in scenes.items()}
+    outputs[resolve_repo_path(root, RUST_CITY_LAYOUT_OUT)] = render_city_building_layout(evidence)
+    return outputs
 
 
-def write_output(root: Path) -> tuple[list[Path], Path]:
+def _stale_files(root: Path, outputs: dict[Path, str]) -> set[Path]:
     out_dir = resolve_repo_path(root, RUST_OUT_DIR)
     legacy_out = resolve_repo_path(root, RUST_LEGACY_OUT)
-    city_out = resolve_repo_path(root, RUST_CITY_LAYOUT_OUT)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    city_out.parent.mkdir(parents=True, exist_ok=True)
-    outputs, _ = generate(root)
-    expected = set(outputs)
-    for stale in sorted(out_dir.glob("*.rs")):
-        if stale.name in expected:
-            continue
+    stale = set(out_dir.glob("*.rs")) - outputs.keys()
+    if legacy_out.exists():
+        stale.add(legacy_out)
+    return stale
+
+
+def write_output(root: Path, outputs: dict[Path, str]) -> None:
+    for stale in sorted(_stale_files(root, outputs)):
         if not stale.read_text(encoding="utf-8").startswith("// @generated"):
             raise ValueError(f"refusing to remove non-generated file {stale}")
         stale.unlink()
-    written = []
-    for name, output in outputs.items():
-        path = out_dir / name
+    for path, output in outputs.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(output, encoding="utf-8")
-        written.append(path)
-    if legacy_out.is_file():
-        legacy_out.unlink()
-    city_out.write_text(render_city_building_layout(root), encoding="utf-8")
-    return written, city_out
 
 
-def is_current(root: Path) -> bool:
-    out_dir = resolve_repo_path(root, RUST_OUT_DIR)
-    legacy_out = resolve_repo_path(root, RUST_LEGACY_OUT)
-    city_out = resolve_repo_path(root, RUST_CITY_LAYOUT_OUT)
-    if legacy_out.exists() or not out_dir.is_dir() or not city_out.is_file():
-        return False
-    outputs, _ = generate(root)
-    if {path.name for path in out_dir.glob("*.rs")} != set(outputs):
-        return False
-    city_layout = render_city_building_layout(root)
-    return (
-        all(
-            (out_dir / name).read_text(encoding="utf-8") == output
-            for name, output in outputs.items()
-        )
-        and city_out.read_text(encoding="utf-8") == city_layout
+def is_current(root: Path, outputs: dict[Path, str]) -> bool:
+    return not _stale_files(root, outputs) and all(
+        path.is_file() and path.read_text(encoding="utf-8") == output
+        for path, output in outputs.items()
     )
 
 
@@ -1163,12 +996,12 @@ def main() -> int:
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
     root = repo_root_from_file(__file__, levels_up=1)
+    outputs = generate(root)
     if args.write:
-        ui_outputs, city_out = write_output(root)
-        for ui_out in ui_outputs:
+        write_output(root, outputs)
+        for ui_out in outputs:
             print(f"wrote {ui_out}")
-        print(f"wrote {city_out}")
-    if args.check and not is_current(root):
+    if args.check and not is_current(root, outputs):
         raise SystemExit("generated Rust UI is stale; run tools.ui_rust_codegen --write")
     return 0
 

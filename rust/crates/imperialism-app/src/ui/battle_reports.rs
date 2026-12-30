@@ -2,8 +2,8 @@
 
 use super::diplomacy_map::{TileInk, compose_diplomacy_map};
 use super::generated;
+use super::retail::raster::IndexedRasterExt;
 use super::retail::{RetailTextAssets, RetailTree, absolute_node};
-use super::retail_raster::IndexedRasterExt;
 use super::satellite_preview::nation_owner_palette;
 use super::session::{BattleReportPresentation, GameSession, TurnResponse, screen_accepts_input};
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};

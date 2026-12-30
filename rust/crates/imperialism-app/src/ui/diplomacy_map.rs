@@ -6,7 +6,7 @@
 //! collision-layout algorithm once Bevy has measured each label.
 
 use super::retail::RetailTextAssets;
-use super::retail_raster::{IndexedRasterExt, indexed_picture};
+use super::retail::raster::{IndexedRasterExt, indexed_picture};
 use bevy::prelude::*;
 use imperialism_core::*;
 use imperialism_formats::{IndexedPicture, RetailTextStylePreset};

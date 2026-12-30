@@ -3,9 +3,9 @@ use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::query_floater::bind_query_floater_control;
-use crate::ui::retail::{RetailTree, retail_text_color, retail_text_style};
-use crate::ui::retail_raster::IndexedRasterExt;
-use crate::ui::retail_resources::ResourceKindRetailResources;
+use crate::ui::retail::raster::IndexedRasterExt;
+use crate::ui::retail::resources::ResourceKindRetailResources;
+use crate::ui::retail::{RetailTree, retail_text_style};
 use crate::ui::session::{TurnResponse, screen_accepts_input};
 use crate::ui::strategic_map::{
     MapHover, StrategicBaseTerrainCanvas, bind_map_layers, draw_city_site_selection,
@@ -423,8 +423,7 @@ fn numbered_resource_item_scene(x: i32, y: i32, icon: Handle<Image>, count: i16)
                 width: px(RESOURCE_ITEM_WIDTH), height: px(12),
             }
             template(move |_context| Ok(Text::new(count.to_string())))
-            @retail_text_style(3, 0, 9, -1)
-            @retail_text_color(0)
+            @retail_text_style(3, 0, 9, -1, Some(0))
             Pickable::IGNORE
         ]
     }
@@ -478,19 +477,12 @@ fn stuff_minister_dialog(
     let linger = bind_linger_dialog(commands, root, tree);
     if let Some(picture) = gold_picture {
         let gold = assets.picture(picture);
-        commands
-            .entity(tree.find(root, fourcc!("DLOG")))
-            .insert(ImageNode::new(gold));
+        commands.entity(linger.dialog).insert(ImageNode::new(gold));
     }
     commands.entity(linger.coat).insert(ImageNode::new(
         assets.picture(city_site_coat_picture(nation)),
     ));
-    linger.set_title(commands, assets, retail_lines(title));
-    linger.set_body(commands, assets, retail_lines(body));
-    commands.entity(linger.cancel).insert(Visibility::Hidden);
-    commands
-        .entity(linger.okay)
-        .remove::<bevy::ui::InteractionDisabled>();
+    linger.set_notice(commands, assets, retail_lines(title), retail_lines(body));
 }
 
 fn set_text(

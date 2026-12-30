@@ -1,9 +1,7 @@
 use super::generated;
 use super::hover_help::bind_hover_help_texts;
-use super::retail::{
-    RetailTextAssets, RetailTree, retail_built_text_style, retail_text_color, retail_text_shadow,
-};
-use super::retail_palette::view_mgr_color;
+use super::retail::palette::view_mgr_color;
+use super::retail::{RetailTextAssets, RetailTree, retail_built_text_style, retail_text_shadow};
 use super::satellite_preview::SatellitePreview;
 use super::session::{GameCatalog, TurnNavigation, no_pending_transition};
 use crate::{AppState, RetailAssetsResource};
@@ -256,8 +254,7 @@ fn scenario_row(title: String, index: usize) -> impl Scene {
         }
         Button
         template(move |_context| Ok(Text::new(title.clone())))
-        @retail_built_text_style(14, 1)
-        @retail_text_color(0x28)
+        @retail_built_text_style(14, 1, 0x28)
         @retail_text_shadow(0x5c, 1, 1)
     }
 }
@@ -319,7 +316,7 @@ fn render_scenario_setup(
             text.0.clone_from(value);
         }
     }
-    super::retail_raster::draw_map_image(
+    super::retail::raster::draw_map_image(
         &mut commands,
         &mut images,
         view.map,

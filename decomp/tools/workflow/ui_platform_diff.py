@@ -11,17 +11,15 @@ import yaml
 
 from tools.turn_event_vocabulary import load_turn_event_vocabulary
 from tools.ui_cpp_codegen import (
-    DEFAULT_CLASSES,
     apply_case_windows_overrides,
     load_class_substitutions,
     load_windows_child_node_patches,
     load_recipes,
-    load_text_resources,
-    load_ui_views,
     load_windows_views,
     normalize_resource_view,
     render_factory,
 )
+from tools.ui_resources import DEFAULT_CLASSES, load_text_resources, load_ui_views
 
 
 DELTA_CONFIG_PATH = "config/ui_platform_deltas.yml"

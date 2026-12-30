@@ -9,9 +9,7 @@
 //!
 //! Count text matches `Draw`: one left-aligned 10pt `0x2b67` pass at origin (7, 0), no shadow.
 
-use super::retail::{
-    load_template_transparent_picture, retail_built_text_style, retail_text_color,
-};
+use crate::ui::retail::{load_template_transparent_picture, retail_built_text_style};
 use bevy::ecs::event::EventPattern;
 use bevy::prelude::*;
 use bevy::reflect::Is;
@@ -102,8 +100,7 @@ pub fn retail_numbered_arrow() -> impl Scene {
             #Count
             Node { position_type: PositionType::Absolute, left: px(COUNT_ORIGIN_X), top: px(0) }
             Text("")
-            @retail_built_text_style(10, 0)
-            @retail_text_color(0)
+            @retail_built_text_style(10, 0, 0)
             Pickable::IGNORE
         ]
     }

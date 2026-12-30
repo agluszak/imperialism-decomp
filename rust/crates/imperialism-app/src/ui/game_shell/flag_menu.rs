@@ -3,7 +3,7 @@
 use crate::AppState;
 use crate::ui::generated;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
-use crate::ui::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
+use crate::ui::retail::{RetailTextAssets, RetailTree};
 use crate::ui::session::{no_pending_transition, remove_game_session, screen_accepts_input};
 use crate::ui::window::{ModalWindows, bind_modal_keys, queue_screen_menu, window_accepts_input};
 use bevy::app::AppExit;
@@ -152,7 +152,7 @@ fn bind_prompt(
     mut commands: Commands,
     prompt: Single<(Entity, &Prompt), Added<Prompt>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
 ) {
     let (root, &prompt) = prompt.into_inner();
     // `TViewMgr::DispatchGameStateEventIfLocalizedPromptAccepted` for single-player.
@@ -162,7 +162,7 @@ fn bind_prompt(
     };
     let body = assets.ui_string(0x2737, index);
     let linger = bind_linger_dialog(&mut commands, root, &tree);
-    linger.set_body(&mut commands, &mut assets, body);
+    linger.set_confirmation_body(&mut commands, &assets, body);
     let accept = move |_: On<Activate>,
                        mut commands: Commands,
                        mut next: ResMut<NextState<AppState>>,
@@ -179,11 +179,7 @@ fn bind_prompt(
     };
     commands
         .entity(linger.okay)
-        .remove::<InteractionDisabled>()
         .observe(accept.run_if(window_accepts_input(root).and_then(no_pending_transition)));
-    commands
-        .entity(linger.cancel)
-        .remove::<InteractionDisabled>();
 }
 
 #[cfg(test)]

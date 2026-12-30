@@ -4,7 +4,6 @@ use super::linger::bind_linger_dialog;
 use crate::AppState;
 use crate::RetailAssetsResource;
 use crate::ui::GameSession;
-use crate::ui::RetailUiAssets;
 use crate::ui::format_currency;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::map_help;
@@ -12,6 +11,7 @@ use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::{RetailTextAssets, RetailTree};
 use crate::ui::session::screen_accepts_input;
 use crate::ui::strategic_map::{StrategicMapSession, StrategicSelection};
+use crate::ui::widgets::EnabledControls;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
@@ -190,7 +190,7 @@ fn game_window_key(
     input: On<FocusedInput<KeyboardInput>>,
     windows: Query<(), With<PrimaryWindow>>,
     navigation: Query<&GameNavigation>,
-    enabled: Query<(), Without<InteractionDisabled>>,
+    enabled: EnabledControls,
     state: Res<State<AppState>>,
     session: Res<GameSession>,
     mut audio: crate::media::RetailAudioAssets,
@@ -307,17 +307,14 @@ fn bind_turn_summary_notice(
     mut commands: Commands,
     notice: Option<Single<(Entity, &TurnSummaryNotice), Added<TurnSummaryNotice>>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
 ) {
     let Some(notice) = notice else {
         return;
     };
     let (root, notice) = notice.into_inner();
     let linger = bind_linger_dialog(&mut commands, root, &tree);
-    linger.set_title(&mut commands, &mut assets, "Imperialism");
-    linger.set_body(&mut commands, &mut assets, &notice.0);
-    commands.entity(linger.okay).remove::<InteractionDisabled>();
-    commands.entity(linger.cancel).insert(Visibility::Hidden);
+    linger.set_notice(&mut commands, &assets, "Imperialism", &notice.0);
 }
 
 #[cfg(test)]

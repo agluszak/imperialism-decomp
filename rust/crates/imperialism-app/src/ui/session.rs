@@ -50,6 +50,12 @@ pub(super) fn screen_accepts_input() -> impl SystemCondition<()> {
     no_modal.and_then(no_pending_transition)
 }
 
+/// A screen control can be activated directly, without a pointer hit.
+pub(super) fn screen_control_accepts_input(entity: Entity) -> impl SystemCondition<()> {
+    screen_accepts_input()
+        .and_then(move |controls: super::widgets::EnabledControls| controls.contains(entity))
+}
+
 /// Saved city-dialog positions. Presentation only; not gameplay.
 #[derive(Resource, Debug, Default, PartialEq)]
 pub(crate) struct CityWindows(pub CityWindowLayout);

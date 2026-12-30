@@ -6,16 +6,15 @@ use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
 use crate::ui::generated;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
+use crate::ui::retail::resources::CivilianUnitKindRetailResources;
+use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
+use crate::ui::retail::resources::ResourceKindRetailResources;
+use crate::ui::retail::resources::ShipTypeRetailResources;
 use crate::ui::retail::{RetailTextAssets, RetailTree};
-use crate::ui::retail_resources::CivilianUnitKindRetailResources;
-use crate::ui::retail_resources::EngineerConstructionChoiceRetailResources;
-use crate::ui::retail_resources::ResourceKindRetailResources;
-use crate::ui::retail_resources::ShipTypeRetailResources;
 use crate::ui::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::ui::{RetailUiAssets, format_currency};
 use bevy::prelude::*;
 use bevy::text::LineHeight;
-use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 use enum_map::Enum;
 use imperialism_core::*;
@@ -273,17 +272,12 @@ fn bind_added_civilian_modals(
                 *unit,
                 *tile,
                 &tree,
-                &mut assets,
+                &assets,
                 &session.game,
             ),
-            CivilianModal::Report(unit) => bind_civilian_report(
-                &mut commands,
-                root,
-                *unit,
-                &tree,
-                &mut assets,
-                &session.game,
-            ),
+            CivilianModal::Report(unit) => {
+                bind_civilian_report(&mut commands, root, *unit, &tree, &assets, &session.game)
+            }
             CivilianModal::Disband(unit) => {
                 let unit = *unit;
                 let linger = bind_linger_dialog(&mut commands, root, &tree);
@@ -294,8 +288,8 @@ fn bind_added_civilian_modals(
                     .unit_type();
                 let title = assets.get_string(0x274d, 3);
                 let body = assets.string(kind.disband_confirmation_string());
-                linger.set_title(&mut commands, &mut assets, title);
-                linger.set_body(&mut commands, &mut assets, body);
+                linger.set_title(&mut commands, &assets, title);
+                linger.set_confirmation_body(&mut commands, &assets, body);
                 commands.entity(linger.okay).observe(
                     move |_: On<Activate>,
                           mut commands: Commands,
@@ -306,15 +300,10 @@ fn bind_added_civilian_modals(
                         }
                     },
                 );
-                commands
-                    .entity(linger.cancel)
-                    .remove::<InteractionDisabled>();
             }
             CivilianModal::Notice { title, body } => {
                 let linger = bind_linger_dialog(&mut commands, root, &tree);
-                linger.set_title(&mut commands, &mut assets, title);
-                linger.set_body(&mut commands, &mut assets, body);
-                commands.entity(linger.cancel).insert(Visibility::Hidden);
+                linger.set_notice(&mut commands, &assets, title, body);
             }
         }
     }
@@ -501,7 +490,7 @@ fn bind_purchase_dialog(
     unit: CivilianUnitId,
     tile: TileId,
     tree: &RetailTree,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     state: &GameState,
 ) {
     let linger = bind_linger_dialog(commands, root, tree);
@@ -514,8 +503,8 @@ fn bind_purchase_dialog(
         &[&city, &cost],
     );
     linger.set_title(commands, assets, title);
-    linger.set_body(commands, assets, body);
     if affordable {
+        linger.set_body(commands, assets, body);
         commands.entity(linger.okay).observe(
             move |_: On<Activate>,
                   mut map: ResMut<StrategicMapSession>,
@@ -533,7 +522,7 @@ fn bind_purchase_dialog(
             },
         );
     } else {
-        commands.entity(linger.cancel).insert(Visibility::Hidden);
+        linger.set_notice_body(commands, assets, body);
     }
 }
 
@@ -542,7 +531,7 @@ fn bind_civilian_report(
     root: Entity,
     unit: CivilianUnitId,
     tree: &RetailTree,
-    assets: &mut RetailUiAssets,
+    assets: &RetailTextAssets,
     state: &GameState,
 ) {
     for (tag, offset, point_size) in [

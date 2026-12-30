@@ -4,8 +4,8 @@ use bevy::prelude::*;
 use imperialism_core::*;
 use imperialism_formats::{DibPalette, IndexedPicture};
 
-use super::retail_palette::{major_nation_palette, view_mgr_color};
-use super::retail_raster::{IndexedRasterExt, indexed_picture};
+use super::retail::palette::{major_nation_palette, view_mgr_color};
+use super::retail::raster::{IndexedRasterExt, indexed_picture};
 
 pub(crate) const OWNER_MAP_WIDTH: usize = 324;
 pub(crate) const OWNER_MAP_HEIGHT: usize = 180;

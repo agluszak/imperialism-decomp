@@ -1,6 +1,6 @@
 use super::RetailUiAssets;
 use super::retail::RetailTree;
-use super::retail_raster::{IndexedRasterExt, draw_map_image, indexed_picture};
+use super::retail::raster::{IndexedRasterExt, draw_map_image, indexed_picture};
 use super::session::GameSession;
 use crate::{AppState, RetailAssetsResource};
 use bevy::ecs::{schedule::ScheduleConfigs, system::ScheduleSystem};

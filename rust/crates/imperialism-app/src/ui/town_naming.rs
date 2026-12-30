@@ -1,6 +1,6 @@
 use crate::ui::generated;
-use crate::ui::retail::{RetailTree, retail_text_color, retail_text_style};
-use crate::ui::retail_resources::ResourceKindRetailResources;
+use crate::ui::retail::resources::ResourceKindRetailResources;
+use crate::ui::retail::{RetailTree, retail_text_style};
 use crate::ui::session::TurnNavigation;
 use crate::ui::window::{bind_modal_keys, spawn_modal_window};
 use crate::ui::{GameSession, RetailUiAssets};
@@ -140,8 +140,7 @@ fn town_resource_row(row: i32, icon: Handle<Image>, amount: i16) -> impl Scene {
                 left: px(0x28), top: px(0), width: px(0xb0), height: px(0x10),
             }
             template(move |_context| Ok(Text::new(amount.to_string())))
-            @retail_text_style(3, 0, 10, -2)
-            @retail_text_color(0)
+            @retail_text_style(3, 0, 10, -2, Some(0))
             Pickable::IGNORE
         ]
     }

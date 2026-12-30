@@ -8,10 +8,11 @@ use super::game_shell::GameNavigation;
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
-use super::retail::{RetailPictureSwap, RetailTree, RetailUiAssets, RetailView};
+use super::retail::{RetailTree, RetailUiAssets, RetailView};
 use super::session::{
     GameSession, TurnNavigation, TurnResponse, next_prompt, no_pending_transition,
 };
+use super::widgets::RetailPictureSwap;
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
@@ -371,7 +372,7 @@ fn bind_victory_prompt(
         crate::ui::linger::Minister::Foreign,
     );
     let message = assets.ui_string(0x275d, 7);
-    linger.set_body(&mut commands, &mut assets, message);
+    linger.set_confirmation_body(&mut commands, &assets, message);
     for (button, decision) in [
         (linger.okay, CouncilDecision::AcceptVictory),
         (linger.cancel, CouncilDecision::ContinuePlaying),
@@ -381,7 +382,6 @@ fn bind_victory_prompt(
         };
         commands
             .entity(button)
-            .remove::<InteractionDisabled>()
             .observe(answer.run_if(no_pending_transition));
     }
 }
