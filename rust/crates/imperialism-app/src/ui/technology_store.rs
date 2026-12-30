@@ -5,7 +5,9 @@ use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::map_help;
 use super::retail::resources::TechnologyRetailResources;
-use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets, retail_text_style};
+use super::retail::{
+    RetailTextAssets, RetailTree, RetailUiAssets, absolute_bounds, retail_text_style,
+};
 use super::session::{GameSession, screen_accepts_input};
 use super::widgets::{EnabledControls, bind_paged_rows, retail_picture_swap};
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
@@ -107,6 +109,14 @@ fn bind_technology_store(
     bind_paged_rows(&mut commands, root, [page], TECHNOLOGIES_PER_PAGE);
 }
 
+fn technology_caption(value: String) -> impl Scene {
+    bsn! {
+        Node { align_items: AlignItems::Center }
+        Text(value)
+        @retail_text_style(1, 0, 12, -2, None)
+    }
+}
+
 fn technology_row_scene(
     assets: &RetailAssetsResource,
     y: f32,
@@ -134,48 +144,24 @@ fn technology_row_scene(
         }
     });
     bsn! {
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0),
-            top: px(y),
-            width: px(562),
-            height: px(63),
-        }
+        @absolute_bounds(0, y, 562, 63)
         Children [
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0), top: px(0), width: px(64), height: px(63),
-            }
+            @absolute_bounds(0, 0, 64, 63)
             Button
             template(|_context| Ok(TechnologyAction::History))
             template(move |_context| Ok(history_help.clone()))
             @retail_picture_swap(picture, active_picture)
             --
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(77), top: px(0), width: px(105), height: px(63),
-                align_items: AlignItems::Center,
-            }
-            template(move |_context| Ok(Text::new(name.clone())))
-            @retail_text_style(1, 0, 12, -2, None)
+            @absolute_bounds(77, 0, 105, 63)
+            @technology_caption(name)
             --
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(left), top: px(top), width: px(83), height: px(height),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-            }
-            template(move |_context| Ok(Text::new(status.clone())))
-            @retail_text_style(1, 0, 12, -2, None)
+            @absolute_bounds(left, top, 83, height)
+            Node { justify_content: JustifyContent::Center }
+            @technology_caption(status)
             @{purchase}
             --
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(295), top: px(0), width: px(269), height: px(63),
-                align_items: AlignItems::Center,
-            }
-            template(move |_context| Ok(Text::new(description.clone())))
-            @retail_text_style(1, 0, 12, -2, None)
+            @absolute_bounds(295, 0, 269, 63)
+            @technology_caption(description)
         ]
     }
 }

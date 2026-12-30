@@ -31,16 +31,23 @@ pub(in crate::ui) fn absolute_node(
     }
 }
 
+/// Patch just the pixel bounds so a composed widget can supply its own layout and clipping.
+pub(in crate::ui) fn absolute_bounds(
+    left: impl ValNum,
+    top: impl ValNum,
+    width: impl ValNum,
+    height: impl ValNum,
+) -> impl Scene {
+    let (left, top, width, height) = (px(left), px(top), px(width), px(height));
+    bsn! {
+        Node { position_type: PositionType::Absolute, left, top, width, height }
+    }
+}
+
 pub fn retail_node(tag: FourCc, x: i32, y: i32, width: i32, height: i32) -> impl Scene {
     bsn! {
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(x),
-            top: px(y),
-            width: px(width),
-            height: px(height),
-            overflow: Overflow::clip(),
-        }
+        @absolute_bounds(x, y, width, height)
+        Node { overflow: Overflow::clip() }
         template(move |_context| Ok(RetailTag(tag)))
     }
 }

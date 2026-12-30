@@ -4,7 +4,7 @@
 //! [`TransportGaugeParts`] and private track/fill/limit entities in one BSN scope,
 //! then merge recovered sibling controls through [`SceneList`] composition.
 
-use crate::ui::retail::retail_background_color;
+use crate::ui::retail::{absolute_bounds, retail_background_color};
 use bevy::ecs::template::OptionTemplate;
 use bevy::prelude::*;
 use bevy::scene::SceneList;
@@ -34,13 +34,7 @@ pub struct TransportGaugeParts {
 
 fn gauge_strip(left: f32, width: f32, palette: u8) -> impl Scene {
     bsn! {
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(left),
-            top: px(TRACK_TOP),
-            width: px(width),
-            height: px(TRACK_HEIGHT),
-        }
+        @absolute_bounds(left, TRACK_TOP, width, TRACK_HEIGHT)
         @retail_background_color(palette)
         Pickable::IGNORE
     }
@@ -74,13 +68,7 @@ pub fn transport_allocation_gauge(owner_left: i32, recovered: impl SceneList) ->
             @gauge_strip(track_left, 0.0, ALLOCATION_FILL_PALETTE)
             --
             #Limit
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(track_left - 1.0),
-                top: px(LIMIT_TOP),
-                width: px(LIMIT_WIDTH),
-                height: px(LIMIT_HEIGHT),
-            }
+            @absolute_bounds(track_left - 1.0, LIMIT_TOP, LIMIT_WIDTH, LIMIT_HEIGHT)
             @retail_background_color(LIMIT_PALETTE)
             Visibility::Hidden
             Pickable::IGNORE

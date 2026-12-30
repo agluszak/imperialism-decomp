@@ -1,6 +1,7 @@
 use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::{
-    RetailTree, absolute_node, load_template_transparent_picture, retail_text_style,
+    RetailTree, absolute_bounds, absolute_node, load_template_transparent_picture,
+    retail_text_style,
 };
 use crate::ui::window::bind_modal_keys;
 use bevy::prelude::*;
@@ -95,10 +96,7 @@ impl ResourceDialog {
         bsn! {
             bounds
             Children [
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0), top: px(0), width: px(31), height: px(23),
-                }
+                @absolute_bounds(0, 0, 31, 23)
                 template(move |context| Ok(ImageNode::new(
                     load_template_transparent_picture(context, resource.material_picture(), 0x10)?
                 )))
