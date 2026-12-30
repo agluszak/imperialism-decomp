@@ -102,11 +102,8 @@ impl CityState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::city;
     use crate::{RetailCrtRng, RetailLcg};
-
-    fn city() -> CityState {
-        crate::test_support::city()
-    }
 
     #[test]
     fn computes_both_retail_weighted_average_variants() {

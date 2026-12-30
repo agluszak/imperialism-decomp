@@ -1246,6 +1246,7 @@ fn navy_hit_distance(a: i32, b: i32) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::opposing_forces;
     use super::*;
     use crate::test_support::game_state;
 
@@ -1269,15 +1270,22 @@ mod tests {
 
     fn battle(units: Vec<NavyUnit>) -> NavyBattle {
         let mut occupants = vec![None; TILE_COUNT];
-        let mut side_units = [Vec::new(), Vec::new()];
+        let mut sides = [0, 1].map(|nation| NavySide {
+            ready: true,
+            auto_play: false,
+            nation: NationId::new(nation),
+            cursor: 1,
+            units: Vec::new(),
+            secondary: Vec::new(),
+            targeting: NavyTargeting::Hull,
+        });
         for (index, unit) in units.iter().enumerate() {
             if unit.tile >= 0 {
                 occupants[unit.tile as usize] = Some(index);
             }
-            side_units[side_index(unit.side)].push(index);
+            sides[side_index(unit.side)].units.push(index);
         }
         let records: Vec<usize> = (0..units.len()).collect();
-        let [attackers, defenders] = side_units;
         NavyBattle {
             forces: [TaskForceId::new(1), TaskForceId::new(2)],
             units,
@@ -1290,26 +1298,7 @@ mod tests {
             live: true,
             pending_end: true,
             records,
-            sides: [
-                NavySide {
-                    ready: true,
-                    auto_play: false,
-                    nation: NationId::new(0),
-                    cursor: 1,
-                    units: attackers,
-                    secondary: Vec::new(),
-                    targeting: NavyTargeting::Hull,
-                },
-                NavySide {
-                    ready: true,
-                    auto_play: false,
-                    nation: NationId::new(1),
-                    cursor: 1,
-                    units: defenders,
-                    secondary: Vec::new(),
-                    targeting: NavyTargeting::Hull,
-                },
-            ],
+            sides,
             battlefield_column_count: 16,
             tactical_initialized: true,
             move_cost_rotation_start: 0,
@@ -1534,44 +1523,6 @@ mod tests {
         assert_eq!(battle.outcome, Some(BattleSide::Defender));
     }
 
-    fn encounter_force(
-        state: &mut GameState,
-        nation: NationId,
-        location: OceanZoneId,
-        order: TaskForceOrder,
-    ) -> (ShipId, TaskForceId) {
-        let ship = state.object_ids.ship();
-        let force = state.object_ids.task_force();
-        state.ships.insert(
-            ship,
-            ShipState {
-                ship_type: ShipType::Frigate,
-                location,
-                aggression: NavalAggression::Balanced,
-                nation,
-                name: String::new(),
-                strength: 900,
-                experience: 0,
-                selection: ShipSelection::Available,
-            },
-        );
-        state.task_forces.insert(
-            force,
-            TaskForceState {
-                aggression: NavalAggression::Balanced,
-                order,
-                target: TaskForceTarget::None,
-                location,
-                nation,
-                defeated: false,
-                order_marker: None,
-                flagship: Some(ship),
-                ships: [(ship, true)].into_iter().collect(),
-            },
-        );
-        (ship, force)
-    }
-
     #[test]
     fn player_as_defender_deployment_reaches_a_live_selected_ship() {
         let mut state = game_state();
@@ -1580,18 +1531,7 @@ mod tests {
         state.turn.active_nation = player;
         state.diplomacy.relationships[player][hostile] = DiplomaticRelationship::War;
         state.diplomacy.relationships[hostile][player] = DiplomaticRelationship::War;
-        encounter_force(
-            &mut state,
-            hostile,
-            OceanZoneId::new(0),
-            TaskForceOrder::Patrol,
-        );
-        encounter_force(
-            &mut state,
-            player,
-            OceanZoneId::new(0),
-            TaskForceOrder::Blockade,
-        );
+        opposing_forces(&mut state, hostile, player, OceanZoneId::new(0));
         let continuation = state.carry_out_navy_orders().expect("player encounter");
         state.continuation = crate::turn_flow::TurnContinuation::NavalBattle(continuation);
         state.ensure_navy_battle();

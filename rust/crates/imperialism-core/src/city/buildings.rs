@@ -348,17 +348,10 @@ pub(super) fn region_capacity(owner: &GreatPowerState, owned_region_count: usize
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{city, great_power_state};
 
     fn slot(value: u8) -> CityFacilitySlot {
         CityFacilitySlot::from_index(value).unwrap()
-    }
-
-    fn city() -> CityState {
-        crate::test_support::city()
-    }
-
-    fn nation() -> GreatPowerState {
-        crate::test_support::great_power_state()
     }
 
     #[test]
@@ -385,7 +378,7 @@ mod tests {
     #[test]
     fn advances_even_odd_and_linear_capacity_ladders() {
         let mut state = city();
-        let owner = nation();
+        let owner = great_power_state();
 
         for (current, expected) in [(0, 2), (2, 4), (4, 8), (5, 13)] {
             state.production_orders[slot(0)] = current;
@@ -402,7 +395,7 @@ mod tests {
     #[test]
     fn derives_region_capacity_from_the_retail_status_threshold() {
         let state = city();
-        let mut owner = nation();
+        let mut owner = great_power_state();
         owner.pending_actions[PendingActionKind::AnnexedGreatPowerCapitalExpansion] =
             crate::PendingActionState::new(crate::PendingActionStatus::QUEUED, None);
         assert_eq!(state.max_building_capacity(slot(15), &owner, 12), 3);
@@ -434,7 +427,7 @@ mod tests {
     #[test]
     fn projects_building_types_from_orders_technology_and_action_status() {
         let mut state = city();
-        let mut owner = nation();
+        let mut owner = great_power_state();
         state.production_orders[slot(0)] = 32;
         state.production_orders[slot(1)] = 8;
         state.production_orders[slot(6)] = 1;

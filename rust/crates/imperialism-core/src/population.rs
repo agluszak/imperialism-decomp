@@ -611,11 +611,6 @@ impl PopulationAccumulator {
         value.is_finite().then_some(Self(value.to_bits()))
     }
 
-    #[cfg(test)]
-    pub(crate) fn from_bits(bits: u32) -> Self {
-        Self::new(f32::from_bits(bits)).expect("population accumulator stays finite")
-    }
-
     pub(crate) fn from_count(count: i16) -> Self {
         Self(f32::from(count).to_bits())
     }
@@ -699,26 +694,22 @@ mod tests {
 
     fn population() -> PopulationState {
         PopulationState {
-            count: 7,
-            accumulator: crate::PopulationAccumulator::from_bits(7.0_f32.to_bits()),
-            strength: 12,
             extra: 5,
-            strike_phase: crate::StrikePhase::Arms,
-            baseline_labor: LaborPool::new(4, 2, 1),
-            production_labor: LaborPool::new(4, 2, 1),
+            strike_phase: StrikePhase::Arms,
             pending_labor_delta: LaborPool::new(1, -1, 2),
             predicted_need_by_resource: ResourceTable::from_fn(|_| 9),
+            ..PopulationState::from_labor(LaborPool::new(4, 2, 1))
         }
     }
 
     fn city() -> CityState {
-        let mut population = population();
-        population.extra = 5;
-        population.strike_phase = crate::StrikePhase::default();
-        population.pending_labor_delta = LaborPool::default();
         CityState {
-            population,
-            ..crate::test_support::city()
+            population: PopulationState {
+                strike_phase: StrikePhase::default(),
+                pending_labor_delta: LaborPool::default(),
+                ..population()
+            },
+            ..CityState::inactive()
         }
     }
 
