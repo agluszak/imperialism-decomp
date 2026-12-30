@@ -482,55 +482,51 @@ pub(crate) struct LegacyNavyMission {
     pub state: i32,
 }
 
-pub(crate) struct LegacyMissionCommon {
+impl Default for LegacyNavyMission {
+    fn default() -> Self {
+        Self {
+            target_zone: -1,
+            resolved_port_zone: -1,
+            required_equipage_bits: [0; 4],
+            ship_ordinals: Vec::new(),
+            state: 0,
+        }
+    }
+}
+
+pub(crate) struct LegacyMission {
     pub source_nation: i16,
     pub state: u8,
     pub importance_bits: u32,
     pub flag: u8,
     pub path_marker: i16,
     pub marker: u8,
+    pub payload: LegacyMissionPayload,
 }
 
-pub(crate) enum LegacyMission {
-    DefendProvince {
-        common: LegacyMissionCommon,
-        army: LegacyArmyMission,
-    },
-    AttackProvince {
-        common: LegacyMissionCommon,
-        army: LegacyArmyMission,
-        target_province: i16,
-        amassing_province: i16,
-    },
+pub(crate) struct LegacyAttackMission {
+    pub army: LegacyArmyMission,
+    pub target_province: i16,
+    pub amassing_province: i16,
+}
+
+pub(crate) enum LegacyMissionPayload {
+    DefendProvince(LegacyArmyMission),
+    AttackProvince(LegacyAttackMission),
     Invade {
-        common: LegacyMissionCommon,
-        army: LegacyArmyMission,
-        target_province: i16,
-        amassing_province: i16,
+        attack: LegacyAttackMission,
         beachhead: LegacyNavyMission,
     },
-    ControlSeaZone {
-        common: LegacyMissionCommon,
-        navy: LegacyNavyMission,
-    },
-    Escort {
-        common: LegacyMissionCommon,
-        navy: LegacyNavyMission,
-    },
-    ScatteredShips {
-        common: LegacyMissionCommon,
-        navy: LegacyNavyMission,
-    },
-    Beachhead {
-        common: LegacyMissionCommon,
-        navy: LegacyNavyMission,
-    },
+    ControlSeaZone(LegacyNavyMission),
+    Escort(LegacyNavyMission),
+    ScatteredShips(LegacyNavyMission),
+    Beachhead(LegacyNavyMission),
     BlockadePort {
-        common: LegacyMissionCommon,
         navy: LegacyNavyMission,
-        blockade_port_zone: i16,
+        port_zone: i16,
     },
 }
+
 pub(crate) struct LegacyTerrainTile {
     pub terrain_kind: i8,
     pub sprite_variant: u8,

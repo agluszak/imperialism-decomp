@@ -672,56 +672,41 @@ fn mission_dto(
     military: &[(MilitaryUnitId, &MilitaryUnitState)],
     ship_ordinals: &std::collections::HashMap<ShipId, i16>,
 ) -> LegacyMission {
-    let common = LegacyMissionCommon {
+    use LegacyMissionPayload as Payload;
+
+    let encode_attack = |attack: &AttackMissionState| LegacyAttackMission {
+        army: army_dto(&attack.army, attack.present_province, military),
+        target_province: attack.target_province.get() as i16,
+        amassing_province: option_i16(attack.amassing_province.map(ProvinceId::get)),
+    };
+    let encode_navy = |navy: &NavyMissionState| navy_mission_dto(navy, ship_ordinals);
+    let payload = match &mission.data {
+        MissionData::DefendProvince { province, army } => {
+            Payload::DefendProvince(army_dto(army, Some(*province), military))
+        }
+        MissionData::AttackProvince(attack) => Payload::AttackProvince(encode_attack(attack)),
+        MissionData::Invade { attack, beachhead } => Payload::Invade {
+            attack: encode_attack(attack),
+            // The archive always includes the naval record, even before assignment.
+            beachhead: beachhead.as_ref().map(encode_navy).unwrap_or_default(),
+        },
+        MissionData::ControlSeaZone(navy) => Payload::ControlSeaZone(encode_navy(navy)),
+        MissionData::Escort(navy) => Payload::Escort(encode_navy(navy)),
+        MissionData::ScatteredShips(navy) => Payload::ScatteredShips(encode_navy(navy)),
+        MissionData::Beachhead(navy) => Payload::Beachhead(encode_navy(navy)),
+        MissionData::BlockadePort { navy, port_zone } => Payload::BlockadePort {
+            navy: encode_navy(navy),
+            port_zone: port_zone.get() as i16,
+        },
+    };
+    LegacyMission {
         source_nation: i16::from(mission.nation.get()),
         state: mission.state,
         importance_bits: mission.importance_bits,
         flag: u8::from(mission.held),
         path_marker: option_i16(mission.path_nation.map(|id| u16::from(id.get()))),
         marker: mission.marker,
-    };
-    match &mission.data {
-        MissionData::DefendProvince { province, army } => LegacyMission::DefendProvince {
-            common,
-            army: army_dto(army, Some(*province), military),
-        },
-        MissionData::AttackProvince(attack) => LegacyMission::AttackProvince {
-            common,
-            army: army_dto(&attack.army, attack.present_province, military),
-            target_province: attack.target_province.get() as i16,
-            amassing_province: option_i16(attack.amassing_province.map(ProvinceId::get)),
-        },
-        MissionData::Invade { attack, beachhead } => LegacyMission::Invade {
-            common,
-            army: army_dto(&attack.army, attack.present_province, military),
-            target_province: attack.target_province.get() as i16,
-            amassing_province: option_i16(attack.amassing_province.map(ProvinceId::get)),
-            beachhead: beachhead
-                .as_ref()
-                .map(|navy| navy_mission_dto(navy, ship_ordinals))
-                .unwrap_or_else(empty_navy_mission),
-        },
-        MissionData::ControlSeaZone(navy) => LegacyMission::ControlSeaZone {
-            common,
-            navy: navy_mission_dto(navy, ship_ordinals),
-        },
-        MissionData::Escort(navy) => LegacyMission::Escort {
-            common,
-            navy: navy_mission_dto(navy, ship_ordinals),
-        },
-        MissionData::ScatteredShips(navy) => LegacyMission::ScatteredShips {
-            common,
-            navy: navy_mission_dto(navy, ship_ordinals),
-        },
-        MissionData::Beachhead(navy) => LegacyMission::Beachhead {
-            common,
-            navy: navy_mission_dto(navy, ship_ordinals),
-        },
-        MissionData::BlockadePort { navy, port_zone } => LegacyMission::BlockadePort {
-            common,
-            navy: navy_mission_dto(navy, ship_ordinals),
-            blockade_port_zone: port_zone.get() as i16,
-        },
+        payload,
     }
 }
 
@@ -843,16 +828,6 @@ fn navy_mission_dto(
             })
             .collect(),
         state: navy.state.retail(),
-    }
-}
-
-pub(super) fn empty_navy_mission() -> LegacyNavyMission {
-    LegacyNavyMission {
-        target_zone: -1,
-        resolved_port_zone: -1,
-        required_equipage_bits: [0; 4],
-        ship_ordinals: Vec::new(),
-        state: 0,
     }
 }
 

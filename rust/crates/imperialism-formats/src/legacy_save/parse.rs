@@ -237,16 +237,14 @@ fn read_auto_great_power_record(
         .collect::<LoadResult<_>>()?;
     if stream.save_version < 0x39 {
         // TAutoGreatPower::ReadFrom creates this mission after the archived queue.
-        missions.push(LegacyMission::ScatteredShips {
-            common: LegacyMissionCommon {
-                source_nation: great_power.country.nation_slot,
-                state: 2,
-                importance_bits: 0.001_f32.to_bits(),
-                flag: 0,
-                path_marker: -1,
-                marker: 0,
-            },
-            navy: from_game_state::empty_navy_mission(),
+        missions.push(LegacyMission {
+            source_nation: great_power.country.nation_slot,
+            state: 2,
+            importance_bits: 0.001_f32.to_bits(),
+            flag: 0,
+            path_marker: -1,
+            marker: 0,
+            payload: LegacyMissionPayload::ScatteredShips(LegacyNavyMission::default()),
         });
     }
     Ok(LegacyAutoGreatPowerState {
@@ -881,12 +879,12 @@ fn read_mfc_mission(
     const BIG_TAG: u16 = 0x7fff;
 
     let word_tag = stream.read_le_u16();
-    let class = if word_tag == NEW_CLASS_TAG {
+    let class_index = if word_tag == NEW_CLASS_TAG {
         stream.skip(2);
         let name_length = usize::from(stream.read_le_u16());
         let name = crate::windows_1252::decode(stream.read_bytes(name_length).ok_or(Truncated)?);
-        archive.push(Some(name.clone()));
-        name
+        archive.push(Some(name));
+        archive.len() - 1
     } else {
         let (tag, class_bit) = if word_tag == BIG_TAG {
             (stream.read_le_u32(), 0x8000_0000)
@@ -900,69 +898,53 @@ fn read_mfc_mission(
         if tag & class_bit == 0 {
             return Err(InvalidRecord("mission class tag"));
         }
-        let class_index = (tag & !class_bit) as usize;
-        archive
-            .get(class_index)
-            .and_then(Option::as_ref)
-            .ok_or(InvalidRecord("mission class reference"))?
-            .clone()
+        (tag & !class_bit) as usize
     };
 
     // ReadObject reserves the object index before invoking Serialize, allowing cycles.
     archive.push(None);
-    read_mission_payload(stream, &class)
-}
-
-fn read_mission_payload(stream: &mut LegacyStream<'_>, class: &str) -> LoadResult<LegacyMission> {
-    let common = LegacyMissionCommon {
+    let class = archive
+        .get(class_index)
+        .and_then(Option::as_deref)
+        .ok_or(InvalidRecord("mission class reference"))?;
+    Ok(LegacyMission {
         source_nation: stream.read_le_i16(),
         state: stream.read_u8(),
         importance_bits: stream.read_le_u32(),
         flag: stream.read_u8(),
         path_marker: stream.read_le_i16(),
         marker: stream.read_u8(),
-    };
+        payload: LegacyMissionPayload::read(stream, class)?,
+    })
+}
 
-    Ok(match class {
-        "TDefendProvinceMission" => LegacyMission::DefendProvince {
-            common,
-            army: read_army_mission(stream)?,
-        },
-        "TAttackProvinceMission" => LegacyMission::AttackProvince {
-            common,
-            army: read_army_mission(stream)?,
-            target_province: stream.read_le_i16(),
-            amassing_province: stream.read_le_i16(),
-        },
-        "TInvadeMission" => LegacyMission::Invade {
-            common,
-            army: read_army_mission(stream)?,
-            target_province: stream.read_le_i16(),
-            amassing_province: stream.read_le_i16(),
-            beachhead: read_navy_mission(stream),
-        },
-        "TControlSeaZoneMission" => LegacyMission::ControlSeaZone {
-            common,
-            navy: read_navy_mission(stream),
-        },
-        "TEscortMission" => LegacyMission::Escort {
-            common,
-            navy: read_navy_mission(stream),
-        },
-        "TScatteredShipsMission" => LegacyMission::ScatteredShips {
-            common,
-            navy: read_navy_mission(stream),
-        },
-        "TBeachheadMission" => LegacyMission::Beachhead {
-            common,
-            navy: read_navy_mission(stream),
-        },
-        "TBlockadePortMission" => LegacyMission::BlockadePort {
-            common,
-            navy: read_navy_mission(stream),
-            blockade_port_zone: stream.read_le_i16(),
-        },
-        _ => return Err(LoadGameError::UnsupportedMission(class.to_owned())),
+impl LegacyMissionPayload {
+    fn read(stream: &mut LegacyStream<'_>, class: &str) -> LoadResult<Self> {
+        Ok(match class {
+            "TDefendProvinceMission" => Self::DefendProvince(read_army_mission(stream)?),
+            "TAttackProvinceMission" => Self::AttackProvince(read_attack_mission(stream)?),
+            "TInvadeMission" => Self::Invade {
+                attack: read_attack_mission(stream)?,
+                beachhead: read_navy_mission(stream),
+            },
+            "TControlSeaZoneMission" => Self::ControlSeaZone(read_navy_mission(stream)),
+            "TEscortMission" => Self::Escort(read_navy_mission(stream)),
+            "TScatteredShipsMission" => Self::ScatteredShips(read_navy_mission(stream)),
+            "TBeachheadMission" => Self::Beachhead(read_navy_mission(stream)),
+            "TBlockadePortMission" => Self::BlockadePort {
+                navy: read_navy_mission(stream),
+                port_zone: stream.read_le_i16(),
+            },
+            _ => return Err(LoadGameError::UnsupportedMission(class.to_owned())),
+        })
+    }
+}
+
+fn read_attack_mission(stream: &mut LegacyStream<'_>) -> LoadResult<LegacyAttackMission> {
+    Ok(LegacyAttackMission {
+        army: read_army_mission(stream)?,
+        target_province: stream.read_le_i16(),
+        amassing_province: stream.read_le_i16(),
     })
 }
 

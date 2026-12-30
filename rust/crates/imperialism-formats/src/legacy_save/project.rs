@@ -227,86 +227,42 @@ impl LegacyMission {
         ship_ids: &[ShipId],
         zones: usize,
     ) -> LoadResult<MissionState> {
-        let (common, data) = match self {
-            Self::DefendProvince { common, army } => {
+        use LegacyMissionPayload as Payload;
+
+        let navy_state = |navy| navy_mission_state(navy, ship_ids, zones);
+        let data = match &self.payload {
+            Payload::DefendProvince(army) => {
                 let (province, army) = army_mission_state(army, military_units)?;
-                (
-                    common,
-                    MissionData::DefendProvince {
-                        province: province.ok_or(InvalidRecord("defend mission province"))?,
-                        army,
-                    },
-                )
-            }
-            Self::AttackProvince {
-                common,
-                army,
-                target_province,
-                amassing_province,
-            } => (
-                common,
-                MissionData::AttackProvince(attack_mission_state(
+                MissionData::DefendProvince {
+                    province: province.ok_or(InvalidRecord("defend mission province"))?,
                     army,
-                    *target_province,
-                    *amassing_province,
-                    military_units,
-                )?),
-            ),
-            Self::Invade {
-                common,
-                army,
-                target_province,
-                amassing_province,
-                beachhead,
-            } => (
-                common,
-                MissionData::Invade {
-                    attack: attack_mission_state(
-                        army,
-                        *target_province,
-                        *amassing_province,
-                        military_units,
-                    )?,
-                    beachhead: Some(navy_mission_state(beachhead, ship_ids, zones)?),
-                },
-            ),
-            Self::ControlSeaZone { common, navy } => (
-                common,
-                MissionData::ControlSeaZone(navy_mission_state(navy, ship_ids, zones)?),
-            ),
-            Self::Escort { common, navy } => (
-                common,
-                MissionData::Escort(navy_mission_state(navy, ship_ids, zones)?),
-            ),
-            Self::ScatteredShips { common, navy } => (
-                common,
-                MissionData::ScatteredShips(navy_mission_state(navy, ship_ids, zones)?),
-            ),
-            Self::Beachhead { common, navy } => (
-                common,
-                MissionData::Beachhead(navy_mission_state(navy, ship_ids, zones)?),
-            ),
-            Self::BlockadePort {
-                common,
-                navy,
-                blockade_port_zone,
-            } => (
-                common,
-                MissionData::BlockadePort {
-                    navy: navy_mission_state(navy, ship_ids, zones)?,
-                    port_zone: optional_ocean_zone_id(*blockade_port_zone, zones)?
-                        .ok_or(InvalidRecord("blockade mission port zone"))?,
-                },
-            ),
+                }
+            }
+            Payload::AttackProvince(attack) => {
+                MissionData::AttackProvince(attack_mission_state(attack, military_units)?)
+            }
+            Payload::Invade { attack, beachhead } => MissionData::Invade {
+                attack: attack_mission_state(attack, military_units)?,
+                beachhead: Some(navy_state(beachhead)?),
+            },
+            Payload::ControlSeaZone(navy) => MissionData::ControlSeaZone(navy_state(navy)?),
+            Payload::Escort(navy) => MissionData::Escort(navy_state(navy)?),
+            Payload::ScatteredShips(navy) => MissionData::ScatteredShips(navy_state(navy)?),
+            Payload::Beachhead(navy) => MissionData::Beachhead(navy_state(navy)?),
+            Payload::BlockadePort { navy, port_zone } => MissionData::BlockadePort {
+                navy: navy_state(navy)?,
+                port_zone: optional_ocean_zone_id(*port_zone, zones)?
+                    .ok_or(InvalidRecord("blockade mission port zone"))?,
+            },
         };
         Ok(MissionState {
             nation,
             data,
-            path_nation: optional_nation_id(common.path_marker)?,
-            state: common.state,
-            importance_bits: common.importance_bits,
-            held: common.flag != 0,
-            marker: common.marker,
+            path_nation: optional_nation_id(self.path_marker)?,
+            state: self.state,
+            importance_bits: self.importance_bits,
+            held: self.flag != 0,
+            marker: self.marker,
         })
     }
 }
@@ -338,18 +294,16 @@ fn army_mission_state(
 }
 
 fn attack_mission_state(
-    mission: &LegacyArmyMission,
-    target_province: i16,
-    amassing_province: i16,
+    mission: &LegacyAttackMission,
     military_units: &[LegacyMilitaryUnit],
 ) -> LoadResult<AttackMissionState> {
-    let (present_province, army) = army_mission_state(mission, military_units)?;
+    let (present_province, army) = army_mission_state(&mission.army, military_units)?;
     Ok(AttackMissionState {
         army,
         present_province,
-        target_province: optional_province_id(target_province)?
+        target_province: optional_province_id(mission.target_province)?
             .ok_or(InvalidRecord("attack mission target province"))?,
-        amassing_province: optional_province_id(amassing_province)?,
+        amassing_province: optional_province_id(mission.amassing_province)?,
     })
 }
 
