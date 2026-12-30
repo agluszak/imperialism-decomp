@@ -1,6 +1,8 @@
 //! Visuals for stock Bevy buttons, checkboxes and radio controls.
 
-use crate::ui::retail::{load_template_picture, retail_picture, template_palette_color};
+use crate::ui::retail::{
+    RetailUiAssets, load_template_picture, retail_picture, template_palette_color,
+};
 use bevy::ecs::event::EventPattern;
 use bevy::ecs::template::TemplateContext;
 use bevy::prelude::*;
@@ -15,9 +17,21 @@ struct RetailPictureButtonOverlay;
 
 /// Images displayed by a retail picture control in its resting and active states.
 #[derive(Component, Clone, Debug)]
+#[component(immutable)]
+#[require(ImageNode)]
 pub struct RetailPictureSwap {
     pub idle: Handle<Image>,
     pub active: Handle<Image>,
+}
+
+impl RetailPictureSwap {
+    /// Runtime button variants store the active frame immediately after the idle frame.
+    pub(in crate::ui) fn consecutive(assets: &mut RetailUiAssets, idle: PictureId) -> Self {
+        Self {
+            idle: assets.picture(idle),
+            active: assets.picture(idle.offset(1)),
+        }
+    }
 }
 
 /// `TMadnessButton::CheckTheLook` bitmap frames: base+0..=4 from checked/pressed/disabled.
@@ -35,7 +49,6 @@ pub fn retail_pressed_overlay(id: i16) -> impl Scene {
 
 pub fn retail_picture_swap(idle: i16, active: i16) -> impl Scene {
     bsn! {
-        ImageNode::default()
         template(move |context| {
             let idle = load_template_picture(context, PictureId::new(idle))?;
             let active = load_template_picture(context, PictureId::new(active))?;
@@ -90,7 +103,8 @@ pub(super) fn register(app: &mut App) {
         on_retail_picture_button_overlay::<Add<(RetailPictureButtonOverlay, Pressed)>>,
     )
     .add_observer(on_retail_picture_button_overlay::<Remove<Pressed>>)
-    .add_observer(on_retail_picture_swap_state::<Add<(RetailPictureSwap, Pressed, Checked)>>)
+    // Runtime screen bindings can replace an already checked or pressed scene button.
+    .add_observer(on_retail_picture_swap_state::<Insert<(RetailPictureSwap, Pressed, Checked)>>)
     .add_observer(on_retail_picture_swap_state::<Remove<Pressed>>)
     .add_observer(on_retail_picture_swap_state::<Remove<Checked>>)
     .add_observer(
@@ -172,11 +186,14 @@ fn on_retail_picture_swap_state<E: EventPattern<Event: EntityEvent>>(
     // `Remove` fires before the component is gone, so it still matches `Has<Pressed>`/`Has<Checked>`.
     let pressed = pressed && !E::is::<Remove<Pressed>>();
     let checked = checked && !E::is::<Remove<Checked>>();
-    image.image = if pressed || checked {
-        swap.active.clone()
+    let frame = if pressed || checked {
+        &swap.active
     } else {
-        swap.idle.clone()
+        &swap.idle
     };
+    if image.image != *frame {
+        image.image = frame.clone();
+    }
 }
 
 fn on_radio_text_fill_state<E: EventPattern<Event: EntityEvent>>(
@@ -226,6 +243,35 @@ mod tests {
         assert_eq!(app.world().get::<ImageNode>(entity).unwrap().image, active);
         app.world_mut().entity_mut(entity).remove::<Checked>();
         assert_eq!(app.world().get::<ImageNode>(entity).unwrap().image, idle);
+    }
+
+    #[test]
+    fn replacing_checked_pictures_preserves_the_active_frame_until_release() {
+        let mut app = scene_app();
+        let [_, _, idle, active] = [1, 2, 3, 4].map(|id| stub_picture(&mut app, id));
+        let entity = app
+            .world_mut()
+            .spawn_scene(bsn! { @retail_picture_swap(1, 2) Checked })
+            .unwrap()
+            .id();
+        let world = app.world_mut();
+        world.entity_mut(entity).insert(RetailPictureSwap {
+            idle: idle.clone(),
+            active: active.clone(),
+        });
+        assert_eq!(world.get::<ImageNode>(entity).unwrap().image, active);
+
+        world.clear_trackers();
+        world.entity_mut(entity).insert(Pressed).remove::<Checked>();
+        assert!(
+            !world
+                .entity(entity)
+                .get_ref::<ImageNode>()
+                .unwrap()
+                .is_changed()
+        );
+        world.entity_mut(entity).remove::<Pressed>();
+        assert_eq!(world.get::<ImageNode>(entity).unwrap().image, idle);
     }
 
     #[test]

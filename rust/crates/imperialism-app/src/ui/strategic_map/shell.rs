@@ -255,13 +255,9 @@ fn bind_strategic_map_management_pictures(
         } else {
             unvisited
         });
-        let entity = tree.find(toolbar, tag);
-        let idle = assets.picture(idle_id);
-        let active = assets.picture(idle_id.offset(1));
-        commands.entity(entity).insert((
-            ImageNode::new(idle.clone()),
-            RetailPictureSwap { idle, active },
-        ));
+        commands
+            .entity(tree.find(toolbar, tag))
+            .insert(RetailPictureSwap::consecutive(assets, idle_id));
     }
 }
 

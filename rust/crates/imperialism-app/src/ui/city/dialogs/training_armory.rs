@@ -65,9 +65,8 @@ const fn armory_picture_variant(unit: MilitaryUnitKind) -> i16 {
     }
 }
 
-const fn armory_row_pictures(unit: MilitaryUnitKind) -> [PictureId; 2] {
-    let base = PictureId::new(0x1d60).offset(2 * armory_picture_variant(unit));
-    [base, base.offset(1)]
+const fn armory_row_picture(unit: MilitaryUnitKind) -> PictureId {
+    PictureId::new(0x1d60).offset(2 * armory_picture_variant(unit))
 }
 
 pub(in crate::ui::city) fn bind_training(commands: &mut Commands, root: Entity, tree: &RetailTree) {
@@ -121,16 +120,12 @@ pub(in crate::ui::city) fn bind_armory(
             },
         );
         let unit = city.orders.military_recruitment[category].unit_kind;
-        let [idle_id, selected_id] = armory_row_pictures(unit);
-        let idle = assets.picture(idle_id);
-        let selected = assets.picture(selected_id);
-        commands.entity(row.button).insert((
-            ImageNode::new(idle.clone()),
-            RetailPictureSwap {
-                idle,
-                active: selected,
-            },
-        ));
+        commands
+            .entity(row.button)
+            .insert(RetailPictureSwap::consecutive(
+                assets,
+                armory_row_picture(unit),
+            ));
         row
     });
     let mut bind_detail = |tag, font, line_height| {
@@ -377,18 +372,15 @@ mod tests {
         let pictures: Vec<_> = (0..enum_map::enum_len::<MilitaryRecruitmentCategory>())
             .map(MilitaryRecruitmentCategory::from_usize)
             .map(|category| {
-                armory_row_pictures(city.orders.military_recruitment[category].unit_kind)[0].get()
+                armory_row_picture(city.orders.military_recruitment[category].unit_kind).get()
             })
             .collect();
 
         assert_eq!(pictures, [7522, 7524, 7526, 7528, 7530, 7532, 7534, 7536]);
         assert_eq!(
-            armory_row_pictures(MilitaryUnitKind::CombatEngineers)[0].get(),
+            armory_row_picture(MilitaryUnitKind::CombatEngineers).get(),
             7552
         );
-        assert_eq!(
-            armory_row_pictures(MilitaryUnitKind::Saboteurs)[0].get(),
-            7568
-        );
+        assert_eq!(armory_row_picture(MilitaryUnitKind::Saboteurs).get(), 7568);
     }
 }
