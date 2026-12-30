@@ -3,7 +3,7 @@
 use super::{EmptyCase, NationCase};
 use imperialism_core::differential;
 use imperialism_core::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
 struct AiDevelopmentCase {
@@ -68,13 +68,8 @@ native!(
     }
 );
 
-fn compare_naval_encounter(
-    name: &str,
-    participant: Option<BattleReportSideSlot>,
-) -> anyhow::Result<()> {
-    let mut native =
-        imperialism_testkit::run_native::<EmptyCase, Option<NavyOrdersContinuation>>(name)?;
-    let [report] = native.after.battle_reports.as_mut_slice() else {
+fn restore_naval_orders(before: &GameState, reports: &mut [BattleReport]) -> [TaskForceId; 2] {
+    let [report] = reports else {
         panic!("retail strategic naval encounter appends one battle report");
     };
     let BattleReportKind::SeaBattle(zone) = report.kind else {
@@ -83,16 +78,25 @@ fn compare_naval_encounter(
 
     // Retail saves the overlay text, not the orders. Each nation has exactly one
     // force in this zone before combat, and either force may sink in the battle.
-    for side in report.sides.values_mut() {
-        let mut forces = native
-            .before
+    [BattleReportSideSlot::Left, BattleReportSideSlot::Right].map(|slot| {
+        let side = &mut report.sides[slot];
+        let mut forces = before
             .task_forces()
             .filter(|(_, force)| force.location == zone && force.nation == side.nation);
-        let (_, force) = forces.next().expect("missing pre-battle task force");
+        let (id, force) = forces.next().expect("missing pre-battle task force");
         assert!(forces.next().is_none(), "ambiguous pre-battle task force");
         side.task_force_order = Some(force.order);
-    }
+        id
+    })
+}
 
+fn compare_naval_encounter(
+    name: &str,
+    participant: Option<BattleReportSideSlot>,
+) -> anyhow::Result<()> {
+    let mut native =
+        imperialism_testkit::run_native::<EmptyCase, Option<NavyOrdersContinuation>>(name)?;
+    restore_naval_orders(&native.before, &mut native.after.battle_reports);
     native.compare(|state, _| {
         let result = state.do_military();
         assert_eq!(state.battle_reports()[0].participant, participant);
@@ -105,6 +109,99 @@ oracle!(military_phase_naval_encounter, |name| {
 });
 oracle!(military_phase_naval_escalation, |name| {
     compare_naval_encounter(name, Some(BattleReportSideSlot::Left))
+});
+
+#[derive(Deserialize)]
+struct TierExhaustionCase {
+    report_count_before: usize,
+}
+
+#[derive(Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TierExhaustionResult {
+    naval_outcome: NavalOutcome,
+}
+
+#[derive(Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct NavalOutcome {
+    participant: u8,
+    winner: BattleReportSideSlot,
+    left: NavalSurvivor,
+    right: NavalSurvivor,
+    left_report_ships: Vec<ReportedShip>,
+    right_report_ships: Vec<ReportedShip>,
+}
+
+#[derive(Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct NavalSurvivor {
+    survived: bool,
+    force_queued: bool,
+    defeated: bool,
+    strength: i16,
+    experience: i16,
+    admiral_experience: i16,
+}
+
+#[derive(Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ReportedShip {
+    r#type: u8,
+    strength: i16,
+    experience_bucket: i16,
+}
+
+oracle!(military_phase_naval_tier_exhaustion, |name| {
+    use BattleReportSideSlot::{Left, Right};
+    let mut native =
+        imperialism_testkit::run_native::<TierExhaustionCase, TierExhaustionResult>(name)?;
+    let forces = restore_naval_orders(&native.before, &mut native.after.battle_reports);
+    let ships = forces.map(|id| native.before.task_force(id).unwrap().flagship().unwrap());
+    native.compare(|state, case| {
+        assert_eq!(state.battle_reports().len(), case.report_count_before);
+        assert!(state.do_military().is_none());
+        let report = &state.battle_reports()[case.report_count_before];
+        let winner = report.participant.expect("one force withdrew");
+        let survivor = |index: usize| {
+            let force = state.task_force(forces[index]);
+            let ship = state.ship(ships[index]);
+            let admiral = state
+                .admirals()
+                .find(|(_, admiral)| admiral.ship == Some(ships[index]))
+                .expect("surviving flagship retains its admiral")
+                .1;
+            NavalSurvivor {
+                survived: ship.is_some(),
+                force_queued: force.is_some(),
+                defeated: force.unwrap().defeated,
+                strength: ship.unwrap().strength,
+                experience: ship.unwrap().experience,
+                admiral_experience: admiral.experience,
+            }
+        };
+        let rows = |side| {
+            report.sides[side]
+                .children
+                .iter()
+                .map(|row| ReportedShip {
+                    r#type: row.kind.retail(),
+                    strength: row.stock_or_required,
+                    experience_bucket: row.strength_bucket,
+                })
+                .collect()
+        };
+        TierExhaustionResult {
+            naval_outcome: NavalOutcome {
+                participant: winner.retail(),
+                winner,
+                left: survivor(0),
+                right: survivor(1),
+                left_report_ships: rows(Left),
+                right_report_ships: rows(Right),
+            },
+        }
+    })
 });
 
 native!(advisory_map_missions_case16, |state, _: EmptyCase| {

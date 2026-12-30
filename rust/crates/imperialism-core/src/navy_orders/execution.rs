@@ -723,6 +723,9 @@ impl GameState {
             }
             tier = tier.max(1);
             if tier > max_tier {
+                // Retail's DoMilitary caller enters the first round with both
+                // elimination flags clear. With both fleets afloat, only the
+                // withdrawal thresholds decide the report (0x55b136).
                 break (left_withdraws, right_withdraws);
             }
 
@@ -735,12 +738,15 @@ impl GameState {
             let right_power = self.task_force_firepower(right_id, tier, right_bucket);
             self.apply_naval_attrition(left_id, right_power, right_eligible.min(left_count));
             self.apply_naval_attrition(right_id, left_power, left_eligible.min(right_count));
-            self.prune_sunk_force_ships(left_id);
-            self.prune_sunk_force_ships(right_id);
-            self.elect_task_force_flagship(left_id);
-            self.elect_task_force_flagship(right_id);
-            let left_empty = self.task_forces[&left_id].ships.is_empty();
-            let right_empty = self.task_forces[&right_id].ships.is_empty();
+            let [left_empty, right_empty] = [left_id, right_id].map(|id| {
+                self.prune_sunk_force_ships(id);
+                self.elect_task_force_flagship(id);
+                let force = &mut self.task_forces[&id];
+                // Empty forces are defeated even when both sink in a draw.
+                let empty = force.ships.is_empty();
+                force.defeated |= empty;
+                empty
+            });
             if left_empty || right_empty {
                 break (left_empty, right_empty);
             }
@@ -1606,6 +1612,76 @@ mod tests {
             navy.ships.keys().copied().collect::<Vec<_>>(),
             vec![ships[0], ships[2]]
         );
+    }
+
+    #[test]
+    fn naval_tier_exhaustion_before_the_first_volley_uses_withdrawal_thresholds() {
+        // Retail DoMilitary probes with two frigates. The cautious attacker
+        // consumes an extra draw when it tries to evade before the battle.
+        use BattleReportSideSlot::{Left, Right};
+        use NavalAggression::{Balanced, Cautious};
+        for (experience, aggression, winner, rng) in [
+            ([0, 100], Balanced, Some(Right), 1_690_128_974),
+            ([400, 200], Balanced, Some(Left), 1_690_128_974),
+            ([300, 200], Cautious, None, 313_876_441),
+        ] {
+            let mut state = game_state();
+            state.rng.seed_crt(0x1234);
+            let active = state.turn.active_nation;
+            let enemy = NationId::new(1);
+            state.diplomacy.relationships[enemy][active] = DiplomaticRelationship::War;
+            let forces = opposing_forces(&mut state, active, enemy, OceanZoneId::new(0));
+            state.task_forces[&forces[0].1].aggression = aggression;
+            for ((ship, force), experience) in forces.into_iter().zip(experience) {
+                state.ships[&ship].strength = 100;
+                state.admirals.insert(
+                    state.object_ids.admiral(),
+                    AdmiralState {
+                        nation: state.task_forces[&force].nation,
+                        name: String::new(),
+                        experience,
+                        ship: Some(ship),
+                    },
+                );
+            }
+            assert_eq!(state.do_military(), None);
+            assert_eq!(state.battle_reports()[0].participant, winner);
+            assert_eq!(state.rng.crt_rand.state(), rng);
+            for (index, (ship, force)) in forces.into_iter().enumerate() {
+                let won = Some([Left, Right][index]) == winner;
+                assert_eq!(state.task_forces[&force].defeated, winner.is_some() && !won);
+                assert_eq!(state.ships[&ship].strength, 100);
+                assert_eq!(state.ships[&ship].experience, if won { 3 } else { 0 });
+                assert_eq!(
+                    state.admirals[index].experience,
+                    experience[index] + i16::from(won)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn simultaneous_naval_losses_defeat_both_forces_without_a_winner() {
+        let mut state = game_state();
+        state.rng.seed_crt(0x1234);
+        let forces = opposing_forces(
+            &mut state,
+            NationId::new(0),
+            NationId::new(1),
+            OceanZoneId::new(0),
+        );
+        for (ship, force) in forces {
+            state.ships[&ship].strength = 1;
+            state.task_forces[&force].aggression = NavalAggression::Aggressive;
+        }
+        state.resolve_strategic_naval_battle(forces[0].1, forces[1].1);
+        let report = &state.battle_reports()[0];
+        assert_eq!(report.participant, None);
+        for ((ship, force), side) in forces.into_iter().zip(report.sides.values()) {
+            assert!(state.ship(ship).is_none());
+            assert!(state.task_forces[&force].defeated);
+            assert_eq!(side.children[0].stock_or_required, 0);
+        }
     }
 
     #[test]
