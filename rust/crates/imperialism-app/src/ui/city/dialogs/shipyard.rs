@@ -60,46 +60,30 @@ pub(in crate::ui::city) fn bind_shipyard(
         |slot, (order_tag, button_tag, overlay_left)| {
             let ship_type = city.orders.ships[slot].ship_type;
             let available = ship_type != ShipType::NoShip;
-            let bound = bind_recruitment_order_row(
+            let row = bind_recruitment_order_row(
                 commands,
                 root,
                 tree,
                 CityOrderId::Ship(slot),
                 order_tag,
+                button_tag,
+                available,
+                move |view: Mut<ShipyardUi>| {
+                    view.map_unchanged(|v| &mut v.selected).set_if_neq(slot);
+                },
             );
-            let button = tree.find(root, button_tag);
-            bound.set_available(commands, available);
-            commands.entity(button).insert(if available {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            });
             if available {
                 let (idle, active) =
                     shipyard_queue_pictures(assets, &queue_icons, slot, ship_type, overlay_left);
-                commands.entity(button).insert((
+                commands.entity(row.button).insert((
                     RetailPictureSwap {
                         idle: idle.clone(),
                         active,
                     },
                     ImageNode::new(idle),
                 ));
-                commands.entity(button).remove::<InteractionDisabled>();
-            } else {
-                commands.entity(button).insert(InteractionDisabled);
             }
-            bind_row_selection(
-                commands,
-                tree,
-                root,
-                bound.row,
-                button,
-                move |view: Mut<ShipyardUi>| {
-                    view.map_unchanged(|v| &mut v.selected).set_if_neq(slot);
-                },
-            );
-            commands.entity(bound.quantity).insert(InteractionDisabled);
-            SelectionRow(button, bound.quantity)
+            row
         },
     );
     let mut bind_text = |tag| {
@@ -167,14 +151,12 @@ pub(in crate::ui::city) fn render_shipyard(
     }
     let nation = session.active_major_nation();
     for (slot, row) in &view.rows {
-        sync_recruitment_row(
+        row.render(
             &mut ui,
-            *row,
             slot == view.selected,
             session
                 .game
-                .city_order_quantity(nation, CityOrderId::Ship(slot))
-                .to_string(),
+                .city_order_quantity(nation, CityOrderId::Ship(slot)),
         );
     }
     let major = session.game.nations().major(nation);

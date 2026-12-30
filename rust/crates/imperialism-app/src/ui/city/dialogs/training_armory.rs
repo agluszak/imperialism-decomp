@@ -1,10 +1,8 @@
 use super::*;
-use crate::ui::retail::AmountBarParts;
 use crate::ui::retail::RetailPictureSwap;
 
 #[derive(Component)]
 pub(in crate::ui::city) struct TrainingUi {
-    orders: TrainingOrderTable<AmountBarView>,
     paper_one: Entity,
     paper_two: Entity,
     money_one: Entity,
@@ -72,35 +70,15 @@ const fn armory_row_pictures(unit: MilitaryUnitKind) -> [PictureId; 2] {
     [base, base.offset(1)]
 }
 
-pub(in crate::ui::city) fn bind_training(
-    commands: &mut Commands,
-    assets: &RetailUiAssets,
-    root: Entity,
-    tree: &RetailTree,
-    amount_bars: &Query<&AmountBarParts>,
-) {
-    let building_name = city_building_name(assets, CityFacilitySlot::TradeSchool);
-    let name = tree.find(root, fourcc!("name"));
-    commands.entity(name).insert(Text::new(building_name));
+pub(in crate::ui::city) fn bind_training(commands: &mut Commands, root: Entity, tree: &RetailTree) {
     for (tag, text) in [(fourcc!("cos1"), "$100"), (fourcc!("cos2"), "$1,000")] {
         let entity = tree.find(root, tag);
         commands.entity(entity).insert(Text::new(text));
     }
-    let orders = TrainingOrderTable::from_array(TRAINING_ORDER_TAGS).map(|level, tag| {
-        bind_industry_order_row(
-            commands,
-            root,
-            tree,
-            amount_bars,
-            CityOrderId::Training(level),
-            tag,
-            1,
-        )
-        .bar
-        .expect("training amount bar")
-    });
+    for (level, tag) in TrainingOrderTable::from_array(TRAINING_ORDER_TAGS) {
+        bind_order_bar(commands, root, tree, CityOrderId::Training(level), tag);
+    }
     commands.entity(root).insert(TrainingUi {
-        orders,
         paper_one: tree.find(root, fourcc!("pap1")),
         paper_two: tree.find(root, fourcc!("pap2")),
         money_one: tree.find(root, fourcc!("mon1")),
@@ -132,37 +110,30 @@ pub(in crate::ui::city) fn bind_armory(
     ));
     let rows = MilitaryRecruitOrderTable::from_array(ARMORY_ROW_CONTROLS).map(
         |category, (order_tag, button_tag)| {
-            let bound = bind_recruitment_order_row(
+            let row = bind_recruitment_order_row(
                 commands,
                 root,
                 tree,
                 CityOrderId::MilitaryRecruit(category),
                 order_tag,
+                button_tag,
+                true,
+                move |view: Mut<ArmoryUi>| {
+                    view.map_unchanged(|v| &mut v.selected).set_if_neq(category);
+                },
             );
-            let button = tree.find(root, button_tag);
             let unit = city.orders.military_recruitment[category].unit_kind;
             let [idle_id, selected_id] = armory_row_pictures(unit);
             let idle = assets.picture(idle_id);
             let selected = assets.picture(selected_id);
-            commands.entity(button).insert((
+            commands.entity(row.button).insert((
                 ImageNode::new(idle.clone()),
                 RetailPictureSwap {
                     idle,
                     active: selected,
                 },
             ));
-            bind_row_selection(
-                commands,
-                tree,
-                root,
-                bound.row,
-                button,
-                move |view: Mut<ArmoryUi>| {
-                    view.map_unchanged(|v| &mut v.selected).set_if_neq(category);
-                },
-            );
-            commands.entity(bound.quantity).insert(InteractionDisabled);
-            SelectionRow(button, bound.quantity)
+            row
         },
     );
     let mut bind_detail = |tag, font, line_height| {
@@ -241,15 +212,6 @@ pub(in crate::ui::city) fn render_training(
     let budget = major
         .economy
         .available_diplomacy_budget(major.common.treasury);
-    for (level, bar) in &view.orders {
-        let order = CityOrderId::Training(level);
-        ui.amount_bar(
-            *bar,
-            session.game.city_order_quantity(nation, order),
-            amount_bar_range(&session.game, nation, order),
-            session.game.city_order_limit(nation, order).maximum,
-        );
-    }
     ui.visible(view.paper_one, city.stockpile[ResourceKind::Paper] >= 1);
     ui.visible(view.paper_two, city.stockpile[ResourceKind::Paper] >= 2);
     ui.visible(view.money_one, budget >= 100);
@@ -275,14 +237,12 @@ pub(in crate::ui::city) fn render_armory(
     let warning_color = assets.palette_color(0xcb);
     let nation = session.active_major_nation();
     for (category, row) in &view.rows {
-        sync_recruitment_row(
+        row.render(
             &mut ui,
-            *row,
             category == view.selected,
             session
                 .game
-                .city_order_quantity(nation, CityOrderId::MilitaryRecruit(category))
-                .to_string(),
+                .city_order_quantity(nation, CityOrderId::MilitaryRecruit(category)),
         );
     }
     let major = session.game.nations().major(nation);
@@ -368,6 +328,7 @@ pub(in crate::ui::city) fn render_armory(
 mod tests {
     use super::*;
     use crate::ui::test_support::beginning_of_game;
+    use enum_map::Enum;
 
     #[test]
     fn armory_ratings_match_every_recovered_unit_row() {

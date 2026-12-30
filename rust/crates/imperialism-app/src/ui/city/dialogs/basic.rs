@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::retail::AmountBarParts;
 
 #[derive(Component)]
 pub(in crate::ui::city) struct WarehouseUi {
@@ -10,7 +9,6 @@ pub(in crate::ui::city) struct WarehouseUi {
 
 #[derive(Component)]
 pub(in crate::ui::city) struct FoodUi {
-    rail: RailUi,
     labor: Entity,
     grain: Entity,
     fruit: Entity,
@@ -19,7 +17,6 @@ pub(in crate::ui::city) struct FoodUi {
 
 #[derive(Component)]
 pub(in crate::ui::city) struct TransportUi {
-    rail: RailUi,
     labor: Entity,
     lumber: Entity,
     steel: Entity,
@@ -27,7 +24,6 @@ pub(in crate::ui::city) struct TransportUi {
 
 #[derive(Component)]
 pub(in crate::ui::city) struct PopulationUi {
-    rail: RailUi,
     food: Entity,
     clothing: Entity,
     furniture: Entity,
@@ -107,26 +103,15 @@ pub(in crate::ui::city) fn bind_warehouse(
     });
 }
 
-pub(in crate::ui::city) fn bind_food(
-    commands: &mut Commands,
-    assets: &mut RetailUiAssets,
-    root: Entity,
-    tree: &RetailTree,
-    amount_bars: &Query<&AmountBarParts>,
-) {
-    let rail = bind_rail(
+pub(in crate::ui::city) fn bind_food(commands: &mut Commands, root: Entity, tree: &RetailTree) {
+    bind_order_bar(
         commands,
-        assets,
         root,
         tree,
-        amount_bars,
-        CityFacilitySlot::FoodProcessing,
         CityOrderId::FoodProcessing,
         fourcc!("food"),
-        2,
     );
     commands.entity(root).insert(FoodUi {
-        rail,
         labor: tree.find(root, fourcc!("labV")),
         grain: tree.find(root, fourcc!("grai")),
         fruit: tree.find(root, fourcc!("prod")),
@@ -134,51 +119,33 @@ pub(in crate::ui::city) fn bind_food(
     });
 }
 
-pub(in crate::ui::city) fn bind_power(
-    commands: &mut Commands,
-    assets: &mut RetailUiAssets,
-    root: Entity,
-    tree: &RetailTree,
-    amount_bars: &Query<&AmountBarParts>,
-) {
-    let rail = bind_rail(
+pub(in crate::ui::city) fn bind_power(commands: &mut Commands, root: Entity, tree: &RetailTree) {
+    bind_order_bar(
         commands,
-        assets,
         root,
         tree,
-        amount_bars,
-        CityFacilitySlot::PowerPlant,
         CityOrderId::PowerPlant,
         fourcc!("powe"),
-        6,
     );
     let fuel = tree.find(root, fourcc!("fuel"));
     commands
         .entity(fuel)
         .insert((Text::new("X"), Visibility::Hidden));
-    commands.entity(root).insert(rail);
 }
 
 pub(in crate::ui::city) fn bind_transport(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
     root: Entity,
     tree: &RetailTree,
-    amount_bars: &Query<&AmountBarParts>,
 ) {
-    let rail = bind_rail(
+    bind_order_bar(
         commands,
-        assets,
         root,
         tree,
-        amount_bars,
-        CityFacilitySlot::Transport,
         CityOrderId::TransportCapacity,
         fourcc!("rail"),
-        1,
     );
     commands.entity(root).insert(TransportUi {
-        rail,
         labor: tree.find(root, fourcc!("labV")),
         lumber: tree.find(root, fourcc!("lumb")),
         steel: tree.find(root, fourcc!("stee")),
@@ -187,24 +154,17 @@ pub(in crate::ui::city) fn bind_transport(
 
 pub(in crate::ui::city) fn bind_population(
     commands: &mut Commands,
-    assets: &mut RetailUiAssets,
     root: Entity,
     tree: &RetailTree,
-    amount_bars: &Query<&AmountBarParts>,
 ) {
-    let rail = bind_rail(
+    bind_order_bar(
         commands,
-        assets,
         root,
         tree,
-        amount_bars,
-        CityFacilitySlot::RegionalPopulation,
         CityOrderId::PopulationGrowth,
         fourcc!("popu"),
-        1,
     );
     commands.entity(root).insert(PopulationUi {
-        rail,
         food: tree.find(root, fourcc!("food")),
         clothing: tree.find(root, fourcc!("clot")),
         furniture: tree.find(root, fourcc!("furn")),
@@ -250,13 +210,6 @@ pub(in crate::ui::city) fn render_food(
     }
     let nation = session.active_major_nation();
     let city = &session.game.nations().major(nation).city;
-    render_rail(
-        &session,
-        nation,
-        CityOrderId::FoodProcessing,
-        &view.rail,
-        &mut ui,
-    );
     ui.visible(view.labor, city.population.strength() >= 2);
     ui.visible(view.grain, city.stockpile[ResourceKind::Grain] >= 2);
     ui.visible(view.fruit, city.stockpile[ResourceKind::Fruit] >= 1);
@@ -264,19 +217,6 @@ pub(in crate::ui::city) fn render_food(
         view.fish_and_livestock,
         city.stockpile[ResourceKind::Fish] + city.stockpile[ResourceKind::Livestock] >= 1,
     );
-}
-
-pub(in crate::ui::city) fn render_power(
-    view: Single<Ref<RailUi>>,
-    session: Res<GameSession>,
-    mut ui: CityUi,
-) {
-    let view = view.into_inner();
-    if !view.is_changed() && !session.is_changed() {
-        return;
-    }
-    let nation = session.active_major_nation();
-    render_rail(&session, nation, CityOrderId::PowerPlant, &view, &mut ui);
 }
 
 pub(in crate::ui::city) fn render_transport(
@@ -290,13 +230,6 @@ pub(in crate::ui::city) fn render_transport(
     }
     let nation = session.active_major_nation();
     let city = &session.game.nations().major(nation).city;
-    render_rail(
-        &session,
-        nation,
-        CityOrderId::TransportCapacity,
-        &view.rail,
-        &mut ui,
-    );
     ui.visible(view.labor, city.population.strength() >= 2);
     ui.visible(view.lumber, city.stockpile[ResourceKind::Lumber] < 1);
     ui.visible(view.steel, city.stockpile[ResourceKind::Steel] < 1);
@@ -305,7 +238,7 @@ pub(in crate::ui::city) fn render_transport(
 pub(in crate::ui::city) fn render_population(
     view: Single<Ref<PopulationUi>>,
     session: Res<GameSession>,
-    assets: RetailUiAssets,
+    assets: Res<RetailAssetsResource>,
     mut ui: CityUi,
 ) {
     let view = view.into_inner();
@@ -317,13 +250,6 @@ pub(in crate::ui::city) fn render_population(
     let city = &major.city;
     let capacity_template = city_text(&assets, 0x10);
     let province_template = city_text(&assets, 0x1d);
-    render_rail(
-        &session,
-        nation,
-        CityOrderId::PopulationGrowth,
-        &view.rail,
-        &mut ui,
-    );
     ui.visible(view.food, city.stockpile[ResourceKind::Food] >= 1);
     ui.visible(view.clothing, city.stockpile[ResourceKind::Clothing] >= 1);
     ui.visible(view.furniture, city.stockpile[ResourceKind::Furniture] >= 1);
