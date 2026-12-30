@@ -134,6 +134,13 @@ previous order may have requested a pan in the same frame. A rejected
 deployment can skip redraw. A live attack or move can refresh reachability
 even when the target is rejected.
 
+The land battlefield requires a separate playback timeline. Observers
+commit the queue immediately so a second activation in the same flush
+cannot overwrite it. Consuming effects leaves the camera change tick
+alone. Piece projection reuses scratch storage, draining all entity
+bindings after each pass. The live pieces define which units, guides
+and terrain cells survive the next projection.
+
 ## City buildings
 
 The city canvas keeps the recovered draw order, hit masks and sprite

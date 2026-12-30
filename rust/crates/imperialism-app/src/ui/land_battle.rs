@@ -87,12 +87,12 @@ struct BattlePortrait {
 struct BattleHover(Option<TacticalHex>);
 
 #[derive(Component)]
+#[require(BattleTimeline)]
 struct LandBattlefield {
     surface: Entity,
     scenery: Entity,
     pieces: Entity,
     view_origin_x: i32,
-    playback: Option<BattlePlayback>,
 }
 
 #[derive(Component)]
@@ -141,16 +141,21 @@ struct LandBattleGlide {
     next_tick: u128,
 }
 
+#[derive(Component, Default)]
+struct BattleTimeline {
+    active: Option<BattlePlayback>,
+}
+
 /// One committed action owns its effects and any deferred handoff. Set this
-/// directly on the field so a second observer cannot replace the action before
+/// directly on the timeline so a second observer cannot replace the action before
 /// Bevy flushes the commands that spawn the first effect.
 struct BattlePlayback {
     events: std::vec::IntoIter<ArmyBattleEvent>,
     destination: Option<AppState>,
 }
 
-fn playback_idle(field: Single<&LandBattlefield>) -> bool {
-    field.playback.is_none()
+fn playback_idle(timeline: Single<&BattleTimeline>) -> bool {
+    timeline.active.is_none()
 }
 
 fn battle_accepts_input() -> impl SystemCondition<()> {
@@ -217,18 +222,18 @@ fn synchronize_interactive_army_battle(
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,
     mut music: ResMut<MusicDirector>,
-    field: Single<(Entity, &mut LandBattlefield)>,
+    field: Single<(Entity, &mut LandBattlefield, &mut BattleTimeline)>,
     mut commands: Commands,
 ) {
     // The core can already be at the next encounter while the previous one's
     // movement and attacks are still playing on this surface.
-    let (field, mut view) = field.into_inner();
-    if view.playback.is_some() || session.game.pending_land_battle().is_none() {
+    let (field, mut view, mut timeline) = field.into_inner();
+    if timeline.active.is_some() || session.game.pending_land_battle().is_none() {
         return;
     }
     if session.game.army_battle().is_some() {
         if view.is_added() {
-            view.follow_selection(&session.game, None);
+            LandBattlefield::follow_selection(view, &session.game, None);
         }
         return;
     }
@@ -239,10 +244,10 @@ fn synchronize_interactive_army_battle(
     if session.game.army_battle().is_some() {
         commands.entity(field).remove::<LandBattleVisuals>();
         view.view_origin_x = 0;
-        view.follow_selection(&session.game, None);
+        LandBattlefield::follow_selection(view, &session.game, None);
     }
     queue_land_battle_progress(
-        &mut view,
+        &mut timeline,
         progress,
         &mut navigation,
         &mut session.game,
@@ -359,7 +364,6 @@ fn bind_land_battle_controls(
                 scenery,
                 pieces,
                 view_origin_x: 0,
-                playback: None,
             },
             RelativeCursorPosition::default(),
             Pickable::default(),
@@ -590,13 +594,19 @@ fn selected_position(game: &GameState) -> Option<(ArmyUnitId, TacticalHex)> {
 
 impl LandBattlefield {
     // Follow a new unit or a move. An unrelated redraw must preserve a manual pan.
-    fn follow_selection(&mut self, game: &GameState, previous: Option<(ArmyUnitId, TacticalHex)>) {
+    fn follow_selection(
+        mut view: Mut<Self>,
+        game: &GameState,
+        previous: Option<(ArmyUnitId, TacticalHex)>,
+    ) {
         if let Some(position) = selected_position(game)
             && Some(position) != previous
             && let Some(battle) = game.army_battle()
         {
-            self.view_origin_x =
-                center_land_origin(self.view_origin_x, battle.column_count(), position.1);
+            let origin = center_land_origin(view.view_origin_x, battle.column_count(), position.1);
+            if origin != view.view_origin_x {
+                view.view_origin_x = origin;
+            }
         }
     }
 }
@@ -838,6 +848,7 @@ struct LandBattleInput<'w, 's> {
     navigation: TurnNavigation<'w, 's>,
     music: ResMut<'w, MusicDirector>,
     field: Single<'w, 's, &'static mut LandBattlefield>,
+    timeline: Single<'w, 's, &'static mut BattleTimeline>,
 }
 
 impl LandBattleInput<'_, '_> {
@@ -866,9 +877,9 @@ impl LandBattleInput<'_, '_> {
             return;
         };
         self.session.set_changed();
-        self.field.follow_selection(&self.session.game, previous);
+        LandBattlefield::follow_selection(self.field.reborrow(), &self.session.game, previous);
         queue_land_battle_progress(
-            &mut self.field,
+            &mut self.timeline,
             progress,
             &mut self.navigation,
             &mut self.session.game,
