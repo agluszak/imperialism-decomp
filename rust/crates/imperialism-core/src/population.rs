@@ -86,11 +86,7 @@ pub enum SkillBand {
 
 impl SkillBand {
     const fn weight(self) -> i16 {
-        match self {
-            Self::Low => 1,
-            Self::Medium => 2,
-            Self::High => 4,
-        }
+        self as i16
     }
 }
 
@@ -473,27 +469,19 @@ fn consume_need(remaining: &mut i16, need: i16, unmet: &mut i16) {
 }
 
 fn consume_surplus(remaining: &mut i16, unmet: &mut i16) {
-    if *remaining < *unmet {
-        *unmet -= *remaining;
-        *remaining = 0;
-    } else {
-        *remaining -= *unmet;
-        *unmet = 0;
-    }
+    let used = (*remaining).min(*unmet);
+    *remaining -= used;
+    *unmet -= used;
 }
 
 fn transfer_band(source: &mut i16, destination: &mut i16, remaining: &mut i16) {
-    let moved = if *source < *remaining {
-        *source
-    } else {
-        *remaining
-    };
+    let moved = (*source).min(*remaining);
     *source -= moved;
     *destination += moved;
     *remaining -= moved;
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PopulationState {
     pub(crate) count: i16,
     pub(crate) accumulator: PopulationAccumulator,
@@ -537,17 +525,14 @@ impl PopulationState {
     /// `SetPopulation`-time state used when a city first appears.
     pub(crate) fn from_labor(labor: LaborPool) -> Self {
         let count = labor.low + labor.medium + labor.high;
-        Self::new(
+        Self {
             count,
-            PopulationAccumulator::from_count(count),
-            labor.strength(),
-            0,
-            StrikePhase::default(),
-            labor,
-            labor,
-            LaborPool::default(),
-            ResourceTable::default(),
-        )
+            accumulator: PopulationAccumulator::from_count(count),
+            strength: labor.strength(),
+            baseline_labor: labor,
+            production_labor: labor,
+            ..Self::default()
+        }
     }
 
     pub const fn count(&self) -> i16 {
