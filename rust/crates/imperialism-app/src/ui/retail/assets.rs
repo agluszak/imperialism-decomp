@@ -302,7 +302,14 @@ mod tests {
         // All palette entries have identical RGB. The selected index alone
         // controls transparency, including when it comes from the bottom row.
         let image = indexed.to_keyed_image(&DibPalette::default(), indexed.bottom_left_index());
-        let alpha: Vec<_> = image.data.unwrap().chunks_exact(4).map(|p| p[3]).collect();
+        let alpha: Vec<_> = image
+            .data
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[3])
+            .collect();
         assert_eq!(alpha, [0xff, 0, 0, 0xff]);
     }
 }
