@@ -40,6 +40,8 @@ protected:
     srand(0x1234);
     g_mapGenLcgState = 0x1234;
     g_zoneStatusCodePrngSeed = 0x1234;
+    // Idle audio polls before map load must not advance the seeded CRT stream.
+    g_randomAudioCuePollCounter = 0;
     RunState().SetCapture("rng_contract_before", CaptureRuntimeRngStateForTests());
     const NativeCase* nativeCase = FindNativeCase(name);
     if (nativeCase == 0) {

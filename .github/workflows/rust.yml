@@ -2,47 +2,159 @@ name: Rust
 
 on:
   push:
+    branches: [main]
   pull_request:
+  merge_group:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: rust-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  rust:
-    runs-on: ubuntu-latest
+  checks:
+    name: ${{ matrix.task }}
+    # Docker 29.4.2 on Ubuntu 26.04 blocks Wine's i386 socket calls (actions/runner-images#14790).
+    runs-on: ${{ matrix.task == 'test' && 'ubuntu-24.04' || 'ubuntu-latest' }}
+    timeout-minutes: 60
     env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
+      # Use a Python version with a Linux wheel for the locked JPype1.
+      UV_PYTHON: '3.12'
+      UV_LOCKED: 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [lint, test]
+    defaults:
+      run:
+        working-directory: rust
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: rust
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install Bevy and media system dependencies
+          persist-credentials: false
+      - name: Fetch private installer for live tests
+        id: retail
+        if: >-
+          matrix.task == 'test' &&
+          (github.ref == 'refs/heads/main' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GH_TOKEN: ${{ secrets.IMPERIALISM_INPUTS_TOKEN }}
+        working-directory: ${{ runner.temp }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            pkg-config \
-            libasound2-dev \
-            libudev-dev \
-            libgstreamer1.0-dev \
-            libgstreamer-plugins-base1.0-dev \
-            gstreamer1.0-plugins-good \
-            gstreamer1.0-libav \
-            ffmpeg
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::notice::Skipping live tests because IMPERIALISM_INPUTS_TOKEN is unset."
+            exit 0
+          fi
+          gh release download gog-2.1.0.11 --repo agluszak/imperialism-decomp-inputs \
+            --pattern setup_imperialism_2.1.0.11.exe --output installer.exe
+          echo 'available=true' >> "$GITHUB_OUTPUT"
+          echo "sources=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD:decomp)" >> "$GITHUB_OUTPUT"
+      # Only the reconstructed executable is reusable. The rest of the build
+      # directory will also contain Wine prefixes and private assets after tests.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: harness
+        if: steps.retail.outputs.available == 'true'
+        with:
+          path: decomp/build-runtime-tests/Imperialism.exe
+          key: runtime-msvc-v1-${{ steps.retail.outputs.sources }}
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache-workspaces: rust
+          cache-key: ${{ matrix.task }}
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - name: Format
-        working-directory: rust
+        if: matrix.task == 'lint'
         run: cargo fmt --all -- --check
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        if: steps.retail.outputs.available == 'true'
+        with:
+          tool: just,uv
+      - name: Install system dependencies and prepare the native compiler
+        env:
+          LIVE_TESTS: ${{ steps.retail.outputs.available }}
+          BUILD_HARNESS: ${{ steps.retail.outputs.available == 'true' && steps.harness.outputs.cache-hit != 'true' }}
+        run: |
+          extra=()
+          if [[ "$BUILD_HARNESS" == true ]]; then
+            (cd ../decomp && just docker-build runtime) > "$RUNNER_TEMP/compiler.log" 2>&1 &
+            compiler_pid=$!
+          fi
+          if [[ "$LIVE_TESTS" == true ]]; then
+            sudo dpkg --add-architecture i386
+            extra=(innoextract wine wine32:i386 wine64 xvfb x11-utils
+                   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav)
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            python3-yaml "${extra[@]}"
+          if [[ "$BUILD_HARNESS" == true ]]; then
+            wait "$compiler_pid" || { tail -100 "$RUNNER_TEMP/compiler.log"; exit 1; }
+          fi
+      - name: Check generated UI and platform differences
+        if: matrix.task == 'lint'
+        working-directory: decomp
+        run: /usr/bin/python3 -m unittest discover -s tests/tools -p 'test_ui*.py'
       - name: Clippy
-        working-directory: rust
+        if: matrix.task == 'lint'
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - name: Test
-        working-directory: rust
-        run: cargo test --locked --workspace
+      # Workspace tests enable the oracle feature through imperialism-testkit.
+      - name: Check the application without the test oracle
+        if: matrix.task == 'lint'
+        run: cargo check --locked -p imperialism-app
+      - name: Check documentation
+        if: matrix.task == 'lint'
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --workspace --all-features --no-deps
+      - name: Check the runtime test harness
+        if: steps.retail.outputs.available == 'true'
+        working-directory: decomp
+        run: |
+          # Resolve once so each game launch can run without fetching wheel metadata.
+          uv sync --locked
+          export UV_NO_SYNC=true
+          echo 'UV_NO_SYNC=true' >> "$GITHUB_ENV"
+          uv run python -m unittest discover -s tests/tools -p 'test_runtime_*.py'
+          just runtime-source-policy-gate
+      - name: Test Rust while building the native harness
+        if: matrix.task == 'test'
+        env:
+          BUILD_HARNESS: ${{ steps.retail.outputs.available == 'true' && steps.harness.outputs.cache-hit != 'true' }}
+        run: |
+          if [[ "$BUILD_HARNESS" == true ]]; then
+            (cd ../decomp && just runtime-test-build) > "$RUNNER_TEMP/harness.log" 2>&1 &
+            harness_pid=$!
+          fi
+          cargo test --locked --workspace
+          if [[ "$BUILD_HARNESS" == true ]]; then
+            wait "$harness_pid" || { tail -100 "$RUNNER_TEMP/harness.log"; exit 1; }
+          fi
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.retail.outputs.available == 'true' && steps.harness.outputs.cache-hit != 'true'
+        with:
+          path: decomp/build-runtime-tests/Imperialism.exe
+          key: ${{ steps.harness.outputs.cache-primary-key }}
+      - name: Verify and extract the retail installation
+        if: steps.retail.outputs.available == 'true'
+        working-directory: decomp
+        run: |
+          bash scripts/extract-retail.sh "$RUNNER_TEMP/installer.exe" "$RUNNER_TEMP"
+          echo "ORIGINAL_BINARY=$RUNNER_TEMP/app/Imperialism.exe" >> "$GITHUB_ENV"
+          echo "IMPERIALISM_RETAIL_DIR=$RUNNER_TEMP/app" >> "$GITHUB_ENV"
+      - name: Test retail assets and C++ parity
+        if: steps.retail.outputs.available == 'true'
+        run: cargo test --locked --workspace -- --ignored
+
+  # Keep the original `rust` check name for branch protection.
+  rust:
+    needs: checks
+    if: always()
+    runs-on: ubuntu-slim
+    steps:
+      - run: test "${{ needs.checks.result }}" = success

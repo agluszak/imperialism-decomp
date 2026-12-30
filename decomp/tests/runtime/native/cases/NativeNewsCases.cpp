@@ -247,6 +247,7 @@ RuntimeActionResult RunConsecutiveTurnSequence(NativeTransition& transition) {
   JsonArray rngStates;
   JsonArray economicTurns;
   for (int turn = 0; turn < 12; ++turn) {
+    // Keep the poll count across turns. The fifth poll can consume a draw.
     int stepCount = 0;
     while (g_pSimMgr->turnStateCode != kGamePhaseCouncil && stepCount < 32) {
       g_pSimMgr->AdvanceGlobalTurnStateMachine();

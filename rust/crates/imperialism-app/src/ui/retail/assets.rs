@@ -97,7 +97,8 @@ pub fn apply_index_transparency(image: &mut Image, indexed: &IndexedPicture, ind
     {
         return false;
     }
-    for (pixel, &palette_index) in pixels.chunks_exact_mut(4).zip(&indexed.pixels) {
+    let (rgba, _) = pixels.as_chunks_mut::<4>();
+    for (pixel, &palette_index) in rgba.iter_mut().zip(&indexed.pixels) {
         if palette_index == index {
             pixel[3] = 0;
         }

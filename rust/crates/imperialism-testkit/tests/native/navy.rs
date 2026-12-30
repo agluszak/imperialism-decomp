@@ -87,16 +87,13 @@ fn first_task_force(state: &GameState) -> TaskForceId {
         .expect("native navy case expected a committed task force")
 }
 
-native!(
-    [navy_create_force, navy_submit_order],
-    |state, case: NavyZoneCase| {
-        let nation = state.turn().active_nation;
-        let force = state
-            .demand_task_force_for_zone(case.zone, nation)
-            .expect("loose ships must create a task force");
-        assert!(state.submit_navy_order(force, NavyOrder::Evade));
-    }
-);
+native!(navy_submit_order, |state, case: NavyZoneCase| {
+    let nation = state.turn().active_nation;
+    let force = state
+        .demand_task_force_for_zone(case.zone, nation)
+        .expect("loose ships must create a task force");
+    assert!(state.submit_navy_order(force, NavyOrder::Evade));
+});
 
 fn toolbar(counts: NavyToolbarCounts) -> NavyToolbarResult {
     NavyToolbarResult {
@@ -161,10 +158,6 @@ native!(navy_selection_cycling, |state, case: NavyZoneCase| {
         .next_navy_order_zone(state.turn().active_nation, Some(case.zone))
         .map(|zone| i32::from(zone.get()))
         .unwrap_or(-1)
-});
-
-native!(navy_empty_toolbar, |state, _: EmptyCase| {
-    toolbar(state.navy_toolbar_counts(None))
 });
 
 fn two_ship_force(state: &GameState, nation: NationId, order: TaskForceOrder) -> TaskForceId {

@@ -54,16 +54,9 @@ JSON_Value* ToolbarCountJson(TTaskForce* force) {
   JsonArray available;
   JsonArray selected;
   int slot;
-  if (force == 0) {
-    for (slot = 0; slot < 4; ++slot) {
-      available.Add(0);
-      selected.Add(-1);
-    }
-  } else {
-    for (slot = 0; slot < 4; ++slot) {
-      available.Add(static_cast<int>(force->shipCountsByToolbarSlot[slot]));
-      selected.Add(force->GetSelected(static_cast<short>(slot)));
-    }
+  for (slot = 0; slot < 4; ++slot) {
+    available.Add(static_cast<int>(force->shipCountsByToolbarSlot[slot]));
+    selected.Add(force->GetSelected(static_cast<short>(slot)));
   }
   result.Set("available", available.Release());
   result.Set("selected", selected.Release());
@@ -114,29 +107,6 @@ RuntimeActionResult RunNavyPortOrder(NativeTransition& transition) {
   result.Set("newest_first", newestFirst.Release());
   result.Set("oldest_first", oldestFirst.Release());
   return transition.Finish(result.Release());
-}
-
-RuntimeActionResult RunNavyCreateForce(NativeTransition& transition) {
-  TZone* zone = NationPortZone();
-  JsonObject args;
-  if (zone == 0) {
-    return RuntimeActionResult::Failure("the fixture has no port zone for the active nation");
-  }
-  SpawnShip(3, zone, "navy-create-cls1");
-  SpawnShip(9, zone, "navy-create-cls0");
-
-  args.Set("zone", ZoneIndex(zone));
-  RuntimeActionResult started = transition.Begin(args.Release());
-  if (!started.Succeeded()) {
-    return started;
-  }
-  TTaskForce* force = zone->AssembleTaskForce(ActiveNationSlot());
-  if (force == 0) {
-    return RuntimeActionResult::Failure("AssembleTaskForce returned null");
-  }
-  force->defeated = 0;
-  force->SubmitOrders(9, 0);
-  return transition.Finish();
 }
 
 RuntimeActionResult RunNavyToolbarCounts(NativeTransition& transition) {
@@ -214,7 +184,6 @@ RuntimeActionResult RunNavySubmitOrder(NativeTransition& transition) {
   SpawnShip(9, zone, "navy-submit-cls0");
 
   args.Set("zone", ZoneIndex(zone));
-  args.Set("order", 9);
   RuntimeActionResult started = transition.Begin(args.Release());
   if (!started.Succeeded()) {
     return started;
@@ -350,13 +319,4 @@ RuntimeActionResult RunNavySelectionCycling(NativeTransition& transition) {
     }
   }
   return transition.Finish(ZoneIndex(next));
-}
-
-RuntimeActionResult RunNavyEmptyToolbar(NativeTransition& transition) {
-  JsonObject args;
-  RuntimeActionResult started = transition.Begin(args.Release());
-  if (!started.Succeeded()) {
-    return started;
-  }
-  return transition.Finish(ToolbarCountJson(0));
 }

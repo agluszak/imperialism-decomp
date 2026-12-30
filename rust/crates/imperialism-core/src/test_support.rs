@@ -6,6 +6,34 @@
 
 use crate::*;
 use indexmap::IndexMap;
+use std::sync::LazyLock;
+
+pub(crate) fn random_start(difficulty: Difficulty) -> GameState {
+    static PREVIEW: LazyLock<RandomSetupPreview> = LazyLock::new(|| {
+        let mut sea_zone_marker_crt = RetailCrtRng::from_state(1);
+        let _ = sea_zone_marker_crt.next_rand();
+        generate_random_setup_preview_with_clock_seed(
+            b"Woopnist",
+            MapTopology::Wrapping,
+            1,
+            sea_zone_marker_crt,
+        )
+    });
+    create_random_game(
+        &PREVIEW,
+        MajorNationId::new(6),
+        difficulty,
+        "Testland",
+        true,
+        1,
+        &random_game_names(),
+    )
+}
+
+pub(crate) fn normal_start() -> &'static GameState {
+    static GAME: LazyLock<GameState> = LazyLock::new(|| random_start(Difficulty::Normal));
+    &GAME
+}
 
 pub(crate) fn random_game_names() -> RandomGameNames {
     let mut localized_nation_names = NationTable::default();

@@ -80,11 +80,29 @@ mod tests {
     use crate::RetailAssetsResource;
     use crate::ui::{self, test_support, window::ModalWindow};
 
+    fn press(app: &mut App, window: Entity, key_code: KeyCode, letter: &str) {
+        let input = KeyboardInput {
+            key_code,
+            logical_key: Key::Character(letter.into()),
+            state: ButtonState::Pressed,
+            text: Some(letter.into()),
+            repeat: false,
+            window,
+        };
+        app.world_mut()
+            .trigger(FocusedInput::new(window, input, window));
+        app.update();
+    }
+
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn zoom_and_center_only_change_the_camera_on_the_generated_map() -> anyhow::Result<()> {
+        use super::super::{StrategicView, map_interaction::OceanViewport, tests::two_engineers};
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
-        ui::insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
+        let (game, engineer, tile, _) = two_engineers();
+        let mut centered = OceanViewport::default();
+        centered.center_on(tile, &game.map().geometry());
+        ui::insert_game_session_world(app.world_mut(), game);
         app.init_resource::<ButtonInput<KeyCode>>()
             .add_plugins(super::super::StrategicMapPlugin);
         let window = app
@@ -92,35 +110,32 @@ mod tests {
             .spawn((PrimaryWindow, Window::default()))
             .id();
         app.update();
+        let selected = StrategicSelection::Civilian(Some(engineer));
+        app.world_mut()
+            .resource_mut::<StrategicMapSession>()
+            .selection = selected;
         let initial_tick = app.world().resource_ref::<GameSession>().last_changed();
-        for (code, key, overview) in [
-            (KeyCode::KeyZ, "z", true),
-            (KeyCode::KeyC, "c", true),
-            (KeyCode::KeyZ, "Z", false),
-        ] {
-            let input = KeyboardInput {
-                key_code: code,
-                logical_key: Key::Character(key.into()),
-                state: ButtonState::Pressed,
-                text: Some(key.into()),
-                repeat: false,
-                window,
-            };
-            app.world_mut()
-                .trigger(FocusedInput::new(window, input, window));
-            app.update();
-            assert_eq!(
-                app.world()
-                    .resource::<StrategicMapSession>()
-                    .view
-                    .is_overview(),
-                overview
-            );
+        let camera = |app: &App| {
             assert_eq!(
                 app.world().resource_ref::<GameSession>().last_changed(),
                 initial_tick
             );
-        }
+            let map = app.world().resource::<StrategicMapSession>();
+            assert_eq!(map.selection, selected);
+            map.view
+        };
+
+        press(&mut app, window, KeyCode::KeyZ, "z");
+        assert!(camera(&app).is_overview());
+        // Move off the engineer so ignoring the center key would fail the test.
+        app.world_mut().resource_mut::<StrategicMapSession>().view =
+            StrategicView::Overview(OceanViewport {
+                origin: IVec2::new(40, 20),
+            });
+        press(&mut app, window, KeyCode::KeyC, "c");
+        assert_eq!(camera(&app), StrategicView::Overview(centered));
+        press(&mut app, window, KeyCode::KeyZ, "Z");
+        assert!(!camera(&app).is_overview());
         Ok(())
     }
 
@@ -133,19 +148,6 @@ mod tests {
         super::super::map_modals::register(&mut app);
         let window = app.world_mut().spawn(PrimaryWindow).id();
         app.update();
-        let press = |app: &mut App, key_code, letter: &str| {
-            let input = KeyboardInput {
-                key_code,
-                logical_key: Key::Character(letter.into()),
-                state: ButtonState::Pressed,
-                text: Some(letter.into()),
-                repeat: false,
-                window,
-            };
-            app.world_mut()
-                .trigger(FocusedInput::new(window, input, window));
-            app.update();
-        };
         let mut dialogs = app
             .world_mut()
             .query_filtered::<Entity, With<ModalWindow>>();
@@ -154,9 +156,9 @@ mod tests {
             (KeyCode::KeyU, "u", 12),
             (KeyCode::KeyV, "v", 13),
         ] {
-            press(&mut app, code, &letter.to_uppercase());
+            press(&mut app, window, code, &letter.to_uppercase());
             assert!(dialogs.iter(app.world()).next().is_none());
-            press(&mut app, code, letter);
+            press(&mut app, window, code, letter);
             let root = dialogs.single(app.world())?;
             let title = app
                 .world()
@@ -168,7 +170,7 @@ mod tests {
                     .iter(app.world())
                     .any(|text| text.0 == title)
             );
-            press(&mut app, KeyCode::KeyP, "p");
+            press(&mut app, window, KeyCode::KeyP, "p");
             assert_eq!(dialogs.single(app.world())?, root);
             app.world_mut().despawn(root);
             app.update();

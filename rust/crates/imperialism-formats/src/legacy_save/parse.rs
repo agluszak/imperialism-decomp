@@ -73,10 +73,9 @@ impl LegacySaveV62 {
         }
 
         let mut minor_nations = IndexMap::new();
-        for nation in MAJOR_NATION_COUNT..NATION_COUNT {
-            if simulation.nation_availability[nation] != 0 {
-                let id = MinorNationId::new(nation as u8);
-                minor_nations.insert(id, LegacyMinorState::read(&mut stream));
+        for nation in MinorNationId::all() {
+            if simulation.nation_availability[usize::from(nation.get())] != 0 {
+                minor_nations.insert(nation, LegacyMinorState::read(&mut stream));
             }
         }
 

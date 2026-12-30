@@ -1,15 +1,5 @@
 use super::*;
-
-fn initial_seed_one_preview() -> RandomSetupPreview {
-    let mut sea_zone_marker_crt = RetailCrtRng::from_state(1);
-    let _ = sea_zone_marker_crt.next_rand();
-    generate_random_setup_preview_with_clock_seed(
-        b"Woopnist",
-        MapTopology::Wrapping,
-        1,
-        sea_zone_marker_crt,
-    )
-}
+use crate::test_support::normal_start;
 
 #[test]
 fn ocean_fallback_uses_language_pack_grammar_only_for_generated_names() {
@@ -311,18 +301,6 @@ fn minor_home_garrison_preserves_the_base_state_and_marks_the_capital() {
         world[tile].flags,
         TileFlags::MINOR_HOME_STATE | TileFlags::PROVINCE_CAPITAL_FORTIFICATION
     );
-}
-
-fn normal_start() -> GameState {
-    create_random_game(
-        &initial_seed_one_preview(),
-        MajorNationId::new(6),
-        Difficulty::Normal,
-        "Testland",
-        true,
-        1,
-        &crate::test_support::random_game_names(),
-    )
 }
 
 #[test]

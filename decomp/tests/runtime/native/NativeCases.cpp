@@ -154,7 +154,6 @@ RuntimeActionResult RunArmyClickHostile(NativeTransition& transition);
 RuntimeActionResult RunArmySelectionCycling(NativeTransition& transition);
 RuntimeActionResult RunNavyCoastalScore(NativeTransition& transition);
 RuntimeActionResult RunNavyPortOrder(NativeTransition& transition);
-RuntimeActionResult RunNavyCreateForce(NativeTransition& transition);
 RuntimeActionResult RunNavyToolbarCounts(NativeTransition& transition);
 RuntimeActionResult RunNavySelectShip(NativeTransition& transition);
 RuntimeActionResult RunNavySetAggression(NativeTransition& transition);
@@ -163,7 +162,6 @@ RuntimeActionResult RunNavyCancelOrder(NativeTransition& transition);
 RuntimeActionResult RunNavyZoneTarget(NativeTransition& transition);
 RuntimeActionResult RunNavyProvinceTarget(NativeTransition& transition);
 RuntimeActionResult RunNavySelectionCycling(NativeTransition& transition);
-RuntimeActionResult RunNavyEmptyToolbar(NativeTransition& transition);
 
 namespace {
 
@@ -312,7 +310,6 @@ const NativeCase kCases[] = {
     {"army_selection_cycling", RunArmySelectionCycling},
     {"navy_coastal_score", RunNavyCoastalScore},
     {"navy_port_order", RunNavyPortOrder},
-    {"navy_create_force", RunNavyCreateForce},
     {"navy_toolbar_counts", RunNavyToolbarCounts},
     {"navy_select_ship", RunNavySelectShip},
     {"navy_set_aggression", RunNavySetAggression},
@@ -321,7 +318,6 @@ const NativeCase kCases[] = {
     {"navy_zone_target", RunNavyZoneTarget},
     {"navy_province_target", RunNavyProvinceTarget},
     {"navy_selection_cycling", RunNavySelectionCycling},
-    {"navy_empty_toolbar", RunNavyEmptyToolbar},
 };
 
 } // namespace
